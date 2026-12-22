@@ -33,6 +33,7 @@ import {
   computeAuthenticAilmentAndSkillDots,
 } from './ailmentAndDotEngine.js';
 import { convertDamage, addDamagePacket } from './damageConversion.js';
+import { poe1SpiderWeapon } from './poe1/poe1MinionRuntime.js';
 import { ModDB } from './modDb.js';
 import { grantedMinionDefault } from './poe2/spiritReservation.js';
 import { computePoe2CritMultiplier } from './offenceUpgrade.js';
@@ -268,8 +269,11 @@ export function resolveActiveMinionCount(input: Pick<
 export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGroupOffenceResult {
   const { game, enemyDb, enemyConfig } = input;
   const effLevel = clamp(Math.floor(input.effLevel ?? input.gemInst?.level ?? 20), 1, 40);
+  const definition = game === 'poe1' && input.gemInst?.gemId ? getGemById(game, input.gemInst.gemId) : undefined;
+  const spider = game === 'poe1' && (input.gemInst?.gemId === 'poe1_raisespiders' || input.gemInst?.skillMinion === 'SpiderMinion');
   const minionBase = game === 'poe2'
     ? resolvePoe2MinionProfile(input.gemInst, input.minionBase, effLevel)
+    : spider ? { ...input.minionBase, ...poe1SpiderWeapon(effLevel, definition?.reqLevels) }
     : input.minionBase;
   if (!minionBase) {
     const zeroDps = { hitDps: 0, impaleDps: 0, poisonDps: 0, bleedDps: 0, igniteDps: 0, skillDotDps: 0, totalDps: 0 };
@@ -284,7 +288,17 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   }
   const minionDb = input.minionDb.clone();
   const ruleset = getRuleset(game);
-  const baseLevel = minionBase.baseLevel ?? 20;
+  const fixedLevel = input.gemInst?.fromItem && definition?.reqLevels &&
+    definition.reqLevels[0] > 0 && definition.reqLevels[0] === definition.reqLevels[1];
+  const baseLevel = fixedLevel ? effLevel : minionBase.baseLevel ?? 20;
+  if (spider) {
+    minionDb.addMod({ name: 'PoisonChance', type: 'BASE', value: 100, flags: 0, keywordFlags: 0,
+      source: 'Minion: Viper Strike' });
+  }
+  if (definition?.skillTypes?.includes('MinionsAreUndamagable')) {
+    minionDb.setCondition('FullLife', true);
+    minionDb.setCondition('MinionFullLife', true);
+  }
   // Upstream PoB1 `Data/Minions.lua` + `Data/Skills/minion.lua` profile overrides for core summoned minions
   const gemIdLower = (input.gemInst?.gemId ?? '').toLowerCase();
   const hiddenMonster = game === 'poe2' && (minionDb.flag('HiddenMonster') ||
@@ -487,6 +501,10 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
         minionDb.addMod({ name: 'Damage', type: 'MORE',
           value: ((1 + perRepeat * (repeatCount - 1) / 200) * average - 1) * 100,
           flags: ModFlag.Hit, keywordFlags: 0, source: 'Minion Repeats (Average)' });
+        if (!input.skillData?.cannotPoisonAlreadyPoisoned && !minionDb.flag('CannotPoisonAlreadyPoisoned', flags, kwFlags)) {
+          minionDb.addMod({ name: 'Damage', type: 'MORE', value: (average - 1) * 100,
+            flags: ModFlag.Ailment, keywordFlags: KeywordFlag.Poison, source: 'Minion Repeats (Poison)' });
+        }
       }
     }
   }
@@ -580,13 +598,16 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   );
   if (
     !isSpell &&
+    // PoB1 CalcPerform gives minions CannotBeEvaded unless accuracy is inherited.
+    (game !== 'poe1' || Boolean(input.playerDb?.flag('MinionAccuracyEqualsAccuracy') || minionDb.flag('AccuracyEqualsAccuracy'))) &&
     enemyEva > 0 &&
     !minionDb.flag('HitsCantBeEvaded', flags, kwFlags) &&
     !minionDb.flag('CannotBeEvaded', flags, kwFlags)
   ) {
     const monsterLv = effLevel <= 20 ? Math.round(4 + effLevel * 3.3) : 70 + (effLevel - 20) * 2;
     const inherentMonsterAcc = Math.round(200 * Math.pow(1.07, monsterLv));
-    const baseAcc = inherentMonsterAcc + minionDb.sum('BASE', 'Accuracy', flags, kwFlags);
+    const baseAcc = (game === 'poe1' ? (input.playerDb?.sum('BASE', 'Accuracy') ?? 0) : inherentMonsterAcc)
+      + minionDb.sum('BASE', 'Accuracy', flags, kwFlags);
     const acc = Math.max(
       1,
       baseAcc * Math.max(0, 1 + minionDb.sum('INC', 'Accuracy', flags, kwFlags) / 100) * minionDb.more('Accuracy', flags, kwFlags),
@@ -741,7 +762,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     const maxMore = minionDb.more(['MaxDamage', `Max${dt}Damage`, `${dt}MaxDamage`], flags, kwFlags);
     rawMin *= minMore;
     rawMax *= maxMore;
-    if (game === 'poe2' && minionBase.poe2MonsterDamage) {
+    if (spider || (game === 'poe2' && minionBase.poe2MonsterDamage)) {
       // Upstream PoB2 `CalcOffence.lua:calcDamage` rounds min/max hit rolls per type before mitigation.
       rawMin = Math.round(rawMin);
       rawMax = Math.round(rawMax);
@@ -850,7 +871,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     const speedInc = minionDb.sum('INC', 'Speed', flags, kwFlags);
     const speedMore = minionDb.more('Speed', flags, kwFlags);
     const speedMod =
-      game === 'poe2'
+      game === 'poe2' || spider
         ? Math.round(Math.max(0.1, 1 + speedInc / 100) * speedMore * 100) / 100
         : Math.max(0.1, 1 + speedInc / 100) * speedMore;
     const actionSpeedMult =
@@ -929,7 +950,8 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     critChancePct: critChance,
     critMultiplierPct: critMultiplier,
     isAttack: !isSpell,
-    skillData: input.skillData,
+    skillData: spider ? { ...input.skillData, duration: 4, poisonDurationIsSkillDuration: true } : input.skillData,
+    isMinion: true,
     enemyConfig,
   });
 
@@ -987,7 +1009,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     perMinion: {
       damageByType,
       averageHit: round2(avgHitWithCrit),
-      speed: round2(speedExact),
+      speed: spider ? speedExact : round2(speedExact),
       hitChance,
       critChance,
       critMultiplier,

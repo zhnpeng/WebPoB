@@ -180,6 +180,9 @@ export interface Poe1SelectedMinion {
 }
 
 export function poe1SelectedMinionSkillTypes(gem: GemInstance): string[] | undefined {
+  if (gem.gemId === 'poe1_raisespiders' || gem.skillMinion === 'SpiderMinion') {
+    return ['Attack', 'Duration', 'Multistrikeable', 'Melee', 'MeleeSingleTarget', 'Chaos'];
+  }
   if (gem.skillMinion === 'Metadata/Monsters/LeagueCrucible/Cold/Pyromaniac') {
     return ['Spell', 'Damage', 'Area', 'Projectile', 'ProjectilesFromUser', 'Multicastable', 'Triggerable', 'AreaSpell'];
   }
@@ -194,6 +197,24 @@ export function poe1SelectedMinionSkillTypes(gem: GemInstance): string[] | undef
     return [...catalogSpectre.minionSkillTypes];
   }
   return undefined;
+}
+
+// Data/Misc.lua monsterAllyDamageTable, levels 75–84. CalcActiveSkill
+// derives weapon rolls before adding flat damage. Viper Strike has no
+// level-scaled added damage stat, so its spell effectiveness is unused.
+const spiderAllyDamage = [433.47, 457.09, 481.97, 508.15, 535.72, 564.75, 595.30, 627.46, 661.31, 696.95];
+
+export function poe1SpiderWeapon(gemLevel: number, requirements: readonly number[] | undefined) {
+  const [first = 75, last = 84] = requirements ?? [];
+  const level = Math.round(first + (last - first) * Math.min(1, (gemLevel - 1) / 19));
+  const attackTime = 0.96;
+  const damage = spiderAllyDamage[level - 75]! * 1.76 * attackTime;
+  return {
+    physicalMin: Math.round(damage * 0.8),
+    physicalMax: Math.round(damage * 1.2),
+    attacksPerSecond: 1 / attackTime,
+    baseLevel: gemLevel,
+  };
 }
 
 /** Selected monster skills use their own flags, base damage and cooldowns. */

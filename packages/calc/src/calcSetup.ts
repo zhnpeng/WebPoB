@@ -9,6 +9,7 @@ import { collectSetupTree } from './setupTreeCollection.js';
  *   and build configuration (charges, onslaught, rage, custom mods) into a typed `CalcSetupResult`.
  */
 import {
+  DAMAGE_TYPES,
   getBaseWeaponSlotName,
   isSlotActiveForWeaponSet,
   KeywordFlag,
@@ -955,6 +956,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
           gn !== 'seismic cry' &&
           gn !== 'ancestral cry' &&
           gn !== 'infernal cry' &&
+          gn !== 'rallying cry' &&
           gn !== 'intimidating cry' &&
           !(gn === 'vengeful cry' && initialMainGroup?.gems.some((gem) =>
             gem.enabled && (getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)) &&
@@ -977,7 +979,25 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         const mult = warcryBuffEffMult * powerBonus * uptime;
         if (mult <= 0) continue;
 
-        if (gn === 'vengeful cry') {
+        // CalcPerform scales shared buffs with the caster's buff effect and the
+        // recipient's self effect. Rallying Cry uses up to 30 power and adds
+        // damage from the main-hand weapon only to attacks.
+        const allyEffect = Math.max(0, 1 + (db.sum('INC', ['BuffEffect', 'WarcryBuffEffect']) +
+          auraMinionDb.sum('INC', 'BuffEffectOnSelf')) / 100);
+        if (gn === 'rallying cry' && mainWeaponResolved) {
+          const base = (name: string) => Number(gd.compiledMods?.find(m => m.name === name)?.value ?? 0);
+          const percent = Math.floor(base('RallyingCryAllyDamageBonusPer5Power') * Math.floor(Math.min(30, warcryPower) / 5));
+          const scale = percent / 100 * allyEffect * (1 + base('RallyingCryMinionDamageBonusMultiplier')) * uptime;
+          for (const type of DAMAGE_TYPES) {
+            const range = type === 'Physical' ? [mainWeaponResolved.physicalMin, mainWeaponResolved.physicalMax]
+              : mainWeaponResolved.elementalDamage?.[type];
+            if (!range) continue;
+            for (const [i, suffix] of ['Min', 'Max'].entries()) {
+              auraMinionDb.addMod({ name: type + suffix, type: 'BASE', value: Math.floor(range[i]! * scale * 10 + 1e-9) / 10,
+                flags: 0, keywordFlags: KeywordFlag.Attack, source: 'Skill: Rallying Cry' });
+            }
+          }
+        } else if (gn === 'vengeful cry') {
           db.addMod({ name: 'MaximumRage', type: 'BASE', value: Math.floor(25 * warcryBuffEffMult * uptime),
             flags: 0, keywordFlags: 0, source: 'Skill: Vengeful Cry' });
           db.addMod({ name: 'RageRegen', type: 'BASE', value: 3 * mult,
@@ -1003,6 +1023,9 @@ export function runCalcSetup(build: Build): CalcSetupResult {
             }
           }
         } else if (gn === 'infernal cry') {
+          const sharedFire = Math.floor(5 * allyEffect * db.more('BuffEffect') * powerBonus * uptime + 1e-9);
+          auraMinionDb.addMod({ name: 'PhysicalDamageGainAsFire', type: 'BASE', value: sharedFire,
+            flags: 0, keywordFlags: 0, source: 'Skill: Infernal Cry' });
           const physAsFire = Math.floor(5 * mult + 1e-9);
           if (physAsFire > 0) {
             db.addMod({ name: 'PhysicalDamageGainAsFire', type: 'BASE', value: physAsFire, flags: 0, keywordFlags: 0, source: 'Skill: Infernal Cry' });

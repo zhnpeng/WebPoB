@@ -8855,6 +8855,98 @@ Implicits: 2
       expect(darWithEnd.offence.speed / darZeroEnd.offence.speed).toBeCloseTo(1.2, 2);
     });
 
+    describe('PoE 1 Raise Spiders', () => {
+      beforeAll(() => {
+        const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
+        registerGemsData('poe1', JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-gems.json'), 'utf8')));
+        registerTreeData(hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-tree-3_30.json'), 'utf8'))));
+      });
+      const gemId = 'poe1_raisespiders';
+      function spiders(minionDb = new ModDB(), level = 1) {
+        return computeMinionGroupOffence({
+          game: 'poe1', minionDb, enemyDb: new ModDB(), enemyConfig: { enemyEvasion: 10143 },
+          minionBase: getGemById('poe1', gemId)!.minionBase!,
+          gemInst: { gemId, level, fromItem: true, count: 20 },
+        });
+      }
+
+      it('uses allied monster weapon rolls and Viper Strike poison duration', () => {
+        const one = spiders();
+        expect(one.perMinion.damageByType.Physical).toMatchObject({ min: 586, max: 879 });
+        expect(spiders(undefined, 20).perMinion.damageByType.Physical).toMatchObject({ min: 942, max: 1413 });
+        expect(one.perMinion.hitChance).toBe(100);
+        expect(one.ailments.poison).toMatchObject({ chancePct: 100, effectiveDurationSec: 4 });
+        const db = new ModDB();
+        db.addMod({ name: 'Duration', type: 'INC', value: 25, flags: 0, keywordFlags: 0, source: 'Test' });
+        db.addMod({ name: 'SkillDuration', type: 'MORE', value: 20, flags: 0, keywordFlags: 0, source: 'Test' });
+        expect(spiders(db).ailments.poison.effectiveDurationSec).toBe(6);
+        db.addMod({ name: 'AilmentFaster', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Test' });
+        expect(spiders(db).ailments.poison.effectiveDurationSec).toBe(5);
+        expect(parseModLine('Damaging Ailments inflicted by Minions deal damage 20% Faster', 'item', { game: 'poe1' }))
+          .toContainEqual(expect.objectContaining({ name: 'MinionAilmentFaster', value: 20 }));
+        expect(parseModLine('Minions convert 100% of Fire Damage to Chaos Damage', 'item', { game: 'poe1' }))
+          .toContainEqual(expect.objectContaining({ name: 'MinionFireDamageConvertToChaos', value: 100 }));
+      });
+
+      function spiderBuild() {
+        const build = createEmptyBuild('poe1');
+        const item = (id: string, name: string, baseName: string, ...explicits: string[]): Item =>
+          ({ id, name, baseName, rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits });
+        build.items = {
+          fang: item('fang', "Arakaali's Fang", 'Fiend Dagger', 'Trigger Level 1 Raise Spiders on Kill'),
+          shield: item('shield', 'The Squire', 'Elegant Round Shield', '+8% to Quality of Socketed Support Gems',
+            'Socketed Support Gems can also Support Skills from your Main Hand'),
+        };
+        build.equipped = { 'Weapon 1': 'fang', 'Weapon 2': 'shield' };
+        build.skills = [{ id: 'spiders', label: 'Raise Spiders', enabled: true, slot: 'Weapon 1', includeInFullDps: true,
+          gems: [{ instanceId: 'spider', gemId, level: 1, quality: 0, enabled: true, count: 20, fromItem: true }] }];
+        build.config = { ...createDefaultConfig(), enemyShocked: false, enemyArmour: 0, rawInputs: { deathmarkDeathmarkActive: true } };
+        return { build, item };
+      }
+
+      it('bridges off-hand support quality, full life and Signal Prey and counts each spider once', () => {
+        const { build } = spiderBuild();
+        const unsupported = calculateBuild(build).offence;
+        build.skills.push({ id: 'supports', label: 'Supports', enabled: true, slot: 'Weapon 2',
+          gems: ['supportwitheringtouch', 'supportunboundailments', 'sup_minion_damage', 'supportdamageonfulllife',
+            'supportpredator', 'supportgreatermultistrike'].map((id, i) => ({
+              instanceId: id, gemId: 'poe1_' + id, level: i === 5 ? 4 : 21, quality: i === 5 ? 11 : 20, enabled: true,
+            })) });
+        const supported = calculateBuild(build).offence;
+        expect(supported.hitChance).toBe(100);
+        expect(supported.speed).toBeCloseTo(1.55 / 0.96, 5);
+        expect(supported.damageByType.Chaos.average).toBeGreaterThan(0);
+        expect(supported.poisonDps).toBeGreaterThan(unsupported.poisonDps * 4);
+        expect(supported.fullDps).toBeCloseTo(supported.totalDps * 20, 0);
+        build.config.rawInputs = { deathmarkDeathmarkActive: false };
+        expect(supported.hitDps / calculateBuild(build).offence.hitDps).toBeCloseTo(1.25, 2);
+      });
+
+      it('counts tree and belt Ghastly Eyes, caps Amanamu at 30% and scales socketed flat damage', () => {
+        const { build, item } = spiderBuild();
+        build.items.gaze = item('gaze', "Amanamu's Gaze", 'Ghastly Eye Jewel',
+          'Minions have +6% to Damage over Time Multiplier per Ghastly Eye Jewel affecting you, up to a maximum of +30%');
+        build.items.eye = item('eye', 'Test Eye', 'Ghastly Eye Jewel');
+        build.items.belt = item('belt', 'Darkness Enthroned', 'Stygian Vise',
+          'Has 2 Abyssal Sockets', '100% increased Effect of Socketed Abyss Jewels');
+        build.equipped.Belt = 'belt';
+        build.tree.allocatedNodeIds = [26725, 15484, 61834, 2491];
+        build.tree.socketedJewels = { 26725: 'gaze' };
+        const single = calculateBuild(build).offence;
+        Object.assign(build.equipped, { 'Belt Abyssal Socket 1': 'eye', 'Belt Abyssal Socket 2': 'eye' });
+        const three = calculateBuild(build).offence;
+        expect(three.poisonDps / single.poisonDps).toBeCloseTo(1.195 / 1.075, 3);
+        Object.assign(build.tree.socketedJewels, { 15484: 'eye', 61834: 'eye', 2491: 'eye' });
+        const capped = calculateBuild(build).offence;
+        expect(capped.poisonDps / single.poisonDps).toBeCloseTo(1.315 / 1.075, 3);
+        build.items.flat = item('flat', 'Flat Eye', 'Ghastly Eye Jewel', 'Minions deal 10 to 20 additional Physical Damage');
+        Object.assign(build.equipped, { 'Belt Abyssal Socket 1': 'flat' });
+        const flat = calculateBuild(build).offence.damageByType.Physical;
+        expect(flat.min - capped.damageByType.Physical.min).toBe(20);
+        expect(flat.max - capped.damageByType.Physical.max).toBe(40);
+      });
+    });
+
     it('guards orphaned Abyssal Sockets, scales Runegraft of the Bound Gloves/Boots, links unlinked same-slot Congregation to Soulwrest, and wires Spellslinger + Deathmarked', () => {
       const base = createSamplePoe1Build();
       // 1. Orphaned Belt Abyssal Socket 1 on Heavy Belt (0 Abyssal Sockets) MUST be ignored, while Stygian Vise applies it

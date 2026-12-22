@@ -447,7 +447,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         if (build.game === 'poe1' && sourcePrefix === 'Support' && mirrorQualityToMinion) {
           injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, scaledQMods.filter((mod) =>
             (!mod.target || mod.target === 'skill') &&
-            /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max))$/.test(mod.name)
+            isMinionSupportCombatStat(mod.name, build.game)
           ).map((mod) => ({ ...mod, target: 'minion' as const })),
           `${sourcePrefix}: ${def.name.en} (Q${effectiveQuality})`, { game: build.game });
         }
@@ -1204,7 +1204,11 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       ...(mainGroup.slot ? { socketedIn: mainGroup.slot } : {}),
     };
     skillDb.setEvalContext(enrichedCtx);
-    groupMinionDb.setEvalContext(enrichedCtx);
+    const monsterTypes = build.game === 'poe1' ? poe1SelectedMinionSkillTypes(chosen.inst) : undefined;
+    groupMinionDb.setEvalContext(monsterTypes ? {
+      ...enrichedCtx,
+      skillTypes: Object.fromEntries(monsterTypes.flatMap(type => [[type, true], [type.toLowerCase(), true]])),
+    } : enrichedCtx);
 
     let empowerLevelBonus = 0;
     let enhanceQualityBonus = 0;
@@ -1315,6 +1319,9 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       });
     }
 
+    // PoB rounds explicit minion modifiers on the actor separately from
+    // ordinary supports on its attack. Defer the latter until the actor is complete.
+    const minionSkillMods = build.game === 'poe1' && chosen.def.minionBase ? new ModDB() : undefined;
     for (const { supEntry, def, lower, supSock, effSupLevel, effSupQuality } of bestSupports) {
       const activeIsAttackForSup = (chosen.def.modFlags & ModFlag.Attack) !== 0;
       const activeIsSpellForSup = (chosen.def.modFlags & ModFlag.Spell) !== 0 ||
@@ -1677,7 +1684,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
             )
             .map((cm) => ({ ...cm, target: 'minion' as const }));
           if (minionMirroredSupCmods.length > 0) {
-            injectCompiledGemMods(skillDb, groupEnemyDb, groupMinionDb, minionMirroredSupCmods, supSrc, {
+            injectCompiledGemMods(skillDb, groupEnemyDb, minionSkillMods ?? groupMinionDb, minionMirroredSupCmods, supSrc, {
               game: build.game,
             });
           }
@@ -1724,6 +1731,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       }
       applyGemQualityStats(def, effSupQuality, 'Support', supSock.qualBonus, supCmods,
         Boolean((chosen.def.minionBase || chosen.def.id === "poe1_raisespectre") && (chosen.def.modFlags & ModFlag.Attack) === 0));
+    }
+    if (minionSkillMods) {
+      groupMinionDb.separateInheritedDamageMultipliers();
+      for (const [, mods] of minionSkillMods.entriesByPrefix('')) groupMinionDb.addMods(mods);
     }
     if (build.game === 'poe1' && slotItem && spellTotemEffLevel === undefined) {
       for (const rawL of [...slotItem.implicits, ...slotItem.explicits]) {

@@ -130,6 +130,24 @@ function dmgModName(raw?: string): string {
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
+    pattern: /^Minions convert (\d+)% of (Physical|Lightning|Cold|Fire) Damage to (Lightning|Cold|Fire|Chaos) Damage$/i,
+    build: (m, src) => [mkMod('Minion' + capFirst(m[2]!) + 'DamageConvertTo' + capFirst(m[3]!), 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Damaging Ailments inflicted by Minions deal damage (\d+)% Faster$/i,
+    build: (m, src) => [mkMod('MinionAilmentFaster', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^When you Warcry, you and nearby Allies gain Onslaught for 4 seconds$/i,
+    build: (_, src) => ['Onslaught', 'MinionOnslaught'].map(name => ({
+      ...mkMod(name, 'FLAG', true, src), tags: [{ type: 'Condition' as const, var: 'UsedWarcryRecently' }],
+    })),
+  },
+  {
+    pattern: /^Auras from your Skills which affect Allies also affect Enemies$/i,
+    build: (_, src) => [mkMod('AllyAurasAffectEnemies', 'FLAG', true, src)],
+  },
+  {
     pattern: /^Increases and reductions to Maximum Life also apply to Maximum Rage at (\d+)% Value$/i,
     build: (m, src) => [mkMod('LifeIncAppliesToMaximumRagePct', 'BASE', Number(m[1]), src)],
   },

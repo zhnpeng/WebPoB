@@ -180,6 +180,57 @@ function normalizedModifierGolden(
 
 export const ORACLE_BENCHMARKS: OracleBenchmarkCase[] = [
   {
+    id: 'poe1_arakaali_squire_raise_spiders',
+    title: "PoE 1 — Arakaali's Fang and The Squire with six supports for Raise Spiders",
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" mainSocketGroup="2"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes=""/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Weapon 2">
+      <Gem skillId="SupportWitheringTouch" nameSpec="Withering Touch" level="21" quality="20" enabled="true"/>
+      <Gem skillId="SupportUnboundAilments" nameSpec="Unbound Ailments" level="21" quality="20" enabled="true"/>
+      <Gem skillId="SupportDamageOnFullLife" nameSpec="Damage on Full Life" level="21" quality="20" enabled="true"/>
+      <Gem skillId="SupportGreaterMultistrike" nameSpec="Greater Multistrike" level="4" quality="11" enabled="true"/>
+      <Gem skillId="SupportMinionDamage" nameSpec="Minion Damage" level="21" quality="20" enabled="true"/>
+      <Gem skillId="SupportPredator" nameSpec="Predator" level="21" quality="20" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" slot="Weapon 1" source="Item:1:Arakaali&apos;s Fang, Fiend Dagger" includeInFullDPS="true" groupCount="20">
+      <Gem skillId="RaiseSpiders" nameSpec="Raise Spiders" fromItem="true" level="1" quality="0" enabled="true" count="20" skillMinion="SpiderMinion" skillMinionSkill="1"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Arakaali&apos;s Fang
+Fiend Dagger
+Sockets: G-B-B
+Implicits: 0
+Trigger Level 1 Raise Spiders on Kill
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+The Squire
+Elegant Round Shield
+Sockets: R-G-B
+Implicits: 0
+Has 3 Sockets
++8% to Quality of Socketed Support Gems
+Socketed Support Gems can also Support Skills from your Main Hand
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 2" itemId="2"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="enemyLevel" number="84"/>
+    <Input name="enemyArmour" number="0"/>
+    <Input name="deathmarkDeathmarkActive" boolean="true"/>
+    <Input name="minionsConditionFullLife" boolean="true"/>
+    <Input name="multiplierWitheredStackCount" number="15"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
     id: 'poe2_legacy_05_reused_node_20677',
     title: 'PoE 2 0.5 — For the Jugular historical anoint attributes and critical bonus',
     game: 'poe2',

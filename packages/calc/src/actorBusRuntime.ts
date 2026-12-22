@@ -7,7 +7,7 @@ import { ModDB } from './modDb.js';
 export function isMinionSupportCombatStat(name: string, game: GameId): boolean {
   if (name === 'DamageGainIsOnlyCold') return true;
   return /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|.*DotMultiplier|DotMultiplier|.*Ailment.*|PoisonChance|BleedChance|IgniteChance|(?:Skill)?(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|NonChaos)?DamageGainAs.*|(?:Skill)?(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|NonChaos)?DamageConvertTo.*|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|RepeatCount|Multistrike.*|ProjectileCount|ChainCount.*|PierceChance|Cannot(?:Crit|Ignite|Freeze|Shock|Poison|Bleed)|DealNo(?:Physical|Fire|Cold|Lightning|Chaos|Elemental|Non.*))$/i.test(name)
-    || (game === 'poe1' && /^Repeat/.test(name))
+    || (game === 'poe1' && /^(?:Repeat|Duration$|SkillDuration$|EnemyPoisonDuration$|PoisonDuration$)/.test(name))
     || (game === 'poe2' && /^(?:Min|Max)(?:Physical|Fire|Cold|Lightning|Chaos)?Damage$/.test(name));
 }
 
@@ -449,7 +449,7 @@ export function routeModToActorBuses(
 ): 'player' | 'enemy' | 'minion' {
   const { target, game = 'poe1' } = opts;
 
-  if (game === 'poe1' && ['MinionDamageAppliesToPlayer', 'MinionDamageAppliesToPlayerPct',
+  if (game === 'poe1' && ['MinionDuration', 'MinionDamageAppliesToPlayer', 'MinionDamageAppliesToPlayerPct',
     'MinionAttackSpeedAppliesToPlayer'].includes(mod.name)) {
     buses.playerDb.addMod(mod);
     return 'player';

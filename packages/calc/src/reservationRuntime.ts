@@ -1205,6 +1205,10 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       }
     }
 
+    if (build.game === 'poe1' && isAura && appliesToMinions && playerDb.flag('AllyAurasAffectEnemies')) {
+      enemyDb.addMods(minionMods);
+    }
+
     // Track active canonical aura names for Watcher's Eye & condition evaluation (incl. Heralds for Coming Calamity!)
     const auraKey = cand.canonicalAuraName ?? (isAura || isHerald ? def.name.en : null);
     if (auraKey) {

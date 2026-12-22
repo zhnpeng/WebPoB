@@ -49,6 +49,8 @@ export interface AuthenticDotInput {
   critChancePct?: number;
   /** Total critical strike multiplier percentage (e.g. 150 in PoE 1, 200 in PoE 2). */
   critMultiplierPct?: number;
+  /** Minion actors have their own crit bonus and skill-level repeat modifiers. */
+  isMinion?: boolean;
   /** Raw pre-override PoE 1 critical strike multiplier percentage (used by Perfect Agony). */
   rawCritMultiplierPct?: number;
   /** Hits per skill use (default 1; e.g. 2 for Double Strike or multi-proj shotguns). */
@@ -387,6 +389,8 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     const dtPackets = input.baseDamagePacketsByType?.[dt];
     if (dtPackets !== undefined) {
       let total = 0;
+      let minRoll = 0;
+      let maxRoll = 0;
       for (const [pktMask, [pMin, pMax]] of dtPackets.entries()) {
         if (pMin <= 0 && pMax <= 0) continue;
         const rollTypes = DAMAGE_TYPES.filter((type) => (pktMask & DMG_BIT[type]) !== 0);
@@ -411,8 +415,13 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         names.push(...ailmentStatNames);
         const inc = skillDb.sum('INC', names, ailmentDamageFlags, ailKw);
         const more = skillDb.more(names, ailmentDamageFlags, ailKw);
-        total += pktBase * Math.max(0, 1 + inc / 100) * more;
+        const factor = Math.max(0, 1 + inc / 100) * more;
+        total += pktBase * factor;
+        minRoll += rMin * factor;
+        maxRoll += rMax * factor;
       }
+      // CalcDamage rounds the final type once after all conversion paths merge.
+      if (input.isMinion) return Math.round(minRoll) * (1 - rollFrac) + Math.round(maxRoll) * rollFrac;
       return total;
     }
     const baseVal = getPoe1ScaledBaseForAilment(dt, rollFrac);
@@ -464,7 +473,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
         const total =
           skillDb.sum('BASE', 'DotMultiplier', ailmentDamageFlags, ailKw) +
           skillDb.sum('BASE', typeMultiStats, ailmentDamageFlags, ailKw) +
-          (isCrit ? 50 + legacyCritMultiDegenBonus + skillDb.sum('BASE', 'CritAilmentDotMultiplier', ailmentDamageFlags, ailKw) : 0);
+          (isCrit ? (input.isMinion ? 30 : 50) + legacyCritMultiDegenBonus + skillDb.sum('BASE', 'CritAilmentDotMultiplier', ailmentDamageFlags, ailKw) : 0);
         return Math.max(0, 1 + total / 100);
       });
     const nonCritMulti = evalMulti(false);
@@ -602,6 +611,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             'DamagingAilmentDuration',
             'DurationofDamagingAilmentsDuration',
             'Duration',
+            'SkillDuration',
           ]
         : [
             'PoisonDuration',
@@ -851,7 +861,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
             nonCritScaledBase * nonCritMulti,
             critScaledBase * critMulti,
           );
-          const poisonRepeatMult = cannotPoisonAlreadyPoisoned
+          const poisonRepeatMult = input.isMinion && !cannotPoisonAlreadyPoisoned ? 1 : cannotPoisonAlreadyPoisoned
             ? finalRepeatAilmentMult
             : avgRepeatAilmentMult;
           singleStackPoisonDps =

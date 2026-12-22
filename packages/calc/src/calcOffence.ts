@@ -626,7 +626,9 @@ export function computeGroupOffence(
         addMinionMod('Damage', 'MORE', 4 * charges);
       }
       if (raw.minionbuffChaoticMight) addMinionMod('PhysicalDamageGainAsChaos', 'BASE', 30);
-      if (raw.minionBuffOnslaught) addMinionMod('Speed', 'INC', 20);
+      if (raw.minionBuffOnslaught || groupMinionDb.flag('Onslaught')) {
+        addMinionMod('Speed', 'INC', Math.floor(20 * (1 + groupMinionDb.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf']) / 100)));
+      }
       if (raw.minionbuffUnholyMight && !groupMinionDb.flag('UnholyMight')) {
         addMinionMod('PhysicalDamageConvertToChaos', 'BASE', 100);
       }
