@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BOSS_SKILL_PRESETS,
+  buildEnemyHitConfigPatchFromPreset,
+  findBossSkillPreset,
+  getBossPresetGroupsForGame,
+  getBossSkillPresetsForGame,
+  resolvePresetDamageForRollMode,
+  SURVIVE_LAB_RAW_INPUT_KEYS,
+} from './bossSkillPresets.js';
+
+describe('bossSkillPresets & Survive Lab contract', () => {
+  it('provides unique preset IDs, valid min<=avg<=max damage ranges, and pure Chinese zh/zhTw copy', () => {
+    const seen = new Set<string>();
+    for (const preset of BOSS_SKILL_PRESETS) {
+      expect(seen.has(preset.id), `duplicate preset id: ${preset.id}`).toBe(false);
+      seen.add(preset.id);
+
+      // No multi-letter English leakage in zh / zhTw copy (enforced by defenceSidebarConfig.test.ts)
+      for (const field of [preset.name, preset.bossName, preset.summary]) {
+        if (!field) continue;
+        expect(field.zh, `${preset.id} zh`).not.toMatch(/[a-z]{2,}|\[\w+\|/i);
+        if (field.zhTw) {
+          expect(field.zhTw, `${preset.id} zhTw`).not.toMatch(/[a-z]{2,}|\[\w+\|/i);
+        }
+      }
+
+      if (preset.damageRange) {
+        const minDmg = resolvePresetDamageForRollMode(preset, 'Min');
+        const avgDmg = resolvePresetDamageForRollMode(preset, 'Average');
+        const maxDmg = resolvePresetDamageForRollMode(preset, 'Max');
+        for (const dt of ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+          expect(minDmg[dt], `${preset.id} ${dt} min<=avg`).toBeLessThanOrEqual(avgDmg[dt]);
+          expect(avgDmg[dt], `${preset.id} ${dt} avg<=max`).toBeLessThanOrEqual(maxDmg[dt]);
+        }
+      }
+    }
+  });
+
+  it('groups PoE 1 and PoE 2 presets by boss with Normal and Uber variants', () => {
+    const poe1Groups = getBossPresetGroupsForGame('poe1');
+    const poe2Groups = getBossPresetGroupsForGame('poe2');
+    expect(poe1Groups.length).toBeGreaterThanOrEqual(6);
+    expect(poe2Groups.length).toBeGreaterThanOrEqual(4);
+    expect(poe1Groups.find((g) => g.bossId === 'shaper')?.normalPresets.length).toBeGreaterThanOrEqual(2);
+    expect(poe1Groups.find((g) => g.bossId === 'shaper')?.uberPresets.length).toBeGreaterThanOrEqual(2);
+    expect(poe2Groups.find((g) => g.bossId === 'poe2_arbiter')?.allPresets.length).toBeGreaterThanOrEqual(3);
+    expect(getBossSkillPresetsForGame('poe1')[0]?.id).toBe('shaper_slam');
+  });
+
+  it('clears Survive Lab controls on Reset while preserving unrelated rawInputs', () => {
+    const raw: Record<string, string | number | boolean> = {
+      unrelatedFlag: true,
+      ...Object.fromEntries(SURVIVE_LAB_RAW_INPUT_KEYS.map((k) => [k, 1])),
+    };
+    const shaper = buildEnemyHitConfigPatchFromPreset(raw, findBossSkillPreset('poe1', 'shaper_ball')!, {
+      enemyLevel: 84,
+      enemyIsBoss: 'Pinnacle',
+    });
+    expect(shaper.rawInputs?.enemyHitCount).toBe(1);
+    const reset = buildEnemyHitConfigPatchFromPreset(shaper.rawInputs, null);
+    expect(reset).toEqual({
+      enemyLevel: 84,
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: { unrelatedFlag: true },
+    });
+  });
+});

@@ -950,18 +950,52 @@ export interface GameRuleset {
   equipmentSlots: EquipmentSlotId[];
 }
 
+export type StatBreakdownSectionId =
+  | 'offence_hit'
+  | 'offence_speed'
+  | 'offence_crit'
+  | 'offence_ailment'
+  | 'offence_cost'
+  | 'res_attributes'
+  | 'res_life'
+  | 'res_mana'
+  | 'res_es'
+  | 'res_ward_guard'
+  | 'def_resist'
+  | 'def_armour'
+  | 'def_evasion'
+  | 'def_block_suppress'
+  | 'def_charges_flasks'
+  | 'def_ailments_stun'
+  | 'def_damage_taken';
+
+export interface StatBreakdownFormulaStep {
+  id: string;
+  label: string;
+  labelZh: string;
+  labelZhTw?: string;
+  /** Pre-formatted numeric or algebraic expression value (e.g. `"83% (167%)"`, `"×0.50"`, `"6,142"`). */
+  value: string;
+  /** Optional algebraic operator preceding this step (`'+' | '−' | '×' | '÷' | '→' | '='`). */
+  op?: '+' | '−' | '×' | '÷' | '→' | '=';
+}
+
 export interface StatBreakdownRow {
   label: string;
   labelZh: string;
   labelZhTw?: string;
   /** Optional grouping category for the Calcs Breakdown inspector (`offence` vs `defence`). */
   category?: 'offence' | 'defence';
+  /** Optional fine-grained workbench section ID for 3-pane Calcs navigation. */
+  section?: StatBreakdownSectionId;
   /** Optional display unit hint for total/base formatting in Calcs Breakdown UI. */
   unit?: '%' | 'x' | '/s' | 'count' | '';
   /** Optional concise contextual explanation (e.g. sheet vs effective crit, accuracy vs enemy evasion). */
   note?: string;
   noteZh?: string;
   noteZhTw?: string;
+  /** Optional step-by-step algebraic formula breakdown for the provenance inspector. */
+  formulaSteps?: StatBreakdownFormulaStep[];
   base: number;
   incPct: number;
   moreMultiplier: number;
@@ -1161,6 +1195,34 @@ export type DefenceDamageType = 'Physical' | 'Fire' | 'Cold' | 'Lightning' | 'Ch
 
 export type EnemyDamageCategory = 'Average' | 'Melee' | 'Projectile' | 'Spell' | 'SpellProjectile';
 
+export type EnemyDamageRollMode = 'Average' | 'Min' | 'Max';
+
+export type EnemyCritMode = 'Average' | 'Never' | 'Always';
+
+export type PlayerSelfCurseId =
+  | 'None'
+  | 'Vulnerability'
+  | 'ElementalWeakness'
+  | 'Flammability'
+  | 'Frostbite'
+  | 'Conductivity'
+  | 'Despair'
+  | 'TemporalChains';
+
+export interface MultiHitSimulationStep {
+  /** 1-based hit index (`1..hitCount`). */
+  hitIndex: number;
+  incomingRaw: number;
+  damageTaken: number;
+  nightguardReservedOnHit?: number;
+  wardRemaining: number;
+  guardRemaining: number;
+  esRemaining: number;
+  manaRemaining: number;
+  lifeRemaining: number;
+  survived: boolean;
+}
+
 export interface DefenceMitigationSourceEntry {
   source: string;
   value: number;
@@ -1218,25 +1280,64 @@ export interface DefenceDamageTypeBreakdown {
   totalTakenMult: number;
   /** Post-mitigation hit damage of this type for the current simulated hit. */
   finalTaken: number;
-  /** Maximum single hit of this original damage type that the character can survive. */
+  /** Maximum single hit of this original damage type that the character can survive (non-crit baseline). */
   maxHitTaken: number;
+  /** Maximum survivable single hit of this damage type under the active `critMode` (e.g. Always Crit). */
+  effectiveMaxHitTaken?: number;
   /** DoT damage taken multiplier for this type. */
   dotTakenMult: number;
   /** Effective DoT pool against this type. */
   dotEhp: number;
+  /** Optional step-by-step mitigation derivation steps for the Inspector. */
+  formulaSteps?: StatBreakdownFormulaStep[];
 }
 
 export interface DefenceHitSimulationSummary {
   category: EnemyDamageCategory;
   isCustomHit: boolean;
   presetId: string;
+  /** Active incoming damage roll mode (`Average` | `Min` | `Max`). */
+  rollMode?: EnemyDamageRollMode;
+  /** Active enemy critical strike evaluation mode (`Average` | `Never` | `Always`). */
+  critMode?: EnemyCritMode;
+  /** Number of consecutive hits simulated (`1..20`, default `1`). */
+  hitCount?: number;
+  /** Time interval in seconds between consecutive hits when `hitCount > 1`. */
+  hitIntervalSec?: number;
+  /** Whether inter-hit Life / ES / Mana regeneration is applied between hits in multi-hit simulation. */
+  includeInterHitRecovery?: boolean;
   /** Average enemy crit damage multiplier applied to simulated incoming hits (e.g. 1.015 for 5% crit / +30% extra). Max Hit Taken is solved for non-crit hits. */
   enemyCritEffect?: number;
   totalIncomingRaw: number;
   totalMitigatedDamage: number;
   overallMitigationPct: number;
   survivesSingleHit: boolean;
+  /** True when the character survives all `hitCount` consecutive hits. */
+  survivesAllHits?: boolean;
+  /** Number of full hits survived in the `1..hitCount` sequence (`0..hitCount`). */
+  hitsSurvived?: number;
+  /** Expected number of enemy hits survived before death (incorporating Evasion, Dodge, Block, Suppression, Deflection). */
+  expectedHitsBeforeDeath?: number;
+  /** Probability % that an enemy hit misses or is avoided before damage pools (Evasion/Dodge/Block). */
+  enemyMissChancePct?: number;
+  /** Expected post-avoidance & post-mitigation damage taken as % of raw incoming damage (`0..100+`). */
+  unmitigatedDamagePct?: number;
+  /** Estimated seconds before death against sustained hits at `hitIntervalSec` (incorporating avoidance & recovery). */
+  timeBeforeDeathSec?: number;
+  /** Active avoidance & block layer percentages applied to `category` (and preset flags). */
+  avoidanceSummary?: {
+    evadePct: number;
+    dodgePct: number;
+    blockPct: number;
+    suppressPct: number;
+    deflectPct?: number;
+    cannotBeEvaded?: boolean;
+    cannotBeBlocked?: boolean;
+    cannotBeSuppressed?: boolean;
+  };
   pools: {
+    nightguardBefore?: number;
+    nightguardRemaining?: number;
     wardBefore: number;
     wardRemaining: number;
     guardBefore: number;
@@ -1249,6 +1350,8 @@ export interface DefenceHitSimulationSummary {
     lifeRemaining: number;
     lifeRemainingPct: number;
   };
+  /** Step-by-step pool trajectory across `1..hitCount` consecutive hits. */
+  multiHitSteps?: MultiHitSimulationStep[];
   weakestMaxHitType: DefenceDamageType;
   /** Ordered: Physical, Fire, Cold, Lightning, Chaos. */
   byType: DefenceDamageTypeBreakdown[];
@@ -1265,10 +1368,16 @@ export interface CalcDefenceOutput {
   /** Elemental Penetration % bonus granted by Crystallised Omniscience (PoE 1). */
   omnisciencePenBonus?: number;
   life: number;
+  lifeReserved?: number;
+  lifeReservedPct?: number;
   lifeUnreserved: number;
   lifeRegen: number;
+  lifeDegen?: number;
+  netLifeRegen?: number;
   energyShield: number;
   esRegen: number;
+  esDegen?: number;
+  netEsRegen?: number;
   /** Energy Shield recharge recovery per second (0 when ES is 0, recharge disabled, or Eternal Youth redirects to Life). */
   esRecharge?: number;
   /** Seconds before Energy Shield recharge begins after taking damage (base 2.0s in PoE 1, 4.0s in PoE 2). */
@@ -1276,11 +1385,17 @@ export interface CalcDefenceOutput {
   /** Life recharge recovery per second when Eternal Youth / EnergyShieldRechargeAppliesToLife is active. */
   lifeRecharge?: number;
   ward?: number;
+  /** PoE 1 active Guard skill absorption pool (Molten Shell / Steelskin / Arcane Cloak). */
+  poe1GuardPool?: number;
+  /** PoE 1 active Guard skill damage absorption rate % (e.g. 75 for Molten Shell, 70 for Steelskin, 64 for Arcane Cloak). */
+  poe1GuardAbsorbPct?: number;
   /** PoE 2 Guard hit absorption pool (max across manual/flask sources, capped at 200% of Life or ES). */
   guard?: number;
   /** PoE 2 maximum Guard cap (200% of maximum Life, or 200% of maximum ES with Decree of Flight). */
   maxGuard?: number;
   mana: number;
+  manaReserved?: number;
+  manaReservedPct?: number;
   manaUnreserved: number;
   manaRegen: number;
   spirit: number;
@@ -1311,11 +1426,19 @@ export interface CalcDefenceOutput {
   dotCannotBypassEs?: boolean;
   evasion: number;
   evadeChance: number;
+  enemyAccuracy?: number;
+  attackDodgeChance?: number;
+  spellDodgeChance?: number;
   deflectionRating?: number;
   deflectChance?: number;
+  deflectEffectPct?: number;
   blockChance: number;
+  maxBlockChance?: number;
   spellBlockChance: number;
+  maxSpellBlockChance?: number;
+  blockEffectPct?: number;
   spellSuppressionChance: number;
+  spellSuppressionEffectPct?: number;
   fireResist: number;
   fireResistOvercap: number;
   fireMaxResist: number;
@@ -1337,15 +1460,34 @@ export interface CalcDefenceOutput {
   maxLightningHitTaken?: number;
   maxChaosHitTaken?: number;
   lifeLeechRate?: number;
+  manaLeechRate?: number;
   esLeechRate?: number;
-  /** Player elemental ailment avoidance chances (0–100) and strict immunity flags (e.g. PoE 2 Crystallised Immunities). */
+  lifeRecoupPct?: number;
+  manaRecoupPct?: number;
+  esRecoupPct?: number;
+  /** Player elemental, physical, chaos & stun avoidance chances (0–100) and strict immunity flags. */
   igniteAvoidChance?: number;
   shockAvoidChance?: number;
   chillAvoidChance?: number;
+  freezeAvoidChance?: number;
+  bleedAvoidChance?: number;
+  poisonAvoidChance?: number;
+  stunAvoidChance?: number;
   igniteImmune?: boolean;
   shockImmune?: boolean;
   chillImmune?: boolean;
-  /** Per-damage-type layered mitigation breakdown and single-hit survival simulation. */
+  freezeImmune?: boolean;
+  bleedImmune?: boolean;
+  poisonImmune?: boolean;
+  corruptedBloodImmune?: boolean;
+  stunImmune?: boolean;
+  curseEffectOnSelfPct?: number;
+  shockEffectOnSelfPct?: number;
+  maxEnduranceCharges?: number;
+  maxFrenzyCharges?: number;
+  maxPowerCharges?: number;
+  maxRage?: number;
+  /** Per-damage-type layered mitigation breakdown and single/multi-hit survival simulation. */
   mitigationBreakdown?: DefenceHitSimulationSummary;
 }
 

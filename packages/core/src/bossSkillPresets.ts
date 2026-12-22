@@ -1,14 +1,24 @@
-import type { BuildConfig, EnemyDamageCategory, GameId, LocalizedText } from './types.js';
+import type {
+  BuildConfig,
+  DefenceDamageType,
+  EnemyDamageCategory,
+  EnemyDamageRollMode,
+  GameId,
+  LocalizedText,
+} from './types.js';
 
 export interface BossSkillPreset {
   id: string;
   game: GameId;
+  /** Canonical boss grouping key for the Survive Lab Boss selector (e.g. `'shaper'`, `'sirus'`, `'poe2_arbiter'`). */
+  bossId?: string;
   name: LocalizedText;
   bossName: LocalizedText;
   isUber?: boolean;
   enemyLevel: number;
   enemyIsBoss: BuildConfig['enemyIsBoss'];
   enemyDamageType: EnemyDamageCategory;
+  /** Midpoint / average hit damage per damage type (used when `rollMode === 'Average'`). */
   damage: {
     Physical: number;
     Fire: number;
@@ -16,6 +26,8 @@ export interface BossSkillPreset {
     Lightning: number;
     Chaos: number;
   };
+  /** Optional `[min, max]` roll bounds per damage type (used when `rollMode === 'Min'` or `'Max'`). */
+  damageRange?: Partial<Record<DefenceDamageType, [number, number]>>;
   penetration?: {
     PhysicalOverwhelm?: number;
     Fire?: number;
@@ -23,6 +35,31 @@ export interface BossSkillPreset {
     Lightning?: number;
     Chaos?: number;
   };
+  /** Base enemy skill critical strike chance % (defaults to 5% when omitted, or 0 for non-critting mechanics). */
+  critChance?: number;
+  /** Base enemy critical strike extra damage bonus % (defaults to +30%). */
+  critDamageBonus?: number;
+  /** Recommended multi-hit burst count in Survive Lab (e.g. 3 Shaper Balls, 4 Die Beam ticks). */
+  defaultHitCount?: number;
+  /** Interval in seconds between consecutive hits in a multi-hit burst. */
+  hitIntervalSec?: number;
+  /** True when this boss skill cannot be evaded (e.g. slams and spells). */
+  cannotBeEvaded?: boolean;
+  /** True when this boss skill cannot be blocked (e.g. Atziri Flameblast, Sirus Meteor, Maven Memory Game). */
+  cannotBeBlocked?: boolean;
+  /** True when this boss skill cannot be spell-suppressed. */
+  cannotBeSuppressed?: boolean;
+  /** Concise player-facing mechanics tag/summary (Note: `zh` / `zhTw` must avoid multi-letter ASCII words). */
+  summary?: LocalizedText;
+}
+
+export interface BossPresetGroup {
+  bossId: string;
+  game: GameId;
+  bossName: LocalizedText;
+  normalPresets: BossSkillPreset[];
+  uberPresets: BossSkillPreset[];
+  allPresets: BossSkillPreset[];
 }
 
 export const ENEMY_HIT_RAW_INPUT_KEYS = [
@@ -40,6 +77,21 @@ export const ENEMY_HIT_RAW_INPUT_KEYS = [
   'enemyChaosPen',
 ] as const;
 
+export const SURVIVE_LAB_RAW_INPUT_KEYS = [
+  'enemyHitRollMode',
+  'enemyHitCritMode',
+  'enemyHitCount',
+  'enemyHitIntervalSec',
+  'enemyHitIncludeRecovery',
+  'simMapMinusMaxRes',
+  'simMapPhysAsExtraEle',
+  'simEnemyCritChanceInc',
+  'simEnemyCritMultiBonus',
+  'simPlayerShocked',
+  'simPlayerShockVal',
+  'simPlayerCurse',
+] as const;
+
 export const INTERNAL_PRESET_SAVED_KEYS = [
   '_prePresetEnemyLevel',
   '_prePresetEnemyIsBoss',
@@ -48,8 +100,10 @@ export const INTERNAL_PRESET_SAVED_KEYS = [
 
 export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
   // ── Path of Exile 1 Iconic Boss Skills (aligned with standard endgame hit profiles) ──
+  // 1. The Shaper
   {
     id: 'shaper_slam',
+    bossId: 'shaper',
     game: 'poe1',
     name: { en: 'Shaper Slam', zh: '塑界者猛击', zhTw: '塑界者猛擊' },
     bossName: { en: 'The Shaper', zh: '塑界者', zhTw: '塑界者' },
@@ -57,9 +111,17 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Melee',
     damage: { Physical: 16120, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [13433, 18807] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeEvaded: true,
+    summary: { en: 'Heavy Melee Slam · Cannot be Evaded', zh: '近战重击 · 必中无法闪避', zhTw: '近戰重擊 · 必中無法閃避' },
   },
   {
     id: 'uber_shaper_slam',
+    bossId: 'shaper',
     game: 'poe1',
     name: { en: 'Uber Shaper Slam', zh: '终极塑界者猛击', zhTw: '終極塑界者猛擊' },
     bossName: { en: 'Uber Shaper', zh: '终极塑界者', zhTw: '終極塑界者' },
@@ -68,9 +130,17 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Melee',
     damage: { Physical: 27404, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [22837, 31971] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.8,
+    cannotBeEvaded: true,
+    summary: { en: 'Uber Melee Slam · Cannot be Evaded', zh: '终极近战重击 · 必中无法闪避', zhTw: '終極近戰重擊 · 必中無法閃避' },
   },
   {
     id: 'shaper_ball',
+    bossId: 'shaper',
     game: 'poe1',
     name: { en: 'Shaper Ball', zh: '塑界者冰球', zhTw: '塑界者冰球' },
     bossName: { en: 'The Shaper', zh: '塑界者', zhTw: '塑界者' },
@@ -78,10 +148,17 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'SpellProjectile',
     damage: { Physical: 0, Fire: 0, Cold: 8686, Lightning: 0, Chaos: 0 },
+    damageRange: { Cold: [7817, 9555] },
     penetration: { Cold: 25 },
+    critChance: 6,
+    critDamageBonus: 30,
+    defaultHitCount: 3,
+    hitIntervalSec: 0.35,
+    summary: { en: '25% Cold Pen · 3-Orb Volley', zh: '25% 冰霜穿透 · 三连冰球', zhTw: '25% 冰冷穿透 · 三連冰球' },
   },
   {
     id: 'uber_shaper_ball',
+    bossId: 'shaper',
     game: 'poe1',
     name: { en: 'Uber Shaper Ball', zh: '终极塑界者冰球', zhTw: '終極塑界者冰球' },
     bossName: { en: 'Uber Shaper', zh: '终极塑界者', zhTw: '終極塑界者' },
@@ -90,10 +167,19 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'SpellProjectile',
     damage: { Physical: 0, Fire: 0, Cold: 14766, Lightning: 0, Chaos: 0 },
+    damageRange: { Cold: [13289, 16243] },
     penetration: { Cold: 40 },
+    critChance: 6,
+    critDamageBonus: 30,
+    defaultHitCount: 3,
+    hitIntervalSec: 0.3,
+    summary: { en: '40% Cold Pen · 3-Orb Uber Volley', zh: '40% 冰霜穿透 · 终极三连冰球', zhTw: '40% 冰冷穿透 · 終極三連冰球' },
   },
+
+  // 2. Atziri
   {
     id: 'atziri_flameblast',
+    bossId: 'atziri',
     game: 'poe1',
     name: { en: 'Atziri Flameblast', zh: '阿兹里烈焰爆破', zhTw: '阿茲里烈焰爆破' },
     bossName: { en: 'Atziri', zh: '阿兹里', zhTw: '阿茲里' },
@@ -101,10 +187,59 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Guardian',
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 13572, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [11536, 15608] },
     penetration: { Fire: 10 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeBlocked: true,
+    summary: { en: '10% Fire Pen · Unblockable Spell', zh: '10% 火焰穿透 · 无法格挡', zhTw: '10% 火焰穿透 · 無法格擋' },
   },
   {
+    id: 'uber_atziri_flameblast',
+    bossId: 'atziri',
+    game: 'poe1',
+    name: { en: 'Uber Atziri Double Flameblast', zh: '终极阿兹里双生烈焰爆破', zhTw: '終極阿茲里雙生烈焰爆破' },
+    bossName: { en: 'Uber Atziri', zh: '终极阿兹里', zhTw: '終極阿茲里' },
+    isUber: true,
+    enemyLevel: 83,
+    enemyIsBoss: 'Guardian',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 0, Fire: 24430, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [20766, 28094] },
+    penetration: { Fire: 20 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 2,
+    hitIntervalSec: 0.2,
+    cannotBeBlocked: true,
+    summary: { en: '20% Fire Pen · Twin Unblockable Blast', zh: '20% 火焰穿透 · 双重叠爆无法格挡', zhTw: '20% 火焰穿透 · 雙重疊爆無法格擋' },
+  },
+  {
+    id: 'uber_atziri_storm_call',
+    bossId: 'atziri',
+    game: 'poe1',
+    name: { en: 'Uber Atziri Empowered Storm Call', zh: '终极阿兹里强化风暴呼唤', zhTw: '終極阿茲里強化風暴呼喚' },
+    bossName: { en: 'Uber Atziri', zh: '终极阿兹里', zhTw: '終極阿茲里' },
+    isUber: true,
+    enemyLevel: 83,
+    enemyIsBoss: 'Guardian',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 0, Fire: 0, Cold: 0, Lightning: 11800, Chaos: 0 },
+    damageRange: { Lightning: [8850, 14750] },
+    penetration: { Lightning: 10 },
+    critChance: 6,
+    critDamageBonus: 30,
+    defaultHitCount: 3,
+    hitIntervalSec: 0.35,
+    summary: { en: '10% Lightning Pen · Multi-Strike Call', zh: '10% 闪电穿透 · 连续落雷', zhTw: '10% 閃電穿透 · 連續落雷' },
+  },
+
+  // 3. Sirus
+  {
     id: 'sirus_meteor',
+    bossId: 'sirus',
     game: 'poe1',
     name: { en: 'Sirus Meteor', zh: '希鲁斯陨石', zhTw: '希魯斯隕石' },
     bossName: { en: 'Sirus', zh: '希鲁斯', zhTw: '希魯斯' },
@@ -112,9 +247,98 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
     damage: { Physical: 6851, Fire: 6851, Cold: 6851, Lightning: 6851, Chaos: 6851 },
+    damageRange: {
+      Physical: [5823, 7879],
+      Fire: [5823, 7879],
+      Cold: [5823, 7879],
+      Lightning: [5823, 7879],
+      Chaos: [5823, 7879],
+    },
+    critChance: 0,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.5,
+    cannotBeBlocked: true,
+    cannotBeSuppressed: true,
+    summary: { en: '5-Type Mixed Hit · Unblockable & Unsuppressable', zh: '五系混合巨额来伤 · 无法格挡与压制', zhTw: '五系混合巨額來傷 · 無法格擋與壓抑' },
   },
   {
+    id: 'uber_sirus_meteor',
+    bossId: 'sirus',
+    game: 'poe1',
+    name: { en: 'Uber Sirus Meteor', zh: '终极希鲁斯陨石', zhTw: '終極希魯斯隕石' },
+    bossName: { en: 'Uber Sirus', zh: '终极希鲁斯', zhTw: '終極希魯斯' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 11647, Fire: 11647, Cold: 11647, Lightning: 11647, Chaos: 11647 },
+    damageRange: {
+      Physical: [9900, 13394],
+      Fire: [9900, 13394],
+      Cold: [9900, 13394],
+      Lightning: [9900, 13394],
+      Chaos: [9900, 13394],
+    },
+    critChance: 0,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.5,
+    cannotBeBlocked: true,
+    cannotBeSuppressed: true,
+    summary: { en: 'Uber 5-Type Meteor · Unblockable & Unsuppressable', zh: '终极五系陨石 · 无法格挡与压制', zhTw: '終極五系隕石 · 無法格擋與壓抑' },
+  },
+  {
+    id: 'sirus_die_beam',
+    bossId: 'sirus',
+    game: 'poe1',
+    name: { en: 'Sirus Die Beam', zh: '希鲁斯湮灭射线', zhTw: '希魯斯湮滅射線' },
+    bossName: { en: 'Sirus', zh: '希鲁斯', zhTw: '希魯斯' },
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'SpellProjectile',
+    damage: { Physical: 1800, Fire: 1800, Cold: 1800, Lightning: 1800, Chaos: 0 },
+    damageRange: {
+      Physical: [1530, 2070],
+      Fire: [1530, 2070],
+      Cold: [1530, 2070],
+      Lightning: [1530, 2070],
+    },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 4,
+    hitIntervalSec: 0.2,
+    summary: { en: '4-Pulse Rapid Multi-Element Beam', zh: '四段高频物理与三元素连射', zhTw: '四段高頻物理與三元素連射' },
+  },
+  {
+    id: 'uber_sirus_die_beam',
+    bossId: 'sirus',
+    game: 'poe1',
+    name: { en: 'Uber Sirus Die Beam', zh: '终极希鲁斯湮灭射线', zhTw: '終極希魯斯湮滅射線' },
+    bossName: { en: 'Uber Sirus', zh: '终极希鲁斯', zhTw: '終極希魯斯' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'SpellProjectile',
+    damage: { Physical: 2880, Fire: 2880, Cold: 2880, Lightning: 2880, Chaos: 0 },
+    damageRange: {
+      Physical: [2448, 3312],
+      Fire: [2448, 3312],
+      Cold: [2448, 3312],
+      Lightning: [2448, 3312],
+    },
+    penetration: { Fire: 10, Cold: 10, Lightning: 10 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 5,
+    hitIntervalSec: 0.18,
+    summary: { en: '10% Ele Pen · 5-Pulse Uber Beam', zh: '10% 元素穿透 · 五段终极连射', zhTw: '10% 元素穿透 · 五段終極連射' },
+  },
+
+  // 4. The Searing Exarch
+  {
     id: 'exarch_ball',
+    bossId: 'exarch',
     game: 'poe1',
     name: { en: 'Searing Exarch Ball', zh: '炽灼圣王火球', zhTw: '熾灼聖王火球' },
     bossName: { en: 'The Searing Exarch', zh: '炽灼圣王', zhTw: '熾灼聖王' },
@@ -122,9 +346,76 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 10800, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [9180, 12420] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 2,
+    hitIntervalSec: 0.35,
+    summary: { en: 'Rolling Magma Orb Phase · Pure Fire Spell', zh: '火球阵碰撞 · 纯火焰法术', zhTw: '火球陣碰撞 · 純火焰法術' },
   },
   {
+    id: 'uber_exarch_ball',
+    bossId: 'exarch',
+    game: 'poe1',
+    name: { en: 'Uber Searing Exarch Ball', zh: '终极炽灼圣王火球', zhTw: '終極熾灼聖王火球' },
+    bossName: { en: 'Uber Searing Exarch', zh: '终极炽灼圣王', zhTw: '終極熾灼聖王' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 0, Fire: 17280, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [14688, 19872] },
+    penetration: { Fire: 10 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 3,
+    hitIntervalSec: 0.3,
+    summary: { en: '10% Fire Pen · Uber Magma Orb Barrage', zh: '10% 火焰穿透 · 终极火球阵连撞', zhTw: '10% 火焰穿透 · 終極火球陣連撞' },
+  },
+  {
+    id: 'exarch_incineration',
+    bossId: 'exarch',
+    game: 'poe1',
+    name: { en: 'Exarch Incineration Slam', zh: '炽灼圣王焚灭重击', zhTw: '熾灼聖王焚滅重擊' },
+    bossName: { en: 'The Searing Exarch', zh: '炽灼圣王', zhTw: '熾灼聖王' },
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 4500, Fire: 13500, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [3825, 5175], Fire: [11475, 15525] },
+    penetration: { Fire: 15 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeBlocked: true,
+    summary: { en: '15% Fire Pen · Phys + Fire Unblockable Nova', zh: '15% 火焰穿透 · 物理与火焰焚灭新星', zhTw: '15% 火焰穿透 · 物理與火焰焚滅新星' },
+  },
+  {
+    id: 'uber_exarch_incineration',
+    bossId: 'exarch',
+    game: 'poe1',
+    name: { en: 'Uber Exarch Incineration Slam', zh: '终极炽灼圣王焚灭重击', zhTw: '終極熾灼聖王焚滅重擊' },
+    bossName: { en: 'Uber Searing Exarch', zh: '终极炽灼圣王', zhTw: '終極熾灼聖王' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 7200, Fire: 21600, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [6120, 8280], Fire: [18360, 24840] },
+    penetration: { Fire: 25 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeBlocked: true,
+    summary: { en: '25% Fire Pen · Uber Incineration Nova', zh: '25% 火焰穿透 · 终极焚灭新星', zhTw: '25% 火焰穿透 · 終極焚滅新星' },
+  },
+
+  // 5. The Eater of Worlds
+  {
     id: 'eater_beam',
+    bossId: 'eater',
     game: 'poe1',
     name: { en: 'Eater of Worlds Beam', zh: '灭界者射线', zhTw: '滅界者射線' },
     bossName: { en: 'The Eater of Worlds', zh: '灭界者', zhTw: '滅界者' },
@@ -132,10 +423,129 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 0, Cold: 0, Lightning: 14200, Chaos: 0 },
+    damageRange: { Lightning: [11360, 17040] },
     penetration: { Lightning: 20 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.5,
+    summary: { en: '20% Lightning Pen · High-Variance Beam', zh: '20% 闪电穿透 · 高浮动射线', zhTw: '20% 閃電穿透 · 高浮動射線' },
+  },
+  {
+    id: 'uber_eater_beam',
+    bossId: 'eater',
+    game: 'poe1',
+    name: { en: 'Uber Eater of Worlds Beam', zh: '终极灭界者射线', zhTw: '終極滅界者射線' },
+    bossName: { en: 'Uber Eater of Worlds', zh: '终极灭界者', zhTw: '終極滅界者' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 0, Fire: 0, Cold: 0, Lightning: 22720, Chaos: 0 },
+    damageRange: { Lightning: [18176, 27264] },
+    penetration: { Lightning: 30 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.5,
+    summary: { en: '30% Lightning Pen · Uber Lightning Beam', zh: '30% 闪电穿透 · 终极闪电射线', zhTw: '30% 閃電穿透 · 終極閃電射線' },
+  },
+  {
+    id: 'eater_hunger_slam',
+    bossId: 'eater',
+    game: 'poe1',
+    name: { en: 'Eater Hunger Slam', zh: '灭界者无厌猛击', zhTw: '滅界者無厭猛擊' },
+    bossName: { en: 'The Eater of Worlds', zh: '灭界者', zhTw: '滅界者' },
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Melee',
+    damage: { Physical: 15200, Fire: 0, Cold: 0, Lightning: 5200, Chaos: 0 },
+    damageRange: { Physical: [12920, 17480], Lightning: [4420, 5980] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.2,
+    cannotBeEvaded: true,
+    summary: { en: 'Phys + Lightning Slam · Cannot be Evaded', zh: '物理与闪电猛击 · 必中无法闪避', zhTw: '物理與閃電猛擊 · 必中無法閃避' },
+  },
+  {
+    id: 'uber_eater_hunger_slam',
+    bossId: 'eater',
+    game: 'poe1',
+    name: { en: 'Uber Eater Hunger Slam', zh: '终极灭界者无厌猛击', zhTw: '終極滅界者無厭猛擊' },
+    bossName: { en: 'Uber Eater of Worlds', zh: '终极灭界者', zhTw: '終極滅界者' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Melee',
+    damage: { Physical: 24320, Fire: 0, Cold: 0, Lightning: 8320, Chaos: 0 },
+    damageRange: { Physical: [20672, 27968], Lightning: [7072, 9568] },
+    penetration: { PhysicalOverwhelm: 15 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeEvaded: true,
+    summary: { en: '15% Overwhelm · Uber Phys + Lightning Slam', zh: '15% 物理碾压 · 终极无厌猛击', zhTw: '15% 物理壓制 · 終極無厭猛擊' },
+  },
+
+  // 6. The Maven
+  {
+    id: 'maven_cascade',
+    bossId: 'maven',
+    game: 'poe1',
+    name: { en: 'Maven Cascade of Pain', zh: '释界苦痛倾泻', zhTw: '釋界苦痛傾瀉' },
+    bossName: { en: 'The Maven', zh: '释界', zhTw: '釋界' },
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'SpellProjectile',
+    damage: { Physical: 3100, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [2635, 3565] },
+    critChance: 6,
+    critDamageBonus: 30,
+    defaultHitCount: 5,
+    hitIntervalSec: 0.22,
+    summary: { en: '5-Hit Rapid Physical Spell Volley', zh: '五连物理法术投射物齐射', zhTw: '五連物理法術投射物齊射' },
+  },
+  {
+    id: 'uber_maven_cascade',
+    bossId: 'maven',
+    game: 'poe1',
+    name: { en: 'Uber Maven Cascade of Pain', zh: '终极释界苦痛倾泻', zhTw: '終極釋界苦痛傾瀉' },
+    bossName: { en: 'Uber Maven', zh: '终极释界', zhTw: '終極釋界' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'SpellProjectile',
+    damage: { Physical: 5170, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [4395, 5945] },
+    critChance: 6,
+    critDamageBonus: 30,
+    defaultHitCount: 5,
+    hitIntervalSec: 0.2,
+    summary: { en: '5-Hit Uber Physical Spell Volley', zh: '终极五连物理法术投射物齐射', zhTw: '終極五連物理法術投射物齊射' },
+  },
+  {
+    id: 'maven_fireball',
+    bossId: 'maven',
+    game: 'poe1',
+    name: { en: 'Maven Stand Still Fireball', zh: '释界炽焰火球', zhTw: '釋界熾焰火球' },
+    bossName: { en: 'The Maven', zh: '释界', zhTw: '釋界' },
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'SpellProjectile',
+    damage: { Physical: 0, Fire: 11400, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [9690, 13110] },
+    penetration: { Fire: 15 },
+    critChance: 6,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.4,
+    summary: { en: '15% Fire Pen · Heavy Fire Projectile', zh: '15% 火焰穿透 · 高伤火焰投射物', zhTw: '15% 火焰穿透 · 高傷火焰投射物' },
   },
   {
     id: 'maven_memory_game',
+    bossId: 'maven',
     game: 'poe1',
     name: { en: 'Maven Memory Game', zh: '释界记忆游戏', zhTw: '釋界記憶遊戲' },
     bossName: { en: 'The Maven', zh: '释界', zhTw: '釋界' },
@@ -143,11 +553,101 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 20000, Cold: 20000, Lightning: 20000, Chaos: 0 },
+    damageRange: { Fire: [18000, 22000], Cold: [18000, 22000], Lightning: [18000, 22000] },
+    critChance: 0,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 3.0,
+    cannotBeBlocked: true,
+    cannotBeSuppressed: true,
+    summary: { en: '60k Tri-Elemental Blast · Unblockable & Unsuppressable', zh: '三元素巨额引爆 · 无法格挡与压制', zhTw: '三元素巨額引爆 · 無法格擋與壓抑' },
+  },
+  {
+    id: 'uber_maven_memory_game',
+    bossId: 'maven',
+    game: 'poe1',
+    name: { en: 'Uber Maven Memory Game', zh: '终极释界记忆游戏', zhTw: '終極釋界記憶遊戲' },
+    bossName: { en: 'Uber Maven', zh: '终极释界', zhTw: '終極釋界' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 0, Fire: 34000, Cold: 34000, Lightning: 34000, Chaos: 0 },
+    damageRange: { Fire: [30600, 37400], Cold: [30600, 37400], Lightning: [30600, 37400] },
+    penetration: { Fire: 15, Cold: 15, Lightning: 15 },
+    critChance: 0,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 3.0,
+    cannotBeBlocked: true,
+    cannotBeSuppressed: true,
+    summary: { en: '15% Ele Pen · Uber Tri-Elemental Wipe', zh: '15% 元素穿透 · 终极记忆大爆炸', zhTw: '15% 元素穿透 · 終極記憶大爆炸' },
   },
 
-  // ── Path of Exile 2 Representative Endgame Hit Presets ──
+  // 7. The Elder & Cortex
+  {
+    id: 'elder_ice_spear',
+    bossId: 'elder_cortex',
+    game: 'poe1',
+    name: { en: 'Elder Ice Spear Volley', zh: '裂界者冰矛齐射', zhTw: '尊師冰矛齊射' },
+    bossName: { en: 'The Elder & Cortex', zh: '裂界者与虚空忆境', zhTw: '尊師與虛空憶境' },
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'SpellProjectile',
+    damage: { Physical: 0, Fire: 0, Cold: 7600, Lightning: 0, Chaos: 0 },
+    damageRange: { Cold: [6460, 8740] },
+    penetration: { Cold: 15 },
+    critChance: 8,
+    critDamageBonus: 40,
+    defaultHitCount: 3,
+    hitIntervalSec: 0.3,
+    summary: { en: '15% Cold Pen · High-Crit Cold Projectiles', zh: '15% 冰霜穿透 · 高暴击三连冰矛', zhTw: '15% 冰冷穿透 · 高暴擊三連冰矛' },
+  },
+  {
+    id: 'uber_elder_slam',
+    bossId: 'elder_cortex',
+    game: 'poe1',
+    name: { en: 'Uber Elder Tentacle Slam', zh: '终极裂界者触手猛击', zhTw: '終極尊師觸手猛擊' },
+    bossName: { en: 'Uber Elder & Cortex', zh: '终极裂界者与忆境', zhTw: '終極尊師與憶境' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Melee',
+    damage: { Physical: 22800, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [19380, 26220] },
+    penetration: { PhysicalOverwhelm: 15 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeEvaded: true,
+    summary: { en: '15% Overwhelm · Uber Physical Tentacle Slam', zh: '15% 物理碾压 · 终极触手重击', zhTw: '15% 物理壓制 · 終極觸手重擊' },
+  },
+  {
+    id: 'uber_cortex_slam',
+    bossId: 'elder_cortex',
+    game: 'poe1',
+    name: { en: 'Uber Cortex Annihilation Slam', zh: '终极虚空忆境湮灭重击', zhTw: '終極虛空憶境湮滅重擊' },
+    bossName: { en: 'Uber Elder & Cortex', zh: '终极裂界者与忆境', zhTw: '終極尊師與憶境' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 14500, Fire: 0, Cold: 0, Lightning: 7200, Chaos: 0 },
+    damageRange: { Physical: [12325, 16675], Lightning: [6120, 8280] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.2,
+    cannotBeEvaded: true,
+    summary: { en: 'Phys + Lightning Spell Slam', zh: '物理与闪电法术重击', zhTw: '物理與閃電法術重擊' },
+  },
+
+  // ── Path of Exile 2 Representative & Pinnacle Endgame Hit Presets ──
+  // 1. Waystone & Generic Pinnacle
   {
     id: 'poe2_t15_rare_slam',
+    bossId: 'poe2_waystone',
     game: 'poe2',
     name: { en: 'T15 Map Heavy Slam', zh: 'T15 地图重击', zhTw: 'T15 地圖重擊' },
     bossName: { en: 'T15 Rare / Boss', zh: 'T15 稀有 / 首领', zhTw: 'T15 稀有 / 首領' },
@@ -155,9 +655,16 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Guardian',
     enemyDamageType: 'Melee',
     damage: { Physical: 3200, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [2720, 3680] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.5,
+    summary: { en: 'Tier 15 Waystone Rare / Boss Melee Hit', zh: '高阶界碑稀有与地图首领重击', zhTw: '高階界碑稀有與地圖首領重擊' },
   },
   {
     id: 'poe2_pinnacle_slam',
+    bossId: 'poe2_waystone',
     game: 'poe2',
     name: { en: 'Pinnacle Heavy Slam', zh: '巅峰首领重击', zhTw: '巔峰首領重擊' },
     bossName: { en: 'Pinnacle Boss', zh: '巅峰首领', zhTw: '巔峰首領' },
@@ -165,9 +672,17 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Melee',
     damage: { Physical: 6500, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [5525, 7475] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeEvaded: true,
+    summary: { en: 'Pinnacle Physical Slam · Cannot be Evaded', zh: '巅峰物理重击 · 必中无法闪避', zhTw: '巔峰物理重擊 · 必中無法閃避' },
   },
   {
     id: 'poe2_pinnacle_ele_nova',
+    bossId: 'poe2_waystone',
     game: 'poe2',
     name: { en: 'Pinnacle Elemental Nova', zh: '巅峰首领元素新星', zhTw: '巔峰首領元素新星' },
     bossName: { en: 'Pinnacle Boss', zh: '巅峰首领', zhTw: '巔峰首領' },
@@ -175,9 +690,16 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 4500, Cold: 4500, Lightning: 4500, Chaos: 0 },
+    damageRange: { Fire: [3825, 5175], Cold: [3825, 5175], Lightning: [3825, 5175] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    summary: { en: 'Tri-Elemental Area Nova Spell', zh: '三元素范围新星法术', zhTw: '三元素範圍新星法術' },
   },
   {
     id: 'poe2_pinnacle_chaos_blast',
+    bossId: 'poe2_waystone',
     game: 'poe2',
     name: { en: 'Pinnacle Chaos Blast', zh: '巅峰首领混沌爆破', zhTw: '巔峰首領混沌爆破' },
     bossName: { en: 'Pinnacle Boss', zh: '巅峰首领', zhTw: '巔峰首領' },
@@ -185,6 +707,201 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 3800 },
+    damageRange: { Chaos: [3230, 4370] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.8,
+    summary: { en: 'Pure Chaos Spell Hit (2× vs ES in PoE 2)', zh: '纯混沌法术击中（对护盾造成双倍）', zhTw: '純混沌法術擊中（對護盾造成雙倍）' },
+  },
+
+  // 2. The Arbiter of Ash
+  {
+    id: 'poe2_arbiter_flame_corridor',
+    bossId: 'poe2_arbiter',
+    game: 'poe2',
+    name: { en: 'Arbiter Flame Corridor Blast', zh: '仲裁官烈焰回廊轰击', zhTw: '仲裁官烈焰迴廊轟擊' },
+    bossName: { en: 'The Arbiter of Ash', zh: '灰烬仲裁官', zhTw: '灰燼仲裁官' },
+    enemyLevel: 82,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 0, Fire: 8200, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [6970, 9430] },
+    penetration: { Fire: 15 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.2,
+    cannotBeBlocked: true,
+    summary: { en: '15% Fire Pen · Unblockable Corridor Blast', zh: '15% 火焰穿透 · 无法格挡回廊烈焰', zhTw: '15% 火焰穿透 · 無法格擋迴廊烈焰' },
+  },
+  {
+    id: 'poe2_uber_arbiter_flame_corridor',
+    bossId: 'poe2_arbiter',
+    game: 'poe2',
+    name: { en: 'Uber Arbiter Flame Corridor Blast', zh: '终极仲裁官烈焰回廊轰击', zhTw: '終極仲裁官烈焰迴廊轟擊' },
+    bossName: { en: 'Uber Arbiter of Ash', zh: '终极灰烬仲裁官', zhTw: '終極灰燼仲裁官' },
+    isUber: true,
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 0, Fire: 13200, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [11220, 15180] },
+    penetration: { Fire: 25 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeBlocked: true,
+    summary: { en: '25% Fire Pen · Max-Difficulty Corridor Wipe', zh: '25% 火焰穿透 · 终极回廊烈焰', zhTw: '25% 火焰穿透 · 終極迴廊烈焰' },
+  },
+  {
+    id: 'poe2_arbiter_falling_sword',
+    bossId: 'poe2_arbiter',
+    game: 'poe2',
+    name: { en: 'Arbiter Falling Greatsword', zh: '仲裁官天坠巨剑', zhTw: '仲裁官天墜巨劍' },
+    bossName: { en: 'The Arbiter of Ash', zh: '灰烬仲裁官', zhTw: '灰燼仲裁官' },
+    enemyLevel: 82,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Melee',
+    damage: { Physical: 4800, Fire: 4800, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [4080, 5520], Fire: [4080, 5520] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeEvaded: true,
+    summary: { en: '50% Phys + 50% Fire Dive Slam', zh: '物理与火焰对半天坠重击', zhTw: '物理與火焰對半天墜重擊' },
+  },
+  {
+    id: 'poe2_arbiter_orb_barrage',
+    bossId: 'poe2_arbiter',
+    game: 'poe2',
+    name: { en: 'Arbiter Cinder Orb Barrage', zh: '仲裁官炽焰弹幕', zhTw: '仲裁官熾焰彈幕' },
+    bossName: { en: 'The Arbiter of Ash', zh: '灰烬仲裁官', zhTw: '灰燼仲裁官' },
+    enemyLevel: 82,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'SpellProjectile',
+    damage: { Physical: 0, Fire: 3100, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [2635, 3565] },
+    penetration: { Fire: 10 },
+    critChance: 6,
+    critDamageBonus: 30,
+    defaultHitCount: 4,
+    hitIntervalSec: 0.25,
+    summary: { en: '10% Fire Pen · 4-Orb Rapid Volley', zh: '10% 火焰穿透 · 四连炽焰飞弹', zhTw: '10% 火焰穿透 · 四連熾焰飛彈' },
+  },
+
+  // 3. Xesht, We That Are One
+  {
+    id: 'poe2_xesht_hand_slam',
+    bossId: 'poe2_xesht',
+    game: 'poe2',
+    name: { en: 'Xesht Colossal Hand Slam', zh: '泽什特巨掌拍击', zhTw: '澤什特巨掌拍擊' },
+    bossName: { en: 'Xesht, We That Are One', zh: '泽什特·万众归一', zhTw: '澤什特·萬眾歸一' },
+    enemyLevel: 82,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Melee',
+    damage: { Physical: 5600, Fire: 0, Cold: 0, Lightning: 0, Chaos: 1800 },
+    damageRange: { Physical: [4760, 6440], Chaos: [1530, 2070] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 2.0,
+    cannotBeEvaded: true,
+    summary: { en: 'Phys + Chaos Breach Slam · Cannot be Evaded', zh: '物理与混沌裂隙巨掌 · 必中无法闪避', zhTw: '物理與混沌裂隙巨掌 · 必中無法閃避' },
+  },
+  {
+    id: 'poe2_uber_xesht_hand_slam',
+    bossId: 'poe2_xesht',
+    game: 'poe2',
+    name: { en: 'Uber Xesht Colossal Hand Slam', zh: '终极泽什特巨掌拍击', zhTw: '終極澤什特巨掌拍擊' },
+    bossName: { en: 'Uber Xesht', zh: '终极泽什特', zhTw: '終極澤什特' },
+    isUber: true,
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Melee',
+    damage: { Physical: 8800, Fire: 0, Cold: 0, Lightning: 0, Chaos: 2900 },
+    damageRange: { Physical: [7480, 10120], Chaos: [2465, 3335] },
+    penetration: { PhysicalOverwhelm: 15 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.9,
+    cannotBeEvaded: true,
+    summary: { en: '15% Overwhelm · Uber Phys + Chaos Slam', zh: '15% 物理碾压 · 终极裂隙巨掌', zhTw: '15% 物理壓制 · 終極裂隙巨掌' },
+  },
+  {
+    id: 'poe2_xesht_breach_bolts',
+    bossId: 'poe2_xesht',
+    game: 'poe2',
+    name: { en: 'Xesht Breach Bolt Volley', zh: '泽什特裂隙飞弹连射', zhTw: '澤什特裂隙飛彈連射' },
+    bossName: { en: 'Xesht, We That Are One', zh: '泽什特·万众归一', zhTw: '澤什特·萬眾歸一' },
+    enemyLevel: 82,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Projectile',
+    damage: { Physical: 1600, Fire: 0, Cold: 0, Lightning: 1600, Chaos: 0 },
+    damageRange: { Physical: [1360, 1840], Lightning: [1360, 1840] },
+    critChance: 6,
+    critDamageBonus: 30,
+    defaultHitCount: 5,
+    hitIntervalSec: 0.2,
+    summary: { en: '5-Bolt Rapid Phys + Lightning Volley', zh: '五连物理与闪电飞弹齐射', zhTw: '五連物理與閃電飛彈齊射' },
+  },
+
+  // 4. Zarokh, Olroth & King in the Mist
+  {
+    id: 'poe2_zarokh_temporal_burst',
+    bossId: 'poe2_expedition_ritual',
+    game: 'poe2',
+    name: { en: 'Zarokh Temporal Burst', zh: '扎罗克时空震爆', zhTw: '扎羅克時空震爆' },
+    bossName: { en: 'Zarokh / Olroth / King in the Mist', zh: '扎罗克·奥尔罗斯·迷雾之王', zhTw: '扎羅克·奧爾羅斯·迷霧之王' },
+    enemyLevel: 82,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 0, Fire: 0, Cold: 3200, Lightning: 5400, Chaos: 0 },
+    damageRange: { Cold: [2720, 3680], Lightning: [4590, 6210] },
+    penetration: { Lightning: 15 },
+    critChance: 6,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.8,
+    summary: { en: '15% Lightning Pen · Lightning + Cold Nova', zh: '15% 闪电穿透 · 闪电与冰霜震爆', zhTw: '15% 閃電穿透 · 閃電與冰冷震爆' },
+  },
+  {
+    id: 'poe2_olroth_runic_cleave',
+    bossId: 'poe2_expedition_ritual',
+    game: 'poe2',
+    name: { en: 'Olroth Runic Greatsword Cleave', zh: '奥尔罗斯符文顺劈', zhTw: '奧爾羅斯符文順劈' },
+    bossName: { en: 'Zarokh / Olroth / King in the Mist', zh: '扎罗克·奥尔罗斯·迷雾之王', zhTw: '扎羅克·奧爾羅斯·迷霧之王' },
+    enemyLevel: 82,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Melee',
+    damage: { Physical: 4400, Fire: 0, Cold: 4400, Lightning: 0, Chaos: 0 },
+    damageRange: { Physical: [3740, 5060], Cold: [3740, 5060] },
+    penetration: { Cold: 15 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.7,
+    summary: { en: '15% Cold Pen · Runic Phys + Cold Cleave', zh: '15% 冰霜穿透 · 物理与冰霜顺劈', zhTw: '15% 冰冷穿透 · 物理與冰冷順劈' },
+  },
+  {
+    id: 'poe2_king_mist_ritual_curse',
+    bossId: 'poe2_expedition_ritual',
+    game: 'poe2',
+    name: { en: 'King in the Mist Dark Ritual Pulse', zh: '迷雾之王祭坛暗影脉冲', zhTw: '迷霧之王祭壇暗影脈衝' },
+    bossName: { en: 'Zarokh / Olroth / King in the Mist', zh: '扎罗克·奥尔罗斯·迷雾之王', zhTw: '扎羅克·奧爾羅斯·迷霧之王' },
+    enemyLevel: 82,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'Spell',
+    damage: { Physical: 1400, Fire: 0, Cold: 0, Lightning: 0, Chaos: 3400 },
+    damageRange: { Physical: [1190, 1610], Chaos: [2890, 3910] },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 3,
+    hitIntervalSec: 0.35,
+    summary: { en: '3-Pulse Chaos + Physical Ritual Waves', zh: '三段混沌与物理祭坛脉冲', zhTw: '三段混沌與物理祭壇脈衝' },
   },
 ];
 
@@ -192,9 +909,55 @@ export function getBossSkillPresetsForGame(game: GameId): BossSkillPreset[] {
   return BOSS_SKILL_PRESETS.filter((preset) => preset.game === game);
 }
 
+export function getBossPresetGroupsForGame(game: GameId): BossPresetGroup[] {
+  const groups = new Map<string, BossPresetGroup>();
+  for (const preset of BOSS_SKILL_PRESETS) {
+    if (preset.game !== game) continue;
+    const bossId = preset.bossId ?? preset.id;
+    let group = groups.get(bossId);
+    if (!group) {
+      group = {
+        bossId,
+        game,
+        bossName: preset.isUber ? preset.bossName : preset.bossName,
+        normalPresets: [],
+        uberPresets: [],
+        allPresets: [],
+      };
+      groups.set(bossId, group);
+    }
+    if (!preset.isUber) {
+      // Prefer non-Uber canonical boss title for the group header
+      group.bossName = preset.bossName;
+      group.normalPresets.push(preset);
+    } else {
+      group.uberPresets.push(preset);
+    }
+    group.allPresets.push(preset);
+  }
+  return [...groups.values()];
+}
+
 export function findBossSkillPreset(game: GameId, id?: string): BossSkillPreset | undefined {
   if (!id || id === 'default' || id === 'custom') return undefined;
   return BOSS_SKILL_PRESETS.find((preset) => preset.game === game && preset.id === id);
+}
+
+export function resolvePresetDamageForRollMode(
+  preset: BossSkillPreset,
+  rollMode: EnemyDamageRollMode = 'Average',
+): BossSkillPreset['damage'] {
+  if (rollMode === 'Average' || !preset.damageRange) {
+    return { ...preset.damage };
+  }
+  const idx = rollMode === 'Min' ? 0 : 1;
+  return {
+    Physical: preset.damageRange.Physical?.[idx] ?? preset.damage.Physical,
+    Fire: preset.damageRange.Fire?.[idx] ?? preset.damage.Fire,
+    Cold: preset.damageRange.Cold?.[idx] ?? preset.damage.Cold,
+    Lightning: preset.damageRange.Lightning?.[idx] ?? preset.damage.Lightning,
+    Chaos: preset.damageRange.Chaos?.[idx] ?? preset.damage.Chaos,
+  };
 }
 
 export function buildEnemyHitConfigPatchFromPreset(
@@ -213,6 +976,9 @@ export function buildEnemyHitConfigPatchFromPreset(
     prevRaw._prePresetRawEnemyIsBoss !== undefined;
 
   if (!preset) {
+    for (const key of SURVIVE_LAB_RAW_INPUT_KEYS) {
+      delete nextRaw[key];
+    }
     const restored: Pick<BuildConfig, 'rawInputs'> & Partial<Pick<BuildConfig, 'enemyLevel' | 'enemyIsBoss'>> = {
       rawInputs: nextRaw,
     };
