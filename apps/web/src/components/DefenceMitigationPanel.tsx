@@ -309,6 +309,23 @@ function SurviveControls({ locale, summary, raw, updateConfig }: SummaryProps & 
   );
 }
 
+export function editCustomHitInputs(raw: RawInputs, key: string, value: string, rolledDamage?: BossSkillPreset['damage']) {
+  const rawInputs = { ...raw };
+  if (rolledDamage) {
+    // Custom rolls scale the input itself, so a materialized preset roll must use 1×.
+    for (const type of types) rawInputs[`enemy${type}Damage`] = rolledDamage[type];
+    delete rawInputs.enemyHitRollMode;
+  }
+  delete rawInputs.bossSkillPreset;
+  if (!value) delete rawInputs[key];
+  else if (key === 'enemyDamageType') rawInputs[key] = value;
+  else {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) rawInputs[key] = Math.min(1e12, Math.max(0, parsed));
+  }
+  return rawInputs;
+}
+
 function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelProps) {
   const raw = build.config.rawInputs ?? {};
   const preset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
@@ -319,7 +336,7 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
   const summary = defence.mitigationBreakdown;
   const roll = raw.enemyHitRollMode ?? summary?.rollMode;
   const mode = roll === 'Min' || roll === 'Max' ? roll : 'Average';
-  const rolledDamage = preset && resolvePresetDamageForRollMode(preset, mode);
+  const rolledDamage = preset && mode !== 'Average' ? resolvePresetDamageForRollMode(preset, mode) : undefined;
   const [browse, setBrowse] = useState<boolean>();
   const showCards = browse ?? (!!summary && !!preset);
   const categories: Record<EnemyDamageCategory, string> = {
@@ -340,19 +357,7 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
   }
 
   function edit(key: string, value: string) {
-    const rawInputs = { ...raw };
-    // Detaching a preset must preserve the roll shown in the custom fields.
-    if (rolledDamage && mode !== 'Average') {
-      for (const type of types) rawInputs[`enemy${type}Damage`] = rolledDamage[type];
-    }
-    delete rawInputs.bossSkillPreset;
-    if (!value) delete rawInputs[key];
-    else if (key === 'enemyDamageType') rawInputs[key] = value;
-    else {
-      const parsed = Number(value);
-      if (Number.isFinite(parsed)) rawInputs[key] = Math.min(1e12, Math.max(0, parsed));
-    }
-    updateConfig({ rawInputs });
+    updateConfig({ rawInputs: editCustomHitInputs(raw, key, value, rolledDamage) });
   }
 
   function field(type: DefenceDamageType, penetration: boolean) {
@@ -368,7 +373,7 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
           data-testid={`calcs-custom-${penetration ? 'pen' : 'hit'}-${overwhelm ? 'overwhelm' : type.toLowerCase()}`}
           className={`${control} block w-full font-mono`}
           placeholder={uiText(locale, '默认', 'Auto', '預設')}
-          value={String(!penetration && rolledDamage && mode !== 'Average' ? rolledDamage[type] : raw[key] ?? '')}
+          value={String(!penetration && rolledDamage ? rolledDamage[type] : raw[key] ?? '')}
           onChange={event => edit(key, event.currentTarget.value)}
         />
       </label>
@@ -476,7 +481,7 @@ function SurvivalBanner({ locale, summary }: SummaryProps) {
     ? Math.max(0, (pools.nightguardBefore ?? 0) - steps.reduce((sum, hit) => sum + (hit.nightguardReservedOnHit ?? 0), 0))
     : pools.nightguardRemaining ?? 0;
   const gauges = [
-    [uiText(locale, '生命', 'Life'), pools.lifeBefore, remaining.lifeRemaining, 'text-rose-300', last ? undefined : pools.lifeRemainingPct],
+    [uiText(locale, '生命', 'Life'), pools.lifeBefore, remaining.lifeRemaining, 'text-rose-300'],
     [uiText(locale, '能量护盾', 'ES', '能量護盾'), pools.esBefore, remaining.esRemaining, 'text-sky-300'],
     [uiText(locale, '魔力', 'Mana'), remaining.manaRemaining < pools.manaBefore ? pools.manaBefore : 0, remaining.manaRemaining, 'text-blue-300'],
     [uiText(locale, '护卫', 'Guard', '防衛'), pools.guardBefore, remaining.guardRemaining, 'text-amber-300'],
@@ -522,9 +527,10 @@ function SurvivalBanner({ locale, summary }: SummaryProps) {
         </div>
       </div>
       <div className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))]">
-        {gauges.map(([label, before, value, tone, percentage]) => {
-          if (!before) return null;
-          const percent = percentage ?? fill(value, before);
+        {gauges.map(([label, before, remainingValue, tone]) => {
+          if (before <= 0) return null;
+          const value = Math.min(before, Math.max(0, remainingValue));
+          const percent = fill(value, before);
           return (
             <div key={label} className="flex items-center gap-2 [overflow-wrap:anywhere]">
               <svg className={`size-9 shrink-0 -rotate-90 ${tone}`} viewBox="0 0 36 36" aria-hidden>

@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { calculateBuild } from '@webpob/calc';
-import { xmlToBuild } from '@webpob/codec';
+import { importBuildFromCode, xmlToBuild } from '@webpob/codec';
 import type { Build, GameId } from '@webpob/core';
 import { createSamplePoe1Build, createSamplePoe2Build, getTreeForGame, registerUniques, type CompactUniquesPayload } from '@webpob/data';
 import { registerOracleData, rootDir, snapshots } from '../../../../packages/calc/src/oracleTestFixtures';
-import { buildPassiveNodeNameMap, localizeBreakdownSource } from './breakdownSourceLabel';
+import { buildPassiveNodeNameMap, localizeBreakdownSource, localizeItemNameIfKnown, resolveBreakdownSourceTarget } from './breakdownSourceLabel';
 
 const markup = /\[[^|\]]+\|[^\]]+\]/;
+const untranslatedPrefix = /(?:^|[:：]\s*)[A-Za-z][A-Za-z0-9 '&/.-]*(?:\s*\([^)]*\))?\s*[:：]|(?:^|[:：]\s*)(?:New Item|Guard|MoltenShell|ArcaneCloak)\b/;
 const enginePrefix = /(?:^|[:：]\s*)(?:Item|Socketed|Unique|Flask|Jewel|Cluster(?: Notable| Small)?|PoE 2 Rune|Skill|Weapon Base|Unarmed|Config|Support|Channel Support|Tree|Ascendancy|Spectre|Companion|Guardian|Animate Guardian|Trigger Rate|Bandit|Pantheon|Class|Custom Mod(?:ifiers?)?|Campaign (?:Base Spirit|Quest Bonus))(?=\s*(?:[:(]|$)| Base)/i;
 const engineTag = /\[(?:Physical|Fire|Cold|Lightning|Chaos|Implicit|Base|LUT)\]|\((?:(?:Totem )?Action Speed|Enemy(?: Res| Debuff)?|Main Hand|Off Hand|Base Time|Quality|Enemy|Exposure|Life Recovery Rate|Average(?: Repeat)?|Low Life|Exerted|[^)]*\d+ Rage|[^)]*Devotion|[^)]*overridden damage bonus|[^)]*Stage \d+ Scaling|min Str\/Int[^)]*)\)/;
 const engineLabel = /^(?:Temporal Chains|Acceleration Shrine|Greater Shocking Shrine|Tailwind|Instant Skill|Cooldown Cap|Crossbow Reload Cycle|Action Speed Total|Added Base Time|Alternating Weapon Speed|Speed Multiplier Rounding|Triggered Skill|Dual Wielding|Life Recovery Rate Total|Transfiguration of Mind|Exerted Attacks|Consecrated Ground|Withered|Life After Conversion|Damage Multiplier Rounding|(?:Armour|Energy Shield|Evasion) After Equipment Modifiers)(?:$|\s*[([])/;
@@ -28,13 +29,21 @@ function auditBuild(build: Build, requiredSources: readonly RegExp[] = []) {
   }
   for (const source of new Set(sources)) {
     const context = { build, tree, nodeNameMap };
+    const radius = source.match(/^Radius Jewel \((\d+)\):/);
+    if (radius) {
+      expect(resolveBreakdownSourceTarget(source, undefined, context)).toEqual({ kind: 'tree', nodeId: Number(radius[1]) });
+    }
     for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
       const localized = localizeBreakdownSource(source, locale, build.game, context);
       const description = `${locale} ${source} → ${localized}`;
       expect(localized, description).not.toMatch(markup);
+      expect(localized, description).not.toMatch(/\bFourUnique\w+/i);
       if (locale === 'en') {
-        expect(localized).toBe(source.replace(/\[[^|\]]+\|([^\]]+)\]/g, '$1'));
+        const expected = source.replace(/\[[^|\]]+\|([^\]]+)\]/g, '$1')
+          .replace(/\bFourUnique\w+\b/gi, id => localizeItemNameIfKnown(id, locale, build.game, undefined, context));
+        expect(localized).toBe(expected);
       } else {
+        expect(localized, description).not.toMatch(untranslatedPrefix);
         expect(localized, description).not.toMatch(enginePrefix);
         expect(localized, description).not.toMatch(engineTag);
         expect(localized, description).not.toMatch(engineLabel);
@@ -90,6 +99,37 @@ describe('Breakdown provenance localization', () => {
       expect(localizeBreakdownSource(source, 'zh-TW', game)).toBe(tw);
     }
   });
+
+  it.each([
+    ['poe1', 'Timeless Keystone: Transcendence (Militant Faith)', '永恒基石: 超然 (军团的信仰)', '永恆基石: 超然 (軍團的信仰)'],
+    ['poe1', 'Timeless Keystone: Divine Flesh', '永恒基石: 神圣血肉', '永恆基石: 神聖血肉'],
+    ['poe2', 'Campaign Quest: Fire', '剧情奖励: 火焰', '章節獎勵: 火焰'],
+    ['poe2', 'Campaign Quest: Cold', '剧情奖励: 冰霜', '章節獎勵: 冰冷'],
+    ['poe2', 'Campaign Quest: Lightning', '剧情奖励: 闪电', '章節獎勵: 閃電'],
+    ['poe2', 'Campaign Quest: Chaos', '剧情奖励: 混沌', '章節獎勵: 混沌'],
+    ['poe2', 'Campaign Quest: Spirit', '剧情奖励: 精魂', '章節獎勵: 精魂'],
+    ['poe2', 'Campaign Quest: Strength', '剧情奖励: 力量', '章節獎勵: 力量'],
+    ['poe2', 'Radius Jewel (21984): Controlled Metamorphosis', '范围珠宝 (#21984): 可控变形', '範圍珠寶 (#21984): 受控的蛻變'],
+    ['poe2', 'Radius Jewel: Controlled Metamorphosis', '范围珠宝: 可控变形', '範圍珠寶: 受控的蛻變'],
+    ['poe1', 'Threshold Jewel (26725): New Item', '门槛珠宝 (#26725): 自定义物品', '門檻珠寶 (#26725): 自訂物品'],
+    ['poe1', 'Jewel (26725): New Item', '珠宝: 自定义物品', '珠寶: 自訂物品'],
+    ['poe1', 'Cluster Small (26725): New Item', '星团小点: 自定义物品', '星團小點: 自訂物品'],
+    ['poe1', 'Cluster Notable (26725): New Item', '星团核心: 自定义物品', '星團核心: 自訂物品'],
+    ['poe1', 'Skill: Guard', '主动技能: 护卫技能', '主動技能: 防衛技能'],
+    ['poe1', 'Skill: MoltenShell', '主动技能: 熔岩护盾', '主動技能: 熔岩護盾'],
+    ['poe1', 'Skill: ArcaneCloak', '主动技能: 奥术斗篷', '主動技能: 秘能披風'],
+  ] as const)('translates %s source %s', (game, source, cn, tw) => {
+    expect(localizeBreakdownSource(source, 'en', game)).toBe(source);
+    expect(localizeBreakdownSource(source, 'zh-CN', game)).toBe(cn);
+    expect(localizeBreakdownSource(source, 'zh-TW', game)).toBe(tw);
+  });
+
+  for (const game of ['poe1', 'poe2', 'poe2-1_0'] as const) {
+    const { builds } = JSON.parse(fs.readFileSync(path.join(rootDir, `fixtures/ninja/${game}-builds.json`), 'utf8')) as {
+      builds: Array<{ id: string; pobCode: string }>;
+    };
+    it.each(builds)(`${game} ninja $id`, ({ pobCode }) => auditBuild(importBuildFromCode(pobCode).build));
+  }
 
   it('loads the complete Oracle corpus', () => {
     expect(snapshots.length).toBeGreaterThanOrEqual(389);

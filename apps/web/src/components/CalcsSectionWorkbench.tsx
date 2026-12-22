@@ -15,6 +15,7 @@ import {
   localizeBreakdownModType,
   localizeBreakdownSource,
   localizeBreakdownValue,
+  resolveBreakdownSourceTarget,
   type BreakdownSourceCategory,
   type BreakdownSourceContext,
 } from '../utils/breakdownSourceLabel';
@@ -138,6 +139,11 @@ function FormulaBox({ row, locale }: { row: StatBreakdownRow; locale: Locale }) 
             </li>
           )}
         </ol>
+      ) : row.unit === 'count' ? (
+        <p className="font-mono leading-relaxed">
+          {uiText(locale, '生效词缀条数', 'Active Modifiers', '生效詞綴條數')}
+          <strong className="text-emerald-200"> = {total}</strong>
+        </p>
       ) : (
         <p className="font-mono leading-relaxed">
           {uiText(locale, '基础', 'Base', '基礎')} {number.format(base)} × (1 + {number.format(incPct)}%) × {number.format(moreMultiplier)}
@@ -192,31 +198,36 @@ const pill = 'inline-flex min-w-0 max-w-full items-center gap-1 rounded-md borde
 
 type SourceProps = Pick<Props, 'game' | 'locale' | 'sourceContext' | 'focusPassiveNode' | 'setActiveTab'>;
 
-function SourceItem({ src, locale, game, sourceContext, focusPassiveNode, setActiveTab }: SourceProps & { src: Source }) {
-  const origin = originOf(src);
-  const tab = origin === 'gear' ? 'items' : origin === 'skills' || origin === 'auras' ? 'skills' : origin;
-  const action = {
+export function SourceItem({ src, locale, game, sourceContext, focusPassiveNode, setActiveTab }: SourceProps & { src: Source }) {
+  const target = resolveBreakdownSourceTarget(src.source, src.nodeId, sourceContext);
+  const nodeId = target?.kind === 'tree' ? target.nodeId : undefined;
+  const label = localizeBreakdownSource(src.source, locale, game, sourceContext);
+  const action = target && {
     items: uiText(locale, '查看装备', 'Gear', '查看裝備'),
     skills: uiText(locale, '查看技能', 'Skills', '查看技能'),
     config: uiText(locale, '查看配置', 'Config', '查看設定'),
     tree: uiText(locale, '查看天赋', 'Tree', '查看天賦'),
-  }[tab];
+  }[target.kind];
   const badge = src.type === 'MORE' ? 'text-amber-200' : src.type === 'INC' ? 'text-sky-200'
     : src.type === 'BASE' ? 'text-emerald-200' : 'text-violet-200';
   return (
     <div data-testid="breakdown-source-item" className="flex min-w-0 flex-wrap items-center justify-between gap-1 rounded bg-[#0c0e15] px-2 py-1.5">
-      <button
-        type="button"
-        data-testid={`calcs-source-jump-${src.nodeId ?? tab}`}
-        onClick={() => src.nodeId != null ? focusPassiveNode(src.nodeId) : setActiveTab(tab)}
-        className="min-w-0 flex-1 basis-32 text-left text-zinc-200 hover:text-amber-200 hover:underline"
-      >
-        {localizeBreakdownSource(src.source, locale, game, sourceContext)}
-        <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-sky-300">
-          {src.nodeId != null && <Crosshair size={11} aria-hidden />}
-          {action} ↗
-        </span>
-      </button>
+      {target ? (
+        <button
+          type="button"
+          data-testid={`calcs-source-jump-${nodeId ?? target.kind}`}
+          onClick={() => nodeId != null ? focusPassiveNode(nodeId) : setActiveTab(target.kind)}
+          className="min-w-0 flex-1 basis-32 text-left text-zinc-200 hover:text-amber-200 hover:underline"
+        >
+          {label}
+          <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-sky-300">
+            {nodeId != null && <Crosshair size={11} aria-hidden />}
+            {action} ↗
+          </span>
+        </button>
+      ) : (
+        <span className="min-w-0 flex-1 basis-32 text-zinc-200">{label}</span>
+      )}
       <span className="min-w-0 max-w-full text-right font-mono font-semibold text-amber-100">
         <span className={`mr-1 rounded bg-white/5 px-1 font-sans text-[10px] ${badge}`}>
           {localizeBreakdownModType(src.type, locale)}

@@ -125,7 +125,7 @@ export function classifyBreakdownSourceCategory(rawSource: string): BreakdownSou
     return 'gear';
   }
   if (
-    /^(?:Tree:|Ascendancy:|Mastery:|Anoint:|Keystone:|Cluster (?:Notable|Small)|Jewel\s*\(|Timeless Jewel|Class:)/i.test(s)
+    /^(?:Tree:|Ascendancy:|Mastery:|Anoint:|(?:Timeless )?Keystone:|Cluster (?:Notable|Small)|(?:(?:Radius|Timeless|Threshold|Transcendent|Cluster) )?Jewel\b|Class:)/i.test(s)
   ) {
     return 'tree';
   }
@@ -200,10 +200,25 @@ const KNOWN_SLOTS: readonly EquipmentSlotId[] = [
 ];
 
 export type BreakdownJumpTarget =
-  | { kind: 'tree'; nodeId: number }
+  | { kind: 'tree'; nodeId?: number }
   | { kind: 'items'; slot?: EquipmentSlotId }
   | { kind: 'skills' }
   | { kind: 'config' };
+
+const passiveIds = new WeakMap<PassiveTreeData, Map<string, number>>();
+
+function passiveNodeId(tree: PassiveTreeData, name: string) {
+  let ids = passiveIds.get(tree);
+  if (!ids) {
+    ids = new Map();
+    for (const node of Object.values(tree.nodes)) {
+      const key = node.name?.en?.trim().toLowerCase();
+      if (key && !ids.has(key)) ids.set(key, node.id);
+    }
+    passiveIds.set(tree, ids);
+  }
+  return ids.get(name.toLowerCase());
+}
 
 export function resolveBreakdownSourceTarget(
   rawSource: string,
@@ -212,14 +227,20 @@ export function resolveBreakdownSourceTarget(
 ): BreakdownJumpTarget | null {
   if (nodeId != null) return { kind: 'tree', nodeId };
   const source = rawSource.trim();
-  const match = source.match(/^(Item|Socketed|Flask|PoE 2 Rune|Unique|Jewel)\s*\(([^)]+)\)/i);
+  const socket = source.match(/^(?:(?:Radius|Timeless|Threshold|Transcendent) )?Jewel\s*\((\d+)\)/i);
+  if (socket) {
+    const id = Number(socket[1]);
+    // Imported builds can reference a socket before their tree version is loaded.
+    if (!context?.tree || context.tree.nodes[id] || context.build?.tree.socketedJewels?.[id]) {
+      return { kind: 'tree', nodeId: id };
+    }
+    return { kind: 'tree' };
+  }
+  const match = source.match(/^(?:Item|Socketed|Flask|PoE 2 Rune|Unique|Jewel)\s*\(([^)]+)\)/i);
   if (match) {
-    const token = match[2]!.trim();
+    const token = match[1]!.trim();
     const slot = KNOWN_SLOTS.find(id => id === token);
     if (slot) return { kind: 'items', slot };
-    if (match[1]!.toLowerCase() === 'jewel' && /^\d+$/.test(token) && context?.tree?.nodes[Number(token)]) {
-      return { kind: 'tree', nodeId: Number(token) };
-    }
   }
   switch (classifyBreakdownSourceCategory(source)) {
     case 'gear': return { kind: 'items' };
@@ -227,7 +248,15 @@ export function resolveBreakdownSourceTarget(
     case 'auras': return { kind: 'skills' };
     case 'config':
       return /^(?:Config:|(?:Endurance|Frenzy|Power) Charges\b|Custom\b)/i.test(source) ? { kind: 'config' } : null;
-    case 'tree': return null;
+    case 'tree': {
+      const named = source.match(/^(?:Tree|Keystone|Timeless Keystone|Ascendancy|Anoint):\s*(.+)/i);
+      if (named && context?.tree) {
+        const name = named[1]!.replace(/\s*\([^)]*\)$/, '').trim();
+        const id = passiveNodeId(context.tree, name);
+        if (id != null) return { kind: 'tree', nodeId: id };
+      }
+      return { kind: 'tree' };
+    }
   }
 }
 
@@ -266,6 +295,7 @@ const QUALIFIER_TAG_LABELS: Record<string, [string, string, string]> = {
 };
 
 const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
+  'skill: guard': ['主动技能: 护卫技能', 'Skill: Guard', '主動技能: 防衛技能'],
   'config: player shocked': ['配置: 角色被感电', 'Config: Player Shocked', '配置: 角色被感電'],
   'config: vulnerability': ['配置: 脆弱诅咒', 'Config: Vulnerability', '配置: 脆弱詛咒'],
   'config: elemental weakness': ['配置: 元素要害诅咒', 'Config: Elemental Weakness', '配置: 元素要害詛咒'],
@@ -570,7 +600,7 @@ function localizeGemNameIfKnown(rawName: string, locale: Locale, game?: GameId):
     }
     return null;
   };
-  const direct = lookup(trimmed);
+  const direct = lookup(trimmed.replace(/([a-z])([A-Z])/g, '$1 $2'));
   if (direct) return direct;
 
   // Handle level- or note-decorated gem provenance such as `Unholy Trinity (Lv.20)` or `Rage (Lv.20, >=10 Rage)`
@@ -634,6 +664,9 @@ export function localizeItemNameIfKnown(
   if (!trimmed) return rawName;
   const effectiveGame: GameId = game ?? context?.build?.game ?? 'poe1';
 
+  if (trimmed === 'New Item') return uiText(locale, '自定义物品', trimmed, '自訂物品');
+  if (trimmed === 'Militant Faith') return uiText(locale, '军团的信仰', trimmed, '軍團的信仰');
+
   if (/^FourUnique\w+$/i.test(trimmed)) return plannerUniqueLabel(trimmed, locale, context);
 
   // Handle Kalandra's Touch reflected ring provenance (`Kalandra's Touch → Item` or `Kalandra's Touch (Reflected ...)`)
@@ -690,6 +723,8 @@ export function localizeItemNameIfKnown(
   }
   const uniqueHit = lookupUniqueWithTwFallback(trimmed, locale, effectiveGame);
   if (uniqueHit !== trimmed) return uniqueHit;
+  const timeless = timelessNames.get(trimmed);
+  if (timeless?.startsWith('timeless.jewel.')) return UI_MESSAGES[locale][timeless];
   const baseHit = lookupBaseWithTwFallback(trimmed, locale, effectiveGame);
   if (baseHit !== trimmed) return baseHit;
 
@@ -1197,9 +1232,44 @@ function peelTrailingProvenanceSuffixes(
 
 const timelessNames = new Map<string, keyof typeof UI_MESSAGES.en>(
   (Object.keys(UI_MESSAGES.en) as (keyof typeof UI_MESSAGES.en)[])
-    .filter(key => /^timeless\.(jewel|conqueror)\./.test(key))
+    .filter(key => /^timeless\.(jewel|conqueror|keystone)\./.test(key))
     .map(key => [UI_MESSAGES.en[key], key]),
 );
+
+const legacyKeystones: Record<string, [string, string, string]> = {
+  'Transcendence': ['超然', 'Transcendence', '超然'],
+  'Supreme Ego': ['至高自我', 'Supreme Ego', '至高自我'],
+  'Wind Dancer': ['风舞者', 'Wind Dancer', '風舞者'],
+  'Glancing Blows': ['偏斜', 'Glancing Blows', '偏斜'],
+  'Eternal Youth': ['青春永驻', 'Eternal Youth', '青春永駐'],
+  'The Agnostic': ['不可知论', 'The Agnostic', '不可知論'],
+};
+
+function localizeTimelessKeystone(name: string, locale: Locale, context?: BreakdownSourceContext) {
+  const passive = localizePassiveNodeName(name, locale, context);
+  if (passive !== name) return passive;
+  const legacy = ownLabel(legacyKeystones, name);
+  if (legacy) return uiText(locale, ...legacy);
+  const key = timelessNames.get(name);
+  return key ? UI_MESSAGES[locale][key] : name;
+}
+
+const questRewards: Record<string, [string, string, string]> = {
+  ...DAMAGE_TYPE_TAG_LABELS,
+  life: ['生命', 'Life', '生命'],
+  mana: ['魔力', 'Mana', '魔力'],
+  spirit: ['精魂', 'Spirit', '精魂'],
+  attributes: ['属性', 'Attributes', '屬性'],
+};
+
+const jewelPrefixes: Record<string, [string, string, string]> = {
+  Jewel: ['珠宝', 'Jewel', '珠寶'],
+  'Transcendent Jewel': ['超凡珠宝', 'Transcendent Jewel', '超凡珠寶'],
+  'Radius Jewel': ['范围珠宝', 'Radius Jewel', '範圍珠寶'],
+  'Threshold Jewel': ['门槛珠宝', 'Threshold Jewel', '門檻珠寶'],
+  'Timeless Jewel': ['永恒珠宝', 'Timeless Jewel', '永恆珠寶'],
+  'Cluster Jewel': ['星团珠宝', 'Cluster Jewel', '星團珠寶'],
+};
 
 function localizeCoreSource(
   core: string,
@@ -1210,6 +1280,26 @@ function localizeCoreSource(
   const exact = ownLabel(EXACT_PROVENANCE_LABELS, core.toLowerCase());
   if (exact) {
     return uiText(locale, ...exact);
+  }
+
+  const keystone = core.match(/^Timeless Keystone:\s*(.+?)(?:\s+\(([^)]+)\))?$/);
+  if (keystone) {
+    const name = localizeTimelessKeystone(keystone[1]!, locale, context);
+    const jewelName = keystone[2] && localizeItemNameIfKnown(keystone[2], locale, game, undefined, context);
+    return `${uiText(locale, '永恒基石', 'Timeless Keystone', '永恆基石')}: ${name}${jewelName ? ` (${jewelName})` : ''}`;
+  }
+  const quest = core.match(/^Campaign Quest:\s*(.+)$/);
+  if (quest) {
+    const name = quest[1]!.trim();
+    const reward = ownLabel(questRewards, name.toLowerCase());
+    const label = reward ? uiText(locale, ...reward) : localizePassiveNodeName(localizeAttrName(name, locale), locale, context);
+    return `${uiText(locale, '剧情奖励', 'Campaign Quest', '章節獎勵')}: ${label}`;
+  }
+  if (core.startsWith('Party (Aura): ')) {
+    const name = core.slice('Party (Aura): '.length);
+    const skill = localizeGemNameIfKnown(name, locale, game);
+    const label = skill !== name ? skill : localizeItemNameIfKnown(name, locale, game, undefined, context);
+    return `${uiText(locale, '队伍光环', 'Party (Aura)', '隊伍光環')}: ${label}`;
   }
 
   const jewel = core.match(/^(.+?) \((\d+)\): \1$/);
@@ -1365,15 +1455,19 @@ function localizeCoreSource(
     return `${uiText(locale, '药剂', 'Flask', '藥劑')} (${slotText}): ${locName}`;
   }
 
-  const mCluster = core.match(/^Cluster (Notable|Small) \((\d+)\):\s*(.+)$/);
+  const mCluster = core.match(/^Cluster (Notable|Small)(?: \(([^)]+)\))?:\s*(.+)$/);
   if (mCluster) {
     const isNotable = mCluster[1] === 'Notable';
     const nodeId = Number(mCluster[2]);
     const rawLabel = mCluster[3]!.trim();
-    const kind = isNotable
+    const prefix = isNotable
       ? uiText(locale, '星团核心', 'Cluster Notable', '星團核心')
       : uiText(locale, '星团小点', 'Cluster Small', '星團小點');
-    if (isNotable) {
+    const qualifier = mCluster[2];
+    const kind = qualifier && !Number.isFinite(nodeId)
+      ? `${prefix} (${localizePassiveNodeName(localizeItemNameIfKnown(qualifier, locale, game, undefined, context), locale, context)})`
+      : prefix;
+    if (isNotable && rawLabel !== 'New Item') {
       return `${kind}: ${localizePassiveNodeName(rawLabel, locale, context)}`;
     }
     if (rawLabel === 'Item' && context?.build) {
@@ -1389,10 +1483,11 @@ function localizeCoreSource(
     return locSmall === 'Item' ? kind : `${kind}: ${locSmall}`;
   }
 
-  const mJewel = core.match(/^Jewel \((\d+)\):\s*(.+)$/);
+  const mJewel = core.match(/^((?:(?:Radius|Timeless|Threshold|Transcendent|Cluster) )?Jewel)(?: \((\d+)\))?:\s*(.+)$/);
   if (mJewel) {
-    const nodeId = Number(mJewel[1]);
-    const rawLabel = mJewel[2]!.trim();
+    const kind = mJewel[1]!;
+    const nodeId = Number(mJewel[2]);
+    const rawLabel = mJewel[3]!.trim();
     const effectiveGame: GameId = game ?? context?.build?.game ?? 'poe1';
     let locJewel = localizeItemNameIfKnown(rawLabel, locale, effectiveGame, undefined, context);
     if ((locJewel === rawLabel || locJewel === 'Item') && context?.build) {
@@ -1407,7 +1502,8 @@ function localizeCoreSource(
         locJewel = disp.listTitle || disp.displayBase || locJewel;
       }
     }
-    return `${uiText(locale, '珠宝', 'Jewel', '珠寶')}: ${locJewel}`;
+    const socket = mJewel[2] && kind !== 'Jewel' ? ` (#${nodeId})` : '';
+    return `${uiText(locale, ...jewelPrefixes[kind]!)}${socket}: ${locJewel}`;
   }
 
   const split = core.match(/^Split Personality \((\d+), dist=(\d+)\)$/);

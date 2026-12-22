@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { GameId, Locale, StatBreakdownRow, StatBreakdownSectionId } from '@webpob/core';
-import { CalcsSectionWorkbench, classifyStatBreakdownSection } from '../components/CalcsSectionWorkbench';
+import { CalcsSectionWorkbench, classifyStatBreakdownSection, SourceItem } from '../components/CalcsSectionWorkbench';
 
 const examples: Record<StatBreakdownSectionId, string[]> = {
   offence_hit: ['Base & Added Damage', 'Enemy Damage Taken', 'Fire Penetration & Enemy Res'],
@@ -107,6 +107,37 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(text).not.toContain('[Key|');
     if (locale === 'en') expect(html).not.toMatch(/[\u3400-\u9fff]/);
     else expect(text).not.toContain('Multiplier');
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('summarizes modifier counts without scaling a zero base in %s', locale => {
+    const html = render(game, locale, { ...damage, unit: 'count', base: 0, incPct: 0, moreMultiplier: 1, total: 5 });
+    const text = html.replace(/<[^>]+>/g, '');
+    expect(text).toContain({ en: 'Active Modifiers = 5 mods', 'zh-CN': '生效词缀条数 = 5 条', 'zh-TW': '生效詞綴條數 = 5 條' }[locale]);
+    expect(text).not.toContain('0 × (1 + 0%)');
+  });
+
+  it('routes jewel and keystone sources to the tree and leaves constants as text', () => {
+    const sources: StatBreakdownRow['sources'] = [
+      { source: 'Radius Jewel (21984): Controlled Metamorphosis', type: 'INC', value: 5 },
+      { source: 'Timeless Keystone: Transcendence (Militant Faith)', type: 'BASE', value: 5 },
+      { source: 'Base', type: 'BASE', value: 10 },
+      { source: 'Campaign Penalty', type: 'BASE', value: -60 },
+    ];
+    const html = render(game, 'en', { ...damage, sources });
+    expect(html).toContain('data-testid="calcs-source-jump-21984"');
+    expect(html).toContain('data-testid="calcs-source-jump-tree"');
+    expect(html).not.toContain('calcs-source-jump-config');
+    expect(html.match(/data-testid="calcs-source-jump-/g)).toHaveLength(2);
+
+    const focusPassiveNode = vi.fn();
+    const setActiveTab = vi.fn();
+    for (const src of sources) {
+      const item = SourceItem({ src, game, locale: 'en', focusPassiveNode, setActiveTab });
+      const link = item.props.children[0];
+      if (link.type === 'button') link.props.onClick();
+    }
+    expect(focusPassiveNode.mock.calls).toEqual([[21984]]);
+    expect(setActiveTab.mock.calls).toEqual([['tree']]);
   });
 
   it('keeps the calculated total distinct from an uncapped subtotal', () => {

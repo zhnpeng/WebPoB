@@ -2,10 +2,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { DefenceDamageTypeBreakdown, DefenceHitSimulationSummary, Locale } from '@webpob/core';
-import { SURVIVE_LAB_RAW_INPUT_KEYS } from '@webpob/core';
+import { calculateBuild } from '@webpob/calc';
+import { buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, resolvePresetDamageForRollMode, SURVIVE_LAB_RAW_INPUT_KEYS } from '@webpob/core';
 import { classifyBreakdownSourceCategory, resolveBreakdownSourceTarget } from './breakdownSourceLabel';
 import { createEmptyBuild, getTreeForGame } from '@webpob/data';
-import { DefenceMitigationPanel, MitigationDetails } from '../components/DefenceMitigationPanel';
+import { DefenceMitigationPanel, editCustomHitInputs, MitigationDetails } from '../components/DefenceMitigationPanel';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
 const types = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const;
@@ -60,6 +61,27 @@ function checkLocale(html: string, locale: Locale) {
   if (locale === 'en') expect(visible).not.toMatch(/[\u4e00-\u9fff]/);
   else expect(visible).not.toMatch(/Weakest|SURVIVES|LETHAL|Additive|Multiplicative|Default Enemy|Fortify|Taunt|Custom Modifiers|Endurance Charges|Physical|Lightning|Chaos|\[\w+\|/i);
 }
+
+describe('custom hit edits', () => {
+  it.each([['Max', 9555], ['Min', 7817]] as const)('keeps Shaper Ball %s damage after editing penetration', (mode, expected) => {
+    const build = createEmptyBuild('poe1');
+    const preset = findBossSkillPreset('poe1', 'shaper_ball')!;
+    const patch = buildEnemyHitConfigPatchFromPreset({}, preset, build.config);
+    const raw = { ...patch.rawInputs, enemyHitRollMode: mode, enemyHitCritMode: 'Never' };
+    expect(raw).toMatchObject({ bossSkillPreset: 'shaper_ball', enemyColdPen: 25 });
+    const rawInputs = editCustomHitInputs(raw, 'enemyColdPen', '26', resolvePresetDamageForRollMode(preset, mode));
+    expect(rawInputs).toMatchObject({ enemyColdPen: 26, enemyColdDamage: expected, enemyHitCritMode: 'Never' });
+    expect(rawInputs).not.toHaveProperty('bossSkillPreset');
+    expect(rawInputs).not.toHaveProperty('enemyHitRollMode');
+    build.config = { ...build.config, ...patch, rawInputs };
+    expect(calculateBuild(build).defence.mitigationBreakdown?.totalIncomingRaw).toBe(expected);
+  });
+
+  it('keeps a deliberate roll mode on an already custom hit', () => {
+    expect(editCustomHitInputs({ enemyHitRollMode: 'Max' }, 'enemyColdDamage', '1000'))
+      .toEqual({ enemyHitRollMode: 'Max', enemyColdDamage: 1000 });
+  });
+});
 
 describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
   function render(locale: Locale, mitigationBreakdown?: DefenceHitSimulationSummary, rawInputs = {}) {
@@ -159,6 +181,20 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(formula).not.toContain('0.8 × 0.9');
   });
 
+  it.each([1, 3])('bounds legacy recovered pools and ring percentages after %i hits', hitCount => {
+    const summary = simulation();
+    Object.assign(summary.pools, { lifeBefore: 2000, lifeRemaining: 2700, lifeRemainingPct: 135, esRemaining: 1900 });
+    summary.hitCount = hitCount;
+    if (hitCount > 1) summary.multiHitSteps = Array.from({ length: hitCount }, (_, i) => ({
+      hitIndex: i + 1, incomingRaw: 100, damageTaken: 100, wardRemaining: 0, guardRemaining: 0,
+      esRemaining: 1900, manaRemaining: 500, lifeRemaining: 2700, survived: true,
+    }));
+    const html = render('en', summary);
+    expect(html).toContain('2,000 / 2,000 (100%)');
+    expect(html).toContain('1,356 / 1,356 (100%)');
+    expect(html).not.toMatch(/135%|2,700 \/ 2,000|stroke-dasharray="135 /);
+  });
+
   it('shows the selected damage roll alongside the full card range', () => {
     const bossSkillPreset = game === 'poe1' ? 'shaper_ball' : 'poe2_arbiter_orb_barrage';
     const html = render('en', simulation(), { bossSkillPreset, enemyHitRollMode: 'Max' });
@@ -248,7 +284,27 @@ describe('breakdown jump targets', () => {
     const tree = getTreeForGame('poe1');
     const nodeId = Number(Object.keys(tree.nodes)[0]);
     expect(resolveBreakdownSourceTarget('Jewel (' + nodeId + ')', undefined, { tree })).toEqual({ kind: 'tree', nodeId });
-    expect(resolveBreakdownSourceTarget('Jewel (123)')).toBeNull();
+    expect(resolveBreakdownSourceTarget('Jewel (123)')).toEqual({ kind: 'tree', nodeId: 123 });
+  });
+
+  it.each(['Radius Jewel', 'Threshold Jewel', 'Timeless Jewel'])('focuses %s sockets and falls back to Tree', prefix => {
+    const source = `${prefix} (21984): Controlled Metamorphosis`;
+    expect(classifyBreakdownSourceCategory(source)).toBe('tree');
+    expect(resolveBreakdownSourceTarget(source)).toEqual({ kind: 'tree', nodeId: 21984 });
+    expect(resolveBreakdownSourceTarget(source, 42)).toEqual({ kind: 'tree', nodeId: 42 });
+    expect(resolveBreakdownSourceTarget(source, undefined, { tree: { ...getTreeForGame('poe2'), nodes: {} } }))
+      .toEqual({ kind: 'tree' });
+  });
+
+  it('finds named passives ignoring case and jewel qualifiers, with a Tree fallback', () => {
+    const source = 'Timeless Keystone: Transcendence (Militant Faith)';
+    expect(classifyBreakdownSourceCategory(source)).toBe('tree');
+    expect(resolveBreakdownSourceTarget(source)).toEqual({ kind: 'tree' });
+    expect(resolveBreakdownSourceTarget('Cluster Jewel: New Item')).toEqual({ kind: 'tree' });
+    const base = getTreeForGame('poe1');
+    const node = { ...Object.values(base.nodes)[0]!, id: 42, name: { en: 'TRANSCENDENCE', zh: '超然' } };
+    const tree = { ...base, nodes: { 42: node } };
+    expect(resolveBreakdownSourceTarget(source, undefined, { tree })).toEqual({ kind: 'tree', nodeId: 42 });
   });
 
   it('links editable skill and config sources and leaves constants alone', () => {

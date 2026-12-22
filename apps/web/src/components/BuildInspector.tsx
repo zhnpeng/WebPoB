@@ -308,8 +308,8 @@ function BuildInspector({
                           <button type="button" className="experience-button"
                             aria-label={uiText(locale, "前往", "Go to") + " " + label}
                             onClick={() => {
-                              setActiveTab(target.kind);
-                              if (target.kind === "tree") focusPassiveNode(target.nodeId);
+                              if (target.kind === "tree" && target.nodeId != null) focusPassiveNode(target.nodeId);
+                              else setActiveTab(target.kind);
                               onClose();
                             }}>
                             {uiText(locale, "前往", "Go to")} →
