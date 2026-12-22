@@ -33,8 +33,241 @@ function isAttrNameChar(code: number): boolean {
     code === 45 || // -
     code === 46 || // .
     code === 0xb7 ||
-    code >= 0xc0
+    (code >= 0xc0 && code !== 0xd7 && code !== 0xf7 && code !== 0x3000)
   );
+}
+
+// W3C XML 1.0 (Fifth Edition) §2.3 Productions [4] NameStartChar & [4a] NameChar
+const XML_NAME_START_CLASS =
+  ':A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF' +
+  '\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}';
+const XML_NAME_CHAR_CLASS =
+  `${XML_NAME_START_CLASS}\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
+const XML_OPEN_NAME_RE = new RegExp(`<([${XML_NAME_START_CLASS}][${XML_NAME_CHAR_CLASS}]*)`, 'uy');
+const XML_CLOSE_TAG_RE = new RegExp(`<\\/([${XML_NAME_START_CLASS}][${XML_NAME_CHAR_CLASS}]*)\\s*>`, 'uy');
+
+export interface XmlOpenTagMatch {
+  tagName: string;
+  tagLower: string;
+  attrText: string;
+  selfClosing: boolean;
+  startIndex: number;
+  nextIndex: number;
+}
+
+export interface XmlElementMatch {
+  tagName: string;
+  tagLower: string;
+  attrText: string;
+  innerXml: string;
+  selfClosing: boolean;
+  startIndex: number;
+  nextIndex: number;
+}
+
+export function skipXmlSpecial(src: string, lt: number): number | null {
+  if (src.startsWith('<!--', lt)) {
+    const end = src.indexOf('-->', lt + 4);
+    return end === -1 ? src.length : end + 3;
+  }
+  if (src.startsWith('<![CDATA[', lt)) {
+    const end = src.indexOf(']]>', lt + 9);
+    return end === -1 ? src.length : end + 3;
+  }
+  if (src.startsWith('<?', lt)) {
+    const end = src.indexOf('?>', lt + 2);
+    return end === -1 ? src.length : end + 2;
+  }
+  return null;
+}
+
+export function matchXmlCloseTag(src: string, lt: number): { tagLower: string; nextIndex: number } | null {
+  XML_CLOSE_TAG_RE.lastIndex = lt;
+  const match = XML_CLOSE_TAG_RE.exec(src);
+  if (!match) return null;
+  return { tagLower: match[1]!.toLowerCase(), nextIndex: XML_CLOSE_TAG_RE.lastIndex };
+}
+
+export function pushXmlTagStack(stack: string[], counts: Map<string, number>, tagLower: string): void {
+  stack.push(tagLower);
+  counts.set(tagLower, (counts.get(tagLower) ?? 0) + 1);
+}
+
+export function popXmlTagStack(stack: string[], counts: Map<string, number>, closeTagLower: string): boolean {
+  if (!counts.get(closeTagLower)) return false;
+  while (stack.length > 0) {
+    const popped = stack.pop()!;
+    const remaining = (counts.get(popped) ?? 1) - 1;
+    if (remaining <= 0) {
+      counts.delete(popped);
+    } else {
+      counts.set(popped, remaining);
+    }
+    if (popped === closeTagLower) return true;
+  }
+  return false;
+}
+
+/**
+ * Quote-aware O(n) XML opening tag scanner supporting full XML 1.0 NameStartChar/NameChar names
+ * and single/double-quoted attributes containing `>` or `/>`, aborting on unquoted `<` to
+ * guarantee linear-time worst-case scanning on malformed input.
+ */
+export function readXmlOpenTag(src: string, lt: number): XmlOpenTagMatch | null {
+  XML_OPEN_NAME_RE.lastIndex = lt;
+  const nameMatch = XML_OPEN_NAME_RE.exec(src);
+  if (!nameMatch) return null;
+  const tagName = nameMatch[1]!;
+  let pos = XML_OPEN_NAME_RE.lastIndex;
+  if (pos >= src.length) return null;
+  const boundary = src[pos]!;
+  if (boundary === '/') {
+    if (src[pos + 1] !== '>') return null;
+  } else if (!/[\s>]/.test(boundary)) {
+    return null;
+  }
+
+  const attrStart = pos;
+  let quote: '"' | "'" | null = null;
+  while (pos < src.length) {
+    const ch = src[pos]!;
+    if (quote) {
+      if (ch === quote) quote = null;
+      pos += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      pos += 1;
+      continue;
+    }
+    if (ch === '<') {
+      return null;
+    }
+    if (ch === '>') {
+      const selfClosing = pos > attrStart && src[pos - 1] === '/';
+      const attrEnd = selfClosing ? pos - 1 : pos;
+      return {
+        tagName,
+        tagLower: tagName.toLowerCase(),
+        attrText: src.slice(attrStart, attrEnd),
+        selfClosing,
+        startIndex: lt,
+        nextIndex: pos + 1,
+      };
+    }
+    pos += 1;
+  }
+  return null;
+}
+
+export function findMatchingXmlClose(
+  src: string,
+  startIndex: number,
+  openTagLower: string,
+): { contentEnd: number; nextIndex: number } | null {
+  const stack: string[] = [];
+  const counts = new Map<string, number>();
+  pushXmlTagStack(stack, counts, openTagLower);
+  let j = startIndex;
+  while (j < src.length) {
+    const nextLt = src.indexOf('<', j);
+    if (nextLt === -1) return null;
+    const skipped = skipXmlSpecial(src, nextLt);
+    if (skipped !== null) {
+      j = skipped;
+      continue;
+    }
+    if (src.startsWith('</', nextLt)) {
+      const close = matchXmlCloseTag(src, nextLt);
+      if (!close) {
+        j = nextLt + 2;
+        continue;
+      }
+      popXmlTagStack(stack, counts, close.tagLower);
+      if (stack.length === 0) {
+        return { contentEnd: nextLt, nextIndex: close.nextIndex };
+      }
+      j = close.nextIndex;
+      continue;
+    }
+    const nested = readXmlOpenTag(src, nextLt);
+    if (!nested) {
+      j = nextLt + 1;
+      continue;
+    }
+    if (!nested.selfClosing) {
+      pushXmlTagStack(stack, counts, nested.tagLower);
+    }
+    j = nested.nextIndex;
+  }
+  return null;
+}
+
+export function* iterateXmlElements(
+  src: string,
+  tagNames: string | readonly string[],
+  options?: { headerOnly?: boolean; pairedOnly?: boolean },
+): Generator<XmlElementMatch> {
+  const names = typeof tagNames === 'string' ? [tagNames] : tagNames;
+  const targets = new Set(names.map((n) => n.toLowerCase()));
+  let i = 0;
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt === -1) break;
+    const skipped = skipXmlSpecial(src, lt);
+    if (skipped !== null) {
+      i = skipped;
+      continue;
+    }
+    if (src.startsWith('</', lt)) {
+      const close = matchXmlCloseTag(src, lt);
+      i = close ? close.nextIndex : lt + 2;
+      continue;
+    }
+    const open = readXmlOpenTag(src, lt);
+    if (!open) {
+      i = lt + 1;
+      continue;
+    }
+    if (!targets.has(open.tagLower)) {
+      i = open.nextIndex;
+      continue;
+    }
+    if (options?.headerOnly) {
+      yield { ...open, innerXml: '' };
+      i = open.nextIndex;
+      continue;
+    }
+    if (open.selfClosing) {
+      if (!options?.pairedOnly) {
+        yield { ...open, innerXml: '' };
+      }
+      i = open.nextIndex;
+      continue;
+    }
+    const matched = findMatchingXmlClose(src, open.nextIndex, open.tagLower);
+    if (!matched) {
+      break;
+    }
+    yield {
+      ...open,
+      innerXml: src.slice(open.nextIndex, matched.contentEnd),
+      nextIndex: matched.nextIndex,
+    };
+    i = matched.nextIndex;
+  }
+}
+
+export function findFirstXmlElement(
+  src: string,
+  tagNames: string | readonly string[],
+  options?: { headerOnly?: boolean; pairedOnly?: boolean },
+): XmlElementMatch | null {
+  for (const el of iterateXmlElements(src, tagNames, options)) {
+    return el;
+  }
+  return null;
 }
 
 function isAsciiWhitespace(code: number): boolean {
@@ -246,14 +479,12 @@ export function parseNodeOverrides(
   specInner: string,
 ): Record<number, { name?: string; stats: string[] }> {
   const overrides: Record<number, { name?: string; stats: string[] }> = {};
-  const overrideRegex = /<Override\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Override>)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = overrideRegex.exec(specInner)) !== null) {
-    const attrs = parseAttributes(match[1]!);
+  for (const el of iterateXmlElements(specInner, 'Override')) {
+    const attrs = parseAttributes(el.attrText);
     const nodeId = Number(attrs.nodeId);
     if (!Number.isFinite(nodeId) || nodeId <= 0) continue;
     const name = attrs.dn?.trim() || undefined;
-    const rawBody = unescapeXml(match[2] ?? '');
+    const rawBody = unescapeXml(el.innerXml);
     const stats = rawBody
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -300,10 +531,8 @@ export function serializeNodeOverrides(
  */
 export function extractModRanges(rawText: string): Map<number, number> {
   const ranges = new Map<number, number>();
-  const regex = /<ModRange\b([^>]*)\/?>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(rawText)) !== null) {
-    const attrs = parseAttributes(match[1]!);
+  for (const el of iterateXmlElements(rawText, 'ModRange', { headerOnly: true })) {
+    const attrs = parseAttributes(el.attrText);
     const id = Number(attrs.id);
     const range = Number(attrs.range);
     if (Number.isFinite(id) && id > 0 && Number.isFinite(range)) {
@@ -546,21 +775,19 @@ export function resolveMagicUtilityFlaskBase(name: string): string | null {
  * Falls back to legacy direct `<Config>` children when no `<ConfigSet>` blocks are present.
  */
 export function extractActiveConfigSetXml(xml: string): string {
-  const configMatch = xml.match(/<Config\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Config>)/i);
+  const configMatch = findFirstXmlElement(xml, 'Config');
   if (!configMatch) return '';
 
-  const configAttrs = parseAttributes(configMatch[1]!);
-  const configInner = configMatch[2] ?? '';
+  const configAttrs = parseAttributes(configMatch.attrText);
+  const configInner = configMatch.innerXml;
   if (!configInner.trim()) return '';
 
   const requestedId = configAttrs.activeConfigSet || '1';
   const sets: Array<{ id: string; inner: string }> = [];
-  const configSetRegex = /<ConfigSet\b([^>]*?)(?:\/>|>([\s\S]*?)<\/ConfigSet>)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = configSetRegex.exec(configInner)) !== null) {
-    const setAttrs = parseAttributes(match[1]!);
+  for (const setEl of iterateXmlElements(configInner, 'ConfigSet')) {
+    const setAttrs = parseAttributes(setEl.attrText);
     const id = setAttrs.id || String(sets.length + 1);
-    sets.push({ id, inner: match[2] ?? '' });
+    sets.push({ id, inner: setEl.innerXml });
   }
 
   if (sets.length === 0) {
@@ -585,12 +812,10 @@ export function extractActiveConfigSetXml(xml: string): string {
  */
 export function extractCustomModifierBlocks(configXml: string): string[] {
   const results: string[] = [];
-  const blockRegex = /<CustomModifierBlock\b([^>]*?)(?:\/>|>([\s\S]*?)<\/CustomModifierBlock>)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = blockRegex.exec(configXml)) !== null) {
-    const attrs = parseAttributes(match[1]!);
+  for (const blockEl of iterateXmlElements(configXml, 'CustomModifierBlock')) {
+    const attrs = parseAttributes(blockEl.attrText);
     if (attrs.enabled === 'false') continue;
-    const text = unescapeXml(match[2] ?? '')
+    const text = unescapeXml(blockEl.innerXml)
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line.length > 0)

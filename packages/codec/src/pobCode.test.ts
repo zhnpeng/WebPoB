@@ -868,4 +868,59 @@ describe('recoverItemModSourceTagQueues PoE 2 1.0 CN tags', () => {
     expect(malformed.poe2Planner).toBeUndefined();
     expect(elapsedMs).toBeLessThan(200);
   });
+
+  it('tracks full XML 1.0 NameStartChar/NameChar wrappers and quote-aware headers across PoE 1 and PoE 2', () => {
+    // XML 1.0 NameChar middle dot (U+00B7), combining accent (U+0301), and astral NameStartChar (U+10000)
+    const xml10Wrappers = xmlToBuild(`<PathOfBuilding2>
+      <Build level="90" title='A > B'/>
+      <A·B><WebPoBPlanner name="FakeDot"/></A·B>
+      <A\u0301><WebPoBPlanner name="FakeCombining"/></A\u0301>
+      <𐀀><WebPoBPlanner name="FakeAstral"/></𐀀>
+      <WebPoBPlanner name="Real">
+        <A·B><SlotNote slot="Helmet">NestedFake</SlotNote></A·B>
+        <SlotNote slot="Boots">RealBoots</SlotNote>
+      </WebPoBPlanner>
+      <Tree>
+        <Spec title='Spec > 1' treeVersion="1_0" nodes="1,2"><Sockets/></Spec>
+      </Tree>
+    </PathOfBuilding2>`);
+    expect(xml10Wrappers.level).toBe(90);
+    expect(xml10Wrappers.poe2Planner).toEqual({
+      name: 'Real',
+      slotNotes: { Boots: { text: 'RealBoots' } },
+    });
+    expect(xml10Wrappers.tree.title).toBe('Spec > 1');
+
+    // PoE 1 single-quoted '>' inside <Build>, paired <Spec>, <ItemSet>, <Skill>, and <ConfigSet>
+    const poe1QuotedGt = xmlToBuild(`<PathOfBuilding>
+      <Build level="95" className="Witch" title='A > B'/>
+      <Tree activeSpec="1">
+        <Spec title='Tier > 17' treeVersion="3_25" nodes="1,2"><Sockets/></Spec>
+      </Tree>
+      <Items activeItemSet="1">
+        <ItemSet id="1" title='Gear > 1'/>
+        <ItemSet id="2" title='Gear > 2'/>
+      </Items>
+      <Skills activeSkillSet="1">
+        <SkillSet id="1" title='Skills > 1'>
+          <Skill label='Main > DPS' enabled="true">
+            <Gem nameSpec='Arc' level='20' quality='20' enabled='true'/>
+          </Skill>
+        </SkillSet>
+        <SkillSet id="2" title='Skills > 2'/>
+      </Skills>
+      <Config activeConfigSet="1">
+        <ConfigSet id="1" title='Boss > Map'>
+          <Input name='enemyIsBoss' string='Pinnacle'/>
+        </ConfigSet>
+      </Config>
+    </PathOfBuilding>`);
+    expect(poe1QuotedGt.game).toBe('poe1');
+    expect(poe1QuotedGt.level).toBe(95);
+    expect(poe1QuotedGt.tree.title).toBe('Tier > 17');
+    expect(poe1QuotedGt.itemSets?.[0]?.title).toBe('Gear > 1');
+    expect(poe1QuotedGt.skillSets?.[0]?.title).toBe('Skills > 1');
+    expect(poe1QuotedGt.skills[0]?.label).toBe('Main > DPS');
+    expect(poe1QuotedGt.config.rawInputs?.enemyIsBoss).toBe('Pinnacle');
+  });
 });
