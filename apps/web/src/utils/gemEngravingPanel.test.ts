@@ -339,6 +339,94 @@ beforeEach(() => {
 });
 
 describe('GemEngravingPanel interactions', () => {
+  describe('PoE 2 Gemcutting', () => {
+    const toggle = 'engraving-equipped-only-btn';
+    const badge = 'engraving-equipped-badge';
+    const tileIds = () => tiles().map(tile => tile.props['data-gem-id']);
+    beforeEach(() => {
+      props.build.skills.forEach((group, index) => {
+        group.gems = [{ instanceId: group.id, gemId: ice.id, level: index === 0 ? 13 : 8, quality: 0, enabled: true }];
+      });
+    });
+
+    it.each([
+      ['en', 'Gemcutting · Skill Gems', 'Equipped'],
+      ['zh-CN', '宝石切割 · 技能宝石', '已装备'],
+      ['zh-TW', '寶石切割 · 技能寶石', '已裝備'],
+    ] as const)('shows the highest socketed level and filters tiers and details together in %s', (locale, title, label) => {
+      props.locale = locale;
+      render();
+      expect(text(elements(rendered).find(node => node.type === 'h3'))).toBe(title);
+      expect(text(byId(toggle))).toBe(`${label} (1)`);
+      expect(byId(toggle).props['aria-pressed']).toBe(false);
+      expect(tileIds()).toEqual([buff.id, ice.id]);
+      expect(text(byId(badge))).toBe(`${label} Lv.13`);
+      expect(text(tiles()[0])).not.toContain(label);
+      expect(text(tiles()[1])).toContain(`${label} Lv.13`);
+      chooseGem(buff.id);
+      click(toggle);
+      expect(byId(toggle).props['aria-pressed']).toBe(true);
+      expect(tileIds()).toEqual([ice.id]);
+      expect(elements(rendered).filter(node => node.props?.['data-testid'] === ids.tierRow)).toHaveLength(1);
+      expect(byId(ids.detailCard).props['data-gem-id']).toBe(ice.id);
+      click(toggle);
+      expect(byId(toggle).props['aria-pressed']).toBe(false);
+      expect(tileIds()).toEqual([buff.id, ice.id]);
+      expect(byId(ids.detailCard).props['data-gem-id']).toBe(buff.id);
+    });
+
+    it('keeps the filter for equipped inspections and clears it for an unequipped gem', () => {
+      render();
+      click(toggle);
+      props.inspectTarget = { gemId: ice.id, nonce: 1, level: 14 };
+      render();
+      expect(byId(toggle).props['aria-pressed']).toBe(true);
+      expect(byId(ids.detailLevelInput).props.value).toBe(14);
+      expect(text(byId(badge))).toBe('Equipped Lv.13');
+      props.inspectTarget = { gemId: support.id, nonce: 2 };
+      render();
+      expect(byId(toggle).props['aria-pressed']).toBe(false);
+      expect(byId(ids.detailCard).props['data-gem-id']).toBe(support.id);
+    });
+
+    it('updates levels and hides stale details when the last socket is removed', () => {
+      render();
+      click(toggle);
+      props.build = { ...props.build, skills: props.build.skills.slice(1) };
+      render();
+      expect(text(byId(badge))).toBe('Equipped Lv.8');
+      props.build = { ...props.build, skills: [] };
+      render();
+      expect(text(byId(toggle))).toBe('Equipped (0)');
+      expect(tiles()).toHaveLength(0);
+      expect(byId(ids.equipBtn)).toBeUndefined();
+      click(toggle);
+      expect(tiles()).toHaveLength(2);
+    });
+
+    it.each([
+      ['en', 'Gem Engraving · Official Skill Catalog'],
+      ['zh-CN', '刻宝石台 · 官方技能图鉴'],
+      ['zh-TW', '刻寶石台 · 官方技能圖鑑'],
+    ] as const)('resets the filter on game switch and preserves the PoE 1 catalog in %s', (locale, title) => {
+      props.locale = locale;
+      render();
+      click(toggle);
+      const poe2 = props;
+      props = { ...props, build: { ...props.build, game: 'poe1', classId: 'Witch' },
+        gemsCatalog: [{ ...ice, game: 'poe1', gemClasses: ['Witch'] }] };
+      render();
+      expect(text(elements(rendered).find(node => node.type === 'h3'))).toBe(title);
+      expect(tileIds()).toEqual([ice.id]);
+      expect(byId(toggle)).toBeUndefined();
+      expect(byId(badge)).toBeUndefined();
+      props = poe2;
+      render();
+      expect(byId(toggle).props['aria-pressed']).toBe(false);
+      expect(tiles()).toHaveLength(2);
+    });
+  });
+
   describe.each(['poe1', 'poe2'] as const)('%s Vaal and arbitrary previews', game => {
     it.each(['en', 'zh-CN', 'zh-TW'] as const)('edits, toggles, inspects and equips integer level/quality in %s', locale => {
       const entry = gem('quality-preview', { game });
