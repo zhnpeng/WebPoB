@@ -17,10 +17,15 @@ export interface GemIconProps {
   name: string;
   /** Adjacent visible gem names already label icons in the Skills tab. */
   decorative?: boolean;
-  size?: 24 | 32 | 40;
+  size?: 24 | 32 | 36 | 40 | 44 | 48;
+  shape?: 'square' | 'circle';
+  className?: string;
 }
 
-export function GemIcon({ game, gemId, color = 'white', name, decorative = false, size = 32 }: GemIconProps) {
+export function GemIcon({
+  game, gemId, color = 'white', name, decorative = false, size = 32, shape = 'square', className,
+}: GemIconProps) {
+  const rounding = shape === 'circle' ? 'rounded-full' : 'rounded';
   const [catalog, setCatalog] = useState<GemIconCatalog | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   useEffect(() => {
@@ -41,7 +46,7 @@ export function GemIcon({ game, gemId, color = 'white', name, decorative = false
       role={decorative ? undefined : 'img'}
       aria-label={decorative ? undefined : name}
       aria-hidden={decorative || undefined}
-      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded border ${colors[color]}`}
+      className={['relative inline-flex shrink-0 items-center justify-center overflow-hidden', rounding, 'border', colors[color], className].filter(Boolean).join(' ')}
       style={{ width: size, height: size }}
     >
       <span aria-hidden="true" className="text-[11px] font-semibold leading-none select-none">
@@ -57,7 +62,7 @@ export function GemIcon({ game, gemId, color = 'white', name, decorative = false
           decoding="async"
           width={size}
           height={size}
-          className="absolute inset-0 h-full w-full object-contain bg-[#0c0e15]"
+          className={`absolute inset-0 h-full w-full object-contain bg-[#0c0e15] ${rounding}`}
           onError={() => setFailedSrc(src!)}
         />
       )}
