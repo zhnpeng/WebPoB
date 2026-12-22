@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.68",
+    "date": "2026-12-22",
+    "notes": {
+      "zh-CN": [
+        "大幅提升 PoB 分享码与 poe.ninja BD 导入入口可见性（同时支持 PoE 1 与 PoE 2）：桌面端顶栏、移动端顶栏、构筑总览页以及 Ctrl/Cmd+K 命令面板（支持直接搜索 poe.ninja / pob / pobb.in / wegame）均新增「导入」直达按钮，点击后一键跳转至导入区并自动聚焦输入框。",
+        "优化「导入 / 导出」页面体验：将导入卡片移至页面最顶部并内置清晰的「从 poe.ninja 导入 BD」三步指引（点击页面内 Copy PoB code 或复制短链即可自动识别 PoE 2 / PoE 1 与天赋树版本）；新增一键「粘贴并导入」、Ctrl/Cmd+Enter 快捷导入、输入类型实时识别徽标（支持直接粘贴 WebPoB #pob= 分享链接自动提取 PoB 码，粘贴 poe.ninja 角色页链接时即时提醒先点 Copy PoB code），默认折叠高级 CORS 代理选项，并加固异步剪贴板导入与草稿备份保护。"
+      ],
+      "zh-TW": [
+        "大幅提升 PoB 分享碼與 poe.ninja BD 匯入入口可見度（同時支援 PoE 1 與 PoE 2）：桌面端頂欄、行動端頂欄、流派總覽頁與 Ctrl/Cmd+K 指令面板（支援直接搜尋 poe.ninja / pob / pobb.in / wegame）皆新增「匯入」直達按鈕，點擊後一鍵跳轉至匯入區並自動聚焦輸入框。",
+        "優化「匯入 / 匯出」頁面體驗：將匯入卡片移至頁面最上方並內建清楚的「從 poe.ninja 匯入 BD」三步指引（點擊頁面內 Copy PoB code 或複製短鏈即可自動辨識 PoE 2 / PoE 1 與天賦樹版本）；新增一鍵「貼上並匯入」、Ctrl/Cmd+Enter 快速匯入、輸入類型即時辨識徽標（支援直接貼上 WebPoB #pob= 分享連結自動擷取 PoB 碼，貼上 poe.ninja 角色頁連結時即時提醒先點 Copy PoB code），預設收合進階 CORS 代理選項，並強化非同步剪貼簿匯入與草稿備份保護。"
+      ],
+      "en": [
+        "Made PoB share code and poe.ninja build imports much easier to find across both PoE 1 and PoE 2: added prominent Import shortcuts to the desktop top bar, mobile top bar, Build Overview, and Ctrl/Cmd+K Command Palette (searchable by poe.ninja, pob, pobb.in, or wegame), jumping directly to Import and focusing the input box.",
+        "Streamlined the Import / Export tab by placing the Import card first with a 3-step \"Import a build from poe.ninja\" guide (using Copy PoB code or poe.ninja/poe2/pob links with automatic game and tree version detection), one-click Paste & Import, Ctrl/Cmd+Enter submit, live input type detection (auto-extracting PoB codes from WebPoB #pob= share links and prompting Copy PoB code for poe.ninja character URLs), a collapsible advanced CORS proxy section, and stronger async clipboard and draft-backup safety."
+      ]
+    }
+  },
+  {
     "version": "0.9.67",
     "date": "2026-12-22",
     "notes": {
