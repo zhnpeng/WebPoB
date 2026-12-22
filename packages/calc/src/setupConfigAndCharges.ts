@@ -27,6 +27,18 @@ import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPa
 import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
 import { hasConfiguredPoe2Companion } from './skillActorRuntime.js';
 
+// Combined ailment lines already emit SelfShockEffect alongside SelfAilmentEffect.
+export const SELF_SHOCK_EFFECT_STATS = ['SelfShockEffect', 'ShockEffectOnSelf', 'AilmentEffectOnSelf'] as const;
+const ELEMENTAL_AVOID_STATS = ['AvoidAilments', 'AvoidElementalAilments', 'AvoidAllElementalAilments'] as const;
+export const SHOCK_AVOID_STATS = ['AvoidShock', ...ELEMENTAL_AVOID_STATS] as const;
+export const SHOCK_AVOID_TRANSFER = 'ShockAvoidAppliesToElementalAilments';
+
+export function elementalAvoidStats(build: Build, db: ModDB): readonly string[] {
+  return build.game === 'poe1' && db.flag(SHOCK_AVOID_TRANSFER)
+    ? [...SHOCK_AVOID_STATS, SHOCK_AVOID_TRANSFER]
+    : ELEMENTAL_AVOID_STATS;
+}
+
 /** Evaluate after equipment, charges and other sources of immunity have been collected. */
 export function applyPlayerStress(build: Build, db: ModDB) {
   const raw = build.config.rawInputs ?? {};
@@ -35,8 +47,8 @@ export function applyPlayerStress(build: Build, db: ModDB) {
     if (value && Number.isFinite(value)) db.addMod({ name, type, value, source, flags: 0, keywordFlags: 0 });
   };
   const shockMult = db.flag(['ShockImmune', 'UnaffectedByShock']) ||
-    db.sum('BASE', ['AvoidShock', 'AvoidAllElementalAilments', 'AvoidElementalAilments', 'AvoidAilments']) >= 100
-    ? 0 : Math.max(0, 1 + db.sum('INC', ['ShockEffectOnSelf', 'AilmentEffectOnSelf']) / 100);
+    db.sum('BASE', SHOCK_AVOID_STATS) >= 100
+    ? 0 : Math.max(0, (1 + db.sum('INC', SELF_SHOCK_EFFECT_STATS) / 100) * db.more(SELF_SHOCK_EFFECT_STATS));
   if (enabled(raw.conditionShocked) || enabled(raw.simPlayerShocked)) {
     const magnitude = [raw.simPlayerShockVal, raw.conditionShockedVal].find(
       (v): v is number => typeof v === 'number' && Number.isFinite(v)) ?? (build.game === 'poe1' ? 15 : 20);

@@ -15,6 +15,7 @@ import {
   type StatBreakdownRow,
   type StatBreakdownFormulaStep,
 } from '@webpob/core';
+import { getRuleset } from '@webpob/data';
 import { ModDB } from './modDb.js';
 import type { OffenceCriticalHitResult } from './offenceCritAndMitigation.js';
 import type { SpeedBreakdownMeta } from './trapMineTotemOffence.js';
@@ -25,6 +26,9 @@ export function formulaStep(id: string, label: string, labelZh: string, labelZhT
 }
 
 export function scalingSteps(row: StatBreakdownRow): StatBreakdownFormulaStep[] {
+  if (row.unit === 'count') {
+    return [formulaStep('count', 'Active Modifiers', '生效词缀条数', '生效詞綴條數', row.total, '=')];
+  }
   const steps = [formulaStep('base', 'Base', '基础', '基礎', row.base)];
   if (row.incPct) steps.push(formulaStep('inc', 'Increased / Reduced', '提高与降低', '增加與減少',
     Math.max(row.section === 'offence_speed' ? 0.05 : 0, 1 + row.incPct / 100), '×'));
@@ -198,6 +202,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
           };
           if (!row.sources.some(s => s.source === mod.source && s.nodeId === mod.sourceNodeId)) {
             row.sources.push({ type: 'FLAG', source: mod.source, value: 1, nodeId: mod.sourceNodeId });
+            row.base = row.total = row.sources.length;
           }
           restrictions.set(label, row);
         }
@@ -440,6 +445,8 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       incPct: 0,
       moreMultiplier: 1,
       total: convGainSources.length,
+      formulaSteps: [formulaStep('count', 'Active Conversion & Gain Modifiers', '生效的转换与额外附加词缀条数',
+        '生效的轉換與額外附加詞綴條數', convGainSources.length, '=')],
       sources: convGainSources,
     });
   }
@@ -1089,12 +1096,14 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
   rows.push({
     label: 'Critical Strike Chance',
     formulaSteps: [
-      formulaStep('base', 'Base', '基础', '基礎', critResult.baseCritChance + '%'),
-      formulaStep('inc', 'Increased / Reduced', '提高与降低', '增加與減少', 1 + critResult.critIncPct / 100, '×'),
+      formulaStep('base', 'Base Crit', '基础暴击几率', '基礎暴擊機率', critResult.baseCritChance + '%'),
+      formulaStep('inc', 'Increased / Reduced', '提高与降低', '增加與減少', Math.max(0, 1 + critResult.critIncPct / 100), '×'),
       formulaStep('more', 'More / Less', '总增与总降', '更多與更少', critResult.critMoreMult, '×'),
-      formulaStep('sheet', 'Sheet Chance', '面板几率', '面板機率', round2(critResult.preEffectiveCritChance) + '%', '→'),
+      ...(enemyCritChance ? [formulaStep('enemy', 'Enemy Crit Chance Modifier', '敌人被暴击几率修正', '敵人被暴擊機率修正',
+        round2(enemyCritChance) + '%', '+')] : []),
+      formulaStep('sheet', 'Sheet Crit Chance', '面板暴击几率', '面板暴擊機率', round2(critResult.preEffectiveCritChance) + '%', '→'),
       ...(hasHitCritGap ? [formulaStep('confirm', 'Hit Chance', '命中率', '命中率', hitChance + '%', isLinearHitCrit ? '×' : '→')] : []),
-      formulaStep('effective', 'Effective Chance', '实际几率', '實際機率', round2(critResult.critChance) + '%', '='),
+      formulaStep('effective', 'Effective Crit Chance', '实际暴击几率', '實際暴擊機率', round2(critResult.critChance) + '%', '='),
     ],
     labelZh: '暴击几率',
     labelZhTw: '暴擊機率',
@@ -1132,8 +1141,43 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     ...critMultiEval.sources,
     ...enemyCritMultiEval.sources.map((s) => ({ ...s, source: `${s.source} (Enemy)` })),
   ]);
+  const critMultiSteps: StatBreakdownFormulaStep[] = [];
+  const totalMulti = round1(critResult.critMultiplier);
+  const baseMulti = getRuleset(build.game).baseCritMultiplier;
+  if (totalMulti === 0 || critResult.noCritExtra) {
+    critMultiSteps.push(formulaStep('disabled', totalMulti === 0 ? 'Never Crit' : 'No Extra Crit Damage',
+      totalMulti === 0 ? '无法暴击' : '暴击无额外伤害', totalMulti === 0 ? '無法暴擊' : '暴擊無額外傷害', totalMulti + '%'));
+  } else if (build.game === 'poe2') {
+    // Only the bonus scales. BASE CritMultiplier above the ruleset default is increased bonus.
+    const bonus = 100 + skillDb.sum('BASE', 'CritDamageBonusFlat', flags, kwFlags);
+    const inc = Math.max(0, skillDb.sum('BASE', 'CritMultiplier', flags, kwFlags) - baseMulti)
+      + skillDb.sum('INC', ['CritDamageBonusInc', 'CritMultiplier'], flags, kwFlags);
+    const incMult = Math.max(0, 1 + inc / 100);
+    let more = skillDb.more('CritDamageBonusInc', flags, kwFlags) * skillDb.more('CritMultiplier', flags, kwFlags);
+    for (const state of ['LowLife', 'FullLife']) {
+      if (!skillDb.getEvalContext().conditions[state]) continue;
+      const conditional = skillDb.calcStat('CritDamageBonus' + state + 'More', flags, kwFlags);
+      more *= 1 + conditional.base / 100;
+      for (const s of conditional.sources) critMultiSources.push({ ...s, type: 'FLAG', value: s.value + '%' });
+    }
+    critMultiSteps.push(formulaStep('base', 'Inherent Base', '固有基础倍率', '固有基礎倍率', '100%'));
+    // Rerolls, overrides and enemy modifiers can change the final bonus after scaling.
+    const scaled = Math.round(bonus * incMult * more);
+    const expression = `${round2(bonus)}% × ${Number(incMult.toFixed(4))} × ${Number(more.toFixed(4))}`;
+    critMultiSteps.push(scaled === totalMulti - 100
+      ? formulaStep('bonus', 'Scaled Crit Bonus', '缩放后暴击伤害加成', '縮放後暴擊傷害加成', expression, '+')
+      : formulaStep('bonus', 'Effective Crit Bonus', '实际暴击伤害加成', '實際暴擊傷害加成', (totalMulti - 100) + '%', '+'));
+  } else {
+    const added = round1(totalMulti - baseMulti);
+    critMultiSteps.push(
+      formulaStep('base', 'Base Crit Multiplier', '基础暴击伤害倍率', '基礎暴擊傷害倍率', baseMulti + '%'),
+      formulaStep('bonus', 'Scaled / Added Multiplier', '暴击伤害倍率修正', '暴擊傷害倍率修正', Math.abs(added) + '%', added < 0 ? '−' : '+'),
+    );
+  }
+  critMultiSteps.push(formulaStep('total', 'Total', '合计', '合計', totalMulti + '%', '='));
   rows.push({
     label: 'Critical Strike Multiplier',
+    formulaSteps: critMultiSteps,
     labelZh: '暴击伤害加成',
     labelZhTw: '暴擊加成',
     category: 'offence', section: 'offence_crit',
@@ -1141,7 +1185,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     base: round1(critMultiEval.base),
     incPct: round1(critMultiEval.incPct),
     moreMultiplier: round2(critMultiEval.moreMultiplier),
-    total: round1(critResult.critMultiplier),
+    total: totalMulti,
     sources: critMultiSources,
   });
 
@@ -1356,9 +1400,9 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     rows.push({
       label: 'Enemy Damage Taken',
       formulaSteps: [
-        formulaStep('add', 'Additive', '加算倍率', '加算倍率', 1 + domTakenInc / 100),
-        formulaStep('more', 'Multiplicative', '乘算倍率', '乘算倍率', domTakenMore, '×'),
-        formulaStep('delta', 'Change', '变化', '變化', totalTakenPct + '%', '→'),
+        formulaStep('add', 'Additive Enemy Damage Taken', '敌人承伤加算倍率', '敵人承傷加算倍率', 1 + domTakenInc / 100),
+        formulaStep('more', 'Enemy More / Less Multipliers', '敌人承伤乘算倍率', '敵人承傷乘算倍率', domTakenMore, '×'),
+        formulaStep('effective', 'Effective Multiplier', '实际承伤倍率', '實際承傷倍率', (1 + domTakenInc / 100) * domTakenMore, '='),
       ],
       labelZh: '敌人承受伤害提高',
       labelZhTw: '敵人承受傷害增加',
@@ -1382,9 +1426,9 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     rows.push({
       label: 'Double Damage Chance',
       formulaSteps: [
-        formulaStep('double', 'Double Damage', '双倍伤害', '雙倍傷害', round1(critResult.doubleDamageChance) + '%'),
-        formulaStep('triple', 'Triple Damage', '三倍伤害', '三倍傷害', round1(critResult.tripleDamageChance) + '%'),
-        formulaStep('expected', 'Damage Multiplier', '伤害倍率', '傷害倍率', critResult.doubleDamageMult, '→'),
+        formulaStep('double', 'Double Damage Chance', '双倍伤害几率', '雙倍傷害機率', round1(critResult.doubleDamageChance) + '%'),
+        formulaStep('triple', 'Triple Damage Chance', '三倍伤害几率', '三倍傷害機率', round1(critResult.tripleDamageChance) + '%'),
+        formulaStep('expected', 'Expected Hit Multiplier', '期望击中伤害倍率', '期望擊中傷害倍率', critResult.doubleDamageMult, '='),
       ],
       labelZh: '双倍伤害几率',
       labelZhTw: '雙倍傷害機率',

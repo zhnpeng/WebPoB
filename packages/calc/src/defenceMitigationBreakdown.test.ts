@@ -6,6 +6,9 @@ import { createEmptyBuild, getRuleset } from '@webpob/data';
 import { calculateBuild } from './index.js';
 import { runCalcSetup } from './calcSetup.js';
 import { runCalcDefence } from './calcDefence.js';
+import { assembleCalcOutput } from './calcBreakdown.js';
+import { computeOffence } from './calcOffence.js';
+import { parseModLines } from './modParser.js';
 
 const mod = (name: string, value: number | boolean, type: Mod['type'] = 'BASE', source = name): Mod =>
   ({ name, value, type, source, flags: 0, keywordFlags: 0 });
@@ -25,8 +28,10 @@ function simulate(game: GameId, config: Partial<BuildConfig>, mods: Mod[] = [], 
   const setup = runCalcSetup(build);
   setup.db.addMods([mod('Life', 4000, 'OVERRIDE'), ...mods]);
   const ruleset = armourFormulaFactor ? { ...setup.ruleset, armourFormulaFactor } : setup.ruleset;
-  const defence = runCalcDefence(build, { ...setup, ruleset }).defence;
-  return { db: setup.db, defence, summary: defence.mitigationBreakdown! };
+  const def = runCalcDefence(build, { ...setup, ruleset });
+  const { defence } = def;
+  const rows = () => assembleCalcOutput(build, setup, def, computeOffence(build, setup.db, defence)).breakdowns;
+  return { db: setup.db, defence, summary: defence.mitigationBreakdown!, rows };
 }
 
 const preset = (id: string) => buildEnemyHitConfigPatchFromPreset(undefined, findBossSkillPreset('poe1', id)!);
@@ -269,7 +274,105 @@ describe('Incoming hit and per-type mitigation', () => {
     expect(serialized).not.toContain(':null');
   });
 });
+describe('Staged workbench formulas', () => {
+  it('scales only the PoE 2 crit bonus, including conditional more damage', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.conditionLowLife = true;
+    build.config.customMods = '433% increased Critical Damage Bonus\n30% more Critical Damage Bonus when on Low Life';
+    build.config.importedPartyMods = [mod('DealNoPhysical', true, 'FLAG', 'Item: Ring')];
+    const { breakdowns } = calculateBuild(build);
+    expect(breakdowns.find(r => r.label === 'Critical Strike Multiplier')).toMatchObject({
+      total: 793, formulaSteps: [
+        { id: 'base', value: '100%' }, { op: '+', value: '100% × 5.33 × 1.3' }, { op: '=', value: '793%' },
+      ],
+    });
+    expect(breakdowns.find(r => r.label === 'Cannot Deal Physical Damage')).toMatchObject({
+      total: 1, formulaSteps: [{ id: 'count', op: '=', value: '1' }],
+    });
+  });
+
+  it('separates PoE 1 crit additions, modifier counts, expected hit multipliers and capped ES leech', () => {
+    const build = createEmptyBuild('poe1');
+    build.config.customMods = [
+      '+40% to Global Critical Strike Multiplier', '50% of Physical Damage Converted to Fire Damage',
+      '20% chance to deal Double Damage', '+100 to maximum Energy Shield', '100% of Damage Leeched as Energy Shield',
+    ].join('\n');
+    const { breakdowns, defence } = calculateBuild(build);
+    const steps = (label: string) => breakdowns.find(r => r.label === label)!.formulaSteps!;
+    expect(steps('Critical Strike Multiplier').map(s => s.value)).toEqual(['150%', '40%', '190%']);
+    expect(steps('Critical Strike Chance').map(s => s.id)).toEqual(['base', 'inc', 'more', 'sheet', 'effective']);
+    expect(steps('Conversion & Gain as Extra')).toMatchObject([{ id: 'count', value: '1', op: '=' }]);
+    expect(steps('Double Damage Chance').at(-1)).toMatchObject({ id: 'expected', value: '1.2', op: '=' });
+    expect(steps('Enemy Damage Taken').at(-1)).toMatchObject({ id: 'effective', value: '1.2', op: '=' });
+    const leech = steps('ES Leech Rate');
+    expect(parseFloat(leech[0]!.value)).toBeGreaterThan(parseFloat(leech[1]!.value));
+    expect(leech.at(-1)).toMatchObject({ op: '=', value: Math.round(defence.energyShield * 0.1) + '/s' });
+  });
+});
+
 describe('Survive Lab stress inputs', () => {
+  it.each(['poe1', 'poe2'] as const)('counts each parsed shock reduction once in %s', game => {
+    const rawInputs = { ...physical(1000), simPlayerShocked: true, simPlayerShockVal: 30 };
+    const ring = parseModLines(['50% reduced Effect of Shock on you'], 'Item (Ring 1): Ring', { game });
+    const boots = parseModLines(['50% reduced Effect of Non-Damaging Ailments on you'], 'Item (Boots): Boots', { game });
+    const gloves = parseModLines(['50% reduced Effect of Chill and Shock on you'], 'Item (Gloves): Gloves', { game });
+    for (const mods of [ring, boots, gloves]) {
+      const { defence, summary, rows } = simulate(game, { rawInputs }, mods);
+      expect(defence.shockEffectOnSelfPct).toBe(50);
+      expect(summary.totalMitigatedDamage).toBe(1150);
+      expect(rows().find(r => r.label === 'Shock Effect on Self (%)')?.sources)
+        .toMatchObject([{ source: mods[0]!.source, value: '-50%' }]);
+    }
+    const less = simulate(game, { rawInputs }, [...ring, mod('SelfShockEffect', -20, 'MORE')]);
+    expect(less.defence.shockEffectOnSelfPct).toBe(40);
+    expect(less.summary.totalMitigatedDamage).toBe(1120);
+    expect(less.rows().find(r => r.label === 'Shock Effect on Self (%)')?.formulaSteps)
+      .toContainEqual(expect.objectContaining({ id: 'more', value: '0.8' }));
+  });
+
+  it('attributes transferred shock avoidance once to each PoE 1 elemental ailment', () => {
+    const transfer = parseModLines(['Modifiers to Chance to Avoid being Shocked apply to all Elemental Ailments'],
+      'Jewel: Stormshroud', { game: 'poe1' });
+    const avoid = parseModLines(['100% chance to Avoid being Shocked'], 'Item (Boots): Boots', { game: 'poe1' });
+    const { defence, rows } = simulate('poe1', {}, [...transfer, ...avoid]);
+    expect(defence).toMatchObject({ shockAvoidChance: 100, igniteAvoidChance: 100, chillAvoidChance: 100, freezeAvoidChance: 100 });
+    const breakdowns = rows();
+    for (const name of ['Elemental Ailment', 'Ignite', 'Chill & Freeze', 'Shock']) {
+      const row = breakdowns.find(r => r.label === name + ' Avoidance (%)')!;
+      expect(row.total).toBe(100);
+      expect(row.formulaSteps![0]).toMatchObject({ label: 'Before Immunity', value: '100%' });
+      expect(row.sources.map(s => s.source)).toEqual(name === 'Shock'
+        ? ['Item (Boots): Boots'] : ['Item (Boots): Boots', 'Jewel: Stormshroud']);
+    }
+    expect(simulate('poe1', {}, avoid).defence.freezeAvoidChance).toBe(0);
+    expect(simulate('poe2', {}, [...transfer, ...avoid]).defence.freezeAvoidChance).toBe(0);
+  });
+
+  it('shows the non-critical damage factor in Never Crit mode', () => {
+    const { summary } = simulate('poe1', { rawInputs: { ...physical(1000), enemyHitCritMode: 'Never' } },
+      [mod('NonCriticalStrikeDamageTaken', -20, 'MORE')]);
+    const row = summary.byType[0]!;
+    expect(row.multiplicativeFactors).toMatchObject([{ id: 'non_crit_branch_taken', multiplier: 0.8, pctDelta: -20 }]);
+    expect(row.finalTaken).toBe(800);
+    expect(row.formulaSteps!.filter(step => step.op === '×')
+      .reduce((n, step) => n * Number(step.value), row.afterShift)).toBe(row.finalTaken);
+  });
+
+  it('caps inter-hit recovery at the simulated low-life starting pool', () => {
+    const { summary } = simulate('poe1', { conditionLowLife: true, rawInputs: {
+      ...physical(100), enemyHitCount: 3, enemyHitIntervalSec: 1, enemyHitIncludeRecovery: true,
+    } }, [mod('LifeRegen', 500)]);
+    expect(summary.multiHitSteps!.map(hit => hit.lifeRemaining)).toEqual([1900, 1900, 1900]);
+    expect(summary.pools).toMatchObject({ lifeBefore: 2000, lifeRemaining: 1900, lifeRemainingPct: 95 });
+  });
+
+  it.each([
+    ['MoltenShell', 'Molten Shell'], ['ArcaneCloak', 'Arcane Cloak'], ['Steelskin', 'Steelskin'],
+  ] as const)('uses the official skill name for %s provenance', (activeGuardSkill, name) => {
+    const { rows } = simulate('poe1', { activeGuardSkill }, [mod('Armour', 1000)]);
+    expect(rows().find(r => r.label === 'Guard')?.sources).toMatchObject([{ source: 'Skill: ' + name }]);
+  });
+
   it.each(['poe1', 'poe2'] as const)('scales self-shock and respects immunity and avoidance in %s', game => {
     const rawInputs = { ...physical(1000), simPlayerShocked: true, simPlayerShockVal: 30 };
     expect(simulate(game, { rawInputs: { ...physical(1000), conditionShocked: true } })

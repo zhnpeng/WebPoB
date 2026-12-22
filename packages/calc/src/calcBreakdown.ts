@@ -36,6 +36,8 @@ import { parseModLines } from './modParser.js';
 import { resolveActiveAlternateClassStartIds } from './alternateClassStart.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { collectBuildModCoverage } from './calcCoverage.js';
+import { elementalAvoidStats, SELF_SHOCK_EFFECT_STATS, SHOCK_AVOID_STATS, SHOCK_AVOID_TRANSFER } from './setupConfigAndCharges.js';
+import { evaluateModTags } from './modTagEval.js';
 
 type Sources = StatBreakdownRow['sources'];
 const resultStep = (value: number) => step('total', 'Total', '合计', '合計', value, '=');
@@ -142,9 +144,14 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
     if (pct && pct > 0) add(section, name + ' Recoup (%)', zh + '吸纳补偿 (%)', tw + '吸納補償 (%)', pct, '%',
       sources([stat + 'Recoup', 'DamageRecoupedAs' + stat]));
   }
-  if (d.poe1GuardPool) add('res_ward_guard', 'Guard', '护卫', '防衛', d.poe1GuardPool, '',
-    [{ source: 'Skill: ' + (build.config.activeGuardSkill ?? 'Guard'), type: 'BASE', value: d.poe1GuardPool }],
-    [step('absorb', 'Absorption', '吸收比例', '吸收比例', d.poe1GuardAbsorbPct + '%')]);
+  if (d.poe1GuardPool) {
+    const names = { MoltenShell: 'Molten Shell', ArcaneCloak: 'Arcane Cloak', Steelskin: 'Steelskin' };
+    const skill = build.config.activeGuardSkill;
+    const name = skill && skill !== 'None' ? names[skill] : def.guardSkillName;
+    add('res_ward_guard', 'Guard', '护卫', '防衛', d.poe1GuardPool, '',
+      [{ source: name ? 'Skill: ' + name : 'Config', type: 'BASE', value: d.poe1GuardPool }],
+      [step('absorb', 'Absorption', '吸收比例', '吸收比例', d.poe1GuardAbsorbPct + '%')]);
+  }
 
   const damageNames = {
     Physical: ['物理', '物理'], Fire: ['火焰', '火焰'], Cold: ['冰霜', '冰冷'],
@@ -235,35 +242,51 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       ]);
   }
 
-  const elemental = ['AvoidAilments', 'AvoidElementalAilments', 'AvoidAllElementalAilments'];
+  const elemental = elementalAvoidStats(build, db);
+  // calcStat only returns numeric modifiers. Include the active transfer flag as provenance.
+  const transferSources: Sources = elemental.includes(SHOCK_AVOID_TRANSFER)
+    ? db.entriesByPrefix(SHOCK_AVOID_TRANSFER).flatMap(([, mods]) => mods)
+      .filter(m => m.name === SHOCK_AVOID_TRANSFER && m.type === 'FLAG' && m.value === true &&
+        !m.flags && !m.keywordFlags && evaluateModTags(m, ctx).active)
+      .map(m => ({ source: m.source, nodeId: m.sourceNodeId, type: 'FLAG', value: 1 }))
+    : [];
   for (const [name, zh, tw, value, stats] of [
-    ['Elemental Ailment', '元素异常', '元素異常', Math.min(100, db.sum('BASE', elemental)), elemental],
+    ['Elemental Ailment', '元素异常', '元素異常', Math.max(0, Math.min(100, db.sum('BASE', elemental))), elemental],
     ['Ignite', '点燃', '點燃', d.igniteAvoidChance, ['AvoidIgnite', ...elemental]],
-    ['Shock', '感电', '感電', d.shockAvoidChance ?? 0, ['AvoidShock', ...elemental]],
+    ['Shock', '感电', '感電', d.shockAvoidChance ?? 0, SHOCK_AVOID_STATS],
     ['Chill & Freeze', '冰缓和冻结', '冰緩與冰凍', Math.min(d.chillAvoidChance ?? 0, d.freezeAvoidChance ?? 0), ['AvoidChill', 'AvoidFreeze', ...elemental]],
     ['Bleed', '流血', '流血', d.bleedAvoidChance, ['AvoidBleed', 'AvoidBleeding', 'AvoidAilments']],
     ['Poison', '中毒', '中毒', d.poisonAvoidChance, ['AvoidPoison', 'AvoidAilments']],
     ['Stun', '晕眩', '暈眩', d.stunAvoidChance, ['AvoidStun']],
   ] as const) {
     if (!value && !['Shock', 'Stun', 'Ignite', 'Chill & Freeze', 'Elemental Ailment'].includes(name)) continue;
-    const stages = name === 'Chill & Freeze' ? [
+    const beforeImmunity = name === 'Chill & Freeze'
+      ? db.sum('BASE', elemental) + Math.min(db.sum('BASE', 'AvoidChill'), db.sum('BASE', 'AvoidFreeze'))
+      : db.sum('BASE', stats);
+    const stages = [step('base', 'Before Immunity', '免疫前', '免疫前', beforeImmunity + '%')];
+    if (name === 'Chill & Freeze') stages.push(
       step('chill', 'Chill', '冰缓', '冰緩', (d.chillAvoidChance ?? 0) + '%'),
       step('freeze', 'Freeze', '冻结', '冰凍', (d.freezeAvoidChance ?? 0) + '%'),
-    ] : [step('base', 'Before Immunity', '免疫前', '免疫前', db.sum('BASE', stats) + '%')];
+    );
+    const contributors = sources(stats);
+    if (stats.some(stat => stat === SHOCK_AVOID_TRANSFER)) contributors.push(...transferSources);
     add('def_ailments_stun', name + ' Avoidance (%)', '避免' + zh + '几率 (%)', '避免' + tw + '機率 (%)',
-      value ?? 0, '%', sources(stats), stages);
+      value ?? 0, '%', contributors, stages);
   }
   if (d.stunThreshold) add('def_ailments_stun', 'Stun Threshold', '晕眩门槛', '暈眩門檻',
     d.stunThreshold, '', sources(['StunThreshold']));
   for (const [name, zh, tw, value, stats] of [
     ['Curse', '诅咒', '詛咒', d.curseEffectOnSelfPct, ['CurseEffectOnSelf']],
-    ['Shock', '感电', '感電', d.shockEffectOnSelfPct, ['ShockEffectOnSelf', 'AilmentEffectOnSelf']],
+    ['Shock', '感电', '感電', d.shockEffectOnSelfPct, SELF_SHOCK_EFFECT_STATS],
   ] as const) {
     add('def_ailments_stun', name + ' Effect on Self (%)', '自身受到的' + zh + '效果 (%)', '自身受到的' + tw + '效果 (%)',
       value ?? 100, '%', sources(stats), [
         step('base', 'Base', '基础', '基礎', '100%'),
         step('inc', 'Effect Modifier', '效果修正', '效果修正', db.sum('INC', stats) + '%', '+'),
-        step('more', 'Effect Multiplier', '效果倍率', '效果倍率', name === 'Shock' ? 1 : db.more(stats), '×'),
+        step('more', 'Effect Multiplier', '效果倍率', '效果倍率', db.more(stats), '×'),
+        ...(value === 0 && (1 + db.sum('INC', stats) / 100) * db.more(stats) > 0
+          ? [step('prevented', 'Immune or Avoided', '免疫或避免', '免疫或避免', '0%', '→')] : []),
+        step('total', 'Total', '合计', '合計', (value ?? 100) + '%', '='),
       ]);
   }
 
@@ -431,8 +454,8 @@ export function assembleCalcOutput(
       : offence.hitDps > 0
         ? offence.hitDps * (db.sum('BASE', 'EsLeech', fallbackSkillFlags) / 100)
         : 0;
+  const capEsLeech = energyShield * 0.1 * (1 + db.sum('INC', 'EsMaxLeechRateInc') / 100);
   if (rawEsLeech > 0) {
-    const capEsLeech = energyShield * 0.1 * (1 + db.sum('INC', 'EsMaxLeechRateInc') / 100);
     defence.esLeechRate = Math.round(Math.min(rawEsLeech, capEsLeech));
   }
 
@@ -644,9 +667,37 @@ export function assembleCalcOutput(
       note: `Base delay: ${rechargeDelayBase.toFixed(1)}s; divided by faster start modifier.`,
       noteZh: `基础延迟：${rechargeDelayBase.toFixed(1)} 秒；除以充能提前修正。`,
       noteZhTw: `基礎延遲：${rechargeDelayBase.toFixed(1)} 秒；除以充能提前修正。` },
-    ...(!leechMeta?.average && (defence.esLeechRate ?? 0) > 0 ? [{ label: 'ES Leech Rate', labelZh: '能量护盾偷取速率', labelZhTw: '能量護盾偷取速率', category: 'defence' as const, unit: '/s' as const, ...db.calcStat('EsLeech'), total: defence.esLeechRate! }] : []),
+    ...(!leechMeta?.average && defence.esLeechRate && defence.esLeechRate > 0 ? [{
+      label: 'ES Leech Rate', labelZh: '能量护盾偷取速率', labelZhTw: '能量護盾偷取速率',
+      category: 'defence' as const, unit: '/s' as const, ...db.calcStat('EsLeech'), total: defence.esLeechRate,
+      formulaSteps: [
+        step('raw', 'Raw Leech', '未封顶偷取速率', '未封頂偷取速率', Number(rawEsLeech.toFixed(2)) + '/s'),
+        step('cap', 'Leech Cap', '偷取速率上限', '偷取速率上限', Number(capEsLeech.toFixed(2)) + '/s', '→'),
+        step('effective', 'Effective Leech', '实际偷取速率', '實際偷取速率', defence.esLeechRate + '/s', '='),
+      ],
+    }] : []),
   ] : [];
   const charmSlots = db.calcStat('CharmSlots');
+  const omniSteps = (): StatBreakdownFormulaStep[] => {
+    const attrs = ['Str', 'Dex', 'Int'];
+    const omni = ['Omniscience', 'Omni'];
+    const base = setup.preUniqueRes.restoredBaseAttributes;
+    const converted = db.sumOmni('BASE', attrs) - (base ? base.str + base.dex + base.int : 0);
+    const flat = Math.max(0, db.sum('BASE', omni) + converted);
+    const inc = db.sum('INC', omni) + db.sumOmni('INC', attrs);
+    const more = db.more(omni) * db.moreOmni(attrs);
+    const total = defence.omniscience ?? setup.preUniqueRes.omniscienceTotal;
+    const steps = [
+      step('base', 'Base after Attribute Conversion', '属性转换后基础值', '屬性轉換後基礎值', flat),
+      step('inc', 'Increased / Reduced', '提高与降低', '增加與減少', Math.max(0, 1 + inc / 100), '×'),
+      step('more', 'More / Less', '总增与总降', '更多與更少', more, '×'),
+    ];
+    // Later stat changes may alter attribute inputs after the two-pass conversion was locked.
+    if (Math.round(flat * Math.max(0, 1 + inc / 100) * more) !== total) {
+      return [step('converted', 'Omniscience after Conversion', '转换后全知', '轉換後全知', total, '=')];
+    }
+    return [...steps, resultStep(total)];
+  };
   const defenceRows: StatBreakdownRow[] = [
     ...averageLeechRows,
     ...(!leechMeta?.average && defence.lifeLeechRate ? [{
@@ -722,6 +773,7 @@ export function assembleCalcOutput(
             labelZhTw: '全知',
             category: 'defence' as const,
             ...db.calcStat('Omniscience'),
+            formulaSteps: omniSteps(),
             total: defence.omniscience ?? setup.preUniqueRes.omniscienceTotal,
           },
         ]

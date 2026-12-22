@@ -19,7 +19,7 @@ import {
   type DefenceMultiplicativeFactor, type DefenceDamageType, type EnemyDamageCategory,
 } from '@webpob/core';
 import { getGameRuntimeConstants, getGemById } from '@webpob/data';
-import { applyPlayerStress } from './setupConfigAndCharges.js';
+import { applyPlayerStress, elementalAvoidStats, SHOCK_AVOID_STATS } from './setupConfigAndCharges.js';
 import type { ModDB } from './modDb.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { countPoe2EquipmentAugments } from './localItem.js';
@@ -38,6 +38,7 @@ import { calcActionSpeedMod, injectAttributeScaling, resolveGemLevelEntry } from
 type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
 
 export interface CalcDefenceResult {
+  guardSkillName?: string;
   defence: Omit<CalcDefenceOutput, 'charmEmpowerments'> & Partial<RechargeOutput> & {
     lifeReserved: number;
     selfStunChance?: number;
@@ -1865,9 +1866,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const igniteImmune = db.flag('IgniteImmune');
   const shockImmune = db.flag('ShockImmune');
   const chillImmune = db.flag('ChillImmune');
+  const elemental = elementalAvoidStats(build, db);
   const ailmentAvoid = (name: string, immune: boolean): number => immune
     ? 100
-    : clamp(db.sum('BASE', [name, 'AvoidAilments', 'AvoidElementalAilments', 'AvoidAllElementalAilments']), 0, 100);
+    : clamp(db.sum('BASE', name === 'AvoidShock' ? SHOCK_AVOID_STATS : [name, ...elemental]), 0, 100);
   const igniteAvoidChance = ailmentAvoid('AvoidIgnite', igniteImmune);
   const shockAvoidChance = ailmentAvoid('AvoidShock', shockImmune);
   const chillAvoidChance = ailmentAvoid('AvoidChill', chillImmune);
@@ -2840,7 +2842,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ? unblockedDamage[i]! / (layer.damage * companionTaken)
         : (1 - effectiveCritChance) * nonCritTaken + effectiveCritChance * critTaken)
       : 1;
-    if (critMode !== 'Never') factor('crit_branch_taken', critBranchMult, 'Crit / Non-Crit Taken', '暴击 / 非暴击承伤修正', '暴擊 / 非暴擊承傷修正');
+    if (critMode === 'Never') {
+      factor('non_crit_branch_taken', nonCritTaken, 'Non-Crit Damage Taken', '非暴击承受伤害修正', '非暴擊承受傷害修正');
+    } else {
+      factor('crit_branch_taken', critBranchMult, 'Crit / Non-Crit Taken', '暴击 / 非暴击承伤修正', '暴擊 / 非暴擊承傷修正');
+    }
 
     // DoT ignores hit-only defences, including penetration, overwhelm, armour, Ward and Guard.
     const dotNames = [
@@ -2918,9 +2924,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     if (hitIndex > 1 && includeInterHitRecovery) {
       const recover = (remaining: number, maximum: number, regen: number) =>
         Math.min(maximum, remaining + Math.max(0, regen) * hitIntervalSec);
-      state.lifeRemaining = recover(state.lifeRemaining, defence.lifeUnreserved, defence.netLifeRegen!);
-      state.esRemaining = recover(state.esRemaining, defence.energyShield, defence.netEsRegen!);
-      state.manaRemaining = recover(state.manaRemaining, defence.manaUnreserved, manaRegen);
+      state.lifeRemaining = recover(state.lifeRemaining, initialPools.lifeRemaining, defence.netLifeRegen!);
+      state.esRemaining = recover(state.esRemaining, initialPools.esRemaining, defence.netEsRegen!);
+      state.manaRemaining = recover(state.manaRemaining, initialPools.manaRemaining, manaRegen);
     }
     if (lastWardBreak && (hitIndex - lastWardBreak) * hitIntervalSec >= (isPoe1 ? 4 : 2)) {
       state.wardRemaining = wardPool;
@@ -3324,6 +3330,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   return {
     defence,
+    guardSkillName: guardDefinition?.name.en,
     postUniqueRes,
     rawAttackBlock, rawSpellBlock: rawSpellBlock + (isPoe1 ? 0 : blockChance),
     referenceArmourDrPct: roundPct(armourMit), dotPools,
