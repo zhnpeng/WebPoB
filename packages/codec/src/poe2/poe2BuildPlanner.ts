@@ -1,5 +1,14 @@
 import {
+  combinePoe2PlannerSlotHint,
+  isValidPoe2PlannerSlot,
   isVariantActiveForItem,
+  POE2_PLANNER_MAX_META_LENGTH,
+  POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
+  POE2_PLANNER_MAX_TEXT_LENGTH,
+  sanitizePoe2BuildPlannerMetadata,
+  sliceUtf16Safe,
+  stripPoe2ClientKeyMarkup,
+  truncatePoe2PlannerRichText,
   type Build,
   type EquipmentSlotId,
   type GemDefinition,
@@ -11,6 +20,7 @@ import {
   type LocalizedText,
   type PassiveNode,
   type PassiveTreeData,
+  type Poe2PlannerSlotNote,
   type SkillGroup,
   type SkillSetSpec,
   type SkippedGemDiagnostic,
@@ -105,6 +115,8 @@ export interface Poe2BuildPlannerExportOptions {
   description?: string;
   includeItemHints?: boolean;
   locale?: Locale;
+  /** Optional per-slot guidance overrides (merged over `build.poe2Planner?.slotNotes`). */
+  slotNotes?: Partial<Record<EquipmentSlotId, Poe2PlannerSlotNote>>;
 }
 
 export interface Poe2BuildPlannerExportStats {
@@ -782,6 +794,10 @@ function resolvePlannerRuneName(rawRune: string, locale: Locale): string {
   return HAS_CJK_RE.test(clean) ? toTraditionalZh(clean) : clean;
 }
 
+export function formatPoe2BuildPlannerItemHint(item: Item, locale: Locale): string {
+  return formatItemHintAdditionalText(item, locale);
+}
+
 function formatItemHintAdditionalText(item: Item, locale: Locale): string {
   const color = RARITY_COLOR_TAG[item.rarity] ?? 'silver';
   const titleText = resolvePlannerTitle(item, locale);
@@ -838,6 +854,18 @@ function isMetaGem(def: GemDefinition): boolean {
   );
 }
 
+function sanitizePlannerMetaLabel(raw: string | undefined): string {
+  if (!raw) return '';
+  return sliceUtf16Safe(
+    stripPoe2ClientKeyMarkup(raw).replace(/\r\n?/g, ' ').trim(),
+    POE2_PLANNER_MAX_META_LENGTH,
+  ).trim();
+}
+
+function sanitizePlannerText(raw: string, maxLength = POE2_PLANNER_MAX_TEXT_LENGTH): string {
+  return truncatePoe2PlannerRichText(raw, maxLength);
+}
+
 /**
  * Exports a PoE 2 `Build` into the official in-game PoE 2 BuildPlanner `.build` JSON format.
  */
@@ -865,10 +893,17 @@ export function exportBuildToPoe2BuildPlanner(
     }
     return id;
   };
-  const name = (options?.name ?? '').trim() || (build.name ?? '').trim() || 'WebPoB Build';
-  const author = (options?.author ?? '').trim() || undefined;
+  const planner = build.poe2Planner;
+  const name =
+    sanitizePlannerMetaLabel(options?.name) ||
+    sanitizePlannerMetaLabel(planner?.name) ||
+    sanitizePlannerMetaLabel(build.name) ||
+    'WebPoB Build';
+  const author =
+    sanitizePlannerMetaLabel(options?.author !== undefined ? options.author : planner?.author) || undefined;
   const link = (options?.link ?? '').trim() || undefined;
-  const description = (options?.description ?? '').trim() || undefined;
+  const rawDesc = options?.description !== undefined ? options.description : planner?.description;
+  const description = sanitizePlannerText(rawDesc ?? '');
   const ascendancy = resolveAscendancyInternalId(build.ascendancyId);
   const includeItemHints = options?.includeItemHints !== false;
 
@@ -1083,19 +1118,26 @@ export function exportBuildToPoe2BuildPlanner(
   const inventorySlots: Poe2BuildPlannerInventorySlot[] = [];
   if (includeItemHints) {
     for (const mapping of EXPORT_SLOT_MAP) {
+      const rawSlotNote = options?.slotNotes && Object.hasOwn(options.slotNotes, mapping.slot)
+        ? options.slotNotes[mapping.slot]
+        : planner?.slotNotes?.[mapping.slot];
+      const slotNote = rawSlotNote?.text
+        ? { ...rawSlotNote, text: sanitizePlannerText(rawSlotNote.text, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH) }
+        : undefined;
       const itemId = build.equipped[mapping.slot];
-      if (!itemId) continue;
-      const item = build.items[itemId];
-      if (!item) continue;
+      const item = itemId ? build.items[itemId] : undefined;
+      const autoHint = item ? formatItemHintAdditionalText(item, locale) : undefined;
+      const additionalText = combinePoe2PlannerSlotHint(autoHint, slotNote);
+      if (!item && !additionalText) continue;
 
-      const uniqueName = exportUnique(item);
+      const uniqueName = item ? exportUnique(item) : undefined;
 
       inventorySlots.push({
         inventory_id: mapping.inventory_id,
         slot_x: mapping.slot_x,
         slot_y: 0,
         ...(uniqueName ? { unique_name: uniqueName } : {}),
-        additional_text: formatItemHintAdditionalText(item, locale),
+        ...(additionalText ? { additional_text: additionalText } : {}),
       });
     }
   }
@@ -2107,6 +2149,7 @@ export function importBuildFromPoe2BuildPlanner(
 
   // Parse inventory slots & equipped uniques
   const equipped: Build['equipped'] = {};
+  const importedSlotTexts: Partial<Record<EquipmentSlotId, string>> = {};
   const slotHintLines: string[] = [];
   let equippedUniqueCount = 0;
   let slotHintCount = 0;
@@ -2172,7 +2215,11 @@ export function importBuildFromPoe2BuildPlanner(
     }
 
     if (rawSlotText) {
-      const cleanedHint = stripPoe2BuildPlannerMarkup(rawSlotText).trim();
+      if (isValidPoe2PlannerSlot(slot)) {
+        const text = sanitizePlannerText(rawSlotText, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH);
+        if (text) importedSlotTexts[slot] = text;
+      }
+      const cleanedHint = stripPoe2ClientKeyMarkup(stripPoe2BuildPlannerMarkup(rawSlotText)).trim();
       if (cleanedHint) {
         slotHintCount += 1;
         slotHintLines.push(`[${slot ?? rawSlot.inventory_id}]\n${cleanedHint}`);
@@ -2180,20 +2227,40 @@ export function importBuildFromPoe2BuildPlanner(
     }
   }
 
+  // Resolve imported slot note mode after all active slots have been processed so entry order
+  // (e.g. a note-only Helm1 entry followed by a separate Helm1 unique entry) never changes the mode.
+  const importedSlotNotes: Partial<Record<EquipmentSlotId, Poe2PlannerSlotNote>> = {};
+  for (const [slot, text] of Object.entries(importedSlotTexts) as Array<[EquipmentSlotId, string]>) {
+    importedSlotNotes[slot] = { text, mode: equipped[slot] ? 'replace' : 'prepend' };
+  }
+
   // Compute effective build level
   const rawLevel = unifiedTargetLevel !== undefined ? unifiedTargetLevel : 90;
   const level = Math.max(1, Math.min(100, Math.trunc(rawLevel)));
 
-  const buildName =
+  const plannerName =
     typeof file.name === 'string' && file.name.trim()
-      ? stripPoe2BuildPlannerMarkup(file.name).trim()
-      : 'PoE 2 BuildPlanner Import';
+      ? stripPoe2ClientKeyMarkup(stripPoe2BuildPlannerMarkup(file.name)).trim()
+      : undefined;
+  const buildName = plannerName || 'PoE 2 BuildPlanner Import';
+  const plannerAuthor =
+    typeof file.author === 'string' && file.author.trim()
+      ? stripPoe2ClientKeyMarkup(stripPoe2BuildPlannerMarkup(file.author)).trim()
+      : undefined;
+  const poe2Planner = sanitizePoe2BuildPlannerMetadata({
+    name: plannerName || undefined,
+    author: plannerAuthor || undefined,
+    description: typeof file.description === 'string' && file.description.trim()
+      ? sanitizePlannerText(file.description)
+      : undefined,
+    slotNotes: importedSlotNotes,
+  });
 
   // Assemble clean notes
   const noteSections: string[] = [];
   const metaLines: string[] = [];
-  if (typeof file.author === 'string' && file.author.trim()) {
-    metaLines.push(`Author: ${stripPoe2BuildPlannerMarkup(file.author).trim()}`);
+  if (plannerAuthor) {
+    metaLines.push(`Author: ${plannerAuthor}`);
   }
   if (typeof file.link === 'string' && file.link.trim()) {
     metaLines.push(`Link: ${file.link.trim()}`);
@@ -2202,7 +2269,7 @@ export function importBuildFromPoe2BuildPlanner(
     noteSections.push(metaLines.join('\n'));
   }
   if (typeof file.description === 'string' && file.description.trim()) {
-    const cleanDesc = stripPoe2BuildPlannerMarkup(file.description).trim();
+    const cleanDesc = stripPoe2ClientKeyMarkup(stripPoe2BuildPlannerMarkup(file.description)).trim();
     if (cleanDesc) noteSections.push(cleanDesc);
   }
   if (slotHintLines.length > 0) {
@@ -2284,6 +2351,7 @@ export function importBuildFromPoe2BuildPlanner(
       ...resolveCharacterDefaultEnemyConfig('poe2', level),
     },
     notes: noteSections.join('\n\n'),
+    ...(poe2Planner ? { poe2Planner } : {}),
   };
 
   return {

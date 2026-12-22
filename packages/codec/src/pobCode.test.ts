@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { POE2_SQUIRE_SLOTS, type Build, type GameId, type TreeSpec } from '@webpob/core';
+import {
+  POE2_PLANNER_MAX_META_LENGTH,
+  POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
+  POE2_PLANNER_MAX_TEXT_LENGTH,
+  POE2_SQUIRE_SLOTS,
+  type Build,
+  type GameId,
+  type TreeSpec,
+} from '@webpob/core';
 import {
   createSamplePoe1Build,
   createSamplePoe2Build,
@@ -14,6 +22,79 @@ import {
   buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseCharacterJsonToBuild,
   parseWeGamePoe2Build, xmlToBuild,
 } from './index.js';
+
+describe('PoE 2 planner metadata', () => {
+  it('round-trips escaped rich text in slot order through XML and share codes independently of Notes', () => {
+    const build = createSamplePoe2Build();
+    build.notes = 'Ordinary notes & <WebPoBPlanner />\nLeave "these" alone.';
+    build.poe2Planner = {
+      name: 'Knight & "Shield"',
+      author: "Tester's <guide> &amp;",
+      description: '<gold>{【可妥协】} & <b>{"生命"}>\nSecond line',
+      slotNotes: {
+        'Ring 1': { text: 'Use "resistance" & speed', mode: 'replace' },
+        'Body Armour': { text: '<red>{【必选】}\n+60 to Spirit', mode: 'append' },
+        Helmet: { text: 'Armour > 100 & cost < 10' },
+      },
+    };
+    const xml = buildToPobXml(build);
+    expect(xml).toContain([
+      '</Notes>',
+      '  <WebPoBPlanner version="1" name="Knight &amp; &quot;Shield&quot;" author="Tester&apos;s &lt;guide&gt; &amp;amp;">',
+      '    <Description>&lt;gold&gt;{【可妥协】} &amp; &lt;b&gt;{&quot;生命&quot;}&gt;\nSecond line</Description>',
+      '    <SlotNote slot="Helmet" mode="prepend">Armour &gt; 100 &amp; cost &lt; 10</SlotNote>',
+      '    <SlotNote slot="Body Armour" mode="append">&lt;red&gt;{【必选】}\n+60 to Spirit</SlotNote>',
+      '    <SlotNote slot="Ring 1" mode="replace">Use &quot;resistance&quot; &amp; speed</SlotNote>',
+      '  </WebPoBPlanner>',
+      '</PathOfBuilding2>',
+    ].join('\n'));
+    for (const restored of [xmlToBuild(xml), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+      expect(restored.poe2Planner).toStrictEqual(build.poe2Planner);
+      expect(restored.notes).toBe(build.notes);
+    }
+  });
+
+  it('accepts self-closing metadata and omits empty fields and sections', () => {
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Warrior" />
+      <WebPoBPlanner version="1" author="A &amp; B" /></PathOfBuilding2>`);
+    expect(build.poe2Planner).toEqual({ author: 'A & B' });
+    expect(buildToPobXml(build)).toContain('<WebPoBPlanner version="1" author="A &amp; B">\n  </WebPoBPlanner>');
+    build.poe2Planner = { name: ' ', author: '', description: ' ', slotNotes: { Helmet: { text: '' } } };
+    expect(buildToPobXml(build)).not.toContain('WebPoBPlanner');
+    expect(xmlToBuild('<PathOfBuilding2><WebPoBPlanner /></PathOfBuilding2>')).not.toHaveProperty('poe2Planner');
+  });
+
+  it('drops unknown and prototype slots, normalizes invalid modes and limits lengths', () => {
+    const long = 'x'.repeat(POE2_PLANNER_MAX_TEXT_LENGTH + 1);
+    const longSlot = 'y'.repeat(POE2_PLANNER_MAX_SLOT_TEXT_LENGTH + 1);
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Warrior" />
+      <WebPoBPlanner name="${long}" author="${long}">
+        <Description>${long}</Description>
+        <SlotNote slot="Unknown">unknown</SlotNote>
+        <SlotNote slot="__proto__">unsafe</SlotNote>
+        <SlotNote slot="constructor">unsafe</SlotNote>
+        <SlotNote slot="Boots" mode="other">${longSlot}</SlotNote>
+      </WebPoBPlanner></PathOfBuilding2>`);
+    const text = long.slice(0, POE2_PLANNER_MAX_TEXT_LENGTH);
+    const slotText = longSlot.slice(0, POE2_PLANNER_MAX_SLOT_TEXT_LENGTH);
+    const label = long.slice(0, POE2_PLANNER_MAX_META_LENGTH);
+    expect(build.poe2Planner).toStrictEqual({
+      name: label, author: label, description: text, slotNotes: { Boots: { text: slotText } },
+    });
+    expect(buildToPobXml(build)).toContain('<SlotNote slot="Boots" mode="prepend">');
+  });
+
+  it('ignores planner metadata in both directions for PoE 1', () => {
+    const build = createSamplePoe1Build();
+    build.poe2Planner = { description: 'Only PoE 2' };
+    expect(buildToPobXml(build)).not.toContain('WebPoBPlanner');
+    const restored = xmlToBuild(`<PathOfBuilding><Build className="Ranger" />
+      <Notes>Keep me</Notes><WebPoBPlanner name="Ignore" /></PathOfBuilding>`);
+    expect(restored.game).toBe('poe1');
+    expect(restored).not.toHaveProperty('poe2Planner');
+    expect(restored.notes).toBe('Keep me');
+  });
+});
 
 describe('PoE 2 Squire equipment preservation', () => {
   beforeAll(() => registerGemsData('poe2', JSON.parse(readFileSync(
@@ -702,5 +783,162 @@ describe('recoverItemModSourceTagQueues PoE 2 1.0 CN tags', () => {
     );
     expect(queues.get('+30 to maximum life')).toEqual(['{fractured}']);
     expect(queues.get('+20 to strength')).toEqual(['{desecrated}']);
+  });
+
+  it('ignores spoofed WebPoBPlanner inside Party, Notes comments, or Notes CDATA and truncates tags atomically on share-code round-trip', () => {
+    const xml = `<PathOfBuilding2>
+      <Build level="90" className="Witch" ascendClassName="Stormweaver" />
+      <Tree><Spec treeVersion="1_0" nodes="" /></Tree>
+      <Party><Member name="A > B"/><WebPoBPlanner version="1" name="NestedFake" /></Party>
+      <Extension label="A /> B"><WebPoBPlanner version="1" name="AttrSlashFake" /></Extension>
+      <Notes><!-- </Notes><WebPoBPlanner version="1" name="CommentFake" /> --><![CDATA[<WebPoBPlanner version="1" name="CdataFake"><Description>Spoofed</Description></WebPoBPlanner>]]></Notes>
+      <WebPoBPlanner version="1" name="Real" author="Author">
+        <Description><![CDATA[<gold>{Real overview & notes}]]><!-- inline comment --><?pi ignored?></Description>
+        <?info <Description>Other</Description>?>
+        <SlotNote slot="Helmet" mode="append"><![CDATA[<red>{【必选】}]]><!-- drop me -->优先抗性</SlotNote>
+      </WebPoBPlanner>
+    </PathOfBuilding2>`;
+    const parsed = xmlToBuild(xml);
+    expect(parsed.poe2Planner).toEqual({
+      name: 'Real',
+      author: 'Author',
+      description: '<gold>{Real overview & notes}',
+      slotNotes: {
+        Helmet: { text: '<red>{【必选】}优先抗性', mode: 'append' },
+      },
+    });
+    // Verify emoji and tag-boundary truncation through share code round-trip produces zero U+FFFD or literal <gold>.
+    const build = createSamplePoe2Build();
+    build.poe2Planner = {
+      name: `${'x'.repeat(159)}🔥`,
+      description: `${'d'.repeat(3994)}<gold>{X}`,
+      slotNotes: {
+        Helmet: { text: `${'s'.repeat(7994)}<gold>{X}` },
+        Boots: { text: `${'b'.repeat(7999)}🔥` },
+      },
+    };
+    const code = encodeBuildToPobCode(build);
+    const decoded = importBuildFromCode(code).build;
+    expect(decoded.poe2Planner?.name).toBe('x'.repeat(159));
+    expect(decoded.poe2Planner?.description).toBe('d'.repeat(3994));
+    expect(decoded.poe2Planner?.slotNotes?.Helmet?.text).toBe('s'.repeat(7994));
+    expect(decoded.poe2Planner?.slotNotes?.Boots?.text).toBe('b'.repeat(7999));
+    expect(JSON.stringify(decoded.poe2Planner)).not.toContain('\uFFFD');
+    expect(JSON.stringify(decoded.poe2Planner)).not.toContain('<gold>');
+  });
+
+  it('handles single-quoted planner attributes, underscore/colon wrappers, nested Description tags, and linear-time malformed input', () => {
+    const singleQuoted = xmlToBuild(`<PathOfBuilding2>
+      <Build/>
+      <WebPoBPlanner name='A /> B'><SlotNote slot='Helmet'>keep</SlotNote></WebPoBPlanner>
+    </PathOfBuilding2>`);
+    expect(singleQuoted.poe2Planner).toEqual({
+      name: 'A /> B',
+      slotNotes: { Helmet: { text: 'keep' } },
+    });
+
+    const singleQuoteSpoof = xmlToBuild(`<PathOfBuilding2>
+      <Build/>
+      <WebPoBPlanner name="Real" hint='name="Fake"'/>
+    </PathOfBuilding2>`);
+    expect(singleQuoteSpoof.poe2Planner).toEqual({ name: 'Real' });
+
+    const underscoreWrapper = xmlToBuild(`<PathOfBuilding2>
+      <Build/>
+      <_Ext><WebPoBPlanner name="Fake"/></_Ext>
+      <:ns.wrap><WebPoBPlanner name="Fake2"/></:ns.wrap>
+      <WebPoBPlanner name="Real"/>
+    </PathOfBuilding2>`);
+    expect(underscoreWrapper.poe2Planner).toEqual({ name: 'Real' });
+
+    const nestedDescription = xmlToBuild(`<PathOfBuilding2>
+      <Build/>
+      <WebPoBPlanner>
+        <Description><Description>x</Description><SlotNote slot="Helmet">Fake</SlotNote></Description>
+        <SlotNote slot="Boots">Real</SlotNote>
+      </WebPoBPlanner>
+    </PathOfBuilding2>`);
+    expect(nestedDescription.poe2Planner?.slotNotes).toEqual({
+      Boots: { text: 'Real' },
+    });
+
+    const startMs = performance.now();
+    const malformed = xmlToBuild('<PathOfBuilding2><Build/>' + '<A '.repeat(8_000));
+    const elapsedMs = performance.now() - startMs;
+    expect(malformed.poe2Planner).toBeUndefined();
+    expect(elapsedMs).toBeLessThan(200);
+  });
+
+  it('tracks full XML 1.0 NameStartChar/NameChar wrappers and quote-aware headers across PoE 1 and PoE 2', () => {
+    // XML 1.0 NameChar middle dot (U+00B7), combining accent (U+0301), and astral NameStartChar (U+10000)
+    const xml10Wrappers = xmlToBuild(`<PathOfBuilding2>
+      <Build level="90" title='A > B'/>
+      <A·B><WebPoBPlanner name="FakeDot"/></A·B>
+      <A\u0301><WebPoBPlanner name="FakeCombining"/></A\u0301>
+      <𐀀><WebPoBPlanner name="FakeAstral"/></𐀀>
+      <WebPoBPlanner name="Real">
+        <A·B><SlotNote slot="Helmet">NestedFake</SlotNote></A·B>
+        <SlotNote slot="Boots">RealBoots</SlotNote>
+      </WebPoBPlanner>
+      <Tree>
+        <Spec title='Spec > 1' treeVersion="1_0" nodes="1,2"><Sockets/></Spec>
+      </Tree>
+    </PathOfBuilding2>`);
+    expect(xml10Wrappers.level).toBe(90);
+    expect(xml10Wrappers.poe2Planner).toEqual({
+      name: 'Real',
+      slotNotes: { Boots: { text: 'RealBoots' } },
+    });
+    expect(xml10Wrappers.tree.title).toBe('Spec > 1');
+
+    // PoE 1 single-quoted '>' inside <Build>, paired <Spec>, <ItemSet>, <Skill>, and <ConfigSet>
+    const poe1QuotedGt = xmlToBuild(`<PathOfBuilding>
+      <Build level="95" className="Witch" title='A > B'/>
+      <Tree activeSpec="1">
+        <Spec title='Tier > 17' treeVersion="3_25" nodes="1,2"><Sockets/></Spec>
+      </Tree>
+      <Items activeItemSet="1">
+        <ItemSet id="1" title='Gear > 1'/>
+        <ItemSet id="2" title='Gear > 2'/>
+      </Items>
+      <Skills activeSkillSet="1">
+        <SkillSet id="1" title='Skills > 1'>
+          <Skill label='Main > DPS' enabled="true">
+            <Gem nameSpec='Arc' level='20' quality='20' enabled='true'/>
+          </Skill>
+        </SkillSet>
+        <SkillSet id="2" title='Skills > 2'/>
+      </Skills>
+      <Config activeConfigSet="1">
+        <ConfigSet id="1" title='Boss > Map'>
+          <Input name='enemyIsBoss' string='Pinnacle'/>
+        </ConfigSet>
+      </Config>
+    </PathOfBuilding>`);
+    expect(poe1QuotedGt.game).toBe('poe1');
+    expect(poe1QuotedGt.level).toBe(95);
+    expect(poe1QuotedGt.tree.title).toBe('Tier > 17');
+    expect(poe1QuotedGt.itemSets?.[0]?.title).toBe('Gear > 1');
+    expect(poe1QuotedGt.skillSets?.[0]?.title).toBe('Skills > 1');
+    expect(poe1QuotedGt.skills[0]?.label).toBe('Main > DPS');
+    expect(poe1QuotedGt.config.rawInputs?.enemyIsBoss).toBe('Pinnacle');
+
+    // XML 1.0 S-only tag boundaries (U+1680 / U+FEFF are NameChar, not XML whitespace; U+00A0 is not XML S)
+    // and linear-time rejection of unterminated closing tags repeating U+1680 / U+FEFF.
+    const unicodeBoundary = xmlToBuild(`<PathOfBuilding2>
+      <Build level="90"/>
+      <A\u1680B><WebPoBPlanner name="FakeOgham"/></A\u1680B>
+      <A\uFEFFB><WebPoBPlanner name="FakeBom"/></A\uFEFFB>
+      <WebPoBPlanner\u00A0name="FakeNbsp"/>
+      <WebPoBPlanner name="Real"/>
+    </PathOfBuilding2>`);
+    expect(unicodeBoundary.poe2Planner).toEqual({ name: 'Real' });
+
+    const closeStart = performance.now();
+    const malformedClose = xmlToBuild(
+      `<PathOfBuilding2><Build/>${'</A' + '\u1680'.repeat(20_000)}${'</B' + '\uFEFF'.repeat(20_000)}`,
+    );
+    expect(malformedClose.poe2Planner).toBeUndefined();
+    expect(performance.now() - closeStart).toBeLessThan(200);
   });
 });

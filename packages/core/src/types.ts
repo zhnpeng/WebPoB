@@ -836,6 +836,38 @@ export interface SkillSetSpec {
   mainSkillGroupId: string;
 }
 
+export type Poe2PlannerSlotNoteMode = 'prepend' | 'append' | 'replace';
+
+export interface Poe2PlannerSlotNote {
+  /** User-authored personalized guidance for this equipment/flask/charm slot in PoE 2 `.build` exports. */
+  text: string;
+  /**
+   * How custom text combines with the auto-generated equipped item hint:
+   * - `'prepend'` (default): custom guidance above auto item summary
+   * - `'append'`: custom guidance below auto item summary
+   * - `'replace'`: custom guidance only (omits auto item mods)
+   */
+  mode?: Poe2PlannerSlotNoteMode;
+}
+
+export interface Poe2BuildPlannerMetadata {
+  /** Optional custom in-game build name override (falls back to `build.name`). */
+  name?: string;
+  /** Optional author attribution exported to `.build` `author`. */
+  author?: string;
+  /** Optional build-level overview exported to `.build` `description`. */
+  description?: string;
+  /** Optional per-slot personalized guidance exported to `.build` `inventory_slots[].additional_text`. */
+  slotNotes?: Partial<Record<EquipmentSlotId, Poe2PlannerSlotNote>>;
+}
+
+export interface Poe2BuildPlannerRichTextSegment {
+  text: string;
+  /** Official GGG color token (`gold`, `red`, `blue`, `orange`, `grey`, `silver`, `white`, `green`, `cyan`) or sanitized hex/rgb color. */
+  color?: string;
+  bold?: boolean;
+}
+
 export interface Build {
   id: string;
   name: string;
@@ -865,6 +897,8 @@ export interface Build {
   activeItemSetIndex?: number;
   config: BuildConfig;
   notes: string;
+  /** PoE 2: Optional personalized in-game Build Planner (`.build`) description & per-slot gear notes. */
+  poe2Planner?: Poe2BuildPlannerMetadata;
   /** Bandits (PoE 1) or Campaign Buffs. */
   bandit?: 'None' | 'Alira' | 'Kraityn' | 'Oak';
 }

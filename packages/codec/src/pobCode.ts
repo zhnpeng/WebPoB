@@ -16,6 +16,10 @@ import {
   KeywordFlag,
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
+  POE2_PLANNER_SLOTS,
+  isValidPoe2PlannerSlot,
+  normalizePoe2PlannerSlotNoteMode,
+  sanitizePoe2BuildPlannerMetadata,
   sanitizeOrderIdsForSpec,
   getWeaponSetNodeIds,
   getWeaponSetForSlot,
@@ -59,13 +63,21 @@ import {
   escapeXml,
   extractActiveConfigSetXml,
   extractCustomModifierBlocks,
+  findFirstXmlElement,
+  findMatchingXmlClose,
   interpolateModRanges,
+  iterateXmlElements,
+  matchXmlCloseTag,
   parseAttributes,
   parseMasteryEffectsAttr,
   parseNodeOverrides,
   parseSkillWeaponSets,
+  popXmlTagStack,
+  pushXmlTagStack,
+  readXmlOpenTag,
   serializeMasteryEffectsAttr,
   serializeNodeOverrides,
+  skipXmlSpecial,
   unescapeXml,
 } from './pobXmlHelpers.js';
 
@@ -1278,6 +1290,23 @@ export function buildToPobXml(build: Build): string {
 
   // <Notes>
   lines.push(`  <Notes>${escapeXml(build.notes)}</Notes>`);
+  const plannerMeta = poe2 ? sanitizePoe2BuildPlannerMetadata(build.poe2Planner) : undefined;
+  if (plannerMeta) {
+    const attrs = ['version="1"'];
+    if (plannerMeta.name) attrs.push(`name="${escapeXml(plannerMeta.name)}"`);
+    if (plannerMeta.author) attrs.push(`author="${escapeXml(plannerMeta.author)}"`);
+    lines.push(`  <WebPoBPlanner ${attrs.join(' ')}>`);
+    if (plannerMeta.description) {
+      lines.push(`    <Description>${escapeXml(plannerMeta.description)}</Description>`);
+    }
+    for (const slot of POE2_PLANNER_SLOTS) {
+      const note = plannerMeta.slotNotes?.[slot];
+      if (!note) continue;
+      const mode = normalizePoe2PlannerSlotNoteMode(note.mode);
+      lines.push(`    <SlotNote slot="${escapeXml(slot)}" mode="${mode}">${escapeXml(note.text)}</SlotNote>`);
+    }
+    lines.push('  </WebPoBPlanner>');
+  }
   lines.push(`</${rootTag}>`);
   return lines.join('\n');
 }
@@ -1511,6 +1540,149 @@ const PHRECIA_ALTERNATE_NODE_STATS: Readonly<Record<number, readonly string[]>> 
   3702: ['55% increased Cooldown Recovery Rate'],
 };
 
+function unwrapXmlTextContent(raw: string): string {
+  if (!raw) return '';
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const lt = raw.indexOf('<', i);
+    if (lt === -1) {
+      out += unescapeXml(raw.slice(i));
+      break;
+    }
+    if (lt > i) {
+      out += unescapeXml(raw.slice(i, lt));
+    }
+    if (raw.startsWith('<![CDATA[', lt)) {
+      const end = raw.indexOf(']]>', lt + 9);
+      if (end === -1) {
+        out += unescapeXml(raw.slice(lt));
+        break;
+      }
+      out += raw.slice(lt + 9, end);
+      i = end + 3;
+      continue;
+    }
+    if (raw.startsWith('<!--', lt)) {
+      const end = raw.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    if (raw.startsWith('<?', lt)) {
+      const end = raw.indexOf('?>', lt + 2);
+      if (end === -1) break;
+      i = end + 2;
+      continue;
+    }
+    out += '<';
+    i = lt + 1;
+  }
+  return out;
+}
+
+/**
+ * Locates a direct root child `<WebPoBPlanner ...>...</WebPoBPlanner>` element (`stack.length === 1`)
+ * using quote-aware tag scanning while tracking element nesting and consistently skipping
+ * processing instructions (`<?...?>`), comments (`<!--...-->`), and `<![CDATA[...]]>` blocks.
+ */
+function findRootWebPoBPlannerXml(xml: string): { attrText: string; body: string } | null {
+  const stack: string[] = [];
+  const counts = new Map<string, number>();
+  let i = 0;
+  while (i < xml.length) {
+    const lt = xml.indexOf('<', i);
+    if (lt === -1) return null;
+    const skipped = skipXmlSpecial(xml, lt);
+    if (skipped !== null) {
+      i = skipped;
+      continue;
+    }
+    if (xml.startsWith('</', lt)) {
+      const close = matchXmlCloseTag(xml, lt);
+      if (!close) {
+        i = lt + 2;
+        continue;
+      }
+      popXmlTagStack(stack, counts, close.tagLower);
+      i = close.nextIndex;
+      continue;
+    }
+    const open = readXmlOpenTag(xml, lt);
+    if (!open) {
+      i = lt + 1;
+      continue;
+    }
+
+    if (stack.length === 1 && open.tagLower === 'webpobplanner') {
+      if (open.selfClosing) return { attrText: open.attrText, body: '' };
+      const matched = findMatchingXmlClose(xml, open.nextIndex, 'webpobplanner');
+      return matched ? { attrText: open.attrText, body: xml.slice(open.nextIndex, matched.contentEnd) } : null;
+    }
+
+    if (!open.selfClosing) {
+      pushXmlTagStack(stack, counts, open.tagLower);
+    }
+    i = open.nextIndex;
+  }
+  return null;
+}
+
+function parsePoe2PlannerXml(xml: string): Build['poe2Planner'] {
+  const planner = findRootWebPoBPlannerXml(xml);
+  if (!planner) return undefined;
+  const { name, author } = parseAttributes(planner.attrText);
+  const body = planner.body;
+  let description: string | undefined;
+  const slotNotes: Partial<Record<EquipmentSlotId, { text: string; mode?: string }>> = {};
+
+  let i = 0;
+  while (i < body.length) {
+    const lt = body.indexOf('<', i);
+    if (lt === -1) break;
+    const skipped = skipXmlSpecial(body, lt);
+    if (skipped !== null) {
+      i = skipped;
+      continue;
+    }
+    if (body.startsWith('</', lt)) {
+      const close = matchXmlCloseTag(body, lt);
+      i = close ? close.nextIndex : lt + 2;
+      continue;
+    }
+    const open = readXmlOpenTag(body, lt);
+    if (!open) {
+      i = lt + 1;
+      continue;
+    }
+    if (open.selfClosing) {
+      i = open.nextIndex;
+      continue;
+    }
+    const matched = findMatchingXmlClose(body, open.nextIndex, open.tagLower);
+    if (!matched) break;
+    if (open.tagLower === 'description') {
+      description = unwrapXmlTextContent(body.slice(open.nextIndex, matched.contentEnd));
+    } else if (open.tagLower === 'slotnote') {
+      const content = unwrapXmlTextContent(body.slice(open.nextIndex, matched.contentEnd));
+      if (content) {
+        const { slot, mode } = parseAttributes(open.attrText);
+        if (isValidPoe2PlannerSlot(slot)) {
+          slotNotes[slot] = { text: content, mode };
+        }
+      }
+    }
+    i = matched.nextIndex;
+  }
+
+  return sanitizePoe2BuildPlannerMetadata({
+    name,
+    author,
+    description,
+    slotNotes,
+  });
+}
+
 /**
  * Parses official Path of Building XML (PoE 1 or PoE 2) into a WebPoB `Build` object.
  */
@@ -1545,8 +1717,8 @@ export function xmlToBuild(xml: string): Build {
     hasPoe2Markers;
   const game: GameId = isPoe2 ? 'poe2' : 'poe1';
 
-  const buildTag = trimmedXml.match(/<Build\b([^>]*)\/?>/i);
-  const buildAttrs = buildTag ? parseAttributes(buildTag[1]!) : {};
+  const buildTag = findFirstXmlElement(trimmedXml, 'Build', { headerOnly: true });
+  const buildAttrs = buildTag ? parseAttributes(buildTag.attrText) : {};
 
   const classes = getClassesForGame(game);
   const matchBuildClassOrAsc = (
@@ -1614,17 +1786,15 @@ export function xmlToBuild(xml: string): Build {
   // Parse <Item> elements first so both <Tree><Spec><Sockets> and <Items><ItemSet> can resolve itemIds
   const items: Record<string, Item> = {};
   const numIdToItemId = new Map<string, string>();
-  const itemRegex = /<Item\b([^>]*)>([\s\S]*?)<\/Item>/gi;
-  let itemMatch: RegExpExecArray | null;
   let itemCount = 0;
-  while ((itemMatch = itemRegex.exec(xml)) !== null) {
+  for (const itemEl of iterateXmlElements(xml, 'Item', { pairedOnly: true })) {
     itemCount++;
     if (itemCount > MAX_XML_ITEMS) {
       throw new Error(`PoB XML exceeds maximum allowed <Item> count (${MAX_XML_ITEMS}).`);
     }
-    const attrs = parseAttributes(itemMatch[1]!);
+    const attrs = parseAttributes(itemEl.attrText);
     const numId = attrs.id ?? String(numIdToItemId.size + 1);
-    const body = unescapeXml(itemMatch[2] ?? '').trim();
+    const body = unescapeXml(itemEl.innerXml).trim();
     const itemId = `imp_item_${numId}`;
     const variantNum = attrs.variant !== undefined ? Number(attrs.variant) : undefined;
     const variantAlts = getItemAltVariants(body, attrs);
@@ -1660,9 +1830,9 @@ export function xmlToBuild(xml: string): Build {
     if (attrs.useSecondWeaponSet === 'false') return { raw: 1, active: 1 };
     return undefined;
   };
-  const itemsSectionMatch = xml.match(/<Items\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Items>)/i);
-  const itemsHeaderAttrs = itemsSectionMatch ? parseAttributes(itemsSectionMatch[1]!) : {};
-  const itemsSectionXml = itemsSectionMatch?.[2] ?? xml;
+  const itemsSectionMatch = findFirstXmlElement(xml, 'Items');
+  const itemsHeaderAttrs = itemsSectionMatch ? parseAttributes(itemsSectionMatch.attrText) : {};
+  const itemsSectionXml = itemsSectionMatch && !itemsSectionMatch.selfClosing ? itemsSectionMatch.innerXml : xml;
   const requestedItemSetId = itemsHeaderAttrs.activeItemSet || '1';
   const itemSets: ItemSetSpec[] = [];
   const itemSetJewelsList: Array<Record<number, string>> = [];
@@ -1676,10 +1846,8 @@ export function xmlToBuild(xml: string): Build {
     const eq: Partial<Record<EquipmentSlotId, string>> = {};
     const fl: Partial<Record<EquipmentSlotId, boolean>> = {};
     const jewels: Record<number, string> = {};
-    const slotRegex = /<Slot\b([^>]*)\/?>/gi;
-    let slotMatch: RegExpExecArray | null;
-    while ((slotMatch = slotRegex.exec(blockXml)) !== null) {
-      const attrs = parseAttributes(slotMatch[1]!);
+    for (const slotEl of iterateXmlElements(blockXml, 'Slot', { headerOnly: true })) {
+      const attrs = parseAttributes(slotEl.attrText);
       const rawSlotName = attrs.name?.trim();
       const itemId = attrs.itemId ? numIdToItemId.get(attrs.itemId) : undefined;
       if (rawSlotName && itemId) {
@@ -1700,14 +1868,12 @@ export function xmlToBuild(xml: string): Build {
     }
     return { eq, fl, jewels };
   };
-  const itemSetBlockRegex = /<ItemSet\b([^>]*?)(?:\/>|>([\s\S]*?)<\/ItemSet>)/gi;
-  let isMatch: RegExpExecArray | null;
-  while ((isMatch = itemSetBlockRegex.exec(itemsSectionXml)) !== null) {
+  for (const itemSetEl of iterateXmlElements(itemsSectionXml, 'ItemSet')) {
     if (itemSets.length >= MAX_XML_ITEM_SETS) {
       throw new Error(`PoB XML exceeds maximum allowed <ItemSet> count (${MAX_XML_ITEM_SETS}).`);
     }
-    const isAttrs = parseAttributes(isMatch[1]!);
-    const isInner = isMatch[2] ?? '';
+    const isAttrs = parseAttributes(itemSetEl.attrText);
+    const isInner = itemSetEl.innerXml;
     const { eq, fl, jewels } = parseSlotsFromBlock(isInner);
     const ws = parseXmlWeaponSet(isAttrs) ?? parseXmlWeaponSet(itemsHeaderAttrs);
     itemSets.push({
@@ -1760,9 +1926,9 @@ export function xmlToBuild(xml: string): Build {
   // Parse <Tree activeSpec="..."> & ALL <Spec> elements (scoped to <Tree>...</Tree>)
   const defaultTree = getTreeForGame(game);
   const defaultStartNodeId = defaultTree.classStartNodeIds[classDef.id];
-  const treeSectionMatch = xml.match(/<Tree\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Tree>)/i);
-  const treeHeaderAttrs = treeSectionMatch ? parseAttributes(treeSectionMatch[1]!) : {};
-  const treeSectionXml = treeSectionMatch?.[2] ?? xml;
+  const treeSectionMatch = findFirstXmlElement(xml, 'Tree');
+  const treeHeaderAttrs = treeSectionMatch ? parseAttributes(treeSectionMatch.attrText) : {};
+  const treeSectionXml = treeSectionMatch && !treeSectionMatch.selfClosing ? treeSectionMatch.innerXml : xml;
   const requestedSpecId = treeHeaderAttrs.activeSpec || '1';
   const requestedSpecIdx = Math.max(1, Number(requestedSpecId) || 1) - 1;
 
@@ -1791,15 +1957,13 @@ export function xmlToBuild(xml: string): Build {
       ...(resolvedAscId ? { ascendancyId: resolvedAscId } : {}),
     };
   };
-  const specBlockRegex = /<Spec\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Spec>)/gi;
   const fullSpecTreeCache = new WeakMap<object, boolean>();
-  let spMatch: RegExpExecArray | null;
-  while ((spMatch = specBlockRegex.exec(treeSectionXml)) !== null) {
+  for (const specEl of iterateXmlElements(treeSectionXml, 'Spec')) {
     if (treeSpecs.length >= MAX_XML_SPECS) {
       throw new Error(`PoB XML exceeds maximum allowed <Spec> count (${MAX_XML_SPECS}).`);
     }
-    const specAttrs = parseAttributes(spMatch[1]!);
-    const specInner = spMatch[2] ?? '';
+    const specAttrs = parseAttributes(specEl.attrText);
+    const specInner = specEl.innerXml;
     const specTree = getTreeForGame(game, specAttrs.treeVersion);
     const canonicalNodeId = (id: number) => game === 'poe2' ? resolveCanonicalPassiveNodeId(specTree, id) : id;
     const canonicalNodeIds = (ids: number[]) => game === 'poe2' ? [...new Set(ids.map(canonicalNodeId))] : ids;
@@ -1819,12 +1983,12 @@ export function xmlToBuild(xml: string): Build {
     }
     const keepSpecNode = (id: number): boolean =>
       isFullSpecTree ? Boolean(specTree.nodes[id]) : id > 0 && id < 65536;
-    const ws1ChildMatch = specInner.match(/<WeaponSet1\b[^>]*\bnodes="([^"]*)"/i);
-    const ws2ChildMatch = specInner.match(/<WeaponSet2\b[^>]*\bnodes="([^"]*)"/i);
-    const ws3ChildMatch = specInner.match(/<WeaponSet3\b[^>]*\bnodes="([^"]*)"/i);
-    const rawWs1NodeIds = parseNodeList(ws1ChildMatch?.[1] ?? specAttrs.weaponSet1Nodes);
-    const rawWs2NodeIds = parseNodeList(ws2ChildMatch?.[1] ?? specAttrs.weaponSet2Nodes);
-    const rawWs3NodeIds = parseNodeList(ws3ChildMatch?.[1] ?? specAttrs.weaponSet3Nodes);
+    const ws1Child = findFirstXmlElement(specInner, 'WeaponSet1', { headerOnly: true });
+    const ws2Child = findFirstXmlElement(specInner, 'WeaponSet2', { headerOnly: true });
+    const ws3Child = findFirstXmlElement(specInner, 'WeaponSet3', { headerOnly: true });
+    const rawWs1NodeIds = parseNodeList((ws1Child ? parseAttributes(ws1Child.attrText).nodes : undefined) ?? specAttrs.weaponSet1Nodes);
+    const rawWs2NodeIds = parseNodeList((ws2Child ? parseAttributes(ws2Child.attrText).nodes : undefined) ?? specAttrs.weaponSet2Nodes);
+    const rawWs3NodeIds = parseNodeList((ws3Child ? parseAttributes(ws3Child.attrText).nodes : undefined) ?? specAttrs.weaponSet3Nodes);
     const weaponSet1NodeIds = canonicalNodeIds(rawWs1NodeIds).filter(keepSpecNode);
     const weaponSet2NodeIds = canonicalNodeIds(rawWs2NodeIds).filter(keepSpecNode);
     const weaponSet3NodeIds = canonicalNodeIds(rawWs3NodeIds).filter(keepSpecNode);
@@ -1945,10 +2109,8 @@ export function xmlToBuild(xml: string): Build {
     );
     // Preserve ALL <Spec><Sockets> jewel nodeIds (including Voices / cluster jewel / legacy socket IDs absent from tree.nodes)
     let specJewels: Record<number, string> = {};
-    const jewelSocketRegex = /<Socket\b([^>]*)\/?>/gi;
-    let jsMatch: RegExpExecArray | null;
-    while ((jsMatch = jewelSocketRegex.exec(specInner)) !== null) {
-      const attrs = parseAttributes(jsMatch[1]!);
+    for (const jsEl of iterateXmlElements(specInner, 'Socket', { headerOnly: true })) {
+      const attrs = parseAttributes(jsEl.attrText);
       const nodeId = Number(attrs.nodeId);
       const itemId = attrs.itemId ? numIdToItemId.get(attrs.itemId) : undefined;
       if (Number.isFinite(nodeId) && nodeId > 0 && itemId) {
@@ -1963,10 +2125,8 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     let specAttributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
-    const attrOverrideRegex = /<AttributeOverride\b([^>]*)\/?>/gi;
-    let aoMatch: RegExpExecArray | null;
-    while ((aoMatch = attrOverrideRegex.exec(specInner)) !== null) {
-      const attrs = parseAttributes(aoMatch[1]!);
+    for (const aoEl of iterateXmlElements(specInner, 'AttributeOverride', { headerOnly: true })) {
+      const attrs = parseAttributes(aoEl.attrText);
       for (const id of parseNodeList(attrs.strNodes)) specAttributeOverrides[id] = 'str';
       for (const id of parseNodeList(attrs.dexNodes)) specAttributeOverrides[id] = 'dex';
       for (const id of parseNodeList(attrs.intNodes)) specAttributeOverrides[id] = 'int';
@@ -1977,10 +2137,8 @@ export function xmlToBuild(xml: string): Build {
       for (const [id, value] of Object.entries(canonicalNodeRecord(parseMasteryEffectsAttr(specAttrs.webpobVariantEffects)))) {
         if (getSelectedPassiveVariantEffect(specTree.nodes[Number(id)], value)) masteryEffects[Number(id)] = value;
       }
-      const variantOverrideRegex = /<VariantOverride\b([^>]*)\/?>/gi;
-      let variantMatch: RegExpExecArray | null;
-      while ((variantMatch = variantOverrideRegex.exec(specInner)) !== null) {
-        const attrs = parseAttributes(variantMatch[1]!);
+      for (const variantEl of iterateXmlElements(specInner, 'VariantOverride', { headerOnly: true })) {
+        const attrs = parseAttributes(variantEl.attrText);
         const nodeId = canonicalNodeId(Number(attrs.nodeId));
         const effectId = Number(attrs.effectId);
         if (!Number.isSafeInteger(nodeId) || nodeId <= 0 || !Number.isSafeInteger(effectId) || effectId <= 0) continue;
@@ -2083,30 +2241,26 @@ export function xmlToBuild(xml: string): Build {
     const parsed: SkillGroup[] = [];
     const byXmlOrdinal = new Map<number, string>();
     const groupMineCounts = new Map<string, number>();
-    const skillRegex = /<Skill(?=\s|>|\/)([^>]*?)(?:\/>|>([\s\S]*?)<\/Skill>)/gi;
-    let skillMatch: RegExpExecArray | null;
     let xmlOrdinal = 0;
     let groupCounter = 1;
-    while ((skillMatch = skillRegex.exec(blockXml)) !== null) {
+    for (const skillEl of iterateXmlElements(blockXml, 'Skill')) {
       xmlOrdinal++;
       if (xmlOrdinal > MAX_XML_SKILL_GROUPS) {
         throw new Error(`PoB XML exceeds maximum allowed <Skill> group count (${MAX_XML_SKILL_GROUPS}).`);
       }
-      const attrs = parseAttributes(skillMatch[1]!);
-      const inner = skillMatch[2] ?? '';
+      const attrs = parseAttributes(skillEl.attrText);
+      const inner = skillEl.innerXml;
       const gems: GemInstance[] = [];
       let firstEnabledGemMineCount: number | undefined;
-      const gemRegex = /<Gem(?=\s|>|\/)([^>]*?)(?:\/>|>([\s\S]*?)<\/Gem>)/gi;
-      let gemMatch: RegExpExecArray | null;
       let gemCounter = 1;
       let gemCount = 0;
-      while ((gemMatch = gemRegex.exec(inner)) !== null) {
+      for (const gemEl of iterateXmlElements(inner, 'Gem')) {
         gemCount++;
         if (gemCount > MAX_XML_GEMS_PER_GROUP) {
           throw new Error(`PoB XML exceeds maximum allowed <Gem> count per group (${MAX_XML_GEMS_PER_GROUP}).`);
         }
-        const gAttrs = parseAttributes(gemMatch[1]!);
-        const gemInner = gemMatch[2] ?? '';
+        const gAttrs = parseAttributes(gemEl.attrText);
+        const gemInner = gemEl.innerXml;
         const matchedId = matchGemId(
           game,
           gAttrs.gemId,
@@ -2132,10 +2286,8 @@ export function xmlToBuild(xml: string): Build {
             parsePositiveIntAttr(gAttrs.statSetIndex) ??
             parsePositiveIntAttr(gAttrs.statSetIndexCalcs);
           if (gemStatSetIndex === undefined && gemInner) {
-            const ssRegex = /<StatSetIndex\b([^>]*)\/?>/gi;
-            let ssm: RegExpExecArray | null;
-            while ((ssm = ssRegex.exec(gemInner)) !== null) {
-              const ssAttrs = parseAttributes(ssm[1]!);
+            for (const ssEl of iterateXmlElements(gemInner, 'StatSetIndex', { headerOnly: true })) {
+              const ssAttrs = parseAttributes(ssEl.attrText);
               const idxVal = parsePositiveIntAttr(ssAttrs.index);
               if (idxVal === undefined) continue;
               if (!gAttrs.skillId || !ssAttrs.grantedEffect || ssAttrs.grantedEffect === gAttrs.skillId) {
@@ -2432,20 +2584,18 @@ export function xmlToBuild(xml: string): Build {
     };
   };
 
-  const skillsSectionMatch = xml.match(/<Skills\b([^>]*?)(?:\/>|>([\s\S]*?)<\/Skills>)/i);
-  const skillsHeaderAttrs = skillsSectionMatch ? parseAttributes(skillsSectionMatch[1]!) : {};
-  const skillsSectionXml = skillsSectionMatch?.[2] ?? xml;
+  const skillsSectionMatch = findFirstXmlElement(xml, 'Skills');
+  const skillsHeaderAttrs = skillsSectionMatch ? parseAttributes(skillsSectionMatch.attrText) : {};
+  const skillsSectionXml = skillsSectionMatch && !skillsSectionMatch.selfClosing ? skillsSectionMatch.innerXml : xml;
   const requestedSkillSetId = skillsHeaderAttrs.activeSkillSet || '1';
   const skillSets: SkillSetSpec[] = [];
   const skillSetMineCounts: Map<string, number>[] = [];
-  const skillSetBlockRegex = /<SkillSet\b([^>]*?)(?:\/>|>([\s\S]*?)<\/SkillSet>)/gi;
-  let ssMatch: RegExpExecArray | null;
-  while ((ssMatch = skillSetBlockRegex.exec(skillsSectionXml)) !== null) {
+  for (const skillSetEl of iterateXmlElements(skillsSectionXml, 'SkillSet')) {
     if (skillSets.length >= MAX_XML_SKILL_SETS) {
       throw new Error(`PoB XML exceeds maximum allowed <SkillSet> count (${MAX_XML_SKILL_SETS}).`);
     }
-    const ssAttrs = parseAttributes(ssMatch[1]!);
-    const ssInner = ssMatch[2] ?? '';
+    const ssAttrs = parseAttributes(skillSetEl.attrText);
+    const ssInner = skillSetEl.innerXml;
     const setId = ssAttrs.id || String(skillSets.length + 1);
     const {
       groups: parsedGroups,
@@ -2583,19 +2733,17 @@ export function xmlToBuild(xml: string): Build {
   const rawInputs: Record<string, boolean | number | string> = {};
   const spectreIdSet = new Set<string>();
   const beastIdSet = new Set<string>();
-  const buildSectionMatch = trimmedXml.match(/<Build\b[^>]*>([\s\S]*?)<\/Build>/i);
+  const buildSectionMatch = findFirstXmlElement(trimmedXml, 'Build', { pairedOnly: true });
   const spectreSearchBlocks = [
-    ...(buildSectionMatch ? [buildSectionMatch[1]!] : []),
-    ...Array.from(trimmedXml.matchAll(/<Spectres\b[^>]*>([\s\S]*?)<\/Spectres>/gi), (m) => m[1]!),
+    ...(buildSectionMatch ? [buildSectionMatch.innerXml] : []),
+    ...Array.from(iterateXmlElements(trimmedXml, 'Spectres', { pairedOnly: true }), (el) => el.innerXml),
     ...(game === 'poe2'
-      ? Array.from(trimmedXml.matchAll(/<BeastCompanions\b[^>]*>([\s\S]*?)<\/BeastCompanions>/gi), (m) => m[1]!)
+      ? Array.from(iterateXmlElements(trimmedXml, 'BeastCompanions', { pairedOnly: true }), (el) => el.innerXml)
       : []),
   ];
   for (const sBlock of spectreSearchBlocks) {
-    const spRegex = /<Spectre\b([^>]*)\/?>/gi;
-    let spm: RegExpExecArray | null;
-    while ((spm = spRegex.exec(sBlock)) !== null) {
-      const spAttrs = parseAttributes(spm[1]!);
+    for (const spEl of iterateXmlElements(sBlock, 'Spectre', { headerOnly: true })) {
+      const spAttrs = parseAttributes(spEl.attrText);
       const sid = spAttrs.id?.trim();
       if (sid) {
         if (!spectreIdSet.has(sid) && spectreIdSet.size >= MAX_XML_MINION_IDS) {
@@ -2605,10 +2753,8 @@ export function xmlToBuild(xml: string): Build {
       }
     }
     if (game === 'poe2') {
-      const bcRegex = /<BeastCompanion\b([^>]*)\/?>/gi;
-      let bcm: RegExpExecArray | null;
-      while ((bcm = bcRegex.exec(sBlock)) !== null) {
-        const bcAttrs = parseAttributes(bcm[1]!);
+      for (const bcEl of iterateXmlElements(sBlock, 'BeastCompanion', { headerOnly: true })) {
+        const bcAttrs = parseAttributes(bcEl.attrText);
         const bid = bcAttrs.id?.trim();
         if (bid) {
           if (!beastIdSet.has(bid) && beastIdSet.size >= MAX_XML_MINION_IDS) {
@@ -2637,16 +2783,14 @@ export function xmlToBuild(xml: string): Build {
   const collectedCustomModInputs: string[] = [];
   let selfCurseCount = 0;
   const activeConfigXml = extractActiveConfigSetXml(xml);
-  const inputRegex = /<(Input|Placeholder)\b([^>]*)\/?>/gi;
-  let inputMatch: RegExpExecArray | null;
   let inputCount = 0;
-  while ((inputMatch = inputRegex.exec(activeConfigXml)) !== null) {
+  for (const inputEl of iterateXmlElements(activeConfigXml, ['Input', 'Placeholder'], { headerOnly: true })) {
     inputCount++;
     if (inputCount > MAX_XML_CONFIG_INPUTS) {
       throw new Error(`PoB XML exceeds maximum allowed <Input> count (${MAX_XML_CONFIG_INPUTS}).`);
     }
-    const elemTag = inputMatch[1]!.toLowerCase();
-    const attrs = parseAttributes(inputMatch[2]!);
+    const elemTag = inputEl.tagLower;
+    const attrs = parseAttributes(inputEl.attrText);
     const key = attrs.name;
     // Official PoB <Placeholder> only stores UI placeholder hints (except WebPoB's legacy customMods
     // serialization and PoB 2's enemyDistance fallback used by CalcActiveSkill.lua:688).
@@ -2948,23 +3092,21 @@ export function xmlToBuild(xml: string): Build {
   if (!explicitEnemyEvasion) config.enemyEvasion = defaultEnemy.enemyEvasion;
 
   // Parse optional PoB <Party><ImportedBuffs> aurabot / party buffs
-  const partyMatch = xml.match(/<Party\b([^>]*)>([\s\S]*?)<\/Party>/i);
+  const partyMatch = findFirstXmlElement(xml, 'Party', { pairedOnly: true });
   if (partyMatch) {
-    const partyAttrs = parseAttributes(partyMatch[1]!);
+    const partyAttrs = parseAttributes(partyMatch.attrText);
     const dest = (partyAttrs.destination ?? 'All').trim().toLowerCase();
     if (dest !== 'none') {
       const importedMods: Mod[] = [];
-      const ibRegex = /<ImportedBuffs\b([^>]*)>([\s\S]*?)<\/ImportedBuffs>/gi;
-      let ibMatch: RegExpExecArray | null;
-      while ((ibMatch = ibRegex.exec(partyMatch[2]!)) !== null) {
-        const ibAttrs = parseAttributes(ibMatch[1]!);
+      for (const ibEl of iterateXmlElements(partyMatch.innerXml, 'ImportedBuffs', { pairedOnly: true })) {
+        const ibAttrs = parseAttributes(ibEl.attrText);
         const bufName = (ibAttrs.name ?? '').trim();
         if (dest !== 'all' && dest !== bufName.toLowerCase()) continue;
         const target: Mod['target'] =
           bufName === 'Curse' || bufName === 'EnemyMods' || bufName === 'EnemyConditions'
             ? 'enemy'
             : 'player';
-        const rawBuf = unescapeXml(ibMatch[2] ?? '');
+        const rawBuf = unescapeXml(ibEl.innerXml);
         const isStructuredSection =
           bufName === 'Aura' ||
           bufName === 'Curse' ||
@@ -3226,6 +3368,7 @@ export function xmlToBuild(xml: string): Build {
   // Parse <Notes>
   const notesMatch = xml.match(/<Notes>([\s\S]*?)<\/Notes>/i);
   const notes = notesMatch ? unescapeXml(notesMatch[1]!).trim() : '';
+  const poe2Planner = game === 'poe2' ? parsePoe2PlannerXml(xml) : undefined;
 
   const secondaryAscendancyId =
     game === 'poe1'
@@ -3258,6 +3401,7 @@ export function xmlToBuild(xml: string): Build {
       : {}),
     config,
     notes,
+    ...(poe2Planner ? { poe2Planner } : {}),
   };
 }
 

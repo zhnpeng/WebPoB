@@ -1,23 +1,30 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
-import type { Locale } from '@webpob/core';
-import { createEmptyBuild } from '@webpob/data';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  POE2_PLANNER_MAX_META_LENGTH,
+  POE2_PLANNER_MAX_TEXT_LENGTH,
+  POE2_PLANNER_SLOTS,
+  type Build,
+  type Locale,
+} from '@webpob/core';
+import { createEmptyBuild, registerTreeData } from '@webpob/data';
+import { getSlotLabel } from '@webpob/i18n';
+import { formatPoe2BuildPlannerItemHint } from '@webpob/codec';
+import { createEmptyCalcOutput } from '../emptyCalcOutput';
+import { useWebPobStore } from '../../store/useWebPobStore';
 
-vi.mock('@webpob/codec', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    exportBuildToPoe2BuildPlanner: actual.exportBuildToPoe2BuildPlanner ?? vi.fn(),
-    importBuildFromPoe2BuildPlanner: actual.importBuildFromPoe2BuildPlanner ?? vi.fn(),
-    isPoe2BuildPlannerJson: actual.isPoe2BuildPlannerJson ?? vi.fn(() => false),
-  };
-});
+vi.mock('../../workers/calcWorkerClient', () => ({
+  calculateBuildInWorker: vi.fn(async (build: Build) => createEmptyCalcOutput(build)),
+  warmCalcWorker: vi.fn(),
+}));
 
 import {
   DEFAULT_WEBPOB_PLANNER_LINK,
   POE2_BUILD_PLANNER_ENV_FOLDER,
   Poe2BuildPlannerPanel,
+  Poe2BuildPlannerRichTextPreview,
+  getPoe2PlannerCompromiseTemplate,
   downloadPoe2BuildPlannerFile,
   formatPoe2BuildPlannerActionError,
   formatPoe2BuildPlannerExportStatus,
@@ -46,7 +53,182 @@ const FORBIDDEN_ZH_ENGLISH_UI_TERMS = [
   'Author (optional)',
   'Include equipped',
   'Embed WebPoB',
+  'Build Description',
+  'In-game preview',
+  'Gear notes by slot',
+  'Core gear',
+  'Flasks &amp; charms',
+  'Swap weapon sets',
+  'Note above',
+  'Note below',
+  'Custom note',
+  'Slot note',
+  'Clear this note',
+  'Must-Have',
+  'Flexible',
+  'Budget Swap',
+  'Insert trade-off template',
 ] as const;
+
+describe('Planner description and slot notes', () => {
+  it('inserts localized highlights with the intended spaces and line breaks', () => {
+    expect(getPoe2PlannerCompromiseTemplate('zh-CN')).toBe('<red>{【必选】}\n<gold>{【可妥协】}\n<blue>{【平替】}');
+    expect(getPoe2PlannerCompromiseTemplate('zh-TW')).toBe('<red>{【必選】}\n<gold>{【可妥協】}\n<blue>{【平替】}');
+    expect(getPoe2PlannerCompromiseTemplate('en')).toBe('<red>{[Must-Have]} \n<gold>{[Flexible]} \n<blue>{[Budget Swap]} ');
+  });
+
+  it('formats validated rich text as safe spans and escapes unknown HTML', () => {
+    const text = '<red>{<b>{[Life|生命]}}<gold>{B}<blue>{C}<rgb(4,12,255)>{D}<#abc>{E}\n<img onerror="alert(1)">';
+    const html = renderToStaticMarkup(createElement(Poe2BuildPlannerRichTextPreview, { text }));
+    expect(html).toContain('<span style="color:#f87171;font-weight:700">生命</span>');
+    expect(html).toContain('color:#e8c468">B</span>');
+    expect(html).toContain('color:#7dd3fc">C</span>');
+    expect(html).toContain('color:rgb(4, 12, 255)">D</span>');
+    expect(html).toContain('color:#abc">E</span>');
+    expect(html).toContain('&lt;img onerror=&quot;alert(1)&quot;&gt;');
+    expect(html).not.toMatch(/<img|<red>|&lt;red&gt;\{|\[Life\|/);
+  });
+
+  it.each(LOCALES)('renders every slot, populated fields and combined preview in %s', (locale) => {
+    const build = createEmptyBuild('poe2');
+    build.poe2Planner = {
+      name: '迅捷', author: '白雪', description: '<b>{起步指南}',
+      slotNotes: { Boots: { text: '<red>{速度}', mode: 'append' }, 'Charm 6': { text: '防御' } },
+    };
+    const boots: Build['items'][string] = {
+      id: 'boots', name: 'Swift Steps', nameZh: '疾步', nameZhTw: '疾步', baseName: 'Boots',
+      baseNameZh: '鞋子', baseNameZhTw: '鞋子', rarity: 'RARE', slotType: 'Boots', quality: 0,
+      implicits: [], explicits: ['+42'],
+    };
+    build.items.boots = boots;
+    build.equipped.Boots = boots.id;
+    const html = renderToStaticMarkup(createElement(Poe2BuildPlannerPanel, {
+      locale, build, onImportBuild: async () => {}, ensurePoe2DataReady: async () => {},
+    }));
+    expect(html).toContain('value="迅捷"');
+    expect(html).toContain('value="白雪"');
+    expect(html).toContain('data-testid="poe2-build-planner-description-preview"');
+    expect(html).toContain('font-weight:700">起步指南</span>');
+    expect(html).toContain('data-testid="poe2-build-planner-slot-notes-toggle" aria-expanded="true"');
+    expect(html).toContain({ en: '2 slots annotated', 'zh-CN': '已写 2 个部位', 'zh-TW': '已寫 2 個部位' }[locale]);
+    for (const suffix of ['slot-editor', 'slot-note-input', 'slot-note-clear', 'insert-template', 'slot-mode-prepend', 'slot-mode-replace']) {
+      expect(html).toContain(`data-testid="poe2-build-planner-${suffix}"`);
+    }
+    expect(html).toContain('data-testid="poe2-build-planner-slot-mode-append" aria-pressed="true"');
+    expect(html).toContain('data-testid="poe2-build-planner-slot-tab-boots" aria-pressed="true"');
+    const tooltip = html.split('data-testid="poe2-build-planner-slot-preview"')[1]!;
+    const auto = formatPoe2BuildPlannerItemHint(boots, locale);
+    const rendered = renderToStaticMarkup(createElement(Poe2BuildPlannerRichTextPreview, { text: auto + '\n\n<red>{速度}' }));
+    expect(tooltip).toContain(rendered);
+    expect(tooltip).toContain(locale === 'en' ? 'Swift Steps' : '疾步');
+    expect(tooltip).toContain('+42');
+    expect(POE2_PLANNER_SLOTS).toHaveLength(23);
+    expect(html.match(/data-testid="poe2-build-planner-slot-tab-/g)).toHaveLength(23);
+    for (const slot of POE2_PLANNER_SLOTS) {
+      const label = getSlotLabel(locale, slot);
+      expect(label).toMatch(locale === 'en' ? /[A-Za-z]/ : /[\u3400-\u9fff]/);
+      if (locale !== 'en') expect(label).not.toMatch(/[A-Za-z]/);
+      const button = html.split(`data-testid="poe2-build-planner-slot-tab-${slot.toLowerCase().replaceAll(' ', '-')}"`)[1];
+      expect(button?.split('</button>')[0]).toContain(label);
+    }
+    expect(html).not.toMatch(RAW_POE2_MARKUP_RE);
+    for (const path of [FORBIDDEN_WIN_USERS_PATH, FORBIDDEN_MAC_USERS_PATH, FORBIDDEN_LINUX_HOME_PATH]) {
+      expect(html).not.toContain(path);
+    }
+    if (locale !== 'en') {
+      for (const term of [...FORBIDDEN_ZH_ENGLISH_UI_TERMS, 'Swift Steps']) expect(html).not.toContain(term);
+    }
+  });
+
+  it.each(LOCALES)('previews notes on empty slots without combine controls in %s', (locale) => {
+    const build = createEmptyBuild('poe2');
+    build.poe2Planner = { slotNotes: { 'Ring 3': { text: '<blue>{戒指}' } } };
+    const html = renderToStaticMarkup(createElement(Poe2BuildPlannerPanel, {
+      locale, build, onImportBuild: async () => {}, ensurePoe2DataReady: async () => {},
+    }));
+    expect(html).toContain('slot-tab-ring-3" aria-pressed="true"');
+    expect(html).toContain('color:#7dd3fc">戒指</span>');
+    expect(html).not.toContain('poe2-build-planner-slot-mode-');
+    expect(html).toContain({ en: 'Empty slot', 'zh-CN': '当前未装备', 'zh-TW': '目前未裝備' }[locale]);
+  });
+});
+
+describe('Planner store edits', () => {
+  const state = useWebPobStore.getState;
+  const planner = () => state().build.poe2Planner;
+
+  beforeEach(() => {
+    registerTreeData({
+      game: 'poe2', version: '1_0', isOfficialFull: true, classStartNodeIds: { Sorceress: 1 },
+      nodes: { 1: { id: 1, name: { en: 'Start', zh: '起点' }, kind: 'start', x: 0, y: 0, stats: [], adjacent: [] } },
+    });
+    useWebPobStore.setState({ build: createEmptyBuild('poe2'), past: [], future: [], canUndo: false, canRedo: false });
+  });
+
+  it('keeps trailing spaces and newlines, prunes cleared keys and restores edits with undo/redo', () => {
+    const meta = { name: 'Name ', author: 'Author ', description: 'Start \n\n' };
+    state().updatePoe2PlannerMeta(meta);
+    expect(planner()).toEqual(meta);
+    state().setPoe2PlannerSlotNote('Helmet', { text: 'Life \n', mode: 'prepend' });
+    expect(planner()).toEqual({ ...meta, slotNotes: { Helmet: { text: 'Life \n' } } });
+    state().updatePoe2PlannerMeta({ author: undefined, name: '', description: '' });
+    expect(planner()).toEqual({ slotNotes: { Helmet: { text: 'Life \n' } } });
+    state().setPoe2PlannerSlotNote('Helmet', null);
+    expect(planner()).toBeUndefined();
+    state().undo();
+    expect(planner()?.slotNotes?.Helmet?.text).toBe('Life \n');
+    state().undo();
+    expect(planner()).toMatchObject(meta);
+    state().redo();
+    state().redo();
+    expect(planner()).toBeUndefined();
+  });
+
+  it('changes mode independently, preserves sibling notes and prunes empty sections', () => {
+    state().updatePoe2PlannerMeta({ name: 'X' });
+    state().setPoe2PlannerSlotNote('Belt', { text: ' ' });
+    for (const mode of ['append', 'replace', 'prepend'] as const) {
+      state().setPoe2PlannerSlotNote('Boots', { text: 'Speed', mode });
+      expect(planner()?.slotNotes?.Boots).toEqual(mode === 'prepend' ? { text: 'Speed' } : { text: 'Speed', mode });
+    }
+    state().setPoe2PlannerSlotNote('Boots', { text: '' });
+    expect(planner()?.slotNotes).toEqual({ Belt: { text: ' ' } });
+    state().setPoe2PlannerSlotNote('Belt', null);
+    expect(planner()).toEqual({ name: 'X' });
+    state().updatePoe2PlannerMeta({ name: '' });
+    expect(planner()).toBeUndefined();
+  });
+
+  it('caps fields and skips equivalent edits without adding history', () => {
+    const text = 'x'.repeat(POE2_PLANNER_MAX_TEXT_LENGTH + 1);
+    const meta = { name: text, author: text, description: text };
+    state().updatePoe2PlannerMeta(meta);
+    state().setPoe2PlannerSlotNote('Charm 6', { text });
+    expect(planner()?.name).toHaveLength(POE2_PLANNER_MAX_META_LENGTH);
+    expect(planner()?.author).toHaveLength(POE2_PLANNER_MAX_META_LENGTH);
+    expect(planner()?.description).toHaveLength(POE2_PLANNER_MAX_TEXT_LENGTH);
+    expect(planner()?.slotNotes?.['Charm 6']?.text).toHaveLength(POE2_PLANNER_MAX_TEXT_LENGTH);
+    const before = state().getBuildMutationSeq();
+    state().updatePoe2PlannerMeta(meta);
+    state().setPoe2PlannerSlotNote('Charm 6', { text, mode: 'prepend' });
+    state().setPoe2PlannerSlotNote('Helmet', null);
+    expect(state().getBuildMutationSeq()).toBe(before);
+    expect(state().past).toHaveLength(2);
+  });
+
+  it('ignores unsupported slots and PoE 1 builds', () => {
+    const before = state().getBuildMutationSeq();
+    state().setPoe2PlannerSlotNote('Flask 5', { text: 'X' });
+    expect(planner()).toBeUndefined();
+    useWebPobStore.setState({ build: createEmptyBuild('poe1') });
+    state().setPoe2PlannerSlotNote('Belt', { text: 'X' });
+    state().updatePoe2PlannerMeta({ description: 'X' });
+    expect(planner()).toBeUndefined();
+    expect(state().getBuildMutationSeq()).toBe(before);
+    expect(state().past).toHaveLength(0);
+  });
+});
+
 
 describe('PoE 2 In-Game Build Planner (.build) UI helpers & panel', () => {
   describe('resolvePoe2BuildPlannerShareLink', () => {
@@ -339,6 +521,9 @@ describe('PoE 2 In-Game Build Planner (.build) UI helpers & panel', () => {
         'poe2-build-planner-panel',
         'poe2-build-planner-name-input',
         'poe2-build-planner-author-input',
+        'poe2-build-planner-description-input',
+        'poe2-build-planner-slot-notes-section',
+        'poe2-build-planner-slot-notes-toggle',
         'poe2-build-planner-include-items',
         'poe2-build-planner-embed-link',
         'poe2-build-planner-export-btn',
@@ -351,6 +536,8 @@ describe('PoE 2 In-Game Build Planner (.build) UI helpers & panel', () => {
       }
 
       expect(html).toContain('accept=".build,.json,application/json"');
+      expect(html).toContain('data-testid="poe2-build-planner-slot-notes-toggle" aria-expanded="false"');
+      expect(html).not.toContain('data-testid="poe2-build-planner-description-preview"');
       expect(html).not.toContain('HUGE_SHARE_CODE');
       expect(html).not.toContain(FORBIDDEN_WIN_USERS_PATH);
       expect(html).not.toContain(FORBIDDEN_MAC_USERS_PATH);
@@ -362,6 +549,48 @@ describe('PoE 2 In-Game Build Planner (.build) UI helpers & panel', () => {
           expect(html).not.toContain(term);
         }
       }
+    });
+
+    it('treats whitespace-only description and slot notes as unannotated in UI badges and previews', () => {
+      const poe2Build = createEmptyBuild('poe2');
+      poe2Build.poe2Planner = {
+        description: '   \n  ',
+        slotNotes: { 'Ring 2': { text: '   \t  ' } },
+      };
+      const html = renderToStaticMarkup(
+        createElement(Poe2BuildPlannerPanel, {
+          locale: 'zh-CN',
+          build: poe2Build,
+          onImportBuild: async () => {},
+          ensurePoe2DataReady: async () => {},
+        }),
+      );
+      expect(html).toContain('已写 0 个部位');
+      expect(html).toContain('data-testid="poe2-build-planner-slot-notes-toggle" aria-expanded="false"');
+      expect(html).not.toContain('data-testid="poe2-build-planner-description-preview"');
+    });
+
+    it('keeps lone-surrogate emojis intact when store truncates planner fields and checks rejected import guard', async () => {
+      const { useWebPobStore } = await import('../../store/useWebPobStore');
+      const base = createEmptyBuild('poe2');
+      await useWebPobStore.getState().replaceBuild(base, { skipBeforeReplaceBackup: true });
+      useWebPobStore.getState().updatePoe2PlannerMeta({
+        name: `${'x'.repeat(159)}🔥`,
+        description: `${'d'.repeat(3999)}🔥`,
+      });
+      useWebPobStore.getState().setPoe2PlannerSlotNote('Helmet', { text: `${'s'.repeat(3999)}🔥` });
+      const planner = useWebPobStore.getState().build.poe2Planner;
+      expect(planner?.name).toBe('x'.repeat(159));
+      expect(planner?.description).toBe('d'.repeat(3999));
+      expect(planner?.slotNotes?.Helmet?.text).toBe('s'.repeat(3999));
+
+      // Verify both ImportExportTab and Poe2BuildPlannerPanel check false returns from replaceBuild/onImportBuild.
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const importTabSrc = fs.readFileSync(path.resolve(process.cwd(), 'apps/web/src/components/ImportExportTab.tsx'), 'utf8');
+      const panelSrc = fs.readFileSync(path.resolve(process.cwd(), 'apps/web/src/components/poe2/Poe2BuildPlannerPanel.tsx'), 'utf8');
+      expect(importTabSrc).toMatch(/return replaceBuild\(imported, \{ autoPickBestSkill: true \}\);/);
+      expect(panelSrc).toMatch(/const applied = await onImportBuild\(result\.build\);\s*if \(applied === false\)/);
     });
   });
 });

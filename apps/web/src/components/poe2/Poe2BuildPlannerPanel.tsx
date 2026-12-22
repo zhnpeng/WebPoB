@@ -1,16 +1,33 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Check, Compass, Copy, Download, FolderOpen, LoaderCircle, Upload } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
+import { Check, ChevronDown, Compass, Copy, Download, FolderOpen, LoaderCircle, NotebookPen, Upload } from 'lucide-react';
 import {
   exportBuildToPoe2BuildPlanner,
+  formatPoe2BuildPlannerItemHint,
   importBuildFromPoe2BuildPlanner,
   isPoe2BuildPlannerJson,
   type Poe2BuildPlannerExportOptions,
   type Poe2BuildPlannerExportResult,
   type Poe2BuildPlannerImportResult,
 } from '@webpob/codec';
-import type { Build, Locale, LocalizedText, SkippedGemDiagnostic } from '@webpob/core';
+import {
+  POE2_PLANNER_MAX_META_LENGTH,
+  POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
+  POE2_PLANNER_MAX_TEXT_LENGTH,
+  POE2_PLANNER_SLOTS,
+  POE2_PLANNER_SLOT_NOTE_MODES,
+  combinePoe2PlannerSlotHint,
+  parsePoe2BuildPlannerRichText,
+  type Build,
+  type EquipmentSlotId,
+  type Locale,
+  type LocalizedText,
+  type Poe2BuildPlannerMetadata,
+  type Poe2PlannerSlotNote,
+  type Poe2PlannerSlotNoteMode,
+  type SkippedGemDiagnostic,
+} from '@webpob/core';
 import { skippedGemLabel } from '../../utils/importErrors';
-import { localizeText, uiText } from '@webpob/i18n';
+import { getSlotLabel, localizeText, uiText } from '@webpob/i18n';
 
 export const DEFAULT_WEBPOB_PLANNER_LINK = 'https://webpob.pages.dev';
 export const POE2_BUILD_PLANNER_ENV_FOLDER =
@@ -20,7 +37,9 @@ export interface Poe2BuildPlannerPanelProps {
   locale: Locale;
   build: Build;
   shareUrl?: string;
-  onImportBuild: (imported: Build) => Promise<void>;
+  onUpdatePlannerMeta?: (patch: Partial<Pick<Poe2BuildPlannerMetadata, 'name' | 'author' | 'description'>>) => void;
+  onSetPlannerSlotNote?: (slot: EquipmentSlotId, note: Poe2PlannerSlotNote | null) => void;
+  onImportBuild: (imported: Build) => Promise<boolean | void>;
   ensurePoe2DataReady: (treeVersion?: string) => Promise<void>;
 }
 
@@ -441,15 +460,304 @@ export function SkippedGemsNotice({ skippedGems, locale, testId, game, planner =
   );
 }
 
+const PLANNER_COLORS: Record<string, string> = {
+  gold: '#e8c468', red: '#f87171', blue: '#7dd3fc', orange: '#fb923c',
+  grey: '#a1a1aa', silver: '#d4d4d8', white: '#f4f4f5', green: '#4ade80',
+  cyan: '#22d3ee', yellow: '#fde047', purple: '#c084fc', pink: '#f9a8d4',
+};
+
+export function Poe2BuildPlannerRichTextPreview({ text }: { text: string }) {
+  return (
+    <div className="min-w-0 whitespace-pre-wrap text-xs leading-relaxed text-zinc-200 [overflow-wrap:anywhere]">
+      {parsePoe2BuildPlannerRichText(text).map(({ text, color, bold }, i) => (
+        // The core parser validates custom RGB and hex values.
+        <span key={i} style={{ color: color && (PLANNER_COLORS[color] ?? color), fontWeight: bold ? 700 : undefined }}>
+          {text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function plannerHighlights(locale: Locale) {
+  return [
+    { tag: 'red', label: uiText(locale, '【必选】', '[Must-Have]', '【必選】') },
+    { tag: 'gold', label: uiText(locale, '【可妥协】', '[Flexible]', '【可妥協】') },
+    { tag: 'blue', label: uiText(locale, '【平替】', '[Budget Swap]', '【平替】') },
+  ];
+}
+
+export function getPoe2PlannerCompromiseTemplate(locale: Locale): string {
+  return plannerHighlights(locale)
+    .map(({ tag, label }) => `<${tag}>{${label}}${locale === 'en' ? ' ' : ''}`)
+    .join('\n');
+}
+
+function PlannerTextEditor({ locale, kind, label, value, onChange }: {
+  locale: Locale;
+  kind: 'description' | 'slot-note';
+  label: string;
+  value: string;
+  onChange: (text: string) => void;
+}) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const id = useId();
+  const isNote = kind === 'slot-note';
+  const maxChars = isNote
+    ? Math.min(POE2_PLANNER_MAX_SLOT_TEXT_LENGTH, Math.max(POE2_PLANNER_MAX_TEXT_LENGTH, value.length))
+    : POE2_PLANNER_MAX_TEXT_LENGTH;
+  const highlights = plannerHighlights(locale);
+  if (!isNote) highlights.push({ tag: 'b', label: uiText(locale, '加粗', 'Bold', '粗體') });
+
+  function insert(tag: string, label: string, rawTemplate?: string) {
+    const field = input.current;
+    if (!field) return;
+    const { selectionStart, selectionEnd } = field;
+    const selected = value.slice(selectionStart, selectionEnd);
+    const markup = rawTemplate ?? (tag === 'b' && selected ? `<b>{${selected}}` : `<${tag}>{${label}}`);
+    if (value.length + markup.length - (selectionEnd - selectionStart) > maxChars) return;
+    field.setRangeText(markup, selectionStart, selectionEnd, 'end');
+    field.focus();
+    onChange(field.value);
+  }
+
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <label htmlFor={id} className="text-[11px] font-medium text-zinc-300">{label}</label>
+        <span className="text-[10px] tabular-nums text-zinc-400">{value.length} / {maxChars}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        {highlights.map(({ tag, label }) => (
+          <button
+            key={tag}
+            type="button"
+            className="cursor-pointer rounded border border-white/10 bg-white/5 px-1.5 py-1 text-[11px] font-semibold hover:bg-white/10"
+            style={{ color: PLANNER_COLORS[tag] }}
+            onClick={() => insert(tag, label)}
+          >
+            {label}
+          </button>
+        ))}
+        {isNote && (
+          <button
+            type="button"
+            data-testid="poe2-build-planner-insert-template"
+            onClick={() => insert('', '', getPoe2PlannerCompromiseTemplate(locale))}
+            className="cursor-pointer rounded border border-cyan-400/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/20"
+          >
+            {uiText(locale, '插入妥协模板', 'Insert trade-off template', '插入妥協範本')}
+          </button>
+        )}
+      </div>
+      <textarea
+        id={id}
+        ref={input}
+        data-testid={`poe2-build-planner-${kind}-input`}
+        className="pob-input block w-full min-w-0 resize-y rounded px-2.5 py-2 text-xs leading-relaxed"
+        rows={isNote ? 5 : 3}
+        maxLength={maxChars}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={isNote
+          ? uiText(locale, '例：优先补足抗性，再追求高生命值', 'Prioritize capped resistances, then look for high life.', '例：優先補足抗性，再追求高生命值')
+          : uiText(locale, '例：核心思路、开荒到终局过渡、抗性与属性达标线…', 'Describe the core strategy, leveling path, and resistance or attribute targets…', '例：核心思路、拓荒到終局過渡、抗性與屬性門檻…')}
+      />
+      {isNote && (
+        <button
+          type="button"
+          data-testid="poe2-build-planner-slot-note-clear"
+          disabled={!value}
+          onClick={() => onChange('')}
+          className="cursor-pointer text-[11px] text-zinc-400 hover:text-rose-300 disabled:cursor-default disabled:opacity-50"
+        >
+          {uiText(locale, '清空此部位备注', 'Clear this note', '清除此部位備註')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function PlannerPreview({ locale, kind, text }: { locale: Locale; kind: 'description' | 'slot'; text?: string }) {
+  return (
+    <div data-testid={`poe2-build-planner-${kind}-preview`} className="min-w-0 rounded border border-[#594629] bg-[#090908] px-3 py-2 shadow-inner">
+      <p className="mb-1.5 border-b border-[#594629]/70 pb-1 text-[10px] font-semibold tracking-wide text-[#e8c468]">
+        {uiText(locale, '游戏内预览', 'In-game preview', '遊戲內預覽')}
+      </p>
+      {text ? <Poe2BuildPlannerRichTextPreview text={text} /> : (
+        <p className="text-xs text-zinc-500">{uiText(locale, '输入备注即可预览', 'Type a note to preview it here.', '輸入備註即可預覽')}</p>
+      )}
+    </div>
+  );
+}
+
+
+type SlotNotes = NonNullable<Poe2BuildPlannerMetadata['slotNotes']>;
+
+function equippedItem(build: Build, slot: EquipmentSlotId) {
+  const id = build.equipped[slot];
+  return id ? build.items[id] : undefined;
+}
+
+function PlannerSlotNotes({ locale, build, notes, onChange }: {
+  locale: Locale;
+  build: Build;
+  notes: SlotNotes;
+  onChange: (slot: EquipmentSlotId, note: Poe2PlannerSlotNote | null) => void;
+}) {
+  const contentId = useId();
+  const annotated = POE2_PLANNER_SLOTS.filter((slot) => Boolean(notes[slot]?.text.trim()));
+  const [expanded, setExpanded] = useState<boolean>();
+  const [selection, setSelection] = useState<EquipmentSlotId>();
+  // A mode can be chosen before typing. Empty notes never enter the build.
+  const [pendingMode, setPendingMode] = useState<Poe2PlannerSlotNoteMode>('prepend');
+  useEffect(() => {
+    setExpanded(undefined);
+    setSelection(undefined);
+    setPendingMode('prepend');
+  }, [build.id]);
+
+  const open = expanded ?? annotated.length > 0;
+  const active = selection ?? annotated[0] ?? POE2_PLANNER_SLOTS.find((slot) => equippedItem(build, slot)) ?? 'Weapon 1';
+  const note = notes[active];
+  const mode = note ? note.mode ?? 'prepend' : pendingMode;
+  const item = equippedItem(build, active);
+  const autoHint = item ? formatPoe2BuildPlannerItemHint(item, locale) : undefined;
+  const combined = combinePoe2PlannerSlotHint(autoHint, note);
+  const modeLabels = {
+    prepend: uiText(locale, '备注置顶 + 装备词缀', 'Note above item mods', '備註置頂 + 裝備詞綴'),
+    append: uiText(locale, '装备词缀 + 备注置底', 'Note below item mods', '裝備詞綴 + 備註置底'),
+    replace: uiText(locale, '仅显示自定义备注', 'Custom note only', '僅顯示自訂備註'),
+  };
+  const groups = [
+    { label: uiText(locale, '核心装备', 'Core gear', '核心裝備'), slots: POE2_PLANNER_SLOTS.slice(0, 11) },
+    { label: uiText(locale, '药剂与咒符', 'Flasks & charms', '藥劑與護符'), slots: POE2_PLANNER_SLOTS.slice(11, 19) },
+    { label: uiText(locale, '备用武器组 2 / 3', 'Swap weapon sets II / III', '備用武器組 2 / 3'), slots: POE2_PLANNER_SLOTS.slice(19) },
+  ];
+
+  function update(text: string, nextMode: Poe2PlannerSlotNoteMode) {
+    setExpanded(true);
+    setSelection(active);
+    setPendingMode('prepend');
+    onChange(active, text ? { text, ...(nextMode === 'prepend' ? {} : { mode: nextMode }) } : null);
+  }
+
+  return (
+    <section data-testid="poe2-build-planner-slot-notes-section" className="min-w-0 rounded-lg border border-[#293348] bg-[#0b0e15]">
+      <button
+        type="button"
+        data-testid="poe2-build-planner-slot-notes-toggle"
+        aria-expanded={open}
+        aria-controls={contentId}
+        onClick={() => setExpanded(!open)}
+        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-cyan-200 hover:bg-cyan-500/5"
+      >
+        <NotebookPen className="size-4 shrink-0" />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {uiText(locale, '逐装备备注', 'Gear notes by slot', '逐裝備備註')}
+          <span className="rounded-full bg-amber-400/10 px-2 py-0.5 text-[10px] text-amber-200">
+            {uiText(locale, `已写 ${annotated.length} 个部位`, `${annotated.length} slot${annotated.length === 1 ? '' : 's'} annotated`, `已寫 ${annotated.length} 個部位`)}
+          </span>
+        </span>
+        <ChevronDown className={`size-4 shrink-0 motion-safe:transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <div
+        id={contentId}
+        inert={!open}
+        className={`grid motion-safe:transition-[grid-template-rows] ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+      >
+        <div className="min-h-0 min-w-0 overflow-hidden">
+          <div className="space-y-3 px-3 pb-3">
+            {groups.map(({ label, slots }) => (
+              <div key={label} className="space-y-1">
+                <h4 className="text-[10px] font-medium text-zinc-400">{label}</h4>
+                <div className="flex flex-wrap gap-1">
+                  {slots.map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      data-testid={`poe2-build-planner-slot-tab-${slot.toLowerCase().replaceAll(' ', '-')}`}
+                      aria-pressed={active === slot}
+                      onClick={() => {
+                        setSelection(slot);
+                        setPendingMode('prepend');
+                      }}
+                      className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300 hover:border-cyan-300/50 aria-pressed:border-cyan-400/60 aria-pressed:bg-cyan-400/15 aria-pressed:text-cyan-100"
+                    >
+                      {equippedItem(build, slot) && (
+                        <>
+                          <Check className="size-3 shrink-0 text-emerald-300" />
+                          <span className="sr-only">{uiText(locale, '已装备', 'Equipped', '已裝備')}</span>
+                        </>
+                      )}
+                      {getSlotLabel(locale, slot)}
+                      {notes[slot]?.text.trim() && (
+                        <span className="size-1.5 shrink-0 rounded-full bg-amber-300">
+                          <span className="sr-only">{uiText(locale, '已有备注', 'Has a note', '已有備註')}</span>
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <div data-testid="poe2-build-planner-slot-editor" className="min-w-0 space-y-2 border-t border-zinc-800 pt-3">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-zinc-400 [overflow-wrap:anywhere]">
+                <strong className="text-cyan-200">{getSlotLabel(locale, active)}</strong>
+                {autoHint
+                  ? <Poe2BuildPlannerRichTextPreview text={autoHint.split('\n', 1)[0]!} />
+                  : uiText(locale, '当前未装备 · 导出 .build 时仍会显示此部位备注', 'Empty slot · Its note will still appear in the .build file.', '目前未裝備 · 匯出 .build 時仍會顯示此部位備註')}
+              </div>
+              {item && (
+                <div className="flex flex-wrap gap-1">
+                  {POE2_PLANNER_SLOT_NOTE_MODES.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      data-testid={`poe2-build-planner-slot-mode-${option}`}
+                      aria-pressed={mode === option}
+                      onClick={() => note ? update(note.text, option) : setPendingMode(option)}
+                      className="cursor-pointer rounded border border-zinc-700 px-2 py-1.5 text-[11px] text-zinc-300 hover:border-cyan-300/50 aria-pressed:border-cyan-400/60 aria-pressed:bg-cyan-400/15 aria-pressed:text-cyan-100"
+                    >
+                      {modeLabels[option]}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid min-w-0 grid-cols-1 items-start gap-3 lg:grid-cols-2">
+                <PlannerTextEditor
+                  key={active}
+                  kind="slot-note"
+                  locale={locale}
+                  label={uiText(locale, '部位备注', 'Slot note', '部位備註')}
+                  value={note?.text ?? ''}
+                  onChange={(text) => update(text, mode)}
+                />
+                <PlannerPreview locale={locale} kind="slot" text={combined} />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+
 export function Poe2BuildPlannerPanel({
   locale,
   build,
   shareUrl,
+  onUpdatePlannerMeta,
+  onSetPlannerSlotNote,
   onImportBuild,
   ensurePoe2DataReady,
 }: Poe2BuildPlannerPanelProps) {
-  const [nameInput, setNameInput] = useState(build.name);
-  const [authorInput, setAuthorInput] = useState('');
+  const [nameInput, setNameInput] = useState(build.poe2Planner?.name ?? build.name);
+  const [authorInput, setAuthorInput] = useState(build.poe2Planner?.author ?? '');
+  const [descriptionInput, setDescriptionInput] = useState(build.poe2Planner?.description ?? '');
+  const [slotNotes, setSlotNotes] = useState<SlotNotes>(build.poe2Planner?.slotNotes ?? {});
+  const nameField = useRef<HTMLInputElement>(null);
   const [includeItemHints, setIncludeItemHints] = useState(true);
   const [embedLink, setEmbedLink] = useState(true);
   const [busy, setBusy] = useState<'export' | 'copy' | 'import' | null>(null);
@@ -469,8 +777,19 @@ export function Poe2BuildPlannerPanel({
   const pathCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    setNameInput(build.name);
-  }, [build.id, build.name]);
+    // Keep a cleared override editable while its store update echoes back.
+    const editingEmptyName = nameField.current?.matches(':focus') && nameField.current.value === '';
+    setNameInput(build.poe2Planner?.name ?? (editingEmptyName ? '' : build.name));
+  }, [build.id, build.name, build.poe2Planner?.name]);
+
+  useEffect(() => {
+    setAuthorInput(build.poe2Planner?.author ?? '');
+    setDescriptionInput(build.poe2Planner?.description ?? '');
+  }, [build.id, build.poe2Planner?.author, build.poe2Planner?.description]);
+
+  useEffect(() => {
+    setSlotNotes(build.poe2Planner?.slotNotes ?? {});
+  }, [build.id, build.poe2Planner?.slotNotes]);
 
   useEffect(() => {
     return () => {
@@ -487,11 +806,19 @@ export function Poe2BuildPlannerPanel({
 
   const buildExportOptions = (): Poe2BuildPlannerExportOptions => ({
     name: nameInput.trim() || build.name.trim() || undefined,
-    author: authorInput.trim() || undefined,
+    author: authorInput.trim(),
+    description: descriptionInput,
+    slotNotes,
     link: embedLink ? resolvePoe2BuildPlannerShareLink(shareUrl) : undefined,
     includeItemHints,
     locale,
   });
+
+  // Replace stored notes before the codec merges overrides, including deletions in standalone panels.
+  const exportPlanner = (): Poe2BuildPlannerExportResult => exportBuildToPoe2BuildPlanner(
+    { ...build, poe2Planner: { name: nameInput, author: authorInput, description: descriptionInput, slotNotes } },
+    buildExportOptions(),
+  );
 
   const handleExportDownload = async () => {
     if (busyRef.current !== null) return;
@@ -502,10 +829,7 @@ export function Poe2BuildPlannerPanel({
     setRawWarnings([]);
     try {
       await ensurePoe2DataReady(build.tree.treeVersion || 'latest');
-      const result: Poe2BuildPlannerExportResult = exportBuildToPoe2BuildPlanner(
-        build,
-        buildExportOptions(),
-      );
+      const result = exportPlanner();
       const { filename } = downloadPoe2BuildPlannerFile(result.json, result.filename);
       setStatus({
         ok: true,
@@ -531,10 +855,7 @@ export function Poe2BuildPlannerPanel({
     setRawWarnings([]);
     try {
       await ensurePoe2DataReady(build.tree.treeVersion || 'latest');
-      const result: Poe2BuildPlannerExportResult = exportBuildToPoe2BuildPlanner(
-        build,
-        buildExportOptions(),
-      );
+      const result = exportPlanner();
       await navigator.clipboard.writeText(result.json);
       setCopiedJson(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
@@ -605,8 +926,23 @@ export function Poe2BuildPlannerPanel({
         await ensurePoe2DataReady('0_5');
         result = importBuildFromPoe2BuildPlanner(rawText, { locale });
       }
-      await onImportBuild(result.build);
-      setNameInput(result.build.name);
+      const applied = await onImportBuild(result.build);
+      if (applied === false) {
+        setStatus({
+          ok: false,
+          text: uiText(
+            locale,
+            '未能替换当前构筑（本地草稿备份失败或操作已取消），当前构筑与规划器备注保持不变。',
+            'Could not replace the current build (local draft backup failed or import was cancelled). Your current build and planner notes were kept intact.',
+            '未能替換目前流派（本機草稿備份失敗或操作已取消），目前流派與規劃器備註維持不變。',
+          ),
+        });
+        return;
+      }
+      setNameInput(result.build.poe2Planner?.name ?? result.build.name);
+      setAuthorInput(result.build.poe2Planner?.author ?? '');
+      setDescriptionInput(result.build.poe2Planner?.description ?? '');
+      setSlotNotes(result.build.poe2Planner?.slotNotes ?? {});
       setSkippedGems(
         Array.isArray(result.diagnostics.skippedGems) ? result.diagnostics.skippedGems : [],
       );
@@ -663,8 +999,14 @@ export function Poe2BuildPlannerPanel({
           <input
             type="text"
             data-testid="poe2-build-planner-name-input"
+            ref={nameField}
+            maxLength={POE2_PLANNER_MAX_META_LENGTH}
             value={nameInput}
-            onChange={(e) => setNameInput(e.target.value)}
+            onChange={(e) => {
+              setNameInput(e.target.value);
+              onUpdatePlannerMeta?.({ name: e.target.value });
+            }}
+            onBlur={() => { if (!nameInput) setNameInput(build.name); }}
             placeholder={
               build.name || uiText(locale, '输入简短构筑名称', 'Enter a concise build name', '輸入簡短流派名稱')
             }
@@ -687,8 +1029,12 @@ export function Poe2BuildPlannerPanel({
           <input
             type="text"
             data-testid="poe2-build-planner-author-input"
+            maxLength={POE2_PLANNER_MAX_META_LENGTH}
             value={authorInput}
-            onChange={(e) => setAuthorInput(e.target.value)}
+            onChange={(e) => {
+              setAuthorInput(e.target.value);
+              onUpdatePlannerMeta?.({ author: e.target.value });
+            }}
             placeholder={uiText(
               locale,
               '可选，如角色名或社区署名',
@@ -700,6 +1046,34 @@ export function Poe2BuildPlannerPanel({
         </label>
       </div>
 
+      <PlannerTextEditor
+        kind="description"
+        locale={locale}
+        label={uiText(locale, '构筑说明（游戏内规划器简介，可选）', 'Build Description (In-Game Overview, optional)', '流派說明（遊戲內規劃器簡介，選填）')}
+        value={descriptionInput}
+        onChange={(description) => {
+          setDescriptionInput(description);
+          onUpdatePlannerMeta?.({ description });
+        }}
+      />
+      {descriptionInput.trim() && <PlannerPreview locale={locale} kind="description" text={descriptionInput} />}
+      <PlannerSlotNotes
+        locale={locale}
+        build={build}
+        notes={slotNotes}
+        onChange={(slot, note) => {
+          const next = { ...slotNotes };
+          if (note) next[slot] = note;
+          else delete next[slot];
+          setSlotNotes(next);
+          onSetPlannerSlotNote?.(slot, note);
+        }}
+      />
+      {!includeItemHints && POE2_PLANNER_SLOTS.some((slot) => Boolean(slotNotes[slot]?.text.trim())) && (
+        <p role="status" className="text-[11px] text-amber-300">
+          {uiText(locale, '未勾选槽位提示，导出时将跳过逐装备备注。', 'Slot hints are off. Gear notes will be skipped on export.', '未勾選欄位提示，匯出時將略過逐裝備備註。')}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-zinc-300 min-w-0">
         <label className="inline-flex items-start gap-2 cursor-pointer min-w-0 max-w-full break-words [overflow-wrap:anywhere]">
           <input
@@ -712,9 +1086,9 @@ export function Poe2BuildPlannerPanel({
           <span>
             {uiText(
               locale,
-              '包含已装备部位 / 药剂 / 护符槽位提示',
-              'Include equipped gear, flask & charm slot hints',
-              '包含已裝備部位 / 藥劑 / 護符欄位提示',
+              '包含装备 / 药剂 / 咒符槽位提示与备注',
+              'Include gear, flask & charm slot hints & notes',
+              '包含裝備 / 藥劑 / 護符欄位提示與備註',
             )}
           </span>
         </label>
