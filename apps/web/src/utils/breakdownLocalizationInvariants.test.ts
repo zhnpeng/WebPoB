@@ -64,6 +64,33 @@ describe('Breakdown provenance localization', () => {
     }
   });
 
+  it.each([
+    ['Config: Player Shocked', '配置: 角色被感电', '配置: 角色被感電'],
+    ['Config: Vulnerability', '配置: 脆弱诅咒', '配置: 脆弱詛咒'],
+    ['Config: Elemental Weakness', '配置: 元素要害诅咒', '配置: 元素要害詛咒'],
+    ['Config: Flammability', '配置: 易燃诅咒', '配置: 易燃詛咒'],
+    ['Config: Frostbite', '配置: 冻伤诅咒', '配置: 凍傷詛咒'],
+    ['Config: Conductivity', '配置: 导电诅咒', '配置: 導電詛咒'],
+    ['Config: Despair', '配置: 绝望诅咒', '配置: 絕望詛咒'],
+    ['Config: Temporal Chains', '配置: 时空锁链诅咒', '配置: 時空鎖鏈詛咒'],
+    ['Config: Map -Max Resistances', '配置: 地图降低最大抗性', '配置: 地圖降低最大抗性'],
+    ['Campaign Penalty', '剧情抗性惩罚', '章節抗性懲罰'],
+    ['Endgame Resistance Penalty', '剧情抗性惩罚', '章節抗性懲罰'],
+    ['Base Max Resistance', '基础最大抗性', '基礎最大抗性'],
+    ['Shield Base Block', '盾牌基础格挡', '盾牌基礎格擋'],
+    ['Dual Wield Base Block', '双持基础格挡', '雙持基礎格擋'],
+    ['Base', '基础值', '基礎值'],
+    ['Power Charges (4)', '暴击球 (4)', '暴擊球 (4)'],
+    ['Frenzy Charges (2)', '狂怒球 (2)', '狂怒球 (2)'],
+    ['Endurance Charges (3)', '耐力球 (3)', '耐力球 (3)'],
+  ] as const)('translates defence provenance %s in both games', (source, cn, tw) => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      expect(localizeBreakdownSource(source, 'en', game)).toBe(source);
+      expect(localizeBreakdownSource(source, 'zh-CN', game)).toBe(cn);
+      expect(localizeBreakdownSource(source, 'zh-TW', game)).toBe(tw);
+    }
+  });
+
   it('loads the complete Oracle corpus', () => {
     expect(snapshots.length).toBeGreaterThanOrEqual(389);
   });

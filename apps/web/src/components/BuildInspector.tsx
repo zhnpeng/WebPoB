@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { FormulaSteps } from "./DefenceMitigationPanel";
 import { X } from "lucide-react";
 import type { Locale, ModType } from "@webpob/core";
 import { getTreeForGame } from "@webpob/data";
@@ -27,6 +28,7 @@ import {
   localizeBreakdownModType,
   localizeBreakdownSource,
   localizeBreakdownValue,
+  resolveBreakdownSourceTarget,
 } from "../utils/breakdownSourceLabel";
 
 const EXTRA_METRIC_LABELS: Record<string, [string, string, string]> = {
@@ -87,7 +89,7 @@ function BuildInspector({
   metric: string;
   onClose: () => void;
 }) {
-  const { locale, build, calc, calcReady, dataLoading, treeRevision } =
+  const { locale, build, calc, calcReady, dataLoading, treeRevision, setActiveTab, focusPassiveNode } =
     useWebPobStore();
   const ready = calcReady && !dataLoading;
   const row = ready ? inspectorRow(calc, metric) : undefined;
@@ -115,6 +117,13 @@ function BuildInspector({
         Math.abs(extractBreakdownSortValue(b)) -
         Math.abs(extractBreakdownSortValue(a)),
     );
+  const grouped = new Map<string, typeof sources>();
+  for (const source of sources) {
+    const key = classifyBreakdownSourceCategory(source.source);
+    const group = grouped.get(key);
+    if (group) group.push(source);
+    else grouped.set(key, [source]);
+  }
   const title = resolveInspectorMetricTitle(metric, row, locale);
   const categories: Record<string, string> = {
     tree: uiText(locale, "天赋与珠宝", "Tree and jewels", "天賦與珠寶"),
@@ -185,7 +194,15 @@ function BuildInspector({
           </p>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-2 text-sm font-mono">
+            {!!row.formulaSteps?.length && (
+              <section data-testid="inspector-formula-steps" className="space-y-2 rounded border border-sky-400/20 p-3">
+                <h3 className="text-xs font-semibold text-sky-200">
+                  {uiText(locale, "计算步骤", "Calculation steps", "計算步驟")}
+                </h3>
+                <FormulaSteps locale={locale} steps={row.formulaSteps} />
+              </section>
+            )}
+            <div className="grid grid-cols-2 gap-2 text-sm font-mono [overflow-wrap:anywhere]">
               <span>
                 {uiText(locale, "基础", "Base", "基礎")}:{" "}
                 {formatMetric(row.base)}
@@ -201,7 +218,7 @@ function BuildInspector({
               <strong>
                 {uiText(locale, "结果", "Result", "結果")}:{" "}
                 {formatMetric(row.total)}
-                {row.unit}
+                {row.unit === "count" ? "" : row.unit === "/s" ? uiText(locale, "/秒", "/s") : row.unit}
               </strong>
             </div>
             {(row.note || row.noteZh) && (
@@ -271,27 +288,39 @@ function BuildInspector({
                 "來源清單不代表完整計算準確率。",
               )}
             </p>
-            <ul className="space-y-2">
-              {sources.map((source, index) => (
-                <li
-                  key={index}
-                  className="pob-panel rounded p-3 text-xs space-y-1"
-                >
-                  <div className="break-words">
-                    {localizeBreakdownSource(
-                      source.source,
-                      locale,
-                      build.game,
-                      context,
-                    )}
-                  </div>
-                  <div className="text-amber-200 font-mono">
-                    {localizeBreakdownModType(source.type, locale)} ·{" "}
-                    {localizeBreakdownValue(source.value, locale)}
-                  </div>
-                </li>
-              ))}
-            </ul>
+            {Array.from(grouped, ([key, entries]) => (
+              <section key={key} className="space-y-2">
+                <h3 className="text-xs text-zinc-400">{categories[key]} · {entries.length}</h3>
+                <ul className="space-y-2">
+                  {entries.map((source, index) => {
+                    const target = resolveBreakdownSourceTarget(source.source, source.nodeId, context);
+                    const label = localizeBreakdownSource(source.source, locale, build.game, context);
+                    return (
+                      <li key={index} className="pob-panel flex flex-wrap items-center justify-between gap-2 rounded p-3 text-xs">
+                        <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                          <div>{label}</div>
+                          <div className="font-mono text-amber-200">
+                            {localizeBreakdownModType(source.type, locale)} ·{" "}
+                            {localizeBreakdownValue(source.value, locale)}
+                          </div>
+                        </div>
+                        {target && (
+                          <button type="button" className="experience-button"
+                            aria-label={uiText(locale, "前往", "Go to") + " " + label}
+                            onClick={() => {
+                              setActiveTab(target.kind);
+                              if (target.kind === "tree") focusPassiveNode(target.nodeId);
+                              onClose();
+                            }}>
+                            {uiText(locale, "前往", "Go to")} →
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
           </>
         )}
       </div>

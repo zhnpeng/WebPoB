@@ -1,3 +1,4 @@
+import { POE2_SQUIRE_SLOTS } from '@webpob/core';
 import type {
   Build,
   EquipmentSlotId,
@@ -118,7 +119,7 @@ export function localizeBreakdownModType(type: ModType, locale: Locale): string 
 export function classifyBreakdownSourceCategory(rawSource: string): BreakdownSourceCategory {
   const s = rawSource.trim();
   if (
-    /^(?:Item\s*\(|Socketed\s*\(|Weapon\b|Dual Wield|Main Hand|Off Hand|Unarmed Base|Necromantic Talisman|Unique:)/i.test(s) ||
+    /^(?:(?:Item|Socketed|Flask|PoE 2 Rune|Unique)\s*\(|Item \d+:|Graft\b|Squire\b|Weapon\b|Dual Wield|Main Hand|Off Hand|Unarmed Base|Necromantic Talisman|Unique:)/i.test(s) ||
     /^Support:.*\((?:Helmet|Body Armour|Gloves|Boots|Weapon\s+\d|Amulet|Ring\s+\d|Belt)\s+Lv\.\d+\)/i.test(s)
   ) {
     return 'gear';
@@ -195,7 +196,40 @@ const KNOWN_SLOTS: readonly EquipmentSlotId[] = [
   'Charm 4',
   'Charm 5',
   'Charm 6',
+  ...POE2_SQUIRE_SLOTS,
 ];
+
+export type BreakdownJumpTarget =
+  | { kind: 'tree'; nodeId: number }
+  | { kind: 'items'; slot?: EquipmentSlotId }
+  | { kind: 'skills' }
+  | { kind: 'config' };
+
+export function resolveBreakdownSourceTarget(
+  rawSource: string,
+  nodeId?: number,
+  context?: BreakdownSourceContext,
+): BreakdownJumpTarget | null {
+  if (nodeId != null) return { kind: 'tree', nodeId };
+  const source = rawSource.trim();
+  const match = source.match(/^(Item|Socketed|Flask|PoE 2 Rune|Unique|Jewel)\s*\(([^)]+)\)/i);
+  if (match) {
+    const token = match[2]!.trim();
+    const slot = KNOWN_SLOTS.find(id => id === token);
+    if (slot) return { kind: 'items', slot };
+    if (match[1]!.toLowerCase() === 'jewel' && /^\d+$/.test(token) && context?.tree?.nodes[Number(token)]) {
+      return { kind: 'tree', nodeId: Number(token) };
+    }
+  }
+  switch (classifyBreakdownSourceCategory(source)) {
+    case 'gear': return { kind: 'items' };
+    case 'skills':
+    case 'auras': return { kind: 'skills' };
+    case 'config':
+      return /^(?:Config:|(?:Endurance|Frenzy|Power) Charges\b|Custom\b)/i.test(source) ? { kind: 'config' } : null;
+    case 'tree': return null;
+  }
+}
 
 const DAMAGE_TYPE_TAG_LABELS: Record<string, [string, string, string]> = {
   physical: ['物理', 'Physical', '物理'],
@@ -232,6 +266,21 @@ const QUALIFIER_TAG_LABELS: Record<string, [string, string, string]> = {
 };
 
 const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
+  'config: player shocked': ['配置: 角色被感电', 'Config: Player Shocked', '配置: 角色被感電'],
+  'config: vulnerability': ['配置: 脆弱诅咒', 'Config: Vulnerability', '配置: 脆弱詛咒'],
+  'config: elemental weakness': ['配置: 元素要害诅咒', 'Config: Elemental Weakness', '配置: 元素要害詛咒'],
+  'config: flammability': ['配置: 易燃诅咒', 'Config: Flammability', '配置: 易燃詛咒'],
+  'config: frostbite': ['配置: 冻伤诅咒', 'Config: Frostbite', '配置: 凍傷詛咒'],
+  'config: conductivity': ['配置: 导电诅咒', 'Config: Conductivity', '配置: 導電詛咒'],
+  'config: despair': ['配置: 绝望诅咒', 'Config: Despair', '配置: 絕望詛咒'],
+  'config: temporal chains': ['配置: 时空锁链诅咒', 'Config: Temporal Chains', '配置: 時空鎖鏈詛咒'],
+  'config: map -max resistances': ['配置: 地图降低最大抗性', 'Config: Map -Max Resistances', '配置: 地圖降低最大抗性'],
+  'campaign penalty': ['剧情抗性惩罚', 'Campaign Penalty', '章節抗性懲罰'],
+  'endgame resistance penalty': ['剧情抗性惩罚', 'Endgame Resistance Penalty', '章節抗性懲罰'],
+  'base max resistance': ['基础最大抗性', 'Base Max Resistance', '基礎最大抗性'],
+  'shield base block': ['盾牌基础格挡', 'Shield Base Block', '盾牌基礎格擋'],
+  'dual wield base block': ['双持基础格挡', 'Dual Wield Base Block', '雙持基礎格擋'],
+  'base': ['基础值', 'Base', '基礎值'],
   fortify: ['护体', 'Fortify', '護體'],
   fortification: ['护体', 'Fortification', '護體'],
   'elemental equilibrium exposure': ['元素之相曝露', 'Elemental Equilibrium Exposure', '元素之相曝露'],
@@ -381,7 +430,6 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'custom mod': ['自定义词缀', 'Custom Mod', '自訂詞綴'],
   'custom mods': ['自定义词缀', 'Custom Mods', '自訂詞綴'],
   'character base': ['角色基础', 'Character Base', '角色基礎'],
-  base: ['角色基础', 'Base', '角色基礎'],
   'dual wield': ['双持加成', 'Dual Wield', '雙持加成'],
   'main hand': ['主手武器', 'Main Hand', '主手武器'],
   'off hand': ['副手', 'Off Hand', '副手'],

@@ -2,7 +2,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { DefenceDamageTypeBreakdown, DefenceHitSimulationSummary, Locale } from '@webpob/core';
-import { createEmptyBuild } from '@webpob/data';
+import { SURVIVE_LAB_RAW_INPUT_KEYS } from '@webpob/core';
+import { classifyBreakdownSourceCategory, resolveBreakdownSourceTarget } from './breakdownSourceLabel';
+import { createEmptyBuild, getTreeForGame } from '@webpob/data';
 import { DefenceMitigationPanel, MitigationDetails } from '../components/DefenceMitigationPanel';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
@@ -99,6 +101,78 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(drawer).toContain('+12%');
   });
 
+  it.each(locales)('shows boss cards, avoidance, stress controls and a lethal volley in %s', locale => {
+    const summary = simulation();
+    const bossSkillPreset = game === 'poe1' ? 'shaper_ball' : 'poe2_arbiter_orb_barrage';
+    summary.presetId = bossSkillPreset;
+    summary.rollMode = 'Max';
+    summary.critMode = 'Always';
+    summary.byType[0]!.effectiveMaxHitTaken = 48325;
+    summary.hitCount = 3;
+    summary.survivesAllHits = false;
+    summary.expectedHitsBeforeDeath = 2.44;
+    summary.enemyMissChancePct = 21;
+    summary.timeBeforeDeathSec = 1.22;
+    summary.unmitigatedDamagePct = 45.5;
+    summary.avoidanceSummary = {
+      evadePct: 0, dodgePct: 21, blockPct: 0, suppressPct: 0,
+      cannotBeEvaded: true, cannotBeBlocked: true, cannotBeSuppressed: true,
+    };
+    summary.multiHitSteps = [1, 2, 3].map(hitIndex => ({
+      hitIndex, incomingRaw: 10000, damageTaken: 3000, wardRemaining: 0, guardRemaining: 0,
+      esRemaining: 0, manaRemaining: 500, lifeRemaining: Math.max(0, 7848 - 3000 * hitIndex), survived: hitIndex < 3,
+    }));
+    const html = render(locale, summary, {
+      bossSkillPreset, enemyHitCount: 3, enemyHitIncludeRecovery: true,
+      simPlayerShocked: true, simPlayerShockVal: 30, simPlayerCurse: 'Despair',
+    });
+    for (const id of ['survive-controls', 'roll-mode', 'crit-mode', 'hit-count-stepper', 'stress-toggles',
+      'multihit-timeline', 'ehp-telemetry', 'boss-cards', `boss-card-${bossSkillPreset}`]) {
+      expect(html).toContain(`data-testid="calcs-${id}"`);
+    }
+    expect(html).toContain({ en: '✕ LETHAL ON HIT #3', 'zh-CN': '✕ 连击致死 (第 3 击)', 'zh-TW': '✕ 連擊致死 (第 3 擊)' }[locale]);
+    expect(html).toContain({ en: 'Unblockable', 'zh-CN': '无法格挡', 'zh-TW': '無法格擋' }[locale]);
+    expect(html).toMatch(/-Hit Volley|连击 \d 次|連擊 \d 次/);
+    expect(html).toContain('48,325');
+    expect(html).toContain('45.5%');
+    expect(html).toContain('1.22');
+    expect(html).toContain('2.44');
+    if (locale !== 'en') expect(html.replace(/<[^>]*>|&\w+;/g, ' ')).not.toMatch(/[a-z]{2}/i);
+  });
+
+  it.each(locales)('uses supplied arithmetic before the fallback and compares all five DoT pools in %s', locale => {
+    const { byType } = simulation();
+    const row = byType[0]!;
+    const renderDetails = () => renderToStaticMarkup(createElement(MitigationDetails, {
+      locale, build: createEmptyBuild(game), row, rows: byType,
+    }));
+    const fallback = renderDetails();
+    checkLocale(fallback, locale);
+    expect(fallback).toContain('0.8 × 0.9');
+    expect(fallback).toContain('259.2');
+    expect(fallback).toContain('calcs-dot-pools');
+    expect(fallback).toContain('64,920');
+    row.formulaSteps = [{ id: 'raw', label: 'Raw', labelZh: '原始来伤', labelZhTw: '原始來傷', value: '10,001' }];
+    const formula = renderDetails();
+    checkLocale(formula, locale);
+    expect(formula).toContain('10,001');
+    expect(formula).not.toContain('0.8 × 0.9');
+  });
+
+  it('shows the selected damage roll alongside the full card range', () => {
+    const bossSkillPreset = game === 'poe1' ? 'shaper_ball' : 'poe2_arbiter_orb_barrage';
+    const html = render('en', simulation(), { bossSkillPreset, enemyHitRollMode: 'Max' });
+    expect(html).toContain(game === 'poe1' ? 'Shaper Ball · Cold 9,555' : 'Arbiter Cinder Orb Barrage · Fire 3,565');
+    expect(html).toContain(game === 'poe1' ? '7,817–9,555' : '2,635–3,565');
+  });
+
+  it('offers reset for each isolated simulation setting', () => {
+    const summary = { ...simulation(), isCustomHit: false };
+    for (const key of SURVIVE_LAB_RAW_INPUT_KEYS) {
+      expect(render('en', summary, { [key]: 1 })).toContain('calcs-hit-reset-btn');
+    }
+  });
+
   it.each(locales)('warns about lethal hits in %s', locale => {
     const summary = simulation();
     summary.survivesSingleHit = false;
@@ -157,5 +231,33 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(cnDrawer).toContain('装备 #1: Synthetic');
     expect(cnDrawer).toContain('女巫之首');
     expect(cnDrawer).not.toContain('Item 1:');
+  });
+});
+
+describe('breakdown jump targets', () => {
+  it.each(['PoE 2 Rune (Helmet)', 'Unique (Boots)', 'Item 3: Rare', 'Flask (Flask 1)', 'Graft 1', 'Squire Helmet'])(
+    'classifies %s as gear', source => expect(classifyBreakdownSourceCategory(source)).toBe('gear'),
+  );
+
+  it('prefers explicit nodes and recognizes passive sockets and equipment slots', () => {
+    expect(resolveBreakdownSourceTarget('Tree: Test', 123)).toEqual({ kind: 'tree', nodeId: 123 });
+    expect(resolveBreakdownSourceTarget('Item (Body Armour): Test')).toEqual({ kind: 'items', slot: 'Body Armour' });
+    expect(resolveBreakdownSourceTarget('PoE 2 Rune (Helmet)')).toEqual({ kind: 'items', slot: 'Helmet' });
+    expect(resolveBreakdownSourceTarget('Item (Unknown)')).toEqual({ kind: 'items' });
+    expect(resolveBreakdownSourceTarget('Jewel (Belt)')).toEqual({ kind: 'items', slot: 'Belt' });
+    const tree = getTreeForGame('poe1');
+    const nodeId = Number(Object.keys(tree.nodes)[0]);
+    expect(resolveBreakdownSourceTarget('Jewel (' + nodeId + ')', undefined, { tree })).toEqual({ kind: 'tree', nodeId });
+    expect(resolveBreakdownSourceTarget('Jewel (123)')).toBeNull();
+  });
+
+  it('links editable skill and config sources and leaves constants alone', () => {
+    for (const source of ['Skill: Fireball', 'Aura: Grace']) {
+      expect(resolveBreakdownSourceTarget(source)).toEqual({ kind: 'skills' });
+    }
+    for (const source of ['Config: Player Shocked', 'Endurance Charges (3)', 'Custom Modifiers']) {
+      expect(resolveBreakdownSourceTarget(source)).toEqual({ kind: 'config' });
+    }
+    expect(resolveBreakdownSourceTarget('Base')).toBeNull();
   });
 });
