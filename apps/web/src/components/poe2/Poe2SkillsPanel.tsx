@@ -79,6 +79,7 @@ interface CardProps {
   remove: (id: string) => void;
   replace: (id: string) => void;
   inspect: (def: GemDefinition, instance: GemInstance) => void;
+  openAddPicker: (category: 'active' | 'support') => void;
   setTooltip: (tooltip: Poe2GemTooltipPortalProps | null) => void;
 }
 
@@ -238,13 +239,14 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
   }
 
   function emptySocket(index: number) {
-    const label = index < 0 || !primary
+    const targetCategory: 'active' | 'support' = index < 0 || !primary ? 'active' : 'support';
+    const label = targetCategory === 'active'
       ? uiText(locale, '添加主动技能', 'Add active skill', '新增主動技能')
       : uiText(locale, '添加辅助宝石', 'Add support gem', '新增輔助寶石');
     return (
       <button key={index} type="button" aria-label={label}
         data-testid={index < 0 ? 'poe2-empty-primary-socket' : 'poe2-empty-support-socket'}
-        onClick={event => event.currentTarget.closest('[data-group-id]')?.querySelector<HTMLInputElement>('input[role="combobox"]')?.focus()}
+        onClick={() => props.openAddPicker(targetCategory)}
         className="flex items-center justify-center w-11 h-11 mx-3 @min-[33rem]:mx-[15px] rounded-full border-2 border-[#4d3f2a]/75 bg-[#08080b] shadow-inner ring-1 ring-[#2e271c] ring-offset-2 ring-offset-black hover:border-[#c9a35d] hover:bg-[#15120e] text-[#6e5b3d] hover:text-[#e5c484] transition cursor-pointer">
         <Plus className="w-4 h-4" />
       </button>

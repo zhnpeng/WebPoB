@@ -60,16 +60,28 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
   const inspected = useRef<string | null>(null);
   useEffect(() => { setStored(previous => previous.game === build.game ? previous : initialState(build.game)); }, [build.game]);
   const { equippedOnly } = state;
+  const catalogById = useMemo(() => {
+    const map = new Map<string, GemDefinition>();
+    for (const gem of gemsCatalog) {
+      if (gem.game !== build.game) continue;
+      map.set(gem.id, gem);
+      for (const alias of gem.altIds ?? []) {
+        if (!map.has(alias)) map.set(alias, gem);
+      }
+    }
+    return map;
+  }, [gemsCatalog, build.game, treeRevision]);
   const equippedGemLevels = useMemo(() => {
     const levels = new Map<string, number>();
     if (!isPoe2) return levels;
     for (const group of build.skills) {
       for (const { gemId, level } of group.gems) {
-        levels.set(gemId, Math.max(levels.get(gemId) ?? level, level));
+        const canonicalId = catalogById.get(gemId)?.id ?? gemId;
+        levels.set(canonicalId, Math.max(levels.get(canonicalId) ?? level, level));
       }
     }
     return levels;
-  }, [isPoe2, build.skills]);
+  }, [isPoe2, build.skills, catalogById]);
   // Filter before grouping so counts, empty-state recovery and the detail pane agree.
   const catalog = useMemo(() => equippedOnly ? gemsCatalog.filter(gem => equippedGemLevels.has(gem.id)) : gemsCatalog,
     [equippedOnly, gemsCatalog, equippedGemLevels, treeRevision]);
@@ -82,7 +94,7 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
     if (!inspectTarget) return;
     const stamp = `${build.game}:${inspectTarget.nonce}:${inspectTarget.gemId}`;
     if (inspected.current === stamp) return;
-    const gem = gemsCatalog.find(candidate => candidate.game === build.game && candidate.id === inspectTarget.gemId);
+    const gem = catalogById.get(inspectTarget.gemId);
     if (!gem) return; // A hydrated catalog can satisfy this request on a later render.
     inspected.current = stamp;
     setStored({ game: build.game, classFilter: 'all', subCategory: gem.category,
@@ -92,7 +104,7 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
     // Only a newly consumed inspection may clear the search. SkillsTab expires
     // requests on close or user input, so remounting preserves a fresh query.
     if (query.trim()) onQueryChange('');
-  }, [build.game, inspectTarget?.nonce, inspectTarget?.gemId, gemsCatalog, equippedOnly, equippedGemLevels]);
+  }, [build.game, inspectTarget?.nonce, inspectTarget?.gemId, catalogById, equippedOnly, equippedGemLevels]);
   const selectedGem = view.items.find(gem => gem.id === state.selection?.id) ?? view.groups[0]?.gems[0];
   const selection = selectedGem ? state.selection?.id === selectedGem.id ? state.selection : { id: selectedGem.id, level: 20, quality: 0, targetGroupId: defaultTarget(selectedGem) } : null;
   const targetGroupId = selection && validTarget(selection.targetGroupId) ? selection.targetGroupId : selectedGem ? defaultTarget(selectedGem) : GEM_ENGRAVING_NEW_GROUP_ID;

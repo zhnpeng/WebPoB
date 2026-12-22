@@ -110,8 +110,14 @@ export interface PartitionedPoe2SkillGroup {
   emptySupportSlots: number;
 }
 
+export function resolvePoe2CatalogGem(
+  gemsCatalog: readonly GemDefinition[], gemId: string,
+): GemDefinition | undefined {
+  return gemIndex(gemsCatalog).get(gemId);
+}
+
 export function partitionPoe2SkillGroupGems(
-  group: SkillGroup, gemsCatalog: readonly GemDefinition[],
+  group: SkillGroup, gemsCatalog: readonly GemDefinition[], selectedPrimaryInstanceId?: string,
 ): PartitionedPoe2SkillGroup {
   const byId = gemIndex(gemsCatalog);
   const actives: PartitionedPoe2SkillGem[] = [];
@@ -121,7 +127,12 @@ export function partitionPoe2SkillGroupGems(
     if (def?.category === 'active') actives.push({ instance, def, index });
     if (def?.category === 'support') supports.push({ instance, def, index });
   });
-  const selected = Math.max(0, Math.min(actives.length - 1, (group.mainActiveSkillIndex ?? 1) - 1));
+  let selected = selectedPrimaryInstanceId
+    ? actives.findIndex(entry => entry.instance.instanceId === selectedPrimaryInstanceId)
+    : -1;
+  if (selected < 0) {
+    selected = Math.max(0, Math.min(actives.length - 1, (group.mainActiveSkillIndex ?? 1) - 1));
+  }
   return {
     primary: actives[selected] ?? null,
     extraActives: actives.filter((_, index) => index !== selected),

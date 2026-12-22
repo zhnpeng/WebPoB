@@ -552,6 +552,7 @@ interface GemSearchPickerProps {
   hasActiveGem: boolean;
   socketedSupports: Array<{ instance: GemInstance; def: GemDefinition }>;
   supportAnalysis?: SkillGroupSupportAnalysis;
+  addRequest?: { category: 'active' | 'support'; nonce: number } | null;
   onAddOrReplaceGem: (gem: GemDefinition, replaceInstanceId?: string) => void;
 }
 
@@ -564,6 +565,7 @@ export function GemSearchPicker({
   hasActiveGem,
   socketedSupports,
   supportAnalysis,
+  addRequest,
   onAddOrReplaceGem,
 }: GemSearchPickerProps) {
   const [open, setOpen] = useState(false);
@@ -587,6 +589,16 @@ export function GemSearchPicker({
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const classFilterGame = useRef(build.game);
+  const handledAddNonce = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!addRequest || handledAddNonce.current === addRequest.nonce) return;
+    handledAddNonce.current = addRequest.nonce;
+    setReplaceInstanceId('');
+    setCategory(addRequest.category);
+    setOpen(true);
+    inputRef.current?.focus();
+  }, [addRequest?.nonce, addRequest?.category]);
 
   const effectiveQuery = localQuery.trim() ? localQuery : globalQuery;
   const classOptions = useMemo(() => getGemClassFilterOptions(build.game, locale), [build.game, locale, treeRevision]);
@@ -1202,6 +1214,11 @@ export function SkillsTab() {
   const [gemSearch, setGemSearch] = useState('');
   const [engravingOpen, setEngravingOpen] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<GemEngravingInspectTarget | null>(null);
+  const [pickerAddRequest, setPickerAddRequest] = useState<{
+    groupId: string;
+    category: 'active' | 'support';
+    nonce: number;
+  } | null>(null);
   const [optimizerGroupId, setOptimizerGroupId] = useState<string | null>(null);
   const [optimizerReplaceId, setOptimizerReplaceId] = useState<string>('');
   const [optimizerLoading, setOptimizerLoading] = useState(false);
@@ -1746,7 +1763,15 @@ export function SkillsTab() {
       <div className={gameView ? 'grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start' : 'grid grid-cols-1 xl:grid-cols-2 gap-4'}>
         {build.skills.map((group, idx) => {
           const isMain = group.id === build.mainSkillGroupId;
-          const gems = gameView ? partitionPoe2SkillGroupGems(group, gemsCatalog) : null;
+          const activeInGroup = enumerateGroupActiveSkills(build.game, group,
+            id => gemsCatalog.find(g => g.id === id || g.altIds?.includes(id)))
+            .filter(({ inst, def }) => !def.isAuraOrBuff || (build.game === 'poe2' && /^poe2_(?:summon|bind|tame)(?:spectre|beast)$/i.test(inst.gemId)));
+          const selectedActiveEntry = activeInGroup.length > 0
+            ? activeInGroup[Math.max(0, Math.min(activeInGroup.length - 1, (group.mainActiveSkillIndex ?? 1) - 1))]
+            : undefined;
+          const gems = gameView
+            ? partitionPoe2SkillGroupGems(group, gemsCatalog, selectedActiveEntry?.inst.instanceId)
+            : null;
           const primary = gems?.primary;
           const displayGroupLabel = primary && (!group.label || group.label === primary.def.name.en || /^Skill Group \d+$/i.test(group.label))
             ? poe2SocketName(primary.def, locale)
@@ -1874,11 +1899,9 @@ export function SkillsTab() {
             </>
           );
           const activeSelector = (() => {
-            const activeInGroup = enumerateGroupActiveSkills(build.game, group,
-              id => gemsCatalog.find(g => g.id === id || g.altIds?.includes(id)))
-              .filter(({ inst, def }) => !def.isAuraOrBuff || (build.game === 'poe2' && /^poe2_(?:summon|bind|tame)(?:spectre|beast)$/i.test(inst.gemId)))
+            const activeOptions = activeInGroup
               .map(({ inst, def }) => ({ gi: { ...inst, instanceId: `${inst.instanceId}:${def.id}` }, def }));
-            if (activeInGroup.length < 2) return null;
+            if (activeOptions.length < 2) return null;
             return (
               <select
                 value={group.mainActiveSkillIndex ?? 1}
@@ -1888,7 +1911,7 @@ export function SkillsTab() {
                 title={uiText(locale, '选择本组主计算主动技能', 'Active skill to calculate', '選擇本組主計算主動技能')}
                 className={gameView ? 'min-w-0 max-w-full rounded bg-[#0a0a0d] text-xs text-[#d8c194]' : 'pob-input rounded px-2 py-1 text-xs text-cyan-200 border-cyan-500/40'}
               >
-                {activeInGroup.map((item, idx) => (
+                {activeOptions.map((item, idx) => (
                   <option key={item.gi.instanceId} value={idx + 1}>
                     #{idx + 1} {gameView ? poe2SocketName(item.def, locale) : localizeText(item.def.name, locale)}
                   </option>
@@ -2371,6 +2394,7 @@ export function SkillsTab() {
                   hasActiveGem={hasActiveGemInGroup}
                   socketedSupports={socketedSupports}
                   supportAnalysis={supportAnalysis}
+                  addRequest={pickerAddRequest?.groupId === group.id ? pickerAddRequest : null}
                   onAddOrReplaceGem={(gem, replaceId) =>
                     transformBuild((cur) =>
                       applySupportGemAddOrReplace(cur, group.id, gem, replaceId),
@@ -2561,7 +2585,14 @@ export function SkillsTab() {
               toggleGroup: () => toggleSkillGroup(group.id),
               update: (id, patch) => updateGem(group.id, id, patch),
               remove: id => removeGemFromGroup(group.id, id),
-              replace, inspect, setTooltip: setHoveredGemTooltip,
+              replace,
+              inspect,
+              openAddPicker: category => setPickerAddRequest(prev => ({
+                groupId: group.id,
+                category,
+                nonce: (prev?.nonce ?? 0) + 1,
+              })),
+              setTooltip: setHoveredGemTooltip,
             });
           }
 

@@ -673,4 +673,49 @@ describe('GemEngravingPanel interactions', () => {
     });
     expect(resolveGemPresetTarget(byEn('Empower'), 'poe1', 'q0')).toEqual({ quality: 0 });
   });
+
+  it('canonicalizes aliased and mixed-ID equipped gems for PoE 2 Gemcutting badges and Equipped filter', () => {
+    const freezeSup = gem('poe2_chancetofreezesupport', {
+      category: 'support',
+      color: 'green',
+      name: { en: 'Chance to Freeze', zh: '冰冻几率', zhTw: '冰凍機率' },
+      altIds: ['SupportChanceToFreezePlayer'],
+      gemClasses: ['Sorceress'],
+    });
+    props.locale = 'zh-CN';
+    props.gemsCatalog = [ice, freezeSup];
+    // Alias-only equipped gem
+    props.build = {
+      ...props.build,
+      skills: [{
+        id: 'g1',
+        label: 'Main',
+        enabled: true,
+        gems: [{ instanceId: 'a1', gemId: 'SupportChanceToFreezePlayer', level: 3, quality: 0, enabled: true }],
+      }],
+    };
+    render();
+    click(`${ids.categoryPillPrefix}support`);
+    expect(text(byId('engraving-equipped-only-btn'))).toContain('(1)');
+    expect(text(byId('engraving-equipped-badge'))).toContain('Lv.3');
+    click('engraving-equipped-only-btn');
+    expect(tiles().map(tile => tile.props['data-gem-id'])).toEqual([freezeSup.id]);
+
+    // Mixed canonical + alias duplicates deduplicate to 1 equipped gem with highest level
+    props.build = {
+      ...props.build,
+      skills: [{
+        id: 'g1',
+        label: 'Main',
+        enabled: true,
+        gems: [
+          { instanceId: 'a1', gemId: 'SupportChanceToFreezePlayer', level: 3, quality: 0, enabled: true },
+          { instanceId: 'a2', gemId: freezeSup.id, level: 7, quality: 0, enabled: true },
+        ],
+      }],
+    };
+    render();
+    expect(text(byId('engraving-equipped-only-btn'))).toContain('(1)');
+    expect(text(byId('engraving-equipped-badge'))).toContain('Lv.7');
+  });
 });

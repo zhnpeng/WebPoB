@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GemDefinition, Locale } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
 import { GemIcon } from '../../components/GemIcon';
-import { SkillsTab } from '../../components/SkillsTab';
+import { GemSearchPicker, SkillsTab } from '../../components/SkillsTab';
 import { Poe2GemTooltipPortal } from '../../components/poe2/Poe2GemTooltip';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
 import { POE2_SKILLS_VIEW_STORAGE_KEY } from './poe2SkillsUiModel';
 
 // Exercise the shallow tree used by the other SkillsTab action tests. Retain
 // hook state across clicks, without starting the background calculation worker.
-const hooks = { cursor: 0, values: [] as unknown[] };
+const hooks = { cursor: 0, values: [] as unknown[], effects: [] as Array<() => void> };
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
   useState(initial: unknown) {
@@ -20,10 +20,26 @@ vi.mock('react', async original => ({
       hooks.values[i] = typeof value === 'function' ? value(hooks.values[i]) : value;
     }];
   },
+  useRef(initial: unknown) {
+    const i = hooks.cursor++;
+    if (!(i in hooks.values)) hooks.values[i] = { current: initial };
+    return hooks.values[i];
+  },
   useMemo: (factory: () => unknown) => factory(),
-  useEffect: vi.fn(),
+  useEffect(effect: () => void, deps?: unknown[]) {
+    const i = hooks.cursor++;
+    const prev = hooks.values[i] as { deps?: unknown[] } | undefined;
+    if (!prev || !deps || deps.some((v, idx) => !Object.is(v, prev.deps?.[idx]))) {
+      hooks.values[i] = { deps };
+      hooks.effects.push(effect);
+    }
+  },
 }));
 vi.mock('../../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
+vi.mock('../../workers/calcWorkerClient', () => ({
+  calculateBatchInWorker: vi.fn(async () => ({})),
+  rankSupportGemsInWorker: vi.fn(async () => []),
+}));
 vi.mock('@webpob/data', async original => ({
   ...await original<typeof import('@webpob/data')>(),
   getGemsForGame: () => catalog,
@@ -39,7 +55,28 @@ const support: GemDefinition = {
   name: { en: 'Test Support', zh: '测试辅助', zhTw: '測試輔助' },
   spiritReservation: undefined, isAuraOrBuff: false, stats: ['Untranslated stat'], statsZh: ['伤害提高 10%'],
 };
-const catalog = [active, support];
+const supportTwo: GemDefinition = {
+  ...support, id: 'support_two', color: 'green',
+  name: { en: 'Second Support', zh: '次选辅助', zhTw: '次選輔助' },
+};
+const bonestorm: GemDefinition = {
+  ...active, id: 'poe2_bonestorm', isAuraOrBuff: false, spiritReservation: undefined,
+  name: { en: 'Bonestorm', zh: '骨风暴', zhTw: '骨風暴' },
+};
+const fireball: GemDefinition = {
+  ...active, id: 'poe2_fireball', isAuraOrBuff: false, spiritReservation: undefined,
+  name: { en: 'Fireball', zh: '火球', zhTw: '火球' },
+};
+const spark: GemDefinition = {
+  ...active, id: 'poe2_spark', isAuraOrBuff: false, spiritReservation: undefined,
+  name: { en: 'Spark', zh: '电球', zhTw: '電球' },
+};
+const castOnCrit: GemDefinition = {
+  ...active, id: 'poe2_castoncriticalstrike', isAuraOrBuff: true, spiritReservation: 100,
+  tags: ['buff', 'meta', 'persistent', 'trigger'],
+  name: { en: 'Cast on Critical', zh: '暴击时施放', zhTw: '暴擊時施放' },
+};
+const catalog = [active, support, supportTwo, bonestorm, fireball, spark, castOnCrit];
 const store = {
   build: createEmptyBuild('poe2'), calc: createEmptyCalcOutput(createEmptyBuild('poe2')),
   locale: 'zh-CN' as Locale, updateGem: vi.fn(), toggleSkillGroup: vi.fn(),
@@ -49,7 +86,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   storage.clear();
   vi.stubGlobal('window', { localStorage: { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) } });
+  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   hooks.values = [];
+  hooks.effects = [];
   store.locale = 'zh-CN';
   store.build = createEmptyBuild('poe2');
   store.build.skills = [{
@@ -72,7 +111,8 @@ interface Props {
   shape?: string;
   gemId?: string;
   max?: number;
-  value?: number;
+  value?: number | string;
+  addRequest?: { category: 'active' | 'support'; nonce: number } | null;
   onClick?: () => void;
   onFocus?: (event: { currentTarget: { getBoundingClientRect: () => object } }) => void;
   onBlur?: () => void;
@@ -174,5 +214,83 @@ describe('PoE 2 Skills game view', () => {
     const copy = ['poe2-skills-view-toggle', 'poe2-support-capacity-bar', 'skill-group-card'].map(id => text(get(id))).join(' ');
     for (const label of [capacity, game, classic, name, sup]) expect(copy).toContain(label);
     if (locale !== 'en') expect(copy).not.toMatch(/Frost Shield|Test Support|Untranslated stat|Game View|Classic List|Support Gem Capacity|\[\w+\|/);
+  });
+
+  it('opens the picker in explicit add mode when clicking an empty socket and resets prior replace target', () => {
+    const initial = render();
+    initial.get('poe2-empty-support-socket').props.onClick!();
+    const afterClick = render();
+    const pickerEl = afterClick.all.find(el => el.type === GemSearchPicker)!;
+    expect(pickerEl.props.addRequest).toMatchObject({ category: 'support', nonce: 1 });
+
+    // Exercise GemSearchPicker directly: set a replace target, then trigger addRequest from empty socket
+    const onAddOrReplaceGem = vi.fn();
+    hooks.values = [];
+    hooks.effects = [];
+    const renderPicker = (addRequest: { category: 'active' | 'support'; nonce: number } | null) => {
+      hooks.cursor = 0;
+      const tree = GemSearchPicker({
+        build: store.build,
+        groupId: 'main',
+        gemsCatalog: catalog,
+        locale: 'zh-CN',
+        globalQuery: '',
+        hasActiveGem: true,
+        socketedSupports: [{ instance: store.build.skills[0]!.gems[0]!, def: support }],
+        addRequest,
+        onAddOrReplaceGem,
+      });
+      for (const eff of hooks.effects.splice(0)) eff();
+      const all = elements(tree);
+      return { all, find: (id: string) => all.filter(el => el.props['data-testid'] === id) };
+    };
+    let p = renderPicker(null);
+    p.find('gem-picker-toggle-btn')[0]!.props.onClick!();
+    p = renderPicker(null);
+    p.find('gem-picker-sort-dps-toggle')[0]!.props.onClick!();
+    p = renderPicker(null);
+    const replaceSelect = p.find('gem-picker-target-select')[0]!;
+    replaceSelect.props.onChange!({ target: { value: 's' } });
+    p = renderPicker(null);
+    expect(p.find('gem-picker-target-select')[0]!.props.value).toBe('s');
+
+    // Empty socket addRequest must clear replaceInstanceId and open in support add mode
+    p = renderPicker({ category: 'support', nonce: 1 });
+    p = renderPicker({ category: 'support', nonce: 1 });
+    expect(p.find('gem-picker-target-select')[0]!.props.value).toBe('');
+    const option = p.find('gem-picker-option').find(el => text(el).includes('次选辅助'))!;
+    option.props.onClick!();
+    expect(onAddOrReplaceGem).toHaveBeenCalledWith(supportTwo, undefined);
+  });
+
+  it('aligns header edits to the active selector when earlier actives are disabled or meta skills', () => {
+    // Case A: disabled Bonestorm + Fireball + Spark, selector on #2 Spark
+    store.build.skills = [{
+      id: 'multi', label: '', enabled: true, mainActiveSkillIndex: 2, gems: [
+        { gemId: bonestorm.id, instanceId: 'bs', level: 10, quality: 0, enabled: false },
+        { gemId: fireball.id, instanceId: 'fb', level: 15, quality: 0, enabled: true },
+        { gemId: spark.id, instanceId: 'sp', level: 12, quality: 0, enabled: true },
+      ],
+    }];
+    const caseA = render();
+    const headerLevelA = caseA.all.find(el => el.props.max === 40)!;
+    expect(headerLevelA.props.value).toBe(12);
+    headerLevelA.props.onChange!({ target: { value: '27' } });
+    expect(store.updateGem).toHaveBeenCalledWith('multi', 'sp', { level: 27 });
+
+    // Case B: Cast on Critical (meta/buff) first + Fireball second, selector #1 Fireball
+    store.updateGem.mockClear();
+    store.build.skills = [{
+      id: 'meta', label: '', enabled: true, mainActiveSkillIndex: 1, gems: [
+        { gemId: castOnCrit.id, instanceId: 'coc', level: 18, quality: 0, enabled: true },
+        { gemId: fireball.id, instanceId: 'fb2', level: 14, quality: 0, enabled: true },
+      ],
+    }];
+    const caseB = render();
+    const headerLevelB = caseB.all.find(el => el.props.max === 40)!;
+    expect(headerLevelB.props.value).toBe(14);
+    headerLevelB.props.onChange!({ target: { value: '20' } });
+    expect(store.updateGem).toHaveBeenCalledWith('meta', 'fb2', { level: 20 });
+    expect(caseB.find('socketed-gem-row')).toHaveLength(2);
   });
 });
