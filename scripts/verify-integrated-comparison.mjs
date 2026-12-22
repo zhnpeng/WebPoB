@@ -51,7 +51,13 @@ export async function verifyIntegratedComparison({ cdp, viewport }) {
     await pause(60);
   };
   const route = async (digit, name) => {
-    await cdp.evaluate('document.activeElement?.blur()'); await key(digit);
+    const game = await cdp.evaluate('window.__WEBPOB_STATE__?.().build.game');
+    const tabs = game === 'poe2'
+      ? ['tree', 'skills', 'items', 'craft', 'calcs', 'config', 'import', 'notes']
+      : ['tree', 'skills', 'items', 'calcs', 'config', 'import', 'notes'];
+    const idx = tabs.indexOf(name);
+    await cdp.evaluate('document.activeElement?.blur()');
+    await key(idx >= 0 ? String(idx + 1) : digit);
     await wait(`window.__WEBPOB_STATE__?.().activeTab === '${name}'`, name);
   };
   const input = async (query, value) => {

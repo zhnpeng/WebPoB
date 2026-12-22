@@ -309,7 +309,7 @@ describe('Issue #10: PoE 1 Support Spectre independent toggles & localized damag
     expect(classifyBreakdownSourceCategory('Tree: Aspect of the Lynx')).toBe('tree');
     expect(classifyBreakdownSourceCategory('Support: Elemental Damage with Attacks')).toBe('skills');
     expect(classifyBreakdownSourceCategory('Spectre: Precision (Perfect Naval Officer)')).toBe('auras');
-    expect(classifyBreakdownSourceCategory('Flask (Flask 1): Diamond Flask')).toBe('config');
+    expect(classifyBreakdownSourceCategory('Flask (Flask 1): Diamond Flask')).toBe('gear');
 
     expect(extractBreakdownSortValue({ type: 'BASE', value: '38–56 (→46–67)' })).toBeCloseTo(56.5, 1);
     expect(extractBreakdownSortValue({ type: 'MORE', value: 39 })).toBe(39);

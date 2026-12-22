@@ -974,6 +974,7 @@ export function CalcsTab() {
             defence={defence}
             sourceContext={sourceLabelContext}
             pending={!ready}
+            onInspectMetric={metric => jumpToBreakdownRow(label => label === metric)}
             updateConfig={patch => {
               hitInputs.current = patch.rawInputs;
               updateConfig(patch);

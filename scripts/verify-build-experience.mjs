@@ -149,6 +149,11 @@ export async function verifyBuildExperience({
     }
   };
   let before = await waitForExperienceBuild({ cdp, expectedBuild, previousBuildId });
+  const navTabs =
+    expectedBuild.game === "poe2"
+      ? ["tree", "skills", "items", "craft", "calcs", "config", "import", "notes"]
+      : ["tree", "skills", "items", "calcs", "config", "import", "notes"];
+  const shortcutFor = (tab) => String(navTabs.indexOf(tab) + 1);
   // Warm the real lazy palette before testing modal policy, so a cold chunk
   // cannot hide a competing overlay until after a short assertion window.
   await key('k', 2);
@@ -260,7 +265,7 @@ export async function verifyBuildExperience({
       "stats Escape returns focus",
     );
   }
-  await key("4");
+  await key(shortcutFor("calcs"));
   await wait(
     'Boolean(document.querySelector("[data-testid=calcs-open-inspector]"))',
     "advanced Calcs source inspector",
@@ -352,7 +357,7 @@ export async function verifyBuildExperience({
         historyBefore,
     );
     assert.equal(await cdp.evaluate('window.__WEBPOB_STATE__().build.activeItemSetIndex'), editedSet);
-    for (const [route, shortcut] of [["skills", "2"], ["tree", "1"], ["config", "5"]]) {
+    for (const [route, shortcut] of [["skills", shortcutFor("skills")], ["tree", shortcutFor("tree")], ["config", shortcutFor("config")]]) {
       if (viewport.mobile) {
         await click('[data-testid="mobile-more"]');
         await click(`.experience-more [data-experience-route="${route}"]`);
@@ -486,17 +491,9 @@ export async function verifyBuildExperience({
     `!document.querySelector(${JSON.stringify(paletteSelector)})`,
     "ordinary palette toggles closed",
   );
-  // Original shortcuts keep their meaning after adding two workspaces.
+  // Navigation shortcuts match the game-specific visible tab bar (including PoE 2 Craft at 4).
   await cdp.evaluate("document.activeElement?.blur()");
-  for (const [index, tab] of [
-    "tree",
-    "skills",
-    "items",
-    "calcs",
-    "config",
-    "import",
-    "notes",
-  ].entries()) {
+  for (const [index, tab] of navTabs.entries()) {
     await key(String(index + 1));
     await wait(
       `window.__WEBPOB_STATE__().activeTab === ${JSON.stringify(tab)}`,
