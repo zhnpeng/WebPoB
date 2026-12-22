@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.68",
+      "tag": "v0.9.68",
+      "commit": "e47df8b3",
+      "deploymentId": "f0754b01-a806-487b-91f8-9d7a8562176e",
+      "previewUrl": "https://f0754b01.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add prominent PoB and poe.ninja import entry points across TopBar, Overview, and Command Palette; place Import card first with a 3-step poe.ninja guide, Paste & Import, live input recognition, WebPoB #pob= URL extraction, collapsed default CORS proxy, and async import/backup guards.",
+      "status": "active",
+      "deployedAt": "2026-12-22T07:45:13.506Z"
+    },
+    {
       "version": "0.9.67",
       "tag": "v0.9.67",
       "commit": "1774d7dc",
@@ -11,7 +22,7 @@
       "previewUrl": "https://0fbbc3fe.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 in-game Skills UI alignment (Game View, horizontal 1+5 sockets, Support Gem Capacity, Gemcutting) and PoE 2 .build Build Overview & Per-Slot Gear Notes editor",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-22T02:29:01.604Z"
     },
     {
@@ -1356,5 +1367,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-22T02:29:01.604Z"
+  "updatedAt": "2026-12-22T07:45:13.506Z"
 }
