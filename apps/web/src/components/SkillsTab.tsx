@@ -553,6 +553,7 @@ interface GemSearchPickerProps {
   socketedSupports: Array<{ instance: GemInstance; def: GemDefinition }>;
   supportAnalysis?: SkillGroupSupportAnalysis;
   addRequest?: { category: 'active' | 'support'; nonce: number } | null;
+  onConsumeAddRequest?: (nonce: number) => void;
   onAddOrReplaceGem: (gem: GemDefinition, replaceInstanceId?: string) => void;
 }
 
@@ -566,6 +567,7 @@ export function GemSearchPicker({
   socketedSupports,
   supportAnalysis,
   addRequest,
+  onConsumeAddRequest,
   onAddOrReplaceGem,
 }: GemSearchPickerProps) {
   const [open, setOpen] = useState(false);
@@ -598,6 +600,7 @@ export function GemSearchPicker({
     setCategory(addRequest.category);
     setOpen(true);
     inputRef.current?.focus();
+    onConsumeAddRequest?.(addRequest.nonce);
   }, [addRequest?.nonce, addRequest?.category]);
 
   const effectiveQuery = localQuery.trim() ? localQuery : globalQuery;
@@ -1304,6 +1307,7 @@ export function SkillsTab() {
   } | null>(null);
   useEffect(() => {
     setEditingGroupLabel(null);
+    setPickerAddRequest(null);
   }, [build.id, build.game, build.activeSkillSetIndex, locale]);
   useEffect(() => {
     if (!optimizerGroupId) {
@@ -1453,6 +1457,7 @@ export function SkillsTab() {
                 <button key={mode} type="button" data-testid={`poe2-skills-view-${mode}`}
                   aria-pressed={poe2ViewMode === mode}
                   onClick={() => {
+                    setPickerAddRequest(null);
                     setPoe2ViewMode(mode);
                     writePoe2SkillsViewMode(mode);
                   }}
@@ -2395,6 +2400,9 @@ export function SkillsTab() {
                   socketedSupports={socketedSupports}
                   supportAnalysis={supportAnalysis}
                   addRequest={pickerAddRequest?.groupId === group.id ? pickerAddRequest : null}
+                  onConsumeAddRequest={(nonce) =>
+                    setPickerAddRequest((cur) => (cur?.nonce === nonce ? null : cur))
+                  }
                   onAddOrReplaceGem={(gem, replaceId) =>
                     transformBuild((cur) =>
                       applySupportGemAddOrReplace(cur, group.id, gem, replaceId),

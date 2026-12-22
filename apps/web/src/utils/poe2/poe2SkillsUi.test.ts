@@ -113,6 +113,7 @@ interface Props {
   max?: number;
   value?: number | string;
   addRequest?: { category: 'active' | 'support'; nonce: number } | null;
+  onConsumeAddRequest?: (nonce: number) => void;
   onClick?: () => void;
   onFocus?: (event: { currentTarget: { getBoundingClientRect: () => object } }) => void;
   onBlur?: () => void;
@@ -254,13 +255,61 @@ describe('PoE 2 Skills game view', () => {
     p = renderPicker(null);
     expect(p.find('gem-picker-target-select')[0]!.props.value).toBe('s');
 
-    // Empty socket addRequest must clear replaceInstanceId and open in support add mode
-    p = renderPicker({ category: 'support', nonce: 1 });
-    p = renderPicker({ category: 'support', nonce: 1 });
-    expect(p.find('gem-picker-target-select')[0]!.props.value).toBe('');
-    const option = p.find('gem-picker-option').find(el => text(el).includes('次选辅助'))!;
+    // Empty socket addRequest must clear replaceInstanceId, open in support add mode, and consume the nonce
+    const onConsumeAddRequest = vi.fn();
+    hooks.values = [];
+    hooks.effects = [];
+    const renderPickerWithConsume = (addRequest: { category: 'active' | 'support'; nonce: number } | null) => {
+      hooks.cursor = 0;
+      const tree = GemSearchPicker({
+        build: store.build,
+        groupId: 'main',
+        gemsCatalog: catalog,
+        locale: 'zh-CN',
+        globalQuery: '',
+        hasActiveGem: true,
+        socketedSupports: [{ instance: store.build.skills[0]!.gems[0]!, def: support }],
+        addRequest,
+        onConsumeAddRequest,
+        onAddOrReplaceGem,
+      });
+      for (const eff of hooks.effects.splice(0)) eff();
+      const all = elements(tree);
+      return { all, find: (id: string) => all.filter(el => el.props['data-testid'] === id) };
+    };
+    let pc = renderPickerWithConsume(null);
+    pc.find('gem-picker-toggle-btn')[0]!.props.onClick!();
+    pc = renderPickerWithConsume(null);
+    pc.find('gem-picker-sort-dps-toggle')[0]!.props.onClick!();
+    pc = renderPickerWithConsume(null);
+    pc.find('gem-picker-target-select')[0]!.props.onChange!({ target: { value: 's' } });
+    pc = renderPickerWithConsume(null);
+    expect(pc.find('gem-picker-target-select')[0]!.props.value).toBe('s');
+
+    pc = renderPickerWithConsume({ category: 'support', nonce: 1 });
+    expect(onConsumeAddRequest).toHaveBeenCalledWith(1);
+    pc = renderPickerWithConsume(null);
+    expect(pc.find('gem-picker-target-select')[0]!.props.value).toBe('');
+    const option = pc.find('gem-picker-option').find(el => text(el).includes('次选辅助'))!;
     option.props.onClick!();
     expect(onAddOrReplaceGem).toHaveBeenCalledWith(supportTwo, undefined);
+
+    // Consuming in SkillsTab clears addRequest so switching views after dismissal or addition never replays it
+    hooks.values = [];
+    hooks.effects = [];
+    render().get('poe2-empty-support-socket').props.onClick!();
+    const withReq = render();
+    const skillsPicker = withReq.all.find(el => el.type === GemSearchPicker)!;
+    expect(skillsPicker.props.addRequest).toMatchObject({ category: 'support', nonce: 1 });
+    skillsPicker.props.onConsumeAddRequest!(1);
+    const afterConsume = render();
+    expect(afterConsume.all.find(el => el.type === GemSearchPicker)!.props.addRequest).toBeNull();
+    // Switching to classic and back keeps addRequest null
+    afterConsume.get('poe2-skills-view-classic').props.onClick!();
+    const classicView = render();
+    expect(classicView.all.find(el => el.type === GemSearchPicker)!.props.addRequest).toBeNull();
+    classicView.get('poe2-skills-view-game').props.onClick!();
+    expect(render().all.find(el => el.type === GemSearchPicker)!.props.addRequest).toBeNull();
   });
 
   it('aligns header edits to the active selector when earlier actives are disabled or meta skills', () => {
