@@ -550,5 +550,24 @@ describe('PoE 2 In-Game Build Planner (.build) UI helpers & panel', () => {
         }
       }
     });
+
+    it('treats whitespace-only description and slot notes as unannotated in UI badges and previews', () => {
+      const poe2Build = createEmptyBuild('poe2');
+      poe2Build.poe2Planner = {
+        description: '   \n  ',
+        slotNotes: { 'Ring 2': { text: '   \t  ' } },
+      };
+      const html = renderToStaticMarkup(
+        createElement(Poe2BuildPlannerPanel, {
+          locale: 'zh-CN',
+          build: poe2Build,
+          onImportBuild: async () => {},
+          ensurePoe2DataReady: async () => {},
+        }),
+      );
+      expect(html).toContain('已写 0 个部位');
+      expect(html).toContain('data-testid="poe2-build-planner-slot-notes-toggle" aria-expanded="false"');
+      expect(html).not.toContain('data-testid="poe2-build-planner-description-preview"');
+    });
   });
 });

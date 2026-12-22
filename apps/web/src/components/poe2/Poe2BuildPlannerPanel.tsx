@@ -505,10 +505,12 @@ function PlannerTextEditor({ locale, kind, label, value, onChange }: {
   const highlights = plannerHighlights(locale);
   if (!isNote) highlights.push({ tag: 'b', label: uiText(locale, '加粗', 'Bold', '粗體') });
 
-  function insert(markup: string) {
+  function insert(tag: string, label: string, rawTemplate?: string) {
     const field = input.current;
     if (!field) return;
     const { selectionStart, selectionEnd } = field;
+    const selected = value.slice(selectionStart, selectionEnd);
+    const markup = rawTemplate ?? (tag === 'b' && selected ? `<b>{${selected}}` : `<${tag}>{${label}}`);
     if (value.length + markup.length - (selectionEnd - selectionStart) > POE2_PLANNER_MAX_TEXT_LENGTH) return;
     field.setRangeText(markup, selectionStart, selectionEnd, 'end');
     field.focus();
@@ -528,7 +530,7 @@ function PlannerTextEditor({ locale, kind, label, value, onChange }: {
             type="button"
             className="cursor-pointer rounded border border-white/10 bg-white/5 px-1.5 py-1 text-[11px] font-semibold hover:bg-white/10"
             style={{ color: PLANNER_COLORS[tag] }}
-            onClick={() => insert(`<${tag}>{${label}}`)}
+            onClick={() => insert(tag, label)}
           >
             {label}
           </button>
@@ -537,7 +539,7 @@ function PlannerTextEditor({ locale, kind, label, value, onChange }: {
           <button
             type="button"
             data-testid="poe2-build-planner-insert-template"
-            onClick={() => insert(getPoe2PlannerCompromiseTemplate(locale))}
+            onClick={() => insert('', '', getPoe2PlannerCompromiseTemplate(locale))}
             className="cursor-pointer rounded border border-cyan-400/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/20"
           >
             {uiText(locale, '插入妥协模板', 'Insert trade-off template', '插入妥協範本')}
@@ -600,7 +602,7 @@ function PlannerSlotNotes({ locale, build, notes, onChange }: {
   onChange: (slot: EquipmentSlotId, note: Poe2PlannerSlotNote | null) => void;
 }) {
   const contentId = useId();
-  const annotated = POE2_PLANNER_SLOTS.filter((slot) => notes[slot]?.text);
+  const annotated = POE2_PLANNER_SLOTS.filter((slot) => Boolean(notes[slot]?.text.trim()));
   const [expanded, setExpanded] = useState<boolean>();
   const [selection, setSelection] = useState<EquipmentSlotId>();
   // A mode can be chosen before typing. Empty notes never enter the build.
@@ -685,7 +687,7 @@ function PlannerSlotNotes({ locale, build, notes, onChange }: {
                         </>
                       )}
                       {getSlotLabel(locale, slot)}
-                      {notes[slot]?.text && (
+                      {notes[slot]?.text.trim() && (
                         <span className="size-1.5 shrink-0 rounded-full bg-amber-300">
                           <span className="sr-only">{uiText(locale, '已有备注', 'Has a note', '已有備註')}</span>
                         </span>
@@ -800,7 +802,7 @@ export function Poe2BuildPlannerPanel({
 
   const buildExportOptions = (): Poe2BuildPlannerExportOptions => ({
     name: nameInput.trim() || build.name.trim() || undefined,
-    author: authorInput.trim() || undefined,
+    author: authorInput.trim(),
     description: descriptionInput,
     slotNotes,
     link: embedLink ? resolvePoe2BuildPlannerShareLink(shareUrl) : undefined,
@@ -1038,7 +1040,7 @@ export function Poe2BuildPlannerPanel({
           onUpdatePlannerMeta?.({ description });
         }}
       />
-      {descriptionInput && <PlannerPreview locale={locale} kind="description" text={descriptionInput} />}
+      {descriptionInput.trim() && <PlannerPreview locale={locale} kind="description" text={descriptionInput} />}
       <PlannerSlotNotes
         locale={locale}
         build={build}
@@ -1051,7 +1053,7 @@ export function Poe2BuildPlannerPanel({
           onSetPlannerSlotNote?.(slot, note);
         }}
       />
-      {!includeItemHints && POE2_PLANNER_SLOTS.some((slot) => slotNotes[slot]?.text) && (
+      {!includeItemHints && POE2_PLANNER_SLOTS.some((slot) => Boolean(slotNotes[slot]?.text.trim())) && (
         <p role="status" className="text-[11px] text-amber-300">
           {uiText(locale, '未勾选槽位提示，导出时将跳过逐装备备注。', 'Slot hints are off. Gear notes will be skipped on export.', '未勾選欄位提示，匯出時將略過逐裝備備註。')}
         </p>

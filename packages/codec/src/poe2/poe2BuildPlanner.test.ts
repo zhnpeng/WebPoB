@@ -1779,3 +1779,20 @@ it.each(['zh-CN', 'zh-TW'] as const)('keeps technical IDs out of %s gem labels a
   const imported = importBuildFromPoe2BuildPlanner(exported.file, { locale });
   expect(JSON.stringify(imported.diagnostics.warnings)).not.toContain('FourUnique');
 });
+
+it('truncates oversized descriptions and options.slotNotes cleanly without leaving broken tag prefixes', () => {
+  const { build } = importBuildFromPoe2BuildPlanner({ name: 'Test', ascendancy: 'Stormweaver' });
+  const paddedPrefix = 'a'.repeat(3997);
+  const tagBoundaryText = `${paddedPrefix}<gold>{overflow}`;
+  const exported = exportBuildToPoe2BuildPlanner(build, {
+    description: tagBoundaryText,
+    slotNotes: {
+      'Ring 2': { text: tagBoundaryText, mode: 'replace' },
+    },
+  });
+  expect(exported.file.description).toBe(paddedPrefix);
+  expect(exported.file.description!.length).toBeLessThanOrEqual(4000);
+  expect(exported.file.inventory_slots).toHaveLength(1);
+  expect(exported.file.inventory_slots![0]!.additional_text).toBe(paddedPrefix);
+  expect(exported.file.inventory_slots![0]!.additional_text!.length).toBeLessThanOrEqual(4000);
+});

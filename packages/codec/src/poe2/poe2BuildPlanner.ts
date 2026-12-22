@@ -863,7 +863,16 @@ function sanitizePlannerText(raw: string): string {
     depth = nextDepth;
     end += char.length;
   }
-  return text.slice(0, end) + '}'.repeat(depth);
+  let sliced = text.slice(0, end);
+  // Avoid cutting in the middle of an unclosed `<tag` prefix right before `{`.
+  const trailingTagStart = sliced.lastIndexOf('<');
+  if (trailingTagStart >= 0 && trailingTagStart > sliced.lastIndexOf('>')) {
+    const tail = sliced.slice(trailingTagStart);
+    if (/^<[a-zA-Z0-9_#(),\s-]*>?$/.test(tail)) {
+      sliced = sliced.slice(0, trailingTagStart);
+    }
+  }
+  return sliced + '}'.repeat(depth);
 }
 
 /**
@@ -1113,9 +1122,12 @@ export function exportBuildToPoe2BuildPlanner(
   const inventorySlots: Poe2BuildPlannerInventorySlot[] = [];
   if (includeItemHints) {
     for (const mapping of EXPORT_SLOT_MAP) {
-      const slotNote = options?.slotNotes && Object.hasOwn(options.slotNotes, mapping.slot)
+      const rawSlotNote = options?.slotNotes && Object.hasOwn(options.slotNotes, mapping.slot)
         ? options.slotNotes[mapping.slot]
         : planner?.slotNotes?.[mapping.slot];
+      const slotNote = rawSlotNote?.text
+        ? { ...rawSlotNote, text: sanitizePlannerText(rawSlotNote.text) }
+        : undefined;
       const itemId = build.equipped[mapping.slot];
       const item = itemId ? build.items[itemId] : undefined;
       const autoHint = item ? formatItemHintAdditionalText(item, locale) : undefined;
