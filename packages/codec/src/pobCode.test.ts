@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  buildEnemyHitConfigPatchFromPreset,
+  ENEMY_HIT_RAW_INPUT_KEYS,
+  findBossSkillPreset,
   POE2_PLANNER_MAX_META_LENGTH,
   POE2_PLANNER_MAX_SLOT_TEXT_LENGTH,
   POE2_PLANNER_MAX_TEXT_LENGTH,
@@ -22,6 +25,34 @@ import {
   buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseCharacterJsonToBuild,
   parseWeGamePoe2Build, xmlToBuild,
 } from './index.js';
+
+describe('Incoming hit simulation config', () => {
+  it.each(['poe1', 'poe2'] as const)('round-trips all 12 %s inputs through XML and share codes', game => {
+    const build = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();
+    const hit = {
+      bossSkillPreset: 'custom', enemyDamageType: 'SpellProjectile',
+      enemyPhysicalDamage: 500, enemyFireDamage: 0, enemyColdDamage: 700,
+      enemyLightningDamage: 800, enemyChaosDamage: 900, enemyPhysicalOverwhelm: 20,
+      enemyFirePen: 0, enemyColdPen: 25, enemyLightningPen: 12, enemyChaosPen: 7,
+    } satisfies Record<typeof ENEMY_HIT_RAW_INPUT_KEYS[number], string | number>;
+    build.config.rawInputs = hit;
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('<Input name="enemyFirePen" number="0" />');
+    for (const restored of [xmlToBuild(xml), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+      expect(restored.config.rawInputs).toMatchObject(hit);
+    }
+  });
+
+  it('preserves Shaper Slam zero components and leaves unset penetration absent', () => {
+    const build = createSamplePoe1Build();
+    const patch = buildEnemyHitConfigPatchFromPreset(undefined, findBossSkillPreset('poe1', 'shaper_slam')!);
+    Object.assign(build.config, patch);
+    expect(buildToPobXml(build)).toContain('<Input name="enemyFireDamage" number="0" />');
+    const restored = importBuildFromCode(encodeBuildToPobCode(build)).build;
+    expect(restored.config.rawInputs).toMatchObject(patch.rawInputs!);
+    expect(restored.config.rawInputs).not.toHaveProperty('enemyColdPen');
+  });
+});
 
 describe('PoE 2 planner metadata', () => {
   it('round-trips escaped rich text in slot order through XML and share codes independently of Notes', () => {
