@@ -1028,7 +1028,9 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
 
   // Extra Socketed Equipment: PoE 1 Abyssal Sockets / Grafts & PoE 2 0.5 Grafted Limbs / Equipment Jewel Sockets
   const activeExtraAbyssItems: Item[] = [];
-  for (const { slot, item: extraItem, effectMult } of collectExtraSocketedEquipment(build)) {
+  const activeParentSlots = new Set(nonFlaskEquippedForUniques.map(({ slot }) => slot));
+  for (const { slot, item: extraItem, effectMult, parentSlot } of collectExtraSocketedEquipment(build)) {
+    if (parentSlot && !activeParentSlots.has(parentSlot)) continue;
     if (cantUseBodyArmour && /^Body Armour\s+(?:Abyssal|Jewel)\s+Socket/i.test(slot)) {
       continue;
     }

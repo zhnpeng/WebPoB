@@ -1249,7 +1249,7 @@ export interface ExtraSocketedEquipmentEntry {
   slot: string;
   item: Item;
   effectMult: number;
-  /** Parent equipment slot of a PoE 2 socketed jewel. */
+  /** Equipment slot that must be active for the socketed jewel to apply. */
   parentSlot?: string;
 }
 
@@ -1277,29 +1277,28 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
       const socketIdx = Number(mAbyss[2]);
       const parentId = equippedMap[parentSlot];
       const parentItem = parentId ? build.items[parentId] : undefined;
-      if (parentItem) {
-        const socketACount = parentItem.sockets
-          ? (parentItem.sockets.match(/A/gi) ?? []).length
-          : 0;
-        let modAbyssCount = 0;
-        for (const raw of [...parentItem.implicits, ...parentItem.explicits]) {
-          const mHas = raw.replace(/\{[^}]*\}/g, '').match(/Has (\d+) Abyssal Sockets?/i);
-          if (mHas) modAbyssCount += Number(mHas[1]) || 0;
-        }
-        const baseLower = parentItem.baseName.trim().toLowerCase();
-        const nameLower = parentItem.name.trim().toLowerCase();
-        const knownAbyssCount =
-          nameLower === 'darkness enthroned'
-            ? 2
-            : baseLower === 'stygian vise'
-              ? 1
-              : 0;
-        const abyssCount = Math.max(socketACount, modAbyssCount, knownAbyssCount);
-        if (socketIdx > abyssCount) continue;
+      if (!parentItem) continue;
+      const socketACount = parentItem.sockets
+        ? (parentItem.sockets.match(/A/gi) ?? []).length
+        : 0;
+      let modAbyssCount = 0;
+      for (const raw of [...parentItem.implicits, ...parentItem.explicits]) {
+        const mHas = raw.replace(/\{[^}]*\}/g, '').match(/Has (\d+) Abyssal Sockets?/i);
+        if (mHas) modAbyssCount += Number(mHas[1]) || 0;
       }
+      const baseLower = parentItem.baseName.trim().toLowerCase();
+      const nameLower = parentItem.name.trim().toLowerCase();
+      const knownAbyssCount =
+        nameLower === 'darkness enthroned'
+          ? 2
+          : baseLower === 'stygian vise'
+            ? 1
+            : 0;
+      const abyssCount = Math.max(socketACount, modAbyssCount, knownAbyssCount);
+      if (socketIdx > abyssCount) continue;
       const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem);
       const effectMult = 1 + effectPct / 100;
-      result.push({ slot, item, effectMult });
+      result.push({ slot, item, effectMult, parentSlot });
       continue;
     }
 

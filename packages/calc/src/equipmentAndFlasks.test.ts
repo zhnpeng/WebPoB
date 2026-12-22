@@ -416,12 +416,14 @@ describe('equipmentAndFlasks — Extra Socketed Equipment (Abyssal Sockets & PoE
     const build = makeMinimalBuild({
       items: {
         'belt-de': darknessEnthroned,
+        body: makeItem({ id: 'body', name: 'Armour', baseName: 'Plate Vest', explicits: ['Has 1 Abyssal Socket'] }),
         aj1: abyssJewel1,
         aj2: abyssJewel2,
         aj3: bodyAbyssJewel,
       },
       equipped: {
         Belt: 'belt-de',
+        'Body Armour': 'body',
         'Belt Abyssal Socket 1': 'aj1',
         'Belt Abyssal Socket 2': 'aj2',
         'Body Armour Abyssal Socket 1': 'aj3',
@@ -438,7 +440,25 @@ describe('equipmentAndFlasks — Extra Socketed Equipment (Abyssal Sockets & PoE
     );
 
     const bodySock1 = extras.find((e) => e.slot === 'Body Armour Abyssal Socket 1');
-    expect(bodySock1?.effectMult).toBe(1);
+    expect(bodySock1).toMatchObject({ effectMult: 1, parentSlot: 'Body Armour' });
+    expect(beltSock1?.parentSlot).toBe('Belt');
+  });
+
+  it('drops orphaned Abyssal sockets when the parent is unequipped', () => {
+    const build = makeMinimalBuild({
+      items: {
+        belt: makeItem({ id: 'belt', name: 'Belt', baseName: 'Stygian Vise', explicits: ['Has 2 Abyssal Sockets'] }),
+        body: makeItem({ id: 'body', name: 'Armour', baseName: 'Plate Vest', explicits: ['Has 1 Abyssal Socket'] }),
+        eye: makeItem({ id: 'eye', name: 'Eye', baseName: 'Ghastly Eye Jewel' }),
+      },
+      equipped: { Belt: 'belt', 'Body Armour': 'body', 'Belt Abyssal Socket 1': 'eye',
+        'Belt Abyssal Socket 2': 'eye', 'Body Armour Abyssal Socket 1': 'eye' } as Build['equipped'],
+    });
+    expect(collectExtraSocketedEquipment(build)).toHaveLength(3);
+    delete build.equipped.Belt;
+    expect(collectExtraSocketedEquipment(build).map(e => e.slot)).toEqual(['Body Armour Abyssal Socket 1']);
+    delete build.equipped['Body Armour'];
+    expect(collectExtraSocketedEquipment(build)).toEqual([]);
   });
 
   it('collects PoE 2 0.5 Grafted Limbs (Arm/Leg 1-2) and Equipment Jewel Sockets', () => {

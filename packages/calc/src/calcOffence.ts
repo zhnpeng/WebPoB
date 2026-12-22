@@ -41,6 +41,7 @@ import {
   type GemDefinition,
   type GemInstance,
   type Item,
+  type ItemGrantedSupportSummary,
   type Mod,
 } from '@webpob/core';
 import {
@@ -74,7 +75,8 @@ import {
 import { getPoe2MonsterLife } from './offenceUpgrade.js';
 import { baseFlammabilityDuration } from './poe2/flammability.js';
 import { resolvePoe1SelectedMinion } from './poe1/poe1MinionRuntime.js';
-import { computePoe2MinionRevivalTime } from './minionOffenceEngine.js';
+import { WEAPON_MOD_FLAGS } from './actorBusRuntime.js';
+import { computePoe2MinionRevivalTime, type MinionGroupOffenceResult } from './minionOffenceEngine.js';
 import {
   computeAuthenticAilmentAndSkillDots,
   computeMinionGroupOffence,
@@ -186,6 +188,23 @@ export interface MainSkillLeechMeta {
 }
 
 const mainSkillLeechMetaByOffence = new WeakMap<CalcOffenceOutput, MainSkillLeechMeta>();
+
+type MinionBreakdownMeta = NonNullable<MinionGroupOffenceResult['breakdownContext']> & {
+  skillDb: ModDB;
+  aoeFlags: number;
+  aoeKwFlags: number;
+  appliedItemSupports: ItemGrantedSupportSummary[];
+  dominantDamage: ReturnType<ModDB['calcStat']>;
+  ailmentFlags: number;
+  ailmentKwFlags: number;
+  poisonStats: string[];
+};
+
+const mainSkillMinionMetaByOffence = new WeakMap<CalcOffenceOutput, MinionBreakdownMeta>();
+
+export function getMainSkillMinionBreakdownMeta(offence: CalcOffenceOutput) {
+  return mainSkillMinionMetaByOffence.get(offence);
+}
 
 export interface EnemyChillOutput {
   enemyChillEffect: number;
@@ -663,7 +682,7 @@ export function computeGroupOffence(
           flags: 0, keywordFlags: 0, source: 'Chaotic Might' });
       }
     }
-    if (build.game === 'poe2' && !skillDb.flag('MinionAccuracyEqualsAccuracy')) {
+    if (build.game === 'poe2' && !skillDb.flag('MinionAccuracyEqualsAccuracy') && !groupMinionDb.flag('AccuracyEqualsAccuracy')) {
       // PoE 2 (patch 0.3.0+, upstream CalcPerform.lua:1287-1292): minion attacks cannot be evaded unless MinionAccuracyEqualsAccuracy is active.
       groupMinionDb.addMod({ name: 'CannotBeEvaded', type: 'FLAG', value: true,
         flags: 0, keywordFlags: 0, source: 'Minion Attacks always hit' });
@@ -767,6 +786,63 @@ export function computeGroupOffence(
     const minionAreaOfEffectMod = Math.round(Math.max(0,
       (1 + skillDb.sum('INC', 'AreaOfEffect', minionCostFlags, minionCostKw) / 100) *
       skillDb.more('AreaOfEffect', minionCostFlags, minionCostKw)) * 10000) / 10000;
+    const offence: CalcOffenceOutput = {
+      mainSkillName: activeDef.name,
+      ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),
+      mainSkillLevel: activeLevel,
+      mainSkillBaseLevel: activeBaseLevel,
+      mainSkillQuality: activeQuality,
+      mainSkillBaseQuality: activeBaseQuality,
+      ...(globalSkillQualityBonus > 0 ? { globalSkillQualityBonus } : {}),
+      skillType: 'Spell',
+      ...(build.game === 'poe2' || minionAreaOfEffectMod !== 1 ? { areaOfEffectMod: minionAreaOfEffectMod } : {}),
+      ...(minionRevivalTime !== undefined ? { minionRevivalTime } : {}),
+      damageByType: pm.damageByType,
+      averageHit: pm.averageHit,
+      speed: pm.speed,
+      critChance: pm.critChance,
+      critMultiplier: pm.critMultiplier,
+      hitChance: pm.hitChance,
+      effectiveCritMultiplier: pm.effectiveCritMultiplier,
+      hitDps: pm.hitDps,
+      ...(pm.impaleDps > 0 ? { impaleDps: pm.impaleDps } : {}),
+      igniteDps: pm.igniteDps,
+      bleedDps: pm.bleedDps,
+      poisonDps: pm.poisonDps,
+      totalDps: pm.totalDps,
+      manaCost,
+      energyShieldCost, energyShieldPercentCost, energyShieldPerSecond, energyShieldPercentPerSecond,
+      manaPerSecond: minionManaPerSecond ?? Math.round(manaCost * castSpeed * 10) / 10,
+      ...(lifeCost > 0 ? { lifeCost } : {}),
+    };
+    const context = minionRes.breakdownContext;
+    if (includeBreakdowns && context) {
+      const { minionDb, flags, kwFlags, accuracyRating, enemyEvasion } = context;
+      // Match the ailment engine so hit-only repeats cannot leak into poison scaling.
+      const ailmentFlags = (flags & WEAPON_MOD_FLAGS) | ModFlag.Ailment | ModFlag.Dot;
+      const ailmentKwFlags = (kwFlags & ~KeywordFlag.Hit) | KeywordFlag.Ailment;
+      const poisonStats = ['Damage', 'ChaosDamage', 'PoisonDamage', 'DotDamage', 'DamageOverTime'];
+      if (pm.damageByType.Physical.average > 0) poisonStats.push('PhysicalDamage');
+      const poisonDominates = pm.poisonDps > pm.hitDps;
+      const dominantDamageType = poisonDominates ? 'Chaos' : DAMAGE_TYPES.reduce((a, b) =>
+        pm.damageByType[b].average > pm.damageByType[a].average ? b : a);
+      const hitStats = ['Damage', dominantDamageType + 'Damage'];
+      if (dominantDamageType !== 'Physical' && dominantDamageType !== 'Chaos') hitStats.push('ElementalDamage');
+      const dominantDamage = poisonDominates
+        ? minionDb.calcStat(poisonStats, ailmentFlags, ailmentKwFlags | KeywordFlag.Poison | KeywordFlag.Chaos | KeywordFlag.ChaosDot)
+        : minionDb.calcStat(hitStats, flags | ModFlag.Hit, kwFlags);
+      mainSkillMinionMetaByOffence.set(offence, {
+        ...context, skillDb, aoeFlags: minionCostFlags, aoeKwFlags: minionCostKw, appliedItemSupports,
+        dominantDamage, ailmentFlags, ailmentKwFlags, poisonStats,
+      });
+      offence.offenceSummary = {
+        baseCritChance: context.baseCritChance, incCritChancePct: context.critInc, moreCritChanceMult: context.critMore,
+        preEffectiveCritChance: pm.critChance, effectiveCritChance: pm.critChance, dominantDamageType,
+        dominantIncDamagePct: dominantDamage.incPct, dominantMoreDamageMult: dominantDamage.moreMultiplier,
+        cannotBeEvaded: context.cannotBeEvaded, doubleDamageMult: context.doubleDamageMult, accuracyRating, enemyEvasion,
+        ...(appliedItemSupports.length > 0 ? { itemGrantedSupports: appliedItemSupports } : {}),
+      };
+    }
     return {
       activeCount: minionRes.activeCount,
       fullDpsComponents: {
@@ -785,35 +861,7 @@ export function computeGroupOffence(
         reservationDpsMult: 1,
         alreadyCountScaled: true,
       },
-      offence: {
-        mainSkillName: activeDef.name,
-        ...(chosenActiveInst?.instanceId ? { mainSkillGemInstanceId: chosenActiveInst.instanceId } : {}),
-        mainSkillLevel: activeLevel,
-        mainSkillBaseLevel: activeBaseLevel,
-        mainSkillQuality: activeQuality,
-        mainSkillBaseQuality: activeBaseQuality,
-        ...(globalSkillQualityBonus > 0 ? { globalSkillQualityBonus } : {}),
-        skillType: 'Spell',
-        ...(build.game === 'poe2' || minionAreaOfEffectMod !== 1 ? { areaOfEffectMod: minionAreaOfEffectMod } : {}),
-        ...(minionRevivalTime !== undefined ? { minionRevivalTime } : {}),
-        damageByType: pm.damageByType,
-        averageHit: pm.averageHit,
-        speed: pm.speed,
-        critChance: pm.critChance,
-        critMultiplier: pm.critMultiplier,
-        hitChance: pm.hitChance,
-        effectiveCritMultiplier: pm.effectiveCritMultiplier,
-        hitDps: pm.hitDps,
-        ...(pm.impaleDps > 0 ? { impaleDps: pm.impaleDps } : {}),
-        igniteDps: pm.igniteDps,
-        bleedDps: pm.bleedDps,
-        poisonDps: pm.poisonDps,
-        totalDps: pm.totalDps,
-        manaCost,
-        energyShieldCost, energyShieldPercentCost, energyShieldPerSecond, energyShieldPercentPerSecond,
-        manaPerSecond: minionManaPerSecond ?? Math.round(manaCost * castSpeed * 10) / 10,
-        ...(lifeCost > 0 ? { lifeCost } : {}),
-      },
+      offence,
     };
   }
 

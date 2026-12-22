@@ -781,6 +781,23 @@ describe('Conversion hardening mechanism regressions', () => {
     expect(out.offence.damageByType.Fire.average / out.offence.damageByType.Physical.average).toBeCloseTo(0.25, 6);
     expect(out.offence.damageByType.Cold.average / out.offence.damageByType.Physical.average).toBeCloseTo(0.2, 6);
   });
+  it.each([['poe1', 2], ['poe2', 6]] as const)('uses %s Dexterity for minion-side accuracy inheritance', (game, perDex) => {
+    const playerDb = new ModDB();
+    const minionDb = new ModDB();
+    const mod = { flags: 0, keywordFlags: 0, source: 'Test' };
+    minionDb.addMod({ ...mod, name: 'AccuracyEqualsAccuracy', type: 'FLAG', value: true });
+    playerDb.addMod({ ...mod, name: 'Attributes', type: 'BASE', value: 100 });
+    playerDb.addMod({ ...mod, name: 'Dex', type: 'INC', value: 50 });
+    playerDb.addMod({ ...mod, name: 'Accuracy', type: 'BASE', value: 50 });
+    const rating = () => computeMinionGroupOffence({ game, minionDb, playerDb, enemyDb: new ModDB(),
+      minionBase: { physicalMin: 100, physicalMax: 100, attacksPerSecond: 1, critChance: 0, critMultiplier: 130, baseLimit: 1 },
+      enemyConfig: { enemyEvasion: 10143 } }).breakdownContext?.accuracyRating;
+    expect(rating()).toBe(50 + 150 * perDex);
+    playerDb.addMod({ ...mod, name: 'DexAccBonusOverride', type: 'OVERRIDE', value: 3 });
+    expect(rating()).toBe(500);
+    playerDb.addMod({ ...mod, name: 'NoDexBonusToAccuracy', type: 'FLAG', value: true });
+    expect(rating()).toBe(50);
+  });
   it('keeps minion global conversion simultaneous and extra damage isolated', () => {
     const minionDb = new ModDB();
     minionDb.addMods([cmod('PhysicalDamageConvertToLightning', 50), cmod('LightningDamageConvertToCold', 100),
@@ -8904,6 +8921,112 @@ Implicits: 2
         return { build, item };
       }
 
+      it.each(['poe1_infernalcry', 'poe1_rallyingcry'])('only applies the active copy of %s', cry => {
+        const { build, item } = spiderBuild();
+        build.activeWeaponSet = 1;
+        build.items.fang!.weaponStats = { weaponType: 'Dagger', physicalMin: 100, physicalMax: 150,
+          attacksPerSecond: 1.5, critChance: 6, twoHanded: false };
+        build.items.swap = item('swap', 'Dagger', 'Fiend Dagger');
+        build.equipped['Weapon 1 Swap'] = 'swap';
+        const dps = () => calculateBuild(build).offence.totalDps;
+        const baseline = dps();
+        const group = (slot: 'Weapon 1 Swap' | 'Weapon 2 Swap' | 'Helmet'): Build['skills'][number] => ({
+          id: slot, label: cry, slot, enabled: true,
+          gems: [{ instanceId: slot, gemId: cry, level: 20, quality: 0, enabled: true }],
+        });
+        build.skills.push(group('Weapon 1 Swap'), group('Weapon 2 Swap'));
+        expect(dps()).toBe(baseline);
+        const active = group('Helmet');
+        build.skills.push(active);
+        const buffed = dps();
+        expect(buffed).toBeGreaterThan(baseline);
+        active.weaponSets = [2];
+        expect(dps()).toBe(baseline);
+        active.weaponSets = [1];
+        expect(dps()).toBe(buffed);
+        active.enabled = false;
+        expect(dps()).toBe(baseline);
+      });
+
+      it('shows spider speed, base crit and separate hit and poison contributors', () => {
+        const { build } = spiderBuild();
+        build.config.witheredStacks = 10;
+        build.config.customMods = 'Minions deal 40% increased Damage';
+        build.skills.push({ id: 'supports', label: 'Supports', enabled: true, slot: 'Weapon 2',
+          gems: ['sup_minion_damage', 'supportgreatermultistrike'].map(id => ({
+            instanceId: id, gemId: 'poe1_' + id, level: id === 'sup_minion_damage' ? 21 : 4, quality: 20, enabled: true,
+          })) });
+        const { offence, breakdowns } = calculateBuild(build);
+        const row = (label: string) => breakdowns.find(r => r.label === label)!;
+        expect(offence.effectiveCritMultiplier).toBe(1.015);
+        expect(offence.offenceSummary).toMatchObject({ baseCritChance: 5, cannotBeEvaded: true });
+        expect(row('Minion Attack Speed')).toMatchObject({ section: 'offence_speed', total: offence.speed });
+        expect(row('Minion Critical Strike Chance').total).toBe(offence.critChance);
+        expect(row('Minion Critical Strike Multiplier').total).toBe(130);
+        expect(row('Minion Hit Chance (%)').total).toBe(100);
+        expect(row('Minion Damage Scaling').total).toBeGreaterThan(1);
+        const hit = row('Average Hit Damage');
+        expect(hit.formulaSteps?.find(s => s.id === 'crit')?.value).toBe('1.015');
+        expect(hit.sources).toContainEqual({ source: 'Base', type: 'BASE', value: 130 });
+        expect(hit.sources).not.toContainEqual(expect.objectContaining({ source: 'Base', value: 150 }));
+        const poison = row('Poison DPS');
+        expect(poison.sources.some(s => s.source.startsWith('Withered'))).toBe(true);
+        expect(poison.sources.some(s => s.source === 'Minion Repeats (Poison)')).toBe(true);
+        expect(poison.sources.some(s => s.source === 'Minion Repeats (Average)')).toBe(false);
+        expect(parseFloat(poison.formulaSteps!.find(s => s.id === 'inc')!.value)).toBeGreaterThan(0);
+        expect(Number(poison.formulaSteps!.find(s => s.id === 'more')!.value)).toBeGreaterThan(1);
+      });
+
+      it('inherits scaled player Accuracy before adding Dexterity and applying minion modifiers', () => {
+        const playerDb = new ModDB();
+        const minionDb = new ModDB();
+        const mod = { flags: 0, keywordFlags: 0, source: 'Test' };
+        const evaluate = () => computeMinionGroupOffence({ game: 'poe1', playerDb, minionDb,
+          minionBase: getGemById('poe1', gemId)!.minionBase!, gemInst: { gemId, level: 1 },
+          enemyDb: new ModDB(), enemyConfig: { enemyEvasion: 10143 } });
+        expect(evaluate().perMinion.hitChance).toBe(100);
+        playerDb.addMod({ ...mod, name: 'MinionAccuracyEqualsAccuracy', type: 'FLAG', value: true });
+        playerDb.addMod({ ...mod, name: 'Accuracy', type: 'BASE', value: 200 });
+        const baseline = evaluate();
+        playerDb.addMod({ ...mod, name: 'Dex', type: 'BASE', value: 100 });
+        const dex = evaluate();
+        expect(dex.perMinion.hitChance).toBeGreaterThan(baseline.perMinion.hitChance);
+        playerDb.addMod({ ...mod, name: 'Accuracy', type: 'INC', value: 50 });
+        expect(evaluate().perMinion.hitChance).toBeGreaterThan(dex.perMinion.hitChance);
+        playerDb.addMod({ ...mod, name: 'Accuracy', type: 'MORE', value: 20 });
+        playerDb.addMod({ ...mod, name: 'Accuracy', type: 'BASE', value: 200, source: 'Dexterity (100)' });
+        minionDb.addMod({ ...mod, name: 'Accuracy', type: 'BASE', value: 40 });
+        minionDb.addMod({ ...mod, name: 'Accuracy', type: 'INC', value: 50 });
+        expect(evaluate().breakdownContext?.accuracyRating).toBe((360 + 200 + 40) * 1.5);
+        playerDb.addMod({ ...mod, name: 'Accuracy', type: 'OVERRIDE', value: 100 });
+        expect(evaluate().breakdownContext?.accuracyRating).toBe(210);
+        minionDb.addMod({ ...mod, name: 'Accuracy', type: 'OVERRIDE', value: 120 });
+        expect(evaluate().breakdownContext?.accuracyRating).toBe(120);
+      });
+
+      it('inherits player Dexterity once and scales non-Dex Accuracy in full builds', () => {
+        const { build } = spiderBuild();
+        build.config.enemyEvasion = 10143;
+        build.config.customMods = '+200 to Accuracy Rating';
+        expect(calculateBuild(build).offence.hitChance).toBe(100);
+        const original = getGemsForGame('poe1');
+        const inherited: CompiledGemMod = { name: 'MinionAccuracyEqualsAccuracy', type: 'FLAG', value: true,
+          flags: 0, keywordFlags: 0 };
+        setRegisteredGems('poe1', original.map(g => g.id === gemId
+          ? { ...g, compiledMods: [...(g.compiledMods ?? []), inherited] } : g));
+        try {
+          const base = calculateBuild(build).offence;
+          build.config.customMods += '\n+100 to Dexterity';
+          const dex = calculateBuild(build).offence;
+          expect(dex.hitChance).toBeGreaterThan(base.hitChance);
+          expect(dex.offenceSummary!.accuracyRating! - base.offenceSummary!.accuracyRating!).toBe(200);
+          build.config.customMods += '\n50% increased Accuracy Rating';
+          expect(calculateBuild(build).offence.hitChance).toBeGreaterThan(dex.hitChance);
+        } finally {
+          setRegisteredGems('poe1', original);
+        }
+      });
+
       it('bridges off-hand support quality, full life and Signal Prey and counts each spider once', () => {
         const { build } = spiderBuild();
         const unsupported = calculateBuild(build).offence;
@@ -8929,11 +9052,16 @@ Implicits: 2
         build.items.eye = item('eye', 'Test Eye', 'Ghastly Eye Jewel');
         build.items.belt = item('belt', 'Darkness Enthroned', 'Stygian Vise',
           'Has 2 Abyssal Sockets', '100% increased Effect of Socketed Abyss Jewels');
-        build.equipped.Belt = 'belt';
         build.tree.allocatedNodeIds = [26725, 15484, 61834, 2491];
         build.tree.socketedJewels = { 26725: 'gaze' };
         const single = calculateBuild(build).offence;
-        Object.assign(build.equipped, { 'Belt Abyssal Socket 1': 'eye', 'Belt Abyssal Socket 2': 'eye' });
+        const eyeCount = () => runCalcSetup(build).db.getEvalContext().multipliers.GhastlyEyeJewel;
+        expect(eyeCount()).toBe(1);
+        Object.assign(build.equipped, { 'Belt Abyssal Socket 1': 'eye' });
+        expect(eyeCount()).toBe(1);
+        expect(calculateBuild(build).offence.poisonDps).toBe(single.poisonDps);
+        Object.assign(build.equipped, { Belt: 'belt', 'Belt Abyssal Socket 2': 'eye' });
+        expect(eyeCount()).toBe(3);
         const three = calculateBuild(build).offence;
         expect(three.poisonDps / single.poisonDps).toBeCloseTo(1.195 / 1.075, 3);
         Object.assign(build.tree.socketedJewels, { 15484: 'eye', 61834: 'eye', 2491: 'eye' });

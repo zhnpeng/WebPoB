@@ -143,7 +143,47 @@ export interface MinionPerEntityOffence {
   totalDps: number;
 }
 
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+// CalcPerform inherits Accuracy before the player's Dexterity bonus is injected.
+// The full build pipeline may already have run calcDefence, unlike direct calls.
+function inheritedAccuracy(db: ModDB | undefined, game: GameId): number {
+  if (!db) return 0;
+  const override = db.override('Accuracy');
+  if (override !== null) return override;
+  const accuracy = db.calcStat('Accuracy');
+  const base = accuracy.sources.reduce((sum, s) =>
+    s.type === 'BASE' && !s.source.startsWith('Dexterity (') ? sum + Number(s.value) : sum, 0);
+  const scaled = base * Math.max(0, 1 + accuracy.incPct / 100) * accuracy.moreMultiplier;
+  if (db.flag(['NoDexAccuracyBonus', 'NoDexterityAttributeBonuses', 'NoDexBonusToAccuracy'])) return scaled;
+  const names = ['Dex', 'Attributes'];
+  const dex = db.override('Dex') ?? (db.sum('BASE', names) *
+    Math.max(0, 1 + db.sum('INC', names) / 100) * db.more(names));
+  return scaled + Math.floor(Math.max(0, dex)) * (db.override('DexAccBonusOverride') ?? getRuleset(game).accuracyPerDexterity);
+}
+
 export interface MinionGroupOffenceResult {
+  breakdownContext?: {
+    minionDb: ModDB;
+    enemyDb: ModDB;
+    hitEnemyDb: ModDB;
+    flags: number;
+    kwFlags: number;
+    isSpell: boolean;
+    baseSpeed: number;
+    cooldownDriven: boolean;
+    speedCapped: boolean;
+    baseCritChance: number;
+    baseCritMultiplier: number;
+    critInc: number;
+    critMore: number;
+    doubleDamageMult: number;
+    cannotBeEvaded: boolean;
+    accuracyRating?: number;
+    enemyEvasion: number;
+  };
   game: GameId;
   effLevel: number;
   levelDamageScale: number;
@@ -596,22 +636,16 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       Math.max(0, 1 + enemyDb.sum('INC', 'Evasion') / 100) *
       enemyDb.more('Evasion'),
   );
-  if (
-    !isSpell &&
-    // PoB1 CalcPerform gives minions CannotBeEvaded unless accuracy is inherited.
-    (game !== 'poe1' || Boolean(input.playerDb?.flag('MinionAccuracyEqualsAccuracy') || minionDb.flag('AccuracyEqualsAccuracy'))) &&
-    enemyEva > 0 &&
-    !minionDb.flag('HitsCantBeEvaded', flags, kwFlags) &&
-    !minionDb.flag('CannotBeEvaded', flags, kwFlags)
-  ) {
+  const inheritedPlayerAcc = Boolean(input.playerDb?.flag('MinionAccuracyEqualsAccuracy') || minionDb.flag('AccuracyEqualsAccuracy'));
+  const alwaysHits = minionDb.flag(['HitsCantBeEvaded', 'CannotBeEvaded'], flags, kwFlags);
+  let accuracyRating: number | undefined;
+  if (!isSpell && (game !== 'poe1' || inheritedPlayerAcc) && enemyEva > 0 && !alwaysHits) {
     const monsterLv = effLevel <= 20 ? Math.round(4 + effLevel * 3.3) : 70 + (effLevel - 20) * 2;
-    const inherentMonsterAcc = Math.round(200 * Math.pow(1.07, monsterLv));
-    const baseAcc = (game === 'poe1' ? (input.playerDb?.sum('BASE', 'Accuracy') ?? 0) : inherentMonsterAcc)
+    const baseAcc = (inheritedPlayerAcc ? inheritedAccuracy(input.playerDb, game) : Math.round(200 * Math.pow(1.07, monsterLv)))
       + minionDb.sum('BASE', 'Accuracy', flags, kwFlags);
-    const acc = Math.max(
-      1,
-      baseAcc * Math.max(0, 1 + minionDb.sum('INC', 'Accuracy', flags, kwFlags) / 100) * minionDb.more('Accuracy', flags, kwFlags),
-    );
+    const acc = Math.max(1, minionDb.override('Accuracy', flags, kwFlags) ??
+      (baseAcc * Math.max(0, 1 + minionDb.sum('INC', 'Accuracy', flags, kwFlags) / 100) * minionDb.more('Accuracy', flags, kwFlags)));
+    accuracyRating = Math.round(acc);
     const rawHit = (acc / (acc + Math.pow(enemyEva / 5, 0.9))) * 125;
     hitChance = clamp(Math.round(rawHit), 5, 100);
   }
@@ -621,9 +655,10 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   const noCritExtra = minionDb.flag('NoCritExtraDamage', flags, kwFlags);
   const enemyCritBonus = enemyDb.sum('BASE', 'SelfCritChance', flags, kwFlags);
   const enemyCritMulti = enemyDb.sum('BASE', 'SelfCritMultiplier', flags, kwFlags);
+  const innateCrit = isPoe1RangedAnimateWeapon && minionBase.critChance === 5 ? 8 : minionBase.critChance;
   const baseCrit = Math.max(
     0,
-    (isPoe1RangedAnimateWeapon && minionBase.critChance === 5 ? 8 : minionBase.critChance) +
+    innateCrit +
       minionDb.sum('BASE', ['BaseCritChance', 'CritChance'], flags, kwFlags) +
       (game === 'poe1' ? enemyCritBonus : 0),
   );
@@ -845,9 +880,12 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   }
 
   // Step F: Minion Attack / Cast Speed (or Cooldown-triggered Nova rate for PoE 1 Holy Relic)
+  let baseSpeed: number;
   let speedExact: number;
+  let uncappedSpeed: number;
   if (isPoe1HolyRelic) {
     const relicCooldown = POE1_MINION_PROFILES.HolyLivingRelic?.primarySkill?.cooldown ?? 0.3;
+    baseSpeed = 1 / relicCooldown;
     const cdrInc = minionDb.sum('INC', 'CooldownRecovery', flags, kwFlags);
     const cdrMore = minionDb.more('CooldownRecovery', flags, kwFlags);
     const rawCd = relicCooldown / Math.max(0.01, (1 + cdrInc / 100) * cdrMore);
@@ -855,6 +893,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       POB_SERVER_TICK_SEC,
       Math.ceil(rawCd / POB_SERVER_TICK_SEC - 1e-9) * POB_SERVER_TICK_SEC,
     );
+    uncappedSpeed = 1 / rawCd;
     speedExact = Math.min(1 / quantizedCd, input.relicTriggerHitRate ?? Infinity);
   } else {
     const profileAttackRate =
@@ -863,7 +902,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
         : isPoe1RangedAnimateWeapon && minionBase.attacksPerSecond === 1
           ? 1.5
           : undefined;
-    const baseRate =
+    baseSpeed =
       isSpell && minionBase.castTime && minionBase.castTime > 0
         ? 1 / minionBase.castTime
         : Math.max(0.01, profileAttackRate ?? minionBase.attacksPerSecond) *
@@ -877,7 +916,8 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     const actionSpeedMult =
       Math.max(0.1, 1 + minionDb.sum('INC', 'ActionSpeed', flags, kwFlags) / 100) *
       minionDb.more('ActionSpeed', flags, kwFlags);
-    speedExact = Math.max(0.01, baseRate * speedMod * actionSpeedMult);
+    uncappedSpeed = Math.max(0.01, baseSpeed * speedMod * actionSpeedMult);
+    speedExact = uncappedSpeed;
     if (game === 'poe2' && !minionBase.minionSkillTypes?.includes('Channel')) {
       speedExact = Math.min(speedExact, 1 / POB_SERVER_TICK_SEC);
     }
@@ -1006,6 +1046,14 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     levelDamageScale,
     activeCount,
     cullMultiplier,
+    breakdownContext: {
+      minionDb, enemyDb: ailmentEnemyDb, hitEnemyDb: enemyDb, flags, kwFlags, isSpell,
+      baseSpeed, cooldownDriven: isPoe1HolyRelic, speedCapped: speedExact < uncappedSpeed,
+      baseCritChance: innateCrit,
+      baseCritMultiplier: minionBase.critMultiplier, critInc, critMore, doubleDamageMult,
+      cannotBeEvaded: alwaysHits || (hitChance >= 100 && (game !== 'poe1' || !inheritedPlayerAcc)),
+      accuracyRating, enemyEvasion: Math.round(enemyEva),
+    },
     perMinion: {
       damageByType,
       averageHit: round2(avgHitWithCrit),
@@ -1013,7 +1061,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       hitChance,
       critChance,
       critMultiplier,
-      effectiveCritMultiplier: round2(effectiveCritMultiplier),
+      effectiveCritMultiplier: round4(effectiveCritMultiplier),
       hitDps: round2(perMinionHitDps),
       impaleDps: round2(perMinionImpaleDps),
       poisonDps: perMinionAilments.poison.totalDps,

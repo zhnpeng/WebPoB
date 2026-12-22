@@ -4,6 +4,8 @@
  *   computes passive/ascendancy point totals, and simulates tree node power deltas.
  */
 import {
+  DAMAGE_TYPES,
+  KeywordFlag,
   ModFlag,
   type Build,
   type Mod,
@@ -31,7 +33,9 @@ import type { CalcDefenceResult } from './calcDefence.js';
 import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe, canReusePassiveNodeStats } from './engine.js';
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { formulaStep as step, scalingSteps } from './offenceBreakdown.js';
-import { getMainSkillLeechMeta } from './calcOffence.js';
+import { round2 } from './actorRuntimeTypes.js';
+import type { EvaluatedStat } from './modDb.js';
+import { getMainSkillLeechMeta, getMainSkillMinionBreakdownMeta } from './calcOffence.js';
 import { parseModLines } from './modParser.js';
 import { resolveActiveAlternateClassStartIds } from './alternateClassStart.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
@@ -49,17 +53,21 @@ const reservedSteps = (max: number, reserved: number, available: number) => [
 
 // Staged results have already applied their individual scaling buckets. Keep their
 // evaluated contributors for inspection without applying INC or MORE a second time.
+function stagedSources(stat: EvaluatedStat): Sources {
+  return stat.sources
+    .filter(s => s.type !== 'MAX' && s.type !== 'LIST' && (s.type === 'OVERRIDE' || Number(s.value) !== 0))
+    .map(s => s.type === 'INC' || s.type === 'MORE'
+      ? { ...s, type: 'FLAG', value: (Number(s.value) > 0 ? '+' : '') + +Number(s.value).toFixed(4) + '%' }
+      : s.source === 'Campaign Penalty' ? { ...s, source: 'Base' } : s);
+}
+
 function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefenceResult,
   offence: CalcOffenceOutput, offenceRows: StatBreakdownRow[], defenceRows: StatBreakdownRow[]) {
   const { db, ruleset } = setup;
   const { defence: d } = def;
   const ctx = db.getEvalContext();
   const sim = d.mitigationBreakdown;
-  const sources = (names: readonly string[], flags = 0): Sources => db.calcStat(names, flags).sources
-    .filter(s => s.type !== 'MAX' && s.type !== 'LIST')
-    .map(s => s.type === 'INC' || s.type === 'MORE'
-      ? { ...s, type: 'FLAG', value: (Number(s.value) > 0 ? '+' : '') + s.value + '%' }
-      : s.source === 'Campaign Penalty' ? { ...s, source: 'Base' } : s);
+  const sources = (names: readonly string[], flags = 0): Sources => stagedSources(db.calcStat(names, flags));
   const add = (section: StatBreakdownSectionId, label: string, labelZh: string, labelZhTw: string,
     total: number, unit: StatBreakdownRow['unit'], contributors: Sources, steps: StatBreakdownFormulaStep[] = [], base = total) => {
     const category = section.startsWith('offence_') ? 'offence' : 'defence';
@@ -70,13 +78,66 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
   };
 
   const skillFlags = offence.skillType === 'Attack' ? ModFlag.Attack : offence.skillType === 'Spell' ? ModFlag.Spell : 0;
+  const minionMeta = getMainSkillMinionBreakdownMeta(offence);
+  const baseSource = (value: number): Sources[number] => ({ source: 'Base', type: 'BASE', value });
+  if (minionMeta) {
+    const { minionDb, hitEnemyDb, flags, kwFlags, isSpell, baseSpeed, cooldownDriven, dominantDamage } = minionMeta;
+    const minionSources = (names: string[]) => stagedSources(minionDb.calcStat(names, flags, kwFlags));
+    const enemySources = (names: string[]) => stagedSources(hitEnemyDb.calcStat(names, flags, kwFlags));
+    const scale = (base: number, stat: EvaluatedStat, floor = 0) => [
+      step('base', 'Base', '基础', '基礎', base),
+      step('inc', 'Increased / Reduced', '提高与降低', '增加與減少', Math.max(floor, 1 + stat.incPct / 100), '×'),
+      step('more', 'More / Less', '总增与总降', '更多與更少', stat.moreMultiplier, '×'),
+    ];
+    const speed = minionDb.calcStat(cooldownDriven ? 'CooldownRecovery' : 'Speed', flags, kwFlags);
+    const action = minionDb.calcStat('ActionSpeed', flags, kwFlags);
+    const actionMult = cooldownDriven ? 1 : Math.max(0.1, 1 + action.incPct / 100) * action.moreMultiplier;
+    const speedSteps = scale(baseSpeed, speed, cooldownDriven ? 0.01 : 0.1);
+    if (actionMult !== 1) speedSteps.push(step('action', 'Action Speed', '行动速度', '行動速度', actionMult, '×'));
+    if (minionMeta.speedCapped) {
+      speedSteps.push(step('cap', 'Cooldown Cap', '冷却上限', '冷卻上限', offence.speed, '→'));
+    }
+    add('offence_speed', isSpell ? 'Minion Cast Speed' : 'Minion Attack Speed',
+      isSpell ? '召唤物施法速度' : '召唤物攻击速度', isSpell ? '召喚物施法速度' : '召喚物攻擊速度',
+      offence.speed, '/s', [baseSource(+baseSpeed.toFixed(4)), ...minionSources(['Speed', 'ActionSpeed', 'CooldownRecovery'])], speedSteps);
+    add('offence_hit', 'Minion Damage Scaling', '召唤物伤害提高与总增', '召喚物傷害增加與更多',
+      round2(Math.max(0, 1 + dominantDamage.incPct / 100) * dominantDamage.moreMultiplier), 'x',
+      stagedSources(dominantDamage), scale(1, dominantDamage));
+    add('offence_crit', 'Minion Critical Strike Chance', '召唤物暴击率', '召喚物暴擊率', offence.critChance, '%',
+      [baseSource(minionMeta.baseCritChance), ...minionSources(['BaseCritChance', 'CritChance', 'CritChanceCap']),
+        ...enemySources(['SelfCritChance'])], [
+        step('base', 'Base Crit', '基础暴击几率', '基礎暴擊機率', minionMeta.baseCritChance + '%'),
+        step('inc', 'Increased / Reduced', '提高与降低', '增加與減少', Math.max(0, 1 + minionMeta.critInc / 100), '×'),
+        step('more', 'More / Less', '总增与总降', '更多與更少', minionMeta.critMore, '×'),
+      ]);
+    add('offence_crit', 'Minion Critical Strike Multiplier', '召唤物暴击伤害倍率', '召喚物暴擊傷害倍率',
+      offence.critMultiplier, '%', [baseSource(minionMeta.baseCritMultiplier),
+        ...minionSources(['CritMultiplier', 'CritDamageBonusFlat', 'CritDamageBonusInc']), ...enemySources(['SelfCritMultiplier'])],
+      [step('base', 'Base', '基础', '基礎', minionMeta.baseCritMultiplier + '%')]);
+    add('offence_crit', 'Minion Hit Chance (%)', '召唤物命中率 (%)', '召喚物命中率 (%)', offence.hitChance, '%',
+      [...minionSources(['Accuracy', 'HitChance']), ...enemySources(['Evasion'])],
+      minionMeta.accuracyRating === undefined ? [step('base', 'Base', '基础', '基礎', '100%')] : [
+        step('accuracy', 'Accuracy', '命中值', '命中值', minionMeta.accuracyRating),
+        step('enemy', 'Enemy Evasion', '敌人闪避值', '敵人閃避值', minionMeta.enemyEvasion, '→'),
+      ]);
+  }
   if (offence.averageHit > 0) {
     const average = Object.values(offence.damageByType).reduce((sum, range) => sum + range.average, 0);
-    add('offence_hit', 'Average Hit Damage', '单次平均击中伤害', '單次平均擊中傷害', offence.averageHit, '',
-      sources(['Damage', 'CritMultiplier', 'DoubleDamageChance', 'TripleDamageChance'], skillFlags | ModFlag.Hit), [
+    const hitStats = ['Damage', 'CritMultiplier', 'DoubleDamageChance', 'TripleDamageChance'];
+    const present = DAMAGE_TYPES.filter(t => offence.damageByType[t].average > 0);
+    const elemental = present.some(t => t !== 'Physical' && t !== 'Chaos');
+    const contributors = minionMeta ? [
+      baseSource(minionMeta.baseCritMultiplier),
+      ...stagedSources(minionMeta.minionDb.calcStat([...hitStats, 'DoubleDamageChanceOnCrit',
+        ...present.map(t => t + 'Damage'), ...(elemental ? ['ElementalDamage'] : [])],
+        minionMeta.flags | ModFlag.Hit, minionMeta.kwFlags)),
+      ...stagedSources(minionMeta.hitEnemyDb.calcStat(['DamageTaken', 'SelfCritMultiplier', ...present.map(t => t + 'DamageTaken'),
+        ...(elemental ? ['ElementalDamageTaken'] : [])], minionMeta.flags, minionMeta.kwFlags)),
+    ] : sources(hitStats, skillFlags | ModFlag.Hit);
+    add('offence_hit', 'Average Hit Damage', '单次平均击中伤害', '單次平均擊中傷害', offence.averageHit, '', contributors, [
         step('hit', 'Average before Crit', '暴击前平均伤害', '暴擊前平均傷害', average),
         step('crit', 'Effective Crit Multiplier', '实际暴击倍率', '實際暴擊倍率', offence.effectiveCritMultiplier, '×'),
-        step('double', 'Double / Triple Damage', '双倍与三倍伤害', '雙倍與三倍傷害', offence.offenceSummary?.doubleDamageMult ?? 1, '×'),
+        step('double', 'Double / Triple Damage', '双倍与三倍伤害', '雙倍與三倍傷害', minionMeta?.doubleDamageMult ?? offence.offenceSummary?.doubleDamageMult ?? 1, '×'),
       ]);
   }
   if (offence.skillType === 'Attack') add('offence_crit', 'Attack Hit Chance (%)', '攻击命中率 (%)', '攻擊命中率 (%)',
@@ -85,9 +146,11 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       step('enemy', 'Enemy Evasion', '敌人闪避值', '敵人閃避值', offence.enemyEvasion ?? build.config.enemyEvasion, '→'),
     ]);
   if ((offence.areaOfEffectMod ?? 1) !== 1) {
-    const area = db.calcStat('AreaOfEffect', skillFlags);
+    const area = minionMeta
+      ? minionMeta.skillDb.calcStat('AreaOfEffect', minionMeta.aoeFlags, minionMeta.aoeKwFlags)
+      : db.calcStat('AreaOfEffect', skillFlags);
     add('offence_speed', 'Area of Effect Multiplier', '范围效果倍率', '範圍效果倍率', offence.areaOfEffectMod!, 'x',
-      sources(['AreaOfEffect'], skillFlags), [
+      stagedSources(area), [
         step('inc', 'Increased Area', '范围提高', '範圍增加', 1 + area.incPct / 100),
         step('more', 'More Area', '范围总增', '更多範圍', area.moreMultiplier, '×'),
       ]);
@@ -100,8 +163,37 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
   ] as const) {
     if (!rate || rate <= 0) continue;
     const names = name === 'Impale' ? stats : [...stats, 'DamageOverTimeMultiplier', 'DamageOverTime'];
-    const mods = db.calcStat(names, skillFlags);
-    add('offence_ailment', name + ' DPS', zh + '每秒伤害', tw + '每秒傷害', rate, '/s', sources(names, skillFlags), [
+    let mods: EvaluatedStat;
+    let extraSources: Sources = [];
+    if (minionMeta) {
+      const { minionDb, enemyDb, hitEnemyDb, flags, kwFlags, ailmentFlags, ailmentKwFlags } = minionMeta;
+      if (name === 'Impale') {
+        mods = minionDb.calcStat(['Damage', 'PhysicalDamage', ...stats, 'ImpaleStacksMax'], flags | ModFlag.Hit, kwFlags);
+        extraSources = stagedSources(hitEnemyDb.calcStat(['DamageTaken', 'PhysicalDamageTaken'], flags, kwFlags));
+      } else {
+        const [type, keywords, damageStats] = name === 'Poison'
+          ? ['Chaos', KeywordFlag.Poison | KeywordFlag.Chaos | KeywordFlag.ChaosDot, minionMeta.poisonStats] as const
+          : name === 'Ignite'
+            ? ['Fire', KeywordFlag.Ignite | KeywordFlag.Fire | KeywordFlag.FireDot,
+              ['Damage', 'FireDamage', 'ElementalDamage', 'IgniteDamage', 'BurningDamage', 'DotDamage', 'DamageOverTime']] as const
+            : ['Physical', KeywordFlag.Bleed | KeywordFlag.Physical | KeywordFlag.PhysicalDot,
+              ['Damage', 'PhysicalDamage', 'BleedDamage', 'BleedingDamage', 'DotDamage', 'DamageOverTime']] as const;
+        const kw = ailmentKwFlags | keywords;
+        mods = minionDb.calcStat(damageStats, ailmentFlags, kw);
+        // Damage over time multipliers and faster ailments are separate from increased damage.
+        const multipliers = minionDb.calcStat(['DamageOverTimeMultiplier', 'DotMultiplier',
+          type + 'DotMultiplier', name + 'DotMultiplier'], ailmentFlags, kw);
+        const faster = minionDb.calcStat([name + 'Faster', 'AilmentFaster'], flags | ailmentFlags, kw);
+        const taken = enemyDb.calcStat(['DamageTaken', 'DotDamageTaken', 'DamageTakenOverTime', 'DamageOverTimeTaken',
+          type + 'DamageTaken', type + 'DamageOverTimeTaken', type + 'DamageTakenOverTime', name + 'DamageTaken',
+          type + 'Resist', ...(name === 'Ignite' ? ['ElementalDamageTaken', 'ElementalDamageTakenOverTime', 'ElementalResist'] : [])],
+          ailmentFlags, kw);
+        extraSources = [...stagedSources(multipliers), ...stagedSources(faster), ...stagedSources(taken)];
+      }
+    } else {
+      mods = db.calcStat(names, skillFlags);
+    }
+    add('offence_ailment', name + ' DPS', zh + '每秒伤害', tw + '每秒傷害', rate, '/s', [...stagedSources(mods), ...extraSources], [
       step('inc', 'Increased Damage', '伤害提高', '傷害增加', mods.incPct + '%'),
       step('more', 'More Damage', '伤害总增倍率', '更多傷害倍率', mods.moreMultiplier, '→'),
       step('rate', 'Damage per Second', '每秒伤害', '每秒傷害', rate, '='),

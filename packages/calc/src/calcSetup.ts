@@ -939,6 +939,9 @@ export function runCalcSetup(build: Build): CalcSetupResult {
 
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
+      if (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
+      if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
+      if ((cantUseBodyArmour && grp.slot === 'Body Armour') || (cantUseHelmet && grp.slot === 'Helmet')) continue;
       const hasAutoexertion = grp.gems.some((gm) => {
         if (!gm.enabled) return false;
         const d = getGemById('poe1', gm.gemId);
