@@ -294,7 +294,15 @@ describe('PoE 2 Skills game view', () => {
     option.props.onClick!();
     expect(onAddOrReplaceGem).toHaveBeenCalledWith(supportTwo, undefined);
 
-    // Consuming in SkillsTab clears addRequest so switching views after dismissal or addition never replays it
+    // Repeated empty-socket click on the same mounted picker instance (nonce 2) must reopen cleanly
+    pc = renderPickerWithConsume(null);
+    expect(pc.find('gem-picker-dropdown')).toHaveLength(0);
+    pc = renderPickerWithConsume({ category: 'support', nonce: 2 });
+    expect(onConsumeAddRequest).toHaveBeenCalledWith(2);
+    pc = renderPickerWithConsume(null);
+    expect(pc.find('gem-picker-dropdown')).toHaveLength(1);
+
+    // Consuming in SkillsTab clears addRequest and advances nonce monotonically on repeated clicks
     hooks.values = [];
     hooks.effects = [];
     render().get('poe2-empty-support-socket').props.onClick!();
@@ -304,8 +312,15 @@ describe('PoE 2 Skills game view', () => {
     skillsPicker.props.onConsumeAddRequest!(1);
     const afterConsume = render();
     expect(afterConsume.all.find(el => el.type === GemSearchPicker)!.props.addRequest).toBeNull();
+    // Clicking the empty socket again in the same group must issue nonce 2 (never repeat 1)
+    afterConsume.get('poe2-empty-support-socket').props.onClick!();
+    const secondReq = render();
+    expect(secondReq.all.find(el => el.type === GemSearchPicker)!.props.addRequest).toMatchObject({ category: 'support', nonce: 2 });
+    secondReq.all.find(el => el.type === GemSearchPicker)!.props.onConsumeAddRequest!(2);
+    const afterSecondConsume = render();
+    expect(afterSecondConsume.all.find(el => el.type === GemSearchPicker)!.props.addRequest).toBeNull();
     // Switching to classic and back keeps addRequest null
-    afterConsume.get('poe2-skills-view-classic').props.onClick!();
+    afterSecondConsume.get('poe2-skills-view-classic').props.onClick!();
     const classicView = render();
     expect(classicView.all.find(el => el.type === GemSearchPicker)!.props.addRequest).toBeNull();
     classicView.get('poe2-skills-view-game').props.onClick!();

@@ -1222,6 +1222,7 @@ export function SkillsTab() {
     category: 'active' | 'support';
     nonce: number;
   } | null>(null);
+  const pickerAddNonceRef = useRef(0);
   const [optimizerGroupId, setOptimizerGroupId] = useState<string | null>(null);
   const [optimizerReplaceId, setOptimizerReplaceId] = useState<string>('');
   const [optimizerLoading, setOptimizerLoading] = useState(false);
@@ -2595,11 +2596,11 @@ export function SkillsTab() {
               remove: id => removeGemFromGroup(group.id, id),
               replace,
               inspect,
-              openAddPicker: category => setPickerAddRequest(prev => ({
+              openAddPicker: category => setPickerAddRequest({
                 groupId: group.id,
                 category,
-                nonce: (prev?.nonce ?? 0) + 1,
-              })),
+                nonce: ++pickerAddNonceRef.current,
+              }),
               setTooltip: setHoveredGemTooltip,
             });
           }
