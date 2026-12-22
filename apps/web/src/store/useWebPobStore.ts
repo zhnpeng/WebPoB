@@ -1,6 +1,17 @@
 import { create } from 'zustand';
 import { reconcileCharacterImportSkills } from '@webpob/codec';
-import { getWeaponSetForSlot, getWeaponSlotsForSet, isOffHandWeaponSlot, hasThirdWeaponSetState, hasSpecAllocationOrder, reconcileSpecAllocationOrder, type PassiveTreeData } from '@webpob/core';
+import {
+  POE2_PLANNER_MAX_META_LENGTH,
+  POE2_PLANNER_MAX_TEXT_LENGTH,
+  getWeaponSetForSlot,
+  getWeaponSlotsForSet,
+  hasSpecAllocationOrder,
+  hasThirdWeaponSetState,
+  isOffHandWeaponSlot,
+  isValidPoe2PlannerSlot,
+  normalizePoe2PlannerSlotNoteMode,
+  reconcileSpecAllocationOrder,
+} from '@webpob/core';
 import {
   buildPoe2StarterCandidates,
   getPoe2ClassesForTree,
@@ -22,6 +33,9 @@ import type {
   GameId,
   Item,
   Locale,
+  PassiveTreeData,
+  Poe2BuildPlannerMetadata,
+  Poe2PlannerSlotNote,
   SkillSetSpec,
   TreePaintMode,
   WeaponSetId,
@@ -220,6 +234,8 @@ interface WebPobState {
   refreshAutosaveSnapshotCount: () => Promise<void>;
   retryCalc: () => Promise<void>;
   transformBuild: (updater: (cur: Build) => Build) => void;
+  updatePoe2PlannerMeta: (patch: Partial<Pick<Poe2BuildPlannerMetadata, 'name' | 'author' | 'description'>>) => void;
+  setPoe2PlannerSlotNote: (slot: EquipmentSlotId, note: Poe2PlannerSlotNote | null) => void;
   undo: () => void;
   redo: () => void;
   ensureOfficialDataLoaded: (
@@ -1287,6 +1303,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     return scheduleCalc(nextBuild, { coalesce: opts?.coalesceCalc });
   };
 
+  const commitPlanner = (cur: Build, planner: Poe2BuildPlannerMetadata) => {
+    if (planner.slotNotes && !Object.keys(planner.slotNotes).length) delete planner.slotNotes;
+    const poe2Planner = planner.name || planner.author || planner.description || planner.slotNotes
+      ? planner : undefined;
+    void commitBuild({ ...cur, poe2Planner }, { coalesceCalc: true });
+  };
+
   const activateTreeSpec = (cur: Build, specs: NonNullable<Build['treeSpecs']>, index: number): void => {
     ++treeVersionSeq;
     const ticket = ++treeSpecSeq;
@@ -1683,6 +1706,41 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     transformBuild: (updater) => { void commitBuild(updater(get().build)); },
+
+    updatePoe2PlannerMeta: (patch) => {
+      const cur = get().build;
+      if (cur.game !== 'poe2') return;
+      const planner = { ...cur.poe2Planner };
+      let changed = false;
+      // Preserve spaces and line breaks until export so each keystroke round-trips.
+      for (const key of ['name', 'author', 'description'] as const) {
+        if (!Object.hasOwn(patch, key)) continue;
+        const limit = key === 'description' ? POE2_PLANNER_MAX_TEXT_LENGTH : POE2_PLANNER_MAX_META_LENGTH;
+        const value = patch[key]?.slice(0, limit) || undefined;
+        if (planner[key] === value) continue;
+        if (value) planner[key] = value;
+        else delete planner[key];
+        changed = true;
+      }
+      if (changed) commitPlanner(cur, planner);
+    },
+
+    setPoe2PlannerSlotNote: (slot, note) => {
+      const cur = get().build;
+      if (cur.game !== 'poe2' || !isValidPoe2PlannerSlot(slot)) return;
+      const slotNotes = { ...cur.poe2Planner?.slotNotes };
+      const previous = slotNotes[slot];
+      if (!note?.text) {
+        if (!previous) return;
+        delete slotNotes[slot];
+      } else {
+        const text = note.text.slice(0, POE2_PLANNER_MAX_TEXT_LENGTH);
+        const mode = normalizePoe2PlannerSlotNoteMode(note.mode);
+        if (previous?.text === text && normalizePoe2PlannerSlotNoteMode(previous.mode) === mode) return;
+        slotNotes[slot] = mode === 'prepend' ? { text } : { text, mode };
+      }
+      commitPlanner(cur, { ...cur.poe2Planner, slotNotes });
+    },
 
     undo: () => {
       const { past, future, build, showAllocationOrder } = get();

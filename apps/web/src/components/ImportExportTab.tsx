@@ -56,6 +56,8 @@ export function ImportExportTab() {
     corsProxyUrl,
     setCorsProxyUrl,
     replaceBuild,
+    updatePoe2PlannerMeta,
+    setPoe2PlannerSlotNote,
     loadSampleBuild,
     ensureOfficialDataLoaded,
     ensureBuildCodecDataLoaded,
@@ -506,6 +508,8 @@ export function ImportExportTab() {
           build={build}
           shareUrl={shareUrl}
           onImportBuild={handlePoe2BuildPlannerImport}
+          onUpdatePlannerMeta={updatePoe2PlannerMeta}
+          onSetPlannerSlotNote={setPoe2PlannerSlotNote}
           ensurePoe2DataReady={ensurePoe2DataReady}
         />
       )}
