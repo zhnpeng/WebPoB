@@ -129,8 +129,8 @@ function statColor(label: string) {
 
 const primaryStats: Partial<Record<Section, RegExp>> = {
   offence_hit: /^Average Hit Damage$/,
-  offence_speed: /^(Attack|Cast) Speed$/,
-  offence_crit: /^Critical Strike Chance$/,
+  offence_speed: /^(?:Minion )?(?:Attack|Cast) Speed$/,
+  offence_crit: /^(?:Minion )?Critical Strike Chance$/,
   offence_ailment: / DPS$/,
   res_life: /^Maximum Life$/,
   res_mana: /^Maximum Mana$/,

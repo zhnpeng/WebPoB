@@ -110,13 +110,36 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     const full = locale === 'en' ? 's to full' : locale === 'zh-CN' ? ' 秒回满' : ' 秒回滿';
     expect(html).toContain(`${delay}${unit}`);
     expect(html).toContain(`10${unit}`);
-    expect(html).toContain(`6.0${full}`);
+    expect(html).toContain(`${game === 'poe1' ? '6.4' : '6.8'}${full}`);
     expect(html).toContain(`${delay + 4}.0${full}`);
     expect(html).toContain({ en: 'Recharge Starts', 'zh-CN': '开始充能', 'zh-TW': '開始充能' }[locale]);
     const stalled = render(locale, simulation(), {}, { life: 100, netLifeRegen: -1 });
     expect(stalled).toContain({ en: 'No net recovery', 'zh-CN': '无法回满', 'zh-TW': '無法回滿' }[locale]);
     expect(stalled).not.toMatch(/calcs-recharge-start|NaN|Infinity/);
     expect(render(locale, undefined, {}, pools)).not.toContain('calcs-recovery-chart');
+  });
+
+  it.each(locales)('delays Eternal Youth recharge even with no Energy Shield in %s', locale => {
+    const html = render(locale, simulation(), {}, {
+      life: 1000, lifeRegen: 0, netLifeRegen: 0, lifeRecharge: 200, energyShield: 0, esRechargeDelay: 2,
+    });
+    expect(html).toContain({ en: '7.0s to full', 'zh-CN': '7.0 秒回满', 'zh-TW': '7.0 秒回滿' }[locale]);
+    expect(html).toContain('data-testid="calcs-recharge-start"><line x1="160" x2="160"');
+    expect(html).toContain({ en: 'Recharge Starts · 2s', 'zh-CN': '开始充能 · 2秒', 'zh-TW': '開始充能 · 2秒' }[locale]);
+    expect(html).toContain('d="M56,120 L160,120 L420,20 L576,20"');
+  });
+
+  it.each(locales)('offsets recharge with ongoing Energy Shield degeneration in %s', locale => {
+    const pools = { life: 0, energyShield: 1000, esRegen: 0, esRecharge: 100, esRechargeDelay: 2 };
+    const unit = locale === 'en' ? 's' : '秒';
+    const partial = render(locale, simulation(), {}, { ...pools, netEsRegen: -50 });
+    expect(partial).toContain({ en: '22.0s to full', 'zh-CN': '22.0 秒回满', 'zh-TW': '22.0 秒回滿' }[locale]);
+    expect(partial).toContain(`-50 → 50/${unit}`);
+    expect(partial).toContain('d="M56,120 L160,120 L576,80"');
+    const stalled = render(locale, simulation(), {}, { ...pools, netEsRegen: -150 });
+    expect(stalled).toContain({ en: 'No net recovery', 'zh-CN': '无法回满', 'zh-TW': '無法回滿' }[locale]);
+    expect(stalled).toContain(`-150 → -50/${unit}`);
+    expect(stalled).toContain('d="M56,120 L160,120 L576,120"');
   });
 
   it.each(locales)('renders an 84px gauge for every active pool including untouched mana in %s', locale => {

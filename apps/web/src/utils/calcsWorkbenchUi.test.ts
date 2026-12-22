@@ -6,6 +6,7 @@ import { createEmptyBuild } from '@webpob/data';
 import { CalcsTab } from '../components/CalcsTab';
 import type { Build, CalcOutput, GameId, Locale, StatBreakdownRow, StatBreakdownSectionId } from '@webpob/core';
 import { CalcsSectionWorkbench, classifyStatBreakdownSection, SourceItem } from '../components/CalcsSectionWorkbench';
+import { createEmptyCalcOutput } from './emptyCalcOutput';
 
 const store = vi.hoisted(() => ({
   build: undefined as unknown as Build,
@@ -76,6 +77,7 @@ function render(game: GameId, locale: Locale, primary: StatBreakdownRow) {
 
 describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
   it('offers enabled active groups even when the exported main group only has supports', () => {
+    store.locale = 'zh-CN';
     const build = createEmptyBuild(game);
     const active = build.skills[0]!;
     const gem = active.gems[0]!;
@@ -96,11 +98,44 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(selector).toContain(`value="${active.id}">${game === 'poe1' ? '电弧' : '电球'} ×4`);
     expect(selector).not.toMatch(/value="(supports|disabled|inactive)"/);
     expect(selector).toContain('value=""');
-    expect(html).toContain('全技能 Full DPS');
+    expect(html).toContain('全技能 DPS');
     expect(html).toContain('id="calcs-damage-details" hidden=""');
     expect(html).not.toMatch(/生命池构成|抗性上限与溢出/);
     store.calc.offence.fullDps = 40;
-    expect(renderToStaticMarkup(createElement(CalcsTab))).not.toContain('全技能 Full DPS');
+    expect(renderToStaticMarkup(createElement(CalcsTab))).not.toContain('全技能 DPS');
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('shows minion metrics and separate hit averages without a summary in %s', locale => {
+    store.locale = locale;
+    store.build = createEmptyBuild(game);
+    store.calc = createEmptyCalcOutput(store.build);
+    store.calc.offence = {
+      ...store.calc.offence, offenceSummary: undefined, speed: 3.64, averageHit: 39702.24,
+      totalDps: 144516, fullDps: 289032, critChance: 5, critMultiplier: 130, hitChance: 100,
+      damageByType: { ...store.calc.offence.damageByType, Physical: { min: 39115, max: 39116, average: 39115.5 } },
+    };
+    store.calc.breakdowns = [
+      { ...damage, section: 'offence_speed', label: 'Cooldown Recovery', total: 12, unit: '%' },
+      { ...damage, section: 'offence_speed', label: 'Minion Attack Speed', total: 3.64, unit: '/s' },
+      { ...damage, section: 'offence_crit', label: 'Minion Hit Chance', total: 100, unit: '%' },
+      { ...damage, section: 'offence_crit', label: 'Minion Critical Strike Chance', total: 5, unit: '%' },
+    ];
+    const html = renderToStaticMarkup(createElement(CalcsTab));
+    const ribbon = html.split('data-testid="calcs-main-skill-damage"')[1]!.split('id="calcs-damage-details"')[0]!;
+    expect(ribbon).toContain(locale === 'en' ? 'Full DPS' : '全技能 DPS');
+    if (locale !== 'en') expect(ribbon).not.toContain('Full');
+    const chips = ribbon.split('data-testid="calcs-offence-summary"')[1]!.replace(/<[^>]+>/g, '');
+    expect(chips).toContain(locale === 'en' ? 'Attack3.64 /s' : '攻速3.64 /s');
+    expect(chips).toContain('5.0%');
+    expect(chips).toContain('100%');
+    expect(chips).not.toMatch(/Inc \/ More|增伤|增傷/);
+    const headers = Array.from(html.matchAll(/<h4>(.*?)<\/h4>/g), m => m[1]!.replace(/<[^>]+>/g, ''));
+    expect(headers).toContain({ en: 'Speed &amp; Cadence3.64 /s', 'zh-CN': '攻速与触发3.64 /s', 'zh-TW': '攻速與觸發3.64 /s' }[locale]);
+    expect(headers).toContain({ en: 'Crit &amp; Accuracy5%', 'zh-CN': '暴击与命中5%', 'zh-TW': '暴擊與命中5%' }[locale]);
+    const details = html.split('id="calcs-damage-details"')[1]!.split('<table')[0]!;
+    expect(details).toContain({ en: 'Pre-Crit Hit 39,116', 'zh-CN': '暴击前均伤 39,116', 'zh-TW': '暴擊前均傷 39,116' }[locale]);
+    expect(details).toContain({ en: 'Avg Hit 39,702', 'zh-CN': '平均击中 39,702', 'zh-TW': '平均擊中 39,702' }[locale]);
+    expect(details).toContain({ en: 'Crit Multi 130%', 'zh-CN': '暴伤 130%', 'zh-TW': '暴傷 130%' }[locale]);
   });
 
   it('summarizes effective resistances in elemental order and keeps formulas in the inspector', () => {

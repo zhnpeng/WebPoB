@@ -164,28 +164,32 @@ function RecoveryChart({ locale, defence, game }: Pick<PanelProps, 'locale' | 'd
   const [outOfCombat, setOutOfCombat] = useState(true);
   const gradient = useId();
   const delay = Math.max(0, defence.esRechargeDelay ?? (game === 'poe1' ? 2 : 4));
-  const recharge = outOfCombat ? Math.max(0, defence.esRecharge ?? 0) : 0;
-  const lifeRate = Math.max(0, (defence.netLifeRegen ?? defence.lifeRegen)
-    + ((outOfCombat ? defence.lifeRecharge : defence.lifeLeechRate) ?? 0));
-  const esRate = Math.max(0, (defence.netEsRegen ?? defence.esRegen) + (outOfCombat ? 0 : defence.esLeechRate ?? 0));
+  const lifeRate = (defence.netLifeRegen ?? defence.lifeRegen) + (outOfCombat ? 0 : defence.lifeLeechRate ?? 0);
+  const esRate = (defence.netEsRegen ?? defence.esRegen) + (outOfCombat ? 0 : defence.esLeechRate ?? 0);
   const title = uiText(locale, '随时间恢复', 'Recovery Over Time', '隨時間恢復');
   const seconds = uiText(locale, '秒', 's');
   const x = (t: number) => 56 + t * 52;
   const pools = [
-    { name: uiText(locale, '生命', 'Life'), size: defence.life, rate: lifeRate, extra: 0,
+    { name: uiText(locale, '生命', 'Life'), size: defence.life, rate: lifeRate,
+      extra: outOfCombat ? Math.max(0, defence.lifeRecharge ?? 0) : 0,
       stroke: '#f43f5e', stripe: 'border-rose-500' },
-    { name: uiText(locale, '能量护盾', 'Energy Shield', '能量護盾'), size: defence.energyShield, rate: esRate, extra: recharge,
+    { name: uiText(locale, '能量护盾', 'Energy Shield', '能量護盾'), size: defence.energyShield, rate: esRate,
+      extra: outOfCombat ? Math.max(0, defence.esRecharge ?? 0) : 0,
       stroke: '#38bdf8', stripe: 'border-sky-400' },
   ].filter(pool => pool.size > 0).map(pool => {
     const { rate, extra, size } = pool;
-    // Exact breakpoints keep the chart and time to full in sync even for very fast recovery.
-    const full = !extra || rate * delay >= size ? size / rate : delay + (size - rate * delay) / (rate + extra);
-    const times = [0, ...(extra > 0 && delay < full && delay < 10 ? [delay] : []), ...(full < 10 ? [full] : []), 10];
-    const path = 'M' + times.map(t => {
-      const recovered = rate * t + extra * Math.max(0, t - delay);
-      return `${x(t)},${120 - fill(recovered, size)}`;
-    }).join(' L');
-    return { ...pool, full, path };
+    // An empty pool cannot accumulate a deficit, but degen still offsets recharge.
+    const clamp = (value: number) => Math.min(size, Math.max(0, value));
+    const atDelay = clamp(rate * delay);
+    const postRate = rate + extra;
+    const at = (t: number) => clamp(t <= delay ? rate * t : atDelay + postRate * (t - delay));
+    const full = rate > 0 && atDelay === size ? size / rate
+      : postRate > 0 ? delay + (size - atDelay) / postRate : Number.POSITIVE_INFINITY;
+    const times = new Set([0, 10]);
+    if (delay > 0 && delay < 10 && extra > 0 && atDelay < size) times.add(delay);
+    if (full > 0 && full < 10) times.add(full);
+    const path = 'M' + [...times].sort((a, b) => a - b).map(t => `${x(t)},${120 - fill(at(t), size)}`).join(' L');
+    return { ...pool, postRate, full, path };
   });
 
   return (
@@ -219,7 +223,7 @@ function RecoveryChart({ locale, defence, game }: Pick<PanelProps, 'locale' | 'd
             <path d={path} stroke={stroke} strokeWidth="2.2" strokeLinejoin="round" fill="none" />
           </g>
         ))}
-        {defence.energyShield > 0 && recharge > 0 && delay <= 10 && (
+        {pools.some(pool => pool.extra > 0) && delay <= 10 && (
           <g data-testid="calcs-recharge-start">
             <line x1={x(delay)} x2={x(delay)} y1="16" y2="120" stroke="#7dd3fc" strokeDasharray="4 4" />
             <text x={x(delay)} y="14" textAnchor={delay > 6 ? 'end' : 'start'} fill="#7dd3fc">
@@ -229,14 +233,14 @@ function RecoveryChart({ locale, defence, game }: Pick<PanelProps, 'locale' | 'd
         )}
       </svg>
       <div className="grid gap-2 @xl:grid-cols-2">
-        {pools.map(({ name, size, stripe, rate, extra, full }) => (
+        {pools.map(({ name, size, stripe, rate, extra, postRate, full }) => (
           <div key={name} className={`flex flex-wrap items-center gap-x-2 border-l-2 ${stripe} bg-[#111622] px-2 py-1.5 tabular-nums`}>
             <strong className="text-white">{name} {amount(size)}</strong>
             <span>{Number.isFinite(full)
               ? full.toFixed(1) + uiText(locale, ' 秒回满', 's to full', ' 秒回滿')
               : uiText(locale, '无法回满', 'No net recovery', '無法回滿')}</span>
             <span className="ml-auto font-mono text-slate-400">
-              {extra > 0 && `${amount(rate)} → `}{amount(rate + extra)}/{seconds}
+              {extra > 0 && `${amount(rate)} → `}{amount(postRate)}/{seconds}
             </span>
           </div>
         ))}

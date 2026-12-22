@@ -479,6 +479,7 @@ export function CalcsTab() {
   });
   const currentSkill = skills.find(skill => skill.id === build.mainSkillGroupId);
   const summary = offence.offenceSummary;
+  const attackSpeed = offence.skillType === 'Attack' || calc.breakdowns.some(row => row.label === 'Minion Attack Speed');
   const supports = summary?.itemGrantedSupports?.filter(s => s.applied) ?? [];
 
   return (
@@ -522,7 +523,7 @@ export function CalcsTab() {
           </span>
           {(offence.fullDps ?? 0) > offence.totalDps && (
             <span className="rounded bg-sky-500/10 px-2 py-1 text-sky-200">
-              {uiText(locale, '全技能 Full DPS', 'Full DPS', '全技能 Full DPS')}{' '}
+              {uiText(locale, '全技能 DPS', 'Full DPS', '全技能 DPS')}{' '}
               <strong className={metricValue}>{Math.round(offence.fullDps!).toLocaleString()}</strong>
             </span>
           )}
@@ -534,26 +535,30 @@ export function CalcsTab() {
           </button>
         </div>
 
-        {summary && (
+        {(summary || offence.speed > 0 || offence.totalDps > 0) && (
           <div data-testid="calcs-offence-summary" className="flex min-w-0 flex-wrap items-center gap-1 text-[11px] leading-tight">
-            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /Damage Scaling/i.test(l))}>
-              {uiText(locale, '增伤', 'Inc / More', '增傷')}
-              <span className={metricValue}>{summary.dominantIncDamagePct >= 0 && '+'}{Math.round(summary.dominantIncDamagePct)}% · ×{summary.dominantMoreDamageMult.toFixed(2)}</span>
-            </button>
-            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => l === 'Critical Strike Chance')}>
+            {summary && (
+              <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /Damage Scaling/i.test(l))}>
+                {uiText(locale, '增伤', 'Inc / More', '增傷')}
+                <span className={metricValue}>{summary.dominantIncDamagePct >= 0 && '+'}{Math.round(summary.dominantIncDamagePct)}% · ×{summary.dominantMoreDamageMult.toFixed(2)}</span>
+              </button>
+            )}
+            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /^(?:Minion )?Critical Strike Chance$/i.test(l))}>
               {uiText(locale, '暴击', 'Crit', '暴擊')}
-              <span className={metricValue}>{summary.effectiveCritChance.toFixed(1)}%</span>
+              <span className={metricValue}>{(summary?.effectiveCritChance ?? offence.critChance).toFixed(1)}%</span>
             </button>
-            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => l === 'Accuracy Rating')}>
+            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /^(?:Minion )?(?:Accuracy Rating|Attack Hit Chance|Hit Chance)/i.test(l))}>
               {uiText(locale, '命中', 'Hit')}
               <span className={metricValue}>{offence.hitChance}%</span>
-              {summary.cannotBeEvaded && uiText(locale, '必中', "Can't Evade", '必中')}
+              {summary?.cannotBeEvaded && uiText(locale, '必中', "Can't Evade", '必中')}
             </button>
-            <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => l === 'Attack Speed' || l === 'Cast Speed')}>
-              {offence.skillType === 'Attack' ? uiText(locale, '攻速', 'Attack', '攻速') : uiText(locale, '施法', 'Cast')}
-              <span className={metricValue}>{offence.speed.toFixed(2)} /s</span>
-            </button>
-            {summary.projectileCount !== undefined && (
+            {offence.speed > 0 && (
+              <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /^(?:Minion )?(?:Attack|Cast) Speed$/i.test(l))}>
+                {attackSpeed ? uiText(locale, '攻速', 'Attack', '攻速') : uiText(locale, '施法', 'Cast')}
+                <span className={metricValue}>{offence.speed.toFixed(2)} /s</span>
+              </button>
+            )}
+            {summary?.projectileCount !== undefined && (
               <button type="button" data-testid="calcs-projectile-card" className={metricChip}
                 onClick={() => jumpToBreakdownRow(l => l === 'Projectile Count')}>
                 {uiText(locale, '投射物', 'Projectiles')}
@@ -562,13 +567,13 @@ export function CalcsTab() {
                   uiText(locale, `每箭 ${summary.secondaryProjectileCount} 次级`, `${summary.secondaryProjectileCount} secondary`, `每箭 ${summary.secondaryProjectileCount} 次級`)}
               </button>
             )}
-            {summary.dominantPenetrationPct !== undefined && (
+            {summary?.dominantPenetrationPct !== undefined && (
               <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /Penetration & Enemy Res/i.test(l))}>
                 {uiText(locale, '穿透', 'Pen')}
                 <span className={metricValue}>{summary.dominantPenetrationPct}%</span>
               </button>
             )}
-            {(summary.doubleDamageChance ?? 0) > 0 && (
+            {summary && (summary.doubleDamageChance ?? 0) > 0 && (
               <button type="button" className={metricChip} onClick={() => jumpToBreakdownRow(l => /Double|Damage Taken/i.test(l))}>
                 {uiText(locale, '双倍伤害', 'Double Dmg', '雙倍傷害')}
                 <span className={metricValue}>{summary.doubleDamageChance?.toFixed(1)}%</span>
@@ -589,10 +594,13 @@ export function CalcsTab() {
 
         <div id="calcs-damage-details" hidden={!showDamage} className="space-y-2 border-t border-white/[0.07] pt-2">
           <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-            <span>{uiText(locale, '平均击中', 'Avg Hit')} {Math.round(damageComposition.total).toLocaleString()}</span>
+            <span>{uiText(locale, '暴击前均伤', 'Pre-Crit Hit', '暴擊前均傷')} {Math.round(damageComposition.total).toLocaleString()}</span>
+            {offence.averageHit > 0 && (
+              <span>{uiText(locale, '平均击中', 'Avg Hit', '平均擊中')} {Math.round(offence.averageHit).toLocaleString()}</span>
+            )}
+            <span>{uiText(locale, '暴伤', 'Crit Multi', '暴傷')} {offence.critMultiplier}%</span>
             {summary && <>
               <span>{uiText(locale, '面板暴击', 'Sheet Crit', '面板暴擊')} {summary.preEffectiveCritChance.toFixed(1)}%</span>
-              <span>{uiText(locale, '暴伤', 'Crit Multi', '暴傷')} {offence.critMultiplier}%</span>
               {summary.accuracyRating !== undefined && <span>{uiText(locale, '命中值', 'Accuracy')} {summary.accuracyRating.toLocaleString()}</span>}
               {summary.enemyEvasion !== undefined && <span>{uiText(locale, '敌方闪避', 'Enemy Evasion')} {summary.enemyEvasion.toLocaleString()}</span>}
               {summary.dominantEnemyDamageTakenPct !== undefined && <span>{uiText(locale, '敌方承伤', 'Enemy Damage Taken')} {summary.dominantEnemyDamageTakenPct}%</span>}

@@ -118,6 +118,9 @@ export function localizeBreakdownModType(type: ModType, locale: Locale): string 
 /** Classifies a raw calc provenance string into a high-level source bucket for filtering. */
 export function classifyBreakdownSourceCategory(rawSource: string): BreakdownSourceCategory {
   const s = rawSource.trim();
+  if (/^Minion equipment:/i.test(s)) return 'gear';
+  if (/^(?:Monster Skill:|Minion Repeats\b)/i.test(s)) return 'skills';
+  if (/^(?:Buff:|Minion:|Parent:|Monster:|Minion Attacks always hit\b|(?:Unholy|Chaotic) Might\b)/i.test(s)) return 'auras';
   if (
     /^(?:(?:Item|Socketed|Flask|PoE 2 Rune|Unique)\s*\(|Item \d+:|Graft\b|Squire\b|Weapon\b|Dual Wield|Main Hand|Off Hand|Unarmed Base|Necromantic Talisman|Unique:)/i.test(s) ||
     /^Support:.*\((?:Helmet|Body Armour|Gloves|Boots|Weapon\s+\d|Amulet|Ring\s+\d|Belt)\s+Lv\.\d+\)/i.test(s)
@@ -377,6 +380,19 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'scorched ground': ['焦灼地面', 'Scorched Ground', '焦灼地面'],
   'heavy armour': ['重甲', 'Heavy Armour', '重甲'],
   'unholy might': ['邪恶之力', 'Unholy Might', '邪惡之力'],
+  'chaotic might': ['混沌之力', 'Chaotic Might', '混沌之力'],
+  'minion configuration': ['召唤物配置', 'Minion Configuration', '召喚物配置'],
+  'minion repeats (average)': ['召唤物重复施放 (平均)', 'Minion Repeats (Average)', '召喚物重複施放 (平均)'],
+  'minion repeats (poison)': ['召唤物重复施放 (中毒)', 'Minion Repeats (Poison)', '召喚物重複施放 (中毒)'],
+  'minion attacks always hit': ['召唤物攻击必中', 'Minion Attacks always hit', '召喚物攻擊必中'],
+  'buff: feeding frenzy': ['增益: 狂噬', 'Buff: Feeding Frenzy', '增益: 豢養狂熱'],
+  'gigantic': ['巨型体型', 'Gigantic', '巨型體型'],
+  'command skill cooldown recovery': ['号令技能冷却回复', 'Command skill cooldown recovery', '號令技能冷卻回復'],
+  'non-damaging water bubble': ['无伤害水泡', 'Non-damaging water bubble', '無傷害水泡'],
+  'non-damaging skill': ['无伤害技能', 'Non-damaging skill', '無傷害技能'],
+  'command skill damage': ['号令技能伤害', 'Command skill damage', '號令技能傷害'],
+  'main hand damage': ['主手武器附加伤害', 'Main Hand Damage', '主手武器附加傷害'],
+  'allied spectre and beast damage fixup': ['友方灵体与野兽伤害修正', 'Allied Spectre and Beast damage fixup', '友方幽魂與野獸傷害修正'],
   'virtuous barrier': ['美德壁垒', 'Virtuous Barrier', '高尚禦盾'],
   'tattoo of the ramako archer': ['雷默科弓箭手纹身', 'Tattoo of the Ramako Archer', '雷默科弓箭手紋身'],
   'tattoo of the hinekora warrior': ['希娜蔻拉战士纹身', 'Tattoo of the Hinekora Warrior', '希娜蔻拉戰士紋身'],
@@ -552,6 +568,12 @@ const PREFIX_PROVENANCE_LABELS: ReadonlyArray<[string, [string, string, string]]
   ['Companion: ', ['伙伴', 'Companion', '盟友']],
   ['Animate Guardian: ', ['幻化守卫', 'Animate Guardian', '幻化守衛']],
   ['Minion aura: ', ['召唤物光环', 'Minion Aura', '召喚物光環']],
+  ['Minion equipment: ', ['召唤物装备', 'Minion equipment', '召喚物裝備']],
+  ['Minion: ', ['召唤物', 'Minion', '召喚物']],
+  ['Parent: ', ['角色继承', 'Parent', '角色繼承']],
+  ['Monster: ', ['怪物特性', 'Monster', '怪物特性']],
+  ['Monster Skill: ', ['怪物技能', 'Monster Skill', '怪物技能']],
+  ['Buff: ', ['增益', 'Buff', '增益']],
   ['Custom Mod: ', ['自定义词缀', 'Custom Mod', '自訂詞綴']],
 ];
 
@@ -978,6 +1000,14 @@ function peelTrailingProvenanceSuffixes(
   const localizedSuffixes: string[] = [];
 
   for (let guard = 0; guard < 6; guard++) {
+    const minionTag = core.match(/\s*\[Minion (Offering|Aura)\]$/);
+    if (minionTag) {
+      localizedSuffixes.unshift(minionTag[1] === 'Offering'
+        ? uiText(locale, ' [召唤物奉献]', ' [Minion Offering]', ' [召喚物奉獻]')
+        : uiText(locale, ' [召唤物光环]', ' [Minion Aura]', ' [召喚物光環]'));
+      core = core.slice(0, minionTag.index).trimEnd();
+      continue;
+    }
     if (core.endsWith(' [LUT]')) {
       localizedSuffixes.unshift(uiText(locale, ' [查表]', ' [LUT]', ' [查表]'));
       core = core.slice(0, -6);
@@ -1271,6 +1301,43 @@ const jewelPrefixes: Record<string, [string, string, string]> = {
   'Cluster Jewel': ['星团珠宝', 'Cluster Jewel', '星團珠寶'],
 };
 
+const inheritedStats: Record<string, [string, string, string]> = {
+  Damage: ['伤害', 'Damage', '傷害'],
+  Speed: ['速度', 'Speed', '速度'],
+  AttackSpeed: ['攻击速度', 'Attack Speed', '攻擊速度'],
+  CritChance: ['暴击率', 'Critical Strike Chance', '暴擊率'],
+  CritMultiplier: ['暴击伤害加成', 'Critical Strike Multiplier', '暴擊傷害加成'],
+  PoisonChance: ['中毒几率', 'Poison Chance', '中毒機率'],
+  BleedChance: ['流血几率', 'Bleed Chance', '流血機率'],
+  IgniteChance: ['点燃几率', 'Ignite Chance', '點燃機率'],
+};
+
+function localizeInheritedStat(rest: string, locale: Locale) {
+  const match = rest.match(/^(Ally|Companion)(.+)$/);
+  if (!match) return;
+  const subject = match[1] === 'Ally' ? uiText(locale, '友方', 'Ally', '友方') : uiText(locale, '伙伴', 'Companion', '夥伴');
+  const stat = match[2]!;
+  const label = ownLabel(inheritedStats, stat);
+  if (label) return subject + uiText(locale, ...label);
+  const gain = stat.match(/^(?:Damage)?GainAs(Fire|Cold|Lightning|Chaos)$/);
+  const range = stat.match(/^(Physical|Fire|Cold|Lightning|Chaos)(Min|Max)$/);
+  const type = gain?.[1] ?? range?.[1];
+  if (!type) return;
+  const damageType = uiText(locale, ...DAMAGE_TYPE_TAG_LABELS[type.toLowerCase()]!);
+  const qualifier = gain ? uiText(locale, '额外获得', 'Gain as Extra', '額外獲得')
+    : range?.[2] === 'Min' ? uiText(locale, '最小', 'Minimum', '最小') : uiText(locale, '最大', 'Maximum', '最大');
+  return subject + qualifier + damageType + uiText(locale, ...inheritedStats.Damage!);
+}
+
+function localizeMonsterSkill(name: string, locale: Locale, game: GameId) {
+  const { core, suffix } = peelTrailingProvenanceSuffixes(name, locale);
+  const skill = core.replace(/^(?:Monster Skill|Skill):\s*/i, '');
+  if (skill === 'Melee') return uiText(locale, '近战', 'Melee', '近戰') + suffix;
+  if (skill === 'Guard') return uiText(locale, '护卫技能', 'Guard', '防衛技能') + suffix;
+  const localized = localizeSpectreOrCompanionRest(skill, locale, game);
+  return localized.replace(/\s*[:：]\s*/g, ' · ') + suffix;
+}
+
 function localizeCoreSource(
   core: string,
   locale: Locale,
@@ -1280,6 +1347,13 @@ function localizeCoreSource(
   const exact = ownLabel(EXACT_PROVENANCE_LABELS, core.toLowerCase());
   if (exact) {
     return uiText(locale, ...exact);
+  }
+
+  const effectiveGame = game ?? context?.build?.game ?? 'poe1';
+  const offering = core.match(/^(.+) Buff\/Offering effect$/);
+  if (offering) {
+    const base = localizeBreakdownSource(offering[1]!, locale, effectiveGame, context);
+    return base + uiText(locale, ' (增益/奉献效果)', ' Buff/Offering effect', ' (增益/奉獻效果)');
   }
 
   const keystone = core.match(/^Timeless Keystone:\s*(.+?)(?:\s+\(([^)]+)\))?$/);
@@ -1404,7 +1478,21 @@ function localizeCoreSource(
   for (const [prefix, tuple] of PREFIX_PROVENANCE_LABELS) {
     if (core.startsWith(prefix)) {
       const rest = core.slice(prefix.length).trim();
+      if (prefix === 'Minion equipment: ') return `${uiText(locale, ...tuple)}: ${localizeSlotName(rest, locale)}`;
+      if (prefix === 'Parent: ') {
+        const stat = localizeInheritedStat(rest, locale);
+        if (stat) return `${uiText(locale, ...tuple)}: ${stat}`;
+      }
+      if (prefix === 'Monster Skill: ') return `${uiText(locale, ...tuple)}: ${localizeMonsterSkill(rest, locale, effectiveGame)}`;
+      if (prefix === 'Minion: ') {
+        const nonDamaging = rest.match(/^Non-damaging skill \((.+)\)$/);
+        if (nonDamaging) {
+          const skill = localizeMonsterSkill(nonDamaging[1]!, locale, effectiveGame);
+          return `${uiText(locale, ...tuple)}: ${uiText(locale, ...EXACT_PROVENANCE_LABELS['non-damaging skill']!)} (${skill})`;
+        }
+      }
       const isGemPrefixed =
+        prefix === 'Buff: ' ||
         prefix === 'Support: ' ||
         prefix === 'Support Buff: ' ||
         prefix === 'Channel support: ' ||
@@ -1422,7 +1510,7 @@ function localizeCoreSource(
         prefix === 'Mastery: ' ||
         prefix === 'Anoint: ' ||
         prefix === 'Keystone: ';
-      const isSpectrePrefixed = prefix === 'Spectre: ' || prefix === 'Companion: ';
+      const isSpectrePrefixed = prefix === 'Spectre: ' || prefix === 'Companion: ' || prefix === 'Monster: ' || prefix === 'Minion: ';
       const className = prefix === 'Class: ' && game
         ? getClassesForGame(game).find((entry) => entry.name.en === rest)?.name
         : undefined;
@@ -1430,7 +1518,7 @@ function localizeCoreSource(
       const localizedRest = className ? localizeText(className, locale) : exactRest
         ? uiText(locale, ...exactRest)
         : isSpectrePrefixed
-          ? localizeSpectreOrCompanionRest(rest, locale, game)
+          ? localizeSpectreOrCompanionRest(rest, locale, effectiveGame)
           : isTreePrefixed
             ? localizePassiveNodeName(rest, locale, context)
             : prefix === 'Trigger Rate: '
@@ -1488,7 +1576,6 @@ function localizeCoreSource(
     const kind = mJewel[1]!;
     const nodeId = Number(mJewel[2]);
     const rawLabel = mJewel[3]!.trim();
-    const effectiveGame: GameId = game ?? context?.build?.game ?? 'poe1';
     let locJewel = localizeItemNameIfKnown(rawLabel, locale, effectiveGame, undefined, context);
     if ((locJewel === rawLabel || locJewel === 'Item') && context?.build) {
       const jewelId = context.build.tree.socketedJewels?.[nodeId];

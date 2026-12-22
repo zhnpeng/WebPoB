@@ -6,7 +6,10 @@ import { importBuildFromCode, xmlToBuild } from '@webpob/codec';
 import type { Build, GameId } from '@webpob/core';
 import { createSamplePoe1Build, createSamplePoe2Build, getTreeForGame, registerUniques, type CompactUniquesPayload } from '@webpob/data';
 import { registerOracleData, rootDir, snapshots } from '../../../../packages/calc/src/oracleTestFixtures';
-import { buildPassiveNodeNameMap, localizeBreakdownSource, localizeItemNameIfKnown, resolveBreakdownSourceTarget } from './breakdownSourceLabel';
+import {
+  buildPassiveNodeNameMap, classifyBreakdownSourceCategory, localizeBreakdownSource, localizeItemNameIfKnown,
+  resolveBreakdownSourceTarget,
+} from './breakdownSourceLabel';
 
 const markup = /\[[^|\]]+\|[^\]]+\]/;
 const untranslatedPrefix = /(?:^|[:：]\s*)[A-Za-z][A-Za-z0-9 '&/.-]*(?:\s*\([^)]*\))?\s*[:：]|(?:^|[:：]\s*)(?:New Item|Guard|MoltenShell|ArcaneCloak)\b/;
@@ -74,6 +77,44 @@ describe('Breakdown provenance localization', () => {
   });
 
   it.each([
+    ['Minion: Gigantic', 'auras', '召唤物: 巨型体型', '召喚物: 巨型體型'],
+    ['Minion: Rage', 'auras', '召唤物: 盛怒', '召喚物: 盛怒'],
+    ['Minion: Command skill cooldown recovery', 'auras', '召唤物: 号令技能冷却回复', '召喚物: 號令技能冷卻回復'],
+    ['Minion: Non-damaging water bubble', 'auras', '召唤物: 无伤害水泡', '召喚物: 無傷害水泡'],
+    ['Minion: Non-damaging skill (Skill: Melee)', 'auras', '召唤物: 无伤害技能 (近战)', '召喚物: 無傷害技能 (近戰)'],
+    ['Minion Repeats (Average)', 'skills', '召唤物重复施放 (平均)', '召喚物重複施放 (平均)'],
+    ['Minion Repeats (Poison)', 'skills', '召唤物重复施放 (中毒)', '召喚物重複施放 (中毒)'],
+    ['Minion Configuration', 'config', '召唤物配置', '召喚物配置'],
+    ['Minion equipment: Weapon 1', 'gear', '召唤物装备: 主手武器', '召喚物裝備: 主手武器'],
+    ['Parent: Unholy Might', 'auras', '角色继承: 邪恶之力', '角色繼承: 邪惡之力'],
+    ['Parent: Command skill damage', 'auras', '角色继承: 号令技能伤害', '角色繼承: 號令技能傷害'],
+    ['Parent: Main Hand Damage', 'auras', '角色继承: 主手武器附加伤害', '角色繼承: 主手武器附加傷害'],
+    ['Parent: AllyDamage', 'auras', '角色继承: 友方伤害', '角色繼承: 友方傷害'],
+    ['Parent: AllyAttackSpeed', 'auras', '角色继承: 友方攻击速度', '角色繼承: 友方攻擊速度'],
+    ['Parent: AllyLightningMin', 'auras', '角色继承: 友方最小闪电伤害', '角色繼承: 友方最小閃電傷害'],
+    ['Parent: AllyDamageGainAsFire', 'auras', '角色继承: 友方额外获得火焰伤害', '角色繼承: 友方額外獲得火焰傷害'],
+    ['Parent: CompanionGainAsCold', 'auras', '角色继承: 伙伴额外获得冰霜伤害', '角色繼承: 夥伴額外獲得冰冷傷害'],
+    ['Parent: CompanionPoisonChance', 'auras', '角色继承: 伙伴中毒几率', '角色繼承: 夥伴中毒機率'],
+    ['Monster: Allied Spectre and Beast damage fixup', 'auras', '怪物特性: 友方灵体与野兽伤害修正', '怪物特性: 友方幽魂與野獸傷害修正'],
+    ['Monster Skill: Melee', 'skills', '怪物技能: 近战', '怪物技能: 近戰'],
+    ['Aura/Buff: Flesh Offering [Minion Aura]', 'auras', '光环/增益: 血肉奉献 [召唤物光环]', '光環/增益: 血肉奉獻 [召喚物光環]'],
+    ['Buff: Feeding Frenzy', 'auras', '增益: 狂噬', '增益: 豢養狂熱'],
+    ['Unholy Might', 'auras', '邪恶之力', '邪惡之力'],
+    ['Chaotic Might', 'auras', '混沌之力', '混沌之力'],
+    ['Minion Attacks always hit', 'auras', '召唤物攻击必中', '召喚物攻擊必中'],
+    ['Aura/Buff: Flesh Offering Buff/Offering effect', 'auras', '光环/增益: 血肉奉献 (增益/奉献效果)', '光環/增益: 血肉奉獻 (增益/奉獻效果)'],
+    ['Aura/Buff: Flesh Offering (Lv.20) [Minion Offering] Buff/Offering effect', 'auras',
+      '光环/增益: 血肉奉献 (Lv.20) [召唤物奉献] (增益/奉献效果)', '光環/增益: 血肉奉獻 (Lv.20) [召喚物奉獻] (增益/奉獻效果)'],
+  ] as const)('classifies and translates minion provenance %s', (source, category, cn, tw) => {
+    expect(classifyBreakdownSourceCategory(source)).toBe(category);
+    for (const game of ['poe1', 'poe2'] as const) {
+      expect(localizeBreakdownSource(source, 'en', game)).toBe(source);
+      expect(localizeBreakdownSource(source, 'zh-CN', game)).toBe(cn);
+      expect(localizeBreakdownSource(source, 'zh-TW', game)).toBe(tw);
+    }
+  });
+
+  it.each([
     ['Config: Player Shocked', '配置: 角色被感电', '配置: 角色被感電'],
     ['Config: Vulnerability', '配置: 脆弱诅咒', '配置: 脆弱詛咒'],
     ['Config: Elemental Weakness', '配置: 元素要害诅咒', '配置: 元素要害詛咒'],
@@ -101,6 +142,9 @@ describe('Breakdown provenance localization', () => {
   });
 
   it.each([
+    ['poe1', 'Minion: Viper Strike', '召唤物: 毒蛇打击', '召喚物: 毒蛇打擊'],
+    ['poe2', 'Minion: Viper Strike', '召唤物: 蝮蛇打击', '召喚物: 毒蛇打擊'],
+    ['poe1', 'Monster: Wicker Man', '怪物特性: 柳条人', '怪物特性: 柳條人'],
     ['poe1', 'Timeless Keystone: Transcendence (Militant Faith)', '永恒基石: 超然 (军团的信仰)', '永恆基石: 超然 (軍團的信仰)'],
     ['poe1', 'Timeless Keystone: Divine Flesh', '永恒基石: 神圣血肉', '永恆基石: 神聖血肉'],
     ['poe2', 'Campaign Quest: Fire', '剧情奖励: 火焰', '章節獎勵: 火焰'],
@@ -205,11 +249,14 @@ describe('Breakdown provenance localization', () => {
     ['poe1', 'Acceleration Shrine (Action Speed)'],
     ['poe2', 'Trigger Rate: [MetaTrigger|Meta Trigger]'],
     ['poe2', 'Skill: [Deflection|Deflection]'],
+    ['poe2', 'Monster Skill: Skill: [Melee|Melee] (Enemy)'],
+    ['poe2', 'Minion: Non-damaging skill (Skill: [Guard|Guard] (Quality))'],
   ])('localizes %s %s', (game, source) => {
     for (const locale of ['zh-CN', 'zh-TW'] as const) {
       const localized = localizeBreakdownSource(source, locale, game);
       expect(localized).toMatch(/\p{Script=Han}/u);
       expect(localized).not.toMatch(markup);
+      expect(localized).not.toMatch(untranslatedPrefix);
       expect(localized).not.toMatch(enginePrefix);
       expect(localized).not.toMatch(engineTag);
       expect(localized).not.toMatch(engineLabel);
