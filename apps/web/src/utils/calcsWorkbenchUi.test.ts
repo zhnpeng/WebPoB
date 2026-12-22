@@ -1,0 +1,116 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { GameId, Locale, StatBreakdownRow, StatBreakdownSectionId } from '@webpob/core';
+import { CalcsSectionWorkbench, classifyStatBreakdownSection } from '../components/CalcsSectionWorkbench';
+
+const examples: Record<StatBreakdownSectionId, string[]> = {
+  offence_hit: ['Base & Added Damage', 'Enemy Damage Taken', 'Fire Penetration & Enemy Res'],
+  offence_speed: ['Attack Speed', 'Projectile Count', 'Cooldown Recovery'],
+  offence_crit: ['Critical Strike Chance', 'Accuracy Rating', 'Hit Chance'],
+  offence_ailment: ['Ignite', 'Bleed', 'Poison', 'Impale', 'Decay Uptime', 'DoT'],
+  offence_cost: ['Mana Cost', 'Life Cost'],
+  res_attributes: ['Strength', 'Dexterity', 'Intelligence', 'Omniscience'],
+  res_life: ['Maximum Life', 'Life Regeneration'],
+  res_mana: ['Mana', 'Mind Over Matter (%)'],
+  res_es: ['Maximum Energy Shield', 'ES Recharge Rate', 'ES Leech Rate'],
+  res_ward_guard: ['Ward', 'Guard', 'Nightguard', 'Spirit', 'Charm Limit'],
+  def_resist: ['Chaos Resistance'],
+  def_armour: ['Armour', 'Physical Damage Reduction'],
+  def_evasion: ['Evasion Rating', 'Chance to Evade', 'Deflect', 'Dodge', 'Movement Speed (%)'],
+  def_block_suppress: ['Attack Block', 'Spell Suppression'],
+  def_charges_flasks: ['Endurance Charges', 'Rage', 'Flask Effect'],
+  def_ailments_stun: ['Avoid Ignite', 'Stun', 'Threshold', 'Ailment Avoidance'],
+  def_damage_taken: ['Effective Hit Pool', 'Max Hit', 'DoT'],
+};
+
+const damage: StatBreakdownRow = {
+  label: 'Base & Added Damage', labelZh: '基础与附加点伤', labelZhTw: '基礎與附加點傷',
+  note: 'Scaled damage', noteZh: '伤害提高',
+  category: 'offence', base: 100, incPct: 20, moreMultiplier: 1.5, total: 180,
+  sources: [
+    { source: 'Weapon Base APS', type: 'BASE', value: 95 },
+    { source: 'Flask (Flask 1): 1', type: 'BASE', value: 5 },
+    { source: 'Tree: 42', nodeId: 42, type: 'INC', value: 10 },
+    { source: 'Support: 1', type: 'MORE', value: 25 },
+    { source: 'Support: 2', type: 'MORE', value: 20 },
+    { source: 'Aura: 3', type: 'INC', value: 5 },
+    { source: 'Config: 4', type: 'INC', value: 5 },
+  ],
+};
+
+const ids = Object.keys(examples) as StatBreakdownSectionId[];
+
+describe('Calcs section routing', () => {
+  it.each(ids)('prefers explicit %s and infers legacy rows', section => {
+    expect(classifyStatBreakdownSection({ ...damage, label: 'Mana Cost', section })).toBe(section);
+    for (const label of examples[section]) {
+      const category = section.startsWith('offence') ? 'offence' : 'defence';
+      expect(classifyStatBreakdownSection({ ...damage, label, category }), label).toBe(section);
+    }
+  });
+});
+
+function render(game: GameId, locale: Locale, primary: StatBreakdownRow) {
+  const rows: StatBreakdownRow[] = [primary, ...ids.slice(1).map((section, i) => ({
+    ...damage, label: examples[section][0]!, labelZh: `数值${i}`, labelZhTw: `數值${i}`,
+    category: section.startsWith('offence') ? 'offence' as const : undefined,
+    section, sources: [],
+  }))];
+  return renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
+    game, locale, rows, hasCoverage: true, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
+  }));
+}
+
+describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders localized sections, algebra and provenance in %s', locale => {
+    const html = render(game, locale, damage);
+    for (const id of [
+      'calcs-workbench-header', 'calcs-search', 'calcs-toggle-all-sections', 'calcs-section-nav', 'calcs-section-cards',
+      'breakdown-filter-all', 'breakdown-filter-offence', 'breakdown-filter-defence', 'breakdown-row-offence',
+      'breakdown-row-defence', 'calcs-source-inspector', 'calcs-open-inspector', 'calcs-formula-box',
+      'breakdown-selected-note', 'breakdown-sort-toggle', 'breakdown-source-type-filters', 'source-type-filter-more',
+      'breakdown-source-category-filters', 'calcs-source-group-toggle', 'breakdown-source-list',
+      'calcs-source-jump-42', 'calcs-source-jump-items', 'calcs-source-jump-skills', 'calcs-source-jump-config',
+    ]) expect(html).toContain(`data-testid="${id}"`);
+    for (const id of ids) expect(html).toContain(`data-testid="calcs-section-card-${id}"`);
+    for (const cat of ['gear', 'skills', 'tree', 'auras', 'config']) expect(html).toContain(`source-cat-filter-${cat}`);
+    expect(html.match(/data-testid="breakdown-source-item"/g)).toHaveLength(7);
+    expect(html.match(/data-testid="calcs-source-jump-items"/g)).toHaveLength(2);
+    expect(html.match(/data-testid="calcs-source-jump-skills"/g)).toHaveLength(3);
+    expect(html).toContain('+100');
+    expect(html).toContain('×1.5');
+    const text = html.replace(/<[^>]+>/g, '');
+    const base = { en: 'Base', 'zh-CN': '基础', 'zh-TW': '基礎' }[locale];
+    expect(text).toContain(`${base} 100 × (1 + 20%) × 1.5 = 180`);
+    if (locale === 'en') {
+      expect(html).not.toMatch(/[\u3400-\u9fff]/);
+      expect(text).toContain('Speed &amp; Cadence');
+    } else {
+      const headings = Array.from(html.matchAll(/<h[34][^>]*>(.*?)<\/h[34]>/g), match => match[1]!.replace(/<[^>]+>/g, ''));
+      expect(headings.length).toBeGreaterThanOrEqual(17);
+      for (const heading of headings) expect(heading).not.toMatch(/[a-zA-Z]/);
+      expect(text).toContain(locale === 'zh-CN' ? '攻速与触发' : '攻速與觸發');
+      expect(text).toContain(locale === 'zh-CN' ? '伤害提高' : '傷害增加');
+    }
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('preserves explicit step order, operators and formatted values in %s', locale => {
+    const html = render(game, locale, { ...damage, formulaSteps: [
+      { id: 'added', label: 'Added', labelZh: '附加', value: '120' },
+      { id: 'mult', op: '×', label: 'Multiplier', labelZh: '[Key|倍率]', labelZhTw: '[Key|加成]', value: '1.50' },
+    ] });
+    const text = html.replace(/<[^>]+>/g, '');
+    expect(text).toContain({ en: 'Added120×Multiplier1.50= Total180', 'zh-CN': '附加120×倍率1.50= 总计180',
+      'zh-TW': '附加120×加成1.50= 總計180' }[locale]);
+    expect(text).not.toContain('(1 + 20%)');
+    expect(text).not.toContain('[Key|');
+    if (locale === 'en') expect(html).not.toMatch(/[\u3400-\u9fff]/);
+    else expect(text).not.toContain('Multiplier');
+  });
+
+  it('keeps the calculated total distinct from an uncapped subtotal', () => {
+    const html = render(game, 'en', { ...damage, unit: '%', total: 75 });
+    expect(html.replace(/<[^>]+>/g, '')).toContain('= 180 → Final value = 75%');
+  });
+});

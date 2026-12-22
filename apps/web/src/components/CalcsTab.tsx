@@ -2,13 +2,11 @@ import { formatDefaultBuildName } from '../utils/buildDisplayLabels';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDownWideNarrow,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
-  Crosshair,
   GitCompare,
   ShieldCheck,
   TrendingUp,
@@ -19,7 +17,6 @@ import {
   type Build,
   type CalcOutput,
   type DamageType,
-  type ModType,
   type GameId,
   type Locale,
   type UnparsedModCategory,
@@ -31,18 +28,13 @@ import { DAMAGE_TYPE_LABELS, getSlotLabel, localizeStatLine, localizeText, t, ui
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
   buildPassiveNodeNameMap,
-  classifyBreakdownSourceCategory,
-  extractBreakdownSortValue,
-  localizeBreakdownModType,
-  localizeBreakdownSource,
-  localizeBreakdownValue,
   localizeItemNameIfKnown,
   localizePassiveNodeName,
   localizeTreeStatLine,
-  type BreakdownSourceCategory,
 } from '../utils/breakdownSourceLabel';
 import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { useBuildInspector } from './BuildInspector';
+import { CalcsSectionWorkbench, type CalcsWorkbenchHandle } from './CalcsSectionWorkbench';
 import { DefenceMitigationPanel } from './DefenceMitigationPanel';
 import { useCalculationEpoch } from '../utils/useCalculationEpoch';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
@@ -184,13 +176,7 @@ export function CalcsTab() {
   }, [ready, calc]);
   const inspect = useBuildInspector();
   const { offence, defence } = calc;
-  const [breakdownFilter, setBreakdownFilter] = useState<'all' | 'offence' | 'defence'>('all');
-  const [breakdownSearch, setBreakdownSearch] = useState('');
-  const [selectedLabel, setSelectedLabel] = useState<string>('');
-  const [sourceTypeFilter, setSourceTypeFilter] = useState<'all' | ModType>('all');
-  const [sourceCategoryFilter, setSourceCategoryFilter] = useState<'all' | BreakdownSourceCategory>('all');
-  const [sortSourcesByImpact, setSortSourcesByImpact] = useState(true);
-  const breakdownSectionRef = useRef<HTMLDivElement | null>(null);
+  const workbench = useRef<CalcsWorkbenchHandle>(null);
   const [curveMode, setCurveMode] = useState<'gem' | 'char'>('gem');
   const [unparsedFilter, setUnparsedFilter] = useState<'all' | UnparsedModCategory>('all');
   const [unparsedExpanded, setUnparsedExpanded] = useState(true);
@@ -453,106 +439,9 @@ export function CalcsTab() {
     };
   }, [build, treeRevision, locale]);
 
-  const query = breakdownSearch.trim().toLowerCase();
-  const matches = useMemo(() => {
-    if (!query) return calc.breakdowns;
-    return calc.breakdowns.filter(row =>
-      [row.label, row.labelZh, row.labelZhTw, row.note, row.noteZh, row.noteZhTw]
-        .some(text => text?.toLowerCase().includes(query)) ||
-      row.sources.some(s => s.source.toLowerCase().includes(query) ||
-        localizeBreakdownSource(s.source, locale, build.game, sourceLabelContext).toLowerCase().includes(query)),
-    );
-  }, [calc.breakdowns, query, locale, build.game, sourceLabelContext]);
-  const filteredBreakdowns = breakdownFilter === 'all' ? matches : matches.filter(row =>
-    breakdownFilter === 'offence' ? row.category === 'offence' : row.category !== 'offence');
-  const offenceBreakdownCount = matches.filter(r => r.category === 'offence').length;
-  const defenceBreakdownCount = matches.length - offenceBreakdownCount;
-  const selectedRow =
-    filteredBreakdowns.find((r) => r.label === selectedLabel) ?? filteredBreakdowns[0];
-
-  useEffect(() => {
-    setSourceTypeFilter('all');
-    setSourceCategoryFilter('all');
-  }, [selectedRow?.label]);
-
   const jumpToBreakdownRow = (predicate: (label: string) => boolean) => {
-    const target = calc.breakdowns.find((r) => predicate(r.label));
-    if (!target) return;
-    if (breakdownFilter === 'defence' && target.category === 'offence') {
-      setBreakdownFilter('all');
-    } else if (breakdownFilter === 'offence' && target.category !== 'offence') {
-      setBreakdownFilter('all');
-    }
-    setBreakdownSearch('');
-    setSelectedLabel(target.label);
-    breakdownSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  };
-
-  const selectedSourceTypeCounts = useMemo(() => {
-    const counts: Partial<Record<ModType, number>> = {};
-    for (const s of selectedRow?.sources ?? []) {
-      counts[s.type] = (counts[s.type] ?? 0) + 1;
-    }
-    return counts;
-  }, [selectedRow]);
-
-  const selectedSourceCategoryCounts = useMemo(() => {
-    const counts: Partial<Record<BreakdownSourceCategory, number>> = {};
-    for (const s of selectedRow?.sources ?? []) {
-      if (sourceTypeFilter !== 'all' && s.type !== sourceTypeFilter) continue;
-      const cat = classifyBreakdownSourceCategory(s.source);
-      counts[cat] = (counts[cat] ?? 0) + 1;
-    }
-    return counts;
-  }, [selectedRow, sourceTypeFilter]);
-
-  const visibleSelectedSources = useMemo(() => {
-    const raw = selectedRow?.sources ?? [];
-    const filtered = raw.filter((s) => {
-      if (sourceTypeFilter !== 'all' && s.type !== sourceTypeFilter) return false;
-      if (
-        sourceCategoryFilter !== 'all' &&
-        classifyBreakdownSourceCategory(s.source) !== sourceCategoryFilter
-      ) {
-        return false;
-      }
-      return true;
-    });
-    if (!sortSourcesByImpact) return filtered;
-    const typeRank: Record<string, number> = { OVERRIDE: 0, MORE: 1, INC: 2, BASE: 3, FLAG: 4 };
-    return [...filtered].sort((a, b) => {
-      const ra = typeRank[a.type] ?? 9;
-      const rb = typeRank[b.type] ?? 9;
-      if (ra !== rb) return ra - rb;
-      return extractBreakdownSortValue(b) - extractBreakdownSortValue(a);
-    });
-  }, [selectedRow, sourceTypeFilter, sourceCategoryFilter, sortSourcesByImpact]);
-
-  const modTypeBadgeClass = (type: ModType): string => {
-    if (type === 'MORE') return 'bg-amber-500/20 text-amber-200 border border-amber-400/35';
-    if (type === 'INC') return 'bg-sky-500/20 text-sky-200 border border-sky-400/35';
-    if (type === 'BASE') return 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35';
-    if (type === 'OVERRIDE') return 'bg-violet-500/20 text-violet-200 border border-violet-400/35';
-    return 'bg-[#1b2133] text-zinc-300 border border-[#2a334c]';
-  };
-  const formatBreakdownValue = (val: number, unit?: '' | '%' | 'x' | '/s' | 'count') => {
-    if (unit === 'count') {
-      const n = Math.round(val);
-      return uiText(locale, `${n} 条`, `${n} mods`, `${n} 條`);
-    }
-    if (unit === 'x') return `×${val.toFixed(2)}`;
-    if (unit === '/s') return `${val.toFixed(2)} /s`;
-    if (unit === '%') {
-      return Number.isInteger(val) ? `${val}%` : `${val.toFixed(1)}%`;
-    }
-    return Math.round(val).toLocaleString();
-  };
-  const formatBreakdownBase = (val: number, unit?: '' | '%' | 'x' | '/s' | 'count') => {
-    if (unit === 'count') return '—';
-    if (unit === 'x') return `×${val.toFixed(2)}`;
-    if (unit === '/s') return val.toFixed(2);
-    if (unit === '%') return Number.isInteger(val) ? `${val}%` : `${val.toFixed(2)}%`;
-    return Math.round(val).toLocaleString();
+    const target = calc.breakdowns.find(row => predicate(row.label));
+    if (target) workbench.current?.reveal(target);
   };
 
   const damageComposition = useMemo(() => {
@@ -980,331 +869,17 @@ export function CalcsTab() {
         )}
       </div>
 
-      {/* Stat Breakdown Table + Source Inspector */}
-      <div ref={breakdownSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-6 pob-panel rounded-lg p-4 space-y-2.5 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
-            <span className="text-xs font-bold text-amber-200">
-              {uiText(locale, '进攻与防御明细', 'Offence & Defence Breakdowns', '進攻與防禦明細')}
-            </span>
-            <input
-              type="search"
-              data-testid="calcs-search"
-              aria-label={uiText(locale, '搜索计算明细', 'Search breakdowns', '搜尋計算明細')}
-              placeholder={uiText(locale, '搜索属性或来源', 'Search stats or sources', '搜尋屬性或來源')}
-              value={breakdownSearch}
-              onChange={event => {
-                setBreakdownSearch(event.target.value);
-                setBreakdownFilter('all');
-              }}
-              className="min-w-0 w-full rounded border border-[#343d56] bg-[#0c0e15] px-2 py-1.5 text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
-            />
-            <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded border border-[#2a3147] bg-[#0c0e15] p-0.5 text-[11px]">
-              {(
-                [
-                  {
-                    id: 'all' as const,
-                    label: uiText(
-                      locale,
-                      `全部 (${matches.length})`,
-                      `All (${matches.length})`,
-                      `全部 (${matches.length})`,
-                    ),
-                  },
-                  {
-                    id: 'offence' as const,
-                    label: uiText(
-                      locale,
-                      `伤害与进攻 (${offenceBreakdownCount})`,
-                      `Offence (${offenceBreakdownCount})`,
-                      `傷害與進攻 (${offenceBreakdownCount})`,
-                    ),
-                  },
-                  {
-                    id: 'defence' as const,
-                    label: uiText(
-                      locale,
-                      `防御与属性 (${defenceBreakdownCount})`,
-                      `Defence (${defenceBreakdownCount})`,
-                      `防禦與屬性 (${defenceBreakdownCount})`,
-                    ),
-                  },
-                ]
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-testid={`breakdown-filter-${tab.id}`}
-                  aria-pressed={breakdownFilter === tab.id}
-                  data-search-match={Boolean(query && (tab.id === 'all' ? matches.length
-                    : tab.id === 'offence' ? offenceBreakdownCount : defenceBreakdownCount))}
-                  onClick={() => setBreakdownFilter(tab.id)}
-                  className={`px-2 py-0.5 rounded font-medium cursor-pointer transition data-[search-match=true]:text-amber-200 data-[search-match=true]:ring-1 data-[search-match=true]:ring-inset data-[search-match=true]:ring-amber-400/70 ${
-                    breakdownFilter === tab.id
-                      ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
-                      : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="border-b border-[#242a3c] text-zinc-400">
-                  <th className="py-1.5">{t(locale, 'calcs.stat')}</th>
-                  <th className="py-1.5 text-right">{t(locale, 'calcs.base')}</th>
-                  <th className="py-1.5 text-right">{t(locale, 'calcs.inc')}</th>
-                  <th className="py-1.5 text-right">{t(locale, 'calcs.more')}</th>
-                  <th className="py-1.5 text-right">{t(locale, 'calcs.total')}</th>
-                </tr>
-              </thead>
-              <tbody className="font-mono">
-                {filteredBreakdowns.length === 0 && query && (
-                  <tr><td colSpan={5} className="py-3 text-center font-sans text-zinc-400">
-                    {uiText(locale, '未找到匹配的明细', 'No matching breakdowns', '找不到符合的明細')}
-                  </td></tr>
-                )}
-                {filteredBreakdowns.map((row) => {
-                  const isSelected = selectedRow?.label === row.label;
-                  return (
-                    <tr
-                      key={row.label}
-                      data-testid={`breakdown-row-${row.category ?? 'defence'}`}
-                      onClick={() => setSelectedLabel(row.label)}
-                      className={`border-b border-[#1b2030] cursor-pointer transition ${
-                        isSelected ? 'bg-amber-500/15' : 'hover:bg-[#191e2c]'
-                      }`}
-                    >
-                      <td className="py-2 font-sans font-medium text-zinc-200 pr-2">
-                        <span
-                          className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle ${
-                            row.category === 'offence' ? 'bg-amber-400' : 'bg-emerald-400'
-                          }`}
-                        />
-                        {uiText(locale, row.labelZh, row.label, row.labelZhTw)}
-                        {row.sources.length > 0 && (
-                          <span className="ml-1.5 font-mono text-[10px] text-zinc-500">
-                            ({row.sources.length})
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2 text-right text-zinc-300 whitespace-nowrap">
-                        {formatBreakdownBase(row.base, row.unit)}
-                      </td>
-                      <td className="py-2 text-right text-sky-300 whitespace-nowrap">
-                        {row.unit === 'count'
-                          ? '—'
-                          : row.incPct >= 0
-                            ? `+${Math.round(row.incPct)}%`
-                            : `${Math.round(row.incPct)}%`}
-                      </td>
-                      <td className="py-2 text-right text-amber-300 whitespace-nowrap">
-                        {row.unit === 'count' ? '—' : `×${row.moreMultiplier.toFixed(2)}`}
-                      </td>
-                      <td className="py-2 text-right font-bold text-emerald-300 whitespace-nowrap">
-                        {formatBreakdownValue(row.total, row.unit)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Source Attribution Panel */}
-        <div
-          data-testid="calcs-source-inspector"
-          className="lg:col-span-6 pob-panel rounded-lg p-4 min-w-0 space-y-2.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2 min-w-0">
-            <h3 className="text-xs font-bold text-amber-200 min-w-0 break-words">
-              {t(locale, 'calcs.sources')} —{' '}
-              {selectedRow
-                ? uiText(locale, selectedRow.labelZh, selectedRow.label, selectedRow.labelZhTw)
-                : ''}
-              {selectedRow && (
-                <span className="ml-1.5 font-mono text-[10px] font-normal text-zinc-400">
-                  ({visibleSelectedSources.length}/{selectedRow.sources.length})
-                </span>
-              )}
-            </h3>
-            {selectedRow && <button type="button" className="experience-button" data-testid="calcs-open-inspector" onClick={() => inspect(selectedRow.label)}>{uiText(locale, '打开来源检查器', 'Open source inspector', '開啟來源檢查器')}</button>}
-            {selectedRow && selectedRow.sources.length > 1 && (
-              <button
-                type="button"
-                data-testid="breakdown-sort-toggle"
-                onClick={() => setSortSourcesByImpact((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium border cursor-pointer transition shrink-0 ${
-                  sortSourcesByImpact
-                    ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
-                    : 'bg-[#0c0e15] border-[#252c42] text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <ArrowDownWideNarrow className="w-3 h-3" />
-                {sortSourcesByImpact
-                  ? uiText(locale, '按贡献排序', 'By Impact', '按貢獻排序')
-                  : uiText(locale, '默认顺序', 'Default Order', '預設順序')}
-              </button>
-            )}
-          </div>
-
-          {selectedRow && (selectedRow.note || selectedRow.noteZh) && (
-            <div
-              data-testid="breakdown-selected-note"
-              className="rounded border border-amber-500/30 bg-amber-950/20 px-2.5 py-1.5 text-[11px] text-amber-100/95 break-words"
-            >
-              {uiText(
-                locale,
-                selectedRow.noteZh ?? selectedRow.note ?? '',
-                selectedRow.note ?? selectedRow.noteZh ?? '',
-                selectedRow.noteZhTw || undefined,
-              )}
-            </div>
-          )}
-
-          {/* Mod Type Filter Pills (BASE / INC / MORE) */}
-          {selectedRow && Object.keys(selectedSourceTypeCounts).length > 1 && (
-            <div
-              data-testid="breakdown-source-type-filters"
-              className="flex flex-wrap items-center gap-1 text-[10px]"
-            >
-              <button
-                type="button"
-                data-testid="source-type-filter-all"
-                onClick={() => setSourceTypeFilter('all')}
-                className={`px-2 py-0.5 rounded border font-medium cursor-pointer transition ${
-                  sourceTypeFilter === 'all'
-                    ? 'bg-amber-500/25 border-amber-400/45 text-amber-100'
-                    : 'bg-[#0c0e15] border-[#242b3f] text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {uiText(locale, '全部类型', 'All Types', '全部類型')} ({selectedRow.sources.length})
-              </button>
-              {(['MORE', 'INC', 'BASE', 'OVERRIDE'] as const).map((mt) => {
-                const cnt = selectedSourceTypeCounts[mt] ?? 0;
-                if (cnt === 0) return null;
-                return (
-                  <button
-                    key={mt}
-                    type="button"
-                    data-testid={`source-type-filter-${mt.toLowerCase()}`}
-                    onClick={() => setSourceTypeFilter(mt)}
-                    className={`px-2 py-0.5 rounded border font-medium cursor-pointer transition ${
-                      sourceTypeFilter === mt
-                        ? modTypeBadgeClass(mt)
-                        : 'bg-[#0c0e15] border-[#242b3f] text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    {localizeBreakdownModType(mt, locale)} ({cnt})
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Source Category Filter Pills (Gear / Tree / Skills / Auras & Spectres / Config) */}
-          {selectedRow &&
-            selectedRow.sources.length >= 4 &&
-            Object.keys(selectedSourceCategoryCounts).length > 1 && (
-              <div
-                data-testid="breakdown-source-category-filters"
-                className="flex flex-wrap items-center gap-1 text-[10px]"
-              >
-                {(
-                  [
-                    { id: 'all' as const, label: uiText(locale, '全部来源', 'All Sources', '全部來源') },
-                    { id: 'gear' as const, label: uiText(locale, '装备', 'Gear', '裝備') },
-                    { id: 'tree' as const, label: uiText(locale, '天赋与珠宝', 'Tree & Jewels', '天賦與珠寶') },
-                    { id: 'skills' as const, label: uiText(locale, '技能与辅助', 'Skills & Supports', '技能與輔助') },
-                    { id: 'auras' as const, label: uiText(locale, '光环与召唤', 'Auras & Minions', '光環與召喚') },
-                    { id: 'config' as const, label: uiText(locale, '药剂与配置', 'Flasks & Config', '藥劑與配置') },
-                  ]
-                ).map((cat) => {
-                  const cnt =
-                    cat.id === 'all'
-                      ? Object.values(selectedSourceCategoryCounts).reduce((a, b) => a + (b ?? 0), 0)
-                      : (selectedSourceCategoryCounts[cat.id] ?? 0);
-                  if (cat.id !== 'all' && cnt === 0) return null;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      data-testid={`source-cat-filter-${cat.id}`}
-                      onClick={() => setSourceCategoryFilter(cat.id)}
-                      className={`px-2 py-0.5 rounded border font-medium cursor-pointer transition ${
-                        sourceCategoryFilter === cat.id
-                          ? 'bg-cyan-500/20 border-cyan-400/45 text-cyan-100'
-                          : 'bg-[#0c0e15] border-[#1f2638] text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      {cat.label} ({cnt})
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-          <div
-            data-testid="breakdown-source-list"
-            className="space-y-1 max-h-[30rem] overflow-y-auto text-xs pr-0.5"
-          >
-            {visibleSelectedSources.map((src, idx) => (
-              <div
-                key={`${src.source}-${src.type}-${idx}`}
-                data-testid="breakdown-source-item"
-                className="flex items-start justify-between gap-2 rounded bg-[#0c0e15] px-2.5 py-1.5 border border-[#1f2436] min-w-0"
-              >
-                {src.nodeId != null ? (
-                  <button
-                    type="button"
-                    data-testid={'calcs-source-jump-' + src.nodeId}
-                    title={uiText(locale, '点击定位至天赋树', 'Jump to passive node', '點擊定位至天賦樹')}
-                    onClick={() => focusPassiveNode(src.nodeId!)}
-                    className="flex min-w-0 items-start gap-1 text-left leading-snug text-sky-200 hover:text-amber-200 hover:underline"
-                  >
-                    <Crosshair aria-hidden="true" className="mt-0.5 h-3 w-3 shrink-0" />
-                    <span className="min-w-0 break-words">
-                      {localizeBreakdownSource(src.source, locale, build.game, sourceLabelContext)}
-                    </span>
-                  </button>
-                ) : (
-                  <span className="text-zinc-200 break-words min-w-0 leading-snug">
-                    {localizeBreakdownSource(src.source, locale, build.game, sourceLabelContext)}
-                  </span>
-                )}
-                <span className="font-mono shrink-0 flex items-center gap-1.5 pt-0.5">
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded font-sans font-semibold ${modTypeBadgeClass(src.type)}`}
-                  >
-                    {localizeBreakdownModType(src.type, locale)}
-                  </span>
-                  <span className="text-amber-200 font-semibold whitespace-nowrap">
-                    {typeof src.value === 'number'
-                      ? src.type === 'BASE'
-                        ? `${src.value >= 0 ? '+' : ''}${src.value}`
-                        : src.type === 'OVERRIDE'
-                          ? `=${src.value}`
-                          : `${src.value >= 0 ? '+' : ''}${src.value}%`
-                      : localizeBreakdownValue(src.value, locale)}
-                  </span>
-                </span>
-              </div>
-            ))}
-            {selectedRow && visibleSelectedSources.length === 0 && (
-              <div className="text-xs text-zinc-500 py-3 text-center">
-                {selectedRow.sources.length > 0
-                  ? uiText(locale, '当前筛选条件下无匹配词缀来源', 'No modifiers match the active filter.', '目前篩選條件下無匹配詞綴來源')
-                  : uiText(locale, '无额外词缀来源（使用基础值）', 'Base value only (no additional modifiers)', '無額外詞綴來源（使用基礎值）')}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+      <CalcsSectionWorkbench
+        ref={workbench}
+        locale={locale}
+        game={build.game}
+        rows={calc.breakdowns}
+        sourceContext={sourceLabelContext}
+        inspect={inspect}
+        focusPassiveNode={focusPassiveNode}
+        setActiveTab={setActiveTab}
+        hasCoverage={!!calc.coverage?.totalLines}
+      />
 
       {/* Defence & Mitigation Overview Dashboard */}
       <div className="pob-panel rounded-lg p-4 space-y-3">
@@ -1392,17 +967,19 @@ export function CalcsTab() {
           ))}
         </div>
 
-        <DefenceMitigationPanel
-          locale={locale}
-          build={build}
-          defence={defence}
-          sourceContext={sourceLabelContext}
-          pending={!ready}
-          updateConfig={patch => {
-            hitInputs.current = patch.rawInputs;
-            updateConfig(patch);
-          }}
-        />
+        <div id="calcs-survive-lab" className="min-w-0 scroll-mt-3">
+          <DefenceMitigationPanel
+            locale={locale}
+            build={build}
+            defence={defence}
+            sourceContext={sourceLabelContext}
+            pending={!ready}
+            updateConfig={patch => {
+              hitInputs.current = patch.rawInputs;
+              updateConfig(patch);
+            }}
+          />
+        </div>
 
         {/* Resistance Cap & Overcap Pills */}
         <div className="border-t border-[#242a3c] pt-3 space-y-1.5">
@@ -1431,7 +1008,7 @@ export function CalcsTab() {
       </div>
 
       {/* Level & Main Gem Progression Scaling Curve */}
-      <div data-testid="calcs-progression" className="pob-panel rounded-lg p-4 space-y-3">
+      <div data-testid="calcs-progression" id="calcs-progression" className="pob-panel rounded-lg p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
           <h3 className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
             <TrendingUp className="w-4 h-4 text-emerald-400" />
@@ -1736,6 +1313,7 @@ export function CalcsTab() {
         return (
           <div
             data-testid="calcs-mod-coverage"
+            id="calcs-mod-coverage"
             className="pob-panel rounded-lg p-4 space-y-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2">
