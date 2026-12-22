@@ -116,7 +116,7 @@ describe('async locale overlay memo invalidation', () => {
           matchesUniqueLibrarySearch,
           POE2_SPLIT_PERSONALITY_VARIANTS: [],
         }),
-        gems: gemSearch({ ...common, gemsCatalog: gems, query: '疾速施法 I', state: { classFilter: 'all', subCategory: 'all' }, resolveEngravingCatalogView }).items,
+        gems: gemSearch({ ...common, gemsCatalog: gems, catalog: gems, query: '疾速施法 I', state: { classFilter: 'all', subCategory: 'all' }, resolveEngravingCatalogView }).items,
         picker: pickerSearch({ ...common, gemsCatalog: gems, effectiveQuery: '疾速施法 I', category: 'all', effectiveClassFilter: 'all', hasActiveGem: true, sortByDps: false, searchGemsCatalog, isPublicGem }).items,
         anoints: anointSearch({ ...common, candidates, recipes, query: '高效獵殺', matchesAnointSearch }),
       };
