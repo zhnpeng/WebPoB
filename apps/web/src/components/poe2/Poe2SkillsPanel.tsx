@@ -321,9 +321,11 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
             {props.weaponSets}
             <button type="button" data-testid="skill-group-dps-badge" aria-expanded={expandedDetails}
               title={uiText(locale, '技能详情与宝石编辑', 'Skill details and gem editor', '技能詳情與寶石編輯')}
-              className="bg-[#09090c] border border-[#4a3e2c] hover:border-[#b99658] rounded px-2.5 py-1 text-[11px] font-mono text-[#e8dcc2] flex items-center gap-1.5 cursor-pointer"
+              className="min-w-[7.5rem] justify-between bg-[#09090c] border border-[#4a3e2c] hover:border-[#b99658] rounded px-2.5 py-1 text-[11px] font-mono tabular-nums text-[#e8dcc2] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               onClick={props.toggleDetails}>
-              {damage.hasValue ? damage.label + ': ' + damage.value : damage.value}
+              <span className="flex-1 text-center">
+                {damage.hasValue ? damage.label + ': ' + damage.value : damage.value}
+              </span>
               {props.share !== null && <span className="text-amber-200">{props.share.toFixed(1)}%</span>}
               <span aria-hidden="true">{expandedDetails ? '▾' : '▸'}</span>
             </button>
