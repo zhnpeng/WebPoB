@@ -84,12 +84,20 @@ function EnemyHitSection({ build, locale, updateConfig }: {
     raw[key] != null && raw[key] !== '' && raw[key] !== 'default',
   );
   const [expanded, setExpanded] = useState(active);
-  const reset = () => updateConfig(buildEnemyHitConfigPatchFromPreset(raw, null));
+  const reset = () =>
+    updateConfig(
+      buildEnemyHitConfigPatchFromPreset(raw, null, {
+        enemyLevel: build.config.enemyLevel,
+        enemyIsBoss: build.config.enemyIsBoss,
+      }),
+    );
   const edit = (key: typeof ENEMY_HIT_RAW_INPUT_KEYS[number], value: string | number) => {
     const rawInputs = { ...raw };
     delete rawInputs.bossSkillPreset;
     if (value === '') delete rawInputs[key];
-    else rawInputs[key] = value;
+    else if (typeof value === 'number') {
+      if (Number.isFinite(value)) rawInputs[key] = Math.min(1e12, Math.max(0, value));
+    } else rawInputs[key] = value;
     updateConfig({ rawInputs });
   };
 
@@ -117,7 +125,12 @@ function EnemyHitSection({ build, locale, updateConfig }: {
             value={preset?.id ?? (active ? 'custom' : 'default')}
             onChange={event => {
               const next = findBossSkillPreset(build.game, event.target.value);
-              updateConfig(buildEnemyHitConfigPatchFromPreset(raw, next ?? null));
+              updateConfig(
+                buildEnemyHitConfigPatchFromPreset(raw, next ?? null, {
+                  enemyLevel: build.config.enemyLevel,
+                  enemyIsBoss: build.config.enemyIsBoss,
+                }),
+              );
             }}
           >
             <option value="default">
@@ -173,7 +186,7 @@ function EnemyHitSection({ build, locale, updateConfig }: {
                       type="number"
                       min={0}
                       step="any"
-                      placeholder="0"
+                      placeholder={uiText(locale, '默认', 'Auto', '預設')}
                       value={String(raw[key] ?? '')}
                       onChange={event => edit(key, event.target.value === '' ? '' : Math.max(0, event.target.valueAsNumber))}
                       className="pob-input block w-full min-w-0 rounded py-1 text-center font-mono text-xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"

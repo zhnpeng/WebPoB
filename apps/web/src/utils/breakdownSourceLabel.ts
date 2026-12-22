@@ -232,6 +232,8 @@ const QUALIFIER_TAG_LABELS: Record<string, [string, string, string]> = {
 };
 
 const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
+  fortify: ['护体', 'Fortify', '護體'],
+  fortification: ['护体', 'Fortification', '護體'],
   'elemental equilibrium exposure': ['元素之相曝露', 'Elemental Equilibrium Exposure', '元素之相曝露'],
   'spell damage applies to attacks': ['法术伤害也适用于攻击', 'Spell Damage Applies to Attacks', '法術傷害也套用至攻擊'],
   'projectile speed applies to projectile damage': ['投射物速度也适用于投射物伤害', 'Projectile Speed Applies to Projectile Damage', '投射物速度也套用至投射物傷害'],
@@ -625,9 +627,7 @@ export function localizeItemNameIfKnown(
     }
   }
 
-  // Try official unique dictionary, then base item dictionary
-  const uniqueHit = lookupUniqueWithTwFallback(trimmed, locale, effectiveGame);
-  if (uniqueHit !== trimmed) return uniqueHit;
+  // Try official unique dictionary, Foulborn/3.30 PoE 1 item overrides, then base item dictionary
   if (effectiveGame === 'poe1' && locale !== 'en') {
     if (trimmed.startsWith('Foulborn ')) {
       const base = trimmed.slice('Foulborn '.length);
@@ -636,7 +636,12 @@ export function localizeItemNameIfKnown(
     }
     if (trimmed === 'Bound By Destiny') return uiText(locale, '命运束缚', trimmed, '命運束縛');
     if (trimmed === "Greater Skeletal Warrior's Leg") return uiText(locale, '高阶骷髅战士之腿', trimmed, '高階骷髏戰士之腿');
+    if (trimmed === "Witch's Head") return uiText(locale, '女巫之首', trimmed, '女巫之首');
+    if (trimmed === "Searing Exarch's Descry") return uiText(locale, '炽灼圣王之察', trimmed, '熾灼聖王之察');
+    if (trimmed === 'Solar Shield') return uiText(locale, '日耀之盾', trimmed, '日耀之盾');
   }
+  const uniqueHit = lookupUniqueWithTwFallback(trimmed, locale, effectiveGame);
+  if (uniqueHit !== trimmed) return uniqueHit;
   const baseHit = lookupBaseWithTwFallback(trimmed, locale, effectiveGame);
   if (baseHit !== trimmed) return baseHit;
 
@@ -1242,6 +1247,13 @@ function localizeCoreSource(
       rest = localizeItemNameIfKnown(rest, locale, game, rawSlot, context);
     }
     return `${uiText(locale, '装备', 'Item', '裝備')} (${slotText}): ${rest}`;
+  }
+
+  const mItemNum = core.match(/^Item (\d+):\s*(.+)$/);
+  if (mItemNum) {
+    const itemIdx = mItemNum[1]!;
+    const rest = localizeItemNameIfKnown(mItemNum[2]!.trim(), locale, game, undefined, context);
+    return `${uiText(locale, '装备', 'Item', '裝備')} #${itemIdx}: ${rest}`;
   }
 
   const mSup = core.match(/^Support:\s*(.+?)\s*\(([^)]+)\s+Lv\.(\d+)\)$/);

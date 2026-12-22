@@ -130,4 +130,32 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(html).toContain('calcs-hit-reset-btn');
     expect(html).toContain('calcs-mitigation-layers');
   });
+
+  it('localizes MORE mod item provenance and PoE 1 Foulborn/grafted item names in Chinese drawers', () => {
+    if (game !== 'poe1') return;
+    const summary = simulation();
+    summary.enemyCritEffect = 1.015;
+    summary.byType[0]!.additionalDrSources.push(
+      { source: 'Item (Helmet): Witch\'s Head', value: 6, type: 'BASE' },
+      { source: 'Item (Body Armour): Foulborn Lightning Coil', value: 4, type: 'BASE' },
+    );
+    summary.byType[0]!.multiplicativeFactors.push({
+      id: 'more_DamageTakenWhenHit_0',
+      labelEn: 'Less / More Damage Taken',
+      labelZh: '承受伤害额外修正',
+      labelZhTw: '承受傷害額外修正',
+      multiplier: 0.8,
+      pctDelta: -20,
+      source: 'Item 1: Synthetic',
+    });
+    const cnBanner = render('zh-CN', summary);
+    expect(cnBanner).toContain('含敌方平均暴击 ×1.015');
+    const cnDrawer = renderToStaticMarkup(createElement(MitigationDetails, {
+      locale: 'zh-CN', build: createEmptyBuild('poe1'), row: summary.byType[0]!,
+    }));
+    expect(cnDrawer).toContain('承受伤害额外修正');
+    expect(cnDrawer).toContain('装备 #1: Synthetic');
+    expect(cnDrawer).toContain('女巫之首');
+    expect(cnDrawer).not.toContain('Item 1:');
+  });
 });

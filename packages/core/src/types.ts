@@ -1230,6 +1230,8 @@ export interface DefenceHitSimulationSummary {
   category: EnemyDamageCategory;
   isCustomHit: boolean;
   presetId: string;
+  /** Average enemy crit damage multiplier applied to simulated incoming hits (e.g. 1.015 for 5% crit / +30% extra). Max Hit Taken is solved for non-crit hits. */
+  enemyCritEffect?: number;
   totalIncomingRaw: number;
   totalMitigatedDamage: number;
   overallMitigationPct: number;

@@ -112,7 +112,12 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
 
   function choosePreset(id: string) {
     setExpanded(false);
-    updateConfig(buildEnemyHitConfigPatchFromPreset(raw, findBossSkillPreset(build.game, id) ?? null));
+    updateConfig(
+      buildEnemyHitConfigPatchFromPreset(raw, findBossSkillPreset(build.game, id) ?? null, {
+        enemyLevel: build.config.enemyLevel,
+        enemyIsBoss: build.config.enemyIsBoss,
+      }),
+    );
   }
 
   function edit(key: string, value: string) {
@@ -120,7 +125,10 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
     delete rawInputs.bossSkillPreset;
     if (!value) delete rawInputs[key];
     else if (key === 'enemyDamageType') rawInputs[key] = value;
-    else rawInputs[key] = Math.max(0, Number(value));
+    else {
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) rawInputs[key] = Math.min(1e12, Math.max(0, parsed));
+    }
     updateConfig({ rawInputs });
   }
 
@@ -214,6 +222,16 @@ function SurvivalBanner({ locale, summary }: { locale: Locale; summary: DefenceH
         <span>{uiText(locale, '剩余生命', 'Life Remaining', '剩餘生命')}{' '}
           <b className="font-mono">{amount(pools.lifeRemaining)} / {amount(pools.lifeBefore)} ({Math.round(pools.lifeRemainingPct)}%)</b>
         </span>
+        {(summary.enemyCritEffect ?? 1) > 1.0005 && (
+          <span className="text-[10px] text-zinc-400">
+            {uiText(
+              locale,
+              `含敌方平均暴击 ×${summary.enemyCritEffect!.toFixed(3)}（最大承伤按非暴击计）`,
+              `Incl. avg crit ×${summary.enemyCritEffect!.toFixed(3)} (Max Hit is non-crit)`,
+              `含敵方平均暴擊 ×${summary.enemyCritEffect!.toFixed(3)}（最大承傷按非暴擊計）`,
+            )}
+          </span>
+        )}
       </div>
       <div className="grid grid-cols-[auto_auto_1fr] items-center gap-x-3 gap-y-1 sm:grid-cols-[auto_auto_auto_auto_1fr]">
         <div>
@@ -278,7 +296,7 @@ export function MitigationDetails({ locale, build, sourceContext, row }: LayerPr
         {!row.multiplicativeFactors.length && '×1.00'}
         {row.multiplicativeFactors.map((factor, index) => {
           const label = uiText(locale, factor.labelZh, factor.labelEn, factor.labelZhTw);
-          const origin = factor.source && factor.source !== factor.labelEn ? source(factor.source) : '';
+          const origin = factor.source ? source(factor.source) : '';
           return (
             <div key={index} className="flex flex-wrap justify-between gap-x-2">
               <span>{label}{origin && origin !== label && <span className="text-zinc-400"> · {origin}</span>}</span>

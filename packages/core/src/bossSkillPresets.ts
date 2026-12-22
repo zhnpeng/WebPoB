@@ -40,6 +40,12 @@ export const ENEMY_HIT_RAW_INPUT_KEYS = [
   'enemyChaosPen',
 ] as const;
 
+export const INTERNAL_PRESET_SAVED_KEYS = [
+  '_prePresetEnemyLevel',
+  '_prePresetEnemyIsBoss',
+  '_prePresetRawEnemyIsBoss',
+] as const;
+
 export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
   // ── Path of Exile 1 Iconic Boss Skills (aligned with standard endgame hit profiles) ──
   {
@@ -194,15 +200,50 @@ export function findBossSkillPreset(game: GameId, id?: string): BossSkillPreset 
 export function buildEnemyHitConfigPatchFromPreset(
   currentRawInputs: Record<string, string | number | boolean> | undefined,
   preset: BossSkillPreset | null,
+  currentEnemy?: Partial<Pick<BuildConfig, 'enemyLevel' | 'enemyIsBoss'>>,
 ): Pick<BuildConfig, 'rawInputs'> & Partial<Pick<BuildConfig, 'enemyLevel' | 'enemyIsBoss'>> {
-  const nextRaw: Record<string, string | number | boolean> = { ...(currentRawInputs ?? {}) };
+  const prevRaw = currentRawInputs ?? {};
+  const nextRaw: Record<string, string | number | boolean> = { ...prevRaw };
   for (const key of ENEMY_HIT_RAW_INPUT_KEYS) {
     delete nextRaw[key];
   }
   if (!preset) {
-    return { rawInputs: nextRaw };
+    const restored: Pick<BuildConfig, 'rawInputs'> & Partial<Pick<BuildConfig, 'enemyLevel' | 'enemyIsBoss'>> = {
+      rawInputs: nextRaw,
+    };
+    const savedLevel = prevRaw._prePresetEnemyLevel;
+    if (typeof savedLevel === 'number' && Number.isFinite(savedLevel)) {
+      restored.enemyLevel = savedLevel;
+    }
+    const savedBoss = prevRaw._prePresetEnemyIsBoss;
+    if (savedBoss === 'None' || savedBoss === 'Guardian' || savedBoss === 'Pinnacle') {
+      restored.enemyIsBoss = savedBoss;
+    }
+    if (prevRaw._prePresetRawEnemyIsBoss !== undefined) {
+      nextRaw.enemyIsBoss = prevRaw._prePresetRawEnemyIsBoss;
+    } else if (prevRaw.bossSkillPreset !== undefined) {
+      delete nextRaw.enemyIsBoss;
+    }
+    for (const key of INTERNAL_PRESET_SAVED_KEYS) {
+      delete nextRaw[key];
+    }
+    return restored;
+  }
+  if (prevRaw._prePresetEnemyLevel === undefined && currentEnemy?.enemyLevel !== undefined) {
+    nextRaw._prePresetEnemyLevel = currentEnemy.enemyLevel;
+  }
+  if (prevRaw._prePresetEnemyIsBoss === undefined && currentEnemy?.enemyIsBoss !== undefined) {
+    nextRaw._prePresetEnemyIsBoss = currentEnemy.enemyIsBoss;
+  }
+  if (prevRaw._prePresetRawEnemyIsBoss === undefined && typeof prevRaw.enemyIsBoss === 'string' && prevRaw.enemyIsBoss !== '') {
+    nextRaw._prePresetRawEnemyIsBoss = prevRaw.enemyIsBoss;
   }
   nextRaw.bossSkillPreset = preset.id;
+  if (preset.isUber) {
+    nextRaw.enemyIsBoss = 'Uber';
+  } else {
+    delete nextRaw.enemyIsBoss;
+  }
   nextRaw.enemyDamageType = preset.enemyDamageType;
   nextRaw.enemyPhysicalDamage = preset.damage.Physical;
   nextRaw.enemyFireDamage = preset.damage.Fire;

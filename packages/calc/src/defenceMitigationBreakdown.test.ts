@@ -105,14 +105,22 @@ describe('Incoming hit and per-type mitigation', () => {
     expect(ball.defence.physDamageReduction).toBe(50);
   });
 
-  it('reports average suppression separately without crediting it for survival at less than 100% chance', () => {
-    const { summary } = simulate('poe1', { rawInputs: { ...physical(4000), enemyDamageType: 'Spell' } },
+  it('excludes partial spell suppression from single-hit multiplicative factors while keeping 100% suppression', () => {
+    const partial = simulate('poe1', { rawInputs: { ...physical(4000), enemyDamageType: 'Spell' } },
       [mod('SpellSuppressionChance', 50)]);
-    expect(summary.byType[0]).toMatchObject({
-      multiplicativeFactors: [{ id: 'spell_suppression', multiplier: 0.8, labelEn: 'Spell Suppression (average)' }],
+    expect(partial.summary.byType[0]).toMatchObject({
+      multiplicativeFactors: [],
       totalTakenMult: 1, finalTaken: 4000,
     });
-    expect(summary.survivesSingleHit).toBe(false);
+    expect(partial.summary.survivesSingleHit).toBe(false);
+
+    const guaranteed = simulate('poe1', { rawInputs: { ...physical(4000), enemyDamageType: 'Spell' } },
+      [mod('SpellSuppressionChance', 100)]);
+    expect(guaranteed.summary.byType[0]).toMatchObject({
+      multiplicativeFactors: [{ id: 'spell_suppression', multiplier: 0.6 }],
+      totalTakenMult: 0.6, finalTaken: 2400,
+    });
+    expect(guaranteed.summary.survivesSingleHit).toBe(true);
   });
 
   it('depletes Ward, Steelskin, ES, mana and life in order without rounding intermediate amounts', () => {
@@ -156,5 +164,89 @@ describe('Incoming hit and per-type mitigation', () => {
     expect(summary).toMatchObject({ totalIncomingRaw: 0, overallMitigationPct: 0, isCustomHit: true });
     expect(summary.byType[4]).toMatchObject({ totalTakenMult: 0, dotTakenMult: 0, dotEhp: 1e9 });
     expect(JSON.parse(JSON.stringify(summary))).toEqual(summary);
+  });
+
+  it('excludes bypassed Eldritch Battery ES from Chaos max hit while preserving Physical and partial bypass thresholds', () => {
+    const ebMods = [
+      mod('Life', 4000, 'OVERRIDE'),
+      mod('EnergyShield', 2000, 'OVERRIDE'),
+      mod('Mana', 100, 'OVERRIDE'),
+      mod('ChaosResist', 0, 'OVERRIDE'),
+      mod('EldritchBattery', true, 'FLAG'),
+      mod('DamageTakenFromManaBeforeLife', 40),
+    ];
+    const chaosHit = simulate('poe1', { rawInputs: { ...physical(0), enemyChaosDamage: 5000 } }, ebMods);
+    expect(chaosHit.defence.maxChaosHitTaken).toBe(4100);
+    expect(chaosHit.defence.maxPhysHitTaken).toBe(6100);
+    expect(chaosHit.summary.survivesSingleHit).toBe(false);
+    expect(chaosHit.summary.pools).toMatchObject({ lifeRemaining: 0, manaRemaining: 0, esRemaining: 2000 });
+
+    const partialBypass = simulate('poe1', { rawInputs: physical(5000) }, [...ebMods, mod('CorruptedSoul', true, 'FLAG')]);
+    expect(partialBypass.defence.maxPhysHitTaken).toBe(5125);
+  });
+
+  it('keeps Boss preset tiers consistent over conflicting rawInputs and restores original enemy settings on Reset', () => {
+    const baseCfg = { enemyLevel: 84, enemyIsBoss: 'Pinnacle' as const, rawInputs: { enemyIsBoss: 'None' } };
+    const shaperPatch = buildEnemyHitConfigPatchFromPreset(
+      baseCfg.rawInputs,
+      findBossSkillPreset('poe1', 'shaper_slam')!,
+      { enemyLevel: baseCfg.enemyLevel, enemyIsBoss: baseCfg.enemyIsBoss },
+    );
+    const shaperRes = simulate('poe1', { ...baseCfg, ...shaperPatch }, []);
+    expect(shaperRes.summary.byType[1]!.enemyPenPct).toBe(3);
+
+    const atziriPatch = buildEnemyHitConfigPatchFromPreset(
+      shaperPatch.rawInputs,
+      findBossSkillPreset('poe1', 'atziri_flameblast')!,
+      { enemyLevel: shaperPatch.enemyLevel, enemyIsBoss: shaperPatch.enemyIsBoss },
+    );
+    const atziriRes = simulate('poe1', { ...baseCfg, ...shaperPatch, ...atziriPatch }, []);
+    expect(atziriRes.summary.byType[1]!.enemyPenPct).toBe(10);
+    expect(atziriRes.summary.byType[2]!.enemyPenPct).toBe(0);
+    expect(atziriRes.summary.byType[3]!.enemyPenPct).toBe(0);
+
+    const resetPatch = buildEnemyHitConfigPatchFromPreset(atziriPatch.rawInputs, null);
+    expect(resetPatch.enemyLevel).toBe(84);
+    expect(resetPatch.enemyIsBoss).toBe('Pinnacle');
+    expect(resetPatch.rawInputs?._prePresetEnemyLevel).toBeUndefined();
+    expect(resetPatch.rawInputs?.bossSkillPreset).toBeUndefined();
+  });
+
+  it('applies DotDamageTaken (Heartstopper) and models usable partial-bypass ES and MoM buffers for DoT EHP', () => {
+    const highDot = simulate('poe2', { rawInputs: physical(1000) }, [mod('DotDamageTaken', 50, 'MORE', 'Heartstopper')]);
+    expect(highDot.summary.byType[0]).toMatchObject({ dotTakenMult: 1.5, dotEhp: 2667 });
+    const lowDot = simulate('poe2', { rawInputs: physical(1000) }, [mod('DotDamageTaken', -50, 'MORE', 'Heartstopper')]);
+    expect(lowDot.summary.byType[0]).toMatchObject({ dotTakenMult: 0.5, dotEhp: 8000 });
+
+    const corruptedEs = simulate('poe1', { rawInputs: physical(1000) }, [
+      mod('EnergyShield', 2000, 'OVERRIDE'), mod('CorruptedSoul', true, 'FLAG'),
+    ]);
+    expect(corruptedEs.summary.byType[0]!.dotEhp).toBe(6000);
+
+    const momDot = simulate('poe1', { rawInputs: physical(1000) }, [
+      mod('Mana', 2000, 'OVERRIDE'), mod('DamageTakenFromManaBeforeLife', 40),
+    ]);
+    expect(momDot.summary.byType[0]!.dotEhp).toBe(6000);
+  });
+
+  it('includes crit/non-crit branch factors, localizes MORE role labels, and bounds extreme incoming hit inputs', () => {
+    const critBranch = simulate('poe1', {
+      rawInputs: { ...physical(1000), enemyCritChance: 50, enemyCritDamage: 30 },
+    }, [
+      mod('NonCriticalStrikeDamageTaken', -20, 'MORE', 'CritBranchTest'),
+      mod('DamageTakenWhenHit', -20, 'MORE', 'Item 1: Synthetic'),
+    ]);
+    const phys = critBranch.summary.byType[0]!;
+    expect(critBranch.summary.enemyCritEffect).toBeCloseTo(1.15);
+    const branchFactor = phys.multiplicativeFactors.find(f => f.id === 'crit_branch_taken');
+    expect(branchFactor?.multiplier).toBeCloseTo(1050 / 1150, 3);
+    const moreFactor = phys.multiplicativeFactors.find(f => f.source === 'Item 1: Synthetic');
+    expect(moreFactor?.labelZh).toBe('承受伤害额外修正');
+
+    const extreme = simulate('poe1', { rawInputs: physical(1e307) }, []);
+    expect(Number.isFinite(extreme.summary.totalIncomingRaw)).toBe(true);
+    expect(Number.isFinite(extreme.summary.totalMitigatedDamage)).toBe(true);
+    const serialized = JSON.stringify(extreme.summary);
+    expect(serialized).not.toContain(':null');
   });
 });

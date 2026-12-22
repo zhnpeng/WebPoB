@@ -148,4 +148,25 @@ it('replaces a custom hit with Shaper Ball and resets only the enemy hit inputs'
   });
   expect(buildEnemyHitConfigPatchFromPreset(patch.rawInputs, null)).toEqual({ rawInputs: { unrelated: true } });
   expect(previous).toHaveProperty('enemyColdPen', 1);
+
+  // Chained presets preserve and restore the original pre-preset level and boss tier on Reset.
+  const first = buildEnemyHitConfigPatchFromPreset(
+    { enemyIsBoss: 'Pinnacle', unrelated: true },
+    findBossSkillPreset('poe1', 'maven_memory_game')!,
+    { enemyLevel: 84, enemyIsBoss: 'Pinnacle' },
+  );
+  const second = buildEnemyHitConfigPatchFromPreset(
+    first.rawInputs,
+    findBossSkillPreset('poe1', 'atziri_flameblast')!,
+    { enemyLevel: first.enemyLevel, enemyIsBoss: first.enemyIsBoss },
+  );
+  expect(second.enemyLevel).toBe(80);
+  expect(second.enemyIsBoss).toBe('Guardian');
+  expect(second.rawInputs?.enemyIsBoss).toBeUndefined();
+  const reset = buildEnemyHitConfigPatchFromPreset(second.rawInputs, null);
+  expect(reset).toEqual({
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    rawInputs: { unrelated: true, enemyIsBoss: 'Pinnacle' },
+  });
 });

@@ -85,9 +85,12 @@ function mitigationSources(db: ModDB, names: string[], kind: 'INC' | 'BASE' | 'M
   return entries;
 }
 
-const roundHit = (n: number) => Math.round(n * 100) / 100;
-const roundPct = (n: number) => Math.round(n * 10) / 10;
-const roundMult = (n: number) => Math.round(n * 10000) / 10000;
+const roundHit = (n: number) => {
+  if (!Number.isFinite(n)) return 0;
+  return Math.abs(n) >= 1e12 ? Math.round(n) : Math.round(n * 100) / 100;
+};
+const roundPct = (n: number) => (Number.isFinite(n) ? Math.round(n * 10) / 10 : 0);
+const roundMult = (n: number) => (Number.isFinite(n) ? Math.round(n * 10000) / 10000 : 0);
 
 export interface RechargeOutput {
   lifeRecharge: number;
@@ -2203,7 +2206,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const value = Number(rawConfig[name] ?? fallback);
     return Number.isFinite(value) ? value : fallback;
   };
-  const boss = rawConfig.enemyIsBoss ?? cfg.enemyIsBoss;
+  const boss = rawConfig.enemyIsBoss === 'Uber' && cfg.enemyIsBoss === 'Pinnacle'
+    ? 'Uber'
+    : cfg.enemyIsBoss;
   const uber = boss === 'Uber';
   const pinnacle = boss === 'Pinnacle' || uber;
   const enemyPen = uber ? 8 : pinnacle ? 3 : 0;
@@ -2454,7 +2459,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const nightguard = allowNightguard && nightguardAbsorbsDamage && hits <= 1 &&
       esLost + (lifeLoss - runicWardLoss) <= nightguardUnreserved + 1e-9;
     return {
-      lifeAndManaDamage, nightguard,
+      lifeAndManaDamage, lifeLoss, nightguard,
       wardRemaining: isPoe1 && wardAbsorbed > 0 && !persistentWard ? 0 : wardPool - runicWardLoss,
       guardRemaining: guardPool - (afterWard - afterGuard),
       esRemaining: nightguard ? defence.energyShield : remainingEs + manaEs,
@@ -2463,17 +2468,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     };
   };
   const survives = (damage: readonly number[], hits: number, allowNightguard = true) => {
-    const { lifeAndManaDamage, nightguard } = depletePools(damage, hits, allowNightguard);
+    const { lifeLoss, nightguard } = depletePools(damage, hits, allowNightguard);
     if (nightguard) return true;
-    // Preserve the continuous damage threshold for the max-hit and EHP solvers.
-    if (!isPoe1 && wardPool > 0 && wardBypass === 0) {
-      const manaAbsorbed = Math.min(effectiveManaBuffer, lifeAndManaDamage * momPct / 100);
-      const immediateLoss = (lifeAndManaDamage - manaAbsorbed) * lifeLossMult;
-      const aboveHalf = Math.max(0, lifePool - halfLife);
-      const lifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
-      return lifeLoss <= lifePool + wardPool;
-    }
-    return lifeAndManaDamage <= lifeDamagePool + effectiveManaBuffer;
+    // Preserve the continuous damage threshold for the max-hit and EHP solvers,
+    // using the exact per-type ES and Eldritch Battery pool depletion computed above.
+    const extraWard = !isPoe1 && wardPool > 0 && wardBypass === 0 ? wardPool : 0;
+    return lifeLoss <= lifePool + extraWard + 1e-9;
   };
   const solve = (survival: (value: number) => boolean) => {
     let lower = 0;
@@ -2605,8 +2605,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   defence.maxChaosHitTaken = maxHits[4]!;
   defence.maxEleHitTaken = Math.min(...maxHits.slice(1, 4));
 
-  const incoming = types.map((type, i) => Math.max(0, inputNumber('enemy' + type + 'Damage',
-    normal && isPoe1 && i > 0 ? 0 : i === 4 ? Math.round(defaultDamage / (uber ? 4 : 2.5)) : defaultDamage)));
+  const incoming = types.map((type, i) => clamp(inputNumber('enemy' + type + 'Damage',
+    normal && isPoe1 && i > 0 ? 0 : i === 4 ? Math.round(defaultDamage / (uber ? 4 : 2.5)) : defaultDamage), 0, 1e12));
   const categoryIndex = categories.findIndex(value => value === category);
   const projectileShare = category === 'Average' ? 0.5 : category === 'Projectile' || category === 'SpellProjectile' ? 1 : 0;
   const average = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -2729,37 +2729,65 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     }
     const multiplicativeFactors: DefenceMultiplicativeFactor[] = mitigationSources(db, layer.names, 'MORE')
       .map(({ source, value, stat }, index) => ({
-        id: `more_${stat}_${index}`, source, labelEn: source, labelZh: source, labelZhTw: source,
-        multiplier: 1 + value / 100, pctDelta: value,
+        id: `more_${stat}_${index}`,
+        source,
+        labelEn: 'Less / More Damage Taken',
+        labelZh: '承受伤害额外修正',
+        labelZhTw: '承受傷害額外修正',
+        multiplier: 1 + value / 100,
+        pctDelta: value,
       }));
     const factor = (id: string, multiplier: number, labelEn: string, labelZh: string, labelZhTw: string) => {
-      if (multiplier !== 1) multiplicativeFactors.push({
-        id, labelEn, labelZh, labelZhTw, multiplier, pctDelta: roundPct((multiplier - 1) * 100),
+      if (Math.abs(multiplier - 1) > 1e-6) multiplicativeFactors.push({
+        id, labelEn, labelZh, labelZhTw, multiplier: roundMult(multiplier), pctDelta: roundPct((multiplier - 1) * 100),
       });
     };
     factor('fortify', fortifyTakenMult, 'Fortification', '护体', '護體');
     factor('guard', layer.guardMultiplier, 'Immortal Call', '不朽怒嚎', '不朽怒嚎');
     factor('wind_dancer', windDancerTaken, 'Wind Dancer', '风舞者', '風舞者');
-    // Partial suppression affects expected EHP only. The single hit uses guaranteed defences.
+    // Only guaranteed (100%) suppression enters single-hit mitigation; partial suppression
+    // affects average EHP only and must not distort the single-hit factor product.
     if (guaranteedSuppress < 1) {
       factor('spell_suppression', guaranteedSuppress, 'Spell Suppression', '法术伤害压制', '法術傷害壓制');
-    } else if (suppressionMultiplier < 1 && spellShare > 0) {
-      factor('spell_suppression', suppressionMultiplier, 'Spell Suppression (average)', '法术伤害压制（平均）', '法術傷害壓制（平均）');
     }
     factor('ally_transfer', nearestAllyTakenMult, 'Ally Damage Transfer', '友军分摊承伤', '友軍分攤承傷');
     factor('companion_redirect', companionTaken, 'Companion Damage Transfer', '伙伴分摊承伤', '夥伴分攤承傷');
+    const critBranchMult = nonCritTaken !== 1 || critTaken !== 1
+      ? (shifted[i]! > 0 && layer.damage * companionTaken > 0
+        ? unblockedDamage[i]! / (layer.damage * companionTaken)
+        : (1 - effectiveCritChance) * nonCritTaken + effectiveCritChance * critTaken)
+      : 1;
+    factor('crit_branch_taken', critBranchMult, 'Crit / Non-Crit Taken', '暴击 / 非暴击承伤修正', '暴擊 / 非暴擊承傷修正');
 
-    // DoT ignores hit-only defences, including penetration, overwhelm and armour.
+    // DoT ignores hit-only defences, including penetration, overwhelm, armour, Ward and Guard.
     const dotNames = [
       'DamageTaken', type + 'DamageTaken', 'DamageTakenOverTime', type + 'DamageTakenOverTime',
-      ...(layer.elemental ? ['ElementalDamageTaken', 'ElementalDamageTakenOverTime'] : []),
+      'DotDamageTaken', type + 'DotDamageTaken',
+      ...(layer.elemental ? ['ElementalDamageTaken', 'ElementalDamageTakenOverTime', 'ElementalDotDamageTaken'] : []),
     ];
     const dotMult = i === 4 && chaosImmune ? 0 : Math.max(0, 1 - layer.rawRes / 100) *
       (1 - clamp(layer.baseTypeDr / 100, 0, 0.9)) * Math.max(0, 1 + db.sum('INC', dotNames) / 100) * db.more(dotNames);
-    const dotPool = lifePool + (dotCannotBypassEs || esBypass[i] === 0 ? esProtectingLife : 0);
+    const dotBypass = dotCannotBypassEs ? 0 : esBypass[i]!;
+    const dotEsMult = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
+    const effectiveDotEsCap = esProtectingLife / dotEsMult;
+    const usableDotEs = dotBypass >= 1
+      ? 0
+      : dotBypass <= 0
+        ? effectiveDotEsCap
+        : Math.min(effectiveDotEsCap, lifePool * (1 - dotBypass) / dotBypass);
+    const usableDotManaEs = eldritchBattery ? esProtectingMana * (1 - dotBypass) : 0;
+    const usableDotManaPool = defence.manaUnreserved + usableDotManaEs;
+    const usableDotMana = momPct <= 0
+      ? 0
+      : momPct >= 100
+        ? usableDotManaPool
+        : Math.min(usableDotManaPool, lifePool * clamp(momPct, 0, 99) / (100 - clamp(momPct, 0, 99)));
+    const dotPool = lifePool + usableDotEs + usableDotMana;
     // Actual amounts include any separate crit/non-crit rolls and finite companion capacity.
     // A missing component uses unit damage at the reference armour DR, never added to the hit.
-    const mult = shifted[i]! > 0 ? singleHit[i]! / shifted[i]! : layer.damage * companionTaken * guaranteedSuppress;
+    const mult = shifted[i]! > 0
+      ? singleHit[i]! / shifted[i]!
+      : layer.damage * companionTaken * guaranteedSuppress * critBranchMult;
     return {
       damageType: type, incomingRaw: roundHit(enemyHit[i]!), afterShift: roundHit(shifted[i]!), shiftedOut,
       rawResistPct: layer.rawRes, enemyPenPct: layer.penetration, effectiveResistPct: layer.effectiveResist,
@@ -2774,8 +2802,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   });
   const explicitPhys = rawConfig.enemyPhysicalDamage;
   if (typeof explicitPhys === 'number' && Number.isFinite(explicitPhys) && explicitPhys > 0) {
+    const clampedPhys = clamp(explicitPhys, 0, 1e12);
     defence.physDamageReduction = shifted[0]! > 0 ? byType[0]!.totalDrPct
-      : roundPct(hitLayers(0, explicitPhys, 1).totalDr * 100);
+      : roundPct(hitLayers(0, clampedPhys, 1).totalDr * 100);
   }
   const isCustomHit = category !== 'Average' || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
     key !== 'enemyDamageType' && rawConfig[key] !== undefined);
@@ -2790,7 +2819,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     lifeBefore: lifePool, lifeRemaining, lifeRemainingPct: lifePool > 0 ? lifeRemaining / lifePool * 100 : 0,
   };
   defence.mitigationBreakdown = {
-    category, isCustomHit, presetId, byType, totalIncomingRaw, totalMitigatedDamage,
+    category, isCustomHit, presetId, enemyCritEffect: roundMult(enemyCritEffect),
+    byType, totalIncomingRaw, totalMitigatedDamage,
     overallMitigationPct: totalIncomingRaw > 0 ? roundPct((1 - totalMitigatedDamage / totalIncomingRaw) * 100) : 0,
     pools, survivesSingleHit: lifeRemaining > 0,
     weakestMaxHitType: byType.reduce((a, b) => a.maxHitTaken <= b.maxHitTaken ? a : b).damageType,

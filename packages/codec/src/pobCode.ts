@@ -1112,6 +1112,9 @@ export function buildToPobXml(build: Build): string {
     'beastCompanionIds',
     'enemyDistancePlaceholder',
     'selfCurseCount',
+    '_prePresetEnemyLevel',
+    '_prePresetEnemyIsBoss',
+    '_prePresetRawEnemyIsBoss',
   ]);
 
   setNum('enemyLevel', cfg.enemyLevel);
