@@ -14,7 +14,7 @@ import {
  *   Resistances & Caps, Max Hit, EHP, and post-pool build-enabling unique effects.
  */
 import {
-  ENEMY_HIT_RAW_INPUT_KEYS, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
+  ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
   type DefenceHitSimulationSummary, type DefenceDamageTypeBreakdown, type DefenceMitigationSourceEntry,
   type DefenceMultiplicativeFactor, type DefenceDamageType, type EnemyDamageCategory,
 } from '@webpob/core';
@@ -2206,7 +2206,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const value = Number(rawConfig[name] ?? fallback);
     return Number.isFinite(value) ? value : fallback;
   };
-  const boss = rawConfig.enemyIsBoss === 'Uber' && cfg.enemyIsBoss === 'Pinnacle'
+  const activeBossPreset = findBossSkillPreset(
+    build.game,
+    typeof rawConfig.bossSkillPreset === 'string' ? rawConfig.bossSkillPreset : undefined,
+  );
+  const boss = activeBossPreset?.isUber ||
+      ((rawConfig.enemyIsBoss === 'Uber' || rawConfig.__enemyIsUber === true) && cfg.enemyIsBoss === 'Pinnacle')
     ? 'Uber'
     : cfg.enemyIsBoss;
   const uber = boss === 'Uber';
@@ -2769,20 +2774,18 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       (1 - clamp(layer.baseTypeDr / 100, 0, 0.9)) * Math.max(0, 1 + db.sum('INC', dotNames) / 100) * db.more(dotNames);
     const dotBypass = dotCannotBypassEs ? 0 : esBypass[i]!;
     const dotEsMult = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
-    const effectiveDotEsCap = esProtectingLife / dotEsMult;
-    const usableDotEs = dotBypass >= 1
-      ? 0
-      : dotBypass <= 0
-        ? effectiveDotEsCap
-        : Math.min(effectiveDotEsCap, lifePool * (1 - dotBypass) / dotBypass);
-    const usableDotManaEs = eldritchBattery ? esProtectingMana * (1 - dotBypass) : 0;
-    const usableDotManaPool = defence.manaUnreserved + usableDotManaEs;
-    const usableDotMana = momPct <= 0
-      ? 0
-      : momPct >= 100
-        ? usableDotManaPool
-        : Math.min(usableDotManaPool, lifePool * clamp(momPct, 0, 99) / (100 - clamp(momPct, 0, 99)));
-    const dotPool = lifePool + usableDotEs + usableDotMana;
+    const dotPoolSurvives = (amount: number) => {
+      if (eldritchBattery) {
+        const manaEsSpent = Math.min(esProtectingMana, amount * (momPct / 100) * (1 - dotBypass));
+        const manaSpent = Math.min(defence.manaUnreserved, Math.max(0, amount * (momPct / 100) - manaEsSpent));
+        return amount - manaEsSpent - manaSpent <= lifePool + 1e-9;
+      }
+      const esAbsorbed = Math.min(esProtectingLife / dotEsMult, amount * (1 - dotBypass));
+      const toLifeAndMana = amount - esAbsorbed;
+      const manaSpent = Math.min(defence.manaUnreserved, toLifeAndMana * (momPct / 100));
+      return toLifeAndMana - manaSpent <= lifePool + 1e-9;
+    };
+    const dotPool = solve(dotPoolSurvives);
     // Actual amounts include any separate crit/non-crit rolls and finite companion capacity.
     // A missing component uses unit damage at the reference armour DR, never added to the hit.
     const mult = shifted[i]! > 0

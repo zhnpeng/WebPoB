@@ -227,6 +227,24 @@ describe('Incoming hit and per-type mitigation', () => {
       mod('Mana', 2000, 'OVERRIDE'), mod('DamageTakenFromManaBeforeLife', 40),
     ]);
     expect(momDot.summary.byType[0]!.dotEhp).toBe(6000);
+
+    // Combined partial ES bypass (Corrupted Soul 50%) + 40% unconditional MoM, with EB on and off.
+    for (const [eb, es, mana, expected] of [
+      [true, 1000, 100, 5100],
+      [true, 2000, 100, 5125],
+      [true, 10000, 100, 5125],
+      [false, 10000, 2000, 12000],
+    ] as const) {
+      const combined = simulate('poe1', { rawInputs: physical(1000) }, [
+        mod('Life', 4000, 'OVERRIDE'),
+        mod('EnergyShield', es, 'OVERRIDE'),
+        mod('Mana', mana, 'OVERRIDE'),
+        mod('DamageTakenFromManaBeforeLife', 40),
+        mod('CorruptedSoul', true, 'FLAG'),
+        ...(eb ? [mod('EldritchBattery', true, 'FLAG')] : []),
+      ]);
+      expect(combined.summary.byType[0]!.dotEhp).toBe(expected);
+    }
   });
 
   it('includes crit/non-crit branch factors, localizes MORE role labels, and bounds extreme incoming hit inputs', () => {

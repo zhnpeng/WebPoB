@@ -207,6 +207,11 @@ export function buildEnemyHitConfigPatchFromPreset(
   for (const key of ENEMY_HIT_RAW_INPUT_KEYS) {
     delete nextRaw[key];
   }
+  const hasSnapshot =
+    prevRaw._prePresetEnemyLevel !== undefined ||
+    prevRaw._prePresetEnemyIsBoss !== undefined ||
+    prevRaw._prePresetRawEnemyIsBoss !== undefined;
+
   if (!preset) {
     const restored: Pick<BuildConfig, 'rawInputs'> & Partial<Pick<BuildConfig, 'enemyLevel' | 'enemyIsBoss'>> = {
       rawInputs: nextRaw,
@@ -220,29 +225,44 @@ export function buildEnemyHitConfigPatchFromPreset(
       restored.enemyIsBoss = savedBoss;
     }
     if (prevRaw._prePresetRawEnemyIsBoss !== undefined) {
-      nextRaw.enemyIsBoss = prevRaw._prePresetRawEnemyIsBoss;
-    } else if (prevRaw.bossSkillPreset !== undefined) {
+      if (prevRaw._prePresetRawEnemyIsBoss === '') {
+        delete nextRaw.enemyIsBoss;
+        delete nextRaw.__enemyIsUber;
+      } else {
+        nextRaw.enemyIsBoss = prevRaw._prePresetRawEnemyIsBoss;
+        if (prevRaw._prePresetRawEnemyIsBoss === 'Uber') nextRaw.__enemyIsUber = true;
+        else delete nextRaw.__enemyIsUber;
+      }
+    } else if (prevRaw.bossSkillPreset !== undefined || prevRaw.enemyIsBoss === 'Uber') {
       delete nextRaw.enemyIsBoss;
+      delete nextRaw.__enemyIsUber;
     }
     for (const key of INTERNAL_PRESET_SAVED_KEYS) {
       delete nextRaw[key];
     }
     return restored;
   }
-  if (prevRaw._prePresetEnemyLevel === undefined && currentEnemy?.enemyLevel !== undefined) {
-    nextRaw._prePresetEnemyLevel = currentEnemy.enemyLevel;
-  }
-  if (prevRaw._prePresetEnemyIsBoss === undefined && currentEnemy?.enemyIsBoss !== undefined) {
-    nextRaw._prePresetEnemyIsBoss = currentEnemy.enemyIsBoss;
-  }
-  if (prevRaw._prePresetRawEnemyIsBoss === undefined && typeof prevRaw.enemyIsBoss === 'string' && prevRaw.enemyIsBoss !== '') {
-    nextRaw._prePresetRawEnemyIsBoss = prevRaw.enemyIsBoss;
+
+  if (!hasSnapshot) {
+    if (currentEnemy?.enemyLevel !== undefined) {
+      nextRaw._prePresetEnemyLevel = currentEnemy.enemyLevel;
+    }
+    if (currentEnemy?.enemyIsBoss !== undefined) {
+      nextRaw._prePresetEnemyIsBoss = currentEnemy.enemyIsBoss;
+    }
+    if (typeof prevRaw.enemyIsBoss === 'string' && prevRaw.enemyIsBoss !== '') {
+      nextRaw._prePresetRawEnemyIsBoss = prevRaw.enemyIsBoss;
+    } else if (currentEnemy !== undefined) {
+      nextRaw._prePresetRawEnemyIsBoss = '';
+    }
   }
   nextRaw.bossSkillPreset = preset.id;
   if (preset.isUber) {
     nextRaw.enemyIsBoss = 'Uber';
+    nextRaw.__enemyIsUber = true;
   } else {
     delete nextRaw.enemyIsBoss;
+    delete nextRaw.__enemyIsUber;
   }
   nextRaw.enemyDamageType = preset.enemyDamageType;
   nextRaw.enemyPhysicalDamage = preset.damage.Physical;

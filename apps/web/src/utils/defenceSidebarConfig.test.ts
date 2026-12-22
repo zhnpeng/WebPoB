@@ -169,4 +169,22 @@ it('replaces a custom hit with Shaper Ball and resets only the enemy hit inputs'
     enemyIsBoss: 'Pinnacle',
     rawInputs: { unrelated: true, enemyIsBoss: 'Pinnacle' },
   });
+
+  // Chained Uber -> non-Uber -> Reset when original rawInputs.enemyIsBoss was absent must NOT retain Uber.
+  const uberFirst = buildEnemyHitConfigPatchFromPreset(
+    { unrelated: true },
+    findBossSkillPreset('poe1', 'uber_shaper_slam')!,
+    { enemyLevel: 84, enemyIsBoss: 'Pinnacle' },
+  );
+  const shaperSecond = buildEnemyHitConfigPatchFromPreset(
+    uberFirst.rawInputs,
+    findBossSkillPreset('poe1', 'shaper_slam')!,
+    { enemyLevel: uberFirst.enemyLevel, enemyIsBoss: uberFirst.enemyIsBoss },
+  );
+  const resetAfterUber = buildEnemyHitConfigPatchFromPreset(shaperSecond.rawInputs, null);
+  expect(resetAfterUber).toEqual({
+    enemyLevel: 84,
+    enemyIsBoss: 'Pinnacle',
+    rawInputs: { unrelated: true },
+  });
 });

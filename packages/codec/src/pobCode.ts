@@ -1026,9 +1026,9 @@ export function buildToPobXml(build: Build): string {
   // <Config>
   const cfg = build.config;
   const poe2 = build.game === 'poe2';
-  const isUber = Boolean(cfg.rawInputs?.__enemyIsUber);
+  const isUber = Boolean(cfg.rawInputs?.__enemyIsUber) || cfg.rawInputs?.enemyIsBoss === 'Uber';
   const boss = poe2 && cfg.enemyIsBoss === 'Guardian' ? 'Boss'
-    : poe2 && cfg.enemyIsBoss === 'Pinnacle' && isUber ? 'Uber' : cfg.enemyIsBoss;
+    : cfg.enemyIsBoss === 'Pinnacle' && isUber ? 'Uber' : cfg.enemyIsBoss;
   const defaultEnemyDefences = resolveDefaultEnemyDefences(
     build.game,
     cfg.enemyIsBoss,
@@ -1115,6 +1115,7 @@ export function buildToPobXml(build: Build): string {
     '_prePresetEnemyLevel',
     '_prePresetEnemyIsBoss',
     '_prePresetRawEnemyIsBoss',
+    '__enemyIsUber',
   ]);
 
   setNum('enemyLevel', cfg.enemyLevel);

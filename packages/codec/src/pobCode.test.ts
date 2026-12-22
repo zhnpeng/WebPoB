@@ -52,6 +52,26 @@ describe('Incoming hit simulation config', () => {
     expect(restored.config.rawInputs).toMatchObject(patch.rawInputs!);
     expect(restored.config.rawInputs).not.toHaveProperty('enemyColdPen');
   });
+
+  it('preserves Uber Boss tier across PoE 1 share-code round trip without leaking internal snapshot keys', () => {
+    const build = createSamplePoe1Build();
+    const patch = buildEnemyHitConfigPatchFromPreset(
+      {},
+      findBossSkillPreset('poe1', 'uber_shaper_slam')!,
+      { enemyLevel: 84, enemyIsBoss: 'Pinnacle' },
+    );
+    Object.assign(build.config, patch);
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('<Input name="enemyIsBoss" string="Uber" />');
+    expect(xml).not.toContain('_prePreset');
+    expect(xml).not.toContain('__enemyIsUber');
+    const restored = importBuildFromCode(encodeBuildToPobCode(build)).build;
+    expect(restored.config.enemyLevel).toBe(85);
+    expect(restored.config.enemyIsBoss).toBe('Pinnacle');
+    expect(restored.config.rawInputs?.bossSkillPreset).toBe('uber_shaper_slam');
+    expect(restored.config.rawInputs?.enemyIsBoss).toBe('Uber');
+    expect(restored.config.rawInputs?.__enemyIsUber).toBe(true);
+  });
 });
 
 describe('PoE 2 planner metadata', () => {
