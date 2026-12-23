@@ -487,7 +487,7 @@ export function CalcsTab() {
   const supports = summary?.itemGrantedSupports?.filter(s => s.applied) ?? [];
 
   return (
-    <div className="h-full min-w-0 space-y-3 overflow-y-auto bg-[#0c0c0f] p-2 text-zinc-100 sm:p-3.5">
+    <div data-calcs-scroll-root="" className="h-full min-w-0 space-y-3 overflow-y-auto bg-[#0c0c0f] p-2 text-zinc-100 sm:p-3.5">
       <h2 className="sr-only">{t(locale, 'calcs.title')}</h2>
       <div data-testid="calcs-main-skill-damage" className="min-w-0 space-y-2 rounded-lg border border-[#5a4a31]/80 bg-gradient-to-b from-[#1a1714] via-[#121113] to-[#0d0d10] px-3.5 py-2.5 shadow-md text-xs text-zinc-400">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

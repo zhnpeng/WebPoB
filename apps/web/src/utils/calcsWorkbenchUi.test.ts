@@ -258,4 +258,15 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     const html = render(game, 'en', { ...damage, unit: '%', total: 75 });
     expect(html.replace(/<[^>]+>/g, '')).toContain('= 180 → Final value = 75%');
   });
+
+  it('keeps the workbench navigation sticky as a direct child of the Calcs scroll container', () => {
+    store.build = createEmptyBuild(game);
+    store.calc = calculateBuild(store.build);
+    const html = renderToStaticMarkup(createElement(CalcsTab));
+    expect(html).toContain('data-calcs-scroll-root=""');
+    expect(html).toContain('data-testid="calcs-sticky-nav"');
+    expect(html).toMatch(/data-testid="calcs-sticky-nav"[^>]*class="[^"]*\bsticky\b/);
+    expect(html).toMatch(/data-testid="calcs-section-nav"[^>]*class="[^"]*\boverflow-x-auto\b[^"]*\bwhitespace-nowrap\b/);
+    expect(html).toMatch(/data-testid="calcs-source-inspector"[^>]*class="[^"]*lg:top-\[var\(--calcs-sticky-top,6rem\)\]/);
+  });
 });
