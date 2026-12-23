@@ -16,7 +16,9 @@ const store = vi.hoisted(() => ({
   setMainSkillGroup: vi.fn(),
 }));
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
-vi.mock('../components/DefenceMitigationPanel', () => ({ DefenceMitigationPanel: () => null }));
+vi.mock(import('../components/DefenceMitigationPanel'), async importOriginal => ({
+  ...await importOriginal(), DefenceMitigationPanel: () => createElement('div'),
+}));
 
 const examples: Record<StatBreakdownSectionId, string[]> = {
   offence_hit: ['Base & Added Damage', 'Enemy Damage Taken', 'Fire Penetration & Enemy Res'],
@@ -210,6 +212,41 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
       expect(text).toContain(locale === 'zh-CN' ? '攻速与触发' : '攻速與觸發');
       expect(text).toContain(locale === 'zh-CN' ? '伤害提高' : '傷害增加');
     }
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('localizes damage splits and stacking hints inside the inspector in %s', locale => {
+    const types = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const;
+    const html = render(game, locale, { ...damage, breakdownTable: {
+      caption: '[Key|Max Hit Split]', captionZh: '[Key|最大承伤分流]', captionZhTw: '[Key|最大承傷分流]',
+      columns: [
+        { key: 'share', label: 'Share', labelZh: '占比', labelZhTw: '佔比' },
+        { key: 'taken', label: 'Taken', labelZh: '承伤', labelZhTw: '承傷', align: 'right' },
+      ],
+      rows: types.map(damageType => ({
+        id: damageType, damageType, cells: { share: '20%', taken: '[Key|123] (5% Life)' },
+      })),
+    } });
+    const inspector = html.split('data-testid="calcs-source-inspector"')[1]!.split('</aside>')[0]!;
+    const table = inspector.split('data-testid="calcs-formula-box"')[0]!.split('data-testid="calcs-breakdown-table"')[1]!;
+    expect(table).toContain('overflow-x-auto');
+    expect(table).not.toContain('[Key|');
+    const text = table.slice(table.indexOf('<table'), table.indexOf('</table>')).replace(/<[^>]+>/g, '');
+    expect(text).toContain({ en: 'Max Hit SplitShareTaken', 'zh-CN': '最大承伤分流占比承伤', 'zh-TW': '最大承傷分流佔比承傷' }[locale]);
+    expect(text).toContain(locale === 'en' ? '123 (5% Life)' : '123 (5% 生命)');
+    expect(text).not.toMatch(locale === 'en' ? /[\u3400-\u9fff]/ : /[a-z]/i);
+    const names = { en: types, 'zh-CN': ['物理', '火焰', '冰霜', '闪电', '混沌'], 'zh-TW': ['物理', '火焰', '冰冷', '閃電', '混沌'] }[locale];
+    const tones = ['zinc-200', 'orange-400', 'sky-400', 'amber-300', 'purple-400'];
+    names.forEach((name, i) => expect(table).toContain(`text-${tones[i]}">20% → ${name}</td>`));
+    const hints = {
+      en: ['sums additively', 'one additive pool', 'multiplies independently'],
+      'zh-CN': ['同池直接相加', '同一加算池内相加减', '独立乘区逐项相乘'],
+      'zh-TW': ['同池直接相加', '同一加算池內相加減', '獨立乘區逐項相乘'],
+    }[locale];
+    ['base', 'inc', 'more'].forEach((type, i) => {
+      const button = inspector.split(`data-testid="source-type-filter-${type}"`)[1]!.split('>')[0]!;
+      expect(button.match(/title="([^"]+)"/)?.[1]).toContain(hints[i]);
+    });
+    expect(render(game, locale, damage)).not.toContain('calcs-breakdown-table');
   });
 
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('preserves explicit step order, operators and formatted values in %s', locale => {

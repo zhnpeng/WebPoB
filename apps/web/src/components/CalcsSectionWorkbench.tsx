@@ -9,8 +9,10 @@ import {
   type ModType,
   type StatBreakdownRow,
   type StatBreakdownSectionId,
+  type StatBreakdownTable,
 } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
+import { typeName as damageTypeName } from './DefenceMitigationPanel';
 import {
   classifyBreakdownSourceCategory,
   extractBreakdownSortValue,
@@ -116,6 +118,7 @@ function totalValue(row: StatBreakdownRow, locale: Locale) {
 }
 
 const elementColors = {
+  Physical: 'text-zinc-200',
   Fire: 'text-orange-400',
   Cold: 'text-sky-400',
   Lightning: 'text-amber-300',
@@ -162,6 +165,42 @@ function SectionSummary({ id, stats, locale }: { id: Section; stats: StatBreakdo
   }
   const primary = stats.find(row => primaryStats[id]?.test(row.label)) ?? stats[0]!;
   return <span title={localizedLabel(locale, primary)}>{totalValue(primary, locale)}</span>;
+}
+
+function BreakdownTable({ table, locale }: { table: StatBreakdownTable; locale: Locale }) {
+  return (
+    <div data-testid="calcs-breakdown-table" className="overflow-x-auto rounded border border-[#3d3322] bg-[#0c0c0f] text-[11px] tabular-nums">
+      <table className="w-full min-w-0 border-collapse">
+        <caption className="border-b border-[#3d3322]/80 px-2.5 py-1.5 text-left text-[11px] font-semibold text-[#d8c194]">
+          {stripPoe2ClientKeyMarkup(uiText(locale, table.captionZh, table.caption, table.captionZhTw))}
+        </caption>
+        <thead className="text-zinc-400">
+          <tr>
+            {table.columns.map(col => (
+              <th key={col.key} scope="col" className={`px-2 py-1 font-medium ${col.align === 'right' ? 'text-right' : 'text-left'}`}>
+                {localizedLabel(locale, col)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="text-zinc-200">
+          {table.rows.map(row => (
+            <tr key={row.id} className="border-t border-zinc-800/80">
+              {table.columns.map((col, index) => {
+                const type = index === 0 && row.damageType;
+                const value = stripPoe2ClientKeyMarkup(localizeBreakdownValue(row.cells[col.key] ?? '', locale));
+                return (
+                  <td key={col.key} className={`whitespace-nowrap px-2 py-1 ${col.align === 'right' ? 'text-right' : 'text-left'} ${type ? elementColors[type] : 'font-mono tabular-nums'}`}>
+                    {type ? `${value} → ${damageTypeName(locale, type)}` : value}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function FormulaBox({ row, locale }: { row: StatBreakdownRow; locale: Locale }) {
@@ -214,6 +253,11 @@ const originNames: Record<Origin, Translation> = {
 } as const;
 const origins = Object.keys(originNames) as Origin[];
 const typeOrder: ModType[] = ['OVERRIDE', 'MORE', 'INC', 'BASE', 'FLAG', 'LIST', 'MAX'];
+const stackingHints: Partial<Record<ModType, Translation>> = {
+  BASE: ['基础值：同池直接相加（受机制上限约束）', 'Base: sums additively within the same mechanic pool (subject to caps)', '基礎值：同池直接相加（受機制上限約束）'],
+  INC: ['提高/降低：所有同类百分比在同一加算池内相加减', 'Increased/Reduced: all matching % modifiers sum together in one additive pool', '增加/減少：所有同類百分比在同一加算池內相加減'],
+  MORE: ['总增/额外降低：不可相加，每一条作为独立乘区逐项相乘', 'More/Less: never sums; each modifier multiplies independently', '更多/額外降低：不可相加，每一條作為獨立乘區逐項相乘'],
+};
 
 function originOf(src: Source): Origin {
   if (src.nodeId != null) return 'tree';
@@ -311,9 +355,11 @@ function Provenance({ row, grouped, byImpact, ...props }: SourceProps & {
       <div className={segmented} data-testid="breakdown-source-type-filters">
         {(['all', ...typeOrder] as const).map(id => {
           const count = id === 'all' ? row.sources.length : counts.get(id);
+          const hint = id === 'all' ? undefined : stackingHints[id];
           return !!count && (
             <button type="button" key={id} className={segment} aria-pressed={id === type}
               data-testid={`source-type-filter-${id.toLowerCase()}`}
+              title={hint && uiText(locale, ...hint)}
               onClick={() => { setType(id); setOrigin('all'); }}>
               {id === 'all' ? uiText(locale, '全部类型', 'All Types', '全部類型') : localizeBreakdownModType(id, locale)} ({count})
             </button>
@@ -741,6 +787,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
                 {grouped ? uiText(locale, '分组视图', 'Grouped', '分組檢視') : uiText(locale, '平铺排序', 'Flat', '平鋪排序')}
               </button>
             </div>
+            {selectedRow.breakdownTable && <BreakdownTable table={selectedRow.breakdownTable} locale={locale} />}
             <FormulaBox row={selectedRow} locale={locale} />
             {(selectedRow.note || selectedRow.noteZh) && (
               <p data-testid="breakdown-selected-note" className="border-l-2 border-[#c8a96e]/70 pl-2 text-[11px] leading-relaxed text-zinc-400">

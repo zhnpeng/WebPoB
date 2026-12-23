@@ -223,10 +223,99 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     checkLocale(drawer, locale);
     expect(drawer).toContain({ en: 'Fortify', 'zh-CN': '护体', 'zh-TW': '護體' }[locale]);
     expect(drawer).toContain({ en: 'Taunt', 'zh-CN': '嘲讽', 'zh-TW': '嘲諷' }[locale]);
-    expect(drawer).toContain('-20% ×0.80');
+    expect(drawer).toContain('-20% · ×0.80');
+    expect(drawer).toContain({ en: 'Total shifted out 90% / 100%', 'zh-CN': '合计转出 90% / 100%', 'zh-TW': '合計轉出 90% / 100%' }[locale]);
     expect(drawer).toContain('7,213');
     expect(drawer).toMatch(/Endurance Charges|耐力球/);
     expect(drawer).toContain('+12%');
+  });
+
+  it.each(locales)('shows only active buffers with localized rules, hit impacts and provenance in %s', locale => {
+    const summary = simulation();
+    expect(render(locale, summary)).not.toContain('calcs-defence-buffers');
+    summary.activeBuffers = [];
+    expect(render(locale, summary)).not.toContain('calcs-defence-buffers');
+    summary.activeBuffers = [
+      { id: 'guard', kind: 'guard', stacking: 'buffer', labelEn: '[Key|Guard]', labelZh: '[Key|守护]', labelZhTw: '[Key|守護]',
+        value: '75% · 5,000', hitImpactEn: '[Key|Absorbs 186]', hitImpactZh: '[Key|本击分担 186]', hitImpactZhTw: '[Key|本擊分擔 186]',
+        sources: [{ source: 'Custom Modifiers', value: 75, type: 'BASE' }] },
+      { id: 'mom', kind: 'mom', stacking: 'additive_capped', labelEn: 'Mind over Matter', labelZh: '心灵升华', labelZhTw: '心靈昇華',
+        value: '30% · 1,240', hitImpactEn: 'Mana spent 125', hitImpactZh: '消耗魔力 125', hitImpactZhTw: '消耗魔力 125' },
+      { id: 'prevent', kind: 'prevented_life_loss', stacking: 'multiplicative', labelEn: 'Prevented Life Loss',
+        labelZh: '阻止生命损失', labelZhTw: '阻止生命損失', value: '40% (−186/s)' },
+      { id: 'recoup', kind: 'recoup', stacking: 'additive_signed', labelEn: 'Recoup', labelZh: '补偿', labelZhTw: '補償', value: '24%' },
+    ];
+    const html = render(locale, summary);
+    const strip = html.slice(html.indexOf('calcs-defence-buffers'), html.indexOf('calcs-mitigation-waterfall'));
+    expect(strip).not.toContain('[Key|');
+    const expected = {
+      en: ['Guard', 'Pool Buffer', 'Absorbs 186', 'Custom Modifiers', 'Mind over Matter', 'Additive (Capped)', 'Mana spent 125',
+        'Prevented Life Loss', 'Multiplicative', '−186/s', 'Recoup', '>Additive<'],
+      'zh-CN': ['守护', '护盾/分流缓冲', '本击分担 186', '自定义词缀', '心灵升华', '同池加法', '消耗魔力 125',
+        '阻止生命损失', '独立乘算', '−186/秒', '补偿', '同池加减'],
+      'zh-TW': ['守護', '護盾/分流緩衝', '本擊分擔 186', '自訂詞綴', '心靈昇華', '同池加法', '消耗魔力 125',
+        '阻止生命損失', '獨立乘算', '−186/秒', '補償', '同池加減'],
+    }[locale];
+    for (const label of [...expected, '75% · 5,000', '30% · 1,240', '24%']) expect(strip).toContain(label);
+  });
+
+  it.each(locales)('expands the dominant shifted hit with its capped layers and reverse max hit in %s', locale => {
+    const summary = simulation();
+    const lightning = summary.byType[3]!;
+    Object.assign(lightning, {
+      appliedArmourPct: 100, appliedArmour: 50000, armourDrPct: 82.2, additionalDrPct: 40, uncappedDrPct: 122.2,
+      totalDrPct: 90, totalTakenMult: 0.01, finalTaken: 50, maxHitTaken: 50000,
+    });
+    lightning.maxHitBreakdown = {
+      usedPool: 5000, overallTakenMult: 0.1, enemyDamageMult: 1,
+      splits: [
+        { toType: 'Cold', sharePct: 20, usablePool: 5000, incomingAtMax: 10000, armourDrAtMaxPct: 0, totalDrAtMaxPct: 0,
+          takenMultAtMax: 0.3, takenAtMax: 3000 },
+        { toType: 'Lightning', sharePct: 80, usablePool: 5000, incomingAtMax: 40000, armourDrAtMaxPct: 10, totalDrAtMaxPct: 50,
+          takenMultAtMax: 0.05, takenAtMax: 2000 },
+      ],
+    };
+    const html = render(locale, summary);
+    const layers = html.split('data-testid="calcs-mitigation-layers"')[1]!;
+    expect(layers.match(/aria-expanded="true"/g)).toHaveLength(1);
+    expect(layers).toMatch(/calcs-mitigation-row-lightning[^]*?aria-expanded="true"/);
+    const details = layers.split('data-testid="calcs-mitigation-formula"')[1]!;
+    const labels = {
+      en: ['Lightning · Damage equation', 'Shifted in +5,000', 'Additive · Cap 100%', 'Armour + Add. DR Additive · Cap 90%',
+        '100% Armour applies', 'Uncapped 122.2% → Capped 90%', 'Resistance −4,500', 'Armour + DR −450', 'Additive Sum', 'Independent Multiplicative'],
+      'zh-CN': ['闪电 · 承伤公式', '转入 +5,000', '同池加法 · 上限 100%', '护甲+额外减伤同池加法 · 上限 90%',
+        '护甲套用比例 100%', '未封顶合计 122.2% → 封顶 90%', '抗性挡伤 −4,500', '减伤挡伤 −450', '同池加减', '不可相加 · 逐项相乘'],
+      'zh-TW': ['閃電 · 承傷公式', '轉入 +5,000', '同池加法 · 上限 100%', '護甲+額外減傷同池加法 · 上限 90%',
+        '護甲套用比例 100%', '未封頂合計 122.2% → 封頂 90%', '抗性擋傷 −4,500', '減傷擋傷 −450', '同池加減', '不可相加 · 逐項相乘'],
+    }[locale];
+    for (const label of labels) expect(details).toContain(label);
+    expect(details).not.toContain('[Key|');
+    const reverse = details.split('data-testid="calcs-maxhit-reverse-table"')[1]!.split('</footer>')[0]!;
+    expect(reverse).toContain('overflow-x-auto');
+    expect(reverse).toContain({ en: '20% → Cold', 'zh-CN': '20% → 冰霜', 'zh-TW': '20% → 冰冷' }[locale]);
+    expect(reverse).toContain({ en: '80% → Lightning', 'zh-CN': '80% → 闪电', 'zh-TW': '80% → 閃電' }[locale]);
+    for (const value of ['5,000', '40,000', '10% / 50%', '×0.050', '2,000']) expect(reverse).toContain(value);
+    expect(reverse.replace(/<[^>]+>/g, '')).toContain({
+      en: 'Total Pool Used 5,000 ÷ Overall Taken Multiplier ×0.1000 = Max Hit 50,000',
+      'zh-CN': '动用总承受池 5,000 ÷ 综合承伤倍率 ×0.1000 = 最大单次承伤 50,000',
+      'zh-TW': '動用總承受池 5,000 ÷ 綜合承傷倍率 ×0.1000 = 最大單次承傷 50,000',
+    }[locale]);
+    lightning.maxHitBreakdown.enemyDamageMult = 0.8;
+    lightning.maxHitTaken = 62500;
+    expect(render(locale, summary)).toContain('×0.8000 = ');
+    lightning.maxHitBreakdown.splits = [];
+    expect(render(locale, summary)).not.toContain('calcs-maxhit-reverse-table');
+  });
+
+  it('prefers the first equal hit and explains when armour stops applying to physical hits', () => {
+    const summary = simulation();
+    for (const row of summary.byType) row.afterShift = 1000;
+    Object.assign(summary.byType[0]!, { appliedArmourPct: 0, appliedArmour: 0, armourDrPct: 0, uncappedDrPct: 12 });
+    const html = render('en', summary);
+    expect(html).toContain('Physical · Damage equation');
+    expect(html).toContain('0% Armour applies');
+    expect(html).not.toContain('Uncapped');
+    expect(html).not.toContain('calcs-maxhit-reverse-table');
   });
 
   it('flags amplified hits and gives small nonzero hits a visible bar', () => {
