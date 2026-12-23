@@ -26,7 +26,8 @@ function simulate(game: GameId, config: Partial<BuildConfig>, mods: Mod[] = [], 
     rawInputs: { enemyCritChance: 0, ...config.rawInputs },
   };
   const setup = runCalcSetup(build);
-  setup.db.addMods([mod('Life', 4000, 'OVERRIDE'), ...mods]);
+  const hasLifeOverride = mods.some(m => m.name === 'Life' && m.type === 'OVERRIDE');
+  setup.db.addMods([...(hasLifeOverride ? [] : [mod('Life', 4000, 'OVERRIDE')]), ...mods]);
   if (enemyMods.length) setup.auraEnemyDb.addMods(enemyMods);
   const ruleset = armourFormulaFactor ? { ...setup.ruleset, armourFormulaFactor } : setup.ruleset;
   const def = runCalcDefence(build, { ...setup, ruleset });
@@ -741,6 +742,51 @@ describe('Survive Lab stress inputs', () => {
         expect(physRow.breakdownTable?.rows[0]?.cells.pool).toBe('≥ 1T');
         expect(JSON.stringify(allRows.map(r => [r.formulaSteps, r.breakdownTable]))).not.toContain('1,000,000,000,000');
       }
+
+      // Runic Ward depletes once on hit #1 and must not be double-counted via Nightguard step batching.
+      const runicWardNg = simulate(
+        'poe2',
+        { rawInputs: { ...physical(600), enemyCritChance: 0 } },
+        [
+          mod('Life', 500, 'OVERRIDE'),
+          mod('Ward', 100, 'OVERRIDE'),
+          mod('Nightguard', 1000),
+          mod('NightguardAbsorbsDamage', true, 'FLAG'),
+        ],
+      );
+      expect(runicWardNg.defence.effectiveHitPool).toBe(1100);
+
+      // Finite Nightguard pools across the 1e8 simulation cutoff stay exact without triggering a false 1e12 ceiling,
+      // while pools whose true lower bound reaches 1e12 cap cleanly at 1e12.
+      const finiteNg100m = simulate(
+        'poe2',
+        { rawInputs: { ...physical(1000), enemyCritChance: 0 } },
+        [mod('Nightguard', 1e8), mod('NightguardAbsorbsDamage', true, 'FLAG')],
+      );
+      expect(finiteNg100m.defence.effectiveHitPool).toBe(100_004_000);
+      expect(
+        finiteNg100m.rows().find(r => r.label === 'Effective Hit Pool')?.formulaSteps?.some(s => s.id === 'capped_status'),
+      ).toBe(false);
+
+      const finiteNg500b = simulate(
+        'poe2',
+        { rawInputs: { ...physical(1000), enemyCritChance: 0 } },
+        [mod('Nightguard', 5e11), mod('NightguardAbsorbsDamage', true, 'FLAG')],
+      );
+      expect(finiteNg500b.defence.effectiveHitPool).toBe(500_000_004_000);
+      expect(
+        finiteNg500b.rows().find(r => r.label === 'Effective Hit Pool')?.formulaSteps?.some(s => s.id === 'capped_status'),
+      ).toBe(false);
+
+      const ceilingNg1t = simulate(
+        'poe2',
+        { rawInputs: { ...physical(1000), enemyCritChance: 0 } },
+        [mod('Nightguard', 1e12), mod('NightguardAbsorbsDamage', true, 'FLAG')],
+      );
+      expect(ceilingNg1t.defence.effectiveHitPool).toBe(1e12);
+      expect(
+        ceilingNg1t.rows().find(r => r.label === 'Effective Hit Pool')?.formulaSteps?.find(s => s.id === 'capped_status')?.value,
+      ).toBe('≥ 1T');
     }
   });
 });
