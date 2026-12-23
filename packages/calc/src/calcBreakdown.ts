@@ -16,6 +16,8 @@ import {
   type StatBreakdownRow,
   type StatBreakdownSectionId,
   type StatBreakdownFormulaStep,
+  type StatBreakdownTable,
+  type MaxHitReverseBreakdown,
 } from '@webpob/core';
 import {
   findMutuallyExclusiveMultipleChoiceOptionIds,
@@ -44,6 +46,43 @@ import { elementalAvoidStats, SELF_SHOCK_EFFECT_STATS, SHOCK_AVOID_STATS, SHOCK_
 import { evaluateModTags } from './modTagEval.js';
 
 type Sources = StatBreakdownRow['sources'];
+const formatHit = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format;
+
+function maxHitTable(mb: MaxHitReverseBreakdown): StatBreakdownTable {
+  return {
+    caption: 'Reverse Max-Hit Split (PoB)', captionZh: '最大单次承伤反向分流拆解', captionZhTw: '最大單次承傷反向分流拆解',
+    columns: [
+      { key: 'split', label: 'Split', labelZh: '分流去向', labelZhTw: '分流去向', align: 'left' },
+      { key: 'pool', label: 'Pool', labelZh: '可用承受池', labelZhTw: '可用承受池', align: 'right' },
+      { key: 'incoming', label: 'Incoming', labelZh: '分流来伤', labelZhTw: '分流來傷', align: 'right' },
+      { key: 'mult', label: 'Mult', labelZh: '承伤倍率', labelZhTw: '承傷倍率', align: 'right' },
+      { key: 'taken', label: 'Taken', labelZh: '实际扣池', labelZhTw: '實際扣池', align: 'right' },
+    ],
+    rows: mb.splits.map(s => ({
+      id: s.toType, damageType: s.toType,
+      cells: {
+        split: s.sharePct + '%', pool: formatHit(s.usablePool), incoming: formatHit(s.incomingAtMax),
+        mult: '×' + s.takenMultAtMax.toFixed(3), taken: formatHit(s.takenAtMax),
+      },
+    })),
+  };
+}
+
+function maxHitSteps(maxHit: number, mb?: MaxHitReverseBreakdown): StatBreakdownFormulaStep[] {
+  const steps: StatBreakdownFormulaStep[] = [];
+  if (mb) {
+    steps.push(
+      step('used_pool', 'Used Hit Pool', '动用总承受池', '動用總承受池', formatHit(mb.usedPool)),
+      step('taken_mult', 'Combined Taken Mult', '综合承伤倍率', '綜合承傷倍率', '×' + mb.overallTakenMult.toFixed(4), '÷'),
+    );
+    if (Math.abs(mb.enemyDamageMult - 1) > 1e-4) {
+      steps.push(step('enemy_mult', 'Enemy Damage Mult', '敌方伤害倍率', '敵方傷害倍率', '×' + mb.enemyDamageMult.toFixed(4), '÷'));
+    }
+  }
+  steps.push(step('max_hit', 'Max Survivable Hit', '最大可承受单次击中', '最大可承受單次擊中', formatHit(maxHit), '='));
+  return steps;
+}
+
 const resultStep = (value: number) => step('total', 'Total', '合计', '合計', value, '=');
 const reservedSteps = (max: number, reserved: number, available: number) => [
   step('max', 'Maximum', '最大值', '最大值', max),
@@ -391,19 +430,67 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       step('avoidance', 'Avoidance', '避免承伤', '避免承傷', sim.enemyMissChancePct + '%', '→'),
       step('hits', 'Expected Hits', '预计击中次数', '預計擊中次數', sim.expectedHitsBeforeDeath ?? 0, '→'),
     ]);
+  const poolSources = (sim.activeBuffers ?? [])
+    .filter(b => ['guard', 'mom', 'ward', 'prevented_life_loss'].includes(b.kind))
+    .flatMap(b => b.sources ?? []);
+  const destinationSources = new Map(sim.byType.map(dest => {
+    const type = dest.damageType;
+    const elemental = type !== 'Physical' && type !== 'Chaos';
+    const stats: string[] = [];
+    if (type !== 'Physical' && !db.flag('SelfIgnore' + type + 'Resistance') &&
+      !(type === 'Lightning' && db.flag('DoryanisPrototype'))) {
+      stats.push(type + 'Resist', type + 'ResistMax', 'AllMaxResist', 'AllResistMaxOverride');
+      if (elemental) stats.push('ElementalResist');
+    }
+    if (dest.appliedArmourPct) {
+      if (type === 'Physical' && build.game === 'poe1' && db.flag(['PhysicalReductionBasedOnWard', 'BlackScytheTraining'])) {
+        stats.push('Ward', 'PhysicalReductionBasedOnWardPercent');
+      } else {
+        stats.push('Armour', 'ArmourDefendPct', 'ArmourAppliesTo' + type + 'DamageTaken');
+        if (elemental) stats.push('ArmourAppliesToEle', 'ArmourAppliesToElementalPct');
+        if (type === 'Chaos' && build.game === 'poe2') stats.push('ArmourAppliesToChaosDamage');
+      }
+    }
+    const entries: Sources = db.calcStat(stats).sources
+      .filter(s => s.value !== 0)
+      .map(s => ({ ...s, type: 'BASE' }));
+    entries.push(...dest.additionalDrSources, ...dest.additiveTakenSources);
+    for (const factor of dest.multiplicativeFactors) {
+      entries.push({ source: factor.source ?? 'Config: ' + factor.labelEn, type: 'MORE', value: factor.pctDelta });
+    }
+    return [type, entries] as const;
+  }));
   for (const row of sim.byType) {
     const name = row.damageType;
     const [zh, tw] = damageNames[name];
-    const contributors: Sources = [...row.additionalDrSources, ...row.additiveTakenSources,
-      ...row.shiftedOut.flatMap(shift => shift.sources)].map(s => ({ source: s.source, type: 'FLAG', value: s.value + '%' }));
-    for (const factor of row.multiplicativeFactors) {
-      contributors.push({ source: factor.source ?? 'Config: ' + factor.labelEn, type: 'FLAG', value: '×' + factor.multiplier });
+    const mb = row.maxHitBreakdown;
+    const destinations = mb ? mb.splits.filter(s => s.sharePct > 0).map(s => s.toType) : [name];
+    const contributors: Sources = [];
+    const seen = new Set<string>();
+    let incPct = 0;
+    let moreMultiplier = 1;
+    for (const s of [
+      ...row.shiftedOut.flatMap(shift => shift.sources),
+      ...destinations.flatMap(type => destinationSources.get(type) ?? []),
+      ...poolSources,
+    ]) {
+      const key = JSON.stringify([s.source, s.type, s.value]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      contributors.push(s);
+      if (s.type === 'INC') incPct += Number(s.value);
+      if (s.type === 'MORE') moreMultiplier *= 1 + Number(s.value) / 100;
     }
-    add('def_damage_taken', name + ' Max Hit', '最大' + zh + '单次承伤', '最大' + tw + '單次承傷',
-      row.maxHitTaken, '', contributors, [
-        ...(row.formulaSteps ?? []).map(s => ({ ...s, id: 'hit_' + s.id })),
-        step('maxHit', 'Non-Crit Threshold', '非暴击承伤上限', '非暴擊承傷上限', row.maxHitTaken, '→'),
-      ]);
+    // Normalize the generic scaling fields for inspector consumers. The threshold itself
+    // is solved jointly across destinations and explained by the reverse equation.
+    const scale = Math.max(0, 1 + incPct / 100) * moreMultiplier;
+    defenceRows.push({
+      category: 'defence', section: 'def_damage_taken', unit: '',
+      label: name + ' Max Hit', labelZh: '最大' + zh + '单次承伤', labelZhTw: '最大' + tw + '單次承傷',
+      base: scale > 0 ? row.maxHitTaken / scale : row.maxHitTaken, incPct, moreMultiplier,
+      total: row.maxHitTaken, sources: contributors, formulaSteps: maxHitSteps(row.maxHitTaken, mb),
+      ...(mb && Number.isFinite(row.maxHitTaken) && { breakdownTable: maxHitTable(mb) }),
+    });
     const dotNames = ['DamageTaken', name + 'DamageTaken', 'DotDamageTaken', name + 'DotDamageTaken',
       'DamageTakenOverTime', name + 'DamageTakenOverTime', ...(name !== 'Chaos' && name !== 'Physical'
         ? ['ElementalDamageTaken', 'ElementalDotDamageTaken', 'ElementalDamageTakenOverTime'] : [])];

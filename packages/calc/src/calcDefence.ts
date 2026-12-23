@@ -17,6 +17,7 @@ import {
   ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, resolvePresetDamageForRollMode, type MultiHitSimulationStep, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
   type DefenceHitSimulationSummary, type DefenceDamageTypeBreakdown, type DefenceMitigationSourceEntry,
   type DefenceMultiplicativeFactor, type DefenceDamageType, type EnemyDamageCategory,
+  type MaxHitSplitRow, type DefenceActiveBufferItem,
 } from '@webpob/core';
 import { getGameRuntimeConstants, getGemById } from '@webpob/data';
 import { applyPlayerStress, elementalAvoidStats, SHOCK_AVOID_STATS } from './setupConfigAndCharges.js';
@@ -97,6 +98,13 @@ const roundHit = (n: number) => {
 };
 const roundPct = (n: number) => (Number.isFinite(n) ? Math.round(n * 10) / 10 : 0);
 const roundMult = (n: number) => (Number.isFinite(n) ? Math.round(n * 10000) / 10000 : 0);
+const formatPool = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format;
+
+function absorbedImpact(amount: number) {
+  if (amount <= 0) return {};
+  const value = formatPool(amount);
+  return { hitImpactEn: 'Absorbs ' + value, hitImpactZh: '本击分担 ' + value, hitImpactZhTw: '本擊分擔 ' + value };
+}
 
 export interface RechargeOutput {
   lifeRecharge: number;
@@ -2287,17 +2295,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? Math.max(0, evasion * db.sum('BASE', 'EvasionAppliesToChaosDamageTaken') / 100) : 0;
   const typeArmourPct = types.map(type => db.sum('BASE', 'ArmourAppliesTo' + type + 'DamageTaken'));
   const useTypedArmour = (i: number) => !isPoe1 && i > 0 && typeArmourPct[i]! > 0;
-  const appliedArmourByType = types.map((_, i) => {
-    if (i === 0 && physWardBased) return ward * physWardMult;
+  const appliedArmourPctByType = types.map((_, i) => {
+    if (i === 0 && physWardBased) return physWardMult * 100;
     const pct = i === 0
       ? (armourDoesNotApplyToPhys ? 0 : 100)
       : (i < 4 ? armourAppliesToElePct : 0) +
         typeArmourPct[i]! +
         (!isPoe1 && i === 4 ? db.sum('BASE', 'ArmourAppliesToChaosDamage') : 0) +
         (i === 1 && db.flag('DoryanisPrototype') ? 100 : 0);
-    return effectiveDefendArmour * (isPoe1 ? clamp(pct, 0, 100) : Math.max(0, pct)) / 100 +
-      (i === 4 ? evasionAsChaosArmour : 0);
+    return isPoe1 ? clamp(pct, 0, 100) : Math.max(0, pct);
   });
+  const appliedArmourByType = appliedArmourPctByType.map((pct, i) =>
+    i === 0 && physWardBased ? ward * physWardMult
+      : effectiveDefendArmour * pct / 100 + (i === 4 ? evasionAsChaosArmour : 0));
   const guardGems = isPoe1 && cfg.activeGuardSkill === undefined ? build.skills
     .filter(group => group.enabled)
     .flatMap(group => group.gems)
@@ -2808,15 +2818,36 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const companionTaken = companionMultiplier(layers.reduce((sum, layer, i) =>
     sum + (shifted[i]! > 0 ? layer.damage : 0), 0));
   const displayOrder = [0, 3, 2, 1, 4] as const;
+  // Solve each post-mitigation pool once. Split branches share these resources.
+  const typeUsablePools = types.map((_, j) =>
+    roundHit(solve(d => survives(types.map((__, k) => k === j ? d : 0), 1))));
   const dotPools = { Physical: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
   const byType = displayOrder.map((i): DefenceDamageTypeBreakdown => {
     const type = types[i];
     const layer = layers[i]!;
+    // Armour and finite redirects depend on hit size, so replay the entire non-crit threshold.
+    const enemyMult = enemyDamageMults[i] ?? 1;
+    const rawAtMax = maxHits[i]! * enemyMult;
+    const shiftedAtMax = shiftDamage(types.map((_, k) => k === i ? rawAtMax : 0));
+    const mitigatedAtMax = mitigate(shiftedAtMax, guaranteedSuppress, true).map(d => d * nonCritTaken);
+    const usedPool = mitigatedAtMax.reduce((sum, damage) => sum + damage, 0);
+    const splits: MaxHitSplitRow[] = [];
     const shiftedOut: DefenceDamageTypeBreakdown['shiftedOut'] = [];
     for (const j of displayOrder) {
       const pct = conversion[i]![j]! * 100;
-      if (j === i || pct <= 0) continue;
+      if (pct <= 0) continue;
       const to = types[j];
+      const incomingAtMax = shiftedAtMax[j]!;
+      const takenAtMax = mitigatedAtMax[j]!;
+      const layerAtMax = hitLayers(j, incomingAtMax, guaranteedSuppress, true);
+      splits.push({
+        toType: to, sharePct: roundPct(pct), usablePool: typeUsablePools[j]!,
+        incomingAtMax: roundHit(incomingAtMax), takenAtMax: roundHit(takenAtMax),
+        armourDrAtMaxPct: roundPct(layerAtMax.armourReduction * 100),
+        totalDrAtMaxPct: roundPct(layerAtMax.totalDr * 100),
+        takenMultAtMax: incomingAtMax > 0 ? roundMult(takenAtMax / incomingAtMax) : 0,
+      });
+      if (j === i) continue;
       const stats = shiftStats(type, to);
       if (layer.elemental && j === 4) stats.push('EleTakenAsChaos');
       if (i === 0 && j > 0 && j < 4) stats.push('PhysicalDamageTakenAsRandomElement');
@@ -2901,7 +2932,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       ],
       damageType: type, incomingRaw: roundHit(enemyHit[i]!), afterShift: roundHit(shifted[i]!), shiftedOut,
       rawResistPct: layer.rawRes, enemyPenPct: layer.penetration, effectiveResistPct: layer.effectiveResist,
-      appliedArmour: Math.round(layer.appliedArmour), armourDrPct: roundPct(layer.armourReduction * 100),
+      appliedArmour: Math.round(layer.appliedArmour), appliedArmourPct: roundPct(appliedArmourPctByType[i]!),
+      armourDrPct: roundPct(layer.armourReduction * 100), uncappedDrPct: roundPct(layer.armourReduction * 100 + layer.baseTypeDr),
       additionalDrPct: roundPct(layer.baseTypeDr), additionalDrSources: mitigationSources(db, layer.drStats, 'BASE'),
       enemyOverwhelmPct: layer.overwhelm * 100, totalDrPct: roundPct(layer.totalDr * 100),
       additiveTakenIncPct: roundPct(layer.additive), additiveTakenSources: mitigationSources(db, layer.names, 'INC'),
@@ -2909,6 +2941,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       effectiveMaxHitTaken: critMode === 'Always' && effectiveCritChance > 0
         ? solveMaxHit(i, critTaken, enemyCriticalMultiplier) : maxHits[i]!,
       maxHitTaken: maxHits[i]!, dotTakenMult: roundMult(dotMult),
+      maxHitBreakdown: {
+        usedPool: roundHit(usedPool), overallTakenMult: rawAtMax > 0 ? roundMult(usedPool / rawAtMax) : 0,
+        enemyDamageMult: roundMult(enemyMult), splits,
+      },
       dotEhp: Math.round(Math.min(1e9, dotPool / Math.max(1e-6, dotMult))),
     };
   });
@@ -2960,7 +2996,107 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     esBefore: defence.energyShield, esRemaining, manaBefore: defence.manaUnreserved, manaRemaining,
     lifeBefore: lifePool, lifeRemaining, lifeRemainingPct: lifePool > 0 ? lifeRemaining / lifePool * 100 : 0,
   };
+  // Report the same single hit as totalMitigatedDamage, even when the burst ends several hits later.
+  const firstHit = multiHitSteps[0]!;
+  const activeBuffers: DefenceActiveBufferItem[] = [];
+  if (guardPool > 0) {
+    const configuredGuards = {
+      MoltenShell: { en: 'Molten Shell', zh: '熔岩护盾', zhTw: '熔岩護盾' },
+      ArcaneCloak: { en: 'Arcane Cloak', zh: '奥术斗篷', zhTw: '秘能披風' },
+      Steelskin: { en: 'Steelskin', zh: '钢铁之肤', zhTw: '鋼筋鐵骨' },
+    };
+    const name = isPoe1 && cfg.activeGuardSkill && cfg.activeGuardSkill !== 'None'
+      ? configuredGuards[cfg.activeGuardSkill] : guardDefinition?.name;
+    const source = poe2Guard?.sources.find(s => s.value === poe2Guard.rawMaxSource)?.source;
+    activeBuffers.push({
+      id: 'guard', kind: 'guard', stacking: 'buffer',
+      labelEn: name?.en ?? 'Guard', labelZh: name?.zh ?? '护卫', labelZhTw: name?.zhTw ?? '防衛',
+      value: roundPct(guardRate * 100) + '% · ' + formatPool(guardPool),
+      sources: [{ source: source ?? 'Skill: ' + (name?.en ?? 'Guard'), type: 'BASE', value: guardPool }],
+      ...absorbedImpact(guardPool - firstHit.guardRemaining),
+    });
+  }
+  if (momPct > 0) {
+    const spent = defence.manaUnreserved - firstHit.manaRemaining +
+      (eldritchBattery ? esProtectingMana - firstHit.esRemaining : 0);
+    activeBuffers.push({
+      id: 'mom', kind: 'mom', stacking: 'additive_capped',
+      labelEn: 'Mana before Life', labelZh: '魔力优先承伤', labelZhTw: '魔力優先承傷',
+      value: roundPct(momPct) + '% · ' + formatPool(manaPool) + (eldritchBattery ? ' (+ ES)' : ''),
+      sources: mitigationSources(db, ['DamageTakenFromManaBeforeLife'], 'BASE'),
+      ...absorbedImpact(spent),
+    });
+  }
+  if (lifeLossMult < 1 || lowLifeLossMult < 1) {
+    const parts: string[] = [];
+    const delayed: string[] = [];
+    if (lifeLossMult < 1) parts.push(roundPct((1 - lifeLossMult) * 100) + '%');
+    if (delayedLifeLossPct > 0) delayed.push(roundPct(delayedLifeLossPct) + '%');
+    if (lowLifeLossMult < 1) {
+      parts.push('≤50% → ' + roundPct((1 - lowLifeLossMult) * 100) + '%');
+      const lowDelayed = (1 - lowLifeLossMult) * db.sum('BASE', 'LifeLossBelowHalfLost');
+      if (lowDelayed > 0) delayed.push('≤50% → ' + roundPct(lowDelayed) + '%');
+    }
+    const loss = delayed.join(' · ');
+    activeBuffers.push({
+      id: 'prevented_life_loss', kind: 'prevented_life_loss', stacking: 'buffer',
+      labelEn: 'Prevented Life Loss', labelZh: '防止生命损失', labelZhTw: '防止生命損失',
+      value: parts.join(' · '),
+      ...(loss && { hitImpactEn: 'Lost over 4s · ' + loss, hitImpactZh: '4 秒内损失 · ' + loss, hitImpactZhTw: '4 秒內損失 · ' + loss }),
+      sources: mitigationSources(db, ['LifeLossPrevented', 'LifeLossFromHitsPreventedPct',
+        'ProgenesisDamagePreventedPct', 'LifeLossBelowHalfPrevented'], 'BASE'),
+    });
+  }
+  if (lifeRecoup > 0 || manaRecoup > 0 || defence.esRecoupPct > 0) {
+    const resources = ([
+      [lifeRecoup, 'Life', '生命', '生命'], [manaRecoup, 'Mana', '魔力', '魔力'],
+      [defence.esRecoupPct, 'ES', '能量护盾', '能量護盾'],
+    ] as const).filter(([pct]) => pct > 0);
+    const seconds = db.flag('3SecondRecoup') ? 3 : 4;
+    const amounts = resources.map(([pct]) => formatPool(totalMitigatedDamage * pct * recoupAmount / 100)).join(' / ');
+    activeBuffers.push({
+      id: 'recoup', kind: 'recoup', stacking: 'additive_signed',
+      labelEn: 'Recoup · ' + resources.map(r => r[1]).join(' / '),
+      labelZh: '吸纳补偿 · ' + resources.map(r => r[2]).join(' / '),
+      labelZhTw: '吸納補償 · ' + resources.map(r => r[3]).join(' / '),
+      value: resources.map(([pct]) => roundPct(pct * recoupAmount) + '%').join(' / '),
+      hitImpactEn: 'Recover ' + amounts + ' over ' + seconds + 's',
+      hitImpactZh: seconds + ' 秒内恢复 ' + amounts, hitImpactZhTw: seconds + ' 秒內恢復 ' + amounts,
+      sources: mitigationSources(db, ['LifeRecoup', 'DamageRecoupedAsLife', 'ManaRecoup', 'DamageRecoupedAsMana',
+        'EnergyShieldRecoup', 'DamageRecoupedAsEnergyShield'], 'BASE'),
+    });
+  }
+  const changedBypass = displayOrder.filter(i => i === 4
+    ? !chaosImmune && (isPoe1 ? defence.energyShield > 0 && esBypass[i]! < 1 : esBypass[i]! > 0)
+    : esBypass[i]! > 0 && !(eldritchBattery && db.flag('AllDamageBypassEs')));
+  if (changedBypass.length) {
+    const uniform = changedBypass.length >= 4 && changedBypass.every(i => esBypass[i] === esBypass[0]);
+    const bypassTypes = (names: readonly string[], nonChaos: string, all: string) => uniform
+      ? changedBypass.length === 5 ? all : nonChaos
+      : changedBypass.map(i => names[i]).join(' / ');
+    activeBuffers.push({
+      id: 'es_bypass', kind: 'es_bypass', stacking: 'buffer',
+      labelEn: 'ES Bypass · ' + bypassTypes(types, 'Non-Chaos', 'All'),
+      labelZh: '绕过能量护盾 · ' + bypassTypes(['物理', '闪电', '冰霜', '火焰', '混沌'], '非混沌', '全部'),
+      labelZhTw: '穿透能量護盾 · ' + bypassTypes(['物理', '閃電', '冰冷', '火焰', '混沌'], '非混沌', '全部'),
+      value: (uniform ? [0] : changedBypass).map(i => roundPct(esBypass[i]! * 100) + '%').join(' / '),
+    });
+  }
+  if (wardPool > 0) activeBuffers.push({
+    id: 'ward', kind: 'ward', stacking: 'buffer', labelEn: 'Ward', labelZh: '结界', labelZhTw: '結界',
+    value: formatPool(wardPool), sources: mitigationSources(db, ['Ward'], 'BASE'),
+  });
+  if (nightguardAbsorbsDamage && nightguardUnreserved > 0) activeBuffers.push({
+    id: 'nightguard', kind: 'nightguard', stacking: 'buffer', labelEn: 'Nightguard', labelZh: '夜卫', labelZhTw: '夜衛',
+    value: formatPool(nightguardUnreserved), ...absorbedImpact(firstHit.nightguardReservedOnHit ?? 0),
+  });
+  if (nearestAllyTakenMult < 1 || companionTaken < 1) activeBuffers.push({
+    id: 'ally_transfer', kind: 'ally_transfer', stacking: 'multiplicative',
+    labelEn: 'Ally Damage Transfer', labelZh: '友军分摊承伤', labelZhTw: '友軍分攤承傷',
+    value: roundPct((1 - nearestAllyTakenMult * companionTaken) * 100) + '%',
+  });
   defence.mitigationBreakdown = {
+    activeBuffers,
     category, isCustomHit, presetId, enemyCritEffect: roundMult(enemyCritEffect),
     byType, totalIncomingRaw, totalMitigatedDamage,
     overallMitigationPct: totalIncomingRaw > 0 ? roundPct((1 - totalMitigatedDamage / totalIncomingRaw) * 100) : 0,

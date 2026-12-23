@@ -38,6 +38,127 @@ const preset = (id: string) => buildEnemyHitConfigPatchFromPreset(undefined, fin
 const order = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'];
 
 describe('Incoming hit and per-type mitigation', () => {
+  it('replays the lethal split through Transcendence, endurance charges and Molten Shell', () => {
+    const { summary, rows } = simulate('poe1', {
+      rawInputs: physical(1000), activeGuardSkill: 'MoltenShell', fortified: true,
+      useEnduranceCharges: true, enduranceCharges: 3,
+    }, [
+      mod('PhysTakenAsFire', 50, 'BASE', 'Cloak'), mod('Armour', 50000),
+      mod('ArmourDoesNotApplyToPhysicalDamageTaken', true, 'FLAG', 'Transcendence'),
+      mod('ArmourAppliesToEle', 100, 'BASE', 'Transcendence'),
+      mod('FireResist', 150), mod('FireResistMax', 2), mod('ColdResist', 45),
+      mod('FireDamageTaken', -10, 'INC', 'Fire protection'), mod('FireDamageTaken', -15, 'MORE', 'Fire ward'),
+    ]);
+    const [phys, fire] = summary.byType;
+    expect(summary.byType.map(r => r.appliedArmourPct)).toEqual([0, 100, 100, 100, 0]);
+    expect(fire).toMatchObject({ additionalDrPct: 12, totalDrPct: 90 });
+    expect(fire!.uncappedDrPct).toBeGreaterThan(90);
+    const mb = phys!.maxHitBreakdown!;
+    expect(mb.splits).toMatchObject([
+      { toType: 'Physical', sharePct: 50, usablePool: 9000, armourDrAtMaxPct: 0, totalDrAtMaxPct: 12 },
+      { toType: 'Fire', sharePct: 50, usablePool: 9000 },
+    ]);
+    expect(mb.splits[1]!.armourDrAtMaxPct).toBeLessThan(fire!.armourDrPct);
+    expect(mb.splits[1]!.incomingAtMax).toBe(phys!.maxHitTaken / 2);
+    expect(mb.splits.reduce((sum, s) => sum + s.sharePct, 0)).toBe(100);
+    expect(Math.abs(mb.splits.reduce((sum, s) => sum + s.takenAtMax, 0) - mb.usedPool)).toBeLessThan(0.02);
+    expect(mb.usedPool).toBeCloseTo(9000, 0);
+    expect(Math.abs(mb.usedPool / mb.overallTakenMult - phys!.maxHitTaken)).toBeLessThan(4);
+    const row = rows().find(r => r.label === 'Physical Max Hit')!;
+    expect(row.formulaSteps?.map(s => [s.id, s.op, s.value])).toEqual([
+      ['used_pool', undefined, '9,000'], ['taken_mult', '÷', '×' + mb.overallTakenMult.toFixed(4)],
+      ['max_hit', '=', phys!.maxHitTaken.toLocaleString('en-US')],
+    ]);
+    expect(row.breakdownTable?.columns.map(c => c.key)).toEqual(['split', 'pool', 'incoming', 'mult', 'taken']);
+    expect(row.breakdownTable?.rows).toMatchObject(mb.splits.map(s => ({
+      damageType: s.toType, cells: {
+        split: '50%', pool: '9,000', incoming: Math.round(s.incomingAtMax).toLocaleString('en-US'),
+        mult: '×' + s.takenMultAtMax.toFixed(3), taken: Math.round(s.takenAtMax).toLocaleString('en-US'),
+      },
+    })));
+    for (const [source, type, value] of [
+      ['Cloak', 'BASE', 50], ['Transcendence', 'BASE', 100], ['Armour', 'BASE', 50000],
+      ['Endurance Charges (3)', 'BASE', 12], ['FireResist', 'BASE', 150], ['FireResistMax', 'BASE', 2],
+      ['Fire protection', 'INC', -10], ['Fire ward', 'MORE', -15], ['Config: Fortification', 'MORE', -20],
+      ['Skill: Molten Shell', 'BASE', 5000],
+    ]) {
+      expect(row.sources.filter(s => s.source === source)).toMatchObject([{ type, value }]);
+    }
+    expect(row.sources.some(s => s.source === 'ColdResist' || s.type === 'FLAG')).toBe(false);
+  });
+
+  it('divides out enemy damage and uses the non-crit threshold under forced crits', () => {
+    const build = createEmptyBuild('poe1');
+    build.config.rawInputs = { ...physical(200), enemyHitCritMode: 'Always' };
+    const setup = runCalcSetup(build);
+    setup.db.addMods([mod('Life', 4000, 'OVERRIDE'), mod('NonCriticalStrikeDamageTaken', -20, 'MORE')]);
+    setup.auraEnemyDb.addMod(mod('Damage', -20, 'MORE'));
+    const def = runCalcDefence(build, setup);
+    const phys = def.defence.mitigationBreakdown!.byType[0]!;
+    expect(phys.maxHitTaken).toBe(6250);
+    expect(phys.maxHitBreakdown).toMatchObject({
+      usedPool: 4000, overallTakenMult: 0.8, enemyDamageMult: 0.8,
+      splits: [{ incomingAtMax: 5000, takenAtMax: 4000, takenMultAtMax: 0.8 }],
+    });
+    const output = assembleCalcOutput(build, setup, def, computeOffence(build, setup.db, def.defence));
+    expect(output.breakdowns.find(r => r.label === 'Physical Max Hit')!.formulaSteps?.[2])
+      .toMatchObject({ label: 'Enemy Damage Mult', op: '÷', value: '×0.8000' });
+  });
+
+  it('reports active hit buffers and scaled recoup for the first hit of a burst', () => {
+    const { summary, rows } = simulate('poe1', {
+      rawInputs: { ...physical(1100), enemyHitCount: 2 }, activeGuardSkill: 'Steelskin',
+    }, [
+      mod('Ward', 100), mod('EnergyShield', 500, 'OVERRIDE'), mod('CorruptedSoul', true, 'FLAG'),
+      mod('DamageTakenFromManaBeforeLife', 20), mod('LifeLossPrevented', 25), mod('LifeLossLost', 100),
+      mod('LifeLossBelowHalfPrevented', 40), mod('LifeLossBelowHalfLost', 80),
+      mod('LifeRecoup', 20), mod('DamageRecoupedAsMana', 10), mod('EnergyShieldRecoup', 4),
+      mod('RecoupRecoveryAmount', 50, 'INC'), mod('3SecondRecoup', true, 'FLAG'),
+    ]);
+    expect(summary.activeBuffers).toMatchObject([
+      { kind: 'guard', labelEn: 'Steelskin', stacking: 'buffer', value: '70% · 2,209', hitImpactEn: 'Absorbs 700' },
+      { kind: 'mom', stacking: 'additive_capped', hitImpactEn: 'Absorbs 30', sources: [{ value: 20 }] },
+      { kind: 'prevented_life_loss', value: '25% · ≤50% → 40%', hitImpactEn: 'Lost over 4s · 25% · ≤50% → 32%' },
+      { kind: 'recoup', stacking: 'additive_signed', value: '30% / 15% / 6%', hitImpactEn: 'Recover 330 / 165 / 66 over 3s' },
+      { kind: 'es_bypass', labelEn: 'ES Bypass · Non-Chaos', value: '50%' },
+      { kind: 'ward', value: '100' },
+    ]);
+    const sources = rows().find(r => r.label === 'Physical Max Hit')!.sources;
+    for (const source of ['Ward', 'DamageTakenFromManaBeforeLife', 'LifeLossPrevented', 'LifeLossBelowHalfPrevented']) {
+      expect(sources).toContainEqual(expect.objectContaining({ source, type: 'BASE' }));
+    }
+    expect(sources.some(s => s.source === 'LifeRecoup')).toBe(false);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('omits default %s bypass and inactive buffers', game => {
+    expect(simulate(game, {}, []).summary.activeBuffers).toEqual([]);
+    expect(simulate(game, {}, [mod('EnergyShield', 100)]).summary.activeBuffers).toEqual([]);
+  });
+
+  it('reports only non-default chaos bypass and counts Eldritch Battery spending toward MoM', () => {
+    const { summary } = simulate('poe1', { rawInputs: physical(1000) }, [
+      mod('EldritchBattery', true, 'FLAG'), mod('EnergyShield', 500, 'OVERRIDE'),
+      mod('DamageTakenFromManaBeforeLife', 30), mod('ChaosDamageNotBypassEsPct', 40), mod('LifeRecoup', 10),
+    ]);
+    expect(summary.activeBuffers).toMatchObject([
+      { kind: 'mom', hitImpactEn: 'Absorbs 300', value: expect.stringContaining('+ ES') },
+      { kind: 'recoup', hitImpactEn: 'Recover 100 over 4s' },
+      { kind: 'es_bypass', labelEn: 'ES Bypass · Chaos', value: '60%' },
+    ]);
+  });
+
+  it('shows PoE 2 typed armour, Nightguard and ally damage transfer', () => {
+    const { summary } = simulate('poe2', { rawInputs: physical(100) }, [
+      mod('ArmourAppliesToFireDamageTaken', 35), mod('Armour', 500),
+      mod('NightguardAbsorbsDamage', true, 'FLAG'), mod('Nightguard', 200),
+      mod('DamageTakenFromNearestTotemBeforeLife', 20),
+    ]);
+    expect(summary.byType.map(t => t.appliedArmourPct)).toEqual([100, 35, 0, 0, 0]);
+    expect(summary.activeBuffers).toMatchObject([
+      { kind: 'nightguard', value: '200' }, { kind: 'ally_transfer', value: '20%' },
+    ]);
+  });
+
   it('attributes Chieftain shifts, charge DR, additive taken and independent Taunt and Fortification', () => {
     const { summary, defence } = simulate('poe1', {
       rawInputs: physical(10000), useEnduranceCharges: true, enduranceCharges: 3, fortified: true,
@@ -499,7 +620,7 @@ describe('Survive Lab stress inputs', () => {
     expect(find('Maximum Fire Resistance (%)')?.sources).toContainEqual(
       expect.objectContaining({ source: 'Config: Map -Max Resistances', value: -10 }));
     expect(find('Physical Max Hit')?.sources).toContainEqual(
-      expect.objectContaining({ type: 'FLAG', source: 'Config: Player Shocked' }));
+      expect.objectContaining({ type: 'INC', source: 'Config: Player Shocked', value: game === 'poe1' ? 15 : 20 }));
     for (const name of order) {
       expect(find(name + ' Max Hit')?.total).toBe(defence.mitigationBreakdown!.byType.find(row => row.damageType === name)!.maxHitTaken);
       expect(find(name + ' DoT Pool')).toBeDefined();
