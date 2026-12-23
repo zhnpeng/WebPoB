@@ -16,6 +16,7 @@ const store = vi.hoisted(() => ({
   setMainSkillGroup: vi.fn(),
 }));
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
+vi.mock('../components/DefenceMitigationPanel', () => ({ DefenceMitigationPanel: () => null }));
 
 const examples: Record<StatBreakdownSectionId, string[]> = {
   offence_hit: ['Base & Added Damage', 'Enemy Damage Taken', 'Fire Penetration & Enemy Res'],
@@ -94,6 +95,8 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     store.calc = calculateBuild(build);
     Object.assign(store.calc.offence, { totalDps: 40, fullDps: 160 });
     const html = renderToStaticMarkup(createElement(CalcsTab));
+    expect(html).not.toMatch(/#0b0e14|#111622/i);
+    expect(html).toContain('border-[#5a4a31]/80');
     const selector = html.match(/<select data-testid="calcs-skill-select"[^]*?<\/select>/)?.[0];
     expect(selector).toContain(`value="${active.id}">${game === 'poe1' ? '电弧' : '电球'} ×4`);
     expect(selector).not.toMatch(/value="(supports|disabled|inactive)"/);
@@ -130,7 +133,7 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(chips).toContain('100%');
     expect(chips).not.toMatch(/Inc \/ More|增伤|增傷/);
     const headers = Array.from(html.matchAll(/<h4>(.*?)<\/h4>/g), m => m[1]!.replace(/<[^>]+>/g, ''));
-    expect(headers).toContain({ en: 'Speed &amp; Cadence3.64 /s', 'zh-CN': '攻速与触发3.64 /s', 'zh-TW': '攻速與觸發3.64 /s' }[locale]);
+    expect(headers).toContain({ en: 'Speed &amp; Cadence3.64 /s', 'zh-CN': '攻速与触发3.64 /秒', 'zh-TW': '攻速與觸發3.64 /秒' }[locale]);
     expect(headers).toContain({ en: 'Crit &amp; Accuracy5%', 'zh-CN': '暴击与命中5%', 'zh-TW': '暴擊與命中5%' }[locale]);
     const details = html.split('id="calcs-damage-details"')[1]!.split('<table')[0]!;
     expect(details).toContain({ en: 'Pre-Crit Hit 39,116', 'zh-CN': '暴击前均伤 39,116', 'zh-TW': '暴擊前均傷 39,116' }[locale]);
@@ -153,7 +156,13 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     const headers = Array.from(html.matchAll(/<h4>(.*?)<\/h4>/g), m => m[1]!.replace(/<[^>]+>/g, ''));
     expect(headers).toEqual(['Resistances75%/65%/80%/-12%', 'Armour &amp; PDR125,067']);
     const cards = html.split('data-testid="calcs-section-cards"')[1]!.split('<aside')[0]!;
-    expect(cards).toContain('xl:columns-2');
+    expect(cards).toContain('xl:grid-cols-2');
+    expect(cards).toContain('items-start');
+    expect(cards).not.toContain('xl:columns-2');
+    expect(cards).toContain('lg:col-span-7');
+    expect(cards).toContain('border-dotted');
+    expect(cards).toContain('data-[selected=true]:bg-amber-500/12');
+    expect(cards).toContain('text-zinc-300">Physical Damage Reduction');
     expect(cards).toContain('text-orange-400');
     expect(cards).toContain('text-sky-400');
     expect(cards).toContain('text-amber-300');
@@ -172,6 +181,12 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
       'breakdown-source-category-filters', 'calcs-source-group-toggle', 'breakdown-source-list',
       'calcs-source-jump-42', 'calcs-source-jump-items', 'calcs-source-jump-skills', 'calcs-source-jump-config',
     ]) expect(html).toContain(`data-testid="${id}"`);
+    expect(html).not.toMatch(/#0b0e14|#111622/i);
+    const header = html.split('</header>')[0]!;
+    expect(header).toContain('<nav data-testid="calcs-section-nav"');
+    expect(header.match(/<h3 /g)).toHaveLength(3);
+    expect(header).toContain('aria-pressed:border-amber-400/50');
+    expect(html).toMatch(/<aside [^>]*lg:col-span-5/);
     for (const id of ids) expect(html).toContain(`data-testid="calcs-section-card-${id}"`);
     for (const cat of ['gear', 'skills', 'tree', 'auras', 'config']) expect(html).toContain(`source-cat-filter-${cat}`);
     expect(html.match(/data-testid="breakdown-source-item"/g)).toHaveLength(7);
