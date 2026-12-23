@@ -1,3 +1,7 @@
+## v0.9.71 - 2026-12-23
+
+- Add reverse max-hit split breakdown, layered mitigation rules, and balanced two-column Calcs waterfall layout
+
 ## v0.9.70 - 2026-12-23
 
 - Fix PoE 2 Agnar Chinese weapon modifier imports, Weapon Set 2 Cold damage and attack leech scoping, and Infernalist maximum Mana and equipment Affinity threshold calculations
