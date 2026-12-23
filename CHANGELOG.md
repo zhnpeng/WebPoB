@@ -1,3 +1,7 @@
+## v0.9.70 - 2026-12-23
+
+- Fix PoE 2 Agnar Chinese weapon modifier imports, Weapon Set 2 Cold damage and attack leech scoping, and Infernalist maximum Mana and equipment Affinity threshold calculations
+
 ## v0.9.69 - 2026-12-23
 
 - Three-pane Calcs calculation ledger & provenance inspector, Defence mitigation waterfall & Boss Survive Lab, and PoE 1 Arakaali's Fang Raise Spiders minion DPS parity
