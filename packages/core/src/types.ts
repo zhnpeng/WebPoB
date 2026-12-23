@@ -980,6 +980,29 @@ export interface StatBreakdownFormulaStep {
   op?: '+' | '−' | '×' | '÷' | '→' | '=';
 }
 
+export interface StatBreakdownTableColumn {
+  key: string;
+  label: string;
+  labelZh: string;
+  labelZhTw?: string;
+  align?: 'left' | 'right';
+}
+
+export interface StatBreakdownTableRow {
+  id: string;
+  /** Optional damage-type tone tag for coloring the row's primary label cell. */
+  damageType?: DefenceDamageType;
+  cells: Record<string, string>;
+}
+
+export interface StatBreakdownTable {
+  caption: string;
+  captionZh: string;
+  captionZhTw?: string;
+  columns: StatBreakdownTableColumn[];
+  rows: StatBreakdownTableRow[];
+}
+
 export interface StatBreakdownRow {
   label: string;
   labelZh: string;
@@ -994,6 +1017,8 @@ export interface StatBreakdownRow {
   note?: string;
   noteZh?: string;
   noteZhTw?: string;
+  /** Optional structured multi-column breakdown table (e.g. PoB-style Reverse Max-Hit Split Table). */
+  breakdownTable?: StatBreakdownTable;
   /** Optional step-by-step algebraic formula breakdown for the provenance inspector. */
   formulaSteps?: StatBreakdownFormulaStep[];
   base: number;
@@ -1240,6 +1265,54 @@ export interface DefenceMultiplicativeFactor {
   source?: string;
 }
 
+export interface MaxHitSplitRow {
+  toType: DefenceDamageType;
+  /** Share % of original incoming hit converted or remaining as `toType` (`0..100`). */
+  sharePct: number;
+  /** Effective single-hit survivable post-mitigation pool for `toType` (including Guard, non-bypassed ES, MoM, Ward, Life-loss prevention). */
+  usablePool: number;
+  /** Shifted incoming damage of `toType` evaluated at the `maxHitTaken` lethal threshold. */
+  incomingAtMax: number;
+  /** Effective Armour DR % against `incomingAtMax` at the lethal threshold. */
+  armourDrAtMaxPct: number;
+  /** Combined post-cap DR % (Armour + Additional DR, capped at 90%, minus Overwhelm) at the lethal threshold. */
+  totalDrAtMaxPct: number;
+  /** Combined post-shift taken multiplier (`takenAtMax / incomingAtMax`) at the lethal threshold. */
+  takenMultAtMax: number;
+  /** Post-mitigation damage reaching pools from `toType` at the lethal threshold. */
+  takenAtMax: number;
+}
+
+export interface MaxHitReverseBreakdown {
+  /** Total post-mitigation damage absorbed across pools at the `maxHitTaken` lethal threshold. */
+  usedPool: number;
+  /** Combined ratio `usedPool / (maxHitTaken * enemyDamageMult)` across all shifted branches. */
+  overallTakenMult: number;
+  /** Enemy damage multiplier on the source damage type (`1` when unmodified, `< 1` with Enfeeble / reduced enemy damage). */
+  enemyDamageMult: number;
+  /** Split rows across all destination types with `sharePct > 0` (ordered Physical, Fire, Cold, Lightning, Chaos). */
+  splits: MaxHitSplitRow[];
+}
+
+export type DefenceMechanismStackingKind = 'additive_capped' | 'additive_signed' | 'multiplicative' | 'buffer';
+
+export interface DefenceActiveBufferItem {
+  id: string;
+  kind: 'guard' | 'mom' | 'prevented_life_loss' | 'recoup' | 'es_bypass' | 'ward' | 'nightguard' | 'ally_transfer';
+  stacking: DefenceMechanismStackingKind;
+  labelEn: string;
+  labelZh: string;
+  labelZhTw?: string;
+  /** Concise formatted primary value (e.g. `"75% · 5,000"`, `"30% · 1,240"`, `"40% (−186/s)"`, `"24%"`). */
+  value: string;
+  /** Optional hit-specific impact on the current simulated hit (e.g. `"Absorbs 186"`). */
+  hitImpactEn?: string;
+  hitImpactZh?: string;
+  hitImpactZhTw?: string;
+  /** Optional provenance sources contributing to this buffer. */
+  sources?: DefenceMitigationSourceEntry[];
+}
+
 export interface DefenceDamageTypeBreakdown {
   damageType: DefenceDamageType;
   /** Raw incoming hit before Damage Taken As shifts (after enemy damage scaling & crit effect). */
@@ -1260,10 +1333,14 @@ export interface DefenceDamageTypeBreakdown {
   enemyPenPct: number;
   /** Effective Armour rating applied to this type. */
   appliedArmour: number;
+  /** Percentage of character Armour applied to hits of this type (`100` on Physical normally; `0` on Physical and `100` on Fire/Cold/Lightning with Transcendence). */
+  appliedArmourPct?: number;
   /** DR % specifically from Armour against this simulated hit size (0-90). */
   armourDrPct: number;
   /** Additive additional DR % (e.g. Endurance Charges, flat PDR, Ele DR). */
   additionalDrPct: number;
+  /** Uncapped sum `armourDrPct + additionalDrPct` before the 90% DR hard cap and Overwhelm (shows overcap cushion). */
+  uncappedDrPct?: number;
   /** Sources contributing to additive additional DR %. */
   additionalDrSources: DefenceMitigationSourceEntry[];
   /** Enemy Physical Overwhelm % subtracted from Phys DR. */
@@ -1284,6 +1361,8 @@ export interface DefenceDamageTypeBreakdown {
   maxHitTaken: number;
   /** Maximum survivable single hit of this damage type under the active `critMode` (e.g. Always Crit). */
   effectiveMaxHitTaken?: number;
+  /** PoB-style reverse max-hit split breakdown evaluated at `maxHitTaken`. */
+  maxHitBreakdown?: MaxHitReverseBreakdown;
   /** DoT damage taken multiplier for this type. */
   dotTakenMult: number;
   /** Effective DoT pool against this type. */
@@ -1352,6 +1431,8 @@ export interface DefenceHitSimulationSummary {
   };
   /** Step-by-step pool trajectory across `1..hitCount` consecutive hits. */
   multiHitSteps?: MultiHitSimulationStep[];
+  /** Active special hit buffers, pool splits, delayed life loss, and recoup mechanics (only populated for mechanics active on the build). */
+  activeBuffers?: DefenceActiveBufferItem[];
   weakestMaxHitType: DefenceDamageType;
   /** Ordered: Physical, Fire, Cold, Lightning, Chaos. */
   byType: DefenceDamageTypeBreakdown[];
