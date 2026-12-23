@@ -887,7 +887,7 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
   const source = (raw: string) => formatBreakdownSourceLabel(raw, locale, build.game, sourceContext ?? { build });
   const sources = (entries: DefenceMitigationSourceEntry[]) => entries.map((entry, index) => (
     <div key={index} className="flex justify-between gap-2 pl-2 text-zinc-400">
-      <span>{source(entry.source)}</span><span className="font-mono">{signed(entry.value)}</span>
+      <span>{source(entry.source)}</span><span className="shrink-0 whitespace-nowrap font-mono">{signed(entry.value)}</span>
     </div>
   ));
 
