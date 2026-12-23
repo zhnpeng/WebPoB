@@ -1,3 +1,7 @@
+## v0.9.69 - 2026-12-23
+
+- Three-pane Calcs calculation ledger & provenance inspector, Defence mitigation waterfall & Boss Survive Lab, and PoE 1 Arakaali's Fang Raise Spiders minion DPS parity
+
 ## v0.9.68 - 2026-12-22
 
 - Add prominent PoB and poe.ninja import entry points across TopBar, Overview, and Command Palette; place Import card first with a 3-step poe.ninja guide, Paste & Import, live input recognition, WebPoB #pob= URL extraction, collapsed default CORS proxy, and async import/backup guards.
