@@ -1379,11 +1379,12 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     nonUniqueLifeFlasksConstant: db.flag('NonUniqueLifeFlasksConstant'),
   });
   if (
-    flaskEval.activeSlots.some((slot) => {
+    // PoE 2 distinguishes recent use from an ongoing recovery effect after custom modifiers.
+    (build.game === 'poe1' && flaskEval.activeSlots.some((slot) => {
       const itemId = build.equipped[slot];
       const item = itemId ? build.items[itemId] : undefined;
       return Boolean(item && !/\btincture\b/i.test(item.baseName) && !/\btincture\b/i.test(item.name));
-    }) ||
+    })) ||
     cfg.rawInputs?.conditionUsingFlask === true
   ) {
     db.setCondition('UsingFlask', true);

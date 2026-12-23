@@ -21,6 +21,8 @@ import {
 } from './offenceCostAndScaling.js';
 import { computeOffenceCriticalHit } from './offenceCritAndMitigation.js';
 import { buildOffenceBreakdowns } from './offenceBreakdown.js';
+import { poe2FlaskMaxCharges, poe2FlaskResource } from './poe2/poe2GuardAndFlasks.js';
+import { applyPoe2HitConditions } from './poe2/hitConditions.js';
 import { computeOffenceBaseDamage } from './offenceWeaponAndBaseDamage.js';
 import { computeSkillCadence } from './trapMineTotemOffence.js';
 /**
@@ -373,6 +375,9 @@ export function computeGroupOffence(
     ...(activeDef.skillData ?? {}),
     ...(activeLevelEntry?.skillData ?? {}),
     ...(usePartOverride && resolvedPartStats ? resolvedPartStats.skillData : {}),
+    // A standalone disk (Sand of the Dunes) has no stat-set selection.
+    ...(build.game === 'poe2' && !usePartOverride && resolvedPartStats?.skillData.singleSandDisk
+      ? resolvedPartStats.skillData : {}),
     ...(resolvedPartStats?.skillData.necroticPoison ? { necroticPoison: true } : {}),
   };
   const earthquakeAftershock = build.game === 'poe2' && activeDef.id === 'poe2_earthquake' &&
@@ -1073,15 +1078,8 @@ export function computeGroupOffence(
       for (const slot of ['Flask 1', 'Flask 2'] as const) {
         const id = build.equipped[slot];
         const flask = id ? build.items[id] : undefined;
-        if (!flask || !flask.baseName.toLowerCase().includes(`${resource.toLowerCase()} flask`)) continue;
-        const lines = [...flask.implicits, ...flask.explicits];
-        const headerMax = Number((flask.rawText ?? '').match(/Consumes \d+ of (\d+) Charges on use/i)?.[1] ?? 0);
-        const chargeInc = lines.reduce((n, line) => {
-          const match = line.match(/^(\d+)% (increased|reduced) (?:Maximum )?Charges$/i);
-          return n + (match ? Number(match[1]) * (match[2]!.toLowerCase() === 'reduced' ? -1 : 1) : 0);
-        }, 0);
-        const maxCharges = headerMax || Math.floor(75 * Math.max(0, 1 + chargeInc / 100));
-        consumed += Math.floor(maxCharges * percent / 100);
+        if (!flask || poe2FlaskResource(flask) !== resource) continue;
+        consumed += Math.floor(poe2FlaskMaxCharges(flask) * percent / 100);
       }
       skillDb.setMultiplier(`${resource}FlaskChargeConsumed`, consumed);
     }
@@ -1156,7 +1154,9 @@ export function computeGroupOffence(
   if (effFrenzyCharges > 0) {
     skillDb.setMultiplier('FrenzyCharge', effFrenzyCharges);
     skillDb.setStat('FrenzyCharges', effFrenzyCharges);
-    skillDb.setMultiplier('RemovableFrenzyCharge', effFrenzyCharges);
+    if (build.game !== 'poe2' || skillDb.getEvalContext().multipliers.RemovableFrenzyCharge === undefined) {
+      skillDb.setMultiplier('RemovableFrenzyCharge', effFrenzyCharges);
+    }
   }
   const effEnduranceCharges = skillDb.getEvalContext().multipliers.EnduranceCharge ?? (build.config.useEnduranceCharges ? build.config.enduranceCharges : 0);
   if (effEnduranceCharges > 0) {
@@ -1671,6 +1671,11 @@ export function computeGroupOffence(
           : effMaxCap;
     if (activeNameLower === 'penance brand of dissipation' && xmlExplicitStages === undefined) {
       effStages = Math.min(20, effMaxCap);
+    }
+    if (build.game === 'poe2' && activeDef.id === 'poe2_detonatingarrow' && activeSkillData) {
+      if (resolvedPartStats?.partIndex === 2) effStages = effMaxCap;
+      activeSkillData.hitTimeMultiplier = effStages;
+      activeSkillData.channelTimeMultiplier = effStages;
     }
     const afterFirst = Math.max(0, effStages - 1);
     const lcOfSkill = noSpaceSkill.replace(/Of/g, 'of');
@@ -2212,6 +2217,9 @@ export function computeGroupOffence(
   const effectiveCanCrit = specialSkillDmg.canHit && !isPoe2DegenOnly && !activeSkillData?.noDirectHit &&
     (build.game !== 'poe2' || hasPoe2HitSource);
   const effectiveCanHit = effectiveCanCrit && !isPoe2PureDotPart && !explicitHitFalsePoe2;
+  if (build.game === 'poe2' && effectiveCanHit && !isFakeHitPoe2) {
+    applyPoe2HitConditions(skillDb, groupEnemyDb, flags, kwFlags);
+  }
 
   // Step C: Enemy mitigation & DamageTaken from groupEnemyDb (with Double & Triple Damage + High-Impact Mine aura)
   const ruleset = getRuleset(build.game);
@@ -3427,6 +3435,14 @@ export function computeGroupOffence(
       })
     : undefined;
 
+  if (build.game === 'poe2' && activeSkillData?.singleSandDisk && breakdownBundle) {
+    const row = breakdownBundle.offenceBreakdowns.find(r => r.section === 'offence_speed');
+    if (row) {
+      row.note = [row.note, activeSkillData.infoMessage].filter(Boolean).join(' · ');
+      row.noteZh = [row.noteZh, '单个沙盘的每秒伤害'].filter(Boolean).join(' · ');
+      row.noteZhTw = [row.noteZhTw, '單個沙盤的每秒傷害'].filter(Boolean).join(' · ');
+    }
+  }
   if (infinitePenetration && breakdownBundle) {
     const row = breakdownBundle.offenceBreakdowns.find(r => r.label === `${dominantType} Penetration & Enemy Res`);
     for (const source of row?.sources ?? []) {

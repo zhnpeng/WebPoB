@@ -111,11 +111,12 @@ describe('PoE 2 upstream #2705: removable charges, flasks and martial weapons', 
     for (const pronoun of ["you've", 'you have']) {
       for (const duration of ['1 second', '8 seconds']) {
         expect(parse(`20% increased Armour if ${pronoun} used a ${flask}Flask in the past ${duration}`)[0]?.tags)
-          .toEqual([{ type: 'Condition', var: condition }]);
+          .toEqual([{ type: 'Condition', var: condition,
+            ...(flask === 'Life ' ? {} : { varList: [condition, 'UsedManaFlaskInPast8Sec'] }) }]);
       }
     }
     if (flask === 'Mana ') expect(parse('20% increased Armour if you have used a Mana Flask Recently')[0]?.tags)
-      .toEqual([{ type: 'Condition', var: 'UsingManaFlask' }]);
+      .toEqual([{ type: 'Condition', var: 'UsedManaFlaskRecently' }]);
   });
 
   it.each(['Life', 'Mana'])('configures %s flask use, implies UsingFlask, and keeps the other type disabled', flask => {

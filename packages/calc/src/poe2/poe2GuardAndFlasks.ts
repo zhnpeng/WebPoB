@@ -1,4 +1,5 @@
 import type { Build, EquipmentSlotId, Item } from '@webpob/core';
+import { getBaseItemStats } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import type { ModDB } from '../modDb.js';
 import { applyModTagEval, evaluateModTags } from '../modTagEval.js';
@@ -23,7 +24,54 @@ export const POE2_RECOVERY_FLASK_BASES: Readonly<Record<string, { recovery: numb
   'Gargantuan Mana Flask': { recovery: 185, duration: 2 },
   'Transcendent Mana Flask': { recovery: 285, duration: 3.5 },
   'Ultimate Mana Flask': { recovery: 310, duration: 3 },
+  'Anemic Flask': { recovery: 333, duration: 3 },
 };
+
+type Resource = 'Life' | 'Mana';
+
+// Data/Bases/flask.lua supplies these when the compact base registry omits flasks.
+const flaskChargeCaps: Record<string, number> = {
+  'Anemic Flask': 50,
+  'Lesser Life Flask': 60, 'Lesser Mana Flask': 60,
+  'Medium Life Flask': 65, 'Medium Mana Flask': 65,
+  'Greater Life Flask': 70, 'Greater Mana Flask': 70,
+};
+
+function recoveryBaseName(item: Item): string | undefined {
+  const names = `${item.baseName} ${item.name}`.toLowerCase();
+  return Object.keys(POE2_RECOVERY_FLASK_BASES).find(name => names.includes(name.toLowerCase()));
+}
+
+export function poe2FlaskResource(item: Item): Resource | undefined {
+  const base = getBaseItemStats(item.baseName, 0, 'poe2');
+  if (base?.subType === 'Mana' || base?.subType === 'Life') return base.subType;
+  const tags = base?.tags ?? base?.craftTags;
+  if (tags?.includes('mana_flask')) return 'Mana';
+  if (tags?.includes('life_flask')) return 'Life';
+  // Compact base exports may omit flasks, including hidden unique bases.
+  const names = `${item.baseName} ${item.name}`;
+  if (/\b(?:Anemic|Mana) Flask\b/i.test(names)) return 'Mana';
+  if (/\bLife Flask\b/i.test(names)) return 'Life';
+}
+
+export function poe2FlaskMaxCharges(item: Item): number {
+  const header = item.rawText?.match(/Consumes \d+ of (\d+) Charges on use/i);
+  if (header && item.localStatsPrecomputed !== false) return Number(header[1]);
+  const base = header ? Number(header[1]) : flaskChargeCaps[recoveryBaseName(item) ?? ''] ?? 75;
+  let increased = 0;
+  for (const line of [...item.implicits, ...item.explicits]) {
+    const match = line.replace(/\{[^}]*\}/g, '').trim().match(/^(\d+)% (increased|reduced) (?:Maximum )?Charges$/i);
+    if (match) increased += Number(match[1]) * (match[2]!.toLowerCase() === 'reduced' ? -1 : 1);
+  }
+  return Math.floor(base * Math.max(0, 100 + increased) / 100);
+}
+
+const localRecovery = /^(\d+)% (increased|reduced|more|less) (?:(Life|Mana) )?(?:Amount Recovered|Recovery|Recovered)$/i;
+
+/** Local amount modifiers must never scale another equipped flask. */
+export function isPoe2LocalFlaskRecovery(line: string): boolean {
+  return /^No Mana Recovery$/i.test(line) || localRecovery.test(line);
+}
 
 export interface Poe2GuardResult {
   /** Active life flask recovery per use, before any excess is converted to Guard. */
@@ -35,24 +83,30 @@ export interface Poe2GuardResult {
   sources: Array<{ source: string; type: 'MAX'; value: number }>;
 }
 
-function flaskRecovery(item: Item, resource: 'Life' | 'Mana'): number {
+export function poe2FlaskRecovery(item: Item, resource: Resource, db: ModDB): number {
   const clean = (line: string) => normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim());
   const mods = [...item.implicits, ...item.explicits].map(clean);
   const headers = [...(item.rawText?.split(/\r?\n/) ?? []).map(clean), ...mods];
   const header = headers.map(line => line.match(/^Recovers (\d+) (Life|Mana)\b/i))
     .find(match => match?.[2]?.toLowerCase() === resource.toLowerCase());
-  if (header && item.localStatsPrecomputed !== false) return Number(header[1]);
-  const base = Object.entries(POE2_RECOVERY_FLASK_BASES).find(([name]) =>
-    name.includes(resource) && `${item.baseName} ${item.name}`.toLowerCase().includes(name.toLowerCase()));
-  const recovery = header ? Number(header[1]) : base?.[1].recovery ?? 0;
+  const globalRecoveryMult = (1 + db.sum('INC', [`Flask${resource}Recovery`, 'FlaskRecovery']) / 100) *
+    db.more(`Flask${resource}Recovery`) * db.more('FlaskRecovery');
+  if (resource === 'Mana' && headers.some(line => /^No Mana Recovery$/i.test(line))) return 0;
+  if (header && item.localStatsPrecomputed !== false) return Number(header[1]) * globalRecoveryMult;
+  const base = POE2_RECOVERY_FLASK_BASES[recoveryBaseName(item) ?? ''];
+  const recovery = header ? Number(header[1]) : base?.recovery ?? 0;
   // Raw text repeats implicit/explicit mods in imported items; count each local line once.
   const localLines = [...mods, ...(item.rawText?.split(/\r?\n/).map(clean) ?? []).filter(line => !mods.includes(line))];
   let localRecoveryInc = 0;
+  let localMore = 1;
   for (const line of localLines) {
-    const match = line.match(/^(\d+)% (increased|reduced) (?:(?:Life|Mana) )?(?:Amount Recovered|Recovery)$/i);
-    if (match) localRecoveryInc += Number(match[1]) * (match[2]!.toLowerCase() === 'reduced' ? -1 : 1);
+    const match = line.match(localRecovery);
+    if (!match || (match[3] && match[3].toLowerCase() !== resource.toLowerCase())) continue;
+    const amount = Number(match[1]) * (/reduced|less/i.test(match[2]!) ? -1 : 1);
+    if (/more|less/i.test(match[2]!)) localMore *= 1 + amount / 100;
+    else localRecoveryInc += amount;
   }
-  return Math.max(0, recovery * (1 + item.quality / 100) * (1 + localRecoveryInc / 100));
+  return Math.max(0, recovery * (1 + item.quality / 100) * (1 + localRecoveryInc / 100) * localMore * globalRecoveryMult);
 }
 
 /** PoE 2 Guard sources replace one another, and absorb hits before the other pools. */
@@ -75,9 +129,8 @@ export function evaluatePoe2Guard(build: Build, db: ModDB, life: number, energyS
       const itemId = build.equipped[slot];
       const item = itemId ? build.items[itemId] : undefined;
       if (!item) continue;
-      const resource = `${item.baseName} ${item.name}`.match(/\b(Life|Mana) Flask\b/i)?.[1];
-      if (!resource) continue;
-      const kind = resource.toLowerCase() === 'life' ? 'Life' : 'Mana';
+      const kind = poe2FlaskResource(item);
+      if (!kind) continue;
       const constantLifeFlask = kind === 'Life' && item.rarity !== 'UNIQUE' && db.flag('NonUniqueLifeFlasksConstant');
       if (kind === 'Life' && db.flag('CannotUseLifeFlasks') && !constantLifeFlask) continue;
       if (!constantLifeFlask && build.activeFlaskSlots?.[slot] !== true) continue;
@@ -96,9 +149,7 @@ export function evaluatePoe2Guard(build: Build, db: ModDB, life: number, energyS
       }
       if (kind !== 'Life' && maxPercent <= 0) continue;
       // Duration scales only the gradual part. Instant recovery replaces that share.
-      const globalRecoveryMult = (1 + db.sum('INC', [`Flask${kind}Recovery`, 'FlaskRecovery']) / 100) *
-        db.more(`Flask${kind}Recovery`) * db.more('FlaskRecovery');
-      const base = flaskRecovery(item, kind) * globalRecoveryMult;
+      const base = poe2FlaskRecovery(item, kind, db);
       const instantShare = kind === 'Life' ? Math.max(0, Math.min(1,
         db.sum('BASE', ['LifeFlaskInstantRecovery', 'FlaskInstantRecovery', 'FlaskInstantRecoveryPct']) / 100)) : 0;
       const instant = base * instantShare;

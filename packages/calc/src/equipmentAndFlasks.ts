@@ -4,6 +4,7 @@ import { normalizeStatLineToEn } from '@webpob/i18n';
 import type { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { resolveItemEffectiveStats } from './localItem.js';
+import { isPoe2LocalFlaskRecovery, poe2FlaskResource } from './poe2/poe2GuardAndFlasks.js';
 
 /**
  * Extra equipment socket slots beyond standard `EquipmentSlotId`:
@@ -478,10 +479,9 @@ export function evaluateActiveFlasks(
     const item = build.items[itemId];
     if (!item) continue;
 
-    const isLifeFlask = /\bLife Flask\b/i.test(`${item.baseName} ${item.name}`);
     const autoActivatedByMageblood = magebloodActiveSet.has(slot);
     let isActive = autoActivatedByMageblood || Boolean(build.activeFlaskSlots?.[slot]);
-    if (build.game === 'poe2' && isLifeFlask && extraOptions?.cannotUseLifeFlasks) {
+    if (build.game === 'poe2' && extraOptions?.cannotUseLifeFlasks && poe2FlaskResource(item) === 'Life') {
       if (item.rarity === 'UNIQUE' || !extraOptions.nonUniqueLifeFlasksConstant) continue;
       isActive = true;
     }
@@ -574,7 +574,7 @@ export function evaluateActiveFlasks(
         grantsConsecratedGround = true;
         continue;
       }
-      if (FLASK_META_LINE_RE.test(line) ||
+      if (FLASK_META_LINE_RE.test(line) || (build.game === 'poe2' && isPoe2LocalFlaskRecovery(line)) ||
         (build.game === 'poe1' && /^\d+% (?:more|less) Duration$/i.test(line))) continue;
       const normalizedBase = normalizeFlaskBuffLine(line);
       const normalized = isTincture
@@ -605,7 +605,7 @@ export function evaluateActiveFlasks(
         });
         continue;
       }
-      if (FLASK_META_LINE_RE.test(line) ||
+      if (FLASK_META_LINE_RE.test(line) || (build.game === 'poe2' && isPoe2LocalFlaskRecovery(line)) ||
         (build.game === 'poe1' && /^\d+% (?:more|less) Duration$/i.test(line))) continue;
 
       // Progenesis delayed life loss

@@ -1,6 +1,7 @@
 import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webpob/core';
 import { parseModCompositional } from '../compositionalModParser.js';
 import { parseConditionalSuffix } from '../modTagEval.js';
+import { poe2HitCondition } from './hitConditions.js';
 import { POE2_SYNC_2779_MOD_RULES } from './poe2Sync2779ModRules.js';
 import { POE2_SYNC_2873_MOD_RULES } from './poe2Sync2873ModRules.js';
 import { POE2_V027_TRACK3_RULES } from './poe2V027Track3Mods.js';
@@ -253,7 +254,7 @@ function withThisWeapon(mod: Mod): Mod {
   };
 }
 
-export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
+const rules: readonly Poe2ParserRule[] = [
   ...POE2_SYNC_2779_MOD_RULES,
   ...POE2_SYNC_2873_MOD_RULES,
   // Item wording with narrower scope than the generic damage and resource rules.
@@ -435,6 +436,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       return [mkMod(`Flask${capFirst(m[3]!)}Recovery`, type, value, src)];
     },
   },
+  { pattern: /^No Mana Recovery$/i,
+    build: (_, src) => [mkMod('FlaskRecovery', 'MORE', -100, src)] },
+  { pattern: /^Consumes all charges when used to grant Bloodwell for \d+ seconds?$/i,
+    build: (_, src) => [mkMod('Bloodwell', 'FLAG', true, src)] },
   { pattern: /^Cannot use Life Flasks$/i,
     build: (_, src) => [mkMod('CannotUseLifeFlasks', 'FLAG', true, src)] },
   { pattern: /^Non-Unique Life Flasks apply their Effects constantly$/i,
@@ -674,11 +679,18 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^(.+) if you[' ]h?a?ve used a (Life |Mana )?Flask in the past \d+ seconds?$/i,
-    build: (m, src) => scopedPoe2Clause(m[1]!, src,
-      { type: 'Condition', var: `Using${m[2] ? capFirst(m[2].trim()) : ''}Flask` }),
+    build: (m, src) => {
+      const using = `Using${m[2] ? capFirst(m[2].trim()) : ''}Flask`;
+      return scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: using,
+        ...(using === 'UsingLifeFlask' ? {} : { varList: [using, 'UsedManaFlaskInPast8Sec'] }) });
+    },
   },
   {
     pattern: /^(.+) if you[' ]h?a?ve used a Mana Flask Recently$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsedManaFlaskRecently' }),
+  },
+  {
+    pattern: /^(.+) during (?:the )?Effect of any Mana Flask$/i,
     build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsingManaFlask' }),
   },
   {
@@ -1910,15 +1922,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
         { ...mkMod('MovementSpeed', 'INC', 20, src), tags },
       ];
     },
-  },
-  {
-    pattern: /^(\d+)% increased Mana Recovery Rate during Effect of any Mana Flask$/i,
-    build: (m, src) => [
-      {
-        ...mkMod('ManaRecoveryRate', 'INC', Number(m[1]), src),
-        tags: [{ type: 'Condition', var: 'UsingManaFlask' }],
-      },
-    ],
   },
   {
     pattern: /^You have Consecrated Ground around you while stationary$/i,
@@ -5949,8 +5952,19 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
     ],
   },
   {
-    pattern: /^Inflict Abyssal Wasting on Hit$/i,
-    build: (_, src) => [mkMod('AbyssalWastingOnHit', 'FLAG', true, src, ModFlag.Hit)],
+    pattern: /^Inflict (.+) on Hit$/i,
+    build: (m, src) => {
+      const condition = poe2HitCondition(m[1]!);
+      return condition ? [mkMod(`${condition}OnHit`, 'FLAG', true, src, ModFlag.Hit)] : [];
+    },
+  },
+  {
+    pattern: /^-(\d+)% to (Fire|Cold|Lightning|Chaos) Resistance while (.+)$/i,
+    build: (m, src) => {
+      const condition = poe2HitCondition(m[3]!);
+      return condition ? [{ ...mkMod(`Enemy${capFirst(m[2]!)}Resist`, 'BASE', -Number(m[1]), src),
+        target: 'enemy', tags: [{ type: 'Condition', var: `Enemy${condition}` }] }] : [];
+    },
   },
   {
     pattern: /^Skills from Corrupted Gems have (\d+)% of Mana Costs Converted to Life Costs$/i,
@@ -6754,3 +6768,10 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   },
   ...POE2_V027_TRACK3_RULES,
 ];
+
+// Preserve provenance for nested clauses and imported rule tables even when
+// the caller has no item or passive name to supply.
+export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = rules.map(({ pattern, build }) => ({
+  pattern,
+  build: (match, source) => build(match, source?.trim() ? source : match[0]),
+}));

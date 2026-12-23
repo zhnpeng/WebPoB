@@ -308,16 +308,16 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   const additionalAttackTimeScaled = hasAdditionalAttackTime
     ? rawAdditionalAttackTime / Math.max(0.05, resolvedAtkSpeedMult)
     : 0;
-  // PoE 2 Barrage Repeats buff (`CalcOffence.lua:1114-1127`)
+  // Only the repeats are discounted. The original attack is already in Hit DPS.
   if (
     build.game === 'poe2' &&
     effectiveSkillTypeSet.has('barrageable') &&
-    !skillDb.flag('OneShotProj', flags, kwFlags) &&
-    !skillDb.flag('NoAdditionalProjectiles', flags, kwFlags)
+    !activeSkillData?.fakeHit && !activeSkillData?.noDirectHit &&
+    !skillDb.flag(['OneShotProj', 'NoAdditionalProjectiles', 'TriggeredBySnipe'], flags, kwFlags)
   ) {
     let barrageGemQual: number | undefined;
     for (const grp of build.skills) {
-      if (!grp.enabled) continue;
+      if (!grp.enabled || (grp.weaponSets?.length && !grp.weaponSets.includes(build.activeWeaponSet))) continue;
       for (const gm of grp.gems) {
         if (!gm.enabled) continue;
         const gd = getGemById('poe2', gm.gemId);
@@ -333,8 +333,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
         ? 0
         : (skillDb.getEvalContext().multipliers.RemovableFrenzyCharge ?? 0);
       const barrageRepeats = 2 + Math.max(0, removableFrenzy);
-      const repeatDmgMod = 0.5 + Math.trunc(Math.max(0, barrageGemQual) * 0.25) / 100;
-      const dpsMulti = (1 + barrageRepeats) * repeatDmgMod;
+      const repeatDamagePct = 50 + Math.trunc(Math.max(0, barrageGemQual) * 0.25);
+      const dpsMulti = barrageRepeats * repeatDamagePct;
       if (dpsMulti > 0) {
         skillDb.addMod({
           name: 'DPS',

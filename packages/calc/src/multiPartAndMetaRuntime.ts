@@ -1,4 +1,5 @@
 import { damageRestrictionFlags } from './poe2/poe2V027Track3Mods.js';
+import { applyPoe2PartTiming } from './poe2/skillPartTiming.js';
 import {
   getWeaponSetForSlot,
   isPoe2SquireGem,
@@ -445,6 +446,7 @@ export function resolveActiveSkillPartAndStats(
     ...(partLevelEntry?.skillData ?? {}),
   };
   if (game === 'poe2') {
+    applyPoe2PartTiming(gemDef, partName, skillData, compiledMods);
     // Restriction stats belong to the selected stat set, not the whole skill.
     const stats = selectedPart ? { ...selectedPart.skillData, ...partLevelEntry?.skillData } : skillData;
     const wrapper = gemDef.id === 'poe2_rollingslam' && selectedPart === parts[0] && explicitPartIdx === 1;
