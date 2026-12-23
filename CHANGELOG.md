@@ -1,3 +1,7 @@
+## v0.9.72 - 2026-12-23
+
+- PoE 2 skill DPS calibration (Barrage, Detonating Arrow, Sand Discs, Pure Brutality), Cradle of Blood Bloodwell & Abyssal Wasting on-hit conditions, item-granted active skill import disambiguation, and Rare Item Trade Min Runic Ward filter
+
 ## v0.9.71 - 2026-12-23
 
 - Add reverse max-hit split breakdown, layered mitigation rules, and balanced two-column Calcs waterfall layout
