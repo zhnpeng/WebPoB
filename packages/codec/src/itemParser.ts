@@ -1,3 +1,4 @@
+import { identifyItemGrant } from './poe2/itemSkillEffects.js';
 import type {
   ArmourBaseStats,
   EquipmentSlotId,
@@ -1980,7 +1981,7 @@ export function parseItemText(
     implicits: implicits.flatMap(line => line.split(/\r?\n/).filter(Boolean)),
     explicits: explicits.flatMap(line => line.split(/\r?\n/).filter(Boolean)),
     ...(modLines.length > 0 ? { modLines } : {}),
-    ...(grantedSkills.length > 0 ? { grantedSkills } : {}),
+    ...(grantedSkills.length > 0 ? { grantedSkills: game === 'poe2' ? grantedSkills.map(identifyItemGrant) : grantedSkills } : {}),
     rawText: trimmed,
     ...(corrupted ? { corrupted: true } : {}),
     ...(doubleCorrupted ? { doubleCorrupted: true } : {}),

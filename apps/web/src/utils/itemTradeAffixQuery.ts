@@ -10,6 +10,7 @@ import {
   type TradeRealm,
   type TradeStatusOption,
 } from './itemDisplayName';
+import { isValidTradeMinimum } from './tradeCandidateSearch';
 import { inferWeaponTradeCategory, slotTradeCategory } from './tradeWeightedSum';
 import { matchPoe2AllocatesNotable, matchPoe2TradeSiteStat } from './poe2/poe2TradeSiteStats';
 
@@ -1089,6 +1090,16 @@ export function formatTradeCategoryLabel(
   return 'Same Slot';
 }
 
+const WARD_CATEGORIES = new Set([
+  'armour.helmet', 'armour.chest', 'armour.gloves', 'armour.boots', 'armour.shield', 'armour.focus',
+]);
+
+export function supportsRunicWard(game: GameId, category: string | undefined): boolean {
+  return game === 'poe2' && category !== undefined && WARD_CATEGORIES.has(category);
+}
+
+type EquipmentMinimums = Partial<Record<'ar' | 'ev' | 'es' | 'ward', { min: number }>>;
+
 export interface RareItemTradeQueryOptions {
   item: Item;
   game: GameId;
@@ -1100,6 +1111,10 @@ export interface RareItemTradeQueryOptions {
   restrictBaseType: boolean;
   slotOverride?: TradeSlotOverride;
   categoryOverride?: string;
+  minArmour?: number;
+  minEvasion?: number;
+  minEnergyShield?: number;
+  minWard?: number;
 }
 
 export interface RareItemTradeQueryResult {
@@ -1114,7 +1129,8 @@ export interface RareItemTradeQueryResult {
       status: { option: TradeStatusOption };
       type?: string;
       filters?: {
-        type_filters: {
+        equipment_filters?: { filters: EquipmentMinimums };
+        type_filters?: {
           filters: {
             category: { option: string };
           };
@@ -1170,9 +1186,19 @@ export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): Rar
     }
   }
 
-  const resolvedCategory = !resolvedType
-    ? (categoryOverride ?? inferItemTradeCategory(item, game, slotOverride))
-    : undefined;
+  const inferredCategory = inferItemTradeCategory(item, game, slotOverride);
+  const resolvedCategory = !resolvedType ? categoryOverride ?? inferredCategory : undefined;
+  const equipment: EquipmentMinimums = {};
+  if (supportsRunicWard(game, inferredCategory) && supportsRunicWard(game, resolvedCategory ?? inferredCategory)) {
+    const values = { ar: options.minArmour, ev: options.minEvasion, es: options.minEnergyShield, ward: options.minWard };
+    for (const key of Object.keys(values) as (keyof EquipmentMinimums)[]) {
+      const min = values[key];
+      if (min !== undefined && isValidTradeMinimum(min)) equipment[key] = { min };
+    }
+  }
+  const filters: RareItemTradeQueryResult['payload']['query']['filters'] = {};
+  if (resolvedCategory) filters.type_filters = { filters: { category: { option: resolvedCategory } } };
+  if (Object.keys(equipment).length) filters.equipment_filters = { filters: equipment };
 
   // Merge checked matched affixes sharing the same statId (e.g. implicit + explicit Life -> single pseudo_total_life)
   const merged = new Map<string, { min?: number; hasMin: boolean }>();
@@ -1202,17 +1228,7 @@ export function buildRareItemTradeQuery(options: RareItemTradeQueryOptions): Rar
     query: {
       status: { option: effectiveStatus },
       ...(resolvedType ? { type: resolvedType } : {}),
-      ...(resolvedCategory
-        ? {
-            filters: {
-              type_filters: {
-                filters: {
-                  category: { option: resolvedCategory },
-                },
-              },
-            },
-          }
-        : {}),
+      ...(filters.type_filters || filters.equipment_filters ? { filters } : {}),
       ...(statFilters.length > 0
         ? {
             stats: [{ type: 'and', filters: statFilters }],

@@ -10,6 +10,7 @@ import {
   extractItemTradeAffixes,
   formatTradeCategoryLabel,
   inferItemTradeCategory,
+  supportsRunicWard,
   type AffixMinPreset,
   type ExtractedTradeAffix,
   type TradeSlotOverride,
@@ -31,6 +32,7 @@ export function RareItemTradeModal({
   const { build, locale } = useWebPobStore();
   const [realm, setRealm] = useState<TradeRealm>(initialRealm);
   const [league, setLeague] = useState('');
+  const [minWard, setMinWard] = useState('');
   const [restrictBaseType, setRestrictBaseType] = useState(true);
   const [preset, setPreset] = useState<AffixMinPreset>('80');
   const [affixes, setAffixes] = useState<ExtractedTradeAffix[]>(() =>
@@ -44,6 +46,7 @@ export function RareItemTradeModal({
   useEffect(() => {
     setAffixes(extractItemTradeAffixes(item, build.game, '80', slotOverride));
     setPreset('80');
+    setMinWard('');
     setCopied(false);
   }, [item, build.game, slotOverride]);
 
@@ -86,9 +89,10 @@ export function RareItemTradeModal({
         league,
         affixes,
         restrictBaseType,
+        minWard: minWard === '' ? undefined : Number(minWard),
         slotOverride,
       }),
-    [item, build.game, realm, locale, league, affixes, restrictBaseType, slotOverride],
+    [item, build.game, realm, locale, league, affixes, restrictBaseType, minWard, slotOverride],
   );
 
   useEffect(() => {
@@ -233,6 +237,20 @@ export function RareItemTradeModal({
               onChange={(e) => setLeague(e.target.value)}
             />
           </label>
+          {supportsRunicWard(build.game, fallbackCategory) && (
+            <label className="min-w-0 space-y-1">
+              <span className="text-zinc-400">{text('最低符文结界', 'Min Runic Ward', '最低符文結界')}</span>
+              <input
+                data-testid="rare-trade-min-ward"
+                className={inputClass}
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={minWard}
+                onChange={event => setMinWard(event.target.value)}
+              />
+            </label>
+          )}
         </div>
 
         {/* Base restriction toggle + min preset buttons */}

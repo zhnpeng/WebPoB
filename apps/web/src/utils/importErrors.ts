@@ -1,4 +1,5 @@
-import type { GameId, Locale, SkippedGemDiagnostic } from '@webpob/core';
+import type { GameId, Locale } from '@webpob/core';
+import type { CharacterGemDiagnostic } from '@webpob/codec';
 import { findGemByName } from '@webpob/data';
 import { localizeText, uiText } from '@webpob/i18n';
 
@@ -9,7 +10,11 @@ const unrecognizedGemNames = new Set([
   '無法辨識的主動技能寶石', '無法辨識的輔助寶石',
 ]);
 
-export function skippedGemLabel(gem: SkippedGemDiagnostic, locale: Locale, game: GameId, planner = false): string {
+export function skippedGemLabel(gem: CharacterGemDiagnostic, locale: Locale, game: GameId, planner = false): string {
+  if (gem.itemGrantIssue) {
+    const def = findGemByName(game, gem.name.replace(/^Bone Shrapnel Explosion$/i, 'Bone Shrapnel'));
+    return def ? localizeText(def.name, locale) : uiText(locale, '装备技能', 'Item skill', '裝備技能');
+  }
   if (!planner && gem.name && !unrecognizedGemNames.has(gem.name.trim()) && !/(?:^SkillGem|^SupportGem|^poe[12]_|[\\/]|^[A-Z][a-z]+[A-Z]\w*$)/.test(gem.name)) {
     return gem.name;
   }

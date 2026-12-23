@@ -7,6 +7,7 @@ import {
   isPoe2BuildPlannerJson,
   type Poe2BuildPlannerExportOptions,
   type Poe2BuildPlannerExportResult,
+  type CharacterGemDiagnostic,
   type Poe2BuildPlannerImportResult,
 } from '@webpob/codec';
 import {
@@ -435,14 +436,16 @@ export function formatPoe2BuildPlannerActionError(
 export function SkippedGemsNotice({ skippedGems, locale, testId, game, planner = false }: {
   planner?: boolean;
   game: 'poe1' | 'poe2';
-  skippedGems: SkippedGemDiagnostic[];
+  skippedGems: CharacterGemDiagnostic[];
   locale: Locale;
   testId?: string;
 }) {
   if (skippedGems.length === 0) return null;
   return (
     <div role="status" data-testid={testId} className="min-w-0 max-w-full rounded border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200 break-words [overflow-wrap:anywhere]">
-      <p>{uiText(locale,
+      <p>{skippedGems.some(gem => gem.itemGrantIssue)
+        ? uiText(locale, '部分技能或辅助宝石未能导入', 'Some skills or supports could not be imported', '部分技能或輔助寶石未能匯入')
+        : uiText(locale,
         `导入成功，但跳过了 ${skippedGems.length} 颗无法识别的宝石：`,
         `Import succeeded, but ${skippedGems.length} unrecognized gem${skippedGems.length === 1 ? ' was' : 's were'} skipped:`,
         `匯入成功，但略過了 ${skippedGems.length} 顆無法識別的寶石：`,
@@ -450,6 +453,19 @@ export function SkippedGemsNotice({ skippedGems, locale, testId, game, planner =
       <ul className="mt-1 list-disc ps-4 space-y-1">
         {skippedGems.map((gem, index) => {
           const count = gem.skippedSupportCount ?? 0;
+          if (gem.itemGrantIssue) {
+            const supports = `${count} support${count === 1 ? '' : 's'}`;
+            const reason = gem.itemGrantIssue === 'ambiguous'
+              ? uiText(locale,
+                `多件装备赋予同一技能，已保留各自的技能，跳过了 ${count} 颗无法确定归属的辅助宝石。`,
+                `Multiple items grant this skill. Each grant was kept. Skipped ${supports} because the granting item was unclear.`,
+                `多件裝備賦予同一技能，已保留各自的技能，略過了 ${count} 顆無法確定歸屬的輔助寶石。`)
+              : uiText(locale,
+                `找不到赋予此技能的装备，已跳过该技能及 ${count} 颗辅助宝石。`,
+                `No equipped item grants this skill. Skipped the skill and ${supports}.`,
+                `找不到賦予此技能的裝備，已略過該技能及 ${count} 顆輔助寶石。`);
+            return <li key={index}>{skippedGemLabel(gem, locale, game)} — {reason}</li>;
+          }
           const suffix = gem.kind === 'active' && count > 0
             ? uiText(locale, `（含 ${count} 颗已镶嵌辅助宝石）`, ` (and ${count} socketed support${count === 1 ? '' : 's'})`, `（含 ${count} 顆已鑲嵌輔助寶石）`)
             : '';

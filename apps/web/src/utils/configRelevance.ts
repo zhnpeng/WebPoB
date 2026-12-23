@@ -358,15 +358,16 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
       ];
       for (const mods of modGroups) {
         for (const mod of mods ?? []) {
+          // Compiled gem modifiers inherit the gem as their source. Runtime
+          // rows carrying an explicit source field must identify a source.
+          if (!mod || ('source' in mod && (typeof mod.source !== 'string' || !mod.source.trim()))) continue;
           if (mod.name === 'WitheredAppliesToChaosHits' && mod.value) corpusParts.push(mod.name);
           for (const tag of mod.tags ?? []) {
             if (tag.type === 'Multiplier' && tag.var === 'HazardsTriggeredPast8s') corpusParts.push(tag.var);
+            if (tag.type === 'Condition' && tag.var === 'FullMana' && !tag.neg) hasFullManaCondition = true;
           }
         }
       }
-      hasFullManaCondition ||= modGroups.some((mods) => mods?.some((mod) => mod.tags?.some(
-        (tag) => tag.type === 'Condition' && tag.var === 'FullMana' && !tag.neg,
-      )));
       const tagsLower = new Set([
         ...def.tags.map((t) => t.toLowerCase()),
         ...(def.skillTypes ?? []).map((t) => t.toLowerCase()),

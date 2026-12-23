@@ -213,6 +213,26 @@ describe('Safe import diagnostics', () => {
   });
 });
 
+describe('Character item skill warnings', () => {
+  it.each([
+    ['en', 'Multiple items grant this skill', 'No equipped item grants this skill'],
+    ['zh-CN', '多件装备赋予同一技能', '找不到赋予此技能的装备'],
+    ['zh-TW', '多件裝備賦予同一技能', '找不到賦予此技能的裝備'],
+  ] as const)('explains missing and ambiguous support links in %s', (locale, ambiguous, missing) => {
+    registerGemsData('poe2', JSON.parse(readFileSync(new URL('../../public/data/poe2-gems.json', import.meta.url), 'utf8')));
+    const html = renderToStaticMarkup(createElement(SkippedGemsNotice, {
+      game: 'poe2', locale, skippedGems: [
+        { name: 'Crater', kind: 'active', itemGrantIssue: 'ambiguous', skippedSupportCount: 2 },
+        { name: 'Bone Shrapnel Explosion', kind: 'active', itemGrantIssue: 'missing', skippedSupportCount: 1 },
+      ],
+    }));
+    expect(html).toContain(ambiguous);
+    expect(html).toContain(missing);
+    expect(html).toContain('2');
+    if (locale !== 'en') expect(html).not.toMatch(/Crater|Bone Shrapnel|supports/);
+  });
+});
+
 describe('Skipped planner gems', () => {
   it('reformats retained diagnostics and known parent names in the active locale', () => {
     const data = (key: string) => JSON.parse(readFileSync(new URL('../../public/data/poe2-' + key + '.json', import.meta.url), 'utf8'));

@@ -57,6 +57,7 @@ import {
   resolveDefaultEnemyLevel,
   resolveGemFromPobRef,
 } from '@webpob/data';
+import { poe2ItemEffect } from './poe2/itemSkillEffects.js';
 import { resolvePoe2EquipmentSkillId } from './characterImporter.js';
 import { formatItemToPobText, parseItemText, type ParseItemOptions } from './itemParser.js';
 import {
@@ -852,6 +853,7 @@ export function buildToPobXml(build: Build): string {
             : undefined;
         const nameSpec =
           unboundPoe2SummonNameSpec ??
+          (build.game === 'poe2' && gem.fromItem && !def ? gem.nameSpec : undefined) ??
           (gem.nameSpec &&
           (/^(?:companion|spectre|伴侣|伴侶|盟友|伙伴|夥伴|幽魂|灵体|靈體)\s*[：:]/i.test(gem.nameSpec) ||
             (build.game === 'poe2' && gem.gemId === 'poe2_bindspectre' && Boolean(gem.nameSpec.trim())))
@@ -2265,7 +2267,11 @@ export function xmlToBuild(xml: string): Build {
         }
         const gAttrs = parseAttributes(gemEl.attrText);
         const gemInner = gemEl.innerXml;
-        const matchedId = matchGemId(
+        const effect = game === 'poe2' && gemCount === 1
+          ? poe2ItemEffect(gAttrs.skillId) ?? (!gAttrs.gemId && !gAttrs.skillId &&
+            (gAttrs.fromItem === 'true' || attrs.source?.startsWith('Item:')) ? poe2ItemEffect(gAttrs.nameSpec) : undefined)
+          : undefined;
+        const matchedId = effect?.gemId ?? matchGemId(
           game,
           gAttrs.gemId,
           gAttrs.nameSpec,
@@ -2347,6 +2353,7 @@ export function xmlToBuild(xml: string): Build {
               ? { skillMinionItemSet: gAttrs.skillMinionItemSet } : {}),
             ...(gAttrs.nameSpec ? { nameSpec: gAttrs.nameSpec } : {}),
             ...(gAttrs.skillId && gAttrs.skillId !== 'nil' ? { skillIdAttr: gAttrs.skillId } : {}),
+            ...(effect ? { nameSpec: effect.name, skillIdAttr: effect.skillId, fromItem: true } : {}),
             ...(gAttrs.count !== undefined &&
               Number.isFinite(parsedCount) &&
               (parsedCount > 1 ||
@@ -2384,7 +2391,8 @@ export function xmlToBuild(xml: string): Build {
         }
       }
       if (gems.length === 0 && attrs.skillId) {
-        const itemSkillMatched = matchGemId(game, undefined, attrs.label, attrs.skillId, undefined);
+        const effect = game === 'poe2' ? poe2ItemEffect(attrs.skillId) : undefined;
+        const itemSkillMatched = effect?.gemId ?? matchGemId(game, undefined, attrs.label, attrs.skillId, undefined);
         if (itemSkillMatched) {
           const isFreeSceptreOrItemAura = Boolean(attrs.source && /^Item:/i.test(attrs.source));
           gems.push({
@@ -2394,6 +2402,7 @@ export function xmlToBuild(xml: string): Build {
             quality: 0,
             enabled: true,
             ...(isFreeSceptreOrItemAura ? { fromItem: true } : {}),
+            ...(effect ? { nameSpec: effect.name, skillIdAttr: effect.skillId, fromItem: true } : {}),
             ...(isFreeSceptreOrItemAura && game === 'poe2' ? { spiritReservationOverride: 0 } : {}),
           });
         }
@@ -2464,7 +2473,8 @@ export function xmlToBuild(xml: string): Build {
             }
           }
           if (grantedName) {
-            const itemSkillMatched =
+            const effect = game === 'poe2' ? poe2ItemEffect(grantedName) : undefined;
+            const itemSkillMatched = effect?.gemId ??
               matchGemId(game, undefined, grantedName, undefined, undefined) ??
               matchGemId(game, undefined, attrs.label, grantedName.replace(/\s+/g, ''), undefined);
             if (itemSkillMatched) {
@@ -2472,6 +2482,7 @@ export function xmlToBuild(xml: string): Build {
                 instanceId: `${prefix}_g_${groupCounter}_1`,
                 gemId: itemSkillMatched,
                 level: grantedLevel || 20,
+                ...(effect ? { nameSpec: effect.name, skillIdAttr: effect.skillId } : {}),
                 quality: 0,
                 enabled: true,
                 fromItem: true,

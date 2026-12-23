@@ -11,6 +11,7 @@ import type {
 } from '@webpob/core';
 import { resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
+import { identifyItemGrant } from './poe2/itemSkillEffects.js';
 import { canonicalizePoe2Catalyst, parseItemText } from './itemParser.js';
 
 export interface CanonicalItemSpec {
@@ -313,7 +314,8 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
   // Collect grantedSkills from explicit `spec.grantedSkills` + any `Grants Skill:` mod lines.
   const grantedSkills: ItemGrantedSkillRef[] = [];
   const seenGrantKeys = new Set<string>();
-  const registerGrant = (gs: ItemGrantedSkillRef) => {
+  const registerGrant = (raw: ItemGrantedSkillRef) => {
+    const gs = spec.game === 'poe2' ? identifyItemGrant(raw) : raw;
     const key = gs.name.trim().toLowerCase();
     if (!key || seenGrantKeys.has(key)) return;
     seenGrantKeys.add(key);

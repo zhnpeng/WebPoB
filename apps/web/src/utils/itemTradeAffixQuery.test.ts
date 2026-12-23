@@ -96,7 +96,7 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
     for (const categoryOverride of [undefined, 'weapon']) {
       const query = buildRareItemTradeQuery({ item, game: 'poe2', realm: 'intl', affixes,
         restrictBaseType: false, categoryOverride });
-      expect(query.payload.query.filters?.type_filters.filters.category.option).toBe(categoryOverride ?? 'weapon.trap');
+      expect(query.payload.query.filters?.type_filters?.filters.category.option).toBe(categoryOverride ?? 'weapon.trap');
       expect(query.payload.query.stats?.[0]?.filters).toEqual(affixes.map((affix) => ({
         id: affix.statId, value: { min: affix.minValue },
       })));
@@ -236,7 +236,7 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
     expect(intlAnyBase.tradeUrl).toContain('https://www.pathofexile.com/trade/search?q=');
     expect(intlAnyBase.payload.query.status.option).toBe('any');
     expect(intlAnyBase.payload.query.type).toBeUndefined();
-    expect(intlAnyBase.payload.query.filters?.type_filters.filters.category.option).toBe('accessory.belt');
+    expect(intlAnyBase.payload.query.filters?.type_filters?.filters.category.option).toBe('accessory.belt');
     // Preset 'none' omits `value.min`
     expect(intlAnyBase.payload.query.stats![0]!.filters).toEqual([
       { id: 'pseudo.pseudo_total_life' },
@@ -529,7 +529,7 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
         slotOverride: 'Jewel',
       });
       expect(q.resolvedCategory).toBe('jewel');
-      expect(q.payload.query.filters?.type_filters.filters.category.option).toBe('jewel');
+      expect(q.payload.query.filters?.type_filters?.filters.category.option).toBe('jewel');
     }
 
     for (const baseName of ['Murderous Eye Jewel', 'Large Cluster Jewel', 'Cobalt Jewel']) {

@@ -467,6 +467,30 @@ describe('PoE 2 Withering Disintegration and Hazard inputs', () => {
     for (const key of keys) expect(analyzeConfigRelevance(build, null).byId[key]?.visible).toBe(false);
   });
 
+  it('skips flags and condition tags with empty runtime sources and continues to valid rows (#3037)', () => {
+    const build = createEmptyBuild('poe2');
+    build.skills = [{ id: 'main', label: 'Main', enabled: true,
+      gems: [{ instanceId: 'spark', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }] }];
+    const def = getGemById('poe2', 'poe2_spark')!;
+    const previous = def.compiledMods;
+    const row = (source?: string) => ({
+      source, name: 'WitheredAppliesToChaosHits', type: 'FLAG' as const, value: true, flags: 0, keywordFlags: 0,
+      tags: [{ type: 'Multiplier' as const, var: 'HazardsTriggeredPast8s' }, { type: 'Condition' as const, var: 'FullMana' }],
+    });
+    try {
+      def.compiledMods = [row(), row(''), row('  ')];
+      const empty = analyzeConfigRelevance(build, null);
+      def.compiledMods.push(row('Item:1'));
+      const valid = analyzeConfigRelevance(build, null);
+      for (const key of [...keys, 'conditionFullMana']) {
+        expect(empty.byId[key]?.visible).toBe(false);
+        expect(valid.byId[key]?.visible).toBe(true);
+      }
+    } finally {
+      def.compiledMods = previous;
+    }
+  });
+
   it('recognizes compiled semantic flags and multiplier tags without display text', () => {
     const build = createEmptyBuild('poe2');
     build.skills = [{ id: 'main', label: 'Main', enabled: true,
