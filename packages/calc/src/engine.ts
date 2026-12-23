@@ -22,7 +22,7 @@ import {
   type WeaponSetId,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
-import { assembleCalcOutput, computeNodePowerWithRunner } from './calcBreakdown.js';
+import { assembleCalcOutput, computeNodePowerWithRunner, isSkillRecoveryRow } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
 import { computeOffence } from './calcOffence.js';
 import { runCalcSetup, type CalcSetupResult } from './calcSetup.js';
@@ -240,12 +240,19 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       ...inputBuild,
       activeWeaponSet: resolvedWeaponSet,
     }, inputBuild.activeWeaponSet);
+    const fromSkill = (row: CalcOutput['breakdowns'][number]) => row.category === 'offence' || isSkillRecoveryRow(row);
     return {
       ...defOut,
+      defence: {
+        ...defOut.defence,
+        lifeLeechRate: offOut.defence.lifeLeechRate,
+        manaLeechRate: offOut.defence.manaLeechRate,
+        esLeechRate: offOut.defence.esLeechRate,
+      },
       offence: offOut.offence,
       breakdowns: [
-        ...offOut.breakdowns.filter((r) => r.category === 'offence'),
-        ...defOut.breakdowns.filter((r) => r.category !== 'offence'),
+        ...offOut.breakdowns.filter(fromSkill),
+        ...defOut.breakdowns.filter(row => !fromSkill(row)),
       ],
     };
   }

@@ -151,9 +151,10 @@ export function estimatePoe2EnergySource(input: {
           (enemyDb?.more(poiseStats) ?? 1),
       ),
     );
-    const buildupInc = db.sum('INC', ['EnemyFreezeBuildup', 'EnemyImmobilisationBuildup'], flags, keywords);
+    const buildupStats = ['EnemyFreezeBuildup', 'EnemyImmobilisationBuildup', 'ImmobilisationBuildup'];
+    const buildupInc = db.sum('INC', buildupStats, flags, keywords);
     const buildupMore =
-      db.more(['EnemyFreezeBuildup', 'EnemyImmobilisationBuildup'], flags, keywords) *
+      db.more(buildupStats, flags, keywords) *
       (enemyDb ? Math.max(0, 1 + enemyDb.sum('INC', ['FreezeBuildup', 'ImmobilisationBuildup']) / 100) * enemyDb.more(['FreezeBuildup', 'ImmobilisationBuildup']) : 1);
     // FreezeDamageScale = 2.1 (`Data/Misc.lua:56`), FreezeDuration = 4s (`Data/Misc.lua:58`).
     const buildupPct = ((freezeDamage * critScale) * 2.1 / enemyPoiseThreshold) * Math.max(0, 1 + buildupInc / 100) * buildupMore * 100;

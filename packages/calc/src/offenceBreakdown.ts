@@ -105,6 +105,7 @@ export interface BuildOffenceBreakdownsInput {
   /** Whether the skill hits simultaneously with both dual-wielded weapons (2× flat added scaling). */
   doubleHitsDualWield?: boolean;
   critResult: OffenceCriticalHitResult;
+  weaponHands?: { db: ModDB; flags: number }[];
   appliedItemSupports: ItemGrantedSupportSummary[];
 }
 
@@ -293,21 +294,22 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       });
     }
 
-    const minEv = skillDb.calcStat(`${dt}Min`, flags, kwFlags);
-    const maxEv = skillDb.calcStat(`${dt}Max`, flags, kwFlags);
+    const hands = input.weaponHands ?? [{ db: skillDb, flags }];
+    const minSources = hands.flatMap(hand => hand.db.calcStat(`${dt}Min`, hand.flags, kwFlags).sources);
+    const maxSources = hands.flatMap(hand => hand.db.calcStat(`${dt}Max`, hand.flags, kwFlags).sources);
     const enemyMinEv = groupEnemyDb.calcStat(`Self${dt}Min`, flags, kwFlags);
     const enemyMaxEv = groupEnemyDb.calcStat(`Self${dt}Max`, flags, kwFlags);
     const bySource = new Map<string, { min: number; max: number; scaled: boolean }>();
-    for (const s of minEv.sources) {
+    for (const s of minSources) {
       if (s.type !== 'BASE' || typeof s.value !== 'number') continue;
       const cur = bySource.get(s.source) ?? { min: 0, max: 0, scaled: true };
-      cur.min += s.value;
+      cur.min += s.value / hands.length;
       bySource.set(s.source, cur);
     }
-    for (const s of maxEv.sources) {
+    for (const s of maxSources) {
       if (s.type !== 'BASE' || typeof s.value !== 'number') continue;
       const cur = bySource.get(s.source) ?? { min: 0, max: 0, scaled: true };
-      cur.max += s.value;
+      cur.max += s.value / hands.length;
       bySource.set(s.source, cur);
     }
     for (const s of enemyMinEv.sources) {
@@ -1289,14 +1291,14 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       domType === 'Chaos'
         ? ['ChaosPenetration']
         : [`${domType}Penetration`, 'ElementalPenetration'];
-    const penEval = skillDb.calcStat(penNames, flags, kwFlags);
+    const penHands = input.weaponHands ?? [{ db: skillDb, flags }];
     const enemyResNames =
       domType === 'Chaos'
         ? ['ChaosResist']
         : [`${domType}Resist`, 'ElementalResist'];
     const enemyResEval = groupEnemyDb.calcStat(enemyResNames, flags, kwFlags);
     const penSources = dedupeSources([
-      ...penEval.sources,
+      ...penHands.flatMap(hand => hand.db.calcStat(penNames, hand.flags, kwFlags).sources),
       ...enemyResEval.sources.map((s) => ({
         ...s,
         source: `${s.source} (Enemy Res)`,

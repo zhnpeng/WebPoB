@@ -66,6 +66,195 @@ import { resolveActiveTreeNodes } from './setupTreeCollection.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
 
+import { estimatePoe2EnergySource } from './poe2/poe2MetaTriggers.js';
+
+describe('PoE 2 Agnar weapon hits and leech (#58)', () => {
+  beforeAll(() => {
+    const data = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../apps/web/public/data/poe2-${name}.json`, import.meta.url), 'utf8'));
+    registerTreeData(hydrateCompactTree(data('tree-1_0')));
+    registerGemsData('poe2', data('gems'));
+    registerBaseItems(data('bases'));
+  });
+
+  const coldLeech = 'Life Leech recovers based on your Cold damage as well as Physical damage';
+  function setup(gemId = 'poe2_eviscerate') {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Duelist';
+    build.level = 94;
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [47175];
+    build.activeWeaponSet = 2;
+    const agnar = parseItemText(`Rarity: UNIQUE
+Agnar
+Vampiric Longsword
+Implicits: 2
+Grants Skill: Level 20 Fangs of Agnar
+Leeches 10% of Physical Damage as Life
+Hits with this Weapon have 2 to 6 Added Cold Damage per Player Level
++6% to Critical Hit Chance
++15% to Critical Damage Bonus
+Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies
+75% increased Immobilisation Buildup
+${coldLeech}`, 'agnar', 'poe2')!;
+    const plain = parseItemText('Rarity: NORMAL\nVampiric Longsword\nImplicits: 0', 'plain', 'poe2')!;
+    build.items = { agnar, plain };
+    build.equipped = { 'Weapon 1': 'plain', 'Weapon 1 Swap': 'agnar' };
+    build.skills = [{ id: 'main', enabled: true, label: gemId, weaponSets: [2],
+      gems: [{ instanceId: 'g', gemId, level: 20, quality: 0, enabled: true }] }];
+    build.mainSkillGroupId = 'main';
+    build.config = { ...build.config, enemyLevel: 82, enemyIsBoss: 'Pinnacle', enemyArmour: 8063,
+      enemyEvasion: 1125, enemyColdResist: 50, enemyShocked: false, usePowerCharges: false,
+      useFrenzyCharges: true, frenzyCharges: 3, rawInputs: {
+        useFrenzyCharges: true, overrideFrenzyCharges: 3, conditionEnemyFrozen: true,
+      } };
+    return { build, agnar, plain };
+  }
+  const row = (out: ReturnType<typeof calculateBuild>, label: string) => out.breakdowns.find(r => r.label === label)?.total;
+
+  it.each(['poe2_eviscerate', 'poe2_fangsofagnar'])('scales non-local cold and typed leech on %s', gemId => {
+    const { build, agnar } = setup(gemId);
+    // Meet the level 20 item-granted skill's requirements in the LuaJIT probe.
+    if (gemId === 'poe2_fangsofagnar') build.config.customMods = '+300 to all Attributes';
+    const context = runCalcSetup(build);
+    runCalcDefence(build, context);
+    const { db } = context;
+    db.setEvalContext({ ...db.getEvalContext(), skillTypes: { Attack: true } });
+    const flags = ModFlag.Attack | ModFlag.Hit;
+    expect(db.sum('BASE', 'ColdMin', flags)).toBe(188);
+    expect(db.sum('BASE', 'ColdMax', flags)).toBe(564);
+    expect(db.sum('BASE', 'PhysicalDamageLifeLeech', flags)).toBe(10);
+    expect(db.sum('BASE', 'PhysicalDamageLifeLeech', ModFlag.Spell | ModFlag.Hit)).toBe(0);
+    db.setCondition('OffHandAttack', true);
+    expect(db.sum('BASE', 'PhysicalDamageLifeLeech', flags)).toBe(0);
+    const frozen = calculateBuild(build);
+    expect(Boolean(frozen.offence.showAverage)).toBe(gemId === 'poe2_fangsofagnar');
+    expect(row(frozen, 'Cold Penetration & Enemy Res')).toBe(50);
+    expect(frozen.offence.damageByType.Cold.min).toBeGreaterThan(188);
+    expect(frozen.defence.lifeLeechRate).toBeGreaterThan(0);
+    expect(row(frozen, 'Life Leech Rate')).toBe(frozen.defence.lifeLeechRate);
+    if (gemId === 'poe2_fangsofagnar') {
+      expect(row(frozen, 'Life Leech per Hit')).toBe(18.46);
+      expect(frozen.defence.lifeLeechRate).toBe(18.46);
+    }
+    build.config.customMods += '\n100% increased Elemental Damage';
+    expect(calculateBuild(build).offence.damageByType.Cold.average).toBeGreaterThan(frozen.offence.damageByType.Cold.average);
+    build.config.customMods = build.config.customMods.replace('\n100% increased Elemental Damage', '');
+    agnar.explicits.push('Has 100% increased Elemental Damage');
+    expect(calculateBuild(build).offence.damageByType.Cold).toEqual(frozen.offence.damageByType.Cold);
+    agnar.explicits = agnar.explicits.filter(line => line !== coldLeech);
+    const physical = calculateBuild(build);
+    expect(physical.defence.lifeLeechRate).toBeGreaterThan(0);
+    expect(physical.defence.lifeLeechRate!).toBeLessThan(frozen.defence.lifeLeechRate! / 10);
+    build.config.rawInputs!.conditionEnemyFrozen = false;
+    const thawed = calculateBuild(build);
+    expect(row(thawed, 'Cold Penetration & Enemy Res')).toBe(0);
+    expect(thawed.offence.damageByType.Cold.average).toBeLessThan(physical.offence.damageByType.Cold.average);
+    expect(thawed.defence.lifeLeechRate).toBe(physical.defence.lifeLeechRate);
+  });
+
+  it('does not leech from Frostbolt or apply weapon hit bonuses to a spell', () => {
+    const { build } = setup('poe2_frostbolt');
+    const result = calculateBuild(build);
+    expect(result.offence.damageByType.Cold.average).toBeGreaterThan(0);
+    expect(row(result, 'Cold Penetration & Enemy Res')).toBe(0);
+    expect(result.defence.lifeLeechRate ?? 0).toBe(0);
+  });
+
+  it('takes leech and recovery rows from the skill set in both directions', () => {
+    const { build, agnar } = setup('poe2_fangsofagnar');
+    agnar.explicits.push('Leeches 5% of Physical Damage as Mana', '5% of Physical Damage Leeched as Energy Shield');
+    const expected = calculateBuild(build);
+    expect(expected.defence.manaLeechRate).toBeGreaterThan(0);
+    expect(expected.defence.esLeechRate).toBeGreaterThan(0);
+    build.activeWeaponSet = 1;
+    const swapped = calculateBuild(build);
+    expect(swapped.offence.damageByType.Cold).toEqual(expected.offence.damageByType.Cold);
+    for (const key of ['lifeLeechRate', 'manaLeechRate', 'esLeechRate'] as const) {
+      expect(swapped.defence[key]).toBe(expected.defence[key]);
+    }
+    const recovery = (out: typeof swapped) => out.breakdowns.filter(r => r.label.includes('Leech'));
+    expect(recovery(swapped)).toEqual(recovery(expected));
+    build.skills[0]!.weaponSets = [1];
+    build.skills[0]!.gems[0]!.gemId = 'poe2_eviscerate';
+    const plain = calculateBuild(build);
+    build.activeWeaponSet = 2;
+    const other = calculateBuild(build);
+    expect(other.offence.hitDps).toBeGreaterThan(0);
+    expect(other.offence.damageByType.Cold.average).toBe(0);
+    expect(other.offence.critChance).toBe(plain.offence.critChance);
+    expect(other.offence.critMultiplier).toBe(200);
+    expect(row(other, 'Cold Penetration & Enemy Res') ?? 0).toBe(0);
+    expect(other.defence.lifeLeechRate ?? 0).toBe(0);
+    expect(other.defence.esLeechRate ?? 0).toBe(0);
+    expect(other.defence.manaLeechRate ?? 0).toBe(0);
+    expect(recovery(other)).toEqual([]);
+  });
+
+  it('matches LuaJIT Giant’s Blood per-hand damage and strongest active leech in both orders', () => {
+    const { build, agnar, plain } = setup();
+    build.level = 90;
+    build.config.customMods = "Giant's Blood";
+    plain.quality = agnar.quality = 20;
+    agnar.explicits[0] = 'Adds 3 to 6 Cold Damage to Hits with this Weapon per Player Level';
+    agnar.explicits = agnar.explicits.map(line => line.replace('against Frozen Enemies', 'of Frozen Enemies'));
+    build.equipped = { 'Weapon 1 Swap': 'agnar', 'Weapon 2 Swap': 'plain' };
+    const main = calculateBuild(build);
+    build.equipped = { 'Weapon 1 Swap': 'plain', 'Weapon 2 Swap': 'agnar' };
+    const off = calculateBuild(build);
+    expect(main.offence.hitDps).toBe(3605.26);
+    expect(off.offence.hitDps).toBe(main.offence.hitDps);
+    expect(off.offence.damageByType).toEqual(main.offence.damageByType);
+    expect(row(main, 'Life Leech Base · Off hand')).toBe(0);
+    expect(row(off, 'Life Leech Base · Main hand')).toBe(0);
+    for (const result of [main, off]) {
+      expect(result.offence.critChance).toBe(6.4);
+      expect(result.offence.critMultiplier).toBe(208);
+      expect(row(result, 'Cold Penetration & Enemy Res')).toBe(50);
+      expect(result.defence.lifeLeechRate).toBe(12.03);
+      for (const label of ['Base & Added Damage', 'Cold Penetration & Enemy Res']) {
+        expect(result.breakdowns.find(r => r.label === label)?.sources.some(s => s.source.includes('Agnar'))).toBe(true);
+      }
+    }
+  });
+
+  it('converts physical leech for all resources and disables only the replaced type', () => {
+    const { build, agnar } = setup();
+    agnar.explicits = agnar.explicits.filter(line => line !== coldLeech);
+    agnar.explicits.push('10% of Physical Damage Leeched as Mana', 'Leeches 10% of Physical Damage as Energy Shield');
+    build.config.customMods = 'Leech Recovery is based on Elemental damage instead of Physical damage';
+    const cold = calculateBuild(build);
+    expect(cold.defence.lifeLeechRate).toBeGreaterThan(0);
+    expect(cold.defence.manaLeechRate).toBe(cold.defence.lifeLeechRate);
+    expect(cold.defence.esLeechRate).toBe(cold.defence.lifeLeechRate);
+    build.config.customMods = 'Energy Shield Leech recovers based on your Chaos damage instead of Physical damage';
+    const chaos = calculateBuild(build);
+    expect(chaos.defence.esLeechRate ?? 0).toBe(0);
+    expect(chaos.defence.lifeLeechRate).toBeGreaterThan(0);
+    expect(chaos.defence.lifeLeechRate!).toBeLessThan(cold.defence.lifeLeechRate!);
+    expect(parseModLine('7% of Fire Damage Leeched as Life', 'Test', { game: 'poe2' })[0]?.name).toBe('FireDamageLifeLeech');
+    expect(parseModLine('7% of Fire Damage Leeched as Life', 'Test', { game: 'poe1' })[0]?.name).toBe('LifeLeech');
+  });
+
+  it('caps leechable hit damage at 40,000 without a maximum life cap', () => {
+    const { build } = setup();
+    build.config.enemyLevel = 30;
+    build.config.customMods = 'Adds 100000 to 100000 Cold Damage to Attacks\nDeal no Physical Damage';
+    expect(calculateBuild(build).defence.lifeLeechRate).toBe(4000);
+    build.config.enemyLevel = 82;
+    expect(calculateBuild(build).defence.lifeLeechRate).toBe(273.6);
+  });
+
+  it('applies immobilisation buildup to freeze frequency', () => {
+    const { build, agnar } = setup();
+    const offence = calculateBuild(build).offence;
+    const rate = () => estimatePoe2EnergySource({ def: getGemById('poe2', 'poe2_eviscerate')!, offence,
+      db: runCalcSetup(build).db, enemyLevel: 82, attackHitRate: 5 }).freezeRate!;
+    const boosted = rate();
+    agnar.explicits = agnar.explicits.filter(line => !line.includes('Immobilisation'));
+    expect(boosted).toBeGreaterThan(rate());
+  });
+});
+
 describe("PoE 2 Treefingers Giant's Blood 2H + Shield (#55)", () => {
   const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/web/public/data');
   const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-tree-1_0.json'), 'utf8')));

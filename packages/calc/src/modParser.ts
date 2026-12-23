@@ -1281,7 +1281,8 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^(\d+(?:\.\d+)?)% of (?:Physical |Attack |Spell |Elemental |Fire |Cold |Lightning |Chaos )?Damage Leeched as (Life|Energy Shield|Mana)$/i,
-    build: (m, src) => [
+    // PoE 2 needs the damage type and attack/spell scope from the compositional parser.
+    build: (m, src, opts) => opts?.game === 'poe2' ? [] : [
       mkMod(`${m[2]!.toLowerCase() === 'energy shield' ? 'Es' : capWord(m[2]!)}Leech`, 'BASE', Number(m[1]), src),
     ],
   },

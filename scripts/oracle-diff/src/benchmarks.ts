@@ -9411,6 +9411,57 @@ Wrapped Quarterstaff
 </PathOfBuilding2>`,
   },
   {
+    id: 'poe2_agnar_weapon_set2_eviscerate',
+    title: 'PoE 2 1.0 — Agnar on weapon set 2, Eviscerate against a frozen enemy',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="2" buildName="Oracle: PoE2 1.0 Agnar Eviscerate">
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="47175,46213"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="false" set2="true" label="Eviscerate">
+        <Gem gemId="Metadata/Items/Gems/SkillGemEviscerate" skillId="EvisceratePlayer" nameSpec="Eviscerate" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1" weaponSet="2">
+    <Item id="1">
+Rarity: Normal
+Corroded Longsword
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Agnar
+Vampiric Longsword
+Implicits: 2
+Grants Skill: Level 20 Fangs of Agnar
+Leeches 10% of Physical Damage as Life
+Hits with this Weapon have 3 to 6 Added Cold Damage per Player Level
++6% to Critical Hit Chance
++15% to Critical Damage Bonus
+Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies
+75% increased Immobilisation Buildup
+Life Leech recovers based on your Cold damage as well as Physical damage
+    </Item>
+    <ItemSet id="1" weaponSet="2">
+      <Slot name="Weapon 1 Swap" itemId="2"/>
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="useFrenzyCharges" boolean="true"/>
+      <Input name="overrideFrenzyCharges" number="3"/>
+      <Input name="enemyLevel" number="82"/>
+      <Input name="conditionEnemyFrozen" boolean="true"/>
+    </ConfigSet>
+  </Config>
+  <Notes/>
+</PathOfBuilding2>`,
+  },
+  {
     id: 'poe2_v1_sync2822_eviscerate_frenzy',
     title: 'PoE 2 1.0 — Eviscerate Level 20 + Corroded Longsword (2 Frenzy Charges, 6 Strikes)',
     game: 'poe2',

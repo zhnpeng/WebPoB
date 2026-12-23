@@ -201,6 +201,12 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
       }
       const out = calculateBuild(build);
       const o = snap.oracle;
+      if (snap.id === 'poe2_agnar_weapon_set2_eviscerate') {
+        expect(build.activeWeaponSet).toBe(2);
+        // Direct LuaJIT mainOutput.LifeLeechGainRate (4ca8cb20), outside the runner's standard fields.
+        expect(out.defence.lifeLeechRate).toBe(13.85);
+        expect(out.breakdowns.find(row => row.label === 'Life Leech Rate')?.total).toBe(13.85);
+      }
       if (isPoe2PreOracleTransition({ game: snap.game,
         manifestLatestTreeVersion: manifest.games[snap.game].latestTreeVersion,
         snapshotTreeVersion: build.tree.treeVersion, snapshotOracleVersion: snap.oracleVersion })) {

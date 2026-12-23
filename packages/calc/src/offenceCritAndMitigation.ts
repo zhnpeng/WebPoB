@@ -62,6 +62,7 @@ export interface OffenceCriticalHitInput {
   activeDef: GemDefinition;
   isUnarmedConcoction: boolean;
   isDualWield: boolean;
+  alternatingWeaponHit?: boolean;
   offWeaponStats: WeaponBaseStats | undefined;
   weaponStats: WeaponBaseStats | undefined;
   isSpell: boolean;
@@ -112,6 +113,7 @@ export interface OffenceCriticalHitResult {
   noCritExtra: boolean;
   critMultiplier: number;
   damageByType: Record<DamageType, DamageRange>;
+  leechRanges?: Partial<Record<DamageType, { min: number; max: number; critMin: number; critMax: number }>>;
   rawPoe1CritMulti: number;
   isPoe1PerfectAgony: boolean;
   dominantDamageType?: DamageType;
@@ -566,6 +568,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
   const doubleDamageMult = 1 + effDoubleDamagePct / 100 + (2 * tripleDamagePct) / 100;
 
   const damageByType: Record<DamageType, DamageRange> = { ...emptyRanges };
+  const leechRanges: OffenceCriticalHitResult['leechRanges'] = build.game === 'poe2' ? {} : undefined;
   const preMitigationHitByType: Record<DamageType, number> = {
     Physical: 0,
     Lightning: 0,
@@ -712,6 +715,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
 
     // Enemy mitigation (Resistances + Curses + Penetration; separate Non-Crit & Crit Enemy Armour PDR + Negative PDR)
     let enemyFactor = 1;
+    let nonCritFactor: number | undefined;
+    let critHitFactor: number | undefined;
     let typeDmgTakenInc = enemyGlobalDmgTakenInc;
     let typeDmgTakenMore = enemyGlobalDmgTakenMore;
     if (build.game === 'poe2' && (
@@ -830,6 +835,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         if (eArm !== 0 && critFrac > 0 && critFactor > 1) {
           const armPdrCrit = armourReduction(armourHit * critFactor);
           const pdrCrit = effectivePdr(armPdrCrit);
+          nonCritFactor = 1 - pdrNonCrit;
+          critHitFactor = 1 - pdrCrit;
           const weightedPhys = (1 - critFrac) * (1 - pdrNonCrit) + critFrac * critFactor * (1 - pdrCrit);
           enemyFactor = weightedPhys / effectiveCritMultiplier;
         } else {
@@ -943,6 +950,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           const critFrac = neverCrit || noCritExtra ? 0 : critChance / 100;
           const nonCritMult = Math.max(0.05, 1 - nonCritRes / 100);
           const critMult = Math.max(0.05, 1 - critRes / 100);
+          nonCritFactor = nonCritMult;
+          critHitFactor = critMult;
           enemyFactor = ((1 - critFrac) * nonCritMult + critFrac * critFactor * critMult) / effectiveCritMultiplier;
           if (critIgnoresEleRes || (critIgnoresNonNegEleRes && effBaseEnemyRes > 0)) {
             eleResMode = 'crit_ignored';
@@ -957,6 +966,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
       );
       if (ignoreEleResChance > 0) {
         enemyFactor = (1 - ignoreEleResChance) * enemyFactor + ignoreEleResChance;
+        if (nonCritFactor !== undefined) nonCritFactor = (1 - ignoreEleResChance) * nonCritFactor + ignoreEleResChance;
+        if (critHitFactor !== undefined) critHitFactor = (1 - ignoreEleResChance) * critHitFactor + ignoreEleResChance;
         if (ignoreEleResChance >= 1) eleResMode = 'ignored';
       }
       effectiveEnemyResistByType[dt] = Math.round((1 - enemyFactor) * 1000) / 10;
@@ -1035,10 +1046,21 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
 
     damageTakenIncByType[dt] = Math.round(typeDmgTakenInc * 10) / 10;
     damageTakenMoreByType[dt] = Math.round(typeDmgTakenMore * 1000) / 1000;
-    const finalMult =
-      Math.max(0.05, enemyFactor) * Math.max(0, 1 + typeDmgTakenInc / 100) * typeDmgTakenMore;
-    const min = rawMin * finalMult;
-    const max = rawMax * finalMult;
+    const taken = Math.max(0, 1 + typeDmgTakenInc / 100) * typeDmgTakenMore;
+    const finalMult = Math.max(0.05, enemyFactor) * taken;
+    // PoB2 calcDamage rounds the roll before mitigation. Keep both leech
+    // passes separate because armour and penetration can differ on a crit.
+    if (leechRanges && rawMax > 0) {
+      const normal = Math.max(0.05, nonCritFactor ?? enemyFactor) * taken * doubleDamageMult;
+      const critical = Math.max(0.05, critHitFactor ?? enemyFactor) * taken * doubleDamageMult *
+        (noCritExtra ? 1 : Math.max(1, critMultiplier / 100));
+      leechRanges[dt] = {
+        min: Math.round(rawMin) * normal, max: Math.round(rawMax) * normal,
+        critMin: Math.round(rawMin) * critical, critMax: Math.round(rawMax) * critical,
+      };
+    }
+    const min = (input.alternatingWeaponHit ? Math.round(rawMin) : rawMin) * finalMult;
+    const max = (input.alternatingWeaponHit ? Math.round(rawMax) : rawMax) * finalMult;
     let average: number;
     if (typeLuckyChance > 0 && !hasUnluckyHits) {
       average = typeLuckyChance * ((min + 2 * max) / 3) + (1 - typeLuckyChance) * ((min + max) / 2);
@@ -1061,7 +1083,12 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     } else {
       average = (min + max) / 2;
     }
-    damageByType[dt] = { min: Math.round(min), max: Math.round(max), average: Math.round(average * 100) / 100 };
+    // Retain the unrounded range for display until both hands have been averaged.
+    damageByType[dt] = {
+      min: input.alternatingWeaponHit ? rawMin * finalMult : Math.round(min),
+      max: input.alternatingWeaponHit ? rawMax * finalMult : Math.round(max),
+      average: Math.round(average * 100) / 100,
+    };
     if (average > dominantDamageAvg) {
       dominantDamageAvg = average;
       dominantDamageType = dt;
@@ -1077,7 +1104,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     doubleDamageChance: Math.round(effDoubleDamagePct * 10) / 10,
     tripleDamageChance: Math.round(tripleDamagePct * 10) / 10,
     preEffectiveCritChance, critChance, preMitigationHitByType,
-    noCritExtra, critMultiplier, damageByType, rawPoe1CritMulti,
+    noCritExtra, critMultiplier, damageByType, leechRanges, rawPoe1CritMulti,
     isPoe1PerfectAgony,
     ...(dominantDamageType ? { dominantDamageType } : {}),
     dominantPacketStatNames,

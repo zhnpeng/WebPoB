@@ -660,6 +660,12 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
           }
           continue;
         }
+        if (build.game === 'poe2' && /^(Physical|Fire|Cold|Lightning|Chaos|Elemental)Damage(Life|Mana|EnergyShield)Leech$/.test(mod.name)
+            && !(mod.flags & ModFlag.Spell)) {
+          mod.flags |= ModFlag.Attack;
+          if (!alreadyHasHandTag) mod.tags = [...(mod.tags ?? []), { type: 'Condition', var: handAttackCond }];
+          continue;
+        }
         if (
           SEMI_LOCAL_HAND_STATS.has(mod.name) &&
           (mod.flags === 0 || (mod.flags & ModFlag.Attack) !== 0) &&

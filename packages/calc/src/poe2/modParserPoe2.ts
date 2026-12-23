@@ -314,11 +314,16 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       enemyCondition(capFirst(m[2]!)))] },
   { pattern: /^Hits with this Weapon always Ignite targets that are on Full Life$/i,
     build: (_, src) => [weaponHit(mkMod('EnemyIgniteChance', 'BASE', 100, src), enemyCondition('FullLife'))] },
-  { pattern: /^Hits with this Weapon have (\d+) to (\d+) Added (Physical|Fire|Cold|Lightning|Chaos) Damage per Player Level$/i,
+  ...[
+    /^Hits with this Weapon have (\d+) to (\d+) Added (Physical|Fire|Cold|Lightning|Chaos) Damage per Player Level$/i,
+    /^Adds (\d+) to (\d+) (Physical|Fire|Cold|Lightning|Chaos) Damage to Hits with this Weapon per Player Level$/i,
+  ].map((pattern): Poe2ParserRule => ({
+    pattern,
     build: (m, src) => ['Min', 'Max'].map((bound, index) =>
       weaponHit(mkMod(capFirst(m[3]!) + bound, 'BASE', Number(m[index + 1]), src),
-        { type: 'Multiplier', var: 'Level' })) },
-  { pattern: /^Hits with this Weapon penetrate (\d+)% (Fire|Cold|Lightning|Chaos|Elemental) Resistance(?: against ([a-z]+) Enemies)?$/i,
+        { type: 'Multiplier', var: 'Level' })),
+  })),
+  { pattern: /^Hits with this Weapon penetrate (\d+)% (Fire|Cold|Lightning|Chaos|Elemental) Resistance(?: (?:against|of) ([a-z]+) Enemies)?$/i,
     build: (m, src) => [withThisWeapon({
       ...mkMod(capFirst(m[2]!) + 'Penetration', 'BASE', Number(m[1]), src, ModFlag.Hit),
       tags: m[3] ? [enemyCondition(capFirst(m[3]))] : [],
@@ -1645,12 +1650,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
   {
     pattern: /^(\d+)% of Damage taken Recouped as (Life|Mana|Energy Shield)$/i,
     build: (m, src) => [mkMod(`${resourceModName(m[2]!)}Recoup`, 'BASE', Number(m[1]), src)],
-  },
-  {
-    pattern: /^(\d+(?:\.\d+)?)% of (?:Physical )?Attack Damage Leeched as (Life|Mana|Energy Shield)$/i,
-    build: (m, src) => [
-      mkMod(`${m[2]!.toLowerCase() === 'energy shield' ? 'Es' : capFirst(m[2]!)}Leech`, 'BASE', Number(m[1]), src, ModFlag.Attack),
-    ],
   },
   {
     pattern: /^Gain (\d+) (Life|Mana|Energy Shield) per Enemy Killed$/i,
@@ -3638,10 +3637,6 @@ export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = [
       const { type, value } = signedVal(m[1]!, m[2]!);
       return [mkMod(`${m[3]}LeechAmount`, type, value, src)];
     },
-  },
-  {
-    pattern: /^Leeches (\d+(?:\.\d+)?)% of Physical Damage as (Life|Mana)$/i,
-    build: (m, src) => [mkMod(`${m[2]}Leech`, 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^Recover (\d+(?:\.\d+)?)% of maximum (Life|Mana) (?:on Kill|when you consume a Power Charge|for each Endurance Charge consumed)$/i,

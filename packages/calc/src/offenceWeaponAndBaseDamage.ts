@@ -85,6 +85,7 @@ export interface OffenceBaseDamageResult {
   linkedSupportNames: Set<string>;
   specialSkillDmg: SkillSpecialDamageResult;
   packets: DamagePackets;
+  handPackets?: [DamagePackets, DamagePackets];
   forceMainHand: boolean;
   offHandAttackTimeMs: number | undefined;
   finalBaseMin: Record<DamageType, number>;
@@ -862,20 +863,44 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     (kwFlags & (KeywordFlag.Totem | KeywordFlag.Trap | KeywordFlag.Mine | KeywordFlag.Minion)) === 0
     ? Math.ceil(_defence.ward! * skillDb.sum('BASE', 'UnbrokenWardAsColdPct', flags, kwFlags) / 100)
     : 0;
-  for (const dt of DAMAGE_TYPES) {
-    const innateFlat = dt === 'Cold' ? wardAsCold : 0;
-    const addMin = innateFlat + skillDb.sum('BASE', `${dt}Min`, flags, kwFlags);
-    const addMax = innateFlat + skillDb.sum('BASE', `${dt}Max`, flags, kwFlags);
-    const handEffectiveness = forceMainHand
-      ? effectiveness * handDamageScale(dt, 'main')
-      : doubleHitsDualWield
-        ? effectiveness * (handDamageScale(dt, 'main') + handDamageScale(dt, 'off'))
-        : alternatingDualWield
-          ? effectiveness * ((handDamageScale(dt, 'main') + handDamageScale(dt, 'off')) / 2)
-          : flatEffectiveness;
-    flatScaleByType[dt] = handEffectiveness;
-    baseMin[redirectAddedDamage ?? dt] += addMin * handEffectiveness;
-    baseMax[redirectAddedDamage ?? dt] += addMax * handEffectiveness;
+  // Keep weapon-hit flat damage with its hand through conversion. Shared
+  // additions appear on both hands and are averaged back exactly once.
+  if (build.game === 'poe2' && dwHandWeaponBase) {
+    const prevMain = Boolean(evalConds.MainHandAttack);
+    const prevOff = Boolean(evalConds.OffHandAttack);
+    try {
+      for (const hand of ['main', 'off'] as const) {
+        skillDb.setCondition('MainHandAttack', hand === 'main');
+        skillDb.setCondition('OffHandAttack', hand === 'off');
+        for (const dt of DAMAGE_TYPES) {
+          const min = skillDb.sum('BASE', `${dt}Min`, flags, kwFlags) * flatEffectiveness;
+          const max = skillDb.sum('BASE', `${dt}Max`, flags, kwFlags) * flatEffectiveness;
+          dwHandWeaponBase[`${hand}Min`][dt] += min;
+          dwHandWeaponBase[`${hand}Max`][dt] += max;
+          baseMin[dt] += min / dwHandWeaponBase.dwDiv;
+          baseMax[dt] += max / dwHandWeaponBase.dwDiv;
+        }
+      }
+    } finally {
+      skillDb.setCondition('MainHandAttack', prevMain);
+      skillDb.setCondition('OffHandAttack', prevOff);
+    }
+  } else {
+    for (const dt of DAMAGE_TYPES) {
+      const innateFlat = dt === 'Cold' ? wardAsCold : 0;
+      const addMin = innateFlat + skillDb.sum('BASE', `${dt}Min`, flags, kwFlags);
+      const addMax = innateFlat + skillDb.sum('BASE', `${dt}Max`, flags, kwFlags);
+      const handEffectiveness = forceMainHand
+        ? effectiveness * handDamageScale(dt, 'main')
+        : doubleHitsDualWield
+          ? effectiveness * (handDamageScale(dt, 'main') + handDamageScale(dt, 'off'))
+          : alternatingDualWield
+            ? effectiveness * ((handDamageScale(dt, 'main') + handDamageScale(dt, 'off')) / 2)
+            : flatEffectiveness;
+      flatScaleByType[dt] = handEffectiveness;
+      baseMin[redirectAddedDamage ?? dt] += addMin * handEffectiveness;
+      baseMax[redirectAddedDamage ?? dt] += addMax * handEffectiveness;
+    }
   }
   if (build.game === 'poe1' && isAttack && !isShieldOffHandAttack && mainWeaponStats) {
     const lifeFire = Math.ceil(skillDb.sum('BASE', 'WeaponAddedFireFromLifePct', flags, kwFlags) * _defence.life / 100);
@@ -1540,6 +1565,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       castOnCrit: skillDb.flag('CastOnCrit'),
     });
 
+  let handPackets: [DamagePackets, DamagePackets] | undefined;
   const { packets, poe2GainPackets } = (() => {
     if (build.game !== 'poe2' || !isAttack || isNonWeaponAttack || isUnarmedConcoction) {
       return runConversion(baseMin, baseMax);
@@ -1581,6 +1607,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
           Fire: new Map<number, [number, number]>(),
           Chaos: new Map<number, [number, number]>(),
         };
+        handPackets = [mainConv.packets, offConv.packets];
         for (const srcConv of [mainConv, offConv]) {
           for (const dt of DAMAGE_TYPES) {
             for (const [mask, [min, max]] of srcConv.packets[dt].entries()) {
@@ -1588,6 +1615,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
             }
             for (const [mask, [min, max]] of srcConv.poe2GainPackets[dt].entries()) {
               addDamagePacket(mergedGains, dt, mask, min / dwHandWeaponBase.dwDiv, max / dwHandWeaponBase.dwDiv);
+              addDamagePacket(srcConv.packets, dt, mask, min, max);
             }
           }
         }
@@ -1661,7 +1689,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
   }
   return {
     isShieldOffHandAttack, offHandSetMin, isUnarmedConcoction, linkedSupportNames,
-    specialSkillDmg, packets, forceMainHand, offHandAttackTimeMs,
+    specialSkillDmg, packets, handPackets, forceMainHand, offHandAttackTimeMs,
     finalBaseMin, finalBaseMax, doubleHitsDualWield, finalBaseAvg,
     effectiveness, preFlatBaseDamageByType, flatScaleByType,
   };

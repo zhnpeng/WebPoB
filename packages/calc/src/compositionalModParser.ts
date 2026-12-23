@@ -1020,6 +1020,12 @@ function matchPostPeelStructural(state: PeelState, source: string, game?: GameId
         ? ModFlag.Spell
         : 0;
     const res = m[3]!.toLowerCase() === 'energy shield' ? 'Es' : capFirst(m[3]!);
+    if (game === 'poe2' && scope !== 'thorns') {
+      const damageType = scope.replace(/ ?(?:attack|spell)$/, '');
+      const resource = res === 'Es' ? 'EnergyShield' : res;
+      const name = (damageType ? capFirst(damageType) : '') + 'Damage' + resource + 'Leech';
+      return [emitScopedMod(name, 'BASE', Number(m[1]), source, state, extraFlags)];
+    }
     const statName = scope === 'thorns' ? `Thorns${res}Leech` : `${res}Leech`;
     return [emitScopedMod(statName, 'BASE', Number(m[1]), source, state, extraFlags)];
   }
@@ -1052,10 +1058,16 @@ function matchPostPeelStructural(state: PeelState, source: string, game?: GameId
     if (m) {
       return [emitScopedMod('ManaLeechAppliesToEs', 'FLAG', true, source, state)];
     }
-    m = s.match(/^(?:(Life|Mana) )?Leech recovers based on (?:your )?(Chaos|Cold|Fire|Lightning|Elemental) [Dd]amage (?:as well as|instead of) Physical [Dd]amage$/i);
+    m = s.match(/^(?:(Life|Mana|Energy Shield) )?Leech (?:recovers|Recovery is) based on (?:your )?(Chaos|Cold|Fire|Lightning|Elemental) damage (as well as|instead of) Physical damage$/i);
     if (m) {
-      const res = m[1] ? capFirst(m[1]) : 'All';
-      return [emitScopedMod(`${res}LeechFrom${capFirst(m[2]!)}Damage`, 'FLAG', true, source, state)];
+      const resources = m[1] ? [m[1].toLowerCase() === 'energy shield' ? 'EnergyShield' : capFirst(m[1])]
+        : ['Life', 'Mana', 'EnergyShield'];
+      const damageType = capFirst(m[2]!);
+      const replace = m[3]!.toLowerCase() === 'instead of';
+      return resources.flatMap(res => [
+        emitScopedMod(`${res}LeechFrom${damageType}Damage`, 'FLAG', true, source, state),
+        ...(replace ? [emitScopedMod(`No${res}LeechFromPhysicalDamage`, 'FLAG', true, source, state)] : []),
+      ]);
     }
   }
 
