@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.71",
+      "tag": "v0.9.71",
+      "commit": "e199d904",
+      "deploymentId": "2d0de1c5-063f-4721-8f3f-a120d144731a",
+      "previewUrl": "https://2d0de1c5.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add reverse max-hit split breakdown, layered mitigation rules, and balanced two-column Calcs waterfall layout",
+      "status": "active",
+      "deployedAt": "2026-12-23T16:38:26.632Z"
+    },
+    {
       "version": "0.9.70",
       "tag": "v0.9.70",
       "commit": "d362a386",
@@ -11,7 +22,7 @@
       "previewUrl": "https://46affe71.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 2 Agnar Chinese weapon modifier imports, Weapon Set 2 Cold damage and attack leech scoping, and Infernalist maximum Mana and equipment Affinity threshold calculations",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-23T14:44:00.413Z"
     },
     {
@@ -1389,5 +1400,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-23T14:44:00.413Z"
+  "updatedAt": "2026-12-23T16:38:26.632Z"
 }
