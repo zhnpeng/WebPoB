@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.69",
+      "tag": "v0.9.69",
+      "commit": "42a65c3a",
+      "deploymentId": "5b497572-f45e-461a-94c9-f1e04b2a9e59",
+      "previewUrl": "https://5b497572.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Three-pane Calcs calculation ledger & provenance inspector, Defence mitigation waterfall & Boss Survive Lab, and PoE 1 Arakaali's Fang Raise Spiders minion DPS parity",
+      "status": "active",
+      "deployedAt": "2026-12-23T02:13:10.601Z"
+    },
+    {
       "version": "0.9.68",
       "tag": "v0.9.68",
       "commit": "e47df8b3",
@@ -11,7 +22,7 @@
       "previewUrl": "https://f0754b01.webpob.pages.dev",
       "branch": "main",
       "notes": "Add prominent PoB and poe.ninja import entry points across TopBar, Overview, and Command Palette; place Import card first with a 3-step poe.ninja guide, Paste & Import, live input recognition, WebPoB #pob= URL extraction, collapsed default CORS proxy, and async import/backup guards.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-22T07:45:13.506Z"
     },
     {
@@ -1367,5 +1378,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-22T07:45:13.506Z"
+  "updatedAt": "2026-12-23T02:13:10.601Z"
 }
