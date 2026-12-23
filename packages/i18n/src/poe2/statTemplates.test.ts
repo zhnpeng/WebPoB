@@ -6,6 +6,48 @@ import { POE2_STAT_TEMPLATES } from './statTemplates.js';
 
 const importItem = (line: string) => normalizeStatLineToPoe2En(line, { target: 'import', item: true });
 
+describe('PoE 2 client jewels and charms', () => {
+  it('resolves both client tier vocabularies for every Affinity', () => {
+    const affinities = POE2_STAT_TEMPLATES.filter(([en]) => en.endsWith(' Affinity'));
+    expect(affinities.length).toBeGreaterThanOrEqual(195);
+    for (const [en, cn, tw] of affinities) {
+      const clientCn = cn.replace('次级', '低阶').replace('中级', '中阶').replace('高级', '高阶');
+      const clientTw = tw.replace('次級', '低階').replace('中級', '中階').replace('高級', '高階');
+      for (const text of [cn, tw, clientCn, clientTw]) {
+        for (const prefix of ['获得', '赋予', '授予', '獲得', '賦予']) {
+          const grant = `${prefix} ${text.slice(2, -2)} ${text.slice(-2)}`;
+          expect(importItem(grant), grant).toBe(en);
+        }
+      }
+    }
+  });
+
+  it('leaves incomplete sequences, unrelated text and PoE 1 intact', () => {
+    const unknown = '获得低阶闪避亲和获得高阶未知亲和';
+    expect(importItem(unknown)).toBe(unknown);
+    const english = 'Grants Lesser Elusion Affinity while you have Greater Anima Affinity';
+    expect(importItem(english)).toBe(english);
+    const joined = 'Grants Lesser Elusion AffinityGrants Greater Anima Affinity';
+    expect(normalizeStatLineToEn(joined, 'poe1')).toBe(joined);
+  });
+
+  it.each([
+    ['翡翠', '蓝玉', '使敌人疲惫', 'Debilitate Enemies on Hit while you have an Emerald and a Sapphire socketed in your tree'],
+    ['红玉', '翡翠', '施加元素曝露', 'Inflict Elemental Exposure on Hit while you have a Ruby and an Emerald socketed in your tree'],
+    ['红玉', '蓝玉', '使敌人致盲', 'Blind Enemies on Hit while you have a Ruby and a Sapphire socketed in your tree'],
+  ])('preserves the crafted tag and canonical order for %s and %s', (first, second, effect, en) => {
+    for (const [a, b] of [[first, second], [second, first]]) {
+      expect(importItem(`{crafted}当你镶嵌有一颗${a}和一颗${b}时，击中会${effect}`)).toBe('{crafted}' + en);
+    }
+  });
+
+  it('distinguishes charge gain on kill from maximum charges', () => {
+    expect(importItem('击败敌人时有 29% 的几率获得一点充能')).toBe('29% chance to gain a Charge when you Kill an Enemy');
+    expect(importItem('充能上限提高 57%')).toBe('57% increased maximum Charges');
+    expect(importItem('充能上限降低 51%')).toBe('51% reduced maximum Charges');
+  });
+});
+
 describe('PoE 2 1.0 unique descriptions', () => {
   // Exercise both the picker and comparison drawer against the actual item data.
   // Pin the affected items so deleting a translation cannot shrink the test set.

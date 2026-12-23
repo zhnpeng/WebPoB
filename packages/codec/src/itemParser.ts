@@ -1344,7 +1344,7 @@ export function parseItemText(
   const activeCatalystTags = getCatalystTags(game, catalyst, catalystQuality);
 
   interface ResolvedModEntry {
-    text: string;
+    texts: string[];
     modLines: ItemModLine[];
   }
 
@@ -1557,8 +1557,11 @@ export function parseItemText(
           : {}),
       };
     });
-    const text = prefixTags ? cleanParts.map((l) => prefixTags + l).join('\n') : cleanParts.join('\n');
-    return { text, modLines: resolvedModLines };
+    // Each Affinity is an independent modifier. Keep other multiline descriptions grouped.
+    const separateGrants = game === 'poe2' && cleanParts.length > 1 &&
+      cleanParts.every(line => /^Grants .+ Affinity$/.test(line));
+    const parts = prefixTags ? cleanParts.map(l => prefixTags + l) : cleanParts;
+    return { texts: separateGrants ? parts : [parts.join('\n')], modLines: resolvedModLines };
   };
 
   const danglingEndRe =
@@ -1570,6 +1573,8 @@ export function parseItemText(
   const isCjkOrPunct = (ch: string): boolean => /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/.test(ch);
   const shouldMergeBodies = (prevBody: string, curBody: string): { merge: boolean; space: string } => {
     if (!curBody) return { merge: false, space: ' ' };
+    // The last character of 亲和 completes the Affinity name.
+    if (game === 'poe2' && /[亲親]和$/.test(prevBody)) return { merge: false, space: ' ' };
     if (/^[a-z]/.test(curBody) || danglingEndRe.test(prevBody)) {
       return { merge: true, space: ' ' };
     }
@@ -1643,7 +1648,7 @@ export function parseItemText(
     if (!resolved) continue;
     const count = getDuplicateVariantRepeatCount(rawImp.rawLine);
     for (let r = 0; r < count; r++) {
-      implicits.push(resolved.text);
+      implicits.push(...resolved.texts);
       for (const ml of resolved.modLines) {
         modLines.push(ml);
         recordGrantedSkill(ml.line);
@@ -1700,7 +1705,7 @@ export function parseItemText(
       if (!resolved) continue;
       const count = getDuplicateVariantRepeatCount(entry.rawLine);
       for (let r = 0; r < count; r++) {
-        implicits.push(resolved.text);
+        implicits.push(...resolved.texts);
         for (const ml of resolved.modLines) {
           modLines.push(ml);
           recordGrantedSkill(ml.line);
@@ -1712,7 +1717,7 @@ export function parseItemText(
       if (!resolved) continue;
       const count = getDuplicateVariantRepeatCount(entry.rawLine);
       for (let r = 0; r < count; r++) {
-        explicits.push(resolved.text);
+        explicits.push(...resolved.texts);
         for (const ml of resolved.modLines) {
           modLines.push({ ...ml, bucket: 'classRequirement' });
         }
@@ -1723,7 +1728,7 @@ export function parseItemText(
       if (!resolved) continue;
       const count = getDuplicateVariantRepeatCount(entry.rawLine);
       for (let r = 0; r < count; r++) {
-        explicits.push(resolved.text);
+        explicits.push(...resolved.texts);
         for (const ml of resolved.modLines) {
           modLines.push(ml);
           recordGrantedSkill(ml.line);
@@ -1749,7 +1754,7 @@ export function parseItemText(
           if (!resolved) continue;
           const count = getDuplicateVariantRepeatCount(entry.rawLine);
           for (let r = 0; r < count; r++) {
-            out.push(resolved.text);
+            out.push(...resolved.texts);
             secModLines.push(...resolved.modLines);
           }
         }

@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyBuild, type CompactUniquesPayload } from '@webpob/data';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
 import { formatItemToPobText, parseItemText } from '../itemParser.js';
+import { parseCharacterJsonToBuild } from '../characterImporter.js';
+import { parseWeGamePoe2Build } from './wegameImporter.js';
 
 describe('PoE 2 augment socket variants', () => {
   const parse = (variant: number, header = '') => parseItemText([
@@ -40,6 +42,54 @@ describe("Pale Sovereign's Demand", () => {
   const data: CompactUniquesPayload = JSON.parse(readFileSync(new URL('../../../../apps/web/public/data/poe2-uniques.json', import.meta.url), 'utf8'));
   const jewel = data.uniques.find(u => u.en === "Pale Sovereign's Demand")!;
   const names = jewel.variantNames!;
+  const grants = ['Grants Lesser Elusion Affinity', 'Grants Moderate Anima Affinity', 'Grants Greater Anima Affinity'];
+
+  it.each([
+    '获得 低阶闪避亲和获得 中阶灵魄亲和获得 高阶灵魄亲和',
+    '賦予次級閃避親和 授予中階靈魄親和獲得 高級靈魄 親和',
+    grants.join(''),
+    grants.join(' '),
+  ])('splits independent grants in XML, clipboard, character and WeGame imports of %s', line => {
+    const header = `Rarity: UNIQUE\n${jewel.en}\nDiamond`;
+    const xml = `<PathOfBuilding2><Build level="80" className="Shadow" />
+      <Items><Item id="17">${header}\nImplicits: 0\n${line}</Item></Items></PathOfBuilding2>`;
+    const character = parseCharacterJsonToBuild({
+      game: 'poe2', itemsJson: { character: {
+        name: 'Synthetic', level: 80, class: 'Shadow',
+        jewels: [{ id: 'diamond', inventoryId: 'PassiveJewels', x: 50, frameType: 3,
+          name: jewel.en, baseType: 'Diamond', explicitMods: [line] }],
+      } },
+    });
+    const wegame = parseWeGamePoe2Build({
+      jewels: { jewel_data: JSON.stringify([{
+        socket_id: 'PassiveJewel_50',
+        jewel: { id: 'diamond', display_name: '苍白王谕', name: '宝钻', rarity: 3,
+          mod_descriptions: [{ type: 0, values: [line] }] },
+      }]) },
+    });
+    for (const item of [
+      xmlToBuild(xml).items.imp_item_17,
+      parseItemText(`${header}\n--------\n${line}`, 'diamond', 'poe2'),
+      character.items.ggg_diamond,
+      wegame.items.wg_jewel_diamond,
+    ]) {
+      expect(item?.explicits).toEqual(grants);
+      expect(item?.modLines?.map(m => m.line)).toEqual(grants);
+      expect(formatItemToPobText(item!, 'poe2')).toContain(grants.join('\n'));
+    }
+  });
+
+  it('keeps a modifier following 亲和 separate and preserves the crafted tag on export', () => {
+    const item = parseItemText([
+      'Rarity: RARE', 'Synthetic Jewel', 'Diamond', 'Implicits: 0', '获得低阶闪避亲和',
+      '10% increased Fire Damage', '{crafted}当你镶嵌有一颗蓝玉和一颗翡翠时，击中会使敌人疲惫',
+    ].join('\n'), 'diamond', 'poe2')!;
+    const crafted = 'Debilitate Enemies on Hit while you have an Emerald and a Sapphire socketed in your tree';
+    expect(item.explicits).toEqual([grants[0], '10% increased Fire Damage', crafted]);
+    expect(item.modLines?.[2]).toMatchObject({ line: crafted, crafted: true });
+    expect(formatItemToPobText(item, 'poe2')).toContain('{crafted}' + crafted);
+  });
+
   const text = (grouped: boolean, ids: number[]) => [
     'Rarity: UNIQUE', jewel.en, jewel.b,
     ...ids.map((id, i) => grouped ? `Selected Variant Group: ${i + 1}=${id}` :

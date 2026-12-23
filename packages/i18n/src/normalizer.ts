@@ -2039,6 +2039,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   },
   { zhPattern: /^\+(\d+(?:\.\d+)?)%\s*的暴击伤害加成$/, toEn: (_, n) => `+${n}% to Critical Damage Bonus` },
   { zhPattern: /^充能上限(提高|降低)\s*(\d+)%$/, toEn: (_, dir, n) => `${n}% ${dir === '提高' ? 'increased' : 'reduced'} maximum Charges` },
+  { zhPattern: /^击败敌人时有\s*(\d+)%\s*的几率获得一点充能$/, toEn: (_, n) => `${n}% chance to gain a Charge when you Kill an Enemy` },
   { zhPattern: /^使用时造成持续 (\d+) 秒的燃烧地面，地面点燃敌人时造成等同你最大生命 (\d+)% 的火焰伤害$/, toEn: (_, t, n) => `Creates Burning Ground on use for ${t} seconds that Ignites Enemies for ${n}% of your maximum Life as Fire Damage` },
   { zhPattern: /^你近期因击中失去的每 (\d+)% 符文结界上限，使符文结界再生率总增 (\d+)%，最多总增 (\d+)%$/, toEn: (_, per, n, cap) => `${n}% more Runic Ward Regeneration rate per ${per}% of maximum Runic Ward lost to Hits Recently, up to ${cap}%` },
   { zhPattern: /^总共消耗 (\d+) 点魔力后，能量护盾充能开始，每 (\d+) 秒最多触发一次$/, toEn: (_, mana, t) => `Energy Shield Recharge starts after Spending a total of ${mana} Mana, no more than once every ${t} seconds` },
@@ -5562,6 +5563,28 @@ const POE2_JEWEL_NAME_TO_EN = new Map<string, string>([
 
 const ZH_GRANTED_SKILL = /^(?:授予|获得|獲得|赋予|賦予)技能[：:]\s*(?:等[级級]\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/;
 
+// WeGame can concatenate several independent grants without a line separator.
+// Only split a complete sequence so unrelated text is never discarded.
+function normalizePoe2AffinityGrants(line: string): string | undefined {
+  const grants: string[] = [];
+  for (const part of toSimplifiedZh(line).split(/(?=获得|赋予|授予|Grants )/)) {
+    const clause = part.trim();
+    if (/^Grants (?:Lesser|Moderate|Greater) [A-Za-z]+ Affinity$/.test(clause)) {
+      grants.push(clause);
+      continue;
+    }
+    const match = clause.match(/^(?:获得|赋予|授予)\s*(低阶|中阶|高阶|次级|中级|高级)\s*(\p{Script=Han}+?)\s*亲和$/u);
+    if (!match) return undefined;
+    const tier = match[1]!.replace('低阶', '次级').replace('中阶', '中级').replace('高阶', '高级');
+    const key = tier + match[2] + '亲和';
+    // Some TW names retain a distinct spelling after simplification.
+    const rule = poe2Chinese.get('获得' + key) ?? poe2Chinese.get('赋予' + key);
+    if (!rule) return undefined;
+    grants.push(rule.en);
+  }
+  return grants.join('\n');
+}
+
 function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | undefined {
   const zh = toSimplifiedZh(line).replace(/汙/g, '污');
   for (const { en, templates } of POE2_JEWEL_ZH_SENTENCES) {
@@ -5627,26 +5650,25 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   const tribute = zh.match(/^(.*?)当你(?:拥有|有)至少\s*(\d+)\s*点?(?:贡品|贡礼)时$/);
   if (tribute) return `${tribute[1] ? `${normalizeStatLineToEn(tribute[1]!.trim(), game)} ` : ''}while you have at least ${tribute[2]} Tribute`;
   const socketedTreeJewels = zh.match(
-    /^(?:你在)?天赋树中镶嵌(?:有)?(红玉|翡翠|翠绿|蓝玉)(?:与|和)(红玉|翡翠|翠绿|蓝玉)时[，,]?\s*(.+)$/,
+    /^(?:(?:你在)?天赋树中|当你)镶嵌有?(?:一颗)?(红玉|翡翠|翠绿|蓝玉)(?:与|和)(?:一颗)?(红玉|翡翠|翠绿|蓝玉)时[，,]?\s*(.+)$/,
   );
   if (socketedTreeJewels) {
-    const jewelToEn: Record<string, { name: string; article: string }> = {
-      红玉: { name: 'Ruby', article: 'a' },
-      翡翠: { name: 'Emerald', article: 'an' },
-      翠绿: { name: 'Emerald', article: 'an' },
-      蓝玉: { name: 'Sapphire', article: 'a' },
+    const jewelToEn: Record<string, string> = {
+      红玉: 'a Ruby', 翡翠: 'an Emerald', 翠绿: 'an Emerald', 蓝玉: 'a Sapphire',
     };
-    const first = jewelToEn[socketedTreeJewels[1]!]!;
-    const second = jewelToEn[socketedTreeJewels[2]!]!;
+    // PoB lists Ruby before Emerald before Sapphire regardless of client order.
+    const order = ['a Ruby', 'an Emerald', 'a Sapphire'];
+    const pair = [jewelToEn[socketedTreeJewels[1]!]!, jewelToEn[socketedTreeJewels[2]!]!]
+      .sort((a, b) => order.indexOf(a) - order.indexOf(b));
     const effectZh = socketedTreeJewels[3]!.trim();
     const knownReverseEffects: ReadonlyArray<readonly [RegExp, string]> = [
-      [/^击中(?:后使敌人致盲|致盲敌人|敌人时致盲)$/, 'Blind Enemies on Hit'],
-      [/^击中(?:使敌人(?:疲惫|虚弱)|(?:疲惫|虚弱)敌人)$/, 'Debilitate Enemies on Hit'],
-      [/^击中(?:时)?施加元素曝露$/, 'Inflict Elemental Exposure on Hit'],
+      [/^击中(?:[后会]?使敌人致盲|致盲敌人|敌人时致盲)$/, 'Blind Enemies on Hit'],
+      [/^击中(?:会?使敌人(?:疲惫|虚弱)|(?:疲惫|虚弱)敌人)$/, 'Debilitate Enemies on Hit'],
+      [/^击中[时会]?施加元素曝露$/, 'Inflict Elemental Exposure on Hit'],
     ];
     const matchedEffect = knownReverseEffects.find(([pattern]) => pattern.test(effectZh));
     const effectEn = matchedEffect ? matchedEffect[1] : normalizeStatLineToEn(effectZh, game);
-    return `${effectEn} while you have ${first.article} ${first.name} and ${second.article} ${second.name} socketed in your tree`;
+    return `${effectEn} while you have ${pair.join(' and ')} socketed in your tree`;
   }
   const inherent = zh.match(/^不再从(力量|敏捷|智慧)获得固有加成$/);
   if (inherent) return `Gain no inherent bonus from ${{ 力量: 'Strength', 敏捷: 'Dexterity', 智慧: 'Intelligence' }[inherent[1]!]}`;
@@ -6137,6 +6159,11 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   if (!cleaned) return '';
 
   const wrapBonded = (en: string) => (isBonded ? `Bonded: ${en}` : en);
+
+  if (game !== 'poe1' && /(?:[亲親]和|Affinity)$/.test(cleaned)) {
+    const affinities = normalizePoe2AffinityGrants(cleaned);
+    if (affinities) return wrapBonded(affinities);
+  }
 
   // Fast path if purely ASCII
   if (/^[\x00-\x7F]+$/.test(cleaned)) {
