@@ -1,4 +1,4 @@
-import { Fragment, useId, useState } from 'react';
+import { Fragment, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import {
   buildEnemyHitConfigPatchFromPreset,
@@ -42,15 +42,11 @@ interface PanelProps {
 
 const types = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const;
 const tones = {
-  Physical: 'text-slate-300', Fire: 'text-orange-400', Cold: 'text-sky-400',
+  Physical: 'text-zinc-300', Fire: 'text-orange-400', Cold: 'text-sky-400',
   Lightning: 'text-amber-300', Chaos: 'text-purple-400',
 };
-const stripes = {
-  Physical: 'border-t-slate-300', Fire: 'border-t-orange-500', Cold: 'border-t-sky-400',
-  Lightning: 'border-t-amber-400', Chaos: 'border-t-purple-400',
-};
 const colors = {
-  Physical: '#cbd5e1', Fire: '#f97316', Cold: '#38bdf8', Lightning: '#eab308', Chaos: '#c084fc',
+  Physical: '#d4d4d8', Fire: '#fb923c', Cold: '#38bdf8', Lightning: '#fcd34d', Chaos: '#c084fc',
 };
 
 function typeName(locale: Locale, type: DefenceDamageType) {
@@ -67,7 +63,7 @@ const amount = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits:
 const pct = (n: number) => `${Number(n.toFixed(2))}%`;
 const signed = (n: number) => `${n >= 0 ? '+' : ''}${pct(n)}`;
 const mult = (n: number) => `×${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
-const control = 'min-w-0 max-w-full rounded border border-white/10 bg-[#0b0e14] px-2 py-1.5 text-xs text-zinc-200 focus-visible:outline-sky-400';
+const control = 'min-w-0 max-w-full rounded border border-zinc-700/80 bg-[#0c0c0f] px-2 py-1.5 text-xs text-zinc-200 focus-visible:outline-amber-400';
 
 function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'locale' | 'defence' | 'onInspectMetric'>) {
   const summary = defence.mitigationBreakdown;
@@ -82,30 +78,33 @@ function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'loca
     const row = summary?.byType.find(row => row.damageType === type);
     return { type, value: row?.maxHitTaken ?? fallback[type], effective: row?.effectiveMaxHitTaken };
   });
+  const highest = Math.max(0, ...cards.map(card => card.value ?? 0));
   const weakest = summary?.weakestMaxHitType ?? cards.reduce((min, card) =>
     (card.value ?? Infinity) < (min.value ?? Infinity) ? card : min).type;
 
   return (
     <div className="space-y-1.5">
-      <h4 className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+      <h4 className="text-[10px] font-semibold uppercase tracking-wider text-amber-200">
         {uiText(locale, '单次击中最大承受', 'Maximum Hit Taken', '單次擊中最大承受')}
       </h4>
       <div data-testid="calcs-max-hit-grid" className="grid grid-cols-2 sm:grid-cols-5 gap-2">
         {cards.map(({ type, value, effective }) => (
           <button type="button" key={type} disabled={!onInspectMetric}
             onClick={() => onInspectMetric?.(`${type} Max Hit`)}
-            className={`min-w-0 text-left rounded-md border border-white/[0.08] border-t-2 px-3 py-2.5 transition enabled:hover:bg-white/5 focus-visible:outline-sky-400 ${stripes[type]} ${tones[type]} ${
-              type === weakest ? 'ring-1 ring-purple-400/45 bg-purple-500/[0.04]' : 'bg-[#0b0e14]'
-            }`}>
-            <span className="flex flex-wrap items-center justify-between gap-1 font-medium">
+            style={{ borderLeftColor: colors[type] }}
+            className={`flex min-w-0 flex-col gap-1 rounded-md border border-zinc-800/90 border-l-[3px] bg-[#131215] px-2.5 py-2 text-left transition enabled:hover:bg-white/5 focus-visible:outline-amber-400 ${tones[type]} ${type === weakest ? 'ring-1 ring-amber-400/40' : ''}`}>
+            <span className="flex w-full flex-wrap items-center justify-between gap-1 font-medium">
               {typeName(locale, type)}{type === weakest && <span data-testid="calcs-weakest-max-hit" className="rounded bg-rose-400/10 px-1.5 text-[10px] font-semibold text-rose-300">{uiText(locale, '最弱', 'Weakest', '最弱')}</span>}
             </span>
-            <span className="block text-lg sm:text-xl font-bold font-mono tabular-nums text-white mt-1 [overflow-wrap:anywhere]">{value == null ? '—' : amount(value)}</span>
+            <span className="block text-lg sm:text-xl font-bold font-mono tabular-nums text-white [overflow-wrap:anywhere]">{value == null ? '—' : amount(value)}</span>
             {summary?.critMode === 'Always' && effective != null && effective !== value && (
               <span className="block text-[10px] text-zinc-300">
                 {uiText(locale, '必暴', 'Always Crit', '必暴')} · {amount(effective)}
               </span>
             )}
+            <span aria-hidden className="mt-auto h-1.5 w-full rounded-full bg-zinc-900">
+              <span className="block h-full rounded-full" style={{ width: `${fill(value ?? 0, highest)}%`, backgroundColor: colors[type] }} />
+            </span>
           </button>
         ))}
       </div>
@@ -115,10 +114,11 @@ function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'loca
 
 type SummaryProps = { locale: Locale; summary: DefenceHitSimulationSummary };
 const chip = 'rounded border border-current/20 bg-current/5 px-1.5 py-0.5 text-[10px]';
-const toggle = `${control} hover:border-sky-400 aria-expanded:border-sky-400/60 aria-expanded:bg-sky-500/15 aria-expanded:text-sky-200`;
-const segmented = 'flex min-w-0 flex-wrap items-center gap-0.5 bg-[#0b0e14] p-0.5 rounded border border-white/[0.07]';
-const segment = 'rounded-sm px-2 py-1 text-slate-300 hover:bg-white/5 aria-pressed:bg-sky-500/25 aria-pressed:text-sky-200 disabled:opacity-40 focus-visible:outline-sky-400';
-const toolbar = 'flex flex-wrap items-center gap-2 bg-[#111622] border border-white/[0.07] rounded-md p-2.5';
+const toggle = `${control} hover:border-amber-400 aria-expanded:border-amber-400/60 aria-expanded:bg-amber-500/15 aria-expanded:text-amber-200`;
+const segmented = 'flex min-w-0 flex-wrap items-center gap-0.5 bg-[#0c0c0f] p-0.5 rounded border border-zinc-700/80';
+const pressed = 'aria-pressed:border-amber-400/50 aria-pressed:bg-amber-500/18 aria-pressed:text-amber-200';
+const segment = `rounded-sm border border-transparent px-2 py-1 text-zinc-200 hover:bg-white/5 disabled:opacity-40 focus-visible:outline-amber-400 ${pressed}`;
+const toolbar = 'flex flex-wrap items-center gap-2 border border-zinc-800/90 bg-[#131215] rounded-md p-2.5';
 
 function Restrictions({ locale, flags }: { locale: Locale; flags: Pick<BossSkillPreset, 'cannotBeEvaded' | 'cannotBeBlocked' | 'cannotBeSuppressed'> }) {
   return <>
@@ -140,8 +140,8 @@ function Telemetry({ locale, summary }: SummaryProps) {
     <section data-testid="calcs-ehp-telemetry" className="min-w-0 flex-[1_1_30rem]">
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {metrics.map(([label, value, unit]) => (
-          <div key={label} className="flex flex-col justify-between rounded-md border border-white/[0.07] bg-[#0b0e14] px-2.5 py-2 [overflow-wrap:anywhere]">
-            <dt className="text-zinc-400">{label}</dt>
+          <div key={label} className="flex flex-col justify-between rounded-md border border-zinc-800/90 bg-[#131215] px-2.5 py-2 [overflow-wrap:anywhere]">
+            <dt className="text-balance text-zinc-400">{label}</dt>
             <dd className="mt-1 font-mono tabular-nums text-base font-bold text-white">
               {value == null ? '—' : value.toLocaleString('en-US', { maximumFractionDigits: 2 }) + unit}
             </dd>
@@ -160,22 +160,22 @@ function Telemetry({ locale, summary }: SummaryProps) {
   );
 }
 
-function RecoveryChart({ locale, defence, game }: Pick<PanelProps, 'locale' | 'defence'> & { game: Build['game'] }) {
+function RecoveryPhaseTimeline({ locale, defence, game }: Pick<PanelProps, 'locale' | 'defence'> & { game: Build['game'] }) {
   const [outOfCombat, setOutOfCombat] = useState(true);
-  const gradient = useId();
   const delay = Math.max(0, defence.esRechargeDelay ?? (game === 'poe1' ? 2 : 4));
   const lifeRate = (defence.netLifeRegen ?? defence.lifeRegen) + (outOfCombat ? 0 : defence.lifeLeechRate ?? 0);
   const esRate = (defence.netEsRegen ?? defence.esRegen) + (outOfCombat ? 0 : defence.esLeechRate ?? 0);
   const title = uiText(locale, '随时间恢复', 'Recovery Over Time', '隨時間恢復');
   const seconds = uiText(locale, '秒', 's');
-  const x = (t: number) => 56 + t * 52;
+  const delayPct = Math.min(100, (delay / 10) * 100);
+  const checkpoints = [...new Set([delay, 5, 10])].sort((a, b) => a - b);
   const pools = [
     { name: uiText(locale, '生命', 'Life'), size: defence.life, rate: lifeRate,
       extra: outOfCombat ? Math.max(0, defence.lifeRecharge ?? 0) : 0,
-      stroke: '#f43f5e', stripe: 'border-rose-500' },
+      tone: 'text-rose-300', bar: 'bg-rose-500' },
     { name: uiText(locale, '能量护盾', 'Energy Shield', '能量護盾'), size: defence.energyShield, rate: esRate,
       extra: outOfCombat ? Math.max(0, defence.esRecharge ?? 0) : 0,
-      stroke: '#38bdf8', stripe: 'border-sky-400' },
+      tone: 'text-sky-300', bar: 'bg-sky-400' },
   ].filter(pool => pool.size > 0).map(pool => {
     const { rate, extra, size } = pool;
     // An empty pool cannot accumulate a deficit, but degen still offsets recharge.
@@ -185,17 +185,13 @@ function RecoveryChart({ locale, defence, game }: Pick<PanelProps, 'locale' | 'd
     const at = (t: number) => clamp(t <= delay ? rate * t : atDelay + postRate * (t - delay));
     const full = rate > 0 && atDelay === size ? size / rate
       : postRate > 0 ? delay + (size - atDelay) / postRate : Number.POSITIVE_INFINITY;
-    const times = new Set([0, 10]);
-    if (delay > 0 && delay < 10 && extra > 0 && atDelay < size) times.add(delay);
-    if (full > 0 && full < 10) times.add(full);
-    const path = 'M' + [...times].sort((a, b) => a - b).map(t => `${x(t)},${120 - fill(at(t), size)}`).join(' L');
-    return { ...pool, postRate, full, path };
+    return { ...pool, postRate, full, at, delayFill: fill(atDelay, size), finalFill: fill(at(10), size) };
   });
 
   return (
-    <section data-testid="calcs-recovery-chart" className="bg-[#0b0e14] border border-white/[0.07] rounded-md p-3.5 space-y-2.5">
+    <section data-testid="calcs-recovery-phase-panel" className="rounded-md border border-zinc-800/90 bg-[#131215] p-2.5 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-xs font-semibold text-white">{title}</h4>
+        <h4 className="text-xs font-semibold text-amber-200">{title}</h4>
         <div className={segmented}>
           <button type="button" className={segment} aria-pressed={outOfCombat} onClick={() => setOutOfCombat(true)}>
             {uiText(locale, '未受击时', 'Out of Combat', '未受擊時')}
@@ -205,53 +201,51 @@ function RecoveryChart({ locale, defence, game }: Pick<PanelProps, 'locale' | 'd
           </button>
         </div>
       </div>
-      <svg role="img" aria-label={title} viewBox="0 0 600 150" className="w-full h-36 @max-md:h-auto fill-slate-400 text-xs @max-md:text-[17px] tabular-nums">
-        <defs>
-          <linearGradient id={gradient} x2="0" y2="1">
-            <stop stopColor="#f43f5e" stopOpacity=".2" />
-            <stop offset="1" stopColor="#f43f5e" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        {[0, 50, 100].map(n => <g key={n}>
-          <line x1={x(0)} x2={x(10)} y1={120 - n} y2={120 - n} stroke="#334155" strokeOpacity=".6" />
-          <text x="48" y={124 - n} textAnchor="end">{n}%</text>
-        </g>)}
-        {[0, 2, 4, 6, 8, 10].map(t => <text key={t} x={x(t)} y="145" textAnchor="middle">{t}{seconds}</text>)}
-        {pools.map(({ name, stroke, path }, index) => (
-          <g key={name}>
-            {index === 0 && defence.life > 0 && <path d={`${path} V120 H56 Z`} fill={`url(#${gradient})`} />}
-            <path d={path} stroke={stroke} strokeWidth="2.2" strokeLinejoin="round" fill="none" />
-          </g>
-        ))}
-        {pools.some(pool => pool.extra > 0) && delay <= 10 && (
-          <g data-testid="calcs-recharge-start">
-            <line x1={x(delay)} x2={x(delay)} y1="16" y2="120" stroke="#7dd3fc" strokeDasharray="4 4" />
-            <text x={x(delay)} y="14" textAnchor={delay > 6 ? 'end' : 'start'} fill="#7dd3fc">
-              {uiText(locale, '开始充能', 'Recharge Starts', '開始充能')} · {delay}{seconds}
-            </text>
-          </g>
-        )}
-      </svg>
-      <div className="grid gap-2 @xl:grid-cols-2">
-        {pools.map(({ name, size, stripe, rate, extra, postRate, full }) => (
-          <div key={name} className={`flex flex-wrap items-center gap-x-2 border-l-2 ${stripe} bg-[#111622] px-2 py-1.5 tabular-nums`}>
-            <strong className="text-white">{name} {amount(size)}</strong>
-            <span>{Number.isFinite(full)
-              ? full.toFixed(1) + uiText(locale, ' 秒回满', 's to full', ' 秒回滿')
-              : uiText(locale, '无法回满', 'No net recovery', '無法回滿')}</span>
-            <span className="ml-auto font-mono text-slate-400">
+      {pools.map(({ name, size, tone, bar, rate, extra, postRate, full, at, delayFill, finalFill }) => (
+        <div key={name} className="rounded-md border border-zinc-800/90 bg-[#0e0e11] p-2.5 space-y-2 tabular-nums">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className={tone}>{name} {amount(size)}</strong>
+            <span className={`${chip} ${Number.isFinite(full) ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {Number.isFinite(full)
+                ? full.toFixed(1) + uiText(locale, ' 秒回满', 's to full', ' 秒回滿')
+                : uiText(locale, '无法回满', 'No net recovery', '無法回滿')}
+            </span>
+            <span className="ml-auto font-mono text-zinc-300">
               {extra > 0 && `${amount(rate)} → `}{amount(postRate)}/{seconds}
             </span>
           </div>
-        ))}
-      </div>
+          <div className="relative">
+            <div aria-hidden className="relative flex h-3 overflow-hidden rounded bg-zinc-900 border border-zinc-800"
+              data-fill-delay={Math.round(delayFill)} data-fill-10s={Math.round(finalFill)}>
+              <span className={`${bar} opacity-50`} style={{ width: `${Math.min(delayFill, finalFill)}%` }} />
+              <span className={bar} style={{ width: `${Math.max(0, finalFill - delayFill)}%` }} />
+            </div>
+            {extra > 0 && delay <= 10 && (
+              <div data-testid="calcs-recharge-start" className="mt-1 text-[10px] text-amber-300">
+                <span aria-hidden className="absolute top-0 h-3 w-0.5 bg-amber-300" style={{ left: `min(${delayPct}%, 100% - 2px)` }} />
+                <span className="relative block w-fit" style={{ left: `${delayPct}%`, transform: `translateX(-${delayPct}%)` }}>
+                  {uiText(locale, '开始充能', 'Recharge Starts', '開始充能')} · {delay}{seconds}
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap justify-between gap-1 font-mono text-zinc-300">
+            {checkpoints.map(t => <span key={t}>{t}{seconds}: {Math.round(fill(at(t), size))}%</span>)}
+          </div>
+        </div>
+      ))}
     </section>
   );
 }
 
+function presetLabel(name: BossSkillPreset['name'], locale: Locale) {
+  const label = localizeText(name, locale);
+  return locale === 'en' ? label : label.replace(/^T(\d+) /, locale === 'zh-CN' ? '$1 阶' : '$1 階');
+}
+
 function SkillEmblem({ id, type }: { id: string; type: DefenceDamageType }) {
   return (
-    <span className={`grid size-9 shrink-0 place-items-center rounded-md border border-white/10 bg-[#080b12] ${tones[type]}`}>
+    <span className={`grid size-9 shrink-0 place-items-center rounded-md border border-zinc-700/80 bg-[#0c0c0f] ${tones[type]}`}>
       <svg aria-hidden viewBox="0 0 32 32" className="size-7" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="16" cy="16" r="13" fill="currentColor" opacity=".08" />
         {/ball|volley|spear|orb|bolts/.test(id) ? <>
@@ -295,7 +289,7 @@ function BossCards({ locale, game, preset, choose }: {
             setGroupId(next.bossId);
             setUber(!next.normalPresets.length || (uber && !!next.uberPresets.length));
           }}>
-          {groups.map(g => <option key={g.bossId} value={g.bossId}>{localizeText(g.bossName, locale)}</option>)}
+          {groups.map(g => <option key={g.bossId} value={g.bossId}>{presetLabel(g.bossName, locale)}</option>)}
         </select>
         <div className={segmented}>
           <button type="button" className={segment} aria-pressed={!uber} disabled={!group.normalPresets.length}
@@ -312,12 +306,12 @@ function BossCards({ locale, game, preset, choose }: {
           const count = skill.defaultHitCount ?? 1;
           return (
             <div key={skill.id} className="flex min-w-0 flex-col gap-1">
-              <button type="button" className="flex flex-1 items-start gap-2.5 rounded-md border border-white/[0.07] bg-[#111622] p-2.5 text-left transition hover:border-sky-400/40 aria-pressed:border-sky-400/60 aria-pressed:bg-sky-500/[0.08] focus-visible:outline-sky-400"
+              <button type="button" className={`flex flex-1 items-start gap-2.5 rounded-md border border-zinc-800/90 bg-[#131215] p-2.5 text-left transition hover:border-amber-400/40 focus-visible:outline-amber-400 ${pressed}`}
                 data-testid={`calcs-boss-card-${skill.id}`} aria-pressed={preset?.id === skill.id}
                 onClick={() => choose(skill.id, 1)}>
                 <SkillEmblem id={skill.id} type={dominant} />
                 <span className="min-w-0 space-y-1.5 [overflow-wrap:anywhere]">
-                  <strong className="block text-xs text-white">{localizeText(skill.name, locale)}</strong>
+                  <strong className="block text-xs text-white">{presetLabel(skill.name, locale)}</strong>
                   <span className="flex flex-wrap gap-1">
                     {types.map(type => max[type] > 0 && (
                       <span className={`${chip} ${tones[type]}`} key={type}>
@@ -337,7 +331,7 @@ function BossCards({ locale, game, preset, choose }: {
                   </span>
                 </span>
               </button>
-              {count > 1 && <button type="button" className={`${control} text-sky-200 hover:border-sky-400`}
+              {count > 1 && <button type="button" className={`${control} text-amber-200 hover:border-amber-400`}
                 onClick={() => choose(skill.id, count)}>
                 {uiText(locale, `连击 ${count} 次`, `${count}-Hit Volley`, `連擊 ${count} 次`)}
               </button>}
@@ -507,7 +501,7 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
 
   return (
     <div className="min-w-0 space-y-2" data-testid="calcs-hit-simulator">
-      <h4 className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+      <h4 className="text-[10px] font-semibold uppercase tracking-wider text-amber-200">
         {uiText(locale, '首领生存模拟', 'Boss Survive Lab', '首領生存模擬')}
       </h4>
       <div className={toolbar}>
@@ -522,7 +516,7 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
           {getBossSkillPresetsForGame(build.game).map(skill => {
             const damage = resolvePresetDamageForRollMode(skill, mode);
             return <option key={skill.id} value={skill.id}>
-              {localizeText(skill.name, locale)} · {types.filter(type => damage[type] > 0)
+              {presetLabel(skill.name, locale)} · {types.filter(type => damage[type] > 0)
                 .map(type => `${typeName(locale, type)} ${amount(damage[type])}`).join(' + ')}
             </option>;
           })}
@@ -537,7 +531,7 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
           {Object.entries(categories).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
         <button type="button" data-testid="calcs-custom-hit-toggle" aria-expanded={expanded}
-          className={`${toggle} inline-flex items-center gap-1 hover:border-sky-400`} onClick={() => setExpanded(!expanded)}>
+          className={`${toggle} inline-flex items-center gap-1`} onClick={() => setExpanded(!expanded)}>
           <ChevronRight aria-hidden className={`size-3 ${expanded ? 'rotate-90' : ''}`} />
           {uiText(locale, '自定义来伤数值', 'Custom Hit Values', '自訂來傷數值')}
         </button>
@@ -553,7 +547,7 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
       {showCards && <BossCards key={preset?.id ?? build.game} game={build.game} locale={locale} preset={preset} choose={choosePreset} />}
       {summary && <SurviveControls locale={locale} summary={summary} raw={raw} updateConfig={updateConfig} />}
       {expanded && (
-        <div className="space-y-2 rounded border border-[#252b3d] p-2">
+        <div className="space-y-2 rounded border border-zinc-800/90 bg-[#131215] p-2">
           {[false, true].map(pen => (
             <div key={String(pen)} className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-5">
               {types.map(type => field(type, pen))}
@@ -578,7 +572,7 @@ function Timeline({ locale, summary }: SummaryProps) {
       {summary.multiHitSteps?.map(step => (
         <li key={step.hitIndex} className="flex shrink-0 items-center gap-2">
           {step.hitIndex > 1 && <span aria-hidden className="text-zinc-500">→</span>}
-          <div className="min-w-28 space-y-1 rounded-md border border-white/[0.07] bg-[#111622] p-2 font-mono text-slate-200">
+          <div className="min-w-28 space-y-1 rounded-md border border-zinc-800/90 bg-[#131215] p-2 font-mono text-zinc-200">
             <strong className={step.survived ? 'text-emerald-300' : 'text-rose-300'}>#{step.hitIndex}</strong>
             <div>{life} {amount(step.lifeRemaining)}</div>
             <div className="h-1 rounded bg-zinc-700"><div className="h-full rounded bg-rose-400"
@@ -605,17 +599,17 @@ function SurvivalBanner({ locale, summary }: SummaryProps) {
   const nightguard = steps?.some(hit => hit.nightguardReservedOnHit != null)
     ? Math.max(0, (pools.nightguardBefore ?? 0) - steps.reduce((sum, hit) => sum + (hit.nightguardReservedOnHit ?? 0), 0))
     : pools.nightguardRemaining ?? 0;
-  const gauges = [
-    [uiText(locale, '生命', 'Life'), pools.lifeBefore, remaining.lifeRemaining, 'text-rose-300'],
-    [uiText(locale, '能量护盾', 'ES', '能量護盾'), pools.esBefore, remaining.esRemaining, 'text-sky-300'],
-    [uiText(locale, '魔力', 'Mana'), pools.manaBefore, remaining.manaRemaining, 'text-indigo-300'],
-    [uiText(locale, '护卫', 'Guard', '防衛'), pools.guardBefore, remaining.guardRemaining, 'text-amber-300'],
-    [uiText(locale, '结界', 'Ward', '結界'), pools.wardBefore, remaining.wardRemaining, 'text-teal-300'],
-    [uiText(locale, '夜卫', 'Nightguard', '夜衛'), pools.nightguardBefore ?? 0, nightguard, 'text-violet-300'],
+  const layers = [
+    [uiText(locale, '生命', 'Life'), pools.lifeBefore, remaining.lifeRemaining, 'text-rose-300', 'bg-rose-500'],
+    [uiText(locale, '能量护盾', 'ES', '能量護盾'), pools.esBefore, remaining.esRemaining, 'text-sky-300', 'bg-sky-400'],
+    [uiText(locale, '魔力', 'Mana'), pools.manaBefore, remaining.manaRemaining, 'text-indigo-300', 'bg-indigo-400'],
+    [uiText(locale, '护卫', 'Guard', '防衛'), pools.guardBefore, remaining.guardRemaining, 'text-amber-300', 'bg-amber-400'],
+    [uiText(locale, '结界', 'Ward', '結界'), pools.wardBefore, remaining.wardRemaining, 'text-teal-300', 'bg-teal-400'],
+    [uiText(locale, '夜卫', 'Nightguard', '夜衛'), pools.nightguardBefore ?? 0, nightguard, 'text-violet-300', 'bg-violet-400'],
   ] as const;
   return (
     <div data-testid="calcs-hit-survival-banner" role="status"
-      className="space-y-3 rounded-lg border border-white/[0.07] bg-[#0b0e14] p-3">
+      className="space-y-3 rounded-lg border border-zinc-800/90 bg-[#131215] p-3">
       <span className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3.5 py-2 ${survived
         ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-300'
         : 'bg-rose-500/12 border-rose-400/35 text-rose-300'}`}>
@@ -642,40 +636,40 @@ function SurvivalBanner({ locale, summary }: SummaryProps) {
           </span>
         )}
       </span>
-      <div className="grid grid-cols-1 md:grid-cols-[auto_1fr] @max-2xl:!grid-cols-1 items-center gap-4 pt-1">
-        <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2 [overflow-wrap:anywhere]">
+      <div className="grid grid-cols-1 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-4 pt-1">
+        <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-2 [overflow-wrap:anywhere]">
           <div>
-            <div className="text-slate-400">{uiText(locale, '原始来伤', 'Incoming', '原始來傷')}</div>
+            <div className="text-zinc-400">{uiText(locale, '原始来伤', 'Incoming', '原始來傷')}</div>
             <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white">{amount(summary.totalIncomingRaw)}</div>
           </div>
+          <span aria-hidden className="mt-4 text-lg text-amber-400">→</span>
           <div>
-            <div className="text-slate-400">{uiText(locale, '减伤后实际承伤', 'Damage Taken', '減傷後實際承傷')}</div>
+            <div className="text-zinc-400">{uiText(locale, '减伤后实际承伤', 'Damage Taken', '減傷後實際承傷')}</div>
             <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white">{amount(summary.totalMitigatedDamage)}</div>
-            <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-slate-300">
+            <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-zinc-300">
               ({overallMitigationPct < 0 ? '+' : ''}{(-overallMitigationPct).toFixed(1)}%)
             </span>
           </div>
         </div>
-        <div className="flex min-w-0 flex-wrap justify-evenly gap-1">
-          {gauges.map(([label, before, remainingValue, tone], index) => {
+        <div data-testid="calcs-pool-bars" className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {layers.map(([label, before, remainingValue, tone, bar], index) => {
             if (index !== 0 && before <= 0) return null;
             const value = Math.min(before, Math.max(0, remainingValue));
             const percent = fill(value, before);
-            const description = `${amount(value)} / ${amount(before)} (${Math.round(percent)}%)`;
+            const absorbed = Math.max(0, before - value);
+            const absorbedPct = Math.max(0, 100 - percent);
             return (
-              <div key={label} className={`text-center ${tone}`} title={description}>
-                <div className="text-[11px] font-medium">{label}</div>
-                <div className="relative grid size-[84px] place-items-center">
-                  <svg width="84" height="84" viewBox="0 0 84 84" className="absolute inset-0 -rotate-90" aria-hidden>
-                    <circle cx="42" cy="42" r="34" fill="none" stroke="currentColor" strokeWidth="6.5" opacity=".14" />
-                    <circle cx="42" cy="42" r="34" fill="none" stroke="currentColor" strokeWidth="6.5" pathLength="100"
-                      strokeDasharray={`${percent} 100`} />
-                  </svg>
-                  <div className="max-w-14 font-mono tabular-nums [overflow-wrap:anywhere]" aria-hidden>
-                    <div className="text-xs font-bold text-white">{amount(value)}</div>
-                    <div className="text-[9px] text-slate-400">/ {amount(before)}</div>
-                  </div>
-                  <span className="sr-only">{description}</span>
+              <div key={label} className="min-w-0 space-y-1 rounded border border-zinc-800/90 bg-[#0c0c0f] p-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-1">
+                  <strong className={tone}>{label}</strong>
+                  <span className="tabular-nums [overflow-wrap:anywhere]">{amount(value)} / {amount(before)} ({Math.round(percent)}%)</span>
+                </div>
+                <div className="flex h-2.5 w-full overflow-hidden rounded-sm bg-zinc-950 border border-zinc-800">
+                  <span className={bar} style={{ width: `${percent}%` }} />
+                  <span className="bg-amber-200/25" style={{ width: `${absorbedPct}%` }} />
+                </div>
+                <div className="text-[10px] tabular-nums text-zinc-400">
+                  {uiText(locale, '吸收', 'Absorbed')} {amount(absorbed)}
                 </div>
               </div>
             );
@@ -687,90 +681,76 @@ function SurvivalBanner({ locale, summary }: SummaryProps) {
   );
 }
 
-// Join two vertical slices with horizontal tangents, allowing the flow to narrow to zero.
-function ribbon(x: number, y: number, height: number, endX: number, endY: number, endHeight: number) {
-  const mid = (x + endX) / 2;
-  return `M${x},${y} C${mid},${y} ${mid},${endY} ${endX},${endY} V${endY + endHeight} `
-    + `C${mid},${endY + endHeight} ${mid},${y + height} ${x},${y + height} Z`;
-}
-
-function MitigationSankey({ locale, summary }: SummaryProps) {
+function MitigationWaterfall({ locale, summary }: SummaryProps) {
   const rows = summary.byType.filter(row => row.incomingRaw > 0 || row.afterShift > 0 || row.finalTaken > 0);
   const peak = Math.max(1, ...rows.flatMap(r => [r.incomingRaw, r.afterShift, r.finalTaken]));
-  const height = (value: number) => value > 0 ? Math.max(3, 52 * value / peak) : 0;
-  const nodes = rows.map((row, index) => {
-    const y = 72 + index * 72;
-    const raw = height(row.incomingRaw);
-    const shifted = height(row.afterShift);
-    const final = height(row.finalTaken);
-    return { row, y, raw, shifted, final, sourceY: y - raw / 2, targetY: y - shifted / 2 };
-  });
-  const title = uiText(locale, '击中伤害流向', 'Hit Damage Flow', '擊中傷害流向');
-  const headings = [
-    uiText(locale, '原始来伤', 'Incoming', '原始來傷'),
-    uiText(locale, '转伤后', 'After Shifts', '轉傷後'),
-    uiText(locale, '抗性与护甲减免', 'Mitigation', '抗性與護甲減免'),
-    uiText(locale, '最终承伤', 'Final Taken', '最終承傷'),
-  ];
-
-  // Stack slices independently at both ends so multiple sources can feed one resistance.
-  const flows = nodes.flatMap(from => {
-    const { damageType, shiftedOut } = from.row;
-    const retained = Math.max(0, 100 - shiftedOut.reduce((sum, shift) => sum + shift.pct, 0));
-    return nodes.flatMap(to => {
-      const target = to.row.damageType;
-      const share = damageType === target ? retained : shiftedOut.find(s => s.to === target)?.pct ?? 0;
-      if (!from.raw || !to.shifted || !share) return [];
-      const startHeight = from.raw * share / 100;
-      const endHeight = to.shifted * Math.min(1, from.row.incomingRaw * share / 100 / to.row.afterShift);
-      const d = ribbon(126, from.sourceY, startHeight, 310, to.targetY, endHeight);
-      from.sourceY += startHeight;
-      to.targetY += endHeight;
-      return [{ damageType, target, share, d }];
-    });
-  });
-  const conversions = flows.filter(flow => flow.damageType !== flow.target);
+  const incoming = uiText(locale, '原始来伤', 'Incoming', '原始來傷');
+  const shifted = uiText(locale, '转伤后', 'After Shifts', '轉傷後');
+  const compression = uiText(locale, '抗性·护甲·乘区消减', 'Mitigation Compression', '抗性·護甲·乘區消減');
+  const final = uiText(locale, '最终承伤', 'Final Taken', '最終承傷');
+  const columns = '@2xl:grid-cols-[9rem_6.5rem_minmax(0,1fr)_5.5rem] items-center gap-2';
   return (
-    <section data-testid="calcs-mitigation-sankey" className="space-y-2 rounded-md border border-white/[0.07] bg-[#0b0e14] p-3">
-      <h4 className="text-xs font-semibold text-white">{title}</h4>
-      <svg role="img" aria-label={title} viewBox={`0 0 760 ${40 + nodes.length * 72}`}
-        className="w-full text-sm @max-lg:text-[20px] tabular-nums">
-        <g fill="#94a3b8" textAnchor="middle">
-          {headings.map((heading, i) => <text key={heading} x={[69, 314, 517, 685][i]} y="23">{heading}</text>)}
-        </g>
-        {flows.map(({ damageType, target, d }) => (
-          <path key={damageType + target} d={d} fill={colors[target]} opacity={damageType === target ? .22 : .48}
-            data-testid={`calcs-flow-${damageType.toLowerCase()}-${target.toLowerCase()}`} />
+    <section data-testid="calcs-mitigation-waterfall" className="rounded-md border border-zinc-800/90 bg-[#131215] p-2.5 tabular-nums [overflow-wrap:anywhere]">
+      <h4 className="mb-2 text-xs font-semibold text-amber-200">
+        {uiText(locale, '逐层减伤瀑布漏斗', 'Layered Mitigation Waterfall', '逐層減傷瀑布漏斗')}
+      </h4>
+      <div className={`hidden @2xl:grid pb-2 text-zinc-400 ${columns}`}>
+        {[incoming, shifted, compression].map(label => (
+          <span key={label} className="flex justify-between">{label}<span aria-hidden className="text-amber-400">→</span></span>
         ))}
-        {nodes.map(({ row, y, raw, shifted, final }) => {
-          const { damageType, incomingRaw, afterShift, finalTaken } = row;
-          const change = afterShift > 0 ? (finalTaken / afterShift - 1) * 100 : 0;
-          return (
-            <g key={damageType} fill={colors[damageType]}>
-              <text x="108" y={y - 6} textAnchor="end">{typeName(locale, damageType)}</text>
-              <rect x="118" y={y - raw / 2} width="8" height={raw} rx="2" />
-              <text x="108" y={y + 17} textAnchor="end" fill="white">{amount(incomingRaw)}</text>
-              <rect x="310" y={y - shifted / 2} width="8" height={shifted} rx="2" />
-              <path d={ribbon(318, y - shifted / 2, shifted, 632, y - final / 2, final)} opacity=".26" />
-              <rect x="632" y={y - final / 2} width="8" height={final} rx="2" />
-              <g fill="white" fontWeight="bold" fontFamily="monospace">
-                <text x="330" y={y + 6}>{amount(afterShift)}</text>
-                {afterShift > 0 && <text x="517" y={y + 6} textAnchor="middle" fill="#e2e8f0">
+        <span className="text-right">{final}</span>
+      </div>
+      {rows.map(row => {
+        const { damageType, incomingRaw, afterShift, finalTaken } = row;
+        const change = afterShift > 0 ? (finalTaken / afterShift - 1) * 100 : 0;
+        const backgroundColor = colors[damageType];
+        const increased = finalTaken > afterShift;
+        const product = row.multiplicativeFactors.reduce((acc, factor) => acc * factor.multiplier, 1);
+        return (
+          <div key={damageType} className={`grid grid-cols-1 border-t border-zinc-800/90 py-2 last:pb-0 ${columns}`}>
+            <div className="flex flex-wrap items-center gap-1">
+              <strong className={`${chip} ${tones[damageType]}`}>{typeName(locale, damageType)}</strong>
+              <span className="text-zinc-400 @2xl:hidden">{incoming}</span>
+              <span className="ml-auto font-mono">{amount(incomingRaw)}</span>
+              {row.shiftedOut.length > 0 && (
+                <div className="flex w-full flex-wrap gap-1">
+                  {row.shiftedOut.map(s => (
+                    <span key={s.to} className={`${chip} ${tones[s.to]}`}
+                      data-testid={`calcs-shift-${damageType.toLowerCase()}-${s.to.toLowerCase()}`}>
+                      →{typeName(locale, s.to)} {pct(s.pct)}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-1 @2xl:pl-2">
+              <span className="mr-auto text-zinc-400 @2xl:hidden">{shifted}</span>
+              {afterShift > incomingRaw && <span className={tones[damageType]}>↗</span>}
+              <span className="font-mono">{amount(afterShift)}</span>
+            </div>
+            <div className="space-y-1">
+              <div className="text-zinc-400 @2xl:hidden">{compression}</div>
+              <div aria-hidden className={`relative h-5 w-full overflow-hidden rounded bg-zinc-950 border ${increased ? 'border-rose-500' : 'border-zinc-800/90'}`}>
+                <span className="absolute inset-y-0 left-0 opacity-25" style={{ backgroundColor, width: `${100 * afterShift / peak}%` }} />
+                <span className="absolute inset-y-0 left-0" style={{ backgroundColor, width: `${finalTaken > 0 ? Math.max(2, 100 * finalTaken / peak) : 0}%` }} />
+              </div>
+              <div className="flex flex-wrap items-center gap-1 text-zinc-300">
+                {damageType !== 'Physical' && <span className={chip}>{uiText(locale, '抗性', 'Resist')} {pct(row.effectiveResistPct)}</span>}
+                {row.totalDrPct !== 0 && <span className={chip}>{uiText(locale, '减伤', 'DR', '減傷')} {pct(row.totalDrPct)}</span>}
+                {row.additiveTakenIncPct !== 0 && <span className={chip}>{uiText(locale, '加法', 'Add')} {signed(row.additiveTakenIncPct)}</span>}
+                {product !== 1 && <span className={chip}>{mult(product)}</span>}
+                <strong className={`ml-auto ${increased ? 'text-rose-300' : 'text-emerald-300'}`}>
                   {change > 0 ? '+' : ''}{change.toFixed(1)}%
-                </text>}
-                <text x="650" y={y + 6}>{amount(finalTaken)}</text>
-              </g>
-            </g>
-          );
-        })}
-      </svg>
-      {conversions.length > 0 && <div className="flex flex-wrap gap-1.5">
-        {conversions.map(({ damageType, target, share }) => (
-          <span key={damageType + target} className={`${chip} ${tones[target]}`}>
-            {typeName(locale, damageType)} → {typeName(locale, target)} {pct(share)}
-          </span>
-        ))}
-      </div>}
+                </strong>
+              </div>
+            </div>
+            <div className="flex items-center justify-between @2xl:justify-end">
+              <span className="text-zinc-400 @2xl:hidden">{final}</span>
+              <strong className={`font-mono text-base ${tones[damageType]}`}>{amount(finalTaken)}</strong>
+            </div>
+          </div>
+        );
+      })}
     </section>
   );
 }
@@ -783,9 +763,9 @@ export function FormulaSteps({ locale, steps }: { locale: Locale; steps: StatBre
       {steps.map(step => (
         <li key={step.id} className="flex min-w-0 items-center gap-1.5">
           {step.op && <span className="text-zinc-400">{step.op}</span>}
-          <div className="rounded border border-sky-300/15 bg-sky-300/5 px-2 py-1">
+          <div className="rounded border border-amber-300/15 bg-amber-300/5 px-2 py-1">
             <div className="text-[10px] text-zinc-400">{uiText(locale, step.labelZh, step.label, step.labelZhTw)}</div>
-            <strong className="font-mono text-sky-100">{localizeBreakdownValue(step.value, locale)}</strong>
+            <strong className="font-mono text-amber-100">{localizeBreakdownValue(step.value, locale)}</strong>
           </div>
         </li>
       ))}
@@ -854,7 +834,7 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
         <div>{uiText(locale, '物理碾压', 'Overwhelm', '物理壓制')} {pct(row.enemyOverwhelmPct)} · {uiText(locale, '总减伤', 'Total DR', '總減傷')} {pct(row.totalDrPct)}</div>
       </section>
       <section>
-        <h5 className="font-semibold text-sky-300">{uiText(locale, '承受伤害提高或降低（加法叠算区）', 'Increased / Reduced Taken (Additive)', '承受傷害提高或降低（加法疊算區）')}</h5>
+        <h5 className="font-semibold text-amber-300">{uiText(locale, '承受伤害提高或降低（加法叠算区）', 'Increased / Reduced Taken (Additive)', '承受傷害提高或降低（加法疊算區）')}</h5>
         <div>{uiText(locale, '合计', 'Total', '合計')} {signed(row.additiveTakenIncPct)}</div>
         {sources(row.additiveTakenSources)}
       </section>
@@ -892,7 +872,7 @@ function LayerTable({ rows, ...context }: LayerProps & { rows: DefenceDamageType
     <div className="min-w-0 space-y-2" data-testid="calcs-mitigation-layers">
       <div className="grid gap-1 text-zinc-400 sm:grid-cols-2 sm:gap-3">
         <p>
-          <b className="text-sky-300">{uiText(locale, '加法叠算区', 'Additive', '加法疊算區')}</b>{' · '}
+          <b className="text-amber-300">{uiText(locale, '加法叠算区', 'Additive', '加法疊算區')}</b>{' · '}
           {uiText(locale, '同类数值相加，如额外物理减伤或承受伤害提高与降低。', 'Sum like modifiers within each group, such as extra physical reduction or increased and reduced damage taken.', '同類數值相加，如額外物理減傷或承受傷害提高與降低。')}
         </p>
         <p>
@@ -900,9 +880,9 @@ function LayerTable({ rows, ...context }: LayerProps & { rows: DefenceDamageType
           {uiText(locale, '转伤后，抗性、护甲、护体、法术压制与额外降低承伤逐层相乘。', 'After shifts, apply resistance, armour, Fortify, suppression and less damage taken in sequence.', '轉傷後，抗性、護甲、護體、法術壓抑與額外降低承傷逐層相乘。')}
         </p>
       </div>
-      <div className="@container min-w-0 overflow-x-auto rounded border border-[#252b3d]">
+      <div className="@container min-w-0 overflow-x-auto rounded border border-zinc-800/90">
         <table className="w-full min-w-[42rem] text-left tabular-nums">
-          <thead className="bg-[#0c0e15] text-zinc-400">
+          <thead className="bg-[#131215] text-zinc-400">
             <tr>{headings.map(title => <th key={title} scope="col" className="px-2 py-2 font-medium">{title}</th>)}</tr>
           </thead>
           <tbody>
@@ -913,7 +893,7 @@ function LayerTable({ rows, ...context }: LayerProps & { rows: DefenceDamageType
               return (
                 <Fragment key={damageType}>
                   <tr data-testid={`calcs-mitigation-row-${damageType.toLowerCase()}`}
-                    className={`cursor-pointer border-t border-[#252b3d] hover:bg-white/5 [&>td]:p-2 ${open ? 'bg-white/5' : ''}`}
+                    className={`cursor-pointer border-t border-zinc-800/90 hover:bg-white/5 [&>td]:p-2 ${open ? 'bg-white/5' : ''}`}
                     onClick={() => setExpandedType(open ? undefined : damageType)}>
                     <th scope="row" className="px-2">
                       <button type="button" aria-expanded={open} className={`flex items-center gap-1 py-2 ${tones[damageType]}`}>
@@ -946,7 +926,7 @@ function LayerTable({ rows, ...context }: LayerProps & { rows: DefenceDamageType
                         </div>
                       )}
                     </td>
-                    <td className="text-sky-300">{uiText(locale, '加法', 'Add', '加法')} {signed(row.additiveTakenIncPct)}</td>
+                    <td className="text-amber-300">{uiText(locale, '加法', 'Add', '加法')} {signed(row.additiveTakenIncPct)}</td>
                     <td className="text-violet-300">{mult(product)} <span className="text-zinc-400">({multiplicativeFactors.length})</span></td>
                     <td>
                       <strong>{mult(row.totalTakenMult)} · {amount(row.finalTaken)}</strong>
@@ -954,7 +934,7 @@ function LayerTable({ rows, ...context }: LayerProps & { rows: DefenceDamageType
                     </td>
                   </tr>
                   {open && (
-                    <tr className="bg-[#0c0e15]">
+                    <tr className="bg-[#131215]">
                       <td colSpan={headings.length} className="p-0"><MitigationDetails row={row} rows={rows} {...context} /></td>
                     </tr>
                   )}
@@ -971,16 +951,16 @@ function LayerTable({ rows, ...context }: LayerProps & { rows: DefenceDamageType
 export function DefenceMitigationPanel({ locale, build, defence, updateConfig, sourceContext, pending, onInspectMetric }: PanelProps) {
   const summary = defence.mitigationBreakdown;
   return (
-    <div className="@container min-w-0 space-y-4 rounded-lg border border-white/[0.07] bg-[#0d111a] p-2 sm:p-3.5 text-[11px] text-slate-200" aria-busy={pending}>
+    <div className="@container min-w-0 space-y-4 rounded-lg border border-[#4a3e2a]/75 bg-gradient-to-b from-[#171512] via-[#121114] to-[#0c0c0f] p-2.5 sm:p-4 text-[11px] text-zinc-200" aria-busy={pending}>
       {(defence.effectiveHitPool > 0 || summary?.expectedHitsBeforeDeath != null || summary?.avoidanceSummary) && (
-        <header className="flex flex-wrap items-center gap-4">
+        <header className="flex flex-wrap items-stretch gap-3">
           {defence.effectiveHitPool > 0 && (
             <button type="button" disabled={!onInspectMetric} onClick={() => onInspectMetric?.('Effective Hit Pool')}
-              className="group min-w-0 text-left focus-visible:outline-sky-400" data-testid="calcs-ehp">
-              <span className="block text-xs font-medium text-slate-400 group-hover:text-sky-300">
+              className="group min-w-0 flex-auto border border-[#5a4a31]/80 bg-gradient-to-br from-[#1f1a13] to-[#121114] px-3.5 py-2.5 rounded-md text-left focus-visible:outline-amber-400" data-testid="calcs-ehp">
+              <span className="block text-xs font-semibold text-amber-300 group-hover:text-amber-200">
                 {uiText(locale, '有效生命池', 'Effective Hit Pool', '有效生命池')}
               </span>
-              <span className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-white tracking-tight [overflow-wrap:anywhere]">
+              <span className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-amber-50 tracking-tight [overflow-wrap:anywhere]">
                 {amount(defence.effectiveHitPool)}
               </span>
             </button>
@@ -992,14 +972,14 @@ export function DefenceMitigationPanel({ locale, build, defence, updateConfig, s
       )}
       <MaxHitGrid locale={locale} defence={defence} onInspectMetric={onInspectMetric} />
       {summary && (defence.life > 0 || defence.energyShield > 0) && (
-        <RecoveryChart locale={locale} game={build.game} defence={defence} />
+        <RecoveryPhaseTimeline locale={locale} game={build.game} defence={defence} />
       )}
       <HitSimulator locale={locale} build={build} defence={defence} updateConfig={updateConfig} pending={pending} />
       {pending && <div role="status">{uiText(locale, '计算中…', 'Calculating…', '計算中…')}</div>}
       {summary && (
         <div className={pending ? 'invisible' : 'space-y-3'}>
           {summary.totalIncomingRaw > 0 && <SurvivalBanner locale={locale} summary={summary} />}
-          {summary.totalIncomingRaw > 0 && <MitigationSankey locale={locale} summary={summary} />}
+          {summary.totalIncomingRaw > 0 && <MitigationWaterfall locale={locale} summary={summary} />}
           <LayerTable locale={locale} build={build} sourceContext={sourceContext} rows={summary.byType} />
         </div>
       )}
