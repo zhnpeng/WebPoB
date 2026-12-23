@@ -167,7 +167,6 @@ function RecoveryPhaseTimeline({ locale, defence, game }: Pick<PanelProps, 'loca
   const esRate = (defence.netEsRegen ?? defence.esRegen) + (outOfCombat ? 0 : defence.esLeechRate ?? 0);
   const title = uiText(locale, '随时间恢复', 'Recovery Over Time', '隨時間恢復');
   const seconds = uiText(locale, '秒', 's');
-  const delayPct = Math.min(100, (delay / 10) * 100);
   const checkpoints = [...new Set([delay, 5, 10])].sort((a, b) => a - b);
   const pools = [
     { name: uiText(locale, '生命', 'Life'), size: defence.life, rate: lifeRate,
@@ -201,39 +200,42 @@ function RecoveryPhaseTimeline({ locale, defence, game }: Pick<PanelProps, 'loca
           </button>
         </div>
       </div>
-      {pools.map(({ name, size, tone, bar, rate, extra, postRate, full, at, delayFill, finalFill }) => (
-        <div key={name} className="rounded-md border border-zinc-800/90 bg-[#0e0e11] p-2.5 space-y-2 tabular-nums">
-          <div className="flex flex-wrap items-center gap-2">
-            <strong className={tone}>{name} {amount(size)}</strong>
-            <span className={`${chip} ${Number.isFinite(full) ? 'text-emerald-300' : 'text-rose-300'}`}>
-              {Number.isFinite(full)
-                ? full.toFixed(1) + uiText(locale, ' 秒回满', 's to full', ' 秒回滿')
-                : uiText(locale, '无法回满', 'No net recovery', '無法回滿')}
-            </span>
-            <span className="ml-auto font-mono text-zinc-300">
-              {extra > 0 && `${amount(rate)} → `}{amount(postRate)}/{seconds}
-            </span>
-          </div>
-          <div className="relative">
-            <div aria-hidden className="relative flex h-3 overflow-hidden rounded bg-zinc-900 border border-zinc-800"
-              data-fill-delay={Math.round(delayFill)} data-fill-10s={Math.round(finalFill)}>
-              <span className={`${bar} opacity-50`} style={{ width: `${Math.min(delayFill, finalFill)}%` }} />
-              <span className={bar} style={{ width: `${Math.max(0, finalFill - delayFill)}%` }} />
+      {pools.map(({ name, size, tone, bar, rate, extra, postRate, full, at, delayFill, finalFill }) => {
+        const pinPct = Math.min(delayFill, finalFill);
+        return (
+          <div key={name} className="rounded-md border border-zinc-800/90 bg-[#0e0e11] p-2.5 space-y-2 tabular-nums">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong className={tone}>{name} {amount(size)}</strong>
+              <span className={`${chip} ${Number.isFinite(full) ? 'text-emerald-300' : 'text-rose-300'}`}>
+                {Number.isFinite(full)
+                  ? full.toFixed(1) + uiText(locale, ' 秒回满', 's to full', ' 秒回滿')
+                  : uiText(locale, '无法回满', 'No net recovery', '無法回滿')}
+              </span>
+              <span className="ml-auto font-mono text-zinc-300">
+                {extra > 0 && `${amount(rate)} → `}{amount(postRate)}/{seconds}
+              </span>
             </div>
-            {extra > 0 && delay <= 10 && (
-              <div data-testid="calcs-recharge-start" className="mt-1 text-[10px] text-amber-300">
-                <span aria-hidden className="absolute top-0 h-3 w-0.5 bg-amber-300" style={{ left: `min(${delayPct}%, 100% - 2px)` }} />
-                <span className="relative block w-fit" style={{ left: `${delayPct}%`, transform: `translateX(-${delayPct}%)` }}>
-                  {uiText(locale, '开始充能', 'Recharge Starts', '開始充能')} · {delay}{seconds}
-                </span>
+            <div className="relative">
+              <div aria-hidden className="relative flex h-3 overflow-hidden rounded bg-zinc-900 border border-zinc-800"
+                data-fill-delay={Math.round(delayFill)} data-fill-10s={Math.round(finalFill)}>
+                <span className={`${bar} opacity-50`} style={{ width: `${pinPct}%` }} />
+                <span className={bar} style={{ width: `${Math.max(0, finalFill - delayFill)}%` }} />
               </div>
-            )}
+              {extra > 0 && delay <= 10 && (
+                <div data-testid="calcs-recharge-start" data-pin-pct={Math.round(pinPct)} className="mt-1 text-[10px] text-amber-300">
+                  <span aria-hidden className="absolute top-0 h-3 w-0.5 bg-amber-300" style={{ left: `min(${pinPct}%, 100% - 2px)` }} />
+                  <span className="relative block w-fit" style={{ left: `${pinPct}%`, transform: `translateX(-${pinPct}%)` }}>
+                    {uiText(locale, '开始充能', 'Recharge Starts', '開始充能')} · {delay}{seconds}
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap justify-between gap-1 font-mono text-zinc-300">
+              {checkpoints.map(t => <span key={t}>{t}{seconds}: {Math.round(fill(at(t), size))}%</span>)}
+            </div>
           </div>
-          <div className="flex flex-wrap justify-between gap-1 font-mono text-zinc-300">
-            {checkpoints.map(t => <span key={t}>{t}{seconds}: {Math.round(fill(at(t), size))}%</span>)}
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </section>
   );
 }

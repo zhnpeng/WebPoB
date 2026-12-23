@@ -162,10 +162,20 @@ describe('Breakdown provenance localization', () => {
     ['poe1', 'Skill: Guard', '主动技能: 护卫技能', '主動技能: 防衛技能'],
     ['poe1', 'Skill: MoltenShell', '主动技能: 熔岩护盾', '主動技能: 熔岩護盾'],
     ['poe1', 'Skill: ArcaneCloak', '主动技能: 奥术斗篷', '主動技能: 秘能披風'],
+    ['poe1', 'Item (Leg): Infected Leg [Implicit]', '装备 (柳条人 · 下肢): 感染之腿 [基底]', '裝備 (柳條人 · 下肢): 感染之腿 [基底]'],
+    ['poe1', 'Item (Leg): Greater Infected Leg', '装备 (柳条人 · 下肢): 高阶感染之腿', '裝備 (柳條人 · 下肢): 高階感染之腿'],
+    ['poe1', 'Tree: Runegraft of Treachery', '天赋: 背叛符文嫁接', '天賦: 背叛符文嫁接'],
+    ['poe1', 'Tree: Runegraft of the Warp', '天赋: 扭曲符文嫁接', '天賦: 扭曲符文嫁接'],
   ] as const)('translates %s source %s', (game, source, cn, tw) => {
     expect(localizeBreakdownSource(source, 'en', game)).toBe(source);
     expect(localizeBreakdownSource(source, 'zh-CN', game)).toBe(cn);
     expect(localizeBreakdownSource(source, 'zh-TW', game)).toBe(tw);
+    if (source.startsWith('Tree: Runegraft')) {
+      expect(resolveBreakdownSourceTarget(source)).toEqual({ kind: 'tree' });
+    }
+    if (source.startsWith('Item (Leg):')) {
+      expect(resolveBreakdownSourceTarget(source)).toEqual({ kind: 'items', slot: 'Leg' });
+    }
   });
 
   for (const game of ['poe1', 'poe2', 'poe2-1_0'] as const) {

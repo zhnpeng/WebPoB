@@ -395,8 +395,44 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'allied spectre and beast damage fixup': ['友方灵体与野兽伤害修正', 'Allied Spectre and Beast damage fixup', '友方幽魂與野獸傷害修正'],
   'virtuous barrier': ['美德壁垒', 'Virtuous Barrier', '高尚禦盾'],
   'tattoo of the ramako archer': ['雷默科弓箭手纹身', 'Tattoo of the Ramako Archer', '雷默科弓箭手紋身'],
+  'tattoo of the ramako scout': ['雷默科斥候纹身', 'Tattoo of the Ramako Scout', '雷默科斥候紋身'],
+  'tattoo of the ramako shaman': ['雷默科萨满纹身', 'Tattoo of the Ramako Shaman', '雷默科薩滿紋身'],
+  'tattoo of the rongokurai warrior': ['隆格库莱战士纹身', 'Tattoo of the Rongokurai Warrior', '隆格庫萊戰士紋身'],
+  'tattoo of the kitava warrior': ['奇塔弗战士纹身', 'Tattoo of the Kitava Warrior', '奇塔弗戰士紋身'],
   'tattoo of the hinekora warrior': ['希娜蔻拉战士纹身', 'Tattoo of the Hinekora Warrior', '希娜蔻拉戰士紋身'],
+  'tattoo of the hinekora storyteller': ['希娜蔻拉说书人纹身', 'Tattoo of the Hinekora Storyteller', '希娜蔻拉說書人紋身'],
+  'runegraft of bellows': ['风箱符文嫁接', 'Runegraft of Bellows', '風箱符文嫁接'],
+  'runegraft of blasphemy': ['亵渎符文嫁接', 'Runegraft of Blasphemy', '褻瀆符文嫁接'],
+  'runegraft of connection': ['连接符文嫁接', 'Runegraft of Connection', '連結符文嫁接'],
+  'runegraft of consecration': ['奉献符文嫁接', 'Runegraft of Consecration', '奉獻符文嫁接'],
+  'runegraft of fury': ['愤怒符文嫁接', 'Runegraft of Fury', '憤怒符文嫁接'],
+  'runegraft of gemcraft': ['宝石工艺符文嫁接', 'Runegraft of Gemcraft', '寶石工藝符文嫁接'],
+  'runegraft of loyalty': ['忠诚符文嫁接', 'Runegraft of Loyalty', '忠誠符文嫁接'],
+  'runegraft of quaffing': ['畅饮符文嫁接', 'Runegraft of Quaffing', '暢飲符文嫁接'],
+  'runegraft of rallying': ['集结符文嫁接', 'Runegraft of Rallying', '集結符文嫁接'],
+  'runegraft of refraction': ['折射符文嫁接', 'Runegraft of Refraction', '折射符文嫁接'],
+  'runegraft of restitching': ['缝合符文嫁接', 'Runegraft of Restitching', '縫合符文嫁接'],
+  'runegraft of resurgence': ['复苏符文嫁接', 'Runegraft of Resurgence', '復甦符文嫁接'],
+  'runegraft of rotblood': ['腐血符文嫁接', 'Runegraft of Rotblood', '腐血符文嫁接'],
+  'runegraft of stability': ['稳定符文嫁接', 'Runegraft of Stability', '穩定符文嫁接'],
+  'runegraft of suffering': ['苦难符文嫁接', 'Runegraft of Suffering', '苦難符文嫁接'],
+  'runegraft of time': ['时间符文嫁接', 'Runegraft of Time', '時間符文嫁接'],
+  'runegraft of treachery': ['背叛符文嫁接', 'Runegraft of Treachery', '背叛符文嫁接'],
+  'runegraft of the agile': ['敏捷符文嫁接', 'Runegraft of the Agile', '敏捷符文嫁接'],
+  'runegraft of the angler': ['垂钓者符文嫁接', 'Runegraft of the Angler', '垂釣者符文嫁接'],
+  'runegraft of the bound': ['束缚符文嫁接', 'Runegraft of the Bound', '束縛符文嫁接'],
+  'runegraft of the combatant': ['斗士符文嫁接', 'Runegraft of the Combatant', '鬥士符文嫁接'],
   'runegraft of the fortress': ['堡垒符文嫁接', 'Runegraft of the Fortress', '堡壘符文嫁接'],
+  'runegraft of the gauche': ['左手符文嫁接', 'Runegraft of the Gauche', '左手符文嫁接'],
+  'runegraft of the imbued': ['灌注符文嫁接', 'Runegraft of the Imbued', '灌注符文嫁接'],
+  'runegraft of the jeweller': ['珠宝匠符文嫁接', 'Runegraft of the Jeweller', '珠寶匠符文嫁接'],
+  'runegraft of the novamark': ['新星印记符文嫁接', 'Runegraft of the Novamark', '新星印記符文嫁接'],
+  'runegraft of the river': ['河流符文嫁接', 'Runegraft of the River', '河流符文嫁接'],
+  'runegraft of the sinistral': ['左撇子符文嫁接', 'Runegraft of the Sinistral', '左撇子符文嫁接'],
+  'runegraft of the soulwick': ['灵魂灯芯符文嫁接', 'Runegraft of the Soulwick', '靈魂燈芯符文嫁接'],
+  'runegraft of the spellbound': ['法缚符文嫁接', 'Runegraft of the Spellbound', '法縛符文嫁接'],
+  'runegraft of the warp': ['扭曲符文嫁接', 'Runegraft of the Warp', '扭曲符文嫁接'],
+  'runegraft of the witchmark': ['女巫印记符文嫁接', 'Runegraft of the Witchmark', '女巫印記符文嫁接'],
   'force of darkness': ['黑暗之力', 'Force of Darkness', '黑暗之力'],
   'oak': ['欧克', 'Oak', '歐克'],
   'alira': ['阿莉亚', 'Alira', '阿莉亞'],
@@ -737,11 +773,24 @@ export function localizeItemNameIfKnown(
       const localized = lookupUniqueWithTwFallback(base, locale, effectiveGame);
       if (localized !== base) return uiText(locale, '秽生', 'Foulborn ', '穢生') + localized;
     }
-    if (trimmed === 'Bound By Destiny') return uiText(locale, '命运束缚', trimmed, '命運束縛');
-    if (trimmed === "Greater Skeletal Warrior's Leg") return uiText(locale, '高阶骷髅战士之腿', trimmed, '高階骷髏戰士之腿');
-    if (trimmed === "Witch's Head") return uiText(locale, '女巫之首', trimmed, '女巫之首');
-    if (trimmed === "Searing Exarch's Descry") return uiText(locale, '炽灼圣王之察', trimmed, '熾灼聖王之察');
-    if (trimmed === 'Solar Shield') return uiText(locale, '日耀之盾', trimmed, '日耀之盾');
+    const wickerManBases: Record<string, [string, string]> = {
+      'Bound By Destiny': ['命运束缚', '命運束縛'],
+      "Skeletal Warrior's Leg": ['骷髅战士之腿', '骷髏戰士之腿'],
+      "Skeletal Archer's Arm": ['骷髅弓手之臂', '骷髏弓手之臂'],
+      "Witch's Head": ['女巫之首', '女巫之首'],
+      "Searing Exarch's Descry": ['炽灼圣王之察', '熾灼聖王之察'],
+      'Solar Shield': ['日耀之盾', '日耀之盾'],
+      'Infected Leg': ['感染之腿', '感染之腿'],
+      'Infected Arm': ['感染之臂', '感染之臂'],
+      'Infested Torso': ['寄生之躯', '寄生之軀'],
+    };
+    const directWicker = wickerManBases[trimmed];
+    if (directWicker) return uiText(locale, directWicker[0], trimmed, directWicker[1]);
+    if (trimmed.startsWith('Greater ')) {
+      const inner = trimmed.slice('Greater '.length);
+      const innerWicker = wickerManBases[inner];
+      if (innerWicker) return uiText(locale, `高阶${innerWicker[0]}`, trimmed, `高階${innerWicker[1]}`);
+    }
   }
   const uniqueHit = lookupUniqueWithTwFallback(trimmed, locale, effectiveGame);
   if (uniqueHit !== trimmed) return uniqueHit;
@@ -822,6 +871,8 @@ export function localizePassiveNodeName(
       locale,
     );
   }
+  const exactPassive = ownLabel(EXACT_PROVENANCE_LABELS, lower);
+  if (exactPassive) return uiText(locale, ...exactPassive);
   return rawName;
 }
 

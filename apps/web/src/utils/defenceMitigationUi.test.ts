@@ -106,7 +106,9 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(html).not.toContain('viewBox="0 0 600 150"');
     expect(html.match(/data-fill-delay=/g)).toHaveLength(2);
     expect(html).toContain(`data-fill-delay="${game === 'poe1' ? 27 : 53}" data-fill-10s="100"`);
+    expect(html).toContain(`data-testid="calcs-recharge-start" data-pin-pct="${game === 'poe1' ? 27 : 53}"`);
     expect(html).toContain('data-fill-delay="0" data-fill-10s="100"');
+    expect(html).toContain('data-testid="calcs-recharge-start" data-pin-pct="0"');
     const delay = game === 'poe1' ? 2 : 4;
     const unit = locale === 'en' ? 's' : '秒';
     const full = locale === 'en' ? 's to full' : locale === 'zh-CN' ? ' 秒回满' : ' 秒回滿';
@@ -127,7 +129,8 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
       life: 1000, lifeRegen: 0, netLifeRegen: 0, lifeRecharge: 200, energyShield: 0, esRechargeDelay: 2,
     });
     expect(html).toContain({ en: '7.0s to full', 'zh-CN': '7.0 秒回满', 'zh-TW': '7.0 秒回滿' }[locale]);
-    expect(html).toContain('data-testid="calcs-recharge-start"');
+    expect(html).toContain('data-testid="calcs-recharge-start" data-pin-pct="0"');
+    expect(html).toContain('left:min(0%, 100% - 2px)');
     expect(html).toContain({ en: 'Recharge Starts · 2s', 'zh-CN': '开始充能 · 2秒', 'zh-TW': '開始充能 · 2秒' }[locale]);
     expect(html).toContain('data-fill-delay="0" data-fill-10s="100"');
   });
@@ -139,6 +142,8 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(partial).toContain({ en: '22.0s to full', 'zh-CN': '22.0 秒回满', 'zh-TW': '22.0 秒回滿' }[locale]);
     expect(partial).toContain(`-50 → 50/${unit}`);
     expect(partial).toContain('data-fill-delay="0" data-fill-10s="40"');
+    expect(partial).toContain('data-testid="calcs-recharge-start" data-pin-pct="0"');
+    expect(partial).toContain('left:min(0%, 100% - 2px)');
     const stalled = render(locale, simulation(), {}, { ...pools, netEsRegen: -150 });
     expect(stalled).toContain({ en: 'No net recovery', 'zh-CN': '无法回满', 'zh-TW': '無法回滿' }[locale]);
     expect(stalled).toContain(`-150 → -50/${unit}`);
