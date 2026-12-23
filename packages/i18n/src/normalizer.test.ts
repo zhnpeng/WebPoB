@@ -1050,7 +1050,7 @@ describe('PoE 2 1.0 skill, notable, and class-option localization', () => {
   });
 
   it('unwraps PoE rich-text tags and normalizes real Tencent PoE 2 1.0 extra-damage & ES threshold lines', () => {
-    expect(normalizeStatLineToEn('获得技能：<underline>{卡古兰残片}', 'poe2')).toBe('获得技能：卡古兰残片');
+    expect(normalizeStatLineToEn('获得技能：<underline>{卡古兰残片}', 'poe2')).toBe('Grants Skill: Remnants of Kalguur');
     expect(normalizeStatLineToEn('获得等同于13%伤害的额外混沌伤害', 'poe2')).toBe(
       'Gain 13% of Damage as Extra Chaos Damage',
     );

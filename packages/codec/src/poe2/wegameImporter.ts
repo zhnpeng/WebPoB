@@ -26,6 +26,7 @@ import {
   getLocaleOverlay,
   getTreeForGame,
   getUniquesForGame,
+  lookupUniqueNameEnFromZh,
   resolvePoe2RuneNameToEn,
   resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
@@ -1143,14 +1144,14 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const matchedUnique =
       rarity === 'UNIQUE' ? uniqueZhBySlot.get(`${rawNameZh}::${bucket}`)
         ?? uniqueZhBySlot.get(`${toSimplifiedZh(rawNameZh)}::${bucket}`) : undefined;
-    const canonicalBase =
+    const baseName =
       matchedUnique?.baseEn ??
       resolveCanonicalBaseZh(rawBaseZh) ??
       resolveBaseItemName(toSimplifiedZh(rawBaseZh), game) ??
       (/^[\x00-\x7F]+$/.test(rawBaseZh) ? rawBaseZh : resolveCanonicalBaseFallback(rawBaseZh, rawEq.properties));
-    const canonicalName = matchedUnique?.nameEn ?? rawNameZh;
-    const baseName = canonicalBase;
-    const name = canonicalName;
+    const name = matchedUnique?.nameEn ?? (rarity === 'UNIQUE' && /[\u3400-\u9fff]/.test(rawNameZh)
+      ? lookupUniqueNameEnFromZh(rawNameZh, game, baseName) ?? rawNameZh
+      : rawNameZh);
 
     const fallbackStats = getBaseItemStats(baseName, 0, game) ?? getBaseItemStats(rawBaseZh, 0, game);
     const weaponStats = parsedProps.weapon

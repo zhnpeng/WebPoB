@@ -33,7 +33,7 @@ export interface ParseItemOptions {
   preserveCraftTags?: boolean;
 }
 
-const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
+const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|授予技能|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
 const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\b[^}]*|[^}]*\bEnhancement\b[^}]*)\}$/i;
 const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
 const FLAVOUR_SENTENCE_PUNCTUATION = /[.!?…—"”「」『』。！？]/;
@@ -955,7 +955,7 @@ export function parseItemText(
   let pendingAdvancedHeader: AdvancedModHeaderMeta | undefined;
   const rawCollectedSections: RawCollectedSection[] = [{ entries: [], hasAdvancedModHeader: false }];
   // Catalog lookups need the original TW grammar and spelling, including after PoB tags.
-  const catalogModStart = /^(?:\{[^}]+\}\s*)*(?:授予技能[：:]|獲得等級|此物品插槽中的寶石受到等級|已配置|配置|分配|設定|设定)/;
+  const catalogModStart = /^(?:\{[^}]+\}\s*)*(?:(?:授予|获得|獲得|赋予|賦予)技能[：:]|獲得等級|此物品插槽中的寶石受到等級|已配置|配置|分配|設定|设定)/;
 
   for (const rawLine of bodyLines) {
     if (rawLine === '__SEC__') {
@@ -1941,7 +1941,7 @@ export function parseItemText(
       .map((e) => normalizeStatLineToPoe2En(e.rawLine.replace(/\{[^}]+\}/g, ''), { target: 'import', item: true }));
     runes.push(...inferPastedPoe2Runes(baseName, socketCount, pastedRunes, [...implicits, ...explicits]));
   }
-  const isChineseName = /[\u4e00-\u9fff]/.test(name);
+  const isChineseName = /[\u3400-\u9fff]/.test(name);
   const rawFilledSockets = Math.max(runes.length, runeImplicitsCount);
   const filledSocketCount =
     socketCount !== undefined
@@ -1952,7 +1952,7 @@ export function parseItemText(
 
   return {
     id: idOverride ?? `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    name,
+    name: rarity === 'UNIQUE' && isChineseName ? lookupUniqueNameEnFromZh(name, game, baseName) ?? name : name,
     nameZh: isChineseName ? name : undefined,
     baseName,
     baseNameZh: /[\u4e00-\u9fff]/.test(baseName) ? baseName : undefined,

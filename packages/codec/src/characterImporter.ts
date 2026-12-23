@@ -22,6 +22,7 @@ import {
   getCraftModsForGame,
   getGemsForGame,
   getTreeForGame,
+  lookupUniqueNameEnFromZh,
   resolveBaseItemName,
   resolveCanonicalPassiveNodeId,
   resolveCharacterDefaultEnemyConfig,
@@ -852,7 +853,11 @@ function convertRawItem(
   const rawBaseName = cleanGggName(raw.baseType) || cleanGggName(raw.typeLine) || 'Unknown Base';
   const baseName = resolveBaseItemName(rawBaseName, game) ?? rawBaseName;
   const rawName = cleanGggName(raw.name) || rawBaseName;
-  const name = rawName === rawBaseName ? baseName : rawName;
+  const rarity = mapFrameTypeToRarity(raw.frameType);
+  const uniqueName = rarity === 'UNIQUE' && /[\u3400-\u9fff]/.test(rawName)
+    ? lookupUniqueNameEnFromZh(rawName, game, baseName)
+    : undefined;
+  const name = uniqueName ?? (rawName === rawBaseName ? baseName : rawName);
   const quality = extractNumericProp(raw.properties, ['Quality', '品质', '品質'], 0);
   const catalystProps = raw.properties?.map(p =>
     parseCatalystQualityProperty(p.name ?? '', p.values?.[0]?.[0], game),
@@ -961,9 +966,9 @@ function convertRawItem(
   return buildItemViaCanonicalPipeline({
     game,
     id: rawId ? `ggg_${rawId.slice(0, 12)}` : `ggg_item_${idx}_${Date.now()}`,
-    rarity: mapFrameTypeToRarity(raw.frameType),
+    rarity,
     name,
-    ...(rawName !== name && /[\u4e00-\u9fff]/.test(rawName) ? { nameZh: rawName } : {}),
+    ...(rawName !== name && /[\u3400-\u9fff]/.test(rawName) ? { nameZh: rawName } : {}),
     baseName,
     ...(rawBaseName !== baseName && /[\u4e00-\u9fff]/.test(rawBaseName) ? { baseNameZh: rawBaseName } : {}),
     slotType: slot ?? 'Any',

@@ -2002,8 +2002,43 @@ const EN_ATTR_TO_ZH: Record<string, string> = {
   'all Attributes': '全属性',
 };
 
+const ZH_ENEMY_STATE_TO_EN: Record<string, string> = {
+  冻结: 'Frozen', 冰冻: 'Frozen', 冰缓: 'Chilled', 感电: 'Shocked', 点燃: 'Ignited',
+};
+
+function weaponPenetration(n: string, element: string, state?: string): string {
+  const condition = state ? ` against ${ZH_ENEMY_STATE_TO_EN[state]} Enemies` : '';
+  return `Hits with this Weapon Penetrate ${n}% ${ZH_DAMAGE_TYPE_TO_EN[element]} Resistance${condition}`;
+}
+
 const ZH_TO_EN_RULES: StatRewriteRule[] = [
   // PoE 2 CN character exports use these client phrasings in equipment and augments.
+  {
+    zhPattern: /^(?:使用[该此]武器击中时，每有一级玩家等级，附加|玩家每升一级，[此该]武器击中时附加|以此武器造成的击中每有\s*1\s*级?玩家等级，即拥有)\s*(\d+)\s*[-–—至到]\s*(\d+)\s*[点的]?(?:附加)?(物理|火焰|冰霜|冰冷|闪电|混沌)伤害$/,
+    toEn: (_, min, max, element) => `Hits with this Weapon have ${min} to ${max} Added ${ZH_DAMAGE_TYPE_TO_EN[element]} Damage per Player Level`,
+  },
+  {
+    zhPattern: /^(?:使用[该此]武器击中时|以此武器造成的击中会|此武器的击中对?)穿透(?:被?(冻结|冰冻|冰缓|感电|点燃)的?(?:敌人|怪物))?\s*(\d+)%\s*的?(火焰|冰霜|冰冷|闪电|混沌|元素)抗性$/,
+    toEn: (_, state, n, element) => weaponPenetration(n, element, state),
+  },
+  {
+    zhPattern: /^(?:此武器的击中对|使用[此该]武器击中)被?(冻结|冰冻|冰缓|感电|点燃)的?(?:敌人|怪物)时?穿透\s*(\d+)%\s*的?(火焰|冰霜|冰冷|闪电|混沌|元素)抗性$/,
+    toEn: (_, state, n, element) => weaponPenetration(n, element, state),
+  },
+  {
+    zhPattern: /^此武器的击中穿透\s*(\d+)%\s*(火焰|冰霜|冰冷|闪电|混沌|元素)抗性[（(]对(冻结|冰冻|冰缓|感电|点燃)敌人[）)]$/,
+    toEn: (_, n, element, state) => weaponPenetration(n, element, state),
+  },
+  {
+    zhPattern: /^使用[该此]武器击中(?:时穿透)?被?(感电|冰缓)的?怪物(?:时穿透)?无限的?(闪电|冰霜|冰冷)抗性$/,
+    toEn: (_, state, element) => `Hits with this weapon Penetrate infinite ${ZH_DAMAGE_TYPE_TO_EN[element]} Resistance of ${ZH_ENEMY_STATE_TO_EN[state]} monsters`,
+  },
+  {
+    zhPattern: /^以\s*(\d+(?:\.\d+)?)%\s*(物理|火焰|冰冷|冰霜|闪电|混沌)?伤害偷取(生命|魔力)$/,
+    toEn: (_, n, type, resource) => `${n}% of ${type ? ZH_DAMAGE_TYPE_TO_EN[type] + ' ' : ''}Damage Leeched as ${resource === '生命' ? 'Life' : 'Mana'}`,
+  },
+  { zhPattern: /^\+(\d+(?:\.\d+)?)%\s*的暴击伤害加成$/, toEn: (_, n) => `+${n}% to Critical Damage Bonus` },
+  { zhPattern: /^充能上限(提高|降低)\s*(\d+)%$/, toEn: (_, dir, n) => `${n}% ${dir === '提高' ? 'increased' : 'reduced'} maximum Charges` },
   { zhPattern: /^使用时造成持续 (\d+) 秒的燃烧地面，地面点燃敌人时造成等同你最大生命 (\d+)% 的火焰伤害$/, toEn: (_, t, n) => `Creates Burning Ground on use for ${t} seconds that Ignites Enemies for ${n}% of your maximum Life as Fire Damage` },
   { zhPattern: /^你近期因击中失去的每 (\d+)% 符文结界上限，使符文结界再生率总增 (\d+)%，最多总增 (\d+)%$/, toEn: (_, per, n, cap) => `${n}% more Runic Ward Regeneration rate per ${per}% of maximum Runic Ward lost to Hits Recently, up to ${cap}%` },
   { zhPattern: /^总共消耗 (\d+) 点魔力后，能量护盾充能开始，每 (\d+) 秒最多触发一次$/, toEn: (_, mana, t) => `Energy Shield Recharge starts after Spending a total of ${mana} Mana, no more than once every ${t} seconds` },
@@ -2391,7 +2426,15 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^敌人被点燃的持续时间降低 (\d+)%$/, toEn: (_, n) => `${n}% reduced Ignite Duration on Enemies` },
   { zhPattern: /^敌人被冰缓的持续时间提高 (\d+)%$/, toEn: (_, n) => `${n}% increased Chill Duration on Enemies` },
   { zhPattern: /^敌人受到的元素异常状态时间提高 (\d+)%$/, toEn: (_, n) => `${n}% increased Elemental Ailment Duration on Enemies` },
-  { zhPattern: /^你被感电的持续时间降低 (\d+)%$/, toEn: (_, n) => `${n}% reduced Shock Duration on you` },
+  {
+    zhPattern: /^(?:你被|你?受到的?)(感电|冰缓|冻结|冰冻|点燃|流血|中毒)的?持续时间(?:降低|减少|缩短)\s*(\d+)%$/,
+    toEn: (_, kind, n) => {
+      const ailments: Record<string, string> = {
+        感电: 'Shock', 冰缓: 'Chill', 冻结: 'Freeze', 冰冻: 'Freeze', 点燃: 'Ignite', 流血: 'Bleed', 中毒: 'Poison',
+      };
+      return `${n}% reduced ${ailments[kind]} Duration on you`;
+    },
+  },
   { zhPattern: /^你受到的非伤害性异常状态的效果降低 (\d+)%$/, toEn: (_, n) => `${n}% reduced Effect of Non-Damaging Ailments on you` },
   { zhPattern: /^你的暴击造成的伤害性异常状态强度提高 (\d+)%$/, toEn: (_, n) => `${n}% increased Magnitude of Damaging Ailments you inflict with Critical Hits` },
   { zhPattern: /^法术伤害的 (\d+)% 转化为生命偷取$/, toEn: (_, n) => `${n}% of Spell Damage Leeched as Life` },
@@ -3668,10 +3711,6 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: (_, v) => `${v}% increased Deflection Rating while moving`,
   },
   {
-    zhPattern: /^受到流血的持续时间(?:降低|减少)\s*(\d+)%$/,
-    toEn: (_, v) => `${v}% reduced Bleed Duration on you`,
-  },
-  {
     zhPattern: /^使用的咒符充能(?:降低|减少)\s*(\d+)%$/,
     toEn: (_, v) => `${v}% reduced Charm Charges used`,
   },
@@ -4376,6 +4415,17 @@ const POE2_CN_FIXED_STATS: Record<string, string> = {
   '魔力回复同样作用于符文结界': 'Mana Recovery also applies to Runic Ward',
   '药剂的生命回复效果也作用于能量护盾': 'Life Recovery from Flasks also applies to Energy Shield',
   '生命偷取回复量由你的闪电伤害和物理伤害决定': 'Life Leech recovers based on your Lightning damage as well as Physical damage',
+  '生命偷取除物理伤害外也根据冰霜伤害恢复': 'Life Leech recovers based on your Cold damage as well as Physical damage',
+  '生命偷取除物理伤害外也根据冰霜伤害回复': 'Life Leech recovers based on your Cold damage as well as Physical damage',
+  '生命偷取回复量由你的元素伤害和物理伤害决定': 'Life Leech recovers based on your Elemental damage as well as Physical damage',
+  '生命偷取回复量由你的混沌伤害而非物理伤害决定': 'Life Leech recovers based on your Chaos damage instead of Physical damage',
+  '艾格纳之牙造成流血': 'Fangs of Agnar inflicts Bleeding',
+  '副手装备时，迅猛突刺击中时会施加被招架': 'Engage applies Parried on Hit while in Off-hand',
+  '主手装备时，击中时不会移除被招架减益': 'Hits do not remove the Parried Debuff while in your Main Hand',
+  '主手装备时，所有击中均视作消耗了被招架减益': 'All Hits count as Consuming the Parried Debuff while in your Main Hand',
+  '装备在你的主手时，击中不会移除被招架减益': 'Hits do not remove the Parried Debuff while in your Main Hand',
+  '装备在你的主手时，击中时不会移除被招架减益': 'Hits do not remove the Parried Debuff while in your Main Hand',
+  '装备在你的主手时，所有击中均视作消耗了被招架减益': 'All Hits count as Consuming the Parried Debuff while in your Main Hand',
   '击中造成的混沌伤害也会作用于感电几率': 'Chaos Damage from Hits also Contributes to Shock Chance',
   '击中造成的物理伤害作用于冰缓强度和冻结积蓄': 'Physical damage from Hits Contributes to Chill Magnitude and Freeze Buildup',
   '当前能量护盾也会提供元素伤害减免': 'Current Energy Shield also grants Elemental Damage reduction',
@@ -5510,6 +5560,8 @@ const POE2_JEWEL_NAME_TO_EN = new Map<string, string>([
   ...POE2_JEWEL_KEYSTONE_TO_EN,
 ]);
 
+const ZH_GRANTED_SKILL = /^(?:授予|获得|獲得|赋予|賦予)技能[：:]\s*(?:等[级級]\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/;
+
 function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | undefined {
   const zh = toSimplifiedZh(line).replace(/汙/g, '污');
   for (const { en, templates } of POE2_JEWEL_ZH_SENTENCES) {
@@ -5561,11 +5613,6 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   const keystone = POE2_JEWEL_KEYSTONE_TO_EN.get(zh);
   if (keystone && game !== 'poe1' && (game === 'poe2' || zh !== '心灵升华')) return keystone;
   if (zh === '混沌接种' || zh === '混沌接種') return 'Chaos Inoculation';
-  const grantedSkill = zh.match(/^授予技能[：:]\s*(?:等级\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/);
-  if (grantedSkill) {
-    const skill = POE2_JEWEL_SKILL_TO_EN.get(grantedSkill[2]!);
-    if (skill) return 'Grants Skill: ' + (grantedSkill[1] ? 'Level ' + grantedSkill[1] + ' ' : '') + skill;
-  }
   const skillLevel = zh.match(/^所有(【?)([^】]+?)】?技能(的?)等级\s*\+(\d+)$/);
   if (skillLevel && (skillLevel[2] !== '闪电' || Boolean(skillLevel[1] || skillLevel[3]))) {
     const name = POE2_JEWEL_SKILL_TO_EN.get(skillLevel[2]!);
@@ -6043,7 +6090,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     ? clientTemplateKey(toSimplifiedZh(raw)) : undefined;
   const preview = previewKey && (
     (game !== 'poe2' && (poe1Chinese.has(previewKey) || normalizePoe1GemGrant(raw)))
-    || (game !== 'poe1' && (catalogEnglish.has(poe2Chinese.get(previewKey)?.en ?? '') || /^(授予|获得|獲得)技能/.test(raw)))
+    || (game !== 'poe1' && (catalogEnglish.has(poe2Chinese.get(previewKey)?.en ?? '') || ZH_GRANTED_SKILL.test(raw)))
   );
   const rawTrimmed = preview ? raw : interpolatePobRanges(raw);
   // Preserve the original importer alias for explicitly keyed WeGame markup.
@@ -6101,11 +6148,6 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     const grant = normalizePoe1GemGrant(cleaned);
     if (grant) return wrapBonded(grant);
   }
-  if (game) {
-    const grant = gemLookups[game] && cleaned.match(/^授予技能[：:]\s*(?:等[级級]\s*(\d+|\(\d+-\d+\))\s+)?(.+)$/);
-    const skill = grant && gemLookups[game]?.(grant[2]!, 'en');
-    if (grant && skill) return wrapBonded('Grants Skill: ' + (grant[1] ? 'Level ' + grant[1] + ' ' : '') + skill);
-  }
   const allocation = cleaned.match(/^(配置|分配|已配置|設定|设定)\s*(.+)$/);
   if (allocation) {
     const allocationOptions: NotableNameLookupOptions | undefined = allocation[1] === '設定'
@@ -6151,6 +6193,13 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
           .replace(/^Break (.+)% increased Armour$/, '$1% increased Armour Break'));
       }
     }
+  }
+  // Exact item grants above can differ from the gem name (e.g. Spirits of Ngamahu).
+  const grant = cleaned.match(ZH_GRANTED_SKILL);
+  if (grant) {
+    const skill = (game && gemLookups[game]?.(grant[2]!, 'en'))
+      ?? POE2_JEWEL_SKILL_TO_EN.get(toSimplifiedZh(grant[2]!));
+    if (skill) return wrapBonded('Grants Skill: ' + (grant[1] ? 'Level ' + grant[1] + ' ' : '') + skill);
   }
   const classStart = normalized.match(/^可以从(.+?)的起点(?:配置|设定|分配)天赋(?:技能)?$/);
   if (classStart) {

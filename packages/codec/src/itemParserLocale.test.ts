@@ -87,9 +87,11 @@ it.each([['战镐', 'One Hand Mace'], ['远古护手', 'Gloves']])('preserves an
 
 it.each([['雕琢的苦难', '战镐'], ['雕刻苦難', '戰鎬']])('uses %s for base matching and only canonicalizes unique titles', (name, base) => {
   const item = parseItemText('Rarity: UNIQUE\n' + name + '\n' + base, 'a', 'poe2')!;
-  expect(item.baseName).toBe('Warpick');
+  expect(item).toMatchObject({ name: 'Sculpted Suffering', nameZh: name, baseName: 'Warpick' });
   expect(formatItemToPobText(item, 'poe2')).toContain('Sculpted Suffering\nWarpick');
-  expect(formatItemToPobText({ ...item, rarity: 'RARE' }, 'poe2').split('\n')[1]).toBe(name);
+  const rare = parseItemText('Rarity: RARE\n' + name + '\n' + base, 'b', 'poe2')!;
+  expect(rare.name).toBe(name);
+  expect(formatItemToPobText(rare, 'poe2').split('\n')[1]).toBe(name);
 });
 
 it('keeps separate Bonded runes while dropping a repeated prefix on a wrapped continuation', () => {

@@ -10,7 +10,7 @@ describe('PoE 2 1.0 unique descriptions', () => {
   // Exercise both the picker and comparison drawer against the actual item data.
   // Pin the affected items so deleting a translation cannot shrink the test set.
   const updated = new Set([
-    'Aegis Aurora', "Ako's Answer", "Alpha's Howl", 'Ancestral Arbalest', 'Apron of Emiran', 'Ashcaller',
+    'Aegis Aurora', 'Agnar', "Ako's Answer", "Alpha's Howl", 'Ancestral Arbalest', 'Apron of Emiran', 'Ashcaller',
     'Ashrend', "Atziri's Splendour", 'Beetlebite', 'Belly of the Beast', "Belmund's Bandolier",
     "Belmund's Bane", 'Birth of Fury', 'Blood Price', 'Bloodbarrier', 'Blueflame Bracers', 'Bluetongue',
     'Bonemeld', 'Bones of Ullr', 'Briskwrap', 'Bristleboar', 'Byrnabas', 'Caged Mammoth', 'Candlemaker',
@@ -45,6 +45,50 @@ describe('PoE 2 1.0 unique descriptions', () => {
     uniques: Array<{ en: string; i?: string[]; e: string[] }>;
   };
   const items = catalog.uniques.filter(item => updated.has(item.en));
+
+  it.each([
+    ['使用此武器击中时，每有一级玩家等级，附加 1 – 7 点火焰伤害', 'Hits with this Weapon have 1 to 7 Added Fire Damage per Player Level'],
+    ['使用该武器击中时，每有一级玩家等级，附加 3—8混沌伤害', 'Hits with this Weapon have 3 to 8 Added Chaos Damage per Player Level'],
+    ['玩家每升一级，此武器击中时附加 2 至 6 点冰霜伤害', 'Hits with this Weapon have 2 to 6 Added Cold Damage per Player Level'],
+    ['以此武器造成的擊中每有 1 級玩家等級，即擁有 4 到 9 點附加閃電傷害', 'Hits with this Weapon have 4 to 9 Added Lightning Damage per Player Level'],
+    ['使用该武器击中时穿透 17% 的火焰抗性', 'Hits with this Weapon Penetrate 17% Fire Resistance'],
+    ['以此武器造成的擊中會穿透20%冰冷抗性', 'Hits with this Weapon Penetrate 20% Cold Resistance'],
+    ['此武器的击中对穿透被冰缓的怪物 12% 的元素抗性', 'Hits with this Weapon Penetrate 12% Elemental Resistance against Chilled Enemies'],
+    ['此武器的击中对被点燃敌人穿透 25% 火焰抗性', 'Hits with this Weapon Penetrate 25% Fire Resistance against Ignited Enemies'],
+    ['使用此武器击中感电的敌人时穿透30%闪电抗性', 'Hits with this Weapon Penetrate 30% Lightning Resistance against Shocked Enemies'],
+    ['此武器的击中穿透 50% 冰霜抗性（对冻结敌人）', 'Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies'],
+    ['以此武器造成的擊中會穿透被冰凍的怪物40%的混沌抗性', 'Hits with this Weapon Penetrate 40% Chaos Resistance against Frozen Enemies'],
+    ['使用该武器击中时穿透被感电的怪物无限的闪电抗性', 'Hits with this weapon Penetrate infinite Lightning Resistance of Shocked monsters'],
+    ['使用此武器击中冰缓的怪物时穿透无限冰冷抗性', 'Hits with this weapon Penetrate infinite Cold Resistance of Chilled monsters'],
+    ['生命偷取除物理伤害外也根据冰霜伤害恢复', 'Life Leech recovers based on your Cold damage as well as Physical damage'],
+    ['生命偷取除物理傷害外也根據冰冷傷害回復', 'Life Leech recovers based on your Cold damage as well as Physical damage'],
+    ['生命偷取回复量由你的元素伤害和物理伤害决定', 'Life Leech recovers based on your Elemental damage as well as Physical damage'],
+    ['生命偷取回复量由你的混沌伤害而非物理伤害决定', 'Life Leech recovers based on your Chaos damage instead of Physical damage'],
+    ['以9.34%物理傷害偷取生命', '9.34% of Physical Damage Leeched as Life'],
+    ['以 1.2% 傷害偷取魔力', '1.2% of Damage Leeched as Mana'],
+    ['+19.5%的暴擊傷害加成', '+19.5% to Critical Damage Bonus'],
+    ['艾格納之牙造成流血', 'Fangs of Agnar inflicts Bleeding'],
+    ['赋予技能：等级 (1-20) 阿格纳之牙', 'Grants Skill: Level (1-20) Fangs of Agnar'],
+    ['副手装备时，迅猛突刺击中时会施加被招架', 'Engage applies Parried on Hit while in Off-hand'],
+    ['主手装备时，击中时不会移除被招架减益', 'Hits do not remove the Parried Debuff while in your Main Hand'],
+    ['主手装备时，所有击中均视作消耗了被招架减益', 'All Hits count as Consuming the Parried Debuff while in your Main Hand'],
+    ['装备在你的主手时，击中不会移除被招架减益', 'Hits do not remove the Parried Debuff while in your Main Hand'],
+    ['装备在你的主手时，所有击中均视作消耗了被招架减益', 'All Hits count as Consuming the Parried Debuff while in your Main Hand'],
+    ['充能上限提高 40%', '40% increased maximum Charges'],
+    ['充能上限降低 25%', '25% reduced maximum Charges'],
+    ['受到流血的持续时间缩短 44%', '44% reduced Bleed Duration on you'],
+  ])('imports client and historical item wording for %s', (zh, en) => {
+    expect(importItem(zh)).toBe(en);
+  });
+
+  it.each([
+    ['你被感电的', 'Shock'], ['你被冰缓的', 'Chill'], ['你被冻结的', 'Freeze'],
+    ['你被点燃的', 'Ignite'], ['你受到的中毒', 'Poison'],
+  ])('keeps the player as the target of %s duration reductions', (subject, ailment) => {
+    for (const verb of ['降低', '缩短']) {
+      expect(importItem(`${subject}持续时间${verb} 44%`)).toBe(`44% reduced ${ailment} Duration on you`);
+    }
+  });
 
   it.each(['zh-CN', 'zh-TW'] as const)('renders all modifiers on the updated items in %s', locale => {
     registerOfficialItemTemplates(JSON.parse(readFileSync(path.join(data, 'i18n-item-templates.json'), 'utf8')));
