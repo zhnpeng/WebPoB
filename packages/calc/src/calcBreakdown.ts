@@ -49,6 +49,7 @@ type Sources = StatBreakdownRow['sources'];
 const formatHit = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format;
 
 function maxHitTable(mb: MaxHitReverseBreakdown): StatBreakdownTable {
+  const unbounded = Boolean(mb.immune || mb.solverCapped || mb.overallTakenMult <= 0);
   return {
     caption: 'Reverse Max-Hit Split (PoB)', captionZh: '最大单次承伤反向分流拆解', captionZhTw: '最大單次承傷反向分流拆解',
     columns: [
@@ -61,14 +62,28 @@ function maxHitTable(mb: MaxHitReverseBreakdown): StatBreakdownTable {
     rows: mb.splits.map(s => ({
       id: s.toType, damageType: s.toType,
       cells: {
-        split: s.sharePct + '%', pool: formatHit(s.usablePool), incoming: formatHit(s.incomingAtMax),
-        mult: '×' + s.takenMultAtMax.toFixed(3), taken: formatHit(s.takenAtMax),
+        split: s.sharePct + '%', pool: formatHit(s.usablePool),
+        incoming: unbounded ? '—' : formatHit(s.incomingAtMax),
+        mult: '×' + s.takenMultAtMax.toFixed(3),
+        taken: mb.immune ? '0' : unbounded ? '—' : formatHit(s.takenAtMax),
       },
     })),
   };
 }
 
 function maxHitSteps(maxHit: number, mb?: MaxHitReverseBreakdown): StatBreakdownFormulaStep[] {
+  if (mb?.immune) {
+    return [
+      step('taken_mult', 'Combined Taken Mult', '综合承伤倍率', '綜合承傷倍率', '×0'),
+      step('immune_status', 'Immune (0 Hit Damage Taken)', '免疫（承受击中伤害为 0）', '免疫（承受擊中傷害為 0）', '∞', '='),
+    ];
+  }
+  if (mb && (mb.solverCapped || mb.overallTakenMult <= 0)) {
+    return [
+      step('used_pool', 'Used Hit Pool', '动用总承受池', '動用總承受池', formatHit(mb.usedPool)),
+      step('capped_status', 'Single-Hit Lethal Prevention Ceiling', '单次致死保护求解上限', '單次致死保護求解上限', '≥ ' + formatHit(maxHit), '='),
+    ];
+  }
   const steps: StatBreakdownFormulaStep[] = [];
   if (mb) {
     steps.push(

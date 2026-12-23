@@ -2836,6 +2836,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const companionAtMax = companionMultiplier(preCompanionAtMax);
     const mitigatedAtMax = mitigate(shiftedAtMax, guaranteedSuppress, true).map(d => d * nonCritTaken);
     const usedPool = mitigatedAtMax.reduce((sum, damage) => sum + damage, 0);
+    const isHitImmune = !Number.isFinite(maxHits[i]!) || (maxHits[i]! >= 1e12 - 1 && usedPool <= 1e-6);
+    const overallTakenMult = !isHitImmune && rawAtMax > 0 ? roundMult(usedPool / rawAtMax) : 0;
+    const isSolverCapped = !isHitImmune && (!Number.isFinite(maxHits[i]!) || maxHits[i]! >= 1e12 - 1 || overallTakenMult <= 0);
     const splits: MaxHitSplitRow[] = [];
     const shiftedOut: DefenceDamageTypeBreakdown['shiftedOut'] = [];
     for (const j of displayOrder) {
@@ -2950,8 +2953,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         ? solveMaxHit(i, critTaken, enemyCriticalMultiplier) : maxHits[i]!,
       maxHitTaken: maxHits[i]!, dotTakenMult: roundMult(dotMult),
       maxHitBreakdown: {
-        usedPool: roundHit(usedPool), overallTakenMult: rawAtMax > 0 ? roundMult(usedPool / rawAtMax) : 0,
+        usedPool: roundHit(usedPool), overallTakenMult,
         enemyDamageMult: roundMult(enemyMult),
+        ...(isHitImmune ? { immune: true } : {}),
+        ...(isSolverCapped ? { solverCapped: true } : {}),
         ...(companionAtMax < 1 - 1e-6 ? { companionRedirectPct: roundPct((1 - companionAtMax) * 100) } : {}),
         splits,
       },

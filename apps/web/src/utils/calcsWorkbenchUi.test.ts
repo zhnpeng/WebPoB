@@ -8,6 +8,7 @@ import type { Build, CalcOutput, GameId, Locale, StatBreakdownRow, StatBreakdown
 import {
   CalcsSectionWorkbench,
   classifyStatBreakdownSection,
+  measureMaxSectionCardTop,
   partitionCalcsWaterfallColumns,
   SourceItem,
 } from '../components/CalcsSectionWorkbench';
@@ -343,6 +344,28 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(col1).toContain('data-testid="calcs-section-card-def_armour"');
     expect(col1).toContain('data-testid="calcs-section-card-def_evasion"');
     expect(col1).toContain('data-testid="calcs-section-card-def_block_suppress"');
+
+    // Desktop sticky runway helper measures section cards inside waterfall column DIVs as well as direct children.
+    const fakeCard = (top: number) => ({ getBoundingClientRect: () => ({ top }) }) as unknown as HTMLElement;
+    const waterfallParent = {
+      querySelectorAll: (sel: string) =>
+        sel === '[data-testid^="calcs-section-card-"]' ? [fakeCard(120), fakeCard(640), fakeCard(510)] : [],
+    } as unknown as ParentNode;
+    expect(measureMaxSectionCardTop(waterfallParent)).toBe(640);
+    expect(measureMaxSectionCardTop({ querySelectorAll: () => [] } as unknown as ParentNode)).toBeNull();
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders localized Chaos Inoculation immunity in the workbench without zero-over-zero equations (%s)', locale => {
+    const ciBuild = createEmptyBuild(game);
+    ciBuild.config.customMods = 'Chaos Inoculation\n+4000 to maximum Energy Shield';
+    const out = calculateBuild(ciBuild);
+    const chaosRow = out.breakdowns.find(r => r.label === 'Chaos Max Hit')!;
+    const html = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
+      game, locale, rows: [chaosRow], hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
+    }));
+    expect(html).not.toContain('0.0000');
+    expect(html).not.toContain('1,000,000,000,000');
+    expect(html).toContain(locale === 'en' ? 'Immune' : '免疫');
   });
 
   it('renders a sticky top toolbar and a three-pane left-center-right workbench layout', () => {

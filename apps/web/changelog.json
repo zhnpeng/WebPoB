@@ -4,15 +4,15 @@
     "date": "2026-12-23",
     "notes": {
       "zh-CN": [
-        "「计算明细」与防御面板新增五系「最大单次承伤分流反推表」与逐层减伤机制拆解（同时支持 PoE 1 与 PoE 2）：点击任意最大单次承伤指标可在右侧检查器查看致死临界来伤经承受伤害转化后的各路分流占比、每路实际抵消伤害、未封顶减免参考与率先耗尽的资源池；逐层减伤表默认自动展开转伤后主承伤行，明确标注抗性封顶、护甲生效比例、加法叠算与独立乘算规则及每层实际挡掉的伤害，并在构筑激活护卫／结界或承受伤害补偿时自动展示缓冲吸收与回复卡片。",
+        "「计算明细」与防御面板新增五系「最大单次承伤反向分流表」与逐层减伤机制拆解（同时支持 PoE 1 与 PoE 2）：点击任意最大单次承伤指标可在右侧检查器查看致死临界来伤经承受伤害转化后的各路分流占比、单路可用承受池、分流来伤、承伤倍率与实际扣池（并对免疫与致死保护上限给出明确状态说明）；防御面板逐层减伤表默认自动展开转伤后主承伤行，明确标注抗性封顶、护甲套用比例、未封顶减免参考、加法叠算与独立乘算规则及各层实际抵消伤害，并在构筑激活护卫／结界或承受伤害补偿时自动展示缓冲吸收与回复卡片。",
         "优化「计算明细」桌面端双列卡片排版为紧凑均衡瀑布流：左右两列按各分区展开行数独立纵向堆叠（窄屏与移动端保持单列顺序），消除相邻卡片行数差异造成的纵向空白间距。"
       ],
       "zh-TW": [
-        "「計算明細」與防禦面板新增五系「最大單次承傷分流反推表」與逐層減傷機制拆解（同時支援 PoE 1 與 PoE 2）：點擊任意最大單次承傷指標可於右側檢查器檢視致死臨界來傷經承受傷害轉化後的各路分流佔比、每路實際抵消傷害、未封頂減免參考與率先耗盡的資源池；逐層減傷表預設自動展開轉傷後主承傷列，清楚標示抗性封頂、護甲生效比例、加法疊算與獨立乘算規則及每層實際擋下的傷害，並於流派啟用護衛／結界或承受傷害補償時自動顯示緩衝吸收與回復卡片。",
+        "「計算明細」與防禦面板新增五系「最大單次承傷反向分流表」與逐層減傷機制拆解（同時支援 PoE 1 與 PoE 2）：點擊任意最大單次承傷指標可於右側檢查器檢視致死臨界來傷經承受傷害轉化後的各路分流佔比、單路可用承受池、分流來傷、承傷倍率與實際扣池（並對免疫與致死保護上限提供明確狀態說明）；防禦面板逐層減傷表預設自動展開轉傷後主承傷列，清楚標示抗性封頂、護甲套用比例、未封頂減免參考、加法疊算與獨立乘算規則及各層實際抵消傷害，並於流派啟用防衛／結界或承受傷害補償時自動顯示緩衝吸收與回復卡片。",
         "最佳化「計算明細」桌面端雙欄卡片排版為緊湊均衡瀑布流：左右兩欄依各分區展開行數獨立縱向堆疊（窄螢幕與行動端維持單欄順序），消除相鄰卡片行數差異造成的縱向空白間距。"
       ],
       "en": [
-        "Added a five-type Max-Hit Damage Split Breakdown Table and per-layer mitigation mechanism details to Calcs and the Defence panel across PoE 1 and PoE 2: click any Max Hit Taken stat to inspect how lethal incoming damage splits across Damage Taken As conversions, damage prevented per branch, uncapped reduction references, and the limiting pool; the layered mitigation table now auto-expands the dominant post-shift damage row with explicit stacking rule badges (resistance caps, Armour application ratios, additive taken pools, and multiplicative factors), damage prevented per stage, and conditional Guard/Ward buffer and Recoup cards when active.",
+        "Added a five-type Reverse Max-Hit Split Table and per-layer mitigation mechanism details to Calcs and the Defence panel across PoE 1 and PoE 2: click any Max Hit Taken stat to inspect each branch's Damage Taken As share, standalone usable pool, shifted incoming damage, taken multiplier, and pool damage taken in the side inspector (with explicit status labels for hit immunity and single-hit lethal prevention caps); the Defence panel's layered mitigation table now auto-expands the dominant post-shift damage row with explicit stacking rule badges, Armour application ratios, uncapped DR references, damage prevented per stage, and conditional Guard/Ward buffer and Recoup cards when active.",
         "Refined the desktop two-column Calcs section grid into a height-balanced compact waterfall layout (while preserving single-column reading order on narrow and mobile screens), eliminating vertical row-track gaps between adjacent cards of different heights."
       ]
     }

@@ -1293,6 +1293,10 @@ export interface MaxHitReverseBreakdown {
   overallTakenMult: number;
   /** Enemy damage multiplier on the source damage type (`1` when unmodified, `< 1` with Enfeeble / reduced enemy damage). */
   enemyDamageMult: number;
+  /** True when the character takes zero post-mitigation damage from this hit type (e.g. Chaos Inoculation). */
+  immune?: boolean;
+  /** True when survivable single-hit damage reaches the solver ceiling (`1e12`), e.g. single-hit lethal prevention. */
+  solverCapped?: boolean;
   /** Effective finite companion damage-redirect share % evaluated at the `maxHitTaken` lethal threshold (omitted when 0). */
   companionRedirectPct?: number;
   /** Split rows across all destination types with `sharePct > 0` (ordered Physical, Fire, Cold, Lightning, Chaos). */

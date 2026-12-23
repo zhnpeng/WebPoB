@@ -78,9 +78,12 @@ function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'loca
   };
   const cards = types.map(type => {
     const row = summary?.byType.find(row => row.damageType === type);
-    return { type, value: row?.maxHitTaken ?? fallback[type], effective: row?.effectiveMaxHitTaken };
+    const value = row?.maxHitTaken ?? fallback[type];
+    const immune = Boolean(row?.maxHitBreakdown?.immune);
+    const capped = Boolean(row?.maxHitBreakdown?.solverCapped || (!immune && value != null && value >= 1e12 - 1));
+    return { type, value, effective: row?.effectiveMaxHitTaken, immune, capped };
   });
-  const highest = Math.max(0, ...cards.map(card => card.value ?? 0));
+  const highest = Math.max(0, ...cards.filter(card => !card.immune && !card.capped).map(card => card.value ?? 0));
   const weakest = summary?.weakestMaxHitType ?? cards.reduce((min, card) =>
     (card.value ?? Infinity) < (min.value ?? Infinity) ? card : min).type;
 
@@ -90,7 +93,7 @@ function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'loca
         {uiText(locale, '单次击中最大承受', 'Maximum Hit Taken', '單次擊中最大承受')}
       </h4>
       <div data-testid="calcs-max-hit-grid" className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-        {cards.map(({ type, value, effective }) => (
+        {cards.map(({ type, value, effective, immune, capped }) => (
           <button type="button" key={type} disabled={!onInspectMetric}
             onClick={() => onInspectMetric?.(`${type} Max Hit`)}
             style={{ borderLeftColor: colors[type] }}
@@ -98,14 +101,16 @@ function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'loca
             <span className="flex w-full flex-wrap items-center justify-between gap-1 font-medium">
               {typeName(locale, type)}{type === weakest && <span data-testid="calcs-weakest-max-hit" className="rounded bg-rose-400/10 px-1.5 text-[10px] font-semibold text-rose-300">{uiText(locale, '最弱', 'Weakest', '最弱')}</span>}
             </span>
-            <span className="block text-lg sm:text-xl font-bold font-mono tabular-nums text-white [overflow-wrap:anywhere]">{value == null ? '—' : amount(value)}</span>
-            {summary?.critMode === 'Always' && effective != null && effective !== value && (
+            <span className="block text-lg sm:text-xl font-bold font-mono tabular-nums text-white [overflow-wrap:anywhere]">
+              {immune ? uiText(locale, '免疫', 'Immune', '免疫') : value == null ? '—' : capped ? `≥ ${amount(value)}` : amount(value)}
+            </span>
+            {!immune && !capped && summary?.critMode === 'Always' && effective != null && effective !== value && (
               <span className="block text-[10px] text-zinc-300">
                 {uiText(locale, '必暴', 'Always Crit', '必暴')} · {amount(effective)}
               </span>
             )}
             <span aria-hidden className="mt-auto h-1.5 w-full rounded-full bg-zinc-900">
-              <span className="block h-full rounded-full" style={{ width: `${fill(value ?? 0, highest)}%`, backgroundColor: colors[type] }} />
+              <span className="block h-full rounded-full" style={{ width: `${immune || capped ? 100 : fill(value ?? 0, highest)}%`, backgroundColor: colors[type] }} />
             </span>
           </button>
         ))}
@@ -836,6 +841,12 @@ function MaxHitReverseTable({ row, locale }: { row: DefenceDamageTypeBreakdown; 
   const mb = row.maxHitBreakdown;
   if (!mb?.splits.length) return null;
   const maxHit = uiText(locale, '最大单次承伤', 'Max Hit', '最大單次承傷');
+  const unbounded = Boolean(mb.immune || mb.solverCapped || mb.overallTakenMult <= 0);
+  const thresholdLabel = mb.immune
+    ? uiText(locale, '免疫', 'Immune', '免疫')
+    : unbounded
+      ? `≥ ${amount(row.maxHitTaken)}`
+      : amount(row.maxHitTaken);
   const headings = [
     uiText(locale, '伤害分流', 'Damage Split', '傷害分流'),
     uiText(locale, '可用池', 'Usable Pool', '可用池'),
@@ -847,7 +858,7 @@ function MaxHitReverseTable({ row, locale }: { row: DefenceDamageTypeBreakdown; 
   return (
     <section data-testid="calcs-maxhit-reverse-table" className="col-span-full min-w-0 rounded border border-[#3d3322] bg-[#0c0c0f]">
       <h5 className="border-b border-[#3d3322]/80 px-2.5 py-1.5 font-semibold text-[#d8c194]">
-        <span className={tones[row.damageType]}>{typeName(locale, row.damageType)}</span> · {maxHit} = {amount(row.maxHitTaken)}
+        <span className={tones[row.damageType]}>{typeName(locale, row.damageType)}</span> · {maxHit} = {thresholdLabel}
       </h5>
       <div className="overflow-x-auto">
         <table className="w-full whitespace-nowrap text-right tabular-nums">
@@ -861,20 +872,42 @@ function MaxHitReverseTable({ row, locale }: { row: DefenceDamageTypeBreakdown; 
                   {pct(split.sharePct)} → {typeName(locale, split.toType)}
                 </th>
                 <td>{amount(split.usablePool)}</td>
-                <td>{amount(split.incomingAtMax)}</td>
+                <td>{unbounded ? '—' : amount(split.incomingAtMax)}</td>
                 <td>{pct(split.armourDrAtMaxPct)} / {pct(split.totalDrAtMaxPct)}</td>
                 <td>×{split.takenMultAtMax.toFixed(3)}</td>
-                <td className="text-amber-100">{amount(split.takenAtMax)}</td>
+                <td className="text-amber-100">{mb.immune ? '0' : unbounded ? '—' : amount(split.takenAtMax)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <footer className="border-t border-[#3d3322]/80 px-2.5 py-1.5 text-[#d8c194]">
-        {uiText(locale, '动用总承受池', 'Total Pool Used', '動用總承受池')} {amount(mb.usedPool)}
-        {' ÷ '}{uiText(locale, '综合承伤倍率', 'Overall Taken Multiplier', '綜合承傷倍率')} ×{mb.overallTakenMult.toFixed(4)}
-        {mb.enemyDamageMult !== 1 && <> ÷ {uiText(locale, '敌方伤害倍率', 'Enemy Damage Multiplier', '敵方傷害倍率')} ×{mb.enemyDamageMult.toFixed(4)}</>}
-        {' = '}<strong className="text-amber-100">{maxHit} {amount(row.maxHitTaken)}</strong>
+        {mb.immune ? (
+          <strong className="text-amber-100">
+            {uiText(
+              locale,
+              '免疫该类击中伤害（综合承伤倍率 ×0，不消耗承受池）',
+              'Immune to this hit damage (×0 overall taken multiplier, 0 pool used)',
+              '免疫該類擊中傷害（綜合承傷倍率 ×0，不消耗承受池）',
+            )}
+          </strong>
+        ) : unbounded ? (
+          <strong className="text-amber-100">
+            {uiText(
+              locale,
+              `单次致死保护生效（达到求解上限 ≥ ${amount(row.maxHitTaken)}）`,
+              `Single-hit lethal prevention active (search ceiling ≥ ${amount(row.maxHitTaken)})`,
+              `單次致死保護生效（達到求解上限 ≥ ${amount(row.maxHitTaken)}）`,
+            )}
+          </strong>
+        ) : (
+          <>
+            {uiText(locale, '动用总承受池', 'Total Pool Used', '動用總承受池')} {amount(mb.usedPool)}
+            {' ÷ '}{uiText(locale, '综合承伤倍率', 'Overall Taken Multiplier', '綜合承傷倍率')} ×{mb.overallTakenMult.toFixed(4)}
+            {mb.enemyDamageMult !== 1 && <> ÷ {uiText(locale, '敌方伤害倍率', 'Enemy Damage Multiplier', '敵方傷害倍率')} ×{mb.enemyDamageMult.toFixed(4)}</>}
+            {' = '}<strong className="text-amber-100">{maxHit} {amount(row.maxHitTaken)}</strong>
+          </>
+        )}
       </footer>
     </section>
   );
@@ -892,6 +925,7 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
   ));
 
   const shiftedOut = row.shiftedOut.reduce((sum, shift) => sum + shift.pct, 0);
+  const grossShiftedIn = Math.max(0, row.afterShift - row.incomingRaw * (1 - Math.min(100, shiftedOut) / 100));
   const chaosImmune = row.damageType === 'Chaos' && row.afterShift > 0 && row.finalTaken === 0 && row.totalTakenMult === 0;
   const preventedByRes = chaosImmune ? row.afterShift : row.afterShift * Math.min(100, row.effectiveResistPct) / 100;
   const preventedByDr = chaosImmune ? 0 : (row.afterShift - preventedByRes) * row.totalDrPct / 100;
@@ -917,8 +951,8 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
         <h5 className="font-semibold text-amber-200">{uiText(locale, '伤害转化', 'Damage Taken As', '傷害轉化')}</h5>
         <span className={stackingBadge}>{uiText(locale, '同池加法 · 上限 100%', 'Additive · Cap 100%', '同池加法 · 上限 100%')}</span>
         {row.shiftedOut.length > 0 && <div>{uiText(locale, '合计转出', 'Total shifted out', '合計轉出')} {pct(shiftedOut)} / 100%</div>}
-        {row.afterShift > row.incomingRaw && <div className={tones[row.damageType]}>{uiText(locale, '转入', 'Shifted in', '轉入')} +{amount(row.afterShift - row.incomingRaw)}</div>}
-        {!row.shiftedOut.length && row.afterShift <= row.incomingRaw && <div>{uiText(locale, '无转出', 'No outgoing shifts', '無轉出')}</div>}
+        {grossShiftedIn >= 0.05 && <div className={tones[row.damageType]}>{uiText(locale, '转入', 'Shifted in', '轉入')} +{amount(grossShiftedIn)}</div>}
+        {!row.shiftedOut.length && grossShiftedIn < 0.05 && <div>{uiText(locale, '无转出', 'No outgoing shifts', '無轉出')}</div>}
         {row.shiftedOut.map(shift => (
           <div key={shift.to}>
             {typeName(locale, row.damageType)} → {typeName(locale, shift.to)} {pct(shift.pct)}
@@ -1086,7 +1120,11 @@ export function DefenceMitigationPanel({ locale, build, defence, updateConfig, s
                 {uiText(locale, '有效生命池', 'Effective Hit Pool', '有效生命池')}
               </span>
               <span className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-amber-50 tracking-tight [overflow-wrap:anywhere]">
-                {amount(defence.effectiveHitPool)}
+                {summary && summary.totalIncomingRaw > 0 && summary.totalMitigatedDamage === 0
+                  ? uiText(locale, '免疫', 'Immune', '免疫')
+                  : defence.effectiveHitPool >= 1e12 - 1
+                    ? '∞'
+                    : amount(defence.effectiveHitPool)}
               </span>
             </button>
           )}

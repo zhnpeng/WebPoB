@@ -33,6 +33,16 @@ export interface CalcsWorkbenchHandle {
   reveal: (row: StatBreakdownRow) => void;
 }
 
+export function measureMaxSectionCardTop(cards: ParentNode): number | null {
+  const sectionCards = cards.querySelectorAll<HTMLElement>('[data-testid^="calcs-section-card-"]');
+  if (!sectionCards.length) return null;
+  let maxCardTop = sectionCards[0]!.getBoundingClientRect().top;
+  for (let idx = 1; idx < sectionCards.length; idx++) {
+    maxCardTop = Math.max(maxCardTop, sectionCards[idx]!.getBoundingClientRect().top);
+  }
+  return maxCardTop;
+}
+
 const WATERFALL_CARD_HEADER_UNITS = 1.4;
 const WATERFALL_CARD_GAP_UNITS = 0.35;
 
@@ -137,7 +147,13 @@ const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 const signed = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4, signDisplay: 'exceptZero' });
 
 function totalValue(row: StatBreakdownRow, locale: Locale) {
-  const { unit, total } = row;
+  const { unit, total, formulaSteps } = row;
+  if (!Number.isFinite(total) || formulaSteps?.some(step => step.id === 'immune_status')) {
+    return uiText(locale, '免疫', 'Immune', '免疫');
+  }
+  if (formulaSteps?.some(step => step.id === 'capped_status')) {
+    return '≥ ' + number.format(total);
+  }
   if (unit === 'count') return uiText(locale, `${total} 条`, `${total} mods`, `${total} 條`);
   if (unit === 'x') return `×${total.toFixed(2)}`;
   if (unit === '/s') return `${total.toFixed(2)} /${locale === 'en' ? 's' : '秒'}`;
@@ -470,6 +486,20 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
   const selected = selectedRow && classifyStatBreakdownSection(selectedRow);
   const expanded = ids.every(id => !collapsed.includes(id));
 
+  const [isTwoCol, setIsTwoCol] = useState(() =>
+    typeof window === 'undefined' || typeof window.matchMedia !== 'function'
+      ? true
+      : window.matchMedia('(min-width: 80rem)').matches,
+  );
+  useIsomorphicLayoutEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 80rem)');
+    const sync = () => setIsTwoCol(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
   useIsomorphicLayoutEffect(() => {
     const bar = stickyBar.current;
     const sectionsEl = sectionsRef.current;
@@ -502,16 +532,8 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
       const currentPad = parseFloat(cards.style.paddingBottom) || 0;
       const cardsRect = cards.getBoundingClientRect();
       const naturalBottom = cardsRect.bottom - currentPad;
-      let maxCardTop = cardsRect.top;
-      let hasSection = false;
-      for (const child of Array.from(cards.children)) {
-        if (child instanceof HTMLElement && child.tagName === 'SECTION') {
-          const childTop = child.getBoundingClientRect().top;
-          maxCardTop = hasSection ? Math.max(maxCardTop, childTop) : childTop;
-          hasSection = true;
-        }
-      }
-      if (!hasSection) {
+      const maxCardTop = measureMaxSectionCardTop(cards);
+      if (maxCardTop === null) {
         if (currentPad !== 0) cards.style.paddingBottom = '0px';
         return;
       }
@@ -535,7 +557,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
       ro?.disconnect();
       window.removeEventListener('resize', syncStickyMetrics);
     };
-  }, [selectedRow?.label, grouped, byImpact, filter, query, collapsed, ids.length]);
+  }, [selectedRow?.label, grouped, byImpact, filter, query, collapsed, ids.length, isTwoCol]);
 
   useEffect(() => {
     const bar = stickyBar.current;
@@ -579,20 +601,6 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
       }
     }
   }, [selected]);
-
-  const [isTwoCol, setIsTwoCol] = useState(() =>
-    typeof window === 'undefined' || typeof window.matchMedia !== 'function'
-      ? true
-      : window.matchMedia('(min-width: 80rem)').matches,
-  );
-  useIsomorphicLayoutEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(min-width: 80rem)');
-    const sync = () => setIsTwoCol(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
 
   function scrollBelowStickyHeader(target: HTMLElement | null, opts?: { toVeryTop?: boolean; onlyIfOutOfView?: boolean }) {
     const bar = stickyBar.current;

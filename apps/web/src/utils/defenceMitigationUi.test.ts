@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CalcDefenceOutput, DefenceDamageTypeBreakdown, DefenceHitSimulationSummary, Locale } from '@webpob/core';
 import { calculateBuild } from '@webpob/calc';
 import { buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, resolvePresetDamageForRollMode, SURVIVE_LAB_RAW_INPUT_KEYS } from '@webpob/core';
@@ -305,6 +305,48 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(render(locale, summary)).toContain('×0.8000 = ');
     lightning.maxHitBreakdown.splits = [];
     expect(render(locale, summary)).not.toContain('calcs-maxhit-reverse-table');
+  });
+
+  it.each(locales)('reports gross incoming shifts before outgoing shifts and renders real Chaos Inoculation immunity in %s', locale => {
+    const summary = simulation();
+    const fire = summary.byType.find(r => r.damageType === 'Fire')!;
+    // 1,000 Physical + 1,000 Fire; 50% Physical taken as Fire (+500 in), 20% Fire taken as Chaos (-200 out) => 1,300 afterShift.
+    Object.assign(fire, {
+      incomingRaw: 1000,
+      afterShift: 1300,
+      shiftedOut: [{ to: 'Chaos', pct: 20, sources: [{ source: 'Base', value: 20 }] }],
+    });
+    for (const row of summary.byType) if (row !== fire) row.afterShift = 100;
+    const html = render(locale, summary);
+    expect(html).toContain({ en: 'Shifted in +500', 'zh-CN': '转入 +500', 'zh-TW': '轉入 +500' }[locale]);
+    expect(html).not.toContain('+300');
+
+    // Negative net change: 1,000 Fire, +10 shifted in from Physical, 50% shifted out (-500) => 510 afterShift (< 1000).
+    Object.assign(fire, {
+      incomingRaw: 1000,
+      afterShift: 510,
+      shiftedOut: [{ to: 'Chaos', pct: 50, sources: [{ source: 'Base', value: 50 }] }],
+    });
+    expect(render(locale, summary)).toContain({ en: 'Shifted in +10', 'zh-CN': '转入 +10', 'zh-TW': '轉入 +10' }[locale]);
+
+    // Real calculateBuild Chaos Inoculation output: no 0 ÷ ×0.0000 or 1,000,000,000,000.
+    const ciBuild = createEmptyBuild(game);
+    ciBuild.config.customMods = 'Chaos Inoculation\n+4000 to maximum Energy Shield';
+    ciBuild.config.rawInputs = {
+      enemyPhysicalDamage: 0,
+      enemyFireDamage: 0,
+      enemyColdDamage: 0,
+      enemyLightningDamage: 0,
+      enemyChaosDamage: 1000,
+      enemyDamageType: 'Chaos',
+    };
+    const ciOut = calculateBuild(ciBuild);
+    const ciHtml = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
+      locale, build: ciBuild, defence: ciOut.defence, updateConfig: vi.fn(),
+    }));
+    expect(ciHtml).not.toContain('0.0000');
+    expect(ciHtml).not.toContain('1,000,000,000,000');
+    expect(ciHtml).toContain(locale === 'en' ? 'Immune to this hit damage' : locale === 'zh-CN' ? '免疫该类击中伤害' : '免疫該類擊中傷害');
   });
 
   it('prefers the first equal hit and explains when armour stops applying to physical hits', () => {

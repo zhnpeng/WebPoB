@@ -679,4 +679,27 @@ describe('Survive Lab stress inputs', () => {
     const ward = simulate('poe1', { rawInputs }, [mod('Ward', 100)]).summary;
     expect(ward.multiHitSteps!.slice(0, 3).map(s => s.lifeRemaining)).toEqual([4000, 3900, 3900]);
   });
+
+  it.each(['poe1', 'poe2'] as const)('marks Chaos Inoculation immunity and Nightguard single-hit caps without zero-divisor reverse equations (%s)', game => {
+    const ciBuild = createEmptyBuild(game);
+    ciBuild.config.customMods = 'Chaos Inoculation\n+4000 to maximum Energy Shield';
+    const ciOut = calculateBuild(ciBuild);
+    const chaosMit = ciOut.defence.mitigationBreakdown!.byType.find(r => r.damageType === 'Chaos')!;
+    expect(chaosMit.maxHitBreakdown).toMatchObject({ immune: true, usedPool: 0, overallTakenMult: 0 });
+    const chaosRow = ciOut.breakdowns.find(r => r.label === 'Chaos Max Hit')!;
+    expect(chaosRow.formulaSteps?.some(s => s.id === 'immune_status')).toBe(true);
+    expect(chaosRow.formulaSteps?.some(s => s.op === '÷')).toBe(false);
+    expect(JSON.stringify(chaosRow.formulaSteps)).not.toContain('1,000,000,000,000');
+    expect(JSON.stringify(chaosRow.breakdownTable)).not.toContain('1,000,000,000,000');
+    expect(chaosRow.breakdownTable?.rows[0]?.cells).toMatchObject({ incoming: '—', taken: '0' });
+
+    if (game === 'poe2') {
+      const ng = simulate('poe2', {}, [mod('Nightguard', 1e13), mod('NightguardAbsorbsDamage', true, 'FLAG')]);
+      const physMit = ng.summary.byType.find(r => r.damageType === 'Physical')!;
+      expect(physMit.maxHitBreakdown?.solverCapped).toBe(true);
+      const physRow = ng.rows().find(r => r.label === 'Physical Max Hit')!;
+      expect(physRow.formulaSteps?.some(s => s.id === 'capped_status')).toBe(true);
+      expect(physRow.formulaSteps?.some(s => s.op === '÷')).toBe(false);
+    }
+  });
 });
