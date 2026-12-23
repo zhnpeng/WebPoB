@@ -1447,14 +1447,23 @@ async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, 
     const description = ${JSON.stringify(description)};
     if (!el) throw new Error(description + ': target missing');
     if (el.disabled) throw new Error(description + ': target disabled');
-    el.scrollIntoView({ block: 'center', inline: 'center' });
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     await new Promise(requestAnimationFrame);
-    const rect = el.getBoundingClientRect();
+    let rect = el.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) throw new Error(description + ': target has no visible area');
-    const x = rect.left + rect.width / 2 + ${offX}, y = rect.top + rect.height / 2 + ${offY};
+    let x = rect.left + rect.width / 2 + ${offX}, y = rect.top + rect.height / 2 + ${offY};
     if (x < 0 || y < 0 || x > ${viewport.width} || y > ${viewport.height})
       throw new Error(description + ': target center outside viewport (' + x + ', ' + y + ')');
-    const hit = document.elementFromPoint(x, y);
+    let hit = document.elementFromPoint(x, y);
+    if (!hit || !(hit === el || el.contains(hit))) {
+      await new Promise(requestAnimationFrame);
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      await new Promise(requestAnimationFrame);
+      rect = el.getBoundingClientRect();
+      x = rect.left + rect.width / 2 + ${offX};
+      y = rect.top + rect.height / 2 + ${offY};
+      hit = document.elementFromPoint(x, y);
+    }
     if (!hit || !(hit === el || el.contains(hit)))
       throw new Error(description + ': occluded by ' + (hit ? hit.tagName + '.' + hit.className + ' ' + hit.textContent.slice(0, 120) : 'nothing'));
     return { x, y };
@@ -8720,7 +8729,14 @@ function parseGameFilterArg(argv) {
   return resolved;
 }
 
-export function parseE2eCliOptions(argv, env = process.env, cpuCount = os.availableParallelism?.() ?? os.cpus().length) {
+const BYTES_PER_CHROME_WORKER_BUDGET = 8 * 1024 ** 3;
+
+export function parseE2eCliOptions(
+  argv,
+  env = process.env,
+  cpuCount = os.availableParallelism?.() ?? os.cpus().length,
+  totalMemBytes = os.totalmem(),
+) {
   const gameFilter = parseGameFilterArg(argv);
   let only = [];
   let buildsOnly = false;
@@ -8749,8 +8765,13 @@ export function parseE2eCliOptions(argv, env = process.env, cpuCount = os.availa
     }
   }
   if (buildsOnly && fnOnly) throw new Error('--builds-only and --fn-only are mutually exclusive');
+  const cpuBudget = Math.min(5, Math.max(1, Math.floor(cpuCount / 2)));
+  const memBudget =
+    Number.isFinite(totalMemBytes) && totalMemBytes > 0
+      ? Math.max(1, Math.floor(totalMemBytes / BYTES_PER_CHROME_WORKER_BUDGET))
+      : 5;
   const concurrency = concurrencyValue === undefined
-    ? Math.min(5, Math.max(1, Math.floor(cpuCount / 2))) : Number(concurrencyValue);
+    ? Math.min(cpuBudget, memBudget) : Number(concurrencyValue);
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
     throw new Error('Invalid concurrency. Expected a positive integer for --concurrency or E2E_CONCURRENCY.');
   }
@@ -8823,8 +8844,21 @@ async function main() {
   };
   const onSigint = () => { void cleanup().finally(() => process.exit(130)); };
   const onSigterm = () => { void cleanup().finally(() => process.exit(143)); };
+  const onSighup = () => { void cleanup().finally(() => process.exit(129)); };
+  const onProcessExit = () => {
+    for (const worker of workers) {
+      if (worker.proc && worker.proc.exitCode === null && worker.proc.signalCode === null) {
+        try { worker.proc.kill('SIGKILL'); } catch { /* ignore */ }
+      }
+      if (worker.userDataDir) {
+        try { fs.rmSync(worker.userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+    }
+  };
   process.once('SIGINT', onSigint);
   process.once('SIGTERM', onSigterm);
+  process.once('SIGHUP', onSighup);
+  process.once('exit', onProcessExit);
 
   try {
     const startup = Array.from({ length: workerCount }, async () => {
@@ -8901,6 +8935,8 @@ async function main() {
     } finally {
       process.removeListener('SIGINT', onSigint);
       process.removeListener('SIGTERM', onSigterm);
+      process.removeListener('SIGHUP', onSighup);
+      process.removeListener('exit', onProcessExit);
     }
   }
 }

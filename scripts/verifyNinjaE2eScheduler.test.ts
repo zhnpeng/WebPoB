@@ -13,7 +13,12 @@ import poe2Fixtures from '../fixtures/ninja/poe2-builds.json';
 import poe2V1Fixtures from '../fixtures/ninja/poe2-1_0-builds.json';
 import cnFixtures from '../fixtures/ninja/cn-share-links.json';
 
-const parse = (args: string[], env: Record<string, string> = {}, cpus = 10) => parseE2eCliOptions(args, env, cpus);
+const parse = (
+  args: string[],
+  env: Record<string, string> = {},
+  cpus = 10,
+  totalMemBytes = 64 * 1024 ** 3,
+) => parseE2eCliOptions(args, env, cpus, totalMemBytes);
 const buildId = 'poe2-stormweaver-spark';
 const fnId = 'fn-passive-tree-dealloc-undo';
 const row = (id: string, desktopOnly = false) => ({
@@ -29,11 +34,17 @@ const deferred = () => {
 afterEach(() => vi.useRealTimers());
 
 describe('parseE2eCliOptions (importing the runner never starts Chrome)', () => {
-  it('defaults to all checks and half the CPUs, capped at five workers', () => {
+  it('defaults to all checks and half the CPUs, capped at five workers and host RAM budget', () => {
     expect(parse([])).toEqual({ gameFilter: 'all', only: [], buildsOnly: false, fnOnly: false, concurrency: 5, jsonOutPath: '' });
     for (const [cpus, expected] of [[1, 1], [2, 1], [3, 1], [4, 2], [9, 4], [10, 5], [32, 5]]) {
       expect(parse([], {}, cpus).concurrency).toBe(expected);
     }
+    const GiB = 1024 ** 3;
+    for (const [memGiB, expected] of [[8, 1], [16, 2], [24, 3], [32, 4], [48, 5]]) {
+      expect(parse([], {}, 10, memGiB * GiB).concurrency).toBe(expected);
+    }
+    expect(parse(['--concurrency=4'], {}, 10, 16 * GiB).concurrency).toBe(4);
+    expect(parse([], { E2E_CONCURRENCY: '3' }, 10, 16 * GiB).concurrency).toBe(3);
   });
 
   it.each(['all', 'poe1', 'poe2'])('accepts both --game syntaxes for %s', game => {

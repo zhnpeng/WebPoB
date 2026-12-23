@@ -1010,24 +1010,26 @@ function matchPostPeelStructural(state: PeelState, source: string, game?: GameId
 
   // Leech ("X% of [Type] Damage Leeched as Life/Mana/ES" or "Leech(es) X% of ... as ...")
   m = s.match(
-    /^(?:Leech(?:es)? )?(\d+(?:\.\d+)?)% of (?:(Physical|Attack|Spell|Elemental|Fire|Cold|Lightning|Chaos|Physical Attack|Thorns) )?Damage(?: dealt)? (?:is )?(?:Leeched )?as (Life|Energy Shield|Mana)$/i,
+    /^(?:(Leech(?:es)?) )?(\d+(?:\.\d+)?)% of (?:(Physical|Attack|Spell|Elemental|Fire|Cold|Lightning|Chaos|Physical Attack|Thorns) )?Damage(?: dealt)? (?:is )?(?:Leeched )?as (Life|Energy Shield|Mana)$/i,
   );
   if (m) {
-    const scope = (m[2] ?? '').toLowerCase();
-    const extraFlags = scope.includes('attack')
-      ? ModFlag.Attack
-      : scope === 'spell'
-        ? ModFlag.Spell
-        : 0;
-    const res = m[3]!.toLowerCase() === 'energy shield' ? 'Es' : capFirst(m[3]!);
+    const verb = (m[1] ?? '').toLowerCase();
+    const scope = (m[3] ?? '').toLowerCase();
+    const extraFlags =
+      scope.includes('attack') || (game === 'poe2' && verb === 'leeches')
+        ? ModFlag.Attack
+        : scope === 'spell'
+          ? ModFlag.Spell
+          : 0;
+    const res = m[4]!.toLowerCase() === 'energy shield' ? 'Es' : capFirst(m[4]!);
     if (game === 'poe2' && scope !== 'thorns') {
       const damageType = scope.replace(/ ?(?:attack|spell)$/, '');
       const resource = res === 'Es' ? 'EnergyShield' : res;
       const name = (damageType ? capFirst(damageType) : '') + 'Damage' + resource + 'Leech';
-      return [emitScopedMod(name, 'BASE', Number(m[1]), source, state, extraFlags)];
+      return [emitScopedMod(name, 'BASE', Number(m[2]), source, state, extraFlags)];
     }
     const statName = scope === 'thorns' ? `Thorns${res}Leech` : `${res}Leech`;
-    return [emitScopedMod(statName, 'BASE', Number(m[1]), source, state, extraFlags)];
+    return [emitScopedMod(statName, 'BASE', Number(m[2]), source, state, extraFlags)];
   }
   if (game === 'poe2') {
     m = s.match(/^Leech(?: (Life|Mana|Energy Shield))? (-?\d+(?:\.\d+)?)% (faster|slower)$/i);

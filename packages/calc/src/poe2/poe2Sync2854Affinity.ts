@@ -1,7 +1,13 @@
 import { isVariantActiveForItem, type Item, type ItemModLine, type Mod } from '@webpob/core';
-import { baseMatchesEquipmentSlot, getBaseItemStats } from '@webpob/data';
+import { baseMatchesEquipmentSlot, getBaseItemStats, getUniquesForGame } from '@webpob/data';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { parseModLine } from '../modParser.js';
+import {
+  POE2_AFFINITY_TAG_NAMES,
+  POE2_COMMON_SHAPE_MASKS,
+  POE2_UNIQUE_SHAPE_MASKS,
+  POE2_WEAPON_SHAPE_MASKS,
+} from './poe2AffinityTagTable.js';
 
 // PoB2 f32fc1ec Data/Affinities.lua, game data © Grinding Gear Games.
 // Preserve positions (including unsupported bonuses). Each line needs one more item.
@@ -133,7 +139,7 @@ const affinityPatterns: [string, RegExp][] = [
   ['aura', /\b(?:presence|auras?)\b/i],
   ['curse', /\b(?:curses?|cursed|marks?|marked)\b/i],
   ['ailment', /\bailments?\b/i],
-  ['fire', /\bfire\b(?! (?:an?|\d+) (?:additional )?projectile)/i],
+  ['fire', /\bfire\b(?! (?:an?|\d+|#) (?:additional )?projectile)/i],
   ['cold', /\bcold\b/i],
   ['lightning', /\blightning\b/i],
   ['physical', /\bphysical\b/i],
@@ -148,16 +154,99 @@ const ailmentPatterns: [string, RegExp][] = [
   ['chaos', /\b(?:poison(?:ed|ing|s)?|withered|decay)\b/i],
 ];
 
+function normalizeAffinityShape(line: string): string {
+  return line
+    .replace(/\{[^}]*\}/g, '')
+    .trim()
+    .replace(/[+-]?\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/g, '#')
+    .replace(/[+-]?\d+(?:\.\d+)?/g, '#')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function addAffinityMask(mask: number, tags: Set<string>): void {
+  for (let i = 0; i < POE2_AFFINITY_TAG_NAMES.length; i++) {
+    if (mask & (1 << i)) tags.add(POE2_AFFINITY_TAG_NAMES[i]!);
+  }
+}
+
+function isWeaponItem(item: Item): boolean {
+  if (item.weaponStats) return true;
+  const base = getBaseItemStats(item.baseName, 0, 'poe2');
+  return base ? baseMatchesEquipmentSlot('Weapon 1', base, 'poe2') : /^Weapon/i.test(item.slotType);
+}
+
+function tryResolveRegisteredUniqueLineTags(shape: string, item: Item, tags: Set<string>): boolean {
+  if (item.rarity !== 'UNIQUE') return false;
+  const nameLower = item.name.trim().toLowerCase();
+  if (!nameLower) return false;
+  const catalog = getUniquesForGame('poe2');
+  if (!catalog.length) return false;
+  const entry = catalog.find(
+    (u) =>
+      u.en.toLowerCase() === nameLower ||
+      u.zh?.toLowerCase() === nameLower ||
+      u.zhTw?.toLowerCase() === nameLower,
+  );
+  if (!entry?.modTags) return false;
+  for (const [rawLine, csv] of Object.entries(entry.modTags)) {
+    if (normalizeAffinityShape(rawLine) === shape) {
+      for (const rawTag of csv.split(',')) {
+        const key = rawTag.trim().toLowerCase().replace(/\s+/g, '_');
+        if (key) tags.add(key);
+      }
+      return true;
+    }
+  }
+  const allLines = [...(entry.i ?? []), ...(entry.e ?? [])];
+  if (allLines.some((rawLine) => normalizeAffinityShape(rawLine) === shape)) {
+    // Known line on this unique with an explicitly empty upstream tag set.
+    return true;
+  }
+  return false;
+}
+
 function inferAffinityTags(text: string, item: Item, tags: Set<string>): void {
   // Item lines normally arrive in canonical English. Localized clipboard text
   // and PoE 2 keyword markup still need normalization.
   const line = /[\u3400-\u9fff\[]/.test(text) ? normalizeStatLineToPoe2En(text, { item: true, target: 'import' }) : text;
   if (/^(?:Grants Skill:|Has \d+ Charm Slots?|Allocates |Can roll .*modifiers|Requires Class|Bonded:|\+?\d+% to Maximum Quality)/i.test(line)) return;
 
-  // Damage redirected from Life modifies Mana. Breaking enemy Armour is a
-  // Physical affix, whereas an increase to the wearer's Armour is defensive.
-  const stat = line.replace(/\bbefore Life\b/gi, '')
-    .replace(/\b(?:Breaks? (?:[\d.]+% (?:increased )?)?Armour|Armour Break)\b/gi, 'Physical');
+  const shape = normalizeAffinityShape(line);
+  if (!shape) return;
+  const isWeapon = isWeaponItem(item);
+
+  if (item.rarity === 'UNIQUE') {
+    if (tryResolveRegisteredUniqueLineTags(shape, item, tags)) return;
+    const uniqueDelta = POE2_UNIQUE_SHAPE_MASKS[item.name.trim().toLowerCase()];
+    if (uniqueDelta && Object.hasOwn(uniqueDelta, shape)) {
+      addAffinityMask(uniqueDelta[shape]!, tags);
+      return;
+    }
+  }
+  if (isWeapon && Object.hasOwn(POE2_WEAPON_SHAPE_MASKS, shape)) {
+    addAffinityMask(POE2_WEAPON_SHAPE_MASKS[shape]!, tags);
+    return;
+  }
+  if (Object.hasOwn(POE2_COMMON_SHAPE_MASKS, shape)) {
+    addAffinityMask(POE2_COMMON_SHAPE_MASKS[shape]!, tags);
+    return;
+  }
+
+  if (/\bdamage taken recouped as mana\b/i.test(line)) {
+    tags.add('life').add('mana');
+  }
+  if (/^leeches\b/i.test(line)) {
+    tags.add('attack');
+  }
+  const penMatch = line.match(/^hits with this weapon penetrate (?:\d+(?:\.\d+)?|#)% (fire|cold|lightning|chaos) resistance\b/i);
+  if (penMatch) {
+    tags.add('attack').add(penMatch[1]!.toLowerCase());
+    return;
+  }
+
+  // Breaking enemy Armour is neither a defensive Armour affix nor tagged Physical unless Physical is stated.
+  const stat = line.replace(/\b(?:breaks? (?:(?:[\d.]+|#)% (?:(?:increased|of) )?)?(?:(?:your )?armour)|armour break)\b/gi, '');
   for (const [tag, pattern] of affinityPatterns) {
     if (pattern.test(stat)) tags.add(tag);
   }
@@ -165,11 +254,11 @@ function inferAffinityTags(text: string, item: Item, tags: Set<string>): void {
     if (pattern.test(stat)) tags.add('ailment').add(tag);
   }
   if (/\bElemental Resistances?\b/i.test(stat)) tags.add('fire').add('cold').add('lightning');
-  if (/^Adds [\d.]+ to [\d.]+ (?:Physical|Fire|Cold|Lightning|Chaos) Damage$/i.test(stat)) {
-    const base = getBaseItemStats(item.baseName, 0, 'poe2');
-    if (item.weaponStats || (base ? baseMatchesEquipmentSlot('Weapon 1', base, 'poe2') : item.slotType.startsWith('Weapon'))) {
-      tags.add('attack');
-    }
+  if (
+    isWeapon &&
+    /^(?:Adds [\d.]+ to [\d.]+ (?:Physical|Fire|Cold|Lightning|Chaos) Damage|\+?[\d.]+% (?:to|increased) Critical (?:Hit Chance|Damage Bonus)|[\d.]+% increased Physical Damage|Hits with this Weapon\b)/i.test(stat)
+  ) {
+    tags.add('attack');
   }
 }
 

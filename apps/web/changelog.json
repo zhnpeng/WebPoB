@@ -5,11 +5,11 @@
     "notes": {
       "zh-CN": [
         "修复 PoE 2 传奇长剑「阿格纳」从国服或中文文本导入时，「按玩家等级附加冰霜点伤」、「穿透被冻结敌人 50% 冰霜抗性」及「生命偷取回复量同时取决于冰霜与物理伤害」词缀未被识别的问题（包括装备于武器配置 2 时「剔骨」、「阿格纳之牙」等攻击技能的冰霜点伤计算）；同步校准 PoE 2 攻击击中生命偷取速率、「巨人之血」双持左右手专属武器词缀对称计算与跨武器组切换隔离，并补齐「翠绿獠牙」、「努葛玛呼的亲选」等国服词缀导入解析。",
-        "修复 PoE 2 炼狱师升华天赋「贝达特的凝视」（每 6 点最大生命 +1 最大魔力）以及配合「异能魔力」时的最大魔力计算偏低问题；同时修复传奇珠宝「苍白王谕」在国服导入时多条「低阶／中阶／高阶亲和」词缀拼接未拆分、以及未携带显式词缀标签的装备未能计入亲和装备数量门槛的问题。"
+        "修复 PoE 2 驱炎使升华天赋「贝达特的凝视」（每 6 点最大生命 +1 最大魔力）以及配合「异能魔力」时的最大魔力计算偏低问题；同时修复传奇珠宝「苍白王谕」在国服导入时多条「低阶／中阶／高阶亲和」词缀拼接未拆分、以及未携带显式词缀标签的装备未能计入亲和装备数量门槛的问题。"
       ],
       "zh-TW": [
         "修正 PoE 2 傳奇長劍「艾格納」從中文匯入時，「依玩家等級附加冰冷點傷」、「穿透冰凍敵人 50% 冰冷抗性」與「生命偷取恢復量同時取決於冰冷與物理傷害」詞綴未被辨識的問題（含裝備於武器配置 2 時「剔骨」、「艾格納之牙」等攻擊技能的冰冷點傷計算）；同步校準 PoE 2 攻擊擊中生命偷取速率、「巨人之血」雙持左右手專屬武器詞綴對稱計算與跨武器組切換隔離，並補齊「綠獠牙」、「拿瑪乎之選」等中文詞綴匯入解析。",
-        "修正 PoE 2 煉獄師昇華天賦「貝達特之視」（每 6 點最大生命 +1 最大魔力）以及搭配「異能魔力」時的最大魔力計算偏低問題；同時修正傳奇珠寶「蒼白君主的號令」於中文匯入時多條「低階／中階／高階親和」詞綴拼接未拆分、以及未附帶顯式詞綴標籤的裝備未能計入親和裝備數量門檻的問題。"
+        "修正 PoE 2 獄火師昇華天賦「貝達特之視」（每 6 點最大生命 +1 最大魔力）以及搭配「異能魔力」時的最大魔力計算偏低問題；同時修正傳奇珠寶「蒼白君主的號令」於中文匯入時多條「低階／中階／高階親和」詞綴拼接未拆分、以及未附帶顯式詞綴標籤的裝備未能計入親和裝備數量門檻的問題。"
       ],
       "en": [
         "Fixed PoE 2 unique sword Agnar failing to apply its per-player-level added Cold damage, 50% Cold Resistance penetration against Frozen enemies, and Cold-plus-Physical Life Leech recovery when imported from Chinese character data or item text (including skills such as Eviscerate and Fangs of Agnar in Weapon Set 2); also aligned PoE 2 attack Life Leech rates, Giant's Blood dual-wield main-hand/off-hand weapon modifier symmetry, cross-weapon-set leech isolation, and Chinese modifier imports for Greentusk and Ngamahu's Chosen.",

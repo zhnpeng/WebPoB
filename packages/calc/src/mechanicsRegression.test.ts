@@ -178,19 +178,22 @@ describe('PoE 2 Infernalist pools and equipment affinities (#59)', () => {
   it('infers missing affinity tags from stat meaning across all 19 families', () => {
     const item = parseItemText('Rarity: NORMAL\nGold Ring\nImplicits: 0', 'test', 'poe2')!;
     const cases: [string, string][] = [
-      ['10% of Damage is taken from Mana before Life', 'mana'],
-      ['20% of Damage taken Recouped as Mana', 'mana'],
+      ['10% of Damage is taken from Mana before Life', 'life mana'],
+      ['20% of Damage taken Recouped as Mana', 'life mana'],
       ['20% of Damage taken Recouped as Life', 'life'],
       ['+20 to maximum Life', 'life'], ['10% increased Life Regeneration Rate', 'life'],
       ['Regenerate 5 Life per second', 'life'], ['1% of Damage Leeched as Life', 'life'],
+      ['Leeches 5% of Physical Damage as Life', 'life attack physical'],
       ['+10 Life on Kill', 'life'], ['10% reduced Life Cost', 'life'],
-      ['Break 20% increased Armour', 'physical'], ['10% increased Armour Break', 'physical'],
+      ['Break 60% increased Armour', ''], ['50% increased Armour Break Duration', ''],
+      ['Break Armour equal to 2% of Physical Damage dealt', 'physical'],
       ['+100 to Armour', 'armour'], ['10% increased Armour', 'armour'],
       ['+10 to Deflection Rating', 'evasion'], ['+10 to maximum Energy Shield', 'energy_shield'],
       ['+10% to all Elemental Resistances', 'fire cold lightning resistance'],
       ['+10% to Chaos Resistance', 'chaos resistance'], ['5% increased Cast Speed', 'caster speed'],
       ['5% increased Attack Speed', 'attack speed'], ['5% increased Movement Speed', 'speed'],
-      ['5% increased Skill Speed', 'speed'], ['5% increased Cooldown Recovery Rate', 'speed'],
+      ['5% increased Skill Speed', 'speed'], ['5% increased Cooldown Recovery Rate', ''],
+      ['Spells have 10% increased Cooldown Recovery Rate', 'caster'],
       ['10% increased Spell Critical Hit Chance', 'caster critical'], ['+100 to Accuracy Rating', 'attack'],
       ['Minions in your Presence deal 10% increased Damage', 'minion aura'],
       ['Companions have 5% increased Aura Effect', 'minion aura'], ['10% increased Curse Effect', 'curse'],
@@ -233,6 +236,70 @@ describe('PoE 2 Infernalist pools and equipment affinities (#59)', () => {
       { ...item, id: 'flask', slotType: 'Flask 1' }, { ...item, id: 'charm', slotType: 'Charm 1' },
       { ...item, id: 'jewel', baseName: 'Diamond', slotType: 'Any' },
     ]).size).toBe(0);
+  });
+
+  it('matches upstream PoB2 Affinity tags and threshold bonuses when inline {tags:...} are stripped', () => {
+    const affinitySet = new Set([
+      'energy_shield', 'mana', 'life', 'evasion', 'armour', 'resistance', 'speed', 'caster', 'attack',
+      'critical', 'minion', 'aura', 'curse', 'ailment', 'fire', 'cold', 'lightning', 'physical', 'chaos',
+    ]);
+    const affinityOnly = (counts: Map<string, number>) =>
+      [...counts.keys()].filter(tag => affinitySet.has(tag)).sort();
+
+    const rareComparisons: Array<[string, string, string]> = [
+      ['Gold Ring', '{tags:resource,life,mana}10% of Damage is taken from Mana before Life', 'life mana'],
+      ['Gold Amulet', '{tags:resource,life,mana}20% of Damage taken Recouped as Mana', 'life mana'],
+      ['Corroded Longsword', 'Break 60% increased Armour', ''],
+      ['Corroded Longsword', '{tags:resource,life,physical,attack}Leeches 5% of Physical Damage as Life', 'attack life physical'],
+    ];
+    for (const [base, taggedLine, expected] of rareComparisons) {
+      const untaggedLine = taggedLine.replace(/\{tags:[^}]*\}/i, '');
+      const slot = base.includes('Longsword') ? 'Weapon 1' : base.includes('Amulet') ? 'Amulet' : 'Ring 1';
+      const taggedItem = parseItemText(`Rarity: RARE\nTagged\n${base}\nImplicits: 0\n${taggedLine}`, slot, 'poe2')!;
+      const untaggedItem = parseItemText(`Rarity: RARE\nUntagged\n${base}\nImplicits: 0\n${untaggedLine}`, slot, 'poe2')!;
+      expect(affinityOnly(countAffinityTags([untaggedItem])), untaggedLine).toEqual(expected.split(' ').filter(Boolean));
+      expect(affinityOnly(countAffinityTags([untaggedItem])), untaggedLine).toEqual(affinityOnly(countAffinityTags([taggedItem])));
+    }
+
+    // Threshold parity: MoM ring unlocks Lesser Vitae (+30 Life); Break Armour sword does NOT unlock Lesser Impact.
+    const evalAffinity = (affinityName: string, parsedItem: Item) => {
+      const db = new ModDB();
+      db.addMods(parseModLine(`Grants ${affinityName} Affinity`, 'Jewel', { game: 'poe2' }));
+      for (const [tag, count] of countAffinityTags([parsedItem])) {
+        db.setMultiplier('AffinityItem' + tag, count);
+      }
+      return db;
+    };
+    const momRing = parseItemText('Rarity: RARE\nMoM\nGold Ring\nImplicits: 0\n10% of Damage is taken from Mana before Life', 'Ring 1', 'poe2')!;
+    expect(evalAffinity('Lesser Vitae', momRing).sum('BASE', 'Life')).toBe(30);
+    const breakSword = parseItemText('Rarity: RARE\nCracking\nCorroded Longsword\nImplicits: 0\nBreak 60% increased Armour', 'Weapon 1', 'poe2')!;
+    expect(evalAffinity('Lesser Impact', breakSword).sum('INC', 'PhysicalDamage')).toBe(0);
+
+    // Agnar unique tagged vs untagged parity (no spurious resistance or ailment tag).
+    const agnarTagged = parseItemText([
+      'Rarity: UNIQUE', 'Agnar', 'Vampiric Longsword', 'Implicits: 2',
+      'Grants Skill: Level 20 Fangs of Agnar',
+      '{tags:resource,life,physical,attack}Leeches 10% of Physical Damage as Life',
+      '{tags:elemental_damage,damage,elemental,cold,attack}Hits with this Weapon have 2 to 6 Added Cold Damage per Player Level',
+      '{tags:attack,critical}+6% to Critical Hit Chance',
+      '{tags:damage,attack,critical}+15% to Critical Damage Bonus',
+      '{tags:elemental_damage,damage,elemental,cold,attack}Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies',
+      '72% increased Immobilisation Buildup',
+      '{tags:elemental,cold}Life Leech recovers based on your Cold damage as well as Physical damage',
+    ].join('\n'), 'Weapon 1', 'poe2')!;
+    const agnarUntagged = parseItemText([
+      'Rarity: UNIQUE', 'Agnar', 'Vampiric Longsword', 'Implicits: 2',
+      'Grants Skill: Level 20 Fangs of Agnar',
+      'Leeches 10% of Physical Damage as Life',
+      'Hits with this Weapon have 2 to 6 Added Cold Damage per Player Level',
+      '+6% to Critical Hit Chance',
+      '+15% to Critical Damage Bonus',
+      'Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies',
+      '72% increased Immobilisation Buildup',
+      'Life Leech recovers based on your Cold damage as well as Physical damage',
+    ].join('\n'), 'Weapon 1', 'poe2')!;
+    expect(affinityOnly(countAffinityTags([agnarUntagged]))).toEqual(['attack', 'cold', 'critical', 'life', 'physical']);
+    expect(affinityOnly(countAffinityTags([agnarUntagged]))).toEqual(affinityOnly(countAffinityTags([agnarTagged])));
   });
 });
 
@@ -420,6 +487,56 @@ ${coldLeech}`, 'agnar', 'poe2')!;
     const boosted = rate();
     agnar.explicits = agnar.explicits.filter(line => !line.includes('Immobilisation'));
     expect(boosted).toBeGreaterThan(rate());
+  });
+
+  it('scopes PoE 2 "Leeches ... Damage as Mana" on quivers (The Thaumic Draw) to attacks and excludes spells', () => {
+    const buildWithQuiver = (leechLine?: string) => {
+      const build = createEmptyBuild('poe2');
+      build.classId = 'Ranger';
+      build.level = 90;
+      build.tree.treeVersion = '1_0';
+      build.config = { ...build.config, enemyLevel: 82 };
+      const bow = parseItemText('Rarity: NORMAL\nShortbow\nImplicits: 0', 'bow', 'poe2')!;
+      const quiverLines = [
+        'Rarity: UNIQUE',
+        'The Thaumic Draw',
+        'Volant Quiver',
+        'Implicits: 0',
+        ...(leechLine ? [leechLine] : []),
+        'Mana Leech recovers based on Lightning Damage as well as Physical Damage',
+      ];
+      const quiver = parseItemText(quiverLines.join('\n'), 'quiver', 'poe2')!;
+      build.items = { bow, quiver };
+      build.equipped = { 'Weapon 1': 'bow', 'Weapon 2': 'quiver' };
+      return build;
+    };
+
+    const evalManaLeech = (gemId: string, leechLine?: string) => {
+      const build = buildWithQuiver(leechLine);
+      build.skills = [{
+        id: 'main',
+        enabled: true,
+        label: gemId,
+        weaponSets: [1],
+        gems: [{ instanceId: 'g', gemId, level: 20, quality: 0, enabled: true }],
+      }];
+      build.mainSkillGroupId = 'main';
+      return calculateBuild(build).defence.manaLeechRate ?? 0;
+    };
+
+    expect(parseModLine('Leeches 8% of Physical Damage as Mana', 'quiver', { game: 'poe2' })[0]?.flags).toBe(ModFlag.Attack);
+
+    for (const spellGem of ['poe2_bonecage', 'poe2_spark']) {
+      expect(evalManaLeech(spellGem, 'Leeches 8% of Physical Damage as Mana')).toBe(0);
+      expect(evalManaLeech(spellGem, 'Leech 8% of Physical Attack Damage as Mana')).toBe(0);
+      expect(evalManaLeech(spellGem)).toBe(0);
+    }
+
+    const attackOriginal = evalManaLeech('poe2_lightningarrow', 'Leeches 8% of Physical Damage as Mana');
+    const attackExplicit = evalManaLeech('poe2_lightningarrow', 'Leech 8% of Physical Attack Damage as Mana');
+    expect(attackOriginal).toBeGreaterThan(0);
+    expect(attackOriginal).toBe(attackExplicit);
+    expect(evalManaLeech('poe2_lightningarrow')).toBe(0);
   });
 });
 
