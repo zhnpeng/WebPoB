@@ -33,6 +33,33 @@ export interface CalcsWorkbenchHandle {
   reveal: (row: StatBreakdownRow) => void;
 }
 
+const WATERFALL_CARD_HEADER_UNITS = 1.4;
+const WATERFALL_CARD_GAP_UNITS = 0.35;
+
+export function partitionCalcsWaterfallColumns<Id extends string>(
+  ids: readonly Id[],
+  getRowCount: (id: Id) => number,
+  collapsed: readonly Id[],
+): [Id[], Id[]] {
+  const left: Id[] = [];
+  const right: Id[] = [];
+  let leftHeight = 0;
+  let rightHeight = 0;
+  const collapsedSet = new Set(collapsed);
+  for (const id of ids) {
+    const openRows = collapsedSet.has(id) ? 0 : Math.max(0, getRowCount(id));
+    const cardHeight = WATERFALL_CARD_HEADER_UNITS + openRows + WATERFALL_CARD_GAP_UNITS;
+    if (leftHeight <= rightHeight) {
+      left.push(id);
+      leftHeight += cardHeight;
+    } else {
+      right.push(id);
+      rightHeight += cardHeight;
+    }
+  }
+  return [left, right];
+}
+
 interface Props {
   ref?: Ref<CalcsWorkbenchHandle>;
   rows: StatBreakdownRow[];
@@ -553,6 +580,20 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
     }
   }, [selected]);
 
+  const [isTwoCol, setIsTwoCol] = useState(() =>
+    typeof window === 'undefined' || typeof window.matchMedia !== 'function'
+      ? true
+      : window.matchMedia('(min-width: 80rem)').matches,
+  );
+  useIsomorphicLayoutEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 80rem)');
+    const sync = () => setIsTwoCol(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
   function scrollBelowStickyHeader(target: HTMLElement | null, opts?: { toVeryTop?: boolean; onlyIfOutOfView?: boolean }) {
     const bar = stickyBar.current;
     const root = bar?.closest('[data-calcs-scroll-root]') as HTMLElement | null;
@@ -615,6 +656,58 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
     ['calcs-progression', uiText(locale, '成长与推演', 'Scaling & What-If', '成長與推演')],
     ['calcs-mod-coverage', uiText(locale, '词缀覆盖率', 'Mod Coverage', '詞綴覆蓋率')],
   ] as const;
+
+  const [leftColIds, rightColIds] = useMemo(
+    () => partitionCalcsWaterfallColumns(ids, id => buckets.get(id)?.length ?? 0, collapsed),
+    [ids, buckets, collapsed],
+  );
+
+  function renderSectionCard(id: Section) {
+    const stats = buckets.get(id)!;
+    const open = !collapsed.includes(id);
+    const cardId = `calcs-section-card-${id}`;
+    return (
+      <section key={id} id={cardId} data-testid={cardId} className="min-w-0 scroll-mt-3 overflow-hidden rounded-md border border-zinc-800/90 bg-[#121114]">
+        <h4>
+          <button type="button" aria-expanded={open}
+            className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-zinc-800/90 border-l-2 border-l-[#c8a96e]/70 bg-gradient-to-r from-[#1b1814] via-[#151417] to-[#121114] px-2.5 py-2 text-left text-xs font-semibold text-zinc-100 hover:text-amber-200"
+            onClick={() => setCollapsed(open ? [...collapsed, id] : collapsed.filter(key => key !== id))}>
+            <ChevronDown size={14} className={open ? '' : '-rotate-90'} aria-hidden />
+            {sectionName(locale, id)}
+            <span className="ml-auto font-mono text-xs font-semibold tabular-nums text-zinc-200">
+              <SectionSummary id={id} stats={stats} locale={locale} />
+            </span>
+          </button>
+        </h4>
+        {open && stats.map(row => {
+          const color = statColor(row.label);
+          const name = localizedLabel(locale, row);
+          return (
+            <button key={row.label} type="button"
+              data-testid={`breakdown-row-${row.category ?? 'defence'}`} data-selected={row === selectedRow}
+              aria-pressed={row === selectedRow}
+              title={name}
+              className="flex min-h-[30px] w-full items-center justify-between gap-1 px-2.5 py-1.5 text-left text-xs text-zinc-300 transition hover:bg-amber-500/5 hover:text-amber-200 data-[selected=true]:bg-amber-500/12 data-[selected=true]:text-amber-100 data-[selected=true]:shadow-[inset_3px_0_0_#f59e0b]"
+              onClick={() => {
+                select(row);
+                if (!window.matchMedia('(min-width: 64rem)').matches) {
+                  requestAnimationFrame(() => scrollBelowStickyHeader(inspector.current));
+                }
+              }}>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className={`truncate ${color ?? ''}`}>{name}</span>
+                {row.sources.length > 0 && <span className="shrink-0 rounded-full bg-zinc-800/80 px-1.5 text-[10px] tabular-nums text-zinc-400">{row.sources.length}</span>}
+              </span>
+              <span className="mx-1 hidden flex-1 border-b border-dotted border-zinc-800/90 sm:block" aria-hidden />
+              <strong className={`shrink-0 text-right font-mono font-semibold tabular-nums ${color ?? 'text-zinc-100'}`}>
+                {totalValue(row, locale)}
+              </strong>
+            </button>
+          );
+        })}
+      </section>
+    );
+  }
 
   return (
     <>
@@ -710,52 +803,18 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
           {!ids.length && <p role="status" className="p-2 text-xs text-zinc-400">
             {uiText(locale, '未找到匹配的明细', 'No matching breakdowns', '找不到符合的明細')}
           </p>}
-          {ids.map(id => {
-            const stats = buckets.get(id)!;
-            const open = !collapsed.includes(id);
-            const cardId = `calcs-section-card-${id}`;
-            return (
-              <section key={id} id={cardId} data-testid={cardId} className="min-w-0 scroll-mt-3 overflow-hidden rounded-md border border-zinc-800/90 bg-[#121114]">
-                <h4>
-                  <button type="button" aria-expanded={open}
-                    className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-zinc-800/90 border-l-2 border-l-[#c8a96e]/70 bg-gradient-to-r from-[#1b1814] via-[#151417] to-[#121114] px-2.5 py-2 text-left text-xs font-semibold text-zinc-100 hover:text-amber-200"
-                    onClick={() => setCollapsed(open ? [...collapsed, id] : collapsed.filter(key => key !== id))}>
-                    <ChevronDown size={14} className={open ? '' : '-rotate-90'} aria-hidden />
-                    {sectionName(locale, id)}
-                    <span className="ml-auto font-mono text-xs font-semibold tabular-nums text-zinc-200">
-                      <SectionSummary id={id} stats={stats} locale={locale} />
-                    </span>
-                  </button>
-                </h4>
-                {open && stats.map(row => {
-                  const color = statColor(row.label);
-                  const name = localizedLabel(locale, row);
-                  return (
-                    <button key={row.label} type="button"
-                      data-testid={`breakdown-row-${row.category ?? 'defence'}`} data-selected={row === selectedRow}
-                      aria-pressed={row === selectedRow}
-                      title={name}
-                      className="flex min-h-[30px] w-full items-center justify-between gap-1 px-2.5 py-1.5 text-left text-xs text-zinc-300 transition hover:bg-amber-500/5 hover:text-amber-200 data-[selected=true]:bg-amber-500/12 data-[selected=true]:text-amber-100 data-[selected=true]:shadow-[inset_3px_0_0_#f59e0b]"
-                      onClick={() => {
-                        select(row);
-                        if (!window.matchMedia('(min-width: 64rem)').matches) {
-                          requestAnimationFrame(() => scrollBelowStickyHeader(inspector.current));
-                        }
-                      }}>
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className={`truncate ${color ?? ''}`}>{name}</span>
-                        {row.sources.length > 0 && <span className="shrink-0 rounded-full bg-zinc-800/80 px-1.5 text-[10px] tabular-nums text-zinc-400">{row.sources.length}</span>}
-                      </span>
-                      <span className="mx-1 hidden flex-1 border-b border-dotted border-zinc-800/90 sm:block" aria-hidden />
-                      <strong className={`shrink-0 text-right font-mono font-semibold tabular-nums ${color ?? 'text-zinc-100'}`}>
-                        {totalValue(row, locale)}
-                      </strong>
-                    </button>
-                  );
-                })}
-              </section>
-            );
-          })}
+          {ids.length > 0 && (isTwoCol ? (
+            <>
+              <div data-testid="calcs-waterfall-col-0" className="min-w-0 space-y-2.5">
+                {leftColIds.map(renderSectionCard)}
+              </div>
+              <div data-testid="calcs-waterfall-col-1" className="min-w-0 space-y-2.5">
+                {rightColIds.map(renderSectionCard)}
+              </div>
+            </>
+          ) : (
+            ids.map(renderSectionCard)
+          ))}
         </div>
 
         {selectedRow && selected && (

@@ -5,7 +5,12 @@ import { calculateBuild } from '@webpob/calc';
 import { createEmptyBuild } from '@webpob/data';
 import { CalcsTab } from '../components/CalcsTab';
 import type { Build, CalcOutput, GameId, Locale, StatBreakdownRow, StatBreakdownSectionId } from '@webpob/core';
-import { CalcsSectionWorkbench, classifyStatBreakdownSection, SourceItem } from '../components/CalcsSectionWorkbench';
+import {
+  CalcsSectionWorkbench,
+  classifyStatBreakdownSection,
+  partitionCalcsWaterfallColumns,
+  SourceItem,
+} from '../components/CalcsSectionWorkbench';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
 const store = vi.hoisted(() => ({
@@ -297,6 +302,47 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
   it('keeps the calculated total distinct from an uncapped subtotal', () => {
     const html = render(game, 'en', { ...damage, unit: '%', total: 75 });
     expect(html.replace(/<[^>]+>/g, '')).toContain('= 180 → Final value = 75%');
+  });
+
+  it('packs asymmetrical section cards into two independent waterfall columns without row-track gaps', () => {
+    const counts: Partial<Record<StatBreakdownSectionId, number>> = {
+      def_resist: 8,
+      def_armour: 2,
+      def_evasion: 3,
+      def_block_suppress: 2,
+    };
+    const order: StatBreakdownSectionId[] = ['def_resist', 'def_armour', 'def_evasion', 'def_block_suppress'];
+    const [left, right] = partitionCalcsWaterfallColumns(order, id => counts[id] ?? 0, []);
+    // While def_resist spans 8 rows on the left, def_armour (2), def_evasion (3), and def_block_suppress (2)
+    // stack consecutively in the right column instead of leaving a 6-row Grid empty space.
+    expect(left).toEqual(['def_resist']);
+    expect(right).toEqual(['def_armour', 'def_evasion', 'def_block_suppress']);
+
+    // Collapsing def_resist re-balances immediately so collapsed header height is respected.
+    const [collapsedLeft, collapsedRight] = partitionCalcsWaterfallColumns(order, id => counts[id] ?? 0, ['def_resist']);
+    expect(collapsedLeft).toEqual(['def_resist', 'def_evasion']);
+    expect(collapsedRight).toEqual(['def_armour', 'def_block_suppress']);
+
+    const rows: StatBreakdownRow[] = order.flatMap(section =>
+      Array.from({ length: counts[section]! }, (_, idx): StatBreakdownRow => ({
+        ...damage,
+        section,
+        category: 'defence',
+        label: `${section}_${idx}`,
+        sources: [],
+      })),
+    );
+    const html = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
+      game, rows, locale: 'zh-CN', hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
+    }));
+    expect(html).toContain('data-testid="calcs-waterfall-col-0"');
+    expect(html).toContain('data-testid="calcs-waterfall-col-1"');
+    const col0 = html.split('data-testid="calcs-waterfall-col-0"')[1]!.split('data-testid="calcs-waterfall-col-1"')[0]!;
+    const col1 = html.split('data-testid="calcs-waterfall-col-1"')[1]!.split('</aside>')[0]!;
+    expect(col0).toContain('data-testid="calcs-section-card-def_resist"');
+    expect(col1).toContain('data-testid="calcs-section-card-def_armour"');
+    expect(col1).toContain('data-testid="calcs-section-card-def_evasion"');
+    expect(col1).toContain('data-testid="calcs-section-card-def_block_suppress"');
   });
 
   it('renders a sticky top toolbar and a three-pane left-center-right workbench layout', () => {
