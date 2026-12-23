@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.72",
+    "date": "2026-12-24",
+    "notes": {
+      "zh-CN": [
+        "校准多项 PoE 2 技能伤害计算：修正「弹幕」首击按全额伤害计算、仅对后续重复射击套用伤害折扣；修正「爆破箭」爆炸分段自动继承满蓄力层数（含品质上限加成）、蓄力耗时与每层 120% 额外火焰伤害且切换分段时不丢失箭矢层数；统一「流沙冲击」、「沙暴斩」、「角斗士的勇武」、「刃爆」、「剑挥砍」、「连环突刺」与「大漠之沙」的单个沙盘 150 毫秒独立命中频率计算与明细标注；同步加固「纯粹残暴」辅助宝石的 30% 物理伤害总增效果。",
+        "完善 PoE 2 传奇药剂「血色摇篮」（贫血药剂）与击中异常联动：支持按药剂子类型识别魔力药剂槽位与更多／更少恢复倍率，区分「近期或过去 8 秒内使用过魔力药剂」（即使无魔力回复亦生效）与「魔力药剂生效期间」，新增「血井」增益（每消耗 10 点充能获得 1% 额外物理伤害，受增益效果加成并在配置页提供消耗充能数覆写）；同时修复「击中时施加深渊损耗」及致盲等敌方击中减益对敌方抗性与属性面板的联动生效。",
+        "优化 PoE 2 角色导入与稀有装备市集检索：准确区分装备赋予的触发主动技能（如「陨坑」、「钙质碎片爆破」、「迅猛绽放」、「元素解放」）与同名辅助宝石的连接归属，多装备同名技能存在歧义时自动跳过模糊辅助连接并给出提示，同时忽略未映射的越界天赋珠宝孔索引；稀有头盔、胸甲、手套、鞋子、盾牌与法器的市集查询弹窗新增「最低符文结界」筛选条件。"
+      ],
+      "zh-TW": [
+        "校準多項 PoE 2 技能傷害計算：修正「彈幕」首擊按全額傷害計算、僅對後續重複射擊套用傷害折扣；修正「爆破箭矢」爆炸分段自動繼承滿蓄力層數（含品質上限加成）、蓄力耗時與每層 120% 額外火焰傷害且切換分段時不遺失箭矢層數；統一「沙暴衝擊」、「沙塵斬」、「角鬥士之威」、「裂地刃落」、「劍刃斬」、「裂地刺穿」與「沙丘之沙」的單個沙盤 150 毫秒獨立命中頻率計算與明細標註；同步鞏固「純粹殘暴」輔助寶石的 30% 更多物理傷害效果。",
+        "完善 PoE 2 傳奇藥劑「鮮血搖籃」（貧血藥劑）與擊中異常連動：支援依藥劑子類型辨識魔力藥劑欄位與更多／更少恢復倍率，區分「近期或過去 8 秒內使用過魔力藥劑」（即使沒有魔力恢復亦生效）與「魔力藥劑生效期間」，新增「鮮血之井」增益（每消耗 10 點充能獲得 1% 額外物理傷害，受增益效果加成並於設定頁提供消耗充能數覆寫）；同時修正「擊中時施加深淵損耗」及致盲等敵方擊中減益對敵方抗性與屬性面板的連動生效。",
+        "最佳化 PoE 2 角色匯入與稀有裝備市集查詢：準確區分裝備賦予的觸發主動技能（如「隕石坑」、「骨片爆炸」、「飛速生長」、「元素解放」）與同名輔助寶石的連接歸屬，多件裝備同名技能存在歧義時自動略過模糊輔助連接並顯示提示，同時忽略未對應的越界天賦珠寶插槽索引；稀有頭盔、胸甲、手套、鞋子、盾牌與法器的市集查詢視窗新增「最低符文結界」篩選條件。"
+      ],
+      "en": [
+        "Aligned PoE 2 skill DPS calculations for Barrage (keeping the initial attack at full damage while discounting only repeated shots), Detonating Arrow (applying the Arrow's full-charge stage cap, charge timing, and 120% extra Fire damage per stage to the Explosion part without resetting selected Arrow stages), single Sand Disc 150 ms hit intervals across Sandblast, Sand Scour, Gladiator's Prowess, Blade Plunge, Sword Slash, Perforate, and Sand of the Dunes, and Pure Brutality's 30% more Physical damage multiplier.",
+        "Added PoE 2 Cradle of Blood (Anemic Flask) and on-hit enemy condition support: recognize Mana Flasks by flask subtype, apply more/less flask recovery modifiers, distinguish recent Mana Flask use (including zero-recovery flasks) from active Mana Flask effects, calculate Bloodwell extra Physical damage per 10 charges consumed (with buff-effect scaling and an optional Configuration charge override), and propagate hit-inflicted conditions such as Abyssal Wasting and Blind to enemy resistance and stat modifiers.",
+        "Improved PoE 2 character imports and Rare Item Trade searches: keep item-granted active skills (Crater, Bone Shrapnel Explosion, Accelerated Growth, and Elemental Discharge) distinct from same-name support gems with localized warnings when duplicate item grants make links ambiguous, skip unmapped passive jewel socket indices instead of slotting into unrelated sockets, and add a Min Runic Ward filter for rare helmets, body armours, gloves, boots, shields, and foci."
+      ]
+    }
+  },
+  {
     "version": "0.9.71",
     "date": "2026-12-23",
     "notes": {

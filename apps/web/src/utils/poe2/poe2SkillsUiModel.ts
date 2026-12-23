@@ -1,4 +1,5 @@
 import type { Build, GemDefinition, GemInstance, Locale, SkillGroup } from '@webpob/core';
+import { getPoe2ItemTriggeredSkillById } from '@webpob/data';
 import { uiText } from '@webpob/i18n';
 
 export type Poe2SkillsViewMode = 'game' | 'classic';
@@ -113,7 +114,7 @@ export interface PartitionedPoe2SkillGroup {
 export function resolvePoe2CatalogGem(
   gemsCatalog: readonly GemDefinition[], gemId: string,
 ): GemDefinition | undefined {
-  return gemIndex(gemsCatalog).get(gemId);
+  return gemIndex(gemsCatalog).get(gemId) ?? getPoe2ItemTriggeredSkillById(gemId);
 }
 
 export function partitionPoe2SkillGroupGems(
@@ -123,7 +124,7 @@ export function partitionPoe2SkillGroupGems(
   const actives: PartitionedPoe2SkillGem[] = [];
   const supports: PartitionedPoe2SkillGem[] = [];
   group.gems.forEach((instance, index) => {
-    const def = byId.get(instance.gemId);
+    const def = byId.get(instance.gemId) ?? getPoe2ItemTriggeredSkillById(instance.gemId);
     if (def?.category === 'active') actives.push({ instance, def, index });
     if (def?.category === 'support') supports.push({ instance, def, index });
   });

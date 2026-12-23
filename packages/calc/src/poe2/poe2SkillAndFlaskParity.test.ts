@@ -249,3 +249,41 @@ describe('PoE 2 conditions inflicted on hit', () => {
     }
   });
 });
+
+describe('PoE 2 item-only triggered active skills sharing support names (#3039)', () => {
+  it.each([
+    ['TriggeredCraterFromEnduranceChargePlayer', 'Crater', '陨坑', '隕石坑'],
+    ['TriggeredBoneShrapnelOnPinPlayer', 'Bone Shrapnel Explosion', '钙质碎片爆破', '骨片爆炸'],
+    ['TriggeredAcceleratedGrowthOnDrenchPlayer', 'Accelerated Growth', '迅猛绽放', '飛速生長'],
+    ['TriggeredElementalDischargeOnConsumeIgnitePlayer', 'Elemental Discharge', '元素解放', '元素解放'],
+  ] as const)('evaluates %s on weapon set 2 with localized display names and finite average damage', (skillId, en, zh, zhTw) => {
+    const build = createEmptyBuild('poe2');
+    build.activeWeaponSet = 2;
+    build.items = { swapHammer: parseItemText('Rarity: NORMAL\nFortified Hammer\nImplicits: 0', 'poe2')! };
+    build.equipped = { 'Weapon 1 Swap': 'swapHammer' };
+    build.skills = [{
+      id: 'swap-grant',
+      label: en,
+      enabled: true,
+      slot: 'Weapon 1 Swap',
+      weaponSets: [2],
+      source: 'Item:Weapon 1 Swap:Fortified Hammer',
+      gems: [
+        { instanceId: 'g1', gemId: skillId, skillIdAttr: skillId, fromItem: true, level: 18, quality: 0, enabled: true },
+        { instanceId: 's1', gemId: 'poe2_executesupportthree', level: 1, quality: 0, enabled: true },
+        { instanceId: 's2', gemId: 'poe2_cooldownrecoverysupporttwo', level: 1, quality: 0, enabled: true },
+      ],
+    }];
+    build.mainSkillGroupId = 'swap-grant';
+    const def = getGemById('poe2', skillId)!;
+    expect(def.category).toBe('active');
+    expect(def.internalOnly).toBe(true);
+    expect(def.name).toEqual({ en, zh, zhTw });
+
+    const out = calculateBuild(build).offence;
+    expect(out.mainSkillName).toEqual({ en, zh, zhTw });
+    expect(Boolean(out.showAverage)).toBe(def.cooldown === undefined);
+    expect(out.averageHit).toBeGreaterThan(0);
+    expect(out.totalDps).toBeGreaterThan(0);
+  });
+});

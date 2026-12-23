@@ -1370,7 +1370,7 @@ export function SkillsTab() {
       if (!group.enabled) continue;
       const hasActive = group.gems.some((gi) => {
         if (!gi.enabled) return false;
-        const def = gemsCatalog.find((g) => g.id === gi.gemId);
+        const def = gemsCatalog.find((g) => g.id === gi.gemId) ?? getGemById(build.game, gi.gemId, build.tree.treeVersion);
         return Boolean(def && def.category === 'active' && !def.isAuraOrBuff);
       });
       if (!hasActive) continue;
@@ -1425,7 +1425,7 @@ export function SkillsTab() {
     const target = build.skills.find((g) => g.id === groupId);
     if (!target) return;
     for (const gemInst of target.gems) {
-      const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
+      const def = gemsCatalog.find((g) => g.id === gemInst.gemId) ?? getGemById(build.game, gemInst.gemId, build.tree.treeVersion);
       updateGem(groupId, gemInst.instanceId, resolveGemPresetTarget(def, build.game, preset));
     }
   };
@@ -1770,7 +1770,7 @@ export function SkillsTab() {
         {build.skills.map((group, idx) => {
           const isMain = group.id === build.mainSkillGroupId;
           const activeInGroup = enumerateGroupActiveSkills(build.game, group,
-            id => gemsCatalog.find(g => g.id === id || g.altIds?.includes(id)))
+            id => gemsCatalog.find(g => g.id === id || g.altIds?.includes(id)) ?? getGemById(build.game, id, build.tree.treeVersion))
             .filter(({ inst, def }) => !def.isAuraOrBuff || (build.game === 'poe2' && /^poe2_(?:summon|bind|tame)(?:spectre|beast)$/i.test(inst.gemId)));
           const selectedActiveEntry = activeInGroup.length > 0
             ? activeInGroup[Math.max(0, Math.min(activeInGroup.length - 1, (group.mainActiveSkillIndex ?? 1) - 1))]
@@ -1796,7 +1796,7 @@ export function SkillsTab() {
                 Boolean(x.def && x.def.category === 'support'),
             );
           const hasActiveGemInGroup = gems ? Boolean(primary) : group.gems.some((gi) => {
-            const def = gemsCatalog.find((g) => g.id === gi.gemId);
+            const def = gemsCatalog.find((g) => g.id === gi.gemId) ?? getGemById(build.game, gi.gemId, build.tree.treeVersion);
             return def?.category === 'active';
           });
           const supportAnalysis = analyzeSkillGroupSupportStatus(build, group, gemsCatalog, locale);
@@ -2661,7 +2661,7 @@ export function SkillsTab() {
               {/* Gems List */}
               <div className="space-y-1.5">
                 {group.gems.map((gemInst) => {
-                  const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
+                  const def = gemsCatalog.find((g) => g.id === gemInst.gemId) ?? getGemById(build.game, gemInst.gemId, build.tree.treeVersion);
                   if (!def) return null;
                   const statLines = getLocalizedGemStatLines(def, locale, build.game);
                   const spectreKind = getSpectreSelectorKind(def);

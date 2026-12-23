@@ -1,6 +1,7 @@
 import { KeywordFlag, ModFlag, type GameId, type GemDefinition, type Locale } from '@webpob/core';
 import { registerGemNameLookup, toTraditionalZh } from '@webpob/i18n';
 import { getLocaleOverlay } from './localeOverlay.js';
+import { getPoe2ItemTriggeredSkillById } from './poe2/poe2ItemTriggeredSkills.js';
 import { POE1_SPECTRE_CATALOG, findSpectreCompanionEntry } from './spectreCatalog.js';
 import { getLatestTreeVersion, normalizeTreeVersion } from './trees.js';
 
@@ -1176,6 +1177,8 @@ export function getGemById(game: GameId, gemId: string, treeVersion?: string): G
     if (aliasTarget) {
       return index.byId.get(aliasTarget) ?? lookupGemInIndex(index, aliasTarget);
     }
+    const itemTriggered = getPoe2ItemTriggeredSkillById(lower) ?? getPoe2ItemTriggeredSkillById(tail);
+    if (itemTriggered) return itemTriggered;
   }
   return undefined;
 }

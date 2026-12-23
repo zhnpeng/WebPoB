@@ -8,6 +8,7 @@ import {
   type CompatibleSupportsResult,
   type SkillGemDef,
 } from '@webpob/calc';
+import { getPoe2ItemTriggeredSkillById } from '@webpob/data';
 import { localizeText, uiText } from '@webpob/i18n';
 import { formatSkillGroupLabel } from './buildDisplayLabels';
 
@@ -147,7 +148,13 @@ export function analyzeSkillGroupSupportStatus(
         build.game === 'poe2'
           ? (resolveBoundPoe2SummonGemId(instance) ?? instance.gemId)
           : instance.gemId;
-      return { instance, def: gemById.get(resolvedId) ?? gemById.get(instance.gemId) };
+      return {
+        instance,
+        def:
+          gemById.get(resolvedId) ??
+          gemById.get(instance.gemId) ??
+          (build.game === 'poe2' ? getPoe2ItemTriggeredSkillById(instance.gemId) : undefined),
+      };
     })
     .filter(
       (entry): entry is { instance: GemInstance; def: GemDefinition } =>

@@ -23,6 +23,7 @@ import { plannerText } from './PlannerDialog';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
 import { getDisplayItemModEntries, type Build, type GameId, type Locale, type PassiveTreeData, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
+  getBaseItemStats,
   getGemsForGame,
   getRuleset,
   getTreeForGame,
@@ -203,6 +204,7 @@ export function matchesUniqueSlotFilter(
   if (slotFilter === 'ALL') return true;
   if (entrySlot === slotFilter) return true;
   if (isRingEquipmentSlot(slotFilter) && isRingEquipmentSlot(entrySlot)) return true;
+  if (slotFilter.startsWith('Flask ') && entrySlot.startsWith('Flask ')) return true;
   if (slotFilter.startsWith('Charm ') && entrySlot.startsWith('Charm ')) return true;
   if (slotFilter === 'Weapon 2' && entrySlot === 'Weapon 1' && allowWeaponInOffhand) return true;
   return false;
@@ -541,8 +543,21 @@ export function ItemsTab() {
     if (itemSlotType === 'Ring 1') {
       return resolveRingTargetEquipSlot(build, preferredSlot);
     }
-    if (itemSlotType === 'Flask 1' && preferredSlot.startsWith('Flask ')) {
-      return preferredSlot;
+    if (itemSlotType === 'Flask 1' || itemSlotType === 'Flask 2') {
+      if (build.game === 'poe2') {
+        const base = getBaseItemStats(item.baseName, 0, 'poe2');
+        const tags = base?.tags ?? base?.craftTags;
+        const hint = `${item.baseName} ${item.baseNameZh ?? ''} ${item.baseNameZhTw ?? ''} ${item.name}`;
+        if (base?.subType === 'Mana' || tags?.includes('mana_flask') || /\b(?:Anemic|Mana)\s+Flask\b|魔力药剂|魔力藥劑|贫血药剂|貧血藥劑/i.test(hint)) {
+          return 'Flask 2';
+        }
+        if (base?.subType === 'Life' || tags?.includes('life_flask') || /\bLife\s+Flask\b|生命药剂|生命藥劑/i.test(hint)) {
+          return 'Flask 1';
+        }
+        return preferredSlot === 'Flask 2' ? 'Flask 2' : 'Flask 1';
+      }
+      if (preferredSlot.startsWith('Flask ')) return preferredSlot;
+      return itemSlotType;
     }
     if (itemSlotType === 'Charm 1' && preferredSlot.startsWith('Charm ')) {
       return preferredSlot;

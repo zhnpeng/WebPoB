@@ -1131,7 +1131,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         slot = nextFreeSlot(['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'], usedCharmSlots);
       } else if (rawBaseZh.includes('生命') || /Life/i.test(rawBaseZh)) {
         slot = nextFreeSlot(['Flask 1', 'Flask 2'], usedFlaskSlots);
-      } else if (rawBaseZh.includes('魔力') || /Mana/i.test(rawBaseZh)) {
+      } else if (rawBaseZh.includes('魔力') || rawBaseZh.includes('贫血') || rawBaseZh.includes('貧血') || /(?:Mana|Anemic)/i.test(rawBaseZh)) {
         slot = nextFreeSlot(['Flask 2', 'Flask 1'], usedFlaskSlots);
       } else {
         slot = nextFreeSlot(['Flask 1', 'Flask 2'], usedFlaskSlots);

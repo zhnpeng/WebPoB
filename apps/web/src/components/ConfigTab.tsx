@@ -1816,6 +1816,21 @@ export function ConfigTab() {
                 <span className="min-w-0 break-words">{uiText(locale, '过去 8 秒内使用过魔力药剂', 'Used Mana Flask in past 8s', '過去 8 秒內使用過魔力藥劑')}</span>
               </label>
             )}
+            {build.game === 'poe2' && isVisible('bloodwellChargesConsumed') && (
+              <label className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{uiText(locale, '血井消耗的药剂充能数', 'Flask charges consumed for Bloodwell', '鮮血之井消耗的藥劑充能數')}</span>
+                <input type="number" min={0} step={1} data-testid="config-bloodwellChargesConsumed"
+                  placeholder={uiText(locale, '满充能', 'max', '滿充能')}
+                  value={raw.bloodwellChargesConsumed !== undefined && raw.bloodwellChargesConsumed !== '' ? nonNegativeInteger(raw.bloodwellChargesConsumed) : ''}
+                  onChange={e => {
+                    const next = { ...raw };
+                    if (e.target.value === '') delete next.bloodwellChargesConsumed;
+                    else next.bloodwellChargesConsumed = nonNegativeInteger(e.target.value);
+                    updateConfig({ rawInputs: next });
+                  }}
+                  className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
             {build.game === 'poe2' && isVisible('multiplierBoltsReloadedPer4Seconds') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '过去 4 秒重装弩矢数（覆写）', '# Bolts reloaded past 4s', '過去 4 秒裝填弩箭數（覆寫）')}</span>

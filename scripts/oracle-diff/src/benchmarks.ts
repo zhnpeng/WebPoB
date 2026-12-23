@@ -9784,3 +9784,59 @@ Flamberge
 </PathOfBuilding2>`,
   });
 }
+
+ORACLE_BENCHMARKS.push({
+  id: 'poe2_v1_barrage_cradle_of_blood_wasting',
+  title: 'PoE 2 1.0 — Barrage repeats + Cradle of Blood (Bloodwell 30 charges) + Abyssal Wasting on hit',
+  game: 'poe2',
+  xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrowPlayer" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemBarrage" skillId="BarragePlayer" nameSpec="Barrage" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: MAGIC
+Heavy Shortbow
+Implicits: 0
+Adds 40 to 80 Physical Damage to Attacks
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Cradle of Blood
+Anemic Flask
+Quality: 0
+Implicits: 0
+No Mana Recovery
+200% increased maximum Charges
+Requires no charge to use
+Consumes all charges when used to grant Bloodwell for 10 seconds
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Flask 2" itemId="2" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="useFrenzyCharges" boolean="true"/>
+    <Input name="overrideFrenzyCharges" number="3"/>
+    <Input name="bloodwellChargesConsumed" number="30"/>
+    <Input name="enemyLightningResist" number="0"/>
+    <Input name="enemyPhysicalDamageReduction" number="0"/>
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyEvasion" number="0"/>
+    <Input name="customMods" string="Your Hits can&apos;t be Evaded
+Never deal Critical Hits
+20% increased Damage during any Mana Flask Effect
+25% increased Damage if you&apos;ve used a Mana Flask in the past 8 seconds
+Inflict Abyssal Wasting on Hit
+Abyssal Wasting also applies -20% to Lightning Resistance"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+});

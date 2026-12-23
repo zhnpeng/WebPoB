@@ -1277,4 +1277,38 @@ describe('ConfigTab & configRelevance Chinese label hygiene', () => {
       }
     },
   );
+
+  it('reveals PoE 2 Bloodwell charges control when Cradle of Blood / Bloodwell is equipped or customized', () => {
+    const build = createEmptyBuild('poe2');
+    expect(analyzeConfigRelevance(build, null).byId.bloodwellChargesConsumed?.visible).toBe(false);
+
+    build.items.mana = {
+      id: 'mana',
+      name: 'Cradle of Blood',
+      baseName: 'Anemic Flask',
+      rarity: 'UNIQUE',
+      quality: 0,
+      slotType: 'Flask 2',
+      implicits: [],
+      explicits: ['Consumes all charges when used to grant Bloodwell for 10 seconds'],
+    };
+    build.equipped['Flask 2'] = 'mana';
+    const relevant = analyzeConfigRelevance(build, null).byId.bloodwellChargesConsumed;
+    expect(relevant).toMatchObject({
+      relevant: true,
+      visible: true,
+      labelEn: 'Flask charges consumed for Bloodwell',
+      labelZhCn: '血井消耗的药剂充能数',
+      labelZhTw: '鮮血之井消耗的藥劑充能數',
+    });
+
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      mockStore.locale = locale;
+      mockStore.build = build;
+      mockStore.calc = calculateBuild(build);
+      const html = renderToStaticMarkup(createElement(ConfigTab));
+      expect(html).toContain('data-testid="config-bloodwellChargesConsumed"');
+      if (locale !== 'en') expect(html).not.toContain('Flask charges consumed for Bloodwell');
+    }
+  });
 });

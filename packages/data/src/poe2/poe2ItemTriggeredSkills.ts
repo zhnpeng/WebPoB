@@ -1,0 +1,382 @@
+import {
+  KeywordFlag,
+  ModFlag,
+  type CompiledGemMod,
+  type DamageType,
+  type GemDefinition,
+} from '@webpob/core';
+
+type HydratedLevelScaling = NonNullable<GemDefinition['levelScaling']>;
+
+const CRATER_MULTIPLIERS = [
+  35, 38, 42, 46, 50, 54, 57, 61, 64, 67,
+  70, 74, 78, 81, 86, 90, 94, 99, 104, 109,
+  115, 120, 126, 133, 139, 146, 154, 161, 169, 178,
+  187, 196, 206, 216, 227, 238, 250, 263, 276, 290,
+] as const;
+
+const BONE_SHRAPNEL_EXPLOSION_PHYSICAL: ReadonlyArray<readonly [number, number]> = [
+  [8, 12], [11, 17], [16, 25], [22, 33], [29, 43],
+  [36, 54], [45, 67], [55, 82], [66, 99], [79, 118],
+  [94, 141], [111, 166], [130, 195], [152, 228], [178, 266],
+  [207, 310], [241, 361], [279, 419], [324, 486], [376, 563],
+  [435, 653], [504, 756], [584, 876], [677, 1015], [785, 1177],
+  [910, 1365], [1056, 1584], [1226, 1839], [1424, 2137], [1657, 2485],
+  [1929, 2893], [2248, 3372], [2623, 3934], [3064, 4596], [3584, 5376],
+  [4198, 6296], [4923, 7384], [5782, 8673], [6800, 10201], [8011, 12016],
+];
+
+const ACCELERATED_GROWTH_PHYSICAL: ReadonlyArray<readonly [number, number]> = [
+  [5, 7], [7, 10], [10, 15], [13, 20], [17, 26],
+  [22, 33], [27, 40], [33, 49], [40, 59], [47, 71],
+  [56, 84], [66, 100], [78, 117], [91, 137], [107, 160],
+  [124, 186], [144, 216], [168, 251], [194, 292], [225, 338],
+  [261, 392], [303, 454], [351, 526], [406, 609], [471, 706],
+  [546, 819], [633, 950], [735, 1103], [855, 1282], [994, 1491],
+  [1157, 1736], [1349, 2023], [1574, 2361], [1838, 2758], [2150, 3226],
+  [2519, 3778], [2954, 4431], [3469, 5204], [4080, 6120], [4806, 7209],
+];
+
+const ELEMENTAL_DISCHARGE_DAMAGE: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
+  [6, 9, 1, 15, 16, 23],
+  [9, 14, 1, 21, 23, 34],
+  [13, 20, 2, 31, 33, 49],
+  [18, 27, 2, 42, 44, 66],
+  [23, 34, 3, 55, 57, 86],
+  [29, 44, 4, 69, 73, 109],
+  [36, 54, 4, 85, 90, 135],
+  [44, 66, 5, 104, 110, 164],
+  [53, 79, 7, 125, 132, 198],
+  [63, 95, 8, 150, 158, 237],
+  [75, 112, 9, 178, 187, 281],
+  [88, 133, 11, 210, 221, 332],
+  [104, 156, 13, 247, 260, 390],
+  [122, 183, 15, 289, 304, 456],
+  [142, 213, 18, 337, 355, 533],
+  [165, 248, 21, 393, 414, 621],
+  [192, 289, 24, 457, 481, 722],
+  [223, 335, 28, 531, 559, 838],
+  [259, 389, 32, 616, 648, 972],
+  [301, 451, 38, 714, 751, 1127],
+  [348, 522, 44, 827, 871, 1306],
+  [403, 605, 50, 958, 1009, 1513],
+  [467, 701, 58, 1110, 1168, 1753],
+  [542, 812, 68, 1286, 1354, 2031],
+  [628, 942, 78, 1491, 1569, 2354],
+  [728, 1092, 91, 1729, 1820, 2729],
+  [845, 1267, 106, 2006, 2111, 3167],
+  [981, 1471, 123, 2329, 2452, 3677],
+  [1140, 1709, 142, 2706, 2849, 4273],
+  [1325, 1988, 166, 3148, 3313, 4970],
+  [1543, 2315, 193, 3665, 3858, 5786],
+  [1798, 2698, 225, 4271, 4496, 6744],
+  [2098, 3148, 262, 4984, 5246, 7869],
+  [2451, 3677, 306, 5822, 6128, 9192],
+  [2867, 4301, 358, 6810, 7168, 10752],
+  [3358, 5037, 420, 7975, 8395, 12593],
+  [3938, 5908, 492, 9354, 9846, 14769],
+  [4625, 6938, 578, 10985, 11564, 17346],
+  [5440, 8161, 680, 12921, 13601, 20401],
+  [6408, 9613, 801, 15220, 16021, 24032],
+];
+
+function buildMultiplierLevels(multipliers: readonly number[]): HydratedLevelScaling {
+  const levels: HydratedLevelScaling = {};
+  multipliers.forEach((pct, index) => {
+    levels[index + 1] = {
+      attackDamageMultiplierPct: pct,
+      damageEffectivenessPct: pct,
+      skillData: { BaseMultiplier: pct / 100, showAverage: 1 },
+    };
+  });
+  return levels;
+}
+
+function buildSingleDamageLevels(
+  damageType: DamageType,
+  rows: ReadonlyArray<readonly [number, number]>,
+  critChance: number,
+): HydratedLevelScaling {
+  const levels: HydratedLevelScaling = {};
+  rows.forEach(([min, max], index) => {
+    levels[index + 1] = {
+      baseDamage: { [damageType]: [min, max] },
+      skillData: { [`${damageType}Min`]: min, [`${damageType}Max`]: max, CritChance: critChance, showAverage: 1 },
+    };
+  });
+  return levels;
+}
+
+function buildElementalDischargeLevels(): HydratedLevelScaling {
+  const levels: HydratedLevelScaling = {};
+  ELEMENTAL_DISCHARGE_DAMAGE.forEach(([fMin, fMax, lMin, lMax, cMin, cMax], index) => {
+    levels[index + 1] = {
+      baseDamage: { Fire: [fMin, fMax], Lightning: [lMin, lMax], Cold: [cMin, cMax] },
+      skillData: {
+        FireMin: fMin,
+        FireMax: fMax,
+        LightningMin: lMin,
+        LightningMax: lMax,
+        ColdMin: cMin,
+        ColdMax: cMax,
+        CritChance: 10,
+        cooldown: 1,
+        storedUses: 1,
+        showAverage: 1,
+      },
+    };
+  });
+  return levels;
+}
+
+const CRATER_MODS: CompiledGemMod[] = [
+  { name: 'SkillPhysicalDamageConvertToFire', type: 'BASE', value: 80, flags: 0, keywordFlags: 0 },
+];
+
+const BONE_SHRAPNEL_MODS: CompiledGemMod[] = [
+  { name: 'CannotPin', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 },
+  {
+    name: 'Damage',
+    type: 'MORE',
+    value: 100,
+    flags: 0,
+    keywordFlags: 0,
+    tags: [{ type: 'ActorCondition', actor: 'enemy', var: 'Unique' }],
+  },
+];
+
+const ELEMENTAL_DISCHARGE_MODS: CompiledGemMod[] = [
+  { name: 'DealNoPhysical', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 },
+  { name: 'DealNoChaos', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 },
+];
+
+/**
+ * Hidden `fromItem = true` PoE 2 active skills from `Data/Skills/other.lua` that share a display
+ * name with a support gem and have no standalone skill-gem entry in `poe2-gems.json`.
+ * Kept separate from `getGemsForGame('poe2')` so public gem pickers and catalog counts stay intact,
+ * while `getGemById('poe2', skillId)`, Skills UI, and `calculateBuild` resolve them natively.
+ */
+export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
+  {
+    id: 'TriggeredCraterFromEnduranceChargePlayer',
+    altIds: [
+      'TriggeredCraterFromEnduranceCharge',
+      'poe2_triggeredcraterfromendurancecharge',
+      'poe2_triggeredcraterfromendurancechargeplayer',
+    ],
+    grantedEffectId: 'TriggeredCraterFromEnduranceChargePlayer',
+    internalOnly: true,
+    uniqueTriggered: true,
+    name: { en: 'Crater', zh: '陨坑', zhTw: '隕石坑' },
+    category: 'active',
+    game: 'poe2',
+    color: 'white',
+    tags: ['area', 'attack', 'duration', 'fire', 'grants_active_skill', 'melee', 'trigger'],
+    skillTypes: [
+      'Area',
+      'Attack',
+      'AttackInPlace',
+      'CreatesFissure',
+      'Duration',
+      'Fire',
+      'Hit',
+      'InbuiltTrigger',
+      'Limit',
+      'Melee',
+      'Triggerable',
+      'Triggered',
+    ],
+    modFlags: ModFlag.Attack | ModFlag.Hit | ModFlag.Melee | ModFlag.Area,
+    keywordFlags: KeywordFlag.Attack | KeywordFlag.Hit | KeywordFlag.Fire,
+    isAuraOrBuff: false,
+    attackDamageMultiplierPct: 109,
+    damageEffectivenessPct: 109,
+    attackSpeedMultiplier: 1,
+    manaCost: 0,
+    stats: ['80% of Physical Damage Converted to Fire Damage'],
+    statsZh: ['80% 的物理伤害转化为火焰伤害'],
+    statsZhTw: ['80% 物理傷害轉換為火焰傷害'],
+    compiledMods: CRATER_MODS,
+    skillData: { BaseMultiplier: 1.09, radius: 15, duration: 10, fromItem: 1, showAverage: 1 },
+    levelScaling: buildMultiplierLevels(CRATER_MULTIPLIERS),
+    gemType: 'Skill',
+    gemClasses: [],
+  },
+  {
+    id: 'TriggeredBoneShrapnelOnPinPlayer',
+    altIds: [
+      'TriggeredBoneShrapnelOnPin',
+      'poe2_triggeredboneshrapnelonpin',
+      'poe2_triggeredboneshrapnelonpinplayer',
+    ],
+    grantedEffectId: 'TriggeredBoneShrapnelOnPinPlayer',
+    internalOnly: true,
+    uniqueTriggered: true,
+    name: { en: 'Bone Shrapnel Explosion', zh: '钙质碎片爆破', zhTw: '骨片爆炸' },
+    category: 'active',
+    game: 'poe2',
+    color: 'white',
+    tags: ['area', 'grants_active_skill', 'physical', 'spell', 'trigger'],
+    skillTypes: [
+      'Area',
+      'AttackInPlace',
+      'Hit',
+      'InbuiltTrigger',
+      'Physical',
+      'Spell',
+      'Triggerable',
+      'Triggered',
+    ],
+    modFlags: ModFlag.Spell | ModFlag.Hit | ModFlag.Area,
+    keywordFlags: KeywordFlag.Spell | KeywordFlag.Hit | KeywordFlag.Physical,
+    isAuraOrBuff: false,
+    baseDamage: { Physical: [376, 563] },
+    damageEffectivenessPct: 100,
+    castTime: 1,
+    baseCritChance: 13,
+    manaCost: 0,
+    stats: ['Deals 376 to 563 Physical Damage', '100% more Damage against Unique Enemies', 'Cannot Pin'],
+    statsZh: ['造成 376 - 563 物理伤害', '对传奇敌人造成的伤害总增 100%', '无法钉身'],
+    statsZhTw: ['造成 376 至 563 物理傷害', '對傳奇敵人造成 100% 更多傷害', '無法釘身'],
+    compiledMods: BONE_SHRAPNEL_MODS,
+    skillData: { PhysicalMin: 376, PhysicalMax: 563, CritChance: 13, radius: 22, fromItem: 1, showAverage: 1 },
+    levelScaling: buildSingleDamageLevels('Physical', BONE_SHRAPNEL_EXPLOSION_PHYSICAL, 13),
+    gemType: 'Skill',
+    gemClasses: [],
+  },
+  {
+    id: 'TriggeredAcceleratedGrowthOnDrenchPlayer',
+    altIds: [
+      'TriggeredAcceleratedGrowthOnDrench',
+      'poe2_triggeredacceleratedgrowthondrench',
+      'poe2_triggeredacceleratedgrowthondrenchplayer',
+    ],
+    grantedEffectId: 'TriggeredAcceleratedGrowthOnDrenchPlayer',
+    internalOnly: true,
+    uniqueTriggered: true,
+    name: { en: 'Accelerated Growth', zh: '迅猛绽放', zhTw: '飛速生長' },
+    category: 'active',
+    game: 'poe2',
+    color: 'white',
+    tags: ['area', 'grants_active_skill', 'physical', 'spell', 'trigger'],
+    skillTypes: [
+      'Area',
+      'AttackInPlace',
+      'Hit',
+      'InbuiltTrigger',
+      'Physical',
+      'Spell',
+      'Triggerable',
+      'Triggered',
+    ],
+    modFlags: ModFlag.Spell | ModFlag.Hit | ModFlag.Area,
+    keywordFlags: KeywordFlag.Spell | KeywordFlag.Hit | KeywordFlag.Physical,
+    isAuraOrBuff: false,
+    baseDamage: { Physical: [225, 338] },
+    damageEffectivenessPct: 100,
+    castTime: 1,
+    baseCritChance: 10,
+    manaCost: 0,
+    stats: ['Deals 225 to 338 Physical Damage'],
+    statsZh: ['造成 225 - 338 物理伤害'],
+    statsZhTw: ['造成 225 至 338 物理傷害'],
+    skillData: {
+      PhysicalMin: 225,
+      PhysicalMax: 338,
+      CritChance: 10,
+      radius: 25,
+      radiusSecondary: 20,
+      fromItem: 1,
+      showAverage: 1,
+    },
+    levelScaling: buildSingleDamageLevels('Physical', ACCELERATED_GROWTH_PHYSICAL, 10),
+    gemType: 'Skill',
+    gemClasses: [],
+  },
+  {
+    id: 'TriggeredElementalDischargeOnConsumeIgnitePlayer',
+    altIds: [
+      'TriggeredElementalDischargeOnConsumeIgnite',
+      'poe2_triggeredelementaldischargeonconsumeignite',
+      'poe2_triggeredelementaldischargeonconsumeigniteplayer',
+    ],
+    grantedEffectId: 'TriggeredElementalDischargeOnConsumeIgnitePlayer',
+    internalOnly: true,
+    uniqueTriggered: true,
+    name: { en: 'Elemental Discharge', zh: '元素解放', zhTw: '元素解放' },
+    category: 'active',
+    game: 'poe2',
+    color: 'white',
+    tags: ['area', 'cold', 'fire', 'grants_active_skill', 'lightning', 'spell', 'trigger'],
+    skillTypes: [
+      'Area',
+      'AttackInPlace',
+      'Cooldown',
+      'Fire',
+      'Hit',
+      'InbuiltTrigger',
+      'Spell',
+      'Triggerable',
+      'Triggered',
+    ],
+    modFlags: ModFlag.Spell | ModFlag.Hit | ModFlag.Area,
+    keywordFlags:
+      KeywordFlag.Spell | KeywordFlag.Hit | KeywordFlag.Fire | KeywordFlag.Cold | KeywordFlag.Lightning,
+    isAuraOrBuff: false,
+    baseDamage: { Fire: [301, 451], Lightning: [38, 714], Cold: [751, 1127] },
+    damageEffectivenessPct: 100,
+    castTime: 1,
+    cooldown: 1,
+    baseCritChance: 10,
+    manaCost: 0,
+    stats: [
+      'Deals 301 to 451 Fire Damage',
+      'Deals 38 to 714 Lightning Damage',
+      'Deals 751 to 1127 Cold Damage',
+    ],
+    statsZh: [
+      '造成 301 - 451 火焰伤害',
+      '造成 38 - 714 闪电伤害',
+      '造成 751 - 1127 冰霜伤害',
+    ],
+    statsZhTw: [
+      '造成 301 至 451 火焰傷害',
+      '造成 38 至 714 閃電傷害',
+      '造成 751 至 1127 冰冷傷害',
+    ],
+    compiledMods: ELEMENTAL_DISCHARGE_MODS,
+    skillData: {
+      FireMin: 301,
+      FireMax: 451,
+      LightningMin: 38,
+      LightningMax: 714,
+      ColdMin: 751,
+      ColdMax: 1127,
+      CritChance: 10,
+      cooldown: 1,
+      storedUses: 1,
+      radius: 20,
+      fromItem: 1,
+      showAverage: 1,
+    },
+    levelScaling: buildElementalDischargeLevels(),
+    gemType: 'Skill',
+    gemClasses: [],
+  },
+];
+
+const POE2_ITEM_TRIGGERED_BY_KEY: ReadonlyMap<string, GemDefinition> = (() => {
+  const map = new Map<string, GemDefinition>();
+  for (const skill of POE2_ITEM_TRIGGERED_SKILLS) {
+    map.set(skill.id.toLowerCase(), skill);
+    for (const alt of skill.altIds ?? []) {
+      map.set(alt.toLowerCase(), skill);
+    }
+  }
+  return map;
+})();
+
+export function getPoe2ItemTriggeredSkillById(gemId: string): GemDefinition | undefined {
+  const key = gemId.trim().toLowerCase();
+  return key ? POE2_ITEM_TRIGGERED_BY_KEY.get(key) : undefined;
+}

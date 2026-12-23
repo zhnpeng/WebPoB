@@ -990,7 +990,7 @@ export function inferItemTradeCategory(
   const hint = `${item.baseName ?? ''} ${item.baseNameZh ?? ''} ${item.baseNameZhTw ?? ''} ${item.name ?? ''}`;
   const flaskCategory = () => {
     if (/\blife\s+flask\b|生命药剂|生命藥劑/i.test(hint)) return 'flask.life';
-    if (/\bmana\s+flask\b|魔力药剂|魔力藥劑/i.test(hint)) return 'flask.mana';
+    if (/\b(?:mana|anemic)\s+flask\b|魔力药剂|魔力藥劑|贫血药剂|貧血藥劑/i.test(hint)) return 'flask.mana';
     return 'flask';
   };
   if (slot) {

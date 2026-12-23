@@ -56,6 +56,7 @@ describe('itemTradeAffixQuery (Rare/Magic item affix-based Trade search)', () =>
     ['Greater Life Flask', 'flask.life'], ['Greater Mana Flask', 'flask.mana'],
     ['大型生命药剂', 'flask.life'], ['大型生命藥劑', 'flask.life'],
     ['大型魔力药剂', 'flask.mana'], ['大型魔力藥劑', 'flask.mana'],
+    ['Anemic Flask', 'flask.mana'], ['贫血药剂', 'flask.mana'], ['貧血藥劑', 'flask.mana'],
     ['Quicksilver Flask', 'flask'], ['Hybrid Flask', 'flask'], ['Unknown', 'flask'],
   ])('refines flask %s to %s for both games', (baseName, expected) => {
     for (const game of ['poe1', 'poe2'] as const) {

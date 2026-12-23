@@ -357,4 +357,39 @@ describe('PoE 2 Skills game view', () => {
     expect(store.updateGem).toHaveBeenCalledWith('meta', 'fb2', { level: 20 });
     expect(caseB.find('socketed-gem-row')).toHaveLength(2);
   });
+
+  it.each([
+    ['TriggeredCraterFromEnduranceChargePlayer', 'Crater', '陨坑', '隕石坑'],
+    ['TriggeredBoneShrapnelOnPinPlayer', 'Bone Shrapnel Explosion', '钙质碎片爆破', '骨片爆炸'],
+    ['TriggeredAcceleratedGrowthOnDrenchPlayer', 'Accelerated Growth', '迅猛绽放', '飛速生長'],
+    ['TriggeredElementalDischargeOnConsumeIgnitePlayer', 'Elemental Discharge', '元素解放', '元素解放'],
+  ] as const)('renders item-only triggered skill %s with localized labels in both PoE 2 views', (skillId, en, zhCn, zhTw) => {
+    store.build.skills = [{
+      id: 'item-grant',
+      label: '',
+      enabled: true,
+      slot: 'Weapon 1 Swap',
+      weaponSets: [2],
+      source: 'Item:Weapon 1 Swap:Fortified Hammer',
+      gems: [
+        { gemId: skillId, skillIdAttr: skillId, fromItem: true, instanceId: 'g1', level: 18, quality: 0, enabled: true },
+        { gemId: support.id, instanceId: 's1', level: 1, quality: 0, enabled: true },
+      ],
+    }];
+    for (const [locale, expectedName] of [['en', en], ['zh-CN', zhCn], ['zh-TW', zhTw]] as const) {
+      store.locale = locale;
+      storage.set(POE2_SKILLS_VIEW_STORAGE_KEY, 'game');
+      const gameView = render();
+      const gameText = text(gameView.all[0]);
+      expect(gameText).toContain(expectedName);
+      expect(gameText).not.toContain(skillId);
+
+      storage.set(POE2_SKILLS_VIEW_STORAGE_KEY, 'classic');
+      const classicView = render();
+      const classicText = text(classicView.all[0]);
+      expect(classicView.find('socketed-gem-row')).toHaveLength(2);
+      expect(classicText).toContain(expectedName);
+      expect(classicText).not.toContain(skillId);
+    }
+  });
 });

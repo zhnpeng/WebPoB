@@ -1422,6 +1422,13 @@ export function analyzeConfigRelevance(
     isCustomized: Boolean(raw.conditionUsedManaFlaskInPast8Sec),
   });
   pushControl({
+    id: 'bloodwellChargesConsumed', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Flask charges consumed for Bloodwell', labelZhCn: '血井消耗的药剂充能数', labelZhTw: '鮮血之井消耗的藥劑充能數',
+    keywords: ['bloodwell', 'cradle of blood', 'anemic flask', '血井', '鮮血之井', '血色摇篮', '鮮血搖籃', '贫血药剂', '貧血藥劑'],
+    mechanicallyRelevant: /\bbloodwell\b|cradle\s+of\s+blood|血井|鮮血之井|血色摇篮|鮮血搖籃/.test(sig.corpus),
+    isCustomized: raw.bloodwellChargesConsumed !== undefined && raw.bloodwellChargesConsumed !== '',
+  });
+  pushControl({
     id: 'multiplierBoltsReloadedPer4Seconds', section: 'buffsAndAilments', game: 'poe2',
     labelEn: '# Bolts reloaded past 4s', labelZhCn: '过去 4 秒重装弩矢数（覆写）', labelZhTw: '過去 4 秒裝填弩箭數（覆寫）',
     keywords: ['rapid clip', 'bolts reloaded', '4 seconds', '快速箭匣', '迅敏彈匣'],
