@@ -892,8 +892,9 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
   ));
 
   const shiftedOut = row.shiftedOut.reduce((sum, shift) => sum + shift.pct, 0);
-  const preventedByRes = row.afterShift * Math.min(100, row.effectiveResistPct) / 100;
-  const preventedByDr = (row.afterShift - preventedByRes) * row.totalDrPct / 100;
+  const chaosImmune = row.damageType === 'Chaos' && row.afterShift > 0 && row.finalTaken === 0 && row.totalTakenMult === 0;
+  const preventedByRes = chaosImmune ? row.afterShift : row.afterShift * Math.min(100, row.effectiveResistPct) / 100;
+  const preventedByDr = chaosImmune ? 0 : (row.afterShift - preventedByRes) * row.totalDrPct / 100;
   const hitChange = (prevented: number) => `${prevented < 0 ? '+' : '−'}${amount(Math.abs(prevented))}`;
   const card = 'min-w-0 space-y-1 rounded border border-[#3d3322] bg-[#0c0c0f] p-2';
 

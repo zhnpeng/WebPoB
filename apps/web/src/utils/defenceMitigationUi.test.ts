@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { CalcDefenceOutput, DefenceDamageTypeBreakdown, DefenceHitSimulationSummary, Locale } from '@webpob/core';
 import { calculateBuild } from '@webpob/calc';
 import { buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, resolvePresetDamageForRollMode, SURVIVE_LAB_RAW_INPUT_KEYS } from '@webpob/core';
-import { classifyBreakdownSourceCategory, resolveBreakdownSourceTarget } from './breakdownSourceLabel';
+import { classifyBreakdownSourceCategory, localizeBreakdownSource, resolveBreakdownSourceTarget } from './breakdownSourceLabel';
 import { createEmptyBuild, getTreeForGame } from '@webpob/data';
 import { DefenceMitigationPanel, editCustomHitInputs, MitigationDetails } from '../components/DefenceMitigationPanel';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
@@ -473,6 +473,47 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(cnDrawer).toContain('装备 #1: Synthetic');
     expect(cnDrawer).toContain('女巫之首');
     expect(cnDrawer).not.toContain('Item 1:');
+  });
+
+  it.each(locales)('localizes (+ ES), Config: Guard, synthetic mitigation factors, and PoE 2 Chaos Inoculation immunity in %s', locale => {
+    const summary = simulation();
+    summary.activeBuffers = [
+      { id: 'guard', kind: 'guard', stacking: 'buffer', labelEn: 'Guard', labelZh: '护卫', labelZhTw: '防衛',
+        value: '100% · 1,200', sources: [{ source: 'Config: Guard', value: 1200, type: 'BASE' }] },
+      { id: 'mom', kind: 'mom', stacking: 'additive_capped', labelEn: 'Mana before Life', labelZh: '魔力优先承伤', labelZhTw: '魔力優先承傷',
+        value: '30% · 1,000 (+ ES)' },
+    ];
+    const html = render(locale, summary);
+    checkLocale(html, locale);
+    expect(html).toContain(locale === 'en' ? '(+ ES)' : locale === 'zh-CN' ? '(+ 能量护盾)' : '(+ 能量護盾)');
+    if (locale !== 'en') {
+      expect(html).not.toContain('Config: Guard');
+      expect(html).not.toContain('(+ ES)');
+    }
+
+    for (const rawSource of [
+      'Config: Guard', 'Skill: Immortal Call', 'Keystone: Wind Dancer', 'Config: Spell Suppression',
+      'Config: Ally Damage Transfer', 'Config: Companion Damage Transfer', 'Config: Non-Crit Damage Taken', 'Config: Crit / Non-Crit Taken',
+    ]) {
+      const label = localizeBreakdownSource(rawSource, locale, game);
+      if (locale !== 'en') expect(label, rawSource).not.toMatch(/[a-zA-Z]/);
+    }
+
+    const chaosRow = {
+      ...summary.byType[4]!,
+      incomingRaw: 1000,
+      afterShift: 1000,
+      rawResistPct: -20,
+      effectiveResistPct: -20,
+      totalDrPct: 0,
+      totalTakenMult: 0,
+      finalTaken: 0,
+    };
+    const ciHtml = renderToStaticMarkup(createElement(MitigationDetails, {
+      locale, build: createEmptyBuild('poe2'), row: chaosRow,
+    }));
+    checkLocale(ciHtml, locale);
+    expect(ciHtml).toContain(locale === 'en' ? 'Resistance −1,000' : locale === 'zh-CN' ? '抗性挡伤 −1,000' : '抗性擋傷 −1,000');
   });
 });
 

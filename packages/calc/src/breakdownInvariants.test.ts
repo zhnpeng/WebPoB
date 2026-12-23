@@ -13,6 +13,7 @@ const allowedTypes = ['BASE', 'INC', 'MORE', 'OVERRIDE', 'FLAG'];
 const stagedTotals = new Set([
   'Fire Resistance (%)', 'Cold Resistance (%)', 'Lightning Resistance (%)', 'Chaos Resistance (%)',
   'Maximum Fire Resistance (%)', 'Maximum Cold Resistance (%)', 'Maximum Lightning Resistance (%)', 'Maximum Chaos Resistance (%)',
+  'Physical Max Hit', 'Fire Max Hit', 'Cold Max Hit', 'Lightning Max Hit', 'Chaos Max Hit',
   'Attack Block Chance (%)', 'Spell Block Chance (%)', 'Spell Suppression Chance (%)',
   'Critical Strike Chance', 'Critical Strike Multiplier', 'Conversion & Gain as Extra',
   'Enemy Damage Taken', 'Double Damage Chance', 'Omniscience', 'ES Leech Rate',

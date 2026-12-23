@@ -77,14 +77,57 @@ describe('Incoming hit and per-type mitigation', () => {
       },
     })));
     for (const [source, type, value] of [
-      ['Cloak', 'BASE', 50], ['Transcendence', 'BASE', 100], ['Armour', 'BASE', 50000],
-      ['Endurance Charges (3)', 'BASE', 12], ['FireResist', 'BASE', 150], ['FireResistMax', 'BASE', 2],
+      ['Cloak', 'BASE', '+50%'], ['Transcendence', 'BASE', '+100%'],
+      ['Endurance Charges (3)', 'BASE', '+12%'], ['FireResistMax', 'BASE', '+2%'],
       ['Fire protection', 'INC', -10], ['Fire ward', 'MORE', -15], ['Config: Fortification', 'MORE', -20],
-      ['Skill: Molten Shell', 'BASE', 5000],
+      ['Skill: Molten Shell', 'BASE', '75% · 5,000'],
     ]) {
       expect(row.sources.filter(s => s.source === source)).toMatchObject([{ type, value }]);
     }
-    expect(row.sources.some(s => s.source === 'ColdResist' || s.type === 'FLAG')).toBe(false);
+    expect(row.sources.some(s =>
+      ['Armour', 'FireResist', 'ColdResist'].includes(s.source) ||
+      s.type === 'FLAG' ||
+      (s.type === 'BASE' && typeof s.value === 'number'))).toBe(false);
+  });
+
+  it('keeps Max Hit MORE provenance at the non-crit baseline, preserves nodeId across identical passives, and tracks multi-stat sources', () => {
+    const critOnly = simulate('poe1', {
+      rawInputs: { ...physical(1000), enemyCritChance: 50, enemyCritDamage: 50, enemyHitCritMode: 'Average' },
+    }, [
+      mod('DamageTakenFromCrit', 30, 'MORE', 'Item (Helmet): Reckless Helm'),
+      { ...mod('DamageTakenFromManaBeforeLife', 5, 'BASE', 'Tree: Mana Guard'), sourceNodeId: 101 },
+      { ...mod('DamageTakenFromManaBeforeLife', 5, 'BASE', 'Tree: Mana Guard'), sourceNodeId: 102 },
+      mod('DamageTaken', -10, 'INC', 'Custom Modifiers'),
+      mod('PhysicalDamageTaken', -10, 'INC', 'Custom Modifiers'),
+      mod('PhysTakenAsFire', 50, 'BASE', 'Cloak'),
+    ]);
+    const critOnlyRow = critOnly.rows().find(r => r.label === 'Physical Max Hit')!;
+    expect(critOnlyRow.moreMultiplier).toBe(1);
+    expect(critOnlyRow.incPct).toBe(-20);
+    expect(critOnlyRow.sources.some(s => s.source.includes('Crit'))).toBe(false);
+    expect(critOnlyRow.sources.filter(s => s.source === 'Tree: Mana Guard').map(s => s.nodeId)).toEqual([101, 102]);
+    expect(critOnlyRow.sources.filter(s => s.source === 'Custom Modifiers' && s.type === 'INC')).toHaveLength(2);
+
+    const nonCritMod = simulate('poe1', {
+      rawInputs: { ...physical(1000), enemyCritChance: 50, enemyCritDamage: 50, enemyHitCritMode: 'Average' },
+    }, [mod('NonCriticalStrikeDamageTaken', -20, 'MORE', 'Item (Amulet): Calm Ward')]);
+    const nonCritRow = nonCritMod.rows().find(r => r.label === 'Physical Max Hit')!;
+    expect(nonCritRow.moreMultiplier).toBeCloseTo(0.8);
+    expect(nonCritRow.sources).toContainEqual({ source: 'Item (Amulet): Calm Ward', type: 'MORE', value: -20 });
+
+    const wardDr = simulate('poe1', { rawInputs: physical(500) }, [
+      mod('Ward', 400), mod('PhysicalReductionBasedOnWard', true, 'FLAG', 'Black Scythe'),
+      mod('PhysicalReductionBasedOnWardPercent', 200, 'BASE', 'Black Scythe'),
+    ]);
+    expect(wardDr.summary.byType[0]!.appliedArmourPct).toBe(0);
+    expect(wardDr.rows().find(r => r.label === 'Physical Max Hit')!.sources)
+      .toContainEqual({ source: 'Black Scythe', type: 'BASE', value: '+200%' });
+
+    const poe2EvChaos = simulate('poe2', { rawInputs: { ...physical(0), enemyChaosDamage: 500 } }, [
+      mod('Evasion', 5000), mod('EvasionAppliesToChaosDamageTaken', 50, 'BASE', 'Monk Chaos Evade'),
+    ]);
+    expect(poe2EvChaos.rows().find(r => r.label === 'Chaos Max Hit')!.sources)
+      .toContainEqual({ source: 'Monk Chaos Evade', type: 'BASE', value: '+50%' });
   });
 
   it('divides out enemy damage and uses the non-crit threshold under forced crits', () => {

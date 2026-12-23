@@ -1250,6 +1250,7 @@ export interface MultiHitSimulationStep {
 
 export interface DefenceMitigationSourceEntry {
   source: string;
+  nodeId?: number;
   value: number;
   type: 'BASE' | 'INC' | 'MORE' | 'OVERRIDE';
   stat?: string;
@@ -1263,6 +1264,8 @@ export interface DefenceMultiplicativeFactor {
   multiplier: number;
   pctDelta: number;
   source?: string;
+  nodeId?: number;
+  stat?: string;
 }
 
 export interface MaxHitSplitRow {
@@ -1290,6 +1293,8 @@ export interface MaxHitReverseBreakdown {
   overallTakenMult: number;
   /** Enemy damage multiplier on the source damage type (`1` when unmodified, `< 1` with Enfeeble / reduced enemy damage). */
   enemyDamageMult: number;
+  /** Effective finite companion damage-redirect share % evaluated at the `maxHitTaken` lethal threshold (omitted when 0). */
+  companionRedirectPct?: number;
   /** Split rows across all destination types with `sharePct > 0` (ordered Physical, Fire, Cold, Lightning, Chaos). */
   splits: MaxHitSplitRow[];
 }

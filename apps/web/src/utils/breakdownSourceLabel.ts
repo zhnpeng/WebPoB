@@ -299,6 +299,15 @@ const QUALIFIER_TAG_LABELS: Record<string, [string, string, string]> = {
 
 const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'skill: guard': ['主动技能: 护卫技能', 'Skill: Guard', '主動技能: 防衛技能'],
+  'config: guard': ['配置: 护卫护盾', 'Config: Guard', '配置: 防衛護盾'],
+  guard: ['护卫技能', 'Guard', '防衛技能'],
+  'immortal call': ['不朽怒嚎', 'Immortal Call', '不朽怒嗥'],
+  'wind dancer': ['风舞者', 'Wind Dancer', '風舞者'],
+  'spell suppression': ['法术伤害压制', 'Spell Suppression', '法術傷害壓抑'],
+  'ally damage transfer': ['友军分摊承伤', 'Ally Damage Transfer', '友軍分攤承傷'],
+  'companion damage transfer': ['伙伴分摊承伤', 'Companion Damage Transfer', '夥伴分攤承傷'],
+  'non-crit damage taken': ['非暴击承受伤害修正', 'Non-Crit Damage Taken', '非暴擊承受傷害修正'],
+  'crit / non-crit taken': ['暴击 / 非暴击承伤修正', 'Crit / Non-Crit Taken', '暴擊 / 非暴擊承傷修正'],
   'config: player shocked': ['配置: 角色被感电', 'Config: Player Shocked', '配置: 角色被感電'],
   'config: vulnerability': ['配置: 脆弱诅咒', 'Config: Vulnerability', '配置: 脆弱詛咒'],
   'config: elemental weakness': ['配置: 元素要害诅咒', 'Config: Elemental Weakness', '配置: 元素要害詛咒'],
@@ -1768,6 +1777,7 @@ export function localizeBreakdownValue(value: number | string, locale: Locale): 
   return value
     .replace(/%\s*Life\)/g, uiText(locale, '% 生命)', '% Life)', '% 生命)'))
     .replace(/%\s*ES\)/g, uiText(locale, '% 能量护盾)', '% ES)', '% 能量護盾)'))
+    .replace(/\(\+\s*ES\)/g, uiText(locale, '(+ 能量护盾)', '(+ ES)', '(+ 能量護盾)'))
     .replace(/%\s*faster start\b/g, uiText(locale, '% 加速开始充能', '% faster start', '% 加速開始充能'))
     .replace(/\s*\(max\s+(\d+(?:\.\d+)?)%\)/g, (_m, pct: string) =>
       uiText(locale, `（上限 ${pct}%）`, ` (max ${pct}%)`, `（上限 ${pct}%）`),

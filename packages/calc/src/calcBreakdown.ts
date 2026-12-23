@@ -430,34 +430,115 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       step('avoidance', 'Avoidance', '避免承伤', '避免承傷', sim.enemyMissChancePct + '%', '→'),
       step('hits', 'Expected Hits', '预计击中次数', '預計擊中次數', sim.expectedHitsBeforeDeath ?? 0, '→'),
     ]);
-  const poolSources = (sim.activeBuffers ?? [])
+  const fmtSignedPct = (n: number) => (n > 0 ? '+' : '') + +n.toFixed(2) + '%';
+  type TaggedSource = Sources[number] & { dedupKey: string };
+  const tagSources = (
+    raw: ReadonlyArray<{ source: string; nodeId?: number; type: Sources[number]['type']; value: number | string; stat?: string }>,
+    bucket: string,
+  ): TaggedSource[] => {
+    const occ = new Map<string, number>();
+    return raw.map(s => {
+      const statKey = s.source.startsWith('Endurance Charges') ? 'EnduranceCharges' : (s.stat ?? bucket);
+      const baseKey = JSON.stringify([statKey, s.source, s.nodeId ?? null, s.type, s.value]);
+      const idx = occ.get(baseKey) ?? 0;
+      occ.set(baseKey, idx + 1);
+      return {
+        source: s.source,
+        ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
+        type: s.type,
+        value: s.value,
+        dedupKey: `${baseKey}#${idx}`,
+      };
+    });
+  };
+  const poolSources: TaggedSource[] = (sim.activeBuffers ?? [])
     .filter(b => ['guard', 'mom', 'ward', 'prevented_life_loss'].includes(b.kind))
-    .flatMap(b => b.sources ?? []);
+    .flatMap(b => tagSources(
+      (b.sources ?? []).map(s => ({
+        source: s.source,
+        ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
+        type: 'BASE' as const,
+        value: b.kind === 'guard'
+          ? b.value
+          : b.kind === 'ward'
+            ? formatHit(s.value)
+            : fmtSignedPct(s.value),
+        stat: s.stat ?? `buffer:${b.kind}`,
+      })),
+      `buffer:${b.kind}`,
+    ));
+  const nonCritMoreSources: TaggedSource[] = tagSources(
+    db.calcStat('NonCriticalStrikeDamageTaken').sources
+      .filter(s => s.type === 'MORE' && typeof s.value === 'number' && s.value !== 0)
+      .map(s => ({
+        source: s.source,
+        ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
+        type: 'MORE' as const,
+        value: Math.max(-100, Number(s.value)),
+        stat: 'NonCriticalStrikeDamageTaken',
+      })),
+    'NonCriticalStrikeDamageTaken',
+  );
   const destinationSources = new Map(sim.byType.map(dest => {
     const type = dest.damageType;
     const elemental = type !== 'Physical' && type !== 'Chaos';
-    const stats: string[] = [];
+    const mechStats: string[] = [];
     if (type !== 'Physical' && !db.flag('SelfIgnore' + type + 'Resistance') &&
       !(type === 'Lightning' && db.flag('DoryanisPrototype'))) {
-      stats.push(type + 'Resist', type + 'ResistMax', 'AllMaxResist', 'AllResistMaxOverride');
-      if (elemental) stats.push('ElementalResist');
+      mechStats.push(type + 'ResistMax', 'AllMaxResist', 'AllResistMaxOverride');
     }
-    if (dest.appliedArmourPct) {
+    if (dest.appliedArmour > 0 || dest.appliedArmourPct) {
       if (type === 'Physical' && build.game === 'poe1' && db.flag(['PhysicalReductionBasedOnWard', 'BlackScytheTraining'])) {
-        stats.push('Ward', 'PhysicalReductionBasedOnWardPercent');
+        mechStats.push('PhysicalReductionBasedOnWardPercent');
       } else {
-        stats.push('Armour', 'ArmourDefendPct', 'ArmourAppliesTo' + type + 'DamageTaken');
-        if (elemental) stats.push('ArmourAppliesToEle', 'ArmourAppliesToElementalPct');
-        if (type === 'Chaos' && build.game === 'poe2') stats.push('ArmourAppliesToChaosDamage');
+        mechStats.push('ArmourDefendPct', 'ArmourAppliesTo' + type + 'DamageTaken');
+        if (elemental) mechStats.push('ArmourAppliesToEle', 'ArmourAppliesToElementalPct');
+        if (type === 'Chaos' && build.game === 'poe2') {
+          mechStats.push('ArmourAppliesToChaosDamage', 'EvasionAppliesToChaosDamageTaken');
+        }
       }
     }
-    const entries: Sources = db.calcStat(stats).sources
-      .filter(s => s.value !== 0)
-      .map(s => ({ ...s, type: 'BASE' }));
-    entries.push(...dest.additionalDrSources, ...dest.additiveTakenSources);
-    for (const factor of dest.multiplicativeFactors) {
-      entries.push({ source: factor.source ?? 'Config: ' + factor.labelEn, type: 'MORE', value: factor.pctDelta });
-    }
+    const statEntries = mechStats.flatMap(stat =>
+      db.calcStat(stat).sources
+        .filter(s => s.type !== 'MAX' && s.type !== 'LIST' && (s.type === 'OVERRIDE' || Number(s.value) !== 0))
+        .map(s => ({
+          source: s.source,
+          ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
+          type: (s.type === 'OVERRIDE' ? 'OVERRIDE' : 'BASE') as Sources[number]['type'],
+          value: s.type === 'OVERRIDE' ? '=' + +Number(s.value).toFixed(2) + '%' : fmtSignedPct(Number(s.value)),
+          stat,
+        })),
+    );
+    const addDrEntries = dest.additionalDrSources.map(s => ({
+      source: s.source,
+      ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
+      type: 'BASE' as const,
+      value: fmtSignedPct(s.value),
+      stat: s.stat ?? 'AdditionalDR',
+    }));
+    const incEntries = dest.additiveTakenSources.map(s => ({
+      source: s.source,
+      ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
+      type: 'INC' as const,
+      value: s.value,
+      stat: s.stat ?? 'AdditiveTaken',
+    }));
+    const moreEntries = dest.multiplicativeFactors
+      .filter(f => f.id !== 'crit_branch_taken' && f.id !== 'non_crit_branch_taken' && f.id !== 'companion_redirect')
+      .map(factor => ({
+        source: factor.source ?? 'Config: ' + factor.labelEn,
+        ...(factor.nodeId != null ? { nodeId: factor.nodeId } : {}),
+        type: 'MORE' as const,
+        value: Math.max(-100, factor.pctDelta),
+        stat: factor.stat ?? factor.id,
+      }));
+    const entries: TaggedSource[] = [
+      ...tagSources(statEntries, 'mechStat'),
+      ...tagSources(addDrEntries, 'additionalDr'),
+      ...tagSources(incEntries, 'additiveTaken'),
+      ...tagSources(moreEntries, 'moreTaken'),
+      ...nonCritMoreSources,
+    ];
     return [type, entries] as const;
   }));
   for (const row of sim.byType) {
@@ -465,21 +546,42 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
     const [zh, tw] = damageNames[name];
     const mb = row.maxHitBreakdown;
     const destinations = mb ? mb.splits.filter(s => s.sharePct > 0).map(s => s.toType) : [name];
+    const shiftEntries = tagSources(
+      row.shiftedOut.flatMap(shift => shift.sources.map(s => ({
+        source: s.source,
+        ...(s.nodeId != null ? { nodeId: s.nodeId } : {}),
+        type: 'BASE' as const,
+        value: fmtSignedPct(s.value),
+        stat: s.stat ?? `${name}TakenAs${shift.to}`,
+      }))),
+      'shiftedOut',
+    );
+    const companionEntries: TaggedSource[] = mb?.companionRedirectPct && mb.companionRedirectPct > 0
+      ? tagSources([{
+          source: 'Config: Companion Damage Transfer',
+          type: 'MORE' as const,
+          value: Math.max(-100, -mb.companionRedirectPct),
+          stat: 'companion_redirect',
+        }], 'companion')
+      : [];
     const contributors: Sources = [];
     const seen = new Set<string>();
     let incPct = 0;
     let moreMultiplier = 1;
     for (const s of [
-      ...row.shiftedOut.flatMap(shift => shift.sources),
+      ...shiftEntries,
       ...destinations.flatMap(type => destinationSources.get(type) ?? []),
+      ...companionEntries,
       ...poolSources,
     ]) {
-      const key = JSON.stringify([s.source, s.type, s.value]);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      contributors.push(s);
-      if (s.type === 'INC') incPct += Number(s.value);
-      if (s.type === 'MORE') moreMultiplier *= 1 + Number(s.value) / 100;
+      if (seen.has(s.dedupKey)) continue;
+      seen.add(s.dedupKey);
+      const { dedupKey: _dedupKey, ...clean } = s;
+      contributors.push(clean);
+      if (clean.type === 'INC' && typeof clean.value === 'number') incPct += clean.value;
+      if (clean.type === 'MORE' && typeof clean.value === 'number') {
+        moreMultiplier *= Math.max(0, 1 + clean.value / 100);
+      }
     }
     // Normalize the generic scaling fields for inspector consumers. The threshold itself
     // is solved jointly across destinations and explained by the reverse equation.

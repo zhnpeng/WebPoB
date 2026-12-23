@@ -85,8 +85,10 @@ function mitigationSources(db: ModDB, names: string[], kind: 'INC' | 'BASE' | 'M
   const entries: DefenceMitigationSourceEntry[] = [];
   for (const stat of names) {
     // calcStat evaluates conditions, per-stat scaling and charge counts just like sum/more.
-    for (const { source, type, value } of db.calcStat(stat).sources) {
-      if (type === kind && typeof value === 'number' && value !== 0) entries.push({ source, type, value, stat });
+    for (const { source, nodeId, type, value } of db.calcStat(stat).sources) {
+      if (type === kind && typeof value === 'number' && value !== 0) {
+        entries.push({ source, ...(nodeId != null ? { nodeId } : {}), type, value, stat });
+      }
     }
   }
   return entries;
@@ -2296,7 +2298,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const typeArmourPct = types.map(type => db.sum('BASE', 'ArmourAppliesTo' + type + 'DamageTaken'));
   const useTypedArmour = (i: number) => !isPoe1 && i > 0 && typeArmourPct[i]! > 0;
   const appliedArmourPctByType = types.map((_, i) => {
-    if (i === 0 && physWardBased) return physWardMult * 100;
+    if (i === 0 && physWardBased) return 0;
     const pct = i === 0
       ? (armourDoesNotApplyToPhys ? 0 : 100)
       : (i < 4 ? armourAppliesToElePct : 0) +
@@ -2829,6 +2831,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const enemyMult = enemyDamageMults[i] ?? 1;
     const rawAtMax = maxHits[i]! * enemyMult;
     const shiftedAtMax = shiftDamage(types.map((_, k) => k === i ? rawAtMax : 0));
+    const preCompanionAtMax = shiftedAtMax.reduce((sum, hit, k) =>
+      sum + (hit <= 0 || (k === 4 && chaosImmune) ? 0 : hitLayers(k, hit, guaranteedSuppress, true).damage), 0);
+    const companionAtMax = companionMultiplier(preCompanionAtMax);
     const mitigatedAtMax = mitigate(shiftedAtMax, guaranteedSuppress, true).map(d => d * nonCritTaken);
     const usedPool = mitigatedAtMax.reduce((sum, damage) => sum + damage, 0);
     const splits: MaxHitSplitRow[] = [];
@@ -2854,39 +2859,42 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       shiftedOut.push({ to, pct: roundPct(pct), sources: mitigationSources(db, stats, 'BASE') });
     }
     const multiplicativeFactors: DefenceMultiplicativeFactor[] = mitigationSources(db, layer.names, 'MORE')
-      .map(({ source, value, stat }, index) => ({
+      .map(({ source, nodeId, value, stat }, index) => ({
         id: `more_${stat}_${index}`,
         source,
+        ...(nodeId != null ? { nodeId } : {}),
+        ...(stat ? { stat } : {}),
         labelEn: 'Less / More Damage Taken',
         labelZh: '承受伤害额外修正',
         labelZhTw: '承受傷害額外修正',
         multiplier: 1 + value / 100,
         pctDelta: value,
       }));
-    const factor = (id: string, multiplier: number, labelEn: string, labelZh: string, labelZhTw: string) => {
+    const factor = (id: string, multiplier: number, labelEn: string, labelZh: string, labelZhTw: string, source?: string) => {
       if (Math.abs(multiplier - 1) > 1e-6) multiplicativeFactors.push({
         id, labelEn, labelZh, labelZhTw, multiplier: roundMult(multiplier), pctDelta: roundPct((multiplier - 1) * 100),
+        ...(source ? { source } : {}),
       });
     };
-    factor('fortify', fortifyTakenMult, 'Fortification', '护体', '護體');
-    factor('guard', layer.guardMultiplier, 'Immortal Call', '不朽怒嚎', '不朽怒嚎');
-    factor('wind_dancer', windDancerTaken, 'Wind Dancer', '风舞者', '風舞者');
+    factor('fortify', fortifyTakenMult, 'Fortification', '护体', '護體', 'Config: Fortification');
+    factor('guard', layer.guardMultiplier, 'Immortal Call', '不朽怒嚎', '不朽怒嚎', 'Skill: Immortal Call');
+    factor('wind_dancer', windDancerTaken, 'Wind Dancer', '风舞者', '風舞者', isPoe1 ? 'Keystone: Wind Dancer' : 'Skill: Wind Dancer');
     // Only guaranteed (100%) suppression enters single-hit mitigation; partial suppression
     // affects average EHP only and must not distort the single-hit factor product.
     if (guaranteedSuppress < 1) {
-      factor('spell_suppression', guaranteedSuppress, 'Spell Suppression', '法术伤害压制', '法術傷害壓制');
+      factor('spell_suppression', guaranteedSuppress, 'Spell Suppression', '法术伤害压制', '法術傷害壓制', 'Config: Spell Suppression');
     }
-    factor('ally_transfer', nearestAllyTakenMult, 'Ally Damage Transfer', '友军分摊承伤', '友軍分攤承傷');
-    factor('companion_redirect', companionTaken, 'Companion Damage Transfer', '伙伴分摊承伤', '夥伴分攤承傷');
+    factor('ally_transfer', nearestAllyTakenMult, 'Ally Damage Transfer', '友军分摊承伤', '友軍分攤承傷', 'Config: Ally Damage Transfer');
+    factor('companion_redirect', companionTaken, 'Companion Damage Transfer', '伙伴分摊承伤', '夥伴分攤承傷', 'Config: Companion Damage Transfer');
     const critBranchMult = nonCritTaken !== 1 || critTaken !== 1
       ? (shifted[i]! > 0 && layer.damage * companionTaken > 0
         ? unblockedDamage[i]! / (layer.damage * companionTaken)
         : (1 - effectiveCritChance) * nonCritTaken + effectiveCritChance * critTaken)
       : 1;
     if (critMode === 'Never') {
-      factor('non_crit_branch_taken', nonCritTaken, 'Non-Crit Damage Taken', '非暴击承受伤害修正', '非暴擊承受傷害修正');
+      factor('non_crit_branch_taken', nonCritTaken, 'Non-Crit Damage Taken', '非暴击承受伤害修正', '非暴擊承受傷害修正', 'Config: Non-Crit Damage Taken');
     } else {
-      factor('crit_branch_taken', critBranchMult, 'Crit / Non-Crit Taken', '暴击 / 非暴击承伤修正', '暴擊 / 非暴擊承傷修正');
+      factor('crit_branch_taken', critBranchMult, 'Crit / Non-Crit Taken', '暴击 / 非暴击承伤修正', '暴擊 / 非暴擊承傷修正', 'Config: Crit / Non-Crit Taken');
     }
 
     // DoT ignores hit-only defences, including penetration, overwhelm, armour, Ward and Guard.
@@ -2943,7 +2951,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       maxHitTaken: maxHits[i]!, dotTakenMult: roundMult(dotMult),
       maxHitBreakdown: {
         usedPool: roundHit(usedPool), overallTakenMult: rawAtMax > 0 ? roundMult(usedPool / rawAtMax) : 0,
-        enemyDamageMult: roundMult(enemyMult), splits,
+        enemyDamageMult: roundMult(enemyMult),
+        ...(companionAtMax < 1 - 1e-6 ? { companionRedirectPct: roundPct((1 - companionAtMax) * 100) } : {}),
+        splits,
       },
       dotEhp: Math.round(Math.min(1e9, dotPool / Math.max(1e-6, dotMult))),
     };
