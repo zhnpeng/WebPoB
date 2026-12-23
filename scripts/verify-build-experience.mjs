@@ -344,10 +344,20 @@ export async function verifyBuildExperience({
       const check = await cdp.evaluate(
         `(() => {
           const bar = document.querySelector("[data-testid=calcs-sticky-nav]");
+          const nav = document.querySelector("[data-testid=calcs-section-nav]");
+          const cards = document.querySelector("[data-testid=calcs-section-cards]");
           const aside = document.querySelector("[data-testid=calcs-source-inspector]");
-          if (!bar || !aside) return { ok: false, reason: "missing-elements" };
+          if (!bar || !nav || !cards || !aside) return { ok: false, reason: "missing-elements" };
           const barR = bar.getBoundingClientRect();
+          const navR = nav.getBoundingClientRect();
+          const cardsR = cards.getBoundingClientRect();
           const asideR = aside.getBoundingClientRect();
+          if (navR.right > cardsR.left + 2 || cardsR.right > asideR.left + 2) {
+            return { ok: false, reason: "not-three-columns", navRight: navR.right, cardsLeft: cardsR.left, cardsRight: cardsR.right, asideLeft: asideR.left };
+          }
+          if (navR.top < barR.bottom - 1) {
+            return { ok: false, reason: "left-nav-under-sticky-bar", barBottom: barR.bottom, navTop: navR.top };
+          }
           if (asideR.top < barR.bottom - 1) {
             return { ok: false, reason: "inspector-under-sticky-bar", barBottom: barR.bottom, asideTop: asideR.top };
           }

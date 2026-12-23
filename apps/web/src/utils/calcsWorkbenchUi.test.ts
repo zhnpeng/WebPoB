@@ -159,7 +159,7 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(cards).toContain('xl:grid-cols-2');
     expect(cards).toContain('items-start');
     expect(cards).not.toContain('xl:columns-2');
-    expect(cards).toContain('lg:col-span-7');
+    expect(cards).toContain('lg:col-span-6');
     expect(cards).toContain('border-dotted');
     expect(cards).toContain('data-[selected=true]:bg-amber-500/12');
     expect(cards).toContain('text-zinc-300">Physical Damage Reduction');
@@ -184,10 +184,12 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     ]) expect(html).toContain(`data-testid="${id}"`);
     expect(html).not.toMatch(/#0b0e14|#111622/i);
     const header = html.split('</header>')[0]!;
-    expect(header).toContain('<nav data-testid="calcs-section-nav"');
-    expect(header.match(/<h3 /g)).toHaveLength(3);
-    expect(header).toContain('aria-pressed:border-amber-400/50');
-    expect(html).toMatch(/<aside [^>]*lg:col-span-5/);
+    expect(header).not.toContain('<nav data-testid="calcs-section-nav"');
+    const nav = html.split('<nav data-testid="calcs-section-nav"')[1]!.split('</nav>')[0]!;
+    expect(nav.match(/<h3 /g)).toHaveLength(3);
+    expect(nav).toContain('aria-pressed:border-amber-400/50');
+    expect(html).toMatch(/<nav [^>]*data-testid="calcs-section-nav"[^>]*lg:sticky[^>]*lg:col-span-2/);
+    expect(html).toMatch(/<aside [^>]*lg:col-span-4/);
     for (const id of ids) expect(html).toContain(`data-testid="calcs-section-card-${id}"`);
     for (const cat of ['gear', 'skills', 'tree', 'auras', 'config']) expect(html).toContain(`source-cat-filter-${cat}`);
     expect(html.match(/data-testid="breakdown-source-item"/g)).toHaveLength(7);
@@ -260,7 +262,7 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(html.replace(/<[^>]+>/g, '')).toContain('= 180 → Final value = 75%');
   });
 
-  it('keeps the workbench navigation sticky as a direct child of the Calcs scroll container', () => {
+  it('renders a sticky top toolbar and a three-pane left-center-right workbench layout', () => {
     store.build = createEmptyBuild(game);
     store.calc = calculateBuild(store.build);
     const html = renderToStaticMarkup(createElement(CalcsTab));
@@ -268,7 +270,8 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(html).toContain('data-testid="calcs-sticky-nav"');
     expect(html).toMatch(/data-testid="calcs-sticky-nav"[^>]*class="[^"]*\bsticky\b/);
     expect(html).toMatch(/data-testid="calcs-section-select"[^>]*class="[^"]*\blg:hidden\b/);
-    expect(html).toMatch(/data-testid="calcs-section-nav"[^>]*class="[^"]*\boverflow-x-auto\b[^"]*\bwhitespace-nowrap\b[^"]*\blg:flex-wrap\b/);
-    expect(html).toMatch(/data-testid="calcs-source-inspector"[^>]*class="[^"]*lg:top-\[var\(--calcs-sticky-top,6rem\)\][^"]*lg:max-h-\[var\(--calcs-inspector-max-h,calc\(100dvh-13rem\)\)\]/);
+    expect(html).toMatch(/data-testid="calcs-section-nav"[^>]*class="[^"]*\blg:sticky\b[^"]*\blg:col-span-2\b/);
+    expect(html).toMatch(/data-testid="calcs-section-cards"[^>]*class="[^"]*\blg:col-span-6\b/);
+    expect(html).toMatch(/data-testid="calcs-source-inspector"[^>]*class="[^"]*lg:top-\[var\(--calcs-sticky-top,4\.25rem\)\][^"]*lg:col-span-4[^"]*lg:max-h-\[var\(--calcs-inspector-max-h,calc\(100dvh-10rem\)\)\]/);
   });
 });

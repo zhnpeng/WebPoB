@@ -417,9 +417,10 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
       }
       const cards = cardsRef.current;
       const aside = inspector.current;
+      const nav = navRef.current;
       const isDesktopGrid = typeof window !== 'undefined' && window.matchMedia('(min-width: 64rem)').matches;
       if (!cards) return;
-      if (!isDesktopGrid || !aside || !cards.children.length) {
+      if (!isDesktopGrid || (!aside && !nav) || !cards.children.length) {
         if (cards.style.paddingBottom && cards.style.paddingBottom !== '0px') {
           cards.style.paddingBottom = '0px';
         }
@@ -442,8 +443,8 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
         return;
       }
       const minCardRunway = Math.max(0, naturalBottom - maxCardTop);
-      const asideH = aside.offsetHeight;
-      const neededPad = Math.ceil(Math.max(0, asideH - minCardRunway + 8));
+      const tallestSidePaneH = Math.max(aside?.offsetHeight ?? 0, nav?.offsetHeight ?? 0);
+      const neededPad = Math.ceil(Math.max(0, tallestSidePaneH - minCardRunway + 8));
       if (Math.abs(neededPad - currentPad) >= 1) {
         cards.style.paddingBottom = `${neededPad}px`;
       }
@@ -453,6 +454,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncStickyMetrics) : null;
     ro?.observe(bar);
     if (root) ro?.observe(root);
+    if (navRef.current) ro?.observe(navRef.current);
     if (cardsRef.current) ro?.observe(cardsRef.current);
     if (inspector.current) ro?.observe(inspector.current);
     window.addEventListener('resize', syncStickyMetrics, { passive: true });
@@ -487,11 +489,22 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
   useEffect(() => {
     if (!selected || !navRef.current) return;
     const nav = navRef.current;
-    if (nav.scrollWidth <= nav.clientWidth) return;
     const pill = nav.querySelector<HTMLElement>(`[data-section-pill="${selected}"]`);
     if (!pill) return;
-    const left = pill.offsetLeft - nav.clientWidth / 2 + pill.offsetWidth / 2;
-    nav.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+    if (nav.scrollWidth > nav.clientWidth + 2) {
+      const left = pill.offsetLeft - nav.clientWidth / 2 + pill.offsetWidth / 2;
+      nav.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+    } else if (nav.scrollHeight > nav.clientHeight + 2) {
+      const navRect = nav.getBoundingClientRect();
+      const pillRect = pill.getBoundingClientRect();
+      const relTop = nav.scrollTop + (pillRect.top - navRect.top);
+      const relBottom = relTop + pillRect.height;
+      if (relTop < nav.scrollTop + 8) {
+        nav.scrollTo({ top: Math.max(0, relTop - 12), behavior: 'smooth' });
+      } else if (relBottom > nav.scrollTop + nav.clientHeight - 8) {
+        nav.scrollTo({ top: Math.max(0, relBottom - nav.clientHeight + 12), behavior: 'smooth' });
+      }
+    }
   }, [selected]);
 
   function scrollBelowStickyHeader(target: HTMLElement | null, opts?: { toVeryTop?: boolean; onlyIfOutOfView?: boolean }) {
@@ -620,33 +633,34 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
               {expanded ? uiText(locale, '收起卡片', 'Collapse all', '收合卡片') : uiText(locale, '显示全部', 'Expand all', '顯示全部')}
             </button>
           </div>
-          <nav ref={navRef} data-testid="calcs-section-nav" aria-label={jumps[0][1]}
-            className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap border-t border-zinc-800/80 pt-1.5 pb-0.5 empty:hidden [scrollbar-width:thin] lg:flex-wrap lg:overflow-x-visible lg:whitespace-normal">
-            {(Object.keys(groupNames) as (keyof typeof groupNames)[]).map((group, groupIndex) => {
-              const items = ids.filter(id => sections[id][0] === group);
-              if (!items.length) return null;
-              return (
-                <div key={group} className={`flex shrink-0 items-center gap-1 lg:contents ${groupIndex > 0 ? 'border-l border-zinc-800 pl-2 ml-1 lg:ml-0 lg:border-l-0 lg:pl-0' : ''}`}>
-                  <h3 className={`shrink-0 px-1 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#d8c194] ${groupIndex > 0 ? 'lg:ml-1 lg:border-l lg:border-zinc-800 lg:pl-2' : ''}`}>
-                    {uiText(locale, ...groupNames[group])}
-                  </h3>
-                  {items.map(id => (
-                    <button key={id} type="button" data-section-pill={id} aria-pressed={selected === id}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-black/35 px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-amber-500/40 hover:text-amber-200 aria-pressed:border-amber-400/50 aria-pressed:bg-amber-500/15 aria-pressed:text-amber-200"
-                      onClick={() => reveal(buckets.get(id)![0]!)}>
-                      {sectionName(locale, id)}
-                      <span className="rounded-full bg-white/5 px-1.5 text-[10px] tabular-nums">{buckets.get(id)!.length}</span>
-                    </button>
-                  ))}
-                </div>
-              );
-            })}
-          </nav>
         </header>
       </div>
 
-      <div ref={sectionsRef} id="calcs-sections" className="grid min-w-0 scroll-mt-24 grid-cols-1 gap-3.5 lg:grid-cols-12 [overflow-wrap:anywhere]">
-        <div ref={cardsRef} data-testid="calcs-section-cards" className="grid min-w-0 grid-cols-1 gap-2.5 xl:grid-cols-2 items-start lg:col-span-7">
+      <div ref={sectionsRef} id="calcs-sections" className="grid min-w-0 scroll-mt-24 grid-cols-1 gap-3 lg:grid-cols-12 [overflow-wrap:anywhere]">
+        <nav ref={navRef} data-testid="calcs-section-nav" aria-label={jumps[0][1]}
+          className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap rounded-lg border border-[#4a3e2a]/70 bg-gradient-to-b from-[#171512] via-[#121114] to-[#0d0d10] px-2 py-1.5 empty:hidden [scrollbar-width:thin] lg:sticky lg:top-[var(--calcs-sticky-top,4.25rem)] lg:col-span-2 lg:block lg:max-h-[var(--calcs-inspector-max-h,calc(100dvh-10rem))] lg:self-start lg:space-y-1.5 lg:overflow-y-auto lg:whitespace-normal lg:p-1.5">
+          {(Object.keys(groupNames) as (keyof typeof groupNames)[]).map((group, groupIndex) => {
+            const items = ids.filter(id => sections[id][0] === group);
+            if (!items.length) return null;
+            return (
+              <div key={group} className={`flex shrink-0 items-center gap-1 lg:block lg:space-y-0.5 ${groupIndex > 0 ? 'border-l border-zinc-800 pl-2 ml-1 lg:ml-0 lg:border-l-0 lg:border-t lg:border-zinc-800/80 lg:pl-0 lg:pt-1.5' : ''}`}>
+                <h3 className="shrink-0 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#d8c194] lg:px-2">
+                  {uiText(locale, ...groupNames[group])}
+                </h3>
+                {items.map(id => (
+                  <button key={id} type="button" data-section-pill={id} aria-pressed={selected === id}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-black/35 px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-amber-500/40 hover:text-amber-200 aria-pressed:border-amber-400/50 aria-pressed:bg-amber-500/15 aria-pressed:text-amber-100 lg:flex lg:w-full lg:justify-between lg:rounded lg:border-0 lg:border-l-2 lg:border-transparent lg:bg-transparent lg:px-2 lg:py-1 lg:text-left lg:text-xs lg:hover:bg-amber-500/10 lg:aria-pressed:border-amber-400 lg:aria-pressed:bg-amber-500/15 lg:aria-pressed:font-medium"
+                    onClick={() => reveal(buckets.get(id)![0]!)}>
+                    <span className="lg:truncate">{sectionName(locale, id)}</span>
+                    <span className="rounded-full bg-white/5 px-1.5 text-[10px] tabular-nums text-zinc-400 lg:bg-transparent lg:px-0 lg:text-[11px]">{buckets.get(id)!.length}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
+
+        <div ref={cardsRef} data-testid="calcs-section-cards" className="grid min-w-0 grid-cols-1 gap-2.5 xl:grid-cols-2 items-start lg:col-span-6">
           {!ids.length && <p role="status" className="p-2 text-xs text-zinc-400">
             {uiText(locale, '未找到匹配的明细', 'No matching breakdowns', '找不到符合的明細')}
           </p>}
@@ -700,7 +714,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
 
         {selectedRow && selected && (
           <aside ref={inspector} data-testid="calcs-source-inspector"
-            className="min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-[#4a3e2a]/75 bg-gradient-to-b from-[#171512] via-[#121114] to-[#0d0d10] p-3.5 lg:sticky lg:top-[var(--calcs-sticky-top,6rem)] lg:col-span-5 lg:max-h-[var(--calcs-inspector-max-h,calc(100dvh-13rem))] lg:self-start lg:overflow-y-auto">
+            className="min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-[#4a3e2a]/75 bg-gradient-to-b from-[#171512] via-[#121114] to-[#0d0d10] p-3.5 lg:sticky lg:top-[var(--calcs-sticky-top,4.25rem)] lg:col-span-4 lg:max-h-[var(--calcs-inspector-max-h,calc(100dvh-10rem))] lg:self-start lg:overflow-y-auto">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
               <span className="text-[11px] text-[#d8c194]">
                 {uiText(locale, ...groupNames[sections[selected][0]])} · {sectionName(locale, selected)}
