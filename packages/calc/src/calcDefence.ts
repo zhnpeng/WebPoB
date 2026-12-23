@@ -466,18 +466,28 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
 
   // 7. Compute Defence Output (matching official PoB CalcDefence.lua resource conversion order: ES -> Mana BEFORE Life -> ES!)
+  const rawLifeEval = db.calcStat('Life');
+  const lifeConvToEsPct = Math.min(100, Math.max(0, db.sum('BASE', 'LifeConvertToES')));
+  const poe2LifeTotalExtra = build.game === 'poe2' ? db.sum('BASE', 'LifeTotal') : 0;
+  const prelimLife =
+    lifeConvToEsPct > 0 && rawLifeEval.total > 1
+      ? Math.max(1, Math.round(rawLifeEval.total * (1 - lifeConvToEsPct / 100) + poe2LifeTotalExtra))
+      : Math.round(rawLifeEval.total + poe2LifeTotalExtra);
+  // PerStat:Life can supply both Mana and the base ES converted by Eldritch Battery.
+  if (build.game === 'poe2') db.setStat('Life', prelimLife);
+
+  const convertEsBaseToMana = (value: number) => {
+    if (!value) return;
+    const source = 'Eldritch Battery (ES -> Mana)';
+    db.addMod({ name: 'Mana', type: 'BASE', value, flags: 0, keywordFlags: 0, source });
+    db.addMod({ name: 'EnergyShield', type: 'BASE', value: -value, flags: 0, keywordFlags: 0, source });
+  };
   const poe2Eb = build.game === 'poe2' && (db.flag('Poe2EldritchBattery') || db.flag('EldritchBattery'));
   if (poe2Eb && !db.flag('Poe2EldritchBatteryApplied')) {
-    const preEbEsBase = Math.max(0, db.calcStat('EnergyShield').base);
-    if (preEbEsBase > 0) {
-      db.addMod({ name: 'Mana', type: 'BASE', value: preEbEsBase, flags: 0, keywordFlags: 0, source: 'Eldritch Battery (ES -> Mana)' });
-      db.addMod({ name: 'EnergyShield', type: 'BASE', value: -preEbEsBase, flags: 0, keywordFlags: 0, source: 'Eldritch Battery (ES -> Mana)' });
-    }
+    convertEsBaseToMana(Math.max(0, db.sum('BASE', 'EnergyShield')));
     db.addMod({ name: 'Poe2EldritchBatteryApplied', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Eldritch Battery' });
   }
 
-  const rawLifeEval = db.calcStat('Life');
-  const lifeConvToEsPct = Math.min(100, Math.max(0, db.sum('BASE', 'LifeConvertToES')));
   let unscaledLifeConvEsBase = 0;
   if (
     build.game !== 'poe1' &&
@@ -488,7 +498,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     db.addMod({ name: 'EnergyShield', type: 'BASE', value: unscaledLifeConvEsBase, flags: 0, keywordFlags: 0, source: 'Life Converted to Energy Shield' });
   }
 
-  const poe2LifeTotalExtra = build.game === 'poe2' ? db.sum('BASE', 'LifeTotal') : 0;
   const poe2RawManaTotalExtra = build.game === 'poe2' ? db.sum('BASE', 'ManaTotal') : 0;
   const poe2RawEsTotalExtra = build.game === 'poe2' ? db.sum('BASE', 'EnergyShieldTotal') : 0;
   const poe2EsTotalExtra = poe2Eb ? 0 : poe2RawEsTotalExtra;
@@ -496,11 +505,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? poe2RawManaTotalExtra + Math.max(0, poe2RawEsTotalExtra)
     : poe2RawManaTotalExtra;
 
-  const prelimLifeEval = db.calcStat('Life');
-  const prelimLife =
-    lifeConvToEsPct > 0 && prelimLifeEval.total > 1
-      ? Math.max(1, Math.round(prelimLifeEval.total * (1 - lifeConvToEsPct / 100) + poe2LifeTotalExtra))
-      : Math.round(prelimLifeEval.total + poe2LifeTotalExtra);
   const prelimMana = Math.round(db.calcStat('Mana').total + poe2ManaTotalExtra);
   const prelimEs = Math.round(db.calcStat('EnergyShield').total + poe2EsTotalExtra);
   const prelimAcc = Math.round(db.calcStat('Accuracy').total);
@@ -764,9 +768,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   // Evaluate Life & Mana FIRST and expose them in ModEvalContext BEFORE ES / Spirit / Armour / Evasion
   // so PerStat:Life (PoE 2 Prism Guardian Spirit) and PerStat:Mana evaluate against real pool totals!
   const lifeEval = db.calcStat('Life');
-  const manaEval = db.calcStat('Mana');
+  const poe1ManaEval = build.game === 'poe1' ? db.calcStat('Mana') : undefined;
   const lifeOverriddenOne = lifeEval.sources.some((s) => s.type === 'OVERRIDE' && s.value === 1);
-  const manaOverriddenZero = manaEval.sources.some((s) => s.type === 'OVERRIDE' && s.value === 0);
   // Upstream PoB 2 CalcDefence.lua:87-96 & 1425-1454: Life -> Armour conversion (e.g. Decree of Loyalty)
   const rawLifeConvToArmourPct = Math.max(
     0,
@@ -830,8 +833,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     : totalLifeConvPct > 0 && lifeEval.total > 1
       ? Math.max(1, Math.round((lifeEval.total + poe2LifeTotalExtra) * (1 - totalLifeConvPct / 100)))
       : Math.round(lifeEval.total + poe2LifeTotalExtra);
-  const mana = manaOverriddenZero ? 0 : Math.round(manaEval.total + poe2ManaTotalExtra);
+  // Final Life can differ after Life-to-Armour conversion. Only transfer the
+  // change in Life-dependent base ES, leaving Life converted to ES in place.
+  const updateEb = poe2Eb && life !== prelimLife;
+  const priorEsBase = updateEb ? db.sum('BASE', 'EnergyShield') : 0;
   db.setStat('Life', life);
+  if (updateEb) convertEsBaseToMana(db.sum('BASE', 'EnergyShield') - priorEsBase);
+  const manaEval = poe1ManaEval ?? db.calcStat('Mana');
+  const manaOverriddenZero = manaEval.sources.some((s) => s.type === 'OVERRIDE' && s.value === 0);
+  const mana = manaOverriddenZero ? 0 : Math.round(manaEval.total + poe2ManaTotalExtra);
   db.setStat('Mana', mana);
   if (build.game === 'poe2') {
     const raw = cfg.rawInputs;

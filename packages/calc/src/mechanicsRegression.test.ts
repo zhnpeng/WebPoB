@@ -67,6 +67,174 @@ import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
 
 import { estimatePoe2EnergySource } from './poe2/poe2MetaTriggers.js';
+import { countAffinityTags } from './poe2/poe2Sync2854Affinity.js';
+
+describe('PoE 2 Infernalist pools and equipment affinities (#59)', () => {
+  beforeAll(() => {
+    const data = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../apps/web/public/data/poe2-${name}.json`, import.meta.url), 'utf8'));
+    registerTreeData(hydrateCompactTree(data('tree-1_0')));
+    registerBaseItems(data('bases'));
+  });
+
+  function infernalist() {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Witch';
+    build.ascendancyId = 'Infernalist';
+    build.level = 96;
+    build.tree.treeVersion = '1_0';
+    // Altered Flesh and the Life nodes leading to Gaze and Will.
+    build.tree.allocatedNodeIds = [54447, 46213, 32699, 7793, 18348, 19482, 8854];
+    return build;
+  }
+
+  it('uses maximum Life once for Gaze, Hand and Will, including Hand ES converted to Mana', () => {
+    const build = infernalist();
+    build.tree.allocatedNodeIds.push(46016); // Life before Hand
+    build.config.customMods = '+100 to maximum Energy Shield';
+    const base = calculateBuild(build).defence;
+    build.tree.allocatedNodeIds.push(36564, 24039, 46644);
+    const pools = calculateBuild(build).defence;
+    expect(pools).toMatchObject({
+      life: base.life,
+      mana: base.mana + Math.floor(base.life / 6),
+      energyShield: base.energyShield + Math.floor(base.life / 8),
+      spirit: base.spirit + Math.floor(base.life / 25),
+    });
+    build.config.customMods += '\nConvert 100% of maximum Energy Shield to maximum Mana';
+    const converted = calculateBuild(build).defence;
+    expect(converted).toMatchObject({ life: base.life, mana: pools.mana + pools.energyShield, energyShield: 0, spirit: pools.spirit });
+
+    build.config.customMods += '\n+25% to Chaos Resistance\nConvert 1% of maximum Life to twice as much Armour per 1% Chaos Resistance above 0%';
+    const final = calculateBuild(build).defence;
+    expect(final.life).toBe(Math.round(base.life * 0.75));
+    expect(final).toMatchObject({
+      mana: base.mana + base.energyShield + Math.floor(final.life / 6) + Math.floor(final.life / 8),
+      spirit: base.spirit + Math.floor(final.life / 25),
+      energyShield: 0,
+    });
+  });
+
+  it('counts seven untagged Mana items and one Evasion item without reapplying Neural catalysts', () => {
+    const build = infernalist();
+    build.tree.allocatedNodeIds.push(46644, 44871, 56216, 9485, 60685, 1826, 39037, 11672, 40783, 15358, 10320, 14548, 3443, 55180, 28544);
+    // The path to the socket supplies 10 ES. Eldritch Battery converts 1449 base ES in total.
+    build.config.customMods = [
+      '+309 to maximum Life', '+239 to Intelligence', '+121 to Spirit', '+1439 to maximum Energy Shield',
+      'Convert 100% of maximum Energy Shield to maximum Mana', '21% increased maximum Mana',
+    ].join('\n');
+    const gear = [
+      ['Weapon 1', 'Ashen Staff', '+174 to maximum Mana', '101% increased Mana Regeneration Rate'],
+      ['Helmet', 'Rusted Greathelm', '+133 to maximum Mana'],
+      ['Body Armour', 'Rusted Cuirass', '{rune}40% increased Armour, Evasion and Energy Shield', '10% of Damage is taken from Mana before Life'],
+      ['Gloves', 'Stocky Mitts', '+101 to maximum Mana'],
+      ['Boots', 'Rough Greaves', '+104 to maximum Mana'],
+      ['Amulet', 'Gold Amulet', '44% increased Evasion Rating'],
+      ['Belt', 'Heavy Belt', '{rune}29% of Damage is taken from Mana before Life'],
+      ['Ring 1', 'Gold Ring', '7% increased maximum Mana', '+213 to maximum Mana', '7% increased maximum Mana'],
+      ['Ring 2', 'Gold Ring', '+206 to maximum Mana', '7% increased maximum Mana'],
+    ] as const;
+    for (const [slot, base, ...lines] of gear) {
+      const catalyst = slot.startsWith('Ring') ? ['Catalyst: Neural', 'CatalystQuality: 20'] : [];
+      const item = parseItemText([
+        'Rarity: RARE', 'Test Reserve', base, ...catalyst, slot === 'Ring 1' ? 'Implicits: 1' : 'Implicits: 0', ...lines,
+      ].join('\n'), slot, 'poe2')!;
+      build.items[item.id] = item;
+      build.equipped[slot] = item.id;
+    }
+    const counts = countAffinityTags(Object.values(build.items));
+    expect(counts.get('mana')).toBe(7);
+    expect(counts.get('evasion')).toBe(1);
+    expect(calculateBuild(build).defence.mana).toBe(4689);
+    build.tree.allocatedNodeIds.push(36564); // Beidat's Gaze
+    const before = calculateBuild(build).defence;
+    const jewel = parseItemText([
+      'Rarity: UNIQUE', "Pale Sovereign's Demand", 'Diamond', 'Implicits: 0',
+      'Grants Lesser Elusion Affinity', 'Grants Moderate Anima Affinity', 'Grants Greater Anima Affinity',
+    ].join('\n'), 'jewel', 'poe2')!;
+    build.items[jewel.id] = jewel;
+    build.tree.socketedJewels = { 28544: jewel.id };
+    const after = calculateBuild(build).defence;
+    // Anima adds 60 base Mana and raises the increase from 42% to 52%.
+    expect(before.mana).toBe(5072);
+    expect(after).toMatchObject({ life: 1625, lifeUnreserved: 552, int: 254, spirit: 216, mana: 5521 });
+  });
+
+  it('unlocks only the tiers supplied by distinct equipped items', () => {
+    const db = new ModDB();
+    for (const name of ['Lesser Elusion', 'Moderate Anima', 'Greater Anima']) {
+      db.addMods(parseModLine(`Grants ${name} Affinity`, 'Jewel', { game: 'poe2' }));
+    }
+    for (let count = 0; count <= 7; count++) {
+      db.setMultiplier('AffinityItemmana', count);
+      db.setMultiplier('AffinityItemevasion', count);
+      expect(db.sum('BASE', 'Mana')).toBe(count >= 1 ? 60 : 0);
+      expect(db.sum('INC', 'Mana')).toBe(count >= 5 ? 10 : count >= 2 ? 4 : 0);
+      expect(db.sum('INC', 'ManaRecoveryRate')).toBe(count >= 6 ? 28 : count >= 4 ? 8 : 0);
+      expect(db.sum('INC', 'Evasion')).toBe(count >= 1 ? 12 : 0);
+      expect(db.sum('BASE', 'Evasion')).toBe(count >= 2 ? 100 : 0);
+    }
+  });
+
+  it('infers missing affinity tags from stat meaning across all 19 families', () => {
+    const item = parseItemText('Rarity: NORMAL\nGold Ring\nImplicits: 0', 'test', 'poe2')!;
+    const cases: [string, string][] = [
+      ['10% of Damage is taken from Mana before Life', 'mana'],
+      ['20% of Damage taken Recouped as Mana', 'mana'],
+      ['20% of Damage taken Recouped as Life', 'life'],
+      ['+20 to maximum Life', 'life'], ['10% increased Life Regeneration Rate', 'life'],
+      ['Regenerate 5 Life per second', 'life'], ['1% of Damage Leeched as Life', 'life'],
+      ['+10 Life on Kill', 'life'], ['10% reduced Life Cost', 'life'],
+      ['Break 20% increased Armour', 'physical'], ['10% increased Armour Break', 'physical'],
+      ['+100 to Armour', 'armour'], ['10% increased Armour', 'armour'],
+      ['+10 to Deflection Rating', 'evasion'], ['+10 to maximum Energy Shield', 'energy_shield'],
+      ['+10% to all Elemental Resistances', 'fire cold lightning resistance'],
+      ['+10% to Chaos Resistance', 'chaos resistance'], ['5% increased Cast Speed', 'caster speed'],
+      ['5% increased Attack Speed', 'attack speed'], ['5% increased Movement Speed', 'speed'],
+      ['5% increased Skill Speed', 'speed'], ['5% increased Cooldown Recovery Rate', 'speed'],
+      ['10% increased Spell Critical Hit Chance', 'caster critical'], ['+100 to Accuracy Rating', 'attack'],
+      ['Minions in your Presence deal 10% increased Damage', 'minion aura'],
+      ['Companions have 5% increased Aura Effect', 'minion aura'], ['10% increased Curse Effect', 'curse'],
+      ['10% increased Mark Effect', 'curse'], ['10% chance to Ignite', 'ailment fire'],
+      ['10% increased Chill and Freeze Duration', 'ailment cold'],
+      ['10% chance to Shock', 'ailment lightning'], ['10% increased Bleeding Damage', 'ailment physical'],
+      ['10% chance to Poison', 'ailment chaos'], ['10% increased Effect of Withered', 'ailment chaos'],
+      ['10% increased Decay Duration', 'ailment chaos'], ['10% increased Ailment Duration', 'ailment'],
+      ['Grants Skill: Level 20 Fireball', ''], ['Has 2 Charm Slots', ''], ['Allocates Mana Flow', ''],
+      ['Can roll Caster modifiers', ''], ['+10% to Maximum Quality', ''],
+    ];
+    for (const [line, tags] of cases) {
+      expect([...countAffinityTags([{ ...item, explicits: [line] }]).keys()].sort(), line).toEqual(tags.split(' ').filter(Boolean).sort());
+    }
+    const added = { ...item, explicits: ['Adds 1 to 2 Cold Damage'] };
+    expect(countAffinityTags([added]).has('attack')).toBe(false);
+    expect(countAffinityTags([{ ...added, baseName: 'Vampiric Longsword', slotType: 'Weapon 1' }]).has('attack')).toBe(true);
+  });
+
+  it('honours existing metadata and ignores excluded buckets, bonded lines and inactive variants', () => {
+    const item: Item = {
+      id: 'ring', name: 'Ring', baseName: 'Gold Ring', quality: 0, rarity: 'RARE', slotType: 'Ring 1', variant: 1,
+      implicits: ['+10 to maximum Mana'], explicits: [
+        '{tags:caster}+10 to maximum Life', '{variant:2}+100 to Armour', '{rune}+1 to maximum Mana',
+        '{enchant}+10% to Chaos Resistance', '{buff}+10 to Accuracy Rating', '{classRequirement}Cast Speed',
+        'Bonded: +50 to maximum Mana', '10% increased Spell Damage', '10% increased Evasion Rating',
+        '+100 to maximum Mana', '+10% to Fire Resistance',
+      ],
+      modLines: [
+        { line: '+10 to maximum Mana', bucket: 'implicit', modTags: ['critical'] },
+        { line: '+100 to Armour', bucket: 'explicit', modTags: ['armour'] },
+        { line: '10% increased Spell Damage', bucket: 'rune' },
+        { line: '10% increased Evasion Rating', bucket: 'explicit', bonded: true },
+        { line: '{variant:2}+100 to maximum Mana', bucket: 'explicit' },
+        { line: '{tags:caster}+10% to Fire Resistance', bucket: 'explicit' },
+      ],
+    };
+    expect(countAffinityTags([item, item])).toEqual(new Map([['critical', 1], ['caster', 1]]));
+    expect(countAffinityTags([
+      { ...item, id: 'flask', slotType: 'Flask 1' }, { ...item, id: 'charm', slotType: 'Charm 1' },
+      { ...item, id: 'jewel', baseName: 'Diamond', slotType: 'Any' },
+    ]).size).toBe(0);
+  });
+});
 
 describe('PoE 2 Agnar weapon hits and leech (#58)', () => {
   beforeAll(() => {

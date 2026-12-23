@@ -1,4 +1,6 @@
-import { isVariantActiveForItem, type Item, type Mod } from '@webpob/core';
+import { isVariantActiveForItem, type Item, type ItemModLine, type Mod } from '@webpob/core';
+import { baseMatchesEquipmentSlot, getBaseItemStats } from '@webpob/data';
+import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { parseModLine } from '../modParser.js';
 
 // PoB2 f32fc1ec Data/Affinities.lua, game data © Grinding Gear Games.
@@ -114,27 +116,102 @@ export function affinityMods(name: string, source: string): Mod[] {
     })));
 }
 
+// Clipboard and character exports may lack ModItem tags. Only infer from the
+// affix text when neither the structured line nor its flat copy supplies tags.
+const affinityPatterns: [string, RegExp][] = [
+  ['energy_shield', /\benergy shield\b/i],
+  ['mana', /\bmana\b/i],
+  ['life', /\blife\b/i],
+  ['evasion', /\b(?:evasion|deflection)\b/i],
+  ['armour', /\barmour\b/i],
+  ['resistance', /\bresistances?\b/i],
+  ['speed', /\b(?:speed|cooldown recovery)\b/i],
+  ['caster', /\b(?:spells?|cast speed|casting speed)\b/i],
+  ['attack', /\b(?:attacks?|accuracy)\b/i],
+  ['critical', /\bcritical\b/i],
+  ['minion', /\b(?:minions?|companions?)\b/i],
+  ['aura', /\b(?:presence|auras?)\b/i],
+  ['curse', /\b(?:curses?|cursed|marks?|marked)\b/i],
+  ['ailment', /\bailments?\b/i],
+  ['fire', /\bfire\b(?! (?:an?|\d+) (?:additional )?projectile)/i],
+  ['cold', /\bcold\b/i],
+  ['lightning', /\blightning\b/i],
+  ['physical', /\bphysical\b/i],
+  ['chaos', /\bchaos\b/i],
+];
+
+const ailmentPatterns: [string, RegExp][] = [
+  ['fire', /\bignit(?:e[ds]?|ing)\b/i],
+  ['cold', /\b(?:chill(?:ed|ing|s)?|freez(?:e[ds]?|ing)|frozen)\b/i],
+  ['lightning', /\bshock(?:ed|ing|s)?\b/i],
+  ['physical', /\bbleed(?:ing|s)?\b/i],
+  ['chaos', /\b(?:poison(?:ed|ing|s)?|withered|decay)\b/i],
+];
+
+function inferAffinityTags(text: string, item: Item, tags: Set<string>): void {
+  // Item lines normally arrive in canonical English. Localized clipboard text
+  // and PoE 2 keyword markup still need normalization.
+  const line = /[\u3400-\u9fff\[]/.test(text) ? normalizeStatLineToPoe2En(text, { item: true, target: 'import' }) : text;
+  if (/^(?:Grants Skill:|Has \d+ Charm Slots?|Allocates |Can roll .*modifiers|Requires Class|Bonded:|\+?\d+% to Maximum Quality)/i.test(line)) return;
+
+  // Damage redirected from Life modifies Mana. Breaking enemy Armour is a
+  // Physical affix, whereas an increase to the wearer's Armour is defensive.
+  const stat = line.replace(/\bbefore Life\b/gi, '')
+    .replace(/\b(?:Breaks? (?:[\d.]+% (?:increased )?)?Armour|Armour Break)\b/gi, 'Physical');
+  for (const [tag, pattern] of affinityPatterns) {
+    if (pattern.test(stat)) tags.add(tag);
+  }
+  for (const [tag, pattern] of ailmentPatterns) {
+    if (pattern.test(stat)) tags.add('ailment').add(tag);
+  }
+  if (/\bElemental Resistances?\b/i.test(stat)) tags.add('fire').add('cold').add('lightning');
+  if (/^Adds [\d.]+ to [\d.]+ (?:Physical|Fire|Cold|Lightning|Chaos) Damage$/i.test(stat)) {
+    const base = getBaseItemStats(item.baseName, 0, 'poe2');
+    if (item.weaponStats || (base ? baseMatchesEquipmentSlot('Weapon 1', base, 'poe2') : item.slotType.startsWith('Weapon'))) {
+      tags.add('attack');
+    }
+  }
+}
+
+const affixText = (line: string) => line.replace(/\{[^}]*\}/g, '').trim();
+
 export function countAffinityTags(items: readonly Item[]): Map<string, number> {
   const counts = new Map<string, number>();
   const seen = new Set<string>();
   for (const item of items) {
-    if (seen.has(item.id)) continue;
+    if (seen.has(item.id) || /^(?:Flask|Charm|Jewel)\b/i.test(item.slotType) ||
+      /\b(?:Jewel|Flask|Charm|Diamond|Ruby|Emerald|Sapphire)$/i.test(item.baseName)) continue;
     seen.add(item.id);
     const active = [item.selectedVariant ?? item.variant ?? 0, ...(item.variantAlts ?? [])].filter(Boolean);
     const tags = new Set<string>();
-    const collect = (line: string, metadata: string[] = []) => {
-      if (!isVariantActiveForItem(line, active)) return;
-      const inline = line.match(/\{tags:([^}]+)\}/i)?.[1]?.split(',') ?? [];
+    const collect = (line: string, mod?: ItemModLine) => {
+      if (mod && (mod.bonded || (mod.bucket !== 'implicit' && mod.bucket !== 'explicit'))) return;
+      if (!isVariantActiveForItem(line, active) || (mod && !isVariantActiveForItem(mod.line, active))) return;
+      if (/\{(?:rune|enchant|buff|classRequirement|bonded)\}/i.test(line)) return;
+      const text = affixText(line);
+      if (/^Bonded\s*:/i.test(text)) return;
+      const inline = (line.match(/\{tags:([^}]*)\}/i) ?? mod?.line.match(/\{tags:([^}]*)\}/i))?.[1]?.split(',') ?? [];
+      const metadata = mod?.modTags ?? [];
+      if (!metadata.length && !inline.length) inferAffinityTags(text, item, tags);
       for (const tag of [...metadata, ...inline]) {
         const key = tag.trim().toLowerCase().replace(/\s+/g, '_');
         if (key) tags.add(key);
       }
     };
+    // Flat arrays retain variant prefixes that can be absent from modLines.
+    // Pair them by text to keep bucket exclusions and metadata on each line.
+    const structured = new Map<string, ItemModLine[]>();
     for (const mod of item.modLines ?? []) {
-      if (mod.bucket === 'implicit' || mod.bucket === 'explicit') collect(mod.line, mod.modTags);
+      const text = affixText(mod.line);
+      const lines = structured.get(text) ?? [];
+      lines.push(mod);
+      structured.set(text, lines);
     }
     for (const line of [...item.implicits, ...item.explicits]) {
-      if (!/\{(?:rune|enchant|buff)\}/i.test(line)) collect(line);
+      collect(line, structured.get(affixText(line))?.shift());
+    }
+    for (const lines of structured.values()) {
+      for (const mod of lines) collect(mod.line, mod);
     }
     for (const tag of tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
   }

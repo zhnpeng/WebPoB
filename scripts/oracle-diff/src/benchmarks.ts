@@ -9411,6 +9411,50 @@ Wrapped Quarterstaff
 </PathOfBuilding2>`,
   },
   {
+    id: 'poe2_beidats_gaze_pale_sovereign_mana',
+    title: "PoE 2 1.0 — Beidat's Gaze and five Mana items with Pale Sovereign's Demand",
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="96" targetVersion="0_1" className="Witch" ascendClassName="Infernalist" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="1" nodes="54447,44871,56216,9485,60685,1826,39037,11672,40783,15358,10320,14548,3443,55180,28544,32699,7793,18348,19482,36564,46213">
+      <Sockets><Socket nodeId="28544" itemId="1"/></Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Pale Sovereign's Demand
+Diamond
+Implicits: 0
+Grants Moderate Anima Affinity
+Grants Greater Anima Affinity
+    </Item>
+${['Gold Ring', 'Gold Ring', 'Gold Amulet', 'Heavy Belt', 'Stocky Mitts'].map((base, i) => `    <Item id="${i + 2}">
+Rarity: RARE
+Oracle Reserve
+${base}
+Implicits: 0
+{unscalable}{tags:resource,mana}+100 to maximum Mana
+    </Item>`).join('\n')}
+    <ItemSet id="1">
+      <Slot name="Ring 1" itemId="2"/>
+      <Slot name="Ring 2" itemId="3"/>
+      <Slot name="Amulet" itemId="4"/>
+      <Slot name="Belt" itemId="5"/>
+      <Slot name="Gloves" itemId="6"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding2>`,
+  },
+  {
     id: 'poe2_agnar_weapon_set2_eviscerate',
     title: 'PoE 2 1.0 — Agnar on weapon set 2, Eviscerate against a frozen enemy',
     game: 'poe2',
