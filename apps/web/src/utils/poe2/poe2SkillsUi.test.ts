@@ -422,4 +422,69 @@ describe('PoE 2 Skills game view', () => {
       }
     }
   });
+
+  it.each(['Spark', 'Weapon 1 Swap (Spark)'] as const)('preserves custom group label %s matching another gem across blur, re-edit and XML round-trip', async (customLabel) => {
+    const { buildToPobXml, xmlToBuild } = await import('@webpob/codec');
+    const updateSkillGroup = vi.fn((groupId: string, patch: { label?: string }) => {
+      store.build = {
+        ...store.build,
+        skills: store.build.skills.map(g => (g.id === groupId ? { ...g, ...patch } : g)),
+      };
+    });
+    Object.assign(store, { updateSkillGroup });
+
+    for (const viewMode of ['game', 'classic'] as const) {
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        hooks.values = [];
+        hooks.effects = [];
+        store.locale = locale;
+        storage.set(POE2_SKILLS_VIEW_STORAGE_KEY, viewMode);
+        store.build = createEmptyBuild('poe2');
+        store.build.activeWeaponSet = 2;
+        store.build.skills = [{
+          id: 'item-grant',
+          label: 'Weapon 1 Swap (Crater)',
+          enabled: true,
+          slot: 'Weapon 1 Swap',
+          weaponSets: [2],
+          source: 'Item:Weapon 1 Swap:Fortified Hammer',
+          gems: [
+            {
+              gemId: 'TriggeredCraterFromEnduranceChargePlayer',
+              skillIdAttr: 'TriggeredCraterFromEnduranceChargePlayer',
+              nameSpec: 'Crater',
+              fromItem: true,
+              instanceId: 'g1',
+              level: 18,
+              quality: 0,
+              enabled: true,
+            },
+          ],
+        }];
+
+        const findNameInput = () =>
+          render().all.find(el => el.type === 'input' && typeof el.props.onBlur === 'function')!;
+
+        // 1. Focus, rename to `Spark` (or `Weapon 1 Swap (Spark)`), and blur
+        findNameInput().props.onFocus?.({ currentTarget: { getBoundingClientRect: () => ({}) } });
+        findNameInput().props.onChange!({ target: { value: customLabel } });
+        findNameInput().props.onBlur!();
+
+        // 2. Blurred display value in Chinese must remain verbatim `customLabel` (not `电球` / `電球`)
+        const afterBlurInput = findNameInput();
+        expect(afterBlurInput.props.value).toBe(customLabel);
+
+        // 3. Focus again, append ` + 2`, blur, and verify stored value + XML round-trip
+        afterBlurInput.props.onFocus?.({ currentTarget: { getBoundingClientRect: () => ({}) } });
+        const focusedAgain = findNameInput();
+        expect(focusedAgain.props.value).toBe(customLabel);
+        focusedAgain.props.onChange!({ target: { value: `${focusedAgain.props.value} + 2` } });
+        findNameInput().props.onBlur!();
+
+        expect(store.build.skills[0]!.label).toBe(`${customLabel} + 2`);
+        const restored = xmlToBuild(buildToPobXml(store.build));
+        expect(restored.skills[0]!.label).toBe(`${customLabel} + 2`);
+      }
+    }
+  });
 });

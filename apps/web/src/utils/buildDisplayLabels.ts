@@ -1,5 +1,5 @@
-import type { EquipmentSlotId, GameId, Locale, LocalizedText } from '@webpob/core';
-import { findGemByName, findPoe2ItemTriggeredSkill, getClassesForGame, getGemsForGame } from '@webpob/data';
+import type { EquipmentSlotId, GameId, GemDefinition, Locale, LocalizedText, SkillGroup } from '@webpob/core';
+import { findPoe2ItemTriggeredSkill, getClassesForGame, getGemById } from '@webpob/data';
 import { getSlotLabel, localizeText, uiText } from '@webpob/i18n';
 
 const SPEC_NUM_RE = /^Spec\s+(\d+)$/i;
@@ -86,81 +86,37 @@ export function formatSkillSetTitle(title: string | undefined, locale: Locale): 
   return trimmed;
 }
 
-const CANONICAL_EQUIPMENT_SLOTS: ReadonlyMap<string, EquipmentSlotId> = new Map(
-  ([
-    'Weapon 1',
-    'Weapon 2',
-    'Weapon 1 Swap',
-    'Weapon 2 Swap',
-    'Weapon 1 Set 3',
-    'Weapon 2 Set 3',
-    'Helmet',
-    'Body Armour',
-    'Gloves',
-    'Boots',
-    'Amulet',
-    'Ring 1',
-    'Ring 2',
-    'Ring 3',
-    'Belt',
-    'Flask 1',
-    'Flask 2',
-    'Flask 3',
-    'Flask 4',
-    'Flask 5',
-    'Charm 1',
-    'Charm 2',
-    'Charm 3',
-    'Charm 4',
-    'Charm 5',
-    'Charm 6',
-    'Graft 1',
-    'Graft 2',
-    "Prospero's Coin 1",
-    "Prospero's Coin 2",
-    'Squire Weapon 1',
-    'Squire Weapon 2',
-    'Squire Helmet',
-    'Squire Body Armour',
-    'Squire Gloves',
-    'Squire Boots',
-  ] as const).map((slot) => [slot.toLowerCase(), slot]),
-);
+export interface SkillGroupLabelContext {
+  game?: GameId;
+  group?: Pick<SkillGroup, 'slot' | 'gems'>;
+}
 
-const AUTO_SLOT_SKILL_LABEL_RE = /^([A-Za-z][A-Za-z0-9 ']+?)\s*\(([^()]+)\)$/;
-
-function resolveLocalizedAutoSkillName(skillName: string, locale: Locale, game?: GameId): string | null {
-  const key = skillName.trim().toLowerCase();
-  if (!key) return null;
-  const candidateGames: readonly GameId[] = game ? [game] : ['poe2', 'poe1'];
-  for (const g of candidateGames) {
-    if (g === 'poe2') {
-      const triggered = findPoe2ItemTriggeredSkill(skillName);
-      if (triggered && triggered.name.en.trim().toLowerCase() === key) {
-        return localizeText(triggered.name, locale);
-      }
-    }
-    const exactActive = getGemsForGame(g).find(
-      (def) => def.category === 'active' && def.name.en.trim().toLowerCase() === key,
-    );
-    if (exactActive) return localizeText(exactActive.name, locale);
-    const byName = findGemByName(g, skillName);
-    if (byName && byName.name.en.trim().toLowerCase() === key) {
-      return localizeText(byName.name, locale);
-    }
+function resolveGroupActiveDefs(
+  group: Pick<SkillGroup, 'slot' | 'gems'>,
+  game: GameId,
+): GemDefinition[] {
+  const defs: GemDefinition[] = [];
+  for (const gem of group.gems) {
+    const def =
+      getGemById(game, gem.gemId) ??
+      (game === 'poe2'
+        ? findPoe2ItemTriggeredSkill(gem.skillIdAttr ?? gem.nameSpec ?? gem.gemId)
+        : undefined);
+    if (def?.category === 'active') defs.push(def);
   }
-  return null;
+  return defs;
 }
 
 /**
  * Display-only formatter for default skill group labels.
- * Preserves custom user labels while localizing built-in English defaults and importer-generated `<Slot> (<Skill>)` labels.
+ * Preserves custom user labels (including custom labels matching other gems) while localizing
+ * built-in placeholders and this group's own importer-generated default label.
  */
 export function formatSkillGroupLabel(
   label: string | undefined,
   fallbackIndex: number,
   locale: Locale,
-  game?: GameId,
+  context?: SkillGroupLabelContext,
 ): string {
   const trimmed = label?.trim() ?? '';
   if (!trimmed) {
@@ -185,17 +141,25 @@ export function formatSkillGroupLabel(
   if (/^Spirit Buffs$/i.test(trimmed)) {
     return uiText(locale, '精魂增益', 'Spirit Buffs', '精魂增益');
   }
-  if (locale !== 'en') {
-    const slotSkillMatch = AUTO_SLOT_SKILL_LABEL_RE.exec(trimmed);
-    if (slotSkillMatch) {
-      const slot = CANONICAL_EQUIPMENT_SLOTS.get(slotSkillMatch[1]!.trim().toLowerCase());
-      const localizedSkill = slot ? resolveLocalizedAutoSkillName(slotSkillMatch[2]!, locale, game) : null;
-      if (slot && localizedSkill) {
-        return `${getSlotLabel(locale, slot)} (${localizedSkill})`;
+  if (locale !== 'en' && context?.group) {
+    const game: GameId = context.game ?? 'poe2';
+    const actives = resolveGroupActiveDefs(context.group, game);
+    const lower = trimmed.toLowerCase();
+    const slot = context.group.slot as EquipmentSlotId | undefined;
+    if (slot) {
+      for (const def of actives) {
+        const generated = `${slot} (${def.name.en.trim()})`.toLowerCase();
+        if (lower === generated) {
+          return `${getSlotLabel(locale, slot)} (${localizeText(def.name, locale)})`;
+        }
+      }
+    } else {
+      for (const def of actives) {
+        if (lower === def.name.en.trim().toLowerCase()) {
+          return localizeText(def.name, locale);
+        }
       }
     }
-    const bareSkill = resolveLocalizedAutoSkillName(trimmed, locale, game);
-    if (bareSkill) return bareSkill;
   }
   return trimmed;
 }

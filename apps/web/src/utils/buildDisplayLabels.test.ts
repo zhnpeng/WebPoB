@@ -95,11 +95,21 @@ describe('buildDisplayLabels — display-only default name formatters', () => {
 
     expect(formatSkillGroupLabel('电球主技能', 1, 'en')).toBe('电球主技能');
     expect(formatSkillGroupLabel('Boss Burst', 1, 'zh-CN')).toBe('Boss Burst');
-    expect(formatSkillGroupLabel('Weapon 1 Swap (Crater)', 1, 'en', 'poe2')).toBe('Weapon 1 Swap (Crater)');
-    expect(formatSkillGroupLabel('Weapon 1 Swap (Crater)', 1, 'zh-CN', 'poe2')).toContain('(陨坑)');
-    expect(formatSkillGroupLabel('Weapon 1 Swap (Crater)', 1, 'zh-CN', 'poe2')).not.toContain('Weapon 1 Swap');
-    expect(formatSkillGroupLabel('Weapon 1 Swap (Bone Shrapnel Explosion)', 1, 'zh-TW', 'poe2')).toContain('(骨片爆炸)');
-    expect(formatSkillGroupLabel('Weapon 1 Swap (Custom User Label)', 1, 'zh-CN', 'poe2')).toBe('Weapon 1 Swap (Custom User Label)');
+    const craterGroup = {
+      slot: 'Weapon 1 Swap' as const,
+      gems: [{ instanceId: 'g1', gemId: 'TriggeredCraterFromEnduranceChargePlayer', skillIdAttr: 'TriggeredCraterFromEnduranceChargePlayer', level: 18, quality: 0, enabled: true }],
+    };
+    const boneGroup = {
+      slot: 'Weapon 1 Swap' as const,
+      gems: [{ instanceId: 'g1', gemId: 'TriggeredBoneShrapnelOnPinPlayer', skillIdAttr: 'TriggeredBoneShrapnelOnPinPlayer', level: 18, quality: 0, enabled: true }],
+    };
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Crater)', 1, 'en', { game: 'poe2', group: craterGroup })).toBe('Weapon 1 Swap (Crater)');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Crater)', 1, 'zh-CN', { game: 'poe2', group: craterGroup })).toContain('(陨坑)');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Crater)', 1, 'zh-CN', { game: 'poe2', group: craterGroup })).not.toContain('Weapon 1 Swap');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Bone Shrapnel Explosion)', 1, 'zh-TW', { game: 'poe2', group: boneGroup })).toContain('(骨片爆炸)');
+    expect(formatSkillGroupLabel('Spark', 1, 'zh-CN', { game: 'poe2', group: craterGroup })).toBe('Spark');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Spark)', 1, 'zh-CN', { game: 'poe2', group: craterGroup })).toBe('Weapon 1 Swap (Spark)');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Custom User Label)', 1, 'zh-CN', { game: 'poe2', group: craterGroup })).toBe('Weapon 1 Swap (Custom User Label)');
   });
 
   it('formats default English build names for PoE 1 & PoE 2 while preserving custom player names', () => {

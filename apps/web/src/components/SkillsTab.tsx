@@ -1407,7 +1407,11 @@ export function SkillsTab() {
       .sort((a, b) => b.dps - a.dps)
       .map((row, index) => {
         const groupIdx = build.skills.findIndex((g) => g.id === row.groupId);
-        const formattedLabel = formatSkillGroupLabel(row.label, groupIdx >= 0 ? groupIdx + 1 : index + 1, locale, build.game);
+        const rowGroup = groupIdx >= 0 ? build.skills[groupIdx] : undefined;
+        const formattedLabel = formatSkillGroupLabel(row.label, groupIdx >= 0 ? groupIdx + 1 : index + 1, locale, {
+          game: build.game,
+          group: rowGroup,
+        });
         return {
           ...row,
           rowKey: `${row.groupId}:${index}`,
@@ -1779,9 +1783,9 @@ export function SkillsTab() {
             ? partitionPoe2SkillGroupGems(group, gemsCatalog, selectedActiveEntry?.inst.instanceId)
             : null;
           const primary = gems?.primary;
-          const displayGroupLabel = primary && (!group.label || group.label === primary.def.name.en || /^Skill Group \d+$/i.test(group.label))
+          const displayGroupLabel = primary && (!group.label || (!group.slot && group.label === primary.def.name.en) || /^Skill Group \d+$/i.test(group.label))
             ? poe2SocketName(primary.def, locale)
-            : formatSkillGroupLabel(group.label, idx + 1, locale, build.game);
+            : formatSkillGroupLabel(group.label, idx + 1, locale, { game: build.game, group });
           const isEditingGroupLabel =
             editingGroupLabel?.groupId === group.id &&
             (group.label === editingGroupLabel.rawAtFocus || group.label === editingGroupLabel.value);

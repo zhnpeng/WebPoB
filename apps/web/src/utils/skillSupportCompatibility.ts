@@ -59,8 +59,8 @@ export interface SkillGroupSupportAnalysis {
   ) => SupportCompatibilityStatus;
 }
 
-function getGroupDisplayLabel(group: SkillGroup, index: number, locale: Locale): string {
-  return formatSkillGroupLabel(group.label, index + 1, locale);
+function getGroupDisplayLabel(group: SkillGroup, index: number, locale: Locale, game?: Build['game']): string {
+  return formatSkillGroupLabel(group.label, index + 1, locale, { game, group });
 }
 
 function sameSupportConflictFamily(a: GemDefinition, b: GemDefinition): boolean {
@@ -107,7 +107,7 @@ function findOtherLineageGroupLabels(
       return def.id === lineageGem.id || parseSupportFamily(def).familyKey === targetFamily;
     });
     if (hasMatch) {
-      labels.push(getGroupDisplayLabel(otherGroup, i, locale));
+      labels.push(getGroupDisplayLabel(otherGroup, i, locale, build.game));
     }
   }
   return labels;

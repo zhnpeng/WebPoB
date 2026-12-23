@@ -250,7 +250,7 @@ export function BuildOverview() {
             onClick={() => setActiveTab("skills")}
           >
             {main
-              ? formatSkillGroupLabel(main.label, mainIdx + 1, locale)
+              ? formatSkillGroupLabel(main.label, mainIdx + 1, locale, { game: build.game, group: main })
               : uiText(locale, "选择主技能", "Select main skill", "選擇主技能")}
           </button>
           <ul className="space-y-2">

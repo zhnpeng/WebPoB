@@ -262,7 +262,7 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
                 <select data-testid={ids.targetGroupSelect} value={targetGroupId} className={`block mt-1 w-full min-w-0 max-w-full rounded border px-2 py-2 text-xs text-zinc-200 ${styles.select}`} onChange={event => updateSelection({ targetGroupId: event.target.value })}>
                   <option value={GEM_ENGRAVING_NEW_GROUP_ID}>{uiText(locale, '+ 新建独立技能组', '+ New independent skill group', '+ 新建獨立技能組')}</option>
                   {build.skills.map((group, i) => {
-                    const baseLabel = formatSkillGroupLabel(group.label, i + 1, locale, build.game);
+                    const baseLabel = formatSkillGroupLabel(group.label, i + 1, locale, { game: build.game, group });
                     const status = groupSupportStatusById?.get(group.id);
                     const badge = status ? formatSupportStatusBadge(status, locale, 'picker') : null;
                     return <option key={group.id} value={group.id}>{badge ? `${baseLabel} (${badge})` : baseLabel}</option>;
