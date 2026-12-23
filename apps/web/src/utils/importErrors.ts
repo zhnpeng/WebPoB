@@ -1,6 +1,6 @@
 import type { GameId, Locale } from '@webpob/core';
 import type { CharacterGemDiagnostic } from '@webpob/codec';
-import { findGemByName } from '@webpob/data';
+import { findGemByName, findPoe2ItemTriggeredSkill } from '@webpob/data';
 import { localizeText, uiText } from '@webpob/i18n';
 
 const unrecognizedGemNames = new Set([
@@ -12,7 +12,7 @@ const unrecognizedGemNames = new Set([
 
 export function skippedGemLabel(gem: CharacterGemDiagnostic, locale: Locale, game: GameId, planner = false): string {
   if (gem.itemGrantIssue) {
-    const def = findGemByName(game, gem.name.replace(/^Bone Shrapnel Explosion$/i, 'Bone Shrapnel'));
+    const def = (game === 'poe2' ? findPoe2ItemTriggeredSkill(gem.name) : undefined) ?? findGemByName(game, gem.name);
     return def ? localizeText(def.name, locale) : uiText(locale, '装备技能', 'Item skill', '裝備技能');
   }
   if (!planner && gem.name && !unrecognizedGemNames.has(gem.name.trim()) && !/(?:^SkillGem|^SupportGem|^poe[12]_|[\\/]|^[A-Z][a-z]+[A-Z]\w*$)/.test(gem.name)) {

@@ -95,6 +95,11 @@ describe('buildDisplayLabels — display-only default name formatters', () => {
 
     expect(formatSkillGroupLabel('电球主技能', 1, 'en')).toBe('电球主技能');
     expect(formatSkillGroupLabel('Boss Burst', 1, 'zh-CN')).toBe('Boss Burst');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Crater)', 1, 'en', 'poe2')).toBe('Weapon 1 Swap (Crater)');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Crater)', 1, 'zh-CN', 'poe2')).toContain('(陨坑)');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Crater)', 1, 'zh-CN', 'poe2')).not.toContain('Weapon 1 Swap');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Bone Shrapnel Explosion)', 1, 'zh-TW', 'poe2')).toContain('(骨片爆炸)');
+    expect(formatSkillGroupLabel('Weapon 1 Swap (Custom User Label)', 1, 'zh-CN', 'poe2')).toBe('Weapon 1 Swap (Custom User Label)');
   });
 
   it('formats default English build names for PoE 1 & PoE 2 while preserving custom player names', () => {

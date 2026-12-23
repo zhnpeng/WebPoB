@@ -115,6 +115,50 @@ describe('item effects sharing a support name (#3039)', () => {
     expect(build.skills[0]!.gems[0]).toMatchObject({ skillIdAttr: 'TriggeredCraterFromEnduranceChargePlayer', level: 18 });
     expect(build.skills[1]!.gems[1]).toMatchObject({ gemId: 'poe2_cratersupport' });
   });
+
+  it.each([
+    ['钙质碎片爆破', '钙质碎片', 'Level 18 Bone Shrapnel Explosion'],
+    ['骨片爆炸', '骨片', 'Level 18 Bone Shrapnel Explosion'],
+    ['钙质碎片爆破', '钙质碎片', '等级 18 钙质碎片爆破'],
+    ['骨片爆炸', '骨片', '等級 18 骨片爆炸'],
+  ] as const)('preserves Chinese active %s and both supports through XML and reimport (%s)', (activeZh, supportZh, grantLine) => {
+    const gear: GggRawItem[] = [{
+      baseType: 'Fortified Hammer',
+      inventoryId: 'Weapon2',
+      id: 'Weapon2',
+      grantedSkills: [{ name: 'Grants Skill', values: [[grantLine]] }],
+    }];
+    const { build, skippedGems } = profile([
+      active(activeZh),
+      { typeLine: 'Leap Slam', socketedItems: [{ typeLine: supportZh, support: true }] },
+    ], gear);
+    expect(skippedGems).toEqual([]);
+    const restored = roundTrip(build);
+    const merged = reconcileCharacterImportSkills(
+      profile([active(activeZh), { typeLine: 'Leap Slam', socketedItems: [{ typeLine: supportZh, support: true }] }], gear).build,
+      restored,
+    );
+    for (const current of [build, restored, merged]) {
+      expect(current.skills).toHaveLength(2);
+      const grant = current.skills.find(g => g.slot === 'Weapon 1 Swap')!;
+      expect(grant.gems).toMatchObject([
+        {
+          gemId: 'TriggeredBoneShrapnelOnPinPlayer',
+          skillIdAttr: 'TriggeredBoneShrapnelOnPinPlayer',
+          nameSpec: 'Bone Shrapnel Explosion',
+          fromItem: true,
+          level: 18,
+        },
+        { gemId: 'poe2_executesupportthree' },
+        { gemId: 'poe2_cooldownrecoverysupporttwo' },
+      ]);
+      const linked = current.skills.find(g => g.id === current.mainSkillGroupId)!;
+      expect(linked.gems).toMatchObject([
+        { gemId: 'poe2_leapslam' },
+        { gemId: 'poe2_boneshrapnelsupport', skillIdAttr: 'SupportBoneShrapnelPlayer' },
+      ]);
+    }
+  });
 });
 
 describe('passive socket indices (#3008)', () => {

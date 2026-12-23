@@ -363,16 +363,31 @@ describe('PoE 2 Skills game view', () => {
     ['TriggeredBoneShrapnelOnPinPlayer', 'Bone Shrapnel Explosion', '钙质碎片爆破', '骨片爆炸'],
     ['TriggeredAcceleratedGrowthOnDrenchPlayer', 'Accelerated Growth', '迅猛绽放', '飛速生長'],
     ['TriggeredElementalDischargeOnConsumeIgnitePlayer', 'Elemental Discharge', '元素解放', '元素解放'],
-  ] as const)('renders item-only triggered skill %s with localized labels in both PoE 2 views', (skillId, en, zhCn, zhTw) => {
+  ] as const)('renders item-only triggered skill %s, equipped gear grant, and auto group label localized in both PoE 2 views', (skillId, en, zhCn, zhTw) => {
+    store.build.activeWeaponSet = 2;
+    store.build.items = {
+      swapHammer: {
+        id: 'swapHammer',
+        name: 'Fortified Hammer',
+        baseName: 'Fortified Hammer',
+        rarity: 'NORMAL',
+        quality: 0,
+        slotType: 'Weapon 1',
+        implicits: [`Grants Skill: Level 18 ${en}`],
+        explicits: [],
+        grantedSkills: [{ skillId, level: 18, name: en }],
+      },
+    };
+    store.build.equipped = { 'Weapon 1 Swap': 'swapHammer' };
     store.build.skills = [{
       id: 'item-grant',
-      label: '',
+      label: `Weapon 1 Swap (${en})`,
       enabled: true,
       slot: 'Weapon 1 Swap',
       weaponSets: [2],
       source: 'Item:Weapon 1 Swap:Fortified Hammer',
       gems: [
-        { gemId: skillId, skillIdAttr: skillId, fromItem: true, instanceId: 'g1', level: 18, quality: 0, enabled: true },
+        { gemId: skillId, skillIdAttr: skillId, nameSpec: en, fromItem: true, instanceId: 'g1', level: 18, quality: 0, enabled: true },
         { gemId: support.id, instanceId: 's1', level: 1, quality: 0, enabled: true },
       ],
     }];
@@ -381,8 +396,17 @@ describe('PoE 2 Skills game view', () => {
       storage.set(POE2_SKILLS_VIEW_STORAGE_KEY, 'game');
       const gameView = render();
       const gameText = text(gameView.all[0]);
+      const grantPanelText = text(gameView.get('granted-skills-panel'));
       expect(gameText).toContain(expectedName);
       expect(gameText).not.toContain(skillId);
+      expect(grantPanelText).toContain(expectedName);
+      const gameInput = gameView.all.find(el => el.type === 'input' && typeof el.props.value === 'string' && el.props.value.includes(expectedName));
+      expect(gameInput).toBeDefined();
+      if (locale !== 'en') {
+        expect(grantPanelText).not.toContain(en);
+        expect(String(gameInput?.props.value)).not.toContain('Weapon 1 Swap');
+        expect(String(gameInput?.props.value)).not.toContain(en);
+      }
 
       storage.set(POE2_SKILLS_VIEW_STORAGE_KEY, 'classic');
       const classicView = render();
@@ -390,6 +414,12 @@ describe('PoE 2 Skills game view', () => {
       expect(classicView.find('socketed-gem-row')).toHaveLength(2);
       expect(classicText).toContain(expectedName);
       expect(classicText).not.toContain(skillId);
+      const classicInput = classicView.all.find(el => el.type === 'input' && typeof el.props.value === 'string' && el.props.value.includes(expectedName));
+      expect(classicInput).toBeDefined();
+      if (locale !== 'en') {
+        expect(String(classicInput?.props.value)).not.toContain('Weapon 1 Swap');
+        expect(String(classicInput?.props.value)).not.toContain(en);
+      }
     }
   });
 });

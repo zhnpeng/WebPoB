@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GameId, GemDefinition } from '@webpob/core';
+import { getPoe2ItemTriggeredSkillById } from '@webpob/data';
 import { uiText } from '@webpob/i18n';
 import type { GemEngravingPanelProps, GemEngravingSubCategory } from '../utils/gemEngravingContract';
 import { GEM_ENGRAVING_NEW_GROUP_ID, GEM_ENGRAVING_TEST_IDS as ids } from '../utils/gemEngravingContract';
@@ -94,7 +95,7 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
     if (!inspectTarget) return;
     const stamp = `${build.game}:${inspectTarget.nonce}:${inspectTarget.gemId}`;
     if (inspected.current === stamp) return;
-    const gem = catalogById.get(inspectTarget.gemId);
+    const gem = catalogById.get(inspectTarget.gemId) ?? (isPoe2 ? getPoe2ItemTriggeredSkillById(inspectTarget.gemId) : undefined);
     if (!gem) return; // A hydrated catalog can satisfy this request on a later render.
     inspected.current = stamp;
     setStored({ game: build.game, classFilter: 'all', subCategory: gem.category,
@@ -105,7 +106,10 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
     // requests on close or user input, so remounting preserves a fresh query.
     if (query.trim()) onQueryChange('');
   }, [build.game, inspectTarget?.nonce, inspectTarget?.gemId, catalogById, equippedOnly, equippedGemLevels]);
-  const selectedGem = view.items.find(gem => gem.id === state.selection?.id) ?? view.groups[0]?.gems[0];
+  const internalSelected = isPoe2 && state.selection && !catalogById.has(state.selection.id) && !query.trim()
+    ? getPoe2ItemTriggeredSkillById(state.selection.id)
+    : undefined;
+  const selectedGem = view.items.find(gem => gem.id === state.selection?.id) ?? internalSelected ?? view.groups[0]?.gems[0];
   const selection = selectedGem ? state.selection?.id === selectedGem.id ? state.selection : { id: selectedGem.id, level: 20, quality: 0, targetGroupId: defaultTarget(selectedGem) } : null;
   const targetGroupId = selection && validTarget(selection.targetGroupId) ? selection.targetGroupId : selectedGem ? defaultTarget(selectedGem) : GEM_ENGRAVING_NEW_GROUP_ID;
   const detail = selectedGem && selection ? buildGemDetailViewModel(selectedGem, selection.level, selection.quality, locale) : null;
@@ -238,12 +242,27 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
                 {detail.qualityLines.length > 0 && <div className={`border-t mt-3 pt-2 space-y-1 ${isPoe2 ? 'border-[#52432c] text-emerald-300' : 'border-[#293044]'}`}><p className="text-zinc-400">{uiText(locale, '品质加成', 'Quality Bonus', '品質加成')}</p>{detail.qualityLines.map((line, i) => <p key={`${i}:${line}`}>{line}</p>)}</div>}
               </div>
             </div>
+            {selectedGem.internalOnly ? (
+              <div className="pt-3 border-t border-amber-600/25 min-w-0">
+                <p
+                  data-testid="gem-engraving-item-only-note"
+                  className="rounded border border-amber-500/35 bg-amber-950/25 px-3 py-2 text-[11px] leading-snug text-amber-200 break-words"
+                >
+                  {uiText(
+                    locale,
+                    '此技能由已穿戴装备自动赋予，无法通过宝石切割直接装备。',
+                    'Granted automatically by equipped gear; cannot be engraved directly.',
+                    '此技能由已穿戴裝備自動賦予，無法透過寶石切割直接裝備。',
+                  )}
+                </p>
+              </div>
+            ) : (
             <div className="pt-3 border-t border-amber-600/25 space-y-2 min-w-0">
               <label className="block text-[11px] text-zinc-400">{uiText(locale, '目标技能组', 'Target Skill Group', '目標技能組')}
                 <select data-testid={ids.targetGroupSelect} value={targetGroupId} className={`block mt-1 w-full min-w-0 max-w-full rounded border px-2 py-2 text-xs text-zinc-200 ${styles.select}`} onChange={event => updateSelection({ targetGroupId: event.target.value })}>
                   <option value={GEM_ENGRAVING_NEW_GROUP_ID}>{uiText(locale, '+ 新建独立技能组', '+ New independent skill group', '+ 新建獨立技能組')}</option>
                   {build.skills.map((group, i) => {
-                    const baseLabel = formatSkillGroupLabel(group.label, i + 1, locale);
+                    const baseLabel = formatSkillGroupLabel(group.label, i + 1, locale, build.game);
                     const status = groupSupportStatusById?.get(group.id);
                     const badge = status ? formatSupportStatusBadge(status, locale, 'picker') : null;
                     return <option key={group.id} value={group.id}>{badge ? `${baseLabel} (${badge})` : baseLabel}</option>;
@@ -267,6 +286,7 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
                 {selectedGem.category === 'support' ? uiText(locale, '添加辅助宝石', 'Add Support Gem', '新增輔助寶石') : uiText(locale, '装备技能', 'Equip Skill', '裝備技能')}
               </button>
             </div>
+            )}
           </> : <p className="text-xs text-zinc-500 py-10 text-center">{uiText(locale, '选择宝石以查看技能详情', 'Select a gem to inspect its details', '選擇寶石以查看技能詳情')}</p>}
         </aside>
       </div>

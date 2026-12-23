@@ -376,7 +376,29 @@ const POE2_ITEM_TRIGGERED_BY_KEY: ReadonlyMap<string, GemDefinition> = (() => {
   return map;
 })();
 
+const POE2_ITEM_TRIGGERED_BY_NAME_OR_KEY: ReadonlyMap<string, GemDefinition> = (() => {
+  const map = new Map<string, GemDefinition>(POE2_ITEM_TRIGGERED_BY_KEY);
+  for (const skill of POE2_ITEM_TRIGGERED_SKILLS) {
+    for (const label of [skill.name.en, skill.name.zh, skill.name.zhTw]) {
+      const key = label?.trim().toLowerCase();
+      if (key && !map.has(key)) map.set(key, skill);
+    }
+  }
+  const boneShrapnel = POE2_ITEM_TRIGGERED_BY_KEY.get('triggeredboneshrapnelonpinplayer');
+  if (boneShrapnel) {
+    for (const alias of ['bone shrapnel', '钙质碎片', '骨片', '钙质碎片爆炸', '骨片爆破']) {
+      if (!map.has(alias)) map.set(alias, boneShrapnel);
+    }
+  }
+  return map;
+})();
+
 export function getPoe2ItemTriggeredSkillById(gemId: string): GemDefinition | undefined {
   const key = gemId.trim().toLowerCase();
   return key ? POE2_ITEM_TRIGGERED_BY_KEY.get(key) : undefined;
+}
+
+export function findPoe2ItemTriggeredSkill(ref: string | undefined): GemDefinition | undefined {
+  const key = ref?.trim().toLowerCase();
+  return key ? POE2_ITEM_TRIGGERED_BY_NAME_OR_KEY.get(key) : undefined;
 }

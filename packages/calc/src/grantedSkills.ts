@@ -8,7 +8,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { isVariantActiveForItem, isProsperoCoinSlot, POE2_EXTRA_RING_SLOT, hasPoe2ExtraRingSlotUnlock, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
-import { areNodeUnlockConstraintsMet, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemById, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
+import { areNodeUnlockConstraintsMet, findPoe2ItemTriggeredSkill, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemById, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { isPoe2Pre1Tree } from '@webpob/data';
 import { resolveActiveTreeReachability } from './alternateClassStart.js';
@@ -106,13 +106,21 @@ function parseGrantedSkillLine(rawLine: string): { skillName: string; level: num
   return null;
 }
 
-function resolveGrantedGem(game: Build['game'], skillName: string): GemDefinition | undefined {
+function resolveGrantedGem(game: Build['game'], skillName: string, explicitSkillId?: string): GemDefinition | undefined {
+  if (explicitSkillId) {
+    const byExplicit = getGemById(game, explicitSkillId);
+    if (byExplicit && byExplicit.category !== 'support') return byExplicit;
+  }
   if (game === 'poe2' && /^Load /i.test(skillName)) {
     const ammo = getGemById(game, skillName.slice(5));
     if (ammo?.altIds?.some(id => id.endsWith('AmmoPlayer'))) return ammo;
   }
   const direct = resolveGemFromPobRef(game, { nameSpec: skillName }) ?? getGemById(game, skillName);
   if (direct && direct.category !== 'support') return direct;
+  if (game === 'poe2') {
+    const triggered = findPoe2ItemTriggeredSkill(skillName);
+    if (triggered && triggered.category !== 'support') return triggered;
+  }
   const lower = skillName.trim().toLowerCase();
   return getGemsForGame(game).find(
     (g) =>
@@ -194,7 +202,9 @@ export function discoverGrantedSkills(
       const sameSlot = slot !== undefined && grp.slot === slot;
       // One source can grant multiple skills; linking one must not hide the others.
       if (grp.gems.some((gi) => {
-        const sameSkill = gem ? gi.gemId === gem.id : gi.nameSpec?.toLowerCase() === skillName.toLowerCase();
+        const sameSkill = gem
+          ? gi.gemId === gem.id || gi.skillIdAttr === gem.id || (gem.grantedEffectId !== undefined && gi.skillIdAttr === gem.grantedEffectId)
+          : gi.nameSpec?.toLowerCase() === skillName.toLowerCase();
         return sameSkill && (sameSource || (sameSlot && (gi.fromItem || grp.source === 'Default Attack') && (!grp.source || /^(?:Item:|Default Attack$)/i.test(grp.source))));
       })) return grp.id;
     }
@@ -210,18 +220,20 @@ export function discoverGrantedSkills(
     slot?: EquipmentSlotId,
     sourceNodeId?: number,
     skillNameLocalized?: LocalizedText,
+    explicitSkillId?: string,
   ) => {
-    const key = `${sourceTag.toLowerCase()}|${skillNameRaw.toLowerCase()}`;
+    const gem = resolveGrantedGem(build.game, skillNameRaw, explicitSkillId);
+    const canonicalName = gem?.name.en ?? skillNameRaw;
+    const key = `${sourceTag.toLowerCase()}|${canonicalName.toLowerCase()}`;
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
-    const gem = resolveGrantedGem(build.game, skillNameRaw);
     const sourceItem = slot ? build.items[build.equipped[slot] ?? ''] : undefined;
     const itemType = sourceItem && getBaseItemStats(sourceItem.baseName, 0, build.game)?.itemType;
     const skillIdAttr = build.game === 'poe2' ? (skillNameRaw === 'Parry'
       ? itemType === 'Dagger' ? 'ParryDaggerPlayer' : itemType === 'One Hand Sword' ? 'ParrySwordPlayer'
         : itemType === 'Two Hand Sword' ? 'ParrySwordTwoHandPlayer' : 'ParryPlayer'
-      : ({ 'Raise Shield': 'ShieldBlockPlayer', 'Spear Throw': 'SpearThrowPlayer',
-        'Shrapnel Trap': 'ShrapnelTrapPlayer' } as Record<string, string>)[skillNameRaw] ?? gem?.altIds?.find(id =>
+      : explicitSkillId ?? ({ 'Raise Shield': 'ShieldBlockPlayer', 'Spear Throw': 'SpearThrowPlayer',
+        'Shrapnel Trap': 'ShrapnelTrapPlayer' } as Record<string, string>)[skillNameRaw] ?? gem?.grantedEffectId ?? gem?.altIds?.find(id =>
           /^Load /i.test(skillNameRaw) ? id.endsWith('AmmoPlayer') : /Player$/.test(id))) : undefined;
     const alreadyLinkedGroupId = findExistingGroupId(sourceTag, skillNameRaw, gem, slot, sourceNodeId);
     let weaponSets: WeaponSetId[] | undefined;
@@ -321,6 +333,21 @@ export function discoverGrantedSkills(
         parsed.skillName,
         parsed.level,
         slot,
+      );
+    }
+    for (const grant of item.grantedSkills ?? []) {
+      const grantName = grant.name?.trim();
+      if (!grantName && !grant.skillId) continue;
+      pushCandidate(
+        'item',
+        `${slot}: ${itemName}`,
+        `Item:${slot}:${itemName}`,
+        grantName || grant.skillId!,
+        Math.min(40, Math.max(1, Number(grant.level) || 20)),
+        slot,
+        undefined,
+        undefined,
+        grant.skillId,
       );
     }
   }

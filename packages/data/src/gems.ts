@@ -1,7 +1,11 @@
 import { KeywordFlag, ModFlag, type GameId, type GemDefinition, type Locale } from '@webpob/core';
 import { registerGemNameLookup, toTraditionalZh } from '@webpob/i18n';
 import { getLocaleOverlay } from './localeOverlay.js';
-import { getPoe2ItemTriggeredSkillById } from './poe2/poe2ItemTriggeredSkills.js';
+import {
+  POE2_ITEM_TRIGGERED_SKILLS,
+  findPoe2ItemTriggeredSkill,
+  getPoe2ItemTriggeredSkillById,
+} from './poe2/poe2ItemTriggeredSkills.js';
 import { POE1_SPECTRE_CATALOG, findSpectreCompanionEntry } from './spectreCatalog.js';
 import { getLatestTreeVersion, normalizeTreeVersion } from './trees.js';
 
@@ -1280,7 +1284,7 @@ function lookupLocalizedGemName(
   if (locale === 'en') {
     const lower = trimmed.toLowerCase();
     const stripped = stripZhSupportSuffix(trimmed).toLowerCase();
-    const gems = getGemsForGame(game);
+    const gems = game === 'poe2' ? [...getGemsForGame(game), ...POE2_ITEM_TRIGGERED_SKILLS] : getGemsForGame(game);
     const exactMatches: GemDefinition[] = [];
     const strippedMatches: GemDefinition[] = [];
     for (const candidate of gems) {
@@ -1319,6 +1323,12 @@ function lookupLocalizedGemName(
       ),
     );
     if (exactCategoryMatch) gem = exactCategoryMatch;
+  }
+  if (!gem && game === 'poe2') {
+    const itemTriggered = findPoe2ItemTriggeredSkill(trimmed);
+    if (itemTriggered && (!category || itemTriggered.category === category)) {
+      gem = itemTriggered;
+    }
   }
   if (!gem) return undefined;
   const zhTw = gem.name.zhTw?.trim();

@@ -718,4 +718,28 @@ describe('GemEngravingPanel interactions', () => {
     expect(text(byId('engraving-equipped-only-btn'))).toContain('(1)');
     expect(text(byId('engraving-equipped-badge'))).toContain('Lv.7');
   });
+
+  it.each([
+    ['TriggeredCraterFromEnduranceChargePlayer', 'Crater', '陨坑', '隕石坑'],
+    ['TriggeredBoneShrapnelOnPinPlayer', 'Bone Shrapnel Explosion', '钙质碎片爆破', '骨片爆炸'],
+    ['TriggeredAcceleratedGrowthOnDrenchPlayer', 'Accelerated Growth', '迅猛绽放', '飛速生長'],
+    ['TriggeredElementalDischargeOnConsumeIgnitePlayer', 'Elemental Discharge', '元素解放', '元素解放'],
+  ] as const)('inspects internal PoE 2 item-granted skill %s in read-only mode without altering catalog count', (skillId, en, zhCn, zhTw) => {
+    const publicTileCount = (() => {
+      render();
+      return tiles().length;
+    })();
+    props.inspectTarget = { gemId: skillId, nonce: 10, level: 18, quality: 0 };
+    for (const [locale, expectedName] of [['en', en], ['zh-CN', zhCn], ['zh-TW', zhTw]] as const) {
+      props.locale = locale;
+      render();
+      expect(byId(ids.detailCard).props['data-gem-id']).toBe(skillId);
+      expect(byId(ids.detailLevelInput).props.value).toBe(18);
+      expect(text(byId(ids.detailCard))).toContain(expectedName);
+      expect(byId('gem-engraving-item-only-note')).toBeDefined();
+      expect(byId(ids.equipBtn)).toBeUndefined();
+      expect(tiles().some(tile => tile.props['data-gem-id'] === skillId)).toBe(false);
+      expect(tiles().length).toBeGreaterThanOrEqual(publicTileCount);
+    }
+  });
 });

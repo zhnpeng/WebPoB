@@ -1407,7 +1407,7 @@ export function SkillsTab() {
       .sort((a, b) => b.dps - a.dps)
       .map((row, index) => {
         const groupIdx = build.skills.findIndex((g) => g.id === row.groupId);
-        const formattedLabel = formatSkillGroupLabel(row.label, groupIdx >= 0 ? groupIdx + 1 : index + 1, locale);
+        const formattedLabel = formatSkillGroupLabel(row.label, groupIdx >= 0 ? groupIdx + 1 : index + 1, locale, build.game);
         return {
           ...row,
           rowKey: `${row.groupId}:${index}`,
@@ -1781,7 +1781,7 @@ export function SkillsTab() {
           const primary = gems?.primary;
           const displayGroupLabel = primary && (!group.label || group.label === primary.def.name.en || /^Skill Group \d+$/i.test(group.label))
             ? poe2SocketName(primary.def, locale)
-            : formatSkillGroupLabel(group.label, idx + 1, locale);
+            : formatSkillGroupLabel(group.label, idx + 1, locale, build.game);
           const isEditingGroupLabel =
             editingGroupLabel?.groupId === group.id &&
             (group.label === editingGroupLabel.rawAtFocus || group.label === editingGroupLabel.value);

@@ -215,10 +215,10 @@ describe('Safe import diagnostics', () => {
 
 describe('Character item skill warnings', () => {
   it.each([
-    ['en', 'Multiple items grant this skill', 'No equipped item grants this skill'],
-    ['zh-CN', '多件装备赋予同一技能', '找不到赋予此技能的装备'],
-    ['zh-TW', '多件裝備賦予同一技能', '找不到賦予此技能的裝備'],
-  ] as const)('explains missing and ambiguous support links in %s', (locale, ambiguous, missing) => {
+    ['en', 'Multiple items grant this skill', 'No equipped item grants this skill', 'Crater', 'Bone Shrapnel Explosion'],
+    ['zh-CN', '多件装备赋予同一技能', '找不到赋予此技能的装备', '陨坑', '钙质碎片爆破'],
+    ['zh-TW', '多件裝備賦予同一技能', '找不到賦予此技能的裝備', '隕石坑', '骨片爆炸'],
+  ] as const)('explains missing and ambiguous support links in %s', (locale, ambiguous, missing, craterLabel, boneLabel) => {
     registerGemsData('poe2', JSON.parse(readFileSync(new URL('../../public/data/poe2-gems.json', import.meta.url), 'utf8')));
     const html = renderToStaticMarkup(createElement(SkippedGemsNotice, {
       game: 'poe2', locale, skippedGems: [
@@ -228,6 +228,8 @@ describe('Character item skill warnings', () => {
     }));
     expect(html).toContain(ambiguous);
     expect(html).toContain(missing);
+    expect(html).toContain(craterLabel);
+    expect(html).toContain(boneLabel);
     expect(html).toContain('2');
     if (locale !== 'en') expect(html).not.toMatch(/Crater|Bone Shrapnel|supports/);
   });
