@@ -174,7 +174,8 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders localized sections, algebra and provenance in %s', locale => {
     const html = render(game, locale, damage);
     for (const id of [
-      'calcs-workbench-header', 'calcs-search', 'calcs-toggle-all-sections', 'calcs-section-nav', 'calcs-section-cards',
+      'calcs-sticky-nav', 'calcs-workbench-header', 'calcs-section-select', 'calcs-search', 'calcs-toggle-all-sections',
+      'calcs-section-nav', 'calcs-section-cards',
       'breakdown-filter-all', 'breakdown-filter-offence', 'breakdown-filter-defence', 'breakdown-row-offence',
       'breakdown-row-defence', 'calcs-source-inspector', 'calcs-open-inspector', 'calcs-formula-box',
       'breakdown-selected-note', 'breakdown-sort-toggle', 'breakdown-source-type-filters', 'source-type-filter-more',
@@ -266,7 +267,8 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(html).toContain('data-calcs-scroll-root=""');
     expect(html).toContain('data-testid="calcs-sticky-nav"');
     expect(html).toMatch(/data-testid="calcs-sticky-nav"[^>]*class="[^"]*\bsticky\b/);
-    expect(html).toMatch(/data-testid="calcs-section-nav"[^>]*class="[^"]*\boverflow-x-auto\b[^"]*\bwhitespace-nowrap\b/);
-    expect(html).toMatch(/data-testid="calcs-source-inspector"[^>]*class="[^"]*lg:top-\[var\(--calcs-sticky-top,6rem\)\]/);
+    expect(html).toMatch(/data-testid="calcs-section-select"[^>]*class="[^"]*\blg:hidden\b/);
+    expect(html).toMatch(/data-testid="calcs-section-nav"[^>]*class="[^"]*\boverflow-x-auto\b[^"]*\bwhitespace-nowrap\b[^"]*\blg:flex-wrap\b/);
+    expect(html).toMatch(/data-testid="calcs-source-inspector"[^>]*class="[^"]*lg:top-\[var\(--calcs-sticky-top,6rem\)\][^"]*lg:max-h-\[var\(--calcs-inspector-max-h,calc\(100dvh-13rem\)\)\]/);
   });
 });

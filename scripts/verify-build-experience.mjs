@@ -92,6 +92,15 @@ export async function verifyBuildExperience({
     });
     await pause(80);
   };
+  const clickInPlace = async (query) => {
+    const point = await cdp.evaluate(
+      `(() => { const e = ${selector(query)}; if (!e || e.disabled) throw Error('Missing or disabled ${query}'); const r=e.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2; if(r.width<2 || r.height<2 || x<0 || y<0 || x>${viewport.width} || y>${viewport.height} || !e.contains(document.elementFromPoint(x,y))) throw Error('Occluded in-place ${query}'); return {x,y}; })()`,
+    );
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
+    await pause(80);
+  };
   const key = async (key, modifiers = 0) => {
     const code =
       key.length === 1
@@ -270,7 +279,101 @@ export async function verifyBuildExperience({
     'Boolean(document.querySelector("[data-testid=calcs-open-inspector]"))',
     "advanced Calcs source inspector",
   );
-  await click('[data-testid="calcs-open-inspector"]');
+  const waitCalcsCardJump = async (sectionId) => {
+    await wait(
+      `Boolean(document.querySelector(${JSON.stringify(`[data-section-pill="${sectionId}"][aria-pressed="true"]`)}))`,
+      `Calcs selected ${sectionId}`,
+    );
+    await cdp.evaluate(
+      `new Promise((resolve) => {
+        const root = document.querySelector("[data-calcs-scroll-root]");
+        if (!root) return resolve(true);
+        let prev = root.scrollTop;
+        let stable = 0;
+        const step = () => requestAnimationFrame(() => {
+          const cur = root.scrollTop;
+          if (Math.abs(cur - prev) < 0.5) {
+            if (++stable >= 4) return resolve(true);
+          } else {
+            stable = 0;
+            prev = cur;
+          }
+          step();
+        });
+        requestAnimationFrame(() => requestAnimationFrame(step));
+      })`,
+    );
+    await wait(
+      `(() => {
+        const root = document.querySelector("[data-calcs-scroll-root]");
+        const bar = document.querySelector("[data-testid=calcs-sticky-nav]");
+        const card = document.getElementById(${JSON.stringify(`calcs-section-card-${sectionId}`)});
+        if (!root || !bar || !card) return false;
+        const rootR = root.getBoundingClientRect();
+        const barR = bar.getBoundingClientRect();
+        const cardR = card.getBoundingClientRect();
+        const barPinnedOrAtTop = root.scrollTop < 4 || Math.abs(barR.top - rootR.top) <= 2;
+        const cardClearOfBar = cardR.top >= barR.bottom - 4;
+        const cardVisible = cardR.bottom <= rootR.bottom - 8 || Math.abs(cardR.top - (barR.bottom + 8)) <= 6;
+        return barPinnedOrAtTop && cardClearOfBar && cardVisible;
+      })()`,
+      `Calcs jump to ${sectionId}`,
+    );
+  };
+  if (viewport.mobile) {
+    for (const sectionId of ["def_damage_taken", "def_resist"]) {
+      const mobileJumpOk = await cdp.evaluate(
+        `(() => {
+          const sel = document.querySelector("[data-testid=calcs-section-select]");
+          if (!sel) return false;
+          const r = sel.getBoundingClientRect();
+          const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+          if (r.width < 2 || r.height < 2 || cx < 0 || cy < 0 || cx > ${viewport.width} || cy > ${viewport.height}) return false;
+          if (!sel.contains(document.elementFromPoint(cx, cy))) return false;
+          sel.value = ${JSON.stringify(sectionId)};
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        })()`,
+      );
+      assert.equal(mobileJumpOk, true, `mobile sticky section select accessible for ${sectionId}`);
+      await waitCalcsCardJump(sectionId);
+    }
+    await click('[data-testid="calcs-open-inspector"]');
+  } else {
+    const assertDesktopInspectorClearance = async (contextLabel) => {
+      const check = await cdp.evaluate(
+        `(() => {
+          const bar = document.querySelector("[data-testid=calcs-sticky-nav]");
+          const aside = document.querySelector("[data-testid=calcs-source-inspector]");
+          if (!bar || !aside) return { ok: false, reason: "missing-elements" };
+          const barR = bar.getBoundingClientRect();
+          const asideR = aside.getBoundingClientRect();
+          if (asideR.top < barR.bottom - 1) {
+            return { ok: false, reason: "inspector-under-sticky-bar", barBottom: barR.bottom, asideTop: asideR.top };
+          }
+          for (const id of ["calcs-open-inspector", "breakdown-sort-toggle", "calcs-source-group-toggle"]) {
+            const btn = document.querySelector(\`[data-testid="\${id}"]\`);
+            if (!btn) return { ok: false, reason: \`missing-\${id}\` };
+            const r = btn.getBoundingClientRect();
+            const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+            const hit = document.elementFromPoint(cx, cy);
+            if (!hit || !btn.contains(hit)) {
+              return { ok: false, reason: \`occluded-\${id}\`, cx, cy, hitTag: hit?.tagName, hitTestId: hit?.closest?.("[data-testid]")?.getAttribute("data-testid") };
+            }
+          }
+          return { ok: true };
+        })()`,
+      );
+      assert.equal(check.ok, true, `${contextLabel}: ${JSON.stringify(check)}`);
+    };
+    await clickInPlace('[data-section-pill="def_damage_taken"]');
+    await waitCalcsCardJump("def_damage_taken");
+    await assertDesktopInspectorClearance("after def_damage_taken jump");
+    await clickInPlace('[data-section-pill="def_resist"]');
+    await waitCalcsCardJump("def_resist");
+    await assertDesktopInspectorClearance("after def_resist jump");
+    await clickInPlace('[data-testid="calcs-open-inspector"]');
+  }
   await wait(
     'Boolean(document.querySelector("[data-testid=build-inspector]"))',
     "Calcs shared inspector",

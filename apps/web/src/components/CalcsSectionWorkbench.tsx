@@ -1,5 +1,7 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { ArrowDownWideNarrow, ArrowUp, ChevronDown, ExternalLink, Layers, Search } from 'lucide-react';
+
+const useIsomorphicLayoutEffect = typeof document !== 'undefined' ? useLayoutEffect : useEffect;
 import {
   stripPoe2ClientKeyMarkup,
   type GameId,
@@ -360,9 +362,10 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
   const [grouped, setGrouped] = useState(true);
   const [byImpact, setByImpact] = useState(true);
   const [activeZone, setActiveZone] = useState<string>('calcs-sections');
-  const [stickyHeight, setStickyHeight] = useState(96);
   const stickyBar = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
+  const sectionsRef = useRef<HTMLDivElement>(null);
+  const cardsRef = useRef<HTMLDivElement>(null);
   const inspector = useRef<HTMLElement>(null);
   const query = search.trim().toLowerCase();
   const matches = useMemo(() => {
@@ -394,18 +397,76 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
   const selected = selectedRow && classifyStatBreakdownSection(selectedRow);
   const expanded = ids.every(id => !collapsed.includes(id));
 
+  useIsomorphicLayoutEffect(() => {
+    const bar = stickyBar.current;
+    const sectionsEl = sectionsRef.current;
+    if (!bar || !sectionsEl) return;
+    const root = bar.closest('[data-calcs-scroll-root]') as HTMLElement | null;
+
+    const syncStickyMetrics = () => {
+      const barH = bar.offsetHeight;
+      if (barH <= 0) return;
+      const rootPadTop = root ? parseFloat(getComputedStyle(root).paddingTop) || 0 : 0;
+      const barCssTop = parseFloat(getComputedStyle(bar).top) || 0;
+      const stuckBarBottomOffset = Math.max(barH, rootPadTop + barCssTop + barH);
+      const inspectorTopPx = Math.max(0, stuckBarBottomOffset + 8 - rootPadTop);
+      sectionsEl.style.setProperty('--calcs-sticky-top', `${Math.round(inspectorTopPx)}px`);
+      if (root && root.clientHeight > 0) {
+        const maxInspectorH = Math.max(240, root.clientHeight - stuckBarBottomOffset - 20);
+        sectionsEl.style.setProperty('--calcs-inspector-max-h', `${Math.round(maxInspectorH)}px`);
+      }
+      const cards = cardsRef.current;
+      const aside = inspector.current;
+      const isDesktopGrid = typeof window !== 'undefined' && window.matchMedia('(min-width: 64rem)').matches;
+      if (!cards) return;
+      if (!isDesktopGrid || !aside || !cards.children.length) {
+        if (cards.style.paddingBottom && cards.style.paddingBottom !== '0px') {
+          cards.style.paddingBottom = '0px';
+        }
+        return;
+      }
+      const currentPad = parseFloat(cards.style.paddingBottom) || 0;
+      const cardsRect = cards.getBoundingClientRect();
+      const naturalBottom = cardsRect.bottom - currentPad;
+      let maxCardTop = cardsRect.top;
+      let hasSection = false;
+      for (const child of Array.from(cards.children)) {
+        if (child instanceof HTMLElement && child.tagName === 'SECTION') {
+          const childTop = child.getBoundingClientRect().top;
+          maxCardTop = hasSection ? Math.max(maxCardTop, childTop) : childTop;
+          hasSection = true;
+        }
+      }
+      if (!hasSection) {
+        if (currentPad !== 0) cards.style.paddingBottom = '0px';
+        return;
+      }
+      const minCardRunway = Math.max(0, naturalBottom - maxCardTop);
+      const asideH = aside.offsetHeight;
+      const neededPad = Math.ceil(Math.max(0, asideH - minCardRunway + 8));
+      if (Math.abs(neededPad - currentPad) >= 1) {
+        cards.style.paddingBottom = `${neededPad}px`;
+      }
+    };
+
+    syncStickyMetrics();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncStickyMetrics) : null;
+    ro?.observe(bar);
+    if (root) ro?.observe(root);
+    if (cardsRef.current) ro?.observe(cardsRef.current);
+    if (inspector.current) ro?.observe(inspector.current);
+    window.addEventListener('resize', syncStickyMetrics, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', syncStickyMetrics);
+    };
+  }, [selectedRow?.label, grouped, byImpact, filter, query, collapsed, ids.length]);
+
   useEffect(() => {
     const bar = stickyBar.current;
-    if (!bar) return;
-    const updateHeight = () => {
-      if (bar.offsetHeight > 0) setStickyHeight(bar.offsetHeight);
-    };
-    updateHeight();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateHeight) : null;
-    ro?.observe(bar);
-    const root = bar.closest('[data-calcs-scroll-root]') as HTMLElement | null;
+    const root = bar?.closest('[data-calcs-scroll-root]') as HTMLElement | null;
+    if (!bar || !root) return;
     const onScroll = () => {
-      if (!root) return;
       const threshold = root.getBoundingClientRect().top + bar.offsetHeight + 36;
       const anchors = ['calcs-mod-coverage', 'calcs-progression', 'calcs-survive-lab'] as const;
       for (const id of anchors) {
@@ -417,18 +478,18 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
       }
       setActiveZone('calcs-sections');
     };
-    root?.addEventListener('scroll', onScroll, { passive: true });
+    root.addEventListener('scroll', onScroll, { passive: true });
     return () => {
-      ro?.disconnect();
-      root?.removeEventListener('scroll', onScroll);
+      root.removeEventListener('scroll', onScroll);
     };
   }, []);
 
   useEffect(() => {
     if (!selected || !navRef.current) return;
-    const pill = navRef.current.querySelector<HTMLElement>(`[data-section-pill="${selected}"]`);
-    if (!pill) return;
     const nav = navRef.current;
+    if (nav.scrollWidth <= nav.clientWidth) return;
+    const pill = nav.querySelector<HTMLElement>(`[data-section-pill="${selected}"]`);
+    if (!pill) return;
     const left = pill.offsetLeft - nav.clientWidth / 2 + pill.offsetWidth / 2;
     nav.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
   }, [selected]);
@@ -444,13 +505,16 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
       if (!target) return;
       const rootRect = root.getBoundingClientRect();
       const targetRect = target.getBoundingClientRect();
-      const barH = bar?.offsetHeight ?? stickyHeight;
+      const barH = bar?.offsetHeight || 96;
+      const rootPadTop = parseFloat(getComputedStyle(root).paddingTop) || 0;
+      const barCssTop = bar ? parseFloat(getComputedStyle(bar).top) || 0 : 0;
+      const stuckBarBottomOffset = Math.max(barH, rootPadTop + barCssTop + barH);
       if (opts?.onlyIfOutOfView) {
-        const visibleTop = Math.max(rootRect.top + barH, bar?.getBoundingClientRect().bottom ?? rootRect.top);
+        const visibleTop = Math.max(rootRect.top + stuckBarBottomOffset, bar?.getBoundingClientRect().bottom ?? rootRect.top);
         if (targetRect.top >= visibleTop - 4 && targetRect.bottom <= rootRect.bottom - 12) return;
       }
       const offsetInRoot = root.scrollTop + (targetRect.top - rootRect.top);
-      root.scrollTo({ top: Math.max(0, offsetInRoot - barH - 8), behavior: 'smooth' });
+      root.scrollTo({ top: Math.max(0, offsetInRoot - stuckBarBottomOffset - 8), behavior: 'smooth' });
       return;
     }
     target?.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -493,24 +557,48 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
     ['calcs-mod-coverage', uiText(locale, '词缀覆盖率', 'Mod Coverage', '詞綴覆蓋率')],
   ] as const;
 
-  const inspectorStickyStyle = { '--calcs-sticky-top': `${stickyHeight + 6}px` } as CSSProperties;
-
   return (
     <>
       <div ref={stickyBar} data-testid="calcs-sticky-nav"
         className="sticky -top-2 sm:-top-3.5 z-30 -mx-2 sm:-mx-3.5 bg-[#0c0c0f]/95 px-2 pt-2 pb-1.5 sm:px-3.5 sm:pt-2.5 sm:pb-2 backdrop-blur-md [overflow-wrap:anywhere]">
         <header data-testid="calcs-workbench-header" className="space-y-1.5 rounded-lg border border-[#4a3e2a]/80 bg-gradient-to-b from-[#1a1713] via-[#131215] to-[#0e0e11] px-2.5 py-2 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.55)]">
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="grid w-full grid-cols-2 items-center gap-1 sm:flex sm:w-auto sm:flex-wrap">
+            <div className="flex w-full flex-wrap items-center gap-1 sm:w-auto">
               {jumps.map(([id, title]) => (
                 <button key={id} type="button" aria-current={activeZone === id ? 'location' : undefined}
-                  className="rounded border border-transparent px-2 py-1 text-zinc-400 hover:border-amber-500/40 hover:text-amber-200 aria-[current=location]:border-amber-400/50 aria-[current=location]:bg-amber-500/15 aria-[current=location]:text-amber-200 disabled:opacity-40"
+                  className="rounded border border-transparent px-1.5 py-0.5 text-[11px] text-zinc-400 hover:border-amber-500/40 hover:text-amber-200 aria-[current=location]:border-amber-400/50 aria-[current=location]:bg-amber-500/15 aria-[current=location]:text-amber-200 disabled:opacity-40 sm:px-2 sm:py-1 sm:text-xs"
                   disabled={id === 'calcs-mod-coverage' && !hasCoverage} onClick={() => jumpToZone(id)}>
                   {title}
                 </button>
               ))}
             </div>
-            <label className="relative min-w-0 flex-1 basis-36">
+            {ids.length > 0 && (
+              <select
+                data-testid="calcs-section-select"
+                aria-label={uiText(locale, '跳转到明细分区', 'Jump to section', '跳轉至明細分區')}
+                value={selected ?? ids[0]}
+                onChange={event => {
+                  const sectionRows = buckets.get(event.target.value as Section);
+                  if (sectionRows?.[0]) reveal(sectionRows[0]);
+                }}
+                className="h-7 min-w-0 flex-1 basis-32 truncate rounded border border-[#4a3e2a] bg-[#0c0c0f] px-2 text-xs font-medium text-amber-100 focus:border-amber-400/60 focus:outline-amber-400/50 lg:hidden"
+              >
+                {(Object.keys(groupNames) as (keyof typeof groupNames)[]).map(group => {
+                  const items = ids.filter(id => sections[id][0] === group);
+                  if (!items.length) return null;
+                  return (
+                    <optgroup key={group} label={uiText(locale, ...groupNames[group])}>
+                      {items.map(id => (
+                        <option key={id} value={id}>
+                          {sectionName(locale, id)} ({buckets.get(id)!.length})
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
+              </select>
+            )}
+            <label className="relative min-w-0 flex-1 basis-32 sm:basis-36">
               <Search size={14} className="absolute left-2 top-1.5 text-zinc-500" aria-hidden />
               <input type="search" data-testid="calcs-search" className="h-7 w-full min-w-0 rounded border border-zinc-800 bg-[#0c0c0f] pl-7 pr-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-400/60 focus:outline-amber-400/50"
                 aria-label={uiText(locale, '搜索计算明细', 'Search breakdowns', '搜尋計算明細')}
@@ -533,13 +621,13 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
             </button>
           </div>
           <nav ref={navRef} data-testid="calcs-section-nav" aria-label={jumps[0][1]}
-            className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap border-t border-zinc-800/80 pt-1.5 pb-0.5 empty:hidden [scrollbar-width:thin]">
+            className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap border-t border-zinc-800/80 pt-1.5 pb-0.5 empty:hidden [scrollbar-width:thin] lg:flex-wrap lg:overflow-x-visible lg:whitespace-normal">
             {(Object.keys(groupNames) as (keyof typeof groupNames)[]).map((group, groupIndex) => {
               const items = ids.filter(id => sections[id][0] === group);
               if (!items.length) return null;
               return (
-                <div key={group} className={`flex shrink-0 items-center gap-1 ${groupIndex > 0 ? 'border-l border-zinc-800 pl-2 ml-1' : ''}`}>
-                  <h3 className="px-1 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#d8c194]">
+                <div key={group} className={`flex shrink-0 items-center gap-1 lg:contents ${groupIndex > 0 ? 'border-l border-zinc-800 pl-2 ml-1 lg:ml-0 lg:border-l-0 lg:pl-0' : ''}`}>
+                  <h3 className={`shrink-0 px-1 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#d8c194] ${groupIndex > 0 ? 'lg:ml-1 lg:border-l lg:border-zinc-800 lg:pl-2' : ''}`}>
                     {uiText(locale, ...groupNames[group])}
                   </h3>
                   {items.map(id => (
@@ -557,8 +645,8 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
         </header>
       </div>
 
-      <div id="calcs-sections" style={inspectorStickyStyle} className="grid min-w-0 scroll-mt-24 grid-cols-1 gap-3.5 lg:grid-cols-12 [overflow-wrap:anywhere]">
-        <div data-testid="calcs-section-cards" className="grid min-w-0 grid-cols-1 gap-2.5 xl:grid-cols-2 items-start lg:col-span-7">
+      <div ref={sectionsRef} id="calcs-sections" className="grid min-w-0 scroll-mt-24 grid-cols-1 gap-3.5 lg:grid-cols-12 [overflow-wrap:anywhere]">
+        <div ref={cardsRef} data-testid="calcs-section-cards" className="grid min-w-0 grid-cols-1 gap-2.5 xl:grid-cols-2 items-start lg:col-span-7">
           {!ids.length && <p role="status" className="p-2 text-xs text-zinc-400">
             {uiText(locale, '未找到匹配的明细', 'No matching breakdowns', '找不到符合的明細')}
           </p>}
@@ -612,7 +700,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
 
         {selectedRow && selected && (
           <aside ref={inspector} data-testid="calcs-source-inspector"
-            className="min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-[#4a3e2a]/75 bg-gradient-to-b from-[#171512] via-[#121114] to-[#0d0d10] p-3.5 lg:sticky lg:top-[var(--calcs-sticky-top,6rem)] lg:col-span-5 lg:max-h-[calc(100dvh-11rem)] lg:self-start lg:overflow-y-auto">
+            className="min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-[#4a3e2a]/75 bg-gradient-to-b from-[#171512] via-[#121114] to-[#0d0d10] p-3.5 lg:sticky lg:top-[var(--calcs-sticky-top,6rem)] lg:col-span-5 lg:max-h-[var(--calcs-inspector-max-h,calc(100dvh-13rem))] lg:self-start lg:overflow-y-auto">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
               <span className="text-[11px] text-[#d8c194]">
                 {uiText(locale, ...groupNames[sections[selected][0]])} · {sectionName(locale, selected)}
