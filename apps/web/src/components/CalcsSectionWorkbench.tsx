@@ -3,6 +3,7 @@ import { ArrowDownWideNarrow, ArrowUp, ChevronDown, ExternalLink, Layers, Search
 
 const useIsomorphicLayoutEffect = typeof document !== 'undefined' ? useLayoutEffect : useEffect;
 import {
+  formatCompactHitBound,
   stripPoe2ClientKeyMarkup,
   type GameId,
   type Locale,
@@ -152,7 +153,7 @@ function totalValue(row: StatBreakdownRow, locale: Locale) {
     return uiText(locale, '免疫', 'Immune', '免疫');
   }
   if (formulaSteps?.some(step => step.id === 'capped_status')) {
-    return '≥ ' + number.format(total);
+    return formatCompactHitBound(total, locale);
   }
   if (unit === 'count') return uiText(locale, `${total} 条`, `${total} mods`, `${total} 條`);
   if (unit === 'x') return `×${total.toFixed(2)}`;

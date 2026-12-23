@@ -344,9 +344,33 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     const ciHtml = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
       locale, build: ciBuild, defence: ciOut.defence, updateConfig: vi.fn(),
     }));
+    checkLocale(ciHtml, locale);
     expect(ciHtml).not.toContain('0.0000');
     expect(ciHtml).not.toContain('1,000,000,000,000');
     expect(ciHtml).toContain(locale === 'en' ? 'Immune to this hit damage' : locale === 'zh-CN' ? '免疫该类击中伤害' : '免疫該類擊中傷害');
+
+    if (game === 'poe2') {
+      const ngBuild = createEmptyBuild('poe2');
+      ngBuild.config.customMods = [
+        'Base Maximum Nightguard is 100',
+        '10000000000000% more Maximum Nightguard',
+        'If you would lose Energy Shield or Life from taking Damage, Reserve that much Nightguard instead',
+      ].join('\n');
+      ngBuild.config.rawInputs = {
+        enemyPhysicalDamage: 1000,
+        enemyFireDamage: 0,
+        enemyColdDamage: 0,
+        enemyLightningDamage: 0,
+        enemyChaosDamage: 0,
+      };
+      const ngOut = calculateBuild(ngBuild);
+      const ngHtml = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
+        locale, build: ngBuild, defence: ngOut.defence, updateConfig: vi.fn(),
+      }));
+      checkLocale(ngHtml, locale);
+      expect(ngHtml).not.toContain('1,000,000,000,000');
+      expect(ngHtml).toContain({ en: '≥ 1T', 'zh-CN': '≥ 1万亿', 'zh-TW': '≥ 1兆' }[locale]);
+    }
   });
 
   it('prefers the first equal hit and explains when armour stops applying to physical hits', () => {

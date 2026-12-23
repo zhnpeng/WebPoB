@@ -4,6 +4,7 @@ import type {
   EnemyDamageCategory,
   EnemyDamageRollMode,
   GameId,
+  Locale,
   LocalizedText,
 } from './types.js';
 
@@ -1049,3 +1050,25 @@ export function buildEnemyHitConfigPatchFromPreset(
     rawInputs: nextRaw,
   };
 }
+
+export const SOLVER_MAX_HIT_CEILING = 1e12;
+
+export function isSolverCeilingReached(value: number): boolean {
+  return !Number.isFinite(value) || value >= SOLVER_MAX_HIT_CEILING - 1;
+}
+
+export function formatCompactHitBound(value: number, locale: Locale = 'en'): string {
+  const n = Number.isFinite(value) ? Math.max(0, value) : SOLVER_MAX_HIT_CEILING;
+  if (locale === 'zh-CN' || locale === 'zh-TW') {
+    const isTw = locale === 'zh-TW';
+    if (n >= 1e12) return `≥ ${+(n / 1e12).toFixed(1)}${isTw ? '兆' : '万亿'}`;
+    if (n >= 1e8) return `≥ ${+(n / 1e8).toFixed(1)}${isTw ? '億' : '亿'}`;
+    if (n >= 1e4) return `≥ ${+(n / 1e4).toFixed(1)}${isTw ? '萬' : '万'}`;
+    return `≥ ${Math.round(n).toLocaleString('en-US')}`;
+  }
+  if (n >= 1e12) return `≥ ${+(n / 1e12).toFixed(1)}T`;
+  if (n >= 1e9) return `≥ ${+(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `≥ ${+(n / 1e6).toFixed(1)}M`;
+  return `≥ ${Math.round(n).toLocaleString('en-US')}`;
+}
+

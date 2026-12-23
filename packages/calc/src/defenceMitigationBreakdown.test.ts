@@ -17,7 +17,7 @@ const physical = (enemyPhysicalDamage: number) => ({
   enemyPhysicalDamage, enemyFireDamage: 0, enemyColdDamage: 0, enemyLightningDamage: 0, enemyChaosDamage: 0,
 });
 
-function simulate(game: GameId, config: Partial<BuildConfig>, mods: Mod[] = [], armourFormulaFactor?: number) {
+function simulate(game: GameId, config: Partial<BuildConfig>, mods: Mod[] = [], armourFormulaFactor?: number, enemyMods: Mod[] = []) {
   const build = createEmptyBuild(game);
   build.skills = [];
   build.tree.allocatedNodeIds = [];
@@ -27,6 +27,7 @@ function simulate(game: GameId, config: Partial<BuildConfig>, mods: Mod[] = [], 
   };
   const setup = runCalcSetup(build);
   setup.db.addMods([mod('Life', 4000, 'OVERRIDE'), ...mods]);
+  if (enemyMods.length) setup.auraEnemyDb.addMods(enemyMods);
   const ruleset = armourFormulaFactor ? { ...setup.ruleset, armourFormulaFactor } : setup.ruleset;
   const def = runCalcDefence(build, { ...setup, ruleset });
   const { defence } = def;
@@ -680,26 +681,65 @@ describe('Survive Lab stress inputs', () => {
     expect(ward.multiHitSteps!.slice(0, 3).map(s => s.lifeRemaining)).toEqual([4000, 3900, 3900]);
   });
 
-  it.each(['poe1', 'poe2'] as const)('marks Chaos Inoculation immunity and Nightguard single-hit caps without zero-divisor reverse equations (%s)', game => {
-    const ciBuild = createEmptyBuild(game);
-    ciBuild.config.customMods = 'Chaos Inoculation\n+4000 to maximum Energy Shield';
-    const ciOut = calculateBuild(ciBuild);
-    const chaosMit = ciOut.defence.mitigationBreakdown!.byType.find(r => r.damageType === 'Chaos')!;
-    expect(chaosMit.maxHitBreakdown).toMatchObject({ immune: true, usedPool: 0, overallTakenMult: 0 });
-    const chaosRow = ciOut.breakdowns.find(r => r.label === 'Chaos Max Hit')!;
-    expect(chaosRow.formulaSteps?.some(s => s.id === 'immune_status')).toBe(true);
-    expect(chaosRow.formulaSteps?.some(s => s.op === '÷')).toBe(false);
-    expect(JSON.stringify(chaosRow.formulaSteps)).not.toContain('1,000,000,000,000');
-    expect(JSON.stringify(chaosRow.breakdownTable)).not.toContain('1,000,000,000,000');
-    expect(chaosRow.breakdownTable?.rows[0]?.cells).toMatchObject({ incoming: '—', taken: '0' });
+  it.each(['poe1', 'poe2'] as const)('marks Chaos Inoculation immunity (including under enemy damage scaling) and Nightguard single-hit caps without exposing raw 1e12 ceilings (%s)', game => {
+    for (const enemyInc of [0, 20, -20]) {
+      const ciSim = simulate(
+        game,
+        {
+          rawInputs: {
+            ...physical(0),
+            enemyChaosDamage: 1000,
+            enemyDamageType: 'Chaos',
+          },
+        },
+        [
+          mod('Life', 1, 'OVERRIDE'),
+          mod('EnergyShield', 4000, 'OVERRIDE'),
+          mod('ChaosImmune', true, 'FLAG'),
+        ],
+        undefined,
+        enemyInc ? [mod('Damage', enemyInc, 'INC')] : [],
+      );
+      expect(ciSim.defence.maxChaosHitTaken).toBe(1e12);
+      const chaosMit = ciSim.summary.byType.find(r => r.damageType === 'Chaos')!;
+      expect(chaosMit.maxHitBreakdown).toMatchObject({ immune: true, usedPool: 0, overallTakenMult: 0 });
+      expect(chaosMit.maxHitBreakdown?.solverCapped).toBeUndefined();
+      const allRows = ciSim.rows();
+      const chaosRow = allRows.find(r => r.label === 'Chaos Max Hit')!;
+      const ehpRow = allRows.find(r => r.label === 'Effective Hit Pool')!;
+      expect(chaosRow.formulaSteps?.some(s => s.id === 'immune_status')).toBe(true);
+      expect(ehpRow.formulaSteps?.some(s => s.id === 'immune_status')).toBe(true);
+      expect(chaosRow.formulaSteps?.some(s => s.op === '÷')).toBe(false);
+      expect(JSON.stringify(chaosRow.formulaSteps)).not.toContain('1,000,000,000,000');
+      expect(JSON.stringify(chaosRow.breakdownTable)).not.toContain('1,000,000,000,000');
+      expect(JSON.stringify(ehpRow.formulaSteps)).not.toContain('1,000,000,000,000');
+      expect(chaosRow.breakdownTable?.rows[0]?.cells).toMatchObject({
+        pool: game === 'poe1' ? '1' : '2,001',
+        incoming: '—',
+        taken: '0',
+      });
+    }
 
     if (game === 'poe2') {
-      const ng = simulate('poe2', {}, [mod('Nightguard', 1e13), mod('NightguardAbsorbsDamage', true, 'FLAG')]);
+      const ng = simulate('poe2', { rawInputs: physical(1000) }, [mod('Nightguard', 1e13), mod('NightguardAbsorbsDamage', true, 'FLAG')]);
       const physMit = ng.summary.byType.find(r => r.damageType === 'Physical')!;
       expect(physMit.maxHitBreakdown?.solverCapped).toBe(true);
-      const physRow = ng.rows().find(r => r.label === 'Physical Max Hit')!;
+      const allRows = ng.rows();
+      const physRow = allRows.find(r => r.label === 'Physical Max Hit')!;
       expect(physRow.formulaSteps?.some(s => s.id === 'capped_status')).toBe(true);
       expect(physRow.formulaSteps?.some(s => s.op === '÷')).toBe(false);
+      expect(physRow.formulaSteps?.find(s => s.id === 'used_pool')?.value).toBe('≥ 1T');
+      expect(physRow.formulaSteps?.find(s => s.id === 'capped_status')?.value).toBe('≥ 1T');
+      expect(physRow.breakdownTable?.rows[0]?.cells.pool).toBe('≥ 1T');
+      expect(JSON.stringify(allRows.map(r => [r.formulaSteps, r.breakdownTable]))).not.toContain('1,000,000,000,000');
+
+      const sustain = simulate(
+        'poe2',
+        { rawInputs: { ...physical(1000), enemyHitIncludeRecovery: true, enemyHitIntervalSec: 1 } },
+        [mod('LifeRegen', 5000)],
+      );
+      const sustainEhpRow = sustain.rows().find(r => r.label === 'Effective Hit Pool')!;
+      expect(sustainEhpRow.formulaSteps?.find(s => s.id === 'capped_status')?.value).toBe('≥ 1T');
     }
   });
 });

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Sparkles } from 'lucide-react';
 import { analyzeBuildDiagnostics } from '@webpob/calc/diagnostics';
-import type { CalcDefenceOutput, Locale } from '@webpob/core';
+import { formatCompactHitBound, isSolverCeilingReached, type CalcDefenceOutput, type Locale } from '@webpob/core';
 import { getClassesForGame, getTreeForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -83,19 +83,29 @@ function MaxHitList({ defence, locale }: { defence: CalcDefenceOutput; locale: L
         {t(locale, 'sidebar.maxHitTitle')}
       </h4>
       <dl className="text-xs leading-[1.125rem]">
-        {rows.map(({ type, label, value, color }) => (
-          <div key={type} className="flex min-w-0 items-center justify-between gap-1">
-            <dt className="flex min-w-0 flex-wrap items-center gap-x-1 text-zinc-400">
-              {t(locale, label)}
-              {type === weakest && (
-                <span data-testid="sidebar-weakest-max-hit" className="rounded bg-rose-400/10 px-1 text-[10px] leading-4 text-rose-300">
-                  {t(locale, 'sidebar.weakest')}
-                </span>
-              )}
-            </dt>
-            <dd className={`font-mono font-semibold tabular-nums ${color}`}>{fmtNum(value)}</dd>
-          </div>
-        ))}
+        {rows.map(({ type, label, value, color }) => {
+          const mitRow = defence.mitigationBreakdown?.byType?.find(r => r.damageType === type);
+          const immune = Boolean(mitRow?.maxHitBreakdown?.immune);
+          const capped = Boolean(!immune && (mitRow?.maxHitBreakdown?.solverCapped || isSolverCeilingReached(value)));
+          const display = immune
+            ? uiText(locale, '免疫', 'Immune', '免疫')
+            : capped
+              ? formatCompactHitBound(value, locale)
+              : fmtNum(value);
+          return (
+            <div key={type} className="flex min-w-0 items-center justify-between gap-1">
+              <dt className="flex min-w-0 flex-wrap items-center gap-x-1 text-zinc-400">
+                {t(locale, label)}
+                {type === weakest && (
+                  <span data-testid="sidebar-weakest-max-hit" className="rounded bg-rose-400/10 px-1 text-[10px] leading-4 text-rose-300">
+                    {t(locale, 'sidebar.weakest')}
+                  </span>
+                )}
+              </dt>
+              <dd className={`font-mono font-semibold tabular-nums ${color}`}>{display}</dd>
+            </div>
+          );
+        })}
       </dl>
     </div>
   );
@@ -620,7 +630,22 @@ export function SidebarStats() {
         )}
         <StatRow label={t(locale, 'sidebar.moveSpeed')} value={`${defence.movementSpeedPct - 100 >= 0 ? '+' : ''}${defence.movementSpeedPct - 100}%`} />
         <div className="border-t border-[#232838] mt-1.5 pt-1.5">
-          <StatRow label={t(locale, 'sidebar.ehp')} value={fmtNum(defence.effectiveHitPool)} valueClass="text-emerald-300" onInspect={() => inspect('ehp')} inspectTestId="sidebar-inspect-ehp" inspectTitle={inspectTitle} />
+          <StatRow
+            label={t(locale, 'sidebar.ehp')}
+            value={
+              defence.mitigationBreakdown &&
+              defence.mitigationBreakdown.totalIncomingRaw > 0 &&
+              defence.mitigationBreakdown.totalMitigatedDamage === 0
+                ? uiText(locale, '免疫', 'Immune', '免疫')
+                : isSolverCeilingReached(defence.effectiveHitPool)
+                  ? formatCompactHitBound(defence.effectiveHitPool, locale)
+                  : fmtNum(defence.effectiveHitPool)
+            }
+            valueClass="text-emerald-300"
+            onInspect={() => inspect('ehp')}
+            inspectTestId="sidebar-inspect-ehp"
+            inspectTitle={inspectTitle}
+          />
           <MaxHitList defence={defence} locale={locale} />
           {build.game === 'poe2' && (defence.selfStunChance ?? 0) > 0 && (
             <StatRow

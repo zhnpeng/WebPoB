@@ -355,17 +355,61 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(measureMaxSectionCardTop({ querySelectorAll: () => [] } as unknown as ParentNode)).toBeNull();
   });
 
-  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders localized Chaos Inoculation immunity in the workbench without zero-over-zero equations (%s)', locale => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders localized Chaos Inoculation immunity and capped bounds across the full workbench without raw solver ceilings (%s)', locale => {
     const ciBuild = createEmptyBuild(game);
     ciBuild.config.customMods = 'Chaos Inoculation\n+4000 to maximum Energy Shield';
+    ciBuild.config.rawInputs = {
+      enemyPhysicalDamage: 0,
+      enemyFireDamage: 0,
+      enemyColdDamage: 0,
+      enemyLightningDamage: 0,
+      enemyChaosDamage: 1000,
+      enemyDamageType: 'Chaos',
+    };
     const out = calculateBuild(ciBuild);
+    const ehpRow = out.breakdowns.find(r => r.label === 'Effective Hit Pool')!;
     const chaosRow = out.breakdowns.find(r => r.label === 'Chaos Max Hit')!;
-    const html = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
-      game, locale, rows: [chaosRow], hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
-    }));
-    expect(html).not.toContain('0.0000');
-    expect(html).not.toContain('1,000,000,000,000');
-    expect(html).toContain(locale === 'en' ? 'Immune' : '免疫');
+    for (const rows of [out.breakdowns, [ehpRow], [chaosRow]]) {
+      const html = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
+        game, locale, rows, hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
+      }));
+      expect(html).not.toContain('0.0000');
+      expect(html).not.toContain('1,000,000,000,000');
+      expect(html).not.toContain('833,333,333,333');
+      expect(html).toContain(locale === 'en' ? 'Immune' : '免疫');
+    }
+
+    if (game === 'poe2') {
+      const ngBuild = createEmptyBuild('poe2');
+      ngBuild.config.customMods = [
+        'Base Maximum Nightguard is 100',
+        '10000000000000% more Maximum Nightguard',
+        'If you would lose Energy Shield or Life from taking Damage, Reserve that much Nightguard instead',
+      ].join('\n');
+      ngBuild.config.rawInputs = {
+        enemyPhysicalDamage: 1000,
+        enemyFireDamage: 0,
+        enemyColdDamage: 0,
+        enemyLightningDamage: 0,
+        enemyChaosDamage: 0,
+      };
+      const ngOut = calculateBuild(ngBuild);
+      const ngRows = ngOut.breakdowns.filter(r => r.label !== 'Nightguard');
+      const ngEhp = ngOut.breakdowns.find(r => r.label === 'Effective Hit Pool')!;
+      const ngPhys = ngOut.breakdowns.find(r => r.label === 'Physical Max Hit')!;
+      const expectedBound = { en: '≥ 1T', 'zh-CN': '≥ 1万亿', 'zh-TW': '≥ 1兆' }[locale];
+      for (const rows of [ngRows, [ngPhys]]) {
+        const ngHtml = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
+          game: 'poe2', locale, rows, hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
+        }));
+        expect(ngHtml).not.toContain('1,000,000,000,000');
+        expect(ngHtml).toContain(expectedBound);
+      }
+      const ngEhpHtml = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
+        game: 'poe2', locale, rows: [ngEhp], hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
+      }));
+      expect(ngEhpHtml).not.toContain('1,000,000,000,000');
+    }
   });
 
   it('renders a sticky top toolbar and a three-pane left-center-right workbench layout', () => {

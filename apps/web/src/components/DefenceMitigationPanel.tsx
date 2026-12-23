@@ -3,6 +3,8 @@ import { ChevronRight } from 'lucide-react';
 import {
   buildEnemyHitConfigPatchFromPreset,
   ENEMY_HIT_RAW_INPUT_KEYS,
+  formatCompactHitBound,
+  isSolverCeilingReached,
   SURVIVE_LAB_RAW_INPUT_KEYS,
   getBossPresetGroupsForGame,
   resolvePresetDamageForRollMode,
@@ -80,7 +82,7 @@ function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'loca
     const row = summary?.byType.find(row => row.damageType === type);
     const value = row?.maxHitTaken ?? fallback[type];
     const immune = Boolean(row?.maxHitBreakdown?.immune);
-    const capped = Boolean(row?.maxHitBreakdown?.solverCapped || (!immune && value != null && value >= 1e12 - 1));
+    const capped = Boolean(row?.maxHitBreakdown?.solverCapped || (!immune && value != null && isSolverCeilingReached(value)));
     return { type, value, effective: row?.effectiveMaxHitTaken, immune, capped };
   });
   const highest = Math.max(0, ...cards.filter(card => !card.immune && !card.capped).map(card => card.value ?? 0));
@@ -102,7 +104,7 @@ function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'loca
               {typeName(locale, type)}{type === weakest && <span data-testid="calcs-weakest-max-hit" className="rounded bg-rose-400/10 px-1.5 text-[10px] font-semibold text-rose-300">{uiText(locale, '最弱', 'Weakest', '最弱')}</span>}
             </span>
             <span className="block text-lg sm:text-xl font-bold font-mono tabular-nums text-white [overflow-wrap:anywhere]">
-              {immune ? uiText(locale, '免疫', 'Immune', '免疫') : value == null ? '—' : capped ? `≥ ${amount(value)}` : amount(value)}
+              {immune ? uiText(locale, '免疫', 'Immune', '免疫') : value == null ? '—' : capped ? formatCompactHitBound(value, locale) : amount(value)}
             </span>
             {!immune && !capped && summary?.critMode === 'Always' && effective != null && effective !== value && (
               <span className="block text-[10px] text-zinc-300">
@@ -845,7 +847,7 @@ function MaxHitReverseTable({ row, locale }: { row: DefenceDamageTypeBreakdown; 
   const thresholdLabel = mb.immune
     ? uiText(locale, '免疫', 'Immune', '免疫')
     : unbounded
-      ? `≥ ${amount(row.maxHitTaken)}`
+      ? formatCompactHitBound(row.maxHitTaken, locale)
       : amount(row.maxHitTaken);
   const headings = [
     uiText(locale, '伤害分流', 'Damage Split', '傷害分流'),
@@ -871,7 +873,7 @@ function MaxHitReverseTable({ row, locale }: { row: DefenceDamageTypeBreakdown; 
                 <th scope="row" className={`px-2 text-left font-sans font-medium ${tones[split.toType]}`}>
                   {pct(split.sharePct)} → {typeName(locale, split.toType)}
                 </th>
-                <td>{amount(split.usablePool)}</td>
+                <td>{isSolverCeilingReached(split.usablePool) ? formatCompactHitBound(split.usablePool, locale) : amount(split.usablePool)}</td>
                 <td>{unbounded ? '—' : amount(split.incomingAtMax)}</td>
                 <td>{pct(split.armourDrAtMaxPct)} / {pct(split.totalDrAtMaxPct)}</td>
                 <td>×{split.takenMultAtMax.toFixed(3)}</td>
@@ -895,9 +897,9 @@ function MaxHitReverseTable({ row, locale }: { row: DefenceDamageTypeBreakdown; 
           <strong className="text-amber-100">
             {uiText(
               locale,
-              `单次致死保护生效（达到求解上限 ≥ ${amount(row.maxHitTaken)}）`,
-              `Single-hit lethal prevention active (search ceiling ≥ ${amount(row.maxHitTaken)})`,
-              `單次致死保護生效（達到求解上限 ≥ ${amount(row.maxHitTaken)}）`,
+              `单次致死保护生效（达到求解上限 ${formatCompactHitBound(row.maxHitTaken, locale)}）`,
+              `Single-hit lethal prevention active (search ceiling ${formatCompactHitBound(row.maxHitTaken, locale)})`,
+              `單次致死保護生效（達到求解上限 ${formatCompactHitBound(row.maxHitTaken, locale)}）`,
             )}
           </strong>
         ) : (
@@ -1122,8 +1124,8 @@ export function DefenceMitigationPanel({ locale, build, defence, updateConfig, s
               <span className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-amber-50 tracking-tight [overflow-wrap:anywhere]">
                 {summary && summary.totalIncomingRaw > 0 && summary.totalMitigatedDamage === 0
                   ? uiText(locale, '免疫', 'Immune', '免疫')
-                  : defence.effectiveHitPool >= 1e12 - 1
-                    ? '∞'
+                  : isSolverCeilingReached(defence.effectiveHitPool)
+                    ? formatCompactHitBound(defence.effectiveHitPool, locale)
                     : amount(defence.effectiveHitPool)}
               </span>
             </button>

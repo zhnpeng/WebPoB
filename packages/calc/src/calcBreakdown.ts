@@ -5,6 +5,8 @@
  */
 import {
   DAMAGE_TYPES,
+  formatCompactHitBound,
+  isSolverCeilingReached,
   KeywordFlag,
   ModFlag,
   type Build,
@@ -62,7 +64,8 @@ function maxHitTable(mb: MaxHitReverseBreakdown): StatBreakdownTable {
     rows: mb.splits.map(s => ({
       id: s.toType, damageType: s.toType,
       cells: {
-        split: s.sharePct + '%', pool: formatHit(s.usablePool),
+        split: s.sharePct + '%',
+        pool: isSolverCeilingReached(s.usablePool) ? formatCompactHitBound(s.usablePool, 'en') : formatHit(s.usablePool),
         incoming: unbounded ? '—' : formatHit(s.incomingAtMax),
         mult: '×' + s.takenMultAtMax.toFixed(3),
         taken: mb.immune ? '0' : unbounded ? '—' : formatHit(s.takenAtMax),
@@ -80,8 +83,21 @@ function maxHitSteps(maxHit: number, mb?: MaxHitReverseBreakdown): StatBreakdown
   }
   if (mb && (mb.solverCapped || mb.overallTakenMult <= 0)) {
     return [
-      step('used_pool', 'Used Hit Pool', '动用总承受池', '動用總承受池', formatHit(mb.usedPool)),
-      step('capped_status', 'Single-Hit Lethal Prevention Ceiling', '单次致死保护求解上限', '單次致死保護求解上限', '≥ ' + formatHit(maxHit), '='),
+      step(
+        'used_pool',
+        'Used Hit Pool',
+        '动用总承受池',
+        '動用總承受池',
+        mb.usedPool > 0 ? formatCompactHitBound(mb.usedPool, 'en') : '—',
+      ),
+      step(
+        'capped_status',
+        'Single-Hit Lethal Prevention Ceiling',
+        '单次致死保护求解上限',
+        '單次致死保護求解上限',
+        formatCompactHitBound(maxHit, 'en'),
+        '=',
+      ),
     ];
   }
   const steps: StatBreakdownFormulaStep[] = [];
@@ -438,12 +454,19 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
 
   if (!sim) return;
   const pools = sim.pools;
+  const ehpImmune = sim.totalIncomingRaw > 0 && sim.totalMitigatedDamage === 0;
+  const ehpCapped = !ehpImmune && isSolverCeilingReached(d.effectiveHitPool);
   add('def_damage_taken', 'Effective Hit Pool', '有效生命池', '有效生命池', d.effectiveHitPool, '',
     sources(['DamageTaken', 'DamageTakenWhenHit', 'BlockChance', 'SpellBlockChance', 'SpellSuppressionChance', 'DamageTakenFromManaBeforeLife']), [
       step('pool', 'Life + ES', '生命与能量护盾', '生命與能量護盾', pools.lifeBefore + pools.esBefore),
       step('mitigation', 'Mitigation', '减伤', '減傷', sim.overallMitigationPct + '%', '→'),
       step('avoidance', 'Avoidance', '避免承伤', '避免承傷', sim.enemyMissChancePct + '%', '→'),
-      step('hits', 'Expected Hits', '预计击中次数', '預計擊中次數', sim.expectedHitsBeforeDeath ?? 0, '→'),
+      step('hits', 'Expected Hits', '预计击中次数', '預計擊中次數', ehpImmune || ehpCapped ? '∞' : (sim.expectedHitsBeforeDeath ?? 0), '→'),
+      ...(ehpImmune
+        ? [step('immune_status', 'Immune (0 Hit Damage Taken)', '免疫（承受击中伤害为 0）', '免疫（承受擊中傷害為 0）', '∞', '=')]
+        : ehpCapped
+          ? [step('capped_status', 'Effective Hit Pool Ceiling', '有效生命池求解上限', '有效生命池求解上限', formatCompactHitBound(d.effectiveHitPool, 'en'), '=')]
+          : []),
     ]);
   const fmtSignedPct = (n: number) => (n > 0 ? '+' : '') + +n.toFixed(2) + '%';
   type TaggedSource = Sources[number] & { dedupKey: string };

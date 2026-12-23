@@ -2558,12 +2558,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const extraWard = !isPoe1 && wardPool > 0 && wardBypass === 0 ? wardPool : 0;
     return lifeLoss <= lifePool + extraWard + 1e-9;
   };
-  const solve = (survival: (value: number) => boolean) => {
+  const SOLVER_CEILING = 1e12;
+  const solve = (survival: (value: number) => boolean, cap = SOLVER_CEILING) => {
     let lower = 0;
     let upper = 1;
-    const cap = 1e12;
     while (upper < cap && survival(upper)) upper *= 2;
     upper = Math.min(upper, cap);
+    if (upper >= cap && survival(cap)) return cap;
     for (let iteration = 0; iteration < 44; iteration++) {
       const middle = (lower + upper) / 2;
       if (survival(middle)) lower = middle;
@@ -2672,17 +2673,34 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     return Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names) * poe2EnfeebleDamageCorrection;
   };
   const enemyDamageMults = types.map((_, i) => enemyDamageMult(i));
-  const solveMaxHit = (i: number, branchTaken: number, critMult: number) => {
-    const rawMax = solve(hit =>
-      survives(taken(types.map((_, j) => i === j ? hit : 0), guaranteedSuppress, true)
-        .map(damage => damage * branchTaken), 1));
+  const solveMaxHitWithMeta = (i: number, branchTaken: number, critMult: number) => {
     const dmgMult = (enemyDamageMults[i] ?? 1) * critMult;
+    const searchCap = SOLVER_CEILING * Math.max(1, dmgMult);
+    const rawMax = solve(
+      hit =>
+        survives(
+          taken(types.map((_, j) => (i === j ? hit : 0)), guaranteedSuppress, true).map(
+            damage => damage * branchTaken,
+          ),
+          1,
+        ),
+      searchCap,
+    );
+    const hitCeiling = !Number.isFinite(rawMax) || rawMax >= searchCap - 1e-3;
+    if (hitCeiling) {
+      return { value: SOLVER_CEILING, rawMax, hitCeiling: true };
+    }
     // PoB 2 floors the single-type armour solution before enemy damage scaling.
     const maxHit = useTypedArmour(i) && appliedArmourByType[i]! > 0 && conversion[i]![i] === 1
       ? Math.floor(rawMax + 1e-9) : rawMax;
-    return Math.round(dmgMult > 0 ? maxHit / dmgMult : maxHit);
+    const scaled = dmgMult > 0 ? maxHit / dmgMult : SOLVER_CEILING;
+    if (!Number.isFinite(scaled) || scaled >= SOLVER_CEILING - 0.5) {
+      return { value: SOLVER_CEILING, rawMax, hitCeiling: true };
+    }
+    return { value: Math.round(scaled), rawMax, hitCeiling: false };
   };
-  const maxHits = types.map((_, i) => solveMaxHit(i, nonCritTaken, 1));
+  const maxHitSolves = types.map((_, i) => solveMaxHitWithMeta(i, nonCritTaken, 1));
+  const maxHits = maxHitSolves.map(s => s.value);
   defence.maxPhysHitTaken = maxHits[0]!;
   defence.maxLightningHitTaken = maxHits[1]!;
   defence.maxColdHitTaken = maxHits[2]!;
@@ -2828,17 +2846,28 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const type = types[i];
     const layer = layers[i]!;
     // Armour and finite redirects depend on hit size, so replay the entire non-crit threshold.
+    // Classify immunity from the unrounded solver replay before scaling/rounding thresholds.
     const enemyMult = enemyDamageMults[i] ?? 1;
-    const rawAtMax = maxHits[i]! * enemyMult;
+    const solveMeta = maxHitSolves[i]!;
+    const probeRaw = Math.max(1, solveMeta.rawMax);
+    const probeShifted = shiftDamage(types.map((_, k) => (k === i ? probeRaw : 0)));
+    const probeUsedPool = mitigate(probeShifted, guaranteedSuppress, true)
+      .reduce((sum, d) => sum + d * nonCritTaken, 0);
+    const isHitImmune =
+      !Number.isFinite(maxHits[i]!) ||
+      probeUsedPool <= 1e-9 ||
+      (solveMeta.hitCeiling && probeUsedPool <= 1e-6);
+    const rawAtMax = solveMeta.hitCeiling ? solveMeta.rawMax : maxHits[i]! * enemyMult;
     const shiftedAtMax = shiftDamage(types.map((_, k) => k === i ? rawAtMax : 0));
     const preCompanionAtMax = shiftedAtMax.reduce((sum, hit, k) =>
       sum + (hit <= 0 || (k === 4 && chaosImmune) ? 0 : hitLayers(k, hit, guaranteedSuppress, true).damage), 0);
     const companionAtMax = companionMultiplier(preCompanionAtMax);
     const mitigatedAtMax = mitigate(shiftedAtMax, guaranteedSuppress, true).map(d => d * nonCritTaken);
-    const usedPool = mitigatedAtMax.reduce((sum, damage) => sum + damage, 0);
-    const isHitImmune = !Number.isFinite(maxHits[i]!) || (maxHits[i]! >= 1e12 - 1 && usedPool <= 1e-6);
+    const usedPool = isHitImmune ? 0 : mitigatedAtMax.reduce((sum, damage) => sum + damage, 0);
     const overallTakenMult = !isHitImmune && rawAtMax > 0 ? roundMult(usedPool / rawAtMax) : 0;
-    const isSolverCapped = !isHitImmune && (!Number.isFinite(maxHits[i]!) || maxHits[i]! >= 1e12 - 1 || overallTakenMult <= 0);
+    const isSolverCapped =
+      !isHitImmune &&
+      (solveMeta.hitCeiling || !Number.isFinite(maxHits[i]!) || maxHits[i]! >= SOLVER_CEILING - 1 || overallTakenMult <= 0);
     const splits: MaxHitSplitRow[] = [];
     const shiftedOut: DefenceDamageTypeBreakdown['shiftedOut'] = [];
     for (const j of displayOrder) {
@@ -2846,14 +2875,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       if (pct <= 0) continue;
       const to = types[j];
       const incomingAtMax = shiftedAtMax[j]!;
-      const takenAtMax = mitigatedAtMax[j]!;
+      const takenAtMax = isHitImmune ? 0 : mitigatedAtMax[j]!;
       const layerAtMax = hitLayers(j, incomingAtMax, guaranteedSuppress, true);
       splits.push({
         toType: to, sharePct: roundPct(pct), usablePool: typeUsablePools[j]!,
-        incomingAtMax: roundHit(incomingAtMax), takenAtMax: roundHit(takenAtMax),
+        incomingAtMax: isHitImmune || isSolverCapped ? 0 : roundHit(incomingAtMax),
+        takenAtMax: isHitImmune || isSolverCapped ? 0 : roundHit(takenAtMax),
         armourDrAtMaxPct: roundPct(layerAtMax.armourReduction * 100),
         totalDrAtMaxPct: roundPct(layerAtMax.totalDr * 100),
-        takenMultAtMax: incomingAtMax > 0 ? roundMult(takenAtMax / incomingAtMax) : 0,
+        takenMultAtMax: !isHitImmune && incomingAtMax > 0 ? roundMult(takenAtMax / incomingAtMax) : 0,
       });
       if (j === i) continue;
       const stats = shiftStats(type, to);
@@ -2950,7 +2980,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       additiveTakenIncPct: roundPct(layer.additive), additiveTakenSources: mitigationSources(db, layer.names, 'INC'),
       multiplicativeFactors, totalTakenMult: roundMult(mult), finalTaken: roundHit(singleHit[i]!),
       effectiveMaxHitTaken: critMode === 'Always' && effectiveCritChance > 0
-        ? solveMaxHit(i, critTaken, enemyCriticalMultiplier) : maxHits[i]!,
+        ? solveMaxHitWithMeta(i, critTaken, enemyCriticalMultiplier).value : maxHits[i]!,
       maxHitTaken: maxHits[i]!, dotTakenMult: roundMult(dotMult),
       maxHitBreakdown: {
         usedPool: roundHit(usedPool), overallTakenMult,

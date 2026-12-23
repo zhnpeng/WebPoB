@@ -1,4 +1,4 @@
-import { POE2_SQUIRE_SLOTS } from '@webpob/core';
+import { formatCompactHitBound, POE2_SQUIRE_SLOTS } from '@webpob/core';
 import type {
   Build,
   EquipmentSlotId,
@@ -1773,6 +1773,11 @@ function localizeCoreSource(
 /** Localizes formatted breakdown value strings (e.g. `3.1 (0.1% Life)` -> `3.1 (0.1% 生命)`). */
 export function localizeBreakdownValue(value: number | string, locale: Locale): string {
   if (typeof value === 'number') return String(value);
+  const compactBoundMatch = value.match(/^≥\s*(\d+(?:\.\d+)?)([TBM])$/);
+  if (compactBoundMatch) {
+    const mult = compactBoundMatch[2] === 'T' ? 1e12 : compactBoundMatch[2] === 'B' ? 1e9 : 1e6;
+    return formatCompactHitBound(Number(compactBoundMatch[1]) * mult, locale);
+  }
   if (locale === 'en') return value;
   return value
     .replace(/%\s*Life\)/g, uiText(locale, '% 生命)', '% Life)', '% 生命)'))
