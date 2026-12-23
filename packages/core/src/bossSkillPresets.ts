@@ -1071,4 +1071,3 @@ export function formatCompactHitBound(value: number, locale: Locale = 'en'): str
   if (n >= 1e6) return `≥ ${+(n / 1e6).toFixed(1)}M`;
   return `≥ ${Math.round(n).toLocaleString('en-US')}`;
 }
-

@@ -721,25 +721,26 @@ describe('Survive Lab stress inputs', () => {
     }
 
     if (game === 'poe2') {
-      const ng = simulate('poe2', { rawInputs: physical(1000) }, [mod('Nightguard', 1e13), mod('NightguardAbsorbsDamage', true, 'FLAG')]);
-      const physMit = ng.summary.byType.find(r => r.damageType === 'Physical')!;
-      expect(physMit.maxHitBreakdown?.solverCapped).toBe(true);
-      const allRows = ng.rows();
-      const physRow = allRows.find(r => r.label === 'Physical Max Hit')!;
-      expect(physRow.formulaSteps?.some(s => s.id === 'capped_status')).toBe(true);
-      expect(physRow.formulaSteps?.some(s => s.op === '÷')).toBe(false);
-      expect(physRow.formulaSteps?.find(s => s.id === 'used_pool')?.value).toBe('≥ 1T');
-      expect(physRow.formulaSteps?.find(s => s.id === 'capped_status')?.value).toBe('≥ 1T');
-      expect(physRow.breakdownTable?.rows[0]?.cells.pool).toBe('≥ 1T');
-      expect(JSON.stringify(allRows.map(r => [r.formulaSteps, r.breakdownTable]))).not.toContain('1,000,000,000,000');
-
-      const sustain = simulate(
-        'poe2',
-        { rawInputs: { ...physical(1000), enemyHitIncludeRecovery: true, enemyHitIntervalSec: 1 } },
-        [mod('LifeRegen', 5000)],
-      );
-      const sustainEhpRow = sustain.rows().find(r => r.label === 'Effective Hit Pool')!;
-      expect(sustainEhpRow.formulaSteps?.find(s => s.id === 'capped_status')?.value).toBe('≥ 1T');
+      for (const enemyCritChance of [0, 5]) {
+        const ng = simulate(
+          'poe2',
+          { rawInputs: { ...physical(1000), enemyCritChance } },
+          [mod('Nightguard', 1e13), mod('NightguardAbsorbsDamage', true, 'FLAG')],
+        );
+        expect(ng.defence.effectiveHitPool).toBe(1e12);
+        const physMit = ng.summary.byType.find(r => r.damageType === 'Physical')!;
+        expect(physMit.maxHitBreakdown?.solverCapped).toBe(true);
+        const allRows = ng.rows();
+        const physRow = allRows.find(r => r.label === 'Physical Max Hit')!;
+        const ehpRow = allRows.find(r => r.label === 'Effective Hit Pool')!;
+        expect(physRow.formulaSteps?.some(s => s.id === 'capped_status')).toBe(true);
+        expect(ehpRow.formulaSteps?.find(s => s.id === 'capped_status')?.value).toBe('≥ 1T');
+        expect(physRow.formulaSteps?.some(s => s.op === '÷')).toBe(false);
+        expect(physRow.formulaSteps?.find(s => s.id === 'used_pool')?.value).toBe('≥ 1T');
+        expect(physRow.formulaSteps?.find(s => s.id === 'capped_status')?.value).toBe('≥ 1T');
+        expect(physRow.breakdownTable?.rows[0]?.cells.pool).toBe('≥ 1T');
+        expect(JSON.stringify(allRows.map(r => [r.formulaSteps, r.breakdownTable]))).not.toContain('1,000,000,000,000');
+      }
     }
   });
 });

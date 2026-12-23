@@ -3306,6 +3306,18 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const afterWardLifeDamage = Math.max(0, lifeDamage - runicWardLoss / Math.max(1e-12, lifeLossMult * lowLifeLossMult));
       return { total, esLoss, lifeLoss, lifeDamage: afterWardLifeDamage, manaLoss, guardLoss, darknessLoss, nextWardChance, runicWardLoss };
     };
+    const worstNightguardLoss = (hitVec: readonly number[]) =>
+      hitVec.reduce(
+        (sum, h, i) =>
+          sum +
+          h *
+            Math.max(
+              !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1,
+              lifeLossMult,
+              lowLifeLossMult,
+            ),
+        0,
+      );
     while (damagePerHit * hits < 1e8 && hits < 10000) {
       const previousLife = remainingLife;
       const previousMana = remainingMana;
@@ -3383,8 +3395,20 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         wardActiveChance = expectedWardChance;
         hits++;
         // Keep the existing bounded EHP loop even for tiny hits / many outcomes.
-        // Discarding the residual buffer is conservative; it cannot create EHP.
+        // Before collapsing the state distribution, credit the guaranteed lower-bound
+        // steps that every active Nightguard balance covers against the worst outcome.
         if ((outcomeWork >= 4096 && (everReservedNightguard || outcomeWork >= 16384)) || remainingNightguard <= 1e-9) {
+          if (allowNightguard && everReservedNightguard && remainingNightguard > 1e-9 && nightguardStates.size > 0) {
+            const maxOutcomeLoss = Math.max(
+              ...outcomes.map(o =>
+                Math.max(worstNightguardLoss(o.damage), o.poolDamage ? worstNightguardLoss(o.poolDamage) : 0),
+              ),
+            );
+            if (maxOutcomeLoss > 0) {
+              const minBalance = Math.min(...nightguardStates.keys());
+              hits += Math.floor(minBalance / maxOutcomeLoss);
+            }
+          }
           outcomes = undefined;
           remainingNightguard = 0;
         }
@@ -3444,11 +3468,24 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           // All-or-nothing Nightguard: reserve the full qualifying ES+Life loss;
           // ES and Life lose 0, while Mana (MoM) still pays its share of the hit.
           everReservedNightguard = true;
-          remainingNightguard = Math.max(0, remainingNightguard - qualifyingNightguardLoss);
-          remainingMana = Math.min(maxMana, trialMana + manaGain * incomingHitsPerStep);
-          remainingLife = Math.min(lifePool, remainingLife + lifeGain * incomingHitsPerStep);
-          remainingEs = Math.min(maxEs, remainingEs + shieldGain * incomingHitsPerStep);
-          hits++;
+          const nextMana = Math.min(maxMana, trialMana + manaGain * incomingHitsPerStep);
+          const nextLife = Math.min(lifePool, remainingLife + lifeGain * incomingHitsPerStep);
+          const nextEs = Math.min(maxEs, remainingEs + shieldGain * incomingHitsPerStep);
+          const steadyPools =
+            Math.abs(nextMana - remainingMana) <= 1e-9 &&
+            Math.abs(nextLife - remainingLife) <= 1e-9 &&
+            Math.abs(nextEs - remainingEs) <= 1e-9 &&
+            absorbGuard <= 1e-9 &&
+            absorbDarkness <= 1e-9 &&
+            wardAbsorbedOnHit <= 1e-9;
+          const bulkSteps = steadyPools
+            ? Math.max(1, Math.floor((remainingNightguard + 1e-9) / qualifyingNightguardLoss))
+            : 1;
+          remainingNightguard = Math.max(0, remainingNightguard - qualifyingNightguardLoss * bulkSteps);
+          remainingMana = nextMana;
+          remainingLife = nextLife;
+          remainingEs = nextEs;
+          hits += bulkSteps;
         } else {
           remainingEs = trialEs;
           remainingMana = trialMana;
@@ -3474,6 +3511,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       }
     }
     if (allowNightguard && !everReservedNightguard) return noNightguardHits();
+    if (allowNightguard && everReservedNightguard && remainingNightguard > 1e-9) {
+      const maxStepLoss = outcomes
+        ? Math.max(
+            ...outcomes.map(o =>
+              Math.max(worstNightguardLoss(o.damage), o.poolDamage ? worstNightguardLoss(o.poolDamage) : 0),
+            ),
+          )
+        : worstNightguardLoss(damage);
+      if (maxStepLoss > 0) {
+        const minBalance = outcomes && nightguardStates.size > 0 ? Math.min(...nightguardStates.keys()) : remainingNightguard;
+        hits += Math.floor(minBalance / maxStepLoss);
+      }
+    }
     return damagePerHit * hits >= 1e8 ? Infinity : hits * incomingHitsPerStep;
   };
   const nightguardHits = () => {

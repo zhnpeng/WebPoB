@@ -363,13 +363,20 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
         enemyLightningDamage: 0,
         enemyChaosDamage: 0,
       };
-      const ngOut = calculateBuild(ngBuild);
-      const ngHtml = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
-        locale, build: ngBuild, defence: ngOut.defence, updateConfig: vi.fn(),
-      }));
-      checkLocale(ngHtml, locale);
-      expect(ngHtml).not.toContain('1,000,000,000,000');
-      expect(ngHtml).toContain({ en: '≥ 1T', 'zh-CN': '≥ 1万亿', 'zh-TW': '≥ 1兆' }[locale]);
+      const expectedBound = { en: '≥ 1T', 'zh-CN': '≥ 1万亿', 'zh-TW': '≥ 1兆' }[locale];
+      for (const enemyCritChance of [0, 5]) {
+        ngBuild.config.rawInputs = { ...ngBuild.config.rawInputs, enemyCritChance };
+        const ngOut = calculateBuild(ngBuild);
+        const ngHtml = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
+          locale, build: ngBuild, defence: ngOut.defence, updateConfig: vi.fn(),
+        }));
+        checkLocale(ngHtml, locale);
+        expect(ngHtml).not.toContain('1,000,000,000,000');
+        const ehpHero = ngHtml.match(/data-testid="calcs-ehp"[\s\S]*?<\/button>/)?.[0] ?? '';
+        expect(ehpHero).not.toContain('10,000,000');
+        expect(ehpHero).toContain(expectedBound);
+        expect(ngHtml).toContain(expectedBound);
+      }
     }
   });
 

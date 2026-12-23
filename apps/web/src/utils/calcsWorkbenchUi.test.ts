@@ -393,22 +393,22 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
         enemyLightningDamage: 0,
         enemyChaosDamage: 0,
       };
-      const ngOut = calculateBuild(ngBuild);
-      const ngRows = ngOut.breakdowns.filter(r => r.label !== 'Nightguard');
-      const ngEhp = ngOut.breakdowns.find(r => r.label === 'Effective Hit Pool')!;
-      const ngPhys = ngOut.breakdowns.find(r => r.label === 'Physical Max Hit')!;
       const expectedBound = { en: '≥ 1T', 'zh-CN': '≥ 1万亿', 'zh-TW': '≥ 1兆' }[locale];
-      for (const rows of [ngRows, [ngPhys]]) {
-        const ngHtml = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
-          game: 'poe2', locale, rows, hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
-        }));
-        expect(ngHtml).not.toContain('1,000,000,000,000');
-        expect(ngHtml).toContain(expectedBound);
+      for (const enemyCritChance of [0, 5]) {
+        ngBuild.config.rawInputs = { ...ngBuild.config.rawInputs, enemyCritChance };
+        const critOut = calculateBuild(ngBuild);
+        const rowsWithoutPoolStat = critOut.breakdowns.filter(r => r.label !== 'Nightguard');
+        const ehp = critOut.breakdowns.find(r => r.label === 'Effective Hit Pool')!;
+        const phys = critOut.breakdowns.find(r => r.label === 'Physical Max Hit')!;
+        for (const rows of [rowsWithoutPoolStat, [ehp], [phys]]) {
+          const ngHtml = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
+            game: 'poe2', locale, rows, hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
+          }));
+          expect(ngHtml).not.toContain('1,000,000,000,000');
+          expect(ngHtml).not.toContain('10,000,000');
+          expect(ngHtml).toContain(expectedBound);
+        }
       }
-      const ngEhpHtml = renderToStaticMarkup(createElement(CalcsSectionWorkbench, {
-        game: 'poe2', locale, rows: [ngEhp], hasCoverage: false, inspect: vi.fn(), setActiveTab: vi.fn(), focusPassiveNode: vi.fn(),
-      }));
-      expect(ngEhpHtml).not.toContain('1,000,000,000,000');
     }
   });
 
