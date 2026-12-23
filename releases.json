@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.70",
+      "tag": "v0.9.70",
+      "commit": "d362a386",
+      "deploymentId": "46affe71-aef3-4c8a-b6a9-5c58fd86364a",
+      "previewUrl": "https://46affe71.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix PoE 2 Agnar Chinese weapon modifier imports, Weapon Set 2 Cold damage and attack leech scoping, and Infernalist maximum Mana and equipment Affinity threshold calculations",
+      "status": "active",
+      "deployedAt": "2026-12-23T14:44:00.413Z"
+    },
+    {
       "version": "0.9.69",
       "tag": "v0.9.69",
       "commit": "42a65c3a",
@@ -11,7 +22,7 @@
       "previewUrl": "https://5b497572.webpob.pages.dev",
       "branch": "main",
       "notes": "Three-pane Calcs calculation ledger & provenance inspector, Defence mitigation waterfall & Boss Survive Lab, and PoE 1 Arakaali's Fang Raise Spiders minion DPS parity",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-23T02:13:10.601Z"
     },
     {
@@ -1378,5 +1389,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-23T02:13:10.601Z"
+  "updatedAt": "2026-12-23T14:44:00.413Z"
 }
