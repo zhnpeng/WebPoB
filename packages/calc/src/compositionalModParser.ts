@@ -1865,7 +1865,7 @@ function matchFormAndLookup(state: PeelState, source: string, game?: GameId): Mo
       stemGroup: 2,
     },
     {
-      regex: /^([+-]?\d+(?:\.\d+)?)% (?:additional |Surpassing )?chance (?:for (?:Attack Hits|Spell Skills|Projectiles|Flasks you use|Lightning Skills|Fire Skills|Cold Skills|Hits) )?(to .+)$/i,
+      regex: /^(?:an? )?([+-]?\d+(?:\.\d+)?)% (?:additional |Surpassing )?chance (?:for (?:Attack Hits|Spell Skills|Projectiles|Flasks you use|Lightning Skills|Fire Skills|Cold Skills|Hits) )?(to .+)$/i,
       type: 'BASE',
       sign: 1,
       stemGroup: 2,

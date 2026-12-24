@@ -119,6 +119,51 @@ describe('PoE 2 generic Exposure', () => {
     expect(offence.totalDps).toBe(dps);
     expect(offence.offenceSummary?.dominantEnemyResistPct).toBe(resistance);
   });
+  it.each([
+    ['Attacks have 25% chance to inflict Fire Exposure on Hit', false, 139.40, 50],
+    ['Attacks have 25% chance to inflict Fire Exposure on Hit', true, 139.40, 50],
+    ['Attacks have a 25% chance to inflict Fire Exposure on Hit', true, 139.40, 50],
+    ['Spells have 25% chance to inflict Fire Exposure on Hit', false, 181.22, 35],
+    ['Spells have 25% chance to inflict Fire Exposure on Hit', true, 192.38, 31],
+    ['Spells have a 25% chance to inflict Fire Exposure on Hit', false, 181.22, 35],
+    ['Spells have a 25% chance to inflict Fire Exposure on Hit', true, 192.38, 31],
+    ['25% chance to inflict Fire Exposure on Hit with Spells', true, 139.40, 50],
+  ] as const)('enforces Spell vs Attack scope on %s (potent=%s) across ring and customMods', (line, potent, dps, resistance) => {
+    for (const viaRing of [true, false]) {
+      const b = build('fireball');
+      b.config.enemyLevel = 82;
+      if (potent) {
+        b.skills[0]!.gems.push(...group('potentexposuresupport').gems.map(gem => ({ ...gem, level: 1 })));
+      }
+      b.config.enemyIsBoss = 'Pinnacle';
+      b.config.enemyFireResist = 50;
+      b.config.enemyFireExposure = true;
+      if (viaRing) {
+        equip(b, 'Ring 1', 'Iron Ring', { explicits: [line] });
+        b.config.customMods = 'Never deal Critical Hits';
+      } else {
+        b.config.customMods = `Never deal Critical Hits\n${line}`;
+      }
+      const { offence } = calculateBuild(b);
+      expect(offence.totalDps).toBe(dps);
+      expect(offence.offenceSummary?.dominantEnemyResistPct).toBe(resistance);
+    }
+  });
+  it('isolates linked Potent Exposure on an ineligible Attack skill from Spell-only Config Exposure', () => {
+    const b = build('fireball');
+    b.config.enemyLevel = 82;
+    const attackWithPotent = group('infernalstep', 'potentexposuresupport');
+    attackWithPotent.gems[1] = { ...attackWithPotent.gems[1]!, level: 1 };
+    b.skills.push(attackWithPotent);
+    equip(b, 'Ring 1', 'Iron Ring', { explicits: ['Spells have 25% chance to inflict Fire Exposure on Hit'] });
+    b.config.enemyIsBoss = 'Pinnacle';
+    b.config.enemyFireResist = 50;
+    b.config.enemyFireExposure = true;
+    b.config.customMods = 'Never deal Critical Hits';
+    const { offence } = calculateBuild(b);
+    expect(offence.totalDps).toBe(181.22);
+    expect(offence.offenceSummary?.dominantEnemyResistPct).toBe(35);
+  });
   it('grants only chance for implicit on-hit wording, including all three elements', () => {
     expect(parse('Inflicts Fire Exposure on Hit')).toMatchObject([{ name: 'FireExposureChance', type: 'BASE', value: 100 }]);
     expect(parse('Hits Inflict Elemental Exposure')).toMatchObject(['Fire', 'Cold', 'Lightning'].map(el =>
