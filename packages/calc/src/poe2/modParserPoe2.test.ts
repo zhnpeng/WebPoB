@@ -296,7 +296,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
   });
 
   describe('Wave 4J PoE 2 mechanics rules', () => {
-    it('unifies BleedingMagnitude, parses Low Tolerance AilmentEffect & Critical Hits Poison', () => {
+    it('unifies BleedingMagnitude, parses Low Tolerance magnitude & Critical Hits Poison', () => {
       const bleed = parseModLine('20% increased Magnitude of Bleeding you inflict', 'Tree');
       expect(bleed).toEqual([
         expect.objectContaining({ name: 'BleedingMagnitude', type: 'INC', value: 20 }),
@@ -307,7 +307,10 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
         'Tree: Low Tolerance',
       );
       expect(lowTol).toEqual([
-        expect.objectContaining({ name: 'AilmentEffect', type: 'INC', value: 60 }),
+        expect.objectContaining({
+          name: 'AilmentMagnitude', type: 'INC', value: 60, keywordFlags: KeywordFlag.Poison,
+          tags: [{ type: 'MultiplierThreshold', actor: 'enemy', var: 'PoisonStacks', threshold: 1, upper: true }],
+        }),
       ]);
 
       const atsak = parseModLine('Critical Hits Poison the enemy', "Item: Atsak's Sight");
@@ -2149,7 +2152,8 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           name: 'AilmentEffect',
           type: 'INC',
           value: 50,
-          tags: [{ type: 'Condition', var: 'EnemyPoisoned', neg: true }],
+          keywordFlags: KeywordFlag.Poison,
+          tags: [{ type: 'MultiplierThreshold', actor: 'enemy', var: 'PoisonStacks', threshold: 1, upper: true }],
         }),
       ]);
       expect(

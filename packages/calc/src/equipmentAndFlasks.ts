@@ -1319,11 +1319,14 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
       const parentItem = parentId ? build.items[parentId] : undefined;
       if (parentItem) {
         const socketStr =
-          parentItem.sockets ||
-          parentItem.rawText?.match(/^Sockets:\s*(.+)$/im)?.[1] ||
+          parentItem.sockets?.trim() ||
+          parentItem.rawText?.match(/^(?:Sockets|插槽)[:：][ \t]*(.+)$/im)?.[1] ||
           '';
-        const jewelSocketCount = parentItem.jewelSocketCount ?? ((socketStr.match(/J/gi) ?? []).length ||
-          getBaseItemStats(parentItem.baseName, 0, build.game, parentItem)?.jewelSocketLimit || 0);
+        const hasExplicitAugmentOverride = [...parentItem.implicits, ...parentItem.explicits].some(line =>
+          /(?:Has \d+ Augment Sockets?|Destroys all Augment Sockets)/i.test(line));
+        const jewelSocketCount = parentItem.jewelSocketCount ?? (socketStr.trim() || hasExplicitAugmentOverride
+          ? (socketStr.match(/J/gi) ?? []).length
+          : getBaseItemStats(parentItem.baseName, 0, build.game, parentItem)?.jewelSocketLimit ?? 0);
         if (socketIdx > jewelSocketCount) continue;
       }
       const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem);

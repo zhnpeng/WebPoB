@@ -28,17 +28,18 @@ export function collectPoe2ExposureEffects(build: Build, player: ModDB, enemy: M
       });
       for (const element of ['Fire', 'Cold', 'Lightning']) {
         const stat = element + 'Exposure';
-        const sources = effects.filter(({ gem: def }) => def.compiledMods?.some(mod =>
-          mod.name === stat || mod.name === stat + 'Chance' ||
-          (mod.name === 'InflictExposure' && (!/^(Fire|Cold|Lightning) Exposure/.test(def.name.en) ||
-            def.name.en.startsWith(element)))));
-        if (!sources.length) continue;
-        enemy.setCondition('SkillApplies' + stat, true);
+        // Generic InflictExposure qualifies every element. Direct sources such
+        // as Frost Bomb scale their own magnitude independently of Config.
+        const canApply = mods.some(mod => mod.name === stat + 'Chance' || mod.name === 'InflictExposure');
+        if (canApply) enemy.setCondition('SkillCanApply' + stat, true);
         const inc = mods.reduce((total, mod) =>
           mod.type === 'INC' && (mod.name === stat + 'Effect' || mod.name === 'ExposureEffect')
             ? total + Number(mod.value) : total, 0);
         if (!inc) continue;
-        for (const source of ['Config', ...sources.map(({ gem }) => gem.name.en)]) {
+        const sources = effects.filter(({ gem }) => gem.compiledMods?.some(mod => mod.name === stat))
+          .map(({ gem }) => gem.name.en);
+        if (canApply) sources.push('Config');
+        for (const source of sources) {
           enemy.addMod({ name: stat + 'Effect:' + source, type: 'MAX', value: inc,
             flags: 0, keywordFlags: 0, source: gem.name.en });
         }

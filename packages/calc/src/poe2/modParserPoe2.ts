@@ -256,10 +256,16 @@ function withThisWeapon(mod: Mod): Mod {
   };
 }
 
-function exposureMods(src: string, element?: string, tags: ModTag[] = [], value = 30): Mod[] {
-  const elements = element && !/^elemental$/i.test(element) ? [capFirst(element)] : ['Fire', 'Cold', 'Lightning'];
-  return elements.map(el => ({ ...mkMod(el + 'Exposure', 'BASE', value, src), target: 'enemy', tags }));
+function exposureElements(element?: string): string[] {
+  return element && !/^elemental$/i.test(element) ? [capFirst(element)] : ['Fire', 'Cold', 'Lightning'];
 }
+
+function exposureMods(src: string, element?: string, tags: ModTag[] = [], value = 30): Mod[] {
+  return exposureElements(element).map(el => ({ ...mkMod(el + 'Exposure', 'BASE', value, src), target: 'enemy', tags }));
+}
+
+// PoB 2 counts the poison being applied in the threshold for Low Tolerance and First Sting.
+const firstPoison = { type: 'MultiplierThreshold', actor: 'enemy', var: 'PoisonStacks', threshold: 1, upper: true } as const;
 
 const rules: readonly Poe2ParserRule[] = [
   { pattern: /^Life and Mana Flasks can be equipped in either slot$/i,
@@ -3316,13 +3322,19 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [{ ...mkMod('AggravatedBleed', 'FLAG', true, src),
       tags: [{ type: 'Condition', var: 'EnemyCursed' }] }],
   },
-  // PoE 2 Low Tolerance (Tree:42959): PoB 2 gates "on targets that are not Poisoned" on
-  // MultiplierThreshold(PoisonStacks <= 1); keep Magnitude form for unit parity while gating Effect form.
+  // Modern Magnitude stacks additively with other magnitude bonuses. Legacy Effect scales separately.
   {
-    pattern: /^(\d+)% (increased|reduced) Magnitude of Poison(?: you inflict)? on targets that are not Poisoned$/i,
+    pattern: /^(\d+)% (increased|reduced) (Magnitude|Effect) of Poison(?: you inflict)? (?:on targets|against Enemies) that are not Poisoned$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
-      return [mkMod('AilmentEffect', type, value, src, 0, KeywordFlag.Poison)];
+      return [{ ...mkMod('Ailment' + capFirst(m[3]!), type, value, src, 0, KeywordFlag.Poison), tags: [firstPoison] }];
+    },
+  },
+  {
+    pattern: /^(\d+)% (?:(increased|reduced) )?chance to Poison on Hit (?:on targets|against Enemies) that are not Poisoned$/i,
+    build: (m, src) => {
+      const { type, value } = m[2] ? signedVal(m[1]!, m[2]) : { type: 'BASE' as const, value: Number(m[1]) };
+      return [{ ...mkMod('PoisonChance', type, value, src), tags: [firstPoison] }];
     },
   },
   {
@@ -4183,14 +4195,19 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => exposureMods(src, undefined, [{ type: 'Condition', var: 'SuppressedRecently' }]) },
   { pattern: /^Nearby Enemies have (Fire|Cold|Lightning) Exposure(?: while you are affected by Herald of (Ash|Ice|Thunder))?$/i,
     build: (m, src) => exposureMods(src, m[1], m[2] ? [{ type: 'Condition', var: 'AffectedByHeraldof' + capFirst(m[2]) }] : []) },
-  { pattern: /^Inflict (Fire|Cold|Lightning) Exposure on Hit if you've cast (.+) in the past \d+ seconds$/i,
+  { pattern: /^(?:Inflict )?(Fire|Cold|Lightning) Exposure on Hit if you've cast (.+) in the past \d+ seconds$/i,
     build: (m, src) => exposureMods(src, m[1], [{ type: 'Condition', var: 'SelfCast' + m[2]!.split(' ').map(capFirst).join('') }]) },
   { pattern: /^Inflict Fire, Cold and Lightning Exposure on nearby Enemies when used$/i,
     build: (_, src) => exposureMods(src, undefined, [{ type: 'Condition', var: 'UsingFlask' }]) },
   { pattern: /^Enemies near your Linked Targets have Fire, Cold and Lightning Exposure$/i,
     build: (_, src) => exposureMods(src, undefined, [{ type: 'Condition', var: 'NearLinkedTarget' }]) },
-  { pattern: /^(?:Hits )?Inflict (Fire|Cold|Lightning|Elemental) Exposure(?: on Hit)?(?:, applying -(\d+)% to \1 Resistance)?$/i,
-    build: (m, src) => exposureMods(src, m[1], [], m[2] ? Number(m[2]) : 30) },
+  {
+    pattern: /^(?:Hits )?Inflicts? (Fire|Cold|Lightning|Elemental) Exposure(?: on Hit)?(?:, applying -(\d+)% to (?:those|\1|Elemental) Resistances?)?$/i,
+    build: (m, src) => {
+      const chance = exposureElements(m[1]).map(el => mkMod(el + 'ExposureChance', 'BASE', 100, src));
+      return m[2] ? [...chance, ...exposureMods(src, m[1], [], Number(m[2]))] : chance;
+    },
+  },
   // Acolyte of Chayula Reality Rending (Tree:25781): weighted expected Extra Damage
   {
     pattern: /^(\d+(?:\.\d+)?)% chance to Gain (\d+(?:\.\d+)?)% of (?:(Physical|Fire|Cold|Lightning|Elemental) )?Damage(?: with Hits)? as Extra (Fire|Cold|Lightning|Chaos|Physical) Damage$/i,
@@ -4940,10 +4957,6 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`${m[2]}ExposureChance`, 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Inflicts? (Fire|Cold|Lightning) Exposure on Hit$/i,
-    build: (m, src) => [mkMod(`${m[1]}ExposureChance`, 'BASE', 100, src)],
-  },
-  {
     pattern: /^Skills have (\d+)% chance to not remove (Charges|Elemental Infusions) but still count as consuming them$/i,
     build: (m, src) => [
       mkMod(
@@ -5499,15 +5512,6 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('AttacksConsumeEnduranceChargeToCrit', 'FLAG', true, src)],
   },
   // Wave 6H: PoE 2 0_1/0_2/0_3 tree wording parity (`increased Effect of ...` / `Magnitude of ...`)
-  {
-    pattern: /^(\d+)% increased Effect of Poison you inflict on targets that are not Poisoned$/i,
-    build: (m, src) => [
-      {
-        ...mkMod('AilmentEffect', 'INC', Number(m[1]), src, 0, KeywordFlag.Poison),
-        tags: [{ type: 'Condition', var: 'EnemyPoisoned', neg: true }],
-      },
-    ],
-  },
   {
     pattern: /^(\d+)% increased Effect of Arcane Surge on you per (\d+) maximum Mana$/i,
     build: (m, src) => [

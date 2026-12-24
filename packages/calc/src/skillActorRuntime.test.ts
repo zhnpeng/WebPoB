@@ -1089,11 +1089,11 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
     expect(physRes.skillDot.byType.Physical).toBeCloseTo(800, 1);
   });
 
-  it('implements PoE 2 AilmentEffect (Low Tolerance), BleedMagnitude alias, linear uptime, level-82 threshold, roll/crit over-stacking, and CritPoisonChance (Atsak)', () => {
-    // Case A: PoE 2 Low Tolerance (AilmentEffect INC +60%) + CritPoisonChance (Atsak's Sight)
+  it('implements PoE 2 AilmentEffect, BleedMagnitude alias, linear uptime, level-82 threshold, roll/crit over-stacking, and CritPoisonChance (Atsak)', () => {
+    // Case A: Legacy Poison Effect + CritPoisonChance (Atsak's Sight)
     const psnDb = new ModDB();
     psnDb.addMod(mkMod('CritPoisonChance', 'BASE', 100)); // 0% on non-crit, 100% on crit
-    psnDb.addMod(mkMod('AilmentEffect', 'INC', 60, 0, KeywordFlag.Poison)); // 1.60x Low Tolerance!
+    psnDb.addMod(mkMod('AilmentEffect', 'INC', 60, 0, KeywordFlag.Poison));
 
     const atsak = computeAuthenticAilmentAndSkillDots({
       game: 'poe2',
@@ -1108,7 +1108,7 @@ describe('skillActorRuntime — 5. PoB 1 & PoB 2 Ailment, Skill DoT, Routing & M
       critMultiplierPct: 200,
       enemyConfig: { enemyChaosResist: 0 },
     });
-    // 100% of poisons come from crits (2000 unmitigated hit): 0.20 * 2000 * 1.60 (Low Tolerance) = 640
+    // 100% of poisons come from crits (2000 unmitigated hit): 0.20 * 2000 * 1.60 (Effect) = 640
     expect(atsak.poison.chancePct).toBeCloseTo(50, 2);
     expect(atsak.poison.singleStackDps).toBeCloseTo(640, 1);
     expect(atsak.poison.effectiveStacks).toBe(1);

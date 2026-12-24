@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ModFlag, type Build, type EquipmentSlotId, type Item, type SkillGroup } from '@webpob/core';
+import { parseItemText } from '@webpob/codec';
+import { KeywordFlag, ModFlag, type Build, type EquipmentSlotId, type Item, type SkillGroup } from '@webpob/core';
 import {
   createEmptyBuild, getGemById, instantiateUniqueItem, registerBaseItems,
   type CompactBaseItemsPayload, type CompactUniquesPayload,
@@ -16,6 +17,7 @@ import { resolveItemEffectiveStats } from '../localItem.js';
 import { enumerateGroupActiveSkills } from './poe2SupportGrantedSkills.js';
 import { resolvePoe2MinionProfile } from './poe2SpectreOffence.js';
 import { enduringLegacy } from './bannerSupports.js';
+import { poe2FlaskFitsSlot } from './poe2GuardAndFlasks.js';
 
 const readData = <T,>(name: string): T =>
   JSON.parse(readFileSync(new URL('../../../../apps/web/public/data/poe2-' + name + '.json', import.meta.url), 'utf8'));
@@ -65,6 +67,64 @@ describe('PoE 2 generic Exposure', () => {
     expect(parse(line).filter(m => m.target === 'enemy' && m.value === 30)).toHaveLength(count);
   });
   const resist = (b: Build) => calculateBuild(b).offence.offenceSummary?.dominantEnemyResistPct;
+  const onHit = 'Inflict Fire Exposure on Hit';
+  const explicit = onHit + ', applying -17% to Fire Resistance';
+  it.each([
+    ['', '', true, 139.40, 50],
+    ['fireexposuresupport', '', true, 192.38, 31],
+    ['coldexposuresupport', '', true, 192.38, 31],
+    ['lightningexposuresupport', '', true, 192.38, 31],
+    ['', onHit, false, 139.40, 50],
+    ['', onHit, true, 181.22, 35],
+    ['', explicit, false, 161.71, 42],
+    ['', explicit, true, 181.22, 35],
+    ['', '25% chance to inflict Fire Exposure on Hit', true, 181.22, 35],
+  ] as const)('matches Pinnacle Fireball with %s %s and Config %s', (support, line, toggle, dps, resistance) => {
+    const b = build('fireball');
+    b.config.enemyLevel = 82; // Match the LuaJIT benchmark's Ignite threshold.
+    if (support) {
+      b.skills[0]!.gems.push(...group(support, 'potentexposuresupport').gems.map(gem => ({ ...gem, level: 1 })));
+    }
+    b.config.enemyIsBoss = 'Pinnacle';
+    b.config.enemyFireResist = 50;
+    b.config.enemyFireExposure = toggle;
+    b.config.customMods = ['Never deal Critical Hits', line].filter(Boolean).join('\n');
+    const { offence } = calculateBuild(b);
+    expect(offence.totalDps).toBe(dps);
+    expect(offence.offenceSummary?.dominantEnemyResistPct).toBe(resistance);
+  });
+  it('grants only chance for implicit on-hit wording, including all three elements', () => {
+    expect(parse('Inflicts Fire Exposure on Hit')).toMatchObject([{ name: 'FireExposureChance', type: 'BASE', value: 100 }]);
+    expect(parse('Hits Inflict Elemental Exposure')).toMatchObject(['Fire', 'Cold', 'Lightning'].map(el =>
+      ({ name: el + 'ExposureChance', type: 'BASE', value: 100 })));
+  });
+  it.each([
+    ['Fire', 'Flammability', 'fireball'],
+    ['Cold', 'Frostbite', 'frostbolt'],
+    ['Lightning', 'Conductivity', 'spark'],
+  ] as const)('checks recent self-cast for both %s Exposure wordings', (element, curse, skill) => {
+    const b = build(skill);
+    for (const prefix of ['', 'Inflict ']) {
+      b.config.customMods = prefix + element + " Exposure on Hit if you've cast " + curse + ' in the past 10 seconds';
+      b.config.rawInputs = {};
+      expect(resist(b)).toBe(0);
+      b.config.rawInputs = { ['conditionSelfCast' + curse]: true };
+      expect(resist(b)).toBe(-30);
+    }
+  });
+  it('ignores swapped-out Frost Bomb, Freezing Mark and Blasphemy without explicit weapon sets', () => {
+    const b = build('fireball');
+    b.skills.push(...[group('frostbomb', 'potentexposuresupport'), group('freezingmark'),
+      group('blasphemy', 'elementalweakness')].map(g => ({ ...g, slot: 'Weapon 1 Swap' as const })));
+    b.activeWeaponSet = 1;
+    expect(resist(b)).toBe(0);
+    expect(runCalcSetup(b).db.sum('BASE', 'DamageGainAsCold')).toBe(0);
+    b.activeWeaponSet = 2;
+    const { db, auraEnemyDb } = runCalcSetup(b);
+    expect(db.sum('BASE', 'DamageGainAsCold')).toBe(30);
+    expect(auraEnemyDb.sum('BASE', 'FireResist')).toBeLessThan(0);
+    expect(auraEnemyDb.max('FireExposure')).toBe(30);
+  });
   it('requires a source for Config and halves Exposure against a pinnacle boss', () => {
     const b = build('fireball');
     b.config.enemyFireExposure = true;
@@ -107,8 +167,56 @@ describe('PoE 2 generic Exposure', () => {
     expect(resist(b)).toBe(-30);
     b.skills[1]!.gems.push(b.skills[0]!.gems.pop()!);
     expect(resist(b)).toBe(-39);
+    const { db, auraEnemyDb } = runCalcSetup(b);
+    expect(db.getEvalContext().conditions.CanApplyFireExposure).toBe(false);
+    expect(auraEnemyDb.max('FireExposureEffect:Config')).toBeNull();
+    expect(auraEnemyDb.max('FireExposureEffect:Frost Bomb')).toBe(30);
     b.config.customMods = 'Inflict Fire Exposure on Hit, applying -45% to Fire Resistance';
     expect(resist(b)).toBe(-45);
+  });
+});
+
+describe('Low Tolerance and First Sting (#60)', () => {
+  it.each([0, 1, 2])('adds Low Tolerance to existing magnitude at %i configured stacks', stacks => {
+    const b = build('bonestorm');
+    b.config.customMods = 'Never deal Critical Hits\n100% chance to Poison on Hit\n100% increased Magnitude of Poison you inflict';
+    b.config.rawInputs = { multiplierPoisonOnEnemy: stacks };
+    // Compare at equal stacks because configured stacks also change the expected damage roll.
+    const base = calculateBuild(b).offence.poisonDps;
+    expect(base).toBeGreaterThan(0);
+    b.tree.allocatedNodeIds = [42959];
+    const { db, auraEnemyDb } = runCalcSetup(b);
+    for (const actor of [db, auraEnemyDb]) expect(actor.getEvalContext().multipliers.PoisonStacks).toBe(stacks);
+    expect(calculateBuild(b).offence.poisonDps / base).toBeCloseTo(stacks <= 1 ? 2.6 / 2 : 1, 3);
+  });
+  it.each([0, 1, 2])('gates both First Sting bonuses at %i configured stacks', stacks => {
+    const b = build('bonestorm');
+    b.classId = 'Druid';
+    b.ascendancyId = 'Oracle';
+    b.tree.allocatedNodeIds = [5571, 6088]; // The Unseen Path unlocks First Sting.
+    b.config.rawInputs = { multiplierPoisonStacks: stacks };
+    b.config.customMods = 'Never deal Critical Hits\n100% increased Magnitude of Poison you inflict';
+    const { db, auraEnemyDb } = runCalcSetup(b);
+    expect(auraEnemyDb.getEvalContext().multipliers.PoisonStacks).toBe(stacks);
+    expect(db.sum('BASE', 'PoisonChance')).toBe(stacks <= 1 ? 50 : 0);
+    expect(db.sum('INC', 'AilmentMagnitude', 0, KeywordFlag.Poison)).toBe(stacks <= 1 ? 30 : 0);
+    const dps = calculateBuild(b).offence.poisonDps;
+    b.tree.allocatedNodeIds = [5571];
+    b.config.customMods += '\n50% chance to Poison on Hit';
+    expect(dps / calculateBuild(b).offence.poisonDps).toBeCloseTo(stacks <= 1 ? 2.3 / 2 : 0, 3);
+  });
+  it.each(['on targets', 'against Enemies'])('checks flat and relative chance and magnitude %s that are not Poisoned', suffix => {
+    const db = new ModDB();
+    for (const prefix of ['50% chance to Poison on Hit', '25% increased chance to Poison on Hit',
+      '5% reduced chance to Poison on Hit', '10% reduced Magnitude of Poison']) {
+      db.addMods(parse(prefix + ' ' + suffix + ' that are not Poisoned'));
+    }
+    for (const stacks of [0, 1, 2]) {
+      db.setMultiplier('PoisonStacks', stacks);
+      expect(db.sum('BASE', 'PoisonChance')).toBe(stacks <= 1 ? 50 : 0);
+      expect(db.sum('INC', 'PoisonChance')).toBe(stacks <= 1 ? 20 : 0);
+      expect(db.sum('INC', 'AilmentMagnitude', 0, KeywordFlag.Poison)).toBe(stacks <= 1 ? -10 : 0);
+    }
   });
 });
 
@@ -228,6 +336,28 @@ describe('Infernal Step, Glory and Skittering Stone', () => {
 describe('Waistgate and unique modifiers', () => {
   const either = 'Life and Mana Flasks can be equipped in either slot';
   const surge = 'Gain Arcane Surge when you use a Mana Flask';
+  it.each([
+    ['贫血药剂', 'Flask 1', 'Mana'], ['貧血藥劑', 'Flask 1', 'Mana'],
+    ['魔力药剂', 'Flask 1', 'Mana'], ['魔力藥劑', 'Flask 1', 'Mana'],
+    ['生命药剂', 'Flask 2', 'Life'], ['生命藥劑', 'Flask 2', 'Life'],
+  ] as const)('requires Waistgate for %s in %s', (name, slot, resource) => {
+    const b = build('fireball');
+    const flask = parseItemText('Rarity: NORMAL\n' + name, 'flask', 'poe2')!;
+    b.items[flask.id] = flask;
+    b.equipped[slot] = flask.id;
+    b.activeFlaskSlots = { [slot]: true };
+    expect(poe2FlaskFitsSlot(b, slot, flask)).toBe(false);
+    expect(evaluateActiveFlasks(b).activeSlots).toEqual([]);
+    const inactive = runCalcSetup(b).db.getEvalContext().conditions;
+    expect(inactive.UsingLifeFlask).toBeFalsy();
+    expect(inactive.UsingManaFlask).toBeFalsy();
+    expect(inactive['Used' + resource + 'FlaskInPast8Sec']).toBeFalsy();
+    equip(b, 'Belt', 'Heavy Belt', unique('Waistgate'));
+    expect(poe2FlaskFitsSlot(b, slot, flask)).toBe(true);
+    expect(evaluateActiveFlasks(b).activeSlots).toEqual([slot]);
+    // Mana flasks without recovery still count as recently used.
+    expect(runCalcSetup(b).db.getEvalContext().conditions['Used' + resource + 'FlaskInPast8Sec']).toBe(true);
+  });
   it('checks flask subtypes for recovery, conditions and Arcane Surge with and without the belt', () => {
     const b = build('fireball');
     b.config.customMods = [surge, 'Life Flasks applied to you grant Guard for 10 seconds equal to 100% of the Life Recovery they apply'].join('\n');
@@ -355,6 +485,27 @@ describe('Waistgate and unique modifiers', () => {
 });
 
 describe('Equipment and Full DPS isolation', () => {
+  it('uses the Twilight Longsword jewel default only without an explicit socket layout', () => {
+    const b = build('fireball');
+    const parent = equip(b, 'Weapon 1', 'Twilight Longsword');
+    const strength = () => calculateBuild(b).defence.str;
+    const base = strength();
+    equip(b, 'Weapon 1 Jewel Socket 1', 'Ruby', { explicits: ['+10 to Strength'] });
+    expect(strength()).toBe(base + 10);
+    for (const layout of ['Sockets: S S', '插槽: S S', 'Implicits: 1\nHas 2 Augment Sockets']) {
+      const item = parseItemText('Rarity: NORMAL\nTwilight Longsword\n' + layout, parent.id, 'poe2')!;
+      b.items[parent.id] = item;
+      expect(strength()).toBe(base);
+    }
+    b.items[parent.id] = parent;
+    parent.rawText = '插槽: S S';
+    expect(strength()).toBe(base);
+    parent.rawText = '';
+    parent.explicits = ['Destroys all Augment Sockets'];
+    expect(strength()).toBe(base);
+    parent.jewelSocketCount = 1;
+    expect(strength()).toBe(base + 10);
+  });
   it('resolves duplicate names by base ID and Bejewelled sockets by implicit', () => {
     const payload = readData<CompactBaseItemsPayload>('bases');
     const bases = { ...payload.bases };
@@ -367,7 +518,7 @@ describe('Equipment and Full DPS isolation', () => {
       for (const name of ['Runeforged Shortsword', 'Runeforged Arced Blade', 'Montante']) {
         const b = build();
         const parent = equip(b, 'Weapon 1', name, name === 'Montante'
-          ? { implicits: ['Bejewelled'], sockets: 'S' } : { baseTypeId: 'Synthetic/' + name + ' (#2)' });
+          ? { implicits: ['Bejewelled'] } : { baseTypeId: 'Synthetic/' + name + ' (#2)' });
         expect(resolveItemEffectiveStats(parent, 'poe2').weaponStats?.physicalMin).toBe(123);
         equip(b, 'Weapon 1 Jewel Socket 1', 'Ruby');
         equip(b, 'Weapon 1 Jewel Socket 2', 'Ruby');
