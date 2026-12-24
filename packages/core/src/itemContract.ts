@@ -11,6 +11,8 @@ const POB_TAG_BLOCK_RE = /\{[^}]*\}/g;
 const CRAFTED_TAG_RE = /\{crafted\}/i;
 const FRACTURED_TAG_RE = /\{fractured\}/i;
 const DESECRATED_TAG_RE = /\{desecrated\}/i;
+const ENCHANT_TAG_RE = /\{enchant\}/i;
+const MUTATED_TAG_RE = /\{mutated\}/i;
 const VARIANT_TAG_RE = /\{variant:([\d,\s]+)\}/i;
 
 export interface DisplayItemModEntry {
@@ -22,6 +24,10 @@ export interface DisplayItemModEntry {
   isFractured: boolean;
   /** True when the modifier carries desecration metadata. */
   isDesecrated?: boolean;
+  /** True when the modifier carries `{enchant}` (e.g. PoE 2 corrupted enchantment or anointment). */
+  isEnchant?: boolean;
+  /** True when the modifier carries `{mutated}` (e.g. PoE 2 Vaal Cultivation Orb mutated modifier). */
+  isMutated?: boolean;
 }
 
 /**
@@ -47,6 +53,16 @@ export function isFracturedModLine(line: string): boolean {
 /** Returns true if `line` carries a `{desecrated}` tag. */
 export function isDesecratedModLine(line: string): boolean {
   return typeof line === 'string' && DESECRATED_TAG_RE.test(line);
+}
+
+/** Returns true if `line` carries an `{enchant}` tag. */
+export function isEnchantModLine(line: string): boolean {
+  return typeof line === 'string' && ENCHANT_TAG_RE.test(line);
+}
+
+/** Returns true if `line` carries a `{mutated}` tag. */
+export function isMutatedModLine(line: string): boolean {
+  return typeof line === 'string' && MUTATED_TAG_RE.test(line);
 }
 
 /**
@@ -145,6 +161,8 @@ export function getDisplayItemModEntries(
         isCrafted: isCraftedModLine(rawLine),
         isFractured: isFracturedModLine(rawLine),
         ...(isDesecratedModLine(rawLine) ? { isDesecrated: true } : {}),
+        ...(isEnchantModLine(rawLine) ? { isEnchant: true } : {}),
+        ...(isMutatedModLine(rawLine) ? { isMutated: true } : {}),
       });
     }
   }

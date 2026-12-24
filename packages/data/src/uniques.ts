@@ -18,7 +18,11 @@ export interface CompactUniqueVariant extends UniqueSelection {
   zh?: string;
   zhTw?: string;
   i?: string[];
+  /** Uninterpolated `(min-max)` implicit templates aligned with `i` when rollable ranges exist. */
+  ir?: string[];
   e: string[];
+  /** Uninterpolated `(min-max)` explicit templates aligned with `e` when rollable ranges exist. */
+  er?: string[];
 }
 
 export type UniqueItemTemplate = CompactUniqueEntry;
@@ -35,7 +39,11 @@ export interface CompactUniqueEntry extends UniqueSelection {
   bzTw?: string;
   s: string;
   i?: string[];
+  /** Uninterpolated `(min-max)` implicit templates aligned with `i` when rollable ranges exist. */
+  ir?: string[];
   e: string[];
+  /** Uninterpolated `(min-max)` explicit templates aligned with `e` when rollable ranges exist. */
+  er?: string[];
   /** Explicit item sockets string from upstream unique definition (e.g. `S S S S S`). */
   sk?: string;
   limit?: number;

@@ -8,7 +8,9 @@ import {
   getCleanItemModLines,
   getDisplayItemModEntries,
   isCraftedModLine,
+  isEnchantModLine,
   isFracturedModLine,
+  isMutatedModLine,
   stripItemModTags,
 } from './itemContract.js';
 
@@ -38,6 +40,17 @@ describe('itemContract shared metadata & cluster socket invariants', () => {
       { text: '+55 to maximum Life', isCrafted: true, isFractured: false },
       { text: '+16% to Fire and Cold Resistances', isCrafted: false, isFractured: true },
       { text: '+40% to Chaos Resistance', isCrafted: false, isFractured: false },
+    ]);
+
+    const corruptedEntries = getDisplayItemModEntries([
+      '{enchant}{tags:gem}+1 to Level of all Skill Gems',
+      '{mutated}{corruptedRange:1.18}24% increased Cast Speed',
+    ]);
+    expect(isEnchantModLine('{enchant}+1 to Level of all Skill Gems')).toBe(true);
+    expect(isMutatedModLine('{mutated}24% increased Cast Speed')).toBe(true);
+    expect(corruptedEntries).toEqual([
+      { text: '+1 to Level of all Skill Gems', isCrafted: false, isFractured: false, isEnchant: true },
+      { text: '24% increased Cast Speed', isCrafted: false, isFractured: false, isMutated: true },
     ]);
   });
 
