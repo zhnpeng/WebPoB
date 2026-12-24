@@ -20,6 +20,8 @@ export interface GameRuntimeConstants {
   esRechargeRatePct: number;
   /** Base Energy Shield recharge delay in seconds (PoE 1 = 2, PoE 2 = 4). */
   esRechargeDelaySec: number;
+  /** Maximum active traps before modifiers, when supplied by the game. */
+  baseTrapLimit?: number;
   /** Optional passive tree jewel radius table in tree coordinate pixels. */
   jewelRadiusPx?: Partial<JewelRadiusConstants>;
 }
@@ -213,6 +215,7 @@ export function getGameRuntimeConstants(game: GameId): GameRuntimeConstants {
     maxCritChance: ov.maxCritChance ?? base.maxCritChance,
     esRechargeRatePct: ov.esRechargeRatePct ?? base.esRechargeRatePct,
     esRechargeDelaySec: ov.esRechargeDelaySec ?? base.esRechargeDelaySec,
+    ...(ov.baseTrapLimit !== undefined ? { baseTrapLimit: ov.baseTrapLimit } : {}),
     ...(ov.jewelRadiusPx ? { jewelRadiusPx: { ...ov.jewelRadiusPx } } : {}),
   };
 }
@@ -274,6 +277,8 @@ function isGameConstantsOverride(value: unknown, game: GameId): value is GameCon
   for (const key of ['maxCritChance', 'esRechargeRatePct', 'esRechargeDelaySec']) {
     if (payload[key] !== undefined && !isFiniteNumber(payload[key])) return false;
   }
+  const { baseTrapLimit } = payload;
+  if (baseTrapLimit !== undefined && (typeof baseTrapLimit !== 'number' || !Number.isSafeInteger(baseTrapLimit) || baseTrapLimit <= 0)) return false;
   if (payload.jewelRadiusPx !== undefined) {
     if (!payload.jewelRadiusPx || typeof payload.jewelRadiusPx !== 'object' || Array.isArray(payload.jewelRadiusPx)) return false;
     for (const [key, radius] of Object.entries(payload.jewelRadiusPx)) {

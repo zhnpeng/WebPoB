@@ -1,17 +1,18 @@
 {
   "game": "poe2",
-  "version": "0.5.5.10",
-  "source": "ggg-cdn:0.5.5.10",
+  "version": "1.0.1.1.2",
+  "source": "ggg-cdn:1.0.1.1.2",
   "maxCritChance": 100,
   "esRechargeRatePct": 12.5,
   "esRechargeDelaySec": 4,
   "jewelRadiusPx": {
-    "Small": 1200,
-    "Medium": 1380,
-    "Large": 1560,
-    "VeryLarge": 1800,
-    "Massive": 1800
+    "Small": 840,
+    "Medium": 966,
+    "Large": 1092,
+    "VeryLarge": 1260,
+    "Massive": 1260
   },
+  "baseTrapLimit": 7,
   "ruleset": {
     "baseLife": 16,
     "baseMana": 30,

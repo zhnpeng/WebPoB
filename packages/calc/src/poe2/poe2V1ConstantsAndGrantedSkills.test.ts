@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Build, EquipmentSlotId, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { KeywordFlag, type Build, type EquipmentSlotId, type Item, type PassiveNode, type PassiveTreeData, type Poe2RunesDataset } from '@webpob/core';
 import {
   createEmptyBuild,
   getGemById,
@@ -10,17 +10,23 @@ import {
   loadOfficialGameConstants,
   POE1_RULESET,
   POE2_RULESET,
+  POE2_RUNE_ZH_CN_NAMES,
   registerDataManifest,
   registerGameConstants,
   registerGemsData,
   registerTreeData,
   resetDataCdnState,
   resetGameConstants,
+  resolvePoe2RuneNameToEn,
+  type CompactBaseItemsPayload,
+  type CompactGemsPayload,
   type DataManifest,
   type GameConstantsOverride,
+  type LocaleOverlayPack,
 } from '@webpob/data';
 import { calculateBuild } from '../engine.js';
 import { discoverGrantedSkills, reconcileGrantedSkillGroups } from '../grantedSkills.js';
+import { getPoe2JewelRadiusPx } from './jewelAndTreePoe2.js';
 
 const dataRoot = new URL('../../../../apps/web/public/data/', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', dataRoot), 'utf8')) as DataManifest;
@@ -38,13 +44,13 @@ afterEach(() => {
 });
 
 describe('externalized GameConstants registry', () => {
-  it('ships the historical constants schema with a matching manifest content hash and zero ruleset drift', () => {
+  it('ships 1.0.1.1.2 constants with a matching manifest content hash and zero ruleset drift', () => {
     expect(manifest.games.poe2.constants).toBe('poe2-constants.json');
     expect(manifest.hashes?.['poe2-constants.json']).toBe(createHash('sha256').update(constantsBytes).digest('hex').slice(0, 10));
     expect(officialConstants).toEqual({
-      game: 'poe2', version: '0.5.5.10', source: 'ggg-cdn:0.5.5.10',
-      maxCritChance: 100, esRechargeRatePct: 12.5, esRechargeDelaySec: 4,
-      jewelRadiusPx: { Small: 1200, Medium: 1380, Large: 1560, VeryLarge: 1800, Massive: 1800 },
+      game: 'poe2', version: '1.0.1.1.2', source: 'ggg-cdn:1.0.1.1.2',
+      maxCritChance: 100, esRechargeRatePct: 12.5, esRechargeDelaySec: 4, baseTrapLimit: 7,
+      jewelRadiusPx: { Small: 840, Medium: 966, Large: 1092, VeryLarge: 1260, Massive: 1260 },
       ruleset: {
         baseLife: 16, baseMana: 30, lifePerLevel: 12, manaPerLevel: 4, baseEvasion: 7,
         accuracyPerLevel: 6, maxBlockChance: 50, defaultMaxResist: 75, baseCritMultiplier: 200,
@@ -56,6 +62,13 @@ describe('externalized GameConstants registry', () => {
     expect(getRuleset('poe2').equipmentSlots.filter(slot => slot.startsWith('Charm '))).toEqual([
       'Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6',
     ]);
+  });
+
+  it('keeps jewel distances specific to the selected tree after registering current constants', () => {
+    registerGameConstants('poe2', officialConstants);
+    const labels = ['Small', 'Medium', 'Large', 'Very Large', 'Massive'] as const;
+    expect(labels.map(label => getPoe2JewelRadiusPx(label, '0_5'))).toEqual([1200, 1380, 1560, 1800, 1800]);
+    expect(labels.map(label => getPoe2JewelRadiusPx(label, '1_0'))).toEqual([840, 966, 1092, 1260, 1260]);
   });
 
   it('overrides ruleset and runtime constants independently for each game and restores defaults', () => {
@@ -108,7 +121,15 @@ describe('externalized GameConstants registry', () => {
     expect(fetcher).toHaveBeenCalledExactlyOnceWith(`/data/poe2-constants.json?v=${manifest.hashes!['poe2-constants.json']}`);
     await loadOfficialGameConstants('poe2');
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(getGameRuntimeConstants('poe2').jewelRadiusPx?.Large).toBe(1560);
+    expect(getGameRuntimeConstants('poe2')).toMatchObject({ baseTrapLimit: 7, jewelRadiusPx: { Large: 1092 } });
+  });
+
+  it('accepts legacy constants without a trap limit', async () => {
+    registerDataManifest(manifest);
+    const legacy = { version: '0.5.5.10', maxCritChance: 95 };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(legacy))));
+    expect(await loadOfficialGameConstants('poe2')).toEqual(legacy);
+    expect(getGameRuntimeConstants('poe2').baseTrapLimit).toBeUndefined();
   });
 
   it('keeps built-in defaults when constants are absent or fetch is unavailable', async () => {
@@ -135,6 +156,7 @@ describe('externalized GameConstants registry', () => {
   it.each([
     [], null, { game: 'poe1' }, { maxCritChance: '95' }, { ruleset: { baseLife: null } },
     { ruleset: { equipmentSlots: [] } }, { jewelRadiusPx: { Large: -100 } },
+    { baseTrapLimit: 0 }, { baseTrapLimit: -1 }, { baseTrapLimit: 1.5 }, { baseTrapLimit: '7' }, { baseTrapLimit: null },
   ].map(payload => ({ payload })))('ignores malformed or cross-game payload $payload', async ({ payload }) => {
     registerDataManifest(manifest);
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(payload))));
@@ -154,6 +176,70 @@ describe('externalized GameConstants registry', () => {
     deliver(new Response(JSON.stringify(officialConstants)));
     expect(await pending).toBeNull();
     expect(getRuleset('poe2').baseLife).toBe(operation === 'reset' ? 16 : 90);
+  });
+});
+
+describe('PoE 2 1.0.1.1.2 catalog', () => {
+  function read<T>(file: string): T {
+    return JSON.parse(readFileSync(new URL(file, dataRoot), 'utf8'));
+  }
+  const tw = read<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
+  const { gems } = read<CompactGemsPayload>('poe2-gems.json');
+  const gem = (name: string) => gems.find(g => g.en === name)!;
+
+  it('preserves enriched amulet requirements, implicits and updated armour defences', () => {
+    const { bases } = read<CompactBaseItemsPayload>('poe2-bases.json');
+    expect(bases['Enriched Crimson Amulet']).toMatchObject({
+      zh: '浓郁赤红项链', i: 'Regenerate (1.5-3)% of maximum Life per second', rq: [65, 0, 0, 0],
+    });
+    expect(bases['Enriched Bloodstone Amulet']).toMatchObject({
+      zh: '浓郁血石项链', i: '(5-7)% increased maximum Life', rq: [65, 0, 0, 0],
+    });
+    expect(tw.bases['Enriched Crimson Amulet']).toBe('濃郁赤紅護身符');
+    expect(tw.bases['Enriched Bloodstone Amulet']).toBe('濃郁血石護身符');
+    expect(bases['Runeforged Exquisite Vest']?.a).toEqual([0, 340, 0, 0, 142]);
+    expect(bases['Runemastered Knight Armour']?.a).toEqual([175, 159, 0, 0, 130]);
+    expect(bases['Runemastered Titan Mitts']?.a).toEqual([114, 0, 0, 0, 59]);
+    expect(bases['Runemastered Studded Boots']?.a).toEqual([0, 133, 0, 0, 33]);
+  });
+
+  it('resolves Bat Idol in both Chinese locales and offers both slot effects', () => {
+    const { runes } = read<Poe2RunesDataset>('poe2-runes.json');
+    expect(runes?.['Bat Idol']).toMatchObject({
+      boots: { type: 'Idol', levelReq: 50, lines: [expect.stringContaining('Drop Blood Ground')] },
+      sceptre: { type: 'Idol', levelReq: 50, lines: [expect.stringContaining('Minions Leech 8%')] },
+    });
+    expect(POE2_RUNE_ZH_CN_NAMES['Bat Idol']).toBe('蝙蝠神像');
+    expect(tw.bases['Bat Idol']).toBe('蝙蝠魔偶');
+    for (const name of ['蝙蝠神像', '蝙蝠魔偶', '蝙蝠雕像']) expect(resolvePoe2RuneNameToEn(name)).toBe('Bat Idol');
+  });
+
+  it('limits the new supports to gas cloud and fragment skills and scopes magnitude to poison', () => {
+    expect(gem('Toxic Residue')).toMatchObject({
+      cat: 'support', zh: '剧毒残留', zhTw: '毒性殘留', tier: 3, reqTypes: ['CreatesGasCloud'],
+      cmods: [{ n: 'AilmentMagnitude', t: 'MORE', v: 15, k: KeywordFlag.Poison }],
+    });
+    expect(gem('Scattered Fragments')).toMatchObject({
+      cat: 'support', zh: '散射碎片', zhTw: '零星碎片', tier: 5, reqTypes: ['Fragment'],
+      cmods: [{ n: 'ProjectileSpeed', t: 'MORE', v: 30 }],
+    });
+    for (const name of ['Toxic Residue', 'Scattered Fragments']) {
+      expect(tw.gems[gem(name).id]).toBe(gem(name).zhTw);
+      expect(tw.gems[name]).toBe(gem(name).zhTw);
+    }
+  });
+
+  it('updates trap damage and cooldowns, ammunition costs, spell tags and quality effects', () => {
+    expect(gem('Multitrap').cmods).toEqual([
+      { n: 'Damage', t: 'MORE', v: -20 }, { n: 'AdditionalCooldownUses', t: 'BASE', v: -1 },
+    ]);
+    expect(gem('Streamlined Rounds').sdata?.manaMultiplier).toBeUndefined();
+    expect(gem('Detonate').stypes).toContain('Spell');
+    expect(gem('Detonate').tags).toContain('spell');
+    expect(gem('Living Bomb').qmods).toEqual([{ n: 'EnemyIgniteMagnitude', t: 'MORE', v: 1.5 }]);
+    expect(gem("Queen's Procession").cmods).toEqual([
+      { n: 'AreaOfEffectRadius', t: 'BASE', v: 3.5 }, { n: 'StunBuildup', t: 'MORE', v: 300 },
+    ]);
   });
 });
 
