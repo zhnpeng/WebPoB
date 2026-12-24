@@ -9843,12 +9843,12 @@ Abyssal Wasting also applies -20% to Lightning Resistance"/>
 
 ORACLE_BENCHMARKS.push(
   {
-    id: 'poe2_v1_stormweaver_legacy_18849_import',
-    title: 'PoE 2 1.0 — Stormweaver legacy Shaper of Winter (18849 -> 39640) XML import + Fireball DPS',
+    id: 'poe2_v101_stormweaver_merged_shaper_and_clusters',
+    title: 'PoE 2 1.0.1 — Stormweaver Chill-branch Shaper of Storms (29398 -> 39640) + Harmony of Elements, Infinite Incantation & Burnout',
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="Stormweaver" mainSocketGroup="1" activeWeaponSet="1"/>
-  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="1" nodes="54447,40721,13673,61985,29398,18849,${campaignNodes}"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="1" nodes="54447,44871,56216,9485,60685,1826,39037,57710,8616,46819,14543,5314,29009,59362,45885,54521,47168,59154,49751,16395,26821,52548,64037,23091,63021,46300,52774,5084,35324,53975,33254,55104,19125,39515,23450,558,11366,40721,13673,61985,29398,39640,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
     <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
       <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
@@ -9857,17 +9857,18 @@ ORACLE_BENCHMARKS.push(
   <Items activeItemSet="1"><ItemSet id="1"/></Items>
   <Config activeConfigSet="1"><ConfigSet id="1">
     <Input name="enemyFireResist" number="0"/>
+    <Input name="spellsEchoedRecently" number="4"/>
     <Input name="customMods" string="Never deal Critical Hits"/>
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
   {
-    id: 'poe2_v1_oracle_entwined_realities_jump',
-    title: 'PoE 2 1.0 — Druid Oracle Entwined Realities (32905) unconnected Keystone-radius notable jump (58096)',
+    id: 'poe2_v101_oracle_entwined_realities_very_large_jump',
+    title: 'PoE 2 1.0.1 — Druid Oracle Entwined Realities Very Large (1260px) jump to Sling Shots (55308 at 1016.73px > 966px Medium)',
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Druid" ascendClassName="Oracle" mainSocketGroup="1" activeWeaponSet="1"/>
-  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="11" classInternalId="11" ascendClassId="1" nodes="61525,42761,11335,5571,47190,32905,50084,45923,52319,48305,37629,55933,32194,28002,49547,58096,${campaignNodes}"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="11" classInternalId="11" ascendClassId="1" nodes="61525,42761,11335,5571,47190,32905,50084,45923,52319,48305,37629,55933,32194,28002,49547,55308,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
     <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
       <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
@@ -9881,8 +9882,8 @@ ORACLE_BENCHMARKS.push(
 </PathOfBuilding2>`,
   },
   {
-    id: 'poe2_v1_infiltrator_nonchosen_spirit_reservation',
-    title: 'PoE 2 1.0 — Shadow Infiltrator non-chosen persistent Spirit reservation (Herald of Ash 30 Spirit)',
+    id: 'poe2_v101_infiltrator_forge_and_spirit_reservation',
+    title: 'PoE 2 1.0.1 — Shadow Infiltrator non-chosen persistent Spirit reservation baseline (Herald of Ash 30 Spirit)',
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Shadow" ascendClassName="Infiltrator" mainSocketGroup="1" activeWeaponSet="1"/>
@@ -9912,12 +9913,12 @@ Implicits: 0
 </PathOfBuilding2>`,
   },
   {
-    id: 'poe2_v1_assassin_prosperos_blade_coins_trap',
-    title: "PoE 2 1.0 — Shadow Assassin Prospero's Blade paired Prospero's Coins + Fire Trap FullDPS",
+    id: 'poe2_v101_assassin_prosperos_pact_hulking_coins_and_traps',
+    title: "PoE 2 1.0.1 — Shadow Assassin Prospero's Pact, Explosives Expert, paired Prospero's Coins 1x Hulking Form & Fire Trap FullDPS",
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Shadow" ascendClassName="Assassin" mainSocketGroup="1" activeWeaponSet="1"/>
-  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" classInternalId="4" ascendClassId="1" nodes="44683,5162,43404,1053,${campaignNodes}"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" classInternalId="4" ascendClassId="1" nodes="44683,10364,55342,17248,53960,8975,61196,56045,11604,17088,16387,51741,57821,31765,722,39192,21486,36499,9609,59538,34912,62496,8644,27417,64295,33964,5162,43404,1053,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
     <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
       <Gem gemId="Metadata/Items/Gems/SkillGemFireTrap" skillId="FireTrapPlayer" nameSpec="Fire Trap" level="20" quality="0" enabled="true"/>
@@ -9933,7 +9934,9 @@ Implicits: 0
 Rarity: MAGIC
 Prospero's Coin
 Implicits: 0
-+1 to Level of all Skills with an Intelligence requirement
+7% increased maximum Life
+Gain 10% of Damage as Extra Physical Damage
+10% increased Attack Area of Effect
     </Item>
     <Item id="3">
 Rarity: MAGIC
@@ -9949,7 +9952,7 @@ Implicits: 0
   </Items>
   <Config activeConfigSet="1"><ConfigSet id="1">
     <Input name="enemyFireResist" number="0"/>
-    <Input name="customMods" string="Never deal Critical Hits"/>
+    <Input name="enemyArmour" number="0"/>
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },

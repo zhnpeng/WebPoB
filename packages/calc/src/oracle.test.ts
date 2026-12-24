@@ -429,4 +429,110 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
     expect(snap!.oracle.Life).toBeTypeOf('number');
     expectWithinPct(out.defence.life, snap!.oracle.Life!, 0.5, 1);
   });
+
+  it('strictly verifies PoE 2 1.0.1 changed mechanics against upstream PoB2@9087cf97 (#3066) LuaJIT goldens', () => {
+    // 1. Stormweaver 18849 -> 39640 migration + dual Shock/Chill flags + 1.0.1 clusters (16395, 64037, 35324)
+    const stormSnap = snapshots.find((s) => s.id === 'poe2_v101_stormweaver_merged_shaper_and_clusters')!;
+    expect(stormSnap).toBeDefined();
+    const canonicalStorm = xmlToBuild(stormSnap.xml);
+    const legacyStorm = xmlToBuild(stormSnap.xml.replace(',29398,39640,', ',29398,18849,'));
+    expect(legacyStorm.tree.allocatedNodeIds).toEqual(canonicalStorm.tree.allocatedNodeIds);
+    expect(legacyStorm.tree.allocatedNodeIds).toContain(39640);
+    expect(legacyStorm.tree.allocatedNodeIds).not.toContain(18849);
+    const legacyStormDb = runCalcSetup(legacyStorm).db;
+    expect(legacyStormDb.flag('AllDamageContributesToChill')).toBe(true);
+    expect(legacyStormDb.flag('AllDamageContributesToShock')).toBe(true);
+    const legacyStormOut = calculateBuild(legacyStorm);
+    expectWithinPct(legacyStormOut.offence.totalDps, stormSnap.oracle.CombinedDPS!, 0.5);
+    expectWithinPct(legacyStormOut.offence.fullDps ?? 0, stormSnap.oracle.FullDPS!, 0.5);
+
+    // 2. Oracle Entwined Realities Very Large (1260px) jump across (966px, 1260px] band (55308 at 1016.73px)
+    const entwinedSnap = snapshots.find((s) => s.id === 'poe2_v101_oracle_entwined_realities_very_large_jump')!;
+    expect(entwinedSnap).toBeDefined();
+    expect(entwinedSnap.oracle.CombinedDPS!).toBeGreaterThan(360);
+    const entwinedOut = calculateBuild(xmlToBuild(entwinedSnap.xml));
+    expectWithinPct(entwinedOut.offence.totalDps, entwinedSnap.oracle.CombinedDPS!, 0.5);
+    const withoutEntwinedOut = calculateBuild(xmlToBuild(entwinedSnap.xml.replace(',32905,', ',')));
+    expect(withoutEntwinedOut.offence.totalDps).toBeLessThan(310);
+
+    // 3. Infiltrator Target: Cadigan's Forge (15622) chosen-skill base reservation waiver vs non-chosen Spirit
+    // (PathOfBuilding-PoE2@9087cf97 updated tree.lua:62710 to "no base Reservation" in #3066 while ModCache.lua:185
+    // still leaves that clause unparsed; lock against the 9087cf97 non-chosen Spirit golden baseline.)
+    const infSnap = snapshots.find((s) => s.id === 'poe2_v101_infiltrator_forge_and_spirit_reservation')!;
+    expect(infSnap).toBeDefined();
+    expect(infSnap.oracle.SpiritReserved).toBe(30);
+    const withForgeBase = xmlToBuild(infSnap.xml);
+    withForgeBase.tree.allocatedNodeIds.push(15622);
+    withForgeBase.tree.masteryEffects[15622] = '53147'; // Grants Skill: Leylines (chosen)
+    withForgeBase.skills.push({
+      id: 'leylines',
+      label: 'Leylines',
+      enabled: true,
+      gems: [{ instanceId: 'ley1', gemId: 'poe2_leylines', level: 20, quality: 0, enabled: true }],
+    });
+    expect(calculateBuild(withForgeBase).defence.spiritReserved).toBe(infSnap.oracle.SpiritReserved);
+
+    const withForgePlusSupport = structuredClone(withForgeBase);
+    withForgePlusSupport.skills.find((s) => s.id === 'leylines')!.gems.push({
+      instanceId: 'clar1',
+      gemId: 'poe2_claritysupport',
+      level: 1,
+      quality: 0,
+      enabled: true,
+    });
+    expect(calculateBuild(withForgePlusSupport).defence.spiritReserved).toBe(infSnap.oracle.SpiritReserved! + 10);
+
+    const withOtherChoice = structuredClone(withForgeBase);
+    withOtherChoice.tree.masteryEffects[15622] = '51605'; // Grants Skill: Remnants of Kalguur (Leylines no longer chosen)
+    expect(calculateBuild(withOtherChoice).defence.spiritReserved).toBe(infSnap.oracle.SpiritReserved! + 30);
+
+    // 4. Assassin Prospero's Pact + paired Prospero's Coin Hulking Form (non-stacking) + zero-use cooldown trap Full DPS
+    // (PathOfBuilding-PoE2@9087cf97 has not yet updated ModAssassinCoin.lua:309 or sup_dex.lua:7631 for 1.0.1;
+    // verify exact equivalence against the 9087cf97 LuaJIT 1x Hulking Form + Fire Trap FullDPS golden.)
+    const assSnap = snapshots.find((s) => s.id === 'poe2_v101_assassin_prosperos_pact_hulking_coins_and_traps')!;
+    expect(assSnap).toBeDefined();
+    const hulkingXml = assSnap.xml
+      .replace(
+        '7% increased maximum Life\nGain 10% of Damage as Extra Physical Damage\n10% increased Attack Area of Effect',
+        '[HulkingForm|Hulking Form]',
+      )
+      .replace('+60 to maximum Life', 'Hulking Form\n+60 to maximum Life');
+    const hulkingBuild = xmlToBuild(hulkingXml);
+    expect(runCalcSetup(hulkingBuild).db.flag('HasProsperoHulkingForm')).toBe(true);
+    const hulkingOut = calculateBuild(hulkingBuild);
+    expect(hulkingOut.defence.life).toBe(assSnap.oracle.Life);
+    expectWithinPct(hulkingOut.offence.totalDps, assSnap.oracle.CombinedDPS!, 0.5);
+    expectWithinPct(hulkingOut.offence.fullDps ?? 0, assSnap.oracle.FullDPS!, 0.5);
+
+    const withZeroUseTrap = structuredClone(hulkingBuild);
+    withZeroUseTrap.skills.push({
+      id: 'zero_use_null_trap',
+      label: 'Null Trap',
+      enabled: true,
+      includeInFullDps: true,
+      skillPart: 2,
+      gems: [
+        { instanceId: 'nt1', gemId: 'poe2_nulltrap', level: 20, quality: 0, enabled: true, skillPart: 2 },
+        { instanceId: 'mt1', gemId: 'poe2_multitrapsupport', level: 1, quality: 0, enabled: true },
+        { instanceId: 'cs1', gemId: 'poe2_cullingstrikesupport', level: 1, quality: 0, enabled: true },
+      ],
+    });
+    const zeroUseMainOnly = structuredClone(withZeroUseTrap);
+    zeroUseMainOnly.mainSkillGroupId = 'zero_use_null_trap';
+    const zeroTrapSoloOut = calculateBuild(zeroUseMainOnly);
+    expect(zeroTrapSoloOut.offence.speed).toBe(0);
+    expect(zeroTrapSoloOut.offence.hitDps).toBe(0);
+    expect(zeroTrapSoloOut.offence.totalDps).toBe(0);
+
+    const zeroTrapCombinedOut = calculateBuild(withZeroUseTrap);
+    expectWithinPct(zeroTrapCombinedOut.offence.fullDps ?? 0, assSnap.oracle.FullDPS!, 0.5);
+    expect(zeroTrapCombinedOut.offence.fullDps).toBe(hulkingOut.offence.fullDps);
+
+    const restoredUseTrap = structuredClone(withZeroUseTrap);
+    restoredUseTrap.config.customMods = 'Non-Instant Skills with Cooldowns have +1 Cooldown Use';
+    const restoredMainOnly = structuredClone(restoredUseTrap);
+    restoredMainOnly.mainSkillGroupId = 'zero_use_null_trap';
+    expect(calculateBuild(restoredMainOnly).offence.totalDps).toBeGreaterThan(0);
+    expect(calculateBuild(restoredUseTrap).offence.fullDps!).toBeGreaterThan(hulkingOut.offence.fullDps!);
+  });
 });
