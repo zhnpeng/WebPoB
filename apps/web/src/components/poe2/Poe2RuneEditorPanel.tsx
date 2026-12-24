@@ -27,7 +27,7 @@ interface Poe2RuneEditorPanelProps {
 const KIND_FILTERS: ReadonlyArray<'ALL' | Poe2RuneKind> = ['ALL', 'Rune', 'SoulCore', 'Idol'];
 
 export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPanelProps) {
-  const { locale, updateItem } = useWebPobStore();
+  const { locale, updateItem, treeRevision } = useWebPobStore();
   const [datasetRev, setDatasetRev] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [replaceIdx, setReplaceIdx] = useState<number | null>(null);
@@ -61,7 +61,7 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
   const socketedRunes = useMemo(() => getItemPoe2Runes(item), [item]);
   const { currentSockets, maxSockets } = useMemo(
     () => getPoe2RuneSocketCapacity(slot, item),
-    [slot, item],
+    [slot, item, treeRevision],
   );
 
   const candidates = useMemo(

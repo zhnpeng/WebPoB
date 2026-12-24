@@ -1,4 +1,6 @@
 import { getCleanItemModLines, type Build, type EquipmentSlotId, type GameId, type Item, type Locale } from '@webpob/core';
+import { getBaseItemStats } from '@webpob/data';
+import { isPoE2JewelItem } from './poe2/poe2JewelSockets';
 import { toTraditionalZh } from '@webpob/i18n';
 
 export type SubSocketKind = 'abyssal' | 'jewel';
@@ -149,7 +151,10 @@ export function detectParentItemSubSockets(
       socketACount > 0 || modAbyssCount > 0 ? 0 : getInherentAbyssalSocketCount(item, build.game);
 
     abyssalCount = Math.max(socketACount, modAbyssCount, inherentAbyss);
-    jewelCount = Math.max(socketJCount, modJewelCount);
+    const baseJewels = build.game === 'poe2'
+      ? getBaseItemStats(item.baseName, 0, 'poe2', item)?.jewelSocketLimit ?? 0
+      : 0;
+    jewelCount = Math.max(socketJCount, modJewelCount, item.jewelSocketCount ?? 0, baseJewels);
   }
 
   // Also include any existing sub-socket keys already present in `build.equipped`
@@ -199,15 +204,21 @@ export function detectParentItemSubSockets(
   return result;
 }
 
-/**
- * Ensures `parentItem.sockets` (when present) contains at least `socketIdx` tokens of `A` or `J`
- * so `@webpob/calc`'s `collectExtraSocketedEquipment` never skips the newly socketed sub-jewel.
- */
+/** PoE 2 keeps jewel sockets separate from augment sockets. PoE 1 counts socket tokens together. */
 export function ensureParentSocketsForSubSocket(
   parentItem: Item,
   kind: SubSocketKind,
   socketIdx: number,
+  game?: GameId,
 ): Item {
+  if (kind === 'jewel' && (game === 'poe2' || parentItem.jewelSocketCount !== undefined ||
+      /^(?:S[\s-]*)+$/i.test(parentItem.sockets ?? ''))) {
+    const jewelSocketCount = Math.max(parentItem.jewelSocketCount ?? 0, socketIdx);
+    // The codec writes an empty rune socket only when there is an explicit S token.
+    const sockets = parentItem.sockets ?? (parentItem.socketCount === 1 ? 'S' : undefined);
+    if (jewelSocketCount === parentItem.jewelSocketCount && sockets === parentItem.sockets) return parentItem;
+    return { ...parentItem, jewelSocketCount, sockets };
+  }
   if (!parentItem.sockets) return parentItem;
   const token = kind === 'abyssal' ? 'A' : 'J';
   const existingCount = (parentItem.sockets.match(new RegExp(token, 'gi')) ?? []).length;
@@ -234,7 +245,7 @@ export function isAnyJewelItem(item: Item): boolean {
 export function listStashJewelsForSubSocket(build: Build, kind: SubSocketKind): Item[] {
   return Object.values(build.items).filter((item) => {
     if (kind === 'abyssal') return isAbyssalJewelItem(item);
-    return isAnyJewelItem(item);
+    return build.game === 'poe2' ? isPoE2JewelItem(item) : isAnyJewelItem(item);
   });
 }
 
