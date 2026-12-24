@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.75",
+    "date": "2026-12-24",
+    "notes": {
+      "zh-CN": [
+        "装备页新增 PoE 2「传奇定制与双倍腐化台」：穿戴传奇装备后可直接切换未腐化、已腐化、双倍腐化与已圣化状态（支持一键清除腐化还原），按部位词缀池检索并配置 1 至 2 条不重组的腐化附魔（保留原有基底词缀与项链涂油，「混沌一瞥」支持最高 8 条特殊腐化词缀），提供全量传奇装备「神圣石」词缀数值区间滑杆（含一键满值与居中默认值）、0.78×–1.22× 腐化／圣化幅度突破滑杆、品质与瓦尔灌注器 30% 品质、首饰与珠宝催化剂加成（如「均衡之符」属性催化剂缩放），并补齐「阿兹里的威权」、「刻咒」等百余件多变体与历史版本传奇的无损切换；同时在装备卡片与对比弹窗清晰标注「已腐化」、「双倍腐化」、「已圣化」、「腐化附魔」与「变异」标签。",
+        "「模拟做装」全面支持 PoE 2 传奇装备二次改造与双倍腐化：基底选择器新增「官方传奇」检索切换，支持从装备页无损送入、克隆、粘贴及自动草稿保存传奇装备（不再误转为稀有装备）；支持对传奇装备使用品质通货、「工匠石」、「神圣石」、催化剂、项链涂油、「神圣预兆」圣化、「瓦尔宝珠」（含「腐化预兆」）与「建筑师宝珠」双倍腐化，并允许在已腐化与双倍腐化装备上自由镶嵌、替换或移除全量 320 种符文、灵魂核心、雕像与深渊之眼。",
+        "升级 PoE 2「打孔与镶嵌」及装备珠宝子插槽体验：区分常规「工匠石」打孔上限与瓦尔腐化 +1／+2 额外插槽，提供可视化孔位栏、「工匠石打满孔」与「+1 瓦尔腐化孔」快捷按钮（解锁「无生之辱」第 5 孔、「夜临」第 3 孔及珠宝镶嵌长剑额外腐化孔，且在「无尽之衣」上自动隐藏冗余符文栏）；新增「填入全部空槽」、「应用到全部插槽」与「清空全部」批量操作、深渊之眼分类筛选与「雕像／神像／魔符」搜索别名，以及「阿兹里的威权」（仅限灵魂核心且兼享头盔加成）与「符文猎手的呼唤」（仅限符文）专属规则；修复手套镶嵌「卡迪甘的顿悟」后立即生成珠宝子插槽，并支持「埃斯特拉的道路」、「萨芙琳的决心」与「寨达的长寿」传奇戒指镶嵌对应色系珠宝及属性计算。"
+      ],
+      "zh-TW": [
+        "裝備頁新增 PoE 2「傳奇客製與雙重腐化台」：穿戴傳奇裝備後可直接切換未腐化、已腐化、雙重腐化與已聖化狀態（支援一鍵清除腐化還原），依部位詞綴池檢索並配置 1 至 2 條不重複詞綴組的腐化附魔（保留原有基底詞綴與護身符塗油，「混沌一瞥」支援最高 8 條特殊腐化詞綴），提供全量傳奇裝備「神聖石」詞綴數值區間滑桿（含一鍵滿值與置中預設值）、0.78×–1.22× 腐化／聖化幅度突破滑桿、品質與瓦爾灌注器 30% 品質、飾品與珠寶催化劑加成（如「均衡之符」能力值催化劑縮放），並補齊「阿茲里的威權」、「咒刻者」等百餘件多變體與歷史版本傳奇的無損切換；同時於裝備卡片與對比視窗清楚標示「已腐化」、「雙重腐化」、「已聖化」、「腐化附魔」與「變異」標籤。",
+        "「模擬做裝」全面支援 PoE 2 傳奇裝備二次改造與雙重腐化：基底選擇器新增「官方傳奇」檢索切換，支援從裝備頁無損送入、複製、貼上及自動草稿儲存傳奇裝備（不再誤轉為稀有裝備）；支援對傳奇裝備使用品質通貨、「工匠石」、「神聖石」、催化劑、護身符塗油、「聖化之兆」聖化、「瓦爾寶珠」（含「腐化之兆」）與「建築師寶珠」雙重腐化，並允許於已腐化與雙重腐化裝備上自由鑲嵌、替換或移除全量 320 種符文、靈魂核心、雕像與深淵之眼。",
+        "升級 PoE 2「打孔與鑲嵌」及裝備珠寶子插槽體驗：區分常規「工匠石」打孔上限與瓦爾腐化 +1／+2 額外插槽，提供視覺化插槽列、「工匠石打滿孔」與「+1 瓦爾腐化孔」快捷按鈕（解鎖「不敗亡者」第 5 孔、「夜惡降臨」第 3 孔及珠寶鑲嵌長劍額外腐化孔，且於「無盡之衣」上自動隱藏多餘符文欄）；新增「填入全部空槽」、「套用到全部插槽」與「清空全部」批次操作、深淵之眼分類篩選與「雕像／神像／魔偶／魔符」搜尋別名，以及「阿茲里的威權」（僅限靈魂核心且兼享頭盔加成）與「符文探求者之喚」（僅限符文）專屬規則；修正手套鑲嵌「卡迪甘的頓悟」後立即生成珠寶子插槽，並支援「艾許特拉之路」、「薩弗林的決心」與「扎伊達的長壽」傳奇戒指鑲嵌對應色系珠寶及屬性計算。"
+      ],
+      "en": [
+        "Added a PoE 2 Unique Customization & Double-Corruption Workbench to the Items tab: equipped Unique items now support one-click switching between Uncorrupted, Corrupted, Twice Corrupted, and Sanctified states (with instant Uncorrupt reset), slot-filtered search for 1 to 2 distinct-group Corrupted Enchants alongside preserved base implicits and Amulet anoints (up to 8 Special Corrupted modifiers on Glimpse of Chaos), per-modifier Divine Orb roll sliders across the full Unique catalog (with one-click Max and Mid presets), 0.78x–1.22x corruption and sanctification magnitude sliders, weapon/armour Quality up to 30% via Vaal Infusers, jewellery and jewel Catalyst scaling (such as Adaptive Catalyst on Astramentis), lossless switching across more than 100 multi-variant and legacy-version Uniques including Atziri's Splendour and Cursecarver, and explicit Corrupted, Twice Corrupted, Sanctified, Corrupted Enchant, and Mutated badges on item cards and comparison modals.",
+        "Added full PoE 2 Unique secondary crafting and Double Corruption support to the Crafting Simulator: choose any official Unique directly from the base picker or hand off, clone, paste, and auto-save Unique drafts without converting them into Rare items; apply quality currencies, Artificer's Orb, Divine Orb, Catalysts, Amulet anoints, Omen of Sanctification, Vaal Orb (with Omen of Corruption), and Architect's Orb Double Corruption, and freely socket, replace, or remove all 320 Runes, Soul Cores, Idols, and Abyssal Eyes on Corrupted and Twice Corrupted gear.",
+        "Upgraded PoE 2 socketing, batch augment insertion, and equipment Jewel sub-sockets: separated standard Artificer's Orb socket caps from +1/+2 corrupted bonus sockets with visual socket slots and one-click Max Artificer Sockets and +1 Vaal Socket controls (unlocking the 5th socket on Morior Invictus, 3rd socket on Darkness Enthroned, and bonus sockets on Bejewelled swords while hiding empty rune panels on Tabula Rasa); added Fill Empty, Fill All, and Clear All batch actions, Abyssal Eye filtering, Talisman/Idol search aliases, and unique socket restrictions for Atziri's Splendour and Runeseeker's Call; and enabled live Gloves Jewel sub-sockets for Cadigan's Epiphany as well as colour-restricted Ring Jewel sub-sockets and stat calculations on Eshtera's Path, Safrin's Resolve, and Zaida's Longevity."
+      ]
+    }
+  },
+  {
     "version": "0.9.74",
     "date": "2026-12-24",
     "notes": {

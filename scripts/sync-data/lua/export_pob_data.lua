@@ -1057,7 +1057,7 @@ if outUniquesPath then
   local wrapWords = {
     among = true, every = true, Reserved = true, also = true, alternately = true,
     ["not"] = true, Skills = true, count = true, that = true, you = true,
-    maximum = true, when = true,
+    maximum = true, when = true, equal = true,
   }
   local function appendModifier(mods, line)
     local prev = mods[#mods]

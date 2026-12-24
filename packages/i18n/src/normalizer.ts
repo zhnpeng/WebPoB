@@ -268,6 +268,7 @@ const CRAFT_ITEM_CLIENT_TEMPLATES: readonly OfficialItemTemplateTuple[] = [
   ["{0}% increased Maximum total Energy Shield Recovery per second from Leech", "偷取的每秒最大能量护盾总恢复量提高 {0}%", "增加 {0}% 來自偷取每秒最大總能量護盾恢復"],
   ["Enemies within {0} metres are Blinded", "{0} 米内的敌人被致盲", "{0} 公尺內的敵人被致盲"],
   ["{0}% chance to Ignore Stuns while Casting", "施法时有 {0}% 的几率无视眩晕", "施放時，有 {0}% 機率無視暈眩"],
+  ["Every second, inflicts Critical Weakness on enemies in your Presence for 1 second", "每秒对在场范围内的敌人施加暴击弱点，持续 1 秒", "每秒對存在範圍內的敵人施加暴擊弱點，持續 1 秒"],
   ["{0}% increased Area of Effect if you've Killed Recently", "若你近期内有击败敌人，则效果区域扩大 {0}%", "若你近期有擊殺，增加 {0}% 範圍效果"],
   ["{0}% increased Area of Effect if you have Stunned an Enemy Recently", "若你近期内晕眩过敌人，则效果区域扩大 {0}%", "若近期有暈眩敵人，增加 {0}% 範圍效果"],
   ["{0}% increased Attack Speed if you've been Hit Recently", "若你近期内被击中，则攻击速度提高 {0}%", "若你近期被擊中，增加 {0}% 攻擊速度"],

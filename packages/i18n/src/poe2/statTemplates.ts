@@ -425,6 +425,20 @@ export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
   ["Purifies on Killing Blow", "造成致命一击时净化", "造成致命一擊時淨化"],
   ["{0}% increased Effect of Jewel Socket Passive Skills containing Corrupted Rare Jewels", "镶嵌已腐化稀有珠宝的珠宝插槽天赋效果提高 {0}%", "鑲嵌已汙染稀有珠寶的珠寶插槽天賦效果增加 {0}%"],
   ["{0}% chance to count as being boosted by Ignited Ground, {1}% chance to count as being boosted by Shocked Ground, {2}% chance to count as being boosted by Chilled Ground", "有 {0}% 的几率视为受到燃烧地面强化，有 {1}% 的几率视为受到感电地面强化，有 {2}% 的几率视为受到冰缓地面强化", "有 {0}% 的機率視為受到燃燒地面強化，有 {1}% 的機率視為受到感電地面強化，有 {2}% 的機率視為受到冰緩地面強化"],
+  ["This item gains bonuses from Socketed Soul Cores as though it was also Gloves", "该物品如同手套一样从镶嵌的灵核中获得加成", "該物品如同手套一樣從鑲嵌的靈核中獲得加成"],
+  ["This item gains bonuses from Socketed Soul Cores as though it was also Boots", "该物品如同鞋子一样从镶嵌的灵核中获得加成", "該物品如同鞋子一樣從鑲嵌的靈核中獲得加成"],
+  ["This item gains bonuses from Socketed Soul Cores as though it was also a Shield", "该物品如同盾牌一样从镶嵌的灵核中获得加成", "該物品如同盾牌一樣從鑲嵌的靈核中獲得加成"],
+  ["{0}% reduced Totem Life", "图腾生命降低 {0}%", "減少 {0}% 圖騰生命"],
+  ["{0}% reduced Reservation Efficiency of Skills which create Undead Minions", "创造亡灵召唤生物技能的保留效能降低 {0}%", "減少 {0}% 創造亡靈召喚物技能的保留效能"],
+  ["Pin Enemies which are Primed for Pinning", "将处于待定身状态的敌人定身", "釘身處於可被釘身狀態的敵人"],
+  ["Fire Resistance is unaffected by Area Penalties", "火焰抗性不受区域惩罚影响", "火焰抗性不受區域懲罰影響"],
+  ["Cold Resistance is unaffected by Area Penalties", "冰霜抗性不受区域惩罚影响", "冰冷抗性不受區域懲罰影響"],
+  ["Lightning Resistance is unaffected by Area Penalties", "闪电抗性不受区域惩罚影响", "閃電抗性不受區域懲罰影響"],
+  ["Deal your Thorns Damage to Enemies you Stun with Melee Attacks", "使用近战攻击晕眩敌人时对其造成你的荆棘伤害", "以近戰攻擊暈眩敵人時對其造成你的荊棘傷害"],
+  ["{0} to Level of Elemental Weakness Skills", "元素要害技能等级提高 {0}", "{0}元素要害技能等級"],
+  ["{0} to Level of Vulnerability Skills", "脆弱技能等级提高 {0}", "{0}脆弱技能等級"],
+  ["{0} to Level of Despair Skills", "绝望技能等级提高 {0}", "{0}絕望技能等級"],
+  ["{0} to Level of Enfeeble Skills", "衰弱技能等级提高 {0}", "{0}衰弱技能等級"],
 ];
 
 const templates: StatTemplate[] = [

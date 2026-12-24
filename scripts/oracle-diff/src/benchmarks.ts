@@ -10497,4 +10497,74 @@ Spells have 25% chance to inflict Fire Exposure on Hit
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v0975_twice_corrupted_unique_sockets_catalyst_ring_jewel',
+    title: 'PoE 2 1.0.1 — Twice Corrupted 3-socket unique plate (2 enchants + 1.22x corruptedRange + mutated), 20% Adaptive Catalyst Astramentis, and Ring 1 Jewel Socket 1 Sapphire (#61)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Test Plate
+Full Plate
+Sockets: S S S
+Rune: Iron Rune
+Rune: Iron Rune
+Rune: Iron Rune
+Implicits: 3
+{enchant}50% increased Armour
+{enchant}+1 to Level of all Skill Gems
++10 to Dexterity
+{range:0.75}{corruptedRange:1.22}+(40-120) to maximum Life
+{mutated}+25 to maximum Mana
+Twice Corrupted
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Astramentis
+Stellar Amulet
+Catalyst: Adaptive
+CatalystQuality: 20
+Implicits: 1
+{tags:attribute}+6 to all Attributes
+{tags:attribute}+75 to all Attributes
+-4 Physical Damage taken from Attack Hits
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Eshtera's Path
+Lazuli Ring
+Sockets: J
+Implicits: 1
++25 to maximum Mana
+You can only Socket Sapphire Jewels in this item
++15 to all Attributes
+    </Item>
+    <Item id="4">
+Rarity: RARE
+Test Sapphire
+Sapphire
+Implicits: 0
++8% to Cold Resistance
+10% increased Spell Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Amulet" itemId="2"/>
+      <Slot name="Ring 1" itemId="3"/>
+      <Slot name="Ring 1 Jewel Socket 1" itemId="4"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );
