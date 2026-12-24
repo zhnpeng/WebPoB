@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.76",
+      "tag": "v0.9.76",
+      "commit": "c7a3a3fa",
+      "deploymentId": "4612dd7a-1f75-48b7-ab4e-b3b7c6120d9d",
+      "previewUrl": "https://4612dd7a.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add standalone Allies workspace tab, smart auto-default Ally in Presence config controls, smoother passive tree zoom/pan, and PoE 2 1.0.1 official CN names",
+      "status": "active",
+      "deployedAt": "2026-12-24T23:40:57.871Z"
+    },
+    {
       "version": "0.9.75",
       "tag": "v0.9.75",
       "commit": "a12abb9f",
@@ -11,7 +22,7 @@
       "previewUrl": "https://9ad0cd7f.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 unique double corruption, unique crafting & Divine roll workbench, socket/augment & ring jewel upgrades, and PoE 2 1.0.1 skill & unique weapon updates",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-24T12:22:16.088Z"
     },
     {
@@ -1444,5 +1455,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-24T12:22:16.088Z"
+  "updatedAt": "2026-12-24T23:40:57.871Z"
 }
