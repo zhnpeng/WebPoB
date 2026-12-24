@@ -259,6 +259,14 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
           '{corruptedRange:1.2}+(25—35) to Dexterity',
           '{corruptedRange:1.2}Adds 10(5—15) to (25—35) Fire Damage',
           '{corruptedRange:1.2}Adds (25—35) to 10(5—15) Cold Damage',
+          '{corruptedRange:1.2}Adds 10(5 - 15) to (25—35) Lightning Damage',
+          '{corruptedRange:1.2}Adds (25—35) to 10(5 - 15) Physical Damage',
+          '{corruptedRange:1.2}Adds 67 to (80-90) Fire Damage to Spells',
+          '{corruptedRange:1.2}法术附加 67 - (80—90) 火焰伤害',
+          '{corruptedRange:1.2}法術附加 67 至 (80—90) 火焰傷害',
+          '{corruptedRange:1.2}所有法术技能等级 +3',
+          '{corruptedRange:1.2}所有法術技能等級 +3',
+          '{corruptedRange:1.2}获得技能: 等级 14 风暴猎袭',
         ].join('\n'),
         undefined,
         'poe2',
@@ -268,6 +276,14 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
         '+36 to Dexterity',
         'Adds 12 to 36 Fire Damage',
         'Adds 36 to 12 Cold Damage',
+        'Adds 12 to 36 Lightning Damage',
+        'Adds 36 to 12 Physical Damage',
+        'Adds 80 to 102 Fire Damage to Spells',
+        'Adds 80 to 102 Fire Damage to Spells',
+        'Adds 80 to 102 Fire Damage to Spells',
+        '+4 to Level of all Spell Skills',
+        '+4 to Level of all Spell Skills',
+        'Grants Skill: Level 14 Stormhunt',
       ]);
 
       const catalyzed = parseItemText(
@@ -282,6 +298,10 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
           '{prefix}+(25—35) to Dexterity',
           '{prefix}Adds 10(5—15) to (25—35) Fire Damage',
           '{prefix}Adds (25—35) to 10(5—15) Cold Damage',
+          '{prefix}Adds 10(5 - 15) to (25—35) Lightning Damage',
+          '{prefix}Adds (25—35) to 10(5 - 15) Physical Damage',
+          '{prefix}Adds 67 to (80-90) Fire Damage to Spells',
+          '{prefix}所有法术技能等级 +5',
         ].join('\n'),
         undefined,
         'poe2',
@@ -291,6 +311,10 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
         '+36 to Dexterity',
         'Adds 12 to 36 Fire Damage',
         'Adds 36 to 12 Cold Damage',
+        'Adds 12 to 36 Lightning Damage',
+        'Adds 36 to 12 Physical Damage',
+        'Adds 80 to 102 Fire Damage to Spells',
+        '+6 to Level of all Spell Skills',
       ]);
 
       // CN/TW divisors and durations must never be scaled under corruptedRange or Catalyst (both ranged & fixed lines)

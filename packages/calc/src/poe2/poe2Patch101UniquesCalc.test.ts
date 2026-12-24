@@ -502,6 +502,8 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
         'Implicits: 0',
         '{corruptedRange:1.2}每 10 点力量使空手伤害总增 (10—20)%',
         '{corruptedRange:1.2}每 10 點力量使空手攻擊造成 15% 更多傷害',
+        '{corruptedRange:1.2}所有法术技能等级 +3',
+        '{corruptedRange:1.2}Adds 67 to (80-90) Fire Damage to Spells',
       ].join('\n'),
       undefined,
       'poe2',
@@ -509,8 +511,10 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
     expect(cnDivisorRing?.explicits).toEqual([
       '18% more Unarmed Damage per 10 Strength',
       '18% more Unarmed Damage per 10 Strength',
+      '+4 to Level of all Spell Skills',
+      'Adds 80 to 102 Fire Damage to Spells',
     ]);
-    for (const line of cnDivisorRing!.explicits) {
+    for (const line of cnDivisorRing!.explicits.slice(0, 2)) {
       expect(parse(line)).toContainEqual(
         expect.objectContaining({
           name: 'Damage',
@@ -520,5 +524,14 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
         }),
       );
     }
+    expect(parse(cnDivisorRing!.explicits[2]!)).toContainEqual(
+      expect.objectContaining({ name: 'GemLevel:spell', type: 'BASE', value: 4 }),
+    );
+    expect(parse(cnDivisorRing!.explicits[3]!)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'FireMin', type: 'BASE', value: 80 }),
+        expect.objectContaining({ name: 'FireMax', type: 'BASE', value: 102 }),
+      ]),
+    );
   });
 });
