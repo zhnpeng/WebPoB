@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { parseItemText } from '@webpob/codec';
 import {
   getCraftModTemplateById, getImplicitModById, modBelongsToPool, queryCraftModFamilies,
   registerBaseItems, registerCraftMeta, registerCraftMods, registerItemMods,
@@ -68,6 +69,17 @@ describe('PoE 2 1.0.1 crafting catalogs', () => {
     delete core.craftState;
     expect(importCoreItemToCrafting({ ...core, baseName: baseName.replace(' (Bejewelled)', '') }, ctx)).toMatchObject(expected);
     expect(exportCraftingItemToCore({ ...state, destroyed: true }).jewelSocketCount).toBeUndefined();
+  });
+
+  it.each([
+    ['Runeforged Shortsword', '47-71', 8],
+    ['Runeforged Arced Blade', '46-85', 10],
+  ] as const)('imports the high-critical %s clipboard base into crafting', (name, damage, crit) => {
+    const item = parseItemText(['Rarity: NORMAL', name, '--------', 'Physical Damage: ' + damage,
+      '--------', 'Item Level: 80'].join('\n'), 'sword', 'poe2')!;
+    const state = importCoreItemToCrafting(item, ctx);
+    expect(state.baseName).toBe(name + ' (#2)');
+    expect(ctx.bases[state.baseName]).toMatchObject({ baseTypeId: item.baseTypeId, weapon: { critChance: crit } });
   });
 
   it('preserves the default Montante base and four augment sockets', () => {

@@ -1,5 +1,5 @@
 import { getCleanItemModLines, type Build, type EquipmentSlotId, type GameId, type Item, type Locale } from '@webpob/core';
-import { getBaseItemStats } from '@webpob/data';
+import { getPoe2ItemSockets } from './poe2/poe2ItemSockets';
 import { isPoE2JewelItem } from './poe2/poe2JewelSockets';
 import { toTraditionalZh } from '@webpob/i18n';
 
@@ -140,9 +140,10 @@ export function detectParentItemSubSockets(
 
   let abyssalCount = 0;
   let jewelCount = 0;
+  const poe2Sockets = item && build.game === 'poe2' ? getPoe2ItemSockets(item) : undefined;
 
   if (item) {
-    const socketStr = getRawSocketString(item);
+    const socketStr = poe2Sockets?.sockets ?? getRawSocketString(item);
     const socketACount = (socketStr.match(/A/gi) ?? []).length;
     const socketJCount = (socketStr.match(/J/gi) ?? []).length;
     const modAbyssCount = countModMentionedAbyssalSockets(item);
@@ -151,10 +152,7 @@ export function detectParentItemSubSockets(
       socketACount > 0 || modAbyssCount > 0 ? 0 : getInherentAbyssalSocketCount(item, build.game);
 
     abyssalCount = Math.max(socketACount, modAbyssCount, inherentAbyss);
-    const baseJewels = build.game === 'poe2'
-      ? getBaseItemStats(item.baseName, 0, 'poe2', item)?.jewelSocketLimit ?? 0
-      : 0;
-    jewelCount = Math.max(socketJCount, modJewelCount, item.jewelSocketCount ?? 0, baseJewels);
+    jewelCount = Math.max(socketJCount, modJewelCount, poe2Sockets?.jewelSocketCount ?? item.jewelSocketCount ?? 0);
   }
 
   // Also include any existing sub-socket keys already present in `build.equipped`
@@ -166,7 +164,7 @@ export function detectParentItemSubSockets(
       continue;
     }
     const mJewel = slotKey.match(JEWEL_SLOT_RE);
-    if (mJewel && mJewel[1]!.toLowerCase() === parentSlot.toLowerCase()) {
+    if (!poe2Sockets?.hasLayout && mJewel && mJewel[1]!.toLowerCase() === parentSlot.toLowerCase()) {
       jewelCount = Math.max(jewelCount, Number(mJewel[2]));
     }
   }
@@ -214,10 +212,16 @@ export function ensureParentSocketsForSubSocket(
   if (kind === 'jewel' && (game === 'poe2' || parentItem.jewelSocketCount !== undefined ||
       /^(?:S[\s-]*)+$/i.test(parentItem.sockets ?? ''))) {
     const jewelSocketCount = Math.max(parentItem.jewelSocketCount ?? 0, socketIdx);
-    // The codec writes an empty rune socket only when there is an explicit S token.
-    const sockets = parentItem.sockets ?? (parentItem.socketCount === 1 ? 'S' : undefined);
-    if (jewelSocketCount === parentItem.jewelSocketCount && sockets === parentItem.sockets) return parentItem;
-    return { ...parentItem, jewelSocketCount, sockets };
+    // Fresh uniques have no socket fields. Preserve explicit layouts, including J-only imports.
+    const layout = game === 'poe2' && !parentItem.sockets ? getPoe2ItemSockets(parentItem) : undefined;
+    const socketCount = layout?.modAugments === 0 ? 0 : parentItem.socketCount ??
+      (layout?.sockets ? layout.explicitS : layout?.modAugments ?? layout?.catalogBase?.socketLimit);
+    const baseTypeId = parentItem.baseTypeId ?? layout?.catalogBase?.baseTypeId;
+    const sockets = parentItem.sockets || (socketCount && socketCount > 0
+      ? Array<string>(socketCount).fill('S').join(' ') : undefined);
+    if (jewelSocketCount === parentItem.jewelSocketCount && sockets === parentItem.sockets &&
+        socketCount === parentItem.socketCount && baseTypeId === parentItem.baseTypeId) return parentItem;
+    return { ...parentItem, jewelSocketCount, sockets, socketCount, baseTypeId };
   }
   if (!parentItem.sockets) return parentItem;
   const token = kind === 'abyssal' ? 'A' : 'J';

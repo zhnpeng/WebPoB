@@ -16,7 +16,7 @@ const baseId = (name: string) => getBaseItemStats(name, 0, 'poe2')!.baseTypeId!;
 const parse = (text: string) => parseItemText('Rarity: NORMAL\n' + text, 'sword', 'poe2')!;
 
 describe('PoE 2 sword import and export', () => {
-  it.each(['Twilight Longsword', 'Montante (Bejewelled)', 'Ornate Longsword'])('retains both empty sockets on %s through XML', base => {
+  it.each(['Twilight Longsword', 'Montante (Bejewelled)', 'Ornate Longsword', 'Primordial Blade'])('retains both empty sockets on %s through XML', base => {
     const display = base.replace(' (Bejewelled)', '');
     const baseTypeId = baseId(base);
     const item = parse(display + '\nBase Type Id: ' + baseTypeId);
@@ -52,6 +52,9 @@ describe('PoE 2 sword import and export', () => {
       expect(item.socketCount).toBe(2);
       expect(item.jewelSocketCount).toBeUndefined();
     }
+    expect(parse('Twilight Longsword\nImplicits: 0\nDestroys all Augment Sockets').socketCount).toBe(0);
+    const variant = 'Rarity: UNIQUE\nTest Blade\nTwilight Longsword\nVariant: Old\nVariant: New\nImplicits: 0\n{variant:2}Has 2 Augment Sockets';
+    expect(parseItemText(variant, 'sword', 'poe2', { variant: 1 })).toMatchObject({ socketCount: 1, jewelSocketCount: 1 });
   });
 
   it.each([
@@ -66,6 +69,53 @@ describe('PoE 2 sword import and export', () => {
     expect(parseItemText(text, 'roundtrip', 'poe2')).toMatchObject(expected);
     expect(parse([name, 'Base Type Id: 1=' + baseId(name), 'Base Type Id: 2=' + baseId(second),
       'Selected Base Variant: 2'].join('\n'))).toMatchObject(expected);
+  });
+
+  it.each([
+    ['One Hand Swords', 'Runeforged Shortsword', '47-71', 8, '1.55'],
+    ['Two Hand Swords', 'Runeforged Arced Blade', '46-85', 10, '1.40'],
+  ] as const)('uses clean English %s clipboard stats through XML', (type, name, damage, crit, speed) => {
+    const physical = 'Physical Damage: ' + damage;
+    const critical = 'Critical Hit Chance: ' + crit + '.00%';
+    const baseTypeId = baseId(name + ' (#2)');
+    const expected = { baseTypeId, weaponStats: { critChance: crit } };
+    expect(parse(name).baseTypeId).toBe(baseId(name));
+    expect(parse(name + '\n' + physical)).toMatchObject(expected);
+    expect(parse(name + '\n' + critical)).toMatchObject(expected);
+    expect(parse([name, 'Base Type Id: ' + baseId(name), physical, critical].join('\n')).baseTypeId).toBe(baseId(name));
+    const sword = parseItemText(['Item Class: ' + type, 'Rarity: NORMAL', name, '--------', physical, critical,
+      'Attacks per Second: ' + speed, '--------', 'Item Level: 80'].join('\n'), 'sword', 'poe2')!;
+    expect(sword).toMatchObject(expected);
+    const build = createSamplePoe2Build();
+    build.items = { sword };
+    build.equipped = { 'Weapon 1': sword.id };
+    const xml = buildToPobXml(build);
+    expect(xml).toContain(name + '\nBase Type Id: ' + baseTypeId);
+    expect(xml).not.toContain(' (#2)');
+    expect(Object.values(xmlToBuild(xml).items)[0]).toMatchObject(expected);
+  });
+
+  it.each([
+    'Quality: +20%\nPhysical Damage: 47-71',
+    'Physical Damage: 47-71 (augmented)',
+    'Physical Damage: 47-71\nImplicits: 1\n{rune}20% increased Physical Damage',
+    'Physical Damage: 47-71\nImplicits: 0\nAdds 3 to 8 Physical Damage',
+    'Critical Hit Chance: 8.00%\nImplicits: 0\n+3% to Critical Hit Chance',
+    'Critical Hit Chance: 8.00% (augmented)',
+    'Physical Damage: 74-110\nCritical Hit Chance: 8.00%',
+  ])('ignores altered or conflicting weapon evidence from %s', stats => {
+    const name = 'Runeforged Shortsword';
+    const sword = parseItemText('Rarity: RARE\nTest Blade\n' + name + '\n' + stats, 'sword', 'poe2')!;
+    expect(sword.baseTypeId).toBe(baseId(name));
+  });
+
+  it('exports the English Montante implicit with a clean display name and respects explicit IDs', () => {
+    const rare = 'Rarity: RARE\nTest Blade\nMontante\n';
+    const implicit = 'Implicits: 1\nBejewelled';
+    const sword = parseItemText(rare + implicit, 'sword', 'poe2')!;
+    expect(formatItemToPobText(sword, 'poe2')).toContain('Montante\nBase Type Id: ' + baseId('Montante (Bejewelled)'));
+    const primary = parseItemText(rare + 'Base Type Id: ' + baseId('Montante') + '\n' + implicit, 'sword', 'poe2')!;
+    expect(primary.jewelSocketCount).toBeUndefined();
   });
 
   it('distinguishes Runic and Runeforged Shortswords sharing a CN label', () => {

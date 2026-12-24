@@ -1133,6 +1133,7 @@ const baseNameEnToZh: Record<GameId, Map<string, string>> = { poe1: new Map(), p
 const baseNameEnToZhTw: Record<GameId, Map<string, string>> = { poe1: new Map(), poe2: new Map() };
 const baseNameCatalogCache: Partial<Record<GameId, {
   known: Set<string>;
+  englishVariants: BaseNameIndex;
   candidates: ReadonlyArray<readonly [string, string[]]>;
 }>> = {};
 
@@ -1287,14 +1288,22 @@ export function refreshBaseItemLocaleIndex(game: GameId): void {
     for (const [alias, names] of index) for (const en of names) addCandidate(alias, en);
   }
   for (const en of known) addCandidate(en, en);
+  const englishVariants: BaseNameIndex = new Map();
   if (game === 'poe2') {
+    // Clipboard text omits the picker suffix, including inside Magic item names.
+    for (const en of known) {
+      const display = en.replace(/\s+\((?:#\d+|Bejewelled)\)$/, '');
+      if (display === en || !known.has(display)) continue;
+      addCandidate(display, en);
+      englishVariants.set(display, grouped.get(display)!);
+    }
     for (const [oldName, canonical] of Object.entries(POE2_RENAMED_BASES_1_0)) addCandidate(oldName, canonical);
   }
   const candidates: Array<readonly [string, string[]]> = [...grouped.entries()].map(
     ([alias, names]) => [alias, names.sort()] as const,
   );
   candidates.sort((a, b) => b[0].length - a[0].length || a[0].localeCompare(b[0]));
-  baseNameCatalogCache[game] = { known, candidates };
+  baseNameCatalogCache[game] = { known, englishVariants, candidates };
 }
 
 /** Resolve exact EN, official TW, and CN names before considering Magic affixes. */
@@ -1305,8 +1314,12 @@ export function resolveBaseItemName(
   const name = game === 'poe2' ? resolvePoe2RenamedBaseName(baseName) : baseName.trim();
   if (!name) return undefined;
   if (!baseNameCatalogCache[game]) refreshBaseItemLocaleIndex(game);
-  const { known, candidates } = baseNameCatalogCache[game]!;
-  if (known.has(name)) return name;
+  const { known, englishVariants, candidates } = baseNameCatalogCache[game]!;
+  if (known.has(name)) {
+    const variants = englishVariants.get(name);
+    const selected = variants && disambiguate?.(variants);
+    return selected && variants?.includes(selected) ? selected : name;
+  }
   const aliases = game === 'poe2' ? POE2_CN_BASE_ALIASES : POE1_CN_BASE_ALIASES;
   const normalizeClass = (value: string): string => {
     const simplifiedValue = toSimplifiedZh(value).trim();

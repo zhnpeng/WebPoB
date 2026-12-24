@@ -20,11 +20,20 @@ describe('PoE 2 sword base identities', () => {
 
   it.each([
     ['Twilight Longsword', 11], ['Montante (Bejewelled)', 17], ['Ornate Longsword', 19],
+    ['Primordial Blade', 'Unique3'],
   ] as const)('separates jewel and augment sockets on %s', (base, id) => {
     expect(getBaseItemStats(base, 0, 'poe2')).toMatchObject({
       baseTypeId: twoHand + id, socketLimit: 1, jewelSocketLimit: 1, implicit: 'Bejewelled',
     });
   });
+
+  it.each(['Montante (Bejewelled)', 'Runeforged Shortsword (#2)', 'Runeforged Arced Blade (#2)'])(
+    'offers %s for the English display name without changing the default', variant => {
+      const display = variant.slice(0, variant.lastIndexOf(' ('));
+      expect(resolveBaseItemName(display, 'poe2')).toBe(display);
+      expect(resolveBaseItemName(display, 'poe2', undefined, names => names.find(n => n === variant))).toBe(variant);
+    },
+  );
 
   it('resolves Montante by ID before implicit and defaults to the area base', () => {
     const plain = getBaseItemStats('Montante', 0, 'poe2');

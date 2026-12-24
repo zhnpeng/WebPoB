@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, Item, Locale } from '@webpob/core';
 import { calculateBuild } from '@webpob/calc';
-import { formatItemToPobText, parseItemText } from '@webpob/codec';
-import { createEmptyBuild, hydrateCompactTree, registerBaseItems } from '@webpob/data';
+import { buildToPobXml, formatItemToPobText, parseItemText, xmlToBuild } from '@webpob/codec';
+import { createEmptyBuild, getBaseItemStats, hydrateCompactTree, instantiateUniqueItem, registerBaseItems, type CompactUniquesPayload } from '@webpob/data';
 import { ItemsTab } from '../../components/ItemsTab';
 import { ConfigTab } from '../../components/ConfigTab';
 import { Poe2QuestFlagWarning } from '../../components/poe2/Poe2QuestFlagWarning';
@@ -99,24 +99,20 @@ describe('Waistgate flask permission', () => {
 
 describe('Bejewelled swords', () => {
   beforeAll(() => {
-    const sword = { t: 'Two Hand Sword', sk: 1, jsk: 1 };
-    registerBaseItems({ game: 'poe2', count: 4, bases: {
-      'Twilight Longsword': sword, 'Ornate Longsword': sword,
-      Montante: { t: 'Two Hand Sword', sk: 4 },
-      'Montante (Bejewelled)': { ...sword, bid: 'synthetic-bejewelled' },
-    } });
+    registerBaseItems(JSON.parse(readFileSync(new URL('../../../public/data/poe2-bases.json', import.meta.url), 'utf8')));
   });
 
   it.each([
     ['Twilight Longsword', 'Weapon 1'],
     ['Montante (Bejewelled)', 'Weapon 1 Swap'],
     ['Ornate Longsword', 'Weapon 1 Set 3'],
+    ['Primordial Blade', 'Weapon 1'],
   ] as const)('exposes one independent jewel and one rune on %s', (name, slot) => {
     const build = createEmptyBuild('poe2');
     const base = item(name, slot);
     expect(detectParentItemSubSockets(slot, base, build).map(s => s.slotKey)).toEqual([slot + ' Jewel Socket 1']);
     expect(getPoe2RuneSocketCapacity(slot, base)).toEqual({ currentSockets: 1, maxSockets: 1 });
-    const withJewel = ensureParentSocketsForSubSocket({ ...base, socketCount: 1 }, 'jewel', 1, 'poe2');
+    const withJewel = ensureParentSocketsForSubSocket(base, 'jewel', 1, 'poe2');
     expect(withJewel).toMatchObject({ socketCount: 1, jewelSocketCount: 1 });
     expect(formatItemToPobText(withJewel, 'poe2')).toContain('Sockets: S J');
     const withRune = addPoe2RuneToItem(withJewel, slot, 'Desert Rune');
@@ -125,12 +121,59 @@ describe('Bejewelled swords', () => {
     expect(detectParentItemSubSockets(slot, withRune, build)).toHaveLength(1);
   });
 
+  it.each(['Sockets: S S', 'Implicits: 1\nHas 2 Augment Sockets'])('keeps %s free of jewel sockets during rune edits', override => {
+    const build = createEmptyBuild('poe2');
+    const sword = parseItemText('Rarity: NORMAL\nTwilight Longsword\n' + override, 'blade', 'poe2')!;
+    for (const parent of [sword, addPoe2RuneToItem(sword, 'Weapon 1', 'Desert Rune')]) {
+      expect(parent.socketCount).toBe(2);
+      expect(parent.jewelSocketCount).toBeUndefined();
+      expect(getPoe2RuneSocketCapacity('Weapon 1', parent)).toEqual({ currentSockets: 2, maxSockets: 2 });
+      expect(detectParentItemSubSockets('Weapon 1', parent, build)).toEqual([]);
+      expect(formatItemToPobText(parent, 'poe2')).not.toMatch(/^Sockets: .*J/m);
+    }
+    Object.assign(build.equipped, { 'Weapon 1': sword.id, 'Weapon 1 Jewel Socket 1': 'ruby' });
+    expect(detectParentItemSubSockets('Weapon 1', sword, build)).toEqual([]);
+  });
+
+  it('honors active socket overrides, including zero augments and zero jewels', () => {
+    const build = createEmptyBuild('poe2');
+    const sword = item('Twilight Longsword', 'Weapon 1', { variant: 1, explicits: ['{variant:2}Has 2 Augment Sockets'] });
+    const detect = (parent: Item) => detectParentItemSubSockets('Weapon 1', parent, build);
+    expect(detect(sword)).toHaveLength(1);
+    expect(detect({ ...sword, variant: 2 })).toHaveLength(0);
+    expect(detect({ ...sword, jewelSocketCount: 0 })).toHaveLength(0);
+    const destroyed = { ...sword, explicits: ['Destroys all Augment Sockets on this item to create a Jewel Socket'] };
+    expect(detect(destroyed)).toHaveLength(1);
+    expect(getPoe2RuneSocketCapacity('Weapon 1', destroyed)).toEqual({ currentSockets: 0, maxSockets: 0 });
+    const parent = ensureParentSocketsForSubSocket(destroyed, 'jewel', 1, 'poe2');
+    expect(formatItemToPobText(parent, 'poe2')).toContain('Sockets: J');
+  });
+
+  it("keeps Oro's Sacrifice and its Ruby attached through XML with the empty augment socket", () => {
+    const catalog: CompactUniquesPayload = JSON.parse(readFileSync(new URL('../../../public/data/poe2-uniques.json', import.meta.url), 'utf8'));
+    const fresh = instantiateUniqueItem('poe2', catalog.uniques.find(u => u.en === "Oro's Sacrifice")!);
+    expect(fresh.socketCount).toBeUndefined();
+    expect(fresh.sockets).toBeUndefined();
+    const sword = ensureParentSocketsForSubSocket(fresh, 'jewel', 1, 'poe2');
+    const ruby = item('Ruby', 'Any');
+    const build = createEmptyBuild('poe2');
+    build.items = { [sword.id]: sword, [ruby.id]: ruby };
+    Object.assign(build.equipped, { 'Weapon 1': sword.id, 'Weapon 1 Jewel Socket 1': ruby.id });
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('Sockets: S J');
+    expect(xml).toContain('Base Type Id: ' + getBaseItemStats('Twilight Longsword', 0, 'poe2')!.baseTypeId);
+    const saved = xmlToBuild(xml);
+    const parent = saved.items[saved.equipped['Weapon 1']!]!;
+    expect(parent).toMatchObject({ socketCount: 1, jewelSocketCount: 1 });
+    expect(detectParentItemSubSockets('Weapon 1', parent, saved)[0]?.equippedItem?.baseName).toBe('Ruby');
+  });
+
   it('distinguishes Montante variants and recognizes an S J import without catalog metadata', () => {
     const build = createEmptyBuild('poe2');
     const plain = item('Montante', 'Weapon 1');
     const detect = (parent: Item) => detectParentItemSubSockets('Weapon 1', parent, build);
     expect(detect(plain)).toHaveLength(0);
-    expect(detect({ ...plain, baseTypeId: 'synthetic-bejewelled' })).toHaveLength(1);
+    expect(detect({ ...plain, baseTypeId: getBaseItemStats('Montante (Bejewelled)', 0, 'poe2')!.baseTypeId })).toHaveLength(1);
     expect(detect({ ...plain, implicits: ['Bejewelled'] })).toHaveLength(1);
     const parsed = parseItemText('Rarity: RARE\nTest Blade\nSynthetic Sword\nSockets: S J\nImplicits: 0', 'blade', 'poe2')!;
     expect(parsed).toMatchObject({ socketCount: 1, jewelSocketCount: 1, sockets: 'S' });

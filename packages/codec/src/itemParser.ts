@@ -1,4 +1,5 @@
 import { identifyItemGrant } from './poe2/itemSkillEffects.js';
+import { getCleanItemModLines } from '@webpob/core';
 import type {
   ArmourBaseStats,
   EquipmentSlotId,
@@ -574,7 +575,8 @@ function parseAllDamageRanges(val: string): Array<[number, number]> {
 /** Use resolved lines only. Inactive variant lines remain in rawText. */
 export function inferPoe2AugmentSockets(item: Pick<Item, 'implicits' | 'explicits'>): number | undefined {
   let count: number | undefined;
-  for (const line of [...item.implicits, ...item.explicits]) {
+  for (const line of getCleanItemModLines(item)) {
+    if (/^Destroys all Augment Sockets\b/i.test(line)) return 0;
     const match = line.match(/^Has (\d+) Augment Sockets?$/i);
     if (match) count = Math.min(6, (count ?? 0) + Number(match[1]));
   }
@@ -643,6 +645,8 @@ export function parseItemText(
   let hasArmourStats = false;
   let physDamage: [number, number] | null = null;
   let critChance: number | null = null;
+  let augmentedPhysical = false;
+  let augmentedCrit = false;
   let aps: number | null = null;
   let reloadTime: number | null = null;
   const eleDamage: NonNullable<WeaponBaseStats['elementalDamage']> = {};
@@ -1245,6 +1249,7 @@ export function parseItemText(
     const physMatch = line.match(/^(?:Physical Damage|物理伤害)\s*[:：]\s*(.+)$/i);
     if (physMatch) {
       physDamage = parseDamageRange(physMatch[1]!);
+      augmentedPhysical = stripAugmented(line) !== line;
       continue;
     }
     const fireDmgMatch = line.match(/^(?:Fire Damage|火焰伤害)\s*[:：]\s*(.+)$/i);
@@ -1285,6 +1290,7 @@ export function parseItemText(
     const critMatch = line.match(/^(?:Critical Strike Chance|Critical Hit Chance|攻击暴击率|暴击几率|暴击率)\s*[:：]\s*(\d+(?:\.\d+)?)%/i);
     if (critMatch) {
       critChance = Number(critMatch[1]);
+      augmentedCrit = stripAugmented(line) !== line;
       continue;
     }
     const apsMatch = line.match(/^(?:Attacks per Second|每秒攻击次数)\s*[:：]\s*(\d+(?:\.\d+)?)/i);
@@ -1837,7 +1843,8 @@ export function parseItemText(
     }
   }
 
-  if (ambiguousBases && (baseName === unresolvedBaseName || baseTypeId || (game === 'poe2' && physDamage))) {
+  if (ambiguousBases && (baseName === unresolvedBaseName || baseTypeId ||
+      (game === 'poe2' && (physDamage || critChance !== null || implicits.length)))) {
     const candidates = ambiguousBases.map(en => ({ en, stats: getBaseItemStats(en, quality, game) }));
     const uniqueBases = new Set<string>();
     if (rarity === 'UNIQUE') {
@@ -1862,14 +1869,22 @@ export function parseItemText(
       return true;
     });
     const byImplicit = matches.filter(({ stats }) => stats?.implicit && implicitKeys.has(implicitKey(stats.implicit)));
-    const byDamage = matches.filter(({ stats }) => physDamage && stats?.weapon &&
-      stats.weapon.physicalMin === physDamage[0] && stats.weapon.physicalMax === physDamage[1]);
+    // Weapon headers include local rolls and rune effects. Only compare clean
+    // fields, and require them to agree when both are available.
+    const cleanDamage = game === 'poe2' && (quality || augmentedPhysical ||
+      modLines.some(mod => /Physical Damage|物理[伤傷]害/i.test(mod.line))) ? null : physDamage;
+    const cleanCrit = game === 'poe2' && !augmentedCrit &&
+      !modLines.some(mod => /Critical (?:Hit |Strike )?Chance|暴[击擊](?:率|几率|機率)/i.test(mod.line)) ? critChance : null;
+    const byWeapon = matches.filter(({ stats }) => stats?.weapon && (cleanDamage || cleanCrit !== null) &&
+      (!cleanDamage || (stats.weapon.physicalMin === cleanDamage[0] && stats.weapon.physicalMax === cleanDamage[1])) &&
+      (cleanCrit === null || Math.abs(stats.weapon.critChance - cleanCrit) < 0.01));
     const byLevel = matches.filter(({ stats }) => levelReq && levelReq === stats?.requirements?.level);
     const byName = matches.filter(({ en }) => name === en);
     const byNoImplicit = implicitCountHint !== null && implicitKeys.size === 0
       ? matches.filter(({ stats }) => !stats?.implicit) : [];
     const byId = candidates.filter(({ stats }) => baseTypeId && stats?.baseTypeId === baseTypeId);
-    const resolved = [byId, matches, byName, byImplicit, byDamage, byLevel, byNoImplicit].find(group => group.length === 1);
+    const evidence = game === 'poe2' ? [byImplicit, byWeapon, byName] : [byName, byImplicit, byWeapon];
+    const resolved = [byId, matches, ...evidence, byLevel, byNoImplicit].find(group => group.length === 1);
     if (resolved) baseName = resolved[0]!.en;
   }
 
@@ -1950,11 +1965,11 @@ export function parseItemText(
   if (game === 'poe2' && socketCount === undefined && jewelSocketCount === undefined) {
     // Only Bejewelled bases guarantee sockets without a header or an override.
     socketCount = inferPoe2AugmentSockets({ implicits, explicits });
-    if (socketCount === undefined && /\{variant:[^}]+\}.*Has \d+ Augment Sockets?/i.test(trimmed)) socketCount = 0;
     if (socketCount === undefined && officialBase?.jewelSocketLimit) {
       socketCount = officialBase.socketLimit;
       jewelSocketCount = officialBase.jewelSocketLimit;
     }
+    if (socketCount === undefined && /\{variant:[^}]+\}.*Has \d+ Augment Sockets?/i.test(trimmed)) socketCount = 0;
   }
   if (game === 'poe2' && runes.length === 0 && socketCount && hasSeparators) {
     const pastedRunes = rawTaggedImplicits

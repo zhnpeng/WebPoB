@@ -1,4 +1,4 @@
-import { inferPoe2AugmentSockets } from '@webpob/codec';
+import { getPoe2ItemSockets } from './poe2ItemSockets';
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
 import { getBaseItemStats, getLocaleOverlay, getLocalizedBaseName, getLocalizedUniqueName, lookupPoe2LegacyRuneName, POE2_RUNE_ZH_CN_NAMES, lookupUniqueNameZh, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
@@ -892,23 +892,18 @@ export function getPoe2RuneSocketCapacity(
   item: Item,
 ): { currentSockets: number; maxSockets: number } {
   const currentRunes = getItemPoe2Runes(item);
-  let explicitS = 0;
-  if (item.sockets) {
-    const tokens = item.sockets.split(/[\s-]+/).filter(Boolean);
-    explicitS = tokens.filter((t) => /^S$/i.test(t)).length;
+  const { catalogBase, explicitS, modAugments, jewelSocketCount } = getPoe2ItemSockets(item);
+  if (modAugments === 0 && !explicitS && !currentRunes.length) {
+    return { currentSockets: 0, maxSockets: 0 };
   }
-  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2', item);
-  // Bejewelled weapons reserve one socket for a jewel, even before the first rune is inserted.
-  const cap = catalogBase?.jewelSocketLimit ? catalogBase.socketLimit ?? 1
-    : item.jewelSocketCount ? explicitS || item.socketCount : undefined;
-  if (cap !== undefined) return { currentSockets: cap, maxSockets: cap };
   const weapon = item.weaponStats ?? catalogBase?.weapon;
   const typeHint = catalogBase?.itemType ?? (weapon || item.armourStats || catalogBase?.armour ? '' : item.baseName);
   const isTwoHand = weapon?.twoHanded
     ?? /\b(?:bow|crossbow|quarterstaff|warstaff|two hand|staff|staves)\b/i.test(typeHint);
-  const defaultCap = slot === 'Body Armour' || isTwoHand ? 2 : 1;
-  const currentSockets = Math.max(explicitS || (inferPoe2AugmentSockets(item) ?? item.socketCount ?? defaultCap), currentRunes.length);
-  const maxSockets = Math.max(currentSockets, slot === 'Body Armour' || isTwoHand ? 3 : 2);
+  const defaultCurrent = jewelSocketCount ? catalogBase?.socketLimit ?? 1 : slot === 'Body Armour' || isTwoHand ? 2 : 1;
+  const defaultMax = jewelSocketCount ? 1 : defaultCurrent + 1;
+  const currentSockets = Math.max(explicitS || (modAugments ?? item.socketCount ?? defaultCurrent), currentRunes.length);
+  const maxSockets = Math.max(currentSockets, catalogBase?.socketLimit ?? defaultMax);
   return { currentSockets, maxSockets };
 }
 
@@ -1176,9 +1171,8 @@ export function applyPoe2RunesToItem(
     .filter((r) => Boolean(r) && !/^none$/i.test(r));
 
   const prevRunes = getItemPoe2Runes(item);
-  const officialBase = getBaseItemStats(item.baseName, 0, 'poe2', item);
-  const jewelSocketCount = Math.max(item.jewelSocketCount ?? 0, officialBase?.jewelSocketLimit ?? 0);
-  if (jewelSocketCount && nextRunes.length > prevRunes.length &&
+  const { catalogBase: officialBase, jewelSocketCount, modAugments } = getPoe2ItemSockets(item);
+  if (nextRunes.length > prevRunes.length &&
       nextRunes.length > getPoe2RuneSocketCapacity(slot, item).maxSockets) {
     return item;
   }
@@ -1304,7 +1298,7 @@ export function applyPoe2RunesToItem(
   const existingTokens = item.sockets ? item.sockets.split(/[\s-]+/).filter(Boolean) : [];
   const nonSTokens = existingTokens.filter((t) => !/^S$/i.test(t));
   const existingSCount = existingTokens.length - nonSTokens.length;
-  const targetSCount = Math.max(existingSCount || (nextRunes.length ? inferPoe2AugmentSockets(item) ?? 0 : 0), nextRunes.length);
+  const targetSCount = Math.max(existingSCount || (nextRunes.length ? modAugments ?? 0 : 0), nextRunes.length);
   const allTokens = [...Array<string>(targetSCount).fill('S'), ...nonSTokens];
   const nextSockets = allTokens.length > 0 ? allTokens.join(' ') : item.sockets;
   const nextSocketCount = allTokens.length > 0 ? targetSCount : item.socketCount;

@@ -696,15 +696,22 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
         expect(getPoe2RuneSocketCapacity(slot, item)).toEqual(base.jsk
           ? { currentSockets: 1, maxSockets: 1 }
           : base.t === 'Two Hand Sword' || base.t === 'Trap'
-          ? { currentSockets: 2, maxSockets: 3 } : { currentSockets: 1, maxSockets: 2 });
+          ? { currentSockets: 2, maxSockets: Math.max(2, base.sk ?? 3) }
+          : { currentSockets: 1, maxSockets: Math.max(1, base.sk ?? 2) });
       }
     }
+  });
+
+  it.each([
+    ['Montante', 2, 4], ['Runeforged Arced Blade', 2, 4], ['Runeforged Shortsword', 1, 3], ['Primordial Blade', 1, 1],
+  ] as const)('separates starting sockets from capacity on %s', (name, currentSockets, maxSockets) => {
+    expect(getPoe2RuneSocketCapacity('Weapon 1', makeWeapon(name))).toEqual({ currentSockets, maxSockets });
   });
 
   it('offers Shiversting on an unhydrated Claymore and keeps Phantom Kris offhand martial', () => {
     const claymore = makeWeapon('Claymore');
     expect(resolvePoe2RuneEffectForItem('Legacy of Shiversting', 'Weapon 1', claymore, poe2RunesDataset)?.slotKey).toBe('two hand sword');
-    expect(getPoe2RuneSocketCapacity('Weapon 1', claymore)).toEqual({ currentSockets: 2, maxSockets: 3 });
+    expect(getPoe2RuneSocketCapacity('Weapon 1', claymore)).toEqual({ currentSockets: 2, maxSockets: 4 });
     expect(classifyPoe2ItemRuneCategory('Weapon 2', makeWeapon('Phantom Kris'))).toBe('weapon');
     expect(resolvePoe2RuneCandidateKeys('Weapon 2', makeWeapon('Phantom Kris'))[0]).toBe('dagger');
   });

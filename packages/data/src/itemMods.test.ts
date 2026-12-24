@@ -67,7 +67,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     const fields = ['w', 'we', 'a', 'i', 'r', 'g'] as const;
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) =>
       [name, Object.fromEntries(fields.filter(key => key in base).map(key => [key, base[key]]))]))))
-      .toBe('00279985e87415003443b1855d1ef88a0bc61d2024edca442e630f670f4dbd71');
+      .toBe('5964a45a24ebe55436fdd1b3e8691b4275ed84080ae458d9151db067da0a3df5');
     expect(bases['Fists of Stone']!.i).toContain('per 2 player levels');
     for (const [name, tag] of [['Runeforged Studded Boots', 'maraketh_basetype'], ['Shrine Sceptre', 'lightning_implicit_skill']] as const) {
       expect(bases[name]!.g).not.toContain(tag);
