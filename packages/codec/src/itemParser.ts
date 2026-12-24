@@ -583,6 +583,21 @@ export function inferPoe2AugmentSockets(item: Pick<Item, 'implicits' | 'explicit
   return count;
 }
 
+export function inferPoe2JewelSockets(item: Pick<Item, 'implicits' | 'explicits'>): number | undefined {
+  let count: number | undefined;
+  for (const line of getCleanItemModLines(item)) {
+    const match = line.match(/^Has (\d+) Jewel Sockets?$/i);
+    if (match) {
+      count = Math.min(6, (count ?? 0) + Number(match[1]));
+      continue;
+    }
+    if (/^Destroys all Augment Sockets on (?:the|this) item to create a Jewel Socket$/i.test(line)) {
+      count = Math.min(6, Math.max(count ?? 0, 1));
+    }
+  }
+  return count;
+}
+
 /**
  * Parses both English and Chinese Path of Exile 1/2 in-game `Ctrl+C` item text
  * as well as Path of Building XML `<Item>` text blocks into a normalized `Item`.
@@ -1963,9 +1978,10 @@ export function parseItemText(
   }
 
   if (game === 'poe2' && socketCount === undefined && jewelSocketCount === undefined) {
-    // Only Bejewelled bases guarantee sockets without a header or an override.
+    // Only Bejewelled bases or jewel-creating modifiers guarantee sockets without a header.
+    jewelSocketCount = inferPoe2JewelSockets({ implicits, explicits });
     socketCount = inferPoe2AugmentSockets({ implicits, explicits });
-    if (socketCount === undefined && officialBase?.jewelSocketLimit) {
+    if (socketCount === undefined && jewelSocketCount === undefined && officialBase?.jewelSocketLimit) {
       socketCount = officialBase.socketLimit;
       jewelSocketCount = officialBase.jewelSocketLimit;
     }

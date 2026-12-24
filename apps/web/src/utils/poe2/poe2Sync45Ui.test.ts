@@ -168,6 +168,27 @@ describe('Bejewelled swords', () => {
     expect(detectParentItemSubSockets('Weapon 1', parent, saved)[0]?.equippedItem?.baseName).toBe('Ruby');
   });
 
+  it("preserves Ruby stats across XML import for headerless and J-header Cadigan's Epiphany gloves", () => {
+    for (const socketLine of ['', 'Sockets: J\n']) {
+      const build = createEmptyBuild('poe2');
+      const baseStr = calculateBuild(build).defence.str;
+      const gloves = parseItemText(
+        `Rarity: NORMAL\nAdorned Gloves\n${socketLine}Implicits: 1\n{rune}Destroys all Augment Sockets on the item to create a Jewel Socket`,
+        'gloves',
+        'poe2',
+      )!;
+      const ruby = item('Ruby', 'Any', { explicits: ['+10 to Strength'] });
+      build.items = { [gloves.id]: gloves, [ruby.id]: ruby };
+      Object.assign(build.equipped, { Gloves: gloves.id, 'Gloves Jewel Socket 1': ruby.id });
+      const xml = buildToPobXml(build);
+      const headerlessXml = socketLine ? xml : xml.replace(/^Sockets: J\r?\n/m, '');
+      const imported = xmlToBuild(headerlessXml);
+      const importedGloves = imported.items[imported.equipped.Gloves!]!;
+      expect(detectParentItemSubSockets('Gloves', importedGloves, imported)[0]?.equippedItem?.baseName).toBe('Ruby');
+      expect(calculateBuild(imported).defence.str).toBe(baseStr + 10);
+    }
+  });
+
   it('distinguishes Montante variants and recognizes an S J import without catalog metadata', () => {
     const build = createEmptyBuild('poe2');
     const plain = item('Montante', 'Weapon 1');

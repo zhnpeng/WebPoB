@@ -53,6 +53,10 @@ describe('PoE 2 sword import and export', () => {
       expect(item.jewelSocketCount).toBeUndefined();
     }
     expect(parse('Twilight Longsword\nImplicits: 0\nDestroys all Augment Sockets').socketCount).toBe(0);
+    expect(parse('Adorned Gloves\nImplicits: 1\n{rune}Destroys all Augment Sockets on the item to create a Jewel Socket')).toMatchObject({
+      socketCount: 0,
+      jewelSocketCount: 1,
+    });
     const variant = 'Rarity: UNIQUE\nTest Blade\nTwilight Longsword\nVariant: Old\nVariant: New\nImplicits: 0\n{variant:2}Has 2 Augment Sockets';
     expect(parseItemText(variant, 'sword', 'poe2', { variant: 1 })).toMatchObject({ socketCount: 1, jewelSocketCount: 1 });
   });

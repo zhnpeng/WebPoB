@@ -1,4 +1,4 @@
-import { isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
+import { getCleanItemModLines, isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
 import type { Build, EquipmentSlotId, GameId, Item, Mod } from '@webpob/core';
 import { getBaseItemStats } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -1322,11 +1322,28 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
           parentItem.sockets?.trim() ||
           parentItem.rawText?.match(/^(?:Sockets|插槽)[:：][ \t]*(.+)$/im)?.[1] ||
           '';
-        const hasExplicitAugmentOverride = [...parentItem.implicits, ...parentItem.explicits].some(line =>
-          /(?:Has \d+ Augment Sockets?|Destroys all Augment Sockets)/i.test(line));
-        const jewelSocketCount = parentItem.jewelSocketCount ?? (socketStr.trim() || hasExplicitAugmentOverride
-          ? (socketStr.match(/J/gi) ?? []).length
-          : getBaseItemStats(parentItem.baseName, 0, build.game, parentItem)?.jewelSocketLimit ?? 0);
+        const cleanLines = getCleanItemModLines(parentItem);
+        const hasExplicitAugmentOverride = cleanLines.some(line =>
+          /(?:^Has \d+ Augment Sockets?$|^Destroys all Augment Sockets\b)/i.test(line));
+        let modJewelCount = 0;
+        for (const line of cleanLines) {
+          const match = line.match(/^Has\s+(\d+)\s+Jewel\s+Sockets?$/i);
+          if (match) {
+            modJewelCount += Number(match[1]);
+            continue;
+          }
+          if (/^Destroys all Augment Sockets on (?:the|this) item to create a Jewel Socket$/i.test(line)) {
+            modJewelCount = Math.max(modJewelCount, 1);
+          }
+        }
+        const explicitJ = (socketStr.match(/J/gi) ?? []).length;
+        const jewelSocketCount = Math.max(
+          explicitJ,
+          modJewelCount,
+          parentItem.jewelSocketCount ?? (socketStr.trim() || hasExplicitAugmentOverride
+            ? 0
+            : getBaseItemStats(parentItem.baseName, 0, build.game, parentItem)?.jewelSocketLimit ?? 0),
+        );
         if (socketIdx > jewelSocketCount) continue;
       }
       const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem);

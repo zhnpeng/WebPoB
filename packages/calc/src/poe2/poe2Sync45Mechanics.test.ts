@@ -93,6 +93,32 @@ describe('PoE 2 generic Exposure', () => {
     expect(offence.totalDps).toBe(dps);
     expect(offence.offenceSummary?.dominantEnemyResistPct).toBe(resistance);
   });
+  it.each([
+    [onHit, false, true, 181.22, 35],
+    [onHit, true, true, 192.38, 31],
+    ['25% chance to inflict Fire Exposure on Hit', true, true, 192.38, 31],
+    [explicit, true, true, 192.38, 31],
+    [explicit, true, false, 161.71, 42],
+    [onHit, true, false, 139.40, 50],
+    ['25% chance to inflict Cold Exposure on Hit', true, true, 139.40, 50],
+    ['', true, true, 139.40, 50],
+  ] as const)('scales Config Exposure from linked Potent Exposure with ring source %s (potent=%s, toggle=%s)', (ringMod, potent, toggle, dps, resistance) => {
+    const b = build('fireball');
+    b.config.enemyLevel = 82;
+    if (potent) {
+      b.skills[0]!.gems.push(...group('potentexposuresupport').gems.map(gem => ({ ...gem, level: 1 })));
+    }
+    if (ringMod) {
+      equip(b, 'Ring 1', 'Iron Ring', { explicits: [ringMod] });
+    }
+    b.config.enemyIsBoss = 'Pinnacle';
+    b.config.enemyFireResist = 50;
+    b.config.enemyFireExposure = toggle;
+    b.config.customMods = 'Never deal Critical Hits';
+    const { offence } = calculateBuild(b);
+    expect(offence.totalDps).toBe(dps);
+    expect(offence.offenceSummary?.dominantEnemyResistPct).toBe(resistance);
+  });
   it('grants only chance for implicit on-hit wording, including all three elements', () => {
     expect(parse('Inflicts Fire Exposure on Hit')).toMatchObject([{ name: 'FireExposureChance', type: 'BASE', value: 100 }]);
     expect(parse('Hits Inflict Elemental Exposure')).toMatchObject(['Fire', 'Cold', 'Lightning'].map(el =>
@@ -505,6 +531,24 @@ describe('Equipment and Full DPS isolation', () => {
     expect(strength()).toBe(base);
     parent.jewelSocketCount = 1;
     expect(strength()).toBe(base + 10);
+  });
+  it("applies imported jewel stats on headerless and J-header Cadigan's Epiphany gloves", () => {
+    for (const socketLine of ['', 'Sockets: J\n']) {
+      const b = build('fireball');
+      const base = calculateBuild(b).defence.str;
+      const gloves = parseItemText(
+        `Rarity: NORMAL\nAdorned Gloves\n${socketLine}Implicits: 1\n{rune}Destroys all Augment Sockets on the item to create a Jewel Socket`,
+        'gloves',
+        'poe2',
+      )!;
+      b.items.gloves = gloves;
+      b.equipped.Gloves = 'gloves';
+      equip(b, 'Gloves Jewel Socket 1', 'Ruby', { explicits: ['+10 to Strength'] });
+      expect(calculateBuild(b).defence.str).toBe(base + 10);
+      // Also verify raw unhydrated item without jewelSocketCount (as from external headerless XML)
+      b.items.gloves = { ...gloves, sockets: undefined, socketCount: 0, jewelSocketCount: undefined, rawText: '' };
+      expect(calculateBuild(b).defence.str).toBe(base + 10);
+    }
   });
   it('resolves duplicate names by base ID and Bejewelled sockets by implicit', () => {
     const payload = readData<CompactBaseItemsPayload>('bases');

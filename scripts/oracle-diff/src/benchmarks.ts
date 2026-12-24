@@ -10431,4 +10431,37 @@ Targets can be affected by +3 of your Poisons at the same time
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v0974_exposure_ring_on_hit_potent_fireball_on',
+    title: 'PoE 2 1.0.1 — Iron Ring Inflict Fire Exposure on Hit + linked Potent Exposure on Fireball scales Config 30% Fire Exposure on Pinnacle (31% Fire Res)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemPotentExposure" skillId="SupportPotentExposurePlayer" nameSpec="Potent Exposure" level="1" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Ring
+Iron Ring
+Implicits: 0
+Inflict Fire Exposure on Hit
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Ring 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="conditionEnemyFireExposure" boolean="true"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );
