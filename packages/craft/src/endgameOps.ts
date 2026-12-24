@@ -1,3 +1,5 @@
+import { getPoe2RunesData, lookupPoe2LegacyRuneName, POE2_RUNE_ZH_CN_NAMES, resolvePoe2RuneNameToEn } from '@webpob/data';
+import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { applyCraftAction, validateCraftAction } from './operations.js';
 import {
   computePoolProbabilities,
@@ -117,9 +119,62 @@ function runeSlots(itemClass: string): CraftRuneSlotCategory[] {
   return group === 'weapon' || group === 'armour' ? [group] : [];
 }
 
-export function getApplicableCraftRunes(itemClass: string): CraftRuneDef[] {
+interface RuneEffect {
+  type: string;
+  lines: string[];
+  limit?: number;
+}
+
+type RuneTarget = Pick<CraftingItemState, 'itemClass' | 'subType' | 'uniqueExplicits'>;
+
+function runeKeys(item: RuneTarget): string[] {
+  const keys: string[] = [];
+  for (const mod of item.uniqueExplicits ?? []) {
+    const as = mod.line.match(/Socketed (?:Items|Soul Cores) as though it was (?:also )?a (.+)$/i)?.[1]?.toLowerCase();
+    if (as) keys.push(as, 'armour');
+  }
+  const cls = item.itemClass.toLowerCase();
+  if (cls === 'shield') {
+    const subtype = item.subType?.toLowerCase();
+    keys.push(subtype === 'evasion' ? 'buckler' : subtype === 'armour/evasion' ? 'targe'
+      : subtype === 'armour/energy shield' ? 'crest shield' : 'tower shield');
+  }
+  keys.push(cls === 'warstaff' ? 'quarterstaff' : cls);
+  if (cls.endsWith('sword')) keys.push('sword');
+  return [...keys, ...runeSlots(item.itemClass)];
+}
+
+function runeEffect(item: RuneTarget, name: string): RuneEffect | undefined {
+  const entries = getPoe2RunesData()?.runes?.[name] as Record<string, RuneEffect> | undefined;
+  if (!entries) return;
+  for (const key of runeKeys(item)) if (entries[key]) return entries[key];
+}
+
+function canonicalRune(name: string) {
+  return runeDef(name)?.en ?? resolvePoe2RuneNameToEn(stripPoe2Markup(name).trim());
+}
+
+export function getApplicableCraftRunes(itemClass: string, item: RuneTarget = { itemClass }): CraftRuneDef[] {
   const slots = runeSlots(itemClass);
-  return CRAFT_RUNE_CATALOG.filter((r) => r.classes.some((c) => slots.includes(c)));
+  const curated = CRAFT_RUNE_CATALOG.filter(r => r.classes.some(c => slots.includes(c)));
+  const catalog = getPoe2RunesData()?.runes;
+  if (!catalog) return curated;
+  const result = new Map(curated.filter(r => !catalog[r.en]).map(r => [r.en, r]));
+  for (const name of Object.keys(catalog)) {
+    const effect = runeEffect(item, name);
+    if (!effect) continue;
+    const known = runeDef(name);
+    const zh = POE2_RUNE_ZH_CN_NAMES[name] ?? lookupPoe2LegacyRuneName(name, 'zh-CN') ?? name;
+    const localized = (locale: 'zh-CN' | 'zh-TW') => effect.lines.map(l =>
+      stripPoe2Markup(localizeStatLine(l, locale, 'poe2'))).join(' · ');
+    const def: CraftRuneDef = known && known.category !== 'combat' ? known : {
+      id: known?.id ?? name, en: name, zh, zhTw: lookupPoe2LegacyRuneName(name, 'zh-TW') ?? toTraditionalZh(zh),
+      category: 'combat', classes: slots, effectEn: effect.lines.map(stripPoe2Markup).join(' · '),
+      effectZh: localized('zh-CN'), effectZhTw: localized('zh-TW'),
+    };
+    result.set(name, { ...def, kind: effect.type, limit: effect.limit ?? known?.limit });
+  }
+  return [...result.values()];
 }
 
 const ALDUR_TARGETS = new Map([
@@ -170,10 +225,10 @@ export function convertElementalAffixesForAldurRune(
   return next;
 }
 
-type EndgameAction = Extract<CraftActionPayload, { kind: 'socket_rune' | 'unsocket_rune' | 'anoint' | 'vaal_infuser' }>;
+type EndgameAction = Extract<CraftActionPayload, { kind: 'socket_rune' | 'replace_rune' | 'unsocket_rune' | 'anoint' | 'vaal_infuser' }>;
 
 export function isEndgameAction(action: CraftActionPayload): action is EndgameAction {
-  return action.kind === 'socket_rune' || action.kind === 'unsocket_rune'
+  return action.kind === 'replace_rune' || action.kind === 'socket_rune' || action.kind === 'unsocket_rune'
     || action.kind === 'anoint' || action.kind === 'vaal_infuser';
 }
 
@@ -193,13 +248,22 @@ export function validateEndgameAction(state: CraftingItemState, action: EndgameA
   const fail = (reasonCode: string, reasonEn: string, reasonZh: string, reasonZhTw: string) =>
     ({ valid: false, reasonCode, reasonEn, reasonZh, reasonZhTw, consumedOmenIds: [] });
   switch (action.kind) {
+    case 'replace_rune': {
+      const removal = validateEndgameAction(state, { kind: 'unsocket_rune', index: action.index });
+      if (!removal.valid) return removal;
+      return validateEndgameAction({ ...state, runes: state.runes.filter((_, i) => i !== action.index) },
+        { kind: 'socket_rune', runeName: action.runeName });
+    }
     case 'socket_rune': {
       if (state.runes.length >= state.socketCount)
         return fail('no_open_socket', 'No open socket.', '没有空插槽。', '沒有空插槽。');
-      const def = runeDef(action.runeName);
-      if (def && !getApplicableCraftRunes(state.itemClass).includes(def))
+      const name = canonicalRune(action.runeName);
+      const def = runeDef(name);
+      const effect = runeEffect(state, name);
+      if (!effect && (getPoe2RunesData()?.runes?.[name] || !def?.classes.some(c => runeSlots(state.itemClass).includes(c))))
         return fail('rune_class_mismatch', 'This rune does not fit this item class.', '该符文不适用于此类物品。', '該符文不適用於此類物品。');
-      if (def?.limit === 1 && state.runes.some((r) => runeDef(r) === def))
+      if ((effect?.limit === 1 || def?.limit === 1) && (state.runes.some(r => canonicalRune(r) === name)
+          || (action.fillAll && state.socketCount - state.runes.length > 1)))
         return fail('rune_limit', 'Only one of this rune is allowed.', '此符文只能镶嵌一个。', '此符文只能鑲嵌一個。');
       break;
     }
@@ -230,7 +294,7 @@ export function validateEndgameAction(state: CraftingItemState, action: EndgameA
         return fail('quality_target', 'Requires a weapon or armour.', '仅适用于武器或护甲。', '僅適用於武器或護甲。');
       if (state.quality < 20)
         return fail('quality_too_low', 'Requires at least 20% Quality.', '需要至少 20% 品质。', '需要至少 20% 品質。');
-      if (state.quality >= baseQualityCap(state, 30))
+      if (state.quality >= (state.rarity === 'UNIQUE' ? 30 : baseQualityCap(state, 30)))
         return fail('quality_cap', 'Quality is at its limit.', '品质已达上限。', '品質已達上限。');
   }
   return { valid: true, consumedOmenIds: [] };
@@ -247,10 +311,18 @@ export function applyEndgameAction(
     nextState: next, consumedMaterials, addedAffixes: [], removedAffixes: [], logEn, logZh, logZhTw,
   });
   switch (action.kind) {
+    case 'replace_rune': {
+      next.runes.splice(action.index, 1);
+      const changes = applyEndgameAction(next, { kind: 'socket_rune', runeName: action.runeName }, ctx, rng);
+      const runes = changes.nextState.runes;
+      runes.splice(action.index, 0, runes.pop()!);
+      return changes;
+    }
     case 'socket_rune': {
-      const def = runeDef(action.runeName);
-      const name = def?.en ?? stripPoe2Markup(action.runeName).trim();
-      consumedMaterials[def?.id ?? name] = 1;
+      const name = canonicalRune(action.runeName);
+      const def = runeDef(name);
+      const count = action.fillAll ? state.socketCount - state.runes.length : 1;
+      consumedMaterials[def?.id ?? name] = count;
       const changes = result(`Socketed ${name}.`, def ? `已镶嵌${def.zh}。` : '已镶嵌符文。', def ? `已鑲嵌${def.zhTw}。` : '已鑲嵌符文。');
       if (def?.irreversible) {
         changes.nextState = convertElementalAffixesForAldurRune(state, name, ctx, rng);
@@ -261,7 +333,11 @@ export function applyEndgameAction(
             changes.addedAffixes.push(aff);
           }
         });
-      } else next.runes.push(name);
+        for (let i = 1; i < count; i++) {
+          changes.nextState.runes.push(name);
+          changes.nextState.lockedRunes?.push(name);
+        }
+      } else for (let i = 0; i < count; i++) next.runes.push(name);
       return changes;
     }
     case 'unsocket_rune': {
@@ -277,6 +353,11 @@ export function applyEndgameAction(
     }
     case 'vaal_infuser': {
       consumedMaterials.VaalInfuser = 1;
+      if (state.rarity === 'UNIQUE') {
+        next.quality = 30;
+        next.corrupted = true;
+        return result('Quality raised to 30%. Item corrupted.', '品质提升至 30%，装备已腐化。', '品質提升至 30%，裝備已腐化。');
+      }
       const risk = state.quality < 24 ? 0.15 : state.quality < 27 ? 0.25 : 0.35;
       if (rng() < risk) {
         next.corrupted = true;
@@ -308,7 +389,7 @@ function previewRisk(
   const { nextState: next, removedAffixes, addedAffixes } = result;
   const valuable = (a: CraftedAffixInstance) => a.tierRank != null ? a.tierRank <= 2 : a.level >= 75;
   const lost = removedAffixes.some(valuable);
-  const corruptionGain = next.corruptedImplicits?.length || next.socketCount > state.socketCount || addedAffixes.length;
+  const corruptionGain = next.quality > state.quality || next.corruptedImplicits?.length || next.socketCount > state.socketCount || addedAffixes.length;
   if (next.destroyed || (next.corrupted && (lost || !corruptionGain))) return 'brick';
   const removed = removedAffixes[0];
   const added = addedAffixes[0];
@@ -385,6 +466,8 @@ function recombinePlan(input: RecombineInput, ctx: CraftDataContext) {
   };
   const invalid = (reasonEn: string, reasonZh: string, reasonZhTw: string) =>
     ({ preview: { ...preview, reasonEn, reasonZh, reasonZhTw }, base, selected });
+  if (itemA.rarity === 'UNIQUE' || itemB.rarity === 'UNIQUE')
+    return invalid('Unique items cannot be recombined.', '传奇装备无法重组。', '傳奇裝備無法重組。');
   if (itemA === itemB || (itemA.id && itemA.id === itemB.id))
     return invalid('Choose two distinct items to recombine.', '请选择两件不同的装备进行重组。', '請選擇兩件不同的裝備進行重組。');
   if ([itemA, itemB].some((s) => s.destroyed || s.corrupted || s.sanctified || s.pendingDesecration || s.pendingDesecrations?.length))
@@ -431,7 +514,7 @@ export function executeRecombine(input: RecombineInput, ctx: CraftDataContext, r
     id: `recombined_${input.itemA.id}_${input.itemB.id}`, name: `Crafted ${base.baseName}`,
     baseName: base.baseName, itemClass: base.itemClass, subType: base.subType, slotType: base.slotType,
     rarity: 'RARE', itemLevel: Math.floor((input.itemA.itemLevel + input.itemB.itemLevel) / 2),
-    quality: base.quality, catalystQuality: 0, socketLimit: base.socketLimit, socketCount: base.socketCount,
+    quality: base.quality, catalystQuality: 0, socketLimit: base.socketLimit, baseSocketMax: base.baseSocketMax, socketCount: base.socketCount,
     runes: base.runes.slice(), lockedRunes: base.lockedRunes?.slice(), implicits: base.implicits.slice(),
     prefixLimitBonus: base.prefixLimitBonus, suffixLimitBonus: base.suffixLimitBonus, craftedLimitBonus: base.craftedLimitBonus,
     prefixes: [], suffixes: [],

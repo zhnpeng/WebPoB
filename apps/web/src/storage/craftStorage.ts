@@ -207,14 +207,18 @@ function optStr(x: unknown): boolean {
   return x === undefined || typeof x === 'string';
 }
 
+function validRolls(x: unknown) {
+  return isObject(x) && Array.isArray(x.rolls) && x.rolls.every(finite)
+    && strings(x.enLines) && strings(x.zhLines) && strings(x.zhTwLines);
+}
+
 function validAffixList(list: unknown, expectedSide?: 'P' | 'S'): boolean {
   return Array.isArray(list) && list.length <= 12 && list.every(a => isObject(a)
     && nonempty(a.uid) && nonempty(a.modId)
     && typeof a.pool === 'string' && VALID_MOD_POOLS.has(a.pool)
     && (expectedSide ? a.side === expectedSide : (a.side === 'P' || a.side === 'S'))
     && nonempty(a.group) && intRange(a.level, 0, 100)
-    && Array.isArray(a.rolls) && a.rolls.every(finite)
-    && strings(a.enLines) && strings(a.zhLines) && strings(a.zhTwLines)
+    && validRolls(a) && (a.beforeSanctification === undefined || validRolls(a.beforeSanctification))
     && (a.addsTags === undefined || strings(a.addsTags))
     && (a.modTags === undefined || strings(a.modTags))
     && (a.forgemark === undefined || validForgemark(a.forgemark))
@@ -239,12 +243,30 @@ function validAnoint(x: unknown): boolean {
     && (x.oils === undefined || strings(x.oils));
 }
 
+function validUniqueMods(lines: unknown): boolean {
+  return lines === undefined || (Array.isArray(lines) && lines.every(m => isObject(m)
+    && typeof m.template === 'string' && typeof m.line === 'string'
+    && (m.range === undefined || finite(m.range))
+    && (m.corruptedMultiplier === undefined || finite(m.corruptedMultiplier))
+    && (m.sanctifiedMultiplier === undefined || finite(m.sanctifiedMultiplier))
+    && (m.modTags === undefined || strings(m.modTags)) && optBool(m.isMutated) && optBool(m.unscalable)));
+}
+
 function validItem(x: unknown): x is CraftingItemState {
   return isObject(x) && nonempty(x.id) && typeof x.name === 'string'
     && nonempty(x.baseName) && nonempty(x.itemClass) && optStr(x.subType)
     && (x.slotType === 'Any' || slot(x.slotType))
     && intRange(x.itemLevel, 1, 100)
-    && (x.rarity === 'NORMAL' || x.rarity === 'MAGIC' || x.rarity === 'RARE')
+    && (x.rarity === 'NORMAL' || x.rarity === 'MAGIC' || x.rarity === 'RARE' || x.rarity === 'UNIQUE')
+    && optStr(x.uniqueName) && optStr(x.uniqueNameZh) && optStr(x.uniqueNameZhTw)
+    && validUniqueMods(x.uniqueImplicits) && validUniqueMods(x.uniqueExplicits)
+    && (x.uniqueProperties === undefined || (isObject(x.uniqueProperties)
+      && (x.uniqueProperties.variantAlts === undefined || (Array.isArray(x.uniqueProperties.variantAlts) && x.uniqueProperties.variantAlts.every(finite)))
+      && (x.uniqueProperties.grantedSkills === undefined || (Array.isArray(x.uniqueProperties.grantedSkills)
+        && x.uniqueProperties.grantedSkills.every(s => isObject(s) && nonempty(s.name) && finite(s.level))))))
+    && optBool(x.doubleCorrupted) && (x.corruptedImplicitGroups === undefined || strings(x.corruptedImplicitGroups))
+    && (x.corruptedBonusSockets === undefined || intRange(x.corruptedBonusSockets, 0, 2))
+    && (x.baseSocketMax === undefined || intRange(x.baseSocketMax, 0, 12))
     && intRange(x.quality, 0, 100) && intRange(x.catalystQuality, 0, 100)
     && intRange(x.socketLimit, 0, 12) && intRange(x.socketCount, 0, 12)
     && intRange(x.prefixLimitBonus, -6, 6) && intRange(x.suffixLimitBonus, -6, 6) && intRange(x.craftedLimitBonus, -6, 6)

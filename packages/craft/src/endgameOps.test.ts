@@ -24,7 +24,11 @@ beforeAll(() => {
   ctx = buildCraftDataContext()!;
 });
 
-const rare = (base = 'Warmonger Bow') => createBlankCraftingItem(base, ctx, { rarity: 'RARE', itemLevel: 82, quality: 20 });
+const rare = (base = 'Warmonger Bow') => {
+  const item = createBlankCraftingItem(base, ctx, { rarity: 'RARE', itemLevel: 82, quality: 20 });
+  item.socketCount = item.socketLimit;
+  return item;
+};
 const socket = (runeName: string) => ({ kind: 'socket_rune', runeName } as const);
 const remove = { kind: 'unsocket_rune', index: 0 } as const;
 const exalt = { kind: 'currency', id: 'ExaltedOrb' } as const;

@@ -940,7 +940,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     expect(report.suffixGroups.every((g) => g.confidence === 'bloodforged_uniform')).toBe(true);
   });
 
-  it.each(['destroyed', 'corrupted', 'sanctified'] as const)('blocks every modifying action on %s items without consuming anything', (flag) => {
+  it.each(['destroyed', 'corrupted', 'sanctified'] as const)('blocks incompatible modifying actions on %s items without consuming anything', (flag) => {
     const { testCtx, item, add } = fixture(); add('P0'); item[flag] = true;
     const actions: import('./types.js').CraftActionPayload[] = [currency('ExaltedOrb'), { kind: 'bone', id: 'bone' },
       { kind: 'socket_rune', runeName: "Thrud's Might" }, { kind: 'unsocket_rune', index: 0 }, { kind: 'vaal_infuser' },
@@ -948,6 +948,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
       { kind: 'verisium', targetBaseName: 'Transformed' }, { kind: 'catalyst', id: 'ordinaryCat' }, { kind: 'flux', id: 'VoidFlux' },
       { kind: 'essence', id: 'CurrencyCorruptedEssenceAbyss' }, { kind: 'reveal' }, { kind: 'reroll_reveal' }, { kind: 'pick_reveal', choiceIndex: 0 }];
     for (const action of actions) {
+      if (flag === 'corrupted' && (action.kind === 'socket_rune' || action.kind === 'unsocket_rune')) continue;
       const result = applyCraftAction(item, action, ['OmenofGreaterAnnulment'], testCtx, () => 0);
       expect(result.ok).toBe(false); expect(result.nextState).toBe(item); expect(result.consumedMaterials).toEqual({});
       expect(result.validation.reasonCode).toBe(flag);
@@ -1448,7 +1449,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
   it('F06 Verisium uses only registered transformations and preserves affixes and item level', () => {
     const { testCtx, item, add } = fixture(); add('P0'); add('S0', { isFractured: true });
     const result = applyCraftAction(item, { kind: 'verisium', targetBaseName: 'Transformed' }, [], testCtx, () => 0);
-    expect(result.ok).toBe(true); expect(result.nextState).toMatchObject({ baseName: 'Transformed', subType: 'New', socketLimit: 2, itemLevel: 82 });
+    expect(result.ok).toBe(true); expect(result.nextState).toMatchObject({ baseName: 'Transformed', subType: 'New', socketLimit: 0, itemLevel: 82 });
     expect(result.nextState.implicits).toEqual(['+(5-10) to Strength']);
     expect(result.nextState.prefixes).toEqual(item.prefixes); expect(result.nextState.suffixes).toEqual(item.suffixes);
     expect(validateCraftAction(item, { kind: 'verisium', targetBaseName: 'Missing' }, [], testCtx).valid).toBe(false);
@@ -1457,6 +1458,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
 
   it('F09 Vaal covers nothing, implicit, reroll, extra socket and omen removal of nothing', () => {
     const { testCtx, item, add } = fixture(); add('P0'); add('S0');
+    item.socketCount = item.socketLimit = item.baseSocketMax = 1;
     const outcomes = [0, 0.25, 0.5, 0.999].map((roll) => applyCraftAction(item, currency('testVaal'), [], testCtx, () => roll));
     expect(outcomes.every((r) => r.ok && r.nextState.corrupted)).toBe(true);
     expect(outcomes[0]?.logZh).toContain('无变化');
@@ -1475,7 +1477,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     const guaranteed = applyCraftAction(item, currency('testVaal'), ['OmenofCorruption'], testCtx, () => 0);
     expect(guaranteed.nextState.corruptedImplicits).toHaveLength(1);
     const noOutcomes = { ...testCtx, mods: [] };
-    expect(validateCraftAction({ ...item, rarity: 'NORMAL', prefixes: [], suffixes: [], socketLimit: 0, socketCount: 0 }, currency('testVaal'), ['OmenofCorruption'], noOutcomes).valid).toBe(false);
+    expect(validateCraftAction({ ...item, rarity: 'NORMAL', prefixes: [], suffixes: [], socketLimit: 0, baseSocketMax: 0, socketCount: 0 }, currency('testVaal'), ['OmenofCorruption'], noOutcomes).valid).toBe(false);
   });
 
   it('F09 Vaal rerolls choose only victims with viable replacement pools', () => {
@@ -1509,7 +1511,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     const imported = importCoreItemToCrafting(exported, testCtx);
     expect(imported.suffixes[0]?.forgemark?.kind).toBe('bloodmark');
     const again = exportCraftingItemToCore(imported);
-    expect(again.implicits.filter((l) => l === '+5 to Strength')).toHaveLength(1);
+    expect(again.implicits.filter((l) => l === '{enchant}+5 to Strength')).toHaveLength(1);
   });
 
   it('bridge preserves Bloodforged flags, sanctification, corrupted implicits, pending marks and compound affixes', () => {
@@ -1518,7 +1520,7 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
     add('P0', { forgemark: { markId: 'forge', kind: 'forgemark', minLevel: 0 } });
     item.sanctified = true; item.corrupted = true; item.corruptedImplicits = ['+5 to Strength'];
     const core = exportCraftingItemToCore(item);
-    expect(core.implicits).toContain('+5 to Strength'); expect(core.sanctified).toBe(true);
+    expect(core.implicits).toContain('{enchant}+5 to Strength'); expect(core.sanctified).toBe(true);
     expect(core.explicits.some((l) => l.includes('{bloodforged}'))).toBe(true);
     const imported = importCoreItemToCrafting(core, testCtx);
     expect(imported.sanctified).toBe(true); expect(imported.corruptedImplicits).toEqual(['+5 to Strength']);

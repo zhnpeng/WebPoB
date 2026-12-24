@@ -60,7 +60,9 @@ function checkTemplate(id: string, range: string) {
 
 describe('PoE 2 1.0.1 crafting catalogs', () => {
   it.each(['Twilight Longsword', 'Montante (Bejewelled)', 'Ornate Longsword'])('crafts %s with separate jewel and augment sockets', baseName => {
-    const state = createBlankCraftingItem(baseName, ctx);
+    const blank = createBlankCraftingItem(baseName, ctx);
+    expect(blank).toMatchObject({ socketCount: 0, jewelSocketCount: 1 });
+    const state = applyCraftAction(blank, { kind: 'currency', id: 'ArtificersOrb' }, [], ctx).nextState;
     const expected = { baseName, baseTypeId: ctx.bases[baseName]!.baseTypeId, socketCount: 1, socketLimit: 1,
       jewelSocketCount: 1, jewelSocketLimit: 1, implicits: ['Bejewelled'] };
     expect(state).toMatchObject(expected);
@@ -82,9 +84,9 @@ describe('PoE 2 1.0.1 crafting catalogs', () => {
     expect(ctx.bases[state.baseName]).toMatchObject({ baseTypeId: item.baseTypeId, weapon: { critChance: crit } });
   });
 
-  it('preserves the default Montante base and four augment sockets', () => {
+  it('preserves the default Montante base with two available augment sockets', () => {
     expect(createBlankCraftingItem('Montante', ctx)).toMatchObject({
-      socketLimit: 4, socketCount: 4, jewelSocketLimit: 0, jewelSocketCount: 0,
+      socketLimit: 2, socketCount: 0, jewelSocketLimit: 0, jewelSocketCount: 0,
       implicits: ['(15-20)% increased Area of Effect for Attacks'],
     });
   });

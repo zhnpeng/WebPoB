@@ -16,6 +16,7 @@ import {
 } from '@webpob/data';
 import {
   CRAFT_RUNE_CATALOG,
+  getCatalystMaxQuality,
   getEligibleMarkTargets,
   listAvailableGoalGroups,
   type AvailableGoalGroupOption,
@@ -53,6 +54,8 @@ export interface MaterialInspectorDetail {
 
 export function formatRarityLabel(rarity: CraftingItemState['rarity'], locale: Locale): string {
   switch (rarity) {
+    case 'UNIQUE':
+      return uiText(locale, '传奇', 'Unique', '傳奇');
     case 'NORMAL':
       return uiText(locale, '普通（白装）', 'Normal', '普通（白裝）');
     case 'MAGIC':
@@ -173,15 +176,7 @@ export function formatCatalystQualityLabel(qualityTag: string, locale: Locale): 
   return uiText(locale, hit[0], hit[1], hit[2]);
 }
 
-export function getCatalystMaxCap(state: CraftingItemState): number {
-  const raisesCap = (line: string) => /Maximum Quality/i.test(line);
-  const implicits = state.implicits.filter(raisesCap).length;
-  const explicits = [...state.prefixes, ...state.suffixes].filter((aff) =>
-    (!aff.forgemark || aff.forgemark.kind === 'upgrading_forgemark') &&
-    (aff.group === 'LocalMaximumQuality' || aff.enLines.some(raisesCap)),
-  ).length;
-  return 20 + 20 * (implicits + explicits);
-}
+export const getCatalystMaxCap = getCatalystMaxQuality;
 
 function omenNames(locale: Locale, omens = getCraftMetaForGame('poe2')?.omens) {
   return (id: string) => {
@@ -910,7 +905,8 @@ export function getItemStateBadges(state: CraftingItemState, locale: Locale): st
   if (state.sanctified) badges.push(t(locale, 'craft.sanctified'));
   if (state.unstableDesecrationCount) badges.push(`${t(locale, 'craft.unstableDesecration')} ×${state.unstableDesecrationCount}`);
   if (state.destroyed) badges.push(t(locale, 'craft.destroyed'));
-  if (state.corrupted) badges.push(uiText(locale, '已腐化', 'Corrupted', '已腐化'));
+  if (state.doubleCorrupted) badges.push(uiText(locale, '双倍腐化', 'Twice Corrupted', '雙倍腐化'));
+  else if (state.corrupted) badges.push(uiText(locale, '已腐化', 'Corrupted', '已腐化'));
   if (state.corruptedImplicits?.length) badges.push(t(locale, 'craft.corruptedImplicits'));
   return badges;
 }
@@ -949,6 +945,7 @@ export function getRoutePlannerEditableMaterials(baseClass: string, ctx: CraftDa
 
 /** One catalog lookup for workbench consumption, route steps, and the shopping list. */
 export function getCraftMaterialLabel(id: string, ctx: CraftDataContext, locale: Locale): string {
+  if (id === 'ArchitectsOrb') return uiText(locale, '建筑师宝珠', "Architect's Orb", '建築師寶珠');
   if (id === 'VaalInfuser') return uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置');
   const material = [...AVERAGE_PRICES, ...ctx.meta.currencies, ...ctx.meta.omens, ...ctx.meta.bones, ...ctx.meta.catalysts, ...ctx.meta.fluxes, ...(ctx.meta.marks ?? [])].find((m) => m.id === id);
   if (material) return formatCraftText(locale === 'en' ? material.en : locale === 'zh-TW' ? material.zhTw : material.zh, locale);
