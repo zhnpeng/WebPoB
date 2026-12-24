@@ -417,4 +417,63 @@ describe('PoE 2 1.0.1 shipped data integration regressions', () => {
     overridden.tree.nodeOverrides = { 32905: { stats: ['+10 to maximum Life'] } };
     expect(resolveEntwinedRealitiesRadiusPx(overridden, tree10, new Set(overridden.tree.allocatedNodeIds))).toBe(0);
   });
+
+  it('evaluates newly synced 1.0.1 passive nodes and imports legacy 1.0.0 Stormweaver specs containing removed 18849 without errors', () => {
+    const bfsPath = (from: number, to: number): number[] => {
+      const queue: number[][] = [[from]];
+      const visited = new Set<number>([from]);
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        const last = cur[cur.length - 1]!;
+        if (last === to) return cur;
+        for (const nxt of tree10.nodes[last]?.adjacent ?? []) {
+          if (visited.has(nxt) || tree10.nodes[nxt]?.ascendancyId) continue;
+          visited.add(nxt);
+          queue.push([...cur, nxt]);
+        }
+      }
+      throw new Error(`No path from ${from} to ${to}`);
+    };
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Sorceress';
+    build.ascendancyId = 'Stormweaver';
+    build.tree.treeVersion = '1_0';
+    // Connect Sorceress start (54447) to Burnout (35324), Harmony of Elements (16395), and Explosives Expert (27417),
+    // allocate Stormweaver Chill path -> Shaper of Storms (39640), plus legacy removed 18849.
+    build.tree.allocatedNodeIds = [
+      ...new Set([
+        ...bfsPath(54447, 35324),
+        ...bfsPath(54447, 16395),
+        ...bfsPath(54447, 27417),
+        40721, 13673, 61985, 29398, 39640,
+        18849,
+      ]),
+    ];
+    const { db } = runCalcSetup(build);
+    expect(db.sum('BASE', 'GemLevel:fire')).toBeGreaterThanOrEqual(1);
+    expect(db.sum('BASE', 'FireResistMax')).toBeGreaterThanOrEqual(1);
+    expect(db.sum('BASE', 'ColdResistMax')).toBeGreaterThanOrEqual(1);
+    expect(db.sum('BASE', 'LightningResistMax')).toBeGreaterThanOrEqual(1);
+    expect(db.sum('INC', 'ExposureEffect')).toBeGreaterThanOrEqual(25);
+    expect(db.sum('INC', 'DetonationTime', 0, KeywordFlag.Trap)).toBeLessThanOrEqual(-15);
+    expect(db.sum('INC', 'CritDamageBonusInc', 0, KeywordFlag.Trap)).toBeGreaterThanOrEqual(40);
+    expect(db.flag('AllDamageContributesToShock')).toBe(true);
+    expect(db.flag('AllDamageContributesToChill')).toBe(true);
+
+    // Isolate exact single-node deltas by comparing against path without each target notable
+    const baseWithout35324 = { ...build, tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter((id) => id !== 35324) } };
+    expect(db.sum('BASE', 'GemLevel:fire') - runCalcSetup(baseWithout35324).db.sum('BASE', 'GemLevel:fire')).toBe(1);
+    const baseWithout16395 = { ...build, tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter((id) => id !== 16395) } };
+    const dbNo16395 = runCalcSetup(baseWithout16395).db;
+    expect(db.sum('BASE', 'FireResistMax') - dbNo16395.sum('BASE', 'FireResistMax')).toBe(1);
+    expect(db.sum('INC', 'ExposureEffect') - dbNo16395.sum('INC', 'ExposureEffect')).toBe(25);
+    const baseWithout27417 = { ...build, tree: { ...build.tree, allocatedNodeIds: build.tree.allocatedNodeIds.filter((id) => id !== 27417) } };
+    const dbNo27417 = runCalcSetup(baseWithout27417).db;
+    expect(db.sum('INC', 'DetonationTime', 0, KeywordFlag.Trap) - dbNo27417.sum('INC', 'DetonationTime', 0, KeywordFlag.Trap)).toBe(-15);
+    expect(db.sum('INC', 'CritDamageBonusInc', 0, KeywordFlag.Trap) - dbNo27417.sum('INC', 'CritDamageBonusInc', 0, KeywordFlag.Trap)).toBe(40);
+
+    const out = calculateBuild(build);
+    expect(Number.isFinite(out.defence.life)).toBe(true);
+    expect(Number.isFinite(out.offence.totalDps)).toBe(true);
+  });
 });

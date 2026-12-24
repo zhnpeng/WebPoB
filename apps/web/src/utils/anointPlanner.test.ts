@@ -29,7 +29,16 @@ describe('official anoint planner contract', () => {
         expect(isAnointRecipeAllowedForTree(id, tree)).toBe(version === '1_0');
         expect(selected.has(id), `${version}: ${id}`).toBe(version === '1_0');
       }
-      if (version === '1_0') expect(candidates).toHaveLength(959);
+      if (version === '1_0') {
+        expect(candidates).toHaveLength(962);
+        for (const id of [9609, 16395, 64037]) {
+          expect(selected.has(id), `1.0.1 notable ${id}`).toBe(true);
+        }
+        expect(tree.nodes[27417]!.name.en).toBe('Explosives Expert');
+        expect(tree.nodes[9609]!.name.en).toBe("Prospero's Pact");
+        expect(tree.nodes[16395]!.name.en).toBe('Harmony of Elements');
+        expect(tree.nodes[64037]!.name.en).toBe('Infinite Incantation');
+      }
       for (const normalized of ['0.1', 'v0.5', '0_5']) {
         expect(isAnointRecipeAllowedForTree(ids[0]!, { ...tree, version: normalized })).toBe(false);
       }
@@ -40,7 +49,7 @@ describe('official anoint planner contract', () => {
     }
   });
 
-  it.each([['poe1', 472], ['poe2', 979]] as const)('loads %s official recipes with complete trilingual reagent labels', async (game, count) => {
+  it.each([['poe1', 472], ['poe2', 982]] as const)('loads %s official recipes with complete trilingual reagent labels', async (game, count) => {
     const data = recipes(game);
     expect(Object.keys(data)).toHaveLength(count);
     for (const recipe of Object.values(data)) {
