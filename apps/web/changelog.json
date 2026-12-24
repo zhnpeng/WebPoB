@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.9.76",
+    "date": "2026-12-24",
+    "notes": {
+      "zh-CN": [
+        "新增顶栏独立「友方」标签页（支持 PoE 1 与 PoE 2）：当构筑中存在启用的召唤生物、野兽伙伴、灵体、武器／装备／升华赋予宠物或队友增益时自动在导航栏显示；单个友方时采用全宽详情卡片，多个友方时自动切换为左侧友方列表与右侧详情主从双栏布局。支持查看每类友方的单只与合计综合 DPS、最大生命、能量护盾、四系抗性及上限、有效血池、最大单次承受伤害与关联辅助宝石，提供友方数量与上限步进、「计入完整 DPS」与「设为主技能」快捷操作、PoE 2「束缚灵体」与「驯服野兽」在线怪物库与技能切换、PoE 1 辅助灵体增益与「幻化守卫」配装面板，以及队友光环／增益词缀粘贴与管理。",
+        "配置页新增「友军在场（及在场友军数量）」与 PoE 2「伙伴在场」开关，并与友方体系自动联动：当构筑在当前武器组存在启用的召唤生物（如「饕餮虫群」）、野兽伙伴、灵体、生效槽位上的装备赋予宠物或队友增益词缀时，默认自动开启「友军在场」（直接激活核心天赋「慑魂英气」等在场友军条件加成），同时支持手动取消勾选或自定义在场友军数量并随分享码与草稿完整保存。",
+        "优化天赋树画布的滚轮缩放与拖拽平移流畅度：将相机缩放阻尼插值与画布重绘合并至单一动画帧循环，为物理刻度鼠标滚轮提供以光标为锚点的平滑连续缩放并保持触控板跟手体验；消除平移与缩放过程中的冗余画布表面重置，将数千个节点图标预烘焙为圆形透明贴图图集并将天赋连线合并为世界坐标空间分块路径缓存，显著降低高节点数天赋树在桌面浏览器连续缩放与拖拽时的重绘开销。",
+        "校准 PoE 2 1.0.1 国服官方简体中文译名并保留全部历史导入别名兼容：辅助宝石更新为「余毒」与「碎片横飞」，传奇魔符更新为「扎拉迪之怒」，镶嵌雕像更新为「蝠影雕像」，项链基底更新为「凝血赤红项链」与「凝血血岩项链」，血族腐化精华更新为「血兽精华」与「血誓精华」，核心天赋及涂油更新为「无尽咏唱」与「元素调和」，做装配方书统一为「艾德拉血瓶」。"
+      ],
+      "zh-TW": [
+        "新增頂欄獨立「友方」分頁（支援 PoE 1 與 PoE 2）：當流派中存在啟用的召喚物、野獸夥伴、幽魂、武器／裝備／昇華賦予寵物或隊友增益時自動於導覽列顯示；單一友方時採用全寬詳情卡片，多個友方時自動切換為左側友方清單與右側詳情主從雙欄版面。支援檢視各類友方的單隻與合計綜合 DPS、最大生命、能量護盾、四系抗性及上限、有效血池、最大單次承受傷害與串連輔助寶石，提供友方數量與上限步進、「計入完整 DPS」與「設為主技能」快捷操作、PoE 2「束縛幽魂」與「馴獸」線上怪物庫與技能切換、PoE 1 輔助幽魂增益與「幻化守衛」配裝面板，以及隊友光環／增益詞綴貼上與管理。",
+        "設定頁新增「友方在場（及在場友方數量）」與 PoE 2「夥伴在場」開關，並與友方體系自動連動：當流派於目前武器組存在啟用的召喚物（如「貪婪蟲群」）、野獸夥伴、幽魂、生效欄位上的裝備賦予寵物或隊友增益詞綴時，預設自動開啟「友方在場」（直接啟用核心天賦「氣場四散」等存在範圍內有友方的條件加成），同時支援手動取消勾選或自訂在場友方數量並隨分享碼與草稿完整保存。",
+        "最佳化天賦樹畫布的滾輪縮放與拖曳平移流暢度：將相機縮放阻尼插值與畫布重繪合併至單一動畫影格迴圈，為實體刻度滑鼠滾輪提供以游標為錨點的平滑連續縮放並維持觸控板跟手體驗；消除平移與縮放過程中的多餘畫布表面重置，將數千個節點圖示預先烘焙為圓形透明貼圖圖集並將天賦連線合併為世界座標空間分塊路徑快取，顯著降低高節點數天賦樹於桌面瀏覽器連續縮放與拖曳時的重繪開銷。",
+        "校準 PoE 2 1.0.1 簡體中文官方譯名並保留全部歷史與繁中別名匯入相容：包含「余毒」（繁中維持「毒性殘留」）、「碎片横飞」（繁中維持「零星碎片」）、「扎拉迪之怒」（繁中維持「札爾特之怒」）、「蝠影雕像」（繁中維持「蝙蝠魔偶」）、「凝血赤红项链／凝血血岩项链」（繁中維持「濃郁赤紅護身符／濃郁血石護身符」）、「血兽精华／血誓精华」（繁中維持「桑古爾精髓／血縛精髓」）、「无尽咏唱／元素调和」（繁中維持「無盡咒語／元素和諧」）與「艾德拉血瓶」（繁中維持「艾爾德拉的血瓶」）。"
+      ],
+      "en": [
+        "Added a standalone 'Allies' workspace tab in the top navigation bar for both PoE 1 and PoE 2 whenever the build includes active minions, beast companions, spectres, weapon/item/ascendancy-granted pets, or party buffs. Uses a full-width card for a single ally and a two-column master-detail list when two or more allies are active. Displays per-unit and total combined DPS, maximum Life, Energy Shield, elemental and Chaos resistances with caps, Effective Hit Pool, per-element Max Hit Taken, and linked support gems, with interactive unit count and limit controls, Include in Full DPS and Set as Main Skill toggles, inline PoE 2 Bind Spectre and Tame Beast monster and skill pickers, PoE 1 Support Spectre buffs and Animate Guardian gear panels, and custom party buff modifier management.",
+        "Added 'Ally in your Presence' (with Nearby Allies count) and PoE 2 'Companion in your Presence' controls to Configuration with automatic activation: builds with active minions (such as Ravenous Swarm), companions, spectres, active equipment-granted pets on valid weapon-set slots, or party buffs now enable Ally in your Presence automatically by default (activating passives such as Presence Present out of the box) while preserving manual uncheck or custom count overrides across share codes and saved drafts.",
+        "Improved passive tree canvas zoom and pan smoothness: unified camera damping and canvas rendering into a single animation-frame loop with cursor-anchored smooth interpolation for notched mouse wheels while keeping trackpad scrolling responsive; eliminated redundant canvas surface resets during pan and zoom, pre-baked circularly masked node icon atlases, and batched passive connections into world-space spatial chunks to reduce frame rendering overhead on dense trees.",
+        "Aligned PoE 2 1.0.1 Simplified Chinese localization with official CN client terminology while preserving backward-compatible import aliases across Toxic Residue, Scattered Fragments, Zalatl's Ire, Bat Idol, Enriched Crimson Amulet, Enriched Bloodstone Amulet, Essence of the Sanguar, Bloodbound Essence, Infinite Incantation, Harmony of Elements, and Bloodvial of Eldra."
+      ]
+    }
+  },
+  {
     "version": "0.9.75",
     "date": "2026-12-24",
     "notes": {

@@ -349,13 +349,25 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
       assertMetricClose(calc.defence.lifeLeechRate ?? 0, 144.77, 'knight.ws2.eviscerate.lifeLeechRate', 0.001, 0.05);
     });
 
-    it('locks PoE 2 Gemling Low Tolerance (42959) Gas Grenade additive Poison DPS (331,065.05 at <=1 stack, 261,610.84 at 2 stacks or unallocated)', () => {
+    it('locks PoE 2 Gemling Low Tolerance (42959) + Presence Present (37872) Gas Grenade additive Poison DPS (auto-default Ally in Presence via Ravenous Swarm + manual 0 override)', () => {
       const entry = byId.get('community-poe2-gemling-low-tolerance-gas-grenade');
       expect(entry).toBeDefined();
       const { build } = importBuildFromCode(entry!.pobCode);
       expect(build.tree.allocatedNodeIds).toContain(42959);
+      expect(build.tree.allocatedNodeIds).toContain(37872);
       const withLowTolerance = calculateBuild(build);
-      assertMetricClose(withLowTolerance.offence.totalDps ?? 0, 331_065.05, 'issue60.with42959.totalDps', 0.0001, 0.05);
+      expect(withLowTolerance.allyPresence?.allyInPresence).toBe(true);
+      expect(withLowTolerance.allyPresence?.isAutoDefault).toBe(true);
+      assertMetricClose(withLowTolerance.offence.totalDps ?? 0, 362_258.04, 'issue60.with42959.autoAlly.totalDps', 0.0001, 0.05);
+
+      const manualNoAlly: Build = {
+        ...build,
+        config: {
+          ...build.config,
+          rawInputs: { ...(build.config.rawInputs ?? {}), multiplierNearbyAlly: 0 },
+        },
+      };
+      assertMetricClose(calculateBuild(manualNoAlly).offence.totalDps ?? 0, 331_065.05, 'issue60.with42959.noAlly.totalDps', 0.0001, 0.05);
 
       const twoStacksBuild: Build = {
         ...build,
@@ -365,7 +377,7 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
         },
       };
       const atTwoStacks = calculateBuild(twoStacksBuild);
-      assertMetricClose(atTwoStacks.offence.totalDps ?? 0, 261_610.84, 'issue60.twoStacks.totalDps', 0.0001, 0.05);
+      assertMetricClose(atTwoStacks.offence.totalDps ?? 0, 286_259.85, 'issue60.twoStacks.autoAlly.totalDps', 0.0001, 0.05);
 
       const unallocatedBuild: Build = {
         ...build,
@@ -375,7 +387,16 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
         },
       };
       const withoutLowTolerance = calculateBuild(unallocatedBuild);
-      assertMetricClose(withoutLowTolerance.offence.totalDps ?? 0, 261_610.84, 'issue60.without42959.totalDps', 0.0001, 0.05);
+      assertMetricClose(withoutLowTolerance.offence.totalDps ?? 0, 286_259.85, 'issue60.without42959.autoAlly.totalDps', 0.0001, 0.05);
+
+      const unallocatedNoAlly: Build = {
+        ...unallocatedBuild,
+        config: {
+          ...unallocatedBuild.config,
+          rawInputs: { ...(unallocatedBuild.config.rawInputs ?? {}), multiplierNearbyAlly: 0 },
+        },
+      };
+      assertMetricClose(calculateBuild(unallocatedNoAlly).offence.totalDps ?? 0, 261_610.84, 'issue60.without42959.noAlly.totalDps', 0.0001, 0.05);
     });
 
     it('locks PoE 2 Infernalist Beidat Gaze + Equipment Affinities Mana (5,521) and 0 residual CJK', () => {

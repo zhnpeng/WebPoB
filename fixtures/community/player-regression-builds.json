@@ -636,8 +636,8 @@
         "spirit": 204,
         "effectiveHitPool": 14572,
         "maxPhysHitTaken": 2487,
-        "totalDps": 66677.83,
-        "fullDps": 66769.12,
+        "totalDps": 74329.39,
+        "fullDps": 74420.68,
         "lifeLeechRate": 0
       }
     },
@@ -665,8 +665,8 @@
         "spirit": 204,
         "effectiveHitPool": 21206,
         "maxPhysHitTaken": 3265,
-        "totalDps": 73345.61,
-        "fullDps": 73436.9,
+        "totalDps": 81762.32,
+        "fullDps": 81853.61,
         "lifeLeechRate": 0
       }
     },
@@ -723,8 +723,8 @@
         "spirit": 204,
         "effectiveHitPool": 19784,
         "maxPhysHitTaken": 3277,
-        "totalDps": 68442.85,
-        "fullDps": 68534.14,
+        "totalDps": 76783.73,
+        "fullDps": 76875.02,
         "lifeLeechRate": 0
       }
     },
@@ -752,8 +752,8 @@
         "spirit": 204,
         "effectiveHitPool": 22114,
         "maxPhysHitTaken": 3320,
-        "totalDps": 230437.36,
-        "fullDps": 235767.1,
+        "totalDps": 256512.13,
+        "fullDps": 262533.45,
         "lifeLeechRate": 0
       }
     },
@@ -781,8 +781,8 @@
         "spirit": 204,
         "effectiveHitPool": 25098,
         "maxPhysHitTaken": 3352,
-        "totalDps": 268999.7,
-        "fullDps": 286526.21,
+        "totalDps": 295013.65,
+        "fullDps": 314247.14,
         "lifeLeechRate": 0
       }
     },
@@ -955,8 +955,8 @@
         "spirit": 214,
         "effectiveHitPool": 28681,
         "maxPhysHitTaken": 3581,
-        "totalDps": 331065.05,
-        "fullDps": 331065.05,
+        "totalDps": 362258.04,
+        "fullDps": 362258.04,
         "lifeLeechRate": 0
       }
     }
