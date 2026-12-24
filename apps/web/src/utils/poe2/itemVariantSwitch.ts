@@ -1,4 +1,5 @@
 import type { GameId, Item } from '@webpob/core';
+import type { CraftedCoreItem } from '@webpob/craft';
 import { formatItemToPobText } from '@webpob/codec';
 import {
   getBaseItemStats,
@@ -14,13 +15,10 @@ import {
   type BaseImplicitVariantOption,
 } from '../rareWorkbench';
 
-import { uniqueRolls, saveUnique } from './uniqueWorkbench';
+import { uniqueModShape, uniqueRolls, saveUnique } from './uniqueWorkbench';
 
 const normalizeLine = (line: string): string =>
   line.replace(/\{[^}]+\}/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
-
-const normalizeLineTemplate = (line: string): string =>
-  normalizeLine(line).replace(/\(\s*[+-]?\d+(?:\.\d+)?\s*-\s*[+-]?\d+(?:\.\d+)?\s*\)|[+-]?\d+(?:\.\d+)?/g, '#');
 
 const variantLines = (variant: CompactUniqueVariant): string[] =>
   [...(variant.i ?? []), ...(variant.e ?? [])].map(normalizeLine).filter(Boolean);
@@ -56,9 +54,9 @@ function inferVariantFromItemLines(item: Item, variants: CompactUniqueVariant[])
 
   // Pass 2: numeric-template match for rolled distinguishing lines (e.g. seed/duration/roll ranges),
   // requiring an unambiguous single-variant match so numeric-only variants (like The Adorned / Voices) never collide.
-  const itemTemplates = new Set([...itemLines].map(normalizeLineTemplate));
+  const itemTemplates = new Set([...itemLines].map(uniqueModShape));
   const templateMatches = variants.filter((_, idx) => {
-    const req = distinguishingExact[idx]!.map(normalizeLineTemplate);
+    const req = distinguishingExact[idx]!.map(uniqueModShape);
     return req.length > 0 && req.every((tpl) => itemTemplates.has(tpl));
   });
   return templateMatches.length === 1 ? templateMatches[0] : undefined;
@@ -85,11 +83,12 @@ export function getUniqueVariantOptions(
   }
   if (!entry || variants.length <= 1) return null;
   const metaIndex = item.selectedVariant ?? item.variant;
-  const fromMeta =
-    metaIndex !== undefined && Number.isInteger(metaIndex) && metaIndex >= 1 && metaIndex <= variants.length
-      ? variants[metaIndex - 1]
-      : undefined;
-  const matched = fromMeta ?? inferVariantFromItemLines(item, entry.variants ?? []) ?? inferVariantFromItemLines(item, variants);
+  // Historical versions may reuse an upstream variant number. Match the curated
+  // options first, whose order can also differ from the upstream numbering.
+  const curated = entry.variants ?? [];
+  const fromMeta = curated.find(v => v.variant !== undefined && v.variant === metaIndex);
+  const matched = fromMeta ?? inferVariantFromItemLines(item, curated) ?? inferVariantFromItemLines(item, variants) ??
+    (metaIndex !== undefined && variants.every(v => v.variant === undefined) ? variants[metaIndex - 1] : undefined);
   return { entry, currentVariantId: matched?.id, variants };
 }
 
@@ -101,24 +100,25 @@ export function applyUniqueVariantToItem(game: GameId, item: Item, variantId: st
   if (game === 'poe2') {
     const entry = state!.entry;
     const fresh = instantiateUniqueItem(game, entry, item.quality, variantId === 'current' ? undefined : variantId);
+    const upstreamVariant = variant.variant ?? fresh.variant ?? index;
     const previous = uniqueRolls(item);
     const keepBase = !variant.i && !fresh.implicits.length && !entry.legacyVersions?.some(v => v.id === variantId);
     const retained = previous.filter(r => r.implicit && (keepBase || r.anoint || r.enchant || r.rune));
     const rows = [...uniqueRolls(fresh, { ...entry, ...variant, modTags: variant.modTags ?? entry.modTags }), ...retained];
     const changedBase = fresh.baseName !== item.baseName;
     return saveUnique({
-      ...item, variant: index, selectedVariant: index, variantAlts: fresh.variantAlts,
+      ...item, variant: upstreamVariant, selectedVariant: upstreamVariant, variantAlts: fresh.variantAlts,
       ...(changedBase ? { baseName: fresh.baseName, baseNameZh: fresh.baseNameZh, baseNameZhTw: fresh.baseNameZhTw,
         baseTypeId: undefined, weaponStats: fresh.weaponStats, armourStats: fresh.armourStats } : {}),
       implicits: fresh.implicits, explicits: fresh.explicits, rawText: undefined,
     }, rows);
   }
-  const next: Item = {
-    ...item,
+  const next: CraftedCoreItem = {
+    ...item, craftState: undefined,
     implicits: [...(variant.i ?? item.implicits)],
     explicits: [...variant.e],
-    variant: index,
-    selectedVariant: index,
+    variant: variant.variant ?? index,
+    selectedVariant: variant.variant ?? index,
   };
   next.rawText = formatItemToPobText(next, game);
   return next;
@@ -158,7 +158,7 @@ export function applyBaseImplicitVariantToItem(
     return replacement;
   });
   if (!replaced) implicits.push(replacement);
-  const next: Item = { ...item, implicits };
+  const next = { ...item, craftState: undefined, implicits };
   if (game === 'poe2' && item.rarity === 'UNIQUE') return saveUnique(next);
   next.rawText = formatItemToPobText(next, game);
   return next;

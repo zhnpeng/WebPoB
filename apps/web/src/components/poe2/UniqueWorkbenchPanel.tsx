@@ -11,7 +11,7 @@ import { applyUniqueVariantToItem, getUniqueVariantOptions } from '../../utils/p
 import { getItemPoe2Runes, getPoe2SocketLimits, setPoe2SocketCount } from '../../utils/poe2/poe2RuneEditor';
 import {
   catalystCap, catalystCategory, catalystKey, corruptionChoices, corruptionMode, corruptionSlots,
-  matchEnchant, saveUnique, setCorruptedEnchant, setCorruptionMode, uniqueRolls, type UniqueRoll,
+  matchEnchant, saveUnique, setCorruptedEnchant, setCorruptionMode, setDivineRoll, uniqueRolls, type UniqueRoll,
 } from '../../utils/poe2/uniqueWorkbench';
 
 const button = 'rounded border border-orange-400/35 bg-orange-400/5 px-2 py-1 text-orange-100 hover:bg-orange-400/15 aria-pressed:border-orange-300 aria-pressed:bg-orange-400/25 disabled:opacity-40';
@@ -95,8 +95,10 @@ export function UniqueWorkbenchPanel({ item, slot, onAnoint }: { item: Item; slo
   const change = (patch: Partial<Item>) => updateItem(saveUnique({ ...item, ...patch }, rows));
   const quality = (value: number) => change({ quality: value, ...(value > 20 ? { corrupted: true, sanctified: false } : {}) });
   const roll = (field: 'roll' | 'multiplier', value: number, target?: UniqueRoll) =>
-    updateItem(saveUnique(item, rows.map(r => r[field] !== undefined && (target ? target === r : !r.enchant)
-      ? { ...r, [field]: value / 100 } : r)));
+    updateItem(saveUnique(item, rows.map(r => {
+      if (r[field] === undefined || (target ? target !== r : r.enchant)) return r;
+      return field === 'roll' ? setDivineRoll(r, value / 100) : { ...r, multiplier: value / 100 };
+    })));
   const format = (row: UniqueRoll) => localizeStatLine(row.text, locale, 'poe2');
   const divine = rows.filter(row => row.roll !== undefined && !row.enchant);
   const scalable = rows.filter(row => row.multiplier !== undefined);

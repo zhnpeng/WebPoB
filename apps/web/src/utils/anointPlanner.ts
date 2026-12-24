@@ -1,5 +1,6 @@
 import { getAllWeaponSetNodeIds } from '@webpob/core';
 import type { Build, GameId, Item, Locale, PassiveNode, PassiveTreeData } from '@webpob/core';
+import type { CraftedCoreItem } from '@webpob/craft';
 import { fetchVersionedDataJson, loadDataManifest } from '@webpob/data';
 import { localizeStatLine, localizeText } from '@webpob/i18n';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
@@ -64,8 +65,8 @@ export function getCurrentAnointNotableName(item?: Item): string | null {
   return item?.implicits.map(line => line.match(/^Allocates (.+)$/)?.[1]).find(Boolean) ?? null;
 }
 
-export function applyAnointToItem(item: Item, notableEnName: string | null): Item {
-  return { ...item, rawText: undefined, implicits: [
+export function applyAnointToItem(item: Item, notableEnName: string | null): CraftedCoreItem {
+  return { ...item, craftState: undefined, rawText: undefined, implicits: [
     ...item.implicits.filter(line => !/^Allocates\s/.test(line)),
     ...(notableEnName?.trim() ? [`Allocates ${notableEnName.trim()}`] : []),
   ] };

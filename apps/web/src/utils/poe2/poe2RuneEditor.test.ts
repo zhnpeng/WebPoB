@@ -41,6 +41,15 @@ beforeAll(() => {
 describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
   const body: Item = { id: 'synthetic-body', name: 'Synthetic Body', baseName: 'Synthetic Armour', rarity: 'RARE', slotType: 'Body Armour', quality: 0, implicits: [], explicits: [] };
 
+  it('clears simulator snapshots on both socket and rune changes', () => {
+    const item = { ...body, craftState: { prefixes: [] } };
+    const socketed = setPoe2SocketCount(item, 'Body Armour', 2);
+    expect(socketed).toMatchObject({ sockets: 'S S', craftState: undefined });
+    const filled = applyPoe2RunesToItem({ ...item, sockets: 'S S' }, 'Body Armour', ['Iron Rune'], poe2RunesDataset);
+    expect(filled).toMatchObject({ runes: ['Iron Rune'], craftState: undefined });
+    expect(item.craftState).toBeDefined();
+  });
+
   it.each([
     ['Adept Rune', '行家符文', '灵巧符文'],
     ["Atziri's Soul Core of Alacrity", '阿兹里的敏捷灵核', '阿兹里的迅捷灵魂核心'],
