@@ -824,7 +824,7 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       specialHitRateSources.push({
         source: `Skill: ${speedMeta.activeSkillName}`,
         type: 'MORE',
-        value: round1((speedMeta.hitRateMoreMult - 1) * 100),
+        value: round2((speedMeta.hitRateMoreMult - 1) * 100),
       });
     }
 
@@ -869,7 +869,8 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
     const reportedSpeedMore = speedMeta ? speedMeta.speedMore : speedMoreEval.moreMultiplier;
     const incMult = Math.max(0.05, 1 + reportedSpeedInc / 100);
     const unroundedMult = incMult * reportedSpeedMore;
-    const combinedMult = build.game === 'poe2' && speedMeta ? round2(unroundedMult) : unroundedMult;
+    const combinedMult =
+      build.game === 'poe2' && speedMeta && !speedMeta.skipPoe2SpeedRounding ? round2(unroundedMult) : unroundedMult;
     let useRate = effectiveBaseAps * combinedMult;
     const timingSources: Array<{ source: string; type: ModType; value: number }> = [];
     if (speedMeta?.dualWieldPerHand && useRate > 0) {

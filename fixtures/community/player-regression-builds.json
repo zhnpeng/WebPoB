@@ -317,7 +317,7 @@
         "spirit": 157,
         "effectiveHitPool": 1480,
         "maxPhysHitTaken": 1456,
-        "totalDps": 35716.85,
+        "totalDps": 27474.5,
         "fullDps": 0,
         "lifeLeechRate": 0
       }
@@ -346,7 +346,7 @@
         "spirit": 205,
         "effectiveHitPool": 2284,
         "maxPhysHitTaken": 1744,
-        "totalDps": 26089.08,
+        "totalDps": 20720.87,
         "fullDps": 0,
         "lifeLeechRate": 12.65
       }
@@ -375,7 +375,7 @@
         "spirit": 205,
         "effectiveHitPool": 2284,
         "maxPhysHitTaken": 1744,
-        "totalDps": 27263.39,
+        "totalDps": 21662.69,
         "fullDps": 0,
         "lifeLeechRate": 13.4
       }
@@ -636,8 +636,8 @@
         "spirit": 204,
         "effectiveHitPool": 14572,
         "maxPhysHitTaken": 2487,
-        "totalDps": 81680.34,
-        "fullDps": 81771.63,
+        "totalDps": 66677.83,
+        "fullDps": 66769.12,
         "lifeLeechRate": 0
       }
     },
@@ -665,8 +665,8 @@
         "spirit": 204,
         "effectiveHitPool": 21206,
         "maxPhysHitTaken": 3265,
-        "totalDps": 89848.38,
-        "fullDps": 89939.67,
+        "totalDps": 73345.61,
+        "fullDps": 73436.9,
         "lifeLeechRate": 0
       }
     },
@@ -723,8 +723,8 @@
         "spirit": 204,
         "effectiveHitPool": 19784,
         "maxPhysHitTaken": 3277,
-        "totalDps": 83842.49,
-        "fullDps": 83933.78,
+        "totalDps": 68442.85,
+        "fullDps": 68534.14,
         "lifeLeechRate": 0
       }
     },
@@ -752,8 +752,8 @@
         "spirit": 204,
         "effectiveHitPool": 22114,
         "maxPhysHitTaken": 3320,
-        "totalDps": 282285.77,
-        "fullDps": 287615.51,
+        "totalDps": 230437.36,
+        "fullDps": 235767.1,
         "lifeLeechRate": 0
       }
     },
@@ -781,8 +781,8 @@
         "spirit": 204,
         "effectiveHitPool": 25098,
         "maxPhysHitTaken": 3352,
-        "totalDps": 336834.4,
-        "fullDps": 354360.91,
+        "totalDps": 268999.7,
+        "fullDps": 286526.21,
         "lifeLeechRate": 0
       }
     },
@@ -840,7 +840,7 @@
         "effectiveHitPool": 11955,
         "maxPhysHitTaken": 3420,
         "totalDps": 21766.72,
-        "fullDps": 765302.99,
+        "fullDps": 796476.39,
         "lifeLeechRate": 0
       }
     },
@@ -897,9 +897,9 @@
         "spirit": 186,
         "effectiveHitPool": 25035,
         "maxPhysHitTaken": 3067,
-        "totalDps": 2429048.28,
+        "totalDps": 2152712.17,
         "fullDps": 0,
-        "lifeLeechRate": 148.82
+        "lifeLeechRate": 144.77
       }
     },
     {
@@ -928,6 +928,35 @@
         "maxPhysHitTaken": 7386,
         "totalDps": 906815.37,
         "fullDps": 0,
+        "lifeLeechRate": 0
+      }
+    },
+    {
+      "id": "community-poe2-gemling-low-tolerance-gas-grenade",
+      "title": "PoE 2 1.0 Gemling Legionnaire Gas Grenade Low Tolerance Poison Cloud (Issue #60)",
+      "focus": "Low Tolerance (42959) additive AilmentMagnitude INC pool & enemy PoisonStacks <= 1 threshold on Gas Grenade Poison Cloud",
+      "game": "poe2",
+      "treeVersion": "1_0",
+      "hasRawCjkItems": false,
+      "sanitizedXmlSha256": "a49b01d5595e7ee7f5f35bc541eac120511cfefcba1be7620ca5fe9de9b8d241",
+      "pobCode": "eJzdXF9vHDlyf59PQQyweREvbrLJ_uNYe5BlW9bBsnUa7-7jgprmzHTcTc6SbMlzhoDNw-JwOOAeDsg_5CEIcEmAHJJ9CQIkyOW-zPrW-y2CIntmeqQZ7cgnn3f3xZgmq1hkVf1-RbJbvvfjl3WFzqSxpVa7ffLnUR9JNdRFqca7_Y-eP_pR1v_xh717x8JNno3uN2UFPfTDHkL3_BOq5JmsdvskivrICTOW7uP5aNGnpI-GlbD2qajlbv9ImqFUwsz6SNihVMX-su9A1lWpxuiJHJdaKVEaOZcSaji7RqgWpRro4QvpDoxuprt90kdi6Moz-YkUU60G0vm2U6GK0u32n2ol--iOX8JzI2UrPJjKIchBO0L34BG50lVyt-9_kz5yRsrF4sinUbu4w2K3n68sCVriea9y0ihRrUjBkrodC8_EfaR0Ie1un0d5luAk5jTBLEtijilJOcc8SaIM8yRPM0wJTRkmWU5jnJA8TTBhCc8wzeI0woTleYpZmvEEx5QnBHOSUY5ZGicxpgnPMxzTNCKY5pykOOFRlGOSUxpjHpMkwTQhOcNxmqUUc87jBMcsyygmJGEEM05ZhgljNPf_ghJMjfOM4iSiWYppFvEIJxGPOOaMZhRzSijHNGMp5izKc5yxPMYJYynBNCOpX2ZCYQkRw5xynmCSxCBO4zTGcUphmZTyGDMSkRQTRhOKCU9SglmWpjHIg22W8wyTNMoymHDEMM1ZlOGYZFmGYxZHEY6p1yJZmmJCozTDPE5TArYSAsuPUkw4izOcRpzhOGZJjFme5-BRkoEpljHMKOURpkmaJRCTLMIxTxjDjJM8xizKYsziJE1xnNA8wxknESZxFEeYc0wyQjhmGYSJpJn3EYSVkgg0OMMsAxfzLCUMxwmnFOdpDAvMSIxpFOcp5nlOOE5TCAvlUYR5nmUEszzh4GhGUswzAuFlMYswuIDiOIpYitOMc5wQznMcR-D6POEM0imBuKQJhNjPIieQGDRJIszyOMowpRmNMEnjLMEsoSTGMeNphHmaRwlOUwgRSxnHnCeQd1nMILMgLEkMGccopbDoNKcQuhiWmqcMxxnNE8xSyMc4Bd8SRiPMCayPpxklOCZpwjHPeZxhlobUZyzBPIsohURPcJL5CEP0OCcshwE5hzAlFMc8ziLMGOQUpTAZnvuQ0ZznfXQ-pw7yNMCx00Q7TadTffqxMKVQ7uFoJIfO7vZfeY-ylKXkAr8KTuJ5nNML_Cp4mLIsjy7wq-BMTnicX-BXATJJTLl_ChFJWcT9E4SDx5zBmCEsPGVZdDGfxV5V6aFwpVbPTCHNbn9DSoRkaBPDp0TgmJAYgTlavvH5HFgkcE9Im5DtgVdatvAJG5gpJFXARcs6gUt8OrckMGevLGrZKzBTyzeczWnC81tLIp7fAncFRgqw8FQSMBR4JmAsoCVQTMBWoDePPc85AUkBcYEAA2gDMAMjeZwFjgxYhvwJLBXA50nUA7ylLY_GwMIB8oHIAmEFOgvM0ZKXp7bAKIHIWprzTBNILVBeIKmW4DxVBYILhBUoL9BWoLxAXp62AvsFHtvEgd8HWP6JqWqBrEXJbpHli12ohKHkdethKH-hKnpEtzsKhO49O5PGlIW08xaE7u05Z8rTxsl5J7LOtATjU9sD2CdsG0afSW3RC2TuPRxyLmRMyIaAwbYAeuQGrLWo8ugLuG5z1-dTSOm2lnnktQnv8zjwQwsXj_QQ8ZDTASltlfT53WZtYAzPQiErAsOEbA5cFDDQ5pJHfwBvyxihhHX2PiHfAoOFfAv8FkggsEVgtgBlD_8-KuTLBX2Xyi1-3-nEpCX0RURgRwa7NEi_PpKe5-HZU_x2qj7_urq-IGyn61O9q-vLx3a6HgMrdqHYbKcbsrej60vTlroA0q6uL2Tb6uZJvDJnKHtb6gILrOhCkezo3rtzCYX37sD23p8G7sBxwP8avCirys5PBvAwP0UUciSayh3I-qeNqEo32-1HizNDK4jKwsvOjw_QjKCdLLkgNEolTitZ7PadadqjzN7Sph_kUtu-qIbWd5RqWDWFPFSPmqp6cDyYD1KJUziQHYlSIa_S2bqAJqZ9ZKUjc3krHe38jnf7I1FZ2e94-0DWaCxr8OdUS_qp0y_L4dhIJQrZR0rU7enpQFh0MG9uD4aQ9p_NXeUxsLpmC1M8Fsbt9mnnqV0nNDnhBtIdqkK-vNKwFLtzzXyncGizTio3NrpRhW2mU22cmxi5Mv_jhRw68ILo8PBwsRJy_UKum0AhRVHNprq0Ws2Nn-uu6QdeAh17EXQ7VqUaGi2Gk1KNV9bdtftwKdOu-TYsDyvdFHp0VoLn11jdh370bIQ-9hK3YdIJ2P3a0sg19p77zj8TU23_wqJDI29s8d4dj6VbxG-L02_--a-_-c1_vPn73379f7-5glQcfxtW_e9r3GLEmVS6sfZcmLrrkpO2Aw1Cz5ZwvS4EZT0V1Tr3H_qO24iyEdOyEM6J4Qu7HkgnIIH2gsgtAWk4EdrWwjppZuuyGbrRUei_DXunRooXU21dszab70M3Og79a-3dcHnaGA23WiuLWjbezMDbIYVuQgpdIOXNl1-8_vWvX3_xi69_9eU7QMppJex0IuvZiquXjbcAkGFjrAx7kzVhfSzL8cRJJQu0D4K3EFlTOlC0rhx622usnixFbs1sLcaqHJWyEEaK9TA9mougPSPFJpzesATIeqqNqIYTUSq7wv9tD9pvu9YF82bGbKXPp9pJNVxHCYNKn6Pj0P2nAdAWpeb1z3_5zT_81-t__f0fPv-rdwCg89JNpCnVeGqklWq4srX6ZN6Jjhe9t4CoqdGVVmNZFI3xl1_rs-14LoYetHK3k3F_dGF4LzuOv_2311_84g__8p-v__e_b_9sMKqEnaw5GzyC9utPBzcE4EQbN2rWktoA-tCjxkp0G2F-T3w21Loq9LkycqjPlhl2yfJ-K4VOWrHbMW5dswFMA9fcEnzeZsP4PnYeX__dP379N7_96ne_f_P5F--AOKeVGDfyVAojzQpr-XZ0v-24BbpsXX3aGOuAqL2Blf1O24OO264_OsbTUq0J8HF5433ldwiX75D115gT1hlRTY3-SznslLiuyT0vgo4XMt-ZYvPV__zTm8-_-Op3v3rz5b-_iz3HpLRwg6BHbiILUStZrOw62m6kR8hNJHrQStwClN5T7r3vDc_7LEk_dNy1DwPpwnV0uIX2vw-drOf30fB7fh19vvKJS2PlQA61KjpfvnQ3bH6Y-e30WbhChzr3Ye9EmNLN7qKPnh7-9KOHvZPSScDMsbBWjGXvQFeFVHB6MnXvsJ5W5bB09i4ivY-sLND5RCo00w3yrCHQiTASaYM-UuVnjURSyXrWO9bWSgvipzM0mJamdHAD-Hwi0UCaKVy6jrRBhCPr12CRVrCi1jUw9cur6M78ZO_kYW_fiJEDvJ1aGG-vbirpeqtP7b39XUSj7lJY70cEziaj8iU60gXg1iBRVfpcFtA1aEZruw6MUM6Gm_a76AlEH9EIPQwf96ATcF_7bl5atG8a6-9aP5amKIeux_gHcJMPHOJ5otaN6e2wFDndOqm3E8NDGFmPwPAi4SoZDNveDiMfeDG4Q1Bg4UTCXbZQw-s8GF-N_TNTjkuY-qBUvb1ausnMOnRSqvFq5F85MbZ3PSY_NQtb2DfgZcPFDon8zAI8O7PqDHBBougDWNzDStZSOVEBVYuxRPtanUkDMV0MEXq2t0-_3T4WjREXlyX8hJSsS2lR6RPcLE6vqLQousaxbFNqHtZTaUpRwVFIuImsPKAuN3WTNHzcZu-iQe-kUfIuev4zUWun59fZA91UaF8bP99H0uhh6WbdWEW9nK7LMpITcMziMYngsRYvy7qp0ZNyJBdpta-rouu7efuj0siV9jjzcQxjIlFZjcR0WoELnb4S3mscyDc58LmwoiqF8t46k7Z3pWGD87bxSHBB-xivYPNIn_nJo8FUyqK3Q9n6tLoWibfnn2Sjf4wwbiIU2hdKadW7_LzeO4vk-kn5WSNUuTa5jhpV-krYyj6SqqkbG2QRtPm1jbWarXKFN-1QpUUBdWEEWbNX1-1wPZJGXU8fT2a2HC6dsFcUFvlUpVnc8etKN_UsSbI05GTbt8O34M6YrMQZdm2uKfxa_DBga6-sIDLWl7lSjSog7zjuKl7d9ZwIJ31Ra6895gY3RzXdFNUHjX0RSHj5a0Mlo72dt6pkO4ReJYCl75Oo4_oisDNgJbxpCYLUuztuY7BJyA8X00AqV4V2CPcAgmAtAbEEkd3ISpv9mm3y65GwtjyT6Kh0zvZWn64l4X3dGCetUOhIKCXUHDBzFOybRlZb8vAK62zt8ffHzfnVXcNjKYpJA580w8-zGbovK7ealYt6a-qLx8IiGvaTaFBp16MrXOuvmJ5PjLQTXRWtppFWN2YocVWO5MUOv5qsQU7MP6m62CE-HwfOSDV2k039D-RLJ2E1vU_WbWRrreBIgX3HGD6rKJ1dwMd6gCfRfNd6jdtItCkLPxGm0gbe-5RGWNu7_LyJsxfZeCwNvFVCh0Yrn4LzdqHg3h0dFrpapWS_LbpBNpCIrMtdmmbdPQRf2bi-XYnckL7X-JVczccn4qwUaiwWdcxPyfYOhBkL5ZqAW4HgWvpF74mE26676JEI5x64K_hYiGoVvSF94IL7xcXzSWmDMhqG4nYqkT8MnTZu4UhIlPBdMBpCFgnlqtnKOCn_ABlZNEPwaa0b5eblQxbXLXnj0ecHWv5jBjnBsw2bg4j66s9ZYMPvafUn8fetTHm3U3o5Kt-NMkU2HsJ-oCDZsAn-QUFk47nwOwqRb93tvg94XP1I1Ts4fKN6w0tFeFtQaedvRXf7QQhGKV24SyWse9_ZEQ33cUtBukEu7BK7I87_wO_qdWpHDY5IiC614g1yj2VVd6exabr3dTFrvd6ZSrRB-qDSZ9J2BPnGYbXryG0S86vp-CDdNJysOmvJN0iFjUvHOWSTT0PqLK6k_T20_7mv1agct0rhoc2YVnHR1mbaYh6HatrMJ-Kvhj379JFq6lP484psJQJXpA_tfW0tfAZs_B-phqdrFPz2MyBoaWQ1Hl2dxspjfS4NpN0YQniqdSWFmmf9BjXdfla-qjs3F19j7ZGR6meztzR3SXkbew8VvDtSQ_mWJq_qf6vV02Y0eqZsJZrxxG1rTxQTCRze1gY7cP5Flv_74bnFaJNyIYdidhjKkCyOpQkctoUmiPmSC1e_s73qXMzsAxgNXhxuN_PVIQYTqDg3V_Z64fSwnDbdOG94Z3UkjJuZ41D7jnWpus6-zJVd5bqpXAlFxIQPtWQxgPK0DweSDmg2Gl_qwwuPpQbLtvNR-O59xUnXTXdV-UiU9Vuq-i8et1VdLnLQ1DVM96hU4bPZdrkbSeVSUvkqct_oF1LdOC2O9FmpxjdebT0FYrq5m-BM-4kwQzM7kUMJ59e3czS8-NoeBJ64H5du35TuSMMHY3O63zuTxqfYokAtCk0oUeHR_36qnbR3Puzdu3P5_y_4f4zz8Y8=",
+      "expected": {
+        "classId": "Mercenary",
+        "ascendancyId": "Gemling Legionnaire",
+        "level": 100,
+        "allocatedNodes": 152,
+        "equippedItems": 11,
+        "activeWeaponSet": 1,
+        "mainSkillEn": "Gas Grenade",
+        "maxResidualCjkItemMods": 0,
+        "life": 2674,
+        "mana": 535,
+        "energyShield": 0,
+        "spirit": 214,
+        "effectiveHitPool": 28681,
+        "maxPhysHitTaken": 3581,
+        "totalDps": 331065.05,
+        "fullDps": 331065.05,
         "lifeLeechRate": 0
       }
     }

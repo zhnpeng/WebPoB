@@ -10229,4 +10229,206 @@ Ignites you inflict deal Damage 10% faster per Ignite you have inflicted Recentl
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v0974_exposure_cold_support_potent_fireball_on',
+    title: 'PoE 2 1.0.1 — Fireball + Cold Exposure support (generic InflictExposure) + Potent Exposure qualifies Config 30% Fire Exposure on Pinnacle (31% Fire Res)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+      <Gem nameSpec="Cold Exposure" level="1" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemPotentExposure" skillId="SupportPotentExposurePlayer" nameSpec="Potent Exposure" level="1" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="conditionEnemyFireExposure" boolean="true"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_exposure_on_hit_toggle_off_no_leak',
+    title: 'PoE 2 1.0.1 — Inflict Fire Exposure on Hit emits FireExposureChance (no Exposure when Config toggle is off: 50% Fire Res)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="conditionEnemyFireExposure" boolean="false"/>
+    <Input name="customMods" string="Never deal Critical Hits
+Inflict Fire Exposure on Hit"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_exposure_explicit_17_toggle_off',
+    title: 'PoE 2 1.0.1 — Explicit -17% Fire Exposure on Hit applies -8% on Pinnacle (42% Fire Res) when Config toggle is off',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="conditionEnemyFireExposure" boolean="false"/>
+    <Input name="customMods" string="Never deal Critical Hits
+Inflict Fire Exposure on Hit, applying -17% to Fire Resistance"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_exposure_explicit_17_toggle_on_upgrades_to_30',
+    title: 'PoE 2 1.0.1 — Explicit -17% Fire Exposure on Hit also qualifies Config 30% Fire Exposure when toggle is on (35% Pinnacle Fire Res)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="conditionEnemyFireExposure" boolean="true"/>
+    <Input name="customMods" string="Never deal Critical Hits
+Inflict Fire Exposure on Hit, applying -17% to Fire Resistance"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_exposure_lightning_support_potent_fireball_on',
+    title: 'PoE 2 1.0.1 — Fireball + Lightning Exposure support (generic InflictExposure) + Potent Exposure qualifies Config 30% Fire Exposure on Pinnacle (31% Fire Res)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+      <Gem nameSpec="Lightning Exposure" level="1" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemPotentExposure" skillId="SupportPotentExposurePlayer" nameSpec="Potent Exposure" level="1" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="conditionEnemyFireExposure" boolean="true"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_exposure_on_hit_toggle_on_applies_30',
+    title: 'PoE 2 1.0.1 — Inflict Fire Exposure on Hit qualifies Config 30% Fire Exposure when toggle is on (35% Pinnacle Fire Res)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="conditionEnemyFireExposure" boolean="true"/>
+    <Input name="customMods" string="Never deal Critical Hits
+Inflict Fire Exposure on Hit"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_issue60_low_tolerance_additive_at_1_stack',
+    title: 'PoE 2 1.0.1 (Issue #60) — Low Tolerance (42959) adds +60% into AilmentMagnitude INC pool when enemy PoisonStacks <= 1',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,56651,38143,43746,16460,24825,29479,50469,32701,26598,14658,22517,59644,42959,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem nameSpec="Poisonburst Arrow" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Shortbow
+Implicits: 0
+Adds 100 to 100 Physical Damage
+100% chance to Poison on Hit
+100% increased Magnitude of Poison you inflict
+Targets can be affected by +3 of your Poisons at the same time
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="None"/>
+    <Input name="multiplierPoisonOnEnemy" number="1"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_issue60_low_tolerance_disabled_at_2_stacks',
+    title: 'PoE 2 1.0.1 (Issue #60) — Low Tolerance (42959) disables when enemy PoisonStacks = 2 (> 1)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,56651,38143,43746,16460,24825,29479,50469,32701,26598,14658,22517,59644,42959,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem nameSpec="Poisonburst Arrow" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Shortbow
+Implicits: 0
+Adds 100 to 100 Physical Damage
+100% chance to Poison on Hit
+100% increased Magnitude of Poison you inflict
+Targets can be affected by +3 of your Poisons at the same time
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="None"/>
+    <Input name="multiplierPoisonOnEnemy" number="2"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );

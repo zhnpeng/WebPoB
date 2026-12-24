@@ -163,6 +163,8 @@ export interface SpeedBreakdownMeta {
   speedMore: number;
   /** Extra skill-specific hit-rate MORE multiplier (e.g. Winter Orb channelling). */
   hitRateMoreMult: number;
+  /** Whether PoE 2 Flicker / Infernal Step repeat cadence skipped 2-decimal `combinedSpeedMult` rounding. */
+  skipPoe2SpeedRounding?: boolean;
   /** Per-hand dual-wield attack speed split when MH/OH INC speed differs (e.g. Ambidexterity / MainHandSpeed / OffHandSpeed). */
   dualWieldPerHand?: DualWieldPerHandSpeedMeta;
   /** PoE 1 multi-mine throw count (`Minefield` / `Swift Assembly`) when > 1. */
@@ -1453,6 +1455,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     hitRateIncPct: hollowFormMeta ? 0 : specialSkillDmg.hitRateIncPct,
     speedMore: hollowFormMeta ? hollowFormMeta.speedMore : speedMore,
     hitRateMoreMult: hollowFormMeta ? 1 : isPoe2Flicker ? flickerSeqSpeedMult : specialSkillDmg.hitRateMoreMult,
+    ...(!hollowFormMeta && isPoe2Flicker ? { skipPoe2SpeedRounding: true } : {}),
     ...(dualWieldPerHand ? { dualWieldPerHand } : {}),
     ...(mineThrowCount > 1 ? { mineThrowCount, mineThrowRateMult } : {}),
     extraTotalTimeSec: hollowFormChannel ? 0 : extraTotalAttackTime + extraTotalCastTime,

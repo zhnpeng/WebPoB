@@ -336,7 +336,7 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
       expect(collectResidualCjkItemMods(build)).toEqual([]);
     });
 
-    it('locks PoE 2 Knight Weapon Set 2 Eviscerate DPS (2,429,048.28), life leech (148.82/s), and 0 residual CJK', () => {
+    it('locks PoE 2 Knight Weapon Set 2 Eviscerate DPS (2,152,712.17 with Ezomyte Standard curse aura), life leech (144.77/s), and 0 residual CJK', () => {
       const entry = byId.get('community-poe2-knight-agnar-weaponset2');
       expect(entry).toBeDefined();
       expect(entry!.hasRawCjkItems).toBe(true);
@@ -345,8 +345,37 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
       expect(collectResidualCjkItemMods(build)).toEqual([]);
       const calc = calculateBuild(build);
       expect(calc.offence.mainSkillName.en).toBe('Eviscerate');
-      assertMetricClose(calc.offence.totalDps, 2_429_048.28, 'knight.ws2.eviscerate.totalDps', 0.0001, 0.05);
-      assertMetricClose(calc.defence.lifeLeechRate ?? 0, 148.82, 'knight.ws2.eviscerate.lifeLeechRate', 0.001, 0.05);
+      assertMetricClose(calc.offence.totalDps, 2_152_712.17, 'knight.ws2.eviscerate.totalDps', 0.0001, 0.05);
+      assertMetricClose(calc.defence.lifeLeechRate ?? 0, 144.77, 'knight.ws2.eviscerate.lifeLeechRate', 0.001, 0.05);
+    });
+
+    it('locks PoE 2 Gemling Low Tolerance (42959) Gas Grenade additive Poison DPS (331,065.05 at <=1 stack, 261,610.84 at 2 stacks or unallocated)', () => {
+      const entry = byId.get('community-poe2-gemling-low-tolerance-gas-grenade');
+      expect(entry).toBeDefined();
+      const { build } = importBuildFromCode(entry!.pobCode);
+      expect(build.tree.allocatedNodeIds).toContain(42959);
+      const withLowTolerance = calculateBuild(build);
+      assertMetricClose(withLowTolerance.offence.totalDps ?? 0, 331_065.05, 'issue60.with42959.totalDps', 0.0001, 0.05);
+
+      const twoStacksBuild: Build = {
+        ...build,
+        config: {
+          ...build.config,
+          rawInputs: { ...(build.config.rawInputs ?? {}), multiplierPoisonOnEnemy: 2 },
+        },
+      };
+      const atTwoStacks = calculateBuild(twoStacksBuild);
+      assertMetricClose(atTwoStacks.offence.totalDps ?? 0, 261_610.84, 'issue60.twoStacks.totalDps', 0.0001, 0.05);
+
+      const unallocatedBuild: Build = {
+        ...build,
+        tree: {
+          ...build.tree,
+          allocatedNodeIds: build.tree.allocatedNodeIds.filter((id) => id !== 42959),
+        },
+      };
+      const withoutLowTolerance = calculateBuild(unallocatedBuild);
+      assertMetricClose(withoutLowTolerance.offence.totalDps ?? 0, 261_610.84, 'issue60.without42959.totalDps', 0.0001, 0.05);
     });
 
     it('locks PoE 2 Infernalist Beidat Gaze + Equipment Affinities Mana (5,521) and 0 residual CJK', () => {
