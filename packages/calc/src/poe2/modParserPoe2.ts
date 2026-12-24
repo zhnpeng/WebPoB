@@ -3093,6 +3093,16 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('LifeRegenPercent', 'BASE', Number(m[1]), src)],
   },
   {
+    pattern: /^Regenerate (\d+(?:\.\d+)?)% of (?:maximum )?Life per second (?:while|if) .+$/i,
+    build: (m, src) => {
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
+      if (tags.length > 0 && /^Regenerate \d+(?:\.\d+)?% of (?:maximum )?Life per second$/i.test(baseLine)) {
+        return [{ ...mkMod('LifeRegenPercent', 'BASE', Number(m[1]), src), tags }];
+      }
+      return [];
+    },
+  },
+  {
     pattern: /^(\d+)% (increased|reduced) Life Regeneration [Rr]ate$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);

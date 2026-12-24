@@ -10659,4 +10659,70 @@ Implicits: 0
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v0976_presence_present_ally_on',
+    title: 'PoE 2 1.0.1 — #37872 Presence Present (+35% Attack Damage while Ally in Presence) with multiplierNearbyAlly=1 (#62)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="50986,59915,7741,42500,59881,54417,49657,63526,48635,21755,19223,53166,26194,37872,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrowPlayer" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Shortbow
+Implicits: 0
+Adds 100 to 100 Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyLightningResist" number="0"/>
+    <Input name="multiplierNearbyAlly" number="1"/>
+    <Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0976_presence_present_ally_off',
+    title: 'PoE 2 1.0.1 — #37872 Presence Present (+35% Attack Damage while Ally in Presence) with multiplierNearbyAlly=0 (#62)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="50986,59915,7741,42500,59881,54417,49657,63526,48635,21755,19223,53166,26194,37872,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrowPlayer" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Shortbow
+Implicits: 0
+Adds 100 to 100 Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyLightningResist" number="0"/>
+    <Input name="multiplierNearbyAlly" number="0"/>
+    <Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );

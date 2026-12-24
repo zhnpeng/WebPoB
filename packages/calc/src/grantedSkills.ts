@@ -63,10 +63,10 @@ function importedAcidicGem(group: SkillGroup) {
 }
 
 const GRANTS_LEVEL_SKILL_RE = /^Grants\s+Skill:\s*Level\s+(\d+)\s+(.+)$/i;
-const GRANTS_LEVEL_SKILL_SUFFIX_RE = /^Grants\s+Level\s+(\d+)\s+(.+?)\s+Skill$/i;
+const GRANTS_LEVEL_SKILL_SUFFIX_RE = /^Grants\s+Level\s+(\d+)\s+(.+?)(?:\s+Skill)?$/i;
 const GRANTS_SKILL_NO_LEVEL_RE = /^Grants\s+Skill:\s*(.+)$/i;
 const TRIGGERS_LEVEL_SKILL_RE =
-  /^Triggers?\s+Level\s+(\d+)\s+([A-Za-z][A-Za-z0-9' -]{1,48}?)(?:\s+(?:on|when|while|if|every|at)\b|$)/i;
+  /^(?:\d+%\s+chance\s+to\s+)?Triggers?\s+Level\s+(\d+)\s+([A-Za-z][A-Za-z0-9' -]{1,48}?)(?:\s+(?:on|when|while|if|every|at)\b|$)/i;
 
 function cleanLine(raw: string): string {
   return normalizeStatLineToEn(

@@ -55,3 +55,4 @@ export {
   type EnemyDefensePreset,
 } from '@webpob/data';
 export * from './grantedSkills.js';
+export * from './allySummary.js';

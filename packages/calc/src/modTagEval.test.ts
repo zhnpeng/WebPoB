@@ -973,6 +973,18 @@ describe('parseConditionalSuffix', () => {
         ctx,
       ).active,
     ).toBe(true);
+    expect(
+      parseConditionalSuffix('35% increased Attack Damage while you have an Ally in your Presence'),
+    ).toEqual({
+      baseLine: '35% increased Attack Damage',
+      tags: [{ type: 'Condition', var: 'MultiplierThreshold:NearbyAlly:1' }],
+    });
+    expect(
+      parseConditionalSuffix('50% increased Mana Regeneration Rate while an Ally is in your Presence'),
+    ).toEqual({
+      baseLine: '50% increased Mana Regeneration Rate',
+      tags: [{ type: 'Condition', var: 'MultiplierThreshold:NearbyAlly:1' }],
+    });
 
     // Falcon Dive capped Accuracy PerStat (floor(10000/400) = 25 -> capped at 20 total)
     const falconMod = makeMod({

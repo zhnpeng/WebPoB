@@ -1685,8 +1685,8 @@ const SUFFIX_RULES: readonly SuffixRule[] = [
     toTag: () => ({ type: 'Condition', var: 'EnemyArmourBroken' }),
   },
   {
-    regex: /\s*(?:,\s*)?while\s+you\s+have\s+an\s+Ally\s+in\s+your\s+Presence\s*$/i,
-    toTag: () => ({ type: 'Condition', var: 'MultiplierThreshold:NearbyAlly:1|CompanionInPresence' }),
+    regex: /\s*(?:,\s*)?while\s+(?:you\s+have\s+an\s+Ally|an\s+Ally\s+is)\s+in\s+your\s+Presence\s*$/i,
+    toTag: () => ({ type: 'Condition', var: 'MultiplierThreshold:NearbyAlly:1' }),
   },
   {
     regex: /\s*(?:,\s*)?while\s+Chilled\s*$/i,
