@@ -1,7 +1,7 @@
 import { getCleanItemModLines, isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
 import type { Build, EquipmentSlotId, GameId, Item, Mod } from '@webpob/core';
-import { getBaseItemStats } from '@webpob/data';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
+import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import type { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { resolveItemEffectiveStats } from './localItem.js';
@@ -1232,6 +1232,19 @@ const GRAFTED_LIMB_RE = /^(Arm|Leg|Graft) (\d+)$/i;
 const EQUIP_JEWEL_SOCKET_RE =
   /^(Gloves|Helmet|Boots|Body Armour|Belt|Ring [123]|Amulet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
 
+function acceptsPoe2SocketJewel(parentLines: readonly string[], baseName: string): boolean {
+  for (const raw of parentLines) {
+    const line = /[\u3400-\u9fff]/.test(raw) ? normalizeStatLineToPoe2En(raw, { item: true }) : raw;
+    const required = line.match(/^You can only Socket (Sapphire|Ruby|Emerald|Diamond|Time-Lost)(?: Jewels)? in this item$/i)?.[1];
+    if (!required) continue;
+    const base = (resolveBaseItemName(baseName, 'poe2', 'Jewel') ?? baseName).trim().toLowerCase();
+    // The equipment inspector treats Time-Lost jewels as their underlying colour.
+    if (required.toLowerCase() === 'time-lost') return base.startsWith('time-lost ');
+    return base.replace(/^time-lost /, '') === required.toLowerCase();
+  }
+  return true;
+}
+
 /**
  * Extracts `(\d+)% increased Effect of Socketed (?:Abyss(?:al)? Jewels|Jewels|Items)` from a parent item
  * (e.g. `Darkness Enthroned` belt in PoE 1 & PoE 2).
@@ -1328,6 +1341,7 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
           parentItem.rawText?.match(/^(?:Sockets|插槽)[:：][ \t]*(.+)$/im)?.[1] ||
           '';
         const cleanLines = getCleanItemModLines(parentItem);
+        if (build.game === 'poe2' && !acceptsPoe2SocketJewel(cleanLines, item.baseName)) continue;
         const hasExplicitAugmentOverride = cleanLines.some(line =>
           /(?:^Has \d+ Augment Sockets?$|^Destroys all Augment Sockets\b)/i.test(line));
         let modJewelCount = 0;

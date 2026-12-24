@@ -89,4 +89,58 @@ describe('PoE 2 equipment rolls and jewel sockets', () => {
     delete build.equipped[slot as EquipmentSlotId];
     expect(collectExtraSocketedEquipment(build)).toEqual([]);
   });
+
+  const rings = [
+    ["Eshtera's Path", 'Sapphire'],
+    ["Safrin's Resolve", 'Ruby'],
+    ["Zaida's Longevity", 'Emerald'],
+  ] as const;
+  it.each(['Ring 1', 'Ring 2', 'Ring 3'])('rechecks retained jewels on %s after ring swaps and XML import', slot => {
+    const socket = slot + ' Jewel Socket 1';
+    for (const [, colour] of rings) {
+      const build = createEmptyBuild('poe2');
+      if (slot === 'Ring 3') build.tree.allocatedNodeIds.push(POE2_UNFURLED_FINGER_NODE_ID);
+      const jewel = parseItemText(['Rarity: RARE', 'Test Jewel', colour, 'Implicits: 0',
+        '+8% to Cold Resistance'].join('\n'), 'jewel', 'poe2')!;
+      equip(build, socket, jewel);
+      for (const [name, required] of rings) {
+        equip(build, slot, unique(name));
+        const withoutJewel = { ...build, equipped: { ...build.equipped } };
+        delete withoutJewel.equipped[socket as EquipmentSlotId];
+        const baseline = calculateBuild(withoutJewel).defence.coldResist;
+        for (const candidate of [build, xmlToBuild(buildToPobXml(build))]) {
+          const jewelId = candidate.equipped[socket as EquipmentSlotId]!;
+          expect(candidate.items[jewelId]?.baseName).toBe(colour);
+          expect(calculateBuild(candidate).defence.coldResist - baseline, name + ' / ' + colour)
+            .toBe(required === colour ? 8 : 0);
+        }
+      }
+    }
+  });
+
+  it.each(rings)('accepts only the matching Time-Lost colour for %s', (name, colour) => {
+    const build = createEmptyBuild('poe2');
+    equip(build, 'Ring 1', unique(name));
+    for (const [, base] of rings) {
+      const jewel = parseItemText('Rarity: RARE\nTest Jewel\nTime-Lost ' + base + '\nImplicits: 0', 'jewel', 'poe2')!;
+      equip(build, 'Ring 1 Jewel Socket 1', jewel);
+      expect(collectExtraSocketedEquipment(build)).toHaveLength(base === colour ? 1 : 0);
+    }
+  });
+
+  it.each([
+    ['此物品只能镶嵌蓝玉珠宝', '蓝玉', '红玉'],
+    ['此物品只能鑲嵌紅玉珠寶', '紅玉', '翡翠'],
+    ['You can only Socket Diamond Jewels in this item', 'Diamond', 'Emerald'],
+    ['You can only Socket Time-Lost Jewels in this item', 'Time-Lost Ruby', 'Ruby'],
+  ])('reads the active socket restriction from the modifier "%s"', (line, allowed, rejected) => {
+    const build = createEmptyBuild('poe2');
+    const parent = parseItemText('Rarity: RARE\nTest Gloves\nBurnished Gauntlets\nSockets: J\nImplicits: 0', 'gloves', 'poe2')!;
+    equip(build, 'Gloves', { ...parent, explicits: [line] });
+    const jewel = parseItemText('Rarity: RARE\nTest Jewel\nRuby\nImplicits: 0', 'jewel', 'poe2')!;
+    equip(build, 'Gloves Jewel Socket 1', { ...jewel, baseName: allowed });
+    expect(collectExtraSocketedEquipment(build)).toHaveLength(1);
+    equip(build, 'Gloves Jewel Socket 1', { ...jewel, baseName: rejected });
+    expect(collectExtraSocketedEquipment(build)).toHaveLength(0);
+  });
 });

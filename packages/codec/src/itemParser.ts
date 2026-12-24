@@ -586,9 +586,17 @@ type Poe2SocketSource = Pick<Item, 'implicits' | 'explicits' | 'runes'>;
 interface CorruptionSource {
   body: string;
   range?: number | number[];
+  affixTags?: string;
   resolved: string;
   catalyst?: string;
   catalystQuality?: number;
+}
+
+const ROLL_RANGE = /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/;
+
+function roundScaledRoll(value: number): number {
+  // Round the magnitude first so a negative half roll such as -30.5 becomes -31.
+  return Math.sign(value) * Math.floor(Math.abs(value) + 0.5 + 1e-9);
 }
 
 /** The Rune header can arrive before PoB expands the socket conversion modifier. */
@@ -1506,11 +1514,12 @@ export function parseItemText(
       const tagPrefixMatch = normalizedRangeLine.match(/^((?:\{[^}]+\}\s*)+)/);
       const tagPrefix = tagPrefixMatch ? tagPrefixMatch[1]! : '';
       const body = normalizedRangeLine.slice(tagPrefix.length);
+      const roundRoll = game === 'poe2' ? roundScaledRoll : Math.round;
       const scaleNumericValue = (rawVal: number, decimals: number, sign: string): string => {
         const factor = Math.pow(10, decimals);
         let val = rawVal;
         if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
-          val = Math.round(val * corruptedRangeScalar * factor) / factor;
+          val = roundRoll(val * corruptedRangeScalar * factor) / factor;
         }
         if (catMult !== 1) {
           val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
@@ -1584,7 +1593,7 @@ export function parseItemText(
             const maxDec = maxStr.includes('.') ? maxStr.length - maxStr.indexOf('.') - 1 : 0;
             const decimals = Math.max(minDec, maxDec);
             const factor = Math.pow(10, decimals);
-            let val = Math.round((min + (max - min) * r) * factor) / factor;
+            let val = roundRoll((min + (max - min) * r) * factor) / factor;
             if (rangeSign === '-') val = -val;
             return scaleNumericValue(val, decimals, rangeSign ?? '');
           }
@@ -1636,6 +1645,11 @@ export function parseItemText(
     if (!normalized) return null;
 
     const cleanParts = normalized.split(/\r?\n/).filter(Boolean);
+    // Keep the original roll before interpolation and scaling. Rolled clipboard
+    // annotations were stripped above and must never become editable ranges.
+    const keepSource = game === 'poe2' && !isUnscalable && cleanParts.length === 1 &&
+      !/[\u3400-\u9fff]/.test(rawLine) && (modRangeOverride !== undefined ||
+        ROLL_RANGE.test(normalizedRangeLine) || Number.isFinite(corruptedRangeScalar) || catMult !== 1);
     const resolvedModLines: ItemModLine[] = cleanParts.map((cleanLine) => {
       const isClassReq = /^Requires Class\b/i.test(cleanLine);
       const isBonded = /^Bonded:\s*/i.test(cleanLine);
@@ -1663,9 +1677,10 @@ export function parseItemText(
         ...(corruptedRangeScalar !== undefined && Number.isFinite(corruptedRangeScalar)
           ? { corruptedRange: corruptedRangeScalar }
           : {}),
-        ...(game === 'poe2' && applyCorruptedScale && cleanParts.length === 1 && !/[\u3400-\u9fff]/.test(rawLine)
+        ...(keepSource
           ? { corruptionSource: {
-              body: rawLine.replace(/\{[^}]+\}/g, '').trim(), range: modRangeOverride,
+              body: normalizedRangeLine.replace(/\{[^}]+\}/g, '').trim(), range: modRangeOverride,
+              affixTags: rawLine.match(/\{(?:prefix|suffix)\}/gi)?.join(''),
               resolved: cleanLine, catalyst, catalystQuality,
             } satisfies CorruptionSource }
           : {}),
@@ -2223,13 +2238,17 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       const catalogRoll = 'rawTaggedLine' in ml && typeof ml.rawTaggedLine === 'string';
       const source = (ml as ItemModLine & { corruptionSource?: CorruptionSource }).corruptionSource;
       let template: string | undefined;
-      if (game === 'poe2' && ml.corruptedRange !== undefined && source && source.resolved === ml.line &&
+      if (game === 'poe2' && source && !ml.unscalable && source.resolved === ml.line &&
           source.catalyst === item.catalyst && source.catalystQuality === item.catalystQuality) {
         // Desktop PoB still applies corruptedRange on {unscalable} lines.
         // Pair it only with the original base value, never the baked number.
         template = source.body;
-        t += tags + `{corruptedRange:${ml.corruptedRange}}` +
-          (source.range !== undefined ? `{range:${source.range}}` : '');
+        t += (source.affixTags ?? '') + tags;
+        if (ml.corruptedRange !== undefined) t += `{corruptedRange:${ml.corruptedRange}}`;
+        if (source.range !== undefined) {
+          const ratios = Array.isArray(source.range) ? source.range.join(',') : String(source.range);
+          t += `{range:${ratios}}`;
+        }
       } else if (!catalogRoll && ml.modTags?.some(tag => catalystTags?.includes(tag))) {
         // Keep the source marker immediately before the resolved stat.
         t = tags + '{unscalable}' + t;
@@ -2336,9 +2355,11 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   }
   if (item.catalyst) {
     lines.push(`Catalyst: ${game === 'poe2' ? canonicalizePoe2Catalyst(item.catalyst) : item.catalyst}`);
-  }
-  if (item.catalyst && item.catalystQuality !== undefined && item.catalystQuality > 0) {
-    lines.push(`CatalystQuality: ${item.catalystQuality}`);
+    // An omitted quality defaults to 20 on import, even when the user set it to zero.
+    const quality = item.catalystQuality;
+    if (quality !== undefined && (quality > 0 || (game === 'poe2' && quality === 0))) {
+      lines.push(`CatalystQuality: ${quality}`);
+    }
   }
   if (game === 'poe2') {
     const rawTokens = item.sockets
