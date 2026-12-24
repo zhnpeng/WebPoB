@@ -218,5 +218,14 @@ describe('PoE 2 1.0.1 drop-enabled uniques', () => {
       '{crafted}{range:1}Attacks Gain 20% of Damage as Extra Fire Damage',
     );
     expect(normalizeStatLineToPoe2En('{range:1}+32(25—35) to Strength')).toBe('{range:1}+32 to Strength');
+    expect(normalizeStatLineToPoe2En('{range:0,1}Adds (1—7) to (931—1117) Lightning Damage')).toBe(
+      '{range:0,1}Adds 1 to 1117 Lightning Damage',
+    );
+    expect(normalizeStatLineToPoe2En('{range:0,1}附加 (1—7) - (931—1117) 闪电伤害')).toBe(
+      '{range:0,1}Adds 1 to 1117 Lightning Damage',
+    );
+    expect(normalizeStatLineToPoe2En('{range:1,0}附加(1—7)至(931—1117)閃電傷害')).toBe(
+      '{range:1,0}Adds 7 to 931 Lightning Damage',
+    );
   });
 });

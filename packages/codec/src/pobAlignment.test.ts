@@ -257,11 +257,18 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
           'Implicits: 0',
           '{corruptedRange:1.2}+32(25—35) to Strength',
           '{corruptedRange:1.2}+(25—35) to Dexterity',
+          '{corruptedRange:1.2}Adds 10(5—15) to (25—35) Fire Damage',
+          '{corruptedRange:1.2}Adds (25—35) to 10(5—15) Cold Damage',
         ].join('\n'),
         undefined,
         'poe2',
       );
-      expect(corrupted?.explicits).toEqual(['+38 to Strength', '+36 to Dexterity']);
+      expect(corrupted?.explicits).toEqual([
+        '+38 to Strength',
+        '+36 to Dexterity',
+        'Adds 12 to 36 Fire Damage',
+        'Adds 36 to 12 Cold Damage',
+      ]);
 
       const catalyzed = parseItemText(
         [
@@ -273,11 +280,18 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
           'Implicits: 0',
           '{prefix}+32(25—35) to Strength',
           '{prefix}+(25—35) to Dexterity',
+          '{prefix}Adds 10(5—15) to (25—35) Fire Damage',
+          '{prefix}Adds (25—35) to 10(5—15) Cold Damage',
         ].join('\n'),
         undefined,
         'poe2',
       );
-      expect(catalyzed?.explicits).toEqual(['+38 to Strength', '+36 to Dexterity']);
+      expect(catalyzed?.explicits).toEqual([
+        '+38 to Strength',
+        '+36 to Dexterity',
+        'Adds 12 to 36 Fire Damage',
+        'Adds 36 to 12 Cold Damage',
+      ]);
     });
 
     it('filters inactive {variant:...} lines while preserving Implicits: N boundaries and <ModRange> indices', () => {

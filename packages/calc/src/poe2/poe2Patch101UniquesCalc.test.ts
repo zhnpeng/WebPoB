@@ -480,5 +480,18 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
 
     const explicitRoll = parse(normalizeStatLineToPoe2En('{range:1}+32(25—35) to Strength'));
     expect(explicitRoll).toContainEqual(expect.objectContaining({ name: 'Str', type: 'BASE', value: 32 }));
+
+    const multiEn = parse(normalizeStatLineToPoe2En('{range:0,1}Adds (1—7) to (931—1117) Lightning Damage'));
+    const multiCn = parse(normalizeStatLineToPoe2En('{range:0,1}附加 (1—7) - (931—1117) 闪电伤害'));
+    const multiItem = parseItemText(
+      ['Rarity: RARE', 'Test', 'Condemned Talisman', 'Implicits: 0', '{range:0,1}Adds (1—7) to (931—1117) Lightning Damage'].join('\n'),
+      undefined,
+      'poe2',
+    );
+    expect(multiItem?.explicits).toEqual(['Adds 1 to 1117 Lightning Damage']);
+    for (const mods of [multiEn, multiCn, parse(multiItem!.explicits[0]!)]) {
+      expect(mods).toContainEqual(expect.objectContaining({ name: 'LightningMin', type: 'BASE', value: 1 }));
+      expect(mods).toContainEqual(expect.objectContaining({ name: 'LightningMax', type: 'BASE', value: 1117 }));
+    }
   });
 });

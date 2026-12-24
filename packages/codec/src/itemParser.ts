@@ -1456,7 +1456,6 @@ export function parseItemText(
     // - Catalyst scaling strictly requires inline PoB `{tags:...}` / `{prefix}` / `{suffix}`
     //   (never rescaling already-baked in-game clipboard copies or advanced copy headers).
     const normalizedRangeLine = normalizeNumericRangeSeparators(stripRolledValueRanges(rawLine));
-    const hasExplicitRange = /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/.test(normalizedRangeLine);
     const corruptedRangeMatch = rawLine.match(/\{corruptedRange:([+-]?\d+(?:\.\d+)?)\}/i);
     const corruptedRangeScalar = corruptedRangeMatch ? Number(corruptedRangeMatch[1]) : undefined;
     const applyCorruptedScale =
@@ -1475,48 +1474,51 @@ export function parseItemText(
       }
     }
     let interpolated: string;
-    if ((applyCorruptedScale || catMult !== 1) && hasExplicitRange) {
+    if (applyCorruptedScale || catMult !== 1) {
+      // Scale both unrolled `(min-max)` ranges and fixed/explicitly-rolled endpoints in a single pass
+      // after stripping `{...}` tags and skipping non-scalable divisors/limits/durations.
       const ranges =
         typeof modRangeOverride === 'number' && Number.isFinite(modRangeOverride)
           ? [modRangeOverride]
           : Array.isArray(modRangeOverride) && modRangeOverride.length > 0
             ? modRangeOverride
             : [0.5];
-      let rangeIdx = 0;
-      const preScaled = normalizedRangeLine.replace(
-        /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g,
-        (_full, sign: string, minStr: string, maxStr: string) => {
-          const r = ranges[rangeIdx] ?? ranges[0] ?? 0.5;
-          rangeIdx++;
-          const min = Number(minStr);
-          const max = Number(maxStr);
-          const minDec = minStr.includes('.') ? minStr.length - minStr.indexOf('.') - 1 : 0;
-          const maxDec = maxStr.includes('.') ? maxStr.length - maxStr.indexOf('.') - 1 : 0;
-          const decimals = Math.max(minDec, maxDec);
-          const factor = Math.pow(10, decimals);
-          let val = Math.round((min + (max - min) * r) * factor) / factor;
-          if (sign === '-') val = -val;
-          if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
-            val = Math.round(val * corruptedRangeScalar * factor) / factor;
-          }
-          if (catMult !== 1) {
-            val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
-          }
-          const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
-          return sign === '+' && val > 0 ? `+${formatted}` : formatted;
-        },
-      );
-      interpolated = interpolateModRanges(preScaled, modRangeOverride);
-    } else if ((applyCorruptedScale || catMult !== 1) && !hasExplicitRange) {
-      // Fixed-value `{corruptedRange:X}` or Catalyst-tagged line without `(min-max)` ranges:
-      // strip leading `{...}` tags before scanning numbers so `{variant:1}` isn't scaled,
-      // and skip non-scalable divisors/limits/durations (`per 100`, `every 10`, `for 4 seconds`, etc.).
       const tagPrefixMatch = normalizedRangeLine.match(/^((?:\{[^}]+\}\s*)+)/);
       const tagPrefix = tagPrefixMatch ? tagPrefixMatch[1]! : '';
       const body = normalizedRangeLine.slice(tagPrefix.length);
+      let rangeIdx = 0;
       const scaledBody = body.replace(
-        /([+-]?)(\d+(?:\.\d+)?)/g,
-        (full, sign: string, numStr: string, offset: number, src: string) => {
+        /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?)(\d+(?:\.\d+)?)/g,
+        (
+          full,
+          rangeSign: string | undefined,
+          minStr: string | undefined,
+          maxStr: string | undefined,
+          numSign: string | undefined,
+          numStr: string | undefined,
+          offset: number,
+          src: string,
+        ) => {
+          if (minStr !== undefined && maxStr !== undefined) {
+            const r = ranges[rangeIdx] ?? ranges[0] ?? 0.5;
+            rangeIdx++;
+            const min = Number(minStr);
+            const max = Number(maxStr);
+            const minDec = minStr.includes('.') ? minStr.length - minStr.indexOf('.') - 1 : 0;
+            const maxDec = maxStr.includes('.') ? maxStr.length - maxStr.indexOf('.') - 1 : 0;
+            const decimals = Math.max(minDec, maxDec);
+            const factor = Math.pow(10, decimals);
+            let val = Math.round((min + (max - min) * r) * factor) / factor;
+            if (rangeSign === '-') val = -val;
+            if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
+              val = Math.round(val * corruptedRangeScalar * factor) / factor;
+            }
+            if (catMult !== 1) {
+              val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
+            }
+            const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
+            return rangeSign === '+' && val > 0 ? `+${formatted}` : formatted;
+          }
           const before = src.slice(Math.max(0, offset - 20), offset);
           const after = src.slice(offset + full.length, offset + full.length + 14);
           if (
@@ -1525,10 +1527,10 @@ export function parseItemText(
           ) {
             return full;
           }
-          const decimals = numStr.includes('.') ? numStr.length - numStr.indexOf('.') - 1 : 0;
+          const decimals = numStr!.includes('.') ? numStr!.length - numStr!.indexOf('.') - 1 : 0;
           const factor = Math.pow(10, decimals);
           let val = Number(numStr);
-          if (sign === '-') val = -val;
+          if (numSign === '-') val = -val;
           if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
             val = Math.round(val * corruptedRangeScalar * factor) / factor;
           }
@@ -1536,7 +1538,7 @@ export function parseItemText(
             val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
           }
           const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
-          return sign === '+' && val > 0 ? `+${formatted}` : formatted;
+          return numSign === '+' && val > 0 ? `+${formatted}` : formatted;
         },
       );
       interpolated = interpolateModRanges(tagPrefix + scaledBody, modRangeOverride);

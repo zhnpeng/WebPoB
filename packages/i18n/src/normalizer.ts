@@ -4379,15 +4379,24 @@ export function stripRolledValueRanges(line: string): string {
   return line.replace(/([+-]?\d+(?:\.\d+)?)[^\S\r\n]*\([+-]?\d+(?:\.\d+)?(?:\s*[-–—]\s*[+-]?\d+(?:\.\d+)?)?\)/g, '$1');
 }
 
+const POB_RANGE_TAG_RE = /\{range:([^}]+)\}/i;
+
 /**
  * Resolves Path of Building item range syntax such as
- * `{range:0.5}+(27-37)% to Chaos Resistance` -> `{range:0.5}+32% to Chaos Resistance`.
+ * `{range:0.5}+(27-37)% to Chaos Resistance` -> `{range:0.5}+32% to Chaos Resistance`
+ * and multi-range `{range:0,1}Adds (1-7) to (931-1117) Lightning Damage`.
  */
 export function interpolatePobRanges(rawLine: string): string {
   if (!rawLine.includes('(')) return rawLine;
-  const rangeTag = rawLine.match(/\{range:([0-9.]+)\}/i);
-  const ratio = rangeTag ? Math.min(1, Math.max(0, Number(rangeTag[1]))) : 0.5;
-  const effectiveRatio = Number.isFinite(ratio) ? ratio : 0.5;
+  const rangeTag = rawLine.match(POB_RANGE_TAG_RE);
+  const ratios = rangeTag
+    ? rangeTag[1]!
+        .split(',')
+        .map((s) => Number(s.trim()))
+        .filter(Number.isFinite)
+        .map((n) => Math.min(1, Math.max(0, n)))
+    : [];
+  let rangeIdx = 0;
 
   return normalizeNumericRangeSeparators(stripRolledValueRanges(rawLine)).replace(
     /\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g,
@@ -4395,6 +4404,8 @@ export function interpolatePobRanges(rawLine: string): string {
       const mn = Number(minStr);
       const mx = Number(maxStr);
       if (!Number.isFinite(mn) || !Number.isFinite(mx)) return _all;
+      const effectiveRatio = ratios[rangeIdx] ?? ratios[0] ?? 0.5;
+      rangeIdx++;
       const isFloat = minStr.includes('.') || maxStr.includes('.');
       const val = mn + (mx - mn) * effectiveRatio;
       return isFloat ? String(Math.round(val * 10) / 10) : String(Math.round(val));
@@ -4502,7 +4513,7 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
     // Attempt full multi-line template match before splitting on \r?\n
     // (so multi-line entries in CRAFT_ITEM_CLIENT_TEMPLATES and POE2_CN_FIXED_STATS match).
     if (rawLine.length <= MAX_STAT_LINE_CHARS && /[\u3400-\u9fff]/.test(rawLine)) {
-      const resolvedBlock = /\{range:[0-9.]+\}/i.test(rawLine) ? interpolatePobRanges(rawLine) : rawLine;
+      const resolvedBlock = POB_RANGE_TAG_RE.test(rawLine) ? interpolatePobRanges(rawLine) : rawLine;
       const blockTags = resolvedBlock.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
       const strippedBlock = resolvedBlock.slice(blockTags.length);
       const cleanedBlock = toSimplifiedZh(
@@ -4539,7 +4550,7 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
   }
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (/^\s*(?:#|\/\/)/.test(rawLine) || !rawLine.trim()) return rawLine;
-  const resolvedRaw = /\{range:[0-9.]+\}/i.test(rawLine) ? interpolatePobRanges(rawLine) : rawLine;
+  const resolvedRaw = POB_RANGE_TAG_RE.test(rawLine) ? interpolatePobRanges(rawLine) : rawLine;
   const tags = resolvedRaw.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
   const hasCjk = /[\u3400-\u9fff]/.test(resolvedRaw);
   const hasAugmenterWord = /增幅器/.test(toSimplifiedZh(resolvedRaw));
