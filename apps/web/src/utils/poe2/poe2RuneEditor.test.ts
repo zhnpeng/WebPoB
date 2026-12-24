@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, Item, Poe2RunesDataset } from '@webpob/core';
-import { getBaseItemStats, getSampleBuild, registerUniques, registerLocaleOverlay, getLocaleOverlay, type LocaleOverlayPack, type CompactBaseItemsPayload, registerBaseItems, registerPoe2RunesData } from '@webpob/data';
+import { getBaseItemStats, getUniquesForGame, instantiateUniqueItem, getSampleBuild, registerUniques, registerLocaleOverlay, getLocaleOverlay, type LocaleOverlayPack, type CompactBaseItemsPayload, registerBaseItems, registerPoe2RunesData } from '@webpob/data';
 import { encodeBuildToPobCode, formatItemToPobText, importBuildFromCode, parseItemText } from '@webpob/codec';
 import { calculateBuild, resolveItemEffectiveStats } from '@webpob/calc';
 import {
@@ -11,6 +11,10 @@ import {
   classifyPoe2ItemRuneCategory,
   resolvePoe2RuneCandidateKeys,
   getPoe2RuneSocketCapacity,
+  getPoe2SocketLimits,
+  setPoe2SocketCount,
+  fillPoe2Sockets,
+  getPoe2RuneKindLabel,
   applyPoe2RunesToItem,
   filterPoe2RunesForItem,
   getItemPoe2Runes,
@@ -819,6 +823,79 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
       }
     } finally {
       registerLocaleOverlay('poe2', 'zh-TW', previous ?? official);
+    }
+  });
+});
+
+describe('PoE 2 socket punching and batch actions', () => {
+  beforeAll(() => registerUniques(JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../public/data/poe2-uniques.json'), 'utf8'))));
+  const unique = (name: string) => instantiateUniqueItem('poe2', getUniquesForGame('poe2').find(u => u.en === name)!);
+
+  it.each([
+    ['Morior Invictus', 4], ['Darkness Enthroned', 2], ["Serle's Grit", 3], ["Runeseeker's Call", 5],
+    ["Atziri's Splendour", 6], ['The Bringer of Rain', 4], ['Greymake', 4], ['Tabula Rasa', 0],
+  ] as const)('separates inherent and Vaal sockets on %s, including headerless imports', (name, count) => {
+    const item = { ...unique(name), sockets: undefined, socketCount: undefined, rawText: undefined };
+    const slot = item.slotType;
+    expect(isPoe2RuneSocketableSlot(slot, item)).toBe(count > 0);
+    expect(getPoe2SocketLimits(slot, item)).toMatchObject({ baseArtificerMax: count,
+      corruptedMax: count ? Math.min(6, count + 1) : 0 });
+    const punched = setPoe2SocketCount(item, slot, count + 1);
+    if (count === 0 || count === 6) { expect(punched).toBe(item); return; }
+    expect(punched.corrupted).toBe(true);
+    expect(punched.rawText).toContain('Sockets: ' + Array(count + 1).fill('S').join(' '));
+    if (count < 5) {
+      const double = setPoe2SocketCount(punched, slot, count + 2);
+      expect(double.doubleCorrupted).toBe(true);
+      expect(getPoe2SocketLimits(slot, double).corruptedMax).toBe(count + 2);
+      expect(double.rawText).toContain('Twice Corrupted');
+    }
+  });
+
+  it('adds a Vaal augment next to an independent Bejewelled socket', () => {
+    const sword: Item = { ...unique('Morior Invictus'), name: 'Blade', slotType: 'Weapon 1', sockets: undefined,
+      baseName: 'Primordial Blade', rawText: undefined, socketCount: undefined };
+    const punched = setPoe2SocketCount(sword, 'Weapon 1', 2);
+    expect(punched).toMatchObject({ corrupted: true, jewelSocketCount: 1, socketCount: 2 });
+    expect(punched.rawText).toContain('Sockets: S S J');
+  });
+
+  it('combines helmet and body effects and limits duplicates on Soul Core-only items', () => {
+    const chest = unique("Atziri's Splendour");
+    const options = filterPoe2RunesForItem('Body Armour', chest, '', 'zh-CN');
+    expect(options.length).toBeGreaterThan(0);
+    expect(options.every(c => c.kind === 'SoulCore')).toBe(true);
+    const thesis = options.find(c => c.name === "Guatelitzi's Thesis")!;
+    expect(thesis.lines).toHaveLength(2);
+    const one = addPoe2RuneToItem(chest, 'Body Armour', thesis.name);
+    expect(addPoe2RuneToItem(one, 'Body Armour', thesis.name)).toBe(one);
+    expect(fillPoe2Sockets(one, 'Body Armour', thesis.name, true)).toBe(one);
+    expect(addPoe2RuneToItem(chest, 'Body Armour', 'Iron Rune')).toBe(chest);
+    const call = unique("Runeseeker's Call");
+    const onlyRunes = filterPoe2RunesForItem(call.slotType, call, '', 'en');
+    expect(onlyRunes.length).toBeGreaterThan(0);
+    expect(onlyRunes.every(c => c.kind === 'Rune')).toBe(true);
+  });
+
+  it('fills empty slots or overwrites all, protects occupied sockets, and clears without losing punched holes', () => {
+    const chest = unique('Morior Invictus');
+    const one = addPoe2RuneToItem(chest, 'Body Armour', 'Iron Rune');
+    const filled = fillPoe2Sockets(one, 'Body Armour', 'Body Rune', false);
+    expect(filled.runes).toEqual(['Iron Rune', 'Body Rune', 'Body Rune', 'Body Rune']);
+    expect(setPoe2SocketCount(filled, 'Body Armour', 3)).toBe(filled);
+    const all = fillPoe2Sockets(filled, 'Body Armour', 'Iron Rune', true);
+    expect(all.runes).toEqual(Array(4).fill('Iron Rune'));
+    const cleared = applyPoe2RunesToItem(all, 'Body Armour', []);
+    expect(cleared.runes).toBeUndefined();
+    expect(cleared.sockets).toBe('S S S S');
+  });
+
+  it('supports localized kinds and aliases', () => {
+    expect(getPoe2RuneKindLabel('Idol', 'zh-CN')).toEqual('雕像');
+    expect(getPoe2RuneKindLabel('AbyssalEye', 'zh-TW')).toEqual('深淵之眼');
+    const body = unique('Morior Invictus');
+    for (const alias of ['魂核', '灵核', '神像', '魔偶', '魔符', 'talisman']) {
+      expect(filterPoe2RunesForItem('Body Armour', body, alias, 'zh-CN').length, alias).toBeGreaterThan(0);
     }
   });
 });

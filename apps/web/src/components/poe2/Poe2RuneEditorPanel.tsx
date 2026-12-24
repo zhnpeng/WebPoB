@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Gem, Plus, RefreshCw, Search, X } from 'lucide-react';
 import type { EquipmentSlotId, Item } from '@webpob/core';
 import { getPoe2RunesData, loadOfficialPoe2Runes } from '@webpob/data';
-import { localizeStatLine, uiText } from '@webpob/i18n';
+import { localizeStatLine, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import {
   addPoe2RuneToItem,
@@ -10,7 +10,11 @@ import {
   getItemPoe2Runes,
   getLocalizedPoe2RuneName,
   getPoe2RuneKindLabel,
-  getPoe2RuneSocketCapacity,
+  getPoe2SocketLimits,
+  applyPoe2RunesToItem,
+  fillPoe2Sockets,
+  setPoe2SocketCount,
+  resolveCanonicalPoe2RuneName,
   isPoe2RuneSocketableSlot,
   removePoe2RuneFromItem,
   replacePoe2RuneOnItem,
@@ -24,7 +28,7 @@ interface Poe2RuneEditorPanelProps {
   onStatus?: (msg: { ok: boolean; text: string }) => void;
 }
 
-const KIND_FILTERS: ReadonlyArray<'ALL' | Poe2RuneKind> = ['ALL', 'Rune', 'SoulCore', 'Idol'];
+const KIND_FILTERS: ReadonlyArray<'ALL' | Poe2RuneKind> = ['ALL', 'Rune', 'SoulCore', 'Idol', 'AbyssalEye', 'CongealedMist'];
 
 export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPanelProps) {
   const { locale, updateItem, treeRevision } = useWebPobStore();
@@ -59,15 +63,15 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
   }, [datasetRev]);
 
   const socketedRunes = useMemo(() => getItemPoe2Runes(item), [item]);
-  const { currentSockets, maxSockets } = useMemo(
-    () => getPoe2RuneSocketCapacity(slot, item),
+  const { currentSockets, baseArtificerMax } = useMemo(
+    () => getPoe2SocketLimits(slot, item),
     [slot, item, treeRevision],
   );
 
   const candidates = useMemo(
     () =>
       pickerOpen
-        ? filterPoe2RunesForItem(slot, item, search, locale, dataset, kindFilter).slice(0, 60)
+        ? filterPoe2RunesForItem(slot, item, search, locale, dataset, kindFilter)
         : [],
     [pickerOpen, slot, item, search, locale, dataset, kindFilter],
   );
@@ -77,10 +81,12 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
   }
 
   const handleSelectRune = (canonicalName: string) => {
+    const target = !item.sockets && currentSockets > 1 ? setPoe2SocketCount(item, slot, currentSockets) : item;
     const updated =
       replaceIdx !== null
-        ? replacePoe2RuneOnItem(item, slot, replaceIdx, canonicalName, dataset)
-        : addPoe2RuneToItem(item, slot, canonicalName, dataset);
+        ? replacePoe2RuneOnItem(target, slot, replaceIdx, canonicalName, dataset)
+        : addPoe2RuneToItem(target, slot, canonicalName, dataset);
+    if (updated === target) return;
     updateItem(updated);
     const localized = getLocalizedPoe2RuneName(canonicalName, locale);
     onStatus?.({
@@ -90,9 +96,9 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
           ? uiText(locale, `已替换符文插槽 #${replaceIdx + 1} 为 ${localized}`, `Replaced rune socket #${replaceIdx + 1} with ${localized}`)
           : uiText(locale, `已镶嵌 ${localized}`, `Socketed ${localized}`),
     });
-    setPickerOpen(false);
+    const filled = getItemPoe2Runes(updated).length;
+    setPickerOpen(filled < getPoe2SocketLimits(slot, updated).currentSockets);
     setReplaceIdx(null);
-    setSearch('');
   };
 
   const handleRemoveRune = (idx: number) => {
@@ -109,7 +115,20 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
     });
   };
 
-  const canAddMore = socketedRunes.length < maxSockets;
+  const canAddMore = socketedRunes.length < currentSockets;
+  const punched = item.sockets || item.socketCount !== undefined ? currentSockets : socketedRunes.length;
+  const punch = (count: number) => updateItem(setPoe2SocketCount(item, slot, count));
+  const button = 'rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-40';
+  const clear = () => {
+    updateItem(applyPoe2RunesToItem(item, slot, [], dataset));
+    setReplaceIdx(null);
+    setPickerOpen(false);
+  };
+  const fill = (name: string, all: boolean) => {
+    updateItem(fillPoe2Sockets(item, slot, name, all, dataset));
+    setReplaceIdx(null);
+    setPickerOpen(false);
+  };
 
   return (
     <div
@@ -119,11 +138,13 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
           <Gem className="w-3.5 h-3.5 shrink-0" />
-          <span>{uiText(locale, '符文 / 灵魂核心', 'Runes / Soul Cores')}</span>
+          <span>{t(locale, 'socket.title')}</span>
           <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200">
             {socketedRunes.length}/{Math.max(currentSockets, socketedRunes.length)}
           </span>
         </div>
+        {socketedRunes.length > 0 && <button type="button" className={button} onClick={clear}
+          data-testid="poe2-rune-clear-all">{t(locale, 'socket.clear')}</button>}
         <button
           type="button"
           data-testid="poe2-rune-add-btn"
@@ -142,6 +163,26 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
           {uiText(locale, '镶嵌符文 / 灵魂核心', 'Socket Rune / Soul Core')}
         </button>
       </div>
+
+      {baseArtificerMax > 0 && <div className="flex flex-wrap items-center gap-1.5">
+        {Array.from({ length: currentSockets }, (_, idx) => (
+          <button type="button" key={idx} className={button + (idx >= baseArtificerMax ? ' !border-rose-400 text-rose-200' : '')}
+            aria-pressed={pickerOpen && idx === (replaceIdx ?? socketedRunes.length)}
+            onClick={() => { setReplaceIdx(idx < socketedRunes.length ? idx : null); setPickerOpen(true); }}>
+            {socketedRunes[idx] ? '●' : '○'} {t(locale, 'socket.slot')} {idx + 1}
+          </button>
+        ))}
+        {punched < baseArtificerMax && <button type="button" className={button} onClick={() => punch(punched + 1)}>
+          + {t(locale, 'socket.punch')}
+        </button>}
+        <button type="button" className={button} data-testid="poe2-artificer-max" disabled={currentSockets > baseArtificerMax}
+          onClick={() => punch(baseArtificerMax)}>{t(locale, 'socket.max')}</button>
+        {currentSockets < Math.min(6, baseArtificerMax + 2) && !item.sanctified &&
+          <button type="button" className={button + ' !border-rose-400/50 !text-rose-200'} data-testid="poe2-vaal-socket"
+            onClick={() => punch(Math.max(baseArtificerMax, currentSockets) + 1)}>{t(locale, 'socket.vaal')}</button>}
+        {currentSockets > baseArtificerMax && <button type="button" className={button} disabled={!canAddMore}
+          aria-label={t(locale, 'socket.remove')} title={t(locale, 'socket.remove')} onClick={() => punch(currentSockets - 1)}>−</button>}
+      </div>}
 
       {/* Socketed Runes List */}
       {socketedRunes.length > 0 ? (
@@ -197,7 +238,7 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
                   )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <button
+                  {baseArtificerMax > 0 && <button
                     type="button"
                     onClick={() => {
                       setReplaceIdx(idx);
@@ -208,7 +249,7 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
                   >
                     <RefreshCw className="w-2.5 h-2.5" />
                     {uiText(locale, '替换', 'Swap')}
-                  </button>
+                  </button>}
                   <button
                     type="button"
                     data-testid={`poe2-rune-remove-${idx}`}
@@ -288,12 +329,14 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
 
           <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
             {candidates.map((cand) => (
+              <div key={cand.name} className="min-w-0">
               <button
-                key={cand.name}
+                disabled={(cand.limit === 1 && socketedRunes.some((r, i) => i !== replaceIdx && resolveCanonicalPoe2RuneName(r, dataset) === cand.name)) ||
+                  (cand.name === "Cadigan's Epiphany" && socketedRunes.length > (replaceIdx === null ? 0 : 1))}
                 type="button"
                 data-testid={`poe2-rune-option-${cand.name}`}
                 onClick={() => handleSelectRune(cand.name)}
-                className="w-full text-left rounded bg-[#12192a] hover:bg-[#1a243b] border border-[#24304a] hover:border-cyan-400/50 px-2.5 py-1.5 transition cursor-pointer"
+                className="disabled:opacity-40 w-full text-left rounded bg-[#12192a] hover:bg-[#1a243b] border border-[#24304a] hover:border-cyan-400/50 px-2.5 py-1.5 transition cursor-pointer"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-cyan-200 truncate">
@@ -301,6 +344,7 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
                   </span>
                   <span className="text-[10px] px-1 rounded bg-slate-800/90 text-slate-300 shrink-0">
                     {getPoe2RuneKindLabel(cand.kind, locale)}
+                    {cand.limit === 1 && <span className="ml-1 text-amber-300">{t(locale, 'socket.limit')}</span>}
                   </span>
                 </div>
                 {cand.lines.length > 0 && (
@@ -314,6 +358,11 @@ export function Poe2RuneEditorPanel({ slot, item, onStatus }: Poe2RuneEditorPane
                   </div>
                 )}
               </button>
+              {cand.limit !== 1 && currentSockets > 1 && <div className="flex flex-wrap gap-1 my-1">
+                <button type="button" className={button} disabled={!canAddMore} onClick={() => fill(cand.name, false)}>{t(locale, 'socket.empty')}</button>
+                <button type="button" className={button} onClick={() => fill(cand.name, true)}>{t(locale, 'socket.all')}</button>
+              </div>}
+              </div>
             ))}
             {candidates.length === 0 && (
               <div className="text-center text-xs text-zinc-500 py-3">

@@ -2,6 +2,7 @@ import type { GameId, Item } from '@webpob/core';
 import { formatItemToPobText } from '@webpob/codec';
 import {
   getBaseItemStats,
+  instantiateUniqueItem,
   getUniquesForGame,
   lookupUniqueNameEnFromZh,
   type CompactUniqueEntry,
@@ -13,6 +14,8 @@ import {
   type BaseImplicitVariantOption,
 } from '../rareWorkbench';
 
+import { uniqueRolls, saveUnique } from './uniqueWorkbench';
+
 const normalizeLine = (line: string): string =>
   line.replace(/\{[^}]+\}/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -23,6 +26,7 @@ const variantLines = (variant: CompactUniqueVariant): string[] =>
   [...(variant.i ?? []), ...(variant.e ?? [])].map(normalizeLine).filter(Boolean);
 
 function inferVariantFromItemLines(item: Item, variants: CompactUniqueVariant[]): CompactUniqueVariant | undefined {
+  if (!variants.length) return undefined;
   const itemLines = new Set([...item.implicits, ...item.explicits].map(normalizeLine).filter(Boolean));
   if (itemLines.size === 0) return undefined;
 
@@ -71,14 +75,21 @@ export function getUniqueVariantOptions(
       candidate.en.toLowerCase() === canonicalEn.toLowerCase() ||
       candidate.en.toLowerCase() === item.name.toLowerCase(),
   );
-  const variants = entry?.variants ?? [];
+  const variants = [...(entry?.variants ?? [])];
+  if (game === 'poe2' && entry?.legacyVersions?.length) {
+    if (!variants.length) variants.push({ ...entry, id: 'current', en: 'Current', zh: '当前版本', zhTw: '目前版本' });
+    for (const version of entry.legacyVersions) {
+      const before = version.en.replace(/^Pre /, '');
+      variants.push({ ...version, zh: version.zh ?? before + ' 之前', zhTw: version.zhTw ?? before + ' 之前' });
+    }
+  }
   if (!entry || variants.length <= 1) return null;
   const metaIndex = item.selectedVariant ?? item.variant;
   const fromMeta =
     metaIndex !== undefined && Number.isInteger(metaIndex) && metaIndex >= 1 && metaIndex <= variants.length
       ? variants[metaIndex - 1]
       : undefined;
-  const matched = fromMeta ?? inferVariantFromItemLines(item, variants);
+  const matched = fromMeta ?? inferVariantFromItemLines(item, entry.variants ?? []) ?? inferVariantFromItemLines(item, variants);
   return { entry, currentVariantId: matched?.id, variants };
 }
 
@@ -87,6 +98,21 @@ export function applyUniqueVariantToItem(game: GameId, item: Item, variantId: st
   const variant = state?.variants.find((candidate) => candidate.id === variantId);
   if (!variant) return item;
   const index = state!.variants.indexOf(variant) + 1;
+  if (game === 'poe2') {
+    const entry = state!.entry;
+    const fresh = instantiateUniqueItem(game, entry, item.quality, variantId === 'current' ? undefined : variantId);
+    const previous = uniqueRolls(item);
+    const keepBase = !variant.i && !fresh.implicits.length && !entry.legacyVersions?.some(v => v.id === variantId);
+    const retained = previous.filter(r => r.implicit && (keepBase || r.anoint || r.enchant || r.rune));
+    const rows = [...uniqueRolls(fresh, { ...entry, ...variant, modTags: variant.modTags ?? entry.modTags }), ...retained];
+    const changedBase = fresh.baseName !== item.baseName;
+    return saveUnique({
+      ...item, variant: index, selectedVariant: index, variantAlts: fresh.variantAlts,
+      ...(changedBase ? { baseName: fresh.baseName, baseNameZh: fresh.baseNameZh, baseNameZhTw: fresh.baseNameZhTw,
+        baseTypeId: undefined, weaponStats: fresh.weaponStats, armourStats: fresh.armourStats } : {}),
+      implicits: fresh.implicits, explicits: fresh.explicits, rawText: undefined,
+    }, rows);
+  }
   const next: Item = {
     ...item,
     implicits: [...(variant.i ?? item.implicits)],
@@ -133,6 +159,7 @@ export function applyBaseImplicitVariantToItem(
   });
   if (!replaced) implicits.push(replacement);
   const next: Item = { ...item, implicits };
+  if (game === 'poe2' && item.rarity === 'UNIQUE') return saveUnique(next);
   next.rawText = formatItemToPobText(next, game);
   return next;
 }

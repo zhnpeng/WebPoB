@@ -70,6 +70,7 @@ export interface RareWorkbenchPanelProps {
   allBases: Array<{ name: string; entry: BaseItemStatsEntry }>;
   onEquipped: (item: Item, slot: EquipmentSlotId) => void;
   equippedItem?: Item;
+  onOpenUnique?: () => void;
   defaultOpen?: boolean;
   loadEquippedRequest?: LoadEquippedRequest | null;
   onLoadEquippedHandled?: (id: number) => void;
@@ -125,6 +126,7 @@ export function RareWorkbenchPanel({
   allBases,
   onEquipped,
   equippedItem,
+  onOpenUnique,
   defaultOpen = true,
   loadEquippedRequest,
   onLoadEquippedHandled,
@@ -319,6 +321,7 @@ export function RareWorkbenchPanel({
 
   const loadEquipped = () => {
     if (!equippedItem) return;
+    if (build.game === 'poe2' && equippedItem.rarity === 'UNIQUE') return onOpenUnique?.();
     const baseEntry = resolveWorkbenchBaseEntry(equippedItem, allBases, selectedSlot, build.game);
     const loaded = loadEquippedItemIntoWorkbench(equippedItem, build.game, selectedSlot, baseEntry);
     const variantOptions = extractBaseImplicitVariants(baseEntry?.implicit).variants;
@@ -1021,9 +1024,10 @@ export function RareWorkbenchPanel({
               type="button"
               data-testid="workbench-load-equipped-btn"
               className={buttonClass}
+              disabled={build.game === 'poe2' && equippedItem.rarity === 'UNIQUE' && !onOpenUnique}
               onClick={loadEquipped}
             >
-              {text('载入当前装备', 'Load Equipped', '載入目前裝備')}
+              {build.game === 'poe2' && equippedItem.rarity === 'UNIQUE' ? text('传奇定制与腐化', 'Unique customization & corruption', '傳奇定製與腐化') : text('载入当前装备', 'Load Equipped', '載入目前裝備')}
             </button>
           )}
           <button

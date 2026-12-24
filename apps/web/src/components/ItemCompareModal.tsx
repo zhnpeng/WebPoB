@@ -9,7 +9,9 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { getDisplayItemModEntries, stripItemModTags, type EquipmentSlotId, type GameId, type Item, type ItemRarity, type Locale } from '@webpob/core';
+import { ItemStatusBadges, ModBadges } from './poe2/UniqueWorkbenchPanel';
+import { itemDisplayRows } from '../utils/poe2/uniqueWorkbench';
+import { type EquipmentSlotId, type GameId, type Item, type ItemRarity, type Locale } from '@webpob/core';
 import { baseMatchesEquipmentSlot, getLocalizedBaseName, listBaseItemsForGame, resolveBaseItemName } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
@@ -543,6 +545,7 @@ export function ItemCompareModal({
                         {rarityLabel[equippedItem.rarity]}
                       </span>
                     </div>
+                    <ItemStatusBadges item={equippedItem} locale={locale} />
                     <div className="text-xs text-zinc-400">{displayItem(equippedItem).subtitle}</div>
                     <div className="text-[11px] font-mono text-zinc-400">
                       {l('品质', 'Quality')} {equippedItem.quality}%
@@ -558,19 +561,19 @@ export function ItemCompareModal({
                 </div>
                 {equippedItem.implicits.length > 0 && (
                   <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
-                    {getDisplayItemModEntries(equippedItem.implicits, equippedItem.variant).map((entry, i) => (
-                      <div key={i}>{localizeStatLine(entry.text, locale, build.game)}</div>
+                    {itemDisplayRows(equippedItem, true).map((entry, i) => (
+                      <div key={i}><ModBadges entry={entry} locale={locale} />{localizeStatLine(entry.text, locale, build.game)}</div>
                     ))}
                   </div>
                 )}
                 {equippedItem.explicits.length > 0 && (
                   <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
-                    {getDisplayItemModEntries(equippedItem.explicits, equippedItem.variant).map((entry, i) => (
+                    {itemDisplayRows(equippedItem, false).map((entry, i) => (
                       <div
                         key={i}
                         className={entry.isCrafted ? 'text-cyan-300' : entry.isFractured ? 'text-amber-300' : ''}
                       >
-                        {localizeStatLine(entry.text, locale, build.game)}
+                        <ModBadges entry={entry} locale={locale} />{localizeStatLine(entry.text, locale, build.game)}
                       </div>
                     ))}
                   </div>
@@ -724,6 +727,7 @@ export function ItemCompareModal({
                   <div className="text-[10px] uppercase tracking-wide text-zinc-400">
                     {uiText(locale, '候选装备预览', 'Candidate Preview', '候選裝備預覽')}
                   </div>
+                  <ItemStatusBadges item={candidate} locale={locale} />
                   <StatSummary
                     locale={locale}
                     armourStats={candidateResolved.armourStats}
@@ -733,21 +737,15 @@ export function ItemCompareModal({
               </div>
               {splitLines(draft.implicits).length > 0 && (
                 <div className="border-t border-[#232838] pt-1.5 space-y-0.5 text-[11px] text-sky-300">
-                  {splitLines(draft.implicits)
-                    .map(stripItemModTags)
-                    .filter(Boolean)
-                    .map((line, i) => (
-                      <div key={i}>{localizeStatLine(line, locale, build.game)}</div>
+                  {itemDisplayRows(candidate, true).map((entry, i) => (
+                      <div key={i}><ModBadges entry={entry} locale={locale} />{localizeStatLine(entry.text, locale, build.game)}</div>
                     ))}
                 </div>
               )}
               <div className="border-t border-[#232838] pt-1.5 space-y-0.5 text-[11px] text-indigo-200">
                 {splitLines(draft.explicits).length > 0 ? (
-                  splitLines(draft.explicits)
-                    .map(stripItemModTags)
-                    .filter(Boolean)
-                    .map((line, i) => (
-                      <div key={i}>{localizeStatLine(line, locale, build.game)}</div>
+                  itemDisplayRows(candidate, false).map((entry, i) => (
+                      <div key={i}><ModBadges entry={entry} locale={locale} />{localizeStatLine(entry.text, locale, build.game)}</div>
                     ))
                 ) : (
                   <div className="text-zinc-500 italic">

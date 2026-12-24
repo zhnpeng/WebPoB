@@ -1,4 +1,5 @@
-import { getPoe2ItemSockets } from './poe2ItemSockets';
+import { formatItemToPobText } from '@webpob/codec';
+import { convertsAugmentsToJewel, getPoe2ItemSockets, uniqueSocketLayout } from './poe2ItemSockets';
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
 import { getBaseItemStats, getLocaleOverlay, getLocalizedBaseName, getLocalizedUniqueName, lookupPoe2LegacyRuneName, POE2_RUNE_ZH_CN_NAMES, lookupUniqueNameZh, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
@@ -668,7 +669,7 @@ export function getPoe2RuneKindLabel(kind: Poe2RuneKind, locale: Locale): string
     kind === 'SoulCore'
       ? '灵魂核心'
       : kind === 'Idol'
-        ? '神像'
+        ? '雕像'
         : kind === 'AbyssalEye'
           ? '深渊之眼'
           : kind === 'CongealedMist'
@@ -705,7 +706,7 @@ function extractImpersonatedRuneSlotKey(item: Item): string | null {
   for (const raw of [...item.implicits, ...item.explicits]) {
     const line = stripTags(raw);
     const m = line.match(
-      /gains bonuses from Socketed Items as though it (?:was|were) (?:a |an )?(Body Armour|Helmet|Gloves|Boots|Tower Shield|Crest Shield|Shield|Buckler|Targe|Focus|Wand|Staff|Sceptre|Bow|Crossbow|Quarterstaff|Spear|Talisman|Flail|One Hand Mace|Two Hand Mace|One Hand Sword|Two Hand Sword|Sword|Dagger|Trap|Martial Weapon|Weapon)\b/i,
+      /gains bonuses from Socketed (?:Items|Runes|Soul Cores) as though it (?:was|were) (?:also )?(?:a |an )?([^.\n]+)/i,
     );
     if (m) return m[1]!.trim().toLowerCase();
   }
@@ -864,11 +865,7 @@ export function isPoe2RuneSocketableSlot(
   item?: Item | null,
 ): boolean {
   if (!item) return false;
-  if (item.runes && item.runes.length > 0) return true;
-  if (item.sockets && /\bS\b/i.test(item.sockets.replace(/-/g, ' '))) return true;
-  if (!SOCKETABLE_BASE_SLOTS.has(slot)) return false;
-  if (/\bquiver\b/i.test(item.baseName)) return false;
-  return true;
+  return getPoe2SocketLimits(slot, item).baseArtificerMax > 0 || getItemPoe2Runes(item).length > 0;
 }
 
 export function getItemPoe2Runes(item: Item | undefined | null): string[] {
@@ -887,24 +884,67 @@ export function getItemPoe2Runes(item: Item | undefined | null): string[] {
   return out;
 }
 
-export function getPoe2RuneSocketCapacity(
-  slot: EquipmentSlotId | string,
-  item: Item,
-): { currentSockets: number; maxSockets: number } {
-  const currentRunes = getItemPoe2Runes(item);
-  const { catalogBase, explicitS, modAugments, jewelSocketCount } = getPoe2ItemSockets(item);
-  if (modAugments === 0 && !explicitS && !currentRunes.length) {
-    return { currentSockets: 0, maxSockets: 0 };
-  }
+/** Punching is explicit. Imported sockets remain usable even above normal limits. */
+export function getPoe2SocketLimits(slot: string, item: Item) {
+  const runes = getItemPoe2Runes(item);
+  const { catalogBase, sockets, explicitS, modAugments, jewelSocketCount } = getPoe2ItemSockets(item);
+  const inherent = uniqueSocketLayout(item)?.match(/S/g)?.length;
+  const impersonated = extractImpersonatedRuneSlotKey(item);
+  const jewelOnly = jewelSocketCount > 0 && !explicitS && !modAugments &&
+    (Boolean(sockets) || !catalogBase?.jewelSocketLimit);
+  const disabled = modAugments === 0 || jewelOnly ||
+    (!inherent && !modAugments && !explicitS && !impersonated && !runes.length &&
+      (!SOCKETABLE_BASE_SLOTS.has(slot) || /\bquiver\b/i.test(item.baseName)));
+  if (disabled) return { currentSockets: 0, maxSockets: 0, baseArtificerMax: 0, corruptedMax: 0 };
   const weapon = item.weaponStats ?? catalogBase?.weapon;
-  const typeHint = catalogBase?.itemType ?? (weapon || item.armourStats || catalogBase?.armour ? '' : item.baseName);
-  const isTwoHand = weapon?.twoHanded
-    ?? /\b(?:bow|crossbow|quarterstaff|warstaff|two hand|staff|staves)\b/i.test(typeHint);
-  const defaultCurrent = jewelSocketCount ? catalogBase?.socketLimit ?? 1 : slot === 'Body Armour' || isTwoHand ? 2 : 1;
-  const defaultMax = jewelSocketCount ? 1 : defaultCurrent + 1;
-  const currentSockets = Math.max(explicitS || (modAugments ?? item.socketCount ?? defaultCurrent), currentRunes.length);
-  const maxSockets = Math.max(currentSockets, catalogBase?.socketLimit ?? defaultMax);
+  const type = catalogBase?.itemType ?? item.baseName;
+  const twoHand = weapon?.twoHanded || /\b(?:bow|crossbow|quarterstaff|warstaff|two hand|staff|staves)\b/i.test(type);
+  const standard = catalogBase?.jewelSocketLimit || jewelSocketCount ? 1 :
+    /Exceptional/i.test(item.baseName) || catalogBase?.craftTags?.includes('exceptional') ? 3 :
+    slot === 'Body Armour' || twoHand || (slot === 'Belt' && impersonated) ? 2 : 1;
+  const baseArtificerMax = Math.min(6, modAugments ?? inherent ?? standard);
+  const corruptedMax = Math.min(6, baseArtificerMax + (item.doubleCorrupted ? 2 : 1));
+  const currentSockets = Math.max(explicitS || (modAugments ?? item.socketCount ?? baseArtificerMax), runes.length);
+  const maxSockets = Math.max(currentSockets, item.corrupted || item.doubleCorrupted ? corruptedMax :
+    inherent ?? catalogBase?.socketLimit ?? (jewelSocketCount ? 1 : corruptedMax));
+  return { currentSockets, maxSockets, baseArtificerMax, corruptedMax };
+}
+
+/** Compatibility projection used by existing import and rune replacement callers. */
+export function getPoe2RuneSocketCapacity(slot: string, item: Item) {
+  const { currentSockets, maxSockets } = getPoe2SocketLimits(slot, item);
   return { currentSockets, maxSockets };
+}
+
+export function setPoe2SocketCount(item: Item, slot: string, count: number): Item {
+  const { baseArtificerMax } = getPoe2SocketLimits(slot, item);
+  if (!baseArtificerMax || !Number.isInteger(count) || count < Math.max(1, getItemPoe2Runes(item).length) ||
+      count > Math.min(6, baseArtificerMax + 2) || (count > baseArtificerMax && item.sanctified)) return item;
+  const extra = count - baseArtificerMax;
+  const { jewelSocketCount } = getPoe2ItemSockets(item);
+  const updated = {
+    ...item, sockets: Array<string>(count).fill('S').join(' '), socketCount: count,
+    ...(jewelSocketCount ? { jewelSocketCount } : {}),
+    ...(extra > 0 ? { corrupted: true } : {}),
+    ...(extra === 2 ? { doubleCorrupted: true } : {}),
+  };
+  // Retain range templates and import provenance when only the header changes.
+  if (item.rawText && /^Implicits:/im.test(item.rawText)) {
+    const header = 'Sockets: ' + updated.sockets + ' J'.repeat(jewelSocketCount);
+    const text = item.rawText.replace(/^Sockets:.*\r?\n/gim, '').replace(/^(?:Rune|Implicits):/im, match => header + '\n' + match);
+    updated.rawText = extra <= 0 ? text : text.replace(/^(?:Twice )?Corrupted\s*$/gim, '').trimEnd() +
+      (updated.doubleCorrupted ? '\nTwice Corrupted' : '\nCorrupted');
+  } else {
+    updated.rawText = formatItemToPobText(updated, 'poe2');
+  }
+  return updated;
+}
+
+function allowedRuneKind(item: Item) {
+  const mods = [...item.explicits, ...item.implicits].join('\n');
+  if (/Only Soul Cores can be Socketed in this item/i.test(mods)) return 'SoulCore';
+  if (/Only Runes can be Socketed in this item/i.test(mods)) return 'Rune';
+  return undefined;
 }
 
 function getRuneCatalogMap(
@@ -971,10 +1011,16 @@ export function resolvePoe2RuneEffectForItem(
   const slotEntries = Object.hasOwn(catalog, canonicalName) ? catalog[canonicalName] : undefined;
   if (!slotEntries) return null;
 
-  const candidateKeys = resolvePoe2RuneCandidateKeys(slot, item);
+  return candidateForKeys(canonicalName, slotEntries, resolvePoe2RuneCandidateKeys(slot, item), slot, item);
+}
+
+function candidateForKeys(canonicalName: string, slotEntries: Record<string, DatasetRuneSubEntry>,
+  candidateKeys: string[], slot: string, item: Item): Poe2RuneCandidate | null {
   for (const key of candidateKeys) {
     const sub = slotEntries[key];
     if (!sub) continue;
+    const also = item.explicits.some(line => /as though it (?:was|were) also a/i.test(line));
+    const native = also && key !== slot.toLowerCase() ? slotEntries[slot.toLowerCase()] : undefined;
     const lines = Array.isArray(sub.lines) ? sub.lines.filter(Boolean) : [];
     const bonded = Array.isArray(sub.bonded) ? sub.bonded.filter(Boolean) : [];
     if (lines.length === 0 && bonded.length === 0) continue;
@@ -985,9 +1031,9 @@ export function resolvePoe2RuneEffectForItem(
       nameZhTw: getLocalizedPoe2RuneName(canonicalName, 'zh-TW'),
       kind: normalizeRuneKind(sub.type, canonicalName),
       slotKey: key,
-      lines,
-      bonded,
-      isLocalBaked: Boolean(sub.isLocalBaked),
+      lines: [...lines, ...(native?.lines ?? [])],
+      bonded: [...bonded, ...(native?.bonded ?? [])],
+      isLocalBaked: Boolean(sub.isLocalBaked || native?.isLocalBaked),
       limit: sub.limit,
       levelReq: sub.levelReq,
     };
@@ -1001,37 +1047,13 @@ export function listPoe2RunesForItem(
   dataset?: Poe2RunesDataset | null,
 ): Poe2RuneCandidate[] {
   const catalog = getRuneCatalogMap(dataset);
-  const candidateKeys = resolvePoe2RuneCandidateKeys(slot, item);
   const results: Poe2RuneCandidate[] = [];
-
-  for (const [canonicalName, slotEntries] of Object.entries(catalog)) {
-    if (!slotEntries || typeof slotEntries !== 'object') continue;
-    let matchedKey: string | null = null;
-    let matchedSub: DatasetRuneSubEntry | null = null;
-    for (const key of candidateKeys) {
-      const sub = slotEntries[key];
-      if (!sub) continue;
-      const hasLines = (Array.isArray(sub.lines) && sub.lines.length > 0) || (Array.isArray(sub.bonded) && sub.bonded.length > 0);
-      if (hasLines) {
-        matchedKey = key;
-        matchedSub = sub;
-        break;
-      }
-    }
-    if (!matchedKey || !matchedSub) continue;
-    const zhCn = toZhCnRuneName(canonicalName);
-    results.push({
-      name: canonicalName,
-      nameZh: zhCn,
-      nameZhTw: getLocalizedPoe2RuneName(canonicalName, 'zh-TW'),
-      kind: normalizeRuneKind(matchedSub.type, canonicalName),
-      slotKey: matchedKey,
-      lines: Array.isArray(matchedSub.lines) ? matchedSub.lines.filter(Boolean) : [],
-      bonded: Array.isArray(matchedSub.bonded) ? matchedSub.bonded.filter(Boolean) : [],
-      isLocalBaked: Boolean(matchedSub.isLocalBaked),
-      limit: matchedSub.limit,
-      levelReq: matchedSub.levelReq,
-    });
+  const allowed = allowedRuneKind(item);
+  const keys = resolvePoe2RuneCandidateKeys(slot, item);
+  for (const [name, entries] of Object.entries(catalog)) {
+    if (!entries) continue;
+    const candidate = candidateForKeys(name, entries, keys, slot, item);
+    if (candidate && (!allowed || candidate.kind === allowed)) results.push(candidate);
   }
 
   // Sort: core Runes & Soul Cores first, then alphabetical
@@ -1059,6 +1081,8 @@ export function filterPoe2RunesForItem(
   return all.filter((entry) => {
     if (kindFilter !== 'ALL' && entry.kind !== kindFilter) return false;
     if (!q) return true;
+    const aliases = entry.kind === 'Idol' ? '雕像 神像 魔偶 魔符 talisman' : entry.kind === 'SoulCore' ? '灵核 魂核 靈核' : '';
+    if (aliases.includes(q)) return true;
     const statHayEn = [...entry.lines, ...entry.bonded].join(' ');
     const statHayZhCn = [...entry.lines, ...entry.bonded].map((l) => localizeStatLine(l, 'zh-CN', 'poe2')).join(' ');
     const statHayZhTw =
@@ -1171,7 +1195,17 @@ export function applyPoe2RunesToItem(
     .filter((r) => Boolean(r) && !/^none$/i.test(r));
 
   const prevRunes = getItemPoe2Runes(item);
-  const { catalogBase: officialBase, jewelSocketCount, modAugments } = getPoe2ItemSockets(item);
+  const { catalogBase: officialBase, jewelSocketCount: previousJewels, modAugments } = getPoe2ItemSockets(item);
+  const converted = convertsAugmentsToJewel(item);
+  const converting = nextRunes.some(name => /^Cadigan['’]s Epiphany$/i.test(name));
+  if ((converting && nextRunes.length !== 1) || (converted && nextRunes.length && !converting)) return item;
+  const allowed = allowedRuneKind(item);
+  for (const [i, name] of nextRunes.entries()) {
+    const candidate = resolvePoe2RuneEffectForItem(name, slot, item, dataset);
+    if (candidate?.limit === 1 && nextRunes.indexOf(name) !== i) return item;
+    if (allowed && candidate?.kind !== allowed && !prevRunes.includes(name)) return item;
+  }
+  const jewelSocketCount = converting ? 1 : converted ? 0 : previousJewels;
   if (nextRunes.length > prevRunes.length &&
       nextRunes.length > getPoe2RuneSocketCapacity(slot, item).maxSockets) {
     return item;
@@ -1295,10 +1329,12 @@ export function applyPoe2RunesToItem(
   }
 
   // 2. Preserve non-S sockets (e.g., `J` Jewel Sockets) while ensuring enough `S` Rune Sockets
-  const existingTokens = item.sockets ? item.sockets.split(/[\s-]+/).filter(Boolean) : [];
-  const nonSTokens = existingTokens.filter((t) => !/^S$/i.test(t));
+  const layout = getPoe2ItemSockets(item).sockets;
+  const existingTokens = layout?.split(/[\s-]+/).filter(Boolean) ?? [];
+  const nonSTokens = converting ? ['J'] : converted ? [] : existingTokens.filter((t) => !/^S$/i.test(t));
   const existingSCount = existingTokens.length - nonSTokens.length;
-  const targetSCount = Math.max(existingSCount || (nextRunes.length ? modAugments ?? 0 : 0), nextRunes.length);
+  const targetSCount = converting ? 0 : converted ? 1 :
+    Math.max(existingSCount || (nextRunes.length ? modAugments ?? item.socketCount ?? 0 : 0), nextRunes.length);
   const allTokens = [...Array<string>(targetSCount).fill('S'), ...nonSTokens];
   const nextSockets = allTokens.length > 0 ? allTokens.join(' ') : item.sockets;
   const nextSocketCount = allTokens.length > 0 ? targetSCount : item.socketCount;
@@ -1407,7 +1443,7 @@ export function applyPoe2RunesToItem(
     ...item,
     implicits: cleanedImplicits,
     sockets: nextSockets,
-    ...(jewelSocketCount ? { jewelSocketCount } : {}),
+    jewelSocketCount: jewelSocketCount || undefined,
     ...(nextLocalStatsPrecomputed === false && officialBase?.weapon ? { weaponStats: { ...officialBase.weapon } } : {}),
     ...(nextLocalStatsPrecomputed === false && officialBase?.armour ? { armourStats: { ...officialBase.armour } } : {}),
     ...(nextSocketCount !== undefined ? { socketCount: nextSocketCount } : {}),
@@ -1421,7 +1457,17 @@ export function applyPoe2RunesToItem(
     delete updated.runes;
     delete updated.filledSocketCount;
   }
+  if (!updated.rawText) updated.rawText = formatItemToPobText(updated, 'poe2');
+  if (converting) updated.rawText = updated.rawText.replace(/^Sockets:.*$/im, 'Sockets: J');
   return updated;
+}
+
+export function fillPoe2Sockets(item: Item, slot: string, name: string, all: boolean, dataset?: Poe2RunesDataset | null) {
+  const count = getPoe2SocketLimits(slot, item).currentSockets;
+  const candidate = resolvePoe2RuneEffectForItem(name, slot, item, dataset);
+  if (!candidate || candidate.limit === 1 || !count) return item;
+  const current = all ? [] : getItemPoe2Runes(item);
+  return applyPoe2RunesToItem(item, slot, [...current, ...Array<string>(count - current.length).fill(name)], dataset);
 }
 
 export function addPoe2RuneToItem(

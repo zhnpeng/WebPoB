@@ -27,6 +27,9 @@ export interface SubSocketJewelPreset {
 }
 
 const SUB_SOCKET_PARENT_SLOTS = new Set<string>([
+  'Ring 1',
+  'Ring 2',
+  'Ring 3',
   'Belt',
   'Body Armour',
   'Boots',
@@ -44,7 +47,21 @@ const ABYSSAL_SLOT_RE =
   /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Abyssal Socket (\d+)$/i;
 
 const JEWEL_SLOT_RE =
-  /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
+  /^(Ring [123]|Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
+
+export function requiredJewelBase(parent?: Item) {
+  if (!parent) return undefined;
+  return getCleanItemModLines(parent).join('\n').match(/You can only Socket (Sapphire|Ruby|Emerald) Jewels in this item/i)?.[1];
+}
+
+export function acceptsSocketJewel(parent: Item, jewel: Pick<Item, 'baseName'>) {
+  const required = requiredJewelBase(parent)?.toLowerCase();
+  if (!required) return true;
+  const base = jewel.baseName.trim().toLowerCase().replace(/^(?:time-lost |失落的|时迭|時迭)/, '');
+  if (required === 'sapphire') return /^(?:sapphire|蓝玉|藍玉|蓝宝石|藍寶石)$/.test(base);
+  if (required === 'ruby') return /^(?:ruby|红玉|紅玉|红宝石|紅寶石)$/.test(base);
+  return /^(?:emerald|翡翠|翠绿|翠綠|绿宝石|綠寶石)$/.test(base);
+}
 
 export function isSubSocketKey(slotKey: string): boolean {
   return ABYSSAL_SLOT_RE.test(slotKey) || JEWEL_SLOT_RE.test(slotKey);
@@ -133,7 +150,7 @@ export function detectParentItemSubSockets(
   item: Item | undefined,
   build: Build,
 ): ItemSubSocketInfo[] {
-  if (!SUB_SOCKET_PARENT_SLOTS.has(parentSlot)) return [];
+  if (!SUB_SOCKET_PARENT_SLOTS.has(parentSlot) || (build.game !== 'poe2' && parentSlot.startsWith('Ring '))) return [];
 
   const equippedMap = build.equipped as Record<string, string | undefined>;
   const effectPct = extractSocketedJewelEffectPct(item);
