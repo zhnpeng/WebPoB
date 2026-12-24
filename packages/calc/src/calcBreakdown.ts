@@ -656,6 +656,7 @@ export function assembleCalcOutput(
   offence: CalcOffenceOutput,
   cachedCoverage?: CalcOutput['coverage'],
   allies?: CalcAllySummary[],
+  allyAggregates?: { alliesFullDps?: number; alliesArmyDps?: number },
 ): CalcOutput {
   const { db, ruleset, tree, warnings } = setup;
   const {
@@ -1215,6 +1216,8 @@ export function assembleCalcOutput(
     warnings,
     coverage,
     allies: allies ?? [],
+    alliesFullDps: allyAggregates?.alliesFullDps ?? 0,
+    alliesArmyDps: allyAggregates?.alliesArmyDps ?? 0,
     allyPresence: setup.allyPresence,
   };
 }

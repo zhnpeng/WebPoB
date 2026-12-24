@@ -1755,6 +1755,10 @@ export interface CalcOutput {
   coverage?: ModParseCoverage;
   /** Active summonable minions, companions/beasts, spectres, and weapon/item/ascendancy pets on the active weapon set. */
   allies?: CalcAllySummary[];
+  /** Engine-aggregated Full DPS across included allies only (sharing non-stacking ailment/DoT caps & cull/reservation multipliers, excluding player skills). */
+  alliesFullDps?: number;
+  /** Engine-aggregated combined DPS across all active allies (sharing non-stacking ailment/DoT caps & cull/reservation multipliers). */
+  alliesArmyDps?: number;
   /** Resolved `Ally in your Presence` / `NearbyAlly` and `CompanionInPresence` state (including auto-default provenance). */
   allyPresence?: CalcAllyPresenceState;
 }

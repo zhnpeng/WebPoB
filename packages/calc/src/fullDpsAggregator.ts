@@ -176,6 +176,53 @@ export function computeCountAwareGroupCombinedDps(
   return round2(combinedDps(group, group.strongestPoisonDps));
 }
 
+/**
+ * Aggregates multiple group offence evaluations with the exact Full DPS rules:
+ * stacking hit/impale/mirage/poison/stacking-DoT by count, strongest single source
+ * for Ignite/Bleed/BurningGround/CausticGround (and PoE 2 non-necrotic ordinary/cloud poison),
+ * 32-bit/min DoT cap, and shared highest cull/reservation multipliers, rounded once at the end.
+ */
+export function aggregateGroupCombinedDps(
+  game: GameId,
+  entries: ReadonlyArray<{ res: GroupOffenceResult; activeCount?: number }>,
+): number {
+  if (entries.length === 0) return 0;
+  const total: DpsTotals = {
+    hitAndProxyDps: 0,
+    stackingDotDps: 0,
+    igniteDps: 0,
+    bleedDps: 0,
+    burningGroundDps: 0,
+    causticGroundDps: 0,
+    cullMult: 1,
+    reservationDpsMult: 1,
+  };
+  let bestOrdinaryPoison = 0;
+  let bestCloudPoison = 0;
+  let hasAny = false;
+  for (const { res, activeCount } of entries) {
+    if (res.offence.skillType === 'None') continue;
+    hasAny = true;
+    const group = countAwareGroupDps(game, res, activeCount);
+    if (group.strongestPoisonDps > 0) {
+      const isCloud = Boolean((res.offence as PoisonOutput).gasCloudPoison);
+      if (isCloud) bestCloudPoison = Math.max(bestCloudPoison, group.strongestPoisonDps);
+      else bestOrdinaryPoison = Math.max(bestOrdinaryPoison, group.strongestPoisonDps);
+    }
+    total.hitAndProxyDps += group.hitAndProxyDps;
+    total.stackingDotDps += group.stackingDotDps;
+    total.igniteDps = Math.max(total.igniteDps, group.igniteDps);
+    total.bleedDps = Math.max(total.bleedDps, group.bleedDps);
+    total.burningGroundDps = Math.max(total.burningGroundDps, group.burningGroundDps);
+    total.causticGroundDps = Math.max(total.causticGroundDps, group.causticGroundDps);
+    total.cullMult = Math.max(total.cullMult, group.cullMult);
+    total.reservationDpsMult = Math.max(total.reservationDpsMult, group.reservationDpsMult);
+  }
+  if (!hasAny) return 0;
+  total.stackingDotDps += bestOrdinaryPoison + bestCloudPoison;
+  return round2(combinedDps(total));
+}
+
 export function aggregateFullDps(
   computeGroupOffence: GroupOffenceCalculator,
   build: Build,

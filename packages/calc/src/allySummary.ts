@@ -41,7 +41,11 @@ import type { CalcDefenceResult } from './calcDefence.js';
 import { computeGroupOffence, getMainSkillMinionBreakdownMeta } from './calcOffence.js';
 import type { CalcSetupResult } from './calcSetup.js';
 import { getActiveEquippedItems } from './calcSharedHelpers.js';
-import { buildOffenceBaseBuses, computeCountAwareGroupCombinedDps } from './fullDpsAggregator.js';
+import {
+  aggregateGroupCombinedDps,
+  buildOffenceBaseBuses,
+  computeCountAwareGroupCombinedDps,
+} from './fullDpsAggregator.js';
 import type { GrantedSkillCandidate } from './grantedSkills.js';
 import type { ModDB } from './modDb.js';
 import {
@@ -822,17 +826,32 @@ function computeAllyDefenceStats(
  * Computes per-ally offence, defence, reservation, support, and monster-picker summaries
  * for all active ally entities on `build.activeWeaponSet`.
  */
+export interface AllySummariesResult {
+  allies: CalcAllySummary[];
+  alliesFullDps: number;
+  alliesArmyDps: number;
+}
+
 export function computeAllySummaries(
   build: Build,
   setup: CalcSetupResult,
   def: CalcDefenceResult,
-  _mainOffence?: CalcOffenceOutput,
+  mainOffence?: CalcOffenceOutput,
 ): CalcAllySummary[] {
+  return computeAllySummariesAndAggregates(build, setup, def, mainOffence).allies;
+}
+
+export function computeAllySummariesAndAggregates(
+  build: Build,
+  setup: CalcSetupResult,
+  def: CalcDefenceResult,
+  _mainOffence?: CalcOffenceOutput,
+): AllySummariesResult {
   const candidates = detectActiveAllyCandidates(build, {
     allocatedNodes: setup.allAllocatedNodeDefs,
     db: setup.db,
   });
-  if (candidates.length === 0) return [];
+  if (candidates.length === 0) return { allies: [], alliesFullDps: 0, alliesArmyDps: 0 };
 
   const baseBuses = buildOffenceBaseBuses(
     build,
@@ -848,6 +867,8 @@ export function computeAllySummaries(
   );
 
   const summaries: CalcAllySummary[] = [];
+  const armyEntries: Array<{ res: ReturnType<typeof computeGroupOffence>; activeCount: number }> = [];
+  const includedEntries: Array<{ res: ReturnType<typeof computeGroupOffence>; activeCount: number }> = [];
 
   for (const cand of candidates) {
     const kind = resolveAllyKind(cand);
@@ -1061,6 +1082,12 @@ export function computeAllySummaries(
     const totalDps = hasMinionOffence && activeCount > 0
       ? computeCountAwareGroupCombinedDps(build.game, groupRes, activeCount)
       : 0;
+    if (hasMinionOffence && activeCount > 0) {
+      armyEntries.push({ res: groupRes, activeCount });
+      if (cand.includeInFullDps) {
+        includedEntries.push({ res: groupRes, activeCount });
+      }
+    }
     const averageHit = hasMinionOffence ? round2(finiteOrZero(groupRes.offence.averageHit)) : 0;
     const speed = hasMinionOffence ? round2(finiteOrZero(groupRes.offence.speed)) : 0;
     const critChance = hasMinionOffence ? round2(finiteOrZero(groupRes.offence.critChance)) : 0;
@@ -1138,5 +1165,9 @@ export function computeAllySummaries(
     });
   }
 
-  return summaries;
+  return {
+    allies: summaries,
+    alliesFullDps: aggregateGroupCombinedDps(build.game, includedEntries),
+    alliesArmyDps: aggregateGroupCombinedDps(build.game, armyEntries),
+  };
 }

@@ -431,4 +431,130 @@ describe('Ally Presence & CalcOutput.allies (PoE 1 & Shared Rules)', () => {
       zhTw: '召喚物',
     });
   });
+
+  it('aggregates alliesFullDps and alliesArmyDps across multiple included summons with shared Bleed/Ignite/Cull while excluding player skills', () => {
+    const makeMixedBuild = (opts: { supportId?: string; sparkIncluded: boolean; cullParty?: boolean }) =>
+      makePoe1Build({
+        level: 90,
+        mainSkillGroupId: 'g_skel',
+        config: {
+          ...makePoe1Build().config,
+          enemyLevel: 90,
+          ...(opts.cullParty
+            ? {
+                importedPartyMods: [
+                  {
+                    name: 'CullPercent',
+                    type: 'MAX',
+                    value: 10,
+                    flags: 0,
+                    keywordFlags: 0,
+                    source: 'Party (Aura): Culling',
+                  },
+                ],
+              }
+            : {}),
+        },
+        skills: [
+          {
+            id: 'g_skel',
+            label: 'Skeletons',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [
+              { instanceId: 'sk', gemId: 'poe1_summonskeletons', level: 20, quality: 0, enabled: true, count: 2 },
+              ...(opts.supportId
+                ? [{ instanceId: 'sup1', gemId: opts.supportId, level: 20, quality: 0, enabled: true }]
+                : []),
+            ],
+          },
+          {
+            id: 'g_zom',
+            label: 'Zombies',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [
+              { instanceId: 'zm', gemId: 'poe1_raisezombie', level: 20, quality: 0, enabled: true, count: 2 },
+              ...(opts.supportId
+                ? [{ instanceId: 'sup2', gemId: opts.supportId, level: 20, quality: 0, enabled: true }]
+                : []),
+            ],
+          },
+          {
+            id: 'g_spark',
+            label: 'Spark',
+            enabled: true,
+            includeInFullDps: opts.sparkIncluded,
+            gems: [{ instanceId: 'sp', gemId: 'poe1_spark', level: 1, quality: 0, enabled: true }],
+          },
+        ],
+      });
+
+    for (const supportId of ['poe1_supportchancetobleed', 'poe1_supportaddedfiredamage', undefined] as const) {
+      const alliesOnly = calculateBuild(makeMixedBuild({ supportId, sparkIncluded: false }));
+      const mixed = calculateBuild(makeMixedBuild({ supportId, sparkIncluded: true }));
+      expect(mixed.alliesFullDps).toBe(alliesOnly.offence.fullDps);
+      expect(mixed.alliesArmyDps).toBe(alliesOnly.offence.fullDps);
+      expect(mixed.alliesFullDps).toBeLessThan(mixed.offence.fullDps!);
+      if (supportId) {
+        const sumRows = (mixed.allies ?? []).reduce((s, a) => s + a.totalDps, 0);
+        expect(mixed.alliesFullDps!).toBeLessThan(sumRows);
+      }
+    }
+
+    // Three summons + 10% party Cull rounding boundary (unrounded sum * 10/9 rounds once at end, never 0.01 lower)
+    const makeThreeSummons = (sparkIncluded: boolean) =>
+      makePoe1Build({
+        level: 90,
+        mainSkillGroupId: 'g_skel',
+        config: {
+          ...makePoe1Build().config,
+          enemyLevel: 90,
+          importedPartyMods: [
+            {
+              name: 'CullPercent',
+              type: 'MAX',
+              value: 10,
+              flags: 0,
+              keywordFlags: 0,
+              source: 'Party (Aura): Culling',
+            },
+          ],
+        },
+        skills: [
+          {
+            id: 'g_skel',
+            label: 'Skeletons',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [{ instanceId: 'sk', gemId: 'poe1_summonskeletons', level: 20, quality: 0, enabled: true, count: 2 }],
+          },
+          {
+            id: 'g_zom',
+            label: 'Zombies',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [{ instanceId: 'zm', gemId: 'poe1_raisezombie', level: 19, quality: 0, enabled: true, count: 2 }],
+          },
+          {
+            id: 'g_golem',
+            label: 'Stone Golem',
+            enabled: true,
+            includeInFullDps: true,
+            gems: [{ instanceId: 'go', gemId: 'poe1_summonstonegolem', level: 14, quality: 0, enabled: true, count: 1 }],
+          },
+          {
+            id: 'g_spark',
+            label: 'Spark',
+            enabled: true,
+            includeInFullDps: sparkIncluded,
+            gems: [{ instanceId: 'sp', gemId: 'poe1_spark', level: 1, quality: 0, enabled: true }],
+          },
+        ],
+      });
+    const threeOnly = calculateBuild(makeThreeSummons(false));
+    const threeMixed = calculateBuild(makeThreeSummons(true));
+    expect(threeMixed.alliesFullDps).toBe(threeOnly.offence.fullDps);
+    expect(threeMixed.alliesArmyDps).toBe(threeOnly.offence.fullDps);
+  });
 });

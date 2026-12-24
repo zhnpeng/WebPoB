@@ -23,7 +23,7 @@ import {
 } from '@webpob/core';
 import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
 import { isAllySummonGem, needsActiveGrant } from './skillGroupEligibility.js';
-import { computeAllySummaries } from './allySummary.js';
+import { computeAllySummariesAndAggregates } from './allySummary.js';
 import { assembleCalcOutput, computeNodePowerWithRunner, isSkillRecoveryRow } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
 import { computeOffence } from './calcOffence.js';
@@ -276,17 +276,18 @@ function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet = build.ac
 function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: CalcDefenceResult, coverage?: CalcOutput['coverage']): CalcOutput {
   // Summaries evaluate each summon independently. Resolve their exact counts before
   // player offence so NearbyAlly modifiers need only one evaluation of the main skill.
-  const allies = computeAllySummaries(build, setup, def);
+  let allyBundle = computeAllySummariesAndAggregates(build, setup, def);
   const presence = setup.allyPresence;
   const party = build.config.importedPartyMods?.length ? 1 : 0;
-  if (allies.length || party) {
-    const count = allies.reduce((sum, ally) => sum + ally.activeCount, party);
+  if (allyBundle.allies.length || party) {
+    const count = allyBundle.allies.reduce((sum, ally) => sum + ally.activeCount, party);
     presence.autoDetectedAllyCount = count;
     if (presence.isAutoDefault && count !== presence.effectiveNearbyAllies) {
       presence.effectiveNearbyAllies = count;
       presence.allyInPresence = count > 0;
       setup.db.setMultiplier('NearbyAlly', count);
       setup.db.setStat('NearbyAlly', count);
+      allyBundle = computeAllySummariesAndAggregates(build, setup, def);
     }
   }
   const offence = computeOffence(
@@ -301,7 +302,10 @@ function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: Ca
     def.postUniqueRes,
     setup.expandPoe2LocalRunes,
   );
-  return assembleCalcOutput(build, setup, def, offence, coverage, allies);
+  return assembleCalcOutput(build, setup, def, offence, coverage, allyBundle.allies, {
+    alliesFullDps: allyBundle.alliesFullDps,
+    alliesArmyDps: allyBundle.alliesArmyDps,
+  });
 }
 
 /**

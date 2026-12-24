@@ -317,13 +317,15 @@ export function AlliesTab() {
     () => allies.reduce((sum, a) => sum + Math.max(0, a.activeCount || 0), 0),
     [allies],
   );
-  const totalArmyDps = useMemo(
-    () => allies.reduce((sum, a) => sum + Math.max(0, a.totalDps || 0), 0),
-    [allies],
-  );
+  const totalArmyDps = useMemo(() => {
+    if (!allies.length) return 0;
+    if (typeof calc.alliesArmyDps === 'number') return calc.alliesArmyDps;
+    return allies.reduce((sum, a) => sum + Math.max(0, a.totalDps || 0), 0);
+  }, [allies, calc.alliesArmyDps]);
   const fullDpsContribution = useMemo(() => {
     const included = allies.filter(ally => ally.includeInFullDps);
     if (!included.length) return 0;
+    if (typeof calc.alliesFullDps === 'number') return calc.alliesFullDps;
     const breakdown = calc.offence.fullDpsBreakdown;
     if (!breakdown?.length) {
       return included.reduce((sum, ally) => sum + Math.max(0, ally.totalDps || 0), 0);
@@ -334,7 +336,7 @@ export function AlliesTab() {
     // Only the aggregate applies shared ailment caps and multipliers across groups.
     if (matching.length === breakdown.length && calc.offence.fullDps != null) return calc.offence.fullDps;
     return matching.reduce((sum, entry) => sum + entry.dps, 0);
-  }, [allies, calc.offence]);
+  }, [allies, calc.alliesFullDps, calc.offence]);
 
   const partyMods = build.config.importedPartyMods ?? [];
   const poe1SpectrePresence = useMemo(
