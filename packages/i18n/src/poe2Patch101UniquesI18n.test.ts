@@ -131,24 +131,33 @@ describe('PoE 2 1.0.1 drop-enabled uniques', () => {
   it('aligns modTags of all three 1.0.1 uniques with upstream ModItemExclusive.lua', () => {
     const byEn = Object.fromEntries(catalog.uniques.map(u => [u.en, u]));
     expect(byEn.Goldshaper!.modTags).toEqual({
+      '(125-150)% increased Physical Damage': 'physical_damage,damage,physical,attack',
+      '+(30-40)% to Fire Resistance': 'elemental_resistance,fire_resistance,elemental,fire,resistance',
       '+300 to Armour': 'defences,armour',
       '+35% to Fire Resistance': 'elemental_resistance,fire_resistance,elemental,fire,resistance',
       '138% increased Physical Damage': 'physical_damage,damage,physical,attack',
+      'Attacks Gain (10-20)% of Damage as Extra Fire Damage': 'elemental_damage,damage,elemental,fire,attack',
+      'Attacks Gain (10-20)% of Damage as Extra Physical Damage': 'physical_damage,damage,physical',
       'Attacks Gain 15% of Damage as Extra Fire Damage': 'elemental_damage,damage,elemental,fire,attack',
       'Attacks Gain 15% of Damage as Extra Physical Damage': 'physical_damage,damage,physical',
       'You are Unaffected by Ignite': 'elemental,fire,ailment',
     });
     expect(byEn.Gatecrasher!.modTags).toEqual({
+      '(7-14)% increased Reload speed': 'attack,speed',
       '+25% to Block chance': 'block',
       '11% increased Reload speed': 'attack,speed',
+      'Adds 1 to (41-52) Physical Damage': 'physical_damage,damage,physical,attack',
       'Adds 1 to 47 Physical Damage': 'physical_damage,damage,physical,attack',
       'Loads an additional bolt': 'attack',
       'Physical Damage from Hits also Contributes to Shock Chance': 'elemental,lightning,ailment',
     });
     expect(byEn["Zalatl's Ire"]!.modTags).toEqual({
+      '(10-20)% increased Effect of your Mark Skills': 'caster,curse',
+      '(11-18)% increased Attack Speed': 'attack,speed',
       '100% of Damage with Werewolf and Ice Fragment Skills Converted to Lightning Damage': 'elemental,cold,lightning',
       '15% increased Attack Speed': 'attack,speed',
       '15% increased Effect of your Mark Skills': 'caster,curse',
+      'Adds (1-7) to (931-1117) Lightning Damage': 'elemental_damage,damage,elemental,lightning,attack',
       'Adds 4 to 1024 Lightning Damage': 'elemental_damage,damage,elemental,lightning,attack',
       'Can Consume Electrocution from targets as though it was Freeze': 'elemental,cold,lightning',
       'Your Skills treat Electrocuted targets as though also Frozen': 'elemental,cold,lightning',

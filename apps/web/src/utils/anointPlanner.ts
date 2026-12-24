@@ -66,7 +66,7 @@ export function getCurrentAnointNotableName(item?: Item): string | null {
 }
 
 export function applyAnointToItem(item: Item, notableEnName: string | null): CraftedCoreItem {
-  return { ...item, craftState: undefined, rawText: undefined, implicits: [
+  return { ...item, craftState: undefined, corruptedImplicits: undefined, rawText: undefined, implicits: [
     ...item.implicits.filter(line => !/^Allocates\s/.test(line)),
     ...(notableEnName?.trim() ? [`Allocates ${notableEnName.trim()}`] : []),
   ] };

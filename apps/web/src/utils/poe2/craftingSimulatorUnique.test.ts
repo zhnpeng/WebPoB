@@ -13,7 +13,7 @@ import {
 import { bootstrapWorkbench, searchCraftUniques } from '../../components/poe2/CraftingSimulatorTab';
 import { RuneTools } from '../../components/poe2/CraftingEndgameToolsPanel';
 import { readCraftWorkbenchDraft, validateCraftWorkbenchDraft, writeCraftWorkbenchDraft } from '../../storage/craftStorage';
-import { saveUnique, uniqueRolls } from './uniqueWorkbench';
+import { corruptionChoices, saveUnique, setCorruptedEnchant, setCorruptionMode, uniqueRolls } from './uniqueWorkbench';
 import { formatRarityLabel, getItemStateBadges } from './craftingGuide';
 
 let ctx: CraftDataContext;
@@ -61,6 +61,103 @@ describe('PoE 2 Unique workbench', () => {
       const result = exportCraftingItemToCore(item);
       expect(result.implicits[0]).toBe('+7 to all Attributes');
       expect(result.explicits[0]).toBe('+100 to all Attributes');
+    }
+  });
+
+  it('clears and replaces double-corrupted simulator enchants across handoff, clone, draft and re-export', () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key), setItem: (key: string, v: string) => data.set(key, v) });
+
+    for (const [name, slot] of [
+      ['Astramentis', 'Amulet'],
+      ['Bonemeld', 'Amulet'],
+      ['Morior Invictus', 'Body Armour'],
+    ] as const) {
+      const corruptedState = applyCraftAction(body(name), { kind: 'double_corrupt' }, [], ctx, () => 0.4).nextState;
+      expect(corruptedState.corruptedImplicits).toHaveLength(2);
+      expect(corruptedState.corruptedImplicitGroups).toHaveLength(2);
+      const [firstOld, secondOld] = corruptedState.corruptedImplicits!;
+      const [firstOldGroup, secondOldGroup] = corruptedState.corruptedImplicitGroups!;
+
+      const rawExport = exportCraftingItemToCore(corruptedState);
+      const equipped = name === 'Astramentis'
+        ? saveUnique(rawExport, uniqueRolls(rawExport).map(row => row.roll === undefined ? row : { ...row, roll: 1 }))
+        : rawExport;
+      const send = (item: typeof equipped) => bootstrapWorkbench(ctx, { slot, item }, 'Helmet', undefined, () => '');
+
+      // Seed an active simulator draft with the double-corrupted state first.
+      const seeded = send(rawExport);
+      expect(writeCraftWorkbenchDraft({ ...seeded, historyPast: [corruptedState] })).toBe(true);
+
+      // 1. Clear corruption in Items -> verify handoff, clone, persisted draft, restore and re-export have zero enchants/groups.
+      const cleared = setCorruptionMode(equipped, 'clean', slot);
+      const clearedDraft = send(cleared);
+      expect(writeCraftWorkbenchDraft(clearedDraft)).toBe(true);
+      const clearedPersisted = readCraftWorkbenchDraft()!;
+      const clearedRestored = bootstrapWorkbench(ctx, null, slot, cleared, () => '');
+      for (const state of [
+        clearedDraft.craftState,
+        importCoreItemToCrafting(cleared, ctx),
+        clearedPersisted.craftState,
+        clearedRestored.craftState,
+      ]) {
+        expect(state.corrupted).toBe(false);
+        expect(state.doubleCorrupted).toBeFalsy();
+        expect(state.corruptedImplicits ?? []).toEqual([]);
+        expect(state.corruptedImplicitGroups ?? []).toEqual([]);
+        if (name === 'Morior Invictus') {
+          expect(state.socketCount).toBe(4);
+          expect(state.corruptedBonusSockets ?? 0).toBe(0);
+        }
+        const reexported = exportCraftingItemToCore(state);
+        expect(reexported.corrupted).toBeFalsy();
+        expect(reexported.corruptedImplicits).toBeUndefined();
+        expect(reexported.implicits.some(line => line.includes('{enchant}'))).toBe(false);
+        expect(reexported.implicits).not.toContain(firstOld);
+        expect(reexported.implicits).not.toContain(secondOld);
+        if (name === 'Astramentis') {
+          expect(reexported.implicits[0]).toBe('+7 to all Attributes');
+          expect(reexported.explicits[0]).toBe('+100 to all Attributes');
+        }
+      }
+
+      // 2. Replace the first enchant -> verify only the replacement + second enchant and their groups survive.
+      const choices = corruptionChoices(equipped);
+      const replacementMod =
+        choices.find(m => /Leech.*Physical Attack Damage as Life/i.test(m.s[0] ?? '') && m.g !== firstOldGroup && m.g !== secondOldGroup) ??
+        choices.find(m => m.g !== firstOldGroup && m.g !== secondOldGroup)!;
+      const replaced = setCorruptedEnchant(equipped, uniqueRolls(equipped), 0, replacementMod);
+      const expectedText = uniqueRolls(replaced).filter(r => r.enchant).map(r => r.text);
+      expect(expectedText).toHaveLength(2);
+      expect(expectedText[1]).toBe(secondOld);
+      expect(expectedText[0]).not.toBe(firstOld);
+
+      const replacedDraft = send(replaced);
+      expect(writeCraftWorkbenchDraft(replacedDraft)).toBe(true);
+      const replacedPersisted = readCraftWorkbenchDraft()!;
+      const replacedRestored = bootstrapWorkbench(ctx, null, slot, replaced, () => '');
+      for (const state of [
+        replacedDraft.craftState,
+        importCoreItemToCrafting(replaced, ctx),
+        replacedPersisted.craftState,
+        replacedRestored.craftState,
+      ]) {
+        expect(state.corrupted).toBe(true);
+        expect(state.doubleCorrupted).toBe(true);
+        expect(state.corruptedImplicits).toEqual(expectedText);
+        expect(state.corruptedImplicitGroups).toEqual([replacementMod.g, secondOldGroup]);
+        const reexported = exportCraftingItemToCore(state);
+        expect(reexported.corruptedImplicits).toEqual(expectedText);
+        expect(reexported.implicits.filter(line => line.startsWith('{enchant}'))).toEqual(
+          expectedText.map(line => `{enchant}${line}`),
+        );
+      }
+
+      // 3. Remove the first enchant while keeping doubleCorrupted -> only the second enchant remains.
+      const oneRemoved = setCorruptedEnchant(equipped, uniqueRolls(equipped), 0, undefined);
+      const oneRemovedState = importCoreItemToCrafting(oneRemoved, ctx);
+      expect(oneRemovedState.corruptedImplicits).toEqual([secondOld]);
+      expect(oneRemovedState.corruptedImplicitGroups).toEqual([secondOldGroup]);
     }
   });
 

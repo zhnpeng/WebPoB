@@ -80,6 +80,10 @@ describe('Live edits to equipped simulator items', () => {
     expect(next.anoint).toBeUndefined();
     expect(next.corruptedImplicits).toEqual(['+15 to Intelligence']);
     expect(next.corruptedImplicitGroups).not.toEqual(updated.corruptedImplicitGroups);
+    const stripped = { ...edited, craftState: undefined, implicits: [core.implicits[0]!], modLines: edited.modLines?.slice(0, 1) };
+    const withoutEnchants = importCoreItemToCrafting(stripped, ctx);
+    expect(withoutEnchants.corruptedImplicits).toBeUndefined();
+    expect(withoutEnchants.corruptedImplicitGroups).toBeUndefined();
   });
 
   it('recomputes socket bonuses and locks after edits to the live layout and runes', () => {

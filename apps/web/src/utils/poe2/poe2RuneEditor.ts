@@ -923,8 +923,8 @@ export function setPoe2SocketCount(item: Item, slot: string, count: number): Ite
       count > Math.min(6, baseArtificerMax + 2) || (count > baseArtificerMax && item.sanctified)) return item;
   const extra = count - baseArtificerMax;
   const { jewelSocketCount } = getPoe2ItemSockets(item);
-  const updated = {
-    ...item, craftState: undefined, sockets: Array<string>(count).fill('S').join(' '), socketCount: count,
+  const updated: CraftedCoreItem = {
+    ...item, craftState: undefined, corruptedImplicits: undefined, sockets: Array<string>(count).fill('S').join(' '), socketCount: count,
     ...(jewelSocketCount ? { jewelSocketCount } : {}),
     ...(extra > 0 ? { corrupted: true } : {}),
     ...(extra === 2 ? { doubleCorrupted: true } : {}),
@@ -1441,7 +1441,7 @@ export function applyPoe2RunesToItem(
   }
 
   const updated: CraftedCoreItem = {
-    ...item, craftState: undefined,
+    ...item, craftState: undefined, corruptedImplicits: undefined,
     implicits: cleanedImplicits,
     sockets: nextSockets,
     jewelSocketCount: jewelSocketCount || undefined,

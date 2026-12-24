@@ -114,7 +114,7 @@ export function applyUniqueVariantToItem(game: GameId, item: Item, variantId: st
     }, rows);
   }
   const next: CraftedCoreItem = {
-    ...item, craftState: undefined,
+    ...item, craftState: undefined, corruptedImplicits: undefined,
     implicits: [...(variant.i ?? item.implicits)],
     explicits: [...variant.e],
     variant: variant.variant ?? index,
@@ -158,7 +158,7 @@ export function applyBaseImplicitVariantToItem(
     return replacement;
   });
   if (!replaced) implicits.push(replacement);
-  const next = { ...item, craftState: undefined, implicits };
+  const next: CraftedCoreItem = { ...item, craftState: undefined, corruptedImplicits: undefined, implicits };
   if (game === 'poe2' && item.rarity === 'UNIQUE') return saveUnique(next);
   next.rawText = formatItemToPobText(next, game);
   return next;

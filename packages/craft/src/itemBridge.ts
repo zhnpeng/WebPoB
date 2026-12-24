@@ -575,7 +575,12 @@ export function importCoreItemToCrafting(
     blank.prefixLimitBonus = bonuses.prefixBonus;
     blank.suffixLimitBonus = bonuses.suffixBonus;
   }
-  const corrupted = extended.craftState ? enchants : extended.corruptedImplicits ?? enchants;
+  const corrupted =
+    enchants.length > 0 || extended.craftState || !item.corrupted || item.modLines?.length
+      ? enchants
+      : (extended.corruptedImplicits ?? []).filter(c =>
+          item.implicits.some(imp => stripItemModTags(imp) === stripItemModTags(c)),
+        );
   if (corrupted.length) {
     blank.corruptedImplicits = corrupted.map(stripItemModTags);
     blank.corruptedImplicitGroups = blank.corruptedImplicits.map(line =>

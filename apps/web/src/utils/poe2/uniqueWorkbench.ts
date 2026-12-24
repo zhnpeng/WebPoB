@@ -181,8 +181,13 @@ export function saveUnique(item: Item, rows = uniqueRolls(item)): Item {
   if (convertsAugmentsToJewel(item)) rawText = rawText.replace(/^Sockets:.*$/im, 'Sockets: J');
   const parsed = parseItemText(rawText, undefined, 'poe2');
   if (!parsed) return item;
+  const currentEnchants = parsed.modLines
+    ?.filter((m) => m.bucket === 'enchant' && !/^Allocates\s+/i.test(m.line))
+    .map((m) => m.line);
   const next: CraftedCoreItem = {
-    ...item, ...parsed, rawText, craftState: undefined, localStatsPrecomputed: false,
+    ...item, ...parsed, rawText, craftState: undefined,
+    corruptedImplicits: currentEnchants?.length ? currentEnchants : undefined,
+    localStatsPrecomputed: false,
     id: item.id, name: item.name, nameZh: item.nameZh, nameZhTw: item.nameZhTw,
     baseName: item.baseName, baseNameZh: item.baseNameZh, baseNameZhTw: item.baseNameZhTw,
     slotType: item.slotType, armourStats: base?.armour, weaponStats: base?.weapon,
