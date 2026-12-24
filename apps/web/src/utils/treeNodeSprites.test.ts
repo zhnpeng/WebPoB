@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getCachedArtImage } from './ascendancyArt';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getCachedArtImage, getCachedCircularMedallionCanvas } from './ascendancyArt';
 import { hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
 import {
   getNodeSpriteScales,
@@ -13,11 +13,15 @@ import {
   resolveNodeSpriteDrawPlan,
   resolvePoe2AttributeChoiceIconIds,
   resolveSocketedJewelArtKey,
+  shouldRenderNodeSpritesAtZoom,
   type SpriteRect,
   type TreeNodeSpriteManifest,
 } from './treeNodeSprites';
 
-vi.mock('./ascendancyArt', () => ({ getCachedArtImage: vi.fn() }));
+vi.mock('./ascendancyArt', async importOriginal => ({
+  ...await importOriginal<typeof import('./ascendancyArt')>(),
+  getCachedArtImage: vi.fn(),
+}));
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DATA = path.resolve(__dirname, '../../public/data');
@@ -26,6 +30,100 @@ function readManifest(game: 'poe1' | 'poe2'): TreeNodeSpriteManifest {
   const filePath = path.join(PUBLIC_DATA, 'sprites', `${game}-tree-sprites.json`);
   return JSON.parse(fs.readFileSync(filePath, 'utf8')) as TreeNodeSpriteManifest;
 }
+
+describe('Circular tree art caches', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function mockCanvas() {
+    const gradient = { addColorStop: vi.fn() };
+    const ctx = {
+      save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), clip: vi.fn(),
+      drawImage: vi.fn(), fillRect: vi.fn(), fillStyle: '', createRadialGradient: vi.fn(() => gradient),
+    };
+    const createElement = vi.fn(() => ({ getContext: () => ctx }));
+    vi.stubGlobal('document', { createElement });
+    return { createElement, ctx, gradient };
+  }
+
+  function fixture() {
+    const image = { complete: true, naturalWidth: 240, naturalHeight: 160 } as HTMLImageElement;
+    vi.mocked(getCachedArtImage).mockReturnValue(image);
+    const rect = { s: 'active', x: 2, y: 4, w: 20, h: 16 };
+    const manifest: TreeNodeSpriteManifest = {
+      game: 'poe1', schemaVersion: 1, treeVersion: 'test', nodeIcons: { 10: 'a' },
+      sheets: { active: 'active.jpg', inactive: 'inactive.jpg', frames: 'frames.png' },
+      activeIcons: { a: rect, duplicate: { ...rect } },
+      inactiveIcons: { b: { ...rect, x: 30 }, a: { ...rect, s: 'inactive' } },
+      frames: { normal_allocated: { ...rect, s: 'frames' }, normal_unallocated: { ...rect, s: 'frames' } },
+    };
+    const params = { manifest, treeVersion: 'test', state: 'allocated' as const, node: { id: 10, kind: 'small' as const } };
+    return { image, params };
+  }
+
+  it('renders at the inclusive radius threshold for each node kind', () => {
+    expect(shouldRenderNodeSpritesAtZoom('small', 30, 0.099)).toBe(false);
+    expect(shouldRenderNodeSpritesAtZoom('small', 30, 0.1)).toBe(true);
+    for (const kind of ['notable', 'keystone', 'jewel', 'mastery'] as const) {
+      expect(shouldRenderNodeSpritesAtZoom(kind, 22, 0.099)).toBe(false);
+      expect(shouldRenderNodeSpritesAtZoom(kind, 22, 0.1)).toBe(true);
+    }
+  });
+
+  it('clips and backs each unique rect once, caching by image, sheet key and manifest', () => {
+    const { image, params } = fixture();
+    const { ctx, createElement } = mockCanvas();
+    const plan = resolveNodeSpriteDrawPlan(params)!;
+    expect(plan.frame?.image).toBe(image);
+    expect(plan.icon).toMatchObject({
+      preClippedCircle: true, image: { width: 240, height: 160 }, sx: 2, sy: 4, sw: 20, sh: 16,
+    });
+    expect(resolveNodeSpriteDrawPlan(params)?.icon?.image).toBe(plan.icon?.image);
+    expect(createElement).toHaveBeenCalledExactlyOnceWith('canvas');
+    expect(ctx.arc.mock.calls).toEqual([[12, 12, 8, 0, Math.PI * 2], [40, 12, 8, 0, Math.PI * 2]]);
+    expect(ctx.fillStyle).toBe('#0b0f19');
+    expect(ctx.fillRect.mock.calls).toEqual([[2, 4, 20, 16], [30, 4, 20, 16]]);
+    expect(ctx.clip).toHaveBeenCalledBefore(ctx.fillRect);
+    expect(ctx.fillRect).toHaveBeenCalledBefore(ctx.drawImage);
+    expect(ctx.drawImage).toHaveBeenCalledWith(image, 2, 4, 20, 16, 2, 4, 20, 16);
+    for (const fn of [ctx.save, ctx.clip, ctx.drawImage, ctx.restore]) expect(fn).toHaveBeenCalledTimes(2);
+    expect(resolveNodeSpriteDrawPlan({ ...params, state: 'unallocated' })?.icon?.image).not.toBe(plan.icon?.image);
+    expect(resolveNodeSpriteDrawPlan({ ...params, manifest: { ...params.manifest } })?.icon?.image).not.toBe(plan.icon?.image);
+    vi.mocked(getCachedArtImage).mockReturnValue({ ...image });
+    expect(resolveNodeSpriteDrawPlan(params)?.icon?.image).not.toBe(plan.icon?.image);
+    expect(createElement).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the original slice and skips medallions without a DOM or 2D context', () => {
+    const { image, params } = fixture();
+    const fallback = () => {
+      expect(resolveNodeSpriteDrawPlan(params)?.icon).toEqual({
+        image, preClippedCircle: false, sx: 2, sy: 4, sw: 20, sh: 16,
+      });
+      expect(getCachedCircularMedallionCanvas(image)).toBeNull();
+    };
+    fallback();
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => null }) });
+    fallback();
+  });
+
+  it('center crops and shades the portrait once per image and target size', () => {
+    const { image } = fixture();
+    const { ctx, gradient, createElement } = mockCanvas();
+    const canvas = getCachedCircularMedallionCanvas(image);
+    expect(canvas).toMatchObject({ width: 512, height: 512 });
+    expect(getCachedCircularMedallionCanvas(image, 512)).toBe(canvas);
+    expect(ctx.arc).toHaveBeenCalledExactlyOnceWith(256, 256, 256, 0, Math.PI * 2);
+    expect(ctx.clip).toHaveBeenCalledBefore(ctx.drawImage);
+    expect(ctx.drawImage).toHaveBeenCalledExactlyOnceWith(image, 40, 0, 160, 160, 0, 0, 512, 512);
+    expect(ctx.createRadialGradient).toHaveBeenCalledWith(256, 256, 256 * 0.55, 256, 256, 256);
+    expect(gradient.addColorStop.mock.calls).toEqual([[0, 'rgba(10,13,22,0)'], [1, 'rgba(10,13,22,0.55)']]);
+    expect(ctx.fillStyle).toBe(gradient);
+    expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 512, 512);
+    expect(getCachedCircularMedallionCanvas(image, 128)).toMatchObject({ width: 128, height: 128 });
+    expect(getCachedCircularMedallionCanvas({ ...image })).not.toBe(canvas);
+    expect(createElement).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
   beforeEach(() => vi.resetAllMocks());

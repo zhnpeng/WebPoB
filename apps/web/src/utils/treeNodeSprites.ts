@@ -74,11 +74,16 @@ export function resolvePoe2AttributeChoiceIconIds(
 }
 
 export interface SpriteDrawSlice {
-  image: HTMLImageElement;
+  image: HTMLImageElement | HTMLCanvasElement;
+  preClippedCircle?: boolean;
   sx: number;
   sy: number;
   sw: number;
   sh: number;
+}
+
+export function shouldRenderNodeSpritesAtZoom(kind: PassiveNode['kind'], worldRadius: number, zoom: number): boolean {
+  return worldRadius * zoom >= (kind === 'small' ? 3 : 2.2);
 }
 
 export interface NodeSpriteDrawPlan {
@@ -145,17 +150,69 @@ function warmManifestSheets(manifest: TreeNodeSpriteManifest, onLoad: () => void
   }
 }
 
+const circularAtlases = new WeakMap<HTMLImageElement, WeakMap<TreeNodeSpriteManifest, Map<string, HTMLCanvasElement | null>>>();
+
+function getCircularAtlas(
+  image: HTMLImageElement,
+  manifest: TreeNodeSpriteManifest,
+  sheetKey: string,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || !image.complete || !image.naturalWidth) return null;
+  let manifests = circularAtlases.get(image);
+  if (!manifests) circularAtlases.set(image, manifests = new WeakMap());
+  let sheets = manifests.get(manifest);
+  if (!sheets) manifests.set(manifest, sheets = new Map());
+  const cached = sheets.get(sheetKey);
+  if (cached !== undefined) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    // Avoid trying to allocate another full sheet for every node on this image.
+    sheets.set(sheetKey, null);
+    return null;
+  }
+  const seen = new Set<string>();
+  ctx.fillStyle = '#0b0f19';
+  for (const icons of [manifest.activeIcons, manifest.inactiveIcons]) {
+    for (const { s, x, y, w, h } of Object.values(icons)) {
+      if (s !== sheetKey) continue;
+      const key = `${x},${y},${w},${h}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x + w / 2, y + h / 2, Math.min(w, h) / 2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillRect(x, y, w, h);
+      ctx.drawImage(image, x, y, w, h, x, y, w, h);
+      ctx.restore();
+    }
+  }
+  sheets.set(sheetKey, canvas);
+  return canvas;
+}
+
 function resolveSlice(
   manifest: TreeNodeSpriteManifest,
   rect: SpriteRect | undefined,
   onLoad?: () => void,
+  circularIcon = false,
 ): SpriteDrawSlice | undefined {
   if (!rect) return undefined;
   const relPath = manifest.sheets[rect.s];
   if (!relPath) return undefined;
   const img = getCachedArtImage(`/data/${relPath}`, onLoad);
   if (!img) return undefined;
-  return { image: img, sx: rect.x, sy: rect.y, sw: rect.w, sh: rect.h };
+  const slice: SpriteDrawSlice = { image: img, sx: rect.x, sy: rect.y, sw: rect.w, sh: rect.h };
+  if (circularIcon) {
+    const atlas = getCircularAtlas(img, manifest, rect.s);
+    slice.image = atlas ?? img;
+    slice.preClippedCircle = atlas !== null;
+  }
+  return slice;
 }
 
 /**
@@ -343,7 +400,8 @@ export function resolveNodeSpriteDrawPlan(params: {
         ? manifest.activeIcons[iconId] ?? manifest.inactiveIcons[iconId]
         : manifest.inactiveIcons[iconId] ?? manifest.activeIcons[iconId]
       : undefined;
-  const icon = resolveSlice(manifest, iconRect, onSheetReady);
+  // Quest and mastery art already has its own alpha silhouette.
+  const icon = resolveSlice(manifest, iconRect, onSheetReady, !isQuest);
 
   // Keep a complete vector node while either required sheet is loading or unavailable.
   if (!icon || !frame) return null;
