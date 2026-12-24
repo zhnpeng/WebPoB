@@ -119,7 +119,7 @@ describe.each(recipes)('$id', r => {
         if (s.branchNoteEn || s.branchNoteZh || s.branchNoteZhTw) copy.push(s[`branchNote${lang}`] ?? '');
       }
       for (const line of copy) expect(line.trim()).toMatch(lang === 'En' ? /[a-z]/i : /\p{Script=Han}/u);
-      if (lang === 'Zh') expect(copy.join(' ')).not.toMatch(/亵渎|破裂石|分裂石|纯黄之金|里斯瓦血瓶|艾德拉血瓶/);
+      if (lang === 'Zh') expect(copy.join(' ')).not.toMatch(/亵渎|破裂石|分裂石|纯黄之金|里斯瓦血瓶|埃德拉血瓶/);
     }
     expect(JSON.stringify(r)).not.toMatch(/\[[^\]]*\|[^\]]*\]|BV[1][a-z0-9]+|https?:|@|视频|作者|up主|creator|频道|頻道/i);
   });

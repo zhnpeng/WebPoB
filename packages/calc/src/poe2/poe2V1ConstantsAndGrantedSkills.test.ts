@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KeywordFlag, type Build, type EquipmentSlotId, type Item, type PassiveNode, type PassiveTreeData, type Poe2RunesDataset } from '@webpob/core';
 import {
   createEmptyBuild,
+  findGemByName,
   getGemById,
   getGameRuntimeConstants,
   getRuleset,
@@ -190,10 +191,10 @@ describe('PoE 2 1.0.1.1.2 catalog', () => {
   it('preserves enriched amulet requirements, implicits and updated armour defences', () => {
     const { bases } = read<CompactBaseItemsPayload>('poe2-bases.json');
     expect(bases['Enriched Crimson Amulet']).toMatchObject({
-      zh: '浓郁赤红项链', i: 'Regenerate (1.5-3)% of maximum Life per second', rq: [65, 0, 0, 0],
+      zh: '凝血赤红项链', i: 'Regenerate (1.5-3)% of maximum Life per second', rq: [65, 0, 0, 0],
     });
     expect(bases['Enriched Bloodstone Amulet']).toMatchObject({
-      zh: '浓郁血石项链', i: '(5-7)% increased maximum Life', rq: [65, 0, 0, 0],
+      zh: '凝血血岩项链', i: '(5-7)% increased maximum Life', rq: [65, 0, 0, 0],
     });
     expect(tw.bases['Enriched Crimson Amulet']).toBe('濃郁赤紅護身符');
     expect(tw.bases['Enriched Bloodstone Amulet']).toBe('濃郁血石護身符');
@@ -209,20 +210,28 @@ describe('PoE 2 1.0.1.1.2 catalog', () => {
       boots: { type: 'Idol', levelReq: 50, lines: [expect.stringContaining('Drop Blood Ground')] },
       sceptre: { type: 'Idol', levelReq: 50, lines: [expect.stringContaining('Minions Leech 8%')] },
     });
-    expect(POE2_RUNE_ZH_CN_NAMES['Bat Idol']).toBe('蝙蝠雕像');
+    expect(POE2_RUNE_ZH_CN_NAMES['Bat Idol']).toBe('蝠影雕像');
     expect(tw.bases['Bat Idol']).toBe('蝙蝠魔偶');
-    for (const name of ['蝙蝠神像', '蝙蝠魔偶', '蝙蝠雕像']) expect(resolvePoe2RuneNameToEn(name)).toBe('Bat Idol');
+    for (const name of ['蝠影雕像', '蝙蝠神像', '蝙蝠魔偶', '蝙蝠雕像']) expect(resolvePoe2RuneNameToEn(name)).toBe('Bat Idol');
   });
 
   it('limits the new supports to gas cloud and fragment skills and scopes magnitude to poison', () => {
+    const payload = read<CompactGemsPayload>('poe2-gems.json');
+    registerGemsData('poe2', payload);
     expect(gem('Toxic Residue')).toMatchObject({
-      cat: 'support', zh: '剧毒残留', zhTw: '毒性殘留', tier: 3, reqTypes: ['CreatesGasCloud'],
+      cat: 'support', zh: '余毒', zhTw: '毒性殘留', tier: 3, reqTypes: ['CreatesGasCloud'],
       cmods: [{ n: 'AilmentMagnitude', t: 'MORE', v: 15, k: KeywordFlag.Poison }],
     });
     expect(gem('Scattered Fragments')).toMatchObject({
-      cat: 'support', zh: '散射碎片', zhTw: '零星碎片', tier: 5, reqTypes: ['Fragment'],
+      cat: 'support', zh: '碎片横飞', zhTw: '零星碎片', tier: 5, reqTypes: ['Fragment'],
       cmods: [{ n: 'ProjectileSpeed', t: 'MORE', v: 30 }],
     });
+    for (const alias of ['余毒', '余毒辅助', '余毒（辅）', '剧毒残留', '剧毒残留辅助', '剧毒残留（辅）', '毒性殘留']) {
+      expect(findGemByName('poe2', alias)?.id, alias).toBe('poe2_toxicresiduesupport');
+    }
+    for (const alias of ['碎片横飞', '碎片横飞辅助', '碎片横飞（辅）', '散射碎片', '散射碎片辅助', '散射碎片（辅）', '零星碎片']) {
+      expect(findGemByName('poe2', alias)?.id, alias).toBe('poe2_scatteredfragmentssupport');
+    }
     for (const name of ['Toxic Residue', 'Scattered Fragments']) {
       expect(tw.gems[gem(name).id]).toBe(gem(name).zhTw);
       expect(tw.gems[name]).toBe(gem(name).zhTw);

@@ -496,6 +496,7 @@ const SPECIAL_AUGMENT_ZH: Readonly<Record<string, string>> = {
 };
 
 const SPECIAL_AUGMENT_ZH_TW: Readonly<Record<string, string>> = {
+  "Bat Idol": "蝙蝠魔偶",
   "Legacy of Horns of Brynden": "傳承．賓登之角",
   "Legacy of Mjölner": "傳承．沉默之雷",
   "Legacy of Eyes of the Runefather": "傳承．符文之父的視界",
@@ -993,7 +994,7 @@ export function resolveCanonicalPoe2RuneName(runeName: string, dataset?: Poe2Run
   const normalized = normalizeCjkRuneName(trimmed);
   // Official Legacy names must round-trip even before either catalog or overlay loads.
   for (const [canonical, twName] of Object.entries(SPECIAL_AUGMENT_ZH_TW)) {
-    if ([canonical, twName, SPECIAL_AUGMENT_ZH[canonical]!].some(name => normalizeCjkRuneName(name) === normalized)) return findEnglish(canonical) ?? canonical;
+    if ([canonical, twName, SPECIAL_AUGMENT_ZH[canonical]].filter((n): n is string => Boolean(n)).some(name => normalizeCjkRuneName(name) === normalized)) return findEnglish(canonical) ?? canonical;
   }
   const overlayBases = getLocaleOverlay('poe2', 'zh-TW')?.bases;
   const overlayMatch = Object.entries(overlayBases ?? {}).find(([, name]) => normalizeCjkRuneName(name) === normalized)?.[0];

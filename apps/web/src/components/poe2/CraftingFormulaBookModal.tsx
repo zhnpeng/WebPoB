@@ -264,7 +264,7 @@ function SavedPlansPanel({
 function materialLabel(id: string, ctx: CraftDataContext, locale: Locale) {
   const label = getCraftMaterialLabel(id, ctx, locale);
   if (locale !== 'zh-CN') return label;
-  return label.replace('纯黄之金', '纯皇之金').replace('艾德拉血瓶', '埃德拉血瓶')
+  return label.replace('纯黄之金', '纯皇之金')
     .replace('里斯瓦血瓶', '瑞瑟瓦血瓶').replace('完美战斗精髓', '完美激战精髓')
     .replace('狂妄精髓', '浮夸精髓');
 }

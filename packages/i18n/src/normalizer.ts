@@ -5486,6 +5486,8 @@ const POE2_PASSIVE_NOTABLES: ReadonlyArray<readonly [string, string, string]> = 
   ["Wild Protector","野性守护","荒野守護"],
   ["Flamewalker","火焰行者","火焰行者"],
   ["Ruzhan's Gambit","鲁詹之布局","魯讚的奇計"],
+  ["Infinite Incantation","无尽咏唱","無盡咒語"],
+  ["Harmony of Elements","元素调和","元素和諧"],
 ];
 const POE2_PASSIVE_NAMES = [...POE2_PASSIVE_NOTABLES, ...POE2_JEWEL_KEYSTONES];
 // Reverse-only aliases retain clipboard compatibility with earlier CN catalogs.

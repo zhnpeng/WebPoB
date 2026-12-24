@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
-import { POE2_CN_BASE_ALIASES, registerBaseItems, resolveBaseItemName, type CompactBaseItemsPayload } from './baseItems.js';
+import { lookupBaseNameZh, POE2_CN_BASE_ALIASES, registerBaseItems, resolveBaseItemName, type CompactBaseItemsPayload } from './baseItems.js';
 import { POE2_RENAMED_BASES_1_0 } from './poe2RenamedBases.js';
 import { registerLocaleOverlay, type LocaleOverlayPack } from './localeOverlay.js';
 import { instantiateUniqueItem, lookupUniqueNameEnFromZh, lookupUniqueNameZh, lookupUniqueNameZhTw, lookupUniqueOfficialBaseZh, registerUniques, getUniquesForGame, type CompactUniquesPayload } from './uniques.js';
@@ -272,13 +272,23 @@ describe('unique display/import round trips', () => {
     ['Prism of Belief', '信念的棱镜', '信念的稜鏡'],
     ['Flesh Crucible', '血肉玄炉', '血肉熔炉'],
     ['Heart of the Well', '泉井之心', '深井之心'],
-    ["Zalatl's Ire", '札尔特之怒', '扎拉迪之怒'],
+    ["Zalatl's Ire", '扎拉迪之怒', '札尔特之怒'],
   ])('displays the Tencent 1.0 name for %s and imports official and legacy aliases', (en, official, legacy) => {
     const unique = getUniquesForGame('poe2').find(u => u.en === en)!;
     expect(unique.zh).toBe(official);
     expect(lookupUniqueNameZh(en!, 'poe2')).toBe(official);
     for (const name of [official!, legacy!, toTraditionalZh(legacy!)]) {
       expect(lookupUniqueNameEnFromZh(name, 'poe2', unique.b), name).toBe(en);
+    }
+  });
+
+  it.each([
+    ['Enriched Crimson Amulet', '凝血赤红项链', '浓郁赤红项链', '濃郁赤紅護身符'],
+    ['Enriched Bloodstone Amulet', '凝血血岩项链', '浓郁血石项链', '濃郁血石護身符'],
+  ])('displays official CN 1.0.1 base name for %s and imports legacy aliases', (en, official, legacy, tw) => {
+    expect(lookupBaseNameZh(en!, 'poe2')).toBe(official);
+    for (const alias of [official!, legacy!, tw!]) {
+      expect(resolveBaseItemName(alias, 'poe2'), alias).toBe(en);
     }
   });
 

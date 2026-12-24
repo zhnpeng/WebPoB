@@ -439,7 +439,7 @@ export const POE2_CRAFT_FORMULA_RECIPES: readonly CraftFormulaRecipe[] = [
     tags: ['奢华便鞋', '奢華便鞋', 'ES', '35ms'],
     title: ['Double T1 ES boots with 30/35% speed and immunity', '双 T1 护盾 30/35 移速冰缓或冻结免疫鞋', '雙 T1 護盾 30/35 移速冰緩或冰凍免疫鞋'],
     builds: ['ES casters, summoners, Deadeye and Monk.', '护盾法系、召唤、锐眼、武僧。', '能量護盾法術、召喚、銳眼、武僧。'],
-    cost: ['1 Rib + 1 essence + Eldra vial', '1 肋骨 + 1 精髓 + 埃德拉血瓶', '1 肋骨 + 1 精髓 + 艾爾德拉血瓶'],
+    cost: ['1 Rib + 1 essence + Eldra vial', '1 肋骨 + 1 精髓 + 艾德拉血瓶', '1 肋骨 + 1 精髓 + 艾爾德拉血瓶'],
     summary: ['Use 72 for 30% movement speed or 82 for a natural 35% roll.', '卡 72 做 30 移速，82 可冲自然 35。', '卡 72 做 30 跑速，82 可拚自然 35。'],
     guide: ['Find flat and percentage T1 ES with one open prefix. Check item level separately from equip level.', '淘双 T1 纯盾鞋，留一前缀。区分装备需求与物等，确认市场有对应底材。', '買雙 T1 純護盾鞋，留一前綴。分清裝備需求與物等，確認市場有對應基底。'],
     steps: [
@@ -448,7 +448,7 @@ export const POE2_CRAFT_FORMULA_RECIPES: readonly CraftFormulaRecipe[] = [
       step('prefix', [crystal, 'CurrencyCorruptedEssenceHysteria'], ['Add movement speed', '补移速', '補跑速'],
         ['Use Dextral Crystallisation and Essence of Hysteria for 30%. For 35%, roll naturally at 82 instead.', '右旋结晶配浮夸精髓上 30 移速。要 35 就改用 82 底自然洗。', '右旋結晶配狂妄精髓上 30 跑速。要 35 就改用 82 基底自然洗。']),
       step('mark', ['ConquerorsReforgeEzomyte'], ['Choose an immunity', '血瓶选免疫', '血瓶選免疫'],
-        ['Mark a weak suffix with Eldra. Look for chill immunity, freeze prevention or Decompose.', '埃德拉血瓶标记废后，重铸台三选一找免疫冰缓、无法被冻结或降解。', '艾爾德拉的血瓶標記廢後，重鑄台三選一找免疫冰緩、無法被冰凍或分解。'],
+        ['Mark a weak suffix with Eldra. Look for chill immunity, freeze prevention or Decompose.', '艾德拉血瓶标记废后，重铸台三选一找免疫冰缓、无法被冻结或降解。', '艾爾德拉的血瓶標記廢後，重鑄台三选一找免疫冰緩、無法被冰凍或分解。'],
         ['If the Desecrated roll survived, marking it clears Desecration before the Bloodmark reveal.', '渎灵词还在就用未揭露血瓶印记覆盖，先清渎灵再补救。', '褻瀆詞仍在就用未揭露血印覆蓋，先清褻瀆再補救。']),
     ],
     warnings: [protectSuffix],

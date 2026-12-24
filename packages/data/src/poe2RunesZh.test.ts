@@ -53,15 +53,16 @@ describe('full PoE 2 augment contract', () => {
     expect(traditional['Emergent Protection']).toBe('湧現守護符文');
     expect(traditional['Warding Rune of Protection']).toBe('結界庇護符文');
     expect(traditional['Rune of Culmination']).toBe('巔峰符文');
+    expect(traditional['Bat Idol']).toBe('蝙蝠魔偶');
     expect(Object.values(traditional).some((label) => /守咒符文|庇咒符文|回複|恢複/.test(label))).toBe(false);
     expect(createHash('sha256').update(JSON.stringify(traditional)).digest('hex'))
-      .toBe('b7c7858ba169050099b9e0ce39c03a294ccbb128eb98b0a0a6c4f36b732fc6c6');
+      .toBe('44f0ef73381b7e1360d5e31d7b7f1891aea952c866a9c4e30f4bdf42a777b5a0');
   });
   it('pins all official Tencent CN labels and displays and reverse-parses every catalog entry', () => {
     const official = Object.fromEntries(names.sort().map(name => [name, POE2_RUNE_ZH_CN_NAMES[name]]));
     // Digest of the independently verified 1.0.1 CN catalog, sorted by English name.
     expect(createHash('sha256').update(JSON.stringify(official)).digest('hex'))
-      .toBe('0ecff75e6efee8074d47c9f4b1c355cccb1ae748a12a0cc4f0f9baca69408a34');
+      .toBe('464f41172c86f60d072b16f2af02cb592703f132a6a3f5a82124b9b717404003');
     for (const [name, zh] of Object.entries(official)) {
       const canonical = name.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
       expect(getLocalizedPoe2RuneName(name, 'zh-CN'), name).toBe(zh);
@@ -75,6 +76,7 @@ describe('full PoE 2 augment contract', () => {
     ["Atziri's Soul Core of Alacrity", '阿兹里的敏捷灵核', '阿兹里的迅捷灵魂核心'],
     ['Legacy of Ashrend', '拂烬之遗产', '传承·拂烬'],
     ['Legacy of Mjölner', '沉默之雷之遗产', '传承·沉默之雷'],
+    ['Bat Idol', '蝠影雕像', '蝙蝠雕像'],
   ])('displays official %s and keeps its previous CN alias', (en, official, previous) => {
     expect(getLocalizedPoe2RuneName(en!, 'zh-CN')).toBe(official);
     expect(resolvePoe2RuneNameToEn(official!)).toBe(en);
@@ -96,6 +98,8 @@ describe('full PoE 2 augment contract', () => {
     ['阿茲里之迅捷魂核', "Atziri's Soul Core of Alacrity"],
     ['法瑞爾之追獵符文', "Farrul's Rune of the Chase"],
     ['阿曼納姆之凝視', "Amanamu's Gaze"],
+    ['蝙蝠雕像', 'Bat Idol'],
+    ['蝠影雕像', 'Bat Idol'],
   ])('resolves official alias %s', (input, expected) => {
     expect(resolvePoe2RuneNameToEn(input!)).toBe(expected);
   });
@@ -103,7 +107,7 @@ describe('full PoE 2 augment contract', () => {
 
 describe('resolvePoe2RuneNameToEn (F9 complete CN/TW/suffix coverage for all 36 PoE 2 Idols)', () => {
   const ALL_35_IDOL_CASES: ReadonlyArray<{ en: string; cn: string; tw: string; shenxiang: string }> = [
-    { en: 'Bat Idol', cn: '蝙蝠雕像', tw: '蝙蝠魔偶', shenxiang: '蝙蝠神像' },
+    { en: 'Bat Idol', cn: '蝠影雕像', tw: '蝙蝠魔偶', shenxiang: '蝙蝠神像' },
     { en: 'Bear Idol', cn: '巨熊雕像', tw: '巨熊雕像', shenxiang: '巨熊神像' },
     { en: 'Boar Idol', cn: '野猪雕像', tw: '野豬雕像', shenxiang: '野豬神像' },
     { en: 'Carved Cunning', cn: '雕琢诡诈', tw: '雕琢詭詐', shenxiang: '雕琢詭詐' },

@@ -121,7 +121,7 @@ const LEGACY_UNIQUE_ZH_TO_EN: Record<GameId, Readonly<Record<string, string>>> =
     血肉熔炉: 'Flesh Crucible',
     血肉熔爐: 'Flesh Crucible',
     深井之心: 'Heart of the Well',
-    扎拉迪之怒: "Zalatl's Ire",
+    札尔特之怒: "Zalatl's Ire",
   },
 };
 

@@ -987,6 +987,9 @@ const POE2_LEGACY_GEM_ALIASES: Readonly<Record<string, string>> = {
   supportgemcoursingcurrent: 'poe2_shockconductionsupport',
   // PoE 2 v0.1/v0.2 Skeletal Warrior Minion -> Skeletal Warrior (poe2_skeletalwarrior)
   'skeletal warrior minion': 'poe2_skeletalwarrior',
+  // Pre-CN-1.0.1 localized aliases retained for historical imports
+  剧毒残留: 'poe2_toxicresiduesupport',
+  散射碎片: 'poe2_scatteredfragmentssupport',
 };
 
 interface GemLookupIndex {
@@ -999,10 +1002,17 @@ interface GemLookupIndex {
   byStrippedIdLower: Map<string, GemDefinition>;
   byExactNameLower: Map<string, GemDefinition>;
   byBaseNameLower: Map<string, GemDefinition>;
+  bySupportZhLower: Map<string, GemDefinition>;
 }
 
 const GEM_PREFIX_RE = /^poe[12]_/i;
 const SUPPORT_SUFFIX_RE = /\s+support$/i;
+const HAS_CJK_CHAR_RE = /[\u3400-\u9fff]/;
+const ZH_SUPPORT_SUFFIX_RE = /(?:（辅）|（輔）|\(辅\)|\(輔\)|辅助|輔助)$/;
+
+function stripZhSupportSuffix(text: string): string {
+  return text.trim().replace(ZH_SUPPORT_SUFFIX_RE, '').trim();
+}
 
 function normalizeGemBaseName(name: string): string {
   return name.toLowerCase().trim().replace(SUPPORT_SUFFIX_RE, '');
@@ -1016,6 +1026,7 @@ function buildGemLookupIndex(game: GameId, gems: GemDefinition[]): GemLookupInde
   const byStrippedIdLower = new Map<string, GemDefinition>();
   const byExactNameLower = new Map<string, GemDefinition>();
   const byBaseNameLower = new Map<string, GemDefinition>();
+  const bySupportZhLower = new Map<string, GemDefinition>();
   const localizedCollisions = new Map<string, GemDefinition[]>();
 
   const isBetterGameIdOwner = (
@@ -1096,6 +1107,10 @@ function buildGemLookupIndex(game: GameId, gems: GemDefinition[]): GemLookupInde
         localizedCollisions.set(lower, matches);
       }
       indexName(byExactNameLower, lower, gem);
+      if (gem.category === 'support') {
+        const strippedZh = stripZhSupportSuffix(lower);
+        if (strippedZh) indexName(bySupportZhLower, strippedZh, gem);
+      }
     }
   }
 
@@ -1109,6 +1124,7 @@ function buildGemLookupIndex(game: GameId, gems: GemDefinition[]): GemLookupInde
     byStrippedIdLower,
     byExactNameLower,
     byBaseNameLower,
+    bySupportZhLower,
   };
 }
 
@@ -1208,14 +1224,24 @@ export function findGemByName(game: GameId, name: string): GemDefinition | undef
     if (exactStripped) return exactStripped;
   }
 
+  const strippedZh = stripZhSupportSuffix(lower);
+  if (strippedZh && strippedZh !== lower) {
+    const supportZh = index.bySupportZhLower.get(strippedZh);
+    if (supportZh) return supportZh;
+  }
+
   const byBase = index.byBaseNameLower.get(stripped);
   if (byBase) return byBase;
 
   if (game === 'poe2') {
-    const aliasTarget = POE2_LEGACY_GEM_ALIASES[lower] ?? POE2_LEGACY_GEM_ALIASES[stripped];
+    const directAlias = POE2_LEGACY_GEM_ALIASES[lower] ?? POE2_LEGACY_GEM_ALIASES[stripped];
+    const supportZhAlias = !directAlias && strippedZh && strippedZh !== lower
+      ? POE2_LEGACY_GEM_ALIASES[strippedZh]
+      : undefined;
+    const aliasTarget = directAlias ?? supportZhAlias;
     if (aliasTarget) {
       const aliased = index.byId.get(aliasTarget) ?? lookupGemInIndex(index, aliasTarget);
-      if (aliased) return aliased;
+      if (aliased && (!supportZhAlias || aliased.category === 'support')) return aliased;
     }
     // PoE 2 v0.3/0.5 renamed tiered supports from "<Name>" to "<Name> I" (e.g. Upheaval -> Upheaval I).
     // Fall back to Tier I when no explicit Roman numeral tier is specified.
@@ -1227,13 +1253,6 @@ export function findGemByName(game: GameId, name: string): GemDefinition | undef
 
   // Fallback for zh-TW locale overlays applied after registration.
   return getGemsForGame(game).find((g) => g.name.zhTw?.toLowerCase().trim() === lower);
-}
-
-const HAS_CJK_CHAR_RE = /[\u3400-\u9fff]/;
-const ZH_SUPPORT_SUFFIX_RE = /(?:（辅）|（輔）|\(辅\)|\(輔\)|辅助|輔助)$/;
-
-function stripZhSupportSuffix(text: string): string {
-  return text.trim().replace(ZH_SUPPORT_SUFFIX_RE, '').trim();
 }
 
 function resolveUnambiguousEnglishGemName(
@@ -1302,6 +1321,7 @@ function lookupLocalizedGemName(
     if (resolvedExact) return resolvedExact;
     const resolvedStripped = resolveUnambiguousEnglishGemName(strippedMatches, category);
     if (resolvedStripped) return resolvedStripped;
+    if (strippedMatches.length > 0 && exactMatches.length === 0) return undefined;
     const fallbackGem = findGemByName(game, trimmed);
     if (!fallbackGem) return undefined;
     const collisionMatches = getGemLookupIndex(game).localizedCollisions.get(lower);

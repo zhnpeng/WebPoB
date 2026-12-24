@@ -114,15 +114,15 @@ describe('PoE 2 1.0.1 crafting catalogs', () => {
 
 describe('Conqueror Essences', () => {
   it.each([
-    ['Sanguar', 'EmpoweredSpells', 20, 30, ['Ashen Staff', 'Acrid Wand'], 'Broadsword'],
-    ['Bloodbound', 'CriticalHits', 21, 27, [
+    ['Sanguar', 'EmpoweredSpells', '血兽精华', 20, 30, ['Ashen Staff', 'Acrid Wand'], 'Broadsword'],
+    ['Bloodbound', 'CriticalHits', '血誓精华', 21, 27, [
       'Broadsword', 'Ancestral Sword', 'Amphora Trap', 'Bloodletting Dagger', 'Crude Bow', 'Aegis Quarterstaff',
     ], 'Acrid Wand'],
-  ] as const)('replaces a Rare modifier with the %s suffix on eligible weapons', (type, effect, min, max, bases, invalid) => {
+  ] as const)('replaces a Rare modifier with the %s suffix on eligible weapons', (type, effect, expectedZh, min, max, bases, invalid) => {
     const id = `CurrencyConquerors${type}Essence`;
     const modId = `EssenceVampireCorruptedBloodWith${effect}1`;
     const action = { kind: 'essence', id } as const;
-    expect(ctx.essenceById.get(id)).toMatchObject({ tier: 'corrupted', lv: 1, type });
+    expect(ctx.essenceById.get(id)).toMatchObject({ tier: 'corrupted', lv: 1, type, zh: expectedZh });
     expect(DEFAULT_CRAFT_PRICES.materials[id]).toBe(DEFAULT_CRAFT_PRICES.materials['essence:corrupted']);
     checkTemplate(modId, `${min}-${max}`);
     for (const name of bases) {
