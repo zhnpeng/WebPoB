@@ -4,13 +4,13 @@ import { appendDecayBreakdowns } from './offenceBreakdown.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 /** FullDPS group evaluation and strongest non-stacking ailment aggregation. */
 import {
-  isSlotActiveForWeaponSet,
   type Build,
   type CalcDefenceOutput,
   type CalcOffenceOutput,
   type Item,
 } from '@webpob/core';
 import { getGemById } from '@webpob/data';
+import { isAllySummonGem, isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
 import { computeAllActiveGemQualityBonuses } from './activeSkillResolver.js';
 import { getActiveEquippedItems, mergeModDbInto } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
@@ -140,10 +140,14 @@ export function aggregateFullDps(
   const decaySummary = build.game === 'poe2'
     ? computePoe2DecaySummary(build, baseBuses, defence, squireBridge.bridgedSupports, uniqueGearResult) : undefined;
 
-  // PoB always evaluates the selected mainSocketGroup for main skill offence even if its group enabled toggle is false
-  let mainGroup =
-    build.skills.find((g) => g.id === build.mainSkillGroupId) ??
-    build.skills.find((g) => g.enabled);
+  const valid = (group: Build['skills'][number]) =>
+    isSkillGroupValidForActiveWeaponSet(build, group, undefined, globalDb);
+  // PoB allows inspecting a disabled main skill, including implicit item effects
+  // without a grant line. Never select a stale summon as the main damage source.
+  const selected = build.skills.find(g => g.id === build.mainSkillGroupId);
+  const summon = selected?.gems.some(gem => gem.enabled &&
+    isAllySummonGem(build.game, getGemById(build.game, gem.gemId), gem));
+  let mainGroup = selected && (!summon || valid(selected)) ? selected : build.skills.find(valid);
 
   if (build.game === 'poe2') {
     chargePlagueBearer(build, baseBuses.playerDb, group => computeGroupOffence(
@@ -170,14 +174,7 @@ export function aggregateFullDps(
 
   if (mainResult.offence.skillType === 'None') {
     for (const candidateGrp of build.skills) {
-      if (!candidateGrp.enabled || candidateGrp === mainGroup) continue;
-      if (
-        build.game === 'poe2' &&
-        candidateGrp.weaponSets &&
-        !candidateGrp.weaponSets.includes(build.activeWeaponSet)
-      ) {
-        continue;
-      }
+      if (candidateGrp === mainGroup || !valid(candidateGrp)) continue;
       const candidateRes = computeGroupOffence(
         build,
         baseBuses,
@@ -245,15 +242,7 @@ export function aggregateFullDps(
   // take the strongest source; total combined DoT is capped at PoE's 32-bit/min cap;
   // highest culling & enemy reservation multipliers apply to the aggregated Full DPS.
   const DOT_DPS_CAP = 35_791_394;
-  const fullDpsGroups = build.skills.filter(
-    (g) =>
-      g.enabled &&
-      g.includeInFullDps &&
-      (build.game !== 'poe2' || (
-        (!g.weaponSets?.length || g.weaponSets.includes(build.activeWeaponSet)) &&
-        isSlotActiveForWeaponSet(g.slot, build.activeWeaponSet, build.game)
-      )),
-  );
+  const fullDpsGroups = build.skills.filter(group => group.includeInFullDps && valid(group));
   if (fullDpsGroups.length > 0) {
     let sumHitAndProxyDps = 0;
     let sumStackingDotDps = 0;

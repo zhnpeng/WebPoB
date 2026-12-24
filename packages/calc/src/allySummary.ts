@@ -4,14 +4,7 @@
  */
 import {
   DAMAGE_TYPES,
-  getWeaponSetForSlot,
-  getWeaponSlotsForSet,
-  hasPoe2ExtraRingSlotUnlock,
-  isOffHandWeaponSlot,
   isPoe2SquireGem,
-  isProsperoCoinSlot,
-  isSlotActiveForWeaponSet,
-  POE2_EXTRA_RING_SLOT,
   type Build,
   type CalcAllyKind,
   type CalcAllyPresenceState,
@@ -30,6 +23,11 @@ import {
 } from '@webpob/core';
 import {
   findSpectreCompanionEntry,
+  getLocaleOverlay,
+  lookupBaseNameZh,
+  lookupBaseNameZhTw,
+  lookupUniqueNameZh,
+  lookupUniqueNameZhTw,
   getGemById,
   getPoe1MinionProfile,
   getPoe1SpectreProfile,
@@ -42,23 +40,14 @@ import { clamp, round2 } from './actorRuntimeTypes.js';
 import type { CalcDefenceResult } from './calcDefence.js';
 import { computeGroupOffence, getMainSkillMinionBreakdownMeta } from './calcOffence.js';
 import type { CalcSetupResult } from './calcSetup.js';
-import {
-  allowsTwoHandedOffHand,
-  canWieldTwoHandedMartialInOneHand,
-  canWieldWeaponInOneHand,
-  getActiveEquippedItems,
-  hasCantUseBodyArmour,
-  hasCantUseHelmet,
-  resolveItemWeaponHandedness,
-} from './calcSharedHelpers.js';
+import { getActiveEquippedItems } from './calcSharedHelpers.js';
 import { buildOffenceBaseBuses } from './fullDpsAggregator.js';
-import { discoverGrantedSkills, type GrantedSkillCandidate } from './grantedSkills.js';
+import type { GrantedSkillCandidate } from './grantedSkills.js';
 import type { ModDB } from './modDb.js';
 import {
   collectSquireSupportsForMainHand,
   POE1_MONSTER_ALLY_LIFE_TABLE,
 } from './multiPartAndMetaRuntime.js';
-import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import {
   isPoe2CompanionGemId,
   isPoe2DisallowedNonBeastCompanion,
@@ -70,48 +59,17 @@ import {
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { POE2_ALLY_LIFE_BY_GEM_LEVEL } from './poe2/poe2Sync2779Mechanics.js';
 import { grantedMinionDefault } from './poe2/spiritReservation.js';
-import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
+import { fixedMinionLimit, resolveMinionLimit } from './minionOffenceEngine.js';
+import {
+  activeSkillGrants,
+  findActiveGrant,
+  isAllySummonGem,
+  isSkillGroupValidForActiveWeaponSet,
+  needsActiveGrant,
+  POE1_SPECTRE_GEM_IDS,
+} from './skillGroupEligibility.js';
 
-const NON_ALLY_SKILL_TYPES = new Set([
-  'Offering',
-  'Mark',
-  'AppliesMark',
-  'AppliesCurse',
-  'CommandsMinions',
-]);
-
-const NON_ALLY_GEM_IDS = new Set([
-  'poe1_penancemark',
-  'poe1_fleshoffering',
-  'poe1_boneoffering',
-  'poe1_spiritoffering',
-  'poe1_bloodoffering',
-  'poe1_convocation',
-  'poe1_desecrate',
-  'poe1_signalprey',
-  'poe1_darkpact',
-  'poe1_deathwish',
-  'poe1_bonearmour',
-  'poe1_bodyswapaltx',
-  'poe1_affliction',
-  'poe1_mistyreflection',
-  'poe1_unearth',
-  'poe2_wolfpounce',
-  'poe2_boneoffering',
-  'poe2_painoffering',
-  'poe2_souloffering',
-  'poe2_castonminiondeath',
-  'poe2_grimfeast',
-  'poe2_sacrifice',
-  'poe2_darkpact',
-  'poe2_abyssalpact',
-  'poe2_eternalmarch',
-  'poe2_covenantofghorr',
-  'poe2_hisgravecommand',
-  'poe2_dominate',
-]);
-
-const POE1_SPECTRE_GEM_IDS = new Set(['poe1_raisespectre', 'poe1_raisespectrealtx']);
+export { isAllySummonGem, isEquippedSlotValidForActiveSet, isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
 
 const POE1_DEFAULT_LIFE_MULT_BY_GEM: Readonly<Record<string, number>> = {
   poe1_raisezombie: 2.75,
@@ -175,116 +133,21 @@ function finiteOrZero(value: unknown): number {
   return Number.isFinite(num) ? num : 0;
 }
 
-function localizedItemName(item: Item | undefined): LocalizedText | undefined {
+function localizedItemName(item: Item | undefined, game: GameId): LocalizedText | undefined {
   if (!item) return undefined;
   const en = (item.name || item.baseName || '').trim();
   if (!en) return undefined;
-  const zh = (item.nameZh || item.baseNameZh || en).trim();
-  const zhTw = (item.nameZhTw || item.baseNameZhTw || '').trim();
+  const unique = item.rarity === 'UNIQUE' && item.name;
+  const zh = item.nameZh?.trim() || (unique && lookupUniqueNameZh(en, game)) ||
+    item.baseNameZh?.trim() || lookupBaseNameZh(item.baseName, game) || en;
+  const zhTw = item.nameZhTw?.trim() || (unique && (lookupUniqueNameZhTw(en, game) ||
+    getLocaleOverlay(game, 'zh-TW')?.uniques?.[en])) ||
+    item.baseNameZhTw?.trim() || lookupBaseNameZhTw(item.baseName, game);
   return {
     en,
     zh,
     ...(zhTw ? { zhTw } : {}),
   };
-}
-
-/**
- * Verifies that an equipped slot is genuinely active on `build.activeWeaponSet`:
- * respects weapon-set swap, disabled Body Armour/Helmet slots, active Flask/Charm toggles,
- * unlocked extra PoE 2 slots, and 2H main-hand displacement of incompatible off-hand items.
- */
-export function isEquippedSlotValidForActiveSet(
-  build: Build,
-  slot: EquipmentSlotId | undefined,
-  allocatedNodes?: readonly PassiveNode[],
-  db?: ModDB,
-): boolean {
-  if (!slot) return true;
-  if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) return false;
-  if (build.game === 'poe2') {
-    const slotSet = getWeaponSetForSlot(slot);
-    if (slotSet === 3 && build.activeWeaponSet !== 3 && !hasPoe2AdditionalWeaponSet(build)) {
-      return false;
-    }
-    if (isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) return false;
-    if (slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build)) return false;
-  }
-  if ((slot.startsWith('Flask ') || slot.startsWith('Charm ')) && !build.activeFlaskSlots?.[slot]) {
-    return false;
-  }
-  if (slot === 'Body Armour' && hasCantUseBodyArmour(build)) return false;
-  if (slot === 'Helmet' && hasCantUseHelmet(build, allocatedNodes, db)) return false;
-  if (isOffHandWeaponSlot(slot)) {
-    const targetSet =
-      build.game === 'poe2' ? (getWeaponSetForSlot(slot) ?? build.activeWeaponSet) : 1;
-    const mainSlot = getWeaponSlotsForSet(targetSet).main;
-    const mainItem = build.items[build.equipped[mainSlot] ?? ''];
-    const offItem = build.items[build.equipped[slot] ?? ''];
-    const mainHandedness = resolveItemWeaponHandedness(mainItem, build.game);
-    if (mainHandedness?.twoHanded) {
-      const can2HIn1H = canWieldTwoHandedMartialInOneHand(
-        { ...build, activeWeaponSet: targetSet },
-        allocatedNodes,
-      );
-      const mainFitsOneHand = canWieldWeaponInOneHand(mainHandedness, can2HIn1H);
-      if (!mainFitsOneHand) {
-        if (!offItem) return false;
-        const nodes =
-          allocatedNodes ??
-          (() => {
-            const tree = getTreeForGame(build.game, build.tree.treeVersion);
-            return build.tree.allocatedNodeIds
-              .map((id) => tree.nodes[id])
-              .filter((n): n is PassiveNode => Boolean(n));
-          })();
-        if (!allowsTwoHandedOffHand(build, mainHandedness, offItem, nodes, db)) {
-          return false;
-        }
-      }
-    }
-  }
-  return true;
-}
-
-/**
- * Classifies whether an active gem definition creates or maintains an ally entity
- * (minion, companion/beast, spectre, golem, swarm, relic, herald minion, item/ascendancy pet),
- * excluding non-summon utility/offering/mark/command skills.
- */
-export function isAllySummonGem(
-  game: GameId,
-  def: GemDefinition | undefined,
-  gemInst?: Pick<GemInstance, 'gemId' | 'skillMinion' | 'nameSpec'>,
-): boolean {
-  if (!def || def.category !== 'active') return false;
-  const idLower = def.id.toLowerCase();
-  if (NON_ALLY_GEM_IDS.has(idLower)) return false;
-  const skillTypes = def.skillTypes ?? [];
-  if (skillTypes.some((t) => NON_ALLY_SKILL_TYPES.has(t))) return false;
-  if (def.tags.some((t) => /^(?:mark|offering)$/i.test(t))) return false;
-  if (/\boffering\b/i.test(def.name.en)) return false;
-
-  if (game === 'poe2' && gemInst && isPoe2SquireGem(gemInst)) return true;
-  if (game === 'poe1' && POE1_SPECTRE_GEM_IDS.has(idLower)) return true;
-  if (game === 'poe2' && (isPoe2SpectreOrCompanionGemId(idLower) || isPoe2SpectreOrCompanionGemId(gemInst?.gemId))) {
-    return true;
-  }
-  if (
-    skillTypes.includes('CreatesMinion') ||
-    skillTypes.includes('CreatesCompanion') ||
-    skillTypes.includes('CreatesSentinelMinion')
-  ) {
-    return true;
-  }
-  if (
-    def.minionBase &&
-    (skillTypes.includes('Minion') ||
-      skillTypes.includes('Companion') ||
-      def.tags.some((t) => /^(?:minion|companion)$/i.test(t)))
-  ) {
-    return true;
-  }
-  return false;
 }
 
 function isCompanionAllyGem(
@@ -366,7 +229,7 @@ function resolveGrantSourceLabel(
   if (grant.sourceKind === 'item' && grant.slot) {
     const itemId = build.equipped[grant.slot];
     const item = itemId ? build.items[itemId] : undefined;
-    return localizedItemName(item) ?? { en: grant.sourceLabel, zh: grant.sourceLabel };
+    return localizedItemName(item, build.game) ?? { en: grant.sourceLabel, zh: grant.sourceLabel };
   }
   if (grant.sourceNodeId !== undefined) {
     const tree = getTreeForGame(build.game, build.tree.treeVersion);
@@ -381,91 +244,26 @@ function estimateQuickAllyCount(
   gem: GemInstance,
   def: GemDefinition,
   isConfiguredActive: boolean,
+  db?: ModDB,
 ): number {
   if (!isConfiguredActive) return 0;
-  if (typeof gem.count === 'number' && Number.isFinite(gem.count) && gem.count > 0) {
-    return Math.max(1, Math.floor(gem.count));
+  const cap = fixedMinionLimit(def.id, db);
+  if (gem.count !== undefined && Number.isFinite(gem.count) && gem.count >= 1) {
+    return Math.min(Math.floor(gem.count), cap ?? Infinity);
   }
+  if (cap !== undefined) return cap;
   if (build.game === 'poe2' && (gem.fromItem || def.skillData?.requiresItemSource)) {
     const granted = grantedMinionDefault(def, gem.level || 20);
     if (granted !== undefined && granted > 0) return Math.floor(granted);
   }
-  const idLower = def.id.toLowerCase();
-  if (idLower === 'poe1_raisespiders') return 20;
-  if (idLower === 'poe1_manifestdancingdervishes') return 2;
-  if (idLower === 'poe1_summonskitterbots') return 2;
-  if (idLower === 'poe1_heraldofpurity') return 4;
+  const limit = def.levelScaling?.[gem.level]?.compiledMods?.find(
+    mod => mod.type === 'BASE' && mod.name === def.minionBase?.limitStat,
+  )?.value;
+  if (typeof limit === 'number' && limit > 0) return Math.max(1, Math.floor(limit));
   if (def.minionBase?.baseLimit && def.minionBase.baseLimit > 0) {
     return Math.max(1, Math.floor(def.minionBase.baseLimit));
   }
   return 1;
-}
-
-function isMountedGrantSourceActive(
-  build: Build,
-  group: SkillGroup,
-  gem: GemInstance,
-  def: GemDefinition,
-  activeGrants: readonly GrantedSkillCandidate[],
-  allocatedNodes?: readonly PassiveNode[],
-  db?: ModDB,
-): { active: boolean; matchedGrant?: GrantedSkillCandidate } {
-  const matchedGrant = activeGrants.find(
-    (g) =>
-      g.alreadyLinkedGroupId === group.id &&
-      (!g.gem || g.gem.id === def.id || g.gem.id === gem.gemId),
-  );
-  if (matchedGrant) {
-    return { active: true, matchedGrant };
-  }
-
-  const isItemGranted = Boolean(gem.fromItem || group.source?.startsWith('Item:'));
-  const isTreeGranted = Boolean(
-    group.source && /^(?:Ascendancy|Tree|Node):/i.test(group.source.trim()),
-  );
-  if (!isItemGranted && !isTreeGranted) {
-    return { active: true };
-  }
-
-  if (isItemGranted) {
-    if (group.slot) {
-      if (!isEquippedSlotValidForActiveSet(build, group.slot, allocatedNodes, db)) {
-        return { active: false };
-      }
-      const itemId = build.equipped[group.slot];
-      if (!itemId || !build.items[itemId]) return { active: false };
-      const sourceId = group.source?.match(/^Item:([^:]+)/)?.[1];
-      if (
-        sourceId &&
-        sourceId !== group.slot &&
-        sourceId !== itemId &&
-        !itemId.endsWith(`_${sourceId}`)
-      ) {
-        return { active: false };
-      }
-      const bySlotGrant = activeGrants.find(
-        (g) =>
-          g.sourceKind === 'item' &&
-          g.slot === group.slot &&
-          (!g.gem || g.gem.id === def.id || g.gem.id === gem.gemId),
-      );
-      return { active: true, matchedGrant: bySlotGrant };
-    }
-    const byGemGrant = activeGrants.find(
-      (g) => g.sourceKind === 'item' && (!g.gem || g.gem.id === def.id || g.gem.id === gem.gemId),
-    );
-    return { active: Boolean(byGemGrant), matchedGrant: byGemGrant };
-  }
-
-  // Tree / Ascendancy granted group: verify matching grant is active on current weapon set
-  const srcLower = group.source!.trim().toLowerCase();
-  const byTreeGrant = activeGrants.find(
-    (g) =>
-      (g.sourceKind === 'ascendancy' || g.sourceKind === 'passive') &&
-      (g.sourceTag.toLowerCase() === srcLower ||
-        (g.gem && (g.gem.id === def.id || g.gem.id === gem.gemId))),
-  );
-  return { active: Boolean(byTreeGrant), matchedGrant: byTreeGrant };
 }
 
 /**
@@ -478,29 +276,13 @@ export function detectActiveAllyCandidates(
 ): DetectedAllyCandidate[] {
   const allocatedNodes = opts?.allocatedNodes;
   const db = opts?.db;
-  const rawGrants = discoverGrantedSkills(build);
-  const activeGrants = rawGrants.filter((grant) =>
-    grant.sourceKind === 'item'
-      ? isEquippedSlotValidForActiveSet(build, grant.slot, allocatedNodes, db)
-      : true,
-  );
+  const activeGrants = activeSkillGrants(build, allocatedNodes, db);
 
   const candidates: DetectedAllyCandidate[] = [];
   const mountedGrantKeys = new Set<string>();
 
   for (const group of build.skills) {
-    if (!group.enabled) continue;
-    if (!isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game)) continue;
-    if (
-      build.game === 'poe2' &&
-      group.weaponSets?.length &&
-      !group.weaponSets.includes(build.activeWeaponSet)
-    ) {
-      continue;
-    }
-    if (group.slot && !isEquippedSlotValidForActiveSet(build, group.slot, allocatedNodes, db)) {
-      continue;
-    }
+    if (!isSkillGroupValidForActiveWeaponSet(build, group, allocatedNodes, db, activeGrants)) continue;
 
     const poe2ActiveEntries =
       build.game === 'poe2'
@@ -519,19 +301,10 @@ export function detectActiveAllyCandidates(
 
       if (!isAllySummonGem(build.game, def, gem)) continue;
 
-      const grantCheck = isMountedGrantSourceActive(
-        build,
-        group,
-        gem,
-        def,
-        activeGrants,
-        allocatedNodes,
-        db,
-      );
-      if (!grantCheck.active) continue;
-      if (grantCheck.matchedGrant) {
-        mountedGrantKeys.add(grantCheck.matchedGrant.key);
-      }
+      const granted = needsActiveGrant(group, gem);
+      const grant = granted ? findActiveGrant(build, group, gem, activeGrants) : undefined;
+      if (granted && !grant) continue;
+      if (grant) mountedGrantKeys.add(grant.key);
 
       let activeSkillIndex = poe1ActiveIdx;
       if (poe2ActiveEntries && poe2ActiveEntries.length > 0) {
@@ -550,31 +323,10 @@ export function detectActiveAllyCandidates(
       const isConfiguredActive =
         build.game === 'poe2' ? isPoe2SpectreOrCompanionConfigured(gem, def) : true;
 
-      let sourceKind: DetectedAllyCandidate['sourceKind'] = 'gem';
-      let sourceLabel: LocalizedText | undefined;
-      let grantKey: string | undefined;
-      if (grantCheck.matchedGrant) {
-        sourceKind = grantCheck.matchedGrant.sourceKind;
-        sourceLabel = resolveGrantSourceLabel(build, grantCheck.matchedGrant);
-        grantKey = grantCheck.matchedGrant.key;
-      } else if (gem.fromItem || group.source?.startsWith('Item:')) {
-        sourceKind = 'item';
-        const item = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
-        sourceLabel = localizedItemName(item);
-      } else if (
-        group.source?.startsWith('Ascendancy:') ||
-        def.id.toLowerCase().includes('ascendancy')
-      ) {
-        sourceKind = 'ascendancy';
-        if (group.source?.startsWith('Ascendancy:')) {
-          const label = group.source.slice('Ascendancy:'.length).trim();
-          if (label) sourceLabel = { en: label, zh: label };
-        }
-      } else if (group.source && /^(?:Tree|Node):/i.test(group.source)) {
-        sourceKind = 'passive';
-      }
-
-      const estimatedCount = estimateQuickAllyCount(build, gem, def, isConfiguredActive);
+      const sourceKind = grant?.sourceKind ?? (def.id.includes('ascendancy') ? 'ascendancy' : 'gem');
+      const sourceLabel = grant && resolveGrantSourceLabel(build, grant);
+      const grantKey = grant?.key;
+      const estimatedCount = estimateQuickAllyCount(build, gem, def, isConfiguredActive, db);
 
       candidates.push({
         id: `${group.id}:${gem.instanceId}`,
@@ -593,7 +345,8 @@ export function detectActiveAllyCandidates(
         isMainSkill:
           group.id === build.mainSkillGroupId &&
           activeSkillIndex === (group.mainActiveSkillIndex ?? 1),
-        includeInFullDps: Boolean(group.includeInFullDps),
+        includeInFullDps: Boolean(group.includeInFullDps) &&
+          (build.game === 'poe2' || activeSkillIndex === (group.mainActiveSkillIndex ?? 1)),
         isSpectre,
         isCompanion,
         isConfiguredActive,
@@ -630,7 +383,7 @@ export function detectActiveAllyCandidates(
     const isCompanion = isCompanionAllyGem(build.game, def, virtualGem);
     const isConfiguredActive =
       build.game === 'poe2' ? isPoe2SpectreOrCompanionConfigured(virtualGem, def) : true;
-    const estimatedCount = estimateQuickAllyCount(build, virtualGem, def, isConfiguredActive);
+    const estimatedCount = estimateQuickAllyCount(build, virtualGem, def, isConfiguredActive, db);
     const sourceLabel = resolveGrantSourceLabel(build, grant);
 
     candidates.push({
@@ -698,7 +451,7 @@ export function resolveAllyPresenceState(
     cfg.rawInputs?.multiplierSummonedMinion ?? cfg.rawInputs?.multiplierMinionsInPresence ?? 0,
   );
   const cfgMinionCount = Number.isFinite(rawCfgMinions) ? Math.max(0, Math.floor(rawCfgMinions)) : 0;
-  if (autoDetectedAllyCount === 0 && cfgMinionCount > 0) {
+  if (!candidates.length && autoDetectedAllyCount === 0 && cfgMinionCount > 0) {
     autoDetectedAllyCount = cfgMinionCount;
     pushSource({ en: 'Summoned Minions', zh: '召唤生物', zhTw: '召喚物' });
   }
@@ -762,42 +515,11 @@ function resolveAllyMaxCount(
   activeCount: number,
   effectiveLevel: number,
 ): number | undefined {
-  const idLower = cand.effectiveGemId.toLowerCase();
-  if (idLower === 'poe1_raisespiders') return 20;
-  if (idLower === 'poe1_manifestdancingdervishes') return 2;
-  if (idLower === 'poe1_summonskitterbots') return 2;
-  if (idLower === 'poe1_heraldofpurity') return 4;
-  if (
-    idLower === 'poe1_heraldofagony' ||
-    idLower === 'poe1_animateguardian' ||
-    idLower === 'poe1_animateguardianaltx' ||
-    idLower === 'poe2_ascendancysummoninfernalhound' ||
-    idLower === 'poe2_rhoamount' ||
-    isPoe2CompanionGemId(cand.rawGemId) ||
-    isPoe2CompanionGemId(cand.effectiveGemId)
-  ) {
-    return 1;
-  }
-
-  const baseLimit = cand.def.minionBase?.baseLimit ?? 0;
-  const limitStat = cand.def.minionBase?.limitStat;
-  let extraLimit = 0;
-  let limitIncludesSkillBase = false;
-  if (limitStat) {
-    const evalPlayer = playerDb.calcStat(limitStat);
-    extraLimit += Math.floor(evalPlayer.base);
-    if (evalPlayer.sources.some((s) => s.type === 'BASE' && s.source.startsWith('Skill:'))) {
-      limitIncludesSkillBase = true;
-    }
-    if (extraLimit === 0) {
-      const evalMinion = minionDb.calcStat(limitStat);
-      extraLimit += Math.floor(evalMinion.base);
-      if (evalMinion.sources.some((s) => s.type === 'BASE' && s.source.startsWith('Skill:'))) {
-        limitIncludesSkillBase = true;
-      }
-    }
-  }
-  const combined = limitIncludesSkillBase ? extraLimit : baseLimit + extraLimit;
+  const cap = fixedMinionLimit(cand.effectiveGemId, playerDb, minionDb);
+  if (cap !== undefined) return cap;
+  const combined = resolveMinionLimit(
+    cand.def.minionBase?.baseLimit ?? 0, cand.def.minionBase?.limitStat, playerDb, minionDb,
+  );
   if (combined > 0) return Math.max(1, combined);
 
   if (build.game === 'poe2' && (cand.gem.fromItem || cand.def.skillData?.requiresItemSource)) {
@@ -1102,7 +824,7 @@ export function computeAllySummaries(
   build: Build,
   setup: CalcSetupResult,
   def: CalcDefenceResult,
-  _mainOffence: CalcOffenceOutput,
+  _mainOffence?: CalcOffenceOutput,
 ): CalcAllySummary[] {
   const candidates = detectActiveAllyCandidates(build, {
     allocatedNodes: setup.allAllocatedNodeDefs,
@@ -1311,9 +1033,10 @@ export function computeAllySummaries(
       40,
     );
 
-    const activeCount = minionMeta
+    const resolvedCount = minionMeta
       ? Math.max(1, Math.floor(finiteOrZero(groupRes.activeCount) || 1))
       : Math.max(1, cand.estimatedCount);
+    const activeCount = Math.min(resolvedCount, fixedMinionLimit(cand.effectiveGemId, skillDb, minionDb) ?? Infinity);
     const maxCount = resolveAllyMaxCount(
       build,
       cand,

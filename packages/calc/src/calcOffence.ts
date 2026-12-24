@@ -586,7 +586,12 @@ export function computeGroupOffence(
         groupMinionDb.setMultiplier('VirulenceStack', Math.max(0, Math.min(maxStacks, raw.heraldOfAgonyVirulenceStack)));
       }
     }
-    const unitSpirit = chosenActiveInst?.spiritReservationOverride ?? activeDef.spiritReservation ?? 0;
+    // A granted army starts with free units. A synthetic one-unit Spirit cost would
+    // hide the grant's default count even when the build reserves no Spirit.
+    const granted = build.game === 'poe2' && (chosenActiveInst?.fromItem ||
+      mainGroup.source?.startsWith('Item:') || activeDef.skillData?.requiresItemSource);
+    const unitSpirit = granted || chosenActiveInst?.noReservation ? 0 :
+      chosenActiveInst?.spiritReservationOverride ?? activeDef.spiritReservation ?? 0;
     const totalGroupSpirit =
       unitSpirit > 0
         ? unitSpirit * Math.max(1, chosenActiveInst?.count ?? 1)
@@ -637,7 +642,8 @@ export function computeGroupOffence(
       playerDb: skillDb,
       effLevel: activeLevel,
       ...(relicTriggerHitRate !== undefined ? { relicTriggerHitRate } : {}),
-      gemInst: chosenActiveInst,
+      gemInst: granted && chosenActiveInst && !chosenActiveInst.fromItem
+        ? { ...chosenActiveInst, fromItem: true } : chosenActiveInst,
       minionUnholyMight: Boolean(build.config.rawInputs?.minionbuffUnholyMight),
       offeringSupportEffects: build.game === 'poe2'
         ? resolvePoe2OfferingSupportEffects(build.skills, build.activeWeaponSet, id => getGemById('poe2', id)) : undefined,

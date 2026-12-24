@@ -1278,13 +1278,16 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
           source: 'Intimidating Cry (Exerted)',
         });
       }
-      if (exertingWarcries.has('rallying cry')) {
+      // A warcry may carry melee gem tags for its triggered effect. The cry itself
+      // is not an attack that can consume Rallying Cry's nearby-ally exertion.
+      if (exertingWarcries.has('rallying cry') && !effectiveSkillTypeSet.has('warcry')) {
         // PoB1 act_str.lua: Rallying Cry exerts for 5% MORE Attack Damage per nearby ally (max 25% at 5 allies; 0% with 0 allies)
         const rawAllies =
           build.config.rawInputs?.multiplierNearbyAlly ??
           build.config.rawInputs?.multiplierNearbyAllies ??
           build.config.rawInputs?.nearbyAllies ??
-          build.config.rawInputs?.alliesInPresence;
+          build.config.rawInputs?.alliesInPresence ??
+          skillDb.getEvalContext().multipliers.NearbyAlly;
         const nearbyAllies = Math.max(
           0,
           Math.min(

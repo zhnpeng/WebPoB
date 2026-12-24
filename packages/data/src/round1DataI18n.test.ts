@@ -135,6 +135,16 @@ it('scopes Chinese support-suffix fallback strictly to supports and preserves co
   expect(findGemByName('poe2', '絕望輔助')?.id).toBe('poe2_desperationsupport');
   expect(findGemByName('poe2', '無盡怒火輔助')?.id).toBe('poe2_relentlessragesupport');
   expect(findGemByName('poe2', '电球辅助')).toBeUndefined();
+  expect(normalizeStatLineToEn('获得 20 级火球辅助', 'poe1')).toBe('获得 20 级火球辅助');
+  for (const suffix of ['辅助', '輔助', '（辅）']) {
+    const line = `赋予技能：等级 20 电球${suffix}`;
+    expect(normalizeStatLineToPoe2En(line)).toBe(line);
+  }
+  expect(normalizeStatLineToPoe2En('赋予技能：等级 20 电球')).toBe('Grants Skill: Level 20 Spark');
+  for (const alias of ['余毒', '剧毒残留辅助']) {
+    expect(normalizeStatLineToPoe2En(`赋予技能：等级 20 ${alias}`)).toBe('Grants Skill: Level 20 Toxic Residue');
+  }
+  expect(normalizeStatLineToPoe2En('赋予技能：等级 20 碎片横飞辅助')).toBe('Grants Skill: Level 20 Scattered Fragments');
 
   // Official CN 1.0.1 support names and legacy aliases with/without suffixes
   for (const alias of ['余毒', '余毒辅助', '余毒（辅）', '剧毒残留', '剧毒残留辅助', '剧毒残留（辅）', '毒性殘留', '毒性殘留輔助']) {
