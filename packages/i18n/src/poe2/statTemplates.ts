@@ -1,4 +1,4 @@
-type StatTemplate = readonly [en: string, cn: string, tw: string];
+type StatTemplate = readonly [en: string, cn: string, tw: string, ...importAliases: string[]];
 const elements = [
   ['Fire', '火焰', '火焰'],
   ['Cold', '冰霜', '冰冷'],
@@ -13,6 +13,26 @@ const pools = [
 
 // Keep display and clipboard wording together, including the distinct player and enemy gains.
 export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
+  // 1.0.1 uniques and Cultivated modifiers. Keep the catalog's bolt and reload casing.
+  ["Attacks Gain {0}% of Damage as Extra Physical Damage", "攻击获得相当于伤害 {0}% 的额外物理伤害", "攻擊獲得等同於 {0}% 傷害的額外物理傷害"],
+  ["Attacks Gain {0}% of Damage as Extra Fire Damage", "攻击获得相当于伤害 {0}% 的额外火焰伤害", "攻擊獲得等同於 {0}% 傷害的額外火焰傷害"],
+  ["Inflicts Molten Gold on Hit if you have Heavy Stunned a target in the past {0} seconds", "若你在过去 {0} 秒内使一名目标重度晕眩，击中时施加熔金", "若你在過去 {0} 秒內對一名目標造成沉重暈眩，擊中時施加熔金"],
+  ["You are Unaffected by Ignite", "你不受点燃影响", "你不受點燃影響"],
+  ["{0}% increased Reload speed", "装填速度加快 {0}%", "增加 {0}% 裝填速度"],
+  ["Loads an additional bolt", "额外装填 1 发弩箭", "裝填額外 1 發弩箭"],
+  ["Lightning damage from Hits Contributes to Electrocution Buildup", "击中造成的闪电伤害作用于触电积蓄", "擊中造成的閃電傷害會貢獻至觸電累積"],
+  [
+    "Your Skills treat Electrocuted targets as though also Frozen",
+    "你的技能会将触电目标视为同时处于冻结状态",
+    "你的技能會將觸電目標視為同時處於冰凍狀態",
+    "你的技能會將觸電目標視同時處於冰凍狀態",
+    "你的技能會將感電目標視同時處於冰凍狀態",
+    "你的技能會將感電目標視為同時處於冰凍狀態",
+  ],
+  ["Can Consume Electrocution from targets as though it was Freeze", "可将目标身上的触电视为冻结消耗", "可將目標身上的觸電視為冰凍消耗", "可將目標身上的感電視為冰凍消耗"],
+  ["{0}% of Damage with Werewolf and Ice Fragment Skills Converted to Lightning Damage", "狼人和冰霜碎片技能造成伤害的 {0}% 转化为闪电伤害", "狼人和冰霜碎片技能所造成傷害的 {0}% 會轉換為閃電傷害"],
+  ["Gain {0}% of Damage as Extra Lightning Damage against Frozen targets", "敌人被冻结时，获得等同于伤害 {0}% 的额外闪电伤害", "對冰凍目標獲得等同於 {0}% 傷害的額外閃電傷害"],
+  ["{0}% chance to inflict Exposure on Hit", "击中时有 {0}% 的几率施加曝露", "擊中時有 {0}% 機率施加曝露"],
   // Variant and legacy equipment. Preserve the source article for clipboard export.
   ["+{0}% to Block Chance while holding a Focus", "持握法器时格挡几率 +{0}%", "持有法器時格擋率 +{0}%"],
   ["This item gains bonuses from Socketed Items as though it was a Gloves", "此物品如同手套一样获得插槽内物品的加成", "此物品如同手套一樣獲得插槽中物品的加成"],
@@ -73,7 +93,7 @@ export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
   ["Attacks have {0}% chance to inflict Bleeding", "攻击有 {0}% 的几率造成流血", "攻擊有 {0}% 的機率造成流血"],
   ["Buried Blades are Ancestrally Boosted", "埋藏之刃受到先祖加持", "埋藏之刃受到先祖強化"],
   ["Culling Strike against Unique Enemies", "对传奇敌人具有终结效果", "對傳奇敵人具有撲殺效果"],
-  ["{0}% chance for Slam Skills to create Jagged Ground", "猛击技能有 {0}% 的几率制造锯齿地面", "猛擊技能有 {0}% 的機率製造鋸齒地面"],
+  ["{0}% chance for Slam Skills to create Jagged Ground", "猛击技能有 {0}% 的几率制造锯齿地面", "重擊技能有 {0}% 機率創造碎裂地面", "猛擊技能有 {0}% 的機率製造鋸齒地面"],
   ["Your Strikes are Holyflame Boosted once every {0} seconds", "你的打击每 {0} 秒获得一次圣焰加持", "你的打擊每 {0} 秒獲得一次聖焰強化"],
   ["Warcries grant {0} Rage per {1} Power of Enemies in range", "战吼范围内的敌人每有 {1} 点威力值，便获得 {0} 点怒火", "戰吼範圍內的敵人每有 {1} 強度，便獲得 {0} 點怒火"],
   ["Ambushing Strikes are Lunaris Boosted", "伏击打击受到月神加持", "伏擊打擊受到月神強化"],

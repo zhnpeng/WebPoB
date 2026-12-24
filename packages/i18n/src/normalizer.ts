@@ -1062,7 +1062,8 @@ function compileClientTemplate(template: string): { pattern: RegExp; indices: nu
     const argument = piece.match(/^\{(\d+)\}$/);
     if (argument) {
       indices.push(Number(argument[1]));
-      return '\\s*([+-]?(?:\\d+(?:\\.\\d+)?|\\([+-]?[\\d.]+-[+-]?[\\d.]+\\)))\\s*';
+      // Unrolled item previews can use a literal # in place of a value or range.
+      return '\\s*([+-]?(?:#|\\d+(?:\\.\\d+)?|\\([+-]?[\\d.]+-[+-]?[\\d.]+\\)))\\s*';
     }
     return piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*').replace(/%/g, '%\\s*');
   });
@@ -1676,11 +1677,14 @@ for (const [templates, english, chinese] of [
   [POE1_STAT_TEMPLATES, poe1English, poe1Chinese],
   [POE2_STAT_TEMPLATES, poe2English, poe2Chinese],
 ] as const) {
-  for (const [en, cn, tw] of templates) {
+  for (const [en, cn, tw, ...importAliases] of templates) {
     const rule = { en, cn, tw };
     english.set(clientTemplateKey(en), rule);
     chinese.set(clientTemplateKey(toSimplifiedZh(cn)), rule);
     chinese.set(clientTemplateKey(toSimplifiedZh(tw)), rule);
+    for (const alias of importAliases) {
+      chinese.set(clientTemplateKey(toSimplifiedZh(alias)), { en, cn: alias });
+    }
   }
 }
 
@@ -6548,7 +6552,8 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   const key = clientTemplateKey(plural);
   const stat = (game !== 'poe1' ? poe2English.get(key) : undefined)
     ?? (game !== 'poe2' ? poe1English.get(key) : undefined);
-  if (stat) {
+  // The legacy two-argument API uses a distinct clipboard spelling for capital-B Bolt.
+  if (stat && (game || plural !== 'Loads an additional Bolt')) {
     const compiled = getRuleEnglish(stat);
     const match = plural.match(compiled.pattern);
     if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? stat.tw : stat.cn, compiled, match);

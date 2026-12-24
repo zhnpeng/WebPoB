@@ -236,7 +236,7 @@ describe('PoE 2 1.0.1.1.2 catalog', () => {
     expect(gem('Streamlined Rounds').sdata?.manaMultiplier).toBeUndefined();
     expect(gem('Detonate').stypes).toContain('Spell');
     expect(gem('Detonate').tags).toContain('spell');
-    expect(gem('Living Bomb').qmods).toEqual([{ n: 'EnemyIgniteMagnitude', t: 'MORE', v: 1.5 }]);
+    expect(gem('Living Bomb').qmods).toEqual([{ k: 131072, n: 'AilmentMagnitude', t: 'MORE', v: 1.5 }]);
     expect(gem("Queen's Procession").cmods).toEqual([
       { n: 'AreaOfEffectRadius', t: 'BASE', v: 3.5 }, { n: 'StunBuildup', t: 'MORE', v: 300 },
     ]);

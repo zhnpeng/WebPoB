@@ -10497,4 +10497,96 @@ Spells have 25% chance to inflict Fire Exposure on Hit
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_v101_cyclone_buffed_2h_sword',
+    title: 'PoE 2 1.0.1 — Duelist Cyclone Lv20 buffed 72% attack multiplier with 2H Sword',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="0" nodes="50986,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gem/SkillGemCyclone" skillId="CyclonePlayer" nameSpec="Cyclone" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Greatsword
+Bastard Sword
+Implicits: 0
+Adds 100 to 100 Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyArmour" number="0"/>
+    <Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v101_cobra_lash_q20_extra_chaos',
+    title: 'PoE 2 1.0.1 — Shadow Cobra Lash Lv20 Q20 (+20% Damage Gained as Extra Chaos) with Dagger',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Shadow" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" classInternalId="4" ascendClassId="0" nodes="44683,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemCobraLash" skillId="CobraLashPlayer" nameSpec="Cobra Lash" level="20" quality="20" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Bloodletting Dagger
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyChaosResist" number="0"/>
+    <Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v101_worldcutter_buffed_2h_sword',
+    title: 'PoE 2 1.0.1 — Warrior Worldcutter Lv20 buffed 333% attack multiplier with 2H Sword',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemWorldcutter" skillId="WorldcutterPlayer" nameSpec="Worldcutter" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Greatsword
+Bastard Sword
+Implicits: 0
+Adds 100 to 100 Physical Damage
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyArmour" number="0"/>
+    <Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );

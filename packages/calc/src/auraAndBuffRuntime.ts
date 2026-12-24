@@ -490,7 +490,7 @@ export function parseWatchersEyeEffectLine(strippedLine: string, source: string)
   m = strippedLine.match(/^Your Hits Intimidate Enemies for \d+ seconds$/i);
   if (m) return [mkMod('IntimidateOnHit', 'FLAG', true, source)];
 
-  m = strippedLine.match(/^Unaffected by ([A-Za-z ]+)$/i);
+  m = strippedLine.match(/^(?:You are )?Unaffected by ([A-Za-z ]+)$/i);
   if (m) {
     const token = m[1]!.trim().replace(/\s+/g, '');
     return [mkMod(`UnaffectedBy${token}`, 'FLAG', true, source)];

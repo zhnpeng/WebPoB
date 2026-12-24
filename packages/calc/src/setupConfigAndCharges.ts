@@ -892,11 +892,18 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setMultiplier('enemyDistance', effEnemyDist);
   if (shieldLocalArmour > 0) db.setStat('ShieldArmour', shieldLocalArmour);
   if (shieldLocalEvasion > 0) db.setStat('ShieldEvasion', shieldLocalEvasion);
+  const treatAsFrozen = build.game === 'poe2' && db.flag('TreatElectrocutedAsFrozen') &&
+    (cfg.rawInputs?.conditionEnemyElectrocuted || db.getEvalContext().conditions.EnemyElectrocuted);
+  if (treatAsFrozen) {
+    db.setCondition('EnemyFrozen', true);
+    auraEnemyDb.setCondition('Frozen', true);
+  }
   if (
     cfg.rawInputs?.conditionEnemyHeavyStunned ||
     cfg.rawInputs?.conditionEnemyPinned ||
     cfg.rawInputs?.conditionEnemyFrozen ||
-    cfg.rawInputs?.conditionEnemyElectrocuted
+    cfg.rawInputs?.conditionEnemyElectrocuted ||
+    treatAsFrozen
   ) {
     if (cfg.rawInputs?.conditionEnemyHeavyStunned) {
       db.setCondition('EnemyHeavyStunned', true);
@@ -934,6 +941,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       cfg.rawInputs?.conditionEnemyChilled ||
       cfg.rawInputs?.conditionEnemyIgnited ||
       cfg.rawInputs?.conditionEnemyFrozen ||
+      treatAsFrozen ||
       cfg.rawInputs?.conditionEnemyBurning,
   );
   if (anyEleAilmentOnEnemy) {
