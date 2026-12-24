@@ -7,7 +7,7 @@ import {
 } from '@webpob/data';
 import {
   applyCraftAction, buildCraftDataContext, createBlankCraftingItem, createUniqueCraftingItem,
-  exportCraftingItemToCore, getApplicableCraftRunes, importCoreItemToCrafting, previewRecombine,
+  exportCraftingItemToCore, getApplicableCraftRunes, getReplacementCraftRunes, importCoreItemToCrafting, previewRecombine,
   validateCraftAction, type CraftActionPayload, type CraftDataContext, type CraftingItemState,
 } from '../index.js';
 
@@ -35,7 +35,153 @@ function craft(item: CraftingItemState, action: CraftActionPayload, roll = 0.999
   return result.nextState;
 }
 
+const punch = { kind: 'artificer_max' } as const;
+const socket = (runeName: string) => ({ kind: 'socket_rune', runeName } as const);
+const replace = (runeName: string) => ({ kind: 'replace_rune', index: 0, runeName } as const);
+const remove = { kind: 'unsocket_rune', index: 0 } as const;
+const cadigan = "Cadigan's Epiphany";
+const options = (item: CraftingItemState) => getApplicableCraftRunes(item.itemClass, item).map(r => r.en);
+
+function rejects(item: CraftingItemState, action: CraftActionPayload) {
+  expect(validateCraftAction(item, action, [], ctx).valid).toBe(false);
+  const result = applyCraftAction(item, action, [], ctx);
+  expect(result.ok).toBe(false);
+  expect(result.nextState).toEqual(item);
+}
+
+describe('Live edits to equipped simulator items', () => {
+  it('discards outdated rolls and removed lines even with the original snapshot attached', () => {
+    const core = exportCraftingItemToCore(unique('Astramentis'));
+    expect(core.craftState?.uniqueExplicits?.[0]?.line).toBe('+75 to all Attributes');
+    core.implicits[0] = '+7 to all Attributes';
+    core.explicits[0] = '+100 to all Attributes';
+    const updated = importCoreItemToCrafting(core, ctx);
+    expect(updated.uniqueImplicits?.[0]?.line).toBe(core.implicits[0]);
+    expect(updated.uniqueExplicits?.[0]?.line).toBe(core.explicits[0]);
+    expect(importCoreItemToCrafting({ ...core, implicits: [], explicits: [] }, ctx)).toMatchObject({
+      uniqueImplicits: [], uniqueExplicits: [],
+    });
+  });
+
+  it('parses live anoints, catalyst, variant, quality and corruption groups', () => {
+    const amulet = craft(unique('Astramentis'), { kind: 'anoint', passiveId: '1', en: 'Power', zh: '力量', zhTw: '力量' });
+    const core = exportCraftingItemToCore(craft(amulet, { kind: 'catalyst', id: 'FleshCatalyst' }));
+    expect(importCoreItemToCrafting({ ...core, catalyst: 'mana' }, ctx).catalystId).toBe('NeuralCatalyst');
+    expect(importCoreItemToCrafting({ ...core, catalystQuality: 0 }, ctx).catalystQuality).toBe(0);
+    const updated = importCoreItemToCrafting({ ...core, catalyst: 'mana', catalystQuality: 12,
+      quality: 14, selectedVariant: 1, doubleCorrupted: true, corrupted: true,
+      implicits: [core.implicits[0]!, 'Allocates New Notable', '{enchant}+10 to Dexterity'] }, ctx);
+    expect(updated).toMatchObject({ quality: 14, catalystId: 'NeuralCatalyst', catalystQuality: 12,
+      uniqueProperties: { selectedVariant: 1 }, doubleCorrupted: true, anoint: { en: 'New Notable' },
+      corruptedImplicits: ['+10 to Dexterity'] });
+    const edited = exportCraftingItemToCore(updated);
+    edited.implicits = [core.implicits[0]!, '{enchant}+15 to Intelligence'];
+    const next = importCoreItemToCrafting(edited, ctx);
+    expect(next.anoint).toBeUndefined();
+    expect(next.corruptedImplicits).toEqual(['+15 to Intelligence']);
+    expect(next.corruptedImplicitGroups).not.toEqual(updated.corruptedImplicitGroups);
+  });
+
+  it('recomputes socket bonuses and locks after edits to the live layout and runes', () => {
+    const core = exportCraftingItemToCore(craft(unique('Morior Invictus'), twice));
+    expect(importCoreItemToCrafting({ ...core, sockets: 'S S S S S' }, ctx).socketCount).toBe(5);
+    expect(importCoreItemToCrafting({ ...core, socketCount: 4 }, ctx).socketCount).toBe(4);
+    const next = importCoreItemToCrafting({ ...core, sockets: 'S S S S J', socketCount: 4, jewelSocketCount: 1,
+      runes: ['Iron Rune'], corrupted: false, doubleCorrupted: false }, ctx);
+    expect(next).toMatchObject({ socketCount: 4, jewelSocketCount: 1, runes: ['Iron Rune'],
+      corruptedBonusSockets: 0, corrupted: false, doubleCorrupted: false });
+    const locked = craft(craft(createBlankCraftingItem('Warmonger Bow', ctx), punch), socket('Passion of Aldur'));
+    const bow = exportCraftingItemToCore(locked);
+    expect(importCoreItemToCrafting({ ...bow, runes: ['Iron Rune'] }, ctx).lockedRunes).toBeUndefined();
+  });
+});
+
 describe('Unique crafting and sockets', () => {
+  it.each([
+    ["Atziri's Splendour", 6, "Atziri's Soul Core of Devotion", "Atziri's Soul Core of Vitality", 'Adept Rune'],
+    ["Runeseeker's Call", 5, 'Adept Rune', 'Iron Rune', "Guatelitzi's Soul Core of Endurance"],
+  ] as const)('honors the augment restriction and six-socket ceiling on %s', (name, max, first, second, disallowed) => {
+    const item = unique(name);
+    expect(item).toMatchObject({ baseSocketMax: max, socketLimit: max, socketCount: max });
+    const choices = options(item);
+    expect(choices).toContain(first);
+    expect(choices).toContain(second);
+    expect(choices).not.toContain(disallowed);
+    expect(getApplicableCraftRunes(item.itemClass, item).every(r =>
+      max === 6 ? r.kind === 'SoulCore' : /\bRune\b/.test(r.en))).toBe(true);
+    rejects(item, socket(disallowed));
+    const filled = craft(item, socket(first));
+    rejects(filled, replace(disallowed));
+    expect(craft(filled, replace(second)).runes).toEqual([second]);
+    for (const corrupted of [craft(item, vaal), craft(item, twice), craft(craft(item, vaal), twice)]) {
+      expect(corrupted).toMatchObject({ socketCount: 6, corruptedBonusSockets: 6 - max });
+      expect(exportCraftingItemToCore(corrupted).sockets).toBe('S S S S S S');
+    }
+    expect(exportCraftingItemToCore({ ...item, socketCount: 8, jewelSocketCount: 1 }).sockets).toBe('S S S S S J');
+  });
+
+  it('uses the impersonated Shield slot on Darkness Enthroned', () => {
+    const belt = unique('Darkness Enthroned');
+    const rune = 'Ancient Rune of Retaliation';
+    expect(options(belt)).toContain(rune);
+    expect(craft(belt, socket(rune)).runes).toEqual([rune]);
+    rejects(belt, socket("Atziri's Soul Core of Devotion"));
+  });
+
+  it('never opens augment sockets on a jewel-only Unique', () => {
+    const item = unique('Tabula Rasa');
+    expect(item).toMatchObject({ baseSocketMax: 0, socketLimit: 0, socketCount: 0, jewelSocketLimit: 6, jewelSocketCount: 6 });
+    expect(options(item)).toEqual([]);
+    for (const action of [currency('ArtificersOrb'), punch, socket('Iron Rune')]) rejects(item, action);
+    for (const action of [vaal, twice]) {
+      const core = exportCraftingItemToCore(craft(item, action));
+      expect(core).toMatchObject({ socketCount: 0, jewelSocketCount: 6, sockets: 'J J J J J J' });
+      expect(formatItemToPobText(core, 'poe2')).toContain('Sockets: J J J J J J');
+    }
+  });
+
+  it('converts all augment sockets immediately and restores them on removal or replacement', () => {
+    const gloves = craft(createBlankCraftingItem('Burnished Gauntlets', ctx), punch);
+    const corrupted = craft(gloves, twice);
+    expect(corrupted.socketCount).toBe(3);
+    const converted = craft(corrupted, socket(cadigan));
+    expect(converted).toMatchObject({ socketCount: 0, jewelSocketCount: 1, runes: [cadigan] });
+    expect(options(converted)).toEqual([]);
+    rejects(converted, socket('Iron Rune'));
+    const core = exportCraftingItemToCore(converted);
+    expect(core).toMatchObject({ socketCount: 0, jewelSocketCount: 1, sockets: 'J', runes: [cadigan] });
+    const text = formatItemToPobText(core, 'poe2');
+    expect(text).toMatch(/^Sockets: J$/m);
+    expect(text).toContain('Rune: ' + cadigan);
+    const restored = importCoreItemToCrafting(core, ctx);
+    const pasted = importCoreItemToCrafting(parseItemText(text, undefined, 'poe2')!, ctx);
+    expect(pasted).toMatchObject({ socketCount: 0, jewelSocketCount: 1, runes: [cadigan] });
+    expect(craft(pasted, replace('Iron Rune'))).toMatchObject({ socketCount: 1, jewelSocketCount: 0 });
+    expect(craft(restored, remove)).toMatchObject({ socketCount: 3, jewelSocketCount: 0, runes: [] });
+    expect(craft(restored, replace('Iron Rune'))).toMatchObject({ socketCount: 3, jewelSocketCount: 0, runes: ['Iron Rune'] });
+    expect(craft(craft(converted, clear), remove)).toMatchObject({ socketCount: 1, jewelSocketCount: 0 });
+    const clean = craft(gloves, socket(cadigan));
+    for (const action of [currency('ArtificersOrb'), punch, socket('Iron Rune')]) rejects(clean, action);
+    expect(craft(clean, twice)).toMatchObject({ socketCount: 0, jewelSocketCount: 1 });
+    const mixed = craft({ ...gloves, jewelSocketCount: 1, jewelSocketLimit: 1 }, socket(cadigan));
+    expect(exportCraftingItemToCore(mixed).sockets).toBe('J J');
+    expect(craft(mixed, remove)).toMatchObject({ socketCount: 1, jewelSocketCount: 1 });
+  });
+
+  it('requires an empty item or a single replacement target for Cadigan', () => {
+    const gloves = craft(craft(createBlankCraftingItem('Burnished Gauntlets', ctx), punch), twice);
+    rejects(gloves, { ...socket(cadigan), fillAll: true });
+    const one = craft(gloves, socket('Iron Rune'));
+    expect(options(one)).not.toContain(cadigan);
+    expect(getReplacementCraftRunes(one, 0).map(r => r.en)).toContain(cadigan);
+    rejects(one, socket(cadigan));
+    expect(craft(one, replace(cadigan))).toMatchObject({ socketCount: 0, jewelSocketCount: 1, runes: [cadigan] });
+    const two = craft(one, socket('Adept Rune'));
+    rejects(two, socket(cadigan));
+    rejects(two, replace(cadigan));
+    expect(getReplacementCraftRunes(two, 0).map(r => r.en)).not.toContain(cadigan);
+  });
+
   it.each([
     ['Attuned Wand', 1], ['Ashen Staff', 2], ['Warmonger Bow', 2], ['Rusted Cuirass', 2],
     ['Montante (Bejewelled)', 1], ['Gold Ring', 0], ['Crimson Amulet', 0], ['Fine Belt', 0],

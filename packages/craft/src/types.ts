@@ -114,6 +114,8 @@ export interface CraftingItemState {
   catalystQuality: number;
   socketLimit: number;
   socketCount: number;
+  /** Open augment sockets to restore when the jewel conversion is removed. */
+  socketsBeforeConversion?: number;
   jewelSocketLimit?: number;
   jewelSocketCount?: number;
   baseTypeId?: string;

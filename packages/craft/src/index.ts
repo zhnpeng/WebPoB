@@ -4,6 +4,7 @@ export * from './poolResolver.js';
 export * from './operations.js';
 export * from './endgameOps.js';
 export * from './itemBridge.js';
+export { normalizeCraftSockets } from './poe2/uniqueCraft.js';
 export * from './ilvlOptimizer.js';
 export * from './recipes.js';
 export * from './solver.js';

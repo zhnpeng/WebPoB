@@ -9,6 +9,7 @@ import {
   resolveRecombBaseCategory,
 } from './poolResolver.js';
 import { instantiateRolledMod, stripPoe2Markup } from './rolls.js';
+import { augmentCapacity, convertsSockets, normalizeCraftSockets, withoutCraftRune } from './poe2/uniqueCraft.js';
 import { createSeededRng } from './types.js';
 import type {
   CraftActionPayload,
@@ -125,29 +126,42 @@ interface RuneEffect {
   limit?: number;
 }
 
-type RuneTarget = Pick<CraftingItemState, 'itemClass' | 'subType' | 'uniqueExplicits'>;
+type RuneTarget = Pick<CraftingItemState, 'itemClass'> & Partial<CraftingItemState>;
 
-function runeKeys(item: RuneTarget): string[] {
+function slotKeys(itemClass: string, subType?: string): string[] {
   const keys: string[] = [];
-  for (const mod of item.uniqueExplicits ?? []) {
-    const as = mod.line.match(/Socketed (?:Items|Soul Cores) as though it was (?:also )?a (.+)$/i)?.[1]?.toLowerCase();
-    if (as) keys.push(as, 'armour');
-  }
-  const cls = item.itemClass.toLowerCase();
+  const cls = itemClass.toLowerCase();
   if (cls === 'shield') {
-    const subtype = item.subType?.toLowerCase();
+    const subtype = subType?.toLowerCase();
     keys.push(subtype === 'evasion' ? 'buckler' : subtype === 'armour/evasion' ? 'targe'
       : subtype === 'armour/energy shield' ? 'crest shield' : 'tower shield');
   }
   keys.push(cls === 'warstaff' ? 'quarterstaff' : cls);
   if (cls.endsWith('sword')) keys.push('sword');
-  return [...keys, ...runeSlots(item.itemClass)];
+  return [...keys, ...runeSlots(itemClass)];
 }
 
-function runeEffect(item: RuneTarget, name: string): RuneEffect | undefined {
+function runeRules(item: RuneTarget) {
+  const mods = [...item.implicits ?? [], ...item.uniqueImplicits?.map(m => m.line) ?? [],
+    ...item.uniqueExplicits?.map(m => m.line) ?? [], ...item.prefixes?.flatMap(a => a.enLines) ?? [],
+    ...item.suffixes?.flatMap(a => a.enLines) ?? []].join('\n');
+  const soulOnly = /Only Soul Cores can be Socketed in this item/i.test(mods);
+  const runeOnly = /Only Runes can be Socketed in this item/i.test(mods);
+  const as = mods.match(/gains bonuses from Socketed (?:Items|Runes|Soul Cores) as though it (?:was|were) (also )?(?:a |an )?([^.\n]+)/i);
+  const keys = as ? slotKeys(as[2]!.trim()) : [];
+  if (!as || as[1]) keys.push(...slotKeys(item.itemClass, item.subType));
+  const allows = (name: string, kind?: string) => {
+    if (soulOnly) return kind === 'SoulCore' || /\bSoul Core\b/i.test(name);
+    if (runeOnly) return (!kind || kind === 'Rune') && /\bRune\b/i.test(name) && !/\b(Soul Core|Idol|Gaze|Epiphany|Triumph)\b/i.test(name);
+    return true;
+  };
+  return { keys, allows };
+}
+
+function runeEffect(keys: string[], name: string): RuneEffect | undefined {
   const entries = getPoe2RunesData()?.runes?.[name] as Record<string, RuneEffect> | undefined;
   if (!entries) return;
-  for (const key of runeKeys(item)) if (entries[key]) return entries[key];
+  for (const key of keys) if (entries[key]) return entries[key];
 }
 
 function canonicalRune(name: string) {
@@ -155,14 +169,16 @@ function canonicalRune(name: string) {
 }
 
 export function getApplicableCraftRunes(itemClass: string, item: RuneTarget = { itemClass }): CraftRuneDef[] {
-  const slots = runeSlots(itemClass);
-  const curated = CRAFT_RUNE_CATALOG.filter(r => r.classes.some(c => slots.includes(c)));
+  if (item.runes?.some(convertsSockets) || (item.rarity === 'UNIQUE' && item.jewelSocketCount && !item.socketCount)) return [];
+  const { keys, allows } = runeRules(item);
+  const slots = keys.filter((key): key is CraftRuneSlotCategory => ['weapon', 'caster', 'armour', 'one_hand_mace'].includes(key));
+  const curated = CRAFT_RUNE_CATALOG.filter(r => allows(r.en, r.kind) && r.classes.some(c => slots.includes(c)));
   const catalog = getPoe2RunesData()?.runes;
   if (!catalog) return curated;
   const result = new Map(curated.filter(r => !catalog[r.en]).map(r => [r.en, r]));
   for (const name of Object.keys(catalog)) {
-    const effect = runeEffect(item, name);
-    if (!effect) continue;
+    const effect = runeEffect(keys, name);
+    if (!effect || !allows(name, effect.type) || (item.runes?.length && convertsSockets(name))) continue;
     const known = runeDef(name);
     const zh = POE2_RUNE_ZH_CN_NAMES[name] ?? lookupPoe2LegacyRuneName(name, 'zh-CN') ?? name;
     const localized = (locale: 'zh-CN' | 'zh-TW') => effect.lines.map(l =>
@@ -175,6 +191,11 @@ export function getApplicableCraftRunes(itemClass: string, item: RuneTarget = { 
     result.set(name, { ...def, kind: effect.type, limit: effect.limit ?? known?.limit });
   }
   return [...result.values()];
+}
+
+export function getReplacementCraftRunes(item: CraftingItemState, index: number): CraftRuneDef[] {
+  if (!validateEndgameAction(item, { kind: 'unsocket_rune', index }).valid) return [];
+  return getApplicableCraftRunes(item.itemClass, withoutCraftRune(item, index));
 }
 
 const ALDUR_TARGETS = new Map([
@@ -251,16 +272,21 @@ export function validateEndgameAction(state: CraftingItemState, action: EndgameA
     case 'replace_rune': {
       const removal = validateEndgameAction(state, { kind: 'unsocket_rune', index: action.index });
       if (!removal.valid) return removal;
-      return validateEndgameAction({ ...state, runes: state.runes.filter((_, i) => i !== action.index) },
+      return validateEndgameAction(withoutCraftRune(state, action.index),
         { kind: 'socket_rune', runeName: action.runeName });
     }
     case 'socket_rune': {
-      if (state.runes.length >= state.socketCount)
-        return fail('no_open_socket', 'No open socket.', '没有空插槽。', '沒有空插槽。');
       const name = canonicalRune(action.runeName);
+      if (state.runes.some(convertsSockets) || (convertsSockets(name) && state.runes.length))
+        return fail('jewel_conversion', "Cadigan's Epiphany cannot be combined with other augments.",
+          '卡迪甘的顿悟不能与其他增幅物一起镶嵌。', '卡迪甘的頓悟不能與其他增幅物一起鑲嵌。');
+      if (state.runes.length >= Math.min(state.socketCount, augmentCapacity(state)))
+        return fail('no_open_socket', 'No open socket.', '没有空插槽。', '沒有空插槽。');
       const def = runeDef(name);
-      const effect = runeEffect(state, name);
-      if (!effect && (getPoe2RunesData()?.runes?.[name] || !def?.classes.some(c => runeSlots(state.itemClass).includes(c))))
+      const { keys, allows } = runeRules(state);
+      const effect = runeEffect(keys, name);
+      if (!allows(name, effect?.type ?? def?.kind) ||
+          (!effect && (getPoe2RunesData()?.runes?.[name] || !def?.classes.some(c => keys.includes(c)))))
         return fail('rune_class_mismatch', 'This rune does not fit this item class.', '该符文不适用于此类物品。', '該符文不適用於此類物品。');
       if ((effect?.limit === 1 || def?.limit === 1) && (state.runes.some(r => canonicalRune(r) === name)
           || (action.fillAll && state.socketCount - state.runes.length > 1)))
@@ -305,15 +331,14 @@ type ActionChanges = Omit<CraftExecutionResult, 'ok' | 'validation' | 'remaining
 export function applyEndgameAction(
   state: CraftingItemState, action: EndgameAction, ctx: CraftDataContext, rng: CraftRng,
 ): ActionChanges {
-  const next = structuredClone(state);
+  let next = structuredClone(state);
   const consumedMaterials: Record<string, number> = {};
   const result = (logEn: string, logZh: string, logZhTw: string): ActionChanges => ({
     nextState: next, consumedMaterials, addedAffixes: [], removedAffixes: [], logEn, logZh, logZhTw,
   });
   switch (action.kind) {
     case 'replace_rune': {
-      next.runes.splice(action.index, 1);
-      const changes = applyEndgameAction(next, { kind: 'socket_rune', runeName: action.runeName }, ctx, rng);
+      const changes = applyEndgameAction(withoutCraftRune(next, action.index), { kind: 'socket_rune', runeName: action.runeName }, ctx, rng);
       const runes = changes.nextState.runes;
       runes.splice(action.index, 0, runes.pop()!);
       return changes;
@@ -337,11 +362,18 @@ export function applyEndgameAction(
           changes.nextState.runes.push(name);
           changes.nextState.lockedRunes?.push(name);
         }
-      } else for (let i = 0; i < count; i++) next.runes.push(name);
+      } else {
+        for (let i = 0; i < count; i++) next.runes.push(name);
+        if (convertsSockets(name)) {
+          next.jewelSocketLimit = state.jewelSocketCount ?? 0;
+          changes.nextState = normalizeCraftSockets(next);
+        }
+      }
       return changes;
     }
     case 'unsocket_rune': {
-      const name = next.runes.splice(action.index, 1)[0]!;
+      const name = state.runes[action.index]!;
+      next = withoutCraftRune(next, action.index);
       const def = runeDef(name);
       return result(`Removed ${def?.en ?? stripPoe2Markup(name)}.`, `已取下${def?.zh ?? '符文'}。`, `已取下${def?.zhTw ?? '符文'}。`);
     }
@@ -361,7 +393,7 @@ export function applyEndgameAction(
       const risk = state.quality < 24 ? 0.15 : state.quality < 27 ? 0.25 : 0.35;
       if (rng() < risk) {
         next.corrupted = true;
-        return result('Infusion failed. The item is corrupted.', '助能失败，物品已腐化。', '助能失敗，物品已腐化。');
+        return result('Infusion failed. The item is corrupted.', '灌注失败，物品已腐化。', '灌注失敗，物品已腐化。');
       }
       next.quality = Math.min(baseQualityCap(state, 30), state.quality + 1 + Math.floor(rng() * 3));
       return result(`Quality increased to ${next.quality}%.`, `品质提升至 ${next.quality}%。`, `品質提升至 ${next.quality}%。`);
@@ -408,7 +440,7 @@ export function previewHinekoraOutcomes(
     const id = LOCK_ACTIONS[actionId];
     const actionPayload: CraftActionPayload = actionId === 'vaal_infuser' ? { kind: 'vaal_infuser' } : { kind: 'currency', id };
     const label = actionId === 'vaal_infuser'
-      ? { en: 'Vaal Infuser', zh: '瓦尔助能装置', zhTw: '瓦爾助能裝置' }
+      ? { en: 'Vaal Infuser', zh: '瓦尔灌注器', zhTw: '瓦爾灌注器' }
       : ctx.meta.currencies.find((c) => c.id === id);
     const base = {
       actionId, actionPayload, labelEn: label?.en ?? 'Unavailable currency',
@@ -515,6 +547,7 @@ export function executeRecombine(input: RecombineInput, ctx: CraftDataContext, r
     baseName: base.baseName, itemClass: base.itemClass, subType: base.subType, slotType: base.slotType,
     rarity: 'RARE', itemLevel: Math.floor((input.itemA.itemLevel + input.itemB.itemLevel) / 2),
     quality: base.quality, catalystQuality: 0, socketLimit: base.socketLimit, baseSocketMax: base.baseSocketMax, socketCount: base.socketCount,
+    jewelSocketCount: base.jewelSocketCount, jewelSocketLimit: base.jewelSocketLimit, socketsBeforeConversion: base.socketsBeforeConversion,
     runes: base.runes.slice(), lockedRunes: base.lockedRunes?.slice(), implicits: base.implicits.slice(),
     prefixLimitBonus: base.prefixLimitBonus, suffixLimitBonus: base.suffixLimitBonus, craftedLimitBonus: base.craftedLimitBonus,
     prefixes: [], suffixes: [],
