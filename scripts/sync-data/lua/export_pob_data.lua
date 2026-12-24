@@ -1078,6 +1078,60 @@ if outUniquesPath then
     table.insert(mods, line)
   end
 
+  -- Keep the hand-authored presets (including combinations of several
+  -- choices) separate from generated variant-N choices on subsequent syncs.
+  local curated, previews = {}, {}
+  local root = arg[0]:match("^(.*)scripts/sync%-data/lua/export_pob_data%.lua$")
+  if isPoe2 and root then
+    local catalog = io.open(root .. "apps/web/public/data/poe2-uniques.json", "r")
+    if catalog then
+      local source = catalog:read("*a")
+      catalog:close()
+      local ok, json = pcall(require, "dkjson")
+      if ok then
+        for _, item in ipairs(assert(json.decode(source)).uniques) do
+          previews[item.en .. "|" .. item.b] = item
+          if item.variants and item.variants[1] and not item.variants[1].id:match("^variant%-%d+$") then
+            curated[item.en .. "|" .. item.b] = item
+          end
+        end
+      end
+    end
+  end
+  local variantLabels = {
+    Current = {"当前", "當前"}, Incubating = {"孵化中"}, Physical = {"物理"},
+    Fire = {"火焰"}, Cold = {"冰霜", "冰冷"}, Lightning = {"闪电", "閃電"}, Chaos = {"混沌"},
+    Helmet = {"头盔", "頭盔"}, Gloves = {"手套"}, Boots = {"鞋子"}, Shield = {"盾牌"},
+    Armour = {"护甲", "護甲"}, Evasion = {"闪避", "閃避"}, ["Energy Shield"] = {"能量护盾", "能量護盾"},
+    ["Armour and Evasion"] = {"护甲和闪避", "護甲和閃避"},
+    ["Life and Mana Regeneration"] = {"生命和魔力再生"},
+    ["Main Hand Attack Damage"] = {"主手攻击伤害", "主手攻擊傷害"},
+    Equipment = {"装备", "裝備"}, ["Skill Gems"] = {"技能宝石", "技能寶石"},
+    Unrevealed = {"未揭示"}, ["Ally Elemental Resistances"] = {"友军元素抗性", "友軍元素抗性"},
+    ["Ally Cast Speed"] = {"友军施法速度", "友軍施法速度"},
+    ["Ally Critical Hit Chance"] = {"友军暴击率", "友軍暴擊率"},
+    ["Curse Area of Effect"] = {"诅咒效果范围", "詛咒效果範圍"},
+    ["Mana Regeneration"] = {"魔力再生"}, ["Minion Life"] = {"召唤生物生命", "召喚物生命"},
+    ["Presence Area of Effect"] = {"威仪范围", "威儀範圍"},
+    ["Spirit Reservation Efficiency"] = {"精魂保留效能"}, ["Mana Cost Efficiency"] = {"魔力消耗效率"},
+    ["Curse Magnitudes"] = {"诅咒幅度", "詛咒幅度"}, ["Ally Life Regeneration"] = {"友军生命再生", "友軍生命再生"},
+    ["Elemental Weakness"] = {"元素要害"}, Vulnerability = {"脆弱"}, Despair = {"绝望", "絕望"},
+    Enfeeble = {"衰弱"}, ["Temporal Chains"] = {"时空锁链", "時空鎖鏈"},
+  }
+  local function variantLabel(label, locale)
+    local version = label:match("^Pre ([%d%.]+)$") or label:match("^([%d%.]+)$")
+    if version then return version .. " 之前" end
+    local element = label:match("^Hatched %((%a+)%)$")
+    if element then return "已孵化（" .. variantLabel(element, locale) .. "）" end
+    local kind, patch = label:match("^(%a+) %(Pre ([%d%.]+) %)$")
+    if kind then return variantLabel(kind, locale) .. "（" .. patch .. " 之前）" end
+    if label:find("/") then
+      return (label:gsub("[^/]+", function(part) return variantLabel(part, locale) end))
+    end
+    local names = variantLabels[label]
+    return names and (names[locale] or names[1]) or label
+  end
+
   local uniquesOut = {}
   local seenUnique = {}
   local catKeys = {}
@@ -1115,9 +1169,13 @@ if outUniquesPath then
               end
             end
           end
-          local function template(pickVer)
+          local function template(pickVer, pickVariant)
             local choices, activeGroups, tags = {}, {}, {}
-            for _, n in ipairs(selected) do table.insert(choices, n) end
+            if pickVariant then
+              table.insert(choices, pickVariant)
+            else
+              for _, n in ipairs(selected) do table.insert(choices, n) end
+            end
             -- Only select options eligible for this version. A single option may
             -- be shared by several groups, but cannot fill two slots by default.
             if isPoe2 then
@@ -1137,7 +1195,8 @@ if outUniquesPath then
               for id in pairs(eligible) do table.insert(ids, id) end
               table.sort(ids)
               for _, id in ipairs(ids) do
-                local choice = groups[id]
+                local choice = groups[id] or selected[id]
+                if pickVariant and eligible[id][pickVariant] then choice = pickVariant end
                 if not eligible[id][choice] or used[choice] then
                   choice = nil
                   for v = 1, #variants do
@@ -1147,7 +1206,7 @@ if outUniquesPath then
                 if choice then
                   activeGroups[tostring(id)] = choice
                   used[choice] = true
-                  table.insert(choices, choice)
+                  if choice ~= pickVariant then table.insert(choices, choice) end
                 end
               end
             end
@@ -1170,6 +1229,8 @@ if outUniquesPath then
             local sockets = nil
             local impCount, rawModIdx = 0, 0
             local imps, exps = {}, {}
+            local rawImps, rawExps = {}, {}
+            local hasImpRoll, hasExpRoll = false, false
             for i = 2, #lines do
               local l = lines[i]
               local strippedLine = stripTags(l)
@@ -1191,13 +1252,34 @@ if outUniquesPath then
                 -- including the ones excluded from the selected template.
                 rawModIdx = rawModIdx + 1
                 if selectedLineMatches(l) then
-                  local clean = resolveRollMidpoint(stripTags(l))
+                  local rawClean = strippedLine
+                  local clean = resolveRollMidpoint(rawClean)
                   local isCleanedMeta = clean == "Corrupted" or clean == "Elder Item" or clean == "Shaper Item" or clean == "Historic" or clean == "Synthesised Item" or clean == "Fractured Item" or clean == "Mirrored" or clean == "Searing Exarch Item" or clean == "Eater of Worlds Item" or clean == "Crusader Item" or clean == "Hunter Item" or clean == "Redeemer Item" or clean == "Warlord Item" or clean:match("^Version:")
                   if #clean > 0 and not isCleanedMeta then
-                    local bucket = rawModIdx <= impCount and imps or exps
+                    local implicit = rawModIdx <= impCount
+                    local bucket = implicit and imps or exps
+                    local previous = bucket[#bucket]
                     appendModifier(bucket, clean)
-                    local modTags = isPoe2 and l:match("{tags:([^}]+)}")
-                    if modTags then tags[bucket[#bucket]] = modTags end
+                    if isPoe2 then
+                      -- Follow the resolved line's wrap decision, even if a
+                      -- continuation starts with a range instead of a digit.
+                      local rawBucket = implicit and rawImps or rawExps
+                      local idx = #bucket
+                      local modTags = l:match("{tags:([^}]+)}")
+                      if rawBucket[idx] then
+                        modTags = modTags or tags[previous]
+                        tags[previous], tags[rawBucket[idx]] = nil, nil
+                        rawBucket[idx] = rawBucket[idx] .. " " .. rawClean
+                      else
+                        rawBucket[idx] = rawClean
+                      end
+                      if clean ~= rawClean then
+                        if implicit then hasImpRoll = true else hasExpRoll = true end
+                      end
+                      if modTags then
+                        tags[bucket[idx]], tags[rawBucket[idx]] = modTags, modTags
+                      end
+                    end
                   end
                 end
               end
@@ -1205,8 +1287,10 @@ if outUniquesPath then
 
             if not baseName or #baseName == 0 then return end
             local entry = {
-              b = baseName, e = exps, sk = sockets,
+              b = baseName, e = isPoe2 and #exps == 0 and emptyArray or exps, sk = sockets,
               i = #imps > 0 and imps or nil,
+              ir = hasImpRoll and rawImps or nil,
+              er = hasExpRoll and rawExps or nil,
               modTags = next(tags) and tags or nil,
               variantGroups = next(activeGroups) and activeGroups or nil,
             }
@@ -1223,6 +1307,21 @@ if outUniquesPath then
             entry.en, entry.league = name, league
             entry.s = isPoe2 and cat == "flask" and entry.b:match(" Charm$") and "Charm 1" or slot
             if isPoe2 and #variants > 0 then entry.variantNames = variants end
+            -- Single choices and independent slot/defence choices. Keep
+            -- combinatorial multi-group items on their dedicated selectors.
+            local preset = curated[key]
+            if isPoe2 and #variants > 1 and not preset
+              and (not entry.variantAlts or name == "Atziri's Splendour") then
+              entry.variants = {}
+              for idx, label in ipairs(variants) do
+                local option = template(math.max(1, #versions), idx)
+                if option then
+                  option.id, option.en = "variant-" .. idx, label
+                  option.zh, option.zhTw = variantLabel(label, 1), variantLabel(label, 2)
+                  table.insert(entry.variants, option)
+                end
+              end
+            end
             if isPoe2 and #versions > 1 then
               entry.legacyVersions = {}
               for i = 1, #versions - 1 do
@@ -1230,6 +1329,83 @@ if outUniquesPath then
                 if legacy then
                   legacy.en, legacy.id = versions[i], "version-" .. i
                   table.insert(entry.legacyVersions, legacy)
+                end
+              end
+            end
+            if preset then
+              -- Index individual upstream options by their resolved line.
+              -- This also covers presets whose affixes are in a different
+              -- order from the Lua source (e.g. Mageblood).
+              local rolls, tags = {}, {}
+              local function rollKey(line)
+                -- The catalog keeps historical Timeless jewel preview seeds.
+                return (line:gsub("^Glorifying the defilement of %d+", "Glorifying the defilement of #")
+                  :gsub("Charm Slots$", "Charm Slot"))
+              end
+              local function indexRolls(option)
+                if not option then return end
+                for _, field in ipairs({"i", "e"}) do
+                  for idx, line in ipairs(option[field] or {}) do
+                    local roll = (option[field .. "r"] or {})[idx]
+                    if roll and roll ~= line then rolls[rollKey(line)] = roll end
+                    if option.modTags then tags[rollKey(line)] = option.modTags[line] end
+                  end
+                end
+              end
+              for _, legacy in ipairs(entry.legacyVersions or {}) do indexRolls(legacy) end
+              for idx = 1, #variants do indexRolls(template(math.max(1, #versions), idx)) end
+              indexRolls(entry)
+              local function align(option, field, lines)
+                local raw, differs = {}, false
+                for idx, line in ipairs(lines or {}) do
+                  local k = rollKey(line)
+                  raw[idx] = rolls[k] or line
+                  if raw[idx] ~= line then differs = true end
+                  if tags[k] then
+                    option.modTags = option.modTags or {}
+                    option.modTags[line], option.modTags[raw[idx]] = tags[k], tags[k]
+                  end
+                end
+                option[field .. "r"] = differs and raw or nil
+              end
+              entry.variants = preset.variants
+              local known, hasDefault = {}, false
+              for _, option in ipairs(entry.variants) do
+                align(option, "i", option.i)
+                align(option, "e", option.e)
+                -- A named legacy preset can retain a curated display roll
+                -- equal to another version's midpoint (e.g. The Adorned).
+                for _, legacy in ipairs(entry.legacyVersions or {}) do
+                  if option.en:sub(1, #legacy.en) == legacy.en and legacy.er and #option.e == #legacy.e then
+                    option.er = legacy.er
+                  end
+                end
+                for _, line in ipairs(option.e) do known[line] = true end
+                if toJson(option.e) == toJson(preset.e) then hasDefault = true end
+              end
+              -- Mirror selectedExplicits in enrichExportedUniques. A new
+              -- upstream modifier must still displace an obsolete preset.
+              if hasDefault and #entry.e == #preset.e then
+                for _, line in ipairs(entry.e) do if not known[line] then hasDefault = false end end
+                if hasDefault then
+                  entry.e = preset.e
+                  align(entry, "e", entry.e)
+                end
+              end
+            end
+            -- preserveDisplayRolls retains the catalog's original
+            -- capitalization and charm-slot plurals. Tag those aliases too.
+            local preview = previews[key]
+            if preview and entry.modTags then
+              local function displayKey(line)
+                return (line:lower():gsub("charm slots$", "charm slot"))
+              end
+              for _, field in ipairs({"i", "e"}) do
+                for idx, line in ipairs(entry[field] or {}) do
+                  local prior = preview[field] and preview[field][idx]
+                  if prior and entry.modTags[line] and displayKey(line) == displayKey(prior) then
+                    entry.modTags[prior] = entry.modTags[line]
+                  end
                 end
               end
             end

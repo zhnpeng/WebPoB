@@ -67,7 +67,11 @@ describe('PoE 2 Rite of Passage and unique charm catalog', () => {
     expect(instantiateUniqueItem('poe2', rite, 0, 'unknown').variant).toBeUndefined();
     spirits.forEach(([id, animal, zh, zhTw], index) => {
       const e = [`Possessed by Spirit Of The ${animal} for 15 seconds on use`];
-      expect(rite.variants![index]).toEqual({ id, en: `Spirit of the ${animal}`, zh, zhTw, e });
+      const roll = `Possessed by Spirit Of The ${animal} for (10-20) seconds on use`;
+      expect(rite.variants![index]).toEqual({
+        id, en: `Spirit of the ${animal}`, zh, zhTw, e, er: [roll],
+        modTags: { [roll]: 'charm', [e[0]!]: 'charm' },
+      });
       expect(instantiateUniqueItem('poe2', rite, 0, id.toUpperCase())).toMatchObject({
         slotType: 'Charm 1', quality: 0, explicits: e, implicits: rite.i,
         variant: index + 1, selectedVariant: index + 1,

@@ -572,8 +572,31 @@ function parseAllDamageRanges(val: string): Array<[number, number]> {
   return ranges;
 }
 
+type Poe2SocketSource = Pick<Item, 'implicits' | 'explicits' | 'runes'>;
+
+// A resolved number cannot be inverted reliably after rounding. Retain
+// the corresponding PoB input so an unchanged roll can still be edited.
+interface CorruptionSource {
+  body: string;
+  range?: number | number[];
+  resolved: string;
+  catalyst?: string;
+  catalystQuality?: number;
+}
+
+/** The Rune header can arrive before PoB expands the socket conversion modifier. */
+function hasPoe2SocketConversionRune(item: Poe2SocketSource): boolean {
+  return Array.isArray(item.runes) && item.runes.some(rune => /^Cadigan['’]s Epiphany$/i.test(resolvePoe2RuneNameToEn(rune)));
+}
+
+export function convertsPoe2AugmentSockets(item: Poe2SocketSource): boolean {
+  return hasPoe2SocketConversionRune(item) ||
+    getCleanItemModLines(item).some(line => /^Destroys all Augment Sockets on (?:the|this) item to create a Jewel Socket$/i.test(line));
+}
+
 /** Use resolved lines only. Inactive variant lines remain in rawText. */
-export function inferPoe2AugmentSockets(item: Pick<Item, 'implicits' | 'explicits'>): number | undefined {
+export function inferPoe2AugmentSockets(item: Poe2SocketSource): number | undefined {
+  if (hasPoe2SocketConversionRune(item)) return 0;
   let count: number | undefined;
   for (const line of getCleanItemModLines(item)) {
     if (/^Destroys all Augment Sockets\b/i.test(line)) return 0;
@@ -583,19 +606,15 @@ export function inferPoe2AugmentSockets(item: Pick<Item, 'implicits' | 'explicit
   return count;
 }
 
-export function inferPoe2JewelSockets(item: Pick<Item, 'implicits' | 'explicits'>): number | undefined {
+export function inferPoe2JewelSockets(item: Poe2SocketSource): number | undefined {
   let count: number | undefined;
   for (const line of getCleanItemModLines(item)) {
     const match = line.match(/^Has (\d+) Jewel Sockets?$/i);
     if (match) {
       count = Math.min(6, (count ?? 0) + Number(match[1]));
-      continue;
-    }
-    if (/^Destroys all Augment Sockets on (?:the|this) item to create a Jewel Socket$/i.test(line)) {
-      count = Math.min(6, Math.max(count ?? 0, 1));
     }
   }
-  return count;
+  return convertsPoe2AugmentSockets(item) ? Math.max(count ?? 0, 1) : count;
 }
 
 /**
@@ -1586,6 +1605,12 @@ export function parseItemText(
         ...(corruptedRangeScalar !== undefined && Number.isFinite(corruptedRangeScalar)
           ? { corruptedRange: corruptedRangeScalar }
           : {}),
+        ...(game === 'poe2' && applyCorruptedScale && cleanParts.length === 1 && !/[\u3400-\u9fff]/.test(rawLine)
+          ? { corruptionSource: {
+              body: rawLine.replace(/\{[^}]+\}/g, '').trim(), range: modRangeOverride,
+              resolved: cleanLine, catalyst, catalystQuality,
+            } satisfies CorruptionSource }
+          : {}),
       };
     });
     // Each Affinity is an independent modifier. Keep other multiline descriptions grouped.
@@ -1977,7 +2002,12 @@ export function parseItemText(
     armourStats.blockChance = officialBase.armour.blockChance;
   }
 
-  if (game === 'poe2' && socketCount === undefined && jewelSocketCount === undefined) {
+  if (game === 'poe2' && convertsPoe2AugmentSockets({ implicits, explicits, runes })) {
+    // A pre-conversion S header describes the consumed socket.
+    socketCount = 0;
+    sockets = undefined;
+    jewelSocketCount = Math.max(jewelSocketCount ?? 0, inferPoe2JewelSockets({ implicits, explicits, runes }) ?? 1);
+  } else if (game === 'poe2' && socketCount === undefined && jewelSocketCount === undefined) {
     // Only Bejewelled bases or jewel-creating modifiers guarantee sockets without a header.
     jewelSocketCount = inferPoe2JewelSockets({ implicits, explicits });
     socketCount = inferPoe2AugmentSockets({ implicits, explicits });
@@ -2116,7 +2146,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     return norm.toLowerCase().replace(/\s+/g, ' ').trim();
   };
   const catalystTags = game === 'poe2' ? getCatalystTags(game, item.catalyst, item.catalystQuality ?? 20) : undefined;
-  const modLineTagQueues = new Map<string, string[]>();
+  const modLineTagQueues = new Map<string, Array<{ tags: string; template?: string }>>();
   if (Array.isArray(item.modLines)) {
     for (const ml of item.modLines) {
       if (!ml || typeof ml.line !== 'string') continue;
@@ -2130,7 +2160,19 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       // Flat lines contain the final roll. PoB2's getCatalystScalar honors
       // {unscalable} while retaining the mod tags used by Affinity.
       const tags = game === 'poe2' && ml.modTags?.length ? '{tags:' + ml.modTags.join(',') + '}' : '';
-      if (ml.modTags?.some(tag => catalystTags?.includes(tag))) {
+      // Catalog rolls have not yet been through the parser. Only freeze
+      // resolved values on re-export, keeping corruption metadata intact.
+      const catalogRoll = 'rawTaggedLine' in ml && typeof ml.rawTaggedLine === 'string';
+      const source = (ml as ItemModLine & { corruptionSource?: CorruptionSource }).corruptionSource;
+      let template: string | undefined;
+      if (game === 'poe2' && ml.corruptedRange !== undefined && source && source.resolved === ml.line &&
+          source.catalyst === item.catalyst && source.catalystQuality === item.catalystQuality) {
+        // Desktop PoB still applies corruptedRange on {unscalable} lines.
+        // Pair it only with the original base value, never the baked number.
+        template = source.body;
+        t += tags + `{corruptedRange:${ml.corruptedRange}}` +
+          (source.range !== undefined ? `{range:${source.range}}` : '');
+      } else if (!catalogRoll && ml.modTags?.some(tag => catalystTags?.includes(tag))) {
         // Keep the source marker immediately before the resolved stat.
         t = tags + '{unscalable}' + t;
       } else {
@@ -2138,7 +2180,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       }
       const key = modLineTagKey(ml.line);
       const q = modLineTagQueues.get(key) ?? [];
-      q.push(t);
+      q.push({ tags: t, template });
       modLineTagQueues.set(key, q);
     }
   }
@@ -2157,13 +2199,15 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   const canonicalMods = (mods: readonly string[]): string[] => mods.flatMap(raw => {
     let tags = raw.match(/\{[^}]+\}/g)?.join('') ?? '';
     const key = modLineTagKey(raw);
-    const queuedTags = modLineTagQueues.get(key)?.shift() ?? '';
+    const queued = modLineTagQueues.get(key)?.shift();
+    const queuedTags = queued?.tags ?? '';
     if (game === 'poe2' && !/\{rune\}/i.test(tags)) {
       tags = mergeUniqueTags(tags, exportedRuneTags.get(key) ?? '');
     }
     if (queuedTags) {
       tags = mergeUniqueTags(tags, queuedTags);
     }
+    if (queued?.template) return [tags + queued.template];
     // PoB rebuilds Bonded rune modifiers from Rune headers instead of parsing
     // the display prefix as an unconditional modifier.
     if (game === 'poe2' && safeRunes.length > 0 && /^(?:\{[^}]+\})*Bonded:/i.test(raw) && !/\{rune\}/i.test(tags)) tags += '{rune}';
@@ -2247,14 +2291,16 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       : [];
     const existingJ = rawTokens.filter((t) => /^j$/i.test(t)).length;
     const existingS = rawTokens.filter((t) => !/^j$/i.test(t)).length;
+    const converted = convertsPoe2AugmentSockets(item);
     const targetJ = Math.max(
+      converted ? 1 : 0,
       existingJ,
       item.jewelSocketCount && item.jewelSocketCount > 0 ? Math.trunc(item.jewelSocketCount) : 0,
     );
-    const targetS = existingS || (safeRunes.length || targetJ ? Math.max(item.socketCount ?? 0, safeRunes.length) : 0);
+    const targetS = converted ? 0 : existingS || (safeRunes.length || targetJ ? Math.max(item.socketCount ?? 0, safeRunes.length) : 0);
     if (targetS > 0 || targetJ > 0) {
       const mergedTokens =
-        existingS > 0
+        existingS > 0 && !converted
           ? [...rawTokens, ...Array<string>(Math.max(0, targetJ - existingJ)).fill('J')]
           : [...Array<string>(targetS).fill('S'), ...Array<string>(targetJ).fill('J')];
       lines.push(`Sockets: ${mergedTokens.join(' ')}`);

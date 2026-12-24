@@ -101,7 +101,8 @@ describe('PoE 2 unique catalog enrichment', () => {
       ['Maji Platemail', '務實主義'], ['Explorer Armour', undefined],
     ]);
     expect(enrichedUniques.filter(u => special.has(u.en))).toHaveLength(special.size);
-    expect(enrichedUniques.filter(u => u.variants)).toHaveLength(12);
+    expect(enrichedUniques.filter(u => u.variants?.[0]?.id.startsWith('variant-'))).toHaveLength(105);
+    expect(enrichedUniques.filter(u => u.variants && !u.variants[0]?.id.startsWith('variant-'))).toHaveLength(12);
     expect(enrichedUniques.find(u => u.en === "Pale Sovereign's Demand")).toMatchObject({
       limit: 1, corrupted: false, zhTw: '蒼白君主的號令', bzTw: '寶鑽',
     });

@@ -12,7 +12,8 @@ import type {
 import { getBaseItemStats, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { identifyItemGrant } from './poe2/itemSkillEffects.js';
-import { canonicalizePoe2Catalyst, inferPoe2AugmentSockets, parseItemText, poe2BaseHeader } from './itemParser.js';
+import { canonicalizePoe2Catalyst, convertsPoe2AugmentSockets, inferPoe2AugmentSockets, parseItemText, poe2BaseHeader } from './itemParser.js';
+import { parseModLineRangeTag } from './pobXmlHelpers.js';
 
 export interface CanonicalItemSpec {
   game: GameId;
@@ -98,6 +99,9 @@ function normalizeLineForGame(line: string, game: GameId): string {
     .trim();
   if (!cleaned) return '';
   if (game === 'poe2') {
+    // The localization normalizer interpolates at 50% without the tags.
+    // Let parseItemText normalize after applying the selected range instead.
+    if (/\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/.test(cleaned)) return cleaned;
     const normalized = normalizeStatLineToPoe2En(cleaned, { target: 'import', item: true });
     return normalized.replace(/\[(?:[^|\]]+\|)?([^\]]+)\]/g, '$1').trim();
   }
@@ -287,7 +291,10 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
           ...(parsed.modTags ? { modTags: parsed.modTags } : {}),
           ...(parsed.corruptedRange !== undefined ? { corruptedRange: parsed.corruptedRange } : {}),
         };
-        const rawTaggedLine = `${buildTagPrefix(modLine)}${modLine.line}`;
+        // A template needs its original roll fraction before corruption is
+        // applied. Flattened exports use {unscalable} to freeze the final roll.
+        const range = spec.game === 'poe2' ? parseModLineRangeTag(rawEntry) : null;
+        const rawTaggedLine = buildTagPrefix(modLine) + (range ? `{range:${range.join(',')}}` : '') + modLine.line;
         if (section === 'implicit') {
           implicits.push({ modLine, rawTaggedLine });
         } else {
@@ -361,7 +368,15 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
       ? Math.trunc(spec.jewelSocketCount)
       : undefined;
 
-  if (spec.game === 'poe2' && sockets && jewelSocketCount) {
+  const converted = spec.game === 'poe2' && convertsPoe2AugmentSockets({
+    implicits: implicits.map(entry => entry.modLine.line),
+    explicits: explicits.map(entry => entry.modLine.line),
+    runes,
+  });
+  if (converted) {
+    jewelSocketCount = Math.max(1, jewelSocketCount ?? 0, sockets?.match(/J/gi)?.length ?? 0);
+    sockets = Array<string>(jewelSocketCount).fill('J').join(' ');
+  } else if (spec.game === 'poe2' && sockets && jewelSocketCount) {
     const tokens = sockets.split(/[\s-]+/);
     const existingJ = tokens.filter(t => /^j$/i.test(t)).length;
     if (tokens.length === existingJ && spec.socketCount) tokens.unshift(...Array<string>(spec.socketCount).fill('S'));
@@ -399,7 +414,7 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
     spec.game === 'poe2'
       ? socketTokens.filter((t) => !/^j$/i.test(t))
       : socketTokens;
-  const socketCount =
+  const socketCount = converted ? 0 :
     spec.socketCount !== undefined
       ? Math.max(0, Math.trunc(spec.socketCount))
       : nonJewelTokens.length > 0
@@ -411,7 +426,7 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
   }
 
   const nonEmptyRunesCount = runes?.length ?? 0;
-  const filledSocketCount =
+  const filledSocketCount = converted ? 0 :
     spec.filledSocketCount !== undefined
       ? Math.max(0, Math.trunc(spec.filledSocketCount))
       : nonEmptyRunesCount > 0

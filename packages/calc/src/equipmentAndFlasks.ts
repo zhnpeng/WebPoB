@@ -35,6 +35,10 @@ export type ExtraEquipmentSlotId =
   | 'Leg 2'
   | 'Gloves Jewel Socket 1'
   | 'Helmet Jewel Socket 1'
+  | 'Ring 1 Jewel Socket 1'
+  | 'Ring 2 Jewel Socket 1'
+  | 'Ring 3 Jewel Socket 1'
+  | 'Amulet Jewel Socket 1'
   | 'Boots Jewel Socket 1'
   | 'Body Armour Jewel Socket 1'
   | 'Body Armour Jewel Socket 2';
@@ -1226,7 +1230,7 @@ const ABYSSAL_SOCKET_RE =
   /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Abyssal Socket (\d+)$/i;
 const GRAFTED_LIMB_RE = /^(Arm|Leg|Graft) (\d+)$/i;
 const EQUIP_JEWEL_SOCKET_RE =
-  /^(Gloves|Helmet|Boots|Body Armour|Belt|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
+  /^(Gloves|Helmet|Boots|Body Armour|Belt|Ring [123]|Amulet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
 
 /**
  * Extracts `(\d+)% increased Effect of Socketed (?:Abyss(?:al)? Jewels|Jewels|Items)` from a parent item
@@ -1317,6 +1321,7 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
       const socketIdx = Number(mEquipJewel[2]);
       const parentId = equippedMap[parentSlot];
       const parentItem = parentId ? build.items[parentId] : undefined;
+      if (/^(?:Ring [123]|Amulet)$/i.test(parentSlot) && (build.game !== 'poe2' || !parentItem)) continue;
       if (parentItem) {
         const socketStr =
           parentItem.sockets?.trim() ||

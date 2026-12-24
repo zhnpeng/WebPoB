@@ -259,11 +259,23 @@ Implicits: 5
   expect(JSON.parse(await fs.readFile(targets.uniques, 'utf8')).uniques).toEqual([{
     en: 'Test Belt', b: 'Plate Belt', s: 'Belt', sk: 'S S',
     variant: 2, variantGroups: { '1': 2 }, variantNames: ['First', 'Second', 'Third'],
+    variants: [
+      expect.objectContaining({
+        id: 'variant-1', variant: 1, i: ['+160 to Armour', 'Has 1 Charm Slot'],
+        ir: ['+(140-180) to Armour', 'Has 1 Charm Slot'],
+        er: ['+15 to Strength', '+(25-50)% to Fire Resistance'],
+      }),
+      expect.objectContaining({ id: 'variant-2', variant: 2, variantGroups: { '1': 2 } }),
+      expect.objectContaining({ id: 'variant-3', variant: 3, e: expect.arrayContaining(['+30 to Strength']) }),
+    ],
     legacyVersions: [{
       id: 'version-1', en: 'Pre 1.0.0', b: 'Old Belt', sk: 'S S', variant: 1, variantGroups: { '1': 1 },
       i: ['+100 to Armour', 'Has 1 Charm Slot'], e: ['+5% to Maximum Fire Resistance', '+37% to Fire Resistance'],
+      er: ['+5% to Maximum Fire Resistance', '+(25-50)% to Fire Resistance'],
     }],
     i: ['+160 to Armour', 'Has 2 Charm Slot'],
+    ir: ['+(140-180) to Armour', 'Has (1-2) Charm Slot'],
+    er: ['+15 to Strength', '+(25-50)% to Fire Resistance', '+(25-50)% of Armour also applies to Fire Damage'],
     e: ['+15 to Strength', '+37% to Fire Resistance', '+38% of Armour also applies to Fire Damage'],
   }]);
 });

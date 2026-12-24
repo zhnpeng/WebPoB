@@ -1,10 +1,15 @@
-import { isVariantActiveForItem, stripItemModTags, type EquipmentSlotId, type GameId, type Item } from '@webpob/core';
+import { isVariantActiveForItem, stripItemModTags, type EquipmentSlotId, type GameId, type Item, type ItemModLine } from '@webpob/core';
 import { toTraditionalZh } from '@webpob/i18n';
 import { getBaseItemStats, resolveBaseItemName } from './baseItems.js';
 import { applyLocaleOverlayToUniques, getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 interface UniqueSelection {
+  /** Uninterpolated rolls, aligned with i/e. Omitted for fixed-value sections. */
+  ir?: string[];
+  er?: string[];
+  /** Explicit sockets from the selected upstream unique definition. */
+  sk?: string;
   variant?: number;
   variantGroups?: Record<string, number>;
   variantAlts?: number[];
@@ -36,8 +41,6 @@ export interface CompactUniqueEntry extends UniqueSelection {
   s: string;
   i?: string[];
   e: string[];
-  /** Explicit item sockets string from upstream unique definition (e.g. `S S S S S`). */
-  sk?: string;
   limit?: number;
   corrupted?: boolean;
   variants?: CompactUniqueVariant[];
@@ -340,9 +343,9 @@ export const OFFICIAL_UNIQUES_FILES: Record<GameId, string> = {
 
 export function registerUniques(payload: CompactUniquesPayload): number {
   for (const entry of payload.uniques) {
-    entry.i = entry.i?.filter(isUniqueModifier);
-    entry.e = entry.e.filter(isUniqueModifier);
-    for (const variant of entry.variants ?? []) {
+    for (const variant of [entry, ...(entry.variants ?? []), ...(entry.legacyVersions ?? [])]) {
+      if (variant.ir) variant.ir = variant.ir.filter(isUniqueModifier);
+      if (variant.er) variant.er = variant.er.filter(isUniqueModifier);
       variant.i = variant.i?.filter(isUniqueModifier);
       variant.e = variant.e.filter(isUniqueModifier);
     }
@@ -379,6 +382,13 @@ export function getUniquesForGame(game: GameId): CompactUniqueEntry[] {
   return registeredUniques[game];
 }
 
+export function findUniqueTemplate(game: GameId, name: string, baseName?: string): CompactUniqueEntry | undefined {
+  const key = (lookupUniqueNameEnFromZh(name, game, baseName) ?? name).trim().toLowerCase();
+  const base = baseName && (resolveBaseItemName(baseName, game) ?? baseName).trim().toLowerCase();
+  return registeredUniques[game].find(u => u.en.toLowerCase() === key &&
+    (!base || u.b.toLowerCase() === base || u.legacyVersions?.some(v => v.b?.toLowerCase() === base)));
+}
+
 /** PoB catalog instructions describe variants, not item modifiers. */
 function isUniqueModifier(line: string): boolean {
   return !/^\s*Allow Duplicate Variants:/i.test(line);
@@ -393,7 +403,7 @@ export function instantiateUniqueItem(
   entry: CompactUniqueEntry,
   quality = 20,
   variantId?: string,
-): Item {
+): Item & { modLines?: (ItemModLine & { rawTaggedLine: string })[] } {
   const slotType = (entry.s === 'Jewel' ? 'Any' : entry.s) as EquipmentSlotId | 'Any';
   const legacy = entry.legacyVersions?.find(v => v.id === variantId || v.en === variantId);
   const matchedVariant = legacy ?? entry.variants?.find(v => v.id.toLowerCase() === variantId?.toLowerCase());
@@ -405,7 +415,10 @@ export function instantiateUniqueItem(
     selection.variant ?? (matchedVariant && !legacy ? entry.variants!.indexOf(matchedVariant) + 1 : undefined);
   const variantAlts = unknownVariant ? undefined : selection.variantAlts;
   const baseName = matchedVariant?.b ?? entry.b;
-  const implicits = (legacy ? legacy.i ?? [] : matchedVariant?.i ?? entry.i ?? []).filter(isUniqueModifier);
+  // Generated options carry a base and describe a complete template. The
+  // curated presets omit unchanged implicits and sockets to inherit them.
+  const completeTemplate = Boolean(legacy || (game === 'poe2' && matchedVariant?.b));
+  const implicits = (selection.i ?? (completeTemplate ? [] : entry.i) ?? []).filter(isUniqueModifier);
   const explicits = (matchedVariant?.e ?? entry.e ?? []).filter(isUniqueModifier);
   const base = getBaseItemStats(baseName, 0, game);
   if (!legacy && game === 'poe2' && base && (base.weapon || /Shield|Buckler|Targe|Defender/i.test(base.itemType ?? ''))) {
@@ -423,26 +436,31 @@ export function instantiateUniqueItem(
     }
   }
   const rawMetaLines: string[] = [];
-  if (typeof entry.sk === 'string' && entry.sk.trim().length > 0) {
-    rawMetaLines.push(`Sockets: ${entry.sk.trim()}`);
-  }
+  const sockets = (selection.sk ?? (completeTemplate ? undefined : entry.sk))?.trim();
+  if (sockets) rawMetaLines.push(`Sockets: ${sockets}`);
   if (typeof entry.limit === 'number' && entry.limit > 0) {
     rawMetaLines.push(`Limited to: ${entry.limit}`);
   }
-  const socketTokens =
-    typeof entry.sk === 'string' && entry.sk.trim().length > 0
-      ? entry.sk.trim().match(/[RGBWASJ]/gi) ?? []
-      : [];
+  const socketTokens = sockets?.match(/[RGBWASJ]/gi) ?? [];
+  const jewelSocketCount = game === 'poe2' ? socketTokens.filter(t => t.toUpperCase() === 'J').length : 0;
+  const mods = [...implicits, ...explicits];
+  const modLines = selection.modTags || (!completeTemplate && entry.modTags) ? mods.map((line, i) => {
+    const tags = selection.modTags?.[line] ?? (!completeTemplate ? entry.modTags?.[line] : undefined);
+    return {
+      line, bucket: i < implicits.length ? 'implicit' as const : 'explicit' as const,
+      modTags: tags?.split(','),
+      rawTaggedLine: tags ? `{tags:${tags}}${line}` : line,
+    };
+  }) : undefined;
   const rawText =
-    rawMetaLines.length > 0 || entry.corrupted
+    rawMetaLines.length > 0 || entry.corrupted || modLines
       ? [
           'Rarity: UNIQUE',
           entry.en,
           baseName,
           ...rawMetaLines,
           `Implicits: ${implicits.length}`,
-          ...implicits,
-          ...explicits,
+          ...(modLines?.map(mod => mod.rawTaggedLine) ?? mods),
           ...(entry.corrupted ? ['Corrupted'] : []),
         ].join('\n')
       : undefined;
@@ -456,16 +474,14 @@ export function instantiateUniqueItem(
     baseNameZh: baseName === entry.b ? entry.bz : uniqueBaseEnToZh[game].get(baseName.toLowerCase()),
     baseNameZhTw: baseName === entry.b ? entry.bzTw : uniqueBaseEnToZhTw[game].get(baseName.toLowerCase()),
     ...(entry.league ? { league: entry.league } : {}),
-    ...(selection.modTags ? { modLines: [...implicits, ...explicits].map((line, i) => ({
-      line, bucket: i < implicits.length ? 'implicit' as const : 'explicit' as const,
-      modTags: selection.modTags?.[line]?.split(','),
-    })) } : {}),
+    ...(modLines ? { modLines } : {}),
     rarity: 'UNIQUE',
     slotType,
     quality: slotType === 'Amulet' || slotType === 'Ring 1' || slotType === 'Belt' || slotType === 'Flask 1' || slotType.startsWith('Charm ') || entry.s === 'Jewel' ? 0 : quality,
     ...(variant ? { variant, selectedVariant: variant } : {}),
     ...(variantAlts ? { variantAlts: [...variantAlts] } : {}),
-    ...(socketTokens.length > 0 ? { sockets: entry.sk!.trim(), socketCount: socketTokens.length } : {}),
+    ...(socketTokens.length > 0 ? { sockets, socketCount: socketTokens.length - jewelSocketCount } : {}),
+    ...(jewelSocketCount ? { jewelSocketCount } : {}),
     armourStats: base?.armour ? { ...base.armour } : undefined,
     weaponStats: base?.weapon ? { ...base.weapon } : undefined,
     implicits,
@@ -475,3 +491,5 @@ export function instantiateUniqueItem(
     localStatsPrecomputed: false,
   };
 }
+
+export { instantiateUniqueItem as createItemFromUniqueEntry };
