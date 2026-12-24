@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.72",
+      "tag": "v0.9.72",
+      "commit": "27d33db2",
+      "deploymentId": "ea7387a3-eeef-4218-bff7-21346e5a77d9",
+      "previewUrl": "https://ea7387a3.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 skill DPS calibration (Barrage, Detonating Arrow, Sand Discs, Pure Brutality), Cradle of Blood Bloodwell & Abyssal Wasting on-hit conditions, item-granted active skill import disambiguation, and Rare Item Trade Min Runic Ward filter",
+      "status": "active",
+      "deployedAt": "2026-12-23T23:59:49.647Z"
+    },
+    {
       "version": "0.9.71",
       "tag": "v0.9.71",
       "commit": "e199d904",
@@ -11,7 +22,7 @@
       "previewUrl": "https://2d0de1c5.webpob.pages.dev",
       "branch": "main",
       "notes": "Add reverse max-hit split breakdown, layered mitigation rules, and balanced two-column Calcs waterfall layout",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-23T16:38:26.632Z"
     },
     {
@@ -1400,5 +1411,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-23T16:38:26.632Z"
+  "updatedAt": "2026-12-23T23:59:49.647Z"
 }
