@@ -61,7 +61,7 @@ import {
   computeAnchoredPopoverPosition,
   getPoe2AscendancyChoiceParents,
 } from './poe2/WarbandChoiceSelector';
-import { canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
+import { buildJumpAuthorizedNodeSet, canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
   buildPassiveSearchIndex,
   compilePassiveSearchQuery,
@@ -107,6 +107,7 @@ import { computeHeatmapInWorker, computeNodePowerInWorker } from '../workers/cal
 import type { NodePowerHeatItem } from '../workers/calc.worker';
 import {
   getCachedArtImage,
+  getCachedCircularMedallionCanvas,
   loadAscendancyArtManifest,
   resolvePoe1SpriteRect,
   resolvePoe2AscBgMeta,
@@ -120,6 +121,7 @@ import {
   getLoadedTreeNodeSprites,
   loadTreeNodeSprites,
   resolveNodeSpriteDrawPlan,
+  shouldRenderNodeSpritesAtZoom,
   type NodeVisualState,
   type SpriteDrawSlice,
   type TreeNodeSpriteManifest,
@@ -151,6 +153,22 @@ import {
   computeMainTreeCenterCamera,
   shouldAutoPanToAscendancy,
 } from '../utils/treeCameraFocus';
+import {
+  accumulateWheelZoomTarget,
+  circleIntersectsCullBounds,
+  computeAnchoredCameraForZoom,
+  computeViewportCenteredZoom,
+  computeViewportCullBounds,
+  stepDampedWheelZoom,
+  type TreeCameraState,
+  type WheelZoomTarget,
+} from '../utils/treeCameraController';
+import {
+  buildTreeEdgeBatches,
+  computeDuplicateVisibleCoordMetrics,
+  precomputePoe2AnyAttributeNodeIds,
+  type TreeRenderEdge,
+} from '../utils/treeRenderCache';
 
 export function formatPassiveNodeKindLabel(kind: string, locale: Locale): string {
   switch (kind) {
@@ -404,20 +422,23 @@ function getNodeRadius(kind: PassiveNode['kind'], isFullOfficial: boolean): numb
   }
 }
 
-interface EdgeRecord {
-  a: PassiveNode;
-  b: PassiveNode;
-  sameOrbitArc: boolean;
-  cx?: number;
-  cy?: number;
-  r?: number;
-  startAngle?: number;
-  endAngle?: number;
-  counterclockwise?: boolean;
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
+function cameraMetrics(camera: TreeCameraState) {
+  const safeZoom = Math.max(1e-6, camera.zoom);
+  return {
+    ...camera,
+    viewWorldX: Math.round(-camera.x / safeZoom),
+    viewWorldY: Math.round(-camera.y / safeZoom),
+  };
+}
+
+function nodeTooltipPosition(x: number, y: number, width: number, height: number, tooltipHeight: number) {
+  const maxHeight = Math.max(180, height - 24);
+  const clamped = Math.min(tooltipHeight, maxHeight);
+  return {
+    left: Math.max(12, Math.min(x + 18, width - 332)),
+    top: y + 18 + clamped <= height - 12 ? y + 18 : Math.max(12, Math.min(y - clamped - 12, height - clamped - 12)),
+    maxHeight,
+  };
 }
 
 // A failed shard must not discard annotations already available from metadata or other shards.
@@ -481,11 +502,11 @@ export function PassiveTreeCanvas() {
   const [mobileInspectedNodeId, setMobileInspectedNodeId] = useState<number | null>(null);
   const [timelessDataTick, setTimelessDataTick] = useState(0);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const clusterTooltipRef = useRef<HTMLDivElement | null>(null);
   const tooltipHoverRef = useRef(false);
   const tooltipLeaveTimerRef = useRef<number | null>(null);
   const [tooltipHeight, setTooltipHeight] = useState(280);
   const [tooltipOverflowing, setTooltipOverflowing] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
   const [masteryModalNodeId, setMasteryModalNodeId] = useState<number | null>(null);
   const [attrModalNodeId, setAttrModalNodeId] = useState<number | null>(null);
   useEffect(() => {
@@ -569,11 +590,88 @@ export function PassiveTreeCanvas() {
     getLoadedTreeNodeSprites(build.game),
   );
   const [anointRecipes, setAnointRecipes] = useState<AnointRecipes>({});
-  const [artTick, setArtTick] = useState(0);
-  const triggerArtRepaint = useCallback(() => {
-    setArtTick((n) => n + 1);
+  const cameraRef = useRef(camera);
+  const wheelZoomTargetRef = useRef<WheelZoomTarget | null>(null);
+  const lastWheelFrameRef = useRef(0);
+  const isZoomInteractingRef = useRef(false);
+  const cameraAnimRef = useRef<{
+    start: TreeCameraState; target: TreeCameraState; startTime: number; durationMs: number;
+  } | null>(null);
+  const drawFrameRef = useRef<number | null>(null);
+  const drawCanvasRef = useRef<((camera: TreeCameraState, fullQuality?: boolean) => void) | null>(null);
+  const viewportRef = useRef<DOMRect | null>(null);
+  const backdropRef = useRef<{ width: number; height: number; gradient: CanvasGradient } | null>(null);
+  const choiceOpenRef = useRef(false);
+  useLayoutEffect(() => {
+    choiceOpenRef.current = choiceModalNodeId !== null;
+  }, [choiceModalNodeId]);
+
+  const measureViewport = useCallback(() => {
+    const rect = canvasRef.current?.getBoundingClientRect() ?? null;
+    viewportRef.current = rect;
+    return rect;
   }, []);
-  const cameraAnimRef = useRef<number | null>(null);
+
+  const updateCamera = useCallback((next: TreeCameraState, settled = false) => {
+    cameraRef.current = next;
+    const metrics = typeof window !== 'undefined' && (window as Window & {
+      __WEBPOB_TREE_METRICS__?: { camera: ReturnType<typeof cameraMetrics> };
+    }).__WEBPOB_TREE_METRICS__;
+    if (metrics) metrics.camera = cameraMetrics(next);
+    if (settled || choiceOpenRef.current) setCamera(next);
+  }, []);
+
+  const cancelCameraAnimation = useCallback(() => {
+    cameraAnimRef.current = null;
+    wheelZoomTargetRef.current = null;
+    isZoomInteractingRef.current = false;
+  }, []);
+
+  // Wheel damping, focus animation, input and data changes share one pending frame.
+  const scheduleCanvasDraw = useCallback(() => {
+    if (drawFrameRef.current !== null || typeof requestAnimationFrame === 'undefined') return;
+    const frame = (now: number) => {
+      drawFrameRef.current = null;
+      const wheel = wheelZoomTargetRef.current;
+      const animation = cameraAnimRef.current;
+      const rect = viewportRef.current;
+      if (wheel && rect) {
+        const step = stepDampedWheelZoom({
+          currentCamera: cameraRef.current, target: wheel,
+          width: rect.width, height: rect.height, dtMs: now - lastWheelFrameRef.current,
+        });
+        lastWheelFrameRef.current = now;
+        if (step.settled) cancelCameraAnimation();
+        updateCamera(step.camera, step.settled);
+      } else if (animation) {
+        const { start, target, startTime, durationMs } = animation;
+        const progress = Math.min(1, Math.max(0, (now - startTime) / durationMs));
+        const eased = 1 - (1 - progress) ** 3;
+        if (progress === 1) cancelCameraAnimation();
+        updateCamera({
+          x: start.x + (target.x - start.x) * eased,
+          y: start.y + (target.y - start.y) * eased,
+          zoom: start.zoom + (target.zoom - start.zoom) * eased,
+        }, progress === 1);
+      }
+      drawCanvasRef.current?.(cameraRef.current);
+      if (isZoomInteractingRef.current) drawFrameRef.current = requestAnimationFrame(frame);
+    };
+    drawFrameRef.current = requestAnimationFrame(frame);
+  }, [cancelCameraAnimation, updateCamera]);
+
+  const settleCamera = useCallback((next: TreeCameraState) => {
+    cancelCameraAnimation();
+    updateCamera(next, true);
+    scheduleCanvasDraw();
+  }, [cancelCameraAnimation, scheduleCanvasDraw, updateCamera]);
+
+  useEffect(() => () => {
+    cancelCameraAnimation();
+    if (drawFrameRef.current !== null) cancelAnimationFrame(drawFrameRef.current);
+    drawFrameRef.current = null;
+  }, [cancelCameraAnimation]);
+
   const initialTreeSpecIdx = Math.max(
     0,
     Math.min((build.treeSpecs?.length ?? 1) - 1, build.activeTreeSpecIndex ?? 0),
@@ -610,7 +708,7 @@ export function PassiveTreeCanvas() {
     let alive = true;
     const cached = getLoadedTreeNodeSprites(build.game);
     setNodeSprites(cached);
-    void loadTreeNodeSprites(build.game, triggerArtRepaint).then((m) => {
+    void loadTreeNodeSprites(build.game, scheduleCanvasDraw).then((m) => {
       if (alive && m) setNodeSprites(m);
     });
     setAnointRecipes({});
@@ -624,7 +722,7 @@ export function PassiveTreeCanvas() {
     return () => {
       alive = false;
     };
-  }, [build.game, triggerArtRepaint]);
+  }, [build.game, scheduleCanvasDraw]);
 
   const treeSpecs = useMemo(
     () => (build.treeSpecs && build.treeSpecs.length > 0 ? build.treeSpecs : [build.tree]),
@@ -1089,29 +1187,16 @@ export function PassiveTreeCanvas() {
     return null;
   };
 
-  // Expose live projected ascendancy, camera focus & coordinate-dedup geometry metrics for browser E2E drift detection
+  const coordMetrics = useMemo(
+    () => computeDuplicateVisibleCoordMetrics(visibleNodes, ascendancyCenter),
+    [visibleNodes, ascendancyCenter],
+  );
+  const ascNodeCount = useMemo(() => visibleNodes.filter(n => n.ascendancyId).length, [visibleNodes]);
+  const attributeNodeIds = useMemo(() => precomputePoe2AnyAttributeNodeIds(visibleNodes, build.game), [visibleNodes, build.game]);
+
+  // Expose geometry once per tree change. The camera stays live even between React commits.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    let ascNodeCount = 0;
-    let ascMaxProjectedRadius = 0;
-    const seenCoords = new Set<string>();
-    let duplicateVisibleCoordCount = 0;
-    for (const n of visibleNodes) {
-      if (n.x > -90000 && n.y > -90000) {
-        const coordKey = `${Math.round(n.x * 10)}:${Math.round(n.y * 10)}`;
-        if (seenCoords.has(coordKey)) {
-          duplicateVisibleCoordCount++;
-        } else {
-          seenCoords.add(coordKey);
-        }
-      }
-      if (n.ascendancyId) {
-        ascNodeCount++;
-        const r = Math.hypot(n.x, n.y);
-        if (r > ascMaxProjectedRadius) ascMaxProjectedRadius = r;
-      }
-    }
-    const safeZoom = Math.max(1e-6, camera.zoom);
     (window as unknown as Record<string, unknown>).__WEBPOB_TREE_METRICS__ = {
       getAllocationOrderMap: (): Record<string, AllocationOrderBadge> => showAllocationOrder
         ? Object.fromEntries([...allocationOrderBadges].map(([id, badge]) => [String(id), { ...badge }])) : {},
@@ -1120,18 +1205,11 @@ export function PassiveTreeCanvas() {
       ascendancyId: build.ascendancyId,
       secondaryAscendancyId: build.secondaryAscendancyId ?? '',
       visibleNodeCount: visibleNodes.length,
-      duplicateVisibleCoordCount,
+      ...coordMetrics,
       ascNodeCount,
-      ascMaxProjectedRadius: Math.round(ascMaxProjectedRadius),
       ascOffset,
       secondaryAscendancyCenter,
-      camera: {
-        x: camera.x,
-        y: camera.y,
-        zoom: camera.zoom,
-        viewWorldX: Math.round(-camera.x / safeZoom),
-        viewWorldY: Math.round(-camera.y / safeZoom),
-      },
+      camera: cameraMetrics(cameraRef.current),
       timelessAnnotatedCount: timelessAnnotations.size,
       sampleTimelessNodeId: timelessAnnotations.keys().next().value ?? null,
       getVisibleNodeInfo: (nodeId: number) => {
@@ -1154,19 +1232,17 @@ export function PassiveTreeCanvas() {
       centerOnNode: (nodeId: number) => {
         const n = visibleNodes.find((item) => item.id === nodeId);
         if (!n) return false;
-        if (cameraAnimRef.current !== null) {
-          cancelAnimationFrame(cameraAnimRef.current);
-          cameraAnimRef.current = null;
-        }
         const targetZoom = isOfficialFull ? 0.25 : 1.0;
-        setCamera({ x: -n.x * targetZoom, y: -n.y * targetZoom, zoom: targetZoom });
+        settleCamera({ x: -n.x * targetZoom, y: -n.y * targetZoom, zoom: targetZoom });
         return true;
       },
       getNodeClientPos: (nodeId: number) => {
         const n = visibleNodes.find((item) => item.id === nodeId);
         const canvas = canvasRef.current;
         if (!n || !canvas) return null;
-        const rect = canvas.getBoundingClientRect();
+        const rect = measureViewport();
+        if (!rect) return null;
+        const camera = cameraRef.current;
         const cx = rect.width / 2;
         const cy = rect.height / 2;
         return {
@@ -1184,7 +1260,10 @@ export function PassiveTreeCanvas() {
     ascOffset,
     secondaryAscendancyCenter,
     timelessAnnotations,
-    camera,
+    coordMetrics,
+    ascNodeCount,
+    measureViewport,
+    settleCamera,
     isOfficialFull,
     showAllocationOrder,
     allocationOrderBadges,
@@ -1242,10 +1321,10 @@ export function PassiveTreeCanvas() {
     return grid;
   }, [visibleNodes]);
 
-  // Precompute deduplicated edge list with orbit arc geometry & AABB for viewport culling
+  // Deduplicate connections before batching so hidden connectors never enter a path.
   const edgeList = useMemo(() => {
     const seen = new Set<string>();
-    const edges: EdgeRecord[] = [];
+    const edges: TreeRenderEdge[] = [];
     const groups = tree.groups ?? {};
 
     for (const a of visibleNodes) {
@@ -1256,14 +1335,7 @@ export function PassiveTreeCanvas() {
         if (seen.has(key)) continue;
         seen.add(key);
 
-        let sameOrbitArc = false;
-        let cx: number | undefined;
-        let cy: number | undefined;
-        let r: number | undefined;
-        let startAngle: number | undefined;
-        let endAngle: number | undefined;
-        let counterclockwise = false;
-
+        let arc: TreeRenderEdge['arc'] = null;
         if (
           a.group !== undefined &&
           a.group === b.group &&
@@ -1275,9 +1347,9 @@ export function PassiveTreeCanvas() {
         ) {
           const g = groups[a.group]!;
           const isAscGroup = Boolean(a.ascendancyId && b.ascendancyId);
-          cx = g.x + (isAscGroup ? ascOffset.dx : 0);
-          cy = g.y + (isAscGroup ? ascOffset.dy : 0);
-          r = a.orbitRadius;
+          const cx = g.x + (isAscGroup ? ascOffset.dx : 0);
+          const cy = g.y + (isAscGroup ? ascOffset.dy : 0);
+          const r = a.orbitRadius;
           const angA = Math.atan2(a.y - cy, a.x - cx);
           const angB = Math.atan2(b.y - cy, b.x - cx);
           let diff = angB - angA;
@@ -1285,29 +1357,10 @@ export function PassiveTreeCanvas() {
           while (diff < -Math.PI) diff += Math.PI * 2;
           // Draw curved arc only if span is <= 180 deg
           if (Math.abs(diff) < Math.PI - 0.05) {
-            sameOrbitArc = true;
-            startAngle = angA;
-            endAngle = angB;
-            counterclockwise = diff < 0;
+            arc = { cx, cy, radius: r, startAngle: angA, endAngle: angB, anticlockwise: diff < 0 };
           }
         }
-
-        const pad = r ? r : 0;
-        edges.push({
-          a,
-          b,
-          sameOrbitArc,
-          cx,
-          cy,
-          r,
-          startAngle,
-          endAngle,
-          counterclockwise,
-          minX: sameOrbitArc && cx !== undefined ? cx - pad : Math.min(a.x, b.x),
-          maxX: sameOrbitArc && cx !== undefined ? cx + pad : Math.max(a.x, b.x),
-          minY: sameOrbitArc && cy !== undefined ? cy - pad : Math.min(a.y, b.y),
-          maxY: sameOrbitArc && cy !== undefined ? cy + pad : Math.max(a.y, b.y),
-        });
+        edges.push({ a, b, arc, isAscEdge: Boolean(a.ascendancyId && b.ascendancyId) });
       }
     }
     return edges;
@@ -1338,13 +1391,25 @@ export function PassiveTreeCanvas() {
     () => tree.classStartNodeIds[build.classId],
     [tree, build.classId],
   );
+  const allocatedWithSharedRootSet = useMemo(() => {
+    const roots = new Set([...sharedSet, ...activeAlternateStartSet]);
+    for (const id of [classStartNodeId, ascStartNodeId, secondaryAscStartNodeId]) {
+      if (id !== undefined) roots.add(id);
+    }
+    return roots;
+  }, [sharedSet, activeAlternateStartSet, classStartNodeId, ascStartNodeId, secondaryAscStartNodeId]);
+
+  const isPoe2 = build.game === 'poe2';
+  const { activeWeaponSet } = build;
+  const edgeBatches = useMemo(() => buildTreeEdgeBatches({
+    edges: edgeList, allocatedSet: allocatedWithSharedRootSet,
+    set1Set, set2Set, set3Set, activeWeaponSet, isPoe2,
+  }), [edgeList, allocatedWithSharedRootSet, set1Set, set2Set, set3Set, activeWeaponSet, isPoe2]);
+
   const canAllocateSet = useMemo(() => {
     const out = new Set<number>();
     const allocatedAll = new Set<number>([...sharedSet, ...set1Set, ...set2Set, ...set3Set]);
-    const roots = new Set([...allocatedAll, ...activeAlternateStartSet]);
-    if (classStartNodeId !== undefined) roots.add(classStartNodeId);
-    if (ascStartNodeId !== undefined) roots.add(ascStartNodeId);
-    if (secondaryAscStartNodeId !== undefined) roots.add(secondaryAscStartNodeId);
+    const roots = new Set([...allocatedWithSharedRootSet, ...allocatedAll]);
     for (const id of roots) {
       const node = tree.nodes[id];
       if (!node) continue;
@@ -1355,7 +1420,7 @@ export function PassiveTreeCanvas() {
       }
     }
     return out;
-  }, [sharedSet, set1Set, set2Set, set3Set, tree, treePaintMode, activeAlternateStartSet, classStartNodeId, ascStartNodeId, secondaryAscStartNodeId]);
+  }, [sharedSet, set1Set, set2Set, set3Set, tree, treePaintMode, allocatedWithSharedRootSet]);
 
   // PoE 1 Mastery nodes whose cluster has at least one allocated notable (receive lit "masteryConnected" icon).
   const connectedMasterySet = useMemo(() => {
@@ -1377,16 +1442,8 @@ export function PassiveTreeCanvas() {
     return out;
   }, [build.game, sharedSet, tree, visibleNodes]);
 
-  const cancelCameraAnimation = useCallback(() => {
-    if (cameraAnimRef.current !== null) {
-      cancelAnimationFrame(cameraAnimRef.current);
-      cameraAnimRef.current = null;
-    }
-  }, []);
-
   const centerOnBuild = useCallback(() => {
-    cancelCameraAnimation();
-    setCamera(
+    settleCamera(
       computeMainTreeCenterCamera({
         tree,
         game: build.game,
@@ -1399,7 +1456,7 @@ export function PassiveTreeCanvas() {
       }),
     );
   }, [
-    cancelCameraAnimation,
+    settleCamera,
     tree,
     build.classId,
     build.tree.allocatedNodeIds,
@@ -1411,7 +1468,6 @@ export function PassiveTreeCanvas() {
   ]);
 
   const fitWholeTree = useCallback(() => {
-    cancelCameraAnimation();
     const container = containerRef.current;
     const w = container?.clientWidth ?? 1000;
     const h = container?.clientHeight ?? 700;
@@ -1421,43 +1477,25 @@ export function PassiveTreeCanvas() {
       const zoom = Math.min(w / spanX, h / spanY) * 0.9;
       const midX = (tree.bounds.minX + tree.bounds.maxX) / 2;
       const midY = (tree.bounds.minY + tree.bounds.maxY) / 2;
-      setCamera({ x: -midX * zoom, y: -midY * zoom, zoom });
+      settleCamera({ x: -midX * zoom, y: -midY * zoom, zoom });
     } else {
-      setCamera({ x: 0, y: 0, zoom: 0.6 });
+      settleCamera({ x: 0, y: 0, zoom: 0.6 });
     }
-  }, [cancelCameraAnimation, tree]);
+  }, [settleCamera, tree]);
 
-  // Smoothly animate { x, y, zoom } camera state to frame a target
-  const animateCamera = useCallback(
-    (target: { x: number; y: number; zoom: number }, durationMs = 380) => {
-      cancelCameraAnimation();
-      const start = { ...camera };
-      const startTime = performance.now();
-      const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
-      const tick = (now: number) => {
-        const progress = Math.min(1, (now - startTime) / durationMs);
-        const eased = easeOutCubic(progress);
-        setCamera({
-          x: start.x + (target.x - start.x) * eased,
-          y: start.y + (target.y - start.y) * eased,
-          zoom: start.zoom + (target.zoom - start.zoom) * eased,
-        });
-        if (progress < 1) {
-          cameraAnimRef.current = requestAnimationFrame(tick);
-        } else {
-          cameraAnimRef.current = null;
-        }
-      };
-      cameraAnimRef.current = requestAnimationFrame(tick);
-    },
-    [camera, cancelCameraAnimation],
-  );
+  const animateCamera = useCallback((target: TreeCameraState, durationMs = 380) => {
+    cancelCameraAnimation();
+    cameraAnimRef.current = { start: cameraRef.current, target, startTime: performance.now(), durationMs };
+    isZoomInteractingRef.current = true;
+    scheduleCanvasDraw();
+  }, [cancelCameraAnimation, scheduleCanvasDraw]);
 
-  useEffect(() => {
-    return () => {
-      cancelCameraAnimation();
-    };
-  }, [cancelCameraAnimation]);
+  const zoomAtCenter = (factor: number) => {
+    const current = cameraRef.current;
+    settleCamera(computeViewportCenteredZoom(
+      current, current.zoom * factor, isOfficialFull ? 0.025 : 0.3, isOfficialFull ? 0.75 : 2.2,
+    ));
+  };
 
   const panToNode = useCallback(
     (nodeId: number) => {
@@ -1556,7 +1594,6 @@ export function PassiveTreeCanvas() {
     if (lastAutoFrameKeyRef.current === frameKey) return;
     lastAutoFrameKeyRef.current = frameKey;
 
-    cancelCameraAnimation();
     const container = containerRef.current;
     const isMobileViewport = Boolean(
       (container && container.clientWidth > 0 && container.clientWidth < 768) ||
@@ -1587,7 +1624,7 @@ export function PassiveTreeCanvas() {
         padWorld: isOfficialFull ? 640 : 160,
       });
       if (mobileTarget) {
-        setCamera(mobileTarget);
+        settleCamera(mobileTarget);
         return;
       }
     }
@@ -1959,17 +1996,22 @@ export function PassiveTreeCanvas() {
 
   const jumpToSearchMatch = (nextIndex: number) => {
     if (matchedSearchList.length === 0) return;
-    cancelCameraAnimation();
     const idx = ((nextIndex % matchedSearchList.length) + matchedSearchList.length) % matchedSearchList.length;
     setSearchIdx(idx);
     const target = matchedSearchList[idx]!;
     const targetZoom = isOfficialFull ? 0.22 : 1.0;
-    setCamera({ x: -target.x * targetZoom, y: -target.y * targetZoom, zoom: targetZoom });
+    settleCamera({ x: -target.x * targetZoom, y: -target.y * targetZoom, zoom: targetZoom });
   };
 
-  // Preview shortest path for hovered unallocated node
+  const allocatedSet = isPoe2 ? allocatedTreeSet : sharedSet;
+  const precomputedJumpSet = useMemo(
+    () => buildJumpAuthorizedNodeSet(build, tree, allocatedSet),
+    [build, tree, allocatedSet],
+  );
+  // Ignore hover while moving, even if a data update triggers a render mid-gesture.
+  const previewSuspended = dragRef.current.moved || isZoomInteractingRef.current;
   const previewPathSet = useMemo(() => {
-    if (hoveredNodeId === null) return new Set<number>();
+    if (previewSuspended || hoveredNodeId === null) return new Set<number>();
     const hovered = tree.nodes[hoveredNodeId];
     if (!hovered || hovered.kind === 'mastery' || hovered.kind === 'start' || isUnallocatablePlaceholderNode(hovered)) {
       return new Set<number>();
@@ -2002,11 +2044,7 @@ export function PassiveTreeCanvas() {
       }
     }
     if (baseAllocated.has(hoveredNodeId)) return new Set<number>();
-    const effectiveAll =
-      build.game === 'poe2'
-        ? new Set([...sharedSet, ...set1Set, ...set2Set, ...set3Set])
-        : baseAllocated;
-    if (canAllocateDisconnectedNode(build, tree, hoveredNodeId, effectiveAll)) {
+    if (precomputedJumpSet.has(hoveredNodeId)) {
       return new Set([hoveredNodeId]);
     }
     const path = findShortestPathToNode(
@@ -2015,11 +2053,38 @@ export function PassiveTreeCanvas() {
       hoveredNodeId,
       isWeaponSetPaint ? { forbidUnallocatedGlobalNodes: true } : undefined,
     );
-    if (path.length === 0 && canAllocateDisconnectedNode(build, tree, hoveredNodeId, effectiveAll, { graphUnreachable: true })) {
+    if (path.length === 0 && canAllocateDisconnectedNode(build, tree, hoveredNodeId, allocatedSet, { graphUnreachable: true, precomputedJumpSet })) {
       return new Set([hoveredNodeId]);
     }
     return new Set(path);
-  }, [hoveredNodeId, build, treePaintMode, sharedSet, set1Set, set2Set, set3Set, ascStartNodeId, secondaryAscStartNodeId, tree]);
+  }, [hoveredNodeId, previewSuspended, allocatedSet, precomputedJumpSet, build, treePaintMode, sharedSet, set1Set, set2Set, set3Set, ascStartNodeId, secondaryAscStartNodeId, tree]);
+
+  const previewEdges = useMemo(() => {
+    if (!previewPathSet.size) return [];
+    const touchesPath = (id: number) => previewPathSet.has(id) || allocatedWithSharedRootSet.has(id) || allocatedTreeSet.has(id);
+    return edgeList.filter(({ a, b }) =>
+      (previewPathSet.has(a.id) || previewPathSet.has(b.id)) && touchesPath(a.id) && touchesPath(b.id) &&
+      !(a.kind === 'start' && b.kind === 'start'));
+  }, [edgeList, previewPathSet, allocatedWithSharedRootSet, allocatedTreeSet]);
+
+  const comparisonEdges = useMemo(() => {
+    if (!treeCompareEnabled || !effectiveCompareSpec) return [];
+    const current = collectCanonicalSpecNodeSet(build.tree, tree);
+    const baseline = collectCanonicalSpecNodeSet(effectiveCompareSpec, tree);
+    for (const id of [classStartNodeId, ascStartNodeId, secondaryAscStartNodeId]) {
+      if (id !== undefined) {
+        current.add(id);
+        baseline.add(id);
+      }
+    }
+    return edgeList.flatMap(edge => {
+      const a = edge.a.id, b = edge.b.id;
+      const added = current.has(a) && current.has(b) && (diffAddedSet.has(a) || diffAddedSet.has(b));
+      const removed = baseline.has(a) && baseline.has(b) && (diffRemovedSet.has(a) || diffRemovedSet.has(b));
+      return added || removed ? [{ edge, added }] : [];
+    });
+  }, [edgeList, treeCompareEnabled, effectiveCompareSpec, build.tree, tree, classStartNodeId,
+    ascStartNodeId, secondaryAscStartNodeId, diffAddedSet, diffRemovedSet]);
 
   const jewelRings = useMemo(() => {
     const activeSet = build.game === 'poe2'
@@ -2097,20 +2162,15 @@ export function PassiveTreeCanvas() {
     hoveredPower && hoverPathNodeCount > 1 ? hoverEhpDeltaPct / hoverPathNodeCount : null;
   const isHighEfficiencyHover = hoverDpsPerPoint !== null && hoverDpsPerPoint >= 2;
 
-  const screenToWorld = useCallback(
-    (sx: number, sy: number) => {
-      const canvas = canvasRef.current;
-      if (!canvas) return { x: 0, y: 0 };
-      const rect = canvas.getBoundingClientRect();
-      const cx = rect.width / 2;
-      const cy = rect.height / 2;
-      return {
-        x: (sx - cx - camera.x) / camera.zoom,
-        y: (sy - cy - camera.y) / camera.zoom,
-      };
-    },
-    [camera],
-  );
+  const screenToWorld = useCallback((sx: number, sy: number) => {
+    const rect = viewportRef.current ?? measureViewport();
+    if (!rect) return { x: 0, y: 0 };
+    const camera = cameraRef.current;
+    return {
+      x: (sx - rect.width / 2 - camera.x) / camera.zoom,
+      y: (sy - rect.height / 2 - camera.y) / camera.zoom,
+    };
+  }, [measureViewport]);
 
   const { localizedClassName, localizedAscendancyName } = useMemo(() => {
     const classDef = getClassesForGame(build.game).find((c) => c.id === build.classId);
@@ -2138,6 +2198,9 @@ export function PassiveTreeCanvas() {
 
   const exportTreePng = useCallback(() => {
     const srcCanvas = canvasRef.current;
+    if (srcCanvas && (isZoomInteractingRef.current || dragRef.current.moved || drawFrameRef.current !== null)) {
+      drawCanvasRef.current?.(cameraRef.current, true);
+    }
     if (!srcCanvas || srcCanvas.width === 0 || srcCanvas.height === 0) return;
     const out = document.createElement('canvas');
     out.width = srcCanvas.width;
@@ -2189,598 +2252,621 @@ export function PassiveTreeCanvas() {
     a.click();
   }, [build.name, build.game, build.level, calc, locale, localizedClassName, localizedAscendancyName]);
 
-  // High-FPS Viewport-Culled Canvas Render
+  // Install a fresh renderer only when the tree or its overlays change.
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
+    let portraitFallback: CanvasGradient | undefined;
+    let bloodlineGradient: CanvasGradient | undefined;
+    const maxPrimaryStep = Math.max(0, ...[...allocationOrderBadges.values()]
+      .filter(badge => badge.kind === 'shared' || badge.kind === 'set1' || badge.kind === 'set2' || badge.kind === 'set3')
+      .map(badge => badge.step));
 
-    const dpr = window.devicePixelRatio || 1;
-    const width = container.clientWidth;
-    const height = container.clientHeight;
-    if (width === 0 || height === 0) return;
-
-    canvas.width = width * dpr;
-    canvas.height = height * dpr;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.save();
-    ctx.scale(dpr, dpr);
-
-    // Deep obsidian radial backdrop
-    const grad = ctx.createRadialGradient(
-      width / 2,
-      height / 2,
-      30,
-      width / 2,
-      height / 2,
-      Math.max(width, height) * 0.78,
-    );
-    grad.addColorStop(0, '#131826');
-    grad.addColorStop(1, '#080a0f');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.translate(width / 2 + camera.x, height / 2 + camera.y);
-    ctx.scale(camera.zoom, camera.zoom);
-
-    // Radius overlays live in world coordinates and remain subtle until the socket is hovered.
-    for (const ring of jewelRings) {
-      const emphasized = hoveredNodeId === ring.nodeId || jewelModalNodeId === ring.nodeId;
-      ctx.save();
-      ctx.strokeStyle = ring.color;
-      ctx.fillStyle = ring.color;
-      ctx.lineWidth = (emphasized ? 1.8 : 1) / camera.zoom;
-      ctx.globalAlpha = emphasized ? 0.13 : 0.045;
-      ctx.beginPath();
-      ctx.arc(ring.centerX, ring.centerY, ring.outerRadius, 0, Math.PI * 2);
-      if (ring.innerRadius) {
-        ctx.moveTo(ring.centerX + ring.innerRadius, ring.centerY);
-        ctx.arc(ring.centerX, ring.centerY, ring.innerRadius, 0, Math.PI * 2, true);
+    const drawCanvas = (camera: TreeCameraState, fullQuality = false) => {
+      const canvas = canvasRef.current;
+      const rect = viewportRef.current ?? measureViewport();
+      if (!canvas || !rect || !rect.width || !rect.height) return;
+      const { width, height } = rect;
+      const interacting = !fullQuality && (dragRef.current.moved || isZoomInteractingRef.current);
+      const dpr = window.devicePixelRatio || 1;
+      const targetW = Math.max(1, Math.round(width * dpr));
+      const targetH = Math.max(1, Math.round(height * dpr));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
       }
-      ctx.fill('evenodd');
-      ctx.globalAlpha = emphasized ? 0.85 : 0.32;
-      ctx.stroke();
-      if (emphasized && (ring.centerX !== ring.socket.x || ring.centerY !== ring.socket.y)) {
-        ctx.setLineDash([5 / camera.zoom, 5 / camera.zoom]);
-        ctx.beginPath(); ctx.moveTo(ring.socket.x, ring.socket.y); ctx.lineTo(ring.centerX, ring.centerY); ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // Compute visible world viewport bounds for frustum culling
-    const padWorld = 300 / Math.max(0.02, camera.zoom);
-    const viewMinX = (-width / 2 - camera.x) / camera.zoom - padWorld;
-    const viewMaxX = (width / 2 - camera.x) / camera.zoom + padWorld;
-    const viewMinY = (-height / 2 - camera.y) / camera.zoom - padWorld;
-    const viewMaxY = (height / 2 - camera.y) / camera.zoom + padWorld;
-
-    const invZoom = 1 / camera.zoom;
-    const baseLineWidth = Math.max(isOfficialFull ? 10 : 2, 1.5 * invZoom);
-    const activeLineWidth = Math.max(isOfficialFull ? 18 : 4, 3.2 * invZoom);
-
-    // 0. Draw authentic Ascendancy / Class portrait medallion backdrop
-    if (ascendancyCenter) {
-      const bumpArt = () => setArtTick((n) => n + 1);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
       ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (backdropRef.current?.width !== width || backdropRef.current.height !== height) {
+        const gradient = ctx.createRadialGradient(
+          width / 2, height / 2, 30, width / 2, height / 2, Math.max(width, height) * 0.78,
+        );
+        gradient.addColorStop(0, '#131826');
+        gradient.addColorStop(1, '#080a0f');
+        backdropRef.current = { width, height, gradient };
+      }
+      ctx.fillStyle = backdropRef.current.gradient;
+      ctx.fillRect(0, 0, targetW / dpr, targetH / dpr);
 
-      if (build.game === 'poe2' && isOfficialFull) {
-        const r = ascendancyCenter.radius;
-        const portraitFile = resolvePoe2PortraitFile(artManifest, build.ascendancyId, build.classId);
-        const portraitImg = portraitFile ? getCachedArtImage(`/data/${portraitFile}`, bumpArt) : null;
-        const ringImg = artManifest?.poe2.ring
-          ? getCachedArtImage(`/data/${artManifest.poe2.ring}`, bumpArt)
-          : null;
+      const bounds = computeViewportCullBounds(camera, width, height);
+      const { minX: viewMinX, maxX: viewMaxX, minY: viewMinY, maxY: viewMaxY } = bounds;
+      ctx.translate(width / 2 + camera.x, height / 2 + camera.y);
+      ctx.scale(camera.zoom, camera.zoom);
 
-        // Deep obsidian circular fill + official PoE 2 circular character portrait
+      // Radius overlays live in world coordinates and remain subtle until the socket is hovered.
+      for (const ring of jewelRings) {
+        if (!circleIntersectsCullBounds(ring.centerX, ring.centerY, ring.outerRadius, bounds)) continue;
+        const emphasized = (!interacting && hoveredNodeId === ring.nodeId) || jewelModalNodeId === ring.nodeId;
         ctx.save();
+        ctx.strokeStyle = ring.color;
+        ctx.fillStyle = ring.color;
+        ctx.lineWidth = (emphasized ? 1.8 : 1) / camera.zoom;
+        ctx.globalAlpha = emphasized ? 0.13 : 0.045;
         ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
-        ctx.fillStyle = '#090b12';
-        ctx.fill();
-        ctx.clip();
-
-        if (portraitImg) {
-          const pad = 16;
-          ctx.drawImage(portraitImg, -(r + pad), -(r + pad), (r + pad) * 2, (r + pad) * 2);
-          // Subtle inner vignette so passive nodes & golden arcs stay razor-sharp over fiery artwork
-          const vig = ctx.createRadialGradient(0, 0, r * 0.28, 0, 0, r);
-          vig.addColorStop(0, 'rgba(6, 8, 14, 0.06)');
-          vig.addColorStop(0.72, 'rgba(6, 8, 14, 0.22)');
-          vig.addColorStop(1, 'rgba(6, 8, 14, 0.58)');
-          ctx.fillStyle = vig;
-          ctx.fillRect(-r, -r, r * 2, r * 2);
-        } else {
-          const fallbackGrad = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r);
-          fallbackGrad.addColorStop(0, 'rgba(217, 155, 45, 0.16)');
-          fallbackGrad.addColorStop(1, 'rgba(12, 15, 24, 0.85)');
-          ctx.fillStyle = fallbackGrad;
-          ctx.fillRect(-r, -r, r * 2, r * 2);
+        ctx.arc(ring.centerX, ring.centerY, ring.outerRadius, 0, Math.PI * 2);
+        if (ring.innerRadius) {
+          ctx.moveTo(ring.centerX + ring.innerRadius, ring.centerY);
+          ctx.arc(ring.centerX, ring.centerY, ring.innerRadius, 0, Math.PI * 2, true);
+        }
+        ctx.fill('evenodd');
+        ctx.globalAlpha = emphasized ? 0.85 : 0.32;
+        ctx.stroke();
+        if (emphasized && (ring.centerX !== ring.socket.x || ring.centerY !== ring.socket.y)) {
+          ctx.setLineDash([5 / camera.zoom, 5 / camera.zoom]);
+          ctx.beginPath(); ctx.moveTo(ring.socket.x, ring.socket.y); ctx.lineTo(ring.centerX, ring.centerY); ctx.stroke();
         }
         ctx.restore();
+      }
 
-        // Official 6-clasp ornate gothic ring frame (aligned with the 6 class starts at radius ~1465)
-        if (ringImg) {
-          const ringHalf = 1805;
-          ctx.drawImage(ringImg, -ringHalf, -ringHalf, ringHalf * 2, ringHalf * 2);
+      const invZoom = 1 / camera.zoom;
+      const baseLineWidth = Math.max(isOfficialFull ? 10 : 2, 1.5 * invZoom);
+      const activeLineWidth = Math.max(isOfficialFull ? 18 : 4, 3.2 * invZoom);
+
+      // 0. Draw authentic Ascendancy / Class portrait medallion backdrop
+      const centralPortrait = build.game === 'poe2' && isOfficialFull;
+      const ringHalf = 1805;
+      if (ascendancyCenter && circleIntersectsCullBounds(ascendancyCenter.x, ascendancyCenter.y,
+        centralPortrait ? ringHalf : ascendancyCenter.radius, bounds)) {
+        const { x: cx, y: cy, radius: r } = ascendancyCenter;
+        const sprite = centralPortrait ? null : resolvePoe1SpriteRect(artManifest, build.ascendancyId);
+        const file = centralPortrait
+          ? resolvePoe2PortraitFile(artManifest, build.ascendancyId, build.classId)
+          : sprite && artManifest?.poe1.sheet;
+        const image = file ? getCachedArtImage(`/data/${file}`, scheduleCanvasDraw) : null;
+        const portrait = image ? getCachedCircularMedallionCanvas(image, centralPortrait ? 1024 : 512, sprite ?? undefined) : null;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = centralPortrait ? '#090b12' : '#0b0e17';
+        ctx.fill();
+        if (portrait) {
+          ctx.drawImage(portrait, cx - r, cy - r, r * 2, r * 2);
         } else {
+          if (!portraitFallback) {
+            portraitFallback = ctx.createRadialGradient(cx, cy, r * 0.15, cx, cy, r);
+            portraitFallback.addColorStop(0, 'rgba(217, 155, 45, 0.16)');
+            if (!centralPortrait) portraitFallback.addColorStop(0.75, 'rgba(180, 120, 30, 0.08)');
+            portraitFallback.addColorStop(1, centralPortrait ? 'rgba(12, 15, 24, 0.85)' : 'rgba(180, 120, 30, 0)');
+          }
+          ctx.fillStyle = portraitFallback;
+          ctx.fill();
+        }
+        if (centralPortrait) {
+          const ringImg = artManifest?.poe2.ring
+            ? getCachedArtImage(`/data/${artManifest.poe2.ring}`, scheduleCanvasDraw)
+            : null;
+          // Official 6-clasp ornate gothic ring frame (aligned with the 6 class starts at radius ~1465)
+          if (ringImg) {
+            ctx.drawImage(ringImg, -ringHalf, -ringHalf, ringHalf * 2, ringHalf * 2);
+          } else {
+            ctx.beginPath();
+            ctx.arc(0, 0, r, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(229, 188, 114, 0.5)';
+            ctx.lineWidth = Math.max(18, 2.2 * invZoom);
+            ctx.stroke();
+          }
+        } else {
+          // Ornamental double golden bezel around PoE 1 Ascendancy portrait
           ctx.beginPath();
-          ctx.arc(0, 0, r, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(229, 188, 114, 0.5)';
-          ctx.lineWidth = Math.max(18, 2.2 * invZoom);
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(229, 188, 114, 0.55)';
+          ctx.lineWidth = Math.max(isOfficialFull ? 18 : 2.5, 2.2 * invZoom);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, r + (isOfficialFull ? 28 : 5), 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(180, 134, 62, 0.28)';
+          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 1.5, 1.2 * invZoom);
           ctx.stroke();
         }
-      } else {
-        // PoE 1: circular Ascendancy character portrait cropped from official ascendancy-3.webp sprite sheet
-        const { x: cx, y: cy, radius: r } = ascendancyCenter;
-        const rect = resolvePoe1SpriteRect(artManifest, build.ascendancyId);
-        const sheetImg =
-          rect && artManifest?.poe1.sheet
-            ? getCachedArtImage(`/data/${artManifest.poe1.sheet}`, bumpArt)
-            : null;
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.fillStyle = '#0b0e17';
-        ctx.fill();
-        ctx.clip();
-
-        if (sheetImg && rect) {
-          ctx.drawImage(sheetImg, rect.x, rect.y, rect.w, rect.h, cx - r, cy - r, r * 2, r * 2);
-          const vig = ctx.createRadialGradient(cx, cy, r * 0.25, cx, cy, r);
-          vig.addColorStop(0, 'rgba(8, 10, 16, 0.08)');
-          vig.addColorStop(0.75, 'rgba(8, 10, 16, 0.28)');
-          vig.addColorStop(1, 'rgba(8, 10, 16, 0.65)');
-          ctx.fillStyle = vig;
-          ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-        } else {
-          const fallbackGrad = ctx.createRadialGradient(cx, cy, r * 0.15, cx, cy, r);
-          fallbackGrad.addColorStop(0, 'rgba(217, 155, 45, 0.16)');
-          fallbackGrad.addColorStop(0.75, 'rgba(180, 120, 30, 0.08)');
-          fallbackGrad.addColorStop(1, 'rgba(180, 120, 30, 0)');
-          ctx.fillStyle = fallbackGrad;
-          ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-        }
         ctx.restore();
+      }
 
-        // Ornamental double golden bezel around PoE 1 Ascendancy portrait
+      // 0b. PoE 1 Bloodline / Secondary Ascendancy crimson medallion backdrop
+      if (secondaryAscendancyCenter && bloodlineDef && circleIntersectsCullBounds(
+        secondaryAscendancyCenter.x, secondaryAscendancyCenter.y, secondaryAscendancyCenter.radius, bounds,
+      )) {
+        const { x: cx, y: cy, radius: r } = secondaryAscendancyCenter;
+        ctx.save();
+        if (!bloodlineGradient) {
+          bloodlineGradient = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
+          bloodlineGradient.addColorStop(0, 'rgba(159, 18, 57, 0.26)');
+          bloodlineGradient.addColorStop(0.68, 'rgba(69, 10, 28, 0.34)');
+          bloodlineGradient.addColorStop(1, 'rgba(12, 10, 18, 0.85)');
+        }
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(229, 188, 114, 0.55)';
+        ctx.fillStyle = bloodlineGradient;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.58)';
         ctx.lineWidth = Math.max(isOfficialFull ? 18 : 2.5, 2.2 * invZoom);
         ctx.stroke();
 
         ctx.beginPath();
         ctx.arc(cx, cy, r + (isOfficialFull ? 28 : 5), 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(180, 134, 62, 0.28)';
+        ctx.strokeStyle = 'rgba(229, 188, 114, 0.32)';
         ctx.lineWidth = Math.max(isOfficialFull ? 10 : 1.5, 1.2 * invZoom);
         ctx.stroke();
-      }
-      ctx.restore();
-    }
 
-    // 0b. PoE 1 Bloodline / Secondary Ascendancy crimson medallion backdrop
-    if (secondaryAscendancyCenter && bloodlineDef) {
-      const { x: cx, y: cy, radius: r } = secondaryAscendancyCenter;
-      ctx.save();
-      const grad = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
-      grad.addColorStop(0, 'rgba(159, 18, 57, 0.26)');
-      grad.addColorStop(0.68, 'rgba(69, 10, 28, 0.34)');
-      grad.addColorStop(1, 'rgba(12, 10, 18, 0.85)');
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(244, 63, 94, 0.58)';
-      ctx.lineWidth = Math.max(isOfficialFull ? 18 : 2.5, 2.2 * invZoom);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, r + (isOfficialFull ? 28 : 5), 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(229, 188, 114, 0.32)';
-      ctx.lineWidth = Math.max(isOfficialFull ? 10 : 1.5, 1.2 * invZoom);
-      ctx.stroke();
-
-      const labelText = locale === 'zh-TW' ? bloodlineDef.nameZhTw : localizeText(bloodlineDef.name, locale);
-      ctx.fillStyle = 'rgba(253, 164, 175, 0.92)';
-      ctx.font = `600 ${Math.max(isOfficialFull ? 96 : 14, 14 * invZoom)}px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(labelText, cx, cy - r - (isOfficialFull ? 48 : 10));
-      ctx.restore();
-    }
-
-    // 1. Draw visible edges (inactive first, active/highlighted second for crisp layering)
-    const activeEdges: Array<{ edge: EdgeRecord; color: string; dashed: boolean }> = [];
-    const inactiveAscEdges: EdgeRecord[] = [];
-
-    ctx.beginPath();
-    ctx.strokeStyle = '#252c40';
-    ctx.lineWidth = baseLineWidth;
-
-    for (const edge of edgeList) {
-      if (
-        edge.maxX < viewMinX ||
-        edge.minX > viewMaxX ||
-        edge.maxY < viewMinY ||
-        edge.minY > viewMaxY
-      ) {
-        continue;
+        const labelText = locale === 'zh-TW' ? bloodlineDef.nameZhTw : localizeText(bloodlineDef.name, locale);
+        ctx.fillStyle = 'rgba(253, 164, 175, 0.92)';
+        ctx.font = `600 ${Math.max(isOfficialFull ? 96 : 14, 14 * invZoom)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(labelText, cx, cy - r - (isOfficialFull ? 48 : 10));
+        ctx.restore();
       }
 
-      const aId = edge.a.id;
-      const bId = edge.b.id;
-      if (edge.a.kind === 'start' && edge.b.kind === 'start') continue;
-      const sharedAnchor = (id: number) =>
-        isPassiveTreeEdgeAnchor(
-          id,
-          sharedSet,
-          activeAlternateStartSet,
-          ascStartNodeId,
-          secondaryAscStartNodeId,
-          classStartNodeId,
-        );
-      const bothShared = sharedAnchor(aId) && sharedAnchor(bId);
-      const isSet1Edge =
-        build.game === 'poe2' &&
-        (set1Set.has(aId) || set1Set.has(bId)) &&
-        (sharedAnchor(aId) || set1Set.has(aId)) &&
-        (sharedAnchor(bId) || set1Set.has(bId));
-      const isSet2Edge =
-        build.game === 'poe2' &&
-        (set2Set.has(aId) || set2Set.has(bId)) &&
-        (sharedAnchor(aId) || set2Set.has(aId)) &&
-        (sharedAnchor(bId) || set2Set.has(bId));
-      const isSet3Edge =
-        build.game === 'poe2' &&
-        (set3Set.has(aId) || set3Set.has(bId)) &&
-        (sharedAnchor(aId) || set3Set.has(aId)) &&
-        (sharedAnchor(bId) || set3Set.has(bId));
-      const isPreviewEdge =
-        (previewPathSet.has(aId) || previewPathSet.has(bId)) &&
-        (previewPathSet.has(aId) || sharedAnchor(aId) || set1Set.has(aId) || set2Set.has(aId) || set3Set.has(aId)) &&
-        (previewPathSet.has(bId) || sharedAnchor(bId) || set1Set.has(bId) || set2Set.has(bId) || set3Set.has(bId));
-
-      if (bothShared) {
-        const isAscEdge = Boolean(edge.a.ascendancyId && edge.b.ascendancyId);
-        activeEdges.push({ edge, color: isAscEdge ? '#fbbf24' : '#e8bc72', dashed: false });
-        continue;
+      // 1. Stroke cached world-space geometry. Older canvases can replay the same edge indices.
+      const traceEdge = ({ a, b, arc }: TreeRenderEdge) => {
+        ctx.moveTo(a.x, a.y);
+        if (arc) ctx.arc(arc.cx, arc.cy, arc.radius, arc.startAngle, arc.endAngle, arc.anticlockwise);
+        else ctx.lineTo(b.x, b.y);
+      };
+      const strokeIndices = (indices: number[]) => {
+        ctx.beginPath();
+        for (const index of indices) traceEdge(edgeList[index]!);
+        ctx.stroke();
+      };
+      const { inactiveMainChunks, inactiveAsc, activeBatches } = edgeBatches;
+      ctx.strokeStyle = '#252c40';
+      ctx.lineWidth = baseLineWidth;
+      for (const chunk of inactiveMainChunks) {
+        if (chunk.maxX < viewMinX || chunk.minX > viewMaxX || chunk.maxY < viewMinY || chunk.minY > viewMaxY) continue;
+        if (chunk.path !== null) ctx.stroke(chunk.path);
+        else strokeIndices(chunk.edgeIndices);
       }
-      const edgeSet = isSet1Edge ? 1 : isSet2Edge ? 2 : isSet3Edge ? 3 : null;
-      if (edgeSet) {
-        const active = build.activeWeaponSet === edgeSet;
-        const colors = getPoe2WeaponSetTokens(edgeSet);
-        activeEdges.push({
-          edge,
-          color: active ? colors.stroke : colors.inactiveEdge,
-          dashed: !active,
-        });
-        continue;
-      }
-      if (isPreviewEdge) {
-        activeEdges.push({ edge, color: '#fbbf24', dashed: true });
-        continue;
-      }
-      if (edge.a.ascendancyId && edge.b.ascendancyId) {
-        inactiveAscEdges.push(edge);
-        continue;
+      if (inactiveAsc.edgeIndices.length) {
+        ctx.strokeStyle = inactiveAsc.strokeStyle;
+        if (inactiveAsc.path !== null) ctx.stroke(inactiveAsc.path);
+        else strokeIndices(inactiveAsc.edgeIndices);
       }
 
-      if (edge.sameOrbitArc && edge.cx !== undefined && edge.cy !== undefined && edge.r !== undefined) {
-        ctx.moveTo(edge.a.x, edge.a.y);
-        ctx.arc(edge.cx, edge.cy, edge.r, edge.startAngle!, edge.endAngle!, edge.counterclockwise);
-      } else {
-        ctx.moveTo(edge.a.x, edge.a.y);
-        ctx.lineTo(edge.b.x, edge.b.y);
-      }
-    }
-    ctx.stroke();
-
-    // Draw inactive Ascendancy edges in muted antique bronze so allocated gold paths stand out clearly
-    if (inactiveAscEdges.length > 0) {
-      ctx.beginPath();
-      ctx.strokeStyle = 'rgba(128, 114, 88, 0.38)';
-      ctx.lineWidth = Math.max(baseLineWidth * 1.0, 1.4 * invZoom);
-      for (const edge of inactiveAscEdges) {
-        if (edge.sameOrbitArc && edge.cx !== undefined && edge.cy !== undefined && edge.r !== undefined) {
-          ctx.moveTo(edge.a.x, edge.a.y);
-          ctx.arc(edge.cx, edge.cy, edge.r, edge.startAngle!, edge.endAngle!, edge.counterclockwise);
-        } else {
-          ctx.moveTo(edge.a.x, edge.a.y);
-          ctx.lineTo(edge.b.x, edge.b.y);
-        }
-      }
-      ctx.stroke();
-    }
-
-    // Draw highlighted / allocated edges on top
-    for (const { edge, color, dashed } of activeEdges) {
-      ctx.beginPath();
-      ctx.strokeStyle = color;
       ctx.lineWidth = activeLineWidth;
-      ctx.setLineDash(dashed ? [14 * invZoom * 0.5, 10 * invZoom * 0.5] : []);
-      if (edge.sameOrbitArc && edge.cx !== undefined && edge.cy !== undefined && edge.r !== undefined) {
-        ctx.arc(edge.cx, edge.cy, edge.r, edge.startAngle!, edge.endAngle!, edge.counterclockwise);
-      } else {
-        ctx.moveTo(edge.a.x, edge.a.y);
-        ctx.lineTo(edge.b.x, edge.b.y);
+      for (const batch of activeBatches) {
+        ctx.strokeStyle = batch.strokeStyle;
+        ctx.setLineDash(batch.dashPattern?.map(px => px * invZoom) ?? []);
+        if (batch.path !== null) ctx.stroke(batch.path);
+        else strokeIndices(batch.edgeIndices);
       }
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-
-    // Route overlays use the same arc geometry as the tree, including removed branches.
-    if (treeCompareEnabled && effectiveCompareSpec) {
-      const currentNodes = collectCanonicalSpecNodeSet(build.tree, tree);
-      const baselineNodes = collectCanonicalSpecNodeSet(effectiveCompareSpec, tree);
-      for (const rootId of [classStartNodeId, ascStartNodeId, secondaryAscStartNodeId]) {
-        if (rootId !== undefined) {
-          currentNodes.add(rootId);
-          baselineNodes.add(rootId);
-        }
-      }
-      ctx.save();
-      ctx.lineWidth = activeLineWidth * 1.4;
-      ctx.setLineDash([7 * invZoom, 5 * invZoom]);
-      for (const edge of edgeList) {
-        if (edge.maxX < viewMinX || edge.minX > viewMaxX || edge.maxY < viewMinY || edge.minY > viewMaxY) continue;
-        const a = edge.a.id, b = edge.b.id;
-        const added = currentNodes.has(a) && currentNodes.has(b) && (diffAddedSet.has(a) || diffAddedSet.has(b));
-        const removed = baselineNodes.has(a) && baselineNodes.has(b) && (diffRemovedSet.has(a) || diffRemovedSet.has(b));
-        if (!added && !removed) continue;
-        ctx.strokeStyle = added ? 'rgba(52,211,153,0.55)' : 'rgba(251,113,133,0.55)';
-        ctx.beginPath();
-        if (edge.sameOrbitArc && edge.cx !== undefined && edge.cy !== undefined && edge.r !== undefined) ctx.arc(edge.cx, edge.cy, edge.r, edge.startAngle!, edge.endAngle!, edge.counterclockwise);
-        else { ctx.moveTo(edge.a.x, edge.a.y); ctx.lineTo(edge.b.x, edge.b.y); }
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // 2. Draw visible nodes with LOD
-    const pendingOrderBadges: Array<{ x: number; y: number; badge: AllocationOrderBadge; r: number }> = [];
-    const maxPrimaryStep = Math.max(0, ...[...allocationOrderBadges.values()]
-      .filter(badge => badge.kind === 'shared' || badge.kind === 'set1' || badge.kind === 'set2' || badge.kind === 'set3')
-      .map(badge => badge.step));
-    const collectOrderBadge = (id: number, x: number, y: number, r: number, kind: string, highlighted: boolean) => {
-      if (!showAllocationOrder || allocationOrderBadges.size === 0) return;
-      const badge = allocationOrderBadges.get(id);
-      if (!badge || x < viewMinX || x > viewMaxX || y < viewMinY || y > viewMaxY) return;
-      if (!isOfficialFull || camera.zoom >= 0.055 || ['keystone', 'notable', 'jewel'].includes(kind) ||
-          badge.kind === 'asc' || badge.kind === 'bloodline' || highlighted || badge.step === 1 ||
-          badge.step % 10 === 0 || badge.step === maxPrimaryStep) {
-        pendingOrderBadges.push({ x, y, r, badge });
-      }
-    };
-    const showKeystoneLabels = isOfficialFull ? camera.zoom >= 0.055 : true;
-    const showNotableLabels = isOfficialFull ? camera.zoom >= 0.14 : true;
-    const showSmallLabels = isOfficialFull ? camera.zoom >= 0.34 : camera.zoom >= 0.95;
-    const pendingLabels: Array<{
-      text: string;
-      x: number;
-      y: number;
-      font: string;
-      fillStyle: string;
-    }> = [];
-
-    for (const node of visibleNodes) {
-      if (
-        node.x < viewMinX ||
-        node.x > viewMaxX ||
-        node.y < viewMinY ||
-        node.y > viewMaxY
-      ) {
-        continue;
-      }
-
-      const r = getNodeRadius(node.kind, isOfficialFull);
-      const isShared = sharedSet.has(node.id);
-      const isSet1 = build.game === 'poe2' && set1Set.has(node.id);
-      const isSet2 = build.game === 'poe2' && set2Set.has(node.id);
-      const isSet3 = build.game === 'poe2' && set3Set.has(node.id);
-      const nodeSet = isSet1 ? 1 : isSet2 ? 2 : isSet3 ? 3 : null;
-      const setColors = nodeSet ? getPoe2WeaponSetTokens(nodeSet) : null;
-      const activeSet = nodeSet === build.activeWeaponSet;
-      const isMasteryChosen = node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]);
-      const isPreview = previewPathSet.has(node.id);
-      const isHovered = hoveredNodeId === node.id;
-      const isSearchHit = matchedSearchIds.has(node.id);
-      const isJumpHighlighted = highlightedNodeId === node.id;
-      const timelessAnn = timelessAnnotations.get(node.id);
-      if (node.kind === 'start' && activeAlternateStartSet.has(node.id)) {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r + 18 * (isOfficialFull ? 2 : 0.85), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
-        ctx.fill();
+      if (!interacting && previewEdges.length) {
         ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = Math.max(5, 2.8 * invZoom);
+        ctx.setLineDash([7 * invZoom, 5 * invZoom]);
+        ctx.beginPath();
+        for (const edge of previewEdges) traceEdge(edge);
         ctx.stroke();
       }
-      // Persistent cyan highlight ring for Quick-Jump Drawer selections
-      if (isJumpHighlighted) {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r + 24 * (isOfficialFull ? 2.2 : 0.85), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(34, 211, 238, 0.2)';
-        ctx.fill();
-        ctx.strokeStyle = '#22d3ee';
-        ctx.lineWidth = Math.max(6, 3 * invZoom);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.setLineDash([8 * invZoom * 0.5, 7 * invZoom * 0.5]);
-        ctx.arc(node.x, node.y, r + 36 * (isOfficialFull ? 2.4 : 0.95), 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(103, 232, 249, 0.75)';
-        ctx.lineWidth = Math.max(4, 1.8 * invZoom);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      // Spec Diff Overlay Rings (+ emerald added, - rose dashed removed)
-      if (diffAddedSet.has(node.id)) {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r + 15 * (isOfficialFull ? 2 : 0.7), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(52, 211, 153, 0.22)';
-        ctx.fill();
-        ctx.strokeStyle = '#34d399';
-        ctx.lineWidth = Math.max(5, 2.4 * invZoom);
-        ctx.stroke();
-      } else if (diffRemovedSet.has(node.id)) {
-        ctx.beginPath();
-        ctx.setLineDash([10 * invZoom * 0.5, 8 * invZoom * 0.5]);
-        ctx.arc(node.x, node.y, r + 15 * (isOfficialFull ? 2 : 0.7), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(251, 113, 133, 0.16)';
-        ctx.fill();
-        ctx.strokeStyle = '#fb7185';
-        ctx.lineWidth = Math.max(5, 2.2 * invZoom);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      // Search glow ring
-      if (isSearchHit) {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, r + 14 * (isOfficialFull ? 2 : 0.7), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(250, 204, 21, 0.25)';
-        ctx.fill();
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = Math.max(4, 2.2 * invZoom);
-        ctx.stroke();
-      } else if (heatmapEnabled) {
-        const heat = heatmapMap.get(node.id);
-        if (heat) {
-          const dpsIntensity = Math.min(1, heat.dpsDeltaPct / 12);
-          const ehpIntensity = Math.min(1, heat.ehpDeltaPct / 12);
-          const isDpsDominant = heat.dpsDeltaPct >= heat.ehpDeltaPct;
-          const alpha = Math.max(0.22, Math.max(dpsIntensity, ehpIntensity) * 0.72);
+      if (comparisonEdges.length) {
+        ctx.lineWidth = activeLineWidth * 1.4;
+        ctx.setLineDash([7 * invZoom, 5 * invZoom]);
+        for (const { edge, added } of comparisonEdges) {
+          ctx.strokeStyle = added ? 'rgba(52,211,153,0.55)' : 'rgba(251,113,133,0.55)';
           ctx.beginPath();
-          ctx.arc(node.x, node.y, r + 18 * (isOfficialFull ? 2.2 : 0.8), 0, Math.PI * 2);
-          ctx.fillStyle = isDpsDominant
-            ? `rgba(249, 115, 22, ${alpha * 0.45})`
-            : `rgba(56, 189, 248, ${alpha * 0.45})`;
-          ctx.fill();
-          ctx.strokeStyle = isDpsDominant
-            ? `rgba(251, 146, 60, ${alpha})`
-            : `rgba(56, 189, 248, ${alpha})`;
-          ctx.lineWidth = Math.max(5, 2.5 * invZoom);
+          traceEdge(edge);
           ctx.stroke();
         }
       }
+      ctx.setLineDash([]);
 
-      // Official GGG Sprite & Metallic Frame Rendering (with seamless vector fallback when loading or ultra-zoomed-out)
-      const isAllocatedNode = isShared || isSet1 || isSet2 || isSet3 || isMasteryChosen;
-      const visualState: NodeVisualState = isAllocatedNode
-        ? 'allocated'
-        : canAllocateSet.has(node.id) || isPreview || isHovered
-          ? 'canAllocate'
-          : 'unallocated';
-      const socketedJewelItem =
-        node.kind === 'jewel' && build.tree.socketedJewels?.[node.id]
-          ? build.items[build.tree.socketedJewels[node.id]!] ?? null
-          : null;
-      const useOfficialSprites = isOfficialFull && r * camera.zoom >= 2.2;
-      const chosenAttr = timelessAnn?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id] && isPoe2SelectableAttributeNode(node, build.game)
-        ? build.tree.attributeOverrides?.[node.id] : undefined;
-      const spritePlan = useOfficialSprites
-        ? resolveNodeSpriteDrawPlan({
-            manifest: nodeSprites,
-            treeVersion: tree.version,
-            replaced: timelessAnn?.mode === 'replace' || Boolean(build.tree.nodeOverrides?.[node.id]),
-            node,
-            attributeChoice: chosenAttr,
-            selectedVariantEffectId: node.isQuestReward && isAllocatedNode ? build.tree.masteryEffects[node.id] : undefined,
-            treeNodes: tree.nodes,
-            state: visualState,
-            masteryConnected: connectedMasterySet.has(node.id),
-            socketedJewel: socketedJewelItem,
-            onSheetReady: triggerArtRepaint,
-          })
-        : null;
+      // 2. Draw visible nodes with LOD
+      const pendingOrderBadges: Array<{ x: number; y: number; badge: AllocationOrderBadge; r: number }> = [];
+      const collectOrderBadge = (id: number, x: number, y: number, r: number, kind: string, highlighted: boolean) => {
+        if (!showAllocationOrder || allocationOrderBadges.size === 0) return;
+        const badge = allocationOrderBadges.get(id);
+        if (!badge || x < viewMinX || x > viewMaxX || y < viewMinY || y > viewMaxY) return;
+        if (!isOfficialFull || camera.zoom >= 0.055 || ['keystone', 'notable', 'jewel'].includes(kind) ||
+            badge.kind === 'asc' || badge.kind === 'bloodline' || highlighted || badge.step === 1 ||
+            badge.step % 10 === 0 || badge.step === maxPrimaryStep) {
+          pendingOrderBadges.push({ x, y, r, badge });
+        }
+      };
+      const showKeystoneLabels = isOfficialFull ? camera.zoom >= 0.055 : true;
+      const showNotableLabels = isOfficialFull ? camera.zoom >= 0.14 : true;
+      const showSmallLabels = isOfficialFull ? camera.zoom >= 0.34 : camera.zoom >= 0.95;
+      const pendingLabels: Array<{
+        text: string;
+        x: number;
+        y: number;
+        font: string;
+        fillStyle: string;
+      }> = [];
 
-      if (spritePlan) {
-        if (isShared && node.ascendancyId) {
-          // Subtle outer golden glow so allocated Ascendancy nodes stand out vividly over artwork
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(node.x, node.y, r * 1.48, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
-          ctx.fill();
-          ctx.restore();
+      for (const node of visibleNodes) {
+        if (
+          node.x < viewMinX ||
+          node.x > viewMaxX ||
+          node.y < viewMinY ||
+          node.y > viewMaxY
+        ) {
+          continue;
         }
 
-        if (spritePlan.frameBelowIcon && spritePlan.frame && spritePlan.icon) {
-          // Quest icons have transparent edges and sit on top of a solid disc.
-          const drawLayer = (slice: SpriteDrawSlice, scale: number, offset = 0) => {
-            const { image, sx, sy, sw, sh } = slice;
-            const w = 2 * r * scale;
-            const h = w * (sh / sw);
-            ctx.drawImage(image, sx, sy, sw, sh, node.x + offset - w / 2, node.y + offset - h / 2, w, h);
-          };
-          drawLayer(spritePlan.frame, spritePlan.frameDiameterScale);
-          drawLayer(spritePlan.icon, spritePlan.iconRadiusScale);
-          if (isAllocatedNode) {
+        const r = getNodeRadius(node.kind, isOfficialFull);
+        const isShared = sharedSet.has(node.id);
+        const isSet1 = build.game === 'poe2' && set1Set.has(node.id);
+        const isSet2 = build.game === 'poe2' && set2Set.has(node.id);
+        const isSet3 = build.game === 'poe2' && set3Set.has(node.id);
+        const nodeSet = isSet1 ? 1 : isSet2 ? 2 : isSet3 ? 3 : null;
+        const setColors = nodeSet ? getPoe2WeaponSetTokens(nodeSet) : null;
+        const activeSet = nodeSet === build.activeWeaponSet;
+        const isMasteryChosen = node.kind === 'mastery' && Boolean(build.tree.masteryEffects[node.id]);
+        const isPreview = !interacting && previewPathSet.has(node.id);
+        const isHovered = !interacting && hoveredNodeId === node.id;
+        const isSearchHit = matchedSearchIds.has(node.id);
+        const isJumpHighlighted = highlightedNodeId === node.id;
+        const timelessAnn = timelessAnnotations.get(node.id);
+        if (node.kind === 'start' && activeAlternateStartSet.has(node.id)) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r + 18 * (isOfficialFull ? 2 : 0.85), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+          ctx.fill();
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = Math.max(5, 2.8 * invZoom);
+          ctx.stroke();
+        }
+        // Persistent cyan highlight ring for Quick-Jump Drawer selections
+        if (isJumpHighlighted) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r + 24 * (isOfficialFull ? 2.2 : 0.85), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(34, 211, 238, 0.2)';
+          ctx.fill();
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = Math.max(6, 3 * invZoom);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.setLineDash([8 * invZoom * 0.5, 7 * invZoom * 0.5]);
+          ctx.arc(node.x, node.y, r + 36 * (isOfficialFull ? 2.4 : 0.95), 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(103, 232, 249, 0.75)';
+          ctx.lineWidth = Math.max(4, 1.8 * invZoom);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Spec Diff Overlay Rings (+ emerald added, - rose dashed removed)
+        if (diffAddedSet.has(node.id)) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r + 15 * (isOfficialFull ? 2 : 0.7), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(52, 211, 153, 0.22)';
+          ctx.fill();
+          ctx.strokeStyle = '#34d399';
+          ctx.lineWidth = Math.max(5, 2.4 * invZoom);
+          ctx.stroke();
+        } else if (diffRemovedSet.has(node.id)) {
+          ctx.beginPath();
+          ctx.setLineDash([10 * invZoom * 0.5, 8 * invZoom * 0.5]);
+          ctx.arc(node.x, node.y, r + 15 * (isOfficialFull ? 2 : 0.7), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(251, 113, 133, 0.16)';
+          ctx.fill();
+          ctx.strokeStyle = '#fb7185';
+          ctx.lineWidth = Math.max(5, 2.2 * invZoom);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Search glow ring
+        if (isSearchHit) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r + 14 * (isOfficialFull ? 2 : 0.7), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.25)';
+          ctx.fill();
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = Math.max(4, 2.2 * invZoom);
+          ctx.stroke();
+        } else if (heatmapEnabled) {
+          const heat = heatmapMap.get(node.id);
+          if (heat) {
+            const dpsIntensity = Math.min(1, heat.dpsDeltaPct / 12);
+            const ehpIntensity = Math.min(1, heat.ehpDeltaPct / 12);
+            const isDpsDominant = heat.dpsDeltaPct >= heat.ehpDeltaPct;
+            const alpha = Math.max(0.22, Math.max(dpsIntensity, ehpIntensity) * 0.72);
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r + 18 * (isOfficialFull ? 2.2 : 0.8), 0, Math.PI * 2);
+            ctx.fillStyle = isDpsDominant
+              ? `rgba(249, 115, 22, ${alpha * 0.45})`
+              : `rgba(56, 189, 248, ${alpha * 0.45})`;
+            ctx.fill();
+            ctx.strokeStyle = isDpsDominant
+              ? `rgba(251, 146, 60, ${alpha})`
+              : `rgba(56, 189, 248, ${alpha})`;
+            ctx.lineWidth = Math.max(5, 2.5 * invZoom);
+            ctx.stroke();
+          }
+        }
+
+        // Official GGG Sprite & Metallic Frame Rendering (with seamless vector fallback when loading or ultra-zoomed-out)
+        const isAllocatedNode = isShared || isSet1 || isSet2 || isSet3 || isMasteryChosen;
+        const visualState: NodeVisualState = isAllocatedNode
+          ? 'allocated'
+          : canAllocateSet.has(node.id) || isPreview || isHovered
+            ? 'canAllocate'
+            : 'unallocated';
+        const socketedJewelItem =
+          node.kind === 'jewel' && build.tree.socketedJewels?.[node.id]
+            ? build.items[build.tree.socketedJewels[node.id]!] ?? null
+            : null;
+        // Keep the lit frontier legible at overview zoom, including alternate class starts.
+        const useOfficialSprites = isOfficialFull && (shouldRenderNodeSpritesAtZoom(node.kind, r, camera.zoom) ||
+          (visualState === 'canAllocate' && r * camera.zoom >= 2.2));
+        const chosenAttr = timelessAnn?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id] && attributeNodeIds.has(node.id)
+          ? build.tree.attributeOverrides?.[node.id] : undefined;
+        const spritePlan = useOfficialSprites
+          ? resolveNodeSpriteDrawPlan({
+              manifest: nodeSprites,
+              treeVersion: tree.version,
+              replaced: timelessAnn?.mode === 'replace' || Boolean(build.tree.nodeOverrides?.[node.id]),
+              node,
+              attributeChoice: chosenAttr,
+              selectedVariantEffectId: node.isQuestReward && isAllocatedNode ? build.tree.masteryEffects[node.id] : undefined,
+              treeNodes: tree.nodes,
+              state: visualState,
+              masteryConnected: connectedMasterySet.has(node.id),
+              socketedJewel: socketedJewelItem,
+              onSheetReady: scheduleCanvasDraw,
+            })
+          : null;
+
+        if (spritePlan) {
+          if (isShared && node.ascendancyId) {
+            // Subtle outer golden glow so allocated Ascendancy nodes stand out vividly over artwork
             ctx.save();
             ctx.beginPath();
-            ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale * 0.98, 0, Math.PI * 2);
-            ctx.strokeStyle = 'rgba(243, 204, 130, 0.72)';
-            ctx.lineWidth = Math.max(4, 1.5 * invZoom);
-            ctx.stroke();
+            ctx.arc(node.x, node.y, r * 1.48, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+            ctx.fill();
             ctx.restore();
           }
-          if (spritePlan.badge && spritePlan.badgeDiameterScale) {
-            // Place the golden choice number cleanly at the lower-right corner of the disc.
-            drawLayer(spritePlan.badge, spritePlan.badgeDiameterScale, 0.82 * r);
+
+          if (spritePlan.frameBelowIcon && spritePlan.frame && spritePlan.icon) {
+            // Quest icons have transparent edges and sit on top of a solid disc.
+            const drawLayer = (slice: SpriteDrawSlice, scale: number, offset = 0) => {
+              const { image, sx, sy, sw, sh } = slice;
+              const w = 2 * r * scale;
+              const h = w * (sh / sw);
+              ctx.drawImage(image, sx, sy, sw, sh, node.x + offset - w / 2, node.y + offset - h / 2, w, h);
+            };
+            drawLayer(spritePlan.frame, spritePlan.frameDiameterScale);
+            drawLayer(spritePlan.icon, spritePlan.iconRadiusScale);
+            if (isAllocatedNode) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale * 0.98, 0, Math.PI * 2);
+              ctx.strokeStyle = 'rgba(243, 204, 130, 0.72)';
+              ctx.lineWidth = Math.max(4, 1.5 * invZoom);
+              ctx.stroke();
+              ctx.restore();
+            }
+            if (spritePlan.badge && spritePlan.badgeDiameterScale) {
+              // Place the golden choice number cleanly at the lower-right corner of the disc.
+              drawLayer(spritePlan.badge, spritePlan.badgeDiameterScale, 0.82 * r);
+            }
+            if (node.isQuestReward && isAllocatedNode && node.variantEffects?.length &&
+                !getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[node.id])) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale + 4 * invZoom, 0, Math.PI * 2);
+              ctx.setLineDash([4 * invZoom, 3 * invZoom]);
+              ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
+              ctx.lineWidth = Math.max(4, 1.7 * invZoom);
+              ctx.stroke();
+              ctx.restore();
+            }
+          } else if (node.kind === 'mastery' && spritePlan.icon) {
+            const ic = spritePlan.icon;
+            const mSize = 2 * r * spritePlan.iconRadiusScale;
+            ctx.drawImage(ic.image, ic.sx, ic.sy, ic.sw, ic.sh, node.x - mSize / 2, node.y - mSize / 2, mSize, mSize);
+            if (isMasteryChosen || isHovered) {
+              ctx.beginPath();
+              ctx.arc(node.x, node.y, mSize * 0.46, 0, Math.PI * 2);
+              ctx.strokeStyle = isMasteryChosen ? 'rgba(56, 189, 248, 0.85)' : 'rgba(243, 204, 130, 0.78)';
+              ctx.lineWidth = Math.max(5, 1.8 * invZoom);
+              ctx.stroke();
+            }
+          } else if (node.kind === 'jewel') {
+            if (spritePlan.frame) {
+              const fr = spritePlan.frame;
+              const fw = 2 * r * spritePlan.frameDiameterScale;
+              const fh = fw * (fr.sh / fr.sw);
+              ctx.drawImage(fr.image, fr.sx, fr.sy, fr.sw, fr.sh, node.x - fw / 2, node.y - fh / 2, fw, fh);
+            }
+            if (spritePlan.jewel) {
+              const jw = 2 * r * spritePlan.jewelDiameterScale;
+              const jh = jw * (spritePlan.jewel.sh / spritePlan.jewel.sw);
+              ctx.drawImage(
+                spritePlan.jewel.image,
+                spritePlan.jewel.sx,
+                spritePlan.jewel.sy,
+                spritePlan.jewel.sw,
+                spritePlan.jewel.sh,
+                node.x - jw / 2,
+                node.y - jh / 2,
+                jw,
+                jh,
+              );
+            } else if (socketedJewelItem) {
+              const isCluster = isClusterJewelItem(socketedJewelItem);
+              const d = r * 0.62;
+              ctx.beginPath();
+              ctx.moveTo(node.x, node.y - d);
+              ctx.lineTo(node.x + d, node.y);
+              ctx.lineTo(node.x, node.y + d);
+              ctx.lineTo(node.x - d, node.y);
+              ctx.closePath();
+              ctx.fillStyle = isCluster ? '#fbbf24' : '#34d399';
+              ctx.fill();
+              ctx.strokeStyle = isCluster ? '#fef08a' : '#a7f3d0';
+              ctx.lineWidth = Math.max(3, 1.2 * invZoom);
+              ctx.stroke();
+            }
+          } else {
+            // The baked atlas includes the dark backing and circular alpha mask.
+            if (spritePlan.icon) {
+              const ic = spritePlan.icon;
+              const iconR = r * spritePlan.iconRadiusScale;
+              if (!ic.preClippedCircle) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(node.x, node.y, iconR, 0, Math.PI * 2);
+                ctx.fillStyle = '#0b0f19';
+                ctx.fill();
+                ctx.clip();
+              }
+              const dimmed = nodeSet !== null && !activeSet;
+              if (dimmed) ctx.globalAlpha = 0.52;
+              ctx.drawImage(ic.image, ic.sx, ic.sy, ic.sw, ic.sh, node.x - iconR, node.y - iconR, 2 * iconR, 2 * iconR);
+              if (dimmed) ctx.globalAlpha = 1;
+              if (!ic.preClippedCircle) ctx.restore();
+            }
+
+            if (spritePlan.frame) {
+              const fr = spritePlan.frame;
+              const fw = 2 * r * spritePlan.frameDiameterScale;
+              const fh = fw * (fr.sh / fr.sw);
+              ctx.drawImage(fr.image, fr.sx, fr.sy, fr.sw, fr.sh, node.x - fw / 2, node.y - fh / 2, fw, fh);
+            }
           }
-          if (node.isQuestReward && isAllocatedNode && node.variantEffects?.length &&
-              !getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[node.id])) {
-            ctx.save();
+
+          // Preserve semantic rings for all PoE 2 weapon sets, hover, and path preview.
+          if (setColors) {
+            const accentR = r * (spritePlan.frameDiameterScale * 0.52);
             ctx.beginPath();
-            ctx.arc(node.x, node.y, r * spritePlan.frameDiameterScale + 4 * invZoom, 0, Math.PI * 2);
-            ctx.setLineDash([4 * invZoom, 3 * invZoom]);
-            ctx.strokeStyle = 'rgba(251, 191, 36, 0.9)';
-            ctx.lineWidth = Math.max(4, 1.7 * invZoom);
+            ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
+            ctx.strokeStyle = activeSet ? setColors.stroke : setColors.inactiveRing;
+            ctx.lineWidth = Math.max(7, (activeSet ? 2.2 : 1.3) * invZoom);
             ctx.stroke();
-            ctx.restore();
-          }
-        } else if (node.kind === 'mastery' && spritePlan.icon) {
-          const ic = spritePlan.icon;
-          const mSize = 2 * r * spritePlan.iconRadiusScale;
-          ctx.drawImage(ic.image, ic.sx, ic.sy, ic.sw, ic.sh, node.x - mSize / 2, node.y - mSize / 2, mSize, mSize);
-          if (isMasteryChosen || isHovered) {
+          } else if (isPreview || isHovered) {
+            const accentR = spritePlan.frameBelowIcon
+              ? r * spritePlan.frameDiameterScale
+              : r * (spritePlan.frameDiameterScale * 0.52);
             ctx.beginPath();
-            ctx.arc(node.x, node.y, mSize * 0.46, 0, Math.PI * 2);
-            ctx.strokeStyle = isMasteryChosen ? 'rgba(56, 189, 248, 0.85)' : 'rgba(243, 204, 130, 0.78)';
-            ctx.lineWidth = Math.max(5, 1.8 * invZoom);
+            ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
+            ctx.strokeStyle = isPreview ? 'rgba(251, 191, 36, 0.92)' : 'rgba(243, 204, 130, 0.85)';
+            ctx.lineWidth = Math.max(6, (isPreview ? 2.1 : 1.7) * invZoom);
             ctx.stroke();
           }
-        } else if (node.kind === 'jewel') {
-          if (spritePlan.frame) {
-            const fr = spritePlan.frame;
-            const fw = 2 * r * spritePlan.frameDiameterScale;
-            const fh = fw * (fr.sh / fr.sw);
-            ctx.drawImage(fr.image, fr.sx, fr.sy, fr.sw, fr.sh, node.x - fw / 2, node.y - fh / 2, fw, fh);
+        } else {
+          // Fallback crisp vector node rendering (used before sprites finish loading, for class starts, or ultra-zoom-out)
+          ctx.beginPath();
+          if (node.kind === 'jewel') {
+            // Hexagonal jewel socket
+            for (let i = 0; i < 6; i++) {
+              const ang = (Math.PI / 3) * i - Math.PI / 6;
+              const px = node.x + r * Math.cos(ang);
+              const py = node.y + r * Math.sin(ang);
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+          } else {
+            ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
           }
-          if (spritePlan.jewel) {
-            const jw = 2 * r * spritePlan.jewelDiameterScale;
-            const jh = jw * (spritePlan.jewel.sh / spritePlan.jewel.sw);
-            ctx.drawImage(
-              spritePlan.jewel.image,
-              spritePlan.jewel.sx,
-              spritePlan.jewel.sy,
-              spritePlan.jewel.sw,
-              spritePlan.jewel.sh,
-              node.x - jw / 2,
-              node.y - jh / 2,
-              jw,
-              jh,
-            );
-          } else if (socketedJewelItem) {
+
+          if (isShared || isMasteryChosen) {
+            if (node.ascendancyId) {
+              // Bright outer golden halo so allocated Ascendancy nodes stand out vividly over artwork
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(node.x, node.y, r + 14 * (isOfficialFull ? 1.8 : 0.6), 0, Math.PI * 2);
+              ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+              ctx.lineWidth = Math.max(4, 1.8 * invZoom);
+              ctx.stroke();
+              ctx.restore();
+              ctx.beginPath();
+              ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
+            }
+            ctx.fillStyle =
+              node.kind === 'keystone'
+                ? '#7c2d12'
+                : node.kind === 'mastery'
+                  ? '#1e3a5f'
+                  : node.kind === 'notable'
+                    ? '#5c4119'
+                    : '#3e3018';
+            ctx.strokeStyle = isMasteryChosen ? '#38bdf8' : node.ascendancyId ? '#fcd34d' : '#f3cc82';
+            ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (node.ascendancyId ? 2.8 : 2.2) * invZoom);
+          } else if (setColors) {
+            ctx.fillStyle = activeSet ? setColors.vectorFill : setColors.inactiveVectorFill;
+            ctx.strokeStyle = activeSet ? setColors.stroke : setColors.inactiveVectorStroke;
+            ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (activeSet ? 2.4 : 1.5) * invZoom);
+          } else if (isPreview) {
+            ctx.fillStyle = '#332812';
+            ctx.strokeStyle = '#fbbf24';
+            ctx.lineWidth = Math.max(isOfficialFull ? 9 : 2.5, 2 * invZoom);
+          } else {
+            ctx.fillStyle =
+              node.kind === 'keystone'
+                ? '#22182b'
+                : node.kind === 'mastery'
+                  ? '#12192b'
+                  : node.kind === 'jewel'
+                    ? '#0f2220'
+                    : node.kind === 'notable'
+                      ? '#1a2033'
+                      : '#111520';
+            ctx.strokeStyle = isHovered
+              ? '#f3cc82'
+              : node.kind === 'keystone'
+                ? '#a3773c'
+                : node.kind === 'notable'
+                  ? '#5c6687'
+                  : node.kind === 'jewel'
+                    ? '#2f7a71'
+                    : node.kind === 'mastery'
+                      ? '#385780'
+                      : '#323a52';
+            ctx.lineWidth = Math.max(isOfficialFull ? 6 : 1.8, (isHovered ? 2.5 : 1.4) * invZoom);
+          }
+
+          if (isAllocatedNode && chosenAttr) {
+            ctx.fillStyle = ATTRIBUTE_COLORS[chosenAttr][1];
+            ctx.strokeStyle = ATTRIBUTE_COLORS[chosenAttr][0];
+          }
+          ctx.fill();
+          ctx.stroke();
+
+          // Inner emblem for Keystone / Notable / Mastery / Start
+          if (node.kind === 'keystone') {
+            const d = r * 0.45;
+            ctx.beginPath();
+            ctx.moveTo(node.x, node.y - d);
+            ctx.lineTo(node.x + d, node.y);
+            ctx.lineTo(node.x, node.y + d);
+            ctx.lineTo(node.x - d, node.y);
+            ctx.closePath();
+            ctx.fillStyle = isShared ? '#fbbf24' : '#9c7134';
+            ctx.fill();
+          } else if (node.kind === 'mastery') {
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r * 0.35, 0, Math.PI * 2);
+            ctx.fillStyle = isMasteryChosen ? '#38bdf8' : '#3a5d8a';
+            ctx.fill();
+          } else if (node.kind === 'jewel' && socketedJewelItem) {
             const isCluster = isClusterJewelItem(socketedJewelItem);
-            const d = r * 0.62;
+            const d = r * 0.56;
             ctx.beginPath();
             ctx.moveTo(node.x, node.y - d);
             ctx.lineTo(node.x + d, node.y);
@@ -2789,459 +2875,306 @@ export function PassiveTreeCanvas() {
             ctx.closePath();
             ctx.fillStyle = isCluster ? '#fbbf24' : '#34d399';
             ctx.fill();
-            ctx.strokeStyle = isCluster ? '#fef08a' : '#a7f3d0';
-            ctx.lineWidth = Math.max(3, 1.2 * invZoom);
+          } else if (node.kind === 'notable' || node.kind === 'start') {
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r * 0.38, 0, Math.PI * 2);
+            ctx.fillStyle = isShared ? '#f3cc82' : setColors?.stroke ?? '#4a5575';
+            ctx.fill();
+          }
+        }
+
+        // Transformation markers stay above the official artwork and outside its frame.
+        const visualRadius = r * (spritePlan?.frame ? spritePlan.frameDiameterScale : 1);
+        collectOrderBadge(node.id, node.x, node.y, visualRadius, node.kind,
+          isHovered || isSearchHit || isJumpHighlighted || sameNameHighlightSet.has(node.id));
+        if (timelessAnn) {
+          const isReplace = timelessAnn.mode === 'replace';
+          const haloR = visualRadius + 10 * (isOfficialFull ? 2 : 1);
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, haloR, 0, Math.PI * 2);
+          ctx.fillStyle = isReplace ? 'rgba(192, 132, 252, 0.16)' : 'rgba(251, 191, 36, 0.14)';
+          ctx.fill();
+          ctx.strokeStyle = isReplace ? 'rgba(192, 132, 252, 0.82)' : 'rgba(251, 191, 36, 0.82)';
+          ctx.lineWidth = Math.max(3, 1.6 * invZoom);
+          ctx.stroke();
+
+          // Subtle corner diamond spark indicating Timeless Jewel transformation
+          const dx = node.x + visualRadius * 0.82;
+          const dy = node.y - visualRadius * 0.82;
+          const dSize = Math.max(5, r * 0.28);
+          ctx.beginPath();
+          ctx.moveTo(dx, dy - dSize);
+          ctx.lineTo(dx + dSize, dy);
+          ctx.lineTo(dx, dy + dSize);
+          ctx.lineTo(dx - dSize, dy);
+          ctx.closePath();
+          ctx.fillStyle = isReplace ? '#e9d5ff' : '#fde68a';
+          ctx.fill();
+          ctx.strokeStyle = isReplace ? '#7e22ce' : '#b45309';
+          ctx.lineWidth = Math.max(1.5, 0.9 * invZoom);
+          ctx.stroke();
+        }
+        if (build.tree.nodeOverrides?.[node.id]) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, visualRadius + 12 * (isOfficialFull ? 2 : 1), 0, Math.PI * 2);
+          ctx.strokeStyle = /Runegraft/.test(build.tree.nodeOverrides[node.id]!.name ?? '') ? '#c084fc' : '#2dd4bf';
+          ctx.lineWidth = Math.max(4, 2 * invZoom);
+          ctx.stroke();
+        }
+
+        // A thin outer ring keeps same-name siblings distinct from search and allocation.
+        if (!interacting && sameNameHighlightSet.has(node.id)) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, visualRadius + 4 * invZoom, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(8, 12, 24, 0.95)';
+          ctx.lineWidth = 3.5 * invZoom;
+          ctx.stroke();
+          ctx.strokeStyle = '#a5b4fc';
+          ctx.lineWidth = 1.7 * invZoom;
+          ctx.stroke();
+        }
+
+        // LOD Text Labels
+        const shouldLabel =
+          isHovered ||
+          isJumpHighlighted ||
+          isSearchHit ||
+          (node.kind === 'start' && (isShared || !isOfficialFull || camera.zoom >= 0.085)) ||
+          (node.kind === 'keystone' && showKeystoneLabels) ||
+          (node.kind === 'notable' && showNotableLabels) ||
+          (node.kind === 'small' && showSmallLabels);
+
+        if (shouldLabel) {
+          const fontPx = Math.round(
+            (node.kind === 'keystone' || node.kind === 'start' ? 12.5 : 11) * invZoom,
+          );
+          const labelRadius = spritePlan?.frame ? r * spritePlan.frameDiameterScale : r;
+          pendingLabels.push({
+            text: timelessAnn ? formatTimelessNodeTitle(node.name, timelessAnn, locale) : localizeText(node.name, locale),
+            x: node.x,
+            y: node.y + labelRadius + 4 * invZoom,
+            font: `${node.kind === 'keystone' || node.kind === 'start' ? '700' : '600'} ${fontPx}px sans-serif`,
+            fillStyle:
+              isShared || isSet1 || isSet2 || isSet3 || isHovered || isSearchHit || isJumpHighlighted
+                ? '#fef3c7'
+                : '#9ca7c2',
+          });
+        }
+      }
+
+      // Render node labels in a top pass with subtle dark halo so adjacent node circles never occlude text
+      if (pendingLabels.length > 0) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(11, 13, 18, 0.88)';
+        ctx.lineWidth = Math.max(2, 3 * invZoom);
+        for (const lbl of pendingLabels) {
+          ctx.font = lbl.font;
+          if (!interacting) ctx.strokeText(lbl.text, lbl.x, lbl.y);
+          ctx.fillStyle = lbl.fillStyle;
+          ctx.fillText(lbl.text, lbl.x, lbl.y);
+        }
+      }
+
+      // 3. Draw PoE 1 Cluster Jewel Sub-Graphs (Outer Large -> Nested Medium -> Nested Small)
+      for (const sg of clusterSubGraphs) {
+        const cullPad = sg.ringRadius + (isOfficialFull ? 240 : 60);
+        if (
+          sg.cx + cullPad < viewMinX ||
+          sg.cx - cullPad > viewMaxX ||
+          sg.cy + cullPad < viewMinY ||
+          sg.cy - cullPad > viewMaxY
+        ) {
+          continue;
+        }
+
+        ctx.save();
+        // Proportional subtle cluster aura matching Large (335) / Medium (162) / Small (82) orbit radius
+        const haloRadius = sg.ringRadius + (isOfficialFull ? 68 : 16);
+        const cGrad = ctx.createRadialGradient(sg.cx, sg.cy, haloRadius * 0.08, sg.cx, sg.cy, haloRadius);
+        cGrad.addColorStop(0, sg.depth === 0 ? 'rgba(245, 158, 11, 0.14)' : 'rgba(52, 211, 153, 0.12)');
+        cGrad.addColorStop(0.72, sg.depth === 0 ? 'rgba(217, 119, 6, 0.06)' : 'rgba(16, 185, 129, 0.05)');
+        cGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.beginPath();
+        ctx.arc(sg.cx, sg.cy, haloRadius, 0, Math.PI * 2);
+        ctx.fillStyle = cGrad;
+        ctx.fill();
+
+        // Draw entrance bridge & orbital arc connectors (unallocated first, active golden on top)
+        for (const passActive of [false, true]) {
+          for (const conn of sg.connectors) {
+            if (conn.active !== passActive) continue;
+            ctx.beginPath();
+            if (
+              conn.isArc &&
+              conn.angle1 !== undefined &&
+              conn.angle2 !== undefined &&
+              sg.ringRadius > 0
+            ) {
+              const ca1 = conn.angle1 - Math.PI / 2;
+              const ca2 = conn.angle2 - Math.PI / 2;
+              if (sg.closeLoop) {
+                const cwDiff =
+                  (((ca2 - ca1) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+                ctx.arc(sg.cx, sg.cy, sg.ringRadius, ca1, ca1 + cwDiff, false);
+              } else {
+                let diff = ca2 - ca1;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                ctx.arc(sg.cx, sg.cy, sg.ringRadius, ca1, ca1 + diff, diff < 0);
+              }
+            } else {
+              ctx.moveTo(conn.x1, conn.y1);
+              ctx.lineTo(conn.x2, conn.y2);
+            }
+            ctx.strokeStyle = conn.active ? '#f59e0b' : 'rgba(148, 163, 184, 0.42)';
+            ctx.lineWidth = conn.active ? activeLineWidth : baseLineWidth;
             ctx.stroke();
           }
-        } else {
-          // Small / Notable / Keystone / Ascendancy: dark circular backing -> clipped icon -> official metallic frame
-          const iconR = r * spritePlan.iconRadiusScale;
-          ctx.beginPath();
-          ctx.arc(node.x, node.y, iconR, 0, Math.PI * 2);
-          ctx.fillStyle = '#0b0f19';
-          ctx.fill();
+        }
 
-          if (spritePlan.icon) {
-            const ic = spritePlan.icon;
-            ctx.save();
+        // Draw sub-graph nodes (Small / Notable / Keystone / Child Jewel Socket)
+        for (const cn of sg.nodes) {
+          const cr = getNodeRadius(cn.kind, isOfficialFull);
+          const isClusterHovered = (!interacting && hoveredClusterNode?.id === cn.id) || highlightedNodeId === cn.id;
+          collectOrderBadge(cn.id, cn.x, cn.y, cr, cn.kind, isClusterHovered);
+
+          if (isClusterHovered) {
             ctx.beginPath();
-            ctx.arc(node.x, node.y, iconR, 0, Math.PI * 2);
-            ctx.clip();
-            ctx.drawImage(ic.image, ic.sx, ic.sy, ic.sw, ic.sh, node.x - iconR, node.y - iconR, 2 * iconR, 2 * iconR);
-            const isInactiveWeaponSet =
-              (isSet1 && build.activeWeaponSet !== 1) || (isSet2 && build.activeWeaponSet !== 2) || (isSet3 && build.activeWeaponSet !== 3);
-            if (isInactiveWeaponSet) {
-              ctx.fillStyle = 'rgba(10, 14, 24, 0.48)';
-              ctx.fillRect(node.x - iconR, node.y - iconR, 2 * iconR, 2 * iconR);
-            }
-            ctx.restore();
-          }
-
-          if (spritePlan.frame) {
-            const fr = spritePlan.frame;
-            const fw = 2 * r * spritePlan.frameDiameterScale;
-            const fh = fw * (fr.sh / fr.sw);
-            ctx.drawImage(fr.image, fr.sx, fr.sy, fr.sw, fr.sh, node.x - fw / 2, node.y - fh / 2, fw, fh);
-          }
-        }
-
-        // Preserve semantic rings for all PoE 2 weapon sets, hover, and path preview.
-        if (setColors) {
-          const accentR = r * (spritePlan.frameDiameterScale * 0.52);
-          ctx.beginPath();
-          ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
-          ctx.strokeStyle = activeSet ? setColors.stroke : setColors.inactiveRing;
-          ctx.lineWidth = Math.max(7, (activeSet ? 2.2 : 1.3) * invZoom);
-          ctx.stroke();
-        } else if (isPreview || isHovered) {
-          const accentR = spritePlan.frameBelowIcon
-            ? r * spritePlan.frameDiameterScale
-            : r * (spritePlan.frameDiameterScale * 0.52);
-          ctx.beginPath();
-          ctx.arc(node.x, node.y, accentR, 0, Math.PI * 2);
-          ctx.strokeStyle = isPreview ? 'rgba(251, 191, 36, 0.92)' : 'rgba(243, 204, 130, 0.85)';
-          ctx.lineWidth = Math.max(6, (isPreview ? 2.1 : 1.7) * invZoom);
-          ctx.stroke();
-        }
-      } else {
-        // Fallback crisp vector node rendering (used before sprites finish loading, for class starts, or ultra-zoom-out)
-        ctx.beginPath();
-        if (node.kind === 'jewel') {
-          // Hexagonal jewel socket
-          for (let i = 0; i < 6; i++) {
-            const ang = (Math.PI / 3) * i - Math.PI / 6;
-            const px = node.x + r * Math.cos(ang);
-            const py = node.y + r * Math.sin(ang);
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
-        } else {
-          ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
-        }
-
-        if (isShared || isMasteryChosen) {
-          if (node.ascendancyId) {
-            // Bright outer golden halo so allocated Ascendancy nodes stand out vividly over artwork
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(node.x, node.y, r + 14 * (isOfficialFull ? 1.8 : 0.6), 0, Math.PI * 2);
+            ctx.arc(cn.x, cn.y, cr + 10 * invZoom, 0, Math.PI * 2);
             ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
             ctx.fill();
-            ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
-            ctx.lineWidth = Math.max(4, 1.8 * invZoom);
-            ctx.stroke();
-            ctx.restore();
-            ctx.beginPath();
-            ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
           }
-          ctx.fillStyle =
-            node.kind === 'keystone'
-              ? '#7c2d12'
-              : node.kind === 'mastery'
-                ? '#1e3a5f'
-                : node.kind === 'notable'
-                  ? '#5c4119'
-                  : '#3e3018';
-          ctx.strokeStyle = isMasteryChosen ? '#38bdf8' : node.ascendancyId ? '#fcd34d' : '#f3cc82';
-          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (node.ascendancyId ? 2.8 : 2.2) * invZoom);
-        } else if (setColors) {
-          ctx.fillStyle = activeSet ? setColors.vectorFill : setColors.inactiveVectorFill;
-          ctx.strokeStyle = activeSet ? setColors.stroke : setColors.inactiveVectorStroke;
-          ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (activeSet ? 2.4 : 1.5) * invZoom);
-        } else if (isPreview) {
-          ctx.fillStyle = '#332812';
-          ctx.strokeStyle = '#fbbf24';
-          ctx.lineWidth = Math.max(isOfficialFull ? 9 : 2.5, 2 * invZoom);
-        } else {
-          ctx.fillStyle =
-            node.kind === 'keystone'
-              ? '#22182b'
-              : node.kind === 'mastery'
-                ? '#12192b'
-                : node.kind === 'jewel'
-                  ? '#0f2220'
-                  : node.kind === 'notable'
-                    ? '#1a2033'
-                    : '#111520';
-          ctx.strokeStyle = isHovered
-            ? '#f3cc82'
-            : node.kind === 'keystone'
-              ? '#a3773c'
-              : node.kind === 'notable'
-                ? '#5c6687'
-                : node.kind === 'jewel'
-                  ? '#2f7a71'
-                  : node.kind === 'mastery'
-                    ? '#385780'
-                    : '#323a52';
-          ctx.lineWidth = Math.max(isOfficialFull ? 6 : 1.8, (isHovered ? 2.5 : 1.4) * invZoom);
-        }
 
-        if (isAllocatedNode && chosenAttr) {
-          ctx.fillStyle = ATTRIBUTE_COLORS[chosenAttr][1];
-          ctx.strokeStyle = ATTRIBUTE_COLORS[chosenAttr][0];
-        }
-        ctx.fill();
-        ctx.stroke();
-
-        // Inner emblem for Keystone / Notable / Mastery / Start
-        if (node.kind === 'keystone') {
-          const d = r * 0.45;
           ctx.beginPath();
-          ctx.moveTo(node.x, node.y - d);
-          ctx.lineTo(node.x + d, node.y);
-          ctx.lineTo(node.x, node.y + d);
-          ctx.lineTo(node.x - d, node.y);
-          ctx.closePath();
-          ctx.fillStyle = isShared ? '#fbbf24' : '#9c7134';
-          ctx.fill();
-        } else if (node.kind === 'mastery') {
-          ctx.beginPath();
-          ctx.arc(node.x, node.y, r * 0.35, 0, Math.PI * 2);
-          ctx.fillStyle = isMasteryChosen ? '#38bdf8' : '#3a5d8a';
-          ctx.fill();
-        } else if (node.kind === 'jewel' && socketedJewelItem) {
-          const isCluster = isClusterJewelItem(socketedJewelItem);
-          const d = r * 0.56;
-          ctx.beginPath();
-          ctx.moveTo(node.x, node.y - d);
-          ctx.lineTo(node.x + d, node.y);
-          ctx.lineTo(node.x, node.y + d);
-          ctx.lineTo(node.x - d, node.y);
-          ctx.closePath();
-          ctx.fillStyle = isCluster ? '#fbbf24' : '#34d399';
-          ctx.fill();
-        } else if (node.kind === 'notable' || node.kind === 'start') {
-          ctx.beginPath();
-          ctx.arc(node.x, node.y, r * 0.38, 0, Math.PI * 2);
-          ctx.fillStyle = isShared ? '#f3cc82' : setColors?.stroke ?? '#4a5575';
-          ctx.fill();
-        }
-      }
-
-      // Transformation markers stay above the official artwork and outside its frame.
-      const visualRadius = r * (spritePlan?.frame ? spritePlan.frameDiameterScale : 1);
-      collectOrderBadge(node.id, node.x, node.y, visualRadius, node.kind,
-        isHovered || isSearchHit || isJumpHighlighted || sameNameHighlightSet.has(node.id));
-      if (timelessAnn) {
-        const isReplace = timelessAnn.mode === 'replace';
-        const haloR = visualRadius + 10 * (isOfficialFull ? 2 : 1);
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, haloR, 0, Math.PI * 2);
-        ctx.fillStyle = isReplace ? 'rgba(192, 132, 252, 0.16)' : 'rgba(251, 191, 36, 0.14)';
-        ctx.fill();
-        ctx.strokeStyle = isReplace ? 'rgba(192, 132, 252, 0.82)' : 'rgba(251, 191, 36, 0.82)';
-        ctx.lineWidth = Math.max(3, 1.6 * invZoom);
-        ctx.stroke();
-
-        // Subtle corner diamond spark indicating Timeless Jewel transformation
-        const dx = node.x + visualRadius * 0.82;
-        const dy = node.y - visualRadius * 0.82;
-        const dSize = Math.max(5, r * 0.28);
-        ctx.beginPath();
-        ctx.moveTo(dx, dy - dSize);
-        ctx.lineTo(dx + dSize, dy);
-        ctx.lineTo(dx, dy + dSize);
-        ctx.lineTo(dx - dSize, dy);
-        ctx.closePath();
-        ctx.fillStyle = isReplace ? '#e9d5ff' : '#fde68a';
-        ctx.fill();
-        ctx.strokeStyle = isReplace ? '#7e22ce' : '#b45309';
-        ctx.lineWidth = Math.max(1.5, 0.9 * invZoom);
-        ctx.stroke();
-      }
-      if (build.tree.nodeOverrides?.[node.id]) {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, visualRadius + 12 * (isOfficialFull ? 2 : 1), 0, Math.PI * 2);
-        ctx.strokeStyle = /Runegraft/.test(build.tree.nodeOverrides[node.id]!.name ?? '') ? '#c084fc' : '#2dd4bf';
-        ctx.lineWidth = Math.max(4, 2 * invZoom);
-        ctx.stroke();
-      }
-
-      // A thin outer ring keeps same-name siblings distinct from search and allocation.
-      if (sameNameHighlightSet.has(node.id)) {
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, visualRadius + 4 * invZoom, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(8, 12, 24, 0.95)';
-        ctx.lineWidth = 3.5 * invZoom;
-        ctx.stroke();
-        ctx.strokeStyle = '#a5b4fc';
-        ctx.lineWidth = 1.7 * invZoom;
-        ctx.stroke();
-      }
-
-      // LOD Text Labels
-      const shouldLabel =
-        isHovered ||
-        isJumpHighlighted ||
-        isSearchHit ||
-        (node.kind === 'start' && (isShared || !isOfficialFull || camera.zoom >= 0.085)) ||
-        (node.kind === 'keystone' && showKeystoneLabels) ||
-        (node.kind === 'notable' && showNotableLabels) ||
-        (node.kind === 'small' && showSmallLabels);
-
-      if (shouldLabel) {
-        const fontPx = Math.round(
-          (node.kind === 'keystone' || node.kind === 'start' ? 12.5 : 11) * invZoom,
-        );
-        const labelRadius = spritePlan?.frame ? r * spritePlan.frameDiameterScale : r;
-        pendingLabels.push({
-          text: timelessAnn ? formatTimelessNodeTitle(node.name, timelessAnn, locale) : localizeText(node.name, locale),
-          x: node.x,
-          y: node.y + labelRadius + 4 * invZoom,
-          font: `${node.kind === 'keystone' || node.kind === 'start' ? '700' : '600'} ${fontPx}px sans-serif`,
-          fillStyle:
-            isShared || isSet1 || isSet2 || isSet3 || isHovered || isSearchHit || isJumpHighlighted
-              ? '#fef3c7'
-              : '#9ca7c2',
-        });
-      }
-    }
-
-    // Render node labels in a top pass with subtle dark halo so adjacent node circles never occlude text
-    if (pendingLabels.length > 0) {
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(11, 13, 18, 0.88)';
-      ctx.lineWidth = Math.max(2, 3 * invZoom);
-      for (const lbl of pendingLabels) {
-        ctx.font = lbl.font;
-        ctx.strokeText(lbl.text, lbl.x, lbl.y);
-        ctx.fillStyle = lbl.fillStyle;
-        ctx.fillText(lbl.text, lbl.x, lbl.y);
-      }
-    }
-
-    // 3. Draw PoE 1 Cluster Jewel Sub-Graphs (Outer Large -> Nested Medium -> Nested Small)
-    for (const sg of clusterSubGraphs) {
-      const cullPad = sg.ringRadius + (isOfficialFull ? 240 : 60);
-      if (
-        sg.cx + cullPad < viewMinX ||
-        sg.cx - cullPad > viewMaxX ||
-        sg.cy + cullPad < viewMinY ||
-        sg.cy - cullPad > viewMaxY
-      ) {
-        continue;
-      }
-
-      ctx.save();
-      // Proportional subtle cluster aura matching Large (335) / Medium (162) / Small (82) orbit radius
-      const haloRadius = sg.ringRadius + (isOfficialFull ? 68 : 16);
-      const cGrad = ctx.createRadialGradient(sg.cx, sg.cy, haloRadius * 0.08, sg.cx, sg.cy, haloRadius);
-      cGrad.addColorStop(0, sg.depth === 0 ? 'rgba(245, 158, 11, 0.14)' : 'rgba(52, 211, 153, 0.12)');
-      cGrad.addColorStop(0.72, sg.depth === 0 ? 'rgba(217, 119, 6, 0.06)' : 'rgba(16, 185, 129, 0.05)');
-      cGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.beginPath();
-      ctx.arc(sg.cx, sg.cy, haloRadius, 0, Math.PI * 2);
-      ctx.fillStyle = cGrad;
-      ctx.fill();
-
-      // Draw entrance bridge & orbital arc connectors (unallocated first, active golden on top)
-      for (const passActive of [false, true]) {
-        for (const conn of sg.connectors) {
-          if (conn.active !== passActive) continue;
-          ctx.beginPath();
-          if (
-            conn.isArc &&
-            conn.angle1 !== undefined &&
-            conn.angle2 !== undefined &&
-            sg.ringRadius > 0
-          ) {
-            const ca1 = conn.angle1 - Math.PI / 2;
-            const ca2 = conn.angle2 - Math.PI / 2;
-            if (sg.closeLoop) {
-              const cwDiff =
-                (((ca2 - ca1) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-              ctx.arc(sg.cx, sg.cy, sg.ringRadius, ca1, ca1 + cwDiff, false);
-            } else {
-              let diff = ca2 - ca1;
-              while (diff > Math.PI) diff -= Math.PI * 2;
-              while (diff < -Math.PI) diff += Math.PI * 2;
-              ctx.arc(sg.cx, sg.cy, sg.ringRadius, ca1, ca1 + diff, diff < 0);
+          if (cn.kind === 'jewel') {
+            for (let i = 0; i < 6; i++) {
+              const ang = (Math.PI / 3) * i - Math.PI / 6;
+              const px = cn.x + cr * Math.cos(ang);
+              const py = cn.y + cr * Math.sin(ang);
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
             }
+            ctx.closePath();
+            const hasJewel = Boolean(cn.socketedItem);
+            ctx.fillStyle = cn.allocated ? (hasJewel ? '#12352e' : '#1b2c2a') : '#0f1c1b';
+            ctx.strokeStyle = isClusterHovered
+              ? '#fef08a'
+              : cn.allocated
+                ? hasJewel
+                  ? '#34d399'
+                  : '#f3cc82'
+                : '#2f7a71';
+          } else if (cn.kind === 'keystone') {
+            ctx.arc(cn.x, cn.y, cr, 0, Math.PI * 2);
+            ctx.fillStyle = cn.allocated ? '#7c2d12' : '#22182b';
+            ctx.strokeStyle = isClusterHovered ? '#fef08a' : cn.allocated ? '#fbbf24' : '#a3773c';
+          } else if (cn.kind === 'notable') {
+            ctx.arc(cn.x, cn.y, cr, 0, Math.PI * 2);
+            ctx.fillStyle = cn.allocated ? '#6b4214' : '#1a2033';
+            ctx.strokeStyle = isClusterHovered ? '#fef08a' : cn.allocated ? '#fbbf24' : '#5c6687';
           } else {
-            ctx.moveTo(conn.x1, conn.y1);
-            ctx.lineTo(conn.x2, conn.y2);
+            ctx.arc(cn.x, cn.y, cr, 0, Math.PI * 2);
+            ctx.fillStyle = cn.allocated ? '#3d2c15' : '#111520';
+            ctx.strokeStyle = isClusterHovered ? '#fef08a' : cn.allocated ? '#f3cc82' : '#3a435e';
           }
-          ctx.strokeStyle = conn.active ? '#f59e0b' : 'rgba(148, 163, 184, 0.42)';
-          ctx.lineWidth = conn.active ? activeLineWidth : baseLineWidth;
+          ctx.lineWidth = Math.max(
+            isOfficialFull ? (cn.allocated ? 10 : 6) : cn.allocated ? 2.2 : 1.6,
+            (isClusterHovered ? 2.6 : cn.allocated ? 2.1 : 1.4) * invZoom,
+          );
+          ctx.fill();
           ctx.stroke();
-        }
-      }
 
-      // Draw sub-graph nodes (Small / Notable / Keystone / Child Jewel Socket)
-      for (const cn of sg.nodes) {
-        const cr = getNodeRadius(cn.kind, isOfficialFull);
-        const isClusterHovered = hoveredClusterNode?.id === cn.id || highlightedNodeId === cn.id;
-        collectOrderBadge(cn.id, cn.x, cn.y, cr, cn.kind, isClusterHovered);
-
-        if (isClusterHovered) {
-          ctx.beginPath();
-          ctx.arc(cn.x, cn.y, cr + 10 * invZoom, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
-          ctx.fill();
-        }
-
-        ctx.beginPath();
-        if (cn.kind === 'jewel') {
-          for (let i = 0; i < 6; i++) {
-            const ang = (Math.PI / 3) * i - Math.PI / 6;
-            const px = cn.x + cr * Math.cos(ang);
-            const py = cn.y + cr * Math.sin(ang);
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
+          // Inner emblem: jewel diamond when occupied, keystone diamond, or notable core + label
+          if (cn.kind === 'jewel' && cn.socketedItem) {
+            const isChildCluster = isClusterJewelItem(cn.socketedItem);
+            const d = cr * 0.56;
+            ctx.beginPath();
+            ctx.moveTo(cn.x, cn.y - d);
+            ctx.lineTo(cn.x + d, cn.y);
+            ctx.lineTo(cn.x, cn.y + d);
+            ctx.lineTo(cn.x - d, cn.y);
+            ctx.closePath();
+            ctx.fillStyle = isChildCluster ? '#fbbf24' : '#34d399';
+            ctx.fill();
+          } else if (cn.kind === 'keystone') {
+            const d = cr * 0.45;
+            ctx.beginPath();
+            ctx.moveTo(cn.x, cn.y - d);
+            ctx.lineTo(cn.x + d, cn.y);
+            ctx.lineTo(cn.x, cn.y + d);
+            ctx.lineTo(cn.x - d, cn.y);
+            ctx.closePath();
+            ctx.fillStyle = cn.allocated ? '#fbbf24' : '#9c7134';
+            ctx.fill();
+          } else if (cn.kind === 'notable') {
+            ctx.beginPath();
+            ctx.arc(cn.x, cn.y, cr * 0.38, 0, Math.PI * 2);
+            ctx.fillStyle = cn.allocated ? '#fde68a' : '#4a5575';
+            ctx.fill();
           }
-          ctx.closePath();
-          const hasJewel = Boolean(cn.socketedItem);
-          ctx.fillStyle = cn.allocated ? (hasJewel ? '#12352e' : '#1b2c2a') : '#0f1c1b';
-          ctx.strokeStyle = isClusterHovered
-            ? '#fef08a'
-            : cn.allocated
-              ? hasJewel
-                ? '#34d399'
-                : '#f3cc82'
-              : '#2f7a71';
-        } else if (cn.kind === 'keystone') {
-          ctx.arc(cn.x, cn.y, cr, 0, Math.PI * 2);
-          ctx.fillStyle = cn.allocated ? '#7c2d12' : '#22182b';
-          ctx.strokeStyle = isClusterHovered ? '#fef08a' : cn.allocated ? '#fbbf24' : '#a3773c';
-        } else if (cn.kind === 'notable') {
-          ctx.arc(cn.x, cn.y, cr, 0, Math.PI * 2);
-          ctx.fillStyle = cn.allocated ? '#6b4214' : '#1a2033';
-          ctx.strokeStyle = isClusterHovered ? '#fef08a' : cn.allocated ? '#fbbf24' : '#5c6687';
-        } else {
-          ctx.arc(cn.x, cn.y, cr, 0, Math.PI * 2);
-          ctx.fillStyle = cn.allocated ? '#3d2c15' : '#111520';
-          ctx.strokeStyle = isClusterHovered ? '#fef08a' : cn.allocated ? '#f3cc82' : '#3a435e';
-        }
-        ctx.lineWidth = Math.max(
-          isOfficialFull ? (cn.allocated ? 10 : 6) : cn.allocated ? 2.2 : 1.6,
-          (isClusterHovered ? 2.6 : cn.allocated ? 2.1 : 1.4) * invZoom,
-        );
-        ctx.fill();
-        ctx.stroke();
 
-        // Inner emblem: jewel diamond when occupied, keystone diamond, or notable core + label
-        if (cn.kind === 'jewel' && cn.socketedItem) {
-          const isChildCluster = isClusterJewelItem(cn.socketedItem);
-          const d = cr * 0.56;
-          ctx.beginPath();
-          ctx.moveTo(cn.x, cn.y - d);
-          ctx.lineTo(cn.x + d, cn.y);
-          ctx.lineTo(cn.x, cn.y + d);
-          ctx.lineTo(cn.x - d, cn.y);
-          ctx.closePath();
-          ctx.fillStyle = isChildCluster ? '#fbbf24' : '#34d399';
-          ctx.fill();
-        } else if (cn.kind === 'keystone') {
-          const d = cr * 0.45;
-          ctx.beginPath();
-          ctx.moveTo(cn.x, cn.y - d);
-          ctx.lineTo(cn.x + d, cn.y);
-          ctx.lineTo(cn.x, cn.y + d);
-          ctx.lineTo(cn.x - d, cn.y);
-          ctx.closePath();
-          ctx.fillStyle = cn.allocated ? '#fbbf24' : '#9c7134';
-          ctx.fill();
-        } else if (cn.kind === 'notable') {
-          ctx.beginPath();
-          ctx.arc(cn.x, cn.y, cr * 0.38, 0, Math.PI * 2);
-          ctx.fillStyle = cn.allocated ? '#fde68a' : '#4a5575';
-          ctx.fill();
+          if (
+            (cn.kind === 'notable' || cn.kind === 'keystone' || isClusterHovered) &&
+            (showNotableLabels || camera.zoom >= 0.09 || isClusterHovered)
+          ) {
+            const fontPx = Math.round((cn.kind === 'keystone' ? 12 : 11) * invZoom);
+            ctx.font = `700 ${fontPx}px sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            ctx.fillStyle = cn.allocated || isClusterHovered ? '#fde68a' : '#9ca7c2';
+            const label = clusterLabel(cn.name, cn.nameZh, cn.nameZhTw, locale);
+            ctx.fillText(label, cn.x, cn.y + cr + 4 * invZoom);
+          }
         }
+        ctx.restore();
+      }
 
-        if (
-          (cn.kind === 'notable' || cn.kind === 'keystone' || isClusterHovered) &&
-          (showNotableLabels || camera.zoom >= 0.09 || isClusterHovered)
-        ) {
-          const fontPx = Math.round((cn.kind === 'keystone' ? 12 : 11) * invZoom);
-          ctx.font = `700 ${fontPx}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          ctx.fillStyle = cn.allocated || isClusterHovered ? '#fde68a' : '#9ca7c2';
-          const label = clusterLabel(cn.name, cn.nameZh, cn.nameZhTw, locale);
-          ctx.fillText(label, cn.x, cn.y + cr + 4 * invZoom);
+      // Capsules are painted last so connectors, sprites and labels cannot obscure steps.
+      if (pendingOrderBadges.length > 0) {
+        ctx.save();
+        const fontPx = Math.min(12, Math.max(10, 10 + camera.zoom * 4)) * invZoom;
+        ctx.font = `700 ${fontPx}px ui-monospace, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = invZoom;
+        for (const { x, y, r, badge } of pendingOrderBadges) {
+          const bx = x + r * 0.72;
+          const by = y - r * 0.72;
+          const width = Math.max(17 * invZoom, ctx.measureText(badge.label).width + 8 * invZoom);
+          const height = fontPx + 5 * invZoom;
+          const colors = ALLOCATION_ORDER_COLORS[badge.weaponSet ? (`set${badge.weaponSet}` as const) : badge.kind];
+          ctx.beginPath();
+          ctx.roundRect(bx - width / 2, by - height / 2, width, height, height / 2);
+          ctx.fillStyle = 'rgba(10, 13, 22, 0.92)';
+          ctx.fill();
+          ctx.strokeStyle = colors.border;
+          ctx.stroke();
+          ctx.fillStyle = colors.text;
+          ctx.fillText(badge.label, bx, by);
         }
+        ctx.restore();
       }
       ctx.restore();
-    }
-
-    // Capsules are painted last so connectors, sprites and labels cannot obscure steps.
-    if (pendingOrderBadges.length > 0) {
-      ctx.save();
-      const fontPx = Math.min(12, Math.max(10, 10 + camera.zoom * 4)) * invZoom;
-      ctx.font = `700 ${fontPx}px ui-monospace, monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = invZoom;
-      for (const { x, y, r, badge } of pendingOrderBadges) {
-        const bx = x + r * 0.72;
-        const by = y - r * 0.72;
-        const width = Math.max(17 * invZoom, ctx.measureText(badge.label).width + 8 * invZoom);
-        const height = fontPx + 5 * invZoom;
-        const colors = ALLOCATION_ORDER_COLORS[badge.weaponSet ? (`set${badge.weaponSet}` as const) : badge.kind];
-        ctx.beginPath();
-        ctx.roundRect(bx - width / 2, by - height / 2, width, height, height / 2);
-        ctx.fillStyle = 'rgba(10, 13, 22, 0.92)';
-        ctx.fill();
-        ctx.strokeStyle = colors.border;
-        ctx.stroke();
-        ctx.fillStyle = colors.text;
-        ctx.fillText(badge.label, bx, by);
-      }
-      ctx.restore();
-    }
-    ctx.restore();
+    };
+    drawCanvasRef.current = drawCanvas;
+    if (typeof requestAnimationFrame === 'undefined') drawCanvas(camera);
+    else scheduleCanvasDraw();
+    return () => { drawCanvasRef.current = null; };
   }, [
-    camera,
+    scheduleCanvasDraw,
+    measureViewport,
     showAllocationOrder,
     allocationOrderBadges,
     jewelRings,
     jewelModalNodeId,
     visibleNodes,
     edgeList,
+    edgeBatches,
+    previewEdges,
+    comparisonEdges,
+    attributeNodeIds,
     sharedSet,
     set1Set,
     set2Set,
@@ -3274,8 +3207,6 @@ export function PassiveTreeCanvas() {
     bloodlineDef,
     artManifest,
     nodeSprites,
-    artTick,
-    triggerArtRepaint,
     clusterSubGraphs,
     hoveredClusterNode,
     heatmapEnabled,
@@ -3287,16 +3218,17 @@ export function PassiveTreeCanvas() {
     highlightedNodeId,
   ]);
 
-  // Resize observer
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const observer = new ResizeObserver(() => {
-      setCamera((c) => ({ ...c }));
+      measureViewport();
+      scheduleCanvasDraw();
+      if (choiceOpenRef.current) setCamera({ ...cameraRef.current });
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [measureViewport, scheduleCanvasDraw]);
 
   // O(1) spatial hash hit-test
   const hitTestNode = (sx: number, sy: number): number | null => {
@@ -3306,7 +3238,7 @@ export function PassiveTreeCanvas() {
 
     let bestId: number | null = null;
     let bestDistSq = Infinity;
-    const extraPad = 10 / Math.max(0.03, camera.zoom);
+    const extraPad = 10 / Math.max(0.03, cameraRef.current.zoom);
 
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
@@ -3330,7 +3262,7 @@ export function PassiveTreeCanvas() {
   const hitTestClusterNode = (sx: number, sy: number): VisualClusterNode | null => {
     if (clusterSubGraphs.length === 0) return null;
     const world = screenToWorld(sx, sy);
-    const pad = 10 / Math.max(0.03, camera.zoom);
+    const pad = 10 / Math.max(0.03, cameraRef.current.zoom);
     let best: VisualClusterNode | null = null;
     let bestDistSq = Infinity;
     for (let gi = clusterSubGraphs.length - 1; gi >= 0; gi--) {
@@ -3373,75 +3305,133 @@ export function PassiveTreeCanvas() {
     else if (!isMobileViewport) unallocatePassiveNode(cn.id);
   };
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    cancelCameraAnimation();
+  type CanvasPointer = Pick<React.MouseEvent<HTMLCanvasElement>,
+    'currentTarget' | 'clientX' | 'clientY' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'button'> & {
+    pointerId?: number; pointerType?: string;
+  };
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ distance: number; zoom: number; world: { x: number; y: number } } | null>(null);
+  const pinchGeometry = (rect: DOMRect) => {
+    const [a, b] = pointersRef.current.values();
+    if (!a || !b) return null;
+    return {
+      sx: (a.x + b.x) / 2 - rect.left, sy: (a.y + b.y) / 2 - rect.top,
+      distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+    };
+  };
+
+  const beginDrag = (canvas: HTMLCanvasElement) => {
+    dragRef.current.moved = true;
+    if (canvas.style) canvas.style.cursor = 'grabbing';
+    if (tooltipLeaveTimerRef.current !== null) {
+      window.clearTimeout(tooltipLeaveTimerRef.current);
+      tooltipLeaveTimerRef.current = null;
+    }
+    if (tooltipRef.current) tooltipRef.current.style.visibility = 'hidden';
+    if (clusterTooltipRef.current) clusterTooltipRef.current.style.visibility = 'hidden';
+  };
+
+  const handlePointerDown = (e: CanvasPointer) => {
+    const pointers = pointersRef.current;
+    if (pointers.size >= 2) return;
+    const rect = measureViewport();
+    if (!rect) return;
+    if (e.pointerId !== undefined && e.currentTarget.setPointerCapture) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    pointers.set(e.pointerId ?? 0, { x: e.clientX, y: e.clientY });
+    if (isZoomInteractingRef.current) settleCamera(cameraRef.current);
+    const { x, y, zoom } = cameraRef.current;
+    const pinch = pinchGeometry(rect);
+    if (pinch) {
+      beginDrag(e.currentTarget);
+      pinchRef.current = { distance: pinch.distance, zoom, world: screenToWorld(pinch.sx, pinch.sy) };
+      return;
+    }
     dragRef.current = {
       active: true,
       ctrlOrMeta: Boolean(e.ctrlKey || e.metaKey),
       moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      camX: camera.x,
-      camY: camera.y,
+      startX: e.clientX, startY: e.clientY, camX: x, camY: y,
     };
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-
-    if (dragRef.current.active) {
-      const dx = e.clientX - dragRef.current.startX;
-      const dy = e.clientY - dragRef.current.startY;
-      if (!dragRef.current.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
-        dragRef.current.moved = true;
-        setIsDragging(true);
-        if (tooltipLeaveTimerRef.current !== null) {
-          window.clearTimeout(tooltipLeaveTimerRef.current);
-          tooltipLeaveTimerRef.current = null;
-        }
-        setHoveredNodeId((prev) => (prev === null ? prev : null));
-        setHoveredClusterNode((prev) => (prev === null ? prev : null));
+  const handlePointerMove = (e: CanvasPointer) => {
+    const rect = viewportRef.current ?? measureViewport();
+    if (!rect) return;
+    const drag = dragRef.current;
+    if (drag.active) {
+      const point = pointersRef.current.get(e.pointerId ?? 0);
+      if (!point) return;
+      point.x = e.clientX;
+      point.y = e.clientY;
+      const pinch = pinchRef.current;
+      if (pinch) {
+        const next = pinchGeometry(rect);
+        if (!next) return;
+        updateCamera(computeAnchoredCameraForZoom({
+          zoom: pinch.zoom * next.distance / pinch.distance,
+          width: rect.width, height: rect.height, anchorSx: next.sx, anchorSy: next.sy,
+          anchorWorldX: pinch.world.x, anchorWorldY: pinch.world.y,
+          minZoom: isOfficialFull ? 0.025 : 0.3, maxZoom: isOfficialFull ? 0.75 : 2.2,
+        }));
+      } else {
+        const dx = e.clientX - drag.startX;
+        const dy = e.clientY - drag.startY;
+        const threshold = e.pointerType === 'touch' ? 5 : 4;
+        if (!drag.moved && Math.abs(dx) <= threshold && Math.abs(dy) <= threshold) return;
+        if (!drag.moved) beginDrag(e.currentTarget);
+        updateCamera({ ...cameraRef.current, x: drag.camX + dx, y: drag.camY + dy });
       }
-      setCamera((c) => ({ ...c, x: dragRef.current.camX + dx, y: dragRef.current.camY + dy }));
+      scheduleCanvasDraw();
       return;
     }
 
-    const clusterHit = hitTestClusterNode(sx, sy);
-    const hit = clusterHit ? null : hitTestNode(sx, sy);
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const isZooming = isZoomInteractingRef.current;
+    const clusterHit = isZooming ? null : hitTestClusterNode(sx, sy);
+    const hit = isZooming || clusterHit ? null : hitTestNode(sx, sy);
     const action = resolveCanvasHoverMoveAction({
       isDragging: false,
+      isZooming,
       hasClusterHit: Boolean(clusterHit),
       hitNodeId: hit,
       tooltipOverflowing,
       currentHoveredNodeId: hoveredNodeId,
     });
 
+    if (action.mode === 'zoom') return;
     if (action.mode === 'cluster' && clusterHit) {
-      if (action.updateMousePos) {
-        setMousePos((prev) => (prev.x === sx && prev.y === sy ? prev : { x: sx, y: sy }));
+      if (hoveredClusterNode?.id === clusterHit.id) {
+        if (clusterTooltipRef.current) {
+          clusterTooltipRef.current.style.left = `${Math.min(sx + 18, rect.width - 335)}px`;
+          clusterTooltipRef.current.style.top = `${Math.min(sy + 18, rect.height - 220)}px`;
+        }
+        return;
       }
-      if (action.clearHoveredNode) {
-        setHoveredNodeId((prev) => (prev === null ? prev : null));
-      }
-      setHoveredClusterNode((prev) => (prev?.id === clusterHit.id ? prev : clusterHit));
+      if (action.updateMousePos) setMousePos({ x: sx, y: sy });
+      if (action.clearHoveredNode) setHoveredNodeId(null);
+      setHoveredClusterNode(clusterHit);
       return;
     }
 
-    if (hoveredClusterNode !== null) {
-      setHoveredClusterNode(null);
-    }
-
+    if (hoveredClusterNode !== null) setHoveredClusterNode(null);
     if (action.mode === 'node' && hit !== null) {
-      if (action.updateMousePos) {
-        setMousePos((prev) => (prev.x === sx && prev.y === sy ? prev : { x: sx, y: sy }));
-      }
       if (tooltipLeaveTimerRef.current !== null) {
         window.clearTimeout(tooltipLeaveTimerRef.current);
         tooltipLeaveTimerRef.current = null;
       }
-      setHoveredNodeId((prev) => (prev === hit ? prev : hit));
+      if (hit === hoveredNodeId) {
+        if (tooltipRef.current) {
+          const { left, top } = nodeTooltipPosition(sx, sy, rect.width, rect.height, tooltipHeight);
+          tooltipRef.current.style.left = `${left}px`;
+          tooltipRef.current.style.top = `${top}px`;
+        }
+        return;
+      }
+      if (action.updateMousePos) setMousePos({ x: sx, y: sy });
+      setHoveredNodeId(hit);
     } else if (action.mode === 'grace') {
       // Freeze tooltip position during the brief grace window so the pointer can enter and scroll it
       if (tooltipLeaveTimerRef.current === null) {
@@ -3457,16 +3447,39 @@ export function PassiveTreeCanvas() {
     }
   };
 
-  const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const wasDrag = dragRef.current.moved;
-    dragRef.current.active = false;
-    setIsDragging(false);
-    if (!wasDrag) {
+  const finishPointer = (e: CanvasPointer, cancelled = false) => {
+    const pointers = pointersRef.current;
+    if (!pointers.delete(e.pointerId ?? 0)) return;
+    if (e.pointerId !== undefined && e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    pinchRef.current = null;
+    const remaining = pointers.values().next().value;
+    const drag = dragRef.current;
+    if (remaining) {
+      // Continue a two-finger pinch as a pan without turning the last release into a tap.
+      drag.startX = remaining.x;
+      drag.startY = remaining.y;
+      drag.camX = cameraRef.current.x;
+      drag.camY = cameraRef.current.y;
+      return;
+    }
+    drag.active = false;
+    if (drag.moved) {
+      drag.moved = false;
+      if (e.currentTarget.style) e.currentTarget.style.cursor = '';
+      if (hoveredNodeId !== null) setHoveredNodeId(null);
+      if (hoveredClusterNode !== null) setHoveredClusterNode(null);
+      settleCamera(cameraRef.current);
+      return;
+    }
+    if (!cancelled) {
       const isCtrlUnalloc = Boolean(e.ctrlKey || e.metaKey || dragRef.current.ctrlOrMeta);
       const isWeaponSetShortcut = build.game === 'poe2' && isCtrlUnalloc && e.shiftKey;
       if (e.button !== 0 && !(e.button === 2 && isCtrlUnalloc)) return;
-      const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
-      const rect = e.currentTarget.getBoundingClientRect();
+      const isMobileViewport = e.pointerType === 'touch' || (typeof window !== 'undefined' && window.innerWidth < 768);
+      const rect = viewportRef.current ?? measureViewport();
+      if (!rect) return;
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const clickedCluster = hitTestClusterNode(sx, sy);
@@ -3561,124 +3574,21 @@ export function PassiveTreeCanvas() {
     }
   };
 
-  const touchRef = useRef<{
-    mode: 'none' | 'pan' | 'pinch';
-    moved: boolean;
-    startX: number;
-    startY: number;
-    camX: number;
-    camY: number;
-    pinchDist: number;
-    pinchZoom: number;
-    pinchMidX: number;
-    pinchMidY: number;
-  }>({
-    mode: 'none',
-    moved: false,
-    startX: 0,
-    startY: 0,
-    camX: 0,
-    camY: 0,
-    pinchDist: 0,
-    pinchZoom: 0.08,
-    pinchMidX: 0,
-    pinchMidY: 0,
-  });
-
-  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    cancelCameraAnimation();
-    if (e.touches.length === 1) {
-      const t0 = e.touches[0]!;
-      touchRef.current = {
-        ...touchRef.current,
-        mode: 'pan',
-        moved: false,
-        startX: t0.clientX,
-        startY: t0.clientY,
-        camX: camera.x,
-        camY: camera.y,
-      };
-    } else if (e.touches.length === 2) {
-      const t0 = e.touches[0]!;
-      const t1 = e.touches[1]!;
-      const rect = e.currentTarget.getBoundingClientRect();
-      touchRef.current = {
-        mode: 'pinch',
-        moved: true,
-        startX: 0,
-        startY: 0,
-        camX: camera.x,
-        camY: camera.y,
-        pinchDist: Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY)),
-        pinchZoom: camera.zoom,
-        pinchMidX: (t0.clientX + t1.clientX) / 2 - rect.left - rect.width / 2,
-        pinchMidY: (t0.clientY + t1.clientY) / 2 - rect.top - rect.height / 2,
-      };
-    }
+  const handlePointerLeave = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (dragRef.current.active) return;
+    setHoveredClusterNode(null);
+    if (e.relatedTarget instanceof Node && tooltipRef.current?.contains(e.relatedTarget)) return;
+    if (!tooltipHoverRef.current) setHoveredNodeId(null);
   };
 
-  const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    if (touchRef.current.mode === 'pan' && e.touches.length === 1) {
-      const t0 = e.touches[0]!;
-      const dx = t0.clientX - touchRef.current.startX;
-      const dy = t0.clientY - touchRef.current.startY;
-      if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
-        touchRef.current.moved = true;
-      }
-      setCamera((c) => ({ ...c, x: touchRef.current.camX + dx, y: touchRef.current.camY + dy }));
-    } else if (touchRef.current.mode === 'pinch' && e.touches.length === 2) {
-      const t0 = e.touches[0]!;
-      const t1 = e.touches[1]!;
-      const dist = Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY));
-      const scale = dist / touchRef.current.pinchDist;
-      const minZ = isOfficialFull ? 0.025 : 0.3;
-      const maxZ = isOfficialFull ? 0.75 : 2.2;
-      const nextZoom = Math.min(maxZ, Math.max(minZ, touchRef.current.pinchZoom * scale));
-      const ratio = nextZoom / touchRef.current.pinchZoom;
-      setCamera({
-        zoom: nextZoom,
-        x: touchRef.current.pinchMidX - (touchRef.current.pinchMidX - touchRef.current.camX) * ratio,
-        y: touchRef.current.pinchMidY - (touchRef.current.pinchMidY - touchRef.current.camY) * ratio,
+  // Older browsers without Pointer Events use the same gesture state machine.
+  const adaptTouch = (e: React.TouchEvent<HTMLCanvasElement>, handle: (pointer: CanvasPointer) => void) => {
+    for (const touch of Array.from(e.changedTouches)) {
+      handle({
+        currentTarget: e.currentTarget, clientX: touch.clientX, clientY: touch.clientY,
+        pointerId: touch.identifier, pointerType: 'touch', button: 0,
+        ctrlKey: false, metaKey: false, shiftKey: false,
       });
-    }
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    if (touchRef.current.mode === 'pan' && !touchRef.current.moved && e.changedTouches.length > 0) {
-      const t0 = e.changedTouches[0]!;
-      const rect = e.currentTarget.getBoundingClientRect();
-      const sx = t0.clientX - rect.left;
-      const sy = t0.clientY - rect.top;
-      const tappedCluster = hitTestClusterNode(sx, sy);
-      if (tappedCluster) {
-        if (!(tappedCluster.kind === 'jewel' && (tappedCluster.allocated || Boolean(tappedCluster.socketedItem)))) {
-          setMobileInspectedNodeId(tappedCluster.id);
-        }
-        handleClusterNodeActivate(tappedCluster, true);
-      } else {
-        const tappedId = hitTestNode(sx, sy);
-        if (tappedId !== null) {
-          const tappedNode = tree.nodes[tappedId];
-          if (warbandParent && isWarbandPreviewNode(tappedNode?.name.en ?? '')) {
-            if (!build.tree.allocatedNodeIds.includes(warbandParent.id)) togglePassiveNode(warbandParent.id);
-            setMobileInspectedNodeId(warbandParent.id);
-            touchRef.current.mode = 'none';
-            return;
-          }
-          setMobileInspectedNodeId(tappedId);
-          const isAllocated = sharedSet.has(tappedId) || set1Set.has(tappedId) || set2Set.has(tappedId) || set3Set.has(tappedId);
-          if (tappedNode?.kind === 'mastery' && tappedNode.masteryEffects?.length) {
-            setMasteryModalNodeId(tappedId);
-          } else if (tappedNode?.kind === 'jewel' && isAllocated) {
-            openJewelSocketModal(tappedId);
-          } else if (!isAllocated) {
-            togglePassiveNode(tappedId);
-          }
-        }
-      }
-    }
-    if (e.touches.length === 0) {
-      touchRef.current.mode = 'none';
     }
   };
 
@@ -3689,28 +3599,27 @@ export function PassiveTreeCanvas() {
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      cancelCameraAnimation();
-      const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left - rect.width / 2;
-      const sy = e.clientY - rect.top - rect.height / 2;
-
-      const factor = e.deltaY < 0 ? 1.15 : 0.87;
-      const minZoom = isOfficialFull ? 0.025 : 0.3;
-      const maxZoom = isOfficialFull ? 0.75 : 2.2;
-
-      setCamera((c) => {
-        const nextZoom = Math.max(minZoom, Math.min(maxZoom, c.zoom * factor));
-        const ratio = nextZoom / c.zoom;
-        return {
-          zoom: nextZoom,
-          x: sx - (sx - c.x) * ratio,
-          y: sy - (sy - c.y) * ratio,
-        };
+      if (dragRef.current.active || !e.deltaY) return;
+      const target = wheelZoomTargetRef.current;
+      const rect = target ? viewportRef.current : measureViewport();
+      if (!rect) return;
+      if (!target) {
+        cameraAnimRef.current = null;
+        lastWheelFrameRef.current = performance.now();
+      }
+      wheelZoomTargetRef.current = accumulateWheelZoomTarget({
+        currentCamera: cameraRef.current, currentTarget: target,
+        width: rect.width, height: rect.height,
+        cursorSx: e.clientX - rect.left, cursorSy: e.clientY - rect.top,
+        deltaY: e.deltaY, deltaMode: e.deltaMode,
+        minZoom: isOfficialFull ? 0.025 : 0.3, maxZoom: isOfficialFull ? 0.75 : 2.2,
       });
+      isZoomInteractingRef.current = true;
+      scheduleCanvasDraw();
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
-  }, [isOfficialFull, cancelCameraAnimation]);
+  }, [isOfficialFull, measureViewport, scheduleCanvasDraw]);
 
   const resolveDisplayNodeById = (nodeId: number | null): PassiveNode | null => {
     if (nodeId === null) return null;
@@ -3846,11 +3755,7 @@ export function PassiveTreeCanvas() {
     </div>
   );
 
-  const canvasCursorClass = isDragging
-    ? 'cursor-grabbing'
-    : hoveredNodeId !== null || hoveredClusterNode !== null
-      ? 'cursor-pointer'
-      : 'cursor-default';
+  const canvasCursorClass = hoveredNodeId !== null || hoveredClusterNode !== null ? 'cursor-pointer' : 'cursor-default';
 
   return (
     <div ref={containerRef} className="relative flex-1 w-full h-full overflow-hidden select-none">
@@ -3861,25 +3766,26 @@ export function PassiveTreeCanvas() {
       {endgameBuilderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><EndgameJewelBuilder socketNodeId={endgameBuilderSocket || undefined} onClose={closeEndgameBuilder} /></Suspense>}
       <canvas
         ref={canvasRef}
-        onMouseDown={handleMouseDown}
         onContextMenu={(e) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); }}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={(e) => {
-          dragRef.current.active = false;
-          setIsDragging(false);
-          setHoveredClusterNode(null);
-          const related = e.relatedTarget;
-          if (related instanceof Node && tooltipRef.current?.contains(related)) {
-            return;
-          }
-          if (!tooltipHoverRef.current) {
-            setHoveredNodeId(null);
-          }
-        }}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishPointer}
+        onPointerCancel={e => finishPointer(e, true)}
+        onLostPointerCapture={e => finishPointer(e, true)}
+        onPointerLeave={handlePointerLeave}
+        {...(typeof PointerEvent === 'undefined' && {
+          onMouseDown: handlePointerDown,
+          onMouseMove: handlePointerMove,
+          onMouseUp: finishPointer,
+          onMouseLeave: (e: React.MouseEvent<HTMLCanvasElement>) => {
+            finishPointer(e, true);
+            handlePointerLeave(e);
+          },
+          onTouchStart: (e: React.TouchEvent<HTMLCanvasElement>) => adaptTouch(e, handlePointerDown),
+          onTouchMove: (e: React.TouchEvent<HTMLCanvasElement>) => adaptTouch(e, handlePointerMove),
+          onTouchEnd: (e: React.TouchEvent<HTMLCanvasElement>) => adaptTouch(e, finishPointer),
+          onTouchCancel: (e: React.TouchEvent<HTMLCanvasElement>) => adaptTouch(e, p => finishPointer(p, true)),
+        })}
         className={`w-full h-full block touch-none ${canvasCursorClass}`}
       />
 
@@ -4151,9 +4057,7 @@ export function PassiveTreeCanvas() {
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  setCamera((c) => ({ ...c, zoom: Math.min(isOfficialFull ? 0.75 : 2.2, c.zoom * 1.25) }))
-                }
+                onClick={() => zoomAtCenter(1.25)}
                 className="flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-[#141824] border border-[#2a3147] text-zinc-200 cursor-pointer whitespace-nowrap"
               >
                 <ZoomIn className="w-3.5 h-3.5 shrink-0" />
@@ -4161,9 +4065,7 @@ export function PassiveTreeCanvas() {
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  setCamera((c) => ({ ...c, zoom: Math.max(isOfficialFull ? 0.025 : 0.3, c.zoom * 0.8) }))
-                }
+                onClick={() => zoomAtCenter(0.8)}
                 className="flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-[#141824] border border-[#2a3147] text-zinc-200 cursor-pointer whitespace-nowrap"
               >
                 <ZoomOut className="w-3.5 h-3.5 shrink-0" />
@@ -4473,8 +4375,8 @@ export function PassiveTreeCanvas() {
       </div>
 
       <div data-testid="tree-camera-controls" className={`hidden md:flex flex-col gap-1 absolute bottom-14 z-10 pointer-events-auto transition-[right] duration-150 rounded-lg bg-[#0e121c]/90 border border-[#2a3147] p-1 shadow-xl ${getTreeCameraControlsRightClass(activeRightDrawer)}`}>
-        <button type="button" onClick={() => { cancelCameraAnimation(); setCamera(c => ({ ...c, zoom: Math.min(isOfficialFull ? 0.75 : 2.2, c.zoom * 1.25) })); }} title={t(locale, 'tree.zoomIn')} aria-label={t(locale, 'tree.zoomIn')} className={cameraButtonClass}><ZoomIn className="w-4 h-4" /></button>
-        <button type="button" onClick={() => { cancelCameraAnimation(); setCamera(c => ({ ...c, zoom: Math.max(isOfficialFull ? 0.025 : 0.3, c.zoom * 0.8) })); }} title={t(locale, 'tree.zoomOut')} aria-label={t(locale, 'tree.zoomOut')} className={cameraButtonClass}><ZoomOut className="w-4 h-4" /></button>
+        <button type="button" onClick={() => zoomAtCenter(1.25)} title={t(locale, 'tree.zoomIn')} aria-label={t(locale, 'tree.zoomIn')} className={cameraButtonClass}><ZoomIn className="w-4 h-4" /></button>
+        <button type="button" onClick={() => zoomAtCenter(0.8)} title={t(locale, 'tree.zoomOut')} aria-label={t(locale, 'tree.zoomOut')} className={cameraButtonClass}><ZoomOut className="w-4 h-4" /></button>
         <div className="border-t border-[#2a3147]" />
         <button type="button" onClick={centerOnBuild} title={uiText(locale, '定位BD', 'Center on Build', '定位BD')} aria-label={uiText(locale, '定位BD', 'Center on Build', '定位BD')} className={cameraButtonClass}><Crosshair className="w-4 h-4" /></button>
         <button type="button" onClick={fitAllocated} title={uiText(locale, '框选已点', 'Fit Allocated', '框選已點')} aria-label={uiText(locale, '框选已点', 'Fit Allocated', '框選已點')} className={cameraButtonClass}><Scan className="w-4 h-4" /></button>
@@ -5637,10 +5539,11 @@ export function PassiveTreeCanvas() {
       {/* Hover Tooltip for PoE 1 Cluster Jewel Sub-Graph Nodes (including nested child Jewel Sockets!) */}
       {hoveredClusterNode && !hoveredNode && !masteryModalNode && !activeChoiceModalNode && jewelModalNodeId === null && (
         <div
+          ref={clusterTooltipRef}
           className="pointer-events-none absolute z-30 w-80 rounded-md border border-amber-400/55 bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm"
           style={{
-            left: Math.min(mousePos.x + 18, (containerRef.current?.clientWidth ?? 800) - 335),
-            top: Math.min(mousePos.y + 18, (containerRef.current?.clientHeight ?? 600) - 220),
+            left: Math.min(mousePos.x + 18, (viewportRef.current?.width ?? 800) - 335),
+            top: Math.min(mousePos.y + 18, (viewportRef.current?.height ?? 600) - 220),
           }}
         >
           {orderBadgePill(hoveredClusterNode.id)}
@@ -5705,16 +5608,7 @@ export function PassiveTreeCanvas() {
           title: displayTitle,
           secondaryTitle: displaySecondaryTitle,
         } = resolveEffectiveNodeDisplay(hoveredNode);
-        const containerW = containerRef.current?.clientWidth ?? 800;
-        const containerH = containerRef.current?.clientHeight ?? 600;
-        const maxTooltipHeight = Math.max(180, containerH - 24);
-        const clampedHeight = Math.min(tooltipHeight, maxTooltipHeight);
-        const tooltipLeft = Math.max(12, Math.min(mousePos.x + 18, containerW - 332));
-        const preferredTop = mousePos.y + 18;
-        const tooltipTop =
-          preferredTop + clampedHeight <= containerH - 12
-            ? preferredTop
-            : Math.max(12, Math.min(mousePos.y - clampedHeight - 12, containerH - clampedHeight - 12));
+        const { width, height } = viewportRef.current ?? { width: 800, height: 600 };
         return (
         <div
           ref={tooltipRef}
@@ -5742,11 +5636,7 @@ export function PassiveTreeCanvas() {
                 ? 'border-amber-400/65'
                 : 'border-amber-500/45'
           }`}
-          style={{
-            left: tooltipLeft,
-            top: tooltipTop,
-            maxHeight: maxTooltipHeight,
-          }}
+          style={nodeTooltipPosition(mousePos.x, mousePos.y, width, height, tooltipHeight)}
         >
           {orderBadgePill(hoveredNode.id)}
           {freeNodeCostPill(hoveredNode)}
@@ -6007,8 +5897,8 @@ export function PassiveTreeCanvas() {
         </div>
       )}
       {activeChoiceModalNode && (() => {
-        const containerW = containerRef.current?.clientWidth ?? 1024;
-        const containerH = containerRef.current?.clientHeight ?? 768;
+        const containerW = viewportRef.current?.width ?? containerRef.current?.clientWidth ?? 1024;
+        const containerH = viewportRef.current?.height ?? containerRef.current?.clientHeight ?? 768;
         const anchorX = containerW / 2 + activeChoiceModalNode.x * camera.zoom + camera.x;
         const anchorY = containerH / 2 + activeChoiceModalNode.y * camera.zoom + camera.y;
         const estHeight = Math.min(460, 140 + (activeChoiceModalNode.variantEffects?.length ?? 0) * 104);
