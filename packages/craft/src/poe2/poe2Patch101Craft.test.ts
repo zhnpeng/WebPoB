@@ -9,14 +9,14 @@ import {
   applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
   DEFAULT_CRAFT_PRICES, instantiateRolledMod, listAvailableGoalGroups, resolveEssenceModIdForItem,
   validateCraftAction, type CraftDataContext, type CraftingItemState, type PoolQueryOptions,
-} from './index.js';
+} from '../index.js';
 
 let ctx: CraftDataContext;
 let payload: CompactItemModsPayload;
 
 beforeAll(() => {
   const read = (name: string) => JSON.parse(readFileSync(
-    new URL(`../../../apps/web/public/data/poe2-${name}.json`, import.meta.url), 'utf8',
+    new URL(`../../../../apps/web/public/data/poe2-${name}.json`, import.meta.url), 'utf8',
   ));
   registerBaseItems(read('bases'));
   payload = read('item-mods');

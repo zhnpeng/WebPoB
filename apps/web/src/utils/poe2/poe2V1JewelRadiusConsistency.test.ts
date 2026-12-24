@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Item, PassiveNode, PassiveTreeData } from '@webpob/core';
-import { createEmptyBuild, hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
+import { createEmptyBuild, hydrateCompactTree, type CompactTreePayload, type LocaleOverlayPack } from '@webpob/data';
 import { getJewelRadiusPx, getPoe2JewelRadiusBounds, resolveActiveTreeReachability } from '@webpob/calc';
 import { formatItemToPobText } from '@webpob/codec';
 import {
@@ -298,6 +298,36 @@ it('keeps Entwined Realities canvas rings aligned for active anoints, customMods
   overridden.tree.allocatedNodeIds = [61525, centerId, 32905];
   overridden.tree.nodeOverrides = { 32905: { stats: ['+10 to maximum Life'] } };
   expect(resolveEntwinedRealitiesRings(overridden, tree)).toEqual([]);
+
+  const twPack = JSON.parse(readFileSync(new URL('../../../public/data/poe2-i18n-zh-TW.json', import.meta.url), 'utf8')) as LocaleOverlayPack;
+  const rawCases = [
+    [tree.nodes[32905]!.stats[0]!, 1260],
+    [tree.nodes[32905]!.statsZh![0]!, 1260],
+    [twPack.treeOverlays!['1_0']!.nodeStats['32905']![0]!, 1260],
+    [trees[1]!.nodes[32905]!.statsZh![0]!, 966],
+    [twPack.nodeStats['32905']![0]!, 966],
+  ] as const;
+  for (const [rawLine, expectedOuter] of rawCases) {
+    const onGear = createEmptyBuild('poe2');
+    onGear.classId = 'Druid';
+    onGear.tree.allocatedNodeIds = [61525, centerId];
+    onGear.items.amu = {
+      id: 'amu', name: 'Amber Amulet', baseName: 'Amber Amulet', slotType: 'Amulet', rarity: 'RARE',
+      quality: 0, implicits: [], explicits: [rawLine],
+    };
+    onGear.equipped.Amulet = 'amu';
+    expect(resolveEntwinedRealitiesRings(onGear, tree)).toEqual([
+      expect.objectContaining({ nodeId: centerId, outerRadius: expectedOuter }),
+    ]);
+
+    const inCustom = createEmptyBuild('poe2');
+    inCustom.classId = 'Druid';
+    inCustom.tree.allocatedNodeIds = [61525, centerId];
+    inCustom.config.customMods = rawLine;
+    expect(resolveEntwinedRealitiesRings(inCustom, tree)).toEqual([
+      expect.objectContaining({ nodeId: centerId, outerRadius: expectedOuter }),
+    ]);
+  }
 });
 
 describe('PoE 1 radius non-regression through shared geometry', () => {

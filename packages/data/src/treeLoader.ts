@@ -830,9 +830,21 @@ function sanitizePoe2ClassOptionStatZh(zhLine: string, enLine: string): string |
   return CJK_CHAR_RE.test(cleaned) ? cleaned : undefined;
 }
 
-/** Maps a legacy/shadow PoE 2 class-option node ID back to its canonical primary node ID. */
+/** Maps a legacy/shadow PoE 2 class-option or merged 1.0.1 node ID back to its canonical primary node ID. */
 export function resolveCanonicalPassiveNodeId(tree: PassiveTreeData, nodeId: number): number {
-  return tree.nodes[nodeId]?.shadowOfNodeId ?? nodeId;
+  const existing = tree.nodes[nodeId];
+  if (existing) return existing.shadowOfNodeId ?? nodeId;
+  // PoE 2 1.0.1 merged Stormweaver's Shaper of Winter (18849) into centered Shaper of Storms (39640)
+  // within the shared `1_0` treeVersion. Remap retired 18849 -> 39640 while preserving 18849 on `0_5`.
+  if (
+    tree.game === 'poe2' &&
+    tree.version.startsWith('1_') &&
+    nodeId === 18849 &&
+    tree.nodes[39640]?.ascendancyId === 'Stormweaver'
+  ) {
+    return 39640;
+  }
+  return nodeId;
 }
 
 /**

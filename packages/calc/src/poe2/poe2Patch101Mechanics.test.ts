@@ -1,7 +1,20 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type Item, type PassiveNode, type PassiveTreeData } from '@webpob/core';
-import { createEmptyBuild, hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData, type CompactBaseItemsPayload, type CompactGemsPayload, type CompactTreePayload } from '@webpob/data';
+import {
+  applyLocaleOverlayToTree,
+  createEmptyBuild,
+  hydrateCompactTree,
+  registerBaseItems,
+  registerGemsData,
+  registerLocaleOverlay,
+  registerTreeData,
+  type CompactBaseItemsPayload,
+  type CompactGemsPayload,
+  type CompactTreePayload,
+  type LocaleOverlayPack,
+} from '@webpob/data';
+import { xmlToBuild } from '@webpob/codec';
 import { resolveActiveTreeReachability, resolveEntwinedRealitiesRadiusPx } from '../alternateClassStart.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
@@ -245,9 +258,17 @@ describe('PoE 2 1.0.1 shipped data integration regressions', () => {
   const readData = <T>(file: string): T =>
     JSON.parse(fs.readFileSync(new URL(`../../../../apps/web/public/data/${file}`, import.meta.url), 'utf8')) as T;
   let tree10: PassiveTreeData;
+  let tree05: PassiveTreeData;
+  let twPack: LocaleOverlayPack;
 
   beforeAll(() => {
+    twPack = readData<LocaleOverlayPack>('poe2-i18n-zh-TW.json');
+    registerLocaleOverlay('poe2', 'zh-TW', twPack);
+    tree05 = hydrateCompactTree(readData<CompactTreePayload>('poe2-tree-0_5.json'));
+    applyLocaleOverlayToTree(tree05);
+    registerTreeData(tree05);
     tree10 = hydrateCompactTree(readData<CompactTreePayload>('poe2-tree-1_0.json'));
+    applyLocaleOverlayToTree(tree10);
     registerTreeData(tree10);
     registerGemsData('poe2', readData<CompactGemsPayload>('poe2-gems.json'));
     registerBaseItems(readData<CompactBaseItemsPayload>('poe2-bases.json'));
@@ -416,6 +437,65 @@ describe('PoE 2 1.0.1 shipped data integration regressions', () => {
     overridden.tree.allocatedNodeIds = [...druidPath, 32905];
     overridden.tree.nodeOverrides = { 32905: { stats: ['+10 to maximum Life'] } };
     expect(resolveEntwinedRealitiesRadiusPx(overridden, tree10, new Set(overridden.tree.allocatedNodeIds))).toBe(0);
+
+    // 5. Shipped raw en, zh-CN, and zh-TW Entwined Realities stat lines on gear and in customMods resolve exact radii
+    const enVeryLarge = tree10.nodes[32905]!.stats[0]!;
+    const zhCnVeryLarge = tree10.nodes[32905]!.statsZh![0]!;
+    const zhTwVeryLarge = twPack.treeOverlays!['1_0']!.nodeStats['32905']![0]!;
+    const zhCnMedium = tree05.nodes[32905]!.statsZh![0]!;
+    const zhTwMedium = twPack.nodeStats['32905']![0]!;
+    for (const [label, rawLine, expectedRadius] of [
+      ['1_0 en Very Large', enVeryLarge, 1260],
+      ['1_0 zh-CN Very Large', zhCnVeryLarge, 1260],
+      ['1_0 zh-TW Very Large', zhTwVeryLarge, 1260],
+      ['0_5 zh-CN Medium', zhCnMedium, 966],
+      ['0_5 zh-TW Medium', zhTwMedium, 966],
+    ] as const) {
+      const onGear = makeBase();
+      onGear.items.amu = {
+        id: 'amu', name: 'Amber Amulet', baseName: 'Amber Amulet', slotType: 'Amulet', rarity: 'RARE',
+        quality: 0, implicits: [], explicits: [rawLine],
+      };
+      onGear.equipped.Amulet = 'amu';
+      expect(resolveEntwinedRealitiesRadiusPx(onGear, tree10, new Set(druidPath)), `${label} gear`).toBe(expectedRadius);
+      expect(resolveActiveTreeReachability(onGear, tree10).reachable.has(1022), `${label} gear reachability`).toBe(true);
+
+      const inCustom = makeBase();
+      inCustom.config.customMods = rawLine;
+      expect(resolveEntwinedRealitiesRadiusPx(inCustom, tree10, new Set(druidPath)), `${label} customMods`).toBe(expectedRadius);
+      expect(resolveActiveTreeReachability(inCustom, tree10).reachable.has(1022), `${label} customMods reachability`).toBe(true);
+    }
+  });
+
+  it('remaps legacy 1_0 Stormweaver Shaper of Winter (18849 -> 39640) during xmlToBuild import while preserving 0_5 18849', () => {
+    const importSpec = (treeVersion: '1_0' | '0_5', tailNodes: string) =>
+      xmlToBuild(`<PathOfBuilding2>
+  <Build className="Sorceress" ascendClassName="Stormweaver" level="90"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="${treeVersion}" nodes="54447,40721,13673,61985,29398,${tailNodes}"/>
+  </Tree>
+</PathOfBuilding2>`);
+
+    const only18849On10 = importSpec('1_0', '18849');
+    expect(only18849On10.tree.allocatedNodeIds).toContain(39640);
+    expect(only18849On10.tree.allocatedNodeIds).not.toContain(18849);
+    const db10Only = runCalcSetup(only18849On10).db;
+    expect(db10Only.flag('AllDamageContributesToChill')).toBe(true);
+    expect(db10Only.flag('AllDamageContributesToShock')).toBe(true);
+
+    const bothIdsOn10 = importSpec('1_0', '18849,39640');
+    expect(bothIdsOn10.tree.allocatedNodeIds.filter((id) => id === 39640)).toEqual([39640]);
+    expect(bothIdsOn10.tree.allocatedNodeIds).not.toContain(18849);
+    const db10Both = runCalcSetup(bothIdsOn10).db;
+    expect(db10Both.flag('AllDamageContributesToChill')).toBe(true);
+    expect(db10Both.flag('AllDamageContributesToShock')).toBe(true);
+
+    const only18849On05 = importSpec('0_5', '18849');
+    expect(only18849On05.tree.allocatedNodeIds).toContain(18849);
+    expect(only18849On05.tree.allocatedNodeIds).not.toContain(39640);
+    const db05 = runCalcSetup(only18849On05).db;
+    expect(db05.flag('AllDamageContributesToChill')).toBe(true);
+    expect(db05.flag('AllDamageContributesToShock')).toBe(false);
   });
 
   it('evaluates newly synced 1.0.1 passive nodes and imports legacy 1.0.0 Stormweaver specs containing removed 18849 without errors', () => {

@@ -12,7 +12,7 @@ const REMOTE_KEYSTONE_MOD_RE =
 
 function isJumpCapableJewel(item: Item, game: Build['game']): { capable: boolean; allowKeystones: boolean; isRemoteKeystone: boolean } {
   const lines = [...item.implicits, ...item.explicits, item.rawText ?? '']
-    .map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '')))
+    .map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, ''), game))
     .join('\n');
   const isRemoteKeystone =
     REMOTE_KEYSTONE_MOD_RE.test(lines) || /^(From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有|Impossible Escape)$/i.test(item.name);

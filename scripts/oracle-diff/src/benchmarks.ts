@@ -9840,3 +9840,117 @@ Abyssal Wasting also applies -20% to Lightning Resistance"/>
   </ConfigSet></Config>
 </PathOfBuilding2>`,
 });
+
+ORACLE_BENCHMARKS.push(
+  {
+    id: 'poe2_v1_stormweaver_legacy_18849_import',
+    title: 'PoE 2 1.0 — Stormweaver legacy Shaper of Winter (18849 -> 39640) XML import + Fireball DPS',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="Stormweaver" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="1" nodes="54447,40721,13673,61985,29398,18849,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyFireResist" number="0"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_oracle_entwined_realities_jump',
+    title: 'PoE 2 1.0 — Druid Oracle Entwined Realities (32905) unconnected Keystone-radius notable jump (58096)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Druid" ascendClassName="Oracle" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="11" classInternalId="11" ascendClassId="1" nodes="61525,42761,11335,5571,47190,32905,50084,45923,52319,48305,37629,55933,32194,28002,49547,58096,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyFireResist" number="0"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_infiltrator_nonchosen_spirit_reservation',
+    title: 'PoE 2 1.0 — Shadow Infiltrator non-chosen persistent Spirit reservation (Herald of Ash 30 Spirit)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Shadow" ascendClassName="Infiltrator" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" classInternalId="4" ascendClassId="2" nodes="44683,45406,13317,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemHeraldOfAsh" skillId="HeraldOfAshPlayer" nameSpec="Herald of Ash" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Bloodletting Dagger
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyFireResist" number="0"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v1_assassin_prosperos_blade_coins_trap',
+    title: "PoE 2 1.0 — Shadow Assassin Prospero's Blade paired Prospero's Coins + Fire Trap FullDPS",
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Shadow" ascendClassName="Assassin" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" classInternalId="4" ascendClassId="1" nodes="44683,5162,43404,1053,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireTrap" skillId="FireTrapPlayer" nameSpec="Fire Trap" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Amphora Trap
+Implicits: 0
+    </Item>
+    <Item id="2">
+Rarity: MAGIC
+Prospero's Coin
+Implicits: 0
++1 to Level of all Skills with an Intelligence requirement
+    </Item>
+    <Item id="3">
+Rarity: MAGIC
+Prospero's Coin
+Implicits: 0
++60 to maximum Life
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Prospero's Coin 1" itemId="2"/>
+      <Slot name="Prospero's Coin 2" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyFireResist" number="0"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+);

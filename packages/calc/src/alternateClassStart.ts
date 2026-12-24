@@ -199,7 +199,7 @@ export function createPoe2SplitPersonalityItem(
   };
 }
 
-const linesFor = (item: Item) => {
+const linesFor = (item: Item, game?: GameId) => {
   const parsed = [...item.implicits, ...item.explicits];
   const raw = item.rawText?.split(/\r?\n/) ?? [];
   const selectedVariant = item.variant ?? item.selectedVariant;
@@ -213,7 +213,7 @@ const linesFor = (item: Item) => {
             variants[1]!.split(',').some((value) => Number(value.trim()) === selectedVariant))
         );
       });
-  return lines.map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '').trim()));
+  return lines.map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '').trim(), game));
 };
 
 const ENTWINED_RADIUS = /Non-Keystone Passive Skills in (Small|Medium|Large|Very Large|Massive) Radius of allocated Keystone Passive Skills can be Allocated/i;
@@ -285,12 +285,12 @@ export function resolveEntwinedRealitiesRadiusPx(
   for (const [slot, id] of Object.entries(build.equipped ?? {})) {
     const item = id && build.items[id];
     if (item && isActiveEquippedSlotForTreeGrants(build, tree, slot, coinsEnabled, ring3Enabled)) {
-      includeGrantLines(linesFor(item));
+      includeGrantLines(linesFor(item, build.game));
     }
   }
   const customLines = (build.config?.customMods ?? '')
     .split(/\r?\n/)
-    .map(l => normalizeStatLineToEn(l.replace(/\{[^}]+\}/g, '').trim()))
+    .map(l => normalizeStatLineToEn(l.replace(/\{[^}]+\}/g, '').trim(), build.game))
     .filter(Boolean);
   if (customLines.length > 0) includeGrantLines(customLines);
   const sockets = [];
@@ -301,7 +301,7 @@ export function resolveEntwinedRealitiesRadiusPx(
     if (jewel) sockets.push({ nodeId, jewel });
   }
   for (const { jewel } of allowedSockets ? sockets : filterPoe2LimitedJewels(sockets)) {
-    if (!isPoe2SplitPersonalityJewel(jewel, build.game)) includeGrantLines(linesFor(jewel));
+    if (!isPoe2SplitPersonalityJewel(jewel, build.game)) includeGrantLines(linesFor(jewel, build.game));
   }
   return radius;
 }

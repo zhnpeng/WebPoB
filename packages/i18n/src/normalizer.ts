@@ -5628,6 +5628,23 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   if (twEsThreshold) {
     return `Add ${twEsThreshold[1]}% of maximum Energy Shield to your ${twEsThreshold[2] === '晕眩' ? 'Stun' : 'Ailment'} Threshold`;
   }
+  const entwinedRadius = zh.match(
+    /^(?:天赋树中)?在?已配置的?(?:钥石|基石|关键)天赋(?:的|周围)?\s*(非常大型?|特大型?|极大型?|超大型?|巨大型?|巨型|大型?|中等|中型|中|小型?)\s*(?:半径)?范围内(?:的)?(?:未连[接结]的?)?非(?:钥石|基石|关键)天赋(?:仍然可以|(?:无需|无须)(?:与|连[接结])?(?:到|至)?(?:你的)?天赋树(?:相连)?(?:即可)?)(?:配置|分配)$/,
+  );
+  if (entwinedRadius) {
+    const rawSize = entwinedRadius[1]!;
+    const sizeEn =
+      /^(?:超大|巨大|巨)/.test(rawSize)
+        ? 'Massive'
+        : /^(?:极大|非常大|特大)/.test(rawSize)
+          ? 'Very Large'
+          : /^大/.test(rawSize)
+            ? 'Large'
+            : /^小/.test(rawSize)
+              ? 'Small'
+              : 'Medium';
+    return `Non-Keystone Passive Skills in ${sizeEn} Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree`;
+  }
   const fromNothing = zh.match(/^(?:在)?(.+?)范围内的天赋(?:无需|无须|可以在未)(?:连接|连结)(?:至)?天赋树(?:即可|的情况下|便进行)配置$/);
   if (fromNothing) {
     const name = POE2_JEWEL_KEYSTONE_TO_EN.get(fromNothing[1]!) ?? POE2_JEWEL_NAME_TO_EN.get(fromNothing[1]!);
@@ -5641,7 +5658,7 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
     const name = POE2_JEWEL_SKILL_TO_EN.get(skillLevel[2]!);
     if (name) return `+${skillLevel[4]} to Level of all ${name} Skills`;
   }
-  const anoint = zh.match(/^(?:配置|分配|已配置|涂油[:：])\s*(.+)$/);
+  const anoint = zh.match(/^(?:配置|分配|已配置(?!的)|涂油[:：])\s*(.+)$/);
   if (anoint) {
     const entity = ITEM_ENTITY_NAMES.find(([, cn, tw]) => [cn, tw].some(name => name && toSimplifiedZh(name) === anoint[1]));
     const notable = lookupNotable(anoint[1]!, 'en', game) ?? POE2_PASSIVE_TO_EN.get(anoint[1]!);
