@@ -4502,8 +4502,9 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
     // Attempt full multi-line template match before splitting on \r?\n
     // (so multi-line entries in CRAFT_ITEM_CLIENT_TEMPLATES and POE2_CN_FIXED_STATS match).
     if (rawLine.length <= MAX_STAT_LINE_CHARS && /[\u3400-\u9fff]/.test(rawLine)) {
-      const blockTags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
-      const strippedBlock = rawLine.slice(blockTags.length);
+      const resolvedBlock = /\{range:[0-9.]+\}/i.test(rawLine) ? interpolatePobRanges(rawLine) : rawLine;
+      const blockTags = resolvedBlock.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
+      const strippedBlock = resolvedBlock.slice(blockTags.length);
       const cleanedBlock = toSimplifiedZh(
         interpolatePobRanges(strippedBlock)
           .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
@@ -4538,10 +4539,11 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
   }
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (/^\s*(?:#|\/\/)/.test(rawLine) || !rawLine.trim()) return rawLine;
-  const tags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
-  const hasCjk = /[\u3400-\u9fff]/.test(rawLine);
-  const hasAugmenterWord = /增幅器/.test(toSimplifiedZh(rawLine));
-  return normalizeStatLineToEn(rawLine.slice(tags.length), 'poe2').split(/\r?\n/).map(line => {
+  const resolvedRaw = /\{range:[0-9.]+\}/i.test(rawLine) ? interpolatePobRanges(rawLine) : rawLine;
+  const tags = resolvedRaw.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
+  const hasCjk = /[\u3400-\u9fff]/.test(resolvedRaw);
+  const hasAugmenterWord = /增幅器/.test(toSimplifiedZh(resolvedRaw));
+  return normalizeStatLineToEn(resolvedRaw.slice(tags.length), 'poe2').split(/\r?\n/).map(line => {
     const critical = line
     .replace(/Critical Strike Chance/gi, 'Critical Hit Chance')
     .replace(/([+-]?\d+(?:\.\d+)?)% to (?:Global )?Critical Strike Multiplier/gi, (_, value: string) =>

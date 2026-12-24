@@ -19,6 +19,7 @@ import {
   normalizeNumericRangeSeparators,
   normalizeStatLineToEn,
   normalizeStatLineToPoe2En,
+  stripRolledValueRanges,
   toSimplifiedZh,
   UNSCALABLE_VALUE_SUFFIX,
 } from '@webpob/i18n';
@@ -1454,7 +1455,7 @@ export function parseItemText(
     //   (unless `{unscalable}`).
     // - Catalyst scaling strictly requires inline PoB `{tags:...}` / `{prefix}` / `{suffix}`
     //   (never rescaling already-baked in-game clipboard copies or advanced copy headers).
-    const normalizedRangeLine = normalizeNumericRangeSeparators(rawLine);
+    const normalizedRangeLine = normalizeNumericRangeSeparators(stripRolledValueRanges(rawLine));
     const hasExplicitRange = /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/.test(normalizedRangeLine);
     const corruptedRangeMatch = rawLine.match(/\{corruptedRange:([+-]?\d+(?:\.\d+)?)\}/i);
     const corruptedRangeScalar = corruptedRangeMatch ? Number(corruptedRangeMatch[1]) : undefined;
@@ -1510,9 +1511,9 @@ export function parseItemText(
       // Fixed-value `{corruptedRange:X}` or Catalyst-tagged line without `(min-max)` ranges:
       // strip leading `{...}` tags before scanning numbers so `{variant:1}` isn't scaled,
       // and skip non-scalable divisors/limits/durations (`per 100`, `every 10`, `for 4 seconds`, etc.).
-      const tagPrefixMatch = rawLine.match(/^((?:\{[^}]+\}\s*)+)/);
+      const tagPrefixMatch = normalizedRangeLine.match(/^((?:\{[^}]+\}\s*)+)/);
       const tagPrefix = tagPrefixMatch ? tagPrefixMatch[1]! : '';
-      const body = rawLine.slice(tagPrefix.length);
+      const body = normalizedRangeLine.slice(tagPrefix.length);
       const scaledBody = body.replace(
         /([+-]?)(\d+(?:\.\d+)?)/g,
         (full, sign: string, numStr: string, offset: number, src: string) => {

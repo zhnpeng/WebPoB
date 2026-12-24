@@ -248,6 +248,38 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
       expect(interpolateModRanges('15(10 — 20)% increased Attack Speed')).toBe('15% increased Attack Speed');
     });
 
+    it('strips explicit rolled ranges before applying corruptedRange or Catalyst scaling', () => {
+      const corrupted = parseItemText(
+        [
+          'Rarity: RARE',
+          'Test Ring',
+          'Gold Ring',
+          'Implicits: 0',
+          '{corruptedRange:1.2}+32(25—35) to Strength',
+          '{corruptedRange:1.2}+(25—35) to Dexterity',
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(corrupted?.explicits).toEqual(['+38 to Strength', '+36 to Dexterity']);
+
+      const catalyzed = parseItemText(
+        [
+          'Rarity: RARE',
+          'Sinistral Test Ring',
+          'Gold Ring',
+          'Catalyst: Sinistral',
+          'CatalystQuality: 20',
+          'Implicits: 0',
+          '{prefix}+32(25—35) to Strength',
+          '{prefix}+(25—35) to Dexterity',
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(catalyzed?.explicits).toEqual(['+38 to Strength', '+36 to Dexterity']);
+    });
+
     it('filters inactive {variant:...} lines while preserving Implicits: N boundaries and <ModRange> indices', () => {
       const mortemXml = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding>

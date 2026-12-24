@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { interpolatePobRanges, localizeStatLine, normalizeStatLineToEn } from './normalizer.js';
+import { interpolatePobRanges, localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from './normalizer.js';
 
 const data = new URL('../../../apps/web/public/data/', import.meta.url);
 const read = <T>(file: string): T => JSON.parse(readFileSync(new URL(file, data), 'utf8'));
@@ -206,5 +206,17 @@ describe('PoE 2 1.0.1 drop-enabled uniques', () => {
     expect(interpolatePobRanges('+32(25—35) to Strength')).toBe('+32 to Strength');
     expect(interpolatePobRanges('15(10—20)% increased Attack Speed')).toBe('15% increased Attack Speed');
     expect(interpolatePobRanges('-10(-12—-6)% to Chaos Resistance')).toBe('-10% to Chaos Resistance');
+  });
+
+  it('resolves {range:X} tags before detaching them in normalizeStatLineToPoe2En', () => {
+    expect(normalizeStatLineToPoe2En('{range:1}(-20—-10)% to Chaos Resistance')).toBe(
+      '{range:1}-10% to Chaos Resistance',
+    );
+    expect(normalizeStatLineToPoe2En('{range:1}火焰抗性 +(30—40)%')).toBe('{range:1}+40% to Fire Resistance');
+    expect(normalizeStatLineToPoe2En('{range:0}火焰抗性 +(30—40)%')).toBe('{range:0}+30% to Fire Resistance');
+    expect(normalizeStatLineToPoe2En('{crafted}{range:1}攻击获得等同于(10—20)%伤害的额外火焰伤害')).toBe(
+      '{crafted}{range:1}Attacks Gain 20% of Damage as Extra Fire Damage',
+    );
+    expect(normalizeStatLineToPoe2En('{range:1}+32(25—35) to Strength')).toBe('{range:1}+32 to Strength');
   });
 });

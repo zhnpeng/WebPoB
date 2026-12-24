@@ -464,4 +464,21 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
       }
     }
   });
+
+  it('preserves exact {range:X} values across normalizeStatLineToPoe2En and parseModLine', () => {
+    const chaos = parse(normalizeStatLineToPoe2En('{range:1}(-20—-10)% to Chaos Resistance'));
+    expect(chaos).toContainEqual(expect.objectContaining({ name: 'ChaosResist', type: 'BASE', value: -10 }));
+
+    const fireMax = parse(normalizeStatLineToPoe2En('{range:1}火焰抗性 +(30—40)%'));
+    expect(fireMax).toContainEqual(expect.objectContaining({ name: 'FireResist', type: 'BASE', value: 40 }));
+
+    const fireMin = parse(normalizeStatLineToPoe2En('{range:0}火焰抗性 +(30—40)%'));
+    expect(fireMin).toContainEqual(expect.objectContaining({ name: 'FireResist', type: 'BASE', value: 30 }));
+
+    const gainMax = parse(normalizeStatLineToPoe2En('{crafted}{range:1}攻击获得等同于(10—20)%伤害的额外火焰伤害'));
+    expect(gainMax).toContainEqual(expect.objectContaining({ name: 'DamageGainAsFire', type: 'BASE', value: 20 }));
+
+    const explicitRoll = parse(normalizeStatLineToPoe2En('{range:1}+32(25—35) to Strength'));
+    expect(explicitRoll).toContainEqual(expect.objectContaining({ name: 'Str', type: 'BASE', value: 32 }));
+  });
 });
