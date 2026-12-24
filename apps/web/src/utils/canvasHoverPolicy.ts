@@ -2,6 +2,7 @@ export const HOVER_NODE_POWER_DEBOUNCE_MS = 70;
 
 export interface CanvasHoverMoveInput {
   isDragging: boolean;
+  isZooming?: boolean;
   hasClusterHit: boolean;
   hitNodeId: number | null;
   tooltipOverflowing: boolean;
@@ -10,13 +11,13 @@ export interface CanvasHoverMoveInput {
 
 export interface CanvasHoverMoveAction {
   updateMousePos: boolean;
-  mode: 'drag' | 'cluster' | 'node' | 'grace' | 'empty';
+  mode: 'drag' | 'zoom' | 'cluster' | 'node' | 'grace' | 'empty';
   clearHoveredNode: boolean;
 }
 
 /**
  * Decides whether a canvas mousemove event needs to update React tooltip coordinates
- * (`mousePos`). Empty-space moves and canvas drags must never trigger `setMousePos`
+ * (`mousePos`). Empty-space moves, drags and zooms must never trigger `setMousePos`
  * so sweeping the pointer across the passive tree stays at zero React re-renders.
  */
 export function resolveCanvasHoverMoveAction(
@@ -24,6 +25,9 @@ export function resolveCanvasHoverMoveAction(
 ): CanvasHoverMoveAction {
   if (input.isDragging) {
     return { updateMousePos: false, mode: 'drag', clearHoveredNode: false };
+  }
+  if (input.isZooming) {
+    return { updateMousePos: false, mode: 'zoom', clearHoveredNode: false };
   }
   if (input.hasClusterHit) {
     return {
