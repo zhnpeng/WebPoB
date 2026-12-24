@@ -1,3 +1,7 @@
+## v0.9.76 - 2026-12-24
+
+- Add standalone Allies workspace tab, smart auto-default Ally in Presence config controls, smoother passive tree zoom/pan, and PoE 2 1.0.1 official CN names
+
 ## v0.9.75 - 2026-12-24
 
 - PoE 2 unique double corruption, unique crafting & Divine roll workbench, socket/augment & ring jewel upgrades, and PoE 2 1.0.1 skill & unique weapon updates
