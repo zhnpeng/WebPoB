@@ -1,3 +1,7 @@
+## v0.9.73 - 2026-12-24
+
+- Sync PoE 2 1.0.1 passive tree, skill gems, bases, idols, crafting mod pools and weights, and ascendancy/trap/jump calculation rules
+
 ## v0.9.72 - 2026-12-23
 
 - PoE 2 skill DPS calibration (Barrage, Detonating Arrow, Sand Discs, Pure Brutality), Cradle of Blood Bloodwell & Abyssal Wasting on-hit conditions, item-granted active skill import disambiguation, and Rare Item Trade Min Runic Ward filter
