@@ -113,10 +113,11 @@ describe('PoE 2 1.0.1 passive skill tree sync contract', () => {
     expect(findShortestPathToNode(tree, new Set([40721, 13673, 61985, 29398]), 39640)).toEqual([39640]);
   });
 
-  it('connects Empowering Infusions (8782) to Jewel Socket (13511) and updates Lord of the Squall (27779) position', () => {
+  it('connects Empowering Infusions (8782) to Jewel Socket (13511) and updates Lord of the Squall (27779) position and group center', () => {
     expect(tree.nodes[8782]!.adjacent).toContain(13511);
     expect(tree.nodes[13511]!.adjacent).toContain(8782);
-    expect(tree.nodes[27779]).toMatchObject({ x: 271, y: -10174 });
+    expect(tree.nodes[27779]).toMatchObject({ x: 271, y: -10174, group: 1052, orbit: 0 });
+    expect(tree.groups![1052]).toEqual({ x: 271, y: -10174 });
   });
 
   it('reflects all 1.0.1 passive balance & wording updates across EN, ZH-CN, and ZH-TW', () => {
@@ -158,5 +159,13 @@ describe('PoE 2 1.0.1 passive skill tree sync contract', () => {
     expect(tree.nodes[15622]!.stats[3]).toContain('no base Reservation');
     expect(tree.nodes[15622]!.statsZh?.[3]).toContain('基础保留');
     expect(twScope.nodeStats['15622']?.[3]).toContain('基礎保留');
+    expect(tree.nodes[15622]!.variantEffects).toHaveLength(4);
+    for (const variant of tree.nodes[15622]!.variantEffects!) {
+      expect(variant.stats.some((l) => l.includes('no base Reservation')), `variant ${variant.id} en`).toBe(true);
+      expect(variant.stats.some((l) => /no Reservation/.test(l)), `variant ${variant.id} stale en`).toBe(false);
+      expect(variant.statsZh?.some((l) => l.includes('且不产生基础保留')), `variant ${variant.id} zh`).toBe(true);
+      expect(variant.statsZhTw?.some((l) => l.includes('且不產生基礎保留')), `variant ${variant.id} tw`).toBe(true);
+    }
+    expect(twScope.nodeStats['9609']?.[0]).not.toContain('的的');
   });
 });

@@ -292,6 +292,13 @@ describe('choice previews remain isolated from calculation', () => {
       const previewLines = formatPassiveNodeDisplayStats(forge, locale, 'poe2');
       const wardBaseLines = previewLines.filter(line => /5 Armour and Evasion|5 点护甲与闪避|5 點護甲與閃避/.test(line));
       expect(wardBaseLines, `deduplicated shared ward line in ${locale}`).toHaveLength(1);
+      const previewResLines = previewLines.filter(line => /Reservation|保留/.test(line));
+      expect(previewResLines, `deduplicated base reservation line in preview (${locale})`).toHaveLength(1);
+      expect(previewResLines[0], `base reservation wording in preview (${locale})`).toMatch(/no base Reservation|基础保留|基礎保留/);
+      const chosenLines = formatPassiveNodeDisplayStats(forge, locale, 'poe2', '53147');
+      const chosenResLines = chosenLines.filter(line => /Reservation|保留/.test(line));
+      expect(chosenResLines, `deduplicated base reservation line with choice 53147 (${locale})`).toHaveLength(1);
+      expect(chosenResLines[0], `base reservation wording with choice 53147 (${locale})`).toMatch(/no base Reservation|基础保留|基礎保留/);
     }
 
     // Deduplication strips bulleted prefixes (including "- ") without stripping numeric minus signs.
