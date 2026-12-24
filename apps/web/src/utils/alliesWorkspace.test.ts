@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcAllySummary, CalcOutput, Locale } from '@webpob/core';
 import { calculateBuild } from '@webpob/calc';
+import { t } from '@webpob/i18n';
 import {
   createEmptyBuild,
   hydrateCompactTree,
@@ -579,12 +580,13 @@ describe('AlliesTab responsive single-ally vs multi-ally & trilingual DOM render
   });
 
   it.each([
-    ['en', 'Active Allies', 'Offence Breakdown', 'Defence &amp; Survivability', 'Party Buffs'],
-    ['zh-CN', '友方编队', '进攻明细', '防御与生存明细', '队友增益 / 队伍成员'],
-    ['zh-TW', '友方編隊', '進攻明細', '防禦與生存明細', '隊友增益／隊伍成員'],
+    ['en', 'Allies', 'Active Allies', 'Offence Breakdown', 'Defence &amp; Survivability', 'Party Buffs'],
+    ['zh-CN', '友军', '友军编队', '进攻明细', '防御与生存明细', '队友增益 / 队伍成员'],
+    ['zh-TW', '友方', '友方編隊', '進攻明細', '防禦與生存明細', '隊友增益／隊伍成員'],
   ] as const)(
     'renders cleanly in %s with zero [Key|Display] markup and zero untranslated English labels in CJK locales',
-    (locale, armyHeading, offenceHeading, defenceHeading, partyBtn) => {
+    (locale, navLabel, armyHeading, offenceHeading, defenceHeading, partyBtn) => {
+      expect(t(locale, 'nav.allies')).toBe(navLabel);
       const build = createEmptyBuild('poe2');
       const calc = createEmptyCalcOutput(build);
       calc.allies = [makeSampleAlly()];

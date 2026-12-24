@@ -547,7 +547,7 @@ export const UI_MESSAGES = {
     'game.poe2': '流放之路 2 (PoE 2)',
     'nav.tree': '天赋树',
     'nav.skills': '技能',
-    'nav.allies': '友方',
+    'nav.allies': '友军',
     'nav.items': '装备',
     'nav.craft': '模拟做装',
     'nav.calcs': '计算明细',

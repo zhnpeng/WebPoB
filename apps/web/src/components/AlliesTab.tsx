@@ -489,7 +489,7 @@ export function AlliesTab() {
                 <input
                   type="number"
                   data-testid="ally-count-input"
-                  aria-label={uiText(locale, '友方数量', 'Ally count', '友方數量')}
+                  aria-label={uiText(locale, '友军数量', 'Ally count', '友方數量')}
                   min={1}
                   max={ally.maxCount ?? 100}
                   value={ally.activeCount}
@@ -1005,7 +1005,7 @@ export function AlliesTab() {
             <div className="flex items-center gap-1.5 min-w-0">
               <Users className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="text-xs font-bold text-amber-200 whitespace-nowrap">
-                {uiText(locale, '友方编队', 'Active Allies', '友方編隊')}
+                {uiText(locale, '友军编队', 'Active Allies', '友方編隊')}
               </span>
               <span className="px-1.5 py-0.5 rounded bg-[#141b2c] border border-[#28324e] text-[11px] font-mono text-zinc-200">
                 {uiText(
@@ -1222,7 +1222,7 @@ export function AlliesTab() {
           <div className="text-sm font-semibold text-zinc-200">
             {uiText(
               locale,
-              '当前仅配置了队友增益，暂无已召唤的友方单位',
+              '当前仅配置了队友增益，暂无已召唤的友军单位',
               'Party buffs are active, with no summonable minions or companions yet',
               '目前僅設定了隊友增益，暫無已召喚的友方單位',
             )}
@@ -1265,7 +1265,7 @@ export function AlliesTab() {
               <span className="text-xs font-bold text-zinc-300">
                 {uiText(
                   locale,
-                  `友方列表 (${allies.length})`,
+                  `友军列表 (${allies.length})`,
                   `ALLIES (${allies.length})`,
                   `友方列表 (${allies.length})`,
                 )}
