@@ -1529,10 +1529,11 @@ export function parseItemText(
           const before = src.slice(Math.max(0, offset - 20), offset);
           const after = src.slice(offset + full.length, offset + full.length + 14);
           if (
-            /\b(?:per|every|up to|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(before) ||
+            /\b(?:per|every|for each|up to|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(before) ||
             /^\s*(?:seconds?|metres?|meters?|stacks?|times?|enemies|allies)\b/i.test(after) ||
             (sign === '' && (
-              /(?:每(?:有|隔|达到|達到|消耗|累计|累計|配置|移动|移動|升|超过|超過|拥有|擁有)?|持续|持續|过去|過去|最近|至少|最多|至多|不超过|不超過|高于|高於|低于|低於|等级|等級)\s*$/.test(before) ||
+              /\b(?:level|above|below|under)\s+$/i.test(before) ||
+              /(?:每(?:有|隔|达到|達到|消耗|累计消耗|累計消耗|累计|累計|配置|移动|移動|升|超过|超過|拥有|擁有|花费|花費|使用|击中|擊中|承受|受到|损失|損失)?|持续|持續|过去|過去|最近|至少|最多|至多|不超过|不超過|超过|超過|达到|達到|高于|高於|低于|低於|等级|等級)\s*$/.test(before) ||
               /^\s*(?:秒|米|公尺|码|碼)/.test(after)
             ))
           ) {

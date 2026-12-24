@@ -267,6 +267,13 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
           '{corruptedRange:1.2}所有法术技能等级 +3',
           '{corruptedRange:1.2}所有法術技能等級 +3',
           '{corruptedRange:1.2}获得技能: 等级 14 风暴猎袭',
+          '{corruptedRange:1.2}Grants Skill: Level 14 Stormhunt',
+          '{corruptedRange:1.2}(10-14)% increased Spell damage for each 200 total Mana you have Spent Recently',
+          '{corruptedRange:1.2}近期每累计消耗 200 点魔力，法术伤害提高 (10—14)%',
+          '{corruptedRange:1.2}近期每累計消耗 200 點魔力，法術傷害增加 (10—14)%',
+          '{corruptedRange:1.2}(10-20)% chance to Trigger Level 16 Molten Burst on Melee Hit',
+          '{corruptedRange:1.2}Convert (1-3)% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
+          '{corruptedRange:1.2}混沌抗性高于 75% 的部分每有 1%，将 (1—3)% 的生命上限转化为两倍数值的护甲',
         ].join('\n'),
         undefined,
         'poe2',
@@ -284,6 +291,13 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
         '+4 to Level of all Spell Skills',
         '+4 to Level of all Spell Skills',
         'Grants Skill: Level 14 Stormhunt',
+        'Grants Skill: Level 14 Stormhunt',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
+        'Convert 2% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
+        'Convert 2% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
       ]);
 
       const catalyzed = parseItemText(
@@ -302,6 +316,11 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
           '{prefix}Adds (25—35) to 10(5 - 15) Physical Damage',
           '{prefix}Adds 67 to (80-90) Fire Damage to Spells',
           '{prefix}所有法术技能等级 +5',
+          '{prefix}Grants Skill: Level 14 Stormhunt',
+          '{prefix}(10-14)% increased Spell damage for each 200 total Mana you have Spent Recently',
+          '{prefix}近期每累计消耗 200 点魔力，法术伤害提高 (10—14)%',
+          '{prefix}(10-20)% chance to Trigger Level 16 Molten Burst on Melee Hit',
+          '{prefix}Convert (1-3)% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
         ].join('\n'),
         undefined,
         'poe2',
@@ -315,6 +334,11 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
         'Adds 36 to 12 Physical Damage',
         'Adds 80 to 102 Fire Damage to Spells',
         '+6 to Level of all Spell Skills',
+        'Grants Skill: Level 14 Stormhunt',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
+        'Convert 2% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
       ]);
 
       // CN/TW divisors and durations must never be scaled under corruptedRange or Catalyst (both ranged & fixed lines)
