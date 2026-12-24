@@ -1198,6 +1198,46 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   if (build.game === 'poe2') db.setCondition('GemlingQuality', db.flag('GemlingQuality'));
   primeCombatStancesAndResources(cfg, db, auraEnemyDb);
   if (build.game === 'poe2') {
+    const combat = db.getEvalContext().conditions.Combat !== false;
+    const usedGlory = Boolean(mainHitDef?.skillTypes?.includes('CanGainGlory') ||
+      cfg.rawInputs?.bannerPlanted || db.getEvalContext().conditions.BannerPlanted ||
+      cfg.conditionUsedGlorySkillInPast20Sec || cfg.rawInputs?.conditionUsedGlorySkillInPast20Sec);
+    db.setCondition('UsedGlorySkillInPast20Sec', combat && usedGlory);
+    const souls = Number(cfg.rawInputs?.multiplierSoulEater ?? cfg.rawInputs?.SoulEater ?? 0);
+    const maxSouls = db.override('SoulEaterMax') ?? (45 + db.sum('BASE', 'SoulEaterMax'));
+    db.setMultiplier('SoulEater', combat ? Math.max(0, Math.min(maxSouls, Math.floor(souls))) : 0);
+    if (!combat) db.setMultiplier('IgniteAppliedRecently', 0);
+    if (cfg.enemyChilled || cfg.rawInputs?.conditionEnemyChilled) auraEnemyDb.setCondition('Chilled', true);
+    // Defence runs before the offence buses split. Keep enemy Blind and allied
+    // thresholds off the player while making them available to their receivers.
+    for (const name of ['Condition:Blinded', 'StunThreshold', 'AilmentThreshold']) {
+      for (const [stat, mods] of db.entriesByPrefix(name)) {
+        if (stat !== name) continue;
+        for (let i = mods.length - 1; i >= 0; i--) {
+          const mod = mods[i]!;
+          if (mod.target === 'enemy') {
+            auraEnemyDb.addMod(mod);
+          } else if (mod.target === 'minion') {
+            // Affinity thresholds count the equipped items of the source actor.
+            for (const tag of mod.tags ?? []) {
+              if (tag.type === 'MultiplierThreshold' && tag.var.startsWith('AffinityItem')) {
+                auraMinionDb.setMultiplier(tag.var, db.getEvalContext().multipliers[tag.var] ?? 0);
+              }
+            }
+            auraMinionDb.addMod(mod);
+          } else continue;
+          mods.splice(i, 1);
+        }
+      }
+    }
+    const ctx = auraEnemyDb.getEvalContext();
+    auraEnemyDb.setEvalContext({ ...ctx, actorConditions: { ...ctx.actorConditions, enemy: ctx.conditions } });
+    if (auraEnemyDb.flag('Condition:Blinded') && !auraEnemyDb.flag('CannotBeBlinded')) {
+      db.setCondition('EnemyBlinded', true);
+      auraEnemyDb.setCondition('Blinded', true);
+    }
+  }
+  if (build.game === 'poe2') {
     db.setCondition('BlazingCritical', cfg.conditionBlazingCritical ?? Boolean(cfg.rawInputs?.conditionBlazingCritical));
   }
   const auraEval = evaluateAurasAndWatchersEye({
@@ -1256,7 +1296,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
 
   // PoE 2 Item-granted Elemental Exposure on Hit (e.g. The Whispering Ice: 60% Exposure -> -30% on Boss)
   if (build.game === 'poe2') {
-    const itemEleExp = db.max('ItemEleExposureOnHit') ?? 0;
+    const itemEleExp = Math.max(db.max('ItemEleExposureOnHit') ?? 0, db.sum('BASE', 'ElementalExposureOnHit'));
     if (itemEleExp > 0) {
       for (const el of ['Fire', 'Cold', 'Lightning'] as const) {
         auraEnemyDb.addMod({
@@ -1634,13 +1674,10 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   // PoE 2 Exposure & Blasphemy Normalization (PoB2 CalcPerform.lua:3478-3509 & act_int.lua:1062-1155):
   // 1. Move Exposure-granting skill raw Fire/Cold/LightningResist mods (e.g. Frost Bomb -20, Primal Strikes -50)
   //    into Fire/Cold/LightningExposure MAX so only the strongest source applies and Boss -50% ExposureEffectOnSelf scales them!
-  // 2. Neutralize Support: Potent Exposure if it came from a skill group with no enabled active skill.
-  // 3. Apply Blasphemy's `-(50 - floor((lv - 1) / 2))%` less Curse Effect to PoE 2 curses socketed with Blasphemy.
+  // 2. Apply Blasphemy's `-(50 - floor((lv - 1) / 2))%` less Curse Effect to PoE 2 curses socketed with Blasphemy.
   if (build.game === 'poe2') {
     const exposureSkillSources = new Map<string, Set<'Fire' | 'Cold' | 'Lightning'>>();
     const poe2CurseScalingBySource = new Map<string, { multiplier: number; baseMods: NonNullable<GemDefinition['compiledMods']>; relative?: boolean }>();
-    let hasLinkedPotentExposure = false;
-    let hasUnlinkedPotentExposure = false;
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
       if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
@@ -1648,11 +1685,6 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         .filter((g) => g.enabled)
         .map((g) => ({ inst: g, def: getGemById('poe2', g.gemId) }))
         .filter((x): x is { inst: typeof grp.gems[number]; def: NonNullable<ReturnType<typeof getGemById>> } => Boolean(x.def));
-      const hasActiveInGroup = enabledDefs.some((x) => x.def.category === 'active');
-      if (enabledDefs.some((x) => x.def.name.en.trim().toLowerCase() === 'potent exposure')) {
-        if (hasActiveInGroup) hasLinkedPotentExposure = true;
-        else hasUnlinkedPotentExposure = true;
-      }
       const blasphemyGem = enabledDefs.find((x) => x.def.id === 'poe2_blasphemy');
       // Collect PoE 2 curse-effect support gems (e.g. Heightened Curse +25% CurseEffect) not handled by clusterAndReservation
       let groupExtraCurseInc = 0;
@@ -1720,15 +1752,6 @@ export function runCalcSetup(build: Build): CalcSetupResult {
             });
           }
         }
-      }
-    }
-    if (hasUnlinkedPotentExposure && !hasLinkedPotentExposure) {
-      const peSources = auraEnemyDb
-        .calcStat('ExposureEffect')
-        .sources.filter((s) => s.type === 'INC' && s.source === 'Support: Potent Exposure');
-      const peSum = peSources.reduce((acc, s) => acc + (typeof s.value === 'number' ? s.value : 0), 0);
-      if (peSum > 0) {
-        auraEnemyDb.addMod({ name: 'ExposureEffect', type: 'INC', value: -peSum, flags: 0, keywordFlags: 0, source: 'Unlinked Potent Exposure Guard' });
       }
     }
     for (const el of ['Fire', 'Cold', 'Lightning'] as const) {

@@ -21,7 +21,7 @@ import {
 } from './offenceCostAndScaling.js';
 import { computeOffenceCriticalHit } from './offenceCritAndMitigation.js';
 import { buildOffenceBreakdowns } from './offenceBreakdown.js';
-import { poe2FlaskMaxCharges, poe2FlaskResource } from './poe2/poe2GuardAndFlasks.js';
+import { poe2FlaskFitsSlot, poe2FlaskMaxCharges, poe2FlaskResource } from './poe2/poe2GuardAndFlasks.js';
 import { applyPoe2HitConditions } from './poe2/hitConditions.js';
 import { computeOffenceBaseDamage } from './offenceWeaponAndBaseDamage.js';
 import { computeSkillCadence } from './trapMineTotemOffence.js';
@@ -360,6 +360,12 @@ export function computeGroupOffence(
     primePoe2ChaosDebuffs(skillDb, groupEnemyDb, baseBuses.enemyDb, activeDef.id);
     // ActorCondition tags (e.g. Corrupted Cry's penalty against Uniques) query
     // the enemy actor directly, independently of player condition aliases.
+    const enemyCtx = groupEnemyDb.getEvalContext();
+    groupEnemyDb.setEvalContext({ ...enemyCtx, actorConditions: { ...enemyCtx.actorConditions, enemy: enemyCtx.conditions } });
+    if (groupEnemyDb.flag('Condition:Blinded') && !groupEnemyDb.flag('CannotBeBlinded')) {
+      groupEnemyDb.setCondition('Blinded', true);
+      skillDb.setCondition('EnemyBlinded', true);
+    }
     const ctx = skillDb.getEvalContext();
     skillDb.setEvalContext({ ...ctx, actorConditions: {
       ...ctx.actorConditions, enemy: groupEnemyDb.getEvalContext().conditions,
@@ -1078,7 +1084,7 @@ export function computeGroupOffence(
       for (const slot of ['Flask 1', 'Flask 2'] as const) {
         const id = build.equipped[slot];
         const flask = id ? build.items[id] : undefined;
-        if (!flask || poe2FlaskResource(flask) !== resource) continue;
+        if (!flask || poe2FlaskResource(flask) !== resource || !poe2FlaskFitsSlot(build, slot, flask)) continue;
         consumed += Math.floor(poe2FlaskMaxCharges(flask) * percent / 100);
       }
       skillDb.setMultiplier(`${resource}FlaskChargeConsumed`, consumed);
@@ -2352,8 +2358,8 @@ export function computeGroupOffence(
       }
     }
   }
-  // PoE 2 Exposure (`CalcPerform.lua:3478-3509`): take the SINGLE strongest Fire/Cold/LightningExposure source
-  // (never sum stacking sources like Primal Strikes 50 + Lightning Exposure Support 20!), then scale by ExposureEffect & boss -50% ExposureEffectOnSelf.
+  // PoE 2 CalcPerform scales each Exposure by its source's effect and the enemy's
+  // ExposureEffectOnSelf, then takes the strongest result for each element.
   // Also normalize raw Fire/Cold/LightningResist BASE < 0 injected directly by main-skill Exposure gems (e.g. Frost Bomb as main skill!).
   if (build.game === 'poe2' && (activeNameLower === 'frost bomb' || activeNameLower === 'primal strikes')) {
     const els: ReadonlyArray<'Fire' | 'Cold' | 'Lightning'> = ['Fire', 'Cold', 'Lightning'];
@@ -2370,22 +2376,26 @@ export function computeGroupOffence(
   }
   const resolvePoe2Exposure = (el: 'Fire' | 'Cold' | 'Lightning'): number => {
     if (build.game !== 'poe2') return 0;
-    const expSources = groupEnemyDb.calcStat(`${el}Exposure`).sources;
-    let rawExp = Math.max(0, groupEnemyDb.max(`${el}Exposure`) ?? 0);
-    for (const s of expSources) {
-      if ((s.type === 'BASE' || s.type === 'MAX') && typeof s.value === 'number' && s.value > rawExp) {
-        rawExp = s.value;
+    const stat = el + 'Exposure';
+    const extra = groupEnemyDb.sum('BASE', ['ExtraExposure', 'Extra' + stat]) +
+      skillDb.sum('BASE', ['ExtraExposure', 'Extra' + stat]);
+    const globalEffect = baseBuses.playerDb.sum('INC', ['ExposureEffect', stat + 'Effect']) +
+      groupEnemyDb.sum('INC', ['ExposureEffect', stat + 'Effect']);
+    const penalty = groupEnemyDb.more('ExposureEffectOnSelf');
+    let strongest = 0;
+    for (const [name, mods] of groupEnemyDb.entriesByPrefix(stat)) {
+      if (name !== stat) continue;
+      for (const mod of mods) {
+        if ((mod.type !== 'BASE' && mod.type !== 'MAX') || typeof mod.value !== 'number') continue;
+        const evaluated = evaluateModTags(mod, groupEnemyDb.getEvalContext());
+        if (!evaluated.active) continue;
+        const base = applyModTagEval(mod.value, evaluated);
+        const source = mod.source.replace(/^(?:Skill|Support|Aura\/Buff):\s*/, '').replace(/\s*\(Lv\.\d+\)$/, '');
+        const effect = globalEffect + (groupEnemyDb.max(stat + 'Effect:' + source) ?? 0);
+        if (base > 0) strongest = Math.max(strongest, Math.floor((base + extra) * (1 + effect / 100) * penalty + 1e-9));
       }
     }
-    if (rawExp <= 0) return 0;
-    const extraExp =
-      groupEnemyDb.sum('BASE', ['ExtraExposure', `Extra${el}Exposure`]) +
-      skillDb.sum('BASE', ['ExtraExposure', `Extra${el}Exposure`]);
-    const expEffInc =
-      skillDb.sum('INC', ['ExposureEffect', `${el}ExposureEffect`]) +
-      groupEnemyDb.sum('INC', ['ExposureEffect', `${el}ExposureEffect`]);
-    const expOnSelfMore = groupEnemyDb.more('ExposureEffectOnSelf');
-    return Math.floor((rawExp + extraExp) * Math.max(0, 1 + expEffInc / 100) * expOnSelfMore + 1e-9);
+    return strongest;
   };
   const poe2FireExp = resolvePoe2Exposure('Fire');
   const poe2ColdExp = resolvePoe2Exposure('Cold');
@@ -3310,6 +3320,7 @@ export function computeGroupOffence(
     (effectiveSkillTypeSet.has('createsgascloud') || activeSkillData?.poisonsWithoutHit ||
       activeSkillData?.poisonDurationIsSkillDuration);
   const showAverage =
+    activeDef.id !== 'poe2_infernalstep' &&
     !hollowFormChannel && !sustainedFocus && !sustainedResonance &&
     !pureNonHitDotPoe2 && !poisonWithoutHitPoe2 &&
     (Boolean(activeSkillData?.showAverage) || warcryMaxHitShowAvg) &&

@@ -549,7 +549,7 @@ export interface EnemyDebuffConfig {
   enemyFireExposure?: boolean;
   enemyColdExposure?: boolean;
   enemyLightningExposure?: boolean;
-  /** Base exposure penalty magnitude (default 10 in PoE 1, 20 in PoE 2). */
+  /** Base exposure penalty magnitude (default 10 in PoE 1, 30 in PoE 2). */
   baseExposurePct?: number;
   /** Extra exposure magnitude (e.g. Elementalist Mastermind of Discord +25). */
   extraExposurePct?: number;
@@ -621,7 +621,7 @@ export function applyEnemyDebuffsToEnemyDb(enemyDb: ModDB, cfg: EnemyDebuffConfi
       source: 'Unnerved',
     });
   }
-  const exposurePenalty = -((cfg.baseExposurePct ?? (game === 'poe2' ? 20 : 10)) + (cfg.extraExposurePct ?? 0));
+  const exposurePenalty = -((cfg.baseExposurePct ?? (game === 'poe2' ? 30 : 10)) + (cfg.extraExposurePct ?? 0));
   if (cfg.enemyFireExposure) {
     enemyDb.addMod({ name: 'FireResist', type: 'BASE', value: exposurePenalty, flags: 0, keywordFlags: 0, source: 'Fire Exposure' });
   }

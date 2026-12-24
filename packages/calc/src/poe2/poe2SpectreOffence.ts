@@ -403,6 +403,13 @@ export function applyPoe2SpectreCombatMods(
   }
 }
 
+export const SKITTERING_STONE = {
+  life: 1.5, armour: 0.6, fireResist: 30, coldResist: 0, lightningResist: 0, chaosResist: 0,
+  damage: 1, damageSpread: 0.2, attackTime: 0.67, attackRange: 10, accuracy: 1, critChance: 5,
+  baseDamageIgnoresAttackSpeed: true, limit: 'ActiveSkitteringStoneLimit', stunDuration: 2.444,
+  skillList: ['MeleeAtAnimationSpeed'], minionSkillTypes: ['Attack', 'Hit', 'Area', 'Physical', 'Strike'],
+} as const;
+
 /** Selected monster identity takes precedence over the summoning gem's default actor. */
 export function resolvePoe2MinionProfile(
   gem: Poe2MinionGemHint | undefined,
@@ -422,6 +429,19 @@ export function resolvePoe2MinionProfile(
   }
 
   const level = clamp(Math.floor(effectiveLevel), 1, 40);
+  const stoneId = gem?.gemId ?? '';
+  if (/^poe2_(?:skitteringstonesupport(?:two)?|triggeredskitteringstone(?:onslam)?(?:player)?(?:two)?)$/i.test(stoneId)) {
+    const stone = SKITTERING_STONE;
+    // The animation sets the attack interval, but does not scale the base weapon damage.
+    const damage = Math.floor(poe2MinionDamageAtLevel(level)) * stone.damage;
+    return {
+      ...stone, physicalMin: Math.floor(damage * (1 - stone.damageSpread)),
+      physicalMax: Math.floor(damage * (1 + stone.damageSpread)),
+      attacksPerSecond: 1 / stone.attackTime, critMultiplier: 200, baseLevel: level,
+      limitStat: stone.limit, baseLimit: /two|onslam/i.test(stoneId) ? 12 : 8,
+      modFlags: ModFlag.Attack | ModFlag.Hit | ModFlag.Melee,
+    };
+  }
   const water = gem?.gemId === 'poe2_ascendancysummonwaterdjinn';
   const sand = gem?.gemId === 'poe2_ascendancysummonsanddjinn';
   const stormMage = gem?.gemId === 'poe2_skeletalstormmage';

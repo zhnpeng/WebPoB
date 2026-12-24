@@ -1,10 +1,11 @@
 import { isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
 import type { Build, EquipmentSlotId, GameId, Item, Mod } from '@webpob/core';
+import { getBaseItemStats } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import type { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { resolveItemEffectiveStats } from './localItem.js';
-import { isPoe2LocalFlaskRecovery, poe2FlaskResource } from './poe2/poe2GuardAndFlasks.js';
+import { isPoe2LocalFlaskRecovery, poe2FlaskFitsSlot, poe2FlaskResource } from './poe2/poe2GuardAndFlasks.js';
 
 /**
  * Extra equipment socket slots beyond standard `EquipmentSlotId`:
@@ -479,6 +480,7 @@ export function evaluateActiveFlasks(
     const item = build.items[itemId];
     if (!item) continue;
 
+    if (build.game === 'poe2' && !poe2FlaskFitsSlot(build, slot, item)) continue;
     const autoActivatedByMageblood = magebloodActiveSet.has(slot);
     let isActive = autoActivatedByMageblood || Boolean(build.activeFlaskSlots?.[slot]);
     if (build.game === 'poe2' && extraOptions?.cannotUseLifeFlasks && poe2FlaskResource(item) === 'Life') {
@@ -1320,10 +1322,9 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
           parentItem.sockets ||
           parentItem.rawText?.match(/^Sockets:\s*(.+)$/im)?.[1] ||
           '';
-        if (socketStr || parentItem.jewelSocketCount !== undefined) {
-          const jewelSocketCount = parentItem.jewelSocketCount ?? (socketStr.match(/J/gi) ?? []).length;
-          if (socketIdx > jewelSocketCount) continue;
-        }
+        const jewelSocketCount = parentItem.jewelSocketCount ?? ((socketStr.match(/J/gi) ?? []).length ||
+          getBaseItemStats(parentItem.baseName, 0, build.game, parentItem)?.jewelSocketLimit || 0);
+        if (socketIdx > jewelSocketCount) continue;
       }
       const effectPct = extractSocketedAbyssalJewelEffectPct(parentItem);
       const effectMult = 1 + effectPct / 100;

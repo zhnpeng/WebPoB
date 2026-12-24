@@ -30,6 +30,7 @@ import {
   type WatchersEyeEvaluatedLine,
 } from './auraAndBuffRuntime.js';
 import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { enduringLegacy, supportsBanner } from './poe2/bannerSupports.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
@@ -760,21 +761,25 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         ? playerDb.sum('INC', `SkillReservationInc:${baseAuraNameLower}`)
         : 0);
 
+    const bannerGroup = build.game === 'poe2' && supportsBanner(def)
+      ? build.skills.find(group => group.enabled && group.gems.includes(gemInst)) : undefined;
+    const legacy = bannerGroup && enduringLegacy(bannerGroup, playerDb);
+    const auraEffect = (inc: number) => legacy ? (100 + inc) * (100 + legacy.auraMore) / 100 - 100 : inc;
     const auraEffectPctForPlayer = isAura
-      ? baseAuraEffectPct +
+      ? auraEffect(baseAuraEffectPct +
         selfOnlyAuraEffectPct +
         cand.arroganceEffectPct +
         cand.blessingEffectPct +
         bannerAuraEffInc +
-        skillSpecificEffectPct
+        skillSpecificEffectPct)
       : 0;
     const auraEffectPctForMinions = isAura
-      ? baseAuraEffectPct +
+      ? auraEffect(baseAuraEffectPct +
         cand.generosityEffectPct +
         cand.arroganceEffectPct +
         cand.blessingEffectPct +
         bannerAuraEffInc +
-        skillSpecificEffectPct
+        skillSpecificEffectPct)
       : 0;
 
     // Reservation calculation (Generosity & The Hand of Phrecia STILL reserve Mana/Life!)
@@ -1179,7 +1184,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       }
     } else {
       if (appliesToPlayer) {
-        if (isAura && (auraEffectPctForPlayer > 0 || supremeEgoMoreMult !== 1)) {
+        if (isAura && (auraEffectPctForPlayer > 0 || legacy || supremeEgoMoreMult !== 1)) {
           const totalMult = (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult;
           playerMods = scaleNumericMods(parsedBaseMods, totalMult, true);
         } else if (isCurseOrMark && baseCurseEffectPct + skillSpecificCurseEffectPct > 0) {
@@ -1198,7 +1203,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         const minionSource = `${sourceLabel} [Minion Aura]`;
         const baseMinionMods = parsedBaseMods.map((m) => ({ ...m, source: minionSource }));
         minionMods =
-          auraEffectPctForMinions > 0
+          auraEffectPctForMinions > 0 || legacy
             ? scaleNumericMods(baseMinionMods, 1 + auraEffectPctForMinions / 100, true)
             : baseMinionMods;
         minionDb.addMods(minionMods);

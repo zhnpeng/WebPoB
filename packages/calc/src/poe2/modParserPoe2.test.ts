@@ -1723,6 +1723,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           value: 5,
           flags: ModFlag.Spell,
         }),
+        expect.objectContaining({ name: 'ApplyCriticalWeakness', type: 'FLAG', value: true }),
       ]);
       expect(parseModLine('25% chance to Intimidate Enemies for 4 seconds on Hit', 'Item')).toEqual([
         expect.objectContaining({ name: 'ChanceToIntimidateOnHit', type: 'BASE', value: 25 }),

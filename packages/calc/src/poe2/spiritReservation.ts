@@ -6,6 +6,7 @@ import {
   type Build, type GemDefinition, type GemInstance, type SkillGroup,
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
+import { enduringLegacy, isEnduringLegacy, supportsBanner } from './bannerSupports.js';
 import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getSelectedPassiveVariantEffect, getTreeForGame } from '@webpob/data';
 import { CHOSEN_SKILL_WARD_RULE } from './modParserPoe2.js';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
@@ -246,6 +247,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
   let lifePercent = 0;
   for (const group of build.skills) {
     if (!group.enabled) continue;
+    const legacy = enduringLegacy(group, db);
     const supports = group.gems.flatMap(instance => {
       const gem = instance.enabled && getGemById('poe2', instance.gemId);
       return gem && gem.category === 'support' ? [{ gem, instance }] : [];
@@ -255,6 +257,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const effectiveGemId = resolveBoundPoe2SummonGemId(gem) ?? gem.gemId;
       const def = getGemById('poe2', effectiveGemId) ?? getGemById('poe2', gem.gemId);
       if (!def || def.category !== 'active') continue;
+      if (legacy && supportsBanner(def)) continue;
       const types = new Set(def.skillTypes ?? []);
       // The gem catalog encodes Remnant skills as GeneratesRemnants and a remnant tag.
       if (types.has('GeneratesRemnants') || def.tags.includes('remnant')) types.add('Remnant');
@@ -333,7 +336,16 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       if (companion && !freeBase) { baseFlat = 0; basePercent = monster!.companion!; }
       if (spectre && !freeBase) baseFlat = monster!.spectre!;
       if (totem && !chosenNoBaseReservation) baseFlat = db.sum('BASE', 'TotemSpiritReservation');
-      if (types.has('IsBlasphemy') && !chosenNoBaseReservation) {
+      // A zero-cost aura can inherit the generic 30 Spirit default from older catalogs.
+      if (def.id === 'poe2_ezomytestandard') baseFlat = 0;
+      if (isEnduringLegacy(def) && !chosenNoBaseReservation) {
+        const banners = group.gems.filter(other => {
+          const banner = other.enabled && getGemById('poe2', other.gemId);
+          return banner && supportsBanner(banner);
+        });
+        baseFlat = Number(skillData.enduringLegacyReservationFlatSpirit ?? 60) * banners.length;
+      }
+      if (types.has('IsBlasphemy') && def.id !== 'poe2_ezomytestandard' && !chosenNoBaseReservation) {
         baseFlat = 60 * group.gems.filter(g => g.enabled && getGemById('poe2', g.gemId)?.category === 'active' && getGemById('poe2', g.gemId)?.tags.includes('curse') &&
           !getGemById('poe2', g.gemId)?.tags.includes('mark')).length;
       }
