@@ -1,5 +1,5 @@
 import type { Build, Item, PassiveTreeData } from '@webpob/core';
-import { getJewelRadiusPx, resolveActiveAlternateClassStartIds } from '@webpob/calc';
+import { resolveEntwinedRealitiesRadiusPx, resolveActiveAlternateClassStartIds } from '@webpob/calc';
 import { areNodeUnlockConstraintsMet, resolvePassiveUnlockSet } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveJewelRadiusSpec, type JewelRadiusSpec } from './jewelRadius';
@@ -9,16 +9,16 @@ const JUMP_JEWEL_NAME_RE =
 const JUMP_JEWEL_MOD_RE = /can be Allocated without being connected/i;
 const REMOTE_KEYSTONE_MOD_RE =
   /(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i;
-const ENTWINED_REALITIES_MOD_RE =
-  /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected/i;
 
-function isJumpCapableJewel(item: Item): { capable: boolean; allowKeystones: boolean; isRemoteKeystone: boolean } {
+function isJumpCapableJewel(item: Item, game: Build['game']): { capable: boolean; allowKeystones: boolean; isRemoteKeystone: boolean } {
   const lines = [...item.implicits, ...item.explicits, item.rawText ?? '']
     .map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '')))
     .join('\n');
   const isRemoteKeystone =
     REMOTE_KEYSTONE_MOD_RE.test(lines) || /^(From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有|Impossible Escape)$/i.test(item.name);
-  const capable = JUMP_JEWEL_NAME_RE.test(item.name) || JUMP_JEWEL_MOD_RE.test(lines);
+  // An Entwined grant on a jewel creates keystone discs only, never a disc at its socket.
+  const capable = JUMP_JEWEL_NAME_RE.test(item.name) || lines.split('\n').some(line =>
+    JUMP_JEWEL_MOD_RE.test(line) && (game !== 'poe2' || !/Radius of allocated Keystone Passive Skills/i.test(line)));
   // Thread of Hope and Controlled Metamorphosis allow passives inside their ring; remote keystone jewels
   // (From Nothing / Impossible Escape) and Non-Keystone rules do not grant the center Keystone itself.
   const allowKeystones =
@@ -49,19 +49,7 @@ export function hasEntwinedRealitiesAllocated(
   tree: PassiveTreeData,
   allocatedSet?: ReadonlySet<number>,
 ): boolean {
-  if (build.game !== 'poe2') return false;
-  const effective = getEffectiveAllocatedSet(build, allocatedSet);
-  for (const id of effective) {
-    const node = tree.nodes[id];
-    if (!node) continue;
-    if (
-      node.name.en === 'Entwined Realities' ||
-      node.stats.some((stat) => ENTWINED_REALITIES_MOD_RE.test(stat))
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return resolveEntwinedRealitiesRadiusPx(build, tree, getEffectiveAllocatedSet(build, allocatedSet)) > 0;
 }
 
 /**
@@ -96,8 +84,8 @@ export function resolveEntwinedRealitiesRings(
   allocatedSet?: ReadonlySet<number>,
 ): Array<JewelRadiusSpec & { nodeId: number }> {
   const effective = getEffectiveAllocatedSet(build, allocatedSet);
-  if (!hasEntwinedRealitiesAllocated(build, tree, effective)) return [];
-  const outerRadius = getJewelRadiusPx('Medium', 'poe2', tree.version);
+  const outerRadius = resolveEntwinedRealitiesRadiusPx(build, tree, effective);
+  if (!outerRadius) return [];
   const rings: Array<JewelRadiusSpec & { nodeId: number }> = [];
   for (const id of effective) {
     const ks = tree.nodes[id];
@@ -129,7 +117,7 @@ export function resolveEntwinedRealitiesRings(
  * Covers:
  * - Jump-capable socketed jewels (`From Nothing`, `Controlled Metamorphosis`, `Thread of Hope`,
  *   `Intuitive Leap`, `Impossible Escape`, or any jewel with `can be Allocated without being connected`)
- * - PoE 2 Oracle `Entwined Realities` (non-Keystone passives in Medium Radius of allocated Keystones)
+ * - PoE 2 Oracle `Entwined Realities` (non-Keystone passives in range of allocated Keystones)
  * - PoE 2 Oracle `The Unseen Path` (unconnected / hidden non-ascendancy passives)
  */
 function isJumpAuthorizedNode(
@@ -154,7 +142,7 @@ function isJumpAuthorizedNode(
     const socketNode = tree.nodes[socketNodeId];
     const item = build.items[itemId];
     if (!socketNode || !item) continue;
-    const jump = isJumpCapableJewel(item);
+    const jump = isJumpCapableJewel(item, build.game);
     if (!jump.capable) continue;
     if (build.game === 'poe2') {
       const key = /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i.test(item.name) ? 'From Nothing' : /^(?:Controlled Metamorphosis|可控变形|可控變形)$/i.test(item.name) ? 'Controlled Metamorphosis' : '';
@@ -168,13 +156,14 @@ function isJumpAuthorizedNode(
     if (spec.affectedNodeIds.includes(nodeId)) return true;
   }
 
-  // 2. PoE 2 Oracle ascendancy: Entwined Realities (Medium Radius of any allocated Keystone)
-  if (target.kind !== 'keystone' && hasEntwinedRealitiesAllocated(build, tree, effective)) {
-    const mediumRadius = getJewelRadiusPx('Medium', 'poe2', tree.version);
+  // 2. PoE 2 Oracle ascendancy: Entwined Realities
+  const radius = target.kind !== 'keystone' && !target.isClassOptionShadow
+    ? resolveEntwinedRealitiesRadiusPx(build, tree, effective) : 0;
+  if (radius) {
     for (const id of effective) {
       const ks = tree.nodes[id];
       if (!ks || ks.kind !== 'keystone' || ks.ascendancyId) continue;
-      if (Math.hypot(target.x - ks.x, target.y - ks.y) <= mediumRadius) {
+      if (Math.hypot(target.x - ks.x, target.y - ks.y) <= radius) {
         return true;
       }
     }

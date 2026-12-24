@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { createEmptyBuild, hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
-import { getJewelRadiusPx, getPoe2JewelRadiusBounds } from '@webpob/calc';
+import { getJewelRadiusPx, getPoe2JewelRadiusBounds, resolveActiveTreeReachability } from '@webpob/calc';
 import { formatItemToPobText } from '@webpob/codec';
 import {
   getPoe1ThreadOfHopeRingBounds,
@@ -211,8 +211,8 @@ for (const tree of trees) {
       expect(result).toHaveLength(1);
       const ring = result[0]!;
       expect(ring.nodeId).toBe(56349);
-      expect(ring.outerRadius).toBe(current ? 966 : 1380);
-      expect(ring.outerRadius).toBe(getJewelRadiusPx('Medium', 'poe2', tree.version));
+      expect(ring.outerRadius).toBe(current ? 1260 : 1380);
+      expect(ring.outerRadius).toBe(getJewelRadiusPx(current ? 'Very Large' : 'Medium', 'poe2', tree.version));
       const center = tree.nodes[56349]!;
       expect([ring.centerX, ring.centerY]).toEqual([center.x, center.y]);
       const expected = Object.values(tree.nodes).filter(node => eligible(node) && node.kind !== 'keystone' &&
@@ -221,9 +221,42 @@ for (const tree of trees) {
       expect(ring.affectedNodeIds).toEqual(expected);
       expect(Object.values(tree.nodes).filter(node => canAllocateDisconnectedNode(build, tree, node.id))
         .map(node => node.id)).toEqual(expected);
+
+      // Preserve shipped coordinates but isolate every target so graph paths cannot mask a bad jump.
+      const start = tree.classStartNodeIds[build.classId]!;
+      const isolated: PassiveTreeData = { ...tree, nodes: Object.fromEntries(Object.values(tree.nodes).map(node =>
+        [node.id, { ...node, adjacent: node.id === start ? [32905, center.id] : [] }])) };
+      const targets = Object.values(tree.nodes).filter(eligible);
+      build.tree.allocatedNodeIds = [start, 32905, ...targets.map(node => node.id)];
+      const { reachable } = resolveActiveTreeReachability(build, isolated);
+      expect(targets.filter(node => node.id !== center.id && reachable.has(node.id)).map(node => node.id)).toEqual(expected);
+      if (current) {
+        const distance = (node: PassiveNode) => Math.hypot(node.x - center.x, node.y - center.y);
+        expect(targets.some(node => distance(node) > 966 && distance(node) <= 1260 && reachable.has(node.id))).toBe(true);
+        expect(targets.some(node => distance(node) > 1260 && reachable.has(node.id))).toBe(false);
+      }
     });
   });
 }
+
+it('applies an explicit Medium jewel grant only around allocated keystones on 1_0', () => {
+  const build = createEmptyBuild('poe2');
+  const tree = trees[0]!;
+  const center = tree.nodes[56349]!;
+  const origin = socket(tree);
+  const item = jewel('Synthetic', {
+    explicits: ['Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree'],
+  });
+  build.items[item.id] = item;
+  build.tree.allocatedNodeIds = [center.id, origin.id];
+  build.tree.socketedJewels = { [origin.id]: item.id };
+  const [ring] = resolveEntwinedRealitiesRings(build, tree);
+  expect(ring).toMatchObject({ outerRadius: 966, nodeId: center.id });
+  const nearSocket = Object.values(tree.nodes).find(node => eligible(node) && node.kind !== 'keystone' &&
+    Math.hypot(node.x - origin.x, node.y - origin.y) < 840 && Math.hypot(node.x - center.x, node.y - center.y) > 966)!;
+  expect(canAllocateDisconnectedNode(build, tree, nearSocket.id)).toBe(false);
+  expect(canAllocateDisconnectedNode(build, tree, ring!.affectedNodeIds[0]!)).toBe(true);
+});
 
 describe('PoE 1 radius non-regression through shared geometry', () => {
   const modern = loadTree('poe1', '3_30');

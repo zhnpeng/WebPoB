@@ -207,7 +207,7 @@ describe('regular and special jewels on the shipped 1_0 tree', () => {
       new Set([historicalSocket.id]), { game: 'poe2' }).details[0]?.radiusPx).toBe(1800);
   });
 
-  it('Oracle Entwined Realities grants Medium jump reach only within 966px of allocated keystones', () => {
+  it('Oracle Entwined Realities grants Very Large jump reach within 1260px of allocated keystones', () => {
     const build = rootedBuild(tree, jewel('Synthetic'), 7960, 'Druid');
     build.ascendancyId = 'Oracle';
     const oracleStart = getAscendancyStartNodeId(tree, 'Oracle')!;
@@ -221,10 +221,10 @@ describe('regular and special jewels on the shipped 1_0 tree', () => {
     const baseline = new Set(build.tree.allocatedNodeIds);
     const allocatedKeystones = [...baseline].map(id => tree.nodes[id]!).filter(n => n.kind === 'keystone');
     const isolated = (n: PassiveNode) => n.kind !== 'keystone' && !baseline.has(n.id) && !n.adjacent.some(id => baseline.has(id));
-    const inside = findNode(tree, n => isolated(n) && distance(n, center) <= 966);
+    const inside = findNode(tree, n => isolated(n) && distance(n, center) > 966 && distance(n, center) <= 1260);
     const outside = findNode(tree, n => isolated(n) && !n.adjacent.includes(inside.id)
-      && distance(n, center) > 966 && distance(n, center) <= 1380
-      && allocatedKeystones.every(ks => distance(n, ks) > 966));
+      && distance(n, center) > 1260 && distance(n, center) <= 1380
+      && allocatedKeystones.every(ks => distance(n, ks) > 1260));
     build.tree.allocatedNodeIds.push(inside.id, outside.id);
     const reachable = resolveActiveTreeReachability(build, tree).reachable;
     expect(reachable.has(32905)).toBe(true);

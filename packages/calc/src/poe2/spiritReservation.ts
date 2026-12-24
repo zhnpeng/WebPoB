@@ -6,7 +6,8 @@ import {
   type Build, type GemDefinition, type GemInstance, type SkillGroup,
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
-import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getTreeForGame } from '@webpob/data';
+import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getSelectedPassiveVariantEffect, getTreeForGame } from '@webpob/data';
+import { CHOSEN_SKILL_WARD_RULE } from './modParserPoe2.js';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
@@ -217,8 +218,25 @@ export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: Ge
   return undefined;
 }
 
+/** Cadigan's chosen skill is the grant on the selected passive effect, independent of the main skill. */
+function chosenWardSkill(build: Build): string | undefined {
+  const tree = getTreeForGame('poe2', build.tree.treeVersion);
+  for (const id of [...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]) {
+    const node = tree.nodes[id];
+    if (node?.ascendancyId && node.ascendancyId !== build.ascendancyId) continue;
+    const variant = getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[id]);
+    const stats = variant?.stats ?? build.tree.nodeOverrides?.[id]?.stats;
+    if (!stats?.some(line => CHOSEN_SKILL_WARD_RULE.test(line))) continue;
+    for (const line of stats) {
+      const grant = /^Grants Skill:\s*(?:Level \d+ )?(.+)$/i.exec(line);
+      if (grant) return grant[1]!.trim().toLowerCase();
+    }
+  }
+}
+
 /** PoB2 CalcDefence.doActorLifeManaSpiritReservation, evaluated after the final pool is known. */
 export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: number) {
+  const chosenSkill = chosenWardSkill(build);
   const augments = countPoe2EquipmentAugments(getActiveEquippedItems(build).map(({ item }) => item));
   db.setMultiplier('IdolsInEquipment', augments.idols);
   db.setMultiplier('NonIdolAugmentsInEquipment', augments.nonIdols);
@@ -259,6 +277,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       if (!relevant) continue;
       const skillDb = db.clone();
       skillDb.setEvalContext({ ...db.getEvalContext(), skillTypes: Object.fromEntries([...types].map(type => [type, true])) });
+      if (chosenSkill) skillDb.setCondition('ChosenSkill', def.name.en.toLowerCase() === chosenSkill);
       const item = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
       const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
       const bonus = resolveGemBonuses(def, db, rules);
@@ -306,14 +325,14 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       if (reservationData.minionFreeSpiritCount === undefined) inject(baseMods?.filter(m => m.name === 'MinionFreeSpiritCount'));
       const defaultCount = gem.fromItem || group.source?.startsWith('Item:') || skillData.requiresItemSource
         ? grantedMinionDefault(def, level) : undefined;
-      const freeBase = gem.noReservation === true || gem.spiritReservationOverride === 0 ||
+      const freeBase = skillDb.flag('SkillHasNoBaseReservation') || gem.noReservation === true || gem.spiritReservationOverride === 0 ||
         gem.noReservation === undefined && defaultCount === undefined && Boolean(gem.fromItem || group.source?.startsWith('Item:'));
       let baseFlat = freeBase ? 0 : (gem.spiritReservationOverride ?? Number(reservationData.spiritReservationFlat ?? skillData.spiritReservationFlat ?? def.spiritReservation ?? 0));
       let basePercent = freeBase ? 0 : Number(skillData.spiritReservationPercent ?? 0);
       if (companion && !freeBase) { baseFlat = 0; basePercent = monster!.companion!; }
       if (spectre && !freeBase) baseFlat = monster!.spectre!;
-      if (totem) baseFlat = db.sum('BASE', 'TotemSpiritReservation');
-      if (types.has('IsBlasphemy')) {
+      if (totem && !freeBase) baseFlat = db.sum('BASE', 'TotemSpiritReservation');
+      if (types.has('IsBlasphemy') && !freeBase) {
         baseFlat = 60 * group.gems.filter(g => g.enabled && getGemById('poe2', g.gemId)?.category === 'active' && getGemById('poe2', g.gemId)?.tags.includes('curse') &&
           !getGemById('poe2', g.gemId)?.tags.includes('mark')).length;
       }

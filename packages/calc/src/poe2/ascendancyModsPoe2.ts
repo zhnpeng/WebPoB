@@ -161,6 +161,14 @@ export function applyPoe2PreStatAscendancies(
   connectedNotableCount?: number,
   allEnabledSupportColors?: AscendancySupportColors,
 ): void {
+  // Maximum one Coin buff, independent of Titan's small-passive effect.
+  if (db.flag('HasProsperoHulkingForm')) {
+    const source = "Prospero's Coin: Hulking Form";
+    addMod(db, 'Life', 'INC', 7, source);
+    addMod(db, 'DamageGainAsPhysical', 'BASE', 10, source);
+    addMod(db, 'AreaOfEffect', 'INC', 10, source, ModFlag.Attack);
+  }
+
   // --- PoE 2 Invoker ---
   const leadMe = nodes.get('lead me through grace...');
   if (leadMe) {

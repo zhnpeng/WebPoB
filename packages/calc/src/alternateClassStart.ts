@@ -192,6 +192,74 @@ export function createPoe2SplitPersonalityItem(
   };
 }
 
+const linesFor = (item: Item) => {
+  const parsed = [...item.implicits, ...item.explicits];
+  const raw = item.rawText?.split(/\r?\n/) ?? [];
+  const selectedVariant = item.variant ?? item.selectedVariant;
+  const lines = parsed.length
+    ? parsed
+    : raw.filter((line) => {
+        const variants = /\{variant:([\d,\s]+)\}/i.exec(line);
+        return (
+          !variants ||
+          (selectedVariant !== undefined &&
+            variants[1]!.split(',').some((value) => Number(value.trim()) === selectedVariant))
+        );
+      });
+  return lines.map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '').trim()));
+};
+
+const ENTWINED_RADIUS = /Non-Keystone Passive Skills in (Small|Medium|Large|Very Large|Massive) Radius of allocated Keystone Passive Skills can be Allocated/i;
+const ENTWINED_LABELS: readonly JewelRadiusLabel[] = ['Small', 'Medium', 'Large', 'Very Large', 'Massive'];
+
+/** The canvas passes its supported set and the calculator passes its current reachable frontier. */
+export function resolveEntwinedRealitiesRadiusPx(
+  build: Build,
+  tree: PassiveTreeData,
+  allocated: ReadonlySet<number>,
+  allowedSockets?: ReadonlySet<number>,
+): number {
+  if (build.game !== 'poe2') return 0;
+  let radius = 0;
+  const include = (stats: readonly string[], official = false) => {
+    // 1.0.1 changed Oracle's grant before the 1_0 tree export caught up.
+    if (official && tree.version.startsWith('1_')) {
+      radius = Math.max(radius, getPoe2JewelRadiusPx('Very Large', tree.version));
+      return;
+    }
+    let found = false;
+    for (const line of stats) {
+      const match = ENTWINED_RADIUS.exec(line);
+      if (!match) continue;
+      found = true;
+      const label = ENTWINED_LABELS.find(l => l.toLowerCase() === match[1]!.toLowerCase());
+      radius = Math.max(radius, getPoe2JewelRadiusPx(label ?? 'Medium', tree.version));
+    }
+    if (official && !found) radius = Math.max(radius, getPoe2JewelRadiusPx('Medium', tree.version));
+  };
+  for (const id of allocated) {
+    const node = tree.nodes[id];
+    if (!node) continue;
+    const variant = getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[id]);
+    include(variant?.stats ?? build.tree.nodeOverrides?.[id]?.stats ?? node.stats, node.name.en === 'Entwined Realities');
+  }
+  for (const [slot, id] of Object.entries(build.equipped ?? {})) {
+    const item = id && build.items[id];
+    if (item && isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) include(linesFor(item));
+  }
+  const sockets = [];
+  for (const [socket, id] of Object.entries(build.tree.socketedJewels ?? {})) {
+    const nodeId = resolveCanonicalPassiveNodeId(tree, Number(socket));
+    if (!allocated.has(nodeId) || (allowedSockets && !allowedSockets.has(nodeId))) continue;
+    const jewel = build.items[id];
+    if (jewel) sockets.push({ nodeId, jewel });
+  }
+  for (const { jewel } of allowedSockets ? sockets : filterPoe2LimitedJewels(sockets)) {
+    if (!isPoe2SplitPersonalityJewel(jewel, build.game)) include(linesFor(jewel));
+  }
+  return radius;
+}
+
 /**
  * Two-stage PoB2 `PassiveSpec:BuildAllDependsAndPaths` reachability per mode:
  * - **Stage A (Anchored Forward Closure)**: Starts strictly from `primaryClassStart`,
@@ -335,23 +403,6 @@ export function resolveActiveTreeReachability(
     ? filterPoe2LimitedJewels(allocatedSocketItems)
     : allocatedSocketItems).map(entry => entry.nodeId));
 
-  const linesFor = (item: Item) => {
-    const parsed = [...item.implicits, ...item.explicits];
-    const raw = item.rawText?.split(/\r?\n/) ?? [];
-    const selectedVariant = item.variant ?? item.selectedVariant;
-    const lines = parsed.length
-      ? parsed
-      : raw.filter((line) => {
-          const variants = /\{variant:([\d,\s]+)\}/i.exec(line);
-          return (
-            !variants ||
-            (selectedVariant !== undefined &&
-              variants[1]!.split(',').some((value) => Number(value.trim()) === selectedVariant))
-          );
-        });
-    return lines.map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '').trim()));
-  };
-
   const isAllocatableByName = (id: number, targetNameLower: string): boolean => {
     const baseNode = tree.nodes[id];
     if (!baseNode || baseNode.kind === 'start' || baseNode.kind === 'jewel' || baseNode.kind === 'mastery') {
@@ -366,7 +417,6 @@ export function resolveActiveTreeReachability(
   const runClosure = (
     initialReachable: ReadonlySet<number>,
     initialGrants: readonly ActiveAlternateClassStartGrant[],
-    initialEntwined: boolean,
     initialUnseen: boolean,
     allowPassiveAlternateGrants: boolean,
     allowedSplitSocket: number | 'auto' | 'none',
@@ -374,7 +424,6 @@ export function resolveActiveTreeReachability(
     reachable: Set<number>;
     grants: ActiveAlternateClassStartGrant[];
     selectedSplitSocket: number | undefined;
-    entwined: boolean;
     unseen: boolean;
   } => {
     const reachable = new Set<number>(initialReachable);
@@ -383,7 +432,6 @@ export function resolveActiveTreeReachability(
     const granted = new Set<string>(
       initialGrants.map((g) => `${g.sourceKind}:${g.itemId ?? g.sourceNodeId}:${g.startNodeId}`),
     );
-    let entwined = initialEntwined;
     let unseen = initialUnseen;
     let selectedSplitSocket = typeof allowedSplitSocket === 'number' ? allowedSplitSocket : undefined;
 
@@ -472,7 +520,6 @@ export function resolveActiveTreeReachability(
             }
           }
           if (build.game === 'poe2') {
-            entwined ||= /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated/i.test(line);
             unseen ||= /Walk the Paths Not Taken/i.test(line);
           }
         }
@@ -500,9 +547,6 @@ export function resolveActiveTreeReachability(
                 ),
               };
         for (const line of lines) {
-          if (build.game === 'poe2') {
-            entwined ||= /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated/i.test(line);
-          }
           const remote = /^(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i.exec(line);
           if (remote) {
             const center = Object.values(tree.nodes).find(
@@ -526,10 +570,11 @@ export function resolveActiveTreeReachability(
           }
         }
       }
-      if (entwined) {
+      const radiusPx = resolveEntwinedRealitiesRadiusPx(build, tree, reachable, limitAllowed);
+      if (radiusPx > 0) {
         for (const id of [...reachable]) {
-          if (traversable.has(id) && tree.nodes[id]?.kind === 'keystone') {
-            radius(id, 0, getPoe2JewelRadiusPx('Medium', tree.version), false);
+          if (traversable.has(id) && tree.nodes[id]?.kind === 'keystone' && !tree.nodes[id]?.ascendancyId) {
+            radius(id, 0, radiusPx, false);
           }
         }
       }
@@ -579,14 +624,13 @@ export function resolveActiveTreeReachability(
       break;
     }
 
-    return { reachable, grants, selectedSplitSocket, entwined, unseen };
+    return { reachable, grants, selectedSplitSocket, unseen };
   };
 
   // Seed Stage A from primary class start, allocated ascendancy starts, and actively equipped gear.
   const baseSeeds = new Set<number>();
   const baseGrants: ActiveAlternateClassStartGrant[] = [];
   const baseGranted = new Set<string>();
-  let baseEntwined = false;
   let baseUnseen = false;
 
   if (hasPrimaryRoot && primaryClassStart !== undefined) baseSeeds.add(primaryClassStart);
@@ -622,13 +666,12 @@ export function resolveActiveTreeReachability(
         }
       }
       if (build.game === 'poe2') {
-        baseEntwined ||= /Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be Allocated/i.test(line);
         baseUnseen ||= /Walk the Paths Not Taken/i.test(line);
       }
     }
   }
 
-  const stageA = runClosure(baseSeeds, baseGrants, baseEntwined, baseUnseen, true, 'auto');
+  const stageA = runClosure(baseSeeds, baseGrants, baseUnseen, true, 'auto');
   if (build.game !== 'poe2' || stageA.selectedSplitSocket !== undefined) {
     return { reachable: stageA.reachable, grants: stageA.grants };
   }
@@ -666,7 +709,6 @@ export function resolveActiveTreeReachability(
     const stageB = runClosure(
       candidateSeeds,
       candidateGrants,
-      stageA.entwined,
       stageA.unseen,
       false,
       socketNodeId,

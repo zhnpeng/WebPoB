@@ -11,6 +11,8 @@ export interface Poe2ParserRule {
   build: (match: RegExpMatchArray, source: string) => Mod[];
 }
 
+export const CHOSEN_SKILL_WARD_RULE = /^•?\s*Chosen Skill has (\d+)% increased Runic Ward Cost Efficiency and no (?:base )?Reservation$/i;
+
 function mkMod(
   name: string,
   type: ModType,
@@ -890,8 +892,22 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [{ ...mkMod('CritDamageBonusInc', 'INC', Number(m[1]), src, ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'PiercedCount', div: 1 }] }] },
   { pattern: /^Non-Persistent Area Fire Skills are Detonators$/i,
     build: (_, src) => [mkMod('NonPersistentAreaFireSkillsAreDetonators', 'FLAG', true, src)] },
-  { pattern: /^•?\s*Chosen Skill has (\d+)% increased Runic Ward Cost Efficiency and no Reservation$/i,
-    build: (m, src) => [{ ...mkMod('RunicWardCostEfficiency', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: 'ChosenSkill' }] }, { ...mkMod('SkillHasNoReservation', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'ChosenSkill' }] }] },
+  { pattern: CHOSEN_SKILL_WARD_RULE,
+    build: (m, src) => [
+      { ...mkMod('RunicWardCostEfficiency', 'INC', Number(m[1]), src), tags: [{ type: 'Condition', var: 'ChosenSkill' }] },
+      { ...mkMod('SkillHasNoBaseReservation', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'ChosenSkill' }] },
+    ] },
+  { pattern: /^(?:\[HulkingForm\|)?Hulking Form\]?$/i,
+    build: (_, src) => [mkMod('HasProsperoHulkingForm', 'FLAG', true, src)] },
+  { pattern: /^(\d+)% increased Cast Speed per Spell Echoed Recently, up to (\d+)%$/i,
+    build: (m, src) => [{ ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Cast),
+      tags: [{ type: 'Multiplier', var: 'SpellsEchoedRecently', limit: Number(m[2]), limitTotal: true }] }] },
+  { pattern: /^Minions Leeching Life from their Hits also causes you to Leech (\d+)% of that much Life$/i,
+    build: (m, src) => [mkMod('MinionLifeLeechToPlayer', 'BASE', Number(m[1]), src)] },
+  { pattern: /^Supported Skills have ([+-]\d+) Cooldown uses?$/i,
+    build: (m, src) => [mkMod('AdditionalCooldownUses', 'BASE', Number(m[1]), src)] },
+  { pattern: /^all_damage_can_(shock|chill)$/i,
+    build: (m, src) => [mkMod(/^shock$/i.test(m[1]!) ? 'AllDamageContributesToShock' : 'AllDamageContributesToChill', 'FLAG', true, src)] },
   { pattern: /^Projectiles have (\d+)% increased Critical Damage Bonus against Enemies (within|further than) (\d+)m$/i,
     build: (m, src) => [{ ...mkMod('CritDamageBonusInc', 'INC', Number(m[1]), src, ModFlag.Projectile), tags: [{ type: 'Condition', var: `${/^within$/i.test(m[2]!) ? 'EnemyDistanceLe' : 'EnemyDistanceGt'}:${Math.round(Number(m[3]) * 10)}` }] }] },
   { pattern: /^•?\s*\+(\d+) to maximum Runic Ward per (\d+) (Armour and Evasion|Energy Shield) on Equipped Body Armour$/i,
