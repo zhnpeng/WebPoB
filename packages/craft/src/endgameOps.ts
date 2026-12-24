@@ -440,7 +440,7 @@ export function previewHinekoraOutcomes(
     const id = LOCK_ACTIONS[actionId];
     const actionPayload: CraftActionPayload = actionId === 'vaal_infuser' ? { kind: 'vaal_infuser' } : { kind: 'currency', id };
     const label = actionId === 'vaal_infuser'
-      ? { en: 'Vaal Infuser', zh: '瓦尔灌注器', zhTw: '瓦爾灌注器' }
+      ? { en: 'Vaal Infuser', zh: '瓦尔助能装置', zhTw: '瓦爾助能裝置' }
       : ctx.meta.currencies.find((c) => c.id === id);
     const base = {
       actionId, actionPayload, labelEn: label?.en ?? 'Unavailable currency',

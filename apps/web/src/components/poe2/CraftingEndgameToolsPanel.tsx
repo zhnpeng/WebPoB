@@ -316,7 +316,7 @@ function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointO
   return (
     <section data-testid="craft-endgame-vaal-anoint" className={columns}>
       <div className={card}>
-        <h4 className="font-semibold text-amber-200">{uiText(locale, '瓦尔灌注器', 'Vaal Infuser', '瓦爾灌注器')}</h4>
+        <h4 className="font-semibold text-amber-200">{uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置')}</h4>
         <p>{uiText(locale, '当前品质', 'Current quality', '目前品質')} {item.quality}% / {item.rarity === 'UNIQUE' ? 30 : baseQualityCap(item, 30)}%</p>
         <p className={item.quality >= 27 ? 'text-rose-300' : 'text-amber-300'}>
           {item.rarity === 'UNIQUE' ? uiText(locale, '提升品质至 30% 并腐化装备。', 'Raises quality to 30% and corrupts the item.', '提升品質至 30% 並腐化裝備。') : uiText(
@@ -328,7 +328,7 @@ function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointO
         </p>
         {reason && <p className="text-slate-300">{reason}</p>}
         <button className={primary} type="button" disabled={!!reason} onClick={() => onApplyAction({ kind: 'vaal_infuser' })}>
-          {uiText(locale, '使用瓦尔灌注器', 'Use Vaal Infuser', '使用瓦爾灌注器')}
+          {uiText(locale, '使用瓦尔助能装置', 'Use Vaal Infuser', '使用瓦爾助能裝置')}
         </button>
       </div>
       <div className={card}>
@@ -482,7 +482,7 @@ export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onEx
 const tabs = [
   ['符文/灵魂核心', 'Runes & Soul Cores', '符文/靈魂核心', RuneTools],
   ['辛格拉的发辫', "Hinekora's Lock", '辛格拉的髮辮', HinekoraTools],
-  ['瓦尔灌注器 & 涂油', 'Vaal Infuser & Anoint', '瓦爾灌注器與塗油', VaalAnointTools],
+  ['瓦尔助能装置 & 涂油', 'Vaal Infuser & Anoint', '瓦爾助能裝置與塗油', VaalAnointTools],
   ['双底材重组器', 'Two-item Recombinator', '雙基底重組器', Recombinator],
 ] as const;
 

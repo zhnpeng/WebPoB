@@ -129,7 +129,7 @@ describe('Unique customization', () => {
   it("restores Xoph's Blood negative resistance after scaling and XML", () => {
     const item = { ...catalogItem("Xoph's Blood"), corrupted: true };
     const saved = scale(item);
-    expect(saved.explicits).toContainEqual(expect.stringMatching(/^Enemies in your Presence have -3[01]% to Fire Resistance$/));
+    expect(saved.explicits).toContain('Enemies in your Presence have -31% to Fire Resistance');
     expect(saved.explicits).toEqual(parseItemText(saved.rawText!, undefined, 'poe2')!.explicits);
     const restored = saveUnique(roundTripAmulet(saved));
     expect(restored.explicits).toEqual(saved.explicits);
