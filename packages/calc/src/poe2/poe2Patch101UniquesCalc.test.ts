@@ -505,7 +505,7 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
         '{corruptedRange:1.2}所有法术技能等级 +3',
         '{corruptedRange:1.2}Adds 67 to (80-90) Fire Damage to Spells',
         '{corruptedRange:1.2}(10-14)% increased Spell damage for each 200 total Mana you have Spent Recently',
-        '{corruptedRange:1.2}(10-14)% increased Spell damage for  each 200 total Mana you have Spent Recently',
+        `{corruptedRange:1.2}(10-14)% increased Spell damage for${' '.repeat(25)}each 200 total Mana you have Spent Recently`,
         '{corruptedRange:1.2}近期每累计消耗 200 点魔力，法术伤害提高 (10—14)%',
         '{corruptedRange:1.2}近期每累計消耗 200 點魔力，法術傷害增加 (10—14)%',
         '{corruptedRange:1.2}Grants Skill: Level 14 Stormhunt',
@@ -553,6 +553,30 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
         }),
       );
     }
+    const catalyzedWideSpaceRing = parseItemText(
+      [
+        'Rarity: RARE',
+        'Catalyzed Ring',
+        'Gold Ring',
+        'Catalyst: Sinistral',
+        'CatalystQuality: 20',
+        'Implicits: 0',
+        `{prefix}(10-14)% increased Spell damage for${' '.repeat(25)}each 200 total Mana you have Spent Recently`,
+      ].join('\n'),
+      undefined,
+      'poe2',
+    );
+    expect(catalyzedWideSpaceRing?.explicits).toEqual([
+      '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+    ]);
+    expect(parse(catalyzedWideSpaceRing!.explicits[0]!)).toContainEqual(
+      expect.objectContaining({
+        name: 'Damage',
+        type: 'INC',
+        value: 14,
+        tags: expect.arrayContaining([expect.objectContaining({ type: 'PerStat', div: 200 })]),
+      }),
+    );
     const grantedBuild = createEmptyBuild('poe2');
     grantedBuild.items = { [cnDivisorRing!.id]: cnDivisorRing! };
     grantedBuild.equipped = { 'Ring 1': cnDivisorRing!.id };
