@@ -493,5 +493,32 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
       expect(mods).toContainEqual(expect.objectContaining({ name: 'LightningMin', type: 'BASE', value: 1 }));
       expect(mods).toContainEqual(expect.objectContaining({ name: 'LightningMax', type: 'BASE', value: 1117 }));
     }
+
+    const cnDivisorRing = parseItemText(
+      [
+        'Rarity: RARE',
+        'Test Ring',
+        'Gold Ring',
+        'Implicits: 0',
+        '{corruptedRange:1.2}每 10 点力量使空手伤害总增 (10—20)%',
+        '{corruptedRange:1.2}每 10 點力量使空手攻擊造成 15% 更多傷害',
+      ].join('\n'),
+      undefined,
+      'poe2',
+    );
+    expect(cnDivisorRing?.explicits).toEqual([
+      '18% more Unarmed Damage per 10 Strength',
+      '18% more Unarmed Damage per 10 Strength',
+    ]);
+    for (const line of cnDivisorRing!.explicits) {
+      expect(parse(line)).toContainEqual(
+        expect.objectContaining({
+          name: 'Damage',
+          type: 'MORE',
+          value: 18,
+          tags: expect.arrayContaining([expect.objectContaining({ type: 'PerStat', stat: 'Str', div: 10 })]),
+        }),
+      );
+    }
   });
 });

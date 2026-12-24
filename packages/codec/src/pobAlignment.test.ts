@@ -292,6 +292,52 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
         'Adds 12 to 36 Fire Damage',
         'Adds 36 to 12 Cold Damage',
       ]);
+
+      // CN/TW divisors and durations must never be scaled under corruptedRange or Catalyst (both ranged & fixed lines)
+      const zhCorrupted = parseItemText(
+        [
+          'Rarity: RARE',
+          'Bilingual Divisor Ring',
+          'Gold Ring',
+          'Implicits: 0',
+          '{corruptedRange:1.2}每 10 点力量使空手伤害总增 (10—20)%',
+          '{corruptedRange:1.2}每 10 點力量使空手攻擊造成 (10—20)% 更多傷害',
+          '{corruptedRange:1.2}每 10 点力量使空手伤害总增 15%',
+          '{corruptedRange:1.2}每 10 點力量使空手攻擊造成 15% 更多傷害',
+          '{corruptedRange:1.2}使用魔力药剂时获得等同于药剂恢复量 (10—20)% 的护卫，持续 4 秒',
+          '{corruptedRange:1.2}使用魔力药剂时获得等同于药剂恢复量 15% 的护卫，持续 4 秒',
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(zhCorrupted?.explicits[0]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCorrupted?.explicits[1]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCorrupted?.explicits[2]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCorrupted?.explicits[3]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCorrupted?.explicits[4]).toContain('18%');
+      expect(zhCorrupted?.explicits[4]).toMatch(/4\s*(?:seconds?|秒)/i);
+      expect(zhCorrupted?.explicits[5]).toContain('18%');
+      expect(zhCorrupted?.explicits[5]).toMatch(/4\s*(?:seconds?|秒)/i);
+
+      const zhCatalyzed = parseItemText(
+        [
+          'Rarity: RARE',
+          'Bilingual Catalyst Ring',
+          'Gold Ring',
+          'Catalyst: Sinistral',
+          'CatalystQuality: 20',
+          'Implicits: 0',
+          '{prefix}每 10 点力量使空手伤害总增 (10—20)%',
+          '{prefix}每 10 點力量使空手攻擊造成 15% 更多傷害',
+          '{prefix}使用魔力药剂时获得等同于药剂恢复量 (10—20)% 的护卫，持续 4 秒',
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(zhCatalyzed?.explicits[0]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCatalyzed?.explicits[1]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCatalyzed?.explicits[2]).toContain('18%');
+      expect(zhCatalyzed?.explicits[2]).toMatch(/4\s*(?:seconds?|秒)/i);
     });
 
     it('filters inactive {variant:...} lines while preserving Implicits: N boundaries and <ModRange> indices', () => {

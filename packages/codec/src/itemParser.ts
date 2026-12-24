@@ -19,7 +19,6 @@ import {
   normalizeNumericRangeSeparators,
   normalizeStatLineToEn,
   normalizeStatLineToPoe2En,
-  stripRolledValueRanges,
   toSimplifiedZh,
   UNSCALABLE_VALUE_SUFFIX,
 } from '@webpob/i18n';
@@ -1455,7 +1454,7 @@ export function parseItemText(
     //   (unless `{unscalable}`).
     // - Catalyst scaling strictly requires inline PoB `{tags:...}` / `{prefix}` / `{suffix}`
     //   (never rescaling already-baked in-game clipboard copies or advanced copy headers).
-    const normalizedRangeLine = normalizeNumericRangeSeparators(stripRolledValueRanges(rawLine));
+    const normalizedRangeLine = normalizeNumericRangeSeparators(rawLine);
     const corruptedRangeMatch = rawLine.match(/\{corruptedRange:([+-]?\d+(?:\.\d+)?)\}/i);
     const corruptedRangeScalar = corruptedRangeMatch ? Number(corruptedRangeMatch[1]) : undefined;
     const applyCorruptedScale =
@@ -1475,8 +1474,6 @@ export function parseItemText(
     }
     let interpolated: string;
     if (applyCorruptedScale || catMult !== 1) {
-      // Scale both unrolled `(min-max)` ranges and fixed/explicitly-rolled endpoints in a single pass
-      // after stripping `{...}` tags and skipping non-scalable divisors/limits/durations.
       const ranges =
         typeof modRangeOverride === 'number' && Number.isFinite(modRangeOverride)
           ? [modRangeOverride]
@@ -1486,61 +1483,79 @@ export function parseItemText(
       const tagPrefixMatch = normalizedRangeLine.match(/^((?:\{[^}]+\}\s*)+)/);
       const tagPrefix = tagPrefixMatch ? tagPrefixMatch[1]! : '';
       const body = normalizedRangeLine.slice(tagPrefix.length);
-      let rangeIdx = 0;
-      const scaledBody = body.replace(
-        /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)|([+-]?)(\d+(?:\.\d+)?)/g,
-        (
-          full,
-          rangeSign: string | undefined,
-          minStr: string | undefined,
-          maxStr: string | undefined,
-          numSign: string | undefined,
-          numStr: string | undefined,
-          offset: number,
-          src: string,
-        ) => {
-          if (minStr !== undefined && maxStr !== undefined) {
+      const scaleNumericValue = (rawVal: number, decimals: number, sign: string): string => {
+        const factor = Math.pow(10, decimals);
+        let val = rawVal;
+        if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
+          val = Math.round(val * corruptedRangeScalar * factor) / factor;
+        }
+        if (catMult !== 1) {
+          val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
+        }
+        const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
+        return sign === '+' && val > 0 ? `+${formatted}` : formatted;
+      };
+      // Match either an explicitly rolled value `val(min-max)` or an unrolled `(min-max)` range.
+      // When a line contains any ranged/rolled endpoint, scale only those endpoints so fixed
+      // divisors, durations, and thresholds (in EN, zh-CN, or zh-TW) are never mutated.
+      const rangeOrRolledRe =
+        /([+-]?\d+(?:\.\d+)?)[^\S\r\n]*\([+-]?\d+(?:\.\d+)?(?:-[+-]?\d+(?:\.\d+)?)?\)|([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g;
+      let scaledBody: string;
+      if (rangeOrRolledRe.test(body)) {
+        rangeOrRolledRe.lastIndex = 0;
+        let rangeIdx = 0;
+        scaledBody = body.replace(
+          rangeOrRolledRe,
+          (
+            _full,
+            rolledStr: string | undefined,
+            rangeSign: string | undefined,
+            minStr: string | undefined,
+            maxStr: string | undefined,
+          ) => {
+            if (rolledStr !== undefined) {
+              const sign = rolledStr[0] === '+' || rolledStr[0] === '-' ? rolledStr[0] : '';
+              const numPart = sign ? rolledStr.slice(1) : rolledStr;
+              const decimals = numPart.includes('.') ? numPart.length - numPart.indexOf('.') - 1 : 0;
+              let val = Number(numPart);
+              if (sign === '-') val = -val;
+              return scaleNumericValue(val, decimals, sign);
+            }
             const r = ranges[rangeIdx] ?? ranges[0] ?? 0.5;
             rangeIdx++;
-            const min = Number(minStr);
-            const max = Number(maxStr);
-            const minDec = minStr.includes('.') ? minStr.length - minStr.indexOf('.') - 1 : 0;
-            const maxDec = maxStr.includes('.') ? maxStr.length - maxStr.indexOf('.') - 1 : 0;
+            const min = Number(minStr!);
+            const max = Number(maxStr!);
+            const minDec = minStr!.includes('.') ? minStr!.length - minStr!.indexOf('.') - 1 : 0;
+            const maxDec = maxStr!.includes('.') ? maxStr!.length - maxStr!.indexOf('.') - 1 : 0;
             const decimals = Math.max(minDec, maxDec);
             const factor = Math.pow(10, decimals);
             let val = Math.round((min + (max - min) * r) * factor) / factor;
             if (rangeSign === '-') val = -val;
-            if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
-              val = Math.round(val * corruptedRangeScalar * factor) / factor;
+            return scaleNumericValue(val, decimals, rangeSign ?? '');
+          },
+        );
+      } else {
+        // Pure fixed-value line without `(min-max)` ranges: skip EN and CN/TW divisors/durations/limits.
+        scaledBody = body.replace(
+          /([+-]?)(\d+(?:\.\d+)?)/g,
+          (full, sign: string, numStr: string, offset: number, src: string) => {
+            const before = src.slice(Math.max(0, offset - 20), offset);
+            const after = src.slice(offset + full.length, offset + full.length + 14);
+            if (
+              /\b(?:per|every|up to|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(before) ||
+              /^\s*(?:seconds?|metres?|meters?|stacks?|times?|enemies|allies)\b/i.test(after) ||
+              /(?:每(?:有|隔|达到|達到|消耗|累计|累計|配置|移动|移動|升|超过|超過|拥有|擁有)?|持续|持續|过去|過去|最近|至少|最多|至多|不超过|不超過|高于|高於|低于|低於|等级|等級)\s*$/.test(before) ||
+              /^\s*(?:秒|米|公尺|码|碼)/.test(after)
+            ) {
+              return full;
             }
-            if (catMult !== 1) {
-              val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
-            }
-            const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
-            return rangeSign === '+' && val > 0 ? `+${formatted}` : formatted;
-          }
-          const before = src.slice(Math.max(0, offset - 20), offset);
-          const after = src.slice(offset + full.length, offset + full.length + 14);
-          if (
-            /\b(?:per|every|up to|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(before) ||
-            /^\s*(?:seconds?|metres?|meters?|stacks?|times?|enemies|allies)\b/i.test(after)
-          ) {
-            return full;
-          }
-          const decimals = numStr!.includes('.') ? numStr!.length - numStr!.indexOf('.') - 1 : 0;
-          const factor = Math.pow(10, decimals);
-          let val = Number(numStr);
-          if (numSign === '-') val = -val;
-          if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
-            val = Math.round(val * corruptedRangeScalar * factor) / factor;
-          }
-          if (catMult !== 1) {
-            val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
-          }
-          const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
-          return numSign === '+' && val > 0 ? `+${formatted}` : formatted;
-        },
-      );
+            const decimals = numStr.includes('.') ? numStr.length - numStr.indexOf('.') - 1 : 0;
+            let val = Number(numStr);
+            if (sign === '-') val = -val;
+            return scaleNumericValue(val, decimals, sign);
+          },
+        );
+      }
       interpolated = interpolateModRanges(tagPrefix + scaledBody, modRangeOverride);
     } else {
       interpolated = interpolateModRanges(rawLine, modRangeOverride);
