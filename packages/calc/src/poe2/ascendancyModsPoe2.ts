@@ -160,6 +160,8 @@ export function applyPoe2PreStatAscendancies(
   bodyArmourRarity?: ItemRarity,
   connectedNotableCount?: number,
   allEnabledSupportColors?: AscendancySupportColors,
+  treeVersion?: string,
+  overriddenNodeIds?: ReadonlySet<number>,
 ): void {
   // Maximum one Coin buff, independent of Titan's small-passive effect.
   if (db.flag('HasProsperoHulkingForm')) {
@@ -295,6 +297,22 @@ export function applyPoe2PreStatAscendancies(
   }
 
   // --- PoE 2 Stormweaver ---
+  // PoE 2 1.0.1 merged Shaper of Winter into Shaper of Storms before the 1_0 tree export updated.
+  const shaperOfStorms = nodes.get('shaper of storms');
+  if (
+    shaperOfStorms &&
+    treeVersion?.startsWith('1_') &&
+    !overriddenNodeIds?.has(shaperOfStorms.id)
+  ) {
+    const src = 'Ascendancy: Shaper of Storms';
+    if (!db.flag('AllDamageContributesToShock')) {
+      addMod(db, 'AllDamageContributesToShock', 'FLAG', true, src);
+    }
+    if (!db.flag('AllDamageContributesToChill')) {
+      addMod(db, 'AllDamageContributesToChill', 'FLAG', true, src);
+    }
+  }
+
   if (nodes.has('constant gale')) {
     const src = 'Ascendancy: Constant Gale';
     addMod(db, 'HasArcaneSurge', 'FLAG', true, src);

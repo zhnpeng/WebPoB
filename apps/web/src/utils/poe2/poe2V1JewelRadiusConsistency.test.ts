@@ -258,6 +258,48 @@ it('applies an explicit Medium jewel grant only around allocated keystones on 1_
   expect(canAllocateDisconnectedNode(build, tree, ring!.affectedNodeIds[0]!)).toBe(true);
 });
 
+it('keeps Entwined Realities canvas rings aligned for active anoints, customMods, locked slots, and replaced node 32905', () => {
+  const tree = trees[0]!;
+  const centerId = 56349;
+  const mediumLine = 'Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree';
+
+  const anointed = createEmptyBuild('poe2');
+  anointed.classId = 'Druid';
+  anointed.tree.allocatedNodeIds = [61525, centerId];
+  anointed.items.amu = {
+    id: 'amu', name: 'Amber Amulet', baseName: 'Amber Amulet', slotType: 'Amulet', rarity: 'RARE',
+    quality: 0, implicits: [], explicits: ['Allocates Entwined Realities'],
+  };
+  anointed.equipped.Amulet = 'amu';
+  expect(resolveEntwinedRealitiesRings(anointed, tree)).toEqual([
+    expect.objectContaining({ nodeId: centerId, outerRadius: 1260 }),
+  ]);
+
+  const custom = createEmptyBuild('poe2');
+  custom.classId = 'Druid';
+  custom.tree.allocatedNodeIds = [61525, centerId];
+  custom.config.customMods = mediumLine;
+  expect(resolveEntwinedRealitiesRings(custom, tree)).toEqual([
+    expect.objectContaining({ nodeId: centerId, outerRadius: 966 }),
+  ]);
+
+  const lockedRing3 = createEmptyBuild('poe2');
+  lockedRing3.classId = 'Druid';
+  lockedRing3.tree.allocatedNodeIds = [61525, centerId];
+  lockedRing3.items.r3 = {
+    id: 'r3', name: 'Gold Ring', baseName: 'Gold Ring', slotType: 'Ring 3', rarity: 'RARE',
+    quality: 0, implicits: [], explicits: [mediumLine],
+  };
+  lockedRing3.equipped['Ring 3'] = 'r3';
+  expect(resolveEntwinedRealitiesRings(lockedRing3, tree)).toEqual([]);
+
+  const overridden = createEmptyBuild('poe2');
+  overridden.classId = 'Druid';
+  overridden.tree.allocatedNodeIds = [61525, centerId, 32905];
+  overridden.tree.nodeOverrides = { 32905: { stats: ['+10 to maximum Life'] } };
+  expect(resolveEntwinedRealitiesRings(overridden, tree)).toEqual([]);
+});
+
 describe('PoE 1 radius non-regression through shared geometry', () => {
   const modern = loadTree('poe1', '3_30');
   for (const version of ['3_30', '3_15']) {

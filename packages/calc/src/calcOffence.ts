@@ -2088,8 +2088,8 @@ export function computeGroupOffence(
     }
     // Stored cooldown uses increase the initial burst, not the sustained rate.
     if (activeSkillData?.storedUses !== undefined || activeDef.cooldown || activeSkillData?.cooldown) {
-      storedUses = Number(activeSkillData?.storedUses ?? 1) +
-        skillDb.sum('BASE', 'AdditionalCooldownUses', flags, kwFlags);
+      storedUses = Math.max(0, Number(activeSkillData?.storedUses ?? 1) +
+        skillDb.sum('BASE', 'AdditionalCooldownUses', flags, kwFlags));
       skillDb.setStat('StoredUses', storedUses);
     }
     // Corrupted Blood is an amount per application, independent of DoT DPS.
@@ -2794,6 +2794,13 @@ export function computeGroupOffence(
   const areaOfEffectMod = Math.round(Math.max(0,
     (1 + skillDb.sum('INC', 'AreaOfEffect', flags, kwFlags) / 100) *
     skillDb.more('AreaOfEffect', flags, kwFlags) * novaArea) * 10000) / 10000;
+  // PoE 2 cooldown traps with 0 stored uses after all bonuses (e.g. 1-use trap + Multitrap -1) cannot be thrown.
+  const zeroUsePoe2Trap = build.game === 'poe2' && isTrapSkill && storedUses !== undefined && storedUses <= 0;
+  if (zeroUsePoe2Trap) {
+    speedExact = 0;
+    triggerRate = undefined;
+    triggerRateCap = undefined;
+  }
   const speed = Math.round(speedExact * 100) / 100;
 
   // Fist of War cooldown-uptime average multiplier (CalcOffence.lua:2812)
@@ -2854,7 +2861,11 @@ export function computeGroupOffence(
   // stacking above, so cancel out the sequential-projectile damage multiplier on Part 1/2 explosions.
   if (eaBarrageProjToCancel > 1) dpsMult /= eaBarrageProjToCancel;
   hitRateForDps *= strikesPerUse;
-  let hitDps = effectiveCanHit
+  if (zeroUsePoe2Trap) {
+    hitRateForDps = 0;
+    dpsMult = 0;
+  }
+  let hitDps = effectiveCanHit && !zeroUsePoe2Trap
     ? Math.round(avgHitWithCrit * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100
     : 0;
 
@@ -3184,7 +3195,7 @@ export function computeGroupOffence(
   } as Parameters<typeof computeAuthenticAilmentAndSkillDots>[0]);
 
   const DOT_DPS_CAP = 35_791_394; // floor((2^31 - 1) / 60), shared by both games
-  const dealNoDot = build.game === 'poe2' && skillDb.flag('DealNoDoT', flags, kwFlags);
+  const dealNoDot = (build.game === 'poe2' && skillDb.flag('DealNoDoT', flags, kwFlags)) || zeroUsePoe2Trap;
   const capPoe1Dot = (v: number) => dealNoDot ? 0 : Math.min(DOT_DPS_CAP, v);
   const igniteDps = capPoe1Dot(dotResult.ignite.totalDps);
   const bleedDps = capPoe1Dot(dotResult.bleed.totalDps);
@@ -3194,7 +3205,7 @@ export function computeGroupOffence(
   const burningGroundDps = capPoe1Dot(dotResult.burningGroundDps ?? 0);
 
   // Mirage Archer, Sacred Wisps & General's Cry CombinedDPS contribution (CalcMirages.lua / CalcOffence.lua)
-  const { generalsCryHitDps, generalsCryImpaleDps, mirageAndWispsHitDps, mirageAndWispsPoisonDps } = computeMirageContributions({
+  let { generalsCryHitDps, generalsCryImpaleDps, mirageAndWispsHitDps, mirageAndWispsPoisonDps } = computeMirageContributions({
     build, hitDps, impaleDps, poisonDps,
     skillDb, compatibleSupportNames, flags, kwFlags,
     activeSkillData, linkedGeneralsCryGem, avgHitWithCrit, activeNameLower,
@@ -3202,8 +3213,12 @@ export function computeGroupOffence(
     hitChance,
   });
 
-  hitDps = generalsCryHitDps ?? hitDps;
-  impaleDps = generalsCryImpaleDps ?? impaleDps;
+  hitDps = zeroUsePoe2Trap ? 0 : (generalsCryHitDps ?? hitDps);
+  impaleDps = zeroUsePoe2Trap ? 0 : (generalsCryImpaleDps ?? impaleDps);
+  if (zeroUsePoe2Trap) {
+    mirageAndWispsHitDps = 0;
+    mirageAndWispsPoisonDps = 0;
+  }
 
   // Culling Strike Multiplier (PoB1 CalcOffence.lua:3345-3352 & PoB2 CalcOffence.lua:4069-4079): requires a hitting skill
   const effHitRateForCull = Math.max(0, hitRateForDps * dpsMult * (hitChance / 100));
@@ -3303,8 +3318,8 @@ export function computeGroupOffence(
     (!hasHitTimeOverride || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation))) &&
     (!selfCastCooldownDisablesAvg || (build.game === 'poe1' && Boolean(activeSkillData?.requiresManaReservation)));
   // Upstream PoB 2 CalcOffence.lua:4819: fakeHit damage feeds ailments only; AverageHit and HitDPS are 0.
-  const effectiveAvgHit = isFakeHitPoe2 ? 0 : avgHitWithCrit;
-  const effectiveHitDps = isFakeHitPoe2 ? 0 : hitDps;
+  const effectiveAvgHit = isFakeHitPoe2 || zeroUsePoe2Trap ? 0 : avgHitWithCrit;
+  const effectiveHitDps = isFakeHitPoe2 || zeroUsePoe2Trap ? 0 : hitDps;
   const avgDamagePerHit = Math.round(effectiveAvgHit * (hitChance / 100) * 100) / 100;
   const showAvgImpalePerHit =
     showAverage && impaleDps > 0 && speedExact > 0 ? impaleDps / (speedExact * whirlingStrikes) : 0;

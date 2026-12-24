@@ -428,21 +428,33 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
   describe('A-07: Multitrap support compatibility with PoE 2 trap-throwing skills', () => {
     it('accepts all eight ordinary PoE 2 trap skills and rejects utility trap-tag skills', () => {
       const multitrap = gemByNameOrId('Multitrap');
-      const ordinaryTraps = [
+      const multiUseTraps = [
         'Shrapnel Trap',
         'Poison Trap',
         'Fire Trap',
         'Concussive Trap',
         'Freezing Trap',
         'Electrocution Trap',
-        'Null Trap',
-        'Cluster Trap',
       ];
-      for (const trapName of ordinaryTraps) {
+      for (const trapName of multiUseTraps) {
         expect(canSupportActiveSkill(multitrap, gemByNameOrId(trapName)), trapName).toBe(true);
         const before = calculateBuild(makeBuild(trapName, 'Basket Trap')).offence;
         const after = calculateBuild(makeBuild(trapName, 'Basket Trap', ['Multitrap'])).offence;
         expect(after.averageHit).toBeCloseTo(before.averageHit * 0.8, 1);
+      }
+      // PoE 2 1.0.1 Multitrap adds -1 Cooldown use: 1-use traps drop to 0 stored uses without +1 Cooldown Use.
+      for (const trapName of ['Null Trap', 'Cluster Trap']) {
+        expect(canSupportActiveSkill(multitrap, gemByNameOrId(trapName)), trapName).toBe(true);
+        const disabled = calculateBuild(makeBuild(trapName, 'Basket Trap', ['Multitrap'])).offence;
+        expect(disabled.storedUses).toBe(0);
+        expect(disabled.averageHit).toBe(0);
+        expect(disabled.totalDps).toBe(0);
+        const before = calculateBuild(makeBuild(trapName, 'Basket Trap')).offence;
+        const withExtraUse = makeBuild(trapName, 'Basket Trap', ['Multitrap']);
+        withExtraUse.config.customMods = 'Non-Instant Skills with Cooldowns have +1 Cooldown Use';
+        const enabled = calculateBuild(withExtraUse).offence;
+        expect(enabled.storedUses).toBe(1);
+        expect(enabled.averageHit).toBeCloseTo(before.averageHit * 0.8, 1);
       }
 
       // Negative controls: utility skills with trap tag and non-trap skills remain rejected

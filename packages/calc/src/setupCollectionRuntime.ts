@@ -1327,6 +1327,8 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     connectedNotableCount,
     mainSkillSupportColors: mainSupportColors,
     allEnabledSupportColors,
+    treeVersion: tree.version,
+    overriddenNodeIds: new Set(Object.keys(build.tree.nodeOverrides ?? {}).map(Number)),
     activeAuraCount: 0,
     masteryCount: 0,
   });

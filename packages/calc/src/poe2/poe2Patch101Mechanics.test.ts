@@ -1,8 +1,10 @@
+import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { KeywordFlag, ModFlag, type Item, type PassiveNode, type PassiveTreeData } from '@webpob/core';
-import { createEmptyBuild, registerGemsData, registerTreeData } from '@webpob/data';
+import { createEmptyBuild, hydrateCompactTree, registerBaseItems, registerGemsData, registerTreeData, type CompactBaseItemsPayload, type CompactGemsPayload, type CompactTreePayload } from '@webpob/data';
 import { resolveActiveTreeReachability, resolveEntwinedRealitiesRadiusPx } from '../alternateClassStart.js';
 import { runCalcSetup } from '../calcSetup.js';
+import { calculateBuild } from '../engine.js';
 import { ModDB } from '../modDb.js';
 import { parseModLines } from '../modParser.js';
 import { evaluateSpiritReservations } from './spiritReservation.js';
@@ -224,5 +226,158 @@ describe('PoE 2 1.0.1 modifiers', () => {
     expect(db.flag('AllDamageCanShock')).toBe(false);
     expect(parse('all_damage_can_shock', 'all_damage_can_chill')).toEqual(parse(...lines));
     expect(parseModLines(['Hulking Form', 'all_damage_can_shock', 'all_damage_can_chill'], 'Test', { game: 'poe1' })).toEqual([]);
+  });
+
+  it('rejects half-bracketed Hulking Form markup and parses Bat Idol boots Blood Ground', () => {
+    expect(parse('Hulking Form]')).toEqual([]);
+    expect(parse('[HulkingForm|Hulking Form')).toEqual([]);
+    expect(parse('[HulkingForm|Hulking Form]')).toEqual([
+      expect.objectContaining({ name: 'HasProsperoHulkingForm', type: 'FLAG', value: true }),
+    ]);
+    expect(parse('Drop Blood Ground while moving, dealing 25% of your maximum Life per second as Physical Damage')).toEqual([
+      expect.objectContaining({ name: 'DropsBloodGroundWhileMoving', type: 'FLAG', value: true }),
+      expect.objectContaining({ name: 'BloodGroundOnMoveLifePctPerSec', type: 'BASE', value: 25 }),
+    ]);
+  });
+});
+
+describe('PoE 2 1.0.1 shipped data integration regressions', () => {
+  const readData = <T>(file: string): T =>
+    JSON.parse(fs.readFileSync(new URL(`../../../../apps/web/public/data/${file}`, import.meta.url), 'utf8')) as T;
+  let tree10: PassiveTreeData;
+
+  beforeAll(() => {
+    tree10 = hydrateCompactTree(readData<CompactTreePayload>('poe2-tree-1_0.json'));
+    registerTreeData(tree10);
+    registerGemsData('poe2', readData<CompactGemsPayload>('poe2-gems.json'));
+    registerBaseItems(readData<CompactBaseItemsPayload>('poe2-bases.json'));
+  });
+
+  it('keeps non-chosen item-granted totem reservation (75 Spirit) under Ancestral Bond without Forge', () => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Witch';
+    build.items.wand = {
+      id: 'wand', name: 'Ashcaller', baseName: 'Volatile Wand', slotType: 'Weapon 1', rarity: 'UNIQUE',
+      quality: 0, implicits: ['Grants Skill: Level 10 Burning Effigy'], explicits: [],
+    };
+    build.equipped['Weapon 1'] = 'wand';
+    build.config.customMods = '+200 to Spirit\nTotems Reserve 75 Spirit';
+    build.skills = [{
+      id: 'effigy', label: 'Burning Effigy', slot: 'Weapon 1', source: 'Item:Weapon 1:Ashcaller', enabled: true,
+      gems: [{ instanceId: 'g1', gemId: 'poe2_burningeffigy', level: 10, quality: 0, enabled: true, fromItem: true }],
+    }];
+    const { db } = runCalcSetup(build);
+    db.addMod({ name: 'TotemSpiritReservation', type: 'BASE', value: 75, flags: 0, keywordFlags: 0, source: 'Ancestral Bond' });
+    const res = evaluateSpiritReservations(build, db, 200);
+    expect(res.total).toBe(75);
+    expect(res.entries[0]?.reserved).toBe(75);
+  });
+
+  it('disables zero-use PoE 2 traps (Null Trap part 2 + Amphora Trap + Multitrap) including Full DPS until +1 Cooldown Use is added', () => {
+    const makeNullTrap = (extraMod = '') => {
+      const build = createEmptyBuild('poe2');
+      build.level = 90;
+      build.classId = 'Shadow';
+      build.tree.allocatedNodeIds = [];
+      build.items.trap = {
+        id: 'trap', name: 'Synthetic Amphora Trap', baseName: 'Amphora Trap', slotType: 'Weapon 1', rarity: 'NORMAL',
+        quality: 0, implicits: [], explicits: [],
+        weaponStats: { weaponType: 'Trap', twoHanded: true, physicalMin: 46, physicalMax: 69, attacksPerSecond: 1.75, critChance: 10 },
+      };
+      build.equipped['Weapon 1'] = 'trap';
+      build.skills = [{
+        id: 'main', label: 'Null Trap', enabled: true, includeInFullDps: true, mainActiveSkillIndex: 2,
+        gems: [
+          { instanceId: 't1', gemId: 'poe2_nulltrap', level: 20, quality: 0, enabled: true },
+          { instanceId: 's1', gemId: 'poe2_multitrapsupport', level: 1, quality: 0, enabled: true },
+        ],
+      }];
+      build.mainSkillGroupId = 'main';
+      build.config.customMods = extraMod;
+      return calculateBuild(build).offence;
+    };
+    const disabled = makeNullTrap();
+    expect(disabled.storedUses).toBe(0);
+    expect(disabled.totalDps).toBe(0);
+    expect(disabled.hitDps).toBe(0);
+    expect(disabled.averageHit).toBe(0);
+    expect(disabled.fullDps ?? 0).toBe(0);
+
+    const enabled = makeNullTrap('Non-Instant Skills with Cooldowns have +1 Cooldown Use');
+    expect(enabled.storedUses).toBe(1);
+  });
+
+  it('grants both Shock and Chill contribution on the shipped 1_0 Stormweaver Shaper of Storms path unless overridden', () => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Sorceress';
+    build.ascendancyId = 'Stormweaver';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [40721, 49759, 2857, 7998, 39640];
+    const { db } = runCalcSetup(build);
+    expect(db.flag('AllDamageContributesToShock')).toBe(true);
+    expect(db.flag('AllDamageContributesToChill')).toBe(true);
+
+    build.tree.nodeOverrides = { 39640: { stats: ['+10 to maximum Life'] } };
+    const overridden = runCalcSetup(build).db;
+    expect(overridden.flag('AllDamageContributesToShock')).toBe(false);
+    expect(overridden.flag('AllDamageContributesToChill')).toBe(false);
+  });
+
+  it('honors active anoints and customMods while ignoring locked Ring 3, locked Coin 1 and overridden node 32905 on 1_0', () => {
+    const bfsPath = (from: number, to: number): number[] => {
+      const queue: number[][] = [[from]];
+      const visited = new Set<number>([from]);
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        const last = cur[cur.length - 1]!;
+        if (last === to) return cur;
+        for (const nxt of tree10.nodes[last]?.adjacent ?? []) {
+          if (visited.has(nxt) || tree10.nodes[nxt]?.ascendancyId) continue;
+          visited.add(nxt);
+          queue.push([...cur, nxt]);
+        }
+      }
+      throw new Error(`No path from ${from} to ${to}`);
+    };
+    const pathToKeystone = bfsPath(61525, 56349);
+    const druidPath = [...pathToKeystone, 1022];
+    const makeBase = () => {
+      const build = createEmptyBuild('poe2');
+      build.classId = 'Druid';
+      build.tree.treeVersion = '1_0';
+      build.tree.allocatedNodeIds = [...druidPath];
+      return build;
+    };
+    // 1. Active Amber Amulet with Allocates Entwined Realities grants 1260 and reaches 1022
+    const anointed = makeBase();
+    anointed.items.amu = {
+      id: 'amu', name: 'Amber Amulet', baseName: 'Amber Amulet', slotType: 'Amulet', rarity: 'RARE',
+      quality: 0, implicits: [], explicits: ['Allocates Entwined Realities'],
+    };
+    anointed.equipped.Amulet = 'amu';
+    expect(resolveEntwinedRealitiesRadiusPx(anointed, tree10, new Set(druidPath))).toBe(1260);
+    expect(resolveActiveTreeReachability(anointed, tree10).reachable.has(1022)).toBe(true);
+
+    // 2. Explicit Medium line in config.customMods grants 966 (not 1260)
+    const custom = makeBase();
+    custom.config.customMods = grant('Medium');
+    expect(resolveEntwinedRealitiesRadiusPx(custom, tree10, new Set(druidPath))).toBe(966);
+
+    // 3. Locked Ring 3 and locked Prospero's Coin 1 grant 0
+    for (const lockedSlot of ['Ring 3', "Prospero's Coin 1"] as const) {
+      const locked = makeBase();
+      locked.items.bad = {
+        id: 'bad', name: 'Locked', baseName: lockedSlot === 'Ring 3' ? 'Gold Ring' : "Prospero's Coin",
+        slotType: lockedSlot, rarity: 'RARE', quality: 0, implicits: [], explicits: [grant('Medium')],
+      };
+      locked.equipped[lockedSlot] = 'bad';
+      expect(resolveEntwinedRealitiesRadiusPx(locked, tree10, new Set(druidPath)), lockedSlot).toBe(0);
+    }
+
+    // 4. Overriding node 32905 with +10 to maximum Life revokes the official 1260 grant
+    const overridden = makeBase();
+    overridden.tree.allocatedNodeIds = [...druidPath, 32905];
+    overridden.tree.nodeOverrides = { 32905: { stats: ['+10 to maximum Life'] } };
+    expect(resolveEntwinedRealitiesRadiusPx(overridden, tree10, new Set(overridden.tree.allocatedNodeIds))).toBe(0);
   });
 });

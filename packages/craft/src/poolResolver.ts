@@ -240,6 +240,12 @@ export function getAffixCapacities(state: CraftingItemState): {
   };
 }
 
+function resolveEffectiveItemClass(state: CraftingItemState, ctx: CraftDataContext): string {
+  if (state.itemClass) return state.itemClass;
+  const baseEntry = ctx.bases[state.baseName];
+  return baseEntry?.itemClass ?? baseEntry?.itemType ?? '';
+}
+
 /** Collects all currently active spawn tags on the item (base tags + dynamic `addsTags` + implicit special tags). */
 export function getActiveItemTags(state: CraftingItemState, ctx: CraftDataContext, excludeUid?: string): Set<string> {
   const baseEntry = ctx.bases[state.baseName];
@@ -247,7 +253,8 @@ export function getActiveItemTags(state: CraftingItemState, ctx: CraftDataContex
   tags.add('default');
 
   // Fallback class tag when synthetic/unregistered base name is used
-  const clsLower = state.itemClass.toLowerCase().replace(/\s+/g, '_');
+  const effectiveClass = resolveEffectiveItemClass(state, ctx);
+  const clsLower = effectiveClass.toLowerCase().replace(/\s+/g, '_');
   if (tags.size === 1 && clsLower) {
     tags.add(clsLower);
   }
@@ -348,7 +355,7 @@ export function resolveRecombBaseCategory(
   ctx: CraftDataContext,
 ): string | null {
   const baseEntry = ctx.bases[state.baseName];
-  const c = state.itemClass;
+  const c = resolveEffectiveItemClass(state, ctx);
   const st = state.subType ?? baseEntry?.subType ?? '';
   const tg = new Set<string>(baseEntry?.tags ?? baseEntry?.craftTags ?? []);
   const attrMap: Record<string, string> = {
@@ -471,7 +478,8 @@ export function computePoolProbabilities(
 ): PoolProbabilityReport {
   const baseEntry = ctx.bases[state.baseName];
   const baseTagList = baseEntry?.tags ?? baseEntry?.craftTags ?? [];
-  const primaryPool = resolvePrimaryModPool(state.itemClass, baseTagList);
+  const effectiveClass = resolveEffectiveItemClass(state, ctx);
+  const primaryPool = resolvePrimaryModPool(effectiveClass, baseTagList);
   const pool = opts.pool ?? primaryPool;
   const includeBasePool = pool === 'desecrated' && !opts.desecratedExclusiveOnly && !opts.requiredDesecrationTag;
   const minLv = opts.minLevel ?? 0;

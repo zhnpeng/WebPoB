@@ -242,3 +242,12 @@ describe.each([
     }
   });
 });
+
+it('falls back to registered base itemClass when state.itemClass is omitted on a Gold Ring', () => {
+  const ring = createBlankCraftingItem('Gold Ring', ctx, { rarity: 'RARE', itemLevel: 82 });
+  delete (ring as Partial<typeof ring>).itemClass;
+  const report = computePoolProbabilities(ring, ctx, { pool: 'item', ignoreSlotCapacity: true });
+  const regen = report.suffixGroups.find(g => g.group === 'LifeRegeneration');
+  expect(regen).toBeDefined();
+  expect(regen!.tiers[0]!.baseWeight).toBe(800);
+});

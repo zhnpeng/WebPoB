@@ -1,4 +1,10 @@
-import { isSlotActiveForWeaponSet } from '@webpob/core';
+import {
+  hasPoe2ExtraRingSlotUnlock,
+  isPoe2SquireSlot,
+  isProsperoCoinSlot,
+  isSlotActiveForWeaponSet,
+  POE2_EXTRA_RING_SLOT,
+} from '@webpob/core';
 import type { Build, GameId, Item, PassiveTreeData } from '@webpob/core';
 import {
   resolvePassiveUnlockSet,
@@ -10,6 +16,7 @@ import {
 } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { filterPoe2LimitedJewels, getPoe2JewelRadiusBounds, getPoe2JewelRadiusPx } from './poe2/jewelAndTreePoe2.js';
+import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { getJewelRadiusPx, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 
 export const POE2_SPLIT_PERSONALITY_VARIANTS = [
@@ -212,6 +219,20 @@ const linesFor = (item: Item) => {
 const ENTWINED_RADIUS = /Non-Keystone Passive Skills in (Small|Medium|Large|Very Large|Massive) Radius of allocated Keystone Passive Skills can be Allocated/i;
 const ENTWINED_LABELS: readonly JewelRadiusLabel[] = ['Small', 'Medium', 'Large', 'Very Large', 'Massive'];
 
+function isActiveEquippedSlotForTreeGrants(
+  build: Build,
+  tree: PassiveTreeData,
+  slot: string,
+  coinsEnabled: boolean,
+  ring3Enabled: boolean,
+): boolean {
+  if (build.game !== 'poe2') return true;
+  if (isPoe2SquireSlot(slot)) return false;
+  if (isProsperoCoinSlot(slot) && !coinsEnabled) return false;
+  if (slot === POE2_EXTRA_RING_SLOT && !ring3Enabled) return false;
+  return isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game);
+}
+
 /** The canvas passes its supported set and the calculator passes its current reachable frontier. */
 export function resolveEntwinedRealitiesRadiusPx(
   build: Build,
@@ -222,7 +243,7 @@ export function resolveEntwinedRealitiesRadiusPx(
   if (build.game !== 'poe2') return 0;
   let radius = 0;
   const include = (stats: readonly string[], official = false) => {
-    // 1.0.1 changed Oracle's grant before the 1_0 tree export caught up.
+    // 1.0.1 changed Oracle's unmodified grant before the 1_0 tree export caught up.
     if (official && tree.version.startsWith('1_')) {
       radius = Math.max(radius, getPoe2JewelRadiusPx('Very Large', tree.version));
       return;
@@ -237,16 +258,41 @@ export function resolveEntwinedRealitiesRadiusPx(
     }
     if (official && !found) radius = Math.max(radius, getPoe2JewelRadiusPx('Medium', tree.version));
   };
+  const includeGrantLines = (lines: readonly string[]) => {
+    include(lines, false);
+    for (const line of lines) {
+      const allocates = /^Allocates (.+)$/i.exec(line);
+      if (!allocates) continue;
+      const targetLower = allocates[1]!.trim().toLowerCase();
+      for (const node of Object.values(tree.nodes)) {
+        if (node.kind !== 'notable') continue;
+        if (![node.name.en, node.name.zh, node.name.zhTw].some(n => n?.trim().toLowerCase() === targetLower)) continue;
+        const overrideStats = build.tree.nodeOverrides?.[node.id]?.stats;
+        include(overrideStats ?? node.stats, node.name.en === 'Entwined Realities' && !overrideStats);
+      }
+    }
+  };
   for (const id of allocated) {
     const node = tree.nodes[id];
     if (!node) continue;
     const variant = getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[id]);
-    include(variant?.stats ?? build.tree.nodeOverrides?.[id]?.stats ?? node.stats, node.name.en === 'Entwined Realities');
+    const overrideStats = build.tree.nodeOverrides?.[id]?.stats;
+    const isUnmodifiedOfficial = node.name.en === 'Entwined Realities' && !variant && !overrideStats;
+    include(variant?.stats ?? overrideStats ?? node.stats, isUnmodifiedOfficial);
   }
+  const coinsEnabled = hasPoe2ProsperosCoins(build, tree);
+  const ring3Enabled = hasPoe2ExtraRingSlotUnlock(build);
   for (const [slot, id] of Object.entries(build.equipped ?? {})) {
     const item = id && build.items[id];
-    if (item && isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) include(linesFor(item));
+    if (item && isActiveEquippedSlotForTreeGrants(build, tree, slot, coinsEnabled, ring3Enabled)) {
+      includeGrantLines(linesFor(item));
+    }
   }
+  const customLines = (build.config?.customMods ?? '')
+    .split(/\r?\n/)
+    .map(l => normalizeStatLineToEn(l.replace(/\{[^}]+\}/g, '').trim()))
+    .filter(Boolean);
+  if (customLines.length > 0) includeGrantLines(customLines);
   const sockets = [];
   for (const [socket, id] of Object.entries(build.tree.socketedJewels ?? {})) {
     const nodeId = resolveCanonicalPassiveNodeId(tree, Number(socket));
@@ -255,7 +301,7 @@ export function resolveEntwinedRealitiesRadiusPx(
     if (jewel) sockets.push({ nodeId, jewel });
   }
   for (const { jewel } of allowedSockets ? sockets : filterPoe2LimitedJewels(sockets)) {
-    if (!isPoe2SplitPersonalityJewel(jewel, build.game)) include(linesFor(jewel));
+    if (!isPoe2SplitPersonalityJewel(jewel, build.game)) includeGrantLines(linesFor(jewel));
   }
   return radius;
 }
@@ -636,10 +682,12 @@ export function resolveActiveTreeReachability(
   if (hasPrimaryRoot && primaryClassStart !== undefined) baseSeeds.add(primaryClassStart);
   for (const root of ascRoots) baseSeeds.add(root);
 
+  const baseCoinsEnabled = build.game === 'poe2' && hasPoe2ProsperosCoins(build, tree);
+  const baseRing3Enabled = build.game === 'poe2' ? hasPoe2ExtraRingSlotUnlock(build) : true;
   for (const [slot, itemId] of Object.entries(build.equipped ?? {})) {
     if (!itemId) continue;
     if (build.game === 'poe2') {
-      if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
+      if (!isActiveEquippedSlotForTreeGrants(build, tree, slot, baseCoinsEnabled, baseRing3Enabled)) continue;
     }
     const eqItem = build.items[itemId];
     if (!eqItem) continue;

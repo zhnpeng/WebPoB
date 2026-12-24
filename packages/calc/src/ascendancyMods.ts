@@ -49,6 +49,10 @@ export interface AscendancyPreContext {
   allEnabledSupportColors?: AscendancySupportColors;
   /** Number of active summoned golems (for Elementalist Liege of the Primordial). */
   activeGolemCount?: number;
+  /** Resolved passive tree version (e.g. `1_0`, `0_5`) for version-scoped PoE 2 ascendancy corrections. */
+  treeVersion?: string;
+  /** Node IDs whose stats were replaced via `nodeOverrides` (never apply default ascendancy fallback to replaced nodes). */
+  overriddenNodeIds?: ReadonlySet<number>;
 }
 
 export interface AscendancyPostLifeContext {
@@ -307,6 +311,8 @@ export function applyPreStatAscendancyMechanics(input: AscendancyPreContext): vo
       input.bodyArmourRarity,
       input.connectedNotableCount,
       input.allEnabledSupportColors,
+      input.treeVersion,
+      input.overriddenNodeIds,
     );
   } else {
     applyPoe1PreStatAscendancies(

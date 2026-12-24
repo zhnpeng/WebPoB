@@ -325,14 +325,15 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       if (reservationData.minionFreeSpiritCount === undefined) inject(baseMods?.filter(m => m.name === 'MinionFreeSpiritCount'));
       const defaultCount = gem.fromItem || group.source?.startsWith('Item:') || skillData.requiresItemSource
         ? grantedMinionDefault(def, level) : undefined;
-      const freeBase = skillDb.flag('SkillHasNoBaseReservation') || gem.noReservation === true || gem.spiritReservationOverride === 0 ||
+      const chosenNoBaseReservation = skillDb.flag('SkillHasNoBaseReservation');
+      const freeBase = chosenNoBaseReservation || gem.noReservation === true || gem.spiritReservationOverride === 0 ||
         gem.noReservation === undefined && defaultCount === undefined && Boolean(gem.fromItem || group.source?.startsWith('Item:'));
       let baseFlat = freeBase ? 0 : (gem.spiritReservationOverride ?? Number(reservationData.spiritReservationFlat ?? skillData.spiritReservationFlat ?? def.spiritReservation ?? 0));
       let basePercent = freeBase ? 0 : Number(skillData.spiritReservationPercent ?? 0);
       if (companion && !freeBase) { baseFlat = 0; basePercent = monster!.companion!; }
       if (spectre && !freeBase) baseFlat = monster!.spectre!;
-      if (totem && !freeBase) baseFlat = db.sum('BASE', 'TotemSpiritReservation');
-      if (types.has('IsBlasphemy') && !freeBase) {
+      if (totem && !chosenNoBaseReservation) baseFlat = db.sum('BASE', 'TotemSpiritReservation');
+      if (types.has('IsBlasphemy') && !chosenNoBaseReservation) {
         baseFlat = 60 * group.gems.filter(g => g.enabled && getGemById('poe2', g.gemId)?.category === 'active' && getGemById('poe2', g.gemId)?.tags.includes('curse') &&
           !getGemById('poe2', g.gemId)?.tags.includes('mark')).length;
       }
