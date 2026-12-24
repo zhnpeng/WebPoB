@@ -90,13 +90,6 @@ export function resolveEntwinedRealitiesRings(
   for (const id of effective) {
     const ks = tree.nodes[id];
     if (!ks || ks.kind !== 'keystone' || ks.ascendancyId) continue;
-    const affectedNodeIds = Object.values(tree.nodes)
-      .filter((node) => {
-        if (node.isClassOptionShadow || node.id === ks.id || node.ascendancyId) return false;
-        if (node.kind !== 'small' && node.kind !== 'notable') return false;
-        return Math.hypot(node.x - ks.x, node.y - ks.y) <= outerRadius;
-      })
-      .map((node) => node.id);
     rings.push({
       nodeId: ks.id,
       centerX: ks.x,
@@ -104,37 +97,29 @@ export function resolveEntwinedRealitiesRings(
       outerRadius,
       color: '#38bdf8',
       label: `Entwined Realities (${ks.name.en})`,
-      affectedNodeIds,
+      affectedNodeIds: [],
     });
+  }
+  if (!rings.length) return rings;
+  for (const node of Object.values(tree.nodes)) {
+    if (node.isClassOptionShadow || node.ascendancyId || (node.kind !== 'small' && node.kind !== 'notable')) continue;
+    for (const ring of rings) {
+      if (Math.hypot(node.x - ring.centerX, node.y - ring.centerY) <= outerRadius) {
+        ring.affectedNodeIds.push(node.id);
+      }
+    }
   }
   return rings;
 }
 
-/**
- * Determines whether clicking an unallocated `nodeId` should directly allocate `[nodeId]`
- * (1-point disconnected jump allocation) rather than pathing via `findShortestPathToNode`.
- *
- * Covers:
- * - Jump-capable socketed jewels (`From Nothing`, `Controlled Metamorphosis`, `Thread of Hope`,
- *   `Intuitive Leap`, `Impossible Escape`, or any jewel with `can be Allocated without being connected`)
- * - PoE 2 Oracle `Entwined Realities` (non-Keystone passives in range of allocated Keystones)
- * - PoE 2 Oracle `The Unseen Path` (unconnected / hidden non-ascendancy passives)
- */
-function isJumpAuthorizedNode(
+/** Keep socket order, limited-jewel precedence and keystone rules identical for queries and snapshots. */
+function* activeJumpJewels(
   build: Build,
   tree: PassiveTreeData,
-  nodeId: number,
   effective: ReadonlySet<number>,
-  options?: { graphUnreachable?: boolean; socketReachable?: ReadonlySet<number> },
-): boolean {
-  const target = tree.nodes[nodeId];
-  if (!target || target.ascendancyId) return false;
-  if (target.kind !== 'small' && target.kind !== 'notable' && target.kind !== 'keystone') {
-    return false;
-  }
-  const socketPool = options?.socketReachable ?? effective;
-
-  // 1. Socketed jump-capable jewels (PoE 1 & PoE 2)
+  socketPool = effective,
+  keystoneOnly = false,
+) {
   const activeLimited = new Set<string>();
   for (const [socketIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {}).sort((a, b) => Number(a[0]) - Number(b[0]))) {
     const socketNodeId = Number(socketIdStr);
@@ -150,10 +135,56 @@ function isJumpAuthorizedNode(
       if (key) activeLimited.add(key);
     }
     const remoteAllowsKeystones = build.game === 'poe2' && /^(?:From Nothing|无根之源|無根之源|从无到有|從無到有|无中生有|無中生有)$/i.test(item.name);
-    if (target.kind === 'keystone' && !jump.allowKeystones && !remoteAllowsKeystones) continue;
+    const allowKeystones = jump.allowKeystones || remoteAllowsKeystones;
+    if (keystoneOnly && !allowKeystones) continue;
     const spec = resolveJewelRadiusSpec(item, build.game, tree, socketNode, effective);
-    if (!spec) continue;
-    if (spec.affectedNodeIds.includes(nodeId)) return true;
+    if (spec) yield { affectedNodeIds: spec.affectedNodeIds, allowKeystones };
+  }
+}
+
+/** Precompute radius grants for one allocation snapshot. The Unseen Path still requires a failed graph search. */
+export function buildJumpAuthorizedNodeSet(
+  build: Build,
+  tree: PassiveTreeData,
+  allocatedSet: ReadonlySet<number>,
+): ReadonlySet<number> {
+  const authorized = new Set<number>();
+  for (const { affectedNodeIds, allowKeystones } of activeJumpJewels(build, tree, allocatedSet)) {
+    for (const id of affectedNodeIds) {
+      if (!allocatedSet.has(id) && (allowKeystones || tree.nodes[id]?.kind !== 'keystone')) authorized.add(id);
+    }
+  }
+  for (const ring of resolveEntwinedRealitiesRings(build, tree, allocatedSet)) {
+    for (const id of ring.affectedNodeIds) {
+      if (!allocatedSet.has(id)) authorized.add(id);
+    }
+  }
+  return authorized;
+}
+
+interface JumpOptions {
+  graphUnreachable?: boolean;
+  precomputedJumpSet?: ReadonlySet<number>;
+}
+
+function isJumpAuthorizedNode(
+  build: Build,
+  tree: PassiveTreeData,
+  nodeId: number,
+  effective: ReadonlySet<number>,
+  options?: JumpOptions & { socketReachable?: ReadonlySet<number> },
+): boolean {
+  const target = tree.nodes[nodeId];
+  if (!target || target.ascendancyId) return false;
+  if (target.kind !== 'small' && target.kind !== 'notable' && target.kind !== 'keystone') return false;
+  if (options?.precomputedJumpSet) {
+    return options.precomputedJumpSet.has(nodeId) ||
+      (!!options.graphUnreachable && target.kind !== 'keystone' && hasTheUnseenPathAllocated(build, tree, effective));
+  }
+
+  // 1. Socketed jump-capable jewels (PoE 1 & PoE 2)
+  for (const jewel of activeJumpJewels(build, tree, effective, options?.socketReachable, target.kind === 'keystone')) {
+    if (jewel.affectedNodeIds.includes(nodeId)) return true;
   }
 
   // 2. PoE 2 Oracle ascendancy: Entwined Realities
@@ -178,14 +209,31 @@ function isJumpAuthorizedNode(
 }
 
 export function canAllocateDisconnectedNode(
+  nodeId: number,
+  build: Build,
+  tree: PassiveTreeData,
+  allocatedSet?: ReadonlySet<number>,
+  precomputedJumpSet?: ReadonlySet<number>,
+): boolean;
+export function canAllocateDisconnectedNode(
   build: Build,
   tree: PassiveTreeData,
   nodeId: number,
   allocatedSet?: ReadonlySet<number>,
-  options?: { graphUnreachable?: boolean },
+  options?: JumpOptions | ReadonlySet<number>,
+): boolean;
+export function canAllocateDisconnectedNode(
+  first: Build | number,
+  second: PassiveTreeData | Build,
+  third: number | PassiveTreeData,
+  allocatedSet?: ReadonlySet<number>,
+  options?: JumpOptions | ReadonlySet<number>,
 ): boolean {
+  const [build, tree, nodeId] = (typeof first === 'number'
+    ? [second, third, first] : [first, second, third]) as [Build, PassiveTreeData, number];
   const effective = getEffectiveAllocatedSet(build, allocatedSet);
   if (effective.has(nodeId)) return false;
+  if (options && 'has' in options) return options.has(nodeId);
   return isJumpAuthorizedNode(build, tree, nodeId, effective, options);
 }
 

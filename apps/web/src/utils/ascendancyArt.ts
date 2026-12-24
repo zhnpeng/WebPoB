@@ -56,6 +56,40 @@ export function loadAscendancyArtManifest(): Promise<AscendancyArtManifest | nul
 
 const imageCache = new Map<string, HTMLImageElement>();
 const imageCallbacks = new Map<string, Set<() => void>>();
+const medallionCanvases = new WeakMap<HTMLImageElement, Map<number, HTMLCanvasElement>>();
+
+/** Cache the circular center crop and rim together so camera changes only scale the result. */
+export function getCachedCircularMedallionCanvas(
+  img: HTMLImageElement,
+  sizePx = 512,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || !img.complete || !img.naturalWidth || !img.naturalHeight ||
+      !Number.isInteger(sizePx) || sizePx <= 0) return null;
+  let sizes = medallionCanvases.get(img);
+  const cached = sizes?.get(sizePx);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = sizePx;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const r = sizePx / 2;
+  const crop = Math.min(img.naturalWidth, img.naturalHeight);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(r, r, r, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.drawImage(img, (img.naturalWidth - crop) / 2, (img.naturalHeight - crop) / 2, crop, crop, 0, 0, sizePx, sizePx);
+  const rim = ctx.createRadialGradient(r, r, r * 0.55, r, r, r);
+  rim.addColorStop(0, 'rgba(10,13,22,0)');
+  rim.addColorStop(1, 'rgba(10,13,22,0.55)');
+  ctx.fillStyle = rim;
+  ctx.fillRect(0, 0, sizePx, sizePx);
+  ctx.restore();
+  if (!sizes) medallionCanvases.set(img, sizes = new Map());
+  sizes.set(sizePx, canvas);
+  return canvas;
+}
 
 /**
  * Returns a ready-to-draw `HTMLImageElement` if already loaded, or starts lazy-loading it
