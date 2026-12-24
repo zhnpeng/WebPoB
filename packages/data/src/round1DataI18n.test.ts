@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { localizeStatLine, normalizeStatLineToEn } from '@webpob/i18n';
+import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { findGemByName } from './gems.js';
 import { hydrateCompactTree, registerGemsData } from './treeLoader.js';
 import { registerTreeData } from './trees.js';
 import { registerLocaleOverlay } from './localeOverlay.js';
@@ -111,4 +112,41 @@ it('supplies all TW lines for the older totem node and the wrapped cluster notab
     expect(line).toMatch(/[\u3400-\u9fff]/);
     expect(line).not.toMatch(/[a-z]/i);
   }
+});
+
+it('scopes Chinese support-suffix fallback strictly to supports and preserves collision guards', () => {
+  registerGemsData('poe1', read('poe1-gems'));
+  registerLocaleOverlay('poe1', 'zh-TW', read('poe1-i18n-zh-TW'));
+  registerGemsData('poe2', read('poe2-gems'));
+  registerLocaleOverlay('poe2', 'zh-TW', read('poe2-i18n-zh-TW'));
+
+  // PoE 1 support-suffixed queries resolve strictly to support gems and never match active gems
+  expect(findGemByName('poe1', '弹幕辅助')?.id).toBe('poe1_supportbarrage');
+  expect(findGemByName('poe1', '盛怒辅助')?.id).toBe('poe1_supportrage');
+  expect(findGemByName('poe1', '盛怒（辅）')?.id).toBe('poe1_supportrage');
+  expect(findGemByName('poe1', '火葬辅助')?.id).toBe('poe1_supportpyre');
+  expect(findGemByName('poe1', '火球辅助')).toBeUndefined();
+
+  // PoE 2 support-suffixed queries resolve strictly to support gems and never match active gems
+  expect(findGemByName('poe2', '撕扯辅助')?.id).toBe('poe2_tearsupport');
+  expect(findGemByName('poe2', '撕扯（辅）')?.id).toBe('poe2_tearsupport');
+  expect(findGemByName('poe2', '元素汇流辅助')?.id).toBe('poe2_elementalconfluencesupport');
+  expect(findGemByName('poe2', '元素匯流輔助')?.id).toBe('poe2_elementalconfluencesupport');
+  expect(findGemByName('poe2', '絕望輔助')?.id).toBe('poe2_desperationsupport');
+  expect(findGemByName('poe2', '無盡怒火輔助')?.id).toBe('poe2_relentlessragesupport');
+  expect(findGemByName('poe2', '电球辅助')).toBeUndefined();
+
+  // Official CN 1.0.1 support names and legacy aliases with/without suffixes
+  for (const alias of ['余毒', '余毒辅助', '余毒（辅）', '剧毒残留', '剧毒残留辅助', '剧毒残留（辅）', '毒性殘留', '毒性殘留輔助']) {
+    expect(findGemByName('poe2', alias)?.id, alias).toBe('poe2_toxicresiduesupport');
+  }
+  for (const alias of ['碎片横飞', '碎片横飞辅助', '碎片横飞（辅）', '散射碎片', '散射碎片辅助', '散射碎片（辅）', '零星碎片', '零星碎片輔助']) {
+    expect(findGemByName('poe2', alias)?.id, alias).toBe('poe2_scatteredfragmentssupport');
+  }
+
+  // Ambiguous colliding localized names must NOT bypass localizedCollisions when suffixed
+  expect(normalizeStatLineToPoe2En('赋予技能：等级 20 定身')).toBe('赋予技能：等级 20 定身');
+  expect(normalizeStatLineToPoe2En('赋予技能：等级 20 定身辅助')).toBe('赋予技能：等级 20 定身辅助');
+  expect(normalizeStatLineToEn('获得 20 级衝擊波', 'poe1')).toBe('获得 20 级衝擊波');
+  expect(normalizeStatLineToEn('获得 20 级衝擊波辅助', 'poe1')).toBe('获得 20 级衝擊波辅助');
 });
