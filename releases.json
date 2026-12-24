@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.75",
+      "tag": "v0.9.75",
+      "commit": "a12abb9f",
+      "deploymentId": "9ad0cd7f-045e-4710-b096-2502b685f6ed",
+      "previewUrl": "https://9ad0cd7f.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 unique double corruption, unique crafting & Divine roll workbench, socket/augment & ring jewel upgrades, and PoE 2 1.0.1 skill & unique weapon updates",
+      "status": "active",
+      "deployedAt": "2026-12-24T12:22:16.088Z"
+    },
+    {
       "version": "0.9.74",
       "tag": "v0.9.74",
       "commit": "d14b5d3a",
@@ -11,7 +22,7 @@
       "previewUrl": "https://e8d261de.webpob.pages.dev",
       "branch": "main",
       "notes": "Sync PoE 2 generic Exposure (30%), Banner meta-skills, triggered Skittering Stone minions, Bejewelled and Runeforged swords, Waistgate cross-slot flasks, unique item mechanics, and fix Low Tolerance and First Sting Poison DPS",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-24T09:20:15.860Z"
     },
     {
@@ -1433,5 +1444,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-24T09:20:15.860Z"
+  "updatedAt": "2026-12-24T12:22:16.088Z"
 }
