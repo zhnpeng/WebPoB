@@ -1672,7 +1672,10 @@ export function computeGroupOffence(
     let effStages =
       xmlExplicitStages !== undefined
         ? Math.max(1, Math.min(effMaxCap, xmlExplicitStages))
-        : build.game === 'poe2' && (activeNameLower === 'supercharged slam' || activeNameLower === 'flameblast')
+        : build.game === 'poe2' &&
+            (activeNameLower === 'supercharged slam' ||
+              activeNameLower === 'flameblast' ||
+              activeNameLower === 'worldcutter')
           ? 1
           : effMaxCap;
     if (activeNameLower === 'penance brand of dissipation' && xmlExplicitStages === undefined) {

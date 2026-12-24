@@ -15,7 +15,14 @@ import {
   getPoe2RunesData, isPoe2RenamedOldBase, getBaseItemStats, getUniquesForGame, listBaseItemsForGame,
   lookupUniqueNameEnFromZh, resolveBaseItemName, resolvePoe2RuneNameToEn,
 } from '@webpob/data';
-import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
+import {
+  normalizeNumericRangeSeparators,
+  normalizeStatLineToEn,
+  normalizeStatLineToPoe2En,
+  stripRolledValueRanges,
+  toSimplifiedZh,
+  UNSCALABLE_VALUE_SUFFIX,
+} from '@webpob/i18n';
 import {
   extractModRanges,
   interpolateModRanges,
@@ -1467,7 +1474,7 @@ export function parseItemText(
     //   (unless `{unscalable}`).
     // - Catalyst scaling strictly requires inline PoB `{tags:...}` / `{prefix}` / `{suffix}`
     //   (never rescaling already-baked in-game clipboard copies or advanced copy headers).
-    const hasExplicitRange = /\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/.test(rawLine);
+    const normalizedRangeLine = normalizeNumericRangeSeparators(stripRolledValueRanges(rawLine));
     const corruptedRangeMatch = rawLine.match(/\{corruptedRange:([+-]?\d+(?:\.\d+)?)\}/i);
     const corruptedRangeScalar = corruptedRangeMatch ? Number(corruptedRangeMatch[1]) : undefined;
     const applyCorruptedScale =
@@ -1486,68 +1493,119 @@ export function parseItemText(
       }
     }
     let interpolated: string;
-    if ((applyCorruptedScale || catMult !== 1) && hasExplicitRange) {
+    if (applyCorruptedScale || catMult !== 1) {
+      // Scale both unrolled `(min-max)` ranges and fixed/explicitly-rolled endpoints in a single pass
+      // after stripping `{...}` tags and rolled-range annotations, while protecting EN and CN/TW
+      // unsigned divisors, durations, distances, and limits (never blocking signed `+N` skill bonuses).
       const ranges =
         typeof modRangeOverride === 'number' && Number.isFinite(modRangeOverride)
           ? [modRangeOverride]
           : Array.isArray(modRangeOverride) && modRangeOverride.length > 0
             ? modRangeOverride
             : [0.5];
-      let rangeIdx = 0;
-      const preScaled = rawLine.replace(
-        /([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g,
-        (_full, sign: string, minStr: string, maxStr: string) => {
-          const r = ranges[rangeIdx] ?? ranges[0] ?? 0.5;
-          rangeIdx++;
-          const min = Number(minStr);
-          const max = Number(maxStr);
-          const minDec = minStr.includes('.') ? minStr.length - minStr.indexOf('.') - 1 : 0;
-          const maxDec = maxStr.includes('.') ? maxStr.length - maxStr.indexOf('.') - 1 : 0;
-          const decimals = Math.max(minDec, maxDec);
-          const factor = Math.pow(10, decimals);
-          let val = Math.round((min + (max - min) * r) * factor) / factor;
-          if (sign === '-') val = -val;
-          if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
-            val = Math.round(val * corruptedRangeScalar * factor) / factor;
-          }
-          if (catMult !== 1) {
-            val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
-          }
-          const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
-          return sign === '+' && val > 0 ? `+${formatted}` : formatted;
-        },
-      );
-      interpolated = interpolateModRanges(preScaled, modRangeOverride);
-    } else if ((applyCorruptedScale || catMult !== 1) && !hasExplicitRange) {
-      // Fixed-value `{corruptedRange:X}` or Catalyst-tagged line without `(min-max)` ranges:
-      // strip leading `{...}` tags before scanning numbers so `{variant:1}` isn't scaled,
-      // and skip non-scalable divisors/limits/durations (`per 100`, `every 10`, `for 4 seconds`, etc.).
-      const tagPrefixMatch = rawLine.match(/^((?:\{[^}]+\}\s*)+)/);
+      const tagPrefixMatch = normalizedRangeLine.match(/^((?:\{[^}]+\}\s*)+)/);
       const tagPrefix = tagPrefixMatch ? tagPrefixMatch[1]! : '';
-      const body = rawLine.slice(tagPrefix.length);
+      const body = normalizedRangeLine.slice(tagPrefix.length);
+      const scaleNumericValue = (rawVal: number, decimals: number, sign: string): string => {
+        const factor = Math.pow(10, decimals);
+        let val = rawVal;
+        if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
+          val = Math.round(val * corruptedRangeScalar * factor) / factor;
+        }
+        if (catMult !== 1) {
+          val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
+        }
+        const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
+        return sign === '+' && val > 0 ? `+${formatted}` : formatted;
+      };
+      const getCollapsedContextBefore = (text: string, end: number, limit = 32): string => {
+        let out = '';
+        let i = end - 1;
+        let inSpace = false;
+        while (i >= 0 && out.length < limit) {
+          const ch = text[i]!;
+          if (/\s/.test(ch)) {
+            if (!inSpace) {
+              out = ' ' + out;
+              inSpace = true;
+            }
+          } else {
+            out = ch + out;
+            inSpace = false;
+          }
+          i--;
+        }
+        if (i >= 0 && /\w/.test(text[i]!)) {
+          out = 'a' + out;
+        }
+        return out;
+      };
+      const getCollapsedContextAfter = (text: string, start: number, limit = 24): string => {
+        let out = '';
+        let i = start;
+        let inSpace = false;
+        while (i < text.length && out.length < limit) {
+          const ch = text[i]!;
+          if (/\s/.test(ch)) {
+            if (!inSpace) {
+              out += ' ';
+              inSpace = true;
+            }
+          } else {
+            out += ch;
+            inSpace = false;
+          }
+          i++;
+        }
+        if (i < text.length && /\w/.test(text[i]!)) {
+          out += 'a';
+        }
+        return out;
+      };
+      let rangeIdx = 0;
       const scaledBody = body.replace(
-        /([+-]?)(\d+(?:\.\d+)?)/g,
-        (full, sign: string, numStr: string, offset: number, src: string) => {
-          const before = src.slice(Math.max(0, offset - 20), offset);
-          const after = src.slice(offset + full.length, offset + full.length + 14);
+        /([+-]?)\(([+-]?\d+(?:\.\d+)?)\s*-\s*([+-]?\d+(?:\.\d+)?)\)|([+-]?)(\d+(?:\.\d+)?)/g,
+        (
+          full,
+          rangeSign: string | undefined,
+          minStr: string | undefined,
+          maxStr: string | undefined,
+          numSign: string | undefined,
+          numStr: string | undefined,
+          offset: number,
+          src: string,
+        ) => {
+          if (minStr !== undefined && maxStr !== undefined) {
+            const r = ranges[rangeIdx] ?? ranges[0] ?? 0.5;
+            rangeIdx++;
+            const min = Number(minStr);
+            const max = Number(maxStr);
+            const minDec = minStr.includes('.') ? minStr.length - minStr.indexOf('.') - 1 : 0;
+            const maxDec = maxStr.includes('.') ? maxStr.length - maxStr.indexOf('.') - 1 : 0;
+            const decimals = Math.max(minDec, maxDec);
+            const factor = Math.pow(10, decimals);
+            let val = Math.round((min + (max - min) * r) * factor) / factor;
+            if (rangeSign === '-') val = -val;
+            return scaleNumericValue(val, decimals, rangeSign ?? '');
+          }
+          const sign = numSign ?? '';
+          const before = getCollapsedContextBefore(src, offset);
+          const after = getCollapsedContextAfter(src, offset + full.length);
           if (
-            /\b(?:per|every|up to|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(before) ||
-            /^\s*(?:seconds?|metres?|meters?|stacks?|times?|enemies|allies)\b/i.test(after)
+            /\b(?:per|every|for each|up to|for|within|over|last|past|at least|at most|maximum of) $/i.test(before) ||
+            /^ ?(?:seconds?|metres?|meters?|stacks?|times?|enemies|allies)\b/i.test(after) ||
+            (sign === '' && (
+              /\b(?:level|above|below|under) $/i.test(before) ||
+              /(?:每(?:有|隔|达到|達到|消耗|累计消耗|累計消耗|累计|累計|配置|移动|移動|升|超过|超過|拥有|擁有|花费|花費|使用|击中|擊中|承受|受到|损失|損失)?|持续|持續|过去|過去|最近|至少|最多|至多|不超过|不超過|超过|超過|达到|達到|高于|高於|低于|低於|等级|等級|触发|觸發) ?$/.test(before) ||
+              /^ ?(?:秒|米|公尺|码|碼|级|級)/.test(after)
+            ))
           ) {
             return full;
           }
-          const decimals = numStr.includes('.') ? numStr.length - numStr.indexOf('.') - 1 : 0;
-          const factor = Math.pow(10, decimals);
+          const decimals = numStr!.includes('.') ? numStr!.length - numStr!.indexOf('.') - 1 : 0;
           let val = Number(numStr);
           if (sign === '-') val = -val;
-          if (applyCorruptedScale && corruptedRangeScalar !== undefined) {
-            val = Math.round(val * corruptedRangeScalar * factor) / factor;
-          }
-          if (catMult !== 1) {
-            val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
-          }
-          const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
-          return sign === '+' && val > 0 ? `+${formatted}` : formatted;
+          return scaleNumericValue(val, decimals, sign);
         },
       );
       interpolated = interpolateModRanges(tagPrefix + scaledBody, modRangeOverride);

@@ -25,7 +25,7 @@ it.each(['poe1', 'poe2'] as const)('round-trips %s skill grants with registered 
     expect(bloodmarked).toHaveLength(10);
     const uniques: { i?: string[] }[] = read('poe2-uniques').uniques;
     const implicitGrants = uniques.flatMap(u => u.i ?? []).filter(line => line.startsWith('Grants Skill:'));
-    expect(implicitGrants).toHaveLength(190);
+    expect(implicitGrants).toHaveLength(192);
     grants.push(...bloodmarked, ...implicitGrants);
   }
   for (const locale of locales) {

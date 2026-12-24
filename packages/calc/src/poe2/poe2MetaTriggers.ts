@@ -127,15 +127,19 @@ export function estimatePoe2EnergySource(input: {
     const cappedCrit = Math.min(100, Math.max(0, critPct));
     return cappedHit * (1 - critFrac) + cappedCrit * critFrac;
   };
+  const physAvg = offence.damageByType.Physical.average;
+  const lightAvg = offence.damageByType.Lightning.average;
   const chaosAvg = offence.damageByType.Chaos.average;
   const shockDamage =
-    (db.flag('LightningCannotShock', flags, keywords) ? 0 : offence.damageByType.Lightning.average) +
+    (db.flag('LightningCannotShock', flags, keywords) ? 0 : lightAvg) +
+    (db.flag('PhysicalDamageCanShock', flags, keywords) ? physAvg : 0) +
     (db.flag('ChaosContributesToShock', flags, keywords) ? chaosAvg : 0);
   const igniteDamage =
     offence.damageByType.Fire.average +
     (db.flag('ChaosContributesToIgnite', flags, keywords) ? chaosAvg : 0);
   const freezeDamage =
     offence.damageByType.Cold.average +
+    (db.flag('LightningCanFreeze', flags, keywords) ? lightAvg : 0) +
     (db.flag('ChaosContributesToFreeze', flags, keywords) ? chaosAvg : 0);
 
   let freezeRate = 0;

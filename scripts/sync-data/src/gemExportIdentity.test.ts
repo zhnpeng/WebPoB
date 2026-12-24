@@ -179,7 +179,7 @@ describe.skipIf(!existsSync(CACHE))('real LuaJIT deterministic skill identity', 
       const shipped = await fs.readFile(POE2_UNIQUES_FILE, 'utf8');
       const catalog = JSON.parse(shipped) as CompactUniquesPayload;
       const { enrichedUniques } = enrichExportedUniques(raw.uniques, new Map(), indexPreviousUniques(catalog.uniques));
-      expect(enrichedUniques).toHaveLength(506);
+      expect(enrichedUniques).toHaveLength(509);
       expect(enrichedUniques).toEqual(catalog.uniques);
       const exported = JSON.stringify({ game: 'poe2', count: enrichedUniques.length, uniques: enrichedUniques });
       expect(exported === shipped, 'repeat sync must preserve the manifest hash').toBe(true);

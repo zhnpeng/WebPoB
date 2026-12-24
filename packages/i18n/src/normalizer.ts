@@ -1063,7 +1063,8 @@ function compileClientTemplate(template: string): { pattern: RegExp; indices: nu
     const argument = piece.match(/^\{(\d+)\}$/);
     if (argument) {
       indices.push(Number(argument[1]));
-      return '\\s*([+-]?(?:\\d+(?:\\.\\d+)?|\\([+-]?[\\d.]+-[+-]?[\\d.]+\\)))\\s*';
+      // Unrolled item previews can use a literal # in place of a value or range.
+      return '\\s*([+-]?(?:#|\\d+(?:\\.\\d+)?|\\([+-]?[\\d.]+-[+-]?[\\d.]+\\)))\\s*';
     }
     return piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*').replace(/%/g, '%\\s*');
   });
@@ -1677,11 +1678,14 @@ for (const [templates, english, chinese] of [
   [POE1_STAT_TEMPLATES, poe1English, poe1Chinese],
   [POE2_STAT_TEMPLATES, poe2English, poe2Chinese],
 ] as const) {
-  for (const [en, cn, tw] of templates) {
+  for (const [en, cn, tw, ...importAliases] of templates) {
     const rule = { en, cn, tw };
     english.set(clientTemplateKey(en), rule);
     chinese.set(clientTemplateKey(toSimplifiedZh(cn)), rule);
     chinese.set(clientTemplateKey(toSimplifiedZh(tw)), rule);
+    for (const alias of importAliases) {
+      chinese.set(clientTemplateKey(toSimplifiedZh(alias)), { en, cn: alias });
+    }
   }
 }
 
@@ -4366,29 +4370,48 @@ const EN_TO_ZH_RULES: EnToZhRule[] = [
 
 export const UNSCALABLE_VALUE_SUFFIX = /\s*[—–-]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值|数值不可调整|數值不可調整)\s*$/i;
 
+/** Normalize Unicode dash separators inside parenthesized numeric ranges like `(10—20)` or `(-20–-10)` to ASCII `-`. */
+export function normalizeNumericRangeSeparators(line: string): string {
+  return line.replace(/\(([+-]?\d+(?:\.\d+)?)\s*[–—]\s*([+-]?\d+(?:\.\d+)?)\)/g, '($1-$2)');
+}
+
 /** Advanced clipboard text shows the actual roll before the possible range. */
 export function stripRolledValueRanges(line: string): string {
-  return line.replace(/(-?\d+(?:\.\d+)?)[^\S\r\n]*\(-?\d+(?:\.\d+)?(?:[-–—]-?\d+(?:\.\d+)?)?\)/g, '$1');
+  return line.replace(/([+-]?\d+(?:\.\d+)?)[^\S\r\n]*\([+-]?\d+(?:\.\d+)?(?:\s*[-–—]\s*[+-]?\d+(?:\.\d+)?)?\)/g, '$1');
 }
+
+const POB_RANGE_TAG_RE = /\{range:([^}]+)\}/i;
 
 /**
  * Resolves Path of Building item range syntax such as
- * `{range:0.5}+(27-37)% to Chaos Resistance` -> `{range:0.5}+32% to Chaos Resistance`.
+ * `{range:0.5}+(27-37)% to Chaos Resistance` -> `{range:0.5}+32% to Chaos Resistance`
+ * and multi-range `{range:0,1}Adds (1-7) to (931-1117) Lightning Damage`.
  */
 export function interpolatePobRanges(rawLine: string): string {
   if (!rawLine.includes('(')) return rawLine;
-  const rangeTag = rawLine.match(/\{range:([0-9.]+)\}/i);
-  const ratio = rangeTag ? Math.min(1, Math.max(0, Number(rangeTag[1]))) : 0.5;
-  const effectiveRatio = Number.isFinite(ratio) ? ratio : 0.5;
+  const rangeTag = rawLine.match(POB_RANGE_TAG_RE);
+  const ratios = rangeTag
+    ? rangeTag[1]!
+        .split(',')
+        .map((s) => Number(s.trim()))
+        .filter(Number.isFinite)
+        .map((n) => Math.min(1, Math.max(0, n)))
+    : [];
+  let rangeIdx = 0;
 
-  return stripRolledValueRanges(rawLine).replace(/\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g, (_all, minStr: string, maxStr: string) => {
-    const mn = Number(minStr);
-    const mx = Number(maxStr);
-    if (!Number.isFinite(mn) || !Number.isFinite(mx)) return _all;
-    const isFloat = minStr.includes('.') || maxStr.includes('.');
-    const val = mn + (mx - mn) * effectiveRatio;
-    return isFloat ? String(Math.round(val * 10) / 10) : String(Math.round(val));
-  });
+  return normalizeNumericRangeSeparators(stripRolledValueRanges(rawLine)).replace(
+    /\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g,
+    (_all, minStr: string, maxStr: string) => {
+      const mn = Number(minStr);
+      const mx = Number(maxStr);
+      if (!Number.isFinite(mn) || !Number.isFinite(mx)) return _all;
+      const effectiveRatio = ratios[rangeIdx] ?? ratios[0] ?? 0.5;
+      rangeIdx++;
+      const isFloat = minStr.includes('.') || maxStr.includes('.');
+      const val = mn + (mx - mn) * effectiveRatio;
+      return isFloat ? String(Math.round(val * 10) / 10) : String(Math.round(val));
+    },
+  );
 }
 
 /**
@@ -4491,8 +4514,9 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
     // Attempt full multi-line template match before splitting on \r?\n
     // (so multi-line entries in CRAFT_ITEM_CLIENT_TEMPLATES and POE2_CN_FIXED_STATS match).
     if (rawLine.length <= MAX_STAT_LINE_CHARS && /[\u3400-\u9fff]/.test(rawLine)) {
-      const blockTags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
-      const strippedBlock = rawLine.slice(blockTags.length);
+      const resolvedBlock = POB_RANGE_TAG_RE.test(rawLine) ? interpolatePobRanges(rawLine) : rawLine;
+      const blockTags = resolvedBlock.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
+      const strippedBlock = resolvedBlock.slice(blockTags.length);
       const cleanedBlock = toSimplifiedZh(
         interpolatePobRanges(strippedBlock)
           .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
@@ -4527,10 +4551,11 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
   }
   if (rawLine.length > MAX_STAT_LINE_CHARS) return rawLine;
   if (/^\s*(?:#|\/\/)/.test(rawLine) || !rawLine.trim()) return rawLine;
-  const tags = rawLine.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
-  const hasCjk = /[\u3400-\u9fff]/.test(rawLine);
-  const hasAugmenterWord = /增幅器/.test(toSimplifiedZh(rawLine));
-  return normalizeStatLineToEn(rawLine.slice(tags.length), 'poe2').split(/\r?\n/).map(line => {
+  const resolvedRaw = POB_RANGE_TAG_RE.test(rawLine) ? interpolatePobRanges(rawLine) : rawLine;
+  const tags = resolvedRaw.match(/^(?:\{[^}]+\})+/)?.[0] ?? '';
+  const hasCjk = /[\u3400-\u9fff]/.test(resolvedRaw);
+  const hasAugmenterWord = /增幅器/.test(toSimplifiedZh(resolvedRaw));
+  return normalizeStatLineToEn(resolvedRaw.slice(tags.length), 'poe2').split(/\r?\n/).map(line => {
     const critical = line
     .replace(/Critical Strike Chance/gi, 'Critical Hit Chance')
     .replace(/([+-]?\d+(?:\.\d+)?)% to (?:Global )?Critical Strike Multiplier/gi, (_, value: string) =>
@@ -6127,7 +6152,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   // Preserve English keys embedded in PoE 2 / WeGame inline markup before stripping brackets:
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"
   // e.g. "[LegacyOfBismuth|灰岩] 继承" -> "Legacy of Bismuth"
-  const raw = rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '').trim();
+  const raw = normalizeNumericRangeSeparators(rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '').trim());
   // Try independent lines before flattening a wrapped sentence.
   if (raw.includes('\n') && /[\u3400-\u9fff]/.test(raw)) {
     const lines = raw.split(/\r?\n/).map(line => normalizeStatLineToEn(line, game));
@@ -6549,7 +6574,8 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   const key = clientTemplateKey(plural);
   const stat = (game !== 'poe1' ? poe2English.get(key) : undefined)
     ?? (game !== 'poe2' ? poe1English.get(key) : undefined);
-  if (stat) {
+  // The legacy two-argument API uses a distinct clipboard spelling for capital-B Bolt.
+  if (stat && (game || plural !== 'Loads an additional Bolt')) {
     const compiled = getRuleEnglish(stat);
     const match = plural.match(compiled.pattern);
     if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? stat.tw : stat.cn, compiled, match);

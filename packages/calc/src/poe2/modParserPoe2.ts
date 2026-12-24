@@ -320,6 +320,21 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [{ ...mkMod('SocketCount', 'BASE', Number(m[1]), src), localItem: true }] },
   { pattern: /^Unaffected by Bleeding$/i,
     build: (_, src) => [mkMod('SelfBleedEffect', 'MORE', -100, src)] },
+  {
+    pattern: /^(?:You are )?Unaffected by (Ignite|Chill|Freeze|Shock|Bleeding|Poison|Burn|Burning|Curse|Curses|Ailments|Elemental Ailments|Damaging Ailments|Corrupted Blood|Maim|Hinder|Blind)$/i,
+    build: (m, src) => {
+      const ailment = m[1]!.split(' ').map(capFirst).join('');
+      const flag = mkMod('UnaffectedBy' + ailment, 'FLAG', true, src);
+      if (ailment === 'Ignite') return [flag, mkMod('SelfIgniteEffect', 'MORE', -100, src)];
+      if (ailment === 'Bleeding') return [flag, mkMod('SelfBleedEffect', 'MORE', -100, src)];
+      if (ailment === 'Chill') return [flag, mkMod('SelfChillEffect', 'MORE', -100, src)];
+      return [flag];
+    },
+  },
+  { pattern: /^Inflicts Molten Gold on Hit if you have Heavy Stunned a target in the past 10 seconds$/i,
+    build: (_, src) => [mkMod('InflictMoltenGoldOnHitAfterHeavyStun', 'FLAG', true, src)] },
+  { pattern: /^(\d+)% chance for Slam Skills to create Jagged Ground$/i,
+    build: (m, src) => [mkMod('SlamJaggedGroundChance', 'BASE', Number(m[1]), src)] },
   { pattern: /^\+(\d+)% to Maximum Elemental Resistances( while you have a Totem)?$/i,
     build: (m, src) => [{ ...mkMod('ElementalResistMax', 'BASE', Number(m[1]), src),
       ...(m[2] ? { tags: [{ type: 'Condition' as const, var: 'HaveTotem' }] } : {}) }] },
@@ -1180,6 +1195,18 @@ const rules: readonly Poe2ParserRule[] = [
   {
     pattern: /^Targets you Electrocute are Shocked$/i,
     build: (_, src) => [mkMod('ElectrocutedEnemiesAreShocked', 'FLAG', true, src)],
+  },
+  { pattern: /^Your Skills treat Electrocuted targets as though also Frozen$/i,
+    build: (_, src) => [mkMod('TreatElectrocutedAsFrozen', 'FLAG', true, src)] },
+  { pattern: /^Can Consume Electrocution from targets as though it was Freeze$/i,
+    build: (_, src) => [mkMod('CanConsumeElectrocutionAsFreeze', 'FLAG', true, src)] },
+  {
+    pattern: /^Lightning Damage from Hits Contributes to Freeze Buildup instead of Shock Chance$/i,
+    build: (_, src) => [
+      mkMod('LightningContributesToAlternateAilment', 'FLAG', true, src),
+      mkMod('LightningCanFreeze', 'FLAG', true, src, ModFlag.Hit),
+      mkMod('LightningCannotShock', 'FLAG', true, src, ModFlag.Hit),
+    ],
   },
   {
     pattern: /^Freeze you inflict can be Consumed \+(\d+) times before being removed$/i,
@@ -4953,6 +4980,11 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`${m[1]}ExposureChance`, 'BASE', 100, src)],
   },
   {
+    pattern: /^(\d+)% chance to inflict Exposure on Hit$/i,
+    build: (m, src) =>
+      exposureElements().map(el => mkMod(el + 'ExposureChance', 'BASE', Number(m[1]), src)),
+  },
+  {
     pattern: /^(\d+)% chance to inflict (Fire|Cold|Lightning) Exposure on (?:Critical )?Hit$/i,
     build: (m, src) => [mkMod(`${m[2]}ExposureChance`, 'BASE', Number(m[1]), src)],
   },
@@ -6171,6 +6203,22 @@ const rules: readonly Poe2ParserRule[] = [
   {
     pattern: /^Modifiers to Claw (Attack Speed|Critical Hit Chance|Damage) also apply to Unarmed (?:Attack Speed|Critical Hit Chance|Attack Damage) with Melee Skills$/i,
     build: (m, src) => [mkMod(`Claw${m[1]!.replace(/\s+/g, '')}AppliesToUnarmed`, 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% of Damage with Werewolf and Ice Fragment Skills Converted to (Fire|Cold|Lightning|Chaos) Damage$/i,
+    build: (m, src) => {
+      const target = capFirst(m[2]!);
+      const eligible = { type: 'SkillType', skillType: 'Wolf|IceFragment' } as const;
+      return ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'].filter(from => from !== target).flatMap(from => {
+        const mod = mkMod(from + 'DamageConvertTo' + target, 'BASE', Number(m[1]), src);
+        // Stormhunt has the wolf gem tag but lacks the Wolf skill type. Keep the
+        // fallback disjoint in case its authoritative skill types are updated.
+        return [
+          { ...mod, tags: [eligible] },
+          { ...mod, tags: [{ type: 'SkillId' as const, skillId: 'poe2_stormhunt' }, { ...eligible, neg: true }] },
+        ];
+      });
+    },
   },
   {
     pattern: /^(Sword|Bear) Skills Convert (\d+)% of Physical Damage to (Fire|Cold|Lightning|Chaos) Damage$/i,

@@ -235,6 +235,189 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
       );
       // Alt+Ctrl+C advanced copy preserves rolled value
       expect(interpolateModRanges('+32(25-35) to Strength')).toBe('+32 to Strength');
+      // PoE2DB Unicode em-dash / en-dash ranges preserve signed values and explicit rolls
+      expect(interpolateModRanges('-(12—6)% to amount of Damage Prevented by Deflection')).toBe(
+        '-9% to amount of Damage Prevented by Deflection',
+      );
+      expect(interpolateModRanges('+(30—40)% to Fire Resistance')).toBe('+35% to Fire Resistance');
+      expect(interpolateModRanges('{range:0}(-10–10)% increased Movement Speed')).toBe(
+        '{range:0}10% reduced Movement Speed',
+      );
+      expect(interpolateModRanges('+32(25—35) to Strength')).toBe('+32 to Strength');
+      expect(interpolateModRanges('-10(-12—-6)% to Chaos Resistance')).toBe('-10% to Chaos Resistance');
+      expect(interpolateModRanges('15(10 — 20)% increased Attack Speed')).toBe('15% increased Attack Speed');
+    });
+
+    it('strips explicit rolled ranges before applying corruptedRange or Catalyst scaling', () => {
+      const corrupted = parseItemText(
+        [
+          'Rarity: RARE',
+          'Test Ring',
+          'Gold Ring',
+          'Implicits: 0',
+          '{corruptedRange:1.2}+32(25—35) to Strength',
+          '{corruptedRange:1.2}+(25—35) to Dexterity',
+          '{corruptedRange:1.2}Adds 10(5—15) to (25—35) Fire Damage',
+          '{corruptedRange:1.2}Adds (25—35) to 10(5—15) Cold Damage',
+          '{corruptedRange:1.2}Adds 10(5 - 15) to (25—35) Lightning Damage',
+          '{corruptedRange:1.2}Adds (25—35) to 10(5 - 15) Physical Damage',
+          '{corruptedRange:1.2}Adds 67 to (80-90) Fire Damage to Spells',
+          '{corruptedRange:1.2}法术附加 67 - (80—90) 火焰伤害',
+          '{corruptedRange:1.2}法術附加 67 至 (80—90) 火焰傷害',
+          '{corruptedRange:1.2}所有法术技能等级 +3',
+          '{corruptedRange:1.2}所有法術技能等級 +3',
+          '{corruptedRange:1.2}获得技能: 等级 14 风暴猎袭',
+          '{corruptedRange:1.2}Grants Skill: Level 14 Stormhunt',
+          '{corruptedRange:1.2}(10-14)% increased Spell damage for each 200 total Mana you have Spent Recently',
+          `{corruptedRange:1.2}(10-14)% increased Spell damage for${' '.repeat(25)}each 200 total Mana you have Spent Recently`,
+          '{corruptedRange:1.2}近期每累计消耗 200 点魔力，法术伤害提高 (10—14)%',
+          '{corruptedRange:1.2}近期每累計消耗 200 點魔力，法術傷害增加 (10—14)%',
+          '{corruptedRange:1.2}(10-20)% chance to Trigger Level 16 Molten Burst on Melee Hit',
+          '{corruptedRange:1.2}近战击中时有 (10-20)% 的几率触发 16 级熔岩爆破',
+          '{corruptedRange:1.2}近戰擊中時有 (10-20)% 的機率觸發 16 級熔岩爆破',
+          '{corruptedRange:1.2}Convert (1-3)% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
+          '{corruptedRange:1.2}混沌抗性高于 75% 的部分每有 1%，将 (1—3)% 的生命上限转化为两倍数值的护甲',
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(corrupted?.explicits).toEqual([
+        '+38 to Strength',
+        '+36 to Dexterity',
+        'Adds 12 to 36 Fire Damage',
+        'Adds 36 to 12 Cold Damage',
+        'Adds 12 to 36 Lightning Damage',
+        'Adds 36 to 12 Physical Damage',
+        'Adds 80 to 102 Fire Damage to Spells',
+        'Adds 80 to 102 Fire Damage to Spells',
+        'Adds 80 to 102 Fire Damage to Spells',
+        '+4 to Level of all Spell Skills',
+        '+4 to Level of all Spell Skills',
+        'Grants Skill: Level 14 Stormhunt',
+        'Grants Skill: Level 14 Stormhunt',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
+        '近战击中时有 18% 的几率触发 16 级熔岩爆破',
+        '近战击中时有 18% 的几率触发 16 级熔岩爆破',
+        'Convert 2% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
+        'Convert 2% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
+      ]);
+
+      const catalyzed = parseItemText(
+        [
+          'Rarity: RARE',
+          'Sinistral Test Ring',
+          'Gold Ring',
+          'Catalyst: Sinistral',
+          'CatalystQuality: 20',
+          'Implicits: 0',
+          '{prefix}+32(25—35) to Strength',
+          '{prefix}+(25—35) to Dexterity',
+          '{prefix}Adds 10(5—15) to (25—35) Fire Damage',
+          '{prefix}Adds (25—35) to 10(5—15) Cold Damage',
+          '{prefix}Adds 10(5 - 15) to (25—35) Lightning Damage',
+          '{prefix}Adds (25—35) to 10(5 - 15) Physical Damage',
+          '{prefix}Adds 67 to (80-90) Fire Damage to Spells',
+          '{prefix}所有法术技能等级 +5',
+          '{prefix}Grants Skill: Level 14 Stormhunt',
+          '{prefix}(10-14)% increased Spell damage for each 200 total Mana you have Spent Recently',
+          `{prefix}(10-14)% increased Spell damage for${' '.repeat(25)}each 200 total Mana you have Spent Recently`,
+          '{prefix}近期每累计消耗 200 点魔力，法术伤害提高 (10—14)%',
+          '{prefix}(10-20)% chance to Trigger Level 16 Molten Burst on Melee Hit',
+          '{prefix}近战击中时有 (10-20)% 的几率触发 16 级熔岩爆破',
+          '{prefix}近戰擊中時有 (10-20)% 的機率觸發 16 級熔岩爆破',
+          '{prefix}Convert (1-3)% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(catalyzed?.explicits).toEqual([
+        '+38 to Strength',
+        '+36 to Dexterity',
+        'Adds 12 to 36 Fire Damage',
+        'Adds 36 to 12 Cold Damage',
+        'Adds 12 to 36 Lightning Damage',
+        'Adds 36 to 12 Physical Damage',
+        'Adds 80 to 102 Fire Damage to Spells',
+        '+6 to Level of all Spell Skills',
+        'Grants Skill: Level 14 Stormhunt',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
+        '近战击中时有 18% 的几率触发 16 级熔岩爆破',
+        '近战击中时有 18% 的几率触发 16 级熔岩爆破',
+        'Convert 2% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
+      ]);
+
+      // PoE 1 trigger-level preservation for CN/TW under Catalyst scaling
+      const poe1Trigger = parseItemText(
+        [
+          'Rarity: RARE',
+          'PoE1 Trigger Ring',
+          'Gold Ring',
+          'Catalyst: Abrasive',
+          'CatalystQuality: 20',
+          'Implicits: 0',
+          '{tags:attack}近战击中时有 (10-20)% 的几率触发 16 级熔岩爆破',
+          '{tags:attack}近戰擊中時有 (10-20)% 的機率觸發 16 級熔岩爆破',
+        ].join('\n'),
+        undefined,
+        'poe1',
+      );
+      expect(poe1Trigger?.explicits).toEqual([
+        '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
+        '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
+      ]);
+
+      // CN/TW divisors and durations must never be scaled under corruptedRange or Catalyst (both ranged & fixed lines)
+      const zhCorrupted = parseItemText(
+        [
+          'Rarity: RARE',
+          'Bilingual Divisor Ring',
+          'Gold Ring',
+          'Implicits: 0',
+          '{corruptedRange:1.2}每 10 点力量使空手伤害总增 (10—20)%',
+          '{corruptedRange:1.2}每 10 點力量使空手攻擊造成 (10—20)% 更多傷害',
+          '{corruptedRange:1.2}每 10 点力量使空手伤害总增 15%',
+          '{corruptedRange:1.2}每 10 點力量使空手攻擊造成 15% 更多傷害',
+          '{corruptedRange:1.2}使用魔力药剂时获得等同于药剂恢复量 (10—20)% 的护卫，持续 4 秒',
+          `{corruptedRange:1.2}使用魔力药剂时获得等同于药剂恢复量 15% 的护卫，持续 4${' '.repeat(25)}秒`,
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(zhCorrupted?.explicits[0]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCorrupted?.explicits[1]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCorrupted?.explicits[2]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCorrupted?.explicits[3]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCorrupted?.explicits[4]).toContain('18%');
+      expect(zhCorrupted?.explicits[4]).toMatch(/4\s*(?:seconds?|秒)/i);
+      expect(zhCorrupted?.explicits[5]).toContain('18%');
+      expect(zhCorrupted?.explicits[5]).toMatch(/4\s*(?:seconds?|秒)/i);
+
+      const zhCatalyzed = parseItemText(
+        [
+          'Rarity: RARE',
+          'Bilingual Catalyst Ring',
+          'Gold Ring',
+          'Catalyst: Sinistral',
+          'CatalystQuality: 20',
+          'Implicits: 0',
+          '{prefix}每 10 点力量使空手伤害总增 (10—20)%',
+          '{prefix}每 10 點力量使空手攻擊造成 15% 更多傷害',
+          `{prefix}使用魔力药剂时获得等同于药剂恢复量 (10—20)% 的护卫，持续 4${' '.repeat(25)}秒`,
+        ].join('\n'),
+        undefined,
+        'poe2',
+      );
+      expect(zhCatalyzed?.explicits[0]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCatalyzed?.explicits[1]).toBe('18% more Unarmed Damage per 10 Strength');
+      expect(zhCatalyzed?.explicits[2]).toContain('18%');
+      expect(zhCatalyzed?.explicits[2]).toMatch(/4\s*(?:seconds?|秒)/i);
     });
 
     it('filters inactive {variant:...} lines while preserving Implicits: N boundaries and <ModRange> indices', () => {

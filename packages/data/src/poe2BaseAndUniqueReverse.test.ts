@@ -145,7 +145,7 @@ describe('unique display/import round trips', () => {
     registerBaseItems(read<CompactBaseItemsPayload>(game + '-bases.json'));
     registerUniques(payload);
     registerLocaleOverlay(game, 'zh-TW', read<LocaleOverlayPack>(game + '-i18n-zh-TW.json'));
-    expect(payload.count).toBe(game === 'poe1' ? 1304 : 506);
+    expect(payload.count).toBe(game === 'poe1' ? 1304 : 509);
     expect(payload.uniques).toHaveLength(payload.count);
     for (const unique of payload.uniques) {
       for (const name of [unique.zh, unique.zhTw, unique.zh && toTraditionalZh(unique.zh)].filter((s): s is string => Boolean(s))) {
@@ -272,6 +272,7 @@ describe('unique display/import round trips', () => {
     ['Prism of Belief', '信念的棱镜', '信念的稜鏡'],
     ['Flesh Crucible', '血肉玄炉', '血肉熔炉'],
     ['Heart of the Well', '泉井之心', '深井之心'],
+    ["Zalatl's Ire", '札尔特之怒', '扎拉迪之怒'],
   ])('displays the Tencent 1.0 name for %s and imports official and legacy aliases', (en, official, legacy) => {
     const unique = getUniquesForGame('poe2').find(u => u.en === en)!;
     expect(unique.zh).toBe(official);
