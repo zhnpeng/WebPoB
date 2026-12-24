@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from 'react';
+import { useState } from 'react';
 import type { Item } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import { getSlotLabel, localizeStatLine, t, uiText } from '@webpob/i18n';
@@ -8,15 +8,15 @@ import {
   acceptsSocketJewel, ensureParentSocketsForSubSocket, instantiateSubSocketPresetJewel,
   listStashJewelsForSubSocket, requiredJewelBase, SUB_SOCKET_JEWEL_PRESETS,
 } from '../../utils/itemSubSockets';
-import { ItemSubSocketInspector as SharedInspector } from '../ItemSubSocketInspector';
+import type { ItemSubSocketInspectorProps } from '../ItemSubSocketInspector';
 
-export function ItemSubSocketInspector(props: ComponentProps<typeof SharedInspector>) {
+export function Poe2RestrictedSubSocketInspector(props: ItemSubSocketInspectorProps) {
   const { parentItem, subSocket, onClose } = props;
   const { locale, build, updateItem, equipItem, unequipSlot, addItem } = useWebPobStore();
   const [paste, setPaste] = useState('');
   const [error, setError] = useState(false);
   const required = requiredJewelBase(parentItem);
-  if (!parentItem || !required || build.game !== 'poe2') return <SharedInspector {...props} />;
+  if (!parentItem || !required) return null;
 
   const preset = SUB_SOCKET_JEWEL_PRESETS.find(p => p.kind === 'jewel' && acceptsSocketJewel(parentItem, p));
   const label = (j: Item) => resolveLocalizedItemDisplay(j, locale, 'poe2').listTitle;

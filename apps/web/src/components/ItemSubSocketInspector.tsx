@@ -9,18 +9,28 @@ import {
   ensureParentSocketsForSubSocket,
   instantiateSubSocketPresetJewel,
   listStashJewelsForSubSocket,
+  requiredJewelBase,
   SUB_SOCKET_JEWEL_PRESETS,
   type ItemSubSocketInfo,
 } from '../utils/itemSubSockets';
+import { Poe2RestrictedSubSocketInspector } from './poe2/ItemSubSocketInspector';
 
-interface ItemSubSocketInspectorProps {
+export interface ItemSubSocketInspectorProps {
   subSocket: ItemSubSocketInfo;
   parentItem?: Item;
   onClose: () => void;
   onStatus?: (msg: { ok: boolean; text: string }) => void;
 }
 
-export function ItemSubSocketInspector({
+export function ItemSubSocketInspector(props: ItemSubSocketInspectorProps) {
+  const { build } = useWebPobStore();
+  if (build.game === 'poe2' && props.parentItem && requiredJewelBase(props.parentItem)) {
+    return <Poe2RestrictedSubSocketInspector {...props} />;
+  }
+  return <SharedItemSubSocketInspector {...props} />;
+}
+
+function SharedItemSubSocketInspector({
   subSocket,
   parentItem,
   onClose,

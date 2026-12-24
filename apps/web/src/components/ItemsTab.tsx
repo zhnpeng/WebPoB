@@ -97,7 +97,7 @@ import { EquipmentPaperdoll, POE1_WICKERMAN_SLOTS, isPoe1WickermanActive } from 
 import { GearSummaryDrawer } from './GearSummaryDrawer';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { Poe2RuneEditorPanel } from './poe2/Poe2RuneEditorPanel';
-import { ItemSubSocketInspector } from './poe2/ItemSubSocketInspector';
+import { ItemSubSocketInspector } from './ItemSubSocketInspector';
 import { AnointButton, ItemStatusBadges, ModBadges, UniqueWorkbenchPanel } from './poe2/UniqueWorkbenchPanel';
 import { itemDisplayRows, saveUnique, uniqueRolls } from '../utils/poe2/uniqueWorkbench';
 import { RareWorkbenchPanel, type LoadEquippedRequest } from './RareWorkbenchPanel';

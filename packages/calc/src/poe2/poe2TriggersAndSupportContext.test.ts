@@ -137,10 +137,10 @@ describe('XML item source annotations', () => {
   });
 
   it.each([
-    ['{crafted}{range:1}{corruptedRange:2}+(10-20) to maximum Life', '', '{crafted}+40 to maximum Life'],
-    ['{fractured}{tags:life}+(10-20) to maximum Life', 'Catalyst: Flesh\nCatalystQuality: 20\n', '{fractured}+18 to maximum Life'],
-    ['{desecrated}+(10-20) to maximum Life', '<ModRange range="1" id="1"/>\n', '{desecrated}+20 to maximum Life'],
-  ])('preserves the source of parser-resolved %s', (rawLine, metadata, expected) => {
+    ['{crafted}{range:1}{corruptedRange:2}+(10-20) to maximum Life', '', '{crafted}{corruptedRange:2}{range:1}+(10-20) to maximum Life', '+40 to maximum Life'],
+    ['{fractured}{tags:life}+(10-20) to maximum Life', 'Catalyst: Flesh\nCatalystQuality: 20\n', '{fractured}{tags:life}+(10-20) to maximum Life', '+18 to maximum Life'],
+    ['{desecrated}+(10-20) to maximum Life', '<ModRange range="1" id="1"/>\n', '{desecrated}{range:1}+(10-20) to maximum Life', '+20 to maximum Life'],
+  ])('preserves the source of parser-resolved %s', (rawLine, metadata, expectedXmlLine, expectedResolved) => {
     const b = createEmptyBuild('poe2');
     b.items.ring = { id: 'ring', name: 'Source Test', baseName: 'Gold Ring', rarity: 'RARE',
       slotType: 'Ring 1', quality: 0, sockets: '', implicits: [], explicits: ['+1 to maximum Life'] };
@@ -148,8 +148,11 @@ describe('XML item source annotations', () => {
     const xml = buildToPobXml(b).replace('Implicits: 0\n+1 to maximum Life',
       `${metadata}Implicits: 0\n${rawLine}`);
     const restored = xmlToBuild(xml);
-    expect(buildToPobXml(restored)).toContain(expected);
-    expect(buildToPobXml(imported(restored))).toContain(expected);
+    expect(restored.items[restored.equipped['Ring 1']!]?.explicits).toEqual([expectedResolved]);
+    expect(buildToPobXml(restored)).toContain(expectedXmlLine);
+    const reimported = imported(restored);
+    expect(reimported.items[reimported.equipped['Ring 1']!]?.explicits).toEqual([expectedResolved]);
+    expect(buildToPobXml(reimported)).toContain(expectedXmlLine);
   });
 
   it('ignores source tags on inactive item variants', () => {
