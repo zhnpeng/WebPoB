@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.74",
+      "tag": "v0.9.74",
+      "commit": "d14b5d3a",
+      "deploymentId": "e8d261de-45b5-4ea6-9346-f83b298277c3",
+      "previewUrl": "https://e8d261de.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Sync PoE 2 generic Exposure (30%), Banner meta-skills, triggered Skittering Stone minions, Bejewelled and Runeforged swords, Waistgate cross-slot flasks, unique item mechanics, and fix Low Tolerance and First Sting Poison DPS",
+      "status": "active",
+      "deployedAt": "2026-12-24T09:20:15.860Z"
+    },
+    {
       "version": "0.9.73",
       "tag": "v0.9.73",
       "commit": "38d8f01f",
@@ -11,7 +22,7 @@
       "previewUrl": "https://5f38179f.webpob.pages.dev",
       "branch": "main",
       "notes": "Sync PoE 2 1.0.1 passive tree, skill gems, bases, idols, crafting mod pools and weights, and ascendancy/trap/jump calculation rules",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-24T05:10:05.052Z"
     },
     {
@@ -1422,5 +1433,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-24T05:10:05.052Z"
+  "updatedAt": "2026-12-24T09:20:15.860Z"
 }
