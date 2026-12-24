@@ -97,7 +97,9 @@ import { EquipmentPaperdoll, POE1_WICKERMAN_SLOTS, isPoe1WickermanActive } from 
 import { GearSummaryDrawer } from './GearSummaryDrawer';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { Poe2RuneEditorPanel } from './poe2/Poe2RuneEditorPanel';
-import { ItemSubSocketInspector } from './ItemSubSocketInspector';
+import { ItemSubSocketInspector } from './poe2/ItemSubSocketInspector';
+import { AnointButton, ItemStatusBadges, ModBadges, UniqueWorkbenchPanel } from './poe2/UniqueWorkbenchPanel';
+import { itemDisplayRows, saveUnique, uniqueRolls } from '../utils/poe2/uniqueWorkbench';
 import { RareWorkbenchPanel, type LoadEquippedRequest } from './RareWorkbenchPanel';
 import { getJewelTransparencyHint } from '../utils/jewelHints';
 import {
@@ -313,7 +315,24 @@ function SquireWorkbench({ slot, bases, item, locale, disabled, onEquip }: {
 
 export function ItemsTab() {
   const [anointOpen, setAnointOpen] = useState(false);
-  const closeAnoint = useCallback(() => setAnointOpen(false), []);
+  const anointSource = useRef<Item | undefined>(undefined);
+  const openAnoint = () => {
+    anointSource.current = build.items[build.equipped.Amulet ?? ''];
+    setAnointOpen(true);
+  };
+  const closeAnoint = useCallback(() => {
+    setAnointOpen(false);
+    const { build, updateItem } = useWebPobStore.getState();
+    const amulet = build.items[build.equipped.Amulet ?? ''];
+    const previous = anointSource.current;
+    if (build.game === 'poe2' && amulet?.rarity === 'UNIQUE' && !amulet.sanctified &&
+        previous?.id === amulet.id && amulet.implicits !== previous.implicits && !amulet.rawText) {
+      const allocated = amulet.implicits.find(line => /^Allocates /.test(line));
+      const next = { ...amulet, rawText: previous.rawText,
+        implicits: amulet.implicits.filter(line => !allocated || !line.startsWith('{enchant}Allocates ')) };
+      updateItem(saveUnique(next, uniqueRolls(next)));
+    }
+  }, []);
   const {
     locale,
     build,
@@ -783,6 +802,20 @@ export function ItemsTab() {
     ? build.items[build.equipped[selectedSlot]!]
     : undefined;
 
+  const benchItem = activeJewelEntry ? activeJewelEntry.item : equippedItem;
+  const unique = build.game === 'poe2' && benchItem?.rarity === 'UNIQUE' ? benchItem : undefined;
+  const canCraftRare = !activeJewelEntry && isCraftableEquipmentSlot(selectedSlot);
+  const showBench = canCraftRare || Boolean(unique);
+  const [rareReplacement, setRareReplacement] = useState(false);
+  const benchRef = useRef<HTMLDivElement>(null);
+  useEffect(() => setRareReplacement(false), [benchItem?.id, selectedSlot, build.id]);
+  const openUnique = () => {
+    setRareReplacement(false);
+    requestAnimationFrame(() => {
+      benchRef.current?.focus({ preventScroll: true });
+      benchRef.current?.scrollIntoView({ block: 'nearest' });
+    });
+  };
   const resolvedEquipped = useMemo(
     () => (equippedItem ? resolveItemEffectiveStats(equippedItem, build.game, { playerLevel: build.level }) : undefined),
     [equippedItem, build.game, build.level],
@@ -1123,7 +1156,7 @@ export function ItemsTab() {
                   <div className="min-w-0 flex-1 basis-28">
                     <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
                       <span>{getSlotLabel(locale, slot)}</span>
-                      {slot === 'Amulet' && <button type="button" data-testid="open-anoint-modal-btn" onClick={event => { event.stopPropagation(); setAnointOpen(true); }} className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-xs text-amber-200">{plannerText(locale, 'Anoint', '涂油选择', '塗油選擇')}</button>}
+                      {slot === 'Amulet' && <button type="button" data-testid="open-anoint-modal-btn" disabled={item?.sanctified} title={item?.sanctified ? t(locale, 'bench.locked') : undefined} onClick={event => { event.stopPropagation(); openAnoint(); }} className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-xs text-amber-200">{plannerText(locale, 'Anoint', '涂油选择', '塗油選擇')}</button>}
                       {canWield2HIn1H && (isOffHandWeaponSlot(slot)) && (
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 border border-amber-500/40 text-amber-200">
                           {uiText(locale, '支持双持双手锤/斧/剑', '2H Martial OK')}
@@ -1524,11 +1557,11 @@ export function ItemsTab() {
         {/* Selected Slot Item Tooltip Card */}
         <div
           data-testid="items-workspace-split"
-          className={!activeJewelEntry && isCraftableEquipmentSlot(selectedSlot)
+          className={showBench
             ? 'grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-start min-w-0'
             : 'min-w-0'}
         >
-        <div className={!activeJewelEntry && isCraftableEquipmentSlot(selectedSlot) ? 'xl:col-span-5 min-w-0 space-y-3' : 'min-w-0'}>
+        <div className={showBench ? 'xl:col-span-5 min-w-0 space-y-3' : 'min-w-0'}>
         <div className="pob-panel rounded-lg p-3 min-w-0 break-words">
           {tradeWeightedOpen && (
             <Suspense fallback={null}>
@@ -1722,6 +1755,7 @@ export function ItemsTab() {
                       );
                     })()}
                   </div>
+                  <ItemStatusBadges item={activeJewelEntry.item} locale={locale} />
                   {isPoe2SplitPersonalityJewel(activeJewelEntry.item, build.game) && <div className="flex flex-wrap gap-1">
                     {POE2_SPLIT_PERSONALITY_VARIANTS.map(v => <button key={v.id} type="button"
                       data-testid={`items-jewel-split-variant-${v.id.toLowerCase()}`}
@@ -1732,16 +1766,16 @@ export function ItemsTab() {
                   </div>}
                   {activeJewelEntry.item.implicits.length > 0 && (
                     <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
-                      {getDisplayItemModEntries(activeJewelEntry.item.implicits, activeJewelEntry.item.variant).map(
+                      {itemDisplayRows(activeJewelEntry.item, true).map(
                         (entry, i) => (
-                          <div key={i}>{formatItemMod(entry.text)}</div>
+                          <div key={i}><ModBadges entry={entry} locale={locale} />{formatItemMod(entry.text)}</div>
                         ),
                       )}
                     </div>
                   )}
                   {activeJewelEntry.item.explicits.length > 0 && (
                     <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
-                      {getDisplayItemModEntries(activeJewelEntry.item.explicits, activeJewelEntry.item.variant).map(
+                      {itemDisplayRows(activeJewelEntry.item, false).map(
                         (entry, i) => (
                           <div
                             key={i}
@@ -1765,7 +1799,7 @@ export function ItemsTab() {
                                 {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                               </span>
                             )}
-                            <span>{formatItemMod(entry.text)}</span>
+                            <span><ModBadges entry={entry} locale={locale} />{formatItemMod(entry.text)}</span>
                           </div>
                         ),
                       )}
@@ -1855,11 +1889,11 @@ export function ItemsTab() {
                 <GitCompareArrows className="w-3 h-3" />
                 {uiText(locale, '对比 / 编辑', 'Compare / Edit')}
               </button>}
-              {!squireSlot && equippedItem && isCraftableEquipmentSlot(selectedSlot) && (
+              {equippedItem && (unique || (!squireSlot && isCraftableEquipmentSlot(selectedSlot))) && (
                 <button
                   type="button"
                   data-testid="load-equipped-to-workbench-btn"
-                  onClick={() => setLoadWorkbenchRequest({
+                  onClick={unique ? openUnique : () => setLoadWorkbenchRequest({
                     id: ++loadWorkbenchRequestId.current,
                     slot: selectedSlot,
                     itemId: equippedItem.id,
@@ -1964,6 +1998,8 @@ export function ItemsTab() {
                   );
                 })()}
               </div>
+              <ItemStatusBadges item={equippedItem} locale={locale} />
+              {unique && selectedSlot === 'Amulet' && <AnointButton item={unique} locale={locale} onClick={openAnoint} />}
               {(equippedItem.quality > 0 || Boolean(equippedItem.catalyst && equippedItem.catalystQuality && equippedItem.catalystQuality > 0) || Boolean(resolvedEquipped?.armourStats && Object.values(resolvedEquipped.armourStats).some(Boolean)) || Boolean(resolvedEquipped?.weaponStats)) && (
                 <div data-testid="equipped-item-stats-strip" className="text-xs text-zinc-300 border-t border-[#232838] pt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono">
                   {equippedItem.quality > 0 && <span className="text-sky-300">{uiText(locale, '品质', 'Quality', '品質')}: +{equippedItem.quality}%</span>}
@@ -1993,8 +2029,8 @@ export function ItemsTab() {
               )}
               {equippedItem.implicits.length > 0 && (
                 <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-sky-300">
-                  {getDisplayItemModEntries(equippedItem.implicits, equippedItem.variant).map((entry, i) => (
-                    <div key={i}>{formatItemMod(entry.text)}</div>
+                  {itemDisplayRows(equippedItem, true).map((entry, i) => (
+                    <div key={i}><ModBadges entry={entry} locale={locale} />{formatItemMod(entry.text)}</div>
                   ))}
                 </div>
               )}
@@ -2052,7 +2088,7 @@ export function ItemsTab() {
                 </div>
               )}
               <div className="border-t border-[#232838] pt-2 space-y-0.5 text-xs text-indigo-200">
-                {getDisplayItemModEntries(equippedItem.explicits, equippedItem.variant).map((entry, i) => (
+                {itemDisplayRows(equippedItem, false).map((entry, i) => (
                   <div
                     key={i}
                     className={`flex items-center gap-1.5 flex-wrap ${
@@ -2075,7 +2111,7 @@ export function ItemsTab() {
                         {uiText(locale, '渎灵', 'Desecrated', '褻瀆')}
                       </span>
                     )}
-                    <span>{formatItemMod(entry.text)}</span>
+                    <span><ModBadges entry={entry} locale={locale} />{formatItemMod(entry.text)}</span>
                   </div>
                 ))}
               </div>
@@ -2121,12 +2157,22 @@ export function ItemsTab() {
         </div>
 
         {/* Upgraded Prefix / Suffix Rare Item Crafting Workbench */}
-        {!activeJewelEntry && isCraftableEquipmentSlot(selectedSlot) && (
-          <div className="xl:col-span-7 min-w-0">
-            {squireSlot ? <SquireWorkbench key={squireSlot} slot={squireSlot} bases={allBases} locale={locale}
+        {showBench && (
+          <div className="xl:col-span-7 min-w-0 space-y-2" ref={benchRef} tabIndex={-1}>
+            {unique && canCraftRare && <div className="flex flex-wrap gap-2 text-xs">
+              <button type="button" className="rounded border border-orange-400/40 px-2 py-1.5 text-orange-200 aria-pressed:bg-orange-400/20"
+                aria-pressed={!rareReplacement} onClick={openUnique}>{t(locale, 'bench.unique')}</button>
+              <button type="button" className="rounded border border-yellow-400/40 px-2 py-1.5 text-yellow-200 aria-pressed:bg-yellow-400/20"
+                aria-pressed={rareReplacement} onClick={() => setRareReplacement(true)}>{t(locale, 'bench.rare')}</button>
+            </div>}
+            {unique && (!canCraftRare || !rareReplacement) ?
+              <UniqueWorkbenchPanel key={unique.id} item={unique} slot={activeJewelEntry ? 'Jewel' : selectedSlot}
+                onAnoint={!activeJewelEntry && selectedSlot === 'Amulet' ? openAnoint : undefined} />
+            : squireSlot ? <SquireWorkbench key={squireSlot} slot={squireSlot} bases={allBases} locale={locale}
               item={equippedItem} disabled={!!disabledSlots[squireSlot]}
               onEquip={item => { if (!rejectInvalidOffHand(item, squireSlot)) addItem(item, squireSlot); }} />
             : <RareWorkbenchPanel
+              onOpenUnique={openUnique}
               selectedSlot={selectedSlot}
               allBases={allBases}
               equippedItem={equippedItem}

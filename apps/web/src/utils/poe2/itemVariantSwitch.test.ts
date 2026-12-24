@@ -110,3 +110,20 @@ describe('PoE 2 in-place item variant switching', () => {
     expect(getUniqueVariantOptions('poe2', cnHeroic)?.currentVariantId).toBe('3');
   });
 });
+
+it('round-trips a historical unique and keeps anoint, enchant, catalyst and socket provenance', () => {
+  registerUniques(read<CompactUniquesPayload>('poe2-uniques.json'));
+  const entry = getUniquesForGame('poe2').find(e => e.en === 'Carnage Heart')!;
+  const item: Item = { ...instantiateUniqueItem('poe2', entry), corrupted: true, sockets: 'S S',
+    runes: ['Iron Rune'], catalyst: 'Flesh', catalystQuality: 20, quality: 12,
+    implicits: [...entry.i!, '{enchant}Allocates Arcane Intensity', '{enchant}+1 to Level of all Skills'] };
+  const historical = applyUniqueVariantToItem('poe2', item, entry.legacyVersions![0]!.id);
+  const current = applyUniqueVariantToItem('poe2', historical, 'current');
+  for (const next of [historical, current]) {
+    expect(next).toMatchObject({ id: item.id, rarity: 'UNIQUE', quality: 12, catalyst: 'Flesh',
+      catalystQuality: 20, corrupted: true, sockets: 'S S', runes: ['Iron Rune'], localStatsPrecomputed: false });
+    expect(next.implicits.slice(-2)).toEqual(item.implicits.slice(-2));
+    expect(next.rawText).toContain('{enchant}Allocates Arcane Intensity');
+  }
+  expect(historical.explicits).not.toEqual(current.explicits);
+});
