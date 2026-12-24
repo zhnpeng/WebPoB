@@ -73,6 +73,7 @@ import {
   getAffixCapacities,
   getApplicableCraftRunes,
   importCoreItemToCrafting,
+  normalizeCraftSockets,
   instantiateRolledMod,
   isBreachSkillPromotionComplete,
   POE2_CRAFT_FORMULA_RECIPES,
@@ -501,10 +502,13 @@ export function restoreGuidedSession(ref: Draft['guidedSession'], item: Crafting
 export function bootstrapWorkbench(
   ctx: CraftDataContext, handoff: { slot: EquipmentSlotId; item: Item | null } | null,
   slot: EquipmentSlotId, equipped: Item | undefined, defaultBase: (slot: EquipmentSlotId, ctx: CraftDataContext) => string,
+  onDraftFailed?: (failed: boolean) => void,
 ): Draft {
   if (!handoff) {
     const draft = readCraftWorkbenchDraft();
-    if (draft && (draft.craftState.rarity === 'UNIQUE' || Object.hasOwn(ctx.bases, draft.craftState.baseName))) return draft;
+    if (draft && (draft.craftState.rarity === 'UNIQUE' || Object.hasOwn(ctx.bases, draft.craftState.baseName))) {
+      return { ...draft, craftState: normalizeCraftSockets(draft.craftState), historyPast: draft.historyPast.map(normalizeCraftSockets) };
+    }
     if (draft) clearCraftWorkbenchDraft();
   }
   const targetSlot = handoff?.slot ?? slot;
@@ -512,10 +516,16 @@ export function bootstrapWorkbench(
   const craftState = source && (source.rarity === 'UNIQUE' || handoff || Object.hasOwn(ctx.bases, source.baseName))
     ? importCoreItemToCrafting(source, ctx)
     : createBlankCraftingItem(defaultBase(targetSlot, ctx), ctx, { itemLevel: 82, slotType: targetSlot });
-  return {
+  const draft: Draft = {
     targetSlot, craftState, selectedBaseName: craftState.baseName, itemLevelInput: craftState.itemLevel,
     historyPast: [], activeOmenIds: [], consumption: {}, craftLogs: [], guidedSession: null,
   };
+  if (handoff) {
+    // Commit before clearing the handoff, even if the tab closes before the debounced autosave.
+    const saved = writeCraftWorkbenchDraft(draft);
+    onDraftFailed?.(!saved);
+  }
+  return draft;
 }
 
 export function bindCraftDraftFlush(flush: () => void) {
@@ -696,7 +706,7 @@ export function CraftingSimulatorTab() {
 
   const applicableEndgameRunes = useMemo(
     () => (craftState ? getApplicableCraftRunes(craftState.itemClass, craftState) : []),
-    [craftState?.itemClass, craftState?.subType, craftState?.uniqueExplicits],
+    [craftState],
   );
 
   const pickDefaultBaseForSlot = useCallback(
@@ -717,11 +727,14 @@ export function CraftingSimulatorTab() {
     [build.equipped, build.items, slotMatchesItemClass],
   );
 
+  const latestDraftRef = useRef<Draft | null>(null);
   // Consume handoff from ItemsTab or bootstrap initial item once `ctx` is ready
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ctx || (craftState && !craftHandoff)) return;
     const equippedId = build.equipped[targetSlot];
-    const draft = bootstrapWorkbench(ctx, craftHandoff, targetSlot, equippedId ? build.items[equippedId] : undefined, pickDefaultBaseForSlot);
+    if (craftHandoff) latestDraftRef.current = null;
+    const draft = bootstrapWorkbench(ctx, craftHandoff, targetSlot, equippedId ? build.items[equippedId] : undefined,
+      pickDefaultBaseForSlot, setDraftFailed);
     if (craftHandoff) clearCraftHandoff();
     setTargetSlot(draft.targetSlot);
     setBaseCategory('slot');
@@ -737,7 +750,6 @@ export function CraftingSimulatorTab() {
   }, [ctx, craftHandoff, clearCraftHandoff, craftState, build.equipped, build.items, targetSlot, pickDefaultBaseForSlot]);
 
   // Capture only committed renders. Keep the last pending write available until teardown.
-  const latestDraftRef = useRef<Draft | null>(null);
   const flushDraft = useCallback(() => {
     if (!latestDraftRef.current) return;
     const ok = writeCraftWorkbenchDraft(latestDraftRef.current);
@@ -1603,7 +1615,7 @@ export function CraftingSimulatorTab() {
     let session: GuidedSession | null;
     try {
       if (plan.mode === 'workbench' && plan.workbenchState && Object.hasOwn(ctx.bases, plan.workbenchState.baseName)) {
-        item = plan.workbenchState;
+        item = normalizeCraftSockets(plan.workbenchState);
         session = restoreGuidedSession(plan.guidedSession, item, ctx);
       } else if (plan.goal && Object.hasOwn(ctx.bases, plan.baseName) && plan.goal.baseName === plan.baseName) {
         const goal = plan.goal;
@@ -3029,6 +3041,9 @@ export function CraftingSimulatorTab() {
                     +{craftState.catalystQuality}/{catalystMaxCap}% {formatCatalystQualityLabel(craftState.catalystTag ?? '', locale)}
                   </span>
                 )}
+                {!!craftState.jewelSocketCount && <span className="text-sky-300">
+                  {uiText(locale, '珠宝插槽', 'Jewel sockets', '珠寶插槽')} × {craftState.jewelSocketCount}
+                </span>}
                 {craftState.socketCount > 0 && (
                   <span className="text-amber-200/90 font-mono">
                     {Array.from({ length: craftState.socketCount }, () => '◎').join(' ')}

@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseItemText } from '@webpob/codec';
 import {
-  applyCraftAction, buildCraftDataContext, createUniqueCraftingItem, exportCraftingItemToCore,
-  getApplicableCraftRunes, type CraftDataContext,
+  applyCraftAction, buildCraftDataContext, createBlankCraftingItem, createUniqueCraftingItem, exportCraftingItemToCore,
+  getApplicableCraftRunes, importCoreItemToCrafting, type CraftDataContext, type CraftingItemState,
 } from '@webpob/craft';
 import {
   getUniquesForGame, registerBaseItems, registerCraftMeta, registerItemMods, registerPoe2RunesData, registerUniques,
@@ -13,6 +13,7 @@ import {
 import { bootstrapWorkbench, searchCraftUniques } from '../../components/poe2/CraftingSimulatorTab';
 import { RuneTools } from '../../components/poe2/CraftingEndgameToolsPanel';
 import { readCraftWorkbenchDraft, validateCraftWorkbenchDraft, writeCraftWorkbenchDraft } from '../../storage/craftStorage';
+import { saveUnique, uniqueRolls } from './uniqueWorkbench';
 import { formatRarityLabel, getItemStateBadges } from './craftingGuide';
 
 let ctx: CraftDataContext;
@@ -27,12 +28,67 @@ beforeAll(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function body() {
-  const entry = getUniquesForGame('poe2').find(u => u.en === 'Morior Invictus')!;
+function body(name = 'Morior Invictus') {
+  const entry = getUniquesForGame('poe2').find(u => u.en === name)!;
   return createUniqueCraftingItem(entry, ctx);
 }
 
+function renderRunes(item: CraftingItemState, locale: 'en' | 'zh-CN' | 'zh-TW' = 'en') {
+  return renderToStaticMarkup(createElement(RuneTools, {
+    locale, ctx, applicableRunes: getApplicableCraftRunes(item.itemClass, item), craftState: item,
+    anointOptions: [], onApplyAction: vi.fn(), onPreviewHinekora: vi.fn(), onPreviewRecombine: vi.fn(),
+    onExecuteRecombine: vi.fn(), onLoadRecombinedItem: vi.fn(),
+  }));
+}
+
 describe('PoE 2 Unique workbench', () => {
+  it('replaces a stale draft immediately after Items max rolls and keeps them through clone and restore', () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => data.get(key), setItem: (key: string, v: string) => data.set(key, v) });
+    const equipped = exportCraftingItemToCore(body('Astramentis'));
+    const send = (item: typeof equipped) => bootstrapWorkbench(ctx, { slot: 'Amulet', item }, 'Body Armour', undefined, () => '');
+    const original = send(equipped);
+    expect(writeCraftWorkbenchDraft({ ...original, historyPast: [original.craftState] })).toBe(true);
+    const edited = saveUnique(equipped, uniqueRolls(equipped).map(row => row.roll === undefined ? row : { ...row, roll: 1 }));
+    const live = { ...edited, craftState: equipped.craftState };
+    expect(live.craftState?.uniqueImplicits?.[0]?.line).toBe('+6 to all Attributes');
+    expect(live.craftState?.uniqueExplicits?.[0]?.line).toBe('+75 to all Attributes');
+    const draft = send(live);
+    const persisted = readCraftWorkbenchDraft()!;
+    expect(persisted).toMatchObject({ targetSlot: 'Amulet', historyPast: [], selectedBaseName: 'Stellar Amulet' });
+    const restored = bootstrapWorkbench(ctx, null, 'Body Armour', equipped, () => '');
+    for (const item of [draft.craftState, importCoreItemToCrafting(live, ctx), persisted.craftState, restored.craftState]) {
+      const result = exportCraftingItemToCore(item);
+      expect(result.implicits[0]).toBe('+7 to all Attributes');
+      expect(result.explicits[0]).toBe('+100 to all Attributes');
+    }
+  });
+
+  it('shows only permitted augment choices and hides the jewel-only picker', () => {
+    const armour = renderRunes(body("Atziri's Splendour"));
+    expect(armour).not.toContain('Adept Rune');
+    expect(armour).toContain('Soul Core of Devotion');
+    expect(armour).toContain('Soul Core of Vitality');
+    const fork = renderRunes(body("Runeseeker's Call"));
+    expect(fork).toContain('Adept Rune');
+    expect(fork).not.toContain('Soul Core of Endurance');
+    expect(renderRunes(body('Tabula Rasa'))).toBe('');
+  });
+
+  it('keeps removal and replacement available after conversion without showing more augments', () => {
+    const gloves = createBlankCraftingItem('Burnished Gauntlets', ctx);
+    const punched = applyCraftAction(gloves, { kind: 'artificer_max' }, [], ctx).nextState;
+    const corrupted = applyCraftAction(punched, { kind: 'double_corrupt' }, [], ctx, () => .999).nextState;
+    const item = applyCraftAction(corrupted, { kind: 'socket_rune', runeName: "Cadigan's Epiphany" }, [], ctx).nextState;
+    const html = renderRunes(item);
+    expect(html).toContain('Jewel sockets × 1');
+    expect(html).toContain('>Replace</button>');
+    expect(html).toContain('>Unsocket</button>');
+    expect(html).not.toContain('Iron Rune');
+    expect(html).not.toContain('1 / 0');
+    expect(renderRunes(item, 'zh-CN')).toContain('卡迪甘的顿悟');
+  });
+
   it('uses the Unique from handoff, equipment or pasted PoB text', () => {
     const item = exportCraftingItemToCore(body());
     const draft = bootstrapWorkbench(ctx, { slot: 'Body Armour', item }, 'Amulet', undefined, () => 'Gold Amulet');

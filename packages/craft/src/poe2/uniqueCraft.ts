@@ -1,7 +1,52 @@
 import { stripItemModTags, type Item, type ItemModLine } from '@webpob/core';
 import type { BaseItemStatsEntry, CompactUniqueEntry } from '@webpob/data';
 import { applyRollsToTemplateLines, rollMultiplier, stripPoe2Markup } from '../rolls.js';
-import type { CraftRng, UniqueCraftModLine } from '../types.js';
+import type { CraftingItemState, CraftRng, UniqueCraftModLine } from '../types.js';
+
+export const MAX_SOCKETS = 6;
+export const convertsSockets = (name: string) => /^Cadigan['’]s Epiphany$/i.test(name);
+
+export function augmentCapacity(item: CraftingItemState): number {
+  const jewels = item.jewelSocketCount ?? 0;
+  if (item.runes.some(convertsSockets) || (item.rarity === 'UNIQUE' && jewels && !item.socketCount)) return 0;
+  return Math.max(0, MAX_SOCKETS - jewels);
+}
+
+export function artificerLimit(item: CraftingItemState) {
+  return Math.min(augmentCapacity(item), item.baseSocketMax ?? item.socketLimit);
+}
+
+/** Normalize imports and older drafts as well as freshly socketed items. */
+export function normalizeCraftSockets(item: CraftingItemState): CraftingItemState {
+  const next = { ...item };
+  const converter = item.runes.find(convertsSockets);
+  if (converter) {
+    const baseJewels = item.jewelSocketLimit ?? 0;
+    next.socketsBeforeConversion = item.socketsBeforeConversion ?? (item.socketCount ||
+      Math.max(1, (item.baseSocketMax ?? item.socketLimit) + (item.corruptedBonusSockets ?? 0)));
+    next.jewelSocketCount = baseJewels + 1;
+    next.runes = [converter];
+  }
+  next.jewelSocketCount = Math.min(MAX_SOCKETS, Math.max(0, next.jewelSocketCount ?? 0));
+  next.socketCount = Math.min(augmentCapacity(next), Math.max(0, next.socketCount));
+  if (!converter && next.rarity === 'UNIQUE' && next.jewelSocketCount && !next.socketCount) {
+    next.socketLimit = next.baseSocketMax = 0;
+  }
+  if (!converter && next.runes.length > next.socketCount) next.runes = next.runes.slice(0, next.socketCount);
+  return next;
+}
+
+export function withoutCraftRune(item: CraftingItemState, index: number): CraftingItemState {
+  const next = { ...item, runes: item.runes.filter((_, i) => i !== index) };
+  if (convertsSockets(item.runes[index]!)) {
+    next.jewelSocketCount = item.jewelSocketLimit ?? 0;
+    next.socketCount = Math.max(1, item.socketsBeforeConversion ??
+      (item.baseSocketMax ?? item.socketLimit) + (item.corruptedBonusSockets ?? 0));
+    delete next.socketsBeforeConversion;
+    return normalizeCraftSockets(next);
+  }
+  return next;
+}
 
 export function standardSocketMax(name: string, cls: string, base?: BaseItemStatsEntry): number {
   if (/^(Ring|Belt|Amulet|Quiver|Jewel|Charm|.*Flask)$/.test(cls)) return 0;

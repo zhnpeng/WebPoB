@@ -22,6 +22,7 @@ import {
   listBaseItemsForGame,
   lookupBaseNameZh,
   lookupBaseNameZhTw,
+  resolvePoe2RuneNameToEn,
   type CompactItemModEntry,
 } from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
@@ -32,7 +33,7 @@ import {
   resolvePrimaryModPool,
 } from './poolResolver.js';
 import { applyRollsToTemplateLines, instantiateRolledMod, makeAffixUid, stripPoe2Markup } from './rolls.js';
-import { effectiveUniqueMod, standardSocketMax, statShape, uniqueMods } from './poe2/uniqueCraft.js';
+import { convertsSockets, effectiveUniqueMod, MAX_SOCKETS, normalizeCraftSockets, standardSocketMax, statShape, uniqueMods } from './poe2/uniqueCraft.js';
 import type { CraftDataContext, CraftedAffixInstance, CraftingItemState } from './types.js';
 
 /** Optional bridge metadata keeps compound rolls and pending crafting state lossless.
@@ -41,19 +42,18 @@ export type CraftedCoreItem = Item & {
   sanctified?: boolean;
   catalystId?: string;
   corruptedImplicits?: string[];
-  craftState?: Pick<CraftingItemState, 'implicits' | 'prefixes' | 'suffixes' | 'pendingDesecration' | 'pendingDesecrations'
-    | 'jewelSocketLimit' | 'jewelSocketCount' | 'unstableDesecrationCount' | 'destroyed' | 'anoint' | 'lockedRunes' | 'uniqueImplicits' | 'uniqueExplicits' | 'baseSocketMax'
-    | 'corruptedBonusSockets' | 'corruptedImplicitGroups'>;
+  craftState?: CraftingItemState;
 };
 
-function copyAnoint(anoint: NonNullable<CraftingItemState['anoint']>) {
-  return { ...anoint, ...(anoint.oils ? { oils: [...anoint.oils] } : {}) };
-}
-
-function copyAffix(affix: CraftedAffixInstance): CraftedAffixInstance {
-  return { ...affix, rolls: [...affix.rolls], enLines: [...affix.enLines], zhLines: [...affix.zhLines], zhTwLines: [...affix.zhTwLines],
-    addsTags: affix.addsTags ? [...affix.addsTags] : undefined, modTags: affix.modTags ? [...affix.modTags] : undefined,
-    forgemark: affix.forgemark ? { ...affix.forgemark } : undefined };
+// Core editors can spread an equipped Item, retaining an obsolete simulator snapshot.
+function matchesCraftSnapshot(item: CraftedCoreItem, original: CraftedCoreItem): boolean {
+  const keys = [
+    'rarity', 'name', 'baseName', 'baseTypeId', 'itemLevel', 'quality', 'catalyst', 'catalystId', 'catalystQuality',
+    'corrupted', 'doubleCorrupted', 'sanctified', 'sockets', 'socketCount', 'jewelSocketCount', 'filledSocketCount',
+    'runes', 'implicits', 'explicits', 'modLines', 'corruptedImplicits', 'variant', 'selectedVariant', 'variantAlts',
+    'league', 'spiritBase', 'charmSlots', 'grantedSkills', 'levelReq', 'baseNameZh', 'baseNameZhTw', 'nameZh', 'nameZhTw',
+  ] as const;
+  return keys.every(key => JSON.stringify(item[key]) === JSON.stringify(original[key]));
 }
 
 /** Builds a `CraftDataContext` from `@webpob/data` registries. */
@@ -440,16 +440,26 @@ export function importCoreItemToCrafting(
 ): CraftingItemState {
   const matches = item.rarity === 'UNIQUE' && !catalogEntry ? getUniquesForGame('poe2').filter(u => u.en === item.name) : [];
   const entry = catalogEntry ?? matches.find(u => u.b === item.baseName) ?? matches[0];
-  const baseTypeId = item.baseTypeId ?? getBaseItemStats(item.baseName, 0, 'poe2', item)?.baseTypeId;
+  const extended = item as CraftedCoreItem;
+  const saved = extended.craftState;
+  // Older partial snapshots cannot establish that the live fields still match.
+  const original = saved?.baseName && Array.isArray(saved.runes) ? exportCraftingItemToCore(saved) : undefined;
+  const changedBase = original && original.baseName !== item.baseName && original.baseTypeId === item.baseTypeId;
+  const baseTypeId = changedBase ? ctx.bases[item.baseName]?.baseTypeId
+    : item.baseTypeId ?? getBaseItemStats(item.baseName, 0, 'poe2', item)?.baseTypeId;
   const variant = getBaseNameByTypeId('poe2', baseTypeId);
   const key = variant && ctx.bases[variant] ? variant : item.baseName;
   const baseName = item.rarity === 'UNIQUE' || ctx.bases[key] ? key : Object.keys(ctx.bases)[0] ?? key;
-  const blank = createBlankCraftingItem(baseName, ctx, {
+  let blank = createBlankCraftingItem(baseName, ctx, {
     itemLevel: item.itemLevel ?? Math.max(82, item.levelReq ?? 1),
     rarity: item.rarity,
     slotType: item.slotType,
     quality: item.quality ?? 0,
   });
+
+  if (saved && original && matchesCraftSnapshot(extended, original)) {
+    return { ...original.craftState!, id: blank.id, slotType: item.slotType };
+  }
 
   blank.name = item.name || blank.name;
   if (item.rarity === 'UNIQUE') {
@@ -469,27 +479,30 @@ export function importCoreItemToCrafting(
     blank.uniqueProperties = { variant, selectedVariant, variantAlts, league, spiritBase, charmSlots, grantedSkills, levelReq,
       baseNameZh: baseNameZh ?? entry?.bz, baseNameZhTw: baseNameZhTw ?? entry?.bzTw };
     const inherent = entry?.sk?.match(/S/g)?.length ?? 0;
-    if (inherent) blank.socketLimit = blank.baseSocketMax = inherent;
+    if (inherent) blank.socketLimit = blank.baseSocketMax = Math.min(MAX_SOCKETS, inherent);
   }
   if (baseTypeId) blank.baseTypeId = baseTypeId;
-  const extended = item as CraftedCoreItem;
-  const sockets = item.sockets ?? (item.socketCount === undefined ? entry?.sk : undefined);
-  const jewels = sockets?.match(/J/g)?.length ?? 0;
-  if (item.jewelSocketCount !== undefined || sockets || item.socketCount !== undefined) {
-    blank.jewelSocketCount = item.jewelSocketCount ?? jewels;
-    blank.jewelSocketLimit = Math.max(blank.jewelSocketLimit ?? 0, blank.jewelSocketCount);
+  // Editors can update just the layout or just the counters. Prefer the changed representation.
+  const layoutChanged = original && original.sockets !== item.sockets;
+  const sockets = item.sockets ?? (!original && item.socketCount === undefined ? entry?.sk : undefined);
+  const jewels = sockets?.match(/J/gi)?.length ?? 0;
+  const runeCount = sockets?.match(/S/gi)?.length ?? 0;
+  blank.runes = item.runes?.map(name => resolvePoe2RuneNameToEn(name)) ?? [];
+  const converting = blank.runes.some(convertsSockets);
+  if (item.jewelSocketCount !== undefined || sockets || item.socketCount !== undefined || layoutChanged) {
+    blank.jewelSocketCount = Math.min(MAX_SOCKETS, layoutChanged ? jewels : item.jewelSocketCount ?? jewels);
+    blank.jewelSocketLimit = converting
+      ? Math.max(blank.jewelSocketLimit ?? 0, blank.jewelSocketCount - 1)
+      : blank.jewelSocketCount;
   }
-  blank.runes = item.runes?.slice() ?? [];
-  const runeCount = sockets?.match(/S/g)?.length ?? 0;
-  blank.socketCount = Math.max(blank.runes.length, jewels ? runeCount : item.socketCount ?? runeCount);
+  const augments = layoutChanged || (!original && jewels) ? runeCount : item.socketCount ?? runeCount;
+  blank.socketCount = Math.max(converting ? 0 : blank.runes.length, augments);
   blank.doubleCorrupted = item.doubleCorrupted;
   blank.corrupted = item.corrupted || item.doubleCorrupted;
-  const saved = extended.craftState;
-  const max = saved?.baseSocketMax ?? blank.baseSocketMax ?? 0;
-  blank.baseSocketMax = blank.socketLimit = max;
-  blank.corruptedBonusSockets = saved?.corruptedBonusSockets ?? (blank.corrupted
-    ? Math.max(0, Math.min(item.doubleCorrupted ? 2 : 1, blank.socketCount - max)) : 0);
-  if (item.catalyst && item.catalystQuality) {
+  blank = normalizeCraftSockets(blank);
+  blank.corruptedBonusSockets = blank.corrupted
+    ? Math.max(0, Math.min(item.doubleCorrupted ? 2 : 1, blank.socketCount - blank.socketLimit)) : 0;
+  if (item.catalyst && item.catalystQuality !== undefined) {
     const lower = item.catalyst.toLowerCase().replace(/\s+modifiers$/i, '').trim();
     const canonLower = canonicalizePoe2Catalyst(item.catalyst).toLowerCase().trim();
     const tradLower = toTraditionalZh(lower);
@@ -527,16 +540,10 @@ export function importCoreItemToCrafting(
       }
       return aliases.has(lower) || aliases.has(canonLower) || aliases.has(tradLower);
     };
-    const matchedCat =
-      blank.rarity !== 'UNIQUE' && !isJewel && !isJewellery
-        ? undefined
-        : extended.catalystId
-          ? ctx.meta.catalysts.find((c) => c.id === extended.catalystId && (c.targetCategory === 'jewel') === isJewel)
-          : isRefinedName && !isJewel
-            ? undefined
-            : ctx.meta.catalysts.find(
-                (c) => (c.targetCategory === 'jewel') === isJewel && matchesExactCatalystAlias(c),
-              );
+    const eligible = (blank.rarity === 'UNIQUE' || isJewel || isJewellery) && (!isRefinedName || isJewel);
+    const matchedCat = eligible && ctx.meta.catalysts.find(
+      c => (c.targetCategory === 'jewel') === isJewel && matchesExactCatalystAlias(c),
+    );
     if (matchedCat) {
       blank.catalystId = matchedCat.id;
       blank.catalystTag = matchedCat.qualityTag;
@@ -562,27 +569,26 @@ export function importCoreItemToCrafting(
       else target.push(raw);
     }
   }
-  if (item.implicits.length) {
+  if (item.implicits.length || saved) {
     blank.implicits = native.map(stripItemModTags);
     const bonuses = parseImplicitAffixBonuses(blank.implicits);
     blank.prefixLimitBonus = bonuses.prefixBonus;
     blank.suffixLimitBonus = bonuses.suffixBonus;
   }
-  if (extended.corruptedImplicits?.length || enchants.length) {
-    blank.corruptedImplicits = (extended.corruptedImplicits ?? enchants).map(stripItemModTags);
-    blank.corruptedImplicitGroups = saved?.corruptedImplicitGroups?.slice() ?? blank.corruptedImplicits.map(line =>
+  const corrupted = extended.craftState ? enchants : extended.corruptedImplicits ?? enchants;
+  if (corrupted.length) {
+    blank.corruptedImplicits = corrupted.map(stripItemModTags);
+    blank.corruptedImplicitGroups = blank.corruptedImplicits.map(line =>
       ctx.mods.find(m => m.p === 'corrupted' && m.s.some(s => statShape(s) === statShape(line)))?.g ?? statShape(line));
   }
   if (item.rarity === 'UNIQUE') {
     const catalyst = resolveCatalystMatchTags(blank, ctx);
-    blank.uniqueImplicits = saved?.uniqueImplicits ? structuredClone(saved.uniqueImplicits)
-      : uniqueMods(item, entry, 'implicit', item.implicits.length ? native : entry?.i ?? blank.implicits, catalyst);
-    blank.uniqueExplicits = saved?.uniqueExplicits ? structuredClone(saved.uniqueExplicits)
-      : uniqueMods(item, entry, 'explicit', item.explicits.length ? explicit : entry?.e ?? [], catalyst);
+    blank.uniqueImplicits = uniqueMods(item, entry, 'implicit',
+      item.implicits.length || extended.craftState ? native : entry?.i ?? blank.implicits, catalyst);
+    blank.uniqueExplicits = uniqueMods(item, entry, 'explicit',
+      item.explicits.length || extended.craftState ? explicit : entry?.e ?? [], catalyst);
     blank.implicits = blank.uniqueImplicits.map(m => m.line);
-    if (saved?.anoint) blank.anoint = copyAnoint(saved.anoint);
-    blank.destroyed = saved?.destroyed;
-    blank.lockedRunes = saved?.lockedRunes?.slice() ?? blank.runes.filter(r => / of Aldur$/i.test(r));
+    blank.lockedRunes = blank.runes.filter(r => / of Aldur$/i.test(r));
     return blank;
   }
 
@@ -744,25 +750,8 @@ export function importCoreItemToCrafting(
     }
   }
 
-  if (!extended.craftState) {
-    const locked = blank.runes.filter((r) => /(Passion|Breath|Ire|Betrayal) of Aldur/i.test(r));
-    if (locked.length > 0) blank.lockedRunes = locked;
-  }
-
-  if (saved) {
-    blank.jewelSocketLimit = saved.jewelSocketLimit ?? blank.jewelSocketLimit;
-    blank.jewelSocketCount = saved.jewelSocketCount ?? blank.jewelSocketCount;
-    blank.implicits = [...saved.implicits];
-    blank.prefixes = saved.prefixes.map(copyAffix); blank.suffixes = saved.suffixes.map(copyAffix);
-    const copyPending = (p: NonNullable<CraftingItemState['pendingDesecration']>) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) });
-    blank.pendingDesecration = saved.pendingDesecration ? copyPending(saved.pendingDesecration) : undefined;
-    blank.pendingDesecrations = saved.pendingDesecrations?.map(copyPending);
-    blank.unstableDesecrationCount = saved.unstableDesecrationCount; blank.destroyed = saved.destroyed;
-    blank.anoint = saved.anoint ? copyAnoint(saved.anoint) : undefined;
-    blank.lockedRunes = saved.lockedRunes ? [...saved.lockedRunes] : undefined;
-    const bonuses = parseImplicitAffixBonuses(blank.implicits);
-    blank.prefixLimitBonus = bonuses.prefixBonus; blank.suffixLimitBonus = bonuses.suffixBonus;
-  }
+  const locked = blank.runes.filter((r) => /(Passion|Breath|Ire|Betrayal) of Aldur/i.test(r));
+  if (locked.length > 0) blank.lockedRunes = locked;
 
   if (blank.prefixes.length + blank.suffixes.length > 0 && blank.rarity === 'NORMAL') {
     blank.rarity = blank.prefixes.length <= 1 && blank.suffixes.length <= 1 ? 'MAGIC' : 'RARE';
@@ -785,6 +774,7 @@ export function createUniqueCraftingItem(
  * compute exact local defences, weapon DPS, runes, quality, and character stat deltas.
  */
 export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreItem {
+  state = normalizeCraftSockets(state);
   const extraBase = getCraftMetaForGame('poe2')?.extraBases?.[state.baseName];
   const baseZh = lookupBaseNameZh(state.baseName, 'poe2') ?? extraBase?.zh;
   const baseZhTw =
@@ -884,7 +874,7 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
           filledSocketCount: Math.min(effectiveSocketCount, state.runes.length),
         }
       : {}),
-    ...(!state.destroyed && exportCatTags.length > 0 && state.catalystTag && state.catalystQuality > 0
+    ...(!state.destroyed && state.catalystTag && (exportCatTags.length > 0 || state.catalystQuality === 0)
       ? {
           catalyst: state.catalystTag,
           ...(state.catalystId ? { catalystId: state.catalystId } : {}),
@@ -903,17 +893,7 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     ...(!state.destroyed && state.corruptedImplicits ? { corruptedImplicits: [...state.corruptedImplicits] } : {}),
     ...(state.doubleCorrupted ? { doubleCorrupted: true } : {}),
     ...(state.sanctified ? { sanctified: true } : {}),
-    craftState: { implicits: [...state.implicits], prefixes: state.prefixes.map(copyAffix), suffixes: state.suffixes.map(copyAffix),
-      pendingDesecration: state.pendingDesecration ? { ...state.pendingDesecration, revealedChoices: state.pendingDesecration.revealedChoices?.map(copyAffix) } : undefined,
-      pendingDesecrations: state.pendingDesecrations?.map((p) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) })),
-      baseSocketMax: state.baseSocketMax, corruptedBonusSockets: state.corruptedBonusSockets,
-      corruptedImplicitGroups: state.corruptedImplicitGroups?.slice(),
-      uniqueImplicits: state.uniqueImplicits && structuredClone(state.uniqueImplicits),
-      uniqueExplicits: state.uniqueExplicits && structuredClone(state.uniqueExplicits),
-      jewelSocketLimit: state.jewelSocketLimit, jewelSocketCount: state.jewelSocketCount,
-      unstableDesecrationCount: state.unstableDesecrationCount, destroyed: state.destroyed,
-      ...(state.anoint ? { anoint: copyAnoint(state.anoint) } : {}),
-      ...(state.lockedRunes?.length ? { lockedRunes: [...state.lockedRunes] } : {}) },
+    craftState: structuredClone(state),
     explicits,
     ...(modLines.length > 0 ? { modLines } : {}),
     ...(state.corrupted || state.doubleCorrupted || state.destroyed ? { corrupted: true } : {}),

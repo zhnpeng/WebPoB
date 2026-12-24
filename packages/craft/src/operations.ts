@@ -1,5 +1,5 @@
 import { evaluateModSpawnTag, modBelongsToPool, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
-import { rerollUnique, scaleUnique, standardSocketMax } from './poe2/uniqueCraft.js';
+import { artificerLimit, augmentCapacity, rerollUnique, scaleUnique, standardSocketMax } from './poe2/uniqueCraft.js';
 import { toTraditionalZh } from '@webpob/i18n';
 import { applyEndgameAction, baseQualityCap, isEndgameAction, validateEndgameAction } from './endgameOps.js';
 import {
@@ -425,7 +425,7 @@ function vaalOutcomes(state: CraftingItemState, ctx: CraftDataContext, omitNothi
     computePoolProbabilities(state, ctx, { excludeUid: a.uid }).totalWeight > 0)) outcomes.push('reroll');
   if (state.rarity === 'UNIQUE' && state.uniqueExplicits?.some(m => !m.unscalable && /\d/.test(m.line))
       && !state.uniqueExplicits.some(m => m.corruptedMultiplier !== undefined && m.corruptedMultiplier !== 1)) outcomes.push('scale');
-  if ((state.baseSocketMax ?? state.socketLimit) > 0 && (state.corruptedBonusSockets ?? 0) < 2) outcomes.push('socket');
+  if (artificerLimit(state) > 0 && state.socketCount < augmentCapacity(state) && (state.corruptedBonusSockets ?? 0) < 2) outcomes.push('socket');
   return outcomes;
 }
 
@@ -478,7 +478,11 @@ function sanctifyItem(next: CraftingItemState, rng: CraftRng) {
 }
 
 function clearCorruption(next: CraftingItemState) {
-  next.socketCount = Math.max(next.runes.length, next.socketCount - (next.corruptedBonusSockets ?? 0));
+  if (next.socketsBeforeConversion !== undefined) {
+    next.socketsBeforeConversion = Math.max(1, next.socketsBeforeConversion - (next.corruptedBonusSockets ?? 0));
+  } else {
+    next.socketCount = Math.max(next.runes.length, next.socketCount - (next.corruptedBonusSockets ?? 0));
+  }
   next.corruptedBonusSockets = 0;
   next.corrupted = next.doubleCorrupted = next.sanctified = false;
   next.corruptedImplicits = [];
@@ -554,7 +558,7 @@ export function validateCraftAction(
   }
 
   if (isEndgameAction(action)) return validateEndgameAction(state, action);
-  if (action.kind === 'artificer_max') return state.socketCount < (state.baseSocketMax ?? state.socketLimit) ? valid
+  if (action.kind === 'artificer_max') return state.socketCount < artificerLimit(state) ? valid
     : failValidation('socket_cap', 'Item is already at its socket limit.', '当前物品镶嵌孔数已达上限。', '當前物品鑲嵌孔數已達上限。');
   if (action.kind === 'sanctify') {
     if (state.rarity !== 'UNIQUE' && state.rarity !== 'RARE')
@@ -939,7 +943,7 @@ export function validateCraftAction(
       return { valid: true, consumedOmenIds: [] };
     }
     case 'socket': {
-      if (state.socketCount >= (state.baseSocketMax ?? state.socketLimit)) {
+      if (state.socketCount >= artificerLimit(state)) {
         return failValidation('socket_cap', 'Item is already at its socket limit.', '当前物品镶嵌孔数已达上限。', '當前物品鑲嵌孔數已達上限。');
       }
       return { valid: true, consumedOmenIds: [] };
@@ -1029,7 +1033,7 @@ export function applyCraftAction(
     return result('Cleared corruption and sanctification.', '已清除腐化与圣化。', '已清除腐化與聖化。');
   }
   if (action.kind === 'artificer_max') {
-    next.socketCount = next.baseSocketMax ?? next.socketLimit;
+    next.socketCount = artificerLimit(next);
     consumedMaterials.ArtificersOrb = next.socketCount - state.socketCount;
     return result('Opened all sockets.', '已打满镶嵌孔。', '已打滿鑲嵌孔。');
   }
@@ -1560,7 +1564,7 @@ export function applyCraftAction(
       };
     }
     case 'socket': {
-      next.socketCount = Math.min(next.baseSocketMax ?? next.socketLimit, next.socketCount + 1);
+      next.socketCount = Math.min(artificerLimit(next), next.socketCount + 1);
       return {
         ok: true,
         nextState: next,

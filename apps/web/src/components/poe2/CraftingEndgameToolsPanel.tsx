@@ -2,14 +2,14 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, LockKeyhole, Wrench } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import {
-  baseQualityCap, getAffixCapacities, resolveDesecrationTargetGroup, validateCraftAction,
+  baseQualityCap, getAffixCapacities, getReplacementCraftRunes, resolveDesecrationTargetGroup, validateCraftAction,
   type CraftActionPayload, type CraftDataContext, type CraftingItemState, type CraftRuneDef,
   type HinekoraPreviewOutcome, type RecombineExecutionResult, type RecombineInput, type RecombinePreview,
 } from '@webpob/craft';
 import {
   lookupBaseNameZh, lookupBaseNameZhTw, lookupPoe2LegacyRuneName, POE2_RUNE_ZH_CN_NAMES,
 } from '@webpob/data';
-import { uiText } from '@webpob/i18n';
+import { toTraditionalZh, uiText } from '@webpob/i18n';
 import { anointReagents } from '../../utils/anointPlanner';
 import { localizedCraftText } from './CraftingDecisionTreeView';
 
@@ -76,12 +76,19 @@ export function groupCraftRunesByCategory(runes: readonly CraftRuneDef[], query 
   return groups;
 }
 
+function jewelOnly(item: CraftingItemState) {
+  return item.rarity === 'UNIQUE' && !!item.jewelSocketCount && !item.socketCount && !item.runes.length;
+}
+
 export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onApplyAction }: Props) {
   const [query, setQuery] = useState('');
   const { maxCrafted, maxSuffixes } = getAffixCapacities(item);
   const [kind, setKind] = useState('all');
   const [replaceIndex, setReplaceIndex] = useState<number | null>(null);
   const replacing = replaceIndex !== null && item.runes[replaceIndex] !== undefined ? replaceIndex : null;
+  const choices = useMemo(() => replacing === null ? applicableRunes : getReplacementCraftRunes(item, replacing),
+    [applicableRunes, item, replacing]);
+  if (jewelOnly(item)) return null;
   const kinds = [
     ['all', uiText(locale, '全部', 'All', '全部')],
     ['Rune', uiText(locale, '符文', 'Runes', '符文')],
@@ -90,7 +97,9 @@ export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onAp
     ['AbyssalEye', uiText(locale, '深渊之眼', 'Abyssal Eyes', '深淵之眼')],
     ['CongealedMist', uiText(locale, '凝结迷雾', 'Congealed Mist', '凝結迷霧')],
   ] as const;
-  const groups = groupCraftRunesByCategory(applicableRunes.filter(r => kind === 'all' || (r.kind ?? 'Rune') === kind), query);
+  const availableKinds = kinds.filter(([id]) => id === 'all' || choices.some(r => (r.kind ?? 'Rune') === id));
+  const activeKind = availableKinds.some(([id]) => id === kind) ? kind : 'all';
+  const groups = groupCraftRunesByCategory(choices.filter(r => activeKind === 'all' || (r.kind ?? 'Rune') === activeKind), query);
   const headings = {
     craft_rule: uiText(locale, '工艺规则', 'Crafting rules', '工藝規則'),
     elemental_convert: uiText(locale, '元素转换', 'Elemental conversion', '元素轉換'),
@@ -103,7 +112,9 @@ export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onAp
   return (
     <section data-testid="craft-endgame-runes" className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-sky-200 tabular-nums">
-        <span>{uiText(locale, '已用插槽', 'Sockets used', '已用插槽')} {item.runes.length} / {item.socketCount}</span>
+        {item.jewelSocketCount && !item.socketCount
+          ? <span>{uiText(locale, '珠宝插槽', 'Jewel sockets', '珠寶插槽')} × {item.jewelSocketCount}</span>
+          : <span>{uiText(locale, '已用插槽', 'Sockets used', '已用插槽')} {item.runes.length} / {item.socketCount}</span>}
         <button type="button" className={primary} disabled={!canPunch} data-testid="craft-rune-artificer-max-btn"
           onClick={() => onApplyAction({ kind: 'artificer_max' })}>
           {uiText(locale, '工匠石打满孔', 'Max Sockets', '工匠石打滿孔')}
@@ -122,8 +133,9 @@ export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onAp
         const reason = !check.valid
           ? localizedCraftText(locale, check.reasonEn, check.reasonZh, check.reasonZhTw)
           : lowersCap ? uiText(locale, '品质超过 30% 时无法拆卸。', 'Cannot unsocket above 30% quality.', '品質超過 30% 時無法拆卸。') : '';
-        const label = rune ? nameOf(locale, rune) : localizedCraftText(locale, id,
-          POE2_RUNE_ZH_CN_NAMES[id] ?? lookupPoe2LegacyRuneName(id, 'zh-CN'), lookupPoe2LegacyRuneName(id, 'zh-TW'));
+        const zh = POE2_RUNE_ZH_CN_NAMES[id] ?? lookupPoe2LegacyRuneName(id, 'zh-CN');
+        const label = rune ? nameOf(locale, rune) : localizedCraftText(locale, id, zh,
+          lookupPoe2LegacyRuneName(id, 'zh-TW') ?? (zh ? toTraditionalZh(zh) : undefined));
         return (
           <div key={index} className="flex flex-wrap items-center justify-between gap-2 rounded bg-white/5 p-2">
             <span>{label}</span>
@@ -147,12 +159,16 @@ export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onAp
           </div>
         );
       })}
+      {replacing === null && item.runes.length && !item.socketCount ? (
+        <p className="text-amber-200">{uiText(locale, '拆卸或替换增幅物以恢复增幅物插槽。',
+          'Remove or replace the augment to restore augment sockets.', '拆卸或替換增幅物以恢復增幅物插槽。')}</p>
+      ) : <>
       {replacing !== null && <p className="text-amber-200">
         {uiText(locale, '选择下方物品替换插槽', 'Choose an augment below for socket', '選擇下方物品替換插槽')} {replacing + 1}
       </p>}
       <div className="flex flex-wrap gap-1">
-        {kinds.map(([id, label]) => <button key={id} type="button" aria-pressed={kind === id}
-          className={kind === id ? primary : button} onClick={() => setKind(id)}>{label}</button>)}
+        {availableKinds.map(([id, label]) => <button key={id} type="button" aria-pressed={activeKind === id}
+          className={activeKind === id ? primary : button} onClick={() => setKind(id)}>{label}</button>)}
       </div>
       {full && replacing === null && <p className="text-amber-200">{uiText(locale, '没有空闲插槽。', 'No free sockets.', '沒有空閒插槽。')}</p>}
       <input type="search" className={field} aria-label={search} placeholder={search} value={query}
@@ -166,7 +182,7 @@ export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onAp
                 ? { kind: 'replace_rune', runeName: rune.en, index: replacing }
                 : { kind: 'socket_rune', runeName: rune.en };
               const atLimit = rune.limit === 1 && item.runes.some((name, i) => i !== replacing && (name === rune.en || name === rune.id));
-              const disabled = frozen || atLimit || (replacing === null ? full : !validateCraftAction(item, action, [], ctx).valid);
+              const disabled = frozen || atLimit || !validateCraftAction(item, action, [], ctx).valid;
               return (
                 <div key={rune.id} className={card}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -196,6 +212,7 @@ export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onAp
         {Object.values(groups).every(group => !group.length) &&
           <p>{uiText(locale, '没有匹配的符文。', 'No matching runes.', '沒有符合的符文。')}</p>}
       </div>
+      </>}
     </section>
   );
 }
@@ -299,7 +316,7 @@ function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointO
   return (
     <section data-testid="craft-endgame-vaal-anoint" className={columns}>
       <div className={card}>
-        <h4 className="font-semibold text-amber-200">{uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置')}</h4>
+        <h4 className="font-semibold text-amber-200">{uiText(locale, '瓦尔灌注器', 'Vaal Infuser', '瓦爾灌注器')}</h4>
         <p>{uiText(locale, '当前品质', 'Current quality', '目前品質')} {item.quality}% / {item.rarity === 'UNIQUE' ? 30 : baseQualityCap(item, 30)}%</p>
         <p className={item.quality >= 27 ? 'text-rose-300' : 'text-amber-300'}>
           {item.rarity === 'UNIQUE' ? uiText(locale, '提升品质至 30% 并腐化装备。', 'Raises quality to 30% and corrupts the item.', '提升品質至 30% 並腐化裝備。') : uiText(
@@ -311,7 +328,7 @@ function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointO
         </p>
         {reason && <p className="text-slate-300">{reason}</p>}
         <button className={primary} type="button" disabled={!!reason} onClick={() => onApplyAction({ kind: 'vaal_infuser' })}>
-          {uiText(locale, '使用瓦尔助能装置', 'Use Vaal Infuser', '使用瓦爾助能裝置')}
+          {uiText(locale, '使用瓦尔灌注器', 'Use Vaal Infuser', '使用瓦爾灌注器')}
         </button>
       </div>
       <div className={card}>
@@ -465,12 +482,14 @@ export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onEx
 const tabs = [
   ['符文/灵魂核心', 'Runes & Soul Cores', '符文/靈魂核心', RuneTools],
   ['辛格拉的发辫', "Hinekora's Lock", '辛格拉的髮辮', HinekoraTools],
-  ['瓦尔助能 & 涂油', 'Vaal Infuser & Anoint', '瓦爾助能與塗油', VaalAnointTools],
+  ['瓦尔灌注器 & 涂油', 'Vaal Infuser & Anoint', '瓦爾灌注器與塗油', VaalAnointTools],
   ['双底材重组器', 'Two-item Recombinator', '雙基底重組器', Recombinator],
 ] as const;
 
 export function CraftingEndgameToolsPanel(props: Props) {
   const [tab, setTab] = useState(0);
+  const hideRunes = jewelOnly(props.craftState);
+  const activeTab = hideRunes && tab === 0 ? 1 : tab;
   const title = uiText(props.locale, '终局工艺工具', 'Endgame crafting tools', '終局工藝工具');
   return (
     <details data-testid="craft-endgame-tools-panel"
@@ -480,8 +499,8 @@ export function CraftingEndgameToolsPanel(props: Props) {
       </summary>
       <div className="min-w-0 space-y-3 px-3 pb-3">
         <div role="group" aria-label={title} className="grid grid-cols-2 gap-1 lg:grid-cols-4">
-          {tabs.map(([zh, en, tw], index) => (
-            <button key={en} type="button" aria-pressed={tab === index} onClick={() => setTab(index)}
+          {tabs.map(([zh, en, tw], index) => hideRunes && index === 0 ? null : (
+            <button key={en} type="button" aria-pressed={activeTab === index} onClick={() => setTab(index)}
               className={`${button} aria-pressed:border-amber-400/60 aria-pressed:bg-amber-400/10 aria-pressed:text-amber-200`}>
               {uiText(props.locale, zh, en, tw)}
             </button>
@@ -489,7 +508,7 @@ export function CraftingEndgameToolsPanel(props: Props) {
         </div>
         {/* Keep donor snapshots and previews while switching tools. */}
         {tabs.map(([, en, , Tool], index) => (
-          <div key={en} hidden={tab !== index}><Tool {...props} /></div>
+          <div key={en} hidden={activeTab !== index}><Tool {...props} /></div>
         ))}
       </div>
     </details>
