@@ -1,4 +1,4 @@
-import type { EquipmentSlotId } from '@webpob/core';
+import type { EquipmentSlotId, Item } from '@webpob/core';
 import type {
   BaseItemStatsEntry,
   CompactEssenceEntry,
@@ -60,6 +60,7 @@ export interface CraftedAffixInstance {
   };
   /** Per-modifier Sanctification multiplier in `[0.78, 1.22]` when item is Sanctified. */
   sanctifiedMultiplier?: number;
+  beforeSanctification?: Pick<CraftedAffixInstance, 'rolls' | 'enLines' | 'zhLines' | 'zhTwLines'>;
   addsTags?: string[];
   modTags?: string[];
 }
@@ -76,6 +77,17 @@ export interface PendingDesecrationState {
   rerollsRemaining: number;
 }
 
+export interface UniqueCraftModLine {
+  template: string;
+  line: string;
+  range?: number;
+  corruptedMultiplier?: number;
+  sanctifiedMultiplier?: number;
+  modTags?: string[];
+  isMutated?: boolean;
+  unscalable?: boolean;
+}
+
 export interface CraftingItemState {
   id: string;
   name: string;
@@ -84,7 +96,18 @@ export interface CraftingItemState {
   subType?: string;
   slotType: EquipmentSlotId | 'Any';
   itemLevel: number;
-  rarity: 'NORMAL' | 'MAGIC' | 'RARE';
+  rarity: 'NORMAL' | 'MAGIC' | 'RARE' | 'UNIQUE';
+  uniqueName?: string;
+  uniqueNameZh?: string;
+  uniqueNameZhTw?: string;
+  uniqueImplicits?: UniqueCraftModLine[];
+  uniqueExplicits?: UniqueCraftModLine[];
+  uniqueProperties?: Pick<Item, 'variant' | 'selectedVariant' | 'variantAlts' | 'league' | 'spiritBase'
+    | 'charmSlots' | 'grantedSkills' | 'levelReq' | 'baseNameZh' | 'baseNameZhTw'>;
+  baseSocketMax?: number;
+  corruptedBonusSockets?: number;
+  doubleCorrupted?: boolean;
+  corruptedImplicitGroups?: string[];
   quality: number;
   catalystId?: string;
   catalystTag?: string;
@@ -172,7 +195,12 @@ export type CraftActionPayload =
   | { kind: 'reforge_marks' }
   | { kind: 'alloy'; modId: string }
   | { kind: 'verisium'; targetBaseName: string }
-  | { kind: 'socket_rune'; runeName: string }
+  | { kind: 'double_corrupt' }
+  | { kind: 'sanctify' }
+  | { kind: 'uncorrupt' }
+  | { kind: 'artificer_max' }
+  | { kind: 'replace_rune'; index: number; runeName: string }
+  | { kind: 'socket_rune'; runeName: string; fillAll?: boolean }
   | { kind: 'unsocket_rune'; index: number }
   | { kind: 'anoint'; passiveId: string; en: string; zh: string; zhTw: string; oils?: string[] }
   | { kind: 'vaal_infuser' };
@@ -216,6 +244,7 @@ export interface CraftRuneDef {
   effectZhTw: string;
   irreversible?: boolean;
   limit?: number;
+  kind?: string;
   category: 'craft_rule' | 'elemental_convert' | 'combat';
 }
 

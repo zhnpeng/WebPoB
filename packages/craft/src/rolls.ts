@@ -153,14 +153,21 @@ export function rerollAffixValues(
   return { ...affix, rolls: fresh.rolls, enLines: fresh.enLines, zhLines: fresh.zhLines, zhTwLines: fresh.zhTwLines };
 }
 
+export function rollMultiplier(rng: CraftRng): number {
+  return (78 + Math.floor(rng() * 45)) / 100;
+}
+
 /** Sanctification scales each explicit with one independent multiplier, including fixed stats. */
 export function sanctifyAffix(affix: CraftedAffixInstance, rng: CraftRng): CraftedAffixInstance {
-  const multiplier = 0.78 + rng() * 0.44;
+  const multiplier = rollMultiplier(rng);
+  const { rolls, enLines, zhLines, zhTwLines } = affix;
   const scaleToken = (token: string) => Number.isInteger(Number(token))
-    ? Math.round(Number(token) * multiplier) : Math.round(Number(token) * multiplier * 100) / 100;
+    ? Math.sign(Number(token)) * Math.round(Math.abs(Number(token)) * multiplier + 1e-9)
+    : Math.sign(Number(token)) * Math.round(Math.abs(Number(token)) * multiplier * 100 + 1e-9) / 100;
   const lines = (input: string[]) => input.map((line) => line.replace(/-?\d+(?:\.\d+)?/g,
     (token) => String(scaleToken(token))));
-  return { ...affix, sanctifiedMultiplier: multiplier, rolls: affix.rolls.map((v) => scaleToken(String(v))),
+  return { ...affix, beforeSanctification: { rolls, enLines, zhLines, zhTwLines },
+    sanctifiedMultiplier: multiplier, rolls: affix.rolls.map((v) => scaleToken(String(v))),
     enLines: lines(affix.enLines), zhLines: lines(affix.zhLines), zhTwLines: lines(affix.zhTwLines) };
 }
 

@@ -1,4 +1,5 @@
 import { evaluateModSpawnTag, modBelongsToPool, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
+import { rerollUnique, scaleUnique, standardSocketMax } from './poe2/uniqueCraft.js';
 import { toTraditionalZh } from '@webpob/i18n';
 import { applyEndgameAction, baseQualityCap, isEndgameAction, validateEndgameAction } from './endgameOps.js';
 import {
@@ -269,6 +270,7 @@ function hasReplacementMark(affix: CraftedAffixInstance): boolean {
 }
 
 export function getCatalystMaxQuality(state: CraftingItemState): number {
+  if (state.rarity === 'UNIQUE') return state.baseName === 'Breach Ring' ? 40 : 20;
   const grantsQuality = (line: string) => /Maximum Quality/i.test(line);
   const implicits = state.implicits.filter(grantsQuality).length;
   const explicits = [...state.prefixes, ...state.suffixes].filter((a) =>
@@ -406,12 +408,91 @@ function desecrationPlans(state: CraftingItemState, ctx: CraftDataContext, minLe
     .map((victim) => ({ victim, report: reportFor(victim) })).filter((p) => p.report.totalWeight > 0);
 }
 
-function vaalOutcomes(state: CraftingItemState, ctx: CraftDataContext, omitNothing: boolean): string[] {
-  const implicit = ctx.mods.some((m) => modBelongsToPool(m, 'corrupted') && m.lv <= state.itemLevel
-    && evaluateModSpawnTag(m, getActiveItemTags(state, ctx)).canSpawn);
-  const reroll = state.rarity === 'RARE' && getRemovableAffixes(state).some((a) => computePoolProbabilities(state, ctx, { excludeUid: a.uid }).totalWeight > 0);
-  return [...(omitNothing ? [] : ['nothing']), ...(implicit ? ['implicit'] : []), ...(reroll ? ['reroll'] : []),
-    ...(state.socketLimit > 0 && state.socketCount < state.socketLimit + 1 ? ['socket'] : [])];
+function corruptionMods(state: CraftingItemState, ctx: CraftDataContext) {
+  const special = state.uniqueExplicits?.some(m => /Can be modified while Corrupted/i.test(m.line));
+  const groups = new Set(state.corruptedImplicitGroups);
+  if ((state.corruptedImplicitGroups?.length ?? state.corruptedImplicits?.length ?? 0) >= (special ? 8 : 2)) return [];
+  const tags = getActiveItemTags(state, ctx);
+  return ctx.mods.filter(m => m.lv <= state.itemLevel && !groups.has(m.g) &&
+    (special ? m.id.startsWith('SpecialCorruption') : !m.id.startsWith('SpecialCorruption')
+      && modBelongsToPool(m, 'corrupted') && evaluateModSpawnTag(m, tags).canSpawn));
+}
+
+function vaalOutcomes(state: CraftingItemState, ctx: CraftDataContext, omitNothing: boolean) {
+  const outcomes: Array<keyof typeof corruptionLabels> = omitNothing ? [] : ['nothing'];
+  if (corruptionMods(state, ctx).length) outcomes.push('implicit');
+  if (state.rarity === 'RARE' && getRemovableAffixes(state).some(a =>
+    computePoolProbabilities(state, ctx, { excludeUid: a.uid }).totalWeight > 0)) outcomes.push('reroll');
+  if (state.rarity === 'UNIQUE' && state.uniqueExplicits?.some(m => !m.unscalable && /\d/.test(m.line))
+      && !state.uniqueExplicits.some(m => m.corruptedMultiplier !== undefined && m.corruptedMultiplier !== 1)) outcomes.push('scale');
+  if ((state.baseSocketMax ?? state.socketLimit) > 0 && (state.corruptedBonusSockets ?? 0) < 2) outcomes.push('socket');
+  return outcomes;
+}
+
+const corruptionLabels = {
+  nothing: ['no change', '无变化', '無變化'],
+  implicit: ['added enchant', '新增腐化基底词缀', '新增腐化固定詞綴'],
+  reroll: ['rerolled modifiers', '重掷词缀', '重擲詞綴'],
+  scale: ['scaled explicit values', '调整外延词缀数值', '調整外延詞綴數值'],
+  socket: ['+1 socket', '+1 镶嵌孔', '+1 鑲嵌孔'],
+} as const;
+
+function corruptOnce(next: CraftingItemState, ctx: CraftDataContext, rng: CraftRng, omitNothing: boolean,
+  addedAffixes: CraftedAffixInstance[], removedAffixes: CraftedAffixInstance[], previous?: string) {
+  const outcomes = vaalOutcomes(next, ctx, omitNothing)
+    .filter(kind => kind !== previous || kind === 'implicit' || kind === 'socket');
+  const outcome = outcomes[Math.floor(rng() * outcomes.length)] ?? 'nothing';
+  if (outcome === 'implicit') {
+    const mods = corruptionMods(next, ctx);
+    const mod = mods[Math.floor(rng() * mods.length)]!;
+    next.corruptedImplicitGroups = [...next.corruptedImplicitGroups ?? [], mod.g];
+    next.corruptedImplicits = [...next.corruptedImplicits ?? [], ...instantiateRolledMod(mod, 'P', rng).enLines];
+  } else if (outcome === 'socket') {
+    next.socketCount++;
+    next.corruptedBonusSockets = (next.corruptedBonusSockets ?? 0) + 1;
+  } else if (outcome === 'scale') {
+    next.uniqueExplicits = next.uniqueExplicits?.map(m => scaleUnique(m, rng, false));
+  } else if (outcome === 'reroll') {
+    const count = 1 + Math.floor(rng() * 2);
+    const victims = getRemovableAffixes(next);
+    for (let i = 0; i < count && victims.length; i += 1) {
+      const eligible = victims.filter((a) => computePoolProbabilities(next, ctx, { excludeUid: a.uid }).totalWeight > 0);
+      if (!eligible.length) break;
+      const victim = eligible[Math.floor(rng() * eligible.length)]!;
+      victims.splice(victims.indexOf(victim), 1);
+      removeAffixFromState(next, victim.uid); removedAffixes.push(victim);
+      const picked = sampleFromPoolReport(computePoolProbabilities(next, ctx), rng)!;
+      const inst = instantiateRolledMod(picked.mod, picked.side, rng, { tierRank: picked.tierRank });
+      appendAffixToState(next, inst); addedAffixes.push(inst);
+    }
+  }
+  next.corrupted = true;
+  return outcome;
+}
+
+function sanctifyItem(next: CraftingItemState, rng: CraftRng) {
+  next.uniqueExplicits = next.uniqueExplicits?.map(m => scaleUnique(m, rng, true));
+  next.prefixes = next.prefixes.map(a => sanctifyAffix(a, rng));
+  next.suffixes = next.suffixes.map(a => sanctifyAffix(a, rng));
+  next.sanctified = true;
+}
+
+function clearCorruption(next: CraftingItemState) {
+  next.socketCount = Math.max(next.runes.length, next.socketCount - (next.corruptedBonusSockets ?? 0));
+  next.corruptedBonusSockets = 0;
+  next.corrupted = next.doubleCorrupted = next.sanctified = false;
+  next.corruptedImplicits = [];
+  next.corruptedImplicitGroups = [];
+  next.uniqueExplicits = next.uniqueExplicits?.map(m => ({ ...m, corruptedMultiplier: 1, sanctifiedMultiplier: 1 }));
+  next.uniqueImplicits = next.uniqueImplicits?.map(m => ({ ...m, corruptedMultiplier: 1, sanctifiedMultiplier: 1 }));
+  for (const affix of [...next.prefixes, ...next.suffixes]) {
+    if (affix.beforeSanctification) {
+      const { rolls, enLines, zhLines, zhTwLines } = affix.beforeSanctification;
+      Object.assign(affix, { rolls, enLines, zhLines, zhTwLines });
+    }
+    delete affix.beforeSanctification;
+    if (affix.sanctifiedMultiplier) affix.sanctifiedMultiplier = 1;
+  }
 }
 
 function revealReport(state: CraftingItemState, ctx: CraftDataContext) {
@@ -441,12 +522,19 @@ export function validateCraftAction(
 ): CraftValidationResult {
   const isReveal = action.kind === 'reveal' || action.kind === 'reroll_reveal' || action.kind === 'pick_reveal';
   if (state.destroyed) return failValidation('destroyed', 'Destroyed items cannot be modified.', '已摧毁的物品无法修改。', '已摧毀的物品無法修改。');
+  const valid = { valid: true, consumedOmenIds: [] };
+  if (action.kind === 'uncorrupt') return state.corrupted || state.doubleCorrupted || state.sanctified ? valid
+    : failValidation('clean', 'Nothing to clear.', '没有可清除的状态。', '沒有可清除的狀態。');
   if (action.kind === 'anoint') {
     if (state.sanctified) return failValidation('sanctified_no_anoint', 'Sanctified items cannot be anointed!', '已圣化的物品无法涂油！', '已聖化的物品無法塗油！');
     if (state.corrupted) return failValidation('corrupted_no_anoint', 'Corrupted items cannot be anointed!', '已腐化的物品无法涂油！', '已腐化的物品無法塗油！');
   }
   if (state.sanctified) return failValidation('sanctified', 'Sanctified items cannot be modified.', '已圣化的物品无法修改。', '已聖化的物品無法修改。');
-  if (state.corrupted && !(isReveal && state.pendingDesecration)) {
+  if (action.kind === 'double_corrupt') return state.doubleCorrupted
+    ? failValidation('double_corrupted', 'Already twice corrupted.', '已经双倍腐化。', '已經雙倍腐化。') : valid;
+  const runeAction = action.kind === 'socket_rune' || action.kind === 'replace_rune' || action.kind === 'unsocket_rune';
+  if (runeAction && (state.corrupted || state.doubleCorrupted)) return validateEndgameAction(state, action);
+  if ((state.corrupted || state.doubleCorrupted) && !(isReveal && state.pendingDesecration)) {
     return failValidation('corrupted', 'Corrupted items cannot be modified.', '已腐化的装备无法继续修改。', '已腐化的裝備無法繼續修改。');
   }
 
@@ -466,6 +554,19 @@ export function validateCraftAction(
   }
 
   if (isEndgameAction(action)) return validateEndgameAction(state, action);
+  if (action.kind === 'artificer_max') return state.socketCount < (state.baseSocketMax ?? state.socketLimit) ? valid
+    : failValidation('socket_cap', 'Item is already at its socket limit.', '当前物品镶嵌孔数已达上限。', '當前物品鑲嵌孔數已達上限。');
+  if (action.kind === 'sanctify') {
+    if (state.rarity !== 'UNIQUE' && state.rarity !== 'RARE')
+      return failValidation('rare_only', 'Requires a Rare or Unique item.', '需要稀有或传奇装备。', '需要稀有或傳奇裝備。');
+    return { valid: true, consumedOmenIds: ['OmenofSanctification'] };
+  }
+  if (state.rarity === 'UNIQUE' && action.kind !== 'catalyst' &&
+      !(action.kind === 'currency' && ctx.meta.currencies.some(c => c.id === action.id && ['quality', 'socket', 'divine', 'vaal'].includes(c.operation)))) {
+    return failValidation('unique', 'Unique items support quality, sockets, Divine Orbs, catalysts, anoints, sanctification and corruption only.',
+      '传奇装备不支持稀有词缀通货；可使用品质、工匠石、神圣石、催化剂、涂油、圣化、瓦尔腐化与双倍腐化。',
+      '傳奇裝備不支援稀有詞綴通貨，可使用品質、工匠石、神聖石、催化劑、塗油、聖化、瓦爾腐化與雙倍腐化。');
+  }
   const caps = getAffixCapacities(state);
 
   if (action.kind === 'reveal') {
@@ -495,7 +596,9 @@ export function validateCraftAction(
   if (action.kind === 'catalyst') {
     const cat = ctx.meta.catalysts.find((c) => c.id === action.id);
     if (!cat) return failValidation('unknown_catalyst', 'Unknown Catalyst.', '未知的催化剂。', '未知的催化劑。');
-    if (cat.targetCategory === 'jewel' ? state.itemClass !== 'Jewel' : !['Ring', 'Amulet'].includes(state.itemClass)) {
+    if (cat.targetCategory === 'jewel' ? state.itemClass !== 'Jewel' : !['Ring', 'Amulet'].includes(state.itemClass)
+      && !(state.rarity === 'UNIQUE' && state.itemClass !== 'Jewel' &&
+        [...state.uniqueImplicits ?? [], ...state.uniqueExplicits ?? []].some(m => m.modTags?.length))) {
       return failValidation('catalyst_target', 'This Catalyst does not support this item class.', '该催化剂不适用于此物品分类。', '該催化劑不適用於此物品分類。');
     }
     const maxCap = getCatalystMaxQuality(state);
@@ -803,6 +906,11 @@ export function validateCraftAction(
     }
     case 'divine': {
       const omens = getMatchingOmens('divine', activeOmenIds, ctx);
+      if (state.rarity === 'UNIQUE') {
+        const mods = omens.some(o => o.rerollImplicitsOnly) ? state.uniqueImplicits : state.uniqueExplicits;
+        if (!mods?.length) return failValidation('no_affix', 'No modifiers to reroll.', '没有可重掷的词缀。', '沒有可重擲的詞綴。');
+        return { valid: true, consumedOmenIds: omens.map(o => o.id) };
+      }
       if (omens.some((o) => o.sanctify) && state.rarity !== 'RARE') return failValidation('rare_only', 'Sanctification requires a Rare item.', '圣化需要稀有物品。', '聖化需要稀有物品。');
       const blessed = omens.some((o) => o.rerollImplicitsOnly);
       if (blessed ? !state.implicits.length && !state.corruptedImplicits?.length : ![...state.prefixes, ...state.suffixes].some((a) => !a.isFractured || omens.some((o) => o.sanctify)))
@@ -831,7 +939,7 @@ export function validateCraftAction(
       return { valid: true, consumedOmenIds: [] };
     }
     case 'socket': {
-      if (state.socketLimit <= 0 || state.socketCount >= state.socketLimit) {
+      if (state.socketCount >= (state.baseSocketMax ?? state.socketLimit)) {
         return failValidation('socket_cap', 'Item is already at its socket limit.', '当前物品镶嵌孔数已达上限。', '當前物品鑲嵌孔數已達上限。');
       }
       return { valid: true, consumedOmenIds: [] };
@@ -840,7 +948,7 @@ export function validateCraftAction(
       const group = resolveDesecrationTargetGroup(state.itemClass);
       const caster = ['Wand', 'Staff', 'Sceptre', 'Focus'].includes(state.itemClass);
       const matches = !cur.qualityTarget || cur.qualityTarget === 'any'
-        || cur.qualityTarget === 'weapon' && group === 'weapon'
+        || cur.qualityTarget === 'weapon' && group === 'weapon' && !caster
         || cur.qualityTarget === 'armour' && group === 'armour'
         || cur.qualityTarget === 'caster' && caster
         || cur.qualityTarget === 'flask' && resolvePrimaryModPool(state.itemClass) === 'flask';
@@ -848,7 +956,7 @@ export function validateCraftAction(
       if (state.itemClass === 'Ring' || state.itemClass === 'Amulet' || state.itemClass === 'Belt' || state.itemClass === 'Jewel') {
         return failValidation('no_base_quality', 'Use Catalysts for Rings and Amulets.', '饰品请使用催化剂提升品质。', '飾品請使用催化劑提升品質。');
       }
-      const cap = baseQualityCap(state);
+      const cap = state.rarity === 'UNIQUE' ? 20 : baseQualityCap(state);
       if (state.quality >= cap) {
         return failValidation('quality_cap', `Quality is already at ${cap}%.`, `基础品质已达 ${cap}%。`, `基礎品質已達 ${cap}%。`);
       }
@@ -913,6 +1021,33 @@ export function applyCraftAction(
 
   const addedAffixes: CraftedAffixInstance[] = [];
   const removedAffixes: CraftedAffixInstance[] = [];
+  const result = (logEn: string, logZh: string, logZhTw: string) => ({
+    ok: true, nextState: next, validation, remainingOmenIds, addedAffixes, removedAffixes, consumedMaterials, logEn, logZh, logZhTw,
+  });
+  if (action.kind === 'uncorrupt') {
+    clearCorruption(next);
+    return result('Cleared corruption and sanctification.', '已清除腐化与圣化。', '已清除腐化與聖化。');
+  }
+  if (action.kind === 'artificer_max') {
+    next.socketCount = next.baseSocketMax ?? next.socketLimit;
+    consumedMaterials.ArtificersOrb = next.socketCount - state.socketCount;
+    return result('Opened all sockets.', '已打满镶嵌孔。', '已打滿鑲嵌孔。');
+  }
+  if (action.kind === 'sanctify') {
+    sanctifyItem(next, rng);
+    consumedMaterials.DivineOrb = 1;
+    return result('Sanctified all explicit modifiers.', '已圣化所有外延词缀。', '已聖化所有外延詞綴。');
+  }
+  if (action.kind === 'double_corrupt') {
+    const outcomes: Array<keyof typeof corruptionLabels> = [];
+    for (let i = 0; i < (state.corrupted ? 1 : 2); i++) {
+      outcomes.push(corruptOnce(next, ctx, rng, false, addedAffixes, removedAffixes, outcomes[0]));
+    }
+    next.doubleCorrupted = true;
+    consumedMaterials.ArchitectsOrb = 1;
+    const logs = (i: number) => outcomes.map(o => corruptionLabels[o][i]).join(' / ');
+    return result(`Twice Corrupted (${logs(0)}).`, `双倍腐化（${logs(1)}）。`, `雙倍腐化（${logs(2)}）。`);
+  }
 
   if (action.kind === 'reveal') {
     const pending = next.pendingDesecration!;
@@ -996,7 +1131,7 @@ export function applyCraftAction(
   if (action.kind === 'catalyst') {
     const cat = ctx.meta.catalysts.find((c) => c.id === action.id)!;
     const maxCap = getCatalystMaxQuality(next);
-    const step = action.amount ?? 20;
+    const step = Math.max(0, action.amount ?? 20);
     const prevQuality = next.catalystId === cat.id ? next.catalystQuality : 0;
     if (next.catalystId !== cat.id) {
       next.catalystId = cat.id;
@@ -1227,7 +1362,7 @@ export function applyCraftAction(
       const base = ctx.bases[action.targetBaseName]!;
       next.baseName = action.targetBaseName;
       next.itemClass = base.itemClass ?? base.itemType ?? state.itemClass;
-      next.subType = base.subType; next.socketLimit = base.socketLimit ?? 0;
+      next.subType = base.subType; next.socketLimit = next.baseSocketMax = standardSocketMax(next.baseName, next.itemClass, base);
       next.implicits = base.implicit?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) ?? [];
       const bonuses = parseImplicitAffixBonuses(next.implicits);
       next.prefixLimitBonus = bonuses.prefixBonus; next.suffixLimitBonus = bonuses.suffixBonus;
@@ -1378,17 +1513,20 @@ export function applyCraftAction(
       const omens = getMatchingOmens('divine', activeOmenIds, ctx);
       const blessed = omens.some((o) => o.rerollImplicitsOnly);
       const sanctify = omens.some((o) => o.sanctify);
-      if (blessed) {
+      if (sanctify) {
+        sanctifyItem(next, rng);
+      } else if (next.rarity === 'UNIQUE') {
+        if (blessed) {
+          next.uniqueImplicits = next.uniqueImplicits?.map(m => rerollUnique(m, rng));
+          next.implicits = next.uniqueImplicits?.map(m => m.line) ?? [];
+        } else next.uniqueExplicits = next.uniqueExplicits?.map(m => rerollUnique(m, rng));
+      } else if (blessed) {
         const baseTemplates = ctx.bases[next.baseName]?.implicit?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) ?? [];
         next.implicits = rerollImplicitValues(next.implicits, baseTemplates, rng);
         if (next.corruptedImplicits) {
           const corruptedTemplates = ctx.mods.filter((m) => modBelongsToPool(m, 'corrupted') && m.lv <= next.itemLevel).flatMap((m) => m.s);
           next.corruptedImplicits = rerollImplicitValues(next.corruptedImplicits, corruptedTemplates, rng);
         }
-      } else if (sanctify) {
-        next.prefixes = next.prefixes.map((a) => sanctifyAffix(a, rng));
-        next.suffixes = next.suffixes.map((a) => sanctifyAffix(a, rng));
-        next.sanctified = true;
       } else {
         next.prefixes = next.prefixes.map((p) => rerollAffixValues(p, ctx.modById.get(p.modId), rng));
         next.suffixes = next.suffixes.map((s) => rerollAffixValues(s, ctx.modById.get(s.modId), rng));
@@ -1400,48 +1538,9 @@ export function applyCraftAction(
     }
     case 'vaal': {
       const omens = getMatchingOmens('vaal', activeOmenIds, ctx);
-      const corrupted = ctx.mods.filter((m) => modBelongsToPool(m, 'corrupted') && m.lv <= next.itemLevel
-        && evaluateModSpawnTag(m, getActiveItemTags(next, ctx)).canSpawn);
-      const outcomes = vaalOutcomes(next, ctx, omens.some((o) => o.removeDoNothing));
-      const outcome = outcomes[Math.floor(rng() * outcomes.length)];
-      if (outcome === 'implicit') {
-        const mod = corrupted[Math.floor(rng() * corrupted.length)]!;
-        next.corruptedImplicits = instantiateRolledMod(mod, 'P', rng).enLines;
-      } else if (outcome === 'socket') next.socketCount += 1;
-      else if (outcome === 'reroll') {
-        const count = 1 + Math.floor(rng() * 2);
-        const victims = getRemovableAffixes(next);
-        for (let i = 0; i < count && victims.length; i += 1) {
-          const eligible = victims.filter((a) => computePoolProbabilities(next, ctx, { excludeUid: a.uid }).totalWeight > 0);
-          if (!eligible.length) break;
-          const victim = eligible[Math.floor(rng() * eligible.length)]!;
-          victims.splice(victims.indexOf(victim), 1);
-          removeAffixFromState(next, victim.uid); removedAffixes.push(victim);
-          const picked = sampleFromPoolReport(computePoolProbabilities(next, ctx), rng)!;
-          const inst = instantiateRolledMod(picked.mod, picked.side, rng, { tierRank: picked.tierRank });
-          appendAffixToState(next, inst); addedAffixes.push(inst);
-        }
-      }
-      next.corrupted = true;
-      const outcomeKey = outcome ?? 'nothing';
-      const outcomeZh =
-        outcomeKey === 'implicit'
-          ? '新增腐化基底词缀'
-          : outcomeKey === 'socket'
-            ? '+1 镶嵌孔'
-            : outcomeKey === 'reroll'
-              ? '重掷词缀'
-              : '无变化';
-      const outcomeZhTw =
-        outcomeKey === 'implicit'
-          ? '新增腐化固定詞綴'
-          : outcomeKey === 'socket'
-            ? '+1 鑲嵌孔'
-            : outcomeKey === 'reroll'
-              ? '重擲詞綴'
-              : '無變化';
-      return { ok: true, nextState: next, validation, remainingOmenIds, addedAffixes, removedAffixes, consumedMaterials,
-        logEn: `Vaal Orb corrupted the item (${outcomeKey}).`, logZh: `瓦尔宝珠已腐化物品（${outcomeZh}）。`, logZhTw: `瓦爾寶珠已腐化物品（${outcomeZhTw}）。` };
+      const outcome = corruptOnce(next, ctx, rng, omens.some(o => o.removeDoNothing), addedAffixes, removedAffixes);
+      const [en, zh, tw] = corruptionLabels[outcome];
+      return result(`Vaal Orb corrupted the item (${en}).`, `瓦尔宝珠已腐化物品（${zh}）。`, `瓦爾寶珠已腐化物品（${tw}）。`);
     }
     case 'fracture': {
       const all = [...next.prefixes, ...next.suffixes].filter((a) => !a.isFractured && !a.isDesecrated && !a.forgemark);
@@ -1461,7 +1560,7 @@ export function applyCraftAction(
       };
     }
     case 'socket': {
-      next.socketCount = Math.min(next.socketLimit, next.socketCount + 1);
+      next.socketCount = Math.min(next.baseSocketMax ?? next.socketLimit, next.socketCount + 1);
       return {
         ok: true,
         nextState: next,
@@ -1477,7 +1576,7 @@ export function applyCraftAction(
     }
     case 'quality': {
       const prevQuality = next.quality;
-      next.quality = baseQualityCap(next);
+      next.quality = next.rarity === 'UNIQUE' ? 20 : baseQualityCap(next);
       const unitsUsed = Math.max(1, next.quality - prevQuality);
       consumedMaterials[cur.id] = unitsUsed;
       return {

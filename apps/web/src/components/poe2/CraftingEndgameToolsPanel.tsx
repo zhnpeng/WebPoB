@@ -79,21 +79,39 @@ export function groupCraftRunesByCategory(runes: readonly CraftRuneDef[], query 
 export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onApplyAction }: Props) {
   const [query, setQuery] = useState('');
   const { maxCrafted, maxSuffixes } = getAffixCapacities(item);
-  const groups = groupCraftRunesByCategory(applicableRunes, query);
+  const [kind, setKind] = useState('all');
+  const [replaceIndex, setReplaceIndex] = useState<number | null>(null);
+  const replacing = replaceIndex !== null && item.runes[replaceIndex] !== undefined ? replaceIndex : null;
+  const kinds = [
+    ['all', uiText(locale, '全部', 'All', '全部')],
+    ['Rune', uiText(locale, '符文', 'Runes', '符文')],
+    ['SoulCore', uiText(locale, '灵魂核心', 'Soul Cores', '靈魂核心')],
+    ['Idol', uiText(locale, '雕像', 'Idols', '雕像')],
+    ['AbyssalEye', uiText(locale, '深渊之眼', 'Abyssal Eyes', '深淵之眼')],
+    ['CongealedMist', uiText(locale, '凝结迷雾', 'Congealed Mist', '凝結迷霧')],
+  ] as const;
+  const groups = groupCraftRunesByCategory(applicableRunes.filter(r => kind === 'all' || (r.kind ?? 'Rune') === kind), query);
   const headings = {
     craft_rule: uiText(locale, '工艺规则', 'Crafting rules', '工藝規則'),
     elemental_convert: uiText(locale, '元素转换', 'Elemental conversion', '元素轉換'),
     combat: uiText(locale, '战斗', 'Combat', '戰鬥'),
   };
   const search = uiText(locale, '搜索符文名称或效果', 'Search rune names or effects', '搜尋符文名稱或效果');
-  const frozen = item.sanctified || item.corrupted || item.destroyed || !!item.pendingDesecration;
+  const frozen = item.sanctified || item.destroyed || (!item.corrupted && !!item.pendingDesecration);
+  const canPunch = validateCraftAction(item, { kind: 'artificer_max' }, [], ctx).valid;
   const full = item.runes.length >= item.socketCount;
   return (
-    <section data-testid="craft-endgame-runes" className="min-w-0 space-y-3">
+    <section data-testid="craft-endgame-runes" className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-sky-200 tabular-nums">
         <span>{uiText(locale, '已用插槽', 'Sockets used', '已用插槽')} {item.runes.length} / {item.socketCount}</span>
-        <span>{uiText(locale, '工艺词缀上限', 'Max crafted modifiers', '工藝詞綴上限')} {maxCrafted}</span>
-        <span>{uiText(locale, '后缀上限', 'Max suffixes', '後綴上限')} {maxSuffixes}</span>
+        <button type="button" className={primary} disabled={!canPunch} data-testid="craft-rune-artificer-max-btn"
+          onClick={() => onApplyAction({ kind: 'artificer_max' })}>
+          {uiText(locale, '工匠石打满孔', 'Max Sockets', '工匠石打滿孔')}
+        </button>
+        {item.rarity !== 'UNIQUE' && <>
+          <span>{uiText(locale, '工艺词缀上限', 'Max crafted modifiers', '工藝詞綴上限')} {maxCrafted}</span>
+          <span>{uiText(locale, '后缀上限', 'Max suffixes', '後綴上限')} {maxSuffixes}</span>
+        </>}
       </div>
       {item.runes.map((id, index) => {
         const rune = applicableRunes.find(r => r.en === id || r.id === id);
@@ -114,16 +132,29 @@ export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onAp
                 <LockKeyhole size={13} />{uiText(locale, '不可拆卸', 'Irreversible', '不可拆卸')}
               </span>
             ) : (
-              <button type="button" className={button} disabled={frozen || !check.valid || lowersCap}
-                onClick={() => onApplyAction({ kind: 'unsocket_rune', index })}>
-                {uiText(locale, '拆卸', 'Unsocket', '拆卸')}
-              </button>
+              <div className="flex flex-wrap gap-1">
+                <button type="button" className={primary} disabled={frozen || !check.valid} aria-pressed={replacing === index}
+                  onClick={() => setReplaceIndex(replacing === index ? null : index)}>
+                  {replacing === index ? uiText(locale, '取消替换', 'Cancel replacement', '取消替換') : uiText(locale, '替换', 'Replace', '替換')}
+                </button>
+                <button type="button" className={button} disabled={frozen || !check.valid || lowersCap}
+                  onClick={() => { if (replacing !== null) setReplaceIndex(null); onApplyAction({ kind: 'unsocket_rune', index }); }}>
+                  {uiText(locale, '拆卸', 'Unsocket', '拆卸')}
+                </button>
+              </div>
             )}
             {!locked && reason && <p className="w-full text-rose-200">{reason}</p>}
           </div>
         );
       })}
-      {full && <p className="text-amber-200">{uiText(locale, '没有空闲插槽。', 'No free sockets.', '沒有空閒插槽。')}</p>}
+      {replacing !== null && <p className="text-amber-200">
+        {uiText(locale, '选择下方物品替换插槽', 'Choose an augment below for socket', '選擇下方物品替換插槽')} {replacing + 1}
+      </p>}
+      <div className="flex flex-wrap gap-1">
+        {kinds.map(([id, label]) => <button key={id} type="button" aria-pressed={kind === id}
+          className={kind === id ? primary : button} onClick={() => setKind(id)}>{label}</button>)}
+      </div>
+      {full && replacing === null && <p className="text-amber-200">{uiText(locale, '没有空闲插槽。', 'No free sockets.', '沒有空閒插槽。')}</p>}
       <input type="search" className={field} aria-label={search} placeholder={search} value={query}
         onChange={event => setQuery(event.target.value)} />
       <div className="max-h-96 space-y-3 overflow-y-auto">
@@ -131,16 +162,27 @@ export function RuneTools({ locale, ctx, craftState: item, applicableRunes, onAp
           <div key={category} className="space-y-2">
             <h4 className="font-semibold text-slate-400">{headings[category]}</h4>
             {groups[category].map(rune => {
-              const atLimit = rune.limit !== undefined &&
-                item.runes.filter(id => id === rune.id || id === rune.en).length >= rune.limit;
+              const action: CraftActionPayload = replacing !== null
+                ? { kind: 'replace_rune', runeName: rune.en, index: replacing }
+                : { kind: 'socket_rune', runeName: rune.en };
+              const atLimit = rune.limit === 1 && item.runes.some((name, i) => i !== replacing && (name === rune.en || name === rune.id));
+              const disabled = frozen || atLimit || (replacing === null ? full : !validateCraftAction(item, action, [], ctx).valid);
               return (
                 <div key={rune.id} className={card}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <strong>{nameOf(locale, rune)}</strong>
-                    <button type="button" className={primary} disabled={frozen || full || atLimit}
-                      onClick={() => onApplyAction({ kind: 'socket_rune', runeName: rune.en })}>
-                      {atLimit ? uiText(locale, '已达上限', 'Limit reached', '已達上限') : uiText(locale, '镶嵌', 'Socket', '鑲嵌')}
-                    </button>
+                    <div className="flex flex-wrap gap-1">
+                      <button type="button" className={primary} disabled={disabled}
+                        onClick={() => { onApplyAction(action); if (replacing !== null) setReplaceIndex(null); }}>
+                        {atLimit ? uiText(locale, '已达上限', 'Limit reached', '已達上限')
+                          : replacing !== null ? uiText(locale, '替换', 'Replace', '替換') : uiText(locale, '镶嵌', 'Socket', '鑲嵌')}
+                      </button>
+                      {replacing === null && rune.limit !== 1 && !rune.irreversible &&
+                        <button type="button" className={button} disabled={disabled}
+                          onClick={() => onApplyAction({ kind: 'socket_rune', runeName: rune.en, fillAll: true })}>
+                          {uiText(locale, '一键填满空孔', 'Fill All Empty', '一鍵填滿空孔')}
+                        </button>}
+                    </div>
                   </div>
                   <p className="text-slate-300">{localizedCraftText(locale, rune.effectEn, rune.effectZh, rune.effectZhTw)}</p>
                   {rune.irreversible && <p className="text-amber-300">
@@ -258,9 +300,9 @@ function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointO
     <section data-testid="craft-endgame-vaal-anoint" className={columns}>
       <div className={card}>
         <h4 className="font-semibold text-amber-200">{uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置')}</h4>
-        <p>{uiText(locale, '当前品质', 'Current quality', '目前品質')} {item.quality}% / {baseQualityCap(item, 30)}%</p>
+        <p>{uiText(locale, '当前品质', 'Current quality', '目前品質')} {item.quality}% / {item.rarity === 'UNIQUE' ? 30 : baseQualityCap(item, 30)}%</p>
         <p className={item.quality >= 27 ? 'text-rose-300' : 'text-amber-300'}>
-          {uiText(
+          {item.rarity === 'UNIQUE' ? uiText(locale, '提升品质至 30% 并腐化装备。', 'Raises quality to 30% and corrupts the item.', '提升品質至 30% 並腐化裝備。') : uiText(
             locale,
             item.quality < 24 ? '当前腐化风险约 15%（品质越高风险越高）。' : item.quality < 27 ? '当前腐化风险约 25%（中风险）。' : '当前腐化风险约 35%（高风险，请谨慎冲击）。',
             item.quality < 24 ? 'Corruption risk ~15% (rises with quality).' : item.quality < 27 ? 'Corruption risk ~25% (medium risk).' : 'Corruption risk ~35% (high risk).',

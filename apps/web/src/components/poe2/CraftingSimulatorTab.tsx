@@ -1,5 +1,5 @@
 import { hasPoe2LifeManaFlaskAnySlot, naturalPoe2FlaskSlot, resolvePoe2FlaskSlot } from '../../utils/poe2/poe2FlaskSlots';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -39,6 +39,10 @@ import {
   modBelongsToPool,
   getCraftMetaForGame,
   getTreeForGame,
+  getUniquesForGame,
+  getPoe2RunesData,
+  loadOfficialUniques,
+  type CompactUniqueEntry,
   loadOfficialBaseItems,
   loadOfficialCraftMeta,
   loadOfficialItemMods,
@@ -60,6 +64,7 @@ import {
   buildCraftDataContext,
   computePoolProbabilities,
   createBlankCraftingItem,
+  createUniqueCraftingItem,
   createFormulaStarterItem,
   createHinekoraRng,
   executeRecombine,
@@ -102,9 +107,9 @@ import {
   formatMarkKindLabel,
   getAffixStateBadges,
   getItemStateBadges,
+  getCatalystMaxCap,
   getEligibleMarkTargets,
   getApplicableCatalysts,
-  getCatalystMaxCap,
   getCraftMaterialLabel,
   getCraftingSystemGuide,
   buildActiveOmensSummary,
@@ -342,6 +347,26 @@ export function filterCraftBases(index: ReturnType<typeof indexCraftBases>, quer
   ).slice(0, 120).map(({ result }) => ({ ...result, inCurrentScope: inScope(result.itemClass) }));
 }
 
+function uniqueLabel(en: string, zh: string | undefined, tw: string | undefined, locale: Locale) {
+  return uiText(locale, zh ?? en, en, tw ?? (zh ? toTraditionalZh(zh) : en));
+}
+
+export function searchCraftUniques(ctx: CraftDataContext, locale: Locale, query: string) {
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return getUniquesForGame('poe2').flatMap(unique => {
+    const base = ctx.bases[unique.b];
+    const itemClass = base?.itemClass ?? base?.itemType ?? unique.s;
+    const itemClassLabel = formatItemClassLabel(itemClass, locale);
+    const label = uniqueLabel(unique.en, unique.zh, unique.zhTw, locale);
+    const baseName = formatBaseDisplayName(unique.b, locale);
+    const text = [unique.en, unique.zh, unique.zhTw, unique.b, unique.bz, unique.bzTw,
+      label, baseName, itemClass, itemClassLabel].join(' ').toLowerCase();
+    return tokens.every(t => text.includes(t)) ? [{
+      enName: unique.en, itemClass, itemClassLabel, unique, displayName: label + ' · ' + baseName,
+    }] : [];
+  });
+}
+
 export function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
   if (locale === 'en') return mod.s.map(stripPoe2Markup);
   const localized = locale === 'zh-TW' ? mod.stw : mod.sz;
@@ -479,12 +504,12 @@ export function bootstrapWorkbench(
 ): Draft {
   if (!handoff) {
     const draft = readCraftWorkbenchDraft();
-    if (draft && Object.hasOwn(ctx.bases, draft.craftState.baseName)) return draft;
+    if (draft && (draft.craftState.rarity === 'UNIQUE' || Object.hasOwn(ctx.bases, draft.craftState.baseName))) return draft;
     if (draft) clearCraftWorkbenchDraft();
   }
   const targetSlot = handoff?.slot ?? slot;
   const source = handoff ? handoff.item : equipped;
-  const craftState = source && source.rarity !== 'UNIQUE' && (handoff || Object.hasOwn(ctx.bases, source.baseName))
+  const craftState = source && (source.rarity === 'UNIQUE' || handoff || Object.hasOwn(ctx.bases, source.baseName))
     ? importCoreItemToCrafting(source, ctx)
     : createBlankCraftingItem(defaultBase(targetSlot, ctx), ctx, { itemLevel: 82, slotType: targetSlot });
   return {
@@ -515,7 +540,8 @@ export function CraftingSimulatorTab() {
     clearCraftHandoff,
   } = useWebPobStore();
 
-  const [ctx, setCtx] = useState<CraftDataContext | null>(() => buildCraftDataContext());
+  const [ctx, setCtx] = useState<CraftDataContext | null>(() =>
+    getPoe2RunesData() && getUniquesForGame('poe2').length ? buildCraftDataContext() : null);
   const [loadingData, setLoadingData] = useState<boolean>(!ctx);
 
   const [targetSlot, setTargetSlot] = useState<EquipmentSlotId>(() =>
@@ -533,6 +559,7 @@ export function CraftingSimulatorTab() {
     return getWeaponSlotsForSet(set)[isOffHandWeaponSlot(slot) ? 'off' : 'main'];
   }, [targetSlot, build]);
   const [baseCategory, setBaseCategory] = useState<BaseCategoryFilter>('slot');
+  const [uniqueMode, setUniqueMode] = useState(false);
   const [baseSearch, setBaseSearch] = useState('');
   const [baseDropdownOpen, setBaseDropdownOpen] = useState(false);
   const [baseHighlightIdx, setBaseHighlightIdx] = useState(0);
@@ -625,6 +652,7 @@ export function CraftingSimulatorTab() {
       loadOfficialItemMods('poe2', '/data'),
       loadOfficialCraftMeta('poe2', '/data'),
       loadOfficialPoe2Runes('/data'),
+      loadOfficialUniques('poe2', '/data'),
     ]).then(() => {
       if (cancelled) return;
       const built = buildCraftDataContext();
@@ -667,8 +695,8 @@ export function CraftingSimulatorTab() {
   }, [craftState?.itemClass, anointRecipes, build.tree.treeVersion, treeRevision, anointTreeLoaded]);
 
   const applicableEndgameRunes = useMemo(
-    () => (craftState ? getApplicableCraftRunes(craftState.itemClass) : []),
-    [craftState?.itemClass],
+    () => (craftState ? getApplicableCraftRunes(craftState.itemClass, craftState) : []),
+    [craftState?.itemClass, craftState?.subType, craftState?.uniqueExplicits],
   );
 
   const pickDefaultBaseForSlot = useCallback(
@@ -821,13 +849,13 @@ export function CraftingSimulatorTab() {
   );
 
   const baseIndex = useMemo(() => ctx ? indexCraftBases(ctx, locale) : [], [ctx, locale]);
-  const filteredBases = useMemo(() => filterCraftBases(baseIndex, baseSearch,
+  const filteredBases = useMemo(() => uniqueMode && ctx ? searchCraftUniques(ctx, locale, baseSearch) : filterCraftBases(baseIndex, baseSearch,
     cls => baseCategory === 'slot' ? slotMatchesItemClass(targetSlot, cls) : categoryMatchesItemClass(baseCategory, cls)),
-  [baseIndex, baseCategory, targetSlot, baseSearch, slotMatchesItemClass]);
+  [baseIndex, baseCategory, targetSlot, baseSearch, slotMatchesItemClass, uniqueMode, ctx, locale]);
 
   useEffect(() => {
     setBaseHighlightIdx(0);
-  }, [baseSearch, baseDropdownOpen]);
+  }, [baseSearch, baseDropdownOpen, uniqueMode]);
 
   useEffect(() => {
     if (!baseDropdownOpen) return;
@@ -842,8 +870,24 @@ export function CraftingSimulatorTab() {
   }, [baseDropdownOpen]);
 
   const handleSelectBaseFromCombobox = useCallback(
-    (enName: string) => {
+    (enName: string, unique?: CompactUniqueEntry) => {
       if (!ctx) return;
+      if (unique) {
+        const fresh = createUniqueCraftingItem(unique, ctx, { itemLevel: itemLevelInput });
+        if (fresh.slotType !== 'Any' && !slotMatchesItemClass(targetSlot, fresh.itemClass)) setTargetSlot(inferSlot(fresh.slotType));
+        setSelectedBaseName(fresh.baseName);
+        setItemLevelInput(fresh.itemLevel);
+        setGuidedSession(null);
+        setActiveOmenIds([]);
+        setBaseDropdownOpen(false);
+        setBaseSearch('');
+        setMaterialTab('currency');
+        setStatusBanner(null);
+        commitNextState(fresh, {
+          en: unique.en, zh: unique.zh ?? unique.en, zhTw: uniqueLabel(unique.en, unique.zh, unique.zhTw, 'zh-TW'),
+        });
+        return;
+      }
       const entry = ctx.bases[enName];
       if (!entry) return;
       const itemClass = entry.itemClass ?? entry.itemType ?? '';
@@ -1281,6 +1325,7 @@ export function CraftingSimulatorTab() {
       return;
     }
     const imported = importCoreItemToCrafting(parsed, ctx);
+    setActiveOmenIds([]);
     setSelectedBaseName(imported.baseName);
     setItemLevelInput(imported.itemLevel);
     if (guidedSession && !isGuidedSessionCompatible(guidedSession, imported)) {
@@ -1596,8 +1641,14 @@ export function CraftingSimulatorTab() {
   };
 
   const capacities = getAffixCapacities(craftState);
+  const isUnique = craftState.rarity === 'UNIQUE';
+  const uniqueName = uniqueLabel(craftState.uniqueName ?? craftState.name, craftState.uniqueNameZh, craftState.uniqueNameZhTw, locale);
+  const lockedAffixes = isUnique || craftState.corrupted || craftState.sanctified || craftState.destroyed;
   const catalystMaxCap = getCatalystMaxCap(craftState);
-  const applicableCatalysts = getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts);
+  const taggedUnique = isUnique && craftState.itemClass !== 'Jewel' &&
+    [...craftState.uniqueImplicits ?? [], ...craftState.uniqueExplicits ?? []].some(m => m.modTags?.length);
+  const applicableCatalysts = taggedUnique ? ctx.meta.catalysts.filter(cat => cat.targetCategory !== 'jewel')
+    : getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts);
   const catalystStep = catalystAmount === 'max' || catalystAmount >= catalystMaxCap ? 'max' : catalystAmount;
   const inspectorDetail = buildMaterialInspectorDetail(
     inspectedMaterial,
@@ -1612,13 +1663,13 @@ export function CraftingSimulatorTab() {
     guidedSession && guidedSessionCompatible
       ? adviseLiveNextStep(craftState, guidedSession.route, guidedSession.goal, ctx)
       : null;
-  const rarityBorder =
+  const rarityBorder = isUnique ? 'border-orange-500/75 bg-gradient-to-b from-[#382113] to-[#11141d]' :
     craftState.rarity === 'RARE'
       ? 'border-amber-500/60 bg-gradient-to-b from-[#231c10] to-[#11141d]'
       : craftState.rarity === 'MAGIC'
         ? 'border-sky-500/60 bg-gradient-to-b from-[#101c2b] to-[#11141d]'
         : 'border-zinc-600/60 bg-gradient-to-b from-[#1a1d26] to-[#11141d]';
-  const rarityTextColor =
+  const rarityTextColor = isUnique ? 'text-orange-300' :
     craftState.rarity === 'RARE'
       ? 'text-amber-300'
       : craftState.rarity === 'MAGIC'
@@ -1657,6 +1708,15 @@ export function CraftingSimulatorTab() {
   const alloys = ctx.mods.filter((mod) => modBelongsToPool(mod, 'alloy') && mod.lv <= craftState.itemLevel && evaluateModSpawnTag(mod, alloyTags).canSpawn);
   const transforms = (ctx.meta.verisiumTransforms ?? {})[craftState.baseName] ?? [];
   const stateBadges = getItemStateBadges(craftState, locale);
+  const nativeImplicits = isUnique ? exportedCoreItem?.modLines?.filter(m => m.bucket === 'implicit').map(m => m.line) ?? [] : craftState.implicits;
+  const utilityButton = (kind: 'double_corrupt' | 'uncorrupt' | 'sanctify' | 'artificer_max', testId: string, label: string, hint?: string) => {
+    const action: CraftActionPayload = { kind };
+    const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
+    return <button type="button" data-testid={testId} disabled={inspectOnlyMode || !check.valid}
+      title={check.valid ? hint ?? label : validationReason(check)}
+      className="min-w-0 rounded border border-amber-400/30 bg-amber-800/15 px-1 py-1.5 text-[11px] text-amber-200 [overflow-wrap:anywhere] hover:bg-amber-500/15 disabled:opacity-40"
+      onClick={() => handleActionClick(action)}>{label}</button>;
+  };
 
   return (
     <div
@@ -1877,13 +1937,13 @@ export function CraftingSimulatorTab() {
               type="button"
               data-testid="craft-base-select"
               aria-expanded={baseDropdownOpen}
-              onClick={() => setBaseDropdownOpen((open) => !open)}
+              onClick={() => { setUniqueMode(isUnique); setBaseDropdownOpen(open => !open); }}
               className="pob-input w-full rounded px-2 py-1 text-xs flex items-center justify-between gap-2 cursor-pointer text-left"
             >
               <span className="flex items-center gap-1.5 min-w-0">
                 <ItemIcon
                   game="poe2"
-                  item={{ baseName: selectedBaseName, rarity: 'NORMAL' }}
+                  item={{ baseName: selectedBaseName, rarity: craftState.rarity, name: craftState.uniqueName }}
                   slotHint={
                     getCraftItemIconSpec(
                       ctx.bases[selectedBaseName]?.itemClass ?? ctx.bases[selectedBaseName]?.itemType ?? craftState.itemClass,
@@ -1894,7 +1954,7 @@ export function CraftingSimulatorTab() {
                   decorative
                 />
                 <span className="truncate text-zinc-100 font-medium">
-                  {formatBaseDisplayName(selectedBaseName, locale)}
+                  {isUnique && <span className="text-orange-300">{uniqueName} · </span>}{formatBaseDisplayName(selectedBaseName, locale)}
                 </span>
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
@@ -1913,6 +1973,14 @@ export function CraftingSimulatorTab() {
                 data-testid="craft-base-dropdown"
                 className="absolute left-0 right-0 top-full mt-1 z-40 rounded-lg border border-amber-500/45 bg-[#0e1320] shadow-2xl overflow-hidden"
               >
+                <div className="grid grid-cols-2 gap-1 px-2 pt-2 text-xs">
+                  {[false, true].map(mode => <button type="button" key={String(mode)}
+                    data-testid={mode ? 'craft-unique-mode' : 'craft-normal-mode'} aria-pressed={mode === uniqueMode}
+                    className={mode === uniqueMode ? 'rounded bg-orange-500/20 py-1.5 text-orange-200' : 'rounded py-1.5 text-zinc-400'}
+                    onClick={() => { setUniqueMode(mode); setBaseSearch(''); baseSearchInputRef.current?.focus(); }}>
+                    {mode ? uiText(locale, '传奇装备', 'Unique Items', '傳奇裝備') : uiText(locale, '普通底材', 'Normal Bases', '普通基底')}
+                  </button>)}
+                </div>
                 <div className="p-2 border-b border-[#22293e] flex items-center gap-1.5">
                   <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                   <input
@@ -1932,10 +2000,11 @@ export function CraftingSimulatorTab() {
                         setBaseHighlightIdx((idx) => Math.max(0, idx - 1));
                       } else if (e.key === 'Enter' && filteredBases[baseHighlightIdx]) {
                         e.preventDefault();
-                        handleSelectBaseFromCombobox(filteredBases[baseHighlightIdx]!.enName);
+                        const option = filteredBases[baseHighlightIdx]!;
+                        handleSelectBaseFromCombobox(option.enName, 'unique' in option ? option.unique : undefined);
                       }
                     }}
-                    placeholder={uiText(
+                    placeholder={uniqueMode ? uiText(locale, '搜索传奇装备或底材', 'Search Uniques or bases', '搜尋傳奇裝備或基底') : uiText(
                       locale,
                       '搜底材名或装备类型（如 弓 / 法杖 / 戒指 / 胸甲）...',
                       'Search base name or class (e.g. Bow, Wand, Ring)...',
@@ -1955,7 +2024,7 @@ export function CraftingSimulatorTab() {
                 </div>
                 <div className="px-2.5 py-1 text-[10px] text-zinc-400 bg-[#121827] border-b border-[#1d2336] flex items-center justify-between">
                   <span>
-                    {baseSearch.trim()
+                    {uniqueMode ? uiText(locale, `${filteredBases.length} 件传奇装备`, `${filteredBases.length} Uniques`, `${filteredBases.length} 件傳奇裝備`) : baseSearch.trim()
                       ? uiText(locale, `全底材搜索命中 ${filteredBases.length} 项`, `${filteredBases.length} matches across all bases`, `全基底搜尋命中 ${filteredBases.length} 項`)
                       : uiText(locale, `当前分类 ${filteredBases.length} 件底材（输入关键词可跨分类搜全部）`, `${filteredBases.length} bases in category (type to search all)`, `目前分類 ${filteredBases.length} 件基底（輸入關鍵字可跨分類搜全部）`)}
                   </span>
@@ -1967,15 +2036,16 @@ export function CraftingSimulatorTab() {
                     </div>
                   ) : (
                     filteredBases.map((item, idx) => {
-                      const active = item.enName === selectedBaseName;
+                      const unique = 'unique' in item ? item.unique : undefined;
+                      const active = item.enName === (unique ? craftState.uniqueName : selectedBaseName);
                       const highlighted = idx === baseHighlightIdx;
                       return (
                         <button
-                          key={item.enName}
+                          key={item.enName + idx}
                           type="button"
                           data-testid={`craft-base-option-${item.enName}`}
                           onMouseEnter={() => setBaseHighlightIdx(idx)}
-                          onClick={() => handleSelectBaseFromCombobox(item.enName)}
+                          onClick={() => handleSelectBaseFromCombobox(item.enName, unique)}
                           className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition ${
                             highlighted
                               ? 'bg-amber-500/20 text-amber-100'
@@ -1987,7 +2057,7 @@ export function CraftingSimulatorTab() {
                           <span className="flex items-center gap-2 min-w-0">
                             <ItemIcon
                               game="poe2"
-                              item={{ baseName: item.enName, rarity: 'NORMAL' }}
+                              item={{ baseName: unique?.b ?? item.enName, rarity: unique ? 'UNIQUE' : 'NORMAL', name: unique?.en }}
                               slotHint={getCraftItemIconSpec(item.itemClass, targetSlot).slotHint}
                               size="xs"
                               decorative
@@ -2018,6 +2088,7 @@ export function CraftingSimulatorTab() {
               min={1}
               max={100}
               data-testid="craft-ilvl-input"
+              disabled={craftState.sanctified || craftState.destroyed}
               value={craftState.itemLevel}
               onChange={(e) => {
                 const lv = Math.min(100, Math.max(1, Number(e.target.value) || 82));
@@ -2367,41 +2438,51 @@ export function CraftingSimulatorTab() {
                   const isInspected =
                     inspectOnlyMode && inspectedMaterial.kind === 'currency' && inspectedMaterial.id === cur.id;
                   return (
-                    <button
-                      key={cur.id}
-                      type="button"
-                      data-testid={`craft-orb-${cur.id}`}
-                      aria-label={name}
-                      aria-disabled={!check.valid}
-                      onMouseEnter={(e) => {
-                        showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
-                        if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos'].includes(cur.operation)) {
-                          setPoolViewMode('normal');
-                          setPoolMinLevel(cur.minLevel);
-                        }
-                      }}
-                      onMouseLeave={hideMaterialHover}
-                      onFocus={(e) => showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget)}
-                      onBlur={hideMaterialHover}
-                      onClick={() => {
-                        setInspectedMaterial({ kind: 'currency', id: cur.id });
-                        if (inspectOnlyMode || !check.valid) return;
-                        handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
-                      }}
-                      className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
-                        check.valid
-                          ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
-                          : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
-                      } ${isInspected ? 'bg-white/8 border-amber-400/50' : ''}`}
-                    >
-                      <CraftMaterialIcon
-                        materialId={cur.id}
-                        size={50}
-                        className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
-                      />
-                    </button>
+                    <Fragment key={cur.id}>
+                      <button
+                        type="button"
+                        data-testid={`craft-orb-${cur.id}`}
+                        aria-label={name}
+                        aria-disabled={!check.valid}
+                        onMouseEnter={(e) => {
+                          showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
+                          if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos'].includes(cur.operation)) {
+                            setPoolViewMode('normal');
+                            setPoolMinLevel(cur.minLevel);
+                          }
+                        }}
+                        onMouseLeave={hideMaterialHover}
+                        onFocus={(e) => showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget)}
+                        onBlur={hideMaterialHover}
+                        onClick={() => {
+                          setInspectedMaterial({ kind: 'currency', id: cur.id });
+                          if (inspectOnlyMode || !check.valid) return;
+                          handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
+                        }}
+                        className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
+                          check.valid
+                            ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
+                            : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
+                        } ${isInspected ? 'bg-white/8 border-amber-400/50' : ''}`}
+                      >
+                        <CraftMaterialIcon
+                          materialId={cur.id}
+                          size={50}
+                          className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
+                        />
+                      </button>
+                      {cur.operation === 'socket' && utilityButton('artificer_max', 'craft-artificer-max-btn',
+                        uiText(locale, '工匠石打满孔', 'Max Sockets', '工匠石打滿孔'))}
+                    </Fragment>
                   );
                 })}
+                <div className="col-span-full grid grid-cols-2 gap-1">
+                  {utilityButton('double_corrupt', 'craft-double-corrupt-btn', uiText(locale, '双倍腐化', 'Twice Corrupt', '雙倍腐化'),
+                    uiText(locale, '建筑师宝珠 / 腐化神庙', "Architect's Orb / Locus of Corruption", '建築師寶珠 / 腐化神廟'))}
+                  {utilityButton('sanctify', 'craft-sanctify-btn', uiText(locale, '圣化', 'Sanctify', '聖化') + ' 0.78×–1.22×')}
+                  {(craftState.corrupted || craftState.doubleCorrupted || craftState.sanctified) &&
+                    utilityButton('uncorrupt', 'craft-uncorrupt-btn', uiText(locale, '清除腐化', 'Uncorrupt', '清除腐化'))}
+                </div>
               </div>
             )}
 
@@ -2909,7 +2990,7 @@ export function CraftingSimulatorTab() {
                   <strong className={rarityTextColor}>{formatRarityLabel(craftState.rarity, locale)}</strong>
                 </span>
                 <span className="font-mono">
-                  {uiText(
+                  {isUnique ? uiText(locale, '物等', 'iLvl', '物等') + ' ' + craftState.itemLevel : uiText(
                     locale,
                     `物等 ${craftState.itemLevel} · 前 ${craftState.prefixes.length}/${capacities.maxPrefixes} · 后 ${craftState.suffixes.length}/${capacities.maxSuffixes}`,
                     `iLvl ${craftState.itemLevel} · P ${craftState.prefixes.length}/${capacities.maxPrefixes} · S ${craftState.suffixes.length}/${capacities.maxSuffixes}`,
@@ -2923,7 +3004,7 @@ export function CraftingSimulatorTab() {
                   return (
                     <ItemIcon
                       game="poe2"
-                      item={{ baseName: craftState.baseName, rarity: craftState.rarity }}
+                      item={{ baseName: craftState.baseName, rarity: craftState.rarity, name: craftState.uniqueName }}
                       slotHint={iconSpec.slotHint}
                       variant="slot"
                       width={iconSpec.cardWidth}
@@ -2935,6 +3016,7 @@ export function CraftingSimulatorTab() {
                 })()}
               </div>
               <div className={`text-base font-bold ${rarityTextColor}`}>
+                {isUnique && <div data-testid="craft-unique-name" className="break-words">{uniqueName}</div>}
                 {formatBaseDisplayName(craftState.baseName, locale)}
               </div>
               <div className="text-[11px] text-zinc-400 flex flex-wrap items-center justify-center gap-2">
@@ -3057,10 +3139,15 @@ export function CraftingSimulatorTab() {
               </div>
             )}
 
+            {!!craftState.corruptedImplicits?.length && <div className="border-t border-rose-400/25 pt-2 text-center text-xs text-rose-200 space-y-1" data-testid="craft-corrupted-implicits">
+              <span className="text-[10px] font-semibold">{t(locale, 'craft.corruptedImplicits')}</span>
+              {craftState.corruptedImplicits.map((line, i) => <div key={i} className="break-words">{formatCraftText(localizeStatLine(line, locale, 'poe2'), locale)}</div>)}
+            </div>}
+
             {/* Implicits */}
-            {craftState.implicits.length > 0 && (
+            {nativeImplicits.length > 0 && (
               <div className="border-t border-white/10 pt-2 text-center text-xs text-sky-200/90 space-y-0.5">
-                {craftState.implicits.map((imp, idx) => (
+                {nativeImplicits.map((imp, idx) => (
                   <div key={idx} className="break-words">
                     {formatCraftText(localizeStatLine(imp, locale, 'poe2'), locale)}
                   </div>
@@ -3068,17 +3155,18 @@ export function CraftingSimulatorTab() {
               </div>
             )}
 
-            {!!craftState.corruptedImplicits?.length && <div className="border-t border-rose-400/25 pt-2 text-center text-xs text-rose-200 space-y-1" data-testid="craft-corrupted-implicits">
-              <span className="text-[10px] font-semibold">{t(locale, 'craft.corruptedImplicits')}</span>
-              {craftState.corruptedImplicits.map((line, i) => <div key={i} className="break-words">{formatCraftText(localizeStatLine(line, locale, 'poe2'), locale)}</div>)}
-            </div>}
             {!!craftState.pendingDesecrations?.length && <p className="text-center text-[11px] text-emerald-200">
               {uiText(locale, '待揭示渎灵队列', 'Queued Desecration reveals', '待揭示褻瀆佇列')} ×{craftState.pendingDesecrations.length}
             </p>}
 
             {/* Explicits (Prefixes + Suffixes) */}
             <div className="border-t border-white/15 pt-2.5 space-y-1.5" data-testid="craft-item-explicits">
-              {craftState.prefixes.length === 0 &&
+              {isUnique ? exportedCoreItem?.explicits.map((line, idx) =>
+                <div key={idx} className="break-words text-center text-xs text-indigo-200">
+                  {formatCraftText(localizeStatLine(line, locale, 'poe2'), locale)}
+                  {craftState.uniqueExplicits?.[idx]?.sanctifiedMultiplier !== undefined &&
+                    <span className="ml-1 text-amber-300">×{craftState.uniqueExplicits[idx]!.sanctifiedMultiplier!.toFixed(2)}</span>}
+                </div>) : craftState.prefixes.length === 0 &&
               craftState.suffixes.length === 0 &&
               !craftState.pendingDesecration ? (
                 <div className="py-5 text-center text-xs text-zinc-500">
@@ -3151,6 +3239,7 @@ export function CraftingSimulatorTab() {
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
+                            disabled={lockedAffixes}
                             onClick={() => handleToggleFractureAffix(aff.uid)}
                             title={uiText(locale, '切换初始破溃锁定（沙盒免消耗）', 'Toggle Fractured lock (sandbox)', '切換初始分裂鎖定（沙盒免消耗）')}
                             className={`p-1 rounded cursor-pointer transition ${
@@ -3163,6 +3252,7 @@ export function CraftingSimulatorTab() {
                           </button>
                           <button
                             type="button"
+                            disabled={lockedAffixes}
                             onClick={() => handleRemoveSingleAffix(aff.uid)}
                             title={uiText(locale, '移除此条词缀（沙盒编辑）', 'Remove modifier (sandbox)', '移除此條詞綴（沙盒編輯）')}
                             className="p-1 rounded text-zinc-500 hover:text-rose-400 cursor-pointer"
@@ -3610,6 +3700,7 @@ export function CraftingSimulatorTab() {
                               </div>
                               <button
                                 type="button"
+                                disabled={lockedAffixes}
                                 onClick={() => handleDirectSandboxAddMod(tier.mod, tier.tierRank)}
                                 title={uiText(locale, '沙盒直接添加此阶级词缀', 'Add this tier directly (sandbox)', '沙盒直接添加此階級詞綴')}
                                 className="p-1 rounded bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 cursor-pointer shrink-0"
