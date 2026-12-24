@@ -1441,7 +1441,7 @@ describe('Ally in Presence and Companion in Presence config relevance (#62)', ()
     });
 
     // 5. Trilingual search queries match allyInPresence
-    for (const query of ['友军在场', '友方在場', 'Ally in your Presence', '慑魂英气', 'NearbyAlly']) {
+    for (const query of ['友军在场', '友軍在場', '友方在場', 'Ally in your Presence', '慑魂英气', 'NearbyAlly']) {
       const searched = analyzeConfigRelevance(base, null, { relevantOnly: false, searchQuery: query });
       expect(searched.byId.allyInPresence, query).toMatchObject({
         matchesSearch: true,
@@ -1493,7 +1493,7 @@ describe('Ally in Presence and Companion in Presence config relevance (#62)', ()
     for (const [locale, allyLabel, compLabel, autoPill] of [
       ['en', 'Ally in your Presence (Nearby Allies)', 'Companion in your Presence', 'Auto ON'],
       ['zh-CN', '友军在场（存在范围内有友军）', '伙伴在场（存在范围内有伙伴）', '自动已开启'],
-      ['zh-TW', '友方在場（存在範圍內有友方）', '夥伴在場（存在範圍內有夥伴／盟友）', '自動已開啟'],
+      ['zh-TW', '友軍在場（存在範圍內有友軍）', '夥伴在場（存在範圍內有夥伴／盟友）', '自動已開啟'],
     ] as const) {
       mockStore.locale = locale;
       const html = renderToStaticMarkup(createElement(ConfigTab));

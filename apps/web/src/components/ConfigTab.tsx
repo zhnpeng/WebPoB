@@ -1124,18 +1124,18 @@ export function ConfigTab() {
                           locale,
                           '友军在场（存在范围内有友军）',
                           'Ally in your Presence (Nearby Allies)',
-                          '友方在場（存在範圍內有友方）',
+                          '友軍在場（存在範圍內有友軍）',
                         )}
                       </span>
                     </label>
                     <label className="inline-flex items-center gap-1.5 shrink-0 text-[11px] text-zinc-400">
                       <span className="whitespace-nowrap">
-                        {uiText(locale, '在场友军数量', 'Nearby Allies', '在場友方數量')}
+                        {uiText(locale, '在场友军数量', 'Nearby Allies', '在場友軍數量')}
                       </span>
                       <input
                         type="number"
                         data-testid="config-nearby-allies-count"
-                        aria-label={uiText(locale, '在场友军数量', 'Nearby Allies', '在場友方數量')}
+                        aria-label={uiText(locale, '在场友军数量', 'Nearby Allies', '在場友軍數量')}
                         min={0}
                         max={100}
                         step={1}

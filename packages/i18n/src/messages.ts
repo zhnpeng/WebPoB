@@ -901,7 +901,7 @@ export const UI_MESSAGES = {
     'game.poe2': '流亡黯道 2 (PoE 2)',
     'nav.tree': '天賦樹',
     'nav.skills': '技能',
-    'nav.allies': '友方',
+    'nav.allies': '友軍',
     'nav.items': '裝備',
     'nav.craft': '模擬做裝',
     'nav.calcs': '計算明細',

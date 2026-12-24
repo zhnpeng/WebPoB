@@ -860,7 +860,7 @@ export function analyzeConfigRelevance(
     section: 'combat',
     labelEn: 'Ally in your Presence (Nearby Allies)',
     labelZhCn: '友军在场（存在范围内有友军）',
-    labelZhTw: '友方在場（存在範圍內有友方）',
+    labelZhTw: '友軍在場（存在範圍內有友軍）',
     keywords: [
       'multiplierNearbyAlly',
       'NearbyAlly',
@@ -872,12 +872,16 @@ export function analyzeConfigRelevance(
       '慑魂英气',
       '氣場四散',
       '友军在场',
+      '友軍在場',
       '友方在場',
       '存在范围内有友军',
+      '存在範圍內有友軍',
       '存在範圍內有友方',
       '周围友军',
+      '周圍友軍',
       '附近友方',
       '在场友军数量',
+      '在場友軍數量',
       'Rallying Cry',
       '激励战吼',
     ],
@@ -887,7 +891,7 @@ export function analyzeConfigRelevance(
         sig.hasMinionOrCompanion ||
         sig.hasBanner ||
         (cfg.importedPartyMods?.length ?? 0) > 0 ||
-        /\bally\b|\ballies\b|nearby ally|in your presence|友军|友方|盟友/.test(sig.corpus),
+        /\bally\b|\ballies\b|nearby ally|in your presence|友军|友軍|友方|盟友/.test(sig.corpus),
     ),
     isCustomized:
       cfg.rawInputs?.multiplierNearbyAlly !== undefined ||
