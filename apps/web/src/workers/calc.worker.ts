@@ -248,7 +248,9 @@ async function ensureWorkerCoreMetadata(game: GameId, locale?: Locale): Promise<
       });
     gameCoreDataPromises.set(game, coreTask);
   }
-  const tasks: Array<Promise<unknown>> = [coreTask];
+  // Item-granted allies need unique names on the first calculation. Keep retries
+  // independent of the cached core metadata if the optional catalog is offline.
+  const tasks: Array<Promise<unknown>> = [coreTask, ensureWorkerUniques(game).catch(() => undefined)];
   if (locale === 'zh-TW') {
     const overlayKey = `${game}:zh-TW`;
     let overlayTask = overlayPromises.get(overlayKey);
@@ -273,7 +275,9 @@ function ensureWorkerUniques(game: GameId): Promise<void> {
   let task = gameUniquesPromises.get(game);
   if (!task) {
     task = loadOfficialUniques(game)
-      .then(() => undefined)
+      .then(count => {
+        if (!count) gameUniquesPromises.delete(game);
+      })
       .catch((err) => {
         gameUniquesPromises.delete(game);
         throw err;

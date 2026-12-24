@@ -3,7 +3,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build, Item } from '@webpob/core';
 import { encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from '@webpob/codec';
 import { getGemById, registerLocaleOverlay, registerUniques } from '@webpob/data';
-import { calculateBuild, ModDB, resolveActiveMinionCount, runCalcSetup } from './index.js';
+import { calculateBuild, detectActiveAllyCandidates, ModDB, resolveActiveMinionCount, runCalcSetup } from './index.js';
+import { computeCountAwareGroupCombinedDps } from './fullDpsAggregator.js';
+import { createEmptyCalcOutput } from './lite.js';
 import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 
 function makePoe1Build(overrides: Partial<Build> = {}): Build {
@@ -92,9 +94,16 @@ describe('Ally Presence & CalcOutput.allies (PoE 1 & Shared Rules)', () => {
   it('resolves an English-only Fang in both Chinese locales and keeps one spider across a share round trip', () => {
     const read = (file: string) => JSON.parse(readFileSync(
       new URL(`../../../apps/web/public/data/poe1-${file}.json`, import.meta.url), 'utf8'));
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe1_arakaali_squire_raise_spiders')!.xml);
+    const fang = build.items[build.equipped['Weapon 1']!]!;
+    expect(fang).toMatchObject({ name: "Arakaali's Fang", baseName: 'Fiend Dagger', rarity: 'UNIQUE' });
+    fang.baseNameZh = '兽血短匕';
+    fang.nameZh = undefined;
+    // The worker can have the base catalog before the unique catalog.
+    registerUniques({ game: 'poe1', count: 0, uniques: [] });
+    expect(calculateBuild(build).allies![0]!.sourceLabel?.zh).toBe("Arakaali's Fang");
     registerUniques(read('uniques'));
     registerLocaleOverlay('poe1', 'zh-TW', read('i18n-zh-TW'));
-    const build = xmlToBuild(snapshots.find(s => s.id === 'poe1_arakaali_squire_raise_spiders')!.xml);
     const gem = build.skills.find(g => g.id === build.mainSkillGroupId)!.gems[0]!;
     const full = calculateBuild(build);
     // Reorder before export to exercise item ID remapping in the Skill source.
@@ -103,6 +112,7 @@ describe('Ally Presence & CalcOutput.allies (PoE 1 & Shared Rules)', () => {
       en: "Arakaali's Fang", zh: '阿拉卡力之牙', zhTw: '艾爾卡莉之牙',
     });
     expect(full.offence.fullDps).toBeGreaterThan(0);
+    expect(full.allies![0]!.totalDps).toBe(full.offence.fullDps);
     for (const count of [3, 1, 25]) {
       gem.count = count;
       const actual = Math.min(count, 20);
@@ -112,6 +122,19 @@ describe('Ally Presence & CalcOutput.allies (PoE 1 & Shared Rules)', () => {
       expect(out.offence.fullDpsBreakdown?.[0]?.count).toBe(actual);
       expect(out.offence.fullDps).toBeCloseTo(full.offence.fullDps! * actual / 20, 1);
     }
+  });
+
+  it('keeps an unknown unique name even when both base translations are present', () => {
+    const name = 'Uncatalogued Fang';
+    const build = makePoe1Build({
+      items: { fang: {
+        id: 'fang', name, rarity: 'UNIQUE', quality: 0, slotType: 'Weapon 1',
+        baseName: 'Fiend Dagger', baseNameZh: '兽血短匕', baseNameZhTw: '獸血短匕',
+        implicits: [], explicits: ['Trigger Level 1 Raise Spiders on Kill'],
+      } },
+      equipped: { 'Weapon 1': 'fang' },
+    });
+    expect(calculateBuild(build).allies![0]!.sourceLabel).toEqual({ en: name, zh: name });
   });
 
   it.each([1, 2])('includes only selected PoE 1 summon %i in a shared Full DPS group', mainActiveSkillIndex => {
@@ -125,7 +148,54 @@ describe('Ally Presence & CalcOutput.allies (PoE 1 & Shared Rules)', () => {
     expect(out.allies?.filter(a => a.includeInFullDps)).toEqual([selected]);
     expect(selected.isMainSkill).toBe(true);
     expect(out.offence.fullDpsBreakdown).toMatchObject([{ skillName: selected.name }]);
-    expect(out.offence.fullDps).toBeCloseTo(selected.totalDps, 1);
+    expect(out.offence.fullDps).toBe(selected.totalDps);
+  });
+
+  it.each([
+    { level: 20, support: undefined, count: undefined, expected: 5777.25 },
+    { level: 20, support: 'poe1_supportminiondamage', count: undefined, expected: 8030.38 },
+    { level: 16, support: undefined, count: 7, expected: 4018.51 },
+    { level: 20, support: 'poe1_supportchancetobleed', count: undefined, expected: 6431.05 },
+    { level: 20, support: 'poe1_supportaddedfiredamage', count: undefined, expected: 6940.89 },
+  ])('matches Full DPS of $expected for level $level Skeletons', ({ level, support, count, expected }) => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe1_arakaali_squire_raise_spiders')!.xml);
+    build.items = {};
+    build.equipped = {};
+    build.mainSkillGroupId = 'army';
+    build.skills = [{
+      id: 'army', enabled: true, label: 'Army', includeInFullDps: true, mainActiveSkillIndex: 2,
+      gems: ['poe1_raisezombie', ...(support ? [support] : []), 'poe1_summonskeletons'].map(gemId => ({
+        gemId, instanceId: gemId, quality: 0, enabled: true,
+        level: gemId === 'poe1_summonskeletons' ? level : 20,
+        count: gemId === 'poe1_summonskeletons' ? count : undefined,
+      })),
+    }];
+    const out = calculateBuild(build);
+    expect(out.offence.fullDps).toBe(expected);
+    expect(out.offence.fullDpsBreakdown).toMatchObject([{ skillName: { en: 'Summon Skeletons' }, dps: expected }]);
+    expect(out.allies?.filter(ally => ally.includeInFullDps)).toMatchObject([
+      { gemId: 'poe1_summonskeletons', activeCount: 7, totalDps: out.offence.fullDps },
+    ]);
+  });
+
+  it('counts ordinary PoE 2 poison once and scales stacking damage before the shared DoT cap', () => {
+    const offence = createEmptyCalcOutput('poe2').offence;
+    const fullDpsComponents = {
+      hitDps: 10, impaleDps: 2, mirageAndWispsDps: 1, poisonDps: 4, mirageAndWispsPoisonDps: 1,
+      spellDotDps: 6, dotCanStack: true, igniteDps: 7, bleedDps: 8, burningGroundDps: 9, causticGroundDps: 10,
+      cullMult: 1.25, reservationDpsMult: 1.2,
+    };
+    const group = { offence, activeCount: 3, fullDpsComponents };
+    // Three hits with proxies and stacking spell DoT, one poison, one of each other DoT.
+    expect(computeCountAwareGroupCombinedDps('poe2', group)).toBe((3 * (13 + 6) + 5 + 34) * 1.5);
+    const necrotic = { ...group, offence: { ...offence, necroticPoison: true } };
+    const stacked = (3 * (13 + 6 + 5) + 34) * 1.5;
+    expect(computeCountAwareGroupCombinedDps('poe2', necrotic)).toBe(stacked);
+    expect(computeCountAwareGroupCombinedDps('poe1', group)).toBe(stacked);
+    fullDpsComponents.dotCanStack = false;
+    expect(computeCountAwareGroupCombinedDps('poe2', group, 2)).toBe((2 * 13 + 6 + 5 + 34) * 1.5);
+    fullDpsComponents.spellDotDps = 35_791_394;
+    expect(computeCountAwareGroupCombinedDps('poe2', group)).toBe((3 * 13 + 35_791_394) * 1.5);
   });
 
   it('uses resolved limits plus one party member for automatic Presence and player damage', () => {
@@ -234,7 +304,12 @@ describe('Ally Presence & CalcOutput.allies (PoE 1 & Shared Rules)', () => {
     expect(spiders.sourceLabel?.en).toBe("Arakaali's Fang");
     expect(spiders.sourceLabel?.zh).toBe('阿拉卡力之牙');
     expect(spiders.life).toBeGreaterThan(0);
-    expect(spiders.totalDps).toBeCloseTo(spiders.perUnitDps * spiders.activeCount, 1);
+    const grant = detectActiveAllyCandidates(build)[0]!;
+    const mounted = calculateBuild({
+      ...build, skills: [...build.skills, { ...grant.group, includeInFullDps: true }],
+    });
+    expect(spiders.totalDps).toBeGreaterThan(0);
+    expect(spiders.totalDps).toBe(mounted.offence.fullDps);
 
     // Explicit multiplierNearbyAlly = 0 overrides both NearbyAlly and HaveNearbyAlly to OFF
     const disabled = {

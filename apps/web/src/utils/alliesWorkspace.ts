@@ -12,6 +12,8 @@ import {
 import {
   findSpectreCompanionEntry,
   getGemById,
+  getLocalizedBaseName,
+  getLocalizedUniqueName,
   getSpectreCompanionCatalog,
 } from '@webpob/data';
 import {
@@ -21,6 +23,7 @@ import {
   reconcileGrantedSkillGroups,
 } from '@webpob/calc';
 import {
+  getSlotLabel,
   localizeStatLine,
   localizeText,
   normalizeStatLineToEn,
@@ -61,6 +64,48 @@ export function stripPoEMarkup(text: string): string {
 export function localizeCleanText(text: LocalizedText | undefined, locale: Locale): string {
   if (!text) return '';
   return stripPoEMarkup(localizeText(text, locale));
+}
+
+export function formatAllyOriginLabel(build: Build, ally: CalcAllySummary, locale: Locale): string {
+  const label = ally.sourceLabel;
+  let sourceName = localizeCleanText(label, locale);
+  if (ally.sourceKind === 'item') {
+    const slotName = ally.slot ? getSlotLabel(locale, ally.slot) : '';
+    const item = ally.slot ? build.items[build.equipped[ally.slot] ?? ''] : undefined;
+    const translation = locale === 'zh-TW' ? label?.zhTw : label?.zh;
+    if (locale !== 'en' && item?.rarity === 'UNIQUE' && item.name?.trim()) {
+      // A worker with only base data may have supplied a translated base as the title.
+      const name = item.name.trim();
+      const explicit = (locale === 'zh-TW' ? item.nameZhTw : item.nameZh)?.trim();
+      const localized = explicit || getLocalizedUniqueName(name, locale, build.game);
+      if (localized !== name) sourceName = stripPoEMarkup(localized);
+      else if (!translation || translation === item.baseNameZh || translation === item.baseNameZhTw) {
+        sourceName = stripPoEMarkup(name);
+      }
+    } else if (locale !== 'en' && (!translation || translation === label?.en)) {
+      const name = label?.en || item?.name || '';
+      const base = item?.baseName || name;
+      const uniqueName = getLocalizedUniqueName(name, locale, build.game);
+      const baseName = getLocalizedBaseName(base, locale, build.game);
+      if (uniqueName !== name) sourceName = stripPoEMarkup(uniqueName);
+      else if (baseName !== base) sourceName = stripPoEMarkup(baseName);
+    }
+    const parts = [sourceName, slotName].filter(Boolean).join(' · ');
+    return parts
+      ? uiText(locale, `来自 ${parts}`, `From ${parts}`, `來自 ${parts}`)
+      : uiText(locale, '来自装备', 'From Item', '來自裝備');
+  }
+  if (ally.sourceKind === 'ascendancy') {
+    return sourceName
+      ? uiText(locale, `来自升华 · ${sourceName}`, `Ascendancy · ${sourceName}`, `來自昇華 · ${sourceName}`)
+      : uiText(locale, '来自升华', 'From Ascendancy', '來自昇華');
+  }
+  if (ally.sourceKind === 'passive') {
+    return sourceName
+      ? uiText(locale, `来自天赋 · ${sourceName}`, `Passive · ${sourceName}`, `來自天賦 · ${sourceName}`)
+      : uiText(locale, '来自天赋', 'From Passive', '來自天賦');
+  }
+  return '';
 }
 
 export function formatAllyNumber(value: number, decimals = 0): string {

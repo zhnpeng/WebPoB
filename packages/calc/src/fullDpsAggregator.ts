@@ -7,11 +7,13 @@ import {
   type Build,
   type CalcDefenceOutput,
   type CalcOffenceOutput,
+  type GameId,
   type Item,
 } from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { isAllySummonGem, isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
 import { computeAllActiveGemQualityBonuses } from './activeSkillResolver.js';
+import { round2 } from './actorRuntimeTypes.js';
 import { getActiveEquippedItems, mergeModDbInto } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { isMartialArtistSkill, martialArtistOption, type HollowBellInput } from './poe2/martialArtistRuntime.js';
@@ -113,6 +115,65 @@ export function buildOffenceBaseBuses(
     }
   }
   return baseBuses;
+}
+
+const DOT_DPS_CAP = 35_791_394;
+type GroupOffenceResult = ReturnType<GroupOffenceCalculator>;
+
+interface DpsTotals {
+  hitAndProxyDps: number;
+  stackingDotDps: number;
+  igniteDps: number;
+  bleedDps: number;
+  burningGroundDps: number;
+  causticGroundDps: number;
+  cullMult: number;
+  reservationDpsMult: number;
+}
+
+/** Keep PoE 2 ordinary and gas cloud poisons separate until their strongest sources are known. */
+function countAwareGroupDps(game: GameId, res: GroupOffenceResult, activeCount = res.activeCount) {
+  const { offence, fullDpsComponents: comp } = res;
+  const count = Math.max(1, activeCount);
+  const scaleCount = comp?.alreadyCountScaled ? 1 : count;
+  const poison = offence as PoisonOutput;
+  const poisonDps = (comp?.poisonDps ?? offence.poisonDps) + (comp?.mirageAndWispsPoisonDps ?? 0);
+  const strongestOnly = game === 'poe2' && !poison.necroticPoison && poisonDps > 0;
+  const stackingPoison = strongestOnly ? 0 : poisonDps * scaleCount;
+  const hitAndProxyDps = comp
+    ? (comp.hitDps + comp.impaleDps + comp.mirageAndWispsDps) * scaleCount
+    : res.groupStackingDps ?? (offence.hitDps + (offence.impaleDps ?? 0)) * count;
+  const stackingDotDps = comp
+    ? stackingPoison + comp.spellDotDps * (comp.dotCanStack ? scaleCount : 1)
+    : res.groupStackingDps === undefined ? stackingPoison : 0;
+  return {
+    count,
+    hitAndProxyDps,
+    stackingDotDps,
+    strongestPoisonDps: strongestOnly ? poisonDps : 0,
+    igniteDps: comp?.igniteDps ?? offence.igniteDps,
+    bleedDps: comp?.bleedDps ?? offence.bleedDps,
+    burningGroundDps: comp?.burningGroundDps ?? 0,
+    causticGroundDps: comp?.causticGroundDps ?? 0,
+    cullMult: comp?.cullMult ?? 1,
+    reservationDpsMult: comp?.reservationDpsMult ?? 1,
+  };
+}
+
+function combinedDps(dps: DpsTotals, strongestPoisonDps = 0): number {
+  const dot = Math.min(DOT_DPS_CAP, dps.stackingDotDps + strongestPoisonDps +
+    dps.igniteDps + dps.bleedDps + dps.burningGroundDps + dps.causticGroundDps);
+  return (dps.hitAndProxyDps + dot) * dps.cullMult * dps.reservationDpsMult;
+}
+
+/** A group viewed on its own wins its own non-stacking poison. */
+export function computeCountAwareGroupCombinedDps(
+  game: GameId,
+  res: GroupOffenceResult,
+  activeCountOverride?: number,
+): number {
+  const group = countAwareGroupDps(game, res, activeCountOverride);
+  return round2(combinedDps(group, group.strongestPoisonDps));
 }
 
 export function aggregateFullDps(
@@ -241,17 +302,12 @@ export function aggregateFullDps(
   // skill DoT stacks by count only when `dotCanStack`; ignite/bleed/burningGround/causticGround
   // take the strongest source; total combined DoT is capped at PoE's 32-bit/min cap;
   // highest culling & enemy reservation multipliers apply to the aggregated Full DPS.
-  const DOT_DPS_CAP = 35_791_394;
   const fullDpsGroups = build.skills.filter(group => group.includeInFullDps && valid(group));
   if (fullDpsGroups.length > 0) {
-    let sumHitAndProxyDps = 0;
-    let sumStackingDotDps = 0;
-    let maxIgnite = 0;
-    let maxBleed = 0;
-    let maxBurningGround = 0;
-    let maxCausticGround = 0;
-    let maxCullMult = 1;
-    let maxReservationDpsMult = 1;
+    const total: DpsTotals = {
+      hitAndProxyDps: 0, stackingDotDps: 0, igniteDps: 0, bleedDps: 0,
+      burningGroundDps: 0, causticGroundDps: 0, cullMult: 1, reservationDpsMult: 1,
+    };
     const breakdown: NonNullable<CalcOffenceOutput['fullDpsBreakdown']> = [];
     const bestPoison: Partial<Record<'ordinary' | 'cloud', typeof breakdown[number]>> = {};
     for (const originalGroup of fullDpsGroups) {
@@ -293,79 +349,35 @@ export function aggregateFullDps(
                 decaySummary,
               );
         if (res.offence.skillType === 'None') continue;
-        const count = Math.max(1, res.activeCount);
-        const comp = res.fullDpsComponents;
-        const scaleCount = comp?.alreadyCountScaled ? 1 : count;
+        const group = countAwareGroupDps(build.game, res);
         const source = { groupId: grp.id, label: grp.label, skillName: res.offence.mainSkillName };
-        const poison = res.offence as PoisonOutput;
-        const poisonDps = (comp?.poisonDps ?? res.offence.poisonDps) + (comp?.mirageAndWispsPoisonDps ?? 0);
-        // PoB2 Calcs.lua takes two independent maxima. Keep hits and other DoTs
-        // from losing sources, and scale only Necrotic Poison by instance count.
-        const strongestOnly = build.game === 'poe2' && !poison.necroticPoison && poisonDps > 0;
-        if (strongestOnly) {
-          const kind = poison.gasCloudPoison ? 'cloud' : 'ordinary';
-          if (poisonDps > (bestPoison[kind]?.dps ?? 0)) {
-            bestPoison[kind] = { ...source, count: 1, dps: poisonDps };
+        if (group.strongestPoisonDps > 0) {
+          const kind = (res.offence as PoisonOutput).gasCloudPoison ? 'cloud' : 'ordinary';
+          if (group.strongestPoisonDps > (bestPoison[kind]?.dps ?? 0)) {
+            bestPoison[kind] = { ...source, count: 1, dps: group.strongestPoisonDps };
           }
         }
-        const groupPoison = strongestOnly ? 0 : poisonDps * scaleCount;
-        let groupContribRaw = 0;
-        if (comp) {
-          const hitAndProxy = (comp.hitDps + comp.impaleDps + comp.mirageAndWispsDps) * scaleCount;
-          const stackingDot = groupPoison + comp.spellDotDps * (comp.dotCanStack ? scaleCount : 1);
-          sumHitAndProxyDps += hitAndProxy;
-          sumStackingDotDps += stackingDot;
-          if (comp.igniteDps > maxIgnite) maxIgnite = comp.igniteDps;
-          if (comp.bleedDps > maxBleed) maxBleed = comp.bleedDps;
-          if (comp.burningGroundDps > maxBurningGround) maxBurningGround = comp.burningGroundDps;
-          if (comp.causticGroundDps > maxCausticGround) maxCausticGround = comp.causticGroundDps;
-          if (comp.cullMult > maxCullMult) maxCullMult = comp.cullMult;
-          if (comp.reservationDpsMult > maxReservationDpsMult) {
-            maxReservationDpsMult = comp.reservationDpsMult;
-          }
-          groupContribRaw =
-            (hitAndProxy +
-              Math.min(
-                DOT_DPS_CAP,
-                stackingDot +
-                  comp.igniteDps +
-                  comp.bleedDps +
-                  comp.burningGroundDps +
-                  comp.causticGroundDps,
-              )) *
-            comp.cullMult *
-            comp.reservationDpsMult;
-        } else if (res.groupStackingDps !== undefined) {
-          sumHitAndProxyDps += res.groupStackingDps;
-          if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
-          if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
-          groupContribRaw = res.groupStackingDps + res.offence.igniteDps + res.offence.bleedDps;
-        } else {
-          const groupHit = (res.offence.hitDps + (res.offence.impaleDps ?? 0)) * count;
-          sumHitAndProxyDps += groupHit;
-          sumStackingDotDps += groupPoison;
-          if (res.offence.igniteDps > maxIgnite) maxIgnite = res.offence.igniteDps;
-          if (res.offence.bleedDps > maxBleed) maxBleed = res.offence.bleedDps;
-          groupContribRaw =
-            groupHit +
-            Math.min(DOT_DPS_CAP, groupPoison + res.offence.igniteDps + res.offence.bleedDps);
-        }
-        if (!strongestOnly || groupContribRaw > 0) {
-          breakdown.push({ ...source, count, dps: Math.round(groupContribRaw * 100) / 100 });
+        total.hitAndProxyDps += group.hitAndProxyDps;
+        total.stackingDotDps += group.stackingDotDps;
+        total.igniteDps = Math.max(total.igniteDps, group.igniteDps);
+        total.bleedDps = Math.max(total.bleedDps, group.bleedDps);
+        total.burningGroundDps = Math.max(total.burningGroundDps, group.burningGroundDps);
+        total.causticGroundDps = Math.max(total.causticGroundDps, group.causticGroundDps);
+        total.cullMult = Math.max(total.cullMult, group.cullMult);
+        total.reservationDpsMult = Math.max(total.reservationDpsMult, group.reservationDpsMult);
+
+        const groupContribRaw = combinedDps(group);
+        if (!group.strongestPoisonDps || groupContribRaw > 0) {
+          breakdown.push({ ...source, count: group.count, dps: round2(groupContribRaw) });
         }
       }
     }
     for (const winner of Object.values(bestPoison)) {
-      sumStackingDotDps += winner.dps;
-      breakdown.push({ ...winner, dps: Math.round(winner.dps * 100) / 100 });
+      total.stackingDotDps += winner.dps;
+      breakdown.push({ ...winner, dps: round2(winner.dps) });
     }
     if (breakdown.length > 0) {
-      const totalDot = Math.min(
-        DOT_DPS_CAP,
-        sumStackingDotDps + maxIgnite + maxBleed + maxBurningGround + maxCausticGround,
-      );
-      mainResult.offence.fullDps =
-        Math.round((sumHitAndProxyDps + totalDot) * maxCullMult * maxReservationDpsMult * 100) / 100;
+      mainResult.offence.fullDps = round2(combinedDps(total));
       mainResult.offence.fullDpsBreakdown = breakdown;
     }
   }

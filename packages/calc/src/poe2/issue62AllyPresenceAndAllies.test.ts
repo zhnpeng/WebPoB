@@ -576,6 +576,7 @@ describe('Issue #62 — PoE 2 Smart Auto-Default Ally in Presence & CalcOutput.a
         id: 'sk_ars',
         label: 'Skeletal Arsonist',
         enabled: true,
+        includeInFullDps: true,
         gems: [
           { instanceId: 'g_ars', gemId: 'poe2_skeletalarsonist', level: 20, quality: 0, enabled: true, count: 3 },
         ],
@@ -620,8 +621,12 @@ describe('Issue #62 — PoE 2 Smart Auto-Default Ally in Presence & CalcOutput.a
     expect(arsonist.activeCount).toBe(3);
     expect(arsonist.isMainSkill).toBe(true);
     expect(arsonist.life).toBeGreaterThan(1000);
-    expect(arsonist.perUnitDps).toBeGreaterThan(0);
-    expect(arsonist.totalDps).toBeCloseTo(arsonist.perUnitDps * arsonist.activeCount, 1);
+    expect(arsonist.perUnitDps).toBe(149.13);
+    expect(arsonist.igniteDps).toBe(0.03);
+    // All three Arsonists hit, but only one ignite applies to the target.
+    expect(arsonist.totalDps).toBeCloseTo(arsonist.hitDps * arsonist.activeCount + arsonist.igniteDps, 2);
+    expect(out.offence.fullDps).toBe(447.33);
+    expect(arsonist.totalDps).toBe(out.offence.fullDps);
 
     expect(hound).toBeDefined();
     expect(hound.kind).toBe('ascendancyMinion');

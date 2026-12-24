@@ -17,6 +17,8 @@ import {
   addPartyBuffLinesToBuild,
   clearPartyBuffsInBuild,
   ensureAllySkillGroupMounted,
+  formatAllyNumber,
+  formatAllyOriginLabel,
   hasAlliesWorkspace,
   resetAllyInPresenceToAutoInBuild,
   resolveAllyPresenceUiState,
@@ -429,6 +431,30 @@ describe('alliesWorkspace visibility & Ally in Presence toggle transitions (#62)
 });
 
 describe('AlliesTab responsive single-ally vs multi-ally & trilingual DOM rendering (#62)', () => {
+  it.each([
+    ['zh-CN', '来自 阿拉卡力之牙 · 主手武器'],
+    ['zh-TW', '來自 艾爾卡莉之牙 · 主手武器'],
+  ] as const)('prefers the equipped unique over a worker-provided base name in %s', (locale, expected) => {
+    const build = createEmptyBuild('poe1');
+    const en = "Arakaali's Fang";
+    build.items.fang = {
+      id: 'fang', name: en, baseName: 'Fiend Dagger', baseNameZh: '兽血短匕',
+      rarity: 'UNIQUE', quality: 0, slotType: 'Weapon 1', implicits: [], explicits: [],
+    };
+    build.equipped['Weapon 1'] = 'fang';
+    const calc = createEmptyCalcOutput(build);
+    calc.allies = [makeSampleAlly({ sourceKind: 'item', sourceLabel: { en, zh: '兽血短匕' }, slot: 'Weapon 1' })];
+    Object.assign(mockStore, { locale, build, calc });
+    const html = renderToStaticMarkup(createElement(AlliesTab));
+    expect(html).toContain(expected);
+    expect(html).not.toContain('兽血短匕');
+    build.items.fang.nameZh = '自定义名称';
+    build.items.fang.nameZhTw = '自訂名稱';
+    expect(formatAllyOriginLabel(build, calc.allies[0]!, locale)).toBe(
+      locale === 'zh-CN' ? '来自 自定义名称 · 主手武器' : '來自 自訂名稱 · 主手武器',
+    );
+  });
+
   it.each([['zh-CN', '阿拉卡力之牙'], ['zh-TW', '艾爾卡莉之牙']] as const)(
     'localizes an English-only item grant in %s',
     (locale, expected) => {
@@ -456,6 +482,45 @@ describe('AlliesTab responsive single-ally vs multi-ally & trilingual DOM render
     expect(html).toMatch(/Army DPS: <strong[^>]*>9,115</);
     expect(html).not.toMatch(/data-testid="ally-include-full-dps"[^>]*checked/);
     expect(html).toContain('Set Main Skill');
+  });
+
+  it('counts one bleed in the Full DPS contribution for Skeletons within and across groups', () => {
+    const build = createEmptyBuild('poe1');
+    build.level = 90;
+    Object.assign(build.config, {
+      enemyIsBoss: 'Pinnacle', enemyArmour: 0, enemyEvasion: 10143, enemyShocked: false, shockValue: 0,
+    });
+    const group = build.skills[0]!;
+    group.includeInFullDps = true;
+    group.mainActiveSkillIndex = 2;
+    group.gems = ['poe1_raisezombie', 'poe1_supportchancetobleed', 'poe1_summonskeletons'].map(gemId =>
+      ({ gemId, instanceId: gemId, level: 20, quality: 0, enabled: true }));
+    const calc = calculateBuild(build);
+    expect(calc.offence.fullDps).toBe(6431.05);
+    Object.assign(mockStore, { locale: 'en', build, calc });
+    const html = renderToStaticMarkup(createElement(AlliesTab));
+    expect(html).toMatch(/Full DPS Contrib: <strong[^>]*>6,431</);
+    expect(html).toContain(`each · ${calc.allies![0]!.activeCount} units`);
+
+    build.skills.push({
+      ...group, id: 'second', gems: group.gems.map(gem => ({ ...gem, instanceId: `second-${gem.gemId}` })),
+    });
+    mockStore.calc = calculateBuild(build);
+    expect(mockStore.calc.offence.fullDps).toBe(12208.3);
+    expect(renderToStaticMarkup(createElement(AlliesTab))).toMatch(/Full DPS Contrib: <strong[^>]*>12\.2k</);
+  });
+
+  it('excludes player damage when Spark shares a PoE 2 Full DPS group with Skeletal Warrior', () => {
+    const build = createEmptyBuild('poe2');
+    const group = build.skills[0]!;
+    group.includeInFullDps = true;
+    group.gems.push({ instanceId: 'warrior', gemId: 'poe2_skeletalwarrior', enabled: true, level: 14, quality: 0 });
+    const calc = calculateBuild(build);
+    const warrior = calc.offence.fullDpsBreakdown!.find(entry => entry.skillName.en === 'Skeletal Warrior')!;
+    expect(calc.offence.fullDps).toBeGreaterThan(warrior.dps);
+    Object.assign(mockStore, { locale: 'en', build, calc });
+    const html = renderToStaticMarkup(createElement(AlliesTab));
+    expect(html.match(/Full DPS Contrib: <strong[^>]*>([^<]+)</)?.[1]).toBe(formatAllyNumber(warrior.dps));
   });
 
   it('renders single-ally full-width layout without master list when allies.length === 1', () => {

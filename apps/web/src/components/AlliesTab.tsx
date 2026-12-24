@@ -17,22 +17,23 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { Build, CalcAllySummary, DamageType, Locale } from '@webpob/core';
+import type { CalcAllySummary, DamageType, Locale } from '@webpob/core';
 import {
-  getLocalizedBaseName,
-  getLocalizedUniqueName,
   getSpectreCompanionCatalog,
+  getUniquesForGame,
   hasOfficialPoe2SpectresLoaded,
   loadOfficialPoe2Spectres,
+  loadOfficialUniques,
   type SpectreCompanionEntry,
 } from '@webpob/data';
-import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
+import { localizeStatLine, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
   addPartyBuffLinesToBuild,
   clearPartyBuffsInBuild,
   formatAllyKindLabel,
   formatAllyNumber,
+  formatAllyOriginLabel,
   formatPartyModSummary,
   localizeCleanText,
   resetAllyInPresenceToAutoInBuild,
@@ -65,39 +66,6 @@ const DAMAGE_TYPE_META: Record<
   Lightning: { zhCn: '闪电', en: 'Lightning', zhTw: '閃電', colorClass: 'text-yellow-300' },
   Chaos: { zhCn: '混沌', en: 'Chaos', zhTw: '混沌', colorClass: 'text-fuchsia-300' },
 };
-
-function formatOriginLabel(build: Build, ally: CalcAllySummary, locale: Locale): string {
-  const label = ally.sourceLabel;
-  let sourceName = localizeCleanText(label, locale);
-  const slotName = ally.slot ? getSlotLabel(locale, ally.slot) : '';
-  if (ally.sourceKind === 'item') {
-    const translation = locale === 'zh-TW' ? label?.zhTw : label?.zh;
-    if (locale !== 'en' && (!translation || translation === label?.en)) {
-      const item = ally.slot ? build.items[build.equipped[ally.slot] ?? ''] : undefined;
-      const name = label?.en || item?.name || '';
-      const base = item?.baseName || name;
-      const uniqueName = getLocalizedUniqueName(name, locale, build.game);
-      const baseName = getLocalizedBaseName(base, locale, build.game);
-      if (uniqueName !== name) sourceName = stripPoEMarkup(uniqueName);
-      else if (baseName !== base) sourceName = stripPoEMarkup(baseName);
-    }
-    const parts = [sourceName, slotName].filter(Boolean).join(' · ');
-    return parts
-      ? uiText(locale, `来自 ${parts}`, `From ${parts}`, `來自 ${parts}`)
-      : uiText(locale, '来自装备', 'From Item', '來自裝備');
-  }
-  if (ally.sourceKind === 'ascendancy') {
-    return sourceName
-      ? uiText(locale, `来自升华 · ${sourceName}`, `Ascendancy · ${sourceName}`, `來自昇華 · ${sourceName}`)
-      : uiText(locale, '来自升华', 'From Ascendancy', '來自昇華');
-  }
-  if (ally.sourceKind === 'passive') {
-    return sourceName
-      ? uiText(locale, `来自天赋 · ${sourceName}`, `Passive · ${sourceName}`, `來自天賦 · ${sourceName}`)
-      : uiText(locale, '来自天赋', 'From Passive', '來自天賦');
-  }
-  return '';
-}
 
 function formatPercent(value: number, decimals = 0): string {
   if (!Number.isFinite(value)) return '0%';
@@ -322,6 +290,18 @@ export function AlliesTab() {
   const [partyDraft, setPartyDraft] = useState('');
   const [partyFeedback, setPartyFeedback] = useState<string | null>(null);
   const [pickerAllyId, setPickerAllyId] = useState<string | null>(null);
+  const [, setUniquesRevision] = useState(0);
+  const needsUniques = locale !== 'en' && allies.some(ally => ally.sourceKind === 'item') &&
+    getUniquesForGame(build.game).length === 0;
+
+  useEffect(() => {
+    if (!needsUniques) return;
+    let cancelled = false;
+    void loadOfficialUniques(build.game).then(count => {
+      if (count && !cancelled) setUniquesRevision(revision => revision + 1);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [build.game, needsUniques]);
 
   const selectedAlly = useMemo(() => {
     if (allies.length === 0) return null;
@@ -341,14 +321,20 @@ export function AlliesTab() {
     () => allies.reduce((sum, a) => sum + Math.max(0, a.totalDps || 0), 0),
     [allies],
   );
-  const fullDpsContribution = useMemo(
-    () =>
-      allies.reduce(
-        (sum, a) => sum + (a.includeInFullDps ? Math.max(0, a.totalDps || 0) : 0),
-        0,
-      ),
-    [allies],
-  );
+  const fullDpsContribution = useMemo(() => {
+    const included = allies.filter(ally => ally.includeInFullDps);
+    if (!included.length) return 0;
+    const breakdown = calc.offence.fullDpsBreakdown;
+    if (!breakdown?.length) {
+      return included.reduce((sum, ally) => sum + Math.max(0, ally.totalDps || 0), 0);
+    }
+    // PoE 2 can include player skills and summons from the same group.
+    const matching = breakdown.filter(entry => included.some(ally =>
+      ally.groupId === entry.groupId && ally.name.en === entry.skillName.en));
+    // Only the aggregate applies shared ailment caps and multipliers across groups.
+    if (matching.length === breakdown.length && calc.offence.fullDps != null) return calc.offence.fullDps;
+    return matching.reduce((sum, entry) => sum + entry.dps, 0);
+  }, [allies, calc.offence]);
 
   const partyMods = build.config.importedPartyMods ?? [];
   const poe1SpectrePresence = useMemo(
@@ -393,7 +379,10 @@ export function AlliesTab() {
   };
 
   const renderDetailCard = (ally: CalcAllySummary) => {
-    const originText = formatOriginLabel(build, ally, locale);
+    const originText = formatAllyOriginLabel(build, ally, locale);
+    const unitCount = uiText(
+      locale, `${ally.activeCount} 只`, `${ally.activeCount} ${ally.activeCount === 1 ? 'unit' : 'units'}`, `${ally.activeCount} 隻`,
+    );
     const setCount = (count: number) =>
       transformBuild((cur) => updateAllyCountInBuild(cur, ally, count));
     const monsterName = resolveMonsterDisplayName(
@@ -645,9 +634,9 @@ export function AlliesTab() {
             <div className="text-[10px] font-mono text-zinc-400 mt-0.5 truncate">
               {uiText(
                 locale,
-                `单只 ${formatAllyNumber(ally.perUnitDps)} × ${ally.activeCount}`,
-                `${formatAllyNumber(ally.perUnitDps)} × ${ally.activeCount}`,
-                `單隻 ${formatAllyNumber(ally.perUnitDps)} × ${ally.activeCount}`,
+                `单只 ${formatAllyNumber(ally.perUnitDps)} · 共 ${unitCount}`,
+                `${formatAllyNumber(ally.perUnitDps)} each · ${unitCount}`,
+                `單隻 ${formatAllyNumber(ally.perUnitDps)} · 共 ${unitCount}`,
               )}
             </div>
           </div>
@@ -781,9 +770,9 @@ export function AlliesTab() {
                 <dt className="text-zinc-400">
                   {uiText(
                     locale,
-                    `群体综合 DPS (×${ally.activeCount})`,
-                    `Total Combined DPS (×${ally.activeCount})`,
-                    `群體綜合 DPS (×${ally.activeCount})`,
+                    `群体综合 DPS（${unitCount}）`,
+                    `Total Combined DPS (${unitCount})`,
+                    `群體綜合 DPS（${unitCount}）`,
                   )}
                 </dt>
                 <dd className="font-mono font-semibold text-amber-300">
@@ -1291,7 +1280,7 @@ export function AlliesTab() {
                   ally.selectedMonsterName,
                   locale,
                 );
-                const originLabel = formatOriginLabel(build, ally, locale);
+                const originLabel = formatAllyOriginLabel(build, ally, locale);
                 return (
                   <div
                     key={ally.id}

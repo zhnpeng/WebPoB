@@ -41,7 +41,7 @@ import type { CalcDefenceResult } from './calcDefence.js';
 import { computeGroupOffence, getMainSkillMinionBreakdownMeta } from './calcOffence.js';
 import type { CalcSetupResult } from './calcSetup.js';
 import { getActiveEquippedItems } from './calcSharedHelpers.js';
-import { buildOffenceBaseBuses } from './fullDpsAggregator.js';
+import { buildOffenceBaseBuses, computeCountAwareGroupCombinedDps } from './fullDpsAggregator.js';
 import type { GrantedSkillCandidate } from './grantedSkills.js';
 import type { ModDB } from './modDb.js';
 import {
@@ -135,14 +135,16 @@ function finiteOrZero(value: unknown): number {
 
 function localizedItemName(item: Item | undefined, game: GameId): LocalizedText | undefined {
   if (!item) return undefined;
-  const en = (item.name || item.baseName || '').trim();
+  const name = item.name?.trim();
+  const en = name || item.baseName?.trim();
   if (!en) return undefined;
-  const unique = item.rarity === 'UNIQUE' && item.name;
-  const zh = item.nameZh?.trim() || (unique && lookupUniqueNameZh(en, game)) ||
-    item.baseNameZh?.trim() || lookupBaseNameZh(item.baseName, game) || en;
-  const zhTw = item.nameZhTw?.trim() || (unique && (lookupUniqueNameZhTw(en, game) ||
-    getLocaleOverlay(game, 'zh-TW')?.uniques?.[en])) ||
-    item.baseNameZhTw?.trim() || lookupBaseNameZhTw(item.baseName, game);
+  const unique = item.rarity === 'UNIQUE' && Boolean(name);
+  const zh = item.nameZh?.trim() || (unique
+    ? lookupUniqueNameZh(en, game)
+    : item.baseNameZh?.trim() || lookupBaseNameZh(item.baseName, game)) || en;
+  const zhTw = item.nameZhTw?.trim() || (unique
+    ? lookupUniqueNameZhTw(en, game) || getLocaleOverlay(game, 'zh-TW')?.uniques?.[en]
+    : item.baseNameZhTw?.trim() || lookupBaseNameZhTw(item.baseName, game));
   return {
     en,
     zh,
@@ -1056,7 +1058,9 @@ export function computeAllySummaries(
     const dotDps = hasMinionOffence
       ? round2(Math.max(bleedDps + igniteDps + poisonDps, Math.max(0, perUnitDps - hitDps - impaleDps)))
       : 0;
-    const totalDps = activeCount > 0 ? round2(perUnitDps * activeCount) : 0;
+    const totalDps = hasMinionOffence && activeCount > 0
+      ? computeCountAwareGroupCombinedDps(build.game, groupRes, activeCount)
+      : 0;
     const averageHit = hasMinionOffence ? round2(finiteOrZero(groupRes.offence.averageHit)) : 0;
     const speed = hasMinionOffence ? round2(finiteOrZero(groupRes.offence.speed)) : 0;
     const critChance = hasMinionOffence ? round2(finiteOrZero(groupRes.offence.critChance)) : 0;
