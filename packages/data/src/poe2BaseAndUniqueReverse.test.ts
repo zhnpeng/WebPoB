@@ -272,6 +272,7 @@ describe('unique display/import round trips', () => {
     ['Prism of Belief', '信念的棱镜', '信念的稜鏡'],
     ['Flesh Crucible', '血肉玄炉', '血肉熔炉'],
     ['Heart of the Well', '泉井之心', '深井之心'],
+    ["Zalatl's Ire", '札尔特之怒', '扎拉迪之怒'],
   ])('displays the Tencent 1.0 name for %s and imports official and legacy aliases', (en, official, legacy) => {
     const unique = getUniquesForGame('poe2').find(u => u.en === en)!;
     expect(unique.zh).toBe(official);

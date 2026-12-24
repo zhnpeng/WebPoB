@@ -15,6 +15,7 @@ interface Unique {
   bzTw: string;
   i: string[];
   e: string[];
+  modTags?: Record<string, string>;
 }
 const catalog = read<{ count: number; uniques: Unique[] }>('poe2-uniques.json');
 const { bases } = read<{ bases: Record<string, { zh: string }> }>('poe2-bases.json');
@@ -119,5 +120,64 @@ describe('PoE 2 1.0.1 drop-enabled uniques', () => {
       const line = '你的技能會將[' + ailment + ']目標' + verb + '同時處於冰凍狀態';
       expect(normalizeStatLineToEn(line, 'poe2')).toBe('Your Skills treat Electrocuted targets as though also Frozen');
     }
+  });
+
+  it('indexes PoE2DB CN alias 扎拉迪之怒 in item-icons while keeping official display names', () => {
+    expect(icons.zhAliases['札尔特之怒']).toBe("u:zalatl's ire");
+    expect(icons.zhAliases['札爾特之怒']).toBe("u:zalatl's ire");
+    expect(icons.zhAliases['扎拉迪之怒']).toBe("u:zalatl's ire");
+  });
+
+  it('aligns modTags of all three 1.0.1 uniques with upstream ModItemExclusive.lua', () => {
+    const byEn = Object.fromEntries(catalog.uniques.map(u => [u.en, u]));
+    expect(byEn.Goldshaper!.modTags).toEqual({
+      '+300 to Armour': 'defences,armour',
+      '+35% to Fire Resistance': 'elemental_resistance,fire_resistance,elemental,fire,resistance',
+      '138% increased Physical Damage': 'physical_damage,damage,physical,attack',
+      'Attacks Gain 15% of Damage as Extra Fire Damage': 'elemental_damage,damage,elemental,fire,attack',
+      'Attacks Gain 15% of Damage as Extra Physical Damage': 'physical_damage,damage,physical',
+      'You are Unaffected by Ignite': 'elemental,fire,ailment',
+    });
+    expect(byEn.Gatecrasher!.modTags).toEqual({
+      '+25% to Block chance': 'block',
+      '11% increased Reload speed': 'attack,speed',
+      'Adds 1 to 47 Physical Damage': 'physical_damage,damage,physical,attack',
+      'Loads an additional bolt': 'attack',
+      'Physical Damage from Hits also Contributes to Shock Chance': 'elemental,lightning,ailment',
+    });
+    expect(byEn["Zalatl's Ire"]!.modTags).toEqual({
+      '100% of Damage with Werewolf and Ice Fragment Skills Converted to Lightning Damage': 'elemental,cold,lightning',
+      '15% increased Attack Speed': 'attack,speed',
+      '15% increased Effect of your Mark Skills': 'caster,curse',
+      'Adds 4 to 1024 Lightning Damage': 'elemental_damage,damage,elemental,lightning,attack',
+      'Can Consume Electrocution from targets as though it was Freeze': 'elemental,cold,lightning',
+      'Your Skills treat Electrocuted targets as though also Frozen': 'elemental,cold,lightning',
+    });
+  });
+
+  it.each([
+    // PoE2DB CN lines
+    ['猛击技能有 25% 的几率生成崎岖之地', '25% chance for Slam Skills to create Jagged Ground'],
+    ['攻击获得等同于15%伤害的额外物理伤害', 'Attacks Gain 15% of Damage as Extra Physical Damage'],
+    ['攻击获得等同于15%伤害的额外火焰伤害', 'Attacks Gain 15% of Damage as Extra Fire Damage'],
+    ['若你在过去 10 秒内重度晕眩目标，击中时施加熔金', 'Inflicts Molten Gold on Hit if you have Heavy Stunned a target in the past 10 seconds'],
+    ['不受点燃影响', 'You are Unaffected by Ignite'],
+    ['你的技能会将被触电的目标视作同时被冻结', 'Your Skills treat Electrocuted targets as though also Frozen'],
+    ['可以消耗目标身上的触电，并视为消耗冻结', 'Can Consume Electrocution from targets as though it was Freeze'],
+    ['狼人和冰霜碎片技能 100% 的伤害转化为闪电伤害', '100% of Damage with Werewolf and Ice Fragment Skills Converted to Lightning Damage'],
+    ['击中造成的闪电伤害作用于冻结积蓄，而非感电几率', 'Lightning Damage from Hits Contributes to Freeze Buildup instead of Shock Chance'],
+    ['技能的完美时机窗口延长 50%', 'Skills have a 50% longer Perfect Timing window'],
+    ['敌人被冻结时，获得等同于 50% 伤害的额外闪电伤害', 'Gain 50% of Damage as Extra Lightning Damage against Frozen targets'],
+    ['击中时有 100% 的几率施加曝露', '100% chance to inflict Exposure on Hit'],
+    // PoE2DB TW lines
+    ['攻擊獲得等同於傷害15%的額外火焰傷害', 'Attacks Gain 15% of Damage as Extra Fire Damage'],
+    ['+25%至格擋率', '+25% to Block chance'],
+    ['你的技能會使你的技能會將感電目標視同時處於冰凍狀態', 'Your Skills treat Electrocuted targets as though also Frozen'],
+    ['擊中的閃電傷害貢獻至冰凍累積，而非感電機率', 'Lightning Damage from Hits Contributes to Freeze Buildup instead of Shock Chance'],
+    ['技能有50%更長的完美時機空檔', 'Skills have a 50% longer Perfect Timing window'],
+    ['擊中時有100%機率造成閃電曝曬', '100% chance to inflict Lightning Exposure on Hit'],
+    ['擊中時有100%機率造成曝曬', '100% chance to inflict Exposure on Hit'],
+  ])('normalizes PoE2DB CN/TW import line %s', (raw, expected) => {
+    expect(normalizeStatLineToEn(raw, 'poe2')).toBe(expected);
   });
 });

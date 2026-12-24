@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ModFlag, type Item } from '@webpob/core';
 import { createEmptyBuild, getBaseItemStats } from '@webpob/data';
+import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { parseWatchersEyeEffectLine } from '../auraAndBuffRuntime.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
@@ -223,5 +224,83 @@ describe('Gatecrasher', () => {
     const { db } = runCalcSetup(b);
     expect(db.sum('BASE', 'CrossbowBoltCount')).toBe(1);
     expect(db.flag('PhysicalDamageCanShock')).toBe(true);
+  });
+});
+
+describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
+  function withElementalInvocation(baseName: string, sourceSkill: string, explicits: string[]) {
+    const b = equipped(baseName, sourceSkill, ...explicits);
+    b.config.enemyLevel = 82;
+    b.config.customMods = "Your Hits can't be Evaded\nNever deal Critical Hits";
+    b.skills.push({
+      id: 'invoc',
+      label: 'Elemental Invocation',
+      enabled: true,
+      includeInFullDps: true,
+      gems: [
+        { gemId: 'poe2_elementalinvocation', instanceId: 'meta', level: 20, quality: 0, enabled: true },
+        { gemId: 'poe2_fireball', instanceId: 'payload', level: 20, quality: 0, enabled: true },
+      ],
+    });
+    b.mainSkillGroupId = 'invoc';
+    return calculateBuild(b).offence;
+  }
+
+  it('generates Elemental Invocation energy from LightningCanFreeze Stormhunt and suppresses Lightning Shock', () => {
+    const baseMods = [
+      'Adds 1500 to 1500 Lightning Damage',
+      '100% of Damage with Werewolf and Ice Fragment Skills Converted to Lightning Damage',
+    ];
+    const withoutFreeze = withElementalInvocation(talisman, 'stormhunt', baseMods);
+    const withFreeze = withElementalInvocation(talisman, 'stormhunt', [
+      ...baseMods,
+      'Lightning Damage from Hits Contributes to Freeze Buildup instead of Shock Chance',
+    ]);
+    // Un-cultivated Stormhunt deals pure Lightning -> shocks (triggers), cannot freeze.
+    expect(withoutFreeze.triggerRate ?? 0).toBeGreaterThan(0);
+    // Cultivated LightningCanFreeze + LightningCannotShock suppresses Shock yet still triggers via Freeze buildup!
+    expect(withFreeze.triggerRate ?? 0).toBeGreaterThan(0);
+    // Verify LightningCannotShock alone drops trigger rate to 0 (proving Freeze buildup drives the Cultivated trigger).
+    const cannotShockOnly = withElementalInvocation(talisman, 'stormhunt', [
+      ...baseMods,
+      'Lightning damage from Hits does not Contribute to Shock Chance',
+    ]);
+    expect(cannotShockOnly.triggerRate ?? 0).toBe(0);
+  });
+
+  it('generates Elemental Invocation energy from PhysicalDamageCanShock Kinetic Overload', () => {
+    const baseMods = ['Adds 80 to 120 Physical Damage'];
+    const withoutPhysShock = withElementalInvocation(crossbow, 'kineticoverload', baseMods);
+    const withPhysShock = withElementalInvocation(crossbow, 'kineticoverload', [
+      ...baseMods,
+      'Physical Damage from Hits also Contributes to Shock Chance',
+    ]);
+    expect(withoutPhysShock.triggerRate ?? 0).toBe(0);
+    expect(withPhysShock.triggerRate ?? 0).toBeGreaterThan(0);
+  });
+
+  it.each([
+    '猛击技能有 25% 的几率生成崎岖之地',
+    '攻击获得等同于15%伤害的额外物理伤害',
+    '攻击获得等同于15%伤害的额外火焰伤害',
+    '若你在过去 10 秒内重度晕眩目标，击中时施加熔金',
+    '不受点燃影响',
+    '你的技能会将被触电的目标视作同时被冻结',
+    '可以消耗目标身上的触电，并视为消耗冻结',
+    '狼人和冰霜碎片技能 100% 的伤害转化为闪电伤害',
+    '击中造成的闪电伤害作用于冻结积蓄，而非感电几率',
+    '技能的完美时机窗口延长 50%',
+    '敌人被冻结时，获得等同于 50% 伤害的额外闪电伤害',
+    '攻擊獲得等同於傷害15%的額外火焰傷害',
+    '+25%至格擋率',
+    '你的技能會使你的技能會將感電目標視同時處於冰凍狀態',
+    '擊中的閃電傷害貢獻至冰凍累積，而非感電機率',
+    '技能有50%更長的完美時機空檔',
+    '擊中時有100%機率造成閃電曝曬',
+    '擊中時有100%機率造成曝曬',
+  ])('normalizes and parses PoE2DB CN/TW line %s into active mods', raw => {
+    const en = normalizeStatLineToPoe2En(raw);
+    expect(en).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(parse(en).length).toBeGreaterThan(0);
   });
 });
