@@ -10,6 +10,7 @@ import {
   KeywordFlag,
   ModFlag,
   type Build,
+  type CalcAllySummary,
   type Mod,
   type CalcOffenceOutput,
   type CalcOutput,
@@ -654,6 +655,7 @@ export function assembleCalcOutput(
   def: CalcDefenceResult,
   offence: CalcOffenceOutput,
   cachedCoverage?: CalcOutput['coverage'],
+  allies?: CalcAllySummary[],
 ): CalcOutput {
   const { db, ruleset, tree, warnings } = setup;
   const {
@@ -1212,6 +1214,8 @@ export function assembleCalcOutput(
     weaponSet3Points,
     warnings,
     coverage,
+    allies: allies ?? [],
+    allyPresence: setup.allyPresence,
   };
 }
 

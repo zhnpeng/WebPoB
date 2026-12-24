@@ -21,19 +21,12 @@ import type { GroupOffenceCalculator } from './offenceRuntimeTypes.js';
 import { reconcilePoe1StrongestScorch } from './poe1/poe1MinionRuntime.js';
 import { splitModDBIntoActorBuses } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanicsRuntime.js';
-export function aggregateFullDps(
-  computeGroupOffence: GroupOffenceCalculator,
+export function buildOffenceBaseBuses(
   build: Build,
   globalDb: ModDB,
-  defence: CalcDefenceOutput,
-  uniqueGearResult?: SpecialUniqueGearResult,
-  activePowerCharges = 0,
   auraMinionDb?: ModDB,
   auraEnemyDb?: ModDB,
-  preUniqueRes?: PreStatUniqueResult,
-  postUniqueRes?: PostPoolUniqueResult,
-  expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
-): CalcOffenceOutput {
+) {
   const baseBuses = splitModDBIntoActorBuses(globalDb, { game: build.game });
   if (auraMinionDb) mergeModDbInto(baseBuses.minionDb, auraMinionDb);
   if (auraEnemyDb) mergeModDbInto(baseBuses.enemyDb, auraEnemyDb);
@@ -119,6 +112,23 @@ export function aggregateFullDps(
       }
     }
   }
+  return baseBuses;
+}
+
+export function aggregateFullDps(
+  computeGroupOffence: GroupOffenceCalculator,
+  build: Build,
+  globalDb: ModDB,
+  defence: CalcDefenceOutput,
+  uniqueGearResult?: SpecialUniqueGearResult,
+  activePowerCharges = 0,
+  auraMinionDb?: ModDB,
+  auraEnemyDb?: ModDB,
+  preUniqueRes?: PreStatUniqueResult,
+  postUniqueRes?: PostPoolUniqueResult,
+  expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
+): CalcOffenceOutput {
+  const baseBuses = buildOffenceBaseBuses(build, globalDb, auraMinionDb, auraEnemyDb);
 
   const squireEquippedList = getActiveEquippedItems(build);
   const squireBridge = collectSquireSupportsForMainHand(

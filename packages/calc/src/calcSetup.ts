@@ -15,6 +15,7 @@ import {
   KeywordFlag,
   ModFlag,
   type Build,
+  type CalcAllyPresenceState,
   type CalcOutput,
   type EquipmentSlotId,
   type GameRuleset,
@@ -25,6 +26,7 @@ import {
   type WeaponSetId,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById } from '@webpob/data';
+import { resolveAllyPresenceState } from './allySummary.js';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
 import {
   buildInactiveWeaponSetGemBonusDb,
@@ -96,6 +98,7 @@ export interface CalcSetupResult {
   activePower: number;
   effEnemyDist: number;
   nightgripWardChaosPct: number;
+  allyPresence: CalcAllyPresenceState;
 }
 
 export function runCalcSetup(build: Build): CalcSetupResult {
@@ -328,7 +331,8 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack))) {
     db.setCondition('HaveLinkedTarget', true);
   }
-  if (build.game === 'poe1' && Number(cfg.rawInputs?.multiplierNearbyAlly ?? 0) > 0 &&
+  const allyPresence = resolveAllyPresenceState(build, db, allAllocatedNodeDefs);
+  if (build.game === 'poe1' && allyPresence.effectiveNearbyAllies > 0 &&
       initialMainGroup?.gems.some((gem) => gem.enabled &&
         ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack))) {
     db.setCondition('HaveNearbyAlly', true);
@@ -746,6 +750,13 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       db.setMultiplier('DifferentElementalSkillUsedRecently', risingTempestCount);
     }
   }
+  // Keep resolved ally/companion presence authoritative after rawInputs ingestion.
+  db.setMultiplier('NearbyAlly', allyPresence.effectiveNearbyAllies);
+  db.setStat('NearbyAlly', allyPresence.effectiveNearbyAllies);
+  if (build.game === 'poe2') {
+    db.setCondition('HaveCompanion', allyPresence.hasCompanion);
+  }
+  db.setCondition('CompanionInPresence', allyPresence.companionInPresence);
   // PoB 1 ConfigOptions.lua:342: `targetBrandedEnemy` (`Condition:TargetingBrandedEnemy`) has `defaultState = true`.
   if (
     build.game === 'poe1' &&
@@ -1934,5 +1945,6 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     activePower,
     effEnemyDist,
     nightgripWardChaosPct,
+    allyPresence,
   };
 }

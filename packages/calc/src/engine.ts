@@ -22,6 +22,7 @@ import {
   type WeaponSetId,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
+import { computeAllySummaries } from './allySummary.js';
 import { assembleCalcOutput, computeNodePowerWithRunner, isSkillRecoveryRow } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
 import { computeOffence } from './calcOffence.js';
@@ -279,7 +280,8 @@ function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: Ca
     def.postUniqueRes,
     setup.expandPoe2LocalRunes,
   );
-  return assembleCalcOutput(build, setup, def, offence, coverage);
+  const allies = computeAllySummaries(build, setup, def, offence);
+  return assembleCalcOutput(build, setup, def, offence, coverage, allies);
 }
 
 /**

@@ -26,7 +26,6 @@ import { ModDB } from './modDb.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPartAndMetaRuntime.js';
 import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
-import { hasConfiguredPoe2Companion } from './skillActorRuntime.js';
 
 // Combined ailment lines already emit SelfShockEffect alongside SelfAilmentEffect.
 export const SELF_SHOCK_EFFECT_STATS = ['SelfShockEffect', 'ShockEffectOnSelf', 'AilmentEffectOnSelf'] as const;
@@ -783,35 +782,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   ) {
     db.setCondition('Surrounded', true);
   }
-  const hasCompanionActive = build.game === 'poe2'
-    ? hasConfiguredPoe2Companion(build.skills, build.activeWeaponSet, (id) => getGemById('poe2', id))
-    : build.skills.some(
-    (grp) =>
-      grp.enabled &&
-      grp.gems.some((gm) => {
-        if (!gm.enabled) return false;
-        const gd = getGemById(build.game, gm.gemId);
-        if (!gd) return false;
-        const n = gd.name.en.toLowerCase();
-        return (
-          n.includes('companion') ||
-          n.includes('tame beast') ||
-          n.includes('rhoa mount') ||
-          gd.tags.some((t) => t.toLowerCase() === 'companion') ||
-          (gd.skillTypes ?? []).some((t) => t.toLowerCase() === 'companion')
-        );
-      }),
-  );
-  // Upstream PoB 2 ConfigOptions.lua:1032-1034 (`companionInPresence`, `defaultState = true` when
-  // `SkillType.CreatesCompanion` is active, gated on `HaveCompanion`) unless explicitly unchecked.
-  const explicitCompanionFlag =
-    cfg.rawInputs?.companionInPresence ?? cfg.rawInputs?.conditionCompanionInPresence;
-  if (build.game === 'poe2') db.setCondition('HaveCompanion', hasCompanionActive);
-  if (build.game === 'poe2'
-    ? hasCompanionActive && explicitCompanionFlag !== false
-    : (hasCompanionActive && explicitCompanionFlag !== false) || explicitCompanionFlag === true) {
-    db.setCondition('CompanionInPresence', true);
-  }
+  // Ally & Companion presence (`NearbyAlly`, `HaveCompanion`, `CompanionInPresence`)
+  // are resolved authoritatively in `calcSetup.ts` via `resolveAllyPresenceState`.
   const isBloodMageAsc =
     build.game === 'poe2' && (build.ascendancyId ?? '').trim().toLowerCase() === 'blood mage';
   if (isBloodMageAsc || db.flag('BloodMagic') || db.sum('BASE', 'ManaCostConvertToLife') > 0) {

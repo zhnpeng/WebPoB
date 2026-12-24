@@ -141,9 +141,10 @@ export function plagueBearerRelease(db: ModDB, quality: number, useRate: number,
 }
 
 // monsterAllyLifeTable[minionLevelTable[gemLevel]], PoB2 Data/Misc.lua
-const allyLife = [83, 150, 223, 300, 382, 471, 565, 665, 772, 886, 1007, 1135, 1272, 1417, 1571, 1734, 1907, 2091,
+export const POE2_ALLY_LIFE_BY_GEM_LEVEL: readonly number[] = [83, 150, 223, 300, 382, 471, 565, 665, 772, 886, 1007, 1135, 1272, 1417, 1571, 1734, 1907, 2091,
   2285, 2490, 2708, 2938, 3181, 3438, 3709, 3995, 4298, 4617, 4953, 5308, 5682, 6077, 6492, 6930, 7391, 7876,
   8387, 8924, 9489, 10084];
+const allyLife = POE2_ALLY_LIFE_BY_GEM_LEVEL;
 
 export function companionPool(build: Build, db: ModDB, deflect: number) {
   const global = db.sum('BASE', ['TakenFromCompanionBeforeYou', 'DamageTakenFromCompanionBeforeLife', 'DamageTakenFromNearestCompanionBeforeLife']) +

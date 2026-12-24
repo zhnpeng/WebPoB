@@ -76,7 +76,7 @@ export function getPoe1MonsterLife(enemyLevel: number): number {
  * Exact PoB 1 `Data/Misc.lua:11` `monsterAllyLifeTable` (levels 1..100).
  * Used for PoE 1 Spell Totem / Ballista Totem life calculations (e.g. Bodyswap Spell Totem Self Explosion).
  */
-const POE1_MONSTER_ALLY_LIFE_TABLE: readonly number[] = [
+export const POE1_MONSTER_ALLY_LIFE_TABLE: readonly number[] = [
   15, 16, 18, 20, 22, 24, 27, 29, 32, 35,
   38, 41, 44, 48, 52, 56, 60, 65, 70, 75,
   81, 87, 93, 99, 106, 114, 121, 130, 138, 148,
