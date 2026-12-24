@@ -1313,12 +1313,16 @@ function lookupLocalizedGemName(
       const forms = [zh, zhTw, zhConverted].filter((value): value is string => Boolean(value));
       if (forms.some(form => form.toLowerCase() === lower)) {
         exactMatches.push(candidate);
-      } else if (stripped && forms.some(form => stripZhSupportSuffix(form).toLowerCase() === stripped)) {
+      } else if (stripped && (stripped === lower || candidate.category === 'support') &&
+        forms.some(form => stripZhSupportSuffix(form).toLowerCase() === stripped)) {
         strippedMatches.push(candidate);
       }
     }
     const resolvedExact = resolveUnambiguousEnglishGemName(exactMatches, category);
     if (resolvedExact) return resolvedExact;
+    // A suffix must not hide ambiguity in the original localized name (e.g. 衝擊波).
+    const collisions = stripped !== lower && getGemLookupIndex(game).localizedCollisions.get(stripped);
+    if (collisions && !resolveUnambiguousEnglishGemName(collisions, category ?? 'active')) return undefined;
     const resolvedStripped = resolveUnambiguousEnglishGemName(strippedMatches, category);
     if (resolvedStripped) return resolvedStripped;
     if (strippedMatches.length > 0 && exactMatches.length === 0) return undefined;

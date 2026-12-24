@@ -22,6 +22,7 @@ import {
   type WeaponSetId,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
+import { isAllySummonGem, needsActiveGrant } from './skillGroupEligibility.js';
 import { computeAllySummaries } from './allySummary.js';
 import { assembleCalcOutput, computeNodePowerWithRunner, isSkillRecoveryRow } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
@@ -236,6 +237,11 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
     }
   }
   if (resolvedWeaponSet !== inputBuild.activeWeaponSet) {
+    // A selected granted pet cannot switch back to its source after the player swaps away.
+    if (initialMainGroup?.gems.some(gem => gem.enabled && needsActiveGrant(initialMainGroup, gem) &&
+      isAllySummonGem(inputBuild.game, getGemById(inputBuild.game, gem.gemId), gem))) {
+      return calculateBuildSingleWeaponSet(inputBuild);
+    }
     const defOut = calculateBuildSingleWeaponSet(inputBuild);
     const offOut = calculateBuildSingleWeaponSet({
       ...inputBuild,
@@ -268,6 +274,21 @@ function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet = build.ac
 }
 
 function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: CalcDefenceResult, coverage?: CalcOutput['coverage']): CalcOutput {
+  // Summaries evaluate each summon independently. Resolve their exact counts before
+  // player offence so NearbyAlly modifiers need only one evaluation of the main skill.
+  const allies = computeAllySummaries(build, setup, def);
+  const presence = setup.allyPresence;
+  const party = build.config.importedPartyMods?.length ? 1 : 0;
+  if (allies.length || party) {
+    const count = allies.reduce((sum, ally) => sum + ally.activeCount, party);
+    presence.autoDetectedAllyCount = count;
+    if (presence.isAutoDefault && count !== presence.effectiveNearbyAllies) {
+      presence.effectiveNearbyAllies = count;
+      presence.allyInPresence = count > 0;
+      setup.db.setMultiplier('NearbyAlly', count);
+      setup.db.setStat('NearbyAlly', count);
+    }
+  }
   const offence = computeOffence(
     build,
     setup.db,
@@ -280,7 +301,6 @@ function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: Ca
     def.postUniqueRes,
     setup.expandPoe2LocalRunes,
   );
-  const allies = computeAllySummaries(build, setup, def, offence);
   return assembleCalcOutput(build, setup, def, offence, coverage, allies);
 }
 

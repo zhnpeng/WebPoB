@@ -44,6 +44,7 @@ import {
   POE2_KELARI_DAMAGE,
   POE2_STORM_MAGE_DAMAGE,
   poe2MinionDamageAtLevel,
+  isPoe2CompanionGemId,
   resolvePoe2MinionProfile,
   resolvePoe2MinionDpsMultiplier,
   SKITTERING_STONE,
@@ -214,31 +215,62 @@ export function scaleMinionBaseDamageForLevel(
   return baseDamage * Math.pow(POB_MINION_DAMAGE_GROWTH_PER_LEVEL, effLevel - baseLevel);
 }
 
-/**
- * Resolves the active minion count for a minion skill group:
- * 1. Explicit `explicitCount` or `gemInst.count` when `> 1`.
- * 2. PoE 2 Spirit-reserved count (`Math.floor(spiritReserved / spiritPerMinion)`) when `spiritReserved > 0`.
- * 3. `baseLimit + playerDb.sum('BASE', limitStat)` when `baseLimit > 0` or `limitStat` yields `> 0`.
- *    PoE 2 temporary summons also receive generic ActiveMinionLimit bonuses before MORE scaling.
- * 4. Minimum `1`.
- */
+/** Fixed caps apply even when the user supplies a larger army size. Pack companions
+ * use their own level-dependent limits and are distinct from individual beasts. */
+export function fixedMinionLimit(gemId?: string, playerDb?: ModDB, minionDb?: ModDB): number | undefined {
+  if (gemId?.startsWith('poe2_')) {
+    const types = getGemById('poe2', gemId)?.skillTypes;
+    if (isPoe2CompanionGemId(gemId) ||
+      (types?.includes('CreatesCompanion') && !types.includes('CreatesPackCompanion'))) return 1;
+  }
+  switch (gemId) {
+    case 'poe2_ascendancysummoninfernalhound':
+    case 'poe2_rhoamount':
+    case 'poe1_heraldofagony':
+    case 'poe1_animateguardian':
+    case 'poe1_animateguardianaltx':
+      return 1;
+    case 'poe1_manifestdancingdervishes':
+    case 'poe1_summonskitterbots':
+      return 2;
+    case 'poe1_heraldofpurity':
+      return Math.max(4, resolveMinionLimit(4, 'ActiveSentinelOfPurityLimit', playerDb, minionDb));
+    case 'poe1_raisespiders':
+      return 20;
+  }
+}
+
+/** A skill's compiled BASE modifier can already include the profile's base limit. */
+export function resolveMinionLimit(
+  base: number, stat: string | undefined, playerDb?: ModDB, minionDb?: ModDB,
+): number {
+  if (!stat) return base;
+  for (const db of [playerDb, minionDb]) {
+    const limit = db?.calcStat(stat);
+    if (!limit || !limit.base) continue;
+    const includesBase = limit.sources.some(s => s.type === 'BASE' && s.source.startsWith('Skill:'));
+    return (includesBase ? 0 : base) + Math.floor(limit.base);
+  }
+  return base;
+}
+
+/** An unset count uses the grant, Spirit reservation or skill limit. One is explicit. */
 export function resolveActiveMinionCount(input: Pick<
   MinionOffenceInput,
-  'game' | 'minionBase' | 'playerDb' | 'minionDb' | 'gemInst' | 'explicitCount' | 'spiritReserved'
+  'game' | 'minionBase' | 'playerDb' | 'minionDb' | 'gemInst' | 'explicitCount' | 'spiritReserved' | 'effLevel'
 >): number {
   const explicit = input.explicitCount ?? input.gemInst?.count;
-  if (input.game === 'poe2' && input.gemInst?.gemId) {
+  const cap = fixedMinionLimit(input.gemInst?.gemId, input.playerDb, input.minionDb);
+  if (explicit !== undefined && Number.isFinite(explicit) && explicit >= 1) {
+    return Math.min(Math.floor(explicit), cap ?? Infinity);
+  }
+  if (cap !== undefined) return cap;
+  if (input.game === 'poe2' && input.gemInst?.gemId && !input.spiritReserved) {
     const def = getGemById('poe2', input.gemInst.gemId);
     if (def && (def.skillData?.requiresItemSource || input.gemInst.fromItem)) {
-      const granted = grantedMinionDefault(def, input.gemInst.level ?? 20);
-      if (granted !== undefined && (explicit !== undefined || !input.spiritReserved)) {
-        return Math.max(1, Math.floor(explicit ?? granted));
-      }
+      const granted = grantedMinionDefault(def, input.effLevel ?? input.gemInst.level ?? 20);
+      if (granted !== undefined) return Math.max(1, Math.floor(granted));
     }
-  }
-  if (input.game === 'poe2' && input.minionBase.limitStat === SKITTERING_STONE.limit && explicit === 1) return 1;
-  if (explicit !== undefined && explicit > 1) {
-    return Math.max(1, Math.floor(explicit));
   }
 
   if (input.game === 'poe2' && input.spiritReserved !== undefined && input.spiritReserved > 0) {
@@ -250,26 +282,9 @@ export function resolveActiveMinionCount(input: Pick<
     }
   }
 
-  const baseLimit = input.minionBase.baseLimit ?? 0;
-  let extraLimit = 0;
-  let limitIncludesSkillBase = false;
-  if (input.minionBase.limitStat) {
-    if (input.playerDb) {
-      const evalPlayer = input.playerDb.calcStat(input.minionBase.limitStat);
-      extraLimit += Math.floor(evalPlayer.base);
-      if (evalPlayer.sources.some((s) => s.type === 'BASE' && s.source.startsWith('Skill:'))) {
-        limitIncludesSkillBase = true;
-      }
-    }
-    if (extraLimit === 0 && input.minionDb) {
-      const evalMinion = input.minionDb.calcStat(input.minionBase.limitStat);
-      extraLimit += Math.floor(evalMinion.base);
-      if (evalMinion.sources.some((s) => s.type === 'BASE' && s.source.startsWith('Skill:'))) {
-        limitIncludesSkillBase = true;
-      }
-    }
-  }
-  let combinedLimit = limitIncludesSkillBase ? extraLimit : baseLimit + extraLimit;
+  let combinedLimit = resolveMinionLimit(
+    input.minionBase.baseLimit ?? 0, input.minionBase.limitStat, input.playerDb, input.minionDb,
+  );
   if (input.game === 'poe2') {
     const def = input.gemInst?.gemId ? getGemById('poe2', input.gemInst.gemId) : undefined;
     // Raging Spirits reserves Spirit for its trigger, but each summoned Spirit is temporary.

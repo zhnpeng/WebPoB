@@ -26,6 +26,62 @@ import {
   parseWeGamePoe2Build, xmlToBuild,
 } from './index.js';
 
+describe('Ally counts and party buffs', () => {
+  beforeAll(() => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      registerGemsData(game, JSON.parse(readFileSync(
+        new URL(`../../../apps/web/public/data/${game}-gems.json`, import.meta.url), 'utf8')));
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('distinguishes an explicit one from a default %s socketed gem count', game => {
+    const build = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();
+    const gemId = game === 'poe1' ? 'poe1_raisezombie' : 'poe2_skeletalarsonist';
+    const gem = { gemId, instanceId: 'ally', enabled: true, level: 20, quality: 0, count: 1 };
+    build.skills = [{ id: 'army', enabled: true, label: 'Army', gems: [gem] }];
+    build.mainSkillGroupId = 'army';
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('groupCount="1"');
+    expect(xml).toMatch(/<Gem [^>]* count="1"/);
+    const read = (text: string) => xmlToBuild(text).skills[0]!.gems[0]!.count;
+    expect(read(xml)).toBe(1);
+    const upstream = xml.replace(' groupCount="1"', '');
+    expect(read(upstream)).toBeUndefined();
+    expect(read(upstream.replace('<Gem ', '<Gem fromItem="true" '))).toBe(1);
+    expect(read(upstream.replace('<Skill ', '<Skill source="Item:1:Grant" '))).toBe(1);
+    expect(read(xml.replace('groupCount="1"', 'groupCount="4"').replace('<Gem ', '<Gem fromItem="true" '))).toBe(4);
+    gem.count = 4;
+    build.skills[0]!.gems.push({ ...gem, instanceId: 'second', count: 1,
+      gemId: game === 'poe1' ? 'poe1_summonskeletons' : 'poe2_skeletalwarrior' });
+    const restored = importBuildFromCode(encodeBuildToPobCode(build)).build;
+    expect(restored.skills[0]!.gems.map(g => g.count)).toEqual([4, 1]);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('retains flat %s party tags and aura flags without repeated scaling', game => {
+    const build = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();
+    const xml = buildToPobXml(build).replace('  <Notes>', `  <Party destination="All">
+      <ImportedBuffs name="Aura">
+        Haste
+        150
+        10|Haste|Speed|INC|1|2|-
+      </ImportedBuffs>
+    </Party>
+    <Notes>`);
+    const original = xmlToBuild(xml);
+    expect(original.config.importedPartyMods).toMatchObject([
+      { name: 'AffectedByHaste', value: true }, { name: 'Speed', value: 15 },
+    ]);
+    original.config.importedPartyMods!.push({
+      name: 'DamageTaken', type: 'INC', value: 10, target: 'enemy', flags: 3, keywordFlags: 4,
+      source: 'Party (Curse): A & B <test>',
+      tags: [{ type: 'Condition', var: 'Frozen', neg: true }, { type: 'Multiplier', var: 'NearbyAlly', limit: 5, base: 1 },
+        { type: 'PerStat', stat: 'Str', div: 10, limit: 20 }, { type: 'SkillType', skillType: 'Attack', neg: true }],
+    });
+    const roundTrip = (input: Build) => importBuildFromCode(encodeBuildToPobCode(input)).build;
+    expect(roundTrip(roundTrip(original)).config.importedPartyMods).toEqual(original.config.importedPartyMods);
+  });
+});
+
 describe('Incoming hit simulation config', () => {
   it.each(['poe1', 'poe2'] as const)('round-trips all 12 %s inputs through XML and share codes', game => {
     const build = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();

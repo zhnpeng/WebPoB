@@ -7,7 +7,8 @@ import {
   type SkillGroup,
 } from '@webpob/core';
 import { findShortestPathToNode, getTreeForGame } from '@webpob/data';
-import { calculateBuild } from '../index.js';
+import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
+import { calculateBuild, detectActiveAllyCandidates, isSkillGroupValidForActiveWeaponSet, parseModLines } from '../index.js';
 import { registerOracleData } from '../oracleTestFixtures.js';
 
 function assertFiniteAllySummary(ally: CalcAllySummary): void {
@@ -424,6 +425,8 @@ describe('Issue #62 — PoE 2 Smart Auto-Default Ally in Presence & CalcOutput.a
       slot: 'Weapon 2',
       level: 14,
     });
+    expect(outSet1.allies![0]!.activeCount).toBe(2);
+    expect(outSet1.allyPresence?.effectiveNearbyAllies).toBe(2);
     expect(outSet1.allies![0]!.grantKey).toBeTruthy();
     expect(outSet1.allies![0]!.sourceLabel?.en).toBe('Rattling Sceptre');
     expect(outSet1.allies![0]!.sourceLabel?.zh).toBe('响骨权杖');
@@ -444,6 +447,39 @@ describe('Issue #62 — PoE 2 Smart Auto-Default Ally in Presence & CalcOutput.a
     expect(outDisplaced.allies).toEqual([]);
     expect(outDisplaced.allyPresence?.allyInPresence).toBe(false);
 
+    const mounted = detectActiveAllyCandidates(withSceptre)[0]!.group;
+    mounted.includeInFullDps = true;
+    withSceptre.skills.push(mounted);
+    expect(calculateBuild(withSceptre).offence.fullDpsBreakdown).toMatchObject([{ count: 2 }]);
+    const swapped = calculateBuild({ ...withSceptre, activeWeaponSet: 2, mainSkillGroupId: mounted.id });
+    expect(swapped.allies).toEqual([]);
+    expect(swapped.offence.fullDpsBreakdown ?? []).toEqual([]);
+    mounted.gems[0]!.count = 1;
+    const single = calculateBuild(withSceptre);
+    expect(single.allies).toMatchObject([{ activeCount: 1 }]);
+    expect(single.allyPresence?.effectiveNearbyAllies).toBe(1);
+    expect(single.offence.fullDpsBreakdown).toMatchObject([{ count: 1 }]);
+    mounted.gems[0]!.count = 3;
+    displaced.skills = [
+      { id: 'spark', enabled: true, label: 'Spark',
+        gems: [{ gemId: 'poe2_spark', instanceId: 'spark', level: 20, quality: 0, enabled: true }] },
+      mounted,
+    ];
+    displaced.mainSkillGroupId = mounted.id;
+    for (const invalid of [displaced, importBuildFromCode(encodeBuildToPobCode(displaced)).build]) {
+      expect(isSkillGroupValidForActiveWeaponSet(invalid, invalid.skills.at(-1)!)).toBe(false);
+      const result = calculateBuild(invalid);
+      expect(result.allies).toEqual([]);
+      expect(result.allyPresence?.effectiveNearbyAllies).toBe(0);
+      expect(result.offence.fullDps ?? 0).toBe(0);
+      expect(result.offence.fullDpsBreakdown ?? []).toEqual([]);
+      expect(result.offence.mainSkillName.en).toBe('Spark');
+    }
+    // Replacing the sceptre with an otherwise valid offhand also removes its grant.
+    const replaced = { ...withSceptre, items: { wand1: wand, sceptre1: { ...sceptre, baseName: 'Iron Buckler', implicits: [] } } };
+    expect(isSkillGroupValidForActiveWeaponSet(replaced, mounted)).toBe(false);
+    expect(calculateBuild(replaced).allies).toEqual([]);
+
     // 4. Hysseg's Claw in Weapon 1 -> unmounted itemMinion + companion presence auto-enabled
     const withClaw = makePoe2Build({
       items: { claw1: claw },
@@ -463,6 +499,66 @@ describe('Issue #62 — PoE 2 Smart Auto-Default Ally in Presence & CalcOutput.a
       level: 15,
     });
     assertFiniteAllySummary(outClaw.allies![0]!);
+    expect(outClaw.allies![0]!.activeCount).toBe(8);
+    expect(outClaw.allyPresence?.effectiveNearbyAllies).toBe(8);
+    claw.baseName = 'Familial Talisman';
+    claw.explicits = ['Grants Skill: Level 10 Cackling Companions'];
+    const pack = detectActiveAllyCandidates(withClaw)[0]!.group;
+    pack.includeInFullDps = true;
+    for (const count of [undefined, 1]) {
+      const expected = count ?? 7;
+      pack.gems[0]!.count = count;
+      const result = calculateBuild({ ...withClaw, skills: [...withClaw.skills, pack] });
+      expect(result.allies).toMatchObject([{ activeCount: expected }]);
+      expect(result.allyPresence).toMatchObject({ autoDetectedAllyCount: expected, effectiveNearbyAllies: expected });
+      expect(result.offence.fullDpsBreakdown).toMatchObject([{ count: expected }]);
+    }
+  });
+
+  it('caps a mounted Infernal Hound at one and discards it when its granting node is removed', () => {
+    const build = makePoe2Build({ classId: 'Witch', ascendancyId: 'Infernalist', items: {}, equipped: {} });
+    build.tree.allocatedNodeIds = [17754];
+    const group = detectActiveAllyCandidates(build)[0]!.group;
+    group.includeInFullDps = true;
+    build.skills.push(group);
+    const single = calculateBuild(build);
+    group.gems[0]!.count = 3;
+    const out = calculateBuild(build);
+    expect(out.allies).toMatchObject([{ activeCount: 1, maxCount: 1 }]);
+    expect(out.allyPresence?.effectiveNearbyAllies).toBe(1);
+    expect(out.offence.fullDps).toBeGreaterThan(0);
+    expect(out.offence.fullDps).toBe(single.offence.fullDps);
+    expect(out.offence.fullDps).toBe(out.allies![0]!.perUnitDps);
+    expect(out.offence.fullDpsBreakdown).toMatchObject([{ count: 1 }]);
+    build.tree.allocatedNodeIds = [];
+    expect(isSkillGroupValidForActiveWeaponSet(build, group)).toBe(false);
+    expect(calculateBuild(build).offence.fullDpsBreakdown ?? []).toEqual([]);
+  });
+
+  it('retains edited party resistances, damage and Presence through share codes', () => {
+    const build = makePoe2Build({
+      items: {}, equipped: {}, mainSkillGroupId: 'spark',
+      skills: [{ id: 'spark', enabled: true, label: 'Spark',
+        gems: [{ gemId: 'poe2_spark', instanceId: 'spark', level: 20, quality: 0, enabled: true }] }],
+    });
+    const baseline = calculateBuild(build);
+    build.config.importedPartyMods = [
+      ...parseModLines(['+30% to all Elemental Resistances', '15% increased Attack Speed'], 'Party', { game: 'poe2' }),
+      { name: 'DamageTaken', type: 'INC', value: 10, flags: 0, keywordFlags: 0, source: 'Party', target: 'enemy',
+        tags: [{ type: 'Condition', var: 'Frozen', neg: true }] },
+    ];
+    const before = calculateBuild(build);
+    expect(before.defence.fireResist).toBe(baseline.defence.fireResist + 30);
+    expect(before.allyPresence?.effectiveNearbyAllies).toBe(1);
+    const restored = importBuildFromCode(encodeBuildToPobCode(build)).build;
+    expect(restored.config.importedPartyMods).toHaveLength(5);
+    const after = calculateBuild(restored);
+    for (const key of ['fireResist', 'coldResist', 'lightningResist'] as const) {
+      expect(after.defence[key]).toBe(before.defence[key]);
+    }
+    expect(before.offence.totalDps).toBeGreaterThan(baseline.offence.totalDps);
+    expect(after.offence.totalDps).toBe(before.offence.totalDps);
+    expect(after.allyPresence).toEqual(before.allyPresence);
   });
 
   it('produces complete finite CalcAllySummary entries for a multi-ally PoE 2 army', () => {

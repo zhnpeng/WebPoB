@@ -494,6 +494,34 @@ function stripPoe2NodeOverrideMods(text: string, overrides: TreeSpec['nodeOverri
   return result.join('\n');
 }
 
+function primaryCountGem(game: GameId, gems: GemInstance[]): GemInstance | undefined {
+  return gems.find(gem => gem.enabled && getGemById(game, gem.gemId)?.category === 'active') ??
+    gems.find(gem => getGemById(game, gem.gemId)?.category !== 'support');
+}
+
+/** Serialize already-scaled effects as flat sections. Structured Aura sections would
+ * reapply scaling and synthesize a second AffectedBy flag on the next import. */
+function appendPartyMods(lines: string[], mods: readonly Mod[]): void {
+  if (!mods.length) return;
+  lines.push('  <Party destination="All">');
+  let section: string | undefined;
+  for (const mod of mods) {
+    const target = mod.target === 'enemy' ? 'EnemyMods' : 'PlayerMods';
+    if (section !== target) {
+      if (section) lines.push('    </ImportedBuffs>');
+      lines.push(`    <ImportedBuffs name="${target}">`);
+      section = target;
+    }
+    const tags = mod.tags?.map(tag => Object.entries(tag)
+      .filter(([, value]) => value !== undefined && !Array.isArray(value))
+      .map(([key, value]) => `${key}=${String(value).replace(/[,/]/g, ' ')}`)
+      .join('/')).join(',');
+    const fields = [mod.value, mod.source, mod.name, mod.type, mod.flags || 0, mod.keywordFlags || 0, tags || '-'];
+    lines.push('      ' + escapeXml(fields.map(field => String(field).replace(/[|\r\n]/g, ' ')).join('|')));
+  }
+  lines.push('    </ImportedBuffs>', '  </Party>');
+}
+
 /** Serializes a build into official Path of Building XML for its game. */
 export function buildToPobXml(build: Build): string {
   const rootTag = build.game === 'poe2' ? 'PathOfBuilding2' : 'PathOfBuilding';
@@ -828,11 +856,16 @@ export function buildToPobXml(build: Build): string {
         group.statSetIndex !== undefined && group.statSetIndex >= 1
           ? ` statSetIndex="${group.statSetIndex}" statSetIndexCalcs="${group.statSetIndex}"`
           : '';
-      const groupSourceAttr = group.source ? ` source="${escapeXml(group.source)}"` : '';
-      const groupCountAttr =
-        build.game === 'poe2' && Boolean(group.source?.startsWith('Item:')) && group.gems[0]?.count !== undefined && group.gems[0].count >= 1
-          ? ` groupCount="${group.gems[0].count}"`
-          : '';
+      // Item IDs are compacted on export. Keep numeric grant sources attached to the same item.
+      const source = group.source?.replace(/^Item:(\d+):/i, (original, id: string) => {
+        const next = idToNum.get(`imp_item_${id}`) ?? idToNum.get(id);
+        return next ? `Item:${next}:` : original;
+      });
+      const groupSourceAttr = source ? ` source="${escapeXml(source)}"` : '';
+      const primary = primaryCountGem(build.game, group.gems);
+      const primaryCount = primary?.count;
+      const groupCountAttr = primaryCount !== undefined && primaryCount >= 1
+        ? ` groupCount="${primaryCount}"` : '';
       lines.push(
         `      <Skill enabled="${group.enabled}" mainActiveSkill="${mainActive}" mainActiveSkillCalcs="${mainActive}"${fullDpsAttr}${groupPartAttr}${groupStatSetAttr}${groupSourceAttr}${groupCountAttr} label="${escapeXml(group.label)}"${slotAttr}${wsAttr}${poe2SetAttrs}>`,
       );
@@ -861,9 +894,12 @@ export function buildToPobXml(build: Build): string {
             : def
               ? def.name.en.replace(/\s+Support$/i, '')
               : gem.gemId);
-        const isPoe2GrantedGem =
-          build.game === 'poe2' && (Boolean(gem.fromItem) || Boolean(group.source?.startsWith('Item:')));
-        const countAttr = (gem.count !== undefined && (gem.count > 1 || (isPoe2GrantedGem && gem.count === 1)) ? ` count="${gem.count}"` : '') +
+        // A shared group has only one groupCount. Mark explicit ones on secondary
+        // socketed skills independently of the primary skill's count.
+        const secondaryOne = gem.count === 1 && primary !== gem && primaryCount !== 1 &&
+          !gem.fromItem && !source?.startsWith('Item:') && def?.category === 'active';
+        const countAttr = (gem.count !== undefined && gem.count >= 1 ? ` count="${gem.count}"` : '') +
+          (secondaryOne ? ' webpobExplicitCount="true"' : '') +
           (gem.noReservation !== undefined ? ` noReservation="${gem.noReservation}"` : '');
         const gemPartAttr =
           gem.skillPart !== undefined && gem.skillPart >= 1
@@ -1297,6 +1333,8 @@ export function buildToPobXml(build: Build): string {
   }
   lines.push(`    </ConfigSet>`);
   lines.push(`  </Config>`);
+
+  appendPartyMods(lines, build.config.importedPartyMods ?? []);
 
   // <Notes>
   lines.push(`  <Notes>${escapeXml(build.notes)}</Notes>`);
@@ -2259,6 +2297,7 @@ export function xmlToBuild(xml: string): Build {
         throw new Error(`PoB XML exceeds maximum allowed <Skill> group count (${MAX_XML_SKILL_GROUPS}).`);
       }
       const attrs = parseAttributes(skillEl.attrText);
+      const parsedGroupCount = parsePositiveIntAttr(attrs.groupCount);
       const inner = skillEl.innerXml;
       const gems: GemInstance[] = [];
       let firstEnabledGemMineCount: number | undefined;
@@ -2361,9 +2400,8 @@ export function xmlToBuild(xml: string): Build {
             ...(gAttrs.count !== undefined &&
               Number.isFinite(parsedCount) &&
               (parsedCount > 1 ||
-                (game === 'poe2' &&
-                  parsedCount === 1 &&
-                  (gAttrs.fromItem === 'true' || (gems.length === 0 && Boolean(attrs.source && /^Item:/i.test(attrs.source))))))
+                (parsedCount === 1 && (gAttrs.fromItem === 'true' || /^Item:/i.test(attrs.source ?? '') ||
+                  parsedGroupCount === 1 || gAttrs.webpobExplicitCount === 'true')))
               ? { count: Math.round(parsedCount) }
               : {}),
             ...(gemSkillPart !== undefined ? { skillPart: gemSkillPart } : {}),
@@ -2497,15 +2535,11 @@ export function xmlToBuild(xml: string): Build {
         }
       }
       if (gems.length > 0) {
-        const parsedGroupCount = parsePositiveIntAttr(attrs.groupCount);
-        const primaryIsPoe2Granted =
-          game === 'poe2' && (Boolean(gems[0]!.fromItem) || Boolean(attrs.source && /^Item:/i.test(attrs.source)));
-        if (primaryIsPoe2Granted && parsedGroupCount !== undefined && parsedGroupCount >= 1) {
-          // Upstream PoB2 serializes granted army size on <Skill groupCount="..."> alongside default <Gem count="1"/>.
-          // Explicit groupCount takes precedence over the gem's default count.
-          gems[0]!.count = parsedGroupCount;
-        } else if (parsedGroupCount !== undefined && parsedGroupCount > 1 && gems.length === 1 && gems[0]!.count === undefined) {
-          gems[0]!.count = parsedGroupCount;
+        // PoB2 can store an item's army size only on Skill, with a default Gem count of one.
+        const countGem = primaryCountGem(game, gems);
+        if (countGem && parsedGroupCount !== undefined &&
+          (countGem.count === undefined || countGem.fromItem || /^Item:/i.test(attrs.source ?? ''))) {
+          countGem.count = parsedGroupCount;
         }
         let weaponSets = parseSkillWeaponSets(attrs, game);
         const slotSet = getWeaponSetForSlot(attrs.slot);
@@ -3299,6 +3333,8 @@ export function xmlToBuild(xml: string): Build {
                 tags.push({
                   type: 'Multiplier',
                   var: kv.var,
+                  ...(kv.div ? { div: Number(kv.div) || 1 } : {}),
+                  ...(kv.noFloor === 'true' ? { noFloor: true } : {}),
                   ...(kv.limit ? { limit: Number(kv.limit) } : {}),
                   ...(kv.base ? { base: Number(kv.base) } : {}),
                 });
@@ -3307,6 +3343,7 @@ export function xmlToBuild(xml: string): Build {
                   type: 'PerStat',
                   stat: kv.stat,
                   div: Number(kv.div ?? 1) || 1,
+                  ...(kv.base ? { base: Number(kv.base) } : {}),
                   ...(kv.limit ? { limit: Number(kv.limit) } : {}),
                 });
               } else if (kv.type === 'SkillType' && kv.skillType) {
@@ -3318,17 +3355,20 @@ export function xmlToBuild(xml: string): Build {
               }
             }
           }
+          // Flat exports already carry their original Party source, including Aura attribution.
+          const flatSource = (bufName === 'PlayerMods' || bufName === 'EnemyMods') &&
+            /^Party(?:$|:| \([^)]+\):)/.test(srcStr ?? '');
           importedMods.push({
             name: statName,
             type: modTypeStr as ModType,
             value,
             flags,
             keywordFlags,
-            source: `Party (${bufName}): ${srcStr || 'Buff'}`,
+            source: flatSource ? srcStr! : `Party (${bufName}): ${srcStr || 'Buff'}`,
             target,
             ...(tags.length > 0 ? { tags } : {}),
           });
-          if (statName === 'Condition:ChampionIntimidate' && value === true) {
+          if (!flatSource && statName === 'Condition:ChampionIntimidate' && value === true) {
             importedMods.push({
               name: 'DamageTaken',
               type: 'INC',
