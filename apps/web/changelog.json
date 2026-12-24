@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.9.73",
+    "date": "2026-12-24",
+    "notes": {
+      "zh-CN": [
+        "同步 PoE 2 1.0.1 天赋树、图标与涂油配方：新增「元素和谐」、「无尽咒语」与「普洛斯彼罗契约」三组核心天赋簇及官方涂油配方，补齐「强化灌注」至邻近珠宝孔连线并更新「狂风领主」节点位置；风暴编织者升华将原「寒冬塑形」并入居中迁移的「风暴塑形」（同时连接感电与冰缓分支并提供双异常贡献，历史构筑导入保持无损兼容）；同步更新「爆破专家」、「陷阱引爆时间」、「焚尽」、「引火」、「强力咒语」、「熔火皮肤」、「应变外观」、「火焰之息／寒冰之息／闪电之息」与「火焰行者／冰霜行者／风暴行者」等 40 余个天赋节点的 1.0.1 数值与词缀描述。",
+        "同步 PoE 2 1.0.1 技能宝石、基底装备与镶嵌雕像：新增辅助宝石「剧毒残留」与「散射碎片」，更新「多重陷阱」（20% 伤害总降与 -1 冷却使用次数）、「流线弹药」（移除魔力消耗倍率）、「活动炸弹」品质效果、「引爆」法术标签、「女王冲锋」范围与晕眩累积，以及「碎裂弹药」、「冰屑」、「快速射击」、「电能弹药」、「贯甲弹药」与「震爆弹片」的魔力消耗曲线；新增项链基底「浓郁赤红项链」与「浓郁血石项链」、战靴与权杖镶嵌物「蝙蝠雕像」，更新「符文浮华背心」及「符文师匠」系列防具基础防御值，并同步基础陷阱上限（7）与新版珠宝作用半径。",
+        "同步 PoE 2 1.0.1 升华、跨点分配与技能计算规则：神谕者「纠缠实相」的作用范围升级为「极大范围」（天赋画布跳点圆环与可达性计算同步更新，并支持涂油与装备赋予）；潜行者「目标：卡迪甘的锻炉」调整为仅免除所选赋予技能的基础精魂保留（保留辅助宝石倍率与额外精魂消耗，不影响其他图腾或持续技能）；刺客配对装备「普洛斯彼罗的硬币」提供的「雄伟英姿」增益按唯一不可叠加计算（7% 最大生命提高、获得相当于伤害 10% 的额外物理伤害、10% 攻击范围效果提高），与泰坦同名升华完全隔离；同时支持冷却使用次数归零的陷阱技能自动归零每秒伤害，不误触发扑杀或敌方保留加成影响总伤害。",
+        "更新 PoE 2 1.0.1 模拟做装词缀池、权重与通货图标：新增血族腐化精髓「桑古尔精髓」与「血缚精髓」（含求解器参考成本与材料图标）、4 条盾牌／轻盾／法器「艾德拉血瓶」专属后缀及新版戒指与项链词缀数值；同步 1.0.1 饰品词缀权重调整（戒指四系伤害提高权重上调、饰品施法速度权重上调、戒指与项链生命再生权重独立下调 20%），激活权杖缺失词缀，并补齐剑、匕首与陷阱工具的深渊首领词缀归属使「黑血预兆」、「至高预兆」与「领主预兆」准确筛选。"
+      ],
+      "zh-TW": [
+        "同步 PoE 2 1.0.1 天賦樹、圖示與塗油配方：新增「元素和諧」、「無盡咒語」與「普洛斯彼羅的協議」三組核心天賦群及官方塗油配方，補齊「強化灌注」至鄰近珠寶插槽連線並更新「狂風領主」節點位置；風暴編織者昇華將原「寒冬雕塑者」併入置中遷移的「風暴雕塑者」（同時連接感電與冰緩分支並提供雙異常貢獻，歷史流派匯入維持無損相容）；同步更新「爆破專家」、「陷阱引爆時間」、「燃盡」、「縱火者」、「強力咒語」、「火山皮膚」、「適應皮膚」、「火焰之息／寒冰之息／閃電之息」與「火焰行者／寒霜行者／風暴行者」等 40 餘個天賦節點的 1.0.1 數值與詞綴說明。",
+        "同步 PoE 2 1.0.1 技能寶石、基底裝備與鑲嵌魔偶：新增輔助寶石「毒性殘留」與「零星碎片」，更新「多重陷阱」（20% 更少傷害與 -1 冷卻使用次數）、「子彈如流」（移除魔力消耗倍率）、「活體炸彈」品質效果、「引爆」法術標籤、「女王進軍」範圍與暈眩累積，以及「分裂彈藥」、「寒冰碎片」、「疾射」、「電能彈藥」、「穿甲彈藥」與「震爆碎片」的魔力消耗曲線；新增護身符基底「濃郁赤紅護身符」與「濃郁血石護身符」、長靴與權杖鑲嵌物「蝙蝠魔偶」，更新「符鍛精美背心」及「符煉」系列防具基礎防禦值，並同步基礎陷阱上限（7）與新版珠寶作用半徑。",
+        "同步 PoE 2 1.0.1 昇華、跨點配置與技能計算規則：天啟先知「虛實交織」的作用範圍升級為「非常大型範圍」（天賦畫布跳點圓環與可達性計算同步更新，並支援塗油與裝備賦予）；潛入者「目標：卡迪甘的鍛爐」調整為僅免除所選賦予技能的基礎精魂保留（保留輔助寶石倍率與額外精魂消耗，不影響其他圖騰或持續技能）；刺客成對裝備「普洛斯彼羅的硬幣」提供的「壓倒性的身姿」增益依唯一不可疊加計算（增加 7% 最大生命、獲得等同傷害 10% 的額外物理傷害、增加 10% 攻擊範圍效果），與泰坦同名昇華完全隔離；同時支援冷卻使用次數歸零的陷阱技能自動歸零每秒傷害，不誤觸發撲殺或敵方保留加成影響總傷害。",
+        "更新 PoE 2 1.0.1 模擬工藝詞綴池、權重與通貨圖示：新增血族腐化精髓「桑古爾精髓」與「血縛精髓」（含求解器參考成本與材料圖示）、4 條盾牌／輕盾／法器「艾爾德拉的血瓶」專屬後綴及新版戒指與護身符詞綴數值；同步 1.0.1 飾品詞綴權重調整（戒指四系傷害增加權重上調、飾品施法速度權重上調、戒指與護身符生命秒回權重獨立下調 20%），啟用權杖缺失詞綴，並補齊劍、匕首與陷阱工具的深淵首領詞綴歸屬使「黑血者之兆」、「領主之兆」與「諸侯之兆」準確篩選。"
+      ],
+      "en": [
+        "Synced the PoE 2 1.0.1 passive skill tree, node icons, and anoint recipes: added the Harmony of Elements, Infinite Incantation, and Prospero's Pact notable clusters with official anoint recipes, connected Empowering Infusions to its adjacent Jewel Socket, repositioned Lord of the Squall, and merged Stormweaver's Shaper of Winter into a centered Shaper of Storms bridging both Shock and Chill branches (preserving error-free imports for historical builds); updated 1.0.1 values and wording across more than 40 passives including Explosives Expert, Trap Detonation Time, Burnout, Firestarter, Potent Incantation, Volcanic Skin, Adaptive Skin, Breath of Fire/Ice/Lightning, and Flamewalker/Frostwalker/Stormwalker.",
+        "Synced PoE 2 1.0.1 skill gems, base items, and socketable idols: added the Toxic Residue and Scattered Fragments support gems, updated Multitrap (20% less damage and -1 cooldown use), Streamlined Rounds (removed mana cost multiplier), Living Bomb quality, Detonate's Spell tag, Queen's Procession radius and stun buildup, and mana cost curves for Fragmentation Rounds, Ice Shards, Rapid Shot, Galvanic Rounds, Armour Piercing Rounds, and Shockburst Shards; added Enriched Crimson Amulet, Enriched Bloodstone Amulet, and Bat Idol (boots and sceptre effects), updated Runeforged Exquisite Vest and Runemastered armour defences, and aligned the base trap limit (7) and passive jewel radii.",
+        "Aligned PoE 2 1.0.1 ascendancy, jump-allocation, and skill calculation mechanics: upgraded Oracle's Entwined Realities to Very Large Radius across both canvas jump rings and tree reachability (including anoints and item grants), updated Infiltrator's Target: Cadigan's Forge to waive only the chosen skill's base Spirit reservation while retaining support multipliers and extra Spirit costs, modeled Assassin's paired Prospero's Coin Hulking Form buff as non-stacking (+7% increased maximum Life, 10% of Damage gained as Extra Physical Damage, and 10% increased Attack Area of Effect, isolated from Titan's Hulking Form), and zeroed DPS and Full DPS multipliers for PoE 2 cooldown traps reduced to zero stored uses.",
+        "Updated PoE 2 1.0.1 Crafting Simulator mod pools, weights, and currency icons: added the Essence of the Sanguar and Bloodbound Essence corrupted essences (with Smart Craft Solver reference pricing and sprites), four Bloodvial of Eldra shield, buckler, and focus suffixes, and updated ring and amulet modifier tiers; applied 1.0.1 jewellery spawn weight changes (higher ring damage and jewellery cast speed weights, plus a slot-isolated 20% reduction to ring and amulet life regeneration weights), restored missing sceptre modifiers, and aligned Abyssal boss tags on swords, daggers, and trap tools for Omen of the Blackblooded, Omen of the Sovereign, and Omen of the Liege."
+      ]
+    }
+  },
+  {
     "version": "0.9.72",
     "date": "2026-12-24",
     "notes": {
