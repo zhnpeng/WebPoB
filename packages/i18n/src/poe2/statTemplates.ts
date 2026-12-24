@@ -15,6 +15,45 @@ const pools = [
 export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
   // 1.0.1 uniques and Cultivated modifiers. Keep the catalog's bolt and reload casing.
   [
+    "{0}% increased Attack Damage while you have an Ally in your Presence",
+    "有友军在场时，你的攻击伤害提高 {0}%",
+    "當你的存在範圍中有一名友方時，增加 {0}% 攻擊傷害",
+    "當你的存在範圍中有一名友方時，增加{0}%攻擊傷害",
+    "存在范围内有友军时，攻击伤害提高 {0}%",
+  ],
+  [
+    "{0}% increased Mana Regeneration Rate while an Ally is in your Presence",
+    "有友军在场时，魔力再生率提高 {0}%",
+    "當你的存在範圍中有一名友方時，增加 {0}% 魔力恢復率",
+    "當你的存在範圍中有一名友方時，增加{0}%魔力恢復率",
+  ],
+  [
+    "Regenerate {0}% of maximum Life per second while an Ally is in your Presence",
+    "有友军在场时，每秒再生 {0}% 最大生命",
+    "當你的存在範圍中有一名友方時，每秒再生 {0}% 最大生命",
+  ],
+  [
+    "{0}% increased Damage while your Companion is in your Presence",
+    "当你的伙伴在场时，伤害提高 {0}%",
+    "當你的盟友位於你的存在範圍內時，增加 {0}% 傷害",
+    "當你的盟友位於你的存在範圍內時，增加{0}%傷害",
+    "当你的伙伴在你在场范围内时，伤害提高 {0}%",
+  ],
+  [
+    "{0}% increased Armour, Evasion and Energy Shield while your Companion is in your Presence",
+    "当你的伙伴在你在场范围内时，护甲，闪避与能量护盾提高 {0}%",
+    "當你的盟友在你的存在範圍內時，增加 {0}% 護甲、閃避與能量護盾",
+    "當你的盟友在你的存在範圍內時，增加{0}%護甲、閃避與能量護盾",
+    "当你的伙伴在场时，护甲、闪避与能量护盾提高 {0}%",
+  ],
+  [
+    "{0}% increased Attack Speed while your Companion is in your Presence",
+    "当你的伙伴在你在场范围内时，攻击速度提高 {0}%",
+    "當你的盟友位於你的存在範圍內時，增加 {0}% 攻擊速度",
+    "當你的盟友位於你的存在範圍內時，增加{0}%攻擊速度",
+    "当你的伙伴在场时，攻击速度提高 {0}%",
+  ],
+  [
     "Attacks Gain {0}% of Damage as Extra Physical Damage",
     "攻击获得相当于伤害 {0}% 的额外物理伤害",
     "攻擊獲得等同於 {0}% 傷害的額外物理傷害",

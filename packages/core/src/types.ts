@@ -1645,6 +1645,101 @@ export interface CalcResolvedContext {
   assets: CalcContextAsset[];
 }
 
+export type CalcAllyKind =
+  | 'minion'
+  | 'companion'
+  | 'spectre'
+  | 'itemMinion'
+  | 'ascendancyMinion';
+
+export interface CalcAllySummary {
+  /** Stable entity key (`${groupId}:${gemInstanceId}` or `grant:${grantKey}`). */
+  id: string;
+  /** Backing `SkillGroup.id` when mounted in `build.skills`; omitted for unmounted item/passive grants. */
+  groupId?: string;
+  /** Backing `DiscoveredGrantedSkill.key` when granted by equipment, ascendancy, or passive. */
+  grantKey?: string;
+  /** Backing `GemInstance.instanceId` when mounted in `build.skills`. */
+  gemInstanceId?: string;
+  gemId: string;
+  name: LocalizedText;
+  kind: CalcAllyKind;
+  isTemporary?: boolean;
+  isUndead?: boolean;
+  level: number;
+  effectiveLevel: number;
+  quality: number;
+  sourceKind: 'gem' | 'item' | 'ascendancy' | 'passive';
+  sourceLabel?: LocalizedText;
+  slot?: EquipmentSlotId;
+  activeCount: number;
+  maxCount?: number;
+  spiritReserved?: number;
+  manaReservedPct?: number;
+  includeInFullDps: boolean;
+  isMainSkill: boolean;
+  /** Enables inline Spectre or Tame Beast / Companion monster picker when set. */
+  monsterPickerKind?: 'spectre' | 'beast';
+  selectedMonsterId?: string;
+  selectedMonsterName?: LocalizedText;
+  minionSkillIndex?: number;
+  minionSkills?: Array<{ index: number; id: string; label: LocalizedText }>;
+  perUnitDps: number;
+  totalDps: number;
+  hitDps: number;
+  dotDps: number;
+  bleedDps: number;
+  igniteDps: number;
+  poisonDps: number;
+  averageHit: number;
+  speed: number;
+  critChance: number;
+  critMultiplier: number;
+  hitChance: number;
+  damageByType?: Record<DamageType, DamageRange>;
+  life: number;
+  energyShield: number;
+  armour: number;
+  evasion: number;
+  physDamageReduction: number;
+  blockChance: number;
+  spellBlockChance: number;
+  fireResist: number;
+  fireMaxResist: number;
+  coldResist: number;
+  coldMaxResist: number;
+  lightningResist: number;
+  lightningMaxResist: number;
+  chaosResist: number;
+  chaosMaxResist: number;
+  lifeRegen: number;
+  lifeLeechRate?: number;
+  movementSpeedPct: number;
+  effectiveHitPool: number;
+  maxHitTaken: Record<DamageType, number>;
+  supportGems: Array<{ gemId: string; name: LocalizedText; level: number; quality: number }>;
+  monsterMods?: string[];
+}
+
+export interface CalcAllyPresenceState {
+  /** Effective `Ally in your Presence` / `NearbyAlly >= 1` state after auto-default & manual override. */
+  allyInPresence: boolean;
+  /** Effective `Multiplier:NearbyAlly` value (`>= 0`). */
+  effectiveNearbyAllies: number;
+  /** True when `rawInputs.multiplierNearbyAlly` is unset and active allies auto-enabled presence. */
+  isAutoDefault: boolean;
+  /** Total active ally unit count auto-detected on the active weapon set before manual override. */
+  autoDetectedAllyCount: number;
+  /** Active ally/party sources contributing to auto-presence. */
+  autoSources: LocalizedText[];
+  /** Whether an active Companion skill is configured on the active weapon set. */
+  hasCompanion: boolean;
+  /** Effective `Condition:CompanionInPresence` state. */
+  companionInPresence: boolean;
+  /** True when `rawInputs.companionInPresence` is unset and an active Companion auto-enabled presence. */
+  isCompanionAutoDefault: boolean;
+}
+
 export interface CalcOutput {
   context?: CalcResolvedContext;
   game: GameId;
@@ -1658,6 +1753,10 @@ export interface CalcOutput {
   weaponSet3Points?: number;
   warnings: Array<{ code: string; message: LocalizedText }>;
   coverage?: ModParseCoverage;
+  /** Active summonable minions, companions/beasts, spectres, and weapon/item/ascendancy pets on the active weapon set. */
+  allies?: CalcAllySummary[];
+  /** Resolved `Ally in your Presence` / `NearbyAlly` and `CompanionInPresence` state (including auto-default provenance). */
+  allyPresence?: CalcAllyPresenceState;
 }
 
 export interface NodePowerDelta {
