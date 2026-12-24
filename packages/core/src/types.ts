@@ -240,6 +240,8 @@ export interface PassiveNode {
   isOnlyWeaponSet?: boolean;
   /** True when this node represents a PoE 2 campaign quest reward passive (`isQuestReward`: free allocation, excluded from passive effect multipliers). */
   isQuestReward?: boolean;
+  /** True when this node has an upstream PoE 2 `QuestFlag` (`isQuestFlagNode`: normal point cost, displays special in-game quest requirement warning). */
+  isQuestFlagNode?: boolean;
   id: number;
   /** Official GGG passive string identifier (`PassiveSkills.Id`, e.g. `chill_and_freeze6`) used by PoE 2 `.build` files. */
   stringId?: string;
@@ -631,6 +633,8 @@ export interface Item {
   nameZh?: string;
   nameZhTw?: string;
   baseName: string;
+  /** Optional upstream PoB `Base Type Id` metadata path disambiguating duplicate-named PoE 2 bases. */
+  baseTypeId?: string;
   baseNameZh?: string;
   baseNameZhTw?: string;
   rarity: ItemRarity;
@@ -781,6 +785,8 @@ export interface BuildConfig {
   conditionBlazingCritical?: boolean;
   /** PoE 2 broken boss faces count imported from character quest stats (`# broken boss faces`, #2951). */
   configBossFaceBroken?: number;
+  /** PoE 2 1.0 condition: used a Skill that Requires Glory in the past 20 seconds (`conditionUsedGlorySkillInPast20Sec`, #3044). */
+  conditionUsedGlorySkillInPast20Sec?: boolean;
   /** Free-form custom modifiers (supports both English and Chinese lines!). */
   customMods: string;
   /** Generic PoB `<ConfigSet><Input>` key-value map for Condition/Multiplier resolution. */

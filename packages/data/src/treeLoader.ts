@@ -40,6 +40,7 @@ export interface CompactTreeNode {
   hc?: true;
   ows?: true;
   qr?: true;
+  qf?: true;
   tw?: string;
   stz?: string[];
   id: number;
@@ -912,6 +913,7 @@ export function hydrateCompactTree(payload: CompactTreePayload): PassiveTreeData
       ...(cn.hc ? { isHideConnection: true } : {}),
       ...(cn.ows ? { isOnlyWeaponSet: true } : {}),
       ...(cn.qr ? { isQuestReward: true } : {}),
+      ...(cn.qf ? { isQuestFlagNode: true } : {}),
       ...(cn.stz ? { statsZhTw: cn.stz } : {}),
       ...(cn.fa ? { isFreeAllocate: true } : {}),
       ...(cn.mc ? { isMultipleChoice: true } : {}),

@@ -17,6 +17,8 @@ export interface BaseItemStatsEntry {
   tags?: readonly string[];
   req?: { level?: number; str?: number; dex?: number; int?: number };
   socketLimit?: number;
+  jewelSocketLimit?: number;
+  baseTypeId?: string;
   /** Optional base level and attribute requirements ([level, str, dex, int]). */
   requirements?: {
     level?: number;
@@ -49,6 +51,8 @@ export interface CompactBaseItemsPayload {
       tg?: string[];
       rq?: [number, number, number, number];
       sk?: number;
+      jsk?: number;
+      bid?: string;
       /** Optional base requirements: [level, str, dex, int] */
       r?: [number, number, number, number];
       /** Optional localized base names supplied by enriched data contracts. */
@@ -1113,6 +1117,10 @@ const dynamicBases: Record<GameId, Record<string, BaseItemStatsEntry>> = {
   poe1: {},
   poe2: {},
 };
+const dynamicBasesByTypeId: Record<GameId, Map<string, BaseItemStatsEntry>> = {
+  poe1: new Map(),
+  poe2: new Map(),
+};
 const loadedBasesFlag: Partial<Record<GameId, boolean>> = {};
 type BaseNameIndex = Map<string, string[]>;
 const exactTwBaseNames: Record<GameId, BaseNameIndex> = { poe1: new Map(), poe2: new Map() };
@@ -1184,6 +1192,11 @@ export function lookupBaseNameZh(enBaseName: string, game: GameId): string | und
   };
   const exact = direct(trimmed);
   if (exact) return exact;
+  const strippedVariant = trimmed.replace(/\s+\([^)]+\)$/, '');
+  if (strippedVariant !== trimmed) {
+    const inner = direct(strippedVariant);
+    if (inner) return inner;
+  }
   if (/^Superior\s+/i.test(trimmed)) {
     const inner = direct(trimmed.replace(/^Superior\s+/i, ''));
     if (inner) return inner;
@@ -1202,8 +1215,10 @@ export function lookupBaseNameZh(enBaseName: string, game: GameId): string | und
 export function lookupBaseNameZhTw(enBaseName: string, game: GameId): string | undefined {
   const trimmed = enBaseName.trim();
   if (!trimmed) return undefined;
+  const stripped = trimmed.replace(/\s+\([^)]+\)$/, '');
   return baseNameEnToZhTw[game].get(trimmed.toLowerCase())
-    ?? (game === 'poe2' ? POE2_FLASK_TW.get(trimmed) : undefined);
+    ?? (stripped !== trimmed ? baseNameEnToZhTw[game].get(stripped.toLowerCase()) : undefined)
+    ?? (game === 'poe2' ? (POE2_FLASK_TW.get(trimmed) ?? POE2_FLASK_TW.get(stripped)) : undefined);
 }
 
 const POE2_FLASK_TW = new Map<string, string>([
@@ -1411,6 +1426,11 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
     entry.tags = compact.tg ?? compact.g;
     entry.subType = compact.st;
     entry.socketLimit = compact.sk;
+    if (compact.jsk !== undefined) entry.jewelSocketLimit = compact.jsk;
+    if (compact.bid) {
+      entry.baseTypeId = compact.bid;
+      dynamicBasesByTypeId[payload.game].set(compact.bid, entry);
+    }
     if (compact.rq) {
       const [level, str, dex, int] = compact.rq;
       entry.req = { level, str, dex, int };
@@ -1494,10 +1514,20 @@ export function getBaseItemStats(
   baseName: string,
   quality = 0,
   game: GameId = 'poe1',
+  opts?: { baseTypeId?: string; implicits?: readonly string[] },
 ): BaseItemStatsEntry | undefined {
   if (game === 'poe2') baseName = resolvePoe2RenamedBaseName(baseName);
+  const byTypeId = opts?.baseTypeId ? dynamicBasesByTypeId[game].get(opts.baseTypeId) : undefined;
+  const hasBejewelledImplicit =
+    game === 'poe2' &&
+    Boolean(opts?.implicits?.some((line) => /^(?:\{[^}]+\})*(?:Bejewelled|珠宝镶嵌|珠寶鑲嵌)$/i.test(line.trim())));
+  const bejewelledVariant = hasBejewelledImplicit ? dynamicBases[game][`${baseName} (Bejewelled)`] : undefined;
+  const normalizedDefault = baseName.replace(/\s+\(#1\)$/, '');
   const entry =
+    byTypeId ??
+    bejewelledVariant ??
     dynamicBases[game][baseName] ??
+    (normalizedDefault !== baseName ? dynamicBases[game][normalizedDefault] : undefined) ??
     (loadedBasesFlag[game] ? undefined : BASE_ITEM_STATS[baseName]);
   if (!entry) return undefined;
   const qMult = 1 + Math.max(0, quality) / 100;
@@ -1526,6 +1556,8 @@ export function getBaseItemStats(
     ...(entry.subType ? { subType: entry.subType } : {}),
     ...(entry.req ? { req: entry.req } : {}),
     ...(entry.socketLimit !== undefined ? { socketLimit: entry.socketLimit } : {}),
+    ...(entry.jewelSocketLimit !== undefined ? { jewelSocketLimit: entry.jewelSocketLimit } : {}),
+    ...(entry.baseTypeId ? { baseTypeId: entry.baseTypeId } : {}),
     ...(entry.requirements ? { requirements: entry.requirements } : {}),
   };
 }
