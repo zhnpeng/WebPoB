@@ -3223,7 +3223,7 @@ export function computeGroupOffence(
   // Culling Strike Multiplier (PoB1 CalcOffence.lua:3345-3352 & PoB2 CalcOffence.lua:4069-4079): requires a hitting skill
   const effHitRateForCull = Math.max(0, hitRateForDps * dpsMult * (hitChance / 100));
   let cullPct = 0;
-  if (!effectiveCanHit || avgHitWithCrit <= 0) {
+  if (!effectiveCanHit || avgHitWithCrit <= 0 || zeroUsePoe2Trap) {
     cullPct = 0;
   } else if (build.game === 'poe2') {
     const enemyRarityThreshold = build.config.enemyIsBoss !== 'None' ? 5 : 30;
@@ -3285,7 +3285,7 @@ export function computeGroupOffence(
   const enemyReservationPct = build.game === 'poe2'
     ? Math.min(99, Math.max(0, groupEnemyDb.sum('BASE', 'LifeReservationPercent', flags, kwFlags)))
     : 0;
-  const reservationDpsMult = 100 / (100 - enemyReservationPct);
+  const reservationDpsMult = zeroUsePoe2Trap ? 1 : 100 / (100 - enemyReservationPct);
 
   const hasHitTimeOverride =
     typeof activeSkillData?.hitTimeOverride === 'number' && activeSkillData.hitTimeOverride > 0;

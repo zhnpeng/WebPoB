@@ -216,7 +216,7 @@ export function parseImplicitAffixBonuses(implicits: readonly string[]): {
 }
 
 /** Computes effective prefix, suffix, and crafted modifier capacities for the item's current rarity & sockets. */
-export function getAffixCapacities(state: CraftingItemState): {
+export function getAffixCapacities(state: CraftingItemState, resolvedItemClass?: string): {
   maxPrefixes: number;
   maxSuffixes: number;
   maxCrafted: number;
@@ -226,7 +226,8 @@ export function getAffixCapacities(state: CraftingItemState): {
   }
   const serlesBonus = state.runes.filter((r) => /Serle's Triumph/i.test(r)).length;
   const astridsBonus = state.runes.filter((r) => /Astrid's Creativity/i.test(r)).length;
-  const baseCap = state.rarity === 'MAGIC' ? 1 : state.itemClass === 'Jewel' ? 2 : 3;
+  const itemClass = resolvedItemClass ?? state.itemClass;
+  const baseCap = state.rarity === 'MAGIC' ? 1 : itemClass === 'Jewel' ? 2 : 3;
   // Special +/- prefix/suffix implicits apply to Rare items (Magic items keep max 1P/1S unless 0)
   const pDelta = state.rarity === 'RARE' ? state.prefixLimitBonus : Math.min(0, state.prefixLimitBonus);
   const sDelta =
@@ -484,7 +485,7 @@ export function computePoolProbabilities(
   const includeBasePool = pool === 'desecrated' && !opts.desecratedExclusiveOnly && !opts.requiredDesecrationTag;
   const minLv = opts.minLevel ?? 0;
   const maxLv = Math.min(opts.maxLevel ?? state.itemLevel, state.itemLevel);
-  const capacities = getAffixCapacities(state);
+  const capacities = getAffixCapacities(state, effectiveClass);
 
   const curPrefixes = state.prefixes.filter((p) => p.uid !== opts.excludeUid).length;
   const curSuffixes = state.suffixes.filter((s) => s.uid !== opts.excludeUid).length;
@@ -503,13 +504,13 @@ export function computePoolProbabilities(
   // Only weapons/accessories need boss tags. Time-Lost bases already supply
   // their attribute-specific radius tags, which ordinary jewels must never gain.
   if (pool === 'desecrated') {
-    const desGroup = resolveDesecrationTargetGroup(state.itemClass);
+    const desGroup = resolveDesecrationTargetGroup(effectiveClass);
     // Class-only bases still need the shared sword tag and the opposite-hand exclusion.
-    if (state.itemClass === 'One Hand Sword' || state.itemClass === 'Two Hand Sword') {
+    if (effectiveClass === 'One Hand Sword' || effectiveClass === 'Two Hand Sword') {
       activeTags.add('sword');
-      activeTags.add(state.itemClass === 'One Hand Sword' ? 'one_hand_weapon' : 'two_hand_weapon');
+      activeTags.add(effectiveClass === 'One Hand Sword' ? 'one_hand_weapon' : 'two_hand_weapon');
     }
-    if (state.itemClass === 'TrapTool') activeTags.add('trap');
+    if (effectiveClass === 'TrapTool') activeTags.add('trap');
     if (desGroup === 'weapon' || desGroup === 'accessory') {
       if (opts.requiredDesecrationTag) {
         activeTags.add(opts.requiredDesecrationTag);

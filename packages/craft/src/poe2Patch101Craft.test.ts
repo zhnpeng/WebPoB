@@ -243,11 +243,25 @@ describe.each([
   });
 });
 
-it('falls back to registered base itemClass when state.itemClass is omitted on a Gold Ring', () => {
+it('falls back to registered base itemClass when state.itemClass is omitted on Gold Ring, Ruby jewel, and Broadsword', () => {
   const ring = createBlankCraftingItem('Gold Ring', ctx, { rarity: 'RARE', itemLevel: 82 });
   delete (ring as Partial<typeof ring>).itemClass;
   const report = computePoolProbabilities(ring, ctx, { pool: 'item', ignoreSlotCapacity: true });
   const regen = report.suffixGroups.find(g => g.group === 'LifeRegeneration');
   expect(regen).toBeDefined();
   expect(regen!.tiers[0]!.baseWeight).toBe(800);
+
+  const ruby = createBlankCraftingItem('Ruby', ctx, { rarity: 'RARE', itemLevel: 82 });
+  ruby.suffixes = [
+    { uid: 's1', modId: 'JewelArmourBreakDuration', side: 'S', pool: 'jewel', group: 'ArmourBreakDuration', level: 1, rolls: [15], enLines: ['15%'], zhLines: ['15%'], zhTwLines: ['15%'], isFractured: false, isCrafted: false, isDesecrated: false },
+    { uid: 's2', modId: 'JewelBannerDuration', side: 'S', pool: 'jewel', group: 'BannerDuration', level: 1, rolls: [15], enLines: ['15%'], zhLines: ['15%'], zhTwLines: ['15%'], isFractured: false, isCrafted: false, isDesecrated: false },
+  ];
+  delete (ruby as Partial<typeof ruby>).itemClass;
+  const rubyReport = computePoolProbabilities(ruby, ctx);
+  expect(rubyReport.suffixGroups).toHaveLength(0);
+
+  const sword = createBlankCraftingItem('Broadsword', ctx, { rarity: 'RARE', itemLevel: 82 });
+  delete (sword as Partial<typeof sword>).itemClass;
+  const desReport = computePoolProbabilities(sword, ctx, { pool: 'desecrated', requiredDesecrationTag: 'kurgal_mod', ignoreSlotCapacity: true });
+  expect(desReport.prefixGroups.length + desReport.suffixGroups.length).toBeGreaterThan(0);
 });

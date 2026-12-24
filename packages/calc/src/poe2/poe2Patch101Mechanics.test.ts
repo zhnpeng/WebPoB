@@ -305,6 +305,43 @@ describe('PoE 2 1.0.1 shipped data integration regressions', () => {
 
     const enabled = makeNullTrap('Non-Instant Skills with Cooldowns have +1 Cooldown Use');
     expect(enabled.storedUses).toBe(1);
+
+    // Zero-use trap with Culling Strike must never leak cullMult into another Full DPS group.
+    const makeTwoTraps = (withCullingOnNull: boolean, extraMod = '') => {
+      const build = createEmptyBuild('poe2');
+      build.level = 90;
+      build.classId = 'Shadow';
+      build.tree.allocatedNodeIds = [];
+      build.config.enemyIsBoss = 'Pinnacle';
+      build.config.customMods = extraMod;
+      build.items.trap = {
+        id: 'trap', name: 'Synthetic Amphora Trap', baseName: 'Amphora Trap', slotType: 'Weapon 1', rarity: 'NORMAL',
+        quality: 0, implicits: [], explicits: [],
+        weaponStats: { weaponType: 'Trap', twoHanded: true, physicalMin: 46, physicalMax: 69, attacksPerSecond: 1.75, critChance: 10 },
+      };
+      build.equipped['Weapon 1'] = 'trap';
+      build.skills = [
+        {
+          id: 'null', label: 'Null Trap', enabled: true, includeInFullDps: true, mainActiveSkillIndex: 2,
+          gems: [
+            { instanceId: 't1', gemId: 'poe2_nulltrap', level: 20, quality: 0, enabled: true },
+            { instanceId: 's1', gemId: 'poe2_multitrapsupport', level: 1, quality: 0, enabled: true },
+            ...(withCullingOnNull ? [{ instanceId: 'c1', gemId: 'poe2_cullingstrikesupport', level: 1, quality: 0, enabled: true }] : []),
+          ],
+        },
+        {
+          id: 'fire', label: 'Fire Trap', enabled: true, includeInFullDps: true,
+          gems: [{ instanceId: 'f1', gemId: 'poe2_firetrap', level: 20, quality: 0, enabled: true }],
+        },
+      ];
+      build.mainSkillGroupId = 'fire';
+      return calculateBuild(build).offence;
+    };
+    const withoutCull = makeTwoTraps(false);
+    const withZeroUseCull = makeTwoTraps(true);
+    expect(withZeroUseCull.fullDps).toBe(withoutCull.fullDps);
+    const withRestoredUseCull = makeTwoTraps(true, 'Non-Instant Skills with Cooldowns have +1 Cooldown Use');
+    expect(withRestoredUseCull.fullDps).toBeGreaterThan(withoutCull.fullDps!);
   });
 
   it('grants both Shock and Chill contribution on the shipped 1_0 Stormweaver Shaper of Storms path unless overridden', () => {
