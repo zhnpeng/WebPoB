@@ -39,7 +39,7 @@ it.each(['poe1', 'poe2'] as const)('round-trips %s skill grants with registered 
 
 it.each([
   { game: 'poe1', version: '3_30', example: 'Twin Terrors', count: 702 },
-  { game: 'poe2', version: '1_0', example: 'Sustainable Practices', count: 1326 },
+  { game: 'poe2', version: '1_0', example: 'Sustainable Practices', count: 1328 },
 ] as const)('reverses $game allocations after a late TW overlay', ({ game, version, example, count }) => {
   const tree = hydrateCompactTree(read(game + '-tree-' + version));
   registerTreeData(tree);

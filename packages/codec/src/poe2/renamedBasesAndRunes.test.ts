@@ -16,11 +16,11 @@ beforeAll(() => {
 });
 
 describe('PoB2 #2725 historical base imports', () => {
-  it('pins all 1,831 official Tencent CN equipment base labels', () => {
+  it('pins all 1,833 official Tencent CN equipment base labels', () => {
     const labels = Object.fromEntries(Object.entries(bases.bases as Record<string, { zh: string }>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([en, entry]) => [en, entry.zh]));
-    expect(Object.keys(labels)).toHaveLength(1831);
+    expect(Object.keys(labels)).toHaveLength(1833);
     expect(createHash('sha256').update(JSON.stringify(labels)).digest('hex'))
-      .toBe('2a41724335bc077602179b79e0f9c41f28674a16be45cdea3f7a80b5fe3a065b');
+      .toBe('cbb6f33bb3dac9855bb1a0cbfae21eecf4a60d546c1bc5d05ffa8f1c6cfdb637');
     for (const zh of Object.values(labels)) expect(zh).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
   });
 

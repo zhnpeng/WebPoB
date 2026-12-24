@@ -119,8 +119,8 @@ describe('PoE 2 1.0 reviewed Chinese node displays', () => {
         }
       }
     }
-    // 553 base 1.0 tree additions + 19 PoB2 v0.27.0 campaign quest reward nodes (#2970)
-    expect(added).toBe(572);
+    // 553 base 1.0 tree additions + 19 PoB2 v0.27.0 campaign quest reward nodes (#2970) + 15 PoE 2 1.0.1 cluster nodes
+    expect(added).toBe(587);
   });
 
   it('localizes all 12 Warband notables and the parent/option labels without code markup', () => {

@@ -425,7 +425,7 @@ describe('PoE 2 1.0 class filters and localized skill details', () => {
   });
 
   it.each(['zh-CN', 'zh-TW'] as const)('localizes every shipped tag specifically in %s', locale => {
-    expect(gems).toHaveLength(1366);
+    expect(gems).toHaveLength(1368);
     const tags = [...new Set(gems.flatMap(gem => gem.tags))];
     expect(tags).toHaveLength(65);
     for (const tag of tags) {

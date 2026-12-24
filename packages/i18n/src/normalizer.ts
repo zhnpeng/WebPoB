@@ -6072,6 +6072,14 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ["When you stop Sprinting, gain Guard equal to {0}% of maximum Life per second spent Sprinting, up to a maximum of {1}%, for {2} seconds", "停止奔跑时，每奔跑 1 秒获得等同于最大生命 {0}% 的防卫，最多 {1}%，持续 {2} 秒", "停止衝刺時，每衝刺 1 秒獲得等同於最大生命 {0}% 的守護，最多 {1}%，持續 {2} 秒"],
   ["You Recoup {0}% of Damage taken by your Offerings as Life", "你的奉献承受伤害的 {0}% 补偿为你的生命", "你的奉獻承受傷害的 {0}% 補償為你的生命"],
   ["You have no Critical Damage Bonus", "你没有暴击伤害加成", "你沒有暴擊加成"],
+  // PoE 2 1.0.1 Bat Idol, Bloodvial of Eldra, and Conqueror/Bloodline Essences
+  ["Allies in your Presence Regenerate {0} Rage per second if you have gained Rage Recently", "当你在场时，若你近期有获得怒火，则友军每秒再生 {0} 点怒火", "如果你近期獲得盛怒，你存在中的友方每秒獲得{0}盛怒"],
+  ["Critical Hits with this weapon inflicts Corrupted Blood on Hit equal to {0}% of Damage Dealt", "该武器的暴击在击中时施加相当于造成伤害 {0}% 的腐化之血", "以此武器造成的暴擊會於擊中時施加等同於{0}%造成傷害的腐化之血"],
+  ["Empowered Spells inflict Corrupted Blood on Hit equal to {0}% of Damage Dealt", "强化法术击中时施加相当于造成伤害 {0}% 的腐化之血", "強化法術於擊中時施加等同於{0}%造成傷害的腐化之血"],
+  ["Drop Blood Ground while moving, dealing {0}% of your maximum Life per second as Physical Damage", "移动时留下鲜血地面，每秒造成相当于你最大生命 {0}% 的物理伤害", "移動時留下鮮血地面，每秒造成等同於你最大生命 {0}% 的物理傷害"],
+  ["Regenerate {0}% of maximum Life per second while Sprinting", "奔跑时每秒再生 {0}% 最大生命", "衝刺時每秒回復 {0}% 最大生命"],
+  ["Minions Leech {0}% of Physical Attack Damage as Life", "召唤生物将物理攻击伤害的 {0}% 偷取为生命", "召喚物將物理攻擊傷害的 {0}% 偷取為生命"],
+  ["Minions Leeching Life from their Hits also causes you to Leech {0}% of that much Life", "召唤生物从其击中偷取生命时，你也会偷取其中 {0}% 的生命", "召喚物從其擊中偷取生命時，你也會偷取其中 {0}% 的生命"],
   // Wrapped two-line PoE 2 rune descriptions (both joined single-line and split-half forms)
   ["Energy Shield Recharge starts after spending a total of {0} Mana, no more than once every {1} seconds", "累计消耗 {0} 点魔力后开始能量护盾充能，每 {1} 秒最多触发一次", "累計消耗 {0} 魔力後開始能量護盾充能，每 {1} 秒最多觸發一次"],
   ["Energy Shield Recharge starts after spending a total of", "能量护盾充能会在累计消耗以下魔力后开始：", "能量護盾充能會在累計消耗以下魔力後開始："],
