@@ -1,6 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ModFlag, type Item } from '@webpob/core';
-import { createEmptyBuild, getBaseItemStats } from '@webpob/data';
+import { parseItemText } from '@webpob/codec';
+import {
+  createEmptyBuild,
+  getBaseItemStats,
+  registerLocaleOverlay,
+  registerUniques,
+  type CompactUniquesPayload,
+  type LocaleOverlayPack,
+} from '@webpob/data';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { parseWatchersEyeEffectLine } from '../auraAndBuffRuntime.js';
 import { runCalcSetup } from '../calcSetup.js';
@@ -11,7 +20,16 @@ import { ModDB } from '../modDb.js';
 import { parseModLine } from '../modParser.js';
 import { registerOracleData } from '../oracleTestFixtures.js';
 
-beforeAll(registerOracleData);
+beforeAll(() => {
+  registerOracleData();
+  const dataDir = new URL('../../../../apps/web/public/data/', import.meta.url);
+  registerUniques(JSON.parse(readFileSync(new URL('poe2-uniques.json', dataDir), 'utf8')) as CompactUniquesPayload);
+  registerLocaleOverlay(
+    'poe2',
+    'zh-TW',
+    JSON.parse(readFileSync(new URL('poe2-i18n-zh-TW.json', dataDir), 'utf8')) as LocaleOverlayPack,
+  );
+});
 
 const talisman = 'Condemned Talisman';
 const mace = 'Construct Hammer';
@@ -302,5 +320,148 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
     const en = normalizeStatLineToPoe2En(raw);
     expect(en).not.toMatch(/[\u4e00-\u9fff]/);
     expect(parse(en).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    '物理伤害提高 (125—150)%',
+    '攻击获得等同于(10—20)%伤害的额外物理伤害',
+    '攻击获得等同于(10—20)%伤害的额外火焰伤害',
+    '火焰抗性 +(30—40)%',
+    '造成的晕眩积蓄值提高 (40—50)%',
+    '附加 1 - (41—52) 物理伤害',
+    '装填速度提高 (7—14)%',
+    '你的印记技能效果提高 (10—20)%',
+    '附加 (1—7) - (931—1117) 闪电伤害',
+    '攻击速度提高 (11—18)%',
+    '技能的完美时机窗口延长 (1—100)%',
+    '敌人被冻结时，获得等同于 (1—100)% 伤害的额外闪电伤害',
+    '获得等同于(1—50)%伤害的额外闪电伤害',
+    '击中时有 (1—100)% 的几率施加曝露',
+    '增加(125—150)%物理傷害',
+    '攻擊獲得等同於(10—20)%傷害的額外物理傷害',
+    '攻擊獲得等同於傷害(10—20)%的額外火焰傷害',
+    '+(30—40)%火焰抗性',
+    '增加(40—50)%暈眩累積',
+    '附加1至(41—52)物理傷害',
+    '增加(7—14)%裝填速度',
+    '增加(10—20)%你的印記技能效果',
+    '附加(1—7)至(931—1117)閃電傷害',
+    '增加(11—18)%攻擊速度',
+    '技能有(1—100)%更長的完美時機空檔',
+    '對冰凍目標獲得等同於(1—100)%傷害的額外閃電傷害',
+    '獲得等同於傷害(1—50)%的額外閃電傷害',
+    '擊中時有(1—100)%機率造成閃電曝曬',
+  ])('normalizes and parses PoE2DB em-dash ranged line %s into active mods', raw => {
+    const en = normalizeStatLineToPoe2En(raw);
+    expect(en).not.toMatch(/[\u4e00-\u9fff—–]/);
+    expect(parse(en).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [
+      'Goldshaper CN', 'Goldshaper', 'Construct Hammer', 1, 8,
+      [
+        '稀有度: 传奇', '塑金者', '施工锤', '--------',
+        '猛击技能有 25% 的几率生成崎岖之地 (implicit)', '--------',
+        '物理伤害提高 (125—150)%',
+        '攻击获得等同于(10—20)%伤害的额外物理伤害',
+        '攻击获得等同于(10—20)%伤害的额外火焰伤害',
+        '+300 护甲',
+        '火焰抗性 +(30—40)%',
+        '造成的晕眩积蓄值提高 (40—50)%',
+        '若你在过去 10 秒内重度晕眩目标，击中时施加熔金',
+        '不受点燃影响',
+      ].join('\n'),
+    ],
+    [
+      'Goldshaper TW', 'Goldshaper', 'Construct Hammer', 1, 8,
+      [
+        '稀有度: 傳奇', '塑金者', '建造錘', '--------',
+        '重擊技能有25%機率創造碎裂地面 (implicit)', '--------',
+        '增加(125—150)%物理傷害',
+        '攻擊獲得等同於(10—20)%傷害的額外物理傷害',
+        '攻擊獲得等同於傷害(10—20)%的額外火焰傷害',
+        '+300護甲值',
+        '+(30—40)%火焰抗性',
+        '增加(40—50)%暈眩累積',
+        '若你在過去10秒內對一名目標造成沉重暈眩，擊中時施加熔金',
+        '你不受點燃影響',
+      ].join('\n'),
+    ],
+    [
+      'Gatecrasher CN', 'Gatecrasher', 'Sturdy Crossbow', 1, 5,
+      [
+        '稀有度: 传奇', '破门者', '坚固战弩', '--------',
+        '获得技能: 等级 4 动能过载 (implicit)', '--------',
+        '附加 1 - (41—52) 物理伤害',
+        '装填速度提高 (7—14)%',
+        '额外装填一支弩箭',
+        '格挡几率 +25%',
+        '击中造成的物理伤害也会作用于感电几率',
+      ].join('\n'),
+    ],
+    [
+      'Gatecrasher TW', 'Gatecrasher', 'Sturdy Crossbow', 1, 5,
+      [
+        '稀有度: 傳奇', '破門者', '堅固十字弓', '--------',
+        '賦予技能: 等級 4 動能過載 (implicit)', '--------',
+        '附加1至(41—52)物理傷害',
+        '增加(7—14)%裝填速度',
+        '裝填額外1發弩箭',
+        '+25%至格擋率',
+        '擊中的物理傷害也會貢獻至感電機率',
+      ].join('\n'),
+    ],
+    [
+      "Zalatl's Ire CN", "Zalatl's Ire", 'Condemned Talisman', 2, 11,
+      [
+        '稀有度: 传奇', '扎拉迪之怒', '罪孽魔符', '--------',
+        '获得技能: 等级 14 风暴猎袭 (implicit)',
+        '你的印记技能效果提高 (10—20)% (implicit)', '--------',
+        '附加 (1—7) - (931—1117) 闪电伤害',
+        '攻击速度提高 (11—18)%',
+        '击中造成的闪电伤害作用于触电积蓄',
+        '你的技能会将被触电的目标视作同时被冻结',
+        '可以消耗目标身上的触电，并视为消耗冻结',
+        '狼人和冰霜碎片技能 100% 的伤害转化为闪电伤害',
+        '击中造成的闪电伤害作用于冻结积蓄，而非感电几率',
+        '技能的完美时机窗口延长 (1—100)%',
+        '敌人被冻结时，获得等同于 (1—100)% 伤害的额外闪电伤害',
+        '获得等同于(1—50)%伤害的额外闪电伤害',
+        '击中时有 (1—100)% 的几率施加曝露',
+      ].join('\n'),
+    ],
+    [
+      "Zalatl's Ire TW", "Zalatl's Ire", 'Condemned Talisman', 2, 11,
+      [
+        '稀有度: 傳奇', '札爾特之怒', '譴責魔符', '--------',
+        '賦予技能: 等級 14 風暴狩獵 (implicit)',
+        '增加(10—20)%你的印記技能效果 (implicit)', '--------',
+        '附加(1—7)至(931—1117)閃電傷害',
+        '增加(11—18)%攻擊速度',
+        '擊中造成的閃電傷害會貢獻至觸電累積',
+        '你的技能會使你的技能會將感電目標視同時處於冰凍狀態',
+        '可將目標身上的感電視為冰凍消耗',
+        '狼人和冰霜碎片技能所造成傷害的100%會轉換為閃電傷害',
+        '擊中的閃電傷害貢獻至冰凍累積，而非感電機率',
+        '技能有(1—100)%更長的完美時機空檔',
+        '對冰凍目標獲得等同於(1—100)%傷害的額外閃電傷害',
+        '獲得等同於傷害(1—50)%的額外閃電傷害',
+        '擊中時有(1—100)%機率造成閃電曝曬',
+      ].join('\n'),
+    ],
+  ])('parses full PoE2DB em-dash paste for %s with zero unparsed mods', (_label, expName, expBase, impCount, expCount, rawText) => {
+    const item = parseItemText(rawText, undefined, 'poe2');
+    expect(item).not.toBeNull();
+    expect(item!.name).toBe(expName);
+    expect(item!.baseName).toBe(expBase);
+    expect(item!.implicits).toHaveLength(impCount);
+    expect(item!.explicits).toHaveLength(expCount);
+    for (const line of [...item!.implicits, ...item!.explicits]) {
+      expect(line).not.toMatch(/[\u4e00-\u9fff—–]/);
+      if (!/^Grants Skill:/i.test(line)) {
+        expect(parse(line).length, line).toBeGreaterThan(0);
+      }
+    }
   });
 });

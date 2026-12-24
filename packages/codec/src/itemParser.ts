@@ -15,7 +15,13 @@ import {
   getPoe2RunesData, isPoe2RenamedOldBase, getBaseItemStats, getUniquesForGame, listBaseItemsForGame,
   lookupUniqueNameEnFromZh, resolveBaseItemName, resolvePoe2RuneNameToEn,
 } from '@webpob/data';
-import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
+import {
+  normalizeNumericRangeSeparators,
+  normalizeStatLineToEn,
+  normalizeStatLineToPoe2En,
+  toSimplifiedZh,
+  UNSCALABLE_VALUE_SUFFIX,
+} from '@webpob/i18n';
 import {
   extractModRanges,
   interpolateModRanges,
@@ -1448,7 +1454,8 @@ export function parseItemText(
     //   (unless `{unscalable}`).
     // - Catalyst scaling strictly requires inline PoB `{tags:...}` / `{prefix}` / `{suffix}`
     //   (never rescaling already-baked in-game clipboard copies or advanced copy headers).
-    const hasExplicitRange = /\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/.test(rawLine);
+    const normalizedRangeLine = normalizeNumericRangeSeparators(rawLine);
+    const hasExplicitRange = /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/.test(normalizedRangeLine);
     const corruptedRangeMatch = rawLine.match(/\{corruptedRange:([+-]?\d+(?:\.\d+)?)\}/i);
     const corruptedRangeScalar = corruptedRangeMatch ? Number(corruptedRangeMatch[1]) : undefined;
     const applyCorruptedScale =
@@ -1475,8 +1482,8 @@ export function parseItemText(
             ? modRangeOverride
             : [0.5];
       let rangeIdx = 0;
-      const preScaled = rawLine.replace(
-        /([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g,
+      const preScaled = normalizedRangeLine.replace(
+        /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g,
         (_full, sign: string, minStr: string, maxStr: string) => {
           const r = ranges[rangeIdx] ?? ranges[0] ?? 0.5;
           rangeIdx++;

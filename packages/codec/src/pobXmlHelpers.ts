@@ -1,5 +1,5 @@
 import type { GameId, PassiveTreeData, WeaponSetId } from '@webpob/core';
-import { stripRolledValueRanges } from '@webpob/i18n';
+import { normalizeNumericRangeSeparators, stripRolledValueRanges } from '@webpob/i18n';
 
 export function escapeXml(str: string): string {
   return str
@@ -674,7 +674,7 @@ function formatInterpolatedNumber(value: number, decimals: number): string {
  * MUST be invoked BEFORE stripping `{...}` tags.
  */
 export function interpolateModRanges(line: string, rangeValues?: number | number[]): string {
-  let processed = stripRolledValueRanges(line);
+  let processed = normalizeNumericRangeSeparators(stripRolledValueRanges(line));
 
   // Strip non-numeric advanced copy enum ranges like `Fire(Fire-Cold)` -> `Fire`
   processed = processed.replace(
@@ -694,7 +694,7 @@ export function interpolateModRanges(line: string, rangeValues?: number | number
 
   let rangeIdx = 0;
   processed = processed.replace(
-    /([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g,
+    /([+-]?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g,
     (_full, sign: string, minStr: string, maxStr: string) => {
       const r = ranges[rangeIdx] ?? ranges[0] ?? 0.5;
       rangeIdx++;

@@ -4369,9 +4369,14 @@ const EN_TO_ZH_RULES: EnToZhRule[] = [
 
 export const UNSCALABLE_VALUE_SUFFIX = /\s*[—–-]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值|数值不可调整|數值不可調整)\s*$/i;
 
+/** Normalize Unicode dash separators inside parenthesized numeric ranges like `(10—20)` or `(-20–-10)` to ASCII `-`. */
+export function normalizeNumericRangeSeparators(line: string): string {
+  return line.replace(/\(([+-]?\d+(?:\.\d+)?)\s*[–—]\s*([+-]?\d+(?:\.\d+)?)\)/g, '($1-$2)');
+}
+
 /** Advanced clipboard text shows the actual roll before the possible range. */
 export function stripRolledValueRanges(line: string): string {
-  return line.replace(/(-?\d+(?:\.\d+)?)[^\S\r\n]*\(-?\d+(?:\.\d+)?(?:[-–—]-?\d+(?:\.\d+)?)?\)/g, '$1');
+  return line.replace(/([+-]?\d+(?:\.\d+)?)[^\S\r\n]*\([+-]?\d+(?:\.\d+)?(?:\s*[-–—]\s*[+-]?\d+(?:\.\d+)?)?\)/g, '$1');
 }
 
 /**
@@ -4384,14 +4389,17 @@ export function interpolatePobRanges(rawLine: string): string {
   const ratio = rangeTag ? Math.min(1, Math.max(0, Number(rangeTag[1]))) : 0.5;
   const effectiveRatio = Number.isFinite(ratio) ? ratio : 0.5;
 
-  return stripRolledValueRanges(rawLine).replace(/\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g, (_all, minStr: string, maxStr: string) => {
-    const mn = Number(minStr);
-    const mx = Number(maxStr);
-    if (!Number.isFinite(mn) || !Number.isFinite(mx)) return _all;
-    const isFloat = minStr.includes('.') || maxStr.includes('.');
-    const val = mn + (mx - mn) * effectiveRatio;
-    return isFloat ? String(Math.round(val * 10) / 10) : String(Math.round(val));
-  });
+  return normalizeNumericRangeSeparators(stripRolledValueRanges(rawLine)).replace(
+    /\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g,
+    (_all, minStr: string, maxStr: string) => {
+      const mn = Number(minStr);
+      const mx = Number(maxStr);
+      if (!Number.isFinite(mn) || !Number.isFinite(mx)) return _all;
+      const isFloat = minStr.includes('.') || maxStr.includes('.');
+      const val = mn + (mx - mn) * effectiveRatio;
+      return isFloat ? String(Math.round(val * 10) / 10) : String(Math.round(val));
+    },
+  );
 }
 
 /**
@@ -6130,7 +6138,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   // Preserve English keys embedded in PoE 2 / WeGame inline markup before stripping brackets:
   // e.g. "配置 [DeliriumAnoint_Paragon|典范]" -> "Allocates Paragon"
   // e.g. "[LegacyOfBismuth|灰岩] 继承" -> "Legacy of Bismuth"
-  const raw = rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '').trim();
+  const raw = normalizeNumericRangeSeparators(rawLine.replace(UNSCALABLE_VALUE_SUFFIX, '').trim());
   // Try independent lines before flattening a wrapped sentence.
   if (raw.includes('\n') && /[\u3400-\u9fff]/.test(raw)) {
     const lines = raw.split(/\r?\n/).map(line => normalizeStatLineToEn(line, game));

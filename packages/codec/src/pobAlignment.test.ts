@@ -235,6 +235,17 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
       );
       // Alt+Ctrl+C advanced copy preserves rolled value
       expect(interpolateModRanges('+32(25-35) to Strength')).toBe('+32 to Strength');
+      // PoE2DB Unicode em-dash / en-dash ranges preserve signed values and explicit rolls
+      expect(interpolateModRanges('-(12—6)% to amount of Damage Prevented by Deflection')).toBe(
+        '-9% to amount of Damage Prevented by Deflection',
+      );
+      expect(interpolateModRanges('+(30—40)% to Fire Resistance')).toBe('+35% to Fire Resistance');
+      expect(interpolateModRanges('{range:0}(-10–10)% increased Movement Speed')).toBe(
+        '{range:0}10% reduced Movement Speed',
+      );
+      expect(interpolateModRanges('+32(25—35) to Strength')).toBe('+32 to Strength');
+      expect(interpolateModRanges('-10(-12—-6)% to Chaos Resistance')).toBe('-10% to Chaos Resistance');
+      expect(interpolateModRanges('15(10 — 20)% increased Attack Speed')).toBe('15% increased Attack Speed');
     });
 
     it('filters inactive {variant:...} lines while preserving Implicits: N boundaries and <ModRange> indices', () => {

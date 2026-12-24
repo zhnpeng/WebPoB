@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { localizeStatLine, normalizeStatLineToEn } from './normalizer.js';
+import { interpolatePobRanges, localizeStatLine, normalizeStatLineToEn } from './normalizer.js';
 
 const data = new URL('../../../apps/web/public/data/', import.meta.url);
 const read = <T>(file: string): T => JSON.parse(readFileSync(new URL(file, data), 'utf8'));
@@ -179,5 +179,32 @@ describe('PoE 2 1.0.1 drop-enabled uniques', () => {
     ['擊中時有100%機率造成曝曬', '100% chance to inflict Exposure on Hit'],
   ])('normalizes PoE2DB CN/TW import line %s', (raw, expected) => {
     expect(normalizeStatLineToEn(raw, 'poe2')).toBe(expected);
+  });
+
+  it.each([
+    ['攻击获得等同于(10—20)%伤害的额外火焰伤害', 'Attacks Gain (10-20)% of Damage as Extra Fire Damage'],
+    ['攻击获得等同于(10–20)%伤害的额外物理伤害', 'Attacks Gain (10-20)% of Damage as Extra Physical Damage'],
+    ['火焰抗性 +(30—40)%', '+35% to Fire Resistance'],
+    ['附加 (1—7) - (931—1117) 闪电伤害', 'Adds 4 to 1024 Lightning Damage'],
+    ['技能的完美时机窗口延长 (1—100)%', 'Skills have a (1-100)% longer Perfect Timing window'],
+    ['敌人被冻结时，获得等同于 (1—100)% 伤害的额外闪电伤害', 'Gain (1-100)% of Damage as Extra Lightning Damage against Frozen targets'],
+    ['攻擊獲得等同於傷害(10—20)%的額外火焰傷害', 'Attacks Gain (10-20)% of Damage as Extra Fire Damage'],
+    ['技能有(1—100)%更長的完美時機空檔', 'Skills have a (1-100)% longer Perfect Timing window'],
+    ['+(30—40)%火焰抗性', '+35% to Fire Resistance'],
+    ['附加(1—7)至(931—1117)閃電傷害', 'Adds 4 to 1024 Lightning Damage'],
+    ['擊中時有(1—100)%機率造成閃電曝曬', '(1-100)% chance to inflict Lightning Exposure on Hit'],
+  ])('normalizes PoE2DB Unicode dash ranges for %s', (raw, expected) => {
+    expect(normalizeStatLineToEn(raw, 'poe2')).toBe(expected);
+  });
+
+  it('interpolates Unicode dash ranges while preserving signed values and explicit rolls', () => {
+    expect(interpolatePobRanges('-(12—6)% to amount of Damage Prevented by Deflection')).toBe(
+      '-9% to amount of Damage Prevented by Deflection',
+    );
+    expect(interpolatePobRanges('+(30—40)% to Fire Resistance')).toBe('+35% to Fire Resistance');
+    expect(interpolatePobRanges('{range:1}(-20–-10)% to Fire Resistance')).toBe('{range:1}-10% to Fire Resistance');
+    expect(interpolatePobRanges('+32(25—35) to Strength')).toBe('+32 to Strength');
+    expect(interpolatePobRanges('15(10—20)% increased Attack Speed')).toBe('15% increased Attack Speed');
+    expect(interpolatePobRanges('-10(-12—-6)% to Chaos Resistance')).toBe('-10% to Chaos Resistance');
   });
 });
