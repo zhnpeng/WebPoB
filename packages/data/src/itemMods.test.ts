@@ -57,28 +57,28 @@ describe('PoE 2 1.0 crafting data contracts', () => {
   it('preserves the complete base viewer snapshot and official Tencent labels', () => {
     const { bases, count } = readData<CompactBaseItemsPayload>('poe2-bases.json');
     const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-    expect(count).toBe(1831);
-    expect(Object.keys(bases)).toHaveLength(1831);
+    expect(count).toBe(1833);
+    expect(Object.keys(bases)).toHaveLength(1833);
     expect(Object.values(bases).every(base => Boolean(base.zh))).toBe(true);
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) => [name, base.zh]))))
-      .toBe('2a41724335bc077602179b79e0f9c41f28674a16be45cdea3f7a80b5fe3a065b');
+      .toBe('cbb6f33bb3dac9855bb1a0cbfae21eecf4a60d546c1bc5d05ffa8f1c6cfdb637');
     // v0.9.28 main stats, implicits, requirements, and viewer tags, with the two
     // specifically removed obsolete tags excluded from this regression snapshot.
     const fields = ['w', 'we', 'a', 'i', 'r', 'g'] as const;
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) =>
       [name, Object.fromEntries(fields.filter(key => key in base).map(key => [key, base[key]]))]))))
-      .toBe('0729f1b12f411b8a73f80cf1f3c8208bf403fa25b276e3f1ef8832f11a64f81a');
+      .toBe('f3a02420eb91896cc234f799a6bc4a3ea456eb01a101daa6a384a7c32bee5c59');
     expect(bases['Fists of Stone']!.i).toContain('per 2 player levels');
     for (const [name, tag] of [['Runeforged Studded Boots', 'maraketh_basetype'], ['Shrine Sceptre', 'lightning_implicit_skill']] as const) {
       expect(bases[name]!.g).not.toContain(tag);
       expect(bases[name]!.tg).not.toContain(tag);
     }
-    expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1814);
+    expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1816);
   });
 
-  it('keeps every numeric roll and strips client markup in all 3,823 trilingual mods', () => {
+  it('keeps every numeric roll and strips client markup in all 3,831 trilingual mods', () => {
     const { mods, essences } = readData<CompactItemModsPayload>('poe2-item-mods.json');
-    expect(mods).toHaveLength(3823);
+    expect(mods).toHaveLength(3831);
     const modIds = new Set(mods.map(m => m.id));
     for (const ess of essences) {
       for (const [cls, modId] of Object.entries(ess.mods)) {
@@ -105,23 +105,23 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     for (const key of ['s', 'sz', 'stw'] as const) expect(shield[key]?.[1]).toContain('(8-15)%');
   });
 
-  it('retains all 70 live Bloodforged suffixes including disabled and zero-valued rows', () => {
+  it('retains all 74 live Bloodforged suffixes including disabled and zero-valued rows', () => {
     const payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
     const blood = payload.mods.filter(mod => modBelongsToPool(mod, 'bloodforged'));
-    expect(blood).toHaveLength(70);
-    expect(payload.counts.bloodforged).toBe(70);
+    expect(blood).toHaveLength(74);
+    expect(payload.counts.bloodforged).toBe(74);
     expect(blood.every(mod => mod.id.startsWith('Conquerors') && mod.t === 'S' && mod.lv === 65 && mod.g && mod.wk?.length)).toBe(true);
     expect(blood.filter(mod => Object.keys(mod.w).length === 0)).toHaveLength(3);
     for (const mod of blood) expect(mod.w).toEqual(Object.fromEntries(mod.wk!.filter(([, weight]) => weight > 0)));
-    // Snapshot the Dec 15 live table's complete ID/level/ordered-weight projection.
+    // Snapshot the 1.0.1 live table's complete ID/level/ordered-weight projection.
     // This catches row replacement or lost exclusions even when counts agree.
     expect(createHash('sha256').update(JSON.stringify(blood.map(mod => ({ id: mod.id, lv: mod.lv, wk: mod.wk })))).digest('hex'))
-      .toBe('ac5099c7af985401c105bf7a87fc6b5ff49294b35f054dc42e4840e1a66a4981');
+      .toBe('135c010cccb85130332291c9d506ba9c6e5685b0abb14d2693c4d9ff2cc72d24');
     const get = (id: string) => blood.find(mod => mod.id === id)!;
     expect(get('ConquerorsMarakethRingReservationEfficiency1').s).toEqual(['(5-10)% increased Reservation Efficiency of Skills']);
     expect(get('ConquerorsMeleeStrikesSplash1').s).toEqual(['Strikes deal Splash Damage']);
     expect(get('ConquerorsGlovesBlindEffect1').s).toEqual(['(40-50)% increased Blind Effect']);
-    expect(get('ConquerorsSceptreAlliesGainRage1').s.join(' ')).toContain('0 Rage per second');
+    expect(get('ConquerorsSceptreAlliesGainRage1').s.join(' ')).toContain('3 Rage per second');
     expect(get('ConquerorsAmuletOpeningStrikeLeech1').s.join(' ')).toContain('1%');
     expect(get('ConquerorsGlovesApplyHauntedOnBlind1').s.join(' ')).toContain('6 seconds');
     expect(get('ConquerorsBowPoisonOnHit1').s.join(' ')).toContain('Always Poison');
@@ -199,7 +199,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
   it('exposes current base crafting metadata without losing viewer fields', () => {
     const bases = readData<CompactBaseItemsPayload>('poe2-bases.json');
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
-    expect(bases.count).toBe(1831);
+    expect(bases.count).toBe(1833);
     expect(Object.keys(meta.extraBases ?? {})).toHaveLength(18);
     registerBaseItems(bases);
     const trap = getBaseItemStats('Basket Trap', 0, 'poe2')!;
@@ -231,8 +231,8 @@ describe('PoE 2 1.0 crafting data contracts', () => {
 
   it('retains empirical slot weights and complete trilingual crafting catalogs', () => {
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
-    expect(meta.patchTarget).toBe('1.0');
-    expect(Object.keys(meta.modWeights ?? {})).toHaveLength(1320);
+    expect(meta.patchTarget).toBe('1.0.1');
+    expect(Object.keys(meta.modWeights ?? {})).toHaveLength(1322);
     expect(meta.modWeights?.AddedColdDamage1).toBe(500);
     expect(Object.values(meta.modWeights ?? {}).some(weight => typeof weight === 'object')).toBe(true);
     expect(Object.keys(meta.familyWeights)).toHaveLength(62);
@@ -258,10 +258,10 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     ) as CompactItemModsPayload;
 
     expect(payload.game).toBe('poe2');
-    expect(payload.mods).toHaveLength(3823);
-    expect(payload.counts.item).toBe(2621);
+    expect(payload.mods).toHaveLength(3831);
+    expect(payload.counts.item).toBe(2623);
     expect(payload.counts.alloy).toBe(51);
-    expect(payload.essences).toHaveLength(82);
+    expect(payload.essences).toHaveLength(84);
 
     const registered = registerItemMods(payload);
     expect(registered).toBe(payload.mods.length);

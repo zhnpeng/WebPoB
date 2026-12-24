@@ -72,8 +72,8 @@ function chargedSetupDb(build: Build) {
 
 describe('PoE 2 Charged Staff Quarterstaff attack scope (#2603)', () => {
   it('scopes both Lightning endpoints in the top-level export and every exported level, leaving duration global', () => {
-    expect(poe2Gems.count).toBe(1366);
-    expect(poe2Gems.gems).toHaveLength(1366);
+    expect(poe2Gems.count).toBe(1368);
+    expect(poe2Gems.gems).toHaveLength(1368);
     const charged = poe2Gems.gems.find(gem => gem.id === 'poe2_chargedstaff')!;
     const levels = [charged, ...Object.values(charged.ls!)];
     for (const level of levels) {

@@ -42,7 +42,7 @@ function modsAt(id: string, level = 20) {
 describe('PoE 2 gem contract', () => {
   it('keeps compact encoding, unique IDs, the previous tree catalog and localized names', () => {
     expect(JSON.stringify(payload) === raw).toBe(true);
-    expect(payload.count).toBe(1366);
+    expect(payload.count).toBe(1368);
     expect(compact.size).toBe(payload.count);
     expect(hydrated).toHaveLength(payload.count);
     expect(payload.pre1Gems?.map(g => g.id)).toEqual(['poe2_ascendancypoisonousconcoction']);

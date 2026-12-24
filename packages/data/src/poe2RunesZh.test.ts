@@ -47,21 +47,21 @@ describe('official 1.0 rune names', () => {
 
 describe('full PoE 2 augment contract', () => {
   const names = Object.keys(JSON.parse(fs.readFileSync(runesJsonPath, 'utf8')).runes);
-  it('covers all 319 canonical dataset entries', () => expect(names).toHaveLength(319));
-  it('preserves clean Traditional Chinese display for all 319 augments without 守咒/庇咒/回複 corruption', () => {
+  it('covers all 320 canonical dataset entries', () => expect(names).toHaveLength(320));
+  it('preserves clean Traditional Chinese display for all 320 augments without 守咒/庇咒/回複 corruption', () => {
     const traditional = Object.fromEntries([...names].sort().map(name => [name, getLocalizedPoe2RuneName(name, 'zh-TW')]));
     expect(traditional['Emergent Protection']).toBe('湧現守護符文');
     expect(traditional['Warding Rune of Protection']).toBe('結界庇護符文');
     expect(traditional['Rune of Culmination']).toBe('巔峰符文');
     expect(Object.values(traditional).some((label) => /守咒符文|庇咒符文|回複|恢複/.test(label))).toBe(false);
     expect(createHash('sha256').update(JSON.stringify(traditional)).digest('hex'))
-      .toBe('e7b5fbae3eb5ba19da361d99c9206b043372e2d38f541dc4bbcd325c35fda905');
+      .toBe('b7c7858ba169050099b9e0ce39c03a294ccbb128eb98b0a0a6c4f36b732fc6c6');
   });
   it('pins all official Tencent CN labels and displays and reverse-parses every catalog entry', () => {
     const official = Object.fromEntries(names.sort().map(name => [name, POE2_RUNE_ZH_CN_NAMES[name]]));
-    // Digest of the independently verified 1.0 Tencent CN catalog, sorted by English name.
+    // Digest of the independently verified 1.0.1 CN catalog, sorted by English name.
     expect(createHash('sha256').update(JSON.stringify(official)).digest('hex'))
-      .toBe('540281cfa3cc623042eed67d764c3307ca205feea405cb00653ca2079491a3d1');
+      .toBe('0ecff75e6efee8074d47c9f4b1c355cccb1ae748a12a0cc4f0f9baca69408a34');
     for (const [name, zh] of Object.entries(official)) {
       const canonical = name.replace('Mjolner', 'Mjölner').replace('Horns of Bynden', 'Horns of Brynden');
       expect(getLocalizedPoe2RuneName(name, 'zh-CN'), name).toBe(zh);
@@ -101,8 +101,9 @@ describe('full PoE 2 augment contract', () => {
   });
 });
 
-describe('resolvePoe2RuneNameToEn (F9 complete CN/TW/suffix coverage for all 35 PoE 2 Idols)', () => {
+describe('resolvePoe2RuneNameToEn (F9 complete CN/TW/suffix coverage for all 36 PoE 2 Idols)', () => {
   const ALL_35_IDOL_CASES: ReadonlyArray<{ en: string; cn: string; tw: string; shenxiang: string }> = [
+    { en: 'Bat Idol', cn: '蝙蝠雕像', tw: '蝙蝠魔偶', shenxiang: '蝙蝠神像' },
     { en: 'Bear Idol', cn: '巨熊雕像', tw: '巨熊雕像', shenxiang: '巨熊神像' },
     { en: 'Boar Idol', cn: '野猪雕像', tw: '野豬雕像', shenxiang: '野豬神像' },
     { en: 'Carved Cunning', cn: '雕琢诡诈', tw: '雕琢詭詐', shenxiang: '雕琢詭詐' },

@@ -100,9 +100,9 @@ describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
     }
   });
 
-  it.each(['en', 'zh-CN', 'zh-TW'] as const)('round-trips every one of the 319 catalog names and effects in %s', (locale) => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('round-trips every one of the 320 catalog names and effects in %s', (locale) => {
     const names = Object.keys(poe2RunesDataset.runes!);
-    expect(names).toHaveLength(319);
+    expect(names).toHaveLength(320);
     const slots = ['Body Armour', 'Helmet', 'Gloves', 'Boots', 'Weapon 1', 'Weapon 2'];
     const bases = ['Synthetic Armour', 'Wand', 'Staff', 'Sceptre', 'Shield', 'Buckler', 'Focus', 'Bow', 'Crossbow', 'Quarterstaff', 'Spear', 'Talisman', 'Flail', 'One Hand Mace', 'Two Hand Mace', 'One Hand Sword', 'Two Hand Sword', 'Dagger', 'Trap'];
     for (const name of names) {

@@ -179,11 +179,15 @@ describe('PoE 2 Well of Souls combined reveals (#54)', () => {
     let state = applyCraftAction(rare('Gold Ring'), { kind: 'bone', id: 'PreservedCollarbone' },
       ['OmenofPutrefaction'], ctx, rng).nextState;
     expect(state.corrupted).toBe(true);
+    let pickedDesecrated = false;
     for (let i = 0; i < 6; i++) {
       const reveal = applyCraftAction(state, { kind: 'reveal' }, [], ctx, rng);
       const choices = reveal.nextState.pendingDesecration!.revealedChoices!;
       expect(new Set(choices.map((a) => a.group)).size).toBe(3);
-      state = applyCraftAction(reveal.nextState, { kind: 'pick_reveal', choiceIndex: 0 }, [], ctx, rng).nextState;
+      const desecratedIdx = !pickedDesecrated ? choices.findIndex((a) => a.pool === 'desecrated') : -1;
+      const choiceIndex = desecratedIdx >= 0 ? desecratedIdx : 0;
+      if (choices[choiceIndex]!.pool === 'desecrated') pickedDesecrated = true;
+      state = applyCraftAction(reveal.nextState, { kind: 'pick_reveal', choiceIndex }, [], ctx, rng).nextState;
     }
     const affixes = [...state.prefixes, ...state.suffixes];
     expect(new Set(affixes.map((a) => a.group)).size).toBe(6);

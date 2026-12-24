@@ -33,11 +33,11 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes playable PoE 2 1.0 active & support gems with clean trilingual names and zero DNT/WIP leaks', () => {
     const hydrated = registerGemsData('poe2', gemsPayload);
-    expect(hydrated.length).toBe(1366);
+    expect(hydrated.length).toBe(1368);
 
     expect(hydrated.some(gem => gem.id === 'poe2_removedskill')).toBe(false);
     const added = gemsPayload.gems.slice(986);
-    expect(added).toHaveLength(380);
+    expect(added).toHaveLength(382);
     expect(new Set(added.map(gem => gem.color))).toEqual(new Set(['red', 'green', 'blue', 'white']));
     for (const gem of added) {
       expect(Array.isArray(gem.cls), gem.id).toBe(true);
@@ -172,7 +172,7 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes PoE 2 1.0 Swords, Daggers, and Trap Tools with 100% zh-CN coverage and slot equippability', () => {
     registerBaseItems(basesPayload);
-    expect(Object.keys(basesPayload.bases).length).toBe(1831);
+    expect(Object.keys(basesPayload.bases).length).toBe(1833);
 
     const checks: Array<[string, string, 'Weapon 1' | 'Weapon 2']> = [
       ['Kopis', 'One Hand Sword', 'Weapon 1'],
@@ -202,7 +202,7 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes PoE 2 1.0 Runes and Legacy Soul Cores with rendered English lines and TW overlay', () => {
     const runes = runesPayload.runes ?? {};
-    expect(Object.keys(runes).length).toBe(319);
+    expect(Object.keys(runes).length).toBe(320);
     for (const runeName of [
       'Rune of Liberation',
       'Ancient Rune of Blades',

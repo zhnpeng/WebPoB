@@ -17,10 +17,10 @@ describe('PoE 2 1.0 Sync 47 gem data contract (baseFlags inference #2750)', () =
   const hydrated = registerGemsData('poe2', payload);
   const hydratedById = new Map(hydrated.map((g) => [g.id, g]));
 
-  it('preserves exact 1,366 catalog count, pre1Gems, and hydrates cleanly', () => {
-    expect(payload.count).toBe(1366);
-    expect(payload.gems).toHaveLength(1366);
-    expect(hydrated).toHaveLength(1366);
+  it('preserves exact 1,368 catalog count, pre1Gems, and hydrates cleanly', () => {
+    expect(payload.count).toBe(1368);
+    expect(payload.gems).toHaveLength(1368);
+    expect(hydrated).toHaveLength(1368);
     expect(payload.pre1Gems).toHaveLength(1);
     expect(payload.pre1Gems?.[0]?.id).toBe('poe2_ascendancypoisonousconcoction');
   });

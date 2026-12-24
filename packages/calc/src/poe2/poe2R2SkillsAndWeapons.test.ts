@@ -442,7 +442,7 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
         expect(canSupportActiveSkill(multitrap, gemByNameOrId(trapName)), trapName).toBe(true);
         const before = calculateBuild(makeBuild(trapName, 'Basket Trap')).offence;
         const after = calculateBuild(makeBuild(trapName, 'Basket Trap', ['Multitrap'])).offence;
-        expect(after.averageHit).toBeCloseTo(before.averageHit * 0.7, 1);
+        expect(after.averageHit).toBeCloseTo(before.averageHit * 0.8, 1);
       }
 
       // Negative controls: utility skills with trap tag and non-trap skills remain rejected

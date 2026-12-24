@@ -25,7 +25,7 @@ export const POE2_RUNE_ZH_CN_NAMES: Readonly<Record<string, string>> = {
   "Atziri's Soul Core of Devotion": "阿兹里的奉献灵核",
   "Atziri's Soul Core of Inoculation": "阿兹里的免疫灵核",
   "Atziri's Soul Core of Vitality": "阿兹里的活力灵核",
-  "Bat Idol": "蝙蝠神像",
+  "Bat Idol": "蝙蝠雕像",
   "Bear Idol": "巨熊雕像",
   "Betrayal of Aldur": "奥杜尔之背叛",
   "Boar Idol": "野猪雕像",
@@ -494,7 +494,7 @@ export const POE2_IDOL_ZH_TO_EN: Readonly<Record<string, string>> = {
   ...POE2_LEGACY_CN_ALIASES,
   ...Object.fromEntries(Object.entries(POE2_LEGACY_RUNE_LABELS).flatMap(([en, labels]) =>
     [en, ...Object.values(labels)].map(alias => [alias, canonicalLegacyName(en)]))),
-  '蝙蝠雕像': 'Bat Idol',
+  '蝙蝠神像': 'Bat Idol',
   '蝙蝠魔偶': 'Bat Idol',
   '巨熊雕像': 'Bear Idol',
   '野猪雕像': 'Boar Idol',

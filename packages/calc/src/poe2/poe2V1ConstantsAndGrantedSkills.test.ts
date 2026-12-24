@@ -209,7 +209,7 @@ describe('PoE 2 1.0.1.1.2 catalog', () => {
       boots: { type: 'Idol', levelReq: 50, lines: [expect.stringContaining('Drop Blood Ground')] },
       sceptre: { type: 'Idol', levelReq: 50, lines: [expect.stringContaining('Minions Leech 8%')] },
     });
-    expect(POE2_RUNE_ZH_CN_NAMES['Bat Idol']).toBe('蝙蝠神像');
+    expect(POE2_RUNE_ZH_CN_NAMES['Bat Idol']).toBe('蝙蝠雕像');
     expect(tw.bases['Bat Idol']).toBe('蝙蝠魔偶');
     for (const name of ['蝙蝠神像', '蝙蝠魔偶', '蝙蝠雕像']) expect(resolvePoe2RuneNameToEn(name)).toBe('Bat Idol');
   });
@@ -240,6 +240,16 @@ describe('PoE 2 1.0.1.1.2 catalog', () => {
     expect(gem("Queen's Procession").cmods).toEqual([
       { n: 'AreaOfEffectRadius', t: 'BASE', v: 3.5 }, { n: 'StunBuildup', t: 'MORE', v: 300 },
     ]);
+    for (const [name, expectedLv20Mc] of [
+      ['Fragmentation Rounds', 42],
+      ['Ice Shards', 6],
+      ['Rapid Shot', 5],
+      ['Galvanic Rounds', 7],
+      ['Armour Piercing Rounds', 7],
+      ['Shockburst Shards', 35],
+    ] as const) {
+      expect(gem(name).mc, `${name} Lv20 mc`).toBe(expectedLv20Mc);
+    }
   });
 });
 
