@@ -1805,6 +1805,19 @@ export function analyzeConfigRelevance(
   });
 
   pushControl({
+    id: 'conditionUsedGlorySkillInPast20Sec',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Used a Glory Skill in the past 20s',
+    labelZhCn: '过去 20 秒内使用过需要荣耀的技能',
+    labelZhTw: '過去 20 秒內使用過需要榮耀的技能',
+    keywords: ['glory', 'craving slaughter', 'rage', '荣耀', '榮耀', '杀戮之渴', '殺戮之渴'],
+    mechanicallyRelevant: build.game === 'poe2' &&
+      /requires glory in the past 20 seconds|需要荣耀的技能|需要榮耀的技能|craving slaughter|杀戮之渴|殺戮之渴/i.test(sig.corpus),
+    isCustomized: Boolean(cfg.conditionUsedGlorySkillInPast20Sec || raw.conditionUsedGlorySkillInPast20Sec),
+  });
+
+  pushControl({
     id: 'enemyDistance',
     section: 'buffsAndAilments',
     labelEn: 'Projectile / Enemy Distance',

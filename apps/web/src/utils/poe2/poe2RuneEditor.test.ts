@@ -693,7 +693,9 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
         expect(keys).toContain('weapon');
         expect(keys).not.toContain('armour');
         if (base.t!.includes('Sword')) expect(keys).toContain('sword');
-        expect(getPoe2RuneSocketCapacity(slot, item)).toEqual(base.t === 'Two Hand Sword' || base.t === 'Trap'
+        expect(getPoe2RuneSocketCapacity(slot, item)).toEqual(base.jsk
+          ? { currentSockets: 1, maxSockets: 1 }
+          : base.t === 'Two Hand Sword' || base.t === 'Trap'
           ? { currentSockets: 2, maxSockets: 3 } : { currentSockets: 1, maxSockets: 2 });
       }
     }

@@ -23,7 +23,6 @@ import { plannerText } from './PlannerDialog';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
 import { getDisplayItemModEntries, type Build, type GameId, type Locale, type PassiveTreeData, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
-  getBaseItemStats,
   getGemsForGame,
   getRuleset,
   getTreeForGame,
@@ -67,6 +66,7 @@ import {
   matchesUniqueLibrarySearch,
   validatePoe2OffHandSlot,
 } from '../utils/itemSlotRules';
+import { getDisabledPoe2Flasks, naturalPoe2FlaskSlot, resolvePoe2FlaskSlot } from '../utils/poe2/poe2FlaskSlots';
 import { detectParentItemSubSockets, type ItemSubSocketInfo } from '../utils/itemSubSockets';
 import {
   getEquipmentSlotGroupLabel,
@@ -429,6 +429,7 @@ export function ItemsTab() {
 
   const disabledSlots = useMemo<Partial<Record<EquipmentSlotId, string>>>(() => ({
     ...getDisabledPoe2OffHands(build, locale),
+    ...getDisabledPoe2Flasks(build, locale),
     ...(blockedOffhand ? { 'Squire Weapon 2': uiText(locale,
       '侍从正使用双手武器', 'Squire is using a two-handed weapon', '侍從正使用雙手武器') } : {}),
     ...(cantUseBodyArmour ? { 'Body Armour': uiText(locale, '祭礼之雨已禁用', 'Disabled by Bringer of Rain', '祭禮之雨已禁用') } : {}),
@@ -545,16 +546,7 @@ export function ItemsTab() {
     }
     if (itemSlotType === 'Flask 1' || itemSlotType === 'Flask 2') {
       if (build.game === 'poe2') {
-        const base = getBaseItemStats(item.baseName, 0, 'poe2');
-        const tags = base?.tags ?? base?.craftTags;
-        const hint = `${item.baseName} ${item.baseNameZh ?? ''} ${item.baseNameZhTw ?? ''} ${item.name}`;
-        if (base?.subType === 'Mana' || tags?.includes('mana_flask') || /\b(?:Anemic|Mana)\s+Flask\b|魔力药剂|魔力藥劑|贫血药剂|貧血藥劑/i.test(hint)) {
-          return 'Flask 2';
-        }
-        if (base?.subType === 'Life' || tags?.includes('life_flask') || /\bLife\s+Flask\b|生命药剂|生命藥劑/i.test(hint)) {
-          return 'Flask 1';
-        }
-        return preferredSlot === 'Flask 2' ? 'Flask 2' : 'Flask 1';
+        return resolvePoe2FlaskSlot(build, naturalPoe2FlaskSlot(item), preferredSlot);
       }
       if (preferredSlot.startsWith('Flask ')) return preferredSlot;
       return itemSlotType;
@@ -766,7 +758,8 @@ export function ItemsTab() {
     if (rejectInvalidOffHand(item, targetSlot)) return;
     addItem(item, targetSlot);
     equipItem(targetSlot, item.id);
-    if ((targetSlot.startsWith('Flask ') || targetSlot.startsWith('Charm ')) && !build.activeFlaskSlots?.[targetSlot]) {
+    // addItem already activates flasks. Only charms need a separate toggle.
+    if (targetSlot.startsWith('Charm ') && !build.activeFlaskSlots?.[targetSlot]) {
       toggleFlaskActive(targetSlot);
     }
     setSelectedSlot(targetSlot);
@@ -826,7 +819,7 @@ export function ItemsTab() {
       if (list.length > 0) map.set(slot, list);
     }
     return map;
-  }, [equipmentSlots, build]);
+  }, [equipmentSlots, build, treeRevision]);
 
   const activeSubSocket = useMemo<ItemSubSocketInfo | null>(() => {
     if (!selectedSubSocketKey) return null;
@@ -910,7 +903,7 @@ export function ItemsTab() {
   );
   const equippedCount = trackedSlots.filter((slot) => {
     if (slot.startsWith('Flask ') || slot.startsWith('Charm ')) {
-      return Boolean(build.equipped[slot]) && Boolean(build.activeFlaskSlots?.[slot]);
+      return !disabledSlots[slot] && Boolean(build.equipped[slot]) && Boolean(build.activeFlaskSlots?.[slot]);
     }
     return Boolean(build.equipped[slot]);
   }).length;
@@ -1139,7 +1132,7 @@ export function ItemsTab() {
                       {disabledReason && (
                         <span
                           data-testid={`equipment-slot-disabled-${slot}`}
-                          className="px-1.5 py-0.2 rounded text-[10px] bg-rose-500/15 border border-rose-500/40 text-rose-300"
+                          className="min-w-0 max-w-full [overflow-wrap:anywhere] px-1.5 py-0.2 rounded text-[10px] bg-rose-500/15 border border-rose-500/40 text-rose-300"
                         >
                           {disabledReason}
                         </span>
@@ -1190,7 +1183,7 @@ export function ItemsTab() {
                         <GitCompareArrows className="w-3 h-3" />
                         {uiText(locale, '对比 / 编辑', 'Compare / Edit')}
                       </button>}
-                      {slot.startsWith('Flask ') && (
+                      {slot.startsWith('Flask ') && !disabledReason && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1511,7 +1504,7 @@ export function ItemsTab() {
                         onClick={() => equipFromStash(item, pair[hand])}>
                         {hand === 'main' ? uiText(locale, '主手', 'Main', '主手') : uiText(locale, '副手', 'Off', '副手')}
                       </button>
-                    )) : <button type="button" title={getSlotLabel(locale, playerSlot)} disabled={!!disabledSlots[playerSlot]}
+                    )) : <button type="button" title={getSlotLabel(locale, playerSlot)} disabled={!!disabledSlots[playerSlot] && !playerSlot.startsWith('Flask ')}
                       className="rounded bg-sky-500/15 px-2 py-1 text-sky-200 disabled:opacity-40"
                       onClick={() => equipFromStash(item, playerSlot)}>
                       {uiText(locale, '装备给角色', 'Equip to Player', '裝備給角色')}
@@ -2114,7 +2107,7 @@ export function ItemsTab() {
                   key={ss.slotKey}
                   type="button"
                   onClick={() => setSelectedSubSocketKey(ss.slotKey)}
-                  className="px-2 py-0.5 rounded text-[11px] bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 cursor-pointer"
+                  className="min-w-0 max-w-full [overflow-wrap:anywhere] px-2 py-0.5 rounded text-[11px] bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 cursor-pointer"
                 >
                   {getSlotLabel(locale, ss.slotKey)}
                   {ss.equippedItem ? ` · ${displayName(ss.equippedItem)}` : ''}
@@ -2238,19 +2231,18 @@ export function ItemsTab() {
                         type="button"
                         onClick={() => {
                           const fresh = instantiateUniqueItem(build.game, rec.unique);
-                          if (rejectInvalidOffHand(fresh, selectedSlot)) return;
-                          addItem(fresh, selectedSlot);
-                          equipItem(selectedSlot, fresh.id);
-                          if (selectedSlot.startsWith('Flask ') && !build.activeFlaskSlots?.[selectedSlot]) {
-                            toggleFlaskActive(selectedSlot);
-                          }
+                          const target = selectedSlot.startsWith('Flask ') ? resolveTargetEquipSlot(fresh, selectedSlot) : selectedSlot;
+                          if (rejectInvalidOffHand(fresh, target)) return;
+                          addItem(fresh, target);
+                          equipItem(target, fresh.id);
+                          setSelectedSlot(target);
                           const freshName = resolveLocalizedItemDisplay(fresh, locale, build.game).displayName;
                           setStatusMsg({
                             ok: true,
                             text: uiText(
                               locale,
-                              `已穿戴推荐传奇 ${freshName} → ${getSlotLabel(locale, selectedSlot)}`,
-                              `Equipped ${freshName} → ${getSlotLabel(locale, selectedSlot)}`,
+                              `已穿戴推荐传奇 ${freshName} → ${getSlotLabel(locale, target)}`,
+                              `Equipped ${freshName} → ${getSlotLabel(locale, target)}`,
                             ),
                           });
                         }}

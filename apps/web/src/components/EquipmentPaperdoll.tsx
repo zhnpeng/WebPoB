@@ -199,7 +199,7 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
     const disabled = blocked || Boolean(disabledReason);
     const localizedDisabledReason = disabledReason ? localizedText(disabledReason, locale) : '';
     const supply = supplies.includes(slot);
-    const active = Boolean(build.activeFlaskSlots?.[slot]);
+    const active = !disabled && Boolean(build.activeFlaskSlots?.[slot]);
     const slotLabel = getSlotLabel(locale, slot);
     const compactLabel = POE1_WICKERMAN_SLOTS.includes(slot) || isPoe2SquireSlot(slot) ? slotLabel.replace(/^.*?(?: · |: )/, '') : slotLabel;
     const display = item ? resolveLocalizedItemDisplay(item, locale, build.game) : null;
@@ -220,7 +220,7 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
         {item?.corrupted && <span title={uiText(locale, '已腐化', 'Corrupted', '已汙染')} className="absolute bottom-4 left-1 h-1.5 w-1.5 rounded-full bg-red-500" />}
         {build.game === 'poe2' && Boolean(item?.runes?.length) && <span title={uiText(locale, '符文', 'Runes', '符文')} className="absolute bottom-4 right-1 rounded bg-cyan-950 px-0.5 text-[9px] text-cyan-300">×{item!.runes!.length}</span>}
       </button>
-      {slot.startsWith('Flask ') && onToggleFlaskActive && item && <button type="button" data-testid={`paperdoll-flask-toggle-${slot}`}
+      {slot.startsWith('Flask ') && !disabled && onToggleFlaskActive && item && <button type="button" data-testid={`paperdoll-flask-toggle-${slot}`}
         aria-pressed={active} aria-label={`${slotLabel}: ${active ? uiText(locale, '停用药剂', 'Deactivate flask', '停用藥劑') : uiText(locale, '启用药剂', 'Activate flask', '啟用藥劑')}`}
         onClick={event => { event.stopPropagation(); onToggleFlaskActive(slot); }}
         className={`absolute right-0 top-0 flex h-5 w-5 items-center justify-center rounded-bl border border-[#364058] text-[10px] ${active ? 'bg-emerald-950 text-emerald-300' : 'bg-[#111724] text-zinc-400'}`}>

@@ -1,3 +1,4 @@
+import { hasPoe2LifeManaFlaskAnySlot, naturalPoe2FlaskSlot, resolvePoe2FlaskSlot } from '../../utils/poe2/poe2FlaskSlots';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -192,7 +193,7 @@ interface RevealChoiceDelta {
   ehpDelta: number;
 }
 
-function slotMatchesItemClass(slot: EquipmentSlotId, itemClass: string): boolean {
+function defaultSlotMatchesItemClass(slot: EquipmentSlotId, itemClass: string): boolean {
   switch (slot) {
     case 'Helmet':
       return itemClass === 'Helmet';
@@ -262,8 +263,7 @@ function slotMatchesItemClass(slot: EquipmentSlotId, itemClass: string): boolean
   }
 }
 
-function categoryMatchesItemClass(cat: BaseCategoryFilter, itemClass: string, slot: EquipmentSlotId): boolean {
-  if (cat === 'slot') return slotMatchesItemClass(slot, itemClass);
+function categoryMatchesItemClass(cat: BaseCategoryFilter, itemClass: string): boolean {
   if (cat === 'weapon_1h') {
     return ['One Hand Mace', 'One Hand Sword', 'One Hand Axe', 'Wand', 'Sceptre', 'Spear', 'Dagger', 'Claw', 'Flail'].includes(itemClass);
   }
@@ -521,11 +521,17 @@ export function CraftingSimulatorTab() {
   const [targetSlot, setTargetSlot] = useState<EquipmentSlotId>(() =>
     craftHandoff?.slot ?? weaponComparisonSlot(build, getWeaponSlotsForSet(build.activeWeaponSet).main));
   const craftableSlots = CRAFTABLE_SLOTS.filter(slot => getWeaponSetForSlot(slot) !== 3 || hasThirdWeaponSetState(build));
+  const eitherFlaskSlot = hasPoe2LifeManaFlaskAnySlot(build);
+  const slotMatchesItemClass = useCallback((slot: EquipmentSlotId, itemClass: string) =>
+    (eitherFlaskSlot && (slot === 'Flask 1' || slot === 'Flask 2') &&
+      (itemClass === 'Life Flask' || itemClass === 'Mana Flask')) || defaultSlotMatchesItemClass(slot, itemClass),
+  [eitherFlaskSlot]);
   const inferSlot = useCallback((slot: EquipmentSlotId) => {
+    if (slot === 'Flask 1' || slot === 'Flask 2') return resolvePoe2FlaskSlot(build, slot, targetSlot);
     if (!getWeaponSetForSlot(slot)) return slot;
     const set = getWeaponSetForSlot(targetSlot) ?? build.activeWeaponSet;
     return getWeaponSlotsForSet(set)[isOffHandWeaponSlot(slot) ? 'off' : 'main'];
-  }, [targetSlot, build.activeWeaponSet]);
+  }, [targetSlot, build]);
   const [baseCategory, setBaseCategory] = useState<BaseCategoryFilter>('slot');
   const [baseSearch, setBaseSearch] = useState('');
   const [baseDropdownOpen, setBaseDropdownOpen] = useState(false);
@@ -680,7 +686,7 @@ export function CraftingSimulatorTab() {
         .sort((a, b) => (b[1].req?.level ?? 0) - (a[1].req?.level ?? 0));
       return matching[0]?.[0] ?? Object.keys(dataCtx.bases)[0] ?? 'Attuned Wand';
     },
-    [build.equipped, build.items],
+    [build.equipped, build.items, slotMatchesItemClass],
   );
 
   // Consume handoff from ItemsTab or bootstrap initial item once `ctx` is ready
@@ -816,8 +822,8 @@ export function CraftingSimulatorTab() {
 
   const baseIndex = useMemo(() => ctx ? indexCraftBases(ctx, locale) : [], [ctx, locale]);
   const filteredBases = useMemo(() => filterCraftBases(baseIndex, baseSearch,
-    cls => categoryMatchesItemClass(baseCategory, cls, targetSlot)),
-  [baseIndex, baseCategory, targetSlot, baseSearch]);
+    cls => baseCategory === 'slot' ? slotMatchesItemClass(targetSlot, cls) : categoryMatchesItemClass(baseCategory, cls)),
+  [baseIndex, baseCategory, targetSlot, baseSearch, slotMatchesItemClass]);
 
   useEffect(() => {
     setBaseHighlightIdx(0);
@@ -843,7 +849,7 @@ export function CraftingSimulatorTab() {
       const itemClass = entry.itemClass ?? entry.itemType ?? '';
       let nextSlot = targetSlot;
       if (itemClass && itemClass !== 'Jewel' && !slotMatchesItemClass(targetSlot, itemClass)) {
-        const inferred = CRAFTABLE_SLOTS.find((s) => slotMatchesItemClass(s, itemClass));
+        const inferred = CRAFTABLE_SLOTS.find((s) => defaultSlotMatchesItemClass(s, itemClass));
         if (inferred) {
           nextSlot = inferSlot(inferred);
           setTargetSlot(nextSlot);
@@ -867,7 +873,7 @@ export function CraftingSimulatorTab() {
         zhTw: `新建物等 ${fresh.itemLevel} 基底：${formatBaseDisplayName(enName, 'zh-TW')}（普通）。`,
       });
     },
-    [ctx, targetSlot, itemLevelInput, commitNextState, inferSlot, guidedSession],
+    [ctx, targetSlot, itemLevelInput, commitNextState, inferSlot, slotMatchesItemClass, guidedSession],
   );
 
   const handleStartNewBase = useCallback(
@@ -928,7 +934,7 @@ export function CraftingSimulatorTab() {
   const isSlotCompatible = useMemo(() => {
     if (!craftState) return false;
     return craftState.itemClass === 'Jewel' || slotMatchesItemClass(targetSlot, craftState.itemClass);
-  }, [craftState, targetSlot]);
+  }, [craftState, targetSlot, slotMatchesItemClass]);
 
   // Core Item representation for live `@webpob/calc` Worker evaluation & PoB export
   const exportedCoreItem = useMemo(() => {
@@ -1281,7 +1287,8 @@ export function CraftingSimulatorTab() {
       setGuidedSession(null);
     }
     if (parsed.slotType !== 'Any' && !slotMatchesItemClass(targetSlot, imported.itemClass)) {
-      setTargetSlot(inferSlot(parsed.slotType));
+      const slot = parsed.slotType.startsWith('Flask ') ? naturalPoe2FlaskSlot(parsed) ?? parsed.slotType : parsed.slotType;
+      setTargetSlot(inferSlot(slot));
     }
     commitNextState(imported, {
       en: `Imported pasted item: ${imported.baseName}`,
@@ -1294,7 +1301,7 @@ export function CraftingSimulatorTab() {
       ok: true,
       text: uiText(locale, '已成功解析游戏内装备并载入做装台！', 'Imported pasted item into Crafting Bench!', '已成功解析遊戲內裝備並載入做裝台！'),
     });
-  }, [ctx, pasteText, locale, commitNextState, targetSlot, inferSlot, guidedSession]);
+  }, [ctx, pasteText, locale, commitNextState, targetSlot, inferSlot, slotMatchesItemClass, guidedSession]);
 
   const buildGuidedStartingBase = useCallback(
     (goal: CraftRouteGoal, route: SolvedCraftRoute): CraftingItemState | null => {
@@ -1305,7 +1312,7 @@ export function CraftingSimulatorTab() {
       }
       return fresh;
     },
-    [ctx, targetSlot, inferSlot],
+    [ctx, targetSlot, inferSlot, slotMatchesItemClass],
   );
 
   const handleStartGuidedRoute = useCallback(

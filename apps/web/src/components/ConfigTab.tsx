@@ -2677,6 +2677,30 @@ export function ConfigTab() {
               </label>
             )}
 
+            {build.game === 'poe2' && isVisible('conditionUsedGlorySkillInPast20Sec') && (
+              <label className="flex min-w-0 items-start gap-2 cursor-pointer">
+                <input
+                  data-testid="poe2-used-glory-skill"
+                  type="checkbox"
+                  checked={Boolean(cfg.conditionUsedGlorySkillInPast20Sec || raw.conditionUsedGlorySkillInPast20Sec)}
+                  onChange={e => {
+                    const rawInputs = { ...raw };
+                    delete rawInputs.conditionUsedGlorySkillInPast20Sec;
+                    updateConfig({ conditionUsedGlorySkillInPast20Sec: e.target.checked, rawInputs });
+                  }}
+                  className="mt-0.5 accent-amber-500 shrink-0"
+                />
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {controlLabel('conditionUsedGlorySkillInPast20Sec')}
+                  <span className="block text-[11px] text-zinc-400">{uiText(locale,
+                    '主技能消耗/获取荣耀或战旗已插下时会自动生效；也可手动勾选强制开启。',
+                    'Auto-enabled when main skill uses Glory or Banner is planted; toggle to force.',
+                    '主技能消耗/獲取榮耀或戰旗已插下時會自動生效；也可手動勾選強制開啟。',
+                  )}</span>
+                </span>
+              </label>
+            )}
+
             {isVisible('enemyDistance') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">

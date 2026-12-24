@@ -53,6 +53,7 @@ import { formatTreeSpecPoints, formatTreeSpecTitle } from '../utils/buildDisplay
 import { buildSameNameNodeIndex, getSameNameSiblingIds, resolveClickTreePaintMode } from '../utils/poe2/poe2TreeInteractions';
 import { computePoe2PassivePoints } from '../utils/poe2/poe2PassivePoints';
 import { isWarbandPreviewNode, selectWarbandChoice } from '../utils/poe2/warbandChoices';
+import { Poe2QuestFlagWarning } from './poe2/Poe2QuestFlagWarning';
 import { Poe2PassivePointsBar } from './poe2/Poe2PassivePointsBar';
 import {
   AscendancyChoicePopover,
@@ -5749,6 +5750,7 @@ export function PassiveTreeCanvas() {
         >
           {orderBadgePill(hoveredNode.id)}
           {freeNodeCostPill(hoveredNode)}
+          <Poe2QuestFlagWarning game={build.game} node={hoveredNode} locale={locale} />
           {timelessAnn && isTimelessReplace && (
             <div
               data-testid="timeless-tooltip-badge"
@@ -6064,6 +6066,7 @@ export function PassiveTreeCanvas() {
           >
             {orderBadgePill(mobileInspectedNode.id)}
             {freeNodeCostPill(mobileInspectedNode)}
+            <Poe2QuestFlagWarning game={build.game} node={mobileInspectedNode} locale={locale} />
             {timelessAnn && isTimelessReplace && (
               <div className="inline-flex items-center gap-1 rounded border border-purple-400/50 bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-purple-200 max-w-full truncate">
                 {uiText(

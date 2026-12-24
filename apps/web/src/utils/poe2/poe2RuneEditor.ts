@@ -744,7 +744,7 @@ export function classifyPoe2ItemRuneCategory(
   if (slot === 'Helmet' || slot === 'Body Armour' || slot === 'Gloves' || slot === 'Boots') {
     return 'armour';
   }
-  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2', item);
   const weapon = item.weaponStats ?? catalogBase?.weapon;
   const armour = item.armourStats ?? catalogBase?.armour;
   const itemType = catalogBase?.itemType?.toLowerCase();
@@ -787,7 +787,7 @@ export function resolvePoe2RuneCandidateKeys(
 ): string[] {
   const slotCategory = classifyPoe2ItemRuneCategory(slot, item);
   const keys: string[] = [];
-  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2', item);
   const weapon = item.weaponStats ?? catalogBase?.weapon;
   const armour = item.armourStats ?? catalogBase?.armour;
   // With metadata available, match type labels instead of guessing from the item name.
@@ -897,7 +897,11 @@ export function getPoe2RuneSocketCapacity(
     const tokens = item.sockets.split(/[\s-]+/).filter(Boolean);
     explicitS = tokens.filter((t) => /^S$/i.test(t)).length;
   }
-  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2', item);
+  // Bejewelled weapons reserve one socket for a jewel, even before the first rune is inserted.
+  const cap = catalogBase?.jewelSocketLimit ? catalogBase.socketLimit ?? 1
+    : item.jewelSocketCount ? explicitS || item.socketCount : undefined;
+  if (cap !== undefined) return { currentSockets: cap, maxSockets: cap };
   const weapon = item.weaponStats ?? catalogBase?.weapon;
   const typeHint = catalogBase?.itemType ?? (weapon || item.armourStats || catalogBase?.armour ? '' : item.baseName);
   const isTwoHand = weapon?.twoHanded
@@ -1172,6 +1176,12 @@ export function applyPoe2RunesToItem(
     .filter((r) => Boolean(r) && !/^none$/i.test(r));
 
   const prevRunes = getItemPoe2Runes(item);
+  const officialBase = getBaseItemStats(item.baseName, 0, 'poe2', item);
+  const jewelSocketCount = Math.max(item.jewelSocketCount ?? 0, officialBase?.jewelSocketLimit ?? 0);
+  if (jewelSocketCount && nextRunes.length > prevRunes.length &&
+      nextRunes.length > getPoe2RuneSocketCapacity(slot, item).maxSockets) {
+    return item;
+  }
 
   // 1. Collect stale baked rune implicit lines (tagged `{rune}` in rawText, `Bonded:` lines,
   // or untagged direct rune lines matching exact per-rune or aggregated numeric values).
@@ -1297,7 +1307,7 @@ export function applyPoe2RunesToItem(
   const targetSCount = Math.max(existingSCount || (nextRunes.length ? inferPoe2AugmentSockets(item) ?? 0 : 0), nextRunes.length);
   const allTokens = [...Array<string>(targetSCount).fill('S'), ...nonSTokens];
   const nextSockets = allTokens.length > 0 ? allTokens.join(' ') : item.sockets;
-  const nextSocketCount = allTokens.length > 0 ? allTokens.length : item.socketCount;
+  const nextSocketCount = allTokens.length > 0 ? targetSCount : item.socketCount;
   const nextFilledSocketCount = nextRunes.length > 0 ? nextRunes.length : undefined;
 
   // 3. Clean & synchronize `rawText` so `hasBakedRuneImplicits` returns false and PoB headers stay accurate
@@ -1361,7 +1371,9 @@ export function applyPoe2RunesToItem(
       filteredLines.push(l);
     }
     const headerInsertLines: string[] = [];
-    if (nextSockets) headerInsertLines.push(`Sockets: ${nextSockets}`);
+    const missingJewels = Math.max(0, jewelSocketCount - nonSTokens.filter(t => /^J$/i.test(t)).length);
+    const headerSockets = [...allTokens, ...Array<string>(missingJewels).fill('J')];
+    if (headerSockets.length) headerInsertLines.push(`Sockets: ${headerSockets.join(' ')}`);
     for (const r of nextRunes) headerInsertLines.push(`Rune: ${r}`);
     const impIdx = filteredLines.findIndex((l) => /^\s*Implicits\s*[:：]/i.test(l));
     if (impIdx >= 0) {
@@ -1381,7 +1393,6 @@ export function applyPoe2RunesToItem(
     const eff = resolvePoe2RuneEffectForItem(rn, slot, item, dataset);
     return Boolean(eff?.isLocalBaked);
   });
-  const officialBase = getBaseItemStats(item.baseName, 0, 'poe2');
   const nextLocalStatsPrecomputed =
     item.localStatsPrecomputed === true && involvesLocalRune && Boolean(officialBase)
       ? false
@@ -1402,6 +1413,7 @@ export function applyPoe2RunesToItem(
     ...item,
     implicits: cleanedImplicits,
     sockets: nextSockets,
+    ...(jewelSocketCount ? { jewelSocketCount } : {}),
     ...(nextLocalStatsPrecomputed === false && officialBase?.weapon ? { weaponStats: { ...officialBase.weapon } } : {}),
     ...(nextLocalStatsPrecomputed === false && officialBase?.armour ? { armourStats: { ...officialBase.armour } } : {}),
     ...(nextSocketCount !== undefined ? { socketCount: nextSocketCount } : {}),

@@ -1,6 +1,7 @@
 import { getBaseWeaponSlotName, isMainHandWeaponSlot, isOffHandWeaponSlot } from '@webpob/core';
 import type { Build, CalcOutput, EquipmentSlotId, GameId, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { baseMatchesEquipmentSlot, getTreeForGame, type BaseItemStatsEntry } from '@webpob/data';
+import { hasPoe2LifeManaFlaskAnySlot, naturalPoe2FlaskSlot } from './poe2/poe2FlaskSlots';
 import { isJewelItem } from './jewelSockets';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand, isPoe2Sceptre, validatePoe2OffHandSlot } from './itemSlotRules';
@@ -58,7 +59,7 @@ export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsE
   };
   if (source && source.name.trim() !== name) { delete item.nameZh; delete item.nameZhTw; }
   if (!sameBase) {
-    for (const key of ['baseNameZh', 'baseNameZhTw', 'sockets', 'socketCount', 'filledSocketCount', 'runes', 'catalyst', 'catalystQuality', 'levelReq', 'variant', 'selectedVariant'] as const) delete item[key];
+    for (const key of ['baseNameZh', 'baseNameZhTw', 'baseTypeId', 'sockets', 'socketCount', 'jewelSocketCount', 'filledSocketCount', 'runes', 'catalyst', 'catalystQuality', 'levelReq', 'variant', 'selectedVariant'] as const) delete item[key];
   }
   return item;
 }
@@ -66,6 +67,10 @@ export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsE
 export function candidateFitsSlot(item: Item, base: BaseItemStatsEntry | undefined, slot: EquipmentSlotId, game: GameId, jewel: boolean, build?: Build): boolean {
   if (jewel) return isJewelItem(item, game);
   if (isJewelItem(item, game)) return false;
+  if (game === 'poe2' && (slot === 'Flask 1' || slot === 'Flask 2')) {
+    const natural = naturalPoe2FlaskSlot(item);
+    if (natural) return slot === natural || Boolean(build && hasPoe2LifeManaFlaskAnySlot(build));
+  }
   if (build && (isOffHandWeaponSlot(slot)) &&
     !validatePoe2OffHandSlot(build, item, slot).valid) return false;
   if (isPoe2Sceptre(game, item.baseName)) return isMainHandWeaponSlot(slot) || isOffHandWeaponSlot(slot);

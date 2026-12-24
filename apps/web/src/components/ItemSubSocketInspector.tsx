@@ -44,7 +44,7 @@ export function ItemSubSocketInspector({
 
   const ensureParentSockets = () => {
     if (!parentItem) return;
-    const synced = ensureParentSocketsForSubSocket(parentItem, subSocket.kind, subSocket.index);
+    const synced = ensureParentSocketsForSubSocket(parentItem, subSocket.kind, subSocket.index, build.game);
     if (synced !== parentItem) {
       updateItem(synced);
     }
