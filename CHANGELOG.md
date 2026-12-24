@@ -1,3 +1,7 @@
+## v0.9.74 - 2026-12-24
+
+- Sync PoE 2 generic Exposure (30%), Banner meta-skills, triggered Skittering Stone minions, Bejewelled and Runeforged swords, Waistgate cross-slot flasks, unique item mechanics, and fix Low Tolerance and First Sting Poison DPS
+
 ## v0.9.73 - 2026-12-24
 
 - Sync PoE 2 1.0.1 passive tree, skill gems, bases, idols, crafting mod pools and weights, and ascendancy/trap/jump calculation rules
