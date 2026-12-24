@@ -620,9 +620,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       const hasSource =
         db.sum('BASE', `${el}ExposureChance`) > 0 ||
         db.flag('InflictExposure') ||
-        auraEnemyDb.getEvalContext().conditions['SkillApplies' + el + 'Exposure'] ||
-        auraEnemyDb.sum('BASE', el + 'Exposure') > 0 ||
-        (auraEnemyDb.max(el + 'Exposure') ?? 0) > 0;
+        !!auraEnemyDb.getEvalContext().conditions['SkillCanApply' + el + 'Exposure'];
       db.setCondition(`CanApply${el}Exposure`, hasSource);
       if (cfgEnabled && hasSource) {
         auraEnemyDb.addMod({ name: `${el}Exposure`, type: 'BASE', value: 30, flags: 0, keywordFlags: 0, source: 'Config' });

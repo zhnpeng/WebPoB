@@ -644,8 +644,9 @@ export function runCalcSetup(build: Build): CalcSetupResult {
             db.setMultiplier(baseVar, rawVal);
             db.setStat(baseVar, rawVal);
           }
-          if (multVar === 'PoisonOnEnemy') {
+          if (multVar === 'PoisonOnEnemy' || multVar === 'PoisonStacks') {
             db.setMultiplier('PoisonStacks', rawVal);
+            if (build.game === 'poe2') auraEnemyDb.setMultiplier('PoisonStacks', rawVal);
           } else if (multVar === 'IncisionStackCount' || multVar === 'IncisionStack') {
             const clampedIncision = Math.min(10, Math.max(0, rawVal));
             db.setMultiplier('IncisionStack', clampedIncision);
@@ -1351,6 +1352,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     const hasAnyPoe2Curse = auraEnemyDb.getEvalContext().conditions.Cursed;
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
+      if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
       if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
       for (const gm of grp.gems) {
         if (!gm.enabled) continue;
@@ -1680,6 +1682,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     const poe2CurseScalingBySource = new Map<string, { multiplier: number; baseMods: NonNullable<GemDefinition['compiledMods']>; relative?: boolean }>();
     for (const grp of build.skills) {
       if (!grp.enabled) continue;
+      if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
       if (grp.weaponSets && grp.weaponSets.length > 0 && !grp.weaponSets.includes(build.activeWeaponSet)) continue;
       const enabledDefs = grp.gems
         .filter((g) => g.enabled)

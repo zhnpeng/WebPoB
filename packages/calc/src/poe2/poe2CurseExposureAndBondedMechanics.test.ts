@@ -175,6 +175,9 @@ describe('PoE 2 offence mechanism regressions', () => {
     // 20% base * 100 source * (1 + 100% magnitude) * (1 + 60% effect).
     expect(computeAuthenticAilmentAndSkillDots(input).poison.totalDps).toBe(64);
     skillDb.setCondition('EnemyPoisoned', true);
+    skillDb.setMultiplier('PoisonStacks', 1);
+    expect(computeAuthenticAilmentAndSkillDots(input).poison.totalDps).toBe(64);
+    skillDb.setMultiplier('PoisonStacks', 2);
     expect(computeAuthenticAilmentAndSkillDots(input).poison.totalDps).toBe(40);
   });
 

@@ -52,8 +52,8 @@ export function poe2FlaskResource(item: Item): Resource | undefined {
   if (tags?.includes('life_flask')) return 'Life';
   // Compact base exports may omit flasks, including hidden unique bases.
   const names = `${item.baseName} ${item.name}`;
-  if (/\b(?:Anemic|Mana) Flask\b/i.test(names)) return 'Mana';
-  if (/\bLife Flask\b/i.test(names)) return 'Life';
+  if (/\b(?:Anemic|Mana) Flask\b|魔力[药藥][剂劑]|贫血药剂|貧血藥劑/i.test(names)) return 'Mana';
+  if (/\bLife Flask\b|生命[药藥][剂劑]/i.test(names)) return 'Life';
 }
 
 /** Only the equipped belt may change slot eligibility, including for standalone Guard queries. */
