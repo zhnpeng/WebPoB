@@ -624,6 +624,8 @@ export function parseItemText(
   let variantListCount = 0;
   let versionListCount = 0;
   let baseVariantCount = 0;
+  let baseTypeId: string | undefined;
+  const variantBaseIds = new Map<number, string>();
   let hasBaseVariants = false;
   let usesVariantGroups = false;
   let allowDuplicateVariants = false;
@@ -710,7 +712,7 @@ export function parseItemText(
     for (let k = 0; k < expectedHeaderLines && idx < lines.length; k++) {
       const candidate = lines[idx]!;
       if (/^(?:Unidentified|未鉴定|未鑑定)$/i.test(candidate)) break;
-      if (/^(?:Unique ID|Item Level|Quality|Sockets|LevelReq|Implicits|Armour|Evasion|Energy Shield|Runic Ward|Ward|Physical Damage)\s*[:：]/i.test(candidate)) {
+      if (/^(?:Unique ID|Base Type Id|Item Level|Quality|Sockets|LevelReq|Implicits|Armour|Evasion|Energy Shield|Runic Ward|Ward|Physical Damage)\s*[:：]/i.test(candidate)) {
         break;
       }
       nameCandidates.push(candidate);
@@ -787,6 +789,12 @@ export function parseItemText(
     if (/^Version\s*[:：]\s*/i.test(line)) {
       versionListCount++;
       usesVariantGroups = true;
+      continue;
+    }
+    const baseId = game === 'poe2' && rawLine.match(/^Base Type Id\s*[:：]\s*(?:(\d+)\s*=\s*)?([^=]+)$/i);
+    if (baseId) {
+      if (baseId[1]) variantBaseIds.set(Number(baseId[1]), baseId[2]!.trim());
+      else baseTypeId ??= baseId[2]!.trim();
       continue;
     }
     if (/^Base Variant\s*[:：]\s*/i.test(line)) {
@@ -938,6 +946,7 @@ export function parseItemText(
       : hasBaseVariants
         ? 1
         : undefined;
+  if (resolvedSelectedBase !== undefined) baseTypeId ??= variantBaseIds.get(resolvedSelectedBase);
   const variantSelection: ItemVariantSelection = {
     activeVariants,
     usesVariantGroups,
@@ -1828,7 +1837,7 @@ export function parseItemText(
     }
   }
 
-  if (ambiguousBases && baseName === unresolvedBaseName) {
+  if (ambiguousBases && (baseName === unresolvedBaseName || baseTypeId || (game === 'poe2' && physDamage))) {
     const candidates = ambiguousBases.map(en => ({ en, stats: getBaseItemStats(en, quality, game) }));
     const uniqueBases = new Set<string>();
     if (rarity === 'UNIQUE') {
@@ -1859,7 +1868,8 @@ export function parseItemText(
     const byName = matches.filter(({ en }) => name === en);
     const byNoImplicit = implicitCountHint !== null && implicitKeys.size === 0
       ? matches.filter(({ stats }) => !stats?.implicit) : [];
-    const resolved = [matches, byName, byImplicit, byDamage, byLevel, byNoImplicit].find(group => group.length === 1);
+    const byId = candidates.filter(({ stats }) => baseTypeId && stats?.baseTypeId === baseTypeId);
+    const resolved = [byId, matches, byName, byImplicit, byDamage, byLevel, byNoImplicit].find(group => group.length === 1);
     if (resolved) baseName = resolved[0]!.en;
   }
 
@@ -1876,16 +1886,17 @@ export function parseItemText(
     physDamage || Object.keys(eleDamage).length > 0 || aps !== null || critChance !== null || reloadTime !== null,
   );
   const explicitArmourInHeader = hasArmourStats;
+  const baseOptions = { baseTypeId, implicits };
   const lookupBaseStats = (qual: number) => {
-    const direct = getBaseItemStats(baseName, qual, game);
+    const direct = getBaseItemStats(baseName, qual, game, baseOptions);
     if (direct) return direct;
     const stripped = baseName.replace(/^(?:Superior|Synthesised|Fractured)\s+/i, '').trim();
     if (stripped && stripped !== baseName) {
-      return getBaseItemStats(stripped, qual, game);
+      return getBaseItemStats(stripped, qual, game, baseOptions);
     }
     return undefined;
   };
-  const directRawOfficialBase = getBaseItemStats(baseName, 0, game);
+  const directRawOfficialBase = getBaseItemStats(baseName, 0, game, baseOptions);
   const rawOfficialBase = lookupBaseStats(0);
   // Only recompute PoE 2 XML local stats when `localItem.ts` can resolve the exact `baseName` directly
   // (e.g. `Superior Soldier Cuirass` carries precomputed `Armour: 961` and cannot be looked up verbatim in localItem.ts).
@@ -1937,9 +1948,13 @@ export function parseItemText(
   }
 
   if (game === 'poe2' && socketCount === undefined && jewelSocketCount === undefined) {
-    // Keep sockets unset so an empty inferred count never becomes a fixed Sockets header.
+    // Only Bejewelled bases guarantee sockets without a header or an override.
     socketCount = inferPoe2AugmentSockets({ implicits, explicits });
     if (socketCount === undefined && /\{variant:[^}]+\}.*Has \d+ Augment Sockets?/i.test(trimmed)) socketCount = 0;
+    if (socketCount === undefined && officialBase?.jewelSocketLimit) {
+      socketCount = officialBase.socketLimit;
+      jewelSocketCount = officialBase.jewelSocketLimit;
+    }
   }
   if (game === 'poe2' && runes.length === 0 && socketCount && hasSeparators) {
     const pastedRunes = rawTaggedImplicits
@@ -1947,6 +1962,7 @@ export function parseItemText(
       .map((e) => normalizeStatLineToPoe2En(e.rawLine.replace(/\{[^}]+\}/g, ''), { target: 'import', item: true }));
     runes.push(...inferPastedPoe2Runes(baseName, socketCount, pastedRunes, [...implicits, ...explicits]));
   }
+  baseTypeId ??= officialBase?.baseTypeId;
   const isChineseName = /[\u3400-\u9fff]/.test(name);
   const rawFilledSockets = Math.max(runes.length, runeImplicitsCount);
   const filledSocketCount =
@@ -1961,6 +1977,7 @@ export function parseItemText(
     name: rarity === 'UNIQUE' && isChineseName ? lookupUniqueNameEnFromZh(name, game, baseName) ?? name : name,
     nameZh: isChineseName ? name : undefined,
     baseName,
+    ...(baseTypeId ? { baseTypeId } : {}),
     baseNameZh: /[\u4e00-\u9fff]/.test(baseName) ? baseName : undefined,
     rarity,
     slotType: inferred.slotType,
@@ -2023,6 +2040,13 @@ function coerceItemModStrings(input: unknown, depth = 0): string[] {
   return [];
 }
 
+/** Catalog suffixes distinguish same-name bases in the picker only. */
+export function poe2BaseHeader(baseName: string, baseTypeId?: string) {
+  const displayName = baseName.replace(/\s+\(.+\)$/, '');
+  const id = baseTypeId ?? (displayName !== baseName ? getBaseItemStats(baseName, 0, 'poe2')?.baseTypeId : undefined);
+  return { displayName, id };
+}
+
 /**
  * Formats a normalized Item into Path of Building's canonical `<Item>` text format.
  */
@@ -2033,9 +2057,11 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   const safeRunes = Array.isArray(item.runes)
     ? item.runes.filter((rune): rune is string => typeof rune === 'string' && rune.length > 0)
     : [];
-  const canonicalBase = game === 'poe2'
+  const resolvedBase = game === 'poe2'
     ? resolveGenericPoe2ExportBase({ ...item, name: safeName, baseName: resolveItemBaseName(safeBaseName, game) })
     : safeBaseName;
+  const header = game === 'poe2' ? poe2BaseHeader(resolvedBase, item.baseTypeId) : undefined;
+  const canonicalBase = header?.displayName ?? resolvedBase;
   const canonicalName = safeRarity === 'UNIQUE' && /[\u3400-\u9fff]/.test(safeName)
     ? lookupUniqueNameEnFromZh(safeName, game, canonicalBase) ?? safeName
     : safeName;
@@ -2146,7 +2172,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   lines.push(
     game === 'poe2' && (safeRarity === 'NORMAL' || (safeRarity === 'MAGIC' && !preservePoe2MagicName))
       ? canonicalBase
-      : canonicalName,
+      : preservePoe2MagicName ? canonicalName.replace(resolvedBase, canonicalBase) : canonicalName,
   );
   if (
     safeRarity !== 'NORMAL' &&
@@ -2156,6 +2182,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     lines.push(canonicalBase);
   }
   if (game === 'poe2') {
+    if (header?.id) lines.push('Base Type Id: ' + header.id);
     if (item.league) lines.push('League: ' + item.league);
     if (variantRows.length) lines.push(...variantLabels);
     if (item.variant && (hasAffinityGroups || /^Selected Variant Group:/im.test(item.rawText ?? ''))) {
@@ -2193,10 +2220,10 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       existingJ,
       item.jewelSocketCount && item.jewelSocketCount > 0 ? Math.trunc(item.jewelSocketCount) : 0,
     );
-    const targetS = existingS > 0 ? existingS : safeRunes.length ? Math.max(item.socketCount ?? 0, safeRunes.length) : 0;
+    const targetS = existingS || (safeRunes.length || targetJ ? Math.max(item.socketCount ?? 0, safeRunes.length) : 0);
     if (targetS > 0 || targetJ > 0) {
       const mergedTokens =
-        rawTokens.length > 0
+        existingS > 0
           ? [...rawTokens, ...Array<string>(Math.max(0, targetJ - existingJ)).fill('J')]
           : [...Array<string>(targetS).fill('S'), ...Array<string>(targetJ).fill('J')];
       lines.push(`Sockets: ${mergedTokens.join(' ')}`);

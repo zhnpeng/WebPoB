@@ -91,6 +91,9 @@ export interface CraftingItemState {
   catalystQuality: number;
   socketLimit: number;
   socketCount: number;
+  jewelSocketLimit?: number;
+  jewelSocketCount?: number;
+  baseTypeId?: string;
   runes: string[];
   /** Irreversible runes (e.g. Aldur elemental conversion runes) that cannot be removed once socketed. */
   lockedRunes?: string[];

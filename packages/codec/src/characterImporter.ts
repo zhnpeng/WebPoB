@@ -17,6 +17,7 @@ import {
   findGemByName,
   getGemById,
   getBaseItemStats,
+  getBaseNameByTypeId,
   getClassesForGame,
   getItemModById,
   getImplicitModById,
@@ -84,6 +85,7 @@ export interface GggRawItem {
   name?: string;
   typeLine?: string;
   baseType?: string;
+  baseTypeId?: string;
   inventoryId?: string;
   frameType?: number;
   x?: number;
@@ -862,7 +864,8 @@ function convertRawItem(
   slot?: EquipmentSlotId,
 ): Item {
   const rawBaseName = cleanGggName(raw.baseType) || cleanGggName(raw.typeLine) || 'Unknown Base';
-  const baseName = resolveBaseItemName(rawBaseName, game) ?? rawBaseName;
+  const baseTypeId = game === 'poe2' ? cleanGggName(raw.baseTypeId) || undefined : undefined;
+  const baseName = getBaseNameByTypeId(game, baseTypeId) ?? resolveBaseItemName(rawBaseName, game) ?? rawBaseName;
   const rawName = cleanGggName(raw.name) || rawBaseName;
   const rarity = mapFrameTypeToRarity(raw.frameType);
   const uniqueName = rarity === 'UNIQUE' && /[\u3400-\u9fff]/.test(rawName)
@@ -880,8 +883,6 @@ function convertRawItem(
     typeof raw.ilvl === 'number' && Number.isFinite(raw.ilvl) && raw.ilvl > 0
       ? Math.trunc(raw.ilvl)
       : undefined;
-  const baseStats = getBaseItemStats(baseName, 0, game);
-
   const mods = createEmptyBucketedMods();
   collectFlaggedMods(raw.enchantMods, 'enchantMods', mods, game);
   collectFlaggedMods(raw.runeMods, 'runeMods', mods, game);
@@ -898,6 +899,8 @@ function convertRawItem(
   if (game === 'poe2') {
     resolvePoe2AffixIds(raw.mods, mods, getCatalystTags(game, catalystProps?.catalyst, catalystProps?.catalystQuality));
   }
+
+  const baseStats = getBaseItemStats(baseName, 0, game, { baseTypeId, implicits: mods.implicitMods });
 
   // Extract socketed Runes / Soul Cores / Idols and equipment-socketed Jewels
   // (works for both PoE 2 OAuth `equipment[].socketedItems` and legacy character payloads).
@@ -928,7 +931,7 @@ function convertRawItem(
   const parsedSockets = parseGggSockets(raw.sockets, game);
   const socketCount =
     parsedSockets.socketCount ??
-    (game === 'poe2' && nonSkillSocketedCount > 0 ? nonSkillSocketedCount : undefined);
+    (game === 'poe2' && !baseStats?.jewelSocketLimit && nonSkillSocketedCount > 0 ? nonSkillSocketedCount : undefined);
   const filledSocketCount =
     game === 'poe2' && (nonSkillSocketedCount > 0 || (socketCount !== undefined && Array.isArray(raw.socketedItems)))
       ? socketCount !== undefined
@@ -981,6 +984,7 @@ function convertRawItem(
     name,
     ...(rawName !== name && /[\u3400-\u9fff]/.test(rawName) ? { nameZh: rawName } : {}),
     baseName,
+    baseTypeId,
     ...(rawBaseName !== baseName && /[\u4e00-\u9fff]/.test(rawBaseName) ? { baseNameZh: rawBaseName } : {}),
     slotType: slot ?? 'Any',
     quality,
@@ -1015,7 +1019,7 @@ function convertRawItem(
 
 /** Equipment variants use the granting hand, not the character skill response order. */
 export function resolvePoe2EquipmentSkillId(skillName: string, item: Item): string | undefined {
-  const type = getBaseItemStats(item.baseName, 0, 'poe2')?.itemType;
+  const type = getBaseItemStats(item.baseName, 0, 'poe2', item)?.itemType;
   if (/^Parry$/i.test(skillName)) {
     if (type === 'Dagger') return 'ParryDaggerPlayer';
     if (type === 'One Hand Sword') return 'ParrySwordPlayer';
@@ -1058,7 +1062,7 @@ function collectItemTriggeredGrants(items: Build['items'], equipped: Build['equi
     const item = items[itemId];
     if (!item || isPoe2SquireSlot(slot)) continue;
     const candidates = [...(item.grantedSkills ?? [])];
-    const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe2')?.implicit;
+    const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe2', item)?.implicit;
     for (const text of [...item.implicits, ...item.explicits, baseImplicit ?? '']) {
       for (const line of text.split(/\\n|\r?\n/)) {
         const grant = parseGggGrantedSkill(line, 'modifier');
@@ -1112,7 +1116,7 @@ function equipmentSkillVariants(items: Build['items'], equipped: Build['equipped
     }
     for (const [slot, item] of [[mainSlot, main], [offSlot, off]] as const) {
       if (!item) continue;
-      const base = getBaseItemStats(item.baseName, 0, 'poe2');
+      const base = getBaseItemStats(item.baseName, 0, 'poe2', item);
       const ownLines = [...item.implicits, ...item.explicits];
       const skillName = (line: string) => cleanGggName(line).match(/^Grants Skill:\s*(?:Level \d+\s+)?(.+)$/i)?.[1]?.trim();
       const equipmentSkills = base?.itemType === 'Shield' ? ['Parry', 'Raise Shield']
@@ -1640,7 +1644,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
   const takeVariant = (rawSkill: GggRawItem, required?: string) => {
     const name = cleanGggName(rawSkill.typeLine || rawSkill.baseType);
     const index = variants.findIndex(v => v.name.toLowerCase() === name.toLowerCase() && (!required || (() => {
-      const base = getBaseItemStats(v.item.baseName, 0, 'poe2');
+      const base = getBaseItemStats(v.item.baseName, 0, 'poe2', v.item);
       return base?.itemType?.toLowerCase() === required || base?.craftTags?.includes(required) ||
         (['buckler', 'targe', 'tower shield', 'crest shield'].includes(required) && v.item.baseName.toLowerCase().includes(required));
     })()));

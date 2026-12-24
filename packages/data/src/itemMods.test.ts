@@ -57,23 +57,23 @@ describe('PoE 2 1.0 crafting data contracts', () => {
   it('preserves the complete base viewer snapshot and official Tencent labels', () => {
     const { bases, count } = readData<CompactBaseItemsPayload>('poe2-bases.json');
     const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-    expect(count).toBe(1833);
-    expect(Object.keys(bases)).toHaveLength(1833);
+    expect(count).toBe(1838);
+    expect(Object.keys(bases)).toHaveLength(1838);
     expect(Object.values(bases).every(base => Boolean(base.zh))).toBe(true);
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) => [name, base.zh]))))
-      .toBe('cbb6f33bb3dac9855bb1a0cbfae21eecf4a60d546c1bc5d05ffa8f1c6cfdb637');
+      .toBe('5f08b81fde5721cfcf64f9b1246b9295fedb1faed9c75cb116cd7ebfba869c5e');
     // v0.9.28 main stats, implicits, requirements, and viewer tags, with the two
     // specifically removed obsolete tags excluded from this regression snapshot.
     const fields = ['w', 'we', 'a', 'i', 'r', 'g'] as const;
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) =>
       [name, Object.fromEntries(fields.filter(key => key in base).map(key => [key, base[key]]))]))))
-      .toBe('f3a02420eb91896cc234f799a6bc4a3ea456eb01a101daa6a384a7c32bee5c59');
+      .toBe('00279985e87415003443b1855d1ef88a0bc61d2024edca442e630f670f4dbd71');
     expect(bases['Fists of Stone']!.i).toContain('per 2 player levels');
     for (const [name, tag] of [['Runeforged Studded Boots', 'maraketh_basetype'], ['Shrine Sceptre', 'lightning_implicit_skill']] as const) {
       expect(bases[name]!.g).not.toContain(tag);
       expect(bases[name]!.tg).not.toContain(tag);
     }
-    expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1816);
+    expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1821);
   });
 
   it('keeps every numeric roll and strips client markup in all 3,831 trilingual mods', () => {
@@ -199,7 +199,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
   it('exposes current base crafting metadata without losing viewer fields', () => {
     const bases = readData<CompactBaseItemsPayload>('poe2-bases.json');
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
-    expect(bases.count).toBe(1833);
+    expect(bases.count).toBe(1838);
     expect(Object.keys(meta.extraBases ?? {})).toHaveLength(18);
     registerBaseItems(bases);
     const trap = getBaseItemStats('Basket Trap', 0, 'poe2')!;

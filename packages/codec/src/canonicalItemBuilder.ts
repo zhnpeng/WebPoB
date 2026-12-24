@@ -9,10 +9,10 @@ import type {
   ItemRarity,
   WeaponBaseStats,
 } from '@webpob/core';
-import { resolvePoe2RuneNameToEn } from '@webpob/data';
+import { getBaseItemStats, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { identifyItemGrant } from './poe2/itemSkillEffects.js';
-import { canonicalizePoe2Catalyst, parseItemText } from './itemParser.js';
+import { canonicalizePoe2Catalyst, inferPoe2AugmentSockets, parseItemText, poe2BaseHeader } from './itemParser.js';
 
 export interface CanonicalItemSpec {
   game: GameId;
@@ -22,6 +22,7 @@ export interface CanonicalItemSpec {
   nameZh?: string;
   nameZhTw?: string;
   baseName: string;
+  baseTypeId?: string;
   baseNameZh?: string;
   baseNameZhTw?: string;
   slotType: EquipmentSlotId | 'Any';
@@ -360,9 +361,29 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
       ? Math.trunc(spec.jewelSocketCount)
       : undefined;
 
+  if (spec.game === 'poe2' && sockets && jewelSocketCount) {
+    const tokens = sockets.split(/[\s-]+/);
+    const existingJ = tokens.filter(t => /^j$/i.test(t)).length;
+    if (tokens.length === existingJ && spec.socketCount) tokens.unshift(...Array<string>(spec.socketCount).fill('S'));
+    tokens.push(...Array<string>(Math.max(0, jewelSocketCount - existingJ)).fill('J'));
+    sockets = tokens.join(' ');
+  }
   if (!sockets && spec.game === 'poe2') {
+    // An inferred S token for a socketed rune must not hide a base's jewel socket.
+    let augmentCount = spec.socketCount;
+    if (augmentCount === undefined && jewelSocketCount === undefined) {
+      const lines = implicits.map(entry => entry.modLine.line);
+      const base = getBaseItemStats(spec.baseName, 0, 'poe2', { baseTypeId: spec.baseTypeId, implicits: lines });
+      if (base?.jewelSocketLimit) {
+        const override = inferPoe2AugmentSockets({ implicits: lines, explicits: explicits.map(entry => entry.modLine.line) });
+        if (override === undefined) {
+          augmentCount = base.socketLimit;
+          jewelSocketCount = base.jewelSocketLimit;
+        }
+      }
+    }
     const jCount = jewelSocketCount ?? 0;
-    const sCount = Math.max(spec.socketCount ?? 0, runes?.length ?? 0);
+    const sCount = Math.max(augmentCount ?? 0, runes?.length ?? 0);
     if (sCount > 0 || jCount > 0) {
       sockets = [...Array<string>(sCount).fill('S'), ...Array<string>(jCount).fill('J')].join(' ');
     }
@@ -433,12 +454,10 @@ function buildCanonicalItemTextFromPrepared(spec: CanonicalItemSpec, prepared: P
   const safeName = spec.name.trim() || safeBase;
 
   lines.push(`Rarity: ${spec.rarity}`);
-  if (spec.rarity === 'NORMAL' || spec.rarity === 'MAGIC') {
-    lines.push(safeBase);
-  } else {
-    lines.push(safeName);
-    lines.push(safeBase);
-  }
+  if (spec.rarity !== 'NORMAL' && spec.rarity !== 'MAGIC') lines.push(safeName);
+  const header = spec.game === 'poe2' ? poe2BaseHeader(safeBase, spec.baseTypeId) : undefined;
+  lines.push(header?.displayName ?? safeBase);
+  if (header?.id) lines.push('Base Type Id: ' + header.id);
 
   if (spec.quality > 0) {
     lines.push(`Quality: ${Math.round(spec.quality)}`);
@@ -574,22 +593,24 @@ export function buildItemViaCanonicalPipeline(spec: CanonicalItemSpec): Item {
       ? spec.localStatsPrecomputed
       : parsed?.localStatsPrecomputed ?? false;
 
+  const baseTypeId = spec.baseTypeId ?? parsed?.baseTypeId;
+  const jewelSocketCount = prepared.jewelSocketCount ?? parsed?.jewelSocketCount;
+  const socketCount = prepared.socketCount ?? parsed?.socketCount;
   const item: Item = {
     id: spec.id,
     name: safeName,
     ...(spec.nameZh ? { nameZh: spec.nameZh } : {}),
     ...(spec.nameZhTw ? { nameZhTw: spec.nameZhTw } : {}),
     baseName: safeBase,
+    ...(baseTypeId ? { baseTypeId } : {}),
     ...(spec.baseNameZh ? { baseNameZh: spec.baseNameZh } : {}),
     ...(spec.baseNameZhTw ? { baseNameZhTw: spec.baseNameZhTw } : {}),
     rarity: spec.rarity,
     slotType: spec.slotType,
     quality: Math.round(spec.quality || 0),
     ...(prepared.sockets ? { sockets: prepared.sockets } : {}),
-    ...(prepared.socketCount !== undefined ? { socketCount: prepared.socketCount } : {}),
-    ...(prepared.jewelSocketCount !== undefined && prepared.jewelSocketCount > 0
-      ? { jewelSocketCount: prepared.jewelSocketCount }
-      : {}),
+    ...(socketCount !== undefined ? { socketCount } : {}),
+    ...(jewelSocketCount ? { jewelSocketCount } : {}),
     ...(prepared.filledSocketCount !== undefined ? { filledSocketCount: prepared.filledSocketCount } : {}),
     ...(prepared.runes !== undefined ? { runes: prepared.runes } : {}),
     ...(parsed?.catalyst || spec.catalyst ? { catalyst: parsed?.catalyst ?? spec.catalyst } : {}),

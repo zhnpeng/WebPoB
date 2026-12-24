@@ -18,6 +18,7 @@ import {
   findSpectreCompanionEntry,
   getAscendancyStartNodeId,
   getBaseItemStats,
+  getBaseNameByTypeId,
   POE2_CN_BASE_ALIASES,
   resolveBaseItemName,
   resolveCharacterDefaultEnemyConfig,
@@ -117,6 +118,7 @@ export interface WeGameRawSocketedItem {
 }
 
 export interface WeGameRawEquipment {
+  baseTypeId?: string;
   id?: string;
   name?: string;
   baseType?: string;
@@ -1144,7 +1146,9 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const matchedUnique =
       rarity === 'UNIQUE' ? uniqueZhBySlot.get(`${rawNameZh}::${bucket}`)
         ?? uniqueZhBySlot.get(`${toSimplifiedZh(rawNameZh)}::${bucket}`) : undefined;
+    const baseTypeId = cleanWeGameMarkup(rawEq.baseTypeId) || undefined;
     const baseName =
+      getBaseNameByTypeId(game, baseTypeId) ??
       matchedUnique?.baseEn ??
       resolveCanonicalBaseZh(rawBaseZh) ??
       resolveBaseItemName(toSimplifiedZh(rawBaseZh), game) ??
@@ -1153,7 +1157,12 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       ? lookupUniqueNameEnFromZh(rawNameZh, game, baseName) ?? rawNameZh
       : rawNameZh);
 
-    const fallbackStats = getBaseItemStats(baseName, 0, game) ?? getBaseItemStats(rawBaseZh, 0, game);
+    const mods = createEmptyWeGameBuckets();
+    collectBucketedWeGameMods(rawEq.enchantMods, 'enchantMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.corruptedMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
+    collectBucketedWeGameMods(rawEq.implicitMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
+    const baseOptions = { baseTypeId, implicits: mods.implicitMods };
+    const fallbackStats = getBaseItemStats(baseName, 0, game, baseOptions) ?? getBaseItemStats(rawBaseZh, 0, game, baseOptions);
     const weaponStats = parsedProps.weapon
       ? { ...parsedProps.weapon, ...(fallbackStats?.weapon ? {
         weaponType: fallbackStats.weapon.weaponType,
@@ -1182,10 +1191,6 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       return true;
     };
 
-    const mods = createEmptyWeGameBuckets();
-    collectBucketedWeGameMods(rawEq.enchantMods, 'enchantMods', mods, notableEnByNorm, notableEnByZh);
-    collectBucketedWeGameMods(rawEq.corruptedMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
-    collectBucketedWeGameMods(rawEq.implicitMods, 'implicitMods', mods, notableEnByNorm, notableEnByZh);
     collectBucketedWeGameMods(rawEq.runeMods, 'runeMods', mods, notableEnByNorm, notableEnByZh);
     collectBucketedWeGameMods(rawEq.fracturedMods, 'fracturedMods', mods, notableEnByNorm, notableEnByZh);
     collectBucketedWeGameMods(rawEq.desecratedMods, 'desecratedMods', mods, notableEnByNorm, notableEnByZh);
@@ -1335,6 +1340,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       name,
       ...(rawNameZh !== name ? { nameZh: rawNameZh } : {}),
       baseName,
+      baseTypeId,
       ...(rawBaseZh !== baseName ? { baseNameZh: rawBaseZh } : {}),
       slotType: slot ?? 'Any',
       quality: parsedProps.quality,

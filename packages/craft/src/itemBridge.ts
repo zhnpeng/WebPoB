@@ -11,6 +11,7 @@ import { canonicalizePoe2Catalyst, formatItemToPobText } from '@webpob/codec';
 import {
   evaluateModSpawnTag,
   getBaseItemStats,
+  getBaseNameByTypeId,
   modBelongsToPool,
   getEssencesForGame,
   getItemModsForGame,
@@ -37,7 +38,7 @@ export type CraftedCoreItem = Item & {
   catalystId?: string;
   corruptedImplicits?: string[];
   craftState?: Pick<CraftingItemState, 'implicits' | 'prefixes' | 'suffixes' | 'pendingDesecration' | 'pendingDesecrations'
-    | 'unstableDesecrationCount' | 'destroyed' | 'anoint' | 'lockedRunes'>;
+    | 'jewelSocketLimit' | 'jewelSocketCount' | 'unstableDesecrationCount' | 'destroyed' | 'anoint' | 'lockedRunes'>;
 };
 
 function copyAnoint(anoint: NonNullable<CraftingItemState['anoint']>) {
@@ -177,6 +178,9 @@ export function createBlankCraftingItem(
     catalystQuality: 0,
     socketLimit,
     socketCount: socketLimit,
+    jewelSocketLimit: base?.jewelSocketLimit ?? 0,
+    jewelSocketCount: base?.jewelSocketLimit ?? 0,
+    ...(base?.baseTypeId ? { baseTypeId: base.baseTypeId } : {}),
     runes: [],
     implicits,
     prefixes: [],
@@ -427,7 +431,10 @@ export function importCoreItemToCrafting(
   item: Item,
   ctx: CraftDataContext,
 ): CraftingItemState {
-  const baseName = ctx.bases[item.baseName] ? item.baseName : Object.keys(ctx.bases)[0] ?? item.baseName;
+  const baseTypeId = item.baseTypeId ?? getBaseItemStats(item.baseName, 0, 'poe2', item)?.baseTypeId;
+  const variant = getBaseNameByTypeId('poe2', baseTypeId);
+  const key = variant && ctx.bases[variant] ? variant : item.baseName;
+  const baseName = ctx.bases[key] ? key : Object.keys(ctx.bases)[0] ?? key;
   const blank = createBlankCraftingItem(baseName, ctx, {
     itemLevel: item.itemLevel ?? Math.max(82, item.levelReq ?? 1),
     rarity: item.rarity === 'UNIQUE' ? 'RARE' : item.rarity,
@@ -441,6 +448,11 @@ export function importCoreItemToCrafting(
     const bonuses = parseImplicitAffixBonuses(blank.implicits);
     blank.prefixLimitBonus = bonuses.prefixBonus;
     blank.suffixLimitBonus = bonuses.suffixBonus;
+  }
+  if (baseTypeId) blank.baseTypeId = baseTypeId;
+  if (item.jewelSocketCount !== undefined || item.sockets || item.socketCount !== undefined) {
+    blank.jewelSocketCount = item.jewelSocketCount ?? 0;
+    blank.jewelSocketLimit = Math.max(blank.jewelSocketLimit ?? 0, blank.jewelSocketCount);
   }
   if (item.socketCount !== undefined) {
     blank.socketCount = item.socketCount;
@@ -693,6 +705,8 @@ export function importCoreItemToCrafting(
 
   if (extended.craftState) {
     const saved = extended.craftState;
+    blank.jewelSocketLimit = saved.jewelSocketLimit ?? blank.jewelSocketLimit;
+    blank.jewelSocketCount = saved.jewelSocketCount ?? blank.jewelSocketCount;
     blank.implicits = [...saved.implicits];
     blank.prefixes = saved.prefixes.map(copyAffix); blank.suffixes = saved.suffixes.map(copyAffix);
     const copyPending = (p: NonNullable<CraftingItemState['pendingDesecration']>) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) });
@@ -784,6 +798,8 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     ...(baseZh && state.rarity === 'RARE' ? { nameZh: `精制 ${baseZh}` } : {}),
     ...(baseZhTw && state.rarity === 'RARE' ? { nameZhTw: `精製 ${baseZhTw}` } : {}),
     baseName: state.baseName,
+    ...(state.baseTypeId ? { baseTypeId: state.baseTypeId } : {}),
+    ...(!state.destroyed && (state.jewelSocketCount ?? 0) > 0 ? { jewelSocketCount: state.jewelSocketCount } : {}),
     ...(baseZh ? { baseNameZh: baseZh } : {}),
     ...(baseZhTw ? { baseNameZhTw: baseZhTw } : {}),
     rarity: state.rarity,
@@ -820,6 +836,7 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     craftState: { implicits: [...state.implicits], prefixes: state.prefixes.map(copyAffix), suffixes: state.suffixes.map(copyAffix),
       pendingDesecration: state.pendingDesecration ? { ...state.pendingDesecration, revealedChoices: state.pendingDesecration.revealedChoices?.map(copyAffix) } : undefined,
       pendingDesecrations: state.pendingDesecrations?.map((p) => ({ ...p, revealedChoices: p.revealedChoices?.map(copyAffix) })),
+      jewelSocketLimit: state.jewelSocketLimit, jewelSocketCount: state.jewelSocketCount,
       unstableDesecrationCount: state.unstableDesecrationCount, destroyed: state.destroyed,
       ...(state.anoint ? { anoint: copyAnoint(state.anoint) } : {}),
       ...(state.lockedRunes?.length ? { lockedRunes: [...state.lockedRunes] } : {}) },

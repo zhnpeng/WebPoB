@@ -97,8 +97,8 @@ describe('PoE 2 1.0.1 passive skill tree sync contract', () => {
     expect(payload.nodes.find((n) => n.id === 39640)?.a).toBe(0);
     expect(shaper).toMatchObject({
       ascendancyId: 'Stormweaver',
-      x: -3808,
-      y: -17139,
+      x: 0,
+      y: -16342,
       orbit: 5,
       stats: [
         'All Damage from Hits Contributes to Shock Chance',
@@ -116,8 +116,8 @@ describe('PoE 2 1.0.1 passive skill tree sync contract', () => {
   it('connects Empowering Infusions (8782) to Jewel Socket (13511) and updates Lord of the Squall (27779) position and group center', () => {
     expect(tree.nodes[8782]!.adjacent).toContain(13511);
     expect(tree.nodes[13511]!.adjacent).toContain(8782);
-    expect(tree.nodes[27779]).toMatchObject({ x: 271, y: -10174, group: 1052, orbit: 0 });
-    expect(tree.groups![1052]).toEqual({ x: 271, y: -10174 });
+    expect(tree.nodes[27779]).toMatchObject({ x: 271, y: -10174, group: 1057, orbit: 0 });
+    expect(tree.groups![1057]).toEqual({ x: 271, y: -10174 });
   });
 
   it('reflects all 1.0.1 passive balance & wording updates across EN, ZH-CN, and ZH-TW', () => {

@@ -6218,6 +6218,9 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   // so both CN and TW client lines reuse the full rule table seamlessly.
   const normalized = toSimplifiedZh(cleaned);
   if (game === 'poe2') {
+    // Older passive descriptions used per-use wording for this 20-second condition.
+    const gloryRage = normalized.match(/^过去\s*20\s*秒内(?:每使用一次|若你使用了|如果你使用过)需要荣耀的技能时?[，,]\s*怒火上限\s*\+(\d+)$/);
+    if (gloryRage) return wrapBonded(`+${gloryRage[1]} maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds`);
     const requiredClass = normalized.match(/^限定(.+?)职业$/);
     const name = POE2_CN_ENTITY_TO_EN.get(requiredClass?.[1] ?? normalized);
     if (name) return wrapBonded(requiredClass ? `Requires Class ${name}` : name);

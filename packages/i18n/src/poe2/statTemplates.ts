@@ -103,6 +103,7 @@ export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
   ["Gain {0} Darkness on Hit with Chaos Skills", "使用混沌技能击中时获得 {0} 点黑暗", "混沌技能擊中時獲得{0}黑暗"],
   ["Shrine Buffs you gain become Vampiric Shrine Buffs", "你获得的神龛增益会变为吸血神龛增益", "你所獲得的神殿增益會改為吸血神殿增益"],
   ["Curse Skills have {0}% reduced Skill Effect Duration", "诅咒技能的技能效果持续时间缩短 {0}%", "減少{0}%詛咒技能的技能效果持續時間"],
+  ["+{0} maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds", "过去 20 秒内若你使用过需要荣耀的技能，怒火上限 +{0}", "過去20秒內若你使用了需求榮耀的技能，+{0}最大盛怒"],
   ["Skills generate {0} Glory when you Warcry", "使用战吼时，技能获得 {0} 点荣耀", "當你戰吼時技能會生成{0}榮耀"],
   ["Trigger Engulf In Darkness on Hit with Chaos Skills", "使用混沌技能击中时触发黑暗环绕", "以混沌技能擊中時會觸發沒於影中"],
   ["Your Sand Disks are Vampiric", "你的沙盘具有吸血效果", "你的沙盤會被吸血強化"],

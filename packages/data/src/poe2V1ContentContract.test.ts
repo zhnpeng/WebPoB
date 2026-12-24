@@ -172,7 +172,7 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes PoE 2 1.0 Swords, Daggers, and Trap Tools with 100% zh-CN coverage and slot equippability', () => {
     registerBaseItems(basesPayload);
-    expect(Object.keys(basesPayload.bases).length).toBe(1833);
+    expect(Object.keys(basesPayload.bases).length).toBe(1838);
 
     const checks: Array<[string, string, 'Weapon 1' | 'Weapon 2']> = [
       ['Kopis', 'One Hand Sword', 'Weapon 1'],

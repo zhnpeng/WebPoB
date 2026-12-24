@@ -194,8 +194,8 @@ describe('upstream craft contracts', () => {
   ] as const)('restores the defence prefixes of %s', (name, slot, tag, expectedGroups) => {
     expect(getBaseItemStats(name, 0, 'poe2')?.craftTags).toContain(tag);
     expect(query('poe2', slot, name, 'base', 'prefix').map(f => f.group)).toEqual(expect.arrayContaining([...expectedGroups]));
-    expect(contracts.poe2.bases.count).toBe(1833);
-    expect(Object.keys(contracts.poe2.bases.bases)).toHaveLength(1833);
+    expect(contracts.poe2.bases.count).toBe(1838);
+    expect(Object.keys(contracts.poe2.bases.bases)).toHaveLength(1838);
   });
 
   it('uses PoE2 1.0 Focus, Gloves and Quiver eligibility for every shipped base', () => {

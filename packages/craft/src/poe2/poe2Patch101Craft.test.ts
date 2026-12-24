@@ -7,6 +7,7 @@ import {
 } from '@webpob/data';
 import {
   applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
+  exportCraftingItemToCore, importCoreItemToCrafting,
   DEFAULT_CRAFT_PRICES, instantiateRolledMod, listAvailableGoalGroups, resolveEssenceModIdForItem,
   validateCraftAction, type CraftDataContext, type CraftingItemState, type PoolQueryOptions,
 } from '../index.js';
@@ -57,6 +58,25 @@ function checkTemplate(id: string, range: string) {
 }
 
 describe('PoE 2 1.0.1 crafting catalogs', () => {
+  it.each(['Twilight Longsword', 'Montante (Bejewelled)', 'Ornate Longsword'])('crafts %s with separate jewel and augment sockets', baseName => {
+    const state = createBlankCraftingItem(baseName, ctx);
+    const expected = { baseName, baseTypeId: ctx.bases[baseName]!.baseTypeId, socketCount: 1, socketLimit: 1,
+      jewelSocketCount: 1, jewelSocketLimit: 1, implicits: ['Bejewelled'] };
+    expect(state).toMatchObject(expected);
+    const core = exportCraftingItemToCore(state);
+    expect(core).toMatchObject({ baseTypeId: expected.baseTypeId, socketCount: 1, jewelSocketCount: 1 });
+    delete core.craftState;
+    expect(importCoreItemToCrafting({ ...core, baseName: baseName.replace(' (Bejewelled)', '') }, ctx)).toMatchObject(expected);
+    expect(exportCraftingItemToCore({ ...state, destroyed: true }).jewelSocketCount).toBeUndefined();
+  });
+
+  it('preserves the default Montante base and four augment sockets', () => {
+    expect(createBlankCraftingItem('Montante', ctx)).toMatchObject({
+      socketLimit: 4, socketCount: 4, jewelSocketLimit: 0, jewelSocketCount: 0,
+      implicits: ['(15-20)% increased Area of Effect for Attacks'],
+    });
+  });
+
   it('counts every pool including shared rows and retains unique IDs', () => {
     expect(ctx.meta.patchTarget).toBe('1.0.1');
     expect(payload.counts.total).toBe(ctx.modById.size);

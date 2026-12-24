@@ -1147,6 +1147,10 @@ export function buildToPobXml(build: Build): string {
       CANONICAL_CONFIG_KEYS.add('configBossFaceBroken');
       setNum('configBossFaceBroken', cfg.configBossFaceBroken);
     }
+    if (cfg.conditionUsedGlorySkillInPast20Sec !== undefined) {
+      CANONICAL_CONFIG_KEYS.add('conditionUsedGlorySkillInPast20Sec');
+      setBool('conditionUsedGlorySkillInPast20Sec', cfg.conditionUsedGlorySkillInPast20Sec);
+    }
     if (cfg.conditionBlazingCritical !== undefined) {
       CANONICAL_CONFIG_KEYS.add('conditionBlazingCritical');
       setBool('conditionBlazingCritical', cfg.conditionBlazingCritical);
@@ -2912,6 +2916,9 @@ export function xmlToBuild(xml: string): Build {
     }
     if (game === 'poe2' && key === 'configBossFaceBroken' && Number.isFinite(Number(attrs.number))) {
       config.configBossFaceBroken = Number(attrs.number);
+    }
+    if (game === 'poe2' && key === 'conditionUsedGlorySkillInPast20Sec' && attrs.boolean !== undefined) {
+      config.conditionUsedGlorySkillInPast20Sec = attrs.boolean === 'true';
     }
     if (game === 'poe2' && key === 'conditionBlazingCritical' && attrs.boolean !== undefined) {
       config.conditionBlazingCritical = attrs.boolean === 'true';

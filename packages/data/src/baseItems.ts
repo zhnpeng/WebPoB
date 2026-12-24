@@ -530,6 +530,9 @@ const POE2_OFFICIAL_CN_BASE_NAMES: Readonly<Record<string, string>> = {
 /** CN client base names, shared by imports and Desktop PoB exports. */
 export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   ...Object.fromEntries(Object.entries(POE2_OFFICIAL_CN_BASE_NAMES).map(([en, zh]) => [zh, en])),
+  // Runeforged Shortswords share this CN name. Keep the original base for
+  // legacy text without an ID or weapon stats.
+  "符文短剑": "Runic Shortsword",
   // Previous dataset labels remain accepted when the official display name changes.
   "神御轻盾": "Aegis Buckler",
   "阿科扬战棒": "Akoyan Club",
@@ -1117,7 +1120,7 @@ const dynamicBases: Record<GameId, Record<string, BaseItemStatsEntry>> = {
   poe1: {},
   poe2: {},
 };
-const dynamicBasesByTypeId: Record<GameId, Map<string, BaseItemStatsEntry>> = {
+const dynamicBasesByTypeId: Record<GameId, Map<string, string>> = {
   poe1: new Map(),
   poe2: new Map(),
 };
@@ -1326,6 +1329,12 @@ export function resolveBaseItemName(
     if (type && matches.every(en => dynamicBases[game][en]?.itemType === type)) {
       const selected = disambiguate?.(matches);
       if (selected && matches.includes(selected)) return selected;
+      // Same-name PoE 2 variants share a localized label. The unsuffixed
+      // catalog entry is the default until a base ID or implicit selects another.
+      if (game === 'poe2' && matches.every(en => dynamicBases[game][en]?.baseTypeId)) {
+        const primary = matches.find(en => !en.endsWith(')'));
+        if (primary && matches.every(en => en === primary || en.startsWith(primary + ' ('))) return primary;
+      }
       if (!preferred || !matches.includes(preferred)) return undefined;
     }
     return preferred && matches.includes(preferred) ? preferred : matches[0];
@@ -1429,7 +1438,7 @@ export function registerBaseItems(payload: CompactBaseItemsPayload): number {
     if (compact.jsk !== undefined) entry.jewelSocketLimit = compact.jsk;
     if (compact.bid) {
       entry.baseTypeId = compact.bid;
-      dynamicBasesByTypeId[payload.game].set(compact.bid, entry);
+      dynamicBasesByTypeId[payload.game].set(compact.bid, name);
     }
     if (compact.rq) {
       const [level, str, dex, int] = compact.rq;
@@ -1510,6 +1519,11 @@ export function listBaseItemsForGame(
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The catalog key includes the distinction suffix for same-name variants. */
+export function getBaseNameByTypeId(game: GameId, baseTypeId?: string): string | undefined {
+  return baseTypeId ? dynamicBasesByTypeId[game].get(baseTypeId) : undefined;
+}
+
 export function getBaseItemStats(
   baseName: string,
   quality = 0,
@@ -1517,10 +1531,11 @@ export function getBaseItemStats(
   opts?: { baseTypeId?: string; implicits?: readonly string[] },
 ): BaseItemStatsEntry | undefined {
   if (game === 'poe2') baseName = resolvePoe2RenamedBaseName(baseName);
-  const byTypeId = opts?.baseTypeId ? dynamicBasesByTypeId[game].get(opts.baseTypeId) : undefined;
+  const catalogName = getBaseNameByTypeId(game, opts?.baseTypeId);
+  const byTypeId = catalogName ? dynamicBases[game][catalogName] : undefined;
   const hasBejewelledImplicit =
     game === 'poe2' &&
-    Boolean(opts?.implicits?.some((line) => /^(?:\{[^}]+\})*(?:Bejewelled|珠宝镶嵌|珠寶鑲嵌)$/i.test(line.trim())));
+    Boolean(opts?.implicits?.some((line) => /^(?:\{[^}]+\})*(?:Bejewelled|珠光宝气|珠光寶氣|珠宝镶嵌|珠寶鑲嵌)$/i.test(line.trim())));
   const bejewelledVariant = hasBejewelledImplicit ? dynamicBases[game][`${baseName} (Bejewelled)`] : undefined;
   const normalizedDefault = baseName.replace(/\s+\(#1\)$/, '');
   const entry =
