@@ -448,7 +448,7 @@ export const POE2_CRAFT_FORMULA_RECIPES: readonly CraftFormulaRecipe[] = [
       step('prefix', [crystal, 'CurrencyCorruptedEssenceHysteria'], ['Add movement speed', '补移速', '補跑速'],
         ['Use Dextral Crystallisation and Essence of Hysteria for 30%. For 35%, roll naturally at 82 instead.', '右旋结晶配浮夸精髓上 30 移速。要 35 就改用 82 底自然洗。', '右旋結晶配狂妄精髓上 30 跑速。要 35 就改用 82 基底自然洗。']),
       step('mark', ['ConquerorsReforgeEzomyte'], ['Choose an immunity', '血瓶选免疫', '血瓶選免疫'],
-        ['Mark a weak suffix with Eldra. Look for chill immunity, freeze prevention or Decompose.', '艾德拉血瓶标记废后，重铸台三选一找免疫冰缓、无法被冻结或降解。', '艾爾德拉的血瓶標記廢後，重鑄台三选一找免疫冰緩、無法被冰凍或分解。'],
+        ['Mark a weak suffix with Eldra. Look for chill immunity, freeze prevention or Decompose.', '艾德拉血瓶标记废后，重铸台三选一找免疫冰缓、无法被冻结或降解。', '艾爾德拉的血瓶標記廢後，重鑄台三選一找免疫冰緩、無法被冰凍或分解。'],
         ['If the Desecrated roll survived, marking it clears Desecration before the Bloodmark reveal.', '渎灵词还在就用未揭露血瓶印记覆盖，先清渎灵再补救。', '褻瀆詞仍在就用未揭露血印覆蓋，先清褻瀆再補救。']),
     ],
     warnings: [protectSuffix],

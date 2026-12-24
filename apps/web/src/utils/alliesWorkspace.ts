@@ -1,14 +1,9 @@
 import {
-  isSlotActiveForWeaponSet,
-  KeywordFlag,
   type Build,
   type CalcAllyKind,
   type CalcAllySummary,
   type CalcOutput,
   type DamageType,
-  type EquipmentSlotId,
-  type GemDefinition,
-  type GemInstance,
   type Locale,
   type LocalizedText,
   type Mod,
@@ -17,14 +12,13 @@ import {
 import {
   findSpectreCompanionEntry,
   getGemById,
-  getGemsForGame,
   getSpectreCompanionCatalog,
 } from '@webpob/data';
 import {
-  discoverGrantedSkills,
+  detectActiveAllyCandidates,
+  enumerateGroupActiveSkills,
   parseModLines,
   reconcileGrantedSkillGroups,
-  type GrantedSkillCandidate,
 } from '@webpob/calc';
 import {
   localizeStatLine,
@@ -249,73 +243,11 @@ export function toggleCompanionInPresenceInBuild(build: Build, nextChecked: bool
   };
 }
 
-export function isAllyGemDefinition(def: GemDefinition | undefined): boolean {
-  if (!def || def.category !== 'active') return false;
-  if ((def.keywordFlags & KeywordFlag.Minion) !== 0 || Boolean(def.minionBase)) {
-    return true;
-  }
-  if (getSpectreSelectorKind(def) !== null) return true;
-  const tagsLower = new Set([
-    ...def.tags.map((tag) => tag.toLowerCase()),
-    ...(def.skillTypes ?? []).map((st) => st.toLowerCase()),
-  ]);
-  return (
-    tagsLower.has('minion') ||
-    tagsLower.has('companion') ||
-    tagsLower.has('createsminion') ||
-    tagsLower.has('createscompanion')
-  );
-}
-
-function isSkillGroupOnActiveWeaponSet(build: Build, group: SkillGroup): boolean {
-  return (
-    isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game) &&
-    (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet))
-  );
-}
-
-function resolveGemDefForInstance(build: Build, gem: GemInstance): GemDefinition | undefined {
-  const direct = getGemById(build.game, gem.gemId, build.tree.treeVersion);
-  if (direct) return direct;
-  if (gem.nameSpec) {
-    const lower = gem.nameSpec.trim().toLowerCase();
-    return getGemsForGame(build.game).find((d) => d.name.en.trim().toLowerCase() === lower);
-  }
-  return undefined;
-}
-
-const KNOWN_ALLY_GRANT_NAME_RE =
-  /\b(?:raise spiders|ravenous swarm|tame beast|summon beast|summon spectre|bind spectre|raise spectre|summon skeletons?|raise zombie|animate guardian|animate weapon|summon raging spirit|summon phantasm|summon holy relic|summon reaper|summon chaos golem|summon flame golem|summon ice golem|summon lightning golem|summon stone golem|summon carrion golem|herald of purity|herald of agony|summon spectral wolf|summon wolves|summon spectral tiger|blink arrow|mirror arrow|absolution|dominating blow|skeletal|uneart?h)\b/i;
-
-function isGrantedCandidateAlly(candidate: GrantedSkillCandidate): boolean {
-  if (candidate.gem) return isAllyGemDefinition(candidate.gem);
-  return KNOWN_ALLY_GRANT_NAME_RE.test(candidate.skillNameRaw);
-}
-
-/**
- * Fallback detector used during initial worker hydration (before `calc.allies` arrives)
- * so the `Allies` tab does not flicker or vanish on ally builds.
- */
-export function hasActiveAllyInBuildFallback(build: Build): boolean {
-  for (const grp of build.skills) {
-    if (!grp.enabled || !isSkillGroupOnActiveWeaponSet(build, grp)) continue;
-    for (const gm of grp.gems) {
-      if (!gm.enabled) continue;
-      if (isAllyGemDefinition(resolveGemDefForInstance(build, gm))) {
-        return true;
-      }
-    }
-  }
-  const grants = discoverGrantedSkills(build);
-  return grants.some((grant) => isGrantedCandidateAlly(grant));
-}
-
 export function hasAlliesWorkspace(build: Build, calc?: CalcOutput | null): boolean {
-  return (
-    (calc?.allies?.length ?? 0) > 0 ||
-    (build.config.importedPartyMods?.length ?? 0) > 0 ||
-    hasActiveAllyInBuildFallback(build)
-  );
+  if (build.config.importedPartyMods?.length) return true;
+  return Array.isArray(calc?.allies)
+    ? calc.allies.length > 0
+    : detectActiveAllyCandidates(build).length > 0;
 }
 
 const ZERO_MAX_HIT: Record<DamageType, number> = {
@@ -326,167 +258,53 @@ const ZERO_MAX_HIT: Record<DamageType, number> = {
   Chaos: 0,
 };
 
-function inferAllyKind(
-  def: GemDefinition | undefined,
-  sourceKind: 'gem' | 'item' | 'ascendancy' | 'passive',
-): CalcAllyKind {
-  if (def) {
-    const spectreKind = getSpectreSelectorKind(def);
-    if (spectreKind === 'poe2-companion') return 'companion';
-    if (spectreKind === 'poe2-spectre' || spectreKind === 'poe1-spectre') return 'spectre';
-    const tagsLower = new Set([
-      ...def.tags.map((tag) => tag.toLowerCase()),
-      ...(def.skillTypes ?? []).map((st) => st.toLowerCase()),
-    ]);
-    if (tagsLower.has('companion') || tagsLower.has('createscompanion')) return 'companion';
-  }
-  if (sourceKind === 'item') return 'itemMinion';
-  if (sourceKind === 'ascendancy') return 'ascendancyMinion';
-  return 'minion';
-}
+/** An empty array is a completed calculation. Only synthesize cards before it arrives. */
+export function resolveWorkspaceAllies(build: Build, calc?: CalcOutput | null): CalcAllySummary[] {
+  if (Array.isArray(calc?.allies)) return calc.allies;
 
-function inferMonsterPickerKind(
-  game: Build['game'],
-  def: GemDefinition | undefined,
-): 'spectre' | 'beast' | undefined {
-  if (game !== 'poe2' || !def) return undefined;
-  const kind = getSpectreSelectorKind(def);
-  if (kind === 'poe2-companion') return 'beast';
-  if (kind === 'poe2-spectre') return 'spectre';
-  return undefined;
-}
-
-/**
- * Primary source is `calc.allies`. When `calc.allies` is temporarily empty/undefined
- * (e.g. during initial worker hydration or with `createEmptyCalcOutput`), synthesizes
- * lightweight deterministic placeholder entries from `build.skills` and granted skills.
- */
-export function resolveEffectiveAlliesList(
-  build: Build,
-  calc?: CalcOutput | null,
-): CalcAllySummary[] {
-  if (calc?.allies && calc.allies.length > 0) {
-    return calc.allies;
-  }
-  const synthesized: CalcAllySummary[] = [];
-  const linkedGroupIds = new Set<string>();
-
-  for (const grp of build.skills) {
-    if (!grp.enabled || !isSkillGroupOnActiveWeaponSet(build, grp)) continue;
+  return detectActiveAllyCandidates(build).map((candidate): CalcAllySummary => {
+    const { group, gem, sourceKind, isCompanion, isSpectre } = candidate;
     const supportGems: CalcAllySummary['supportGems'] = [];
-    for (const gm of grp.gems) {
-      if (!gm.enabled) continue;
-      const def = resolveGemDefForInstance(build, gm);
+    for (const support of group.gems) {
+      if (!support.enabled) continue;
+      const def = getGemById(build.game, support.gemId);
       if (def?.category === 'support') {
         supportGems.push({
           gemId: def.id,
           name: def.name,
-          level: gm.level,
-          quality: gm.quality,
+          level: support.level,
+          quality: support.quality,
         });
       }
     }
-    for (const gm of grp.gems) {
-      if (!gm.enabled) continue;
-      const def = resolveGemDefForInstance(build, gm);
-      if (!isAllyGemDefinition(def) || !def) continue;
-      linkedGroupIds.add(grp.id);
-      const sourceKind: CalcAllySummary['sourceKind'] = gm.fromItem
-        ? 'item'
-        : grp.source?.startsWith('Ascendancy:')
-          ? 'ascendancy'
-          : grp.source?.startsWith('Tree:')
-            ? 'passive'
-            : 'gem';
-      const selected = resolveSelectedSpectreOrCompanion(build, gm);
-      const item = grp.slot ? build.items[build.equipped[grp.slot] ?? ''] : undefined;
-      const sourceLabel: LocalizedText | undefined = item
-        ? { en: item.name || item.baseName, zh: item.nameZh || item.name || item.baseName }
-        : grp.source
-          ? { en: grp.source.replace(/^(?:Item:[^:]+:|Ascendancy:|Tree:)/i, ''), zh: grp.source.replace(/^(?:Item:[^:]+:|Ascendancy:|Tree:)/i, '') }
-          : undefined;
-      synthesized.push({
-        id: `${grp.id}:${gm.instanceId}`,
-        groupId: grp.id,
-        gemInstanceId: gm.instanceId,
-        gemId: def.id,
-        name: def.name,
-        kind: inferAllyKind(def, sourceKind),
-        level: gm.level,
-        effectiveLevel: gm.level,
-        quality: gm.quality,
-        sourceKind,
-        ...(sourceLabel ? { sourceLabel } : {}),
-        ...(grp.slot ? { slot: grp.slot } : {}),
-        activeCount: Math.max(1, gm.count ?? 1),
-        includeInFullDps: Boolean(grp.includeInFullDps),
-        isMainSkill: grp.id === build.mainSkillGroupId,
-        ...(inferMonsterPickerKind(build.game, def)
-          ? { monsterPickerKind: inferMonsterPickerKind(build.game, def) }
-          : {}),
-        ...(selected.rawId ? { selectedMonsterId: selected.rawId } : {}),
-        ...(selected.entry ? { selectedMonsterName: selected.entry.name } : {}),
-        perUnitDps: 0,
-        totalDps: 0,
-        hitDps: 0,
-        dotDps: 0,
-        bleedDps: 0,
-        igniteDps: 0,
-        poisonDps: 0,
-        averageHit: 0,
-        speed: 0,
-        critChance: 0,
-        critMultiplier: build.game === 'poe2' ? 200 : 150,
-        hitChance: 100,
-        life: 0,
-        energyShield: 0,
-        armour: 0,
-        evasion: 0,
-        physDamageReduction: 0,
-        blockChance: 0,
-        spellBlockChance: 0,
-        fireResist: 0,
-        fireMaxResist: 75,
-        coldResist: 0,
-        coldMaxResist: 75,
-        lightningResist: 0,
-        lightningMaxResist: 75,
-        chaosResist: 0,
-        chaosMaxResist: 75,
-        lifeRegen: 0,
-        movementSpeedPct: 100,
-        effectiveHitPool: 0,
-        maxHitTaken: ZERO_MAX_HIT,
-        supportGems,
-      });
-    }
-  }
-
-  for (const grant of discoverGrantedSkills(build)) {
-    if (grant.alreadyLinkedGroupId && linkedGroupIds.has(grant.alreadyLinkedGroupId)) continue;
-    if (!isGrantedCandidateAlly(grant)) continue;
-    const item = grant.slot ? build.items[build.equipped[grant.slot] ?? ''] : undefined;
-    const sourceNameEn = item ? item.name || item.baseName : grant.sourceLabel;
-    const sourceNameZh = item ? item.nameZh || item.name || item.baseName : grant.sourceLabel;
-    synthesized.push({
-      id: `grant:${grant.key}`,
-      grantKey: grant.key,
-      gemId: grant.gem?.id ?? grant.skillNameRaw,
-      name: grant.gem?.name ??
-        grant.skillNameLocalized ?? { en: grant.skillNameRaw, zh: grant.skillNameRaw },
-      kind: inferAllyKind(grant.gem, grant.sourceKind),
-      level: grant.level,
-      effectiveLevel: grant.level,
-      quality: 0,
-      sourceKind: grant.sourceKind,
-      sourceLabel: { en: sourceNameEn, zh: sourceNameZh },
-      ...(grant.slot ? { slot: grant.slot } : {}),
-      activeCount: 1,
-      includeInFullDps: false,
-      isMainSkill: false,
-      ...(inferMonsterPickerKind(build.game, grant.gem)
-        ? { monsterPickerKind: inferMonsterPickerKind(build.game, grant.gem) }
-        : {}),
+    const selected = resolveSelectedSpectreOrCompanion(build, gem);
+    const picker = getSpectreSelectorKind(candidate.def);
+    const kind: CalcAllyKind = isSpectre ? 'spectre'
+      : sourceKind === 'item' ? 'itemMinion'
+      : sourceKind === 'ascendancy' ? 'ascendancyMinion'
+      : isCompanion ? 'companion'
+      : 'minion';
+    return {
+      id: candidate.id,
+      groupId: candidate.groupId,
+      grantKey: candidate.grantKey,
+      gemInstanceId: candidate.gemInstanceId,
+      gemId: candidate.rawGemId,
+      name: candidate.def.name,
+      kind,
+      level: gem.level,
+      effectiveLevel: gem.level,
+      quality: gem.quality,
+      sourceKind,
+      sourceLabel: candidate.sourceLabel,
+      slot: candidate.slot,
+      activeCount: candidate.estimatedCount,
+      includeInFullDps: candidate.includeInFullDps &&
+        (build.game !== 'poe1' || candidate.activeSkillIndex === (group.mainActiveSkillIndex ?? 1)),
+      isMainSkill: candidate.isMainSkill,
+      monsterPickerKind: picker === 'poe2-spectre' ? 'spectre' : picker === 'poe2-companion' ? 'beast' : undefined,
+      selectedMonsterId: selected.rawId,
+      selectedMonsterName: selected.entry?.name,
       perUnitDps: 0,
       totalDps: 0,
       hitDps: 0,
@@ -518,12 +336,12 @@ export function resolveEffectiveAlliesList(
       movementSpeedPct: 100,
       effectiveHitPool: 0,
       maxHitTaken: ZERO_MAX_HIT,
-      supportGems: [],
-    });
-  }
-
-  return synthesized;
+      supportGems,
+    };
+  });
 }
+
+export { resolveWorkspaceAllies as resolveEffectiveAlliesList };
 
 export interface MountedAllyRef {
   build: Build;
@@ -541,103 +359,41 @@ export function ensureAllySkillGroupMounted(
 ): MountedAllyRef | null {
   const build = reconcileGrantedSkillGroups(cur);
 
-  // 1. Already mounted by explicit groupId
-  if (ally.groupId) {
-    const existingGroup = build.skills.find((g) => g.id === ally.groupId);
-    if (existingGroup) {
-      const targetGem =
-        (ally.gemInstanceId
-          ? existingGroup.gems.find((gm) => gm.instanceId === ally.gemInstanceId)
-          : undefined) ??
-        existingGroup.gems.find((gm) => gm.gemId === ally.gemId) ??
-        existingGroup.gems[0];
-      if (targetGem) {
-        return { build, groupId: existingGroup.id, gemInstanceId: targetGem.instanceId };
-      }
+  // A stale card may refer to a now-displaced item or an inactive weapon set.
+  // Reuse the detector's virtual group so only current grants can be mounted.
+  const candidate = detectActiveAllyCandidates(build).find((entry) => {
+    if (ally.groupId) {
+      return entry.groupId === ally.groupId && (ally.gemInstanceId
+        ? entry.gemInstanceId === ally.gemInstanceId
+        : entry.rawGemId === ally.gemId);
     }
+    if (ally.grantKey) return entry.grantKey === ally.grantKey;
+    return entry.grantKey && entry.rawGemId === ally.gemId &&
+      entry.sourceKind === ally.sourceKind && entry.slot === ally.slot;
+  });
+  if (!candidate) return null;
+  if (candidate.groupId && candidate.gemInstanceId) {
+    return { build, groupId: candidate.groupId, gemInstanceId: candidate.gemInstanceId };
   }
+  if (!candidate.grantKey) return null;
 
-  // 2. Look up matching discovered grant (also handles already-linked groups without duplicating!)
-  const grants = discoverGrantedSkills(build);
-  const matchedGrant =
-    (ally.grantKey ? grants.find((g) => g.key === ally.grantKey) : undefined) ??
-    grants.find(
-      (g) =>
-        (g.gem?.id === ally.gemId || g.skillNameRaw.toLowerCase() === ally.name.en.toLowerCase()) &&
-        (!ally.slot || g.slot === ally.slot),
-    );
-
-  if (matchedGrant?.alreadyLinkedGroupId) {
-    const linkedGroup = build.skills.find((g) => g.id === matchedGrant.alreadyLinkedGroupId);
-    if (linkedGroup) {
-      const targetGem =
-        linkedGroup.gems.find(
-          (gm) => gm.gemId === (matchedGrant.gem?.id ?? ally.gemId) || gm.fromItem,
-        ) ?? linkedGroup.gems[0];
-      if (targetGem) {
-        return { build, groupId: linkedGroup.id, gemInstanceId: targetGem.instanceId };
-      }
-    }
-  }
-
-  // 3. Also guard against manually mounted group matching sourceTag + gemId
-  const sourceTag =
-    matchedGrant?.sourceTag ??
-    (ally.sourceKind === 'item'
-      ? `Item:${ally.slot ?? 'Weapon 1'}:${ally.sourceLabel?.en ?? ally.name.en}`
-      : ally.sourceKind === 'ascendancy'
-        ? `Ascendancy:${ally.sourceLabel?.en ?? ally.name.en}`
-        : `Tree:${ally.sourceLabel?.en ?? ally.name.en}`);
-
-  const duplicateGroup = build.skills.find(
-    (g) =>
-      g.source?.trim().toLowerCase() === sourceTag.toLowerCase() &&
-      g.gems.some((gm) => gm.gemId === (matchedGrant?.gem?.id ?? ally.gemId)),
-  );
-  if (duplicateGroup) {
-    const targetGem =
-      duplicateGroup.gems.find((gm) => gm.gemId === (matchedGrant?.gem?.id ?? ally.gemId)) ??
-      duplicateGroup.gems[0];
-    if (targetGem) {
-      return { build, groupId: duplicateGroup.id, gemInstanceId: targetGem.instanceId };
-    }
-  }
-
-  // 4. Materialize new granted skill group (use `sg_grant_` only when catalog-backed so
-  //    `reconcileGrantedSkillGroups` can safely track its level without pruning uncatalogued item pets)
-  const slug = (ally.grantKey ?? ally.gemId)
+  const slug = candidate.grantKey
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 32);
-  const idPrefix = matchedGrant?.gem ? 'sg_grant_' : 'sg_ally_';
-  let groupId = `${idPrefix}${slug || 'ally'}`;
+  const baseId = `sg_grant_${slug || 'ally'}`;
+  let groupId = baseId;
   let suffix = 1;
   while (build.skills.some((g) => g.id === groupId)) {
-    groupId = `${idPrefix}${slug || 'ally'}_${suffix++}`;
+    groupId = `${baseId}_${suffix++}`;
   }
   const gemInstanceId = `g_${groupId}_0`;
-
-  const newGem: GemInstance = {
-    instanceId: gemInstanceId,
-    gemId: matchedGrant?.gem?.id ?? ally.gemId,
-    level: Math.max(1, Math.min(40, matchedGrant?.level ?? ally.level ?? 20)),
-    quality: Math.max(0, Math.min(30, ally.quality ?? 0)),
-    enabled: true,
-    fromItem: ally.sourceKind === 'item',
-    ...(matchedGrant?.skillIdAttr ? { skillIdAttr: matchedGrant.skillIdAttr } : {}),
-    count: Math.max(1, ally.activeCount || 1),
-  };
-
   const newGroup: SkillGroup = {
+    ...candidate.group,
     id: groupId,
-    label: matchedGrant?.skillNameRaw ?? ally.name.en,
-    enabled: true,
-    source: sourceTag,
-    ...(matchedGrant?.slot ?? ally.slot ? { slot: (matchedGrant?.slot ?? ally.slot) as EquipmentSlotId } : {}),
-    ...(matchedGrant?.weaponSets ? { weaponSets: matchedGrant.weaponSets } : {}),
     includeInFullDps: ally.includeInFullDps,
-    gems: [newGem],
+    gems: [{ ...candidate.gem, instanceId: gemInstanceId, count: clampAllyCount(ally, ally.activeCount) }],
   };
 
   return {
@@ -650,12 +406,17 @@ export function ensureAllySkillGroupMounted(
   };
 }
 
+function clampAllyCount(ally: CalcAllySummary, value: number): number {
+  const limit = ally.maxCount && ally.maxCount >= 1 ? ally.maxCount : 100;
+  return Math.max(1, Math.min(limit, Number.isFinite(value) ? Math.floor(value) : 1));
+}
+
 export function updateAllyCountInBuild(
   build: Build,
   ally: CalcAllySummary,
   nextCount: number,
 ): Build {
-  const clamped = Math.max(1, Math.min(100, Math.floor(Number.isFinite(nextCount) ? nextCount : 1)));
+  const clamped = clampAllyCount(ally, nextCount);
   const mounted = ensureAllySkillGroupMounted(build, ally);
   if (!mounted) return build;
   return {
@@ -673,6 +434,18 @@ export function updateAllyCountInBuild(
   };
 }
 
+function resolveGemActiveSkillIndex(
+  game: Build['game'],
+  group: SkillGroup,
+  gemInstanceId: string,
+): number | undefined {
+  const actives = game === 'poe2'
+    ? enumerateGroupActiveSkills('poe2', group, (id) => getGemById('poe2', id)).map(({ inst }) => inst)
+    : group.gems.filter((gem) => gem.enabled && getGemById('poe1', gem.gemId)?.category === 'active');
+  const index = actives.findIndex((gem) => gem.instanceId === gemInstanceId);
+  return index < 0 ? undefined : index + 1;
+}
+
 export function toggleAllyFullDpsInBuild(
   build: Build,
   ally: CalcAllySummary,
@@ -682,9 +455,17 @@ export function toggleAllyFullDpsInBuild(
   if (!mounted) return build;
   return {
     ...mounted.build,
-    skills: mounted.build.skills.map((grp) =>
-      grp.id !== mounted.groupId ? grp : { ...grp, includeInFullDps: include },
-    ),
+    skills: mounted.build.skills.map((group) => {
+      if (group.id !== mounted.groupId) return group;
+      const index = build.game === 'poe1' && include
+        ? resolveGemActiveSkillIndex(build.game, group, mounted.gemInstanceId)
+        : undefined;
+      return {
+        ...group,
+        includeInFullDps: include,
+        ...(index ? { mainActiveSkillIndex: index } : {}),
+      };
+    }),
   };
 }
 
@@ -694,6 +475,11 @@ export function setAllyAsMainSkillInBuild(build: Build, ally: CalcAllySummary): 
   return {
     ...mounted.build,
     mainSkillGroupId: mounted.groupId,
+    skills: mounted.build.skills.map((group) => {
+      if (group.id !== mounted.groupId) return group;
+      const index = resolveGemActiveSkillIndex(build.game, group, mounted.gemInstanceId);
+      return index ? { ...group, mainActiveSkillIndex: index } : group;
+    }),
   };
 }
 

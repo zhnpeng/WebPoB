@@ -17,8 +17,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { CalcAllySummary, DamageType, Locale } from '@webpob/core';
+import type { Build, CalcAllySummary, DamageType, Locale } from '@webpob/core';
 import {
+  getLocalizedBaseName,
+  getLocalizedUniqueName,
   getSpectreCompanionCatalog,
   hasOfficialPoe2SpectresLoaded,
   loadOfficialPoe2Spectres,
@@ -35,8 +37,8 @@ import {
   localizeCleanText,
   resetAllyInPresenceToAutoInBuild,
   resolveAllyPresenceUiState,
-  resolveEffectiveAlliesList,
   resolveMonsterDisplayName,
+  resolveWorkspaceAllies,
   selectAllyMinionSkillIndexInBuild,
   selectAllyMonsterInBuild,
   setAllyAsMainSkillInBuild,
@@ -64,10 +66,21 @@ const DAMAGE_TYPE_META: Record<
   Chaos: { zhCn: '混沌', en: 'Chaos', zhTw: '混沌', colorClass: 'text-fuchsia-300' },
 };
 
-function formatOriginLabel(ally: CalcAllySummary, locale: Locale): string {
-  const sourceName = localizeCleanText(ally.sourceLabel, locale);
+function formatOriginLabel(build: Build, ally: CalcAllySummary, locale: Locale): string {
+  const label = ally.sourceLabel;
+  let sourceName = localizeCleanText(label, locale);
   const slotName = ally.slot ? getSlotLabel(locale, ally.slot) : '';
   if (ally.sourceKind === 'item') {
+    const translation = locale === 'zh-TW' ? label?.zhTw : label?.zh;
+    if (locale !== 'en' && (!translation || translation === label?.en)) {
+      const item = ally.slot ? build.items[build.equipped[ally.slot] ?? ''] : undefined;
+      const name = label?.en || item?.name || '';
+      const base = item?.baseName || name;
+      const uniqueName = getLocalizedUniqueName(name, locale, build.game);
+      const baseName = getLocalizedBaseName(base, locale, build.game);
+      if (uniqueName !== name) sourceName = stripPoEMarkup(uniqueName);
+      else if (baseName !== base) sourceName = stripPoEMarkup(baseName);
+    }
     const parts = [sourceName, slotName].filter(Boolean).join(' · ');
     return parts
       ? uiText(locale, `来自 ${parts}`, `From ${parts}`, `來自 ${parts}`)
@@ -302,7 +315,7 @@ function Poe2MonsterPickerModal({
 
 export function AlliesTab() {
   const { locale, build, calc, setActiveTab, transformBuild } = useWebPobStore();
-  const allies = useMemo(() => resolveEffectiveAlliesList(build, calc), [build, calc]);
+  const allies = useMemo(() => resolveWorkspaceAllies(build, calc), [build, calc]);
   const presence = useMemo(() => resolveAllyPresenceUiState(build, calc), [build, calc]);
   const [selectedAllyId, setSelectedAllyId] = useState<string>('');
   const [partyPanelOpen, setPartyPanelOpen] = useState(false);
@@ -380,7 +393,9 @@ export function AlliesTab() {
   };
 
   const renderDetailCard = (ally: CalcAllySummary) => {
-    const originText = formatOriginLabel(ally, locale);
+    const originText = formatOriginLabel(build, ally, locale);
+    const setCount = (count: number) =>
+      transformBuild((cur) => updateAllyCountInBuild(cur, ally, count));
     const monsterName = resolveMonsterDisplayName(
       build.game,
       ally.selectedMonsterId,
@@ -475,11 +490,7 @@ export function AlliesTab() {
                 <button
                   type="button"
                   aria-label={uiText(locale, '减少数量', 'Decrease count', '減少數量')}
-                  onClick={() =>
-                    transformBuild((cur) =>
-                      updateAllyCountInBuild(cur, ally, Math.max(1, ally.activeCount - 1)),
-                    )
-                  }
+                  onClick={() => setCount(ally.activeCount - 1)}
                   className="p-1 rounded hover:bg-[#1a2236] text-zinc-300 cursor-pointer"
                 >
                   <Minus className="w-3 h-3" />
@@ -489,24 +500,17 @@ export function AlliesTab() {
                   data-testid="ally-count-input"
                   aria-label={uiText(locale, '友方数量', 'Ally count', '友方數量')}
                   min={1}
-                  max={100}
+                  max={ally.maxCount ?? 100}
                   value={ally.activeCount}
-                  onChange={(e) =>
-                    transformBuild((cur) =>
-                      updateAllyCountInBuild(cur, ally, Number(e.target.value) || 1),
-                    )
-                  }
+                  onChange={(e) => setCount(e.currentTarget.valueAsNumber)}
                   className="pob-input w-12 rounded px-1 py-0.5 text-center text-xs font-mono text-zinc-100"
                 />
                 <button
                   type="button"
                   aria-label={uiText(locale, '增加数量', 'Increase count', '增加數量')}
-                  onClick={() =>
-                    transformBuild((cur) =>
-                      updateAllyCountInBuild(cur, ally, Math.min(100, ally.activeCount + 1)),
-                    )
-                  }
-                  className="p-1 rounded hover:bg-[#1a2236] text-zinc-300 cursor-pointer"
+                  disabled={ally.activeCount >= (ally.maxCount ?? 100)}
+                  onClick={() => setCount(ally.activeCount + 1)}
+                  className="p-1 rounded hover:bg-[#1a2236] text-zinc-300 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Plus className="w-3 h-3" />
                 </button>
@@ -521,11 +525,7 @@ export function AlliesTab() {
                     <button
                       type="button"
                       data-testid="ally-use-max-btn"
-                      onClick={() =>
-                        transformBuild((cur) =>
-                          updateAllyCountInBuild(cur, ally, ally.maxCount!),
-                        )
-                      }
+                      onClick={() => setCount(ally.maxCount!)}
                       className="ml-0.5 rounded border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 cursor-pointer whitespace-nowrap"
                     >
                       {uiText(locale, '使用上限', 'Use Max', '使用上限')}
@@ -1291,7 +1291,7 @@ export function AlliesTab() {
                   ally.selectedMonsterName,
                   locale,
                 );
-                const originLabel = formatOriginLabel(ally, locale);
+                const originLabel = formatOriginLabel(build, ally, locale);
                 return (
                   <div
                     key={ally.id}

@@ -120,9 +120,15 @@ describe.each(recipes)('$id', r => {
       }
       for (const line of copy) expect(line.trim()).toMatch(lang === 'En' ? /[a-z]/i : /\p{Script=Han}/u);
       if (lang === 'Zh') expect(copy.join(' ')).not.toMatch(/亵渎|破裂石|分裂石|纯黄之金|里斯瓦血瓶|埃德拉血瓶/);
+      if (lang === 'ZhTw') expect(copy.join(' ')).not.toContain('三选一');
     }
     expect(JSON.stringify(r)).not.toMatch(/\[[^\]]*\|[^\]]*\]|BV[1][a-z0-9]+|https?:|@|视频|作者|up主|creator|频道|頻道/i);
   });
+});
+
+it('uses Traditional Chinese for the immunity choice on energy shield boots', () => {
+  const boots = recipes.find(r => r.id === 'boots-es-35ms-bloodmark')!;
+  expect(boots.steps.find(step => step.phase === 'mark')?.detailZhTw).toContain('重鑄台三選一');
 });
 
 it('converts the Aldur crossbow starter from T1 cold to T1 fire and locks the rune', () => {

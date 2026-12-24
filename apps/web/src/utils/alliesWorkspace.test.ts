@@ -1,8 +1,17 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcAllySummary, CalcOutput, Locale } from '@webpob/core';
-import { createEmptyBuild } from '@webpob/data';
+import { calculateBuild } from '@webpob/calc';
+import {
+  createEmptyBuild,
+  hydrateCompactTree,
+  registerGemsData,
+  registerLocaleOverlay,
+  registerTreeData,
+  registerUniques,
+} from '@webpob/data';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import {
   addPartyBuffLinesToBuild,
@@ -11,6 +20,8 @@ import {
   hasAlliesWorkspace,
   resetAllyInPresenceToAutoInBuild,
   resolveAllyPresenceUiState,
+  resolveWorkspaceAllies,
+  setAllyAsMainSkillInBuild,
   setNearbyAlliesCountInBuild,
   toggleAllyFullDpsInBuild,
   toggleAllyInPresenceInBuild,
@@ -30,6 +41,16 @@ const mockStore = vi.hoisted(() => ({
 vi.mock('../store/useWebPobStore', () => ({
   useWebPobStore: () => mockStore,
 }));
+
+beforeAll(() => {
+  const read = (file: string) =>
+    JSON.parse(readFileSync(new URL(`../../public/data/${file}.json`, import.meta.url), 'utf8'));
+  registerGemsData('poe1', read('poe1-gems'));
+  registerGemsData('poe2', read('poe2-gems'));
+  registerTreeData(hydrateCompactTree(read('poe2-tree-1_0')));
+  registerUniques(read('poe1-uniques'));
+  registerLocaleOverlay('poe1', 'zh-TW', read('poe1-i18n-zh-TW'));
+});
 
 function makeSampleAlly(overrides: Partial<CalcAllySummary> = {}): CalcAllySummary {
   return {
@@ -142,6 +163,121 @@ describe('alliesWorkspace visibility & Ally in Presence toggle transitions (#62)
       },
     };
     expect(hasAlliesWorkspace(withParty, emptyCalc)).toBe(true);
+    expect(hasAlliesWorkspace(withParty, { ...emptyCalc, allies: [] })).toBe(true);
+  });
+
+  it('respects completed empty results and rejects stale Sceptre edits after displacement or swap', () => {
+    const build = createEmptyBuild('poe2');
+    build.tree.treeVersion = '1_0';
+    build.items.sceptre = {
+      id: 'sceptre', name: 'Rattling Sceptre', baseName: 'Rattling Sceptre',
+      rarity: 'RARE', quality: 0, slotType: 'Weapon 2',
+      implicits: ['Grants Skill: Level 14 Skeletal Warrior'], explicits: [],
+    };
+    build.items.bow = {
+      id: 'bow', name: 'Shortbow', baseName: 'Shortbow', rarity: 'RARE', quality: 0,
+      slotType: 'Weapon 1', implicits: [], explicits: [],
+      weaponStats: {
+        weaponType: 'Bow', twoHanded: true, physicalMin: 50, physicalMax: 90,
+        attacksPerSecond: 1.2, critChance: 5,
+      },
+    };
+    build.equipped['Weapon 2'] = 'sceptre';
+    const pending = createEmptyCalcOutput(build);
+    const grant = resolveWorkspaceAllies(build, pending)[0]!;
+    expect(grant).toMatchObject({ gemId: 'poe2_skeletalwarrior', sourceKind: 'item' });
+    expect(hasAlliesWorkspace(build, pending)).toBe(true);
+    const empty = { ...pending, allies: [] };
+    expect(hasAlliesWorkspace(build, empty)).toBe(false);
+    expect(resolveWorkspaceAllies(build, empty)).toBe(empty.allies);
+
+    const displaced: Build = { ...build, equipped: { ...build.equipped, 'Weapon 1': 'bow' } };
+    const swapped: Build = { ...build, activeWeaponSet: 2 };
+    for (const inactive of [displaced, swapped]) {
+      const completed = calculateBuild(inactive);
+      expect(completed.allies).toEqual([]);
+      for (const calc of [pending, completed]) {
+        expect(hasAlliesWorkspace(inactive, calc)).toBe(false);
+        expect(resolveWorkspaceAllies(inactive, calc)).toEqual([]);
+      }
+      expect(ensureAllySkillGroupMounted(inactive, grant)).toBeNull();
+      expect(updateAllyCountInBuild(inactive, grant, 3)).toBe(inactive);
+      expect(toggleAllyFullDpsInBuild(inactive, grant, true)).toBe(inactive);
+      expect(setAllyAsMainSkillInBuild(inactive, grant)).toBe(inactive);
+    }
+    const mounted = updateAllyCountInBuild(build, grant, 3);
+    const mountedAlly = resolveWorkspaceAllies(mounted)[0]!;
+    expect(mountedAlly.groupId).toBeTruthy();
+    const afterBow = { ...mounted, equipped: displaced.equipped };
+    expect(resolveWorkspaceAllies(afterBow)).toEqual([]);
+    expect(toggleAllyFullDpsInBuild(afterBow, mountedAlly, true)).toBe(afterBow);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('never shows a Bone Offering ally in %s', (game) => {
+    const build = createEmptyBuild(game);
+    build.skills[0]!.gems[0]!.gemId = `${game}_boneoffering`;
+    const completed = calculateBuild(build);
+    expect(completed.allies).toEqual([]);
+    for (const calc of [createEmptyCalcOutput(build), completed]) {
+      expect(hasAlliesWorkspace(build, calc)).toBe(false);
+      expect(resolveWorkspaceAllies(build, calc)).toEqual([]);
+    }
+  });
+
+  it('caps the Infernal Hound at one in both the mounted gem and count stepper', () => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Witch';
+    build.ascendancyId = 'Infernalist';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [17754];
+    const calc = calculateBuild(build);
+    const hound = calc.allies![0]!;
+    expect(hound).toMatchObject({ gemId: 'poe2_ascendancysummoninfernalhound', maxCount: 1 });
+    const updated = updateAllyCountInBuild(build, hound, 3);
+    expect(updated.skills.at(-1)?.gems[0]).toMatchObject({ gemId: hound.gemId, count: 1 });
+    Object.assign(mockStore, { build, calc, locale: 'en' });
+    const html = renderToStaticMarkup(createElement(AlliesTab));
+    expect(html).toMatch(/data-testid="ally-count-input"[^>]*max="1"/);
+    expect(html).toMatch(/aria-label="Increase count"[^>]*disabled/);
+  });
+
+  it('selects the enabled PoE 1 summon for Main Skill and switches an already included group', () => {
+    const build = createEmptyBuild('poe1');
+    const group = build.skills[0]!;
+    group.mainActiveSkillIndex = 1;
+    group.gems = [
+      { instanceId: 'zombie', gemId: 'poe1_raisezombie', enabled: true, level: 20, quality: 0 },
+      { instanceId: 'off', gemId: 'poe1_raisezombie', enabled: false, level: 20, quality: 0 },
+      { instanceId: 'support', gemId: 'poe1_supportminiondamage', enabled: true, level: 20, quality: 0 },
+      { instanceId: 'skeletons', gemId: 'poe1_summonskeletons', enabled: true, level: 20, quality: 0 },
+    ];
+    const [zombie, skeletons] = resolveWorkspaceAllies(build);
+    expect(skeletons?.isMainSkill).toBe(false);
+    const main = setAllyAsMainSkillInBuild(build, skeletons!);
+    expect(main.mainSkillGroupId).toBe(group.id);
+    expect(main.skills[0]?.mainActiveSkillIndex).toBe(2);
+    expect(main.skills[0]?.gems).toBe(group.gems);
+    const first = toggleAllyFullDpsInBuild(build, zombie!, true);
+    for (const initial of [build, first]) {
+      const included = toggleAllyFullDpsInBuild(initial, skeletons!, true);
+      expect(included.skills[0]).toMatchObject({ includeInFullDps: true, mainActiveSkillIndex: 2 });
+      expect(included.skills[0]?.gems).toBe(group.gems);
+      const allies = resolveWorkspaceAllies(included);
+      expect(allies.map(a => a.includeInFullDps)).toEqual([false, true]);
+      const excluded = toggleAllyFullDpsInBuild(included, allies[1]!, false);
+      expect(excluded.skills[0]).toMatchObject({ includeInFullDps: false, mainActiveSkillIndex: 2 });
+    }
+    expect(group.mainActiveSkillIndex).toBe(1);
+  });
+
+  it('selects the PoE 2 active skill without switching the group on a Full DPS toggle', () => {
+    const build = createEmptyBuild('poe2');
+    const group = build.skills[0]!;
+    group.mainActiveSkillIndex = 1;
+    group.gems.push({ instanceId: 'warrior', gemId: 'poe2_skeletalwarrior', enabled: true, level: 14, quality: 0 });
+    const warrior = resolveWorkspaceAllies(build)[0]!;
+    expect(setAllyAsMainSkillInBuild(build, warrior).skills[0]?.mainActiveSkillIndex).toBe(2);
+    expect(toggleAllyFullDpsInBuild(build, warrior, true).skills[0]?.mainActiveSkillIndex).toBe(1);
   });
 
   it('handles auto-default vs manual override transitions for allyInPresence and companionInPresence', () => {
@@ -273,6 +409,9 @@ describe('alliesWorkspace visibility & Ally in Presence toggle transitions (#62)
     const remount = ensureAllySkillGroupMounted(afterFullDps, unmountedSpider);
     expect(remount?.build.skills).toHaveLength(1);
     expect(remount?.groupId).toBe(mountedGroup.id);
+    const single = updateAllyCountInBuild(afterFullDps, unmountedSpider, 1);
+    expect(single.skills[0]?.gems[0]?.count).toBe(1);
+    expect(updateAllyCountInBuild(single, unmountedSpider, 25).skills[0]?.gems[0]?.count).toBe(20);
   });
 
   it('parses bilingual Party Buff lines into importedPartyMods and clears cleanly', () => {
@@ -290,6 +429,35 @@ describe('alliesWorkspace visibility & Ally in Presence toggle transitions (#62)
 });
 
 describe('AlliesTab responsive single-ally vs multi-ally & trilingual DOM rendering (#62)', () => {
+  it.each([['zh-CN', '阿拉卡力之牙'], ['zh-TW', '艾爾卡莉之牙']] as const)(
+    'localizes an English-only item grant in %s',
+    (locale, expected) => {
+      const build = createEmptyBuild('poe1');
+      const calc = createEmptyCalcOutput(build);
+      const en = "Arakaali's Fang";
+      calc.allies = [makeSampleAlly({ sourceKind: 'item', sourceLabel: { en, zh: en }, slot: 'Weapon 1' })];
+      Object.assign(mockStore, { locale, build, calc });
+      const html = renderToStaticMarkup(createElement(AlliesTab));
+      expect(html).toContain(expected);
+      expect(html).not.toContain('Arakaali');
+    },
+  );
+
+  it('uses individual main and Full DPS flags for allies in the same group', () => {
+    const build = createEmptyBuild('poe1');
+    const calc = createEmptyCalcOutput(build);
+    calc.allies = [
+      makeSampleAlly({ id: 'g:a', groupId: 'g', gemInstanceId: 'a', totalDps: 3338, includeInFullDps: false }),
+      makeSampleAlly({ id: 'g:b', groupId: 'g', gemInstanceId: 'b', totalDps: 5777, isMainSkill: true }),
+    ];
+    Object.assign(mockStore, { locale: 'en', build, calc });
+    const html = renderToStaticMarkup(createElement(AlliesTab));
+    expect(html).toMatch(/Full DPS Contrib: <strong[^>]*>5,777</);
+    expect(html).toMatch(/Army DPS: <strong[^>]*>9,115</);
+    expect(html).not.toMatch(/data-testid="ally-include-full-dps"[^>]*checked/);
+    expect(html).toContain('Set Main Skill');
+  });
+
   it('renders single-ally full-width layout without master list when allies.length === 1', () => {
     const build = createEmptyBuild('poe2');
     const calc = createEmptyCalcOutput(build);
