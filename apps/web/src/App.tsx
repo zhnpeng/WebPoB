@@ -20,6 +20,7 @@ import {
   Shield,
   Sliders,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react';
 import { t, type MessageKey, uiText } from '@webpob/i18n';
@@ -53,6 +54,7 @@ import type { CommandPaletteMode } from './components/CommandPaletteModal';
 import { BuildInspectorProvider } from './components/BuildInspector';
 import { containDialog } from './utils/experienceDialog';
 import { formatCompactChromeDps, readDesktopStatsCollapsed, shouldHandleTreeFocusShortcut, writeDesktopStatsCollapsed } from './utils/desktopWorkspaceChrome';
+import { hasAlliesWorkspace } from './utils/alliesWorkspace';
 
 const BuildOverview = lazyWithRetry(() => import('./components/BuildOverview').then(m => ({ default: m.BuildOverview })));
 const BuildCompare = lazyWithRetry(() => import('./components/BuildCompare').then(m => ({ default: m.BuildCompare })));
@@ -63,6 +65,7 @@ const CommandPaletteModal = lazyWithRetry(() =>
 const LabsModal = lazyWithRetry(() => import('./components/LabsModal').then(m => ({ default: m.LabsModal })));
 
 const SkillsTab = lazyWithRetry(() => import('./components/SkillsTab').then((m) => ({ default: m.SkillsTab })));
+const AlliesTab = lazyWithRetry(() => import('./components/AlliesTab').then((m) => ({ default: m.AlliesTab })));
 const ItemsTab = lazyWithRetry(() => import('./components/ItemsTab').then((m) => ({ default: m.ItemsTab })));
 const CraftingSimulatorTab = lazyWithRetry(() =>
   import('./components/poe2/CraftingSimulatorTab').then((m) => ({ default: m.CraftingSimulatorTab })),
@@ -187,16 +190,22 @@ export { formatStaleAssetBannerMessage };
 export function App() {
   const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSavedId, lastManualSavedBuild, savedBuildCount, openBuildLibraryModal, lastManualSaveError, clearManualSaveError, recoverableDraft, acceptRecoverableDraft, dismissRecoverableDraft, undo, redo } =
     useWebPobStore();
+  const showAlliesTab = useMemo(() => hasAlliesWorkspace(build, calc), [build, calc]);
   const visibleNavTabs = useMemo(() => {
-    if (build.game !== 'poe2') return NAV_TABS;
-    return [
+    const tabs: Array<{ id: ActiveTab; labelKey: MessageKey; icon: typeof GitBranch }> = [
       NAV_TABS[0]!,
       NAV_TABS[1]!,
-      NAV_TABS[2]!,
-      { id: 'craft' as ActiveTab, labelKey: 'nav.craft' as MessageKey, icon: Hammer },
-      ...NAV_TABS.slice(3),
     ];
-  }, [build.game]);
+    if (showAlliesTab) {
+      tabs.push({ id: 'allies' as ActiveTab, labelKey: 'nav.allies' as MessageKey, icon: Users });
+    }
+    tabs.push(NAV_TABS[2]!);
+    if (build.game === 'poe2') {
+      tabs.push({ id: 'craft' as ActiveTab, labelKey: 'nav.craft' as MessageKey, icon: Hammer });
+    }
+    tabs.push(...NAV_TABS.slice(3));
+    return tabs;
+  }, [build.game, showAlliesTab]);
   const isTreeFocusActive = activeTab === 'tree' && treeFocusMode;
   // Resolve localStorage inside the helper's try/catch: its getter can throw too.
   const [desktopStatsCollapsed, setDesktopStatsCollapsed] = useState<boolean>(() => readDesktopStatsCollapsed());
@@ -388,12 +397,21 @@ export function App() {
   }, [build.game, build.tree.treeVersion, ensureOfficialDataLoaded]);
 
   useEffect(() => {
-    if (activeTab === 'items' || activeTab === 'craft' || activeTab === 'calcs' || activeTab === 'import') {
+    if (activeTab === 'allies') {
+      void ensureSecondaryDataLoaded(build.game);
+      void ensureBuildCodecDataLoaded(build.game);
+    } else if (activeTab === 'items' || activeTab === 'craft' || activeTab === 'calcs' || activeTab === 'import') {
       void ensureSecondaryDataLoaded(build.game);
     } else if (activeTab === 'skills' || activeTab === 'config') {
       void ensureBuildCodecDataLoaded(build.game);
     }
   }, [activeTab, build.game, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded]);
+
+  useEffect(() => {
+    if (activeTab === 'allies' && !showAlliesTab && calcReady && !dataLoading) {
+      setActiveTab('skills');
+    }
+  }, [activeTab, showAlliesTab, calcReady, dataLoading, setActiveTab]);
 
   // Global keyboard shortcuts (Ctrl/Cmd+K palette, ? cheatsheet, Ctrl/Cmd+Z undo, Ctrl/Cmd+Y or Shift+Z redo, 1-7 switch tabs)
   useEffect(() => {
@@ -955,7 +973,7 @@ export function App() {
                 <button
                   key={id}
                   type="button"
-                  data-testid={id === 'craft' ? 'nav-craft' : undefined}
+                  data-testid={id === 'craft' ? 'nav-craft' : id === 'allies' ? 'nav-allies' : undefined}
                   aria-current={activeTab === id ? 'page' : undefined}
                   onClick={() => setActiveTab(id)}
                   className={`flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-t text-xs font-semibold transition border-b-2 cursor-pointer whitespace-nowrap shrink-0 ${
@@ -1100,6 +1118,7 @@ export function App() {
                 >
                   {activeTab === 'overview' && <BuildOverview />}
                   {activeTab === 'skills' && <SkillsTab />}
+                  {activeTab === 'allies' && <AlliesTab />}
                   {activeTab === 'items' && <ItemsTab />}
                   {activeTab === 'craft' && (
                     build.game === 'poe2' ? (

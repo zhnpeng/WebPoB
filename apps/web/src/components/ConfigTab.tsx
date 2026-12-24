@@ -31,6 +31,14 @@ import {
 } from '../utils/skillsDpsAndSpectre';
 import { Poe1SpectreBuffsPanel } from './Poe1SpectreBuffsPanel';
 import { Poe1AnimateGuardianPanel } from './Poe1AnimateGuardianPanel';
+import {
+  localizeCleanText,
+  resetAllyInPresenceToAutoInBuild,
+  resolveAllyPresenceUiState,
+  setNearbyAlliesCountInBuild,
+  toggleAllyInPresenceInBuild,
+  toggleCompanionInPresenceInBuild,
+} from '../utils/alliesWorkspace';
 
 const poe2StanceLabel = ['stance', '战斗姿态', 'Combat Stance', '戰鬥姿態'] as const;
 const poe2StateControls = [
@@ -321,6 +329,10 @@ export function ConfigTab() {
       isVisible('hollowFormChannelDps') ||
       isVisible('hollowBellsTriggerDps'));
 
+  const allyPresenceState = useMemo(
+    () => resolveAllyPresenceUiState(build, calc),
+    [build, calc],
+  );
   const showCombatSection = relevance.sections.combat.visible;
   const showEnemyHit = matchesConfigSearchQuery([
     'enemy incoming hit damage boss skill preset simulation penetration overwhelm shaper sirus maven',
@@ -1090,6 +1102,116 @@ export function ConfigTab() {
                     className="pob-input rounded w-16 shrink-0 px-2 py-1 text-center font-mono"
                   />
                 </label>
+              )}
+
+              {isVisible('allyInPresence') && (
+                <div className="pt-2 border-t border-[#242a3c] space-y-1.5 min-w-0">
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                    <label className="flex min-w-0 items-center gap-2 cursor-pointer text-emerald-200">
+                      <input
+                        type="checkbox"
+                        data-testid="config-ally-in-presence"
+                        checked={allyPresenceState.checked}
+                        onChange={(e) =>
+                          transformBuild((cur) =>
+                            toggleAllyInPresenceInBuild(cur, calc, e.target.checked),
+                          )
+                        }
+                        className="accent-emerald-500 shrink-0"
+                      />
+                      <span className="min-w-0 break-words">
+                        {uiText(
+                          locale,
+                          '友军在场（存在范围内有友军）',
+                          'Ally in your Presence (Nearby Allies)',
+                          '友方在場（存在範圍內有友方）',
+                        )}
+                      </span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 shrink-0 text-[11px] text-zinc-400">
+                      <span className="whitespace-nowrap">
+                        {uiText(locale, '在场友军数量', 'Nearby Allies', '在場友方數量')}
+                      </span>
+                      <input
+                        type="number"
+                        data-testid="config-nearby-allies-count"
+                        aria-label={uiText(locale, '在场友军数量', 'Nearby Allies', '在場友方數量')}
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={allyPresenceState.effectiveCount}
+                        onChange={(e) =>
+                          transformBuild((cur) => setNearbyAlliesCountInBuild(cur, e.target.value))
+                        }
+                        className="pob-input rounded w-16 shrink-0 px-2 py-1 text-center font-mono text-zinc-100"
+                      />
+                    </label>
+                  </div>
+                  {(allyPresenceState.isAutoActive ||
+                    calc.allyPresence?.isAutoDefault ||
+                    allyPresenceState.canResetToAuto) && (
+                    <div className="pl-5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {(allyPresenceState.isAutoActive || calc.allyPresence?.isAutoDefault) && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                          {uiText(locale, '自动已开启', 'Auto ON', '自動已開啟')}
+                          {allyPresenceState.autoSources.length > 0 && (
+                            <span className="text-emerald-300/85 font-normal">
+                              ·{' '}
+                              {allyPresenceState.autoSources
+                                .slice(0, 3)
+                                .map((src) => localizeCleanText(src, locale))
+                                .filter(Boolean)
+                                .join(' / ')}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                      {allyPresenceState.canResetToAuto && (
+                        <button
+                          type="button"
+                          data-testid="config-ally-reset-auto"
+                          onClick={() =>
+                            transformBuild((cur) => resetAllyInPresenceToAutoInBuild(cur))
+                          }
+                          className="rounded border border-sky-400/40 bg-sky-500/15 hover:bg-sky-500/25 px-2 py-0.5 text-[10px] font-semibold text-sky-200 cursor-pointer transition"
+                        >
+                          {uiText(locale, '恢复自动', 'Auto', '恢復自動')}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {build.game === 'poe2' && isVisible('companionInPresence') && (
+                <div className="pt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-2">
+                  <label className="flex min-w-0 items-center gap-2 cursor-pointer text-cyan-200">
+                    <input
+                      type="checkbox"
+                      data-testid="config-companion-in-presence"
+                      checked={allyPresenceState.companionChecked}
+                      onChange={(e) =>
+                        transformBuild((cur) =>
+                          toggleCompanionInPresenceInBuild(cur, e.target.checked),
+                        )
+                      }
+                      className="accent-cyan-500 shrink-0"
+                    />
+                    <span className="min-w-0 break-words">
+                      {uiText(
+                        locale,
+                        '伙伴在场（存在范围内有伙伴）',
+                        'Companion in your Presence',
+                        '夥伴在場（存在範圍內有夥伴／盟友）',
+                      )}
+                    </span>
+                  </label>
+                  {allyPresenceState.isCompanionAutoDefault && (
+                    <span className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 shrink-0">
+                      {uiText(locale, '自动已开启', 'Auto ON', '自動已開啟')}
+                    </span>
+                  )}
+                </div>
               )}
 
               {build.game === 'poe1' && isVisible('activeGuardSkill') && (

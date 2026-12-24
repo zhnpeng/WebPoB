@@ -7,10 +7,19 @@ import {
   type DamageType,
   type GameId,
 } from '@webpob/core';
-import { getGemsForGame, getTreeForGame, isPoe2Pre1Tree, resolveDefaultEnemyDefences } from '@webpob/data';
+import {
+  getGemsForGame,
+  getPoe2RunesData,
+  getSelectedPassiveVariantEffect,
+  getTreeForGame,
+  isPoe2Pre1Tree,
+  resolveDefaultEnemyDefences,
+  resolvePassiveNodeForClass,
+} from '@webpob/data';
 import { collectAllocatedAnointNodes } from '@webpob/calc';
 import { t, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import { POE2_MARTYR_MIN_LEVEL } from './poe2/poe2PassivePoints';
+import { resolvePoe2RuneEffectForItem } from './poe2/poe2RuneEditor';
 import {
   buildSpiritSkillRows,
   martialArtistControls,
@@ -249,7 +258,8 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
 
   let hasResoluteTechnique = false;
   let hasPainAttunement = false;
-  for (const node of allocatedNodes) {
+  for (const baseNode of allocatedNodes) {
+    const node = resolvePassiveNodeForClass(baseNode, game, build.classId, build.ascendancyId);
     if (activeNodeIds.has(node.id)) {
       const enLower = node.name.en.trim().toLowerCase();
       if (enLower === 'resolute technique') hasResoluteTechnique = true;
@@ -261,7 +271,21 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
       if (override.name) corpusParts.push(override.name);
       corpusParts.push(...override.stats);
     } else {
-      corpusParts.push(...node.stats, ...(node.statsZh ?? []));
+      corpusParts.push(...node.stats, ...(node.statsZh ?? []), ...(node.statsZhTw ?? []));
+    }
+    if (node.variantEffects?.length) {
+      const selectedVariant = getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[node.id]);
+      const variants = selectedVariant ? [selectedVariant] : node.variantEffects;
+      for (const variant of variants) {
+        corpusParts.push(
+          variant.name.en,
+          variant.name.zh,
+          variant.name.zhTw ?? '',
+          ...variant.stats,
+          ...(variant.statsZh ?? []),
+          ...(variant.statsZhTw ?? []),
+        );
+      }
     }
   }
 
@@ -272,6 +296,7 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
   let hasActiveFlask = false;
   let hasSilverFlask = false;
   let hasConsecratedGroundFlask = false;
+  const poe2RunesDataset = game === 'poe2' ? getPoe2RunesData() : null;
 
   for (const [slot, itemId] of Object.entries(build.equipped)) {
     if (!itemId) continue;
@@ -289,6 +314,16 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
       }
     }
     corpusParts.push(item.name, item.nameZh ?? '', item.baseName, ...item.implicits, ...item.explicits);
+    if (game === 'poe2' && item.runes?.length) {
+      for (const runeName of item.runes) {
+        if (!runeName) continue;
+        corpusParts.push(runeName);
+        const resolvedRune = resolvePoe2RuneEffectForItem(runeName, slot, item, poe2RunesDataset);
+        if (resolvedRune) {
+          corpusParts.push(...resolvedRune.lines, ...resolvedRune.bonded);
+        }
+      }
+    }
   }
 
   for (const [sockIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
@@ -819,6 +854,74 @@ export function analyzeConfigRelevance(
       isCustomized,
     });
   }
+
+  pushControl({
+    id: 'allyInPresence',
+    section: 'combat',
+    labelEn: 'Ally in your Presence (Nearby Allies)',
+    labelZhCn: '友军在场（存在范围内有友军）',
+    labelZhTw: '友方在場（存在範圍內有友方）',
+    keywords: [
+      'multiplierNearbyAlly',
+      'NearbyAlly',
+      'Ally in your Presence',
+      'Allies in your Presence',
+      'nearby Allies',
+      'nearby Ally',
+      'Presence Present',
+      '慑魂英气',
+      '氣場四散',
+      '友军在场',
+      '友方在場',
+      '存在范围内有友军',
+      '存在範圍內有友方',
+      '周围友军',
+      '附近友方',
+      '在场友军数量',
+      'Rallying Cry',
+      '激励战吼',
+    ],
+    mechanicallyRelevant: Boolean(
+      calc?.allyPresence?.allyInPresence ||
+        (calc?.allies?.length ?? 0) > 0 ||
+        sig.hasMinionOrCompanion ||
+        sig.hasBanner ||
+        (cfg.importedPartyMods?.length ?? 0) > 0 ||
+        /\bally\b|\ballies\b|nearby ally|in your presence|友军|友方|盟友/.test(sig.corpus),
+    ),
+    isCustomized:
+      cfg.rawInputs?.multiplierNearbyAlly !== undefined ||
+      cfg.rawInputs?.conditionAllyInPresence !== undefined,
+  });
+
+  pushControl({
+    id: 'companionInPresence',
+    section: 'combat',
+    game: 'poe2',
+    labelEn: 'Companion in your Presence',
+    labelZhCn: '伙伴在场（存在范围内有伙伴）',
+    labelZhTw: '夥伴在場（存在範圍內有夥伴／盟友）',
+    keywords: [
+      'companionInPresence',
+      'CompanionInPresence',
+      'Companion is in your Presence',
+      'Presence of your Companion',
+      '伙伴在场',
+      '夥伴在場',
+      '盟友在你的存在範圍內',
+      'Tame Beast',
+      '驯服野兽',
+      '馴服野獸',
+    ],
+    mechanicallyRelevant: Boolean(
+      calc?.allyPresence?.hasCompanion ||
+        calc?.allyPresence?.companionInPresence ||
+        /\bcompanion\b|tame beast|伙伴|夥伴|驯服野兽|馴服野獸/.test(sig.corpus),
+    ),
+    isCustomized:
+      cfg.rawInputs?.companionInPresence !== undefined ||
+      cfg.rawInputs?.conditionCompanionInPresence !== undefined,
+  });
 
   pushControl({
     id: 'pantheonMajor',

@@ -10,6 +10,7 @@ import {
   getSampleBuild,
   getTreeForGame,
   hydrateCompactTree,
+  registerPoe2RunesData,
   registerTreeData,
 } from '@webpob/data';
 import { calculateBuild } from '@webpob/calc';
@@ -1309,6 +1310,199 @@ describe('ConfigTab & configRelevance Chinese label hygiene', () => {
       const html = renderToStaticMarkup(createElement(ConfigTab));
       expect(html).toContain('data-testid="config-bloodwellChargesConsumed"');
       if (locale !== 'en') expect(html).not.toContain('Flask charges consumed for Bloodwell');
+    }
+  });
+});
+
+describe('Ally in Presence and Companion in Presence config relevance (#62)', () => {
+  const version = '999_62';
+  beforeAll(() => {
+    const treeUrl = new URL('../../public/data/poe2-tree-1_0.json', import.meta.url);
+    const tree = hydrateCompactTree(JSON.parse(readFileSync(treeUrl, 'utf8')));
+    registerTreeData({ ...tree, version, isOfficialFull: false });
+    const runesUrl = new URL('../../public/data/poe2-runes.json', import.meta.url);
+    registerPoe2RunesData(JSON.parse(readFileSync(runesUrl, 'utf8')));
+  });
+
+  it('surfaces allyInPresence for #37872 Presence Present, active allies, party mods, and socketed PoE 2 runes', () => {
+    const base = createEmptyBuild('poe2');
+    base.tree.treeVersion = version;
+    expect(analyzeConfigRelevance(base, null, { relevantOnly: true }).byId.allyInPresence).toMatchObject({
+      section: 'combat',
+      relevant: false,
+      visible: false,
+      isCustomized: false,
+    });
+
+    // 1. #37872 Presence Present ("while you have an Ally in your Presence")
+    const withPassive: Build = {
+      ...base,
+      tree: { ...base.tree, allocatedNodeIds: [37872] },
+    };
+    expect(getTreeForGame('poe2', version).nodes[37872]?.name.en).toBe('Presence Present');
+    expect(analyzeConfigRelevance(withPassive, null, { relevantOnly: true }).byId.allyInPresence).toMatchObject({
+      section: 'combat',
+      relevant: true,
+      visible: true,
+    });
+
+    // 2. Active ally in calc.allies
+    const calcWithAlly = calculateBuild(base);
+    calcWithAlly.allies = [
+      {
+        id: 'sg1:g1',
+        groupId: 'sg1',
+        gemInstanceId: 'g1',
+        gemId: 'poe2_tamebeast',
+        name: { en: 'Tame Beast', zh: '驯服野兽', zhTw: '馴服野獸' },
+        kind: 'companion',
+        level: 20,
+        effectiveLevel: 20,
+        quality: 0,
+        sourceKind: 'gem',
+        activeCount: 1,
+        includeInFullDps: false,
+        isMainSkill: false,
+        perUnitDps: 1200,
+        totalDps: 1200,
+        hitDps: 1200,
+        dotDps: 0,
+        bleedDps: 0,
+        igniteDps: 0,
+        poisonDps: 0,
+        averageHit: 800,
+        speed: 1.5,
+        critChance: 5,
+        critMultiplier: 200,
+        hitChance: 100,
+        life: 6500,
+        energyShield: 0,
+        armour: 500,
+        evasion: 400,
+        physDamageReduction: 12,
+        blockChance: 0,
+        spellBlockChance: 0,
+        fireResist: 40,
+        fireMaxResist: 75,
+        coldResist: 40,
+        coldMaxResist: 75,
+        lightningResist: 40,
+        lightningMaxResist: 75,
+        chaosResist: 0,
+        chaosMaxResist: 75,
+        lifeRegen: 65,
+        movementSpeedPct: 100,
+        effectiveHitPool: 9000,
+        maxHitTaken: { Physical: 7000, Fire: 10000, Cold: 10000, Lightning: 10000, Chaos: 6500 },
+        supportGems: [],
+      },
+    ];
+    expect(analyzeConfigRelevance(base, calcWithAlly, { relevantOnly: true }).byId.allyInPresence).toMatchObject({
+      relevant: true,
+      visible: true,
+    });
+
+    // 3. Imported party mods
+    const withParty: Build = {
+      ...base,
+      config: {
+        ...base.config,
+        importedPartyMods: [
+          { name: 'Damage', type: 'INC', value: 25, flags: 0, keywordFlags: 0, source: 'Party' },
+        ],
+      },
+    };
+    expect(analyzeConfigRelevance(withParty, null, { relevantOnly: true }).byId.allyInPresence).toMatchObject({
+      relevant: true,
+      visible: true,
+    });
+
+    // 4. Socketed PoE 2 rune granting Ally/Presence stat line (Bear Idol in Sceptre)
+    const withRune: Build = {
+      ...base,
+      items: {
+        sceptre1: {
+          id: 'sceptre1',
+          name: 'Test Sceptre',
+          baseName: 'Rattling Sceptre',
+          rarity: 'RARE',
+          quality: 0,
+          slotType: 'Weapon 1',
+          implicits: [],
+          explicits: [],
+          runes: ['Bear Idol'],
+        },
+      },
+      equipped: { 'Weapon 1': 'sceptre1' },
+    };
+    expect(analyzeConfigRelevance(withRune, null, { relevantOnly: true }).byId.allyInPresence).toMatchObject({
+      relevant: true,
+      visible: true,
+    });
+
+    // 5. Trilingual search queries match allyInPresence
+    for (const query of ['友军在场', '友方在場', 'Ally in your Presence', '慑魂英气', 'NearbyAlly']) {
+      const searched = analyzeConfigRelevance(base, null, { relevantOnly: false, searchQuery: query });
+      expect(searched.byId.allyInPresence, query).toMatchObject({
+        matchesSearch: true,
+        visible: true,
+      });
+    }
+  });
+
+  it('surfaces companionInPresence on PoE 2 Companion builds and hides it on PoE 1', () => {
+    const poe2 = createEmptyBuild('poe2');
+    expect(analyzeConfigRelevance(poe2, null, { relevantOnly: true }).byId.companionInPresence).toMatchObject({
+      section: 'combat',
+      game: 'poe2',
+      relevant: false,
+      visible: false,
+    });
+
+    poe2.config.customMods = '30% increased Damage while your Companion is in your Presence';
+    expect(analyzeConfigRelevance(poe2, null, { relevantOnly: true }).byId.companionInPresence).toMatchObject({
+      section: 'combat',
+      game: 'poe2',
+      relevant: true,
+      visible: true,
+    });
+
+    const poe1 = createEmptyBuild('poe1');
+    poe1.config.customMods = '30% increased Damage while your Companion is in your Presence';
+    expect(analyzeConfigRelevance(poe1, null, { relevantOnly: false }).byId.companionInPresence).toBeUndefined();
+  });
+
+  it('renders ConfigTab allyInPresence and companionInPresence controls with testids across locales', () => {
+    const build = createEmptyBuild('poe2');
+    build.tree.treeVersion = version;
+    build.tree.allocatedNodeIds = [37872];
+    build.config.customMods = '30% increased Damage while your Companion is in your Presence';
+    const calc = calculateBuild(build);
+    calc.allyPresence = {
+      allyInPresence: true,
+      effectiveNearbyAllies: 2,
+      isAutoDefault: true,
+      autoDetectedAllyCount: 2,
+      autoSources: [{ en: 'Tame Beast', zh: '驯服野兽', zhTw: '馴服野獸' }],
+      hasCompanion: true,
+      companionInPresence: true,
+      isCompanionAutoDefault: true,
+    };
+    mockStore.build = build;
+    mockStore.calc = calc;
+    for (const [locale, allyLabel, compLabel, autoPill] of [
+      ['en', 'Ally in your Presence (Nearby Allies)', 'Companion in your Presence', 'Auto ON'],
+      ['zh-CN', '友军在场（存在范围内有友军）', '伙伴在场（存在范围内有伙伴）', '自动已开启'],
+      ['zh-TW', '友方在場（存在範圍內有友方）', '夥伴在場（存在範圍內有夥伴／盟友）', '自動已開啟'],
+    ] as const) {
+      mockStore.locale = locale;
+      const html = renderToStaticMarkup(createElement(ConfigTab));
+      expect(html).toContain('data-testid="config-ally-in-presence"');
+      expect(html).toContain('data-testid="config-nearby-allies-count"');
+      expect(html).toContain('data-testid="config-companion-in-presence"');
+      expect(html).toContain(allyLabel);
+      expect(html).toContain(compLabel);
+      expect(html).toContain(autoPill);
     }
   });
 });

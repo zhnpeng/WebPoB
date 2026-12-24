@@ -149,7 +149,7 @@ export function weaponComparisonSlot(build: Build, slot: EquipmentSlotId): Equip
   return isOffHandWeaponSlot(slot) ? off : main;
 }
 
-export type ActiveTab = 'overview' | 'compare' | 'tree' | 'skills' | 'items' | 'craft' | 'calcs' | 'config' | 'import' | 'notes';
+export type ActiveTab = 'overview' | 'compare' | 'tree' | 'skills' | 'allies' | 'items' | 'craft' | 'calcs' | 'config' | 'import' | 'notes';
 export type { TreePaintMode };
 
 export interface CraftBenchHandoff {
