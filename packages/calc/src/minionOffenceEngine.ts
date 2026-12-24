@@ -46,6 +46,7 @@ import {
   poe2MinionDamageAtLevel,
   resolvePoe2MinionProfile,
   resolvePoe2MinionDpsMultiplier,
+  SKITTERING_STONE,
   applyPoe2SpectreCombatMods,
   hasConfiguredPoe2Companion,
   resolvePoe2PersistentMinionTypes,
@@ -235,6 +236,7 @@ export function resolveActiveMinionCount(input: Pick<
       }
     }
   }
+  if (input.game === 'poe2' && input.minionBase.limitStat === SKITTERING_STONE.limit && explicit === 1) return 1;
   if (explicit !== undefined && explicit > 1) {
     return Math.max(1, Math.floor(explicit));
   }
@@ -441,6 +443,14 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     }
     if (gemIdLower === 'poe2_ascendancysummonwaterdjinn' && input.gemInst?.skillMinionSkill !== 2) {
       for (const dt of DAMAGE_TYPES) minionDb.addMod({ name: `DealNo${dt}`, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Minion: Non-damaging water bubble' });
+    }
+    if (minionBase.limitStat === SKITTERING_STONE.limit) {
+      const ctx = minionDb.getEvalContext();
+      minionDb.setEvalContext({ ...ctx, actorStats: { ...ctx.actorStats, parent: input.playerDb?.getEvalContext().stats ?? {} } });
+      const source = 'Minion: Skittering Stone';
+      minionDb.addMod({ name: 'Damage', type: 'INC', value: 1, flags: 0, keywordFlags: 0, source,
+        tags: [{ type: 'PerStat', stat: 'Str', actor: 'parent', div: 1 }] });
+      minionDb.addMod({ name: 'StunDuration', type: 'OVERRIDE', value: SKITTERING_STONE.stunDuration, flags: 0, keywordFlags: 0, source });
     }
     applyPoe2SpectreCombatMods(minionDb, input.gemInst);
     // CalcPerform enables recent-hit conditions on the damaging minion actor itself.
@@ -797,7 +807,7 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     const maxMore = minionDb.more(['MaxDamage', `Max${dt}Damage`, `${dt}MaxDamage`], flags, kwFlags);
     rawMin *= minMore;
     rawMax *= maxMore;
-    if (spider || (game === 'poe2' && minionBase.poe2MonsterDamage)) {
+    if (spider || (game === 'poe2' && (minionBase.poe2MonsterDamage || minionBase.limitStat === SKITTERING_STONE.limit))) {
       // Upstream PoB2 `CalcOffence.lua:calcDamage` rounds min/max hit rolls per type before mitigation.
       rawMin = Math.round(rawMin);
       rawMax = Math.round(rawMax);

@@ -1,3 +1,5 @@
+import { getCleanItemModLines } from '@webpob/core';
+import { parseModLines } from '../modParser.js';
 import type { Build, EquipmentSlotId, Item } from '@webpob/core';
 import { getBaseItemStats } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -52,6 +54,17 @@ export function poe2FlaskResource(item: Item): Resource | undefined {
   const names = `${item.baseName} ${item.name}`;
   if (/\b(?:Anemic|Mana) Flask\b/i.test(names)) return 'Mana';
   if (/\bLife Flask\b/i.test(names)) return 'Life';
+}
+
+/** Only the equipped belt may change slot eligibility, including for standalone Guard queries. */
+export function poe2FlaskFitsSlot(build: Build, slot: string, item: Item): boolean {
+  const resource = poe2FlaskResource(item);
+  if (!resource || (slot !== 'Flask 1' && slot !== 'Flask 2')) return true;
+  if (slot === (resource === 'Life' ? 'Flask 1' : 'Flask 2')) return true;
+  const belt = build.items[build.equipped.Belt ?? ''];
+  if (!belt) return false;
+  return parseModLines(getCleanItemModLines(belt), 'Item: Belt', { game: 'poe2' })
+    .some(mod => mod.name === 'LifeManaFlaskAnySlot');
 }
 
 export function poe2FlaskMaxCharges(item: Item): number {
@@ -128,7 +141,7 @@ export function evaluatePoe2Guard(build: Build, db: ModDB, life: number, energyS
       const slot = `Flask ${i}` as EquipmentSlotId;
       const itemId = build.equipped[slot];
       const item = itemId ? build.items[itemId] : undefined;
-      if (!item) continue;
+      if (!item || !poe2FlaskFitsSlot(build, slot, item)) continue;
       const kind = poe2FlaskResource(item);
       if (!kind) continue;
       const constantLifeFlask = kind === 'Life' && item.rarity !== 'UNIQUE' && db.flag('NonUniqueLifeFlasksConstant');

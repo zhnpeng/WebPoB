@@ -3,6 +3,7 @@ import { ModFlag, type CompiledGemMod, type GameId, type GemDefinition, type Gem
 import { canSupportActiveSkill } from '../supportCompatibility.js';
 import { getPoe2SecondaryGrantedEffect, isPoe2MetaGemDefinition } from '../multiPartAndMetaRuntime.js';
 import {
+  SKITTERING_STONE,
   isPoe2SpectreOrCompanionGemId,
   resolveBoundPoe2SummonGemId,
   resolvePoe2MinionProfile,
@@ -61,6 +62,8 @@ const TWISTED_PACT_AMOUNT_BY_LEVEL = [
 ];
 
 const FALLBACK_SUPPORT_GRANTED_EFFECTS: Record<string, readonly string[]> = {
+  SupportSkitteringStonePlayer: ['TriggeredSkitteringStonePlayer'],
+  SupportSkitteringStonePlayerTwo: ['TriggeredSkitteringStonePlayerTwo'],
   SupportBurstingPlaguePlayer: ['PlagueBurstPlayer'],
   SupportPoisonSporesPlayer: ['TriggeredPoisonSporesPustulePlayer'],
   SupportBloodNovaPlayer: ['TriggeredBloodNovaPlayer'],
@@ -103,7 +106,15 @@ function barbsEffect(tier: 'I' | 'II' | 'III'): SupportEffectMetadata {
 
 /** Explicit secondary-effect contract from PoB2 Data/Skills/sup_*.lua.
  * IDs are opaque: FanTheFlamesPlayer is an attack despite lacking an Attack suffix. */
+const skitteringStone: SupportEffectMetadata = {
+  customName: { en: 'Skittering Stone', zh: '飞掠石', zhTw: '飛掠之石' },
+  skillTypes: ['SkillGrantedBySupport', 'CreatesMinion', 'Triggerable', 'Triggered', 'InbuiltTrigger', 'Duration', 'AttackInPlace'],
+  castTime: 1, cooldown: 0, duration: 20, baseCritChance: 0, triggerOnCrit: false, allowTriggered: true,
+};
+
 const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
+  TriggeredSkitteringStonePlayer: skitteringStone,
+  TriggeredSkitteringStonePlayerTwo: skitteringStone,
   PlagueBurstPlayer: {
     customName: { en: 'Plague Burst', zh: '疫源爆发', zhTw: '疫源爆發' },
     skillTypes: ['Triggerable', 'Triggered', 'InbuiltTrigger', 'Hit', 'SkillGrantedBySupport',
@@ -615,6 +626,7 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
         zh: `${support.name.zh}（${attack ? '攻击' : '法术'}）`,
         ...(support.name.zhTw ? { zhTw: `${support.name.zhTw}（${attack ? '攻擊' : '法術'}）` } : {}) },
       supportContext: metadata.supportContext, skillTypes: metadata.skillTypes,
+      ...(metadata === skitteringStone ? { minionSkillTypes: [...SKITTERING_STONE.minionSkillTypes] } : {}),
       tags: metadata.skillTypes.map(type => type.toLowerCase()),
       modFlags: flags, keywordFlags: 0, stats: [], compiledMods: metadata.compiledMods ?? [], manaCost: 0,
       castTime: metadata.castTime, cooldown: metadata.cooldown, baseCritChance: metadata.baseCritChance,
@@ -688,7 +700,7 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
     const effects = resolvePoe2SupportGrantedEffects(support.def, lookup);
     const legacy = effects.length === 0 ? getPoe2SecondaryGrantedEffect(support.def, lookup) : undefined;
     if (supported.length === 0 && effects.some(def =>
-      def.altIds?.includes('TriggeredDecayingHexPlayer') || def.altIds?.includes('PlagueBurstPlayer'))) continue;
+      def.id.startsWith('poe2_triggeredskitteringstone') || def.altIds?.includes('TriggeredDecayingHexPlayer') || def.altIds?.includes('PlagueBurstPlayer'))) continue;
     for (const { def } of prunePoe2SupportContexts([...effects, ...(legacy ? [legacy] : [])].map(def => ({ def })), contexts)) {
       const parent = supported.find(({ def: active }) => !def.supportContext ||
         Boolean(active.modFlags & (def.supportContext === 'attack' ? ModFlag.Attack : ModFlag.Spell)));

@@ -463,7 +463,7 @@ function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string;
   }
   const slot = (item.slotType ?? '').toLowerCase();
   const base = item.baseName.toLowerCase();
-  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2');
+  const catalogBase = getBaseItemStats(item.baseName, 0, 'poe2', item);
   const casterType = catalogBase?.itemType?.toLowerCase();
   if (casterType === 'wand' || /\b(?:wand|runic fork)\b/.test(base)) return { broad: 'caster', specific: 'wand' };
   if (casterType === 'staff' || /\bstaff\b/.test(base)) return { broad: 'caster', specific: 'staff' };
@@ -1354,8 +1354,9 @@ export function resolveItemEffectiveStats(
     MOD_MAGNITUDE_LINE_RE.test(normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim())),
   );
   // Hand-crafted starter presets & non-armour/non-weapon items (e.g. Darkness Enthroned belt) without `localStatsPrecomputed`
-  const lazyPoe2Base = game === 'poe2' && item.rawText && !item.weaponStats && !item.armourStats
-    ? getBaseItemStats(item.baseName, 0, game) : undefined;
+  const lazyPoe2Base = game === 'poe2' && (item.rawText || item.baseTypeId ||
+    item.implicits.some(line => /Bejewelled|珠宝镶嵌|珠寶鑲嵌/i.test(line))) && !item.weaponStats && !item.armourStats
+    ? getBaseItemStats(item.baseName, 0, game, item) : undefined;
   // Hand Wraps have no base defence array; their implicit supplies all local defences.
   const isNonArmourSlot = Boolean(item.weaponStats) ||
     ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3', 'Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt'].includes(item.slotType ?? '');
@@ -1525,7 +1526,7 @@ export function resolveItemEffectiveStats(
   };
 
   if (isArmour) {
-    const baseBlockFromDb = getBaseItemStats(item.baseName, 0, game)?.armour?.blockChance;
+    const baseBlockFromDb = getBaseItemStats(item.baseName, 0, game, item)?.armour?.blockChance;
     const isShield =
       /\b(?:shield|buckler|targe)\b/i.test(item.baseName) ||
       Boolean(baseBlockFromDb || item.armourStats?.blockChance);
@@ -1560,14 +1561,14 @@ export function resolveItemEffectiveStats(
     if (treatAsPrecomputed) {
       let preArmour = item.armourStats;
       if (game === 'poe2' && preArmour?.ward === undefined && acc.flatWard > 0) {
-        const baseWard = getBaseItemStats(item.baseName, 0, game)?.armour?.ward ?? 0;
+        const baseWard = getBaseItemStats(item.baseName, 0, game, item)?.armour?.ward ?? 0;
         const qMult = acc.noQualityDefences ? 1 : 1 + Math.max(0, item.quality) / 100;
         preArmour = { ...preArmour,
           ward: Math.round((baseWard + acc.flatWard) * Math.max(0, 1 + acc.incWard / 100) * qMult) };
       }
       if (acc.noEnergyShield) preArmour = { ...preArmour, energyShield: 0 };
       if (game === 'poe1' && preArmour && item.quality > 0 && !acc.noQualityDefences) {
-        const base = getBaseItemStats(item.baseName, 0, game)?.armour;
+        const base = getBaseItemStats(item.baseName, 0, game, item)?.armour;
         const rebase = (
           key: 'armour' | 'evasion' | 'energyShield' | 'ward',
           localInc: number, flat: number, percentileName: string,
@@ -1629,7 +1630,7 @@ export function resolveItemEffectiveStats(
     // Compute exact PoB 3.30 / PoE 2 0.5 local Armour/Evasion/ES/Ward with multiplicative Quality
     const rawBase = ZERO_BASE_DEFENCE_UNIQUES.has(item.name)
       ? {}
-      : (getBaseItemStats(item.baseName, 0, game)?.armour ?? item.armourStats ?? {});
+      : (getBaseItemStats(item.baseName, 0, game, item)?.armour ?? item.armourStats ?? {});
     const qMult = acc.noQualityDefences ? 1 : 1 + Math.max(0, item.quality) / 100;
     const baseArm = (rawBase.armour ?? 0) + acc.flatArmour;
     const baseEva = (rawBase.evasion ?? 0) + acc.flatEvasion;
@@ -1661,7 +1662,7 @@ export function resolveItemEffectiveStats(
   }
 
   // Weapon local computation
-  const rawBaseWeapon = getBaseItemStats(item.baseName, 0, game)?.weapon ?? item.weaponStats;
+  const rawBaseWeapon = getBaseItemStats(item.baseName, 0, game, item)?.weapon ?? item.weaponStats;
   const resolvedWeaponType = normalizeWeaponType(
     item.baseName,
     rawBaseWeapon?.weaponType ?? item.weaponStats?.weaponType ?? '',

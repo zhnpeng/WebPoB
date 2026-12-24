@@ -256,7 +256,51 @@ function withThisWeapon(mod: Mod): Mod {
   };
 }
 
+function exposureMods(src: string, element?: string, tags: ModTag[] = [], value = 30): Mod[] {
+  const elements = element && !/^elemental$/i.test(element) ? [capFirst(element)] : ['Fire', 'Cold', 'Lightning'];
+  return elements.map(el => ({ ...mkMod(el + 'Exposure', 'BASE', value, src), target: 'enemy', tags }));
+}
+
 const rules: readonly Poe2ParserRule[] = [
+  { pattern: /^Life and Mana Flasks can be equipped in either slot$/i,
+    build: (_, src) => [mkMod('LifeManaFlaskAnySlot', 'FLAG', true, src)] },
+  { pattern: /^(.+) if you(?:'ve| have) used a Skill that Requires Glory in the past 20 seconds$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsedGlorySkillInPast20Sec' }) },
+  { pattern: /^(Allies in your Presence have )?(\d+)% increased Stun and Ailment Threshold$/i,
+    build: (m, src) => ['StunThreshold', 'AilmentThreshold'].map(name => ({
+      ...mkMod(name, 'INC', Number(m[2]), src), ...(m[1] ? { target: 'minion' as const } : {}),
+    })) },
+  { pattern: /^Non-Channelling Skills (?:have|deal) (\d+)% increased Spell Damage per (\d+) maximum (Life|Mana)$/i,
+    build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell),
+      tags: [{ type: 'SkillType', skillType: 'Channel', neg: true },
+        { type: 'PerStat', stat: capFirst(m[3]!), div: Number(m[2]) }] }] },
+  { pattern: /^Non-Channelling Skills (?:have|deal) (.+)$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'SkillType', skillType: 'Channel', neg: true }) },
+  { pattern: /^Lose (\d+(?:\.\d+)?)% of maximum Life per second$/i,
+    build: (m, src) => [mkMod('LifeDegenPercent', 'BASE', Number(m[1]), src)] },
+  { pattern: /^(.+) while you have a Soul$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'MultiplierThreshold', var: 'SoulEater', threshold: 1 }) },
+  { pattern: /^(.+) per Soul$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Multiplier', var: 'SoulEater' }) },
+  { pattern: /^Blind Chilled Enemies on Hit$/i,
+    build: (_, src) => [
+      { ...mkMod('BlindChance', 'BASE', 100, src), tags: [enemyCondition('Chilled')] },
+      { ...mkMod('Condition:Blinded', 'FLAG', true, src), target: 'enemy', tags: [enemyCondition('Chilled')] },
+    ] },
+  { pattern: /^Hits treat (Frozen|Chilled|Shocked|Ignited|Bleeding|Poisoned|Blinded|Cursed|Curses|Hindered|Maimed) Enemy Monster Elemental Resistance values as inverted$/i,
+    build: (m, src) => [{ ...mkMod('HitsInvertEleResChance', 'BASE', 100, src), tags: [enemyCondition(capFirst(m[1]!))] }] },
+  { pattern: /^Leech (\d+(?:\.\d+)?)% of (\w+) Attack Damage as Life against Ignited Enemies$/i,
+    build: (m, src) => [{ ...mkMod(capFirst(m[2]!) + 'DamageLifeLeech', 'BASE', Number(m[1]), src, ModFlag.Attack),
+      tags: [enemyCondition('Ignited')] }] },
+  { pattern: /^Ignites you inflict deal Damage (\d+)% faster per Ignite you have inflicted Recently, up to a maximum of (\d+)%$/i,
+    build: (m, src) => [{ ...mkMod('IgniteFaster', 'INC', Number(m[1]), src),
+      tags: [{ type: 'Multiplier', var: 'IgniteAppliedRecently', limit: Number(m[2]), limitTotal: true }] }] },
+  { pattern: /^(\w+) Damage from Hits also contributes to Flammability and Ignite Magnitudes$/i,
+    build: (m, src) => [mkMod(capFirst(m[1]!) + 'CanIgnite', 'FLAG', true, src)] },
+  { pattern: /^Gain Arcane Surge when you use a Mana Flask$/i,
+    build: (_, src) => [{ ...mkMod('Condition:ArcaneSurge', 'FLAG', true, src), tags: [{ type: 'Condition', var: 'UsingManaFlask' }] }] },
+  { pattern: /^Spells have a \d+% chance to inflict Withered for \d+ seconds on Hit$/i,
+    build: (_, src) => [mkMod('Condition:CanWither', 'FLAG', true, src)] },
   ...POE2_SYNC_2779_MOD_RULES,
   ...POE2_SYNC_2873_MOD_RULES,
   // Item wording with narrower scope than the generic damage and resource rules.
@@ -4131,40 +4175,22 @@ const rules: readonly Poe2ParserRule[] = [
     pattern: /^Enemies in your Presence count as being on Low Life$/i,
     build: (_, src) => [mkMod('EnemiesInPresenceCountAsLowLife', 'FLAG', true, src)],
   },
-  // Turning of the Seasons (Tree:62523): "Enemies in your Presence have Exposure" (20% base Exposure)
-  {
-    pattern: /^Enemies in your Presence have Exposure$/i,
-    build: (_, src) =>
-      (['Fire', 'Cold', 'Lightning'] as const).map((el) => ({
-        name: `${el}Exposure`,
-        type: 'BASE' as const,
-        value: 20,
-        flags: 0,
-        keywordFlags: 0,
-        source: src,
-        target: 'enemy' as const,
-        tags: [{ type: 'Condition' as const, var: 'EnemyInPresence' }],
-      })),
-  },
-  {
-    pattern: /^(?:Hits )?Inflict (Fire|Cold|Lightning|Elemental) Exposure(?: on Hit)?$/i,
-    build: (m, src) => {
-      const kind = m[1]!.toLowerCase();
-      const elems =
-        kind === 'elemental'
-          ? (['Fire', 'Cold', 'Lightning'] as const)
-          : ([m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1).toLowerCase()] as const);
-      return elems.map((el) => ({
-        name: `${el}Exposure`,
-        type: 'BASE' as const,
-        value: 20,
-        flags: 0,
-        keywordFlags: 0,
-        source: src,
-        target: 'enemy' as const,
-      }));
-    },
-  },
+  { pattern: /^Enemies in your Presence have (?:(Fire|Cold|Lightning) )?Exposure$/i,
+    build: (m, src) => exposureMods(src, m[1], [enemyCondition('EnemyInPresence')]) },
+  { pattern: /^Nearby Enemies have Fire, Cold and Lightning Exposure while you have Phasing(?:, applying -(\d+)% to those Resistances)?$/i,
+    build: (m, src) => exposureMods(src, undefined, [{ type: 'Condition', var: 'Phasing' }], m[1] ? Number(m[1]) : 30) },
+  { pattern: /^Inflict Fire, Cold and Lightning Exposure on Enemies when you Suppress their Spell Damage$/i,
+    build: (_, src) => exposureMods(src, undefined, [{ type: 'Condition', var: 'SuppressedRecently' }]) },
+  { pattern: /^Nearby Enemies have (Fire|Cold|Lightning) Exposure(?: while you are affected by Herald of (Ash|Ice|Thunder))?$/i,
+    build: (m, src) => exposureMods(src, m[1], m[2] ? [{ type: 'Condition', var: 'AffectedByHeraldof' + capFirst(m[2]) }] : []) },
+  { pattern: /^Inflict (Fire|Cold|Lightning) Exposure on Hit if you've cast (.+) in the past \d+ seconds$/i,
+    build: (m, src) => exposureMods(src, m[1], [{ type: 'Condition', var: 'SelfCast' + m[2]!.split(' ').map(capFirst).join('') }]) },
+  { pattern: /^Inflict Fire, Cold and Lightning Exposure on nearby Enemies when used$/i,
+    build: (_, src) => exposureMods(src, undefined, [{ type: 'Condition', var: 'UsingFlask' }]) },
+  { pattern: /^Enemies near your Linked Targets have Fire, Cold and Lightning Exposure$/i,
+    build: (_, src) => exposureMods(src, undefined, [{ type: 'Condition', var: 'NearLinkedTarget' }]) },
+  { pattern: /^(?:Hits )?Inflict (Fire|Cold|Lightning|Elemental) Exposure(?: on Hit)?(?:, applying -(\d+)% to \1 Resistance)?$/i,
+    build: (m, src) => exposureMods(src, m[1], [], m[2] ? Number(m[2]) : 30) },
   // Acolyte of Chayula Reality Rending (Tree:25781): weighted expected Extra Damage
   {
     pattern: /^(\d+(?:\.\d+)?)% chance to Gain (\d+(?:\.\d+)?)% of (?:(Physical|Fire|Cold|Lightning|Elemental) )?Damage(?: with Hits)? as Extra (Fire|Cold|Lightning|Chaos|Physical) Damage$/i,
@@ -4891,7 +4917,10 @@ const rules: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Critical Hits with Spells apply (\d+) Stacks? of Critical Weakness$/i,
-    build: (m, src) => [mkMod('ApplyCriticalWeaknessOnSpellCrit', 'BASE', Number(m[1]), src, ModFlag.Spell)],
+    build: (m, src) => [
+      mkMod('ApplyCriticalWeaknessOnSpellCrit', 'BASE', Number(m[1]), src, ModFlag.Spell),
+      mkMod('ApplyCriticalWeakness', 'FLAG', true, src),
+    ],
   },
   {
     pattern: /^(\d+)% chance to Intimidate Enemies for \d+ seconds on Hit$/i,
@@ -6604,14 +6633,6 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [{ ...mkMod('ManaRegen', 'INC', Number(m[1]), src), tags: [{ type: 'PerStat', stat: 'SpiritReserved', div: Number(m[2]) }] }],
   },
   {
-    pattern: /^(\d+)% increased Life Regeneration rate per Soul$/i,
-    build: (m, src) => [{ ...mkMod('LifeRegen', 'INC', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'Soul' }] }],
-  },
-  {
-    pattern: /^Gain Arcane Surge when you use a Mana Flask$/i,
-    build: (_, src) => [mkMod('Condition:CanHaveArcaneSurge', 'FLAG', true, src)],
-  },
-  {
     pattern: /^Gain Tailwind on Critical Hit(?:, no more than once per second)?$/i,
     build: (_, src) => [mkMod('Condition:CanHaveTailwind', 'FLAG', true, src)],
   },
@@ -6708,10 +6729,6 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('MeleePhysicalDamageReflected', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^Blind Chilled enemies on Hit$/i,
-    build: (_, src) => [{ ...mkMod('BlindChance', 'BASE', 100, src), tags: [enemyCondition('Chilled')] }],
-  },
-  {
     pattern: /^Blind Targets when you Poison them$/i,
     build: (_, src) => [{ ...mkMod('BlindChance', 'BASE', 100, src), tags: [enemyCondition('Poisoned')] }],
   },
@@ -6769,10 +6786,6 @@ const rules: readonly Poe2ParserRule[] = [
   {
     pattern: /^Increases and Reductions to Light Radius also apply to Ignite Magnitude$/i,
     build: (_, src) => [mkMod('LightRadiusAppliesToIgniteMagnitude', 'FLAG', true, src)],
-  },
-  {
-    pattern: /^Ignites you inflict deal Damage (\d+)% faster per Ignite you have inflicted Recently, up to a maximum of (\d+)%$/i,
-    build: (m, src) => [{ ...mkMod('IgniteFaster', 'INC', Number(m[1]), src), tags: [{ type: 'Multiplier', var: 'IgnitesRecently', limit: Number(m[2]), limitTotal: true }] }],
   },
   {
     pattern: /^(\d+)% increased Desecrated Modifier magnitudes$/i,

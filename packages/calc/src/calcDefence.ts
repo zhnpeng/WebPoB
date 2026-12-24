@@ -1625,7 +1625,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     1 + (auraEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) + db.sum('INC', 'EnemyBlindEffect')) / 100;
   const blindOverride = auraEnemyDb.override('BlindEffect');
   const blindEffect = blindOverride === null ? blindEffectMod : Math.min(blindOverride / 100, blindEffectMod);
-  const blindAccuracy = (cfg.enemyBlinded || db.flag('NearbyEnemiesBlinded')) && !auraEnemyDb.flag('CannotBeBlinded') && !auraEnemyDb.flag('IgnoreBlindHitChance')
+  const blindAccuracy = (cfg.enemyBlinded || db.flag('NearbyEnemiesBlinded') ||
+    (build.game === 'poe2' && auraEnemyDb.getEvalContext().conditions.Blinded)) && !auraEnemyDb.flag('CannotBeBlinded') && !auraEnemyDb.flag('IgnoreBlindHitChance')
     ? 1 + Math.floor((auraEnemyDb.flag('BlindEffectReversed') ? 20 : -20) * blindEffect) / 100 : 1;
   let enemyAcc = Math.max(0, enemyAccuracyOverride ?? Math.round(baseEnemyAccuracy * (1 + auraEnemyDb.sum('INC', 'Accuracy') / 100) * auraEnemyDb.more('Accuracy') * blindAccuracy));
   if (build.game === 'poe2' && db.flag('EnemyAccuracyDistancePenalty')) {
@@ -2108,9 +2109,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
   if (build.game === 'poe2' && db.flag('ExposureInPresence') &&
     auraEnemyDb.getEvalContext().conditions.EnemyInPresence) {
-    auraEnemyDb.addMod({ name: 'FireExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
-    auraEnemyDb.addMod({ name: 'ColdExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
-    auraEnemyDb.addMod({ name: 'LightningExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
+    auraEnemyDb.addMod({ name: 'FireExposure', type: 'BASE', value: 30, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
+    auraEnemyDb.addMod({ name: 'ColdExposure', type: 'BASE', value: 30, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
+    auraEnemyDb.addMod({ name: 'LightningExposure', type: 'BASE', value: 30, flags: 0, keywordFlags: 0, source: 'Exposure (Presence)' });
   }
   if (build.game === 'poe2') {
     const syncPoe2EnemyExposure = (el: 'Fire' | 'Cold' | 'Lightning', cfgEnabled: boolean) => {

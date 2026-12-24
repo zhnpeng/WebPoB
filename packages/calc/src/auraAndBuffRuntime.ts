@@ -1,3 +1,4 @@
+import { ezomyteCurseMultiplier } from './poe2/bannerSupports.js';
 import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { refreshPoe2ItemRunesFromDataset } from './poe2/poe2RuneRuntime.js';
 /** Aura candidate discovery, equipped-item hooks and pre-pass buff activation. */
@@ -1545,15 +1546,6 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           }
         }
         const supNameL = stripSupportSuffix(supDef.name.en);
-        if (supNameL === 'fire exposure') {
-          enemyDb.addMod({ name: 'FireExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Fire Exposure' });
-        } else if (supNameL === 'cold exposure') {
-          enemyDb.addMod({ name: 'ColdExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Cold Exposure' });
-        } else if (supNameL === 'lightning exposure') {
-          enemyDb.addMod({ name: 'LightningExposure', type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Lightning Exposure' });
-        } else if (supNameL === 'potent exposure') {
-          enemyDb.addMod({ name: 'ExposureEffect', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Support: Potent Exposure' });
-        }
         if (
           supNameL === 'blazing critical' ||
           supNameL === 'direstrike' ||
@@ -1740,6 +1732,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       // SupportHandOfChayulaPlayer: 20..39% MarkEffect, plus 0.5% per quality.
       chayulaMarkEffect = 20 + Math.floor((level - 1) / 2) + Math.trunc(quality * 0.5);
     }
+    const standard = build.game === 'poe2' && !inactiveSigilOnlyMode
+      ? group.gems.find(gem => gem.enabled && gem.gemId === 'poe2_ezomytestandard') : undefined;
+    const standardDef = standard && lookupGem('poe2', standard.gemId);
+    const standardBonus = standardDef && resolveGemBonuses(standardDef, playerDb, groupSocketedRules);
     const groupHasBlasphemy =
       !inactiveSigilOnlyMode &&
       group.gems.some((gm) => {
@@ -2071,7 +2067,9 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           isEnemyOnlyAura,
           groupCurseEffectInc,
           groupMarkEffectInc: isMark ? chayulaMarkEffect : 0,
-          groupCurseEffectMoreMult,
+          groupCurseEffectMoreMult: groupCurseEffectMoreMult * (standard && standardBonus
+            ? ezomyteCurseMultiplier(def, standard.level + standardBonus.levelBonus + groupEmpowerBonus,
+              standard.quality + standardBonus.qualityBonus + groupEnhanceQualityBonus) ?? 1 : 1),
           groupHasBonechill,
           groupBonechillColdTakenInc,
           groupSkitterbotAilmentEffectInc,
@@ -2090,7 +2088,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           extraSpiritReservation,
           slotName: group.slot,
           socketIndex: Math.min(gemIdx + 1, 8),
-          isAuraCurse: groupHasBlasphemy || tags.has('aura'),
+          isAuraCurse: groupHasBlasphemy || tags.has('aura') ||
+            Boolean(standard && ezomyteCurseMultiplier(def, standard.level, standard.quality)),
           ignoresCurseLimit: groupCursesIgnoreLimit,
         };
 

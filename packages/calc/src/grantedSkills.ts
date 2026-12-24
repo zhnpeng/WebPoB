@@ -6,6 +6,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
  */
 
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
+import { POE2_GEM_LEVEL_REQS } from './poe2/bannerSupports.js';
 import { isVariantActiveForItem, isProsperoCoinSlot, POE2_EXTRA_RING_SLOT, hasPoe2ExtraRingSlotUnlock, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
 import { areNodeUnlockConstraintsMet, findPoe2ItemTriggeredSkill, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemById, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
@@ -268,7 +269,8 @@ export function discoverGrantedSkills(
       ...(weaponSets ? { weaponSets } : {}),
       skillNameRaw,
       ...(skillNameLocalized ? { skillNameLocalized } : {}),
-      level,
+      level: sourceNodeId !== undefined && gem?.id === 'poe2_ezomytestandard'
+        ? Math.max(1, POE2_GEM_LEVEL_REQS.filter(required => required <= build.level).length) : level,
       ...(gem ? { gem } : {}),
       ...(skillIdAttr ? { skillIdAttr } : {}),
       ...(alreadyLinkedGroupId ? { alreadyLinkedGroupId } : {}),

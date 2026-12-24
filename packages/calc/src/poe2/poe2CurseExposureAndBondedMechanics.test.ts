@@ -83,9 +83,9 @@ describe('PoE 2 offence mechanism regressions', () => {
     for (const element of ['Fire', 'Cold', 'Lightning']) {
       expect(enemy.sum('BASE', `${element}Exposure`)).toBe(0);
     }
-    enemy.setCondition('EnemyInPresence', true);
+    enemy.setEvalContext({ ...enemy.getEvalContext(), actorConditions: { enemy: { EnemyInPresence: true } } });
     for (const element of ['Fire', 'Cold', 'Lightning']) {
-      expect(enemy.sum('BASE', `${element}Exposure`)).toBe(20);
+      expect(enemy.sum('BASE', `${element}Exposure`)).toBe(30);
     }
   });
 

@@ -1,3 +1,4 @@
+import { collectPoe2ExposureEffects } from './poe2/exposure.js';
 /** Combat configuration, charge limits, Rage and late actor aliases. */
 import type { BuildConfig, SkillGroup, WeaponBaseStats } from '@webpob/core';
 import type { AuraAndWatchersEyeResult } from './clusterAndReservation.js';
@@ -614,33 +615,17 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   if (build.game === 'poe2') {
     // Upstream PoB 2 `ConfigOptions.lua:1885-1892` & `CalcPerform.lua:472-485`:
     // Gate `conditionEnemy<El>Exposure` on `CanApply<El>Exposure` (requires Exposure source on player/skills/items).
+    collectPoe2ExposureEffects(build, db, auraEnemyDb);
     const applyPoe2ExposureCfg = (el: 'Fire' | 'Cold' | 'Lightning', cfgEnabled: boolean) => {
       const hasSource =
         db.sum('BASE', `${el}ExposureChance`) > 0 ||
         db.flag('InflictExposure') ||
-        db.flag('ExposureInPresence') ||
-        auraEnemyDb.sum('BASE', `${el}Exposure`) > 0 ||
-        (auraEnemyDb.max(`${el}Exposure`) ?? 0) > 0 ||
-        build.skills.some((grp) => {
-          if (!grp.enabled) return false;
-          return grp.gems.some((gm) => {
-            if (!gm.enabled) return false;
-            const gd = getGemById('poe2', gm.gemId);
-            if (!gd) return false;
-            const ln = gd.name.en.trim().toLowerCase();
-            if (ln === 'frost bomb' || ln === 'primal strikes') return true;
-            if (ln.includes('exposure')) return true;
-            return (gd.compiledMods ?? []).some(
-              (m) =>
-                m.name === `${el}Exposure` ||
-                m.name === `${el}ExposureChance` ||
-                m.name === 'InflictExposure',
-            );
-          });
-        });
+        auraEnemyDb.getEvalContext().conditions['SkillApplies' + el + 'Exposure'] ||
+        auraEnemyDb.sum('BASE', el + 'Exposure') > 0 ||
+        (auraEnemyDb.max(el + 'Exposure') ?? 0) > 0;
       db.setCondition(`CanApply${el}Exposure`, hasSource);
       if (cfgEnabled && hasSource) {
-        auraEnemyDb.addMod({ name: `${el}Exposure`, type: 'BASE', value: 20, flags: 0, keywordFlags: 0, source: `${el} Exposure` });
+        auraEnemyDb.addMod({ name: `${el}Exposure`, type: 'BASE', value: 30, flags: 0, keywordFlags: 0, source: 'Config' });
         db.setCondition(`Enemy${el}Exposure`, true);
         db.setCondition('EnemyExposure', true);
         auraEnemyDb.setCondition(`${el}Exposure`, true);

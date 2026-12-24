@@ -84,11 +84,11 @@ describe('PoE 2 final offence mechanism regressions', () => {
     const build = buildFor('w9_fire');
     const baseline = calculateBuild(build).offence.averageHit;
     build.tree.allocatedNodeIds = [900091];
-    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.2, 2);
+    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.3, 2);
     build.config.rawInputs = { enemyDistance: 41 };
     expect(calculateBuild(build).offence.averageHit).toBe(baseline);
     build.config.customMods = '100% increased Presence Area of Effect';
-    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.2, 2);
+    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.3, 2);
   });
 
   it('combines each skill exposure with quality before choosing the strongest source', () => {
@@ -97,7 +97,9 @@ describe('PoE 2 final offence mechanism regressions', () => {
     build.tree.allocatedNodeIds = [900091];
     build.skills.push({ id: 'exposure', label: 'Synthetic exposure', enabled: true,
       gems: [{ instanceId: 'exposure', gemId: 'w9_exposure', level: 20, quality: 20, enabled: true }] });
-    // (20 + 20 * .25) * boss .5 = 12 after flooring, not 10 or 22.
+    // Presence wins over a 25% skill Exposure. Out of range only the skill contributes.
+    expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.3, 2);
+    build.config.rawInputs = { enemyDistance: 41 };
     expect(calculateBuild(build).offence.averageHit).toBeCloseTo(baseline * 1.24, 2);
   });
 

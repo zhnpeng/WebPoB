@@ -44,6 +44,7 @@ import {
   routeModsToActorBuses,
   type ActorModBuses,
 } from './skillActorRuntime.js';
+import { enduringLegacy, supportsBanner, POE2_GEM_LEVEL_REQS } from './poe2/bannerSupports.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { resolveSquireAttack } from './poe2/squireRuntime.js';
 
@@ -823,6 +824,14 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       activeDef = { ...activeDef, castTime: 0 };
     }
     chosenActiveInst = chosen.inst;
+    if (build.game === 'poe2' && supportsBanner(chosen.def)) {
+      const legacy = enduringLegacy(mainGroup, skillDb);
+      if (legacy) {
+        for (const [name, value] of [['AreaOfEffect', legacy.areaMore], ['AuraEffect', legacy.auraMore]] as const) {
+          skillDb.addMod({ name, value, type: 'MORE', source: 'Support: Enduring Legacy', flags: 0, keywordFlags: 0 });
+        }
+      }
+    }
     activeBaseLevel = chosen.inst.level;
 
     // Two-pass PoB RPN SkillType compatibility filtering across linked supports.
@@ -1818,7 +1827,6 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       // is capped at the highest gem level whose levelRequirement <= characterLevel before `+Skill Level` mods.
       // Skills with zero level requirement (reqLevels [0, 0], e.g. Black Powder Blitz, Pinnacle of Power)
       // or fixed single-level requirements are never lowered by the standard 1..20 gem progression table.
-      const POE2_GEM_LEVEL_REQS = [0, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90];
       const reqMinLv = activeDef.reqLevels?.[0] ?? 0;
       const reqMaxLv = activeDef.reqLevels?.[1] ?? 0;
       const hasScalingLevelReq = reqMaxLv > 0 && reqMinLv !== reqMaxLv;
