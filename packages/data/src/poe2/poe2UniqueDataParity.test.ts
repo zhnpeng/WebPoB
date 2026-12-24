@@ -25,6 +25,51 @@ describe('PoE 2 1.0 unique data parity', () => {
     expect(payload.count).toBe(payload.uniques.length);
   });
 
+  it('aligns raw rolls with the resolved modifier in each version and variant', () => {
+    const range = /\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/g;
+    const shape = (line: string) => line.replace(range, '#').replace(/\d+(?:\.\d+)?/g, '#')
+      .toLowerCase().replace(/charm slots$/, 'charm slot');
+    for (const entry of payload.uniques) {
+      for (const option of [entry, ...(entry.variants ?? []), ...(entry.legacyVersions ?? [])]) {
+        for (const [raw, resolved] of [[option.ir, option.i], [option.er, option.e]] as const) {
+          if (!raw) continue;
+          expect(raw.join(' '), entry.en).toMatch(range);
+          expect(raw.map(shape), entry.en).toEqual(resolved?.map(shape));
+          const tags = (line: string) => option.modTags?.[line];
+          expect(raw.map(tags), entry.en).toEqual(resolved?.map(tags));
+        }
+      }
+    }
+    for (const name of ['Astramentis', 'Ingenuity', 'The Adorned', 'Morior Invictus']) {
+      expect(unique(name).er?.join(' '), name).toMatch(range);
+    }
+    const astramentis = unique('Astramentis');
+    expect(astramentis.er![0]).toBe('+(50-100) to all Attributes');
+    expect(astramentis.modTags![astramentis.er![0]!]).toBe('attribute');
+    const amulet = instantiateUniqueItem('poe2', astramentis);
+    expect(amulet.modLines?.[1]).toMatchObject({
+      modTags: ['attribute'], rawTaggedLine: '{tags:attribute}+75 to all Attributes',
+    });
+    expect(amulet.rawText).toContain('{tags:attribute}+6 to all Attributes');
+  });
+
+  it.each(["Atziri's Splendour", "Serpent's Egg", 'The Fallen Formation', 'Guiding Palm', 'Byrnabas',
+    'The Watcher in the Dark', 'Cursecarver', 'The Vertex'])('exports localized choices for %s', name => {
+    const entry = unique(name);
+    expect(entry.variants).toHaveLength(entry.variantNames!.length);
+    entry.variants!.forEach((option, idx) => {
+      expect(option).toMatchObject({ id: 'variant-' + (idx + 1), variant: idx + 1, en: entry.variantNames![idx] });
+      expect(option.zh).toMatch(/[\u3400-\u9fff]/);
+      expect(option.zhTw).toMatch(/[\u3400-\u9fff]/);
+      const item = instantiateUniqueItem('poe2', entry, 0, option.id);
+      expect(item.explicits).toEqual(option.e);
+      if (name === "Atziri's Splendour") {
+        expect(item.explicits.filter(l => l.includes('Socketed Soul Cores'))).toHaveLength(1);
+        expect(item.explicits.filter(l => l.includes('% increased'))).toHaveLength(1);
+      }
+    });
+  });
+
   it.each([
     ['Amor Mandragora', 'Changeling Talisman'],
     ['The Flesh Poppet', 'Vicious Talisman'],
@@ -144,7 +189,7 @@ describe('PoE 2 1.0 unique data parity', () => {
     const current = item.variants!.find(variant => variant.en.startsWith('Current'))!;
     for (const label of [current.en, current.zh, current.zhTw]) expect(label).toContain('13-127%');
     expect(current.e).toEqual(item.e);
-    expect(item.variants!.some(variant => variant.en.includes('Pre 0.4.0'))).toBe(true);
+    expect(item.variants!.find(variant => variant.en.includes('Pre 0.4.0'))?.er?.[0]).toContain('(0-100)%');
   });
 
   it.each(['Sunsplinter', 'Morior Invictus', 'Darkness Enthroned', 'Mageblood'])(

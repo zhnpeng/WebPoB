@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { resolveLuaCacheDir } from './exportGuard.js';
 import {
   clearOfficialPoe2SpectresForTest,
   registerPoe2SpectresData,
@@ -254,13 +255,13 @@ describe('exportPoe2Spectres parser & localization helpers', () => {
   it('fails fast when --ggg-decoded is missing or invalid unless allowPartialLocale is explicitly enabled (L2)', async () => {
     await expect(
       buildPoe2SpectresPayload({
-        pob2DataDir: path.join(ROOT_DIR, '.cache/upstream-pob2/src/Data'),
+        pob2DataDir: path.join(resolveLuaCacheDir(ROOT_DIR), 'upstream-pob2/src/Data'),
       }),
     ).rejects.toThrow(/--ggg-decoded.*--allow-partial-locale/i);
 
     await expect(
       buildPoe2SpectresPayload({
-        pob2DataDir: path.join(ROOT_DIR, '.cache/upstream-pob2/src/Data'),
+        pob2DataDir: path.join(resolveLuaCacheDir(ROOT_DIR), 'upstream-pob2/src/Data'),
         gggDecodedDir: path.join(ROOT_DIR, 'nonexistent-ggg-decoded-dir'),
       }),
     ).rejects.toThrow(/MonsterVarieties.*--allow-partial-locale/i);

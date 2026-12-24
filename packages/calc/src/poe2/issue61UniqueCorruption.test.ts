@@ -1,0 +1,92 @@
+import { readFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { buildToPobXml, formatItemToPobText, parseItemText, xmlToBuild } from '@webpob/codec';
+import { POE2_UNFURLED_FINGER_NODE_ID, type Build, type EquipmentSlotId, type Item } from '@webpob/core';
+import { createEmptyBuild, createItemFromUniqueEntry, type CompactUniquesPayload } from '@webpob/data';
+import { runCalcSetup } from '../calcSetup.js';
+import { calculateBuild } from '../engine.js';
+import { collectExtraSocketedEquipment } from '../equipmentAndFlasks.js';
+import { registerOracleData } from '../oracleTestFixtures.js';
+
+const catalog: CompactUniquesPayload = JSON.parse(readFileSync(
+  new URL('../../../../apps/web/public/data/poe2-uniques.json', import.meta.url), 'utf8'));
+const unique = (name: string) => createItemFromUniqueEntry('poe2', catalog.uniques.find(entry => entry.en === name)!);
+const equip = (build: Build, slot: string, item: Item) => {
+  build.items[item.id] = item;
+  build.equipped[slot as EquipmentSlotId] = item.id;
+};
+
+beforeAll(registerOracleData);
+
+describe('PoE 2 equipment rolls and jewel sockets', () => {
+  it('applies Adaptive Catalyst to both Astramentis rolls exactly once', () => {
+    const build = createEmptyBuild('poe2');
+    const base = calculateBuild(build).defence;
+    let item: Item = { ...unique('Astramentis'), catalyst: 'Adaptive', catalystQuality: 20 };
+    for (let pass = 0; pass < 2; pass++) {
+      item = parseItemText(formatItemToPobText(item, 'poe2'), 'amulet', 'poe2')!;
+      expect(item.implicits).toEqual(['+7 to all Attributes']);
+      expect(item.explicits[0]).toBe('+90 to all Attributes');
+      expect(item.modLines?.slice(0, 2).map(m => m.modTags)).toEqual([['attribute'], ['attribute']]);
+      equip(build, 'Amulet', item);
+      const stats = calculateBuild(build).defence;
+      for (const key of ['str', 'dex', 'int'] as const) expect(stats[key] - base[key]).toBe(97);
+    }
+  });
+
+  it('retains both corruptions, native implicit, anoint, runes and mutated roll through XML', () => {
+    const build = createEmptyBuild('poe2');
+    const body = parseItemText([
+      'Rarity: UNIQUE', 'Test Plate', 'Full Plate', 'Sockets: S S S',
+      'Rune: Iron Rune', 'Rune: Iron Rune', 'Rune: Iron Rune', 'Implicits: 3',
+      '{enchant}50% increased Armour', '{enchant}+1 to Level of all Skill Gems',
+      '+10 to Dexterity', '{range:0.75}{corruptedRange:1.22}+(40-120) to maximum Life',
+      '{mutated}+25 to maximum Mana', 'Twice Corrupted',
+    ].join('\n'), 'plate', 'poe2')!;
+    const amulet = parseItemText([
+      'Rarity: UNIQUE', 'Test Amulet', 'Stellar Amulet', 'Implicits: 2',
+      '{enchant}Allocates Crushing Fear', '+6 to all Attributes',
+    ].join('\n'), 'amulet', 'poe2')!;
+    equip(build, 'Amulet', amulet);
+    const base = calculateBuild(build);
+    const baselineDb = runCalcSetup(build).db;
+    equip(build, 'Body Armour', body);
+    const before = calculateBuild(build);
+    const shared = xmlToBuild(buildToPobXml(build));
+    const after = calculateBuild(shared);
+    const restored = shared.items[shared.equipped['Body Armour']!]!;
+    expect(restored).toMatchObject({
+      corrupted: true, doubleCorrupted: true, socketCount: 3, filledSocketCount: 3, runes: body.runes,
+      implicits: body.implicits, explicits: ['+122 to maximum Life', '+25 to maximum Mana'],
+    });
+    expect(restored.modLines?.map(m => m.bucket)).toEqual(['enchant', 'enchant', 'implicit', 'explicit', 'explicit']);
+    expect(restored.modLines?.[4]?.mutated).toBe(true);
+    expect(shared.items[shared.equipped.Amulet!]!.modLines?.[0]).toMatchObject({
+      bucket: 'enchant', line: 'Allocates Crushing Fear',
+    });
+    const db = runCalcSetup(shared).db;
+    expect(db.sum('BASE', 'Life') - baselineDb.sum('BASE', 'Life')).toBe(122);
+    expect(db.sum('BASE', 'Mana') - baselineDb.sum('BASE', 'Mana')).toBe(25);
+    expect(after.defence.life - base.defence.life).toBe(128); // Includes the 5% campaign bonus.
+    expect(after.defence.dex - base.defence.dex).toBe(10);
+    expect(after.defence.armour).toBeGreaterThan(body.armourStats!.armour!);
+    expect(db.sum('BASE', 'GemLevel:all')).toBe(1);
+    for (const key of ['armour', 'life', 'mana', 'dex'] as const) expect(after.defence[key]).toBe(before.defence[key]);
+  });
+
+  it.each(['Ring 1', 'Ring 2', 'Ring 3'])('counts only active Sapphire sockets on %s', slot => {
+    const build = createEmptyBuild('poe2');
+    if (slot === 'Ring 3') build.tree.allocatedNodeIds.push(POE2_UNFURLED_FINGER_NODE_ID);
+    const ring = unique("Eshtera's Path");
+    expect(ring).toMatchObject({ sockets: 'J', jewelSocketCount: 1, socketCount: 0 });
+    equip(build, slot, ring);
+    const base = calculateBuild(build).defence;
+    const jewel = parseItemText('Rarity: RARE\nTest Jewel\nSapphire\nImplicits: 0\n+8% to Cold Resistance', 'jewel', 'poe2')!;
+    equip(build, slot + ' Jewel Socket 1', jewel);
+    equip(build, slot + ' Jewel Socket 2', { ...jewel, id: 'stale' });
+    expect(collectExtraSocketedEquipment(build).map(e => e.slot)).toEqual([slot + ' Jewel Socket 1']);
+    expect(calculateBuild(build).defence.coldResist - base.coldResist).toBe(8);
+    delete build.equipped[slot as EquipmentSlotId];
+    expect(collectExtraSocketedEquipment(build)).toEqual([]);
+  });
+});
