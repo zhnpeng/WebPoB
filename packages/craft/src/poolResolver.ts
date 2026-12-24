@@ -137,6 +137,8 @@ export function resolvePrimaryModPool(
   return 'item';
 }
 
+const DESECRATION_BOSS_TAGS = ['amanamu_mod', 'ulaman_mod', 'kurgal_mod'];
+
 export function resolveDesecrationTargetGroup(
   itemClass: string,
 ): 'weapon' | 'armour' | 'accessory' | 'jewel' | null {
@@ -176,6 +178,7 @@ export function resolveDesecrationTargetGroup(
       'Flail',
       'Talisman',
       'Trap',
+      'TrapTool',
       'Quiver',
     ].includes(itemClass)
   ) {
@@ -432,6 +435,10 @@ export function resolveCalibratedWeight(
   }
   const exactEntry = ctx.meta.modWeights?.[mod.id];
   if (typeof exactEntry === 'number') {
+    // The 1.0.1 reduction applies to these two slots, even though armour and belts share the tiers.
+    if (mod.g === 'LifeRegeneration' && (recombBaseCategory === 'RING' || recombBaseCategory === 'AMULET')) {
+      return { weight: Math.round(exactEntry * 0.8), confidence: 'recomb_verified' };
+    }
     return { weight: exactEntry, confidence: 'recomb_verified' };
   }
   if (exactEntry && typeof exactEntry === 'object') {
@@ -489,13 +496,17 @@ export function computePoolProbabilities(
   // their attribute-specific radius tags, which ordinary jewels must never gain.
   if (pool === 'desecrated') {
     const desGroup = resolveDesecrationTargetGroup(state.itemClass);
+    // Class-only bases still need the shared sword tag and the opposite-hand exclusion.
+    if (state.itemClass === 'One Hand Sword' || state.itemClass === 'Two Hand Sword') {
+      activeTags.add('sword');
+      activeTags.add(state.itemClass === 'One Hand Sword' ? 'one_hand_weapon' : 'two_hand_weapon');
+    }
+    if (state.itemClass === 'TrapTool') activeTags.add('trap');
     if (desGroup === 'weapon' || desGroup === 'accessory') {
       if (opts.requiredDesecrationTag) {
         activeTags.add(opts.requiredDesecrationTag);
       } else {
-        activeTags.add('amanamu_mod');
-        activeTags.add('ulaman_mod');
-        activeTags.add('kurgal_mod');
+        for (const tag of DESECRATION_BOSS_TAGS) activeTags.add(tag);
       }
     }
   }
@@ -538,8 +549,15 @@ export function computePoolProbabilities(
       const declared = factions.filter((f) => factionTags.some((t) => t.split('_').includes(f)));
       if (declared.length && !declared.includes(opts.bloodforgedFaction)) return false;
     }
-    if (opts.requiredDesecrationTag && !(mod.tags?.includes(opts.requiredDesecrationTag)
-      || mod.wk?.some(([k, v]) => k === opts.requiredDesecrationTag && v > 0))) return false;
+    if (opts.requiredDesecrationTag) {
+      // Three Amanamu dagger mods list Ulaman after the default spawn rule.
+      // Only use spawn metadata for older rows without an explicit boss tag.
+      const boss = mod.tags?.find(tag => DESECRATION_BOSS_TAGS.includes(tag));
+      const matchesBoss = boss
+        ? boss === opts.requiredDesecrationTag
+        : mod.wk?.some(([k, v]) => k === opts.requiredDesecrationTag && v > 0);
+      if (!matchesBoss) return false;
+    }
     if (opts.homogenisingTags && !(mod.tags ?? []).some((t) => opts.homogenisingTags!.has(t))) return false;
     return true;
   });

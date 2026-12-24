@@ -145,6 +145,9 @@ export const DEFAULT_CRAFT_PRICES: CraftPriceTable = {
     // Per-unit Catalyst price fallback (4 units = +20% quality = 8 Ex)
     'catalyst:default': 2,
 
+    CurrencyConquerorsSanguarEssence: 95,
+    CurrencyConquerorsBloodboundEssence: 95,
+
     // Essence tier fallbacks
     'essence:lesser': 0.5,
     'essence:normal': 1.5,
