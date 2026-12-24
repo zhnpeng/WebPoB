@@ -9957,3 +9957,276 @@ Implicits: 0
 </PathOfBuilding2>`,
   },
 );
+
+const duelistCravingSlaughterNodes =
+  '50986,59779,42350,61438,28510,45969,25374,16168,54232,44659,36629,16725,27373,53405,17468,22616,14654,58295,47263,18448,30141,20874,28982,41768,46399,589,14509,9323';
+
+ORACLE_BENCHMARKS.push(
+  {
+    id: 'poe2_v0974_generic_exposure_30_potent_frostbomb_pinnacle',
+    title: 'PoE 2 1.0.1 — 30% Generic Config Fire Exposure scaled by Frost Bomb + Potent Exposure vs Pinnacle Boss (50% Fire Resist)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFrostBomb" skillId="FrostBombPlayer" nameSpec="Frost Bomb" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemPotentExposure" skillId="SupportPotentExposurePlayer" nameSpec="Potent Exposure" level="1" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="conditionEnemyFireExposure" boolean="true"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_enduring_legacy_banners_ezomyte_craving_slaughter',
+    title: 'PoE 2 1.0.1 — Duelist Knight Enduring Legacy (10% eff, 2 Banners = 109 Spirit) + Ezomyte Standard Elemental Weakness + Craving Slaughter (+15 Max Rage)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="Knight" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="2" nodes="${duelistCravingSlaughterNodes},39383,3731,36189,${campaignNodes}" masteryEffects="{36189,55212}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem skillId="Melee2HSwordPlayer" nameSpec="Sword Slash" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" slot="Body Armour" source="Item:1:The Fallen Formation, Lamellar Mail">
+      <Gem gemId="Metadata/Items/Gems/SkillGemEnduringLegacyReservation" skillId="EnduringLegacyReservationPlayer" nameSpec="Enduring Legacy" level="16" quality="0" enabled="true" fromItem="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemWarBanner" skillId="WarBannerPlayer" nameSpec="War Banner" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemDefianceBanner" skillId="DefianceBannerPlayer" nameSpec="Defiance Banner" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" source="Tree:36189">
+      <Gem gemId="Metadata/Items/Gems/SkillGemCulturalBannerEzomyte" skillId="CulturalBannerEzomytePlayer" nameSpec="Ezomyte Standard" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemElementalWeakness" skillId="ElementalWeaknessPlayer" nameSpec="Elemental Weakness" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+The Fallen Formation
+Lamellar Mail
+League: Dawn of the Hunt
+Version: Pre 1.0.0
+Version: Current
+Selected Version: 2
+Selected Variant Group: 1=1
+Variant: Armour and Evasion
+Implicits: 2
+{version:2}Grants Skill: Level 16 Enduring Legacy
+{version:2}18% increased Cooldown Recovery Rate
+{version:2}100% increased Armour and Evasion
+{version:2}+60 to Spirit
+{version:2}+15 to Strength and Dexterity
+10 Life Regeneration per second
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Flamberge
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Weapon 1" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="bannerPlanted" boolean="true"/>
+    <Input name="multiplierRage" number="45"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyEvasion" number="0"/>
+    <Input name="customMods" string="Your Hits can&apos;t be Evaded
+Never deal Critical Hits
+10% increased Reservation Efficiency
+Adds 20 to 40 Fire Damage to Attacks"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_oros_infernal_step_bejewelled_jewel',
+    title: "PoE 2 1.0.1 — Oro's Sacrifice (Twilight Longsword S J: 1 Rune + 1 Ruby Jewel) Lv.13 Infernal Step repeat DPS",
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="0" nodes="50986,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" slot="Weapon 1" source="Item:1:Oro's Sacrifice, Twilight Longsword">
+      <Gem gemId="Metadata/Items/Gems/SkillGemInfernalStep" skillId="InfernalStepPlayer" nameSpec="Infernal Step" level="13" quality="0" enabled="true" fromItem="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Oro&apos;s Sacrifice
+Twilight Longsword
+Sockets: S J
+Implicits: 2
+Grants Skill: Level 13 Infernal Step
+Bejewelled
+No Physical Damage
+Adds 251 to 371 Fire Damage
+20% increased Attack Speed
+Hits with this Weapon always Ignite targets that are on Full Life
+Gain 12% of Damage as Extra Fire Damage per Sacrificial Flame
+Gain 1 Sacrificial Flame when you use Infernal Step
+    </Item>
+    <Item id="2">
+Rarity: MAGIC
+Ruby
+Implicits: 0
+15% increased Fire Damage
+8% increased Attack Speed
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 1 Jewel Socket 1" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="conditionEnemyFullLife" boolean="true"/>
+    <Input name="enemyFireResist" number="50"/>
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyEvasion" number="0"/>
+    <Input name="customMods" string="Your Hits can&apos;t be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_skittering_stone_two_shield_wall_full_dps',
+    title: 'PoE 2 1.0.1 — Warrior Shield Wall + Skittering Stone II (12x SkitteringStone minions, +150 Str scaling & FullDPS)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="2" mainActiveSkillCalcs="2" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemShieldWall" skillId="ShieldWallPlayer" nameSpec="Shield Wall" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemSkitteringStoneSupportTwo" skillId="SupportSkitteringStonePlayerTwo" nameSpec="Skittering Stone II" level="1" quality="0" count="12" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Wooden Club
+Implicits: 0
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Splintered Tower Shield
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyEvasion" number="0"/>
+    <Input name="customMods" string="+150 to Strength"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_waistgate_swapped_flasks_pandemonius_frozen',
+    title: 'PoE 2 1.0.1 — Waistgate swapped flasks (Mana in Flask 1 + Life in Flask 2 -> Arcane Surge) + The Pandemonius Frozen Cold Res inversion',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFrostbolt" skillId="FrostboltPlayer" nameSpec="Frostbolt" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Waistgate
+Heavy Belt
+Implicits: 2
+Has 2 Charm Slots
+25% increased Stun Threshold
++65 to maximum Life
++65 to maximum Mana
+25% increased Flask Life Recovery rate
+25% increased Flask Mana Recovery rate
+Life and Mana Flasks can be equipped in either slot
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+The Pandemonius
+Lapis Amulet
+Implicits: 1
++12 to Intelligence
++75% to Cold Resistance
+Hits treat Frozen Enemy Monster Elemental Resistance values as inverted
+Blind Chilled enemies on Hit
+    </Item>
+    <Item id="3">
+Rarity: NORMAL
+Ultimate Mana Flask
+Implicits: 0
+    </Item>
+    <Item id="4">
+Rarity: NORMAL
+Ultimate Life Flask
+Implicits: 0
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Belt" itemId="1"/>
+      <Slot name="Amulet" itemId="2"/>
+      <Slot name="Flask 1" itemId="3" active="true"/>
+      <Slot name="Flask 2" itemId="4" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="conditionEnemyFrozen" boolean="true"/>
+    <Input name="conditionEnemyChilled" boolean="true"/>
+    <Input name="enemyColdResist" number="50"/>
+    <Input name="customMods" string="Never deal Critical Hits
+Gain Arcane Surge when you use a Mana Flask"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0974_rathpith_zerphi_sentry_xoph_uniques',
+    title: "PoE 2 1.0.1 — Rathpith non-channelling Spell Damage per Life + Zerphi's Soul Eater degen/regen + The Sentry 200% faster Ignite cap + Xoph taken-as-Fire",
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="multiplierSoulEater" number="10"/>
+    <Input name="multiplierIgniteAppliedRecently" number="25"/>
+    <Input name="enemyFireResist" number="0"/>
+    <Input name="customMods" string="Never deal Critical Hits
+100% chance to Ignite
++500 to maximum Life
+50 Life Regeneration per second
+Soul Eater
+Non-Channelling Skills deal 10% increased Spell Damage per 100 maximum Life
+Lose 1% of maximum Life per second while you have a Soul
+3% increased Life Regeneration rate per Soul
+Ignites you inflict deal Damage 10% faster per Ignite you have inflicted Recently, up to a maximum of 200%
+20% of Non-Fire Damage is taken as Fire Damage
++50 to Stun and Ailment Threshold"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+);

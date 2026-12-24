@@ -379,7 +379,14 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
       // In `poe2_v034_spirit_inactive_sceptre_supports`, upstream PoB 2 skips Spirit reservation on
       // inactive `Weapon 1 Swap` (`SpiritReserved = 0`) yet still leaks `Vitality II`'s 2% LifeRegen aura.
       if (typeof expectedLifeRegen === 'number' && snap.id !== 'poe2_v034_spirit_inactive_sceptre_supports') {
-        expectWithinPct(out.defence.lifeRegen, expectedLifeRegen, 0.5, 0.2);
+        const actualLifeRecovery =
+          snap.game === 'poe2' && o.LifeRegenRecovery !== undefined && (out.defence.lifeRegen > 0 || (out.defence.lifeDegen ?? 0) > 0)
+            ? (out.defence.lifeRegen === 0 && (out.defence.esRegen ?? 0) > 0 ? 0 : (out.defence.netLifeRegen ?? out.defence.lifeRegen))
+            : out.defence.lifeRegen;
+        expectWithinPct(actualLifeRecovery, expectedLifeRegen, 0.5, 0.2);
+        if (snap.game === 'poe2' && (out.defence.lifeDegen ?? 0) > 0 && out.defence.lifeRegen > 0 && typeof o.LifeRegen === 'number') {
+          expectWithinPct(out.defence.lifeRegen, o.LifeRegen, 0.5, 0.2);
+        }
       }
       const expectedManaRegen = snap.game === 'poe2' ? (o.ManaRegenRecovery ?? o.ManaRegen) : o.ManaRegen;
       if (typeof expectedManaRegen === 'number') {
