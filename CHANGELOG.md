@@ -1,3 +1,7 @@
+## v0.9.75 - 2026-12-24
+
+- PoE 2 unique double corruption, unique crafting & Divine roll workbench, socket/augment & ring jewel upgrades, and PoE 2 1.0.1 skill & unique weapon updates
+
 ## v0.9.74 - 2026-12-24
 
 - Sync PoE 2 generic Exposure (30%), Banner meta-skills, triggered Skittering Stone minions, Bejewelled and Runeforged swords, Waistgate cross-slot flasks, unique item mechanics, and fix Low Tolerance and First Sting Poison DPS
