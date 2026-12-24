@@ -17,6 +17,36 @@ const baseItem = (baseName: string, implicits: string[], extras: Partial<Item> =
 });
 
 describe('PoE 2 in-place item variant switching', () => {
+  it.each([
+    ['Darkness Enthroned', 'Shield'],
+    ['Controlled Metamorphosis', 'Massive'],
+    ['Split Personality', 'Warrior'],
+  ])('matches the default %s by its modifiers before using dropdown position', (name, expected) => {
+    registerUniques(read<CompactUniquesPayload>('poe2-uniques.json'));
+    const entry = getUniquesForGame('poe2').find(u => u.en === name)!;
+    const item = instantiateUniqueItem('poe2', entry);
+    const options = getUniqueVariantOptions('poe2', item)!;
+    const selected = options.variants.find(v => v.id === options.currentVariantId)!;
+    expect(selected.e).toEqual(item.explicits);
+    expect(selected.e.join(' ')).toContain(expected);
+  });
+
+  it('prioritizes and writes upstream identities even outside the dropdown bounds', () => {
+    registerUniques({ game: 'poe2', count: 1, uniques: [{
+      en: 'Test Belt', b: 'Fine Belt', s: 'Belt', e: ['+10 to Strength'],
+      variants: [
+        { id: 'first', en: 'First', variant: 8, e: ['+10 to Strength'] },
+        { id: 'second', en: 'Second', variant: 4, e: ['+20 to Strength'] },
+      ],
+    }] });
+    const item = { ...baseItem('Fine Belt', [], { name: 'Test Belt', rarity: 'UNIQUE',
+      explicits: ['+10 to Strength'], selectedVariant: 4 }), craftState: { uniqueExplicits: [] } };
+    expect(getUniqueVariantOptions('poe2', item)?.currentVariantId).toBe('second');
+    const switched = applyUniqueVariantToItem('poe2', item, 'first');
+    expect(switched).toMatchObject({ variant: 8, selectedVariant: 8, craftState: undefined });
+    expect(getUniqueVariantOptions('poe2', switched)?.currentVariantId).toBe('first');
+  });
+
   it('switches a multi-variant unique while preserving crafted fields', () => {
     registerUniques({ game: 'poe2', count: 1, uniques: [{
       en: 'Rite of Passage', b: 'Golden Charm', s: 'Charm 1', i: [], e: ['Spirit Of The Cat'],
@@ -122,7 +152,8 @@ it('round-trips a historical unique and keeps anoint, enchant, catalyst and sock
   for (const next of [historical, current]) {
     expect(next).toMatchObject({ id: item.id, rarity: 'UNIQUE', quality: 12, catalyst: 'Flesh',
       catalystQuality: 20, corrupted: true, sockets: 'S S', runes: ['Iron Rune'], localStatsPrecomputed: false });
-    expect(next.implicits.slice(-2)).toEqual(item.implicits.slice(-2));
+    expect(next.implicits.slice(-2)).toEqual(['Allocates Arcane Intensity', '+1 to Level of all Skills']);
+    expect(next.modLines?.filter(m => m.bucket === 'enchant').map(m => m.line)).toEqual(next.implicits.slice(-2));
     expect(next.rawText).toContain('{enchant}Allocates Arcane Intensity');
   }
   expect(historical.explicits).not.toEqual(current.explicits);

@@ -1,7 +1,8 @@
 import { getDisplayItemModEntries, stripItemModTags, type Item, type ItemModLine } from '@webpob/core';
-import { formatItemToPobText, getCatalystTags, interpolateModRanges, parseModLineRangeTag } from '@webpob/codec';
+import { formatItemToPobText, parseItemText, parseModLineRangeTag } from '@webpob/codec';
+import type { CraftedCoreItem } from '@webpob/craft';
 import {
-  evaluateModSpawnTag, getBaseItemStats, getCraftMetaForGame, getItemModsForGame, getUniquesForGame,
+  evaluateModSpawnTag, getBaseItemStats, getItemModsForGame, getUniquesForGame,
   lookupUniqueNameEnFromZh, type CompactItemModEntry, type CompactUniqueVariant, type CraftCatalystDef,
 } from '@webpob/data';
 import { getItemPoe2Runes, getPoe2SocketLimits, setPoe2SocketCount } from './poe2RuneEditor';
@@ -15,17 +16,22 @@ export interface UniqueRoll {
   source: string;
   text: string;
   tags: string[];
+  /** The slider displays the first ratio until the player adjusts the whole row. */
   roll?: number;
+  rolls?: number[];
   multiplier?: number;
   enchant: boolean;
   anoint: boolean;
   rune: boolean;
 }
 
-const range = /\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/;
+const range = /([+-]?)\(([+-]?\d+(?:\.\d+)?)\s*-\s*([+-]?\d+(?:\.\d+)?)\)/;
+const numericField = new RegExp(range.source + '|[+-]?\\d+(?:\\.\\d+)?', 'g');
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 const plain = (line: string) => stripItemModTags(line).replace(/\[(?:[^\]|]*\|)?([^\]]+)\]/g, '$1');
-const shape = (line: string) => plain(line).replace(new RegExp(range, 'g'), '0').replace(/[+-]?\d+(?:\.\d+)?/g, '#').toLowerCase();
+export const uniqueModShape = (line: string) => plain(line).replace(numericField, '#').toLowerCase()
+  .replace(/\b(slot|time|charge|target|socket|skill|stack|second|metre|meter)s\b/g, '$1')
+  .replace(/\benemies\b/g, 'enemy').replace(/\ballies\b/g, 'ally').replace(/\s+/g, ' ').trim();
 
 export function uniqueEntry(item: Item) {
   const name = lookupUniqueNameEnFromZh(item.name, 'poe2') ?? item.name;
@@ -61,18 +67,27 @@ export function corruptionChoices(item: Item, query = '', mods = getItemModsForG
 }
 
 export function matchEnchant(row: UniqueRoll, choices: CompactItemModEntry[]) {
-  return choices.find(m => shape(m.s[0]!) === shape(row.source));
+  return choices.find(m => uniqueModShape(m.s[0]!) === uniqueModShape(row.source));
 }
 
-function inferRoll(source: string, current: string) {
-  const tagged = parseModLineRangeTag(source)?.[0];
-  if (tagged !== undefined) return tagged;
-  const match = range.exec(plain(source));
-  if (!match || range.test(current)) return .5;
-  const idx = plain(source).slice(0, match.index).match(/\d+(?:\.\d+)?/g)?.length ?? 0;
-  const value = Number(plain(current).match(/-?\d+(?:\.\d+)?/g)?.[idx]);
-  const min = Number(match[1]), max = Number(match[2]);
-  return Number.isFinite(value) && min !== max ? clamp((value - min) / (max - min), 0, 1) : .5;
+function inferRolls(source: string, current: string) {
+  const tagged = parseModLineRangeTag(source) ?? parseModLineRangeTag(current);
+  const values = plain(current).match(numericField) ?? [];
+  const rolls: number[] = [];
+  // Count fixed numbers as fields too, but only consume ratios for ranges.
+  for (const [index, match] of [...plain(source).matchAll(numericField)].entries()) {
+    const [, sign, low, high] = match;
+    if (low === undefined) continue;
+    const value = Number(values[index]) * (sign === '-' ? -1 : 1);
+    const min = Number(low), max = Number(high);
+    rolls.push(tagged?.[rolls.length] ?? tagged?.[0] ??
+      (Number.isFinite(value) && min !== max ? clamp((value - min) / (max - min), 0, 1) : .5));
+  }
+  return rolls.length ? rolls : undefined;
+}
+
+export function setDivineRoll(row: UniqueRoll, roll: number): UniqueRoll {
+  return { ...row, roll, rolls: row.rolls?.map(() => roll) };
 }
 
 function structuredTags(meta?: ItemModLine) {
@@ -85,39 +100,43 @@ function structuredTags(meta?: ItemModLine) {
 /** Prefer the unscaled PoB source. Match by numeric template, never by position alone
  * because anoints, rune lines and legacy versions can change the order. */
 export function uniqueRolls(item: Item, selection: Selection | undefined = uniqueEntry(item)): UniqueRoll[] {
-  const rawMods = item.rawText?.split(/^Implicits:\s*\d+[ \t]*\r?$/im)[1];
+  // Anoint edits can invalidate the text while leaving the codec's source metadata intact.
+  const text = item.rawText ?? (item.modLines?.some(m => 'corruptionSource' in m) ? formatItemToPobText(item, 'poe2') : undefined);
+  const rawMods = text?.split(/^Implicits:\s*\d+[ \t]*\r?$/im)[1];
   const raw = rawMods?.trim().split(/\r?\n/) ??
-    item.rawText?.split(/\r?\n/).filter(line => range.test(line) || line.includes('{corruptedRange:')) ?? [];
+    text?.split(/\r?\n/).filter(line => range.test(line) || line.includes('{corruptedRange:')) ?? [];
   const meta = [...(item.modLines ?? [])];
   const result: UniqueRoll[] = [];
   for (const implicit of [true, false]) {
     const catalog = (implicit ? selection?.i : selection?.e) ?? [];
     const templates = implicit ? selection?.ir : selection?.er;
     for (const [idx, line] of (implicit ? item.implicits : item.explicits).entries()) {
-      const key = shape(line);
+      const key = uniqueModShape(line);
       const mi = meta.findIndex(m => plain(m.line) === plain(line) && (m.bucket === 'explicit') !== implicit);
       const m = mi < 0 ? undefined : meta.splice(mi, 1)[0];
-      const ri = raw.findIndex(r => shape(r) === key);
+      const ri = raw.findIndex(r => uniqueModShape(r) === key);
       const original = ri < 0 ? line : raw.splice(ri, 1)[0]!;
       const markers: string[] = [line, original, structuredTags(m)].join('').match(/\{[^}]+\}/g) ?? [];
       const rune = markers.includes('{rune}');
       const anoint = /^Allocates\s/i.test(plain(line));
       const enchant = !rune && !anoint && markers.includes('{enchant}');
-      const ci = catalog[idx] && shape(catalog[idx]!) === key ? idx : catalog.findIndex(c => shape(c) === key);
-      const template = templates?.[ci] ?? templates?.find(t => t && shape(t) === key);
+      const ci = catalog[idx] && uniqueModShape(catalog[idx]!) === key ? idx : catalog.findIndex(c => uniqueModShape(c) === key);
+      const template = templates?.[ci] ?? templates?.find(t => t && uniqueModShape(t) === key);
       const source = range.test(original) || /\{corruptedRange:|\{tags:/i.test(original) ? original : line;
       const tags = source.match(/\{tags:([^}]+)\}/)?.[1]?.split(',') ?? m?.modTags ??
         (enchant || rune ? undefined : selection?.modTags?.[catalog[ci] ?? plain(line)]?.split(',')) ?? [];
-      const useTemplate = !enchant && !rune && !anoint && !range.test(source) && template && shape(template) === key;
+      const useTemplate = !enchant && !rune && !anoint && !markers.includes('{unscalable}') &&
+        !range.test(source) && template && range.test(template) && uniqueModShape(template) === key;
       const body = useTemplate ? template : source;
       const preserved = [...new Set(markers.filter(tag => !/^\{(?:range:|corruptedRange:|tags:|variant:)/i.test(tag) &&
         !(anoint && tag === '{enchant}' && !line.includes(tag))))].join('');
       const scalable = !implicit && !preserved.includes('{unscalable}') && /\d/.test(plain(body)) &&
         !/^(Has \d+ (?:Augment |Jewel |Charm )?Sockets?|Grants Skill:|Requires |Limited to:|Maximum Quality)/i.test(plain(body));
       const mult = Number(source.match(/\{corruptedRange:([\d.]+)\}/i)?.[1] ?? m?.corruptedRange ?? 1);
+      const rolls = range.test(body) ? inferRolls(body, useTemplate ? source : line) : undefined;
       result.push({
         implicit, rune, anoint, enchant, tags, source: preserved + plain(body), text: plain(line),
-        roll: range.test(body) ? inferRoll(range.test(original) ? original : body, line) : undefined,
+        roll: rolls?.[0], rolls,
         multiplier: scalable ? clamp(mult, .78, 1.22) : undefined,
       });
     }
@@ -125,79 +144,51 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
   return result;
 }
 
-function scaleRoll(source: string, roll: number | undefined, mult: number, quality: number) {
-  if (mult === 1 && !quality) return roll === undefined ? source : interpolateModRanges(source, roll);
-  const scale = (sign: string, value: number, decimals: number) => {
-    const unit = 10 ** decimals;
-    const base = Math.round(Math.abs(value) * unit + 1e-9);
-    const rounded = Math.round(base * mult + 1e-9);
-    const result = Math.trunc(rounded * (100 + quality) / 100) / unit;
-    if (!result) return '0';
-    return ((value < 0) !== (sign === '-') ? '-' : sign === '+' ? '+' : '') + result;
-  };
-  const precision = (n: string) => n.split('.')[1]?.length ?? 0;
-  if (roll !== undefined) {
-    // Only scale the ranged fields, keeping fixed thresholds and decimal precision.
-    const rolled = source.replace(/([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g,
-      (_, sign: string, min: string, max: string) => scale(sign,
-        Number(min) + (Number(max) - Number(min)) * roll, Math.max(precision(min), precision(max))));
-    return interpolateModRanges(rolled);
-  }
-  return source.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (full, sign: string, n: string, i: number) => {
-    if (/\b(?:per|every|up to|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(source.slice(0, i)) ||
-        /^\s*(?:seconds?|metres?|meters?|stacks?|times?|enemies|allies)\b/i.test(source.slice(i + full.length))) return full;
-    return scale(sign, Number(n), precision(n));
-  });
-}
-
-/** Flat lines are for live calculations, rawText retains the source values for the next edit. */
+/** Build an unscaled PoB source and let the codec resolve both live stats and XML provenance. */
 export function saveUnique(item: Item, rows = uniqueRolls(item)): Item {
   if (item.rarity !== 'UNIQUE') return item;
   const base = getBaseItemStats(item.baseName, 0, 'poe2', item);
-  const next: Item = { ...item, localStatsPrecomputed: false, implicits: [], explicits: [], modLines: [],
-    ...(base ? { armourStats: base.armour, weaponStats: base.weapon } : {}) };
-  const raw: Item = { ...next, implicits: [], explicits: [], modLines: undefined };
-  const cat = getCraftMetaForGame('poe2')?.catalysts.find(c => catalystKey(c) === item.catalyst);
-  const matchedTags = cat?.matchTags ?? getCatalystTags('poe2', item.catalyst, item.catalystQuality) ?? [];
+  const raw: Item = { ...item, localStatsPrecomputed: false, implicits: [], explicits: [], modLines: undefined };
   for (const row of rows) {
-    const { implicit, tags, source, roll } = row;
+    const { implicit, tags, source, roll, rolls } = row;
     const mult = corruptionMode(item) === 'clean' ? 1 : row.multiplier ?? 1;
-    const quality = !source.includes('{unscalable}') && tags.some(tag => matchedTags.includes(tag)) ? item.catalystQuality ?? 0 : 0;
+    const ratios = roll === undefined || rolls?.[0] === roll ? rolls : rolls?.map(() => roll) ?? [roll];
     const prefix = (tags.length ? '{tags:' + tags.join(',') + '}' : '') +
-      (roll === undefined ? '' : '{range:' + roll + '}') + (mult === 1 ? '' : '{corruptedRange:' + mult + '}');
+      (ratios ? '{range:' + ratios.join(',') + '}' : '') + (mult === 1 ? '' : '{corruptedRange:' + mult + '}');
     const taggedSource = row.anoint && !source.includes('{enchant}') ? '{enchant}' + source : source;
     (implicit ? raw.implicits : raw.explicits).push(prefix + taggedSource);
-    const resolved = scaleRoll(plain(source), roll, mult, quality);
-    const flags = source.match(/\{[^}]+\}/g)?.join('') ?? '';
-    (implicit ? next.implicits : next.explicits).push(flags + resolved);
-    next.modLines!.push({
-      line: resolved, bucket: row.rune ? 'rune' : row.enchant || row.anoint ? 'enchant' : implicit ? 'implicit' : 'explicit',
-      ...(tags.length ? { modTags: tags } : {}), ...(mult !== 1 ? { corruptedRange: mult } : {}),
-      ...(flags.includes('{mutated}') ? { mutated: true } : {}),
-      ...(flags.includes('{unscalable}') ? { unscalable: true } : {}),
-    });
   }
   const sockets = getPoe2ItemSockets(item);
-  if (!item.sockets && sockets.sockets) raw.sockets = next.sockets = sockets.sockets;
+  if (!item.sockets && sockets.sockets) raw.sockets = sockets.sockets;
   const runes = getItemPoe2Runes(item);
-  if (!item.runes && runes.length) raw.runes = next.runes = runes;
+  if (!item.runes && runes.length) raw.runes = runes;
   if (sockets.jewelSocketCount && !sockets.explicitS && sockets.sockets) {
-    raw.socketCount = next.socketCount = 0;
-    raw.jewelSocketCount = next.jewelSocketCount = sockets.jewelSocketCount;
+    raw.socketCount = 0;
+    raw.jewelSocketCount = sockets.jewelSocketCount;
   }
-  next.rawText = formatItemToPobText(raw, 'poe2');
+  let rawText = formatItemToPobText(raw, 'poe2');
   // The current formatter normalizes (min-max) to its midpoint. Put the ordered
   // tagged source back so a subsequent edit or XML import sees the same roll.
   const sources = [...raw.implicits, ...raw.explicits].filter(line => range.test(line));
-  if (sources.length) next.rawText = next.rawText.split('\n').map(line => {
+  if (sources.length) rawText = rawText.split('\n').map(line => {
     if (!line.includes('{range:')) return line;
-    const index = sources.findIndex(source => shape(source) === shape(line));
+    const index = sources.findIndex(source => uniqueModShape(source) === uniqueModShape(line));
     return index >= 0 ? sources.splice(index, 1)[0]! : line;
   }).join('\n');
-  if (item.catalyst && item.catalystQuality === 0 && !/^CatalystQuality:/m.test(next.rawText)) {
-    next.rawText = next.rawText.replace(/^Catalyst:.*$/m, () => 'Catalyst: ' + item.catalyst + '\nCatalystQuality: 0');
+  if (item.catalyst && item.catalystQuality === 0 && !/^CatalystQuality:/m.test(rawText)) {
+    rawText = rawText.replace(/^Catalyst:.*$/m, () => 'Catalyst: ' + item.catalyst + '\nCatalystQuality: 0');
   }
-  if (convertsAugmentsToJewel(item)) next.rawText = next.rawText.replace(/^Sockets:.*$/im, 'Sockets: J');
+  if (convertsAugmentsToJewel(item)) rawText = rawText.replace(/^Sockets:.*$/im, 'Sockets: J');
+  const parsed = parseItemText(rawText, undefined, 'poe2');
+  if (!parsed) return item;
+  const next: CraftedCoreItem = {
+    ...item, ...parsed, rawText, craftState: undefined, localStatsPrecomputed: false,
+    id: item.id, name: item.name, nameZh: item.nameZh, nameZhTw: item.nameZhTw,
+    baseName: item.baseName, baseNameZh: item.baseNameZh, baseNameZhTw: item.baseNameZhTw,
+    slotType: item.slotType, armourStats: base?.armour, weaponStats: base?.weapon,
+    variant: item.variant, selectedVariant: item.selectedVariant, variantAlts: item.variantAlts,
+    modLines: parsed.modLines, grantedSkills: parsed.grantedSkills,
+  };
   return next;
 }
 
@@ -223,7 +214,7 @@ export function setCorruptedEnchant(item: Item, rows: UniqueRoll[], index: numbe
     const text = mod.s[0]!;
     next.splice(existing[index] ? rows.indexOf(existing[index]!) : next.length, 0, {
       text, source: '{enchant}' + text, implicit: true, enchant: true, rune: false, anoint: false,
-      tags: mod.tags ?? [], roll: range.test(text) ? .5 : undefined,
+      tags: mod.tags ?? [], roll: range.test(text) ? .5 : undefined, rolls: inferRolls(text, text),
     });
   }
   return saveUnique(item, next);

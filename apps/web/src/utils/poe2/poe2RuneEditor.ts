@@ -1,4 +1,5 @@
 import { formatItemToPobText } from '@webpob/codec';
+import type { CraftedCoreItem } from '@webpob/craft';
 import { convertsAugmentsToJewel, getPoe2ItemSockets, uniqueSocketLayout } from './poe2ItemSockets';
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, Item, Locale, Poe2RunesDataset } from '@webpob/core';
@@ -923,7 +924,7 @@ export function setPoe2SocketCount(item: Item, slot: string, count: number): Ite
   const extra = count - baseArtificerMax;
   const { jewelSocketCount } = getPoe2ItemSockets(item);
   const updated = {
-    ...item, sockets: Array<string>(count).fill('S').join(' '), socketCount: count,
+    ...item, craftState: undefined, sockets: Array<string>(count).fill('S').join(' '), socketCount: count,
     ...(jewelSocketCount ? { jewelSocketCount } : {}),
     ...(extra > 0 ? { corrupted: true } : {}),
     ...(extra === 2 ? { doubleCorrupted: true } : {}),
@@ -1439,8 +1440,8 @@ export function applyPoe2RunesToItem(
       .join('\n');
   }
 
-  const updated: Item = {
-    ...item,
+  const updated: CraftedCoreItem = {
+    ...item, craftState: undefined,
     implicits: cleanedImplicits,
     sockets: nextSockets,
     jewelSocketCount: jewelSocketCount || undefined,
