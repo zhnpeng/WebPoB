@@ -4,6 +4,8 @@ import {
   buildViewportSchedule,
   createAsyncMutex,
   createBrowserClientTracker,
+  createBrowserLeasePool,
+  createStaticAssetCache,
   parseE2eCliOptions,
   runPoolWithConcurrency,
   runScheduledPool,
@@ -40,7 +42,7 @@ describe('parseE2eCliOptions (importing the runner never starts Chrome)', () => 
       expect(parse([], {}, cpus).concurrency).toBe(expected);
     }
     const GiB = 1024 ** 3;
-    for (const [memGiB, expected] of [[8, 1], [16, 2], [24, 3], [32, 4], [48, 5]]) {
+    for (const [memGiB, expected] of [[4, 1], [8, 2], [12, 3], [16, 4], [24, 5], [48, 5]]) {
       expect(parse([], {}, 10, memGiB * GiB).concurrency).toBe(expected);
     }
     expect(parse(['--concurrency=4'], {}, 10, 16 * GiB).concurrency).toBe(4);
@@ -500,5 +502,97 @@ describe('browser client tracker cancellation & teardown safety', () => {
     await expect(pendingHandshake).rejects.toThrow('ws handshake aborted');
     expect(kill).toHaveBeenCalledWith('SIGKILL');
     expect(rmSyncImpl).toHaveBeenCalledWith('/tmp/fake-e2e-profile-ws', expect.objectContaining({ recursive: true, force: true }));
+  });
+});
+
+describe('single-Chrome multi-context lease pool & automatic generation rotation', () => {
+  it('shares a single launched Chrome across concurrent contexts and rotates zero-downtime when maxTasksPerBrowser is reached', async () => {
+    const launched: number[] = [];
+    const retired: number[] = [];
+    const pool = createBrowserLeasePool({
+      maxTasksPerBrowser: 3,
+      launchBrowser: async (gen: number) => {
+        launched.push(gen);
+        return { port: 9500 + gen, gen };
+      },
+      retireBrowser: async (worker: { port: number; gen: number }) => {
+        retired.push(worker.gen);
+      },
+    });
+
+    // Three concurrent contexts acquire the exact same generation-1 Chrome process
+    const [l1, l2, l3] = await Promise.all([pool.acquire(), pool.acquire(), pool.acquire()]);
+    expect(launched).toEqual([1]);
+    expect([l1.port, l2.port, l3.port]).toEqual([9501, 9501, 9501]);
+    expect(retired).toEqual([]);
+
+    // Fourth task triggers generation 2 immediately while generation 1 is still draining
+    const l4 = await pool.acquire();
+    expect(launched).toEqual([1, 2]);
+    expect(l4.port).toBe(9502);
+    expect(retired).toEqual([]);
+
+    // Generation 1 is retired only after all three of its active leases finish
+    await l1.release();
+    await l2.release();
+    expect(retired).toEqual([]);
+    await l3.release();
+    expect(retired).toEqual([1]);
+    expect(pool.workers).toEqual([{ port: 9502, gen: 2 }]);
+
+    await l4.release();
+    await pool.closeAll();
+  });
+});
+
+describe('remote static asset cache (deduplication, LRU bound, and non-200 pass-through)', () => {
+  it('deduplicates concurrent fetches for /assets/* and /data/*, evicts LRU entries above maxBytes, and never caches 404s', async () => {
+    let calls = 0;
+    const gate = deferred();
+    const fetchImpl = vi.fn(async (url: string) => {
+      calls++;
+      if (url.endsWith('/assets/app.js')) await gate.promise;
+      if (url.endsWith('/data/missing.json')) {
+        return {
+          status: 404,
+          headers: new Headers({ 'content-type': 'text/plain' }),
+          arrayBuffer: async () => Buffer.from('not found'),
+        };
+      }
+      const payload = Buffer.alloc(60, url.length);
+      return {
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json', 'content-encoding': 'br' }),
+        arrayBuffer: async () => payload,
+      };
+    });
+
+    const cache = createStaticAssetCache({
+      baseUrl: 'https://example.test',
+      fetchImpl: fetchImpl as any,
+      maxBytes: 150,
+    });
+
+    const p1 = cache.fetchAsset('https://example.test/assets/app.js');
+    const p2 = cache.fetchAsset('https://example.test/assets/app.js');
+    gate.resolve();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(calls).toBe(1);
+    expect(r1.entry.status).toBe(200);
+    expect(r2.entry.bodyBase64).toBe(r1.entry.bodyBase64);
+    expect(r1.entry.headers.some((h: { name: string }) => h.name.toLowerCase() === 'content-encoding')).toBe(false);
+    expect(cache.stats.hits).toBe(1);
+    expect(cache.stats.misses).toBe(1);
+
+    // 404 responses are never cached
+    await cache.fetchAsset('https://example.test/data/missing.json');
+    await cache.fetchAsset('https://example.test/data/missing.json');
+    expect(calls).toBe(3);
+
+    // LRU cap: 3 x 60B = 180B > 150B evicts the oldest entry
+    await cache.fetchAsset('https://example.test/data/a.json');
+    await cache.fetchAsset('https://example.test/data/b.json');
+    expect(cache.stats.cachedBytes).toBeLessThanOrEqual(150);
+    expect(cache.stats.cachedCount).toBe(2);
   });
 });

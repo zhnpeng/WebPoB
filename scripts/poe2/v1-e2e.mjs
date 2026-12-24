@@ -278,8 +278,17 @@ export function poe2V1Definitions(adapter) {
       ? `[data-testid="mobile-ascendancy-choice-list"][data-node-id="${nodeId}"]`
       : `[data-testid="poe2-ascendancy-choice-popover"][data-node-id="${nodeId}"]`;
     if (!await cdp.evaluate(`Boolean(${visible(pickerSelector)})`)) {
-      await nodePoint(cdp, nodeId);
-      await cdpClick(cdp, viewport, `document.querySelector('canvas')`, `Open in-place ascendancy picker for node ${nodeId}`);
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        await nodePoint(cdp, nodeId);
+        await cdpClick(cdp, viewport, `document.querySelector('canvas')`, `Open in-place ascendancy picker for node ${nodeId}`);
+        try {
+          await waitForBrowser(cdp, `Boolean(${visible(pickerSelector)})`, `in-place ascendancy picker for node ${nodeId}`, 2500);
+          break;
+        } catch {
+          // Re-center and retry if a tree mount/reframe swallowed the first tap.
+        }
+      }
       await wait(cdp, `Boolean(${visible(pickerSelector)})`, `in-place ascendancy picker for node ${nodeId}`);
     }
     if (!viewport.mobile) {

@@ -599,6 +599,54 @@ export function createBrowserClientTracker({
     return browserClients.get(port);
   };
 
+  const retireWorker = async (worker) => {
+    if (!worker) return;
+    const pendingClient = browserClients.get(worker.port);
+    browserClients.delete(worker.port);
+    if (pendingClient) {
+      await pendingClient
+        .then((client) => {
+          trackedClients.delete(client);
+          try {
+            client.close();
+          } catch {
+            // ignore
+          }
+        })
+        .catch(() => {});
+    }
+    const proc = worker.proc;
+    if (proc) {
+      proc.stderr?.removeAllListeners?.();
+      proc.stderr?.destroy?.();
+      if (proc.exitCode === null && proc.signalCode === null) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, exitWaitMs);
+          timer.unref?.();
+          const done = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          proc.once('exit', done);
+          proc.once('error', done);
+          try {
+            if (!proc.kill('SIGKILL')) done();
+          } catch {
+            done();
+          }
+        });
+      }
+      proc.unref?.();
+    }
+    if (worker.userDataDir) {
+      try {
+        rmSyncImpl(worker.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   const cleanup = async (workers = []) => {
     abortController.abort(new Error('E2E runner shutting down'));
     for (const pending of browserClients.values()) {
@@ -624,40 +672,7 @@ export function createBrowserClientTracker({
         }
       }
     }
-    await Promise.all(
-      workers.map(async (worker) => {
-        const proc = worker.proc;
-        if (proc) {
-          proc.stderr?.removeAllListeners?.();
-          proc.stderr?.destroy?.();
-          if (proc.exitCode === null && proc.signalCode === null) {
-            await new Promise((resolve) => {
-              const timer = setTimeout(resolve, exitWaitMs);
-              timer.unref?.();
-              const done = () => {
-                clearTimeout(timer);
-                resolve();
-              };
-              proc.once('exit', done);
-              proc.once('error', done);
-              try {
-                if (!proc.kill('SIGKILL')) done();
-              } catch {
-                done();
-              }
-            });
-          }
-          proc.unref?.();
-        }
-        if (worker.userDataDir) {
-          try {
-            rmSyncImpl(worker.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-          } catch {
-            // ignore
-          }
-        }
-      }),
-    );
+    await Promise.all(workers.map(retireWorker));
   };
 
   const reset = () => {
@@ -675,12 +690,260 @@ export function createBrowserClientTracker({
     targetContexts,
     trackedClients,
     getBrowserClient,
+    retireWorker,
     cleanup,
     reset,
   };
 }
 
-async function launchHeadlessChrome(port, userDataDir, registerProcess) {
+const SAFE_CACHED_RESPONSE_HEADERS = new Set([
+  'content-type',
+  'cache-control',
+  'access-control-allow-origin',
+  'etag',
+  'last-modified',
+]);
+
+export function createStaticAssetCache({
+  baseUrl,
+  fetchImpl = fetch,
+  maxBytes = 192 * 1024 * 1024,
+} = {}) {
+  const normalizedBase = String(baseUrl || '').replace(/\/+$/, '');
+  const allowedPrefixes = [`${normalizedBase}/assets/`, `${normalizedBase}/data/`];
+  const entries = new Map();
+  const inflight = new Map();
+  let totalBytes = 0;
+  let hits = 0;
+  let misses = 0;
+  let bytesSaved = 0;
+
+  const isCacheableUrl = (url) => typeof url === 'string' && allowedPrefixes.some(prefix => url.startsWith(prefix));
+
+  const storeEntry = (url, entry) => {
+    if (entry.byteLength > maxBytes / 2) return;
+    if (entries.has(url)) {
+      totalBytes -= entries.get(url).byteLength;
+      entries.delete(url);
+    }
+    while (totalBytes + entry.byteLength > maxBytes && entries.size > 0) {
+      const oldestKey = entries.keys().next().value;
+      const oldest = entries.get(oldestKey);
+      totalBytes -= oldest.byteLength;
+      entries.delete(oldestKey);
+    }
+    entries.set(url, entry);
+    totalBytes += entry.byteLength;
+  };
+
+  const fetchAsset = async (url) => {
+    if (entries.has(url)) {
+      const hit = entries.get(url);
+      entries.delete(url);
+      entries.set(url, hit);
+      hits++;
+      bytesSaved += hit.byteLength;
+      return { hit: true, entry: hit };
+    }
+    let pending = inflight.get(url);
+    if (!pending) {
+      misses++;
+      pending = (async () => {
+        const res = await fetchImpl(url, { signal: AbortSignal.timeout(30_000) });
+        const buf = Buffer.from(await res.arrayBuffer());
+        const headers = [];
+        if (typeof res.headers?.forEach === 'function') {
+          res.headers.forEach((value, name) => {
+            if (SAFE_CACHED_RESPONSE_HEADERS.has(String(name).toLowerCase())) {
+              headers.push({ name: String(name), value: String(value) });
+            }
+          });
+        }
+        if (!headers.some(h => h.name.toLowerCase() === 'content-type')) {
+          headers.push({ name: 'Content-Type', value: 'application/octet-stream' });
+        }
+        const entry = {
+          status: res.status,
+          headers,
+          bodyBase64: buf.toString('base64'),
+          byteLength: buf.byteLength,
+        };
+        if (res.status === 200) {
+          storeEntry(url, entry);
+        }
+        return entry;
+      })();
+      inflight.set(url, pending);
+      pending.finally(() => {
+        if (inflight.get(url) === pending) inflight.delete(url);
+      }).catch(() => {});
+    } else {
+      const shared = await pending;
+      if (shared.status === 200) {
+        hits++;
+        bytesSaved += shared.byteLength;
+      }
+      return { hit: true, entry: shared };
+    }
+    const entry = await pending;
+    return { hit: false, entry };
+  };
+
+  const attachToBrowser = async (browser) => {
+    browser.on('Fetch.requestPaused', (event) => {
+      void (async () => {
+        const req = event?.request;
+        const requestId = event?.requestId;
+        if (!requestId) return;
+        const hasRange = Boolean(req?.headers?.Range || req?.headers?.range);
+        if (!req || req.method !== 'GET' || hasRange || !isCacheableUrl(req.url)) {
+          await browser.send('Fetch.continueRequest', { requestId }).catch(() => {});
+          return;
+        }
+        try {
+          const { entry } = await fetchAsset(req.url);
+          await browser.send('Fetch.fulfillRequest', {
+            requestId,
+            responseCode: entry.status,
+            responseHeaders: entry.headers,
+            body: entry.bodyBase64,
+          }).catch(() => {});
+        } catch {
+          await browser.send('Fetch.continueRequest', { requestId }).catch(() => {});
+        }
+      })();
+    });
+    await browser.send('Fetch.enable', {
+      patterns: [
+        { urlPattern: `${normalizedBase}/assets/*`, requestStage: 'Request' },
+        { urlPattern: `${normalizedBase}/data/*`, requestStage: 'Request' },
+      ],
+    });
+  };
+
+  return {
+    attachToBrowser,
+    fetchAsset,
+    get stats() {
+      return {
+        hits,
+        misses,
+        cachedCount: entries.size,
+        cachedBytes: totalBytes,
+        bytesSaved,
+      };
+    },
+  };
+}
+
+export function createBrowserLeasePool({
+  maxTasksPerBrowser = 45,
+  launchBrowser,
+  retireBrowser,
+}) {
+  if (!Number.isSafeInteger(maxTasksPerBrowser) || maxTasksPerBrowser < 1) {
+    throw new Error('maxTasksPerBrowser must be a positive integer');
+  }
+  const activeWorkers = new Set();
+  let current = null;
+  let bootPromise = null;
+  let generationSeq = 0;
+  let closed = false;
+
+  const retireEntry = async (entry) => {
+    if (!entry || entry.retiring) return;
+    entry.retiring = true;
+    activeWorkers.delete(entry.worker);
+    await retireBrowser(entry.worker).catch(() => {});
+  };
+
+  async function ensureActiveBrowser() {
+    if (closed) throw new Error('Browser lease pool is closed');
+    if (current && !current.draining && current.assignedTasks < maxTasksPerBrowser) {
+      return current;
+    }
+    if (current && !current.draining) {
+      current.draining = true;
+      if (current.activeLeases === 0) {
+        void retireEntry(current);
+      }
+    }
+    if (!bootPromise) {
+      const gen = ++generationSeq;
+      const pending = (async () => {
+        const worker = await launchBrowser(gen);
+        const entry = {
+          generation: gen,
+          worker,
+          assignedTasks: 0,
+          activeLeases: 0,
+          draining: false,
+          retiring: false,
+        };
+        activeWorkers.add(worker);
+        if (!closed) {
+          current = entry;
+        } else {
+          entry.draining = true;
+          await retireEntry(entry);
+          throw new Error('Browser lease pool closed during startup');
+        }
+        return entry;
+      })();
+      bootPromise = pending;
+      pending.finally(() => {
+        if (bootPromise === pending) bootPromise = null;
+      }).catch(() => {});
+    }
+    const booted = await bootPromise;
+    if (booted.draining || booted.assignedTasks >= maxTasksPerBrowser) {
+      return ensureActiveBrowser();
+    }
+    return booted;
+  }
+
+  async function acquire() {
+    const entry = await ensureActiveBrowser();
+    entry.assignedTasks++;
+    entry.activeLeases++;
+    if (entry.assignedTasks >= maxTasksPerBrowser && !entry.draining) {
+      entry.draining = true;
+    }
+    let released = false;
+    return {
+      port: entry.worker.port,
+      generation: entry.generation,
+      async release() {
+        if (released) return;
+        released = true;
+        entry.activeLeases--;
+        if (entry.draining && entry.activeLeases === 0 && !closed) {
+          await retireEntry(entry);
+        }
+      },
+    };
+  }
+
+  async function closeAll() {
+    closed = true;
+    if (bootPromise) {
+      await bootPromise.catch(() => {});
+    }
+  }
+
+  return {
+    acquire,
+    closeAll,
+    get workers() {
+      return [...activeWorkers];
+    },
+    get generationsLaunched() {
+      return generationSeq;
+    },
+  };
+}
+
+async function launchHeadlessChrome(port, userDataDir, registerProcess, rendererLimit = 6) {
   const chromeBin = findChromeBinary();
   const args = [
     '--headless=new',
@@ -691,10 +954,15 @@ async function launchHeadlessChrome(port, userDataDir, registerProcess) {
     '--no-default-browser-check',
     '--disable-gpu',
     '--disable-dev-shm-usage',
+    '--disable-extensions',
+    '--disable-component-update',
     '--disable-background-networking',
     '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows',
     '--disable-renderer-backgrounding',
+    '--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling',
+    `--renderer-process-limit=${Math.max(4, rendererLimit)}`,
+    '--js-flags=--max-old-space-size=768',
     '--disable-sync',
     '--metrics-recording-only',
     '--mute-audio',
@@ -748,7 +1016,11 @@ async function createPageTarget(port) {
   const browser = await getBrowserClient(port);
   const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
   try {
-    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
+    const { targetId } = await browser.send('Target.createTarget', {
+      url: 'about:blank',
+      browserContextId,
+      newWindow: true,
+    });
     targetContexts.set(targetId, browserContextId);
     return { id: targetId, browserContextId, webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/${targetId}` };
   } catch (error) {
@@ -1447,23 +1719,25 @@ async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, 
     const description = ${JSON.stringify(description)};
     if (!el) throw new Error(description + ': target missing');
     if (el.disabled) throw new Error(description + ': target disabled');
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    await new Promise(requestAnimationFrame);
-    let rect = el.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) throw new Error(description + ': target has no visible area');
-    let x = rect.left + rect.width / 2 + ${offX}, y = rect.top + rect.height / 2 + ${offY};
-    if (x < 0 || y < 0 || x > ${viewport.width} || y > ${viewport.height})
-      throw new Error(description + ': target center outside viewport (' + x + ', ' + y + ')');
-    let hit = document.elementFromPoint(x, y);
-    if (!hit || !(hit === el || el.contains(hit))) {
-      await new Promise(requestAnimationFrame);
+    let rect;
+    let x = 0;
+    let y = 0;
+    let hit = null;
+    let inViewport = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
       el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       await new Promise(requestAnimationFrame);
       rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) throw new Error(description + ': target has no visible area');
       x = rect.left + rect.width / 2 + ${offX};
       y = rect.top + rect.height / 2 + ${offY};
-      hit = document.elementFromPoint(x, y);
+      inViewport = x >= 0 && y >= 0 && x <= ${viewport.width} && y <= ${viewport.height};
+      hit = inViewport ? document.elementFromPoint(x, y) : null;
+      if (inViewport && hit && (hit === el || el.contains(hit))) break;
+      await new Promise(requestAnimationFrame);
     }
+    if (!inViewport)
+      throw new Error(description + ': target center outside viewport (' + x + ', ' + y + ')');
     if (!hit || !(hit === el || el.contains(hit)))
       throw new Error(description + ': occluded by ' + (hit ? hit.tagName + '.' + hit.className + ' ' + hit.textContent.slice(0, 120) : 'nothing'));
     return { x, y };
@@ -8729,7 +9003,10 @@ function parseGameFilterArg(argv) {
   return resolved;
 }
 
-const BYTES_PER_CHROME_WORKER_BUDGET = 8 * 1024 ** 3;
+// Single-Chrome multi-context tabs share one browser process (~120-180 MB per active context
+// with periodic browser rotation), allowing 4 concurrent contexts safely on 16 GiB hosts.
+const BYTES_PER_CHROME_WORKER_BUDGET = 4 * 1024 ** 3;
+const DEFAULT_MAX_TASKS_PER_BROWSER = 45;
 
 export function parseE2eCliOptions(
   argv,
@@ -8834,19 +9111,63 @@ async function main() {
   }
 
   defaultBrowserTracker.reset();
-  const workers = [];
+  const useStaticCache = process.env.E2E_STATIC_CACHE
+    ? process.env.E2E_STATIC_CACHE !== '0'
+    : IS_REMOTE_TARGET;
+  const staticAssetCache = useStaticCache ? createStaticAssetCache({ baseUrl: BASE_URL }) : null;
+  const maxTasksPerBrowser = Math.max(
+    8,
+    Number.isSafeInteger(Number(process.env.E2E_BROWSER_ROTATE_TASKS)) && Number(process.env.E2E_BROWSER_ROTATE_TASKS) > 0
+      ? Number(process.env.E2E_BROWSER_ROTATE_TASKS)
+      : DEFAULT_MAX_TASKS_PER_BROWSER,
+  );
+  const allLaunchedWorkers = new Set();
   let stopping = false;
   let cleanupPromise;
+
+  const browserPool = createBrowserLeasePool({
+    maxTasksPerBrowser,
+    launchBrowser: async () => {
+      let port;
+      do {
+        port = await getFreePort();
+      } while ([...allLaunchedWorkers].some(w => w.port === port));
+      if (stopping) throw new Error('Chrome startup interrupted');
+      const worker = { port, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-ninja-e2e-')) };
+      allLaunchedWorkers.add(worker);
+      try {
+        await launchHeadlessChrome(port, worker.userDataDir, proc => { worker.proc = proc; }, workerCount + 2);
+        if (staticAssetCache) {
+          const browser = await getBrowserClient(port);
+          await staticAssetCache.attachToBrowser(browser);
+        }
+        return worker;
+      } catch (error) {
+        allLaunchedWorkers.delete(worker);
+        await defaultBrowserTracker.retireWorker(worker);
+        throw error;
+      }
+    },
+    retireBrowser: async (worker) => {
+      allLaunchedWorkers.delete(worker);
+      await defaultBrowserTracker.retireWorker(worker);
+    },
+  });
+
   const cleanup = () => {
     stopping = true;
-    cleanupPromise ??= defaultBrowserTracker.cleanup(workers);
+    cleanupPromise ??= (async () => {
+      await browserPool.closeAll();
+      await defaultBrowserTracker.cleanup([...allLaunchedWorkers]);
+      allLaunchedWorkers.clear();
+    })();
     return cleanupPromise;
   };
   const onSigint = () => { void cleanup().finally(() => process.exit(130)); };
   const onSigterm = () => { void cleanup().finally(() => process.exit(143)); };
   const onSighup = () => { void cleanup().finally(() => process.exit(129)); };
   const onProcessExit = () => {
-    for (const worker of workers) {
+    for (const worker of allLaunchedWorkers) {
       if (worker.proc && worker.proc.exitCode === null && worker.proc.signalCode === null) {
         try { worker.proc.kill('SIGKILL'); } catch { /* ignore */ }
       }
@@ -8861,31 +9182,32 @@ async function main() {
   process.once('exit', onProcessExit);
 
   try {
-    const startup = Array.from({ length: workerCount }, async () => {
-      let port;
-      do { port = await getFreePort(); } while (workers.some(worker => worker.port === port));
-      if (stopping) throw new Error('Chrome startup interrupted');
-      const worker = { port };
-      workers.push(worker);
-      worker.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-ninja-e2e-'));
-      await launchHeadlessChrome(port, worker.userDataDir, proc => { worker.proc = proc; });
-      return worker;
-    });
-    let readyWorkers;
-    try {
-      readyWorkers = await Promise.all(startup);
-    } catch (error) {
-      // Let every startup settle before finally cleans up partially started workers.
-      await Promise.allSettled(startup);
-      throw error;
-    }
-    console.log(`Running ${rows.length} checks / ${scheduledTasks.length} viewport tasks with ${workerCount} Chrome workers (LPT order)`);
+    console.log(
+      `Running ${rows.length} checks / ${scheduledTasks.length} viewport tasks across ${workerCount} concurrent browser contexts (single-Chrome pool, rotate every ${maxTasksPerBrowser} tasks, staticCache=${staticAssetCache ? 'on' : 'off'}, LPT order)`,
+    );
     const startedAt = Date.now();
-    const results = await runScheduledPool(rows, workerCount,
-      (task, workerIndex) => task.row.verify(readyWorkers[workerIndex].port, task.viewport),
+    const results = await runScheduledPool(
+      rows,
+      workerCount,
+      async (task) => {
+        const lease = await browserPool.acquire();
+        try {
+          return await task.row.verify(lease.port, task.viewport);
+        } finally {
+          await lease.release();
+        }
+      },
       (task, result, durationMs, done, total) => {
         console.log(`[done ${done}/${total}] [${task.row.game}] ${task.row.id} (${task.viewport.name}) ${result.passed ? 'PASS' : 'FAIL'} in ${(durationMs / 1000).toFixed(1)}s`);
-      });
+      },
+    );
+
+    if (staticAssetCache) {
+      const { hits, misses, cachedCount, cachedBytes, bytesSaved } = staticAssetCache.stats;
+      console.log(
+        `Static asset cache: ${hits} hits / ${misses} network fetches (${cachedCount} assets, ${(cachedBytes / (1024 * 1024)).toFixed(1)} MB resident, saved ${(bytesSaved / (1024 * 1024)).toFixed(1)} MB WAN transfer across ${browserPool.generationsLaunched} browser generation(s))`,
+      );
+    }
 
     printSummaryTable(results);
     const passedCount = results.filter((r) => r.desktop.passed && r.mobile.passed).length;
