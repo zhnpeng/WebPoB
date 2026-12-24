@@ -987,6 +987,9 @@ const POE2_LEGACY_GEM_ALIASES: Readonly<Record<string, string>> = {
   supportgemcoursingcurrent: 'poe2_shockconductionsupport',
   // PoE 2 v0.1/v0.2 Skeletal Warrior Minion -> Skeletal Warrior (poe2_skeletalwarrior)
   'skeletal warrior minion': 'poe2_skeletalwarrior',
+  // Pre-CN-1.0.1 localized aliases retained for historical imports
+  剧毒残留: 'poe2_toxicresiduesupport',
+  散射碎片: 'poe2_scatteredfragmentssupport',
 };
 
 interface GemLookupIndex {
@@ -1208,11 +1211,20 @@ export function findGemByName(game: GameId, name: string): GemDefinition | undef
     if (exactStripped) return exactStripped;
   }
 
+  const strippedZh = stripZhSupportSuffix(lower);
+  if (strippedZh && strippedZh !== lower) {
+    const exactZhStripped = index.byExactNameLower.get(strippedZh);
+    if (exactZhStripped) return exactZhStripped;
+  }
+
   const byBase = index.byBaseNameLower.get(stripped);
   if (byBase) return byBase;
 
   if (game === 'poe2') {
-    const aliasTarget = POE2_LEGACY_GEM_ALIASES[lower] ?? POE2_LEGACY_GEM_ALIASES[stripped];
+    const aliasTarget =
+      POE2_LEGACY_GEM_ALIASES[lower] ??
+      POE2_LEGACY_GEM_ALIASES[stripped] ??
+      (strippedZh && strippedZh !== lower ? POE2_LEGACY_GEM_ALIASES[strippedZh] : undefined);
     if (aliasTarget) {
       const aliased = index.byId.get(aliasTarget) ?? lookupGemInIndex(index, aliasTarget);
       if (aliased) return aliased;
@@ -1302,7 +1314,7 @@ function lookupLocalizedGemName(
     if (resolvedExact) return resolvedExact;
     const resolvedStripped = resolveUnambiguousEnglishGemName(strippedMatches, category);
     if (resolvedStripped) return resolvedStripped;
-    const fallbackGem = findGemByName(game, trimmed);
+    const fallbackGem = findGemByName(game, trimmed) ?? (stripped && stripped !== lower ? findGemByName(game, stripped) : undefined);
     if (!fallbackGem) return undefined;
     const collisionMatches = getGemLookupIndex(game).localizedCollisions.get(lower);
     if (collisionMatches?.length) {

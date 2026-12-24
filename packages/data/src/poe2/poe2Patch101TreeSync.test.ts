@@ -126,6 +126,10 @@ describe('PoE 2 1.0.1 passive skill tree sync contract', () => {
       stats: ['15% reduced Trap Detonation Time', '40% increased Critical Damage Bonus with Traps'],
     });
     expect(twScope.nodes['27417']).toBe('爆破專家');
+    expect(tree.nodes[64037]!.name).toMatchObject({ en: 'Infinite Incantation', zh: '无尽咏唱' });
+    expect(twScope.nodes['64037']).toBe('無盡咒語');
+    expect(tree.nodes[16395]!.name).toMatchObject({ en: 'Harmony of Elements', zh: '元素调和' });
+    expect(twScope.nodes['16395']).toBe('元素和諧');
 
     expect(tree.nodes[33964]).toMatchObject({
       name: { en: 'Trap Detonation Time', zh: '陷阱引爆时间' },

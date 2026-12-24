@@ -61,7 +61,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     expect(Object.keys(bases)).toHaveLength(1838);
     expect(Object.values(bases).every(base => Boolean(base.zh))).toBe(true);
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) => [name, base.zh]))))
-      .toBe('5f08b81fde5721cfcf64f9b1246b9295fedb1faed9c75cb116cd7ebfba869c5e');
+      .toBe('017fa6f9e0139e78b479e30219a9bff7af603be3f83b39c8723fb5b9f295f285');
     // v0.9.28 main stats, implicits, requirements, and viewer tags, with the two
     // specifically removed obsolete tags excluded from this regression snapshot.
     const fields = ['w', 'we', 'a', 'i', 'r', 'g'] as const;

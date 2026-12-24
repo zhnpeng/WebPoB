@@ -38,7 +38,7 @@ const items = [
     i: ['Grants Skill: Level 4 Kinetic Overload'], explicitCount: 5,
   },
   {
-    en: "Zalatl's Ire", zh: '札尔特之怒', b: 'Condemned Talisman', id: '1477', size: [76, 76, 2, 2],
+    en: "Zalatl's Ire", zh: '扎拉迪之怒', b: 'Condemned Talisman', id: '1477', size: [76, 76, 2, 2],
     i: ['Grants Skill: Level 14 Stormhunt', '15% increased Effect of your Mark Skills'], explicitCount: 6,
   },
 ];
@@ -122,10 +122,23 @@ describe('PoE 2 1.0.1 drop-enabled uniques', () => {
     }
   });
 
-  it('indexes PoE2DB CN alias 扎拉迪之怒 in item-icons while keeping official display names', () => {
+  it('indexes official CN 扎拉迪之怒 and legacy 札尔特之怒 aliases in item-icons', () => {
     expect(icons.zhAliases['札尔特之怒']).toBe("u:zalatl's ire");
     expect(icons.zhAliases['札爾特之怒']).toBe("u:zalatl's ire");
     expect(icons.zhAliases['扎拉迪之怒']).toBe("u:zalatl's ire");
+  });
+
+  it('localizes and reverse-normalizes 1.0.1 CN notable names while retaining legacy aliases', () => {
+    expect(localizeStatLine('Allocates Infinite Incantation', 'zh-CN', 'poe2')).toBe('配置 无尽咏唱');
+    expect(localizeStatLine('Allocates Infinite Incantation', 'zh-TW', 'poe2')).toBe('配置 無盡咒語');
+    expect(localizeStatLine('Allocates Harmony of Elements', 'zh-CN', 'poe2')).toBe('配置 元素调和');
+    expect(localizeStatLine('Allocates Harmony of Elements', 'zh-TW', 'poe2')).toBe('配置 元素和諧');
+    for (const line of ['配置 无尽咏唱', '配置 无尽咒语', '配置 無盡咒語']) {
+      expect(normalizeStatLineToEn(line, 'poe2'), line).toBe('Allocates Infinite Incantation');
+    }
+    for (const line of ['配置 元素调和', '配置 元素和谐', '配置 元素和諧']) {
+      expect(normalizeStatLineToEn(line, 'poe2'), line).toBe('Allocates Harmony of Elements');
+    }
   });
 
   it('aligns modTags of all three 1.0.1 uniques with upstream ModItemExclusive.lua', () => {

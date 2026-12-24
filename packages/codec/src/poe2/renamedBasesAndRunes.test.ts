@@ -20,7 +20,7 @@ describe('PoB2 #2725 historical base imports', () => {
     const labels = Object.fromEntries(Object.entries(bases.bases as Record<string, { zh: string }>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([en, entry]) => [en, entry.zh]));
     expect(Object.keys(labels)).toHaveLength(1838);
     expect(createHash('sha256').update(JSON.stringify(labels)).digest('hex'))
-      .toBe('5f08b81fde5721cfcf64f9b1246b9295fedb1faed9c75cb116cd7ebfba869c5e');
+      .toBe('017fa6f9e0139e78b479e30219a9bff7af603be3f83b39c8723fb5b9f295f285');
     for (const zh of Object.values(labels)) expect(zh).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
   });
 
@@ -29,6 +29,8 @@ describe('PoB2 #2725 historical base imports', () => {
     ['Oracular Focus', '神谕法器', '玛格思法器'],
     ['Druidic Staff', '德鲁伊长杖', '鬼灵长杖'],
     ['Phantom Kris', '幻影匕首', '幻影短剑'],
+    ['Enriched Crimson Amulet', '凝血赤红项链', '浓郁赤红项链'],
+    ['Enriched Bloodstone Amulet', '凝血血岩项链', '浓郁血石项链'],
   ])('displays official %s and imports both official and legacy CN names', (en, official, previous) => {
     expect(lookupBaseNameZh(en!, 'poe2')).toBe(official);
     for (const zh of [official!, previous!]) {
