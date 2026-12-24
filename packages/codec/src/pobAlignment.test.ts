@@ -269,9 +269,12 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
           '{corruptedRange:1.2}获得技能: 等级 14 风暴猎袭',
           '{corruptedRange:1.2}Grants Skill: Level 14 Stormhunt',
           '{corruptedRange:1.2}(10-14)% increased Spell damage for each 200 total Mana you have Spent Recently',
+          '{corruptedRange:1.2}(10-14)% increased Spell damage for  each 200 total Mana you have Spent Recently',
           '{corruptedRange:1.2}近期每累计消耗 200 点魔力，法术伤害提高 (10—14)%',
           '{corruptedRange:1.2}近期每累計消耗 200 點魔力，法術傷害增加 (10—14)%',
           '{corruptedRange:1.2}(10-20)% chance to Trigger Level 16 Molten Burst on Melee Hit',
+          '{corruptedRange:1.2}近战击中时有 (10-20)% 的几率触发 16 级熔岩爆破',
+          '{corruptedRange:1.2}近戰擊中時有 (10-20)% 的機率觸發 16 級熔岩爆破',
           '{corruptedRange:1.2}Convert (1-3)% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
           '{corruptedRange:1.2}混沌抗性高于 75% 的部分每有 1%，将 (1—3)% 的生命上限转化为两倍数值的护甲',
         ].join('\n'),
@@ -295,7 +298,10 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
         '14% increased Spell damage for each 200 total Mana you have Spent Recently',
         '14% increased Spell damage for each 200 total Mana you have Spent Recently',
         '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
         '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
+        '近战击中时有 18% 的几率触发 16 级熔岩爆破',
+        '近战击中时有 18% 的几率触发 16 级熔岩爆破',
         'Convert 2% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
         'Convert 2% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
       ]);
@@ -318,8 +324,11 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
           '{prefix}所有法术技能等级 +5',
           '{prefix}Grants Skill: Level 14 Stormhunt',
           '{prefix}(10-14)% increased Spell damage for each 200 total Mana you have Spent Recently',
+          '{prefix}(10-14)% increased Spell damage for  each 200 total Mana you have Spent Recently',
           '{prefix}近期每累计消耗 200 点魔力，法术伤害提高 (10—14)%',
           '{prefix}(10-20)% chance to Trigger Level 16 Molten Burst on Melee Hit',
+          '{prefix}近战击中时有 (10-20)% 的几率触发 16 级熔岩爆破',
+          '{prefix}近戰擊中時有 (10-20)% 的機率觸發 16 級熔岩爆破',
           '{prefix}Convert (1-3)% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
         ].join('\n'),
         undefined,
@@ -337,8 +346,31 @@ describe('PoB XML & Item Codec Full Alignment (Track 01)', () => {
         'Grants Skill: Level 14 Stormhunt',
         '14% increased Spell damage for each 200 total Mana you have Spent Recently',
         '14% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '14% increased Spell damage for each 200 total Mana you have Spent Recently',
         '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
+        '近战击中时有 18% 的几率触发 16 级熔岩爆破',
+        '近战击中时有 18% 的几率触发 16 级熔岩爆破',
         'Convert 2% of maximum Life to twice as much Armour per 1% Chaos Resistance above 75%',
+      ]);
+
+      // PoE 1 trigger-level preservation for CN/TW under Catalyst scaling
+      const poe1Trigger = parseItemText(
+        [
+          'Rarity: RARE',
+          'PoE1 Trigger Ring',
+          'Gold Ring',
+          'Catalyst: Abrasive',
+          'CatalystQuality: 20',
+          'Implicits: 0',
+          '{tags:attack}近战击中时有 (10-20)% 的几率触发 16 级熔岩爆破',
+          '{tags:attack}近戰擊中時有 (10-20)% 的機率觸發 16 級熔岩爆破',
+        ].join('\n'),
+        undefined,
+        'poe1',
+      );
+      expect(poe1Trigger?.explicits).toEqual([
+        '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
+        '18% chance to Trigger Level 16 Molten Burst on Melee Hit',
       ]);
 
       // CN/TW divisors and durations must never be scaled under corruptedRange or Catalyst (both ranged & fixed lines)

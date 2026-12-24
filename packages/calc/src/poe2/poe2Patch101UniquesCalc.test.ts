@@ -505,6 +505,7 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
         '{corruptedRange:1.2}所有法术技能等级 +3',
         '{corruptedRange:1.2}Adds 67 to (80-90) Fire Damage to Spells',
         '{corruptedRange:1.2}(10-14)% increased Spell damage for each 200 total Mana you have Spent Recently',
+        '{corruptedRange:1.2}(10-14)% increased Spell damage for  each 200 total Mana you have Spent Recently',
         '{corruptedRange:1.2}近期每累计消耗 200 点魔力，法术伤害提高 (10—14)%',
         '{corruptedRange:1.2}近期每累計消耗 200 點魔力，法術傷害增加 (10—14)%',
         '{corruptedRange:1.2}Grants Skill: Level 14 Stormhunt',
@@ -517,6 +518,7 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
       '18% more Unarmed Damage per 10 Strength',
       '+4 to Level of all Spell Skills',
       'Adds 80 to 102 Fire Damage to Spells',
+      '14% increased Spell damage for each 200 total Mana you have Spent Recently',
       '14% increased Spell damage for each 200 total Mana you have Spent Recently',
       '14% increased Spell damage for each 200 total Mana you have Spent Recently',
       '14% increased Spell damage for each 200 total Mana you have Spent Recently',
@@ -541,7 +543,7 @@ describe('PoE 2 1.0.1 unique trigger energy & PoE2DB CN/TW parsing', () => {
         expect.objectContaining({ name: 'FireMax', type: 'BASE', value: 102 }),
       ]),
     );
-    for (const line of cnDivisorRing!.explicits.slice(4, 7)) {
+    for (const line of cnDivisorRing!.explicits.slice(4, 8)) {
       expect(parse(line)).toContainEqual(
         expect.objectContaining({
           name: 'Damage',
