@@ -4002,7 +4002,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     poe1Only: true,
     pattern: /^Gain Arcane Surge on Hit with Spells$/i,
-    build: (_, src) => [mkMod('ArcaneSurgeOnHit', 'FLAG', true, src, ModFlag.Spell)],
+    build: (_, src) => [
+      mkMod('ArcaneSurgeOnHit', 'FLAG', true, src, ModFlag.Spell),
+      mkMod('ArcaneSurgeOnSpellHit', 'FLAG', true, src, ModFlag.Spell),
+    ],
   },
   {
     poe1Only: true,

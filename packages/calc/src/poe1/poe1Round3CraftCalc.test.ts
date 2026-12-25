@@ -66,6 +66,20 @@ const SYNTH_GEMS: GemDefinition[] = [
     ],
   },
   {
+    id: 'poe1_r3_pure_dot_spell',
+    game: 'poe1',
+    name: { en: 'Synthetic Righteous Fire', zh: '合成正义之火' },
+    category: 'active',
+    color: 'blue',
+    tags: ['spell', 'area', 'fire'],
+    skillTypes: ['Area', 'AreaSpell', 'Buff', 'CausesBurning', 'DamageOverTime', 'Fire', 'Spell'],
+    modFlags: ModFlag.Spell | ModFlag.Area | ModFlag.Hit,
+    keywordFlags: KeywordFlag.Spell | KeywordFlag.Fire,
+    stats: [],
+    skillData: { castTime: 1.0, critChance: 0 },
+    compiledMods: [],
+  },
+  {
     id: 'poe1_r3_determination',
     game: 'poe1',
     name: { en: 'Determination', zh: '坚定' },
@@ -937,6 +951,12 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
           value: true,
           flags: ModFlag.Spell,
         }),
+        expect.objectContaining({
+          name: 'ArcaneSurgeOnSpellHit',
+          type: 'FLAG',
+          value: true,
+          flags: ModFlag.Spell,
+        }),
       ]);
 
       const baseRes = calculateBuild(makeBaseBuild({ mainGemId: 'poe1_r3_cold_spell' }));
@@ -989,6 +1009,29 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
       );
       expect(atkWithSpellSurgeRing.defence.manaRegen).toBe(atkBaseRes.defence.manaRegen);
       expect(atkWithSpellSurgeRing.offence.hitDps).toBeCloseTo(atkBaseRes.offence.hitDps, 4);
+
+      // Combining with Hierophant's unflagged ArcaneSurgeOnHit must NOT self-cancel on a hitting Spell
+      const combinedWithHiero = calculateBuild(
+        makeBaseBuild({
+          mainGemId: 'poe1_r3_cold_spell',
+          customMods: 'Gain Arcane Surge when you or your Totems Hit an Enemy with a Spell',
+          items: { ring1: ring },
+          equipped: { 'Ring 1': 'ring1' },
+        }),
+      );
+      expect(combinedWithHiero.offence.speed / baseRes.offence.speed).toBeCloseTo(1.2, 2);
+      expect(combinedWithHiero.defence.manaRegen).toBeGreaterThan(baseRes.defence.manaRegen);
+
+      // Pure-DoT non-hit Spells (e.g. Righteous Fire / Contagion) must NOT activate "on Hit with Spells"
+      const dotBase = calculateBuild(makeBaseBuild({ mainGemId: 'poe1_r3_pure_dot_spell' }));
+      const dotWithRing = calculateBuild(
+        makeBaseBuild({
+          mainGemId: 'poe1_r3_pure_dot_spell',
+          items: { ring1: ring },
+          equipped: { 'Ring 1': 'ring1' },
+        }),
+      );
+      expect(dotWithRing.defence.manaRegen).toBe(dotBase.defence.manaRegen);
     });
 
     it('gates Synthesis "<Stat> if Corrupted" strictly on the equipped item corrupted flag', () => {

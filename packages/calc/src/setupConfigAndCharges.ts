@@ -46,8 +46,8 @@ export function elementalAvoidStats(build: Build, db: ModDB): readonly string[] 
  */
 export function hasSpellArcaneSurgeOnHit(build: Build, db: ModDB): boolean {
   if (build.game !== 'poe1') return false;
-  // Evaluates tags/conditions via ModDB while isolating Spell-flagged ArcaneSurgeOnHit mods.
-  if (!db.flag('ArcaneSurgeOnHit', ModFlag.Spell) || db.flag('ArcaneSurgeOnHit', 0)) return false;
+  // Evaluates tags/conditions via ModDB without colliding with unflagged ArcaneSurgeOnHit sources.
+  if (!db.flag('ArcaneSurgeOnSpellHit', ModFlag.Spell)) return false;
   return build.skills.some(
     (grp) =>
       grp.enabled &&
@@ -67,6 +67,10 @@ export function hasSpellArcaneSurgeOnHit(build: Build, db: ModDB): boolean {
           tagsLower.has('attack') ||
           stypesLower.has('attack');
         if (!isSpell || isAttack) return false;
+        const isPureDotNonHit =
+          stypesLower.has('degenonlyspelldamage') ||
+          (stypesLower.has('damageovertime') && !stypesLower.has('damage') && !stypesLower.has('hit'));
+        if (isPureDotNonHit) return false;
         const isNonHitUtility =
           tagsLower.has('aura') ||
           tagsLower.has('guard') ||

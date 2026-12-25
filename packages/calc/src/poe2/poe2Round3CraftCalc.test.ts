@@ -326,6 +326,19 @@ describe('Round 3 PoE 2 live calculateBuild semantic deltas', () => {
     expect(momBuf?.value).toContain('Ele 50%');
     expect(momBuf?.labelEn).toContain('By Type');
 
+    // Mixed Fire + Cold MoM must label Fire and Cold accurately without swapping Fire/Lightning
+    const withMixedEle = calculateBuild(
+      makePoe2Build({
+        customMods:
+          '+2000 to maximum Mana\n30% of Fire Damage is taken from Mana before Life\n20% of Cold Damage is taken from Mana before Life',
+        rawInputs,
+      }),
+    ).defence;
+    const mixedMomBuf = withMixedEle.mitigationBreakdown?.activeBuffers?.find((b) => b.id === 'mom');
+    expect(mixedMomBuf?.value).toContain('Fire 30%');
+    expect(mixedMomBuf?.value).toContain('Cold 20%');
+    expect(mixedMomBuf?.value).not.toContain('Light');
+
     // "from Hits" Elemental MoM must increase hit max hit without leaking into DoT EHP pools
     const withHitsOnly = calculateBuild(
       makePoe2Build({

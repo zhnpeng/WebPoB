@@ -3102,11 +3102,17 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       } else if (eleUniform && momPctByType[0] === 0 && momPctByType[4] === 0 && momPctByType[1]! > 0) {
         parts.push(`Ele ${roundPct(momPctByType[1]!)}%`);
       } else {
-        const shortNames = ['Phys', 'Fire', 'Cold', 'Light', 'Chaos'] as const;
+        const shortNameMap: Record<DefenceDamageType, string> = {
+          Physical: 'Phys',
+          Fire: 'Fire',
+          Cold: 'Cold',
+          Lightning: 'Light',
+          Chaos: 'Chaos',
+        };
         if (momPct > 0) parts.push(`All ${roundPct(momPct)}%`);
         for (let i = 0; i < types.length; i++) {
           if (momPctByType[i]! > 0 && momPctByType[i]! !== momPct) {
-            parts.push(`${shortNames[i]} ${roundPct(momPctByType[i]!)}%`);
+            parts.push(`${shortNameMap[types[i]!]} ${roundPct(momPctByType[i]!)}%`);
           }
         }
       }
