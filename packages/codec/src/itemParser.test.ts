@@ -3,7 +3,7 @@ import type { Item } from '@webpob/core';
 import { getCleanItemModLines, getDisplayItemModEntries, stripItemModTags, isDesecratedModLine } from '@webpob/core';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toTraditionalZh } from '@webpob/i18n';
 import { formatItemToPobText, getCatalystTags, inferPoe2AugmentSockets, parseCatalystQualityProperty, parseItemText } from './itemParser.js';
-import { decodePobCodeToXml, encodeBuildToPobCode, importBuildFromCode } from './pobCode.js';
+import { buildToPobXml, decodePobCodeToXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from './pobCode.js';
 import { getSampleBuild } from '@webpob/data';
 
 describe('crafting item metadata', () => {
@@ -558,5 +558,397 @@ describe('PoE 2 exact Traditional base clipboard imports', () => {
     const parsedSynth = parseItemText(synthText, 'synth-ring', 'poe1')!;
     const exportedSynth = formatItemToPobText(parsedSynth, 'poe1');
     expect(exportedSynth).toContain('Synthesised Item');
+  });
+});
+
+describe('Round 3 Codec Full-Chain XML, Tag Provenance & Catalyst Round-Trip Matrix', () => {
+  it('preserves {bloodforged} (PoE 2) and {veiled} (PoE 1) provenance across parse -> format -> buildToPobXml -> xmlToBuild', () => {
+    const poe2Source = [
+      'Rarity: RARE',
+      'Crimson Grasp',
+      'Runemastered Verisium Cuffs',
+      'Implicits: 0',
+      '{bloodforged}+15 to Spirit',
+      '{fractured}+40 to maximum Life',
+    ].join('\n');
+    const poe2Parsed = parseItemText(poe2Source, 'bf-1', 'poe2')!;
+    expect(poe2Parsed.modLines).toEqual([
+      expect.objectContaining({ line: '+15 to Spirit', bucket: 'explicit', bloodforged: true }),
+      expect.objectContaining({ line: '+40 to maximum Life', bucket: 'explicit', fractured: true }),
+    ]);
+    const poe2Formatted = formatItemToPobText(poe2Parsed, 'poe2');
+    expect(poe2Formatted).toContain('{bloodforged}+15 to Spirit');
+    expect(poe2Formatted).toContain('{fractured}+40 to maximum Life');
+
+    const poe2Base = getSampleBuild('poe2');
+    const poe2Build = {
+      ...poe2Base,
+      items: { ...poe2Base.items, 'bf-1': poe2Parsed },
+      equipped: { ...poe2Base.equipped, Gloves: 'bf-1' },
+    };
+    const poe2Xml = buildToPobXml(poe2Build);
+    expect(poe2Xml).toContain('{bloodforged}+15 to Spirit');
+    const poe2Rebuilt = xmlToBuild(poe2Xml);
+    const poe2Item = Object.values(poe2Rebuilt.items).find((it) => it.name === 'Crimson Grasp')!;
+    expect(poe2Item.modLines).toContainEqual(
+      expect.objectContaining({ line: '+15 to Spirit', bucket: 'explicit', bloodforged: true }),
+    );
+    expect(poe2Item.modLines).toContainEqual(
+      expect.objectContaining({ line: '+40 to maximum Life', bucket: 'explicit', fractured: true }),
+    );
+
+    const poe1Source = [
+      'Rarity: RARE',
+      'Syndicate Band',
+      'Amethyst Ring',
+      'Implicits: 1',
+      '+23% to Chaos Resistance',
+      '{veiled}+25% to Fire and Chaos Resistances',
+      '{crafted}-7 to Total Mana Cost of Non-Channelling Skills',
+    ].join('\n');
+    const poe1Parsed = parseItemText(poe1Source, 'veiled-1', 'poe1')!;
+    expect(poe1Parsed.modLines).toContainEqual(
+      expect.objectContaining({ line: '+25% to Fire and Chaos Resistances', bucket: 'explicit', veiled: true }),
+    );
+    const poe1Formatted = formatItemToPobText(poe1Parsed, 'poe1');
+    expect(poe1Formatted).toContain('{veiled}+25% to Fire and Chaos Resistances');
+    expect(poe1Formatted).toContain('{crafted}-7 to Total Mana Cost of Non-Channelling Skills');
+
+    const poe1Base = getSampleBuild('poe1');
+    const poe1Build = {
+      ...poe1Base,
+      items: { ...poe1Base.items, 'veiled-1': poe1Parsed },
+      equipped: { ...poe1Base.equipped, 'Ring 1': 'veiled-1' },
+    };
+    const poe1Xml = buildToPobXml(poe1Build);
+    expect(poe1Xml).toContain('{veiled}+25% to Fire and Chaos Resistances');
+    const poe1Rebuilt = xmlToBuild(poe1Xml);
+    const poe1Item = Object.values(poe1Rebuilt.items).find((it) => it.name === 'Syndicate Band')!;
+    expect(poe1Item.modLines).toContainEqual(
+      expect.objectContaining({ line: '+25% to Fire and Chaos Resistances', bucket: 'explicit', veiled: true }),
+    );
+    expect(poe1Item.modLines).toContainEqual(
+      expect.objectContaining({
+        line: '-7 to Total Mana Cost of Non-Channelling Skills',
+        bucket: 'explicit',
+        crafted: true,
+      }),
+    );
+  });
+
+  it('guarantees ZERO double-scaling for PoE 1 Prismatic Catalyst items across format -> parse -> buildToPobXml -> xmlToBuild -> share code', () => {
+    // 1. Pre-scaled structured Item with modLines + unscalable: true (as produced by crafting/editing)
+    const structuredRing: Item = {
+      id: 'poe1-cat-struct',
+      name: 'Prismatic Loop',
+      baseName: 'Amethyst Ring',
+      rarity: 'RARE',
+      slotType: 'Ring 1',
+      quality: 0,
+      catalyst: 'Prismatic',
+      catalystQuality: 20,
+      implicits: ['+19% to Chaos Resistance'],
+      explicits: ['+57% to Fire Resistance'],
+      modLines: [
+        { line: '+19% to Chaos Resistance', bucket: 'implicit', modTags: ['resistance'], unscalable: true },
+        { line: '+57% to Fire Resistance', bucket: 'explicit', modTags: ['resistance'], unscalable: true },
+      ],
+    };
+
+    const formatted1 = formatItemToPobText(structuredRing, 'poe1');
+    expect(formatted1).toContain('Catalyst: Prismatic');
+    expect(formatted1).toContain('CatalystQuality: 20');
+    expect(formatted1).toContain('{unscalable}+19% to Chaos Resistance');
+    expect(formatted1).toContain('{unscalable}+57% to Fire Resistance');
+
+    const reparsed1 = parseItemText(formatted1, 'poe1-cat-struct', 'poe1')!;
+    expect(reparsed1.implicits).toEqual(['+19% to Chaos Resistance']);
+    expect(reparsed1.explicits).toEqual(['+57% to Fire Resistance']);
+    expect(reparsed1.modLines?.every((ml) => ml.unscalable === true)).toBe(true);
+
+    const base = getSampleBuild('poe1');
+    const withRing = {
+      ...base,
+      items: { ...base.items, 'poe1-cat-struct': reparsed1 },
+      equipped: { ...base.equipped, 'Ring 1': 'poe1-cat-struct' },
+    };
+    const xml1 = buildToPobXml(withRing);
+    expect(xml1).toContain('{unscalable}+19% to Chaos Resistance');
+    expect(xml1).toContain('{unscalable}+57% to Fire Resistance');
+    const afterXml = xmlToBuild(xml1);
+    const afterCode = importBuildFromCode(encodeBuildToPobCode(afterXml)).build;
+    const afterCode2 = importBuildFromCode(encodeBuildToPobCode(afterCode)).build;
+    for (const b of [afterXml, afterCode, afterCode2]) {
+      const ring = Object.values(b.items).find((it) => it.name === 'Prismatic Loop')!;
+      expect(ring.catalyst).toBe('Prismatic');
+      expect(ring.catalystQuality).toBe(20);
+      expect(ring.implicits).toEqual(['+19% to Chaos Resistance']);
+      expect(ring.explicits).toEqual(['+57% to Fire Resistance']);
+      expect(ring.modLines?.every((ml) => ml.unscalable === true)).toBe(true);
+    }
+
+    // 2. Tagged PoE 1 Catalyst item parsed from raw PoB text scales ONCE (+16 -> +19, +48 -> +57) and emits {unscalable}
+    const rawTaggedRing = [
+      'Rarity: RARE',
+      'Tagged Prismatic Loop',
+      'Amethyst Ring',
+      'Catalyst: Prismatic',
+      'CatalystQuality: 20',
+      'Implicits: 1',
+      '{tags:resistance}+16% to Chaos Resistance',
+      '{tags:resistance}+48% to Fire Resistance',
+    ].join('\n');
+    const scaledOnce = parseItemText(rawTaggedRing, 'poe1-cat-tagged', 'poe1')!;
+    expect(scaledOnce.implicits).toEqual(['+19% to Chaos Resistance']);
+    expect(scaledOnce.explicits).toEqual(['+57% to Fire Resistance']);
+    const scaledExport = formatItemToPobText(scaledOnce, 'poe1');
+    expect(scaledExport).toContain('{unscalable}+19% to Chaos Resistance');
+    expect(scaledExport).toContain('{unscalable}+57% to Fire Resistance');
+    const scaledBuild = {
+      ...base,
+      items: { ...base.items, 'poe1-cat-tagged': scaledOnce },
+      equipped: { ...base.equipped, 'Ring 2': 'poe1-cat-tagged' },
+    };
+    const roundTrippedTagged = importBuildFromCode(encodeBuildToPobCode(xmlToBuild(buildToPobXml(scaledBuild)))).build;
+    const finalTagged = Object.values(roundTrippedTagged.items).find((it) => it.name === 'Tagged Prismatic Loop')!;
+    expect(finalTagged.implicits).toEqual(['+19% to Chaos Resistance']);
+    expect(finalTagged.explicits).toEqual(['+57% to Fire Resistance']);
+  });
+
+  it('full-chain round-trips a maximal PoE 2 Verisium item across parse -> format -> XML -> build -> code -> build', () => {
+    const poe2MaximalText = [
+      'Rarity: RARE',
+      'Apotheosis Grips',
+      'Runemastered Verisium Cuffs',
+      'Quality: 20',
+      'Catalyst: Carapace',
+      'CatalystQuality: 45',
+      'Sockets: S S J',
+      'Rune: Perfect Iron Rune',
+      'Rune: Greater Vision Rune',
+      'ItemLevel: 84',
+      'Implicits: 2',
+      '{enchant}Allocates Spaghettification',
+      '{rune}20% increased Armour, Evasion and Energy Shield',
+      '{mutated}{corruptedRange:1.2}+100 to maximum Life',
+      '{fractured}+35% to Fire Resistance',
+      '{desecrated}+28 to Intelligence',
+      '{crafted}14% increased Attack Speed',
+      '{bloodforged}+18 to Spirit',
+      '{tags:defences}{unscalable}+145 to Armour',
+      'Sanctified',
+      'Twice Corrupted',
+    ].join('\n');
+
+    const parsed = parseItemText(poe2MaximalText, 'poe2-max-1', 'poe2')!;
+    expect(parsed.baseName).toBe('Runemastered Verisium Cuffs');
+    expect(parsed.catalyst).toBe('Carapace');
+    expect(parsed.catalystQuality).toBe(45);
+    expect(parsed.socketCount).toBe(2);
+    expect(parsed.jewelSocketCount).toBe(1);
+    expect(parsed.runes).toEqual(['Perfect Iron Rune', 'Greater Vision Rune']);
+    expect(parsed.corrupted).toBe(true);
+    expect(parsed.doubleCorrupted).toBe(true);
+    expect(parsed.sanctified).toBe(true);
+    expect(parsed.implicits).toEqual([
+      'Allocates Spaghettification',
+      '20% increased Armour, Evasion and Energy Shield',
+    ]);
+    // +100 scaled once by corruptedRange:1.2 -> +120; {unscalable}+145 stays +145 (no 1.45x Carapace rescale)
+    expect(parsed.explicits).toEqual([
+      '+120 to maximum Life',
+      '+35% to Fire Resistance',
+      '+28 to Intelligence',
+      '14% increased Attack Speed',
+      '+18 to Spirit',
+      '+145 to Armour',
+    ]);
+
+    const formatted = formatItemToPobText(parsed, 'poe2');
+    expect(formatted).toContain('Runemastered Verisium Cuffs');
+    expect(formatted).toContain('Catalyst: Carapace');
+    expect(formatted).toContain('CatalystQuality: 45');
+    expect(formatted).toContain('Sockets: S S J');
+    expect(formatted).toContain('Rune: Perfect Iron Rune');
+    expect(formatted).toContain('Rune: Greater Vision Rune');
+    expect(formatted).toContain('{enchant}Allocates Spaghettification');
+    expect(formatted).toContain('{mutated}{corruptedRange:1.2}+100 to maximum Life');
+    expect(formatted).toContain('{fractured}+35% to Fire Resistance');
+    expect(formatted).toContain('{desecrated}+28 to Intelligence');
+    expect(formatted).toContain('{crafted}14% increased Attack Speed');
+    expect(formatted).toContain('{bloodforged}+18 to Spirit');
+    expect(formatted).toContain('{unscalable}');
+    expect(formatted).toContain('Sanctified');
+    expect(formatted).toContain('Twice Corrupted');
+
+    const base = getSampleBuild('poe2');
+    const build = {
+      ...base,
+      items: { ...base.items, 'poe2-max-1': parsed },
+      equipped: { ...base.equipped, Gloves: 'poe2-max-1' },
+    };
+    const xml = buildToPobXml(build);
+    const fromXml = xmlToBuild(xml);
+    const code = encodeBuildToPobCode(fromXml);
+    const fromCode = importBuildFromCode(code).build;
+
+    for (const candidate of [fromXml, fromCode]) {
+      const it = Object.values(candidate.items).find((x) => x.name === 'Apotheosis Grips')!;
+      expect(it.baseName).toBe('Runemastered Verisium Cuffs');
+      expect(it.catalyst).toBe('Carapace');
+      expect(it.catalystQuality).toBe(45);
+      expect(it.socketCount).toBe(2);
+      expect(it.jewelSocketCount).toBe(1);
+      expect(it.runes).toEqual(['Perfect Iron Rune', 'Greater Vision Rune']);
+      expect(it.doubleCorrupted).toBe(true);
+      expect(it.corrupted).toBe(true);
+      expect(it.sanctified).toBe(true);
+      expect(it.implicits).toEqual(parsed.implicits);
+      expect(it.explicits).toEqual(parsed.explicits);
+      expect(it.modLines).toContainEqual(expect.objectContaining({ line: 'Allocates Spaghettification', bucket: 'enchant' }));
+      expect(it.modLines).toContainEqual(expect.objectContaining({ line: '+120 to maximum Life', mutated: true, corruptedRange: 1.2 }));
+      expect(it.modLines).toContainEqual(expect.objectContaining({ line: '+35% to Fire Resistance', fractured: true }));
+      expect(it.modLines).toContainEqual(expect.objectContaining({ line: '+28 to Intelligence', desecrated: true }));
+      expect(it.modLines).toContainEqual(expect.objectContaining({ line: '14% increased Attack Speed', crafted: true }));
+      expect(it.modLines).toContainEqual(expect.objectContaining({ line: '+18 to Spirit', bloodforged: true }));
+      expect(it.modLines).toContainEqual(expect.objectContaining({ line: '+145 to Armour', unscalable: true }));
+    }
+  });
+
+  it('full-chain round-trips PoE 1 items with all 9 Influence/Eldritch/Synthesised headers, tags, sockets R-G-B-W-B-A, Prismatic Catalyst, and 4-anoint Stranglegasp', () => {
+    const allNineHeaders = [
+      'Shaper Item',
+      'Elder Item',
+      'Crusader Item',
+      'Hunter Item',
+      'Redeemer Item',
+      'Warlord Item',
+      'Searing Exarch Item',
+      'Eater of Worlds Item',
+      'Synthesised Item',
+    ] as const;
+
+    const poe1MaximalText = [
+      'Rarity: RARE',
+      'Omni Vestments',
+      'Vaal Regalia',
+      'Quality: 20',
+      'Sockets: R-G-B-W-B-A',
+      'Catalyst: Prismatic',
+      'CatalystQuality: 20',
+      'ItemLevel: 86',
+      'Implicits: 1',
+      '{tags:resistance}+16% to Chaos Resistance',
+      '{fractured}+95 to maximum Energy Shield',
+      '{veiled}+25% to Fire and Chaos Resistances',
+      '{crafted}10% increased Attributes',
+      '{tags:resistance}+48% to Fire Resistance',
+      ...allNineHeaders,
+      'Corrupted',
+    ].join('\n');
+
+    const stranglegaspText = [
+      'Rarity: UNIQUE',
+      'Stranglegasp',
+      'Onyx Amulet',
+      'Catalyst: Prismatic',
+      'CatalystQuality: 20',
+      'Implicits: 5',
+      '{enchant}Allocates Charisma',
+      '{enchant}Allocates Sovereignty',
+      '{enchant}Allocates Whispers of Doom',
+      '{enchant}Allocates Beef',
+      '+16 to all Attributes',
+      'Can have 3 additional Enchantment Modifiers',
+      'Corrupted',
+    ].join('\n');
+
+    const parsedChest = parseItemText(poe1MaximalText, 'poe1-max-chest', 'poe1')!;
+    const parsedStrangle = parseItemText(stranglegaspText, 'poe1-stranglegasp', 'poe1')!;
+
+    expect(parsedChest.sockets).toBe('R-G-B-W-B-A');
+    expect(parsedChest.socketCount).toBe(6);
+    expect(parsedChest.corrupted).toBe(true);
+    expect(parsedChest.implicits).toEqual(['+19% to Chaos Resistance']);
+    expect(parsedChest.explicits).toEqual([
+      '+95 to maximum Energy Shield',
+      '+25% to Fire and Chaos Resistances',
+      '10% increased Attributes',
+      '+57% to Fire Resistance',
+    ]);
+    expect(parsedStrangle.implicits).toEqual([
+      'Allocates Charisma',
+      'Allocates Sovereignty',
+      'Allocates Whispers of Doom',
+      'Allocates Beef',
+      '+16 to all Attributes',
+    ]);
+
+    const chestFormatted = formatItemToPobText(parsedChest, 'poe1');
+    for (const h of allNineHeaders) {
+      expect(chestFormatted, h).toContain(h);
+    }
+    expect(chestFormatted).toContain('Sockets: R-G-B-W-B-A');
+    expect(chestFormatted).toContain('{fractured}+95 to maximum Energy Shield');
+    expect(chestFormatted).toContain('{veiled}+25% to Fire and Chaos Resistances');
+    expect(chestFormatted).toContain('{crafted}10% increased Attributes');
+    expect(chestFormatted).toContain('{unscalable}+19% to Chaos Resistance');
+    expect(chestFormatted).toContain('{unscalable}+57% to Fire Resistance');
+    expect(chestFormatted).toContain('Corrupted');
+
+    const base = getSampleBuild('poe1');
+    const build = {
+      ...base,
+      items: {
+        ...base.items,
+        'poe1-max-chest': parsedChest,
+        'poe1-stranglegasp': parsedStrangle,
+      },
+      equipped: {
+        ...base.equipped,
+        'Body Armour': 'poe1-max-chest',
+        Amulet: 'poe1-stranglegasp',
+      },
+    };
+    const xml = buildToPobXml(build);
+    const fromXml = xmlToBuild(xml);
+    const code = encodeBuildToPobCode(fromXml);
+    const fromCode = importBuildFromCode(code).build;
+
+    for (const candidate of [fromXml, fromCode]) {
+      const chest = Object.values(candidate.items).find((x) => x.name === 'Omni Vestments')!;
+      expect(chest.sockets).toBe('R-G-B-W-B-A');
+      expect(chest.socketCount).toBe(6);
+      expect(chest.catalyst).toBe('Prismatic');
+      expect(chest.catalystQuality).toBe(20);
+      expect(chest.corrupted).toBe(true);
+      expect(chest.implicits).toEqual(['+19% to Chaos Resistance']);
+      expect(chest.explicits).toEqual([
+        '+95 to maximum Energy Shield',
+        '+25% to Fire and Chaos Resistances',
+        '10% increased Attributes',
+        '+57% to Fire Resistance',
+      ]);
+      expect(chest.modLines).toContainEqual(expect.objectContaining({ line: '+95 to maximum Energy Shield', fractured: true }));
+      expect(chest.modLines).toContainEqual(expect.objectContaining({ line: '+25% to Fire and Chaos Resistances', veiled: true }));
+      expect(chest.modLines).toContainEqual(expect.objectContaining({ line: '10% increased Attributes', crafted: true }));
+      expect(chest.modLines).toContainEqual(expect.objectContaining({ line: '+19% to Chaos Resistance', unscalable: true }));
+      expect(chest.modLines).toContainEqual(expect.objectContaining({ line: '+57% to Fire Resistance', unscalable: true }));
+      const reExported = formatItemToPobText(chest, 'poe1');
+      for (const h of allNineHeaders) {
+        expect(reExported, h).toContain(h);
+      }
+
+      const strangle = Object.values(candidate.items).find((x) => x.name === 'Stranglegasp')!;
+      expect(strangle.implicits).toEqual([
+        'Allocates Charisma',
+        'Allocates Sovereignty',
+        'Allocates Whispers of Doom',
+        'Allocates Beef',
+        '+16 to all Attributes',
+      ]);
+      expect(strangle.modLines?.filter((ml) => ml.bucket === 'enchant')).toHaveLength(4);
+      expect(strangle.corrupted).toBe(true);
+    }
   });
 });

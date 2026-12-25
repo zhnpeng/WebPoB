@@ -13,6 +13,8 @@ const FRACTURED_TAG_RE = /\{fractured\}/i;
 const DESECRATED_TAG_RE = /\{desecrated\}/i;
 const ENCHANT_TAG_RE = /\{enchant\}/i;
 const MUTATED_TAG_RE = /\{mutated\}/i;
+const BLOODFORGED_TAG_RE = /\{bloodforged\}/i;
+const VEILED_TAG_RE = /\{veiled\}/i;
 const VARIANT_TAG_RE = /\{variant:([\d,\s]+)\}/i;
 
 export interface DisplayItemModEntry {
@@ -28,6 +30,10 @@ export interface DisplayItemModEntry {
   isEnchant?: boolean;
   /** True when the modifier carries `{mutated}` (e.g. PoE 2 Vaal Cultivation Orb mutated modifier). */
   isMutated?: boolean;
+  /** True when the modifier carries `{bloodforged}` (PoE 2 Bloodforged / Bloodmarked modifier). */
+  isBloodforged?: boolean;
+  /** True when the modifier carries `{veiled}` (PoE 1 Syndicate Veiled modifier). */
+  isVeiled?: boolean;
 }
 
 /**
@@ -63,6 +69,16 @@ export function isEnchantModLine(line: string): boolean {
 /** Returns true if `line` carries a `{mutated}` tag. */
 export function isMutatedModLine(line: string): boolean {
   return typeof line === 'string' && MUTATED_TAG_RE.test(line);
+}
+
+/** Returns true if `line` carries a `{bloodforged}` tag. */
+export function isBloodforgedModLine(line: string): boolean {
+  return typeof line === 'string' && BLOODFORGED_TAG_RE.test(line);
+}
+
+/** Returns true if `line` carries a `{veiled}` tag. */
+export function isVeiledModLine(line: string): boolean {
+  return typeof line === 'string' && VEILED_TAG_RE.test(line);
 }
 
 /**
@@ -163,6 +179,8 @@ export function getDisplayItemModEntries(
         ...(isDesecratedModLine(rawLine) ? { isDesecrated: true } : {}),
         ...(isEnchantModLine(rawLine) ? { isEnchant: true } : {}),
         ...(isMutatedModLine(rawLine) ? { isMutated: true } : {}),
+        ...(isBloodforgedModLine(rawLine) ? { isBloodforged: true } : {}),
+        ...(isVeiledModLine(rawLine) ? { isVeiled: true } : {}),
       });
     }
   }

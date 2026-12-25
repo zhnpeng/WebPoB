@@ -1,5 +1,6 @@
 import { KeywordFlag, ModFlag, type GameId, type Mod, type ModType } from '@webpob/core';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { isEnemyRoutedMod } from './actorBusRuntime.js';
 import { normalizeGemFilterTokens } from './gemBonus.js';
 import { parseModCompositional } from './compositionalModParser.js';
 import { matchCompiledStatLine } from './statMatcher.js';
@@ -2756,6 +2757,75 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
     if (!opts?.allowBonded) return result([], 'ignored');
     canonical = bondedMatch[1]!.trim();
     if (!canonical) return result([], 'ignored');
+  }
+  if (opts?.game === 'poe1') {
+    // PoE 1 Eldritch Presence compositional wrapper:
+    // Unwraps "While a Pinnacle Atlas Boss is in your Presence, <INNER>" and
+    // "While a Unique Enemy is in your Presence, <INNER>" before rule dispatch so all
+    // handwritten, stat-matcher, and compositional rules work inside Eldritch Presence.
+    const mPresence = canonical.match(
+      /^While a (Pinnacle Atlas Boss|Unique Enemy) is in your Presence,\s*(.+)$/i,
+    );
+    if (mPresence) {
+      const innerLine = mPresence[2]!.trim();
+      if (
+        innerLine &&
+        innerLine.toLowerCase() !== canonical.toLowerCase() &&
+        !/^While a (?:Pinnacle Atlas Boss|Unique Enemy) is in your Presence,/i.test(innerLine)
+      ) {
+        const innerProv = parseModLineWithProvenance(innerLine, source, opts);
+        if (innerProv.mods.length > 0) {
+          const isPinnacle = mPresence[1]!.toLowerCase().startsWith('pinnacle');
+          const playerCondVar = isPinnacle ? 'EnemyPinnacleBoss' : 'EnemyRareOrUnique';
+          const enemyCondVar = isPinnacle
+            ? 'EnemyPinnacleBoss|PinnacleBoss'
+            : 'EnemyRareOrUnique|RareOrUnique';
+          const taggedMods = innerProv.mods.map((mod) => {
+            const varName = isEnemyRoutedMod(mod, mod.target) ? enemyCondVar : playerCondVar;
+            const alreadyTagged = mod.tags?.some(
+              (t) =>
+                t.type === 'Condition' &&
+                !t.neg &&
+                (t.var === playerCondVar || t.var === enemyCondVar),
+            );
+            return alreadyTagged
+              ? mod
+              : { ...mod, tags: [...(mod.tags ?? []), { type: 'Condition' as const, var: varName }] };
+          });
+          return result(taggedMods, 'matched', innerProv.layer, innerProv.ruleIndex);
+        }
+      }
+    }
+
+    // PoE 1 Synthesis "<Stat> if Corrupted" compositional wrapper:
+    // Gates the inner modifier on ItemCondition (`corruptedCond: true`) for the equipped item's slot.
+    const mIfCorrupted = canonical.match(/^(.+?)\s+if Corrupted$/i);
+    if (mIfCorrupted) {
+      const innerLine = mIfCorrupted[1]!.trim();
+      if (
+        innerLine &&
+        innerLine.toLowerCase() !== canonical.toLowerCase() &&
+        !/\bif Corrupted$/i.test(innerLine)
+      ) {
+        const innerProv = parseModLineWithProvenance(innerLine, source, opts);
+        if (innerProv.mods.length > 0) {
+          const itemCondTag = {
+            type: 'ItemCondition' as const,
+            itemSlot: '{SlotName}',
+            corruptedCond: true,
+          };
+          const taggedMods = innerProv.mods.map((mod) => {
+            const alreadyTagged = mod.tags?.some(
+              (t) => t.type === 'ItemCondition' && t.corruptedCond === true,
+            );
+            return alreadyTagged
+              ? mod
+              : { ...mod, tags: [...(mod.tags ?? []), itemCondTag] };
+          });
+          return result(taggedMods, 'matched', innerProv.layer, innerProv.ruleIndex);
+        }
+      }
+    }
   }
   const activeRules =
     opts?.game === 'poe1'

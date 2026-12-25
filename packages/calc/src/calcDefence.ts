@@ -2470,7 +2470,17 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   ) / Math.max(1e-12, lifeLossMult);
   const lifeDamagePool = recoverableLifeAsDamage(lifePool);
   const manaPool = defence.manaUnreserved + esProtectingMana;
-  const effectiveManaBuffer = momPct >= 100 ? manaPool : Math.min(manaPool, lifeDamagePool * clamp(momPct, 0, 99) / (100 - clamp(momPct, 0, 99)));
+  const eleMomPct = db.sum('BASE', 'ElementalDamageTakenFromManaBeforeLife');
+  const momPctByType = types.map((type, i) =>
+    Math.min(
+      100,
+      momPct +
+        (i >= 1 && i <= 3 ? eleMomPct : 0) +
+        db.sum('BASE', `${type}DamageTakenFromManaBeforeLife`),
+    ),
+  );
+  const maxMomPct = Math.max(momPct, ...momPctByType);
+  const effectiveManaBuffer = maxMomPct >= 100 ? manaPool : Math.min(manaPool, lifeDamagePool * clamp(maxMomPct, 0, 99) / (100 - clamp(maxMomPct, 0, 99)));
   const esBypass = types.map((type, i) => db.flag('AllDamageBypassEs') ? 1 : i === 4
     ? (isPoe1 && !db.flag('ChaosDamageDoesNotBypassES') ? 1 - clamp(db.sum('BASE', 'ChaosDamageNotBypassEsPct'), 0, 100) / 100 : 0)
     : clamp(Math.max(db.flag('CorruptedSoul') ? 50 : 0, db.sum('BASE', ['NonChaosDamageBypassEs', 'NonChaosDamageBypassesES', type + 'EnergyShieldBypass'])), 0, 100) / 100);
@@ -2517,6 +2527,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let esLost = 0;
     let manaEs = esProtectingMana;
     let lifeAndManaDamage = 0;
+    let manaDemand = 0;
     for (let i = types.length - 1; i >= 0; i--) {
       const amount = perHit > 0 ? damage[i]! / perHit * afterLegacyDarkness : 0;
       const esMultiplier = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
@@ -2524,13 +2535,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const esHitLoss = absorbed * esMultiplier;
       remainingEs -= esHitLoss;
       esLost += esHitLoss;
+      const typeMomPct = momPctByType[i]!;
       if (eldritchBattery) {
-        manaEs -= Math.min(manaEs, amount * momPct / 100 * (1 - esBypass[i]!));
+        manaEs -= Math.min(manaEs, amount * typeMomPct / 100 * (1 - esBypass[i]!));
       }
-      lifeAndManaDamage += amount - absorbed;
+      const afterEs = amount - absorbed;
+      lifeAndManaDamage += afterEs;
+      manaDemand += afterEs * typeMomPct / 100;
     }
     const manaEsSpent = esProtectingMana - manaEs;
-    const manaSpent = Math.min(state.manaRemaining, Math.max(0, lifeAndManaDamage * momPct / 100 - manaEsSpent));
+    const manaSpent = Math.min(state.manaRemaining, Math.max(0, manaDemand - manaEsSpent));
     const immediateLoss = (lifeAndManaDamage - manaEsSpent - manaSpent) * lifeLossMult;
     const aboveHalf = Math.max(0, lifePool - halfLife);
     const lifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
@@ -2942,14 +2956,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const dotBypass = dotCannotBypassEs ? 0 : esBypass[i]!;
     const dotEsMult = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
     const dotPoolSurvives = (amount: number) => {
+      const typeMomPct = momPctByType[i]!;
       if (eldritchBattery) {
-        const manaEsSpent = Math.min(esProtectingMana, amount * (momPct / 100) * (1 - dotBypass));
-        const manaSpent = Math.min(defence.manaUnreserved, Math.max(0, amount * (momPct / 100) - manaEsSpent));
+        const manaEsSpent = Math.min(esProtectingMana, amount * (typeMomPct / 100) * (1 - dotBypass));
+        const manaSpent = Math.min(defence.manaUnreserved, Math.max(0, amount * (typeMomPct / 100) - manaEsSpent));
         return amount - manaEsSpent - manaSpent <= lifePool + 1e-9;
       }
       const esAbsorbed = Math.min(esProtectingLife / dotEsMult, amount * (1 - dotBypass));
       const toLifeAndMana = amount - esAbsorbed;
-      const manaSpent = Math.min(defence.manaUnreserved, toLifeAndMana * (momPct / 100));
+      const manaSpent = Math.min(defence.manaUnreserved, toLifeAndMana * (typeMomPct / 100));
       return toLifeAndMana - manaSpent <= lifePool + 1e-9;
     };
     const dotPool = solve(dotPoolSurvives);
@@ -3062,14 +3077,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       ...absorbedImpact(guardPool - firstHit.guardRemaining),
     });
   }
-  if (momPct > 0) {
+  if (maxMomPct > 0) {
     const spent = defence.manaUnreserved - firstHit.manaRemaining +
       (eldritchBattery ? esProtectingMana - firstHit.esRemaining : 0);
     activeBuffers.push({
       id: 'mom', kind: 'mom', stacking: 'additive_capped',
       labelEn: 'Mana before Life', labelZh: '魔力优先承伤', labelZhTw: '魔力優先承傷',
-      value: roundPct(momPct) + '% · ' + formatPool(manaPool) + (eldritchBattery ? ' (+ ES)' : ''),
-      sources: mitigationSources(db, ['DamageTakenFromManaBeforeLife'], 'BASE'),
+      value: roundPct(maxMomPct) + '% · ' + formatPool(manaPool) + (eldritchBattery ? ' (+ ES)' : ''),
+      sources: mitigationSources(db, [
+        'DamageTakenFromManaBeforeLife',
+        'ElementalDamageTakenFromManaBeforeLife',
+        'PhysicalDamageTakenFromManaBeforeLife',
+        'FireDamageTakenFromManaBeforeLife',
+        'ColdDamageTakenFromManaBeforeLife',
+        'LightningDamageTakenFromManaBeforeLife',
+        'ChaosDamageTakenFromManaBeforeLife',
+      ], 'BASE'),
       ...absorbedImpact(spent),
     });
   }
@@ -3292,7 +3315,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         const esMultiplier = i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
         const absorbed = Math.min(trialEs / esMultiplier, hit * (1 - esBypass[i]!));
         trialEs -= absorbed * esMultiplier;
-        const manaAbsorbed = Math.min(trialMana, (hit - absorbed) * momPct / 100);
+        const manaAbsorbed = Math.min(trialMana, (hit - absorbed) * momPctByType[i]! / 100);
         trialMana -= manaAbsorbed;
         lifeDamage += hit - absorbed - manaAbsorbed;
       }
@@ -3440,7 +3463,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           const esHitLoss = absorbEs * esMultiplier;
           trialEs -= esHitLoss;
           trialEsLost += esHitLoss;
-          let manaDamage = (hit - absorbEs) * momPct / 100;
+          let manaDamage = (hit - absorbEs) * momPctByType[i]! / 100;
           if (eldritchBattery) {
             const absorbManaEs = Math.min(trialEs, manaDamage * (1 - esBypass[i]!));
             trialEs -= absorbManaEs;

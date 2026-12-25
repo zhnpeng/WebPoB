@@ -50,7 +50,7 @@ const POE2_JEWEL_SENTENCES: ReadonlyArray<readonly [string, string, string]> = [
   ['Allocates # Sinister Jewel sockets', '配置 # 个恶劣珠宝插槽', '配置 # 個惡劣珠寶插槽'],
   ['Passives in radius are Conquered by the Kalguur', '范围内的天赋被卡古兰征服', '範圍內的天賦被卡古爾征服'],
   ['Non-Unique Time-Lost Jewels have #% increased radius', '非传奇失落珠宝范围提高 #%', '非傳奇失落珠寶範圍增加 #%'],
-  ['#% less Spirit', '精魂总降低 #%', '精魂減少 #%'],
+  ['#% less Spirit', '精魂总降低 #%', '精魂更少 #%'],
   ['#% more Spirit', '精魂总提高 #%', '精魂更多 #%'],
   ['Gain additional Ailment Threshold equal to #% of maximum Energy Shield', '获得额外异常状态阈值，相当于能量护盾上限的 #%', '獲得等同於最大能量護盾#%的額外異常狀態門檻'],
   ['Minions gain #% of their maximum Life as Extra maximum Energy Shield', '召唤生物获得相当于生命上限 #% 的能量护盾上限', '召喚物獲得等同於其最大生命#%的額外最大能量護盾'],
@@ -296,7 +296,7 @@ const CRAFT_ITEM_CLIENT_TEMPLATES: readonly OfficialItemTemplateTuple[] = [
   ["Grants Level {0} Envy", "获得 {0} 级嫉妒技能", "獲得 {0} 級嫉妒技能"],
   ["Melee Hits which Stun have {0}% chance to Fortify", "带眩晕效果的近战击中有 {0}% 的几率提供护体状态", "近戰擊中造成暈眩有 {0}% 機率護體"],
   ["Skills supported by Unleash have +{0} to maximum number of Seals", "技能被释出辅助时 +{0} 封印数量上限", "受到釋出輔助的技能的封印數量上限 +{0}"],
-  ["{0}% increased Mana Recovery rate", "魔力回复率提高 {0}%", "增加 {0}% 魔力恢復率"],
+  ["{0}% increased Mana Recovery rate", "魔力回复率提高 {0}%", "增加 {0}% 魔力回復速度"],
   ["{0}% chance to Defend with {1}% of Armour", "护甲值有 {0}% 的几率以 {1}% 进行防御", "有 {0}% 機率以 {1}% 護甲值防禦"],
   ["{0}% increased Critical Strike Chance against Blinded Enemies", "对致盲敌人的暴击率提高 {0}%", "對致盲的敵人增加 {0}% 暴擊率"],
   ["Your hits can't be Evaded Never deal Critical Strikes", "你的击中无法被闪避\n无法造成暴击", "你的擊中不能被閃避\n不能造成暴擊"],
@@ -929,7 +929,7 @@ for (const [en, zh] of [
   ['Blind', '致盲'], ['Lifetap', '赤炼'], ['Faster Projectiles', '快速投射'], ['Chain', '连锁'],
   ['Multiple Projectiles', '多重投射'], ['Fortify', '护体'], ['Life Gain on Hit', '击中生命回复'],
   ['Momentum', '动量'], ['Inspiration', '启迪'], ['Elemental Penetration', '元素穿透'],
-  ['Added Chaos Damage', '附加混沌伤害'], ['Cruelty', '残暴'], ['Rage', '怒火'], ['Impale', '穿刺'],
+  ['Added Chaos Damage', '附加混沌伤害'], ['Cruelty', '残酷'], ['Rage', '怒火'], ['Impale', '穿刺'],
 ]) {
   ITEM_TEMPLATES.push([`Socketed Gems are Supported by Level # ${en} Support`, `插槽中的宝石受到 # 级${zh}辅助`]);
 }
@@ -1683,6 +1683,9 @@ const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [string, string, string]> = [
   ["Your Chaos Damage can Shock", "你的混沌伤害可以造成感电", "你的混沌傷害可以造成感電"],
   ["Can be modified while Corrupted", "已腐化时仍可修改", "已汙染時仍可修改"],
   ["Can have up to {0} Implicit Modifiers while Item has this Modifier", "物品拥有此词缀时最多可以拥有 {0} 条基底词缀", "物品擁有此詞綴時最多可以擁有 {0} 條基底詞綴"],
+  ["Socketed Gems are Supported by Level {0} Cruelty Support", "插槽中的宝石受到 {0} 级残酷辅助", "插槽中的寶石受到 {0} 級殘酷輔助"],
+  ["Socketed Gems are Supported by Level {0} Multiple Projectiles Support", "插槽中的宝石受到 {0} 级多重投射辅助", "插槽中的寶石受到 {0} 級多重投射輔助"],
+  ["{0}% increased Mana Recovery rate", "魔力回复率提高 {0}%", "增加 {0}% 魔力回復速度"],
   ...POE1_CRAFT_TEMPLATES,
 ];
 
@@ -5810,7 +5813,7 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   }
   const inherent = zh.match(/^不再从(力量|敏捷|智慧)获得固有加成$/);
   if (inherent) return `Gain no inherent bonus from ${{ 力量: 'Strength', 敏捷: 'Dexterity', 智慧: 'Intelligence' }[inherent[1]!]}`;
-  const spirit = zh.match(/^精魂(?:总降低|总降|减少)\s*(\d+)%$/);
+  const spirit = zh.match(/^精魂(?:总降低|总降)\s*(\d+)%$/);
   if (spirit) return `${spirit[1]}% less Spirit`;
   return undefined;
 }
@@ -6095,6 +6098,7 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ["+{0} to Level of all Grenade Skill Gems", "所有榴弹技能宝石等级 +{0}", "所有擲彈技能寶石等級 +{0}"],
   ["+{0} to Level of all Hazard Skill Gems", "所有危害技能宝石等级 +{0}", "所有危險技能寶石等級 +{0}"],
   ["+{0} to Level of all Herald Skill Gems", "所有捷技能宝石等级 +{0}", "所有捷技能寶石等級 +{0}"],
+  ["+{0} to Level of all Nova Skill Gems", "所有新星技能宝石等级 +{0}", "所有新星技能寶石等級 +{0}"],
   ["+{0} to Level of all Plant Skill Gems", "所有植物技能宝石等级 +{0}", "所有植物技能寶石等級 +{0}"],
   ["+{0} to Level of all Slam Skill Gems", "所有猛击技能宝石等级 +{0}", "所有重擊技能寶石等級 +{0}"],
   ["+{0} to Level of all Storm Skill Gems", "所有风暴技能宝石等级 +{0}", "所有風暴技能寶石等級 +{0}"],
@@ -6711,7 +6715,8 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   }
   const plural = body.replace(/^Fires 1 additional Projectile$/i, 'Fires 1 additional Projectiles')
     .replace(/^Gain Arcane Surge after Channelling for 1 second$/i, 'Gain Arcane Surge after Channelling for 1 seconds')
-    .replace(/^(Chains \+1|Repeats 1 additional) time$/i, '$1 times');
+    .replace(/^(Chains \+1|Repeats 1 additional) time$/i, '$1 times')
+    .replace(/^Impales (.+) times on Hit with Slam Skills$/i, 'Impales $1 time on Hit with Slam Skills');
   const key = clientTemplateKey(plural);
   const stat = (game !== 'poe1' ? poe2English.get(key) : undefined)
     ?? (game !== 'poe2' ? poe1English.get(key) : undefined);

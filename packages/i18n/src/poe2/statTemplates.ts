@@ -232,6 +232,21 @@ export const POE2_CRAFT_CLIENT_TEMPLATES: readonly StatTemplate[] = [
   ["{0}% reduced Slowing Potency of Debuffs on You", "你受到的异常状态的减速强度降低 {0}%", "減少{0}%你身上的減益效果緩速程度"],
   ["{0}% reduced Totem Duration", "图腾的持续时间缩短 {0}%", "減少{0}%圖騰持續時間"],
   ["{0}% reduced effect of Shock on you", "你受到的感电效果降低 {0}%", "減少{0}%你身上的感電效果"],
+  // Round 3 PoE 2 calc round-trip parity (exact PoE 2 EN preserved on game === 'poe2' import)
+  ["{0}% of Damage from Hits is taken from your Spectres' Life before you", "有 {0}% 被击中的伤害优先由你的灵体承受", "有 {0}% 被擊中的傷害優先由你的靈體承受", "被擊中時，生命值所受的{0}%傷害由你的幽魂扣除"],
+  ["{0}% increased Life Recovered", "生命回复提高 {0}%", "增加{0}%生命恢復", "增加 {0}% 生命回復"],
+  ["{0}% reduced Life Recovered", "生命回复降低 {0}%", "減少{0}%生命恢復", "減少 {0}% 生命回復"],
+  ["{0}% more Life Recovered", "生命回复总增 {0}%", "{0}%更多生命恢復", "{0}% 更多生命回復"],
+  ["{0}% less Life Recovered", "生命回复总降 {0}%", "{0}%更少生命恢復", "{0}% 更少生命回復"],
+  ["Gain {0}% of maximum Life as Extra maximum Runic Ward", "获得相当于生命上限 {0}% 的额外符文结界上限", "獲得相當於最大生命{0}%的額外最大符文保護", "獲得相當於生命上限 {0}% 的額外符文結界上限"],
+  ["Break {0}% increased Armour", "粉碎的护甲提高 {0}%", "增加{0}%護甲值破壞", "增加 {0}% 護甲值破壞"],
+  ["{0}% increased Damage for each type of Elemental Ailment on Enemy", "敌人每受到一种元素异常状态影响，伤害提高 {0}%", "每對敵人施加一種元素異常狀態，增加{0}%傷害"],
+  ...damageTypes.map(([en, cn, tw]): StatTemplate => [
+    `Allies in your Presence deal {0} to {1} added Attack ${en} Damage`,
+    `在场的友军附加 {0} - {1} 攻击${cn}伤害`,
+    `在場的友軍附加 {0} - {1} 攻擊${tw}傷害`,
+    `處於你存在範圍中的友方造成{0}至{1}額外攻擊${tw}傷害`,
+  ]),
 ];
 
 // Keep display and clipboard wording together, including the distinct player and enemy gains.
@@ -893,6 +908,38 @@ export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
   ["{0} to Level of Vulnerability Skills", "脆弱技能等级提高 {0}", "{0}脆弱技能等級"],
   ["{0} to Level of Despair Skills", "绝望技能等级提高 {0}", "{0}絕望技能等級"],
   ["{0} to Level of Enfeeble Skills", "衰弱技能等级提高 {0}", "{0}衰弱技能等級"],
+  // Unified PoE 2 DestructionInfluence Explicit <Type> Modifier magnitudes (retains legacy & official TW aliases)
+  ["{0}% increased Explicit Physical Modifier magnitudes", "外延物理词缀增幅提高 {0}%", "增加 {0}% 外延物理詞綴增幅", "物理显式词缀幅度提高 {0}%", "增加{0}%變動物理詞綴的大小"],
+  ["{0}% increased Explicit Fire Modifier magnitudes", "外延火焰词缀增幅提高 {0}%", "增加 {0}% 外延火焰詞綴增幅", "火焰显式词缀幅度提高 {0}%", "增加{0}%變動火焰詞綴的大小"],
+  ["{0}% increased Explicit Cold Modifier magnitudes", "外延冰霜词缀增幅提高 {0}%", "增加 {0}% 外延冰冷詞綴增幅", "冰霜显式词缀幅度提高 {0}%", "增加{0}%變動冰冷詞綴的大小"],
+  ["{0}% increased Explicit Lightning Modifier magnitudes", "外延闪电词缀增幅提高 {0}%", "增加 {0}% 外延閃電詞綴增幅", "闪电显式词缀幅度提高 {0}%", "增加{0}%變動閃電詞綴的大小"],
+  ["{0}% increased Explicit Elemental Damage Modifier magnitudes", "外延元素伤害词缀增幅提高 {0}%", "增加 {0}% 外延元素傷害詞綴增幅", "元素伤害显式词缀幅度提高 {0}%", "增加{0}%變動元素傷害詞綴的大小"],
+  ["{0}% increased Explicit Chaos Modifier magnitudes", "外延混沌词缀增幅提高 {0}%", "增加 {0}% 外延混沌詞綴增幅", "混沌显式词缀幅度提高 {0}%", "增加{0}%變動混沌詞綴的大小"],
+  ["{0}% increased Explicit Mana Modifier magnitudes", "外延魔力词缀增幅提高 {0}%", "增加 {0}% 外延魔力詞綴增幅", "魔力显式词缀幅度提高 {0}%", "增加{0}%變動魔力詞綴的大小"],
+  ["{0}% increased Explicit Critical Modifier magnitudes", "外延暴击词缀增幅提高 {0}%", "增加 {0}% 外延暴擊詞綴增幅", "暴击显式词缀幅度提高 {0}%", "增加{0}%變動暴擊詞綴的大小"],
+  ["{0}% increased Explicit Speed Modifier magnitudes", "外延速度词缀增幅提高 {0}%", "增加 {0}% 外延速度詞綴增幅", "速度显式词缀幅度提高 {0}%", "增加{0}%變動速度詞綴的大小"],
+  // Round 3 exhaustive poe2-item-mods.json localization coverage (HandWraps, Jewels, Bloodforged & wrapped halves)
+  ["Increases and reductions to Projectile speed also apply to Projectile Damage", "对投射物速度的加速与减缓同样作用于投射物伤害", "對投射物速度的增加和減少同時套用至投射物傷害"],
+  ["{0}% increased Critical Hit Chance with Flails", "连枷的暴击率提高 {0}%", "增加 {0}% 鏈錘暴擊率", "增加{0}%鏈錘暴擊率"],
+  ["{0}% increased Damage with Flails", "连枷的伤害提高 {0}%", "增加 {0}% 鏈錘傷害", "增加{0}%鏈錘傷害"],
+  ["{0}% increased Unarmed Attack Speed", "徒手攻击速度提高 {0}%", "增加 {0}% 空手攻擊速度", "增加{0}%空手攻擊速度"],
+  ["{0}% chance to gain Volatility on Kill", "击败敌人时有 {0}% 的几率获得无常", "擊殺時有 {0}% 機率獲得易爆", "擊殺時有{0}%機率獲得易爆"],
+  ["Increases and Reductions to Cold and Lightning Damage in Radius are transformed to apply to Fire Damage", "范围内冰霜与闪电伤害的增减转换成火焰伤害", "範圍內對冰冷和閃電傷害的增減會改為套用至火焰傷害"],
+  ["Increases and Reductions to Fire and Lightning Damage in Radius are transformed to apply to Cold Damage", "范围内火焰与闪电伤害的增减转换成冰霜伤害", "範圍內對火焰和閃電傷害的增減會改為套用至冰冷傷害"],
+  ["Increases and Reductions to Cold and Fire Damage in Radius are transformed to apply to Lightning Damage", "范围内冰霜与火焰伤害的增减转换成闪电伤害", "範圍內對冰冷和火焰傷害的增減會改為套用至閃電傷害"],
+  ["No displayed effect (disabled modifier)", "无显示效果（停用词缀）", "無顯示效果（停用詞綴）"],
+  ["Grants a Mage's Legacy", "赋予一位法师的传承", "賦予一位法師的傳承"],
+  ["Trigger Bone Shrapnel when Pinning an enemy", "定身一个敌人时，触发钙质碎片", "釘身一名敵人時，觸發骨片"],
+  ["Spend a Frenzy Charge if able when Hitting an enemy to Trigger Buried Blade", "如果可能，击中时消耗一个狂怒球，并触发埋藏之刃", "擊中一名敵人時若允許，則消耗一顆狂怒球並觸發埋藏之刃"],
+  // Split-line wrapped modifier halves in poe2-item-mods.json
+  ["Burning Enemies you kill have a {0}% chance to Explode, dealing a", "被你击败的燃烧敌人有 {0}% 的几率爆炸，造成相当于其", "你擊殺的燃燒敵人有 {0}% 機率爆炸，造成相當於其"],
+  ["tenth of their maximum Life as Fire Damage", "生命上限十分之一的火焰伤害", "最大生命十分之一的火焰傷害"],
+  ["Enemies take {0}% increased Damage for each Elemental Ailment type among", "敌人承受的伤害提高 {0}%，每有一种元素异常状态属于", "敵人承受的傷害增加 {0}%，每有一種元素異常狀態屬於"],
+  ["your Ailments on them", "你施加在其身上的异常状态", "你施加在其身上的異常狀態"],
+  ["Increases and Reductions to", "以下属性的提高和降低：", "以下屬性的增加和減少："],
+  ["Cold and Lightning Damage in Radius are transformed to apply to Fire Damage", "范围内的冰霜与闪电伤害转换作用于火焰伤害", "範圍內的冰冷和閃電傷害轉換套用至火焰傷害"],
+  ["Fire and Lightning Damage in Radius are transformed to apply to Cold Damage", "范围内的火焰与闪电伤害转换作用于冰霜伤害", "範圍內的火焰和閃電傷害轉換套用至冰冷傷害"],
+  ["Cold and Fire Damage in Radius are transformed to apply to Lightning Damage", "范围内的冰霜与火焰伤害转换作用于闪电伤害", "範圍內的冰冷和火焰傷害轉換套用至閃電傷害"],
 ];
 
 const templates: StatTemplate[] = [

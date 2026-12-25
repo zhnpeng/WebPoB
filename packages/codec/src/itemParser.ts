@@ -52,7 +52,7 @@ export function normalizePoe2MinionLife(line: string, target: 'import' | 'export
 }
 
 const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|授予技能|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
-export const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\b|(?:瓦[尔爾][传傳]奇|培育|栽培|[变變][异異]|[前后後][缀綴]|[传傳]奇)[词詞][缀綴]|[^}]*\bEnhancement\b)[^}]*\}$/i;
+export const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Bloodforged|Veiled|Vaal|Runic|Rune|Master)\b|(?:瓦[尔爾][传傳]奇|培育|栽培|[变變][异異]|血[锻鍛铸鑄]|加密|[隐隱]匿|[前后後][缀綴]|[传傳]奇)[词詞][缀綴]|[^}]*\bEnhancement\b)[^}]*\}$/i;
 const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
 const FLAVOUR_SENTENCE_PUNCTUATION = /[.!?…—"”「」『』。！？]/;
 const EXPLICIT_FLAVOUR_PLACEHOLDER = /\bflavou?r\s+text\b/i;
@@ -64,6 +64,8 @@ interface AdvancedModHeaderMeta {
   fractured?: boolean;
   desecrated?: boolean;
   mutated?: boolean;
+  bloodforged?: boolean;
+  veiled?: boolean;
   enchant?: boolean;
   implicit?: boolean;
   rune?: boolean;
@@ -83,6 +85,8 @@ function parseAdvancedModHeader(line: string): AdvancedModHeaderMeta | undefined
   }
   const normalizedHead = toSimplifiedZh(rawHead)
     .replace(/^(?:瓦尔传奇|培育|栽培|变异)词缀/, 'Mutated Modifier')
+    .replace(/^(?:血锻|血铸)词缀/, 'Bloodforged Modifier')
+    .replace(/^(?:加密|隐匿)词缀/, 'Veiled Modifier')
     .replace(/^前缀词缀/, 'Prefix Modifier')
     .replace(/^后缀词缀/, 'Suffix Modifier')
     .replace(/^传奇词缀/, 'Unique Modifier')
@@ -96,6 +100,8 @@ function parseAdvancedModHeader(line: string): AdvancedModHeaderMeta | undefined
     else if (w === 'fractured') meta.fractured = true;
     else if (w === 'desecrated') meta.desecrated = true;
     else if (w === 'mutated') meta.mutated = true;
+    else if (w === 'bloodforged') meta.bloodforged = true;
+    else if (w === 'veiled') meta.veiled = true;
     else if (w === 'enchant') meta.enchant = true;
     else if (w === 'implicit') meta.implicit = true;
     else if (w === 'rune' || w === 'runic') meta.rune = true;
@@ -1489,6 +1495,12 @@ export function parseItemText(
     const isMutated =
       /\{mutated\}|[（(](?:mutated|变异|變異)[）)]/i.test(rawLine) ||
       Boolean(headerMeta?.mutated);
+    const isBloodforged =
+      /\{bloodforged\}|[（(](?:bloodforged|血锻|血鍛|血铸|血鑄)[）)]/i.test(rawLine) ||
+      Boolean(headerMeta?.bloodforged);
+    const isVeiled =
+      /\{veiled\}|[（(](?:veiled|加密|隐匿|隱匿)[）)]/i.test(rawLine) ||
+      Boolean(headerMeta?.veiled);
 
     if (isRune) {
       runeImplicitsCount++;
@@ -1662,12 +1674,14 @@ export function parseItemText(
       if (isCrafted) prefixTags += '{crafted}';
       if (isDesecrated) prefixTags += '{desecrated}';
       if (isMutated) prefixTags += '{mutated}';
+      if (isBloodforged) prefixTags += '{bloodforged}';
+      if (isVeiled) prefixTags += '{veiled}';
     }
     interpolated = interpolated
       .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
       .replace(/\{[^}]+\}/g, '')
       .replace(
-        /\s*[（(]\s*(?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵|mutated|变异|變異|implicit|enchant|rune|基底|固有|固定|附魔|符文)\s*[）)](?!辅助|輔助)/gi,
+        /\s*[（(]\s*(?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵|mutated|变异|變異|bloodforged|血锻|血鍛|血铸|血鑄|veiled|加密|隐匿|隱匿|implicit|enchant|rune|基底|固有|固定|附魔|符文)\s*[）)](?!辅助|輔助)/gi,
         '',
       )
       .trim();
@@ -1705,6 +1719,8 @@ export function parseItemText(
         ...(isFractured ? { fractured: true } : {}),
         ...(isDesecrated ? { desecrated: true } : {}),
         ...(isMutated ? { mutated: true } : {}),
+        ...(isBloodforged ? { bloodforged: true } : {}),
+        ...(isVeiled ? { veiled: true } : {}),
         ...(isBonded ? { bonded: true } : {}),
         ...(isUnscalable ? { unscalable: true } : {}),
         ...(mergedModTags.length > 0 ? { modTags: mergedModTags } : {}),
@@ -2252,8 +2268,8 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       : normalizeStatLineToEn(stripped, game);
     return norm.toLowerCase().replace(/\s+/g, ' ').trim();
   };
-  const catalystTags = game === 'poe2' ? getCatalystTags(game, item.catalyst, item.catalystQuality ?? 20) : undefined;
-  const modLineTagQueues = new Map<string, Array<{ tags: string; template?: string }>>();
+  const catalystTags = getCatalystTags(game, item.catalyst, item.catalystQuality ?? 20);
+  const modLineTagQueues = new Map<string, Array<{ tags: string; template?: string; catalogRoll?: boolean }>>();
   if (Array.isArray(item.modLines)) {
     for (const ml of item.modLines) {
       if (!ml || typeof ml.line !== 'string') continue;
@@ -2264,8 +2280,11 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       if (ml.crafted) t += '{crafted}';
       if (ml.desecrated) t += '{desecrated}';
       if (ml.mutated) t += '{mutated}';
-      // Flat lines contain the final roll. PoB2's getCatalystScalar honors
-      // {unscalable} while retaining the mod tags used by Affinity.
+      if (ml.bloodforged) t += '{bloodforged}';
+      if (ml.veiled) t += '{veiled}';
+      // Flat lines contain the final roll. PoB1/PoB2 Catalyst scaling honors
+      // {unscalable} so already-baked rolls never double-scale on re-import,
+      // while PoE 2 retains {tags:...} used by Affinity.
       const tags = game === 'poe2' && ml.modTags?.length ? '{tags:' + ml.modTags.join(',') + '}' : '';
       // Catalog rolls have not yet been through the parser. Only freeze
       // resolved values on re-export, keeping corruption metadata intact.
@@ -2293,7 +2312,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       }
       const key = modLineTagKey(ml.line);
       const q = modLineTagQueues.get(key) ?? [];
-      q.push({ tags: t, template });
+      q.push({ tags: t, template, catalogRoll });
       modLineTagQueues.set(key, q);
     }
   }
@@ -2321,6 +2340,18 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       tags = mergeUniqueTags(tags, queuedTags);
     }
     if (queued?.template) return [normalizePoe2MinionLife(tags + queued.template, 'export')];
+    // Protect already-resolved inline `{tags:...}` lines against Catalyst double-scaling even if `modLines` is omitted.
+    if (!queued?.catalogRoll && catalystTags && !/\{unscalable\}/i.test(tags) && !ROLL_RANGE.test(raw)) {
+      const rawTagsMatch = tags.match(/\{tags:([^}]*)\}/i);
+      const inlineTags = rawTagsMatch?.[1]
+        ? rawTagsMatch[1].toLowerCase().split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+      if (/\{prefix\}/i.test(tags)) inlineTags.push('prefix');
+      if (/\{suffix\}/i.test(tags)) inlineTags.push('suffix');
+      if (inlineTags.some((tag) => catalystTags.includes(tag))) {
+        tags = mergeUniqueTags(tags, '{unscalable}');
+      }
+    }
     // PoB rebuilds Bonded rune modifiers from Rune headers instead of parsing
     // the display prefix as an unconditional modifier.
     if (game === 'poe2' && safeRunes.length > 0 && /^(?:\{[^}]+\})*Bonded:/i.test(raw) && !/\{rune\}/i.test(tags)) tags += '{rune}';

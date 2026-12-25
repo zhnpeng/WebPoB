@@ -82,11 +82,11 @@ import {
   unescapeXml,
 } from './pobXmlHelpers.js';
 
-const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured|mutated)\})|[（(](enchant|desecrated|crafted|fractured|mutated|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰|变异|變異)[）)])/i;
-const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured|mutated)\})|[（(](enchant|desecrated|crafted|fractured|mutated|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰|变异|變異)[）)])/gi;
+const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured|mutated|bloodforged|veiled)\})|[（(](enchant|desecrated|crafted|fractured|mutated|bloodforged|veiled|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰|变异|變異|血[锻鍛铸鑄]|加密|[隐隱]匿)[）)])/i;
+const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured|mutated|bloodforged|veiled)\})|[（(](enchant|desecrated|crafted|fractured|mutated|bloodforged|veiled|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰|变异|變異|血[锻鍛铸鑄]|加密|[隐隱]匿)[）)])/gi;
 const RUNE_SOURCE_TAG_RE = /(?:\{(?:rune|scourge)\}|[（(](?:rune|scourge|符文)[）)])/i;
 const ITEM_HEADER_OR_META_LINE_RE =
-  /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Charm Slots|Reload Time|Base Variant|Base Type Id|Selected Base Variant|Variant|Version|Selected Variant|Selected Version|Selected Variant Group|Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Has Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Desecrated Prefix|Desecrated Suffix|Fractured Item|Synthesised Item|(?:已|[双雙][重倍])(?:腐化|[汙污]染)|已复制|已複製|未鉴定|未鑑定|已分裂|已圣化|已聖化|破溃物品|破潰物品|-{4,}|\s*)$|<ModRange\b)/i;
+  /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Charm Slots|Reload Time|Base Variant|Base Type Id|Selected Base Variant|Variant|Version|Selected Variant|Selected Version|Selected Variant Group|Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Has Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Desecrated Prefix|Desecrated Suffix|Fractured Item|Synthesised Item|Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item|Searing Exarch Item|Eater of Worlds Item|(?:已|[双雙][重倍])(?:腐化|[汙污]染)|已复制|已複製|未鉴定|未鑑定|已分裂|已圣化|已聖化|破溃物品|破潰物品|-{4,}|\s*)$|<ModRange\b)/i;
 const STRUCTURED_ITEM_HEADER_RE =
   /^(?:Rarity|Item Class|稀缺度|稀有度|物品类别|物品種類)\s*[:：]|^Implicits\s*:|^-{4,}$/i;
 
@@ -128,7 +128,11 @@ function extractCanonicalModSourceTags(line: string): string {
               ? '{fractured}'
               : token === 'mutated' || token === '变异' || token === '變異'
                 ? '{mutated}'
-                : '';
+                : token === 'bloodforged' || /^血[锻鍛铸鑄]$/.test(token)
+                  ? '{bloodforged}'
+                  : token === 'veiled' || token === '加密' || /^[隐隱]匿$/.test(token)
+                    ? '{veiled}'
+                    : '';
     if (canonical && !seen.has(canonical)) {
       seen.add(canonical);
       tags.push(canonical);
@@ -237,7 +241,7 @@ function formatItemWithSourceTags(item: Item, game: GameId): string {
   return itemText.split(/\r?\n/).map((line) => {
     // Consume even untagged occurrences so equal rolls keep their own sources.
     const tags = sources.get(keyFor(line))?.shift() ?? '';
-    return /\{(?:enchant|desecrated|crafted|fractured|mutated)\}/i.test(line) ? line : tags + line;
+    return /\{(?:enchant|desecrated|crafted|fractured|mutated|bloodforged|veiled)\}/i.test(line) ? line : tags + line;
   }).join('\n');
 }
 

@@ -613,6 +613,8 @@ export interface ItemModLine {
   fractured?: boolean;
   desecrated?: boolean;
   mutated?: boolean;
+  bloodforged?: boolean;
+  veiled?: boolean;
   bonded?: boolean;
   unscalable?: boolean;
   modTags?: string[];

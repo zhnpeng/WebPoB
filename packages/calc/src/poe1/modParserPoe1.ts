@@ -110,6 +110,32 @@ function makeSocketedInTag(src: string): { type: 'SocketedIn'; slotName?: string
   return m?.[1] ? { type: 'SocketedIn', slotName: m[1] } : { type: 'SocketedIn' };
 }
 
+const POE1_AURA_EFFECT_CANONICAL_NAMES: Readonly<Record<string, string>> = {
+  anger: 'Anger',
+  clarity: 'Clarity',
+  determination: 'Determination',
+  discipline: 'Discipline',
+  grace: 'Grace',
+  haste: 'Haste',
+  hatred: 'Hatred',
+  malevolence: 'Malevolence',
+  precision: 'Precision',
+  pride: 'Pride',
+  'purity of elements': 'Purity of Elements',
+  'purity of fire': 'Purity of Fire',
+  'purity of ice': 'Purity of Ice',
+  'purity of lightning': 'Purity of Lightning',
+  vitality: 'Vitality',
+  wrath: 'Wrath',
+  zealotry: 'Zealotry',
+  'petrified blood': 'Petrified Blood',
+  'flesh and stone': 'Flesh and Stone',
+  'blood and sand': 'Blood and Sand',
+  'dread banner': 'Dread Banner',
+  'defiance banner': 'Defiance Banner',
+  'war banner': 'War Banner',
+};
+
 function capFirst(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }
@@ -3876,6 +3902,112 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       ];
     },
   },
+  // Round 3 Crafting & Equipment Audit: High-impact PoE 1 Eldritch / Influence / Synthesis / Incursion / Veiled / Corrupted rules
+  {
+    poe1Only: true,
+    pattern: /^(Anger|Clarity|Determination|Discipline|Grace|Haste|Hatred|Malevolence|Precision|Pride|Purity of Elements|Purity of Fire|Purity of Ice|Purity of Lightning|Vitality|Wrath|Zealotry|Petrified Blood|Flesh and Stone|Blood and Sand|Dread Banner|Defiance Banner|War Banner) has (\d+(?:\.\d+)?)% increased Aura Effect$/i,
+    build: (m, src) => {
+      const canonicalAura = POE1_AURA_EFFECT_CANONICAL_NAMES[m[1]!.toLowerCase()] ?? m[1]!;
+      return [mkMod(`AuraEffect:${canonicalAura}`, 'INC', Number(m[2]), src)];
+    },
+  },
+  {
+    poe1Only: true,
+    pattern: /^(Bone Offering|Flesh Offering|Spirit Offering) has (\d+(?:\.\d+)?)% increased Effect$/i,
+    build: (m, src) => [mkMod('OfferingEffect', 'INC', Number(m[2]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Arrows Chain \+?(\d+) times?$/i,
+    build: (m, src) => [mkMod('ChainCountMax', 'BASE', Number(m[1]), src, ModFlag.Bow)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Intimidate Enemies for \d+ seconds? on Hit( with Attacks)?$/i,
+    build: (m, src) => [mkMod('IntimidateOnHit', 'FLAG', true, src, m[1] ? ModFlag.Attack : 0)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Permanently Intimidate Enemies on Block$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('IntimidateOnHit', 'FLAG', true, src),
+        tags: [{ type: 'Condition', var: 'BlockedRecently' }],
+      },
+    ],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Unnerve Enemies(?: for \d+ seconds?)? on Hit$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('Unnerved', 'FLAG', true, src),
+        tags: [{ type: 'Condition', var: 'Unnerved', neg: true }],
+      },
+    ],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Your (All|Elemental|Physical|Fire|Cold|Lightning|Chaos) Damage can (Ignite|Shock|Freeze|Chill|Poison)(?: during Effect)?$/i,
+    build: (m, src) => {
+      const dmgKind = m[1]!.toLowerCase();
+      const ailment = capFirst(m[2]!);
+      if (dmgKind === 'all') {
+        return [mkMod(`AllDamageCan${ailment}`, 'FLAG', true, src)];
+      }
+      if (dmgKind === 'elemental') {
+        return ['Fire', 'Cold', 'Lightning'].map((el) => mkMod(`${el}Can${ailment}`, 'FLAG', true, src));
+      }
+      return [mkMod(`${capFirst(dmgKind)}Can${ailment}`, 'FLAG', true, src)];
+    },
+  },
+  {
+    poe1Only: true,
+    pattern: /^Chaos Damage taken does not bypass Energy Shield while not on Low Life$/i,
+    build: (_, src) => [
+      {
+        ...mkMod('ChaosDamageDoesNotBypassES', 'FLAG', true, src),
+        tags: [{ type: 'Condition', var: 'LowLife', neg: true }],
+      },
+    ],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(?:Adds )?(\d+) to (\d+) (?:added )?(Physical|Fire|Cold|Lightning|Chaos) Damage against (Chilled or Frozen|Burning|Ignited|Chilled|Frozen|Shocked) Enemies$/i,
+    build: (m, src) => {
+      const minVal = Number(m[1]);
+      const maxVal = Number(m[2]);
+      const el = capFirst(m[3]!);
+      const condRaw = m[4]!.toLowerCase();
+      const condVar =
+        condRaw === 'chilled or frozen'
+          ? 'EnemyChilled|EnemyFrozen'
+          : `Enemy${capFirst(condRaw)}`;
+      const tags = [{ type: 'Condition' as const, var: condVar }];
+      return [
+        { ...mkMod(`${el}Min`, 'BASE', minVal, src), tags },
+        { ...mkMod(`${el}Max`, 'BASE', maxVal, src), tags },
+      ];
+    },
+  },
+  {
+    poe1Only: true,
+    pattern: /^(\d+(?:\.\d+)?)% chance to Defend with 200% of Armour$/i,
+    build: (m, src) => [mkMod('DefendWithDoubleArmourChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    poe1Only: true,
+    pattern: /^Gain Arcane Surge on Hit with Spells$/i,
+    build: (_, src) => [
+      mkMod('ArcaneSurgeOnHit', 'FLAG', true, src, ModFlag.Spell),
+      mkMod('Condition:ArcaneSurge', 'FLAG', true, src),
+    ],
+  },
+  {
+    poe1Only: true,
+    pattern: /^(\d+(?:\.\d+)?)% increased Effect of Socketed Abyss(?:al)? Jewels?$/i,
+    build: (m, src) => [mkMod('SocketedAbyssJewelEffect', 'INC', Number(m[1]), src)],
+  },
   // Wave 7I: Shard-C 10-build audit passives & uniques
   {
     pattern: /^Projectiles deal (\d+)% increased Damage with Hits and Ailments for each time they have Chained$/i,
@@ -4519,7 +4651,12 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^(\d+)% chance to Intimidate Enemies for \d+ seconds on Hit$/i,
-    build: (m, src) => [mkMod('ChanceToIntimidateOnHit', 'BASE', Number(m[1]), src)],
+    build: (m, src) => {
+      const chance = Number(m[1]);
+      return chance >= 100
+        ? [mkMod('ChanceToIntimidateOnHit', 'BASE', chance, src), mkMod('IntimidateOnHit', 'FLAG', true, src)]
+        : [mkMod('ChanceToIntimidateOnHit', 'BASE', chance, src)];
+    },
   },
   {
     pattern: /^(\d+)% chance to inflict (Fire|Cold|Lightning) Exposure on (?:Critical )?Hit$/i,

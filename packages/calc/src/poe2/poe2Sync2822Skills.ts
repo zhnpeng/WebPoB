@@ -194,6 +194,14 @@ export function primePoe2SkillConfig(input: {
   db.setMultiplier('CurrentLifePercentage', life);
   db.setStat('CurrentLifePercentage', life);
   db.addMod({ ...config, name: 'Multiplier:CurrentLifePercentage', type: 'BASE', value: life });
+  const rawMissingManaPct = value('missingManaPercent') ?? value('missingManaPercentage');
+  const rawCurrentManaPct = value('manaPercent') ?? value('currentManaPercent') ?? value('currentManaPercentage');
+  const missingManaPct = rawMissingManaPct !== undefined && Number.isFinite(Number(rawMissingManaPct))
+    ? Math.max(0, Math.min(100, Number(rawMissingManaPct)))
+    : rawCurrentManaPct !== undefined && Number.isFinite(Number(rawCurrentManaPct))
+      ? Math.max(0, Math.min(100, 100 - Number(rawCurrentManaPct)))
+      : 0;
+  db.setStat('MissingManaPercent', missingManaPct);
   const highMana = value('conditionHighMana');
   if (typeof highMana === 'boolean') db.setCondition('HighMana', highMana);
   const element = value('cycloneElement');
