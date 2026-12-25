@@ -1,3 +1,4 @@
+import { isShieldItemType } from '@webpob/core';
 import {
   evaluateModSpawnTag,
   modBelongsToPool,
@@ -86,10 +87,10 @@ export function resolveEssenceModIdForItem(
     return essence.mods['Quarterstaff'];
   }
 
-  if (itemClass === 'Shield' || itemClass === 'Buckler') {
+  if (isShieldItemType(itemClass)) {
+    if (itemClass !== 'Shield') return essence.mods[itemClass.replaceAll(' ', '')] ?? essence.mods['Shield'];
     const tagSet = new Set<string>(tags ?? []);
     if (
-      itemClass === 'Buckler' ||
       subType === 'Evasion' ||
       tagSet.has('buckler') ||
       tagSet.has('dex_shield')
@@ -144,17 +145,7 @@ export function resolveDesecrationTargetGroup(
 ): 'weapon' | 'armour' | 'accessory' | 'jewel' | null {
   if (itemClass === 'Jewel') return 'jewel';
   if (['Ring', 'Amulet', 'Belt'].includes(itemClass)) return 'accessory';
-  if (
-    [
-      'Helmet',
-      'Body Armour',
-      'Gloves',
-      'Boots',
-      'Shield',
-      'Buckler',
-      'Focus',
-    ].includes(itemClass)
-  ) {
+  if (isShieldItemType(itemClass) || ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Focus'].includes(itemClass)) {
     return 'armour';
   }
   if (
@@ -259,6 +250,8 @@ export function getActiveItemTags(state: CraftingItemState, ctx: CraftDataContex
   if (tags.size === 1 && clsLower) {
     tags.add(clsLower);
   }
+  if (effectiveClass === 'Quarterstaff') tags.add('warstaff');
+  if (isShieldItemType(effectiveClass)) tags.add('shield');
   if (state.runes.some((r) => /Thrud's Might/i.test(r))) tags.add('destruction');
 
   for (const imp of state.implicits) {
@@ -374,6 +367,9 @@ export function resolveRecombBaseCategory(
   if (c === 'Body Armour' && attr) return `BODY ARMOUR (${attr})`;
   if (c === 'Gloves' && attr) return `GLOVES (${attr})`;
   if (c === 'Quarterstaff') return 'WARSTAFF';
+  if (c === 'Targe') return 'SHIELD (STR/DEX)';
+  if (c === 'Crest Shield') return 'SHIELD (STR/INT)';
+  if (c === 'Tower Shield') return 'SHIELD (STR)';
   if (c === 'Buckler' || (c === 'Shield' && (st === 'Evasion' || tg.has('buckler') || tg.has('dex_shield')))) {
     return 'BUCKLER';
   }

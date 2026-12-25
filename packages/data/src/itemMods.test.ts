@@ -110,23 +110,22 @@ describe('PoE 2 1.0 crafting data contracts', () => {
   it('preserves the complete base viewer snapshot and official Tencent labels', () => {
     const { bases, count } = readData<CompactBaseItemsPayload>('poe2-bases.json');
     const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-    expect(count).toBe(1838);
-    expect(Object.keys(bases)).toHaveLength(1838);
+    expect(count).toBe(1859);
+    expect(Object.keys(bases)).toHaveLength(1859);
     expect(Object.values(bases).every(base => Boolean(base.zh))).toBe(true);
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) => [name, base.zh]))))
-      .toBe('017fa6f9e0139e78b479e30219a9bff7af603be3f83b39c8723fb5b9f295f285');
-    // v0.9.28 main stats, implicits, requirements, and viewer tags, with the two
-    // specifically removed obsolete tags excluded from this regression snapshot.
+      .toBe('5208ca79cc863b5d4f8ce784a95802cca9f1d2e8d9f79842a1b147d121f23294');
+    // Includes the 1.0.1 Verisium bases and updated endgame requirements.
     const fields = ['w', 'we', 'a', 'i', 'r', 'g'] as const;
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) =>
       [name, Object.fromEntries(fields.filter(key => key in base).map(key => [key, base[key]]))]))))
-      .toBe('5964a45a24ebe55436fdd1b3e8691b4275ed84080ae458d9151db067da0a3df5');
+      .toBe('d68cac1e4c3e99e7a7400598cef74dd56728cab821fcc7897b416806877601de');
     expect(bases['Fists of Stone']!.i).toContain('per 2 player levels');
     for (const [name, tag] of [['Runeforged Studded Boots', 'maraketh_basetype'], ['Shrine Sceptre', 'lightning_implicit_skill']] as const) {
       expect(bases[name]!.g).not.toContain(tag);
       expect(bases[name]!.tg).not.toContain(tag);
     }
-    expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1821);
+    expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1842);
   });
 
   it('keeps every numeric roll and strips client markup in all 4,062 trilingual mods', () => {
@@ -216,7 +215,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     for (const [suffix, targetGroup, bloodforgedFaction] of [['Karui', 'weapon', 'karui'], ['Ezomyte', 'armour', 'ezomyte'], ['Maraketh', 'jewellery', 'maraketh'], ['VampireJewellery', 'amulet_belt', 'vampire'], ['VampireJewel', 'jewel', 'vampire']]) {
       expect(marks.find(mark => mark.id === `ConquerorsReforge${suffix}`)).toMatchObject({ targetGroup, bloodforgedFaction });
     }
-    expect(Object.keys(meta.verisiumTransforms ?? {})).toHaveLength(554);
+    expect(Object.keys(meta.verisiumTransforms ?? {})).toHaveLength(561);
     for (const targets of Object.values(meta.verisiumTransforms ?? {})) expect(targets).toEqual([...new Set(targets)].sort());
     expect(meta.verisiumTransforms?.['Aberrant Sledge']).toEqual(['Runemastered Aberrant Sledge']);
   });
@@ -256,7 +255,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
   it('exposes current base crafting metadata without losing viewer fields', () => {
     const bases = readData<CompactBaseItemsPayload>('poe2-bases.json');
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
-    expect(bases.count).toBe(1838);
+    expect(bases.count).toBe(1859);
     expect(Object.keys(meta.extraBases ?? {})).toHaveLength(18);
     registerBaseItems(bases);
     const trap = getBaseItemStats('Basket Trap', 0, 'poe2')!;

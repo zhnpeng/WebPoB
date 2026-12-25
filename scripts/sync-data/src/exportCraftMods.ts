@@ -19,7 +19,7 @@ const sorted = (values: Iterable<string>): string[] => [...new Set(values)].sort
 const list = (value: unknown): string[] => Array.isArray(value) ? value : [];
 const influence = /_(shaper|elder|crusader|adjudicator|basilisk|eyrie)$/;
 const wearableTypes = new Set(['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Ring', 'Amulet', 'Belt',
-  'Shield', 'Buckler', 'Focus', 'Quiver', 'Wand', 'Staff', 'Quarterstaff', 'Warstaff', 'Bow', 'Crossbow',
+  'Shield', 'Buckler', 'Targe', 'Crest Shield', 'Tower Shield', 'Focus', 'Quiver', 'Wand', 'Staff', 'Quarterstaff', 'Warstaff', 'Bow', 'Crossbow',
   'Spear', 'Sceptre', 'Talisman', 'Flail', 'Trap', 'TrapTool', 'One Handed Mace', 'Two Handed Mace', 'One Handed Axe',
   'Two Handed Axe', 'One Handed Sword', 'Two Handed Sword', 'Thrusting One Handed Sword',
   'One Hand Axe', 'One Hand Sword', 'One Hand Mace', 'Two Hand Axe', 'Two Hand Sword', 'Two Hand Mace',
@@ -32,7 +32,7 @@ function typeTag(type: string): string {
   if (handed) return `${handed[1]!.toLowerCase()}_hand_${handed[2]!.toLowerCase()}`;
   if (type === 'Quarterstaff' || type === 'Warstaff') return 'warstaff';
   if (type === 'Rune Dagger') return 'rune_dagger';
-  if (['TowerShield', 'Targe', 'CrestShield'].includes(type)) return 'shield';
+  if (['TowerShield', 'Targe', 'CrestShield'].includes(type.replaceAll(' ', ''))) return 'shield';
   if (type === 'Trap' || type === 'TrapTool') return 'trap';
   return type.toLowerCase().replace(/ /g, '_');
 }
@@ -48,6 +48,7 @@ export async function readBases(dir: string, game: GameId): Promise<Map<string, 
     for (const match of source.matchAll(/itemBases\["((?:[^"\\]|\\.)+)"\]\s*=\s*(\{[\s\S]*?\n\})/g)) {
       const base = parseLuaTable(match[2]!) as Lua;
       if (game === 'poe2' && base.type === 'Staff' && (base.tags?.warstaff || base.subType === 'Warstaff')) base.type = 'Quarterstaff';
+      if (game === 'poe2' && base.type === 'Quarterstaff') base.subType ??= 'Warstaff';
       if (game === 'poe2' && base.type === 'TrapTool') base.type = 'Trap';
       const name = typeof base.name === 'string' ? base.name : match[1]!.replace(/\\"/g, '"');
       result.set(name, base);
@@ -99,10 +100,11 @@ async function exportGame(game: GameId): Promise<void> {
   const payload = JSON.parse(await fs.readFile(baseFile, 'utf8')) as CompactBaseItemsPayload;
   for (const [name, base] of bases) {
     // The PoE 2 base contract also carries curated historical records, weapon
-    // stats and localization. Catalog sync only adds the intentional ring-mod
-    // semantics of Grasping Mail; the base-data pipeline owns all other fields.
+    // stats and localization. Preserve those fields while restoring the Warstaff
+    // subtype and the ring-mod semantics of Grasping Mail.
     if (game === 'poe2') {
       const existing = payload.bases[name];
+      if (existing && base.type === 'Quarterstaff') existing.st = base.subType;
       if (existing && base.implicit?.includes('Can roll Ring Modifiers')) {
         existing.g = sorted([...(existing.g ?? []), 'ring', 'genesis_tree_caster', 'genesis_tree_minion']);
       }

@@ -18,6 +18,7 @@ export const POE2_RENAMED_BASES_1_0: Readonly<Record<string, string>> = {
   'Runemastered Armoured Vest': 'Runemastered Adorned Coat',
   'Runemastered Enlightened Robe': 'Runemastered Arcane Raiment',
   'Runemastered Plated Raiment': "Runemastered Scholar's Raiment",
+  'Runemastered Torment Jacket': 'Runemastered Reckoner Jacket',
   'Slayer Armour': 'Overclad Armour',
   'Torment Jacket': 'Reckoner Jacket',
   // Boots
@@ -49,7 +50,7 @@ const RENAMED_BASE_LOWER_MAP: ReadonlyMap<string, string> = new Map(
 
 /**
  * Resolves a pre-1.0 PoE 2 base name to its canonical 1.0 name, returning the original name
- * unchanged if it is not one of the 29 renamed bases.
+ * unchanged when no mapping exists.
  */
 export function resolvePoe2RenamedBaseName(name: string): string {
   const trimmed = name.trim();
@@ -57,7 +58,7 @@ export function resolvePoe2RenamedBaseName(name: string): string {
   return POE2_RENAMED_BASES_1_0[trimmed] ?? RENAMED_BASE_LOWER_MAP.get(trimmed.toLowerCase()) ?? trimmed;
 }
 
-/** Returns true when `name` is one of the 29 pre-1.0 PoE 2 base names renamed in 1.0. */
+/** Returns true when `name` is a pre-1.0 PoE 2 base name renamed in 1.0. */
 export function isPoe2RenamedOldBase(name: string): boolean {
   const trimmed = name.trim();
   if (!trimmed) return false;

@@ -232,16 +232,27 @@ export function enrichExportedUniques(
   return { enrichedUniques, zhUniqueHits };
 }
 
+export function luaExportTargets(game: 'poe1' | 'poe2', cacheDir: string, publicDir: string) {
+  // PoE 2 Lua bases are keyed by metadata ID and contain only raw combat
+  // stats. The display-name catalog also owns translations, historical
+  // variants, crafting tags, requirements and sockets. Never promote the
+  // raw map over that catalog, even temporarily during a failed export.
+  return {
+    bases: game === 'poe2' ? path.join(cacheDir, 'poe2-bases-lua.json') : path.join(publicDir, 'poe1-bases.json'),
+    gems: path.join(cacheDir, `${game}-gems-lua.json`),
+    uniques: path.join(cacheDir, `${game}-uniques-lua.json`),
+    ...(game === 'poe1' ? { clusters: path.join(publicDir, 'poe1-clusters.json') } : {}),
+  };
+}
+
 async function runGameExport(game: 'poe1' | 'poe2') {
   const upstreamSrc = path.join(
     CACHE_DIR,
     game === 'poe1' ? 'upstream-pob/src' : 'upstream-pob2/src',
   );
-  const outBases = path.join(PUBLIC_DATA_DIR, `${game}-bases.json`);
-  const tmpGems = path.join(CACHE_DIR, `${game}-gems-lua.json`);
-  const tmpUniques = path.join(CACHE_DIR, `${game}-uniques-lua.json`);
+  const targetPaths = luaExportTargets(game, CACHE_DIR, PUBLIC_DATA_DIR);
+  const { bases: outBases, gems: tmpGems, uniques: tmpUniques, clusters: outClusters } = targetPaths;
   const outUniques = path.join(PUBLIC_DATA_DIR, `${game}-uniques.json`);
-  const outClusters = game === 'poe1' ? path.join(PUBLIC_DATA_DIR, 'poe1-clusters.json') : '';
 
   // Never replace a curated file with a partial raw export on a read failure.
   let previous = new Map<string, CompactUniqueEntry>();
@@ -263,12 +274,7 @@ async function runGameExport(game: 'poe1' | 'poe2') {
     luaScript: EXPORT_LUA,
     upstreamSrc,
     clibsDir: CLIBS_DIR,
-    targetPaths: {
-      bases: outBases,
-      gems: tmpGems,
-      uniques: tmpUniques,
-      ...(outClusters ? { clusters: outClusters } : {}),
-    },
+    targetPaths,
     validation: { requireExactGemKeyCount: true },
   });
   for (const line of stdout.split('\n')) {

@@ -7,9 +7,11 @@ import {
 } from '@webpob/data';
 import {
   applyCraftAction, buildCraftDataContext, createBlankCraftingItem, createUniqueCraftingItem,
+  getActiveItemTags, inferSlotTypeFromItemClass, resolveDesecrationTargetGroup, resolveEssenceModIdForItem, resolveRecombBaseCategory,
   exportCraftingItemToCore, getApplicableCraftRunes, getReplacementCraftRunes, importCoreItemToCrafting, previewRecombine,
   validateCraftAction, type CraftActionPayload, type CraftDataContext, type CraftingItemState,
 } from '../index.js';
+import { standardSocketMax } from './uniqueCraft.js';
 
 let ctx: CraftDataContext;
 beforeAll(() => {
@@ -97,6 +99,38 @@ describe('Live edits to equipped simulator items', () => {
     const locked = craft(craft(createBlankCraftingItem('Warmonger Bow', ctx), punch), socket('Passion of Aldur'));
     const bow = exportCraftingItemToCore(locked);
     expect(importCoreItemToCrafting({ ...bow, runes: ['Iron Rune'] }, ctx).lockedRunes).toBeUndefined();
+  });
+});
+
+describe('Weapon and shield crafting categories', () => {
+  it.each([['Basket Trap', 'Trap'], ['Wildwood Talisman', 'Talisman']] as const)(
+    'allows two ordinary sockets on %s and up to two more from corruption', (base, type) => {
+      expect(standardSocketMax(base, type)).toBe(2);
+      const item = craft(createBlankCraftingItem(base, ctx), punch);
+      expect(item.socketCount).toBe(2);
+      expect(craft(item, vaal).socketCount).toBe(3);
+      expect(craft(item, twice).socketCount).toBe(4);
+    },
+  );
+
+  it.each([
+    ['Shield', 'TowerShield', 'SHIELD (STR)'],
+    ['Tower Shield', 'TowerShield', 'SHIELD (STR)'],
+    ['Targe', 'Targe', 'SHIELD (STR/DEX)'],
+    ['Crest Shield', 'CrestShield', 'SHIELD (STR/INT)'],
+    ['Buckler', 'Buckler', 'BUCKLER'],
+    ['Quarterstaff', 'Warstaff', 'WARSTAFF'],
+  ] as const)('routes %s without relying on legacy subtype fields', (itemClass, key, category) => {
+    const staff = itemClass === 'Quarterstaff';
+    const item = { ...createBlankCraftingItem('Synthetic', ctx), itemClass,
+      subType: itemClass === 'Shield' ? 'Armour' : undefined };
+    const essence = { id: 'Test', en: 'Test', lv: 1, type: 'Test', mods: { [key]: 'TestMod' } };
+    expect(standardSocketMax(item.baseName, itemClass)).toBe(staff ? 2 : 1);
+    expect(inferSlotTypeFromItemClass(itemClass)).toBe(staff ? 'Weapon 1' : 'Weapon 2');
+    expect(resolveEssenceModIdForItem(essence, itemClass, item.subType)).toBe('TestMod');
+    expect(resolveDesecrationTargetGroup(itemClass)).toBe(staff ? 'weapon' : 'armour');
+    expect(resolveRecombBaseCategory(item, ctx)).toBe(category);
+    expect(getActiveItemTags(item, ctx)).toContain(staff ? 'warstaff' : 'shield');
   });
 });
 

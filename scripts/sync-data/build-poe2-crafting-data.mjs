@@ -368,6 +368,9 @@ function resolveDefaultRuneSockets(itemClass, implicitText) {
       'Crossbow',
       'Staff',
       'Warstaff',
+      'Quarterstaff',
+      'Trap',
+      'TrapTool',
       'Two Hand Mace',
       'Two Hand Sword',
       'Two Hand Axe',
@@ -383,6 +386,9 @@ function resolveDefaultRuneSockets(itemClass, implicitText) {
       'Boots',
       'Shield',
       'Buckler',
+      'Targe',
+      'Crest Shield',
+      'Tower Shield',
       'Focus',
       'One Hand Mace',
       'One Hand Sword',
@@ -1651,8 +1657,8 @@ function main() {
   const originalViewerFields = Object.fromEntries(Object.entries(basesPayload.bases).map(([name, base]) =>
     [name, Object.fromEntries(['w', 'we', 'a', 'i', 'r', 'zh'].filter(key => key in base).map(key => [key, base[key]]))]));
   const baseLabels = () => Object.fromEntries(Object.entries(basesPayload.bases).map(([name, base]) => [name, base.zh]));
-  const expectedLabelsHash = '2a41724335bc077602179b79e0f9c41f28674a16be45cdea3f7a80b5fe3a065b';
-  if (Object.keys(basesPayload.bases).length !== 1831 || sha256(baseLabels()) !== expectedLabelsHash) throw new Error('Input base contract or official Chinese labels changed');
+  const expectedLabelsHash = '5208ca79cc863b5d4f8ce784a95802cca9f1d2e8d9f79842a1b147d121f23294';
+  if (Object.keys(basesPayload.bases).length !== 1859 || sha256(baseLabels()) !== expectedLabelsHash) throw new Error('Input base contract or official Chinese labels changed');
   const itemModsPayload = { game: 'poe2', schemaVersion: 2, source: 'upstream-pob2-1.0+trade2+tencent-cn-1.0+ggg-cdn-1.0.0.1', generatedAt: '', counts: {}, mods: [], essences: [] };
   const previousCraftMeta = loadJsonIfExists(craftMetaJsonPath);
   const twOverlay = loadJsonIfExists(twOverlayPath);
@@ -1674,7 +1680,8 @@ function main() {
   for (const [baseName, tbl] of Object.entries(luaBases)) {
     const rawType = typeof tbl.map.type === 'string' ? tbl.map.type : '';
     if (!rawType || rawType === 'Fishing Rod') continue;
-    const subType = typeof tbl.map.subType === 'string' ? tbl.map.subType : undefined;
+    const subType = typeof tbl.map.subType === 'string' ? tbl.map.subType
+      : rawType === 'Quarterstaff' ? 'Warstaff' : undefined;
     const tags = isLuaTable(tbl.map.tags)
       ? Object.entries(tbl.map.tags.map)
           .filter(([k, v]) => v === true && k !== 'default')

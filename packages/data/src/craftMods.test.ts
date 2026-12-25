@@ -165,7 +165,7 @@ describe('upstream craft contracts', () => {
 
   it.each(['Bow', 'Crossbow', 'Trap'] as const)('keeps every PoE2 %s ranged and free of melee-only families', type => {
     const bases = Object.entries(contracts.poe2.bases.bases).filter(([, base]) => base.t === type);
-    expect(bases).toHaveLength(type === 'Bow' ? 36 : type === 'Crossbow' ? 38 : 22);
+    expect(bases).toHaveLength(type === 'Bow' ? 36 : type === 'Crossbow' ? 39 : 22);
     const expectedLevel = type === 'Bow' ? '+4 to Level of all Projectile Skills'
       : type === 'Crossbow' ? '+5 to Level of all Projectile Skills' : '+5 to Level of all Trap Skills';
     for (const [name, base] of bases) {
@@ -236,8 +236,8 @@ describe('upstream craft contracts', () => {
   ] as const)('restores the defence prefixes of %s', (name, slot, tag, expectedGroups) => {
     expect(getBaseItemStats(name, 0, 'poe2')?.craftTags).toContain(tag);
     expect(query('poe2', slot, name, 'base', 'prefix').map(f => f.group)).toEqual(expect.arrayContaining([...expectedGroups]));
-    expect(contracts.poe2.bases.count).toBe(1838);
-    expect(Object.keys(contracts.poe2.bases.bases)).toHaveLength(1838);
+    expect(contracts.poe2.bases.count).toBe(1859);
+    expect(Object.keys(contracts.poe2.bases.bases)).toHaveLength(1859);
   });
 
   it('uses PoE2 1.0 Focus, Gloves and Quiver eligibility for every shipped base', () => {

@@ -2,6 +2,7 @@ import {
   isCraftedModLine,
   isDesecratedModLine,
   isFracturedModLine,
+  isShieldItemType,
   stripItemModTags,
   type EquipmentSlotId,
   type Item,
@@ -99,6 +100,7 @@ export function inferSlotTypeFromItemClass(
   itemClass: string,
   baseName?: string,
 ): EquipmentSlotId | 'Any' {
+  if (isShieldItemType(itemClass)) return 'Weapon 2';
   switch (itemClass) {
     case 'Helmet':
       return 'Helmet';
@@ -114,8 +116,6 @@ export function inferSlotTypeFromItemClass(
       return 'Ring 1';
     case 'Belt':
       return 'Belt';
-    case 'Shield':
-    case 'Buckler':
     case 'Focus':
     case 'Quiver':
       return 'Weapon 2';

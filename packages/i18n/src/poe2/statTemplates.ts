@@ -1263,6 +1263,14 @@ const templates: StatTemplate[] = [
     '以此武器所造成的擊中會穿刺冰凍敵人{0}次',
   ],
   ['Freezes targets with Opening Blows', '起手重击会冻结目标', '起手打擊目標時造成冰凍'],
+  [
+    'Freezes targets with Opening Blows, no more than once per enemy',
+    '起手打击会冻结目标，每个敌人最多一次',
+    '起手打擊目標時造成冰凍，每個敵人最多一次',
+    '起手重击会冻结目标，每个敌人最多一次',
+  ],
+  ['Cannot be used more than once per second', '每秒最多使用一次', '每秒最多使用一次', '每秒只能使用一次'],
+  ['Skills which Throw Traps have +{0} Cooldown Use', '陷阱投掷技能 +{0} 冷却时间次数', '陷阱投擲技能 +{0} 冷卻時間次數'],
   ['{0}% less Freeze Duration on Enemies', '敌人被冻结的持续时间总降 {0}%', '{0}%更少作用於敵人的冰凍持續時間'],
 
   // Flasks

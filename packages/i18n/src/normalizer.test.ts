@@ -196,7 +196,7 @@ describe('PoE 2 1.0 rune and keystone localization', () => {
   const lines = names.flatMap(name => Object.values(runes[name] as Record<string, { lines: string[]; bonded: string[] }>)
     .flatMap(entry => [...entry.lines, ...entry.bonded]));
 
-  it.each([false, true])('localizes all 53 rune slot entries (39 unique) with official templates registered=%s', async registered => {
+  it.each([false, true])('localizes all 57 rune slot entries (39 unique) with official templates registered=%s', async registered => {
     vi.resetModules();
     vi.doMock('./officialItemTemplatesSource.js', () => ({ INITIAL_OFFICIAL_ITEM_TEMPLATES: [] }));
     try {
@@ -204,7 +204,7 @@ describe('PoE 2 1.0 rune and keystone localization', () => {
       expect(normalizer.hasOfficialItemTemplatesLoaded()).toBe(false);
       if (registered) normalizer.registerOfficialItemTemplates(JSON.parse(fs.readFileSync(
         path.resolve(process.cwd(), 'apps/web/public/data/i18n-item-templates.json'), 'utf8')));
-      expect(lines).toHaveLength(53);
+      expect(lines).toHaveLength(57);
       expect(new Set(lines).size).toBe(39);
       for (const line of lines) for (const locale of ['zh-CN', 'zh-TW'] as const) {
         const translated = normalizer.localizeStatLine(line, locale);

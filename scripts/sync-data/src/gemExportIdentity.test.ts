@@ -7,7 +7,8 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { instantiateUniqueItem, type CompactUniquesPayload } from '@webpob/data';
-import { enrichExportedUniques, indexPreviousUniques, type RawLuaUniqueEntry } from './exportFromLua.js';
+import { enrichExportedUniques, indexPreviousUniques, luaExportTargets, type RawLuaUniqueEntry } from './exportFromLua.js';
+import { readBases } from './exportCraftMods.js';
 import { indexExportedLuaGems, resolveExportedLuaGemRecord } from './gemExportIdentity.js';
 import { POE2_TARGET_UPSTREAM_COMMIT, resolveLuaCacheDir, runProtectedLuaExport } from './exportGuard.js';
 
@@ -15,7 +16,7 @@ const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const CACHE = resolveLuaCacheDir(ROOT);
 const POE2_UNIQUES_FILE = path.join(ROOT, 'apps/web/public/data/poe2-uniques.json');
-const POE2_UNIQUES_1_0 = 'f32fc1ec237a09fa211ac66f80061526768e5fc0';
+const POE2_UNIQUES_1_0 = 'cce19dded62c037ef570ebbcb7080dc18adb83cb';
 const normal = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemLightningBolt', grantedEffectId: 'LightningBoltPlayer', ct: 0.85 };
 const breach = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemUniqueBreachLightningBolt', grantedEffectId: 'UniqueBreachLightningBoltPlayer', ct: 0.85, cd: 0.5 };
 const spark = { en: 'Spark', gemId: 'SkillGemSpark', grantedEffectId: 'SparkPlayer' };
@@ -83,6 +84,11 @@ describe('Lua export skill identity', () => {
 });
 
 describe('PoE 2 unique catalog enrichment', () => {
+  it('isolates raw metadata-keyed bases from the enriched viewer catalog', () => {
+    expect(luaExportTargets('poe2', 'cache', 'public').bases).toBe(path.join('cache', 'poe2-bases-lua.json'));
+    expect(luaExportTargets('poe1', 'cache', 'public').bases).toBe(path.join('public', 'poe1-bases.json'));
+  });
+
   it('preserves every base, variant, jewel restriction, locale hint and generated item offline', async () => {
     const { uniques } = JSON.parse(await fs.readFile(POE2_UNIQUES_FILE, 'utf8')) as CompactUniquesPayload;
     const special = new Set([
@@ -159,7 +165,11 @@ describe.skipIf(!existsSync(CACHE))('real LuaJIT deterministic skill identity', 
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-unique-identity-'));
     try {
       await archivePoe2(dir, POE2_UNIQUES_1_0);
-      const targetPaths = { bases: path.join(dir, 'bases.json'), gems: path.join(dir, 'gems.json'), uniques: path.join(dir, 'uniques.json') };
+      const targetPaths = luaExportTargets('poe2', path.join(dir, 'cache'), path.join(dir, 'public'));
+      const bases = await readBases(path.join(dir, 'src/Data'), 'poe2');
+      expect(bases.get('Wrapped Quarterstaff')).toMatchObject({ type: 'Quarterstaff', subType: 'Warstaff' });
+      expect(bases.get('Basket Trap')).toMatchObject({ type: 'Trap', socketLimit: 4 });
+      expect(bases.get('Runemastered Deified Crest Shield')).toMatchObject({ type: 'Crest Shield', subType: 'Armour/Energy Shield' });
       await runProtectedLuaExport({
         game: 'poe2', luajitBin: path.join(CACHE, 'luajit-src/src/luajit'),
         luaScript: path.join(ROOT, 'scripts/sync-data/lua/export_pob_data.lua'),

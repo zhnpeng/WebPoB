@@ -5957,7 +5957,6 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ['Physical Damage from Hits also Contributes to Shock Chance', '击中造成的物理伤害也会作用于感电几率', '擊中的物理傷害也會貢獻至感電機率'],
   ['+{0} base number of crossbow bolts', '基础战弩弩箭数量 +{0}', '基礎十字弓弩箭數量 +{0}'],
   ['+{0} to Trap Limit', '陷阱上限 +{0}', '陷阱上限 +{0}'],
-  ['Skills which Throw Traps have +{0} Cooldown Use', '陷阱投掷技能 +{0} 冷却时间次数', '陷阱投擲技能 +{0} 冷卻時間次數'],
   ['{0}% increased Hazard Area of Effect', '危害效果范围提高 {0}%', '危險增加 {0}% 範圍效果'],
   ['{0}% increased Hazard Immobilisation buildup', '危害的不可移动积蓄提高 {0}%', '增加 {0}% 危險的禁錮累積'],
   ['{0}% increased Immobilisation Buildup with Ambushing Skills', '伏击技能的不可移动积蓄提高 {0}%', '伏擊技能的定身積蓄增加 {0}%'],

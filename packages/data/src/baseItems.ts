@@ -1,4 +1,4 @@
-import type { ArmourBaseStats, EquipmentSlotId, GameId, WeaponBaseStats } from '@webpob/core';
+import { isShieldItemType, type ArmourBaseStats, type EquipmentSlotId, type GameId, type WeaponBaseStats } from '@webpob/core';
 import { POE2_RENAMED_BASES_1_0, resolvePoe2RenamedBaseName } from './poe2RenamedBases.js';
 import { toSimplifiedZh } from '@webpob/i18n';
 import { getLocaleOverlay } from './localeOverlay.js';
@@ -520,7 +520,7 @@ const POE2_OFFICIAL_CN_BASE_NAMES: Readonly<Record<string, string>> = {
   "Runemastered Adorned Coat": "符文师匠华丽外套",
   "Runemastered Scholar's Raiment": "符文师匠学者法衣",
   "Runemastered Arcane Raiment": "符文师匠秘法之衣",
-  "Runemastered Torment Jacket": "符文师匠磨难外衣",
+  "Runemastered Reckoner Jacket": "符文师匠清算外衣",
   "Runemastered Plumed Cap": "符文师匠羽饰便帽",
   "Runemastered Buckled Wraps": "符文师匠扣带裹手",
   "Runemastered Studded Boots": "符文师匠镶钉长靴",
@@ -827,7 +827,11 @@ export const POE2_CN_BASE_ALIASES: Readonly<Record<string, string>> = {
   "符炼饰装大衣": "Runemastered Adorned Coat",
   "符炼学士法衣": "Runemastered Scholar's Raiment",
   "符炼奥术之衣": "Runemastered Arcane Raiment",
-  "符炼苦难外衣": "Runemastered Torment Jacket",
+  "符文师匠磨难外衣": "Runemastered Reckoner Jacket",
+  "符炼苦难外衣": "Runemastered Reckoner Jacket",
+  "符煉苦難外衣": "Runemastered Reckoner Jacket",
+  "符炼制裁者外衣": "Runemastered Reckoner Jacket",
+  "符煉制裁者外衣": "Runemastered Reckoner Jacket",
   "符炼羽毛便帽": "Runemastered Plumed Cap",
   "符炼带扣裹手": "Runemastered Buckled Wraps",
   "符炼铆钉长靴": "Runemastered Studded Boots",
@@ -1193,7 +1197,7 @@ const LOCALIZED_ITEM_CLASS_TO_CANONICAL: Readonly<Record<string, string>> = {
 
 /** Looks up a Simplified Chinese base name from loaded base contracts and curated aliases. */
 export function lookupBaseNameZh(enBaseName: string, game: GameId): string | undefined {
-  const trimmed = enBaseName.trim();
+  const trimmed = game === 'poe2' ? resolvePoe2RenamedBaseName(enBaseName) : enBaseName.trim();
   if (!trimmed) return undefined;
   const aliases = game === 'poe2' ? POE2_EN_TO_CN_BASE_ALIASES : POE1_EN_TO_CN_BASE_ALIASES;
   const direct = (raw: string): string | undefined => {
@@ -1623,7 +1627,8 @@ export function baseMatchesEquipmentSlot(
   const tags = entry.craftTags ?? [];
   const type = entry.itemType;
   if (slot.startsWith("Prospero's Coin ")) return type === "Prospero's Coin";
-  const offhand = ['Shield', 'Buckler', 'Focus', 'Quiver'].includes(type ?? '') || tags.some(t => ['shield', 'buckler', 'focus', 'quiver'].includes(t));
+  const offhand = isShieldItemType(type) || type === 'Focus' || type === 'Quiver'
+    || tags.some(t => ['shield', 'buckler', 'focus', 'quiver'].includes(t));
   const weaponType = /^(?:Wand|Staff|Quarterstaff|Warstaff|Bow|Crossbow|Spear|Sceptre|Talisman|Flail|Trap|(?:One|Two) Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword|Dagger|Rune Dagger|Claw)$/.test(type ?? '');
   const weapon = !offhand && (weaponType || Boolean(entry.weapon) || tags.some(t => ['weapon', 'wand', 'staff', 'sceptre', 'warstaff'].includes(t)));
   if (slot === 'Weapon 1' || slot === 'Weapon 1 Swap' || slot === 'Weapon 1 Set 3') return weapon;

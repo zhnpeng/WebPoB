@@ -53,8 +53,8 @@ export function standardSocketMax(name: string, cls: string, base?: BaseItemStat
   if (/^(Ring|Belt|Amulet|Quiver|Jewel|Charm|.*Flask)$/.test(cls)) return 0;
   if (/Exceptional/i.test(name) || base?.tags?.includes('exceptional')) return 3;
   if (/Sword/.test(cls) && base?.jewelSocketLimit) return 1;
-  if (/^(Body Armour|Two Hand .*|Bow|Crossbow|Quarterstaff|Warstaff|Staff)$/.test(cls) || base?.weapon?.twoHanded) return 2;
-  if (/^(One Hand .*|Claw|Dagger|Spear|Flail|Trap|Talisman|Wand|Sceptre|Helmet|Gloves|Boots|Shield|Buckler|Focus)$/.test(cls)
+  if (/^(Body Armour|Two Hand .*|Bow|Crossbow|Quarterstaff|Warstaff|Staff|Trap|Talisman)$/.test(cls) || base?.weapon?.twoHanded) return 2;
+  if (/^(One Hand .*|Claw|Dagger|Spear|Flail|Wand|Sceptre|Helmet|Gloves|Boots|Shield|Buckler|Targe|Crest Shield|Tower Shield|Focus)$/.test(cls)
       || base?.weapon) return 1;
   return 0;
 }

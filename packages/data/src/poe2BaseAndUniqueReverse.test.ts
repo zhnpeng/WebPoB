@@ -28,13 +28,13 @@ describe('locale-aware base reverse indexing', () => {
         expect(resolveBaseItemName(alias, 'poe2'), alias).toBe(canonical);
       }
     }
-    expect(resolveBaseItemName('Sturdy Runemastered Torment Jacket of the Fox', 'poe2')).toBe('Runemastered Torment Jacket');
+    expect(resolveBaseItemName('Sturdy Runemastered Torment Jacket of the Fox', 'poe2')).toBe('Runemastered Reckoner Jacket');
     expect(bases.bases['Reckoner Jacket']?.a).toEqual([0, 234, 72, 0]);
     expect(bases.bases['Adorned Coat']?.a).toEqual([0, 451, 0, 0]);
     expect(bases.bases["Scholar's Raiment"]?.a).toEqual([0, 0, 126, 0]);
     expect(bases.bases['Aeonic Quarterstaff']?.w).toEqual([49, 82, 1.3, 10, 'Quarterstaff', 1]);
     expect(bases.bases['Bladed Spear']?.w).toEqual([33, 62, 1.5, 5, 'Spear', 0]);
-    expect(bases.bases['Runemastered Torment Jacket']?.a).toEqual([0, 223, 68, 0, 150]);
+    expect(bases.bases['Runemastered Reckoner Jacket']?.a).toEqual([0, 223, 68, 0, 150]);
     expect(bases.bases['Regalia Longsword']?.w).toEqual([63, 104, 1.25, 5, 'Sword', 1]);
     expect(bases.bases['Runeforged Lavish Crown']?.a).toEqual([151, 0, 43, 0, 63]);
     expect(bases.bases['Wooden Club']?.w).toEqual([6, 10, 1.45, 5, 'Mace', 0]);

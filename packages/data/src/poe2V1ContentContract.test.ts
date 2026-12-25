@@ -172,7 +172,7 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes PoE 2 1.0 Swords, Daggers, and Trap Tools with 100% zh-CN coverage and slot equippability', () => {
     registerBaseItems(basesPayload);
-    expect(Object.keys(basesPayload.bases).length).toBe(1838);
+    expect(Object.keys(basesPayload.bases).length).toBe(1859);
 
     const checks: Array<[string, string, 'Weapon 1' | 'Weapon 2']> = [
       ['Kopis', 'One Hand Sword', 'Weapon 1'],
@@ -220,17 +220,17 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     }
   });
 
-  it('uses four shield subtypes and no obsolete composite rune slots', () => {
+  it('keeps generic shield augments distinct from the four shield subtypes', () => {
     const contract = runesPayload as {
       runes: Record<string, Record<string, { lines?: string[]; bonded?: string[] }>>;
       slotResolution: { specificOverrides: Record<string, string> };
     };
-    const obsolete = ['shield', 'buckler or targe', 'non-parrying shields', 'martial weapon wand or staff'];
+    const obsolete = ['buckler or targe', 'non-parrying shields', 'martial weapon wand or staff'];
     for (const [name, slots] of Object.entries(contract.runes)) {
       for (const key of obsolete) expect(Object.keys(slots), name).not.toContain(key);
     }
     const silk = contract.runes['Idol of Silk']!;
-    for (const key of ['buckler', 'targe', 'crest shield', 'tower shield']) {
+    for (const key of ['buckler', 'targe', 'crest shield', 'tower shield', 'shield']) {
       expect(silk[key]?.lines, key).toEqual(['15% increased Block chance while your Companion is in your Presence']);
       expect(silk[key]?.bonded, key).toEqual(key === 'buckler'
         ? ['+3% to maximum Block chance', '30% increased Parry Range']

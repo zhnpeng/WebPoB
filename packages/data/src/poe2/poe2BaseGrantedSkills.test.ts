@@ -21,7 +21,7 @@ const trapImplicits: Record<string, string> = {
   "Snare Trap": "Grants Skill: Shrapnel Trap\\nSnares targets Hit",
   "Lead Trap": "Grants Skill: Shrapnel Trap\\nTrap Rearm time is 4 seconds\\nTraps have 100% Surpassing Chance to Rearm",
   "Medallion Trap": "Grants Skill: Shrapnel Trap",
-  "Clockwork Trap": "Grants Skill: Shrapnel Trap\\nSkills which Throw Traps have +1 Cooldown Use",
+  "Clockwork Trap": "Grants Skill: Shrapnel Trap\\nSkills which Throw Traps have +1 Cooldown use",
   "Refined Trap": "Grants Skill: Shrapnel Trap\\n+1 to Trap Limit",
   "Jaw Trap": "Grants Skill: Shrapnel Trap\\nPhysical Damage is Pinning",
   "Amphora Trap": "Grants Skill: Shrapnel Trap\\nGrants Skill: Level (1-20) Release Toxins",
@@ -30,7 +30,7 @@ const trapImplicits: Record<string, string> = {
   "Voltaic Trap": "Grants Skill: Shrapnel Trap\\nGrants Skill: Level (1-20) Conduit",
   "Hook Trap": "Grants Skill: Shrapnel Trap\\nSnares targets Hit",
   "Heavy Trap": "Grants Skill: Shrapnel Trap\\nTrap Rearm time is 4 seconds\\nTraps have 100% Surpassing Chance to Rearm",
-  "Mechanised Trap": "Grants Skill: Shrapnel Trap\\nSkills which Throw Traps have +1 Cooldown Use",
+  "Mechanised Trap": "Grants Skill: Shrapnel Trap\\nSkills which Throw Traps have +1 Cooldown use",
   "Masterwork Trap": "Grants Skill: Shrapnel Trap\\n+1 to Trap Limit"
 };
 const swordImplicits: Record<string, string> = {
@@ -119,6 +119,7 @@ describe('PoE 2 innate base skill contract', () => {
     for (const [name, implicit] of Object.entries(trapImplicits)) {
       expect(payload.bases[name]!.i, name).toBe(implicit);
       expect(getBaseItemStats(name, 0, 'poe2')?.implicit, name).toBe(implicit);
+      expect(getBaseItemStats(name, 0, 'poe2')?.socketLimit, name).toBe(4);
       expect(implicit.split(/\\n|\n/), name).toContain('Grants Skill: Shrapnel Trap');
     }
   });
