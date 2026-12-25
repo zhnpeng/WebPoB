@@ -938,7 +938,7 @@ function matchPostPeelStructural(state: PeelState, source: string, game?: GameId
   );
   if (m) {
     const prefix = m[2] ? capFirst(m[2]) : '';
-    const hitInfix = prefix && m[3] ? 'Hit' : '';
+    const hitInfix = m[3] ? 'Hit' : '';
     return [
       emitScopedMod(`${prefix}${hitInfix}DamageTakenFromManaBeforeLife`, 'BASE', Number(m[1]), source, state),
     ];
