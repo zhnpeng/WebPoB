@@ -723,7 +723,16 @@ export function computeSkillResourceCosts(input: {
         activeLevelEntry?.skillData?.manaCostIsPerSecond ??
           activeDef.skillData?.manaCostIsPerSecond,
       ));
-  if (skillDb.flag('HasNoCost', flags, kwFlags)) {
+  // A missing native cost table cannot receive added costs (including Archmage).
+  // An explicit zero in a cost table is still a cost entry.
+  const noCostTable = build.game === 'poe2' && activeLevelEntry?.manaCost === undefined &&
+    (activeDef.manaCost === undefined || (activeDef.manaCost === 0 &&
+      // Older compact catalogs hydrate absent entries as zero even on native triggers.
+      (activeDef.skillTypes?.includes('InbuiltTrigger') || activeDef.skillTypes?.includes('Triggered')))) &&
+    !isPerSecondManaCost &&
+    !activeLevelEntry?.skillData?.wardCost && !activeDef.skillData?.wardCost &&
+    !skillDb.sum('BASE', 'WardCost', flags, kwFlags) && skillDb.override('BaseManaCostOverride', flags, kwFlags) === null;
+  if (noCostTable || skillDb.flag('HasNoCost', flags, kwFlags)) {
     return isPerSecondManaCost
       ? { manaCost: 0, manaPerSecond: 0, lifeCost: 0 }
       : { manaCost: 0, lifeCost: 0 };

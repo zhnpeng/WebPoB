@@ -62,6 +62,8 @@ const TWISTED_PACT_AMOUNT_BY_LEVEL = [
 ];
 
 const FALLBACK_SUPPORT_GRANTED_EFFECTS: Record<string, readonly string[]> = {
+  SupportLivingLightningPlayer: ['LivingLightningZapAttack', 'LivingLightningZapSpell'],
+  SupportLivingLightningPlayerTwo: ['LivingLightningZapAttackTwo', 'LivingLightningZapSpellTwo'],
   SupportSkitteringStonePlayer: ['TriggeredSkitteringStonePlayer'],
   SupportSkitteringStonePlayerTwo: ['TriggeredSkitteringStonePlayerTwo'],
   SupportBurstingPlaguePlayer: ['PlagueBurstPlayer'],
@@ -112,7 +114,31 @@ const skitteringStone: SupportEffectMetadata = {
   castTime: 1, cooldown: 0, duration: 20, baseCritChance: 0, triggerOnCrit: false, allowTriggered: true,
 };
 
+// Both tiers use the same level 1–40 tables from minion.lua. Only the minion limit changes.
+function livingBolt(attack: boolean): SupportEffectMetadata {
+  return {
+    customName: attack ? { en: 'Living Bolt (Attack)', zh: '活体电光（攻击）', zhTw: '活體電光（攻擊）' }
+      : { en: 'Living Bolt (Spell)', zh: '活体电光（法术）', zhTw: '活體電光（法術）' },
+    supportContext: attack ? 'attack' : 'spell',
+    skillTypes: [...(attack ? ['Attack', 'Melee', 'AttackInPlace'] : ['Spell']), 'Hit', 'Lightning', 'Chains',
+      'CannotTerrainChain', 'UsedByProxy', 'SkillGrantedBySupport', 'Cooldown'],
+    castTime: attack ? 1 : 2.5, cooldown: 0.25, baseCritChance: attack ? 0 : 9,
+    allowTriggered: true, triggerOnCrit: false,
+    skillData: { livingBolt: true, timeOverride: 0.14, hitTimeOverride: 0.14, showAverage: false },
+    compiledMods: [
+      { name: 'ChainCountMax', type: 'BASE', value: 3, flags: 0, keywordFlags: 0 },
+      ...(attack ? [{ name: 'SkillPhysicalDamageConvertToLightning', type: 'BASE' as const, value: 100, flags: 0, keywordFlags: 0 }] : []),
+    ],
+    ...(attack ? { attackMultipliers: [10,11,12,13,14,15,16,17,18,18,19,20,21,21,22,23,24,25,26,26,27,28,29,30,31,32,33,34,35,37,38,39,40,42,43,44,46,47,49,51] }
+      : { damageType: 'Lightning' as const, damageByLevel: [[1,2],[1,3],[1,4],[1,5],[1,7],[1,8],[1,10],[1,11],[1,14],[1,16],[1,18],[1,21],[1,24],[1,28],[2,32],[2,36],[2,41],[2,46],[3,52],[3,58],[3,66],[4,74],[4,83],[5,94],[6,105],[6,118],[7,133],[8,149],[9,167],[10,188],[11,211],[12,237],[14,267],[16,300],[18,337],[20,379],[22,427],[25,481],[29,543],[32,612]] }),
+  };
+}
+
 const SUPPORT_EFFECTS: Record<string, SupportEffectMetadata> = {
+  LivingLightningZapAttack: livingBolt(true),
+  LivingLightningZapAttackTwo: livingBolt(true),
+  LivingLightningZapSpell: livingBolt(false),
+  LivingLightningZapSpellTwo: livingBolt(false),
   TriggeredSkitteringStonePlayer: skitteringStone,
   TriggeredSkitteringStonePlayerTwo: skitteringStone,
   PlagueBurstPlayer: {
@@ -628,7 +654,7 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
       supportContext: metadata.supportContext, skillTypes: metadata.skillTypes,
       ...(metadata === skitteringStone ? { minionSkillTypes: [...SKITTERING_STONE.minionSkillTypes] } : {}),
       tags: metadata.skillTypes.map(type => type.toLowerCase()),
-      modFlags: flags, keywordFlags: 0, stats: [], compiledMods: metadata.compiledMods ?? [], manaCost: 0,
+      modFlags: flags, keywordFlags: 0, stats: [], compiledMods: metadata.compiledMods ?? [],
       castTime: metadata.castTime, cooldown: metadata.cooldown, baseCritChance: metadata.baseCritChance,
       ...levelScaling[20], levelScaling,
       skillData: { fromSupport: 1, triggered: 1, triggerOnCrit: Number(metadata.triggerOnCrit),
@@ -685,7 +711,11 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
         ? { ...active.inst, level: 1, quality: 0, fromItem: true } : active.inst, def: secondary });
     }
   }
-  const supports = resolved.filter(({ def }) => def.category === 'support');
+  // LivingLightning is one gem family. The higher tier supersedes all lower-tier grants.
+  const living = resolved.find(({ def }) => def.altIds?.includes('SupportLivingLightningPlayerTwo')) ??
+    resolved.find(({ def }) => def.altIds?.includes('SupportLivingLightningPlayer'));
+  const supports = resolved.filter(entry => entry.def.category === 'support' &&
+    (!entry.def.altIds?.some(id => /^SupportLivingLightningPlayer(?:Two)?$/.test(id)) || entry === living));
   // Include the gem's own secondary effects, but keep support-granted effects for pass 2.
   const activeEffects = out.filter(active => !active.supportInstanceId && !active.def.supportContext);
   for (const support of supports) {
@@ -697,6 +727,7 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
     for (const active of supported) (active.supportedBy ??= []).push(support.inst.instanceId);
     const contexts = { attack: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Attack)),
       spell: supported.some(({ def }) => Boolean(def.modFlags & ModFlag.Spell)) };
+    if (support === living && !supported.length) continue;
     const effects = resolvePoe2SupportGrantedEffects(support.def, lookup);
     const legacy = effects.length === 0 ? getPoe2SecondaryGrantedEffect(support.def, lookup) : undefined;
     if (supported.length === 0 && effects.some(def =>

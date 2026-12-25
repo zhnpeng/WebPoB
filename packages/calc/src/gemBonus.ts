@@ -3,6 +3,11 @@ import { KeywordFlag, ModFlag, type GemDefinition } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import type { ModDB } from './modDb.js';
 
+/** Item grants with level progression accept PoE 2 skill levels even without a public gem. */
+export function isSingleLevelSkill(def: GemDefinition & { maxLevel?: number }): boolean {
+  return (def.maxLevel ?? 1) <= 1 && Object.keys(def.levelScaling ?? {}).length === 0;
+}
+
 const KNOWN_GEM_FILTER_TOKENS = new Set([
   'all',
   'active',

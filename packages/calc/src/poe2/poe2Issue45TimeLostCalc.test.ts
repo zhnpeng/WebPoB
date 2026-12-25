@@ -73,8 +73,9 @@ describe('Issue #45 — Time-Lost Sapphire on the 1.0 tree', () => {
   ] as const)('adds ES to the final stun threshold via %s', (line, pct) => {
     const { defence } = calculateBuild(fixture([medium, line, small]).build);
     expect(defence.energyShield).toBeGreaterThan(1000);
-    // PercentStat rounds each allocated small passive's contribution up separately.
-    expect(defence.stunThreshold).toBe(defence.life + 2 * Math.ceil(defence.energyShield * pct / 100));
+    const extra = line === stun ? Math.floor(defence.energyShield * 2 * pct / 100)
+      : 2 * Math.ceil(defence.energyShield * pct / 100);
+    expect(defence.stunThreshold).toBe(defence.life + extra);
   });
 
   it.each([

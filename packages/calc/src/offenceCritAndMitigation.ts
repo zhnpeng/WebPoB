@@ -62,7 +62,7 @@ export interface OffenceCriticalHitInput {
   activeDef: GemDefinition;
   isUnarmedConcoction: boolean;
   isDualWield: boolean;
-  alternatingWeaponHit?: boolean;
+  separateWeaponHit?: boolean;
   offWeaponStats: WeaponBaseStats | undefined;
   weaponStats: WeaponBaseStats | undefined;
   isSpell: boolean;
@@ -883,7 +883,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
             : build.config.enemyLightningResist + curseLightRes,
       };
       const baseEnemyRes = allEnemyEle[dt];
-      const pen =
+      const cannotElePenIgnore = build.game === 'poe2' && skillDb.flag('CannotElePenIgnore', flags, kwFlags);
+      const pen = cannotElePenIgnore ? 0 :
         skillDb.sum('BASE', `${dt}Penetration`, flags, kwFlags) +
         skillDb.sum('BASE', 'ElementalPenetration', flags, kwFlags);
       enemyResistByType[dt] = Math.round(baseEnemyRes * 10) / 10;
@@ -892,24 +893,25 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         build.game === 'poe2'
           ? (skillDb.override('ElementalPenetrationMinimum', flags, kwFlags) ?? 0)
           : undefined;
-      const hitsIgnoreEleRes =
+      const hitsIgnoreEleRes = !cannotElePenIgnore && (
         skillDb.flag(`Ignore${dt}Resistance`, flags, kwFlags) ||
         skillDb.flag('IgnoreElementalResistances', flags, kwFlags) ||
         skillDb.flag('IgnoreElementalResistance', flags, kwFlags) ||
-        groupEnemyDb.flag(`SelfIgnore${dt}Resistance`, flags, kwFlags);
-      const critIgnoresEleRes =
+        groupEnemyDb.flag(`SelfIgnore${dt}Resistance`, flags, kwFlags));
+      const critIgnoresEleRes = !cannotElePenIgnore && (
         skillDb.flag('CritIgnoresEleRes', flags, kwFlags) ||
-        skillDb.flag(`CritIgnores${dt}Res`, flags, kwFlags);
-      const critIgnoresNonNegEleRes = skillDb.flag('CritIgnoresNonNegativeEleRes', flags, kwFlags);
-      const hitsIgnoreNonNegEleRes =
+        skillDb.flag(`CritIgnores${dt}Res`, flags, kwFlags));
+      const critIgnoresNonNegEleRes = !cannotElePenIgnore && skillDb.flag('CritIgnoresNonNegativeEleRes', flags, kwFlags);
+      const hitsIgnoreNonNegEleRes = !cannotElePenIgnore && !hasRakiata && !invertEleResChance && baseEnemyRes >= 0 && (
+        skillDb.flag('IgnoreNonNegativeEleRes', flags, kwFlags) ||
         skillDb.flag('HitsIgnoreNonNegativeEleResFrozen', flags, kwFlags) &&
         Boolean(build.config.rawInputs?.conditionEnemyFrozen || build.config.rawInputs?.conditionFrozen ||
-          skillDb.getEvalContext().conditions.EnemyFrozen || groupEnemyDb.getEvalContext().conditions.Frozen);
+          skillDb.getEvalContext().conditions.EnemyFrozen || groupEnemyDb.getEvalContext().conditions.Frozen));
       const effBaseEnemyRes = hitsIgnoreNonNegEleRes ? Math.min(0, baseEnemyRes) : baseEnemyRes;
-      const nonCritElePen = skillDb.sum('BASE', 'NonCritElePen', flags, kwFlags);
+      const nonCritElePen = cannotElePenIgnore ? 0 : skillDb.sum('BASE', 'NonCritElePen', flags, kwFlags);
       const critElePen = build.game === 'poe1' ? skillDb.sum('BASE', [`Crit${dt}Penetration`, 'CritElementalPenetration'], flags, kwFlags) : 0;
       let eleResMode: 'normal' | 'ignored' | 'crit_ignored' | 'inverted' | 'lowest' | 'highest' = 'normal';
-      if (hitsIgnoreEleRes) {
+      if (hitsIgnoreEleRes || hitsIgnoreNonNegEleRes) {
         enemyFactor = 1;
         eleResMode = 'ignored';
       } else if (hasRakiata || invertEleResChance > 0 || uniqueGearResult?.enemyResistLowestElement) {
@@ -960,7 +962,7 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
           enemyFactor = 1 - nonCritRes / 100;
         }
       }
-      const ignoreEleResChance = Math.min(
+      const ignoreEleResChance = cannotElePenIgnore ? 0 : Math.min(
         1,
         Math.max(0, skillDb.sum('BASE', `ChanceToIgnore${dt}Resistance`, flags, kwFlags) / 100),
       );
@@ -1059,8 +1061,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
         critMin: Math.round(rawMin) * critical, critMax: Math.round(rawMax) * critical,
       };
     }
-    const min = (input.alternatingWeaponHit ? Math.round(rawMin) : rawMin) * finalMult;
-    const max = (input.alternatingWeaponHit ? Math.round(rawMax) : rawMax) * finalMult;
+    const min = (input.separateWeaponHit ? Math.round(rawMin) : rawMin) * finalMult;
+    const max = (input.separateWeaponHit ? Math.round(rawMax) : rawMax) * finalMult;
     let average: number;
     if (typeLuckyChance > 0 && !hasUnluckyHits) {
       average = typeLuckyChance * ((min + 2 * max) / 3) + (1 - typeLuckyChance) * ((min + max) / 2);
@@ -1085,8 +1087,8 @@ export function computeOffenceCriticalHit(input: OffenceCriticalHitInput): Offen
     }
     // Retain the unrounded range for display until both hands have been averaged.
     damageByType[dt] = {
-      min: input.alternatingWeaponHit ? rawMin * finalMult : Math.round(min),
-      max: input.alternatingWeaponHit ? rawMax * finalMult : Math.round(max),
+      min: input.separateWeaponHit ? rawMin * finalMult : Math.round(min),
+      max: input.separateWeaponHit ? rawMax * finalMult : Math.round(max),
       average: Math.round(average * 100) / 100,
     };
     if (average > dominantDamageAvg) {

@@ -11,6 +11,7 @@ import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
  */
 import {
   getWeaponSlotsForSet,
+  isShieldItemType,
   ALL_WEAPON_SETS,
   ModFlag,
   type Build,
@@ -143,14 +144,15 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       const w2 = inputBuild.equipped[w2Slot] ? inputBuild.items[inputBuild.equipped[w2Slot]!] : undefined;
       const bn = (w1?.baseName ?? '').toLowerCase();
       const w1Stats = w1 ? (w1.weaponStats ?? getBaseItemStats(w1.baseName, 0, 'poe2')?.weapon) : undefined;
-      const w2Stats = w2 ? (w2.weaponStats ?? getBaseItemStats(w2.baseName, 0, 'poe2')?.weapon) : undefined;
+      const offHandBase = w2 && getBaseItemStats(w2.baseName, 0, 'poe2');
+      const w2Stats = w2?.weaponStats ?? offHandBase?.weapon;
       const wt = w1Stats?.weaponType;
       const isDualWieldSet = Boolean(w1Stats && w2Stats);
       const w2Shield = Boolean(
         w2 &&
           ((w2.armourStats?.blockChance ?? 0) > 0 ||
             /\b(?:shield|buckler|targe)\b/i.test(w2.baseName) ||
-            getBaseItemStats(w2.baseName, 0, 'poe2')?.itemType === 'Shield'),
+            isShieldItemType(offHandBase?.itemType)),
       );
       if (reqDualWieldOnly && !isDualWieldSet) return false;
       if (reqBothHands && !isDualWieldSet && !w1Stats?.twoHanded) return false;
@@ -169,7 +171,7 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       if (reqMaceOnly) {
         if (candidateWeapons?.length) {
           return candidateWeapons.some((t) =>
-            matchesPoe2WeaponType(t, { weaponStats: w1Stats, item: w1, usingShield: w2Shield }),
+            matchesPoe2WeaponType(t, { weaponStats: w1Stats, item: w1, usingShield: w2Shield, offHandBase }),
           );
         }
         return Boolean(wt === 'Mace' || /\b(?:mace|maul|club|hammer|greathammer)\b/i.test(bn));
@@ -177,7 +179,7 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       if (reqCrossbow) {
         if (isGrenadeMain && canUseGrenadesWithAnyMartialWeapon && candidateWeapons?.length) {
           return candidateWeapons.some((t) =>
-            matchesPoe2WeaponType(t, { weaponStats: w1Stats, item: w1, usingShield: w2Shield }),
+            matchesPoe2WeaponType(t, { weaponStats: w1Stats, item: w1, usingShield: w2Shield, offHandBase }),
           );
         }
         if (!(wt === 'Crossbow' || /\bcrossbow\b/i.test(bn))) return false;
@@ -192,7 +194,7 @@ export function calculateBuild(inputBuild: Build): CalcOutput {
       if (reqBow) return Boolean(wt === 'Bow' || /\bbow\b/i.test(bn));
       if (candidateWeapons?.length) {
         const mainOk = candidateWeapons.some((t) =>
-          matchesPoe2WeaponType(t, { weaponStats: w1Stats, item: w1, usingShield: w2Shield }),
+          matchesPoe2WeaponType(t, { weaponStats: w1Stats, item: w1, usingShield: w2Shield, offHandBase }),
         );
         if (!mainOk) return false;
         return true;

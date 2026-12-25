@@ -731,8 +731,7 @@ function extractExtraSoulCoreSlotKeys(item: Item): string[] {
       /^This item gains bonuses from Socketed Soul Cores as though it (?:was|were) also (?:a |an )?(.+)$/i,
     );
     if (!m) continue;
-    const rawKey = m[1]!.trim().toLowerCase();
-    const key = rawKey === 'shield' ? 'targe' : rawKey;
+    const key = m[1]!.trim().toLowerCase();
     if (key && !seen.has(key)) {
       seen.add(key);
       out.push(key);
@@ -880,7 +879,8 @@ function resolveDatasetRuneCandidateKeys(
     if (impersonated === 'martial weapon') {
       return ['weapon'];
     }
-    if (['shield', 'buckler', 'targe', 'crest shield', 'tower shield'].includes(impersonated)) {
+    if (impersonated === 'shield') return ['shield', 'armour'];
+    if (['buckler', 'targe', 'crest shield', 'tower shield'].includes(impersonated)) {
       return [...new Set([resolveShieldRuneKey(impersonated, undefined, undefined), 'shield', 'armour'])];
     }
     if (impersonated === 'wand' || impersonated === 'staff') {
@@ -964,7 +964,7 @@ function collectMatchingDatasetRuneSubEntries(
   let hasBonded = false;
   for (const k of candidateKeys) {
     if (seenKeys.has(k)) continue;
-    const sub = dsEntry.slots[k];
+    const sub = dsEntry.slots[k] ?? (k === 'shield' && candidateKeys[0] === 'shield' ? dsEntry.slots['tower shield'] : undefined);
     if (!sub || seenObjs.has(sub)) continue;
     const subHasLines = Array.isArray(sub.lines) && sub.lines.length > 0;
     const subHasBonded = Array.isArray(sub.bonded) && sub.bonded.length > 0;
@@ -996,8 +996,8 @@ function collectMatchingDatasetRuneSubEntries(
     if (subHasBonded) hasBonded = true;
   }
   for (const scKey of extraSoulCoreKeys) {
-    if (seenKeys.has(scKey)) continue;
-    const sub = dsEntry.slots[scKey];
+    if (seenKeys.has(scKey) || candidateKeys.includes(scKey)) continue;
+    const sub = dsEntry.slots[scKey] ?? (scKey === 'shield' ? dsEntry.slots['tower shield'] : undefined);
     if (sub && sub.type === 'SoulCore' && !seenObjs.has(sub)) {
       seenKeys.add(scKey);
       seenObjs.add(sub);

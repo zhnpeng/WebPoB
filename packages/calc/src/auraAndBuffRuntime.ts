@@ -1,3 +1,4 @@
+import { parseItemCurse, type ItemCurse } from './poe2/itemCurses.js';
 import { ezomyteCurseMultiplier } from './poe2/bannerSupports.js';
 import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { refreshPoe2ItemRunesFromDataset } from './poe2/poe2RuneRuntime.js';
@@ -32,7 +33,7 @@ import {
   evaluatePoe2MagebloodLegacies,
   scaleModLineByMultiplier,
 } from './equipmentAndFlasks.js';
-import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
+import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
@@ -881,7 +882,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   const perSkillResEffPct = new Map<string, number>();
   const perSkillResEffScannedSources = new Set<string>();
   let sublimeOnlyAuraLower: string | null = null;
-  const curseOnHitEntries: Array<{ curseName: string; effectPct: number; source: string }> = [];
+  const curseOnHitEntries: ItemCurse[] = [];
   let hasReplicaFarrulOnslaught = false;
   let hasAnnihilationsApproachAdrenaline = false;
   const itemExposureBase: Record<'Fire' | 'Cold' | 'Lightning', number> = {
@@ -969,6 +970,13 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       if (mSublime) {
         sublimeOnlyAuraLower = mSublime[1]!.trim().toLowerCase();
         continue;
+      }
+      if (build.game === 'poe2') {
+        const itemCurse = parseItemCurse(line, label);
+        if (itemCurse) {
+          curseOnHitEntries.push(itemCurse);
+          continue;
+        }
       }
       const mCurseHit = line.match(
         /^Curse Enemies with (Vulnerability|Temporal Chains|Flammability|Frostbite|Conductivity|Elemental Weakness|Despair|Enfeeble|Punishment|Poacher's Mark|Assassin's Mark|Sniper's Mark|Warlord's Mark) on Hit(?:, with (\d+)% increased Effect)?$/i,
@@ -2013,7 +2021,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         for (const [reqTag, bonus] of groupSupportedGemLevelByTag.entries()) {
           if (tags.has(reqTag)) groupTaggedLevelBonus += bonus;
         }
-        const effLevel = gemInst.fromItem
+        const effLevel = gemInst.fromItem && (build.game === 'poe1' || isSingleLevelSkill(def))
           ? gemInst.level
           : Math.min(
               40,

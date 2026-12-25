@@ -83,10 +83,12 @@ local function catalog()
   end
   table.sort(result.effects, function(left, right) return left.skillId < right.skillId end)
   for name, base in pairs(data.itemBases) do
-    if base.weapon or base.type == "Shield" or base.type == "Wand" or base.type == "Sceptre" then
+    -- The matrix uses "Shield" to assign Weapon 2, including the PoE 2 subtypes.
+    local shield = base.type == "Shield" or (base.tags and base.tags.shield)
+    if base.weapon or shield or base.type == "Wand" or base.type == "Sceptre" then
       local info = data.weaponTypeInfo[base.type]
       result.weapons[#result.weapons + 1] = {
-        name = name, type = base.type, oneHand = info and info.oneHand or false,
+        name = base.name or name, type = shield and "Shield" or base.type, oneHand = info and info.oneHand or false,
         damage = base.weapon and (base.weapon.PhysicalMin or 0) + (base.weapon.PhysicalMax or 0) or 0,
         level = base.req and base.req.level or 1,
       }

@@ -1,3 +1,4 @@
+import { applyItemCurse } from './poe2/itemCurses.js';
 /** Ordered aura, curse and Watcher's Eye application and reservation accounting. */
 import {
   isSlotActiveForWeaponSet,
@@ -31,7 +32,7 @@ import {
 } from './auraAndBuffRuntime.js';
 import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { enduringLegacy, supportsBanner } from './poe2/bannerSupports.js';
-import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
+import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { poe1MonsterSpellDamage, reconcilePoe1StrongestScorch } from './poe1/poe1MinionRuntime.js';
@@ -252,7 +253,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               const gn = gd.name.en.trim().toLowerCase();
               if (gn === 'pounce' || gn === 'summon wolf') continue;
               if (gn.includes('living lightning')) {
-                limitByKind.set('living_lightning', Math.max(limitByKind.get('living_lightning') ?? 0, 8));
+                limitByKind.set('living_lightning', Math.max(limitByKind.get('living_lightning') ?? 0, gn.endsWith(' ii') ? 8 : 5));
               } else if (gn.includes('wolf pack')) {
                 limitByKind.set('wolf_pack', Math.max(limitByKind.get('wolf_pack') ?? 0, 4));
               } else if (gn.includes('ancestral spirits')) {
@@ -294,7 +295,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
               if (!gm.enabled) continue;
               const gd = lookupGem('poe2', gm.gemId);
               if (!gd?.compiledMods?.some((mod) => mod.name === 'HyenaLimit')) continue;
-              const level = gm.level + (gm.fromItem ? 0 : resolveGemBonuses(gd, playerDb, []).levelBonus);
+              const level = gm.level + (gm.fromItem && isSingleLevelSkill(gd) ? 0 : resolveGemBonuses(gd, playerDb, []).levelBonus);
               const mods = resolveGemLevelEntry(gd, level)?.compiledMods ?? gd.compiledMods;
               const limit = mods.find((mod) => mod.name === 'HyenaLimit');
               if (typeof limit?.value === 'number') {
@@ -2104,6 +2105,24 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
 
   for (const cand of curseCandidates) {
     evaluateCandidate(cand);
+  }
+
+  // Gem curses have already claimed their slots. Item curses fill the remaining slots once per hex.
+  if (build.game === 'poe2') {
+    for (const entry of curseOnHitEntries) {
+      const name = entry.curseName.toLowerCase();
+      if (appliedHexCount >= curseLimit || appliedCurseNamesLower.has(name)) continue;
+      const inc = baseCurseEffectPct + entry.effectPct + (perSkillEffectPct.get(name) ?? 0) +
+        playerDb.sum('INC', ['CurseEffect:' + name, 'CurseEffect:' + entry.curseName]);
+      // CalcSetup already includes the unique boss penalty in CurseEffectOnSelf.
+      const mult = (1 + inc / 100) * playerDb.more('CurseEffect:' + name) *
+        playerDb.more('CurseEffect', ModFlag.Spell, KeywordFlag.Curse) * enemyDb.more('CurseEffectOnSelf');
+      if (!applyItemCurse(enemyDb, entry, mult)) continue;
+      appliedHexCount++;
+      appliedCurseNamesLower.add(name);
+      enemyDb.setCondition('Cursed', true);
+      playerDb.setCondition('EnemyCursed', true);
+    }
   }
 
   // Item Curse-on-Hit modifiers (e.g. Foulborn Uul-Netol's Kiss Vulnerability, Asenath's Gentle Touch Temporal Chains)

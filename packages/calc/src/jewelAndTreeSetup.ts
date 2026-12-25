@@ -37,6 +37,7 @@ import {
   getPoe2SocketJewelEffect,
   isPoe2AttributeTravelSmall,
   isPoe2SinisterSocketJewel,
+  isPoe2NoRadiusSocket,
   markPoe2SinisterSocketJewel,
   setPoe2SocketJewelEffect,
 } from './poe2/jewelAndTreePoe2.js';
@@ -835,13 +836,6 @@ export function getSocketJewelEffectPct(socketNode: PassiveNode | undefined): nu
     if (match) effect += Number(match[1]);
   }
   return effect;
-}
-
-function isPoe2NoRadiusSocket(nodeId: number, jewel: Item, game: GameId): boolean {
-  return (
-    game === 'poe2' &&
-    (isPoe2SinisterSocketJewel(jewel) || nodeId === 11184 || nodeId === 17788 || nodeId === 3367)
-  );
 }
 
 const ZAROKH_GIFT_ANOINT_LINE_RE =

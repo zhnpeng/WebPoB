@@ -5,7 +5,6 @@ import {
   type CompactGemsPayload, type CompactTreePayload,
 } from '@webpob/data';
 import { resolveActiveSkillPartAndStats } from '../multiPartAndMetaRuntime.js';
-import { acidicConcoctionUnarmedBase } from './acidicConcoction.js';
 
 const data = <T>(file: string): T => JSON.parse(readFileSync(
   new URL(`../../../../apps/web/public/data/${file}`, import.meta.url), 'utf8'));
@@ -18,15 +17,6 @@ beforeAll(() => {
 
 // PoB2 1.0 export d6633d6424, src/TreeData/1_0/tree.lua and src/Data/Skills/other.lua.
 describe('Pathfinder Acidic Concoction (#26)', () => {
-  it('uses the Ranger fallback only for this unarmed PoE 2 attack', () => {
-    const ranger = { game: 'poe2', classId: 'Ranger', tree: { treeVersion: '1_0' } } as const;
-    expect(acidicConcoctionUnarmedBase(ranger, { id }, false)).toEqual({ physicalMin: 2, physicalMax: 5 });
-    expect(acidicConcoctionUnarmedBase(ranger, { id }, true)).toBeUndefined();
-    expect(acidicConcoctionUnarmedBase(ranger, { id: 'poe2_ascendancybleedingconcoction' }, false)).toBeUndefined();
-    expect(acidicConcoctionUnarmedBase({ ...ranger, classId: 'Warrior' }, { id }, false)).toBeUndefined();
-    expect(acidicConcoctionUnarmedBase({ ...ranger, game: 'poe1' }, { id }, false)).toBeUndefined();
-  });
-
   it('unlocks Acidic Concoction only as an effect of the allocated Brew Concoction parent', () => {
     const options = tree.nodes[57141]!.variantEffects!;
     expect(options.map(v => v.id)).toEqual([38004, 18940, 56618, 58379, 9710]);

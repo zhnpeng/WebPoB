@@ -1437,6 +1437,14 @@ describe('evaluatePoe2UnbakedSocketedRunes', () => {
     expect(res.suppressedNodeIds.has(101)).toBe(false);
     expect(res.suppressedNodeIds.has(102)).toBe(true);
     expect(res.suppressedNodeIds.has(103)).toBe(true);
+    for (const [socket, sign, expected] of [[321, 'reduced', 11], [321, 'increased', 15], [11184, 'increased', 13]] as const) {
+      tree.nodes[socket] = mkNode(socket, 'Jewel Socket', 'jewel', 750, 0);
+      const jewel = mkItem({ id: 'effect', name: 'Time-Lost Sapphire', baseName: 'Time-Lost Sapphire',
+        explicits: [`20% ${sign} Effect of Small Passive Skills in Radius`] });
+      const scaled = evaluateTimelessJewels([{ nodeId: 26196, jewel: undyingHate }, { nodeId: socket, jewel }],
+        tree, new Set([26196, socket, 101, 102, 103, 104]), { game: 'poe2' });
+      expect(scaled.addedMods.find(m => m.name === 'Tribute')?.value).toBe(expected);
+    }
     // Tribute = 3 (1 attr node) + 2 * 5 (2 non-attr smalls) = 13
     expect(res.addedMods).toEqual(
       expect.arrayContaining([

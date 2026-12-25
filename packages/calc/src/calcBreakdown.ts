@@ -1425,10 +1425,13 @@ export function computeNodePowerWithRunner(
   }
 
   const nextOut = calculateFn(simulatedBuild);
-  const dpsDelta = nextOut.offence.totalDps - baseOut.offence.totalDps;
+  const baseDps = baseOut.offence.fullDps ?? baseOut.offence.totalDps;
+  const nextDps = baseOut.offence.fullDps !== undefined
+    ? nextOut.offence.fullDps ?? nextOut.offence.totalDps : nextOut.offence.totalDps;
+  const dpsDelta = nextDps - baseDps;
   const dpsDeltaPct =
-    baseOut.offence.totalDps > 0
-      ? Math.round((dpsDelta / baseOut.offence.totalDps) * 1000) / 10
+    baseDps > 0
+      ? Math.round((dpsDelta / baseDps) * 1000) / 10
       : 0;
 
   return {

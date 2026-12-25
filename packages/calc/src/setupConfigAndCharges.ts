@@ -1,3 +1,4 @@
+import { applySelfCurses } from './poe2/itemCurses.js';
 import { collectPoe2ExposureEffects } from './poe2/exposure.js';
 /** Combat configuration, charge limits, Rage and late actor aliases. */
 import type { BuildConfig, SkillGroup, WeaponBaseStats } from '@webpob/core';
@@ -256,6 +257,21 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     tree, uniqueGearResult,
   } = input;
   if (build.game === 'poe2') {
+    applySelfCurses(db);
+    const unbound = Boolean(cfg.rawInputs?.Unbound) && (
+      allAllocatedNodeDefs.some(node => node.id === 64031) ||
+      build.skills.some(group => group.enabled && (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
+        group.gems.some(gem => gem.enabled && gem.enableGlobal1 !== false && gem.gemId === 'poe2_ascendancyunboundavatar')));
+    if (unbound) {
+      db.setCondition('Unbound', true);
+      const source = 'Unbound Avatar';
+      const effect = (1 + db.sum('INC', ['BuffEffect', 'BuffEffectOnSelf']) / 100) * db.more(['BuffEffect', 'BuffEffectOnSelf']);
+      db.addMod({ name: 'Condition:Unbound', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source });
+      db.addMod({ name: 'ElementalDamage', type: 'MORE', value: Math.floor(50 * effect), flags: 0, keywordFlags: 0, source });
+      if (!db.flag('AllDamageContributesToElementalAilments')) {
+        db.addMod({ name: 'AllDamageContributesToElementalAilments', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source });
+      }
+    }
     // Upstream ConfigOptions maps both low and depleted Runic Ward to missing Ward.
     if (cfg.rawInputs?.conditionMissingRunicWard === true || cfg.rawInputs?.conditionLowRunicWard === true ||
         cfg.rawInputs?.conditionNoRunicWard === true) {
@@ -520,9 +536,28 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   }
   if (build.game === 'poe2') {
     const parryConfig = cfg as BuildConfig & { parryActive?: boolean; enemyParried?: boolean };
-    const parryActive = Boolean(parryConfig.parryActive || parryConfig.enemyParried ||
+    const poisonStacks = Math.max(configCount(cfg, 'multiplierPoisonOnEnemy') ?? 0, configCount(cfg, 'multiplierPoisonStacks') ?? 0);
+    if (configInput(cfg, 'conditionEnemyPoisoned') || poisonStacks >= 1) {
+      db.setCondition('EnemyPoisoned', true);
+      auraEnemyDb.setCondition('Poisoned', true);
+    }
+    auraEnemyDb.setMultiplier('PoisonsConverted', configCount(cfg, 'multiplierPoisonsConverted') ?? 0);
+    // Local CannotParry on a different attack (e.g. Engage) does not disable the Parry debuff.
+    const cannotParry = db.flag('CannotParry') || db.flag('Condition:CannotParry') ||
+      Boolean(db.getEvalContext().conditions.CannotParry) ||
+      build.skills.some(group => group.enabled && (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
+        group.gems.some(gem => {
+          if (!gem.enabled) return false;
+          const def = getGemById('poe2', gem.gemId);
+          return def?.name.en === 'Parry' && (resolveGemLevelEntry(def, gem.level)?.compiledMods ?? def.compiledMods)
+            ?.some(mod => mod.name === 'CannotParry' && mod.value);
+        }));
+    const parryActive = !cannotParry && Boolean(parryConfig.parryActive || parryConfig.enemyParried ||
       cfg.rawInputs?.parryActive || cfg.rawInputs?.enemyParried ||
       db.getEvalContext().conditions.ParryActive || db.getEvalContext().conditions.EnemyParried);
+    if (parryActive || configInput(cfg, 'conditionEnemyPinned')) {
+      auraEnemyDb.addMod({ name: 'CannotEvade', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: parryActive ? 'Parry Debuff' : 'Pin' });
+    }
     db.setCondition('ParryActive', parryActive);
     auraEnemyDb.setCondition('ParryActive', parryActive);
     // All Parry skills apply the same named debuff. Replace their compiled
@@ -744,7 +779,9 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       .some(type => type !== undefined && martialWeapons.has(type)));
     db.setCondition('UsingTrap', wtMain === 'Trap' || wtOff === 'Trap');
   }
-  const usingStaff = wtMain === 'Staff' || wtMain === 'Quarterstaff';
+  const usingQuarterstaff = wtMain === 'Quarterstaff' || (build.game === 'poe2' && !activeWeapons.main && !activeWeapons.off &&
+    (db.flag('HollowPalmTechnique') || Boolean(db.getEvalContext().conditions.HollowPalm)));
+  const usingStaff = wtMain === 'Staff' || usingQuarterstaff;
   const usingTwoHanded = Boolean(mainWeapon?.twoHanded);
   const usingOneHanded = Boolean(mainWeapon && !mainWeapon.twoHanded);
   const activeHeraldCount = auraEval.auras.filter((a) => a.isHerald).length;
@@ -851,7 +888,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setCondition('UsingSword', wtMain === 'Sword');
   db.setCondition('UsingAxe', wtMain === 'Axe');
   db.setCondition('UsingMace', wtMain === 'Mace');
-  db.setCondition('UsingQuarterstaff', wtMain === 'Quarterstaff');
+  db.setCondition('UsingQuarterstaff', usingQuarterstaff);
   db.setCondition('UsingCrossbow', wtMain === 'Crossbow');
   const mainHandItemForCond = nonFlaskEquippedForUniques.find((e) => isMainHandWeaponSlot(e.slot))?.item;
   db.setCondition(

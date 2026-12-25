@@ -264,11 +264,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     ? Number(activeSkillData?.additionalAttackTime ?? activeDef.skillData?.additionalAttackTime ?? 0)
     : 0;
   const hasAdditionalAttackTime = rawAdditionalAttackTime > 0 && !activeSkillData?.castTimeOverridesAttackTime;
-  // PoE 2 Unarmed / Concoction base attack rate is 1.65 (Data/Misc.lua; Concoctions apply -15% -> 1.4025)
   const weaponBaseAps =
     isNonWeaponAttack ? 1 / Math.max(0.001, activeDef.castTime ?? 1)
-      : build.game === 'poe2' && isUnarmedConcoction
-      ? 1.65
       : forceMainHand && mainWeaponStats
         ? mainWeaponStats.attacksPerSecond
       : build.game === 'poe1' && isDualWield && offWeaponStats && skillDb.flag('UseOffhandAttackSpeed', flags, kwFlags)
@@ -283,7 +280,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   const rawFixedAttackTime = activeSkillData?.attackTime ?? activeDef.skillData?.attackTime;
   const skillFixedAttackTimeMs =
     offHandAttackTimeMs ??
-    ((build.game !== 'poe2' || isShieldOffHandAttack) && typeof rawFixedAttackTime === 'number' && rawFixedAttackTime > 0
+    ((build.game !== 'poe2' || isShieldOffHandAttack || isUnarmedConcoction) && typeof rawFixedAttackTime === 'number' && rawFixedAttackTime > 0
       ? rawFixedAttackTime
       : undefined);
   const isDualWieldMaceStrike = build.game === 'poe2' && activeDef.id === 'poe2_playerdefault1hmace' && isDualWield;
@@ -767,7 +764,7 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     supportAddedCooldown +
     temporalisCooldown +
     Math.max(0, skillDb.sum('BASE', 'CooldownTime', flags, kwFlags));
-  const effCooldown =
+  const effCooldown = activeDef.skillData?.livingBolt ? undefined :
     temporalisCooldown !== 0 && baseSkillCooldown > 0
       ? Math.max(0.1, rawEffCooldown)
       : rawEffCooldown > 0
@@ -825,7 +822,10 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
   let triggerLabelZh: string | undefined;
   let triggerLabelZhTw: string | undefined;
 
-  if (build.game === 'poe2' && activeDef.skillData?.fromSupport) {
+  if (build.game === 'poe2' && activeDef.skillData?.livingBolt) {
+    // Once created, the proxy uses its own action time, independently of the summon cooldown.
+    speedExact = 1 / Number(activeDef.skillData.timeOverride);
+  } else if (build.game === 'poe2' && activeDef.skillData?.fromSupport) {
     const lookup = (id: string) => getGemById('poe2', id);
     const candidates = enumerateGroupActiveSkills('poe2', mainGroup, lookup);
     const selected = candidates[Math.max(0, (mainGroup.mainActiveSkillIndex ?? 1) - 1)];
@@ -1237,7 +1237,8 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
     }
   } else if (
     poe2MetaResolution?.isMetaGroup &&
-    poe2MetaResolution.estimatedTriggerRate > 0
+    (poe2MetaResolution.estimatedTriggerRate > 0 || Boolean(poe2MetaResolution.energy?.triggerSource &&
+      poe2MetaResolution.energy.energyPerSecond === 0))
   ) {
     speedExact = poe2MetaResolution.estimatedTriggerRate;
     triggerRate = poe2MetaResolution.estimatedTriggerRate;

@@ -17,7 +17,7 @@ import { getGemById, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import type { SpecialUniqueGearResult } from './equipmentAndFlasks.js';
-import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
+import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import {
   activeMatchesItemSupportScope,
   parseItemGrantedSupports,
@@ -419,6 +419,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
                   JSON.stringify(bm.tags ?? []) === qmTagsKey,
               );
               if (matchingBase && typeof matchingBase.value === 'number') {
+                if (def.id === 'poe2_ascendancyfulminatingconcoction' && qm.name === 'EnemyShockMagnitude' && overrideBaseCmods) {
+                  matchingBase.value += v;
+                  return null;
+                }
                 if (build.game === 'poe1' && sourcePrefix === 'Skill' && overrideBaseCmods &&
                     matchingBase.tags?.some((tag) => tag.type === 'Multiplier' || tag.type === 'PerStat')) {
                   // Active cmods are copied for this calculation. Merge before
@@ -1841,7 +1845,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const isFixedLevelItemSkill =
       isSupportGrantedActive ||
       (build.game === 'poe1' && Boolean(chosen.inst.fromItem)) ||
-      (build.game === 'poe2' && Boolean(chosen.inst.fromItem) && Boolean(activeDef.internalOnly));
+      (isPoe2ItemGranted && isSingleLevelSkill(activeDef));
     const effGemLevelBonus = isFixedLevelItemSkill
       ? 0
       : activeBonus.levelBonus + activeSock.diallaLevelBonus;
@@ -1884,7 +1888,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       resolvedPartStats.selectedPart || resolvedPartStats.corpseExplosionDamageType,
     );
     const activeCmods = (
-      hasPartOverride && resolvedPartStats.compiledMods.length > 0
+      (hasPartOverride || activeDef.id === 'poe2_radiance') && resolvedPartStats.compiledMods.length > 0
         ? resolvedPartStats.compiledMods
         : (chosenLevelEntry?.compiledMods ?? activeDef.compiledMods))?.filter((mod) =>
           build.game !== 'poe1' || mod.target !== 'player' ||

@@ -47,8 +47,8 @@ describe('PoE 2 1.0 semantic contracts', () => {
     expect(parse(line)).toContainEqual(expect.objectContaining({ name: `DamageTakenFromNearest${pool === 'Damageable Companion' ? 'Companion' : pool}BeforeLife`, type: 'BASE', value: 20 }));
   });
   it.each([
-    ['Add 8% of maximum Energy Shield to your Stun Threshold', 'StunThreshold', 'BASE', 1],
-    ['Add 12% of maximum Energy Shield to your Ailment Threshold', 'AilmentThreshold', 'BASE', 1],
+    ['Add 8% of maximum Energy Shield to your Stun Threshold', 'StunThresholdFromEnergyShield', 'BASE', 8],
+    ['Add 12% of maximum Energy Shield to your Ailment Threshold', 'AilmentThresholdFromEnergyShield', 'BASE', 12],
     ['Add 15% of maximum Energy Shield to your Freeze Threshold', 'FreezeThreshold', 'BASE', 1],
     ['15% increased Damage with Ambushing Skills', 'Damage', 'INC', 15],
     ['Opening Blows deal 24% increased Damage', 'Damage', 'INC', 24],

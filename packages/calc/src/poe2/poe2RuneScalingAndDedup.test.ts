@@ -54,6 +54,16 @@ describe('upstream #2725 rune scaling and slot classifications', () => {
 });
 
 describe('four shield rune subtypes', () => {
+  it.each([false, true])('uses only the Darkness Enthroned Shield bucket (generic key present: %s)', current => {
+    const belt = item('Wide Belt', ['Synthetic Rune'], 100);
+    belt.name = 'Darkness Enthroned';
+    belt.slotType = 'Belt';
+    belt.explicits.push('This item gains bonuses from Socketed Items as though it was a Shield');
+    const bucket = (value: number) => ({ type: 'Rune', lines: ['+' + value + ' to maximum Life'] });
+    const data = { runes: { 'Synthetic Rune': { weapon: bucket(1), caster: bucket(2), targe: bucket(3),
+      'tower shield': bucket(4), ...(current ? { shield: bucket(5) } : {}) } } } as Poe2RunesDataset;
+    expect(effects(belt, 'Belt', data)).toEqual([current ? '+10 to maximum Life' : '+8 to maximum Life']);
+  });
   const shields = [
     ['Plated Buckler', 'buckler'], ['Aureate Targe', 'targe'],
     ['Emblem Crest Shield', 'crest shield'], ['Splintered Tower Shield', 'tower shield'],

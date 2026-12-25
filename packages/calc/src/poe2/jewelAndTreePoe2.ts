@@ -5,6 +5,11 @@ import { resolveActiveTreeReachability } from '../alternateClassStart.js';
 import { scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import type { JewelRadiusLabel, RadiusAndDistanceJewelDetail, RadiusJewelStatLines } from '../jewelAndTreeSetup.js';
 
+export function isPoe2NoRadiusSocket(nodeId: number, jewel: Item, game: Build['game']): boolean {
+  return game === 'poe2' &&
+    (isPoe2SinisterSocketJewel(jewel) || nodeId === 11184 || nodeId === 17788 || nodeId === 3367);
+}
+
 function stripPobTags(line: string): string {
   return normalizeStatLineToEn(
     line.replace(/\{[^}]+\}/g, '').trim(),

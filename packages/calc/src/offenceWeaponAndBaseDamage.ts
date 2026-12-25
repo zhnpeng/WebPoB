@@ -26,7 +26,6 @@ import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './as
 import { getActiveWeapons, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { addDamagePacket, convertDamage, DMG_BIT } from './damageConversion.js';
 import { resolveGemBonuses } from './gemBonus.js';
-import { acidicConcoctionUnarmedBase } from './poe2/acidicConcoction.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
@@ -272,10 +271,10 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         }
       }
     } else if (isUnarmedConcoction) {
-      const unarmed = acidicConcoctionUnarmedBase(build, activeDef, Boolean(activeWeapons.main));
-      if (unarmed && !skillDb.flag('DealNoPhysical', flags, kwFlags)) {
-        baseMin.Physical += unarmed.physicalMin * atkMult;
-        baseMax.Physical += unarmed.physicalMax * atkMult;
+      if (activeSkillData?.legacyAcidicBurst && build.classId === 'Ranger' && !activeWeapons.main &&
+          !skillDb.flag('DealNoPhysical', flags, kwFlags)) {
+        baseMin.Physical += 2 * atkMult;
+        baseMax.Physical += 5 * atkMult;
       }
       const srcDmg = resolvedPartOrBaseDmg;
       if (srcDmg) {
@@ -1139,7 +1138,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       }
     }
     const fixedAttackTime = offHandAttackTimeMs ??
-      (isShieldOffHandAttack && typeof activeSkillData?.attackTime === 'number' ? activeSkillData.attackTime : undefined);
+      ((isShieldOffHandAttack || isUnarmedConcoction) && typeof activeSkillData?.attackTime === 'number' ? activeSkillData.attackTime : undefined);
     const estWepAps = fixedAttackTime && fixedAttackTime > 0
       ? 1000 / fixedAttackTime
       : isDualWield && mainWeaponStats && offWeaponStats && !forceMainHand

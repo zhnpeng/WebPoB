@@ -29,10 +29,11 @@ function defenceFor(build: Build) {
 }
 
 describe('PoE 2 upstream #2704: Energy Shield defensive thresholds', () => {
-  it.each(['Stun', 'Ailment', 'Freeze'])('parses both %s threshold forms as the same PercentStat modifier', stat => {
+  it.each(['Stun', 'Ailment', 'Freeze'])('distinguishes the pooled %s addition from a direct PercentStat grant', stat => {
     const expected = expect.objectContaining({ name: `${stat}Threshold`, type: 'BASE', value: 1,
       tags: [{ type: 'PercentStat', stat: 'EnergyShield', percent: 12 }] });
-    expect(parse(`Add 12% of maximum Energy Shield to your ${stat} Threshold`)).toEqual([expected]);
+    expect(parse(`Add 12% of maximum Energy Shield to your ${stat} Threshold`)).toEqual([stat === 'Freeze' ? expected :
+      expect.objectContaining({ name: `${stat}ThresholdFromEnergyShield`, type: 'BASE', value: 12 })]);
     expect(parse(`Gain additional ${stat} Threshold equal to 12% of maximum Energy Shield`)).toEqual([expected]);
   });
 
@@ -42,11 +43,12 @@ describe('PoE 2 upstream #2704: Energy Shield defensive thresholds', () => {
     db.addMods(parse(`Gain additional ${stat} Threshold equal to 12% of maximum Energy Shield`));
     expect(db.sum('BASE', `${stat}Threshold`)).toBe(0);
     db.setStat('EnergyShield', 1000);
-    expect(db.sum('BASE', `${stat}Threshold`)).toBe(200);
+    const direct = stat === 'Freeze' ? 200 : 120;
+    expect(db.sum('BASE', `${stat}Threshold`)).toBe(direct);
     db.addMods(parse(`100% increased ${stat} Threshold`));
-    expect(db.calcStat(`${stat}Threshold`).total).toBe(400);
+    expect(db.calcStat(`${stat}Threshold`).total).toBe(direct * 2);
     db.setStat('EnergyShield', 2000);
-    expect(db.calcStat(`${stat}Threshold`).total).toBe(800);
+    expect(db.calcStat(`${stat}Threshold`).total).toBe(direct * 4);
   });
 
   it('evaluates stacked threshold modifiers after the defence phase publishes final pools', () => {
@@ -58,11 +60,10 @@ describe('PoE 2 upstream #2704: Energy Shield defensive thresholds', () => {
       ])].join('\n'));
     const { db, result } = defenceFor(build);
     expect(result.energyShield).toBeGreaterThanOrEqual(2000);
-    for (const stat of ['Stun', 'Ailment', 'Freeze']) {
-      const extra = Math.ceil(result.energyShield * 0.08) + Math.ceil(result.energyShield * 0.12);
-      expect(db.sum('BASE', `${stat}Threshold`)).toBe(extra);
-      expect(db.calcStat(`${stat}Threshold`).total).toBe(extra * 2);
-    }
+    const extra = Math.floor(result.energyShield * 0.2);
+    expect(result.defence.stunThreshold).toBe((result.defence.life + extra) * 2);
+    expect(result.defence.ailmentThreshold).toBe((Math.ceil(result.defence.life / 2) + extra) * 2);
+    expect(db.sum('BASE', 'FreezeThreshold')).toBe(Math.ceil(result.energyShield * 0.08) + Math.ceil(result.energyShield * 0.12));
   });
 
   it('substitutes Mana only for Stun/Ailment ES contributions without altering shared parsed mods', () => {
@@ -71,10 +72,11 @@ describe('PoE 2 upstream #2704: Energy Shield defensive thresholds', () => {
     const mods = ['Stun', 'Ailment', 'Freeze'].flatMap(stat => parse(`Add 20% of maximum Energy Shield to your ${stat} Threshold`));
     setup.db.addMods(mods);
     const result = runCalcDefence(build, setup);
-    expect(setup.db.sum('BASE', 'StunThreshold')).toBe(Math.ceil(result.mana * 0.2));
-    expect(setup.db.sum('BASE', 'AilmentThreshold')).toBe(Math.ceil(result.mana * 0.2));
     expect(setup.db.sum('BASE', 'FreezeThreshold')).toBe(Math.ceil(result.energyShield * 0.2));
-    expect(mods.every(mod => mod.tags?.[0]?.type === 'PercentStat' && mod.tags[0].stat === 'EnergyShield')).toBe(true);
+    const extra = Math.floor(result.mana * 0.2);
+    expect(result.defence.stunThreshold).toBe(result.defence.life + extra);
+    expect(result.defence.ailmentThreshold).toBe(Math.ceil(result.defence.life / 2) + extra);
+    expect(mods[2]?.tags?.[0]).toMatchObject({ type: 'PercentStat', stat: 'EnergyShield' });
   });
 });
 

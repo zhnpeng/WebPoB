@@ -116,7 +116,7 @@ describe('PoB2 #2923 Curse triggers', () => {
 });
 
 it('PoB2 #2863 uses 3–4 flat physical damage per full five combined Shield Armour and Evasion', () => {
-  const parry = (armour: number, evasion: number, baseName = 'Tower Shield') => {
+  const parry = (armour: number, evasion: number, baseName = 'Soaring Targe') => {
     const b = setup(['parry']);
     b.items.shield = { id: 'shield', name: 'Shield', baseName, rarity: 'NORMAL', quality: 0,
       slotType: 'Weapon 2', implicits: [], explicits: [], armourStats: { armour, evasion, blockChance: 25 } };

@@ -106,7 +106,7 @@ describe('PoB2 #2779 poison sources', () => {
       b.config.rawInputs = { multiplierPoisonOnEnemy };
       const cloud = offence(b);
       expect(cloud.fullDps).toBe(cloud.poisonDps);
-      expect(cloud.poisonDps).toBeCloseTo(443.625, 1);
+      expect(cloud.poisonDps).toBeCloseTo(438.825, 1);
     }
   });
 

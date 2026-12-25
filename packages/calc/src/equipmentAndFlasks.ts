@@ -1,4 +1,4 @@
-import { getCleanItemModLines, isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
+import { isShieldItemType, getCleanItemModLines, isOffHandWeaponSlot, getWeaponSlotsForSet } from '@webpob/core';
 import type { Build, EquipmentSlotId, GameId, Item, Mod } from '@webpob/core';
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
@@ -239,7 +239,7 @@ const FLASK_META_LINE_RE =
   /^(?:(?:\d+)% (?:increased|reduced) (?:effect(?: of Flask)?|Duration|Charge Recovery|Charges per use|Charges used)|Used when Charges reach full|Gains no Charges during Effect|Reused at the end of this Flask's effect|Use when you (?:become|take|hit|start|use)|Gain \d+ Charges? when you are Hit|\d+% chance to gain a Flask Charge|Creates (?:Consecrated|Chilled) Ground on Use|Creates a Smoke Cloud on Use|Taunts Enemies|Restores Ward on use|Consecrated Ground created by this Flask|Inflicts Mana Burn every \d+(?:\.\d+)? Seconds?|\d+(?:\.\d+)? Second Cooldown when Deactivated)/i;
 
 const RANGED_OR_OFFHAND_BASE_RE =
-  /\b(?:bow|wand|horn|crossbow|quiver|shield|buckler|bundle|focus)\b/i;
+  /\b(?:bow|wand|horn|crossbow|quiver|shield|buckler|targe|bundle|focus)\b/i;
 
 const RANGED_WEAPON_BASE_RE = /\b(?:bow|wand|crossbow)\b/i;
 
@@ -256,7 +256,8 @@ function hasEquippedMeleeWeapon(build: Build): boolean {
     const item = build.items[itemId];
     if (!item) continue;
     const baseText = (item.baseName || item.name || '').trim();
-    if (!baseText || RANGED_OR_OFFHAND_BASE_RE.test(baseText)) continue;
+    if (!baseText || RANGED_OR_OFFHAND_BASE_RE.test(baseText) ||
+      isShieldItemType(getBaseItemStats(baseText, 0, build.game)?.itemType)) continue;
     return true;
   }
   return false;

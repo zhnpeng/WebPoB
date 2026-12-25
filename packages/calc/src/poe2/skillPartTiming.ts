@@ -1,5 +1,11 @@
 import type { CompiledGemMod, GemDefinition } from '@webpob/core';
 
+const doubleHitSkills = new Set([
+  'earthshatter', 'volcanicfissure', 'eviscerate', 'cyclone', 'arcticcyclone', 'bladeconduit',
+  'gladiatorsprowess', 'guillotine', 'sandblast', 'swordslash',
+]);
+const alternatingSkills = new Set(['forgeofthemoltenone', 'tempestofthesnowypeaks', 'haemorrhage', 'perforate']);
+
 /** Adapt older compact stat sets on the per-calculation copies only. */
 export function applyPoe2PartTiming(
   gem: GemDefinition, partName: string, data: Record<string, number | boolean | string>, mods: CompiledGemMod[],
@@ -9,6 +15,53 @@ export function applyPoe2PartTiming(
     data.hitTimeOverride ??= 0.15;
     data.singleSandDisk = true;
     data.infoMessage = 'DPS of a single disk';
+  }
+  const id = gem.id.replace(/^poe2_/, '');
+  // The display stat belongs to a stat set. Older files also have stale true
+  // values on the alternating strikes of Haemorrhage and Perforate.
+  if (doubleHitSkills.has(id) || alternatingSkills.has(id)) {
+    let doubleHit = doubleHitSkills.has(id);
+    if (id === 'gladiatorsprowess' && /Explosion|Sand Disks/i.test(partName)) doubleHit = false;
+    if (id === 'swordslash' && /^(Strike|Blood Wave|Sand Disk)$/i.test(partName)) doubleHit = false;
+    if (id === 'sandblast' && partName === 'Base') doubleHit = false;
+    if (id === 'haemorrhage' && partName === 'Final Strike') doubleHit = true;
+    if (id === 'perforate' && /Blood Waves|Sand Disks/i.test(partName)) doubleHit = true;
+    data.doubleHitsWhenDualWielding = doubleHit;
+  }
+  if (id === 'batwingbrume') data.hitTimeOverride ??= 0.33;
+  if (id === 'worldcutter' && /sand/i.test(partName)) data.hitTimeOverride ??= 0.15;
+  if (id === 'voltaicbarrier') data.hitTimeOverride ??= 0.25;
+  if (/bladepillar/i.test(id) || /Blade Pillar/i.test(partName)) data.hitTimeOverride ??= 0.8;
+  if (id === 'thunderstorm') {
+    data.hitTimeOverride ??= 0.35;
+    data.maxHitRatePerEnemy ??= 0.5;
+  }
+  if (data.hitTimeOverride) data.showAverage = false;
+  const ensure = (name: string, type: 'BASE' | 'FLAG', value: number | boolean) => {
+    if (!mods.some(mod => mod.name === name)) mods.push({ name, type, value, flags: 0, keywordFlags: 0 });
+  };
+  if (id === 'radiance') {
+    data.fakeHit = true;
+    data.showAverage = false;
+    ensure('EnemyIgniteChance', 'BASE', 100);
+    ensure('NeverCrit', 'FLAG', true);
+    ensure('LightRadiusAppliesToAreaOfEffect', 'BASE', 100);
+  }
+  if (id.startsWith('ascendancy') && id.endsWith('concoction')) {
+    if (gem.parts?.[1]?.name === 'Acidic Burst') {
+      // Pre-1.0 acidic burst is a separate historical skill with a weapon-based hit.
+      data.legacyAcidicBurst = true;
+    } else data.attackTime ??= 714;
+  }
+  if (id === 'ascendancyexplosiveconcoction' && /Mini Flasks/i.test(partName)) ensure('CannotIgnite', 'FLAG', true);
+  if (id === 'ascendancybleedingconcoction') data.aggravateBleedingOnHitChance ??= 100;
+  if (id === 'ascendancypoisonousconcoction' && partName === 'Gas Cloud') {
+    for (const name of ['Damage', 'AreaOfEffect']) {
+      if (!mods.some(mod => mod.name === name && mod.tags?.some(tag => tag.type === 'Multiplier' && tag.var === 'PoisonsConverted'))) {
+        mods.push({ name, type: 'MORE', value: 30, flags: 0, keywordFlags: 0,
+          tags: [{ type: 'Multiplier', var: 'PoisonsConverted' }] });
+      }
+    }
   }
   if (gem.id !== 'poe2_detonatingarrow') return;
   // Explosion has no stage cap of its own. Reuse Arrow's base stats before

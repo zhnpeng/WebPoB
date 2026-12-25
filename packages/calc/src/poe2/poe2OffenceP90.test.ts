@@ -636,13 +636,13 @@ describe('PoE 2 player offence parity mechanisms', () => {
     expect(calculateBuild(build).offence.totalDps).toBe(0);
   });
 
-  it('item-granted skills with gemData scale with global skill levels while internalOnly item triggers stay fixed', () => {
+  it('item-granted skills with progression scale with global skill levels including internalOnly triggers', () => {
     const build = buildFor('poe2_spark');
     build.skills[0]!.gems[0]!.fromItem = true;
     build.config.customMods = '+5 to Level of all Spell Skills';
     expect(calculateBuild(build).offence.mainSkillLevel).toBe(25);
     build.skills[0]!.gems[0]!.gemId = 'poe2_uniquebreachlightningbolt';
-    expect(calculateBuild(build).offence.mainSkillLevel).toBe(20);
+    expect(calculateBuild(build).offence.mainSkillLevel).toBe(25);
   });
 
   it('excludes quiver gem levels while preserving other gem level sources', () => {

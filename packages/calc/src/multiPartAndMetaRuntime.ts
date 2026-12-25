@@ -1,7 +1,9 @@
+import { explosiveConcoctionParts } from './poe2/acidicConcoction.js';
 import { damageRestrictionFlags } from './poe2/poe2V027Track3Mods.js';
 import { applyPoe2PartTiming } from './poe2/skillPartTiming.js';
 import {
   getWeaponSetForSlot,
+  isShieldItemType, SHIELD_ITEM_TYPES,
   isPoe2SquireGem,
   DAMAGE_TYPES,
   KeywordFlag,
@@ -300,7 +302,7 @@ export function resolveActiveSkillPartAndStats(
   const clampedLevel = Math.max(1, Math.min(40, Math.round(effLevel)));
   const explicitPartIdx =
     gemInst.skillPart ?? gemInst.statSetIndex ?? group.skillPart ?? group.statSetIndex;
-  const parts = gemDef.parts ?? [];
+  const parts = (game === 'poe2' ? explosiveConcoctionParts(gemDef) : gemDef.parts) ?? [];
   // Saved PoE 2 stat sets can disappear between data versions. Resolve stale
   // selections exactly like part 1, including skills without exported parts.
   const requestedIdx = explicitPartIdx !== undefined && Number.isInteger(explicitPartIdx) &&
@@ -447,6 +449,10 @@ export function resolveActiveSkillPartAndStats(
   };
   if (game === 'poe2') {
     applyPoe2PartTiming(gemDef, partName, skillData, compiledMods);
+    if (gemDef.id === 'poe2_ascendancyexplosiveconcoction' && selectedPart?.index === 2) {
+      attackDamageMultiplierPct = partLevelEntry?.attackDamageMultiplierPct ?? attackDamageMultiplierPct;
+      skillData.BaseMultiplier = (attackDamageMultiplierPct ?? 100) / 100;
+    }
     // Restriction stats belong to the selected stat set, not the whole skill.
     const stats = selectedPart ? { ...selectedPart.skillData, ...partLevelEntry?.skillData } : skillData;
     const wrapper = gemDef.id === 'poe2_rollingslam' && selectedPart === parts[0] && explicitPartIdx === 1;
@@ -2966,8 +2972,12 @@ export function parsePoe2WeaponRequirements(req?: string): readonly string[] | u
       out.add('None');
     } else if (lower === 'quarterstaff' || lower === 'staff') {
       out.add('Staff');
-    } else if (lower === 'shield' || lower === 'any shield' || lower === 'armoured shield') {
+    } else if (lower === 'any shield') {
       out.add('Shield');
+    } else if (lower === 'armoured shield') {
+      out.add('Armoured Shield');
+    } else if (SHIELD_ITEM_TYPES.some(type => type.toLowerCase() === lower)) {
+      out.add(SHIELD_ITEM_TYPES.find(type => type.toLowerCase() === lower)!);
     } else if (lower === 'one hand sword') {
       out.add('One Hand Sword');
     } else if (lower === 'two hand sword') {
@@ -3012,6 +3022,14 @@ export function isPoe2GrenadeSkill(def: GemDefinition): boolean {
 }
 
 export function getPoe2SkillWeaponTypes(def: GemDefinition, skillId?: string): readonly string[] | undefined {
+  // One compact Parry definition covers the shield, sword and dagger grants.
+  if (def.id === 'poe2_parry') {
+    if (skillId === 'ParryDaggerPlayer') return ['Dagger'];
+    if (skillId === 'ParrySwordPlayer' || skillId === 'ParrySwordTwoHandPlayer') return ['One Hand Sword', 'Two Hand Sword'];
+    if (skillId === 'ParryPlayer') return ['Buckler', 'Targe'];
+    return ['Buckler', 'Targe', 'One Hand Sword', 'Two Hand Sword', 'Dagger'];
+  }
+  if (def.id === 'poe2_shieldthrow' && def.weaponRequirements === 'Shield') return ['Buckler', 'Targe'];
   if (skillId && POE2_SKILL_WEAPONS[skillId]) return POE2_SKILL_WEAPONS[skillId];
   for (const id of def.altIds ?? []) {
     if (POE2_SKILL_WEAPONS[id]) return POE2_SKILL_WEAPONS[id];
@@ -3038,6 +3056,7 @@ export function matchesPoe2WeaponType(
     weaponStats?: WeaponBaseStats;
     item?: Item;
     usingShield?: boolean;
+    offHandBase?: { itemType?: string; subType?: string; craftTags?: readonly string[]; tags?: readonly string[] };
     hollowPalmActive?: boolean;
     isUnarmedConcoction?: boolean;
     hasUsableWeaponBase?: boolean;
@@ -3046,8 +3065,21 @@ export function matchesPoe2WeaponType(
   const { weaponStats, item, usingShield, hollowPalmActive, isUnarmedConcoction } = opts;
   const hasUsableWeaponBase = opts.hasUsableWeaponBase ?? true;
   if (type === 'None') return Boolean(isUnarmedConcoction) || !weaponStats;
-  if (type === 'Shield') return Boolean(usingShield);
-  if (type === 'Staff' && hollowPalmActive) return true;
+  if (isShieldItemType(type) || type === 'Armoured Shield') {
+    const base = opts.offHandBase;
+    const tags = [...(base?.craftTags ?? []), ...(base?.tags ?? [])];
+    if (!usingShield && !isShieldItemType(base?.itemType) && !tags.includes('shield')) return false;
+    if (type === 'Shield') return true;
+    const subtype = base?.subType;
+    const buckler = base?.itemType === 'Buckler' || subtype === 'Evasion' || tags.includes('dex_shield') || tags.includes('buckler');
+    if (type === 'Armoured Shield') return !buckler;
+    if (type === base?.itemType || type === subtype) return true;
+    if (type === 'Buckler') return buckler;
+    if (type === 'Targe') return subtype === 'Armour/Evasion' || tags.includes('str_dex_shield') || tags.includes('targe');
+    if (type === 'Crest Shield') return subtype === 'Armour/Energy Shield' || tags.includes('str_int_shield') || tags.includes('crest');
+    return type === 'Tower Shield' && (subtype === 'Armour' || tags.includes('str_shield') || tags.includes('tower'));
+  }
+  if ((type === 'Staff' || type === 'Quarterstaff') && hollowPalmActive) return true;
   if (!hasUsableWeaponBase) return false;
   const baseName = item?.baseName ?? '';
   const baseEntry = baseName ? getBaseItemStats(baseName, 0, 'poe2') : undefined;
@@ -3058,7 +3090,7 @@ export function matchesPoe2WeaponType(
   if (type === 'Spear') {
     return wt === 'Spear' || /\bspear\b/i.test(baseName) || baseItemType === 'Spear';
   }
-  if (type === 'Staff') {
+  if (type === 'Staff' || type === 'Quarterstaff') {
     return (
       Boolean(hollowPalmActive) ||
       wt === 'Quarterstaff' ||
