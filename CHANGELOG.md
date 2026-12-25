@@ -1,3 +1,7 @@
+## v0.9.79 - 2026-12-25
+
+- PoE 1 Unique Workbench & 11-pool Rare Workbench expansion, PoE 2 1.0.1 Prospero's Coin & Jewel/Flask/Charm crafting pools, trilingual crafting localization & round-trip preservation, PoE 1/2 item & hit-only MoM calculation fixes, and Obsidian & Champagne Gold Astrolabe UI refresh
+
 ## v0.9.78 - 2026-12-25
 
 - Improve PoE 2 character import and passive choice loading, add Verisium bases, Trap sockets, Darkness Enthroned Shield augments and sub-socket Jewel trade search, and refine offence, cost, threshold and 1.0.1 skill calculations
