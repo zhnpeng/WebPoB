@@ -772,16 +772,19 @@ export function importCoreItemToCrafting(
         (!meta && Boolean(rawFallback && isDesecratedModLine(rawFallback)));
       const isBloodforged =
         /\{bloodforged\}/i.test(rawExp) ||
+        Boolean(meta?.bloodforged) ||
         Boolean(rawFallback && /\{bloodforged\}/i.test(rawFallback)) ||
         Boolean(meta?.modTags?.some((t) => /^conquerors_.*_mod$/i.test(t)));
       const markId =
-        rawExp.match(/\{forgemark:([^}]+)\}/i)?.[1] ??
-        rawFallback?.match(/\{forgemark:([^}]+)\}/i)?.[1];
+        rawExp.match(/\{forgemark:([^}\s]+)\}/i)?.[1] ??
+        meta?.forgemarkId ??
+        rawFallback?.match(/\{forgemark:([^}\s]+)\}/i)?.[1];
       const mark = ctx.meta.marks?.find((m) => m.id === markId);
       const markedSide = (
-        rawExp.match(/\{forgemarkside:([PS])\}/)?.[1] ??
-        rawFallback?.match(/\{forgemarkside:([PS])\}/)?.[1]
-      ) as 'P' | 'S' | undefined;
+        rawExp.match(/\{forgemarkside:([PS])\}/i)?.[1] ??
+        meta?.forgemarkSide ??
+        rawFallback?.match(/\{forgemarkside:([PS])\}/i)?.[1]
+      )?.toUpperCase() as ItemModLine['forgemarkSide'];
       return { rawExp, cleanEn, isFractured, isCrafted, isDesecrated, isBloodforged, mark, markedSide };
     })
     .filter((entry) => Boolean(entry.cleanEn));

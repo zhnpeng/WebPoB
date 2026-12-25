@@ -50,6 +50,21 @@ describe('crafting item metadata', () => {
     expect(item.explicits).toEqual(['{fractured}+20 to maximum Life', '{desecrated}+10 to Strength']);
     expect(parseItemText(formatItemToPobText(item, 'poe2'), 'roundtrip', 'poe2', { preserveCraftTags: true })?.explicits).toEqual(item.explicits);
   });
+
+  it('keeps the case-sensitive Forgemark ID and normalizes the side with or without inline craft tags', () => {
+    const line = 'Has an unrevealed Bloodmark';
+    const source = `Rarity: Rare\nAudit Loop\nGold Ring\nImplicits: 0\n{ForgeMark:ConquerorsReforgeMaraketh}{ForgeMarkSide:s}${line}`;
+    const tagged = `{forgemark:ConquerorsReforgeMaraketh}{forgemarkside:S}${line}`;
+    for (const preserveCraftTags of [false, true]) {
+      const ring = parseItemText(source, 'ring', 'poe2', { preserveCraftTags })!;
+      expect(ring.explicits).toEqual([preserveCraftTags ? tagged : line]);
+      expect(ring.modLines).toMatchObject([{
+        bucket: 'explicit', line, forgemarkId: 'ConquerorsReforgeMaraketh', forgemarkSide: 'S',
+      }]);
+      const text = formatItemToPobText({ ...ring, rawText: undefined }, 'poe2');
+      expect(text.split('\n')).toContain(tagged);
+    }
+  });
 });
 
 describe('PoE 1 Wickerman Viscera clipboard', () => {
@@ -157,6 +172,28 @@ describe('formatItemToPobText defensive resilience against non-string runtime mo
     expect(stripItemModTags(123 as unknown as string)).toBe('');
     expect(normalizeStatLineToEn({ description: 'x' } as unknown as string)).toBe('');
     expect(normalizeStatLineToPoe2En(null as unknown as string)).toBe('');
+  });
+
+  it('keeps zero Intrinsic Catalyst quality and unscaled stats on The Anvil through text and share codes', () => {
+    const source = [
+      'Rarity: UNIQUE', 'The Anvil', 'Amber Amulet', 'Catalyst: Intrinsic', 'CatalystQuality: 0',
+      'Implicits: 1', '{tags:attribute}+25 to Strength', '{tags:defences}+450 to Armour',
+    ].join('\n');
+    const expected = {
+      name: 'The Anvil', catalyst: 'Intrinsic', catalystQuality: 0,
+      implicits: ['+25 to Strength'], explicits: ['+450 to Armour'],
+    };
+    const anvil = parseItemText(source, 'anvil', 'poe1')!;
+    expect(anvil).toMatchObject(expected);
+    const text = formatItemToPobText(anvil, 'poe1');
+    expect(text).toContain('CatalystQuality: 0');
+    expect(parseItemText(text, 'anvil', 'poe1')).toMatchObject(expected);
+
+    const build = getSampleBuild('poe1');
+    build.items[anvil.id] = anvil;
+    build.equipped.Amulet = anvil.id;
+    const restored = xmlToBuild(decodePobCodeToXml(encodeBuildToPobCode(build)));
+    expect(restored.items[restored.equipped.Amulet!]).toMatchObject(expected);
   });
 
   it('scales tagged Intrinsic Catalyst mods per upstream PoB1 and stays idempotent across parse->format->parse & build round-trips', () => {

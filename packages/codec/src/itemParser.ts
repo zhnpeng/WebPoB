@@ -40,7 +40,7 @@ export interface ParseItemOptions {
   variantAlts?: number[];
   /** Explicit effect IDs for PoE 2 grant lines with ambiguous names. */
   grantSkillIds?: ReadonlyMap<string, string>;
-  /** Preserve fractured, crafted, and desecrated metadata for crafting workflows. */
+  /** Keep inline crafting tags in addition to structured modifier metadata. */
   preserveCraftTags?: boolean;
 }
 
@@ -1502,6 +1502,8 @@ export function parseItemText(
     const isBloodforged =
       /\{bloodforged\}|[（(](?:bloodforged|血锻|血鍛|血铸|血鑄)[）)]/i.test(rawLine) ||
       Boolean(headerMeta?.bloodforged);
+    const forgemarkId = rawLine.match(/\{forgemark:([^}\s]+)\}/i)?.[1];
+    const forgemarkSide = rawLine.match(/\{forgemarkside:([PS])\}/i)?.[1]?.toUpperCase() as ItemModLine['forgemarkSide'];
     const isVeiled =
       /\{veiled\}|[（(](?:veiled|加密|隐匿|隱匿)[）)]/i.test(rawLine) ||
       Boolean(headerMeta?.veiled);
@@ -1679,6 +1681,8 @@ export function parseItemText(
       if (isDesecrated) prefixTags += '{desecrated}';
       if (isMutated) prefixTags += '{mutated}';
       if (isBloodforged) prefixTags += '{bloodforged}';
+      if (forgemarkId) prefixTags += `{forgemark:${forgemarkId}}`;
+      if (forgemarkSide) prefixTags += `{forgemarkside:${forgemarkSide}}`;
       if (isVeiled) prefixTags += '{veiled}';
     }
     interpolated = interpolated
@@ -1724,6 +1728,8 @@ export function parseItemText(
         ...(isDesecrated ? { desecrated: true } : {}),
         ...(isMutated ? { mutated: true } : {}),
         ...(isBloodforged ? { bloodforged: true } : {}),
+        ...(forgemarkId ? { forgemarkId } : {}),
+        ...(forgemarkSide ? { forgemarkSide } : {}),
         ...(isVeiled ? { veiled: true } : {}),
         ...(isBonded ? { bonded: true } : {}),
         ...(isUnscalable ? { unscalable: true } : {}),
@@ -2266,7 +2272,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       ).toLowerCase(),
       /\{rune\}/i.test(line) && !/\{enchant\}/i.test(line) ? '{rune}' : '{enchant}{rune}',
     ]));
-  // Preserve structured `item.modLines` provenance tags (`{enchant}`, `{rune}`, `{crafted}`, `{fractured}`, `{desecrated}`, `{mutated}`).
+  // Match structured provenance to each occurrence, including identical modifier rolls.
   const modLineTagKey = (raw: string): string => {
     const stripped = raw.replace(/\{[^}]+\}/g, '').replace(UNSCALABLE_VALUE_SUFFIX, '').trim();
     const norm = game === 'poe2'
@@ -2287,6 +2293,8 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       if (ml.desecrated) t += '{desecrated}';
       if (ml.mutated) t += '{mutated}';
       if (ml.bloodforged) t += '{bloodforged}';
+      if (ml.forgemarkId) t += `{forgemark:${ml.forgemarkId}}`;
+      if (ml.forgemarkSide) t += `{forgemarkside:${ml.forgemarkSide}}`;
       if (ml.veiled) t += '{veiled}';
       // Flat lines contain the final roll. PoB1/PoB2 Catalyst scaling honors
       // {unscalable} so already-baked rolls never double-scale on re-import,
@@ -2433,7 +2441,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     lines.push(`Catalyst: ${game === 'poe2' ? canonicalizePoe2Catalyst(item.catalyst) : item.catalyst}`);
     // An omitted quality defaults to 20 on import, even when the user set it to zero.
     const quality = item.catalystQuality;
-    if (quality !== undefined && (quality > 0 || (game === 'poe2' && quality === 0))) {
+    if (quality !== undefined && quality >= 0) {
       lines.push(`CatalystQuality: ${quality}`);
     }
   }

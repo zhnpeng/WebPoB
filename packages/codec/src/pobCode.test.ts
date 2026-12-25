@@ -22,7 +22,7 @@ import {
   registerTreeData,
 } from '@webpob/data';
 import {
-  buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseCharacterJsonToBuild,
+  buildToPobXml, decodePobCodeToXml, encodeBuildToPobCode, importBuildFromCode, parseCharacterJsonToBuild,
   parseWeGamePoe2Build, xmlToBuild,
 } from './index.js';
 
@@ -860,6 +860,44 @@ describe('PoE 2 legacy Warband XML inference', () => {
 
   it.each([[635, 2349, 40578], [2349], [635, 65349]])('does not infer ambiguous or unsupported allocations %j', (...nodes) => {
     expect(xmlToBuild(legacyXml(nodes)).tree.masteryEffects[635]).toBeUndefined();
+  });
+});
+
+describe('PoE 2 Forgemark source tags', () => {
+  it('fills missing mark fields when an older item already has structured crafting flags', () => {
+    const build = createSamplePoe2Build();
+    const line = '+30 to maximum Life';
+    build.items.ring = {
+      id: 'ring', name: 'Audit Loop', baseName: 'Gold Ring', rarity: 'RARE', slotType: 'Ring 1',
+      quality: 0, implicits: [], explicits: [line],
+      modLines: [{ bucket: 'explicit', line, fractured: true }],
+      rawText: `{fractured}{forgemark:ConquerorsReforgeJewelleryModTier}{forgemarkside:P}${line}`,
+    };
+    build.equipped['Ring 1'] = 'ring';
+    const restored = xmlToBuild(buildToPobXml(build));
+    expect(restored.items[restored.equipped['Ring 1']!]!.modLines).toMatchObject([{
+      line, fractured: true, forgemarkId: 'ConquerorsReforgeJewelleryModTier', forgemarkSide: 'P',
+    }]);
+  });
+
+  it('recovers raw tags on the correct occurrence and emits each tag once on subsequent shares', () => {
+    const build = createSamplePoe2Build();
+    const line = 'Has an unrevealed Bloodmark';
+    const tags = '{forgemark:ConquerorsReforgeMaraketh}{forgemarkside:P}';
+    build.items.ring = {
+      id: 'ring', name: 'Audit Loop', baseName: 'Gold Ring', rarity: 'RARE', slotType: 'Ring 1',
+      quality: 0, implicits: [], explicits: [line, line],
+      rawText: [
+        'Rarity: RARE', 'Audit Loop', 'Gold Ring', 'Implicits: 0', line,
+        `{ForgeMark:ConquerorsReforgeMaraketh}{ForgeMarkSide:p}${tags}${line}`,
+      ].join('\n'),
+    };
+    build.equipped['Ring 1'] = 'ring';
+    const first = decodePobCodeToXml(encodeBuildToPobCode(build));
+    const second = decodePobCodeToXml(encodeBuildToPobCode(xmlToBuild(first)));
+    for (const xml of [first, second]) {
+      expect(xml.split('\n').filter(l => l.includes(line)).map(l => l.trim())).toEqual([line, tags + line]);
+    }
   });
 });
 
