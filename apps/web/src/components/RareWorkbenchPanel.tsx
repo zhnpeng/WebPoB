@@ -81,7 +81,8 @@ export interface RareWorkbenchPanelProps {
   compact?: boolean;
 }
 
-type Picker = { kind: CraftModKind; index: number };
+type PickerKind = Exclude<CraftModKind, 'implicit'>;
+type Picker = { kind: PickerKind; index: number };
 type Pool = WorkbenchPool | 'all';
 const poolColors: Record<WorkbenchPool, string> = {
   base: 'text-zinc-400 border-zinc-600/40',
@@ -91,7 +92,13 @@ const poolColors: Record<WorkbenchPool, string> = {
   alloy: 'text-amber-300 border-amber-400/40',
   essence: 'text-cyan-300 border-cyan-400/40',
   crafted: 'text-teal-300 border-teal-400/40',
+  veiled: 'text-emerald-300 border-emerald-400/40',
+  delve: 'text-sky-300 border-sky-400/40',
+  incursion: 'text-orange-300 border-orange-400/40',
   influence: 'text-rose-300 border-rose-400/40',
+  eldritch_exarch: 'text-red-400 border-red-500/40',
+  eldritch_eater: 'text-indigo-300 border-indigo-400/40',
+  synthesised: 'text-blue-300 border-blue-400/40',
   corrupted: 'text-rose-300 border-rose-400/40',
 };
 const inputClass = 'pob-input rounded px-2 py-1 text-xs min-w-0 max-w-full';
@@ -433,7 +440,7 @@ export function RareWorkbenchPanel({
   }, [basePickerOpen, baseSearch, baseSubtype, filteredBases, effectiveBase?.name]);
 
   const families = useMemo(() => {
-    const query = (kind: CraftModKind) =>
+    const query = (kind: PickerKind) =>
       hasOfficialCraftModsLoaded(build.game)
         ? queryCraftModFamilies({
             game: build.game,
@@ -562,7 +569,7 @@ export function RareWorkbenchPanel({
       return next;
     });
   };
-  const openPicker = (kind: CraftModKind, index: number, button: HTMLButtonElement) => {
+  const openPicker = (kind: PickerKind, index: number, button: HTMLButtonElement) => {
     pickerButtonRef.current = button;
     setBasePickerOpen(false);
     setSearch('');
@@ -634,12 +641,14 @@ export function RareWorkbenchPanel({
       };
       setIsPristineDefault(false);
       setDraft((previous) => ({ ...previous, corruptedImplicit: implicit }));
-    } else updateSlot(family.kind, index, createActiveAffixFromFamily(family, tierIndex));
+    } else if (family.kind === 'prefix' || family.kind === 'suffix') {
+      updateSlot(family.kind, index, createActiveAffixFromFamily(family, tierIndex));
+    }
     setPicker(null);
     pickerButtonRef.current?.focus();
   };
 
-  const renderSubmenu = (kind: CraftModKind, index: number) => {
+  const renderSubmenu = (kind: PickerKind, index: number) => {
     if (picker?.kind !== kind || picker.index !== index) return null;
     const blocked = kind === 'corrupted' ? new Set<string>() : blockedGroups(kind, index);
     const valid = families[kind].filter(

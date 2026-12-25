@@ -1,4 +1,5 @@
 import type { GameId, Locale } from '@webpob/core';
+import { POE1_CLUSTER_NOTABLE_NAMES, POE1_CRAFT_TEMPLATES } from './poe1/craftTemplates.js';
 import { POE2_CATALOG_TEMPLATES, POE2_CRAFT_CLIENT_TEMPLATES, POE2_STAT_TEMPLATES } from './poe2/statTemplates.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import {
@@ -67,11 +68,27 @@ const jewelSentencePatterns = new Map<string, RegExp>();
 function matchJewelSentence(line: string, template: string): RegExpMatchArray | null {
   let pattern = jewelSentencePatterns.get(template);
   if (!pattern) {
-    const escaped = template.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/#/g, '([\\d.]+)');
+    const escaped = template.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/#/g, '(\\([+-]?[\\d.]+-[+-]?[\\d.]+\\)|[\\d.]+)');
     pattern = new RegExp(`^${escaped}$`, 'i');
     jewelSentencePatterns.set(template, pattern);
   }
   return line.match(pattern);
+}
+
+function jewelSentenceKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[+-]?\([+-]?[\d.]+-[+-]?[\d.]+\)/g, '#')
+    .replace(/[+-]?#|[+-]?\d+(?:\.\d+)?/g, '#')
+    .replace(/\s+/g, '');
+}
+
+const POE2_JEWEL_SENTENCES_BY_EN = new Map<string, Array<readonly [string, string, string]>>();
+for (const entry of POE2_JEWEL_SENTENCES) {
+  const k = jewelSentenceKey(entry[0]);
+  const bucket = POE2_JEWEL_SENTENCES_BY_EN.get(k);
+  if (bucket) bucket.push(entry);
+  else POE2_JEWEL_SENTENCES_BY_EN.set(k, [entry]);
 }
 
 const POE2_JEWEL_RINGS: ReadonlyArray<readonly [string, string, string, readonly string[]]> = [
@@ -1666,6 +1683,7 @@ const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [string, string, string]> = [
   ["Your Chaos Damage can Shock", "你的混沌伤害可以造成感电", "你的混沌傷害可以造成感電"],
   ["Can be modified while Corrupted", "已腐化时仍可修改", "已汙染時仍可修改"],
   ["Can have up to {0} Implicit Modifiers while Item has this Modifier", "物品拥有此词缀时最多可以拥有 {0} 条基底词缀", "物品擁有此詞綴時最多可以擁有 {0} 條基底詞綴"],
+  ...POE1_CRAFT_TEMPLATES,
 ];
 
 // These catalog templates already use the exact English stored in PoB.
@@ -1825,7 +1843,9 @@ function normalizeClientDescription(normalized: string): string | undefined {
   return undefined;
 }
 
-const ITEM_WRAPPERS: ReadonlyArray<readonly [string, string, string, string]> = [
+const ITEM_WRAPPERS: ReadonlyArray<readonly [string, string, string, string, string?, string?]> = [
+  ['While a Pinnacle Atlas Boss is in your Presence, ', '', '当巅峰异界首领在你周围时，', '', '當巔峰異界頭目在你周圍時，', ''],
+  ['While a Unique Enemy is in your Presence, ', '', '当传奇敌人在你周围时，', '', '當傳奇敵人在你周圍時，', ''],
   ['Added Small Passive Skills grant: ', '', '新增小型天赋技能提供：', ''],
   ['Added Small Passive Skills also grant: ', '', '新增小型天赋技能还提供：', ''],
   ['Notable Passive Skills in Radius also grant ', '', '范围内的核心天赋还提供：', ''],
@@ -1940,6 +1960,14 @@ const ITEM_ENTITY_NAMES: ReadonlyArray<readonly [string, string, string?]> = [
   ["Very Large", "极大型"],
   ["Massive Ring", "巨大环形"],
 ];
+const POE1_CLUSTER_NOTABLE_BY_EN = new Map<string, readonly [string, string, string]>();
+const POE1_CLUSTER_NOTABLE_BY_ZH = new Map<string, string>();
+for (const entry of POE1_CLUSTER_NOTABLE_NAMES) {
+  POE1_CLUSTER_NOTABLE_BY_EN.set(entry[0].toLowerCase(), entry);
+  POE1_CLUSTER_NOTABLE_BY_ZH.set(toSimplifiedZh(entry[1]).toLowerCase(), entry[0]);
+  POE1_CLUSTER_NOTABLE_BY_ZH.set(toSimplifiedZh(entry[2]).toLowerCase(), entry[0]);
+}
+
 function translateItemName(line: string, toEnglish: boolean, locale: Locale = 'zh-CN', knownOnly = false): string | undefined {
   for (const [en, zh] of ITEM_NAMED_TEMPLATES) {
     const prefix = toEnglish ? zh : en;
@@ -1951,7 +1979,15 @@ function translateItemName(line: string, toEnglish: boolean, locale: Locale = 'z
     if (level) name = level[2]!;
     const pair = ITEM_ENTITY_NAMES.find(pair => toEnglish
       ? [pair[1], pair[2]].some(localized => localized && toSimplifiedZh(localized).toLowerCase() === name.toLowerCase())
-      : pair[0].toLowerCase() === name.toLowerCase());
+      : pair[0].toLowerCase() === name.toLowerCase())
+      ?? (en === '1 Added Passive Skill is '
+        ? (toEnglish
+          ? (() => {
+              const found = POE1_CLUSTER_NOTABLE_BY_ZH.get(toSimplifiedZh(name).toLowerCase());
+              return found ? POE1_CLUSTER_NOTABLE_BY_EN.get(found.toLowerCase()) : undefined;
+            })()
+          : POE1_CLUSTER_NOTABLE_BY_EN.get(name.toLowerCase()))
+        : undefined);
     if (!pair && knownOnly) continue;
     name = pair ? toEnglish ? pair[0] : locale === 'zh-TW' ? pair[2] ?? toTraditionalZh(pair[1]) : pair[1] : name;
     const localizedPrefix = toEnglish ? en : locale === 'zh-TW' ? toTraditionalZh(zh) : zh;
@@ -1961,17 +1997,24 @@ function translateItemName(line: string, toEnglish: boolean, locale: Locale = 'z
 }
 
 function translateItemWrapper(line: string, toEnglish: boolean, locale: Locale = 'zh-CN', game?: GameId): string | undefined {
-  for (const [enPrefix, enSuffix, zhPrefix, zhSuffix] of ITEM_WRAPPERS) {
-    const prefix = toEnglish ? zhPrefix : enPrefix;
-    const suffix = toEnglish ? zhSuffix : enSuffix;
-    if (!line.toLowerCase().startsWith(prefix.toLowerCase()) || !line.toLowerCase().endsWith(suffix.toLowerCase())) continue;
-    const inner = line.slice(prefix.length, suffix.length ? -suffix.length : undefined);
-    if (!inner || inner === line) continue;
-    const translated = toEnglish ? normalizeStatLineToEn(inner, game) : localizeStatLine(inner, locale, game);
-    if (translated === inner) continue;
-    return toEnglish ? enPrefix + translated + enSuffix
-      : locale === 'zh-TW' ? toTraditionalZh(zhPrefix) + translated + toTraditionalZh(zhSuffix)
-      : zhPrefix + translated + zhSuffix;
+  for (const [enPrefix, enSuffix, zhPrefix, zhSuffix, twPrefix, twSuffix] of ITEM_WRAPPERS) {
+    const candidates: ReadonlyArray<readonly [string, string]> = toEnglish
+      ? (twPrefix !== undefined || twSuffix !== undefined
+        ? [[zhPrefix, zhSuffix], [toSimplifiedZh(twPrefix ?? zhPrefix), toSimplifiedZh(twSuffix ?? zhSuffix)]]
+        : [[zhPrefix, zhSuffix]])
+      : [[enPrefix, enSuffix]];
+    for (const [prefix, suffix] of candidates) {
+      if (!line.toLowerCase().startsWith(prefix.toLowerCase()) || !line.toLowerCase().endsWith(suffix.toLowerCase())) continue;
+      const inner = line.slice(prefix.length, suffix.length ? -suffix.length : undefined);
+      if (!inner || inner === line) continue;
+      const translated = toEnglish ? normalizeStatLineToEn(inner, game) : localizeStatLine(inner, locale, game);
+      if (translated === inner) continue;
+      if (toEnglish) return enPrefix + translated + enSuffix;
+      if (locale === 'zh-TW') {
+        return (twPrefix ?? toTraditionalZh(zhPrefix)) + translated + (twSuffix ?? toTraditionalZh(zhSuffix));
+      }
+      return zhPrefix + translated + zhSuffix;
+    }
   }
   return undefined;
 }
@@ -5308,7 +5351,11 @@ const POE1_ITEM_GEMS: ReadonlyArray<readonly [string, string, string]> = [
   ["Added Lightning Damage Support", "附加闪电伤害辅助", "附加閃電傷害輔助"],
   ["Approaching Flames", "烈焰之触", "烈焰之觸"],
   ["Arrow Nova Support", "箭矢新星辅助", "箭矢新星輔助"],
+  ["Aspect of Arakaali", "阿拉卡力之势", "艾爾卡莉之勢"],
+  ["Aspect of Lunaris", "月影之势", "月影之勢"],
+  ["Aspect of Solaris", "日耀之势", "日耀之勢"],
   ["Aspect of the Avian", "鸟之势", "鳥之勢"],
+  ["Aspect of the Brine King", "海王之势", "海洋王之勢"],
   ["Aspect of the Cat", "猫之势", "貓之勢"],
   ["Aspect of the Crab", "蟹之势", "蟹之勢"],
   ["Aspect of the Spider", "蛛之势", "蛛之勢"],
@@ -5327,6 +5374,9 @@ const POE1_ITEM_GEMS: ReadonlyArray<readonly [string, string, string]> = [
   ["Divine Blessing Support", "神圣祝福辅助", "神聖祝福輔助"],
   ["Doryani's Touch", "多里亚尼之触", "多里亞尼之觸"],
   ["Earthbreaker Support", "裂地之灵辅助", "地破輔助"],
+  ["Empower Support", "赋予辅助", "賦予輔助"],
+  ["Enhance Support", "增幅辅助", "增幅輔助"],
+  ["Enlighten Support", "启蒙辅助", "啟蒙輔助"],
   ["Frostblink", "冰霜闪现", "霜漣之瞬"],
   ["Generosity Support", "和善辅助", "和善輔助"],
   ["Gluttony of Elements", "元素饕餮", "元素饕餮"],
@@ -5516,6 +5566,18 @@ const POE2_JEWEL_ZH_SENTENCES = POE2_JEWEL_SENTENCES.map(([en, ...localized]) =>
   en,
   templates: localized.map(value => toSimplifiedZh(value).replace(/汙/g, '污')),
 }));
+const POE2_JEWEL_ZH_SENTENCES_BY_KEY = new Map<string, typeof POE2_JEWEL_ZH_SENTENCES>();
+for (const entry of POE2_JEWEL_ZH_SENTENCES) {
+  for (const tpl of entry.templates) {
+    const k = jewelSentenceKey(tpl);
+    const bucket = POE2_JEWEL_ZH_SENTENCES_BY_KEY.get(k);
+    if (bucket) {
+      if (!bucket.includes(entry)) bucket.push(entry);
+    } else {
+      POE2_JEWEL_ZH_SENTENCES_BY_KEY.set(k, [entry]);
+    }
+  }
+}
 const POE2_JEWEL_KEYSTONE_TO_EN = new Map<string, string>();
 for (const [en, ...names] of POE2_JEWEL_KEYSTONES) {
   for (const name of names) POE2_JEWEL_KEYSTONE_TO_EN.set(toSimplifiedZh(name), en);
@@ -5625,7 +5687,7 @@ function normalizePoe2AffinityGrants(line: string): string | undefined {
 
 function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | undefined {
   const zh = toSimplifiedZh(line).replace(/汙/g, '污');
-  for (const { en, templates } of POE2_JEWEL_ZH_SENTENCES) {
+  for (const { en, templates } of POE2_JEWEL_ZH_SENTENCES_BY_KEY.get(jewelSentenceKey(zh)) ?? []) {
     for (const template of templates) {
       const match = matchJewelSentence(zh, template);
       if (match) return en.replace('#', match[1] ?? '');
@@ -5734,7 +5796,7 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
 
 function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string | undefined {
   const tw = locale === 'zh-TW';
-  for (const [en, cn, traditional] of POE2_JEWEL_SENTENCES) {
+  for (const [en, cn, traditional] of POE2_JEWEL_SENTENCES_BY_EN.get(jewelSentenceKey(line)) ?? []) {
     const match = matchJewelSentence(line, en);
     if (match) return (tw ? traditional : cn).replace('#', match[1] ?? '');
   }
@@ -6155,6 +6217,27 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ["additional Elemental Infusion of the same type", "额外获得一个同类型的元素灌注", "額外的同類型元素灌注"],
 ].map(([en, cn, tw]) => ({ en: en!, cn: cn!, tw: tw! }));
 
+const poe2V1RuneEnglish = new Map<string, OfficialItemRule[]>();
+const poe2V1RuneChinese = new Map<string, OfficialItemRule[]>();
+for (const rule of POE2_V1_RUNE_TEMPLATES) {
+  const enKey = clientTemplateKey(rule.en);
+  const enBucket = poe2V1RuneEnglish.get(enKey);
+  if (enBucket) enBucket.push(rule);
+  else poe2V1RuneEnglish.set(enKey, [rule]);
+
+  const cnKey = clientTemplateKey(toSimplifiedZh(rule.cn));
+  const cnBucket = poe2V1RuneChinese.get(cnKey);
+  if (cnBucket) cnBucket.push(rule);
+  else poe2V1RuneChinese.set(cnKey, [rule]);
+
+  const twKey = clientTemplateKey(toSimplifiedZh(rule.tw!));
+  if (twKey !== cnKey) {
+    const twBucket = poe2V1RuneChinese.get(twKey);
+    if (twBucket) twBucket.push(rule);
+    else poe2V1RuneChinese.set(twKey, [rule]);
+  }
+}
+
 function canonicalPoe2RuneLine(line: string): string {
   return line.replace(/(Parried Debuff lasts for an additional \+[\d.]+ second)s$/i, '$1')
     .replace(/(Banner Skills have [\d.]+% increased Aura Magnitude)$/i, '$1s')
@@ -6293,7 +6376,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     }
   }
   if (game !== 'poe1') {
-    for (const rule of POE2_V1_RUNE_TEMPLATES) {
+    for (const rule of poe2V1RuneChinese.get(statKey) ?? []) {
       for (const compiled of [getRuleChinese(rule), getRuleTraditional(rule)]) {
         const match = normalized.match(compiled.pattern);
         if (match) return wrapBonded(formatClientTemplate(rule.en, compiled, match)
@@ -6576,6 +6659,17 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   const bondedMatch = trimmed.match(/^(?:Bonded|羁绊|羈絆)\s*[:：]\s*(.+)$/i);
   const body = bondedMatch ? cleanBondedContinuation(bondedMatch[1]!) : trimmed;
   const prefix = bondedMatch ? (locale === 'zh-TW' ? '羈絆：' : '羁绊：') : '';
+  const presenceMatch = body.match(/^While a (Pinnacle Atlas Boss|Unique Enemy) is in your Presence,\s*(.+)$/i);
+  if (presenceMatch) {
+    const inner = localizeStatLine(presenceMatch[2]!, locale, game);
+    if (inner !== presenceMatch[2]!) {
+      const isBoss = presenceMatch[1]!.toLowerCase().startsWith('pinnacle');
+      const lead = locale === 'zh-TW'
+        ? (isBoss ? '當巔峰異界頭目在你周圍時，' : '當傳奇敵人在你周圍時，')
+        : (isBoss ? '当巅峰异界首领在你周围时，' : '当传奇敌人在你周围时，');
+      return prefix + lead + inner;
+    }
+  }
   if (/^Has no Energy Shield$/i.test(body)) {
     return prefix + (locale === 'zh-TW' ? '沒有能量護盾' : '没有能量护盾');
   }
@@ -6611,7 +6705,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     if (grant) return prefix + grant;
   }
   const runeBody = canonicalPoe2RuneLine(body);
-  for (const rule of POE2_V1_RUNE_TEMPLATES) {
+  for (const rule of poe2V1RuneEnglish.get(clientTemplateKey(runeBody)) ?? []) {
     const compiled = getRuleEnglish(rule);
     const match = runeBody.match(compiled.pattern);
     if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? rule.tw! : rule.cn, compiled, match);
@@ -6649,6 +6743,10 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
       const template = locale === 'zh-TW' ? rule.tw ?? formatTraditionalStat(rule.cn) : rule.cn;
       return prefix + formatClientTemplate(template, compiledEn, match);
     }
+  }
+  if (/^1 Added Passive Skill is /i.test(body)) {
+    const named = translateItemName(body, false, locale);
+    if (named) return prefix + named;
   }
   const extended = REVERSIBLE_ITEM_RULES.find(rule => rule.enPattern.test(body));
   if (extended) {

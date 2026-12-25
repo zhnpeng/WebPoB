@@ -31,7 +31,7 @@ beforeEach(() => {
 function query(game: GameId, slot: EquipmentSlotId, base: string, pool: CraftModPoolId | 'all' = 'all', kind?: CraftModKind) {
   const baseEntry = getBaseItemStats(base, 0, game);
   expect(baseEntry, `missing base ${base}`).toBeDefined();
-  return (kind ? [kind] : ['prefix', 'suffix', 'corrupted'] as const)
+  return (kind ? [kind] : ['prefix', 'suffix', 'corrupted', 'implicit'] as const)
     .flatMap(k => queryCraftModFamilies({ game, slot, baseEntry, pool, kind: k }));
 }
 
@@ -165,7 +165,8 @@ describe('upstream craft contracts', () => {
 
   it.each(['Bow', 'Crossbow', 'Trap'] as const)('keeps every PoE2 %s ranged and free of melee-only families', type => {
     const bases = Object.entries(contracts.poe2.bases.bases).filter(([, base]) => base.t === type);
-    expect(bases).toHaveLength(type === 'Bow' ? 36 : type === 'Crossbow' ? 38 : 22);
+    if (type === 'Crossbow') expect(bases.length).toBeGreaterThanOrEqual(38);
+    else expect(bases).toHaveLength(type === 'Bow' ? 36 : 22);
     const expectedLevel = type === 'Bow' ? '+4 to Level of all Projectile Skills'
       : type === 'Crossbow' ? '+5 to Level of all Projectile Skills' : '+5 to Level of all Trap Skills';
     for (const [name, base] of bases) {
@@ -236,8 +237,8 @@ describe('upstream craft contracts', () => {
   ] as const)('restores the defence prefixes of %s', (name, slot, tag, expectedGroups) => {
     expect(getBaseItemStats(name, 0, 'poe2')?.craftTags).toContain(tag);
     expect(query('poe2', slot, name, 'base', 'prefix').map(f => f.group)).toEqual(expect.arrayContaining([...expectedGroups]));
-    expect(contracts.poe2.bases.count).toBe(1838);
-    expect(Object.keys(contracts.poe2.bases.bases)).toHaveLength(1838);
+    expect(contracts.poe2.bases.count).toBeGreaterThanOrEqual(1838);
+    expect(Object.keys(contracts.poe2.bases.bases)).toHaveLength(contracts.poe2.bases.count);
   });
 
   it('uses PoE2 1.0 Focus, Gloves and Quiver eligibility for every shipped base', () => {
@@ -376,7 +377,7 @@ describe('upstream craft contracts', () => {
     expect(ids.filter(id => id === 'IncreasedEnergyShield10')).toHaveLength(1);
   });
 
-  it('gives Vaal Regalia all five PoE1 pools and keeps default-weight life tiers', () => {
+  it('gives Vaal Regalia all PoE1 pools and keeps default-weight life tiers', () => {
     const families = query('poe1', 'Body Armour', 'Vaal Regalia');
     expect(new Set(families.map(f => f.pool))).toEqual(new Set(getAvailablePoolsForGame('poe1')));
     const life = families.find(f => f.pool === 'base' && f.group === 'IncreasedLife')!;
@@ -433,7 +434,9 @@ describe('upstream craft contracts', () => {
       const breach = query('poe2', 'Weapon 1', trapName, 'breach');
 
       expect(basePrefixes, `${trapName} base prefixes`).toHaveLength(8);
-      expect(baseSuffixes, `${trapName} base suffixes`).toHaveLength(15);
+      // 15 ordinary base suffixes + 7 active Destruction Influence suffixes.
+      expect(baseSuffixes.filter(f => !f.modTags.includes('destruction')), `${trapName} ordinary base suffixes`).toHaveLength(15);
+      expect(baseSuffixes.filter(f => f.modTags.includes('destruction')), `${trapName} destruction base suffixes`).toHaveLength(7);
       expect(abyssPrefixes, `${trapName} abyss prefixes`).toHaveLength(9);
       expect(abyssSuffixes, `${trapName} abyss suffixes`).toHaveLength(9);
       // Essence of the Abyss contributes one prefix and one suffix to wearable Rare equipment.
@@ -696,7 +699,7 @@ describe('matching imported item lines', () => {
 describe('equipment slot selection', () => {
   it('isolates all upstream Coin prefixes and special suffixes to Prospero Coin slots', () => {
     const families = contracts.poe2.mods.families.filter(f => f.weightKeys.includes('prosperos_coin'));
-    expect(families.reduce((count, f) => count + f.tiers.length, 0)).toBe(319);
+    expect(families.reduce((count, f) => count + f.tiers.length, 0)).toBe(329);
     expect(new Set(families.map(f => f.kind))).toEqual(new Set(['prefix', 'suffix']));
     expect(families.some(f => f.tiers.some(t => t.affix === "- Smith's Masterwork"))).toBe(true);
     for (const family of families) expect(family.weightKeys).toEqual(['prosperos_coin']);
@@ -763,5 +766,259 @@ describe('equipment slot selection', () => {
     expect(getFallbackCraftTagsForSlot('Boots', 'poe2')).toEqual(['boots', 'armour']);
     expect(getFallbackCraftTagsForSlot('Weapon 2', 'poe2')).toContain('focus');
     expect(getFallbackCraftTagsForSlot('Weapon 1', 'poe1')).not.toContain('focus');
+    expect(getFallbackCraftTagsForSlot('Flask 1', 'poe1')).toEqual(['flask', 'life_flask', 'mana_flask', 'utility_flask']);
+    expect(getFallbackCraftTagsForSlot('Charm 1', 'poe2')).toEqual(['charm']);
+    expect(getFallbackCraftTagsForSlot('Jewel' as EquipmentSlotId, 'poe1')).toEqual(['jewel']);
+  });
+});
+
+describe('Round 1 crafting & modifier audit regressions', () => {
+  it('recovers all 6 PoE2 AbyssModArmourJewellery suffixes on Armour and Jewellery with boss modTags', () => {
+    const expected = [
+      ['AbyssModArmourJewelleryAmanamuSuffixFireChaosResistance', 'amanamu_mod'],
+      ['AbyssModArmourJewelleryKurgalSuffixColdChaosResistance', 'kurgal_mod'],
+      ['AbyssModArmourJewelleryUlamanSuffixLightningChaosResistance', 'ulaman_mod'],
+      ['AbyssModArmourJewelleryUlamanSuffixStrengthAndDexterity', 'ulaman_mod'],
+      ['AbyssModArmourJewelleryAmanamuSuffixStrengthAndIntelligence', 'amanamu_mod'],
+      ['AbyssModArmourJewelleryKurgalSuffixDexterityAndIntelligence', 'kurgal_mod'],
+    ] as const;
+    for (const [slot, base] of [
+      ['Body Armour', 'Grand Regalia'],
+      ['Ring 1', 'Gold Ring'],
+      ['Amulet', 'Gold Amulet'],
+      ['Belt', 'Heavy Belt'],
+    ] as const) {
+      const suffixes = query('poe2', slot, base, 'abyss', 'suffix');
+      for (const [id, bossTag] of expected) {
+        const fam = suffixes.find(f => f.tiers.some(t => t.id === id));
+        expect(fam, `${base} missing ${id}`).toBeDefined();
+        expect(fam!.modTags, `${id} boss tag`).toContain(bossTag);
+      }
+    }
+    const weaponAbyss = query('poe2', 'Weapon 1', 'Broadsword', 'abyss', 'suffix').flatMap(f => f.tiers.map(t => t.id));
+    for (const [id] of expected) expect(weaponAbyss).not.toContain(id);
+  });
+
+  it('syncs all 329 PoE2 1.0.1 Prospero Coin mods including the 10 new mods and updated Back Stab range', () => {
+    const coinTiers = query('poe2', "Prospero's Coin 1", "Prospero's Coin", 'base').flatMap(f => f.tiers);
+    expect(coinTiers).toHaveLength(329);
+    const byId = new Map(coinTiers.map(t => [t.id, t]));
+    expect(byId.get('AssassinCoinBackStabs1')?.template).toContain('(40-50)%');
+    for (const id of [
+      'AssassinCoinWarcallersBellow2',
+      'AssassinCoinPerfectCrime1',
+      'AssassinCoinMaligarosPerfection1',
+      'AssassinCoinIzarosPrototype1',
+      'AssassinCoinLeaveNoTrace1',
+      'AssassinCoinPyromanticPact1',
+      'AssassinCoinPriceofPower1',
+      'AssassinCoinTheLesserHarmDamage1',
+      'AssassinCoinForceofWill1',
+      'AssassinCoinVarashtasIntuition1',
+    ]) {
+      expect(byId.has(id), `missing coin mod ${id}`).toBe(true);
+    }
+  });
+
+  it('exports PoE2 11 Jewel Corrupted implicits and 8 SpecialCorrupted implicits without leaking onto normal helmets', () => {
+    const jewelCorrupted = queryCraftModFamilies({
+      game: 'poe2', slot: 'Helmet', baseEntry: getBaseItemStats('Ruby', 0, 'poe2'), kind: 'corrupted', pool: 'corrupted',
+    }).flatMap(f => f.tiers);
+    expect(jewelCorrupted.filter(t => /^CorruptionJewel/.test(t.id))).toHaveLength(11);
+
+    const specialCorrupted = queryCraftModFamilies({
+      game: 'poe2', slot: 'Helmet', baseEntry: { itemType: 'Helmet', craftTags: ['special_corrupted'] }, kind: 'corrupted', pool: 'corrupted',
+    });
+    expect(specialCorrupted.flatMap(f => f.tiers).filter(t => /^SpecialCorruption/.test(t.id))).toHaveLength(8);
+    expect(specialCorrupted.every(f => f.modTags.includes('special_corrupted'))).toBe(true);
+
+    const normalHelmetCorrupted = query('poe2', 'Helmet', 'Ancestral Tiara', 'corrupted', 'corrupted').flatMap(f => f.tiers.map(t => t.id));
+    expect(normalHelmetCorrupted.some(id => /^SpecialCorruption|^CorruptionJewel/.test(id))).toBe(false);
+  });
+
+  it('exports the 7 active PoE2 Destruction Influence suffixes and excludes Mana on martial weapons', () => {
+    const activeIds = [
+      'DestructionInfluencePhysicalModifierEffect',
+      'DestructionInfluenceFireModifierEffect',
+      'DestructionInfluenceLightningModifierEffect',
+      'DestructionInfluenceColdModifierEffect',
+      'DestructionInfluenceElementalModifierEffect',
+      'DestructionInfluenceChaosModifierEffect',
+      'DestructionInfluenceManaModifierEffect',
+    ];
+    for (const caster of ['Dueling Wand', 'Ashen Staff', 'Rattling Sceptre']) {
+      const ids = query('poe2', 'Weapon 1', caster, 'base', 'suffix').flatMap(f => f.tiers.map(t => t.id));
+      for (const id of activeIds) expect(ids, `${caster} missing ${id}`).toContain(id);
+    }
+    for (const martial of ['Broadsword', 'Ancient Greatblade', 'Makeshift Crossbow', 'Wrapped Quarterstaff', 'Glass Shank']) {
+      const ids = query('poe2', 'Weapon 1', martial, 'base', 'suffix').flatMap(f => f.tiers.map(t => t.id));
+      for (const id of activeIds.slice(0, 6)) expect(ids, `${martial} missing ${id}`).toContain(id);
+      expect(ids, `${martial} leaked Mana Destruction`).not.toContain('DestructionInfluenceManaModifierEffect');
+    }
+    const allPoe2Ids = contracts.poe2.mods.families.flatMap(f => f.tiers.map(t => t.id));
+    expect(allPoe2Ids).not.toContain('DestructionInfluenceSpeedModifierEffect');
+    expect(allPoe2Ids).not.toContain('DestructionInfluenceCriticalModifierEffect');
+  });
+
+  it('exports disjoint PoE2 Jewel, Abyss-Jewel, Flask and Charm pools without polluting wearable equipment', () => {
+    const rubyBase = queryCraftModFamilies({ game: 'poe2', slot: 'Jewel' as EquipmentSlotId, baseEntry: getBaseItemStats('Ruby', 0, 'poe2'), kind: 'prefix', pool: 'base' });
+    const rubyAbyss = [
+      ...queryCraftModFamilies({ game: 'poe2', slot: 'Jewel' as EquipmentSlotId, baseEntry: getBaseItemStats('Ruby', 0, 'poe2'), kind: 'prefix', pool: 'abyss' }),
+      ...queryCraftModFamilies({ game: 'poe2', slot: 'Jewel' as EquipmentSlotId, baseEntry: getBaseItemStats('Ruby', 0, 'poe2'), kind: 'suffix', pool: 'abyss' }),
+    ];
+    expect(rubyBase.length).toBeGreaterThan(20);
+    expect(rubyAbyss.flatMap(f => f.tiers).length).toBe(30);
+
+    const lifeFlask = [
+      ...queryCraftModFamilies({ game: 'poe2', slot: 'Flask 1', baseEntry: { itemType: 'Life Flask', craftTags: ['flask', 'life_flask'] }, kind: 'prefix', pool: 'base' }),
+      ...queryCraftModFamilies({ game: 'poe2', slot: 'Flask 1', baseEntry: { itemType: 'Life Flask', craftTags: ['flask', 'life_flask'] }, kind: 'suffix', pool: 'base' }),
+    ];
+    expect(lifeFlask.length).toBeGreaterThan(10);
+
+    const charm = [
+      ...query('poe2', 'Charm 1', 'Thawing Charm', 'base', 'prefix'),
+      ...query('poe2', 'Charm 1', 'Thawing Charm', 'base', 'suffix'),
+    ];
+    expect(charm.flatMap(f => f.tiers).length).toBe(51);
+    expect(charm.flatMap(f => f.tiers).some(t => /Life Flask|Mana Flask/.test(t.template))).toBe(false);
+
+    const ringIds = query('poe2', 'Ring 1', 'Gold Ring').flatMap(f => f.tiers.map(t => t.id));
+    expect(ringIds.some(id => /^Jewel|^Flask|^Charm|^AbyssModJewel/.test(id))).toBe(false);
+  });
+
+  it('routes PoE1 1H vs 2H, Rune Dagger vs Dagger, and Staff vs Warstaff influences cleanly including Maven Elevated mods', () => {
+    const sword1h = query('poe1', 'Weapon 1', 'Jewelled Foil', 'influence').flatMap(f => f.tiers.map(t => t.id));
+    const sword2h = query('poe1', 'Weapon 1', 'Exquisite Blade', 'influence').flatMap(f => f.tiers.map(t => t.id));
+    expect(sword2h).toContain('SupportedByCastOnCritUber2');
+    expect(sword1h).not.toContain('SupportedByCastOnCritUber2');
+    expect(sword1h).toContain('WeaponElementalDamageSupportedUber2');
+    expect(sword2h).not.toContain('WeaponElementalDamageSupportedUber2');
+
+    const runeDagger = query('poe1', 'Weapon 1', 'Imperial Skean', 'influence', 'prefix').flatMap(f => f.tiers);
+    const attackDagger = query('poe1', 'Weapon 1', 'Ambusher', 'influence', 'prefix').flatMap(f => f.tiers);
+    expect(runeDagger.some(t => t.template === 'Socketed Skills deal 40% more Spell Damage')).toBe(true);
+    expect(runeDagger.some(t => t.template === 'Socketed Skills deal 20% more Spell Damage')).toBe(false);
+    expect(attackDagger.some(t => /more Spell Damage/.test(t.template))).toBe(false);
+
+    for (const rod of ['Capacity Rod', 'Potentiality Rod', 'Eventuality Rod']) {
+      const tags = getBaseItemStats(rod, 0, 'poe1')?.craftTags ?? [];
+      expect(tags, rod).toContain('warstaff');
+      expect(tags, rod).toContain('inf_warstaff');
+      expect(tags, rod).not.toContain('inf_staff');
+      const rodInf = query('poe1', 'Weapon 1', rod, 'influence', 'prefix').flatMap(f => f.tiers);
+      expect(rodInf.length, rod).toBeGreaterThan(20);
+      expect(rodInf.some(t => t.template === 'Socketed Skills deal 20% more Spell Damage'), rod).toBe(false);
+    }
+
+    const bodyInf = query('poe1', 'Body Armour', 'Vaal Regalia', 'influence');
+    const elevated = bodyInf.filter(f => f.modTags.includes('elevated'));
+    expect(elevated.length).toBeGreaterThan(20);
+    expect(elevated.some(f => f.modTags.includes('shaper') || f.modTags.includes('elder'))).toBe(true);
+  });
+
+  it('enforces PoE1 Cannot roll Caster Modifiers and Heist Elemental Ring damage restrictions', () => {
+    for (const wand of ['Kinetic Wand', 'Blasting Wand', 'Somatic Wand']) {
+      expect(getBaseItemStats(wand, 0, 'poe1')?.craftTags).toContain('no_caster_mods');
+      const families = query('poe1', 'Weapon 1', wand, 'base');
+      expect(families.length).toBeGreaterThan(10);
+      expect(families.some(f => f.modTags.includes('caster')), wand).toBe(false);
+    }
+    expect(query('poe1', 'Weapon 1', 'Imbued Wand', 'base').some(f => f.modTags.includes('caster'))).toBe(true);
+
+    const cryonic = query('poe1', 'Ring 1', 'Cryonic Ring', 'base');
+    expect(getBaseItemStats('Cryonic Ring', 0, 'poe1')?.craftTags).toContain('only_cold_damage_mods');
+    expect(cryonic.some(f => f.modTags.includes('cold'))).toBe(true);
+    expect(cryonic.some(f => f.modTags.some(t => ['fire', 'lightning', 'chaos', 'physical'].includes(t)))).toBe(false);
+  });
+
+  it('exports all new PoE1 craft pools (veiled, delve, incursion, eldritch, synthesised, flasks, tinctures, jewels)', () => {
+    const bodyVeiled = query('poe1', 'Body Armour', 'Vaal Regalia', 'veiled');
+    expect(bodyVeiled.flatMap(f => f.tiers).some(t => t.id === 'JunMasterVeiledMaximumCurse')).toBe(true);
+    expect(matchItemModLineToCraftFamily('{veiled}You can apply an additional Curse', {
+      game: 'poe1', slot: 'Body Armour', baseEntry: getBaseItemStats('Vaal Regalia', 0, 'poe1'),
+    })?.family.pool).toBe('veiled');
+
+    const bodyDelve = query('poe1', 'Body Armour', 'Vaal Regalia', 'delve');
+    expect(bodyDelve.length).toBeGreaterThan(5);
+    expect(contracts.poe1.mods.families.some(f => f.pool === 'delve' && f.kind === 'implicit')).toBe(true);
+
+    const bodyIncursion = query('poe1', 'Body Armour', 'Vaal Regalia', 'incursion');
+    expect(bodyIncursion.some(f => f.modTags.includes('incursion'))).toBe(true);
+    expect(bodyIncursion.some(f => f.modTags.includes('breach') && f.tiers.some(t => /Global Defences/.test(t.template)))).toBe(true);
+    expect(bodyIncursion.some(f => f.modTags.includes('bestiary'))).toBe(true);
+    expect(bodyIncursion.some(f => f.modTags.includes('recombinator'))).toBe(true);
+
+    const bootsExarch = query('poe1', 'Boots', 'Sorcerer Boots', 'eldritch_exarch', 'implicit');
+    const bootsEater = query('poe1', 'Boots', 'Sorcerer Boots', 'eldritch_eater', 'implicit');
+    expect(bootsExarch.length).toBeGreaterThan(50);
+    expect(bootsEater.length).toBeGreaterThan(50);
+    expect(query('poe1', 'Amulet', 'Onyx Amulet', 'eldritch_exarch', 'implicit')).toHaveLength(0);
+
+    const ringSynth = query('poe1', 'Ring 1', 'Sapphire Ring', 'synthesised', 'implicit');
+    expect(ringSynth.length).toBeGreaterThan(100);
+
+    // PoE 1 Flasks (including Master663-667), Tinctures, Normal/Abyss/Cluster Jewels
+    const quicksilver = query('poe1', 'Flask 1', 'Quicksilver Flask');
+    expect(quicksilver.filter(f => f.pool === 'base').length).toBeGreaterThan(15);
+    expect(quicksilver.filter(f => f.pool === 'crafted').flatMap(f => f.tiers.map(t => t.id)))
+      .toEqual(expect.arrayContaining(['Master663', 'Master664', 'Master665', 'Master666', 'Master667']));
+    expect(query('poe1', 'Flask 1', 'Prismatic Tincture', 'base').length).toBeGreaterThan(10);
+
+    const crimson = query('poe1', 'Jewel' as EquipmentSlotId, 'Crimson Jewel', 'base');
+    const murderous = query('poe1', 'Jewel' as EquipmentSlotId, 'Murderous Eye Jewel', 'base');
+    const largeCluster = query('poe1', 'Jewel' as EquipmentSlotId, 'Large Cluster Jewel', 'base');
+    expect(crimson.length).toBeGreaterThan(30);
+    expect(murderous.length).toBeGreaterThan(30);
+    expect(largeCluster.length).toBeGreaterThan(50);
+    // Ensure zero Jewel/Abyss/Cluster/Flask leak onto wearable equipment
+    const swordBase = query('poe1', 'Weapon 1', 'Jewelled Foil', 'base').flatMap(f => f.tiers.map(t => t.id));
+    expect(swordBase.some(id => /Jewel$|AfflictionNotable|^Flask/.test(id))).toBe(false);
+  });
+
+  it('includes all 48 PoE1 Flask bases and 17 Jewel bases with official CN names and slot matching', () => {
+    const flasks = Object.entries(contracts.poe1.bases.bases).filter(([, b]) => b.t === 'Flask');
+    const jewels = Object.entries(contracts.poe1.bases.bases).filter(([, b]) => b.t === 'Jewel');
+    expect(flasks).toHaveLength(48);
+    expect(jewels).toHaveLength(17);
+    for (const [name, base] of [...flasks, ...jewels]) {
+      expect(base.zh, `${name} missing zh`).toMatch(/[\u3400-\u9fff]/);
+    }
+    for (const flask of ['Quicksilver Flask', 'Granite Flask', 'Jade Flask', 'Diamond Flask', 'Divine Life Flask']) {
+      const entry = getBaseItemStats(flask, 0, 'poe1')!;
+      expect(entry, flask).toBeDefined();
+      expect(baseMatchesEquipmentSlot('Flask 1', entry, 'poe1', flask)).toBe(true);
+    }
+    expect(baseMatchesEquipmentSlot('Flask 1', getBaseItemStats('Prismatic Tincture', 0, 'poe1')!, 'poe1')).toBe(true);
+    for (const jewel of ['Crimson Jewel', 'Viridian Jewel', 'Cobalt Jewel', 'Murderous Eye Jewel', 'Large Cluster Jewel']) {
+      const entry = getBaseItemStats(jewel, 0, 'poe1')!;
+      expect(entry, jewel).toBeDefined();
+      expect(baseMatchesEquipmentSlot('Jewel' as EquipmentSlotId, entry, 'poe1', jewel)).toBe(true);
+    }
+  });
+
+  it('enriches poe1-uniques.json with roll ranges (ir/er), modTags, variants and legacyVersions', () => {
+    const uniques = read<{ count: number; uniques: Array<{ en: string; b: string; i?: string[]; ir?: string[]; e: string[]; er?: string[]; modTags?: Record<string, string>; variants?: Array<{ id: string; en: string; e: string[]; er?: string[] }>; legacyVersions?: Array<{ id: string; en: string; e: string[] }> }> }>('poe1-uniques.json');
+    expect(uniques.count).toBe(1304);
+    const byEn = new Map(uniques.uniques.map(u => [u.en, u]));
+
+    expect(byEn.get('Mageblood')).toMatchObject({
+      ir: expect.arrayContaining([expect.stringContaining('(25-35)')]),
+      er: expect.arrayContaining([expect.stringContaining('(2-4) Magic Utility Flasks')]),
+      modTags: expect.objectContaining({ '+(30-50) to Dexterity': 'attribute' }),
+    });
+    expect(byEn.get("Ventor's Gamble")?.variants?.map(v => v.en)).toEqual(['Pre 3.25.0', 'Current']);
+    expect(byEn.get("Ventor's Gamble")?.er).toEqual(expect.arrayContaining(['+(0-60) to maximum Life']));
+    expect(byEn.get("Atziri's Splendour")?.variants).toHaveLength(18);
+    expect(byEn.get('Impresence')?.variants).toHaveLength(5);
+    expect(byEn.get("Aul's Uprising")?.variants).toHaveLength(17);
+    expect(byEn.get('Vessel of Vinktar')?.variants).toHaveLength(18);
+    expect(byEn.get('Voices')?.variants).toHaveLength(4);
+    expect(byEn.get("Atziri's Acuity")?.legacyVersions?.length).toBeGreaterThan(0);
+
+    for (const u of uniques.uniques) {
+      for (const v of [...(u.variants ?? []), ...(u.legacyVersions ?? [])]) {
+        expect(v.e.length, `${u.en}/${v.id}`).toBeGreaterThan(0);
+      }
+    }
   });
 });

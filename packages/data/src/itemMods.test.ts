@@ -110,23 +110,45 @@ describe('PoE 2 1.0 crafting data contracts', () => {
   it('preserves the complete base viewer snapshot and official Tencent labels', () => {
     const { bases, count } = readData<CompactBaseItemsPayload>('poe2-bases.json');
     const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-    expect(count).toBe(1838);
-    expect(Object.keys(bases)).toHaveLength(1838);
+    expect(count).toBe(1844);
+    expect(Object.keys(bases)).toHaveLength(1844);
     expect(Object.values(bases).every(base => Boolean(base.zh))).toBe(true);
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) => [name, base.zh]))))
-      .toBe('017fa6f9e0139e78b479e30219a9bff7af603be3f83b39c8723fb5b9f295f285');
-    // v0.9.28 main stats, implicits, requirements, and viewer tags, with the two
-    // specifically removed obsolete tags excluded from this regression snapshot.
+      .toBe('27a279ca4d15d8ebbc86d9c346a3667d0a25e05100f5c20d50f8f270f27cbcdb');
+    // Main stats, implicits, requirements, and viewer tags regression snapshot.
     const fields = ['w', 'we', 'a', 'i', 'r', 'g'] as const;
     expect(digest(Object.fromEntries(Object.entries(bases).map(([name, base]) =>
       [name, Object.fromEntries(fields.filter(key => key in base).map(key => [key, base[key]]))]))))
-      .toBe('5964a45a24ebe55436fdd1b3e8691b4275ed84080ae458d9151db067da0a3df5');
+      .toBe('3ba27b93d68d9f9d384489cfe13a2069656d0899d1579c0af01a523fd189a124');
     expect(bases['Fists of Stone']!.i).toContain('per 2 player levels');
     for (const [name, tag] of [['Runeforged Studded Boots', 'maraketh_basetype'], ['Shrine Sceptre', 'lightning_implicit_skill']] as const) {
       expect(bases[name]!.g).not.toContain(tag);
       expect(bases[name]!.tg).not.toContain(tag);
     }
-    expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1821);
+    expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1827);
+    // Newly synced visible PoB2 bases, Prospero's Coin tg fix, and Runeforged/Runemastered g coverage.
+    for (const [name, expectedType, expectedSk, requiredTag] of [
+      ['Searing Wand', 'Wand', 3, 'wand'],
+      ['Ring', 'Ring', 0, 'ring'],
+      ['Runeforged Piercing Crossbow', 'Crossbow', 4, 'ranged'],
+      ['Runeforged Glass Shank', 'Dagger', 3, 'runeforged'],
+      ['Runeforged Crone Knife', 'Dagger', 3, 'runeforged'],
+      ['Runeforged Bloodletting Dagger', 'Dagger', 3, 'runeforged'],
+    ] as const) {
+      const entry = bases[name];
+      expect(entry, name).toBeDefined();
+      expect(entry!.t, name).toBe(expectedType);
+      expect(entry!.zh, name).toMatch(/[\u4e00-\u9fff]/);
+      expect(entry!.sk, name).toBe(expectedSk);
+      expect(entry!.g, name).toContain(requiredTag);
+      expect(entry!.tg, name).toContain(requiredTag);
+    }
+    expect(bases["Prospero's Coin"]!.tg).toEqual(['prosperos_coin']);
+    for (const [name, base] of Object.entries(bases)) {
+      if (name.startsWith('Runeforged ') || name.startsWith('Runemastered ') || base.tg?.includes('runeforged')) {
+        expect(base.g, name).toContain('runeforged');
+      }
+    }
   });
 
   it('keeps every numeric roll and strips client markup in all 4,062 trilingual mods', () => {
@@ -175,7 +197,16 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     expect(get('ConquerorsMeleeStrikesSplash1').s).toEqual(['Strikes deal Splash Damage']);
     expect(get('ConquerorsGlovesBlindEffect1').s).toEqual(['(40-50)% increased Blind Effect']);
     expect(get('ConquerorsSceptreAlliesGainRage1').s.join(' ')).toContain('3 Rage per second');
-    expect(get('ConquerorsAmuletOpeningStrikeLeech1').s.join(' ')).toContain('1%');
+    const openingLeech = get('ConquerorsAmuletOpeningStrikeLeech1');
+    expect(openingLeech.s).toEqual(['Opening Blows Leech 30% of Physical Attack Damage as Life']);
+    expect(openingLeech.sz).toEqual(['起手重击将物理攻击伤害的 30% 转化为生命偷取']);
+    expect(openingLeech.stw).toEqual(['起手打擊會偷取等同於30%的物理攻擊傷害為生命']);
+    expect(openingLeech.tags).toContain('conquerors_vampire_mod');
+    // Every single Bloodforged mod must carry a canonical Conqueror faction tag.
+    const factionTags = new Set(['conquerors_karui_mod', 'conquerors_ezomyte_mod', 'conquerors_maraketh_mod', 'conquerors_vampire_mod']);
+    for (const mod of blood) {
+      expect(mod.tags?.some(tag => factionTags.has(tag)), `${mod.id} missing faction tag`).toBe(true);
+    }
     expect(get('ConquerorsGlovesApplyHauntedOnBlind1').s.join(' ')).toContain('6 seconds');
     expect(get('ConquerorsBowPoisonOnHit1').s.join(' ')).toContain('Always Poison');
   });
@@ -199,9 +230,14 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     expect(meta.omens.every(omen => omen.zh.endsWith('预兆'))).toBe(true);
     expect(meta.omens.find(o => o.id === 'OmenofSanctification')).toMatchObject({ operation: 'divine', sanctify: true, zh: '神圣预兆' });
     expect(meta.omens.find(o => o.id === 'OmenofPutrefaction')).toMatchObject({ operation: 'desecrate', putrefyCorrupt: true, zh: '腐烂预兆' });
-    for (const pair of [['OmenofSinistralAlchemy', 'OmenofDextralAlchemy'], ['OmenofSinistralCoronation', 'OmenofDextralCoronation']]) {
+    for (const pair of [
+      ['OmenofSinistralAlchemy', 'OmenofDextralAlchemy'],
+      ['OmenofSinistralCoronation', 'OmenofDextralCoronation'],
+      ['OmenoftheBlessed', 'OmenofSanctification'],
+    ]) {
       expect(meta.omens.find(o => o.id === pair[0])?.exclusiveGroup).toBe(meta.omens.find(o => o.id === pair[1])?.exclusiveGroup);
     }
+    expect(meta.omens.find(o => o.id === 'OmenoftheBlessed')?.exclusiveGroup).toBe('divine-transform');
     expect(meta.marks).toHaveLength(18);
     const marks = meta.marks!;
     expect(marks.filter(mark => mark.kind === 'upgrading_forgemark')).toHaveLength(3);
@@ -216,9 +252,16 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     for (const [suffix, targetGroup, bloodforgedFaction] of [['Karui', 'weapon', 'karui'], ['Ezomyte', 'armour', 'ezomyte'], ['Maraketh', 'jewellery', 'maraketh'], ['VampireJewellery', 'amulet_belt', 'vampire'], ['VampireJewel', 'jewel', 'vampire']]) {
       expect(marks.find(mark => mark.id === `ConquerorsReforge${suffix}`)).toMatchObject({ targetGroup, bloodforgedFaction });
     }
-    expect(Object.keys(meta.verisiumTransforms ?? {})).toHaveLength(554);
+    expect(Object.keys(meta.verisiumTransforms ?? {})).toHaveLength(560);
     for (const targets of Object.values(meta.verisiumTransforms ?? {})) expect(targets).toEqual([...new Set(targets)].sort());
     expect(meta.verisiumTransforms?.['Aberrant Sledge']).toEqual(['Runemastered Aberrant Sledge']);
+    expect(meta.verisiumTransforms?.['Sanctuary Sword']).toEqual(['Runeforged Sanctuary Sword']);
+    expect(meta.verisiumTransforms?.['Shortsword']).toEqual(['Runeforged Shortsword']);
+    expect(meta.verisiumTransforms?.['Studded Boots']).toEqual(['Runeforged Studded Boots', 'Runemastered Studded Boots']);
+    expect(meta.verisiumTransforms?.['Piercing Crossbow']).toEqual(['Runeforged Piercing Crossbow']);
+    expect(meta.verisiumTransforms?.['Glass Shank']).toEqual(['Runeforged Glass Shank']);
+    expect(meta.verisiumTransforms?.['Crone Knife']).toEqual(['Runeforged Crone Knife']);
+    expect(meta.verisiumTransforms?.['Bloodletting Dagger']).toEqual(['Runeforged Bloodletting Dagger']);
   });
 
   it('retains every essence class map and trilingual name from 1.0', () => {
@@ -231,6 +274,17 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     const abrasion = payload.essences.find(ess => ess.id === 'CurrencyLesserEssencePhysical')!;
     expect(abrasion.mods.TrapTool).toBe('LocalAddedPhysicalDamageTwoHand2');
     expect(abrasion.mods['Two Hand Sword']).toBe(abrasion.mods.Warstaff);
+    for (const [essId, expectedMod] of [
+      ['CurrencyLesserEssenceAttack', 'LocalIncreasedAccuracy3'],
+      ['CurrencyEssenceAttack', 'LocalIncreasedAccuracy5'],
+      ['CurrencyGreaterEssenceAttack', 'IncreasedAccuracy7'],
+      ['CurrencyPerfectEssenceSpeed', 'EssenceOnslaughtonKill1'],
+      ['CurrencyLesserEssenceCritical', 'LocalIncreasedCriticalStrikeChance2'],
+      ['CurrencyEssenceCritical', 'LocalIncreasedCriticalStrikeChance3'],
+      ['CurrencyGreaterEssenceCritical', 'LocalIncreasedCriticalStrikeChance4'],
+    ] as const) {
+      expect(payload.essences.find(ess => ess.id === essId)?.mods.TrapTool, essId).toBe(expectedMod);
+    }
     const body = payload.essences.find(ess => ess.id === 'CurrencyLesserEssenceLife')!;
     expect(body.mods.TowerShield).toBe('IncreasedLife3');
     expect(body.mods.Buckler).toBe(body.mods.TowerShield);
@@ -256,7 +310,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
   it('exposes current base crafting metadata without losing viewer fields', () => {
     const bases = readData<CompactBaseItemsPayload>('poe2-bases.json');
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
-    expect(bases.count).toBe(1838);
+    expect(bases.count).toBe(1844);
     expect(Object.keys(meta.extraBases ?? {})).toHaveLength(18);
     registerBaseItems(bases);
     const trap = getBaseItemStats('Basket Trap', 0, 'poe2')!;

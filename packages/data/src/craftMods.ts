@@ -11,10 +11,16 @@ export type CraftModPoolId =
   | 'essence'
   | 'alloy'
   | 'crafted'
+  | 'veiled'
+  | 'delve'
+  | 'incursion'
   | 'influence'
+  | 'eldritch_exarch'
+  | 'eldritch_eater'
+  | 'synthesised'
   | 'corrupted';
 
-export type CraftModKind = 'prefix' | 'suffix' | 'corrupted';
+export type CraftModKind = 'prefix' | 'suffix' | 'corrupted' | 'implicit';
 
 export interface CraftModTier {
   /** Upstream mod ID (e.g. "Strength8"). */
@@ -74,7 +80,19 @@ export const OFFICIAL_CRAFT_MODS_FILES: Record<GameId, string> = {
 };
 
 const POE2_POOLS: readonly CraftModPoolId[] = ['base', 'abyss', 'breach', 'essence', 'alloy', 'bloodmarked', 'corrupted'];
-const POE1_POOLS: readonly CraftModPoolId[] = ['base', 'crafted', 'essence', 'influence', 'corrupted'];
+const POE1_POOLS: readonly CraftModPoolId[] = [
+  'base',
+  'crafted',
+  'veiled',
+  'essence',
+  'delve',
+  'incursion',
+  'influence',
+  'eldritch_exarch',
+  'eldritch_eater',
+  'synthesised',
+  'corrupted',
+];
 
 export function getAvailablePoolsForGame(game: GameId): readonly CraftModPoolId[] {
   return game === 'poe2' ? POE2_POOLS : POE1_POOLS;
@@ -181,8 +199,25 @@ function resolveActiveCraftTags(opts: {
     active.add('twohand');
     active.add('ranged');
   }
+  // PoE 2 Charms carry legacy utility_flask/flask base tags in the base contract;
+  // isolate them onto 'charm' so Charm queries match ModCharm and never Life/Mana Flasks.
+  if (opts.game === 'poe2' && (opts.baseEntry?.itemType === 'Charm' || active.has('charm'))) {
+    active.delete('flask');
+    active.delete('utility_flask');
+    active.delete('life_flask');
+    active.delete('mana_flask');
+    active.add('charm');
+  }
   return active;
 }
+
+const POE1_DAMAGE_TYPE_RESTRICTIONS = [
+  ['only_fire_damage_mods', 'fire'],
+  ['only_cold_damage_mods', 'cold'],
+  ['only_lightning_damage_mods', 'lightning'],
+  ['only_chaos_damage_mods', 'chaos'],
+  ['only_physical_damage_mods', 'physical'],
+] as const;
 
 export function queryCraftModFamilies(opts: {
   game: GameId;
@@ -193,10 +228,16 @@ export function queryCraftModFamilies(opts: {
 }): CraftModFamily[] {
   const { game, kind, pool = 'all' } = opts;
   const active = resolveActiveCraftTags(opts);
+  const blockCasterMods = game === 'poe1' && active.has('no_caster_mods');
+  const restrictedDamageElements = game === 'poe1' && POE1_DAMAGE_TYPE_RESTRICTIONS.some(([tag]) => active.has(tag))
+    ? new Set<string>(POE1_DAMAGE_TYPE_RESTRICTIONS.filter(([tag]) => !active.has(tag)).map(([, element]) => element))
+    : null;
   const eligible = (wk: readonly string[], ek: readonly string[] = []) =>
     wk.some(k => active.has(k)) && !ek.some(k => active.has(k));
   return dynamicCraftMods[game].filter(f => f.kind === kind && (pool === 'all' || f.pool === pool))
     .flatMap(f => {
+      if (blockCasterMods && f.modTags.includes('caster')) return [];
+      if (restrictedDamageElements && f.modTags.some(tag => restrictedDamageElements.has(tag))) return [];
       // Family exclusions are the intersection across tiers; overrides carry
       // each tier's exact restrictions (including an explicit empty array).
       if (!eligible(f.weightKeys, f.excludeKeys)) return [];
@@ -236,15 +277,25 @@ export function matchItemModLineToCraftFamily(
   },
 ): MatchedCraftAffix | null {
   const crafted = /\{crafted\}/i.test(line);
+  const veiled = /\{veiled\}/i.test(line);
   const desecrated = /\{desecrated\}/i.test(line);
+  const synthesised = /\{synthesised\}/i.test(line);
+  const exarch = /\{exarch\}/i.test(line);
+  const eater = /\{eater\}/i.test(line);
   const parsed = numericPattern(line.replace(/\{[^}]*\}/g, '').trim());
   const kinds: CraftModKind[] = opts.kind ? [opts.kind] : ['prefix', 'suffix'];
   let best: { result: MatchedCraftAffix; distance: number; preference: number } | undefined;
   for (const kind of kinds) {
     for (const family of queryCraftModFamilies({ ...opts, kind })) {
-      const preference = crafted ? (family.pool === 'crafted' ? 0 : 1)
+      const preference = crafted ? (family.pool === 'crafted' ? 0 : family.pool === 'veiled' ? 1 : 2)
+        : veiled ? (family.pool === 'veiled' ? 0 : family.pool === 'crafted' ? 1 : 2)
         : desecrated ? (family.pool === 'abyss' || family.pool === 'breach' ? 0 : 1)
         : kind === 'corrupted' ? (family.pool === 'corrupted' ? 0 : 1)
+        : kind === 'implicit'
+          ? (synthesised ? (family.pool === 'synthesised' ? 0 : 1)
+            : exarch ? (family.pool === 'eldritch_exarch' ? 0 : 1)
+            : eater ? (family.pool === 'eldritch_eater' ? 0 : 1)
+            : 0)
         : family.pool === 'base' ? 0 : 1;
       for (const tier of family.tiers) {
         let candidate = numericPattern(tier.template);

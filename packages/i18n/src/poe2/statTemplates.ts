@@ -1718,6 +1718,48 @@ const templates: StatTemplate[] = [
     '若你近期消耗过暴击球，暴击伤害加成提高 {0}%',
     '若你近期有消耗一顆暴擊球，增加{0}%暴擊傷害加成',
   ],
+
+  // 1.0.1 crafting & Prospero's Coin base pool modifiers
+  [
+    '{0}% increased Effect of Arcane Surge on you per ten percent missing Mana',
+    '每缺少 10% 魔力，你受到的秘术增强效果提高 {0}%',
+    '每損失10%魔力，增加{0}%你身上的秘能波動效果',
+  ],
+  [
+    'Spells which do not already consume Power Charges consume a Power Charge if able to deal {0}% more Damage',
+    '若可能，还未消耗暴击能量球的法术消耗一个暴击能量球，且造成的伤害总增 {0}%',
+    '原先不會消耗暴擊球的法術若允許，則會消耗一顆暴擊球並造成{0}%更多傷害',
+  ],
+  [
+    'Non-Channelling Spells cost an additional {0}% of your maximum Mana',
+    '非吟唱法术额外消耗 {0}% 的魔力上限',
+    '非引導法術額外消耗你的{0}%最大魔力',
+  ],
+  [
+    'Non-Channelling Spells Gain {0}% of Damage as extra Fire damage for each {1} current Mana you have',
+    '每有 {1} 点当前魔力，非吟唱法术获得等同于伤害 {0}% 的额外火焰伤害',
+    '每有 {1} 目前魔力，非引導法術獲得等同於傷害 {0}% 的額外火焰傷害',
+  ],
+  [
+    'Skills detonated by Detonators deal {0}% more Damage',
+    '被引爆技能引爆的技能造成的伤害总增 {0}%',
+    '由引爆器所引爆的技能會造成{0}%更多傷害',
+  ],
+  [
+    'Enemy Critical Hit Chance against you is Unlucky',
+    '敌人对你的暴击率不幸',
+    '敵人對你的暴擊率不幸',
+  ],
+  [
+    '{0}% of Elemental Damage is taken from Mana before Life',
+    '有 {0}% 的元素伤害优先从魔力扣除',
+    '承受的{0}%元素傷害在減少生命之前會先減少魔力',
+  ],
+  [
+    "{0}% of Damage from Hits is taken from your nearest Shade's Life before you",
+    '受到的击中伤害的 {0}% 会优先由距离最近的幽影的生命承受',
+    '承受擊中傷害的{0}%會先由離你最近的幽影生命扣除',
+  ],
 ];
 
 // Granted skill names can differ from the gem name (e.g. Load Graven Stakes).

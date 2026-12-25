@@ -84,35 +84,95 @@ describe('shipping crafting catalogs', () => {
     }
   });
 
+  it('covers every shipping pool present in PoE 1 and PoE 2 crafting catalogs', () => {
+    expect(new Set(poe1.map(f => f.pool))).toEqual(new Set([
+      'base', 'crafted', 'veiled', 'essence', 'delve', 'incursion',
+      'influence', 'eldritch_exarch', 'eldritch_eater', 'synthesised', 'corrupted',
+    ]));
+    expect(new Set(poe2.map(f => f.pool))).toEqual(new Set([
+      'base', 'abyss', 'breach', 'essence', 'alloy', 'bloodmarked', 'corrupted',
+    ]));
+  });
+
   it.each([
-    { game: 'PoE 1', pool: 'base', catalog: poe1 },
-    { game: 'PoE 1', pool: 'crafted', catalog: poe1 },
-    { game: 'PoE 1', pool: 'essence', catalog: poe1 },
-    { game: 'PoE 1', pool: 'influence', catalog: poe1 },
-    { game: 'PoE 1', pool: 'corrupted', catalog: poe1 },
-    { game: 'PoE 2', pool: 'base', catalog: poe2 },
-    { game: 'PoE 2', pool: 'abyss', catalog: poe2 },
-    { game: 'PoE 2', pool: 'breach', catalog: poe2 },
-    { game: 'PoE 2', pool: 'essence', catalog: poe2 },
-    { game: 'PoE 2', pool: 'alloy', catalog: poe2 },
-    { game: 'PoE 2', pool: 'corrupted', catalog: poe2 },
-  ])('localizes every $game $pool family and tier', ({ catalog, pool }) => {
+    ['While a Pinnacle Atlas Boss is in your Presence, +12% to Fire Resistance', '当巅峰异界首领在你周围时，', '當巔峰異界頭目在你周圍時，'],
+    ['While a Unique Enemy is in your Presence, 15% increased Conductivity Curse Effect', '当传奇敌人在你周围时，', '當傳奇敵人在你周圍時，'],
+    ['While a Pinnacle Atlas Boss is in your Presence, Unnerve Enemies for 4 seconds on Hit', '当巅峰异界首领在你周围时，击中时使敌人胆怯 4 秒', '當巔峰異界頭目在你周圍時，擊中時使敵人膽怯 4 秒'],
+    ['1 Added Passive Skill is Adrenaline', '其中 1 个增加的天赋为 肾上腺素', '其中 1 個增加的天賦為 腎上腺素'],
+    ['1 Added Passive Skill is Advance Guard', '先遣卫士', '先鋒部隊'],
+    ['1 Added Passive Skill is Wrapped in Flame', '火焰缠身', '火焰包覆'],
+    ['Added Small Passive Skills also grant: 3% increased Attack and Cast Speed with Elemental Skills', '新增小型天赋技能还提供：', '新增小型天賦技能還提供：'],
+    ['Added Small Passive Skills also grant: 4% increased Warcry Duration', '新增小型天赋技能还提供：', '新增小型天賦技能還提供：'],
+  ])('localizes and round-trips compositional PoE 1 crafting mod %s', (input, cn, tw) => {
+    for (const [locale, wording] of [['zh-CN', cn], ['zh-TW', tw]] as const) {
+      const localized = localizeStatLine(input, locale, 'poe1');
+      assertLocalized(localized, `${locale}/${input}`);
+      expect(localized).toContain(wording);
+      expect(normalizeStatLineToEn(localized, 'poe1')).toBe(input);
+    }
+  });
+
+  it.each(chineseLocales)('localizes PoE 2 base and bloodmarked 1.0.1 craft modifiers in %s', locale => {
+    const cases: ReadonlyArray<readonly [string, string?]> = [
+      ['(12-15)% increased Effect of Arcane Surge on you per ten percent missing Mana', '(12-15)%'],
+      ['Spells which do not already consume Power Charges consume a Power Charge if able to deal (15-20)% more Damage', '(15-20)%'],
+      ['Non-Channelling Spells cost an additional 2% of your maximum Mana\nNon-Channelling Spells Gain 1% of Damage as extra Fire damage for each 100 current Mana you have', '100'],
+      ['Skills detonated by Detonators deal 10% more Damage', '10%'],
+      ['Enemy Critical Hit Chance against you is Unlucky', undefined],
+      ['50% of Elemental Damage is taken from Mana before Life', '50%'],
+      ["(10-12)% of Damage from Hits is taken from your nearest Shade's Life before you", '(10-12)%'],
+      ['(16-24)% increased Stun Threshold while Parrying', '(16-24)%'],
+      ['Skills which can be boosted by Elemental Ground Surfaces can\nalso be Boosted by Blood Ground', undefined],
+    ];
+    for (const [input, token] of cases) {
+      for (const gameArg of [undefined, 'poe2'] as const) {
+        const localized = localizeStatLine(input, locale, gameArg);
+        assertLocalized(localized, `${locale}/${gameArg ?? 'auto'}/${input}`);
+        if (token) expect(localized).toContain(token);
+      }
+    }
+  });
+
+  it.each([
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'base', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'crafted', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'veiled', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'essence', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'delve', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'incursion', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'influence', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'eldritch_exarch', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'eldritch_eater', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'synthesised', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'corrupted', catalog: poe1 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'base', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'abyss', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'breach', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'essence', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'alloy', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'bloodmarked', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'corrupted', catalog: poe2 },
+  ])('localizes every $game $pool family and tier', ({ catalog, gameId, pool }) => {
     const families = catalog.filter(family => family.pool === pool);
     expect(families.length).toBeGreaterThan(0);
     for (const family of families) {
       for (const { id, template } of family.tiers) {
         for (const input of new Set([template, rollMidpoint(template)])) {
           for (const locale of chineseLocales) {
-            const context = `${family.id}/${id}/${locale}/${input}`;
-            const localized = localizeStatLine(input, locale);
-            assertLocalized(localized, context);
-            for (const range of input.match(/\([+-]?[\d.]+-[+-]?[\d.]+\)/g) ?? []) {
-              expect(localized, context).toContain(range);
-            }
-            // Independent stats can be localized individually. A wrapped sentence
-            // takes the complete-description path and produces one line.
-            if (localized.includes('\n')) {
-              expect(localized, context).toBe(input.split('\n').map(line => localizeStatLine(line, locale)).join('\n'));
+            for (const scoped of [undefined, gameId] as const) {
+              const context = `${family.id}/${id}/${locale}/${scoped ?? 'auto'}/${input}`;
+              const localized = localizeStatLine(input, locale, scoped);
+              assertLocalized(localized, context);
+              for (const range of input.match(/\([+-]?[\d.]+-[+-]?[\d.]+\)/g) ?? []) {
+                expect(localized, context).toContain(range);
+              }
+              // Independent stats can be localized individually. A wrapped sentence
+              // takes the complete-description path and produces one line.
+              if (localized.includes('\n')) {
+                expect(localized, context).toBe(
+                  input.split('\n').map(line => localizeStatLine(line, locale, scoped)).join('\n'),
+                );
+              }
             }
           }
         }

@@ -225,7 +225,7 @@ describe('workbench pools and localization', () => {
   });
   it('offers game-specific explicit pools with corruption kept separate', () => {
     expect(getExplicitPoolsForGame('poe2')).toEqual(['base', 'abyss', 'breach', 'essence', 'alloy', 'bloodmarked']);
-    expect(getExplicitPoolsForGame('poe1')).toEqual(['base', 'crafted', 'essence', 'influence']);
+    expect(getExplicitPoolsForGame('poe1')).toEqual(['base', 'crafted', 'veiled', 'essence', 'delve', 'incursion', 'influence']);
   });
   it.each<[CraftModPoolId | 'all', string, string, string]>([
     ['all', 'All Pools', '全部词缀池', '全部詞綴池'],
@@ -235,7 +235,13 @@ describe('workbench pools and localization', () => {
     ['breach', 'Breach', '裂隙词缀', '裂隙詞綴'],
     ['essence', 'Essence', '精华词缀', '精華詞綴'],
     ['crafted', 'Crafted', '工艺台词缀', '工藝台詞綴'],
+    ['veiled', 'Veiled', '隐匿词缀', '隱匿詞綴'],
+    ['delve', 'Delve', '掘狱词缀', '掘獄詞綴'],
+    ['incursion', 'Incursion', '穿越词缀', '穿越詞綴'],
     ['influence', 'Influence', '势力词缀', '勢力詞綴'],
+    ['eldritch_exarch', 'Searing Exarch', '炽阳基底', '熾陽基底'],
+    ['eldritch_eater', 'Eater of Worlds', '吞噬基底', '吞噬基底'],
+    ['synthesised', 'Synthesised', '追忆基底', '追憶基底'],
     ['corrupted', 'Corrupted', '腐化基底', '腐化基底'],
   ])('localizes %s in all three locales for both games', (pool, en, cn, tw) => {
     for (const game of ['poe1', 'poe2'] as const) {

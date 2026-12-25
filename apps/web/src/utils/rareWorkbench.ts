@@ -515,7 +515,7 @@ export function getCraftPoolLabel(
   locale: Locale,
   _game: GameId,
 ): string {
-  const labels = {
+  const labels: Record<WorkbenchPool | 'all', readonly [string, string, string]> = {
     all: ['全部词缀池', 'All Pools', '全部詞綴池'],
     base: ['基础词缀', 'Base', '基礎詞綴'],
     bloodmarked: ['血印词缀', 'Bloodmarked', '血印詞綴'],
@@ -524,7 +524,13 @@ export function getCraftPoolLabel(
     essence: ['精华词缀', 'Essence', '精華詞綴'],
     alloy: ['合金词缀', 'Alloy', '合金詞綴'],
     crafted: ['工艺台词缀', 'Crafted', '工藝台詞綴'],
+    veiled: ['隐匿词缀', 'Veiled', '隱匿詞綴'],
+    delve: ['掘狱词缀', 'Delve', '掘獄詞綴'],
+    incursion: ['穿越词缀', 'Incursion', '穿越詞綴'],
     influence: ['势力词缀', 'Influence', '勢力詞綴'],
+    eldritch_exarch: ['炽阳基底', 'Searing Exarch', '熾陽基底'],
+    eldritch_eater: ['吞噬基底', 'Eater of Worlds', '吞噬基底'],
+    synthesised: ['追忆基底', 'Synthesised', '追憶基底'],
     corrupted: ['腐化基底', 'Corrupted', '腐化基底'],
   };
   return labels[pool][locale === 'en' ? 1 : locale === 'zh-TW' ? 2 : 0]!;
@@ -534,8 +540,17 @@ export function matchesWorkbenchPool(familyPool: WorkbenchPool, filter: Workbenc
   return filter === 'all' || filter === familyPool || (filter === 'essence' && familyPool === 'alloy');
 }
 
+const IMPLICIT_ONLY_POOLS = new Set<CraftModPoolId>([
+  'corrupted',
+  'eldritch_exarch',
+  'eldritch_eater',
+  'synthesised',
+]);
+
 export function getExplicitPoolsForGame(game: GameId): readonly WorkbenchPool[] {
-  const pools: WorkbenchPool[] = getAvailablePoolsForGame(game).filter(pool => pool !== 'corrupted' && (pool as string) !== 'alloy');
+  const pools: WorkbenchPool[] = getAvailablePoolsForGame(game).filter(
+    (pool) => !IMPLICIT_ONLY_POOLS.has(pool) && (pool as string) !== 'alloy',
+  );
   if (game === 'poe2') pools.splice(pools.indexOf('essence') + 1, 0, 'alloy');
   return pools;
 }
@@ -557,7 +572,7 @@ export function createActiveAffixFromFamily(
   roll = 50,
 ): ActiveWorkbenchAffix {
   const tier = family.tiers[tierIndex] ?? family.tiers[0];
-  if (!tier || family.kind === 'corrupted')
+  if (!tier || family.kind === 'corrupted' || family.kind === 'implicit')
     throw new Error('An explicit affix requires an explicit family with tiers');
   return {
     defId: family.id,
