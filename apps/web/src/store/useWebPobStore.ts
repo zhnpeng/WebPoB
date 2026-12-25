@@ -1213,6 +1213,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     });
   };
 
+  let pendingSkillSwitchBuildRef: Build | null = null;
+  let pendingItemSwitchBuildRef: Build | null = null;
+
   const commitBuild = (
     rawNext: Build,
     opts?: {
@@ -3015,7 +3018,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     switchSkillSet: (index) => {
-      const cur = get().build;
+      const rawCur = get().build;
+      const wasAfterItemSwitch = rawCur === pendingItemSwitchBuildRef;
+      const isTransient = wasAfterItemSwitch || rawCur === pendingSkillSwitchBuildRef;
+      const cur = pinLegacyEquippedSkillGroupItemIds(rawCur, {
+        allowTiedActivePin: !isTransient,
+      });
       const sets: SkillSetSpec[] =
         cur.skillSets && cur.skillSets.length > 0
           ? [...cur.skillSets]
@@ -3041,6 +3049,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         skillSets: sets,
         activeSkillSetIndex: index,
       });
+      if (curIdx !== index) {
+        pendingItemSwitchBuildRef = null;
+        pendingSkillSwitchBuildRef = wasAfterItemSwitch ? null : get().build;
+      }
     },
 
     addSkillSet: (title, cloneCurrent = true) => {
@@ -3227,7 +3239,13 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     switchItemSet: (index) => {
-      const cur = pinLegacyEquippedSkillGroupItemIds(migrateLegacyWeaponSet3Build(get().build).build);
+      const rawCur = get().build;
+      const wasAfterSkillSwitch = rawCur === pendingSkillSwitchBuildRef;
+      const isTransient = wasAfterSkillSwitch || rawCur === pendingItemSwitchBuildRef;
+      const cur = pinLegacyEquippedSkillGroupItemIds(
+        migrateLegacyWeaponSet3Build(rawCur).build,
+        { allowTiedActivePin: !isTransient },
+      );
       const sets =
         cur.itemSets && cur.itemSets.length > 0
           ? [...cur.itemSets]
@@ -3261,6 +3279,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         itemSets: sets,
         activeItemSetIndex: index,
       });
+      if (curIdx !== index) {
+        pendingSkillSwitchBuildRef = null;
+        pendingItemSwitchBuildRef = wasAfterSkillSwitch ? null : get().build;
+      }
     },
 
     addItemSet: (title, cloneCurrent = true) => {

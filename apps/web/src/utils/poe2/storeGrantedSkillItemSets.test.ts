@@ -315,7 +315,7 @@ Grants Skill: Level 18 Crater
       'Item:2:Fortified Hammer',
     ]);
 
-    // Paired 18 / 18
+    // Paired 18 / 18 (item-first, skill-first, return trip in skill-first order, and Spark-only skill-first target)
     store.setState({ build: xmlToBuild(legacyDualCraterXml('paired-18-18')), past: [], future: [] });
     store.getState().switchItemSet(1);
     store.getState().switchSkillSet(1);
@@ -326,6 +326,77 @@ Grants Skill: Level 18 Crater
       'Item:1:Fortified Hammer',
       'Item:2:Fortified Hammer',
     ]);
+    // Return trip from 2/2 -> 1/1 in skill-first order must pin Set 2 to imp_item_2 and retain 1, 2.
+    store.getState().switchSkillSet(0);
+    store.getState().switchItemSet(0);
+    const returned1818Build = store.getState().build;
+    expect(returned1818Build.skills[1]!.sourceItemId).toBe('imp_item_1');
+    expect(returned1818Build.skillSets![1]!.skills[1]!.sourceItemId).toBe('imp_item_2');
+    const returned1818Xml = buildToPobXml(returned1818Build);
+    expect([...returned1818Xml.matchAll(/source="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'Item:1:Fortified Hammer',
+      'Item:2:Fortified Hammer',
+    ]);
+
+    // Skill-first switch from initial 1/1 -> 2/2 (`switchSkillSet(1)` then `switchItemSet(1)`)
+    store.setState({ build: xmlToBuild(legacyDualCraterXml('paired-18-18')), past: [], future: [] });
+    store.getState().switchSkillSet(1);
+    store.getState().switchItemSet(1);
+    const skillFirst1818Build = store.getState().build;
+    expect(skillFirst1818Build.skillSets![0]!.skills[1]!.sourceItemId).toBe('imp_item_1');
+    expect(isSkillGroupValidForActiveWeaponSet(skillFirst1818Build, skillFirst1818Build.skills[1]!)).toBe(true);
+    expect(discoverGrantedSkills(skillFirst1818Build).find((c) => c.skillNameRaw === 'Crater')?.alreadyLinkedGroupId).toBe(
+      skillFirst1818Build.skills[1]!.id,
+    );
+    const legacySkillFirst1818Xml = buildToPobXml(skillFirst1818Build);
+    expect([...legacySkillFirst1818Xml.matchAll(/source="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'Item:1:Fortified Hammer',
+      'Item:2:Fortified Hammer',
+    ]);
+
+    // Spark-only target in skill-first order (`SkillSet 1` has legacy link, `SkillSet 2` has Spark only)
+    const sparkOnlyPairedBuild = xmlToBuild(legacyDualCraterXml('paired-18-18'));
+    sparkOnlyPairedBuild.skillSets![1]!.skills = [sparkOnlyPairedBuild.skillSets![1]!.skills[0]!];
+    store.setState({ build: sparkOnlyPairedBuild, past: [], future: [] });
+    store.getState().switchSkillSet(1);
+    store.getState().switchItemSet(1);
+    const legacySkillFirstSparkOnlyXml = buildToPobXml(store.getState().build);
+    expect([...legacySkillFirstSparkOnlyXml.matchAll(/source="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'Item:1:Fortified Hammer',
+    ]);
+
+    // 3c) Shared SkillSet with mixed Desktop numeric (`Item:1:...`) and legacy slot-only (`Item:Weapon 1:...`)
+    //     sources on equal-level Crater 18 / 18 (both orders: numeric-first and slot-first).
+    const mixedShared1818 = xmlToBuild(
+      legacyDualCraterXml('shared-16-18')
+        .replace(/Level 16 Crater/g, 'Level 18 Crater')
+        .replace('level="16"', 'level="18"')
+        .replace('source="Item:Weapon 1:Fortified Hammer" label="Crater 16"', 'source="Item:1:Fortified Hammer" label="Crater 18 A"'),
+    );
+    expect(mixedShared1818.skills.slice(1).map((g) => g.sourceItemId)).toEqual(['imp_item_1', undefined]);
+    store.setState({ build: mixedShared1818, past: [], future: [] });
+    store.getState().switchItemSet(1);
+    const mixedAfterSwitch = store.getState().build;
+    expect(mixedAfterSwitch.skills.slice(1).map((g) => g.sourceItemId)).toEqual(['imp_item_1', 'imp_item_2']);
+    expect(isSkillGroupValidForActiveWeaponSet(mixedAfterSwitch, mixedAfterSwitch.skills[1]!)).toBe(false);
+    expect(isSkillGroupValidForActiveWeaponSet(mixedAfterSwitch, mixedAfterSwitch.skills[2]!)).toBe(true);
+    const mixedSharedXml = buildToPobXml(mixedAfterSwitch);
+    expect([...mixedSharedXml.matchAll(/source="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'Item:1:Fortified Hammer',
+      'Item:2:Fortified Hammer',
+    ]);
+
+    // Reversed group order (slot-only first, numeric second) must also reserve imp_item_1 and assign imp_item_2 to slot-only.
+    const mixedReversed = xmlToBuild(
+      legacyDualCraterXml('shared-16-18')
+        .replace(/Level 16 Crater/g, 'Level 18 Crater')
+        .replace('level="16"', 'level="18"')
+        .replace('source="Item:Weapon 1:Fortified Hammer" label="Crater 18"', 'source="Item:1:Fortified Hammer" label="Crater 18"'),
+    );
+    expect(mixedReversed.skills.slice(1).map((g) => g.sourceItemId)).toEqual([undefined, 'imp_item_1']);
+    store.setState({ build: mixedReversed, past: [], future: [] });
+    store.getState().switchItemSet(1);
+    expect(store.getState().build.skills.slice(1).map((g) => g.sourceItemId)).toEqual(['imp_item_2', 'imp_item_1']);
 
     // 4) Live Desktop PoB2 HeadlessWrapper verification across 2 -> 1 -> 2 -> 1 visits.
     const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
@@ -397,6 +468,9 @@ Grants Skill: Level 18 Crater
       { mode: 'single', id: 'legacy-shared-16-18', xml: legacyShared1618Xml, set2: ['Weapon 1 | Crater | 18 | 2 | Minion Pact I'], set1: ['Weapon 1 | Crater | 16 | 2 | Execute III'] },
       { mode: 'paired', id: 'legacy-paired-16-18', xml: legacyPaired1618Xml, set2: ['Weapon 1 | Crater | 18 | 2 | Minion Pact I'], set1: ['Weapon 1 | Crater | 16 | 2 | Execute III'] },
       { mode: 'paired', id: 'legacy-paired-18-18', xml: legacyPaired1818Xml, set2: ['Weapon 1 | Crater | 18 | 2 | Minion Pact I'], set1: ['Weapon 1 | Crater | 18 | 2 | Execute III'] },
+      { mode: 'paired', id: 'legacy-skill-first-18-18', xml: legacySkillFirst1818Xml, set2: ['Weapon 1 | Crater | 18 | 2 | Minion Pact I'], set1: ['Weapon 1 | Crater | 18 | 2 | Execute III'] },
+      { mode: 'paired', id: 'legacy-skill-first-spark-only', xml: legacySkillFirstSparkOnlyXml, set2: ['Weapon 1 | Crater | 18 | 1 | -'], set1: ['Weapon 1 | Crater | 18 | 2 | Execute III'] },
+      { mode: 'single', id: 'legacy-mixed-shared-18-18', xml: mixedSharedXml, set2: ['Weapon 1 | Crater | 18 | 2 | Minion Pact I'], set1: ['Weapon 1 | Crater | 18 | 2 | Execute III'] },
     ] as const;
 
     const stdinText = luaCases.map((c) => `<<<CASE:${c.mode}:${c.id}>>>\n${c.xml}\n<<<END>>>`).join('\n');

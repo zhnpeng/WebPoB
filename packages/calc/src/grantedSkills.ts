@@ -473,7 +473,11 @@ export function discoverGrantedSkills(
  * - For identical/tied grants across `<ItemSet>`s, binds the active `<SkillSet>`'s outgoing group
  *   to the outgoing equipped item without hijacking tied groups in inactive `<SkillSet>`s.
  */
-export function pinLegacyEquippedSkillGroupItemIds(build: Build): Build {
+export function pinLegacyEquippedSkillGroupItemIds(
+  build: Build,
+  opts?: { allowTiedActivePin?: boolean },
+): Build {
+  const allowTiedActivePin = opts?.allowTiedActivePin ?? true;
   const needsPin = (groups: readonly SkillGroup[]) =>
     groups.some((g) => !g.sourceItemId && /^Item:/i.test(g.source ?? ''));
   if (
@@ -488,8 +492,13 @@ export function pinLegacyEquippedSkillGroupItemIds(build: Build): Build {
     itemNameLower: string;
     itemBaseLower: string;
     grant: GrantedSkillCandidate;
+    skillToken: string;
   }
+  const grantSkillToken = (grant: GrantedSkillCandidate): string =>
+    grant.gem?.id ?? grant.skillIdAttr ?? grant.skillNameRaw.trim().toLowerCase();
+
   const grantsBySlot = new Map<EquipmentSlotId, LoadoutGrantEntry[]>();
+  const allGrantEntries: LoadoutGrantEntry[] = [];
   const seenItemGrantKeys = new Set<string>();
   const collectLoadout = (
     equippedMap: Build['equipped'],
@@ -509,13 +518,16 @@ export function pinLegacyEquippedSkillGroupItemIds(build: Build): Build {
       seenItemGrantKeys.add(dedupKey);
       const item = build.items[grant.sourceItemId];
       if (!item) continue;
-      const list = grantsBySlot.get(grant.slot) ?? [];
-      list.push({
+      const entry: LoadoutGrantEntry = {
         itemId: grant.sourceItemId,
         itemNameLower: (item.name ?? '').trim().toLowerCase(),
         itemBaseLower: (item.baseName ?? '').trim().toLowerCase(),
         grant,
-      });
+        skillToken: grantSkillToken(grant),
+      };
+      allGrantEntries.push(entry);
+      const list = grantsBySlot.get(grant.slot) ?? [];
+      list.push(entry);
       grantsBySlot.set(grant.slot, list);
     }
   };
@@ -525,9 +537,60 @@ export function pinLegacyEquippedSkillGroupItemIds(build: Build): Build {
     collectLoadout(setSpec.equipped, setSpec.activeFlaskSlots, setSpec.weaponSet);
   }
 
+  const itemKeys = Object.keys(build.items);
+  const hasImpItemKeys = itemKeys.some((k) => k.startsWith('imp_item_'));
+  const resolveExplicitGroupItemId = (group: SkillGroup): string | undefined => {
+    if (group.sourceItemId && build.items[group.sourceItemId]) return group.sourceItemId;
+    if (!group.source) return undefined;
+    const token = group.source.match(/^Item:([^:]+)/i)?.[1]?.trim();
+    if (!token || grantsBySlot.has(token as EquipmentSlotId) || build.equipped[token as EquipmentSlotId]) {
+      return undefined;
+    }
+    if (build.items[token]) return token;
+    const imp = `imp_item_${token}`;
+    if (build.items[imp]) return imp;
+    if (/^\d+$/.test(token) && !hasImpItemKeys) {
+      return itemKeys[Number(token) - 1];
+    }
+    return undefined;
+  };
+
+  const doesPrimaryMatchGrant = (
+    primary: NonNullable<SkillGroup['gems'][number]>,
+    primaryNameLower: string,
+    grant: GrantedSkillCandidate,
+  ): boolean =>
+    (grant.gem !== undefined &&
+      (grant.gem.id === primary.gemId ||
+        grant.gem.id === primary.skillIdAttr ||
+        (grant.gem.grantedEffectId !== undefined && grant.gem.grantedEffectId === primary.skillIdAttr))) ||
+    Boolean(primary.skillIdAttr && grant.skillIdAttr && grant.skillIdAttr === primary.skillIdAttr) ||
+    (!grant.gem && !grant.skillIdAttr && Boolean(primaryNameLower) && grant.skillNameRaw.trim().toLowerCase() === primaryNameLower);
+
   let changed = false;
   const pinSkillSetGroups = (groups: readonly SkillGroup[], isActiveSkillSet: boolean): SkillGroup[] => {
-    const claimedTied = new Set<string>();
+    const claimedInSkillSet = new Set<string>();
+    // Pre-reserve all existing item bindings within this <SkillSet> (regardless of group order)
+    // so an unresolved slot-only legacy group never collides with a known numeric/pinned item grant.
+    for (const existingGroup of groups) {
+      const explicitItemId = resolveExplicitGroupItemId(existingGroup);
+      if (!explicitItemId) continue;
+      const primary = existingGroup.gems.find((g) => g.fromItem) ?? existingGroup.gems[0];
+      if (!primary) continue;
+      const primaryNameLower = (
+        getGemById(build.game, primary.gemId)?.name.en ??
+        primary.nameSpec ??
+        ''
+      ).trim().toLowerCase();
+      for (const entry of allGrantEntries) {
+        if (entry.itemId !== explicitItemId) continue;
+        if (existingGroup.slot && entry.grant.slot !== existingGroup.slot) continue;
+        if (doesPrimaryMatchGrant(primary, primaryNameLower, entry.grant)) {
+          claimedInSkillSet.add(`${entry.itemId}::${entry.skillToken}`);
+        }
+      }
+    }
+
     return groups.map((group) => {
       if (group.sourceItemId || !group.source) return group;
       const m = group.source.match(/^Item:([^:]+)(?::(.*))?$/i);
@@ -550,17 +613,10 @@ export function pinLegacyEquippedSkillGroupItemIds(build: Build): Build {
         ''
       ).trim().toLowerCase();
 
-      const bestScoreByItem = new Map<string, number>();
+      const bestByItem = new Map<string, { score: number; skillToken: string }>();
       for (const entry of slotEntries) {
         const { grant } = entry;
-        const sameSkill =
-          (grant.gem !== undefined &&
-            (grant.gem.id === primary.gemId ||
-              grant.gem.id === primary.skillIdAttr ||
-              (grant.gem.grantedEffectId !== undefined && grant.gem.grantedEffectId === primary.skillIdAttr))) ||
-          Boolean(primary.skillIdAttr && grant.skillIdAttr && grant.skillIdAttr === primary.skillIdAttr) ||
-          (!grant.gem && !grant.skillIdAttr && Boolean(primaryNameLower) && grant.skillNameRaw.trim().toLowerCase() === primaryNameLower);
-        if (!sameSkill) continue;
+        if (!doesPrimaryMatchGrant(primary, primaryNameLower, grant)) continue;
         let score = 0;
         if (grant.level === primary.level) score += 8;
         if (primary.skillIdAttr && grant.skillIdAttr === primary.skillIdAttr) score += 4;
@@ -572,40 +628,43 @@ export function pinLegacyEquippedSkillGroupItemIds(build: Build): Build {
         ) {
           score += 2;
         }
-        const prev = bestScoreByItem.get(entry.itemId);
-        if (prev === undefined || score > prev) {
-          bestScoreByItem.set(entry.itemId, score);
+        const prev = bestByItem.get(entry.itemId);
+        if (!prev || score > prev.score) {
+          bestByItem.set(entry.itemId, { score, skillToken: entry.skillToken });
         }
       }
-      if (bestScoreByItem.size === 0) return group;
+      if (bestByItem.size === 0) return group;
 
-      const maxScore = Math.max(...bestScoreByItem.values());
-      const topItemIds = [...bestScoreByItem.entries()]
-        .filter(([, score]) => score === maxScore)
-        .map(([itemId]) => itemId);
+      const maxScore = Math.max(...[...bestByItem.values()].map((v) => v.score));
+      const topCandidates = [...bestByItem.entries()]
+        .filter(([, v]) => v.score === maxScore)
+        .map(([itemId, v]) => ({ itemId, skillToken: v.skillToken }));
 
-      let chosenItemId: string | undefined;
-      if (topItemIds.length === 1) {
-        chosenItemId = topItemIds[0];
-      } else if (isActiveSkillSet) {
-        const skillKey = `${slot}::${primary.skillIdAttr ?? primary.gemId}::${primary.level}`;
-        const outgoingId = build.equipped[slot];
-        if (outgoingId && topItemIds.includes(outgoingId) && !claimedTied.has(`${outgoingId}::${skillKey}`)) {
-          chosenItemId = outgoingId;
-        } else {
-          const remaining = topItemIds.filter((id) => !claimedTied.has(`${id}::${skillKey}`));
-          if (remaining.length === 1) {
-            chosenItemId = remaining[0];
+      let chosen: { itemId: string; skillToken: string } | undefined;
+      if (topCandidates.length === 1) {
+        chosen = topCandidates[0];
+      } else {
+        const unclaimed = topCandidates.filter(
+          (cand) => !claimedInSkillSet.has(`${cand.itemId}::${cand.skillToken}`),
+        );
+        if (unclaimed.length === 1) {
+          // Every other tied candidate is already owned by an explicit/pinned grant in this <SkillSet>.
+          chosen = unclaimed[0];
+        } else if (isActiveSkillSet && allowTiedActivePin) {
+          const outgoingId = build.equipped[slot];
+          const outgoingCand = outgoingId
+            ? unclaimed.find((cand) => cand.itemId === outgoingId)
+            : undefined;
+          if (outgoingCand) {
+            chosen = outgoingCand;
           }
         }
-        if (chosenItemId) {
-          claimedTied.add(`${chosenItemId}::${skillKey}`);
-        }
       }
 
-      if (!chosenItemId) return group;
+      if (!chosen) return group;
+      claimedInSkillSet.add(`${chosen.itemId}::${chosen.skillToken}`);
       changed = true;
-      return { ...group, sourceItemId: chosenItemId };
+      return { ...group, sourceItemId: chosen.itemId };
     });
   };
 
