@@ -16,11 +16,11 @@ beforeAll(() => {
 });
 
 describe('PoB2 #2725 historical base imports', () => {
-  it('pins all 1,838 CN equipment base labels', () => {
+  it('pins all 1,859 CN equipment base labels', () => {
     const labels = Object.fromEntries(Object.entries(bases.bases as Record<string, { zh: string }>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([en, entry]) => [en, entry.zh]));
-    expect(Object.keys(labels)).toHaveLength(1838);
+    expect(Object.keys(labels)).toHaveLength(1859);
     expect(createHash('sha256').update(JSON.stringify(labels)).digest('hex'))
-      .toBe('017fa6f9e0139e78b479e30219a9bff7af603be3f83b39c8723fb5b9f295f285');
+      .toBe('5208ca79cc863b5d4f8ce784a95802cca9f1d2e8d9f79842a1b147d121f23294');
     for (const zh of Object.values(labels)) expect(zh).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
   });
 
@@ -75,7 +75,7 @@ describe('PoB2 #2725 historical base imports', () => {
     ['Rare\nPhoenix Shell\nArmoured Vest', 'Adorned Coat'],
     ['Normal\nSuperior Mail Coat', 'Belted Coat'],
     ['Magic\nSturdy Torment Jacket of the Fox', 'Reckoner Jacket'],
-    ['Magic\nSturdy Runemastered Torment Jacket of the Fox', 'Runemastered Torment Jacket'],
+    ['Magic\nSturdy Runemastered Torment Jacket of the Fox', 'Runemastered Reckoner Jacket'],
     ['Unique\nArmoured Vest\nUnidentified', 'Adorned Coat'],
   ])('canonicalizes %s without replacing historical modifiers', (header, canonical) => {
     const item = parseItemText(`Rarity: ${header}\nImplicits: 1\n30% increased Elemental Ailment Threshold\n+37 to maximum Life`, 'legacy', 'poe2')!;
@@ -100,7 +100,7 @@ describe('PoB2 #2725 historical base imports', () => {
   it.each([
     ['铠装背心', 'Adorned Coat'], ['裝甲背心', 'Adorned Coat'],
     ['磨难外衣', 'Reckoner Jacket'], ['苦難外衣', 'Reckoner Jacket'],
-    ['覆甲帽', 'Plumed Cap'], ['符文师匠磨难外衣', 'Runemastered Torment Jacket'],
+    ['覆甲帽', 'Plumed Cap'], ['符文师匠磨难外衣', 'Runemastered Reckoner Jacket'],
   ])('preserves old CN/TW alias %s', (name, canonical) => {
     expect(resolveBaseItemName(name, 'poe2')).toBe(canonical);
   });
