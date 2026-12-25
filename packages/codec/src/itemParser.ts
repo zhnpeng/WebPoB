@@ -42,6 +42,15 @@ export interface ParseItemOptions {
   preserveCraftTags?: boolean;
 }
 
+// PoB2 recognizes "player maximum Life" on a minion modifier. Keep the client
+// wording in the item model and preserve tags and unrolled values on export.
+export function normalizePoe2MinionLife(line: string, target: 'import' | 'export'): string {
+  return line.replace(
+    /^((?:\{[^}]+\})*Minions (?:deal [\d().-]+% increased Damage|have [\d().-]+% increased Critical Hit Chance) per \d+) (?:of your|player) maximum Life$/gim,
+    target === 'export' ? '$1 player maximum Life' : '$1 of your maximum Life',
+  );
+}
+
 const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|授予技能|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
 export const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\b|(?:瓦[尔爾][传傳]奇|培育|栽培|[变變][异異]|[前后後][缀綴]|[传傳]奇)[词詞][缀綴]|[^}]*\bEnhancement\b)[^}]*\}$/i;
 const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
@@ -1200,12 +1209,12 @@ export function parseItemText(
 
     // Item state flags
     // line has already passed through toSimplifiedZh (including 雙, 聖 and 複製).
-    if (/^(?:Twice Corrupted|双[重倍](?:腐化|污染))$/i.test(line)) {
+    if (/^(?:Twice Corrupted|[双雙][重倍](?:腐化|[汙污]染))$/i.test(line)) {
       corrupted = true;
       doubleCorrupted = true;
       continue;
     }
-    if (/^(?:Corrupted|已腐化|已污染)$/i.test(line)) {
+    if (/^(?:Corrupted|已腐化|已[汙污]染)$/i.test(line)) {
       corrupted = true;
       continue;
     }
@@ -1646,7 +1655,7 @@ export function parseItemText(
 
     const normalized =
       game === 'poe2'
-        ? normalizeStatLineToPoe2En(interpolated, { target: 'import', item: true })
+        ? normalizePoe2MinionLife(normalizeStatLineToPoe2En(interpolated, { target: 'import', item: true }), 'import')
         : normalizeStatLineToEn(interpolated, game);
     if (!normalized) return null;
 
@@ -1704,7 +1713,7 @@ export function parseItemText(
   const cjkDanglingEndRe =
     /(?:[，、]|(?:每有|每|若|当|当你|使|为|的|与|和|及|或|并|并使|以|由|对|向|于|在|至|到|从|被|将|把|额外获得一个|的几率))$/;
   const cjkNewModStartRe =
-    /^(?:[+-]|Grants\s+Skill:|Allocates\s|Requires\s|获得技能|赋予技能|限定|已腐化|已污染|已复制|已圣化)/i;
+    /^(?:[+-]|Grants\s+Skill:|Allocates\s|Requires\s|获得技能|赋予技能|限定|(?:已|[双雙][重倍])(?:腐化|[汙污]染)|已复制|已圣化)/i;
   const isCjkOrPunct = (ch: string): boolean => /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/.test(ch);
   const shouldMergeBodies = (prevBody: string, curBody: string): { merge: boolean; space: string } => {
     if (!curBody) return { merge: false, space: ' ' };
@@ -2290,13 +2299,13 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     if (queuedTags) {
       tags = mergeUniqueTags(tags, queuedTags);
     }
-    if (queued?.template) return [tags + queued.template];
+    if (queued?.template) return [normalizePoe2MinionLife(tags + queued.template, 'export')];
     // PoB rebuilds Bonded rune modifiers from Rune headers instead of parsing
     // the display prefix as an unconditional modifier.
     if (game === 'poe2' && safeRunes.length > 0 && /^(?:\{[^}]+\})*Bonded:/i.test(raw) && !/\{rune\}/i.test(tags)) tags += '{rune}';
     const body = raw.replace(/\{[^}]+\}/g, '').replace(UNSCALABLE_VALUE_SUFFIX, '');
     const normalized = game === 'poe2'
-      ? normalizeStatLineToPoe2En(tags + body, { item: true })
+      ? normalizePoe2MinionLife(normalizeStatLineToPoe2En(tags + body, { item: true }), 'export')
       : normalizeStatLineToEn(raw, game).split(/\r?\n/).map(line => tags + line).join('\n');
     return normalized.split(/\r?\n/).filter(Boolean);
   });

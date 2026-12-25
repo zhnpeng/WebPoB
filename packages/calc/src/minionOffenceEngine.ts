@@ -77,7 +77,7 @@ export interface MinionOffenceInput {
   minionDb: ModDB;
   /** Enemy actor ModDB (with curses, exposure, wither, shock, etc.). */
   enemyDb: ModDB;
-  /** Optional player ModDB for resolving active minion limit stats (e.g. `ActiveZombieLimit`). */
+  /** Player stats for parent-scoped modifiers and active minion limits. */
   playerDb?: ModDB;
   /** Effective active gem level (scales Lv.20 base damage via `1.095^(effLevel - 20)` when `!== 20`). */
   effLevel?: number;
@@ -437,6 +437,8 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   const flags = input.flags ?? minionBase.modFlags ?? defaultMinionFlags;
   const kwFlags = input.keywordFlags ?? minionBase.keywordFlags ?? defaultMinionKwFlags;
   if (game === 'poe2') {
+    const ctx = minionDb.getEvalContext();
+    minionDb.setEvalContext({ ...ctx, actorStats: { ...ctx.actorStats, parent: input.playerDb?.getEvalContext().stats ?? {} } });
     for (const [name, mods] of minionDb.entriesByPrefix('')) {
       for (const modifier of mods) {
         if (typeof modifier.value !== 'number' || !modifier.source.endsWith('[Minion Offering]')) continue;
@@ -461,8 +463,6 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       for (const dt of DAMAGE_TYPES) minionDb.addMod({ name: `DealNo${dt}`, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Minion: Non-damaging water bubble' });
     }
     if (minionBase.limitStat === SKITTERING_STONE.limit) {
-      const ctx = minionDb.getEvalContext();
-      minionDb.setEvalContext({ ...ctx, actorStats: { ...ctx.actorStats, parent: input.playerDb?.getEvalContext().stats ?? {} } });
       const source = 'Minion: Skittering Stone';
       minionDb.addMod({ name: 'Damage', type: 'INC', value: 1, flags: 0, keywordFlags: 0, source,
         tags: [{ type: 'PerStat', stat: 'Str', actor: 'parent', div: 1 }] });

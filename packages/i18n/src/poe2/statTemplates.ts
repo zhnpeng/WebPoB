@@ -71,9 +71,12 @@ export const POE2_CRAFT_CLIENT_TEMPLATES: readonly StatTemplate[] = [
   ["Lose {0}% of maximum Life per second", "每秒失去生命上限的 {0}%", "每秒失去{0}%最大生命"],
   ["Meta Skills gain {0}% increased Energy while on Full Mana", "满魔时，非凡技能获得的能量提高 {0}%", "魔力全滿時，主要技能增加{0}%能量"],
   ["Meta Skills gain {0}% reduced Energy", "非凡技能获得的能量降低 {0}%", "減少{0}%主要技能獲得能量"],
-  ["Minions deal {0}% increased Damage per 100 of your maximum Life", "你每有 100 点生命上限，召唤生物造成的伤害提高 {0}%", "你每有100最大生命，即增加{0}%召喚物傷害"],
+  // Register client wording last so both Chinese clients import as "of your".
+  ...['player', 'of your'].flatMap((actor): StatTemplate[] => [
+    [`Minions deal {0}% increased Damage per {1} ${actor} maximum Life`, "你每有 {1} 点生命上限，召唤生物造成的伤害提高 {0}%", "你每有{1}最大生命，即增加{0}%召喚物傷害"],
+    [`Minions have {0}% increased Critical Hit Chance per {1} ${actor} maximum Life`, "你每有 {1} 点生命上限，召唤生物的暴击率提高 {0}%", "你每有{1}最大生命，即增加{0}%召喚物暴擊率"],
+  ]),
   ["Minions deal {0}% reduced Damage", "召唤生物伤害降低 {0}%", "召喚物減少{0}%造成的傷害"],
-  ["Minions have {0}% increased Critical Hit Chance per 100 of your maximum Life", "你每有 100 点生命上限，召唤生物的暴击率提高 {0}%", "你每有100最大生命，即增加{0}%召喚物暴擊率"],
   ["Minions have {0}% increased Magnitude of Damaging Ailments", "召唤生物的伤害性异常状态强度提高 {0}%", "增加{0}%召喚物所施加之傷害型異常狀態的幅度"],
   ["Non-Channelling Skills deal {0}% increased Spell Damage per 100 maximum Mana", "每 100 点魔力上限使非吟唱技能的法术伤害提高 {0}%", "每100最大魔力會使非引導技能增加{0}%造成的法術傷害"],
   ["Non-Channelling Skills have {0}% increased Spell Critical Hit Chance per 100 maximum Mana", "每 100 点魔力上限使非吟唱技能的法术暴击几率提高 {0}%", "每100最大魔力，增加{0}%非引導技能的法術暴擊率"],

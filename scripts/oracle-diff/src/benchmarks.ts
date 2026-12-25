@@ -10727,7 +10727,7 @@ Never deal Critical Hits"/>
   },
   {
     id: 'poe2_cultivated_adorned_rathpith',
-    title: 'PoE 2 — Cultivated Rare Jewel effect and minion Life scaling (#64)',
+    title: 'PoE 2 — Cultivated Rare Jewel effect and minion bonuses per player Life (#64)',
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
@@ -10760,11 +10760,19 @@ Rarity: UNIQUE
 Rathpith Globe
 Sacred Focus
 Implicits: 0
-{mutated}Minions deal 7% increased Damage per 100 maximum Life
-{mutated}Minions have 2% increased Critical Hit Chance per 100 maximum Life
+{mutated}Lose 4% of maximum Life per second
+{mutated}Minions have 2% increased Critical Hit Chance per 100 player maximum Life
+{mutated}Minions deal 7% increased Damage per 100 player maximum Life
 Corrupted
     </Item>
-    <ItemSet id="1"><Slot name="Weapon 2" itemId="3"/></ItemSet>
+    <Item id="4">
+Rarity: RARE
+Test Ring
+Gold Ring
+Implicits: 0
++1000 to maximum Life
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 2" itemId="3"/><Slot name="Ring 1" itemId="4"/></ItemSet>
   </Items>
   <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0"/></ConfigSet></Config>
 </PathOfBuilding2>`,
@@ -10812,8 +10820,10 @@ Implicits: 0
 Rarity: RARE
 Clipboard Ring
 Gold Ring
-Implicits: 0
-30% increased Explicit Resistance Modifier magnitudes
+Implicits: 1
+(6-15)% increased Rarity of Items found
+{crafted}30% increased Explicit Resistance Modifier magnitudes
++40% to Fire Resistance
 +34% to Lightning Resistance
     </Item>
     <ItemSet id="1">

@@ -26,6 +26,15 @@ const alloys = mods.filter(m => m.p === 'alloy' && Object.keys(m.w).length);
 const guaranteed = mods.filter(m => essenceIds.has(m.id));
 
 describe('PoE 2 Cultivated, Alloy and Essence stats', () => {
+  it.each(['of your', 'player'])('localizes minion bonuses per 100 %s maximum Life', actor => {
+    const damage = `Minions deal 7% increased Damage per 100 ${actor} maximum Life`;
+    const crit = `Minions have 2% increased Critical Hit Chance per 100 ${actor} maximum Life`;
+    expect(localizeStatLine(damage, 'zh-CN', 'poe2')).toBe('你每有 100 点生命上限，召唤生物造成的伤害提高 7%');
+    expect(localizeStatLine(crit, 'zh-CN', 'poe2')).toBe('你每有 100 点生命上限，召唤生物的暴击率提高 2%');
+    expect(localizeStatLine(damage, 'zh-TW', 'poe2')).toBe('你每有100最大生命，即增加7%召喚物傷害');
+    expect(localizeStatLine(crit, 'zh-TW', 'poe2')).toBe('你每有100最大生命，即增加2%召喚物暴擊率');
+  });
+
   it('covers every active outcome and every Essence currency mapping', () => {
     expect(cultivated).toHaveLength(231);
     expect(alloys).toHaveLength(46);

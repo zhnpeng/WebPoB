@@ -1,8 +1,11 @@
-import type { ArmourBaseStats, GameId, Item, WeaponBaseStats } from '@webpob/core';
+import type { ArmourBaseStats, GameId, Item, ItemModLine, WeaponBaseStats } from '@webpob/core';
 import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { normalizeWeaponType } from './offenceUpgrade.js';
-import { EXPLICIT_RESISTANCE_MAGNITUDE, RESISTANCE_BONUS, hasPoe2RollMetadata, poe2ResistanceCatalyst } from './poe2/resistanceMagnitude.js';
+import {
+  EXPLICIT_RESISTANCE_MAGNITUDE, RESISTANCE_BONUS, hasPoe2RollMetadata, poe2ResistanceCatalyst,
+  poe2ResistanceSources, type Poe2ResistanceSources,
+} from './poe2/resistanceMagnitude.js';
 export { POE2_RECOVERY_FLASK_BASES } from './poe2/poe2GuardAndFlasks.js';
 
 export interface ResolvedItemStats {
@@ -1096,7 +1099,7 @@ const ARMOUR_BASE_NAME_RE =
   /\b(?:shield|buckler|focus|targe|cuirass|plate|robe|garb|vestment|vestments|jacket|doublet|brigandine|coat|tunic|mail|regalia|raiment|mantle|garment|helmet|helm|crown|tiara|circlet|cap|hood|mask|burgonet|bascinet|greathelm|gloves|gauntlets|mitts|bracers|wraps|cuffs|boots|greaves|sandals|shoes|slippers|sabatons|leggings)\b/i;
 
 interface ModMagnitudeRule {
-  poe2Resistance?: boolean;
+  poe2Resistance?: Poe2ResistanceSources;
   modType?: 'implicit' | 'explicit' | 'enchant';
   tags: string[];
   anyTags?: [string, string];
@@ -1154,9 +1157,7 @@ function extractModMagnitudeRules(lines: readonly string[], allowGeneral: boolea
     if (!clean) continue;
     const resistance = poe2Item && clean.match(EXPLICIT_RESISTANCE_MAGNITUDE);
     if (resistance) {
-      if (hasPoe2RollMetadata(poe2Item)) {
-        rules.push({ modType: 'explicit', tags: ['resistance'], quality: Number(resistance[1]), poe2Resistance: true });
-      }
+      rules.push({ modType: 'explicit', tags: ['resistance'], quality: Number(resistance[1]), poe2Resistance: poe2ResistanceSources(poe2Item) });
       continue;
     }
     if (!allowGeneral) continue;
@@ -1221,9 +1222,10 @@ function inferLineMagnitudeTags(
   bucket: 'implicit' | 'explicit',
   item: Item,
   poe2Resistance: boolean,
+  atIndex?: ItemModLine,
 ) {
   const tagSet = new Set<string>();
-  let catalyst = 0;
+  let matched: ItemModLine | undefined;
   const unscalableSuffixRe = /\s[-–—]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值|数值不可调整|數值不可調整)\s*$/i;
   let unscalable = unscalableSuffixRe.test(rawLine) || unscalableSuffixRe.test(clean) ||
     (poe2Resistance && /\{unscalable\}/i.test(rawLine));
@@ -1241,15 +1243,16 @@ function inferLineMagnitudeTags(
 
   if (Array.isArray(item.modLines) && item.modLines.length > 0) {
     const cleanLower = clean.toLowerCase();
-    const matched = item.modLines.find((ml) => {
+    const matches = (ml: ItemModLine) => {
       if (bucket === 'explicit' && ml.bucket !== 'explicit') return false;
       if (bucket === 'implicit' && ml.bucket !== 'implicit' && ml.bucket !== 'enchant' && ml.bucket !== 'rune') {
         return false;
       }
       return normalizeStatLineToEn(ml.line.replace(/\{[^}]*\}/g, '').trim()).toLowerCase() === cleanLower;
-    });
+    };
+    // Identical rolls can have distinct scaling and Catalyst metadata.
+    matched = atIndex && matches(atIndex) ? atIndex : item.modLines.find(matches);
     if (matched) {
-      if (poe2Resistance) catalyst = poe2ResistanceCatalyst(item, matched);
       if (matched.unscalable) unscalable = true;
       if (matched.desecrated) tagSet.add('desecrated');
       if (matched.bucket === 'enchant') isEnchant = true;
@@ -1294,7 +1297,7 @@ function inferLineMagnitudeTags(
     else if (HEURISTIC_PREFIX_LINE_RE.some((re) => re.test(clean))) tagSet.add('prefix');
   }
 
-  return { tagSet, unscalable, isEnchant, isRune, catalyst };
+  return { tagSet, unscalable, isEnchant, isRune, matched };
 }
 
 function applyModMagnitudeRulesToLine(
@@ -1302,15 +1305,18 @@ function applyModMagnitudeRulesToLine(
   bucket: 'implicit' | 'explicit',
   rules: readonly ModMagnitudeRule[],
   item: Item,
+  index: number,
 ): string {
   if (rules.length === 0) return rawLine;
-  const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
+  const resistance = bucket === 'explicit' ? rules.find(rule => rule.poe2Resistance)?.poe2Resistance : undefined;
+  const clean = resistance ? normalizeStatLineToEn(rawLine, 'poe2') : normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
   if (!clean) return rawLine;
-  const poe2Resistance = bucket === 'explicit' && rules.some(rule => rule.poe2Resistance);
-  if (MOD_MAGNITUDE_LINE_RE.test(clean) || (poe2Resistance && EXPLICIT_RESISTANCE_MAGNITUDE.test(clean))) return rawLine;
+  if (MOD_MAGNITUDE_LINE_RE.test(clean) || (resistance && EXPLICIT_RESISTANCE_MAGNITUDE.test(clean))) return rawLine;
   if (/^Grants (?:Skill:|Level \d+ |[^\d]+$)/i.test(clean)) return rawLine;
 
-  const { tagSet, unscalable, isEnchant, isRune, catalyst } = inferLineMagnitudeTags(rawLine, clean, bucket, item, poe2Resistance);
+  const { tagSet, unscalable, isEnchant, isRune, matched } = inferLineMagnitudeTags(
+    rawLine, clean, bucket, item, Boolean(resistance), resistance?.modLines?.[index],
+  );
   if (unscalable || isRune) return rawLine;
 
   let scalar = 1;
@@ -1330,6 +1336,7 @@ function applyModMagnitudeRulesToLine(
       match = false;
     }
     if (!match) continue;
+    if (rule.poe2Resistance && !hasPoe2RollMetadata(rule.poe2Resistance, rawLine, index, matched)) continue;
 
     if (rule.multiplier !== undefined) {
       scalar *= rule.multiplier;
@@ -1339,7 +1346,7 @@ function applyModMagnitudeRulesToLine(
   }
 
   if (Math.abs(scalar - 1) < 1e-9) return rawLine;
-  const bakedCatalyst = tagSet.has('resistance') ? catalyst : 0;
+  const bakedCatalyst = resistance && tagSet.has('resistance') ? poe2ResistanceCatalyst(item, matched) : 0;
   const clamped = Math.max(0, scalar + bakedCatalyst);
   const isBonded = /^Bonded\s*:/i.test(clean);
   const body = isBonded ? clean.replace(/^Bonded\s*:\s*/i, '').trim() : clean;
@@ -1431,11 +1438,11 @@ export function resolveItemEffectiveStats(
     : [];
   const effectiveImplicits =
     modMagnitudeRules.length > 0
-      ? rawEffectiveImplicits.map((l) => applyModMagnitudeRulesToLine(l, 'implicit', modMagnitudeRules, item))
+      ? rawEffectiveImplicits.map((l, i) => applyModMagnitudeRulesToLine(l, 'implicit', modMagnitudeRules, item, i))
       : rawEffectiveImplicits;
   const effectiveExplicits =
     modMagnitudeRules.length > 0
-      ? rawEffectiveExplicits.map((l) => applyModMagnitudeRulesToLine(l, 'explicit', modMagnitudeRules, item))
+      ? rawEffectiveExplicits.map((l, i) => applyModMagnitudeRulesToLine(l, 'explicit', modMagnitudeRules, item, i))
       : rawEffectiveExplicits;
 
   const hasPrecomputedSpiritHeader = Boolean(

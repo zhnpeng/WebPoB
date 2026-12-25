@@ -311,12 +311,12 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('Condition:CanWither', 'FLAG', true, src)] },
   ...POE2_SYNC_2779_MOD_RULES,
   ...POE2_SYNC_2873_MOD_RULES,
-  // Minion* routes the entire modifier, including PerStat, to PoB's MinionModifier actor.
+  // On the minion actor, only explicit references to the player use parent Life.
   {
-    pattern: /^Minions (?:deal (\d+)% increased Damage|have (\d+)% increased Critical Hit Chance) per 100(?: of your)? maximum Life$/i,
+    pattern: /^Minions (?:deal (\d+)% increased Damage|have (\d+)% increased Critical Hit Chance) per (\d+)(?: (of your|player))? maximum Life$/i,
     build: (m, src) => [{
       ...mkMod(m[1] ? 'MinionDamage' : 'MinionCritChance', 'INC', Number(m[1] ?? m[2]), src, 0, KeywordFlag.Minion),
-      tags: [{ type: 'PerStat', stat: 'Life', div: 100 }],
+      tags: [{ type: 'PerStat', stat: 'Life', div: Number(m[3]), ...(m[4] ? { actor: 'parent' as const } : {}) }],
     }],
   },
   {
