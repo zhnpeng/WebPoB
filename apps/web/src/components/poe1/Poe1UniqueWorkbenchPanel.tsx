@@ -190,6 +190,19 @@ export function Poe1UniqueWorkbenchPanel({
     });
   };
 
+  const updateCorruptedTier = (index: number, tierId: string) => {
+    const current = corruptedImplicits[index];
+    if (!current) return;
+    const fam = allCorruptChoices.find((f) => f.id === current.familyId);
+    const tier = fam?.tiers.find((t) => t.id === tierId);
+    if (!tier) return;
+    commit({
+      corruptedImplicits: corruptedImplicits.map((ci, i) =>
+        i === index ? { ...ci, tierId: tier.id, template: tier.template, ilvl: tier.ilvl } : ci,
+      ),
+    });
+  };
+
   const updateCorruptedRoll = (index: number, roll: number) => {
     const clamped = clampRollPct(roll);
     commit({
@@ -355,14 +368,17 @@ export function Poe1UniqueWorkbenchPanel({
             {([0, 1] as const).map((idx) => {
               if (idx === 1 && corruptedImplicits.length === 0) return null;
               const current = corruptedImplicits[idx];
+              const currentFam = current
+                ? allCorruptChoices.find((f) => f.id === current.familyId)
+                : undefined;
               const otherGroup = corruptedImplicits[idx === 0 ? 1 : 0]?.group;
               return (
                 <div key={idx} className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1 min-w-0">
                     <select
                       data-testid={`poe1-unique-corrupt-implicit-${idx}`}
                       aria-label={text(`腐化基底 ${idx + 1}`, `Corrupted Implicit ${idx + 1}`, `汙染固定詞綴 ${idx + 1}`)}
-                      className={fieldClass}
+                      className={`${fieldClass} flex-1 basis-40`}
                       value={current?.familyId ?? ''}
                       onChange={(event) => setCorruptedSlot(idx, event.target.value)}
                     >
@@ -383,6 +399,21 @@ export function Poe1UniqueWorkbenchPanel({
                           </option>
                         ))}
                     </select>
+                    {current && currentFam && currentFam.tiers.length > 1 && (
+                      <select
+                        data-testid={`poe1-unique-corrupt-tier-${idx}`}
+                        aria-label={text(`腐化基底 ${idx + 1} 阶级`, `Corrupted Implicit ${idx + 1} tier`, `汙染固定詞綴 ${idx + 1} 階級`)}
+                        className="pob-input min-w-0 max-w-full rounded p-1 text-[10px] w-36 shrink-0"
+                        value={current.tierId}
+                        onChange={(event) => updateCorruptedTier(idx, event.target.value)}
+                      >
+                        {currentFam.tiers.map((tier) => (
+                          <option key={tier.id} value={tier.id}>
+                            {`T${tier.tier} (Lv.${tier.ilvl}) · ${localizeWorkbenchPreview(tier.template, locale, 'poe1', tier.id)}`}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     {current && (
                       <button
                         type="button"

@@ -912,7 +912,7 @@ export function RareWorkbenchPanel({
           <button
             type="button"
             className={`${buttonClass} ml-auto`}
-            aria-label={text('关闭词缀菜单', 'Close affix menu')}
+            aria-label={text('关闭词缀菜单', 'Close affix menu', '關閉詞綴選單')}
             onClick={() => {
               setPicker(null);
               pickerButtonRef.current?.focus();
@@ -925,8 +925,8 @@ export function RareWorkbenchPanel({
           autoFocus
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          aria-label={text('搜索词缀', 'Filter affixes')}
-          placeholder={text('搜索词缀关键词，如 生命 / 抗性 / 移速 / 暴击...', 'Filter affixes...')}
+          aria-label={text('搜索词缀', 'Filter affixes', '搜尋詞綴')}
+          placeholder={text('搜索词缀关键词，如 生命 / 抗性 / 移速 / 暴击...', 'Filter affixes...', '搜尋詞綴關鍵詞，如 生命 / 抗性 / 移速 / 暴擊...')}
           className={`${inputClass} w-full`}
         />
         <div className="max-h-56 overflow-y-auto space-y-1 min-w-0">
@@ -957,7 +957,7 @@ export function RareWorkbenchPanel({
                     key={tier.id}
                     type="button"
                     className={`${buttonClass} px-1.5 font-mono`}
-                    title={`${preview(tier)} · ${text('物等', 'ilvl')} ${tier.ilvl}`}
+                    title={`${preview(tier)} · ${text('物等', 'ilvl', '物等')} ${tier.ilvl}`}
                     onClick={() => choose(kind, family, index, tierIndex)}
                   >
                     T{tier.tier}
@@ -968,7 +968,7 @@ export function RareWorkbenchPanel({
           ))}
           {visible.length === 0 && (
             <p className="text-zinc-500 py-3 text-center text-[11px]">
-              {text('没有符合条件的词缀', 'No matching affixes')}
+              {text('没有符合条件的词缀', 'No matching affixes', '沒有符合條件的詞綴')}
             </p>
           )}
         </div>
@@ -983,7 +983,7 @@ export function RareWorkbenchPanel({
   ) =>
     templateHasRollRange(template) && (
       <label className="flex items-center gap-2 text-[10px] text-zinc-400">
-        <span>{text('数值', 'Roll')}</span>
+        <span>{text('数值', 'Roll', '數值')}</span>
         <input
           aria-label={label}
           type="range"
@@ -1027,7 +1027,7 @@ export function RareWorkbenchPanel({
                 data-testid={`workbench-${kind}-base-cap`}
                 className="rounded border border-indigo-400/35 bg-indigo-500/10 px-1 py-0.5 text-[9px] text-indigo-200"
               >
-                {text(`基底 ${defaultCap}`, `Base ${defaultCap}`)}
+                {text(`基底 ${defaultCap}`, `Base ${defaultCap}`, `基底 ${defaultCap}`)}
               </span>
             )}
           </div>
@@ -1125,7 +1125,7 @@ export function RareWorkbenchPanel({
                 <select
                   data-testid={`workbench-slot-pool-${kind}-${index}`}
                   value={slotPool(kind, index)}
-                  aria-label={`${kind === 'prefix' ? 'P' : 'S'}${index + 1} ${text('词缀池', 'pool')}`}
+                  aria-label={`${kind === 'prefix' ? 'P' : 'S'}${index + 1} ${text('词缀池', 'pool', '詞綴池')}`}
                   onChange={(event) => setPool(kind, index, event.target.value as Pool)}
                   className={`${inputClass} max-w-[150px] !px-1 !text-[10px]`}
                 >
@@ -1150,8 +1150,8 @@ export function RareWorkbenchPanel({
                     {affix
                       ? localizeWorkbenchPreview(affix.template, locale, build.game, affix.tierId, affix.roll, scale)
                       : kind === 'prefix'
-                        ? text('选择前缀词缀...', 'Pick Prefix...')
-                        : text('选择后缀词缀...', 'Pick Suffix...')}
+                        ? text('选择前缀词缀...', 'Pick Prefix...', '選擇前綴詞綴...')
+                        : text('选择后缀词缀...', 'Pick Suffix...', '選擇後綴詞綴...')}
                   </span>
                 </button>
                 {!affix && isExtraSlot && (
@@ -1172,7 +1172,7 @@ export function RareWorkbenchPanel({
                       <select
                         data-testid={`workbench-slot-tier-${kind}-${index}`}
                         value={affix.tierId ?? family.tiers[0]!.id}
-                        aria-label={text('词缀阶级', 'Affix tier')}
+                        aria-label={text('词缀阶级', 'Affix tier', '詞綴階級')}
                         className={`${inputClass} !text-[10px] !px-1.5 w-40 max-w-[48vw]`}
                         onChange={(event) =>
                           updateSlot(
@@ -1238,7 +1238,7 @@ export function RareWorkbenchPanel({
                     )}
                     <button
                       type="button"
-                      aria-label={text('移除词缀', 'Remove affix')}
+                      aria-label={text('移除词缀', 'Remove affix', '移除詞綴')}
                       className="p-1 text-zinc-500 hover:text-rose-300 cursor-pointer"
                       onClick={() => updateSlot(kind, index, null)}
                     >
@@ -1276,7 +1276,7 @@ export function RareWorkbenchPanel({
               ? (jewelSocketLabel ?? text('珠宝插槽', 'Jewel Socket', '珠寶插槽'))
               : getSlotLabel(locale, selectedSlot)}{' '}
             <span className="text-zinc-500 font-normal">
-              ({slotBases.length} {text('基底', 'bases')})
+              ({slotBases.length} {text('基底', 'bases', '基底')})
             </span>
           </span>
         </h3>
@@ -1322,7 +1322,7 @@ export function RareWorkbenchPanel({
               setFeedback('');
             }}
           >
-            {text('重置', 'Reset')}
+            {text('重置', 'Reset', '重置')}
           </button>
           <button
             type="button"
@@ -1692,14 +1692,14 @@ export function RareWorkbenchPanel({
             </div>
           )}
           {showCatalyst && (
-            <div className="flex flex-wrap items-center gap-2 rounded border border-fuchsia-500/25 bg-[#10101b] p-2">
-              <span className="text-fuchsia-300 text-[11px]">
-                {text('饰品催化剂品质', 'Jewellery Catalyst')}
+            <div className="flex flex-wrap items-center gap-2 rounded border border-fuchsia-500/25 bg-[#10101b] p-2 min-w-0 max-w-full">
+              <span className="text-fuchsia-300 text-[11px] shrink-0">
+                {text('饰品催化剂品质', 'Jewellery Catalyst', '飾品催化劑品質')}
               </span>
               <select
                 value={draft.catalyst}
-                aria-label={text('选择催化剂', 'Select Catalyst')}
-                className={`${inputClass} flex-1`}
+                aria-label={text('选择催化剂', 'Select Catalyst', '選擇催化劑')}
+                className={`${inputClass} flex-1 min-w-0 max-w-full`}
                 onChange={(event) => {
                   const catalyst = event.target.value;
                   setDraft(previous => ({ ...previous, ...selectWorkbenchCatalyst(previous, catalyst) }));
@@ -1711,8 +1711,8 @@ export function RareWorkbenchPanel({
                   </option>
                 ))}
               </select>
-              <label className="flex items-center gap-2 text-zinc-400">
-                {text('催化品质', 'Cat. Q%')} (0–{catalystCap}%)
+              <label className="flex items-center gap-2 text-zinc-400 shrink-0">
+                {text('催化品质', 'Cat. Q%', '催化品質')} (0–{catalystCap}%)
                 <input
                   type="number"
                   min={0}
@@ -1874,6 +1874,7 @@ export function RareWorkbenchPanel({
             {renderSlots('prefix')}
             <div className="space-y-2.5 min-w-0">
               {renderSlots('suffix')}
+              {(families.corrupted.length > 0 || Boolean(draft.corruptedImplicit) || Boolean(draft.corruptedImplicit2)) && (
               <section
                 data-testid="workbench-corrupted-slot"
                 className="rounded-md border border-rose-500/35 bg-[#120b12]/70 p-2.5 space-y-2 min-w-0"
@@ -1889,6 +1890,9 @@ export function RareWorkbenchPanel({
                     return null;
                   }
                   const activeImplicit = corruptIdx === 0 ? draft.corruptedImplicit : draft.corruptedImplicit2;
+                  const activeFam = activeImplicit
+                    ? families.corrupted.find((f) => f.id === activeImplicit.familyId)
+                    : undefined;
                   const clearImplicit = () =>
                     setDraft((previous) =>
                       corruptIdx === 0
@@ -1901,15 +1905,34 @@ export function RareWorkbenchPanel({
                         ? { ...previous, corruptedImplicit: previous.corruptedImplicit ? { ...previous.corruptedImplicit, roll } : null }
                         : { ...previous, corruptedImplicit2: previous.corruptedImplicit2 ? { ...previous.corruptedImplicit2, roll } : null },
                     );
+                  const updateTier = (tierId: string) => {
+                    const tier = activeFam?.tiers.find((t) => t.id === tierId);
+                    if (!tier) return;
+                    setDraft((previous) =>
+                      corruptIdx === 0
+                        ? {
+                            ...previous,
+                            corruptedImplicit: previous.corruptedImplicit
+                              ? { ...previous.corruptedImplicit, tierId: tier.id, template: tier.template, ilvl: tier.ilvl }
+                              : null,
+                          }
+                        : {
+                            ...previous,
+                            corruptedImplicit2: previous.corruptedImplicit2
+                              ? { ...previous.corruptedImplicit2, tierId: tier.id, template: tier.template, ilvl: tier.ilvl }
+                              : null,
+                          },
+                    );
+                  };
                   return (
                     <div key={corruptIdx} className="space-y-1.5 min-w-0">
-                      <div className="flex items-center gap-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1 min-w-0">
                         <button
                           type="button"
                           data-testid={corruptIdx === 0 ? 'workbench-corrupted-picker' : 'workbench-corrupted-picker-2'}
                           onClick={(event) => openPicker('corrupted', corruptIdx, event.currentTarget)}
                           aria-expanded={picker?.kind === 'corrupted' && picker.index === corruptIdx}
-                          className="flex flex-1 min-w-0 items-center gap-1 rounded border border-rose-500/25 px-2 py-1.5 text-left text-[11px] text-rose-200 hover:border-rose-400/60 cursor-pointer"
+                          className="flex flex-1 min-w-0 basis-36 items-center gap-1 rounded border border-rose-500/25 px-2 py-1.5 text-left text-[11px] text-rose-200 hover:border-rose-400/60 cursor-pointer"
                         >
                           {!activeImplicit && <Plus className="w-3 h-3 shrink-0" />}
                           <span className="break-words min-w-0">
@@ -1920,6 +1943,21 @@ export function RareWorkbenchPanel({
                                 : text('添加第 2 条腐化词缀（双瓦）...', 'Add 2nd Corrupted Implicit (Double Corrupt)...', '新增第 2 條汙染詞綴（雙瓦）...')}
                           </span>
                         </button>
+                        {activeImplicit && activeFam && activeFam.tiers.length > 1 && (
+                          <select
+                            data-testid={`workbench-corrupted-tier-${corruptIdx}`}
+                            value={activeImplicit.tierId}
+                            aria-label={text('腐化词缀阶级', 'Corrupted implicit tier', '汙染詞綴階級')}
+                            className={`${inputClass} !text-[10px] !px-1 w-32 max-w-full min-w-0`}
+                            onChange={(event) => updateTier(event.target.value)}
+                          >
+                            {activeFam.tiers.map((tier) => (
+                              <option key={tier.id} value={tier.id}>
+                                {tierLabel(tier)}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         {activeImplicit && (
                           <button
                             type="button"
@@ -1946,6 +1984,7 @@ export function RareWorkbenchPanel({
                   );
                 })}
               </section>
+              )}
               {build.game === 'poe1' &&
                 isPoe1EldritchSlot(effectiveSlot) &&
                 (families.eldritch_exarch.length > 0 || families.eldritch_eater.length > 0) && (
@@ -2001,7 +2040,7 @@ export function RareWorkbenchPanel({
                               <select
                                 value={active.tierId}
                                 aria-label={`${label} ${text('阶级', 'tier', '階級')}`}
-                                className={`${inputClass} !text-[10px] !px-1 w-32`}
+                                className={`${inputClass} !text-[10px] !px-1 w-32 max-w-full min-w-0`}
                                 onChange={(event) => {
                                   const tier = fam.tiers.find((t) => t.id === event.target.value);
                                   if (tier) {
@@ -2057,15 +2096,18 @@ export function RareWorkbenchPanel({
                     { length: Math.min(3, (draft.synthesisedImplicits ?? []).length + 1) },
                     (_, synthIdx) => {
                       const active = (draft.synthesisedImplicits ?? [])[synthIdx];
+                      const activeSynthFam = active
+                        ? families.synthesised.find((f) => f.id === active.familyId)
+                        : undefined;
                       return (
                         <div key={synthIdx} className="space-y-1.5 min-w-0">
-                          <div className="flex items-center gap-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1 min-w-0">
                             <button
                               type="button"
                               data-testid={`workbench-synth-picker-${synthIdx}`}
                               onClick={(event) => openPicker('synthesised', synthIdx, event.currentTarget)}
                               aria-expanded={picker?.kind === 'synthesised' && picker.index === synthIdx}
-                              className="flex flex-1 min-w-0 items-center gap-1 rounded border border-blue-500/30 px-2 py-1 text-left text-[11px] text-blue-200 hover:border-blue-400/60 cursor-pointer"
+                              className="flex flex-1 min-w-0 basis-36 items-center gap-1 rounded border border-blue-500/30 px-2 py-1 text-left text-[11px] text-blue-200 hover:border-blue-400/60 cursor-pointer"
                             >
                               {!active && <Plus className="w-3 h-3 shrink-0" />}
                               <span className="break-words min-w-0">
@@ -2074,6 +2116,32 @@ export function RareWorkbenchPanel({
                                   : text(`选择追忆基底 ${synthIdx + 1}...`, `Pick Synthesised Implicit ${synthIdx + 1}...`, `選擇追憶基底 ${synthIdx + 1}...`)}
                               </span>
                             </button>
+                            {active && activeSynthFam && activeSynthFam.tiers.length > 1 && (
+                              <select
+                                data-testid={`workbench-synth-tier-${synthIdx}`}
+                                value={active.tierId}
+                                aria-label={text('追忆词缀阶级', 'Synthesised implicit tier', '追憶詞綴階級')}
+                                className={`${inputClass} !text-[10px] !px-1 w-32 max-w-full min-w-0`}
+                                onChange={(event) => {
+                                  const tier = activeSynthFam.tiers.find((t) => t.id === event.target.value);
+                                  if (!tier) return;
+                                  setDraft((previous) => ({
+                                    ...previous,
+                                    synthesisedImplicits: (previous.synthesisedImplicits ?? []).map((item, i) =>
+                                      i === synthIdx
+                                        ? { ...item, tierId: tier.id, template: tier.template, ilvl: tier.ilvl }
+                                        : item,
+                                    ),
+                                  }));
+                                }}
+                              >
+                                {activeSynthFam.tiers.map((tier) => (
+                                  <option key={tier.id} value={tier.id}>
+                                    {tierLabel(tier)}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                             {active && (
                               <button
                                 type="button"
@@ -2115,7 +2183,7 @@ export function RareWorkbenchPanel({
           {draft.preservedCustomExplicits.length > 0 && (
             <details open className="rounded border border-amber-500/25 p-2 text-[11px]">
               <summary className="text-amber-200 cursor-pointer">
-                {text('保留的额外词缀', 'Preserved extra mods')} (
+                {text('保留的额外词缀', 'Preserved extra mods', '保留的額外詞綴')} (
                 {draft.preservedCustomExplicits.length})
               </summary>
               <div className="flex flex-wrap gap-1 mt-2">
@@ -2127,7 +2195,7 @@ export function RareWorkbenchPanel({
                     <span className="break-words min-w-0">{localizeStatLine(line, locale, build.game)}</span>
                     <button
                       type="button"
-                      aria-label={text('移除额外词缀', 'Remove extra mod')}
+                      aria-label={text('移除额外词缀', 'Remove extra mod', '移除額外詞綴')}
                       className="shrink-0 text-zinc-500 hover:text-rose-300 cursor-pointer"
                       onClick={() =>
                         setDraft((previous) => ({
@@ -2170,7 +2238,7 @@ export function RareWorkbenchPanel({
                 ))
               ) : (
                 <span className="font-sans text-zinc-500">
-                  {text('正在模拟词缀收益...', 'Simulating crafted item delta...')}
+                  {text('正在模拟词缀收益...', 'Simulating crafted item delta...', '正在模擬詞綴收益...')}
                 </span>
               )}
             </div>
