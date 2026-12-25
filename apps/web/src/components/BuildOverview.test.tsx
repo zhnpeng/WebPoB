@@ -38,6 +38,24 @@ describe('BuildOverview gem icon canonical ID resolution', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ['en', 'Select equipment', 'Inspect sources'],
+    ['zh-CN', '选择装备', '查看来源'],
+    ['zh-TW', '選擇裝備', '查看來源'],
+  ] as const)('shows an equipment action and six inspectable metrics for empty builds in %s', (locale, equipment, inspect) => {
+    store.locale = locale;
+    for (const game of ['poe1', 'poe2'] as const) {
+      store.build = createEmptyBuild(game);
+      store.calc = createEmptyCalcOutput(store.build);
+      const html = renderToStaticMarkup(createElement(BuildOverview));
+      expect(html).toContain(equipment);
+      const buttons = html.match(/<button[^>]*data-testid="overview-metric-[^"]+"[\s\S]*?<\/button>/g) ?? [];
+      expect(buttons).toHaveLength(6);
+      for (const button of buttons) expect(button).toContain(`title="${inspect}"`);
+      expect(html).toContain(`data-testid="overview-metric-${game === 'poe1' ? 'armour' : 'spirit'}"`);
+    }
+  });
+
   it('passes canonical gem definition IDs to GemIcon even when a build stores an alias gemId', () => {
     const spark = getGemById('poe2', 'Spark');
     expect(spark?.id).toBe('poe2_spark');

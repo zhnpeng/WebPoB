@@ -2331,14 +2331,14 @@ export function ItemsTab() {
             </h3>
             <div className="flex items-center gap-1.5 flex-wrap">
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   data-testid="items-unique-search"
                   value={uniqueSearch}
                   onChange={(e) => setUniqueSearch(e.target.value)}
                   placeholder={uiText(locale, '搜传奇名/词缀 (如 猎首 / 薛朗)...', 'Search unique or mod...')}
-                  className="pob-input rounded pl-7 pr-2 py-1 text-xs w-52 max-w-full"
+                  className="pob-input pl-7 pr-2.5 py-1.5 text-xs w-52 max-w-full"
                 />
               </div>
               {squireSlot ? <span className="text-xs text-amber-200">{getSlotLabel(locale, squireSlot)}</span> : <select
@@ -2475,15 +2475,19 @@ export function ItemsTab() {
           <textarea
             rows={5}
             value={pasteText}
-            onChange={(e) => setPasteText(e.target.value)}
+            aria-invalid={statusMsg ? !statusMsg.ok : undefined}
+            onChange={(e) => {
+              setPasteText(e.target.value);
+              if (statusMsg && !statusMsg.ok) setStatusMsg(null);
+            }}
             placeholder={t(locale, 'items.pastePlaceholder')}
-            className="pob-input w-full rounded p-2.5 text-xs font-mono"
+            className="pob-input w-full p-3 text-xs font-mono"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs min-w-0 break-words">
               {statusMsg && (
-                <span className={statusMsg.ok ? 'text-emerald-400' : 'text-rose-400'}>
+                <span role={statusMsg.ok ? 'status' : 'alert'} className={statusMsg.ok ? 'text-emerald-400' : 'text-[#ff8c91]'}>
                   {statusMsg.text}
                 </span>
               )}
@@ -2492,14 +2496,14 @@ export function ItemsTab() {
               <button
                 type="button"
                 onClick={() => handleParse(false)}
-                className="px-3 py-1.5 rounded text-xs bg-[#1b2030] hover:bg-[#252c40] text-zinc-200 border border-[#2e364d] cursor-pointer"
+                className="experience-button text-xs"
               >
                 {t(locale, 'items.parseOnly')}
               </button>
               <button
                 type="button"
                 onClick={() => handleParse(true)}
-                className="px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 border border-amber-500/50 cursor-pointer"
+                className="pob-primary px-3.5 py-1.5 text-xs cursor-pointer"
               >
                 {t(locale, 'items.parseAndEquip')}
               </button>
