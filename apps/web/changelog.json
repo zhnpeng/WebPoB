@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.77",
+    "date": "2026-12-25",
+    "notes": {
+      "zh-CN": [
+        "补齐 PoE 2 传奇装备「瓦尔培育宝珠」培育腐化词条与做装支持：收录「扎拉迪之怒」、「阿兹里的威权」、「献祭之心」、「恶魔缝补者」、「浮华」等全部 52 件瓦尔传奇装备共 231 条专属培育腐化词缀。在装备页传奇工作台中，可按可培育词缀槽位搜索、替换或还原最多 2 条不重复的培育腐化词缀（带数值区间的培育词缀支持「神圣石」滑杆与腐化倍率调整），并在「浮华」变体与珠宝工坊中支持切换未培育（13%–127% 已腐化魔法珠宝效果）与已培育（3%–29% 已腐化稀有珠宝效果）模式；在「模拟做装」中新增「瓦尔培育宝珠」通货操作（对未培育的已腐化瓦尔传奇随机培育替换 1–2 条可变异显式词缀，对未腐化或非瓦尔传奇按游戏内规则提示并随机替换为同类别已腐化传奇装备），同时完整支持中英繁游戏内剪贴板粘贴与分享码往返。",
+        "补齐 PoE 2 装备页稀有做装台的精华与合金专属词缀、裂隙催化剂及品质增幅联动：新增「迅捷合金」、「符文合金」、「适应合金」、「棱镜合金」等 13 种维里西姆合金共 46 条专属词缀（如戒指「攻击速度提高 (7–9)%」、「+(37–49) 符文结界上限」、首饰「外延抗性词缀数值提高 (20–30)%」及手套「损失符文结界时，攻击速度提高 (10–15)%」，在「精华词缀」与新增「合金词缀」筛选下均可直接检索选用），并补齐项链百分比力敏智精华、胸甲涂油核心天赋精华及「承受深渊领主的印记」前／后缀精华词条；稀有做装台同步接入「疾掠催化剂（速度）」等全部 13 种 PoE 2 戒指／项链催化剂，支持「裂隙戒指」基底与「品质上限 +20%」精华词缀将催化剂品质上限动态扩展至 40% 或 60%，且「外延抗性词缀数值提高」与对应元素／混沌催化剂按游戏内规则加算放大同件首饰上的显式抗性词缀。",
+        "补齐 PoE 2 新增培育腐化与合金词缀的伤害与防御计算：支持已培育「献祭之心」按每 100 点最大生命提高召唤生物伤害与暴击率及持续伤害、「蝮吻」近期消耗狂怒球时延长你施加的中毒持续时间、「锋锥之帽」照亮范围加成以 50% 比例作用于范围效果、流血施加几率提高词缀、已培育「浮华」放大含已腐化稀有珠宝的天赋插槽效果，以及手套「损失符文结界时」条件攻速与首饰带区间标签的外延抗性幅度加成计算。"
+      ],
+      "zh-TW": [
+        "補齊 PoE 2 傳奇裝備「瓦爾栽培寶珠」栽培腐化詞條與工藝支援：收錄「札爾特之怒」、「阿茲里的威權」、「獻祭之心」、「縫魔」、「朝氣之靈」等全部 52 件瓦爾傳奇裝備共 231 條專屬栽培腐化詞綴。在裝備頁傳奇工作台中，可依可栽培詞綴欄位搜尋、替換或還原最多 2 條不重複的栽培腐化詞綴（具數值區間的栽培詞綴支援「神聖石」滑桿與腐化倍率調整），並於「朝氣之靈」變體與珠寶工坊中支援切換未栽培（13%–127% 已腐化魔法珠寶效果）與已栽培（3%–29% 已腐化稀有珠寶效果）模式；於「模擬做裝」中新增「瓦爾栽培寶珠」通貨操作（對未栽培的已腐化瓦爾傳奇隨機栽培替換 1–2 條可變異顯性詞綴，對未腐化或非瓦爾傳奇依遊戲內規則提示並隨機替換為同種類已腐化傳奇裝備），同時完整支援中英繁遊戲內剪貼簿貼上與分享碼往返。",
+        "補齊 PoE 2 裝備頁稀有工作台的精髓與合金專屬詞綴、裂痕催化劑及品質增幅連動：新增「迅捷合金」、「符文合金」、「適應合金」、「煥彩合金」等 13 種維里西姆合金共 46 條專屬詞綴（如戒指「增加 (7–9)% 攻擊速度」、「+(37–49) 最大符文護盾」、飾品「增加 (20–30)% 顯性抗性詞綴數值」及手套「失去符文護盾時，增加 (10–15)% 攻擊速度」，於「精髓詞綴」與新增「合金詞綴」篩選下皆可直接檢索選用），並補齊項鍊百分比力敏智精髓、胸甲塗油核心天賦精髓及「承受深淵領主的印記」前／後綴精髓詞條；稀有工作台同步接入「疾掠催化劑（速度）」等全部 13 種 PoE 2 戒指／項鍊催化劑，支援「裂痕戒指」基底與「最大品質 +20%」精髓詞綴將催化劑品質上限動態擴展至 40% 或 60%，且「增加顯性抗性詞綴數值」與對應元素／混沌催化劑依遊戲內規則加算放大同件飾品上的顯性抗性詞綴。",
+        "補齊 PoE 2 新增栽培腐化與合金詞綴的傷害與防禦計算：支援已栽培「獻祭之心」依每 100 點最大生命增加召喚物傷害與暴擊率及持續傷害、「蝮吻」近期消耗狂怒球時延長你施加的中毒持續時間、「科那索姆」照亮範圍加成以 50% 比例套用至範圍效果、增加造成流血機率詞綴、已栽培「朝氣之靈」放大含已腐化稀有珠寶的天賦插槽效果，以及手套「失去符文護盾時」條件攻速與飾品帶區間標籤的顯性抗性幅度加成計算。"
+      ],
+      "en": [
+        "Added full PoE 2 Vaal Cultivation Orb modifier and workbench support across all 52 Vaal Unique items and 231 Cultivated modifiers, including Zalatl's Ire, Atziri's Splendour, Rathpith Globe, Demon Stitcher, and The Adorned. On the Items tab Unique workbench, search, assign, or restore up to two distinct Cultivated modifiers across eligible explicit slots (with Divine Orb roll sliders and corruption multiplier support on ranged Cultivated stats), and switch The Adorned between Uncultivated (13%–127% Corrupted Magic Jewel socket effect) and Cultivated (3%–29% Corrupted Rare Jewel socket effect) across both variant selection and the Jewel Workshop; in the Crafting Simulator, use Vaal Cultivation Orb to randomly replace 1–2 eligible explicit modifiers on an uncultivated Corrupted Vaal Unique (or reroll an uncorrupted or non-Vaal Unique into a random Corrupted Unique of the same item class with an in-game warning), with full English, Simplified Chinese, and Traditional Chinese clipboard import and build code round-trip support.",
+        "Expanded the PoE 2 Items tab Rare workbench with missing Essence and Verisium Alloy modifiers, all 13 Breach Catalysts, and dynamic quality and resistance scaling: added all 46 modifiers from the 13 Verisium Alloys (such as Swift Alloy's (7–9)% increased Attack Speed on Rings, Runic Alloy's +(37–49) to maximum Runic Ward, Prismatic Alloy's (20–30)% increased Explicit Resistance Modifier magnitudes on Rings and Amulets, and Adaptive Alloy's (10–15)% increased Attack Speed while missing Runic Ward on Gloves, searchable under both the Essence filter and the dedicated Alloy filter) alongside percentage Attribute Amulet Essences, Body Armour allocated-notable Essences, and Mark of the Abyssal Lord Essence prefixes and suffixes; wired all 13 PoE 2 Ring and Amulet Catalysts (including Skittering Catalyst for Speed modifiers), dynamic 40% and 60% Catalyst Quality caps from Breach Ring and +20% to Maximum Quality Essence modifiers, and additive scaling of explicit resistance affixes with Explicit Resistance Modifier magnitudes and matching elemental or Chaos Catalysts.",
+        "Completed PoE 2 offence and defence calculations for newly supported Cultivated and Verisium Alloy modifiers, including Cultivated Rathpith Globe Minion Damage, Minion Critical Hit Chance, and Damage over Time scaling per 100 maximum Life, Cultivated Snakebite Poison Duration when a Frenzy Charge was consumed Recently, Cultivated Cornathaum Light Radius conversion to Area of Effect at 50% of value, increased chance to inflict Bleeding modifiers, Cultivated The Adorned scaling for passive sockets containing Corrupted Rare Jewels, missing-Runic-Ward Attack Speed conditions, and Explicit Resistance Modifier magnitude scaling on ranged explicit resistance lines."
+      ]
+    }
+  },
+  {
     "version": "0.9.76",
     "date": "2026-12-24",
     "notes": {
