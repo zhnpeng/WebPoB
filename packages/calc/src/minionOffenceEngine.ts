@@ -36,6 +36,7 @@ import { convertDamage, addDamagePacket } from './damageConversion.js';
 import { poe1SpiderWeapon } from './poe1/poe1MinionRuntime.js';
 import { ModDB } from './modDb.js';
 import { grantedMinionDefault } from './poe2/spiritReservation.js';
+import { poe2MinionLife } from './poe2/minionLife.js';
 import { computePoe2CritMultiplier } from './offenceUpgrade.js';
 import {
   POE2_MINION_DAMAGE,
@@ -468,6 +469,11 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       minionDb.addMod({ name: 'StunDuration', type: 'OVERRIDE', value: SKITTERING_STONE.stunDuration, flags: 0, keywordFlags: 0, source });
     }
     applyPoe2SpectreCombatMods(minionDb, input.gemInst);
+    if (input.gemInst?.gemId) {
+      // The cloned bus initially inherits player stats. PerStat without actor
+      // on a MinionModifier belongs to this individual summon.
+      minionDb.setStat('Life', poe2MinionLife(input.gemInst, effLevel, minionDb).life);
+    }
     // CalcPerform enables recent-hit conditions on the damaging minion actor itself.
     minionDb.setCondition('HitRecently', true);
     if (isSpell) minionDb.setCondition('HitSpellRecently', true);

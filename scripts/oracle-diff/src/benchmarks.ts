@@ -10725,4 +10725,111 @@ Never deal Critical Hits"/>
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe2_cultivated_adorned_rathpith',
+    title: 'PoE 2 — Cultivated Rare Jewel effect and minion Life scaling (#64)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,19240,46358,30979,44733,57373,38300,39716,31326,25970,50423,56547,12189,32859,15114,71,60028,${campaignNodes}">
+    <Sockets><Socket nodeId="25970" itemId="1"/><Socket nodeId="60028" itemId="2"/></Sockets>
+  </Spec></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemSkeletalSniper" skillId="SummonSkeletalSnipersPlayer" nameSpec="Skeletal Sniper" level="20" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+The Adorned
+Diamond
+Implicits: 0
+{mutated}25% increased Effect of Jewel Socket Passive Skills
+{mutated}containing Corrupted Rare Jewels
+Corrupted
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Test Jewel
+Sapphire
+Implicits: 0
++12% to Cold Resistance
+Corrupted
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Rathpith Globe
+Sacred Focus
+Implicits: 0
+{mutated}Minions deal 7% increased Damage per 100 maximum Life
+{mutated}Minions have 2% increased Critical Hit Chance per 100 maximum Life
+Corrupted
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 2" itemId="3"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_alloy_ward_resistance',
+    title: 'PoE 2 — Verisium Alloy attack speed, missing Runic Ward and ranged versus flat resistances (#65)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="50986,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrowPlayer" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Shortbow
+Implicits: 0
+Adds 100 to 100 Physical Damage
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Alloy Test
+Gold Ring
+Catalyst: Xoph's
+CatalystQuality: 20
+Implicits: 1
+{tags:resistance,fire}+10% to Fire Resistance
+{range:1}(20-30)% increased Explicit Resistance Modifier magnitudes
+{range:0.5}{tags:fire,resistance}+(21-25)% to Fire Resistance
+{range:1}{tags:cold,resistance}+(27-33)% to Cold Resistance
+{range:1}(7-9)% increased Attack Speed
+{range:1}+(37-49) to maximum Runic Ward
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Test Gloves
+Stocky Mitts
+Implicits: 0
+{range:1}(10-15)% increased Attack Speed while missing Runic Ward
+    </Item>
+    <Item id="4">
+Rarity: RARE
+Clipboard Ring
+Gold Ring
+Implicits: 0
+30% increased Explicit Resistance Modifier magnitudes
++34% to Lightning Resistance
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Ring 1" itemId="2"/>
+      <Slot name="Ring 2" itemId="4"/>
+      <Slot name="Gloves" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="conditionMissingRunicWard" boolean="true"/>
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyLightningResist" number="0"/>
+    <Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );

@@ -2,6 +2,7 @@ import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webp
 import { parseModCompositional } from '../compositionalModParser.js';
 import { parseConditionalSuffix } from '../modTagEval.js';
 import { poe2HitCondition } from './hitConditions.js';
+import { EXPLICIT_RESISTANCE_MAGNITUDE } from './resistanceMagnitude.js';
 import { POE2_SYNC_2779_MOD_RULES } from './poe2Sync2779ModRules.js';
 import { POE2_SYNC_2873_MOD_RULES } from './poe2Sync2873ModRules.js';
 import { POE2_V027_TRACK3_RULES } from './poe2V027Track3Mods.js';
@@ -168,6 +169,7 @@ const POE2_EXTRA_CONDITIONAL_SUFFIXES: ReadonlyArray<{
   { regex: /\s+if\s+you(?:'ve|\s+have)\s+successfully\s+Parried\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'ParriedRecently' }) },
   { regex: /\s+while\s+stationary$/i, toTag: () => ({ type: 'Condition', var: 'Stationary' }) },
   { regex: /\s+while\s+moving$/i, toTag: () => ({ type: 'Condition', var: 'Moving' }) },
+  { regex: /\s+when\s+you(?:'ve|\s+have)\s+consumed\s+a\s+Frenzy\s+Charge\s+Recently$/i, toTag: () => ({ type: 'Condition', var: 'ConsumedFrenzyChargeRecently' }) },
   { regex: /\s+while\s+Blocking$/i, toTag: () => ({ type: 'Condition', var: 'Blocking' }) },
   { regex: /\s+while\s+(Shocked|Ignited|Chilled|Frozen|Bleeding|Poisoned)$/i, toTag: (m) => ({ type: 'Condition', var: capFirst(m[1]!) }) },
   { regex: /\s+if\s+you(?:'ve|\s+have)\s+(Shocked|Ignited|Chilled|Frozen|Stunned|Impaled|Poisoned)\s+an\s+Enemy\s+Recently$/i, toTag: (m) => ({ type: 'Condition', var: `${capFirst(m[1]!)}EnemyRecently` }) },
@@ -309,6 +311,27 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('Condition:CanWither', 'FLAG', true, src)] },
   ...POE2_SYNC_2779_MOD_RULES,
   ...POE2_SYNC_2873_MOD_RULES,
+  // Minion* routes the entire modifier, including PerStat, to PoB's MinionModifier actor.
+  {
+    pattern: /^Minions (?:deal (\d+)% increased Damage|have (\d+)% increased Critical Hit Chance) per 100(?: of your)? maximum Life$/i,
+    build: (m, src) => [{
+      ...mkMod(m[1] ? 'MinionDamage' : 'MinionCritChance', 'INC', Number(m[1] ?? m[2]), src, 0, KeywordFlag.Minion),
+      tags: [{ type: 'PerStat', stat: 'Life', div: 100 }],
+    }],
+  },
+  {
+    pattern: /^(\d+)% increased (Damage over Time|Decay inflicted) per 100(?: of your)? maximum Life$/i,
+    build: (m, src) => [{
+      ...(/^Decay/i.test(m[2]!) ? mkMod('DecayInflicted', 'INC', Number(m[1]), src)
+        : mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Dot)),
+      tags: [{ type: 'PerStat', stat: 'Life', div: 100 }],
+    }],
+  },
+  // Upstream ModParser.lua only recognizes the 50% roll of this 25–50% modifier.
+  { pattern: /^Increases and Reductions to Light Radius also apply to Area of Effect at 50% of their value$/i,
+    build: (_, src) => [mkMod('LightRadiusAppliesToAreaOfEffect', 'FLAG', true, src)] },
+  { pattern: /^(\d+)% increased chance to inflict Bleeding$/i,
+    build: (m, src) => [mkMod('BleedChance', 'INC', Number(m[1]), src)] },
   // Item wording with narrower scope than the generic damage and resource rules.
   { pattern: /^Equipment has no Attribute Requirements$/i,
     build: (_, src) => [mkMod('GlobalItemAttributeRequirements', 'MORE', -100, src)] },
@@ -3529,7 +3552,7 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
       const kind = m[3]!.toLowerCase();
-      const { baseLine, tags } = parseConditionalSuffix(m[0]!);
+      const { baseLine, tags } = parsePoe2ConditionalSuffix(m[0]!);
       if (tags.length === 0 && /\b(?:against|while|if|when)\b|\bwith Critical\b/i.test(baseLine)) {
         return [];
       }
@@ -5429,7 +5452,7 @@ const rules: readonly Poe2ParserRule[] = [
     ],
   },
   {
-    pattern: /^(\d+)% increased Explicit Resistance Modifier magnitudes$/i,
+    pattern: EXPLICIT_RESISTANCE_MAGNITUDE,
     build: (m, src) => [mkMod('ExplicitResistanceModMagnitude', 'INC', Number(m[1]), src)],
   },
   {

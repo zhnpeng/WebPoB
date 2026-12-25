@@ -1515,7 +1515,7 @@ export const STAGE1_SUFFIX_RULES: readonly Stage1Rule[] = [
     apply: () => ({ tags: [{ type: 'Condition', var: 'LowWard' }] }),
   },
   {
-    regex: /(?:\s*,\s*|\s+)while\s+you\s+are\s+missing\s+Runic\s+Ward$/i,
+    regex: /(?:\s*,\s*|\s+)while\s+(?:you\s+are\s+)?missing\s+Runic\s+Ward$/i,
     game: 'poe2',
     apply: () => ({ tags: [{ type: 'Condition', var: 'MissingWard' }] }),
   },

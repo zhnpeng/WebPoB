@@ -69,6 +69,36 @@ import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
 import { estimatePoe2EnergySource } from './poe2/poe2MetaTriggers.js';
 import { countAffinityTags } from './poe2/poe2Sync2854Affinity.js';
 
+describe('PoE 2 Cultivation and Alloy mechanism checks (#64, #65)', () => {
+  it('uses complete hundreds of Life for Decay and only grants Damage to DoTs', () => {
+    const db = new ModDB();
+    db.addMods(parseModLines([
+      '7% increased Damage over Time per 100 maximum Life',
+      '3% increased Decay inflicted per 100 maximum Life',
+    ], 'Focus', { game: 'poe2' }));
+    db.setStat('Life', 299);
+    expect(db.sum('INC', 'Damage', ModFlag.Hit)).toBe(0);
+    expect(db.sum('INC', 'Damage', ModFlag.Dot)).toBe(14);
+    expect(db.sum('INC', 'DecayInflicted')).toBe(6);
+    db.setStat('Life', 300);
+    expect(db.sum('INC', 'DecayInflicted')).toBe(9);
+  });
+
+  it('keeps both Runic Ward suffixes conditional and scopes glove speed to attacks', () => {
+    const db = new ModDB();
+    db.addMods(parseModLines([
+      '15% increased Attack Speed while missing Runic Ward',
+      '10% of Damage as Extra Fire Damage while you are missing Runic Ward',
+    ], 'Equipment', { game: 'poe2' }));
+    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(0);
+    expect(db.sum('BASE', 'DamageGainAsFire')).toBe(0);
+    db.setCondition('MissingWard', true);
+    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(15);
+    expect(db.sum('INC', 'Speed', ModFlag.Spell)).toBe(0);
+    expect(db.sum('BASE', 'DamageGainAsFire')).toBe(10);
+  });
+});
+
 describe('PoE 2 Infernalist pools and equipment affinities (#59)', () => {
   beforeAll(() => {
     const data = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../apps/web/public/data/poe2-${name}.json`, import.meta.url), 'utf8'));

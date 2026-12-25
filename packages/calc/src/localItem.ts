@@ -2,6 +2,7 @@ import type { ArmourBaseStats, GameId, Item, WeaponBaseStats } from '@webpob/cor
 import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { normalizeWeaponType } from './offenceUpgrade.js';
+import { EXPLICIT_RESISTANCE_MAGNITUDE, RESISTANCE_BONUS, hasPoe2RollMetadata, poe2ResistanceCatalyst } from './poe2/resistanceMagnitude.js';
 export { POE2_RECOVERY_FLASK_BASES } from './poe2/poe2GuardAndFlasks.js';
 
 export interface ResolvedItemStats {
@@ -514,8 +515,8 @@ function extractNumericSignature(line: string): number[] {
   return nums;
 }
 
-function scaleRuneLineByEffect(line: string, mult: number): string {
-  if (mult === 1 || !Number.isFinite(mult)) return line;
+function scaleRuneLineByEffect(line: string, mult: number, bakedCatalyst = 0): string {
+  if ((mult === 1 && !bakedCatalyst) || !Number.isFinite(mult)) return line;
   return line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (full, sign: string, numStr: string, offset: number) => {
     const before = line.slice(0, offset);
     const after = line.slice(offset + full.length);
@@ -525,14 +526,13 @@ function scaleRuneLineByEffect(line: string, mult: number): string {
     ) {
       return full;
     }
-    const val = Number(numStr);
     const dotIdx = numStr.indexOf('.');
-    if (dotIdx === -1) {
-      return `${sign}${Math.trunc(val * mult + 1e-9)}`;
-    }
-    const decimals = numStr.length - dotIdx - 1;
-    const factor = Math.pow(10, decimals);
-    return `${sign}${Math.trunc(val * mult * factor + 1e-9) / factor}`;
+    const factor = dotIdx === -1 ? 1 : 10 ** (numStr.length - dotIdx - 1);
+    const units = Number(numStr) * factor;
+    // The codec truncates the Catalyst-adjusted integer units. Since the
+    // scalar is >= 1, rounding up after division recovers the unique roll.
+    const roll = bakedCatalyst ? Math.ceil(units / (1 + bakedCatalyst) - 1e-9) : units;
+    return `${sign}${Math.trunc(roll * mult + 1e-9) / factor}`;
   });
 }
 
@@ -1096,6 +1096,7 @@ const ARMOUR_BASE_NAME_RE =
   /\b(?:shield|buckler|focus|targe|cuirass|plate|robe|garb|vestment|vestments|jacket|doublet|brigandine|coat|tunic|mail|regalia|raiment|mantle|garment|helmet|helm|crown|tiara|circlet|cap|hood|mask|burgonet|bascinet|greathelm|gloves|gauntlets|mitts|bracers|wraps|cuffs|boots|greaves|sandals|shoes|slippers|sabatons|leggings)\b/i;
 
 interface ModMagnitudeRule {
+  poe2Resistance?: boolean;
   modType?: 'implicit' | 'explicit' | 'enchant';
   tags: string[];
   anyTags?: [string, string];
@@ -1146,11 +1147,19 @@ const HEURISTIC_PREFIX_LINE_RE: readonly RegExp[] = [
  * - `X% increased/reduced effect of Prefixes/Suffixes`
  * - `[Implicit|Explicit|Enchantment|<tags>] Modifier magnitudes are doubled` (`Eyes of the Greatwolf`)
  */
-function extractModMagnitudeRules(lines: readonly string[]): ModMagnitudeRule[] {
+function extractModMagnitudeRules(lines: readonly string[], allowGeneral: boolean, poe2Item?: Item): ModMagnitudeRule[] {
   const rules: ModMagnitudeRule[] = [];
   for (const raw of lines) {
     const clean = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim());
     if (!clean) continue;
+    const resistance = poe2Item && clean.match(EXPLICIT_RESISTANCE_MAGNITUDE);
+    if (resistance) {
+      if (hasPoe2RollMetadata(poe2Item)) {
+        rules.push({ modType: 'explicit', tags: ['resistance'], quality: Number(resistance[1]), poe2Resistance: true });
+      }
+      continue;
+    }
+    if (!allowGeneral) continue;
 
     let amount = 0;
     let isReduced = false;
@@ -1211,10 +1220,13 @@ function inferLineMagnitudeTags(
   clean: string,
   bucket: 'implicit' | 'explicit',
   item: Item,
-): { tagSet: Set<string>; unscalable: boolean; isEnchant: boolean; isRune: boolean } {
+  poe2Resistance: boolean,
+) {
   const tagSet = new Set<string>();
+  let catalyst = 0;
   const unscalableSuffixRe = /\s[-–—]\s*(?:Unscalable Value|无法缩放的数值|無法縮放的數值|数值不可调整|數值不可調整)\s*$/i;
-  let unscalable = unscalableSuffixRe.test(rawLine) || unscalableSuffixRe.test(clean);
+  let unscalable = unscalableSuffixRe.test(rawLine) || unscalableSuffixRe.test(clean) ||
+    (poe2Resistance && /\{unscalable\}/i.test(rawLine));
   let isEnchant = /\{enchant\}/i.test(rawLine);
   let isRune = /\{rune\}/i.test(rawLine);
 
@@ -1237,6 +1249,7 @@ function inferLineMagnitudeTags(
       return normalizeStatLineToEn(ml.line.replace(/\{[^}]*\}/g, '').trim()).toLowerCase() === cleanLower;
     });
     if (matched) {
+      if (poe2Resistance) catalyst = poe2ResistanceCatalyst(item, matched);
       if (matched.unscalable) unscalable = true;
       if (matched.desecrated) tagSet.add('desecrated');
       if (matched.bucket === 'enchant') isEnchant = true;
@@ -1274,14 +1287,14 @@ function inferLineMagnitudeTags(
   if (/\b(?:Spell|Cast Speed)\b/i.test(clean)) tagSet.add('caster');
   if (/\bLife\b/i.test(clean)) tagSet.add('life');
   if (/\bMana\b/i.test(clean)) tagSet.add('mana');
-  if (/\bResistance/i.test(clean)) tagSet.add('resistance');
+  if (poe2Resistance ? RESISTANCE_BONUS.test(clean) : /\bResistance/i.test(clean)) tagSet.add('resistance');
   if (/\b(?:Strength|Dexterity|Intelligence|Attributes)\b/i.test(clean)) tagSet.add('attribute');
   if (bucket === 'explicit') {
     if (HEURISTIC_SUFFIX_LINE_RE.some((re) => re.test(clean))) tagSet.add('suffix');
     else if (HEURISTIC_PREFIX_LINE_RE.some((re) => re.test(clean))) tagSet.add('prefix');
   }
 
-  return { tagSet, unscalable, isEnchant, isRune };
+  return { tagSet, unscalable, isEnchant, isRune, catalyst };
 }
 
 function applyModMagnitudeRulesToLine(
@@ -1293,10 +1306,11 @@ function applyModMagnitudeRulesToLine(
   if (rules.length === 0) return rawLine;
   const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
   if (!clean) return rawLine;
-  if (MOD_MAGNITUDE_LINE_RE.test(clean)) return rawLine;
+  const poe2Resistance = bucket === 'explicit' && rules.some(rule => rule.poe2Resistance);
+  if (MOD_MAGNITUDE_LINE_RE.test(clean) || (poe2Resistance && EXPLICIT_RESISTANCE_MAGNITUDE.test(clean))) return rawLine;
   if (/^Grants (?:Skill:|Level \d+ |[^\d]+$)/i.test(clean)) return rawLine;
 
-  const { tagSet, unscalable, isEnchant, isRune } = inferLineMagnitudeTags(rawLine, clean, bucket, item);
+  const { tagSet, unscalable, isEnchant, isRune, catalyst } = inferLineMagnitudeTags(rawLine, clean, bucket, item, poe2Resistance);
   if (unscalable || isRune) return rawLine;
 
   let scalar = 1;
@@ -1324,11 +1338,12 @@ function applyModMagnitudeRulesToLine(
     }
   }
 
-  const clamped = Math.max(0, scalar);
-  if (Math.abs(clamped - 1) < 1e-9) return rawLine;
+  if (Math.abs(scalar - 1) < 1e-9) return rawLine;
+  const bakedCatalyst = tagSet.has('resistance') ? catalyst : 0;
+  const clamped = Math.max(0, scalar + bakedCatalyst);
   const isBonded = /^Bonded\s*:/i.test(clean);
   const body = isBonded ? clean.replace(/^Bonded\s*:\s*/i, '').trim() : clean;
-  const scaled = scaleRuneLineByEffect(body, clamped);
+  const scaled = scaleRuneLineByEffect(body, clamped, bakedCatalyst);
   return isBonded ? `Bonded: ${scaled}` : scaled;
 }
 
@@ -1350,9 +1365,10 @@ export function resolveItemEffectiveStats(
   const isPoe2Sceptre = game === 'poe2' && /\bsceptre\b/i.test(item.baseName);
   const hasInherentSpiritBase =
     isPoe2Sceptre || (game === 'poe2' && typeof item.spiritBase === 'number' && item.spiritBase > 0);
-  const hasModMagnitudeLine = [...item.implicits, ...item.explicits].some((l) =>
-    MOD_MAGNITUDE_LINE_RE.test(normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim())),
-  );
+  const hasModMagnitudeLine = [...item.implicits, ...item.explicits].some((l) => {
+    const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+    return MOD_MAGNITUDE_LINE_RE.test(clean) || (game === 'poe2' && EXPLICIT_RESISTANCE_MAGNITUDE.test(clean));
+  });
   // Hand-crafted starter presets & non-armour/non-weapon items (e.g. Darkness Enthroned belt) without `localStatsPrecomputed`
   const lazyPoe2Base = game === 'poe2' && (item.rawText || item.baseTypeId ||
     item.implicits.some(line => /Bejewelled|珠宝镶嵌|珠寶鑲嵌/i.test(line))) && !item.weaponStats && !item.armourStats
@@ -1410,8 +1426,8 @@ export function resolveItemEffectiveStats(
     (!item.rawText ||
       /^\s*Crafted\s*:\s*true/im.test(item.rawText) ||
       hasUnrolledRangeMarker);
-  const modMagnitudeRules = canApplyModMagnitude
-    ? extractModMagnitudeRules([...rawEffectiveImplicits, ...rawEffectiveExplicits])
+  const modMagnitudeRules = hasModMagnitudeLine && !treatAsPrecomputed
+    ? extractModMagnitudeRules([...rawEffectiveImplicits, ...rawEffectiveExplicits], canApplyModMagnitude, game === 'poe2' ? item : undefined)
     : [];
   const effectiveImplicits =
     modMagnitudeRules.length > 0

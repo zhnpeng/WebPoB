@@ -56,6 +56,16 @@ function getRawModsForStat(db: ModDB, statName: string): readonly Mod[] {
   return [];
 }
 
+// CalcOffence.lua floors each conversion individually and preserves its scope.
+export function applyPoe2LightRadiusToArea(db: ModDB): void {
+  if (!db.flag('LightRadiusAppliesToAreaOfEffect')) return;
+  for (const mod of getRawModsForStat(db, 'LightRadius')) {
+    if (mod.type === 'INC' && typeof mod.value === 'number') {
+      db.addMod({ ...mod, name: 'AreaOfEffect', value: Math.floor(mod.value / 2) });
+    }
+  }
+}
+
 function hasStatSource(
   db: ModDB,
   statName: string,

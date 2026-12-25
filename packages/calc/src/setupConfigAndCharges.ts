@@ -256,6 +256,11 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     tree, uniqueGearResult,
   } = input;
   if (build.game === 'poe2') {
+    // Upstream ConfigOptions maps both low and depleted Runic Ward to missing Ward.
+    if (cfg.rawInputs?.conditionMissingRunicWard === true || cfg.rawInputs?.conditionLowRunicWard === true ||
+        cfg.rawInputs?.conditionNoRunicWard === true) {
+      db.setCondition('MissingWard', true);
+    }
     const reservedNightguard = cfg.reservedNightguard ??
       (typeof cfg.rawInputs?.reservedNightguard === 'number' ? cfg.rawInputs.reservedNightguard
         : typeof cfg.rawInputs?.reservedDarkness === 'number' ? cfg.rawInputs.reservedDarkness : 0);

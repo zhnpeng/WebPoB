@@ -61,7 +61,7 @@ import {
   resolvePoe2MinionProfile,
 } from './poe2/poe2SpectreOffence.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
-import { POE2_ALLY_LIFE_BY_GEM_LEVEL } from './poe2/poe2Sync2779Mechanics.js';
+import { poe2MinionLife } from './poe2/minionLife.js';
 import { grantedMinionDefault } from './poe2/spiritReservation.js';
 import { fixedMinionLimit, resolveMinionLimit } from './minionOffenceEngine.js';
 import {
@@ -104,25 +104,6 @@ const POE1_DEFAULT_LIFE_MULT_BY_GEM: Readonly<Record<string, number>> = {
   poe1_summonholyrelic: POE1_MINION_PROFILES.HolyLivingRelic?.lifeMult ?? 6.0,
   poe1_summonholyrelicaltx: POE1_MINION_PROFILES.HolyLivingRelic?.lifeMult ?? 6.0,
   poe1_heraldofagony: POE1_MINION_PROFILES.HeraldOfAgonySpiderPlated?.lifeMult ?? 1.5,
-};
-
-const POE2_DEFAULT_LIFE_MULT_BY_GEM: Readonly<Record<string, number>> = {
-  poe2_skeletalwarrior: 1.25,
-  poe2_skeletalbrute: 2.5,
-  poe2_skeletalreaver: 1.35,
-  poe2_skeletalarsonist: 1.1,
-  poe2_skeletalsniper: 1.0,
-  poe2_skeletalfrostmage: 1.1,
-  poe2_skeletalstormmage: 1.1,
-  poe2_skeletalcleric: 1.25,
-  poe2_raisezombie: 1.8,
-  poe2_ascendancysummoninfernalhound: 2.4,
-  poe2_rhoamount: 2.5,
-  poe2_wolfpack: 1.4,
-  poe2_hyenacackle: 1.2,
-  poe2_ragingspirits: 0.7,
-  poe2_ravenousswarm: 1.0,
-  poe2_unearth: 1.0,
 };
 
 const POE1_ALLY_MONSTER_LEVEL_BY_GEM_LEVEL: readonly number[] = [
@@ -574,10 +555,9 @@ function computeAllyDefenceStats(
   const clampedGemLevel = clamp(Math.floor(effectiveLevel), 1, 40);
   const idLower = cand.effectiveGemId.toLowerCase();
 
-  let baseTableLife: number;
+  let life: number;
+  let baseEsFromLife: number;
   let actorLevel: number;
-  let lifeMult = 1;
-  let esPct = 0;
   let armourMult = 0;
   let evasionMult = 0;
   let baseResists: readonly [number, number, number, number] =
@@ -585,33 +565,28 @@ function computeAllyDefenceStats(
 
   if (build.game === 'poe2') {
     actorLevel = clamp(clampedGemLevel * 2, 1, 100);
-    baseTableLife = POE2_ALLY_LIFE_BY_GEM_LEVEL[clampedGemLevel - 1] ?? 2490;
+    ({ life, baseEsFromLife } = poe2MinionLife({ ...cand.gem, gemId: idLower }, clampedGemLevel, minionDb));
     const poe2Monster = getPoe2SpectreMonsterData(catalogEntry?.id ?? cand.gem.skillMinion);
     if (poe2Monster) {
-      lifeMult = poe2Monster.life > 0 ? poe2Monster.life : 1;
-      esPct = poe2Monster.es ?? 0;
       armourMult = poe2Monster.armour ?? 0;
       evasionMult = poe2Monster.evasion ?? 0;
       baseResists =
         cand.isCompanion && poe2Monster.cResists ? poe2Monster.cResists : poe2Monster.res;
     } else if (catalogEntry) {
-      lifeMult = catalogEntry.lifeMult > 0 ? catalogEntry.lifeMult : 1;
-      esPct = catalogEntry.energyShieldMult ?? 0;
       armourMult = catalogEntry.armourMult ?? 0;
       evasionMult = catalogEntry.evasionMult ?? 0;
       baseResists =
         (cand.isCompanion ? catalogEntry.companionResistances : undefined) ??
         catalogEntry.resistances ??
         baseResists;
-    } else {
-      lifeMult = POE2_DEFAULT_LIFE_MULT_BY_GEM[idLower] ?? 1.25;
-      if (idLower === 'poe2_skeletalbrute' || idLower === 'poe2_skeletalwarrior') {
-        armourMult = 1.0;
-      }
+    } else if (idLower === 'poe2_skeletalbrute' || idLower === 'poe2_skeletalwarrior') {
+      armourMult = 1.0;
     }
   } else {
     actorLevel = resolvePoe1ActorLevel(cand.def, clampedGemLevel);
-    baseTableLife = POE1_MONSTER_ALLY_LIFE_TABLE[actorLevel - 1] ?? 1478;
+    const baseTableLife = POE1_MONSTER_ALLY_LIFE_TABLE[actorLevel - 1] ?? 1478;
+    let lifeMult = 1;
+    let esPct = 0;
     const poe1Spectre = cand.isSpectre ? getPoe1SpectreProfile(cand.gem.skillMinion) : undefined;
     const poe1Profile = getPoe1MinionProfile(cand.gem.skillMinion);
     if (catalogEntry && cand.isSpectre) {
@@ -629,22 +604,16 @@ function computeAllyDefenceStats(
     } else {
       lifeMult = POE1_DEFAULT_LIFE_MULT_BY_GEM[idLower] ?? 1.5;
     }
+    const baseLife = Math.max(1, Math.floor(baseTableLife * lifeMult));
+    baseEsFromLife = Math.floor(baseLife * Math.max(0, esPct));
+    const lifeFlat = finiteOrZero(minionDb.sum('BASE', 'Life'));
+    const lifeInc = finiteOrZero(minionDb.sum('INC', 'Life'));
+    const lifeMore = finiteOrZero(minionDb.more('Life'));
+    life = Math.max(
+      1,
+      Math.round((baseLife + lifeFlat) * Math.max(0.01, 1 + lifeInc / 100) * Math.max(0.01, lifeMore)),
+    );
   }
-
-  const rawBaseLife = Math.max(1, Math.floor(baseTableLife * lifeMult));
-  const baseEsFromLife =
-    build.game === 'poe2'
-      ? Math.floor(rawBaseLife * clamp(esPct, 0, 0.9))
-      : Math.floor(rawBaseLife * Math.max(0, esPct));
-  const baseLife = build.game === 'poe2' ? Math.max(1, rawBaseLife - baseEsFromLife) : rawBaseLife;
-
-  const lifeFlat = finiteOrZero(minionDb.sum('BASE', 'Life'));
-  const lifeInc = finiteOrZero(minionDb.sum('INC', 'Life'));
-  const lifeMore = finiteOrZero(minionDb.more('Life'));
-  const life = Math.max(
-    1,
-    Math.round((baseLife + lifeFlat) * Math.max(0.01, 1 + lifeInc / 100) * Math.max(0.01, lifeMore)),
-  );
 
   const lifeAsEsPct = Math.max(
     0,
