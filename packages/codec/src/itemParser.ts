@@ -2434,6 +2434,13 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       });
     }
   }
+  const selectedVersion =
+    item.variant === undefined && item.selectedVariant === undefined
+      ? item.rawText?.match(/^\s*Selected Version\s*[:：]\s*(\d+)\s*$/im)?.[1]
+      : undefined;
+  if (selectedVersion) {
+    lines.push(`Selected Version: ${selectedVersion}`);
+  }
   if (item.quality > 0) {
     lines.push(`Quality: ${item.quality}`);
   }

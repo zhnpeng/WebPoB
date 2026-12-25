@@ -38,12 +38,44 @@ export function applyUniqueVariantToItem(game: GameId, item: Item, variantId: st
       implicits: fresh.implicits, explicits: fresh.explicits, rawText: undefined,
     }, rows);
   }
+  const entry = state!.entry;
+  const resolved = resolveUniqueVariant(entry, variantId);
+  const version = variantId.match(/^version-(\d+)$/)?.[1];
+  const upstreamVariant =
+    variantId === 'current' || Boolean(version) ? undefined : (variant.variant ?? index);
+  const nextBaseName = resolved.b || item.baseName;
+  const baseStats = getBaseItemStats(nextBaseName, 0, game);
+  const fallbackBaseImplicits = baseStats?.implicit
+    ? baseStats.implicit.replace(/\\n/g, '\n').split(/\r?\n/).map(l => l.replace(/\{[^}]+\}/g, '').trim()).filter(Boolean)
+    : [];
+  const nextImplicits =
+    resolved.i !== undefined
+      ? [...resolved.i]
+      : Boolean(version) || variantId === 'current' || nextBaseName !== item.baseName
+        ? fallbackBaseImplicits
+        : [...item.implicits];
+  const strippedRaw = (item.rawText ?? '')
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*Selected Version\s*[:：]/i.test(line))
+    .join('\n');
   const next: CraftedCoreItem = {
-    ...item, craftState: undefined, corruptedImplicits: undefined,
-    implicits: [...(variant.i ?? item.implicits)],
-    explicits: [...variant.e],
-    variant: variant.variant ?? index,
-    selectedVariant: variant.variant ?? index,
+    ...item,
+    craftState: undefined,
+    corruptedImplicits: undefined,
+    baseName: nextBaseName,
+    ...(nextBaseName !== item.baseName
+      ? {
+          armourStats: baseStats?.armour ? { ...baseStats.armour } : undefined,
+          weaponStats: baseStats?.weapon ? { ...baseStats.weapon } : undefined,
+        }
+      : {}),
+    implicits: nextImplicits,
+    explicits: [...resolved.e],
+    modLines: undefined,
+    localStatsPrecomputed: false,
+    variant: upstreamVariant,
+    selectedVariant: upstreamVariant,
+    rawText: version ? [strippedRaw, `Selected Version: ${version}`].filter(Boolean).join('\n') : strippedRaw || undefined,
   };
   next.rawText = formatItemToPobText(next, game);
   return next;

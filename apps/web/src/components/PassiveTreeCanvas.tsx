@@ -1,5 +1,4 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import treeSky from '../assets/tree-sky.webp';
 import { getPoe2WeaponSetTokens, POE2_WEAPON_SET_PALETTE } from '../utils/poe2/weaponSetPalette';
 
 const ALLOCATION_ORDER_COLORS = {
@@ -601,7 +600,6 @@ export function PassiveTreeCanvas() {
   const drawFrameRef = useRef<number | null>(null);
   const drawCanvasRef = useRef<((camera: TreeCameraState, fullQuality?: boolean) => void) | null>(null);
   const viewportRef = useRef<DOMRect | null>(null);
-  const backdropRef = useRef<HTMLImageElement | null>(null);
   const choiceOpenRef = useRef(false);
   useLayoutEffect(() => {
     choiceOpenRef.current = choiceModalNodeId !== null;
@@ -660,21 +658,6 @@ export function PassiveTreeCanvas() {
     };
     drawFrameRef.current = requestAnimationFrame(frame);
   }, [cancelCameraAnimation, updateCamera]);
-
-  // Load starry backdrop once per mount, with pure #0b0e14 fallback if unavailable.
-  useEffect(() => {
-    if (typeof Image === 'undefined') return;
-    const image = new Image();
-    image.onload = () => {
-      backdropRef.current = image;
-      scheduleCanvasDraw();
-    };
-    image.src = treeSky;
-    return () => {
-      image.onload = null;
-      backdropRef.current = null;
-    };
-  }, [scheduleCanvasDraw]);
 
   const settleCamera = useCallback((next: TreeCameraState) => {
     cancelCameraAnimation();
@@ -2293,26 +2276,8 @@ export function PassiveTreeCanvas() {
       if (!ctx) return;
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const sky = backdropRef.current;
-      if (sky && sky.naturalWidth > 0 && sky.naturalHeight > 0) {
-        const scale = Math.max(targetW / sky.naturalWidth, targetH / sky.naturalHeight);
-        const w = targetW / scale;
-        const h = targetH / scale;
-        ctx.drawImage(
-          sky,
-          (sky.naturalWidth - w) / 2,
-          (sky.naturalHeight - h) / 2,
-          w,
-          h,
-          0,
-          0,
-          targetW / dpr,
-          targetH / dpr,
-        );
-      } else {
-        ctx.fillStyle = '#0b0e14';
-        ctx.fillRect(0, 0, targetW / dpr, targetH / dpr);
-      }
+      ctx.fillStyle = '#0b0e14';
+      ctx.fillRect(0, 0, targetW / dpr, targetH / dpr);
 
       const bounds = computeViewportCullBounds(camera, width, height);
       const { minX: viewMinX, maxX: viewMaxX, minY: viewMinY, maxY: viewMaxY } = bounds;

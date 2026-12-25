@@ -3,8 +3,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcOutput, Item, Locale } from '@webpob/core';
-import { buildToPobXml, formatItemToPobText, xmlToBuild } from '@webpob/codec';
+import { buildToPobXml, decodePobCodeToXml, encodeBuildToPobCode, formatItemToPobText, xmlToBuild } from '@webpob/codec';
 import { calculateBuild } from '@webpob/calc';
+import { uniqueVariantOptions } from '@webpob/craft';
 import {
   createEmptyBuild,
   getUniquesForGame,
@@ -124,7 +125,16 @@ describe('PoE 1 Unique variant and Catalyst edits', () => {
     for (const id of [4, 6, 5]) expect(html).toContain(`value="variant-${id}" selected=""`);
   });
 
-  it('exposes all historical records without exporting stale variant numbers', () => {
+  it('exposes all historical records, preserves Selected Version across shares, and isolates Current templates', () => {
+    const shareRoundTrip = (item: Item) => {
+      const build = createEmptyBuild('poe1');
+      build.items[item.id] = item;
+      const code = encodeBuildToPobCode(build);
+      const xml = decodePobCodeToXml(code);
+      const restored = Object.values(xmlToBuild(xml).items).find((it) => it.name === item.name)!;
+      return { code, xml, restored };
+    };
+
     const entries = getUniquesForGame('poe1').filter(entry => entry.legacyVersions?.length);
     expect(entries).toHaveLength(7);
     expect(entries.flatMap(entry => entry.legacyVersions!)).toHaveLength(14);
@@ -136,19 +146,101 @@ describe('PoE 1 Unique variant and Catalyst edits', () => {
         expect(selected.selectedVariant).toBeUndefined();
         expect(selected.explicits).toHaveLength(version.e.length);
         expect(getPoe1UniqueVariantState(selected)?.currentVariantId).toBe(version.id);
+        expect(uniqueVariantOptions(entry, selected, true)?.currentVariantId).toBe(version.id);
+
+        const firstShare = shareRoundTrip(selected);
+        expect(firstShare.xml).not.toMatch(/<Item [^>]*variant="/);
+        expect(firstShare.restored.rawText).toMatch(new RegExp(`^Selected Version:\\s*${version.id.replace('version-', '')}$`, 'm'));
+        expect(getPoe1UniqueVariantState(firstShare.restored)?.currentVariantId).toBe(version.id);
+        expect(uniqueVariantOptions(entry, firstShare.restored, true)?.currentVariantId).toBe(version.id);
+
+        if (entry.en === "Rotmother's Mutiny" && version.id === 'version-1') {
+          const lightRow = extractPoe1UniqueRolls(firstShare.restored, 'Amulet').rows.find(r =>
+            r.template.includes('increased Light Radius'),
+          );
+          expect(lightRow?.template).toBe('(25-75)% increased Light Radius');
+        }
+        if (entry.en === 'Femurs of the Saints') {
+          const extractedFemurs = extractPoe1UniqueRolls(firstShare.restored, 'Weapon 1');
+          const levelRow = extractedFemurs.rows.find(r => r.text.includes('Level of Socketed Minion Gems'));
+          expect(levelRow?.template).toBe('+2 to Level of Socketed Minion Gems');
+          expect(levelRow?.roll).toBeUndefined();
+          const maxedRows = extractedFemurs.rows.map(r => (r.roll !== undefined ? { ...r, roll: 100 } : r));
+          const savedMax = savePoe1UniqueItem(firstShare.restored, { slot: 'Weapon 1', rows: maxedRows });
+          expect(savedMax.explicits[0]).toBe('+2 to Level of Socketed Minion Gems');
+        }
+
+        const resaved = savePoe1UniqueItem(firstShare.restored);
+        expect(resaved.variant).toBeUndefined();
+        expect(resaved.selectedVariant).toBeUndefined();
+        const secondShare = shareRoundTrip(resaved);
+        expect(secondShare.xml).not.toMatch(/<Item [^>]*variant="/);
+        expect(getPoe1UniqueVariantState(secondShare.restored)?.currentVariantId).toBe(version.id);
+        expect(uniqueVariantOptions(entry, secondShare.restored, true)?.currentVariantId).toBe(version.id);
       }
     }
-    const acuity = instantiateCatalogUnique("Atziri's Acuity");
-    expect(getPoe1UniqueVariantState(acuity)?.variants.map(v => v.id))
-      .toEqual(['current', 'version-1', 'version-2', 'version-3']);
-    const legacy = applyPoe1UniqueVariant(acuity, 'version-1');
-    expect(legacy.explicits).toContain('Life and Mana Leech from Critical Strikes are instant');
-    expect(roundTripUnique(legacy).xml).not.toMatch(/<Item [^>]*variant="/);
-    const current = applyPoe1UniqueVariant({ ...legacy, variant: 3, selectedVariant: 3 }, 'current');
-    expect(current.variant).toBeUndefined();
-    expect(current.selectedVariant).toBeUndefined();
-    expect(current.explicits).toContain('You cannot Regenerate or Recoup Life');
-    expect(getPoe1UniqueVariantState(current)?.currentVariantId).toBe('current');
+
+    // Current must use isolated latest-version templates without stacking historical modifiers
+    for (const [name, expectedExplicits] of [
+      [
+        "Eber's Unification",
+        [
+          'Trigger Level 10 Void Gaze when you use a Skill',
+          '165% increased Energy Shield',
+          '+65 to maximum Mana',
+          '50% increased Stun and Block Recovery',
+          'Gain 6% of Elemental Damage as Extra Chaos Damage',
+        ],
+      ],
+      [
+        "Atziri's Acuity",
+        [
+          '+70 to Intelligence',
+          '50% increased Global Critical Strike Chance',
+          '210% increased Armour',
+          '+67 to maximum Life',
+          'You cannot Regenerate or Recoup Life',
+          'Life Leech from Critical Strikes is instant',
+        ],
+      ],
+      [
+        "Replica Atziri's Acuity",
+        [
+          '+70 to Intelligence',
+          '50% increased Global Critical Strike Chance',
+          '210% increased Armour',
+          '+67 to maximum Life',
+          "You have Perfect Agony if you've dealt a Critical Strike recently",
+        ],
+      ],
+    ] as const) {
+      const fresh = instantiateCatalogUnique(name);
+      expect(fresh.explicits).toEqual(expectedExplicits);
+      const legacy = applyPoe1UniqueVariant(fresh, 'version-1');
+      const current = applyPoe1UniqueVariant({ ...legacy, variant: 3, selectedVariant: 3 }, 'current');
+      expect(current.variant).toBeUndefined();
+      expect(current.selectedVariant).toBeUndefined();
+      expect(current.explicits).toEqual(expectedExplicits);
+      expect(getPoe1UniqueVariantState(current)?.currentVariantId).toBe('current');
+      const sharedCurrent = shareRoundTrip(current);
+      expect(sharedCurrent.xml).not.toMatch(/<Item [^>]*variant="/);
+      expect(sharedCurrent.restored.explicits).toEqual(expectedExplicits);
+      expect(getPoe1UniqueVariantState(sharedCurrent.restored)?.currentVariantId).toBe('current');
+    }
+
+    // Calculation regression: Lv.90 Witch with only Eber's Unification after Pre 3.5.0 -> Current -> share -> import
+    const ebersCurrent = applyPoe1UniqueVariant(
+      applyPoe1UniqueVariant(instantiateCatalogUnique("Eber's Unification"), 'version-1'),
+      'current',
+    );
+    const witchBuild = createEmptyBuild('poe1');
+    witchBuild.classId = 'Witch';
+    witchBuild.level = 90;
+    witchBuild.items[ebersCurrent.id] = ebersCurrent;
+    witchBuild.equipped.Helmet = ebersCurrent.id;
+    expect(Math.round(calculateBuild(witchBuild).defence.energyShield)).toBe(302);
+    const reimportedWitch = xmlToBuild(decodePobCodeToXml(encodeBuildToPobCode(witchBuild)));
+    expect(Math.round(calculateBuild(reimportedWitch).defence.energyShield)).toBe(302);
   });
 
   it('changes fixed values and incompatible legacy ranges even when the stat names match', () => {

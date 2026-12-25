@@ -321,7 +321,7 @@ export function extractPoe1UniqueRolls(
     }
 
     const catalogList = selection?.i ?? entry?.i ?? [];
-    const rangedList = selection?.ir ?? entry?.ir;
+    const rangedList = selection ? selection.ir : entry?.ir;
     const baseImpList = baseEntry?.implicit
       ? baseEntry.implicit.replace(/\\n/g, '\n').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
       : [];
@@ -380,7 +380,7 @@ export function extractPoe1UniqueRolls(
     const clean = plainLine(rawLine);
     const meta = popMeta(clean, false);
     const catalogList = selection?.e ?? entry?.e ?? [];
-    const rangedList = selection?.er ?? entry?.er;
+    const rangedList = selection ? selection.er : entry?.er;
     const ci =
       catalogList[idx] && uniqueModShape(catalogList[idx]!) === uniqueModShape(clean)
         ? idx
@@ -584,10 +584,14 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
   }
 
   const { variantState } = extracted;
-  const resolvedVariantNum =
-    item.selectedVariant ??
-    item.variant ??
-    variantState?.variants.find((v) => v.id === variantState.currentVariantId)?.variant;
+  const isVersionedOrCurrent =
+    variantState?.currentVariantId === 'current' ||
+    Boolean(variantState?.currentVariantId?.startsWith('version-'));
+  const resolvedVariantNum = isVersionedOrCurrent
+    ? undefined
+    : item.selectedVariant ??
+      item.variant ??
+      variantState?.variants.find((v) => v.id === variantState.currentVariantId)?.variant;
   const existingFlags = extractPoe1SpecialFlags(item.rawText);
 
   const next: CraftedCoreItem = {
@@ -603,9 +607,8 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     baseNameZhTw: item.baseNameZhTw,
     rarity: 'UNIQUE',
     slotType: item.slotType,
-    ...(resolvedVariantNum !== undefined
-      ? { variant: resolvedVariantNum, selectedVariant: resolvedVariantNum }
-      : {}),
+    variant: resolvedVariantNum,
+    selectedVariant: resolvedVariantNum,
     quality: nextQuality,
     ...(nextCatalyst
       ? { catalyst: nextCatalyst, catalystQuality: nextCatalystQuality }
@@ -622,9 +625,11 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
   };
 
   const existingRadius = item.rawText?.match(/^\s*Radius:\s*.+$/im)?.[0]?.trim();
-  let rawText = formatItemToPobText({ ...next, rawText: existingRadius }, 'poe1');
   const version = variantState?.currentVariantId?.match(/^version-(\d+)$/)?.[1];
-  if (version) rawText = rawText.replace(/^Implicits:/m, `Selected Version: ${version}\nImplicits:`);
+  const seedHeaders = [existingRadius, version ? `Selected Version: ${version}` : undefined]
+    .filter(Boolean)
+    .join('\n');
+  let rawText = formatItemToPobText({ ...next, rawText: seedHeaders || undefined }, 'poe1');
   rawText = appendPoe1InfluenceHeaders(rawText, nextInfluences, {
     synthesised: existingFlags.synthesised,
     exarch: existingFlags.exarch,

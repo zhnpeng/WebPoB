@@ -100,6 +100,15 @@ export function uniqueVariantOptions(entry: CompactUniqueEntry, item: Item, incl
   if (variants.length <= 1) return null;
   const meta = item.selectedVariant ?? item.variant;
   const fromMeta = curated.find(v => v.variant !== undefined && v.variant === meta);
+  const explicitVersion = includeHistory
+    ? item.rawText?.match(/^\s*Selected Version\s*[:：]\s*(\d+)\s*$/im)?.[1]
+    : undefined;
+  const explicitHistory = explicitVersion
+    ? history.find(v => v.id === `version-${explicitVersion}`)
+    : undefined;
+  const explicitLegacy = explicitHistory
+    ? sameVersion(explicitHistory.en) ?? variants.find(v => v.id === explicitHistory.id)
+    : undefined;
   const inferred = inferVariantFromItemLines(item, curated);
   const all = inferVariantFromItemLines(item, variants);
   // Historical and current jewels can share the same rolled number. An original
@@ -114,6 +123,7 @@ export function uniqueVariantOptions(entry: CompactUniqueEntry, item: Item, incl
   const reused = !compatible && meta !== undefined && history.find(v => v.variant === meta &&
     v.e.some(line => item.explicits.some(l => sameStatShape(l, line))));
   const matched = customOption ??
+    (explicitLegacy && !mutated ? explicitLegacy : undefined) ??
     (ranged.length === 1 ? ranged[0] : undefined) ??
     (mutated && compatible ? fromMeta : undefined) ??
     (historical && !mutated ? historical : undefined) ??

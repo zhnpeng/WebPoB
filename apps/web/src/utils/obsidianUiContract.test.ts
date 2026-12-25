@@ -35,7 +35,10 @@ describe('Scheme A (Obsidian & Champagne Gold Astrolabe) UI & Editor Contract', 
     const manifest = JSON.parse(fs.readFileSync(path.join(webRoot, 'public/manifest.webmanifest'), 'utf8'));
 
     expect(fs.existsSync(path.join(webRoot, 'public/webpob.svg'))).toBe(true);
-    expect(fs.existsSync(path.join(webRoot, 'src/assets/tree-sky.webp'))).toBe(true);
+    expect(fs.existsSync(path.join(webRoot, 'src/assets/tree-sky.webp'))).toBe(false);
+    const treeCanvasTsx = fs.readFileSync(path.join(webRoot, 'src/components/PassiveTreeCanvas.tsx'), 'utf8');
+    expect(treeCanvasTsx).not.toContain('tree-sky.webp');
+    expect(treeCanvasTsx).toContain("ctx.fillStyle = '#0b0e14';");
 
     // Core surface & ink tokens
     expect(indexCss).toContain('--paper: #0b0e14;');

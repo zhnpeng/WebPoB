@@ -113,7 +113,7 @@ import { Poe2RuneEditorPanel } from './poe2/Poe2RuneEditorPanel';
 import { ItemSubSocketInspector } from './ItemSubSocketInspector';
 import { AnointButton, ItemStatusBadges, ModBadges, UniqueWorkbenchPanel } from './poe2/UniqueWorkbenchPanel';
 import { Poe1UniqueWorkbenchPanel } from './poe1/Poe1UniqueWorkbenchPanel';
-import { applyPoe1UniqueVariant } from '../utils/poe1/poe1UniqueWorkbench';
+import { applyPoe1UniqueVariant, getPoe1UniqueVariantState } from '../utils/poe1/poe1UniqueWorkbench';
 import { itemDisplayRows, saveUnique, uniqueRolls } from '../utils/poe2/uniqueWorkbench';
 import { RareWorkbenchPanel, type LoadEquippedRequest } from './RareWorkbenchPanel';
 import { getJewelTransparencyHint } from '../utils/jewelHints';
@@ -997,7 +997,12 @@ export function ItemsTab() {
     [equippedItem, build.game, build.level],
   );
   const equippedUniqueVariantState = useMemo(
-    () => equippedItem ? getUniqueVariantOptions(build.game, equippedItem) : null,
+    () =>
+      equippedItem
+        ? build.game === 'poe1'
+          ? getPoe1UniqueVariantState(equippedItem)
+          : getUniqueVariantOptions(build.game, equippedItem)
+        : null,
     [equippedItem, build.game],
   );
   const equippedImplicitVariantState = useMemo(

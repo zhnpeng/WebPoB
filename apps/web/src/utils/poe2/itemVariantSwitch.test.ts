@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import { decodePobCodeToXml, encodeBuildToPobCode, formatItemToPobText, parseItemText, xmlToBuild } from '@webpob/codec';
 import { corruptionMode, cultivationOptions, setCorruptionMode, uniqueRolls } from './uniqueWorkbench';
 import type { Item } from '@webpob/core';
-import { getUniquesForGame, instantiateUniqueItem, registerBaseItems, registerUniques, type CompactBaseItemsPayload, type CompactUniquesPayload } from '@webpob/data';
+import { createEmptyBuild, getUniquesForGame, instantiateUniqueItem, registerBaseItems, registerUniques, type CompactBaseItemsPayload, type CompactUniquesPayload } from '@webpob/data';
 import {
   applyBaseImplicitVariantToItem,
   applyUniqueVariantToItem,
@@ -219,6 +219,41 @@ describe('The Adorned version and corruption transitions', () => {
       expect(switched.corrupted).toBe(true);
       expect(switched.rawText).not.toContain('{mutated}');
       if (patch.implicits) expect(switched.modLines?.[0]?.bucket).toBe('enchant');
+    }
+  });
+
+  it('preserves all 14 PoE 1 legacyVersions and isolated Current options through applyUniqueVariantToItem and compressed share codes', () => {
+    registerBaseItems(read<CompactBaseItemsPayload>('poe1-bases.json'));
+    registerUniques(read<CompactUniquesPayload>('poe1-uniques.json'));
+    const entries = getUniquesForGame('poe1').filter(entry => entry.legacyVersions?.length);
+    expect(entries).toHaveLength(7);
+    expect(entries.flatMap(entry => entry.legacyVersions!)).toHaveLength(14);
+
+    for (const entry of entries) {
+      const initial = instantiateUniqueItem('poe1', entry);
+      for (const version of entry.legacyVersions!) {
+        const switched = applyUniqueVariantToItem('poe1', initial, version.id);
+        expect(switched.variant).toBeUndefined();
+        expect(switched.selectedVariant).toBeUndefined();
+        expect(switched.explicits).toEqual(version.e);
+        expect(getUniqueVariantOptions('poe1', switched)?.currentVariantId).toBe(version.id);
+
+        const build = createEmptyBuild('poe1');
+        build.items[switched.id] = switched;
+        const xml = decodePobCodeToXml(encodeBuildToPobCode(build));
+        expect(xml).not.toMatch(/<Item [^>]*variant="/);
+        const restored = Object.values(xmlToBuild(xml).items).find(it => it.name === switched.name)!;
+        expect(getUniqueVariantOptions('poe1', restored)?.currentVariantId).toBe(version.id);
+      }
+
+      if (!entry.variants?.length) {
+        const legacy = applyUniqueVariantToItem('poe1', initial, 'version-1');
+        const current = applyUniqueVariantToItem('poe1', legacy, 'current');
+        expect(current.variant).toBeUndefined();
+        expect(current.selectedVariant).toBeUndefined();
+        expect(current.explicits).toEqual(entry.e);
+        expect(getUniqueVariantOptions('poe1', current)?.currentVariantId).toBe('current');
+      }
     }
   });
 });

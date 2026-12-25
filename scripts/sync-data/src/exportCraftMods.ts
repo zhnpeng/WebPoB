@@ -1128,7 +1128,14 @@ export async function enrichPoe1Uniques(): Promise<void> {
     delete out.variants;
     delete out.legacyVersions;
 
-    // Align ir / er strictly against preserved entry.i / entry.e without modifying entry.i / entry.e.
+    if (versions.length > 1 && def.e.length > 0) {
+      if (def.b) out.b = def.b;
+      if (def.i?.length) out.i = def.i;
+      else delete out.i;
+      out.e = def.e;
+    }
+
+    // Align ir / er against out.i / out.e (isolated latest version for multi-version entries).
     const alignRolls = (existing: readonly string[] | undefined, field: 'i' | 'e'): string[] | undefined => {
       if (!existing?.length) return undefined;
       const rawField = field === 'i' ? 'ir' : 'er';
@@ -1152,16 +1159,16 @@ export async function enrichPoe1Uniques(): Promise<void> {
       return aligned.some((line, idx) => line !== existing[idx]) ? aligned : undefined;
     };
 
-    const ir = alignRolls(entry.i, 'i');
+    const ir = alignRolls(out.i, 'i');
     if (ir) { out.ir = ir; withIr++; }
-    const er = alignRolls(entry.e, 'e');
+    const er = alignRolls(out.e, 'e');
     if (er) { out.er = er; withEr++; }
 
     const allTagPairs: Record<string, string> = {};
     for (const cand of allCandidates) {
       if (cand.modTags) Object.assign(allTagPairs, cand.modTags);
     }
-    const entryKeys = new Set([...(entry.i ?? []), ...(ir ?? []), ...entry.e, ...(er ?? [])]);
+    const entryKeys = new Set([...(out.i ?? []), ...(ir ?? []), ...out.e, ...(er ?? [])]);
     const entryModTags: Record<string, string> = {};
     for (const key of entryKeys) {
       if (allTagPairs[key]) entryModTags[key] = allTagPairs[key]!;
@@ -1176,8 +1183,8 @@ export async function enrichPoe1Uniques(): Promise<void> {
         if (!opt.e.length) continue;
         const zh = localizeUniqueVariantLabel(label, 0);
         const zhTw = localizeUniqueVariantLabel(label, 1);
-        const sameBase = !opt.b || opt.b === entry.b;
-        const sameImp = sameBase && JSON.stringify(opt.i ?? []) === JSON.stringify(entry.i ?? [])
+        const sameBase = !opt.b || opt.b === out.b;
+        const sameImp = sameBase && JSON.stringify(opt.i ?? []) === JSON.stringify(out.i ?? [])
           && JSON.stringify(opt.ir ?? null) === JSON.stringify(ir ?? null);
         const varModTags: Record<string, string> = {};
         if (opt.modTags) {
@@ -1192,7 +1199,7 @@ export async function enrichPoe1Uniques(): Promise<void> {
           ...(zhTw ? { zhTw } : {}),
           variant: vi + 1,
           ...(!sameBase && opt.b ? { b: opt.b } : {}),
-          ...(!sameImp && opt.i ? { i: opt.i } : !sameImp && (entry.i?.length ?? 0) > 0 ? { i: [] } : {}),
+          ...(!sameImp && opt.i ? { i: opt.i } : !sameImp && (out.i?.length ?? 0) > 0 ? { i: [] } : {}),
           ...(!sameImp && opt.ir ? { ir: opt.ir } : {}),
           e: opt.e,
           ...(opt.er ? { er: opt.er } : {}),
@@ -1221,7 +1228,7 @@ export async function enrichPoe1Uniques(): Promise<void> {
           en: label,
           ...(zh ? { zh } : {}),
           ...(zhTw ? { zhTw } : {}),
-          ...(opt.b ? { b: opt.b } : { b: entry.b }),
+          ...(opt.b ? { b: opt.b } : { b: out.b }),
           ...(opt.i ? { i: opt.i } : {}),
           ...(opt.ir ? { ir: opt.ir } : {}),
           e: opt.e,
