@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.79",
+      "tag": "v0.9.79",
+      "commit": "465192a8",
+      "deploymentId": "a5ae0ab8-bc34-4992-bb4a-77f8eaec377c",
+      "previewUrl": "https://a5ae0ab8.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 1 Unique Workbench & 11-pool Rare Workbench expansion, PoE 2 1.0.1 Prospero's Coin & Jewel/Flask/Charm crafting pools, trilingual crafting localization & round-trip preservation, PoE 1/2 item & hit-only MoM calculation fixes, and Obsidian & Champagne Gold Astrolabe UI refresh",
+      "status": "active",
+      "deployedAt": "2026-12-25T14:58:21.681Z"
+    },
+    {
       "version": "0.9.78",
       "tag": "v0.9.78",
       "commit": "cf02a407",
@@ -11,7 +22,7 @@
       "previewUrl": "https://3ab2002e.webpob.pages.dev",
       "branch": "main",
       "notes": "Improve PoE 2 character import and passive choice loading, add Verisium bases, Trap sockets, Darkness Enthroned Shield augments and sub-socket Jewel trade search, and refine offence, cost, threshold and 1.0.1 skill calculations",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-25T12:27:05.161Z"
     },
     {
@@ -1477,5 +1488,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-25T12:27:05.161Z"
+  "updatedAt": "2026-12-25T14:58:21.681Z"
 }
