@@ -1,3 +1,7 @@
+## v0.9.77 - 2026-12-25
+
+- Add PoE 2 Vaal Cultivation Orb, Verisium Alloy and Essence workbench support, and align 1.0.1 CN/TW client stat wording
+
 ## v0.9.76 - 2026-12-24
 
 - Add standalone Allies workspace tab, smart auto-default Ally in Presence config controls, smoother passive tree zoom/pan, and PoE 2 1.0.1 official CN names
