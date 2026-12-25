@@ -56,8 +56,8 @@ function attackBuild(baseName: string, withStats = false) {
 }
 
 describe('1.0 rune parser coverage', () => {
-  it('covers all 53 entries and 39 unique normal and bonded lines', () => {
-    expect(allLines).toHaveLength(53);
+  it('covers all 57 entries and 39 unique normal and bonded lines', () => {
+    expect(allLines).toHaveLength(57);
     expect(uniqueLines).toHaveLength(39);
   });
   it.each(uniqueLines)('parses %s', line => {

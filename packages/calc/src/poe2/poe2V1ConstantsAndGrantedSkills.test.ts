@@ -191,10 +191,10 @@ describe('PoE 2 1.0.1.1.2 catalog', () => {
   it('preserves enriched amulet requirements, implicits and updated armour defences', () => {
     const { bases } = read<CompactBaseItemsPayload>('poe2-bases.json');
     expect(bases['Enriched Crimson Amulet']).toMatchObject({
-      zh: '凝血赤红项链', i: 'Regenerate (1.5-3)% of maximum Life per second', rq: [65, 0, 0, 0],
+      zh: '凝血赤红项链', i: 'Regenerate (1.5-3)% of maximum Life per second', rq: [52, 0, 0, 0],
     });
     expect(bases['Enriched Bloodstone Amulet']).toMatchObject({
-      zh: '凝血血岩项链', i: '(5-7)% increased maximum Life', rq: [65, 0, 0, 0],
+      zh: '凝血血岩项链', i: '(5-7)% increased maximum Life', rq: [52, 0, 0, 0],
     });
     expect(tw.bases['Enriched Crimson Amulet']).toBe('濃郁赤紅護身符');
     expect(tw.bases['Enriched Bloodstone Amulet']).toBe('濃郁血石護身符');
@@ -247,7 +247,10 @@ describe('PoE 2 1.0.1.1.2 catalog', () => {
     expect(gem('Detonate').tags).toContain('spell');
     expect(gem('Living Bomb').qmods).toEqual([{ k: 131072, n: 'AilmentMagnitude', t: 'MORE', v: 1.5 }]);
     expect(gem("Queen's Procession").cmods).toEqual([
-      { n: 'AreaOfEffectRadius', t: 'BASE', v: 3.5 }, { n: 'StunBuildup', t: 'MORE', v: 300 },
+      { n: 'AreaOfEffectRadius', t: 'BASE', v: 3.5 },
+      { n: 'ImpaleHits', t: 'BASE', v: 2 },
+      { n: 'ImpaleEffect', t: 'MORE', v: 200 },
+      { n: 'Damage', t: 'MORE', v: 2, tags: [{ type: 'Multiplier', var: 'LocustStacks', limit: 50 }] },
     ]);
     for (const [name, expectedLv20Mc] of [
       ['Fragmentation Rounds', 42],
