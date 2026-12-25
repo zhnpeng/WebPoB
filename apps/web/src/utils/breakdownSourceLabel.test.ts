@@ -251,7 +251,17 @@ describe('breakdownSourceLabel Issue #40 localization', () => {
         'Shadow',
         'Infiltrator',
       ),
-    ).toBe('你潜入卡古尔的锻炉，带回符文锻造的秘密：');
+    ).toBe('你潜入了卡古兰人的锻造厂，带着符文锻造的秘密归来：');
+    expect(
+      localizeTreeStatLine(
+        poe2TreeV1,
+        "Target: Cadigan's Forge",
+        '+1 to maximum Runic Ward per 5 Armour and Evasion on Equipped Body Armour',
+        'zh-CN',
+        'Shadow',
+        'Infiltrator',
+      ),
+    ).toBe('已装备的胸甲每有 5 点护甲和闪避，符文结界上限 +1');
     expect(
       localizeTreeStatLine(
         poe2TreeV1,

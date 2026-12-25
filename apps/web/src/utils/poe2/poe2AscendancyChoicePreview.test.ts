@@ -290,7 +290,7 @@ describe('choice previews remain isolated from calculation', () => {
       const labels = forge.variantEffects!.map(effect => formatAscendancyOptionLabel(forge, effect, locale));
       expect(new Set(labels).size, `distinct forge labels in ${locale}`).toBe(4);
       const previewLines = formatPassiveNodeDisplayStats(forge, locale, 'poe2');
-      const wardBaseLines = previewLines.filter(line => /5 Armour and Evasion|5 点护甲与闪避|5 點護甲與閃避/.test(line));
+      const wardBaseLines = previewLines.filter(line => /5 Armour and Evasion|5 点护甲和闪避|5 點護甲[和與]閃避/.test(line));
       expect(wardBaseLines, `deduplicated shared ward line in ${locale}`).toHaveLength(1);
       const previewResLines = previewLines.filter(line => /Reservation|保留/.test(line));
       expect(previewResLines, `deduplicated base reservation line in preview (${locale})`).toHaveLength(1);

@@ -15,6 +15,7 @@ import {
   type LocaleOverlayPack,
 } from '@webpob/data';
 import { xmlToBuild } from '@webpob/codec';
+import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { resolveActiveTreeReachability, resolveEntwinedRealitiesRadiusPx } from '../alternateClassStart.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
@@ -555,5 +556,105 @@ describe('PoE 2 1.0.1 shipped data integration regressions', () => {
     const out = calculateBuild(build);
     expect(Number.isFinite(out.defence.life)).toBe(true);
     expect(Number.isFinite(out.offence.totalDps)).toBe(true);
+  });
+
+  it('normalizes and evaluates official Tencent CN and TW 1.0.1 modifiers end-to-end in calc', () => {
+    const parseCn = (line: string) =>
+      parseModLines([normalizeStatLineToPoe2En(line, { target: 'import', item: true })], 'CN101', { game: 'poe2' });
+
+    // Sceptre Puppet Master (CN official + TW official + legacy CN aliases)
+    for (const line of [
+      '使用命令技能时，有 40% 的溢出几率获得一层傀儡大师',
+      '每當你使用號令技能時，有40%滿溢機率獲得一層傀儡大師',
+      '每当你使用指令技能时，有 40% 超额几率获得一层傀儡大师',
+      '每当你使用号令技能时，有 40% 溢出几率获得一层傀儡大师',
+    ]) {
+      expect(parseCn(line), line).toEqual([
+        expect.objectContaining({ name: 'PuppetMasterStackChance', type: 'BASE', value: 40 }),
+      ]);
+    }
+
+    // Bat Idol boots & sceptre official CN and TW lines
+    for (const line of [
+      '移动时留下鲜血地面，每秒造成等同于你生命上限 25% 的物理伤害',
+      '移動時掉落鮮血地面，每秒造成等同於你25%最大生命的物理傷害',
+    ]) {
+      expect(parseCn(line), line).toEqual([
+        expect.objectContaining({ name: 'DropsBloodGroundWhileMoving', type: 'FLAG', value: true }),
+        expect.objectContaining({ name: 'BloodGroundOnMoveLifePctPerSec', type: 'BASE', value: 25 }),
+      ]);
+    }
+    for (const line of [
+      '奔跑时，每秒再生生命上限的 2%',
+      '衝刺時每秒回復2%最大生命',
+    ]) {
+      const db = new ModDB();
+      db.addMods(parseCn(line));
+      expect(db.sum('BASE', 'LifeRegenPercent')).toBe(0);
+      db.setCondition('Sprinting', true);
+      expect(db.sum('BASE', 'LifeRegenPercent'), line).toBe(2);
+    }
+    for (const line of [
+      '召唤生物将物理攻击伤害的 8% 转化为生命偷取',
+      '召喚物偷取等同於8%物理攻擊傷害的生命',
+    ]) {
+      expect(parseCn(line), line).toEqual([
+        expect.objectContaining({ name: 'MinionPhysicalDamageLifeLeech', value: 8, flags: ModFlag.Attack, keywordFlags: KeywordFlag.Minion }),
+      ]);
+    }
+    for (const line of [
+      '召唤生物通过击中偷取生命时，你也会偷取相当于其偷取量 25% 的生命',
+      '召喚物擊中所偷取的生命量同時會使你偷取等同於25%該數值的生命',
+    ]) {
+      expect(parseCn(line), line).toEqual([
+        expect.objectContaining({ name: 'MinionLifeLeechToPlayer', type: 'BASE', value: 25 }),
+      ]);
+    }
+
+    // Explosives Expert official CN & TW trap lines
+    for (const line of ['陷阱引爆时间降低 15%', '減少15%陷阱的引爆時間']) {
+      expect(parseCn(line), line).toEqual([
+        expect.objectContaining({ name: 'DetonationTime', type: 'INC', value: -15, keywordFlags: KeywordFlag.Trap }),
+      ]);
+    }
+    for (const line of ['陷阱的暴击伤害加成提高 40%', '增加40%陷阱的暴擊傷害加成']) {
+      expect(parseCn(line), line).toEqual([
+        expect.objectContaining({ name: 'CritDamageBonusInc', type: 'INC', value: 40, keywordFlags: KeywordFlag.Trap }),
+      ]);
+    }
+
+    // Prospero's Coin Hulking Form in CN & TW (and half-bracket rejection)
+    for (const line of ['雄伟英姿', '壓倒性的身姿', '[HulkingForm|雄伟英姿]']) {
+      expect(parseCn(line), line).toEqual([
+        expect.objectContaining({ name: 'HasProsperoHulkingForm', type: 'FLAG', value: true }),
+      ]);
+    }
+    expect(parseCn('雄伟英姿]')).toEqual([]);
+    expect(parseCn('[HulkingForm|雄伟英姿')).toEqual([]);
+
+    // Titan ascendancy node 30115 ("雄伟英姿") remains evaluated via its stats without setting Coin flag
+    const titanBuild = createEmptyBuild('poe2');
+    titanBuild.classId = 'Warrior';
+    titanBuild.ascendancyId = 'Titan';
+    titanBuild.tree.treeVersion = '1_0';
+    titanBuild.tree.allocatedNodeIds = [30115];
+    expect(runCalcSetup(titanBuild).db.flag('HasProsperoHulkingForm')).toBe(false);
+
+    // Entwined Realities official Tencent CN 1.0.1 text (and legacy CN text) resolves to Very Large (1260 px)
+    for (const cnEntwined of [
+      '位于已配置的基石天赋极大范围内的非基石天赋，无需与天赋树相连即可配置',
+      '已配置的钥石天赋的极大范围内的非钥石天赋无需连接到你的天赋树即可配置',
+    ]) {
+      const customBuild = createEmptyBuild('poe2');
+      customBuild.tree.treeVersion = '1_0';
+      customBuild.config.customMods = cnEntwined;
+      expect(resolveEntwinedRealitiesRadiusPx(customBuild, tree10, new Set()), cnEntwined).toBe(1260);
+
+      const gearBuild = createEmptyBuild('poe2');
+      gearBuild.tree.treeVersion = '1_0';
+      gearBuild.items.amulet = item(cnEntwined);
+      gearBuild.equipped.Amulet = 'amulet';
+      expect(resolveEntwinedRealitiesRadiusPx(gearBuild, tree10, new Set()), cnEntwined).toBe(1260);
+    }
   });
 });
