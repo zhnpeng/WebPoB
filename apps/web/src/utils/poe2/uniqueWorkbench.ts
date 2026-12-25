@@ -59,7 +59,7 @@ export function getUniqueVariantOptions(game: GameId, item: Item) {
     });
     return uniqueVariantOptions(entry, { ...item, explicits: unscaledExplicits }, true);
   }
-  return uniqueVariantOptions(entry, item, game === 'poe2');
+  return uniqueVariantOptions(entry, item, true);
 }
 
 export function uniqueEntry(item: Item) {

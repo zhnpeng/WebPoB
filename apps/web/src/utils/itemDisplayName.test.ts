@@ -5,7 +5,10 @@ import type { Item } from '@webpob/core';
 import { filterPoe2LimitedJewels } from '../../../../packages/calc/src/poe2/jewelAndTreePoe2';
 import { poe2LimitedJewelKey } from './itemBuildTransition';
 import {
+  getUniquesForGame,
   registerBaseItems,
+  registerGemsData,
+  type CompactGemsPayload,
   registerLocaleOverlay,
   registerUniques,
   type CompactBaseItemsPayload,
@@ -16,6 +19,7 @@ import {
   buildItemTradeSearchUrl,
   buildTradeSearchUrlWithPayload,
   getOfficialTradeBaseUrl,
+  localizedVariantCaption,
   resolveLocalizedBaseName,
   isMeaningfulTraditionalName,
   resolveLocalizedItemDisplay,
@@ -56,11 +60,34 @@ describe('Unified trilingual item & base localization and official Trade URL bui
   beforeAll(() => {
     for (const game of ['poe1', 'poe2'] as const) {
       registerBaseItems(readJson<CompactBaseItemsPayload>(`${game}-bases.json`));
+      registerGemsData(game, readJson<CompactGemsPayload>(`${game}-gems.json`));
       registerUniques(readJson<CompactUniquesPayload>(`${game}-uniques.json`));
       registerLocaleOverlay(game, 'zh-TW', readJson<LocaleOverlayPack>(`${game}-i18n-zh-TW.json`));
     }
   });
 
+
+  it.each(['zh-CN', 'zh-TW'] as const)('translates every PoE 1 variant and version caption in %s', locale => {
+    const entries = getUniquesForGame('poe1');
+    const variants = entries.flatMap(entry => entry.variants ?? []);
+    const historical = entries.flatMap(entry => entry.legacyVersions ?? []);
+    expect(variants).toHaveLength(2661);
+    expect(historical).toHaveLength(14);
+    const untranslated = [...variants, ...historical].flatMap(variant => {
+      const caption = localizedVariantCaption(variant, locale);
+      return !/[\u3400-\u9fff]/.test(caption) || /[a-z]/i.test(caption) ? [`${variant.en} → ${caption}`] : [];
+    });
+    expect(untranslated).toEqual([]);
+    const anger = variants.find(v => v.en === 'Strength: Anger')!;
+    expect(localizedVariantCaption(anger, locale)).toBe(locale === 'zh-TW' ? '力量：憤怒' : '力量：愤怒');
+    expect(localizedVariantCaption({ en: 'Strength: Pride', zh: '力量：Pride', zhTw: 'Strength: Pride' }, locale))
+      .toBe(locale === 'zh-TW' ? '力量：驕傲' : '力量：尊严');
+    expect(localizedVariantCaption({ en: 'Kaom (Strength of Blood)' }, locale)).toContain('血之力量');
+    expect(localizedVariantCaption({ en: 'Pre 3.11.0 (Life Regen)' }, locale)).toBe('3.11.0 之前（生命再生）');
+    expect(localizedVariantCaption({ en: 'Pre 0.4.0' }, locale)).toBe('0.4.0 之前');
+    expect(localizedVariantCaption({ en: 'Current' }, locale)).toBe(locale === 'zh-TW' ? '當前版本' : '当前版本');
+    expect(localizedVariantCaption(anger, 'en')).toBe('Strength: Anger');
+  });
 
   it.each(['poe1', 'poe2'] as const)('uses official %s TW unique names despite poisoned English overrides', game => {
     for (const [name, expected] of [

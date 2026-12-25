@@ -29,7 +29,6 @@ import {
   applyPoe1UniqueVariant,
   extractPoe1UniqueRolls,
   getPoe1UniqueCorruptedChoices,
-  getPoe1UniqueVariantState,
   savePoe1UniqueItem,
   type Poe1UniqueRollRow,
 } from '../../utils/poe1/poe1UniqueWorkbench';
@@ -110,11 +109,11 @@ export function Poe1UniqueWorkbenchPanel({
   }, []);
 
   const baseEntry = getBaseItemStats(item.baseName, 0, 'poe1');
-  const variants = useMemo(() => getPoe1UniqueVariantState(item), [item, rev]);
-  const { rows, corruptedImplicits } = useMemo(
+  const { rows, corruptedImplicits, variantState: variants } = useMemo(
     () => extractPoe1UniqueRolls(item, slot),
     [item, slot, rev],
   );
+  const devotion = variants?.devotion;
   const showQuality = isPoe1QualityEditableSlot(slot, item.baseName, baseEntry);
   const showCatalyst = isCatalystSlot(slot, 'poe1');
   const showInfluences = isPoe1InfluenceableSlot(slot);
@@ -231,21 +230,23 @@ export function Poe1UniqueWorkbenchPanel({
         </span>
       </div>
 
-      {/* Variant Selector */}
       {variants && (
-        <label className="block space-y-1">
+        <label className="block min-w-0 space-y-1">
           <span className="text-orange-200 font-semibold">
-            {text('传奇变体', 'Unique Variant', '傳奇變體')}
+            {devotion ? text('征服者', 'Conqueror', '征服者') : text('传奇变体', 'Unique Variant', '傳奇變體')}
           </span>
           <select
             data-testid="poe1-unique-variant-select"
             className={fieldClass}
-            value={variants.currentVariantId ?? variants.variants[0]!.id}
+            value={variants.currentVariantId ?? (devotion ? '' : variants.variants[0]!.id)}
             onChange={(event) =>
               updateItem(applyPoe1UniqueVariant(item, event.target.value, slot))
             }
           >
-            {variants.variants.map((variant) => (
+            {devotion && !variants.currentVariantId && (
+              <option value="" disabled>{text('选择征服者', 'Select Conqueror', '選擇征服者')}</option>
+            )}
+            {variants.variants.filter(v => !devotion?.variants.includes(v)).map((variant) => (
               <option key={variant.id} value={variant.id}>
                 {localizedVariantCaption(variant, locale)}
               </option>
@@ -253,6 +254,27 @@ export function Poe1UniqueWorkbenchPanel({
           </select>
         </label>
       )}
+      {devotion && [0, 1].map(index => (
+        <label key={index} className="block min-w-0 space-y-1">
+          <span className="text-orange-200 font-semibold">
+            {text('奉献词缀', 'Devotion modifier', '奉獻詞綴')} {index + 1}
+          </span>
+          <select
+            data-testid={`poe1-unique-devotion-select-${index}`}
+            className={fieldClass}
+            value={devotion.selected[index]?.id ?? ''}
+            disabled={index > devotion.selected.length}
+            onChange={event => updateItem(applyPoe1UniqueVariant(item, event.target.value, slot, index))}
+          >
+            <option value="" disabled>{text('选择词缀', 'Select modifier', '選擇詞綴')}</option>
+            {devotion.variants.map(v => (
+              <option key={v.id} value={v.id} disabled={devotion.selected[1 - index]?.id === v.id}>
+                {localizedVariantCaption(v, locale)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
 
       {/* Anoint Action */}
       {onAnoint && (

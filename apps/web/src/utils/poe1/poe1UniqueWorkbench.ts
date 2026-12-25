@@ -2,6 +2,7 @@ import { stripItemModTags, type EquipmentSlotId, type Item, type ItemModLine, ty
 import { formatItemToPobText } from '@webpob/codec';
 import {
   inferUniqueRolls,
+  numericField,
   resolveUniqueVariant,
   sameStatShape,
   uniqueModShape,
@@ -10,9 +11,8 @@ import {
 } from '@webpob/craft';
 import {
   getBaseItemStats,
-  getUniquesForGame,
+  findUniqueTemplate,
   hasOfficialCraftModsLoaded,
-  lookupUniqueNameEnFromZh,
   matchItemModLineToCraftFamily,
   queryCraftModFamilies,
   type CompactUniqueEntry,
@@ -55,6 +55,18 @@ export interface Poe1UniqueVariantOptionState {
   entry: CompactUniqueEntry;
   variants: CompactUniqueVariant[];
   currentVariantId?: string;
+  devotion?: {
+    variants: CompactUniqueVariant[];
+    selected: (CompactUniqueVariant | undefined)[];
+  };
+}
+
+const TIMELESS_SEED_RE = /^(?:Commanded leadership over|Denoted service of|Bathed in the blood of|Carved to glorify|Commissioned|Remembrancing) (\d+)\b/i;
+const DEVOTION_RE = /\bper \d+ Devotion\b/i;
+
+function devotionSelections(lines: string[], variants: CompactUniqueVariant[]) {
+  return lines.filter(line => DEVOTION_RE.test(line))
+    .map(line => variants.find(v => v.e.some(template => sameStatShape(template, line))));
 }
 
 const ANOINT_LINE_RE = /^(?:\{[^}]+\})*Allocates\s+(?!\d+\s+.*jewel\s+sockets?)(.+)$/i;
@@ -75,6 +87,7 @@ function findTemplateIndex(sources: readonly string[] | undefined, line: string)
 }
 
 function findExactRollPct(template: string, actualClean: string, scale: number): number | undefined {
+  if (interpolateAffixTemplate(template, 50, scale) === actualClean) return 50;
   let closest: number | undefined;
   for (let roll = 0; roll <= 100; roll++) {
     if (interpolateAffixTemplate(template, roll, scale) === actualClean) {
@@ -102,49 +115,31 @@ function inferRollPct(template: string, actualClean: string, scale: number): num
 
 /** Finds the official PoE 1 catalog entry matching an equipped or stashed Unique item. */
 export function findPoe1UniqueEntry(item: Item): CompactUniqueEntry | undefined {
-  const enName = lookupUniqueNameEnFromZh(item.name, 'poe1', item.baseName) ?? item.name;
-  const key = enName.trim().toLowerCase();
-  const matches = getUniquesForGame('poe1').filter((entry) => entry.en.trim().toLowerCase() === key);
-  if (matches.length === 0) return undefined;
-  return (
-    matches.find((entry) => entry.b.trim().toLowerCase() === item.baseName.trim().toLowerCase()) ??
-    matches[0]
-  );
+  return findUniqueTemplate('poe1', item.name, item.baseName) ?? findUniqueTemplate('poe1', item.name);
 }
 
 /** Returns selectable variants for a PoE 1 Unique when `poe1-uniques.json` exposes multiple variants. */
-export function getPoe1UniqueVariantState(item: Item): Poe1UniqueVariantOptionState | null {
-  if (item.rarity !== 'UNIQUE') return null;
-  const entry = findPoe1UniqueEntry(item);
-  if (!entry) return null;
-  const options = uniqueVariantOptions(entry, item, false);
-  if (options && options.variants.length > 1) {
+export function getPoe1UniqueVariantState(item: Item, entry = findPoe1UniqueEntry(item)): Poe1UniqueVariantOptionState | null {
+  if (item.rarity !== 'UNIQUE' || !entry) return null;
+  const options = uniqueVariantOptions(entry, item, true);
+  if (!options) return null;
+  if (entry.b === 'Timeless Jewel') {
+    // Militant Faith has independent seed and Devotion choices in one flat catalog.
+    // Match the seed line itself since any Devotion line can also imply a variant.
+    const seedLine = item.explicits.map(plainLine).find(line => TIMELESS_SEED_RE.test(line));
+    const conqueror = options.variants.find(v => seedLine && v.e.some(line => sameStatShape(line, seedLine)));
+    const variants = options.variants.filter(v => v.e.some(line => DEVOTION_RE.test(line)));
     return {
-      entry: options.entry,
-      variants: options.variants,
-      currentVariantId: options.currentVariantId,
+      ...options,
+      currentVariantId: conqueror?.id,
+      ...(variants.length ? { devotion: { variants, selected: devotionSelections(item.explicits, variants) } } : {}),
     };
   }
-  if (entry.variants && entry.variants.length > 1) {
-    const currentIdx = (item.selectedVariant ?? item.variant ?? entry.variants.length) - 1;
-    const clampedIdx = Math.max(0, Math.min(entry.variants.length - 1, currentIdx));
-    return {
-      entry,
-      variants: entry.variants,
-      currentVariantId: entry.variants[clampedIdx]?.id ?? entry.variants[0]!.id,
-    };
-  }
-  return null;
-}
-
-function getResolvedSelection(item: Item): CompactUniqueEntry | CompactUniqueVariant | undefined {
-  const entry = findPoe1UniqueEntry(item);
-  if (!entry) return undefined;
-  const variantState = getPoe1UniqueVariantState(item);
-  if (variantState?.currentVariantId) {
-    return resolveUniqueVariant(entry, variantState.currentVariantId) ?? entry;
-  }
-  return entry;
+  // Some historical templates differ only by roll range. Retain the workbench's
+  // version selection separately from PoB's numbered variant attribute.
+  const version = item.rawText?.match(/^Selected Version:\s*(\d+)$/im)?.[1];
+  const legacy = version && entry.legacyVersions?.find(v => v.id === `version-${version}`);
+  return legacy ? { ...options, currentVariantId: legacy.id } : options;
 }
 
 function getNativeBaseImplicits(item: Item, selection?: CompactUniqueEntry | CompactUniqueVariant): string[] {
@@ -195,11 +190,14 @@ export function extractPoe1UniqueRolls(
 ): {
   rows: Poe1UniqueRollRow[];
   corruptedImplicits: ActiveCorruptedImplicit[];
+  variantState: Poe1UniqueVariantOptionState | null;
+  selection?: CompactUniqueEntry;
 } {
   const effectiveSlot: WorkbenchSlotId = slot ?? (item.slotType === 'Any' ? 'Jewel' : item.slotType);
   const baseEntry = getBaseItemStats(item.baseName, 0, 'poe1');
   const entry = findPoe1UniqueEntry(item);
-  const selection = getResolvedSelection(item);
+  const variantState = entry ? getPoe1UniqueVariantState(item, entry) : null;
+  const selection = entry && resolveUniqueVariant(entry, variantState?.currentVariantId);
   const activeCatalyst = isCatalystSlot(effectiveSlot, 'poe1') ? (item.catalyst ?? '') : '';
   const activeCatQual = activeCatalyst ? Math.max(0, Math.min(20, Math.round(item.catalystQuality ?? 0))) : 0;
 
@@ -397,9 +395,7 @@ export function extractPoe1UniqueRolls(
       alignedRanged ??
       rangedList?.[findTemplateIndex(rangedList, clean)] ??
       (rawIdx >= 0 ? rawRangeTemplates.splice(rawIdx, 1)[0] : undefined);
-    const isTimelessSeed =
-      /Timeless Jewel/i.test(item.baseName) ||
-      /^(?:Commanded leadership over|Denoted service of|Bathed in the blood of|Carved to glorify|Commissioned)\b/i.test(clean);
+    const isTimelessSeed = TIMELESS_SEED_RE.test(clean);
     const template = isTimelessSeed
       ? clean
       : rangedTemplate && templateHasRollRange(rangedTemplate)
@@ -435,7 +431,7 @@ export function extractPoe1UniqueRolls(
     });
   }
 
-  return { rows, corruptedImplicits };
+  return { rows, corruptedImplicits, variantState, selection };
 }
 
 /** Queries available PoE 1 corrupted implicit families for a Unique item's slot and base. */
@@ -501,7 +497,13 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
   const nextCatalystQuality = nextCatalyst
     ? Math.max(0, Math.min(20, Math.round(patch.catalystQuality ?? item.catalystQuality ?? 20)))
     : 0;
-  const catalystChanged = nextCatalyst !== prevCatalyst || nextCatalystQuality !== prevCatalystQuality;
+  const renderRow = (row: Poe1UniqueRollRow, prevRow?: Poe1UniqueRollRow) => {
+    const prevScale = getCatalystScaleForTags(row.tags, prevCatalyst, prevCatalystQuality);
+    const nextScale = getCatalystScaleForTags(row.tags, nextCatalyst, nextCatalystQuality);
+    // A 101-position slider cannot reproduce every imported wide-range roll.
+    if (prevScale === nextScale && prevRow?.roll === row.roll && prevRow?.text === row.text) return row.text;
+    return interpolateAffixTemplate(row.template, row.roll ?? 50, nextScale);
+  };
 
   const nextInfluences = (patch.influences ?? extractPoe1Influences(item.rawText)).slice(0, 2);
   const nextSockets = patch.sockets !== undefined ? (patch.sockets.trim() || undefined) : item.sockets;
@@ -543,7 +545,7 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     const sourceNativeImplicits: Poe1UniqueRollRow[] =
       !restoredFromNative
         ? nativeImplicitRows
-        : getNativeBaseImplicits(item, getResolvedSelection(item)).map((tmpl) => ({
+        : getNativeBaseImplicits(item, extracted.selection).map((tmpl) => ({
             implicit: true,
             template: tmpl,
             text: interpolateAffixTemplate(tmpl, 50),
@@ -553,15 +555,7 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
             corruptedImplicit: false,
           }));
     for (const [idx, row] of sourceNativeImplicits.entries()) {
-      const impScale = getCatalystScaleForTags(row.tags, nextCatalyst, nextCatalystQuality);
-      const prevRow = restoredFromNative ? undefined : extractedNativeImplicits[idx];
-      const rollUnchanged = !restoredFromNative && (!patch.rows || (prevRow !== undefined && prevRow.roll === row.roll && prevRow.text === row.text));
-      const rendered =
-        !catalystChanged && rollUnchanged
-          ? row.text
-          : row.roll !== undefined || impScale > 1 || row.template !== row.text
-            ? interpolateAffixTemplate(row.template, row.roll ?? 50, impScale)
-            : row.text;
+      const rendered = renderRow(row, restoredFromNative ? undefined : extractedNativeImplicits[idx]);
       implicits.push(rendered);
       modLines.push({
         line: rendered,
@@ -579,15 +573,7 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
 
   const explicits: string[] = [];
   for (const [idx, row] of explicitRows.entries()) {
-    const expScale = getCatalystScaleForTags(row.tags, nextCatalyst, nextCatalystQuality);
-    const prevRow = extractedExplicits[idx];
-    const rollUnchanged = !patch.rows || (prevRow !== undefined && prevRow.roll === row.roll && prevRow.text === row.text);
-    const rendered =
-      !catalystChanged && rollUnchanged
-        ? row.text
-        : row.roll !== undefined || expScale > 1 || row.template !== row.text
-          ? interpolateAffixTemplate(row.template, row.roll ?? 50, expScale)
-          : row.text;
+    const rendered = renderRow(row, extractedExplicits[idx]);
     explicits.push(rendered);
     modLines.push({
       line: rendered,
@@ -597,7 +583,7 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     });
   }
 
-  const variantState = getPoe1UniqueVariantState(item);
+  const { variantState } = extracted;
   const resolvedVariantNum =
     item.selectedVariant ??
     item.variant ??
@@ -636,10 +622,9 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
   };
 
   const existingRadius = item.rawText?.match(/^\s*Radius:\s*.+$/im)?.[0]?.trim();
-  let rawText = formatItemToPobText(next, 'poe1');
-  if (existingRadius && !/^\s*Radius:/im.test(rawText)) {
-    rawText = rawText.replace(/^Implicits:/m, `${existingRadius}\nImplicits:`);
-  }
+  let rawText = formatItemToPobText({ ...next, rawText: existingRadius }, 'poe1');
+  const version = variantState?.currentVariantId?.match(/^version-(\d+)$/)?.[1];
+  if (version) rawText = rawText.replace(/^Implicits:/m, `Selected Version: ${version}\nImplicits:`);
   rawText = appendPoe1InfluenceHeaders(rawText, nextInfluences, {
     synthesised: existingFlags.synthesised,
     exarch: existingFlags.exarch,
@@ -653,64 +638,84 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
   return next;
 }
 
+/** A different fixed number (e.g. Voices) or an incompatible legacy range is a real change. */
+function acceptsRoll(template: string, text: string, scale: number): boolean {
+  if (!sameStatShape(template, text)) return false;
+  if (!templateHasRollRange(template)) return interpolateAffixTemplate(template, 50, scale) === text;
+  const values = (line: string) => (line.match(numericField) ?? []).map(Number);
+  const low = values(interpolateAffixTemplate(template, 0, scale));
+  const high = values(interpolateAffixTemplate(template, 100, scale));
+  return values(text).every((n, i) => n >= Math.min(low[i]!, high[i]!) && n <= Math.max(low[i]!, high[i]!));
+}
+
 /** Switches the active variant of a PoE 1 Unique while preserving identity, sockets, influences, anoints & corruption. */
-export function applyPoe1UniqueVariant(item: Item, variantId: string, slot?: WorkbenchSlotId): CraftedCoreItem {
-  const variantState = getPoe1UniqueVariantState(item);
-  if (!variantState) return savePoe1UniqueItem(item, { slot });
-  const variant = variantState.variants.find((candidate) => candidate.id === variantId);
-  if (!variant) return savePoe1UniqueItem(item, { slot });
-  const index = variantState.variants.indexOf(variant) + 1;
-  const variantNum = variant.variant ?? index;
-  const effectiveSlot: WorkbenchSlotId = slot ?? (item.slotType === 'Any' ? 'Jewel' : item.slotType);
-  const extracted = extractPoe1UniqueRolls(item, effectiveSlot);
-  const anointRows = extracted.rows.filter((r) => r.implicit && r.anoint);
-  const nativeTemplates = variant.ir ?? variant.i ?? variantState.entry.ir ?? variantState.entry.i ?? [];
-  const explicitTemplates = variant.er ?? variant.e;
+export function applyPoe1UniqueVariant(
+  item: Item,
+  variantId: string,
+  slot?: WorkbenchSlotId,
+  devotionIndex = 0,
+): CraftedCoreItem {
+  const state = getPoe1UniqueVariantState(item);
+  const variant = state?.variants.find(candidate => candidate.id === variantId);
+  if (!state || !variant) return savePoe1UniqueItem(item, { slot });
 
-  const newRows: Poe1UniqueRollRow[] = [
-    ...nativeTemplates.map((tmpl, i) => {
-      const catalogLine = variant.i?.[i] ?? variantState.entry.i?.[i];
-      const clean = plainLine(tmpl);
-      const tags = resolveRowTags(clean, catalogLine, clean, variant, variantState.entry, undefined, true);
-      return {
-        implicit: true,
-        template: clean,
-        text: interpolateAffixTemplate(clean, 50),
-        ...(templateHasRollRange(clean) ? { roll: 50 } : {}),
-        tags,
-        anoint: false,
-        corruptedImplicit: false,
-      };
-    }),
-    ...anointRows,
-    ...explicitTemplates.map((tmpl, i) => {
-      const catalogLine = variant.e[i];
-      const clean = plainLine(tmpl);
-      const tags = resolveRowTags(clean, catalogLine, clean, variant, variantState.entry, undefined, false);
-      return {
-        implicit: false,
-        template: clean,
-        text: interpolateAffixTemplate(clean, 50),
-        ...(templateHasRollRange(clean) ? { roll: 50 } : {}),
-        tags,
-        anoint: false,
-        corruptedImplicit: false,
-      };
-    }),
+  if (state.entry.b === 'Timeless Jewel') {
+    const explicits = item.explicits.map(plainLine);
+    const target = variant.e.find(line => TIMELESS_SEED_RE.test(line));
+    const devotion = variant.e.find(line => DEVOTION_RE.test(line));
+    if (target) {
+      const index = explicits.findIndex(line => TIMELESS_SEED_RE.test(line));
+      if (index < 0) explicits.unshift(target);
+      else {
+        const seed = explicits[index]!.match(TIMELESS_SEED_RE)![1]!;
+        explicits[index] = target.replace(/\d+/, seed);
+      }
+    } else if (devotion) {
+      const indices = explicits.flatMap((line, i) => DEVOTION_RE.test(line) ? [i] : []);
+      const index = indices[devotionIndex] ?? explicits.length;
+      if (!explicits.some((line, i) => i !== index && sameStatShape(line, devotion))) {
+        explicits[index] = devotion;
+      }
+    }
+    const conquered = variant.e.find(line => /^Passives in radius are Conquered by/i.test(line));
+    if (conquered && !explicits.includes(conquered)) explicits.push(conquered);
+    const primary = target ? variant : state.variants.find(v => v.id === state.currentVariantId);
+    const alts = state.devotion && devotionSelections(explicits, state.devotion.variants)
+      .map((v, index) => v?.variant ?? item.variantAlts?.[index])
+      .filter((id): id is number => id !== undefined);
+    return savePoe1UniqueItem({
+      ...item, explicits, variant: primary?.variant, selectedVariant: primary?.variant,
+      variantAlts: alts?.length ? alts : item.variantAlts,
+    }, { slot });
+  }
+
+  const selection = resolveUniqueVariant(state.entry, variantId);
+  const { rows, corruptedImplicits } = extractPoe1UniqueRolls(item, slot);
+  const available = rows.filter(row => !row.anoint && !row.corruptedImplicit);
+  const render = (implicit: boolean, templates: string[], catalog?: string[]) => templates.map((tmpl, i) => {
+    const clean = plainLine(tmpl);
+    const tags = resolveRowTags(clean, catalog?.[i], clean, selection, state.entry, undefined, implicit);
+    const scale = getCatalystScaleForTags(tags, item.catalyst ?? '', item.catalystQuality ?? 20);
+    // Consume matches once, even when templates move or a stat occurs twice.
+    const index = available.findIndex(row => row.implicit === implicit && acceptsRoll(clean, row.text, scale));
+    if (index >= 0) return available.splice(index, 1)[0]!.text;
+    return interpolateAffixTemplate(clean, 50, scale);
+  });
+  const implicits = corruptedImplicits.length ? item.implicits : [
+    ...render(true, selection.ir ?? selection.i ?? [], selection.i),
+    ...rows.filter(row => row.anoint).map(row => row.text),
   ];
-
-  return savePoe1UniqueItem(
-    {
-      ...item,
-      variant: variantNum,
-      selectedVariant: variantNum,
-      ...(variant.b && variant.b !== item.baseName ? { baseName: variant.b } : {}),
-    },
-    {
-      slot: effectiveSlot,
-      rows: newRows,
-      corruptedImplicits: extracted.corruptedImplicits,
-      influences: extractPoe1Influences(item.rawText),
-    },
-  );
+  const explicits = render(false, selection.er ?? selection.e, selection.e);
+  const version = variantId.match(/^version-(\d+)$/)?.[1];
+  const rawText = (item.rawText ?? '').replace(/^Selected Version:.*$/gim, '');
+  return savePoe1UniqueItem({
+    ...item,
+    variant: variant.variant,
+    selectedVariant: variant.variant,
+    variantAlts: variant.variantAlts,
+    baseName: selection.b,
+    rawText: version ? `${rawText}\nSelected Version: ${version}` : rawText,
+    implicits,
+    explicits,
+  }, { slot, corruptedImplicits });
 }

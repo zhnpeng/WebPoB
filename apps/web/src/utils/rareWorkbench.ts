@@ -302,6 +302,10 @@ export interface ActiveWorkbenchAffix {
   crafted: boolean;
   desecrated?: boolean;
   fractured?: boolean;
+  veiled?: boolean;
+  bloodforged?: boolean;
+  forgemarkId?: string;
+  forgemarkSide?: 'P' | 'S';
   pool?: WorkbenchPool;
   familyId?: string;
   group?: string;
@@ -779,11 +783,7 @@ export function serializeWorkbenchAffix(
   const body = interpolateAffixTemplate(unwrapWrappedTemplate(affix.template), affix.roll, scale);
   return body
     .split(/\r?\n/)
-    .map((line) => {
-      const existing = getModProvenance(line);
-      const missing = PROVENANCE_FLAGS.filter((flag) => affix[flag] && !existing[flag]);
-      return missing.map((flag) => `{${flag}}`).join('') + line;
-    })
+    .map(line => applyModProvenance(line, affix))
     .join('\n');
 }
 
@@ -944,6 +944,11 @@ export interface ActiveCorruptedImplicit {
   ilvl?: number;
 }
 
+// The public craft catalog calls the simulator's bloodforged pool "bloodmarked".
+function isBloodforgedPool(pool: string): boolean {
+  return pool === 'bloodmarked' || pool === 'bloodforged';
+}
+
 export function createActiveAffixFromFamily(
   family: CraftModFamily,
   tierIndex = 0,
@@ -966,6 +971,8 @@ export function createActiveAffixFromFamily(
     affixName: tier.affix,
     roll: clampRollPct(roll),
     crafted: family.pool === 'crafted',
+    ...(family.pool === 'veiled' ? { veiled: true } : {}),
+    ...(isBloodforgedPool(family.pool) ? { bloodforged: true } : {}),
     ...(family.pool === 'abyss' || family.pool === 'breach' ? { desecrated: true } : {}),
     ...(tier.fractured ? { fractured: true } : {}),
   };
@@ -983,6 +990,10 @@ export function switchAffixTier(
     crafted: affix.crafted,
     desecrated: affix.desecrated,
     fractured: family.tiers[index]?.fractured || affix.fractured,
+    veiled: family.pool === 'veiled' || affix.veiled,
+    bloodforged: isBloodforgedPool(family.pool) || affix.bloodforged,
+    forgemarkId: affix.forgemarkId,
+    forgemarkSide: affix.forgemarkSide,
   };
 }
 
@@ -2022,17 +2033,23 @@ export function matchesLoadEquippedRequest(
   return !!request && request.slot === slot && request.itemId === equippedItemId;
 }
 
-const PROVENANCE_FLAGS = ['crafted', 'desecrated', 'fractured'] as const;
-type ModProvenance = Record<(typeof PROVENANCE_FLAGS)[number], boolean>;
+const PROVENANCE_FLAGS = ['crafted', 'desecrated', 'fractured', 'bloodforged', 'veiled'] as const;
+type ModProvenance = Pick<ItemModLine, (typeof PROVENANCE_FLAGS)[number] | 'forgemarkId' | 'forgemarkSide'>;
 
 function stripModAnnotations(line: string): string {
   return line
-    .replace(/\{(?:crafted|desecrated|fractured|mutated|scourge|enchant|implicit|exarch|eater|synthesised|unscalable|(?:tags|range|variant):[^}]+)\}/gi, '')
+    .replace(/\{(?:crafted|desecrated|fractured|bloodforged|veiled|mutated|scourge|enchant|implicit|exarch|eater|synthesised|unscalable|(?:tags|range|variant|forgemark|forgemarkside):[^}]+)\}/gi, '')
     .trim();
 }
 
 function getModProvenance(line: string): ModProvenance {
+  const forgemarkId = line.match(/\{forgemark:([^{}\r\n]+)\}/i)?.[1];
+  const forgemarkSide = line.match(/\{forgemarkside:([PS])\}/i)?.[1]?.toUpperCase();
   return {
+    ...(/\{veiled\}|[（(](?:veiled|加密|隐匿|隱匿)[）)]/i.test(line) ? { veiled: true } : {}),
+    ...(/\{bloodforged\}|[（(](?:bloodforged|血锻|血鍛|血铸|血鑄)[）)]/i.test(line) ? { bloodforged: true } : {}),
+    ...(forgemarkId ? { forgemarkId } : {}),
+    ...(forgemarkSide === 'P' || forgemarkSide === 'S' ? { forgemarkSide } : {}),
     crafted: /\{crafted\}|\(crafted\)|（(?:工艺|工藝)）/i.test(line),
     desecrated: /\{desecrated\}|\(desecrated\)|（(?:亵渎|褻瀆)）/i.test(line),
     fractured: /\{fractured\}|\(fractured\)|（分裂）/i.test(line),
@@ -2041,24 +2058,23 @@ function getModProvenance(line: string): ModProvenance {
 
 function applyModProvenance(line: string, provenance: ModProvenance): string {
   const existing = getModProvenance(line);
-  const prefix = PROVENANCE_FLAGS
+  let prefix = PROVENANCE_FLAGS
     .filter((flag) => provenance[flag] && !existing[flag])
     .map((flag) => `{${flag}}`)
     .join('');
+  if (provenance.forgemarkId && !existing.forgemarkId) prefix += `{forgemark:${provenance.forgemarkId}}`;
+  if (provenance.forgemarkSide && !existing.forgemarkSide) prefix += `{forgemarkside:${provenance.forgemarkSide}}`;
   return prefix + line;
 }
 
-/**
- * Recovers `{crafted}` / `{desecrated}` / `{fractured}` provenance stripped from `item.explicits`
- * during `parseItemText` by re-scanning `item.rawText` in order (skipping implicit lines first).
- */
+/** Match each explicit once against structured modifiers and raw clipboard hints, skipping implicits. */
 function recoverExplicitLinesWithProvenance(item: Item): string[] {
-  if (!item.rawText || item.explicits.length === 0) return [...item.explicits];
+  if ((!item.rawText && !item.modLines?.length) || item.explicits.length === 0) return [...item.explicits];
 
   const danglingEndRe =
     /\b(?:for|per|between|while|among|with|from|into|of|to|an|or|and|is|are|as|than|their|your|if|when|until|without|containing)$/i;
   const mergedRaw: string[] = [];
-  for (const raw of item.rawText.split(/\r?\n/)) {
+  for (const raw of item.rawText?.split(/\r?\n/) ?? []) {
     const trimmed = raw.trim();
     if (!trimmed || trimmed.startsWith('---') || /^\/\//.test(trimmed) || /\{disabled\}/i.test(trimmed)) {
       continue;
@@ -2093,7 +2109,7 @@ function recoverExplicitLinesWithProvenance(item: Item): string[] {
   type Hint = { shape: string; valuesKey: string; provenance: ModProvenance; used: boolean };
   const hints: Hint[] = [];
   for (const rawLine of mergedRaw) {
-    const normalized = normalizeStatLineToEn(rawLine);
+    const normalized = normalizeStatLineToEn(stripModAnnotations(rawLine));
     if (!normalized) continue;
     const parsed = numericModLine(normalized);
     hints.push({
@@ -2117,9 +2133,13 @@ function recoverExplicitLinesWithProvenance(item: Item): string[] {
     consumeHint(implicitLine);
   }
 
+  const meta = item.modLines?.filter(ml => ml.bucket === 'explicit') ?? [];
   return item.explicits.map((line) => {
     const hint = consumeHint(line);
-    return hint ? applyModProvenance(line, hint.provenance) : line;
+    const index = meta.findIndex(ml => stripModAnnotations(ml.line) === stripModAnnotations(line));
+    const ml = index < 0 ? undefined : meta.splice(index, 1)[0];
+    const tagged = ml ? applyModProvenance(line, ml) : line;
+    return hint ? applyModProvenance(tagged, hint.provenance) : tagged;
   });
 }
 
@@ -2185,6 +2205,7 @@ function collectCompanionLines(
         const candidate = getModProvenance(line);
         return !indices.includes(i) &&
           PROVENANCE_FLAGS.every((flag) => candidate[flag] === provenance[flag]) &&
+          candidate.forgemarkId === provenance.forgemarkId && candidate.forgemarkSide === provenance.forgemarkSide &&
           numericModLine(line).shape === shape &&
           (!matchesValues || matchesValues(line, index));
       },
@@ -2239,8 +2260,11 @@ function matchEquippedTier(
   const original = indices.map((i) => stripModAnnotations(lines[i]!)).join('\n');
   const exact = findExactRoll(normalizedTemplate, original, scale, inferred);
   if (scale > 1 && exact === undefined) return null;
-  const { crafted, desecrated } = getModProvenance(lines[lineIndex]!);
-  const preferredPool = crafted ? family.pool === 'crafted'
+  const { crafted, desecrated, veiled, bloodforged, forgemarkSide } = getModProvenance(lines[lineIndex]!);
+  if (forgemarkSide && (family.kind === 'suffix') !== (forgemarkSide === 'S')) return null;
+  const preferredPool = veiled ? family.pool === 'veiled'
+    : bloodforged ? isBloodforgedPool(family.pool)
+    : crafted ? family.pool === 'crafted'
     : desecrated ? family.pool === 'abyss' || family.pool === 'breach'
     : family.pool === 'base';
   return {
@@ -2624,13 +2648,30 @@ export function loadEquippedItemIntoWorkbench(
       placeAffix(scaled);
       continue;
     }
-    const match = matchItemModLineToCraftFamily(line, { game, slot: querySlot, baseEntry }) ??
+    const provenance = getModProvenance(line);
+    const side = provenance.forgemarkSide;
+    const kind = side === 'S' ? 'suffix' : side === 'P' ? 'prefix' : undefined;
+    const match = matchItemModLineToCraftFamily(line, { game, slot: querySlot, baseEntry, kind }) ??
       (!official ? matchFallbackLine(line, querySlot, game, baseEntry, item.baseName) : null);
     const normalizedMatchedTemplate = match ? unwrapWrappedTemplate(match.tier.template) : '';
-    if (match && canPlace(match.family) && catalystScale(match.family) === 1 &&
+    if (match && (!kind || match.family.kind === kind) && canPlace(match.family) && catalystScale(match.family) === 1 &&
       !normalizedMatchedTemplate.includes('\n') &&
       numericModLine(normalizedMatchedTemplate).shape === numericModLine(line).shape) {
       placeAffix({ ...match, indices: [lineIndex] });
+    } else if (kind) {
+      // Unrevealed marks have no catalog family, but still occupy the marked side.
+      const slots = kind === 'suffix' ? state.suffixes : state.prefixes;
+      const vacant = slots.indexOf(null);
+      const index = vacant < 0 ? slots.length : vacant;
+      if (index >= MAX_WORKBENCH_AFFIX_SLOTS) {
+        state.preservedCustomExplicits.push(line);
+        continue;
+      }
+      const template = stripModAnnotations(line);
+      slots[index] = {
+        defId: `custom:${kind}:${lineIndex}`, kind, template,
+        tags: preservedModTagsByLine[template] ?? [], roll: 50, crafted: false, ...provenance,
+      };
     } else {
       state.preservedCustomExplicits.push(line);
     }
@@ -2848,10 +2889,10 @@ export function buildCraftedRareItem(opts: {
 
   const hasPreservedModTags = Boolean(opts.preservedModTagsByLine && Object.keys(opts.preservedModTagsByLine).length > 0);
   const shouldEmitPoe2ModLines =
-    game === 'poe2' && (poe2CorruptedLines.length > 0 || Boolean(activeCatalyst) || magnitude > 0 || hasPreservedModTags);
-  const shouldEmitPoe1ModLines = game === 'poe1' && hasPreservedModTags;
+    game === 'poe2' && (poe2CorruptedLines.length > 0 || Boolean(activeCatalyst) || magnitude > 0);
+  const hasSourceFlags = explicits.some(line => /\{(?:veiled|bloodforged|forgemark(?:side)?:[^}]+)\}/i.test(line));
   let modLines: ItemModLine[] | undefined;
-  if (shouldEmitPoe2ModLines || shouldEmitPoe1ModLines) {
+  if (shouldEmitPoe2ModLines || hasPreservedModTags || hasSourceFlags) {
     modLines = [];
     if (game === 'poe2' && poe2CorruptedLines.length > 0) {
       for (const line of poe2CorruptedLines) {
@@ -2936,5 +2977,6 @@ export function buildCraftedRareItem(opts: {
     );
   }
 
+  if (hasSourceFlags && !built.rawText) built.rawText = formatItemToPobText(built, game);
   return built;
 }
