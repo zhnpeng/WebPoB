@@ -2,7 +2,8 @@ import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { localizeText, normalizeStatLineToEn } from '@webpob/i18n';
 import type { TimelessNodeAnnotation } from '../timelessNodeTooltipTypes';
 import {
-  cleanPoe2OverrideStats, cleanPoe2TimelessText, localizePoe2TimelessStat, lookupPoe2TimelessPassiveByName,
+  cleanPoe2OverrideStats, cleanPoe2TimelessText, isPoe2NodeOverrideActiveForContext,
+  localizePoe2TimelessStat, lookupPoe2TimelessPassiveByName,
   poe2KeystoneTable, poe2TimelessJewelLabel, resolveActivePoe2TimelessContext,
 } from './poe2ConqueredNotables';
 
@@ -11,11 +12,7 @@ export type Poe2ConquerorKeystoneInfo = typeof POE2_CONQUEROR_KEYSTONES[string];
 
 function isPoe2AttributeTravelSmall(node: PassiveNode): boolean {
   if (node.kind !== 'small' || node.ascendancyId) return false;
-  if (/^(attribute|all attributes)$/i.test(node.name.en.trim())) return true;
-  if (node.stats.length !== 1) return false;
-  const cleaned = cleanPoe2TimelessText(node.stats[0]!.replace(/\{[^}]*\}/g, ''));
-  return /^\+(?:5|8|10|12) to (?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(cleaned)
-    || /^\+\d+\s+to\s+all\s+Attributes$/i.test(cleaned);
+  return /^(?:Attribute|Strength|Dexterity|Intelligence)$/i.test(node.name.en.trim());
 }
 
 function extractDesecratedConqueredGrants(jewel: Item): {
@@ -95,7 +92,6 @@ export function buildPoe2TimelessNodeAnnotations(
   };
   const grants = jewelType === 'Undying Hate' ? extractDesecratedConqueredGrants(jewel) : null;
   const notableGrants = grants ? [...grants.notableGrants, ...grants.allGrants] : [];
-  const smallGrants = grants ? [...grants.smallGrants, ...grants.allGrants] : [];
   let treeNames: Map<string, PassiveNode> | undefined;
   for (const node of nodesInRadius) {
     // Deterministic conquest takes precedence over stale imported overrides.
@@ -112,16 +108,16 @@ export function buildPoe2TimelessNodeAnnotations(
       if (!isPoe2AttributeTravelSmall(node)) {
         map.set(node.id, {
           ...base, mode: 'replace', newNameEn: 'Tribute', newNameZh: '贡品', newNameZhTw: '貢禮',
-          ...localizedStats(['+5 to Tribute', ...smallGrants]),
+          ...localizedStats(['+5 to Tribute', ...grants.smallGrants, ...grants.allGrants]),
         });
         continue;
       }
-      bonus = ['+3 to Tribute', ...grants.attrGrants, ...smallGrants];
+      bonus = ['+3 to Tribute', ...grants.attrGrants, ...grants.allGrants];
     }
     const override = build.tree.nodeOverrides?.[node.id];
-    const stats = cleanPoe2OverrideStats(override?.stats);
-    if (stats.length) {
-      const name = override?.name?.trim() || node.name.en;
+    if (override && isPoe2NodeOverrideActiveForContext(node.id, override, context)) {
+      const stats = cleanPoe2OverrideStats(override.stats);
+      const name = override.name?.trim() || node.name.en;
       const known = lookupPoe2TimelessPassiveByName(name);
       if (!known) treeNames ??= new Map(Object.values(tree.nodes).map(n => [n.name.en.toLowerCase(), n]));
       const fromTree = treeNames?.get(name.toLowerCase());

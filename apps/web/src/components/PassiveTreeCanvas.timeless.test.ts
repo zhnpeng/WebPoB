@@ -90,7 +90,9 @@ it.each([false, true])('opens the focused picker from the tree and applies, undo
     },
   };
   registerTreeData(tree);
-  build.tree.allocatedNodeIds = [1, 2, 3];
+  build.tree.allocatedNodeIds = [1, 3];
+  build.tree.weaponSet1NodeIds = [2];
+  build.activeWeaponSet = 1;
   build.tree.socketedJewels = { 2: 'j' };
   build.items.j = {
     id: 'j', name: 'Heroic Tragedy', baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any', quality: 0,
@@ -138,7 +140,7 @@ it.each([false, true])('opens the focused picker from the tree and applies, undo
     if (!mobile) expect(panel.props.className).toContain('pointer-events-auto');
     const action = elements(panel).find(n => n.type === ConqueredNotableNotice);
     const notice = ConqueredNotableNotice(action.props);
-    expect(content(byId(notice, 'timeless-conquered-pending-badge'))).toBe('✦ 卡尔葛征服核心天赋（待指定）· 英雄的悲歌');
+    expect(content(byId(notice, 'timeless-conquered-pending-badge'))).toBe('✦ 卡古兰征服核心天赋（待指定）· 英雄的悲歌');
     expect(content(byId(notice, 'timeless-conquered-pending-hint'))).toContain('种子 100');
     expect(formatTimelessJewelLabel(action.props.ann, 'zh-TW')).toBe('英雄悲劇');
     const ks = summary.props.annotations.get(4);
@@ -147,18 +149,66 @@ it.each([false, true])('opens the focused picker from the tree and applies, undo
     else gesture(540, 2);
     expect(store.getState().build).toBe(build);
     expect(elements(modal()).filter(n => n.props?.['data-testid'] === 'poe2-conquered-option')).toHaveLength(37);
-    byId(modal(), 'poe2-conquered-search-input').props.onChange({ target: { value: 'Scorched Earth' } });
+    const search = (value: string) => byId(modal(), 'poe2-conquered-search-input').props.onChange({ target: { value } });
+    for (const name of ['Scorched Earth', '炽炎之地', '焦土']) {
+      search(name);
+      expect(content(byId(modal(), 'poe2-conquered-option'))).toContain('炽炎之地');
+    }
     const option = byId(modal(), 'poe2-conquered-option');
-    expect(content(option)).toContain('焦土');
     option.props.onClick();
     byId(modal(), 'poe2-conquered-apply-btn').props.onClick();
     const current = () => store.getState().build.tree.nodeOverrides?.[3];
-    expect(current()).toEqual({ name: 'Scorched Earth', stats: ['40% increased Fire Damage', '+15 to Intelligence'] });
-    expect(content(byId(modal(), 'poe2-conquered-node-select'))).toContain('勇者之心 → 焦土 ✓');
+    const medved = {
+      name: 'Scorched Earth', stats: ['40% increased Fire Damage', '+15 to Intelligence'],
+      conqueredBy: 'Heroic Tragedy:Medved:100:2',
+    };
+    expect(current()).toEqual(medved);
+    expect(content(byId(modal(), 'poe2-conquered-node-select'))).toContain('勇者之心 → 炽炎之地 ✓');
     store.getState().undo();
     expect(current()).toBeUndefined();
     store.getState().redo();
-    expect(current()?.name).toBe('Scorched Earth');
+    expect(current()).toEqual(medved);
+
+    const detail = () => byId(gesture(540), card);
+    const expectNative = () => {
+      expect(current()).toEqual(medved);
+      const native = detail();
+      expect(content(native)).toContain('勇者之心');
+      expect(content(native)).not.toMatch(/炽炎之地|Scorched Earth|原天赋|火焰伤害/);
+      expect(native.props.className).not.toContain('border-teal');
+      expect(elements(native).some(n => n.type === ConqueredNotableNotice)).toBe(false);
+    };
+    expect(content(detail())).toContain('炽炎之地');
+    store.getState().socketJewel(2, null);
+    expectNative();
+    store.getState().undo();
+    expect(content(detail())).toContain('炽炎之地');
+    store.getState().setBuildMeta({ activeWeaponSet: 2 });
+    expectNative();
+    store.getState().setBuildMeta({ activeWeaponSet: 1 });
+    expect(content(detail())).toContain('炽炎之地');
+
+    store.getState().socketJewel(2, {
+      ...build.items.j!, id: 'abyss', name: 'Undying Hate',
+      explicits: ['Glorifying the defilement of 79 souls in tribute to Amanamu'],
+    });
+    expect(current()).toEqual(medved);
+    expect(content(byId(modal(), 'poe2-conquered-node-select'))).toContain('勇者之心（待指定）');
+    expect(byId(modal(), 'poe2-conquered-clear-btn')).toBeUndefined();
+    expect(elements(detail()).find(n => n.type === ConqueredNotableNotice).props.ann.mode).toBe('conquered_pending');
+    search('黑暗门徒');
+    const abyss = byId(modal(), 'poe2-conquered-option');
+    expect(content(abyss)).toContain('黑暗狂信者');
+    abyss.props.onDoubleClick();
+    expect(current()).toEqual({
+      name: 'Disciple of Darkness', stats: ['20% increased Tribute'], conqueredBy: 'Undying Hate:Amanamu:79:2',
+    });
+    expect(content(detail())).toContain('黑暗狂信者');
+    store.getState().undo();
+    expect(current()).toEqual(medved);
+    expect(byId(modal(), 'poe2-conquered-clear-btn')).toBeUndefined();
+    store.getState().undo();
+    expect(content(detail())).toContain('炽炎之地');
     byId(modal(), 'poe2-conquered-clear-btn').props.onClick();
     expect(current()).toBeUndefined();
   } finally {

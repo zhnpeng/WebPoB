@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { createEmptyBuild, hydrateCompactTree, registerTimelessJewelData } from '@webpob/data';
 import { workshopSeedInput } from '../../components/poe2/Poe2JewelWorkshopModal';
 import {
+  formatPoe2ConqueredByKey, isPoe2NodeOverrideActiveForContext,
   lookupPoe2TimelessPassiveByName, localizePoe2TimelessStat, resolveActivePoe2TimelessContext,
 } from './poe2ConqueredNotables';
 
@@ -24,17 +25,30 @@ function timelessBuild(abyss = false) {
 }
 
 const official = JSON.parse(readFileSync(new URL('../../../public/data/poe2-timeless-jewels.json', import.meta.url), 'utf8'));
-type Row = { id: string; dn: string; dnZh: string; dnZhTw: string; sd: string[] };
+type Row = { id: string; dn: string; dnZh: string; dnZhTw: string; dnZhAliases?: string[]; sd: string[] };
 const rows = (Object.values(official.legionPassives) as Row[]).filter(row => /^(kalguur|abyss)_/.test(row.id));
 
 it.each([false, true])('matches official names and stats with metadata registered = %s', loaded => {
   registerTimelessJewelData('poe2', loaded ? official : null);
   try {
     expect(rows).toHaveLength(77);
+    const notables = rows.filter(row => row.id.includes('_notable'));
+    expect(notables).toHaveLength(67);
+    expect(notables.flatMap(row => row.dnZhAliases ?? [])).toHaveLength(59);
+    for (const [name, alias, en] of [
+      ['炽炎之地', '焦土', 'Scorched Earth'],
+      ['黑暗狂信者', '黑暗门徒', 'Disciple of Darkness'],
+      ['远古要塞', '远古坚堡', 'Ancient Bastion'],
+    ] as const) {
+      const canonical = lookupPoe2TimelessPassiveByName(name);
+      expect(canonical).toMatchObject({ en, zhCn: name, aliases: [alias] });
+      expect(lookupPoe2TimelessPassiveByName(alias)).toBe(canonical);
+    }
     for (const row of rows) {
-      for (const name of [row.dn.toUpperCase(), row.dnZh, row.dnZhTw]) {
+      for (const name of [row.dn.toUpperCase(), row.dnZh, row.dnZhTw, ...(row.dnZhAliases ?? [])]) {
         const passive = lookupPoe2TimelessPassiveByName(' ' + name + ' ')!;
         expect(passive).toMatchObject({ en: row.dn, zhCn: row.dnZh, zhTw: row.dnZhTw });
+        expect(passive.aliases).toEqual(row.dnZhAliases ?? []);
         if (row.dn !== 'Tribute') expect(passive).toMatchObject({ id: row.id, stats: row.sd });
       }
       for (const line of row.sd) {
@@ -48,6 +62,22 @@ it.each([false, true])('matches official names and stats with metadata registere
     }
     expect(lookupPoe2TimelessPassiveByName('Unknown')).toBeUndefined();
     expect(localizePoe2TimelessStat('+5 to [Tribute|Tribute]', 'zh-TW')).toBe('+5貢禮');
+  } finally {
+    registerTimelessJewelData('poe2', null);
+  }
+});
+
+it('merges additional catalog aliases with legacy spellings', () => {
+  const row = rows.find(row => row.id === 'abyss_notable_1')!;
+  registerTimelessJewelData('poe2', {
+    ...official,
+    legionPassives: { [row.id]: { ...row, dnZhAliases: ['旧译名'] } },
+  });
+  try {
+    const canonical = lookupPoe2TimelessPassiveByName('黑暗狂信者');
+    expect(canonical?.aliases).toEqual(['黑暗门徒', '旧译名']);
+    expect(lookupPoe2TimelessPassiveByName('旧译名')).toBe(canonical);
+    expect(lookupPoe2TimelessPassiveByName('黑暗门徒')).toBe(canonical);
   } finally {
     registerTimelessJewelData('poe2', null);
   }
@@ -85,5 +115,41 @@ it.each([
     expect(value).toBe(String(n));
     input.onBlur({ currentTarget: { value } });
     expect(value).toBe(String(Math.max(min, Math.min(max, n))));
+  }
+});
+
+it('requires a matching jewel, conqueror, seed, socket and covered Notable for a keyed replacement', () => {
+  const context = resolveActivePoe2TimelessContext(timelessBuild(), tree)!;
+  const key = formatPoe2ConqueredByKey(context.parsed, context.socketNodeId);
+  expect(key).toBe('Heroic Tragedy:Medved:100:38615');
+  const override = { name: 'Custom', stats: ['+1 to Strength'], conqueredBy: ` ${key.toUpperCase()} ` };
+  expect(isPoe2NodeOverrideActiveForContext(28267, override, context)).toBe(true);
+  expect(isPoe2NodeOverrideActiveForContext(28267, override, null)).toBe(false);
+  expect(isPoe2NodeOverrideActiveForContext(33722, override, context)).toBe(false);
+  expect(isPoe2NodeOverrideActiveForContext(28267, override, { ...context, notables: [] })).toBe(false);
+  for (const conqueredBy of ['Undying Hate:Medved:100:38615', 'Heroic Tragedy:Vorana:100:38615',
+    'Heroic Tragedy:Medved:200:38615', 'Heroic Tragedy:Medved:100:63132', 'Heroic Tragedy:Medved:0100:38615']) {
+    expect(isPoe2NodeOverrideActiveForContext(28267, { ...override, conqueredBy }, context)).toBe(false);
+  }
+  expect(isPoe2NodeOverrideActiveForContext(28267, undefined, context)).toBe(false);
+  expect(isPoe2NodeOverrideActiveForContext(28267, { ...override, stats: [' ', '{0}'] }, context)).toBe(false);
+});
+
+it.each([false, true])('restricts unkeyed exclusive names, aliases and exact stats to their jewel family (abyss = %s)', abyss => {
+  const context = resolveActivePoe2TimelessContext(timelessBuild(abyss), tree)!;
+  const other = resolveActivePoe2TimelessContext(timelessBuild(!abyss), tree)!;
+  for (const passive of context.candidates) {
+    const names = [passive.en, passive.zhCn, passive.zhTw, ...(passive.aliases ?? [])];
+    for (const override of [{ stats: passive.stats }, ...names.map(name => ({ name, stats: ['+1 to Strength'] }))]) {
+      expect(isPoe2NodeOverrideActiveForContext(28267, override, context)).toBe(true);
+      expect(isPoe2NodeOverrideActiveForContext(28267, override, other)).toBe(false);
+      expect(isPoe2NodeOverrideActiveForContext(28267, override, null)).toBe(false);
+      expect(isPoe2NodeOverrideActiveForContext(33722, override, context)).toBe(false);
+    }
+  }
+  for (const name of ['Abyssal Command', 'Clean Notable', 'Long Scrollable Override']) {
+    const custom = { name, stats: ['40% increased Fire Damage'] };
+    expect(isPoe2NodeOverrideActiveForContext(28267, custom, null)).toBe(true);
+    expect(isPoe2NodeOverrideActiveForContext(28267, custom, context)).toBe(true);
   }
 });

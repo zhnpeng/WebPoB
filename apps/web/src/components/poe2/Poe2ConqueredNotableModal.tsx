@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import {
-  cleanPoe2OverrideStats, conquerorZh, localizePoe2TimelessStat, lookupPoe2TimelessPassiveByName,
+  cleanPoe2OverrideStats, conquerorZh, formatPoe2ConqueredByKey, isPoe2NodeOverrideActiveForContext,
+  localizePoe2TimelessStat, lookupPoe2TimelessPassiveByName,
   poe2TimelessJewelLabel, type Poe2TimelessContext, type Poe2TimelessPassive,
 } from '../../utils/poe2/poe2ConqueredNotables';
 import { PlannerDialog } from '../PlannerDialog';
@@ -23,7 +24,11 @@ export function Poe2ConqueredNotableModal({ context, initialNodeId, onClose }: P
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState('');
   const nodeId = notables.find(node => node.id === focusId)?.id ?? notables[0]?.id;
-  const active = nodeId !== undefined ? build.tree.nodeOverrides?.[nodeId] : undefined;
+  const activeOverride = (id: number) => {
+    const override = build.tree.nodeOverrides?.[id];
+    return isPoe2NodeOverrideActiveForContext(id, override, context) ? override : undefined;
+  };
+  const active = nodeId !== undefined ? activeOverride(nodeId) : undefined;
   const text = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
   const leader = conquerorZh[parsed.conqueror]!;
   const label = (option: Poe2TimelessPassive) => text(option.zhCn, option.en, option.zhTw);
@@ -36,14 +41,16 @@ export function Poe2ConqueredNotableModal({ context, initialNodeId, onClose }: P
   const indexed = useMemo(() => candidates.map(option => {
     const cn = option.stats.map(s => localizePoe2TimelessStat(s, 'zh-CN'));
     const tw = option.stats.map(s => localizePoe2TimelessStat(s, 'zh-TW'));
-    const search = [option.en, option.zhCn, option.zhTw, ...option.stats, ...cn, ...tw].join(' ').toLowerCase();
+    const search = [option.en, option.zhCn, option.zhTw, ...(option.aliases ?? []), ...option.stats, ...cn, ...tw].join(' ').toLowerCase();
     return { option, search, cn, tw };
   }), [candidates]);
   const options = indexed.filter(entry => entry.search.includes(query.trim().toLowerCase()));
   const selected = options.find(entry => entry.option.id === chosen)?.option;
   const apply = (option: Poe2TimelessPassive) => {
     if (nodeId === undefined) return;
-    setPassiveNodeOverride(nodeId, { name: option.en, stats: option.stats });
+    setPassiveNodeOverride(nodeId, {
+      name: option.en, stats: option.stats, conqueredBy: formatPoe2ConqueredByKey(parsed, socketNodeId),
+    });
     setChosen('');
   };
   return <PlannerDialog testId="poe2-conquered-notable-modal" onClose={onClose}
@@ -58,10 +65,10 @@ export function Poe2ConqueredNotableModal({ context, initialNodeId, onClose }: P
           aria-label={text('征服核心天赋', 'Conquered Notable', '征服核心天賦')}
           onChange={event => { setFocusId(Number(event.target.value)); setChosen(''); setQuery(''); }}>
           {notables.map(node => {
-            const override = build.tree.nodeOverrides?.[node.id];
+            const override = activeOverride(node.id);
             const prefix = allocated.has(node.id) ? text('[已点亮] ', '[Allocated] ', '[已點亮] ') : '';
-            const suffix = cleanPoe2OverrideStats(override?.stats).length
-              ? ` → ${overrideName(override?.name)} ✓` : text('（待指定）', ' (Unassigned)', '（待指定）');
+            const suffix = override
+              ? ` → ${overrideName(override.name)} ✓` : text('（待指定）', ' (Unassigned)', '（待指定）');
             return <option key={node.id} value={node.id}>{prefix}{localizeText(node.name, locale)}{suffix}</option>;
           })}
         </select>

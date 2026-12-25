@@ -139,7 +139,9 @@ import {
   collectTimelessLutFilesForBuild,
   type TimelessNodeAnnotation,
 } from '../utils/timelessNodeTooltip';
-import { resolveActivePoe2TimelessContext, type Poe2TimelessContext } from '../utils/poe2/poe2ConqueredNotables';
+import {
+  isPoe2NodeOverrideActiveForContext, resolveActivePoe2TimelessContext, type Poe2TimelessContext,
+} from '../utils/poe2/poe2ConqueredNotables';
 import { buildPoe2TimelessNodeAnnotations } from '../utils/poe2/poe2TimelessNodeTooltip';
 import { plannerText } from './PlannerDialog';
 import {
@@ -354,7 +356,7 @@ export function ConqueredNotableNotice({ ann, locale, count, onOpen }: {
   const pending = ann.mode === 'conquered_pending';
   const kalguur = ann.jewelType === 'Heroic Tragedy';
   const jewel = formatTimelessJewelLabel(ann, locale);
-  const group = uiText(locale, kalguur ? '卡尔葛' : '深渊', kalguur ? 'Kalguur' : 'Abyssals', kalguur ? '卡爾葛' : '深淵');
+  const group = uiText(locale, kalguur ? '卡古兰' : '深渊', kalguur ? 'Kalguur' : 'Abyssals', kalguur ? '卡爾葛' : '深淵');
   return <div className="space-y-1">
     {pending && <>
       <div data-testid="timeless-conquered-pending-badge" className="rounded border border-dashed border-purple-400/70 bg-purple-500/15 px-2 py-1 font-semibold text-purple-200">
@@ -872,6 +874,14 @@ export function PassiveTreeCanvas() {
     }
     return { poe2Context: null, timelessAnnotations: buildTimelessNodeAnnotations(build, tree) };
   }, [build, tree, timelessDataTick]);
+
+  // Keep dormant assignments in the spec, but omit them from sprites, rings, search and tooltips.
+  const activeNodeOverrides = useMemo(() => {
+    const overrides = build.tree.nodeOverrides;
+    if (build.game !== 'poe2' || !overrides) return overrides;
+    return Object.fromEntries(Object.entries(overrides).filter(([id, override]) =>
+      isPoe2NodeOverrideActiveForContext(Number(id), override, poe2Context)));
+  }, [build.game, build.tree.nodeOverrides, poe2Context]);
 
   const isConqueredNotable = (id: number) => {
     const ann = timelessAnnotations.get(id);
@@ -1826,7 +1836,7 @@ export function PassiveTreeCanvas() {
   const searchIndex = useMemo(() => {
     void treeRevision;
     return buildPassiveSearchIndex(visibleNodes, locale, {
-      nodeOverrides: build.tree.nodeOverrides,
+      nodeOverrides: activeNodeOverrides,
       attributeOverrides: build.tree.attributeOverrides,
       masteryEffects: build.tree.masteryEffects,
       resolveOverrideNames: (override) => [
@@ -1838,7 +1848,7 @@ export function PassiveTreeCanvas() {
     visibleNodes,
     treeRevision,
     locale,
-    build.tree.nodeOverrides,
+    activeNodeOverrides,
     build.tree.attributeOverrides,
     build.tree.masteryEffects,
   ]);
@@ -1959,7 +1969,7 @@ export function PassiveTreeCanvas() {
     };
     for (const node of allocatedNodes) {
       const choice = build.tree.attributeOverrides?.[node.id];
-      if (choice && isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id]) {
+      if (choice && isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !activeNodeOverrides?.[node.id]) {
         for (const stat of formatPoe2ChosenAttributeDisplay(node, choice, locale).stats) addLine(stat, true);
         continue;
       }
@@ -1997,7 +2007,7 @@ export function PassiveTreeCanvas() {
   }, [
     allocatedTreeSet,
     build.tree.attributeOverrides,
-    build.tree.nodeOverrides,
+    activeNodeOverrides,
     timelessAnnotations,
     visibleNodeMap,
     tree.nodes,
@@ -2693,7 +2703,7 @@ export function PassiveTreeCanvas() {
         // Keep the lit frontier legible at overview zoom, including alternate class starts.
         const useOfficialSprites = isOfficialFull && (shouldRenderNodeSpritesAtZoom(node.kind, r, camera.zoom) ||
           (visualState === 'canAllocate' && r * camera.zoom >= 2.2));
-        const chosenAttr = timelessAnn?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id] && attributeNodeIds.has(node.id)
+        const chosenAttr = timelessAnn?.mode !== 'replace' && !activeNodeOverrides?.[node.id] && attributeNodeIds.has(node.id)
           ? build.tree.attributeOverrides?.[node.id] : undefined;
         const spritePlan = useOfficialSprites
           ? resolveNodeSpriteDrawPlan({
@@ -2701,7 +2711,7 @@ export function PassiveTreeCanvas() {
               treeVersion: tree.version,
               replaced: build.game === 'poe2' && timelessAnn
                 ? timelessAnn.mode === 'replace'
-                : timelessAnn?.mode === 'replace' || Boolean(build.tree.nodeOverrides?.[node.id]),
+                : timelessAnn?.mode === 'replace' || Boolean(activeNodeOverrides?.[node.id]),
               node,
               attributeChoice: chosenAttr,
               selectedVariantEffectId: node.isQuestReward && isAllocatedNode ? build.tree.masteryEffects[node.id] : undefined,
@@ -3019,10 +3029,10 @@ export function PassiveTreeCanvas() {
           ctx.lineWidth = Math.max(1.5, 0.9 * invZoom);
           ctx.stroke();
         }
-        if ((build.game === 'poe1' || !timelessAnn) && build.tree.nodeOverrides?.[node.id]) {
+        if ((build.game === 'poe1' || !timelessAnn) && activeNodeOverrides?.[node.id]) {
           ctx.beginPath();
           ctx.arc(node.x, node.y, visualRadius + 12 * (isOfficialFull ? 2 : 1), 0, Math.PI * 2);
-          ctx.strokeStyle = /Runegraft/.test(build.tree.nodeOverrides[node.id]!.name ?? '') ? '#c084fc' : '#2dd4bf';
+          ctx.strokeStyle = /Runegraft/.test(activeNodeOverrides[node.id]!.name ?? '') ? '#c084fc' : '#2dd4bf';
           ctx.lineWidth = Math.max(4, 2 * invZoom);
           ctx.stroke();
         }
@@ -3299,7 +3309,7 @@ export function PassiveTreeCanvas() {
     build.ascendancyId,
     build.secondaryAscendancyId,
     build.items,
-    build.tree.nodeOverrides,
+    activeNodeOverrides,
     build.tree.attributeOverrides,
     build.activeWeaponSet,
     build.tree.masteryEffects,
@@ -3622,7 +3632,7 @@ export function PassiveTreeCanvas() {
           return;
         }
         const isAllocated = sharedSet.has(clickedId) || set1Set.has(clickedId) || set2Set.has(clickedId) || set3Set.has(clickedId);
-        const isSelectableAttr = isPoe2SelectableAttributeNode(clickedNode, build.game) && timelessAnnotations.get(clickedId)?.mode !== 'replace' && !build.tree.nodeOverrides?.[clickedId];
+        const isSelectableAttr = isPoe2SelectableAttributeNode(clickedNode, build.game) && timelessAnnotations.get(clickedId)?.mode !== 'replace' && !activeNodeOverrides?.[clickedId];
         const isPoe2VariantChoice = build.game === 'poe2' && Boolean(clickedNode?.variantEffects?.length);
         if (isWeaponSetShortcut) {
           const previousMode = useWebPobStore.getState().treePaintMode;
@@ -3767,7 +3777,7 @@ export function PassiveTreeCanvas() {
       setChoiceModalNodeId(null);
     }
   }, [choiceModalNodeId, activeChoiceModalNode]);
-  const effectiveAttributeChoice = (node: PassiveNode) => isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[node.id]
+  const effectiveAttributeChoice = (node: PassiveNode) => isPoe2SelectableAttributeNode(node, build.game) && timelessAnnotations.get(node.id)?.mode !== 'replace' && !activeNodeOverrides?.[node.id]
     ? build.tree.attributeOverrides?.[node.id] : undefined;
 
   const formatTimelessStats = (ann: TimelessNodeAnnotation) => formatPassiveEffectStats(ann, locale, build.game);
@@ -3784,7 +3794,7 @@ export function PassiveTreeCanvas() {
     const timelessAnn = timelessAnnotations.get(node.id);
     const isTimelessReplace = timelessAnn?.mode === 'replace';
     const override = !isTimelessReplace && timelessAnn?.mode !== 'conquered_pending'
-      ? build.tree.nodeOverrides?.[node.id] : undefined;
+      ? activeNodeOverrides?.[node.id] : undefined;
     const chosenAttr = effectiveAttributeChoice(node);
     const attributeDisplay = chosenAttr ? formatPoe2ChosenAttributeDisplay(node, chosenAttr, locale) : undefined;
     const selectedVariant =
@@ -3829,7 +3839,7 @@ export function PassiveTreeCanvas() {
       setTooltipHeight(measured);
     }
     setTooltipOverflowing(el.scrollHeight > el.clientHeight + 1);
-  }, [hoveredNodeId, timelessAnnotations, hoveredPower, locale, build.tree.nodeOverrides, build.tree.attributeOverrides, build.tree.masteryEffects]);
+  }, [hoveredNodeId, timelessAnnotations, hoveredPower, locale, activeNodeOverrides, build.tree.attributeOverrides, build.tree.masteryEffects]);
 
   useEffect(() => {
     return () => {
@@ -5998,7 +6008,7 @@ export function PassiveTreeCanvas() {
       })()}
 
       {/* Mobile Tap Node Detail Card (shares effective override + Timeless Jewel resolution with Desktop) */}
-      {attrModalNode && isPoe2SelectableAttributeNode(attrModalNode, build.game) && timelessAnnotations.get(attrModalNode.id)?.mode !== 'replace' && !build.tree.nodeOverrides?.[attrModalNode.id] && (
+      {attrModalNode && isPoe2SelectableAttributeNode(attrModalNode, build.game) && timelessAnnotations.get(attrModalNode.id)?.mode !== 'replace' && !activeNodeOverrides?.[attrModalNode.id] && (
         <div className="fixed inset-0 z-50 hidden md:flex items-center justify-center bg-black/65 p-4" onClick={() => setAttrModalNodeId(null)}>
           <div role="dialog" aria-modal="true" aria-labelledby="poe2-attribute-picker-title" data-testid="poe2-attribute-picker-modal" className="w-full max-w-sm rounded-lg border border-amber-500/40 bg-[#10141f] p-4 shadow-2xl" onClick={event => event.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between gap-3">
