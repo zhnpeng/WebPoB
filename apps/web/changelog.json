@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.9.78",
+    "date": "2026-12-25",
+    "notes": {
+      "zh-CN": [
+        "优化 PoE 2 角色导入、天赋分支识别与配置项：当主副武器组或多件已穿戴装备赋予同一装备技能时，角色导入会自动按等级与武器组保留关联辅助宝石（仅在不同装备技能重名时提示冲突）；天赋树导入「求道者」时优先采用明确分配的战士或女巫起点选项，并保留旧版分享码兼容；配置页新增祈求者「不羁化身」无缚状态开关（开启后提供 50% 总增元素伤害并使所有击中伤害参与元素异常状态）以及追猎者「酸蚀药剂」转化的中毒层数输入。",
+        "完善 PoE 2 陷阱孔位、维里西姆底材、腰带镶嵌与装备子插槽市集搜索：全部 22 种陷阱底材现支持最多 4 个镶嵌插槽（工匠石上限 2 孔、双倍腐化可达 4 孔）；将「符文师匠磨难外衣」更名为「符文师匠清算外衣」（保留旧版名称与分享码兼容）并新增 21 件符文／符文师匠维里西姆底材；盾牌变体「夜临」腰带现严格匹配通用盾牌镶嵌池与效果倍率；武器、戒指、手套与项链上的珠宝子插槽支持直接按珠宝分类发起市集搜索且不会误卸副手盾牌，同时修复未穿戴英文圆盾的市集护甲词缀匹配。",
+        "提升 PoE 2 伤害、技能费用、触发与异常状态计算准确度：处于招架减益下的敌人无法闪避攻击（命中率 100%）；无实体宝石的多等级装备赋予技能现可正确享受匹配的技能等级加成，无基础费用的原生触发技能在开启「大法师」时保持零魔力消耗，战弩弹药技能保留发射魔力消耗；「活体闪电 I / II」在被辅助技能造成闪电击中伤害并可触发时将「活体电球」计入完整 DPS；「低容忍」等针对未中毒目标的加成现仅在敌人未中毒（中毒层数为 0）时生效；校准追猎者五种药剂技能（使用独立攻击速度且不吃徒手加成、「酸蚀药剂」毒云按转化中毒层数放大伤害与范围、「爆裂药剂」新增微型药瓶分段、「流血药剂」仅对自身流血生效加剧），并修正双持双击技能、主副手异构双持「开膛破肚」连击伤害、固定间隔技能（「裂界斩」沙暴段、「蝠翼迷雾」、「伏特障壁」及沙盘分段）、「极速腐化」持续时间扣减以及无视抗性时的穿透明细展示。",
+        "完善 PoE 2 防御阈值、装备诅咒、传奇机制与 1.0.1 技能数据：「异灵之体」现基于置为 1 前的最大生命计算基础晕眩阈值与元素异常阈值，并将能量护盾（或开启「不屈意志」时的魔力）百分比加成合并后再取整；装备击中／格挡施加诅咒与自施诅咒词缀（如「懦夫的遗物」赋予的绝望）现可准确套用默认或指定等级数值；补齐「璀璨悲痛」照亮范围转点燃幅度与纯点燃光环、「黑炎」凋零火焰击中易伤、「努葛玛呼之选」护符怒火获取条件以及按已分配核心天赋数加成的完整 DPS 节点预览；同步「暗影幻象」、「女王冲锋」、「熔岩猛击」、「火山裂缝」、「星裔猛攻」、「精简弹药」、「寒冬之咬」与「鲜血摇篮」等 1.0.1 数据。"
+      ],
+      "zh-TW": [
+        "最佳化 PoE 2 角色匯入、天賦分支識別與設定項：當主副武器組或多件已穿戴裝備賦予同一裝備技能時，角色匯入會自動依等級與武器組保留串連輔助寶石（僅在不同裝備技能同名時提示衝突）；天賦樹匯入「尋路者」時優先採用明確配置的戰士或女巫起點選項，並保留舊版分享碼相容；設定頁新增祈求者「無縛化身」無縛狀態開關（開啟後提供 50% 更多元素傷害並使所有擊中傷害貢獻元素異常狀態）以及追獵者「酸性調合」轉化的中毒層數輸入。",
+        "完善 PoE 2 陷阱插槽、維里西姆基底、腰帶鑲嵌與裝備子插槽市集搜尋：全部 22 種陷阱基底現支援最多 4 個鑲嵌插槽（工匠石上限 2 孔、雙倍腐化可達 4 孔）；將「符煉苦難外衣」更名為「符煉制裁者外衣」（保留舊版名稱與分享碼相容）並新增 21 件符鑄／符煉維里西姆基底；盾牌變體「夜惡降臨」腰帶現嚴格匹配通用盾牌鑲嵌池與效果倍率；武器、戒指、手套與護身符上的珠寶子插槽支援直接依珠寶分類發起市集搜尋且不會誤卸副手盾牌，同時修正未穿戴英文圓盾的市集護甲詞綴匹配。",
+        "提升 PoE 2 傷害、技能消耗、觸發與異常狀態計算準確度：處於招架減益下的敵人無法閃避攻擊（命中率 100%）；無實體寶石的多等級裝備賦予技能現可正確套用相符的技能等級加成，無基礎消耗的原生觸發技能在開啟「大法師」時維持零魔力消耗，十字弓彈藥技能保留發射魔力消耗；「活體閃電 I / II」在被輔助技能造成閃電擊中傷害且可觸發時會將「活體電球」計入完整 DPS；「低容忍」等針對未中毒目標的加成現僅在敵人未中毒（中毒層數為 0）時生效；校準追獵者五種調合技能（使用獨立攻擊速度且不套用徒手加成、「酸性調合」毒雲依轉化中毒層數放大傷害與範圍、「爆炸調合」新增微型藥瓶分段、「流血調合」僅對自身流血套用加劇），並修正雙持雙擊技能、主副手異構雙持「破膛一擊」連擊傷害、固定間隔技能（「滅世天切」沙暴段、「蝠翼迷霧」、「伏特障壁」及沙盤分段）、「極速苦痛」持續時間扣減以及無視抗性時的穿透明細顯示。",
+        "完善 PoE 2 防禦門檻、裝備詛咒、傳奇機制與 1.0.1 技能資料：「異靈之體」現依變為 1 前的最大生命計算基礎暈眩門檻與元素異常門檻，並將能量護盾（或開啟「不屈意志」時的魔力）百分比加成合併後再取整；裝備擊中／格擋施加詛咒與自身受詛咒詞綴（如「懦夫的遺產」賦予的絕望）現可準確套用預設或指定等級數值；補齊「璀璨哀慟」照亮範圍轉點燃幅度與純點燃光環、「黑炎」凋零火焰擊中易傷、「努葛瑪呼之選」護符盛怒獲取條件以及依已配置核心天賦數加成的完整 DPS 節點預覽；同步「暗影幻象」、「女王出巡」、「熔岩猛擊」、「火山裂縫」、「星裔猛攻」、「精簡彈藥」、「寒冬之咬」與「鮮血搖籃」等 1.0.1 資料。"
+      ],
+      "en": [
+        "Improved PoE 2 character import, passive choice loading, and Configuration controls: character import now preserves linked support gems by level and weapon set when multiple equipped items grant the same item skill (only flagging ambiguity when distinct skills share a name); passive tree import prioritizes explicit choice allocations on Path Seeker across Warrior and Sorceress starting paths while retaining legacy share-code compatibility; Configuration now includes controls for Invoker's Unbound Avatar state (50% more Elemental Damage and all hit damage contributing to Elemental Ailments while Unbound) and Pathfinder's Acidic Concoction converted poison stacks.",
+        "Updated PoE 2 Trap sockets, Verisium bases, Darkness Enthroned augments, and sub-socket Jewel trade search: all 22 Trap bases now support up to 4 augment sockets (2 from Artificer's Orb, up to 4 with double corruption); renamed Runemastered Torment Jacket to Runemastered Reckoner Jacket with backward-compatible import aliases and added 21 Runeforged and Runemastered Verisium bases; the Shield variant of Darkness Enthroned now applies the general-shield augment pool and effect multiplier accurately; weapon, ring, glove, and amulet jewel sub-sockets now search directly under the Jewel trade category while keeping off-hand shields equipped, and unequipped English Targes now include local armour modifiers in trade searches.",
+        "Refined PoE 2 offence, skill cost, trigger, and ailment calculations: Parried enemies can no longer evade attacks (100% hit chance); multi-level item-granted skills without a skill gem now scale with matching skill level modifiers, native triggered skills without a base cost remain free with Archmage active, and crossbow bolt skills retain their firing mana cost; Living Lightning I and II now add Living Bolt to Full DPS when the supported skill deals Lightning hit damage and can trigger; Low Tolerance and other unpoisoned-target modifiers now apply only while the enemy is not Poisoned (0 stacks); updated all five Pathfinder Concoction skills (own attack time without unarmed bonuses, converted poison scaling on Acidic Concoction's Gas Cloud, Explosive Concoction's Mini Flasks, and skill-local aggravated bleeding on Bleeding Concoction), dual-wield double-hit flags, asymmetric dual-wield Eviscerate burst damage, fixed-interval skills (Worldcutter Sand-Enhanced, Batwing Brume, Voltaic Barrier, and Sand Disks), Swift Affliction duration penalties, and resistance breakdown steps when enemy resistance is ignored.",
+        "Completed PoE 2 defence threshold, item curse, unique, and 1.0.1 skill data updates: Chaos Inoculation now derives base Stun and Elemental Ailment Thresholds from pre-CI maximum Life and sums percentage Energy Shield (or Mana with Indomitable Will) threshold bonuses before rounding; item-applied Curses on Hit/Block and self-curse modifiers (such as Despair from Coward's Legacy) now apply default or levelled curse values; completed Radiant Grief Light Radius scaling and pure-Ignite Radiance, Blackflame Withered Fire hit scaling, Ngamahu's Chosen Rage gain, and per-Allocated-Notable scaling in Full DPS node previews; updated 1.0.1 stats for Shadow Illusion, Queen's Procession, Molten Crash, Volcanic Fissure, Starborn Onslaught, Streamlined Rounds, Winter's Bite, and Cradle of Blood."
+      ]
+    }
+  },
+  {
     "version": "0.9.77",
     "date": "2026-12-25",
     "notes": {

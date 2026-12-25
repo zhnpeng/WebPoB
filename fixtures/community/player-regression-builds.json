@@ -317,7 +317,7 @@
         "spirit": 157,
         "effectiveHitPool": 1480,
         "maxPhysHitTaken": 1456,
-        "totalDps": 27474.5,
+        "totalDps": 22323.03,
         "fullDps": 0,
         "lifeLeechRate": 0
       }
@@ -346,7 +346,7 @@
         "spirit": 205,
         "effectiveHitPool": 2284,
         "maxPhysHitTaken": 1744,
-        "totalDps": 20720.87,
+        "totalDps": 17365.74,
         "fullDps": 0,
         "lifeLeechRate": 12.65
       }
@@ -375,7 +375,7 @@
         "spirit": 205,
         "effectiveHitPool": 2284,
         "maxPhysHitTaken": 1744,
-        "totalDps": 21662.69,
+        "totalDps": 18162.26,
         "fullDps": 0,
         "lifeLeechRate": 13.4
       }
@@ -433,7 +433,7 @@
         "spirit": 143,
         "effectiveHitPool": 7240,
         "maxPhysHitTaken": 2565,
-        "totalDps": 12305.05,
+        "totalDps": 12154.57,
         "fullDps": 0,
         "lifeLeechRate": 0
       }
@@ -636,8 +636,8 @@
         "spirit": 204,
         "effectiveHitPool": 14572,
         "maxPhysHitTaken": 2487,
-        "totalDps": 74329.39,
-        "fullDps": 74420.68,
+        "totalDps": 56908.44,
+        "fullDps": 56999.73,
         "lifeLeechRate": 0
       }
     },
@@ -665,8 +665,8 @@
         "spirit": 204,
         "effectiveHitPool": 21206,
         "maxPhysHitTaken": 3265,
-        "totalDps": 81762.32,
-        "fullDps": 81853.61,
+        "totalDps": 62599.28,
+        "fullDps": 62690.57,
         "lifeLeechRate": 0
       }
     },
@@ -723,8 +723,8 @@
         "spirit": 204,
         "effectiveHitPool": 19784,
         "maxPhysHitTaken": 3277,
-        "totalDps": 76783.73,
-        "fullDps": 76875.02,
+        "totalDps": 58787.54,
+        "fullDps": 58878.83,
         "lifeLeechRate": 0
       }
     },
@@ -752,8 +752,8 @@
         "spirit": 204,
         "effectiveHitPool": 22114,
         "maxPhysHitTaken": 3320,
-        "totalDps": 256512.13,
-        "fullDps": 262533.45,
+        "totalDps": 196392.1,
+        "fullDps": 202413.42,
         "lifeLeechRate": 0
       }
     },
@@ -781,8 +781,8 @@
         "spirit": 204,
         "effectiveHitPool": 25098,
         "maxPhysHitTaken": 3352,
-        "totalDps": 295013.65,
-        "fullDps": 314247.14,
+        "totalDps": 230880.25,
+        "fullDps": 250113.74,
         "lifeLeechRate": 0
       }
     },
@@ -866,9 +866,9 @@
         "mana": 303,
         "energyShield": 68,
         "spirit": 160,
-        "effectiveHitPool": 1609,
+        "effectiveHitPool": 1571,
         "maxPhysHitTaken": 1413,
-        "totalDps": 11023.74,
+        "totalDps": 157482.8,
         "fullDps": 0,
         "lifeLeechRate": 0
       }
@@ -955,8 +955,8 @@
         "spirit": 214,
         "effectiveHitPool": 28681,
         "maxPhysHitTaken": 3581,
-        "totalDps": 362258.04,
-        "fullDps": 362258.04,
+        "totalDps": 286259.85,
+        "fullDps": 286259.85,
         "lifeLeechRate": 0
       }
     }

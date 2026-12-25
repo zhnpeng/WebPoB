@@ -188,7 +188,11 @@ for _, key in ipairs(fields) do
   if key == 'PhysicalMin' or key == 'PhysicalMax' or key == 'LightningMin' or key == 'LightningMax'
     or key == 'ColdMin' or key == 'ColdMax' or key == 'FireMin' or key == 'FireMax'
     or key == 'ChaosMin' or key == 'ChaosMax' then src = componentOutput end
-  pairsOut[#pairsOut + 1] = string.format('"%s": %.6f', key, num(src[key]))
+  local val = src[key]
+  if key == 'TotalPoisonDPS' and (val == nil or val == 0) and src.PoisonDPS ~= nil then
+    val = src.PoisonDPS
+  end
+  pairsOut[#pairsOut + 1] = string.format('"%s": %.6f', key, num(val))
 end
 
 -- Optional defence and attack probes are absent in older PoB versions.

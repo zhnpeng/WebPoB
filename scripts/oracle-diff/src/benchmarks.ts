@@ -9598,7 +9598,7 @@ Targets can be affected by +1 of your Poisons at the same time"/></ConfigSet></C
   <Notes/>
 </PathOfBuilding2>`,
   },
-  ...acidicConcoctionBenchmarks.map(bench => bench.id.startsWith('poe2_v1_acidic_concoction_gas_cloud_')
+  ...acidicConcoctionBenchmarks.map(bench => bench.id.startsWith('poe2_v1_acidic_concoction_')
     ? { ...bench, xml: bench.xml.replace('nodes="50459,', `nodes="50459,${campaignNodes},`) } : bench),
   ...poe2MechanismBenchmarks(),
   ...toxicQuiverBenchmarks,
@@ -10365,7 +10365,7 @@ Inflict Fire Exposure on Hit"/>
   },
   {
     id: 'poe2_v0974_issue60_low_tolerance_additive_at_1_stack',
-    title: 'PoE 2 1.0.1 (Issue #60) — Low Tolerance (42959) adds +60% into AilmentMagnitude INC pool when enemy PoisonStacks <= 1',
+    title: 'PoE 2 v0.28.0 (#3059) — Low Tolerance (42959) disables when enemy PoisonStacks = 1 (enemy is Poisoned)',
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
@@ -10838,6 +10838,207 @@ Implicits: 1
     <Input name="enemyArmour" number="0"/>
     <Input name="enemyLightningResist" number="0"/>
     <Input name="customMods" string="Your Hits can't be Evaded
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0280_low_tolerance_additive_at_0_stacks',
+    title: 'PoE 2 v0.28.0 (#3059) — Low Tolerance (42959) adds +60% into AilmentMagnitude INC pool when enemy PoisonStacks = 0 (not Poisoned)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,56651,38143,43746,16460,24825,29479,50469,32701,26598,14658,22517,59644,42959,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem nameSpec="Poisonburst Arrow" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Bow
+Shortbow
+Implicits: 0
+Adds 100 to 100 Physical Damage
+100% chance to Poison on Hit
+100% increased Magnitude of Poison you inflict
+Targets can be affected by +3 of your Poisons at the same time
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="None"/>
+    <Input name="multiplierPoisonOnEnemy" number="0"/>
+    <Input name="customMods" string="Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0280_parry_cannot_evade',
+    title: 'PoE 2 v0.28.0 (#3060) — Parry Debuff makes attacks against Parried enemies non-evadable (100% HitChance vs 1000 Evasion)',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="6" classInternalId="6" ascendClassId="0" nodes="47175,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem skillId="Melee1HMacePlayer" nameSpec="Mace Strike" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemParry" skillId="ParryPlayer" nameSpec="Parry" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Mace
+Wooden Club
+Implicits: 0
+Adds 100 to 100 Physical Damage
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Leather Buckler
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="parryActive" boolean="true"/>
+    <Input name="enemyEvasion" number="1000"/>
+    <Input name="enemyArmour" number="0"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0280_item_granted_fireball_level_scaling',
+    title: 'PoE 2 v0.28.0 (#3048) — Item-granted Lv19 Fireball on Ring scales to Lv22 with +3 Spell Skills while ignoring +1 Cold Skills',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="11" classInternalId="11" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill slot="Ring 1" source="Item:1:Test Ring, Gold Ring" enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem skillId="FireballPlayer" nameSpec="Fireball" level="19" quality="0" fromItem="true" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Ring
+Gold Ring
+Implicits: 1
+Grants Skill: Level 19 Fireball
++3 to Level of all Spell Skills
++1 to Level of all Cold Skills
++200 to Intelligence
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Ring 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="customMods" string="Never deal Critical Hits
+Cannot Ignite"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0280_geyser_archmage_free_cost',
+    title: 'PoE 2 v0.28.0 (#3047) — Native no-cost-table Geyser gains Archmage extra Lightning damage while remaining at 0 ManaCost',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="11" classInternalId="11" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem skillId="GeyserPlayer" nameSpec="Geyser" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemArchmage" skillId="ArchmagePlayer" nameSpec="Archmage" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Ring
+Gold Ring
+Implicits: 0
++500 to maximum Mana
++200 to Spirit
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Ring 1" itemId="1"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="customMods" string="Never deal Critical Hits
+Cannot Ignite"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0280_acidic_concoction_poisons_converted_2',
+    title: 'PoE 2 v0.28.0 (#3036) — Pathfinder Acidic Concoction Gas Cloud scales 1.6x DPS with 2 Poisons Converted',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="Pathfinder" bandit="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="2" nodes="50459,${campaignNodes},1583,49503,57141"><Overrides><VariantOverride nodeId="57141" effectId="58379"/></Overrides></Spec></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill source="Tree:57141" enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem skillId="AcidicConcoctionPlayer" nameSpec="Acidic Concoction" level="20" quality="0" statSetIndex="2" statSetIndexCalcs="2" enabled="true">
+      <StatSetIndex grantedEffect="AcidicConcoctionPlayer" index="2"/><StatSetCalcsIndex grantedEffect="AcidicConcoctionPlayer" index="2"/>
+    </Gem>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="multiplierPoisonsConverted" number="2"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0280_living_lightning_bolt_full_dps',
+    title: 'PoE 2 v0.28.0 (#3050) — Fireball with added Lightning damage + Living Lightning II contributes Living Bolt to FullDPS',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="11" classInternalId="11" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SupportGemLivingLightningTwo" skillId="SupportLivingLightningPlayerTwo" nameSpec="Living Lightning II" level="1" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="customMods" string="Adds 10 to 20 Lightning Damage to Spells
+Never deal Critical Hits"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_v0280_invoker_unbound_avatar',
+    title: 'PoE 2 v0.28.0 (#2983) — Monk Invoker Unbound Avatar (64031) with Unbound enabled grants 50% more Elemental Damage and cross-elemental Ignite on Comet',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Monk" ascendClassName="Invoker" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" classInternalId="4" ascendClassId="2" nodes="44683,9994,17268,7621,55611,64031,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemComet" skillId="CometPlayer" nameSpec="Comet" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill source="Tree:64031" enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem skillId="UnboundAvatarPlayer" nameSpec="Unbound Avatar" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="Unbound" boolean="true"/>
+    <Input name="customMods" string="100% chance to Ignite
 Never deal Critical Hits"/>
   </ConfigSet></Config>
 </PathOfBuilding2>`,
