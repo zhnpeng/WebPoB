@@ -11,9 +11,9 @@ import {
   type BaseItemStatsEntry,
   type CraftModFamily,
   type CraftModKind,
-  type CraftModPoolId,
   type CraftModTier,
 } from '@webpob/data';
+import { explicitResistanceMagnitude } from '@webpob/craft';
 import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
@@ -29,7 +29,11 @@ import {
   getBaseSubtypeKey,
   getBaseSubtypeLabel,
   getCatalystLabel,
-  getCatalystScaleForTags,
+  matchesWorkbenchPool,
+  workbenchAffixScale,
+  workbenchCatalystCap,
+  POE2_WORKBENCH_CATALYSTS,
+  type WorkbenchPool,
   getCraftCategoryForSlot,
   getCraftPoolLabel,
   getDefaultSlotsForBase,
@@ -78,12 +82,13 @@ export interface RareWorkbenchPanelProps {
 }
 
 type Picker = { kind: CraftModKind; index: number };
-type Pool = CraftModPoolId | 'all';
-const poolColors: Record<CraftModPoolId, string> = {
+type Pool = WorkbenchPool | 'all';
+const poolColors: Record<WorkbenchPool, string> = {
   base: 'text-zinc-400 border-zinc-600/40',
   bloodmarked: 'text-red-300 border-red-400/40',
   abyss: 'text-purple-300 border-purple-400/40',
   breach: 'text-fuchsia-300 border-fuchsia-400/40',
+  alloy: 'text-amber-300 border-amber-400/40',
   essence: 'text-cyan-300 border-cyan-400/40',
   crafted: 'text-teal-300 border-teal-400/40',
   influence: 'text-rose-300 border-rose-400/40',
@@ -165,7 +170,8 @@ export function RareWorkbenchPanel({
   const lastHandledRequest = useRef<number | null>(null);
   const context = useRef(`${build.game}:${selectedSlot}`);
   const hydratedDefaultKey = useRef('');
-  const showCatalyst = isCatalystSlot(selectedSlot);
+  const showCatalyst = isCatalystSlot(selectedSlot, build.game);
+  const catalysts = build.game === 'poe2' ? POE2_WORKBENCH_CATALYSTS : WORKBENCH_CATALYSTS;
   const explicitPools = getExplicitPoolsForGame(build.game);
   const labelBase = (name: string) => resolveLocalizedBaseName(name, locale, build.game);
   const slotBases = useMemo(
@@ -450,6 +456,7 @@ export function RareWorkbenchPanel({
     if (!craftOpen || !effectiveBase) return null;
     return buildCraftedRareItem({
       id: '__craft_preview__',
+      game: build.game,
       baseName: effectiveBase.name,
       baseEntry: effectiveBase.entry,
       slot: selectedSlot,
@@ -472,7 +479,9 @@ export function RareWorkbenchPanel({
       importedLocalStatsPrecomputed: draft.importedLocalStatsPrecomputed,
       importedLocalState: draft.importedLocalState,
     });
-  }, [craftOpen, effectiveBase, selectedSlot, draft, showCatalyst]);
+  }, [craftOpen, effectiveBase, selectedSlot, draft, showCatalyst, build.game]);
+  const catalystCap = workbenchCatalystCap(build.game, craftedDraftItem?.implicits ?? [], craftedDraftItem?.explicits ?? []);
+  const resistanceMagnitude = build.game === 'poe2' ? explicitResistanceMagnitude(craftedDraftItem?.explicits ?? []) : 0;
   const targetSlot = craftedDraftItem ? resolveSceptreEquipSlot(build, craftedDraftItem, selectedSlot) : selectedSlot;
   const slotError = craftedDraftItem && isPoe2Sceptre(build.game, craftedDraftItem.baseName)
     ? validatePoe2OffHandSlot(build, craftedDraftItem, targetSlot, locale).reason : undefined;
@@ -592,7 +601,7 @@ export function RareWorkbenchPanel({
     localizeWorkbenchPreview(tier.template, locale, build.game, tier.id, 50);
   const rangePreview = (tier: CraftModTier) => localizeWorkbenchPreview(tier.template, locale, build.game, tier.id);
   const poolLabel = (pool: Pool) => getCraftPoolLabel(pool, locale, build.game);
-  const poolBadge = (pool: CraftModPoolId) => (
+  const poolBadge = (pool: WorkbenchPool) => (
     <span className={`rounded border px-1 py-0.5 text-[9px] ${poolColors[pool]}`}>
       {poolLabel(pool)}
     </span>
@@ -640,7 +649,7 @@ export function RareWorkbenchPanel({
     const query = search.trim().toLocaleLowerCase();
     const visible = valid.filter(
       (family) =>
-        (pool === 'all' || family.pool === pool) &&
+        matchesWorkbenchPool(family.pool, pool) &&
         (!query ||
           `${rangePreview(family.tiers[0]!)} ${preview(family.tiers[0]!)} ${family.tiers.map((tier) => tier.template).join(' ')} ${family.group}`
             .toLocaleLowerCase()
@@ -664,7 +673,7 @@ export function RareWorkbenchPanel({
               onClick={() => setPool(kind, index, id)}
               className={`${buttonClass} ${pool === id ? 'text-yellow-200 border-yellow-400/70' : 'text-zinc-400'}`}
             >
-              {poolLabel(id)} ({valid.filter((family) => id === 'all' || family.pool === id).length}
+              {poolLabel(id)} ({valid.filter((family) => matchesWorkbenchPool(family.pool, id)).length}
               )
             </button>
           ))}
@@ -703,7 +712,7 @@ export function RareWorkbenchPanel({
                   {rangePreview(family.tiers[0]!)}
                 </span>
                 <span className="flex flex-wrap items-center gap-1 mt-1">
-                  {pool === 'all' && poolBadge(family.pool)}
+                  {(pool === 'all' || pool === 'essence') && poolBadge(family.pool)}
                   <span className="text-[9px] text-zinc-500">
                     T1
                     {family.tiers.length > 1 ? `–T${family.tiers.length}` : ''}
@@ -864,8 +873,8 @@ export function RareWorkbenchPanel({
           const blocked = blockedGroups(kind, index);
           const available = families[kind].filter((entry) => !blocked.has(entry.group));
           const scale =
-            affix && showCatalyst
-              ? getCatalystScaleForTags(affix.tags, draft.catalyst, draft.catalystQuality)
+            affix
+              ? workbenchAffixScale(affix, showCatalyst ? draft.catalyst : '', Math.min(catalystCap, draft.catalystQuality), resistanceMagnitude)
               : 1;
           return (
             <div
@@ -891,7 +900,7 @@ export function RareWorkbenchPanel({
                   {(['all', ...explicitPools] as Pool[]).map((pool) => (
                     <option key={pool} value={pool}>
                       {poolLabel(pool)} (
-                      {available.filter((entry) => pool === 'all' || entry.pool === pool).length})
+                      {available.filter((entry) => matchesWorkbenchPool(entry.pool, pool)).length})
                     </option>
                   ))}
                 </select>
@@ -1399,24 +1408,24 @@ export function RareWorkbenchPanel({
                   setDraft(previous => ({ ...previous, ...selectWorkbenchCatalyst(previous, catalyst) }));
                 }}
               >
-                {WORKBENCH_CATALYSTS.map((catalyst) => (
+                {catalysts.map((catalyst) => (
                   <option key={catalyst.id} value={catalyst.id}>
                     {getCatalystLabel(catalyst, locale)}
                   </option>
                 ))}
               </select>
               <label className="flex items-center gap-2 text-zinc-400">
-                {text('催化品质', 'Cat. Q%')}
+                {text('催化品质', 'Cat. Q%')} (0–{catalystCap}%)
                 <input
                   type="number"
                   min={0}
-                  max={20}
-                  value={draft.catalystQuality}
+                  max={catalystCap}
+                  value={Math.min(catalystCap, draft.catalystQuality)}
                   disabled={!draft.catalyst}
                   onChange={(event) =>
                     setDraft((previous) => ({
                       ...previous,
-                      catalystQuality: Math.max(0, Math.min(20, Number(event.target.value) || 0)),
+                      catalystQuality: Math.max(0, Math.min(catalystCap, Number(event.target.value) || 0)),
                     }))
                   }
                   className={`${inputClass} w-14 !px-1 disabled:opacity-40`}

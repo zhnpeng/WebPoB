@@ -2,6 +2,7 @@ export * from './types.js';
 export * from './rolls.js';
 export * from './poolResolver.js';
 export * from './operations.js';
+export * from './poe2/cultivation.js';
 export * from './endgameOps.js';
 export * from './itemBridge.js';
 export { normalizeCraftSockets } from './poe2/uniqueCraft.js';

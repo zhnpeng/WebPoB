@@ -11,6 +11,7 @@ import { applyUniqueVariantToItem, getUniqueVariantOptions } from '../../utils/p
 import { getItemPoe2Runes, getPoe2SocketLimits, setPoe2SocketCount } from '../../utils/poe2/poe2RuneEditor';
 import {
   catalystCap, catalystCategory, catalystKey, corruptionChoices, corruptionMode, corruptionSlots,
+  cultivationOptions, localizedUniqueLine, searchCultivatedModifiers, setCultivatedModifier,
   matchEnchant, saveUnique, setCorruptedEnchant, setCorruptionMode, setDivineRoll, uniqueRolls, type UniqueRoll,
 } from '../../utils/poe2/uniqueWorkbench';
 
@@ -53,7 +54,7 @@ function Slider({ name, value, min = 0, max = 100, onChange }: {
   name: string; value: number; min?: number; max?: number; onChange: (n: number) => void;
 }) {
   return <label className="block min-w-0 text-indigo-100">
-    <span className="float-right ml-2 font-mono text-orange-200">{Math.round(value)}%</span>{name}
+    <span className="float-right ml-2 font-mono text-orange-200">{min === 78 ? (value / 100).toFixed(2) + '×' : Math.round(value) + '%'}</span>{name}
     <input className="block w-full min-w-0 accent-orange-400" type="range" min={min} max={max}
       value={Math.round(value)} onChange={e => onChange(e.target.valueAsNumber)} />
   </label>;
@@ -68,6 +69,7 @@ function enchantText(mod: CompactItemModEntry, locale: Locale) {
 export function UniqueWorkbenchPanel({ item, slot, onAnoint }: { item: Item; slot: string; onAnoint?: () => void }) {
   const { locale, updateItem } = useWebPobStore();
   const [search, setSearch] = useState('');
+  const [cultivationSearch, setCultivationSearch] = useState('');
   const [, refresh] = useState(0);
   useEffect(() => {
     let active = true;
@@ -81,6 +83,9 @@ export function UniqueWorkbenchPanel({ item, slot, onAnoint }: { item: Item; slo
   const rows = uniqueRolls(item, selected && variants ? {
     ...variants.entry, ...selected, modTags: selected.modTags ?? variants.entry.modTags,
   } : undefined);
+  const cultivation = cultivationOptions(item, rows);
+  const mutations = cultivation.slots.filter(slot => slot.mutated);
+  const filteredCultivated = searchCultivatedModifiers(cultivation.choices, cultivationSearch);
   const mode = corruptionMode(item);
   const slots = corruptionSlots(item);
   const category = catalystCategory(item);
@@ -99,7 +104,11 @@ export function UniqueWorkbenchPanel({ item, slot, onAnoint }: { item: Item; slo
       if (r[field] === undefined || (target ? target !== r : r.enchant)) return r;
       return field === 'roll' ? setDivineRoll(r, value / 100) : { ...r, multiplier: value / 100 };
     })));
-  const format = (row: UniqueRoll) => localizeStatLine(row.text, locale, 'poe2');
+  const format = (row: UniqueRoll) => {
+    const index = cultivation.explicit.indexOf(row);
+    const mod = mutations.find(slot => slot.index <= index && index < slot.index + slot.length)?.mod;
+    return localizedUniqueLine(row.text, locale, mod);
+  };
   const divine = rows.filter(row => row.roll !== undefined && !row.enchant);
   const scalable = rows.filter(row => row.multiplier !== undefined);
   const blocked = baseArtificerMax > 0 && filled > baseArtificerMax;
@@ -166,6 +175,31 @@ export function UniqueWorkbenchPanel({ item, slot, onAnoint }: { item: Item; slo
         })}
       </>}
     </div>
+    {cultivation.slots.length > 0 && <div className={section} data-testid="unique-cultivation">
+      <strong className="text-fuchsia-200">{t(locale, 'bench.cultivation')} ({mutations.length}/2)</strong>
+      <p className="text-zinc-300">{t(locale, 'bench.cultivationHint')}</p>
+      <input type="search" className={field} data-testid="unique-cultivation-search"
+        aria-label={t(locale, 'bench.cultivationSearch')} placeholder={t(locale, 'bench.cultivationSearch')}
+        value={cultivationSearch} onChange={e => setCultivationSearch(e.target.value)} />
+      {cultivation.slots.map(slot => {
+        const row = cultivation.explicit[slot.index]!;
+        const original = cultivation.baseline[slot.baselineIndex];
+        const current = slot.mod;
+        return <label key={slot.index} className="block min-w-0">
+          {format(original ?? row)}
+          <select className={field} data-testid={'unique-cultivation-' + slot.index}
+            value={current?.id ?? (slot.mutated ? 'unknown' : '')}
+            disabled={item.sanctified || (!slot.mutated && mutations.length >= 2)}
+            onChange={e => updateItem(setCultivatedModifier(item, rows, slot.index, e.target.value))}>
+            <option value="">{t(locale, slot.mutated ? 'bench.restore' : 'bench.none')}</option>
+            {slot.mutated && !current && <option value="unknown" disabled>{format(row)}</option>}
+            {cultivation.choices.filter(mod => mod === current ||
+              (filteredCultivated.includes(mod) && !mutations.some(other => other.mod === mod)))
+              .map(mod => <option key={mod.id} value={mod.id}>{enchantText(mod, locale)}</option>)}
+          </select>
+        </label>;
+      })}
+    </div>}
     {divine.length > 0 && <div className={section}>
       <div className={group}><strong>{t(locale, 'bench.divine')}</strong>
         <button type="button" className={button} onClick={() => roll('roll', 100)}>{t(locale, 'bench.max')}</button>

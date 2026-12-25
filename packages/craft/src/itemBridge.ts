@@ -33,6 +33,7 @@ import {
   resolvePrimaryModPool,
 } from './poolResolver.js';
 import { applyRollsToTemplateLines, instantiateRolledMod, makeAffixUid, stripPoe2Markup } from './rolls.js';
+import { cultivatedModifiers, cultivationSlots, isCultivatedLine } from './poe2/cultivation.js';
 import { convertsSockets, effectiveUniqueMod, MAX_SOCKETS, normalizeCraftSockets, standardSocketMax, statShape, uniqueMods } from './poe2/uniqueCraft.js';
 import type { CraftDataContext, CraftedAffixInstance, CraftingItemState } from './types.js';
 
@@ -249,6 +250,18 @@ function buildTemplateRegex(
   return { re: new RegExp(`^${escaped}$`, 'i'), bounds };
 }
 
+/** The Alloy grants increased magnitude, additive with Catalyst Quality.
+ * Only explicit resistance stats benefit. The Alloy itself never does. */
+export function explicitResistanceMagnitude(lines: readonly string[]) {
+  return lines.reduce((total, line) => total + Number(line.match(/(\d+)% increased Explicit Resistance Modifier magnitudes/i)?.[1] ?? 0), 0);
+}
+
+export function resistanceScaleBonus(tags: readonly string[], line: string, magnitude: number) {
+  if (!magnitude || /Explicit Resistance Modifier magnitudes/i.test(line)) return 0;
+  return tags.some(tag => /(?:^|_)resistance$/.test(tag)) || /% to (?:[\w ]+ )?Resistances?\b/i.test(stripPoe2Markup(line))
+    ? magnitude / 100 : 0;
+}
+
 function scaleStatLineByCatalyst(line: string, mult: number): string {
   if (mult === 1) return line;
   return line.replace(
@@ -406,14 +419,17 @@ function matchTemplateLine(
 function matchSingleLineToMod(
   cleanEnLine: string,
   candidates: readonly CompactItemModEntry[],
-  catalystScale?: { matchTags: readonly string[]; mult: number },
+  catalystScale: { matchTags: readonly string[]; mult: number },
+  magnitude: number,
 ): { mod: CompactItemModEntry; rolls: number[] } | null {
   let fallbackShapeMatch: { mod: CompactItemModEntry; rolls: number[] } | null = null;
-  if (catalystScale && catalystScale.mult !== 1) {
+  if (catalystScale.mult !== 1 || magnitude > 0) {
     for (const mod of candidates) {
       if (mod.s.length !== 1) continue;
-      if (!mod.tags?.some((tag) => catalystScale.matchTags.includes(tag))) continue;
-      const hit = matchTemplateLine(cleanEnLine, mod.s[0]!, catalystScale.mult);
+      const scale = (mod.tags?.some(tag => catalystScale.matchTags.includes(tag)) ? catalystScale.mult : 1)
+        + resistanceScaleBonus(mod.tags ?? [], mod.s[0]!, magnitude);
+      if (scale === 1) continue;
+      const hit = matchTemplateLine(cleanEnLine, mod.s[0]!, scale);
       if (hit?.inBounds) return { mod, rolls: hit.rolls };
     }
   }
@@ -438,7 +454,7 @@ export function importCoreItemToCrafting(
   ctx: CraftDataContext,
   catalogEntry?: CompactUniqueEntry,
 ): CraftingItemState {
-  const matches = item.rarity === 'UNIQUE' && !catalogEntry ? getUniquesForGame('poe2').filter(u => u.en === item.name) : [];
+  const matches = item.rarity === 'UNIQUE' && !catalogEntry ? (ctx.uniques ?? getUniquesForGame('poe2')).filter(u => u.en === item.name) : [];
   const entry = catalogEntry ?? matches.find(u => u.b === item.baseName) ?? matches[0];
   const extended = item as CraftedCoreItem;
   const saved = extended.craftState;
@@ -592,6 +608,13 @@ export function importCoreItemToCrafting(
       item.implicits.length || extended.craftState ? native : entry?.i ?? blank.implicits, catalyst);
     blank.uniqueExplicits = uniqueMods(item, entry, 'explicit',
       item.explicits.length || extended.craftState ? explicit : entry?.e ?? [], catalyst);
+    if (blank.uniqueExplicits.some(isCultivatedLine)) {
+      const choices = cultivatedModifiers(entry, ctx.mods);
+      for (const slot of cultivationSlots(entry, blank.uniqueExplicits, choices)) {
+        if (!slot.mod) continue;
+        for (let j = 0; j < slot.length; j++) blank.uniqueExplicits[slot.index + j]!.cultivatedModId = slot.mod.id;
+      }
+    }
     blank.implicits = blank.uniqueImplicits.map(m => m.line);
     blank.lockedRunes = blank.runes.filter(r => / of Aldur$/i.test(r));
     return blank;
@@ -638,6 +661,7 @@ export function importCoreItemToCrafting(
     .filter((entry) => Boolean(entry.cleanEn));
 
   const importCatScale = resolveCatalystMatchTags(blank, ctx);
+  const magnitude = explicitResistanceMagnitude(parsedExplicits.map(entry => entry.cleanEn));
   const consumed = new Set<number>();
   const compoundCandidates = orderedNaturalFirst.filter((m) => m.s.length > 1);
   for (const mod of compoundCandidates) {
@@ -648,13 +672,14 @@ export function importCoreItemToCrafting(
     const matchedRolls: number[] = [];
     let allMatched = true;
     for (const template of mod.s) {
+      const scale = (modMatchesCat ? importCatScale.mult : 1) + resistanceScaleBonus(mod.tags ?? [], template, magnitude);
       let bestIdx = -1;
       let bestNums: number[] = [];
       for (let idx = 0; idx < parsedExplicits.length; idx++) {
         if (consumed.has(idx) || matchedIndices.includes(idx)) continue;
         const cleanEn = parsedExplicits[idx]!.cleanEn;
         const hit =
-          (modMatchesCat ? matchTemplateLine(cleanEn, template, importCatScale.mult) : null) ??
+          (scale !== 1 ? matchTemplateLine(cleanEn, template, scale) : null) ??
           matchTemplateLine(cleanEn, template, 1);
         if (!hit || !hit.inBounds) continue;
         bestIdx = idx;
@@ -711,7 +736,7 @@ export function importCoreItemToCrafting(
           ? [...essenceAndAlloyMods, ...orderedNaturalFirst.filter((m) => !essenceAndAlloyMods.includes(m))]
           : orderedNaturalFirst;
 
-    const matched = matchSingleLineToMod(cleanEn, preferredPool, importCatScale);
+    const matched = matchSingleLineToMod(cleanEn, preferredPool, importCatScale, magnitude);
     if (matched) {
       const side: 'P' | 'S' = matched.mod.t === 'S' ? 'S' : 'P';
       const isEssenceExclusive = essenceEligibleIds.has(matched.mod.id) && !evaluateModSpawnTag(matched.mod, baseTags).canSpawn;
@@ -747,7 +772,7 @@ export function importCoreItemToCrafting(
         ...(isCrafted ? { isCrafted: true } : {}),
         ...(isDesecrated ? { isDesecrated: true } : {}),
         ...(isBloodforged ? { isBloodforged: true } : {}),
-        ...(cleanEn === 'Has the Mark of the Abyssal Lord' ? { isMarkOfAbyssalLord: true } : {}),
+        ...(/^(?:Has|Bears) the Mark of the Abyssal Lord$/.test(cleanEn) ? { isMarkOfAbyssalLord: true } : {}),
         ...(mark ? { forgemark: { markId: mark.id, kind: mark.kind, minLevel: mark.minLevel, bloodforgedFaction: mark.bloodforgedFaction } } : {}),
       };
       if (side === 'P') blank.prefixes.push(customInst);
@@ -799,9 +824,12 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     explicits.push(...explicitMods.map(m => m.line));
     modLines.push(...implicitMods ?? [], ...explicitMods);
   }
-  const allPoe2Mods = exportCatMult !== 1 ? getItemModsForGame('poe2') : [];
+  const affixes = [...state.prefixes, ...state.suffixes];
+  const magnitude = explicitResistanceMagnitude(affixes.flatMap(aff =>
+    aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark' ? [] : aff.enLines));
+  const allPoe2Mods = exportCatMult !== 1 || magnitude ? getItemModsForGame('poe2') : [];
   if (!state.destroyed) {
-    for (const aff of [...state.prefixes, ...state.suffixes]) {
+    for (const aff of affixes) {
       let prefixTag = '';
       if (aff.isFractured) prefixTag += '{fractured}';
       if (aff.isCrafted) prefixTag += '{crafted}';
@@ -817,12 +845,10 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
         aff.modTags && aff.modTags.length > 0
           ? aff.modTags
           : allPoe2Mods.find((m) => m.id === aff.modId)?.tags ?? [];
-      const shouldScale =
-        !isReplacementMark &&
-        exportCatMult !== 1 &&
-        affTags.some((tag) => exportCatTags.includes(tag));
+      const catScale = affTags.some(tag => exportCatTags.includes(tag)) ? exportCatMult : 1;
       for (const rawLine of rawLines) {
-        const effectiveLine = shouldScale ? scaleStatLineByCatalyst(rawLine, exportCatMult) : rawLine;
+        const scale = isReplacementMark ? 1 : catScale + resistanceScaleBonus(affTags, rawLine, magnitude);
+        const effectiveLine = scaleStatLineByCatalyst(rawLine, scale);
         explicits.push(`${prefixTag}${effectiveLine}`);
         if (!isReplacementMark) {
           modLines.push({
@@ -831,7 +857,7 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
             ...(aff.isFractured ? { fractured: true } : {}),
             ...(aff.isCrafted ? { crafted: true } : {}),
             ...(aff.isDesecrated ? { desecrated: true } : {}),
-            ...(shouldScale ? { unscalable: true } : {}),
+            ...(scale !== 1 ? { unscalable: true } : {}),
             ...(affTags.length > 0 ? { modTags: [...affTags] } : {}),
           });
         }

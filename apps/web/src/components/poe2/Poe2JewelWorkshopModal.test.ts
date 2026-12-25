@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { toTraditionalZh } from '@webpob/i18n';
+import { parseItemText } from '@webpob/codec';
+import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { resolveCraftingItem } from '../ItemsTab';
 import {
-  buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
+  adornedEffectLine, adornedModes, buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
   POE2_TIME_LOST_MOD_CATALOG, POE2_TIME_LOST_MODS, POE2_WORKSHOP_JEWEL_BASE_NAMES,
   POE2_WORKSHOP_JEWEL_NAMES, POE2_WORKSHOP_KEYSTONE_NAMES, workshopSeedInput,
 } from './Poe2JewelWorkshopModal';
@@ -145,6 +146,27 @@ describe('Time-Lost jewel workshop', () => {
       const lines = buildTimeLostExplicitLines('Large', [roll(mod.id, mod.max)], locale);
       expect(lines.join('')).not.toMatch(/[a-z{}|]/i);
       expect(lines.at(-1)).toContain(String(mod.max));
+    }
+  });
+});
+
+describe('The Adorned workshop modes', () => {
+  it.each([
+    ['uncultivated', 'Magic', 13, 127],
+    ['cultivated', 'Rare', 3, 29],
+  ] as const)('clamps %s effects and marks only cultivated jewels', (mode, rarity, min, max) => {
+    expect(adornedModes[mode]).toMatchObject({ min, max });
+    for (const [input, expected] of [[0, min], [200, max]] as const) {
+      const line = adornedEffectLine(input, mode);
+      const item = parseItemText(['Rarity: UNIQUE', 'The Adorned', 'Diamond', 'Implicits: 0', line].join('\n'), undefined, 'poe2')!;
+      expect(!!item.modLines?.[0]?.mutated).toBe(mode === 'cultivated');
+      expect(item.explicits).toEqual([expected + '% increased Effect of Jewel Socket Passive Skills containing Corrupted ' + rarity + ' Jewels']);
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const localized = localizeStatLine(item.explicits[0]!, locale, 'poe2');
+        expect(localized).toContain(expected + '%');
+        expect(localized).toContain(mode === 'cultivated' ? '稀有' : '魔法');
+        expect(localized).not.toMatch(/[A-Za-z]|\[|\]/);
+      }
     }
   });
 });

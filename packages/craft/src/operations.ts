@@ -1,4 +1,6 @@
 import { evaluateModSpawnTag, modBelongsToPool, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
+import { createUniqueCraftingItem } from './itemBridge.js';
+import { applyCultivation, cultivationPlan, isCultivatedLine } from './poe2/cultivation.js';
 import { artificerLimit, augmentCapacity, rerollUnique, scaleUnique, standardSocketMax } from './poe2/uniqueCraft.js';
 import { toTraditionalZh } from '@webpob/i18n';
 import { applyEndgameAction, baseQualityCap, isEndgameAction, validateEndgameAction } from './endgameOps.js';
@@ -119,15 +121,25 @@ export function resolveEssenceConcreteMod(
   excludeUid?: string,
 ): { mod: CompactItemModEntry; side: 'P' | 'S' } | null {
   if (essence.id === 'CurrencyCorruptedEssenceAbyss') {
+    const caps = getAffixCapacities(state);
+    const catalog = ['EssenceAbyssSuffix', 'EssenceAbyssPrefix']
+      .map(id => ctx.modById.get(id)).filter((mod): mod is CompactItemModEntry => !!mod);
+    if (catalog.length) {
+      const eligible = catalog.filter(mod => mod.t === 'P'
+        ? state.prefixes.filter(a => a.uid !== excludeUid).length < caps.maxPrefixes
+        : state.suffixes.filter(a => a.uid !== excludeUid).length < caps.maxSuffixes);
+      const mod = eligible[rng && eligible.length > 1 ? Math.floor(rng() * eligible.length) : 0];
+      return mod ? { mod, side: mod.t === 'P' ? 'P' : 'S' } : null;
+    }
     const synthetic: CompactItemModEntry = {
       id: 'EssenceMarkOfTheAbyssalLord',
       p: 'essence',
       t: 'S',
       lv: 65,
       g: 'MarkOfTheAbyssalLord',
-      s: ['Has the Mark of the Abyssal Lord'],
-      sz: ['拥有深渊领主的印记'],
-      stw: ['擁有深淵領主的印記'],
+      s: ['Bears the Mark of the Abyssal Lord'],
+      sz: ['承受深渊领主的印记'],
+      stw: ['帶有深淵領主印記'],
       w: {},
     };
     return { mod: synthetic, side: 'S' };
@@ -477,7 +489,26 @@ function sanctifyItem(next: CraftingItemState, rng: CraftRng) {
   next.sanctified = true;
 }
 
-function clearCorruption(next: CraftingItemState) {
+function clearCorruption(next: CraftingItemState, ctx: CraftDataContext) {
+  if (next.uniqueExplicits?.some(isCultivatedLine)) {
+    const plan = cultivationPlan(next, ctx);
+    if (plan.entry && plan.slots) {
+      const baseline = createUniqueCraftingItem(plan.entry, ctx).uniqueExplicits ?? [];
+      const rows = next.uniqueExplicits.slice();
+      for (const slot of plan.slots.slice().reverse()) {
+        if (!slot.mutated) continue;
+        const original = baseline[slot.baselineIndex];
+        if (original) rows.splice(slot.index, slot.length, original);
+        else rows.splice(slot.index, slot.length);
+      }
+      next.uniqueExplicits = rows;
+    } else {
+      // Keep imported stats if an older catalog has no baseline to restore.
+      next.uniqueExplicits = next.uniqueExplicits.map(row => isCultivatedLine(row)
+        ? { ...row, isMutated: false, cultivatedModId: undefined, line: row.line.replace(/\{mutated\}/ig, '') }
+        : row);
+    }
+  }
   if (next.socketsBeforeConversion !== undefined) {
     next.socketsBeforeConversion = Math.max(1, next.socketsBeforeConversion - (next.corruptedBonusSockets ?? 0));
   } else {
@@ -527,13 +558,22 @@ export function validateCraftAction(
   const isReveal = action.kind === 'reveal' || action.kind === 'reroll_reveal' || action.kind === 'pick_reveal';
   if (state.destroyed) return failValidation('destroyed', 'Destroyed items cannot be modified.', '已摧毁的物品无法修改。', '已摧毀的物品無法修改。');
   const valid = { valid: true, consumedOmenIds: [] };
-  if (action.kind === 'uncorrupt') return state.corrupted || state.doubleCorrupted || state.sanctified ? valid
+  if (action.kind === 'uncorrupt') return state.corrupted || state.doubleCorrupted || state.sanctified || state.uniqueExplicits?.some(isCultivatedLine) ? valid
     : failValidation('clean', 'Nothing to clear.', '没有可清除的状态。', '沒有可清除的狀態。');
   if (action.kind === 'anoint') {
     if (state.sanctified) return failValidation('sanctified_no_anoint', 'Sanctified items cannot be anointed!', '已圣化的物品无法涂油！', '已聖化的物品無法塗油！');
     if (state.corrupted) return failValidation('corrupted_no_anoint', 'Corrupted items cannot be anointed!', '已腐化的物品无法涂油！', '已腐化的物品無法塗油！');
   }
   if (state.sanctified) return failValidation('sanctified', 'Sanctified items cannot be modified.', '已圣化的物品无法修改。', '已聖化的物品無法修改。');
+  if (action.kind === 'currency' && action.id === 'VaalCultivationOrb') {
+    if (state.rarity !== 'UNIQUE') return failValidation('unique_only', 'Requires a Unique item.', '需要传奇物品。', '需要傳奇物品。');
+    const plan = cultivationPlan(state, ctx);
+    if (plan.mutated) return failValidation('already_cultivated', 'This item has already been cultivated.', '该物品已培育过。', '此物品已栽培過。');
+    if (plan.replacements) return plan.replacements.length ? valid : failValidation('no_unique',
+      'No Unique of this item class is available.', '没有同类别的传奇物品。', '沒有同類別的傳奇物品。');
+    return plan.slots.length && plan.mods.length ? valid : failValidation('no_cultivation',
+      'No eligible modifier to cultivate.', '没有可培育的词缀。', '沒有可栽培的詞綴。');
+  }
   if (action.kind === 'double_corrupt') return state.doubleCorrupted
     ? failValidation('double_corrupted', 'Already twice corrupted.', '已经双倍腐化。', '已經雙倍腐化。') : valid;
   const runeAction = action.kind === 'socket_rune' || action.kind === 'replace_rune' || action.kind === 'unsocket_rune';
@@ -1029,8 +1069,23 @@ export function applyCraftAction(
     ok: true, nextState: next, validation, remainingOmenIds, addedAffixes, removedAffixes, consumedMaterials, logEn, logZh, logZhTw,
   });
   if (action.kind === 'uncorrupt') {
-    clearCorruption(next);
+    clearCorruption(next, ctx);
     return result('Cleared corruption and sanctification.', '已清除腐化与圣化。', '已清除腐化與聖化。');
+  }
+  if (action.kind === 'currency' && action.id === 'VaalCultivationOrb') {
+    const plan = cultivationPlan(state, ctx);
+    consumedMaterials[action.id] = 1;
+    if (plan.replacements) {
+      const entry = plan.replacements[Math.floor(rng() * plan.replacements.length)]!;
+      const replacement = createUniqueCraftingItem(entry, ctx, { itemLevel: state.itemLevel, slotType: state.slotType });
+      return {
+        ...result('Replaced with a random Corrupted Unique of the same class.',
+          '已替换为同类别的随机腐化传奇物品。', '已替換為同類別的隨機汙染傳奇物品。'),
+        nextState: { ...replacement, id: state.id, corrupted: true },
+      };
+    }
+    next.uniqueExplicits = applyCultivation(state.uniqueExplicits!, plan.slots, plan.mods, rng);
+    return result('Cultivated the Corrupted Vaal Unique.', '已培育腐化瓦尔传奇物品。', '已栽培汙染瓦爾傳奇物品。');
   }
   if (action.kind === 'artificer_max') {
     next.socketCount = artificerLimit(next);

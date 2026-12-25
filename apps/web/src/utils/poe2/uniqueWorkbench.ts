@@ -1,10 +1,11 @@
-import { getDisplayItemModEntries, stripItemModTags, type Item, type ItemModLine } from '@webpob/core';
+import { getDisplayItemModEntries, stripItemModTags, type Item, type ItemModLine, type Locale } from '@webpob/core';
 import { formatItemToPobText, parseItemText, parseModLineRangeTag } from '@webpob/codec';
-import type { CraftedCoreItem } from '@webpob/craft';
+import { cultivatedModifiers, cultivationSlots, type CultivableUnique, type CraftedCoreItem } from '@webpob/craft';
 import {
   evaluateModSpawnTag, getBaseItemStats, getItemModsForGame, getUniquesForGame,
   lookupUniqueNameEnFromZh, type CompactItemModEntry, type CompactUniqueVariant, type CraftCatalystDef,
 } from '@webpob/data';
+import { localizeStatLine } from '@webpob/i18n';
 import { getItemPoe2Runes, getPoe2SocketLimits, setPoe2SocketCount } from './poe2RuneEditor';
 import { convertsAugmentsToJewel, getPoe2ItemSockets } from './poe2ItemSockets';
 import { isPoE2JewelItem } from './poe2JewelSockets';
@@ -35,7 +36,8 @@ export const uniqueModShape = (line: string) => plain(line).replace(numericField
 
 export function uniqueEntry(item: Item) {
   const name = lookupUniqueNameEnFromZh(item.name, 'poe2') ?? item.name;
-  return getUniquesForGame('poe2').find(entry => entry.en.toLowerCase() === name.toLowerCase());
+  const matches = getUniquesForGame('poe2').filter(entry => entry.en.toLowerCase() === name.toLowerCase());
+  return matches.find(entry => entry.b === item.baseName) ?? matches[0];
 }
 
 export function corruptionMode(item: Item): CorruptionMode {
@@ -107,6 +109,7 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
     text?.split(/\r?\n/).filter(line => range.test(line) || line.includes('{corruptedRange:')) ?? [];
   const meta = [...(item.modLines ?? [])];
   const result: UniqueRoll[] = [];
+  let cultivated: CompactItemModEntry[] | undefined;
   for (const implicit of [true, false]) {
     const catalog = (implicit ? selection?.i : selection?.e) ?? [];
     const templates = implicit ? selection?.ir : selection?.er;
@@ -121,9 +124,13 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
       const anoint = /^Allocates\s/i.test(plain(line));
       const enchant = !rune && !anoint && markers.includes('{enchant}');
       const ci = catalog[idx] && uniqueModShape(catalog[idx]!) === key ? idx : catalog.findIndex(c => uniqueModShape(c) === key);
-      const template = templates?.[ci] ?? templates?.find(t => t && uniqueModShape(t) === key);
+      const mutated = markers.includes('{mutated}');
+      if (mutated) cultivated ??= cultivatedModifiers(uniqueEntry(item), getItemModsForGame('poe2'));
+      const mutation = mutated ? cultivated?.find(mod => mod.s.some(s => uniqueModShape(s) === key)) : undefined;
+      const template = mutated ? mutation?.s.find(s => uniqueModShape(s) === key)
+        : templates?.[ci] ?? templates?.find(t => t && uniqueModShape(t) === key);
       const source = range.test(original) || /\{corruptedRange:|\{tags:/i.test(original) ? original : line;
-      const tags = source.match(/\{tags:([^}]+)\}/)?.[1]?.split(',') ?? m?.modTags ??
+      const tags = source.match(/\{tags:([^}]+)\}/)?.[1]?.split(',') ?? m?.modTags ?? mutation?.tags ??
         (enchant || rune ? undefined : selection?.modTags?.[catalog[ci] ?? plain(line)]?.split(',')) ?? [];
       const useTemplate = !enchant && !rune && !anoint && !markers.includes('{unscalable}') &&
         !range.test(source) && template && range.test(template) && uniqueModShape(template) === key;
@@ -197,6 +204,76 @@ export function saveUnique(item: Item, rows = uniqueRolls(item)): Item {
   return next;
 }
 
+export function cultivationOptions(item: Item, rows = uniqueRolls(item)) {
+  const entry: CultivableUnique | undefined = uniqueEntry(item);
+  const explicit = rows.filter(row => !row.implicit);
+  const live = explicit.map(row => ({ line: row.source, modTags: row.tags, isMutated: row.source.includes('{mutated}') }));
+  const imported = live.some(row => row.isMutated);
+  if (!entry?.cultivated && !imported) return { choices: [], slots: [], explicit, baseline: [] };
+  const choices = cultivatedModifiers(entry, getItemModsForGame('poe2'));
+  const slots = cultivationSlots(entry, live, choices);
+  const baseline = entry ? uniqueRolls({
+    ...item, implicits: [], explicits: entry.e, rawText: undefined, modLines: undefined,
+  }, entry) : [];
+  return { choices, slots, explicit, baseline };
+}
+
+/** Imported catalog lines can be newer than the stat dictionary. Keep the
+ * translated template and substitute the actual Divine/corruption values. */
+export function localizedUniqueLine(line: string, locale: Locale, mod?: CompactItemModEntry) {
+  if (!mod || locale === 'en') return localizeStatLine(plain(line), locale, 'poe2');
+  const index = mod.s.findIndex(s => uniqueModShape(s) === uniqueModShape(line));
+  const translated = (locale === 'zh-CN' ? mod.sz : mod.stw)?.[index];
+  if (!translated) return localizeStatLine(plain(line), locale, 'poe2');
+  const values = plain(line).match(numericField) ?? [];
+  let field = 0;
+  return plain(translated).replace(numericField, token => {
+    const value = values[field++];
+    if (!value) return token;
+    return token.startsWith('+') && !/^[+-]/.test(value) ? '+' + value : value;
+  });
+}
+
+export function searchCultivatedModifiers(choices: CompactItemModEntry[], query: string) {
+  const search = query.trim().toLowerCase();
+  return choices.filter(m => !search || [...m.s, ...m.sz ?? [], ...m.stw ?? []].some(line =>
+    plain(line).toLowerCase().includes(search)));
+}
+
+function restoreCultivation(item: Item, rows: UniqueRoll[], index?: number) {
+  const { slots, explicit, baseline } = cultivationOptions(item, rows);
+  for (const slot of slots.slice().reverse()) {
+    if (!slot.mutated || (index !== undefined && slot.index !== index)) continue;
+    const original = baseline[slot.baselineIndex];
+    // Unknown legacy Uniques have no catalog baseline. Preserve their stats.
+    const replacement = original ? [original] : explicit.slice(slot.index, slot.index + slot.length)
+      .map(row => ({ ...row, source: row.source.replace('{mutated}', '') }));
+    explicit.splice(slot.index, slot.length, ...replacement);
+  }
+  return [...rows.filter(row => row.implicit), ...explicit];
+}
+
+/** Choosing a modifier in the sandbox also sets corruption. Clearing one slot
+ * restores just its catalog roll, leaving other edited rolls intact. */
+export function setCultivatedModifier(item: Item, rows: UniqueRoll[], index: number, modId?: string) {
+  const { choices, slots, explicit } = cultivationOptions(item, rows);
+  const slot = slots.find(s => s.index === index);
+  if (!slot || item.sanctified) return item;
+  if (!modId) return slot.mutated ? saveUnique(item, restoreCultivation(item, rows, index)) : item;
+  const mod = choices.find(m => m.id === modId);
+  if (!mod || (!slot.mutated && slots.filter(s => s.mutated).length >= 2) ||
+    slots.some(s => s !== slot && s.mod?.id === mod.id)) return item;
+  explicit.splice(index, slot.length, ...mod.s.map(source => {
+    const text = plain(source);
+    const rolls = inferRolls(text, text);
+    return {
+      source: '{mutated}' + text, text, tags: mod.tags ?? [], roll: rolls?.[0], rolls,
+      implicit: false, rune: false, enchant: false, anoint: false, multiplier: 1,
+    };
+  }));
+  return saveUnique({ ...item, corrupted: true }, [...rows.filter(row => row.implicit), ...explicit]);
+}
+
 export function setCorruptionMode(item: Item, mode: CorruptionMode, slot: string, rows = uniqueRolls(item)): Item {
   const corrupted = mode === 'corrupted' || mode === 'double';
   const { currentSockets, baseArtificerMax } = getPoe2SocketLimits(slot, item);
@@ -206,7 +283,8 @@ export function setCorruptionMode(item: Item, mode: CorruptionMode, slot: string
   const next = { ...resized, corrupted, doubleCorrupted: mode === 'double', sanctified: mode === 'sanctified',
     quality: !corrupted && item.quality > 20 ? 20 : item.quality };
   let remaining = corruptionSlots(next);
-  return saveUnique(next, rows.filter(row => !row.enchant || remaining-- > 0));
+  const restored = corrupted ? rows : restoreCultivation(item, rows);
+  return saveUnique(next, restored.filter(row => !row.enchant || remaining-- > 0));
 }
 
 export function setCorruptedEnchant(item: Item, rows: UniqueRoll[], index: number, mod?: CompactItemModEntry) {

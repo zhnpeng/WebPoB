@@ -111,13 +111,14 @@ export function uniqueMods(item: Item, entry: UniqueWithRanges | undefined, buck
       ?? entry?.modTags?.[defaults[idx] ?? line] ?? entry?.modTags?.[line];
     const modTags = meta?.modTags?.slice() ?? tags?.split(',').map(t => t.trim());
     const range = Number(raw.match(/\{range:([\d.]+)\}/i)?.[1] ?? 0.5);
+    const unmutatable = /\bunmutatable\b/i.test(raw + source + ' ' + (modTags ?? []).join(','));
     const unscalable = meta?.unscalable || /\{unscalable\}/i.test(raw + source);
     const corruptedMultiplier = meta?.corruptedRange ?? Number(raw.match(/\{corruptedRange:([\d.]+)\}/i)?.[1] ?? 1);
     // Parsed clipboard lines already include Catalyst and corruption effects.
     const cat = item.rawText && modTags?.some(tag => catalyst.matchTags.includes(tag)) ? catalyst.mult : 1;
     const baked = unscalable ? 1 : (meta?.corruptedRange ?? 1) * cat;
     return { template, line: line.match(ranges) ? resolveRoll(line, range) : scaleValues(line, 1 / baked),
-      range, modTags, unscalable, corruptedMultiplier, isMutated: meta?.mutated || /\{mutated\}/i.test(raw) };
+      range, modTags, unscalable, unmutatable, corruptedMultiplier, isMutated: meta?.mutated || /\{mutated\}/i.test(raw) };
   });
 }
 
