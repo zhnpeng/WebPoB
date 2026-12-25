@@ -396,7 +396,9 @@ describe('Recombinator', () => {
     amulet.implicits = ['25% increased Life Regeneration rate', 'Allocates Old Notable'];
     const anointed = apply(amulet, { kind: 'anoint', passiveId: '101', en: 'Pure Power', zh: '纯粹力量', zhTw: '純粹力量' }).nextState;
     const exported = exportCraftingItemToCore(anointed);
-    expect(exported.implicits.filter((l) => /^Allocates\s+/i.test(l))).toEqual(['Allocates Pure Power']);
+    expect(exported.implicits.filter((l) => /^(?:\{enchant\})?Allocates\s+/i.test(l))).toEqual(['{enchant}Allocates Pure Power']);
+    const parsedAnoint = parseItemText(formatItemToPobText(exported, 'poe2'), undefined, 'poe2')!;
+    expect(parsedAnoint.modLines).toContainEqual(expect.objectContaining({ line: 'Allocates Pure Power', bucket: 'enchant' }));
     const reimported = importCoreItemToCrafting(exported, ctx);
     expect(reimported.anoint).toMatchObject({ passiveId: '101', en: 'Pure Power', zh: '纯粹力量', zhTw: '純粹力量' });
     const { craftState: _discardAmulet, ...plainExported } = exported;

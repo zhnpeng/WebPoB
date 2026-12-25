@@ -1,5 +1,6 @@
-import { getBaseWeaponSlotName, isMainHandWeaponSlot, isOffHandWeaponSlot } from '@webpob/core';
-import type { Build, CalcOutput, EquipmentSlotId, GameId, Item, Locale, PassiveTreeData } from '@webpob/core';
+import { getBaseWeaponSlotName, isMainHandWeaponSlot, isOffHandWeaponSlot, stripItemModTags } from '@webpob/core';
+import type { Build, CalcOutput, EquipmentSlotId, GameId, Item, ItemModBucket, ItemModLine, Locale, PassiveTreeData } from '@webpob/core';
+import type { CraftedCoreItem } from '@webpob/craft';
 import { baseMatchesEquipmentSlot, getTreeForGame, type BaseItemStatsEntry } from '@webpob/data';
 import { hasPoe2LifeManaFlaskAnySlot, naturalPoe2FlaskSlot } from './poe2/poe2FlaskSlots';
 import { isJewelItem } from './jewelSockets';
@@ -35,6 +36,70 @@ function renderedModifierText(text: string): string {
   return text.replace(/\r\n?/g, '\n');
 }
 
+const POE1_INFLUENCE_HEADER_RE =
+  /^\s*(Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item|Searing Exarch Item|Eater of Worlds Item|Synthesised Item)\s*$/gim;
+
+function extractPreservedInfluenceHeaders(rawText?: string): string[] {
+  if (!rawText) return [];
+  const seen = new Set<string>();
+  const headers: string[] = [];
+  for (const match of rawText.matchAll(POE1_INFLUENCE_HEADER_RE)) {
+    const header = match[1]!.trim();
+    const key = header.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      headers.push(header);
+    }
+  }
+  return headers;
+}
+
+function rebuildCandidateModLines(
+  source: Item | undefined,
+  implicits: readonly string[],
+  explicits: readonly string[],
+): ItemModLine[] {
+  const sourceLines = source?.modLines ?? [];
+  const impPool = sourceLines.filter((ml) => ml.bucket !== 'explicit' && ml.bucket !== 'classRequirement');
+  const expPool = sourceLines.filter((ml) => ml.bucket === 'explicit' || ml.bucket === 'classRequirement');
+
+  const buildEntry = (raw: string, pool: ItemModLine[], isExplicit: boolean): ItemModLine => {
+    const clean = stripItemModTags(raw);
+    const idx = pool.findIndex((ml) => stripItemModTags(ml.line) === clean);
+    if (idx >= 0) {
+      const reused = pool.splice(idx, 1)[0]!;
+      return {
+        ...reused,
+        line: clean,
+        ...(reused.modTags ? { modTags: [...reused.modTags] } : {}),
+      };
+    }
+    const bucket: ItemModBucket = isExplicit
+      ? /^Requires Class\b/i.test(clean)
+        ? 'classRequirement'
+        : 'explicit'
+      : /\{rune\}/i.test(raw)
+        ? 'rune'
+        : /\{enchant\}/i.test(raw) || /^Allocates\s+(?!\d+\s+.*jewel\s+sockets?)/i.test(clean)
+          ? 'enchant'
+          : 'implicit';
+    return {
+      line: clean,
+      bucket,
+      ...(/\{crafted\}/i.test(raw) ? { crafted: true } : {}),
+      ...(/\{fractured\}/i.test(raw) ? { fractured: true } : {}),
+      ...(/\{desecrated\}/i.test(raw) ? { desecrated: true } : {}),
+      ...(/\{mutated\}/i.test(raw) ? { mutated: true } : {}),
+      ...(/\{unscalable\}/i.test(raw) ? { unscalable: true } : {}),
+    };
+  };
+
+  return [
+    ...implicits.map((line) => buildEntry(line, impPool, false)),
+    ...explicits.map((line) => buildEntry(line, expPool, true)),
+  ];
+}
+
 /** Preserve clipboard headers and subsockets only while they describe this draft. */
 export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsEntry | undefined, slot: EquipmentSlotId, jewel: boolean): Item {
   const source = draft.source;
@@ -46,17 +111,46 @@ export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsE
     && renderedModifierText(source.explicits.join('\n')) === renderedModifierText(draft.explicits);
   const sameStats = sameBase && source.quality === draft.quality
     && sameImplicits && sameExplicits;
-  const item: Item = {
+  const nextImplicits = sameImplicits ? [...source.implicits] : candidateLines(draft.implicits);
+  const nextExplicits = sameExplicits ? [...source.explicits] : candidateLines(draft.explicits);
+  const preservedInfluenceHeaders = !sameStats ? extractPreservedInfluenceHeaders(source?.rawText) : [];
+  const item: CraftedCoreItem = {
     ...(source ?? {}), id: draft.id, name, baseName: draft.baseName,
     rarity: draft.rarity, quality: draft.quality,
     slotType: sameBase ? source.slotType : jewel || !base ? 'Any' : slot,
-    implicits: sameImplicits ? [...source.implicits] : candidateLines(draft.implicits),
-    explicits: sameExplicits ? [...source.explicits] : candidateLines(draft.explicits),
+    implicits: nextImplicits,
+    explicits: nextExplicits,
     weaponStats: sameStats ? source.weaponStats : base?.weapon,
     armourStats: sameStats ? source.armourStats : base?.armour,
     localStatsPrecomputed: sameStats ? source.localStatsPrecomputed : false,
-    rawText: sameStats ? source.rawText : undefined,
+    rawText: sameStats
+      ? source.rawText
+      : preservedInfluenceHeaders.length > 0
+        ? preservedInfluenceHeaders.join('\n')
+        : undefined,
   };
+  if (!sameStats) {
+    delete item.craftState;
+    const rebuiltModLines = rebuildCandidateModLines(source, nextImplicits, nextExplicits);
+    if (rebuiltModLines.length > 0) {
+      item.modLines = rebuiltModLines;
+    } else {
+      delete item.modLines;
+    }
+    const enchantCorrupted = rebuiltModLines
+      .filter((ml) => ml.bucket === 'enchant' && !/^Allocates\s+/i.test(ml.line))
+      .map((ml) => ml.line);
+    const cleanImplicitSet = new Set(nextImplicits.map((line) => stripItemModTags(line)));
+    const survivingSourceCorrupted = ((source as CraftedCoreItem | undefined)?.corruptedImplicits ?? [])
+      .map((line) => stripItemModTags(line))
+      .filter((line) => cleanImplicitSet.has(line) && !enchantCorrupted.includes(line));
+    const syncedCorrupted = [...enchantCorrupted, ...survivingSourceCorrupted];
+    if (syncedCorrupted.length > 0) {
+      item.corruptedImplicits = syncedCorrupted;
+    } else {
+      delete item.corruptedImplicits;
+    }
+  }
   if (source && source.name.trim() !== name) { delete item.nameZh; delete item.nameZhTw; }
   if (!sameBase) {
     for (const key of ['baseNameZh', 'baseNameZhTw', 'baseTypeId', 'sockets', 'socketCount', 'jewelSocketCount', 'filledSocketCount', 'runes', 'catalyst', 'catalystQuality', 'levelReq', 'variant', 'selectedVariant'] as const) delete item[key];

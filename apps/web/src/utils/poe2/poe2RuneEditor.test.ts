@@ -861,21 +861,50 @@ describe('PoE 2 socket punching and batch actions', () => {
     }
   });
 
-  it('adds a Vaal augment next to an independent Bejewelled socket', () => {
+  it('adds a Vaal augment next to an independent Bejewelled socket and preserves J in sockets and rawText (P1-10)', () => {
     const sword: Item = { ...unique('Morior Invictus'), name: 'Blade', slotType: 'Weapon 1', sockets: undefined,
       baseName: 'Primordial Blade', rawText: undefined, socketCount: undefined };
     const punched = setPoe2SocketCount(sword, 'Weapon 1', 2);
-    expect(punched).toMatchObject({ corrupted: true, jewelSocketCount: 1, socketCount: 2 });
+    expect(punched).toMatchObject({ corrupted: true, jewelSocketCount: 1, socketCount: 2, sockets: 'S S J' });
     expect(punched.rawText).toContain('Sockets: S S J');
+    expect(punched.rawText).not.toContain('Sockets: S S J J');
+
+    // Also preserve J cleanly when rawText already has an Implicits header.
+    const repunched = setPoe2SocketCount(punched, 'Weapon 1', 3);
+    expect(repunched).toMatchObject({ doubleCorrupted: true, jewelSocketCount: 1, socketCount: 3, sockets: 'S S S J' });
+    expect(repunched.rawText).toContain('Sockets: S S S J');
+    expect(repunched.rawText).not.toContain('Sockets: S S S J J');
   });
 
-  it('combines helmet and body effects and limits duplicates on Soul Core-only items', () => {
+  it('combines helmet, gloves and boots with native body armour effects on Atziri\'s Splendour and limits duplicates on Soul Core-only items (P1-10)', () => {
     const chest = unique("Atziri's Splendour");
     const options = filterPoe2RunesForItem('Body Armour', chest, '', 'zh-CN');
     expect(options.length).toBeGreaterThan(0);
     expect(options.every(c => c.kind === 'SoulCore')).toBe(true);
     const thesis = options.find(c => c.name === "Guatelitzi's Thesis")!;
     expect(thesis.lines).toHaveLength(2);
+    for (const [variantText, expectedExtra] of [
+      [
+        'This item gains bonuses from Socketed Soul Cores as though it was also Gloves',
+        'One of your Persistent Minions revives when an Offering expires',
+      ],
+      [
+        'This item gains bonuses from Socketed Soul Cores as though it was also Boots',
+        'Sacrifice 10% of maximum Life to gain that much Guard when you Dodge Roll',
+      ],
+    ] as const) {
+      const variantChest: Item = {
+        ...chest,
+        explicits: chest.explicits.map(line => /as though it was also/i.test(line) ? variantText : line),
+      };
+      const variantOptions = filterPoe2RunesForItem('Body Armour', variantChest, '', 'en');
+      const cita = variantOptions.find(c => c.name === "Citaqualotl's Thesis")!;
+      expect(cita).toBeDefined();
+      expect(cita.lines).toEqual([
+        expectedExtra,
+        'You Recoup 50% of Damage taken by your Offerings as Life',
+      ]);
+    }
     const one = addPoe2RuneToItem(chest, 'Body Armour', thesis.name);
     expect(addPoe2RuneToItem(one, 'Body Armour', thesis.name)).toBe(one);
     expect(fillPoe2Sockets(one, 'Body Armour', thesis.name, true)).toBe(one);

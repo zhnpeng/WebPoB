@@ -331,11 +331,9 @@ export function ItemCompareModal({
     } else {
       const category = getSlotCategory(effectiveSlot);
       const base =
-        category === 'weapon'
+        category === 'weapon' || category === 'armour' || category === 'flask' || category === 'charm'
           ? allBases.find((b) => baseMatchesEquipmentSlot(effectiveSlot, b.entry, build.game, b.name))?.name
-          : category === 'armour'
-            ? allBases.find((b) => baseMatchesEquipmentSlot(effectiveSlot, b.entry, build.game, b.name))?.name
-            : undefined;
+          : undefined;
       const rawSlotBase = base ?? FALLBACK_BASE[effectiveSlot] ?? '';
       setDraft({
         id: newId(),

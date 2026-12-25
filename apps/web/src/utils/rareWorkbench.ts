@@ -1,6 +1,6 @@
-import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
-import { canonicalizePoe2Catalyst } from '@webpob/codec';
-import { explicitResistanceMagnitude, resistanceScaleBonus } from '@webpob/craft';
+import type { EquipmentSlotId, GameId, Item, ItemModLine, Locale } from '@webpob/core';
+import { canonicalizePoe2Catalyst, formatItemToPobText } from '@webpob/codec';
+import { explicitResistanceMagnitude, resistanceScaleBonus, type CraftedCoreItem } from '@webpob/craft';
 import { isProsperoCoinSlot } from '@webpob/core';
 import {
   baseMatchesEquipmentSlot,
@@ -19,8 +19,255 @@ import {
 import { localizeStatLine, normalizeStatLineToEn, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 
 export type WorkbenchPool = CraftModPoolId | 'alloy';
+export type WorkbenchSlotId = EquipmentSlotId | 'Jewel';
 export type CraftCategory = 'weapon' | 'armour' | 'accessory';
 export type AffixKind = 'prefix' | 'suffix';
+
+export type Poe1InfluenceId = 'Shaper' | 'Elder' | 'Crusader' | 'Hunter' | 'Redeemer' | 'Warlord';
+
+export interface Poe1InfluenceDef {
+  id: Poe1InfluenceId;
+  header: string;
+  tag: string;
+  labelEn: string;
+  labelZh: string;
+  labelZhTw: string;
+}
+
+export const POE1_INFLUENCES: readonly Poe1InfluenceDef[] = [
+  { id: 'Shaper', header: 'Shaper Item', tag: 'shaper', labelEn: 'Shaper', labelZh: '塑界者', labelZhTw: '塑界者' },
+  { id: 'Elder', header: 'Elder Item', tag: 'elder', labelEn: 'Elder', labelZh: '裂界者', labelZhTw: '尊師' },
+  { id: 'Crusader', header: 'Crusader Item', tag: 'crusader', labelEn: 'Crusader', labelZh: '圣战者', labelZhTw: '聖戰軍王' },
+  { id: 'Hunter', header: 'Hunter Item', tag: 'hunter', labelEn: 'Hunter', labelZh: '狩猎者', labelZhTw: '狩獵者' },
+  { id: 'Redeemer', header: 'Redeemer Item', tag: 'redeemer', labelEn: 'Redeemer', labelZh: '救赎者', labelZhTw: '救贖者' },
+  { id: 'Warlord', header: 'Warlord Item', tag: 'warlord', labelEn: 'Warlord', labelZh: '督军', labelZhTw: '總督軍' },
+];
+
+export type Poe1SocketColor = 'R' | 'G' | 'B' | 'W' | 'A';
+export interface Poe1SocketNode {
+  color: Poe1SocketColor;
+  linkedToNext: boolean;
+}
+
+export function getPoe1InfluenceLabel(id: Poe1InfluenceId, locale: Locale): string {
+  const def = POE1_INFLUENCES.find((entry) => entry.id === id);
+  if (!def) return id;
+  return locale === 'en' ? def.labelEn : locale === 'zh-TW' ? def.labelZhTw : def.labelZh;
+}
+
+export function extractPoe1Influences(rawText?: string): Poe1InfluenceId[] {
+  if (!rawText) return [];
+  const found: Poe1InfluenceId[] = [];
+  for (const def of POE1_INFLUENCES) {
+    const re = new RegExp(`^\\s*${def.header}\\s*$`, 'im');
+    if (re.test(rawText)) found.push(def.id);
+    if (found.length >= 2) break;
+  }
+  return found;
+}
+
+export function extractPoe1SpecialFlags(rawText?: string): {
+  exarch: boolean;
+  eater: boolean;
+  synthesised: boolean;
+} {
+  if (!rawText) return { exarch: false, eater: false, synthesised: false };
+  return {
+    exarch: /^\s*Searing Exarch Item\s*$/im.test(rawText),
+    eater: /^\s*Eater of Worlds Item\s*$/im.test(rawText),
+    synthesised: /^\s*Synthesised Item\s*$/im.test(rawText),
+  };
+}
+
+const ALL_POE1_SPECIAL_HEADER_RE =
+  /^\s*(?:Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item|Searing Exarch Item|Eater of Worlds Item|Synthesised Item)\s*$/i;
+
+export function appendPoe1InfluenceHeaders(
+  rawText: string,
+  influences: readonly Poe1InfluenceId[],
+  extra?: { exarch?: boolean; eater?: boolean; synthesised?: boolean },
+): string {
+  const cleanedLines = rawText
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .filter((line) => !ALL_POE1_SPECIAL_HEADER_RE.test(line));
+  const headers: string[] = [];
+  if (extra?.exarch) headers.push('Searing Exarch Item');
+  if (extra?.eater) headers.push('Eater of Worlds Item');
+  if (extra?.synthesised) headers.push('Synthesised Item');
+  if (!extra?.exarch && !extra?.eater && !extra?.synthesised) {
+    for (const inf of influences.slice(0, 2)) {
+      const def = POE1_INFLUENCES.find((entry) => entry.id === inf);
+      if (def && !headers.includes(def.header)) headers.push(def.header);
+    }
+  }
+  if (headers.length === 0) return cleanedLines.join('\n');
+  // Insert influence headers before trailing Corrupted / Mirrored lines if present
+  const tailIdx = cleanedLines.findIndex((line) => /^(?:Corrupted|Mirrored)$/i.test(line.trim()));
+  if (tailIdx >= 0) {
+    return [
+      ...cleanedLines.slice(0, tailIdx),
+      ...headers,
+      ...cleanedLines.slice(tailIdx),
+    ].join('\n');
+  }
+  return [...cleanedLines, ...headers].join('\n');
+}
+
+function inferInfluenceFactionFromAffixName(affix?: string): Poe1InfluenceId | null {
+  if (!affix) return null;
+  if (/Shaper|Shaping/i.test(affix)) return 'Shaper';
+  if (/Elder/i.test(affix)) return 'Elder';
+  if (/Crusader|Crusade/i.test(affix)) return 'Crusader';
+  if (/Hunter|Hunt/i.test(affix)) return 'Hunter';
+  if (/Redeemer|Redemption/i.test(affix)) return 'Redeemer';
+  if (/Warlord|Conquest/i.test(affix)) return 'Warlord';
+  return null;
+}
+
+export function filterInfluenceFamilyForFactions(
+  family: CraftModFamily,
+  factions: readonly Poe1InfluenceId[],
+): CraftModFamily | null {
+  if (family.pool !== 'influence' || factions.length === 0) return family;
+  const factionTags = new Set(factions.map((f) => f.toLowerCase()));
+  const familyFactions = POE1_INFLUENCES.map((d) => d.tag).filter((tag) => family.modTags.includes(tag));
+  if (familyFactions.length > 0 && !familyFactions.some((tag) => factionTags.has(tag))) {
+    return null;
+  }
+  if (familyFactions.length <= 1) return family;
+  const matchingTiers = family.tiers.filter((tier) => {
+    const tierFaction = inferInfluenceFactionFromAffixName(tier.affix);
+    return !tierFaction || factionTags.has(tierFaction.toLowerCase());
+  });
+  if (matchingTiers.length === 0) return null;
+  return {
+    ...family,
+    tiers: matchingTiers.map((tier, idx) => ({ ...tier, tier: idx + 1 })),
+  };
+}
+
+export function isJewelWorkbenchSlot(slot: WorkbenchSlotId | string): boolean {
+  return slot === 'Jewel' || /jewel/i.test(slot);
+}
+
+export function isMagicOnlyWorkbenchSlot(slot: WorkbenchSlotId, baseEntry?: BaseItemStatsEntry): boolean {
+  return (
+    isProsperoCoinSlot(slot) ||
+    baseEntry?.itemType === "Prospero's Coin" ||
+    slot.startsWith('Flask ') ||
+    slot.startsWith('Charm ') ||
+    baseEntry?.itemType === 'Flask' ||
+    baseEntry?.itemType === 'Life Flask' ||
+    baseEntry?.itemType === 'Mana Flask' ||
+    baseEntry?.itemType === 'Tincture' ||
+    baseEntry?.itemType === 'Charm'
+  );
+}
+
+export function isPoe1QualityEditableSlot(
+  slot: WorkbenchSlotId,
+  baseName?: string,
+  baseEntry?: BaseItemStatsEntry,
+): boolean {
+  if (isJewelWorkbenchSlot(slot) || baseEntry?.itemType === 'Jewel') return false;
+  if (
+    slot === 'Amulet' ||
+    slot === 'Ring 1' ||
+    slot === 'Ring 2' ||
+    slot === 'Ring 3' ||
+    slot === 'Belt' ||
+    slot.startsWith('Charm ') ||
+    slot.startsWith("Prospero's Coin ")
+  ) {
+    return false;
+  }
+  if (baseEntry?.itemType === 'Quiver' || baseEntry?.craftTags?.includes('quiver') || /Quiver$/i.test(baseName ?? '')) {
+    return false;
+  }
+  return true;
+}
+
+export function isPoe1EldritchSlot(slot: WorkbenchSlotId): boolean {
+  return slot === 'Helmet' || slot === 'Body Armour' || slot === 'Gloves' || slot === 'Boots';
+}
+
+export function isPoe1InfluenceableSlot(slot: WorkbenchSlotId): boolean {
+  if (isJewelWorkbenchSlot(slot) || slot.startsWith('Flask ') || slot.startsWith('Charm ') || slot.startsWith('Graft ')) {
+    return false;
+  }
+  return true;
+}
+
+export function getPoe1MaxSocketCount(
+  slot: WorkbenchSlotId,
+  baseName?: string,
+  baseEntry?: BaseItemStatsEntry,
+): number {
+  if (isJewelWorkbenchSlot(slot) || slot.startsWith('Flask ') || slot.startsWith('Charm ') || slot.startsWith('Graft ')) {
+    return 0;
+  }
+  if (baseEntry?.itemType === 'Quiver' || baseEntry?.craftTags?.includes('quiver') || /Quiver$/i.test(baseName ?? '')) {
+    return 0;
+  }
+  if (slot === 'Amulet') return 0;
+  if (slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') {
+    return /Unset Ring/i.test(baseName ?? '') || /Has 1 Socket/i.test(baseEntry?.implicit ?? '') ? 1 : 0;
+  }
+  if (slot === 'Belt') {
+    if (/Darkness Enthroned/i.test(baseName ?? '')) return 2;
+    return /Stygian Vise/i.test(baseName ?? '') || /Has \d+ Abyssal Socket/i.test(baseEntry?.implicit ?? '') ? 1 : 0;
+  }
+  if (baseEntry?.socketLimit !== undefined && baseEntry.socketLimit > 0) {
+    return Math.min(6, baseEntry.socketLimit);
+  }
+  if (slot === 'Body Armour') return 6;
+  if (slot === 'Helmet' || slot === 'Gloves' || slot === 'Boots') return 4;
+  if (slot.startsWith('Weapon')) {
+    const isTwoHand =
+      Boolean(baseEntry?.weapon?.twoHanded) ||
+      Boolean(baseEntry?.craftTags?.includes('two_hand_weapon') || baseEntry?.craftTags?.includes('twohand')) ||
+      /^(?:Bow|Staff|Warstaff|Two Hand)/i.test(baseEntry?.itemType ?? '');
+    return isTwoHand ? 6 : 3;
+  }
+  return 0;
+}
+
+export function parsePoe1Sockets(sockets?: string): Poe1SocketNode[] {
+  if (!sockets) return [];
+  const trimmed = sockets.trim().toUpperCase();
+  if (!trimmed) return [];
+  const nodes: Poe1SocketNode[] = [];
+  const groups = trimmed.split(/\s+/).filter(Boolean);
+  for (const group of groups) {
+    const tokens = group.split('-').filter((t): t is Poe1SocketColor => /^[RGBWA]$/.test(t));
+    for (let i = 0; i < tokens.length; i++) {
+      nodes.push({
+        color: tokens[i]!,
+        linkedToNext: i < tokens.length - 1,
+      });
+    }
+  }
+  return nodes;
+}
+
+export function formatPoe1Sockets(nodes: readonly Poe1SocketNode[]): string {
+  if (nodes.length === 0) return '';
+  let out = '';
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    out += node.color;
+    if (i < nodes.length - 1) {
+      out += node.linkedToNext ? '-' : ' ';
+    }
+  }
+  return out;
+}
+
+export function countSockets(sockets?: string): number {
+  if (!sockets) return 0;
+  return (sockets.match(/[RGBWASJ]/gi) ?? []).length;
+}
 
 export const MAX_PREFIXES = 3;
 export const MAX_SUFFIXES = 3;
@@ -63,14 +310,49 @@ export interface CatalystDef {
 export const WORKBENCH_CATALYSTS: readonly CatalystDef[] = [
   { id: '', labelEn: 'None', labelZh: '无催化剂', tags: [] },
   { id: 'Abrasive', labelEn: 'Abrasive (Attack)', labelZh: '研磨催化剂（攻击）', tags: ['attack'] },
-  { id: 'Tempering', labelEn: 'Tempering (Defence)', labelZh: '回火催化剂（防御）', tags: ['defence'] },
+  { id: 'Tempering', labelEn: 'Tempering (Defence)', labelZh: '回火催化剂（防御）', tags: ['defences', 'defence', 'energy_shield', 'armour', 'evasion'] },
   { id: 'Fertile', labelEn: 'Fertile (Life & Mana)', labelZh: '丰沃催化剂（生命与魔力）', tags: ['life', 'mana'] },
   { id: 'Prismatic', labelEn: 'Prismatic (Resistances)', labelZh: '棱光催化剂（抗性）', tags: ['resistance'] },
-  { id: 'Turbulent', labelEn: 'Turbulent (Elemental)', labelZh: '湍流催化剂（元素）', tags: ['elemental'] },
+  { id: 'Turbulent', labelEn: 'Turbulent (Elemental)', labelZh: '湍流催化剂（元素）', tags: ['jewellery_elemental', 'elemental_damage'] },
   { id: 'Intrinsic', labelEn: 'Intrinsic (Attributes)', labelZh: '本质催化剂（属性）', tags: ['attribute'] },
   { id: 'Imbued', labelEn: 'Imbued (Caster)', labelZh: '灌注催化剂（施法）', tags: ['caster'] },
-  { id: 'Noxious', labelEn: 'Noxious (Physical & Chaos)', labelZh: '剧毒催化剂（物理与混沌）', tags: ['physical', 'chaos'] },
+  { id: 'Noxious', labelEn: 'Noxious (Physical & Chaos)', labelZh: '剧毒催化剂（物理与混沌）', tags: ['physical_damage', 'chaos_damage'] },
+  { id: 'Accelerating', labelEn: 'Accelerating (Speed)', labelZh: '加速催化剂（速度）', tags: ['speed'] },
+  { id: 'Unstable', labelEn: 'Unstable (Critical)', labelZh: '不稳催化剂（暴击）', tags: ['critical'] },
 ];
+
+const POE1_UNSCALABLE_IMPLICIT_RE =
+  /(?:Modifier allowed|Modifier magnitudes|Has \d+ (?:Abyssal )?Socket|Can be Anointed|Can't use Flask|Cannot roll|Has Elder|Implicit Modifiers Cannot Be Changed|Properties are doubled|Trigger Level|Allocates\s|Grants Skill:|of .* Damage from Hits taken as|Left ring slot:|Right ring slot:|Fish Bite|Raised Zombies|Projectiles Pierce|Curses on you|Elemental Ailment Duration|Flasks applied to you|Charge on Kill|Maximum Quality)/i;
+
+/** Infers PoE 1 Catalyst tag groups for a jewellery implicit line (excluding non-scalable lines). */
+export function inferPoe1ImplicitCatalystTags(line: string): string[] {
+  const clean = stripModAnnotations(line).trim();
+  if (!clean || POE1_UNSCALABLE_IMPLICIT_RE.test(clean)) return [];
+  const tags: string[] = [];
+  if (/\bmaximum Life\b|\bLife per second\b|\bLife gained\b|\bLife Regeneration\b/i.test(clean)) tags.push('life');
+  if (/\bmaximum Mana\b|\bMana Regeneration\b|\bMana gained\b/i.test(clean)) tags.push('mana');
+  if (/\bEnergy Shield\b|\bArmour\b|\bEvasion\b|\bGlobal Defences\b|\bPhysical Damage Reduction\b/i.test(clean)) {
+    tags.push('defences');
+  }
+  if (/\bResistances?\b/i.test(clean)) tags.push('resistance');
+  if (/\b(?:Strength|Dexterity|Intelligence|all Attributes|increased Attributes)\b/i.test(clean)) {
+    tags.push('attribute');
+  }
+  if (/\bAttack Damage\b|\bto Attacks\b|\bAttack(?: and Cast)? Speed\b/i.test(clean)) tags.push('attack');
+  if (/\bSpell Damage\b|\bCast Speed\b/i.test(clean)) tags.push('caster');
+  if (/\b(?:Attack|Cast|Movement|Action)(?: and Cast)? Speed\b|\bCooldown Recovery\b/i.test(clean)) {
+    tags.push('speed');
+  }
+  if (/\bCritical Strike\b/i.test(clean)) tags.push('critical');
+  if (/\b(?:Elemental|Fire|Cold|Lightning) Damage\b|\bExtra Damage of a random Element\b/i.test(clean)) {
+    tags.push('elemental_damage');
+  }
+  if (/\bPhysical Damage\b/i.test(clean) && !/\bPhysical Damage Reduction\b/i.test(clean)) {
+    tags.push('physical_damage');
+  }
+  if (/\bChaos Damage\b/i.test(clean)) tags.push('chaos_damage');
+  return tags;
+}
 
 export const POE2_WORKBENCH_CATALYSTS: readonly CatalystDef[] = [
   WORKBENCH_CATALYSTS[0]!,
@@ -128,10 +410,10 @@ export const WORKBENCH_AFFIX_POOL: readonly WorkbenchAffixDef[] = [
 
   // --- Accessory Prefixes ---
   { id: 'xp_life', kind: 'prefix', category: 'accessory', template: '+(80-89) to maximum Life', tags: ['life'] },
-  { id: 'xp_es', kind: 'prefix', category: 'accessory', template: '+(40-52) to maximum Energy Shield', tags: ['defence'] },
+  { id: 'xp_es', kind: 'prefix', category: 'accessory', template: '+(40-52) to maximum Energy Shield', tags: ['defences', 'defence', 'energy_shield'] },
   { id: 'xp_mana', kind: 'prefix', category: 'accessory', template: '+(60-78) to maximum Mana', tags: ['mana'] },
-  { id: 'xp_wed', kind: 'prefix', category: 'accessory', template: '(30-42)% increased Elemental Damage with Attack Skills', tags: ['elemental', 'attack'] },
-  { id: 'xp_phys_atk', kind: 'prefix', category: 'accessory', template: 'Adds (10-15) to (20-28) Physical Damage to Attacks', tags: ['physical', 'attack'] },
+  { id: 'xp_wed', kind: 'prefix', category: 'accessory', template: '(30-42)% increased Elemental Damage with Attack Skills', tags: ['elemental_damage', 'jewellery_elemental', 'attack'] },
+  { id: 'xp_phys_atk', kind: 'prefix', category: 'accessory', template: 'Adds (10-15) to (20-28) Physical Damage to Attacks', tags: ['physical_damage', 'attack'] },
   { id: 'xp_lvl_all', kind: 'prefix', category: 'accessory', template: '+1 to Level of all Skill Gems', tags: ['caster'] },
 
   // --- Accessory Suffixes ---
@@ -159,7 +441,7 @@ export function getCraftCategoryForSlot(slot: EquipmentSlotId): CraftCategory {
 export function resolveWorkbenchBaseEntry(
   item: Pick<Item, 'baseName' | 'weaponStats' | 'armourStats'>,
   bases: readonly { name: string; entry: BaseItemStatsEntry }[],
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
   game: GameId,
 ): BaseItemStatsEntry {
   const exact = bases.find(base => base.name === item.baseName)?.entry;
@@ -180,9 +462,30 @@ export function resolveWorkbenchBaseEntry(
 
 function inferWorkbenchBaseEntry(
   item: Pick<Item, 'baseName' | 'weaponStats' | 'armourStats'>,
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
   game: GameId,
 ): BaseItemStatsEntry {
+  if (/^(?:Capacity|Potentiality|Eventuality)\s+Rod$/i.test(item.baseName.trim())) {
+    return {
+      itemType: 'Warstaff',
+      craftTags: ['warstaff', 'attack_staff', 'staff', 'two_hand_weapon', 'twohand', 'weapon'],
+    };
+  }
+  if (isJewelWorkbenchSlot(slot) || /\bJewel\b/i.test(item.baseName)) {
+    return { itemType: 'Jewel', craftTags: ['jewel'] };
+  }
+  if (slot.startsWith('Flask ') || /\b(?:Flask|Tincture)\b/i.test(item.baseName)) {
+    if (/\bTincture\b/i.test(item.baseName)) return { itemType: 'Tincture', craftTags: ['tincture'] };
+    const isLife = /\bLife Flask\b/i.test(item.baseName);
+    const isMana = /\bMana Flask\b/i.test(item.baseName);
+    return {
+      itemType: isLife ? 'Life Flask' : isMana ? 'Mana Flask' : 'Flask',
+      craftTags: ['flask', ...(isLife ? ['life_flask'] : isMana ? ['mana_flask'] : ['utility_flask'])],
+    };
+  }
+  if (slot.startsWith('Charm ') || /\bCharm\b/i.test(item.baseName)) {
+    return { itemType: 'Charm', craftTags: ['charm'] };
+  }
   // Specific names precede weaponType: older imports encode Quarterstaff as Staff,
   // Spear as Sword, and Flail/Sceptre as Mace.
   const namedClass = item.baseName.match(/\b(Crossbow|Quarterstaff|Warstaff|Bow|Wand|Staff|Sceptre|Spear|Talisman|Trap|Quiver|Focus|Buckler|Shield|Dagger|Claw|Flail|Sword|Axe|Mace)\b/i)?.[1]?.toLowerCase();
@@ -222,14 +525,31 @@ function inferWorkbenchBaseEntry(
   return { itemType: slot, craftTags: [tag] };
 }
 
-export function isCatalystSlot(slot: EquipmentSlotId | string, game: GameId = 'poe1'): boolean {
+function hasCatalystsCanBeAppliedImplicit(
+  baseEntry?: BaseItemStatsEntry,
+  implicits?: readonly string[],
+): boolean {
+  const lines = [
+    ...splitBaseImplicitLines(baseEntry?.implicit),
+    ...(implicits ?? []),
+  ];
+  return lines.some((line) => /Catalysts can be applied/i.test(line));
+}
+
+export function isCatalystSlot(
+  slot: WorkbenchSlotId | string,
+  game: GameId = 'poe1',
+  baseEntry?: BaseItemStatsEntry,
+  implicits?: readonly string[],
+): boolean {
   return (
     slot === 'Ring' ||
     slot === 'Ring 1' ||
     slot === 'Ring 2' ||
     slot === 'Ring 3' ||
     slot === 'Amulet' ||
-    (game === 'poe1' && slot === 'Belt')
+    (game === 'poe1' && slot === 'Belt') ||
+    (game === 'poe2' && hasCatalystsCanBeAppliedImplicit(baseEntry, implicits))
   );
 }
 
@@ -381,10 +701,47 @@ function splitLogicalTemplateLines(template: string): string[] {
   return unwrapWrappedTemplate(template).split(/\r?\n/);
 }
 
-export function workbenchCatalystCap(game: GameId, implicits: readonly string[], explicits: readonly string[]) {
+export function workbenchCatalystCap(game: GameId, implicits: readonly string[], explicits: readonly string[]): number {
   if (game === 'poe1') return 20;
-  const bonuses = [...implicits, ...explicits].filter(line => /\+20% to Maximum Quality/i.test(line)).length;
-  return Math.min(60, 20 + bonuses * 20);
+  let baseCap = 20;
+  let bonus = 0;
+  for (const raw of [...implicits, ...explicits]) {
+    for (const line of splitBaseImplicitLines(raw)) {
+      const override = line.match(/Maximum Quality is (\d+)%/i);
+      if (override) {
+        baseCap = Math.max(baseCap, Number(override[1]) || 20);
+        continue;
+      }
+      const add = line.match(/\+(\d+)% to Maximum Quality/i);
+      if (add) {
+        bonus += Number(add[1]) || 0;
+      }
+    }
+  }
+  return Math.min(60, baseCap + bonus);
+}
+
+export function workbenchQualityCap(
+  _game: GameId,
+  implicits: readonly string[],
+  explicits: readonly string[],
+): number {
+  let cap = 30;
+  let bonus = 0;
+  for (const raw of [...implicits, ...explicits]) {
+    for (const line of splitBaseImplicitLines(raw)) {
+      const override = line.match(/Maximum Quality is (\d+)%/i);
+      if (override) {
+        cap = Math.max(cap, Number(override[1]) || 30);
+        continue;
+      }
+      const add = line.match(/\+(\d+)% to Maximum Quality/i);
+      if (add) {
+        bonus += Number(add[1]) || 0;
+      }
+    }
+  }
+  return Math.min(60, Math.max(cap, 20 + bonus));
 }
 
 export function workbenchAffixScale(affix: ActiveWorkbenchAffix, catalyst: string, quality: number, magnitude: number) {
@@ -588,6 +945,7 @@ export function createActiveAffixFromFamily(
     affixName: tier.affix,
     roll: clampRollPct(roll),
     crafted: family.pool === 'crafted',
+    ...(family.pool === 'abyss' || family.pool === 'breach' ? { desecrated: true } : {}),
     ...(tier.fractured ? { fractured: true } : {}),
   };
 }
@@ -673,13 +1031,15 @@ export function resolveImplicitVariantLine(option: BaseImplicitVariantOption, sk
 export function getBaseAffixSlotLimits(
   baseEntry?: BaseItemStatsEntry,
   implicits?: readonly string[],
-  slot?: EquipmentSlotId,
+  slot?: WorkbenchSlotId,
+  rarity?: 'MAGIC' | 'RARE',
 ): BaseAffixSlotLimits {
-  if (isProsperoCoinSlot(slot) || baseEntry?.itemType === "Prospero's Coin") {
+  if (rarity === 'MAGIC' || (slot && isMagicOnlyWorkbenchSlot(slot, baseEntry)) || baseEntry?.itemType === "Prospero's Coin") {
     return { prefixes: 1, suffixes: 1 };
   }
-  let prefixes = MAX_PREFIXES;
-  let suffixes = MAX_SUFFIXES;
+  const isJewel = (slot && isJewelWorkbenchSlot(slot)) || baseEntry?.itemType === 'Jewel';
+  let prefixes = isJewel ? 2 : MAX_PREFIXES;
+  let suffixes = isJewel ? 2 : MAX_SUFFIXES;
   const lines =
     implicits !== undefined
       ? implicits.flatMap((line) => splitBaseImplicitLines(line))
@@ -772,18 +1132,20 @@ const DEFAULT_SUFFIX_GROUPS = [
  */
 export function getDefaultSlotsForBase(
   game: GameId,
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
   baseEntry?: BaseItemStatsEntry,
+  rarity?: 'MAGIC' | 'RARE',
 ): {
   prefixes: WorkbenchSlotEntry[];
   suffixes: WorkbenchSlotEntry[];
 } {
-  const limits = getBaseAffixSlotLimits(baseEntry, undefined, slot);
+  const limits = getBaseAffixSlotLimits(baseEntry, undefined, slot, rarity);
+  const querySlot = slot as EquipmentSlotId;
   if (hasOfficialCraftModsLoaded(game)) {
     const pick = (kind: AffixKind, priority: readonly string[], limit: number, slotCount: number) => {
       if (slotCount <= 0) return [];
       const cappedLimit = Math.min(limit, slotCount);
-      const families = queryCraftModFamilies({ game, slot, baseEntry, kind, pool: 'base' });
+      const families = queryCraftModFamilies({ game, slot: querySlot, baseEntry, kind, pool: 'base' });
       const chosen: ActiveWorkbenchAffix[] = [];
       const seenGroups = new Set<string>();
       for (const group of priority) {
@@ -808,12 +1170,12 @@ export function getDefaultSlotsForBase(
     };
   }
   const allowed = new Set(['prefix', 'suffix'].flatMap(kind =>
-    getFallbackFamiliesForSlot(slot, kind as AffixKind, baseEntry, undefined, game).map(family => family.id)));
-  const defaults = getDefaultAffixesForCategory(getCraftCategoryForSlot(slot))
+    getFallbackFamiliesForSlot(querySlot, kind as AffixKind, baseEntry, undefined, game).map(family => family.id)));
+  const defaults = getDefaultAffixesForCategory(getCraftCategoryForSlot(querySlot))
     .filter(affix => allowed.has(affix.defId));
   for (const kind of ['prefix', 'suffix'] as const) {
     if (!defaults.some(affix => affix.kind === kind)) {
-      const family = getFallbackFamiliesForSlot(slot, kind, baseEntry, undefined, game)[0];
+      const family = getFallbackFamiliesForSlot(querySlot, kind, baseEntry, undefined, game)[0];
       if (family) defaults.push(createActiveAffixFromFamily(family, 0, 50));
     }
   }
@@ -835,7 +1197,7 @@ export function getDefaultSlotsForBase(
 
 /** The caller uses these synthetic families only until the game's official data has loaded. */
 export function getFallbackFamiliesForSlot(
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
   kind: AffixKind,
   baseEntry?: BaseItemStatsEntry,
   baseName?: string,
@@ -846,14 +1208,14 @@ export function getFallbackFamiliesForSlot(
     : baseName || baseEntry ? inferWorkbenchBaseEntry({
         baseName: baseName ?? '', weaponStats: baseEntry?.weapon, armourStats: baseEntry?.armour,
       }, slot, game) : undefined;
-  const subtype = entry ? getBaseSubtypeKey(entry, slot) : undefined;
+  const subtype = entry ? getBaseSubtypeKey(entry, slot, baseName) : undefined;
   const offhand = subtype === 'focus' || subtype === 'shield' || subtype === 'buckler';
   const quiver = subtype === 'quiver';
   const casterOnly = subtype === 'focus' ||
     (game === 'poe2' && (subtype === 'wand' || subtype === 'staff' || subtype === 'sceptre'));
   const martial = !!subtype && ['bow', 'crossbow', 'trap', 'spear', 'talisman', 'flail', 'quarterstaff', 'warstaff',
     'one_hand_sword', 'two_hand_sword', 'one_hand_axe', 'two_hand_axe', 'one_hand_mace', 'two_hand_mace', 'dagger', 'claw', 'quiver'].includes(subtype);
-  const category = offhand ? 'armour' : quiver ? 'accessory' : getCraftCategoryForSlot(slot);
+  const category = offhand ? 'armour' : quiver ? 'accessory' : getCraftCategoryForSlot(slot as EquipmentSlotId);
   const unknownWeapon = entry && slot.startsWith('Weapon') && subtype === 'other';
   return WORKBENCH_AFFIX_POOL.filter(
     (def) => def.kind === kind &&
@@ -907,6 +1269,15 @@ export type BaseSubtypeKey =
   | 'evasion_es'
   | 'hybrid'
   | 'ward'
+  | 'life_flask'
+  | 'mana_flask'
+  | 'hybrid_flask'
+  | 'utility_flask'
+  | 'tincture'
+  | 'standard_jewel'
+  | 'abyss_jewel'
+  | 'cluster_jewel'
+  | 'timeless_jewel'
   | 'special'
   | 'other';
 
@@ -948,6 +1319,15 @@ const BASE_SUBTYPE_ORDER: readonly BaseSubtypeKey[] = [
   'evasion_es',
   'hybrid',
   'ward',
+  'utility_flask',
+  'life_flask',
+  'mana_flask',
+  'hybrid_flask',
+  'tincture',
+  'standard_jewel',
+  'abyss_jewel',
+  'cluster_jewel',
+  'timeless_jewel',
   'special',
   'other',
 ];
@@ -984,12 +1364,22 @@ const BASE_SUBTYPE_LABELS: Record<BaseSubtypeKey, readonly [string, string, stri
   evasion_es: ['闪避/护盾', 'Eva/ES', '閃避/護盾'],
   hybrid: ['综合防御', 'Hybrid', '綜合防禦'],
   ward: ['结界', 'Ward', '結界'],
+  life_flask: ['生命药剂', 'Life Flask', '生命藥劑'],
+  mana_flask: ['魔力药剂', 'Mana Flask', '魔力藥劑'],
+  hybrid_flask: ['复合药剂', 'Hybrid Flask', '複合藥劑'],
+  utility_flask: ['功能药剂', 'Utility Flask', '功能藥劑'],
+  tincture: ['酊剂', 'Tincture', '萃取物'],
+  standard_jewel: ['普通珠宝', 'Jewel', '一般珠寶'],
+  abyss_jewel: ['深渊珠宝', 'Abyss Jewel', '深淵珠寶'],
+  cluster_jewel: ['星团珠宝', 'Cluster Jewel', '星團珠寶'],
+  timeless_jewel: ['永恒珠宝', 'Special Jewel', '特殊珠寶'],
   special: ['特殊基底', 'Special', '特殊基底'],
   other: ['其他', 'Other', '其他'],
 };
 
 const BASE_SUBTYPE_SEARCH_SYNONYMS: Partial<Record<BaseSubtypeKey, string>> = {
   quarterstaff: '细杖 节杖 細杖 節杖 warstaff',
+  warstaff: '战杖 戰杖 rod',
   crossbow: '弩',
   spear: '矛 长矛 長矛',
   es: 'es 护盾 護盾',
@@ -1003,7 +1393,12 @@ const BASE_SUBTYPE_SEARCH_SYNONYMS: Partial<Record<BaseSubtypeKey, string>> = {
   one_hand_mace: 'mace 锤 錘',
   two_hand_mace: 'mace 锤 錘',
   trap: '陷阱 陷阱工具 trap tool traptool',
+  tincture: '酊剂 萃取物 tincture',
+  abyss_jewel: 'abyss eye 深渊 深淵',
+  cluster_jewel: 'cluster 星团 星團',
 };
+
+const HEIST_WARSTAFF_NAME_RE = /^(?:Capacity|Potentiality|Eventuality)\s+Rod$/i;
 
 export function getBaseSubtypeLabel(subtype: BaseSubtypeKey, locale: Locale): string {
   const entry = BASE_SUBTYPE_LABELS[subtype];
@@ -1016,13 +1411,31 @@ export function getBaseSubtypeLabel(subtype: BaseSubtypeKey, locale: Locale): st
  */
 export function getBaseSubtypeKey(
   entry: BaseItemStatsEntry,
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
+  baseName?: string,
 ): BaseSubtypeKey | null {
-  const category = getCraftCategoryForSlot(slot);
-  if (category === 'accessory') return null;
-
   const tags = entry.craftTags ?? [];
   const type = entry.itemType?.trim() ?? '';
+
+  if (slot.startsWith('Flask ')) {
+    if (type === 'Tincture' || tags.includes('tincture') || /Tincture$/i.test(baseName ?? '')) return 'tincture';
+    if (type === 'Life Flask' || entry.subType === 'Life' || /Life Flask$/i.test(baseName ?? '')) return 'life_flask';
+    if (type === 'Mana Flask' || entry.subType === 'Mana' || /Mana Flask$/i.test(baseName ?? '')) return 'mana_flask';
+    if (entry.subType === 'Hybrid' || /Hybrid Flask$/i.test(baseName ?? '')) return 'hybrid_flask';
+    return 'utility_flask';
+  }
+  if (slot.startsWith('Charm ')) return null;
+  if (isJewelWorkbenchSlot(slot)) {
+    if (tags.includes('abyss_jewel') || /Eye Jewel$/i.test(baseName ?? '')) return 'abyss_jewel';
+    if (tags.some((t) => t.startsWith('expansion_jewel_')) || /Cluster Jewel$/i.test(baseName ?? '')) return 'cluster_jewel';
+    if (tags.includes('timeless_jewel') || tags.includes('radius_jewel') || /Timeless|Time-Lost/i.test(baseName ?? '')) {
+      return 'timeless_jewel';
+    }
+    return 'standard_jewel';
+  }
+
+  const category = getCraftCategoryForSlot(slot as EquipmentSlotId);
+  if (category === 'accessory') return null;
 
   if (category === 'weapon') {
     if (type === 'Buckler' || tags.includes('buckler')) return 'buckler';
@@ -1033,8 +1446,14 @@ export function getBaseSubtypeKey(
     if (type === 'Shield' || tags.includes('shield')) return 'shield';
     if (type === 'Quiver' || tags.includes('quiver')) return 'quiver';
 
+    const isHeistWarstaff = Boolean(baseName && HEIST_WARSTAFF_NAME_RE.test(baseName.trim()));
+    const isWarstaffTag =
+      tags.includes('warstaff') ||
+      tags.includes('attack_staff') ||
+      tags.includes('inf_warstaff') ||
+      entry.subType === 'Warstaff';
     if (type === 'Quarterstaff') return 'quarterstaff';
-    if (type === 'Warstaff' || (type === 'Staff' && tags.includes('warstaff'))) return 'warstaff';
+    if (type === 'Warstaff' || isHeistWarstaff || (type === 'Staff' && isWarstaffTag)) return 'warstaff';
     if (type === 'Staff') return 'staff';
     if (type === 'Wand') return 'wand';
     if (type === 'Sceptre') return 'sceptre';
@@ -1060,7 +1479,7 @@ export function getBaseSubtypeKey(
     if (tags.includes('wand')) return 'wand';
     if (tags.includes('bow')) return 'bow';
     if (tags.includes('crossbow')) return 'crossbow';
-    if (tags.includes('warstaff')) return 'warstaff';
+    if (isWarstaffTag) return 'warstaff';
     if (tags.includes('staff')) return 'staff';
     if (tags.includes('two_hand_sword')) return 'two_hand_sword';
     if (tags.includes('one_hand_sword')) return 'one_hand_sword';
@@ -1077,7 +1496,7 @@ export function getBaseSubtypeKey(
     if (weaponType === 'Wand') return 'wand';
     if (weaponType === 'Bow') return 'bow';
     if (weaponType === 'Crossbow') return 'crossbow';
-    if (weaponType === 'Staff') return tags.includes('warstaff') ? 'warstaff' : 'staff';
+    if (weaponType === 'Staff') return isHeistWarstaff || isWarstaffTag ? 'warstaff' : 'staff';
     if (weaponType === 'Quarterstaff') return 'quarterstaff';
     if (weaponType === 'Talisman') return 'talisman';
     if (weaponType === 'Dagger') return 'dagger';
@@ -1117,12 +1536,12 @@ export function getBaseSubtypeKey(
 
 export function listBaseSubtypeOptions(
   bases: ReadonlyArray<{ name: string; entry: BaseItemStatsEntry }>,
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
   locale: Locale,
 ): BaseSubtypeOption[] {
   const counts = new Map<BaseSubtypeKey, number>();
   for (const base of bases) {
-    const key = getBaseSubtypeKey(base.entry, slot);
+    const key = getBaseSubtypeKey(base.entry, slot, base.name);
     if (!key) continue;
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
@@ -1233,22 +1652,59 @@ export function formatBaseItemSummary(
   };
 }
 
+const POE2_FALLBACK_FLASKS: Record<'life' | 'mana', ReadonlyArray<{ name: string; entry: BaseItemStatsEntry }>> = {
+  life: [
+    'Ultimate Life Flask',
+    'Transcendent Life Flask',
+    'Gargantuan Life Flask',
+    'Colossal Life Flask',
+    'Grand Life Flask',
+    'Giant Life Flask',
+    'Greater Life Flask',
+    'Medium Life Flask',
+    'Lesser Life Flask',
+  ].map((name) => ({ name, entry: { itemType: 'Life Flask', craftTags: ['flask', 'life_flask'] } })),
+  mana: [
+    'Ultimate Mana Flask',
+    'Transcendent Mana Flask',
+    'Gargantuan Mana Flask',
+    'Colossal Mana Flask',
+    'Grand Mana Flask',
+    'Giant Mana Flask',
+    'Greater Mana Flask',
+    'Medium Mana Flask',
+    'Lesser Mana Flask',
+  ].map((name) => ({ name, entry: { itemType: 'Mana Flask', craftTags: ['flask', 'mana_flask'] } })),
+};
+
+function isPoe2PlaceholderRing(name: string, entry: BaseItemStatsEntry, game: GameId): boolean {
+  if (game !== 'poe2' || name !== 'Ring') return false;
+  const legacyImplicits = (entry as BaseItemStatsEntry & { implicits?: readonly string[] }).implicits;
+  return !entry.implicit && (!legacyImplicits || legacyImplicits.length === 0);
+}
+
 export function filterBasesForWorkbenchSlot(
   allBases: Array<{ name: string; entry: BaseItemStatsEntry }>,
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
   game: GameId,
   search: string,
   locale: Locale,
   resolveBaseLabel: (name: string) => string,
   subtypeFilter: BaseSubtypeKey | 'all' = 'all',
 ): Array<{ name: string; entry: BaseItemStatsEntry }> {
-  let bases = allBases.filter(({ name, entry }) =>
-    baseMatchesEquipmentSlot(slot, entry, game, name),
+  let bases = allBases.filter(
+    ({ name, entry }) =>
+      !isPoe2PlaceholderRing(name, entry, game) &&
+      baseMatchesEquipmentSlot(slot as EquipmentSlotId, entry, game, name),
   );
-  if (bases.length === 0) {
-    const category = getCraftCategoryForSlot(slot);
+  if (bases.length === 0 && game === 'poe2' && slot.startsWith('Flask ')) {
+    bases = [...(slot === 'Flask 2' ? POE2_FALLBACK_FLASKS.mana : POE2_FALLBACK_FLASKS.life)];
+  }
+  if (bases.length === 0 && !slot.startsWith('Flask ') && !slot.startsWith('Charm ') && !isJewelWorkbenchSlot(slot)) {
+    const category = getCraftCategoryForSlot(slot as EquipmentSlotId);
     bases = allBases.filter(
-      ({ entry }) =>
+      ({ name, entry }) =>
+        !isPoe2PlaceholderRing(name, entry, game) &&
         !entry.itemType &&
         (category === 'weapon'
           ? !!entry.weapon
@@ -1258,7 +1714,7 @@ export function filterBasesForWorkbenchSlot(
     );
   }
   if (subtypeFilter !== 'all') {
-    bases = bases.filter(({ entry }) => getBaseSubtypeKey(entry, slot) === subtypeFilter);
+    bases = bases.filter(({ name, entry }) => getBaseSubtypeKey(entry, slot, name) === subtypeFilter);
   }
   const tokens = search
     .trim()
@@ -1275,7 +1731,7 @@ export function filterBasesForWorkbenchSlot(
   };
 
   return bases.filter(({ name, entry }) => {
-    const subtype = getBaseSubtypeKey(entry, slot);
+    const subtype = getBaseSubtypeKey(entry, slot, name);
     const subtypeTerms = subtype
       ? `${BASE_SUBTYPE_LABELS[subtype].join(' ')} ${BASE_SUBTYPE_SEARCH_SYNONYMS[subtype] ?? ''}`
       : '';
@@ -1480,18 +1936,32 @@ function recoverUnscaledImportedArmourStats(
 
 export interface LoadedWorkbenchState {
   baseName: string;
+  rarity?: 'MAGIC' | 'RARE';
   quality: number;
   catalyst: string;
   catalystQuality: number;
   prefixes: WorkbenchSlotEntry[];
   suffixes: WorkbenchSlotEntry[];
   corruptedImplicit: ActiveCorruptedImplicit | null;
+  corruptedImplicit2?: ActiveCorruptedImplicit | null;
+  eldritchExarch?: ActiveCorruptedImplicit | null;
+  eldritchEater?: ActiveCorruptedImplicit | null;
+  synthesisedImplicits?: ActiveCorruptedImplicit[];
+  influences?: Poe1InfluenceId[];
   preservedImplicits: string[];
   preservedCustomExplicits: string[];
   preservedSockets?: string;
+  preservedSocketCount?: number;
+  preservedJewelSocketCount?: number;
+  preservedFilledSocketCount?: number;
   preservedRunes?: string[];
+  preservedItemLevel?: number;
+  preservedBaseTypeId?: string;
+  preservedModTagsByLine?: Record<string, string[]>;
   sourceItemName?: string;
   sourceCorrupted?: boolean;
+  sourceDoubleCorrupted?: boolean;
+  sourceSanctified?: boolean;
   selectedImplicitVariant?: number;
   implicitSkillLevel?: number;
   importedWeaponStats?: Item['weaponStats'];
@@ -1503,7 +1973,15 @@ export interface LoadedWorkbenchState {
 /** User-adjusted synthetic defaults can still be replaced when official data arrives. */
 export function shouldHydrateWorkbenchDefaults(state: LoadedWorkbenchState, pristine: boolean): boolean {
   if (pristine) return true;
-  if (state.sourceItemName || state.preservedCustomExplicits.length || state.corruptedImplicit) return false;
+  if (
+    state.sourceItemName ||
+    state.preservedCustomExplicits.length ||
+    state.corruptedImplicit ||
+    state.corruptedImplicit2 ||
+    state.eldritchExarch ||
+    state.eldritchEater ||
+    state.synthesisedImplicits?.length
+  ) return false;
   const affixes = [...state.prefixes, ...state.suffixes].filter(affix => affix !== null);
   return affixes.length > 0 && affixes.every(affix =>
     WORKBENCH_AFFIX_POOL.some(def => def.id === affix.defId));
@@ -1511,13 +1989,13 @@ export function shouldHydrateWorkbenchDefaults(state: LoadedWorkbenchState, pris
 
 export interface LoadEquippedRequest {
   id: number;
-  slot: EquipmentSlotId;
+  slot: WorkbenchSlotId;
   itemId: string;
 }
 
 export function matchesLoadEquippedRequest(
   request: LoadEquippedRequest | null | undefined,
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
   equippedItemId: string | undefined,
 ): request is LoadEquippedRequest {
   return !!request && request.slot === slot && request.itemId === equippedItemId;
@@ -1528,7 +2006,7 @@ type ModProvenance = Record<(typeof PROVENANCE_FLAGS)[number], boolean>;
 
 function stripModAnnotations(line: string): string {
   return line
-    .replace(/\{(?:crafted|desecrated|fractured|mutated|scourge|(?:tags|range|variant):[^}]+)\}/gi, '')
+    .replace(/\{(?:crafted|desecrated|fractured|mutated|scourge|enchant|implicit|exarch|eater|synthesised|unscalable|(?:tags|range|variant):[^}]+)\}/gi, '')
     .trim();
 }
 
@@ -1759,28 +2237,55 @@ function matchEquippedTier(
 export function loadEquippedItemIntoWorkbench(
   item: Item,
   game: GameId,
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
   baseEntry?: BaseItemStatsEntry,
 ): LoadedWorkbenchState {
+  const querySlot = slot as EquipmentSlotId;
+  const loadedRarity: 'MAGIC' | 'RARE' =
+    isMagicOnlyWorkbenchSlot(slot, baseEntry) || item.rarity === 'MAGIC' ? 'MAGIC' : 'RARE';
   const limits = getBaseAffixSlotLimits(
     baseEntry,
     item.implicits.length > 0 || item.corrupted ? item.implicits : undefined,
     slot,
+    loadedRarity,
   );
+  const preservedModTagsByLine: Record<string, string[]> = {};
+  for (const ml of item.modLines ?? []) {
+    if (ml.modTags?.length) {
+      const key = stripModAnnotations(ml.line);
+      if (key && !preservedModTagsByLine[key]) preservedModTagsByLine[key] = [...ml.modTags];
+    }
+  }
+  const influences = game === 'poe1' ? extractPoe1Influences(item.rawText) : [];
+  const specialFlags = game === 'poe1' ? extractPoe1SpecialFlags(item.rawText) : { exarch: false, eater: false, synthesised: false };
   const state: LoadedWorkbenchState = {
     baseName: item.baseName,
+    rarity: loadedRarity,
     quality: item.quality,
     catalyst: game === 'poe2' && item.catalyst ? canonicalizePoe2Catalyst(item.catalyst.replace(/\s+Catalyst$/i, '')) : item.catalyst ?? '',
     catalystQuality: item.catalyst ? item.catalystQuality ?? 0 : 0,
     prefixes: Array.from({ length: limits.prefixes }, () => null),
     suffixes: Array.from({ length: limits.suffixes }, () => null),
     corruptedImplicit: null,
+    corruptedImplicit2: null,
+    eldritchExarch: null,
+    eldritchEater: null,
+    synthesisedImplicits: [],
+    ...(influences.length > 0 ? { influences } : {}),
     preservedImplicits: [],
     preservedCustomExplicits: [],
     preservedSockets: item.sockets,
+    ...(item.socketCount !== undefined ? { preservedSocketCount: item.socketCount } : {}),
+    ...(item.jewelSocketCount !== undefined ? { preservedJewelSocketCount: item.jewelSocketCount } : {}),
+    ...(item.filledSocketCount !== undefined ? { preservedFilledSocketCount: item.filledSocketCount } : {}),
     preservedRunes: item.runes ? [...item.runes] : undefined,
+    ...(item.itemLevel !== undefined ? { preservedItemLevel: item.itemLevel } : {}),
+    ...((item.baseTypeId ?? baseEntry?.baseTypeId) ? { preservedBaseTypeId: item.baseTypeId ?? baseEntry?.baseTypeId } : {}),
+    ...(Object.keys(preservedModTagsByLine).length > 0 ? { preservedModTagsByLine } : {}),
     sourceItemName: item.name,
     sourceCorrupted: item.corrupted,
+    ...(item.doubleCorrupted ? { sourceDoubleCorrupted: true } : {}),
+    ...(item.sanctified ? { sourceSanctified: true } : {}),
     ...(item.weaponStats && !baseEntry?.weapon ? { importedWeaponStats: { ...item.weaponStats } } : {}),
     ...(item.armourStats && !baseEntry?.armour ? { importedArmourStats: { ...item.armourStats } } : {}),
     ...((item.weaponStats && !baseEntry?.weapon) || (item.armourStats && !baseEntry?.armour)
@@ -1826,18 +2331,125 @@ export function loadEquippedItemIntoWorkbench(
         }
       : {}),
   };
+
+  const poe2EnchantCleanSet = new Set<string>();
+  if (game === 'poe2') {
+    for (const ml of item.modLines ?? []) {
+      const clean = stripModAnnotations(ml.line);
+      if (ml.bucket === 'enchant' && clean && !/^Allocates\s+/i.test(clean)) {
+        poe2EnchantCleanSet.add(clean);
+      }
+    }
+    for (const ci of (item as CraftedCoreItem).corruptedImplicits ?? []) {
+      const clean = stripModAnnotations(ci);
+      if (clean) poe2EnchantCleanSet.add(clean);
+    }
+  }
+  const hasExplicitPoe2Enchants =
+    game === 'poe2' &&
+    (poe2EnchantCleanSet.size > 0 ||
+      item.implicits.some((l) => /\{enchant\}/i.test(l) && !/^Allocates\s+/i.test(stripModAnnotations(l))));
+
+  const baseImplicitTemplates = splitBaseImplicitLines(
+    baseEntry?.implicit ? unwrapWrappedTemplate(baseEntry.implicit.replace(/\\n/g, '\n')) : undefined,
+  )
+    .map(stripBaseImplicitAnnotations)
+    .filter(Boolean);
+
+  const buildActiveImplicit = (
+    match: { family: CraftModFamily; tier: CraftModTier; roll: number },
+    companions: number[],
+  ): ActiveCorruptedImplicit => {
+    const original = companions.map((i) => stripModAnnotations(item.implicits[i]!)).join('\n');
+    return {
+      familyId: match.family.id,
+      group: match.family.group,
+      tierId: match.tier.id,
+      template:
+        interpolateAffixTemplate(unwrapWrappedTemplate(match.tier.template), match.roll) === original
+          ? match.tier.template
+          : original,
+      tags: match.family.modTags,
+      roll: clampRollPct(match.roll),
+      ilvl: match.tier.ilvl,
+    };
+  };
+
+  const matchSpecialImplicitPool = (
+    line: string,
+    lineIndex: number,
+    pool: 'eldritch_exarch' | 'eldritch_eater' | 'synthesised',
+    consumedSet: ReadonlySet<number>,
+  ): { active: ActiveCorruptedImplicit; companions: number[] } | null => {
+    const cleanLine = stripModAnnotations(line);
+    const taggedLine =
+      pool === 'eldritch_exarch'
+        ? `{exarch}${cleanLine}`
+        : pool === 'eldritch_eater'
+          ? `{eater}${cleanLine}`
+          : `{synthesised}${cleanLine}`;
+    const match = matchItemModLineToCraftFamily(taggedLine, {
+      game,
+      slot: querySlot,
+      baseEntry,
+      kind: 'implicit',
+    });
+    if (!match || match.family.pool !== pool) return null;
+    const companions = collectCompanionLines(item.implicits, match.tier.template, lineIndex, consumedSet);
+    if (!companions) return null;
+    return { active: buildActiveImplicit(match, companions), companions };
+  };
+
   const consumedImplicits = new Set<number>();
   for (const [lineIndex, line] of item.implicits.entries()) {
     if (consumedImplicits.has(lineIndex)) continue;
-    const match =
-      item.corrupted && !state.corruptedImplicit
-        ? matchItemModLineToCraftFamily(line, {
-            game,
-            slot,
-            baseEntry,
-            kind: 'corrupted',
-          })
-        : null;
+    const cleanLine = stripModAnnotations(line);
+    const isAnointOrRune = /^Allocates\s+/i.test(cleanLine) || /\{rune\}/i.test(line);
+
+    if (game === 'poe1' && !isAnointOrRune) {
+      if ((specialFlags.exarch || /\{exarch\}/i.test(line)) && !state.eldritchExarch) {
+        const hit = matchSpecialImplicitPool(line, lineIndex, 'eldritch_exarch', consumedImplicits);
+        if (hit) {
+          for (const i of hit.companions) consumedImplicits.add(i);
+          state.eldritchExarch = hit.active;
+          continue;
+        }
+      }
+      if ((specialFlags.eater || /\{eater\}/i.test(line)) && !state.eldritchEater) {
+        const hit = matchSpecialImplicitPool(line, lineIndex, 'eldritch_eater', consumedImplicits);
+        if (hit) {
+          for (const i of hit.companions) consumedImplicits.add(i);
+          state.eldritchEater = hit.active;
+          continue;
+        }
+      }
+      if ((specialFlags.synthesised || /\{synthesised\}/i.test(line)) && (state.synthesisedImplicits?.length ?? 0) < 3) {
+        const hit = matchSpecialImplicitPool(line, lineIndex, 'synthesised', consumedImplicits);
+        if (hit) {
+          for (const i of hit.companions) consumedImplicits.add(i);
+          state.synthesisedImplicits = [...(state.synthesisedImplicits ?? []), hit.active];
+          continue;
+        }
+      }
+    }
+
+    const eligibleForCorrupted =
+      !isAnointOrRune &&
+      (!state.corruptedImplicit || !state.corruptedImplicit2) &&
+      (game === 'poe2'
+        ? hasExplicitPoe2Enchants
+          ? /\{enchant\}/i.test(line) || poe2EnchantCleanSet.has(cleanLine)
+          : Boolean(item.corrupted || item.doubleCorrupted)
+        : Boolean(item.corrupted || item.doubleCorrupted) && !specialFlags.exarch && !specialFlags.eater && !specialFlags.synthesised);
+
+    const match = eligibleForCorrupted
+      ? matchItemModLineToCraftFamily(cleanLine, {
+          game,
+          slot: querySlot,
+          baseEntry,
+          kind: 'corrupted',
+        })
+      : null;
     const companions = match
       ? collectCompanionLines(
           item.implicits,
@@ -1848,20 +2460,33 @@ export function loadEquippedItemIntoWorkbench(
       : null;
     if (match && companions) {
       for (const i of companions) consumedImplicits.add(i);
-      const original = companions.map((i) => item.implicits[i]!).join('\n');
-      state.corruptedImplicit = {
-        familyId: match.family.id,
-        group: match.family.group,
-        tierId: match.tier.id,
-        template:
-          interpolateAffixTemplate(unwrapWrappedTemplate(match.tier.template), match.roll) === original
-            ? match.tier.template
-            : original,
-        tags: match.family.modTags,
-        roll: clampRollPct(match.roll),
-        ilvl: match.tier.ilvl,
-      };
-    } else state.preservedImplicits.push(line);
+      const active = buildActiveImplicit(match, companions);
+      if (!state.corruptedImplicit) state.corruptedImplicit = active;
+      else state.corruptedImplicit2 = active;
+    } else {
+      let preservedLine = line;
+      // On PoE 1 jewellery with an active Catalyst, recover the unscaled base implicit value
+      // so load -> save reproduces the exact scaled implicit without double-scaling.
+      if (
+        game === 'poe1' &&
+        state.catalyst &&
+        state.catalystQuality > 0 &&
+        isCatalystSlot(slot, game, baseEntry, item.implicits)
+      ) {
+        const impTags = inferPoe1ImplicitCatalystTags(cleanLine);
+        const impScale = getCatalystScaleForTags(impTags, state.catalyst, state.catalystQuality);
+        if (impScale > 1) {
+          for (const tmpl of baseImplicitTemplates) {
+            const exact = findExactRoll(tmpl, cleanLine, impScale, 50);
+            if (exact !== undefined) {
+              preservedLine = interpolateAffixTemplate(tmpl, exact, 1);
+              break;
+            }
+          }
+        }
+      }
+      state.preservedImplicits.push(preservedLine);
+    }
   }
   const groups = new Set<string>();
   const consumed = new Set<number>();
@@ -1869,12 +2494,12 @@ export function loadEquippedItemIntoWorkbench(
   const official = hasOfficialCraftModsLoaded(game);
   const magnitude = game === 'poe2' ? explicitResistanceMagnitude(explicitLines) : 0;
   const catalystScale = (family: CraftModFamily) =>
-    (isCatalystSlot(slot, game) ? getCatalystScaleForTags(family.modTags, state.catalyst, state.catalystQuality) : 1)
+    (isCatalystSlot(slot, game, baseEntry, item.implicits) ? getCatalystScaleForTags(family.modTags, state.catalyst, state.catalystQuality) : 1)
     + resistanceScaleBonus(family.modTags, family.tiers[0]?.template ?? '', magnitude);
   const slotsFor = (family: CraftModFamily) =>
     family.kind === 'prefix' ? state.prefixes : state.suffixes;
   const canPlace = (family: CraftModFamily) => {
-    if (family.kind === 'corrupted' || groups.has(family.group)) return false;
+    if (family.kind === 'corrupted' || family.kind === 'implicit' || groups.has(family.group)) return false;
     const slots = slotsFor(family);
     return slots.includes(null) || slots.length < MAX_WORKBENCH_AFFIX_SLOTS;
   };
@@ -1889,9 +2514,11 @@ export function loadEquippedItemIntoWorkbench(
     const affix = createActiveAffixFromFamily(family, family.tiers.indexOf(tier), roll);
     const normalizedTemplate = unwrapWrappedTemplate(tier.template);
     const original = indices.map((i) => stripModAnnotations(explicitLines[i]!)).join('\n');
+    const preservedTags = preservedModTagsByLine[original];
     // Hybrid stats can roll independently. Keep the imported values until a tier is picked.
     slots[index] = {
       ...affix,
+      tags: affix.tags.length > 0 ? affix.tags : (preservedTags ?? []),
       template:
         interpolateAffixTemplate(normalizedTemplate, roll, catalystScale(family)) === original
           ? tier.template : original,
@@ -1906,8 +2533,8 @@ export function loadEquippedItemIntoWorkbench(
   const scaledSingles = new Map<string, Candidate[]>();
   for (const kind of ['prefix', 'suffix'] as const) {
     const families = official
-      ? queryCraftModFamilies({ game, slot, baseEntry, kind })
-      : getFallbackFamiliesForSlot(slot, kind, baseEntry, item.baseName, game);
+      ? queryCraftModFamilies({ game, slot: querySlot, baseEntry, kind })
+      : getFallbackFamiliesForSlot(querySlot, kind, baseEntry, item.baseName, game);
     for (const family of families) {
       const scale = catalystScale(family);
       for (const tier of family.tiers) {
@@ -1952,8 +2579,8 @@ export function loadEquippedItemIntoWorkbench(
       placeAffix(scaled);
       continue;
     }
-    const match = matchItemModLineToCraftFamily(line, { game, slot, baseEntry }) ??
-      (!official ? matchFallbackLine(line, slot, game, baseEntry, item.baseName) : null);
+    const match = matchItemModLineToCraftFamily(line, { game, slot: querySlot, baseEntry }) ??
+      (!official ? matchFallbackLine(line, querySlot, game, baseEntry, item.baseName) : null);
     const normalizedMatchedTemplate = match ? unwrapWrappedTemplate(match.tier.template) : '';
     if (match && canPlace(match.family) && catalystScale(match.family) === 1 &&
       !normalizedMatchedTemplate.includes('\n') &&
@@ -1971,29 +2598,47 @@ export function buildCraftedRareItem(opts: {
   id?: string;
   baseName: string;
   baseEntry?: BaseItemStatsEntry;
-  slot: EquipmentSlotId;
+  slot: WorkbenchSlotId;
+  rarity?: 'MAGIC' | 'RARE';
   quality: number;
   affixes: readonly ActiveWorkbenchAffix[];
   catalyst?: string;
   catalystQuality?: number;
   corruptedImplicit?: ActiveCorruptedImplicit | null;
+  corruptedImplicit2?: ActiveCorruptedImplicit | null;
+  eldritchExarch?: ActiveCorruptedImplicit | null;
+  eldritchEater?: ActiveCorruptedImplicit | null;
+  synthesisedImplicits?: readonly ActiveCorruptedImplicit[];
+  influences?: readonly Poe1InfluenceId[];
   preservedImplicits?: readonly string[];
   preservedCustomExplicits?: readonly string[];
+  preservedModTagsByLine?: Readonly<Record<string, readonly string[]>>;
   sockets?: string;
+  socketCount?: number;
+  jewelSocketCount?: number;
+  filledSocketCount?: number;
   runes?: readonly string[];
+  itemLevel?: number;
+  baseTypeId?: string;
   corrupted?: boolean;
+  doubleCorrupted?: boolean;
+  sanctified?: boolean;
   selectedImplicitVariant?: number;
   implicitSkillLevel?: number;
   importedWeaponStats?: Item['weaponStats'];
   importedArmourStats?: Item['armourStats'];
   importedLocalStatsPrecomputed?: boolean;
   importedLocalState?: ImportedLocalStatSnapshot;
-}): Item {
-  const isCoin = isProsperoCoinSlot(opts.slot) || opts.baseEntry?.itemType === "Prospero's Coin";
-  const affixCap = isCoin ? 1 : MAX_WORKBENCH_AFFIX_SLOTS;
+}): CraftedCoreItem {
+  const isMagicOnly = isMagicOnlyWorkbenchSlot(opts.slot, opts.baseEntry);
+  const rarity: 'MAGIC' | 'RARE' = isMagicOnly ? 'MAGIC' : (opts.rarity ?? 'RARE');
+  const affixCap = rarity === 'MAGIC' ? 1 : MAX_WORKBENCH_AFFIX_SLOTS;
   const prefixes = opts.affixes.filter((a) => a.kind === 'prefix').slice(0, affixCap);
   const suffixes = opts.affixes.filter((a) => a.kind === 'suffix').slice(0, affixCap);
   const ordered = [...prefixes, ...suffixes];
+
+  const game = opts.game ?? (ordered.some(a => a.pool === 'alloy') ||
+    POE2_WORKBENCH_CATALYSTS.some(c => c.id && c.id === canonicalizePoe2Catalyst(opts.catalyst ?? '')) ? 'poe2' : 'poe1');
 
   const baseImplicitVariants = extractBaseImplicitVariants(opts.baseEntry?.implicit);
   const activeDefaultImplicits = extractBaseImplicitDisplayLines(opts.baseEntry?.implicit).lines;
@@ -2001,53 +2646,143 @@ export function buildCraftedRareItem(opts: {
     ? unwrapWrappedTemplate(opts.baseEntry.implicit.replace(/\\n/g, '\n')) : undefined)
     .map(stripBaseImplicitAnnotations)
     .filter(Boolean);
-  let implicits = baseImplicitVariants.variants.length > 0
-    ? [
-        ...baseImplicitVariants.staticLines,
-        resolveImplicitVariantLine(
-          baseImplicitVariants.variants.find((option) => option.variantIndex === opts.selectedImplicitVariant) ??
-            baseImplicitVariants.variants[0]!,
-          opts.implicitSkillLevel,
-        ),
-      ]
-    : [...(opts.preservedImplicits ?? activeDefaultImplicits)];
+
+  let implicits: string[];
+  if (baseImplicitVariants.variants.length > 0) {
+    const variantBaseLines = [
+      ...baseImplicitVariants.staticLines,
+      resolveImplicitVariantLine(
+        baseImplicitVariants.variants.find((option) => option.variantIndex === opts.selectedImplicitVariant) ??
+          baseImplicitVariants.variants[0]!,
+        opts.implicitSkillLevel,
+      ),
+    ];
+    const extraPreserved = (opts.preservedImplicits ?? []).filter((line) => {
+      const clean = stripModAnnotations(line);
+      if (!clean || /^Grants Skill:/i.test(clean)) return false;
+      return !baseImplicitVariants.staticLines.some(
+        (st) =>
+          st.toLowerCase() === clean.toLowerCase() ||
+          Array.from({ length: 101 }, (_, r) => interpolateAffixTemplate(st, r).toLowerCase()).includes(clean.toLowerCase()),
+      );
+    });
+    implicits = [...variantBaseLines, ...extraPreserved];
+  } else {
+    implicits = [...(opts.preservedImplicits ?? activeDefaultImplicits)];
+  }
   implicits = implicits.map(line => line.replace(
     /^(Grants Skill:\s*Level\s*)\((\d+)\s*-\s*(\d+)\)/i,
     (_match, prefix: string, min: string, max: string) =>
       `${prefix}${Math.max(Number(min), Math.min(Number(max), Math.round(opts.implicitSkillLevel ?? 20)))}`,
   ));
-  if (opts.corruptedImplicit) {
-    implicits = implicits.filter(
+
+  const stripNativeBaseImplicits = (lines: readonly string[]): string[] =>
+    lines.filter(
       (line) =>
-        /^Grants Skill:/i.test(line) ||
+        /^Grants Skill:/i.test(stripModAnnotations(line)) ||
         !allBaseImplicitTemplates.some(
           (template) =>
             template === line ||
+            template === stripModAnnotations(line) ||
             Array.from({ length: 101 }, (_, roll) =>
               interpolateAffixTemplate(template, roll),
-            ).includes(line),
+            ).includes(stripModAnnotations(line)),
         ),
     );
-    implicits.push(
-      ...interpolateAffixTemplate(
-        unwrapWrappedTemplate(opts.corruptedImplicit.template),
-        opts.corruptedImplicit.roll,
-      ).split(/\r?\n/),
+
+  const activeExarch = game === 'poe1' ? (opts.eldritchExarch ?? null) : null;
+  const activeEater = game === 'poe1' ? (opts.eldritchEater ?? null) : null;
+  const activeSynth =
+    game === 'poe1' && !activeExarch && !activeEater
+      ? (opts.synthesisedImplicits ?? []).slice(0, 3)
+      : [];
+  const activeCorruptedImplicits =
+    game === 'poe1' && (activeExarch || activeEater || activeSynth.length > 0)
+      ? []
+      : [opts.corruptedImplicit, opts.corruptedImplicit2].filter(
+          (c): c is ActiveCorruptedImplicit => Boolean(c),
+        );
+
+  const poe2CorruptedLines: string[] = [];
+  const implicitCatalystTagsByIndex = new Map<number, readonly string[]>();
+
+  if (activeExarch || activeEater) {
+    implicits = stripNativeBaseImplicits(implicits);
+    for (const eldritch of [activeExarch, activeEater]) {
+      if (!eldritch) continue;
+      for (const line of interpolateAffixTemplate(unwrapWrappedTemplate(eldritch.template), eldritch.roll).split(/\r?\n/).filter(Boolean)) {
+        implicits.push(line);
+      }
+    }
+  } else if (activeSynth.length > 0) {
+    implicits = stripNativeBaseImplicits(implicits);
+    for (const synth of activeSynth) {
+      for (const line of interpolateAffixTemplate(unwrapWrappedTemplate(synth.template), synth.roll).split(/\r?\n/).filter(Boolean)) {
+        implicitCatalystTagsByIndex.set(implicits.length, synth.tags);
+        implicits.push(line);
+      }
+    }
+  } else if (activeCorruptedImplicits.length > 0) {
+    const renderedCorrupted = activeCorruptedImplicits.flatMap((ci) =>
+      interpolateAffixTemplate(unwrapWrappedTemplate(ci.template), ci.roll)
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => ({ line, tags: ci.tags })),
     );
+    if (game === 'poe2') {
+      // PoE 2 Vaal corruption preserves native base implicits and appends corrupted enchants with `{enchant}`.
+      for (const { line } of renderedCorrupted) {
+        const clean = stripModAnnotations(line);
+        if (!clean) continue;
+        implicits.push(line.startsWith('{enchant}') ? line : `{enchant}${clean}`);
+        poe2CorruptedLines.push(clean);
+      }
+    } else {
+      // PoE 1 Vaal corruption replaces native base implicits (keeping Grants Skill / non-base enchants).
+      implicits = stripNativeBaseImplicits(implicits);
+      for (const { line, tags } of renderedCorrupted) {
+        implicitCatalystTagsByIndex.set(implicits.length, tags);
+        implicits.push(line);
+      }
+    }
   }
 
   const custom = (opts.preservedCustomExplicits ?? []).flatMap(line => line.split('\n'));
   const unscaled = [...ordered.map(a => serializeWorkbenchAffix(a)), ...custom];
-  const game = opts.game ?? (ordered.some(a => a.pool === 'alloy') ||
-    POE2_WORKBENCH_CATALYSTS.some(c => c.id && c.id === canonicalizePoe2Catalyst(opts.catalyst ?? '')) ? 'poe2' : 'poe1');
   const cap = workbenchCatalystCap(game, implicits, unscaled);
-  const activeCatalyst = isCatalystSlot(opts.slot, game) ? opts.catalyst ?? '' : '';
+  const activeCatalyst = isCatalystSlot(opts.slot, game, opts.baseEntry, implicits) ? opts.catalyst ?? '' : '';
   const activeCatQual = activeCatalyst ? Math.max(0, Math.min(cap, Math.round(opts.catalystQuality ?? 0))) : 0;
   const magnitude = game === 'poe2' ? explicitResistanceMagnitude(unscaled) : 0;
-  const explicits = ordered.flatMap(a => serializeWorkbenchAffix(a, activeCatalyst, activeCatQual, magnitude).split('\n'));
-  explicits.push(...custom);
 
-  const clampedQuality = Math.max(0, Math.min(30, Math.round(opts.quality)));
+  // PoE 1 jewellery catalysts scale matching jewellery implicits as well as explicits.
+  if (game === 'poe1' && activeCatalyst && activeCatQual > 0) {
+    implicits = implicits.map((line, idx) => {
+      const extraTags = implicitCatalystTagsByIndex.get(idx) ?? [];
+      const tags = [...new Set([...inferPoe1ImplicitCatalystTags(line), ...extraTags])];
+      const impScale = getCatalystScaleForTags(tags, activeCatalyst, activeCatQual);
+      if (impScale <= 1) return line;
+      return interpolateAffixTemplate(unwrapWrappedTemplate(line), 50, impScale);
+    });
+  }
+
+  const explicitRows: Array<{ raw: string; tags: string[] }> = [];
+  for (const affix of ordered) {
+    const lines = serializeWorkbenchAffix(affix, activeCatalyst, activeCatQual, magnitude).split('\n');
+    for (const raw of lines) {
+      const clean = stripModAnnotations(raw);
+      const tags = affix.tags.length > 0 ? [...affix.tags] : [...(opts.preservedModTagsByLine?.[clean] ?? [])];
+      explicitRows.push({ raw, tags });
+    }
+  }
+  for (const raw of custom) {
+    const clean = stripModAnnotations(raw);
+    const tags = [...(opts.preservedModTagsByLine?.[clean] ?? [])];
+    explicitRows.push({ raw, tags });
+  }
+  const explicits = explicitRows.map((row) => row.raw);
+
+  const qualityCap = workbenchQualityCap(game, implicits, explicits);
+  const clampedQuality = Math.max(0, Math.min(qualityCap, Math.round(opts.quality)));
   const usesImportedWeapon = Boolean(!opts.baseEntry?.weapon && opts.importedWeaponStats);
   const usesImportedArmour = Boolean(!opts.baseEntry?.armour && opts.importedArmourStats);
   const usesImportedStats = usesImportedWeapon || usesImportedArmour;
@@ -2066,21 +2801,53 @@ export function buildCraftedRareItem(opts: {
       ) !== opts.importedLocalState.signature),
   );
 
-  // Both Catalyst quality and Alloy magnitude are already baked into these rolls.
-  return {
+  const hasPreservedModTags = Boolean(opts.preservedModTagsByLine && Object.keys(opts.preservedModTagsByLine).length > 0);
+  const shouldEmitPoe2ModLines =
+    game === 'poe2' && (poe2CorruptedLines.length > 0 || Boolean(activeCatalyst) || magnitude > 0 || hasPreservedModTags);
+  const shouldEmitPoe1ModLines = game === 'poe1' && hasPreservedModTags;
+  let modLines: ItemModLine[] | undefined;
+  if (shouldEmitPoe2ModLines || shouldEmitPoe1ModLines) {
+    modLines = [];
+    if (game === 'poe2' && poe2CorruptedLines.length > 0) {
+      for (const line of poe2CorruptedLines) {
+        modLines.push({ line, bucket: 'enchant' });
+      }
+    }
+    for (const row of explicitRows) {
+      const clean = stripModAnnotations(row.raw);
+      const prov = getModProvenance(row.raw);
+      modLines.push({
+        line: clean,
+        bucket: 'explicit',
+        ...prov,
+        ...(row.tags.length > 0 ? { modTags: row.tags } : {}),
+        ...(activeCatalyst || magnitude > 0 ? { unscalable: true } : {}),
+      });
+    }
+  }
+
+  const isDoubleCorrupted = Boolean(opts.doubleCorrupted || (game === 'poe2' && activeCorruptedImplicits.length >= 2));
+  const isCorrupted = Boolean(activeCorruptedImplicits.length > 0 || opts.corrupted || isDoubleCorrupted);
+  const isSanctified = Boolean(opts.sanctified);
+  const resolvedBaseTypeId = opts.baseTypeId ?? opts.baseEntry?.baseTypeId;
+  const resolvedSlotType: Item['slotType'] =
+    isJewelWorkbenchSlot(opts.slot) || opts.baseEntry?.itemType === 'Jewel'
+      ? 'Any'
+      : (opts.slot as EquipmentSlotId);
+
+  const built: CraftedCoreItem = {
     id: opts.id ?? `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     name: `Crafted ${opts.baseName}`,
     baseName: opts.baseName,
-    rarity: isCoin ? 'MAGIC' : 'RARE',
-    slotType: opts.slot,
+    ...(resolvedBaseTypeId ? { baseTypeId: resolvedBaseTypeId } : {}),
+    rarity,
+    slotType: resolvedSlotType,
     quality: clampedQuality,
-    ...(game === 'poe2' && activeCatalyst ? {
+    ...(activeCatalyst ? {
       catalyst: activeCatalyst, catalystQuality: activeCatQual,
     } : {}),
-    ...(game === 'poe2' && (activeCatalyst || magnitude > 0) ? {
-      modLines: explicits.map(line => ({ line: stripModAnnotations(line), bucket: 'explicit' as const,
-        ...getModProvenance(line), unscalable: true })),
-    } : {}),
+    ...(modLines ? { modLines } : {}),
+    ...(poe2CorruptedLines.length > 0 ? { corruptedImplicits: poe2CorruptedLines } : {}),
     weaponStats: opts.baseEntry?.weapon ??
       (importedLocalEdited ? opts.importedLocalState?.unscaledWeaponStats : undefined) ??
       opts.importedWeaponStats,
@@ -2089,13 +2856,40 @@ export function buildCraftedRareItem(opts: {
       opts.importedArmourStats,
     implicits,
     explicits,
-    ...(opts.corruptedImplicit || opts.corrupted ? { corrupted: true } : {}),
+    ...(isCorrupted ? { corrupted: true } : {}),
+    ...(isDoubleCorrupted ? { doubleCorrupted: true } : {}),
+    ...(isSanctified ? { sanctified: true } : {}),
     ...(opts.sockets !== undefined ? { sockets: opts.sockets } : {}),
+    ...(opts.socketCount !== undefined ? { socketCount: opts.socketCount } : {}),
+    ...(opts.jewelSocketCount !== undefined ? { jewelSocketCount: opts.jewelSocketCount } : {}),
+    ...(opts.filledSocketCount !== undefined ? { filledSocketCount: opts.filledSocketCount } : {}),
     ...(opts.runes !== undefined ? { runes: [...opts.runes] } : {}),
+    ...(opts.itemLevel !== undefined ? { itemLevel: opts.itemLevel } : {}),
     // Imported headers may already include quality and local affixes. Keep them bit-exact while
     // local mods/quality are unchanged, and switch to recovered unscaled base stats when edited.
     localStatsPrecomputed: usesImportedStats
       ? (importedLocalEdited ? false : opts.importedLocalStatsPrecomputed)
       : false,
   };
+
+  const activePoe1Influences =
+    game === 'poe1' && !activeExarch && !activeEater && activeSynth.length === 0
+      ? (opts.influences ?? []).slice(0, 2)
+      : [];
+  if (
+    game === 'poe1' &&
+    (activePoe1Influences.length > 0 || Boolean(activeExarch) || Boolean(activeEater) || activeSynth.length > 0)
+  ) {
+    built.rawText = appendPoe1InfluenceHeaders(
+      formatItemToPobText(built, 'poe1'),
+      activePoe1Influences,
+      {
+        exarch: Boolean(activeExarch),
+        eater: Boolean(activeEater),
+        synthesised: activeSynth.length > 0,
+      },
+    );
+  }
+
+  return built;
 }

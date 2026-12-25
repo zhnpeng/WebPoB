@@ -4,14 +4,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createEmptyBuild, getItemModsForGame, getUniquesForGame, instantiateUniqueItem,
-  registerItemMods, registerUniques, type CompactItemModEntry } from '@webpob/data';
-import type { CultivableUnique } from '@webpob/craft';
+  registerBaseItems, registerCraftMeta, registerItemMods, registerUniques, type CompactItemModEntry } from '@webpob/data';
+import { buildCraftDataContext, createUniqueCraftingItem, exportCraftingItemToCore, type CultivableUnique } from '@webpob/craft';
 import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { UniqueWorkbenchPanel } from '../../components/poe2/UniqueWorkbenchPanel';
 import { buildAdornedWorkshopItem } from '../../components/poe2/Poe2JewelWorkshopModal';
 import { applyUniqueVariantToItem, getUniqueVariantOptions } from './itemVariantSwitch';
 import { cultivationOptions, localizedUniqueLine, saveUnique, searchCultivatedModifiers, setCorruptionMode, setCultivatedModifier,
-  setDivineRoll, uniqueRolls } from './uniqueWorkbench';
+  setDivineRoll, uniqueRolls, withCultivationStatus } from './uniqueWorkbench';
 
 const store = vi.hoisted(() => ({ locale: 'en' }));
 vi.mock('../../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
@@ -82,6 +82,8 @@ describe('catalog cultivation in the Unique workbench', () => {
   beforeAll(() => {
     const read = (name: string) => JSON.parse(readFileSync(
       new URL('../../../public/data/poe2-' + name + '.json', import.meta.url), 'utf8'));
+    registerBaseItems(read('bases'));
+    registerCraftMeta(read('craft-meta'));
     registerUniques(read('uniques'));
     registerItemMods(read('item-mods'));
   });
@@ -291,5 +293,83 @@ describe('catalog cultivation in the Unique workbench', () => {
       const restored = mutate(assigned, 0);
       expect(getUniqueVariantOptions('poe2', restored)?.currentVariantId, choice.id).toBe('1');
     }
+  });
+
+  it('clears corrupted when the last cultivated slot is removed on non-Adorned Vaal Uniques, but keeps corrupted while any {mutated} line or doubleCorrupted/sanctified/enchant remains (P0-10)', () => {
+    const base = unique('Ligurium Talisman');
+    const { slots, choices } = cultivationOptions(base);
+    const firstIdx = slots[0]!.index;
+    const secondIdx = slots[1]!.index;
+
+    // Single cultivated slot cleared -> corrupted returns to false.
+    const one = mutate(base, firstIdx, choices[0]!.id);
+    expect(one.corrupted).toBe(true);
+    const clearedOne = mutate(one, firstIdx);
+    expect(clearedOne.corrupted).toBeFalsy();
+    expect(clearedOne.rawText).not.toContain('Corrupted');
+
+    // Two cultivated slots -> clearing first keeps corrupted: true; clearing second clears corrupted: false.
+    const two = mutate(one, secondIdx, choices[1]!.id);
+    const afterFirstClear = mutate(two, firstIdx);
+    expect(afterFirstClear.corrupted).toBe(true);
+    expect(afterFirstClear.modLines?.some(m => m.mutated)).toBe(true);
+    const afterSecondClear = mutate(afterFirstClear, secondIdx);
+    expect(afterSecondClear.corrupted).toBeFalsy();
+
+    // Clearing a cultivated slot on a double-corrupted item preserves doubleCorrupted + corrupted.
+    const doubleOne = { ...one, doubleCorrupted: true };
+    const clearedDouble = mutate(doubleOne, firstIdx);
+    expect(clearedDouble).toMatchObject({ corrupted: true, doubleCorrupted: true });
+
+    // Direct guard on withCultivationStatus: never clears corrupted while {mutated} or sanctified exist.
+    expect(withCultivationStatus(two, false, uniqueRolls(two)).corrupted).toBe(true);
+    expect(withCultivationStatus({ ...base, corrupted: true, sanctified: true }, false, uniqueRolls(base)))
+      .toMatchObject({ corrupted: true, sanctified: true });
+  });
+
+  it('preserves cultivated + sanctified multipliers on Ligurium Talisman from Simulator and PoB XML without clamping (P0-9)', () => {
+    const ctx = buildCraftDataContext()!;
+    const base = createUniqueCraftingItem(find('Ligurium Talisman'), ctx);
+    const modId = 'UniqueMutatedVaalSelfSacrificedGainedAsEnergyShield1';
+    base.sanctified = true;
+    base.uniqueExplicits![0] = {
+      template: 'Recover (300-400)% of Sacrificed Life as Energy Shield',
+      line: 'Recover 400% of Sacrificed Life as Energy Shield',
+      range: 1,
+      modTags: ['defences', 'resource', 'mutatedunique_vaal', 'life', 'energy_shield'],
+      unscalable: false,
+      unmutatable: false,
+      corruptedMultiplier: 1,
+      sanctifiedMultiplier: 1.2,
+      isMutated: true,
+      cultivatedModId: modId,
+      baselineIndex: 0,
+    };
+    const exported = exportCraftingItemToCore(base);
+    expect(exported.explicits[0]).toBe('Recover 480% of Sacrificed Life as Energy Shield');
+
+    // 1. Direct from Simulator (with craftState)
+    const savedFromSim = saveUnique(exported);
+    expect(savedFromSim.explicits[0]).toBe('Recover 480% of Sacrificed Life as Energy Shield');
+    expect(savedFromSim.rawText).toContain('{corruptedRange:1.2}');
+    expect(savedFromSim.modLines?.find(m => m.mutated)).toMatchObject({ corruptedRange: 1.2, cultivatedModId: modId });
+
+    // 2. Without craftState (corruptionSource only, missing corruptedRange)
+    const stripped = { ...exported, craftState: undefined };
+    const savedStripped = saveUnique(stripped);
+    expect(savedStripped.explicits[0]).toBe('Recover 480% of Sacrificed Life as Energy Shield');
+    expect(savedStripped.rawText).toContain('{corruptedRange:1.2}');
+
+    // 3. Plain PoB XML without {corruptedRange:...} or {range:...}
+    const plainXml = parseItemText([
+      'Rarity: UNIQUE', 'Ligurium Talisman', 'Lapis Amulet', 'Implicits: 2',
+      'Grants Skill: Level 10 Self Sacrifice', '+12 to Intelligence',
+      '{mutated}Recover 480% of Sacrificed Life as Energy Shield',
+      '+32 to Spirit', '+25 to Intelligence', 'Life Regeneration is applied to Energy Shield instead', 'Sanctified',
+    ].join('\n'), undefined, 'poe2')!;
+    const savedXml = saveUnique(plainXml);
+    expect(savedXml.explicits[0]).toBe('Recover 480% of Sacrificed Life as Energy Shield');
+    expect(savedXml.rawText).toContain('{corruptedRange:1.2}');
+    expect(savedXml.modLines?.find(m => m.mutated)).toMatchObject({ corruptedRange: 1.2, cultivatedModId: modId });
   });
 });

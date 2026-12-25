@@ -141,11 +141,19 @@ describe('Time-Lost jewel workshop', () => {
     ]);
   });
 
-  it.each(['zh-CN', 'zh-TW'] as const)('renders every modifier and upgrade in %s', locale => {
+  it.each(['zh-CN', 'zh-TW'] as const)('renders every modifier and upgrade in %s without raw range literals', locale => {
     for (const mod of POE2_TIME_LOST_MOD_CATALOG) {
       const lines = buildTimeLostExplicitLines('Large', [roll(mod.id, mod.max)], locale);
       expect(lines.join('')).not.toMatch(/[a-z{}|]/i);
+      expect(lines.join(''), mod.id).not.toMatch(/\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/);
       expect(lines.at(-1)).toContain(String(mod.max));
+    }
+    const projLine = buildTimeLostExplicitLines('Small', [roll('JewelRadiusProjectileDamageIfMeleeHitRecently', 3)], locale)[0]!;
+    const meleeLine = buildTimeLostExplicitLines('Small', [roll('JewelRadiusMeleeDamageIfProjectileHitRecently', 3)], locale)[0]!;
+    for (const line of [projLine, meleeLine]) {
+      expect(line).toContain('8 秒');
+      expect(line).toContain('3%');
+      expect(line).not.toContain('(2-3)%');
     }
   });
 });

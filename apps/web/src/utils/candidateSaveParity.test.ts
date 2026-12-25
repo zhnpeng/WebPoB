@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build, GameId, Item, PassiveTreeData } from '@webpob/core';
-import { createEmptyBuild, hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
+import { createEmptyBuild, getBaseItemStats, hydrateCompactTree, registerBaseItems, type CompactBaseItemsPayload, type CompactTreePayload } from '@webpob/data';
+import { parseItemText } from '@webpob/codec';
+import type { CraftedCoreItem } from '@webpob/craft';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
 const transport = vi.hoisted(() => ({ batch: vi.fn(), tree: vi.fn() }));
@@ -16,7 +18,7 @@ vi.mock('@webpob/data', async original => ({
   getTreeForGame: transport.tree,
 }));
 import { useWebPobStore as store } from '../store/useWebPobStore';
-import { buildWithCandidate, startCandidateComparison, type CandidateTarget } from './tradeCandidate';
+import { buildWithCandidate, candidateDraft, candidateFitsSlot, materializeCandidate, startCandidateComparison, type CandidateTarget } from './tradeCandidate';
 import { normalizeActiveBuildSets, socketJewelInBuild } from './itemBuildTransition';
 import { isHistoricTimelessJewel } from '@webpob/calc';
 
@@ -203,5 +205,111 @@ describe('captured candidate versus actual store save contract', () => {
     const preview = buildWithCandidate(build, item(), { slot: 'Weapon 1', jewelSocketNodeId: 2 }, freeze(tree('poe2')));
     expect(preview.tree.socketedJewels).toEqual({ 2: 'candidate' });
     expect(transport.tree).not.toHaveBeenCalled();
+  });
+
+  it('rebuilds modLines & corruptedImplicits, clears craftState, and preserves all 9 PoE 1 influence headers on edit (P1-2)', () => {
+    const allInfluenceHeaders = [
+      'Shaper Item',
+      'Elder Item',
+      'Crusader Item',
+      'Hunter Item',
+      'Redeemer Item',
+      'Warlord Item',
+      'Searing Exarch Item',
+      'Eater of Worlds Item',
+      'Synthesised Item',
+    ] as const;
+
+    for (const header of allInfluenceHeaders) {
+      const source: CraftedCoreItem = {
+        id: 'inf-helm',
+        name: 'Influenced Crown',
+        baseName: 'Hubris Circlet',
+        rarity: 'RARE',
+        slotType: 'Helmet',
+        quality: 20,
+        implicits: ['{enchant}+10% to Fire Resistance'],
+        explicits: ['+80 to maximum Life', '{crafted}+30% to Cold Resistance'],
+        modLines: [
+          { line: '+10% to Fire Resistance', bucket: 'enchant' },
+          { line: '+80 to maximum Life', bucket: 'explicit', modTags: ['life'] },
+          { line: '+30% to Cold Resistance', bucket: 'explicit', crafted: true },
+        ],
+        corruptedImplicits: ['+10% to Fire Resistance'],
+        craftState: {} as CraftedCoreItem['craftState'],
+        rawText: [
+          'Rarity: RARE',
+          'Influenced Crown',
+          'Hubris Circlet',
+          'Implicits: 1',
+          '{enchant}+10% to Fire Resistance',
+          '+80 to maximum Life',
+          '{crafted}+30% to Cold Resistance',
+          header,
+        ].join('\n'),
+      };
+      const draft = candidateDraft(source, 'edited-inf');
+      const edited = materializeCandidate(
+        {
+          ...draft,
+          implicits: '{enchant}+15% to Lightning Resistance',
+          explicits: '+110 to maximum Life\n{fractured}+40% to Cold Resistance',
+        },
+        { itemType: 'Helmet', armour: { energyShield: 90 } },
+        'Helmet',
+        false,
+      ) as CraftedCoreItem;
+
+      expect(edited.craftState).toBeUndefined();
+      expect(edited.rawText).toContain(header);
+      expect(edited.corruptedImplicits).toEqual(['+15% to Lightning Resistance']);
+      expect(edited.modLines).toEqual([
+        { line: '+15% to Lightning Resistance', bucket: 'enchant' },
+        { line: '+110 to maximum Life', bucket: 'explicit' },
+        { line: '+40% to Cold Resistance', bucket: 'explicit', fractured: true },
+      ]);
+    }
+  });
+
+  it('resolves all 48 PoE 1 Flasks to slotType Flask 1, passes candidateFitsSlot, and saves/equips cleanly (P1-2)', () => {
+    const payload = JSON.parse(
+      fs.readFileSync('apps/web/public/data/poe1-bases.json', 'utf8'),
+    ) as CompactBaseItemsPayload;
+    registerBaseItems(payload);
+
+    const flasks = Object.entries(payload.bases).filter(([, entry]) => entry.t === 'Flask');
+    expect(flasks).toHaveLength(48);
+
+    const build = createEmptyBuild('poe1');
+    for (const [flaskName] of flasks) {
+      const parsed = parseItemText(
+        `Rarity: MAGIC\n${flaskName}\nQuality: +20%\nImplicits: 0\n25% increased Effect`,
+        `flask_${flaskName}`,
+        'poe1',
+      );
+      expect(parsed, flaskName).not.toBeNull();
+      expect(parsed!.slotType, flaskName).toBe('Flask 1');
+      const base = getBaseItemStats(flaskName, 0, 'poe1');
+      for (const slot of ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] as const) {
+        expect(candidateFitsSlot(parsed!, base, slot, 'poe1', false, build), `${flaskName} -> ${slot}`).toBe(true);
+      }
+    }
+
+    for (const featured of ['Quicksilver Flask', 'Granite Flask', 'Jade Flask', 'Diamond Flask', 'Divine Life Flask']) {
+      const parsed = parseItemText(
+        `Rarity: MAGIC\n${featured}\nQuality: +20%\nImplicits: 0\n25% increased Effect`,
+        `save_${featured.replace(/\s+/g, '_')}`,
+        'poe1',
+      )!;
+      const candidate = materializeCandidate(
+        candidateDraft(parsed, parsed.id),
+        getBaseItemStats(featured, 0, 'poe1'),
+        'Flask 1',
+        false,
+      );
+      const saved = compareSaved(createEmptyBuild('poe1'), candidate, { slot: 'Flask 1' });
+      expect(saved.equipped['Flask 1']).toBe(candidate.id);
+      expect(saved.activeFlaskSlots?.['Flask 1']).toBe(true);
+    }
   });
 });

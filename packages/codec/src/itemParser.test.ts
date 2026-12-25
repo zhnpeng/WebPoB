@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Item } from '@webpob/core';
 import { getCleanItemModLines, getDisplayItemModEntries, stripItemModTags, isDesecratedModLine } from '@webpob/core';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toTraditionalZh } from '@webpob/i18n';
-import { formatItemToPobText, parseCatalystQualityProperty, parseItemText } from './itemParser.js';
+import { formatItemToPobText, getCatalystTags, inferPoe2AugmentSockets, parseCatalystQualityProperty, parseItemText } from './itemParser.js';
 import { decodePobCodeToXml, encodeBuildToPobCode, importBuildFromCode } from './pobCode.js';
 import { getSampleBuild } from '@webpob/data';
 
@@ -425,5 +425,89 @@ describe('PoE 2 exact Traditional base clipboard imports', () => {
     expect(parsed.implicits).toContain('+10 to Strength');
     expect(parsed.explicits).toContain('+60 to maximum Life');
     expect(parsed.explicits.join('\n')).not.toMatch(/破溃物品|已圣化|已聖化/);
+  });
+
+  it('P1-6: inferPoe2AugmentSockets recognizes impersonating jewellery/belt, Has N (Augment) Sockets, and +N to maximum Sockets', () => {
+    expect(inferPoe2AugmentSockets({
+      implicits: ['This item gains bonuses from Socketed Items as though it was a Helmet'],
+      explicits: [],
+      baseName: 'Corona Amulet',
+    })).toBe(1);
+    expect(inferPoe2AugmentSockets({
+      implicits: ['This item gains bonuses from Socketed Items as though it was Gloves'],
+      explicits: [],
+      baseName: 'Grasping Ring',
+    })).toBe(1);
+    expect(inferPoe2AugmentSockets({
+      implicits: ['Has 1 Charm Slot', 'This item gains bonuses from Socketed Items as though it was Boots'],
+      explicits: [],
+      baseName: 'Stalking Belt',
+    })).toBe(1);
+    expect(inferPoe2AugmentSockets({
+      implicits: ['Has 3 Sockets'],
+      explicits: [],
+      baseName: 'Kalguuran Forgehammer',
+    })).toBe(3);
+    expect(inferPoe2AugmentSockets({
+      implicits: [],
+      explicits: ['Has 4 Augment Sockets'],
+      baseName: 'Decorated Helm',
+    })).toBe(4);
+    expect(inferPoe2AugmentSockets({
+      implicits: ['Grants Skill: Parry', '+1 to maximum Sockets'],
+      explicits: [],
+      baseName: 'Kalguuran Shortsword',
+    })).toBe(2);
+
+    const parsedHammer = parseItemText([
+      'Rarity: RARE',
+      'Forge Basher',
+      'Kalguuran Forgehammer',
+      'Implicits: 1',
+      'Has 3 Sockets',
+      '+50 to Strength',
+    ].join('\n'), 'hammer', 'poe2')!;
+    expect(parsedHammer.socketCount).toBe(3);
+
+    const parsedCorona = parseItemText([
+      'Rarity: RARE',
+      'Halo Pendant',
+      'Corona Amulet',
+      'Implicits: 1',
+      'This item gains bonuses from Socketed Items as though it was a Helmet',
+      '+20 to Spirit',
+    ].join('\n'), 'corona', 'poe2')!;
+    expect(parsedCorona.socketCount).toBe(1);
+  });
+
+  it('P2-6: includes energy_shield on Carapace and caster_speed on Skittering PoE 2 catalyst tag groups', () => {
+    const carapace = getCatalystTags('poe2', 'Carapace', 20);
+    expect(carapace).toContain('energy_shield');
+    expect(carapace).toContain('energyshield');
+    const skittering = getCatalystTags('poe2', 'Skittering', 20);
+    expect(skittering).toContain('caster_speed');
+    expect(skittering).toContain('speed');
+
+    const esRing = parseItemText([
+      'Rarity: RARE',
+      'Ward Loop',
+      'Gold Ring',
+      'Catalyst: Carapace',
+      'CatalystQuality: 20',
+      'Implicits: 0',
+      '{tags:energy_shield}+50 to maximum Energy Shield',
+    ].join('\n'), 'es-ring', 'poe2')!;
+    expect(esRing.explicits).toEqual(['+60 to maximum Energy Shield']);
+
+    const speedRing = parseItemText([
+      'Rarity: RARE',
+      'Haste Loop',
+      'Gold Ring',
+      'Catalyst: Skittering',
+      'CatalystQuality: 20',
+      'Implicits: 0',
+      '{tags:caster_speed}10% increased Cast Speed',
+    ].join('\n'), 'speed-ring', 'poe2')!;
+    expect(speedRing.explicits).toEqual(['12% increased Cast Speed']);
   });
 });

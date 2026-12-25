@@ -1,0 +1,262 @@
+import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Build, CalcOutput, Item, Locale } from '@webpob/core';
+import { calculateBuild } from '@webpob/calc';
+import {
+  createEmptyBuild,
+  getUniquesForGame,
+  instantiateUniqueItem,
+  registerBaseItems,
+  registerCraftMods,
+  registerUniques,
+  type CompactBaseItemsPayload,
+  type CompactCraftModsPayload,
+  type CompactUniquesPayload,
+} from '@webpob/data';
+import { registerOfficialItemTemplates } from '@webpob/i18n';
+import { ItemsTab } from '../../components/ItemsTab';
+import { Poe1UniqueWorkbenchPanel } from '../../components/poe1/Poe1UniqueWorkbenchPanel';
+import {
+  applyPoe1UniqueVariant,
+  extractPoe1UniqueRolls,
+  getPoe1UniqueCorruptedChoices,
+  getPoe1UniqueVariantState,
+  savePoe1UniqueItem,
+} from './poe1UniqueWorkbench';
+
+const store = vi.hoisted(() => ({
+  build: undefined as unknown as Build,
+  calc: undefined as unknown as CalcOutput,
+  locale: 'en' as Locale,
+  treeRevision: 0,
+  buildSessionEpoch: 0,
+  addItem: vi.fn(),
+  transformBuild: vi.fn(),
+  updateItem: vi.fn(),
+  equipItem: vi.fn(),
+  unequipSlot: vi.fn(),
+  socketJewel: vi.fn(),
+  toggleFlaskActive: vi.fn(),
+  setBuildMeta: vi.fn(),
+  switchItemSet: vi.fn(),
+  addItemSet: vi.fn(),
+  deleteItemSet: vi.fn(),
+  openCraftingBench: vi.fn(),
+}));
+vi.mock('../../store/useWebPobStore', () => ({
+  useWebPobStore: Object.assign(() => store, { getState: () => store }),
+  weaponComparisonSlot: (_build: Build, slot: string) => slot,
+}));
+
+function readDataJson<T>(file: string): T {
+  return JSON.parse(
+    readFileSync(new URL(`../../../public/data/${file}`, import.meta.url), 'utf8'),
+  ) as T;
+}
+
+beforeAll(() => {
+  registerOfficialItemTemplates(readDataJson('i18n-item-templates.json'));
+  registerBaseItems(readDataJson<CompactBaseItemsPayload>('poe1-bases.json'));
+  registerCraftMods(readDataJson<CompactCraftModsPayload>('poe1-craft-mods.json'));
+  registerUniques(readDataJson<CompactUniquesPayload>('poe1-uniques.json'));
+});
+
+function instantiateCatalogUnique(name: string): Item {
+  const entry = getUniquesForGame('poe1').find((u) => u.en === name);
+  if (!entry) throw new Error(`Missing PoE 1 unique ${name}`);
+  return instantiateUniqueItem('poe1', entry);
+}
+
+describe('PoE 1 Unique Workbench engine & safety contract (PART 4)', () => {
+  it('switches variants from enriched poe1-uniques.json while preserving UNIQUE rarity, name, influences, and anoints', () => {
+    const anvil = instantiateCatalogUnique('The Anvil');
+    const variantState = getPoe1UniqueVariantState(anvil);
+    expect(variantState).not.toBeNull();
+    expect(variantState!.variants.length).toBeGreaterThanOrEqual(2);
+
+    const prepared = savePoe1UniqueItem(
+      { ...anvil, implicits: [...anvil.implicits, 'Allocates Charisma'] },
+      { slot: 'Amulet', influences: ['Shaper', 'Elder'] },
+    );
+    const firstVariantId = variantState!.variants[0]!.id;
+    const switched = applyPoe1UniqueVariant(prepared, firstVariantId, 'Amulet');
+    expect(switched.rarity).toBe('UNIQUE');
+    expect(switched.name).toBe('The Anvil');
+    expect(switched.variant).toBe(variantState!.variants[0]!.variant ?? 1);
+    expect(switched.implicits).toContain('Allocates Charisma');
+    expect(switched.rawText).toContain('Shaper Item');
+    expect(switched.rawText).toContain('Elder Item');
+  });
+
+  it('interpolates Divine rolls from ir/er ranges at 0%, 50%, and 100% cleanly', () => {
+    const anvil = instantiateCatalogUnique('The Anvil');
+    const { rows } = extractPoe1UniqueRolls(anvil, 'Amulet');
+    const strRow = rows.find((r) => r.implicit && r.template.includes('to Strength'));
+    const armourRow = rows.find((r) => !r.implicit && r.template.includes('to Armour'));
+    expect(strRow?.roll).toBeDefined();
+    expect(armourRow?.roll).toBeDefined();
+
+    const minSaved = savePoe1UniqueItem(anvil, {
+      slot: 'Amulet',
+      rows: rows.map((r) => (r.roll !== undefined ? { ...r, roll: 0 } : r)),
+    });
+    const maxSaved = savePoe1UniqueItem(anvil, {
+      slot: 'Amulet',
+      rows: rows.map((r) => (r.roll !== undefined ? { ...r, roll: 100 } : r)),
+    });
+    expect(minSaved.rarity).toBe('UNIQUE');
+    expect(maxSaved.rarity).toBe('UNIQUE');
+    expect(minSaved.implicits).toContain('+20 to Strength');
+    expect(maxSaved.implicits).toContain('+30 to Strength');
+    expect(minSaved.explicits).toContain('+400 to Armour');
+    expect(maxSaved.explicits).toContain('+500 to Armour');
+  });
+
+  it('scales PoE 1 Unique jewellery with fixed Catalyst tag groups without double-scaling and keeps quality 0 on rings/amulets/belts/quivers', () => {
+    const anvil = instantiateCatalogUnique('The Anvil');
+    const { rows } = extractPoe1UniqueRolls(anvil, 'Amulet');
+    const maxRows = rows.map((r) => (r.roll !== undefined ? { ...r, roll: 100 } : r));
+
+    // Intrinsic +20% scales +30 to Strength -> +36 to Strength; quality forced to 0 on Amulet
+    const withIntrinsic = savePoe1UniqueItem(anvil, {
+      slot: 'Amulet',
+      rows: maxRows,
+      quality: 20,
+      catalyst: 'Intrinsic',
+      catalystQuality: 20,
+    });
+    expect(withIntrinsic.quality).toBe(0);
+    expect(withIntrinsic.catalyst).toBe('Intrinsic');
+    expect(withIntrinsic.catalystQuality).toBe(20);
+    expect(withIntrinsic.implicits).toContain('+36 to Strength');
+
+    // Tempering +20% scales +500 to Armour -> +600 to Armour (fixed defences tag group!)
+    const withTempering = savePoe1UniqueItem(anvil, {
+      slot: 'Amulet',
+      rows: maxRows,
+      catalyst: 'Tempering',
+      catalystQuality: 20,
+    });
+    expect(withTempering.explicits).toContain('+600 to Armour');
+    // Re-saving does not double-scale
+    const resaved = savePoe1UniqueItem(withTempering, { slot: 'Amulet' });
+    expect(resaved.explicits).toContain('+600 to Armour');
+    expect(resaved.rarity).toBe('UNIQUE');
+  });
+
+  it('supports 0, 1, or 2 corrupted implicits (Double Corrupt), preserves anoints, and restores native base implicit when cleared', () => {
+    const anvil = instantiateCatalogUnique('The Anvil');
+    const choices = getPoe1UniqueCorruptedChoices(anvil, 'Amulet');
+    expect(choices.length).toBeGreaterThanOrEqual(2);
+    const first = choices[0]!;
+    const second = choices.find((c) => c.group !== first.group)!;
+
+    const withAnoint = { ...anvil, implicits: [...anvil.implicits, 'Allocates Charisma'] };
+    const doubleCorrupt = savePoe1UniqueItem(withAnoint, {
+      slot: 'Amulet',
+      corrupted: true,
+      corruptedImplicits: [
+        {
+          familyId: first.id,
+          tierId: first.tiers[0]!.id,
+          group: first.group,
+          template: first.tiers[0]!.template,
+          tags: first.modTags,
+          roll: 50,
+        },
+        {
+          familyId: second.id,
+          tierId: second.tiers[0]!.id,
+          group: second.group,
+          template: second.tiers[0]!.template,
+          tags: second.modTags,
+          roll: 50,
+        },
+      ],
+    });
+    expect(doubleCorrupt.corrupted).toBe(true);
+    expect(doubleCorrupt.rarity).toBe('UNIQUE');
+    expect(doubleCorrupt.implicits).toContain('Allocates Charisma');
+    expect(doubleCorrupt.implicits.length).toBeGreaterThanOrEqual(3);
+    expect(doubleCorrupt.rawText).toContain('Corrupted');
+
+    // Clearing corrupted implicits restores native +Strength base implicit
+    const cleaned = savePoe1UniqueItem(doubleCorrupt, {
+      slot: 'Amulet',
+      corrupted: false,
+      corruptedImplicits: [],
+    });
+    expect(cleaned.corrupted).toBeUndefined();
+    expect(cleaned.implicits.some((l) => /to Strength/i.test(l))).toBe(true);
+    expect(cleaned.implicits).toContain('Allocates Charisma');
+  });
+
+  it('persists PoE 1 Influence headers (max 2) and R-G-B-W-A Sockets so calc counts them accurately', () => {
+    const shavs = instantiateCatalogUnique("Shavronne's Wrappings");
+    const edited = savePoe1UniqueItem(shavs, {
+      slot: 'Body Armour',
+      quality: 28,
+      influences: ['Shaper', 'Crusader'],
+      sockets: 'R-G-B-W-B-B',
+    });
+    expect(edited.rarity).toBe('UNIQUE');
+    expect(edited.name).toBe("Shavronne's Wrappings");
+    expect(edited.quality).toBe(28);
+    expect(edited.sockets).toBe('R-G-B-W-B-B');
+    expect(edited.socketCount).toBe(6);
+    expect(edited.rawText).toContain('Shaper Item');
+    expect(edited.rawText).toContain('Crusader Item');
+    expect(edited.rawText).toContain('Sockets: R-G-B-W-B-B');
+
+    const build = createEmptyBuild('poe1');
+    build.items[edited.id] = edited;
+    build.equipped['Body Armour'] = edited.id;
+    const output = calculateBuild(build);
+    expect(output.defence.energyShield).toBeGreaterThan(0);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)(
+    'routes PoE 1 Unique in ItemsTab exclusively to Poe1UniqueWorkbenchPanel (never RareWorkbenchPanel) in %s',
+    (locale) => {
+      const shavs = instantiateCatalogUnique("Shavronne's Wrappings");
+      const build = createEmptyBuild('poe1');
+      build.items[shavs.id] = shavs;
+      build.equipped['Body Armour'] = shavs.id;
+      Object.assign(store, { locale, build, calc: calculateBuild(build) });
+
+      // Direct render of Poe1UniqueWorkbenchPanel for Body Armour (shows Quality & Sockets, hides Catalyst)
+      const bodyHtml = renderToStaticMarkup(
+        createElement(Poe1UniqueWorkbenchPanel, { item: shavs, slot: 'Body Armour' }),
+      );
+      expect(bodyHtml).toContain('data-testid="poe1-unique-workbench"');
+      expect(bodyHtml).toContain('data-testid="poe1-unique-quality-section"');
+      expect(bodyHtml).toContain('data-testid="poe1-unique-sockets-section"');
+      expect(bodyHtml).toContain('data-testid="poe1-unique-influences-section"');
+      expect(bodyHtml).not.toContain('data-testid="poe1-unique-catalyst-section"');
+
+      // Direct render for Amulet (shows Catalyst & Variant, hides Quality & Sockets)
+      const anvil = instantiateCatalogUnique('The Anvil');
+      const amuletHtml = renderToStaticMarkup(
+        createElement(Poe1UniqueWorkbenchPanel, { item: anvil, slot: 'Amulet', onAnoint: () => {} }),
+      );
+      expect(amuletHtml).toContain('data-testid="poe1-unique-variant-select"');
+      expect(amuletHtml).toContain('data-testid="poe1-unique-catalyst-section"');
+      expect(amuletHtml).toContain('data-testid="poe1-unique-anoint-btn"');
+      expect(amuletHtml).not.toContain('data-testid="poe1-unique-quality-section"');
+      expect(amuletHtml).not.toContain('data-testid="poe1-unique-sockets-section"');
+
+      // ItemsTab routing: equipped PoE 1 Unique in Weapon 1 MUST render Poe1UniqueWorkbenchPanel, NEVER RareWorkbenchPanel
+      const tabBuild = createEmptyBuild('poe1');
+      const weaponUnique = getUniquesForGame('poe1').find((u) => u.s === 'Weapon 1')!;
+      const weaponItem = instantiateUniqueItem('poe1', weaponUnique);
+      tabBuild.items[weaponItem.id] = weaponItem;
+      tabBuild.equipped['Weapon 1'] = weaponItem.id;
+      Object.assign(store, { locale, build: tabBuild, calc: calculateBuild(tabBuild) });
+      const tabHtml = renderToStaticMarkup(createElement(ItemsTab));
+      expect(tabHtml).toContain('data-testid="poe1-unique-workbench"');
+      expect(tabHtml).not.toContain('data-testid="rare-workbench"');
+    },
+  );
+});

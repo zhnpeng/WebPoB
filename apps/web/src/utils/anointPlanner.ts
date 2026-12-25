@@ -1,5 +1,5 @@
-import { getAllWeaponSetNodeIds } from '@webpob/core';
-import type { Build, GameId, Item, Locale, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { getAllWeaponSetNodeIds, stripItemModTags } from '@webpob/core';
+import type { Build, EquipmentSlotId, GameId, Item, ItemModLine, Locale, PassiveNode, PassiveTreeData } from '@webpob/core';
 import type { CraftedCoreItem } from '@webpob/craft';
 import { fetchVersionedDataJson, loadDataManifest } from '@webpob/data';
 import { localizeStatLine, localizeText } from '@webpob/i18n';
@@ -61,26 +61,246 @@ export function loadAnointRecipes(game: GameId): Promise<AnointRecipes> {
   return pending;
 }
 
+const ANOINT_LINE_RE = /^(?:\{[^}]+\})*Allocates\s+(.+)$/i;
+const VOICES_SOCKET_ALLOC_RE = /^Allocates\s+\d+\s+.*jewel\s+sockets?$/i;
+
+const POE1_BLIGHT_ANOINTABLE_UNIQUES = new Set([
+  'stranglegasp',
+  'the stampede',
+  'sporeguard',
+  'breathstealer',
+  'cowl of the ceraunophile',
+  'cowl of the cryophile',
+  'cowl of the thermophile',
+  'blightwell',
+]);
+
+function extractAnointNotableFromLine(line: string): string | null {
+  const trimmed = line.trim();
+  const clean = stripItemModTags(trimmed);
+  if (VOICES_SOCKET_ALLOC_RE.test(clean)) return null;
+  const match = trimmed.match(ANOINT_LINE_RE);
+  return match?.[1]?.trim() || null;
+}
+
+export function isItemAnointable(
+  item: Item | undefined,
+  slot: EquipmentSlotId,
+  game: GameId,
+): boolean {
+  if (slot === 'Amulet') return true;
+  if (game !== 'poe1' || !item) return false;
+  if (POE1_BLIGHT_ANOINTABLE_UNIQUES.has(item.name.trim().toLowerCase())) return true;
+  return [...item.implicits, ...item.explicits].some((raw) => {
+    const clean = stripItemModTags(raw);
+    return (
+      /This item can be anointed by Cassia/i.test(clean) ||
+      /Can have .* Anointed/i.test(clean) ||
+      /\bCan be Anointed\b/i.test(clean) ||
+      /\bBlighted?\b/i.test(clean) ||
+      extractAnointNotableFromLine(raw) !== null
+    );
+  });
+}
+
+export function getMaxAnointCount(item?: Item): number {
+  if (!item) return 1;
+  let cap = item.name.trim().toLowerCase() === 'stranglegasp' ? 4 : 1;
+  for (const raw of [...item.implicits, ...item.explicits]) {
+    const clean = stripItemModTags(raw);
+    const additional = clean.match(/Can have (\d+) additional Enchantment/i);
+    if (additional) cap = Math.max(cap, 1 + Number(additional[1]));
+    if (/Can have (?:a second|an additional) Enchantment/i.test(clean)) cap = Math.max(cap, 2);
+    const anointCap = clean.match(/Can have (\d+) (?:additional )?Anoint/i);
+    if (anointCap) cap = Math.max(cap, Number(anointCap[1]));
+  }
+  const existing = getCurrentAnointNotableNames(item).length;
+  return Math.max(1, Math.min(4, Math.max(cap, existing)));
+}
+
+export function getCurrentAnointNotableNames(item?: Item): string[] {
+  if (!item) return [];
+  return item.implicits
+    .map((line) => extractAnointNotableFromLine(line))
+    .filter((name): name is string => Boolean(name));
+}
+
 export function getCurrentAnointNotableName(item?: Item): string | null {
-  return item?.implicits.map(line => line.match(/^Allocates (.+)$/)?.[1]).find(Boolean) ?? null;
+  return getCurrentAnointNotableNames(item)[0] ?? null;
 }
 
-export function applyAnointToItem(item: Item, notableEnName: string | null): CraftedCoreItem {
-  return { ...item, craftState: undefined, corruptedImplicits: undefined, rawText: undefined, implicits: [
-    ...item.implicits.filter(line => !/^Allocates\s/.test(line)),
-    ...(notableEnName?.trim() ? [`Allocates ${notableEnName.trim()}`] : []),
-  ] };
+function patchAnointInStructuredRawText(
+  rawText: string | undefined,
+  nextAnoints: readonly string[],
+  nextImplicitCount: number,
+): string | undefined {
+  if (!rawText || !/^\s*(?:Rarity|Implicits)\s*:/im.test(rawText)) return undefined;
+  const lines = rawText.replace(/\r\n?/g, '\n').split('\n');
+  const impIdx = lines.findIndex((line) => /^\s*Implicits\s*:\s*\d+/i.test(line));
+  if (impIdx < 0) return undefined;
+  const oldCount = Number(lines[impIdx]!.match(/Implicits\s*:\s*(\d+)/i)?.[1] ?? 0);
+  const headerLines = lines.slice(0, impIdx);
+  const oldImplicitLines = lines.slice(impIdx + 1, impIdx + 1 + oldCount);
+  const tailLines = lines.slice(impIdx + 1 + oldCount);
+  const keptImplicits = oldImplicitLines.filter((line) => extractAnointNotableFromLine(line) === null);
+  const anointRawLines = nextAnoints.map((name) => `{enchant}Allocates ${name}`);
+  const mergedImplicits = [...keptImplicits, ...anointRawLines];
+  const updatedCount = Math.max(nextImplicitCount, mergedImplicits.length);
+  return [
+    ...headerLines,
+    `Implicits: ${updatedCount}`,
+    ...mergedImplicits,
+    ...tailLines,
+  ].join('\n');
 }
 
-export function withAmuletAnoint(build: Build, name: string | null): Build {
-  const equipped = build.equipped.Amulet;
-  let newId = 'anoint-amulet';
-  for (let suffix = 1; build.items[newId]; suffix++) newId = `anoint-amulet-${suffix}`;
-  const item = (equipped && build.items[equipped]) || {
-    id: newId, name: 'Amber Amulet', nameZh: '琥珀护身符', nameZhTw: '琥珀護身符',
-    baseName: 'Amber Amulet', rarity: 'NORMAL', slotType: 'Amulet', quality: 0, implicits: [], explicits: [],
-  } satisfies Item;
-  return { ...build, items: { ...build.items, [item.id]: applyAnointToItem(item, name) }, equipped: { ...build.equipped, Amulet: item.id } };
+function syncAnointModLines(
+  item: Item,
+  nonAnointImplicits: readonly string[],
+  nextAnoints: readonly string[],
+): ItemModLine[] {
+  const existing = item.modLines ?? [];
+  const existingImplicitMeta = existing.filter(
+    (ml) => ml.bucket !== 'explicit' && ml.bucket !== 'classRequirement' && extractAnointNotableFromLine(ml.line) === null,
+  );
+  const existingExplicitMeta = existing.filter(
+    (ml) => ml.bucket === 'explicit' || ml.bucket === 'classRequirement',
+  );
+
+  const impQueue = [...existingImplicitMeta];
+  const syncedImplicits: ItemModLine[] = nonAnointImplicits.map((raw) => {
+    const clean = stripItemModTags(raw);
+    const matchIdx = impQueue.findIndex((ml) => stripItemModTags(ml.line) === clean);
+    if (matchIdx >= 0) return impQueue.splice(matchIdx, 1)[0]!;
+    const bucket = /\{rune\}/i.test(raw)
+      ? ('rune' as const)
+      : /\{enchant\}/i.test(raw)
+        ? ('enchant' as const)
+        : ('implicit' as const);
+    return { line: clean, bucket };
+  });
+
+  const anointModLines: ItemModLine[] = nextAnoints.map((name) => ({
+    line: `Allocates ${name}`,
+    bucket: 'enchant' as const,
+  }));
+
+  const expQueue = [...existingExplicitMeta];
+  const syncedExplicits: ItemModLine[] = item.explicits.map((raw) => {
+    const clean = stripItemModTags(raw);
+    const matchIdx = expQueue.findIndex((ml) => stripItemModTags(ml.line) === clean);
+    if (matchIdx >= 0) return expQueue.splice(matchIdx, 1)[0]!;
+    return {
+      line: clean,
+      bucket: /^Requires Class\b/i.test(clean) ? ('classRequirement' as const) : ('explicit' as const),
+      ...(/\{crafted\}/i.test(raw) ? { crafted: true } : {}),
+      ...(/\{fractured\}/i.test(raw) ? { fractured: true } : {}),
+      ...(/\{desecrated\}/i.test(raw) ? { desecrated: true } : {}),
+      ...(/\{mutated\}/i.test(raw) ? { mutated: true } : {}),
+      ...(/\{unscalable\}/i.test(raw) ? { unscalable: true } : {}),
+    };
+  });
+
+  return [...syncedImplicits, ...anointModLines, ...syncedExplicits];
+}
+
+export interface ApplyAnointOptions {
+  /** Optional 0-based anoint slot to replace or clear on multi-anoint items (e.g. Stranglegasp). */
+  slotIndex?: number;
+  /** Optional explicit cap (defaults to getMaxAnointCount(item), clamped to 1..4). */
+  maxAnoints?: number;
+}
+
+export function applyAnointToItem(
+  item: Item,
+  notableEnName: string | null,
+  options?: ApplyAnointOptions,
+): CraftedCoreItem {
+  const nonAnointImplicits = item.implicits.filter((line) => extractAnointNotableFromLine(line) === null);
+  const existingAnoints = getCurrentAnointNotableNames(item);
+  const maxAnoints = Math.max(1, Math.min(4, options?.maxAnoints ?? getMaxAnointCount(item)));
+  const trimmed = notableEnName?.trim() || null;
+
+  let nextAnoints: string[];
+  if (trimmed === null) {
+    if (
+      options?.slotIndex !== undefined &&
+      Number.isInteger(options.slotIndex) &&
+      options.slotIndex >= 0 &&
+      options.slotIndex < existingAnoints.length
+    ) {
+      nextAnoints = existingAnoints.filter((_, idx) => idx !== options.slotIndex);
+    } else {
+      nextAnoints = [];
+    }
+  } else if (options?.slotIndex !== undefined && Number.isInteger(options.slotIndex) && options.slotIndex >= 0) {
+    nextAnoints = [...existingAnoints];
+    if (options.slotIndex < nextAnoints.length) {
+      nextAnoints[options.slotIndex] = trimmed;
+    } else if (nextAnoints.length < maxAnoints) {
+      if (!nextAnoints.some((a) => a.toLowerCase() === trimmed.toLowerCase())) {
+        nextAnoints.push(trimmed);
+      }
+    } else {
+      nextAnoints[maxAnoints - 1] = trimmed;
+    }
+  } else if (maxAnoints <= 1) {
+    nextAnoints = [trimmed];
+  } else if (existingAnoints.some((a) => a.toLowerCase() === trimmed.toLowerCase())) {
+    nextAnoints = [...existingAnoints];
+  } else if (existingAnoints.length < maxAnoints) {
+    nextAnoints = [...existingAnoints, trimmed];
+  } else {
+    nextAnoints = [...existingAnoints.slice(0, maxAnoints - 1), trimmed];
+  }
+
+  const nextImplicits = [...nonAnointImplicits, ...nextAnoints.map((name) => `Allocates ${name}`)];
+  const nextModLines = syncAnointModLines(item, nonAnointImplicits, nextAnoints);
+  const nextRawText = patchAnointInStructuredRawText(item.rawText, nextAnoints, nextImplicits.length);
+  const existingCorruptedImplicits = (item as CraftedCoreItem).corruptedImplicits;
+
+  return {
+    ...item,
+    craftState: undefined,
+    ...(existingCorruptedImplicits !== undefined
+      ? { corruptedImplicits: [...existingCorruptedImplicits] }
+      : {}),
+    rawText: nextRawText,
+    implicits: nextImplicits,
+    modLines: nextModLines,
+  };
+}
+
+export function withSlotAnoint(
+  build: Build,
+  slot: EquipmentSlotId,
+  name: string | null,
+  options?: ApplyAnointOptions,
+): Build {
+  const equipped = build.equipped[slot];
+  let item = equipped ? build.items[equipped] : undefined;
+  if (!item) {
+    if (slot !== 'Amulet') return build;
+    let newId = 'anoint-amulet';
+    for (let suffix = 1; build.items[newId]; suffix++) newId = `anoint-amulet-${suffix}`;
+    item = {
+      id: newId, name: 'Amber Amulet', nameZh: '琥珀护身符', nameZhTw: '琥珀護身符',
+      baseName: 'Amber Amulet', rarity: 'NORMAL', slotType: 'Amulet', quality: 0, implicits: [], explicits: [],
+    } satisfies Item;
+  }
+  return {
+    ...build,
+    items: { ...build.items, [item.id]: applyAnointToItem(item, name, options) },
+    equipped: { ...build.equipped, [slot]: item.id },
+  };
+}
+
+export function withAmuletAnoint(
+  build: Build,
+  name: string | null,
+  options?: ApplyAnointOptions,
+): Build {
+  return withSlotAnoint(build, 'Amulet', name, options);
 }
 
 const searchCache = new WeakMap<PassiveNode, { recipe: string; text: string }>();

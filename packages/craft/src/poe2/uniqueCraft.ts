@@ -49,14 +49,48 @@ export function withoutCraftRune(item: CraftingItemState, index: number): Crafti
   return next;
 }
 
-export function standardSocketMax(name: string, cls: string, base?: BaseItemStatsEntry): number {
-  if (/^(Ring|Belt|Amulet|Quiver|Jewel|Charm|.*Flask)$/.test(cls)) return 0;
-  if (/Exceptional/i.test(name) || base?.tags?.includes('exceptional')) return 3;
-  if (/Sword/.test(cls) && base?.jewelSocketLimit) return 1;
-  if (/^(Body Armour|Two Hand .*|Bow|Crossbow|Quarterstaff|Warstaff|Staff)$/.test(cls) || base?.weapon?.twoHanded) return 2;
-  if (/^(One Hand .*|Claw|Dagger|Spear|Flail|Trap|Talisman|Wand|Sceptre|Helmet|Gloves|Boots|Shield|Buckler|Focus)$/.test(cls)
-      || base?.weapon) return 1;
-  return 0;
+export function standardSocketMax(
+  name: string,
+  cls: string,
+  base?: BaseItemStatsEntry,
+  extraLines?: readonly string[],
+): number {
+  const lines =
+    extraLines !== undefined
+      ? extraLines
+      : base?.implicit
+        ? base.implicit.replace(/\\n/g, '\n').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+        : [];
+  let explicitFixed: number | undefined;
+  let maxBonus = 0;
+  let impersonatesArmour = false;
+  for (const raw of lines) {
+    const line = clean(raw);
+    const fixedMatch = line.match(/^Has (\d+) (?:Augment )?Sockets?$/i);
+    if (fixedMatch) explicitFixed = Math.min(MAX_SOCKETS, (explicitFixed ?? 0) + Number(fixedMatch[1]));
+    const bonusMatch = line.match(/^\+(\d+) to maximum Sockets$/i);
+    if (bonusMatch) maxBonus += Number(bonusMatch[1]);
+    if (/as though it (?:was|were) (?:a )?(?:Helmet|Gloves|Boots)\b/i.test(line)) {
+      impersonatesArmour = true;
+    }
+  }
+  if (explicitFixed !== undefined) {
+    return Math.min(MAX_SOCKETS, explicitFixed + maxBonus);
+  }
+  let baseMax = 0;
+  if (/^(Ring|Belt|Amulet|Quiver|Jewel|Charm|.*Flask)$/.test(cls)) {
+    baseMax = impersonatesArmour ? 1 : 0;
+  } else if (/Exceptional/i.test(name) || base?.tags?.includes('exceptional')) {
+    baseMax = 3;
+  } else if (/Sword/.test(cls) && base?.jewelSocketLimit) {
+    baseMax = 1;
+  } else if (/^(Body Armour|Two Hand .*|Bow|Crossbow|Quarterstaff|Warstaff|Staff)$/.test(cls) || base?.weapon?.twoHanded) {
+    baseMax = 2;
+  } else if (/^(One Hand .*|Claw|Dagger|Spear|Flail|Trap|Talisman|Wand|Sceptre|Helmet|Gloves|Boots|Shield|Buckler|Focus)$/.test(cls)
+      || base?.weapon) {
+    baseMax = 1;
+  }
+  return Math.min(MAX_SOCKETS, baseMax + maxBonus);
 }
 
 export const hasUniqueRange = (line: string) => /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/.test(line);
@@ -98,19 +132,30 @@ export function rerollUnique(mod: UniqueCraftModLine, rng: CraftRng): UniqueCraf
   return { ...mod, range, ranges: undefined, line: interpolateModRanges(mod.template, range) };
 }
 
+const NON_SCALABLE_STRUCTURAL_LINE =
+  /^(?:Has \d+ (?:Augment |Jewel )?Sockets?|Grants Skill:|Requires |Limited to:|Maximum Quality\b)/i;
+
 export function scaleUnique(mod: UniqueCraftModLine, rng: CraftRng, sanctify: boolean): UniqueCraftModLine {
-  if (mod.unscalable || !/\d/.test(mod.line)) return mod;
+  if (mod.unscalable || !/\d/.test(mod.line) || NON_SCALABLE_STRUCTURAL_LINE.test(clean(mod.line))) return mod;
   return { ...mod, [sanctify ? 'sanctifiedMultiplier' : 'corruptedMultiplier']: rollMultiplier(rng) };
 }
 
-function scaleValues(line: string, mult: number): string {
-  if (mult === 1) return line;
-  return line.replace(/\d+(?:\.\d+)?/g, (token, offset: number) => {
-    // Match magnitudes only. Keep skill levels, durations and denominators intact.
-    if (/\b(?:per|every|for|within|over|last|past|at least|at most|level)\s+$/i.test(line.slice(0, offset))
-        || /^\s*(?:seconds?|metres?)\b/i.test(line.slice(offset + token.length))) return token;
+export function scaleValues(line: string, mult: number): string {
+  if (mult === 1 || NON_SCALABLE_STRUCTURAL_LINE.test(clean(line))) return line;
+  return line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (full, sign: string, token: string, offset: number) => {
+    const before = line.slice(0, offset);
+    const after = line.slice(offset + full.length);
+    // Match magnitudes only. Keep skill levels, durations, thresholds and denominators intact.
+    if (
+      /\b(?:per|every|for each|up to(?: a maximum of)?|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(before) ||
+      /^\s*(?:seconds?|metres?|meters?|stacks?|times?|enemies|allies)\b/i.test(after) ||
+      (sign === '' && /\b(?:level|above|below|under)\s+$/i.test(before))
+    ) {
+      return full;
+    }
     const unit = 10 ** (token.split('.')[1]?.length ?? 0);
-    return String(Math.round(Number(token) * mult * unit + 1e-9) / unit);
+    const scaled = Math.round(Number(token) * mult * unit + 1e-9) / unit;
+    return `${sign}${scaled}`;
   });
 }
 
@@ -129,39 +174,67 @@ export function uniqueMods(item: Item, entry: UniqueWithRanges | undefined, buck
     const idx = templates[index] && sameStatShape(templates[index]!, line)
       ? index : templates.findIndex(t => sameStatShape(t, line));
     const original = meta?.corruptionSource?.resolved === line ? meta.corruptionSource : undefined;
-    const source = isMutated ? original?.body ?? raw : templates[idx] ?? raw;
+    const source = isMutated ? original?.body ?? raw : templates[idx] ?? original?.body ?? raw;
     const template = clean(source);
     const tags = raw.match(/\{tags:([^}]+)\}/i)?.[1] ?? source.match(/\{tags:([^}]+)\}/i)?.[1]
       ?? entry?.modTags?.[defaults[idx] ?? line] ?? entry?.modTags?.[line];
     const modTags = meta?.modTags?.slice() ?? tags?.split(',').map(t => t.trim());
-    const ratios = original?.range ?? parseModLineRangeTag(raw) ?? .5;
-    const range = Array.isArray(ratios) ? ratios[0] : ratios;
     const unmutatable = /\bunmutatable\b/i.test(raw + source + ' ' + (modTags ?? []).join(','));
     const unscalable = meta?.unscalable || /\{unscalable\}/i.test(raw + source);
-    const corruptedMultiplier = meta?.corruptedRange ?? Number(raw.match(/\{corruptedRange:([\d.]+)\}/i)?.[1] ?? 1);
+    const parsedMultiplier = meta?.corruptedRange ?? Number(raw.match(/\{corruptedRange:([\d.]+)\}/i)?.[1] ?? 1);
+    const isSanctifiedOnly = Boolean(item.sanctified && !item.corrupted && !item.doubleCorrupted);
+    const corruptedMultiplier = isSanctifiedOnly ? 1 : parsedMultiplier;
+    const sanctifiedMultiplier = isSanctifiedOnly && parsedMultiplier !== 1 ? parsedMultiplier : undefined;
     // Parsed clipboard lines already include Catalyst and corruption effects.
     const cat = item.rawText && modTags?.some(tag => catalyst.matchTags.includes(tag)) ? catalyst.mult : 1;
     const baked = unscalable ? 1 : (meta?.corruptedRange ?? 1) * cat;
-    const unscaled = isMutated && original ? template : line;
-    return { template, line: hasUniqueRange(unscaled) ? interpolateModRanges(unscaled, ratios)
-      : isMutated && original ? unscaled : scaleValues(line, 1 / baked),
-      range, ranges: Array.isArray(ratios) ? ratios : undefined, modTags, unscalable, unmutatable, corruptedMultiplier, isMutated,
-      cultivatedModId: meta?.cultivatedModId, baselineIndex: meta?.baselineIndex };
+    const unscaledBase = original && !unscalable ? template : line;
+    const inferredRatios =
+      !original?.range && !parseModLineRangeTag(raw) && hasUniqueRange(template) && !hasUniqueRange(line)
+        ? inferRolls(template, scaleValues(line, 1 / baked))
+        : undefined;
+    const ratios = original?.range ?? parseModLineRangeTag(raw) ?? (inferredRatios && inferredRatios.length === 1 ? inferredRatios[0] : inferredRatios) ?? .5;
+    const range = Array.isArray(ratios) ? ratios[0] : ratios;
+    return {
+      template,
+      line: hasUniqueRange(unscaledBase)
+        ? interpolateModRanges(unscaledBase, ratios)
+        : original && !unscalable
+          ? unscaledBase
+          : scaleValues(line, 1 / baked),
+      range,
+      ranges: Array.isArray(ratios) ? ratios : undefined,
+      modTags,
+      unscalable,
+      unmutatable,
+      corruptedMultiplier,
+      ...(sanctifiedMultiplier !== undefined ? { sanctifiedMultiplier } : {}),
+      isMutated,
+      cultivatedModId: meta?.cultivatedModId,
+      baselineIndex: meta?.baselineIndex,
+    };
   });
 }
 
 export function effectiveUniqueMod(mod: UniqueCraftModLine, bucket: 'implicit' | 'explicit',
   catalyst: { matchTags: readonly string[]; mult: number; name?: string; quality?: number }): ItemModLine & UniqueModProvenance {
   const cat = mod.modTags?.some(tag => catalyst.matchTags.includes(tag)) ? catalyst.mult : 1;
-  const mult = mod.unscalable ? 1 : cat * (mod.corruptedMultiplier ?? 1) * (mod.sanctifiedMultiplier ?? 1);
+  const combinedMult = Number(((mod.corruptedMultiplier ?? 1) * (mod.sanctifiedMultiplier ?? 1)).toFixed(6));
+  const mult = mod.unscalable ? 1 : cat * combinedMult;
   const line = scaleValues(mod.line, mult);
-  const preserve = mod.isMutated && !mod.unscalable;
+  const preserve = !mod.unscalable && (Boolean(mod.isMutated) || combinedMult !== 1);
+  const effectiveRange = hasUniqueRange(mod.template)
+    ? (mod.ranges ?? mod.range ?? (() => {
+        const inferred = inferRolls(mod.template, mod.line);
+        return inferred && inferred.length === 1 ? inferred[0] : inferred;
+      })())
+    : undefined;
   return { line, bucket, modTags: mod.modTags?.slice(), mutated: mod.isMutated,
     unscalable: mod.unscalable || (!preserve && cat !== 1),
     ...(preserve ? {
       cultivatedModId: mod.cultivatedModId, baselineIndex: mod.baselineIndex,
-      corruptedRange: mod.corruptedMultiplier !== 1 ? mod.corruptedMultiplier : undefined,
+      corruptedRange: combinedMult !== 1 ? combinedMult : undefined,
       corruptionSource: { body: mod.template, resolved: line, catalyst: catalyst.name, catalystQuality: catalyst.quality,
-        range: hasUniqueRange(mod.template) ? mod.ranges ?? mod.range : undefined },
+        range: effectiveRange },
     } : {}) };
 }

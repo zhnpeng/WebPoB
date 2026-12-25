@@ -254,7 +254,25 @@ export function isEndgameAction(action: CraftActionPayload): action is EndgameAc
 }
 
 export function baseQualityCap(state: CraftingItemState, ordinaryCap = 20): number {
-  return state.runes.some((r) => /Legacy of Serle's Grit/i.test(runeDef(r)?.en ?? r)) ? 40 : ordinaryCap;
+  let fixedCap = state.runes.some((r) => /Legacy of Serle's Grit/i.test(runeDef(r)?.en ?? r)) ? 40 : 0;
+  let bonus = 0;
+  const lines = [
+    ...(state.rarity === 'UNIQUE' && state.uniqueImplicits
+      ? state.uniqueImplicits.map((m) => m.line)
+      : state.implicits),
+    ...(state.rarity === 'UNIQUE'
+      ? state.uniqueExplicits?.map((m) => m.line) ?? []
+      : [...state.prefixes, ...state.suffixes]
+          .filter((a) => !(a.forgemark && a.forgemark.kind !== 'upgrading_forgemark'))
+          .flatMap((a) => a.enLines)),
+  ];
+  for (const line of lines) {
+    const fixedMatch = line.match(/Maximum Quality is (\d+)%/i);
+    if (fixedMatch) fixedCap = Math.max(fixedCap, Number(fixedMatch[1]));
+    const bonusMatch = line.match(/\+(\d+)% to Maximum Quality/i);
+    if (bonusMatch) bonus += Number(bonusMatch[1]);
+  }
+  return Math.max(ordinaryCap, 20 + bonus, fixedCap);
 }
 
 function runeDef(name: string): CraftRuneDef | undefined {
@@ -320,7 +338,7 @@ export function validateEndgameAction(state: CraftingItemState, action: EndgameA
         return fail('quality_target', 'Requires a weapon or armour.', '仅适用于武器或护甲。', '僅適用於武器或護甲。');
       if (state.quality < 20)
         return fail('quality_too_low', 'Requires at least 20% Quality.', '需要至少 20% 品质。', '需要至少 20% 品質。');
-      if (state.quality >= (state.rarity === 'UNIQUE' ? 30 : baseQualityCap(state, 30)))
+      if (state.quality >= baseQualityCap(state, 30))
         return fail('quality_cap', 'Quality is at its limit.', '品质已达上限。', '品質已達上限。');
   }
   return { valid: true, consumedOmenIds: [] };
@@ -385,17 +403,18 @@ export function applyEndgameAction(
     }
     case 'vaal_infuser': {
       consumedMaterials.VaalInfuser = 1;
+      const cap = baseQualityCap(state, 30);
       if (state.rarity === 'UNIQUE') {
-        next.quality = 30;
+        next.quality = cap;
         next.corrupted = true;
-        return result('Quality raised to 30%. Item corrupted.', '品质提升至 30%，装备已腐化。', '品質提升至 30%，裝備已腐化。');
+        return result(`Quality raised to ${cap}%. Item corrupted.`, `品质提升至 ${cap}%，装备已腐化。`, `品質提升至 ${cap}%，裝備已腐化。`);
       }
       const risk = state.quality < 24 ? 0.15 : state.quality < 27 ? 0.25 : 0.35;
       if (rng() < risk) {
         next.corrupted = true;
         return result('Infusion failed. The item is corrupted.', '灌注失败，物品已腐化。', '灌注失敗，物品已腐化。');
       }
-      next.quality = Math.min(baseQualityCap(state, 30), state.quality + 1 + Math.floor(rng() * 3));
+      next.quality = Math.min(cap, state.quality + 1 + Math.floor(rng() * 3));
       return result(`Quality increased to ${next.quality}%.`, `品质提升至 ${next.quality}%。`, `品質提升至 ${next.quality}%。`);
     }
   }

@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import { buildCraftDataContext, createBlankCraftingItem, type CraftDataContext } from '@webpob/craft';
 import { alloyCurrencyName, buildMaterialInspectorDetail, craftingCurrencies, essencePoolPreview } from '../../utils/poe2/craftingGuide';
+import { filterCraftBases, indexCraftBases } from './CraftingSimulatorTab';
 
 let ctx: CraftDataContext;
 beforeAll(() => {
@@ -47,5 +48,35 @@ describe('PoE 2 simulator material browser', () => {
     const limited = essencePoolPreview(ring, ctx, 'S', 50).report;
     expect(limited.prefixGroups).toEqual([]);
     expect(limited.suffixGroups.flatMap(g => g.tiers).every(t => t.mod.lv >= 50)).toBe(true);
+  });
+
+  it('exposes all three concrete Attribute choices for Essence of the Infinite and Perfect Essence of the Infinite (P1-5)', () => {
+    const ring = createBlankCraftingItem('Gold Ring', ctx);
+    const ringGroups = essencePoolPreview(ring, ctx, 'S', 0).report.suffixGroups;
+    for (const group of ['Strength', 'Dexterity', 'Intelligence']) {
+      const found = ringGroups.find(g => g.group === group);
+      expect(found, group).toBeDefined();
+      expect(found!.tiers.map(t => t.mod.id)).toEqual(
+        expect.arrayContaining(['EssenceDisplayAttributes1', 'EssenceDisplayAttributes2', 'EssenceDisplayAttributes3']),
+      );
+    }
+
+    const amulet = createBlankCraftingItem('Gold Amulet', ctx);
+    const amuletGroups = essencePoolPreview(amulet, ctx, 'S', 0).report.suffixGroups;
+    for (const group of ['PercentageStrength', 'PercentageDexterity', 'PercentageIntelligence']) {
+      const found = amuletGroups.find(g => g.group === group);
+      expect(found, group).toBeDefined();
+      expect(found!.tiers.map(t => t.mod.id)).toContain('EssenceDisplayAttributes5');
+    }
+  });
+
+  it('filters out uncraftable Transcendent Limb bases and the placeholder FourRingBase Ring from Crafting Simulator base selector (P1-11)', () => {
+    const index = indexCraftBases(ctx, 'en');
+    expect(index.some(entry => entry.result.itemClass === 'Transcendent Limb')).toBe(false);
+    expect(index.some(entry => ['Calm Leg', 'Caster Arm', 'Combat Arm'].includes(entry.result.enName))).toBe(false);
+    expect(index.some(entry => entry.result.enName === 'Ring')).toBe(false);
+    expect(index.some(entry => entry.result.enName === 'Gold Ring')).toBe(true);
+    expect(filterCraftBases(index, 'Calm Leg', () => true)).toEqual([]);
+    expect(filterCraftBases(index, '', cls => cls === 'Ring').some(r => r.enName === 'Ring')).toBe(false);
   });
 });

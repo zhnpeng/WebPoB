@@ -20,7 +20,7 @@ const SLOT_GROUPS: readonly EquipmentSlotGroup[] = [
 
 const KNOWN_SLOTS = new Set(SLOT_GROUPS.flatMap((group) => group.slots));
 const CRAFTABLE_SLOTS = new Set(
-  SLOT_GROUPS.filter((group) => ['weapons', 'armour', 'accessories', 'squire'].includes(group.id))
+  SLOT_GROUPS.filter((group) => ['weapons', 'armour', 'accessories', 'flasks', 'charms', 'squire'].includes(group.id))
     .flatMap((group) => group.slots),
 );
 

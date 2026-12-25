@@ -1,0 +1,580 @@
+import { stripItemModTags, type EquipmentSlotId, type Item, type ItemModLine, type Locale } from '@webpob/core';
+import { formatItemToPobText } from '@webpob/codec';
+import {
+  inferUniqueRolls,
+  resolveUniqueVariant,
+  sameStatShape,
+  uniqueModShape,
+  uniqueVariantOptions,
+  type CraftedCoreItem,
+} from '@webpob/craft';
+import {
+  getBaseItemStats,
+  getUniquesForGame,
+  hasOfficialCraftModsLoaded,
+  lookupUniqueNameEnFromZh,
+  matchItemModLineToCraftFamily,
+  queryCraftModFamilies,
+  type CompactUniqueEntry,
+  type CompactUniqueVariant,
+  type CraftModFamily,
+} from '@webpob/data';
+import {
+  appendPoe1InfluenceHeaders,
+  clampRollPct,
+  countSockets,
+  extractPoe1Influences,
+  getCatalystScaleForTags,
+  inferPoe1ImplicitCatalystTags,
+  interpolateAffixTemplate,
+  isCatalystSlot,
+  isPoe1QualityEditableSlot,
+  localizeWorkbenchPreview,
+  templateHasRollRange,
+  type ActiveCorruptedImplicit,
+  type Poe1InfluenceId,
+  type WorkbenchSlotId,
+} from '../rareWorkbench';
+
+export interface Poe1UniqueRollRow {
+  implicit: boolean;
+  template: string;
+  text: string;
+  /** Roll percentage 0..100 when template has a numeric range; undefined for fixed lines. */
+  roll?: number;
+  tags: string[];
+  anoint: boolean;
+  corruptedImplicit: boolean;
+  familyId?: string;
+  tierId?: string;
+  group?: string;
+}
+
+export interface Poe1UniqueVariantOptionState {
+  entry: CompactUniqueEntry;
+  variants: CompactUniqueVariant[];
+  currentVariantId?: string;
+}
+
+const ANOINT_LINE_RE = /^(?:\{[^}]+\})*Allocates\s+(?!\d+\s+.*jewel\s+sockets?)(.+)$/i;
+
+function plainLine(line: string): string {
+  return stripItemModTags(line).trim();
+}
+
+function isAnointLine(line: string): boolean {
+  return ANOINT_LINE_RE.test(line.trim());
+}
+
+function findTemplateIndex(sources: readonly string[] | undefined, line: string): number {
+  if (!sources?.length) return -1;
+  const exact = sources.findIndex((src) => uniqueModShape(src) === uniqueModShape(line));
+  if (exact >= 0) return exact;
+  return sources.findIndex((src) => sameStatShape(src, line));
+}
+
+function findExactRollPct(template: string, actualClean: string, scale: number): number | undefined {
+  let closest: number | undefined;
+  for (let roll = 0; roll <= 100; roll++) {
+    if (interpolateAffixTemplate(template, roll, scale) === actualClean) {
+      if (closest === undefined || Math.abs(roll - 50) < Math.abs(closest - 50)) {
+        closest = roll;
+      }
+    }
+  }
+  return closest;
+}
+
+function inferRollPct(template: string, actualClean: string, scale: number): number {
+  if (scale > 1) {
+    const exactScaled = findExactRollPct(template, actualClean, scale);
+    if (exactScaled !== undefined) return exactScaled;
+  }
+  const exactUnscaled = findExactRollPct(template, actualClean, 1);
+  if (exactUnscaled !== undefined) return exactUnscaled;
+  const ratios = inferUniqueRolls(template, actualClean);
+  if (ratios?.length && Number.isFinite(ratios[0])) {
+    return clampRollPct(ratios[0]! * 100);
+  }
+  return 50;
+}
+
+/** Finds the official PoE 1 catalog entry matching an equipped or stashed Unique item. */
+export function findPoe1UniqueEntry(item: Item): CompactUniqueEntry | undefined {
+  const enName = lookupUniqueNameEnFromZh(item.name, 'poe1', item.baseName) ?? item.name;
+  const key = enName.trim().toLowerCase();
+  const matches = getUniquesForGame('poe1').filter((entry) => entry.en.trim().toLowerCase() === key);
+  if (matches.length === 0) return undefined;
+  return (
+    matches.find((entry) => entry.b.trim().toLowerCase() === item.baseName.trim().toLowerCase()) ??
+    matches[0]
+  );
+}
+
+/** Returns selectable variants for a PoE 1 Unique when `poe1-uniques.json` exposes multiple variants. */
+export function getPoe1UniqueVariantState(item: Item): Poe1UniqueVariantOptionState | null {
+  if (item.rarity !== 'UNIQUE') return null;
+  const entry = findPoe1UniqueEntry(item);
+  if (!entry) return null;
+  const options = uniqueVariantOptions(entry, item, false);
+  if (options && options.variants.length > 1) {
+    return {
+      entry: options.entry,
+      variants: options.variants,
+      currentVariantId: options.currentVariantId,
+    };
+  }
+  if (entry.variants && entry.variants.length > 1) {
+    const currentIdx = (item.selectedVariant ?? item.variant ?? entry.variants.length) - 1;
+    const clampedIdx = Math.max(0, Math.min(entry.variants.length - 1, currentIdx));
+    return {
+      entry,
+      variants: entry.variants,
+      currentVariantId: entry.variants[clampedIdx]?.id ?? entry.variants[0]!.id,
+    };
+  }
+  return null;
+}
+
+function getResolvedSelection(item: Item): CompactUniqueEntry | CompactUniqueVariant | undefined {
+  const entry = findPoe1UniqueEntry(item);
+  if (!entry) return undefined;
+  const variantState = getPoe1UniqueVariantState(item);
+  if (variantState?.currentVariantId) {
+    return resolveUniqueVariant(entry, variantState.currentVariantId) ?? entry;
+  }
+  return entry;
+}
+
+function getNativeBaseImplicits(item: Item, selection?: CompactUniqueEntry | CompactUniqueVariant): string[] {
+  const fromSelection = selection?.ir ?? selection?.i;
+  if (fromSelection && fromSelection.length > 0) return [...fromSelection];
+  const entry = findPoe1UniqueEntry(item);
+  const fromEntry = entry?.ir ?? entry?.i;
+  if (fromEntry && fromEntry.length > 0) return [...fromEntry];
+  const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe1')?.implicit;
+  if (!baseImplicit) return [];
+  return baseImplicit
+    .replace(/\\n/g, '\n')
+    .split(/\r?\n/)
+    .map((line) => plainLine(line))
+    .filter(Boolean);
+}
+
+function resolveRowTags(
+  template: string,
+  catalogLine: string | undefined,
+  cleanLine: string,
+  selection: CompactUniqueEntry | CompactUniqueVariant | undefined,
+  entry: CompactUniqueEntry | undefined,
+  modLineTags: readonly string[] | undefined,
+  implicit: boolean,
+): string[] {
+  const rawTagStr =
+    selection?.modTags?.[template] ??
+    (catalogLine ? selection?.modTags?.[catalogLine] : undefined) ??
+    selection?.modTags?.[cleanLine] ??
+    entry?.modTags?.[template] ??
+    (catalogLine ? entry?.modTags?.[catalogLine] : undefined) ??
+    entry?.modTags?.[cleanLine];
+  if (rawTagStr) {
+    return rawTagStr
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+  }
+  if (modLineTags?.length) return [...modLineTags];
+  return implicit ? inferPoe1ImplicitCatalystTags(template) : inferPoe1ImplicitCatalystTags(cleanLine);
+}
+
+/** Extracts editable Divine roll rows, corrupted implicits, and anoints for a PoE 1 Unique. */
+export function extractPoe1UniqueRolls(
+  item: Item,
+  slot?: WorkbenchSlotId,
+): {
+  rows: Poe1UniqueRollRow[];
+  corruptedImplicits: ActiveCorruptedImplicit[];
+} {
+  const effectiveSlot: WorkbenchSlotId = slot ?? (item.slotType === 'Any' ? 'Jewel' : item.slotType);
+  const baseEntry = getBaseItemStats(item.baseName, 0, 'poe1');
+  const entry = findPoe1UniqueEntry(item);
+  const selection = getResolvedSelection(item);
+  const activeCatalyst = isCatalystSlot(effectiveSlot, 'poe1') ? (item.catalyst ?? '') : '';
+  const activeCatQual = activeCatalyst ? Math.max(0, Math.min(20, Math.round(item.catalystQuality ?? 0))) : 0;
+
+  const rawRangeTemplates = (item.rawText ?? '')
+    .split(/\r?\n/)
+    .map((line) => plainLine(line))
+    .filter((line) => templateHasRollRange(line));
+
+  const metaQueue = [...(item.modLines ?? [])];
+  const popMeta = (clean: string, implicit: boolean): ItemModLine | undefined => {
+    const idx = metaQueue.findIndex(
+      (ml) => plainLine(ml.line) === clean && (ml.bucket === 'explicit' || ml.bucket === 'classRequirement') !== implicit,
+    );
+    return idx >= 0 ? metaQueue.splice(idx, 1)[0] : undefined;
+  };
+
+  const rows: Poe1UniqueRollRow[] = [];
+  const corruptedImplicits: ActiveCorruptedImplicit[] = [];
+  const officialLoaded = hasOfficialCraftModsLoaded('poe1');
+
+  for (const [idx, rawLine] of item.implicits.entries()) {
+    const clean = plainLine(rawLine);
+    const meta = popMeta(clean, true);
+    if (isAnointLine(rawLine)) {
+      rows.push({
+        implicit: true,
+        template: clean,
+        text: clean,
+        tags: [],
+        anoint: true,
+        corruptedImplicit: false,
+      });
+      continue;
+    }
+
+    if (item.corrupted && corruptedImplicits.length < 2 && officialLoaded) {
+      const matched = matchItemModLineToCraftFamily(clean, {
+        game: 'poe1',
+        slot: effectiveSlot as EquipmentSlotId,
+        baseEntry,
+        kind: 'corrupted',
+      });
+      if (matched && matched.family.pool === 'corrupted') {
+        const impScale = getCatalystScaleForTags(matched.family.modTags, activeCatalyst, activeCatQual);
+        const roll = templateHasRollRange(matched.tier.template)
+          ? inferRollPct(matched.tier.template, clean, impScale)
+          : clampRollPct(matched.roll);
+        corruptedImplicits.push({
+          familyId: matched.family.id,
+          tierId: matched.tier.id,
+          group: matched.family.group,
+          template: matched.tier.template,
+          tags: matched.family.modTags,
+          roll,
+          ilvl: matched.tier.ilvl,
+        });
+        rows.push({
+          implicit: true,
+          template: matched.tier.template,
+          text: clean,
+          ...(templateHasRollRange(matched.tier.template) ? { roll } : {}),
+          tags: [...matched.family.modTags],
+          anoint: false,
+          corruptedImplicit: true,
+          familyId: matched.family.id,
+          tierId: matched.tier.id,
+          group: matched.family.group,
+        });
+        continue;
+      }
+    }
+
+    const catalogList = selection?.i ?? entry?.i ?? [];
+    const rangedList = selection?.ir ?? entry?.ir;
+    const ci =
+      catalogList[idx] && uniqueModShape(catalogList[idx]!) === uniqueModShape(clean)
+        ? idx
+        : findTemplateIndex(catalogList, clean);
+    const catalogLine = ci >= 0 ? catalogList[ci] : undefined;
+    const rawIdx = findTemplateIndex(rawRangeTemplates, clean);
+    const rangedTemplate =
+      (ci >= 0 ? rangedList?.[ci] : undefined) ??
+      rangedList?.[findTemplateIndex(rangedList, clean)] ??
+      (rawIdx >= 0 ? rawRangeTemplates.splice(rawIdx, 1)[0] : undefined);
+    const template = rangedTemplate && templateHasRollRange(rangedTemplate) ? plainLine(rangedTemplate) : clean;
+    const tags = resolveRowTags(template, catalogLine, clean, selection, entry, meta?.modTags, true);
+    const impScale = getCatalystScaleForTags(tags, activeCatalyst, activeCatQual);
+    const hasRange = templateHasRollRange(template);
+    const roll = hasRange ? inferRollPct(template, clean, impScale) : undefined;
+    rows.push({
+      implicit: true,
+      template,
+      text: clean,
+      ...(roll !== undefined ? { roll } : {}),
+      tags,
+      anoint: false,
+      corruptedImplicit: false,
+    });
+  }
+
+  for (const [idx, rawLine] of item.explicits.entries()) {
+    const clean = plainLine(rawLine);
+    const meta = popMeta(clean, false);
+    const catalogList = selection?.e ?? entry?.e ?? [];
+    const rangedList = selection?.er ?? entry?.er;
+    const ci =
+      catalogList[idx] && uniqueModShape(catalogList[idx]!) === uniqueModShape(clean)
+        ? idx
+        : findTemplateIndex(catalogList, clean);
+    const catalogLine = ci >= 0 ? catalogList[ci] : undefined;
+    const rawIdx = findTemplateIndex(rawRangeTemplates, clean);
+    const rangedTemplate =
+      (ci >= 0 ? rangedList?.[ci] : undefined) ??
+      rangedList?.[findTemplateIndex(rangedList, clean)] ??
+      (rawIdx >= 0 ? rawRangeTemplates.splice(rawIdx, 1)[0] : undefined);
+    const template = rangedTemplate && templateHasRollRange(rangedTemplate) ? plainLine(rangedTemplate) : clean;
+    const tags = resolveRowTags(template, catalogLine, clean, selection, entry, meta?.modTags, false);
+    const expScale = getCatalystScaleForTags(tags, activeCatalyst, activeCatQual);
+    const hasRange = templateHasRollRange(template);
+    const roll = hasRange ? inferRollPct(template, clean, expScale) : undefined;
+    rows.push({
+      implicit: false,
+      template,
+      text: clean,
+      ...(roll !== undefined ? { roll } : {}),
+      tags,
+      anoint: false,
+      corruptedImplicit: false,
+    });
+  }
+
+  return { rows, corruptedImplicits };
+}
+
+/** Queries available PoE 1 corrupted implicit families for a Unique item's slot and base. */
+export function getPoe1UniqueCorruptedChoices(
+  item: Item,
+  slot: WorkbenchSlotId,
+  query = '',
+  locale: Locale = 'en',
+): CraftModFamily[] {
+  if (!hasOfficialCraftModsLoaded('poe1')) return [];
+  const baseEntry = getBaseItemStats(item.baseName, 0, 'poe1');
+  const families = queryCraftModFamilies({
+    game: 'poe1',
+    slot: slot as EquipmentSlotId,
+    baseEntry,
+    kind: 'corrupted',
+    pool: 'corrupted',
+  });
+  const q = query.trim().toLocaleLowerCase();
+  if (!q) return families;
+  return families.filter((family) => {
+    const tier = family.tiers[0];
+    if (!tier) return false;
+    const localized = localizeWorkbenchPreview(tier.template, locale, 'poe1', tier.id);
+    return `${tier.template} ${localized} ${family.group}`.toLocaleLowerCase().includes(q);
+  });
+}
+
+export interface SavePoe1UniquePatch {
+  slot?: WorkbenchSlotId;
+  rows?: readonly Poe1UniqueRollRow[];
+  quality?: number;
+  catalyst?: string;
+  catalystQuality?: number;
+  corrupted?: boolean;
+  corruptedImplicits?: readonly (ActiveCorruptedImplicit | null)[];
+  influences?: readonly Poe1InfluenceId[];
+  sockets?: string;
+}
+
+/**
+ * Rebuilds a PoE 1 Unique item after workbench edits.
+ * Strictly guarantees `rarity: 'UNIQUE'` and `name` are NEVER overwritten or converted to RARE.
+ */
+export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}): CraftedCoreItem {
+  const effectiveSlot: WorkbenchSlotId = patch.slot ?? (item.slotType === 'Any' ? 'Jewel' : item.slotType);
+  const baseEntry = getBaseItemStats(item.baseName, 0, 'poe1');
+  const extracted = extractPoe1UniqueRolls(item, effectiveSlot);
+  const rows = patch.rows ?? extracted.rows;
+  const activeCorruptedImplicits = (patch.corruptedImplicits ?? extracted.corruptedImplicits).filter(
+    (c): c is ActiveCorruptedImplicit => Boolean(c),
+  ).slice(0, 2);
+
+  const canQuality = isPoe1QualityEditableSlot(effectiveSlot, item.baseName, baseEntry);
+  const nextQuality = canQuality
+    ? Math.max(0, Math.min(30, Math.round(patch.quality ?? item.quality ?? 0)))
+    : 0;
+
+  const canCatalyst = isCatalystSlot(effectiveSlot, 'poe1');
+  const nextCatalyst = canCatalyst ? (patch.catalyst !== undefined ? patch.catalyst : (item.catalyst ?? '')) : '';
+  const nextCatalystQuality = nextCatalyst
+    ? Math.max(0, Math.min(20, Math.round(patch.catalystQuality ?? item.catalystQuality ?? 20)))
+    : 0;
+
+  const nextInfluences = (patch.influences ?? extractPoe1Influences(item.rawText)).slice(0, 2);
+  const nextSockets = patch.sockets !== undefined ? (patch.sockets.trim() || undefined) : item.sockets;
+  const nextSocketCount = nextSockets ? countSockets(nextSockets) : undefined;
+  const nextCorrupted = Boolean(activeCorruptedImplicits.length > 0 || (patch.corrupted ?? item.corrupted));
+
+  const anointRows = rows.filter((r) => r.implicit && r.anoint);
+  const nativeImplicitRows = rows.filter((r) => r.implicit && !r.anoint && !r.corruptedImplicit);
+  const explicitRows = rows.filter((r) => !r.implicit);
+
+  const implicits: string[] = [];
+  const modLines: ItemModLine[] = [];
+
+  if (activeCorruptedImplicits.length > 0) {
+    // Corrupted implicits replace native base implicits in PoE 1 while retaining Grants Skill & Anoints.
+    for (const row of nativeImplicitRows) {
+      if (/^Grants Skill:/i.test(row.text)) {
+        implicits.push(row.text);
+        modLines.push({ line: row.text, bucket: 'implicit' });
+      }
+    }
+    for (const ci of activeCorruptedImplicits) {
+      const impScale = getCatalystScaleForTags(ci.tags, nextCatalyst, nextCatalystQuality);
+      const rendered = interpolateAffixTemplate(ci.template, ci.roll, impScale);
+      for (const line of rendered.split(/\r?\n/).filter(Boolean)) {
+        implicits.push(line);
+        modLines.push({
+          line,
+          bucket: 'implicit',
+          ...(ci.tags.length > 0 ? { modTags: [...ci.tags] } : {}),
+          ...(nextCatalyst ? { unscalable: true } : {}),
+        });
+      }
+    }
+  } else {
+    const sourceNativeImplicits: Poe1UniqueRollRow[] =
+      nativeImplicitRows.length > 0
+        ? nativeImplicitRows
+        : getNativeBaseImplicits(item, getResolvedSelection(item)).map((tmpl) => ({
+            implicit: true,
+            template: tmpl,
+            text: interpolateAffixTemplate(tmpl, 50),
+            ...(templateHasRollRange(tmpl) ? { roll: 50 } : {}),
+            tags: inferPoe1ImplicitCatalystTags(tmpl),
+            anoint: false,
+            corruptedImplicit: false,
+          }));
+    for (const row of sourceNativeImplicits) {
+      const impScale = getCatalystScaleForTags(row.tags, nextCatalyst, nextCatalystQuality);
+      const rendered =
+        row.roll !== undefined || impScale > 1
+          ? interpolateAffixTemplate(row.template, row.roll ?? 50, impScale)
+          : row.text;
+      implicits.push(rendered);
+      modLines.push({
+        line: rendered,
+        bucket: 'implicit',
+        ...(row.tags.length > 0 ? { modTags: [...row.tags] } : {}),
+        ...(nextCatalyst ? { unscalable: true } : {}),
+      });
+    }
+  }
+
+  for (const row of anointRows) {
+    implicits.push(row.text);
+    modLines.push({ line: row.text, bucket: 'enchant' });
+  }
+
+  const explicits: string[] = [];
+  for (const row of explicitRows) {
+    const expScale = getCatalystScaleForTags(row.tags, nextCatalyst, nextCatalystQuality);
+    const rendered =
+      row.roll !== undefined || expScale > 1
+        ? interpolateAffixTemplate(row.template, row.roll ?? 50, expScale)
+        : row.text;
+    explicits.push(rendered);
+    modLines.push({
+      line: rendered,
+      bucket: /^Requires Class\b/i.test(rendered) ? 'classRequirement' : 'explicit',
+      ...(row.tags.length > 0 ? { modTags: [...row.tags] } : {}),
+      ...(nextCatalyst ? { unscalable: true } : {}),
+    });
+  }
+
+  const next: CraftedCoreItem = {
+    ...item,
+    craftState: undefined,
+    id: item.id,
+    name: item.name,
+    nameZh: item.nameZh,
+    nameZhTw: item.nameZhTw,
+    baseName: item.baseName,
+    baseNameZh: item.baseNameZh,
+    baseNameZhTw: item.baseNameZhTw,
+    rarity: 'UNIQUE',
+    slotType: item.slotType,
+    quality: nextQuality,
+    ...(nextCatalyst
+      ? { catalyst: nextCatalyst, catalystQuality: nextCatalystQuality }
+      : { catalyst: undefined, catalystQuality: undefined }),
+    sockets: nextSockets,
+    socketCount: nextSocketCount,
+    corrupted: nextCorrupted ? true : undefined,
+    armourStats: baseEntry?.armour ? { ...baseEntry.armour } : item.armourStats,
+    weaponStats: baseEntry?.weapon ? { ...baseEntry.weapon } : item.weaponStats,
+    implicits,
+    explicits,
+    modLines,
+    localStatsPrecomputed: false,
+  };
+
+  let rawText = formatItemToPobText(next, 'poe1');
+  if (nextInfluences.length > 0) {
+    rawText = appendPoe1InfluenceHeaders(rawText, nextInfluences);
+  }
+  if (nextCorrupted && !/^\s*Corrupted\s*$/im.test(rawText)) {
+    rawText = `${rawText}\nCorrupted`;
+  }
+  next.rawText = rawText;
+
+  return next;
+}
+
+/** Switches the active variant of a PoE 1 Unique while preserving identity, sockets, influences, anoints & corruption. */
+export function applyPoe1UniqueVariant(item: Item, variantId: string, slot?: WorkbenchSlotId): CraftedCoreItem {
+  const variantState = getPoe1UniqueVariantState(item);
+  if (!variantState) return savePoe1UniqueItem(item, { slot });
+  const variant = variantState.variants.find((candidate) => candidate.id === variantId);
+  if (!variant) return savePoe1UniqueItem(item, { slot });
+  const index = variantState.variants.indexOf(variant) + 1;
+  const variantNum = variant.variant ?? index;
+  const effectiveSlot: WorkbenchSlotId = slot ?? (item.slotType === 'Any' ? 'Jewel' : item.slotType);
+  const extracted = extractPoe1UniqueRolls(item, effectiveSlot);
+  const anointRows = extracted.rows.filter((r) => r.implicit && r.anoint);
+  const nativeTemplates = variant.ir ?? variant.i ?? variantState.entry.ir ?? variantState.entry.i ?? [];
+  const explicitTemplates = variant.er ?? variant.e;
+
+  const newRows: Poe1UniqueRollRow[] = [
+    ...nativeTemplates.map((tmpl, i) => {
+      const catalogLine = variant.i?.[i] ?? variantState.entry.i?.[i];
+      const clean = plainLine(tmpl);
+      const tags = resolveRowTags(clean, catalogLine, clean, variant, variantState.entry, undefined, true);
+      return {
+        implicit: true,
+        template: clean,
+        text: interpolateAffixTemplate(clean, 50),
+        ...(templateHasRollRange(clean) ? { roll: 50 } : {}),
+        tags,
+        anoint: false,
+        corruptedImplicit: false,
+      };
+    }),
+    ...anointRows,
+    ...explicitTemplates.map((tmpl, i) => {
+      const catalogLine = variant.e[i];
+      const clean = plainLine(tmpl);
+      const tags = resolveRowTags(clean, catalogLine, clean, variant, variantState.entry, undefined, false);
+      return {
+        implicit: false,
+        template: clean,
+        text: interpolateAffixTemplate(clean, 50),
+        ...(templateHasRollRange(clean) ? { roll: 50 } : {}),
+        tags,
+        anoint: false,
+        corruptedImplicit: false,
+      };
+    }),
+  ];
+
+  return savePoe1UniqueItem(
+    {
+      ...item,
+      variant: variantNum,
+      selectedVariant: variantNum,
+      ...(variant.b && variant.b !== item.baseName ? { baseName: variant.b } : {}),
+    },
+    {
+      slot: effectiveSlot,
+      rows: newRows,
+      corruptedImplicits: extracted.corruptedImplicits,
+      influences: extractPoe1Influences(item.rawText),
+    },
+  );
+}

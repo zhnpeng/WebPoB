@@ -314,7 +314,7 @@ export function getCatalystTags(game: GameId, catalyst?: string, catalystQuality
   const POE2_CATALYST_TAG_GROUPS: Readonly<Record<string, readonly string[]>> = {
     'physical and chaos damage': ['physical_damage', 'chaos_damage', 'physical', 'chaos'],
     'elemental damage': ['jewellery_elemental', 'elemental_damage', 'elemental'],
-    'defences': ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield'],
+    'defences': ['jewellery_defense', 'defences', 'armour', 'evasion', 'energyshield', 'energy_shield'],
     'resistances': ['jewellery_resistance', 'elemental_resistance', 'chaos_resistance', 'resistance'],
     'attributes': ['jewellery_attribute', 'attribute'],
     'lightning damage': ['lightning_damage', 'lightning'],
@@ -326,8 +326,8 @@ export function getCatalystTags(game: GameId, catalyst?: string, catalystQuality
     life: ['life'],
     neural: ['mana'],
     mana: ['mana'],
-    carapace: ['defences', 'armour', 'evasion', 'energyshield'],
-    defence: ['defences', 'armour', 'evasion', 'energyshield'],
+    carapace: ['defences', 'armour', 'evasion', 'energyshield', 'energy_shield'],
+    defence: ['defences', 'armour', 'evasion', 'energyshield', 'energy_shield'],
     "uul-netol's": ['physical'],
     'uul-netol': ['physical'],
     physical: ['physical'],
@@ -347,8 +347,8 @@ export function getCatalystTags(game: GameId, catalyst?: string, catalystQuality
     attack: ['attack'],
     sibilant: ['caster'],
     caster: ['caster'],
-    skittering: ['speed'],
-    speed: ['speed'],
+    skittering: ['speed', 'caster_speed'],
+    speed: ['speed', 'caster_speed'],
     adaptive: ['attribute'],
     attribute: ['attribute'],
     necrotic: ['minion'],
@@ -593,7 +593,7 @@ function parseAllDamageRanges(val: string): Array<[number, number]> {
   return ranges;
 }
 
-type Poe2SocketSource = Pick<Item, 'implicits' | 'explicits' | 'runes'>;
+type Poe2SocketSource = Pick<Item, 'implicits' | 'explicits' | 'runes'> & Partial<Pick<Item, 'baseName'>>;
 
 // A resolved number cannot be inverted reliably after rounding. Retain
 // the corresponding PoB input so an unchanged roll can still be edited.
@@ -626,13 +626,32 @@ export function convertsPoe2AugmentSockets(item: Poe2SocketSource): boolean {
 /** Use resolved lines only. Inactive variant lines remain in rawText. */
 export function inferPoe2AugmentSockets(item: Poe2SocketSource): number | undefined {
   if (hasPoe2SocketConversionRune(item)) return 0;
-  let count: number | undefined;
+  let fixedCount: number | undefined;
+  let maxBonus = 0;
+  let impersonatesArmour = false;
   for (const line of getCleanItemModLines(item)) {
     if (/^Destroys all Augment Sockets\b/i.test(line)) return 0;
-    const match = line.match(/^Has (\d+) Augment Sockets?$/i);
-    if (match) count = Math.min(6, (count ?? 0) + Number(match[1]));
+    const match = line.match(/^Has (\d+) (?:Augment )?Sockets?$/i);
+    if (match) fixedCount = Math.min(6, (fixedCount ?? 0) + Number(match[1]));
+    const bonusMatch = line.match(/^\+(\d+) to maximum Sockets$/i);
+    if (bonusMatch) maxBonus += Number(bonusMatch[1]);
+    if (/as though it (?:was|were) (?:a )?(?:Helmet|Gloves|Boots)\b/i.test(line)) {
+      impersonatesArmour = true;
+    }
   }
-  return count;
+  if (fixedCount !== undefined) return Math.min(6, fixedCount + maxBonus);
+  if (maxBonus > 0) {
+    const base = item.baseName ? getBaseItemStats(item.baseName, 0, 'poe2') : undefined;
+    const cls = base?.itemClass ?? base?.itemType ?? '';
+    const baseDefault =
+      /^(Body Armour|Two Hand .*|Bow|Crossbow|Quarterstaff|Warstaff|Staff)$/.test(cls) ||
+      base?.weapon?.twoHanded
+        ? 2
+        : 1;
+    return Math.min(6, baseDefault + maxBonus);
+  }
+  if (impersonatesArmour) return 1;
+  return undefined;
 }
 
 export function inferPoe2JewelSockets(item: Poe2SocketSource): number | undefined {
@@ -2098,7 +2117,7 @@ export function parseItemText(
   } else if (game === 'poe2' && socketCount === undefined && jewelSocketCount === undefined) {
     // Only Bejewelled bases or jewel-creating modifiers guarantee sockets without a header.
     jewelSocketCount = inferPoe2JewelSockets({ implicits, explicits });
-    socketCount = inferPoe2AugmentSockets({ implicits, explicits });
+    socketCount = inferPoe2AugmentSockets({ implicits, explicits, baseName });
     if (socketCount === undefined && jewelSocketCount === undefined && officialBase?.jewelSocketLimit) {
       socketCount = officialBase.socketLimit;
       jewelSocketCount = officialBase.jewelSocketLimit;
@@ -2253,8 +2272,10 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       const catalogRoll = 'rawTaggedLine' in ml && typeof ml.rawTaggedLine === 'string';
       const source = (ml as ItemModLine & { corruptionSource?: CorruptionSource }).corruptionSource;
       let template: string | undefined;
+      const sourceCat = source?.catalyst ? canonicalizePoe2Catalyst(source.catalyst) : undefined;
+      const itemCat = item.catalyst ? canonicalizePoe2Catalyst(item.catalyst) : undefined;
       if (game === 'poe2' && source && !ml.unscalable && source.resolved === ml.line &&
-          source.catalyst === item.catalyst && source.catalystQuality === item.catalystQuality) {
+          sourceCat === itemCat && source.catalystQuality === item.catalystQuality) {
         // Desktop PoB still applies corruptedRange on {unscalable} lines.
         // Pair it only with the original base value, never the baked number.
         template = source.body;

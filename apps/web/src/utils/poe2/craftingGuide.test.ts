@@ -443,6 +443,14 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     expect(getApplicableCatalysts('Jewel', cats).map((c) => c.id)).toEqual(['refined']);
     for (const cls of ['Ring', 'Amulet']) expect(getApplicableCatalysts(cls, cats).map((c) => c.id)).toEqual([ordinary.id, 'jewellery']);
     for (const cls of ['Belt', 'Wand', 'Flask', 'Charm']) expect(getApplicableCatalysts(cls, cats)).toEqual([]);
+    // Grasping Mail (Body Armour with "Catalysts can be applied to this item") allows jewellery catalysts (P1-7).
+    expect(getApplicableCatalysts('Body Armour', cats, {
+      implicits: ['Can roll Ring Modifiers', 'Catalysts can be applied to this item'],
+    }).map((c) => c.id)).toEqual([ordinary.id, 'jewellery']);
+    expect(getApplicableCatalysts('Body Armour', cats, {
+      explicits: ['Catalysts can be applied to this item'],
+    }).map((c) => c.id)).toEqual([ordinary.id, 'jewellery']);
+    expect(getApplicableCatalysts('Body Armour', cats, { implicits: [] })).toEqual([]);
     for (const locale of locales) {
       expect(getCatalystDescription(refined, locale)).toContain(locale === 'en' ? 'Jewels' : locale === 'zh-CN' ? '珠宝' : '珠寶');
       expect(getCatalystDescription(ordinary, locale)).toContain('20%');

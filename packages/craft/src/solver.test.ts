@@ -483,7 +483,7 @@ describe('PoE 2 1.0 smart crafting', () => {
 
   it('reuses the second suffix carrying the planned Maraketh Bloodmark', () => {
     const goal = { ...base, targets: [
-      { side: 'S' as const, group: 'ModType:13012', maxTierRank: 1, sourcePool: 'bloodforged' as const },
+      { side: 'S' as const, group: 'ModType:13162', maxTierRank: 1, sourcePool: 'bloodforged' as const },
     ] };
     const id = 'ConquerorsReforgeMaraketh';
     const markPrice = 42;

@@ -86,10 +86,12 @@ describe('isCraftableEquipmentSlot', () => {
     'Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap',
     'Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt',
     "Prospero's Coin 1", "Prospero's Coin 2",
+    'Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5',
+    'Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6',
   ];
   const other: EquipmentSlotId[] = [
-    'Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5',
-    'Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6', 'Graft 1', 'Graft 2',
+    'Graft 1', 'Graft 2',
+    'Head', 'Body', 'Arm', 'Leg',
   ];
 
   it.each(craftable)('enables the rare workbench for %s', (slot) => {
