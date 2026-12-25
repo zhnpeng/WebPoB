@@ -650,7 +650,15 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     const appliesToMinions =
       (isOfferingBuff && build.game === 'poe1') || (isAura && !inactiveBanner && !isEnemyOnlyAura && !supremeEgo &&
         (!auraRestrict.onlyYouAndLinked || (build.game === 'poe1' && build.config.rawInputs?.linkedToMinion === true)));
-    const offeringEffectMult = Math.max(0, 1 + (qualOfferingBuffEffInc + playerDb.sum('INC', 'OfferingEffect')) / 100);
+    const offeringEffectKeys = ['OfferingEffect'];
+    if (isOfferingBuff && def.name.en) {
+      const trimmedName = def.name.en.trim();
+      offeringEffectKeys.push(`OfferingEffect:${trimmedName}`);
+      if (/^vaal\s+/i.test(trimmedName)) {
+        offeringEffectKeys.push(`OfferingEffect:${trimmedName.replace(/^vaal\s+/i, '')}`);
+      }
+    }
+    const offeringEffectMult = Math.max(0, 1 + (qualOfferingBuffEffInc + playerDb.sum('INC', offeringEffectKeys)) / 100);
 
     const bannerAuraEffInc = isBannerAura ? playerDb.sum('INC', 'BannerAuraEffect') : 0;
 

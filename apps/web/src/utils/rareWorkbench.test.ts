@@ -36,9 +36,20 @@ import {
   setSlotAffix,
   switchAffixTier,
   extractBaseImplicitVariants,
+  filterInfluenceFamilyForFactions,
+  formatPoe1Sockets,
+  getCatalystScaleForTags,
+  getPoe1MaxSocketCount,
+  inferPoe1ImplicitCatalystTags,
+  isCatalystSlot,
+  isPoe1QualityEditableSlot,
+  parsePoe1Sockets,
   resolveImplicitVariantLine,
   resolveWorkbenchBaseEntry,
   shouldHydrateWorkbenchDefaults,
+  WORKBENCH_CATALYSTS,
+  workbenchCatalystCap,
+  workbenchQualityCap,
 } from './rareWorkbench';
 import { canOfferUniqueOffHand, resolveSceptreEquipSlot } from './itemSlotRules';
 import { matchesUniqueSlotFilter } from '../components/ItemsTab';
@@ -225,7 +236,7 @@ describe('workbench pools and localization', () => {
   });
   it('offers game-specific explicit pools with corruption kept separate', () => {
     expect(getExplicitPoolsForGame('poe2')).toEqual(['base', 'abyss', 'breach', 'essence', 'alloy', 'bloodmarked']);
-    expect(getExplicitPoolsForGame('poe1')).toEqual(['base', 'crafted', 'essence', 'influence']);
+    expect(getExplicitPoolsForGame('poe1')).toEqual(['base', 'crafted', 'veiled', 'essence', 'delve', 'incursion', 'influence']);
   });
   it.each<[CraftModPoolId | 'all', string, string, string]>([
     ['all', 'All Pools', '全部词缀池', '全部詞綴池'],
@@ -235,7 +246,13 @@ describe('workbench pools and localization', () => {
     ['breach', 'Breach', '裂隙词缀', '裂隙詞綴'],
     ['essence', 'Essence', '精华词缀', '精華詞綴'],
     ['crafted', 'Crafted', '工艺台词缀', '工藝台詞綴'],
+    ['veiled', 'Veiled', '隐匿词缀', '隱匿詞綴'],
+    ['delve', 'Delve', '掘狱词缀', '掘獄詞綴'],
+    ['incursion', 'Incursion', '穿越词缀', '穿越詞綴'],
     ['influence', 'Influence', '势力词缀', '勢力詞綴'],
+    ['eldritch_exarch', 'Searing Exarch', '炽阳基底', '熾陽基底'],
+    ['eldritch_eater', 'Eater of Worlds', '吞噬基底', '吞噬基底'],
+    ['synthesised', 'Synthesised', '追忆基底', '追憶基底'],
     ['corrupted', 'Corrupted', '腐化基底', '腐化基底'],
   ])('localizes %s in all three locales for both games', (pool, en, cn, tw) => {
     for (const game of ['poe1', 'poe2'] as const) {
@@ -1252,9 +1269,12 @@ describe('loading real craft registry items', () => {
     expect(affixes).toHaveLength(1);
     expect(serializeWorkbenchAffix(affixes[0]!)).toBe('+88 to maximum Life');
     expect(crafted.explicits).toEqual(parsed!.explicits);
-    expect(parseItemText(formatItemToPobText(crafted))?.explicits).toEqual(parsed!.explicits);
-    expect(crafted.catalyst).toBeUndefined();
-    expect(crafted.catalystQuality).toBeUndefined();
+    const reparsed = parseItemText(formatItemToPobText(crafted, 'poe1'), undefined, 'poe1');
+    expect(reparsed?.explicits).toEqual(parsed!.explicits);
+    expect(crafted.catalyst).toBe('Fertile');
+    expect(crafted.catalystQuality).toBe(20);
+    expect(reparsed?.catalyst).toBe('Fertile');
+    expect(reparsed?.catalystQuality).toBe(20);
 
     const special = { ...parsed!, explicits: ['+999 to maximum Life'] };
     const custom = buildLoadedItem(special, 'Ring 1', 'poe1');
@@ -1921,5 +1941,542 @@ describe('PoE 2 Sceptres in the official library and workbench', () => {
     const item = buildCraftedRareItem({ baseName: name, baseEntry: entry, slot, quality: 0, affixes: [], implicitSkillLevel: 10 });
     expect(item.implicits).toContain('Grants Skill: Level 10 Malice');
     expect(resolveSceptreEquipSlot(data.createEmptyBuild('poe2'), item, slot)).toBe(slot);
+  });
+});
+
+describe('Round 2 crafting & equipment modifier audit regressions', () => {
+  it('P0-7: PoE 2 corrupted implicit preserves base implicit and emits {enchant} + modLines + corruptedImplicits while PoE 1 replaces base implicit', () => {
+    const sapphireRing: BaseItemStatsEntry = {
+      itemType: 'Ring',
+      craftTags: ['ring'],
+      implicit: '+(20-30)% to Cold Resistance',
+    };
+    const corrupt: Parameters<typeof buildCraftedRareItem>[0]['corruptedImplicit'] = {
+      familyId: 'corrupted:fire',
+      tierId: 'c_fire',
+      group: 'fire_res',
+      template: '+(10-15)% to Fire Resistance',
+      tags: ['fire', 'resistance'],
+      roll: 100,
+    };
+    const poe2Ring = buildCraftedRareItem({
+      game: 'poe2',
+      baseName: 'Sapphire Ring',
+      baseEntry: sapphireRing,
+      slot: 'Ring 1',
+      quality: 0,
+      affixes: [],
+      corruptedImplicit: corrupt,
+    });
+    expect(poe2Ring.corrupted).toBe(true);
+    expect(poe2Ring.implicits).toEqual([
+      '+(20-30)% to Cold Resistance',
+      '{enchant}+15% to Fire Resistance',
+    ]);
+    expect(poe2Ring.corruptedImplicits).toEqual(['+15% to Fire Resistance']);
+    expect(poe2Ring.modLines).toEqual(
+      expect.arrayContaining([{ line: '+15% to Fire Resistance', bucket: 'enchant' }]),
+    );
+
+    const poe1Ring = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Sapphire Ring',
+      baseEntry: sapphireRing,
+      slot: 'Ring 1',
+      quality: 0,
+      affixes: [],
+      corruptedImplicit: corrupt,
+    });
+    expect(poe1Ring.corrupted).toBe(true);
+    expect(poe1Ring.implicits).toEqual(['+15% to Fire Resistance']);
+    expect(poe1Ring.corruptedImplicits).toBeUndefined();
+  });
+
+  it('P0-8: auto-marks Abyss & Breach affixes as desecrated and exposes fractured/desecrated toggles in RareWorkbenchPanel', () => {
+    const abyssFamily: CraftModFamily = {
+      ...life,
+      id: 'abyss:prefix:life',
+      pool: 'abyss',
+    };
+    const breachFamily: CraftModFamily = {
+      ...life,
+      id: 'breach:prefix:life',
+      pool: 'breach',
+    };
+    expect(createActiveAffixFromFamily(abyssFamily).desecrated).toBe(true);
+    expect(createActiveAffixFromFamily(breachFamily).desecrated).toBe(true);
+    expect(createActiveAffixFromFamily(life).desecrated).toBeUndefined();
+
+    const prevStore = useWebPobStore.getState();
+    for (const game of ['poe1', 'poe2'] as const) {
+      vi.spyOn(webStore, 'useWebPobStore').mockReturnValue({
+        ...prevStore,
+        build: data.getSampleBuild(game),
+        locale: 'en',
+      });
+      const html = renderToStaticMarkup(
+        createElement(RareWorkbenchPanel, {
+          selectedSlot: 'Belt',
+          allBases: [{ name: 'Leather Belt', entry: belt }],
+          onEquipped: () => {},
+          compact: true,
+        }),
+      );
+      expect(html).toContain('data-testid="workbench-toggle-fractured-prefix-0"');
+      if (game === 'poe2') {
+        expect(html).toContain('data-testid="workbench-toggle-desecrated-prefix-0"');
+      } else {
+        expect(html).not.toContain('data-testid="workbench-toggle-desecrated-prefix-0"');
+      }
+    }
+  });
+
+  it('P1-7 & P1-8: supports Grasping Mail catalysts, Refined Breach Ring 45% cap, 40% quality cap, and filters placeholder Ring', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const allPoe2Bases = data.listBaseItemsForGame('poe2');
+
+    for (const mailName of ['Grasping Mail', "Runefather's Grasping Mail", 'Runeforged Grasping Mail', 'Runemastered Grasping Mail']) {
+      const entry = data.getBaseItemStats(mailName, 0, 'poe2')!;
+      expect(isCatalystSlot('Body Armour', 'poe2', entry), mailName).toBe(true);
+    }
+    const normalBody = data.getBaseItemStats('Sacramental Robe', 0, 'poe2')!;
+    expect(isCatalystSlot('Body Armour', 'poe2', normalBody)).toBe(false);
+
+    const refinedBreach = data.getBaseItemStats('Refined Breach Ring', 0, 'poe2')!;
+    const breachRing = data.getBaseItemStats('Breach Ring', 0, 'poe2')!;
+    expect(workbenchCatalystCap('poe2', [refinedBreach.implicit!], [])).toBe(45);
+    expect(workbenchCatalystCap('poe2', [breachRing.implicit!], [])).toBe(40);
+    expect(workbenchCatalystCap('poe2', ['+(20-30)% to Cold Resistance'], [])).toBe(20);
+
+    expect(workbenchQualityCap('poe2', ['Maximum Quality is 40%'], [])).toBe(40);
+    expect(workbenchQualityCap('poe2', [], ['+20% to Maximum Quality'])).toBe(40);
+    expect(workbenchQualityCap('poe2', [], [])).toBe(30);
+    const highQual = buildCraftedRareItem({
+      game: 'poe2',
+      baseName: 'Vaal Axe',
+      slot: 'Weapon 1',
+      quality: 40,
+      affixes: [],
+      preservedCustomExplicits: ['+20% to Maximum Quality'],
+    });
+    expect(highQual.quality).toBe(40);
+
+    const ringBases = filterBasesForWorkbenchSlot(allPoe2Bases, 'Ring 1', 'poe2', '', 'en', (n) => n);
+    expect(ringBases.some((b) => b.name === 'Ring')).toBe(false);
+    expect(ringBases.some((b) => b.name === 'Breach Ring')).toBe(true);
+    expect(ringBases.some((b) => b.name === 'Refined Breach Ring')).toBe(true);
+  });
+
+  it('P1-9: round-trips doubleCorrupted, sanctified, 2nd corrupted implicit, sockets/jewels, itemLevel, baseTypeId, modTags (with catalyst), and Lament Amulet anoints', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const c1: CraftModFamily = {
+      id: 'corrupted:corrupted:c1',
+      pool: 'corrupted',
+      kind: 'corrupted',
+      group: 'c1',
+      weightKeys: ['ring'],
+      modTags: ['fire', 'resistance'],
+      tiers: [{ id: 'c1t1', tier: 1, ilvl: 1, template: '+(10-15)% to Fire Resistance' }],
+    };
+    const c2: CraftModFamily = {
+      id: 'corrupted:corrupted:c2',
+      pool: 'corrupted',
+      kind: 'corrupted',
+      group: 'c2',
+      weightKeys: ['ring'],
+      modTags: ['cold', 'resistance'],
+      tiers: [{ id: 'c2t1', tier: 1, ilvl: 1, template: '+(10-15)% to Cold Resistance' }],
+    };
+    vi.spyOn(data, 'matchItemModLineToCraftFamily').mockImplementation((line, opts) => {
+      if (opts.kind === 'corrupted' && line.includes('Fire Resistance')) {
+        return { family: c1, tier: c1.tiers[0]!, roll: 100, crafted: false };
+      }
+      if (opts.kind === 'corrupted' && line.includes('Cold Resistance')) {
+        return { family: c2, tier: c2.tiers[0]!, roll: 100, crafted: false };
+      }
+      return null;
+    });
+
+    const ringEntry = data.getBaseItemStats('Breach Ring', 0, 'poe2')!;
+    const loadedSource: Item = {
+      id: 'p1-9-ring',
+      name: 'Double Corrupt Ring',
+      baseName: 'Breach Ring',
+      baseTypeId: 'Metadata/Items/Rings/RingBreach',
+      slotType: 'Ring 1',
+      rarity: 'RARE',
+      quality: 0,
+      catalyst: 'Flesh',
+      catalystQuality: 20,
+      corrupted: true,
+      doubleCorrupted: true,
+      sanctified: true,
+      socketCount: 1,
+      jewelSocketCount: 1,
+      itemLevel: 84,
+      implicits: [
+        '+20% to Maximum Quality',
+        '{enchant}+15% to Fire Resistance',
+        '{enchant}+15% to Cold Resistance',
+      ],
+      explicits: ['+120 to maximum Life'],
+      modLines: [
+        { line: '+20% to Maximum Quality', bucket: 'implicit' },
+        { line: '+15% to Fire Resistance', bucket: 'enchant' },
+        { line: '+15% to Cold Resistance', bucket: 'enchant' },
+        { line: '+120 to maximum Life', bucket: 'explicit', modTags: ['life'] },
+      ],
+    };
+    const loaded = loadEquippedItemIntoWorkbench(loadedSource, 'poe2', 'Ring 1', ringEntry);
+    expect(loaded.corruptedImplicit?.group).toBe('c1');
+    expect(loaded.corruptedImplicit2?.group).toBe('c2');
+    expect(loaded.sourceDoubleCorrupted).toBe(true);
+    expect(loaded.sourceSanctified).toBe(true);
+    expect(loaded.preservedSocketCount).toBe(1);
+    expect(loaded.preservedJewelSocketCount).toBe(1);
+    expect(loaded.preservedItemLevel).toBe(84);
+    expect(loaded.preservedBaseTypeId).toBe('Metadata/Items/Rings/RingBreach');
+    expect(loaded.preservedModTagsByLine?.['+120 to maximum Life']).toEqual(['life']);
+
+    const affixes = [...loaded.prefixes, ...loaded.suffixes].filter((a): a is NonNullable<typeof a> => a !== null);
+    const rebuilt = buildCraftedRareItem({
+      game: 'poe2',
+      baseName: loaded.baseName,
+      baseEntry: ringEntry,
+      slot: 'Ring 1',
+      quality: loaded.quality,
+      affixes,
+      catalyst: loaded.catalyst,
+      catalystQuality: loaded.catalystQuality,
+      corruptedImplicit: loaded.corruptedImplicit,
+      corruptedImplicit2: loaded.corruptedImplicit2,
+      preservedImplicits: loaded.preservedImplicits,
+      preservedCustomExplicits: loaded.preservedCustomExplicits,
+      preservedModTagsByLine: loaded.preservedModTagsByLine,
+      socketCount: loaded.preservedSocketCount,
+      jewelSocketCount: loaded.preservedJewelSocketCount,
+      itemLevel: loaded.preservedItemLevel,
+      baseTypeId: loaded.preservedBaseTypeId,
+      corrupted: loaded.sourceCorrupted,
+      doubleCorrupted: loaded.sourceDoubleCorrupted,
+      sanctified: loaded.sourceSanctified,
+    });
+    expect(rebuilt.doubleCorrupted).toBe(true);
+    expect(rebuilt.sanctified).toBe(true);
+    expect(rebuilt.corruptedImplicits).toEqual(['+15% to Fire Resistance', '+15% to Cold Resistance']);
+    expect(rebuilt.socketCount).toBe(1);
+    expect(rebuilt.jewelSocketCount).toBe(1);
+    expect(rebuilt.itemLevel).toBe(84);
+    expect(rebuilt.baseTypeId).toBe('Metadata/Items/Rings/RingBreach');
+    const lifeModLine = rebuilt.modLines?.find((ml) => ml.line === '+120 to maximum Life');
+    expect(lifeModLine?.modTags).toContain('life');
+
+    // Variant-amulet preservedImplicits (Anoint & corrupted enchant on Lament Amulet)
+    const lamentEntry = data.getBaseItemStats('Lament Amulet', 0, 'poe2')!;
+    const lamentCrafted = buildCraftedRareItem({
+      game: 'poe2',
+      baseName: 'Lament Amulet',
+      baseEntry: lamentEntry,
+      slot: 'Amulet',
+      quality: 0,
+      affixes: [],
+      selectedImplicitVariant: 1,
+      implicitSkillLevel: 18,
+      preservedImplicits: ['-1 Prefix Modifier allowed', 'Grants Skill: Level 18 Arctic Armour', 'Allocates Deep Breathing'],
+    });
+    expect(lamentCrafted.implicits).toContain('Allocates Deep Breathing');
+    expect(lamentCrafted.implicits.some((l) => l.startsWith('Grants Skill: Level 18 '))).toBe(true);
+  });
+
+  it('PART 3: fixes PoE 1 Catalyst tag groups, adds Accelerating & Unstable, scales jewellery implicits, and persists catalyst round-trip', () => {
+    const byId = Object.fromEntries(WORKBENCH_CATALYSTS.map((c) => [c.id, c]));
+    expect(byId.Tempering?.tags).toEqual(['defences', 'defence', 'energy_shield', 'armour', 'evasion']);
+    expect(byId.Turbulent?.tags).toEqual(['jewellery_elemental', 'elemental_damage']);
+    expect(byId.Noxious?.tags).toEqual(['physical_damage', 'chaos_damage']);
+    expect(byId.Accelerating).toMatchObject({ labelEn: 'Accelerating (Speed)', labelZh: '加速催化剂（速度）', tags: ['speed'] });
+    expect(byId.Unstable).toMatchObject({ labelEn: 'Unstable (Critical)', labelZh: '不稳催化剂（暴击）', tags: ['critical'] });
+
+    // Verify zero false positives on resistances / skill gems
+    expect(getCatalystScaleForTags(['defences'], 'Tempering', 20)).toBe(1.2);
+    expect(getCatalystScaleForTags(['energy_shield'], 'Tempering', 20)).toBe(1.2);
+    expect(getCatalystScaleForTags(['elemental', 'resistance'], 'Turbulent', 20)).toBe(1);
+    expect(getCatalystScaleForTags(['elemental', 'gem'], 'Turbulent', 20)).toBe(1);
+    expect(getCatalystScaleForTags(['elemental_damage'], 'Turbulent', 20)).toBe(1.2);
+    expect(getCatalystScaleForTags(['chaos', 'resistance'], 'Noxious', 20)).toBe(1);
+    expect(getCatalystScaleForTags(['chaos_damage'], 'Noxious', 20)).toBe(1.2);
+    expect(getCatalystScaleForTags(['speed'], 'Accelerating', 20)).toBe(1.2);
+    expect(getCatalystScaleForTags(['critical'], 'Unstable', 20)).toBe(1.2);
+
+    // Scales PoE 1 Amethyst Ring implicit +(13-19)% -> +16% -> +19% under Prismatic 20%
+    loadOfficialWorkbenchFixtures('poe1');
+    const amethyst = data.getBaseItemStats('Amethyst Ring', 0, 'poe1')!;
+    expect(inferPoe1ImplicitCatalystTags(amethyst.implicit!)).toEqual(['resistance']);
+    const crafted = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Amethyst Ring',
+      baseEntry: amethyst,
+      slot: 'Ring 1',
+      quality: 0,
+      affixes: [],
+      catalyst: 'Prismatic',
+      catalystQuality: 20,
+    });
+    expect(crafted.catalyst).toBe('Prismatic');
+    expect(crafted.catalystQuality).toBe(20);
+    expect(crafted.implicits).toEqual(['+19% to Chaos Resistance']);
+
+    // Load -> re-save reproduces +19% without double-scaling
+    const reloaded = loadEquippedItemIntoWorkbench(crafted, 'poe1', 'Ring 1', amethyst);
+    expect(reloaded.catalyst).toBe('Prismatic');
+    expect(reloaded.catalystQuality).toBe(20);
+    expect(reloaded.preservedImplicits).toEqual(['+16% to Chaos Resistance']);
+    const resaved = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Amethyst Ring',
+      baseEntry: amethyst,
+      slot: 'Ring 1',
+      quality: 0,
+      affixes: [],
+      catalyst: reloaded.catalyst,
+      catalystQuality: reloaded.catalystQuality,
+      preservedImplicits: reloaded.preservedImplicits,
+    });
+    expect(resaved.implicits).toEqual(['+19% to Chaos Resistance']);
+  });
+
+  it('PART 5: supports PoE 1 Heist Warstaves, Eldritch/Synthesised/Influence headers, Sockets, Magic rarity, Quality hiding, and Flask/Jewel crafting', () => {
+    loadOfficialWorkbenchFixtures('poe1');
+    const poe1Bases = data.listBaseItemsForGame('poe1');
+
+    // 1. Heist Warstaves -> warstaff (even if only itemType='Staff' without warstaff tag)
+    for (const rod of ['Capacity Rod', 'Potentiality Rod', 'Eventuality Rod']) {
+      expect(getBaseSubtypeKey({ itemType: 'Staff' }, 'Weapon 1', rod), rod).toBe('warstaff');
+      const official = data.getBaseItemStats(rod, 0, 'poe1')!;
+      expect(getBaseSubtypeKey(official, 'Weapon 1', rod), rod).toBe('warstaff');
+    }
+
+    // 2. PoE 1 Quality hidden on Rings, Amulets, Belts, Quivers, Jewels; shown on Weapons/Armours/Flasks
+    expect(isPoe1QualityEditableSlot('Ring 1', 'Amethyst Ring')).toBe(false);
+    expect(isPoe1QualityEditableSlot('Amulet', 'Amber Amulet')).toBe(false);
+    expect(isPoe1QualityEditableSlot('Belt', 'Leather Belt')).toBe(false);
+    expect(isPoe1QualityEditableSlot('Weapon 2', 'Broadhead Arrow Quiver', { itemType: 'Quiver' })).toBe(false);
+    expect(isPoe1QualityEditableSlot('Jewel', 'Cobalt Jewel', { itemType: 'Jewel' })).toBe(false);
+    expect(isPoe1QualityEditableSlot('Body Armour', 'Vaal Regalia')).toBe(true);
+    expect(isPoe1QualityEditableSlot('Flask 1', 'Quicksilver Flask')).toBe(true);
+
+    // 3. Sockets parse / format R-G-B-W-A
+    const parsedSockets = parsePoe1Sockets('R-G-B-W A');
+    expect(parsedSockets).toHaveLength(5);
+    expect(formatPoe1Sockets(parsedSockets)).toBe('R-G-B-W A');
+
+    // 4. PoE 1 Influence filtering + rawText header preservation across load -> save
+    const shaperFam: CraftModFamily = {
+      ...life,
+      id: 'influence:prefix:shaper_test',
+      pool: 'influence',
+      modTags: ['shaper', 'influence_mod'],
+    };
+    const elderFam: CraftModFamily = {
+      ...life,
+      id: 'influence:prefix:elder_test',
+      pool: 'influence',
+      modTags: ['elder', 'influence_mod'],
+    };
+    expect(filterInfluenceFamilyForFactions(shaperFam, ['Shaper'])).not.toBeNull();
+    expect(filterInfluenceFamilyForFactions(elderFam, ['Shaper'])).toBeNull();
+
+    const shaperBody = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Vaal Regalia',
+      baseEntry: data.getBaseItemStats('Vaal Regalia', 0, 'poe1'),
+      slot: 'Body Armour',
+      quality: 20,
+      affixes: [],
+      influences: ['Shaper', 'Elder'],
+      sockets: 'R-G-B-W-B-B',
+      socketCount: 6,
+    });
+    expect(shaperBody.rawText).toContain('Shaper Item');
+    expect(shaperBody.rawText).toContain('Elder Item');
+    expect(shaperBody.sockets).toBe('R-G-B-W-B-B');
+    const loadedInf = loadEquippedItemIntoWorkbench(shaperBody, 'poe1', 'Body Armour');
+    expect(loadedInf.influences).toEqual(['Shaper', 'Elder']);
+    expect(loadedInf.preservedSockets).toBe('R-G-B-W-B-B');
+
+    // 5. Negative signed range interpolation emits "-25%" (never "+-25%")
+    expect(interpolateAffixTemplate('+(-25-50)% to Fire Resistance', 0)).toBe('-25% to Fire Resistance');
+    expect(interpolateAffixTemplate('+(-25-50)% to Fire Resistance', 100)).toBe('+50% to Fire Resistance');
+    expect(interpolateAffixTemplate('-(25-15)% to all Elemental Resistances', 50)).toBe('-20% to all Elemental Resistances');
+
+    // 6. Enemy/monster maximum Life explode line is NOT mis-tagged as player life for Fertile Catalyst
+    expect(
+      inferPoe1ImplicitCatalystTags(
+        'Enemies you Kill have a 25% chance to Explode, dealing a tenth of their maximum Life as Physical Damage',
+      ),
+    ).not.toContain('life');
+
+    // 7. PoE 1 Corrupted & Synthesised jewellery implicits do NOT double-scale on load -> save with active Catalyst
+    const rubyBase = data.getBaseItemStats('Ruby Ring', 0, 'poe1')!;
+    const corrFam = data
+      .queryCraftModFamilies({ game: 'poe1', slot: 'Ring 1', baseEntry: rubyBase, kind: 'corrupted', pool: 'corrupted' })
+      .find((f) => f.tiers.some((t) => /\+\(\d+-\d+\)% to all Elemental Resistances/i.test(t.template)))!;
+    const corrTier = corrFam.tiers.find((t) => /\+\(\d+-\d+\)% to all Elemental Resistances/i.test(t.template))!;
+    const corrRing = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Ruby Ring',
+      baseEntry: rubyBase,
+      slot: 'Ring 1',
+      quality: 0,
+      affixes: [],
+      catalyst: 'Prismatic',
+      catalystQuality: 20,
+      corruptedImplicit: {
+        familyId: corrFam.id,
+        tierId: corrTier.id,
+        group: corrFam.group,
+        template: corrTier.template,
+        tags: corrFam.modTags,
+        roll: 50,
+      },
+      corrupted: true,
+    });
+    const corrReloaded = loadEquippedItemIntoWorkbench(corrRing, 'poe1', 'Ring 1', rubyBase);
+    const corrResaved = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Ruby Ring',
+      baseEntry: rubyBase,
+      slot: 'Ring 1',
+      quality: 0,
+      affixes: [],
+      catalyst: corrReloaded.catalyst,
+      catalystQuality: corrReloaded.catalystQuality,
+      corruptedImplicit: corrReloaded.corruptedImplicit,
+      corrupted: true,
+    });
+    expect(corrResaved.implicits).toEqual(corrRing.implicits);
+
+    // 8. Darkness Enthroned (2 separate Has 1 Abyssal Socket lines -> 2), Kaom's Heart (0), and Abyssal-socket armours (6/4/4)
+    expect(
+      getPoe1MaxSocketCount('Belt', 'Stygian Vise', data.getBaseItemStats('Stygian Vise', 0, 'poe1'), {
+        name: 'Darkness Enthroned',
+        implicits: ['Has 1 Abyssal Socket'],
+        explicits: ['Has 1 Abyssal Socket'],
+      }),
+    ).toBe(2);
+    expect(
+      getPoe1MaxSocketCount('Body Armour', 'Glorious Plate', data.getBaseItemStats('Glorious Plate', 0, 'poe1'), {
+        name: "Kaom's Heart",
+        implicits: [],
+        explicits: ['Has no Sockets', '+1000 to maximum Life'],
+      }),
+    ).toBe(0);
+    expect(
+      getPoe1MaxSocketCount('Body Armour', 'Carnal Armour', data.getBaseItemStats('Carnal Armour', 0, 'poe1'), {
+        name: 'Shroud of the Lightless',
+        implicits: [],
+        explicits: ['Has 1 Abyssal Socket'],
+      }),
+    ).toBe(6);
+    expect(
+      getPoe1MaxSocketCount('Boots', 'Murder Boots', data.getBaseItemStats('Murder Boots', 0, 'poe1'), {
+        name: 'Bubonic Trail',
+        implicits: [],
+        explicits: ['Has 2 Abyssal Sockets'],
+      }),
+    ).toBe(4);
+    expect(
+      getPoe1MaxSocketCount('Helmet', 'Great Crown', data.getBaseItemStats('Great Crown', 0, 'poe1'), {
+        name: 'Lightpoacher',
+        implicits: [],
+        explicits: ['Has 2 Abyssal Sockets'],
+      }),
+    ).toBe(4);
+
+    // 5. PoE 1 Eldritch Implicits (Searing Exarch + Eater of Worlds) emit headers & are mutually exclusive with corrupted/synth
+    const eldritchBoots = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Sorcerer Boots',
+      baseEntry: data.getBaseItemStats('Sorcerer Boots', 0, 'poe1'),
+      slot: 'Boots',
+      quality: 20,
+      affixes: [],
+      eldritchExarch: {
+        familyId: 'eldritch_exarch:implicit:ActionSpeedImplicit',
+        tierId: 'ex1',
+        group: 'ActionSpeedImplicit',
+        template: '6% increased Action Speed',
+        tags: ['speed'],
+        roll: 50,
+      },
+      eldritchEater: {
+        familyId: 'eldritch_eater:implicit:BrittleGround',
+        tierId: 'ea1',
+        group: 'BrittleGround',
+        template: 'Drops Brittle Ground while moving, lasting 3 seconds',
+        tags: [],
+        roll: 50,
+      },
+      corruptedImplicit: {
+        familyId: 'corrupted:test',
+        tierId: 'ct1',
+        group: 'ct',
+        template: '+1 to Level of Socketed Gems',
+        tags: [],
+        roll: 50,
+      },
+    });
+    expect(eldritchBoots.rawText).toContain('Searing Exarch Item');
+    expect(eldritchBoots.rawText).toContain('Eater of Worlds Item');
+    expect(eldritchBoots.implicits).toEqual([
+      '6% increased Action Speed',
+      'Drops Brittle Ground while moving, lasting 3 seconds',
+    ]);
+    expect(eldritchBoots.corrupted).toBeUndefined();
+
+    // 6. PoE 1 Synthesised Implicits (1-3) emit Synthesised Item header
+    const synthRing = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Amethyst Ring',
+      baseEntry: data.getBaseItemStats('Amethyst Ring', 0, 'poe1'),
+      slot: 'Ring 1',
+      quality: 0,
+      affixes: [],
+      synthesisedImplicits: [
+        { familyId: 's1', tierId: 's1', group: 'g1', template: '+1 to Maximum Frenzy Charges', tags: [], roll: 50 },
+        { familyId: 's2', tierId: 's2', group: 'g2', template: '+1 to Maximum Power Charges', tags: [], roll: 50 },
+      ],
+    });
+    expect(synthRing.rawText).toContain('Synthesised Item');
+    expect(synthRing.implicits).toEqual(['+1 to Maximum Frenzy Charges', '+1 to Maximum Power Charges']);
+
+    // 7. Magic / Rare toggle & Flask/Tincture/Jewel crafting
+    const magicJewel = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Cobalt Jewel',
+      baseEntry: data.getBaseItemStats('Cobalt Jewel', 0, 'poe1'),
+      slot: 'Jewel',
+      rarity: 'MAGIC',
+      quality: 0,
+      affixes: [
+        createActiveAffixFromFamily(life, 0, 100),
+        createActiveAffixFromFamily({ ...life, id: 'p2', group: 'p2' }, 0, 100),
+      ],
+    });
+    expect(magicJewel.rarity).toBe('MAGIC');
+    expect(magicJewel.slotType).toBe('Any');
+    expect(magicJewel.explicits).toHaveLength(1);
+
+    const poe1FlaskBases = filterBasesForWorkbenchSlot(poe1Bases, 'Flask 1', 'poe1', '', 'en', (n) => n);
+    expect(poe1FlaskBases.some((b) => b.name === 'Quicksilver Flask')).toBe(true);
+    expect(poe1FlaskBases.some((b) => b.name === 'Ashbark Tincture')).toBe(true);
+    const poe1JewelBases = filterBasesForWorkbenchSlot(poe1Bases, 'Jewel', 'poe1', '', 'en', (n) => n);
+    expect(poe1JewelBases.some((b) => b.name === 'Cobalt Jewel')).toBe(true);
+
+    // PoE 2 Flask & Charm bases work in workbench
+    loadOfficialWorkbenchFixtures('poe2');
+    const poe2Bases = data.listBaseItemsForGame('poe2');
+    expect(filterBasesForWorkbenchSlot(poe2Bases, 'Flask 1', 'poe2', '', 'en', (n) => n).length).toBeGreaterThan(0);
+    expect(filterBasesForWorkbenchSlot(poe2Bases, 'Charm 1', 'poe2', '', 'en', (n) => n).length).toBeGreaterThan(0);
+    expect(filterBasesForWorkbenchSlot(poe2Bases, 'Jewel', 'poe2', '', 'en', (n) => n).length).toBeGreaterThan(0);
   });
 });

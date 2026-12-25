@@ -31,6 +31,7 @@ import {
   toggleActiveOmen,
   validateCraftAction,
   type CraftDataContext,
+  type CraftingItemState,
 } from './index.js';
 
 let ctx: CraftDataContext;
@@ -530,12 +531,20 @@ describe('@webpob/craft — PoE 2 1.0 Crafting Engine & Official Data Contract',
     expect(lightAnnul.nextState.suffixes.some((s) => s.isDesecrated)).toBe(false);
   });
 
-  it('honors Dusk Ring implicit (-1 Prefix, +1 Suffix) and lossless Ctrl+C fractured paste round-trip', () => {
+  it('honors Dusk Ring (+1 Prefix, -1 Suffix), Gloam Ring (-1 Prefix, +1 Suffix) and lossless Ctrl+C fractured paste round-trip', () => {
     if (ctx.bases['Dusk Ring']) {
       const dusk = createBlankCraftingItem('Dusk Ring', ctx, { itemLevel: 82, rarity: 'RARE' });
+      expect(dusk.implicits).toEqual(['+1 Prefix Modifier allowed', '-1 Suffix Modifier allowed']);
       const caps = getAffixCapacities(dusk);
-      expect(caps.maxPrefixes).toBeLessThanOrEqual(3);
-      expect(caps.maxSuffixes).toBeGreaterThanOrEqual(3);
+      expect(caps.maxPrefixes).toBe(4);
+      expect(caps.maxSuffixes).toBe(2);
+    }
+    if (ctx.bases['Gloam Ring']) {
+      const gloam = createBlankCraftingItem('Gloam Ring', ctx, { itemLevel: 82, rarity: 'RARE' });
+      expect(gloam.implicits).toEqual(['-1 Prefix Modifier allowed', '+1 Suffix Modifier allowed']);
+      const caps = getAffixCapacities(gloam);
+      expect(caps.maxPrefixes).toBe(2);
+      expect(caps.maxSuffixes).toBe(4);
     }
 
     const rawInGamePaste = `Rarity: Rare
@@ -1616,5 +1625,341 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
       expect(exported.baseNameZhTw).toBeTruthy();
       expect(exported.nameZhTw).toBeTruthy();
     }
+  });
+
+  /* ========================= Round 2 Crafting & Equipment Modifier Audit Regressions ========================= */
+
+  it('P0-1 & P2-2: preserves fractured, desecrated, crafted, bloodforged and forgemark provenance across plain parseItemText imports', () => {
+    const rawPob = [
+      'Rarity: RARE',
+      'Audit Loop',
+      'Gold Ring',
+      'ItemLevel: 84',
+      'Implicits: 1',
+      '15% increased Rarity of Items found',
+      '{fractured}+70 to maximum Life',
+      '{desecrated}+1 to maximum number of Elemental Infusions',
+      '{crafted}+42 to maximum Runic Ward',
+      '{fractured}{bloodforged}+1 to Level of all Wind Skill Gems',
+      '{forgemark:ConquerorsReforgeMaraketh}{forgemarkside:S}Has an unrevealed Bloodmark',
+    ].join('\n');
+
+    // Default parseItemText strips inline tags from item.explicits while preserving modLines & rawText
+    const parsed = parseItemText(rawPob, 'audit-p0-1', 'poe2')!;
+    expect(parsed.explicits.every((l) => !/\{(?:fractured|desecrated|crafted|bloodforged|forgemark:)/i.test(l))).toBe(true);
+
+    const imported = importCoreItemToCrafting(parsed, ctx);
+    const all = [...imported.prefixes, ...imported.suffixes];
+    expect(all.find((a) => a.group === 'IncreasedLife')).toMatchObject({ isFractured: true });
+    expect(all.find((a) => a.modId === 'GenesisTreeRingMaximumElementalInfusion')).toMatchObject({
+      pool: 'desecrated',
+      isDesecrated: true,
+    });
+    expect(all.find((a) => a.modId === 'AlloyMaximumRunicWard1')).toMatchObject({ isCrafted: true });
+    expect(all.find((a) => a.modId === 'ConquerorsMarakethRingWindSkillLevel1')).toMatchObject({
+      pool: 'bloodforged',
+      isBloodforged: true,
+      isFractured: true,
+    });
+    expect(imported.suffixes.find((a) => a.forgemark?.markId === 'ConquerorsReforgeMaraketh')).toMatchObject({
+      forgemark: { markId: 'ConquerorsReforgeMaraketh', kind: 'bloodmark', bloodforgedFaction: 'maraketh' },
+    });
+
+    // Rare Workbench may only emit {fractured} without {bloodforged} or rawText — bloodforged mod still resolves cleanly
+    const workbenchItem = {
+      id: 'wb-bf',
+      name: 'Blood Loop',
+      baseName: 'Gold Ring',
+      rarity: 'RARE' as const,
+      slotType: 'Ring 1' as const,
+      quality: 0,
+      itemLevel: 82,
+      implicits: [],
+      explicits: ['+1 to Level of all Wind Skill Gems'],
+      modLines: [{ line: '+1 to Level of all Wind Skill Gems', bucket: 'explicit' as const, fractured: true }],
+    };
+    const wbImported = importCoreItemToCrafting(workbenchItem, ctx);
+    expect(wbImported.suffixes[0]).toMatchObject({
+      modId: 'ConquerorsMarakethRingWindSkillLevel1',
+      pool: 'bloodforged',
+      isBloodforged: true,
+      isFractured: true,
+    });
+  });
+
+  it('P0-2: unescapes literal \\\\n implicits and resolves default {variant:1} on multi-line & variant bases', () => {
+    const cases = [
+      { base: 'Dusk Ring', maxP: 4, maxS: 2, expectedImplicits: ['+1 Prefix Modifier allowed', '-1 Suffix Modifier allowed'] },
+      { base: 'Penumbra Ring', maxP: 5, maxS: 1, expectedImplicits: ['+2 Prefix Modifiers allowed', '-2 Suffix Modifiers allowed'] },
+      { base: 'Lament Amulet', maxP: 2, maxS: 3, expectedImplicits: ['-1 Prefix Modifier allowed', 'Grants Skill: Level (1-20) Arctic Armour'] },
+      { base: 'Absent Amulet', maxP: 2, maxS: 2, expectedImplicits: ['-1 Prefix Modifier allowed', '-1 Suffix Modifier allowed', 'Grants Skill: Level (1-20) Cast on Elemental Ailment'] },
+      { base: 'Portent Amulet', maxP: 3, maxS: 2, expectedImplicits: ['-1 Suffix Modifier allowed', 'Grants Skill: Level (1-20) Wolf Pack'] },
+    ] as const;
+
+    for (const tc of cases) {
+      const item = createBlankCraftingItem(tc.base, ctx, { itemLevel: 82, rarity: 'RARE' });
+      expect(item.implicits, tc.base).toEqual(tc.expectedImplicits);
+      const caps = getAffixCapacities(item);
+      expect(caps.maxPrefixes, tc.base).toBe(tc.maxP);
+      expect(caps.maxSuffixes, tc.base).toBe(tc.maxS);
+    }
+
+    // Global invariant: zero registered bases retain raw literal `\n` or unstripped `{variant:...}`
+    for (const baseName of Object.keys(ctx.bases)) {
+      const blank = createBlankCraftingItem(baseName, ctx);
+      for (const imp of blank.implicits) {
+        expect(imp, baseName).not.toContain('\\n');
+        expect(imp, baseName).not.toMatch(/\{variant:/i);
+      }
+    }
+  });
+
+  it('P0-5: supports Breach Desecration pools on accessories without leaking into regular Abyssal reveals and resolves on import', () => {
+    const ring = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const amulet = createBlankCraftingItem('Crimson Amulet', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const belt = createBlankCraftingItem('Rawhide Belt', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const bow = createBlankCraftingItem('Warmonger Bow', ctx, { itemLevel: 82, rarity: 'RARE' });
+
+    const flatten = (item: CraftingItemState, opts: Parameters<typeof computePoolProbabilities>[2]) => {
+      const r = computePoolProbabilities(item, ctx, opts);
+      return [...r.prefixGroups, ...r.suffixGroups].flatMap((g) => g.tiers.map((t) => t.mod));
+    };
+
+    const ringBreach = flatten(ring, { pool: 'desecrated', requiredDesecrationTag: 'breach_desecration', ignoreSlotCapacity: true });
+    const amuletBreach = flatten(amulet, { pool: 'desecrated', requiredDesecrationTag: 'breach_desecration', ignoreSlotCapacity: true });
+    const beltBreach = flatten(belt, { pool: 'desecrated', requiredDesecrationTag: 'breach_desecration', ignoreSlotCapacity: true });
+    const bowBreach = flatten(bow, { pool: 'desecrated', requiredDesecrationTag: 'breach_desecration', ignoreSlotCapacity: true });
+
+    expect(ringBreach).toHaveLength(16);
+    expect(amuletBreach).toHaveLength(4);
+    expect(beltBreach).toHaveLength(16);
+    expect(new Set([...ringBreach, ...amuletBreach, ...beltBreach].map((m) => m.id)).size).toBe(36);
+    expect(bowBreach).toHaveLength(0);
+
+    // Regular Abyssal Bone reveals must NOT leak Breach Desecration mods
+    for (const item of [ring, amulet, belt]) {
+      const regular = flatten(item, { pool: 'desecrated', ignoreSlotCapacity: true });
+      expect(regular.some((m) => m.id.startsWith('GenesisTree'))).toBe(false);
+      const combined = flatten(item, { pool: 'desecrated', includeBreachDesecration: true, ignoreSlotCapacity: true });
+      expect(combined.some((m) => m.id.startsWith('GenesisTree'))).toBe(true);
+    }
+
+    // Importing Ring/Amulet/Belt with Breach Desecration lines resolves real GenesisTree* IDs instead of ImportedMod
+    const importCases = [
+      { base: 'Gold Ring', slot: 'Ring 1' as const, line: '+1 to maximum number of Elemental Infusions', expectedId: 'GenesisTreeRingMaximumElementalInfusion' },
+      { base: 'Crimson Amulet', slot: 'Amulet' as const, line: 'Sealed Skills have +1 to maximum Seals', expectedId: 'GenesisTreeAdditionalMaximumSeals' },
+      { base: 'Rawhide Belt', slot: 'Belt' as const, line: 'Sealed Skills have 30% increased Seal gain frequency', expectedId: 'GenesisTreeBeltSealGainFrequency' },
+    ];
+    for (const tc of importCases) {
+      const imported = importCoreItemToCrafting(
+        {
+          id: `breach-${tc.base}`,
+          name: 'Breach Item',
+          baseName: tc.base,
+          rarity: 'RARE',
+          slotType: tc.slot,
+          quality: 0,
+          itemLevel: 82,
+          implicits: [],
+          explicits: [tc.line],
+          modLines: [{ line: tc.line, bucket: 'explicit', desecrated: true }],
+        },
+        ctx,
+      );
+      const all = [...imported.prefixes, ...imported.suffixes];
+      expect(all[0], tc.base).toMatchObject({ modId: tc.expectedId, pool: 'desecrated', isDesecrated: true });
+    }
+  });
+
+  it('P0-11: rejects alchemy/regal/exalt/chaos/fracture on Magic-max Flask/Charm classes and allows Glassblower Bauble on Charm', () => {
+    const blockedCurrencies = ['OrbofAlchemy', 'RegalOrb', 'ExaltedOrb', 'ChaosOrb', 'FracturingOrb'];
+    for (const itemClass of ['Life Flask', 'Mana Flask', 'Flask', 'Charm'] as const) {
+      const baseItem: CraftingItemState = {
+        ...createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'MAGIC' }),
+        itemClass,
+        quality: 0,
+      };
+      for (const curId of blockedCurrencies) {
+        const res = validateCraftAction(baseItem, currency(curId), [], ctx);
+        expect(res.valid, `${itemClass} + ${curId}`).toBe(false);
+        expect(res.reasonCode, `${itemClass} + ${curId}`).toBe('magic_max_class');
+        expect(res.reasonEn).toBeTruthy();
+        expect(res.reasonZh).toBeTruthy();
+        expect(res.reasonZhTw).toBeTruthy();
+      }
+      // Glassblower's Bauble works on all Flask classes AND Charm
+      const qRes = applyCraftAction(baseItem, currency('CurrencyFlaskQuality'), [], ctx, () => 0);
+      expect(qRes.ok, `${itemClass} + Glassblower`).toBe(true);
+      expect(qRes.nextState.quality).toBe(20);
+    }
+  });
+
+  it('P0-12: Verisium transform updates baseTypeId, jewel sockets, socket limits, unescapes implicits, and normalizes sockets', () => {
+    // 1. Real transform updating baseTypeId: Arced Blade -> Runeforged Arced Blade
+    const arced = createBlankCraftingItem('Arced Blade', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const arcedRes = applyCraftAction(arced, { kind: 'verisium', targetBaseName: 'Runeforged Arced Blade' }, [], ctx, () => 0);
+    expect(arcedRes.ok).toBe(true);
+    expect(arcedRes.nextState.baseTypeId).toBe(ctx.bases['Runeforged Arced Blade']!.baseTypeId);
+
+    // 2. Real transform with literal \\n implicit: Grasping Mail -> Runeforged Grasping Mail
+    const mail = createBlankCraftingItem('Grasping Mail', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const mailRes = applyCraftAction(mail, { kind: 'verisium', targetBaseName: 'Runeforged Grasping Mail' }, [], ctx, () => 0);
+    expect(mailRes.ok).toBe(true);
+    expect(mailRes.nextState.implicits).toEqual(['Can roll Ring Modifiers', 'Catalysts can be applied to this item']);
+
+    // 3. Real transform with Has 3 Sockets + literal \\n: Kalguuran Forgehammer -> Runeforged Kalguuran Forgehammer
+    const hammer = createBlankCraftingItem('Kalguuran Forgehammer', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const hammerRes = applyCraftAction(hammer, { kind: 'verisium', targetBaseName: 'Runeforged Kalguuran Forgehammer' }, [], ctx, () => 0);
+    expect(hammerRes.ok).toBe(true);
+    expect(hammerRes.nextState.implicits).toEqual(['Has 3 Sockets', '+(100-150) to maximum Runic Ward']);
+    expect(hammerRes.nextState).toMatchObject({ socketLimit: 3, baseSocketMax: 3 });
+
+    // 4. Synthetic transform to Bejewelled target clamps excess sockets/runes and updates jewelSocketLimit/Count & baseTypeId
+    const customCtx: CraftDataContext = {
+      ...ctx,
+      bases: {
+        ...ctx.bases,
+        'Bejewelled Target': {
+          ...ctx.bases['Montante (Bejewelled)']!,
+          baseTypeId: 'Metadata/Test/BejewelledTarget',
+          jewelSocketLimit: 1,
+          implicit: 'Bejewelled\\n+1 Prefix Modifier allowed',
+        },
+      },
+      meta: {
+        ...ctx.meta,
+        verisiumTransforms: { ...ctx.meta.verisiumTransforms, Montante: ['Bejewelled Target'] },
+      },
+    };
+    const montante = createBlankCraftingItem('Montante', customCtx, { itemLevel: 82, rarity: 'RARE' });
+    montante.socketCount = 2;
+    montante.runes = ['Iron Rune', 'Desert Rune'];
+    const transformed = applyCraftAction(montante, { kind: 'verisium', targetBaseName: 'Bejewelled Target' }, [], customCtx, () => 0);
+    expect(transformed.ok).toBe(true);
+    expect(transformed.nextState).toMatchObject({
+      baseName: 'Bejewelled Target',
+      baseTypeId: 'Metadata/Test/BejewelledTarget',
+      socketLimit: 1,
+      baseSocketMax: 1,
+      socketCount: 1,
+      jewelSocketLimit: 1,
+      jewelSocketCount: 1,
+      runes: ['Iron Rune'],
+      implicits: ['Bejewelled', '+1 Prefix Modifier allowed'],
+      prefixLimitBonus: 1,
+    });
+  });
+
+  it('P1-7: allows Jewellery Catalysts on Grasping Mail variants and parses Refined Breach Ring (+25%) dynamically', () => {
+    for (const baseName of [
+      'Grasping Mail',
+      'Runeforged Grasping Mail',
+      'Runemastered Grasping Mail',
+      "Runefather's Grasping Mail",
+    ]) {
+      const mail = createBlankCraftingItem(baseName, ctx, { itemLevel: 82, rarity: 'RARE' });
+      const lifeMod = ctx.modById.get('IncreasedLife5')!;
+      mail.prefixes.push(instantiateRolledMod(lifeMod, 'P', () => 0, { explicitRolls: [100] }));
+      const catRes = applyCraftAction(mail, { kind: 'catalyst', id: 'FleshCatalyst', amount: 20 }, [], ctx, () => 0);
+      expect(catRes.ok, baseName).toBe(true);
+      expect(catRes.nextState.catalystQuality).toBe(20);
+      const exported = exportCraftingItemToCore(catRes.nextState);
+      expect(exported.explicits[0], baseName).toBe('+120 to maximum Life');
+      delete exported.craftState;
+      const reimported = importCoreItemToCrafting(exported, ctx);
+      expect(reimported.catalystId, baseName).toBe('FleshCatalyst');
+      expect(reimported.catalystQuality, baseName).toBe(20);
+      expect(reimported.prefixes[0]?.rolls, baseName).toEqual([100]);
+    }
+
+    // Explicit "Catalysts can be applied" mod on a non-jewellery item also unlocks Jewellery Catalysts
+    const chest = createBlankCraftingItem('Rusted Cuirass', ctx, { itemLevel: 82, rarity: 'RARE' });
+    chest.prefixes.push({
+      uid: 'cat-allow',
+      modId: 'CustomCatAllow',
+      pool: 'item',
+      side: 'P',
+      group: 'CustomCatAllow',
+      level: 1,
+      rolls: [],
+      enLines: ['Catalysts can be applied to this item'],
+      zhLines: ['此物品可使用催化剂'],
+      zhTwLines: ['此物品可使用催化劑'],
+    });
+    expect(validateCraftAction(chest, { kind: 'catalyst', id: 'FleshCatalyst', amount: 20 }, [], ctx).valid).toBe(true);
+
+    // Refined Breach Ring = 45% (20 + 25), Breach Ring = 40% (20 + 20)
+    const refined = createBlankCraftingItem('Refined Breach Ring', ctx, { itemLevel: 82, rarity: 'RARE' });
+    expect(getCatalystMaxQuality(refined)).toBe(45);
+    const cat45 = applyCraftAction(refined, { kind: 'catalyst', id: 'FleshCatalyst', amount: 50 }, [], ctx, () => 0);
+    expect(cat45.ok).toBe(true);
+    expect(cat45.nextState.catalystQuality).toBe(45);
+    expect(validateCraftAction(cat45.nextState, { kind: 'catalyst', id: 'FleshCatalyst', amount: 5 }, [], ctx).reasonCode).toBe('quality_cap');
+    const breach = createBlankCraftingItem('Breach Ring', ctx, { itemLevel: 82, rarity: 'RARE' });
+    expect(getCatalystMaxQuality(breach)).toBe(40);
+  });
+
+  it('P1-13: Essence of Enhancement uses real tri-defence concrete mod and handles Fists of Stone / Focus / Ward-only armours without Armour fallback', () => {
+    const rng = createSeededRng(2026);
+    for (const baseName of ['Grand Manchettes', 'Grand Visage', 'Garment']) {
+      for (const [essId, expectedModId] of [
+        ['CurrencyLesserEssenceDefences', 'LocalIncreasedArmourAndEvasionAndEnergyShield2'],
+        ['CurrencyEssenceDefences', 'LocalIncreasedArmourAndEvasionAndEnergyShield4'],
+        ['CurrencyGreaterEssenceDefences', 'LocalIncreasedArmourAndEvasionAndEnergyShield5'],
+      ] as const) {
+        const item = createBlankCraftingItem(baseName, ctx, { itemLevel: 82, rarity: 'MAGIC' });
+        const res = applyCraftAction(item, { kind: 'essence', id: essId }, [], ctx, rng);
+        expect(res.ok, `${baseName} + ${essId}`).toBe(true);
+        expect(res.addedAffixes[0], `${baseName} + ${essId}`).toMatchObject({
+          modId: expectedModId,
+          group: 'LocalArmourAndEvasionAndEnergyShield',
+          side: 'P',
+        });
+        expect(res.addedAffixes[0]?.group).not.toBe('EssenceDisplayDefences');
+      }
+
+      // Must conflict with existing natural tri-defence prefix
+      const existingTri = createBlankCraftingItem(baseName, ctx, { itemLevel: 82, rarity: 'MAGIC' });
+      existingTri.prefixes.push(instantiateRolledMod(ctx.modById.get('LocalIncreasedArmourAndEvasionAndEnergyShield8')!, 'P', rng));
+      expect(
+        validateCraftAction(existingTri, { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' }, [], ctx).reasonCode,
+      ).toBe('essence_group_conflict');
+    }
+
+    // Fists of Stone (dex_int_armour) resolves to Evasion/Energy Shield, NOT Armour
+    const fists = createBlankCraftingItem('Fists of Stone', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    const fistsRes = applyCraftAction(fists, { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' }, [], ctx, rng);
+    expect(fistsRes.ok).toBe(true);
+    expect(fistsRes.addedAffixes[0]?.group).toBe('LocalIncreasedEvasionAndEnergyShield');
+    expect(fistsRes.addedAffixes[0]?.enLines[0]).toContain('Evasion and Energy Shield');
+
+    // Focus (int_armour) resolves to Energy Shield, NOT Armour
+    const focus = createBlankCraftingItem('Antler Focus', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    const focusRes = applyCraftAction(focus, { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' }, [], ctx, rng);
+    expect(focusRes.ok).toBe(true);
+    expect(focusRes.addedAffixes[0]?.group).toBe('LocalIncreasedEnergyShieldPercent');
+
+    // Pure Ward-only armour (subType: 'Ward', no AR/EV/ES tags) and defence-less Golden Plate reject cleanly instead of falling back to Armour
+    const wardOnlyCtx: CraftDataContext = {
+      ...ctx,
+      bases: {
+        ...ctx.bases,
+        'Synthetic Ward Gloves': {
+          itemClass: 'Gloves',
+          itemType: 'Gloves',
+          subType: 'Ward',
+          tags: ['armour', 'gloves', 'ward_armour'],
+          craftTags: ['armour', 'gloves', 'ward_armour'],
+        },
+      },
+    };
+    const wardGloves = createBlankCraftingItem('Synthetic Ward Gloves', wardOnlyCtx, { itemLevel: 82, rarity: 'MAGIC' });
+    expect(
+      validateCraftAction(wardGloves, { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' }, [], wardOnlyCtx).reasonCode,
+    ).toBe('wrong_essence_slot');
+    const goldenPlate = createBlankCraftingItem('Golden Plate', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    expect(
+      validateCraftAction(goldenPlate, { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' }, [], ctx).reasonCode,
+    ).toBe('wrong_essence_slot');
   });
 });

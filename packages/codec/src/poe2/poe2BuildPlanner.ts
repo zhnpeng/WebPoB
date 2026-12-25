@@ -257,7 +257,7 @@ const RARITY_COLOR_TAG: Readonly<Record<ItemRarity, string>> = {
 };
 
 const POB_INLINE_MOD_TAG_RE =
-  /\{(?:implicit|crafted|fractured|desecrated|mutated|enchant|rune|bonded|unscalable|custom|tags:[^}]*|range:[^}]*|variant:[^}]*|base:[^}]*|version:[^}]*|group:[^}]*|corruptedRange:[^}]*)\}/gi;
+  /\{(?:implicit|crafted|fractured|desecrated|mutated|bloodforged|veiled|enchant|rune|bonded|unscalable|custom|tags:[^}]*|range:[^}]*|variant:[^}]*|base:[^}]*|version:[^}]*|group:[^}]*|corruptedRange:[^}]*)\}/gi;
 
 const GGG_OPEN_TAG_RE = /^<(?:[a-zA-Z][a-zA-Z0-9_-]*(?:\([^)]*\))?|#[0-9a-fA-F]{3,8})>\{/;
 const MAXROLL_STR_RGB_RE = /rgb\(\s*200\s*,\s*103\s*,\s*110\s*\)/i;

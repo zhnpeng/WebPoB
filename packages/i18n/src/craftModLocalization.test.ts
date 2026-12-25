@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { localizeStatLine, normalizeStatLineToEn } from './normalizer.js';
+import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from './normalizer.js';
 import { toTraditionalZh } from './traditional.js';
 
 interface CatalogFamily {
@@ -84,35 +84,95 @@ describe('shipping crafting catalogs', () => {
     }
   });
 
+  it('covers every shipping pool present in PoE 1 and PoE 2 crafting catalogs', () => {
+    expect(new Set(poe1.map(f => f.pool))).toEqual(new Set([
+      'base', 'crafted', 'veiled', 'essence', 'delve', 'incursion',
+      'influence', 'eldritch_exarch', 'eldritch_eater', 'synthesised', 'corrupted',
+    ]));
+    expect(new Set(poe2.map(f => f.pool))).toEqual(new Set([
+      'base', 'abyss', 'breach', 'essence', 'alloy', 'bloodmarked', 'corrupted',
+    ]));
+  });
+
   it.each([
-    { game: 'PoE 1', pool: 'base', catalog: poe1 },
-    { game: 'PoE 1', pool: 'crafted', catalog: poe1 },
-    { game: 'PoE 1', pool: 'essence', catalog: poe1 },
-    { game: 'PoE 1', pool: 'influence', catalog: poe1 },
-    { game: 'PoE 1', pool: 'corrupted', catalog: poe1 },
-    { game: 'PoE 2', pool: 'base', catalog: poe2 },
-    { game: 'PoE 2', pool: 'abyss', catalog: poe2 },
-    { game: 'PoE 2', pool: 'breach', catalog: poe2 },
-    { game: 'PoE 2', pool: 'essence', catalog: poe2 },
-    { game: 'PoE 2', pool: 'alloy', catalog: poe2 },
-    { game: 'PoE 2', pool: 'corrupted', catalog: poe2 },
-  ])('localizes every $game $pool family and tier', ({ catalog, pool }) => {
+    ['While a Pinnacle Atlas Boss is in your Presence, +12% to Fire Resistance', '当巅峰异界首领在你周围时，', '當巔峰異界頭目在你周圍時，'],
+    ['While a Unique Enemy is in your Presence, 15% increased Conductivity Curse Effect', '当传奇敌人在你周围时，', '當傳奇敵人在你周圍時，'],
+    ['While a Pinnacle Atlas Boss is in your Presence, Unnerve Enemies for 4 seconds on Hit', '当巅峰异界首领在你周围时，击中时使敌人胆怯 4 秒', '當巔峰異界頭目在你周圍時，擊中時使敵人膽怯 4 秒'],
+    ['1 Added Passive Skill is Adrenaline', '其中 1 个增加的天赋为 肾上腺素', '其中 1 個增加的天賦為 腎上腺素'],
+    ['1 Added Passive Skill is Advance Guard', '先遣卫士', '先鋒部隊'],
+    ['1 Added Passive Skill is Wrapped in Flame', '火焰缠身', '火焰包覆'],
+    ['Added Small Passive Skills also grant: 3% increased Attack and Cast Speed with Elemental Skills', '新增小型天赋技能还提供：', '新增小型天賦技能還提供：'],
+    ['Added Small Passive Skills also grant: 4% increased Warcry Duration', '新增小型天赋技能还提供：', '新增小型天賦技能還提供：'],
+  ])('localizes and round-trips compositional PoE 1 crafting mod %s', (input, cn, tw) => {
+    for (const [locale, wording] of [['zh-CN', cn], ['zh-TW', tw]] as const) {
+      const localized = localizeStatLine(input, locale, 'poe1');
+      assertLocalized(localized, `${locale}/${input}`);
+      expect(localized).toContain(wording);
+      expect(normalizeStatLineToEn(localized, 'poe1')).toBe(input);
+    }
+  });
+
+  it.each(chineseLocales)('localizes PoE 2 base and bloodmarked 1.0.1 craft modifiers in %s', locale => {
+    const cases: ReadonlyArray<readonly [string, string?]> = [
+      ['(12-15)% increased Effect of Arcane Surge on you per ten percent missing Mana', '(12-15)%'],
+      ['Spells which do not already consume Power Charges consume a Power Charge if able to deal (15-20)% more Damage', '(15-20)%'],
+      ['Non-Channelling Spells cost an additional 2% of your maximum Mana\nNon-Channelling Spells Gain 1% of Damage as extra Fire damage for each 100 current Mana you have', '100'],
+      ['Skills detonated by Detonators deal 10% more Damage', '10%'],
+      ['Enemy Critical Hit Chance against you is Unlucky', undefined],
+      ['50% of Elemental Damage is taken from Mana before Life', '50%'],
+      ["(10-12)% of Damage from Hits is taken from your nearest Shade's Life before you", '(10-12)%'],
+      ['(16-24)% increased Stun Threshold while Parrying', '(16-24)%'],
+      ['Skills which can be boosted by Elemental Ground Surfaces can\nalso be Boosted by Blood Ground', undefined],
+    ];
+    for (const [input, token] of cases) {
+      for (const gameArg of [undefined, 'poe2'] as const) {
+        const localized = localizeStatLine(input, locale, gameArg);
+        assertLocalized(localized, `${locale}/${gameArg ?? 'auto'}/${input}`);
+        if (token) expect(localized).toContain(token);
+      }
+    }
+  });
+
+  it.each([
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'base', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'crafted', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'veiled', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'essence', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'delve', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'incursion', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'influence', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'eldritch_exarch', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'eldritch_eater', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'synthesised', catalog: poe1 },
+    { game: 'PoE 1', gameId: 'poe1' as const, pool: 'corrupted', catalog: poe1 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'base', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'abyss', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'breach', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'essence', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'alloy', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'bloodmarked', catalog: poe2 },
+    { game: 'PoE 2', gameId: 'poe2' as const, pool: 'corrupted', catalog: poe2 },
+  ])('localizes every $game $pool family and tier', ({ catalog, gameId, pool }) => {
     const families = catalog.filter(family => family.pool === pool);
     expect(families.length).toBeGreaterThan(0);
     for (const family of families) {
       for (const { id, template } of family.tiers) {
         for (const input of new Set([template, rollMidpoint(template)])) {
           for (const locale of chineseLocales) {
-            const context = `${family.id}/${id}/${locale}/${input}`;
-            const localized = localizeStatLine(input, locale);
-            assertLocalized(localized, context);
-            for (const range of input.match(/\([+-]?[\d.]+-[+-]?[\d.]+\)/g) ?? []) {
-              expect(localized, context).toContain(range);
-            }
-            // Independent stats can be localized individually. A wrapped sentence
-            // takes the complete-description path and produces one line.
-            if (localized.includes('\n')) {
-              expect(localized, context).toBe(input.split('\n').map(line => localizeStatLine(line, locale)).join('\n'));
+            for (const scoped of [undefined, gameId] as const) {
+              const context = `${family.id}/${id}/${locale}/${scoped ?? 'auto'}/${input}`;
+              const localized = localizeStatLine(input, locale, scoped);
+              assertLocalized(localized, context);
+              for (const range of input.match(/\([+-]?[\d.]+-[+-]?[\d.]+\)/g) ?? []) {
+                expect(localized, context).toContain(range);
+              }
+              // Independent stats can be localized individually. A wrapped sentence
+              // takes the complete-description path and produces one line.
+              if (localized.includes('\n')) {
+                expect(localized, context).toBe(
+                  input.split('\n').map(line => localizeStatLine(line, locale, scoped)).join('\n'),
+                );
+              }
             }
           }
         }
@@ -484,6 +544,150 @@ describe('equipment crafting descriptions across PoE 1 and PoE 2', () => {
       }
     }
     expect(normalizeStatLineToEn('装填速度提高 (10-20)%')).toBe('15% increased Reload Speed');
+  });
+
+  it('distinguishes Eternal Suffering and Misery Everlasting cluster notables across zh-CN and zh-TW round-trips', () => {
+    for (const [en, cn, tw] of [
+      ['1 Added Passive Skill is Eternal Suffering', '其中 1 个增加的天赋为 永恒苦难', '其中 1 個增加的天賦為 永恆磨難'],
+      ['1 Added Passive Skill is Misery Everlasting', '其中 1 个增加的天赋为 苦痛永存', '其中 1 個增加的天賦為 永恆苦難'],
+    ] as const) {
+      expect(localizeStatLine(en, 'zh-CN', 'poe1')).toBe(cn);
+      expect(localizeStatLine(en, 'zh-TW', 'poe1')).toBe(tw);
+      expect(normalizeStatLineToEn(cn, 'poe1')).toBe(en);
+      expect(normalizeStatLineToEn(tw, 'poe1')).toBe(en);
+    }
+  });
+
+  it('Round 3: round-trips GenesisTreeBeltDamageRemovedFromSpectres cleanly in PoE 2 without regressing PoE 1', () => {
+    const poe2En = "5% of Damage from Hits is taken from your Spectres' Life before you";
+    const cn = localizeStatLine(poe2En, 'zh-CN', 'poe2');
+    const tw = localizeStatLine(poe2En, 'zh-TW', 'poe2');
+    expect(cn).toBe('有 5% 被击中的伤害优先由你的灵体承受');
+    expect(tw).toBe('有 5% 被擊中的傷害優先由你的靈體承受');
+    expect(normalizeStatLineToPoe2En(cn, { target: 'import', item: true })).toBe(poe2En);
+    expect(normalizeStatLineToPoe2En(tw, { target: 'import', item: true })).toBe(poe2En);
+    expect(normalizeStatLineToPoe2En('被擊中時，生命值所受的5%傷害由你的幽魂扣除', { target: 'import', item: true })).toBe(poe2En);
+    expect(normalizeStatLineToEn(cn, 'poe1')).toBe(
+      "5% of Damage from Hits is taken from your Raised Spectres' Life before you",
+    );
+  });
+
+  it('Round 3: round-trips FlaskExtraLifeCostsMana Life Recovered in PoE 2 without colliding with Life Recovery rate or Flasks', () => {
+    expect(normalizeStatLineToPoe2En('生命回复提高 97%', { target: 'import', item: true })).toBe('97% increased Life Recovered');
+    expect(normalizeStatLineToPoe2En('增加 97% 生命回復', { target: 'import', item: true })).toBe('97% increased Life Recovered');
+    expect(normalizeStatLineToPoe2En('增加97%生命恢復', { target: 'import', item: true })).toBe('97% increased Life Recovered');
+    expect(normalizeStatLineToPoe2En('生命回复降低 25%', { target: 'import', item: true })).toBe('25% reduced Life Recovered');
+    expect(normalizeStatLineToPoe2En('生命回复总增 40%', { target: 'import', item: true })).toBe('40% more Life Recovered');
+    expect(normalizeStatLineToPoe2En('生命回复总降 30%', { target: 'import', item: true })).toBe('30% less Life Recovered');
+    // Distinct Life Recovery rate / Flask recovery lines must never collide
+    expect(normalizeStatLineToPoe2En('生命回复率提高 20%', { target: 'import', item: true })).toBe('20% increased Life Recovery rate');
+    expect(normalizeStatLineToPoe2En('药剂的生命回复提高 20%', { target: 'import', item: true })).toBe('20% increased Life Recovery from Flasks');
+    expect(normalizeStatLineToPoe2En('药剂生命回复速度提高 20%', { target: 'import', item: true })).toBe('20% increased Flask Life Recovery rate');
+  });
+
+  it('Round 3: unifies all 7 DestructionInfluence Explicit Modifier magnitude templates while keeping legacy CN/TW import aliases', () => {
+    const destructionCases: ReadonlyArray<readonly [string, string, string, string, string, string]> = [
+      ['(10-15)% increased Explicit Physical Modifier magnitudes', '外延物理词缀增幅提高 (10-15)%', '增加 (10-15)% 外延物理詞綴增幅', '物理显式词缀幅度提高 13%', '增加13%變動物理詞綴的大小', '13% increased Explicit Physical Modifier magnitudes'],
+      ['(15-20)% increased Explicit Fire Modifier magnitudes', '外延火焰词缀增幅提高 (15-20)%', '增加 (15-20)% 外延火焰詞綴增幅', '火焰显式词缀幅度提高 18%', '增加18%變動火焰詞綴的大小', '18% increased Explicit Fire Modifier magnitudes'],
+      ['(15-20)% increased Explicit Cold Modifier magnitudes', '外延冰霜词缀增幅提高 (15-20)%', '增加 (15-20)% 外延冰冷詞綴增幅', '冰霜显式词缀幅度提高 18%', '增加18%變動冰冷詞綴的大小', '18% increased Explicit Cold Modifier magnitudes'],
+      ['(15-20)% increased Explicit Lightning Modifier magnitudes', '外延闪电词缀增幅提高 (15-20)%', '增加 (15-20)% 外延閃電詞綴增幅', '闪电显式词缀幅度提高 18%', '增加18%變動閃電詞綴的大小', '18% increased Explicit Lightning Modifier magnitudes'],
+      ['(15-20)% increased Explicit Elemental Damage Modifier magnitudes', '外延元素伤害词缀增幅提高 (15-20)%', '增加 (15-20)% 外延元素傷害詞綴增幅', '元素伤害显式词缀幅度提高 18%', '增加18%變動元素傷害詞綴的大小', '18% increased Explicit Elemental Damage Modifier magnitudes'],
+      ['(15-20)% increased Explicit Chaos Modifier magnitudes', '外延混沌词缀增幅提高 (15-20)%', '增加 (15-20)% 外延混沌詞綴增幅', '混沌显式词缀幅度提高 18%', '增加18%變動混沌詞綴的大小', '18% increased Explicit Chaos Modifier magnitudes'],
+      ['(25-30)% increased Explicit Mana Modifier magnitudes', '外延魔力词缀增幅提高 (25-30)%', '增加 (25-30)% 外延魔力詞綴增幅', '魔力显式词缀幅度提高 28%', '增加28%變動魔力詞綴的大小', '28% increased Explicit Mana Modifier magnitudes'],
+    ];
+    for (const [template, expectedCn, expectedTw, legacyCn, officialTw, concreteEn] of destructionCases) {
+      for (const scoped of ['poe2', undefined] as const) {
+        expect(localizeStatLine(template, 'zh-CN', scoped), template).toBe(expectedCn);
+        expect(localizeStatLine(template, 'zh-TW', scoped), template).toBe(expectedTw);
+      }
+      const concreteCn = localizeStatLine(concreteEn, 'zh-CN', 'poe2');
+      const concreteTw = localizeStatLine(concreteEn, 'zh-TW', 'poe2');
+      expect(normalizeStatLineToPoe2En(concreteCn, { target: 'import', item: true })).toBe(concreteEn);
+      expect(normalizeStatLineToPoe2En(concreteTw, { target: 'import', item: true })).toBe(concreteEn);
+      expect(normalizeStatLineToPoe2En(legacyCn, { target: 'import', item: true })).toBe(concreteEn);
+      expect(normalizeStatLineToPoe2En(officialTw, { target: 'import', item: true })).toBe(concreteEn);
+    }
+  });
+
+  it('Round 3: fixes sweep-discovered PoE 2 rune/craft and PoE 1 craft calc round-trip bugs', () => {
+    // PoE 2 runes & item mods
+    for (const en of [
+      '+1 to Level of all Nova Skill Gems',
+      '25% reduced Spirit',
+      '15% less Spirit',
+      'Gain 5% of maximum Life as Extra maximum Runic Ward',
+      'Break 63% increased Armour',
+      'Allies in your Presence deal 2 to 4 added Attack Physical Damage',
+      '18% increased Damage for each type of Elemental Ailment on Enemy',
+    ]) {
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const loc = localizeStatLine(en, locale, 'poe2');
+        assertLocalized(loc, `${locale}/${en}`);
+        expect(normalizeStatLineToPoe2En(loc, { target: 'import', item: true }), `${locale}/${en}`).toBe(en);
+      }
+    }
+    // PoE 1 craft mods: Cruelty vs Brutality, Multiple Projectiles Support, TW Mana Recovery rate vs Mana Regeneration Rate
+    for (const en of [
+      'Socketed Gems are Supported by Level 10 Cruelty Support',
+      'Socketed Gems are Supported by Level 20 Brutality Support',
+      'Socketed Gems are Supported by Level 20 Multiple Projectiles Support',
+      '10% increased Mana Recovery rate',
+      '15% increased Mana Regeneration Rate',
+    ]) {
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const loc = localizeStatLine(en, locale, 'poe1');
+        assertLocalized(loc, `${locale}/${en}`);
+        expect(normalizeStatLineToEn(loc, 'poe1'), `${locale}/${en}`).toBe(en);
+      }
+    }
+  });
+
+  it('Round 3: exhaustive sweep verifies 0 English/markup leaks across all 4,062 poe2-item-mods.json mods (including 231 cultivated) and poe2-runes.json', () => {
+    const dataDir = path.resolve(__dirname, '../../../apps/web/public/data');
+    const itemMods = JSON.parse(readFileSync(path.join(dataDir, 'poe2-item-mods.json'), 'utf8')) as {
+      mods: Array<{ id: string; p: string; s: string[] }>;
+    };
+    expect(itemMods.mods.length).toBeGreaterThanOrEqual(4062);
+    expect(itemMods.mods.filter((m) => m.p === 'cultivated')).toHaveLength(231);
+
+    const leaks: string[] = [];
+    for (const mod of itemMods.mods) {
+      const joined = mod.s.join('\n');
+      for (const locale of chineseLocales) {
+        const locJoined = localizeStatLine(joined, locale, 'poe2');
+        if (!hasChinese.test(locJoined) || untranslatedText.test(locJoined)) {
+          leaks.push(`item-mod-joined:${mod.p}:${mod.id}:${locale}:${joined} => ${locJoined}`);
+        }
+        for (const raw of mod.s) {
+          const loc = localizeStatLine(raw, locale, 'poe2');
+          if (!hasChinese.test(loc) || untranslatedText.test(loc)) {
+            leaks.push(`item-mod:${mod.p}:${mod.id}:${locale}:${raw} => ${loc}`);
+          }
+        }
+      }
+    }
+
+    const runesData = JSON.parse(readFileSync(path.join(dataDir, 'poe2-runes.json'), 'utf8')) as {
+      runes: Record<string, Record<string, { lines?: string[]; bonded?: string[] }>>;
+    };
+    for (const [runeName, slots] of Object.entries(runesData.runes)) {
+      for (const [slotName, info] of Object.entries(slots)) {
+        const lines = [
+          ...(info.lines ?? []),
+          ...(info.bonded ?? []).map((b) => (b.startsWith('Bonded:') ? b : `Bonded: ${b}`)),
+        ];
+        for (const raw of lines) {
+          for (const locale of chineseLocales) {
+            const loc = localizeStatLine(raw, locale, 'poe2');
+            if (!hasChinese.test(loc) || untranslatedText.test(loc)) {
+              leaks.push(`rune:${runeName}/${slotName}:${locale}:${raw} => ${loc}`);
+            }
+          }
+        }
+      }
+    }
+
+    expect(leaks).toEqual([]);
   });
 
   for (const [pool, lines] of Object.entries(craftingPools)) {

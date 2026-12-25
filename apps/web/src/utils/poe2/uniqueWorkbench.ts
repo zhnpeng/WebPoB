@@ -1,16 +1,16 @@
 import { getDisplayItemModEntries, stripItemModTags, type GameId, type Item, type ItemModLine, type Locale } from '@webpob/core';
-import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import {
   cultivatedModifiers, cultivationBaseline, cultivationSlots, inferUniqueRolls as inferRolls, numericField,
   resolveUniqueVariant, sameStatShape, uniqueModShape, uniqueVariantOptions, variantForMutation,
   type CultivableUnique, type CraftedCoreItem, type UniqueModProvenance,
 } from '@webpob/craft';
 import {
-  evaluateModSpawnTag, getBaseItemStats, getItemModsForGame, getUniquesForGame,
+  evaluateModSpawnTag, getBaseItemStats, getCraftMetaForGame, getItemModsForGame, getUniquesForGame,
   lookupUniqueNameEnFromZh, type CompactItemModEntry, type CraftCatalystDef,
 } from '@webpob/data';
 import { localizeStatLine } from '@webpob/i18n';
-import { getItemPoe2Runes, getPoe2SocketLimits, setPoe2SocketCount } from './poe2RuneEditor';
+import { getItemPoe2Runes, getPoe2SocketLimits, resolveCanonicalPoe2RuneName, setPoe2SocketCount } from './poe2RuneEditor';
 import { convertsAugmentsToJewel, getPoe2ItemSockets } from './poe2ItemSockets';
 import { isPoE2JewelItem } from './poe2JewelSockets';
 
@@ -46,7 +46,20 @@ function findEntry(game: GameId, item: Item) {
 
 export function getUniqueVariantOptions(game: GameId, item: Item) {
   const entry = item.rarity === 'UNIQUE' && findEntry(game, item);
-  return entry ? uniqueVariantOptions(entry, item, game === 'poe2') : null;
+  if (!entry) return null;
+  if (game === 'poe2' && !/\{range:/i.test(item.rawText ?? '') &&
+      item.modLines?.some(m => m.bucket === 'explicit' && m.corruptedRange && m.corruptedRange !== 1 && !m.unscalable)) {
+    const meta = item.modLines.filter(m => m.bucket === 'explicit');
+    const unscaledExplicits = item.explicits.map(line => {
+      const mi = meta.findIndex(m => plain(m.line) === plain(line));
+      const m = mi >= 0 ? meta.splice(mi, 1)[0] : undefined;
+      return m?.corruptedRange && m.corruptedRange !== 1 && !m.unscalable
+        ? scaleLineNumeric(plain(line), 1 / m.corruptedRange, 1, false)
+        : line;
+    });
+    return uniqueVariantOptions(entry, { ...item, explicits: unscaledExplicits }, true);
+  }
+  return uniqueVariantOptions(entry, item, game === 'poe2');
 }
 
 export function uniqueEntry(item: Item) {
@@ -60,12 +73,57 @@ export function corruptionMode(item: Item): CorruptionMode {
 
 export function catalystCategory(item: Item) {
   if (isPoE2JewelItem(item)) return 'jewel';
-  if (/^(Ring|Belt|Amulet)/.test(item.slotType) || /\b(ring|amulet|belt)$/i.test(item.baseName) ||
-      item.explicits.some(line => /CatalystsCanBeApplied|Catalysts can be applied/i.test(line))) return 'jewellery';
+  if (/^(Ring|Amulet)/.test(item.slotType) || /\b(ring|amulet)$/i.test(item.baseName) ||
+      [...item.implicits, ...item.explicits].some(line => /CatalystsCanBeApplied|Catalysts can be applied/i.test(line))) return 'jewellery';
   return undefined;
 }
 
-export const catalystCap = (item: Item) => /Breach Ring/i.test(item.baseName) ? 40 : 20;
+function parseMaximumQualityLines(lines: readonly string[]) {
+  let fixedCap: number | undefined;
+  let bonus = 0;
+  for (const raw of lines) {
+    for (const part of plain(raw).split(/\r?\n/)) {
+      const fixedMatch = part.match(/\bMaximum Quality is (\d+)%/i);
+      if (fixedMatch) fixedCap = Math.max(fixedCap ?? 0, Number(fixedMatch[1]));
+      const bonusMatch = part.match(/\+(\d+)% to Maximum Quality/i);
+      if (bonusMatch) bonus += Number(bonusMatch[1]);
+    }
+  }
+  return { fixedCap, bonus };
+}
+
+export function catalystCap(item: Item): number {
+  const { fixedCap, bonus } = parseMaximumQualityLines([...item.implicits, ...item.explicits]);
+  if (fixedCap !== undefined) return fixedCap;
+  if (bonus > 0) return 20 + bonus;
+  const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe2', item)?.implicit;
+  if (baseImplicit) {
+    const baseCap = parseMaximumQualityLines([baseImplicit]);
+    if (baseCap.fixedCap !== undefined) return baseCap.fixedCap;
+    if (baseCap.bonus > 0) return 20 + baseCap.bonus;
+  }
+  return /Refined Breach Ring/i.test(item.baseName) ? 45 : /Breach Ring/i.test(item.baseName) ? 40 : 20;
+}
+
+export function maxUniqueQuality(item: Item): number {
+  const { fixedCap, bonus } = parseMaximumQualityLines([...item.implicits, ...item.explicits]);
+  const hasSerleRune = getItemPoe2Runes(item).some(rune => {
+    const canonical = resolveCanonicalPoe2RuneName(rune);
+    return /Legacy\s*of\s*Serle['’]?s\s*Grit|LegacyOfSerlesGrit|legacy_of_serles_grit/i.test(canonical) ||
+      /Legacy\s*of\s*Serle['’]?s\s*Grit|LegacyOfSerlesGrit|legacy_of_serles_grit/i.test(rune);
+  });
+  const effectiveFixed = hasSerleRune ? Math.max(fixedCap ?? 0, 40) : fixedCap;
+  if (effectiveFixed !== undefined) return effectiveFixed;
+  if (bonus > 0) return 20 + bonus;
+  const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe2', item)?.implicit;
+  if (baseImplicit) {
+    const baseCap = parseMaximumQualityLines([baseImplicit]);
+    if (baseCap.fixedCap !== undefined) return baseCap.fixedCap;
+    if (baseCap.bonus > 0) return 20 + baseCap.bonus;
+  }
+  return 20;
+}
+
 export const catalystKey = (c: CraftCatalystDef) => c.en.replace(/^Refined /, '').replace(/ Catalyst$/, '');
 
 export function corruptionSlots(item: Item) {
@@ -73,8 +131,25 @@ export function corruptionSlots(item: Item) {
   return item.explicits.some(line => /Can be modified while Corrupted/i.test(line)) ? 8 : item.doubleCorrupted ? 2 : 1;
 }
 
+const HIDDEN_UNIQUE_BASE_TAGS: Record<string, readonly string[]> = {
+  'rotwood oar': ['warstaff', 'two_hand_weapon', 'weapon'],
+  'scarlet pendant': ['amulet'],
+  'loaded belt': ['belt'],
+  'anemic flask': ['flask', 'life_flask'],
+};
+
+export function corruptionBaseTags(item: Item): string[] {
+  const baseTags = getBaseItemStats(item.baseName, 0, 'poe2', item)?.craftTags;
+  if (baseTags?.length) return [...baseTags];
+  const extraTags = getCraftMetaForGame('poe2')?.extraBases?.[item.baseName]?.tg;
+  if (extraTags?.length) return [...extraTags];
+  const hidden = HIDDEN_UNIQUE_BASE_TAGS[item.baseName.trim().toLowerCase()];
+  if (hidden) return [...hidden];
+  return [item.slotType.toLowerCase().replace(/ \d+$/, '').replace(' ', '_')];
+}
+
 export function corruptionChoices(item: Item, query = '', mods = getItemModsForGame('poe2')) {
-  const tags = getBaseItemStats(item.baseName, 0, 'poe2', item)?.craftTags ?? [item.slotType.toLowerCase().replace(/ \d+$/, '').replace(' ', '_')];
+  const tags = corruptionBaseTags(item);
   const special = corruptionSlots(item) === 8;
   const search = query.trim().toLowerCase();
   return mods.filter(m => m.p === 'corrupted' &&
@@ -108,6 +183,131 @@ function sourceIndex(sources: readonly string[], line: string) {
   return exact >= 0 ? exact : sources.findIndex(source => sameStatShape(source, line));
 }
 
+function catalystMatchTagsForItem(item: Item): readonly string[] {
+  if (!item.catalyst || !(item.catalystQuality && item.catalystQuality > 0)) return [];
+  const isJewel = isPoE2JewelItem(item);
+  const needle = item.catalyst.trim().toLowerCase();
+  const catalysts = getCraftMetaForGame('poe2')?.catalysts ?? [];
+  const match = catalysts.find(c =>
+    (c.targetCategory === 'jewel') === isJewel && (
+      catalystKey(c).toLowerCase() === needle ||
+      c.qualityTag.toLowerCase() === needle ||
+      c.id.toLowerCase() === needle ||
+      c.en.toLowerCase() === needle
+    ));
+  return match?.matchTags ?? [];
+}
+
+function scaleLineNumeric(line: string, mult: number, catMult = 1, singlePass = false): string {
+  if (mult === 1 && catMult === 1) return line;
+  return line.replace(/\d+(?:\.\d+)?/g, (token, offset: number) => {
+    if (/\b(?:per|every|for|within|over|last|past|at least|at most|level)\s+$/i.test(line.slice(0, offset)) ||
+        /^\s*(?:seconds?|metres?|meters?)\b/i.test(line.slice(offset + token.length))) return token;
+    const decimals = token.split('.')[1]?.length ?? 0;
+    const factor = 10 ** decimals;
+    let val = Number(token);
+    if (singlePass) {
+      val = Math.round(val * mult * catMult * factor + 1e-9) / factor;
+    } else {
+      if (mult !== 1) val = Math.round(val * mult * factor + 1e-9) / factor;
+      if (catMult !== 1) val = Math.trunc(val * catMult * factor + Math.sign(val) * 1e-9) / factor;
+    }
+    return decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
+  });
+}
+
+function unscaleLineNumeric(line: string, divisor: number): string {
+  if (divisor === 1 || !Number.isFinite(divisor) || divisor <= 0) return line;
+  return line.replace(/\d+(?:\.\d+)?/g, (token, offset: number) => {
+    if (/\b(?:per|every|for|within|over|last|past|at least|at most|level)\s+$/i.test(line.slice(0, offset)) ||
+        /^\s*(?:seconds?|metres?|meters?)\b/i.test(line.slice(offset + token.length))) return token;
+    return String(Number(token) / divisor);
+  });
+}
+
+function matchesScaledLine(baseLine: string, observedLine: string, mult: number, catMult: number): boolean {
+  const target = plain(observedLine);
+  const base = plain(baseLine);
+  return scaleLineNumeric(base, mult, catMult, false) === target ||
+    scaleLineNumeric(base, mult, catMult, true) === target;
+}
+
+function inferMultiplierFromBaseLine(baseLine: string, observedLine: string, catMult = 1): number | undefined {
+  if (matchesScaledLine(baseLine, observedLine, 1, catMult)) return undefined;
+  const baseNums = (plain(baseLine).match(numericField) ?? []).map(Number);
+  const obsNums = (plain(observedLine).match(numericField) ?? []).map(Number);
+  let approx = 1;
+  for (let i = 0; i < Math.min(baseNums.length, obsNums.length); i++) {
+    const b = baseNums[i]!;
+    const o = obsNums[i]!;
+    if (Number.isFinite(b) && Number.isFinite(o) && b !== 0 && Math.abs(o - b * catMult) > 1e-6) {
+      approx = Math.abs(o / (b * catMult));
+      break;
+    }
+  }
+  const candidates = Array.from({ length: 45 }, (_, i) => Number(((78 + i) / 100).toFixed(2)))
+    .filter(m => m !== 1)
+    .sort((a, b) => Math.abs(a - approx) - Math.abs(b - approx));
+  for (const m of candidates) {
+    if (matchesScaledLine(baseLine, observedLine, m, catMult)) return m;
+  }
+  return undefined;
+}
+
+function inferSanctifiedScale(
+  template: string,
+  observedLine: string,
+  catMult = 1,
+): { multiplier: number; rolls?: number[] } | null {
+  if (!sameStatShape(template, observedLine)) return null;
+  const cleanTemplate = plain(template);
+  const cleanObserved = plain(observedLine);
+  if (!range.test(cleanTemplate)) {
+    const m = inferMultiplierFromBaseLine(cleanTemplate, cleanObserved, catMult);
+    return m !== undefined ? { multiplier: m } : null;
+  }
+  const tMatches = [...cleanTemplate.matchAll(numericField)];
+  const oValues = cleanObserved.match(numericField) ?? [];
+  if (tMatches.length !== oValues.length) return null;
+  const polarity = uniqueModShape(cleanTemplate) !== uniqueModShape(cleanObserved) ? -1 : 1;
+  const ratios: number[] = [];
+  for (const [index, match] of tMatches.entries()) {
+    const [, sign, low, high] = match;
+    if (low === undefined || high === undefined) continue;
+    const min = Number(low);
+    const max = Number(high);
+    const lo = Math.min(min, max);
+    const hi = Math.max(min, max);
+    const rawObs = Number(oValues[index]) * polarity * (sign === '-' ? -1 : 1);
+    const uncat = rawObs / catMult;
+    if (uncat >= lo - 1e-6 && uncat <= hi + 1e-6) continue;
+    if (uncat > hi && hi > 0) ratios.push(uncat / hi);
+    else if (uncat < lo && lo > 0) ratios.push(uncat / lo);
+    else if (uncat < lo && lo < 0) ratios.push(uncat / lo);
+    else if (uncat > hi && hi < 0) ratios.push(uncat / hi);
+    else if (lo < 0 && hi > 0) ratios.push(uncat > hi ? uncat / hi : uncat / lo);
+  }
+  if (!ratios.length) return null;
+  const targetRatio = ratios.some(r => r > 1) ? Math.max(...ratios) : Math.min(...ratios);
+  const roundedTarget = clamp(Number(targetRatio.toFixed(2)), 0.78, 1.22);
+  const candidates = [
+    roundedTarget,
+    ...Array.from({ length: 45 }, (_, i) => Number(((78 + i) / 100).toFixed(2)))
+      .filter(m => m !== 1 && m !== roundedTarget)
+      .sort((a, b) => Math.abs(a - targetRatio) - Math.abs(b - targetRatio)),
+  ];
+  for (const m of candidates) {
+    const rolls = inferRolls(cleanTemplate, unscaleLineNumeric(cleanObserved, m * catMult));
+    if (!rolls) continue;
+    const interpolated = interpolateModRanges(cleanTemplate, rolls.length > 1 ? rolls : rolls[0]!);
+    if (matchesScaledLine(interpolated, cleanObserved, m, catMult)) {
+      return { multiplier: m, rolls };
+    }
+  }
+  const fallbackRolls = inferRolls(cleanTemplate, unscaleLineNumeric(cleanObserved, roundedTarget * catMult));
+  return { multiplier: roundedTarget, rolls: fallbackRolls };
+}
+
 /** Prefer the unscaled PoB source. Match by numeric template, never by position alone
  * because anoints, rune lines and legacy versions can change the order. */
 export function uniqueRolls(item: Item, selection: Selection | undefined = uniqueEntry(item)): UniqueRoll[] {
@@ -117,6 +317,14 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
   const raw = rawMods?.trim().split(/\r?\n/) ??
     text?.split(/\r?\n/).filter(line => range.test(line) || line.includes('{corruptedRange:')) ?? [];
   const meta = [...(item.modLines ?? [])];
+  const catTags = catalystMatchTagsForItem(item);
+  const catFactor = item.catalyst && item.catalystQuality && item.catalystQuality > 0 ? 1 + item.catalystQuality / 100 : 1;
+  const craftState = (item as CraftedCoreItem).craftState;
+  const craftExplicits = craftState && craftState.rarity === 'UNIQUE' &&
+    Boolean(craftState.sanctified) === Boolean(item.sanctified) &&
+    Boolean(craftState.corrupted || craftState.doubleCorrupted) === Boolean(item.corrupted || item.doubleCorrupted)
+    ? [...(craftState.uniqueExplicits ?? [])] : [];
+  const craftCatFactor = craftState?.catalystQuality && craftState.catalystQuality > 0 ? 1 + craftState.catalystQuality / 100 : 1;
   const result: UniqueRoll[] = [];
   for (const implicit of [true, false]) {
     const catalog = (implicit ? selection?.i : selection?.e) ?? [];
@@ -126,7 +334,7 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
       const m: (ItemModLine & UniqueModProvenance) | undefined = mi < 0 ? undefined : meta.splice(mi, 1)[0];
       const ri = sourceIndex(raw, line);
       const original = ri < 0 ? line : raw.splice(ri, 1)[0]!;
-      const markers: string[] = [line, original, structuredTags(m)].join('').match(/\{[^}]+\}/g) ?? [];
+      let markers: string[] = [line, original, structuredTags(m)].join('').match(/\{[^}]+\}/g) ?? [];
       const rune = markers.includes('{rune}');
       const anoint = /^Allocates\s/i.test(plain(line));
       const enchant = !rune && !anoint && markers.includes('{enchant}');
@@ -137,17 +345,103 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
       const source = range.test(original) || /\{corruptedRange:|\{tags:/i.test(original) ? original : line;
       const tags = source.match(/\{tags:([^}]+)\}/)?.[1]?.split(',') ?? m?.modTags ??
         (enchant || rune || mutated ? undefined : selection?.modTags?.[catalog[ci] ?? plain(line)]?.split(',')) ?? [];
-      const useTemplate = !enchant && !rune && !anoint && !markers.includes('{unscalable}') &&
-        !range.test(source) && template && range.test(template) && sameStatShape(template, line);
-      const body = useTemplate ? template : source;
+
+      // Verify simulator craftState entry before trusting its multipliers or rolls.
+      let matchedCraftMod: NonNullable<typeof craftState>['uniqueExplicits'] extends (infer U)[] | undefined ? U | undefined : never;
+      let craftEffectiveMult = 1;
+      if (!implicit && !enchant && !rune && !anoint && craftExplicits.length) {
+        const cIdx = craftExplicits.findIndex(cm => {
+          if (Boolean(cm.isMutated) !== mutated || !sameStatShape(cm.template, line)) return false;
+          const cmMult = cm.unscalable ? 1 : Number(((cm.corruptedMultiplier ?? 1) * (cm.sanctifiedMultiplier ?? 1)).toFixed(4));
+          const cmCat = !cm.unscalable && cm.modTags?.some(tag => catTags.includes(tag)) ? craftCatFactor : 1;
+          return matchesScaledLine(cm.line, line, cmMult, cmCat);
+        });
+        if (cIdx >= 0) {
+          matchedCraftMod = craftExplicits.splice(cIdx, 1)[0];
+          craftEffectiveMult = matchedCraftMod!.unscalable ? 1
+            : Number(((matchedCraftMod!.corruptedMultiplier ?? 1) * (matchedCraftMod!.sanctifiedMultiplier ?? 1)).toFixed(4));
+          if (!matchedCraftMod!.unscalable && !line.includes('{unscalable}') && !original.includes('{unscalable}')) {
+            markers = markers.filter(tag => tag !== '{unscalable}');
+          }
+        }
+      }
+
       const preserved = [...new Set(markers.filter(tag => !/^\{(?:range:|corruptedRange:|tags:|variant:)/i.test(tag) &&
         !(anoint && tag === '{enchant}' && !line.includes(tag))))].join('');
-      const scalable = !implicit && !preserved.includes('{unscalable}') && /\d/.test(plain(body)) &&
+      const unscalable = preserved.includes('{unscalable}');
+      const lineCatBaked = Boolean(item.rawText || m?.corruptionSource?.catalyst === item.catalyst || matchedCraftMod);
+      const lineCatMult = !unscalable && lineCatBaked && tags.some(tag => catTags.includes(tag)) ? catFactor : 1;
+
+      const useTemplate = !enchant && !rune && !anoint && !unscalable &&
+        !range.test(source) && template && range.test(template) && sameStatShape(template, line);
+      let body = useTemplate ? template : source;
+      const scalable = !implicit && !unscalable && /\d/.test(plain(body)) &&
         !/^(Has \d+ (?:Augment |Jewel |Charm )?Sockets?|Grants Skill:|Requires |Limited to:|Maximum Quality)/i.test(plain(body));
-      const mult = Number(source.match(/\{corruptedRange:([\d.]+)\}/i)?.[1] ?? m?.corruptedRange ?? 1);
-      const rolls = range.test(body) ? inferRolls(body, useTemplate ? source : line) : undefined;
+      const explicitMultRaw = source.match(/\{corruptedRange:([\d.]+)\}/i)?.[1] ?? m?.corruptedRange;
+      let mult = Number(explicitMultRaw ?? 1);
+      if (scalable && matchedCraftMod && craftEffectiveMult !== 1) {
+        mult = craftEffectiveMult;
+      }
+
+      let rolls: number[] | undefined;
+      if (matchedCraftMod && !enchant && !rune && !anoint && !unscalable) {
+        if (range.test(matchedCraftMod.template)) {
+          body = matchedCraftMod.template;
+          rolls = matchedCraftMod.ranges?.slice() ??
+            (matchedCraftMod.range !== undefined ? [matchedCraftMod.range] : inferRolls(matchedCraftMod.template, matchedCraftMod.line));
+        } else if (mult !== 1) {
+          body = matchedCraftMod.line;
+        }
+      } else {
+        // Recover unscaled fixed body when meta.corruptedRange came without {corruptedRange:...} in source.
+        if (scalable && mult !== 1 && !range.test(body) && !/\{corruptedRange:/i.test(source)) {
+          const sourceBody = m?.corruptionSource?.resolved === plain(line) ? m.corruptionSource.body : undefined;
+          const fixedCatalog = sourceBody ?? (catalog[ci] && sameStatShape(catalog[ci]!, line) ? catalog[ci] : undefined);
+          if (fixedCatalog && matchesScaledLine(fixedCatalog, line, mult, lineCatMult)) {
+            body = fixedCatalog;
+          }
+        }
+        // Check corruptionSource mismatch on sanctified items when {corruptedRange:...} was omitted.
+        if (scalable && item.sanctified && mult === 1 && m?.corruptionSource && m.corruptionSource.resolved === plain(line)) {
+          const srcBody = m.corruptionSource.body;
+          const srcBase = range.test(srcBody) && m.corruptionSource.range !== undefined
+            ? interpolateModRanges(srcBody, m.corruptionSource.range)
+            : srcBody;
+          const inferred = inferMultiplierFromBaseLine(srcBase, line, lineCatMult);
+          if (inferred !== undefined) {
+            mult = inferred;
+            if (!range.test(body)) body = srcBody;
+          }
+        }
+        // Infer sanctified multiplier when value exceeds catalog range or differs from fixed catalog line.
+        const catalogTemplate = template ?? (catalog[ci] && !mutated ? catalog[ci] : undefined);
+        if (scalable && item.sanctified && mult === 1 && catalogTemplate && !/\{range:|\{corruptedRange:/i.test(source)) {
+          const inferred = inferSanctifiedScale(catalogTemplate, line, lineCatMult);
+          if (inferred) {
+            mult = inferred.multiplier;
+            body = catalogTemplate;
+            rolls = inferred.rolls;
+          }
+        }
+        if (rolls === undefined && range.test(body)) {
+          const hasExplicitRange = /\{range:/i.test(source);
+          const inferTarget = hasExplicitRange
+            ? source
+            : mult !== 1 || (lineCatMult !== 1 && useTemplate)
+              ? unscaleLineNumeric(plain(line), mult * lineCatMult)
+              : useTemplate ? source : line;
+          rolls = inferRolls(body, inferTarget);
+          if (scalable && item.sanctified && mult === 1 && hasExplicitRange && rolls) {
+            const baseLine = interpolateModRanges(plain(body), rolls.length > 1 ? rolls : rolls[0]!);
+            const inferred = inferMultiplierFromBaseLine(baseLine, line, lineCatMult);
+            if (inferred !== undefined) mult = inferred;
+          }
+        }
+      }
+
       result.push({
-        cultivatedModId: m?.cultivatedModId, baselineIndex: m?.baselineIndex,
+        cultivatedModId: m?.cultivatedModId ?? matchedCraftMod?.cultivatedModId,
+        baselineIndex: m?.baselineIndex ?? matchedCraftMod?.baselineIndex,
         implicit, rune, anoint, enchant, tags, source: preserved + plain(body), text: plain(line),
         roll: rolls?.[0], rolls,
         multiplier: scalable ? clamp(mult, .78, 1.22) : undefined,
@@ -168,10 +462,36 @@ export function uniqueRolls(item: Item, selection: Selection | undefined = uniqu
         row.cultivatedModId = slot.mod.id;
         row.baselineIndex = slot.baselineIndex;
         if (!row.tags.length) row.tags = slot.mod.tags ?? [];
-        if (!range.test(row.source) && range.test(template) && !row.source.includes('{unscalable}')) {
-          row.rolls = inferRolls(template, plain(row.source));
-          row.roll = row.rolls?.[0];
-          row.source = '{mutated}' + plain(template);
+        const rowCatMult = !row.source.includes('{unscalable}') && Boolean(item.rawText || craftState) &&
+          row.tags.some(tag => catTags.includes(tag)) ? catFactor : 1;
+        if (!range.test(row.source) && !row.source.includes('{unscalable}')) {
+          if (range.test(template)) {
+            if (row.multiplier !== undefined && row.multiplier !== 1) {
+              row.rolls = inferRolls(template, unscaleLineNumeric(plain(row.source), row.multiplier * rowCatMult));
+              row.roll = row.rolls?.[0];
+              row.source = '{mutated}' + plain(template);
+            } else if (item.sanctified && row.multiplier !== undefined) {
+              const inferred = inferSanctifiedScale(template, plain(row.source), rowCatMult);
+              if (inferred) {
+                row.multiplier = inferred.multiplier;
+                row.rolls = inferred.rolls;
+              } else {
+                row.rolls = inferRolls(template, unscaleLineNumeric(plain(row.source), rowCatMult));
+              }
+              row.roll = row.rolls?.[0];
+              row.source = '{mutated}' + plain(template);
+            } else {
+              row.rolls = inferRolls(template, plain(row.source));
+              row.roll = row.rolls?.[0];
+              row.source = '{mutated}' + plain(template);
+            }
+          } else if (item.sanctified && row.multiplier === 1) {
+            const inferred = inferSanctifiedScale(template, plain(row.source), rowCatMult);
+            if (inferred) {
+              row.multiplier = inferred.multiplier;
+              row.source = '{mutated}' + plain(template);
+            }
+          }
         }
       }
     }
@@ -324,7 +644,10 @@ function restoreCultivation(item: Item, rows: UniqueRoll[], index?: number) {
 export function withCultivationStatus(item: Item, cultivated: boolean, rows: UniqueRoll[]): Item {
   if (cultivated) return { ...item, corrupted: true, sanctified: false };
   const { currentSockets, baseArtificerMax } = getPoe2SocketLimits(item.slotType, item);
-  if (rows.some(row => row.enchant) || item.quality > 20 || currentSockets > baseArtificerMax ||
+  if (item.sanctified ||
+      rows.some(row => row.enchant || row.source.includes('{mutated}')) ||
+      item.quality > maxUniqueQuality(item) ||
+      currentSockets > baseArtificerMax ||
       (item.socketCount ?? 0) > baseArtificerMax) return item;
   return { ...item, corrupted: false, doubleCorrupted: false };
 }
@@ -345,8 +668,8 @@ export function setCultivatedModifier(item: Item, rows: UniqueRoll[], index: num
   if (!modId) {
     if (!slot.mutated) return item;
     const restored = restoreCultivation(item, rows, index);
-    const next = syncMutationVariant(item);
-    return saveUnique(next === item ? item : withCultivationStatus(next, false, restored), restored);
+    const next = restored.some(row => row.source.includes('{mutated}')) ? item : syncMutationVariant(item);
+    return saveUnique(next.doubleCorrupted ? next : withCultivationStatus(next, false, restored), restored);
   }
   const mod = choices.find(m => m.id === modId);
   if (!mod || (!slot.mutated && slots.filter(s => s.mutated).length >= 2) ||
@@ -370,8 +693,9 @@ export function setCorruptionMode(item: Item, mode: CorruptionMode, slot: string
   const limit = baseArtificerMax + (mode === 'double' ? 2 : corrupted ? 1 : 0);
   if (baseArtificerMax && getItemPoe2Runes(item).length > limit) return item;
   const resized = baseArtificerMax && currentSockets > limit ? setPoe2SocketCount(item, slot, limit) : item;
+  const naturalCap = maxUniqueQuality(resized);
   const next = { ...resized, corrupted, doubleCorrupted: mode === 'double', sanctified: mode === 'sanctified',
-    quality: !corrupted && item.quality > 20 ? 20 : item.quality };
+    quality: !corrupted && item.quality > naturalCap ? naturalCap : item.quality };
   let remaining = corruptionSlots(next);
   const restored = corrupted ? rows : restoreCultivation(item, rows);
   const resetVariant = !corrupted && rows.some(row => row.source.includes('{mutated}'));

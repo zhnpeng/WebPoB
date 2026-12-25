@@ -19,7 +19,20 @@ import {
   hasPoe2ExtraRingSlotUnlock,
 } from '@webpob/core';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { plannerText } from './PlannerDialog';
+import { PlannerDialog, plannerText } from './PlannerDialog';
+import { AnointRecipeChips } from './AnointRecipeChips';
+import {
+  anointCandidates,
+  getCurrentAnointNotableNames,
+  getMaxAnointCount,
+  isItemAnointable,
+  loadAnointRecipes,
+  matchesAnointSearch,
+  notableLabel,
+  withSlotAnoint,
+  type AnointRecipes,
+} from '../utils/anointPlanner';
+import { getLoadedTreeNodeSprites, loadTreeNodeSprites, type TreeNodeSpriteManifest } from '../utils/treeNodeSprites';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond, ExternalLink, FlaskConical, Gem, GitCompareArrows, Hammer, Layers, Power, PowerOff, Search, Shield, Sparkles, Sprout, Star, Swords, Trash2, TrendingUp, X } from 'lucide-react';
 import { getDisplayItemModEntries, type Build, type GameId, type Locale, type PassiveTreeData, type EquipmentSlotId, type Item } from '@webpob/core';
 import {
@@ -99,6 +112,8 @@ import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { Poe2RuneEditorPanel } from './poe2/Poe2RuneEditorPanel';
 import { ItemSubSocketInspector } from './ItemSubSocketInspector';
 import { AnointButton, ItemStatusBadges, ModBadges, UniqueWorkbenchPanel } from './poe2/UniqueWorkbenchPanel';
+import { Poe1UniqueWorkbenchPanel } from './poe1/Poe1UniqueWorkbenchPanel';
+import { applyPoe1UniqueVariant } from '../utils/poe1/poe1UniqueWorkbench';
 import { itemDisplayRows, saveUnique, uniqueRolls } from '../utils/poe2/uniqueWorkbench';
 import { RareWorkbenchPanel, type LoadEquippedRequest } from './RareWorkbenchPanel';
 import { getJewelTransparencyHint } from '../utils/jewelHints';
@@ -313,11 +328,170 @@ function SquireWorkbench({ slot, bases, item, locale, disabled, onEquip }: {
   </fieldset>;
 }
 
+function MultiSlotAnointModal({ slot, onClose }: { slot: EquipmentSlotId; onClose: () => void }) {
+  const { build, locale, treeRevision, transformBuild } = useWebPobStore();
+  const text = (en: string, cn: string, tw: string) => plannerText(locale, en, cn, tw);
+  const [recipes, setRecipes] = useState<AnointRecipes>({});
+  const [sprites, setSprites] = useState<TreeNodeSpriteManifest | null>(() => getLoadedTreeNodeSprites(build.game));
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<number | null>(null);
+  const [activeSlotIdx, setActiveSlotIdx] = useState<number | undefined>(undefined);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState(false);
+  const tree = useMemo(() => getTreeForGame(build.game, build.tree.treeVersion), [build.game, build.tree.treeVersion, treeRevision]);
+  const targetItem = build.items[build.equipped[slot] ?? ''];
+  const currentAnoints = getCurrentAnointNotableNames(targetItem);
+  const maxAnoints = getMaxAnointCount(targetItem);
+  const candidates = useMemo(() => anointCandidates(build, tree, recipes), [build, tree, recipes, treeRevision, locale]);
+  const rows = useMemo(
+    () => candidates.filter((node) => matchesAnointSearch(node, recipes[node.id]!, query)),
+    [candidates, recipes, query, treeRevision, locale],
+  );
+  useEffect(() => {
+    let active = true;
+    loadAnointRecipes(build.game)
+      .then((data) => { if (active) { setRecipes(data); setLoaded(true); } })
+      .catch(() => { if (active) setError(true); });
+    setSprites(getLoadedTreeNodeSprites(build.game));
+    void loadTreeNodeSprites(build.game).then((data) => { if (active && data) setSprites(data); });
+    return () => { active = false; };
+  }, [build.game]);
+  const chosen = selected !== null ? tree.nodes[selected] : null;
+  const resolveNotable = (enName: string) => {
+    const node = Object.values(tree.nodes).find((n) => n.name.en.toLowerCase() === enName.toLowerCase());
+    return node ? notableLabel(node, locale) : enName;
+  };
+  return (
+    <PlannerDialog
+      testId="anoint-selector-modal"
+      title={`${getSlotLabel(locale, slot)} · ${text('Anoint Planner', '涂油规划', '塗油規劃')}`}
+      onClose={onClose}
+    >
+      <div className="mb-3 space-y-1.5 break-words text-sm text-zinc-300">
+        <p>{targetItem ? resolveLocalizedItemDisplay(targetItem, locale, build.game).listTitle : getSlotLabel(locale, slot)}</p>
+        <div data-testid="current-anoint" className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span>
+            {text('Current anoints', '当前涂油', '目前塗油')} ({currentAnoints.length}/{maxAnoints}):
+          </span>
+          {currentAnoints.length === 0 && <span className="text-zinc-500">{text('None', '无', '無')}</span>}
+          {currentAnoints.map((anointName, idx) => (
+            <span
+              key={`${idx}-${anointName}`}
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 ${
+                activeSlotIdx === idx
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-100'
+              }`}
+            >
+              <button
+                type="button"
+                className="cursor-pointer"
+                onClick={() => setActiveSlotIdx((cur) => (cur === idx ? undefined : idx))}
+                title={text('Click to replace this anoint slot', '点击替换此涂油槽位', '點擊替換此塗油槽位')}
+              >
+                #{idx + 1} {resolveNotable(anointName)}
+              </button>
+              <button
+                type="button"
+                data-testid={`anoint-remove-slot-${idx}`}
+                aria-label={text('Remove anoint', '移除涂油', '移除塗油')}
+                className="text-rose-300 hover:text-rose-200 cursor-pointer"
+                onClick={() => transformBuild((cur) => withSlotAnoint(cur, slot, null, { slotIndex: idx, maxAnoints }))}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+          {currentAnoints.length > 0 && (
+            <button
+              type="button"
+              data-testid="anoint-remove-btn"
+              className="text-rose-300 underline cursor-pointer"
+              onClick={() => transformBuild((cur) => withSlotAnoint(cur, slot, null, { maxAnoints }))}
+            >
+              {text('Clear all', '清空全部', '清空全部')}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <input
+          data-testid="anoint-search-input"
+          aria-label={text('Search notable, stat or reagent', '搜索天赋、属性或油料', '搜尋天賦、屬性或油料')}
+          placeholder={text('Search notable, stat or reagent', '搜索天赋、属性或油料', '搜尋天賦、屬性或油料')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          className="pob-input min-w-0 flex-1 rounded p-2 text-sm"
+        />
+      </div>
+      {error && (
+        <p role="alert" className="text-rose-300">
+          {text('Unable to load recipes. Reopen to retry.', '配方加载失败，请重新打开重试。', '配方載入失敗，請重新開啟重試。')}
+        </p>
+      )}
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1">
+        {!loaded && !error && <p role="status">{text('Loading recipes…', '正在加载配方…', '正在載入配方…')}</p>}
+        {loaded && rows.length === 0 && <p>{text('No matching unallocated notables', '没有匹配的未分配核心天赋', '沒有符合的未配置核心天賦')}</p>}
+        {rows.map((node) => (
+          <button
+            type="button"
+            data-testid="anoint-notable-row"
+            aria-pressed={selected === node.id}
+            key={node.id}
+            onClick={() => setSelected(node.id)}
+            className={`block w-full min-w-0 rounded border p-3 text-left cursor-pointer ${
+              selected === node.id ? 'border-amber-400 bg-amber-400/10' : 'border-zinc-700 hover:bg-white/5'
+            }`}
+          >
+            <div className="flex flex-wrap justify-between gap-1 text-sm font-semibold">
+              <span>{notableLabel(node, locale)}</span>
+            </div>
+            <div className="my-2">
+              <AnointRecipeChips recipe={recipes[node.id]!} locale={locale} sprites={sprites} iconSize={18} />
+            </div>
+            {((locale === 'zh-TW' ? node.statsZhTw ?? node.statsZh : locale === 'zh-CN' ? node.statsZh : undefined) ?? node.stats).map((stat, index) => (
+              <p key={index} className="break-words text-xs text-zinc-400">
+                {localizeStatLine(stat, locale, build.game)}
+              </p>
+            ))}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        data-testid="anoint-apply-btn"
+        disabled={!chosen}
+        onClick={() => {
+          if (!chosen) return;
+          transformBuild((cur) =>
+            withSlotAnoint(cur, slot, chosen.name.en, {
+              slotIndex: activeSlotIdx,
+              maxAnoints,
+            }),
+          );
+          setActiveSlotIdx(undefined);
+          if (maxAnoints <= 1) onClose();
+        }}
+        className="mt-3 shrink-0 rounded bg-amber-500 px-4 py-2 font-semibold text-black disabled:opacity-40 cursor-pointer"
+      >
+        {activeSlotIdx !== undefined
+          ? text(`Replace anoint #${activeSlotIdx + 1}`, `替换第 ${activeSlotIdx + 1} 个涂油`, `替換第 ${activeSlotIdx + 1} 個塗油`)
+          : maxAnoints > 1 && currentAnoints.length < maxAnoints
+            ? text('Add anoint', '添加涂油', '新增塗油')
+            : text('Apply anoint', '应用涂油', '套用塗油')}
+        {chosen ? ` · ${notableLabel(chosen, locale)}` : ''}
+      </button>
+    </PlannerDialog>
+  );
+}
+
 export function ItemsTab() {
   const [anointOpen, setAnointOpen] = useState(false);
+  const [anointSlot, setAnointSlot] = useState<EquipmentSlotId>('Amulet');
   const anointSource = useRef<Item | undefined>(undefined);
-  const openAnoint = () => {
-    anointSource.current = build.items[build.equipped.Amulet ?? ''];
+  const openAnoint = (targetSlot: EquipmentSlotId = 'Amulet') => {
+    setAnointSlot(targetSlot);
+    anointSource.current = build.items[build.equipped[targetSlot] ?? ''];
     setAnointOpen(true);
   };
   const closeAnoint = useCallback(() => {
@@ -326,9 +500,9 @@ export function ItemsTab() {
     const amulet = build.items[build.equipped.Amulet ?? ''];
     const previous = anointSource.current;
     if (build.game === 'poe2' && amulet?.rarity === 'UNIQUE' && !amulet.sanctified &&
-        previous?.id === amulet.id && amulet.implicits !== previous.implicits && !amulet.rawText) {
+        previous?.id === amulet.id && amulet.implicits !== previous.implicits) {
       const allocated = amulet.implicits.find(line => /^Allocates /.test(line));
-      const next = { ...amulet, rawText: previous.rawText,
+      const next = { ...amulet, rawText: amulet.rawText ?? previous.rawText,
         implicits: amulet.implicits.filter(line => !allocated || !line.startsWith('{enchant}Allocates ')) };
       updateItem(saveUnique(next, uniqueRolls(next)));
     }
@@ -803,8 +977,10 @@ export function ItemsTab() {
     : undefined;
 
   const benchItem = activeJewelEntry ? activeJewelEntry.item : equippedItem;
-  const unique = build.game === 'poe2' && benchItem?.rarity === 'UNIQUE' ? benchItem : undefined;
-  const canCraftRare = !activeJewelEntry && isCraftableEquipmentSlot(selectedSlot);
+  const poe2Unique = build.game === 'poe2' && benchItem?.rarity === 'UNIQUE' ? benchItem : undefined;
+  const poe1Unique = build.game === 'poe1' && benchItem?.rarity === 'UNIQUE' ? benchItem : undefined;
+  const unique = poe2Unique ?? poe1Unique;
+  const canCraftRare = isCraftableEquipmentSlot(selectedSlot) || Boolean(activeJewelEntry);
   const showBench = canCraftRare || Boolean(unique);
   const [rareReplacement, setRareReplacement] = useState(false);
   const benchRef = useRef<HTMLDivElement>(null);
@@ -959,7 +1135,11 @@ export function ItemsTab() {
 
   return (
     <div className="h-full overflow-y-auto p-3 sm:p-4 xl:p-4 grid grid-cols-1 lg:grid-cols-12 xl:grid-cols-[276px_minmax(0,1fr)] 2xl:grid-cols-[316px_minmax(0,1fr)] gap-3.5 sm:gap-4 items-start">
-      {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
+      {anointOpen && (
+        anointSlot === 'Amulet' && getMaxAnointCount(build.items[build.equipped.Amulet ?? '']) <= 1
+          ? <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>
+          : <MultiSlotAnointModal slot={anointSlot} onClose={closeAnoint} />
+      )}
       {/* Left: Equipment Slots */}
       <div className="lg:col-span-4 xl:col-span-1 space-y-2.5 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1156,7 +1336,18 @@ export function ItemsTab() {
                   <div className="min-w-0 flex-1 basis-28">
                     <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
                       <span>{getSlotLabel(locale, slot)}</span>
-                      {slot === 'Amulet' && <button type="button" data-testid="open-anoint-modal-btn" disabled={item?.sanctified} title={item?.sanctified ? t(locale, 'bench.locked') : undefined} onClick={event => { event.stopPropagation(); openAnoint(); }} className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-xs text-amber-200">{plannerText(locale, 'Anoint', '涂油选择', '塗油選擇')}</button>}
+                      {isItemAnointable(item, slot, build.game) && (
+                        <button
+                          type="button"
+                          data-testid={slot === 'Amulet' ? 'open-anoint-modal-btn' : `open-anoint-modal-btn-${slot}`}
+                          disabled={item?.sanctified}
+                          title={item?.sanctified ? t(locale, 'bench.locked') : undefined}
+                          onClick={event => { event.stopPropagation(); openAnoint(slot); }}
+                          className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-xs text-amber-200 cursor-pointer"
+                        >
+                          {plannerText(locale, 'Anoint', '涂油选择', '塗油選擇')}
+                        </button>
+                      )}
                       {canWield2HIn1H && (isOffHandWeaponSlot(slot)) && (
                         <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-500/15 border border-amber-500/40 text-amber-200">
                           {uiText(locale, '支持双持双手锤/斧/剑', '2H Martial OK')}
@@ -2005,7 +2196,9 @@ export function ItemsTab() {
                 })()}
               </div>
               <ItemStatusBadges item={equippedItem} locale={locale} />
-              {unique && selectedSlot === 'Amulet' && <AnointButton item={unique} locale={locale} onClick={openAnoint} />}
+              {isItemAnointable(equippedItem, selectedSlot, build.game) && (
+                <AnointButton item={equippedItem} locale={locale} onClick={() => openAnoint(selectedSlot)} />
+              )}
               {(equippedItem.quality > 0 || Boolean(equippedItem.catalyst && equippedItem.catalystQuality && equippedItem.catalystQuality > 0) || Boolean(resolvedEquipped?.armourStats && Object.values(resolvedEquipped.armourStats).some(Boolean)) || Boolean(resolvedEquipped?.weaponStats)) && (
                 <div data-testid="equipped-item-stats-strip" className="text-xs text-zinc-300 border-t border-[#232838] pt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono">
                   {equippedItem.quality > 0 && <span className="text-sky-300">{uiText(locale, '品质', 'Quality', '品質')}: +{equippedItem.quality}%</span>}
@@ -2050,7 +2243,13 @@ export function ItemsTab() {
                     data-testid="equipped-unique-variant-select"
                     value={equippedUniqueVariantState.currentVariantId ?? equippedUniqueVariantState.variants[0]!.id}
                     className="pob-input rounded px-2 py-1 text-xs flex-1 min-w-0 max-w-full"
-                    onChange={(event) => updateItem(applyUniqueVariantToItem(build.game, equippedItem, event.target.value))}
+                    onChange={(event) =>
+                      updateItem(
+                        build.game === 'poe1'
+                          ? applyPoe1UniqueVariant(equippedItem, event.target.value, selectedSlot)
+                          : applyUniqueVariantToItem(build.game, equippedItem, event.target.value),
+                      )
+                    }
                   >
                     {equippedUniqueVariantState.variants.map((variant) => (
                       <option key={variant.id} value={variant.id}>
@@ -2171,21 +2370,45 @@ export function ItemsTab() {
               <button type="button" className="rounded border border-yellow-400/40 px-2 py-1.5 text-yellow-200 aria-pressed:bg-yellow-400/20"
                 aria-pressed={rareReplacement} onClick={() => setRareReplacement(true)}>{t(locale, 'bench.rare')}</button>
             </div>}
-            {unique && (!canCraftRare || !rareReplacement) ?
-              <UniqueWorkbenchPanel key={unique.id} item={unique} slot={activeJewelEntry ? 'Jewel' : selectedSlot}
-                onAnoint={!activeJewelEntry && selectedSlot === 'Amulet' ? openAnoint : undefined} />
+            {poe2Unique && (!canCraftRare || !rareReplacement) ?
+              <UniqueWorkbenchPanel key={poe2Unique.id} item={poe2Unique} slot={activeJewelEntry ? 'Jewel' : selectedSlot}
+                onAnoint={!activeJewelEntry && selectedSlot === 'Amulet' ? () => openAnoint('Amulet') : undefined} />
+            : poe1Unique && (!canCraftRare || !rareReplacement) ?
+              <Poe1UniqueWorkbenchPanel
+                key={poe1Unique.id}
+                item={poe1Unique}
+                slot={activeJewelEntry ? 'Jewel' : selectedSlot}
+                onAnoint={
+                  !activeJewelEntry && isItemAnointable(poe1Unique, selectedSlot, 'poe1')
+                    ? () => openAnoint(selectedSlot)
+                    : undefined
+                }
+              />
             : squireSlot ? <SquireWorkbench key={squireSlot} slot={squireSlot} bases={allBases} locale={locale}
               item={equippedItem} disabled={!!disabledSlots[squireSlot]}
               onEquip={item => { if (!rejectInvalidOffHand(item, squireSlot)) addItem(item, squireSlot); }} />
             : <RareWorkbenchPanel
               onOpenUnique={openUnique}
               selectedSlot={selectedSlot}
+              jewelSocketNodeId={activeJewelEntry?.nodeId}
+              jewelSocketLabel={activeJewelEntry?.label}
               allBases={allBases}
-              equippedItem={equippedItem}
+              equippedItem={activeJewelEntry ? activeJewelEntry.item : equippedItem}
               defaultOpen={true}
               loadEquippedRequest={loadWorkbenchRequest}
               onLoadEquippedHandled={handleWorkbenchLoad}
               compact={true}
+              onSocketJewel={(finalItem) => {
+                setStatusMsg({
+                  ok: true,
+                  text: uiText(
+                    locale,
+                    `已制作并镶嵌 ${displayName(finalItem)} → ${activeJewelEntry?.label ?? '珠宝槽'}`,
+                    `Crafted & socketed ${displayName(finalItem)} → ${activeJewelEntry?.label ?? 'Jewel Socket'}`,
+                    `已製作並鑲嵌 ${displayName(finalItem)} → ${activeJewelEntry?.label ?? '珠寶槽'}`,
+                  ),
+                });
+              }}
               onEquipped={(finalItem, slot) => {
                 setSelectedSlot(slot);
                 setStatusMsg({

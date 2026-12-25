@@ -7,10 +7,12 @@ import {
   encodeClusterNodeId,
   getCleanItemModLines,
   getDisplayItemModEntries,
+  isBloodforgedModLine,
   isCraftedModLine,
   isEnchantModLine,
   isFracturedModLine,
   isMutatedModLine,
+  isVeiledModLine,
   stripItemModTags,
 } from './itemContract.js';
 
@@ -45,12 +47,18 @@ describe('itemContract shared metadata & cluster socket invariants', () => {
     const corruptedEntries = getDisplayItemModEntries([
       '{enchant}{tags:gem}+1 to Level of all Skill Gems',
       '{mutated}{corruptedRange:1.18}24% increased Cast Speed',
+      '{bloodforged}+15 to Spirit',
+      '{veiled}+25% to Fire and Chaos Resistances',
     ]);
     expect(isEnchantModLine('{enchant}+1 to Level of all Skill Gems')).toBe(true);
     expect(isMutatedModLine('{mutated}24% increased Cast Speed')).toBe(true);
+    expect(isBloodforgedModLine('{bloodforged}+15 to Spirit')).toBe(true);
+    expect(isVeiledModLine('{veiled}+25% to Fire and Chaos Resistances')).toBe(true);
     expect(corruptedEntries).toEqual([
       { text: '+1 to Level of all Skill Gems', isCrafted: false, isFractured: false, isEnchant: true },
       { text: '24% increased Cast Speed', isCrafted: false, isFractured: false, isMutated: true },
+      { text: '+15 to Spirit', isCrafted: false, isFractured: false, isBloodforged: true },
+      { text: '+25% to Fire and Chaos Resistances', isCrafted: false, isFractured: false, isVeiled: true },
     ]);
   });
 

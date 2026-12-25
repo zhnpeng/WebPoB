@@ -931,14 +931,15 @@ export function setPoe2SocketCount(item: Item, slot: string, count: number): Ite
   const extra = count - baseArtificerMax;
   const { jewelSocketCount } = getPoe2ItemSockets(item);
   const updated: CraftedCoreItem = {
-    ...item, craftState: undefined, corruptedImplicits: undefined, sockets: Array<string>(count).fill('S').join(' '), socketCount: count,
+    ...item, craftState: undefined, corruptedImplicits: undefined,
+    sockets: [...Array<string>(count).fill('S'), ...Array<string>(jewelSocketCount).fill('J')].join(' '), socketCount: count,
     ...(jewelSocketCount ? { jewelSocketCount } : {}),
     ...(extra > 0 ? { corrupted: true } : {}),
     ...(extra === 2 ? { doubleCorrupted: true } : {}),
   };
   // Retain range templates and import provenance when only the header changes.
   if (item.rawText && /^Implicits:/im.test(item.rawText)) {
-    const header = 'Sockets: ' + updated.sockets + ' J'.repeat(jewelSocketCount);
+    const header = 'Sockets: ' + updated.sockets;
     const text = item.rawText.replace(/^Sockets:.*\r?\n/gim, '').replace(/^(?:Rune|Implicits):/im, match => header + '\n' + match);
     updated.rawText = extra <= 0 ? text : text.replace(/^(?:Twice )?Corrupted\s*$/gim, '').trimEnd() +
       (updated.doubleCorrupted ? '\nTwice Corrupted' : '\nCorrupted');
@@ -1027,7 +1028,7 @@ function candidateForKeys(canonicalName: string, slotEntries: Record<string, Dat
   for (const key of candidateKeys) {
     const sub = slotEntries[key];
     if (!sub) continue;
-    const also = item.explicits.some(line => /as though it (?:was|were) also a/i.test(line));
+    const also = [...item.implicits, ...item.explicits].some(line => /as though it (?:was|were) also (?:a |an )?/i.test(line));
     const native = also && key !== slot.toLowerCase() ? slotEntries[slot.toLowerCase()] : undefined;
     const lines = Array.isArray(sub.lines) ? sub.lines.filter(Boolean) : [];
     const bonded = Array.isArray(sub.bonded) ? sub.bonded.filter(Boolean) : [];

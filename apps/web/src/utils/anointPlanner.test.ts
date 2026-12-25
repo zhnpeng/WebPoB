@@ -1,9 +1,25 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { createEmptyBuild, getTreeForGame, hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
-import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
+import { encodeBuildToPobCode, importBuildFromCode, parseItemText } from '@webpob/codec';
 import type { GameId, PassiveNode } from '@webpob/core';
-import { anointCandidates, anointReagents, applyAnointToItem, getCurrentAnointNotableName, isAnointRecipeAllowedForTree, loadAnointRecipes, matchesAnointSearch, rankAnointNotables, withAmuletAnoint, type AnointRecipes } from './anointPlanner';
+import {
+  anointCandidates,
+  anointReagents,
+  applyAnointToItem,
+  getCurrentAnointNotableName,
+  getCurrentAnointNotableNames,
+  getMaxAnointCount,
+  isAnointRecipeAllowedForTree,
+  isItemAnointable,
+  loadAnointRecipes,
+  matchesAnointSearch,
+  rankAnointNotables,
+  withAmuletAnoint,
+  withSlotAnoint,
+  type AnointRecipes,
+} from './anointPlanner';
+import type { CraftedCoreItem } from '@webpob/craft';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
@@ -112,5 +128,182 @@ describe('official anoint planner contract', () => {
     expect(await rankAnointNotables(build, nodes, 'dps', 'zh-CN')).toEqual([{ nodeId: 1, dpsPct: 20, ehpPct: 0 }, { nodeId: 2, dpsPct: 0, ehpPct: 50 }]);
     expect((await rankAnointNotables(build, nodes, 'ehp', 'zh-TW'))[0]!.nodeId).toBe(2);
     expect(getCurrentAnointNotableName(build.items[build.equipped.Amulet!]!)).toBe('Old Notable');
+  });
+
+  it('preserves corruptedImplicits, syncs modLines with {enchant}, and patches structured rawText (P1-1)', () => {
+    const source: CraftedCoreItem = {
+      id: 'corrupted-amulet',
+      name: 'Corrupted Amulet',
+      baseName: 'Gold Amulet',
+      rarity: 'RARE',
+      slotType: 'Amulet',
+      quality: 0,
+      corrupted: true,
+      corruptedImplicits: ['+10% to all Elemental Resistances'],
+      implicits: ['16% increased Rarity of Items found', '{enchant}+10% to all Elemental Resistances'],
+      explicits: ['+80 to maximum Life'],
+      modLines: [
+        { line: '16% increased Rarity of Items found', bucket: 'implicit' },
+        { line: '+10% to all Elemental Resistances', bucket: 'enchant' },
+        { line: '+80 to maximum Life', bucket: 'explicit' },
+      ],
+      rawText: [
+        'Rarity: RARE',
+        'Corrupted Amulet',
+        'Gold Amulet',
+        'Implicits: 2',
+        '16% increased Rarity of Items found',
+        '{enchant}+10% to all Elemental Resistances',
+        '+80 to maximum Life',
+        'Corrupted',
+      ].join('\n'),
+    };
+    const anointed = applyAnointToItem(source, 'Whispers of Doom');
+    expect(anointed.corruptedImplicits).toEqual(['+10% to all Elemental Resistances']);
+    expect(anointed.implicits).toEqual([
+      '16% increased Rarity of Items found',
+      '{enchant}+10% to all Elemental Resistances',
+      'Allocates Whispers of Doom',
+    ]);
+    expect(anointed.modLines).toEqual([
+      { line: '16% increased Rarity of Items found', bucket: 'implicit' },
+      { line: '+10% to all Elemental Resistances', bucket: 'enchant' },
+      { line: 'Allocates Whispers of Doom', bucket: 'enchant' },
+      { line: '+80 to maximum Life', bucket: 'explicit' },
+    ]);
+    expect(anointed.rawText).toContain('Implicits: 3');
+    expect(anointed.rawText).toContain('{enchant}Allocates Whispers of Doom');
+
+    // Replacing anoint updates rawText and modLines in lockstep without dropping corruptedImplicits
+    const replaced = applyAnointToItem(anointed, 'Charisma');
+    expect(replaced.corruptedImplicits).toEqual(['+10% to all Elemental Resistances']);
+    expect(replaced.rawText).toContain('{enchant}Allocates Charisma');
+    expect(replaced.rawText).not.toContain('Whispers of Doom');
+    expect(replaced.modLines?.filter((ml) => ml.bucket === 'enchant').map((ml) => ml.line)).toEqual([
+      '+10% to all Elemental Resistances',
+      'Allocates Charisma',
+    ]);
+  });
+
+  it('supports up to 4 multi-anoints on Stranglegasp and slot-specific replace/remove without wiping prior anoints (P1-1)', () => {
+    const stranglegasp: CraftedCoreItem = {
+      id: 'stranglegasp',
+      name: 'Stranglegasp',
+      baseName: 'Onyx Amulet',
+      rarity: 'UNIQUE',
+      slotType: 'Amulet',
+      quality: 0,
+      implicits: ['+13 to all Attributes'],
+      explicits: ['Can have 3 additional Enchantment Modifiers'],
+    };
+    expect(getMaxAnointCount(stranglegasp)).toBe(4);
+    let item = applyAnointToItem(stranglegasp, 'Charisma');
+    item = applyAnointToItem(item, 'Sovereignty');
+    item = applyAnointToItem(item, 'Influence');
+    item = applyAnointToItem(item, 'Whispers of Doom');
+    expect(getCurrentAnointNotableNames(item)).toEqual([
+      'Charisma',
+      'Sovereignty',
+      'Influence',
+      'Whispers of Doom',
+    ]);
+    expect(item.modLines?.filter((ml) => ml.bucket === 'enchant').map((ml) => ml.line)).toEqual([
+      'Allocates Charisma',
+      'Allocates Sovereignty',
+      'Allocates Influence',
+      'Allocates Whispers of Doom',
+    ]);
+
+    // Replace slot 1 specifically without touching slots 0, 2, 3
+    item = applyAnointToItem(item, 'Champion of the Cause', { slotIndex: 1 });
+    expect(getCurrentAnointNotableNames(item)).toEqual([
+      'Charisma',
+      'Champion of the Cause',
+      'Influence',
+      'Whispers of Doom',
+    ]);
+
+    // Remove slot 2 specifically without wiping the remaining 3 anoints
+    item = applyAnointToItem(item, null, { slotIndex: 2 });
+    expect(getCurrentAnointNotableNames(item)).toEqual([
+      'Charisma',
+      'Champion of the Cause',
+      'Whispers of Doom',
+    ]);
+  });
+
+  it('enables anointing PoE 1 Blight Uniques in Helmet/Body/Gloves/Boots slots via isItemAnointable and withSlotAnoint (P1-1)', () => {
+    const blightCases = [
+      { slot: 'Boots' as const, name: 'The Stampede', baseName: 'Assassin\'s Boots', explicits: ['This item can be anointed by Cassia'], max: 1 },
+      { slot: 'Body Armour' as const, name: 'Sporeguard', baseName: 'Saint\'s Hauberk', explicits: ['This item can be anointed by Cassia'], max: 1 },
+      { slot: 'Gloves' as const, name: 'Breathstealer', baseName: 'Hydrascale Gauntlets', explicits: ['This item can be anointed by Cassia'], max: 1 },
+      { slot: 'Helmet' as const, name: 'Cowl of the Ceraunophile', baseName: 'Solaris Circlet', explicits: ['Can have a second Enchantment Modifier', 'This item can be anointed by Cassia'], max: 2 },
+      { slot: 'Helmet' as const, name: 'Cowl of the Cryophile', baseName: 'Silken Hood', explicits: ['Can have a second Enchantment Modifier', 'This item can be anointed by Cassia'], max: 2 },
+      { slot: 'Helmet' as const, name: 'Cowl of the Thermophile', baseName: 'Ezomyte Burgonet', explicits: ['Can have a second Enchantment Modifier', 'This item can be anointed by Cassia'], max: 2 },
+      { slot: 'Boots' as const, name: 'Custom Blight Boots', baseName: 'Sorcerer Boots', explicits: ['Can have 1 additional Anointed modifier'], max: 1 },
+    ];
+    for (const tc of blightCases) {
+      const build = createEmptyBuild('poe1');
+      const item = {
+        id: tc.name,
+        name: tc.name,
+        baseName: tc.baseName,
+        rarity: 'UNIQUE' as const,
+        slotType: tc.slot,
+        quality: 20,
+        implicits: [],
+        explicits: tc.explicits,
+      };
+      build.items[item.id] = item;
+      build.equipped[tc.slot] = item.id;
+      expect(isItemAnointable(item, tc.slot, 'poe1'), tc.name).toBe(true);
+      expect(isItemAnointable(item, tc.slot, 'poe2'), tc.name).toBe(false);
+      expect(getMaxAnointCount(item), tc.name).toBe(tc.max);
+      const updated = withSlotAnoint(build, tc.slot, 'Beef');
+      expect(getCurrentAnointNotableName(updated.items[item.id])).toBe('Beef');
+    }
+    const ordinaryBoots = {
+      id: 'ord',
+      name: 'Ordinary Boots',
+      baseName: 'Sorcerer Boots',
+      rarity: 'RARE' as const,
+      slotType: 'Boots' as const,
+      quality: 20,
+      implicits: [],
+      explicits: ['30% increased Movement Speed'],
+    };
+    expect(isItemAnointable(ordinaryBoots, 'Boots', 'poe1')).toBe(false);
+  });
+
+  it('never inflates Implicits header count in structured rawText when Rune headers live above Implicits (P1-6)', () => {
+    const corona: CraftedCoreItem = {
+      id: 'corona-amulet',
+      name: 'Crafted Corona Amulet',
+      baseName: 'Corona Amulet',
+      rarity: 'RARE',
+      slotType: 'Amulet',
+      quality: 0,
+      implicits: [
+        'Has 1 Augment Socket (as though it was a Helmet)',
+        '+16% to Armour (Iron Rune)',
+      ],
+      explicits: ['+50 to maximum Life'],
+      rawText: [
+        'Rarity: RARE',
+        'Crafted Corona Amulet',
+        'Corona Amulet',
+        'Sockets: S',
+        'Rune: Iron Rune',
+        'Implicits: 1',
+        'Has 1 Augment Socket (as though it was a Helmet)',
+        '+50 to maximum Life',
+      ].join('\n'),
+    };
+    const anointed = applyAnointToItem(corona, 'Jack of all Trades');
+    expect(anointed.rawText).toContain('Implicits: 2');
+    expect(anointed.rawText).not.toContain('Implicits: 3');
+    const reparsed = parseItemText(anointed.rawText!, 'reparsed', 'poe2')!;
+    expect(reparsed.explicits).toContain('+50 to maximum Life');
+    expect(reparsed.implicits.some((l) => /Allocates Jack of all Trades/i.test(l))).toBe(true);
   });
 });

@@ -29,14 +29,17 @@ import {
 import { localizeStatLine, normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
 import {
   buildBaseTierRankMap,
+  parseBaseImplicitLines,
   parseImplicitAffixBonuses,
+  resolveDesecrationTargetGroup,
   resolveEssenceModIdForItem,
   resolvePrimaryModPool,
 } from './poolResolver.js';
 import { applyRollsToTemplateLines, instantiateRolledMod, makeAffixUid, stripPoe2Markup } from './rolls.js';
 import { cultivatedModifiers, cultivationSlots, isCultivatedLine, resolveUniqueVariant, uniqueVariantOptions } from './poe2/cultivation.js';
 import { convertsSockets, effectiveUniqueMod, hasUniqueRange, inferRolls, MAX_SOCKETS, normalizeCraftSockets, standardSocketMax, statShape, uniqueMods } from './poe2/uniqueCraft.js';
-import type { CraftDataContext, CraftedAffixInstance, CraftingItemState } from './types.js';
+import { hasCatalystAllowMod } from './operations.js';
+import type { CraftDataContext, CraftedAffixInstance, CraftingItemState, UniqueModProvenance } from './types.js';
 
 /** Optional bridge metadata keeps compound rolls and pending crafting state lossless.
  * Core consumers continue using the ordinary Item lines and corruption flag. */
@@ -160,16 +163,22 @@ export function createBlankCraftingItem(
 ): CraftingItemState {
   const base = ctx.bases[baseName];
   const itemClass = base?.itemClass ?? base?.itemType ?? 'Body Armour';
-  const implicits = base?.implicit
-    ? base.implicit.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-    : [];
+  const implicits = parseBaseImplicitLines(base?.implicit);
   const { prefixBonus, suffixBonus } = parseImplicitAffixBonuses(implicits);
   const reqLevel = base?.req?.level ?? 1;
   const defaultIlvl = Math.max(opts?.itemLevel ?? 82, reqLevel);
-  const socketLimit = standardSocketMax(baseName, itemClass, base);
+  const socketLimit = standardSocketMax(baseName, itemClass, base, implicits);
   const tags = new Set(base?.tags ?? base?.craftTags ?? []);
-  const subType = base?.subType ?? (tags.has('str_int_shield') ? 'Armour/Energy Shield'
-    : tags.has('str_dex_shield') ? 'Armour/Evasion' : tags.has('dex_shield') ? 'Evasion' : tags.has('str_shield') ? 'Armour' : undefined);
+  const subType = base?.subType ?? (
+    tags.has('str_dex_int_armour') ? 'Armour/Evasion/Energy Shield'
+    : tags.has('str_int_shield') || tags.has('str_int_armour') ? 'Armour/Energy Shield'
+    : tags.has('str_dex_shield') || tags.has('str_dex_armour') ? 'Armour/Evasion'
+    : tags.has('dex_int_armour') ? 'Evasion/Energy Shield'
+    : tags.has('dex_shield') || tags.has('dex_armour') ? 'Evasion'
+    : tags.has('str_shield') || tags.has('str_armour') ? 'Armour'
+    : tags.has('int_armour') ? 'Energy Shield'
+    : undefined
+  );
 
   return {
     id: `craft_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -287,12 +296,13 @@ function scaleStatLineByCatalyst(line: string, mult: number): string {
 }
 
 function resolveCatalystMatchTags(
-  state: Pick<CraftingItemState, 'rarity' | 'catalystId' | 'catalystTag' | 'catalystQuality' | 'itemClass'>,
+  state: Pick<CraftingItemState, 'rarity' | 'catalystId' | 'catalystTag' | 'catalystQuality' | 'itemClass'> &
+    Partial<Pick<CraftingItemState, 'implicits' | 'uniqueImplicits' | 'uniqueExplicits' | 'prefixes' | 'suffixes'>>,
   ctx?: CraftDataContext,
 ): { matchTags: readonly string[]; mult: number } {
   if (!state.catalystQuality || state.catalystQuality <= 0) return { matchTags: [], mult: 1 };
   const isJewel = state.itemClass === 'Jewel';
-  const isJewellery = state.itemClass === 'Amulet' || state.itemClass === 'Ring';
+  const isJewellery = state.itemClass === 'Amulet' || state.itemClass === 'Ring' || hasCatalystAllowMod(state);
   if (state.rarity !== 'UNIQUE' && !isJewel && !isJewellery) return { matchTags: [], mult: 1 };
   const metaCats = ctx?.meta.catalysts ?? getCraftMetaForGame('poe2')?.catalysts ?? [];
   if (state.catalystId) {
@@ -509,6 +519,15 @@ export function importCoreItemToCrafting(
     const inherent = entry?.sk?.match(/S/g)?.length ?? 0;
     if (inherent) blank.socketLimit = blank.baseSocketMax = Math.min(MAX_SOCKETS, inherent);
   }
+  const allSocketLines = [
+    ...(item.implicits.length ? item.implicits : item.rarity === 'UNIQUE' && entry?.i?.length ? entry.i : blank.implicits),
+    ...(item.explicits.length ? item.explicits : item.rarity === 'UNIQUE' && entry?.e?.length ? entry.e : []),
+  ];
+  const modSocketLimit = standardSocketMax(baseName, blank.itemClass, ctx.bases[baseName], allSocketLines);
+  blank.socketLimit = blank.baseSocketMax = Math.min(
+    MAX_SOCKETS,
+    Math.max(blank.baseSocketMax ?? blank.socketLimit, modSocketLimit),
+  );
   if (baseTypeId) blank.baseTypeId = baseTypeId;
   // Editors can update just the layout or just the counters. Prefer the changed representation.
   const layoutChanged = original && original.sockets !== item.sockets;
@@ -568,7 +587,12 @@ export function importCoreItemToCrafting(
       }
       return aliases.has(lower) || aliases.has(canonLower) || aliases.has(tradLower);
     };
-    const eligible = (blank.rarity === 'UNIQUE' || isJewel || isJewellery) && (!isRefinedName || isJewel);
+    const allowsCatalyst =
+      isJewellery ||
+      [...blank.implicits, ...(item.implicits ?? []), ...(item.explicits ?? [])].some((line) =>
+        /Catalysts can be applied/i.test(line),
+      );
+    const eligible = (blank.rarity === 'UNIQUE' || isJewel || allowsCatalyst) && (!isRefinedName || isJewel);
     const matchedCat = eligible && ctx.meta.catalysts.find(
       c => (c.targetCategory === 'jewel') === isJewel && matchesExactCatalystAlias(c),
     );
@@ -581,22 +605,27 @@ export function importCoreItemToCrafting(
   if (extended.sanctified) blank.sanctified = true;
   const enchants: string[] = [];
   const native: string[] = [];
-  const explicit: string[] = [];
+  const explicitEntries: Array<{ raw: string; meta?: ItemModLine }> = [];
   const structured = item.modLines?.slice() ?? [];
-  for (const [lines, target] of [[item.implicits, native], [item.explicits, explicit]] as const) {
+  for (const [isExplicitBucket, lines] of [[false, item.implicits], [true, item.explicits]] as const) {
     for (const raw of lines) {
       const line = stripItemModTags(raw);
-      const index = structured.findIndex(m => stripItemModTags(m.line) === line);
+      let index = structured.findIndex(
+        (m) => stripItemModTags(m.line) === line && (m.bucket === 'explicit') === isExplicitBucket,
+      );
+      if (index < 0) index = structured.findIndex((m) => stripItemModTags(m.line) === line);
       const meta = index >= 0 ? structured.splice(index, 1)[0] : undefined;
       if (blank.runes.length && (/\{rune\}/i.test(raw) || meta?.bucket === 'rune')) continue;
       const allocation = line.match(/^Allocates\s+(.+)$/i);
-      if (allocation && (target === native || meta?.bucket === 'enchant')) {
+      if (allocation && (!isExplicitBucket || meta?.bucket === 'enchant')) {
         const en = allocation[1]!.trim();
         blank.anoint = { passiveId: en, en, zh: en, zhTw: en };
       } else if (/\{enchant\}/i.test(raw) || meta?.bucket === 'enchant') enchants.push(line);
-      else target.push(raw);
+      else if (isExplicitBucket) explicitEntries.push({ raw, meta });
+      else native.push(raw);
     }
   }
+  const explicit = explicitEntries.map((entry) => entry.raw);
   if (item.implicits.length || saved) {
     blank.implicits = native.map(stripItemModTags);
     const bonuses = parseImplicitAffixBonuses(blank.implicits);
@@ -652,6 +681,23 @@ export function importCoreItemToCrafting(
   const pool = resolvePrimaryModPool(blank.itemClass, baseTagList);
   const baseTags = new Set<string>(baseTagList);
   baseTags.add('default');
+  if (blank.runes.some((r) => /Thrud's Might/i.test(r))) baseTags.add('destruction');
+  if (blank.implicits.some((imp) => /Can roll Ring Modifiers/i.test(imp))) baseTags.add('ring');
+  const desGroup = resolveDesecrationTargetGroup(blank.itemClass);
+  const desecrationTags = new Set<string>(baseTags);
+  if (blank.itemClass === 'One Hand Sword' || blank.itemClass === 'Two Hand Sword') {
+    desecrationTags.add('sword');
+    desecrationTags.add(blank.itemClass === 'One Hand Sword' ? 'one_hand_weapon' : 'two_hand_weapon');
+  }
+  if (blank.itemClass === 'TrapTool') desecrationTags.add('trap');
+  if (desGroup === 'weapon' || desGroup === 'accessory') {
+    desecrationTags.add('amanamu_mod');
+    desecrationTags.add('ulaman_mod');
+    desecrationTags.add('kurgal_mod');
+  }
+  if (desGroup === 'accessory') {
+    desecrationTags.add('breach_desecration');
+  }
   const tierRankMap = buildBaseTierRankMap(pool, baseTags, ctx);
   const essenceEligibleIds = new Set<string>();
   for (const ess of ctx.essences) {
@@ -661,8 +707,10 @@ export function importCoreItemToCrafting(
   const eligibleBaseMods = ctx.mods.filter(
     (m) =>
       essenceEligibleIds.has(m.id) ||
-      ((modBelongsToPool(m, pool) || ['desecrated', 'alloy', 'bloodforged'].includes(m.p)) &&
-        evaluateModSpawnTag(m, baseTags).canSpawn),
+      (m.p === 'desecrated'
+        ? evaluateModSpawnTag(m, desecrationTags).canSpawn
+        : (modBelongsToPool(m, pool) || m.p === 'alloy' || m.p === 'bloodforged') &&
+          evaluateModSpawnTag(m, baseTags).canSpawn),
   );
   const naturalBaseMods = eligibleBaseMods.filter((m) => modBelongsToPool(m, pool) && evaluateModSpawnTag(m, baseTags).canSpawn);
   const essenceAndAlloyMods = eligibleBaseMods.filter((m) => essenceEligibleIds.has(m.id) || m.p === 'alloy');
@@ -673,16 +721,67 @@ export function importCoreItemToCrafting(
     ...eligibleBaseMods.filter((m) => !naturalBaseMods.includes(m)),
   ];
 
-  const parsedExplicits = explicit
-    .map((rawExp) => {
-      const isFractured = isFracturedModLine(rawExp);
-      const isCrafted = isCraftedModLine(rawExp);
-      const isDesecrated = isDesecratedModLine(rawExp);
-      const isBloodforged = /\{bloodforged\}/i.test(rawExp);
-      const markId = rawExp.match(/\{forgemark:([^}]+)\}/i)?.[1];
-      const mark = ctx.meta.marks?.find((m) => m.id === markId);
-      const markedSide = rawExp.match(/\{forgemarkside:([PS])\}/)?.[1] as 'P' | 'S' | undefined;
+  const rawExplicitLines: string[] = [];
+  if (item.rawText) {
+    const rawLines = item.rawText.replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+    const impIdx = rawLines.findIndex((l) => /^Implicits\s*[:：]\s*\d+$/i.test(l));
+    if (impIdx >= 0) {
+      const impCount = Number(rawLines[impIdx]!.match(/(\d+)$/)?.[1] ?? 0);
+      rawExplicitLines.push(...rawLines.slice(impIdx + 1 + impCount));
+    } else {
+      rawExplicitLines.push(...rawLines);
+    }
+  }
+  const consumeRawExplicitFallback = (cleanEn: string): string | undefined => {
+    const targetLower = cleanEn.toLowerCase();
+    const idx = rawExplicitLines.findIndex((rawLine) => {
+      const stripped = normalizeStatLineToEn(
+        stripItemModTags(rawLine).replace(
+          /\s*[（(]\s*(?:fractured|crafted|desecrated|mutated|bloodforged|implicit|enchant|rune)\s*[）)]/gi,
+          '',
+        ),
+        'poe2',
+      );
+      return stripped.toLowerCase() === targetLower;
+    });
+    if (idx >= 0) return rawExplicitLines.splice(idx, 1)[0];
+    const shape = statShape(cleanEn);
+    const shapeIdx = rawExplicitLines.findIndex(
+      (rawLine) =>
+        /\{(?:bloodforged|forgemark:|forgemarkside:|fractured|desecrated|crafted)\b/i.test(rawLine) &&
+        statShape(rawLine) === shape,
+    );
+    return shapeIdx >= 0 ? rawExplicitLines.splice(shapeIdx, 1)[0] : undefined;
+  };
+
+  const parsedExplicits = explicitEntries
+    .map(({ raw: rawExp, meta }) => {
       const cleanEn = normalizeStatLineToEn(stripItemModTags(rawExp), 'poe2');
+      const rawFallback = cleanEn ? consumeRawExplicitFallback(cleanEn) : undefined;
+      const isFractured =
+        isFracturedModLine(rawExp) ||
+        Boolean(meta?.fractured) ||
+        (!meta && Boolean(rawFallback && isFracturedModLine(rawFallback)));
+      const isCrafted =
+        isCraftedModLine(rawExp) ||
+        Boolean(meta?.crafted) ||
+        (!meta && Boolean(rawFallback && isCraftedModLine(rawFallback)));
+      const isDesecrated =
+        isDesecratedModLine(rawExp) ||
+        Boolean(meta?.desecrated) ||
+        (!meta && Boolean(rawFallback && isDesecratedModLine(rawFallback)));
+      const isBloodforged =
+        /\{bloodforged\}/i.test(rawExp) ||
+        Boolean(rawFallback && /\{bloodforged\}/i.test(rawFallback)) ||
+        Boolean(meta?.modTags?.some((t) => /^conquerors_.*_mod$/i.test(t)));
+      const markId =
+        rawExp.match(/\{forgemark:([^}]+)\}/i)?.[1] ??
+        rawFallback?.match(/\{forgemark:([^}]+)\}/i)?.[1];
+      const mark = ctx.meta.marks?.find((m) => m.id === markId);
+      const markedSide = (
+        rawExp.match(/\{forgemarkside:([PS])\}/)?.[1] ??
+        rawFallback?.match(/\{forgemarkside:([PS])\}/)?.[1]
+      ) as 'P' | 'S' | undefined;
       return { rawExp, cleanEn, isFractured, isCrafted, isDesecrated, isBloodforged, mark, markedSide };
     })
     .filter((entry) => Boolean(entry.cleanEn));
@@ -745,7 +844,10 @@ export function importCoreItemToCrafting(
       explicitRolls: matchedRolls,
     });
     if (modBelongsToPool(mod, pool)) inst.pool = pool;
-    if (firstEntry.isBloodforged) inst.isBloodforged = true;
+    if (firstEntry.isBloodforged || mod.p === 'bloodforged') {
+      inst.isBloodforged = true;
+      inst.pool = 'bloodforged';
+    }
     const mark = firstEntry.mark;
     if (mark) inst.forgemark = { markId: mark.id, kind: mark.kind, minLevel: mark.minLevel, bloodforgedFaction: mark.bloodforgedFaction };
     if (side === 'P') blank.prefixes.push(inst);
@@ -775,7 +877,10 @@ export function importCoreItemToCrafting(
         explicitRolls: matched.rolls,
       });
       if (modBelongsToPool(matched.mod, pool)) inst.pool = pool;
-      if (isBloodforged) inst.isBloodforged = true;
+      if (isBloodforged || matched.mod.p === 'bloodforged') {
+        inst.isBloodforged = true;
+        inst.pool = 'bloodforged';
+      }
       if (mark) inst.forgemark = { markId: mark.id, kind: mark.kind, minLevel: mark.minLevel, bloodforgedFaction: mark.bloodforgedFaction };
       if (side === 'P') blank.prefixes.push(inst);
       else blank.suffixes.push(inst);
@@ -844,9 +949,14 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
   const modLines: ItemModLine[] = [];
   const { matchTags: exportCatTags, mult: exportCatMult } = resolveCatalystMatchTags(state);
   let native = state.implicits;
+  const hasExportCatalyst = Boolean(!state.destroyed && state.catalystTag && (exportCatTags.length > 0 || state.catalystQuality === 0));
   if (state.rarity === 'UNIQUE' && !state.destroyed) {
-    const cat = { matchTags: exportCatTags, mult: exportCatMult, name: state.catalystTag,
-      quality: state.catalystTag ? state.catalystQuality : undefined };
+    const cat = {
+      matchTags: exportCatTags,
+      mult: exportCatMult,
+      name: hasExportCatalyst ? state.catalystTag : undefined,
+      quality: hasExportCatalyst ? state.catalystQuality : undefined,
+    };
     const implicitMods = state.uniqueImplicits?.map(m => effectiveUniqueMod(m, 'implicit', cat));
     const explicitMods = state.uniqueExplicits?.map(m => effectiveUniqueMod(m, 'explicit', cat)) ?? [];
     native = implicitMods?.map(m => m.line) ?? native;
@@ -947,7 +1057,7 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
           ...(state.anoint
             ? native.filter((line) => !/^Allocates\s+/i.test(stripItemModTags(line)))
             : native),
-          ...(state.anoint ? [`Allocates ${state.anoint.en}`] : []),
+          ...(state.anoint ? [`{enchant}Allocates ${state.anoint.en}`] : []),
           ...(state.corruptedImplicits ?? []).map(line => `{enchant}${stripItemModTags(line)}`),
         ],
     ...(!state.destroyed && state.corruptedImplicits ? { corruptedImplicits: [...state.corruptedImplicits] } : {}),
@@ -964,7 +1074,12 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     item.levelReq = props?.levelReq ?? base?.req?.level ?? base?.requirements?.level ?? maxLevelReq;
     if (base?.weapon) item.weaponStats = { ...base.weapon };
     if (base?.armour) item.armourStats = { ...base.armour };
-    if (state.uniqueExplicits?.some(isCultivatedLine)) item.rawText = formatItemToPobText(item, 'poe2');
+    if (
+      state.uniqueExplicits?.some(isCultivatedLine) ||
+      modLines.some((m) => m.corruptedRange !== undefined || Boolean((m as UniqueModProvenance).corruptionSource))
+    ) {
+      item.rawText = formatItemToPobText(item, 'poe2');
+    }
   }
   if (state.baseName.startsWith('Time-Lost ') || base?.tags?.includes('radius_jewel') || base?.craftTags?.includes('radius_jewel')) {
     // Seed the header even when a source tag such as {fractured} precedes the upgrade.

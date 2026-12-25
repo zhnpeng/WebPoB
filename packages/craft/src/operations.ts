@@ -1,7 +1,7 @@
 import { evaluateModSpawnTag, modBelongsToPool, type CompactUniqueEntry, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
 import { createUniqueCraftingItem } from './itemBridge.js';
 import { applyCultivation, cultivationBaseline, cultivationPlan, isCultivatedLine, variantForMutation } from './poe2/cultivation.js';
-import { artificerLimit, augmentCapacity, rerollUnique, scaleUnique, standardSocketMax } from './poe2/uniqueCraft.js';
+import { artificerLimit, augmentCapacity, normalizeCraftSockets, rerollUnique, scaleUnique, standardSocketMax } from './poe2/uniqueCraft.js';
 import { toTraditionalZh } from '@webpob/i18n';
 import { applyEndgameAction, baseQualityCap, isEndgameAction, validateEndgameAction } from './endgameOps.js';
 import {
@@ -10,6 +10,7 @@ import {
   computePoolProbabilities,
   getAffixCapacities,
   getActiveItemTags,
+  parseBaseImplicitLines,
   parseImplicitAffixBonuses,
   getExistingModCategoryTags,
   getExistingModGroups,
@@ -162,7 +163,28 @@ export function resolveEssenceConcreteMod(
   if (rawMod.id.startsWith('EssenceDisplayDefences') && !rawMod.id.endsWith('Amulet')) {
     const rangeMatch = rawMod.s[0]?.match(/\((\d+-\d+)\)/);
     const rangeToken = rangeMatch ? `(${rangeMatch[1]})` : '(50-60)';
-    const st = state.subType ?? baseEntry?.subType ?? 'Armour';
+    const tagSet = new Set<string>(baseTags ?? []);
+    const inferredSubType =
+      state.subType ??
+      baseEntry?.subType ??
+      (tagSet.has('str_dex_int_armour') ? 'Armour/Evasion/Energy Shield'
+        : tagSet.has('str_dex_armour') || tagSet.has('str_dex_shield') ? 'Armour/Evasion'
+        : tagSet.has('str_int_armour') || tagSet.has('str_int_shield') ? 'Armour/Energy Shield'
+        : tagSet.has('dex_int_armour') ? 'Evasion/Energy Shield'
+        : tagSet.has('str_armour') || tagSet.has('str_shield') ? 'Armour'
+        : tagSet.has('dex_armour') || tagSet.has('dex_shield') || tagSet.has('buckler') ? 'Evasion'
+        : tagSet.has('int_armour') || state.itemClass === 'Focus' ? 'Energy Shield'
+        : undefined);
+    if (!inferredSubType) return null;
+    if (inferredSubType === 'Armour/Evasion/Energy Shield') {
+      const concreteTri = ctx.mods.find(
+        (m) =>
+          m.p === 'item' &&
+          m.g === 'LocalArmourAndEvasionAndEnergyShield' &&
+          m.s[0]?.includes(rangeToken),
+      );
+      if (concreteTri) return { mod: concreteTri, side: 'P' };
+    }
     const defMap: Record<string, { group: string; en: string; zh: string; tw: string }> = {
       Armour: {
         group: 'LocalPhysicalDamageReductionRatingPercent',
@@ -200,13 +222,15 @@ export function resolveEssenceConcreteMod(
         zh: `该装备的闪避与能量护盾提高 ${rangeToken}%`,
         tw: `該裝備的閃避與能量護盾增加 ${rangeToken}%`,
       },
+      'Armour/Evasion/Energy Shield': {
+        group: 'LocalArmourAndEvasionAndEnergyShield',
+        en: `${rangeToken}% increased Armour, Evasion and Energy Shield`,
+        zh: `该装备的护甲、闪避与能量护盾提高 ${rangeToken}%`,
+        tw: `該裝備的護甲、閃避與能量護盾增加 ${rangeToken}%`,
+      },
     };
-    const resolved = defMap[st] ?? {
-      group: 'EssenceDisplayDefences',
-      en: `${rangeToken}% increased Armour, Evasion and Energy Shield`,
-      zh: `该装备的护甲、闪避与能量护盾提高 ${rangeToken}%`,
-      tw: `該裝備的護甲、閃避與能量護盾增加 ${rangeToken}%`,
-    };
+    const resolved = defMap[inferredSubType];
+    if (!resolved) return null;
     return {
       mod: {
         ...rawMod,
@@ -281,13 +305,79 @@ function hasReplacementMark(affix: CraftedAffixInstance): boolean {
   return Boolean(affix.forgemark && affix.forgemark.kind !== 'upgrading_forgemark');
 }
 
+function isMagicMaxItemClass(itemClass: string): boolean {
+  const pool = resolvePrimaryModPool(itemClass);
+  return pool === 'flask' || pool === 'charm';
+}
+
+export function hasCatalystAllowMod(
+  state: Partial<Pick<CraftingItemState, 'implicits' | 'uniqueImplicits' | 'uniqueExplicits' | 'prefixes' | 'suffixes'>>,
+): boolean {
+  const lines = [
+    ...(state.implicits ?? []),
+    ...(state.uniqueImplicits?.map((m) => m.line) ?? []),
+    ...(state.uniqueExplicits?.map((m) => m.line) ?? []),
+    ...(state.prefixes?.filter((a) => !hasReplacementMark(a)).flatMap((a) => a.enLines) ?? []),
+    ...(state.suffixes?.filter((a) => !hasReplacementMark(a)).flatMap((a) => a.enLines) ?? []),
+  ];
+  return lines.some((line) => /Catalysts can be applied/i.test(line));
+}
+
 export function getCatalystMaxQuality(state: CraftingItemState): number {
-  if (state.rarity === 'UNIQUE') return state.baseName === 'Breach Ring' ? 40 : 20;
-  const grantsQuality = (line: string) => /Maximum Quality/i.test(line);
-  const implicits = state.implicits.filter(grantsQuality).length;
-  const explicits = [...state.prefixes, ...state.suffixes].filter((a) =>
-    !hasReplacementMark(a) && (a.group === 'LocalMaximumQuality' || a.enLines.some(grantsQuality))).length;
-  return 20 + 20 * (implicits + explicits);
+  let bonus = 0;
+  let fixedCap = 0;
+  let foundExplicitQualityMod = false;
+
+  const inspectLine = (line: string): boolean => {
+    const fixedMatch = line.match(/Maximum Quality is (\d+)%/i);
+    if (fixedMatch) {
+      fixedCap = Math.max(fixedCap, Number(fixedMatch[1]));
+      foundExplicitQualityMod = true;
+      return true;
+    }
+    const plusMatch = line.match(/\+(\d+)% to Maximum Quality/i);
+    if (plusMatch) {
+      bonus += Number(plusMatch[1]);
+      foundExplicitQualityMod = true;
+      return true;
+    }
+    if (/Maximum Quality/i.test(line)) {
+      bonus += 20;
+      foundExplicitQualityMod = true;
+      return true;
+    }
+    return false;
+  };
+
+  if (state.rarity === 'UNIQUE') {
+    const lines = [
+      ...(state.uniqueImplicits ? state.uniqueImplicits.map((m) => m.line) : state.implicits),
+      ...(state.uniqueExplicits?.map((m) => m.line) ?? []),
+    ];
+    for (const line of lines) inspectLine(line);
+    if (!foundExplicitQualityMod) {
+      if (state.baseName === 'Refined Breach Ring') return 45;
+      if (state.baseName === 'Breach Ring') return 40;
+      return 20;
+    }
+    return Math.max(20 + bonus, fixedCap);
+  }
+
+  for (const imp of state.implicits) inspectLine(imp);
+  for (const affix of [...state.prefixes, ...state.suffixes]) {
+    if (hasReplacementMark(affix)) continue;
+    let matchedLine = false;
+    for (const line of affix.enLines) {
+      if (inspectLine(line)) {
+        matchedLine = true;
+        break;
+      }
+    }
+    if (!matchedLine && affix.group === 'LocalMaximumQuality') {
+      bonus += 20;
+    }
+  }
+  return Math.max(20 + bonus, fixedCap);
 }
 
 function getRemovableAffixes(
@@ -564,6 +654,32 @@ export function validateCraftAction(
   activeOmenIds: readonly string[],
   ctx: CraftDataContext,
 ): CraftValidationResult {
+  const result = validateCraftActionCore(state, action, activeOmenIds, ctx);
+  if (result.valid && result.consumedOmenIds.length > 1) {
+    const seenGroups = new Set<string>();
+    for (const omenId of result.consumedOmenIds) {
+      const group = ctx.meta.omens.find((o) => o.id === omenId)?.exclusiveGroup;
+      if (!group) continue;
+      if (seenGroups.has(group)) {
+        return failValidation(
+          'conflicting_omens',
+          'Conflicting Omens in the same exclusive group cannot be applied together.',
+          '同一互斥组的预兆无法同时生效。',
+          '同一互斥組的預兆無法同時生效。',
+        );
+      }
+      seenGroups.add(group);
+    }
+  }
+  return result;
+}
+
+function validateCraftActionCore(
+  state: CraftingItemState,
+  action: CraftActionPayload,
+  activeOmenIds: readonly string[],
+  ctx: CraftDataContext,
+): CraftValidationResult {
   const isReveal = action.kind === 'reveal' || action.kind === 'reroll_reveal' || action.kind === 'pick_reveal';
   if (state.destroyed) return failValidation('destroyed', 'Destroyed items cannot be modified.', '已摧毁的物品无法修改。', '已摧毀的物品無法修改。');
   const valid = { valid: true, consumedOmenIds: [] };
@@ -649,9 +765,12 @@ export function validateCraftAction(
   if (action.kind === 'catalyst') {
     const cat = ctx.meta.catalysts.find((c) => c.id === action.id);
     if (!cat) return failValidation('unknown_catalyst', 'Unknown Catalyst.', '未知的催化剂。', '未知的催化劑。');
-    if (cat.targetCategory === 'jewel' ? state.itemClass !== 'Jewel' : !['Ring', 'Amulet'].includes(state.itemClass)
-      && !(state.rarity === 'UNIQUE' && state.itemClass !== 'Jewel' &&
-        [...state.uniqueImplicits ?? [], ...state.uniqueExplicits ?? []].some(m => m.modTags?.length))) {
+    if (cat.targetCategory === 'jewel'
+      ? state.itemClass !== 'Jewel'
+      : !['Ring', 'Amulet'].includes(state.itemClass) &&
+        !hasCatalystAllowMod(state) &&
+        !(state.rarity === 'UNIQUE' && state.itemClass !== 'Jewel' &&
+          [...state.uniqueImplicits ?? [], ...state.uniqueExplicits ?? []].some(m => m.modTags?.length))) {
       return failValidation('catalyst_target', 'This Catalyst does not support this item class.', '该催化剂不适用于此物品分类。', '該催化劑不適用於此物品分類。');
     }
     const maxCap = getCatalystMaxQuality(state);
@@ -860,6 +979,9 @@ export function validateCraftAction(
       return { valid: true, consumedOmenIds: [] };
     }
     case 'regal': {
+      if (isMagicMaxItemClass(state.itemClass)) {
+        return failValidation('magic_max_class', 'Flasks and Charms cannot be upgraded to Rare.', '药剂与护符最高仅能为魔法稀有度，无法使用富豪石升级为稀有。', '藥劑與護符最高僅能為魔法稀有度，無法使用富豪石升級為稀有。');
+      }
       if (state.rarity !== 'MAGIC') {
         return failValidation('magic_only', 'Can only be used on Magic items.', '只能用于魔法（蓝装）物品。', '只能用於魔法（藍裝）物品。');
       }
@@ -877,6 +999,9 @@ export function validateCraftAction(
       return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
     }
     case 'exalt': {
+      if (isMagicMaxItemClass(state.itemClass)) {
+        return failValidation('magic_max_class', 'Flasks and Charms cannot be Rare and do not support Exalted Orbs.', '药剂与护符最高仅能为魔法稀有度，无法使用崇高石。', '藥劑與護符最高僅能為魔法稀有度，無法使用崇高石。');
+      }
       if (state.rarity !== 'RARE') {
         return failValidation('rare_only', 'Can only be used on Rare items.', '只能用于稀有（黄装）物品。', '只能用於稀有（黃裝）物品。');
       }
@@ -909,6 +1034,9 @@ export function validateCraftAction(
       return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
     }
     case 'chaos': {
+      if (isMagicMaxItemClass(state.itemClass)) {
+        return failValidation('magic_max_class', 'Flasks and Charms cannot be Rare and do not support Chaos Orbs.', '药剂与护符最高仅能为魔法稀有度，无法使用混沌石。', '藥劑與護符最高僅能為魔法稀有度，無法使用混沌石。');
+      }
       if (state.rarity !== 'RARE') {
         return failValidation('rare_only', 'Can only be used on Rare items.', '只能用于稀有（黄装）物品。', '只能用於稀有（黃裝）物品。');
       }
@@ -928,6 +1056,9 @@ export function validateCraftAction(
       return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
     }
     case 'alchemy': {
+      if (isMagicMaxItemClass(state.itemClass)) {
+        return failValidation('magic_max_class', 'Flasks and Charms cannot be upgraded to Rare.', '药剂与护符最高仅能为魔法稀有度，无法使用点金石升级为稀有。', '藥劑與護符最高僅能為魔法稀有度，無法使用點金石升級為稀有。');
+      }
       if (state.rarity !== 'NORMAL' && state.rarity !== 'MAGIC') {
         return failValidation('normal_or_magic', 'Orb of Alchemy requires a Normal or Magic item.', '点金石需要普通或魔法物品。', '點金石需要普通或魔法物品。');
       }
@@ -976,6 +1107,9 @@ export function validateCraftAction(
       return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
     }
     case 'fracture': {
+      if (isMagicMaxItemClass(state.itemClass)) {
+        return failValidation('magic_max_class', 'Flasks and Charms cannot be Rare and do not support Fracturing Orbs.', '药剂与护符最高仅能为魔法稀有度，无法使用破裂石。', '藥劑與護符最高僅能為魔法稀有度，無法使用破裂石。');
+      }
       if (state.rarity !== 'RARE') {
         return failValidation('rare_only', 'Fracturing Orb requires a Rare item.', '破裂石只能用于稀有物品。', '破裂石只能用於稀有物品。');
       }
@@ -1004,12 +1138,12 @@ export function validateCraftAction(
         || cur.qualityTarget === 'weapon' && group === 'weapon' && !caster
         || cur.qualityTarget === 'armour' && group === 'armour'
         || cur.qualityTarget === 'caster' && caster
-        || cur.qualityTarget === 'flask' && resolvePrimaryModPool(state.itemClass) === 'flask';
+        || cur.qualityTarget === 'flask' && isMagicMaxItemClass(state.itemClass);
       if (!matches) return failValidation('quality_target', 'This quality currency does not support the item class.', '该品质通货不适用于此物品分类。', '該品質通貨不適用於此物品分類。');
       if (state.itemClass === 'Ring' || state.itemClass === 'Amulet' || state.itemClass === 'Belt' || state.itemClass === 'Jewel') {
         return failValidation('no_base_quality', 'Use Catalysts for Rings and Amulets.', '饰品请使用催化剂提升品质。', '飾品請使用催化劑提升品質。');
       }
-      const cap = state.rarity === 'UNIQUE' ? 20 : baseQualityCap(state);
+      const cap = baseQualityCap(state);
       if (state.quality >= cap) {
         return failValidation('quality_cap', `Quality is already at ${cap}%.`, `基础品质已达 ${cap}%。`, `基礎品質已達 ${cap}%。`);
       }
@@ -1431,11 +1565,29 @@ export function applyCraftAction(
     } else {
       const base = ctx.bases[action.targetBaseName]!;
       next.baseName = action.targetBaseName;
+      if (base.baseTypeId) next.baseTypeId = base.baseTypeId;
+      else delete next.baseTypeId;
       next.itemClass = base.itemClass ?? base.itemType ?? state.itemClass;
-      next.subType = base.subType; next.socketLimit = next.baseSocketMax = standardSocketMax(next.baseName, next.itemClass, base);
-      next.implicits = base.implicit?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) ?? [];
+      const baseTags = new Set(base.tags ?? base.craftTags ?? []);
+      next.subType = base.subType ?? (
+        baseTags.has('str_dex_int_armour') ? 'Armour/Evasion/Energy Shield'
+        : baseTags.has('str_int_shield') || baseTags.has('str_int_armour') ? 'Armour/Energy Shield'
+        : baseTags.has('str_dex_shield') || baseTags.has('str_dex_armour') ? 'Armour/Evasion'
+        : baseTags.has('dex_int_armour') ? 'Evasion/Energy Shield'
+        : baseTags.has('dex_shield') || baseTags.has('dex_armour') ? 'Evasion'
+        : baseTags.has('str_shield') || baseTags.has('str_armour') ? 'Armour'
+        : baseTags.has('int_armour') ? 'Energy Shield'
+        : undefined
+      );
+      next.implicits = parseBaseImplicitLines(base.implicit);
       const bonuses = parseImplicitAffixBonuses(next.implicits);
       next.prefixLimitBonus = bonuses.prefixBonus; next.suffixLimitBonus = bonuses.suffixBonus;
+      const newSocketLimit = standardSocketMax(next.baseName, next.itemClass, base, next.implicits);
+      next.socketLimit = next.baseSocketMax = newSocketLimit;
+      next.jewelSocketLimit = base.jewelSocketLimit ?? 0;
+      next.jewelSocketCount = base.jewelSocketLimit ?? 0;
+      next.socketCount = Math.min(next.socketCount, newSocketLimit + (next.corruptedBonusSockets ?? 0));
+      Object.assign(next, normalizeCraftSockets(next));
       consumedMaterials.Verisium = 1;
       logEn = `Verisium transformed the base to ${next.baseName}.`;
       logZh = '维里西姆转换了物品底材。'; logZhTw = '維里西姆轉換了物品基底。';
@@ -1591,7 +1743,7 @@ export function applyCraftAction(
           next.implicits = next.uniqueImplicits?.map(m => m.line) ?? [];
         } else next.uniqueExplicits = next.uniqueExplicits?.map(m => rerollUnique(m, rng));
       } else if (blessed) {
-        const baseTemplates = ctx.bases[next.baseName]?.implicit?.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) ?? [];
+        const baseTemplates = parseBaseImplicitLines(ctx.bases[next.baseName]?.implicit, null);
         next.implicits = rerollImplicitValues(next.implicits, baseTemplates, rng);
         if (next.corruptedImplicits) {
           const corruptedTemplates = ctx.mods.filter((m) => modBelongsToPool(m, 'corrupted') && m.lv <= next.itemLevel).flatMap((m) => m.s);
@@ -1646,7 +1798,7 @@ export function applyCraftAction(
     }
     case 'quality': {
       const prevQuality = next.quality;
-      next.quality = next.rarity === 'UNIQUE' ? 20 : baseQualityCap(next);
+      next.quality = baseQualityCap(next);
       const unitsUsed = Math.max(1, next.quality - prevQuality);
       consumedMaterials[cur.id] = unitsUsed;
       return {

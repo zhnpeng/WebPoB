@@ -6,12 +6,12 @@ import {
   registerPoe2RunesData, registerUniques,
 } from '@webpob/data';
 import {
-  applyCraftAction, buildCraftDataContext, createBlankCraftingItem, createUniqueCraftingItem,
+  applyCraftAction, baseQualityCap, buildCraftDataContext, createBlankCraftingItem, createUniqueCraftingItem,
   getActiveItemTags, inferSlotTypeFromItemClass, resolveDesecrationTargetGroup, resolveEssenceModIdForItem, resolveRecombBaseCategory,
   exportCraftingItemToCore, getApplicableCraftRunes, getReplacementCraftRunes, importCoreItemToCrafting, previewRecombine,
   validateCraftAction, type CraftActionPayload, type CraftDataContext, type CraftingItemState,
 } from '../index.js';
-import { standardSocketMax } from './uniqueCraft.js';
+import { scaleValues, standardSocketMax } from './uniqueCraft.js';
 
 let ctx: CraftDataContext;
 beforeAll(() => {
@@ -332,7 +332,7 @@ describe('Unique crafting and sockets', () => {
     expect(validateCraftAction(sanctified, twice, [], ctx).valid).toBe(false);
     const core = exportCraftingItemToCore(sanctified);
     expect(core.explicits).toEqual(['+94 to maximum Life', '-31 to Intelligence', '+10 to Dexterity']);
-    expect(core.implicits).toContain('Allocates Power');
+    expect(core.implicits).toContain('{enchant}Allocates Power');
     expect(formatItemToPobText(core, 'poe2')).toContain('{tags:resource,life}');
     const restored = craft(importCoreItemToCrafting(core, ctx), clear);
     expect(restored.anoint).toEqual(item.anoint);
@@ -370,5 +370,97 @@ describe('Unique crafting and sockets', () => {
     expect(validateCraftAction(item, { ...socket, runeName: 'Soul Core of Zalatl' }, [], ctx).valid).toBe(false);
     const locked = craft(craft(createBlankCraftingItem('Warmonger Bow', ctx), twice), { ...socket, runeName: 'Passion of Aldur' });
     expect(validateCraftAction(locked, { kind: 'replace_rune', index: 0, runeName: 'Iron Rune' }, [], ctx).reasonCode).toBe('rune_irreversible');
+  });
+
+  it('P0-9 & P2-7: preserves sanctified & cultivated+sanctified multipliers across PoB round-trip, emits {enchant}Allocates, and hardens scaleValues', () => {
+    // 1. Sanctified non-mutated Unique (Astramentis +100 * 1.2 = +120)
+    const astra = unique('Astramentis');
+    astra.uniqueExplicits![0] = { ...astra.uniqueExplicits![0]!, range: 1, line: '+100 to all Attributes' };
+    const sanctifiedAstra = craft(astra, { kind: 'sanctify' }, 42 / 45);
+    expect(sanctifiedAstra.uniqueExplicits?.[0]?.sanctifiedMultiplier).toBe(1.2);
+    const astraCore = exportCraftingItemToCore(sanctifiedAstra);
+    expect(astraCore.explicits[0]).toBe('+120 to all Attributes');
+    expect(astraCore.rawText).toContain('{corruptedRange:1.2}');
+    const astraParsed = parseItemText(formatItemToPobText(astraCore, 'poe2'), undefined, 'poe2')!;
+    expect(astraParsed.explicits[0]).toBe('+120 to all Attributes');
+    expect(astraParsed.modLines?.find((m) => m.line === '+120 to all Attributes')?.corruptedRange).toBe(1.2);
+    const astraReimported = importCoreItemToCrafting(astraParsed, ctx);
+    expect(astraReimported.uniqueExplicits?.[0]).toMatchObject({ line: '+100 to all Attributes', sanctifiedMultiplier: 1.2 });
+    expect(exportCraftingItemToCore(astraReimported).explicits[0]).toBe('+120 to all Attributes');
+
+    // 2. Cultivated + Sanctified Unique (Ligurium Talisman +35 * 1.2 = +42 on non-mutated & mutated lines)
+    const ligurium = { ...unique('Ligurium Talisman'), corrupted: true };
+    const cultivated = craft(ligurium, currency('VaalCultivationOrb'), 0);
+    // Keep slot 0 (+35 to maximum Energy Shield) intact and ensure at least one mutated line exists
+    expect(cultivated.uniqueExplicits?.some((m) => m.isMutated)).toBe(true);
+    const cleanForSanctify = { ...cultivated, corrupted: false };
+    const cultSanctified = craft(cleanForSanctify, { kind: 'sanctify' }, 42 / 45);
+    const ligCore = exportCraftingItemToCore(cultSanctified);
+    expect(ligCore.rawText).toContain('{corruptedRange:1.2}');
+    const ligText = formatItemToPobText(ligCore, 'poe2');
+    expect(ligText).toContain('{corruptedRange:1.2}');
+    const ligParsed = parseItemText(ligText, undefined, 'poe2')!;
+    expect(ligParsed.explicits).toEqual(ligCore.explicits);
+    if (ligCore.explicits.includes('+42 to maximum Energy Shield')) {
+      expect(ligParsed.explicits).toContain('+42 to maximum Energy Shield');
+    }
+
+    // 3. P2-7: Unique anoint emits {enchant}Allocates ... and parses as bucket: 'enchant'
+    const anointedAstra = craft(unique('Astramentis'), { kind: 'anoint', passiveId: '1', en: 'Pure Power', zh: '纯粹力量', zhTw: '純粹力量' });
+    const anointedCore = exportCraftingItemToCore(anointedAstra);
+    expect(anointedCore.implicits).toContain('{enchant}Allocates Pure Power');
+    const anointedParsed = parseItemText(formatItemToPobText(anointedCore, 'poe2'), undefined, 'poe2')!;
+    expect(anointedParsed.modLines).toContainEqual(expect.objectContaining({ line: 'Allocates Pure Power', bucket: 'enchant' }));
+
+    // 4. scaleValues never scales fixed denominators, thresholds, durations, radii, skill levels, or structural socket/quality caps
+    expect(scaleValues('10% increased Damage for each 200 Evasion Rating', 1.2)).toBe('12% increased Damage for each 200 Evasion Rating');
+    expect(scaleValues('20% more Damage while above 75% Life', 1.2)).toBe('24% more Damage while above 75% Life');
+    expect(scaleValues('30% increased Attack Speed while below 35% Life', 1.2)).toBe('36% increased Attack Speed while below 35% Life');
+    expect(scaleValues('Enemies within 4 metres take 15% increased Damage', 1.2)).toBe('Enemies within 4 metres take 18% increased Damage');
+    expect(scaleValues('Gain 10 Rage every 4 seconds', 1.2)).toBe('Gain 12 Rage every 4 seconds');
+    expect(scaleValues('Grants Skill: Level 14 Perfect Squall', 1.2)).toBe('Grants Skill: Level 14 Perfect Squall');
+    expect(scaleValues('Has 4 Augment Sockets', 1.2)).toBe('Has 4 Augment Sockets');
+    expect(scaleValues('Maximum Quality is 40%', 1.2)).toBe('Maximum Quality is 40%');
+  });
+
+  it('P1-6: recognizes special socket limits on Corona Amulet, Grasping Ring, Stalking Belt, Kalguuran weapons, Bringer of Rain, and Greymake', () => {
+    for (const [baseName, expectedMax] of [
+      ['Corona Amulet', 1],
+      ['Grasping Ring', 1],
+      ['Stalking Belt', 1],
+      ['Kalguuran Forgehammer', 3],
+      ['Kalguuran Shortsword', 2],
+      ['Runic Shortsword', 2],
+    ] as const) {
+      const blank = createBlankCraftingItem(baseName, ctx);
+      expect(blank, baseName).toMatchObject({ socketLimit: expectedMax, baseSocketMax: expectedMax, socketCount: 0 });
+      const punched = craft(blank, punch);
+      expect(punched.socketCount, baseName).toBe(expectedMax);
+    }
+
+    for (const uniqueName of ['The Bringer of Rain', 'Greymake'] as const) {
+      const item = unique(uniqueName);
+      expect(item, uniqueName).toMatchObject({ socketLimit: 4, baseSocketMax: 4 });
+      const punched = craft(item, punch);
+      expect(punched.socketCount, uniqueName).toBe(4);
+    }
+  });
+
+  it("P1-8: raises quality cleanly to 40% on Serle's Grit, Windripper, and Legacy of Serle's Grit-socketed maces", () => {
+    const serle = unique("Serle's Grit");
+    expect(baseQualityCap(serle)).toBe(40);
+    const serleMax = craft(serle, currency('CurrencyWeaponQuality'));
+    expect(serleMax.quality).toBe(40);
+    expect(validateCraftAction(serleMax, currency('CurrencyWeaponQuality'), [], ctx).reasonCode).toBe('quality_cap');
+
+    const windripper = unique('Windripper');
+    expect(baseQualityCap(windripper)).toBe(40);
+    const windripperMax = craft(windripper, currency('CurrencyWeaponQuality'));
+    expect(windripperMax.quality).toBe(40);
+    expect(validateCraftAction(windripperMax, currency('CurrencyWeaponQuality'), [], ctx).reasonCode).toBe('quality_cap');
+
+    const mace = craft(craft(createBlankCraftingItem('Kalguuran Forgehammer', ctx), punch), socket("Legacy of Serle's Grit"));
+    expect(baseQualityCap(mace)).toBe(40);
+    expect(craft(mace, currency('CurrencyWeaponQuality')).quality).toBe(40);
   });
 });

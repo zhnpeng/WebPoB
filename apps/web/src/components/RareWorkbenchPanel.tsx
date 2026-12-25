@@ -22,24 +22,38 @@ import {
   appendWorkbenchSlot,
   buildCraftedRareItem,
   clampRollPct,
+  countSockets,
   createActiveAffixFromFamily,
   filterBasesForWorkbenchSlot,
+  filterInfluenceFamilyForFactions,
   formatBaseItemSummary,
+  formatPoe1Sockets,
   getBaseAffixSlotLimits,
   getBaseSubtypeKey,
   getBaseSubtypeLabel,
   getCatalystLabel,
+  getPoe1InfluenceLabel,
+  getPoe1MaxSocketCount,
   matchesWorkbenchPool,
+  parsePoe1Sockets,
+  POE1_INFLUENCES,
   workbenchAffixScale,
   workbenchCatalystCap,
+  workbenchQualityCap,
   POE2_WORKBENCH_CATALYSTS,
+  type Poe1InfluenceId,
+  type Poe1SocketColor,
   type WorkbenchPool,
-  getCraftCategoryForSlot,
+  type WorkbenchSlotId,
   getCraftPoolLabel,
   getDefaultSlotsForBase,
   getExplicitPoolsForGame,
   getFallbackFamiliesForSlot,
   isCatalystSlot,
+  isMagicOnlyWorkbenchSlot,
+  isPoe1EldritchSlot,
+  isPoe1InfluenceableSlot,
+  isPoe1QualityEditableSlot,
   listBaseSubtypeOptions,
   loadEquippedItemIntoWorkbench,
   localizeWorkbenchPreview,
@@ -71,8 +85,11 @@ export type { LoadEquippedRequest } from '../utils/rareWorkbench';
 
 export interface RareWorkbenchPanelProps {
   selectedSlot: EquipmentSlotId;
+  jewelSocketNodeId?: number;
+  jewelSocketLabel?: string;
   allBases: Array<{ name: string; entry: BaseItemStatsEntry }>;
   onEquipped: (item: Item, slot: EquipmentSlotId) => void;
+  onSocketJewel?: (item: Item, nodeId: number) => void;
   equippedItem?: Item;
   onOpenUnique?: () => void;
   defaultOpen?: boolean;
@@ -81,8 +98,17 @@ export interface RareWorkbenchPanelProps {
   compact?: boolean;
 }
 
-type Picker = { kind: CraftModKind; index: number };
+type PickerKind = 'prefix' | 'suffix' | 'corrupted' | 'eldritch_exarch' | 'eldritch_eater' | 'synthesised';
+type Picker = { kind: PickerKind; index: number };
 type Pool = WorkbenchPool | 'all';
+const SOCKET_COLOR_CYCLE: readonly Poe1SocketColor[] = ['R', 'G', 'B', 'W', 'A'];
+const SOCKET_COLOR_STYLES: Record<Poe1SocketColor, string> = {
+  R: 'bg-rose-600/35 border-rose-400 text-rose-100',
+  G: 'bg-emerald-600/35 border-emerald-400 text-emerald-100',
+  B: 'bg-sky-600/35 border-sky-400 text-sky-100',
+  W: 'bg-zinc-200/25 border-zinc-200 text-white',
+  A: 'bg-zinc-900 border-emerald-300 text-emerald-200',
+};
 const poolColors: Record<WorkbenchPool, string> = {
   base: 'text-zinc-400 border-zinc-600/40',
   bloodmarked: 'text-red-300 border-red-400/40',
@@ -91,7 +117,13 @@ const poolColors: Record<WorkbenchPool, string> = {
   alloy: 'text-amber-300 border-amber-400/40',
   essence: 'text-cyan-300 border-cyan-400/40',
   crafted: 'text-teal-300 border-teal-400/40',
+  veiled: 'text-emerald-300 border-emerald-400/40',
+  delve: 'text-sky-300 border-sky-400/40',
+  incursion: 'text-orange-300 border-orange-400/40',
   influence: 'text-rose-300 border-rose-400/40',
+  eldritch_exarch: 'text-red-400 border-red-500/40',
+  eldritch_eater: 'text-indigo-300 border-indigo-400/40',
+  synthesised: 'text-blue-300 border-blue-400/40',
   corrupted: 'text-rose-300 border-rose-400/40',
 };
 const inputClass = 'pob-input rounded px-2 py-1 text-xs min-w-0 max-w-full';
@@ -100,18 +132,31 @@ const buttonClass =
 
 function cleanState(
   game: 'poe1' | 'poe2',
-  slot: EquipmentSlotId,
+  slot: WorkbenchSlotId,
   baseEntry?: BaseItemStatsEntry,
+  baseName?: string,
 ): LoadedWorkbenchState {
-  const { prefixes, suffixes } = getDefaultSlotsForBase(game, slot, baseEntry);
+  const magicOnly = isMagicOnlyWorkbenchSlot(slot, baseEntry);
+  const rarity: 'MAGIC' | 'RARE' = magicOnly ? 'MAGIC' : 'RARE';
+  const { prefixes, suffixes } = getDefaultSlotsForBase(game, slot, baseEntry, rarity);
+  const defaultQuality =
+    slot === 'Jewel' || (game === 'poe1' && !isPoe1QualityEditableSlot(slot, baseName, baseEntry))
+      ? 0
+      : 20;
   return {
     baseName: '',
-    quality: 20,
+    rarity,
+    quality: defaultQuality,
     catalyst: '',
     catalystQuality: 0,
     prefixes,
     suffixes,
     corruptedImplicit: null,
+    corruptedImplicit2: null,
+    eldritchExarch: null,
+    eldritchEater: null,
+    synthesisedImplicits: [],
+    influences: [],
     preservedImplicits: [],
     preservedCustomExplicits: [],
     selectedImplicitVariant: 1,
@@ -128,8 +173,11 @@ export function affixRollLabel(kind: AffixKind, index: number, locale: Locale): 
 
 export function RareWorkbenchPanel({
   selectedSlot,
+  jewelSocketNodeId,
+  jewelSocketLabel,
   allBases,
   onEquipped,
+  onSocketJewel,
   equippedItem,
   onOpenUnique,
   defaultOpen = true,
@@ -137,20 +185,23 @@ export function RareWorkbenchPanel({
   onLoadEquippedHandled,
   compact = false,
 }: RareWorkbenchPanelProps) {
-  const { locale, build, calc, addItem, equipItem, openCraftingBench } = useWebPobStore();
+  const { locale, build, calc, addItem, equipItem, socketJewel, toggleFlaskActive, openCraftingBench } = useWebPobStore();
   const text = (zh: string, en: string, tw?: string) =>
     locale === 'zh-TW' && tw ? tw : uiText(locale, zh, en);
+  const isJewelMode = jewelSocketNodeId !== undefined;
+  const effectiveSlot: WorkbenchSlotId = isJewelMode ? 'Jewel' : selectedSlot;
+  const querySlot = effectiveSlot as EquipmentSlotId;
   const [craftOpen, setCraftOpen] = useState(defaultOpen);
   const [draft, setDraft] = useState(() => {
     const initialBase = filterBasesForWorkbenchSlot(
       allBases,
-      selectedSlot,
+      effectiveSlot,
       build.game,
       '',
       locale,
       (name) => resolveLocalizedBaseName(name, locale, build.game),
     )[0];
-    return cleanState(build.game, selectedSlot, initialBase?.entry);
+    return cleanState(build.game, effectiveSlot, initialBase?.entry, initialBase?.name);
   });
   const [isPristineDefault, setIsPristineDefault] = useState(true);
   const [basePickerOpen, setBasePickerOpen] = useState(false);
@@ -168,35 +219,34 @@ export function RareWorkbenchPanel({
   const basePickerButtonRef = useRef<HTMLButtonElement | null>(null);
   const baseListboxRef = useRef<HTMLDivElement>(null);
   const lastHandledRequest = useRef<number | null>(null);
-  const context = useRef(`${build.game}:${selectedSlot}`);
+  const context = useRef(`${build.game}:${effectiveSlot}:${jewelSocketNodeId ?? ''}`);
   const hydratedDefaultKey = useRef('');
-  const showCatalyst = isCatalystSlot(selectedSlot, build.game);
   const catalysts = build.game === 'poe2' ? POE2_WORKBENCH_CATALYSTS : WORKBENCH_CATALYSTS;
   const explicitPools = getExplicitPoolsForGame(build.game);
   const labelBase = (name: string) => resolveLocalizedBaseName(name, locale, build.game);
   const slotBases = useMemo(
     () =>
-      filterBasesForWorkbenchSlot(allBases, selectedSlot, build.game, '', locale, (name) =>
+      filterBasesForWorkbenchSlot(allBases, effectiveSlot, build.game, '', locale, (name) =>
         resolveLocalizedBaseName(name, locale, build.game),
       ),
-    [allBases, selectedSlot, build.game, locale],
+    [allBases, effectiveSlot, build.game, locale],
   );
   const baseSubtypeOptions = useMemo(
-    () => listBaseSubtypeOptions(slotBases, selectedSlot, locale),
-    [slotBases, selectedSlot, locale],
+    () => listBaseSubtypeOptions(slotBases, effectiveSlot, locale),
+    [slotBases, effectiveSlot, locale],
   );
   const filteredBases = useMemo(
     () =>
       filterBasesForWorkbenchSlot(
         slotBases,
-        selectedSlot,
+        effectiveSlot,
         build.game,
         baseSearch,
         locale,
         (name) => resolveLocalizedBaseName(name, locale, build.game),
         baseSubtype,
       ),
-    [slotBases, selectedSlot, build.game, baseSearch, locale, baseSubtype],
+    [slotBases, effectiveSlot, build.game, baseSearch, locale, baseSubtype],
   );
   // Search and subtype filters narrow the base menu without altering the selected base.
   const effectiveBase = useMemo(() =>
@@ -208,13 +258,21 @@ export function RareWorkbenchPanel({
             baseName: draft.baseName,
             weaponStats: draft.importedWeaponStats,
             armourStats: draft.importedArmourStats,
-          }, allBases, selectedSlot, build.game),
+          }, allBases, effectiveSlot, build.game),
         })
       : slotBases[0]),
     [slotBases, allBases, draft.baseName, draft.sourceItemName, draft.importedWeaponStats,
-      draft.importedArmourStats, selectedSlot, build.game]);
+      draft.importedArmourStats, effectiveSlot, build.game]);
+  const showCatalyst = isCatalystSlot(effectiveSlot, build.game, effectiveBase?.entry, draft.preservedImplicits);
+  const showQuality =
+    !isJewelMode &&
+    (build.game === 'poe2' || isPoe1QualityEditableSlot(effectiveSlot, effectiveBase?.name, effectiveBase?.entry));
+  const magicOnly = isMagicOnlyWorkbenchSlot(effectiveSlot, effectiveBase?.entry);
+  const activeRarity: 'MAGIC' | 'RARE' = magicOnly ? 'MAGIC' : (draft.rarity ?? 'RARE');
+  const maxPoe1Sockets =
+    build.game === 'poe1' ? getPoe1MaxSocketCount(effectiveSlot, effectiveBase?.name, effectiveBase?.entry) : 0;
   const effectiveBaseSubtype = effectiveBase
-    ? getBaseSubtypeKey(effectiveBase.entry, selectedSlot)
+    ? getBaseSubtypeKey(effectiveBase.entry, effectiveSlot, effectiveBase.name)
     : null;
   const effectiveBaseSummary = useMemo(
     () =>
@@ -251,17 +309,21 @@ export function RareWorkbenchPanel({
         draft.sourceItemName &&
           (draft.preservedImplicits.length > 0 ||
             Boolean(draft.corruptedImplicit) ||
+            Boolean(draft.corruptedImplicit2) ||
             Boolean(draft.sourceCorrupted))
           ? draft.preservedImplicits
           : undefined,
-        selectedSlot,
+        effectiveSlot,
+        activeRarity,
       ),
     [
       effectiveBase?.entry,
-      selectedSlot,
+      effectiveSlot,
+      activeRarity,
       draft.sourceItemName,
       draft.preservedImplicits,
       draft.corruptedImplicit,
+      draft.corruptedImplicit2,
       draft.sourceCorrupted,
     ],
   );
@@ -296,10 +358,10 @@ export function RareWorkbenchPanel({
   }, [build.game]);
 
   useEffect(() => {
-    const next = `${build.game}:${selectedSlot}`;
+    const next = `${build.game}:${effectiveSlot}:${jewelSocketNodeId ?? ''}`;
     if (context.current !== next) {
       context.current = next;
-      setDraft(cleanState(build.game, selectedSlot, slotBases[0]?.entry));
+      setDraft(cleanState(build.game, effectiveSlot, slotBases[0]?.entry, slotBases[0]?.name));
       setIsPristineDefault(true);
       setBasePickerOpen(false);
       setBaseSearch('');
@@ -308,28 +370,29 @@ export function RareWorkbenchPanel({
       setPools({});
       setFeedback('');
     }
-  }, [selectedSlot, build.game, slotBases]);
+  }, [effectiveSlot, jewelSocketNodeId, build.game, slotBases]);
 
   // Once official craft mods or slot bases finish loading asynchronously, upgrade untouched
   // starter defaults so right-side T1/T2/T3 tier dropdowns are immediately active for the base.
   useEffect(() => {
     if (!shouldHydrateWorkbenchDefaults(draft, isPristineDefault) || !hasOfficialCraftModsLoaded(build.game)) return;
-    const key = `${build.game}:${selectedSlot}:${effectiveBase?.name ?? ''}:${revision}`;
+    const key = `${build.game}:${effectiveSlot}:${effectiveBase?.name ?? ''}:${activeRarity}:${revision}`;
     if (hydratedDefaultKey.current === key) return;
     hydratedDefaultKey.current = key;
     const { prefixes, suffixes } = getDefaultSlotsForBase(
       build.game,
-      selectedSlot,
+      effectiveSlot,
       effectiveBase?.entry,
+      activeRarity,
     );
     setDraft((previous) => ({ ...previous, prefixes, suffixes }));
-  }, [build.game, selectedSlot, effectiveBase?.name, effectiveBase?.entry, revision, isPristineDefault, draft]);
+  }, [build.game, effectiveSlot, effectiveBase?.name, effectiveBase?.entry, activeRarity, revision, isPristineDefault, draft]);
 
   const loadEquipped = () => {
     if (!equippedItem) return;
-    if (build.game === 'poe2' && equippedItem.rarity === 'UNIQUE') return onOpenUnique?.();
-    const baseEntry = resolveWorkbenchBaseEntry(equippedItem, allBases, selectedSlot, build.game);
-    const loaded = loadEquippedItemIntoWorkbench(equippedItem, build.game, selectedSlot, baseEntry);
+    if (equippedItem.rarity === 'UNIQUE') return onOpenUnique?.();
+    const baseEntry = resolveWorkbenchBaseEntry(equippedItem, allBases, effectiveSlot, build.game);
+    const loaded = loadEquippedItemIntoWorkbench(equippedItem, build.game, effectiveSlot, baseEntry);
     const variantOptions = extractBaseImplicitVariants(baseEntry?.implicit).variants;
     const currentSkill = equippedItem.implicits
       .map((line) => line.match(/^Grants Skill:\s*Level\s*(\d+)\s+(.+)$/i))
@@ -351,17 +414,18 @@ export function RareWorkbenchPanel({
       text(
         `已载入 ${equippedItem.explicits.length} 条词缀`,
         `Loaded ${equippedItem.explicits.length} mods`,
+        `已載入 ${equippedItem.explicits.length} 條詞綴`,
       ),
     );
   };
   useEffect(() => {
-    if (matchesLoadEquippedRequest(loadEquippedRequest, selectedSlot, equippedItem?.id) &&
+    if (matchesLoadEquippedRequest(loadEquippedRequest, effectiveSlot, equippedItem?.id) &&
       lastHandledRequest.current !== loadEquippedRequest.id) {
       lastHandledRequest.current = loadEquippedRequest.id;
       loadEquipped();
       onLoadEquippedHandled?.(loadEquippedRequest.id);
     }
-  }, [loadEquippedRequest, onLoadEquippedHandled, equippedItem, selectedSlot, build.game]);
+  }, [loadEquippedRequest, onLoadEquippedHandled, equippedItem, effectiveSlot, build.game]);
   useEffect(() => {
     if (!feedback) return;
     const timer = window.setTimeout(() => setFeedback(''), 3500);
@@ -432,25 +496,49 @@ export function RareWorkbenchPanel({
     setBaseActiveIndex(selectedIdx >= 0 ? selectedIdx : 0);
   }, [basePickerOpen, baseSearch, baseSubtype, filteredBases, effectiveBase?.name]);
 
+  const activeInfluences = useMemo<readonly Poe1InfluenceId[]>(
+    () => (build.game === 'poe1' ? (draft.influences ?? []) : []),
+    [build.game, draft.influences],
+  );
+
   const families = useMemo(() => {
-    const query = (kind: CraftModKind) =>
+    const queryExplicit = (kind: 'prefix' | 'suffix') => {
+      if (!hasOfficialCraftModsLoaded(build.game)) {
+        return getFallbackFamiliesForSlot(effectiveSlot, kind, effectiveBase?.entry, effectiveBase?.name, build.game);
+      }
+      const list = queryCraftModFamilies({
+        game: build.game,
+        slot: querySlot,
+        baseEntry: effectiveBase?.entry,
+        kind,
+        pool: 'all',
+      });
+      if (build.game === 'poe1' && activeInfluences.length > 0) {
+        return list
+          .map((family) => filterInfluenceFamilyForFactions(family, activeInfluences))
+          .filter((family): family is CraftModFamily => family !== null);
+      }
+      return list;
+    };
+    const queryImplicitPool = (kind: 'corrupted' | 'implicit', pool: 'corrupted' | 'eldritch_exarch' | 'eldritch_eater' | 'synthesised') =>
       hasOfficialCraftModsLoaded(build.game)
         ? queryCraftModFamilies({
             game: build.game,
-            slot: selectedSlot,
+            slot: querySlot,
             baseEntry: effectiveBase?.entry,
             kind,
-            pool: kind === 'corrupted' ? 'corrupted' : 'all',
+            pool,
           })
-        : kind === 'corrupted'
-          ? []
-          : getFallbackFamiliesForSlot(selectedSlot, kind, effectiveBase?.entry, effectiveBase?.name, build.game);
+        : [];
     return {
-      prefix: query('prefix'),
-      suffix: query('suffix'),
-      corrupted: query('corrupted'),
+      prefix: queryExplicit('prefix'),
+      suffix: queryExplicit('suffix'),
+      corrupted: queryImplicitPool('corrupted', 'corrupted'),
+      eldritch_exarch: build.game === 'poe1' && isPoe1EldritchSlot(effectiveSlot) ? queryImplicitPool('implicit', 'eldritch_exarch') : [],
+      eldritch_eater: build.game === 'poe1' && isPoe1EldritchSlot(effectiveSlot) ? queryImplicitPool('implicit', 'eldritch_eater') : [],
+      synthesised: build.game === 'poe1' ? queryImplicitPool('implicit', 'synthesised') : [],
     };
-  }, [build.game, selectedSlot, effectiveBase?.entry, effectiveBase?.name, revision]);
+  }, [build.game, effectiveSlot, querySlot, effectiveBase?.entry, effectiveBase?.name, activeInfluences, revision]);
 
   const craftedDraftItem = useMemo(() => {
     if (!craftOpen || !effectiveBase) return null;
@@ -459,19 +547,33 @@ export function RareWorkbenchPanel({
       game: build.game,
       baseName: effectiveBase.name,
       baseEntry: effectiveBase.entry,
-      slot: selectedSlot,
-      quality: draft.quality,
+      slot: effectiveSlot,
+      rarity: activeRarity,
+      quality: showQuality ? draft.quality : 0,
       affixes: [...draft.prefixes, ...draft.suffixes].filter(
         (a): a is ActiveWorkbenchAffix => a !== null,
       ),
       catalyst: showCatalyst ? draft.catalyst : '',
       catalystQuality: showCatalyst ? draft.catalystQuality : 0,
       corruptedImplicit: draft.corruptedImplicit,
+      corruptedImplicit2: draft.corruptedImplicit2,
+      eldritchExarch: draft.eldritchExarch,
+      eldritchEater: draft.eldritchEater,
+      synthesisedImplicits: draft.synthesisedImplicits,
+      influences: build.game === 'poe1' ? draft.influences : undefined,
       corrupted: draft.sourceCorrupted,
+      doubleCorrupted: draft.sourceDoubleCorrupted,
+      sanctified: draft.sourceSanctified,
       preservedImplicits: draft.sourceItemName ? draft.preservedImplicits : undefined,
       preservedCustomExplicits: draft.preservedCustomExplicits,
+      preservedModTagsByLine: draft.preservedModTagsByLine,
       sockets: draft.preservedSockets,
+      socketCount: draft.preservedSocketCount,
+      jewelSocketCount: draft.preservedJewelSocketCount,
+      filledSocketCount: draft.preservedFilledSocketCount,
       runes: draft.preservedRunes,
+      itemLevel: draft.preservedItemLevel,
+      baseTypeId: draft.preservedBaseTypeId,
       selectedImplicitVariant: draft.selectedImplicitVariant,
       implicitSkillLevel: draft.implicitSkillLevel,
       importedWeaponStats: draft.importedWeaponStats,
@@ -479,11 +581,16 @@ export function RareWorkbenchPanel({
       importedLocalStatsPrecomputed: draft.importedLocalStatsPrecomputed,
       importedLocalState: draft.importedLocalState,
     });
-  }, [craftOpen, effectiveBase, selectedSlot, draft, showCatalyst, build.game]);
+  }, [craftOpen, effectiveBase, effectiveSlot, activeRarity, showQuality, draft, showCatalyst, build.game]);
   const catalystCap = workbenchCatalystCap(build.game, craftedDraftItem?.implicits ?? [], craftedDraftItem?.explicits ?? []);
+  const qualityCap = workbenchQualityCap(build.game, craftedDraftItem?.implicits ?? [], craftedDraftItem?.explicits ?? []);
   const resistanceMagnitude = build.game === 'poe2' ? explicitResistanceMagnitude(craftedDraftItem?.explicits ?? []) : 0;
-  const targetSlot = craftedDraftItem ? resolveSceptreEquipSlot(build, craftedDraftItem, selectedSlot) : selectedSlot;
-  const slotError = craftedDraftItem && isPoe2Sceptre(build.game, craftedDraftItem.baseName)
+  const targetSlot = isJewelMode
+    ? selectedSlot
+    : craftedDraftItem
+      ? resolveSceptreEquipSlot(build, craftedDraftItem, selectedSlot)
+      : selectedSlot;
+  const slotError = !isJewelMode && craftedDraftItem && isPoe2Sceptre(build.game, craftedDraftItem.baseName)
     ? validatePoe2OffHandSlot(build, craftedDraftItem, targetSlot, locale).reason : undefined;
   const [delta, setDelta] = useState<Record<'DPS' | 'Life' | 'ES' | 'Ward' | 'EHP', number> | null>(
     null,
@@ -493,11 +600,26 @@ export function RareWorkbenchPanel({
     if (!craftedDraftItem || slotError) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      const simulated = {
-        ...build,
-        items: { ...build.items, [craftedDraftItem.id]: craftedDraftItem },
-        equipped: { ...build.equipped, [targetSlot]: craftedDraftItem.id },
-      };
+      const simulated = isJewelMode
+        ? {
+            ...build,
+            items: { ...build.items, [craftedDraftItem.id]: craftedDraftItem },
+            tree: {
+              ...build.tree,
+              socketedJewels: {
+                ...(build.tree.socketedJewels ?? {}),
+                [jewelSocketNodeId!]: craftedDraftItem.id,
+              },
+            },
+          }
+        : {
+            ...build,
+            items: { ...build.items, [craftedDraftItem.id]: craftedDraftItem },
+            equipped: { ...build.equipped, [targetSlot]: craftedDraftItem.id },
+            ...(targetSlot.startsWith('Flask ') || targetSlot.startsWith('Charm ')
+              ? { activeFlaskSlots: { ...(build.activeFlaskSlots ?? {}), [targetSlot]: true } }
+              : {}),
+          };
       void calculateBuildInWorker(simulated, locale)
         .then((next) => {
           if (!cancelled)
@@ -517,7 +639,7 @@ export function RareWorkbenchPanel({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [craftedDraftItem, build, targetSlot, slotError, calc, locale]);
+  }, [craftedDraftItem, build, targetSlot, isJewelMode, jewelSocketNodeId, slotError, calc, locale]);
 
   const updateSlot = (kind: AffixKind, index: number, affix: WorkbenchSlotEntry) => {
     const key = kind === 'prefix' ? 'prefixes' : 'suffixes';
@@ -562,7 +684,7 @@ export function RareWorkbenchPanel({
       return next;
     });
   };
-  const openPicker = (kind: CraftModKind, index: number, button: HTMLButtonElement) => {
+  const openPicker = (kind: PickerKind, index: number, button: HTMLButtonElement) => {
     pickerButtonRef.current = button;
     setBasePickerOpen(false);
     setSearch('');
@@ -574,10 +696,13 @@ export function RareWorkbenchPanel({
     // Reselecting the already-active base closes the menu without discarding the current draft.
     if (baseName !== effectiveBase?.name) {
       const nextBase = slotBases.find((base) => base.name === baseName);
+      const nextCanQuality =
+        !isJewelMode &&
+        (build.game === 'poe2' || isPoe1QualityEditableSlot(effectiveSlot, baseName, nextBase?.entry));
       setDraft((previous) => ({
-        ...cleanState(build.game, selectedSlot, nextBase?.entry),
+        ...cleanState(build.game, effectiveSlot, nextBase?.entry, baseName),
         baseName,
-        quality: previous.quality,
+        quality: nextCanQuality ? previous.quality : 0,
       }));
       setIsPristineDefault(true);
       setPicker(null);
@@ -587,6 +712,48 @@ export function RareWorkbenchPanel({
     setBaseSearch('');
     setBaseSubtype('all');
     basePickerButtonRef.current?.focus();
+  };
+  const setWorkbenchRarity = (nextRarity: 'MAGIC' | 'RARE') => {
+    if (magicOnly || nextRarity === activeRarity) return;
+    setIsPristineDefault(false);
+    const nextLimits = getBaseAffixSlotLimits(effectiveBase?.entry, undefined, effectiveSlot, nextRarity);
+    setDraft((previous) => ({
+      ...previous,
+      rarity: nextRarity,
+      prefixes: setSlotAffix(previous.prefixes.slice(0, nextLimits.prefixes), -1, null, nextLimits.prefixes),
+      suffixes: setSlotAffix(previous.suffixes.slice(0, nextLimits.suffixes), -1, null, nextLimits.suffixes),
+    }));
+    setPicker(null);
+  };
+  const togglePoe1Influence = (inf: Poe1InfluenceId) => {
+    setIsPristineDefault(false);
+    setDraft((previous) => {
+      const cur = previous.influences ?? [];
+      const next = cur.includes(inf)
+        ? cur.filter((entry) => entry !== inf)
+        : cur.length >= 2
+          ? [...cur.slice(1), inf]
+          : [...cur, inf];
+      return {
+        ...previous,
+        influences: next,
+        ...(next.length > 0 ? { eldritchExarch: null, eldritchEater: null, synthesisedImplicits: [] } : {}),
+      };
+    });
+  };
+  const poe1SocketNodes = useMemo(
+    () => (build.game === 'poe1' ? parsePoe1Sockets(draft.preservedSockets) : []),
+    [build.game, draft.preservedSockets],
+  );
+  const setPoe1SocketNodes = (nodes: ReturnType<typeof parsePoe1Sockets>) => {
+    const trimmed = nodes.slice(0, maxPoe1Sockets);
+    const formatted = formatPoe1Sockets(trimmed);
+    setIsPristineDefault(false);
+    setDraft((previous) => ({
+      ...previous,
+      preservedSockets: formatted || undefined,
+      preservedSocketCount: trimmed.length > 0 ? countSockets(formatted) : undefined,
+    }));
   };
   const moveBaseActiveIndex = (nextIndex: number) => {
     if (filteredBases.length === 0) return;
@@ -606,12 +773,26 @@ export function RareWorkbenchPanel({
       {poolLabel(pool)}
     </span>
   );
-  const slotPool = (kind: CraftModKind, index: number): Pool =>
-    kind === 'corrupted' ? 'corrupted' : (pools[`${kind}-${index}`] ?? 'all');
-  const setPool = (kind: CraftModKind, index: number, pool: Pool) =>
+  const slotPool = (kind: PickerKind, index: number): Pool =>
+    kind === 'corrupted' || kind === 'eldritch_exarch' || kind === 'eldritch_eater' || kind === 'synthesised'
+      ? kind
+      : (pools[`${kind}-${index}`] ?? 'all');
+  const setPool = (kind: PickerKind, index: number, pool: Pool) =>
     setPools((previous) => ({ ...previous, [`${kind}-${index}`]: pool }));
-  const blockedGroups = (kind: CraftModKind, index: number) =>
-    new Set(
+  const blockedGroups = (kind: PickerKind, index: number) => {
+    if (kind === 'corrupted') {
+      const other = index === 0 ? draft.corruptedImplicit2 : draft.corruptedImplicit;
+      return new Set(other ? [other.group] : []);
+    }
+    if (kind === 'synthesised') {
+      return new Set(
+        (draft.synthesisedImplicits ?? [])
+          .filter((_, i) => i !== index)
+          .map((item) => item.group),
+      );
+    }
+    if (kind === 'eldritch_exarch' || kind === 'eldritch_eater') return new Set<string>();
+    return new Set(
       [
         ...draft.prefixes.map((affix, i) => (kind === 'prefix' && i === index ? null : affix)),
         ...draft.suffixes.map((affix, i) => (kind === 'suffix' && i === index ? null : affix)),
@@ -619,29 +800,81 @@ export function RareWorkbenchPanel({
         .filter(Boolean)
         .map((affix) => affix!.group ?? affix!.defId),
     );
+  };
 
-  const choose = (family: CraftModFamily, index: number, tierIndex = 0) => {
-    if (family.kind === 'corrupted') {
-      const tier = family.tiers[tierIndex]!;
-      const implicit: ActiveCorruptedImplicit = {
-        familyId: family.id,
-        tierId: tier.id,
-        group: family.group,
-        template: tier.template,
-        tags: family.modTags,
-        roll: 50,
-        ilvl: tier.ilvl,
-      };
+  const makeSpecialImplicit = (family: CraftModFamily, tierIndex = 0): ActiveCorruptedImplicit => {
+    const tier = family.tiers[tierIndex] ?? family.tiers[0]!;
+    return {
+      familyId: family.id,
+      tierId: tier.id,
+      group: family.group,
+      template: tier.template,
+      tags: family.modTags,
+      roll: 50,
+      ilvl: tier.ilvl,
+    };
+  };
+
+  const choose = (kind: PickerKind, family: CraftModFamily, index: number, tierIndex = 0) => {
+    if (kind === 'corrupted') {
+      const implicit = makeSpecialImplicit(family, tierIndex);
       setIsPristineDefault(false);
-      setDraft((previous) => ({ ...previous, corruptedImplicit: implicit }));
-    } else updateSlot(family.kind, index, createActiveAffixFromFamily(family, tierIndex));
+      setDraft((previous) => ({
+        ...previous,
+        ...(index === 1 ? { corruptedImplicit2: implicit } : { corruptedImplicit: implicit }),
+        ...(build.game === 'poe1' ? { eldritchExarch: null, eldritchEater: null, synthesisedImplicits: [] } : {}),
+      }));
+    } else if (kind === 'eldritch_exarch') {
+      const implicit = makeSpecialImplicit(family, tierIndex);
+      setIsPristineDefault(false);
+      setDraft((previous) => ({
+        ...previous,
+        eldritchExarch: implicit,
+        corruptedImplicit: null,
+        corruptedImplicit2: null,
+        synthesisedImplicits: [],
+        influences: [],
+      }));
+    } else if (kind === 'eldritch_eater') {
+      const implicit = makeSpecialImplicit(family, tierIndex);
+      setIsPristineDefault(false);
+      setDraft((previous) => ({
+        ...previous,
+        eldritchEater: implicit,
+        corruptedImplicit: null,
+        corruptedImplicit2: null,
+        synthesisedImplicits: [],
+        influences: [],
+      }));
+    } else if (kind === 'synthesised') {
+      const implicit = makeSpecialImplicit(family, tierIndex);
+      setIsPristineDefault(false);
+      setDraft((previous) => {
+        const next = [...(previous.synthesisedImplicits ?? [])];
+        if (index < next.length) next[index] = implicit;
+        else if (next.length < 3) next.push(implicit);
+        return {
+          ...previous,
+          synthesisedImplicits: next.slice(0, 3),
+          corruptedImplicit: null,
+          corruptedImplicit2: null,
+          eldritchExarch: null,
+          eldritchEater: null,
+          influences: [],
+        };
+      });
+    } else if (family.kind === 'prefix' || family.kind === 'suffix') {
+      updateSlot(family.kind, index, createActiveAffixFromFamily(family, tierIndex));
+    }
     setPicker(null);
     pickerButtonRef.current?.focus();
   };
 
-  const renderSubmenu = (kind: CraftModKind, index: number) => {
+  const renderSubmenu = (kind: PickerKind, index: number) => {
     if (picker?.kind !== kind || picker.index !== index) return null;
-    const blocked = kind === 'corrupted' ? new Set<string>() : blockedGroups(kind, index);
+    const isImplicitPicker =
+      kind === 'corrupted' || kind === 'eldritch_exarch' || kind === 'eldritch_eater' || kind === 'synthesised';
+    const blocked = blockedGroups(kind, index);
     const valid = families[kind].filter(
       (family) => family.tiers.length > 0 && !blocked.has(family.group),
     );
@@ -662,8 +895,8 @@ export function RareWorkbenchPanel({
         className="rounded-md border border-yellow-500/35 bg-[#0b101d] p-2 space-y-2 min-w-0 w-full"
       >
         <div className="flex flex-wrap items-center gap-1">
-          {(kind === 'corrupted'
-            ? (['corrupted'] as const)
+          {(isImplicitPicker
+            ? ([kind] as const)
             : (['all', ...explicitPools] as Pool[])
           ).map((id) => (
             <button
@@ -680,7 +913,7 @@ export function RareWorkbenchPanel({
           <button
             type="button"
             className={`${buttonClass} ml-auto`}
-            aria-label={text('关闭词缀菜单', 'Close affix menu')}
+            aria-label={text('关闭词缀菜单', 'Close affix menu', '關閉詞綴選單')}
             onClick={() => {
               setPicker(null);
               pickerButtonRef.current?.focus();
@@ -693,8 +926,8 @@ export function RareWorkbenchPanel({
           autoFocus
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          aria-label={text('搜索词缀', 'Filter affixes')}
-          placeholder={text('搜索词缀关键词，如 生命 / 抗性 / 移速 / 暴击...', 'Filter affixes...')}
+          aria-label={text('搜索词缀', 'Filter affixes', '搜尋詞綴')}
+          placeholder={text('搜索词缀关键词，如 生命 / 抗性 / 移速 / 暴击...', 'Filter affixes...', '搜尋詞綴關鍵詞，如 生命 / 抗性 / 移速 / 暴擊...')}
           className={`${inputClass} w-full`}
         />
         <div className="max-h-56 overflow-y-auto space-y-1 min-w-0">
@@ -705,7 +938,7 @@ export function RareWorkbenchPanel({
             >
               <button
                 type="button"
-                onClick={() => choose(family, index)}
+                onClick={() => choose(kind, family, index)}
                 className="flex-1 min-w-0 basis-40 text-left p-1 hover:text-yellow-200 cursor-pointer"
               >
                 <span className="block break-words text-[11px]">
@@ -725,8 +958,8 @@ export function RareWorkbenchPanel({
                     key={tier.id}
                     type="button"
                     className={`${buttonClass} px-1.5 font-mono`}
-                    title={`${preview(tier)} · ${text('物等', 'ilvl')} ${tier.ilvl}`}
-                    onClick={() => choose(family, index, tierIndex)}
+                    title={`${preview(tier)} · ${text('物等', 'ilvl', '物等')} ${tier.ilvl}`}
+                    onClick={() => choose(kind, family, index, tierIndex)}
                   >
                     T{tier.tier}
                   </button>
@@ -736,7 +969,7 @@ export function RareWorkbenchPanel({
           ))}
           {visible.length === 0 && (
             <p className="text-zinc-500 py-3 text-center text-[11px]">
-              {text('没有符合条件的词缀', 'No matching affixes')}
+              {text('没有符合条件的词缀', 'No matching affixes', '沒有符合條件的詞綴')}
             </p>
           )}
         </div>
@@ -751,7 +984,7 @@ export function RareWorkbenchPanel({
   ) =>
     templateHasRollRange(template) && (
       <label className="flex items-center gap-2 text-[10px] text-zinc-400">
-        <span>{text('数值', 'Roll')}</span>
+        <span>{text('数值', 'Roll', '數值')}</span>
         <input
           aria-label={label}
           type="range"
@@ -795,7 +1028,7 @@ export function RareWorkbenchPanel({
                 data-testid={`workbench-${kind}-base-cap`}
                 className="rounded border border-indigo-400/35 bg-indigo-500/10 px-1 py-0.5 text-[9px] text-indigo-200"
               >
-                {text(`基底 ${defaultCap}`, `Base ${defaultCap}`)}
+                {text(`基底 ${defaultCap}`, `Base ${defaultCap}`, `基底 ${defaultCap}`)}
               </span>
             )}
           </div>
@@ -845,7 +1078,7 @@ export function RareWorkbenchPanel({
                 }`}
               >
                 <Plus className="w-2.5 h-2.5" />
-                {text('槽位', 'Slot')}
+                {text('槽位', 'Slot', '槽位')}
               </button>
             )}
           </div>
@@ -893,7 +1126,7 @@ export function RareWorkbenchPanel({
                 <select
                   data-testid={`workbench-slot-pool-${kind}-${index}`}
                   value={slotPool(kind, index)}
-                  aria-label={`${kind === 'prefix' ? 'P' : 'S'}${index + 1} ${text('词缀池', 'pool')}`}
+                  aria-label={`${kind === 'prefix' ? 'P' : 'S'}${index + 1} ${text('词缀池', 'pool', '詞綴池')}`}
                   onChange={(event) => setPool(kind, index, event.target.value as Pool)}
                   className={`${inputClass} max-w-[150px] !px-1 !text-[10px]`}
                 >
@@ -918,8 +1151,8 @@ export function RareWorkbenchPanel({
                     {affix
                       ? localizeWorkbenchPreview(affix.template, locale, build.game, affix.tierId, affix.roll, scale)
                       : kind === 'prefix'
-                        ? text('选择前缀词缀...', 'Pick Prefix...')
-                        : text('选择后缀词缀...', 'Pick Suffix...')}
+                        ? text('选择前缀词缀...', 'Pick Prefix...', '選擇前綴詞綴...')
+                        : text('选择后缀词缀...', 'Pick Suffix...', '選擇後綴詞綴...')}
                   </span>
                 </button>
                 {!affix && isExtraSlot && (
@@ -935,12 +1168,12 @@ export function RareWorkbenchPanel({
                   </button>
                 )}
                 {affix && (
-                  <div className="flex items-center gap-1 ml-auto min-w-0">
+                    <div className="flex flex-wrap items-center gap-1 ml-auto min-w-0">
                     {family && family.tiers.length > 1 && (
                       <select
                         data-testid={`workbench-slot-tier-${kind}-${index}`}
                         value={affix.tierId ?? family.tiers[0]!.id}
-                        aria-label={text('词缀阶级', 'Affix tier')}
+                        aria-label={text('词缀阶级', 'Affix tier', '詞綴階級')}
                         className={`${inputClass} !text-[10px] !px-1.5 w-40 max-w-[48vw]`}
                         onChange={(event) =>
                           updateSlot(
@@ -959,21 +1192,54 @@ export function RareWorkbenchPanel({
                     )}
                     <button
                       type="button"
+                      data-testid={`workbench-toggle-crafted-${kind}-${index}`}
                       aria-pressed={affix.crafted}
-                      title={text('切换工艺词缀', 'Toggle crafted mod')}
+                      title={text('切换工艺词缀', 'Toggle crafted mod', '切換工藝詞綴')}
                       onClick={() =>
                         updateSlot(kind, index, {
                           ...affix,
                           crafted: !affix.crafted,
                         })
                       }
-                      className={`${buttonClass} !px-1 ${affix.crafted ? 'text-teal-200 border-teal-400/50' : 'text-zinc-500'}`}
+                      className={`${buttonClass} !px-1 ${affix.crafted ? 'text-teal-200 border-teal-400/50 bg-teal-500/15' : 'text-zinc-500'}`}
                     >
                       <Wrench className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
-                      aria-label={text('移除词缀', 'Remove affix')}
+                      data-testid={`workbench-toggle-fractured-${kind}-${index}`}
+                      aria-pressed={Boolean(affix.fractured)}
+                      title={text('切换分裂词缀', 'Toggle fractured mod', '切換分裂詞綴')}
+                      onClick={() =>
+                        updateSlot(kind, index, {
+                          ...affix,
+                          fractured: !affix.fractured,
+                        })
+                      }
+                      className={`${buttonClass} !px-1.5 !py-0.5 !text-[10px] ${affix.fractured ? 'text-amber-200 border-amber-400/60 bg-amber-500/15' : 'text-zinc-500'}`}
+                    >
+                      {text('分裂', 'Frac', '分裂')}
+                    </button>
+                    {build.game === 'poe2' && (
+                      <button
+                        type="button"
+                        data-testid={`workbench-toggle-desecrated-${kind}-${index}`}
+                        aria-pressed={Boolean(affix.desecrated)}
+                        title={text('切换渎灵词缀', 'Toggle desecrated mod', '切換褻瀆詞綴')}
+                        onClick={() =>
+                          updateSlot(kind, index, {
+                            ...affix,
+                            desecrated: !affix.desecrated,
+                          })
+                        }
+                        className={`${buttonClass} !px-1.5 !py-0.5 !text-[10px] ${affix.desecrated ? 'text-emerald-200 border-emerald-400/60 bg-emerald-500/15' : 'text-zinc-500'}`}
+                      >
+                        {text('渎灵', 'Desec', '褻瀆')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={text('移除词缀', 'Remove affix', '移除詞綴')}
                       className="p-1 text-zinc-500 hover:text-rose-300 cursor-pointer"
                       onClick={() => updateSlot(kind, index, null)}
                     >
@@ -1007,14 +1273,16 @@ export function RareWorkbenchPanel({
           <Hammer className="w-4 h-4 shrink-0" />
           <span className="break-words">
             {text('稀有装备制作台', 'Rare Crafting Bench', '稀有裝備製作台')} —{' '}
-            {getSlotLabel(locale, selectedSlot)}{' '}
+            {isJewelMode
+              ? (jewelSocketLabel ?? text('珠宝插槽', 'Jewel Socket', '珠寶插槽'))
+              : getSlotLabel(locale, selectedSlot)}{' '}
             <span className="text-zinc-500 font-normal">
-              ({slotBases.length} {text('基底', 'bases')})
+              ({slotBases.length} {text('基底', 'bases', '基底')})
             </span>
           </span>
         </h3>
         <div className="flex flex-wrap items-center gap-1.5">
-          {build.game === 'poe2' && (
+          {build.game === 'poe2' && !isJewelMode && (
             <button
               type="button"
               data-testid="workbench-open-crafting-simulator-btn"
@@ -1033,17 +1301,19 @@ export function RareWorkbenchPanel({
               type="button"
               data-testid="workbench-load-equipped-btn"
               className={buttonClass}
-              disabled={build.game === 'poe2' && equippedItem.rarity === 'UNIQUE' && !onOpenUnique}
+              disabled={equippedItem.rarity === 'UNIQUE' && !onOpenUnique}
               onClick={loadEquipped}
             >
-              {build.game === 'poe2' && equippedItem.rarity === 'UNIQUE' ? text('传奇定制与腐化', 'Unique customization & corruption', '傳奇定製與腐化') : text('载入当前装备', 'Load Equipped', '載入目前裝備')}
+              {equippedItem.rarity === 'UNIQUE'
+                ? text('传奇定制与腐化', 'Unique customization & corruption', '傳奇定製與汙染')
+                : text('载入当前装备', 'Load Equipped', '載入目前裝備')}
             </button>
           )}
           <button
             type="button"
             className={buttonClass}
             onClick={() => {
-              setDraft(cleanState(build.game, selectedSlot, effectiveBase?.entry));
+              setDraft(cleanState(build.game, effectiveSlot, effectiveBase?.entry, effectiveBase?.name));
               setIsPristineDefault(true);
               setBasePickerOpen(false);
               setBaseSearch('');
@@ -1053,7 +1323,7 @@ export function RareWorkbenchPanel({
               setFeedback('');
             }}
           >
-            {text('重置', 'Reset')}
+            {text('重置', 'Reset', '重置')}
           </button>
           <button
             type="button"
@@ -1115,22 +1385,50 @@ export function RareWorkbenchPanel({
                   className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform ${basePickerOpen ? 'rotate-180 text-yellow-300' : ''}`}
                 />
               </button>
-              <label className="flex items-center gap-1.5 rounded border border-[#293148] px-2 py-1 text-zinc-400 shrink-0">
-                {text('品质', 'Quality', '品質')}
-                <input
-                  type="number"
-                  min={0}
-                  max={30}
-                  value={draft.quality}
-                  onChange={(event) =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      quality: Math.max(0, Math.min(30, Number(event.target.value) || 0)),
-                    }))
-                  }
-                  className={`${inputClass} w-14 !px-1`}
-                />
-              </label>
+              {!magicOnly && (
+                <div
+                  data-testid="workbench-rarity-toggle"
+                  className="inline-flex items-center rounded border border-[#293148] bg-[#0e1320] p-0.5 shrink-0"
+                >
+                  {(['RARE', 'MAGIC'] as const).map((rarity) => (
+                    <button
+                      key={rarity}
+                      type="button"
+                      data-testid={`workbench-rarity-${rarity.toLowerCase()}`}
+                      aria-pressed={activeRarity === rarity}
+                      onClick={() => setWorkbenchRarity(rarity)}
+                      className={`rounded px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                        activeRarity === rarity
+                          ? rarity === 'RARE'
+                            ? 'bg-yellow-500/25 text-yellow-200'
+                            : 'bg-sky-500/25 text-sky-200'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {rarity === 'RARE' ? text('稀有', 'Rare', '稀有') : text('魔法', 'Magic', '魔法')}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {showQuality && (
+                <label className="flex items-center gap-1.5 rounded border border-[#293148] px-2 py-1 text-zinc-400 shrink-0">
+                  {text('品质', 'Quality', '品質')}
+                  <input
+                    data-testid="workbench-quality-input"
+                    type="number"
+                    min={0}
+                    max={qualityCap}
+                    value={Math.min(qualityCap, draft.quality)}
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        quality: Math.max(0, Math.min(qualityCap, Number(event.target.value) || 0)),
+                      }))
+                    }
+                    className={`${inputClass} w-14 !px-1`}
+                  />
+                </label>
+              )}
             </div>
             {!basePickerOpen && (effectiveBaseSummary.stats || effectiveBaseSummary.implicit) && (
               <div
@@ -1274,7 +1572,7 @@ export function RareWorkbenchPanel({
                     const isSelected = effectiveBase?.name === base.name;
                     const isActive = optionIndex === baseActiveIndex;
                     const localized = labelBase(base.name);
-                    const subtype = getBaseSubtypeKey(base.entry, selectedSlot);
+                    const subtype = getBaseSubtypeKey(base.entry, effectiveSlot, base.name);
                     const summary = baseSummaries.get(base.name) ?? { stats: '', implicit: '' };
                     return (
                       <button
@@ -1395,14 +1693,14 @@ export function RareWorkbenchPanel({
             </div>
           )}
           {showCatalyst && (
-            <div className="flex flex-wrap items-center gap-2 rounded border border-fuchsia-500/25 bg-[#10101b] p-2">
-              <span className="text-fuchsia-300 text-[11px]">
-                {text('饰品催化剂品质', 'Jewellery Catalyst')}
+            <div className="flex flex-wrap items-center gap-2 rounded border border-fuchsia-500/25 bg-[#10101b] p-2 min-w-0 max-w-full">
+              <span className="text-fuchsia-300 text-[11px] shrink-0">
+                {text('饰品催化剂品质', 'Jewellery Catalyst', '飾品催化劑品質')}
               </span>
               <select
                 value={draft.catalyst}
-                aria-label={text('选择催化剂', 'Select Catalyst')}
-                className={`${inputClass} flex-1`}
+                aria-label={text('选择催化剂', 'Select Catalyst', '選擇催化劑')}
+                className={`${inputClass} flex-1 basis-40 min-w-0 max-w-full`}
                 onChange={(event) => {
                   const catalyst = event.target.value;
                   setDraft(previous => ({ ...previous, ...selectWorkbenchCatalyst(previous, catalyst) }));
@@ -1414,8 +1712,8 @@ export function RareWorkbenchPanel({
                   </option>
                 ))}
               </select>
-              <label className="flex items-center gap-2 text-zinc-400">
-                {text('催化品质', 'Cat. Q%')} (0–{catalystCap}%)
+              <label className="flex items-center gap-2 text-zinc-400 shrink-0">
+                {text('催化品质', 'Cat. Q%', '催化品質')} (0–{catalystCap}%)
                 <input
                   type="number"
                   min={0}
@@ -1433,71 +1731,460 @@ export function RareWorkbenchPanel({
               </label>
             </div>
           )}
+          {build.game === 'poe1' && isPoe1InfluenceableSlot(effectiveSlot) && (
+            <div
+              data-testid="workbench-poe1-influences"
+              className="flex flex-wrap items-center gap-1.5 rounded border border-rose-500/25 bg-[#120e18] p-2 min-w-0"
+            >
+              <span className="text-rose-200 text-[11px] font-semibold shrink-0">
+                {text('势力基底（最多 2 项）', 'Influences (max 2)', '勢力基底（最多 2 項）')}
+              </span>
+              {POE1_INFLUENCES.map((inf) => {
+                const active = activeInfluences.includes(inf.id);
+                return (
+                  <button
+                    key={inf.id}
+                    type="button"
+                    data-testid={`workbench-influence-${inf.id.toLowerCase()}`}
+                    aria-pressed={active}
+                    onClick={() => togglePoe1Influence(inf.id)}
+                    className={`${buttonClass} !px-2 !py-0.5 !text-[10px] ${
+                      active ? 'text-rose-200 border-rose-400/70 bg-rose-500/20' : 'text-zinc-400'
+                    }`}
+                  >
+                    {getPoe1InfluenceLabel(inf.id, locale)}
+                  </button>
+                );
+              })}
+              {activeInfluences.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDraft((previous) => ({ ...previous, influences: [] }))}
+                  className="ml-auto text-[10px] text-zinc-400 hover:text-rose-300 cursor-pointer"
+                >
+                  {text('清除势力', 'Clear', '清除勢力')}
+                </button>
+              )}
+            </div>
+          )}
+          {build.game === 'poe1' && maxPoe1Sockets > 0 && (
+            <div
+              data-testid="workbench-poe1-sockets"
+              className="flex flex-wrap items-center gap-1.5 rounded border border-sky-500/25 bg-[#0c121e] p-2 min-w-0"
+            >
+              <span className="text-sky-200 text-[11px] font-semibold shrink-0">
+                {text('插槽与连线', 'Sockets & Links', '插槽與連線')} ({poe1SocketNodes.length}/{maxPoe1Sockets})
+              </span>
+              <div className="flex flex-wrap items-center gap-0.5 min-w-0">
+                {poe1SocketNodes.map((node, idx) => (
+                  <span key={idx} className="inline-flex items-center">
+                    <button
+                      type="button"
+                      data-testid={`workbench-socket-${idx}`}
+                      title={text('点击切换颜色 (R/G/B/W/A)', 'Click to cycle color (R/G/B/W/A)', '點擊切換顏色 (R/G/B/W/A)')}
+                      onClick={() => {
+                        const nextColor =
+                          SOCKET_COLOR_CYCLE[(SOCKET_COLOR_CYCLE.indexOf(node.color) + 1) % SOCKET_COLOR_CYCLE.length]!;
+                        setPoe1SocketNodes(
+                          poe1SocketNodes.map((n, i) => (i === idx ? { ...n, color: nextColor } : n)),
+                        );
+                      }}
+                      className={`w-6 h-6 rounded-full border text-[10px] font-bold font-mono cursor-pointer ${SOCKET_COLOR_STYLES[node.color]}`}
+                    >
+                      {node.color}
+                    </button>
+                    {idx < poe1SocketNodes.length - 1 && (
+                      <button
+                        type="button"
+                        data-testid={`workbench-socket-link-${idx}`}
+                        aria-pressed={node.linkedToNext}
+                        title={text('切换连线', 'Toggle link', '切換連線')}
+                        onClick={() =>
+                          setPoe1SocketNodes(
+                            poe1SocketNodes.map((n, i) =>
+                              i === idx ? { ...n, linkedToNext: !n.linkedToNext } : n,
+                            ),
+                          )
+                        }
+                        className={`px-0.5 text-[10px] font-mono cursor-pointer ${
+                          node.linkedToNext ? 'text-amber-300 font-bold' : 'text-zinc-600'
+                        }`}
+                      >
+                        {node.linkedToNext ? '—' : '·'}
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1 ml-auto">
+                {poe1SocketNodes.length < maxPoe1Sockets && (
+                  <button
+                    type="button"
+                    data-testid="workbench-socket-add"
+                    onClick={() =>
+                      setPoe1SocketNodes([
+                        ...poe1SocketNodes.map((n, i) =>
+                          i === poe1SocketNodes.length - 1 ? { ...n, linkedToNext: true } : n,
+                        ),
+                        { color: 'R', linkedToNext: false },
+                      ])
+                    }
+                    className={`${buttonClass} !px-1.5 !py-0.5 !text-[10px] text-sky-200`}
+                  >
+                    + {text('插槽', 'Socket', '插槽')}
+                  </button>
+                )}
+                {poe1SocketNodes.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="workbench-socket-remove"
+                    onClick={() => setPoe1SocketNodes(poe1SocketNodes.slice(0, -1))}
+                    className={`${buttonClass} !px-1.5 !py-0.5 !text-[10px] text-zinc-400`}
+                  >
+                    −
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="workbench-socket-maxlink"
+                  onClick={() =>
+                    setPoe1SocketNodes(
+                      Array.from({ length: maxPoe1Sockets }, (_, idx) => ({
+                        color: poe1SocketNodes[idx]?.color ?? 'R',
+                        linkedToNext: idx < maxPoe1Sockets - 1,
+                      })),
+                    )
+                  }
+                  className={`${buttonClass} !px-1.5 !py-0.5 !text-[10px] text-amber-200`}
+                >
+                  {maxPoe1Sockets}L
+                </button>
+                {poe1SocketNodes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPoe1SocketNodes([])}
+                    className="text-[10px] text-zinc-400 hover:text-rose-300 cursor-pointer"
+                  >
+                    {text('清空', 'Clear', '清空')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           <div className={`grid grid-cols-1 gap-2.5 ${compact ? '' : 'xl:grid-cols-2'}`}>
             {renderSlots('prefix')}
             <div className="space-y-2.5 min-w-0">
               {renderSlots('suffix')}
+              {(families.corrupted.length > 0 || Boolean(draft.corruptedImplicit) || Boolean(draft.corruptedImplicit2)) && (
               <section
                 data-testid="workbench-corrupted-slot"
                 className="rounded-md border border-rose-500/35 bg-[#120b12]/70 p-2.5 space-y-2 min-w-0"
               >
                 <div className="flex items-center justify-between gap-2 text-[11px] text-rose-200">
-                  <strong>{text('腐化基底词缀', 'Corrupted Implicit')}</strong>
+                  <strong>
+                    {text('腐化基底词缀（支持双瓦）', 'Corrupted Implicits (Double Corrupt)', '汙染固定詞綴（支援雙瓦）')}
+                  </strong>
                   <span className="text-zinc-500">{families.corrupted.length}</span>
                 </div>
-                <div className="flex items-center gap-1 min-w-0">
-                  <button
-                    type="button"
-                    data-testid="workbench-corrupted-picker"
-                    onClick={(event) => openPicker('corrupted', 0, event.currentTarget)}
-                    aria-expanded={picker?.kind === 'corrupted'}
-                    className="flex flex-1 min-w-0 items-center gap-1 rounded border border-rose-500/25 px-2 py-1.5 text-left text-[11px] text-rose-200 hover:border-rose-400/60 cursor-pointer"
+                {([0, 1] as const).map((corruptIdx) => {
+                  if (corruptIdx === 1 && !draft.corruptedImplicit && !draft.corruptedImplicit2) {
+                    return null;
+                  }
+                  const activeImplicit = corruptIdx === 0 ? draft.corruptedImplicit : draft.corruptedImplicit2;
+                  const activeFam = activeImplicit
+                    ? families.corrupted.find((f) => f.id === activeImplicit.familyId)
+                    : undefined;
+                  const clearImplicit = () =>
+                    setDraft((previous) =>
+                      corruptIdx === 0
+                        ? { ...previous, corruptedImplicit: previous.corruptedImplicit2 ?? null, corruptedImplicit2: null }
+                        : { ...previous, corruptedImplicit2: null },
+                    );
+                  const updateRoll = (roll: number) =>
+                    setDraft((previous) =>
+                      corruptIdx === 0
+                        ? { ...previous, corruptedImplicit: previous.corruptedImplicit ? { ...previous.corruptedImplicit, roll } : null }
+                        : { ...previous, corruptedImplicit2: previous.corruptedImplicit2 ? { ...previous.corruptedImplicit2, roll } : null },
+                    );
+                  const updateTier = (tierId: string) => {
+                    const tier = activeFam?.tiers.find((t) => t.id === tierId);
+                    if (!tier) return;
+                    setDraft((previous) =>
+                      corruptIdx === 0
+                        ? {
+                            ...previous,
+                            corruptedImplicit: previous.corruptedImplicit
+                              ? { ...previous.corruptedImplicit, tierId: tier.id, template: tier.template, ilvl: tier.ilvl }
+                              : null,
+                          }
+                        : {
+                            ...previous,
+                            corruptedImplicit2: previous.corruptedImplicit2
+                              ? { ...previous.corruptedImplicit2, tierId: tier.id, template: tier.template, ilvl: tier.ilvl }
+                              : null,
+                          },
+                    );
+                  };
+                  return (
+                    <div key={corruptIdx} className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1 min-w-0">
+                        <button
+                          type="button"
+                          data-testid={corruptIdx === 0 ? 'workbench-corrupted-picker' : 'workbench-corrupted-picker-2'}
+                          onClick={(event) => openPicker('corrupted', corruptIdx, event.currentTarget)}
+                          aria-expanded={picker?.kind === 'corrupted' && picker.index === corruptIdx}
+                          className="flex flex-1 min-w-0 basis-36 items-center gap-1 rounded border border-rose-500/25 px-2 py-1.5 text-left text-[11px] text-rose-200 hover:border-rose-400/60 cursor-pointer"
+                        >
+                          {!activeImplicit && <Plus className="w-3 h-3 shrink-0" />}
+                          <span className="break-words min-w-0">
+                            {activeImplicit
+                              ? localizeWorkbenchPreview(activeImplicit.template, locale, build.game, activeImplicit.tierId, activeImplicit.roll)
+                              : corruptIdx === 0
+                                ? text('选择腐化基底词缀...', 'Pick Corrupted Implicit...', '選擇汙染固定詞綴...')
+                                : text('添加第 2 条腐化词缀（双瓦）...', 'Add 2nd Corrupted Implicit (Double Corrupt)...', '新增第 2 條汙染詞綴（雙瓦）...')}
+                          </span>
+                        </button>
+                        {activeImplicit && activeFam && activeFam.tiers.length > 1 && (
+                          <select
+                            data-testid={`workbench-corrupted-tier-${corruptIdx}`}
+                            value={activeImplicit.tierId}
+                            aria-label={text('腐化词缀阶级', 'Corrupted implicit tier', '汙染詞綴階級')}
+                            className={`${inputClass} !text-[10px] !px-1 w-32 max-w-full min-w-0`}
+                            onChange={(event) => updateTier(event.target.value)}
+                          >
+                            {activeFam.tiers.map((tier) => (
+                              <option key={tier.id} value={tier.id}>
+                                {tierLabel(tier)}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {activeImplicit && (
+                          <button
+                            type="button"
+                            data-testid={corruptIdx === 0 ? 'workbench-corrupted-clear' : 'workbench-corrupted-clear-2'}
+                            aria-label={text('移除腐化词缀', 'Clear corrupted implicit', '移除汙染固定詞綴')}
+                            className="p-1 text-rose-300 cursor-pointer"
+                            onClick={clearImplicit}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      {activeImplicit &&
+                        renderRoll(
+                          activeImplicit.template,
+                          activeImplicit.roll,
+                          updateRoll,
+                          corruptIdx === 0
+                            ? text('腐化基底词缀数值', 'Corrupted implicit roll', '汙染固定詞綴數值')
+                            : text('第 2 条腐化词缀数值', '2nd corrupted implicit roll', '第 2 條汙染詞綴數值'),
+                        )}
+                      {renderSubmenu('corrupted', corruptIdx)}
+                    </div>
+                  );
+                })}
+              </section>
+              )}
+              {build.game === 'poe1' &&
+                isPoe1EldritchSlot(effectiveSlot) &&
+                (families.eldritch_exarch.length > 0 || families.eldritch_eater.length > 0) && (
+                  <section
+                    data-testid="workbench-eldritch-slot"
+                    className="rounded-md border border-indigo-500/35 bg-[#0e1020]/80 p-2.5 space-y-2 min-w-0"
                   >
-                    {!draft.corruptedImplicit && <Plus className="w-3 h-3 shrink-0" />}
-                    <span className="break-words min-w-0">
-                      {draft.corruptedImplicit
-                        ? localizeWorkbenchPreview(draft.corruptedImplicit.template, locale, build.game, draft.corruptedImplicit.tierId, draft.corruptedImplicit.roll)
-                        : text('选择腐化基底词缀...', 'Pick Corrupted Implicit...')}
-                    </span>
-                  </button>
-                  {draft.corruptedImplicit && (
-                    <button
-                      type="button"
-                      data-testid="workbench-corrupted-clear"
-                      aria-label={text('移除腐化词缀', 'Clear corrupted implicit')}
-                      className="p-1 text-rose-300 cursor-pointer"
-                      onClick={() =>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-indigo-200">
+                      <strong>{text('古灵基底词缀（炽阳 / 吞噬）', 'Eldritch Implicits (Exarch / Eater)', '古靈基底詞綴（熾陽 / 吞噬）')}</strong>
+                      <span className="text-[10px] text-zinc-500">
+                        {text('与腐化/追忆互斥', 'Exclusive w/ Corrupted/Synth', '與汙染/追憶互斥')}
+                      </span>
+                    </div>
+                    {(
+                      [
+                        ['eldritch_exarch', draft.eldritchExarch, 'red', text('炽阳基底', 'Searing Exarch', '熾陽基底'), 'workbench-exarch-picker'],
+                        ['eldritch_eater', draft.eldritchEater, 'indigo', text('吞噬基底', 'Eater of Worlds', '吞噬基底'), 'workbench-eater-picker'],
+                      ] as const
+                    ).map(([kind, active, tone, label, testId]) => {
+                      const fam = active ? families[kind].find((f) => f.id === active.familyId) : undefined;
+                      const setField = (val: ActiveCorruptedImplicit | null) =>
                         setDraft((previous) => ({
                           ...previous,
-                          corruptedImplicit: null,
-                        }))
-                      }
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
+                          ...(kind === 'eldritch_exarch' ? { eldritchExarch: val } : { eldritchEater: val }),
+                        }));
+                      return (
+                        <div key={kind} className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1 min-w-0">
+                            <span
+                              className={`rounded border px-1 py-0.5 text-[9px] font-semibold shrink-0 ${
+                                tone === 'red'
+                                  ? 'border-red-500/50 text-red-300 bg-red-500/10'
+                                  : 'border-indigo-400/50 text-indigo-200 bg-indigo-500/10'
+                              }`}
+                            >
+                              {label}
+                            </span>
+                            <button
+                              type="button"
+                              data-testid={testId}
+                              onClick={(event) => openPicker(kind, 0, event.currentTarget)}
+                              aria-expanded={picker?.kind === kind}
+                              className="flex flex-1 min-w-0 basis-36 items-center gap-1 rounded border border-[#34405a] px-2 py-1 text-left text-[11px] text-zinc-200 hover:border-indigo-400/60 cursor-pointer"
+                            >
+                              {!active && <Plus className="w-3 h-3 shrink-0" />}
+                              <span className="break-words min-w-0">
+                                {active
+                                  ? localizeWorkbenchPreview(active.template, locale, build.game, active.tierId, active.roll)
+                                  : `${text('选择', 'Pick ', '選擇')}${label}...`}
+                              </span>
+                            </button>
+                            {active && fam && fam.tiers.length > 1 && (
+                              <select
+                                value={active.tierId}
+                                aria-label={`${label} ${text('阶级', 'tier', '階級')}`}
+                                className={`${inputClass} !text-[10px] !px-1 w-32 max-w-full min-w-0`}
+                                onChange={(event) => {
+                                  const tier = fam.tiers.find((t) => t.id === event.target.value);
+                                  if (tier) {
+                                    setField({ ...active, tierId: tier.id, template: tier.template, ilvl: tier.ilvl });
+                                  }
+                                }}
+                              >
+                                {fam.tiers.map((tier) => (
+                                  <option key={tier.id} value={tier.id}>
+                                    {tierLabel(tier)}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            {active && (
+                              <button
+                                type="button"
+                                aria-label={`${text('清除', 'Clear ', '清除')}${label}`}
+                                className="p-1 text-zinc-400 hover:text-rose-300 cursor-pointer"
+                                onClick={() => setField(null)}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                          {active &&
+                            renderRoll(
+                              active.template,
+                              active.roll,
+                              (roll) => setField({ ...active, roll }),
+                              `${label} ${text('数值', 'roll', '數值')}`,
+                            )}
+                          {renderSubmenu(kind, 0)}
+                        </div>
+                      );
+                    })}
+                  </section>
+                )}
+              {build.game === 'poe1' && families.synthesised.length > 0 && (
+                <section
+                  data-testid="workbench-synthesised-slot"
+                  className="rounded-md border border-blue-500/35 bg-[#0b1220]/80 p-2.5 space-y-2 min-w-0"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-blue-200">
+                    <strong>
+                      {text('追忆基底词缀（1–3 条）', 'Synthesised Implicits (1–3)', '追憶基底詞綴（1–3 條）')}
+                    </strong>
+                    <span className="text-zinc-500">
+                      {(draft.synthesisedImplicits ?? []).length}/3
+                    </span>
+                  </div>
+                  {Array.from(
+                    { length: Math.min(3, (draft.synthesisedImplicits ?? []).length + 1) },
+                    (_, synthIdx) => {
+                      const active = (draft.synthesisedImplicits ?? [])[synthIdx];
+                      const activeSynthFam = active
+                        ? families.synthesised.find((f) => f.id === active.familyId)
+                        : undefined;
+                      return (
+                        <div key={synthIdx} className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1 min-w-0">
+                            <button
+                              type="button"
+                              data-testid={`workbench-synth-picker-${synthIdx}`}
+                              onClick={(event) => openPicker('synthesised', synthIdx, event.currentTarget)}
+                              aria-expanded={picker?.kind === 'synthesised' && picker.index === synthIdx}
+                              className="flex flex-1 min-w-0 basis-36 items-center gap-1 rounded border border-blue-500/30 px-2 py-1 text-left text-[11px] text-blue-200 hover:border-blue-400/60 cursor-pointer"
+                            >
+                              {!active && <Plus className="w-3 h-3 shrink-0" />}
+                              <span className="break-words min-w-0">
+                                {active
+                                  ? localizeWorkbenchPreview(active.template, locale, build.game, active.tierId, active.roll)
+                                  : text(`选择追忆基底 ${synthIdx + 1}...`, `Pick Synthesised Implicit ${synthIdx + 1}...`, `選擇追憶基底 ${synthIdx + 1}...`)}
+                              </span>
+                            </button>
+                            {active && activeSynthFam && activeSynthFam.tiers.length > 1 && (
+                              <select
+                                data-testid={`workbench-synth-tier-${synthIdx}`}
+                                value={active.tierId}
+                                aria-label={text('追忆词缀阶级', 'Synthesised implicit tier', '追憶詞綴階級')}
+                                className={`${inputClass} !text-[10px] !px-1 w-32 max-w-full min-w-0`}
+                                onChange={(event) => {
+                                  const tier = activeSynthFam.tiers.find((t) => t.id === event.target.value);
+                                  if (!tier) return;
+                                  setDraft((previous) => ({
+                                    ...previous,
+                                    synthesisedImplicits: (previous.synthesisedImplicits ?? []).map((item, i) =>
+                                      i === synthIdx
+                                        ? { ...item, tierId: tier.id, template: tier.template, ilvl: tier.ilvl }
+                                        : item,
+                                    ),
+                                  }));
+                                }}
+                              >
+                                {activeSynthFam.tiers.map((tier) => (
+                                  <option key={tier.id} value={tier.id}>
+                                    {tierLabel(tier)}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            {active && (
+                              <button
+                                type="button"
+                                aria-label={text('移除追忆词缀', 'Remove synthesised implicit', '移除追憶詞綴')}
+                                className="p-1 text-blue-300 hover:text-rose-300 cursor-pointer"
+                                onClick={() =>
+                                  setDraft((previous) => ({
+                                    ...previous,
+                                    synthesisedImplicits: (previous.synthesisedImplicits ?? []).filter((_, i) => i !== synthIdx),
+                                  }))
+                                }
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                          {active &&
+                            renderRoll(
+                              active.template,
+                              active.roll,
+                              (roll) =>
+                                setDraft((previous) => ({
+                                  ...previous,
+                                  synthesisedImplicits: (previous.synthesisedImplicits ?? []).map((item, i) =>
+                                    i === synthIdx ? { ...item, roll } : item,
+                                  ),
+                                })),
+                              text(`追忆词缀 ${synthIdx + 1} 数值`, `Synthesised implicit ${synthIdx + 1} roll`, `追憶詞綴 ${synthIdx + 1} 數值`),
+                            )}
+                          {renderSubmenu('synthesised', synthIdx)}
+                        </div>
+                      );
+                    },
                   )}
-                </div>
-                {draft.corruptedImplicit &&
-                  renderRoll(
-                    draft.corruptedImplicit.template,
-                    draft.corruptedImplicit.roll,
-                    (roll) =>
-                      setDraft((previous) => ({
-                        ...previous,
-                        corruptedImplicit: previous.corruptedImplicit
-                          ? { ...previous.corruptedImplicit, roll }
-                          : null,
-                      })),
-                    text('腐化基底词缀数值', 'Corrupted implicit roll', '汙染固定詞綴數值'),
-                  )}
-                {renderSubmenu('corrupted', 0)}
-              </section>
+                </section>
+              )}
             </div>
           </div>
           {draft.preservedCustomExplicits.length > 0 && (
             <details open className="rounded border border-amber-500/25 p-2 text-[11px]">
               <summary className="text-amber-200 cursor-pointer">
-                {text('保留的额外词缀', 'Preserved extra mods')} (
+                {text('保留的额外词缀', 'Preserved extra mods', '保留的額外詞綴')} (
                 {draft.preservedCustomExplicits.length})
               </summary>
               <div className="flex flex-wrap gap-1 mt-2">
@@ -1509,7 +2196,7 @@ export function RareWorkbenchPanel({
                     <span className="break-words min-w-0">{localizeStatLine(line, locale, build.game)}</span>
                     <button
                       type="button"
-                      aria-label={text('移除额外词缀', 'Remove extra mod')}
+                      aria-label={text('移除额外词缀', 'Remove extra mod', '移除額外詞綴')}
                       className="shrink-0 text-zinc-500 hover:text-rose-300 cursor-pointer"
                       onClick={() =>
                         setDraft((previous) => ({
@@ -1552,7 +2239,7 @@ export function RareWorkbenchPanel({
                 ))
               ) : (
                 <span className="font-sans text-zinc-500">
-                  {text('正在模拟词缀收益...', 'Simulating crafted item delta...')}
+                  {text('正在模拟词缀收益...', 'Simulating crafted item delta...', '正在模擬詞綴收益...')}
                 </span>
               )}
             </div>
@@ -1567,13 +2254,23 @@ export function RareWorkbenchPanel({
                   ...craftedDraftItem,
                   id: `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
                 };
+                if (isJewelMode) {
+                  socketJewel(jewelSocketNodeId!, item);
+                  onSocketJewel?.(item, jewelSocketNodeId!);
+                  return;
+                }
                 addItem(item, targetSlot);
                 equipItem(targetSlot, item.id);
+                if ((targetSlot.startsWith('Flask ') || targetSlot.startsWith('Charm ')) && !build.activeFlaskSlots?.[targetSlot]) {
+                  toggleFlaskActive(targetSlot);
+                }
                 onEquipped(item, targetSlot);
               }}
             >
-              {text('制作并装备', 'Craft & Equip')}
-              {targetSlot !== selectedSlot && ` → ${getSlotLabel(locale, targetSlot)}`}
+              {isJewelMode
+                ? text('制作并镶嵌', 'Craft & Socket', '製作並鑲嵌')
+                : text('制作并装备', 'Craft & Equip', '製作並裝備')}
+              {!isJewelMode && targetSlot !== selectedSlot && ` → ${getSlotLabel(locale, targetSlot)}`}
             </button>
           </div>
         </div>

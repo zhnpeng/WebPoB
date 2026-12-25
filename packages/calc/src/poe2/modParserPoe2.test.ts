@@ -1953,6 +1953,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
         expect.objectContaining({ name: 'UnlimitedTotems', type: 'FLAG', value: true }),
       ]);
       expect(parseModLine('Enemy Critical Hit Chance against you is Unlucky', 'Tree:34313')).toEqual([
+        expect.objectContaining({ name: 'EnemyUnluckyCrit', type: 'FLAG', value: true }),
         expect.objectContaining({ name: 'EnemyCritChanceUnlucky', type: 'FLAG', value: true }),
       ]);
       expect(

@@ -934,12 +934,13 @@ function matchPostPeelStructural(state: PeelState, source: string, game?: GameId
 
   // Damage Taken from Mana before Life
   m = s.match(
-    /^(\d+(?:\.\d+)?)% of (?:(Physical|Fire|Cold|Lightning|Elemental) )?Damage(?: from Hits)? (?:is )?taken from Mana before Life$/i,
+    /^(\d+(?:\.\d+)?)% of (?:(Physical|Fire|Cold|Lightning|Chaos|Elemental) )?Damage( from Hits)? (?:is )?taken from Mana before Life$/i,
   );
   if (m) {
     const prefix = m[2] ? capFirst(m[2]) : '';
+    const hitInfix = prefix && m[3] ? 'Hit' : '';
     return [
-      emitScopedMod(`${prefix}DamageTakenFromManaBeforeLife`, 'BASE', Number(m[1]), source, state),
+      emitScopedMod(`${prefix}${hitInfix}DamageTakenFromManaBeforeLife`, 'BASE', Number(m[1]), source, state),
     ];
   }
 

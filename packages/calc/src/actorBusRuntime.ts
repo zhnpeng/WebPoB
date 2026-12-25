@@ -612,6 +612,7 @@ export function applyEnemyDebuffsToEnemyDb(enemyDb: ModDB, cfg: EnemyDebuffConfi
     });
   }
   if (cfg.enemyUnnerved) {
+    enemyDb.setCondition('Unnerved', true);
     enemyDb.addMod({
       name: 'DamageTaken',
       type: 'INC',

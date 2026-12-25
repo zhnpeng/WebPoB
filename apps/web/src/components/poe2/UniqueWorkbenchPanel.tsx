@@ -11,7 +11,7 @@ import { applyUniqueVariantToItem, getUniqueVariantOptions } from '../../utils/p
 import { getItemPoe2Runes, getPoe2SocketLimits, setPoe2SocketCount } from '../../utils/poe2/poe2RuneEditor';
 import {
   catalystCap, catalystCategory, catalystKey, corruptionChoices, corruptionMode, corruptionSlots,
-  cultivationOptions, localizedUniqueLine, searchCultivatedModifiers, setCultivatedModifier,
+  cultivationOptions, localizedUniqueLine, maxUniqueQuality, searchCultivatedModifiers, setCultivatedModifier,
   matchEnchant, saveUnique, setCorruptedEnchant, setCorruptionMode, setDivineRoll, uniqueRolls, type UniqueRoll,
 } from '../../utils/poe2/uniqueWorkbench';
 
@@ -94,8 +94,11 @@ export function UniqueWorkbenchPanel({ item, slot, onAnoint }: { item: Item; slo
   const chosen = enchants.map(row => matchEnchant(row, choices));
   const { baseArtificerMax, currentSockets } = getPoe2SocketLimits(slot, item);
   const filled = getItemPoe2Runes(item).length;
+  const naturalQualityCap = maxUniqueQuality(item);
+  const maxQualityCap = Math.max(30, naturalQualityCap);
+  const qualityPresets = [...new Set([0, Math.min(20, naturalQualityCap), naturalQualityCap, maxQualityCap])].sort((a, b) => a - b);
   const change = (patch: Partial<Item>) => updateItem(saveUnique({ ...item, ...patch }, rows));
-  const quality = (value: number) => change({ quality: value, ...(value > 20 ? { corrupted: true, sanctified: false } : {}) });
+  const quality = (value: number) => change({ quality: value, ...(value > naturalQualityCap ? { corrupted: true, sanctified: false } : {}) });
   const roll = (field: 'roll' | 'multiplier', value: number, target?: UniqueRoll) =>
     updateItem(saveUnique(item, rows.map(r => {
       if (r[field] === undefined || (target ? target !== r : r.enchant)) return r;
@@ -130,9 +133,9 @@ export function UniqueWorkbenchPanel({ item, slot, onAnoint }: { item: Item; slo
       {item.catalyst && <Slider name={t(locale, 'bench.quality')} max={cap} value={item.catalystQuality ?? 0}
         onChange={n => change({ catalystQuality: n })} />}
     </div> : <div className={section}>
-      <Slider name={t(locale, 'bench.quality')} value={item.quality} max={30} onChange={quality} />
-      <div className={group}>{[0, 20, 30].map(n => <button type="button" key={n} className={button}
-        onClick={() => quality(n)}>{n}% {n === 30 && t(locale, 'bench.infuser')}</button>)}</div>
+      <Slider name={t(locale, 'bench.quality')} value={item.quality} max={Math.max(maxQualityCap, item.quality)} onChange={quality} />
+      <div className={group}>{qualityPresets.map(n => <button type="button" key={n} className={button}
+        onClick={() => quality(n)}>{n}% {n > naturalQualityCap && t(locale, 'bench.infuser')}</button>)}</div>
     </div>}
 
     <div className={section}>

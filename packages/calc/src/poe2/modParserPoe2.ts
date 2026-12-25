@@ -281,6 +281,22 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Spell),
       tags: [{ type: 'SkillType', skillType: 'Channel', neg: true },
         { type: 'PerStat', stat: capFirst(m[3]!), div: Number(m[2]) }] }] },
+  { pattern: /^Non-Channelling Spells cost an additional (\d+(?:\.\d+)?)% of your maximum Mana$/i,
+    build: (m, src) => [{
+      ...mkMod('ManaCostBase', 'BASE', Number(m[1]), src, ModFlag.Spell),
+      tags: [
+        { type: 'SkillType', skillType: 'Channel', neg: true },
+        { type: 'PercentStat', stat: 'Mana', percent: 1 },
+      ],
+    }] },
+  { pattern: /^Non-Channelling Spells Gain (\d+(?:\.\d+)?)% of Damage as extra (Physical|Fire|Cold|Lightning|Chaos) damage (?:for each|per) (\d+) (?:current|maximum) Mana(?: you have)?$/i,
+    build: (m, src) => [{
+      ...mkMod(`DamageGainAs${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src, ModFlag.Spell),
+      tags: [
+        { type: 'SkillType', skillType: 'Channel', neg: true },
+        { type: 'PerStat', stat: 'Mana', div: Number(m[3]) },
+      ],
+    }] },
   { pattern: /^Non-Channelling Skills (?:have|deal) (.+)$/i,
     build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'SkillType', skillType: 'Channel', neg: true }) },
   { pattern: /^Lose (\d+(?:\.\d+)?)% of maximum Life per second$/i,
@@ -595,6 +611,10 @@ const rules: readonly Poe2ParserRule[] = [
       tags: [{ type: 'SkillType', skillType: 'Melee' }, { type: 'SkillType', skillType: 'Attack' }] }],
   },
   {
+    pattern: /^\+(\d+) to maximum number of Summoned Totems which cast Spells$/i,
+    build: (m, src) => [mkMod('ActiveTotemLimit', 'BASE', Number(m[1]), src, ModFlag.Spell)],
+  },
+  {
     pattern: /^\+(\d+) to Ballista Totem Limit$/i,
     build: (m, src) => [{ ...mkMod('ActiveBallistaLimit', 'BASE', Number(m[1]), src),
       tags: [{ type: 'SkillType', skillType: 'TotemsAreBallistae' }] }],
@@ -873,6 +893,10 @@ const rules: readonly Poe2ParserRule[] = [
   {
     pattern: /^(\d+)% of Damage from Hits is taken from your (?:nearest (Totem|Shade)|(?:nearest )?(Damageable Companion))'s Life before you$/i,
     build: (m, src) => [mkMod(`DamageTakenFromNearest${m[2] ? capFirst(m[2]) : 'Companion'}BeforeLife`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of Damage from (?:Hits|Deflected Hits) is taken from (?:your )?(?:Raised )?Spectres?'?s? Life before you$/i,
+    build: (m, src) => [mkMod('DamageTakenFromSpectreBeforeLife', 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% (increased|reduced) (Damage|Critical Damage Bonus|Immobilisation Buildup) with Ambushing Skills$/i,
@@ -2209,6 +2233,17 @@ const rules: readonly Poe2ParserRule[] = [
   {
     pattern: /^All Damage is taken from Mana before Life$/i,
     build: (_, src) => [mkMod('DamageTakenFromManaBeforeLife', 'BASE', 100, src)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of Elemental Damage( from Hits)? (?:is )?taken from Mana before Life$/i,
+    build: (m, src) => [
+      mkMod(
+        m[2] ? 'ElementalHitDamageTakenFromManaBeforeLife' : 'ElementalDamageTakenFromManaBeforeLife',
+        'BASE',
+        Number(m[1]),
+        src,
+      ),
+    ],
   },
 
   // Eldritch Battery (PoE 2: converts ES -> Mana)
@@ -3809,6 +3844,13 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('LifeOnBlock', 'BASE', Number(m[1]), src)],
   },
   {
+    pattern: /^(\d+)% (increased|reduced|more|less) (Life|Mana) (?:Recovery|Recovered)$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod(`Flask${capFirst(m[3]!)}Recovery`, type, value, src)];
+    },
+  },
+  {
     pattern: /^(\d+)% (increased|reduced|more|less) (?:Flask )?(Life|Mana|Life and Mana) Recovery( rate)? from Flasks(?: .+)?$/i,
     build: (m, src) => {
       const { type, value } = signedVal(m[1]!, m[2]!);
@@ -5184,9 +5226,9 @@ const rules: readonly Poe2ParserRule[] = [
       return [mkMod(`${from}DamageGainAs${to}`, 'BASE', Number(m[1]), src)];
     },
   },
-  // Price of Power (Tree:2516): "Spells consume a Power Charge if able to deal 40% more Damage"
+  // Price of Power (Tree:2516 & Prospero's Coin): "Spells [which do not already consume Power Charges] consume a Power Charge if able to deal X% more Damage"
   {
-    pattern: /^Spells consume a Power Charge if able to deal (\d+)% more Damage$/i,
+    pattern: /^Spells (?:which do not already consume Power Charges )?consume a Power Charge if able to deal (\d+)% more Damage$/i,
     build: (m, src) => [mkMod('PriceOfPowerSpellMore', 'BASE', Number(m[1]), src)],
   },
   // Bestial Rage (Tree:10873): "Every 10 Rage also grants 12% increased Physical Damage"
@@ -5377,7 +5419,10 @@ const rules: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Enemy Critical Hit Chance against you is Unlucky$/i,
-    build: (_, src) => [mkMod('EnemyCritChanceUnlucky', 'FLAG', true, src)],
+    build: (_, src) => [
+      mkMod('EnemyUnluckyCrit', 'FLAG', true, src),
+      mkMod('EnemyCritChanceUnlucky', 'FLAG', true, src),
+    ],
   },
   {
     pattern: /^Damage of Enemies Hitting you is Unlucky( while you are on Low Life)?$/i,
@@ -5472,6 +5517,14 @@ const rules: readonly Poe2ParserRule[] = [
   {
     pattern: EXPLICIT_RESISTANCE_MAGNITUDE,
     build: (m, src) => [mkMod('ExplicitResistanceModMagnitude', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Explicit (Physical|Fire|Cold|Lightning|Elemental Damage|Chaos|Mana|Speed|Critical) Modifier magnitudes$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const tagKey = m[3]!.split(/\s+/).map(capFirst).join('');
+      return [mkMod(`Explicit${tagKey}ModMagnitude`, type, value, src)];
+    },
   },
   {
     pattern: /^Reflects (?:opposite|your other) Ring$/i,
@@ -5601,6 +5654,15 @@ const rules: readonly Poe2ParserRule[] = [
       {
         ...mkMod('ArcaneSurgeEffect', 'INC', Number(m[1]), src),
         tags: [{ type: 'PerStat', stat: 'Mana', div: Number(m[2]) }],
+      },
+    ],
+  },
+  {
+    pattern: /^(\d+)% increased Effect of Arcane Surge on you per (?:ten percent|(\d+)%) missing Mana$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('ArcaneSurgeEffect', 'INC', Number(m[1]), src),
+        tags: [{ type: 'PerStat', stat: 'MissingManaPercent', div: m[2] ? Number(m[2]) : 10 }],
       },
     ],
   },
@@ -6918,5 +6980,5 @@ const rules: readonly Poe2ParserRule[] = [
 // the caller has no item or passive name to supply.
 export const POE2_EXTRA_MOD_RULES: readonly Poe2ParserRule[] = rules.map(({ pattern, build }) => ({
   pattern,
-  build: (match, source) => build(match, source?.trim() ? source : match[0]),
+  build: (match, source) => build(match, typeof source === 'string' && source.trim() ? source : match[0]),
 }));

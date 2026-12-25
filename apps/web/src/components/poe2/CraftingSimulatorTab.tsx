@@ -288,7 +288,15 @@ function categoryMatchesItemClass(cat: BaseCategoryFilter, itemClass: string): b
   if (cat === 'accessory') {
     return ['Ring', 'Amulet', 'Belt'].includes(itemClass);
   }
-  return ['Jewel', 'Life Flask', 'Mana Flask', 'Flask', 'Charm', 'Transcendent Limb'].includes(itemClass);
+  return ['Jewel', 'Life Flask', 'Mana Flask', 'Flask', 'Charm'].includes(itemClass);
+}
+
+export function isCraftableSimulatorBase(enName: string, entry: CraftDataContext['bases'][string]): boolean {
+  const itemClass = entry.itemClass ?? entry.itemType ?? '';
+  if (itemClass === 'Transcendent Limb') return false;
+  if (/FourRingBase/i.test(entry.baseTypeId ?? '')) return false;
+  if (enName === 'Ring' && !entry.implicit && (entry.req?.level ?? entry.requirements?.level ?? 0) === 0) return false;
+  return true;
 }
 
 function formatBaseDisplayName(baseName: string, locale: Locale): string {
@@ -319,7 +327,9 @@ const charmSearchAliases: Record<string, string> = {
 
 /** Build once per catalog/locale so typing never repeats stat translation. */
 export function indexCraftBases(ctx: CraftDataContext, locale: Locale) {
-  return searchCraftBases(ctx, locale, '', () => true, Infinity).map(result => {
+  return searchCraftBases(ctx, locale, '', () => true, Infinity)
+    .filter(({ enName, entry }) => isCraftableSimulatorBase(enName, entry))
+    .map(result => {
     const { enName, entry, itemClass } = result;
     const extra = ctx.meta.extraBases?.[enName];
     const zh = lookupBaseNameZh(enName, 'poe2') ?? extra?.zh ?? '';
@@ -720,9 +730,9 @@ export function CraftingSimulatorTab() {
         return equipped.baseName;
       }
       const matching = Object.entries(dataCtx.bases)
-        .filter(([, b]) => {
+        .filter(([enName, b]) => {
           const cls = b.itemClass ?? b.itemType;
-          return Boolean(cls && slotMatchesItemClass(slot, cls));
+          return Boolean(cls && isCraftableSimulatorBase(enName, b) && slotMatchesItemClass(slot, cls));
         })
         .sort((a, b) => (b[1].req?.level ?? 0) - (a[1].req?.level ?? 0));
       return matching[0]?.[0] ?? Object.keys(dataCtx.bases)[0] ?? 'Attuned Wand';
@@ -1671,7 +1681,7 @@ export function CraftingSimulatorTab() {
   const taggedUnique = isUnique && craftState.itemClass !== 'Jewel' &&
     [...craftState.uniqueImplicits ?? [], ...craftState.uniqueExplicits ?? []].some(m => m.modTags?.length);
   const applicableCatalysts = taggedUnique ? ctx.meta.catalysts.filter(cat => cat.targetCategory !== 'jewel')
-    : getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts);
+    : getApplicableCatalysts(craftState.itemClass, ctx.meta.catalysts, craftState);
   const catalystStep = catalystAmount === 'max' || catalystAmount >= catalystMaxCap ? 'max' : catalystAmount;
   const inspectorDetail = buildMaterialInspectorDetail(
     inspectedMaterial,

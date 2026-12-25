@@ -20,7 +20,7 @@ import {
   type MaxHitSplitRow, type DefenceActiveBufferItem,
 } from '@webpob/core';
 import { getGameRuntimeConstants, getGemById } from '@webpob/data';
-import { applyPlayerStress, elementalAvoidStats, SHOCK_AVOID_STATS } from './setupConfigAndCharges.js';
+import { applyPlayerStress, elementalAvoidStats, hasSpellArcaneSurgeOnHit, SHOCK_AVOID_STATS } from './setupConfigAndCharges.js';
 import type { ModDB } from './modDb.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { countPoe2EquipmentAugments } from './localItem.js';
@@ -589,7 +589,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     hasEnabledArcaneSurgeSupport ||
     db.getEvalContext().conditions.AffectedByArcaneSurge ||
     db.flag('Condition:ArcaneSurge') ||
-    db.flag('Condition:AffectedByArcaneSurge')
+    db.flag('Condition:AffectedByArcaneSurge') ||
+    hasSpellArcaneSurgeOnHit(build, db)
   ) {
     db.setCondition('AffectedByArcaneSurge', true);
     const asEff = Math.max(0, 1 + db.sum('INC', ['ArcaneSurgeEffect', 'BuffEffectOnSelf']) / 100);
@@ -2466,9 +2467,26 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const recoverableLifeAsDamage = (amount: number) => (
     Math.max(0, amount - halfLife) + Math.min(amount, halfLife) / Math.max(1e-12, lowLifeLossMult)
   ) / Math.max(1e-12, lifeLossMult);
-  const lifeDamagePool = recoverableLifeAsDamage(lifePool);
   const manaPool = defence.manaUnreserved + esProtectingMana;
-  const effectiveManaBuffer = momPct >= 100 ? manaPool : Math.min(manaPool, lifeDamagePool * clamp(momPct, 0, 99) / (100 - clamp(momPct, 0, 99)));
+  const eleMomPct = db.sum('BASE', 'ElementalDamageTakenFromManaBeforeLife');
+  const eleHitMomPct = db.sum('BASE', 'ElementalHitDamageTakenFromManaBeforeLife');
+  const dotMomPctByType = types.map((type, i) =>
+    Math.min(
+      100,
+      momPct +
+        (i >= 1 && i <= 3 ? eleMomPct : 0) +
+        db.sum('BASE', `${type}DamageTakenFromManaBeforeLife`),
+    ),
+  );
+  const momPctByType = types.map((type, i) =>
+    Math.min(
+      100,
+      dotMomPctByType[i]! +
+        (i >= 1 && i <= 3 ? eleHitMomPct : 0) +
+        db.sum('BASE', `${type}HitDamageTakenFromManaBeforeLife`),
+    ),
+  );
+  const maxMomPct = Math.max(momPct, ...momPctByType);
   const esBypass = types.map((type, i) => db.flag('AllDamageBypassEs') ? 1 : i === 4
     ? (isPoe1 && !db.flag('ChaosDamageDoesNotBypassES') ? 1 - clamp(db.sum('BASE', 'ChaosDamageNotBypassEsPct'), 0, 100) / 100 : 0)
     : clamp(Math.max(db.flag('CorruptedSoul') ? 50 : 0, db.sum('BASE', ['NonChaosDamageBypassEs', 'NonChaosDamageBypassesES', type + 'EnergyShieldBypass'])), 0, 100) / 100);
@@ -2515,6 +2533,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let esLost = 0;
     let manaEs = esProtectingMana;
     let lifeAndManaDamage = 0;
+    let manaDemand = 0;
     for (let i = types.length - 1; i >= 0; i--) {
       const amount = perHit > 0 ? damage[i]! / perHit * afterLegacyDarkness : 0;
       const esMultiplier = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
@@ -2522,13 +2541,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const esHitLoss = absorbed * esMultiplier;
       remainingEs -= esHitLoss;
       esLost += esHitLoss;
+      const typeMomPct = momPctByType[i]!;
       if (eldritchBattery) {
-        manaEs -= Math.min(manaEs, amount * momPct / 100 * (1 - esBypass[i]!));
+        manaEs -= Math.min(manaEs, amount * typeMomPct / 100 * (1 - esBypass[i]!));
       }
-      lifeAndManaDamage += amount - absorbed;
+      const afterEs = amount - absorbed;
+      lifeAndManaDamage += afterEs;
+      manaDemand += afterEs * typeMomPct / 100;
     }
     const manaEsSpent = esProtectingMana - manaEs;
-    const manaSpent = Math.min(state.manaRemaining, Math.max(0, lifeAndManaDamage * momPct / 100 - manaEsSpent));
+    const manaSpent = Math.min(state.manaRemaining, Math.max(0, manaDemand - manaEsSpent));
     const immediateLoss = (lifeAndManaDamage - manaEsSpent - manaSpent) * lifeLossMult;
     const aboveHalf = Math.max(0, lifePool - halfLife);
     const lifeLoss = Math.min(aboveHalf, immediateLoss) + Math.max(0, immediateLoss - aboveHalf) * lowLifeLossMult;
@@ -2940,14 +2962,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const dotBypass = dotCannotBypassEs ? 0 : esBypass[i]!;
     const dotEsMult = !isPoe1 && i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
     const dotPoolSurvives = (amount: number) => {
+      const typeMomPct = dotMomPctByType[i]!;
       if (eldritchBattery) {
-        const manaEsSpent = Math.min(esProtectingMana, amount * (momPct / 100) * (1 - dotBypass));
-        const manaSpent = Math.min(defence.manaUnreserved, Math.max(0, amount * (momPct / 100) - manaEsSpent));
+        const manaEsSpent = Math.min(esProtectingMana, amount * (typeMomPct / 100) * (1 - dotBypass));
+        const manaSpent = Math.min(defence.manaUnreserved, Math.max(0, amount * (typeMomPct / 100) - manaEsSpent));
         return amount - manaEsSpent - manaSpent <= lifePool + 1e-9;
       }
       const esAbsorbed = Math.min(esProtectingLife / dotEsMult, amount * (1 - dotBypass));
       const toLifeAndMana = amount - esAbsorbed;
-      const manaSpent = Math.min(defence.manaUnreserved, toLifeAndMana * (momPct / 100));
+      const manaSpent = Math.min(defence.manaUnreserved, toLifeAndMana * (typeMomPct / 100));
       return toLifeAndMana - manaSpent <= lifePool + 1e-9;
     };
     const dotPool = solve(dotPoolSurvives);
@@ -3060,14 +3083,60 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       ...absorbedImpact(guardPool - firstHit.guardRemaining),
     });
   }
-  if (momPct > 0) {
+  if (maxMomPct > 0) {
     const spent = defence.manaUnreserved - firstHit.manaRemaining +
       (eldritchBattery ? esProtectingMana - firstHit.esRemaining : 0);
+    const uniformMom = momPctByType.every((v) => v === momPctByType[0]);
+    let momRateSummary: string;
+    if (uniformMom) {
+      momRateSummary = roundPct(momPctByType[0]!) + '%';
+    } else {
+      const eleUniform =
+        momPctByType[1] === momPctByType[2] && momPctByType[2] === momPctByType[3];
+      const parts: string[] = [];
+      if (momPct > 0 && momPctByType[0] === momPct && momPctByType[4] === momPct && eleUniform) {
+        parts.push(`All ${roundPct(momPct)}%`);
+        if (momPctByType[1]! !== momPct) parts.push(`Ele ${roundPct(momPctByType[1]!)}%`);
+      } else if (eleUniform && momPctByType[0] === 0 && momPctByType[4] === 0 && momPctByType[1]! > 0) {
+        parts.push(`Ele ${roundPct(momPctByType[1]!)}%`);
+      } else {
+        const shortNameMap: Record<DefenceDamageType, string> = {
+          Physical: 'Phys',
+          Fire: 'Fire',
+          Cold: 'Cold',
+          Lightning: 'Light',
+          Chaos: 'Chaos',
+        };
+        if (momPct > 0) parts.push(`All ${roundPct(momPct)}%`);
+        for (let i = 0; i < types.length; i++) {
+          if (momPctByType[i]! > 0 && momPctByType[i]! !== momPct) {
+            parts.push(`${shortNameMap[types[i]!]} ${roundPct(momPctByType[i]!)}%`);
+          }
+        }
+      }
+      momRateSummary = parts.join(' / ');
+    }
     activeBuffers.push({
       id: 'mom', kind: 'mom', stacking: 'additive_capped',
-      labelEn: 'Mana before Life', labelZh: '魔力优先承伤', labelZhTw: '魔力優先承傷',
-      value: roundPct(momPct) + '% · ' + formatPool(manaPool) + (eldritchBattery ? ' (+ ES)' : ''),
-      sources: mitigationSources(db, ['DamageTakenFromManaBeforeLife'], 'BASE'),
+      labelEn: uniformMom ? 'Mana before Life' : 'Mana before Life (By Type)',
+      labelZh: uniformMom ? '魔力优先承伤' : '魔力优先承伤（分伤害类型）',
+      labelZhTw: uniformMom ? '魔力優先承傷' : '魔力優先承傷（分傷害類型）',
+      value: momRateSummary + ' · ' + formatPool(manaPool) + (eldritchBattery ? ' (+ ES)' : ''),
+      sources: mitigationSources(db, [
+        'DamageTakenFromManaBeforeLife',
+        'ElementalDamageTakenFromManaBeforeLife',
+        'ElementalHitDamageTakenFromManaBeforeLife',
+        'PhysicalDamageTakenFromManaBeforeLife',
+        'PhysicalHitDamageTakenFromManaBeforeLife',
+        'FireDamageTakenFromManaBeforeLife',
+        'FireHitDamageTakenFromManaBeforeLife',
+        'ColdDamageTakenFromManaBeforeLife',
+        'ColdHitDamageTakenFromManaBeforeLife',
+        'LightningDamageTakenFromManaBeforeLife',
+        'LightningHitDamageTakenFromManaBeforeLife',
+        'ChaosDamageTakenFromManaBeforeLife',
+        'ChaosHitDamageTakenFromManaBeforeLife',
+      ], 'BASE'),
       ...absorbedImpact(spent),
     });
   }
@@ -3290,7 +3359,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         const esMultiplier = i === 4 && !db.flag('ChaosNotDoubleESDamage') ? 2 : 1;
         const absorbed = Math.min(trialEs / esMultiplier, hit * (1 - esBypass[i]!));
         trialEs -= absorbed * esMultiplier;
-        const manaAbsorbed = Math.min(trialMana, (hit - absorbed) * momPct / 100);
+        const manaAbsorbed = Math.min(trialMana, (hit - absorbed) * momPctByType[i]! / 100);
         trialMana -= manaAbsorbed;
         lifeDamage += hit - absorbed - manaAbsorbed;
       }
@@ -3438,7 +3507,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           const esHitLoss = absorbEs * esMultiplier;
           trialEs -= esHitLoss;
           trialEsLost += esHitLoss;
-          let manaDamage = (hit - absorbEs) * momPct / 100;
+          let manaDamage = (hit - absorbEs) * momPctByType[i]! / 100;
           if (eldritchBattery) {
             const absorbManaEs = Math.min(trialEs, manaDamage * (1 - esBypass[i]!));
             trialEs -= absorbManaEs;

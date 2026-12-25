@@ -1610,6 +1610,9 @@ export function getFallbackCraftTagsForSlot(slot: EquipmentSlotId, game: GameId)
   if (slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') return ['ring'];
   if (slot.startsWith("Prospero's Coin ")) return ['prosperos_coin'];
   if (slot === 'Belt') return ['belt'];
+  if (slot.startsWith('Flask ')) return game === 'poe2' ? ['flask', 'life_flask', 'mana_flask'] : ['flask', 'life_flask', 'mana_flask', 'utility_flask'];
+  if (slot.startsWith('Charm ')) return ['charm'];
+  if (/jewel/i.test(slot)) return ['jewel'];
   const oneHand = ['wand', 'sceptre', 'dagger', 'rune_dagger', 'claw', 'sword', 'axe', 'mace', 'one_hand_sword', 'one_hand_axe', 'one_hand_mace', 'one_hand_weapon', 'weapon'];
   if (game === 'poe2') oneHand.push('flail', 'spear');
   if (slot === 'Weapon 2' || slot === 'Weapon 2 Swap' || slot === 'Weapon 2 Set 3') return [...oneHand, 'shield', 'quiver', ...(game === 'poe2' ? ['focus', 'buckler'] : [])];
@@ -1627,6 +1630,7 @@ export function baseMatchesEquipmentSlot(
   const tags = entry.craftTags ?? [];
   const type = entry.itemType;
   if (slot.startsWith("Prospero's Coin ")) return type === "Prospero's Coin";
+  if (/jewel/i.test(slot)) return type === 'Jewel' || tags.some(t => t === 'jewel' || t === 'abyss_jewel' || t.startsWith('expansion_jewel_'));
   const offhand = isShieldItemType(type) || type === 'Focus' || type === 'Quiver'
     || tags.some(t => ['shield', 'buckler', 'focus', 'quiver'].includes(t));
   const weaponType = /^(?:Wand|Staff|Quarterstaff|Warstaff|Bow|Crossbow|Spear|Sceptre|Talisman|Flail|Trap|(?:One|Two) Hand(?:ed)? (?:Mace|Axe|Sword)|Thrusting One Hand(?:ed)? Sword|Dagger|Rune Dagger|Claw)$/.test(type ?? '');

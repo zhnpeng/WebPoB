@@ -178,6 +178,37 @@ export function resolveDesecrationTargetGroup(
   return null;
 }
 
+/**
+ * Unescapes literal `\\n` sequences and resolves `{variant:N}` templates on base item implicits.
+ * Pass `selectedVariant = null` to retain all variant lines (e.g. for Divine + Blessed template matching).
+ */
+export function parseBaseImplicitLines(
+  rawImplicit: string | undefined,
+  selectedVariant: number | null = 1,
+): string[] {
+  if (!rawImplicit) return [];
+  const out: string[] = [];
+  for (const rawLine of rawImplicit.replace(/\\n/g, '\n').split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const variantMatch = trimmed.match(/\{variant:([\d,\s]+)\}/i);
+    if (variantMatch) {
+      if (selectedVariant !== null) {
+        const ids = variantMatch[1]!
+          .split(',')
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isFinite(n));
+        if (!ids.includes(selectedVariant)) continue;
+      }
+      const cleaned = trimmed.replace(/\{variant:[\d,\s]+\}/gi, '').trim();
+      if (cleaned) out.push(cleaned);
+    } else {
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
 /** Parses implicit prefix/suffix slot limit modifiers (e.g. Dusk Ring, Gloam Amulet, Penumbra Ring). */
 export function parseImplicitAffixBonuses(implicits: readonly string[]): {
   prefixBonus: number;
@@ -304,8 +335,10 @@ export interface PoolQueryOptions {
   catalystMultiplier?: number;
   /** Require sharing at least one modTag with existing modifiers (Legacy Homogenising Omen). */
   homogenisingTags?: ReadonlySet<string>;
-  /** Require specific desecration boss tag (`amanamu_mod` | `ulaman_mod` | `kurgal_mod`). */
+  /** Require specific desecration boss/breach tag (`amanamu_mod` | `ulaman_mod` | `kurgal_mod` | `breach_desecration`). */
   requiredDesecrationTag?: string;
+  /** Include Breach Desecration (`breach_desecration`) modifiers on Ring/Amulet/Belt alongside regular desecrated pools. */
+  includeBreachDesecration?: boolean;
   /** List only Abyss-exclusive modifiers, e.g. when classifying solver goals. */
   desecratedExclusiveOnly?: boolean;
   bloodforgedFaction?: 'karui' | 'ezomyte' | 'maraketh' | 'vampire';
@@ -509,10 +542,15 @@ export function computePoolProbabilities(
     if (effectiveClass === 'TrapTool') activeTags.add('trap');
     if (desGroup === 'weapon' || desGroup === 'accessory') {
       if (opts.requiredDesecrationTag) {
-        activeTags.add(opts.requiredDesecrationTag);
+        if (opts.requiredDesecrationTag !== 'breach_desecration' || desGroup === 'accessory') {
+          activeTags.add(opts.requiredDesecrationTag);
+        }
       } else {
         for (const tag of DESECRATION_BOSS_TAGS) activeTags.add(tag);
       }
+    }
+    if (opts.includeBreachDesecration && desGroup === 'accessory') {
+      activeTags.add('breach_desecration');
     }
   }
 

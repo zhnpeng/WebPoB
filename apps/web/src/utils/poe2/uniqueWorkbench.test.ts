@@ -7,13 +7,17 @@ import { ItemsTab } from '../../components/ItemsTab';
 import type { Item } from '@webpob/core';
 import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import {
+  applyCraftAction, buildCraftDataContext, createUniqueCraftingItem, exportCraftingItemToCore,
+} from '@webpob/craft';
+import {
   createEmptyBuild, getUniquesForGame, instantiateUniqueItem,
-  getBaseItemStats, getItemModsForGame, registerBaseItems, registerCraftMeta, registerItemMods, registerUniques,
+  getBaseItemStats, getItemModsForGame, registerBaseItems, registerCraftMeta, registerItemMods, registerPoe2RunesData, registerUniques,
 } from '@webpob/data';
 import { withAmuletAnoint } from '../anointPlanner';
+import { UniqueWorkbenchPanel } from '../../components/poe2/UniqueWorkbenchPanel';
 import {
-  catalystCap, catalystCategory, corruptionChoices, corruptionSlots, itemDisplayRows,
-  saveUnique, setCorruptedEnchant, setCorruptionMode, setDivineRoll, uniqueRolls,
+  catalystCap, catalystCategory, corruptionBaseTags, corruptionChoices, corruptionSlots, itemDisplayRows,
+  maxUniqueQuality, saveUnique, setCorruptedEnchant, setCorruptionMode, setDivineRoll, uniqueRolls,
 } from './uniqueWorkbench';
 
 const store = vi.hoisted(() => ({ build: {}, calc: {}, locale: 'en' }));
@@ -24,6 +28,7 @@ beforeAll(() => {
   registerBaseItems(read('bases'));
   registerCraftMeta(read('craft-meta'));
   registerItemMods(read('item-mods'));
+  registerPoe2RunesData(read('runes'));
   registerUniques(read('uniques'));
 });
 
@@ -218,11 +223,130 @@ describe('Unique customization', () => {
     expect(next.rawText).not.toContain('Physical Damage:');
   });
 
-  it('uses 20% jewellery and refined jewel catalysts or 40% for Breach Rings', () => {
+  it('uses 20% jewellery and refined jewel catalysts, excludes Belts, supports Grasping Mail, and dynamically caps Breach Rings', () => {
     expect(catalystCategory(amulet)).toBe('jewellery');
+    expect(catalystCategory({ ...amulet, baseName: 'Plate Belt', slotType: 'Belt', implicits: [], explicits: [] })).toBeUndefined();
+    expect(catalystCategory({ ...amulet, baseName: 'Loaded Belt', slotType: 'Belt', implicits: [], explicits: [] })).toBeUndefined();
+    expect(catalystCategory({
+      ...amulet, baseName: 'Grasping Mail', slotType: 'Body Armour',
+      implicits: ['Can roll Ring Modifiers', 'Catalysts can be applied to this item'], explicits: [],
+    })).toBe('jewellery');
+    expect(catalystCategory({
+      ...amulet, baseName: "Runefather's Grasping Mail", slotType: 'Body Armour',
+      implicits: ['Can roll Ring Modifiers\nCatalysts can be applied to this item'], explicits: [],
+    })).toBe('jewellery');
     expect(catalystCap(amulet)).toBe(20);
-    expect(catalystCap({ ...amulet, baseName: 'Breach Ring' })).toBe(40);
+    expect(catalystCap({ ...amulet, baseName: 'Breach Ring', implicits: [] })).toBe(40);
+    expect(catalystCap({ ...amulet, baseName: 'Refined Breach Ring', implicits: ['+25% to Maximum Quality'] })).toBe(45);
+    expect(catalystCap({ ...amulet, baseName: 'Refined Breach Ring', implicits: [] })).toBe(45);
     expect(catalystCategory({ ...amulet, baseName: 'Ruby', slotType: 'Any' })).toBe('jewel');
+  });
+
+  it('preserves sanctifiedMultiplier and corruptedRange on Astramentis from Simulator, metadata, and PoB XML without clamping +120 to +100 (P0-9)', () => {
+    const ctx = buildCraftDataContext()!;
+    const entry = getUniquesForGame('poe2').find(u => u.en === 'Astramentis')!;
+    const crafted = createUniqueCraftingItem(entry, ctx);
+    // Max-roll Astramentis (+100 to all Attributes) then Sanctify at 1.20x -> +120 and -5.
+    crafted.uniqueExplicits![0] = { ...crafted.uniqueExplicits![0]!, range: 1, line: '+100 to all Attributes' };
+    const sanctifiedState = applyCraftAction(crafted, { kind: 'sanctify' }, [], ctx, () => 42 / 45).nextState;
+    expect(sanctifiedState.uniqueExplicits?.[0]?.sanctifiedMultiplier).toBe(1.2);
+    const fromSimulator = exportCraftingItemToCore(sanctifiedState);
+    expect(fromSimulator.explicits[0]).toBe('+120 to all Attributes');
+    expect(fromSimulator.explicits[1]).toBe('-5 Physical Damage taken from Attack Hits');
+
+    const simRolls = uniqueRolls(fromSimulator);
+    expect(simRolls[1]).toMatchObject({ roll: 1, multiplier: 1.2 });
+    expect(simRolls[2]).toMatchObject({ multiplier: 1.2 });
+    const simSaved = saveUnique(fromSimulator);
+    expect(simSaved.explicits).toEqual(['+120 to all Attributes', '-5 Physical Damage taken from Attack Hits']);
+    expect(simSaved.rawText).toContain('{corruptedRange:1.2}');
+    expect(simSaved.modLines?.[1]).toMatchObject({ corruptedRange: 1.2 });
+    expect(simSaved.modLines?.[1] && 'corruptionSource' in simSaved.modLines[1]).toBe(true);
+    expect(saveUnique(simSaved).explicits).toEqual(simSaved.explicits);
+
+    // Plain PoB XML without {corruptedRange:...} or craftState: +120 exceeds (50-100) catalog max.
+    const plainSanctified = parseItemText([
+      'Rarity: UNIQUE', 'Astramentis', 'Stellar Amulet', 'Implicits: 1', '+6 to all Attributes',
+      '+120 to all Attributes', '-5 Physical Damage taken from Attack Hits', 'Sanctified',
+    ].join('\n'), undefined, 'poe2')!;
+    const plainRolls = uniqueRolls(plainSanctified);
+    expect(plainRolls[1]).toMatchObject({ roll: 1, multiplier: 1.2 });
+    const plainSaved = saveUnique(plainSanctified);
+    expect(plainSaved.explicits).toEqual(['+120 to all Attributes', '-5 Physical Damage taken from Attack Hits']);
+    expect(plainSaved.rawText).toContain('{corruptedRange:1.2}');
+    expect(plainSaved.modLines?.[1]).toMatchObject({ corruptedRange: 1.2 });
+    expect(plainSaved.modLines?.[1] && 'corruptionSource' in plainSaved.modLines[1]).toBe(true);
+
+    // Metadata corruptedRange without rawText must unscale before inferring roll (75 * 1.2 = 90 -> roll 0.5, not 0.8).
+    const withMeta: Item = {
+      ...catalogItem('Astramentis'),
+      variant: 2,
+      selectedVariant: 2,
+      sanctified: true,
+      rawText: undefined,
+      explicits: ['+90 to all Attributes', '-5 Physical Damage taken from Attack Hits'],
+      modLines: [
+        { line: '+6 to all Attributes', bucket: 'implicit', modTags: ['attribute'] },
+        { line: '+90 to all Attributes', bucket: 'explicit', modTags: ['attribute'], corruptedRange: 1.2 },
+        { line: '-5 Physical Damage taken from Attack Hits', bucket: 'explicit', modTags: ['physical', 'attack'], corruptedRange: 1.2 },
+      ],
+    };
+    expect(uniqueRolls(withMeta)[1]).toMatchObject({ roll: 0.5, multiplier: 1.2 });
+    expect(saveUnique(withMeta).explicits).toEqual(['+90 to all Attributes', '-5 Physical Damage taken from Attack Hits']);
+  });
+
+  it('honors dynamic maxUniqueQuality for Serle\'s Grit, Windripper and Legacy of Serle\'s Grit without corrupting or truncating on clean reset (P1-8)', () => {
+    const serle = { ...catalogItem("Serle's Grit"), quality: 40 };
+    const windripper = { ...catalogItem('Windripper'), quality: 40 };
+    const serleMace: Item = {
+      ...amulet, name: 'Test Mace', baseName: 'Akoyan Club', slotType: 'Weapon 1',
+      implicits: [], explicits: ['+10 to Strength'], quality: 40, sockets: 'S', runes: ["Legacy of Serle's Grit"],
+    };
+    const ordinary: Item = {
+      ...amulet, name: 'Test Sword', baseName: 'Montante', slotType: 'Weapon 1',
+      implicits: [], explicits: ['+10 to Strength'], quality: 30, corrupted: true,
+    };
+
+    expect(maxUniqueQuality(serle)).toBe(40);
+    expect(maxUniqueQuality(windripper)).toBe(40);
+    expect(maxUniqueQuality(serleMace)).toBe(40);
+    expect(maxUniqueQuality({ ...serleMace, runes: ['瑟尔的坚毅之遗产'] })).toBe(40);
+    expect(maxUniqueQuality(ordinary)).toBe(20);
+
+    // Clean reset preserves natural 40% quality on 40%-cap Uniques, while truncating infused 30% on 20%-cap Uniques.
+    expect(setCorruptionMode({ ...serle, corrupted: true }, 'clean', 'Weapon 1')).toMatchObject({ corrupted: false, quality: 40 });
+    expect(setCorruptionMode({ ...windripper, corrupted: true }, 'clean', 'Weapon 1')).toMatchObject({ corrupted: false, quality: 40 });
+    expect(setCorruptionMode({ ...serleMace, corrupted: true }, 'clean', 'Weapon 1')).toMatchObject({ corrupted: false, quality: 40 });
+    expect(setCorruptionMode(ordinary, 'clean', 'Weapon 1')).toMatchObject({ corrupted: false, quality: 20 });
+
+    // Panel renders 40% slider cap without labeling 40% as Vaal Infuser.
+    Object.assign(store, { locale: 'en' });
+    const html = renderToStaticMarkup(createElement(UniqueWorkbenchPanel, { item: serle, slot: 'Weapon 1' }));
+    expect(html).toContain('max="40"');
+    expect(html).toContain('>40% </button>');
+    expect(html).not.toContain('Vaal Infuser');
+  });
+
+  it('infers extraBases and hidden unique-only base tags in corruptionChoices (P1-12)', () => {
+    const oar = { ...catalogItem('The Watcher in the Dark'), corrupted: true };
+    const pendant = { ...catalogItem('Reins of the Lord'), corrupted: true };
+    const belt = { ...catalogItem("Belmund's Bandolier"), corrupted: true };
+    const anemic = { ...catalogItem('Cradle of Blood'), corrupted: true };
+    const lifeFlask = { ...catalogItem('Blood of the Warrior'), corrupted: true };
+
+    expect(corruptionBaseTags(oar)).toEqual(['warstaff', 'two_hand_weapon', 'weapon']);
+    expect(corruptionBaseTags(pendant)).toEqual(['amulet']);
+    expect(corruptionBaseTags(belt)).toEqual(['belt']);
+    expect(corruptionBaseTags(anemic)).toEqual(['flask', 'life_flask']);
+    expect(corruptionBaseTags(lifeFlask)).toEqual(['flask', 'life_flask']);
+
+    const oarIds = corruptionChoices(oar).map(m => m.id);
+    expect(oarIds).toContain('CorruptionLocalWeaponRangeIncrease1');
+    expect(oarIds).toContain('CorruptionLocalAddedFireDamageTwoHand1');
+    expect(corruptionChoices(pendant).map(m => m.id)).toContain('CorruptionAllResistances1');
+    expect(corruptionChoices(belt).map(m => m.id)).toContain('CorruptionIncreasedLife1');
+    expect(corruptionChoices(anemic)).toEqual([]);
+    expect(corruptionChoices(lifeFlask)).toEqual([]);
   });
 
   it('filters by ordered spawn weights and trilingual search, prevents duplicate groups and preserves anoints', () => {

@@ -942,10 +942,40 @@ export function getItemStateBadges(state: CraftingItemState, locale: Locale): st
   return badges;
 }
 
-export function getApplicableCatalysts(itemClass: string, catalysts: readonly CraftCatalystDef[]): CraftCatalystDef[] {
-  return catalysts.filter((cat) => itemClass === 'Jewel'
-    ? cat.targetCategory === 'jewel'
-    : (itemClass === 'Ring' || itemClass === 'Amulet') && (cat.targetCategory ?? 'jewellery') === 'jewellery');
+type CatalystTargetItem = {
+  implicits?: readonly string[];
+  explicits?: readonly string[];
+  prefixes?: readonly CraftedAffixInstance[];
+  suffixes?: readonly CraftedAffixInstance[];
+  uniqueImplicits?: readonly { line: string }[];
+  uniqueExplicits?: readonly { line: string }[];
+};
+
+function itemAllowsCatalystsByMod(item?: CatalystTargetItem): boolean {
+  if (!item) return false;
+  const lines = [
+    ...(item.implicits ?? []),
+    ...(item.explicits ?? []),
+    ...(item.prefixes?.flatMap((a) => a.enLines) ?? []),
+    ...(item.suffixes?.flatMap((a) => a.enLines) ?? []),
+    ...(item.uniqueImplicits?.map((m) => m.line) ?? []),
+    ...(item.uniqueExplicits?.map((m) => m.line) ?? []),
+  ];
+  return lines.some((line) => /CatalystsCanBeApplied|Catalysts can be applied/i.test(line));
+}
+
+export function getApplicableCatalysts(
+  itemClass: string,
+  catalysts: readonly CraftCatalystDef[],
+  item?: CatalystTargetItem,
+): CraftCatalystDef[] {
+  if (itemClass === 'Jewel') {
+    return catalysts.filter((cat) => cat.targetCategory === 'jewel');
+  }
+  const eligibleJewellery = itemClass === 'Ring' || itemClass === 'Amulet' || itemAllowsCatalystsByMod(item);
+  return eligibleJewellery
+    ? catalysts.filter((cat) => (cat.targetCategory ?? 'jewellery') === 'jewellery')
+    : [];
 }
 
 export { getEligibleMarkTargets };
@@ -1044,7 +1074,16 @@ export function essencePoolPreview(state: CraftingItemState, ctx: CraftDataConte
   const preview = { ...state, rarity: 'RARE' as const, prefixes: [], suffixes: [] };
   for (const essence of ctx.essences) {
     const resolved = resolveEssenceConcreteMod(essence, preview, ctx);
-    if (resolved) mods.set(resolved.mod.id, { ...resolved.mod, t: resolved.side });
+    if (resolved) {
+      if (/^EssenceDisplayAttributes\d+$/i.test(resolved.mod.id)) {
+        for (let idx = 0; idx < 3; idx++) {
+          const choice = resolveEssenceConcreteMod(essence, preview, ctx, () => idx / 3);
+          if (choice) mods.set(`${choice.mod.id}:${choice.mod.g}`, { ...choice.mod, t: choice.side });
+        }
+      } else {
+        mods.set(resolved.mod.id, { ...resolved.mod, t: resolved.side });
+      }
+    }
     if (essence.id === 'CurrencyCorruptedEssenceAbyss') {
       const prefix = ctx.modById.get('EssenceAbyssPrefix');
       if (prefix) mods.set(prefix.id, prefix);

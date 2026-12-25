@@ -53,6 +53,8 @@ export interface CanonicalItemSpec {
   fracturedMods?: readonly string[];
   desecratedMods?: readonly string[];
   mutatedMods?: readonly string[];
+  bloodforgedMods?: readonly string[];
+  veiledMods?: readonly string[];
   explicitMods?: readonly string[];
   craftedMods?: readonly string[];
   weaponStats?: WeaponBaseStats;
@@ -137,6 +139,8 @@ function parseInlineTags(raw: string): {
   fractured: boolean;
   desecrated: boolean;
   mutated: boolean;
+  bloodforged: boolean;
+  veiled: boolean;
   bonded: boolean;
   unscalable: boolean;
   modTags?: string[];
@@ -146,6 +150,8 @@ function parseInlineTags(raw: string): {
   let fractured = /\{fractured\}|[（(](?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定)[）)]/i.test(raw);
   let desecrated = /\{desecrated\}|[（(](?:desecrated|渎灵|瀆靈|亵渎|褻瀆|深渊|深淵)[）)]/i.test(raw);
   let mutated = /\{mutated\}|[（(](?:mutated|变异|變異)[）)]/i.test(raw);
+  let bloodforged = /\{bloodforged\}|[（(](?:bloodforged|血锻|血鍛|血铸|血鑄)[）)]/i.test(raw);
+  let veiled = /\{veiled\}|[（(](?:veiled|加密|隐匿|隱匿)[）)]/i.test(raw);
   let bonded = /\{bonded\}/i.test(raw);
   let unscalable =
     /\{unscalable\}|\bunscalable value\b/i.test(raw) ||
@@ -165,7 +171,7 @@ function parseInlineTags(raw: string): {
     .replace(/\{[^}]+\}/g, '')
     .replace(UNSCALABLE_VALUE_SUFFIX, '')
     .replace(
-      /\s*[（(](?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|深渊|深淵|mutated|变异|變異|implicit|enchant|rune|基底|固有|固定|附魔|符文)[）)]/gi,
+      /\s*[（(](?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|深渊|深淵|mutated|变异|變異|bloodforged|血锻|血鍛|血铸|血鑄|veiled|加密|隐匿|隱匿|implicit|enchant|rune|基底|固有|固定|附魔|符文)[）)]/gi,
       '',
     )
     .trim();
@@ -180,6 +186,8 @@ function parseInlineTags(raw: string): {
     fractured,
     desecrated,
     mutated,
+    bloodforged,
+    veiled,
     bonded,
     unscalable,
     ...(modTags && modTags.length > 0 ? { modTags } : {}),
@@ -194,6 +202,8 @@ function buildTagPrefix(modLine: ItemModLine): string {
   if (modLine.fractured) prefix += '{fractured}';
   if (modLine.desecrated) prefix += '{desecrated}';
   if (modLine.mutated) prefix += '{mutated}';
+  if (modLine.bloodforged) prefix += '{bloodforged}';
+  if (modLine.veiled) prefix += '{veiled}';
   if (modLine.crafted) prefix += '{crafted}';
   if (modLine.unscalable) prefix += '{unscalable}';
   if (modLine.modTags && modLine.modTags.length > 0) prefix += `{tags:${modLine.modTags.join(',')}}`;
@@ -233,7 +243,7 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
     rawList: readonly string[] | undefined,
     bucket: ItemModBucket,
     section: 'implicit' | 'explicit',
-    defaultFlags: { crafted?: boolean; fractured?: boolean; desecrated?: boolean; mutated?: boolean } = {},
+    defaultFlags: { crafted?: boolean; fractured?: boolean; desecrated?: boolean; mutated?: boolean; bloodforged?: boolean; veiled?: boolean } = {},
   ) => {
     if (!Array.isArray(rawList)) return;
     for (const rawEntry of rawList) {
@@ -286,6 +296,8 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
           ...(defaultFlags.fractured || parsed.fractured ? { fractured: true } : {}),
           ...(defaultFlags.desecrated || parsed.desecrated ? { desecrated: true } : {}),
           ...(defaultFlags.mutated || parsed.mutated ? { mutated: true } : {}),
+          ...(defaultFlags.bloodforged || parsed.bloodforged ? { bloodforged: true } : {}),
+          ...(defaultFlags.veiled || parsed.veiled ? { veiled: true } : {}),
           ...(parsed.bonded || /^Bonded\s*:/i.test(trimmed) ? { bonded: true } : {}),
           ...(parsed.unscalable ? { unscalable: true } : {}),
           ...(parsed.modTags ? { modTags: parsed.modTags } : {}),
@@ -312,10 +324,12 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
   pushBucket(spec.classRequirementMods, 'classRequirement', 'implicit');
   pushBucket(spec.implicitMods, 'implicit', 'implicit');
 
-  // Explicit section: fractured -> desecrated -> mutated -> explicit -> crafted
+  // Explicit section: fractured -> desecrated -> mutated -> bloodforged -> veiled -> explicit -> crafted
   pushBucket(spec.fracturedMods, 'explicit', 'explicit', { fractured: true });
   pushBucket(spec.desecratedMods, 'explicit', 'explicit', { desecrated: true });
   pushBucket(spec.mutatedMods, 'explicit', 'explicit', { mutated: true });
+  pushBucket(spec.bloodforgedMods, 'explicit', 'explicit', { bloodforged: true });
+  pushBucket(spec.veiledMods, 'explicit', 'explicit', { veiled: true });
   pushBucket(spec.explicitMods, 'explicit', 'explicit');
   pushBucket(spec.craftedMods, 'explicit', 'explicit', { crafted: true });
 
