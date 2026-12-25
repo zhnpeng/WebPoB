@@ -347,15 +347,19 @@ export function extractPoe1UniqueRolls(
       alignedRanged ??
       rangedList?.[findTemplateIndex(rangedList, clean)] ??
       (rawIdx >= 0 ? rawRangeTemplates.splice(rawIdx, 1)[0] : undefined);
-    const template =
-      rangedTemplate && templateHasRollRange(rangedTemplate)
+    const isTimelessSeed =
+      /Timeless Jewel/i.test(item.baseName) ||
+      /^(?:Commanded leadership over|Denoted service of|Bathed in the blood of|Carved to glorify|Commissioned)\b/i.test(clean);
+    const template = isTimelessSeed
+      ? clean
+      : rangedTemplate && templateHasRollRange(rangedTemplate)
         ? plainLine(rangedTemplate)
         : catalogLine
           ? plainLine(catalogLine)
           : clean;
     const tags = resolveRowTags(template, catalogLine, clean, selection, entry, meta?.modTags, false);
     const expScale = getCatalystScaleForTags(tags, activeCatalyst, activeCatQual);
-    const hasRange = templateHasRollRange(template);
+    const hasRange = !isTimelessSeed && templateHasRollRange(template);
     const roll = hasRange ? inferRollPct(template, clean, expScale) : undefined;
     let resolvedTemplate = template;
     if (!hasRange && !catalogLine && expScale > 1) {
@@ -441,10 +445,13 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     : 0;
 
   const canCatalyst = isCatalystSlot(effectiveSlot, 'poe1');
-  const nextCatalyst = canCatalyst ? (patch.catalyst !== undefined ? patch.catalyst : (item.catalyst ?? '')) : '';
+  const prevCatalyst = canCatalyst ? (item.catalyst ?? '') : '';
+  const prevCatalystQuality = prevCatalyst ? Math.max(0, Math.min(20, Math.round(item.catalystQuality ?? 20))) : 0;
+  const nextCatalyst = canCatalyst ? (patch.catalyst !== undefined ? patch.catalyst : prevCatalyst) : '';
   const nextCatalystQuality = nextCatalyst
     ? Math.max(0, Math.min(20, Math.round(patch.catalystQuality ?? item.catalystQuality ?? 20)))
     : 0;
+  const catalystChanged = nextCatalyst !== prevCatalyst || nextCatalystQuality !== prevCatalystQuality;
 
   const nextInfluences = (patch.influences ?? extractPoe1Influences(item.rawText)).slice(0, 2);
   const nextSockets = patch.sockets !== undefined ? (patch.sockets.trim() || undefined) : item.sockets;
@@ -454,6 +461,8 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
   const anointRows = rows.filter((r) => r.implicit && r.anoint);
   const nativeImplicitRows = rows.filter((r) => r.implicit && !r.anoint && !r.corruptedImplicit);
   const explicitRows = rows.filter((r) => !r.implicit);
+  const extractedNativeImplicits = extracted.rows.filter((r) => r.implicit && !r.anoint && !r.corruptedImplicit);
+  const extractedExplicits = extracted.rows.filter((r) => !r.implicit);
 
   const implicits: string[] = [];
   const modLines: ItemModLine[] = [];
@@ -480,8 +489,9 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
       }
     }
   } else {
+    const restoredFromNative = nativeImplicitRows.length === 0;
     const sourceNativeImplicits: Poe1UniqueRollRow[] =
-      nativeImplicitRows.length > 0
+      !restoredFromNative
         ? nativeImplicitRows
         : getNativeBaseImplicits(item, getResolvedSelection(item)).map((tmpl) => ({
             implicit: true,
@@ -492,12 +502,16 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
             anoint: false,
             corruptedImplicit: false,
           }));
-    for (const row of sourceNativeImplicits) {
+    for (const [idx, row] of sourceNativeImplicits.entries()) {
       const impScale = getCatalystScaleForTags(row.tags, nextCatalyst, nextCatalystQuality);
+      const prevRow = restoredFromNative ? undefined : extractedNativeImplicits[idx];
+      const rollUnchanged = !restoredFromNative && (!patch.rows || (prevRow !== undefined && prevRow.roll === row.roll && prevRow.text === row.text));
       const rendered =
-        row.roll !== undefined || impScale > 1 || row.template !== row.text
-          ? interpolateAffixTemplate(row.template, row.roll ?? 50, impScale)
-          : row.text;
+        !catalystChanged && rollUnchanged
+          ? row.text
+          : row.roll !== undefined || impScale > 1 || row.template !== row.text
+            ? interpolateAffixTemplate(row.template, row.roll ?? 50, impScale)
+            : row.text;
       implicits.push(rendered);
       modLines.push({
         line: rendered,
@@ -514,12 +528,16 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
   }
 
   const explicits: string[] = [];
-  for (const row of explicitRows) {
+  for (const [idx, row] of explicitRows.entries()) {
     const expScale = getCatalystScaleForTags(row.tags, nextCatalyst, nextCatalystQuality);
+    const prevRow = extractedExplicits[idx];
+    const rollUnchanged = !patch.rows || (prevRow !== undefined && prevRow.roll === row.roll && prevRow.text === row.text);
     const rendered =
-      row.roll !== undefined || expScale > 1 || row.template !== row.text
-        ? interpolateAffixTemplate(row.template, row.roll ?? 50, expScale)
-        : row.text;
+      !catalystChanged && rollUnchanged
+        ? row.text
+        : row.roll !== undefined || expScale > 1 || row.template !== row.text
+          ? interpolateAffixTemplate(row.template, row.roll ?? 50, expScale)
+          : row.text;
     explicits.push(rendered);
     modLines.push({
       line: rendered,
@@ -567,7 +585,11 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     localStatsPrecomputed: false,
   };
 
+  const existingRadius = item.rawText?.match(/^\s*Radius:\s*.+$/im)?.[0]?.trim();
   let rawText = formatItemToPobText(next, 'poe1');
+  if (existingRadius && !/^\s*Radius:/im.test(rawText)) {
+    rawText = rawText.replace(/^Implicits:/m, `${existingRadius}\nImplicits:`);
+  }
   rawText = appendPoe1InfluenceHeaders(rawText, nextInfluences, {
     synthesised: existingFlags.synthesised,
     exarch: existingFlags.exarch,

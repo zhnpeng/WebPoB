@@ -338,6 +338,43 @@ describe('PoE 1 Unique Workbench engine & safety contract (PART 4)', () => {
     expect(mbClear.rawText).not.toContain('Shaper Item');
   });
 
+  it('preserves exact PoE 1 Timeless Jewel seeds, Radius headers, and untouched wide-range rolls across unrelated edits', () => {
+    const lethalPride = {
+      ...instantiateCatalogUnique('Lethal Pride'),
+      explicits: [
+        'Commanded leadership over 14231 warriors under Akoya',
+        'Passives in radius are Conquered by the Karui',
+        'Historic',
+      ],
+      rawText: 'Rarity: UNIQUE\nLethal Pride\nTimeless Jewel\nRadius: Large\nImplicits: 0\nCommanded leadership over 14231 warriors under Akoya\nPassives in radius are Conquered by the Karui\nHistoric',
+    };
+    const lpCorrupt = savePoe1UniqueItem(lethalPride, { slot: 'Jewel', corrupted: true });
+    expect(lpCorrupt.explicits).toContain('Commanded leadership over 14231 warriors under Akoya');
+    expect(lpCorrupt.rawText).toContain('Radius: Large');
+    expect(lpCorrupt.rawText).toContain('Corrupted');
+
+    const elegantHubris = {
+      ...instantiateCatalogUnique('Elegant Hubris'),
+      explicits: [
+        'Commissioned 12340 coins to commemorate Caspiro',
+        'Passives in radius are Conquered by the Eternal Empire',
+        'Historic',
+      ],
+      rawText: 'Rarity: UNIQUE\nElegant Hubris\nTimeless Jewel\nRadius: Large\nImplicits: 0\nCommissioned 12340 coins to commemorate Caspiro\nPassives in radius are Conquered by the Eternal Empire\nHistoric',
+    };
+    const ehCorrupt = savePoe1UniqueItem(elegantHubris, { slot: 'Jewel', corrupted: true });
+    expect(ehCorrupt.explicits).toContain('Commissioned 12340 coins to commemorate Caspiro');
+    expect(ehCorrupt.rawText).toContain('Radius: Large');
+
+    // Untouched wide-span roll (e.g. Hinekora's Sight +733 Accuracy out of 600-1000) never quantizes on unrelated corruption
+    const hinekora = {
+      ...instantiateCatalogUnique("Hinekora's Sight"),
+      explicits: ['+733 to Accuracy Rating', 'Prevent +10% of Suppressed Spell Damage'],
+    };
+    const hkCorrupt = savePoe1UniqueItem(hinekora, { slot: 'Amulet', corrupted: true });
+    expect(hkCorrupt.explicits).toContain('+733 to Accuracy Rating');
+  });
+
   it('maintains 100% Catalyst save idempotency across ALL PoE 1 Ring/Amulet/Belt Uniques', () => {
     const jewellery = getUniquesForGame('poe1').filter((u) => /^(Ring|Amulet|Belt)/.test(u.s));
     expect(jewellery.length).toBeGreaterThan(250);
