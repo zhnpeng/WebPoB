@@ -10921,7 +10921,7 @@ Leather Buckler
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
-  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="11" classInternalId="11" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
     <Skill slot="Ring 1" source="Item:1:Test Ring, Gold Ring" enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
       <Gem skillId="FireballPlayer" nameSpec="Fireball" level="19" quality="0" fromItem="true" enabled="true"/>
@@ -10954,7 +10954,7 @@ Cannot Ignite"/>
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
-  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="11" classInternalId="11" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
     <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
       <Gem skillId="GeyserPlayer" nameSpec="Geyser" level="20" quality="0" enabled="true"/>
@@ -11006,7 +11006,7 @@ Cannot Ignite"/>
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
-  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="11" classInternalId="11" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
     <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
       <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
@@ -11026,7 +11026,7 @@ Never deal Critical Hits"/>
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Monk" ascendClassName="Invoker" mainSocketGroup="1" activeWeaponSet="1"/>
-  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" classInternalId="4" ascendClassId="2" nodes="44683,9994,17268,7621,55611,64031,${campaignNodes}"/></Tree>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="10" classInternalId="10" ascendClassId="2" nodes="44683,9994,17268,7621,55611,64031,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
     <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
       <Gem gemId="Metadata/Items/Gems/SkillGemComet" skillId="CometPlayer" nameSpec="Comet" level="20" quality="0" enabled="true"/>
