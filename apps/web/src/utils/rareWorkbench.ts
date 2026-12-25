@@ -1,4 +1,6 @@
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
+import { canonicalizePoe2Catalyst } from '@webpob/codec';
+import { explicitResistanceMagnitude, resistanceScaleBonus } from '@webpob/craft';
 import { isProsperoCoinSlot } from '@webpob/core';
 import {
   baseMatchesEquipmentSlot,
@@ -16,6 +18,7 @@ import {
 } from '@webpob/data';
 import { localizeStatLine, normalizeStatLineToEn, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 
+export type WorkbenchPool = CraftModPoolId | 'alloy';
 export type CraftCategory = 'weapon' | 'armour' | 'accessory';
 export type AffixKind = 'prefix' | 'suffix';
 
@@ -41,7 +44,7 @@ export interface ActiveWorkbenchAffix {
   crafted: boolean;
   desecrated?: boolean;
   fractured?: boolean;
-  pool?: CraftModPoolId;
+  pool?: WorkbenchPool;
   familyId?: string;
   group?: string;
   tierId?: string;
@@ -67,6 +70,23 @@ export const WORKBENCH_CATALYSTS: readonly CatalystDef[] = [
   { id: 'Intrinsic', labelEn: 'Intrinsic (Attributes)', labelZh: '本质催化剂（属性）', tags: ['attribute'] },
   { id: 'Imbued', labelEn: 'Imbued (Caster)', labelZh: '灌注催化剂（施法）', tags: ['caster'] },
   { id: 'Noxious', labelEn: 'Noxious (Physical & Chaos)', labelZh: '剧毒催化剂（物理与混沌）', tags: ['physical', 'chaos'] },
+];
+
+export const POE2_WORKBENCH_CATALYSTS: readonly CatalystDef[] = [
+  WORKBENCH_CATALYSTS[0]!,
+  { id: 'Flesh', labelEn: 'Flesh (Life)', labelZh: '血肉催化剂（生命）', tags: ['life'] },
+  { id: 'Neural', labelEn: 'Neural (Mana)', labelZh: '神经催化剂（魔力）', tags: ['mana'] },
+  { id: 'Carapace', labelEn: 'Carapace (Defences)', labelZh: '甲壳催化剂（防御）', tags: ['defences', 'defence', 'armour', 'evasion', 'energy_shield', 'energyshield'] },
+  { id: "Uul-Netol's", labelEn: "Uul-Netol's (Physical)", labelZh: '乌尔尼多催化剂（物理）', tags: ['physical', 'physical_damage'] },
+  { id: "Xoph's", labelEn: "Xoph's (Fire)", labelZh: '索伏催化剂（火焰）', tags: ['fire', 'fire_damage', 'fire_resistance'] },
+  { id: "Tul's", labelEn: "Tul's (Cold)", labelZh: '托沃催化剂（冰霜）', tags: ['cold', 'cold_damage', 'cold_resistance'] },
+  { id: "Esh's", labelEn: "Esh's (Lightning)", labelZh: '艾许催化剂（闪电）', tags: ['lightning', 'lightning_damage', 'lightning_resistance'] },
+  { id: "Chayula's", labelEn: "Chayula's (Chaos)", labelZh: '夏乌拉催化剂（混沌）', tags: ['chaos', 'chaos_damage', 'chaos_resistance'] },
+  { id: 'Reaver', labelEn: 'Reaver (Attack)', labelZh: '掠夺催化剂（攻击）', tags: ['attack'] },
+  { id: 'Sibilant', labelEn: 'Sibilant (Caster)', labelZh: '嘶鸣催化剂（施法）', tags: ['caster'] },
+  { id: 'Skittering', labelEn: 'Skittering (Speed)', labelZh: '疾掠催化剂（速度）', tags: ['speed', 'caster_speed'] },
+  { id: 'Adaptive', labelEn: 'Adaptive (Attributes)', labelZh: '适应催化剂（属性）', tags: ['attribute'] },
+  { id: 'Necrotic', labelEn: 'Necrotic (Minions)', labelZh: '死灵催化剂（召唤生物）', tags: ['minion'] },
 ];
 
 export const WORKBENCH_AFFIX_POOL: readonly WorkbenchAffixDef[] = [
@@ -202,13 +222,14 @@ function inferWorkbenchBaseEntry(
   return { itemType: slot, craftTags: [tag] };
 }
 
-export function isCatalystSlot(slot: EquipmentSlotId | string): boolean {
+export function isCatalystSlot(slot: EquipmentSlotId | string, game: GameId = 'poe1'): boolean {
   return (
+    slot === 'Ring' ||
     slot === 'Ring 1' ||
     slot === 'Ring 2' ||
     slot === 'Ring 3' ||
     slot === 'Amulet' ||
-    slot === 'Belt'
+    (game === 'poe1' && slot === 'Belt')
   );
 }
 
@@ -288,11 +309,13 @@ export function getCatalystScaleForTags(
   catalystQuality: number,
 ): number {
   if (!catalystId || catalystQuality <= 0) return 1;
-  const def = WORKBENCH_CATALYSTS.find((c) => c.id.toLowerCase() === catalystId.toLowerCase());
+  const canonical = canonicalizePoe2Catalyst(catalystId.replace(/\s*Catalyst$/i, ''));
+  const poe2 = POE2_WORKBENCH_CATALYSTS.find(c => c.id === canonical);
+  const def = poe2 ?? WORKBENCH_CATALYSTS.find(c => c.id.toLowerCase() === catalystId.toLowerCase());
   if (!def || def.tags.length === 0) return 1;
   const matches = tags.some((t) => def.tags.includes(t));
   if (!matches) return 1;
-  const q = Math.max(0, Math.min(20, Math.round(catalystQuality)));
+  const q = Math.max(0, Math.min(poe2 ? 60 : 20, Math.round(catalystQuality)));
   return 1 + q / 100;
 }
 
@@ -358,12 +381,23 @@ function splitLogicalTemplateLines(template: string): string[] {
   return unwrapWrappedTemplate(template).split(/\r?\n/);
 }
 
+export function workbenchCatalystCap(game: GameId, implicits: readonly string[], explicits: readonly string[]) {
+  if (game === 'poe1') return 20;
+  const bonuses = [...implicits, ...explicits].filter(line => /\+20% to Maximum Quality/i.test(line)).length;
+  return Math.min(60, 20 + bonuses * 20);
+}
+
+export function workbenchAffixScale(affix: ActiveWorkbenchAffix, catalyst: string, quality: number, magnitude: number) {
+  return getCatalystScaleForTags(affix.tags, catalyst, quality) + resistanceScaleBonus(affix.tags, affix.template, magnitude);
+}
+
 export function serializeWorkbenchAffix(
   affix: ActiveWorkbenchAffix,
   catalystId = '',
   catalystQuality = 0,
+  magnitude = 0,
 ): string {
-  const scale = getCatalystScaleForTags(affix.tags, catalystId, catalystQuality);
+  const scale = workbenchAffixScale(affix, catalystId, catalystQuality, magnitude);
   const body = interpolateAffixTemplate(unwrapWrappedTemplate(affix.template), affix.roll, scale);
   return body
     .split(/\r?\n/)
@@ -477,7 +511,7 @@ export function toggleWorkbenchAffixCrafted(
 }
 
 export function getCraftPoolLabel(
-  pool: CraftModPoolId | 'all',
+  pool: WorkbenchPool | 'all',
   locale: Locale,
   _game: GameId,
 ): string {
@@ -488,6 +522,7 @@ export function getCraftPoolLabel(
     abyss: ['深渊词缀', 'Abyss', '深淵詞綴'],
     breach: ['裂隙词缀', 'Breach', '裂隙詞綴'],
     essence: ['精华词缀', 'Essence', '精華詞綴'],
+    alloy: ['合金词缀', 'Alloy', '合金詞綴'],
     crafted: ['工艺台词缀', 'Crafted', '工藝台詞綴'],
     influence: ['势力词缀', 'Influence', '勢力詞綴'],
     corrupted: ['腐化基底', 'Corrupted', '腐化基底'],
@@ -495,8 +530,14 @@ export function getCraftPoolLabel(
   return labels[pool][locale === 'en' ? 1 : locale === 'zh-TW' ? 2 : 0]!;
 }
 
-export function getExplicitPoolsForGame(game: GameId): readonly CraftModPoolId[] {
-  return getAvailablePoolsForGame(game).filter((pool) => pool !== 'corrupted');
+export function matchesWorkbenchPool(familyPool: WorkbenchPool, filter: WorkbenchPool | 'all') {
+  return filter === 'all' || filter === familyPool || (filter === 'essence' && familyPool === 'alloy');
+}
+
+export function getExplicitPoolsForGame(game: GameId): readonly WorkbenchPool[] {
+  const pools: WorkbenchPool[] = getAvailablePoolsForGame(game).filter(pool => pool !== 'corrupted' && (pool as string) !== 'alloy');
+  if (game === 'poe2') pools.splice(pools.indexOf('essence') + 1, 0, 'alloy');
+  return pools;
 }
 
 export type WorkbenchSlotEntry = ActiveWorkbenchAffix | null;
@@ -1714,7 +1755,7 @@ export function loadEquippedItemIntoWorkbench(
   const state: LoadedWorkbenchState = {
     baseName: item.baseName,
     quality: item.quality,
-    catalyst: item.catalyst ?? '',
+    catalyst: game === 'poe2' && item.catalyst ? canonicalizePoe2Catalyst(item.catalyst.replace(/\s+Catalyst$/i, '')) : item.catalyst ?? '',
     catalystQuality: item.catalyst ? item.catalystQuality ?? 0 : 0,
     prefixes: Array.from({ length: limits.prefixes }, () => null),
     suffixes: Array.from({ length: limits.suffixes }, () => null),
@@ -1811,9 +1852,10 @@ export function loadEquippedItemIntoWorkbench(
   const consumed = new Set<number>();
   const explicitLines = recoverExplicitLinesWithProvenance(item);
   const official = hasOfficialCraftModsLoaded(game);
-  const catalystScale = (family: CraftModFamily) => isCatalystSlot(slot)
-    ? getCatalystScaleForTags(family.modTags, state.catalyst, state.catalystQuality)
-    : 1;
+  const magnitude = game === 'poe2' ? explicitResistanceMagnitude(explicitLines) : 0;
+  const catalystScale = (family: CraftModFamily) =>
+    (isCatalystSlot(slot, game) ? getCatalystScaleForTags(family.modTags, state.catalyst, state.catalystQuality) : 1)
+    + resistanceScaleBonus(family.modTags, family.tiers[0]?.template ?? '', magnitude);
   const slotsFor = (family: CraftModFamily) =>
     family.kind === 'prefix' ? state.prefixes : state.suffixes;
   const canPlace = (family: CraftModFamily) => {
@@ -1910,6 +1952,7 @@ export function loadEquippedItemIntoWorkbench(
 }
 
 export function buildCraftedRareItem(opts: {
+  game?: GameId;
   id?: string;
   baseName: string;
   baseEntry?: BaseItemStatsEntry;
@@ -1931,23 +1974,12 @@ export function buildCraftedRareItem(opts: {
   importedLocalStatsPrecomputed?: boolean;
   importedLocalState?: ImportedLocalStatSnapshot;
 }): Item {
-  const canUseCatalyst = isCatalystSlot(opts.slot);
-  const activeCatalyst = canUseCatalyst && opts.catalyst ? opts.catalyst : '';
-  const activeCatQual =
-    activeCatalyst && opts.catalystQuality
-      ? Math.max(0, Math.min(20, Math.round(opts.catalystQuality)))
-      : 0;
-
   const isCoin = isProsperoCoinSlot(opts.slot) || opts.baseEntry?.itemType === "Prospero's Coin";
   const affixCap = isCoin ? 1 : MAX_WORKBENCH_AFFIX_SLOTS;
   const prefixes = opts.affixes.filter((a) => a.kind === 'prefix').slice(0, affixCap);
   const suffixes = opts.affixes.filter((a) => a.kind === 'suffix').slice(0, affixCap);
   const ordered = [...prefixes, ...suffixes];
 
-  const explicits = ordered.flatMap((a) =>
-    serializeWorkbenchAffix(a, activeCatalyst, activeCatQual).split('\n'),
-  );
-  explicits.push(...(opts.preservedCustomExplicits ?? []).flatMap((line) => line.split('\n')));
   const baseImplicitVariants = extractBaseImplicitVariants(opts.baseEntry?.implicit);
   const activeDefaultImplicits = extractBaseImplicitDisplayLines(opts.baseEntry?.implicit).lines;
   const allBaseImplicitTemplates = splitBaseImplicitLines(opts.baseEntry?.implicit
@@ -1989,6 +2021,17 @@ export function buildCraftedRareItem(opts: {
     );
   }
 
+  const custom = (opts.preservedCustomExplicits ?? []).flatMap(line => line.split('\n'));
+  const unscaled = [...ordered.map(a => serializeWorkbenchAffix(a)), ...custom];
+  const game = opts.game ?? (ordered.some(a => a.pool === 'alloy') ||
+    POE2_WORKBENCH_CATALYSTS.some(c => c.id && c.id === canonicalizePoe2Catalyst(opts.catalyst ?? '')) ? 'poe2' : 'poe1');
+  const cap = workbenchCatalystCap(game, implicits, unscaled);
+  const activeCatalyst = isCatalystSlot(opts.slot, game) ? opts.catalyst ?? '' : '';
+  const activeCatQual = activeCatalyst ? Math.max(0, Math.min(cap, Math.round(opts.catalystQuality ?? 0))) : 0;
+  const magnitude = game === 'poe2' ? explicitResistanceMagnitude(unscaled) : 0;
+  const explicits = ordered.flatMap(a => serializeWorkbenchAffix(a, activeCatalyst, activeCatQual, magnitude).split('\n'));
+  explicits.push(...custom);
+
   const clampedQuality = Math.max(0, Math.min(30, Math.round(opts.quality)));
   const usesImportedWeapon = Boolean(!opts.baseEntry?.weapon && opts.importedWeaponStats);
   const usesImportedArmour = Boolean(!opts.baseEntry?.armour && opts.importedArmourStats);
@@ -2008,9 +2051,8 @@ export function buildCraftedRareItem(opts: {
       ) !== opts.importedLocalState.signature),
   );
 
-  // Catalyst scaling is already baked into `explicits` so live WebPoB calculations reflect the
-  // boosted values immediately. Omit `catalyst` / `catalystQuality` headers on the crafted Item so
-  // Desktop PoB1/PoB2 and WebPoB round-trips never double-scale the already-baked affix values.
+  // PoE 2 keeps the header for subsequent edits. Mark baked values unscalable
+  // so PoB will not reapply Catalyst Quality during a clipboard round trip.
   return {
     id: opts.id ?? `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     name: `Crafted ${opts.baseName}`,
@@ -2018,6 +2060,11 @@ export function buildCraftedRareItem(opts: {
     rarity: isCoin ? 'MAGIC' : 'RARE',
     slotType: opts.slot,
     quality: clampedQuality,
+    ...(game === 'poe2' && activeCatalyst ? {
+      catalyst: activeCatalyst, catalystQuality: activeCatQual,
+      modLines: explicits.map(line => ({ line: stripModAnnotations(line), bucket: 'explicit' as const,
+        ...getModProvenance(line), unscalable: true })),
+    } : {}),
     weaponStats: opts.baseEntry?.weapon ??
       (importedLocalEdited ? opts.importedLocalState?.unscaledWeaponStats : undefined) ??
       opts.importedWeaponStats,

@@ -224,7 +224,7 @@ describe('workbench pools and localization', () => {
     }
   });
   it('offers game-specific explicit pools with corruption kept separate', () => {
-    expect(getExplicitPoolsForGame('poe2')).toEqual(['base', 'abyss', 'breach', 'essence', 'bloodmarked']);
+    expect(getExplicitPoolsForGame('poe2')).toEqual(['base', 'abyss', 'breach', 'essence', 'alloy', 'bloodmarked']);
     expect(getExplicitPoolsForGame('poe1')).toEqual(['base', 'crafted', 'essence', 'influence']);
   });
   it.each<[CraftModPoolId | 'all', string, string, string]>([

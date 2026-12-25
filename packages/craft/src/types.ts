@@ -3,6 +3,7 @@ import type {
   BaseItemStatsEntry,
   CompactEssenceEntry,
   CompactItemModEntry,
+  CompactUniqueEntry,
   CraftMetaPayload,
   ItemModPoolId,
   ModWeightConfidence,
@@ -25,6 +26,8 @@ export function createSeededRng(seed: number): CraftRng {
 export interface CraftDataContext {
   bases: Record<string, BaseItemStatsEntry>;
   mods: CompactItemModEntry[];
+  /** Optional snapshot for standalone simulations. Otherwise use the loaded PoE 2 catalog. */
+  uniques?: readonly CompactUniqueEntry[];
   modById: ReadonlyMap<string, CompactItemModEntry>;
   essences: CompactEssenceEntry[];
   essenceById: ReadonlyMap<string, CompactEssenceEntry>;
@@ -85,6 +88,8 @@ export interface UniqueCraftModLine {
   sanctifiedMultiplier?: number;
   modTags?: string[];
   isMutated?: boolean;
+  unmutatable?: boolean;
+  cultivatedModId?: string;
   unscalable?: boolean;
 }
 

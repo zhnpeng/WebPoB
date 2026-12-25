@@ -16,6 +16,10 @@ import {
 } from '@webpob/data';
 import {
   CRAFT_RUNE_CATALOG,
+  buildPoolReport,
+  getActiveItemTags,
+  resolveEssenceConcreteMod,
+  type PoolQueryOptions,
   getCatalystMaxQuality,
   getEligibleMarkTargets,
   listAvailableGoalGroups,
@@ -202,6 +206,26 @@ export function getCatalystDescription(cat: CraftCatalystDef, locale: Locale, ca
   );
 }
 
+const cultivationCurrency: CraftCurrencyDef = {
+  id: 'VaalCultivationOrb', operation: 'vaal_cultivate' as CraftCurrencyDef['operation'], minLevel: 0, tier: 'special',
+  en: 'Vaal Cultivation Orb', zh: '瓦尔培育宝珠', zhTw: '瓦爾栽培寶珠',
+  descEn: 'Replace one or two explicit modifiers on a Corrupted Vaal Unique with cultivated modifiers. Can only be used once.',
+  descZh: '将腐化瓦尔传奇物品的一到两条外延词缀替换为培育词缀。只能培育一次。',
+  descZhTw: '將已汙染瓦爾傳奇物品的一至兩條變動詞綴替換為栽培詞綴。只能栽培一次。',
+};
+
+export function craftingCurrencies(ctx: CraftDataContext) {
+  const currencies = ctx.meta.currencies;
+  return currencies.some(c => c.id === cultivationCurrency.id) ? currencies : [...currencies, cultivationCurrency];
+}
+
+export function cultivationWarning(locale: Locale) {
+  return uiText(locale,
+    '注意！若物品未腐化或不是瓦尔传奇，整件物品将被替换为同类别的随机腐化传奇物品。',
+    'Warning! An uncorrupted or non-Vaal Unique will be replaced entirely by a random Corrupted Unique of the same item class.',
+    '注意！若物品未汙染或不是瓦爾傳奇，整件物品將被替換為同類別的隨機已汙染傳奇物品。');
+}
+
 export function getCurrencyBriefTag(cur: CraftCurrencyDef, locale: Locale): string {
   switch (cur.operation) {
     case 'transmute':
@@ -228,6 +252,8 @@ export function getCurrencyBriefTag(cur: CraftCurrencyDef, locale: Locale): stri
       return uiText(locale, '+1 镶嵌孔', '+1 Socket', '+1 鑲嵌孔');
     case 'quality':
       return uiText(locale, '品质→20%', 'Quality 20%', '品質→20%');
+    default:
+      return cur.operation === cultivationCurrency.operation ? uiText(locale, '培育传奇', 'Cultivate Unique', '栽培傳奇') : '';
   }
 }
 
@@ -542,6 +568,7 @@ function formatAffixPreviewLine(aff: CraftedAffixInstance, locale: Locale): stri
 }
 
 function getCurrencyProTip(cur: CraftCurrencyDef, locale: Locale, omenName: (id: string) => string): string | undefined {
+  if (cur.id === cultivationCurrency.id) return cultivationWarning(locale);
   if (cur.operation === 'vaal') {
     const guide = getCraftingSystemGuide('vaal', locale);
     return `${guide.description} ${guide.hint}`;
@@ -618,11 +645,12 @@ export function buildMaterialInspectorDetail(
   }
 
   if (ref.kind === 'currency') {
-    const cur = ctx.meta.currencies.find((c) => c.id === ref.id);
+    const cur = craftingCurrencies(ctx).find((c) => c.id === ref.id);
     if (!cur) return null;
     const check = validateCraftAction(state, { kind: 'currency', id: cur.id }, activeOmenIds, ctx);
     const name = formatCraftText(locale === 'en' ? cur.en : locale === 'zh-TW' ? cur.zhTw : cur.zh, locale);
-    const description = formatCraftText(locale === 'en' ? cur.descEn : locale === 'zh-TW' ? cur.descZhTw : cur.descZh, locale);
+    const details = cur.id === cultivationCurrency.id ? cultivationCurrency : cur;
+    const description = formatCraftText(locale === 'en' ? details.descEn : locale === 'zh-TW' ? details.descZhTw : details.descZh, locale);
     const reason = formatCraftText((locale === 'en' ? check.reasonEn : locale === 'zh-TW' ? check.reasonZhTw : check.reasonZh) ?? '', locale);
     const consumedNames = check.consumedOmenIds.map(omenName);
     const whittlingActive =
@@ -945,6 +973,7 @@ export function getRoutePlannerEditableMaterials(baseClass: string, ctx: CraftDa
 
 /** One catalog lookup for workbench consumption, route steps, and the shopping list. */
 export function getCraftMaterialLabel(id: string, ctx: CraftDataContext, locale: Locale): string {
+  if (id === cultivationCurrency.id) return t(locale, 'bench.cultivation');
   if (id === 'ArchitectsOrb') return uiText(locale, '建筑师宝珠', "Architect's Orb", '建築師寶珠');
   if (id === 'VaalInfuser') return uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置');
   const material = [...AVERAGE_PRICES, ...ctx.meta.currencies, ...ctx.meta.omens, ...ctx.meta.bones, ...ctx.meta.catalysts, ...ctx.meta.fluxes, ...(ctx.meta.marks ?? [])].find((m) => m.id === id);
@@ -977,6 +1006,59 @@ export function getCraftMaterialLabel(id: string, ctx: CraftDataContext, locale:
   if (id.startsWith('essence:')) return uiText(locale, '精髓（均价）', 'Essence (average)', '精髓（均價）');
   if (id.startsWith('catalyst:')) return uiText(locale, '催化剂（均价）', 'Catalyst (average)', '催化劑（均價）');
   return uiText(locale, '其他材料', 'Other material', '其他材料');
+}
+
+// The first 13 Verisium Alloy currencies, grouped by their guaranteed effects.
+// Keep the lookup usable with older craft metadata that lacks currency names.
+const alloyFamilies = [
+  ['Runic Alloy', '符文合金', '符文合金', ['MaximumRunicWard1', 'MaximumRunicWardPercent1', 'RunicWardRechargeRate1']],
+  ['Adaptive Alloy', '适应合金', '適應合金', ['DamageAsExtraFireWhileMissingRunicWard1', 'DamageAsExtraFireTwoHandWhileMissingRunicWard1', 'AttackSpeedIfMissingWardRecently1']],
+  ['Protective Alloy', '防护合金', '防護合金', ['RunicWardOnBlock1', 'RecoverRunicWardOnCharmUse1', 'MaximumRunicWardWeapon1']],
+  ['Expansive Alloy', '延展合金', '延展合金', ['RemnantPickupRange1', 'PresenceAreaOfEffect1', 'ManaCostEfficiency1', 'TemporaryMinionSkillLimit1']],
+  ['Swift Alloy', '迅捷合金', '迅捷合金', ['CastSpeedGloves1', 'AttackSpeedRing1', 'TotemPlacementSpeed1']],
+  ['Cyclonic Alloy', '气旋合金', '氣旋合金', ['ReducedSlowPotency1', 'SkillEffectDuration1', 'DamagingAilmentDuration1', 'ArchonDuration1']],
+  ['Prismatic Alloy', '焕彩合金', '煥彩合金', ['ElementalPenetration1', 'AilmentMagnitude1', 'ExposureEffect1', 'MinionDamagingAilmentMagnitude1']],
+  ['Mystic Alloy', '秘能合金', '秘能合金', ['SpellAreaOfEffect1', 'AttackAreaOfEffect1', 'SpiritOnBoots1', 'ChanceToChain1', 'MaximumElementalInfusions1']],
+  ['Sovereign Alloy', '君主合金', '君主合金', ['EffectOfSocketedAugments1', 'LocalWardIncreasePercent1', 'EffectOfResistanceMods1']],
+  ['Celestial Alloy', '星界合金', '星界合金', ['SpellLevelManaHybrid1', 'AccuracyCritChanceHybrid1']],
+  ['Transcendent Alloy', '超凡合金', '超凡合金', ['CastSpeedDamageAsExtraColdHybrid1', 'CastSpeedDamageAsExtraColdHybridOneHand1', 'AttributeIncreasedLocalPhysicalDamageHybrid1']],
+  ["The Runebinder's Alloy", '符文缚者的合金', '符文縛者的合金', ['NaturesArchon1', 'ElementalSkillLimit1', 'PuppeteerStacks1', 'BallistaLimit1', 'MarkEffect']],
+  ["The Runefather's Alloy", '符文之父的合金', '符文之父的合金', ['RetainGlory1', 'BellLimit1', 'MeleeStrikeRange1', 'LightningDamageIgnites1']],
+] as const;
+
+export function alloyCurrencyName(id: string, locale: Locale) {
+  const family = alloyFamilies.find(([, , , ids]) => ids.some(key => 'Alloy' + key === id));
+  return family ? uiText(locale, family[1], family[0], family[2]) : uiText(locale, '维里西姆合金', 'Verisium Alloy', '維里西姆合金');
+}
+
+/** Guaranteed Essence effects usually have zero natural weight. Resolve them
+ * by class, including shared natural tiers, before adding eligible Alloys. */
+export function essencePoolPreview(state: CraftingItemState, ctx: CraftDataContext, side: 'ALL' | 'P' | 'S', minLevel: number) {
+  const query: PoolQueryOptions = { pool: 'essence', minLevel, allowedSides: side === 'ALL' ? ['P', 'S'] : [side] };
+  const mods = new Map<string, CompactItemModEntry>();
+  const preview = { ...state, rarity: 'RARE' as const, prefixes: [], suffixes: [] };
+  for (const essence of ctx.essences) {
+    const resolved = resolveEssenceConcreteMod(essence, preview, ctx);
+    if (resolved) mods.set(resolved.mod.id, { ...resolved.mod, t: resolved.side });
+    if (essence.id === 'CurrencyCorruptedEssenceAbyss') {
+      const prefix = ctx.modById.get('EssenceAbyssPrefix');
+      if (prefix) mods.set(prefix.id, prefix);
+    }
+  }
+  const tags = getActiveItemTags(state, ctx);
+  for (const mod of ctx.mods) {
+    if (mod.p === 'alloy' && evaluateModSpawnTag(mod, tags).canSpawn) mods.set(mod.id, mod);
+  }
+  const eligible = [...mods.values()].filter(mod => mod.lv >= minLevel && mod.lv <= state.itemLevel &&
+    (side === 'ALL' || mod.t === side)).sort((a, b) => b.lv - a.lv);
+  const groups = new Map<string, number>();
+  const report = buildPoolReport('essence', eligible.map(mod => {
+    const rank = (groups.get(mod.g) ?? 0) + 1;
+    groups.set(mod.g, rank);
+    return { mod, side: mod.t === 'S' ? 'S' : 'P', tierRank: rank,
+      baseWeight: 1, effectiveWeight: 1, confidence: 'unverified_1_0' };
+  }));
+  return { query, report };
 }
 
 export function getCraftModLines(mod: CompactItemModEntry, locale: Locale): string[] {

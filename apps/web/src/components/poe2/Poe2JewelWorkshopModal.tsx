@@ -20,12 +20,20 @@ import { poe2LimitedJewelKey, socketJewelInBuild } from '../../utils/itemBuildTr
 
 const minSeed = 100;
 const maxSeed = 8000;
-const minAdornedEffect = 13;
-const maxAdornedEffect = 127;
-const defaultAdornedEffect = 70;
+export const adornedModes = {
+  uncultivated: { min: 13, max: 127, initial: 70 },
+  cultivated: { min: 3, max: 29, initial: 16 },
+} as const;
+type AdornedMode = keyof typeof adornedModes;
 
-function clampAdornedEffect(raw: number) {
-  return Number.isFinite(raw) ? Math.max(minAdornedEffect, Math.min(maxAdornedEffect, Math.trunc(raw))) : defaultAdornedEffect;
+function clampAdornedEffect(raw: number, mode: AdornedMode) {
+  const { min, max, initial } = adornedModes[mode];
+  return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.trunc(raw))) : initial;
+}
+
+export function adornedEffectLine(raw: number, mode: AdornedMode) {
+  const cultivated = mode === 'cultivated';
+  return `${cultivated ? '{mutated}' : ''}${clampAdornedEffect(raw, mode)}% increased Effect of Jewel Socket Passive Skills containing Corrupted ${cultivated ? 'Rare' : 'Magic'} Jewels`;
 }
 
 function clampSeed(raw: number) {
@@ -483,7 +491,8 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const [resists, setResists] = useState([-12]);
   const [base, setBase] = useState<TimeLostBase>('Ruby');
   const [rolls, setRolls] = useState(() => defaultTimeLostRolls(base));
-  const [adornedEffect, setAdornedEffect] = useState(defaultAdornedEffect);
+  const [adornedMode, setAdornedMode] = useState<AdornedMode>('uncultivated');
+  const [adornedEffect, setAdornedEffect] = useState<number>(adornedModes.uncultivated.initial);
   const [voicesCount, setVoicesCount] = useState(4);
   const [notableIds, setNotableIds] = useState<number[]>([]);
   const notables = Object.values(tree.nodes).filter(node => node.kind === 'notable' && !node.ascendancyId && !node.isClassOptionShadow);
@@ -552,7 +561,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     } else if (kind === 'Prism of Belief' && gem) {
       explicits.push(`+${level} to Level of all ${gem.name.en} Skills`);
     } else if (kind === 'The Adorned') {
-      explicits.push(`${clampAdornedEffect(adornedEffect)}% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels`);
+      explicits.push(adornedEffectLine(adornedEffect, adornedMode));
     } else if (kind === 'Grand Spectrum') {
       explicits.push(base === 'Ruby' ? '2% increased Maximum Life per socketed Grand Spectrum' : base === 'Emerald' ? '2% increased Spirit per socketed Grand Spectrum' : '+6% to all Elemental Resistances per socketed Grand Spectrum');
     } else if (kind === 'Voices') {
@@ -573,7 +582,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       ? 'Timeless Jewel'
       : kind === 'Against the Darkness' ? 'Time-Lost Diamond' : kind === 'Voices' ? 'Sapphire' : kind === 'Grand Spectrum' ? base : 'Diamond';
     const header = kind === 'Controlled Metamorphosis' ? `${ring} Ring` : radiusLabel;
-    const corrupted = ['Against the Darkness', 'From Nothing', 'Prism of Belief', 'Voices', 'Megalomaniac', 'Flesh Crucible'].includes(kind);
+    const corrupted = (kind === 'The Adorned' && adornedMode === 'cultivated') || ['Against the Darkness', 'From Nothing', 'Prism of Belief', 'Voices', 'Megalomaniac', 'Flesh Crucible'].includes(kind);
     const jewelEntry = POE2_WORKSHOP_JEWEL_NAMES.find(entry => entry[0] === kind);
     const basePair = workshopBaseZh[baseName];
     const baseNameZh = basePair?.[0] ?? resolveLocalizedBaseName(baseName, 'zh-CN', 'poe2');
@@ -590,7 +599,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits,
       rawText: ['Rarity: Unique', kind, baseName, '--------',
         ...(['Controlled Metamorphosis', 'Against the Darkness', 'From Nothing', 'Heroic Tragedy', 'Undying Hate'].includes(kind) ? [`Radius: ${header}`] : []), '--------', ...explicits, ...(corrupted ? ['Corrupted'] : [])].join('\n') };
-  }, [kind, splitClass, timeless, selected, seed, ring, resists, radius, rolls, tree, keystone, gem, level, bonus1, bonus2, base, adornedEffect, voicesCount, notableIds, notableCount, downside, price, heart]);
+  }, [kind, splitClass, timeless, selected, seed, ring, resists, radius, rolls, tree, keystone, gem, level, bonus1, bonus2, base, adornedEffect, adornedMode, voicesCount, notableIds, notableCount, downside, price, heart]);
   const geometry = useMemo(() => resolveJewelRadiusSpec(item, 'poe2', tree, tree.nodes[socket], allocated), [item, tree, socket, allocated]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
   const seedValid = Number.isInteger(seed) && seed >= minSeed && seed <= maxSeed;
@@ -654,7 +663,24 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
             })}
           </select>
         </label>}
-        {kind === 'The Adorned' && <label>{text('珠宝效果', 'Jewel effect', '珠寶效果')} {adornedEffect}% (13–127%)<input data-testid="poe2-workshop-adorned-effect" className={control} type="range" min={minAdornedEffect} max={maxAdornedEffect} value={adornedEffect} onChange={e => setAdornedEffect(clampAdornedEffect(Number(e.target.value)))} /></label>}
+        {kind === 'The Adorned' && <>
+          <label className="block min-w-0">{text('瓦尔培育宝珠', 'Vaal Cultivation Orb', '瓦爾栽培寶珠')}
+            <select className={control} data-testid="poe2-workshop-adorned-mode" value={adornedMode}
+              onChange={e => {
+                const mode = e.target.value as AdornedMode;
+                setAdornedMode(mode);
+                setAdornedEffect(adornedModes[mode].initial);
+              }}>
+              <option value="uncultivated">{text('未培育（腐化魔法珠宝 13–127%）', 'Uncultivated (13–127% Corrupted Magic Jewels)', '未栽培（已汙染魔法珠寶 13–127%）')}</option>
+              <option value="cultivated">{text('已培育（腐化稀有珠宝 3–29%）', 'Cultivated (3–29% Corrupted Rare Jewels)', '已栽培（已汙染稀有珠寶 3–29%）')}</option>
+            </select>
+          </label>
+          <label>{text('珠宝效果', 'Jewel effect', '珠寶效果')} {adornedEffect}{adornedMode === 'cultivated' ? '% (3–29%)' : '% (13–127%)'}
+            <input data-testid="poe2-workshop-adorned-effect" className={control} type="range"
+              min={adornedModes[adornedMode].min} max={adornedModes[adornedMode].max} value={adornedEffect}
+              onChange={e => setAdornedEffect(clampAdornedEffect(Number(e.target.value), adornedMode))} />
+          </label>
+        </>}
         {kind === 'Voices' && <label>{text('恶劣珠宝插槽', 'Sinister Jewel sockets', '惡劣珠寶插槽')}<select className={control} value={voicesCount} onChange={e => setVoicesCount(Number(e.target.value))}>{[2, 3, 4].map(n => <option key={n}>{n}</option>)}</select></label>}
         {kind === 'Flesh Crucible' && <>
           <label>{text('代价', 'Vivisection price')}<select className={control} value={downside} onChange={e => setDownside(e.target.value)}>{['maximum Life', 'maximum Mana', 'Armour, Evasion and Energy Shield', 'Spirit', 'Movement Speed', 'Damage'].map(value => <option key={value} value={value}>{localizeStatLine(`15% less ${value}`, locale, 'poe2')}</option>)}</select></label>

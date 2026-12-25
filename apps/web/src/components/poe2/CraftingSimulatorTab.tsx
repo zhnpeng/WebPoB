@@ -105,6 +105,10 @@ import {
 } from '../../utils/anointPlanner';
 import {
   formatCraftText,
+  alloyCurrencyName,
+  craftingCurrencies,
+  cultivationWarning,
+  essencePoolPreview,
   formatMarkKindLabel,
   getAffixStateBadges,
   getItemStateBadges,
@@ -141,6 +145,7 @@ import {
   type CraftWorkbenchDraftSnapshot, type PersistedGuidedSessionRef, type SavedCraftPlanRecord,
 } from '../../storage/craftStorage';
 import { CraftingRoutePlannerModal, loadSavedCraftPrices, summarizeCraftRoute } from './CraftingRoutePlannerModal';
+import { localizedUniqueLine } from '../../utils/poe2/uniqueWorkbench';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
 
 const CRAFTABLE_SLOTS: EquipmentSlotId[] = [
@@ -595,7 +600,7 @@ export function CraftingSimulatorTab() {
   const [essenceSearch, setEssenceSearch] = useState('');
   const [mobilePane, setMobilePane] = useState<MobilePaneId>('item');
 
-  const [poolViewMode, setPoolViewMode] = useState<'normal' | 'desecrated' | 'bloodforged' | 'alloy'>('normal');
+  const [poolViewMode, setPoolViewMode] = useState<'normal' | 'desecrated' | 'bloodforged' | 'alloy' | 'essence'>('normal');
   const [poolSideFilter, setPoolSideFilter] = useState<'ALL' | 'P' | 'S'>('ALL');
   const [poolMinLevel, setPoolMinLevel] = useState<number>(0);
   const [poolSearch, setPoolSearch] = useState('');
@@ -851,6 +856,10 @@ export function CraftingSimulatorTab() {
       }
       setStatusBanner(null);
       setActiveOmenIds(res.remainingOmenIds);
+      if (res.nextState.baseName !== craftState.baseName) {
+        setSelectedBaseName(res.nextState.baseName);
+        setItemLevelInput(res.nextState.itemLevel);
+      }
       commitNextState(
         res.nextState,
         { en: res.logEn, zh: res.logZh, zhTw: res.logZhTw },
@@ -1104,6 +1113,7 @@ export function CraftingSimulatorTab() {
   // Live Candidate Pool & Probability Report
   const poolPreview = useMemo(() => {
     if (!ctx || !craftState) return null;
+    if (poolViewMode === 'essence') return essencePoolPreview(craftState, ctx, poolSideFilter, poolMinLevel);
     return resolveCraftPoolPreview(craftState, activeOmenIds, ctx, poolViewMode, poolSideFilter, poolMinLevel);
   }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds]);
   const activeBossOmenTag = poolPreview?.query.requiredDesecrationTag;
@@ -1121,7 +1131,8 @@ export function CraftingSimulatorTab() {
         const lines = formatModTemplateLines(t.mod, locale);
         return (
           lines.some((l) => l.toLowerCase().includes(q)) ||
-          t.mod.s.some((l) => l.toLowerCase().includes(q))
+          [...t.mod.s, ...t.mod.sz ?? [], ...t.mod.stw ?? []].some(l => l.toLowerCase().includes(q)) ||
+          (t.mod.p === 'alloy' && alloyCurrencyName(t.mod.id, locale).toLowerCase().includes(q))
         );
       });
     });
@@ -1266,6 +1277,8 @@ export function CraftingSimulatorTab() {
       }
       const inst = instantiateRolledMod(mod, side, Math.random, {
         tierRank,
+        isCrafted: poolViewMode === 'essence' || mod.p === 'alloy',
+        isFractured: mod.id === 'EssenceBreach',
         isDesecrated: poolViewMode === 'desecrated' || mod.p === 'desecrated',
       });
       const finalState: CraftingItemState = {
@@ -1690,7 +1703,7 @@ export function CraftingSimulatorTab() {
 
   const getEssencePreviewText = (ess: CompactEssenceEntry): string => {
     if (ess.id === 'CurrencyCorruptedEssenceAbyss') {
-      return uiText(locale, '拥有深渊领主的印记', 'Has the Mark of the Abyssal Lord', '擁有深淵領主的印記');
+      return uiText(locale, '承受深渊领主的印记', 'Bears the Mark of the Abyssal Lord', '帶有深淵領主印記');
     }
     const baseEntry = ctx.bases[craftState.baseName];
     const mid = resolveEssenceModIdForItem(
@@ -1706,6 +1719,7 @@ export function CraftingSimulatorTab() {
 
   const materialNameById = (id: string): string => getCraftMaterialLabel(id, ctx, locale);
   const allAffixes = [...craftState.prefixes, ...craftState.suffixes];
+
   const marks = ctx.meta.marks ?? [];
   const selectedMark = marks.find((mark) => mark.id === selectedMarkId);
   const markTargets = selectedMark ? getEligibleMarkTargets(craftState, selectedMark, ctx) : [];
@@ -2436,7 +2450,7 @@ export function CraftingSimulatorTab() {
             {/* Tab 1: Standard & Tiered Currencies */}
             {materialTab === 'currency' && (
               <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-currency-grid">
-                {ctx.meta.currencies.map((cur) => {
+                {craftingCurrencies(ctx).map((cur) => {
                   const check = validateCraftAction(
                     craftState,
                     { kind: 'currency', id: cur.id },
@@ -2454,6 +2468,7 @@ export function CraftingSimulatorTab() {
                       <button
                         type="button"
                         data-testid={`craft-orb-${cur.id}`}
+                        title={cur.id === 'VaalCultivationOrb' ? cultivationWarning(locale) : undefined}
                         aria-label={name}
                         aria-disabled={!check.valid}
                         onMouseEnter={(e) => {
@@ -2488,11 +2503,14 @@ export function CraftingSimulatorTab() {
                     </Fragment>
                   );
                 })}
+                {isUnique && <p className="col-span-full min-w-0 break-words text-[11px] text-amber-200">
+                  <strong>{t(locale, 'bench.cultivation')}</strong> · {cultivationWarning(locale)}
+                </p>}
                 <div className="col-span-full grid grid-cols-2 gap-1">
                   {utilityButton('double_corrupt', 'craft-double-corrupt-btn', uiText(locale, '双倍腐化', 'Twice Corrupt', '雙倍腐化'),
                     uiText(locale, '建筑师宝珠 / 腐化神庙', "Architect's Orb / Locus of Corruption", '建築師寶珠 / 腐化神廟'))}
                   {utilityButton('sanctify', 'craft-sanctify-btn', uiText(locale, '圣化', 'Sanctify', '聖化') + ' 0.78×–1.22×')}
-                  {(craftState.corrupted || craftState.doubleCorrupted || craftState.sanctified) &&
+                  {(craftState.corrupted || craftState.doubleCorrupted || craftState.sanctified || craftState.uniqueExplicits?.some(m => m.isMutated)) &&
                     utilityButton('uncorrupt', 'craft-uncorrupt-btn', uiText(locale, '清除腐化', 'Uncorrupt', '清除腐化'))}
                 </div>
               </div>
@@ -2822,6 +2840,7 @@ export function CraftingSimulatorTab() {
                 return <div key={mod.id} className="min-w-0">
                   <button type="button" data-testid={`craft-alloy-${mod.id}`} disabled={!check.valid} onClick={() => handleActionClick(action)}
                     className="w-full rounded border border-cyan-400/30 bg-cyan-950/25 p-2 text-left text-[11px] text-cyan-100 break-words disabled:opacity-50">
+                    <strong className="block text-cyan-200">{alloyCurrencyName(mod.id, locale)}</strong>
                     {formatModTemplateLines(mod, locale).join(' / ')}
                   </button>
                   {!check.valid && <p className="text-[10px] text-zinc-400 break-words">{validationReason(check)}</p>}
@@ -3178,7 +3197,10 @@ export function CraftingSimulatorTab() {
             <div className="border-t border-white/15 pt-2.5 space-y-1.5" data-testid="craft-item-explicits">
               {isUnique ? exportedCoreItem?.explicits.map((line, idx) =>
                 <div key={idx} className="break-words text-center text-xs text-indigo-200">
-                  {formatCraftText(localizeStatLine(line, locale, 'poe2'), locale)}
+                  {craftState.uniqueExplicits?.[idx]?.isMutated &&
+                    <span className="mr-1 rounded bg-fuchsia-900/50 px-1 text-[10px] text-fuchsia-200">{t(locale, 'bench.mutated')}</span>}
+                  {formatCraftText(localizedUniqueLine(line, locale,
+                    ctx.modById.get(craftState.uniqueExplicits?.[idx]?.cultivatedModId ?? '')), locale)}
                   {craftState.uniqueExplicits?.[idx]?.sanctifiedMultiplier !== undefined &&
                     <span className="ml-1 text-amber-300">×{craftState.uniqueExplicits[idx]!.sanctifiedMultiplier!.toFixed(2)}</span>}
                 </div>) : craftState.prefixes.length === 0 &&
@@ -3194,8 +3216,15 @@ export function CraftingSimulatorTab() {
                 </div>
               ) : (
                 <>
-                  {[...craftState.prefixes, ...craftState.suffixes].map((aff) => {
-                    const lines = formatAffixLines(aff, locale);
+                  {allAffixes.map((aff, index) => {
+                    const offset = allAffixes.slice(0, index).reduce((n, prior) =>
+                      prior.forgemark && prior.forgemark.kind !== 'upgrading_forgemark' ? n : n + prior.enLines.length, 0);
+                    const lines = formatAffixLines(aff, locale).map((line, i) => {
+                      if (aff.forgemark && aff.forgemark.kind !== 'upgrading_forgemark') return line;
+                      const exported = exportedCoreItem?.modLines?.[offset + i];
+                      if (!exported?.unscalable || exported.line === aff.enLines[i]) return line;
+                      return formatCraftText(localizedUniqueLine(exported.line, locale, ctx.modById.get(aff.modId)), locale);
+                    });
                     const textColor = aff.isFractured
                       ? 'text-amber-300'
                       : aff.isDesecrated
@@ -3241,7 +3270,7 @@ export function CraftingSimulatorTab() {
                             </button>}
                             {aff.isCrafted && (
                               <span className="text-[9px] px-1 rounded bg-cyan-500/20 border border-cyan-400/50 text-cyan-200">
-                                {uiText(locale, '精髓/工艺', 'Essence', '精髓/工藝')}
+                                {aff.pool === 'alloy' ? alloyCurrencyName(aff.modId, locale) : uiText(locale, '精髓/工艺', 'Essence', '精髓/工藝')}
                               </span>
                             )}
                           </div>
@@ -3531,9 +3560,9 @@ export function CraftingSimulatorTab() {
                 >
                   {uiText(locale, '深渊池', 'Abyss', '深淵池')}
                 </button>
-                {(['bloodforged', 'alloy'] as const).map((pool) => <button key={pool} type="button" data-testid={`craft-pool-${pool}`} onClick={() => setPoolViewMode(pool)}
+                {(['bloodforged', 'essence', 'alloy'] as const).map((pool) => <button key={pool} type="button" data-testid={`craft-pool-${pool}`} onClick={() => setPoolViewMode(pool)}
                   className={`px-2 py-0.5 rounded text-[10px] border ${poolViewMode === pool ? 'border-rose-400/50 text-rose-200 bg-rose-950/30' : 'border-[#262d42] text-zinc-400'}`}>
-                  {pool === 'bloodforged' ? uiText(locale, '鲜血池', 'Bloodforged', '鮮血池') : uiText(locale, '合金池', 'Alloy', '合金池')}
+                  {pool === 'bloodforged' ? uiText(locale, '鲜血池', 'Bloodforged', '鮮血池') : pool === 'essence' ? uiText(locale, '精华池', 'Essence Pool', '精華池') : uiText(locale, '合金池', 'Alloy', '合金池')}
                 </button>)}
               </div>
             </div>
@@ -3682,6 +3711,7 @@ export function CraftingSimulatorTab() {
                               />
                             )}
                           </div>
+                          {topTier.mod.p === 'alloy' && <div className="text-[11px] text-cyan-200">{alloyCurrencyName(topTier.mod.id, locale)}</div>}
                           <div className="text-xs text-zinc-100 break-words">{repText}</div>
                         </div>
                       </button>

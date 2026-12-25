@@ -131,7 +131,7 @@ export function instantiateRolledMod(
     ...(opts?.isDesecrated ? { isDesecrated: true } : {}),
     ...(opts?.isCrafted ? { isCrafted: true } : {}),
     ...(mod.p === 'bloodforged' ? { isBloodforged: true } : {}),
-    ...(mod.g === 'MarkOfTheAbyssalLord' ? { isMarkOfAbyssalLord: true } : {}),
+    ...(mod.g === 'MarkOfTheAbyssalLord' || /^EssenceAbyss(Prefix|Suffix)$/.test(mod.id) ? { isMarkOfAbyssalLord: true } : {}),
     ...(mod.at && mod.at.length > 0 ? { addsTags: [...mod.at] } : {}),
     ...(mod.tags && mod.tags.length > 0 ? { modTags: [...mod.tags] } : {}),
   };
