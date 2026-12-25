@@ -443,6 +443,250 @@ describe('item effects sharing a support name (#3039)', () => {
       expect(rows).toEqual([...p.expected]);
     }
   });
+
+  it('preserves granting item identity across ItemSet and SkillSet switches and disambiguates slot-only loadouts in Desktop PoB2 (#3074)', () => {
+    const tidebreaker = (inventoryId: string): GggRawItem => ({
+      baseType: 'Pointed Maul',
+      typeLine: 'Pointed Maul',
+      name: 'Tidebreaker',
+      frameType: 3,
+      inventoryId,
+      id: inventoryId,
+      implicitMods: ['Grants Skill: Level 10 Anchor Drop'],
+    });
+    const anchorWithMinionPact: GggRawItem = {
+      typeLine: 'Anchor Drop',
+      inventoryId: 'Weapon',
+      socketedItems: [{ baseType: 'Minion Pact I', support: true }],
+    };
+
+    const a16 = profile([crater(16, 'Weapon', true)], [hammer('Crater', 'Weapon', 16)]).build;
+    const z18 = profile([crater(18, 'Weapon')], [hammer('Crater', 'Weapon', 18)]).build;
+    const z18Equal = profile([crater(18, 'Weapon', true)], [hammer('Crater', 'Weapon', 18)]).build;
+    const tb = profile([anchorWithMinionPact], [tidebreaker('Weapon')]).build;
+
+    const item16 = { ...Object.values(a16.items)[0]!, id: 'imp_item_43' };
+    const item18 = { ...Object.values(z18.items)[0]!, id: 'imp_item_17' };
+    const item18a = { ...Object.values(z18Equal.items)[0]!, id: 'imp_item_43' };
+    const item18b = { ...Object.values(z18.items)[0]!, id: 'imp_item_17' };
+    const itemTb = { ...Object.values(tb.items)[0]!, id: 'imp_item_17' };
+
+    const switchToItemSet2 = (b: Build): Build => ({
+      ...b,
+      activeItemSetIndex: 1,
+      equipped: { ...b.itemSets![1]!.equipped },
+    });
+
+    // 1) Lv.16 hammer (linked Execute III) in Set 1 vs Lv.18 hammer in Set 2:
+    //    test numeric import -> xmlToBuild -> switchItemSet(1) -> export, AND slot-only without sourceItemId.
+    const twoHammersInitial: Build = {
+      ...a16,
+      items: { [item16.id]: item16, [item18.id]: item18 },
+      skills: [{ ...a16.skills[0]!, source: 'Item:43:Fortified Hammer', sourceItemId: undefined }],
+      equipped: { 'Weapon 1': item16.id },
+      activeItemSetIndex: 0,
+      itemSets: [item16, item18].map((it, i) => ({
+        id: String(i + 1),
+        title: `Set ${i + 1}`,
+        weaponSet: 1 as const,
+        equipped: { 'Weapon 1': it.id },
+      })),
+    };
+    const twoHammersImported = xmlToBuild(buildToPobXml(twoHammersInitial));
+    expect(twoHammersImported.skills[0]!.source).toBe('Item:Weapon 1:Fortified Hammer');
+    expect(twoHammersImported.skills[0]!.sourceItemId).toBe('imp_item_1');
+    const slotOnlyTwoHammers: Build = {
+      ...twoHammersImported,
+      skills: twoHammersImported.skills.map((g) => ({ ...g, sourceItemId: undefined })),
+    };
+
+    // 2) Equal-level Lv.18 hammers in Set 1 (linked) and Set 2 (unlinked): sourceItemId keeps Item:1 across switchItemSet(1).
+    const equalHammersImported = xmlToBuild(
+      buildToPobXml({
+        ...z18Equal,
+        items: { [item18a.id]: item18a, [item18b.id]: item18b },
+        skills: [{ ...z18Equal.skills[0]!, source: 'Item:43:Fortified Hammer', sourceItemId: undefined }],
+        equipped: { 'Weapon 1': item18a.id },
+        activeItemSetIndex: 0,
+        itemSets: [item18a, item18b].map((it, i) => ({
+          id: String(i + 1),
+          title: `Set ${i + 1}`,
+          weaponSet: 1 as const,
+          equipped: { 'Weapon 1': it.id },
+        })),
+      }),
+    );
+
+    // 3) Two SkillSets + two ItemSets (Crater+Execute III on Hammer in Set 1, Anchor Drop+Minion Pact I on Tidebreaker in Set 2),
+    //    switching BOTH activeItemSetIndex=1 and activeSkillSetIndex=1 before export.
+    const dualLoadoutImported = xmlToBuild(
+      buildToPobXml({
+        ...a16,
+        items: { [item16.id]: item16, [itemTb.id]: itemTb },
+        skills: [{ ...a16.skills[0]!, source: 'Item:43:Fortified Hammer', sourceItemId: undefined }],
+        skillSets: [
+          {
+            id: '1',
+            title: 'Crater Set',
+            skills: [{ ...a16.skills[0]!, source: 'Item:43:Fortified Hammer', sourceItemId: undefined }],
+            mainSkillGroupId: a16.mainSkillGroupId,
+          },
+          {
+            id: '2',
+            title: 'Tidebreaker Set',
+            skills: [
+              { ...a16.skills[0]!, id: 's2_crater', source: 'Item:43:Fortified Hammer', sourceItemId: undefined },
+              { ...tb.skills[0]!, id: 's2_anchor', source: 'Item:17:Tidebreaker, Pointed Maul', sourceItemId: undefined },
+            ],
+            mainSkillGroupId: 's2_anchor',
+          },
+        ],
+        activeSkillSetIndex: 0,
+        equipped: { 'Weapon 1': item16.id },
+        activeItemSetIndex: 0,
+        itemSets: [item16, itemTb].map((it, i) => ({
+          id: String(i + 1),
+          title: `Set ${i + 1}`,
+          weaponSet: 1 as const,
+          equipped: { 'Weapon 1': it.id },
+        })),
+      }),
+    );
+    const dualSwitched: Build = {
+      ...switchToItemSet2(dualLoadoutImported),
+      activeSkillSetIndex: 1,
+      skills: dualLoadoutImported.skillSets![1]!.skills.map((g) => ({ ...g })),
+      mainSkillGroupId: dualLoadoutImported.skillSets![1]!.mainSkillGroupId,
+    };
+
+    const switchedXmlCases = [
+      {
+        id: 'imported-two-hammers',
+        xml: buildToPobXml(switchToItemSet2(twoHammersImported)),
+        expectedXmlSource: 'Item:1:Fortified Hammer',
+        skillSetId: 1,
+        expectedOnLoadSet2: ['Weapon 1 | Crater | 18 | 1 | -'],
+        expectedOnReturnSet1: ['Weapon 1 | Crater | 16 | 2 | Execute III'],
+      },
+      {
+        id: 'slot-only-two-hammers',
+        xml: buildToPobXml(switchToItemSet2(slotOnlyTwoHammers)),
+        expectedXmlSource: 'Item:1:Fortified Hammer',
+        skillSetId: 1,
+        expectedOnLoadSet2: ['Weapon 1 | Crater | 18 | 1 | -'],
+        expectedOnReturnSet1: ['Weapon 1 | Crater | 16 | 2 | Execute III'],
+      },
+      {
+        id: 'equal-level-two-hammers',
+        xml: buildToPobXml(switchToItemSet2(equalHammersImported)),
+        expectedXmlSource: 'Item:1:Fortified Hammer',
+        skillSetId: 1,
+        expectedOnLoadSet2: ['Weapon 1 | Crater | 18 | 1 | -'],
+        expectedOnReturnSet1: ['Weapon 1 | Crater | 18 | 2 | Execute III'],
+      },
+      {
+        id: 'dual-itemset-and-skillset-tidebreaker',
+        xml: buildToPobXml(dualSwitched),
+        expectedXmlSource: 'Item:1:Fortified Hammer',
+        skillSetId: 2,
+        expectedOnLoadSet2: ['Weapon 1 | Anchor Drop | 3 | 2 | Minion Pact I'],
+        expectedOnReturnSet1: ['Weapon 1 | Crater | 16 | 2 | Execute III'],
+      },
+    ] as const;
+
+    for (const c of switchedXmlCases) {
+      expect(c.xml).toContain(`source="${c.expectedXmlSource}"`);
+    }
+    expect(switchedXmlCases[3]!.xml).toContain('source="Item:2:Tidebreaker, Pointed Maul"');
+
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+    const cacheDir = path.join(repoRoot, '.cache');
+    const luajitBin = process.env.LUAJIT_BIN || path.join(cacheDir, 'luajit-src/src/luajit');
+    const upstreamRepo = path.join(cacheDir, 'upstream-pob2');
+    const upstreamSrc = path.join(upstreamRepo, 'src');
+    if (!existsSync(luajitBin) || !existsSync(path.join(upstreamSrc, 'HeadlessWrapper.lua'))) {
+      return;
+    }
+
+    const luaScript = [
+      'function loadfile(p)',
+      '  local f, err = io.open(p, "r")',
+      '  if not f then return nil, err end',
+      '  local s = f:read("*a"); f:close()',
+      '  s = s:gsub("^#@[^\\r\\n]*", "--")',
+      '  return loadstring(s, "@" .. p)',
+      'end',
+      'function dofile(p)',
+      '  local fn, err = loadfile(p)',
+      '  if not fn then error(err) end',
+      '  return fn()',
+      'end',
+      'print = function() end',
+      'dofile("HeadlessWrapper.lua")',
+      'local function dumpGroups(tag)',
+      '  io.write("PHASE " .. tag .. "\\n")',
+      '  for _, g in ipairs(build.skillsTab.socketGroupList) do',
+      '    if g.source and g.source:match("^Item:") then',
+      '      local a, sup = g.gemList[1], g.gemList[2]',
+      '      io.write((g.slot or "") .. " | " .. (a and a.nameSpec or "") .. " | " .. tostring(a and a.level or "") .. " | " .. tostring(#g.gemList) .. " | " .. (sup and sup.nameSpec or "-") .. "\\n")',
+      '    end',
+      '  end',
+      '  io.write("ENDPHASE\\n")',
+      'end',
+      'local input = io.read("*a")',
+      'local pos = 1',
+      'while true do',
+      '  local s, e, tag = input:find("<<<CASE:([^>]+)>>>\\n", pos)',
+      '  if not s then break end',
+      '  local es, ee = input:find("\\n<<<END>>>", e + 1, true)',
+      '  local xml = input:sub(e + 1, es - 1)',
+      '  pos = ee + 1',
+      '  loadBuildFromXML(xml, tag)',
+      '  runCallback("OnFrame")',
+      '  assert(not (__mainObject__ and __mainObject__.promptMsg), tostring(__mainObject__ and __mainObject__.promptMsg))',
+      '  dumpGroups(tag .. ":set2")',
+      '  build.itemsTab:SetActiveItemSet(1)',
+      '  runCallback("OnFrame")',
+      '  dumpGroups(tag .. ":set1")',
+      '  build.itemsTab:SetActiveItemSet(2)',
+      '  runCallback("OnFrame")',
+      '  dumpGroups(tag .. ":set2_again")',
+      '  build.itemsTab:SetActiveItemSet(1)',
+      '  runCallback("OnFrame")',
+      '  dumpGroups(tag .. ":set1_again")',
+      'end',
+    ].join('\n');
+
+    const stdinText = switchedXmlCases.map((c) => `<<<CASE:${c.id}>>>\n${c.xml}\n<<<END>>>`).join('\n');
+    const stdout = execFileSync(luajitBin, ['-e', luaScript], {
+      input: stdinText,
+      cwd: upstreamSrc,
+      env: {
+        ...process.env,
+        LUA_PATH: `${path.join(upstreamRepo, 'runtime/lua/?.lua')};${path.join(upstreamRepo, 'runtime/lua/?/init.lua')};${upstreamSrc}/?.lua;;`,
+        LUA_CPATH: `${path.join(cacheDir, 'clibs/?.so')};;`,
+      },
+      timeout: 35_000,
+      encoding: 'utf8',
+    });
+
+    const readPhase = (tag: string): string[] => {
+      const marker = `PHASE ${tag}\n`;
+      const start = stdout.indexOf(marker);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const bodyStart = start + marker.length;
+      const end = stdout.indexOf('\nENDPHASE\n', bodyStart);
+      expect(end).toBeGreaterThanOrEqual(bodyStart);
+      return stdout.slice(bodyStart, end).split('\n').filter(Boolean);
+    };
+
+    for (const c of switchedXmlCases) {
+      expect(readPhase(`${c.id}:set2`)).toEqual([...c.expectedOnLoadSet2]);
+      expect(readPhase(`${c.id}:set1`)).toEqual([...c.expectedOnReturnSet1]);
+      expect(readPhase(`${c.id}:set2_again`)).toEqual([...c.expectedOnLoadSet2]);
+      expect(readPhase(`${c.id}:set1_again`)).toEqual([...c.expectedOnReturnSet1]);
+    }
+  });
 });
 
 describe('passive socket indices (#3008)', () => {

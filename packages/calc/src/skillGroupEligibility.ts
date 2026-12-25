@@ -24,7 +24,7 @@ import {
   hasCantUseHelmet,
   resolveItemWeaponHandedness,
 } from './calcSharedHelpers.js';
-import { discoverGrantedSkills, type GrantedSkillCandidate } from './grantedSkills.js';
+import { discoverGrantedSkills, matchesEquippedItemSourceRef, type GrantedSkillCandidate } from './grantedSkills.js';
 import type { ModDB } from './modDb.js';
 import { isPoe2SpectreOrCompanionGemId } from './poe2/poe2SpectreOffence.js';
 import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
@@ -191,7 +191,7 @@ export function findActiveGrant(
 ): GrantedSkillCandidate | undefined {
   const source = group.source?.trim() ?? '';
   const tree = TREE_SOURCE.test(source);
-  const sourceId = source.match(/^Item:([^:]+)/i)?.[1];
+  const sourceId = source.match(/^Item:([^:]+)/i)?.[1]?.trim();
   return grants.find(grant => {
     if (grant.gem?.id !== gem.gemId && !(gem.skillIdAttr &&
       (grant.skillIdAttr === gem.skillIdAttr || grant.gem?.grantedEffectId === gem.skillIdAttr))) return false;
@@ -202,7 +202,13 @@ export function findActiveGrant(
     }
     if (grant.sourceKind !== 'item' || !grant.slot || (group.slot && grant.slot !== group.slot)) return false;
     const itemId = build.equipped[grant.slot];
-    return !sourceId || sourceId === grant.slot || sourceId === itemId || itemId === `imp_item_${sourceId}`;
+    if (sourceId && sourceId !== grant.slot) {
+      return matchesEquippedItemSourceRef(build.items, itemId, sourceId);
+    }
+    if (group.sourceItemId) {
+      return group.sourceItemId === itemId;
+    }
+    return true;
   });
 }
 

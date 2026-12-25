@@ -1629,7 +1629,10 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       label: slot ? `${slot} (${label})` : label,
       enabled: true,
       slot,
-      ...(variant ? { source: `Item:${slot}:${variant.item.name || variant.item.baseName}` } : {}),
+      ...(variant ? {
+        source: `Item:${slot}:${variant.item.name || variant.item.baseName}`,
+        sourceItemId: variant.item.id,
+      } : {}),
       ...(variant?.weaponSet !== undefined ? { weaponSets: [variant.weaponSet] } : {}),
       gems,
     });

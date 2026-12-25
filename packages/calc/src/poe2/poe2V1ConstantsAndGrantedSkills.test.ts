@@ -524,4 +524,83 @@ describe('PoE 2 1.0 P1 hardening: compact gem hydration, runtime crit cap, and c
     const result = await loadOfficialGameConstants('poe2', '/data', 25);
     expect(result).toBeNull();
   });
+
+  it('reconciles contradictory slot+item references, absent item IDs, and legitimate slotless numeric grants consistently with eligibility', async () => {
+    const { isSkillGroupValidForActiveWeaponSet } = await import('../skillGroupEligibility.js');
+    const build = grantBuild();
+    const mainMaul = {
+      ...grantItem('imp_item_1', 'Weapon 1', ['Grants Skill: Level 10 Spark']),
+      name: 'Tidebreaker',
+      baseName: 'Pointed Maul',
+      rarity: 'UNIQUE' as const,
+    };
+    const swapMaul = {
+      ...grantItem('imp_item_2', 'Weapon 1 Swap', ['Grants Skill: Level 10 Spark']),
+      name: 'Tidebreaker',
+      baseName: 'Pointed Maul',
+      rarity: 'UNIQUE' as const,
+    };
+    build.items = { [mainMaul.id]: mainMaul, [swapMaul.id]: swapMaul };
+    build.equipped = { 'Weapon 1': mainMaul.id, 'Weapon 1 Swap': swapMaul.id };
+
+    // 1) Conflicting slot (`Weapon 1`) and numeric item ID (`Item:2:...` pointing to swap item):
+    //    neither slot grant is marked linked, matching `isSkillGroupValidForActiveWeaponSet === false`.
+    build.skills = [
+      {
+        id: 'conflict_grp',
+        label: 'Spark',
+        enabled: true,
+        slot: 'Weapon 1',
+        source: 'Item:2:Tidebreaker, Pointed Maul',
+        gems: [{ instanceId: 'g1', gemId: 'poe2_spark', level: 10, quality: 0, enabled: true, fromItem: true }],
+      },
+    ];
+    for (const set of [1, 2] as const) {
+      build.activeWeaponSet = set;
+      expect(isSkillGroupValidForActiveWeaponSet(build, build.skills[0]!)).toBe(false);
+    }
+    expect(
+      discoverGrantedSkills(build, { includeInactive: true }).map((g) => [g.slot, g.alreadyLinkedGroupId]),
+    ).toEqual([
+      ['Weapon 1', undefined],
+      ['Weapon 1 Swap', undefined],
+    ]);
+
+    // 2) Absent numeric item ID (`Item:999:Unknown`): not linked to any equipped grant.
+    build.skills = [
+      {
+        ...build.skills[0]!,
+        id: 'absent_grp',
+        source: 'Item:999:Unknown',
+      },
+    ];
+    expect(
+      discoverGrantedSkills(build, { includeInactive: true }).map((g) => [g.slot, g.alreadyLinkedGroupId]),
+    ).toEqual([
+      ['Weapon 1', undefined],
+      ['Weapon 1 Swap', undefined],
+    ]);
+
+    // 3) Legitimate slotless numeric match (`slot: undefined`, `source: 'Item:2:Tidebreaker, Pointed Maul'`):
+    //    links solely to `Weapon 1 Swap` (`imp_item_2`) and leaves `Weapon 1` unlinked.
+    build.skills = [
+      {
+        id: 'slotless_swap_grp',
+        label: 'Spark',
+        enabled: true,
+        source: 'Item:2:Tidebreaker, Pointed Maul',
+        gems: [{ instanceId: 'g1', gemId: 'poe2_spark', level: 10, quality: 0, enabled: true, fromItem: true }],
+      },
+    ];
+    expect(
+      discoverGrantedSkills(build, { includeInactive: true }).map((g) => [g.slot, g.alreadyLinkedGroupId]),
+    ).toEqual([
+      ['Weapon 1', undefined],
+      ['Weapon 1 Swap', 'slotless_swap_grp'],
+    ]);
+    build.activeWeaponSet = 1;
+    expect(isSkillGroupValidForActiveWeaponSet(build, build.skills[0]!)).toBe(false);
+    build.activeWeaponSet = 2;
+    expect(isSkillGroupValidForActiveWeaponSet(build, build.skills[0]!)).toBe(true);
+  });
 });

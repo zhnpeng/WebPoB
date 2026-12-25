@@ -148,6 +148,24 @@ function extractLocalizedGrantedSkillName(rawLine: string | undefined): string |
 /**
  * Scans equipped items and allocated passive/ascendancy nodes for built-in granted skills.
  */
+export function matchesEquippedItemSourceRef(
+  items: Build['items'],
+  equippedId: string | undefined,
+  sourceId: string,
+): boolean {
+  if (!equippedId) return false;
+  if (sourceId === equippedId || equippedId === `imp_item_${sourceId}` || equippedId.endsWith(`_${sourceId}`)) {
+    return true;
+  }
+  if (/^\d+$/.test(sourceId) && !items[sourceId] && !items[`imp_item_${sourceId}`]) {
+    const keys = Object.keys(items);
+    if (!keys.some((k) => k.startsWith('imp_item_'))) {
+      return keys[Number(sourceId) - 1] === equippedId;
+    }
+  }
+  return false;
+}
+
 export function discoverGrantedSkills(
   build: Build,
   opts?: { includeInactive?: boolean },
@@ -202,12 +220,22 @@ export function discoverGrantedSkills(
         const node = source?.match(/^(?:Tree|Node):(\d+)$/i);
         sameSource = Boolean(node && canonicalNodeId(Number(node[1])) === canonicalNodeId(sourceNodeId));
       }
-      if (!sameSource && slot !== undefined) {
+      let itemSlotMatch = false;
+      if (slot !== undefined) {
+        if (grp.slot && grp.slot !== slot) continue;
+        if (source && !/^(?:Item:|Default Attack$)/i.test(source)) continue;
         const itemRef = source?.match(/^Item:([^:]+)/i)?.[1]?.trim();
         const equippedId = build.equipped[slot];
-        sameSource = Boolean(itemRef && equippedId && (itemRef === equippedId || equippedId === `imp_item_${itemRef}`));
+        if (itemRef && itemRef !== slot) {
+          if (!matchesEquippedItemSourceRef(build.items, equippedId, itemRef)) continue;
+          sameSource = true;
+        } else if (grp.sourceItemId && grp.sourceItemId !== equippedId) {
+          continue;
+        }
+        itemSlotMatch = grp.slot === slot && (!source || /^(?:Item:|Default Attack$)/i.test(source));
+      } else if (grp.slot || /^Item:/i.test(source ?? '')) {
+        continue;
       }
-      const sameSlot = slot !== undefined && grp.slot === slot;
       // One source can grant multiple skills; linking one must not hide the others.
       if (grp.gems.some((gi) => {
         const sameSkill = gem
@@ -215,7 +243,7 @@ export function discoverGrantedSkills(
           : explicitSkillId
             ? gi.skillIdAttr === explicitSkillId || gi.gemId === explicitSkillId
             : gi.nameSpec?.toLowerCase() === skillName.toLowerCase();
-        return sameSkill && (sameSource || (sameSlot && (gi.fromItem || grp.source === 'Default Attack') && (!grp.source || /^(?:Item:|Default Attack$)/i.test(grp.source))));
+        return sameSkill && (sameSource || (itemSlotMatch && (gi.fromItem || grp.source === 'Default Attack')));
       })) return grp.id;
     }
     return undefined;

@@ -13,7 +13,7 @@ import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
 import { resolveCompatibleSupports, injectCompiledGemMods } from '../skillActorRuntime.js';
-// Monster reservations: upstream PoB2 1.0 (d6633d64), Data/Spectres.lua.
+import { matchesEquippedItemSourceRef } from '../grantedSkills.js';
 // Skill level tables and alternate quality stats: PoB2 v0.26.0 (3d6df1a6).
 import monsterReservations from './poe2MonsterReservations.json';
 import reservationLevels from './poe2ReservationLevels.json';
@@ -148,12 +148,16 @@ export function meetsPoe2SkillWeaponRequirement(
   db?: ModDB,
 ): boolean {
   if (gem.fromItem || group.source?.startsWith('Item:')) {
-    const sourceId = group.source?.match(/^Item:([^:]+)/)?.[1];
+    const sourceId = group.source?.match(/^Item:([^:]+)/)?.[1]?.trim();
     const itemId = group.slot ? build.equipped[group.slot] : undefined;
     // UI-created grants identify their equipped slot; imported PoB XML identifies
     // the item itself (often by a numeric suffix). Both refer to an active item.
     if (!itemId || !build.items[itemId] || !isSlotActiveForWeaponSet(group.slot, weaponSet, 'poe2')) return false;
-    if (sourceId && sourceId !== group.slot && sourceId !== itemId && !itemId.endsWith(`_${sourceId}`)) return false;
+    if (sourceId && sourceId !== group.slot) {
+      if (!matchesEquippedItemSourceRef(build.items, itemId, sourceId)) return false;
+    } else if (group.sourceItemId && group.sourceItemId !== itemId) {
+      return false;
+    }
     if (isOffHandWeaponSlot(group.slot)) {
       const targetSet = getWeaponSetForSlot(group.slot) ?? weaponSet;
       const mainSlot = getWeaponSlotsForSet(targetSet).main;

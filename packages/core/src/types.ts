@@ -577,6 +577,8 @@ export interface SkillGroup {
   stageCount?: number;
   /** Optional PoB `<Skill source="...">` origin descriptor (e.g. `Item:1:...`). */
   source?: string;
+  /** Optional stable internal `Item.id` granting this skill group across `<ItemSet>` switches. */
+  sourceItemId?: string;
   gems: GemInstance[];
 }
 

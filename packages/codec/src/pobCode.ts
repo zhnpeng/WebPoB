@@ -715,6 +715,7 @@ export function buildToPobXml(build: Build): string {
   const activeItemSetId = itemSetsToWrite[activeItemSetIdx]?.id || String(activeItemSetIdx + 1);
   const activeItemSetSpec = itemSetsToWrite[activeItemSetIdx];
   const desktopModSourceById = new Map<string, string>();
+  const desktopItemTitleById = new Map<string, string>();
   const serializedItemXmlLines = itemEntries.map((item, index) => {
     const numId = index + 1;
     const itemVariant = item.variant ?? item.selectedVariant;
@@ -729,10 +730,9 @@ export function buildToPobXml(build: Build): string {
     });
     if (item.league) headers.push('League: ' + item.league.replace(/[\r\n]+/g, ' '));
     const itemText = formatItemWithSourceTags(item, build.game);
-    desktopModSourceById.set(
-      item.id,
-      `Item:${numId}:${resolveDesktopItemTitleFromPobText(item, itemText)}`,
-    );
+    const desktopTitle = resolveDesktopItemTitleFromPobText(item, itemText);
+    desktopItemTitleById.set(item.id, desktopTitle);
+    desktopModSourceById.set(item.id, `Item:${numId}:${desktopTitle}`);
     const body = escapeXml(headers.length ? itemText
       .split('\n').filter(line => !ALT_VARIANT_PATTERN.test(line) && !/^League:/i.test(line)).join('\n')
       .replace(/^Implicits:/m, () => headers.join('\n') + '\nImplicits:') : itemText);
@@ -740,16 +740,108 @@ export function buildToPobXml(build: Build): string {
     const grantAttr = grantIds ? ` webpobGrantIds="${escapeXml(grantIds)}"` : '';
     return `    <Item id="${numId}"${variantAttr}${altAttrs}${grantAttr}>\n${body}\n    </Item>`;
   });
-  const resolveEquippedItemIdForSlot = (slot: string | undefined): string | undefined => {
+  const parseItemGrantCandidates = (
+    item: Item,
+  ): Array<{ nameLower: string; skillId?: string; level?: number }> => {
+    const entries: Array<{ nameLower: string; skillId?: string; level?: number }> = [];
+    for (const g of item.grantedSkills ?? []) {
+      const nameLower = g.name?.trim().toLowerCase() ?? '';
+      if (nameLower || g.skillId) {
+        entries.push({ nameLower, skillId: g.skillId, level: g.level });
+      }
+    }
+    for (const rawLine of [...(item.implicits ?? []), ...(item.explicits ?? [])]) {
+      if (typeof rawLine !== 'string') continue;
+      const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
+      const mLeveled =
+        clean.match(/^Grants Skill:\s*Level\s+(\d+)\s+(.+)$/i) ??
+        clean.match(/^Grants Level\s+(\d+)\s+(.+?)\s+Skill$/i) ??
+        clean.match(/^Trigger Level\s+(\d+)\s+([A-Za-z ':-]+?)\s+(?:on|when|from)\b/i);
+      if (mLeveled) {
+        entries.push({ nameLower: mLeveled[2]!.trim().toLowerCase(), level: Number(mLeveled[1]) });
+        continue;
+      }
+      const mPlain = clean.match(/^Grants Skill:\s*(.+)$/i);
+      if (mPlain) {
+        entries.push({ nameLower: mPlain[1]!.trim().toLowerCase() });
+      }
+    }
+    return entries;
+  };
+  const resolveBestSlotItemIdForSkillGroup = (
+    group: SkillGroup,
+    slot: string | undefined,
+    sourceTitleHint: string | undefined,
+  ): string | undefined => {
     if (!slot) return undefined;
     const s = slot as EquipmentSlotId;
-    const fromActive = activeItemSetSpec?.equipped[s] ?? build.equipped[s];
-    if (fromActive && desktopModSourceById.has(fromActive)) return fromActive;
-    for (const setSpec of itemSetsToWrite) {
-      const candidate = setSpec.equipped[s];
-      if (candidate && desktopModSourceById.has(candidate)) return candidate;
+    const orderedCandidates: Array<{ itemId: string; isActiveSet: boolean }> = [];
+    const seen = new Set<string>();
+    const pushCandidate = (itemId: string | undefined, isActiveSet: boolean) => {
+      if (!itemId || seen.has(itemId) || !desktopModSourceById.has(itemId)) return;
+      seen.add(itemId);
+      orderedCandidates.push({ itemId, isActiveSet });
+    };
+    pushCandidate(activeItemSetSpec?.equipped[s] ?? build.equipped[s], true);
+    for (const [idx, setSpec] of itemSetsToWrite.entries()) {
+      pushCandidate(setSpec.equipped[s], idx === activeItemSetIdx);
     }
-    return undefined;
+    if (orderedCandidates.length <= 1) return orderedCandidates[0]?.itemId;
+
+    const primary = group.gems[0];
+    const primaryDef = primary ? getGemById(build.game, primary.gemId) : undefined;
+    const primarySkillId = primary?.skillIdAttr;
+    const primaryNameEn = (primaryDef?.name.en ?? primary?.nameSpec ?? '').trim();
+    const primaryNameLower = primaryNameEn.toLowerCase();
+    const primaryLevel = primary?.level;
+    const hintLower = sourceTitleHint?.trim().toLowerCase();
+
+    let bestId = orderedCandidates[0]!.itemId;
+    let bestScore = -1;
+    for (const { itemId, isActiveSet } of orderedCandidates) {
+      const item = build.items[itemId];
+      if (!item) continue;
+      let score = isActiveSet ? 1 : 0;
+      if (
+        hintLower &&
+        (item.name?.trim().toLowerCase() === hintLower ||
+          item.baseName?.trim().toLowerCase() === hintLower ||
+          desktopItemTitleById.get(itemId)?.toLowerCase() === hintLower)
+      ) {
+        score += 2;
+      }
+      let matchesSkill = false;
+      let matchesLevel = false;
+      for (const g of parseItemGrantCandidates(item)) {
+        const skillMatch =
+          Boolean(primarySkillId && g.skillId && g.skillId === primarySkillId) ||
+          Boolean(primaryNameLower && g.nameLower && g.nameLower === primaryNameLower);
+        if (skillMatch) {
+          matchesSkill = true;
+          if (primaryLevel !== undefined && g.level !== undefined && g.level === primaryLevel) {
+            matchesLevel = true;
+          }
+        }
+      }
+      if (!matchesSkill && build.game === 'poe2' && primaryNameEn) {
+        const eqSkillId = resolvePoe2EquipmentSkillId(primaryNameEn, item);
+        if (eqSkillId && (!primarySkillId || eqSkillId === primarySkillId)) {
+          matchesSkill = true;
+        }
+      }
+      if (matchesSkill) score += 4;
+      if (matchesLevel) score += 8;
+      if (score > bestScore) {
+        bestScore = score;
+        bestId = itemId;
+      }
+    }
+    return bestId;
+  };
+  const slotHasAnyEquippedItem = (slot: string | undefined): slot is EquipmentSlotId => {
+    if (!slot) return false;
+    const s = slot as EquipmentSlotId;
+    return Boolean(build.equipped[s]) || itemSetsToWrite.some((setSpec) => Boolean(setSpec.equipped[s]));
   };
   const resolveExportedSkillSource = (group: SkillGroup): string | undefined => {
     const rawSource = group.source;
@@ -757,6 +849,7 @@ export function buildToPobXml(build: Build): string {
     const match = rawSource.match(/^Item:([^:]+)(?::(.*))?$/i);
     if (!match) return rawSource;
     const token = match[1]!.trim();
+    const sourceRest = match[2];
     let targetItemId: string | undefined;
     if (/^\d+$/.test(token)) {
       const impId = `imp_item_${token}`;
@@ -768,7 +861,21 @@ export function buildToPobXml(build: Build): string {
     } else if (desktopModSourceById.has(token)) {
       targetItemId = token;
     } else {
-      targetItemId = resolveEquippedItemIdForSlot(token) ?? resolveEquippedItemIdForSlot(group.slot);
+      const targetSlot = slotHasAnyEquippedItem(token) ? token : group.slot;
+      if (
+        group.sourceItemId &&
+        desktopModSourceById.has(group.sourceItemId) &&
+        (!targetSlot ||
+          build.equipped[targetSlot] === group.sourceItemId ||
+          itemSetsToWrite.some((setSpec) => setSpec.equipped[targetSlot] === group.sourceItemId))
+      ) {
+        targetItemId = group.sourceItemId;
+      } else {
+        targetItemId =
+          resolveBestSlotItemIdForSkillGroup(group, targetSlot, sourceRest) ??
+          resolveBestSlotItemIdForSkillGroup(group, group.slot, sourceRest) ??
+          (group.sourceItemId && desktopModSourceById.has(group.sourceItemId) ? group.sourceItemId : undefined);
+      }
     }
     return (targetItemId ? desktopModSourceById.get(targetItemId) : undefined) ?? rawSource;
   };
@@ -2633,7 +2740,15 @@ export function xmlToBuild(xml: string): Build {
         let weaponSets = parseSkillWeaponSets(attrs, game);
         const slotSet = getWeaponSetForSlot(attrs.slot);
         const primary = gems[0]!;
-        const sourceItem = attrs.slot ? items[equipped[attrs.slot as EquipmentSlotId] ?? ''] : undefined;
+        const rawTrimmedSource = attrs.source?.trim();
+        const mNumericItemSource = rawTrimmedSource?.match(/^Item:(\d+):/i);
+        const mappedSourceItemId = mNumericItemSource?.[1]
+          ? numIdToItemId.get(mNumericItemSource[1])
+          : undefined;
+        const activeSlotItem = attrs.slot ? items[equipped[attrs.slot as EquipmentSlotId] ?? ''] : undefined;
+        const sourceItem = mNumericItemSource
+          ? (mappedSourceItemId ? items[mappedSourceItemId] : undefined)
+          : activeSlotItem;
         let inferredItemSource: string | undefined;
         if (game === 'poe2' && sourceItem && (primary.fromItem || attrs.source === 'Default Attack' || primary.skillIdAttr)) {
           const name = getGemById(game, primary.gemId)?.name.en ?? primary.nameSpec ?? '';
@@ -2655,16 +2770,15 @@ export function xmlToBuild(xml: string): Build {
         const groupStageCount =
           parsePositiveIntAttr(attrs.skillStageCount) ??
           (game === 'poe2' ? parsePositiveIntAttr(attrs.skillStageCountCalcs) : undefined);
-        const rawTrimmedSource = attrs.source?.trim();
-        const mNumericItemSource = rawTrimmedSource?.match(/^Item:(\d+):/i);
         const canonicalSlotItemSource =
           game === 'poe2' &&
           attrs.slot &&
-          sourceItem &&
-          mNumericItemSource?.[1] &&
-          numIdToItemId.get(mNumericItemSource[1]) === sourceItem.id
-            ? `Item:${attrs.slot}:${sourceItem.name || sourceItem.baseName}`
+          activeSlotItem &&
+          mappedSourceItemId === activeSlotItem.id
+            ? `Item:${attrs.slot}:${activeSlotItem.name || activeSlotItem.baseName}`
             : undefined;
+        const resolvedSourceItemId =
+          mappedSourceItemId ?? (inferredItemSource && sourceItem ? sourceItem.id : undefined);
         const groupSource =
           canonicalSlotItemSource ||
           rawTrimmedSource ||
@@ -2718,6 +2832,7 @@ export function xmlToBuild(xml: string): Build {
           ...(groupStatSetIndex !== undefined ? { statSetIndex: groupStatSetIndex } : {}),
           ...(groupStageCount !== undefined ? { stageCount: groupStageCount } : {}),
           ...(groupSource ? { source: groupSource } : {}),
+          ...(resolvedSourceItemId ? { sourceItemId: resolvedSourceItemId } : {}),
           gems,
         });
         byXmlOrdinal.set(xmlOrdinal, groupId);
