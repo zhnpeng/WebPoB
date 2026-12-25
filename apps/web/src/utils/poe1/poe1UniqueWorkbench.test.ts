@@ -396,4 +396,69 @@ describe('PoE 1 Unique Workbench engine & safety contract (PART 4)', () => {
     }
     expect(drifts).toEqual([]);
   });
+
+  it('preserves T2 corrupted implicits under Catalyst scaling, renders matching T2 option label, and round-trips multi-line corrupted implicits', () => {
+    // 1. Turbulent Catalyst 20% + T2 AddedFireDamageSpellsAndAttacks at roll=100% must stay T2 (not snap to T1)
+    const ring = instantiateCatalogUnique('Call of the Brotherhood');
+    const fireChoices = getPoe1UniqueCorruptedChoices(ring, 'Ring 1', '', 'en');
+    const fireFam = fireChoices.find((f) => f.id === 'corrupted:corrupted:AddedFireDamageSpellsAndAttacks');
+    expect(fireFam && fireFam.tiers.length >= 2).toBe(true);
+    const fireT2 = fireFam!.tiers[1]!;
+    const savedRing = savePoe1UniqueItem(ring, {
+      slot: 'Ring 1',
+      catalyst: 'Turbulent',
+      catalystQuality: 20,
+      corrupted: true,
+      corruptedImplicits: [
+        {
+          familyId: fireFam!.id,
+          tierId: fireT2.id,
+          group: fireFam!.group,
+          template: fireT2.template,
+          tags: fireFam!.modTags,
+          roll: 100,
+          ilvl: fireT2.ilvl,
+        },
+      ],
+    });
+    const reExtracted = extractPoe1UniqueRolls(savedRing, 'Ring 1');
+    expect(reExtracted.corruptedImplicits).toHaveLength(1);
+    expect(reExtracted.corruptedImplicits[0]!.tierId).toBe(fireT2.id);
+    const savedRingAgain = savePoe1UniqueItem(savedRing, { slot: 'Ring 1' });
+    expect(savedRingAgain.implicits).toEqual(savedRing.implicits);
+
+    // Adjacent dropdowns must show matching T2 numbers in both family select and tier select
+    store.locale = 'en';
+    const ringHtml = renderToStaticMarkup(
+      createElement(Poe1UniqueWorkbenchPanel, { item: savedRing, slot: 'Ring 1' }),
+    );
+    expect(ringHtml).toContain('data-testid="poe1-unique-corrupt-tier-0"');
+    expect(ringHtml).toContain(fireT2.template);
+
+    // 2. Multi-line corrupted implicit (e.g. IncreasedDexterityStrengthCorrupted on Amulet) round-trips as 1 entry
+    const amulet = instantiateCatalogUnique('Astramentis');
+    const amuletChoices = getPoe1UniqueCorruptedChoices(amulet, 'Amulet', '', 'en');
+    const multiFam = amuletChoices.find((f) => f.tiers[0]?.template.includes('\n'));
+    expect(multiFam).toBeDefined();
+    const multiTier = multiFam!.tiers[0]!;
+    const savedMulti = savePoe1UniqueItem(amulet, {
+      slot: 'Amulet',
+      corrupted: true,
+      corruptedImplicits: [
+        {
+          familyId: multiFam!.id,
+          tierId: multiTier.id,
+          group: multiFam!.group,
+          template: multiTier.template,
+          tags: multiFam!.modTags,
+          roll: 50,
+          ilvl: multiTier.ilvl,
+        },
+      ],
+    });
+    expect(savedMulti.implicits.length).toBeGreaterThanOrEqual(2);
+    const reMulti = extractPoe1UniqueRolls(savedMulti, 'Amulet');
+    expect(reMulti.corruptedImplicits).toHaveLength(1);
+    expect(reMulti.corruptedImplicits[0]!.familyId).toBe(multiFam!.id);
+  });
 });

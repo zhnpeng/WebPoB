@@ -414,6 +414,7 @@ export function RareWorkbenchPanel({
       text(
         `已载入 ${equippedItem.explicits.length} 条词缀`,
         `Loaded ${equippedItem.explicits.length} mods`,
+        `已載入 ${equippedItem.explicits.length} 條詞綴`,
       ),
     );
   };
@@ -1077,7 +1078,7 @@ export function RareWorkbenchPanel({
                 }`}
               >
                 <Plus className="w-2.5 h-2.5" />
-                {text('槽位', 'Slot')}
+                {text('槽位', 'Slot', '槽位')}
               </button>
             )}
           </div>
@@ -1304,7 +1305,7 @@ export function RareWorkbenchPanel({
               onClick={loadEquipped}
             >
               {equippedItem.rarity === 'UNIQUE'
-                ? text('传奇定制与腐化', 'Unique customization & corruption', '傳奇定製與腐化')
+                ? text('传奇定制与腐化', 'Unique customization & corruption', '傳奇定製與汙染')
                 : text('载入当前装备', 'Load Equipped', '載入目前裝備')}
             </button>
           )}
@@ -1699,7 +1700,7 @@ export function RareWorkbenchPanel({
               <select
                 value={draft.catalyst}
                 aria-label={text('选择催化剂', 'Select Catalyst', '選擇催化劑')}
-                className={`${inputClass} flex-1 min-w-0 max-w-full`}
+                className={`${inputClass} flex-1 basis-40 min-w-0 max-w-full`}
                 onChange={(event) => {
                   const catalyst = event.target.value;
                   setDraft(previous => ({ ...previous, ...selectWorkbenchCatalyst(previous, catalyst) }));

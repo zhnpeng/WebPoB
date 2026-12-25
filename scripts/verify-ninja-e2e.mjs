@@ -8895,7 +8895,7 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
       })()`);
     };
 
-    // Part 1: PoE 1 zh-TW — Unique Workbench (Catalyst, Double Corrupt, Influence, Divine) + Rare Workbench (Eldritch, Synth, Sockets, Flask)
+    // Part 1: PoE 1 zh-TW — Unique Workbench (Catalyst, Double Corrupt, Multi-Tier, Influence, Divine) + Rare Workbench (Catalyst Mobile Width, Eldritch, Synth Tier, Sockets, Flask)
     const poe1Xml = [
       '<PathOfBuilding>',
       '  <Build level="90" className="Witch" ascendClassName="Necromancer"/>',
@@ -8918,9 +8918,22 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
       'Implicits: 0',
       '+90 to maximum Life',
       '    </Item>',
+      '    <Item id="3">',
+      'Rarity: UNIQUE',
+      'Call of the Brotherhood',
+      'Two-Stone Ring',
+      'Implicits: 1',
+      '+14% to Cold and Lightning Resistances',
+      '+20 to Intelligence',
+      '20% increased Lightning Damage',
+      '35% increased Mana Regeneration Rate',
+      '40% of Lightning Damage Converted to Cold Damage',
+      'Your spells have 100% chance to Shock against Frozen Enemies',
+      '    </Item>',
       '    <ItemSet id="1">',
       '      <Slot name="Amulet" itemId="1"/>',
       '      <Slot name="Body Armour" itemId="2"/>',
+      '      <Slot name="Ring 1" itemId="3"/>',
       '    </ItemSet>',
       '  </Items>',
       '  <Skills/><Config/><Notes/>',
@@ -8969,28 +8982,100 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
     assert(Boolean(corruptOpt2), 'Expected non-empty 2nd corrupted implicit option');
     await setSelect('[data-testid="poe1-unique-corrupt-implicit-1"]', corruptOpt2);
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe1-unique-influence-shaper"]')`, 'Toggle Shaper influence on PoE 1 Unique');
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="poe1-unique-influence-shaper"]')?.getAttribute('aria-pressed') === 'true'`,
+      'PoE 1 Unique Shaper influence toggled active',
+    );
+    const beforeDivineLife = await cdp.evaluate(`${state}.calc?.life ?? 0`);
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe1-unique-divine-max"]')`, 'Max Divine rolls on PoE 1 Unique');
-    await sleep(150);
+    await waitForBrowser(
+      cdp,
+      `(${state}.calc?.life ?? 0) > ${beforeDivineLife}`,
+      'PoE 1 Unique Max Divine rolls increased Life live',
+    );
     await checkOverflow('poe1 unique workbench after edits');
 
-    // Switch to Body Armour (Rare) -> verify zh-TW zero Simplified leak, Eldritch, Synth, 6L Sockets
+    // Select PoE 1 Unique Ring 1 -> exercise multi-tier corrupted implicit tier dropdown (T1 -> T2)
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 1"] span')`, 'Select PoE 1 Unique Ring 1');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="poe1-unique-corrupt-implicit-0"] option[value="corrupted:corrupted:AddedFireDamageSpellsAndAttacks"]'))`,
+      'PoE 1 Unique Ring multi-tier corrupted implicit option visible',
+    );
+    await setSelect('[data-testid="poe1-unique-corrupt-implicit-0"]', 'corrupted:corrupted:AddedFireDamageSpellsAndAttacks');
+    await waitForBrowser(
+      cdp,
+      `document.querySelectorAll('[data-testid="poe1-unique-corrupt-tier-0"] option').length >= 2`,
+      'PoE 1 Unique multi-tier corrupted tier selector visible',
+    );
+    const ringTier2Val = await cdp.evaluate(`document.querySelectorAll('[data-testid="poe1-unique-corrupt-tier-0"] option')[1]?.value ?? ''`);
+    await setSelect('[data-testid="poe1-unique-corrupt-tier-0"]', ringTier2Val);
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="poe1-unique-corrupt-tier-0"]')?.value === ${JSON.stringify(ringTier2Val)}`,
+      'PoE 1 Unique corrupted tier switched to T2 cleanly without snapping back',
+    );
+    await checkOverflow('poe1 unique ring multi-tier corrupt');
+
+    // Select empty PoE 1 Ring 2 -> verify zh-TW Catalyst section & readable select width on mobile + multi-tier Corrupted picker
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 2"] span')`, 'Select PoE 1 Ring 2');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="rare-workbench"] select[aria-label="選擇催化劑"]'))`,
+      'PoE 1 Ring 2 Rare Workbench with zh-TW Catalyst select rendered',
+    );
+    const ring2WbCheck = await cdp.evaluate(`(() => {
+      const wb = document.querySelector('[data-testid="rare-workbench"]');
+      const sel = wb?.querySelector('select[aria-label="選擇催化劑"]');
+      const rect = sel?.getBoundingClientRect();
+      return { text: wb?.innerText || '', selectWidth: rect ? Math.round(rect.width) : 0 };
+    })()`);
+    assert(!/选择前缀词缀|选择后缀词缀|饰品催化剂|催化品质|没有符合条件/.test(ring2WbCheck.text), `Simplified Chinese leaked in zh-TW Ring Rare Workbench: ${ring2WbCheck.text.slice(0, 200)}`);
+    assert(ring2WbCheck.selectWidth >= 140, `Catalyst select too narrow on ${viewport.name}: ${ring2WbCheck.selectWidth}px`);
+    // Exercise workbench-corrupted-tier-0 on PoE 1 Ring 2
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-corrupted-picker"]')`, 'Open PoE 1 Ring 2 corrupted picker');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] input'))`, 'Corrupted search input visible');
+    await fillControl(cdp, `document.querySelector('[data-testid="workbench-affix-submenu"] input')`, 'Spells and Attacks');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'Multi-tier Ring corrupted option filtered');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick multi-tier Ring corrupted implicit');
+    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-corrupted-tier-0"] option').length >= 2`, 'Rare Workbench corrupted tier selector visible');
+    const rareCorrT2 = await cdp.evaluate(`document.querySelectorAll('[data-testid="workbench-corrupted-tier-0"] option')[1]?.value ?? ''`);
+    await setSelect('[data-testid="workbench-corrupted-tier-0"]', rareCorrT2);
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="workbench-corrupted-tier-0"]')?.value === ${JSON.stringify(rareCorrT2)}`, 'Rare Workbench corrupted tier switched to T2');
+    await checkOverflow('poe1 rare ring catalyst and multi-tier corrupt');
+
+    // Switch to Body Armour (Rare) -> verify Eldritch -> Synth mutual exclusion, multi-tier Synth select & 6L Sockets
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Body Armour"] span')`, 'Select PoE 1 Body Armour');
     await waitForBrowser(
       cdp,
       `Boolean(document.querySelector('[data-testid="rare-workbench"]') && document.querySelector('[data-testid="workbench-eldritch-slot"]') && document.querySelector('[data-testid="workbench-synthesised-slot"]'))`,
       'PoE 1 Rare Workbench with Eldritch & Synthesised slots rendered',
     );
-    const benchZhTwText = await cdp.evaluate(`document.querySelector('[data-testid="rare-workbench"]')?.innerText || ''`);
-    assert(!/选择前缀词缀|选择后缀词缀|饰品催化剂|催化品质|没有符合条件/.test(benchZhTwText), `Simplified Chinese leaked in zh-TW Rare Workbench: ${benchZhTwText.slice(0, 200)}`);
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-exarch-picker"]')`, 'Open PoE 1 Searing Exarch picker');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'Exarch affix options visible');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Searing Exarch implicit');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'Exarch picker closed');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]') && !(document.querySelector('[data-testid="workbench-exarch-picker"]')?.textContent || '').includes('選擇熾陽基底')`, 'Exarch implicit active');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-synth-picker-0"]')`, 'Open PoE 1 Synthesised picker');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'Synthesised affix options visible');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Synthesised implicit (auto-clears Eldritch)');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'Synthesised picker closed');
+    await waitForBrowser(
+      cdp,
+      `!document.querySelector('[data-testid="workbench-affix-submenu"]') && (document.querySelector('[data-testid="workbench-exarch-picker"]')?.textContent || '').includes('選擇熾陽基底')`,
+      'Synthesised implicit auto-cleared Searing Exarch implicit',
+    );
+    const hasSynthTierSelect = await cdp.evaluate(`document.querySelectorAll('[data-testid="workbench-synth-tier-0"] option').length >= 2`);
+    if (hasSynthTierSelect) {
+      const synthT2 = await cdp.evaluate(`document.querySelectorAll('[data-testid="workbench-synth-tier-0"] option')[1]?.value ?? ''`);
+      await setSelect('[data-testid="workbench-synth-tier-0"]', synthT2);
+      await waitForBrowser(cdp, `document.querySelector('[data-testid="workbench-synth-tier-0"]')?.value === ${JSON.stringify(synthT2)}`, 'Synthesised tier switched to T2');
+    }
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-socket-maxlink"]')`, 'Set 6L sockets on PoE 1 Rare Body Armour');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="workbench-socket-5"]')) && document.querySelectorAll('[data-testid^="workbench-socket-link-"][aria-pressed="true"]').length === 5`,
+      '6L sockets rendered with 6 sockets and 5 active links',
+    );
     await checkOverflow('poe1 rare workbench eldritch/synth/sockets');
 
     // Switch to Flask 1 -> verify PoE 1 Flask Rare Workbench works & hides dead Corrupted Implicits section
@@ -9097,7 +9182,14 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-dropdown"]'))`, 'Crafting Simulator Ring dropdown open');
     const hasRingPlaceholder = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="craft-base-option-Ring"]'))`);
     assert(!hasRingPlaceholder, 'Crafting Simulator Ring dropdown must filter out placeholder base "Ring"');
-    await checkOverflow('poe2 crafting simulator ring filter');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Close Crafting Simulator Ring base dropdown');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="craft-base-dropdown"]')`, 'Crafting Simulator Ring dropdown closed');
+    await setSelect('[data-testid="craft-slot-select"]', 'Weapon 1');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Open Crafting Simulator Weapon 1 dropdown');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-dropdown"]'))`, 'Crafting Simulator Weapon 1 dropdown open');
+    const hasTranscendentLimb = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="craft-base-option-Transcendent Limb"]'))`);
+    assert(!hasTranscendentLimb, 'Crafting Simulator Weapon 1 dropdown must filter out hidden base "Transcendent Limb"');
+    await checkOverflow('poe2 crafting simulator base filter');
 
     return {
       poe1CorruptCount: corruptOpt1.count,

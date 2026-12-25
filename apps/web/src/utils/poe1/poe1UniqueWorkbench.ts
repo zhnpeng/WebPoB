@@ -220,7 +220,8 @@ export function extractPoe1UniqueRolls(
   const corruptedImplicits: ActiveCorruptedImplicit[] = [];
   const officialLoaded = hasOfficialCraftModsLoaded('poe1');
 
-  for (const [idx, rawLine] of item.implicits.entries()) {
+  for (let idx = 0; idx < item.implicits.length; idx++) {
+    const rawLine = item.implicits[idx]!;
     const clean = plainLine(rawLine);
     const meta = popMeta(clean, true);
     if (isAnointLine(rawLine)) {
@@ -236,36 +237,85 @@ export function extractPoe1UniqueRolls(
     }
 
     if (item.corrupted && corruptedImplicits.length < 2 && officialLoaded) {
-      const matched = matchItemModLineToCraftFamily(clean, {
-        game: 'poe1',
-        slot: effectiveSlot as EquipmentSlotId,
-        baseEntry,
-        kind: 'corrupted',
-      });
+      let matchedText = clean;
+      let consumedPair = false;
+      let matched: ReturnType<typeof matchItemModLineToCraftFamily> | undefined;
+      if (idx + 1 < item.implicits.length && !isAnointLine(item.implicits[idx + 1]!)) {
+        const nextClean = plainLine(item.implicits[idx + 1]!);
+        const pairText = `${clean}\n${nextClean}`;
+        const pairMatch = matchItemModLineToCraftFamily(pairText, {
+          game: 'poe1',
+          slot: effectiveSlot as EquipmentSlotId,
+          baseEntry,
+          kind: 'corrupted',
+        });
+        if (pairMatch && pairMatch.family.pool === 'corrupted' && pairMatch.tier.template.includes('\n')) {
+          matched = pairMatch;
+          matchedText = pairText;
+          consumedPair = true;
+        }
+      }
+      if (!matched) {
+        matched = matchItemModLineToCraftFamily(clean, {
+          game: 'poe1',
+          slot: effectiveSlot as EquipmentSlotId,
+          baseEntry,
+          kind: 'corrupted',
+        });
+      }
       if (matched && matched.family.pool === 'corrupted') {
+        if (consumedPair) {
+          popMeta(plainLine(item.implicits[idx + 1]!), true);
+          idx++;
+        }
         const impScale = getCatalystScaleForTags(matched.family.modTags, activeCatalyst, activeCatQual);
-        const roll = templateHasRollRange(matched.tier.template)
-          ? inferRollPct(matched.tier.template, clean, impScale)
-          : clampRollPct(matched.roll);
+        let resolvedTier = matched.tier;
+        let roll: number;
+        if (impScale > 1 && matched.family.tiers.length > 1) {
+          // Prefer the tier whose catalyst-scaled range actually contains the active roll
+          // so max-rolled T2+ implicits under a Catalyst never snap upward to T1.
+          const scaledHit = matched.family.tiers
+            .map((tier) => ({
+              tier,
+              exact: templateHasRollRange(tier.template)
+                ? findExactRollPct(tier.template, matchedText, impScale)
+                : interpolateAffixTemplate(tier.template, 50, impScale) === matchedText
+                  ? 50
+                  : undefined,
+            }))
+            .find((entry) => entry.exact !== undefined);
+          if (scaledHit && scaledHit.exact !== undefined) {
+            resolvedTier = scaledHit.tier;
+            roll = scaledHit.exact;
+          } else {
+            roll = templateHasRollRange(resolvedTier.template)
+              ? inferRollPct(resolvedTier.template, matchedText, impScale)
+              : clampRollPct(matched.roll);
+          }
+        } else {
+          roll = templateHasRollRange(resolvedTier.template)
+            ? inferRollPct(resolvedTier.template, matchedText, impScale)
+            : clampRollPct(matched.roll);
+        }
         corruptedImplicits.push({
           familyId: matched.family.id,
-          tierId: matched.tier.id,
+          tierId: resolvedTier.id,
           group: matched.family.group,
-          template: matched.tier.template,
+          template: resolvedTier.template,
           tags: matched.family.modTags,
           roll,
-          ilvl: matched.tier.ilvl,
+          ilvl: resolvedTier.ilvl,
         });
         rows.push({
           implicit: true,
-          template: matched.tier.template,
-          text: clean,
-          ...(templateHasRollRange(matched.tier.template) ? { roll } : {}),
+          template: resolvedTier.template,
+          text: matchedText,
+          ...(templateHasRollRange(resolvedTier.template) ? { roll } : {}),
           tags: [...matched.family.modTags],
           anoint: false,
           corruptedImplicit: true,
           familyId: matched.family.id,
-          tierId: matched.tier.id,
+          tierId: resolvedTier.id,
           group: matched.family.group,
         });
         continue;

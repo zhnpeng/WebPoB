@@ -198,7 +198,7 @@ export function Poe1UniqueWorkbenchPanel({
     if (!tier) return;
     commit({
       corruptedImplicits: corruptedImplicits.map((ci, i) =>
-        i === index ? { ...ci, tierId: tier.id, template: tier.template, ilvl: tier.ilvl } : ci,
+        i === index ? { ...ci, tierId: tier.id, template: tier.template, ilvl: tier.ilvl, roll: 50 } : ci,
       ),
     });
   };
@@ -395,7 +395,9 @@ export function Poe1UniqueWorkbenchPanel({
                         )
                         .map((fam) => (
                           <option key={fam.id} value={fam.id}>
-                            {localizeWorkbenchPreview(fam.tiers[0]!.template, locale, 'poe1', fam.tiers[0]!.id)}
+                            {fam.id === current?.familyId
+                              ? localizeWorkbenchPreview(current.template, locale, 'poe1', current.tierId)
+                              : localizeWorkbenchPreview(fam.tiers[0]!.template, locale, 'poe1', fam.tiers[0]!.id)}
                           </option>
                         ))}
                     </select>
