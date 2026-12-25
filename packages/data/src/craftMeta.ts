@@ -27,6 +27,7 @@ export type CraftCurrencyOperation =
   | 'divine'
   | 'fracture'
   | 'vaal'
+  | 'vaal_cultivate'
   | 'socket'
   | 'quality';
 
@@ -148,6 +149,14 @@ export interface CompactCraftExtraBase {
   zhTw?: string;
 }
 
+export interface AlloyCurrencyDef {
+  id: string;
+  en: string;
+  zh: string;
+  zhTw: string;
+  mods: string[];
+}
+
 export interface CraftMetaPayload {
   game: GameId;
   schemaVersion: number;
@@ -164,6 +173,7 @@ export interface CraftMetaPayload {
   extraBases?: Record<string, CompactCraftExtraBase>;
   familyWeights: Record<string, FamilyWeightRule>;
   currencies: CraftCurrencyDef[];
+  alloyCurrencies?: AlloyCurrencyDef[];
   omens: CraftOmenDef[];
   bones: CraftBoneDef[];
   catalysts: CraftCatalystDef[];

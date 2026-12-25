@@ -206,6 +206,16 @@ export function enrichExportedUniques(
       ...(bz ? { bz } : {}),
       e: selectedExplicits(Array.isArray(u.e) ? u.e : [], poe2 ? prev : undefined),
     };
+    if (poe2 && prev?.cultivated && entry.variants) {
+      // Eligibility comes from the client rather than Lua. Keep it only when
+      // explicit positions still match, also restoring JSON arrays which Lua
+      // serializes as {} when a variant has no remaining eligible modifier.
+      entry.variants = entry.variants.map(option => {
+        const prior = prev.variants?.find(v => v.id === option.id);
+        if (!prior?.cultivated || JSON.stringify(prior.e) !== JSON.stringify(option.e)) return option;
+        return { ...prior, ...option, cultivated: prior.cultivated };
+      });
+    }
     if (typeof u.sk === 'string' && u.sk.trim()) entry.sk = u.sk.trim();
     else delete entry.sk;
     if (Array.isArray(u.i) && u.i.length) entry.i = preserveDisplayRolls(u.i, poe2 ? prev?.i : undefined);

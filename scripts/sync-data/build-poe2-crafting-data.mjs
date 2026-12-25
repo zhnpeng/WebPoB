@@ -21,9 +21,13 @@
  *     [--data-dir apps/web/public/data]
  * Input directories can also be supplied via WEBPOB_POB2_DIR, WEBPOB_TRADE2_DIR,
  * WEBPOB_POE2_LIVE_DIR and WEBPOB_POE2_CDN_DIR. The manifest is managed separately.
+ * For 1.0.1, include ModType, Incursion2MutatedUniqueModsClient, Essences
+ * and EssenceMods in the decoded GGG tables. With --cultivation-only the
+ * existing item and craft data is preserved and --trade-dir is optional.
  * To refresh only the radius grant prefixes on an existing localized contract:
  *   node scripts/sync-data/build-poe2-crafting-data.mjs --pob2-dir <checkout> --radius-only
  */
+import { applyCultivation } from './poe2/cultivation.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,10 +57,11 @@ function parseArgs(argv) {
     else if (a === '--live-dir' && argv[i + 1]) opts.liveDir = path.resolve(REPO_ROOT, argv[++i]);
     else if (a === '--cdn-dir' && argv[i + 1]) opts.cdnDir = path.resolve(REPO_ROOT, argv[++i]);
     else if (a === '--data-dir' && argv[i + 1]) opts.dataDir = path.resolve(REPO_ROOT, argv[++i]);
+    else if (a === '--cultivation-only') opts.cultivationOnly = true;
     else if (a === '--radius-only') opts.radiusOnly = true;
     else throw new Error(`Unknown or incomplete argument: ${a}`);
   }
-  if (!opts.pob2Dir || (!opts.radiusOnly && (!opts.tradeDir || !opts.liveDir || !opts.cdnDir))) {
+  if (!opts.pob2Dir || (!opts.radiusOnly && ((!opts.tradeDir && !opts.cultivationOnly) || !opts.liveDir || !opts.cdnDir))) {
     throw new Error('Required: --pob2-dir <checkout> --trade-dir <cache> --live-dir <Tencent poe2 cache containing decoded/ and csd/> --cdn-dir <GGG decoded tables>; alternatively set WEBPOB_POB2_DIR, WEBPOB_TRADE2_DIR, WEBPOB_POE2_LIVE_DIR, WEBPOB_POE2_CDN_DIR.');
   }
   return opts;
@@ -1445,6 +1450,80 @@ function buildClientTemplateTranslator(client) {
 }
 
 
+// Read live Mods by ID. Numeric row indexes are local to a particular patch.
+function enrichCultivation(opts, payload, meta, client, translate) {
+  const cdn = table => readRequiredJson(path.join(opts.cdnDir, table + '.json'));
+  const stats = cdn('Stats'), tags = cdn('Tags'), types = cdn('ModType');
+  const lua = new LuaParser(fs.readFileSync(path.join(opts.pob2Dir, 'src/Data/ModItemExclusive.lua'), 'utf8')).parseReturnTable().map;
+  const originals = new Map();
+  for (const index of cdn('Incursion2MutatedUniqueModsClient').find(row => row.Id === 'OriginalMods').Mods) {
+    const id = client.cdnMods[index].Id;
+    if (!lua[id] && !id.includes('HiddenNonStat')) throw new Error(`Missing original mod: ${id}`);
+    if (lua[id]) originals.set(id, lua[id].arr.map(stripLuaTags));
+  }
+  const cultivated = [];
+  for (const row of client.cdnMods) {
+    const id = row.Id;
+    if (!id.startsWith('UniqueMutated') || id.includes('HiddenNonStat')) continue;
+    // The single-stat self-sacrifice row references a skill-only description
+    // whose second parameter (duration) is absent on the item.
+    const [lo, hi] = row.Stat1Value;
+    const special = id === 'UniqueMutatedVaalSelfSacrificedGainedAsEnergyShield1'
+      ? [`Recover (${lo}-${hi})% of Sacrificed Life as Energy Shield`]
+      : id === 'UniqueMutatedVaalRandomKeystoneFromTable'
+        ? [`Allocates a random Keystone Passive Skill (${lo}-${hi})`] : undefined;
+    const source = special ?? lua[id]?.arr.map(stripLuaTags) ?? describeClientMod(row, { ...client, stats }, 'English');
+    // Preserve independent lines on hybrid modifiers, joining only prose wraps.
+    const s = source.reduce((lines, text) => {
+      if (lines.length && /^[a-z]/.test(text)) lines[lines.length - 1] += ' ' + text;
+      else lines.push(text.replace('as extra Chaos Damage', 'as Extra Chaos Damage'));
+      return lines;
+    }, []);
+    const localized = (language, locale) => s.map(line => {
+      const rendered = translate(line, language) ?? localizeStatLine(line, locale, 'poe2');
+      if (!validTranslation(rendered, line) || /[a-z]/i.test(rendered)) throw new Error(`Missing ${language} for ${id}: ${line}`);
+      return rendered;
+    });
+    cultivated.push({
+      id, p: 'cultivated', t: 'E', lv: row.Level, g: types[row.ModType].Id, s,
+      sz: localized('Simplified Chinese', 'zh-CN'), stw: localized('Traditional Chinese', 'zh-TW'),
+      w: {}, wk: [['default', 0]], tags: row.ImplicitTags.map(i => tags[i].Id),
+    });
+  }
+  const uniqueFile = path.join(opts.dataDir, 'poe2-uniques.json');
+  const uniqueData = readRequiredJson(uniqueFile);
+  applyCultivation(uniqueData.uniques, cultivated, originals);
+  payload.mods = [...payload.mods.filter(mod => mod.p !== 'cultivated'), ...cultivated];
+  payload.counts.total = payload.mods.length;
+  payload.counts.cultivated = cultivated.length;
+
+  const id = 'VaalCultivationOrb';
+  meta.currencies = meta.currencies.filter(currency => currency.id !== id);
+  meta.currencies.push({
+    id, operation: 'vaal_cultivate', tier: 'special', minLevel: 0,
+    en: 'Vaal Cultivation Orb', zh: '瓦尔培育宝珠', zhTw: '瓦爾栽培寶珠',
+    descEn: 'On a Corrupted Vaal Unique without a Vaal Unique Modifier, replaces 1–2 eligible explicit modifiers with Cultivated Vaal Unique Modifiers. Replaces an uncorrupted or non-Vaal Unique with a random Corrupted Unique of the same item class.',
+    descZh: '对没有瓦尔传奇词缀的已腐化瓦尔传奇物品使用时，将 1–2 条可替换的外延词缀替换为培育的瓦尔传奇词缀。对未腐化或非瓦尔的传奇物品使用时，将其替换为同一物品类别的随机已腐化传奇物品。',
+    descZhTw: '對沒有瓦爾傳奇詞綴的已腐化瓦爾傳奇物品使用時，將 1–2 條可替換的變動詞綴替換為栽培的瓦爾傳奇詞綴。對未腐化或非瓦爾的傳奇物品使用時，將其替換為相同物品種類的隨機已腐化傳奇物品。',
+  });
+  const names = ['符文合金', '适应合金', '防护合金', '扩张合金', '迅捷合金', '旋风合金', '棱镜合金',
+    '神秘合金', '君王合金', '天体合金', '超越合金', '缚符者合金', '符文之父的合金'];
+  const bases = cdn('BaseItemTypes'), outcomes = cdn('EssenceMods');
+  meta.alloyCurrencies = cdn('Essences').flatMap(essence => {
+    const base = bases[essence.BaseItemType];
+    const number = base.Id.match(/CurrencyVerisiumAlloy(\d+)$/)?.[1];
+    if (!number) return [];
+    const mods = outcomes.filter(outcome => outcome.Essence === essence._index)
+      .map(outcome => client.cdnMods[outcome.Mod]?.Id).filter(id => Object.hasOwn(ALLOY_MOD_CATEGORY, id));
+    return [{ id: base.Id.split('/').at(-1), en: base.Name, zh: names[Number(number) - 1],
+      zhTw: client.twBaseById.get(base.Id).Name, mods }];
+  });
+  if (meta.alloyCurrencies.length !== 13 || new Set(meta.alloyCurrencies.flatMap(c => c.mods)).size !== 46) {
+    throw new Error('Incomplete Verisium Alloy currency mapping');
+  }
+  fs.writeFileSync(uniqueFile, JSON.stringify(uniqueData));
+}
+
 function enrichLiveCraftMeta(meta, client, pobDataDir) {
   const omenIds = {
     OmenofSinistralAlchemy: 'OmenOnAlchemyMaximumPrefixes', OmenofDextralAlchemy: 'OmenOnAlchemyMaximumSuffixes',
@@ -1560,6 +1639,14 @@ function main() {
 
   const client = loadClientData(opts);
   const translateClientTemplate = buildClientTemplateTranslator(client);
+  if (opts.cultivationOnly) {
+    const payload = readRequiredJson(itemModsJsonPath);
+    const meta = readRequiredJson(craftMetaJsonPath);
+    enrichCultivation(opts, payload, meta, client, translateClientTemplate);
+    fs.writeFileSync(itemModsJsonPath, JSON.stringify(payload));
+    fs.writeFileSync(craftMetaJsonPath, JSON.stringify(meta));
+    return;
+  }
   const basesPayload = loadJsonIfExists(basesJsonPath);
   const originalViewerFields = Object.fromEntries(Object.entries(basesPayload.bases).map(([name, base]) =>
     [name, Object.fromEntries(['w', 'we', 'a', 'i', 'r', 'zh'].filter(key => key in base).map(key => [key, base[key]]))]));
@@ -1852,7 +1939,7 @@ function main() {
   if (previousCraftMeta?.modWeights) craftMeta.modWeights = previousCraftMeta.modWeights;
   if (extraBaseCount > 0) craftMeta.extraBases = extraBases;
   enrichLiveCraftMeta(craftMeta, client, pobDataDir);
-  // Validate all contracts before replacing any outputs.
+  enrichCultivation(opts, itemModsPayload, craftMeta, client, translateClientTemplate);
   fs.writeFileSync(basesJsonPath, JSON.stringify(basesPayload));
   fs.writeFileSync(itemModsJsonPath, JSON.stringify(itemModsPayload));
   fs.writeFileSync(craftMetaJsonPath, JSON.stringify(craftMeta));

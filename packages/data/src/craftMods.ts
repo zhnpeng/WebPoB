@@ -9,6 +9,7 @@ export type CraftModPoolId =
   | 'bloodmarked'
   | 'breach'
   | 'essence'
+  | 'alloy'
   | 'crafted'
   | 'influence'
   | 'corrupted';
@@ -72,7 +73,7 @@ export const OFFICIAL_CRAFT_MODS_FILES: Record<GameId, string> = {
   poe2: 'poe2-craft-mods.json',
 };
 
-const POE2_POOLS: readonly CraftModPoolId[] = ['base', 'abyss', 'breach', 'essence', 'bloodmarked', 'corrupted'];
+const POE2_POOLS: readonly CraftModPoolId[] = ['base', 'abyss', 'breach', 'essence', 'alloy', 'bloodmarked', 'corrupted'];
 const POE1_POOLS: readonly CraftModPoolId[] = ['base', 'crafted', 'essence', 'influence', 'corrupted'];
 
 export function getAvailablePoolsForGame(game: GameId): readonly CraftModPoolId[] {

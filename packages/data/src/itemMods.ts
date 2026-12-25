@@ -11,6 +11,7 @@ export type ItemModPoolId =
   | 'charm'
   | 'essence'
   | 'alloy'
+  | 'cultivated'
   | 'limb';
 
 export type EssenceTierId = 'lesser' | 'normal' | 'greater' | 'perfect' | 'corrupted';

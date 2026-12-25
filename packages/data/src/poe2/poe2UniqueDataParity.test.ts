@@ -186,9 +186,17 @@ describe('PoE 2 1.0 unique data parity', () => {
   it('updates The Adorned midpoint and current labels while retaining its historical variant', () => {
     const item = unique('The Adorned');
     expect(item.e).toEqual(['70% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels']);
-    const current = item.variants!.find(variant => variant.en.startsWith('Current'))!;
-    for (const label of [current.en, current.zh, current.zhTw]) expect(label).toContain('13-127%');
+    const current = item.variants!.find(variant => variant.en === 'Uncultivated')!;
+    expect(current.er?.[0]).toContain('(13-127)%');
+    expect(current).toMatchObject({ zh: '未培育', zhTw: '未栽培' });
     expect(current.e).toEqual(item.e);
+    const cultivated = item.variants!.find(variant => variant.en === 'Cultivated (Rare Jewel Effect)')!;
+    expect(cultivated.er).toEqual(['(3-29)% increased Effect of Jewel Socket Passive Skills containing Corrupted Rare Jewels']);
+    expect(cultivated).toMatchObject({ zh: '已培育（稀有珠宝效果）', zhTw: '已栽培（稀有珠寶效果）', variant: 2 });
+    const jewel = instantiateUniqueItem('poe2', item, 0, cultivated.id);
+    expect(jewel.explicits).toEqual(['16% increased Effect of Jewel Socket Passive Skills containing Corrupted Rare Jewels']);
+    expect(jewel.corrupted).toBe(true);
+    expect(jewel.modLines?.[0]?.mutated).toBe(true);
     expect(item.variants!.find(variant => variant.en.includes('Pre 0.4.0'))?.er?.[0]).toContain('(0-100)%');
   });
 

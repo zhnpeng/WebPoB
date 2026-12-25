@@ -17,6 +17,7 @@ import {
 } from './itemMods.js';
 import { baseMatchesEquipmentSlot, getBaseItemStats, registerBaseItems, type CompactBaseItemsPayload } from './baseItems.js';
 import { getCraftMetaForGame, loadOfficialCraftMeta, registerCraftMeta, type CraftMetaPayload } from './craftMeta.js';
+import type { CompactUniquesPayload } from './uniques.js';
 
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +25,58 @@ const PUBLIC_DATA_DIR = path.resolve(currentDir, '../../../apps/web/public/data'
 
 describe('PoE 2 1.0 crafting data contracts', () => {
   const readData = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA_DIR, file), 'utf8')) as T;
+
+  it('links all Cultivated modifiers to Vaal Uniques without entering natural affix pools', () => {
+    const payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
+    registerItemMods(payload);
+    const mods = filterItemMods({ pool: 'cultivated' });
+    expect(payload.counts.cultivated).toBe(231);
+    expect(mods).toHaveLength(231);
+    for (const mod of mods) {
+      expect(mod.id).toMatch(/^UniqueMutated/);
+      expect(mod).toMatchObject({ t: 'E', w: {}, wk: [['default', 0]] });
+      expect(mod.g).toBeTruthy();
+      expect(mod.tags).toBeDefined();
+      expect(evaluateModSpawnTag(mod, ['default', 'ring', 'weapon', 'armour']).canSpawn).toBe(false);
+    }
+    const entries = readData<CompactUniquesPayload>('poe2-uniques.json').uniques.filter(u => u.cultivated);
+    expect(entries).toHaveLength(52);
+    expect(new Set(entries.flatMap(u => u.cultivated!.mods))).toEqual(new Set(mods.map(m => m.id)));
+    for (const item of entries) {
+      expect(item.cultivated!.mutatable!.length, item.en).toBeGreaterThan(0);
+      for (const choice of [item, ...(item.variants ?? [])]) {
+        const contract = choice.cultivated!;
+        expect(new Set(contract.mods).size).toBe(contract.mods.length);
+        for (const index of contract.mutatable!) {
+          const line = (choice.er ?? choice.e)[index]!;
+          expect(choice.e[index], item.en).toBeTruthy();
+          expect((choice.modTags?.[line] ?? item.modTags?.[line] ?? '').split(',')).not.toContain('unmutatable');
+        }
+      }
+    }
+    const contract = (name: string) => entries.find(u => u.en === name)!.cultivated!;
+    expect(contract("Atziri's Splendour").mutatable).toEqual([1, 2, 3, 4, 5]);
+    expect(contract("Atziri's Contempt").mutatable).toEqual([0, 1, 2, 3, 4]);
+    expect(contract('Mask of the Stitched Demon').mutatable).toEqual([0, 1, 3]);
+    expect(contract("Zalatl's Ire").mods).toHaveLength(5);
+    expect(contract('Demon Stitcher').mods).toContain('UniqueMutatedVaalSelfSacrificedGainedAsEnergyShield1');
+    expect(contract('Rathpith Globe').mods).toEqual(expect.arrayContaining([
+      'UniqueMutatedVaalMinionDamageAndCritPerLife1', 'UniqueMutatedVaalDamageOverTimeAndDecayPerLife1',
+    ]));
+  });
+
+  it('maps each live Alloy to one named currency and exposes Vaal Cultivation', () => {
+    const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
+    const { mods } = readData<CompactItemModsPayload>('poe2-item-mods.json');
+    expect(meta.currencies.find(c => c.id === 'VaalCultivationOrb')).toMatchObject({
+      en: 'Vaal Cultivation Orb', zh: '瓦尔培育宝珠', zhTw: '瓦爾栽培寶珠', operation: 'vaal_cultivate',
+    });
+    const alloys = meta.alloyCurrencies!;
+    expect(alloys.map(a => a.id)).toEqual(Array.from({ length: 13 }, (_, i) => 'CurrencyVerisiumAlloy' + (i + 1)));
+    expect(alloys.every(a => a.zh && a.zhTw && a.en && a.mods.length)).toBe(true);
+    expect(alloys.find(a => a.zh === '迅捷合金')?.mods).toContain('AlloyAttackSpeedRing1');
+    expect(alloys.flatMap(a => a.mods).sort()).toEqual(mods.filter(m => m.p === 'alloy' && Object.keys(m.w).length).map(m => m.id).sort());
+  });
 
   it('retains all 51 upstream Charm IDs, sharing Flask rows without duplicates', () => {
     const payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
@@ -76,9 +129,9 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     expect(Object.values(bases).filter(base => base.rq && typeof base.sk === 'number' && base.tg)).toHaveLength(1821);
   });
 
-  it('keeps every numeric roll and strips client markup in all 3,831 trilingual mods', () => {
+  it('keeps every numeric roll and strips client markup in all 4,062 trilingual mods', () => {
     const { mods, essences } = readData<CompactItemModsPayload>('poe2-item-mods.json');
-    expect(mods).toHaveLength(3831);
+    expect(mods).toHaveLength(4062);
     const modIds = new Set(mods.map(m => m.id));
     for (const ess of essences) {
       for (const [cls, modId] of Object.entries(ess.mods)) {
@@ -129,7 +182,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
 
   it('ships 18 Conqueror marks, 26 catalysts, 29 official Omens, Vaal and quality currencies', () => {
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
-    expect(meta.currencies).toHaveLength(26);
+    expect(meta.currencies).toHaveLength(27);
     expect(meta.currencies.find(c => c.id === 'ArchitectsOrb')).toMatchObject({
       operation: 'vaal', en: "Architect's Orb", zh: '建筑师宝珠', zhTw: '建築師寶珠',
       descEn: expect.stringContaining('Twice Corrupted'),
@@ -262,7 +315,7 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     ) as CompactItemModsPayload;
 
     expect(payload.game).toBe('poe2');
-    expect(payload.mods).toHaveLength(3831);
+    expect(payload.mods).toHaveLength(4062);
     expect(payload.counts.item).toBe(2623);
     expect(payload.counts.alloy).toBe(51);
     expect(payload.essences).toHaveLength(84);

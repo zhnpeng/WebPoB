@@ -43,7 +43,7 @@ export interface ParseItemOptions {
 }
 
 const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|授予技能|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
-const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\b[^}]*|[^}]*\bEnhancement\b[^}]*)\}$/i;
+export const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Vaal|Runic|Rune|Master)\b|(?:瓦[尔爾][传傳]奇|培育|栽培|[变變][异異]|[前后後][缀綴]|[传傳]奇)[词詞][缀綴]|[^}]*\bEnhancement\b)[^}]*\}$/i;
 const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
 const FLAVOUR_SENTENCE_PUNCTUATION = /[.!?…—"”「」『』。！？]/;
 const EXPLICIT_FLAVOUR_PLACEHOLDER = /\bflavou?r\s+text\b/i;
@@ -72,7 +72,12 @@ function parseAdvancedModHeader(line: string): AdvancedModHeaderMeta | undefined
   if (/\bEnhancement\b/i.test(rawHead)) {
     meta.enchant = true;
   }
-  const normalizedHead = rawHead.replace(/\bVaal\s+Unique\b/gi, 'Mutated');
+  const normalizedHead = toSimplifiedZh(rawHead)
+    .replace(/^(?:瓦尔传奇|培育|栽培|变异)词缀/, 'Mutated Modifier')
+    .replace(/^前缀词缀/, 'Prefix Modifier')
+    .replace(/^后缀词缀/, 'Suffix Modifier')
+    .replace(/^传奇词缀/, 'Unique Modifier')
+    .replace(/\bVaal\s+Unique\b/gi, 'Mutated');
   const flagSource = normalizedHead.match(/^(.*?)\bModifier\b/i)?.[1] ?? normalizedHead;
   for (const word of flagSource.match(/[A-Za-z]+/g) ?? []) {
     const w = word.toLowerCase();
@@ -89,7 +94,7 @@ function parseAdvancedModHeader(line: string): AdvancedModHeaderMeta | undefined
   const tagsCandidate = parts[1]?.trim();
   if (tagsCandidate && !/^\d+%\s*(?:increased|reduced)/i.test(tagsCandidate)) {
     const tags = tagsCandidate
-      .split(',')
+      .split(/[,，、]/)
       .map((t) => t.trim().toLowerCase().replace(/\s+/g, '_'))
       .filter(Boolean);
     if (tags.length > 0) {
@@ -1194,7 +1199,8 @@ export function parseItemText(
     }
 
     // Item state flags
-    if (/^(?:Twice Corrupted|双重腐化|双重污染)$/i.test(line)) {
+    // line has already passed through toSimplifiedZh (including 雙, 聖 and 複製).
+    if (/^(?:Twice Corrupted|双[重倍](?:腐化|污染))$/i.test(line)) {
       corrupted = true;
       doubleCorrupted = true;
       continue;

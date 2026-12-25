@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import type { GameId, WeaponBaseStats } from '@webpob/core';
 import type { CompactBaseItemsPayload } from '../../../packages/data/src/baseItems.js';
+import type { CompactItemModsPayload } from '../../../packages/data/src/itemMods.js';
 import type { CraftModFamily, CraftModKind, CraftModPoolId, CraftModTier } from '../../../packages/data/src/craftMods.js';
 import { parseLuaTable } from './luaParser.js';
 
@@ -183,7 +184,9 @@ async function exportGame(game: GameId): Promise<void> {
     });
     const kind: CraftModKind = /Corrupted/.test(mod.type) ? 'corrupted' : mod.type === 'Prefix' ? 'prefix' : 'suffix';
     const group = String(mod.group ?? id);
-    const key = `${pool}:${kind}:${group}:${signature(template)}`;
+    // Staff and wand Alloys can have the same group and wording, but are
+    // distinct currency outcomes, never successive tiers of one affix.
+    const key = `${pool}:${kind}:${group}:${pool === 'alloy' ? id : signature(template)}`;
     const family = groups.get(key) ?? { pool, kind, group, rows: [] };
     family.rows.push({ tier: { id, tier: 0, ilvl, template, ...(pool === 'bloodmarked' ? { fractured: true } : {}), ...(softWraps.length ? { softWraps } : {}),
       ...(mod.affix ? { affix: mod.affix } : {}) }, wk: sorted(wk), ek: sorted(ek), tags: list(mod.modTags) });
@@ -193,7 +196,8 @@ async function exportGame(game: GameId): Promise<void> {
     if (!['Prefix', 'Suffix'].includes(mod.type)) continue;
     const inf = weights(mod, 'influence');
     if (game === 'poe1') for (const { wk, ek } of inf) add(id, mod, 'influence', wk, ek);
-    if (/^Essence/i.test(id) || (game === 'poe1' && (/delve/i.test(id) || inf.length))) continue;
+    if (/^Essence/i.test(id) || (game === 'poe2' && id.startsWith('Alloy')) ||
+        (game === 'poe1' && (/delve/i.test(id) || inf.length))) continue;
     for (const { wk, ek } of weights(mod)) add(id, mod, 'base', wk, ek);
   }
   for (const [id, mod] of Object.entries(bloodmarked) as [string, Lua][]) {
@@ -243,6 +247,39 @@ async function exportGame(game: GameId): Promise<void> {
   // Retain the affix's own required level, not the currency item's level:
   // Hysteria has tierLevel=1 but can guarantee an endgame ordinary affix.
   for (const [id, tags] of essenceMods) add(id, explicit[id], 'essence', [...tags]);
+  const specialIds = new Set<string>();
+  if (game === 'poe2') {
+    // PoB's Essence.lua lists display-only choices for attributes and omits
+    // Abyss outcomes. Export the concrete affixes, including the dynamic anoint.
+    for (const attribute of ['Strength', 'Dexterity', 'Intelligence']) {
+      const id = `EssencePercent${attribute}1`;
+      specialIds.add(id);
+      add(id, explicit[id], 'essence', ['amulet']);
+    }
+    const wearable = [...bases.values()].filter(b => wearableTypes.has(b.type)).map(b => typeTag(b.type));
+    for (const id of ['EssenceAbyssPrefix', 'EssenceAbyssSuffix']) {
+      specialIds.add(id);
+      add(id, explicit[id], 'essence', wearable);
+    }
+
+    // The item contract resolves the client target categories into ordered
+    // weights. Keep all positive keys and preceding exclusions, including
+    // future weapon classes absent from the current PoB bases.
+    const items: CompactItemModsPayload = JSON.parse(await fs.readFile(path.join(OUTPUT_DIR, 'poe2-item-mods.json'), 'utf8'));
+    for (const mod of items.mods) {
+      if (mod.id === 'EssenceGrantedPassive') {
+        specialIds.add(mod.id);
+        add(mod.id, { ...mod.s, group: mod.g, type: 'Prefix', level: mod.lv, affix: mod.a }, 'essence', ['body_armour']);
+      }
+      if (mod.p !== 'alloy') continue;
+      const wk: string[] = [], ek: string[] = [];
+      for (const [tag, weight] of mod.wk ?? []) {
+        if (tag === 'default') break;
+        (weight > 0 ? wk : ek).push(tag);
+      }
+      if (wk.length) add(mod.id, explicit[mod.id], 'alloy', wk, ek);
+    }
+  }
   for (const [id, mod] of Object.entries(corrupted) as [string, Lua][]) {
     if (!['Corrupted', 'SpecialCorrupted'].includes(mod.type)) continue;
     for (const { wk, ek } of weights(mod)) add(id, mod, 'corrupted', wk, ek);
@@ -277,7 +314,19 @@ async function exportGame(game: GameId): Promise<void> {
   // Coin families use synthetic group IDs and slot routing. Preserve them
   // independently of ordinary equipment weights (upstream coins use default=1).
   if (game === 'poe2') {
-    const previous = JSON.parse(await fs.readFile(path.join(OUTPUT_DIR, 'poe2-craft-mods.json'), 'utf8')) as { families: CraftModFamily[] };
+    const file = path.join(OUTPUT_DIR, 'poe2-craft-mods.json');
+    const previous = JSON.parse(await fs.readFile(file, 'utf8')) as { families: CraftModFamily[] };
+    if (process.argv.includes('--special-only')) {
+      // Keep independent live patches (bloodmarked, traps, coins, implicits)
+      // which may be newer than the upstream Lua checkout.
+      const special = (f: CraftModFamily) => f.pool === 'alloy' ||
+        (f.pool === 'essence' && f.tiers.every(t => specialIds.has(t.id)));
+      const replacement = families.filter(special);
+      if (replacement.length !== 52) throw new Error('Expected 46 Alloys and six concrete Essence families');
+      previous.families = [...previous.families.filter(f => !special(f)), ...replacement].sort((a, b) => a.id.localeCompare(b.id));
+      await fs.writeFile(file, JSON.stringify(previous) + '\n');
+      return;
+    }
     families.push(...previous.families.filter(f => f.weightKeys.includes('prosperos_coin')));
     families.sort((a, b) => a.id.localeCompare(b.id));
   }
@@ -293,6 +342,9 @@ const invokedPath = process.argv[1];
 if (invokedPath && import.meta.url === pathToFileURL(path.resolve(invokedPath)).href) {
   void (async () => {
     const requestedGame = process.argv[process.argv.indexOf('--game') + 1];
+    if (process.argv.includes('--special-only') && (requestedGame !== 'poe2' || !process.argv.includes('--mods-only'))) {
+      throw new Error('--special-only requires --game poe2 --mods-only');
+    }
     if (process.argv.includes('--game') && !['poe1', 'poe2'].includes(requestedGame ?? '')) {
       throw new Error('--game must be poe1 or poe2');
     }

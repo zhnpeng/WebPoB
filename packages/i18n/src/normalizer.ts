@@ -1,5 +1,5 @@
 import type { GameId, Locale } from '@webpob/core';
-import { POE2_CATALOG_TEMPLATES, POE2_STAT_TEMPLATES } from './poe2/statTemplates.js';
+import { POE2_CATALOG_TEMPLATES, POE2_CRAFT_CLIENT_TEMPLATES, POE2_STAT_TEMPLATES } from './poe2/statTemplates.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import {
   INITIAL_OFFICIAL_ITEM_TEMPLATES,
@@ -1674,9 +1674,12 @@ const poe1English = new Map<string, OfficialItemRule & { tw: string }>();
 const poe1Chinese = new Map<string, OfficialItemRule>();
 const poe2English = new Map<string, OfficialItemRule & { tw: string }>();
 const poe2Chinese = new Map<string, OfficialItemRule>();
+const craftEnglish = new Map<string, OfficialItemRule & { tw: string }>();
+const craftChinese = new Map<string, OfficialItemRule>();
 for (const [templates, english, chinese] of [
   [POE1_STAT_TEMPLATES, poe1English, poe1Chinese],
   [POE2_STAT_TEMPLATES, poe2English, poe2Chinese],
+  [POE2_CRAFT_CLIENT_TEMPLATES, craftEnglish, craftChinese],
 ] as const) {
   for (const [en, cn, tw, ...importAliases] of templates) {
     const rule = { en, cn, tw };
@@ -4400,8 +4403,8 @@ export function interpolatePobRanges(rawLine: string): string {
   let rangeIdx = 0;
 
   return normalizeNumericRangeSeparators(stripRolledValueRanges(rawLine)).replace(
-    /\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g,
-    (_all, minStr: string, maxStr: string) => {
+    /(\+?)\(([+-]?\d+(?:\.\d+)?)-([+-]?\d+(?:\.\d+)?)\)/g,
+    (_all, plus: string, minStr: string, maxStr: string) => {
       const mn = Number(minStr);
       const mx = Number(maxStr);
       if (!Number.isFinite(mn) || !Number.isFinite(mx)) return _all;
@@ -4409,7 +4412,8 @@ export function interpolatePobRanges(rawLine: string): string {
       rangeIdx++;
       const isFloat = minStr.includes('.') || maxStr.includes('.');
       const val = mn + (mx - mn) * effectiveRatio;
-      return isFloat ? String(Math.round(val * 10) / 10) : String(Math.round(val));
+      const rounded = isFloat ? Math.round(val * 10) / 10 : Math.round(val);
+      return (rounded < 0 ? '' : plus) + rounded;
     },
   );
 }
@@ -4557,6 +4561,7 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
   const hasAugmenterWord = /增幅器/.test(toSimplifiedZh(resolvedRaw));
   return normalizeStatLineToEn(resolvedRaw.slice(tags.length), 'poe2').split(/\r?\n/).map(line => {
     const critical = line
+    .replace(/Elemental Damage with Attacks$/, match => /攻击技能的元素伤害/.test(resolvedRaw) ? 'Elemental Damage with Attack Skills' : match)
     .replace(/Critical Strike Chance/gi, 'Critical Hit Chance')
     .replace(/([+-]?\d+(?:\.\d+)?)% to (?:Global )?Critical Strike Multiplier/gi, (_, value: string) =>
       `${Math.abs(Number(value))}% ${Number(value) < 0 ? 'reduced' : 'increased'} Critical Damage Bonus`);
@@ -4566,8 +4571,13 @@ export function normalizeStatLineToPoe2En(rawLine: string, options?: { target?: 
       // Preserve the established ASCII import alias, while restoring the exact
       // Augment Items scope from native client wording for local rune scaling.
       let imported = critical.replace(/^Gain ([\d.]+)% of Damage as Extra Elemental Damage$/i, 'Gain $1% of Damage as Extra Damage of all Elements');
-      if (options.item && hasAugmenterWord) {
-        imported = imported.replace(/effect of Socketed Items/gi, 'effect of Socketed Augment Items');
+      // Shared TW wording does not mention an augmenter. Keep the generic
+      // socketed-item alias for non-item contexts and that legacy wording.
+      if ((!options.item && hasAugmenterWord) || /鑲嵌的物品效果/.test(resolvedRaw)) {
+        imported = imported.replace(/effect of Socketed Augment Items/gi, 'effect of Socketed Items');
+      }
+      if (hasCjk && /% of Armour also applies to Elemental Damage$/.test(imported)) {
+        imported = interpolatePobRanges(imported).replace(/^\+/, '');
       }
       // Both client languages omit "maximum" in percentage on-kill recovery.
       // The PoE 2 item description is still a percentage of the maximum pool.
@@ -5687,7 +5697,7 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
     if (name) return `+${skillLevel[4]} to Level of all ${name} Skills`;
   }
   const anoint = zh.match(/^(?:配置|分配|已配置(?!的)|涂油[:：])\s*(.+)$/);
-  if (anoint) {
+  if (anoint && !/^随机(?:核心|基石|关键)天赋/.test(anoint[1]!)) {
     const entity = ITEM_ENTITY_NAMES.find(([, cn, tw]) => [cn, tw].some(name => name && toSimplifiedZh(name) === anoint[1]));
     const notable = lookupNotable(anoint[1]!, 'en', game) ?? POE2_PASSIVE_TO_EN.get(anoint[1]!);
     return `Allocates ${notable ?? entity?.[0] ?? anoint[1]}`;
@@ -6166,6 +6176,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
   const preview = previewKey && (
     (game !== 'poe2' && (poe1Chinese.has(previewKey) || normalizePoe1GemGrant(raw)))
     || (game !== 'poe1' && (catalogEnglish.has(poe2Chinese.get(previewKey)?.en ?? '') || ZH_GRANTED_SKILL.test(raw)))
+    || (game === 'poe2' && craftChinese.has(previewKey))
   );
   const rawTrimmed = preview ? raw : interpolatePobRanges(raw);
   // Preserve the original importer alias for explicitly keyed WeGame markup.
@@ -6220,7 +6231,8 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
 
   // Fast path if purely ASCII
   if (/^[\x00-\x7F]+$/.test(cleaned)) {
-    return wrapBonded(cleaned);
+    return wrapBonded(game === 'poe2' ? cleaned.replace(/ increased Magnitude of Explicit Resistance Modifiers$/i,
+      ' increased Explicit Resistance Modifier magnitudes') : cleaned);
   }
 
   // A registered catalog can distinguish aliases that fold to the same simplified name.
@@ -6254,14 +6266,16 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     if (name) return wrapBonded(requiredClass ? `Requires Class ${name}` : name);
   }
   const statKey = clientTemplateKey(normalized);
-  const stat = (game !== 'poe1' ? poe2Chinese.get(statKey) : undefined)
+  const craftStat = game === 'poe2' ? craftChinese.get(statKey) : undefined;
+  const catalogStat = (game !== 'poe1' ? poe2Chinese.get(statKey) : undefined)
     ?? (game !== 'poe2' ? poe1Chinese.get(statKey) : undefined);
-  if (stat) {
+  for (const stat of [craftStat, catalogStat]) {
+    if (!stat) continue;
     for (const compiled of [getRuleChinese(stat), getRuleTraditional(stat)]) {
       const match = normalized.match(compiled.pattern);
       if (!match) continue;
       const english = formatClientTemplate(stat.en, compiled, match);
-      if (!catalogEnglish.has(stat.en)) return wrapBonded(canonicalClientEnglish(english));
+      if (stat !== craftStat && !catalogEnglish.has(stat.en)) return wrapBonded(canonicalClientEnglish(english));
       return wrapBonded(english
         .replace(/^Gain Arcane Surge after Channelling for 1 seconds$/, 'Gain Arcane Surge after Channelling for 1 second')
         .replace(/^Fires 1 additional Projectiles$/, 'Fires 1 additional Projectile')
@@ -6592,7 +6606,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     const match = runeBody.match(compiled.pattern);
     if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? rule.tw! : rule.cn, compiled, match);
   }
-  const jewel = localizePoe2Jewel(body, locale, game);
+  const jewel = /^Allocates a random /i.test(body) ? undefined : localizePoe2Jewel(body, locale, game);
   if (jewel) return prefix + jewel;
   const classStart = body.match(/^Can Allocate (Passive Skills|Passives) from (?:the )?(.+?)(?:'s)? starting point$/i);
   if (classStart) {
@@ -6675,6 +6689,12 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     }
     const partnerCn = partner === 'flesh' ? '禁断之肉' : '禁断之火';
     return `${prefix}若${partnerCn}上有匹配的词缀，则配置 ${localizedNotable}`;
+  }
+  const client = game !== 'poe1' && craftEnglish.get(key);
+  if (client) {
+    const compiled = getRuleEnglish(client);
+    const match = body.match(compiled.pattern);
+    if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? client.tw : client.cn, compiled, match);
   }
   const translated = translateItemName(body, false, locale);
   if (translated) return prefix + translated;

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { CompactItemModsPayload } from './itemMods.js';
 import type { EquipmentSlotId, GameId } from '@webpob/core';
 import {
   BASE_ITEM_STATS, baseMatchesEquipmentSlot, getBaseItemStats, getFallbackCraftTagsForSlot,
@@ -77,6 +78,47 @@ itemBases["Legacy Sword"] = {
 });
 
 describe('upstream craft contracts', () => {
+  it('exposes one family per active Alloy with its exact first-match weight clauses', () => {
+    const { mods } = read<CompactItemModsPayload>('poe2-item-mods.json');
+    const all = contracts.poe2.mods.families.filter(f => f.pool === 'alloy');
+    expect(all).toHaveLength(46);
+    expect(getAvailablePoolsForGame('poe1')).not.toContain('alloy');
+    expect(getAvailablePoolsForGame('poe2')).toEqual(['base', 'abyss', 'breach', 'essence', 'alloy', 'bloodmarked', 'corrupted']);
+    for (const mod of mods.filter(m => m.p === 'alloy')) {
+      const family = all.find(f => f.tiers[0]?.id === mod.id);
+      if (!Object.keys(mod.w).length) {
+        expect(family, mod.id).toBeUndefined();
+        continue;
+      }
+      expect(family?.tiers).toHaveLength(1);
+      expect(family?.weightKeys).toEqual(Object.keys(mod.w).sort());
+      expect(family?.excludeKeys ?? []).toEqual(mod.wk!.filter(([key, w]) => key !== 'default' && !w).map(([key]) => key).sort());
+      expect(family?.tiers[0]).toMatchObject({ ilvl: mod.lv, template: mod.s.join('\n') });
+    }
+    const ring = query('poe2', 'Ring 1', 'Gold Ring', 'alloy');
+    expect(ring.map(f => f.tiers[0]!.id).sort()).toEqual(['AlloyAttackSpeedRing1', 'AlloyEffectOfResistanceMods1', 'AlloyMaximumRunicWard1']);
+    expect(ring.find(f => f.kind === 'suffix')?.tiers[0]).toMatchObject({ ilvl: 45, template: '(7-9)% increased Attack Speed' });
+    expect(ring.every(f => f.excludeKeys?.includes('armour'))).toBe(true);
+    const mail = query('poe2', 'Body Armour', 'Grasping Mail', 'alloy');
+    expect(mail.length).toBeGreaterThan(0);
+    expect(mail.some(f => f.weightKeys.includes('ring'))).toBe(false);
+    expect(all.filter(f => f.weightKeys.includes('weapon')).every(f => f.excludeKeys?.includes('claw'))).toBe(true);
+  });
+
+  it('offers concrete attribute, Abyss and Delirium Essence outcomes on the right slots', () => {
+    const amulet = query('poe2', 'Amulet', 'Gold Amulet', 'essence', 'suffix').flatMap(f => f.tiers);
+    for (const name of ['Strength', 'Dexterity', 'Intelligence']) {
+      expect(amulet).toContainEqual(expect.objectContaining({
+        id: 'EssencePercent' + name + '1', template: '(7-10)% increased ' + name, ilvl: 72,
+      }));
+    }
+    const ring = query('poe2', 'Ring 1', 'Gold Ring', 'essence');
+    expect(ring.flatMap(f => f.tiers).some(t => /^EssencePercent|^EssenceGrantedPassive/.test(t.id))).toBe(false);
+    expect(ring.filter(f => f.group === 'AbyssTargetMod').map(f => f.kind).sort()).toEqual(['prefix', 'suffix']);
+    expect(query('poe2', 'Body Armour', 'Grand Regalia', 'essence', 'prefix')
+      .flatMap(f => f.tiers).some(t => t.id === 'EssenceGrantedPassive' && t.ilvl === 1)).toBe(true);
+  });
+
   it.each(['poe1', 'poe2'] as const)('%s loads every expected equipment pool with canonical tiers', game => {
     const payload = contracts[game].mods;
     expect(registerCraftMods(payload)).toBeGreaterThan(500);
@@ -394,8 +436,9 @@ describe('upstream craft contracts', () => {
       expect(baseSuffixes, `${trapName} base suffixes`).toHaveLength(15);
       expect(abyssPrefixes, `${trapName} abyss prefixes`).toHaveLength(9);
       expect(abyssSuffixes, `${trapName} abyss suffixes`).toHaveLength(9);
-      expect(essencePrefixes, `${trapName} essence prefixes`).toHaveLength(10);
-      expect(essenceSuffixes, `${trapName} essence suffixes`).toHaveLength(5);
+      // Essence of the Abyss contributes one prefix and one suffix to wearable Rare equipment.
+      expect(essencePrefixes, `${trapName} essence prefixes`).toHaveLength(11);
+      expect(essenceSuffixes, `${trapName} essence suffixes`).toHaveLength(6);
       expect(corrupted, `${trapName} corrupted`).toHaveLength(9);
       expect(breach, `${trapName} breach`).toHaveLength(0);
 

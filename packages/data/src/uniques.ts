@@ -4,7 +4,15 @@ import { getBaseItemStats, resolveBaseItemName } from './baseItems.js';
 import { applyLocaleOverlayToUniques, getLocaleOverlay } from './localeOverlay.js';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
+export interface UniqueCultivationContract {
+  /** Ordered UniqueMutated* mod IDs from poe2-item-mods.json (p === 'cultivated'). */
+  mods: string[];
+  /** Zero-based indices into e / er eligible for replacement by Vaal Cultivation Orb. */
+  mutatable?: number[];
+}
+
 interface UniqueSelection {
+  cultivated?: UniqueCultivationContract;
   /** Uninterpolated rolls, aligned with i/e. Omitted for fixed-value sections. */
   ir?: string[];
   er?: string[];
@@ -447,14 +455,17 @@ export function instantiateUniqueItem(
   const mods = [...implicits, ...explicits];
   const modLines = selection.modTags || (!completeTemplate && entry.modTags) ? mods.map((line, i) => {
     const tags = selection.modTags?.[line] ?? (!completeTemplate ? entry.modTags?.[line] : undefined);
+    const modTags = tags?.split(',');
+    const mutated = game === 'poe2' && modTags?.includes('mutatedunique_vaal');
     return {
       line, bucket: i < implicits.length ? 'implicit' as const : 'explicit' as const,
-      modTags: tags?.split(','),
-      rawTaggedLine: tags ? `{tags:${tags}}${line}` : line,
+      modTags, ...(mutated ? { mutated: true } : {}),
+      rawTaggedLine: (mutated ? '{mutated}' : '') + (tags ? `{tags:${tags}}${line}` : line),
     };
   }) : undefined;
+  const corrupted = entry.corrupted || modLines?.some(mod => mod.mutated);
   const rawText =
-    rawMetaLines.length > 0 || entry.corrupted || modLines
+    rawMetaLines.length > 0 || corrupted || modLines
       ? [
           'Rarity: UNIQUE',
           entry.en,
@@ -462,7 +473,7 @@ export function instantiateUniqueItem(
           ...rawMetaLines,
           `Implicits: ${implicits.length}`,
           ...(modLines?.map(mod => mod.rawTaggedLine) ?? mods),
-          ...(entry.corrupted ? ['Corrupted'] : []),
+          ...(corrupted ? ['Corrupted'] : []),
         ].join('\n')
       : undefined;
 
@@ -487,7 +498,7 @@ export function instantiateUniqueItem(
     weaponStats: base?.weapon ? { ...base.weapon } : undefined,
     implicits,
     explicits,
-    ...(entry.corrupted ? { corrupted: true } : {}),
+    ...(corrupted ? { corrupted: true } : {}),
     ...(rawText ? { rawText } : {}),
     localStatsPrecomputed: false,
   };

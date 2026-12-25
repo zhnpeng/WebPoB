@@ -94,6 +94,7 @@ describe('shipping crafting catalogs', () => {
     { game: 'PoE 2', pool: 'abyss', catalog: poe2 },
     { game: 'PoE 2', pool: 'breach', catalog: poe2 },
     { game: 'PoE 2', pool: 'essence', catalog: poe2 },
+    { game: 'PoE 2', pool: 'alloy', catalog: poe2 },
     { game: 'PoE 2', pool: 'corrupted', catalog: poe2 },
   ])('localizes every $game $pool family and tier', ({ catalog, pool }) => {
     const families = catalog.filter(family => family.pool === pool);
