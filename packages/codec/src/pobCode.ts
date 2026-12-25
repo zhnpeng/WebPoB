@@ -86,6 +86,32 @@ import {
 const HAS_SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured|mutated)\})|[（(](enchant|desecrated|crafted|fractured|mutated|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰|变异|變異)[）)])/i;
 const SOURCE_TAG_RE = /(?:(?:\{(enchant|desecrated|crafted|fractured|mutated)\})|[（(](enchant|desecrated|crafted|fractured|mutated|附魔|[亵褻][渎瀆]|渎灵|瀆靈|工艺|工藝|分裂|破溃|破潰|变异|變異)[）)])/gi;
 const RUNE_SOURCE_TAG_RE = /(?:\{(?:rune|scourge)\}|[（(](?:rune|scourge|符文)[）)])/i;
+const DESKTOP_POB_ITEM_SPEC_OR_FLAG_LINE_RE =
+  /^(?:(?:Base Type Id|Unique ID|League|Variant|Version|Base Variant|Selected |Has Alt Variant|Has Variants|Allow Duplicate Variants|Quality|Catalyst|CatalystQuality|Sockets|Rune|Charm Slots|LevelReq|ItemLevel|Item Level|Level|Requires|Class|Radius|Limited to|Talisman Tier|Armour|Evasion|Evasion Rating|Energy Shield|Ward|Runic Ward|Chance to Block|Block|Block chance|Physical Damage|Elemental Damage|Fire Damage|Cold Damage|Lightning Damage|Chaos Damage|Critical |Attacks per Second|Weapon Range|Reload Time|Spirit|Implicits|Implicit|Prefixes|Suffixes|Prefix|Suffix|Crafted|Unreleased|Upgrade|Source|Note|Cluster Jewel)\s*:|(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Desecrated Prefix|Desecrated Suffix|Fractured Item|Synthesised Item|-{4,})$)/i;
+
+/**
+ * Computes Desktop Path of Building's exact `ItemClass.name` (`Item.lua:568-592, 1132-1165, 1491-1493`)
+ * from the serialized `<Item>` text so `<Skill source="Item:<id>:<name>">` matches `item.modSource`.
+ */
+function resolveDesktopItemTitleFromPobText(item: Item, itemText: string): string {
+  const rawLines = itemText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const startIdx = rawLines[0]?.startsWith('Item Class:') ? 1 : 0;
+  const rarityMatch = rawLines[startIdx]?.match(/^Rarity:\s*(\S+)/i);
+  const rarity = (rarityMatch?.[1] ?? item.rarity ?? 'NORMAL').toUpperCase();
+  const titleIdx = rarityMatch ? startIdx + 1 : startIdx;
+  const titleLine = rawLines[titleIdx] ?? (item.name || item.baseName || '?');
+  if (rarity === 'NORMAL' || rarity === 'MAGIC') {
+    return titleLine.replace(/ \(.+\)/, '');
+  }
+  const baseLine = rawLines[titleIdx + 1];
+  if (baseLine && !DESKTOP_POB_ITEM_SPEC_OR_FLAG_LINE_RE.test(baseLine) && !baseLine.startsWith('{ ')) {
+    return `${titleLine}, ${baseLine.replace(/ \(.+\)/, '')}`;
+  }
+  return titleLine;
+}
 const ITEM_HEADER_OR_META_LINE_RE =
   /^(?:(?:Item Class|Rarity|Quality|Implicits|Sockets|Item Level|LevelReq|Requires|Radius|Limited to|Catalyst|CatalystQuality|Charm Slots|Reload Time|Base Variant|Base Type Id|Selected Base Variant|Variant|Version|Selected Variant|Selected Version|Selected Variant Group|Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Has Alt Variant(?:\s+(?:Two|Three|Four|Five))?|Allow Duplicate Variants|Prefix|Suffix|Crafted|Unique ID|Armour|Evasion|Energy Shield|Ward|Block|Chance to Block|Physical Damage|Elemental Damage|Chaos Damage|Critical Strike Chance|Critical Hit Chance|Attacks per Second|Weapon Range|ModRange|物品类别|物品種類|稀缺度|稀有度|物品等级|物品等級|需求|品质|品質|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|格挡几率|格擋機率|攻击速度|攻擊速度|暴击率|暴擊率|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害)\s*[:：]|(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Desecrated Prefix|Desecrated Suffix|Fractured Item|Synthesised Item|(?:已|[双雙][重倍])(?:腐化|[汙污]染)|已复制|已複製|未鉴定|未鑑定|已分裂|已圣化|已聖化|破溃物品|破潰物品|-{4,}|\s*)$|<ModRange\b)/i;
 const STRUCTURED_ITEM_HEADER_RE =
@@ -667,12 +693,85 @@ export function buildToPobXml(build: Build): string {
     lines.push(`  <Build ${buildOpenAttrs} />`);
   }
 
-  // Pre-assign numeric item IDs so both <Tree><Spec><Sockets> and <Items> share exact IDs
+  // Pre-assign numeric item IDs, <ItemSet> loadouts, and formatted <Item> bodies so <Tree>,
+  // <Skills> (Desktop PoB `Item:<id>:<fullName>` modSource references), and <Items> share exact IDs.
   const itemEntries = Object.values(build.items);
   const idToNum = new Map<string, number>();
   itemEntries.forEach((item, index) => {
     idToNum.set(item.id, index + 1);
   });
+  const itemSetsToWrite: ItemSetSpec[] =
+    build.itemSets && build.itemSets.length > 0
+      ? build.itemSets.map((setSpec, i) =>
+          i === (build.activeItemSetIndex ?? 0)
+            ? { ...setSpec, equipped: build.equipped, activeFlaskSlots: build.activeFlaskSlots }
+            : setSpec,
+        )
+      : [{ id: '1', title: 'Default', equipped: build.equipped, activeFlaskSlots: build.activeFlaskSlots }];
+  const activeItemSetIdx = Math.max(
+    0,
+    Math.min(itemSetsToWrite.length - 1, build.activeItemSetIndex ?? 0),
+  );
+  const activeItemSetId = itemSetsToWrite[activeItemSetIdx]?.id || String(activeItemSetIdx + 1);
+  const activeItemSetSpec = itemSetsToWrite[activeItemSetIdx];
+  const desktopModSourceById = new Map<string, string>();
+  const serializedItemXmlLines = itemEntries.map((item, index) => {
+    const numId = index + 1;
+    const itemVariant = item.variant ?? item.selectedVariant;
+    const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
+    const selections = item.variantAlts ?? getItemAltVariants(item.rawText ?? '');
+    const headers: string[] = [];
+    let altAttrs = '';
+    selections.slice(0, ALT_VARIANT_SUFFIXES.length).forEach((value, i) => {
+      if (!Number.isSafeInteger(value) || value <= 0) return;
+      altAttrs += ' variantAlt' + (i ? i + 1 : '') + '="' + value + '"';
+      headers.push('Selected Alt Variant' + ALT_VARIANT_SUFFIXES[i] + ': ' + value);
+    });
+    if (item.league) headers.push('League: ' + item.league.replace(/[\r\n]+/g, ' '));
+    const itemText = formatItemWithSourceTags(item, build.game);
+    desktopModSourceById.set(
+      item.id,
+      `Item:${numId}:${resolveDesktopItemTitleFromPobText(item, itemText)}`,
+    );
+    const body = escapeXml(headers.length ? itemText
+      .split('\n').filter(line => !ALT_VARIANT_PATTERN.test(line) && !/^League:/i.test(line)).join('\n')
+      .replace(/^Implicits:/m, () => headers.join('\n') + '\nImplicits:') : itemText);
+    const grantIds = build.game === 'poe2' && itemGrantIdOverrides(item.grantedSkills);
+    const grantAttr = grantIds ? ` webpobGrantIds="${escapeXml(grantIds)}"` : '';
+    return `    <Item id="${numId}"${variantAttr}${altAttrs}${grantAttr}>\n${body}\n    </Item>`;
+  });
+  const resolveEquippedItemIdForSlot = (slot: string | undefined): string | undefined => {
+    if (!slot) return undefined;
+    const s = slot as EquipmentSlotId;
+    const fromActive = activeItemSetSpec?.equipped[s] ?? build.equipped[s];
+    if (fromActive && desktopModSourceById.has(fromActive)) return fromActive;
+    for (const setSpec of itemSetsToWrite) {
+      const candidate = setSpec.equipped[s];
+      if (candidate && desktopModSourceById.has(candidate)) return candidate;
+    }
+    return undefined;
+  };
+  const resolveExportedSkillSource = (group: SkillGroup): string | undefined => {
+    const rawSource = group.source;
+    if (!rawSource) return undefined;
+    const match = rawSource.match(/^Item:([^:]+)(?::(.*))?$/i);
+    if (!match) return rawSource;
+    const token = match[1]!.trim();
+    let targetItemId: string | undefined;
+    if (/^\d+$/.test(token)) {
+      const impId = `imp_item_${token}`;
+      if (desktopModSourceById.has(impId)) {
+        targetItemId = impId;
+      } else if (desktopModSourceById.has(token)) {
+        targetItemId = token;
+      }
+    } else if (desktopModSourceById.has(token)) {
+      targetItemId = token;
+    } else {
+      targetItemId = resolveEquippedItemIdForSlot(token) ?? resolveEquippedItemIdForSlot(group.slot);
+    }
+    return (targetItemId ? desktopModSourceById.get(targetItemId) : undefined) ?? rawSource;
+  };
 
   // <Tree> (supports multiple <Spec> plans with activeSpec index)
   const specsToWrite: TreeSpec[] =
@@ -856,11 +955,9 @@ export function buildToPobXml(build: Build): string {
         group.statSetIndex !== undefined && group.statSetIndex >= 1
           ? ` statSetIndex="${group.statSetIndex}" statSetIndexCalcs="${group.statSetIndex}"`
           : '';
-      // Item IDs are compacted on export. Keep numeric grant sources attached to the same item.
-      const source = group.source?.replace(/^Item:(\d+):/i, (original, id: string) => {
-        const next = idToNum.get(`imp_item_${id}`) ?? idToNum.get(id);
-        return next ? `Item:${next}:` : original;
-      });
+      // Desktop PoB builds `item.modSource` as `Item:<numId>:<fullName>` (`Item.lua:3013`).
+      // Remap compacted numeric IDs, internal item IDs, and slot-scoped WebPoB grant sources.
+      const source = resolveExportedSkillSource(group);
       const groupSourceAttr = source ? ` source="${escapeXml(source)}"` : '';
       const primary = primaryCountGem(build.game, group.gems);
       const primaryCount = primary?.count;
@@ -994,47 +1091,15 @@ export function buildToPobXml(build: Build): string {
   lines.push(`  </Skills>`);
 
   // <Items> (supports multiple <ItemSet> loadouts with activeItemSet)
-  const itemSetsToWrite: ItemSetSpec[] =
-    build.itemSets && build.itemSets.length > 0
-      ? build.itemSets.map((setSpec, i) =>
-          i === (build.activeItemSetIndex ?? 0)
-            ? { ...setSpec, equipped: build.equipped, activeFlaskSlots: build.activeFlaskSlots }
-            : setSpec,
-        )
-      : [{ id: '1', title: 'Default', equipped: build.equipped, activeFlaskSlots: build.activeFlaskSlots }];
-  const activeItemSetIdx = Math.max(
-    0,
-    Math.min(itemSetsToWrite.length - 1, build.activeItemSetIndex ?? 0),
-  );
-  const activeItemSetId = itemSetsToWrite[activeItemSetIdx]?.id || String(activeItemSetIdx + 1);
-  const activeItemSetSpec = itemSetsToWrite[activeItemSetIdx];
   const activeWsRaw = activeItemSetSpec?.rawWeaponSet ?? build.activeWeaponSet;
   const itemsWsAttr = build.game === 'poe2'
     ? ` weaponSet="${activeWsRaw}" useSecondWeaponSet="${activeWsRaw === 2 ? 'true' : 'false'}"`
     : '';
 
   lines.push(`  <Items activeItemSet="${escapeXml(activeItemSetId)}"${itemsWsAttr}>`);
-  itemEntries.forEach((item, index) => {
-    const numId = index + 1;
-    const itemVariant = item.variant ?? item.selectedVariant;
-    const variantAttr = itemVariant !== undefined ? ` variant="${itemVariant}"` : '';
-    const selections = item.variantAlts ?? getItemAltVariants(item.rawText ?? '');
-    const headers: string[] = [];
-    let altAttrs = '';
-    selections.slice(0, ALT_VARIANT_SUFFIXES.length).forEach((value, i) => {
-      if (!Number.isSafeInteger(value) || value <= 0) return;
-      altAttrs += ' variantAlt' + (i ? i + 1 : '') + '="' + value + '"';
-      headers.push('Selected Alt Variant' + ALT_VARIANT_SUFFIXES[i] + ': ' + value);
-    });
-    if (item.league) headers.push('League: ' + item.league.replace(/[\r\n]+/g, ' '));
-    const itemText = formatItemWithSourceTags(item, build.game);
-    const body = escapeXml(headers.length ? itemText
-      .split('\n').filter(line => !ALT_VARIANT_PATTERN.test(line) && !/^League:/i.test(line)).join('\n')
-      .replace(/^Implicits:/m, () => headers.join('\n') + '\nImplicits:') : itemText);
-    const grantIds = build.game === 'poe2' && itemGrantIdOverrides(item.grantedSkills);
-    const grantAttr = grantIds ? ` webpobGrantIds="${escapeXml(grantIds)}"` : '';
-    lines.push(`    <Item id="${numId}"${variantAttr}${altAttrs}${grantAttr}>\n${body}\n    </Item>`);
-  });
+  for (const itemXml of serializedItemXmlLines) {
+    lines.push(itemXml);
+  }
   itemSetsToWrite.forEach((setSpec, idx) => {
     const setId = setSpec.id || String(idx + 1);
     const titleAttr = setSpec.title ? ` title="${escapeXml(setSpec.title)}"` : '';
@@ -2590,8 +2655,21 @@ export function xmlToBuild(xml: string): Build {
         const groupStageCount =
           parsePositiveIntAttr(attrs.skillStageCount) ??
           (game === 'poe2' ? parsePositiveIntAttr(attrs.skillStageCountCalcs) : undefined);
+        const rawTrimmedSource = attrs.source?.trim();
+        const mNumericItemSource = rawTrimmedSource?.match(/^Item:(\d+):/i);
+        const canonicalSlotItemSource =
+          game === 'poe2' &&
+          attrs.slot &&
+          sourceItem &&
+          mNumericItemSource?.[1] &&
+          numIdToItemId.get(mNumericItemSource[1]) === sourceItem.id
+            ? `Item:${attrs.slot}:${sourceItem.name || sourceItem.baseName}`
+            : undefined;
         const groupSource =
-          attrs.source?.trim() || inferredItemSource || (attrs.mercenary === 'true' ? 'Mercenary' : undefined);
+          canonicalSlotItemSource ||
+          rawTrimmedSource ||
+          inferredItemSource ||
+          (attrs.mercenary === 'true' ? 'Mercenary' : undefined);
         const groupEnabled =
           attrs.enabled !== undefined ? attrs.enabled !== 'false' : attrs.active !== 'false';
         const groupId = `${prefix}_sg_${groupCounter}`;

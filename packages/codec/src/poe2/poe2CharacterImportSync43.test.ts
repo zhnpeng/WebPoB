@@ -266,7 +266,9 @@ describe('item-triggered skill import (#2979)', () => {
 
     const incoming = character([spark, { ...glare, socketedItems: [] }], [belt]);
     const merged = reconcileCharacterImportSkills(incoming, build);
-    for (const current of [build, merged, roundTrip(build)]) {
+    const exportedXml = buildToPobXml(build);
+    expect(exportedXml).toContain('source="Item:1:Solerai&apos;s Radiance, Plate Belt"');
+    for (const current of [build, merged, xmlToBuild(exportedXml)]) {
       const groups = current.skills.filter(g => g.gems[0]?.skillIdAttr === 'BlazingGlarePlayer');
       expect(groups).toHaveLength(1);
       const group = groups[0]!;

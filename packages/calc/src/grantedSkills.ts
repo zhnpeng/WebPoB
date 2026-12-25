@@ -202,6 +202,11 @@ export function discoverGrantedSkills(
         const node = source?.match(/^(?:Tree|Node):(\d+)$/i);
         sameSource = Boolean(node && canonicalNodeId(Number(node[1])) === canonicalNodeId(sourceNodeId));
       }
+      if (!sameSource && slot !== undefined) {
+        const itemRef = source?.match(/^Item:([^:]+)/i)?.[1]?.trim();
+        const equippedId = build.equipped[slot];
+        sameSource = Boolean(itemRef && equippedId && (itemRef === equippedId || equippedId === `imp_item_${itemRef}`));
+      }
       const sameSlot = slot !== undefined && grp.slot === slot;
       // One source can grant multiple skills; linking one must not hide the others.
       if (grp.gems.some((gi) => {

@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as data from '@webpob/data';
 import type { Build } from '@webpob/core';
@@ -49,6 +52,7 @@ describe('item effects sharing a support name (#3039)', () => {
     const { build, skippedGems } = profile([active(name), leap(name)], gear);
     expect(skippedGems).toEqual([]);
     const xml = buildToPobXml(build);
+    expect(xml).toContain('source="Item:1:Fortified Hammer"');
     expect(xml).toContain(`<Gem skillId="${skillId}" fromItem="true" nameSpec="${itemName}" level="18"`);
     const restored = xmlToBuild(xml);
     restored.skills[0]!.gems[1]!.enabled = false;
@@ -282,6 +286,161 @@ describe('item effects sharing a support name (#3039)', () => {
         { gemId: 'poe2_leapslam' },
         { gemId: 'poe2_boneshrapnelsupport', skillIdAttr: 'SupportBoneShrapnelPlayer' },
       ]);
+    }
+  });
+  it('exports Desktop PoB2 Item:<id>:<fullName> sources and preserves linked supports in HeadlessWrapper across equipment orders and weapon sets (#3074)', () => {
+    const tidebreaker = (inventoryId: string): GggRawItem => ({
+      baseType: 'Pointed Maul',
+      typeLine: 'Pointed Maul',
+      name: 'Tidebreaker',
+      frameType: 3,
+      inventoryId,
+      id: inventoryId,
+      implicitMods: ['Grants Skill: Level 10 Anchor Drop'],
+    });
+    const anchorWithMinionPact = (inventoryId?: string): GggRawItem => ({
+      typeLine: 'Anchor Drop',
+      inventoryId,
+      socketedItems: [{ baseType: 'Minion Pact I', support: true }],
+    });
+
+    const cases = [
+      {
+        id: 'crater-main-first',
+        build: profile([crater(), linkedMain], [main, swap]).build,
+        expectedXmlSources: [
+          ['Weapon 1', 'Item:1:Fortified Hammer'],
+          ['Weapon 1 Swap', 'Item:2:Fortified Hammer'],
+        ],
+        expectedDesktopGroups: [
+          'Weapon 1 | Crater | 16 | 2 | Execute III',
+          'Weapon 1 Swap | Crater | 18 | 1 | -',
+        ],
+      },
+      {
+        id: 'crater-swap-first',
+        build: profile([crater(18, 'Weapon2', true)], [swap, equalMain]).build,
+        expectedXmlSources: [
+          ['Weapon 1', 'Item:2:Fortified Hammer'],
+          ['Weapon 1 Swap', 'Item:1:Fortified Hammer'],
+        ],
+        expectedDesktopGroups: [
+          'Weapon 1 | Crater | 18 | 1 | -',
+          'Weapon 1 Swap | Crater | 18 | 2 | Execute III',
+        ],
+      },
+      {
+        id: 'tidebreaker-main-first',
+        build: profile([anchorWithMinionPact('Weapon')], [tidebreaker('Weapon'), tidebreaker('Weapon2')]).build,
+        expectedXmlSources: [['Weapon 1', 'Item:1:Tidebreaker, Pointed Maul']],
+        expectedDesktopGroups: [
+          'Weapon 1 | Anchor Drop | 3 | 2 | Minion Pact I',
+          'Weapon 1 Swap | Anchor Drop | 3 | 1 | -',
+        ],
+      },
+      {
+        id: 'tidebreaker-swap-first',
+        build: profile([anchorWithMinionPact('Weapon2')], [tidebreaker('Weapon2'), tidebreaker('Weapon')]).build,
+        expectedXmlSources: [['Weapon 1 Swap', 'Item:1:Tidebreaker, Pointed Maul']],
+        expectedDesktopGroups: [
+          'Weapon 1 Swap | Anchor Drop | 3 | 2 | Minion Pact I',
+          'Weapon 1 | Anchor Drop | 3 | 1 | -',
+        ],
+      },
+    ] as const;
+
+    const payloads: Array<{ id: string; set: 1 | 2; xml: string; expected: readonly string[] }> = [];
+    for (const c of cases) {
+      for (const set of [1, 2] as const) {
+        const candidate: Build = { ...c.build, activeWeaponSet: set };
+        for (const xml of [buildToPobXml(candidate), buildToPobXml(xmlToBuild(buildToPobXml(candidate)))]) {
+          for (const [slot, expectedSource] of c.expectedXmlSources) {
+            expect(xml).toContain(`source="${expectedSource}"`);
+            expect(xml).toContain(`slot="${slot}"`);
+          }
+        }
+        payloads.push({
+          id: c.id,
+          set,
+          xml: buildToPobXml(candidate),
+          expected: c.expectedDesktopGroups,
+        });
+      }
+    }
+
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+    const cacheDir = path.join(repoRoot, '.cache');
+    const luajitBin = process.env.LUAJIT_BIN || path.join(cacheDir, 'luajit-src/src/luajit');
+    const upstreamRepo = path.join(cacheDir, 'upstream-pob2');
+    const upstreamSrc = path.join(upstreamRepo, 'src');
+    if (!existsSync(luajitBin) || !existsSync(path.join(upstreamSrc, 'HeadlessWrapper.lua'))) {
+      return;
+    }
+
+    const luaScript = [
+      'function loadfile(p)',
+      '  local f, err = io.open(p, "r")',
+      '  if not f then return nil, err end',
+      '  local s = f:read("*a"); f:close()',
+      '  s = s:gsub("^#@[^\\r\\n]*", "--")',
+      '  return loadstring(s, "@" .. p)',
+      'end',
+      'function dofile(p)',
+      '  local fn, err = loadfile(p)',
+      '  if not fn then error(err) end',
+      '  return fn()',
+      'end',
+      'local origPrint = print',
+      'print = function() end',
+      'dofile("HeadlessWrapper.lua")',
+      'local input = io.read("*a")',
+      'for block in input:gmatch("<<<CASE:([^>]+)>>>\\n(.-)\\n<<<END>>>") do end',
+      'local pos = 1',
+      'while true do',
+      '  local s, e, tag = input:find("<<<CASE:([^>]+)>>>\\n", pos)',
+      '  if not s then break end',
+      '  local es, ee = input:find("\\n<<<END>>>", e + 1, true)',
+      '  if not es then error("Unterminated XML block for " .. tostring(tag)) end',
+      '  local xml = input:sub(e + 1, es - 1)',
+      '  pos = ee + 1',
+      '  loadBuildFromXML(xml, tag)',
+      '  runCallback("OnFrame")',
+      '  assert(not (__mainObject__ and __mainObject__.promptMsg), tostring(__mainObject__ and __mainObject__.promptMsg))',
+      '  io.write("CASE " .. tag .. "\\n")',
+      '  for _, g in ipairs(build.skillsTab.socketGroupList) do',
+      '    if g.source and g.source:match("^Item:") then',
+      '      local a, sup = g.gemList[1], g.gemList[2]',
+      '      io.write((g.slot or "") .. " | " .. (a and a.nameSpec or "") .. " | " .. tostring(a and a.level or "") .. " | " .. tostring(#g.gemList) .. " | " .. (sup and sup.nameSpec or "-") .. "\\n")',
+      '    end',
+      '  end',
+      '  io.write("ENDCASE\\n")',
+      'end',
+    ].join('\n');
+
+    const stdinText = payloads
+      .map((p) => `<<<CASE:${p.id}@set${p.set}>>>\n${p.xml}\n<<<END>>>`)
+      .join('\n');
+    const stdout = execFileSync(luajitBin, ['-e', luaScript], {
+      input: stdinText,
+      cwd: upstreamSrc,
+      env: {
+        ...process.env,
+        LUA_PATH: `${path.join(upstreamRepo, 'runtime/lua/?.lua')};${path.join(upstreamRepo, 'runtime/lua/?/init.lua')};${upstreamSrc}/?.lua;;`,
+        LUA_CPATH: `${path.join(cacheDir, 'clibs/?.so')};;`,
+      },
+      timeout: 35_000,
+      encoding: 'utf8',
+    });
+
+    for (const p of payloads) {
+      const marker = `CASE ${p.id}@set${p.set}\n`;
+      const start = stdout.indexOf(marker);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const bodyStart = start + marker.length;
+      const end = stdout.indexOf('\nENDCASE\n', bodyStart);
+      expect(end).toBeGreaterThanOrEqual(bodyStart);
+      const rows = stdout.slice(bodyStart, end).split('\n').filter(Boolean);
+      expect(rows).toEqual([...p.expected]);
     }
   });
 });
