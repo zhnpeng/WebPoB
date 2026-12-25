@@ -1089,6 +1089,10 @@ export interface CalcOffenceOutput {
   skillType: 'Attack' | 'Spell' | 'None';
   damageByType: Record<DamageType, DamageRange>;
   averageHit: number;
+  /** Average number of hits in a single attack/repeat burst (e.g. Eviscerate or dual-wield double hits). */
+  averageBurstHits?: number;
+  /** Average total damage dealt across a single attack/repeat burst. */
+  averageBurstDamage?: number;
   speed: number;
   critChance: number;
   /** Sheet / unconfirmed Critical Strike Chance % before Attack Accuracy confirmation (`critChance / hitChance`). */
@@ -1692,6 +1696,10 @@ export interface CalcAllySummary {
   igniteDps: number;
   poisonDps: number;
   averageHit: number;
+  /** Average number of hits in a single attack/repeat burst (e.g. Eviscerate or dual-wield double hits). */
+  averageBurstHits?: number;
+  /** Average total damage dealt across a single attack/repeat burst. */
+  averageBurstDamage?: number;
   speed: number;
   critChance: number;
   critMultiplier: number;

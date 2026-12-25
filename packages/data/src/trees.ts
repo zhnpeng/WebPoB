@@ -551,6 +551,47 @@ export function getSelectedPassiveVariantEffect(
   return node?.variantEffects?.find(effect => String(effect.id) === value);
 }
 
+/**
+ * Promote explicit multiple-choice option IDs (e.g. PoE 2 Path Seeker choices 12795 / 57253,
+ * which Desktop PoB2 & GGG character exports emit directly in `nodes` / `hashes` while WebPoB's
+ * compact tree stores them in `parent.variantEffects`) into `masteryEffects[parent.id]`.
+ * Explicit child option allocations take precedence over legacy `<VariantOverride>` entries (#2984).
+ */
+export function promoteExplicitPassiveVariantNodes(
+  tree: PassiveTreeData,
+  allocatedNodeIds: Iterable<number>,
+  rawCandidateNodeIds: Iterable<number>,
+  masteryEffects: Record<number, string> = {},
+  activeAscendancyId?: string,
+): Record<number, string> {
+  const allocatedSet = new Set(canonicalNodeIds(tree, allocatedNodeIds));
+  const rawSet = new Set<number>();
+  for (const rawId of rawCandidateNodeIds) {
+    if (Number.isFinite(rawId)) rawSet.add(rawId);
+  }
+  if (rawSet.size === 0) return { ...masteryEffects };
+  const matchesAscendancy = (ascendancyId?: string) =>
+    activeAscendancyId === undefined ||
+    !ascendancyId ||
+    normalizeAscendancyTreeKey(ascendancyId) === normalizeAscendancyTreeKey(activeAscendancyId);
+  const promoted = { ...masteryEffects };
+  for (const id of allocatedSet) {
+    const parent = tree.nodes[id];
+    if (!parent?.variantEffects?.length || !matchesAscendancy(parent.ascendancyId)) continue;
+    const matched = parent.variantEffects.filter(
+      effect => !tree.nodes[effect.id] && rawSet.has(effect.id),
+    );
+    if (matched.length === 1) {
+      promoted[parent.id] = String(matched[0]!.id);
+    } else if (matched.length > 1) {
+      const existing = promoted[parent.id];
+      const keepExisting = matched.find(effect => String(effect.id) === existing);
+      promoted[parent.id] = String((keepExisting ?? matched[0]!).id);
+    }
+  }
+  return promoted;
+}
+
 /** Restore legacy variant choices only when allocated dependants agree on one effect. */
 export function inferPassiveVariantEffects(
   tree: PassiveTreeData,

@@ -2,6 +2,20 @@ import type { Build, EquipmentSlotId, GameId, TreeSpec, WeaponSetId } from './ty
 
 export const ALL_WEAPON_SETS: readonly WeaponSetId[] = [1, 2, 3] as const;
 
+export const SHIELD_ITEM_TYPES = [
+  'Shield',
+  'Buckler',
+  'Targe',
+  'Crest Shield',
+  'Tower Shield',
+] as const;
+
+export type ShieldItemType = (typeof SHIELD_ITEM_TYPES)[number];
+
+export function isShieldItemType(type: string | null | undefined): boolean {
+  return Boolean(type && (SHIELD_ITEM_TYPES as readonly string[]).includes(type));
+}
+
 export const POE2_WEAPON_SET_3_SLOTS: readonly EquipmentSlotId[] = [
   'Weapon 1 Set 3',
   'Weapon 2 Set 3',
