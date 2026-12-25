@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { CalcOutput, GemDefinition, GemInstance, SpiritReservationEntry } from '@webpob/core';
-import { createSamplePoe2Build, getGemsForGame, setRegisteredGems } from '@webpob/data';
+import { createSamplePoe2Build, getGemsForGame, registerGemsData, setRegisteredGems, type CompactGemsPayload } from '@webpob/data';
 import { applyFallingThunderChargedToggle, applyGenericSpiritSkillToggle, applyGemSkillPart, applyRawConfigInput, applySpiritBuffToggle, buildSpiritSkillRows, getDemandedSpirit, localizeSkillPartLabel, martialArtistControls, resolveEffectiveSkillPart, showGemSkillPart, showGemStageCount, spiritAndChargeControls, spiritSkillStatus } from './combatControls';
 
 const gem: GemInstance = { instanceId: 'test', gemId: 'test', level: 20, quality: 0, enabled: true };
@@ -190,6 +191,82 @@ describe('spirit, charges and skill parts', () => {
     }
     expect(localizeSkillPartLabel(def, { index: 7, name: '' }, 'en')).toBe('#7');
     expect(localizeSkillPartLabel(def, { index: 7, name: 'Custom' }, 'zh-TW')).toBe('Custom');
+  });
+});
+
+describe('skill part labels', () => {
+  function activeSkills(game: 'poe1' | 'poe2') {
+    const original = getGemsForGame(game);
+    try {
+      const file = new URL(`../../public/data/${game}-gems.json`, import.meta.url);
+      const payload: CompactGemsPayload = JSON.parse(readFileSync(file, 'utf8'));
+      const skills = new Set(registerGemsData(game, payload));
+      // Pre-1.0 trees replace some skills with different parts under the same ID.
+      if (payload.pre1Gems?.length) {
+        for (const skill of getGemsForGame(game, '0_4')) skills.add(skill);
+      }
+      return [...skills].filter(skill => skill.category === 'active' && (skill.parts?.length ?? 0) > 1);
+    } finally {
+      setRegisteredGems(game, original);
+    }
+  }
+
+  const poe1 = activeSkills('poe1');
+  const poe2 = activeSkills('poe2');
+
+  it.each([
+    ['poe2_shockwavetotem', ['Slam', 'Jagged Ground Eruption'], ['猛击', '锯齿地面喷发'], ['猛擊', '鋸齒地面噴發']],
+    ['poe2_fallingthunder', ['Melee Slam', 'Projectiles (Power Charges)'], ['近战敲击', '闪电投射物 (吃暴击球)'], ['近戰敲擊', '閃電投射物 (吃暴擊球)']],
+    ['poe2_cracklingpalm', ['Crackling Palm', 'Bolt'], ['霹雳掌', '闪电箭'], ['閃光掌', '雷彈']],
+  ] as const)('localizes all parts of %s in order', (id, en, cn, tw) => {
+    const skill = poe2.find(candidate => candidate.id === id)!;
+    const labels = (locale: 'en' | 'zh-CN' | 'zh-TW') => skill.parts!.map(part => localizeSkillPartLabel(skill, part, locale));
+    expect(labels('en')).toEqual(en);
+    expect(labels('zh-CN')).toEqual(cn);
+    expect(labels('zh-TW')).toEqual(tw);
+  });
+
+  it.each([{ game: 'poe1', skills: poe1 }, { game: 'poe2', skills: poe2 }])(
+    'translates every $game part without merging distinct choices', ({ skills }) => {
+      expect(skills.length).toBeGreaterThan(0);
+      for (const skill of skills) {
+        const parts = skill.parts!;
+        if (skill.id !== 'poe2_fallingthunder') {
+          expect(parts.map(part => localizeSkillPartLabel(skill, part, 'en')), skill.id).toEqual(parts.map(part => part.name));
+        }
+        for (const locale of ['zh-CN', 'zh-TW'] as const) {
+          const seen = new Map<string, string>();
+          for (const part of parts) {
+            const context = [skill.id, part.name, locale].join(' / ');
+            const label = localizeSkillPartLabel(skill, part, locale).trim();
+            expect(label, context).toMatch(/[\u3400-\u9fff]/);
+            expect(label.replace(/\b(?:I|II|III|IV|V|VI|DPS)\b/g, ''), context).not.toMatch(/[A-Za-z]{2,}/);
+            if (seen.has(label)) expect(seen.get(label), context).toBe(part.name);
+            seen.set(label, part.name);
+          }
+        }
+      }
+    },
+  );
+
+  it.each([
+    ['Stage 2', '第 2 阶段', '第 2 階段'],
+    ['3 Stages', '3 层', '3 層'],
+    ['Maximum Stages', '最大层数', '最大層數'],
+    ['Release at 6 Stages', '6 层时释放', '6 層時釋放'],
+    ['4 Pulses', '4 次脉冲', '4 次脈衝'],
+    ['3 Seals', '3 个封印', '3 個封印'],
+    ['0 Blades', '0 把刀刃', '0 把刀刃'],
+    ['7 Arrows', '7 支箭矢', '7 支箭矢'],
+    ['First Form, 1 Projectile', '第一形态，1 个投射物', '第一型態，1 個投射物'],
+    ['Explosion (12 Projectiles)', '爆炸（12 个投射物）', '爆炸（12 個投射物）'],
+    ['Autopulse (Frozen & Shocked)', '自动脉冲（冰冻且感电）', '自動脈衝（冰凍且感電）'],
+    ['Explosion (Custom)', 'Explosion (Custom)', 'Explosion (Custom)'],
+  ])('formats %s', (name, cn, tw) => {
+    const part = { index: 1, name };
+    expect(localizeSkillPartLabel(def, part, 'en')).toBe(name);
+    expect(localizeSkillPartLabel(def, part, 'zh-CN')).toBe(cn);
+    expect(localizeSkillPartLabel(def, part, 'zh-TW')).toBe(tw);
   });
 });
 
