@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { parseItemText } from '@webpob/codec';
+import { decodePobCodeToXml, encodeBuildToPobCode, parseItemText, xmlToBuild } from '@webpob/codec';
 import {
+  createSamplePoe2Build,
   registerBaseItems,
   registerCraftMeta,
   registerItemMods,
@@ -1629,8 +1630,8 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
 
   /* ========================= Round 2 Crafting & Equipment Modifier Audit Regressions ========================= */
 
-  it('P0-1 & P2-2: preserves fractured, desecrated, crafted, bloodforged and forgemark provenance across plain parseItemText imports', () => {
-    const rawPob = [
+  function parseAuditRing() {
+    return parseItemText([
       'Rarity: RARE',
       'Audit Loop',
       'Gold Ring',
@@ -1642,10 +1643,42 @@ describe('PoE 2 1.0 crafting mechanism regressions (F01–F09, P1-1, P2-1)', () 
       '{crafted}+42 to maximum Runic Ward',
       '{fractured}{bloodforged}+1 to Level of all Wind Skill Gems',
       '{forgemark:ConquerorsReforgeMaraketh}{forgemarkside:S}Has an unrevealed Bloodmark',
-    ].join('\n');
+    ].join('\n'), 'audit-p0-1', 'poe2')!;
+  }
 
+  it.each(['plain', 'simulator'])('keeps the Maraketh Bloodmark suffix across repeated shares after %s import', (path) => {
+    const parsed = parseAuditRing();
+    const ring = path === 'plain' ? parsed : exportCraftingItemToCore(importCoreItemToCrafting(parsed, ctx));
+    let build = createSamplePoe2Build();
+    build.items[ring.id] = ring;
+    build.equipped['Ring 1'] = ring.id;
+    for (let pass = 1; pass <= 2; pass++) {
+      build = xmlToBuild(decodePobCodeToXml(encodeBuildToPobCode(build)));
+      const restored = build.items[build.equipped['Ring 1']!]!;
+      const imported = importCoreItemToCrafting(restored, ctx);
+      expect(imported.suffixes, `share ${pass}`).toContainEqual(expect.objectContaining({
+        side: 'S',
+        forgemark: expect.objectContaining({ markId: 'ConquerorsReforgeMaraketh', bloodforgedFaction: 'maraketh' }),
+      }));
+    }
+  });
+
+  it('imports Bloodforged and Forgemark metadata when the original text is unavailable', () => {
+    const parsed = parseAuditRing();
+    const imported = importCoreItemToCrafting({ ...parsed, rawText: undefined }, ctx);
+    expect(imported.suffixes.find(a => a.forgemark)).toMatchObject({
+      side: 'S', forgemark: { markId: 'ConquerorsReforgeMaraketh', bloodforgedFaction: 'maraketh' },
+    });
+    const custom = importCoreItemToCrafting({
+      ...parsed, rawText: undefined, explicits: ['+15 to Spirit'],
+      modLines: [{ line: '+15 to Spirit', bucket: 'explicit', bloodforged: true }],
+    }, ctx);
+    expect([...custom.prefixes, ...custom.suffixes][0]?.isBloodforged).toBe(true);
+  });
+
+  it('P0-1 & P2-2: preserves fractured, desecrated, crafted, bloodforged and forgemark provenance across plain parseItemText imports', () => {
     // Default parseItemText strips inline tags from item.explicits while preserving modLines & rawText
-    const parsed = parseItemText(rawPob, 'audit-p0-1', 'poe2')!;
+    const parsed = parseAuditRing();
     expect(parsed.explicits.every((l) => !/\{(?:fractured|desecrated|crafted|bloodforged|forgemark:)/i.test(l))).toBe(true);
 
     const imported = importCoreItemToCrafting(parsed, ctx);
