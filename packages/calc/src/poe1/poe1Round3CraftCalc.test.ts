@@ -888,6 +888,25 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
       expect(lowLifeDef.maxChaosHitTaken!).toBeLessThan(baselineDef.maxChaosHitTaken!);
     });
 
+    it('stacks untyped hit-only Mana before Life with global and Elemental rates only for hits', () => {
+      const baseMods = [
+        '+2000 to maximum Mana',
+        '10% of Damage is taken from Mana before Life',
+        '15% of Elemental Damage is taken from Mana before Life',
+      ].join('\n');
+      const line = '50% of Damage from Hits is taken from Mana before Life';
+      const base = calculateBuild(makeBaseBuild({ customMods: baseMods })).defence.mitigationBreakdown!;
+      const hits = calculateBuild(makeBaseBuild({ customMods: `${baseMods}\n${line}` })).defence.mitigationBreakdown!;
+
+      for (const type of ['Physical', 'Fire', 'Chaos']) {
+        const before = base.byType.find((row) => row.damageType === type)!;
+        const after = hits.byType.find((row) => row.damageType === type)!;
+        expect(after.maxHitTaken, type).toBeGreaterThan(before.maxHitTaken);
+        expect(after.dotEhp, type).toBe(before.dotEhp);
+      }
+      expect(hits.activeBuffers?.find((buffer) => buffer.id === 'mom')?.value).toContain('All 60% / Ele 75%');
+    });
+
     it('applies conditional added Cold/Fire damage against Chilled/Frozen and Burning enemies', () => {
       const coldMod = 'Adds 50 to 100 Cold Damage against Chilled or Frozen Enemies';
       const fireMod = '50 to 100 added Fire Damage against Burning Enemies';

@@ -285,6 +285,24 @@ describe('Round 3 PoE 2 isolated parser coverage (Prospero Coins, Bloodforged, A
 });
 
 describe('Round 3 PoE 2 live calculateBuild semantic deltas', () => {
+  it('applies untyped hit-only Mana before Life to all five hit types without increasing DoT EHP', () => {
+    const baseMods = '+2000 to maximum Mana\n+75% to all Elemental Resistances';
+    const line = '50% of Damage from Hits is taken from Mana before Life';
+    const base = calculateBuild(makePoe2Build({ customMods: baseMods })).defence.mitigationBreakdown!;
+    const hits = calculateBuild(makePoe2Build({ customMods: `${baseMods}\n${line}` })).defence.mitigationBreakdown!;
+
+    for (const type of ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos']) {
+      const before = base.byType.find((row) => row.damageType === type)!;
+      const after = hits.byType.find((row) => row.damageType === type)!;
+      // Max hits are rounded to whole points before comparison.
+      expect(Math.abs(after.maxHitTaken - before.maxHitTaken * 2), type).toBeLessThanOrEqual(1);
+      expect(after.dotEhp, type).toBe(before.dotEhp);
+    }
+    expect(hits.activeBuffers?.find((buffer) => buffer.id === 'mom')?.sources).toMatchObject([
+      { stat: 'HitDamageTakenFromManaBeforeLife', type: 'BASE', value: 50 },
+    ]);
+  });
+
   it("Varashta's Intuition increases Elemental max hits and EHP proportionally with Mana pool", () => {
     const rawInputs: BuildConfig['rawInputs'] = {
       enemyDamageType: 'Spell',

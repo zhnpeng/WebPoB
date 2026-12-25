@@ -427,6 +427,24 @@ describe('breakdownSourceLabel Issue #40 localization', () => {
   });
 });
 
+describe('Mana before Life breakdown values', () => {
+  it.each([
+    ['Cold 20% / Fire 30% · 1,200 (+ ES)', '冰霜 20% / 火焰 30% · 1,200 (+ 能量护盾)', '冰冷 20% / 火焰 30% · 1,200 (+ 能量護盾)'],
+    ['All 10% / Ele 25% · 850', '全部 10% / 元素 25% · 850', '全部 10% / 元素 25% · 850'],
+    ['Phys 5% / Light 12.5% / Chaos 20%', '物理 5% / 闪电 12.5% / 混沌 20%', '物理 5% / 閃電 12.5% / 混沌 20%'],
+  ])('localizes damage scopes in %s', (value, cn, tw) => {
+    expect(localizeBreakdownValue(value, 'en')).toBe(value);
+    expect(localizeBreakdownValue(value, 'zh-CN')).toBe(cn);
+    expect(localizeBreakdownValue(value, 'zh-TW')).toBe(tw);
+  });
+
+  it('only translates standalone damage scopes followed by percentages', () => {
+    expect(localizeBreakdownValue('Fire 100 / WildFire 20% / Light Radius', 'zh-CN')).toBe(
+      'Fire 100 / WildFire 20% / Light Radius',
+    );
+  });
+});
+
 describe('Composite modifier sources', () => {
   beforeAll(() => {
     registerUniques(JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-uniques.json'), 'utf8')));

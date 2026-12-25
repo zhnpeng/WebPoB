@@ -1780,6 +1780,11 @@ export function localizeBreakdownValue(value: number | string, locale: Locale): 
   }
   if (locale === 'en') return value;
   return value
+    .replace(/\b(?:All|Ele|Phys|Fire|Cold|Light|Chaos)(?=\s+\d+(?:\.\d+)?%)/g, (scope) => {
+      if (scope === 'All') return '全部';
+      const key = scope === 'Light' ? 'lightning' : scope.toLowerCase();
+      return uiText(locale, ...DAMAGE_TYPE_TAG_LABELS[key]!);
+    })
     .replace(/%\s*Life\)/g, uiText(locale, '% 生命)', '% Life)', '% 生命)'))
     .replace(/%\s*ES\)/g, uiText(locale, '% 能量护盾)', '% ES)', '% 能量護盾)'))
     .replace(/\(\+\s*ES\)/g, uiText(locale, '(+ 能量护盾)', '(+ ES)', '(+ 能量護盾)'))

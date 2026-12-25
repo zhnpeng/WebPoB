@@ -2468,6 +2468,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     Math.max(0, amount - halfLife) + Math.min(amount, halfLife) / Math.max(1e-12, lowLifeLossMult)
   ) / Math.max(1e-12, lifeLossMult);
   const manaPool = defence.manaUnreserved + esProtectingMana;
+  const hitOnlyMomPct = db.sum('BASE', 'HitDamageTakenFromManaBeforeLife');
   const eleMomPct = db.sum('BASE', 'ElementalDamageTakenFromManaBeforeLife');
   const eleHitMomPct = db.sum('BASE', 'ElementalHitDamageTakenFromManaBeforeLife');
   const dotMomPctByType = types.map((type, i) =>
@@ -2482,6 +2483,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     Math.min(
       100,
       dotMomPctByType[i]! +
+        hitOnlyMomPct +
         (i >= 1 && i <= 3 ? eleHitMomPct : 0) +
         db.sum('BASE', `${type}HitDamageTakenFromManaBeforeLife`),
     ),
@@ -3091,12 +3093,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     if (uniformMom) {
       momRateSummary = roundPct(momPctByType[0]!) + '%';
     } else {
+      const allHitMomPct = Math.min(100, momPct + hitOnlyMomPct);
       const eleUniform =
         momPctByType[1] === momPctByType[2] && momPctByType[2] === momPctByType[3];
       const parts: string[] = [];
-      if (momPct > 0 && momPctByType[0] === momPct && momPctByType[4] === momPct && eleUniform) {
-        parts.push(`All ${roundPct(momPct)}%`);
-        if (momPctByType[1]! !== momPct) parts.push(`Ele ${roundPct(momPctByType[1]!)}%`);
+      if (allHitMomPct > 0 && momPctByType[0] === allHitMomPct && momPctByType[4] === allHitMomPct && eleUniform) {
+        parts.push(`All ${roundPct(allHitMomPct)}%`);
+        if (momPctByType[1]! !== allHitMomPct) parts.push(`Ele ${roundPct(momPctByType[1]!)}%`);
       } else if (eleUniform && momPctByType[0] === 0 && momPctByType[4] === 0 && momPctByType[1]! > 0) {
         parts.push(`Ele ${roundPct(momPctByType[1]!)}%`);
       } else {
@@ -3107,9 +3110,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           Lightning: 'Light',
           Chaos: 'Chaos',
         };
-        if (momPct > 0) parts.push(`All ${roundPct(momPct)}%`);
+        if (allHitMomPct > 0) parts.push(`All ${roundPct(allHitMomPct)}%`);
         for (let i = 0; i < types.length; i++) {
-          if (momPctByType[i]! > 0 && momPctByType[i]! !== momPct) {
+          if (momPctByType[i]! > 0 && momPctByType[i]! !== allHitMomPct) {
             parts.push(`${shortNameMap[types[i]!]} ${roundPct(momPctByType[i]!)}%`);
           }
         }
@@ -3124,6 +3127,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       value: momRateSummary + ' · ' + formatPool(manaPool) + (eldritchBattery ? ' (+ ES)' : ''),
       sources: mitigationSources(db, [
         'DamageTakenFromManaBeforeLife',
+        'HitDamageTakenFromManaBeforeLife',
         'ElementalDamageTakenFromManaBeforeLife',
         'ElementalHitDamageTakenFromManaBeforeLife',
         'PhysicalDamageTakenFromManaBeforeLife',
