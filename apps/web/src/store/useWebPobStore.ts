@@ -2814,9 +2814,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         const nextStats = override.stats.map((s) => s.trim()).filter((s) => s.length > 0);
         if (nextStats.length === 0) return;
         const nextName = override.name?.trim() || undefined;
+        const nextConqueredBy = override.conqueredBy?.trim() || undefined;
         if (
           prevOverride &&
           prevOverride.name === nextName &&
+          prevOverride.conqueredBy === nextConqueredBy &&
           prevOverride.stats.length === nextStats.length &&
           prevOverride.stats.every((s, idx) => s === nextStats[idx])
         ) {
@@ -2826,6 +2828,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           ...cur.tree.nodeOverrides,
           [nodeId]: {
             ...(nextName ? { name: nextName } : {}),
+            ...(nextConqueredBy ? { conqueredBy: nextConqueredBy } : {}),
             stats: nextStats,
           },
         };

@@ -6700,18 +6700,18 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
             }
             await cdpClick(cdp, viewport, visible('[data-testid="open-conquered-notable-picker-btn"]'), 'Open PoE 2 conquered notable picker');
             await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-conquered-notable-modal"]'))`, 'PoE 2 conquered notable modal open', 10_000);
-            await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="poe2-conquered-option"]')).find(b => /焦土/.test(b.textContent || ''))`, 'Select Scorched Earth (焦土)');
+            await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="poe2-conquered-option"]')).find(b => /炽炎之地/.test(b.textContent || ''))`, 'Select Scorched Earth (炽炎之地)');
             await cdpClick(cdp, viewport, visible('[data-testid="poe2-conquered-apply-btn"]'), 'Apply Scorched Earth override');
             await waitForBrowser(
               cdp,
-              `(() => { const sel = document.querySelector('[data-testid="poe2-conquered-node-select"]'); return Boolean(sel && /焦土/.test(sel.selectedOptions?.[0]?.textContent || '') && document.documentElement.scrollWidth <= document.documentElement.clientWidth); })()`,
+              `(() => { const sel = document.querySelector('[data-testid="poe2-conquered-node-select"]'); return Boolean(sel && /炽炎之地/.test(sel.selectedOptions?.[0]?.textContent || '') && document.documentElement.scrollWidth <= document.documentElement.clientWidth); })()`,
               'Scorched Earth applied cleanly in conquered notable modal',
               10_000,
             );
             await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
             await sleep(200);
           }
-          evidence.poe2HeroicTragedyConquered = { socket: 38615, notable: 16820, applied: '焦土' };
+          evidence.poe2HeroicTragedyConquered = { socket: 38615, notable: 16820, applied: '炽炎之地' };
         }
 
         // Part D (R4): Desktop overflowing tooltip must be interactively wheel-scrollable to reveal bottom lines

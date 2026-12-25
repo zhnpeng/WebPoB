@@ -820,8 +820,8 @@ export interface TreeSpec {
   attributeOverrides?: Record<number, 'str' | 'dex' | 'int'>;
   /** PoE 1: Synthetic cluster jewel subgraph passive node IDs (`>= 65536`). */
   clusterNodeIds?: number[];
-  /** PoE 1: Tattoo / Runegraft passive node overrides (`<Overrides><Override nodeId="..." dn="...">`). */
-  nodeOverrides?: Record<number, { name?: string; stats: string[] }>;
+  /** Passive node overrides (`<Overrides><Override nodeId="..." dn="..." conqueredBy="...">`). */
+  nodeOverrides?: Record<number, { name?: string; stats: string[]; conqueredBy?: string }>;
   /** PoE 1: Optional per-spec Bloodline / Secondary Ascendancy key (e.g. `bloodline_aul`). */
   secondaryAscendancyId?: string;
   /** Optional ordered primary passive allocation sequence (shared + PoE 2 WS1/WS2/WS3 + PoE 1 cluster nodes, excluding start/ascendancy nodes). */
