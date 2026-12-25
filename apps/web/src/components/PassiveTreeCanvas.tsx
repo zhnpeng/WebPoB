@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import treeSky from '../assets/tree-sky.webp';
 import { getPoe2WeaponSetTokens, POE2_WEAPON_SET_PALETTE } from '../utils/poe2/weaponSetPalette';
 
 const ALLOCATION_ORDER_COLORS = {
@@ -600,7 +601,7 @@ export function PassiveTreeCanvas() {
   const drawFrameRef = useRef<number | null>(null);
   const drawCanvasRef = useRef<((camera: TreeCameraState, fullQuality?: boolean) => void) | null>(null);
   const viewportRef = useRef<DOMRect | null>(null);
-  const backdropRef = useRef<{ width: number; height: number; gradient: CanvasGradient } | null>(null);
+  const backdropRef = useRef<HTMLImageElement | null>(null);
   const choiceOpenRef = useRef(false);
   useLayoutEffect(() => {
     choiceOpenRef.current = choiceModalNodeId !== null;
@@ -659,6 +660,21 @@ export function PassiveTreeCanvas() {
     };
     drawFrameRef.current = requestAnimationFrame(frame);
   }, [cancelCameraAnimation, updateCamera]);
+
+  // Load starry backdrop once per mount, with pure #0b0e14 fallback if unavailable.
+  useEffect(() => {
+    if (typeof Image === 'undefined') return;
+    const image = new Image();
+    image.onload = () => {
+      backdropRef.current = image;
+      scheduleCanvasDraw();
+    };
+    image.src = treeSky;
+    return () => {
+      image.onload = null;
+      backdropRef.current = null;
+    };
+  }, [scheduleCanvasDraw]);
 
   const settleCamera = useCallback((next: TreeCameraState) => {
     cancelCameraAnimation();
@@ -2277,16 +2293,26 @@ export function PassiveTreeCanvas() {
       if (!ctx) return;
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (backdropRef.current?.width !== width || backdropRef.current.height !== height) {
-        const gradient = ctx.createRadialGradient(
-          width / 2, height / 2, 30, width / 2, height / 2, Math.max(width, height) * 0.78,
+      const sky = backdropRef.current;
+      if (sky && sky.naturalWidth > 0 && sky.naturalHeight > 0) {
+        const scale = Math.max(targetW / sky.naturalWidth, targetH / sky.naturalHeight);
+        const w = targetW / scale;
+        const h = targetH / scale;
+        ctx.drawImage(
+          sky,
+          (sky.naturalWidth - w) / 2,
+          (sky.naturalHeight - h) / 2,
+          w,
+          h,
+          0,
+          0,
+          targetW / dpr,
+          targetH / dpr,
         );
-        gradient.addColorStop(0, '#131826');
-        gradient.addColorStop(1, '#080a0f');
-        backdropRef.current = { width, height, gradient };
+      } else {
+        ctx.fillStyle = '#0b0e14';
+        ctx.fillRect(0, 0, targetW / dpr, targetH / dpr);
       }
-      ctx.fillStyle = backdropRef.current.gradient;
-      ctx.fillRect(0, 0, targetW / dpr, targetH / dpr);
 
       const bounds = computeViewportCullBounds(camera, width, height);
       const { minX: viewMinX, maxX: viewMaxX, minY: viewMinY, maxY: viewMaxY } = bounds;
@@ -2432,7 +2458,7 @@ export function PassiveTreeCanvas() {
         ctx.stroke();
       };
       const { inactiveMainChunks, inactiveAsc, activeBatches } = edgeBatches;
-      ctx.strokeStyle = '#252c40';
+      ctx.strokeStyle = '#2c3549';
       ctx.lineWidth = baseLineWidth;
       for (const chunk of inactiveMainChunks) {
         if (chunk.maxX < viewMinX || chunk.minX > viewMaxX || chunk.maxY < viewMinY || chunk.minY > viewMaxY) continue;
@@ -2446,12 +2472,16 @@ export function PassiveTreeCanvas() {
       }
 
       ctx.lineWidth = activeLineWidth;
+      ctx.save();
+      if (!interacting) ctx.shadowBlur = 5 * dpr;
       for (const batch of activeBatches) {
         ctx.strokeStyle = batch.strokeStyle;
+        if (!interacting) ctx.shadowColor = batch.dashPattern ? 'transparent' : batch.strokeStyle;
         ctx.setLineDash(batch.dashPattern?.map(px => px * invZoom) ?? []);
         if (batch.path !== null) ctx.stroke(batch.path);
         else strokeIndices(batch.edgeIndices);
       }
+      ctx.restore();
       if (!interacting && previewEdges.length) {
         ctx.strokeStyle = '#fbbf24';
         ctx.setLineDash([7 * invZoom, 5 * invZoom]);
@@ -2806,7 +2836,7 @@ export function PassiveTreeCanvas() {
                   : node.kind === 'notable'
                     ? '#5c4119'
                     : '#3e3018';
-            ctx.strokeStyle = isMasteryChosen ? '#38bdf8' : node.ascendancyId ? '#fcd34d' : '#f3cc82';
+            ctx.strokeStyle = isMasteryChosen ? '#38bdf8' : node.ascendancyId ? '#ffe2a3' : '#b99156';
             ctx.lineWidth = Math.max(isOfficialFull ? 10 : 2.5, (node.ascendancyId ? 2.8 : 2.2) * invZoom);
           } else if (setColors) {
             ctx.fillStyle = activeSet ? setColors.vectorFill : setColors.inactiveVectorFill;
@@ -2828,9 +2858,9 @@ export function PassiveTreeCanvas() {
                       ? '#1a2033'
                       : '#111520';
             ctx.strokeStyle = isHovered
-              ? '#f3cc82'
+              ? '#ffe2a3'
               : node.kind === 'keystone'
-                ? '#a3773c'
+                ? '#b99156'
                 : node.kind === 'notable'
                   ? '#5c6687'
                   : node.kind === 'jewel'
@@ -2875,10 +2905,24 @@ export function PassiveTreeCanvas() {
             ctx.closePath();
             ctx.fillStyle = isCluster ? '#fbbf24' : '#34d399';
             ctx.fill();
+          } else if (node.kind === 'start' && isShared) {
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, r * 1.34, 0, Math.PI * 2);
+            ctx.strokeStyle = '#b99156';
+            ctx.lineWidth = invZoom;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(node.x, node.y - r * 0.72);
+            ctx.lineTo(node.x + r * 0.48, node.y);
+            ctx.lineTo(node.x, node.y + r * 0.72);
+            ctx.lineTo(node.x - r * 0.48, node.y);
+            ctx.closePath();
+            ctx.fillStyle = '#ffe2a3';
+            ctx.fill();
           } else if (node.kind === 'notable' || node.kind === 'start') {
             ctx.beginPath();
             ctx.arc(node.x, node.y, r * 0.38, 0, Math.PI * 2);
-            ctx.fillStyle = isShared ? '#f3cc82' : setColors?.stroke ?? '#4a5575';
+            ctx.fillStyle = isShared ? '#ffe2a3' : setColors?.stroke ?? '#4a5575';
             ctx.fill();
           }
         }
@@ -2952,7 +2996,7 @@ export function PassiveTreeCanvas() {
           pendingLabels.push({
             text: timelessAnn ? formatTimelessNodeTitle(node.name, timelessAnn, locale) : localizeText(node.name, locale),
             x: node.x,
-            y: node.y + labelRadius + 4 * invZoom,
+            y: node.y + labelRadius * (node.kind === 'start' && isShared ? 1.34 : 1) + 4 * invZoom,
             font: `${node.kind === 'keystone' || node.kind === 'start' ? '700' : '600'} ${fontPx}px sans-serif`,
             fillStyle:
               isShared || isSet1 || isSet2 || isSet3 || isHovered || isSearchHit || isJumpHighlighted
@@ -3758,7 +3802,7 @@ export function PassiveTreeCanvas() {
   const canvasCursorClass = hoveredNodeId !== null || hoveredClusterNode !== null ? 'cursor-pointer' : 'cursor-default';
 
   return (
-    <div ref={containerRef} className="relative flex-1 w-full h-full overflow-hidden select-none">
+    <div ref={containerRef} className="pob-tree relative flex-1 w-full h-full overflow-hidden select-none">
       {workshopSocket !== null && build.game === 'poe2' && <Suspense fallback={null}><Poe2Workshop socketNodeId={workshopSocket || undefined} onClose={closeWorkshop} onOpenPicker={nodeId => { setWorkshopSocket(null); setJewelModalNodeId(nodeId); }} /></Suspense>}
       {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
       {tattooOpen && build.game === 'poe1' && <Suspense fallback={null}><TattooNodeModal onClose={closeTattoo} /></Suspense>}
@@ -3791,12 +3835,13 @@ export function PassiveTreeCanvas() {
 
       {/* Mobile & Compact Tablet Top Overlay (< xl) */}
       <div data-testid="mobile-tree-top-overlay" className="flex xl:hidden flex-col gap-1.5 absolute top-2 left-2 right-2 z-20 pointer-events-none">
-        <div className="flex items-center gap-1.5 pointer-events-auto">
+        <div className="pob-tree-search flex items-center gap-1.5 pointer-events-auto">
           <div className="relative flex-1 min-w-0">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="pob-search-icon w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               data-testid="mobile-tree-search-input"
+              aria-label={t(locale, 'tree.searchMobilePlaceholder')}
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -4110,12 +4155,13 @@ export function PassiveTreeCanvas() {
       {/* Desktop Top Overlay Controls (xl+) */}
       <div data-testid="tree-top-bar" style={toolsMenuOpen ? { zIndex: 40 } : undefined} className="hidden xl:flex absolute top-2.5 left-2.5 right-2.5 z-20 items-center justify-between gap-1.5 flex-nowrap pointer-events-none max-h-10">
         {/* Bilingual Search with Jump-to-Match */}
-        <div className="flex items-center gap-1.5 min-w-0 shrink pointer-events-auto">
+        <div className="pob-tree-search flex items-center gap-1.5 min-w-0 shrink pointer-events-auto">
           <div className="relative shrink-0">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="pob-search-icon w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               data-testid="tree-search-input"
+              aria-label={t(locale, 'tree.searchPlaceholder')}
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -4198,7 +4244,7 @@ export function PassiveTreeCanvas() {
             />
           )}
         </div>
-        <div className="flex items-center gap-1 shrink-0 pointer-events-auto">
+        <div className="pob-tree-tools flex items-center gap-1 p-0.5 border shrink-0 pointer-events-auto">
           {ascendancyCenter && (
             <button
               type="button"
@@ -4374,7 +4420,7 @@ export function PassiveTreeCanvas() {
         </div>
       </div>
 
-      <div data-testid="tree-camera-controls" className={`hidden md:flex flex-col gap-1 absolute bottom-14 z-10 pointer-events-auto transition-[right] duration-150 rounded-lg bg-[#0e121c]/90 border border-[#2a3147] p-1 shadow-xl ${getTreeCameraControlsRightClass(activeRightDrawer)}`}>
+      <div data-testid="tree-camera-controls" className={`pob-tree-dock hidden md:flex flex-col gap-1 absolute bottom-14 z-10 pointer-events-auto transition-[right] duration-150 border p-1 ${getTreeCameraControlsRightClass(activeRightDrawer)}`}>
         <button type="button" onClick={() => zoomAtCenter(1.25)} title={t(locale, 'tree.zoomIn')} aria-label={t(locale, 'tree.zoomIn')} className={cameraButtonClass}><ZoomIn className="w-4 h-4" /></button>
         <button type="button" onClick={() => zoomAtCenter(0.8)} title={t(locale, 'tree.zoomOut')} aria-label={t(locale, 'tree.zoomOut')} className={cameraButtonClass}><ZoomOut className="w-4 h-4" /></button>
         <div className="border-t border-[#2a3147]" />
@@ -4389,7 +4435,7 @@ export function PassiveTreeCanvas() {
       </div>
 
       {treeCompareEnabled ? <>
-      <div data-testid="tree-spec-bar" className="absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 rounded-md bg-[#0e121c]/95 border border-[#2a3147] px-2 py-1.5 shadow-xl text-xs md:max-w-[600px]">
+      <div data-testid="tree-spec-bar" className="pob-tree-dock absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 border px-2 py-1.5 text-xs md:max-w-[600px]">
         <select data-testid="tree-spec-select" value={activeTreeSpecIdx} onChange={e => switchTreeSpec(Number(e.target.value))} className="pob-input rounded px-1 py-0.5 min-w-0 flex-1 md:max-w-[160px]" aria-label={uiText(locale, '天赋方案', 'Tree Spec')}>
           {treeSpecs.map((spec, idx) => <option key={idx} value={idx}>{formatTreeSpecTitle(spec.title, locale)}</option>)}
         </select>
@@ -4407,7 +4453,7 @@ export function PassiveTreeCanvas() {
 
       </> : <>
       {/* Bottom-Right Multi-Spec Tree Switcher & Visual Diff Bar */}
-      <div data-testid="tree-spec-bar" className="absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 rounded-md bg-[#0e121c]/92 border border-[#2a3147] px-2 md:px-2.5 py-1.5 shadow-xl text-xs">
+      <div data-testid="tree-spec-bar" className="pob-tree-dock absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 border px-2 md:px-2.5 py-1.5 text-xs">
         <span className="hidden sm:inline text-[10px] uppercase tracking-wider text-zinc-400 font-semibold shrink-0">
           {uiText(locale, '天赋方案', 'Spec')}
         </span>

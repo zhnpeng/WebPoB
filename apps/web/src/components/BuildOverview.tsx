@@ -1,5 +1,23 @@
-import { useMemo } from "react";
-import { Download } from "lucide-react";
+import { useEffect, useMemo, useRef } from "react";
+import {
+  Activity,
+  ArrowUpRight,
+  ChevronRight,
+  CircleCheck,
+  CircleHelp,
+  Compass,
+  Download,
+  Droplets,
+  Gem,
+  GitCompare,
+  Heart,
+  Layers,
+  Shield,
+  ShieldHalf,
+  Shirt,
+  Sparkles,
+  Swords,
+} from "lucide-react";
 import { analyzeBuildDiagnostics } from "@webpob/calc/diagnostics";
 import {
   findGemByName,
@@ -11,7 +29,14 @@ import {
   getTreeForGame,
 } from "@webpob/data";
 import { getSlotLabel, localizeText, t, uiText } from "@webpob/i18n";
-import type { EquipmentSlotId, GameId, GemInstance, ItemRarity, Locale } from "@webpob/core";
+import type { Build, EquipmentSlotId, GameId, GemInstance, ItemRarity, Locale } from "@webpob/core";
+import {
+  getCachedArtImage,
+  getCachedCircularMedallionCanvas,
+  loadAscendancyArtManifest,
+  resolvePoe1SpriteRect,
+  resolvePoe2PortraitFile,
+} from "../utils/ascendancyArt";
 import { useWebPobStore } from "../store/useWebPobStore";
 import {
   formatDefaultBuildName,
@@ -24,20 +49,65 @@ import {
   formatMetric,
   metricLabel,
   metricValue,
-  type InspectorMetric,
 } from "../utils/buildExperience";
 import { resolveLocalizedItemDisplay } from "../utils/itemDisplayName";
 import { localizePoe2SpectreSkillName, resolveDisplayedPoe2SpectreSkillIndex } from "../utils/poe2/poe2SpectrePicker";
 import { useBuildInspector } from "./BuildInspector";
-import { GemIcon } from './GemIcon';
-import { ItemIcon } from './ItemIcon';
+import { GemIcon } from "./GemIcon";
+import { ItemIcon } from "./ItemIcon";
 
 const RARITY_TEXT: Record<ItemRarity, string> = {
-  NORMAL: 'text-zinc-200',
-  MAGIC: 'text-blue-300',
-  RARE: 'text-yellow-200',
-  UNIQUE: 'text-orange-400',
+  NORMAL: "text-zinc-200",
+  MAGIC: "text-blue-300",
+  RARE: "text-yellow-200",
+  UNIQUE: "text-orange-400",
 };
+
+const METRIC_STYLE = {
+  dps: { icon: Swords, tone: "text-[var(--pob-gold)]" },
+  life: { icon: Heart, tone: "text-rose-300" },
+  energyShield: { icon: Shield, tone: "text-cyan-300" },
+  ehp: { icon: Activity, tone: "text-emerald-300" },
+  mana: { icon: Droplets, tone: "text-blue-300" },
+  spirit: { icon: Sparkles, tone: "text-violet-300" },
+  armour: { icon: ShieldHalf, tone: "text-slate-300" },
+} as const;
+
+function CharacterPortrait({ game, classId, ascendancyId }: Pick<Build, "game" | "classId" | "ascendancyId">) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const target = canvas.current;
+    const context = target?.getContext("2d");
+    if (!target || !context) return;
+    let active = true;
+    context.clearRect(0, 0, target.width, target.height);
+    void loadAscendancyArtManifest().then((manifest) => {
+      if (!active || !manifest) return;
+      const sprite = game === "poe1" ? resolvePoe1SpriteRect(manifest, ascendancyId) : null;
+      const file = game === "poe2"
+        ? resolvePoe2PortraitFile(manifest, ascendancyId, classId)
+        : sprite && manifest.poe1.sheet;
+      if (!file) return;
+      const draw = () => {
+        if (!active) return;
+        const image = getCachedArtImage(`/data/${file}`, draw);
+        if (!image) return;
+        const portrait = getCachedCircularMedallionCanvas(image, target.width, sprite ?? undefined);
+        if (portrait) context.drawImage(portrait, 0, 0);
+      };
+      draw();
+    });
+    return () => { active = false; };
+  }, [game, classId, ascendancyId]);
+
+  return (
+    <div aria-hidden="true" className="pob-overview-medallion relative grid size-16 shrink-0 place-items-center rounded-full text-[var(--pob-gold)] sm:size-20">
+      <Compass size={30} strokeWidth={1.2} />
+      <canvas ref={canvas} width={192} height={192} className="absolute inset-0 size-full rounded-full brightness-125" />
+      <span className="absolute -bottom-1 size-2 rotate-45 border border-[var(--lit)] bg-[var(--accent)]" />
+    </div>
+  );
+}
 
 export function overviewMinionLabels(
   gem: Pick<GemInstance, "skillMinion" | "skillMinionSkill">,
@@ -120,140 +190,173 @@ export function BuildOverview() {
     (group) => group.id === build.mainSkillGroupId,
   );
   const main = mainIdx >= 0 ? build.skills[mainIdx] : undefined;
-  const metrics: InspectorMetric[] = [
+  const metrics: Array<keyof typeof METRIC_STYLE> = [
     "dps",
     "life",
     "energyShield",
     "ehp",
     "mana",
-    ...(build.game === "poe2" ? ["spirit" as const] : ["armour" as const]),
+    build.game === "poe2" ? "spirit" : "armour",
   ];
+  const matched =
+    tree.isOfficialFull &&
+    tree.version.replace(/[.-]/g, "_") === build.tree.treeVersion.replace(/[.-]/g, "_");
+  const equipped = Object.entries(build.equipped).flatMap(([slot, id]) => {
+    const item = id && build.items[id];
+    return item ? [{ slot, item }] : [];
+  });
+  const inspectLabel = uiText(locale, "查看来源", "Inspect sources", "查看來源");
+
   return (
-    <div data-testid="build-overview" className="experience-page space-y-5">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs text-zinc-400">
-            {t(locale, build.game === "poe1" ? "game.poe1" : "game.poe2")} ·{" "}
-            {uiText(locale, "构筑总览", "Build overview", "流派總覽")}
-          </p>
-          <h1 className="text-xl text-amber-200 font-bold break-words">
-            {formatDefaultBuildName(build.name, build.classId, build.game, locale)}
-          </h1>
-          <p className="text-sm text-zinc-300">
-            Lv.{build.level} ·{" "}
-            {ascendancy
-              ? localizeText(ascendancy.name, locale)
-              : character
-                ? localizeText(character.name, locale)
-                : build.classId}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            data-testid="overview-import-btn"
-            className="experience-button text-amber-200"
-            onClick={openImportTab}
+    <div data-testid="build-overview" className="experience-page @container mx-auto max-w-[1600px] space-y-4">
+      <header className="pob-overview-hero">
+        <div className="relative flex flex-col gap-4 p-4 sm:p-6 @3xl:flex-row @3xl:items-center @3xl:justify-between">
+          <svg
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 right-0 h-80 -translate-y-1/2 text-[var(--pob-gold)] opacity-[0.13]"
+            viewBox="0 0 400 400"
+            fill="none"
+            stroke="currentColor"
           >
-            <Download className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            {uiText(locale, "导入 PoB / poe.ninja", "Import PoB / poe.ninja", "匯入 PoB / poe.ninja")}
-          </button>
-          <button
-            type="button"
-            className="experience-button"
-            onClick={() => setActiveTab("compare")}
-          >
-            {uiText(locale, "对比参考构筑", "Compare reference", "對比參考流派")}
-          </button>
+            <circle cx="200" cy="200" r="186" />
+            <circle cx="200" cy="200" r="176" strokeWidth="6" strokeDasharray="1 6" />
+            <circle cx="200" cy="200" r="132" />
+            <path d="M200 14 386 200 200 386 14 200Z M68 68H332V332H68Z" />
+          </svg>
+          <div className="relative flex min-w-0 items-center gap-4 pl-1 sm:gap-5">
+            <CharacterPortrait game={build.game} classId={build.classId} ascendancyId={build.ascendancyId} />
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium tracking-widest text-[var(--pob-gold)]">
+                {t(locale, build.game === "poe1" ? "game.poe1" : "game.poe2")} ·{" "}
+                {uiText(locale, "构筑总览", "Build overview", "流派總覽")}
+              </p>
+              <h1 className="my-1 text-xl leading-tight font-semibold text-[var(--lit)] break-words sm:text-2xl">
+                {formatDefaultBuildName(build.name, build.classId, build.game, locale)}
+              </h1>
+              <p className="text-sm text-zinc-300">
+                <span className="font-medium text-[var(--pob-gold)] tabular-nums">Lv.{build.level}</span> ·{" "}
+                {ascendancy
+                  ? localizeText(ascendancy.name, locale)
+                  : character
+                    ? localizeText(character.name, locale)
+                    : build.classId}
+                {secondary && (
+                  <span className="text-xs">
+                    {" "}· {uiText(locale, "次级升华", "Secondary ascendancy", "次級昇華")}:{" "}
+                    {locale === "zh-TW" ? secondary.nameZhTw : localizeText(secondary.name, locale)}
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="relative flex flex-wrap gap-2 @3xl:shrink-0">
+            <button
+              type="button"
+              data-testid="overview-import-btn"
+              className="pob-primary inline-flex min-h-9 flex-auto items-center justify-center gap-1.5 px-3.5 py-2 text-xs cursor-pointer"
+              onClick={openImportTab}
+            >
+              <Download size={14} aria-hidden="true" />
+              {uiText(locale, "导入 PoB / poe.ninja", "Import PoB / poe.ninja", "匯入 PoB / poe.ninja")}
+            </button>
+            <button
+              type="button"
+              className="experience-button flex-auto"
+              onClick={() => setActiveTab("compare")}
+            >
+              <GitCompare size={14} aria-hidden="true" />
+              {uiText(locale, "对比参考构筑", "Compare reference", "對比參考流派")}
+            </button>
+          </div>
         </div>
-      </header>
-      <p
-        className="text-xs text-zinc-400 break-words"
-        data-testid="overview-version"
-      >
-        {uiText(locale, "请求天赋版本", "Requested tree", "請求天賦版本")}:{" "}
-        {build.tree.treeVersion || "—"} ·{" "}
-        {uiText(locale, "已解析版本", "Resolved tree", "已解析版本")}:{" "}
-        {tree.version} ·{" "}
-        {tree.isOfficialFull &&
-        tree.version.replace(/[.-]/g, "_") ===
-          build.tree.treeVersion.replace(/[.-]/g, "_")
-          ? uiText(locale, "版本匹配", "Version matched")
-          : uiText(
-              locale,
-              "数据或版本待核对",
-              "Data or version needs review",
-              "資料或版本待核對",
-            )}{" "}
-        · WebPoB {__APP_VERSION__}
-      </p>
-      {secondary && (
-        <p className="text-xs text-zinc-300">
-          {uiText(locale, "次级升华", "Secondary ascendancy", "次級昇華")}:{" "}
-          {locale === "zh-TW"
-            ? secondary.nameZhTw
-            : localizeText(secondary.name, locale)}
+        <p
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/5 bg-black/20 px-4 py-2 text-[11px] text-[var(--pob-muted)] sm:px-6"
+          data-testid="overview-version"
+        >
+          <span>
+            {uiText(locale, "请求天赋版本", "Requested tree", "請求天賦版本")}: {build.tree.treeVersion || "—"}
+          </span>
+          <span>
+            {uiText(locale, "已解析版本", "Resolved tree", "已解析版本")}: {tree.version}
+          </span>
+          {matched ? (
+            <span className="inline-flex items-center gap-1 text-emerald-300">
+              <CircleCheck size={13} aria-hidden="true" />
+              {uiText(locale, "版本匹配", "Version matched")}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-amber-200">
+              <CircleHelp size={13} aria-hidden="true" />
+              {uiText(locale, "数据或版本待核对", "Data or version needs review", "資料或版本待核對")}
+            </span>
+          )}
+          <span className="ml-auto tabular-nums">WebPoB {__APP_VERSION__}</span>
         </p>
-      )}
-      <p className="text-xs text-zinc-400" role="status">
-        {ready
-          ? uiText(
-              locale,
-              "当前配置估算；请结合来源和未支持机制核对。",
-              "Estimates for the current configuration; review sources and unsupported mechanics.",
-              "目前配置估算；請結合來源與未支援機制核對。",
-            )
-          : uiText(
-              locale,
-              "正在加载数据或计算当前构筑…",
-              "Loading data or calculating the current build…",
-              "正在載入資料或計算目前流派…",
-            )}
-      </p>
-      <section
-        aria-label={uiText(locale, "核心指标", "Key metrics", "核心指標")}
-        className="grid grid-cols-2 xl:grid-cols-3 gap-3"
-      >
-        {metrics.map((metric) => (
-          <button
-            key={metric}
-            type="button"
-            data-testid={`overview-metric-${metric}`}
-            className="pob-panel rounded-lg p-4 text-left hover:border-amber-400/60"
-            onClick={() => inspect(metric)}
-          >
-            <span className="text-xs text-zinc-400">
-              {metricLabel(metric, locale)}
-            </span>
-            <strong className="block mt-2 text-xl font-mono text-amber-200">
-              {ready ? formatMetric(metricValue(calc, metric)) : "—"}
-            </strong>
-            <span className="text-[10px] text-zinc-500">
-              {uiText(locale, "查看来源", "Inspect sources", "查看來源")}
-            </span>
-          </button>
-        ))}
+      </header>
+
+      <section aria-label={uiText(locale, "核心指标", "Key metrics", "核心指標")}>
+        <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-3 @min-[62rem]:grid-cols-6">
+          {metrics.map((metric) => {
+            const { icon: Icon, tone } = METRIC_STYLE[metric];
+            const value = ready ? formatMetric(metricValue(calc, metric)) : "—";
+            return (
+              <button
+                key={metric}
+                type="button"
+                data-testid={`overview-metric-${metric}`}
+                title={inspectLabel}
+                className="pob-panel pob-overview-metric group flex min-w-0 cursor-pointer flex-col justify-between gap-2 p-3.5 text-left"
+                onClick={() => inspect(metric)}
+              >
+                <span className="flex w-full items-center gap-1.5 text-xs text-[var(--pob-muted)]">
+                  <Icon size={15} className={`shrink-0 ${tone}`} aria-hidden="true" />
+                  <span className="truncate">{metricLabel(metric, locale)}</span>
+                  <ArrowUpRight size={13} className="ml-auto shrink-0 text-slate-500 group-hover:text-[var(--pob-gold)]" aria-hidden="true" />
+                </span>
+                <strong className={`block max-w-full font-semibold tabular-nums ${value.length > 11 ? "text-base" : "text-xl"}`}>
+                  {value}
+                </strong>
+                <span className="text-[10px] text-zinc-500">{inspectLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-2 text-xs text-[var(--pob-muted)]" role="status">
+          {ready
+            ? uiText(
+                locale,
+                "当前配置估算；请结合来源和未支持机制核对。",
+                "Estimates for the current configuration; review sources and unsupported mechanics.",
+                "目前配置估算；請結合來源與未支援機制核對。",
+              )
+            : uiText(
+                locale,
+                "正在加载数据或计算当前构筑…",
+                "Loading data or calculating the current build…",
+                "正在載入資料或計算目前流派…",
+              )}
+        </p>
       </section>
-      <div className="grid lg:grid-cols-2 gap-4">
-        <section className="pob-panel rounded-lg p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-amber-200">
-            {uiText(
-              locale,
-              "主技能与链接",
-              "Main skill and links",
-              "主技能與連結",
-            )}
+
+      <div className="grid gap-4 lg:grid-cols-2 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <section className="pob-panel min-w-0 space-y-3 p-4">
+          <h2 className="flex items-center gap-2 border-b border-[var(--pob-line)] pb-2.5 text-sm font-semibold text-[var(--lit)]">
+            <Gem size={15} className="text-[var(--pob-gold)]" aria-hidden="true" />
+            {uiText(locale, "主技能与链接", "Main skill and links", "主技能與連結")}
           </h2>
           <button
             type="button"
-            className="experience-button"
+            className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-[var(--hair)] bg-[var(--glaze)] px-3 py-2 text-left text-xs font-medium text-[var(--pob-gold)] hover:bg-[var(--fade)] transition-colors"
             onClick={() => setActiveTab("skills")}
           >
-            {main
-              ? formatSkillGroupLabel(main.label, mainIdx + 1, locale, { game: build.game, group: main })
-              : uiText(locale, "选择主技能", "Select main skill", "選擇主技能")}
+            <span className="min-w-0 truncate">
+              {main
+                ? formatSkillGroupLabel(main.label, mainIdx + 1, locale, { game: build.game, group: main })
+                : uiText(locale, "选择主技能", "Select main skill", "選擇主技能")}
+            </span>
+            <ChevronRight size={15} className="shrink-0" aria-hidden="true" />
           </button>
-          <ul className="space-y-2">
+          <ul className="divide-y divide-[var(--pob-line)]/70">
             {main?.gems.map((gem) => {
               const definition = getGemById(build.game, gem.gemId);
               const fallbackName =
@@ -265,7 +368,7 @@ export function BuildOverview() {
               return (
                 <li
                   key={gem.instanceId}
-                  className={`flex items-start gap-2 text-xs ${gem.enabled ? "" : "opacity-50"}`}
+                  className={`flex items-center gap-3 py-2 text-xs ${gem.enabled ? "" : "opacity-50"}`}
                 >
                   <span
                     data-gem-slot={definition?.id ?? gem.gemId}
@@ -273,11 +376,14 @@ export function BuildOverview() {
                     aria-hidden="true"
                     className="shrink-0 inline-flex"
                   >
-                    <GemIcon game={build.game} gemId={definition?.id ?? gem.gemId} color={definition?.color} name={name} decorative size={32} />
+                    <GemIcon game={build.game} gemId={definition?.id ?? gem.gemId} color={definition?.color} name={name} decorative size={32} shape="circle" />
                   </span>
                   <span className="min-w-0 break-words">
-                    {name} · Lv.{gem.level} · Q{gem.quality}%
-                    {!gem.enabled && ` · ${uiText(locale, "停用", "Disabled")}`}
+                    <span className="font-medium text-[var(--pob-ink)]">{name}</span>
+                    <span className="ml-2 inline-block text-[11px] text-[var(--pob-muted)] tabular-nums">
+                      Lv.{gem.level} · Q{gem.quality}%
+                      {!gem.enabled && ` · ${uiText(locale, "停用", "Disabled")}`}
+                    </span>
                     <span className="block text-zinc-400">
                       {[
                         gem.skillPart &&
@@ -298,84 +404,95 @@ export function BuildOverview() {
             })}
           </ul>
         </section>
-        <section className="pob-panel rounded-lg p-4 space-y-3 min-w-0">
-          <h2 className="text-sm font-semibold text-amber-200">
+
+        <section className="pob-panel min-w-0 space-y-3 p-4">
+          <h2 className="flex items-center gap-2 border-b border-[var(--pob-line)] pb-2.5 text-sm font-semibold text-[var(--lit)]">
+            <Shirt size={15} className="text-[var(--pob-gold)]" aria-hidden="true" />
             {uiText(locale, "关键装备", "Key equipment", "關鍵裝備")}
           </h2>
+          {!equipped.length && (
+            <button type="button" className="experience-button" onClick={() => setActiveTab("items")}>
+              {uiText(locale, "选择装备", "Select equipment", "選擇裝備")}
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          )}
           <ul className="grid sm:grid-cols-2 gap-1.5">
-            {Object.entries(build.equipped)
-              .filter(([, id]) => id && build.items[id])
-              .map(([slot, id]) => {
-                const item = build.items[id!];
-                if (!item) return null;
-                const display = resolveLocalizedItemDisplay(
-                  item,
-                  locale,
-                  build.game,
-                );
-                return (
-                  <li key={slot} className="text-xs min-w-0">
-                    <button
-                      type="button"
-                      className="flex items-center gap-2 w-full min-w-0 rounded border border-[#252c40] bg-[#0b0e17] p-2 text-left hover:border-amber-400/60"
-                      onClick={() => setActiveTab("items")}
-                    >
-                      <ItemIcon game={build.game} item={item} slotHint={slot as EquipmentSlotId} size="sm" decorative />
-                      <span className="min-w-0">
-                        <span className="block text-zinc-500 truncate">
-                          {getSlotLabel(locale, slot as EquipmentSlotId)} ·{" "}
-                        </span>
-                        <span className={`block truncate ${RARITY_TEXT[item.rarity]}`}>
-                          {display.listTitle}
-                        </span>
+            {equipped.map(({ slot, item }) => {
+              const display = resolveLocalizedItemDisplay(
+                item,
+                locale,
+                build.game,
+              );
+              return (
+                <li key={slot} className="text-xs min-w-0">
+                  <button
+                    type="button"
+                    title={display.listTitle}
+                    className="flex items-center gap-2.5 w-full min-w-0 rounded-md border border-[var(--pob-line)]/80 bg-[var(--pob-base)]/80 p-2 text-left transition-colors hover:border-[var(--hair)] hover:bg-[var(--pob-raised)] cursor-pointer"
+                    onClick={() => setActiveTab("items")}
+                  >
+                    <ItemIcon game={build.game} item={item} slotHint={slot as EquipmentSlotId} size="sm" decorative />
+                    <span className="min-w-0">
+                      <span className="block text-[11px] text-[var(--pob-muted)] truncate">
+                        {getSlotLabel(locale, slot as EquipmentSlotId)}
                       </span>
-                    </button>
-                  </li>
-                );
-              })}
+                      <span className={`font-medium block truncate ${RARITY_TEXT[item.rarity]}`}>
+                        {display.listTitle}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </section>
       </div>
-      <section className="pob-panel rounded-lg p-4 space-y-2 text-xs">
-        <h2 className="text-sm font-semibold text-amber-200">
-          {uiText(
-            locale,
-            "资源与当前方案",
-            "Resources and active sets",
-            "資源與目前方案",
-          )}
+
+      <section className="pob-panel space-y-3 p-4 text-xs">
+        <h2 className="flex items-center gap-2 border-b border-[var(--pob-line)] pb-2.5 text-sm font-semibold text-[var(--lit)]">
+          <Layers size={15} className="text-[var(--pob-gold)]" aria-hidden="true" />
+          {uiText(locale, "资源与当前方案", "Resources and active sets", "資源與目前方案")}
         </h2>
-        <p>
-          {uiText(locale, "武器组", "Weapon set", "武器組")}{" "}
-          {build.activeWeaponSet} ·{" "}
-          {uiText(locale, "天赋方案", "Tree spec", "天賦方案")}:{" "}
-          {formatTreeSpecTitle(build.tree.title, locale)} ·{" "}
-          {uiText(locale, "装备方案", "Item set", "裝備方案")}:{" "}
-          {build.itemSets?.[build.activeItemSetIndex ?? 0]
-            ? formatItemSetTitle(
-                build.itemSets[build.activeItemSetIndex ?? 0]!.title,
-                locale,
-              )
-            : "—"}{" "}
-          · {uiText(locale, "技能方案", "Skill set")}:{" "}
-          {build.skillSets?.[build.activeSkillSetIndex ?? 0]
-            ? formatSkillSetTitle(
-                build.skillSets[build.activeSkillSetIndex ?? 0]!.title,
-                locale,
-              )
-            : "—"}
-        </p>
-        <p>
-          {uiText(locale, "未保留魔力", "Unreserved mana")}:{" "}
-          {ready ? formatMetric(calc.defence.manaUnreserved) : "—"}
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none">
+          <div>
+            <dt className="mb-1 text-[var(--pob-muted)]">{uiText(locale, "武器组", "Weapon set", "武器組")}</dt>
+            <dd className="font-medium tabular-nums">{build.activeWeaponSet}</dd>
+          </div>
+          <div>
+            <dt className="mb-1 text-[var(--pob-muted)]">{uiText(locale, "天赋方案", "Tree spec", "天賦方案")}</dt>
+            <dd className="font-medium">{formatTreeSpecTitle(build.tree.title, locale)}</dd>
+          </div>
+          <div>
+            <dt className="mb-1 text-[var(--pob-muted)]">{uiText(locale, "装备方案", "Item set", "裝備方案")}</dt>
+            <dd className="font-medium">
+              {build.itemSets?.[build.activeItemSetIndex ?? 0]
+                ? formatItemSetTitle(build.itemSets[build.activeItemSetIndex ?? 0]!.title, locale)
+                : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt className="mb-1 text-[var(--pob-muted)]">{uiText(locale, "技能方案", "Skill set")}</dt>
+            <dd className="font-medium">
+              {build.skillSets?.[build.activeSkillSetIndex ?? 0]
+                ? formatSkillSetTitle(build.skillSets[build.activeSkillSetIndex ?? 0]!.title, locale)
+                : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt className="mb-1 text-[var(--pob-muted)]">{uiText(locale, "未保留魔力", "Unreserved mana")}</dt>
+            <dd className="font-medium text-blue-300 tabular-nums">
+              {ready ? formatMetric(calc.defence.manaUnreserved) : "—"}
+            </dd>
+          </div>
           {build.game === "poe2" && (
-            <>
-              {" "}
-              · {uiText(locale, "未保留精魂", "Unreserved Spirit")}:{" "}
-              {ready ? formatMetric(calc.defence.spiritUnreserved) : "—"}
-            </>
+            <div>
+              <dt className="mb-1 text-[var(--pob-muted)]">{uiText(locale, "未保留精魂", "Unreserved Spirit")}</dt>
+              <dd className="font-medium text-amber-200 tabular-nums">
+                {ready ? formatMetric(calc.defence.spiritUnreserved) : "—"}
+              </dd>
+            </div>
           )}
-        </p>
+        </dl>
         <button
           type="button"
           className="experience-button"
@@ -389,8 +506,9 @@ export function BuildOverview() {
           )}
         </button>
       </section>
-      <section className="pob-panel rounded-lg p-4 space-y-2">
-        <h2 className="text-sm font-semibold text-amber-200">
+
+      <section className="pob-panel space-y-2.5 p-4">
+        <h2 className="text-sm font-semibold text-[var(--lit)]">
           {uiText(
             locale,
             "诊断与计算限制",
@@ -403,10 +521,10 @@ export function BuildOverview() {
             <button
               key={diagnostic.id}
               type="button"
-              className="block w-full text-left rounded border border-[#2b3145] p-3 text-xs"
+              className="block w-full text-left rounded-md border border-[var(--pob-line)] bg-[var(--pob-base)]/75 hover:border-[var(--hair)] hover:bg-[var(--pob-raised)] transition-colors p-3 text-xs cursor-pointer"
               onClick={() => setActiveTab(diagnostic.actionTab ?? "calcs")}
             >
-              <strong className="text-amber-200">
+              <strong className="text-[var(--pob-gold)]">
                 {localizeText(diagnostic.title, locale)}
               </strong>
               <span className="block mt-1 text-zinc-400">

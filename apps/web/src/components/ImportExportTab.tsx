@@ -574,20 +574,20 @@ export function ImportExportTab() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-5 space-y-5 max-w-5xl">
+    <div className="experience-page max-w-5xl space-y-5">
       <div className="flex flex-wrap gap-2 items-center justify-between">
-        <h2 className="text-base font-bold text-amber-200">{t(locale, 'import.title')}</h2>
+        <h2 className="text-lg font-semibold text-[var(--lit)]">{t(locale, 'import.title')}</h2>
         <button type="button" data-testid="import-tab-open-library-btn" onClick={() => openBuildLibraryModal('saved')}
-          className="text-xs text-amber-200 rounded border border-amber-500/40 px-3 py-1.5 hover:bg-amber-500/15 cursor-pointer">
+          className="experience-button text-xs">
           {uiText(locale, '本地 BD 库', 'Local Build Library', '本地 BD 庫')} ({savedBuildCount})
         </button>
       </div>
 
       {/* Import Code / URL */}
-      <div className="pob-panel rounded-lg p-4 space-y-3 [overflow-wrap:anywhere]">
+      <div className="pob-panel pob-import-source p-4 space-y-3 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 id="build-import-title" className="text-sm font-bold text-amber-300 flex items-center gap-1.5">
-            <Download className="w-4 h-4 shrink-0" />
+          <h3 id="build-import-title" className="text-sm font-bold text-[var(--lit)] flex items-center gap-1.5">
+            <Download className="w-4 h-4 text-[var(--pob-gold)] shrink-0" />
             {uiText(locale, '导入 PoB 分享码 / poe.ninja / 链接', 'Import PoB Code / poe.ninja / Link', '匯入 PoB 分享碼 / poe.ninja / 連結')}
           </h3>
           <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
@@ -628,6 +628,7 @@ export function ImportExportTab() {
           ref={importTextareaRef}
           data-testid="main-build-import-input"
           aria-labelledby="build-import-title"
+          aria-invalid={message ? !message.ok : undefined}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           spellCheck={false}
           disabled={loading}
@@ -640,7 +641,7 @@ export function ImportExportTab() {
             }
           }}
           placeholder={t(locale, 'import.pasteCodePlaceholder')}
-          className="pob-input block w-full rounded p-2.5 text-xs font-mono"
+          className="pob-input pob-import-textarea block w-full"
         />
         {importBadge && (
           <span
@@ -656,7 +657,7 @@ export function ImportExportTab() {
             type="button"
             disabled={loading || !importInput.trim()}
             onClick={() => void handleImport()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-amber-500/25 hover:bg-amber-500/35 text-amber-200 border border-amber-500/50 cursor-pointer disabled:opacity-50"
+            className="pob-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs cursor-pointer"
           >
             {loading && <LoaderCircle className="w-3.5 h-3.5 animate-spin" />}
             {t(locale, 'import.importBtn')}
@@ -666,9 +667,9 @@ export function ImportExportTab() {
             data-testid="import-paste-clipboard-btn"
             disabled={loading}
             onClick={() => void handlePasteImport()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer disabled:opacity-50"
+            className="experience-button font-semibold"
           >
-            <ClipboardPaste className="w-3.5 h-3.5" />
+            <ClipboardPaste className="w-3.5 h-3.5 text-sky-300" />
             {uiText(locale, '粘贴并导入', 'Paste & Import', '貼上並匯入')}
           </button>
           <kbd className="hidden sm:inline text-[11px] text-zinc-400">Ctrl/Cmd+Enter</kbd>
@@ -691,12 +692,12 @@ export function ImportExportTab() {
               value={corsProxyUrl}
               onChange={(e) => setCorsProxyUrl(e.target.value)}
               placeholder="https://your-worker.workers.dev"
-              className="pob-input rounded px-2 py-1 text-xs w-full min-w-0"
+              className="pob-input px-2.5 py-1.5 text-xs w-full min-w-0"
             />
           </label>
         )}
         {message && (
-          <div role={message.ok ? 'status' : 'alert'} className={`text-xs break-words [overflow-wrap:anywhere] ${message.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+          <div role={message.ok ? 'status' : 'alert'} className={`text-xs break-words [overflow-wrap:anywhere] ${message.ok ? 'text-emerald-400' : 'text-[#ff8c91]'}`}>
             {message.plannerSummary
               ? formatPoe2BuildPlannerImportStatus(message.plannerSummary.name, message.plannerSummary.diagnostics, locale)
               : message.text}
@@ -738,7 +739,8 @@ export function ImportExportTab() {
           readOnly
           rows={3}
           value={shareCode}
-          className="pob-input w-full rounded p-2.5 text-[11px] font-mono text-zinc-300 break-all"
+          onFocus={(e) => e.currentTarget.select()}
+          className="pob-input w-full p-3 text-xs font-mono break-all"
         />
       </div>
 
@@ -949,7 +951,7 @@ export function ImportExportTab() {
         </details>
 
         {charMsg && (
-          <div className={`text-xs ${charMsg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+          <div role={charMsg.ok ? 'status' : 'alert'} className={`text-xs ${charMsg.ok ? 'text-emerald-400' : 'text-[#ff8c91]'}`}>
             {charMsg.text}
           </div>
         )}

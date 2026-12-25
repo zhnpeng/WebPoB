@@ -925,7 +925,7 @@ export function App() {
                 type="button"
                 onClick={() => setMobileStatsOpen(false)}
                 data-testid="mobile-stats-close"
-                className="absolute top-2 right-2 z-20 p-1.5 rounded bg-[#181e2f] border border-[#2d354d] text-zinc-300 cursor-pointer"
+                className="absolute top-2 left-full ml-1.5 z-20 p-1.5 rounded-md bg-[var(--pob-raised)] border border-[var(--pob-line)] text-[var(--pob-ink)] cursor-pointer shadow-lg"
                 aria-label={uiText(locale, '关闭面板', 'Close stats drawer', '關閉面板')}
               >
                 <X className="w-4 h-4" />
@@ -933,7 +933,7 @@ export function App() {
               <SidebarStats />
             </div>
             <div
-              className="flex-1 bg-black/60 backdrop-blur-[1px]"
+              className="flex-1 bg-black/65 backdrop-blur-[1px]"
               onClick={() => setMobileStatsOpen(false)}
             />
           </div>
@@ -941,16 +941,16 @@ export function App() {
 
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
           {/* PoB Navigation Tab Strip */}
-          <nav className={`h-10 md:h-9 shrink-0 border-b border-[#232838] bg-[#10131c] px-2 md:px-3 ${isTreeFocusActive ? 'hidden' : 'flex'} items-center gap-1 overflow-x-auto select-none`}>
+          <nav className={`h-10 md:h-9 shrink-0 pob-nav pob-tabs border-b px-2 md:px-3 ${isTreeFocusActive ? 'hidden' : 'flex'} items-center gap-1 overflow-x-auto select-none`}>
             <button
               type="button"
               onClick={() => setMobileStatsOpen(true)}
               data-testid="mobile-stats"
-              className="md:hidden flex items-center gap-1 px-2 py-1 mr-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs font-semibold shrink-0 cursor-pointer whitespace-nowrap"
+              className="md:hidden pob-stats-toggle flex items-center gap-1 px-2 py-1 mr-0.5 border text-xs font-semibold shrink-0 cursor-pointer whitespace-nowrap"
             >
               <Activity className="w-3.5 h-3.5 shrink-0" />
               <span>{uiText(locale, '面板', 'Stats')}</span>
-              <span className="font-mono text-[11px] text-amber-300/90">· {ready ? compactMobileDps : '—'}</span>
+              <span className="font-mono text-[11px]">· {ready ? compactMobileDps : '—'}</span>
             </button>
             <button
               type="button"
@@ -959,14 +959,14 @@ export function App() {
               aria-expanded={!desktopStatsCollapsed}
               aria-label={desktopStatsLabel}
               title={desktopStatsLabel}
-              className="hidden md:inline-flex items-center gap-1 px-1.5 py-1 rounded border border-amber-500/30 bg-amber-500/10 text-amber-200 text-xs shrink-0 cursor-pointer whitespace-nowrap"
+              className="hidden md:inline-flex pob-stats-toggle items-center gap-1 px-1.5 py-1 border text-xs shrink-0 cursor-pointer whitespace-nowrap"
             >
               {desktopStatsCollapsed ? <PanelLeftOpen className="w-3.5 h-3.5" /> : <PanelLeftClose className="w-3.5 h-3.5" />}
               {desktopStatsCollapsed
                 ? <span data-testid="desktop-stats-collapsed-dps" className="font-mono text-[11px]">{uiText(locale, `面板 · ${ready ? compactDps : '—'}`, `Stats · ${ready ? compactDps : '—'}`, `面板 · ${ready ? compactDps : '—'}`)}</span>
                 : <span>{uiText(locale, '面板', 'Stats', '面板')}</span>}
             </button>
-            {([{ id: 'overview' as const, icon: LayoutDashboard, label: uiText(locale, '总览', 'Overview', '總覽') }, { id: 'compare' as const, icon: GitCompare, label: uiText(locale, '对比', 'Compare', '對比') }]).map(({ id, icon: Icon, label }) => <button type="button" key={id} data-testid={`nav-${id}`} aria-current={activeTab === id ? 'page' : undefined} onClick={() => setActiveTab(id)} className={`shrink-0 rounded px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 ${activeTab === id ? 'text-amber-200 bg-[#171c29] border-b-2 border-amber-400' : 'text-zinc-400'}`}><Icon size={14} />{label}</button>)}
+            {([{ id: 'overview' as const, icon: LayoutDashboard, label: uiText(locale, '总览', 'Overview', '總覽') }, { id: 'compare' as const, icon: GitCompare, label: uiText(locale, '对比', 'Compare', '對比') }]).map(({ id, icon: Icon, label }) => <button type="button" key={id} data-testid={`nav-${id}`} aria-current={activeTab === id ? 'page' : undefined} onClick={() => setActiveTab(id)} className={`shrink-0 rounded-t px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition cursor-pointer whitespace-nowrap ${activeTab === id ? 'border-[var(--pob-gold)] text-[var(--lit)]' : 'border-transparent text-[var(--pob-muted)] hover:text-[var(--pob-ink)] hover:bg-[var(--pob-raised)]/60'}`}><Icon size={14} />{label}</button>)}
             {visibleNavTabs.map(({ id, labelKey, icon: Icon }) => {
               const active = activeTab === id;
               return (
@@ -978,8 +978,8 @@ export function App() {
                   onClick={() => setActiveTab(id)}
                   className={`flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-t text-xs font-semibold transition border-b-2 cursor-pointer whitespace-nowrap shrink-0 ${
                     active
-                      ? 'border-amber-400 text-amber-200 bg-[#171c29]'
-                      : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-[#141824]'
+                      ? 'border-[var(--pob-gold)] text-[var(--lit)]'
+                      : 'border-transparent text-[var(--pob-muted)] hover:text-[var(--pob-ink)] hover:bg-[var(--pob-raised)]/60'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -998,7 +998,7 @@ export function App() {
           </nav>
 
           {/* Active Workspace View */}
-          <div className="flex-1 min-h-0 overflow-hidden relative bg-[#0b0d12]">
+          <div className="flex-1 min-h-0 overflow-hidden relative bg-[var(--pob-base)]">
             {hashToast && (
               <div className="absolute top-12 right-2 md:top-3 md:right-3 z-50 rounded-md bg-emerald-950/90 border border-emerald-500/50 px-3 py-1.5 text-xs text-emerald-200 shadow-lg pointer-events-none">
                 {uiText(

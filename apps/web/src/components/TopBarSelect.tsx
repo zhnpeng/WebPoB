@@ -398,16 +398,7 @@ export function TopBarSelect({
     open && activeIndex >= 0 && activeIndex < options.length
       ? `${listboxId}-opt-${activeIndex}`
       : undefined;
-
-  const selectedStyle =
-    accent === 'rose'
-      ? 'bg-rose-500/18 text-rose-100'
-      : 'bg-amber-500/18 text-amber-100';
-  const checkStyle = accent === 'rose' ? 'text-rose-400' : 'text-amber-400';
-  const openTriggerBorder =
-    accent === 'rose'
-      ? 'border-rose-400/70 bg-[#141826]'
-      : 'border-amber-400/70 bg-[#141826]';
+  const checkStyle = accent === 'rose' ? 'text-rose-400' : 'text-[var(--accent)]';
 
   const triggerButton = (
     <button
@@ -423,11 +414,12 @@ export function TopBarSelect({
       title={ariaLabel}
       data-testid={testId}
       data-value={value}
+      data-accent={accent}
       onClick={handleTriggerClick}
       onKeyDown={handleScopedKeyDown}
-      className={`pob-input rounded inline-flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer hover:border-[#475375] hover:bg-[#131724] ${
+      className={`pob-input inline-flex items-center justify-between gap-1.5 text-left transition-colors cursor-pointer ${
         fullWidth ? 'w-full min-w-0' : ''
-      } ${open ? openTriggerBorder : ''} ${buttonClassName ?? ''}`}
+      } ${buttonClassName ?? ''}`}
     >
       <span className="truncate">{selectedOption?.label ?? value}</span>
       <ChevronDown
@@ -459,7 +451,7 @@ export function TopBarSelect({
               aria-label={ariaLabel}
               data-testid={`${testId}-menu`}
               onKeyDown={handleScopedKeyDown}
-              className="fixed z-[90] overflow-y-auto rounded-md border border-[#343d58] bg-[#101420] py-1 shadow-[0_14px_36px_rgba(0,0,0,0.72)] select-none"
+              className="pob-menu fixed z-[90] overflow-y-auto select-none"
               style={{
                 left: menuPos.left,
                 top: menuPos.top,
@@ -479,7 +471,7 @@ export function TopBarSelect({
                       <div
                         role="presentation"
                         className={`px-2.5 pt-2 pb-1 text-[10px] font-semibold tracking-wider text-zinc-500 ${
-                          idx > 0 ? 'mt-1 border-t border-[#1e2436]' : ''
+                          idx > 0 ? 'mt-1 border-t border-[var(--pob-line)]' : ''
                         }`}
                       >
                         {opt.group}
@@ -492,6 +484,7 @@ export function TopBarSelect({
                       tabIndex={-1}
                       aria-selected={isSelected}
                       data-active={isActive ? 'true' : undefined}
+                      data-accent={accent}
                       data-option-value={opt.value}
                       data-testid={getTopBarOptionTestId(testId, opt.value)}
                       onMouseDown={(e) => {
@@ -503,13 +496,7 @@ export function TopBarSelect({
                         e.stopPropagation();
                         commitValue(opt.value, true);
                       }}
-                      className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                        isSelected
-                          ? selectedStyle
-                          : isActive
-                            ? 'bg-[#1c2336] text-zinc-100'
-                            : 'text-zinc-200 hover:bg-[#1c2336]'
-                      }`}
+                      className="pob-menu-option w-full px-2.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-medium leading-snug truncate">{opt.label}</div>

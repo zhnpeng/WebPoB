@@ -1,5 +1,18 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Hexagon,
+  Shield,
+  ShieldHalf,
+  Sparkles,
+  Swords,
+  type LucideIcon,
+} from 'lucide-react';
 import { analyzeBuildDiagnostics } from '@webpob/calc/diagnostics';
 import { formatCompactHitBound, isSolverCeilingReached, type CalcDefenceOutput, type Locale } from '@webpob/core';
 import { getClassesForGame, getTreeForGame } from '@webpob/data';
@@ -17,6 +30,40 @@ const WEAPON_SET_OVER_CAP_CLASS = 'text-rose-300 font-bold underline decoration-
 
 function fmtNum(n: number): string {
   return Math.round(n).toLocaleString();
+}
+
+function StatHeading({ icon: Icon, children }: { icon: LucideIcon; children: string }) {
+  return (
+    <h3 className="pob-sidebar-heading">
+      <Icon size={14} strokeWidth={1.7} aria-hidden="true" />
+      <span>{children}</span>
+    </h3>
+  );
+}
+
+function SkillEmblem() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="pointer-events-none absolute top-2 right-0 h-28 w-24 text-[var(--pob-gold)] opacity-20"
+      viewBox="-74 -70 120 140"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth=".7"
+    >
+      <circle r="67" opacity=".45" />
+      <circle r="59" strokeDasharray="1 5.18" />
+      <circle r="48" />
+      <circle r="43" opacity=".55" />
+      <path d="M-33-33 33-33 33 33-33 33Z M-48 0 0-48 48 0 0 48Z" opacity=".6" />
+      <path d="M0-59 10-10 48 0 10 10 0 59-10 10-48 0-10-10Z" />
+      <path d="M0-27 7-7 23 0 7 7 0 27-7 7-23 0-7-7Z" fill="currentColor" fillOpacity=".25" />
+      <circle r="3" fill="currentColor" />
+      <circle cx="-48" r="3" fill="currentColor" />
+      <circle cx="-33" cy="-33" r="2" fill="currentColor" />
+      <circle cx="-33" cy="33" r="2" fill="currentColor" />
+    </svg>
+  );
 }
 
 function StatRow({
@@ -44,7 +91,7 @@ function StatRow({
     <div
       data-testid={testId}
       title={title}
-      className="flex items-baseline justify-between gap-2 py-0.5 text-xs"
+      className="flex items-baseline justify-between gap-2 rounded px-0.5 py-0.5 text-[12.5px] leading-[17px] hover:bg-white/5"
     >
       {onInspect ? (
         <button
@@ -52,14 +99,14 @@ function StatRow({
           data-testid={inspectTestId}
           title={inspectTitle}
           onClick={onInspect}
-          className="min-w-0 truncate text-zinc-400 hover:text-amber-200 cursor-pointer text-left transition-colors"
+          className="min-w-0 truncate text-zinc-400 underline decoration-dotted decoration-slate-500/80 underline-offset-3 hover:text-amber-200 cursor-pointer text-left transition-colors"
         >
           {label}
         </button>
       ) : <span className="text-zinc-400 truncate">{label}</span>}
-      <span className={`font-mono font-semibold tabular-nums whitespace-nowrap ${valueClass}`}>
+      <span className={`font-semibold tabular-nums whitespace-nowrap ${valueClass}`}>
         {value}
-        {sub && <span className="text-[10px] text-zinc-500 font-normal ml-1">{sub}</span>}
+        {sub && <span className="text-[11px] text-zinc-500 font-normal ml-1">{sub}</span>}
       </span>
     </div>
   );
@@ -178,7 +225,7 @@ export function SidebarStats() {
 
   if (!ready) {
     return (
-      <aside className="h-full w-64 lg:w-72 shrink-0 border-r border-[#232838] bg-[#10131b] p-4 text-xs text-zinc-400 space-y-2.5" role="status">
+      <aside className="h-full w-64 lg:w-72 shrink-0 pob-sidebar border-r p-4 text-xs text-zinc-400 space-y-2.5" role="status">
         <div>
           {calcError && !dataLoading
             ? uiText(locale, '计算暂时中断，请重试。', 'Calculation interrupted. Please retry.', '計算暫時中斷，請重試。')
@@ -213,7 +260,10 @@ export function SidebarStats() {
   };
 
   return (
-    <aside className="h-full w-64 lg:w-72 shrink-0 border-r border-[#232838] bg-[#10131b] flex flex-col overflow-y-auto p-3 gap-3 select-none">
+    <aside
+      className="h-full w-64 lg:w-72 shrink-0 pob-sidebar border-r flex flex-col overflow-y-auto p-3 gap-3 select-none"
+      aria-label={uiText(locale, '构筑面板', 'Build stats', '流派面板')}
+    >
       {copiedStats && (
         <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 flex items-center gap-1.5 rounded-full bg-emerald-950/95 border border-emerald-400/60 px-3 py-1.5 text-xs font-semibold text-emerald-200 shadow-xl pointer-events-none">
           <Check className="w-3.5 h-3.5" />
@@ -221,19 +271,21 @@ export function SidebarStats() {
         </div>
       )}
       {/* Main Skill */}
-      <div className="pob-panel rounded-md p-2.5">
-        <div className="flex items-center justify-between gap-2 mb-1.5 max-md:pr-6">
-          <div className="text-[10px] uppercase tracking-wider text-amber-400/90 font-semibold">
+      <section className="pob-panel pob-sidebar-hero p-3">
+        <SkillEmblem />
+        <div className="relative flex items-center justify-between gap-2 mb-1">
+          <h3 className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[var(--pob-gold)] font-semibold">
+            <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             {t(locale, 'sidebar.mainSkill')}
-          </div>
+          </h3>
           <button
             type="button"
             onClick={() => void copyStatsSummary()}
             title={uiText(locale, '复制一行构筑战绩摘要', 'Copy one-line build stats summary', '複製一行流派數值摘要')}
-            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer transition whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 rounded-[var(--small)] border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer transition whitespace-nowrap ${
               copiedStats
                 ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                : 'bg-[#0c0e15] border-[#2a3147] text-zinc-400 hover:text-amber-200 hover:border-amber-500/40'
+                : 'bg-[var(--pob-base)]/80 border-white/15 text-zinc-300 hover:text-amber-200 hover:border-[var(--hair)]'
             }`}
           >
             {copiedStats ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
@@ -242,15 +294,20 @@ export function SidebarStats() {
               : uiText(locale, '复制战绩', 'Copy Stats')}
           </button>
         </div>
-        <div className="flex items-baseline justify-between border-t border-[#232838] pt-2">
-          <button type="button" title={inspectTitle} className="min-w-0 text-xs text-zinc-400 hover:text-amber-200 cursor-pointer text-left transition-colors" onClick={() => inspect('dps')}>
-            {offence.showAverage ? uiText(locale, '平均伤害', 'Average Damage', '平均傷害') : t(locale, 'sidebar.totalDps')}
-          </button>
-          <span className="text-lg font-mono font-bold text-amber-300 tabular-nums">
+        <div className="relative my-1 flex flex-wrap items-baseline justify-between gap-x-2">
+          <span className="pob-sidebar-dps [overflow-wrap:anywhere]">
             {fmtNum(offence.totalDps)}
           </span>
+          <button
+            type="button"
+            title={inspectTitle}
+            className="min-w-0 text-xs text-zinc-300 underline decoration-dotted decoration-slate-500/80 underline-offset-3 hover:text-amber-200 cursor-pointer text-left transition-colors"
+            onClick={() => inspect('dps')}
+          >
+            {offence.showAverage ? uiText(locale, '平均伤害', 'Average Damage', '平均傷害') : t(locale, 'sidebar.totalDps')}
+          </button>
         </div>
-        <div className="flex items-center justify-between gap-1 text-[11px] text-zinc-400 mt-0.5">
+        <div className="relative flex items-center justify-between gap-1 text-[11px] text-zinc-300 mt-0.5">
           <span className="truncate">{localizeText(offence.mainSkillName, locale)}</span>
           {offence.mainSkillLevel !== undefined && (
             <span className="font-mono text-[10px] shrink-0 text-zinc-400">
@@ -335,13 +392,11 @@ export function SidebarStats() {
             )}
           </div>
         )}
-      </div>
+      </section>
 
       {/* Offence */}
-      <div className="pob-panel rounded-md p-2.5">
-        <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold border-b border-[#232838] pb-1 mb-1.5">
-          {t(locale, 'sidebar.offence')}
-        </div>
+      <section className="pob-panel pob-sidebar-section p-2.5">
+        <StatHeading icon={Swords}>{t(locale, 'sidebar.offence')}</StatHeading>
         <StatRow label={t(locale, 'sidebar.hitDps')} value={fmtNum(offence.hitDps)} valueClass="text-amber-200" />
         {(offence.impaleDps ?? 0) > 0 && (
           <StatRow
@@ -511,13 +566,11 @@ export function SidebarStats() {
             valueClass="text-orange-300"
           />
         )}
-      </div>
+      </section>
 
       {/* Defence */}
-      <div className="pob-panel rounded-md p-2.5">
-        <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold border-b border-[#232838] pb-1 mb-1.5">
-          {t(locale, 'sidebar.defence')}
-        </div>
+      <section className="pob-panel pob-sidebar-section p-2.5">
+        <StatHeading icon={Shield}>{t(locale, 'sidebar.defence')}</StatHeading>
         <StatRow label={t(locale, 'sidebar.life')} value={fmtNum(defence.life)} valueClass="text-rose-400" sub={defence.lifeRegen > 0 ? `+${defence.lifeRegen}/s` : undefined} onInspect={() => inspect('life')} inspectTestId="sidebar-inspect-life" inspectTitle={inspectTitle} />
         {(defence.lifeRecharge ?? 0) > 0 && (
           <StatRow testId="sidebar-life-recharge-row" label={uiText(locale, '生命充能速率', 'Life Recharge', '生命充能速率')} value={`+${fmtNum(defence.lifeRecharge!)} /s`} sub={defence.esRechargeDelay !== undefined ? `(${defence.esRechargeDelay}s)` : undefined} valueClass="text-rose-300" />
@@ -571,11 +624,11 @@ export function SidebarStats() {
           </div>
         )}
         <StatRow label={t(locale, 'sidebar.mana')} value={`${fmtNum(defence.manaUnreserved)} / ${fmtNum(defence.mana)}`} valueClass="text-blue-400" onInspect={() => inspect('mana')} inspectTestId="sidebar-inspect-mana" inspectTitle={inspectTitle} />
-        <div className="space-y-0.5 pb-1">
-          <div className={`h-1.5 w-full rounded-full overflow-hidden flex bg-[#0a0c12] ${manaOverReserved ? 'ring-1 ring-rose-500/70 animate-pulse' : ''}`}>
-            <div className="h-full bg-blue-500" style={{ width: `${100 - manaReservedPct}%` }} />
+        <div className="space-y-1 pt-0.5 pb-1">
+          <div className={`h-1.5 w-full rounded-full overflow-hidden flex bg-[var(--pob-base)] ${manaOverReserved ? 'ring-1 ring-rose-500/70 animate-pulse' : ''}`}>
+            <div className="h-full bg-blue-400" style={{ width: `${100 - manaReservedPct}%` }} />
             <div
-              className={`h-full ${manaOverReserved ? 'bg-rose-500' : 'bg-amber-500'}`}
+              className={`h-full ${manaOverReserved ? 'bg-rose-500' : 'bg-[#dfb979]'}`}
               style={{ width: `${manaReservedPct}%` }}
             />
           </div>
@@ -629,7 +682,7 @@ export function SidebarStats() {
           <StatRow label={t(locale, 'sidebar.spellSuppress')} value={`${defence.spellSuppressionChance}%`} valueClass="text-emerald-300" />
         )}
         <StatRow label={t(locale, 'sidebar.moveSpeed')} value={`${defence.movementSpeedPct - 100 >= 0 ? '+' : ''}${defence.movementSpeedPct - 100}%`} />
-        <div className="border-t border-[#232838] mt-1.5 pt-1.5">
+        <div className="border-t border-[var(--pob-line)] mt-1.5 pt-1.5">
           <StatRow
             label={t(locale, 'sidebar.ehp')}
             value={
@@ -657,13 +710,11 @@ export function SidebarStats() {
             />
           )}
         </div>
-      </div>
+      </section>
 
       {/* Resistances & Attributes */}
-      <div className="pob-panel rounded-md p-2.5">
-        <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold border-b border-[#232838] pb-1 mb-1.5">
-          {t(locale, 'sidebar.resistances')}
-        </div>
+      <section className="pob-panel pob-sidebar-section p-2.5">
+        <StatHeading icon={ShieldHalf}>{t(locale, 'sidebar.resistances')}</StatHeading>
         <StatRow
           label={t(locale, 'sidebar.fireRes')}
           value={`${defence.fireResist}%`}
@@ -688,19 +739,19 @@ export function SidebarStats() {
           valueClass={defence.chaosResist >= 75 ? 'text-purple-300' : defence.chaosResist >= 0 ? 'text-zinc-200' : 'text-rose-400'}
         />
 
-        <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold border-t border-[#232838] pt-2 mt-2 mb-1">
-          {t(locale, 'sidebar.attributes')}
+        <div className="mt-2.5 pt-2 border-t border-[var(--pob-line)]">
+          <StatHeading icon={Hexagon}>{t(locale, 'sidebar.attributes')}</StatHeading>
         </div>
-        <div className="grid grid-cols-3 gap-1 text-center text-xs font-mono">
-          <div className="rounded bg-[#0b0d14] border border-[#232838] py-1">
+        <div className="grid grid-cols-3 divide-x divide-[var(--pob-line)] rounded-md border border-[var(--pob-line)] bg-[var(--pob-base)]/75 text-center text-xs tabular-nums">
+          <div className="py-1">
             <div className="text-[10px] text-rose-400">{t(locale, 'sidebar.str')}</div>
             <div className="font-bold text-zinc-100">{defence.str}</div>
           </div>
-          <div className="rounded bg-[#0b0d14] border border-[#232838] py-1">
+          <div className="py-1">
             <div className="text-[10px] text-emerald-400">{t(locale, 'sidebar.dex')}</div>
             <div className="font-bold text-zinc-100">{defence.dex}</div>
           </div>
-          <div className="rounded bg-[#0b0d14] border border-[#232838] py-1">
+          <div className="py-1">
             <div className="text-[10px] text-sky-400">{t(locale, 'sidebar.int')}</div>
             <div className="font-bold text-zinc-100">{defence.int}</div>
           </div>
@@ -747,10 +798,10 @@ export function SidebarStats() {
             })()}
           </div>
         )}
-      </div>
+      </section>
 
       {/* Passive Points Summary */}
-      <div className="pob-panel rounded-md p-2.5 text-xs flex items-center justify-between gap-2">
+      <div className="pob-panel pob-sidebar-section p-2.5 text-xs flex items-center justify-between gap-2">
         <span className="text-zinc-400 shrink-0">{t(locale, 'sidebar.points')}</span>
         {build.game === 'poe2' && poe2Points ? (
           <span

@@ -152,7 +152,10 @@ function RenderLine({ line, keyPrefix }: { line: string; keyPrefix: string }) {
     const sizeClass =
       level === 1 ? 'text-lg' : level === 2 ? 'text-base' : 'text-sm';
     return (
-      <div className={`${sizeClass} font-bold text-amber-200 mt-2 mb-0.5`}>
+      <div
+        style={{ fontFamily: 'var(--font-display)' }}
+        className={`${sizeClass} font-semibold text-[var(--lit)] mt-2.5 mb-1`}
+      >
         {parsePobSegments(text).map((seg, i) => (
           <span key={`${keyPrefix}-h-${i}`} style={seg.color ? { color: seg.color } : undefined}>
             {seg.text}
@@ -165,8 +168,8 @@ function RenderLine({ line, keyPrefix }: { line: string; keyPrefix: string }) {
   const bulletMatch = /^\s*-\s+(.*)$/.exec(line);
   if (bulletMatch) {
     return (
-      <div className="flex gap-1.5 items-start text-sm text-zinc-200">
-        <span className="text-amber-400/80 select-none">•</span>
+      <div className="flex gap-2 items-start text-sm text-zinc-200 leading-relaxed">
+        <span className="text-[var(--pob-gold)] select-none">•</span>
         <span className="flex-1">
           {parsePobSegments(bulletMatch[1]!).map((seg, i) => (
             <span
@@ -273,12 +276,12 @@ export function NotesTab() {
       onChange={(e) => setBuildMeta({ notes: e.target.value })}
       placeholder={t(locale, 'notes.placeholder')}
       spellCheck={false}
-      className="pob-input flex-1 w-full rounded-lg p-4 text-sm leading-relaxed resize-none font-mono min-h-[260px]"
+      className="pob-input pob-notes-editor flex-1 w-full rounded-xl resize-none min-h-[260px]"
     />
   );
 
   const preview = (
-    <div className="flex-1 w-full rounded-lg p-4 bg-[#0b0e16] border border-[#22283a] overflow-y-auto min-h-[260px]">
+    <div className="pob-notes-preview flex-1 w-full p-4 overflow-y-auto min-h-[260px]">
       {build.notes.trim().length > 0 ? (
         <NotesPreview text={build.notes} />
       ) : (
@@ -297,17 +300,20 @@ export function NotesTab() {
   return (
     <div className="h-full flex flex-col p-5 gap-3 max-w-6xl">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <h2 className="text-base font-bold text-amber-200">{t(locale, 'notes.title')}</h2>
-        <div className="flex items-center gap-1 rounded-md border border-[#2a3147] bg-[#0f131e] p-0.5">
+        <h2 style={{ fontFamily: 'var(--font-display)' }} className="text-lg font-semibold text-[var(--lit)]">
+          {t(locale, 'notes.title')}
+        </h2>
+        <div className="pob-games flex items-center gap-0.5 p-0.5">
           {modeButtons.map(({ id, labelZh, labelEn, labelZhTw, icon: Icon }) => (
             <button
               key={id}
               type="button"
+              aria-pressed={mode === id}
               onClick={() => setMode(id)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer transition ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition ${
                 mode === id
-                  ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50'
-                  : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                  ? 'text-[var(--lit)]'
+                  : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
