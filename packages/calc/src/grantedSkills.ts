@@ -26,6 +26,8 @@ export interface GrantedSkillCandidate {
   sourceTag: string;
   /** Item slot when granted by an equipped item. */
   slot?: EquipmentSlotId;
+  /** Stable internal `Item.id` when granted by an equipped item. */
+  sourceItemId?: string;
   /** Passive node supplying the skill, for localized source display. */
   sourceNodeId?: number;
   /** Weapon sets where this grant is available (PoE 2 only). */
@@ -302,6 +304,7 @@ export function discoverGrantedSkills(
       sourceLabel,
       sourceTag,
       ...(slot ? { slot } : {}),
+      ...(sourceItem ? { sourceItemId: sourceItem.id } : {}),
       ...(sourceNodeId !== undefined ? { sourceNodeId } : {}),
       ...(weaponSets ? { weaponSets } : {}),
       skillNameRaw,
@@ -462,9 +465,73 @@ export function discoverGrantedSkills(
 }
 
 /**
+ * Stamps `sourceItemId` onto legacy slot-only item-granted `SkillGroup`s (`!group.sourceItemId`)
+ * across `build.skills` and `build.skillSets` when the currently equipped item in that slot
+ * grants the group's primary skill, preserving item identity before switching `<ItemSet>`s.
+ */
+export function pinLegacyEquippedSkillGroupItemIds(build: Build): Build {
+  const needsPin = (groups: readonly SkillGroup[]) =>
+    groups.some((g) => !g.sourceItemId && /^Item:/i.test(g.source ?? ''));
+  if (
+    !needsPin(build.skills) &&
+    !build.skillSets?.some((setSpec) => needsPin(setSpec.skills))
+  ) {
+    return build;
+  }
+  const activeGrants = discoverGrantedSkills(build, { includeInactive: true });
+  const pinGroup = (group: SkillGroup): SkillGroup => {
+    if (group.sourceItemId || !group.source) return group;
+    const m = group.source.match(/^Item:([^:]+)(?::(.*))?$/i);
+    if (!m) return group;
+    const token = m[1]!.trim();
+    if (/^\d+$/.test(token) || build.items[token]) return group;
+    const slot = (build.equipped[token as EquipmentSlotId] ? token : group.slot) as EquipmentSlotId | undefined;
+    const equippedId = slot ? build.equipped[slot] : undefined;
+    if (!slot || !equippedId || !build.items[equippedId]) return group;
+    const primary = group.gems.find((g) => g.fromItem) ?? group.gems[0];
+    if (!primary) return group;
+    const matchesGrant = activeGrants.some(
+      (grant) =>
+        grant.sourceKind === 'item' &&
+        grant.slot === slot &&
+        grant.sourceItemId === equippedId &&
+        (grant.gem?.id === primary.gemId ||
+          Boolean(
+            primary.skillIdAttr &&
+              (grant.skillIdAttr === primary.skillIdAttr || grant.gem?.grantedEffectId === primary.skillIdAttr),
+          )),
+    );
+    return matchesGrant ? { ...group, sourceItemId: equippedId } : group;
+  };
+  let changed = false;
+  const mapList = (groups: readonly SkillGroup[]): SkillGroup[] =>
+    groups.map((g) => {
+      const next = pinGroup(g);
+      if (next !== g) changed = true;
+      return next;
+    });
+  const nextSkills = mapList(build.skills);
+  const activeSkillIdx = build.skillSets?.length
+    ? Math.max(0, Math.min(build.skillSets.length - 1, build.activeSkillSetIndex ?? 0))
+    : 0;
+  const nextSkillSets = build.skillSets?.map((setSpec, idx) =>
+    idx === activeSkillIdx
+      ? { ...setSpec, skills: nextSkills }
+      : { ...setSpec, skills: mapList(setSpec.skills) },
+  );
+  if (!changed) return build;
+  return {
+    ...build,
+    skills: nextSkills,
+    ...(nextSkillSets ? { skillSets: nextSkillSets } : {}),
+  };
+}
+
+/**
  * Reconciles linker-created granted skill groups (`sg_grant_*`) against currently
  * active item/passive grants:
  * - Removes a linked granted group if its granting item/node is no longer equipped/allocated.
+ * - Preserves an item-bound linked group (and its support gems) while its `<ItemSet>` loadout is inactive.
  * - Refreshes the granted primary gem's level when the granting source's level changes.
  * Imported Acidic Concoction links are suspended while their variant is unavailable.
  */
@@ -475,12 +542,41 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
     return build;
   }
   const activeByKey = new Map<string, GrantedSkillCandidate>();
+  const activeByItemKey = new Map<string, GrantedSkillCandidate>();
   let acidicAvailable = false;
   for (const grant of discoverGrantedSkills(build, { includeInactive: true })) {
     if (!grant.gem) continue;
     if (grant.sourceNodeId === brewNodeId && grant.gem.id === acidicGemId) acidicAvailable = true;
     activeByKey.set(`${grant.sourceTag}::${grant.gem.id}`, grant);
+    if (grant.sourceItemId) {
+      activeByItemKey.set(`${grant.sourceTag}::${grant.sourceItemId}::${grant.gem.id}`, grant);
+    }
   }
+  let inactiveLoadoutByItemKey: Map<string, GrantedSkillCandidate> | undefined;
+  const getInactiveLoadoutGrant = (itemKey: string): GrantedSkillCandidate | undefined => {
+    if (!build.itemSets || build.itemSets.length <= 1) return undefined;
+    if (!inactiveLoadoutByItemKey) {
+      inactiveLoadoutByItemKey = new Map<string, GrantedSkillCandidate>();
+      const activeItemSetIdx = Math.max(0, Math.min(build.itemSets.length - 1, build.activeItemSetIndex ?? 0));
+      for (const [idx, setSpec] of build.itemSets.entries()) {
+        if (idx === activeItemSetIdx) continue;
+        const probeBuild: Build = {
+          ...build,
+          equipped: setSpec.equipped,
+          activeFlaskSlots: setSpec.activeFlaskSlots,
+          ...(build.game === 'poe2' && setSpec.weaponSet !== undefined ? { activeWeaponSet: setSpec.weaponSet } : {}),
+        };
+        for (const grant of discoverGrantedSkills(probeBuild, { includeInactive: true })) {
+          if (!grant.gem || !grant.sourceItemId) continue;
+          const k = `${grant.sourceTag}::${grant.sourceItemId}::${grant.gem.id}`;
+          if (!inactiveLoadoutByItemKey.has(k)) {
+            inactiveLoadoutByItemKey.set(k, grant);
+          }
+        }
+      }
+    }
+    return inactiveLoadoutByItemKey.get(itemKey);
+  };
   let changed = false;
   const nextSkills = build.skills.flatMap((group: SuspendedGrantGroup) => {
     const acidic = manageImportedVariants && importedAcidicGem(group);
@@ -505,7 +601,13 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
       changed = true;
       return [];
     }
-    const active = activeByKey.get(`${group.source}::${primary.gemId}`);
+    let active: GrantedSkillCandidate | undefined;
+    if (/^Item:/i.test(group.source) && group.sourceItemId) {
+      const itemKey = `${group.source}::${group.sourceItemId}::${primary.gemId}`;
+      active = activeByItemKey.get(itemKey) ?? getInactiveLoadoutGrant(itemKey);
+    } else {
+      active = activeByKey.get(`${group.source}::${primary.gemId}`);
+    }
     if (!active) {
       changed = true;
       return [];
@@ -526,9 +628,18 @@ export function reconcileGrantedSkillGroups(build: Build): Build {
   const nextMain = nextSkills.some((g) => g.id === build.mainSkillGroupId)
     ? build.mainSkillGroupId
     : (nextSkills[0]?.id ?? '');
+  const nextSkillSets =
+    build.skillSets && build.skillSets.length > 0
+      ? build.skillSets.map((setSpec, idx) =>
+          idx === Math.max(0, Math.min(build.skillSets!.length - 1, build.activeSkillSetIndex ?? 0))
+            ? { ...setSpec, skills: nextSkills, mainSkillGroupId: nextMain }
+            : setSpec,
+        )
+      : build.skillSets;
   return {
     ...build,
     skills: nextSkills,
     mainSkillGroupId: nextMain,
+    ...(nextSkillSets ? { skillSets: nextSkillSets } : {}),
   };
 }

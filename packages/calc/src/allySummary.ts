@@ -363,6 +363,7 @@ export function detectActiveAllyCandidates(
       enabled: true,
       ...(grant.slot ? { slot: grant.slot } : {}),
       source: grant.sourceTag,
+      ...(grant.sourceItemId ? { sourceItemId: grant.sourceItemId } : {}),
       ...(grant.weaponSets ? { weaponSets: grant.weaponSets } : {}),
       gems: [virtualGem],
     };

@@ -84,6 +84,7 @@ import {
 } from '@webpob/data';
 import { loadOfficialItemTemplates, uiText, type OfficialItemTemplateTuple } from '@webpob/i18n';
 import {
+  pinLegacyEquippedSkillGroupItemIds,
   reconcileGrantedSkillGroups,
   resolveActiveAlternateClassStartIds,
   resolveActiveTreeReachability,
@@ -300,6 +301,7 @@ interface WebPobState {
     level: number;
     source: string;
     slot?: EquipmentSlotId;
+    sourceItemId?: string;
     weaponSets?: WeaponSetId[];
   }) => void;
   removeSkillGroup: (groupId: string) => void;
@@ -2863,24 +2865,36 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       });
     },
 
-    addGrantedSkillGroup: ({ label, gemId, level, source, slot, weaponSets }) => {
+    addGrantedSkillGroup: ({ label, gemId, level, source, slot, sourceItemId, weaponSets }) => {
       const cur = get().build;
       const gem = getGemsForGame(cur.game).find((entry) => entry.id === gemId);
       if (!gem || gem.category === 'support') return;
       const clampedLevel = Math.min(40, Math.max(1, Number.isFinite(level) ? level : 20));
-      const existing = cur.skills.find((group) => group.source === source && group.gems.some((entry) => entry.gemId === gemId));
+      const resolvedSourceItemId =
+        sourceItemId ?? (slot && /^Item:/i.test(source) ? cur.equipped[slot] : undefined);
+      const existing = cur.skills.find(
+        (group) =>
+          group.source === source &&
+          (resolvedSourceItemId
+            ? (group.sourceItemId ?? (group.slot ? cur.equipped[group.slot] : undefined)) === resolvedSourceItemId
+            : !group.sourceItemId) &&
+          group.gems.some((entry) => entry.gemId === gemId),
+      );
       if (existing) {
         const primary = existing.gems.find((entry) => entry.gemId === gemId);
-        if (primary && primary.level !== clampedLevel) {
+        if ((primary && primary.level !== clampedLevel) || (!existing.sourceItemId && resolvedSourceItemId)) {
           commitBuild({
             ...cur,
             skills: cur.skills.map((group) =>
               group.id === existing.id
                 ? {
                     ...group,
-                    gems: group.gems.map((entry) =>
-                      entry.instanceId === primary.instanceId ? { ...entry, level: clampedLevel } : entry,
-                    ),
+                    ...(resolvedSourceItemId ? { sourceItemId: resolvedSourceItemId } : {}),
+                    gems: primary
+                      ? group.gems.map((entry) =>
+                          entry.instanceId === primary.instanceId ? { ...entry, level: clampedLevel } : entry,
+                        )
+                      : group.gems,
                   }
                 : group,
             ),
@@ -2901,6 +2915,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             enabled: true,
             source,
             ...(slot ? { slot } : {}),
+            ...(resolvedSourceItemId ? { sourceItemId: resolvedSourceItemId } : {}),
             weaponSets: cur.game === 'poe2'
               ? weaponSets ?? (getWeaponSetForSlot(slot) ? [getWeaponSetForSlot(slot)!] : [1, 2, 3])
               : undefined,
@@ -3003,9 +3018,17 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const cur = get().build;
       const sets: SkillSetSpec[] =
         cur.skillSets && cur.skillSets.length > 0
-          ? cur.skillSets
+          ? [...cur.skillSets]
           : [{ id: '1', title: 'Default', skills: cur.skills, mainSkillGroupId: cur.mainSkillGroupId }];
       if (index < 0 || index >= sets.length) return;
+      const curIdx = Math.max(0, Math.min(sets.length - 1, cur.activeSkillSetIndex ?? 0));
+      if (curIdx !== index) {
+        sets[curIdx] = {
+          ...sets[curIdx]!,
+          skills: cur.skills,
+          mainSkillGroupId: cur.mainSkillGroupId,
+        };
+      }
       const target = sets[index]!;
       const clonedSkills = target.skills.map((g) => ({
         ...g,
@@ -3204,7 +3227,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     switchItemSet: (index) => {
-      const cur = migrateLegacyWeaponSet3Build(get().build).build;
+      const cur = pinLegacyEquippedSkillGroupItemIds(migrateLegacyWeaponSet3Build(get().build).build);
       const sets =
         cur.itemSets && cur.itemSets.length > 0
           ? [...cur.itemSets]

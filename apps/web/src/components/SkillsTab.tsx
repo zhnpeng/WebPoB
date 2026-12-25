@@ -1699,6 +1699,7 @@ export function SkillsTab() {
                           level: cand.level,
                           source: cand.sourceTag,
                           slot: cand.slot,
+                          sourceItemId: cand.sourceItemId,
                           weaponSets: cand.weaponSets,
                         })
                       }
