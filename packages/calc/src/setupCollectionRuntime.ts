@@ -9,6 +9,7 @@ import type {
 import type { ActiveCharmEvaluation, ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
   getBaseWeaponSlotName,
+  isShieldItemType,
   getWeaponSetForSlot,
   getWeaponSlotsForSet,
   isSlotActiveForWeaponSet,
@@ -274,7 +275,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const isNecromanticAegisShield =
       hasNecromanticAegis &&
       slot === 'Weapon 2' &&
-      (Boolean(item.armourStats) || /shield|buckler/i.test(item.baseName));
+      (Boolean(item.armourStats) || isShieldItemType(getBaseItemStats(item.baseName, 0, build.game)?.itemType) || /shield|buckler|targe/i.test(item.baseName));
     if (isNecromanticAegisShield) {
       const aegisSrc = `Necromantic Aegis (Shield): ${item.name}`;
       const aegisResolved = resolveItemEffectiveStats(item, build.game);
@@ -493,7 +494,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const effEvasion = Math.round((resolved.armourStats?.evasion ?? 0) * slotEvaMult);
     const effEs = resolved.armourStats?.energyShield ?? 0;
     const isShield = isOffHandWeaponSlot(slot) &&
-      ((resolved.armourStats?.blockChance ?? 0) > 0 || /shield|buckler/i.test(item.baseName));
+      ((resolved.armourStats?.blockChance ?? 0) > 0 || isShieldItemType(getBaseItemStats(item.baseName, 0, build.game)?.itemType) || /shield|buckler|targe/i.test(item.baseName));
     const penaltyFreeBase = build.game === 'poe1'
       ? ['Glorious Plate', "Assassin's Garb", 'Golden Mantle'].includes(item.baseName)
       : /buckler|^(?:Rune(?:forged|mastered) )?Garment$|Golden Mantle|Runefather's Grasping Mail/i.test(item.baseName);
@@ -534,7 +535,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         shieldLocalEvasion = effEvasion;
         shieldLocalEs = effEs;
       }
-      if ((resolved.armourStats.blockChance ?? 0) > 0 || /shield|buckler/i.test(item.baseName)) {
+      if (isShield) {
         usingShield = true;
         shieldBaseBlock = resolved.armourStats.blockChance ?? 0;
       }
@@ -557,7 +558,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     // Imported virtual/unknown weapons may have cached local damage text without
     // weaponStats. Bare local damage must not become global added spell damage.
     const unresolvedWeapon = isWeaponSlot(slot) &&
-      !resolved.weaponStats && !resolved.armourStats && !/shield|buckler|quiver|focus/i.test(item.baseName);
+      !resolved.weaponStats && !resolved.armourStats && !/shield|buckler|targe|quiver|focus/i.test(item.baseName);
     const keepGlobalWeaponMod = (mod: Mod): boolean => !(unresolvedWeapon &&
       mod.type === 'BASE' && mod.flags === 0 && mod.keywordFlags === 0 &&
       /^(Physical|Lightning|Cold|Fire|Chaos)(Min|Max)$/.test(mod.name));
@@ -1306,6 +1307,9 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       ).length
     : 0;
   db.setMultiplier('AllocatedConnectedNotable', connectedNotableCount);
+  if (build.game === 'poe2') {
+    db.setMultiplier('AllocatedNotable', [...activeTreeNodes].filter(id => tree.nodes[id]?.kind === 'notable').length);
+  }
 
   // Pre-stat Ascendancy Mechanics BEFORE Flasks & Auras so Nature's Boon (+30% FlaskEffect) & Inspirational (+30% AuraEffect) apply!
   // PoE 2 Lich `Eldritch Empowerment` only grants 30% more Spell Damage when `eldritchEmpowermentSacrifice` config is enabled (PoB2 ConfigOptions.lua:229).

@@ -1,3 +1,4 @@
+import { isShieldItemType } from '@webpob/core';
 import type { ArmourBaseStats, GameId, Item, ItemModLine, WeaponBaseStats } from '@webpob/core';
 import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -459,10 +460,15 @@ function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string;
   const allLines = [...item.implicits, ...item.explicits];
   for (const raw of allLines) {
     const clean = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim()).toLowerCase();
-    const m = clean.match(/^this item gains bonuses from socketed items as though it was a? ?(.+)$/);
+    const m = clean.match(/^this item gains bonuses from socketed items as though it (?:was|were) (?:an? )?(.+)$/);
     if (m) {
-      return { broad: 'armour', specific: /^(?:shield|buckler|targe|crest shield|tower shield)$/.test(m[1]!.trim())
-        ? resolveShieldRuneKey(m[1]!.trim(), undefined, undefined) : m[1]!.trim() };
+      const specific = m[1]!.trim();
+      if (specific === 'martial weapon') return { broad: 'weapon', specific: 'weapon' };
+      if (/^(?:wand|staff|sceptre)$/.test(specific)) return { broad: 'caster', specific };
+      if (/^(?:buckler|targe|crest shield|tower shield)$/.test(specific)) {
+        return { broad: 'armour', specific, extraSpecifics: ['shield'] };
+      }
+      return { broad: 'armour', specific };
     }
   }
   const slot = (item.slotType ?? '').toLowerCase();
@@ -503,7 +509,7 @@ function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string;
     return { broad: 'armour', specific: 'boots' };
   }
   if (/\b(?:focus)\b/.test(base)) return { broad: 'armour', specific: 'focus' };
-  if (catalogBase?.itemType === 'Shield' || catalogBase?.itemType === 'Buckler' || /\b(?:shield|buckler|targe)\b/.test(base)) {
+  if (isShieldItemType(catalogBase?.itemType) || /\b(?:shield|buckler|targe)\b/.test(base)) {
     return { broad: 'armour', specific: resolveShieldRuneKey(item.baseName, catalogBase?.craftTags, item.armourStats ?? catalogBase?.armour), extraSpecifics: ['shield'] };
   }
   if (/\bquiver\b/.test(base)) return { broad: 'quiver', specific: 'quiver' };
@@ -569,7 +575,6 @@ function applyPoe2SocketedAugmentBonuses(
   );
 
   const extraSoulCoreTypes = new Set<string>();
-  let actsAsOtherSlot = false;
   let augmentEffectPct = 0;
   let runeEffectPct = 0;
   let soulCoreEffectPct = 0;
@@ -581,11 +586,8 @@ function applyPoe2SocketedAugmentBonuses(
     );
     if (mSc) {
       const scType = mSc[1]!.trim().toLowerCase();
-      extraSoulCoreTypes.add(scType === 'shield' ? 'targe' : scType);
+      extraSoulCoreTypes.add(scType);
       continue;
-    }
-    if (/Socketed Items.*as though it was|Socketed Items act as/i.test(clean)) {
-      actsAsOtherSlot = true;
     }
     let mEff = clean.match(/^(\d+)% increased effect of Socketed Augment Items$/i);
     if (mEff) {
@@ -676,7 +678,7 @@ function applyPoe2SocketedAugmentBonuses(
   const { broad, specific, extraSpecifics } = getItemAugmentSlotTypes(item);
   for (const scType of extraSoulCoreTypes) {
     if (scType === broad || scType === specific ||
-      (scType === 'targe' && (broad === 'shield' ||
+      (scType === 'shield' && (broad === 'shield' ||
         ['targe', 'buckler', 'crest shield', 'tower shield'].includes(specific)))) {
       extraSoulCoreTypes.delete(scType);
     }
@@ -692,7 +694,9 @@ function applyPoe2SocketedAugmentBonuses(
       const entry = byLower.get(rn.toLowerCase());
       if (!entry) continue;
       for (const scType of new Set([broad, specific, ...(extraSpecifics ?? []), ...extraSoulCoreTypes])) {
-        const sub = entry[scType];
+        if (scType === 'shield' && extraSpecifics?.includes('shield') && entry[specific]?.lines?.length) continue;
+        const sub = entry[scType] ?? (scType === 'shield' && (specific === 'shield' || extraSoulCoreTypes.has(scType))
+          ? entry['tower shield'] : undefined);
         if (!sub || sub.type !== 'SoulCore' || !Array.isArray(sub.lines)) continue;
         for (const scLine of sub.lines) {
           const tpl = normalizeBondedTemplate(scLine);
@@ -735,28 +739,17 @@ function applyPoe2SocketedAugmentBonuses(
       const entry = byLower.get(rn.toLowerCase());
       if (!entry) continue;
       const slotEntries: Array<{ type?: string; lines?: string[]; bonded?: string[] }> = [];
-      if (actsAsOtherSlot || broad === 'belt') {
-        const seenSubs = new Set<object>();
-        for (const sub of Object.values(entry)) {
-          if (sub && typeof sub === 'object' && !seenSubs.has(sub)) {
-            seenSubs.add(sub);
-            slotEntries.push(sub);
-          }
-        }
-      } else {
-        const seenKeys = new Set<string>();
-        for (const key of [broad, specific, ...(extraSpecifics ?? [])]) {
-          if (key && !seenKeys.has(key) && entry[key]) {
-            seenKeys.add(key);
-            slotEntries.push(entry[key]!);
-          }
-        }
-        for (const scType of extraSoulCoreTypes) {
-          if (!seenKeys.has(scType) && entry[scType]?.type === 'SoulCore') {
-            seenKeys.add(scType);
-            slotEntries.push(entry[scType]!);
-          }
-        }
+      const slotKeys = new Set([broad, specific, ...(extraSpecifics ?? [])]);
+      for (const key of new Set([...slotKeys, ...extraSoulCoreTypes])) {
+        const sub = entry[key] ?? (key === 'shield' && (specific === 'shield' || extraSoulCoreTypes.has(key))
+          ? entry['tower shield'] : undefined);
+        if (!sub || !(slotKeys.has(key) || sub.type === 'SoulCore')) continue;
+        if (key === 'shield' && extraSpecifics?.includes('shield') && entry[specific]) {
+          // New catalogs include the shared Shield bucket alongside native subtype entries.
+          const native = entry[specific]!;
+          slotEntries.push({ ...sub, lines: native.lines?.length ? [] : sub.lines,
+            bonded: native.bonded?.length ? [] : sub.bonded });
+        } else slotEntries.push(sub);
       }
       for (const sub of slotEntries) {
         const augType = sub.type ?? 'Rune';
@@ -829,21 +822,8 @@ function replaceNumericValues(line: string, newNums: readonly number[]): string 
 function getIdolSlotSubEntries(
   item: Item,
   entry: Record<string, { type?: string; lines?: string[]; bonded?: string[] }>,
-  actsAsOtherSlot: boolean,
 ): Array<{ type?: string; lines?: string[]; bonded?: string[] }> {
   const { broad, specific } = getItemAugmentSlotTypes(item);
-  if (actsAsOtherSlot || broad === 'belt') {
-    const out: Array<{ type?: string; lines?: string[]; bonded?: string[] }> = [];
-    const seen = new Set<object>();
-    for (const sub of Object.values(entry)) {
-      if (sub && typeof sub === 'object' && !seen.has(sub)) {
-        seen.add(sub);
-        out.push(sub);
-      }
-    }
-    return out;
-  }
-
   const candidateKeys: string[] = [];
   if (specific) candidateKeys.push(specific);
   if (['buckler', 'targe', 'crest shield', 'tower shield'].includes(specific)) candidateKeys.push('shield');
@@ -855,7 +835,7 @@ function getIdolSlotSubEntries(
   const out: Array<{ type?: string; lines?: string[]; bonded?: string[] }> = [];
   const seen = new Set<object>();
   for (const key of candidateKeys) {
-    const sub = entry[key];
+    const sub = entry[key] ?? (key === 'shield' && specific === 'shield' ? entry['tower shield'] : undefined);
     if (sub && !seen.has(sub)) {
       seen.add(sub);
       out.push(sub);
@@ -979,7 +959,7 @@ function unlockSocketedIdolBondedLines(
     for (const rn of runeNames) {
       const entry = byLower.get(rn.trim().toLowerCase());
       if (!entry) continue;
-      for (const sub of getIdolSlotSubEntries(item, entry, actsAsOtherSlot)) {
+      for (const sub of getIdolSlotSubEntries(item, entry)) {
         if (!Array.isArray(sub.bonded)) continue;
         // Upstream PoB2 #2827 (`fromIdolUnlockSource`): exclude the Idol granting the local unlock
         // itself so its own Bonded modifiers are not unlocked without global `allowBonded`.

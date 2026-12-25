@@ -87,8 +87,10 @@ describe('PoE 2 additional base attack time (#2812)', () => {
       const dual = expectCadence(attack(id, 1.2, 1.6, increased), rate);
       // The off-hand synthetic weapon has twice the damage. Both skills retain 30% less
       // dual-wield damage and hit separately with both hands; cadence itself is not doubled.
-      const averageHandHit = (main.offence.averageHit + off.offence.averageHit * 2) / 2;
-      expect(dual.offence.hitDps).toBeCloseTo(averageHandHit * 0.7 * rate * 2, 1);
+      // Round each hand's damage before applying the configured 20% Shock.
+      const mainDamage = Math.round(main.offence.averageHit / 1.2 * 0.7);
+      const offDamage = Math.round(off.offence.averageHit / 1.2 * 2 * 0.7);
+      expect(dual.offence.hitDps).toBeCloseTo((mainDamage + offDamage) * 1.2 * rate, 2);
       expect(speedRow(dual).sources.some(source => source.source === 'Added Base Time' && source.type === 'MORE')).toBe(false);
     }
   });

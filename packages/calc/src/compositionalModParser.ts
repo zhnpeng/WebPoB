@@ -1095,9 +1095,27 @@ function matchPostPeelStructural(state: PeelState, source: string, game?: GameId
     /^Gain additional (Stun|Ailment|Elemental Ailment) Threshold equal to (\d+(?:\.\d+)?)% of maximum Energy Shield$/i,
   );
   if (m) {
+    if (game === 'poe2') {
+      return [emitScopedMod(toPascalCase(m[1]!.replace(/^Elemental /i, '')) + 'Threshold', 'BASE', 1, source, state, 0, 0,
+        [{ type: 'PercentStat', stat: 'EnergyShield', percent: Number(m[2]) }])];
+    }
     return [
       emitScopedMod(`${toPascalCase(m[1]!)}ThresholdFromEsPct`, 'BASE', Number(m[2]), source, state),
     ];
+  }
+  if (game === 'poe2') {
+    const gain = s.match(/^Gain (\d+(?:\.\d+)?)% of maximum Energy Shield as additional (Stun|Ailment|Freeze) Threshold$/i) ??
+      s.match(/^Add (\d+(?:\.\d+)?)% of maximum Energy Shield to your (Freeze) Threshold$/i);
+    if (gain) {
+      return [emitScopedMod(capFirst(gain[2]!) + 'Threshold', 'BASE', 1, source, state, 0, 0,
+        [{ type: 'PercentStat', stat: 'EnergyShield', percent: Number(gain[1]) }])];
+    }
+    const addition = s.match(/^Add (\d+(?:\.\d+)?)% of maximum Energy Shield to your (Stun|Ailment) Threshold$/i);
+    const instead = s.match(/^(\d+(?:\.\d+)?)% of your Energy Shield is added to your Stun Threshold(?: instead)?$/i);
+    if (addition || instead) {
+      const stat = toPascalCase(addition?.[2] ?? 'Stun') + 'ThresholdFromEnergyShield';
+      return [emitScopedMod(stat, 'BASE', Number((addition ?? instead)![1]), source, state)];
+    }
   }
   m = s.match(/^(\d+(?:\.\d+)?)% of your Energy Shield is added to your Stun Threshold$/i);
   if (m) {

@@ -6,7 +6,6 @@ import {
   setLatestTreeVersion, type CompactGemsPayload, type CompactTreePayload,
 } from '@webpob/data';
 import { calculateBuild } from '../index.js';
-import { acidicConcoctionUnarmedBase } from './acidicConcoction.js';
 import { resolveActiveSkillPartAndStats } from '../multiPartAndMetaRuntime.js';
 
 const data = <T>(file: string): T => JSON.parse(readFileSync(
@@ -70,7 +69,7 @@ describe('Acidic Concoction tree version isolation', () => {
     }
   });
 
-  it('switches the same imported Flask between versions while preserving the common unarmed base', () => {
+  it('switches the same imported Flask between versions with the historical unarmed base only on 0.5', () => {
     const build = xmlToBuild(`<PathOfBuilding2>
       <Build level="90" className="Ranger" ascendClassName="Pathfinder" mainSocketGroup="1"/>
       <Tree activeSpec="1"><Spec treeVersion="1_0" nodes="50459"/></Tree>
@@ -79,13 +78,11 @@ describe('Acidic Concoction tree version isolation', () => {
     const dps: number[] = [];
     for (const treeVersion of ['0_5', '1_0', '0_5']) {
       build.tree.treeVersion = treeVersion;
-      const base = acidicConcoctionUnarmedBase(build, { id }, false);
-      expect(base).toEqual({ physicalMin: 2, physicalMax: 5 });
       const offence = calculateBuild(build).offence;
       expect(offence.mainSkillName.en).toBe('Acidic Concoction');
       dps.push(offence.hitDps);
     }
-    expect(dps[1]).toBeCloseTo(575.42, 1);
+    expect(dps[1]).toBeCloseTo(480.76, 1);
     expect(dps[0]).toBeGreaterThan(0);
     expect(dps[1]).toBeGreaterThan(dps[0]!);
     expect(dps[2]).toBe(dps[0]);

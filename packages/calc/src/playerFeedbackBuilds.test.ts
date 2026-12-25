@@ -355,32 +355,44 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
       const { build } = importBuildFromCode(entry!.pobCode);
       expect(build.tree.allocatedNodeIds).toContain(42959);
       expect(build.tree.allocatedNodeIds).toContain(37872);
-      const withLowTolerance = calculateBuild(build);
+      // #3059 checks the enemy's actual Poisoned state, even without an explicit stack count.
+      expect(build.config.rawInputs?.conditionEnemyPoisoned).toBe(true);
+      const poisoned = calculateBuild(build);
+      assertMetricClose(poisoned.offence.totalDps ?? 0, 286_259.85, 'issue60.poisoned.autoAlly.totalDps', 0.0001, 0.05);
+      const unpoisonedBuild: Build = {
+        ...build,
+        config: {
+          ...build.config,
+          rawInputs: { ...build.config.rawInputs, conditionEnemyPoisoned: false, multiplierPoisonOnEnemy: 0 },
+        },
+      };
+      const withLowTolerance = calculateBuild(unpoisonedBuild);
       expect(withLowTolerance.allyPresence?.allyInPresence).toBe(true);
       expect(withLowTolerance.allyPresence?.isAutoDefault).toBe(true);
       assertMetricClose(withLowTolerance.offence.totalDps ?? 0, 362_258.04, 'issue60.with42959.autoAlly.totalDps', 0.0001, 0.05);
 
       const manualNoAlly: Build = {
-        ...build,
+        ...unpoisonedBuild,
         config: {
-          ...build.config,
-          rawInputs: { ...(build.config.rawInputs ?? {}), multiplierNearbyAlly: 0 },
+          ...unpoisonedBuild.config,
+          rawInputs: { ...unpoisonedBuild.config.rawInputs, multiplierNearbyAlly: 0 },
         },
       };
       assertMetricClose(calculateBuild(manualNoAlly).offence.totalDps ?? 0, 331_065.05, 'issue60.with42959.noAlly.totalDps', 0.0001, 0.05);
 
-      const twoStacksBuild: Build = {
-        ...build,
-        config: {
-          ...build.config,
-          rawInputs: { ...(build.config.rawInputs ?? {}), multiplierPoisonOnEnemy: 2 },
-        },
-      };
-      const atTwoStacks = calculateBuild(twoStacksBuild);
-      assertMetricClose(atTwoStacks.offence.totalDps ?? 0, 286_259.85, 'issue60.twoStacks.autoAlly.totalDps', 0.0001, 0.05);
+      for (const stacks of [1, 2]) {
+        const stacked = calculateBuild({
+          ...unpoisonedBuild,
+          config: {
+            ...unpoisonedBuild.config,
+            rawInputs: { ...unpoisonedBuild.config.rawInputs, multiplierPoisonOnEnemy: stacks },
+          },
+        });
+        assertMetricClose(stacked.offence.totalDps ?? 0, 286_259.85, `issue60.${stacks}Stacks.autoAlly.totalDps`, 0.0001, 0.05);
+      }
 
       const unallocatedBuild: Build = {
-        ...build,
+        ...unpoisonedBuild,
         tree: {
           ...build.tree,
           allocatedNodeIds: build.tree.allocatedNodeIds.filter((id) => id !== 42959),
@@ -393,7 +405,7 @@ describe('Community Real-Player Full-Build End-to-End Regression Suite', () => {
         ...unallocatedBuild,
         config: {
           ...unallocatedBuild.config,
-          rawInputs: { ...(unallocatedBuild.config.rawInputs ?? {}), multiplierNearbyAlly: 0 },
+          rawInputs: { ...unallocatedBuild.config.rawInputs, multiplierNearbyAlly: 0 },
         },
       };
       assertMetricClose(calculateBuild(unallocatedNoAlly).offence.totalDps ?? 0, 261_610.84, 'issue60.without42959.noAlly.totalDps', 0.0001, 0.05);

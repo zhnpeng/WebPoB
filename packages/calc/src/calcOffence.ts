@@ -383,11 +383,16 @@ export function computeGroupOffence(
     ...(activeDef.skillData ?? {}),
     ...(activeLevelEntry?.skillData ?? {}),
     ...(usePartOverride && resolvedPartStats ? resolvedPartStats.skillData : {}),
-    // A standalone disk (Sand of the Dunes) has no stat-set selection.
-    ...(build.game === 'poe2' && !usePartOverride && resolvedPartStats?.skillData.singleSandDisk
-      ? resolvedPartStats.skillData : {}),
+    ...(build.game === 'poe2' && !usePartOverride ? resolvedPartStats?.skillData : {}),
     ...(resolvedPartStats?.skillData.necroticPoison ? { necroticPoison: true } : {}),
   };
+  if (activeDef.id === 'poe2_ascendancypoisonousconcoction' && resolvedPartStats?.partIndex === 1 &&
+      !mergedActiveSkillData.legacyAcidicBurst) {
+    // The compact quality stat is in metres. Radius here uses tenths of a metre.
+    const perQuality = activeDef.qualityCompiledMods?.find(mod => mod.name === 'AreaOfEffectRadius')?.value;
+    mergedActiveSkillData.radius = Number(mergedActiveSkillData.radius ?? 18) +
+      Math.floor(activeQuality * (typeof perQuality === 'number' ? perQuality * 10 : 0.2));
+  }
   const earthquakeAftershock = build.game === 'poe2' && activeDef.id === 'poe2_earthquake' &&
     resolvedPartStats?.partIndex === 2;
   if (earthquakeAftershock) mergedActiveSkillData.showAverage = false;
@@ -918,6 +923,7 @@ export function computeGroupOffence(
         weaponStats: mainWeaponStats,
         item: activeWeapons.main,
         usingShield: usingShieldCond,
+        offHandBase: activeWeapons.off && getBaseItemStats(activeWeapons.off.baseName, 0, 'poe2'),
         hollowPalmActive,
         isUnarmedConcoction: isUnarmedConcoctionEarly,
         hasUsableWeaponBase,
@@ -969,8 +975,10 @@ export function computeGroupOffence(
       build.config.rawInputs?.meleeDistance ?? build.config.rawInputs?.projectileDistance ?? 15));
   }
   if (isAttack && (isUnarmedConcoctionEarly || (!weaponStats && !isShieldOffHandEarly))) {
-    skillDb.setCondition('UsingUnarmed', true);
-    skillDb.setCondition('Unarmed', true);
+    // This engine represents the Unarmed scope through these conditions.
+    const unarmedAttack = build.game !== 'poe2' || !isUnarmedConcoctionEarly;
+    skillDb.setCondition('UsingUnarmed', unarmedAttack);
+    skillDb.setCondition('Unarmed', unarmedAttack);
   }
   const secondaryCorpseExplosion = build.game === 'poe1' &&
     activeNameLower === 'detonate dead of scavenging' && Boolean(resolvedPartStats?.corpseExplosionDamageType);
@@ -1155,7 +1163,7 @@ export function computeGroupOffence(
     if (activeSkillData?.sandDiskSpawnInterval && activeSkillData.sandDiskHitInterval) {
       const baseDuration = Number(activeSkillData.duration ?? 0) +
         skillDb.sum('BASE', ['Duration', 'PrimaryDuration'], flags, kwFlags);
-      const durationStats = ['Duration', 'PrimaryDuration', 'DamagingAilmentDuration'];
+      const durationStats = ['Duration', 'PrimaryDuration'];
       const duration = baseDuration * (1 + skillDb.sum('INC', durationStats, flags, kwFlags) / 100) *
         skillDb.more(durationStats, flags, kwFlags);
       if (duration > 0) {
@@ -2436,6 +2444,7 @@ export function computeGroupOffence(
   let accuracyRating: number | undefined;
   let effectiveEnemyEvasion: number | undefined;
   const cannotBeEvaded =
+    (build.game === 'poe2' && groupEnemyDb.flag('CannotEvade')) ||
     skillDb.flag('HitsCantBeEvaded', flags, kwFlags) ||
     skillDb.flag('CannotBeEvaded', flags, kwFlags) ||
     Boolean(activeSkillData?.cannotBeEvaded) || isFakeHitPoe2 || isNonWeaponAttack;
@@ -2449,6 +2458,7 @@ export function computeGroupOffence(
       1,
       skillDb.calcStat('Accuracy', flags, kwFlags).total * skillDb.more('AccuracyVsEnemy', flags, kwFlags),
     );
+    let distanceFactor = 1;
     // PoE 2 Accuracy distance falloff (`CalcOffence.lua:2715-2731`: AccuracyFalloffStart=20, End=90, MaxPenalty=90%)
     if (build.game === 'poe2' && !skillDb.flag('NoAccuracyDistancePenalty', flags, kwFlags)) {
       const rawEnemyDist = Number(
@@ -2465,7 +2475,8 @@ export function computeGroupOffence(
           skillDb.more('AccuracyPenalty', flags, kwFlags);
         const maxPenPct = Math.floor(90 * penMod);
         const accPenaltyFactor = Math.max(0.05, 1 - ((distCapped - 20) / 70) * (maxPenPct / 100));
-        accuracy = Math.max(1, Math.floor(accuracy * accPenaltyFactor));
+        distanceFactor = accPenaltyFactor;
+        accuracy = Math.max(1, Math.floor(accuracy * distanceFactor));
       }
     }
     const enemyEvaBase = Math.max(0, build.config.enemyEvasion + groupEnemyDb.sum('BASE', 'Evasion'));
@@ -2504,18 +2515,22 @@ export function computeGroupOffence(
         : (accuracy / (accuracy + Math.pow(enemyEva / 5, 0.9))) * 125;
     if (!cannotBeEvaded) {
       hitChance = Math.min(100, Math.max(5, Math.round(rawHitChance) * hitChanceMod));
-      if (build.game === 'poe1' && isDualWield && mainWeaponStats && offWeaponStats) {
+      if (isDualWield && mainWeaponStats && offWeaponStats && (build.game === 'poe1' || handPackets)) {
         const hitForHand = (main: boolean, weapon: typeof mainWeaponStats): number => {
-          const handFlags = (flags & ~weaponModFlags) | weaponTypeToModFlags(weapon!.weaponType, weapon!.twoHanded);
+          const handFlags = (flags & ~weaponModFlags) | weaponTypeToModFlags(weapon!.weaponType, weapon!.twoHanded, build.game);
           const condition = main ? 'MainHandAttack' : 'OffHandAttack';
           const oldCondition = Boolean(skillDb.getEvalContext().conditions[condition]);
           skillDb.setCondition(condition, true);
-          const handAccuracy = Math.max(1, skillDb.calcStat('Accuracy', handFlags, kwFlags).total *
+          let handAccuracy = Math.max(1, skillDb.calcStat('Accuracy', handFlags, kwFlags).total *
             skillDb.more('AccuracyVsEnemy', handFlags, kwFlags));
           const handHitMod = Math.max(0, 1 + skillDb.sum('INC', 'HitChance', handFlags, kwFlags) / 100) *
             skillDb.more('HitChance', handFlags, kwFlags);
           skillDb.setCondition(condition, oldCondition);
+          if (distanceFactor < 1) handAccuracy = Math.max(1, Math.floor(handAccuracy * distanceFactor));
           if (main) accuracyRating = Math.floor(handAccuracy);
+          if (build.game === 'poe2') {
+            return Math.min(100, Math.max(5, Math.round(handAccuracy * 125 / (handAccuracy + enemyEva * 0.3)) * handHitMod));
+          }
           return Math.min(100, Math.max(5, Math.round(handAccuracy /
             (handAccuracy + Math.pow(enemyEva / 5, 0.9)) * 125) * handHitMod));
         };
@@ -2782,7 +2797,8 @@ export function computeGroupOffence(
       const hit = computeOffenceCriticalHit({ ...critInput,
         skillDb: db, flags: handFlags, weaponModFlags: handWeaponFlags, groupEnemyDb: groupEnemyDb.clone(),
         isDualWield: false, mainWeaponStats: weapon, weaponStats: weapon, offWeaponStats: undefined,
-        alternatingWeaponHit: !activeSkillData?.doubleHitsWhenDualWielding, packets: handPackets[index]!,
+        hitChance: handHitChances?.[index] ?? hitChance,
+        separateWeaponHit: true, packets: handPackets[index]!,
       });
       return { db, flags: handFlags, hit };
     });
@@ -2871,6 +2887,13 @@ export function computeGroupOffence(
       ? totalAvgHit * effectiveCritMultiplier * doubleDamageMult * fowAvgMult
       : Math.round(totalAvgHit * effectiveCritMultiplier * doubleDamageMult * fowAvgMult * 100) / 100
     : 0;
+  // Accuracy and damage can be correlated. Apply accuracy to each hand before averaging.
+  const averageDamage = hands && handHitChances && effectiveCanHit
+    ? hands.reduce((total, hand, index) => total + hand.hit.totalAvgHit * hand.hit.effectiveCritMultiplier *
+        hand.hit.doubleDamageMult * fowAvgMult * handHitChances![index]! / 200, 0)
+    : avgHitWithCrit * hitChance / 100;
+  const averageBurstHits = Math.max(1, Number(activeSkillData?.averageBurstHits ?? repeatCountVal ?? 1)) *
+    (hands && isDualWield && activeSkillData?.doubleHitsWhenDualWielding ? 2 : 1);
   const whirlingStrikes = build.game === 'poe2' &&
     isMartialArtistSkill(activeDef, 'poe2_whirlingassault', 'WhirlingAssaultPlayer')
       ? Math.max(1, chosenActiveInst?.stageCount ?? mainGroup.stageCount ?? 1) : 1;
@@ -2887,7 +2910,7 @@ export function computeGroupOffence(
     dpsMult = 0;
   }
   let hitDps = effectiveCanHit && !zeroUsePoe2Trap
-    ? Math.round(avgHitWithCrit * hitRateForDps * dpsMult * (hitChance / 100) * 100) / 100
+    ? Math.round(averageDamage * hitRateForDps * dpsMult * 100) / 100
     : 0;
 
   // Impale DPS (PoB 1 CalcOffence.lua:5648-5680: 10% stored PRE-MITIGATION phys hit * (1 + impaleEffect) * impaleStacks,
@@ -3212,6 +3235,7 @@ export function computeGroupOffence(
       enemyChaosResist: build.config.enemyChaosResist,
       enemyArmour: build.config.enemyArmour,
       enemyEvasion: build.config.enemyEvasion,
+      enemyAggravatedBleed: build.game === 'poe2' && Boolean(build.config.rawInputs?.conditionBleedAggravated),
     },
   } as Parameters<typeof computeAuthenticAilmentAndSkillDots>[0]);
 
@@ -3342,7 +3366,7 @@ export function computeGroupOffence(
   // Upstream PoB 2 CalcOffence.lua:4819: fakeHit damage feeds ailments only; AverageHit and HitDPS are 0.
   const effectiveAvgHit = isFakeHitPoe2 || zeroUsePoe2Trap ? 0 : avgHitWithCrit;
   const effectiveHitDps = isFakeHitPoe2 || zeroUsePoe2Trap ? 0 : hitDps;
-  const avgDamagePerHit = Math.round(effectiveAvgHit * (hitChance / 100) * 100) / 100;
+  const avgDamagePerHit = effectiveAvgHit ? Math.round(averageDamage * 100) / 100 : 0;
   const showAvgImpalePerHit =
     showAverage && impaleDps > 0 && speedExact > 0 ? impaleDps / (speedExact * whirlingStrikes) : 0;
   const totalDps = showAverage
@@ -3606,6 +3630,9 @@ export function computeGroupOffence(
       } : {}),
       damageByType,
       averageHit: Math.round(effectiveAvgHit * 100) / 100,
+      ...(build.game === 'poe2' ? {
+        averageBurstHits, averageBurstDamage: effectiveAvgHit ? averageDamage * averageBurstHits : 0,
+      } : {}),
       speed: displaySpeed,
       ...(build.game === 'poe2' ? {
         ...release,

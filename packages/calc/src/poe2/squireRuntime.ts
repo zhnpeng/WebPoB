@@ -1,5 +1,5 @@
 import {
-  DAMAGE_TYPES, KeywordFlag, ModFlag, POE2_SQUIRE_SLOTS, getPoe2SquireBaseSlot,
+  isShieldItemType, DAMAGE_TYPES, KeywordFlag, ModFlag, POE2_SQUIRE_SLOTS, getPoe2SquireBaseSlot,
   type Build, type CalcDefenceOutput, type GemDefinition, type Item, type Mod, type WeaponBaseStats,
 } from '@webpob/core';
 import { getBaseItemStats, getPoe2RunesData } from '@webpob/data';
@@ -49,6 +49,7 @@ export function resolveSquireEquipment(build: Build) {
   let main: Hand | undefined;
   let off: Hand | undefined;
   let shield = false;
+  let offHandBase: ReturnType<typeof getBaseItemStats>;
   const mods: Mod[] = [];
   const datasetRunes = getPoe2RunesData();
   const equipped: { slot: string; item: Item }[] = [];
@@ -75,7 +76,8 @@ export function resolveSquireEquipment(build: Build) {
         if (weaponStats.twoHanded || !martialWeapon(item, weaponStats)) continue;
         off = { item, weaponStats };
       } else {
-        if (!/shield|buckler|targe/i.test(base?.itemType ?? item.baseName)) continue;
+        if (!isShieldItemType(base?.itemType) && !/shield|buckler|targe/i.test(item.baseName)) continue;
+        offHandBase = base;
         shield = true;
       }
     }
@@ -97,7 +99,7 @@ export function resolveSquireEquipment(build: Build) {
   for (const { source, lines } of runes.addedStatLines) {
     for (const line of lines) mods.push(...parseModLine(line, source, { game: 'poe2' }));
   }
-  return { main, off, shield, mods };
+  return { main, off, shield, offHandBase, mods };
 }
 
 interface SquireInput {
@@ -117,7 +119,7 @@ interface SquireInput {
  * Minion* modifiers, hit/crit, enemy mitigation and cooldowns exactly once. */
 export function resolveSquireAttack(input: SquireInput): MinionBaseProfile {
   const { build, meta, active, part, playerDb, skillDb, minionDb: db } = input;
-  const { main, off, shield, mods } = resolveSquireEquipment(build);
+  const { main, off, shield, offHandBase, mods } = resolveSquireEquipment(build);
   const flags = active.modFlags | ModFlag.Attack | ModFlag.Hit |
     weaponTypeToModFlags(main?.weaponStats.weaponType, main?.weaponStats.twoHanded, 'poe2');
   const keywords = active.keywordFlags | KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Hit;
@@ -160,7 +162,7 @@ export function resolveSquireAttack(input: SquireInput): MinionBaseProfile {
   const required = getPoe2SkillWeaponTypes(active);
   const hands = [main, off].filter((hand): hand is Hand => Boolean(hand));
   const usable = main && part.attack && hands.every(hand => !required?.length ||
-    required.some(type => matchesPoe2WeaponType(type, { ...hand, usingShield: shield })));
+    required.some(type => matchesPoe2WeaponType(type, { ...hand, usingShield: shield, offHandBase })));
   if (!usable) {
     // Block flat damage from auras too when the required weapon is absent.
     for (const type of DAMAGE_TYPES) db.addMod({ name: `DealNo${type}`, type: 'FLAG', value: true,

@@ -70,7 +70,7 @@ function makeBuild(
     b.equipped['Weapon 1'] = 'w';
   }
   if (!b.items.w?.weaponStats?.twoHanded) {
-    b.items.s = makeBaseItem('Aged Tower Shield', 's');
+    b.items.s = makeBaseItem(skillNameOrId === 'Shield Throw' ? 'Soaring Targe' : 'Aged Tower Shield', 's');
     b.equipped['Weapon 2'] = 's';
   }
   Object.assign(b.config, {
@@ -127,7 +127,7 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
       expect(getPoe2SkillWeaponTypes(gemByNameOrId('Blade Plunge'))).toEqual(['Two Hand Sword']);
       expect(getPoe2SkillWeaponTypes(gemByNameOrId('Shrapnel Trap'))).toEqual(['Trap']);
       expect(getPoe2SkillWeaponTypes(gemByNameOrId("Gladiator's Prowess"))).toEqual(['One Hand Sword']);
-      expect(getPoe2SkillWeaponTypes(gemByNameOrId('Shield Throw'))).toEqual(['Shield']);
+      expect(getPoe2SkillWeaponTypes(gemByNameOrId('Shield Throw'))).toEqual(['Buckler', 'Targe']);
     });
 
     it('rejects invalid weapon pairings and enforces DualWieldOnly & RequiresBothHands', () => {
@@ -279,7 +279,7 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
       const byArmour = [0, 150, 1500].map((armour) => {
         const b = makeBuild('Shield Throw', 'Kopis');
         b.items.s = {
-          ...makeBaseItem('Synthetic Shield', 's'),
+          ...makeBaseItem('Soaring Targe', 's'),
           armourStats: { armour, blockChance: 25 },
         };
         return calculateBuild(b).offence;
@@ -293,7 +293,7 @@ describe('PoE 2 1.0 Round 2 — Skills, Weapons & Offence Regressions (A-01..A-0
       const byEvasion = [0, 300, 1200].map((evasion) => {
         const b = makeBuild('Shield Throw', 'Kopis');
         b.items.s = {
-          ...makeBaseItem('Synthetic Shield', 's'),
+          ...makeBaseItem('Soaring Targe', 's'),
           armourStats: { evasion, blockChance: 25 },
         };
         return calculateBuild(b).offence;

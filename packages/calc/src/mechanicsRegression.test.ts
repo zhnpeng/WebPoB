@@ -466,7 +466,10 @@ ${coldLeech}`, 'agnar', 'poe2')!;
     const main = calculateBuild(build);
     build.equipped = { 'Weapon 1 Swap': 'plain', 'Weapon 2 Swap': 'agnar' };
     const off = calculateBuild(build);
-    expect(main.offence.hitDps).toBe(3605.26);
+    // Both weapons hit per Eviscerate attack in 0.28.0.
+    expect(main.offence.hitDps).toBe(7210.52);
+    expect(main.offence.averageBurstHits).toBe(18);
+    expect(main.offence.averageBurstDamage).toBeCloseTo(10505.00448, 4);
     expect(off.offence.hitDps).toBe(main.offence.hitDps);
     expect(off.offence.damageByType).toEqual(main.offence.damageByType);
     expect(row(main, 'Life Leech Base · Off hand')).toBe(0);
@@ -475,7 +478,7 @@ ${coldLeech}`, 'agnar', 'poe2')!;
       expect(result.offence.critChance).toBe(6.4);
       expect(result.offence.critMultiplier).toBe(208);
       expect(row(result, 'Cold Penetration & Enemy Res')).toBe(50);
-      expect(result.defence.lifeLeechRate).toBe(12.03);
+      expect(result.defence.lifeLeechRate).toBe(13.95);
       for (const label of ['Base & Added Damage', 'Cold Penetration & Enemy Res']) {
         expect(result.breakdowns.find(r => r.label === label)?.sources.some(s => s.source.includes('Agnar'))).toBe(true);
       }
@@ -1416,6 +1419,13 @@ describe('Kernel F1–F6 isolated integration contracts', () => {
     expect(db.sum('INC', 'Damage')).toBe(40);
     db.setCondition('Onslaught', false);
     expect(db.sum('INC', 'Damage')).toBe(0);
+  });
+  it('PoE 2 composes skill conversion with the global pass even when both target Fire (#2588)', () => {
+    const stats: Record<string, number> = { SkillPhysicalDamageConvertToFire: 20, DamageConvertToFire: 75 };
+    const matrix = buildPoe2ConversionMatrix(names => (Array.isArray(names) ? names : [names])
+      .reduce((total, name) => total + (stats[name] ?? 0), 0));
+    expect(matrix.Physical.Fire).toBeCloseTo(0.8);
+    expect(matrix.Physical.mult).toBeCloseTo(0.2);
   });
   it('F3 separates the single global conversion pass from skill-then-global composition', () => {
     const sum = (skill: boolean) => (keys: string | string[]) => (Array.isArray(keys) ? keys : [keys])
@@ -2553,7 +2563,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       expect(cappedPoison.offence.poisonDps).toBeGreaterThan(35_000_000);
     });
 
-    it('PoE 2 Pounce (Predator\'s Mark): sums active non-Pounce minion limits (0 alone, 8 Living Lightning, 15 cap with SRS+LL), ignores Mark support, and yields to active Mark', () => {
+    it('PoE 2 Pounce (Predator\'s Mark): sums active non-Pounce minion limits (0 alone, 5/8 Living Lightning I/II, 15 cap with SRS+LL), ignores Mark support, and yields to active Mark', () => {
       const rawBase = createSamplePoe2Build();
       const base: Build = {
         ...rawBase,
@@ -2598,17 +2608,21 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       const outBase = calculateBuild(base);
       const outPounceAlone = calculateBuild({ ...base, skills: [...base.skills, pounceOnly] });
       const outPounceLL = calculateBuild({ ...base, skills: [...base.skills, pounceOnly, livingLightningGroup] });
+      const outPounceLL2 = calculateBuild({ ...base, skills: [...base.skills, pounceOnly, {
+        ...livingLightningGroup, gems: [{ ...livingLightningGroup.gems[0]!, gemId: 'poe2_livinglightningsupporttwo' }],
+      }] });
       const outPounceSupMarkLL = calculateBuild({ ...base, skills: [...base.skills, pounceWithSupportMark, livingLightningGroup] });
       const outPounceCap15 = calculateBuild({ ...base, skills: [...base.skills, pounceOnly, livingLightningGroup, srsGroup] });
       const outPounceOverridden = calculateBuild({ ...base, skills: [...base.skills, pounceWithActiveMark, livingLightningGroup] });
 
       // Upstream PoB 2 CalcPerform.lua:1352-1356: Pounce's own WolfLimit = 0 -> no bonus with 0 other minions
       expect(outPounceAlone.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.0, 2);
-      // Living Lightning (limit 8) * 3% = +24% increased Damage Taken
-      expect(outPounceLL.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.24, 2);
+      // Living Lightning supports grant 5 or 8 minions, each adding 3% increased damage taken.
+      expect(outPounceLL.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.15, 2);
+      expect(outPounceLL2.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.24, 2);
       // Mark of Siphoning II support does NOT neutralize Pounce's Predator's Mark
       expect(outPounceSupMarkLL.offence.averageHit).toBeCloseTo(outPounceLL.offence.averageHit, 1);
-      // Living Lightning (8) + Raging Spirits (10) capped at 15 * 3% = +45% increased Damage Taken
+      // Living Lightning (5) + Raging Spirits (10) capped at 15 * 3% = +45% increased Damage Taken
       expect(outPounceCap15.offence.averageHit / outBase.offence.averageHit).toBeCloseTo(1.45, 2);
       // Active Freezing Mark in same skill group overrides Predator's Mark
       expect(outPounceOverridden.offence.averageHit).toBeLessThan(outPounceLL.offence.averageHit);

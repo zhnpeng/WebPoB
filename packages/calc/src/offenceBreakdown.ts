@@ -1315,6 +1315,8 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       critResult.effectiveEnemyResistByType[domType] ?? (cappedEnemyRes - penVal),
     );
     const resMode = critResult.resistModeByType[domType] ?? 'normal';
+    const cannotElePenIgnore = build.game === 'poe2' && domType !== 'Chaos' && skillDb.flag('CannotElePenIgnore', flags, kwFlags);
+    const omitPenetration = resMode === 'ignored' || cannotElePenIgnore;
     let resNoteEn: string;
     let resNoteZh: string;
     let resNoteZhTw: string;
@@ -1322,6 +1324,10 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       resNoteEn = `Resistances Ignored → Effective ${effRes}% (Enemy Res ${rawEnemyRes}%)`;
       resNoteZh = `无视敌人抗性 → 最终抗性 ${effRes}%（原敌人抗性 ${rawEnemyRes}%）`;
       resNoteZhTw = `無視敵人抗性 → 最終抗性 ${effRes}%（原敵人抗性 ${rawEnemyRes}%）`;
+    } else if (cannotElePenIgnore) {
+      resNoteEn = `Enemy Resistance ${rawEnemyRes}% → Effective ${effRes}%`;
+      resNoteZh = `敌人抗性 ${rawEnemyRes}% → 最终抗性 ${effRes}%`;
+      resNoteZhTw = `敵人抗性 ${rawEnemyRes}% → 最終抗性 ${effRes}%`;
     } else if (resMode === 'crit_ignored') {
       resNoteEn = `Crits Ignore Res → Effective ${effRes}% (Enemy Res ${rawEnemyRes}%, Pen ${penVal}%)`;
       resNoteZh = `暴击无视抗性 → 综合最终抗性 ${effRes}%（敌人抗性 ${rawEnemyRes}%，穿透 ${penVal}%）`;
@@ -1367,8 +1373,8 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
       category: 'offence', section: 'offence_hit',
       unit: '%',
       formulaSteps: [
-        formulaStep('res', 'Enemy Resistance', '敌人抗性', '敵人抗性', cappedEnemyRes + '%'),
-        formulaStep('pen', 'Penetration', '穿透', '穿透', penVal + '%', '−'),
+        formulaStep('res', 'Enemy Resistance', '敌人抗性', '敵人抗性', (omitPenetration ? rawEnemyRes : cappedEnemyRes) + '%'),
+        ...(omitPenetration ? [] : [formulaStep('pen', 'Penetration', '穿透', '穿透', penVal + '%', '−')]),
         formulaStep('effective', 'Effective Resistance', '实际抗性', '實際抗性', effRes + '%', Math.abs(cappedEnemyRes - penVal - effRes) < 0.1 ? '=' : '→'),
       ],
       note: resNoteEn,

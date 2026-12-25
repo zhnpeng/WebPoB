@@ -102,7 +102,7 @@ describe('Cultivated Vaal modifiers (#64)', () => {
     const build = fixture('poe2_alloy_ward_resistance');
     build.config.customMods = ['15% increased Light Radius', '3% reduced Light Radius', line].join('\n');
     expect(calculateBuild(build).offence.areaOfEffectMod).toBe(1.05); // floor(7.5) + floor(-1.5)
-    expect(parse(line.replace('50%', '38%'))).toEqual([]);
+    expect(parse(line.replace('50%', '38%'))).toMatchObject([{ name: 'LightRadiusAppliesToAreaOfEffect', type: 'BASE', value: 38 }]);
   });
 
   it('keeps gain as extra Chaos attack-only and preserves the unaffected flags', () => {

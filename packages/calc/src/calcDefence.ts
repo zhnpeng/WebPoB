@@ -838,6 +838,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       }
     }
   }
+  const preCiLife = Math.round((lifeEval.base * (1 + lifeEval.incPct / 100) * lifeEval.moreMultiplier +
+    poe2LifeTotalExtra) * (1 - totalLifeConvPct / 100));
   const life = lifeOverriddenOne
     ? 1
     : totalLifeConvPct > 0 && lifeEval.total > 1
@@ -1451,21 +1453,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     evasion = 0;
   }
   db.setStat('EnergyShield', energyShield);
-  // Substitute Mana on threshold modifiers only. Clone each
-  // changed modifier/tag so cached parser results and item data stay reusable.
-  if (build.game === 'poe2' && db.flag('EsThresholdUsesManaInstead')) {
-    for (const name of ['StunThreshold', 'AilmentThreshold']) {
-      for (const [stat, mods] of db.entriesByPrefix(name)) {
-        if (stat !== name) continue;
-        for (let i = 0; i < mods.length; i++) {
-          const mod = mods[i]!;
-          if (mod.type !== 'BASE' || !mod.tags?.some(tag => tag.type === 'PercentStat' && tag.stat === 'EnergyShield')) continue;
-          mods[i] = { ...mod, tags: mod.tags.map(tag => tag.type === 'PercentStat' && tag.stat === 'EnergyShield'
-            ? { ...tag, stat: 'Mana' } : tag) };
-        }
-      }
-    }
-  }
   db.setStat('Armour', armour);
   db.setStat('Evasion', evasion);
   db.setStat('ShieldArmour', shieldLocalArmour);
@@ -2180,14 +2167,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const pct = db.sum('BASE', 'StunThresholdManaPercent') || 100;
       stunThresholdBase = mana * (pct / 100);
     } else if (isCiFinal) {
-      // Upstream PoB2 CalcDefence.lua:2756-2758: Chaos Inoculation uses base Life before CI.
-      stunThresholdBase = lifeEval.base;
+      stunThresholdBase = preCiLife;
     } else {
       stunThresholdBase = life;
     }
     if (db.flag('AddESToStunThreshold')) {
       stunThresholdBase += finalEs * db.sum('BASE', 'ESToStunThresholdPercent') / 100;
     }
+    // Sum the percentages first. Only these additions use Mana with Indomitable Will.
+    const pool = db.flag(['IndomitableWill', 'EsThresholdUsesManaInstead']) ? mana : finalEs;
+    stunThresholdBase += Math.floor(pool * db.sum('BASE', 'StunThresholdFromEnergyShield') / 100);
     const stunThresholdFromArmour =
       armour * Math.max(0, db.sum('BASE', 'StunThresholdFromArmourPct')) / 100;
     const stunThresholdVal = Math.round(
@@ -2200,7 +2189,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     );
     // Upstream PoB2 Misc.lua:103 (`PlayerAilmentThresholdLifeFactor = 0.5`) & CalcSetup.lua:73:
     // base Ailment / Freeze threshold is 50% of Maximum Life (rounded up via PercentStat).
-    const ailmentThresholdBase = Math.ceil(life * 0.5);
+    const ailmentThresholdBase = Math.ceil((isCiFinal ? preCiLife : life) * 0.5) +
+      Math.floor(pool * db.sum('BASE', 'AilmentThresholdFromEnergyShield') / 100);
     const chaosResAilmentInc = db.flag('AilmentThresholdIncreasedByUncappedChaosRes') ? chaosRaw : 0;
     const ailmentThresholdVal = Math.round(
       Math.max(

@@ -1,4 +1,4 @@
-import { isOffHandWeaponSlot } from '@webpob/core';
+import { KeywordFlag, isOffHandWeaponSlot } from '@webpob/core';
 import type { Build, Item, Mod, ModType, PassiveNode } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { isKalandrasTouch } from '../calcSharedHelpers.js';
@@ -58,10 +58,13 @@ function getRawModsForStat(db: ModDB, statName: string): readonly Mod[] {
 
 // CalcOffence.lua floors each conversion individually and preserves its scope.
 export function applyPoe2LightRadiusToArea(db: ModDB): void {
-  if (!db.flag('LightRadiusAppliesToAreaOfEffect')) return;
+  const area = db.sum('BASE', 'LightRadiusAppliesToAreaOfEffect');
+  const ignite = db.flag('LightRadiusAppliesToIgniteMagnitude');
+  if (!area && !ignite) return;
   for (const mod of getRawModsForStat(db, 'LightRadius')) {
     if (mod.type === 'INC' && typeof mod.value === 'number') {
-      db.addMod({ ...mod, name: 'AreaOfEffect', value: Math.floor(mod.value / 2) });
+      if (area) db.addMod({ ...mod, name: 'AreaOfEffect', value: Math.floor(mod.value * area / 100) });
+      if (ignite) db.addMod({ ...mod, name: 'AilmentMagnitude', keywordFlags: mod.keywordFlags | KeywordFlag.Ignite });
     }
   }
 }

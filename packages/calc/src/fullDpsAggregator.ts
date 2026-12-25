@@ -373,7 +373,13 @@ export function aggregateFullDps(
           entries.findIndex(candidate => candidate.inst.instanceId === entry.inst.instanceId);
         return index === chosen ? [index + 1] : [];
       }) : [originalGroup.mainActiveSkillIndex ?? 1];
+      // Native actives precede support grants. Record the context of actual lightning hits,
+      // scoped to the specific support instance in this group.
+      const livingBoltSources = new Set<string>();
       for (const activeIndex of indices) {
+        const entry = entries[activeIndex - 1];
+        if (entry?.def.skillData?.livingBolt && !livingBoltSources.has(
+          `${entry.supportInstanceId}:${entry.def.supportContext}`)) continue;
         const grp = activeIndex === (originalGroup.mainActiveSkillIndex ?? 1) ? originalGroup
           : { ...originalGroup, mainActiveSkillIndex: activeIndex };
         const res =
@@ -396,6 +402,13 @@ export function aggregateFullDps(
                 decaySummary,
               );
         if (res.offence.skillType === 'None') continue;
+        if (entry && !entry.supportInstanceId && res.offence.hitChance > 0 &&
+            res.offence.triggerRate !== 0 && res.offence.hitDps > 0 &&
+            res.offence.damageByType.Lightning.average > 0) {
+          for (const supportId of entry.supportedBy ?? []) {
+            livingBoltSources.add(`${supportId}:${res.offence.skillType.toLowerCase()}`);
+          }
+        }
         const group = countAwareGroupDps(build.game, res);
         const source = { groupId: grp.id, label: grp.label, skillName: res.offence.mainSkillName };
         if (group.strongestPoisonDps > 0) {

@@ -1085,7 +1085,9 @@ export function evaluateModTags(mod: Mod, ctx?: ModEvalContext): ModTagEvalResul
       case 'ActorCondition': {
         const conditions = tag.actor ? ctx?.actorConditions?.[tag.actor] : ctx?.conditions;
         const vars = tag.varList ?? (tag.var ? [tag.var] : []);
-        const match = vars.length ? vars.some(v => Boolean(conditions?.[v])) : tag.actor !== undefined && ctx?.actor === tag.actor;
+        const match = vars.length ? vars.some(v => Boolean(conditions?.[v]) ||
+          (tag.actor === 'enemy' && v === 'Poisoned' && Boolean(ctx?.conditions.EnemyPoisoned ||
+            (ctx?.multipliers.PoisonStacks ?? ctx?.multipliers.PoisonOnEnemy ?? 0) >= 1))) : tag.actor !== undefined && ctx?.actor === tag.actor;
         if (tag.neg ? match : !match) return { active: false, scale: 0 };
         break;
       }

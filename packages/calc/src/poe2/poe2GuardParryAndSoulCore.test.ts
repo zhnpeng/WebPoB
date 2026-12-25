@@ -158,6 +158,12 @@ describe('sync43 one Parry Debuff (#2816)', () => {
 
   it.each([false, true])('does not stack with repeated equipped Parry skills (Parry main: %s)', parryMain => {
     const b = attackBuild(parryMain ? 'poe2_parry' : undefined);
+    if (parryMain) {
+      b.items.main!.weaponStats!.weaponType = 'Sword';
+      b.items.main!.weaponStats!.twoHanded = true;
+      b.items.main!.baseName = 'Bastard Sword';
+      b.skills[0]!.gems[0]!.skillIdAttr = 'ParrySwordTwoHandPlayer';
+    }
     b.skills.push(...[1, 2].map(index => ({ id: `parry-${index}`, label: '', enabled: true, gems: [
       { instanceId: `parry-${index}`, gemId: 'poe2_parry', enabled: true, level: 20, quality: 0 },
     ] })));
@@ -192,8 +198,8 @@ function critReduction(item: Item): number {
 }
 
 describe('sync43 Shield Soul Core type and provenance (#2816)', () => {
-  it('uses shipped Shield subtype effects and confirms Ticaba has no Helmet/Shield key', () => {
-    expect(ticaba.shield).toBeUndefined();
+  it('uses the shared Shield effect or its legacy Tower Shield fallback, with no Helmet bonus', () => {
+    expect((ticaba.shield ?? ticaba['tower shield'])!.lines).toEqual(ticaba['body armour']!.lines);
     expect(ticaba.helmet).toBeUndefined();
     for (const type of ['targe', 'buckler', 'crest shield', 'tower shield']) {
       expect(ticaba[type]!.lines).toEqual(ticaba['body armour']!.lines);

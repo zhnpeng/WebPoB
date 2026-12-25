@@ -940,6 +940,7 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
     const isAggravatedOrMoving =
       !isCrimsonDance &&
       Boolean(
+        (game === 'poe2' && Number(skillData?.aggravateBleedingOnHitChance ?? 0) >= 100) ||
         input.enemyMovingOrAggravated ||
           enemyConfig?.enemyMoving ||
           enemyConfig?.enemyAggravatedBleed ||
@@ -1233,7 +1234,8 @@ export function computeAuthenticAilmentAndSkillDots(input: AuthenticDotInput): A
       0,
       1 - clamp(enemyDb.sum('BASE', ['AvoidIgnite', 'AvoidAilments', 'AvoidElementalAilments']), 0, 100) / 100,
     );
-    const allCanIgnite = skillDb.flag('AllDamageCanIgnite', flags, igniteKw);
+    const allCanIgnite = skillDb.flag('AllDamageCanIgnite', flags, igniteKw) ||
+      (game === 'poe2' && skillDb.flag(['AllDamageContributesToIgnite', 'AllDamageContributesToElementalAilments'], flags, igniteKw));
     const fireCannotIgnite = skillDb.flag('FireCannotIgnite', flags, igniteKw);
     const physCanIgnite = allCanIgnite || skillDb.flag('PhysicalCanIgnite', flags, igniteKw);
     const coldCanIgnite = allCanIgnite || skillDb.flag('ColdCanIgnite', flags, igniteKw);

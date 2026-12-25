@@ -540,8 +540,8 @@ describe('PoE 2 R2 Defence: Defensive Thresholds (C-03)', () => {
       level: 1,
       customMods: [
         '+1000 to maximum Energy Shield',
-        'Gain additional Stun Threshold equal to 100% of maximum Energy Shield',
-        'Gain additional Ailment Threshold equal to 100% of maximum Energy Shield',
+        'Add 100% of maximum Energy Shield to your Stun Threshold',
+        'Add 100% of maximum Energy Shield to your Ailment Threshold',
         'Gain additional Freeze Threshold equal to 50% of maximum Energy Shield',
       ].join('\n'),
     });
@@ -576,6 +576,24 @@ describe('PoE 2 R2 Defence: Defensive Thresholds (C-03)', () => {
     expect(swapped.freezeThreshold).toBe(1400);
   });
 
+  it('sums Energy Shield percentages before flooring once, even under CI (#2993)', () => {
+    const base = makePoe2Build({ level: 1, customMods: [
+      '+101 to maximum Energy Shield',
+      'Add 8% of maximum Energy Shield to your Ailment Threshold',
+      'Add 12% of maximum Energy Shield to your Ailment Threshold',
+    ].join('\n') });
+    const def = evalDefence(base).defence;
+    expect(def).toMatchObject({ life: 65, energyShield: 101, ailmentThreshold: 53 });
+    const ci = makePoe2Build({ level: 1, customMods: [
+      '+1000 to maximum Energy Shield',
+      'Add 20% of maximum Energy Shield to your Ailment Threshold',
+      '100% increased Ailment Threshold',
+    ].join('\n') });
+    const result = evalDefence(ci, [mkMod('Life', 'BASE', 177), mkMod('ChaosInoculation', 'FLAG', true),
+      mkMod('Life', 'OVERRIDE', 1)]).defence;
+    expect(result).toMatchObject({ life: 1, stunThreshold: 251, ailmentThreshold: 652 });
+  });
+
   it('C-03: handles Chaos Inoculation pre-CI base life and ES-based Stun Threshold keystone', () => {
     const build = makePoe2Build({ level: 1 });
     const ci = evalDefence(build, [
@@ -586,11 +604,10 @@ describe('PoE 2 R2 Defence: Defensive Thresholds (C-03)', () => {
         { type: 'PercentStat', stat: 'EnergyShield', percent: 50 },
       ]),
     ]);
-    // Upstream PoB2 CalcDefence.lua:2756-2758 uses pre-CI base Life for StunThreshold
+    // Include all scaled Life and flat LifeTotal before the CI override.
     expect(ci.defence.life).toBe(1);
-    expect(ci.defence.stunThreshold).toBe(Math.round(ci.lifeEval.base));
-    // Ailment base under CI: ceil(1 * 0.5) = 1 + 500 from ES = 501
-    expect(ci.defence.ailmentThreshold).toBe(501);
+    expect(ci.defence.stunThreshold).toBe(65);
+    expect(ci.defence.ailmentThreshold).toBe(533);
 
     const esBasedStun = evalDefence(build, [
       mkMod('Life', 'OVERRIDE', 1000),

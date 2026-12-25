@@ -1,3 +1,4 @@
+import { isPoe2NoRadiusSocket } from './poe2/jewelAndTreePoe2.js';
 /** Timeless item parsing, conquests and build-time passive tree transformations. */
 import {
   isVariantActiveForItem,
@@ -1151,10 +1152,12 @@ export function evaluateTimelessJewels(
           suppressedNodeIds.add(s.id);
           const localEffect = filterPoe2LimitedJewels(jewels).reduce((sum, entry) => {
             const socket = tree.nodes[entry.nodeId];
-            if (!socket || Math.hypot(s.x - socket.x, s.y - socket.y) > getJewelRadiusPx(resolveJewelRadiusLabel(entry.jewel, game), game, tree.version) * getPoe2TimeLostRadiusScale(entry.jewel, effectNodes)) return sum;
+            if (!socket || isPoe2NoRadiusSocket(entry.nodeId, entry.jewel, game) || Math.hypot(s.x - socket.x, s.y - socket.y) > getJewelRadiusPx(resolveJewelRadiusLabel(entry.jewel, game), game, tree.version) * getPoe2TimeLostRadiusScale(entry.jewel, effectNodes)) return sum;
             return sum + [...entry.jewel.implicits, ...entry.jewel.explicits].reduce((pct, raw) => {
               const line = stripPobTags(raw);
-              return pct + Number((line.match(/^(\d+)% increased Effect of Small Passive Skills in Radius$/i) ?? line.match(/^(?:Upgraded )?Small Passive Skills in Radius(?: have|:) (\d+)% increased Effect$/i))?.[1] ?? 0);
+              const match = line.match(/^(\d+)% (increased|reduced) Effect of Small Passive Skills in Radius$/i) ??
+                line.match(/^(?:Upgraded )?Small Passive Skills in Radius(?: have|:) (\d+)% (increased|reduced) Effect$/i);
+              return pct + Number(match?.[1] ?? 0) * (match?.[2]?.toLowerCase() === 'reduced' ? -1 : 1);
             }, 0);
           }, 0);
           jewelTribute += Math.trunc(5 * (1 + (globalEffect + localEffect) / 100));

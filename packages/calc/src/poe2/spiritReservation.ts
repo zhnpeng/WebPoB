@@ -18,7 +18,7 @@ import { resolveCompatibleSupports, injectCompiledGemMods } from '../skillActorR
 import monsterReservations from './poe2MonsterReservations.json';
 import reservationLevels from './poe2ReservationLevels.json';
 import alternateQuality from './poe2ReservationQuality.json';
-import { getPoe2SkillWeaponTypes } from '../multiPartAndMetaRuntime.js';
+import { getPoe2SkillWeaponTypes, matchesPoe2WeaponType } from '../multiPartAndMetaRuntime.js';
 import { countPoe2EquipmentAugments } from '../localItem.js';
 import {
   canWieldTwoHandedMartialInOneHand,
@@ -100,6 +100,20 @@ function hasHollowPalm(build: Build, set = build.activeWeaponSet): boolean {
     .some(id => tree.nodes[id]?.stats.some(line => /Can Attack as though using a Quarterstaff/i.test(line)));
 }
 
+function matchesReservationWeapon(build: Build, set: WeaponSetId, requirements: readonly string[]): boolean {
+  const slots = getWeaponSlotsForSet(set);
+  const main = build.items[build.equipped[slots.main] ?? ''];
+  const off = build.items[build.equipped[slots.off] ?? ''];
+  const type = resolvePoe2EquippedWeaponType(main);
+  if (requirements.includes(type)) return true;
+  if ((requirements.includes('Staff') || requirements.includes('Quarterstaff')) &&
+      (type === 'Staff' || type === 'Unarmed' && hasHollowPalm(build, set))) return true;
+  if (!off) return false;
+  const offHandBase = getBaseItemStats(off.baseName, 0, 'poe2');
+  return requirements.some(req => /shield|buckler|targe/i.test(req) &&
+    matchesPoe2WeaponType(req, { offHandBase, usingShield: Boolean(off.armourStats?.blockChance) }));
+}
+
 function selectedWeaponSet(build: Build, group: SkillGroup, gem: GemInstance, def: GemDefinition): WeaponSetId {
   const slotSet = getWeaponSetForSlot(group.slot);
   if (slotSet !== null) return slotSet;
@@ -112,8 +126,7 @@ function selectedWeaponSet(build: Build, group: SkillGroup, gem: GemInstance, de
     if (def.skillTypes?.includes('Spell') && !def.skillTypes.some(t => /^(Shapeshift|Bear|Wolf|Wyvern)$/.test(t)) && type === 'Talisman') return false;
     const req = getPoe2SkillWeaponTypes(def, gem.skillIdAttr);
     if (!req) return true;
-    const normalized = resolvePoe2EquippedWeaponType(item);
-    return req.includes(normalized) || normalized === 'Unarmed' && req.includes('Staff') && hasHollowPalm(build, set);
+    return matchesReservationWeapon(build, set, req);
   };
   const preferred = reservationDefaultSets.get(build) ?? build.activeWeaponSet;
   const thirdSetAllowed = build.activeWeaponSet === 3 || hasPoe2AdditionalWeaponSet(build);
@@ -175,13 +188,7 @@ export function meetsPoe2SkillWeaponRequirement(
     }
   }
   const requirements = getPoe2SkillWeaponTypes(def, gem.skillIdAttr);
-  const slot = getWeaponSlotsForSet(weaponSet).main;
-  const weapon = build.items[build.equipped[slot] ?? ''];
-  if (requirements) {
-    const weaponType = resolvePoe2EquippedWeaponType(weapon);
-    if (!requirements.includes(weaponType) && !(weaponType === 'Unarmed' && requirements.includes('Staff') && hasHollowPalm(build, weaponSet))) return false;
-  }
-  return true;
+  return !requirements || matchesReservationWeapon(build, weaponSet, requirements);
 }
 
 export function spiritSkillAvailability(build: Build, group: SkillGroup, gem: GemInstance, def: GemDefinition, db?: ModDB): SpiritReservationEntry['inactiveReason'] | undefined {

@@ -266,8 +266,7 @@ function exposureMods(src: string, element?: string, tags: ModTag[] = [], value 
   return exposureElements(element).map(el => ({ ...mkMod(el + 'Exposure', 'BASE', value, src), target: 'enemy', tags }));
 }
 
-// PoB 2 counts the poison being applied in the threshold for Low Tolerance and First Sting.
-const firstPoison = { type: 'MultiplierThreshold', actor: 'enemy', var: 'PoisonStacks', threshold: 1, upper: true } as const;
+const firstPoison = { type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true } as const;
 
 const rules: readonly Poe2ParserRule[] = [
   { pattern: /^Life and Mana Flasks can be equipped in either slot$/i,
@@ -327,9 +326,12 @@ const rules: readonly Poe2ParserRule[] = [
       tags: [{ type: 'PerStat', stat: 'Life', div: 100 }],
     }],
   },
-  // Upstream ModParser.lua only recognizes the 50% roll of this 25–50% modifier.
-  { pattern: /^Increases and Reductions to Light Radius also apply to Area of Effect at 50% of their value$/i,
-    build: (_, src) => [mkMod('LightRadiusAppliesToAreaOfEffect', 'FLAG', true, src)] },
+  { pattern: /^Increases and Reductions to Light Radius also apply to Area of Effect(?: at (\d+)% of their value)?$/i,
+    build: (m, src) => [mkMod('LightRadiusAppliesToAreaOfEffect', 'BASE', Number(m[1] ?? 100), src)] },
+  { pattern: /^Grants up to your maximum Rage on use$/i,
+    build: (_, src) => [mkMod('Condition:CanGainRage', 'FLAG', true, src)] },
+  { pattern: /^Your Hits cannot Penetrate or Ignore Elemental Resistances$/i,
+    build: (_, src) => [mkMod('CannotElePenIgnore', 'FLAG', true, src)] },
   { pattern: /^(\d+)% increased chance to inflict Bleeding$/i,
     build: (m, src) => [mkMod('BleedChance', 'INC', Number(m[1]), src)] },
   // Item wording with narrower scope than the generic damage and resource rules.
@@ -843,12 +845,28 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('GrenadeManaFlaskCharges', 'BASE', Number(m[1]), src)] },
   {
     pattern: /^Modifiers which add a percentage of maximum Energy Shield to your Stun or Ailment Threshold add a percentage of maximum Mana to your Stun or Ailment Threshold instead$/i,
-    build: (_, src) => [mkMod('EsThresholdUsesManaInstead', 'FLAG', true, src)],
+    build: (_, src) => [mkMod('EsThresholdUsesManaInstead', 'FLAG', true, src), mkMod('IndomitableWill', 'FLAG', true, src)],
   },
   { pattern: /^Your Companions use your Life Flasks when reaching Low Life$/i,
     build: (_, src) => [mkMod('CompanionsUseLifeFlasksOnLowLife', 'FLAG', true, src)] },
   {
-    pattern: /^Add (\d+)% of maximum Energy Shield to your (Stun|Ailment|Freeze) Threshold$/i,
+    pattern: /^(?:You )?Cannot Parry$/i,
+    build: (_, src) => [mkMod('CannotParry', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Indomitable Will$/i,
+    build: (_, src) => [mkMod('IndomitableWill', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% of your Energy Shield is added to your Stun Threshold(?: instead)?$/i,
+    build: (m, src) => [mkMod('StunThresholdFromEnergyShield', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Add (\d+)% of maximum Energy Shield to your (Stun|Ailment) Threshold$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[2]!)}ThresholdFromEnergyShield`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Add (\d+)% of maximum Energy Shield to your (Freeze) Threshold$/i,
     build: (m, src) => [{ ...mkMod(`${capFirst(m[2]!)}Threshold`, 'BASE', 1, src),
       tags: [{ type: 'PercentStat', stat: 'EnergyShield', percent: Number(m[1]) }] }],
   },
@@ -1801,7 +1819,7 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod('MovementSpeed', 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+)% chance to cause Bleeding on Hit$/i,
+    pattern: /^(\d+)% chance to (?:cause Bleeding|Bleed) on Hit$/i,
     build: (m, src) => [mkMod('BleedChance', 'BASE', Number(m[1]), src)],
   },
   {
@@ -3643,8 +3661,8 @@ const rules: readonly Poe2ParserRule[] = [
       tags: [{ type: 'PercentStat', stat: 'EnergyShield', percent: Number(m[2]) }] }],
   },
   {
-    pattern: /^Gain (\d+)% of maximum Energy Shield as additional Freeze Threshold$/i,
-    build: (m, src) => [{ ...mkMod('FreezeThreshold', 'BASE', 1, src),
+    pattern: /^Gain (\d+)% of maximum Energy Shield as additional (Stun|Ailment|Freeze) Threshold$/i,
+    build: (m, src) => [{ ...mkMod(`${capFirst(m[2]!)}Threshold`, 'BASE', 1, src),
       tags: [{ type: 'PercentStat', stat: 'EnergyShield', percent: Number(m[1]) }] }],
   },
   {
@@ -6822,7 +6840,15 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [mkMod(`${capFirst(m[1]!)}ExposureOnCrit`, 'FLAG', true, src)],
   },
   {
-    pattern: /^You are Cursed with ([A-Za-z ]+)$/i,
+    pattern: /^(?:You are )?(Immune to Curses|Unaffected by Curses)$/i,
+    build: (m, src) => [mkMod(/^immune/i.test(m[1]!) ? 'CurseImmune' : 'UnaffectedByCurses', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^(\d+)% increased Effect of Curses on you$/i,
+    build: (m, src) => [mkMod('CurseEffectOnSelf', 'INC', Number(m[1]), src)],
+  },
+  {
+    pattern: /^You are Cursed with ((?:Level \d+ )?[A-Za-z ]+(?:,? with \d+% increased Effect)?)$/i,
     build: (m, src) => [mkMod('SelfCursedWith', 'LIST', m[1]!.trim(), src)],
   },
   {

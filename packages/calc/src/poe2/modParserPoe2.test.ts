@@ -309,7 +309,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
       expect(lowTol).toEqual([
         expect.objectContaining({
           name: 'AilmentMagnitude', type: 'INC', value: 60, keywordFlags: KeywordFlag.Poison,
-          tags: [{ type: 'MultiplierThreshold', actor: 'enemy', var: 'PoisonStacks', threshold: 1, upper: true }],
+          tags: [{ type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true }],
         }),
       ]);
 
@@ -2153,7 +2153,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
           type: 'INC',
           value: 50,
           keywordFlags: KeywordFlag.Poison,
-          tags: [{ type: 'MultiplierThreshold', actor: 'enemy', var: 'PoisonStacks', threshold: 1, upper: true }],
+          tags: [{ type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true }],
         }),
       ]);
       expect(

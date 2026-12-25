@@ -248,7 +248,7 @@ describe('PoE 2 generic Exposure', () => {
 });
 
 describe('Low Tolerance and First Sting (#60)', () => {
-  it.each([0, 1, 2])('adds Low Tolerance to existing magnitude at %i configured stacks', stacks => {
+  it.each([0, 1, 2, 5])('adds Low Tolerance to existing magnitude at %i configured stacks', stacks => {
     const b = build('bonestorm');
     b.config.customMods = 'Never deal Critical Hits\n100% chance to Poison on Hit\n100% increased Magnitude of Poison you inflict';
     b.config.rawInputs = { multiplierPoisonOnEnemy: stacks };
@@ -258,9 +258,9 @@ describe('Low Tolerance and First Sting (#60)', () => {
     b.tree.allocatedNodeIds = [42959];
     const { db, auraEnemyDb } = runCalcSetup(b);
     for (const actor of [db, auraEnemyDb]) expect(actor.getEvalContext().multipliers.PoisonStacks).toBe(stacks);
-    expect(calculateBuild(b).offence.poisonDps / base).toBeCloseTo(stacks <= 1 ? 2.6 / 2 : 1, 3);
+    expect(calculateBuild(b).offence.poisonDps / base).toBeCloseTo(stacks === 0 ? 2.6 / 2 : 1, 3);
   });
-  it.each([0, 1, 2])('gates both First Sting bonuses at %i configured stacks', stacks => {
+  it.each([0, 1, 2, 5])('gates both First Sting bonuses at %i configured stacks', stacks => {
     const b = build('bonestorm');
     b.classId = 'Druid';
     b.ascendancyId = 'Oracle';
@@ -269,12 +269,12 @@ describe('Low Tolerance and First Sting (#60)', () => {
     b.config.customMods = 'Never deal Critical Hits\n100% increased Magnitude of Poison you inflict';
     const { db, auraEnemyDb } = runCalcSetup(b);
     expect(auraEnemyDb.getEvalContext().multipliers.PoisonStacks).toBe(stacks);
-    expect(db.sum('BASE', 'PoisonChance')).toBe(stacks <= 1 ? 50 : 0);
-    expect(db.sum('INC', 'AilmentMagnitude', 0, KeywordFlag.Poison)).toBe(stacks <= 1 ? 30 : 0);
+    expect(db.sum('BASE', 'PoisonChance')).toBe(stacks === 0 ? 50 : 0);
+    expect(db.sum('INC', 'AilmentMagnitude', 0, KeywordFlag.Poison)).toBe(stacks === 0 ? 30 : 0);
     const dps = calculateBuild(b).offence.poisonDps;
     b.tree.allocatedNodeIds = [5571];
     b.config.customMods += '\n50% chance to Poison on Hit';
-    expect(dps / calculateBuild(b).offence.poisonDps).toBeCloseTo(stacks <= 1 ? 2.3 / 2 : 0, 3);
+    expect(dps / calculateBuild(b).offence.poisonDps).toBeCloseTo(stacks === 0 ? 2.3 / 2 : 0, 3);
   });
   it.each(['on targets', 'against Enemies'])('checks flat and relative chance and magnitude %s that are not Poisoned', suffix => {
     const db = new ModDB();
@@ -282,11 +282,11 @@ describe('Low Tolerance and First Sting (#60)', () => {
       '5% reduced chance to Poison on Hit', '10% reduced Magnitude of Poison']) {
       db.addMods(parse(prefix + ' ' + suffix + ' that are not Poisoned'));
     }
-    for (const stacks of [0, 1, 2]) {
+    for (const stacks of [0, 1, 2, 5]) {
       db.setMultiplier('PoisonStacks', stacks);
-      expect(db.sum('BASE', 'PoisonChance')).toBe(stacks <= 1 ? 50 : 0);
-      expect(db.sum('INC', 'PoisonChance')).toBe(stacks <= 1 ? 20 : 0);
-      expect(db.sum('INC', 'AilmentMagnitude', 0, KeywordFlag.Poison)).toBe(stacks <= 1 ? -10 : 0);
+      expect(db.sum('BASE', 'PoisonChance')).toBe(stacks === 0 ? 50 : 0);
+      expect(db.sum('INC', 'PoisonChance')).toBe(stacks === 0 ? 20 : 0);
+      expect(db.sum('INC', 'AilmentMagnitude', 0, KeywordFlag.Poison)).toBe(stacks === 0 ? -10 : 0);
     }
   });
 });
@@ -625,6 +625,7 @@ describe('Equipment and Full DPS isolation', () => {
     b.tree.allocatedNodeIds = [64601];
     equip(b, 'Body Armour', 'Wayfarer Jacket', { slotType: 'Body Armour' });
     b.skills.push(group('icestrike'));
+    expect(runCalcSetup(b).db.getEvalContext().conditions.UsingQuarterstaff).toBe(true);
     const totals = b.skills.map(g => {
       b.mainSkillGroupId = g.id;
       const o = calculateBuild(b).offence;

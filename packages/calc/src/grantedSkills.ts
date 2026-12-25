@@ -7,7 +7,7 @@ import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
 import { POE2_GEM_LEVEL_REQS } from './poe2/bannerSupports.js';
-import { isVariantActiveForItem, isProsperoCoinSlot, POE2_EXTRA_RING_SLOT, hasPoe2ExtraRingSlotUnlock, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
+import { isShieldItemType, isVariantActiveForItem, isProsperoCoinSlot, POE2_EXTRA_RING_SLOT, hasPoe2ExtraRingSlotUnlock, getAllWeaponSetNodeIds, getWeaponSetNodeIds, isSlotActiveForWeaponSet, getWeaponSetForSlot, ALL_WEAPON_SETS } from '@webpob/core';
 import type { Build, EquipmentSlotId, GemDefinition, LocalizedText, SkillGroup, WeaponSetId } from '@webpob/core';
 import { areNodeUnlockConstraintsMet, findPoe2ItemTriggeredSkill, getSelectedPassiveVariantEffect, resolvePassiveUnlockSet, getBaseItemStats, getGemById, getGemsForGame, getTreeForGame, resolveGemFromPobRef, resolveCanonicalPassiveNodeId, resolvePassiveNodeForClass } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
@@ -250,7 +250,7 @@ export function discoverGrantedSkills(
       }
       // The shared Parry definition also represents dagger/sword skills; its shield tags
       // describe only the shield variant. Classify Parry by its granting equipment.
-      const isShieldSkill = /^Parry$/i.test(skillNameRaw) ? itemType === 'Shield' :
+      const isShieldSkill = /^Parry$/i.test(skillNameRaw) ? isShieldItemType(itemType) :
         /^(?:Raise Shield|Shield Charge|Resonating Shield|Magma Barrier|Shield Wall)$/i.test(skillNameRaw) ||
         gem?.skillTypes?.some(type => /^(?:Shield|RequiresShield|RequiresBuckler)$/i.test(type)) ||
         gem?.tags.some(tag => /^shield$/i.test(tag));
@@ -301,7 +301,7 @@ export function discoverGrantedSkills(
       const replacesWandSkill = base?.itemType === 'Wand' && item.rarity === 'UNIQUE' &&
         lines.some(line => /^Grants\s+/i.test(cleanLine(line)) && parseGrantedSkillLine(line));
       const baseImplicit = replacesWandSkill ? undefined : base?.implicit;
-      const equipmentSkills = base?.itemType === 'Shield' ? ['Parry', 'Raise Shield']
+      const equipmentSkills = isShieldItemType(base?.itemType) ? ['Parry', 'Raise Shield']
         : base?.itemType === 'Trap' ? ['Shrapnel Trap']
         : base?.itemType === 'Spear' ? ['Spear Throw']
         : ['Dagger', 'One Hand Sword', 'Two Hand Sword'].includes(base?.itemType ?? '') ? ['Parry'] : [];

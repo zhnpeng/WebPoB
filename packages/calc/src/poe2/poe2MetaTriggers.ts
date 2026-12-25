@@ -62,6 +62,7 @@ export interface Poe2EnergySource {
   hitRate: number;
   critChance: number;
   shockChance?: number;
+  chillChance?: number;
   igniteChance?: number;
   igniteDamage?: number;
   ailmentThreshold?: number;
@@ -130,14 +131,18 @@ export function estimatePoe2EnergySource(input: {
   const physAvg = offence.damageByType.Physical.average;
   const lightAvg = offence.damageByType.Lightning.average;
   const chaosAvg = offence.damageByType.Chaos.average;
-  const shockDamage =
+  const allDamage = Object.values(offence.damageByType).reduce((total, range) => total + range.average, 0);
+  const contributes = (ailment: string) => db.flag(['AllDamageContributesToElementalAilments',
+    'AllDamageContributesTo' + ailment], flags, keywords);
+  const shockDamage = contributes('Shock') ? allDamage :
     (db.flag('LightningCannotShock', flags, keywords) ? 0 : lightAvg) +
     (db.flag('PhysicalDamageCanShock', flags, keywords) ? physAvg : 0) +
     (db.flag('ChaosContributesToShock', flags, keywords) ? chaosAvg : 0);
-  const igniteDamage =
+  const igniteDamage = contributes('Ignite') ? allDamage :
     offence.damageByType.Fire.average +
     (db.flag('ChaosContributesToIgnite', flags, keywords) ? chaosAvg : 0);
-  const freezeDamage =
+  const chillDamage = contributes('Chill') ? allDamage : offence.damageByType.Cold.average;
+  const freezeDamage = contributes('Freeze') ? allDamage :
     offence.damageByType.Cold.average +
     (db.flag('LightningCanFreeze', flags, keywords) ? lightAvg : 0) +
     (db.flag('ChaosContributesToFreeze', flags, keywords) ? chaosAvg : 0);
@@ -179,6 +184,8 @@ export function estimatePoe2EnergySource(input: {
   return {
     name: def.name.en, hitRate, critChance: input.rates?.critChance ?? offence.critChance,
     shockChance: chance('Shock', shockDamage),
+    // CalcOffence.lua: a chill requires more than 1% of the enemy ailment threshold.
+    chillChance: !db.flag('CannotChill', flags, keywords) && chillDamage > threshold / 100 ? 100 : 0,
     igniteChance: chance('Ignite', igniteDamage),
     igniteDamage: offence.igniteDps, ailmentThreshold: threshold,
     freezeRate,
