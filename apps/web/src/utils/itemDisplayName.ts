@@ -1,6 +1,7 @@
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import {
+  findGemByName,
   getLocalizedBaseName,
   getLocalizedUniqueName,
   getUniquesForGame,
@@ -10,7 +11,7 @@ import {
   lookupUniqueOfficialBaseZh,
   resolveBaseItemName,
 } from '@webpob/data';
-import { toTraditionalZh, uiText } from '@webpob/i18n';
+import { localizeStatLine, localizeText, toTraditionalZh, uiText, UI_MESSAGES, type MessageKey } from '@webpob/i18n';
 import { inferWeaponTradeCategory } from './tradeWeightedSum';
 
 const HAS_CJK_RE = /[\u3400-\u9fff]/;
@@ -77,13 +78,196 @@ export function resolveLocalizedBaseName(
   return rawBase;
 }
 
+// Catalog captions are shorthand, often just a modifier group rather than a
+// complete stat line. Keep the vocabulary separate from gem and passive names.
+const VARIANT_TERMS: Record<string, string> = {
+  Current: '当前版本', None: '无', Tree: '天赋树', Conqueror: '征服者', Devotion: '奉献',
+  Strength: '力量', Dexterity: '敏捷', Intelligence: '智慧', Attributes: '属性',
+  Armour: '护甲', Evasion: '闪避', 'Evasion Rating': '闪避值', ES: '能量护盾', 'Energy Shield': '能量护盾',
+  Life: '生命', Mana: '魔力', 'Life Regen': '生命再生', 'Mana Regen': '魔力再生', 'Energy Shield Regen': '能量护盾再生',
+  Quality: '品质', 'Accuracy Rating': '命中值', 'Global Defences': '全域防御', 'Global Physical Damage': '全域物理伤害',
+  Fire: '火焰', Lightning: '闪电', Light: '闪电', Cold: '冰霜', Chaos: '混沌', Physical: '物理', Elemental: '元素',
+  Attack: '攻击', Spell: '法术', Totem: '图腾', Brand: '烙印', Channelling: '吟唱', Area: '范围',
+  Freeze: '冰冻', Ignite: '点燃', Shock: '感电', Scorch: '灼烧', Brittle: '脆弱', Sap: '精疲力尽',
+  Damage: '伤害', Resistance: '抗性', 'Damage Reduction': '伤害减免', 'Physical Damage Reduction': '物理伤害减免',
+  'Attack Speed': '攻击速度', 'Cast Speed': '施法速度', 'Attack/Cast Speed': '攻击和施法速度',
+  'Movement Speed': '移动速度', 'Action Speed': '行动速度', 'Projectile Speed': '投射物速度', 'Proj. Speed': '投射物速度',
+  'Crit Chance': '暴击率', 'Global Crit Chance': '全域暴击率', 'Crit Multiplier': '暴击伤害加成',
+  'Chance to Freeze, Shock and Ignite': '冰冻、感电和点燃几率', 'Area of Effect': '效果区域',
+  'Item Quantity': '物品数量', Quantity: '物品数量', 'Item Rarity': '物品稀有度',
+  'Maximum number of Raised Zombies': '魔卫数量上限', 'Gain Physical as random Element': '物理伤害附加为随机元素伤害',
+  'Extra Pierces': '额外穿透目标', 'Damage over Time Multiplier': '持续伤害加成',
+  'Additional Projectile': '额外投射物', 'Freeze Enemies when Hit': '被击中时冰冻敌人',
+  'Cooldown Recovery': '冷却回复', 'Herald Gem Levels': '捷光环宝石等级', 'Skill Gem Levels': '技能宝石等级',
+  'Skill Gem Quality': '技能宝石品质', 'Ignore Physical Damage Reduction': '无视物理伤害减免',
+  'Ignore Phys. Dmg. Reduction': '无视物理伤害减免', 'Mark Effect': '印记效果',
+  'Life as Extra Armour': '根据生命获得额外护甲', 'Maximum Spectres': '幽魂数量上限',
+  'Minimum Charges': '能量球数量下限', 'Minion Damage over Time Multiplier': '召唤生物持续伤害加成',
+  'Unaffected by Ignite': '不受点燃影响', 'Utility Flask Charges': '功能药剂充能',
+  'Additional Exerted Attack': '额外竭尽攻击', 'Withered Effect': '枯萎效果',
+  Endurance: '耐力球', Frenzy: '狂怒球', Power: '暴击球', Charge: '能量球', 'Min Power Charge': '暴击球数量下限',
+  'Granite Flask Effect': '坚岩药剂效果', 'Ruby Flask Effect': '红玉药剂效果',
+  'Sapphire Flask Effect': '蓝玉药剂效果', 'Topaz Flask Effect': '黄玉药剂效果',
+  'Trap Throwing Speed': '陷阱投掷速度', 'Lucky Crit Chance while Focused': '专注时暴击率幸运',
+  Acceleration: '加速', Brutal: '残暴', Diamond: '钻石', Echoing: '回响', Gloom: '幽暗',
+  'Greater Freezing': '高阶冰冻', 'Greater Shocking': '高阶感电', 'Greater Skeletal': '高阶骷髅',
+  Impenetrable: '坚不可摧', Massive: '巨型', Replenishing: '补给', Resonating: '共鸣',
+  Rhoa: '恐喙鸟', Snake: '蛇', Ursa: '巨熊', 'Two-Toned Boots': '异色鞋',
+  'Two Modifiers remaining': '剩余 2 条词缀', 'One Modifier remaining': '剩余 1 条词缀',
+  Shaper: '塑界者', 'Uber Elder': '终极长老', Venarius: '维纳留斯', Sirus: '赛勒斯', Maven: '贤主',
+  'Searing Exarch': '焚界者', 'The Eater of Worlds': '灭界者', 'Incarnation of Neglect': '忽视化身',
+  'Incarnation of Fear': '恐惧化身', 'Incarnation of Dread': '惊惧化身', '+1 Poison': '额外施加 1 层中毒',
+  '+1 Projectile': '投射物数量 +1', 'Random Extra Damage': '随机额外伤害', 'Full Life Leech': '满血时保留生命偷取',
+  'Body Transfiguration': '肉体幻化', 'Mind Transfiguration': '心灵幻化', 'Soul Transfiguration': '灵魂幻化',
+  'Lucky Damage': '伤害幸运', 'Triple Damage': '三倍伤害', Moonfall: '月陨', 'Random Shrine': '随机神殿',
+  'Damage Taken is Leeched as Life': '受到的伤害转为生命偷取', 'Stun Avoidance': '避免眩晕',
+  'Reduced Reflected Damage Taken': '受到的反射伤害降低', 'Physical Damage can Ignite': '物理伤害可以点燃',
+  'Ignited enemies have Malediction': '被点燃的敌人受到恶语术', 'Additional Curse': '额外诅咒',
+  'Ignite Spread': '点燃扩散', 'Ignite Leech': '点燃偷取',
+  Murderous: '凶残之凝珠宝', Searching: '锐利之凝珠宝', Intimidate: '威吓', Fortify: '护体', Rage: '怒火',
+  Maim: '瘫痪', Blind: '致盲', Onslaught: '猛攻', 'Mine Laying Speed': '地雷投掷速度',
+  'Focus Spell Trigger': '专注时触发法术', 'Focus Ailment Duration': '专注时异常状态持续时间',
+  'Avoid Elemental Damage': '避免元素伤害', 'Additional Minions': '额外召唤生物', 'Minion Life': '召唤生物生命',
+  '+2 AoE Gems': '范围宝石等级 +2', 'inc AoE': '效果区域扩大', '+2 Proj Gems': '投射物宝石等级 +2',
+  Pierce: '穿透', '+2 Melee Gems': '近战宝石等级 +2', 'Strike Range': '打击距离', '+2 Gems': '宝石等级 +2',
+  'Inc Evasion while Focused': '专注时闪避值提高', 'Physical Damage Reduction while Focused': '专注时物理伤害减免',
+  'Inc Corpse Life': '尸体生命提高', 'Attack/Cast Speed if consumed corpse': '消耗灵柩后的攻击和施法速度',
+  'Take no Crit Damage if Recharge': '开始充能后不受额外暴击伤害', 'Damage if consumed corpse': '消耗灵柩后的伤害',
+  'Animated Weapons': '幻化武器', 'Summoned Golems': '召唤的魔像', 'Summoned Raging Spirits': '召唤的愤怒狂灵',
+  'Raised Spectres': '幽魂', 'Raised Spiders': '蜘蛛', 'Raised Zombies': '魔卫', 'Summoned Reapers': '召唤的夺魂镰',
+  'Sentinels of Absolution': '赦罪哨兵', 'Sentinels of Dominance': '霸气哨兵', 'Sentinels of Purity': '纯净哨兵',
+  'Summoned Holy Relics': '召唤的圣物', 'Summoned Phantasms': '召唤的幻灵', 'Summoned Skeletons': '召唤的魔侍',
+  'Summoned Spectral Wolves': '召唤的幽狼', 'Living Lightning': '活体闪电', 'Holy Armaments': '神圣武装',
+  'Mana Cost': '魔力消耗', Reservation: '保留', 'Curse Effect': '诅咒效果', 'Skill Effect Duration': '技能效果持续时间',
+  Crushed: '碾压', 'Aura Effect': '光环效果', Malediction: '恶语术', 'Minion Crit Multi': '召唤生物暴击伤害加成',
+  'Impale Chance': '穿刺几率', 'Impale Overwhelm': '穿刺压制物理伤害减免', 'Impale Effect': '穿刺效果',
+  'Small Ring': '小型圆环', 'Medium Ring': '中型圆环', 'Large Ring': '大型圆环', 'Very Large Ring': '超大型圆环',
+  'Massive Ring': '巨型圆环', Uber: '终极', Axe: '斧', Claw: '爪', Dagger: '匕首', Mace: '锤', Sword: '剑',
+  Deshret: '德什雷特', 'Wind Dancer': '风舞者', Chitus: '奇塔斯', 'Supreme Ego': '至高自我',
+  Zerphi: '泽佛伊', 'Eternal Youth': '永恒青春', Mazcotl: '玛兹科托', Kiloava: '基洛瓦',
+  'Glancing Blows': '斗转星移', 'The Agnostic': '不可知论',
+  'Effect of non-Damaging Ailments': '非伤害型异常状态效果', 'Elemental Ailment Duration': '元素异常状态持续时间',
+  'Duration of Curses': '诅咒持续时间', 'Minion Attack and Cast Speed': '召唤生物攻击和施法速度',
+  'Minions Accuracy Rating': '召唤生物命中值', 'Skill Cost': '技能消耗', 'Non-Curse Aura Effect': '非诅咒光环效果',
+  'Defences from Shield': '盾牌提供的防御', 'Minion Damage affects you': '召唤生物伤害也影响你',
+  'Minion Attack Speed affects you': '召唤生物攻击速度也影响你', 'Minion Cast Speed affects you': '召唤生物施法速度也影响你',
+  'Cast Speed with Minion Skills': '召唤生物技能施法速度', 'Minions are Aggressive': '召唤生物具有侵略性',
+  Thunder: '闪电之捷', Ash: '灰烬之捷', Ice: '寒冰之捷', Purity: '纯净之捷', Agony: '苦痛之捷',
+  'Skill Reservation': '技能保留', 'Buff Effect': '增益效果', 'Max Resistance': '抗性上限',
+  'Sentinel Damage': '哨兵伤害', 'Agony Damage': '苦痛爬行者伤害', 'More Damage': '伤害总增',
+  'Less souls': '所需灵魂减少', 'Regain Souls': '重新获得灵魂', 'Ignore resistances': '无视抗性',
+  'Grant Elusive': '获得灵巧', Tailwind: '尾流', 'Soul Gain Prevention Duration': '阻灵术持续时间',
+  'Focus Shock Nearby Enemies': '专注时使周围敌人感电', 'Reflect Immune': '免疫反射伤害',
+  'Reduced Extra Damage from Crits': '受到的额外暴击伤害降低', 'No Monster Suppress': '怪物无法压制你的法术',
+  'No Enemy Pen': '元素抗性无法被穿透', 'Charges cannot be stolen': '能量球无法被窃取',
+  'Burning Ground Immune': '不受燃烧地面影响', 'Shocked Ground Immune': '不受感电地面影响',
+  'Desecrated Ground Immune': '不受腐化地面影响', 'Chilled Ground Immune': '不受冰缓地面影响',
+  'Enemies Cannot Leech Life': '敌人无法偷取生命', 'Reduced Curse Effect': '受到的诅咒效果降低',
+  'Attacks Cannot Be Blocked': '攻击无法被格挡', 'Avoid Chained Projectiles': '避免连锁投射物',
+  'Armour during Soul Gain Prevention': '阻灵术期间的护甲', 'Level of Socketed Support Gems': '插槽内辅助宝石等级',
+  'Maximum Number of Spectres': '幽魂数量上限', 'Spectre Max Resistances': '幽魂抗性上限',
+  'Spectre Additional Projectiles': '幽魂额外投射物', 'Spectre Flat Crit': '幽魂基础暴击率', 'Spectre Increased AoE': '幽魂效果区域',
+  'Minion Damage per Spectre': '每个幽魂提供召唤生物伤害', 'Spell Damage per Skeleton': '每个魔侍提供法术伤害',
+  'Attack Damage per Zombie': '每个魔卫提供攻击伤害', 'Block per Skeleton': '每个魔侍提供格挡率',
+  'Life Regen per Zombie': '每个魔卫提供生命再生', 'Mana Regen per Spectre': '每个幽魂提供魔力再生',
+  'Speed per Raging Spirit': '每个愤怒狂灵提供攻击和施法速度',
+};
+
+const VARIANT_TERMS_TW: Record<string, string> = {
+  Cold: '冰冷', 'Topaz Flask Effect': '黃玉藥劑效果', 'Wind Dancer': '風魔舞者',
+  'Glancing Blows': '側身之擊', Mazcotl: '瑪茲科托', Murderous: '殺戮之眼珠寶', Searching: '勘查之眼珠寶',
+  'Uber Elder': '終極尊師', 'The Eater of Worlds': '吞噬天地', 'Searing Exarch': '灼烙總督',
+  'Raised Zombies': '殭屍', 'Raised Spectres': '幽魂', 'Summoned Skeletons': '召喚的骷髏',
+};
+
+// The picker can open before the full gem pack has loaded.
+const VARIANT_SKILL_FALLBACKS: Record<string, string> = {
+  Pride: '尊严', 'Purity of Fire': '火焰净化', Vitality: '活力', 'Purity of Ice': '冰霜净化',
+  Clarity: '清晰', Malevolence: '怨毒光环', 'Purity of Elements': '元素净化', 'Purity of Lightning': '闪电净化',
+  Envy: '嫉妒', "Shaper's Despair": '塑界者的绝望', "Shaper's Ire": '塑界者的怒火', "Shaper's Devastation": '塑界者的毁灭',
+};
+
+const timelessNames = new Map<string, MessageKey>(
+  (Object.keys(UI_MESSAGES.en) as MessageKey[])
+    .filter(key => /^timeless\.(conqueror|keystone)\./.test(key))
+    .map(key => [UI_MESSAGES.en[key], key]),
+);
+
+function isTranslatedCaption(value?: string): value is string {
+  return Boolean(value && HAS_CJK_RE.test(value) && !/[a-z]/i.test(value));
+}
+
+function localizeVariantPart(label: string, locale: 'zh-CN' | 'zh-TW'): string {
+  const part = (text: string) => localizeVariantPart(text.trim(), locale);
+  const zh = (cn: string, tw?: string) => uiText(locale, cn, label, tw);
+  const key = timelessNames.get(label);
+  if (key) return UI_MESSAGES[locale][key];
+  if (Object.hasOwn(VARIANT_TERMS, label)) return zh(VARIANT_TERMS[label]!, VARIANT_TERMS_TW[label]);
+
+  const qualified = label.match(/^(.+?)\s*\(([^()]+)\)$/);
+  if (qualified) return `${part(qualified[1]!)}（${part(qualified[2]!)}）`;
+  const version = label.match(/^Pre[ .](\d+(?:\.\d+)+[a-z]?)(?: (.+))?$/i);
+  if (version) return `${version[1]} 之前` + (version[2] ? `（${part(version[2])}）` : '');
+  if (/^\d+(?:\.\d+)+$/.test(label)) return `${label} 版本`;
+  const dated = label.match(/^(.+) (Pre \d+(?:\.\d+)+|Current)$/);
+  if (dated) return `${part(dated[1]!)}（${part(dated[2]!)}）`;
+  const sockets = label.match(/^(One|Two|Three|\d+) Abyssal Sockets?$/);
+  if (sockets) {
+    const count = ['One', 'Two', 'Three'].indexOf(sockets[1]!) + 1 || sockets[1];
+    return zh(`${count} 个深渊插槽`);
+  }
+  const passives = label.match(/^Adds (\d+) Small Passive Skills?$/);
+  if (passives) return zh(`增加 ${passives[1]} 个小型天赋`, `增加 ${passives[1]} 個小型天賦`);
+  const conversion = label.match(/^(.+) taken as (Fire|Cold|Lightning)$/);
+  if (conversion) return zh(`受到的${part(conversion[1]!)}伤害视为${part(conversion[2]!)}伤害`);
+  const charge = label.match(/^(?:(Minimum|Maximum) )?(Endurance|Frenzy|Power) Charges?( on Kill)?$/);
+  if (charge) {
+    const name = part(charge[2]!);
+    if (charge[3]) return zh(`击败敌人时获得${name}`, `擊殺時獲得${name}`);
+    return charge[1] ? name + zh(charge[1] === 'Minimum' ? '数量下限' : '数量上限') : name;
+  }
+  const kill = label.match(/^(Life|Mana|ES) on Kill$/);
+  if (kill) return zh(`击败敌人时回复${part(kill[1]!)}`, `擊殺時回復${part(kill[1]!)}`);
+  const stat = label.match(/^(Maximum )?(Fire|Lightning|Cold|Physical|Chaos|Elemental|Spell|Attack|Brand|Channelling|Area|Totem) (Damage|Resistance|Resistances|Leech|Penetration)$/);
+  if (stat) {
+    const suffix = stat[3] === 'Damage' ? '伤害' : stat[3] === 'Leech' ? '偷取' : stat[3] === 'Penetration' ? '穿透' : '抗性';
+    return part(stat[2]!) + zh(suffix) + (stat[1] ? '上限' : '');
+  }
+  for (const [separator, localized] of [[': ', '：'], [' - ', ' · '], [' + ', ' + '], ['/', ' / '], [' and ', '和']] as const) {
+    if (label.includes(separator)) return label.split(separator).map(part).join(localized);
+  }
+
+  for (const game of ['poe1', 'poe2'] as const) {
+    const gem = findGemByName(game, label);
+    if (gem?.name.en === label) {
+      const name = localizeText(gem.name, locale);
+      if (isTranslatedCaption(name)) return name;
+    }
+    if (game === 'poe1' && Object.hasOwn(VARIANT_SKILL_FALLBACKS, label)) return zh(VARIANT_SKILL_FALLBACKS[label]!);
+    const base = getLocalizedBaseName(label, locale, game);
+    if (isTranslatedCaption(base)) return base;
+    const unique = getLocalizedUniqueName(label, locale, game);
+    if (isTranslatedCaption(unique)) return unique;
+    const notable = localizeStatLine(`Allocates ${label}`, locale, game).replace(/^配置\s*/, '');
+    if (isTranslatedCaption(notable)) return notable;
+    const statLine = localizeStatLine(label, locale, game);
+    if (isTranslatedCaption(statLine)) return statLine;
+  }
+  return label;
+}
+
 export function localizedVariantCaption(
   variant: Pick<CompactUniqueVariant, 'en' | 'zh' | 'zhTw'> & { vz?: string; vtw?: string },
   locale: Locale,
 ): string {
-  const cn = variant.zh?.trim() || variant.vz?.trim();
-  const tw = variant.zhTw?.trim() || variant.vtw?.trim();
-  return uiText(locale, cn || variant.en, variant.en, tw || (cn ? toTraditionalZh(cn) : variant.en));
+  if (locale === 'en') return variant.en;
+  const cn = [variant.zh?.trim(), variant.vz?.trim()].find(isTranslatedCaption);
+  const tw = [variant.zhTw?.trim(), variant.vtw?.trim()].find(isTranslatedCaption);
+  if (locale === 'zh-TW' && tw) return tw;
+  if (cn) return locale === 'zh-TW' ? toTraditionalZh(cn) : cn;
+  // Two Circle of Ambition labels contain duplicated or concatenated words.
+  const label = variant.en.trim().replace(/^Ash: Ash: /, 'Ash: ').replace('Reservationwatcher', 'Reservation');
+  return localizeVariantPart(label, locale);
 }
 
 const PLANNER_UNIQUE_ID = /^FourUnique\w+$/i;

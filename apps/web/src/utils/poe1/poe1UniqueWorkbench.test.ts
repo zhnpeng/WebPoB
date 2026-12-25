@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcOutput, Item, Locale } from '@webpob/core';
+import { buildToPobXml, formatItemToPobText, xmlToBuild } from '@webpob/codec';
 import { calculateBuild } from '@webpob/calc';
 import {
   createEmptyBuild,
@@ -68,6 +69,115 @@ function instantiateCatalogUnique(name: string): Item {
   if (!entry) throw new Error(`Missing PoE 1 unique ${name}`);
   return instantiateUniqueItem('poe1', entry);
 }
+
+function roundTripUnique(item: Item) {
+  const build = createEmptyBuild('poe1');
+  build.items[item.id] = item;
+  const xml = buildToPobXml(build);
+  const restored = Object.values(xmlToBuild(xml).items).find(it => it.name === item.name)!;
+  return { xml, restored };
+}
+
+describe('PoE 1 Unique variant and Catalyst edits', () => {
+  it.each([
+    ['Lethal Pride', 'Commanded leadership over 12345 warriors under Akoya', 'Kaom'],
+    ['Brutal Restraint', 'Denoted service of 6789 dekhara in the akhara of Balbala', 'Asenath'],
+    ['Elegant Hubris', 'Commissioned 12340 coins to commemorate Caspiro', 'Cadiro'],
+    ['Glorious Vanity', 'Bathed in the blood of 3759 sacrificed in the name of Mazcotl', 'Doryani'],
+    ['Heroic Tragedy', 'Remembrancing 5678 songworthy deeds by the line of Medved', 'Vorana'],
+  ] as const)('preserves the exact %s seed and Radius through a Conqueror change and XML', (name, source, target) => {
+    const item = instantiateCatalogUnique(name);
+    const expected = source.replace(/\w+$/, target);
+    const switched = applyPoe1UniqueVariant({
+      ...item, explicits: [source, item.explicits[1]!, 'Historic'], rawText: 'Radius: Large',
+    }, 'variant-1', 'Jewel');
+    expect(switched.explicits).toEqual([expected, item.explicits[1], 'Historic']);
+    expect(switched.rawText).toContain('Radius: Large');
+    expect(formatItemToPobText(switched)).toContain('Radius: Large');
+    const { restored } = roundTripUnique(switched);
+    expect(restored.explicits).toContain(expected);
+    expect(restored.rawText).toContain('Radius: Large');
+  });
+
+  it('edits two Militant Faith Devotion lines independently of the seed and all Conquerors', () => {
+    const seed = 'Carved to glorify 3691 new faithful converted by High Templar Dominus';
+    const conquered = 'Passives in radius are Conquered by the Templars';
+    const totem = '4% increased Totem Damage per 10 Devotion';
+    const area = '4% increased Area Damage per 10 Devotion';
+    const brand = '4% increased Brand Damage per 10 Devotion';
+    const item = {
+      ...instantiateCatalogUnique('Militant Faith'), rawText: 'Radius: Large',
+      explicits: [seed, conquered, totem, area], variant: 2, variantAlts: [5, 8],
+    };
+    const switched = applyPoe1UniqueVariant(item, 'variant-6', 'Jewel');
+    expect(switched.explicits).toEqual([seed, conquered, brand, area]);
+    expect(switched).toMatchObject({ variant: 2, variantAlts: [6, 8] });
+    const second = applyPoe1UniqueVariant(switched, 'variant-5', 'Jewel', 1);
+    const changed = applyPoe1UniqueVariant(second, 'variant-4', 'Jewel');
+    expect(changed.explicits).toEqual([seed.replace('Dominus', 'Maxarius'), conquered, brand, totem]);
+    const { restored } = roundTripUnique(changed);
+    expect(restored.explicits).toEqual(changed.explicits);
+    expect(restored.rawText).toContain('Radius: Large');
+    expect(restored).toMatchObject({ variant: 4, variantAlts: [6, 5] });
+    const html = renderToStaticMarkup(createElement(Poe1UniqueWorkbenchPanel, { item: restored, slot: 'Jewel' }));
+    expect(html).toContain('data-testid="poe1-unique-devotion-select-1"');
+    for (const id of [4, 6, 5]) expect(html).toContain(`value="variant-${id}" selected=""`);
+  });
+
+  it('exposes all historical records without exporting stale variant numbers', () => {
+    const entries = getUniquesForGame('poe1').filter(entry => entry.legacyVersions?.length);
+    expect(entries).toHaveLength(7);
+    expect(entries.flatMap(entry => entry.legacyVersions!)).toHaveLength(14);
+    for (const entry of entries) {
+      const item = { ...instantiateUniqueItem('poe1', entry), variant: 1, selectedVariant: 1 };
+      for (const version of entry.legacyVersions!) {
+        const selected = applyPoe1UniqueVariant(item, version.id);
+        expect(selected.variant).toBeUndefined();
+        expect(selected.selectedVariant).toBeUndefined();
+        expect(selected.explicits).toHaveLength(version.e.length);
+        expect(getPoe1UniqueVariantState(selected)?.currentVariantId).toBe(version.id);
+      }
+    }
+    const acuity = instantiateCatalogUnique("Atziri's Acuity");
+    expect(getPoe1UniqueVariantState(acuity)?.variants.map(v => v.id))
+      .toEqual(['current', 'version-1', 'version-2', 'version-3']);
+    const legacy = applyPoe1UniqueVariant(acuity, 'version-1');
+    expect(legacy.explicits).toContain('Life and Mana Leech from Critical Strikes are instant');
+    expect(roundTripUnique(legacy).xml).not.toMatch(/<Item [^>]*variant="/);
+    const current = applyPoe1UniqueVariant({ ...legacy, variant: 3, selectedVariant: 3 }, 'current');
+    expect(current.variant).toBeUndefined();
+    expect(current.selectedVariant).toBeUndefined();
+    expect(current.explicits).toContain('You cannot Regenerate or Recoup Life');
+    expect(getPoe1UniqueVariantState(current)?.currentVariantId).toBe('current');
+  });
+
+  it('changes fixed values and incompatible legacy ranges even when the stat names match', () => {
+    const voices = applyPoe1UniqueVariant(instantiateCatalogUnique('Voices'), 'variant-2', 'Jewel');
+    expect(voices.explicits).toContain('Adds 3 Small Passive Skills which grant nothing');
+    const early = applyPoe1UniqueVariant(instantiateCatalogUnique("Atziri's Acuity"), 'version-2');
+    const late = applyPoe1UniqueVariant(early, 'version-3');
+    expect(early.explicits).toContain('30% increased Global Critical Strike Chance');
+    expect(late.explicits).toContain('50% increased Global Critical Strike Chance');
+  });
+
+  it('keeps exact wide-range rolls across unrelated Catalyst and variant edits', () => {
+    const accuracy = '+733 to Accuracy Rating';
+    const evasion = '+917 to Evasion Rating';
+    const item = {
+      ...instantiateCatalogUnique("Hinekora's Sight"), implicits: ['+14 to all Attributes'],
+      explicits: [accuracy, evasion, 'Cannot be Blinded', 'Prevent +5% of Suppressed Spell Damage'],
+    };
+    const scaled = savePoe1UniqueItem(item, {
+      slot: 'Amulet', catalyst: 'Intrinsic', catalystQuality: 20, rows: extractPoe1UniqueRolls(item).rows,
+    });
+    expect(scaled.explicits).toEqual(item.explicits);
+    expect(scaled.implicits).toEqual(['+16 to all Attributes']);
+    const legacy = applyPoe1UniqueVariant(scaled, 'variant-2');
+    expect(legacy.implicits).toEqual(scaled.implicits);
+    expect(legacy.explicits).toEqual(['Prevent +3% of Suppressed Spell Damage', accuracy, evasion, 'Cannot be Blinded']);
+    expect(savePoe1UniqueItem(legacy, { catalyst: '' }).explicits).toEqual(legacy.explicits);
+  });
+});
 
 describe('PoE 1 Unique Workbench engine & safety contract (PART 4)', () => {
   it('switches variants from enriched poe1-uniques.json while preserving UNIQUE rarity, name, influences, and anoints', () => {
@@ -375,26 +485,20 @@ describe('PoE 1 Unique Workbench engine & safety contract (PART 4)', () => {
     expect(hkCorrupt.explicits).toContain('+733 to Accuracy Rating');
   });
 
-  it('maintains 100% Catalyst save idempotency across ALL PoE 1 Ring/Amulet/Belt Uniques', () => {
+  it.each([
+    'Abrasive', 'Tempering', 'Fertile', 'Prismatic', 'Turbulent',
+    'Intrinsic', 'Imbued', 'Noxious', 'Accelerating', 'Unstable',
+  ])('keeps %s Catalyst saves idempotent across all PoE 1 jewellery Uniques', catalyst => {
     const jewellery = getUniquesForGame('poe1').filter((u) => /^(Ring|Amulet|Belt)/.test(u.s));
     expect(jewellery.length).toBeGreaterThan(250);
-    const cats = ['Abrasive', 'Tempering', 'Fertile', 'Prismatic', 'Turbulent', 'Intrinsic', 'Imbued', 'Noxious', 'Accelerating', 'Unstable'];
-    const drifts: string[] = [];
-    for (const u of jewellery) {
-      const baseItem = instantiateUniqueItem('poe1', u);
-      const slot = u.s.startsWith('Ring') ? 'Ring 1' : u.s.startsWith('Belt') ? 'Belt' : 'Amulet';
-      for (const cat of cats) {
-        const s1 = savePoe1UniqueItem(baseItem, { slot, catalyst: cat, catalystQuality: 20 });
-        const s2 = savePoe1UniqueItem(s1, { slot });
-        if (
-          JSON.stringify(s1.implicits) !== JSON.stringify(s2.implicits) ||
-          JSON.stringify(s1.explicits) !== JSON.stringify(s2.explicits)
-        ) {
-          drifts.push(`${u.en}[${cat}]: ${JSON.stringify(s1.implicits)}/${JSON.stringify(s1.explicits)} -> ${JSON.stringify(s2.implicits)}/${JSON.stringify(s2.explicits)}`);
-        }
-      }
+    for (const entry of jewellery) {
+      const baseItem = instantiateUniqueItem('poe1', entry);
+      const slot = entry.s.startsWith('Ring') ? 'Ring 1' : entry.s.startsWith('Belt') ? 'Belt' : 'Amulet';
+      const first = savePoe1UniqueItem(baseItem, { slot, catalyst, catalystQuality: 20 });
+      const second = savePoe1UniqueItem(first, { slot });
+      expect(second.implicits, entry.en).toEqual(first.implicits);
+      expect(second.explicits, entry.en).toEqual(first.explicits);
     }
-    expect(drifts).toEqual([]);
   });
 
   it('preserves T2 corrupted implicits under Catalyst scaling, renders matching T2 option label, and round-trips multi-line corrupted implicits', () => {

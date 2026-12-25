@@ -213,7 +213,7 @@ function buildLoadedItem(item: Item, slot: EquipmentSlotId, game: GameId) {
   expect(baseEntry?.craftTags?.length).toBeGreaterThan(0);
   const loaded = loadEquippedItemIntoWorkbench(item, game, slot, baseEntry);
   const affixes = [...loaded.prefixes, ...loaded.suffixes].filter((affix) => affix !== null);
-  const crafted = buildCraftedRareItem({ ...loaded, slot, baseEntry, affixes });
+  const crafted = buildCraftedRareItem({ ...loaded, game, slot, baseEntry, affixes });
   return { loaded, affixes, crafted };
 }
 
@@ -1253,6 +1253,79 @@ describe('workbench rendering contract', () => {
 });
 
 describe('loading real craft registry items', () => {
+  it.each([
+    ['poe1', 'Ring 1', 'Amethyst Ring', '{veiled}', '+25% to Fire and Chaos Resistances', { veiled: true }],
+    ['poe2', 'Gloves', 'Runemastered Verisium Cuffs', '{bloodforged}', '+15 to Spirit', { bloodforged: true }],
+    ['poe2', 'Gloves', 'Runemastered Verisium Cuffs', '{fractured}{bloodforged}',
+      'Inflict Haunted for 6 seconds on Blinding an enemy', { fractured: true, bloodforged: true }],
+    ['poe1', 'Ring 1', 'Amethyst Ring', '{veiled}', 'Custom Syndicate modifier', { veiled: true }],
+    ['poe2', 'Ring 1', 'Gold Ring', '{forgemark:ConquerorsReforgeMaraketh}{forgemarkside:S}',
+      'Has an unrevealed Bloodmark', { forgemarkId: 'ConquerorsReforgeMaraketh', forgemarkSide: 'S' }],
+  ] as const)('keeps %s %s %s %s on load, equip, text export and XML import', (game, slot, base, tags, line, flags) => {
+    loadOfficialWorkbenchFixtures(game);
+    const adjacent = game === 'poe1' ? '{crafted}-7 to Total Mana Cost of Non-Channelling Skills' : '{fractured}+40 to maximum Life';
+    const parsed = parseItemText([
+      'Rarity: RARE', 'Test Item', base, 'Implicits: 0', tags + line, adjacent,
+    ].join('\n'), 'imported', game)!;
+    const { loaded, affixes, crafted } = buildLoadedItem(parsed, slot, game);
+    if ('forgemarkId' in flags) {
+      expect(loaded.suffixes[0]).toMatchObject({ ...flags, kind: 'suffix', template: line });
+    } else if (line.startsWith('Custom')) {
+      expect(loaded.preservedCustomExplicits).toContain(tags + line);
+    } else if (line.includes('Haunted') || line.includes('Resistances')) {
+      expect(affixes).toContainEqual(expect.objectContaining(flags));
+    }
+    expect(crafted.explicits).toContain(tags + line);
+    expect(crafted.explicits).toContain(adjacent);
+    expect(crafted.modLines).toContainEqual(expect.objectContaining({ ...flags, line, bucket: 'explicit' }));
+    const build = data.createEmptyBuild(game);
+    build.items[crafted.id] = crafted;
+    build.equipped[slot] = crafted.id;
+    const xml = buildToPobXml(build);
+    for (const text of [crafted.rawText!, formatItemToPobText(crafted, game), xml]) {
+      const exported = text.split('\n').find(row => row.includes(line))!;
+      expect(exported).toContain(tags);
+      expect(exported.split(tags)).toHaveLength(2);
+    }
+    const restored = xmlToBuild(xml);
+    const item = restored.items[restored.equipped[slot]!]!;
+    expect(buildLoadedItem(item, slot, game).crafted.explicits).toContain(tags + line);
+    if (!('forgemarkId' in flags)) {
+      expect(item.modLines).toContainEqual(expect.objectContaining({ ...flags, line }));
+    }
+  });
+
+  it('recovers flags from structured metadata alone and keeps identical marks on their own sides', () => {
+    loadOfficialWorkbenchFixtures('poe2');
+    const line = 'Has an unrevealed Bloodmark';
+    const item = parseItemText(['Rarity: RARE', 'Test Item', 'Gold Ring', 'Implicits: 0', line].join('\n'), 'mark', 'poe2')!;
+    const { loaded, crafted } = buildLoadedItem({
+      ...item, rawText: undefined, explicits: [line, line, 'Custom modifier'],
+      modLines: [
+        { bucket: 'explicit', line, forgemarkId: 'ConquerorsReforgeMaraketh', forgemarkSide: 'S' },
+        { bucket: 'explicit', line, forgemarkId: 'ConquerorsReforgeKarui', forgemarkSide: 'P' },
+        { bucket: 'explicit', line: 'Custom modifier', bloodforged: true, fractured: true },
+      ],
+    }, 'Ring 1', 'poe2');
+    expect(loaded.prefixes[0]?.forgemarkSide).toBe('P');
+    expect(loaded.suffixes[0]?.forgemarkSide).toBe('S');
+    expect(crafted.explicits).toEqual([
+      '{forgemark:ConquerorsReforgeKarui}{forgemarkside:P}' + line,
+      '{forgemark:ConquerorsReforgeMaraketh}{forgemarkside:S}' + line,
+      '{fractured}{bloodforged}Custom modifier',
+    ]);
+  });
+
+  it.each([['veiled', 'veiled'], ['bloodmarked', 'bloodforged']] as const)(
+    'marks newly selected %s families and preserves the flag across tier switches', (pool, flag) => {
+      const family = { ...life, pool };
+      const affix = createActiveAffixFromFamily(family);
+      expect(affix[flag]).toBe(true);
+      const updated = switchAffixTier(affix, family, family.tiers[1]!.id);
+      expect(serializeWorkbenchAffix(updated)).toBe(`{${flag}}+85 to maximum Life`);
+    },
+  );
+
   it('recovers a catalyst-scaled life roll and keeps it exact after PoB export and import', () => {
     loadOfficialWorkbenchFixtures('poe1');
     const parsed = parseItemText([
