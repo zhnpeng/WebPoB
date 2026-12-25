@@ -1,7 +1,7 @@
 import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
 import { canonicalizePoe2Catalyst } from '@webpob/codec';
 import { explicitResistanceMagnitude, resistanceScaleBonus } from '@webpob/craft';
-import { isProsperoCoinSlot } from '@webpob/core';
+import { isProsperoCoinSlot, isShieldItemType } from '@webpob/core';
 import {
   baseMatchesEquipmentSlot,
   getAvailablePoolsForGame,
@@ -185,14 +185,15 @@ function inferWorkbenchBaseEntry(
 ): BaseItemStatsEntry {
   // Specific names precede weaponType: older imports encode Quarterstaff as Staff,
   // Spear as Sword, and Flail/Sceptre as Mace.
-  const namedClass = item.baseName.match(/\b(Crossbow|Quarterstaff|Warstaff|Bow|Wand|Staff|Sceptre|Spear|Talisman|Trap|Quiver|Focus|Buckler|Shield|Dagger|Claw|Flail|Sword|Axe|Mace)\b/i)?.[1]?.toLowerCase();
+  const namedClass = item.baseName.match(/\b(Crossbow|Quarterstaff|Warstaff|Bow|Wand|Staff|Sceptre|Spear|Talisman|Trap|Quiver|Focus|Buckler|Shield|Targe|Dagger|Claw|Flail|Sword|Axe|Mace)\b/i)?.[1]?.toLowerCase();
   const kind = namedClass ?? item.weaponStats?.weaponType.toLowerCase();
   if (kind === 'quiver') return { itemType: 'Quiver', craftTags: ['quiver'] };
   if (kind === 'focus') return { itemType: 'Focus', craftTags: ['focus', 'armour', 'int_armour'] };
   const armour = item.armourStats;
   const defence = [armour?.armour ? 'str' : '', armour?.evasion ? 'dex' : '', armour?.energyShield ? 'int' : ''].filter(Boolean).join('_');
-  if (kind === 'shield' || kind === 'buckler' || armour) {
-    const itemType = kind === 'shield' || kind === 'buckler' || slot.startsWith('Weapon') ? 'Shield' : slot;
+  const shield = kind === 'shield' || kind === 'buckler' || kind === 'targe';
+  if (shield || armour) {
+    const itemType = shield || slot.startsWith('Weapon') ? 'Shield' : slot;
     return {
       itemType,
       craftTags: ['armour', itemType.toLowerCase().replace(/ /g, '_'),
@@ -1012,10 +1013,10 @@ export function getBaseSubtypeKey(
   if (category === 'weapon') {
     if (type === 'Buckler' || tags.includes('buckler')) return 'buckler';
     // PoE 1 Spirit Shields carry both `shield` and `focus` craftTags with itemType `Shield`.
-    if (type === 'Focus' || (type !== 'Shield' && tags.includes('focus') && !tags.includes('shield'))) {
+    if (type === 'Focus' || (!isShieldItemType(type) && tags.includes('focus') && !tags.includes('shield'))) {
       return 'focus';
     }
-    if (type === 'Shield' || tags.includes('shield')) return 'shield';
+    if (isShieldItemType(type) || tags.includes('shield')) return 'shield';
     if (type === 'Quiver' || tags.includes('quiver')) return 'quiver';
 
     if (type === 'Quarterstaff') return 'quarterstaff';

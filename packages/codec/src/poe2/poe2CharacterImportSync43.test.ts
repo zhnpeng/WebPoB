@@ -291,11 +291,30 @@ describe('item-triggered skill import (#2979)', () => {
     expect(skippedGems).toEqual([{ name: 'Blazing Glare', kind: 'active', skippedSupportCount: count, slot: undefined }]);
   });
 
-  it('rejects ambiguous grants across equipped weapon sets', () => {
+  it('links the first Tidebreaker and discovers the second separately (#3074)', () => {
     const { build, skippedGems } = importSkills([skill('Anchor Drop', undefined, true)],
       [tidebreaker('Weapon'), tidebreaker('Weapon2')]);
-    expect(build.skills.map(g => g.gems[0]?.gemId)).not.toContain('poe2_anchordrop');
-    expect(skippedGems).toEqual([{ name: 'Anchor Drop', kind: 'active', skippedSupportCount: 1, slot: undefined }]);
+    expect(skippedGems).toEqual([]);
+    for (const current of [build, roundTrip(build)]) {
+      expect(current.skills).toMatchObject([{
+        slot: 'Weapon 1', weaponSets: [1], gems: [
+          { skillIdAttr: 'AnchorDropPlayer', fromItem: true }, { gemId: 'poe2_minionpactsupport' },
+        ],
+      }]);
+      const grants = discoverGrantedSkills(current, { includeInactive: true }).filter(g => g.skillNameRaw === 'Anchor Drop');
+      expect(grants).toHaveLength(2);
+      expect(grants.flatMap(g => g.alreadyLinkedGroupId ?? [])).toEqual([current.skills[0]!.id]);
+    }
+  });
+
+  it('reports different skill IDs with the same display name as ambiguous (#3074)', () => {
+    const gear = ['AnchorDropPlayer', 'OtherAnchorDropPlayer'].map((skillId, index) => ({
+      ...item('Pointed Maul', index ? 'Weapon2' : 'Weapon'),
+      grantedSkills: [{ name: 'Anchor Drop', skillId, level: 10 }],
+    }));
+    const { build, skippedGems } = importSkills([skill('Anchor Drop', undefined, true), skill('Spark')], gear);
+    expect(skippedGems).toEqual([{ name: 'Anchor Drop', kind: 'active', skippedSupportCount: 1, itemGrantIssue: 'ambiguous' }]);
+    expect(build.skills).toMatchObject([{ gems: [{ gemId: 'poe2_spark' }] }]);
   });
 
   it('binds Anchor Drop to the granting swap weapon', () => {

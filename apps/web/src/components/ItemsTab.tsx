@@ -1486,6 +1486,9 @@ export function ItemsTab() {
         {activeSubSocket && (
           <ItemSubSocketInspector
             subSocket={activeSubSocket}
+            tradeRealm={tradeRealm}
+            onWeightedTrade={() => setTradeWeightedOpen(true)}
+            onRareTrade={item => setRareTradeTarget({ item, slot: activeSubSocket.slotKey })}
             parentItem={
               build.equipped[activeSubSocket.parentSlot]
                 ? build.items[build.equipped[activeSubSocket.parentSlot]!]
@@ -1565,7 +1568,10 @@ export function ItemsTab() {
         <div className="pob-panel rounded-lg p-3 min-w-0 break-words">
           {tradeWeightedOpen && (
             <Suspense fallback={null}>
-              <TradeWeightedSumModal selectedSlot={getPoe2SquireBaseSlot(selectedSlot) ?? selectedSlot} onClose={closeTradeWeighted} />
+              <TradeWeightedSumModal
+                selectedSlot={activeSubSocket?.slotKey ?? getPoe2SquireBaseSlot(selectedSlot) ?? selectedSlot}
+                onClose={closeTradeWeighted}
+              />
             </Suspense>
           )}
           {rareTradeTarget && (

@@ -1,4 +1,4 @@
-import type { EquipmentSlotId, Locale } from '@webpob/core';
+import { isShieldItemType, type EquipmentSlotId, type Locale } from '@webpob/core';
 import type {
   CompactEssenceEntry,
   CraftBoneDef,
@@ -94,6 +94,9 @@ const ITEM_CLASS_LABELS: Record<string, [zh: string, en: string, zhTw: string]> 
   Gloves: ['手套', 'Gloves', '手套'],
   Boots: ['鞋子', 'Boots', '鞋子'],
   Shield: ['盾牌', 'Shield', '盾牌'],
+  Targe: ['圆盾', 'Targe', '圓盾'],
+  'Crest Shield': ['纹章盾', 'Crest Shield', '紋章盾'],
+  'Tower Shield': ['塔盾', 'Tower Shield', '塔盾'],
   Buckler: ['轻盾', 'Buckler', '輕盾'],
   Focus: ['法器', 'Focus', '法器'],
   Quiver: ['箭袋', 'Quiver', '箭袋'],
@@ -1337,7 +1340,7 @@ export function getCraftItemIconSpec(
   if (cls === 'Gloves') return { slotHint: 'Gloves', cardWidth: 84, cardHeight: 84 };
   if (cls === 'Boots') return { slotHint: 'Boots', cardWidth: 84, cardHeight: 84 };
   if (cls === 'Focus' || cls === 'Buckler') return { slotHint: 'Weapon 2', cardWidth: 84, cardHeight: 84 };
-  if (cls === 'Shield' || cls === 'Quiver') return { slotHint: 'Weapon 2', cardWidth: 84, cardHeight: 112 };
+  if (isShieldItemType(cls) || cls === 'Quiver') return { slotHint: 'Weapon 2', cardWidth: 84, cardHeight: 112 };
   if (cls === 'Body Armour') return { slotHint: 'Body Armour', cardWidth: 88, cardHeight: 116 };
   if (
     cls === 'Wand' ||

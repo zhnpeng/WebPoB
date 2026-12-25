@@ -40,6 +40,53 @@ function findInputByTestId(node: ReactNode, testId: string): Record<string, unkn
     : findInputByTestId(node.props.children as ReactNode, testId);
 }
 
+describe('PoE 2 ascendancy skill controls (#2983, #3036)', () => {
+  it.each([
+    ['Unbound', 'poe2_ascendancyunboundavatar', 'Unbound Avatar'],
+    ['multiplierPoisonsConverted', 'poe2_ascendancypoisonousconcoction', 'Acidic Concoction'],
+  ] as const)('detects %s by skill ID or display name', (key, id, name) => {
+    const build = createEmptyBuild('poe2');
+    expect(analyzeConfigRelevance(build).byId[key]?.relevant).toBe(false);
+    expect(analyzeConfigRelevance(createEmptyBuild('poe1')).byId[key]).toBeUndefined();
+    for (const identity of [{ gemId: id }, { gemId: 'unknown', nameSpec: name }]) {
+      build.skills = [{ id: 'skill', label: '', enabled: true, gems: [
+        { instanceId: 'gem', level: 1, quality: 0, enabled: true, ...identity },
+      ] }];
+      expect(analyzeConfigRelevance(build, null, { relevantOnly: true, searchQuery: name }).byId[key]?.visible).toBe(true);
+      build.skills[0]!.enabled = false;
+      expect(analyzeConfigRelevance(build).byId[key]?.relevant).toBe(false);
+    }
+  });
+
+  it.each([
+    ['en', 'Are you Unbound? (Unbound Avatar)', 'Poisons Converted (Acidic Concoction)'],
+    ['zh-CN', '无缚化身生效（无缚状态）', '酸蚀药剂转化的中毒层数'],
+    ['zh-TW', '無縛化身生效（無縛狀態）', '酸性調合轉化的中毒層數'],
+  ] as const)('shows passive grants in %s and writes typed raw inputs', (locale, unbound, poisons) => {
+    const build = createEmptyBuild('poe2');
+    build.tree.allocatedNodeIds.push(64031, 57141);
+    expect(analyzeConfigRelevance(build).byId.multiplierPoisonsConverted?.relevant).toBe(false);
+    build.tree.masteryEffects[57141] = '58379';
+    mockStore.build = build;
+    mockStore.locale = locale;
+    mockStore.calc = calculateBuild(build);
+    let rendered: ReactNode;
+    function Probe() { rendered = ConfigTab(); return rendered; }
+    const html = renderToStaticMarkup(createElement(Probe));
+    expect(html).toContain(unbound);
+    expect(html).toContain(poisons);
+    const apply = (key: string, target: Record<string, unknown>) => {
+      const control = findInputByTestId(rendered, 'config-' + key)!;
+      (control.onChange as (event: unknown) => void)({ target });
+      const transform = mockStore.transformBuild.mock.lastCall![0] as (cur: Build) => Build;
+      return transform(build).config.rawInputs?.[key];
+    };
+    expect(apply('Unbound', { checked: true })).toBe(true);
+    expect(apply('multiplierPoisonsConverted', { value: '4.7' })).toBe(4);
+    expect(apply('multiplierPoisonsConverted', { value: '-1' })).toBe(0);
+  });
+});
+
 describe('Moving and stationary player conditions', () => {
   const version = '999_2';
   beforeAll(() => {

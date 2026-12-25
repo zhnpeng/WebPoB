@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { ClipboardPaste, Diamond, Plus, Sparkles, X } from 'lucide-react';
 import { getDisplayItemModEntries, type Item } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
 import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
+import { buildItemTradeSearchUrl, resolveLocalizedItemDisplay, type TradeRealm } from '../utils/itemDisplayName';
 import {
   ensureParentSocketsForSubSocket,
   instantiateSubSocketPresetJewel,
@@ -17,21 +17,45 @@ import { Poe2RestrictedSubSocketInspector } from './poe2/ItemSubSocketInspector'
 
 export interface ItemSubSocketInspectorProps {
   subSocket: ItemSubSocketInfo;
+  children?: ReactNode;
   parentItem?: Item;
   onClose: () => void;
   onStatus?: (msg: { ok: boolean; text: string }) => void;
 }
 
-export function ItemSubSocketInspector(props: ItemSubSocketInspectorProps) {
-  const { build } = useWebPobStore();
-  if (build.game === 'poe2' && props.parentItem && requiredJewelBase(props.parentItem)) {
-    return <Poe2RestrictedSubSocketInspector {...props} />;
-  }
-  return <SharedItemSubSocketInspector {...props} />;
+export function ItemSubSocketInspector({ tradeRealm, onWeightedTrade, onRareTrade, ...props }: ItemSubSocketInspectorProps & {
+  tradeRealm: TradeRealm;
+  onWeightedTrade: () => void;
+  onRareTrade: (item: Item) => void;
+}) {
+  const { build, locale } = useWebPobStore();
+  const Inspector = build.game === 'poe2' && requiredJewelBase(props.parentItem)
+    ? Poe2RestrictedSubSocketInspector : SharedItemSubSocketInspector;
+  const jewel = props.subSocket.equippedItem;
+  const button = 'rounded border border-sky-500/40 px-2 py-1 text-xs text-sky-200 hover:bg-sky-500/20';
+  return (
+    <Inspector {...props}>
+      <div className="flex min-w-0 flex-wrap gap-2">
+        <button type="button" data-testid="sub-socket-trade-weighted" className={button} onClick={onWeightedTrade}>
+          {uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)', '智慧淘裝 (加權)')}
+        </button>
+        {jewel && (jewel.rarity === 'RARE' || jewel.rarity === 'MAGIC' ? (
+          <button type="button" data-testid="sub-socket-trade-affixes" className={button} onClick={() => onRareTrade(jewel)}>
+            {uiText(locale, '搜索相似珠宝', 'Find similar jewels', '搜尋相似珠寶')}
+          </button>
+        ) : (
+          <a href={buildItemTradeSearchUrl(jewel, build.game, { realm: tradeRealm })} target="_blank" rel="noreferrer" className={button}>
+            {uiText(locale, '搜索珠宝', 'Search for jewel', '搜尋珠寶')}
+          </a>
+        ))}
+      </div>
+    </Inspector>
+  );
 }
 
 function SharedItemSubSocketInspector({
   subSocket,
+  children,
   parentItem,
   onClose,
   onStatus,
@@ -144,6 +168,7 @@ function SharedItemSubSocketInspector({
         </div>
       </div>
 
+      {children}
       {/* Currently Socketed Jewel Tooltip */}
       {equipped ? (
         <div className="rounded border border-emerald-500/35 bg-[#0b0e16] p-3 space-y-1.5">

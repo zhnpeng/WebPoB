@@ -12,6 +12,7 @@ import {
   resolvePoe2RuneCandidateKeys,
   getPoe2RuneSocketCapacity,
   getPoe2SocketLimits,
+  listPoe2RunesForItem,
   setPoe2SocketCount,
   fillPoe2Sockets,
   getPoe2RuneKindLabel,
@@ -40,6 +41,31 @@ beforeAll(() => {
 
 describe('PoE 2 Runes & Soul Cores Socket Editor', () => {
   const body: Item = { id: 'synthetic-body', name: 'Synthetic Body', baseName: 'Synthetic Armour', rarity: 'RARE', slotType: 'Body Armour', quality: 0, implicits: [], explicits: [] };
+
+  it.each(['Basket Trap', 'Uncatalogued Trap', 'Uncatalogued Talisman'])('allows two sockets and both corruptions on %s (#2996)', baseName => {
+    const item: Item = { ...body, baseName, slotType: 'Weapon 1', socketCount: 0 };
+    expect(getPoe2SocketLimits('Weapon 1', item)).toMatchObject({ baseArtificerMax: 2, corruptedMax: 3 });
+    expect(getPoe2SocketLimits('Weapon 1', item).maxSockets).toBeGreaterThanOrEqual(2);
+    expect(getPoe2SocketLimits('Weapon 1', { ...item, corrupted: true }).maxSockets).toBe(3);
+    expect(getPoe2SocketLimits('Weapon 1', { ...item, doubleCorrupted: true }).maxSockets).toBe(4);
+  });
+
+  it('uses only generic Shield and armour effects on Darkness Enthroned with modern data (#3019)', () => {
+    const belt: Item = { ...body, name: 'Darkness Enthroned', baseName: 'Utility Belt', slotType: 'Belt',
+      explicits: ['This item gains bonuses from Socketed Items as though it was a Shield'] };
+    const tower = { lines: ['+12 to Strength'] };
+    const legacy = { 'Idol of Greust': { 'tower shield': tower }, 'Ancient Rune of Dueling': { targe: tower, buckler: tower } };
+    const dataset = { runes: {
+      ...legacy, 'Test Core': { shield: { lines: ['+5 to Strength'] }, 'tower shield': tower },
+      'Test Rune': { armour: { lines: ['+8 to Strength'] } },
+    } };
+    expect(resolvePoe2RuneEffectForItem('Test Core', 'Belt', belt, dataset)).toMatchObject({ slotKey: 'shield', lines: ['+5 to Strength'] });
+    expect(resolvePoe2RuneEffectForItem('Test Rune', 'Belt', belt, dataset)?.slotKey).toBe('armour');
+    expect(listPoe2RunesForItem('Belt', belt, dataset).map(r => r.name).sort()).toEqual(['Test Core', 'Test Rune']);
+    for (const name of Object.keys(legacy)) expect(resolvePoe2RuneEffectForItem(name, 'Belt', belt, dataset)).toBeNull();
+    expect(resolvePoe2RuneEffectForItem('Idol of Greust', 'Belt', belt, { runes: legacy })?.slotKey).toBe('tower shield');
+    expect(resolvePoe2RuneEffectForItem('Ancient Rune of Dueling', 'Belt', belt, { runes: legacy })).toBeNull();
+  });
 
   it('clears simulator snapshots on both socket and rune changes', () => {
     const item = { ...body, craftState: { prefixes: [] } };
@@ -709,7 +735,7 @@ describe('PoE 2 1.0 catalog-first rune routing', () => {
         expect(getPoe2RuneSocketCapacity(slot, item)).toEqual(base.jsk
           ? { currentSockets: 1, maxSockets: 1 }
           : base.t === 'Two Hand Sword' || base.t === 'Trap'
-          ? { currentSockets: 2, maxSockets: Math.max(2, base.sk ?? 3) }
+          ? { currentSockets: 2, maxSockets: Math.max(2, base.sk || 3) }
           : { currentSockets: 1, maxSockets: Math.max(1, base.sk ?? 2) });
       }
     }

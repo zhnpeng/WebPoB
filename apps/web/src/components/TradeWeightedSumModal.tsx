@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { isOffHandWeaponSlot } from '@webpob/core';
-import type { EquipmentSlotId } from '@webpob/core';
+import { isMainHandWeaponSlot, isOffHandWeaponSlot } from '@webpob/core';
+import { isSubSocketKey } from '../utils/itemSubSockets';
 import { getSlotLabel, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { formatTradeCategoryLabel } from '../utils/itemTradeAffixQuery';
 import {
   buildWeightedSumTradeQuery,
   computeSlotStatWeights,
+  equippedTradeItem,
+  type TradeSlot,
   OFFHAND_TRADE_CATEGORIES,
   slotTradeCategory,
   TRADE_SLOTS,
@@ -19,26 +21,19 @@ export function TradeWeightedSumModal({
   selectedSlot,
   onClose,
 }: {
-  selectedSlot: EquipmentSlotId;
+  selectedSlot: TradeSlot;
   onClose: () => void;
 }) {
   const { build, calc, locale } = useWebPobStore();
-  const [slot, setSlot] = useState(
-    TRADE_SLOTS.includes(selectedSlot) ? selectedSlot : ('Weapon 1' as EquipmentSlotId),
-  );
-  const equippedForSlot = build.items[build.equipped[slot] ?? ''];
-  const detectedCategory = slotTradeCategory(slot, equippedForSlot, build.game);
-  const [offhandCategory, setOffhandCategory] = useState<string>(() =>
-    slotTradeCategory(
-      TRADE_SLOTS.includes(selectedSlot) ? selectedSlot : ('Weapon 1' as EquipmentSlotId),
-      build.items[build.equipped[TRADE_SLOTS.includes(selectedSlot) ? selectedSlot : 'Weapon 1'] ?? ''],
-      build.game,
-    ),
-  );
+  const slotOptions: TradeSlot[] = isSubSocketKey(selectedSlot) ? [selectedSlot, ...TRADE_SLOTS] : TRADE_SLOTS;
+  const [slot, setSlot] = useState<TradeSlot>(slotOptions.includes(selectedSlot) ? selectedSlot : 'Weapon 1');
+  const detectedCategory = slotTradeCategory(slot, equippedTradeItem(build, slot), build.game);
+  const [offhandCategory, setOffhandCategory] = useState(detectedCategory);
   useEffect(() => {
     setOffhandCategory(detectedCategory);
   }, [detectedCategory, slot]);
-  const effectiveCategory = slot.startsWith('Weapon') ? offhandCategory : detectedCategory;
+  const isWeaponSlot = isMainHandWeaponSlot(slot) || isOffHandWeaponSlot(slot);
+  const effectiveCategory = isWeaponSlot ? offhandCategory : detectedCategory;
   const categoryOptions = isOffHandWeaponSlot(slot)
     ? OFFHAND_TRADE_CATEGORIES.filter((c) => !c.game || c.game === build.game).map((c) => c.value)
     : ['weapon'];
@@ -144,21 +139,21 @@ export function TradeWeightedSumModal({
           </button>
         </div>
         <div className="grid grid-cols-2 gap-3 text-sm">
-          <label>
+          <label className="min-w-0">
             {text('装备槽位', 'Equipment slot')}
             <select
               className={inputClass}
               value={slot}
-              onChange={(e) => setSlot(e.target.value as EquipmentSlotId)}
+              onChange={(e) => setSlot(e.target.value as TradeSlot)}
             >
-              {TRADE_SLOTS.map((s) => (
+              {slotOptions.map((s) => (
                 <option key={s} value={s}>
                   {getSlotLabel(locale, s)}
                 </option>
               ))}
             </select>
           </label>
-          {slot.startsWith('Weapon') && (
+          {isWeaponSlot && (
             <label>
               {isOffHandWeaponSlot(slot) ? text('副手类型', 'Offhand category') : text('武器类型', 'Weapon category')}
               <select

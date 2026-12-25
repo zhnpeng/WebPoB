@@ -14,6 +14,7 @@ import {
   canWieldTwoHandedMartialInOneHand,
   canWieldWeaponInOneHand,
   getDisabledPoe2OffHands,
+  fitsSquireSlot,
   hasCantUseBodyArmour,
   matchesUniqueLibrarySearch,
   reconcilePoe2MainHandOffHand,
@@ -24,6 +25,20 @@ import {
 } from './itemSlotRules';
 
 describe('emptyCalcOutput & itemSlotRules (main-thread lightweight helpers)', () => {
+  it.each(['Targe', 'Crest Shield', 'Tower Shield', 'Buckler'])('accepts %s in the Squire offhand only', type => {
+    const shield = { baseName: 'Synthetic ' + type };
+    expect(fitsSquireSlot(shield, 'Squire Weapon 1')).toBe(false);
+    expect(fitsSquireSlot(shield, 'Squire Weapon 2')).toBe(true);
+  });
+
+  it('keeps PoE 2 Traps two-handed with absent or stale stats', () => {
+    const trap: Item = { id: 'test', name: 'Test', baseName: 'Synthetic Trap', rarity: 'RARE',
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [] };
+    expect(resolveItemWeaponHandedness(trap, 'poe2')).toEqual({ weaponType: 'Trap', twoHanded: true });
+    trap.weaponStats = { weaponType: 'Trap', twoHanded: false, physicalMin: 1, physicalMax: 2, attacksPerSecond: 1, critChance: 5 };
+    expect(resolveItemWeaponHandedness(trap, 'poe2')?.twoHanded).toBe(true);
+  });
+
   it('produces finite zero-NaN placeholder CalcOutput for both PoE 1 and PoE 2', () => {
     for (const game of ['poe1', 'poe2'] as const) {
       const build = createEmptyBuild(game);

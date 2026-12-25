@@ -745,6 +745,9 @@ describe('slot-specific bilingual base search', () => {
       })[name] ?? name;
 
     // PoE 1 Spirit Shield with both `shield` & `focus` tags stays `shield`; PoE 2 Antler Focus is `focus`; Buckler is `buckler`.
+    for (const itemType of ['Targe', 'Crest Shield', 'Tower Shield']) {
+      expect(getBaseSubtypeKey({ itemType }, 'Weapon 2')).toBe('shield');
+    }
     expect(getBaseSubtypeKey(richBases[2]!.entry, 'Weapon 2')).toBe('shield');
     expect(getBaseSubtypeKey(richBases[3]!.entry, 'Weapon 2')).toBe('focus');
     expect(getBaseSubtypeKey(richBases[4]!.entry, 'Weapon 2')).toBe('buckler');

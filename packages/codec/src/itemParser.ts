@@ -1,5 +1,5 @@
 import { identifyItemGrant } from './poe2/itemSkillEffects.js';
-import { getCleanItemModLines } from '@webpob/core';
+import { getCleanItemModLines, isShieldItemType } from '@webpob/core';
 import type {
   ArmourBaseStats,
   EquipmentSlotId,
@@ -391,7 +391,7 @@ export function resolveItemBaseName(baseName: string, game: GameId, itemClassHin
 /** An unknown generic offhand still needs a real base for Desktop PoB to retain it. */
 function resolveGenericPoe2ExportBase(item: Item): string {
   const kind = item.baseName;
-  if (!['Shield', 'Buckler', 'Quiver', 'Focus'].includes(kind)) return kind;
+  if (!isShieldItemType(kind) && kind !== 'Quiver' && kind !== 'Focus') return kind;
   if (kind === 'Quiver') return 'Blunt Quiver';
   const expected = item.armourStats ?? {};
   const fields = ['armour', 'evasion', 'energyShield', 'ward'] as const;
@@ -412,7 +412,7 @@ function resolveGenericPoe2ExportBase(item: Item): string {
   }
   const candidates = listBaseItemsForGame('poe2').filter(({ name, entry }) => {
     if (!entry.armour || /^(?:Advanced|Expert) /.test(name)) return false;
-    return kind === 'Focus' ? /Focus$/.test(name) : kind === 'Buckler' ? /Buckler$/.test(name) : /(?:Shield|Targe)$/.test(name);
+    return kind === 'Shield' ? /(?:Shield|Targe)$/.test(name) : name.endsWith(kind);
   });
   let best: { name: string; score: number } | undefined;
   for (const { name, entry } of candidates) {
@@ -427,7 +427,9 @@ function resolveGenericPoe2ExportBase(item: Item): string {
     if (expected.blockChance) score += Math.abs((entry.armour?.blockChance ?? 0) - expected.blockChance) / 100;
     if (!best || score < best.score) best = { name, score };
   }
-  return best?.name ?? (kind === 'Focus' ? 'Antler Focus' : kind === 'Buckler' ? 'Aegis Buckler' : 'Blacksteel Crest Shield');
+  return best?.name ?? ({
+    Focus: 'Antler Focus', Buckler: 'Aegis Buckler', Targe: 'Hardwood Targe', 'Tower Shield': 'Aged Tower Shield',
+  } as Record<string, string>)[kind] ?? 'Blacksteel Crest Shield';
 }
 
 const RARITY_MAP: Record<string, ItemRarity> = {
@@ -527,7 +529,7 @@ const SLOT_KEYWORDS: Array<{ pattern: RegExp; slot: EquipmentSlotId | 'Any'; wea
   { pattern: /\b(?:staff|staves|warstaff|warstaves|runic fork|lathi|gnarled branch|rods?)\b|长杖|符文之叉/i, slot: 'Weapon 1', weaponType: 'Staff', twoHanded: true },
   { pattern: /\b(?:crossbows?|arbalests?|cannons?)\b|战弩|十字弓|弩/i, slot: 'Weapon 1', weaponType: 'Crossbow', twoHanded: true },
   { pattern: /\b(?:bows?|longbow|shortbow|recurve)\b|长弓|弓/i, slot: 'Weapon 1', weaponType: 'Bow', twoHanded: true },
-  { pattern: /\btraps?\b|陷阱工具/i, slot: 'Weapon 1', weaponType: 'Trap', twoHanded: false },
+  { pattern: /\btraps?\b|陷阱工具/i, slot: 'Weapon 1', weaponType: 'Trap', twoHanded: true },
   { pattern: /\bspears?\b|\bglaives?\b|\bpikes?\b|\blances?\b|\bharpoons?\b|\btridents?\b|\bpartisans?\b|战矛|长矛/i, slot: 'Weapon 1', weaponType: 'Spear', twoHanded: false },
   { pattern: /\b(?:daggers?|ambushers?|kris|sai|poignard|stiletto|dirk|skean|knife|trisula)\b|匕首/i, slot: 'Weapon 1', weaponType: 'Dagger', twoHanded: false },
   { pattern: /\b(?:claws?|paws?|stabbers?|fists?|katar|talon|awl|gouger|ripper)\b|爪/i, slot: 'Weapon 1', weaponType: 'Claw', twoHanded: false },

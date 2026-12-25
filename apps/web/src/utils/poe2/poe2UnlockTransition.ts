@@ -3,6 +3,7 @@ import {
   areNodeUnlockConstraintsMet,
   getSelectedPassiveVariantEffect,
   inferPassiveVariantEffects,
+  promoteExplicitPassiveVariantNodes,
   normalizeAscendancyTreeKey,
   resolveCanonicalPassiveNodeId,
   resolvePassiveUnlockSet,
@@ -39,9 +40,10 @@ export function reconcilePoe2Unlocks(previous: Build, candidate: Build, tree: Pa
       }
     }
   }
-  const inferred = inferPassiveVariantEffects(tree,
-    [...candidate.tree.allocatedNodeIds, ...candidate.tree.weaponSet1NodeIds, ...candidate.tree.weaponSet2NodeIds, ...(candidate.tree.weaponSet3NodeIds ?? [])],
-    masteryEffects, candidate.ascendancyId);
+  const allNodes = [...initialShared, ...candidate.tree.weaponSet1NodeIds, ...candidate.tree.weaponSet2NodeIds,
+    ...(candidate.tree.weaponSet3NodeIds ?? [])];
+  const promoted = promoteExplicitPassiveVariantNodes(tree, initialShared, allNodes, masteryEffects, candidate.ascendancyId);
+  const inferred = inferPassiveVariantEffects(tree, allNodes, promoted, candidate.ascendancyId);
   for (const [id, value] of Object.entries(inferred)) {
     const parentId = Number(id);
     if (explicitlyClearedParents.has(parentId)) continue;

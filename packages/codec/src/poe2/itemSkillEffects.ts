@@ -12,7 +12,7 @@ const effects = [
 
 export function identifyItemGrant(grant: ItemGrantedSkillRef): ItemGrantedSkillRef {
   const effect = poe2ItemEffect(grant.name);
-  return effect ? { ...grant, name: effect.name, skillId: effect.skillId } : grant;
+  return effect ? { ...grant, name: effect.name, skillId: grant.skillId || effect.skillId } : grant;
 }
 
 export function poe2ItemEffect(ref: string | undefined) {

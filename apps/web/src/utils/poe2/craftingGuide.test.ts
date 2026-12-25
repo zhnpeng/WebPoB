@@ -638,6 +638,9 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
   });
 
   it('resolves authentic inventory icon proportions and slot hints for every PoE 2 craftable class', () => {
+    for (const type of ['Targe', 'Crest Shield', 'Tower Shield']) {
+      expect(getCraftItemIconSpec(type)).toEqual(getCraftItemIconSpec('Shield'));
+    }
     expect(getCraftItemIconSpec('Belt')).toEqual({ slotHint: 'Belt', cardWidth: 108, cardHeight: 58 });
     expect(getCraftItemIconSpec('Ring')).toEqual({ slotHint: 'Ring 1', cardWidth: 68, cardHeight: 68 });
     expect(getCraftItemIconSpec('Jewel')).toEqual({ slotHint: 'Jewel', cardWidth: 68, cardHeight: 68 });
