@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.78",
+      "tag": "v0.9.78",
+      "commit": "cf02a407",
+      "deploymentId": "3ab2002e-383f-4656-ad03-291640a413f6",
+      "previewUrl": "https://3ab2002e.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Improve PoE 2 character import and passive choice loading, add Verisium bases, Trap sockets, Darkness Enthroned Shield augments and sub-socket Jewel trade search, and refine offence, cost, threshold and 1.0.1 skill calculations",
+      "status": "active",
+      "deployedAt": "2026-12-25T12:27:05.161Z"
+    },
+    {
       "version": "0.9.77",
       "tag": "v0.9.77",
       "commit": "eee36f00",
@@ -11,7 +22,7 @@
       "previewUrl": "https://578d3356.webpob.pages.dev",
       "branch": "main",
       "notes": "Add PoE 2 Vaal Cultivation Orb, Verisium Alloy and Essence workbench support, and align 1.0.1 CN/TW client stat wording",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-25T06:40:57.949Z"
     },
     {
@@ -1466,5 +1477,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-25T06:40:57.949Z"
+  "updatedAt": "2026-12-25T12:27:05.161Z"
 }
