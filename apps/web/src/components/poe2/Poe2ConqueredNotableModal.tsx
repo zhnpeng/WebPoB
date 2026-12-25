@@ -3,8 +3,8 @@ import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import {
   cleanPoe2OverrideStats, conquerorZh, formatPoe2ConqueredByKey, isPoe2NodeOverrideActiveForContext,
-  localizePoe2TimelessStat, lookupPoe2TimelessPassiveByName,
-  poe2TimelessJewelLabel, type Poe2TimelessContext, type Poe2TimelessPassive,
+  localizePoe2TimelessStat, poe2TimelessJewelLabel, resolvePoe2TimelessPassive,
+  type Poe2TimelessContext, type Poe2TimelessPassive,
 } from '../../utils/poe2/poe2ConqueredNotables';
 import { PlannerDialog } from '../PlannerDialog';
 
@@ -32,9 +32,10 @@ export function Poe2ConqueredNotableModal({ context, initialNodeId, onClose }: P
   const text = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
   const leader = conquerorZh[parsed.conqueror]!;
   const label = (option: Poe2TimelessPassive) => text(option.zhCn, option.en, option.zhTw);
-  const overrideName = (name?: string) => {
-    const option = lookupPoe2TimelessPassiveByName(name);
+  const overrideName = (override?: { name?: string; stats?: readonly string[] }) => {
+    const option = resolvePoe2TimelessPassive(override);
     if (option) return label(option);
+    const name = override?.name;
     return name && (locale === 'en' || /[\u3400-\u9fff]/.test(name))
       ? name : text('自定义转化天赋', 'Custom replacement', '自訂轉化天賦');
   };
@@ -68,12 +69,12 @@ export function Poe2ConqueredNotableModal({ context, initialNodeId, onClose }: P
             const override = activeOverride(node.id);
             const prefix = allocated.has(node.id) ? text('[已点亮] ', '[Allocated] ', '[已點亮] ') : '';
             const suffix = override
-              ? ` → ${overrideName(override.name)} ✓` : text('（待指定）', ' (Unassigned)', '（待指定）');
+              ? ` → ${overrideName(override)} ✓` : text('（待指定）', ' (Unassigned)', '（待指定）');
             return <option key={node.id} value={node.id}>{prefix}{localizeText(node.name, locale)}{suffix}</option>;
           })}
         </select>
         {active && <div className="rounded-md border border-purple-400/40 bg-purple-950/30 p-2 text-xs text-purple-100">
-          <p className="font-semibold text-amber-200">{overrideName(active.name)}</p>
+          <p className="font-semibold text-amber-200">{overrideName(active)}</p>
           {cleanPoe2OverrideStats(active.stats).map((s, i) => <p key={i}>{localizePoe2TimelessStat(s, locale)}</p>)}
           <button type="button" data-testid="poe2-conquered-clear-btn" className="mt-1 py-1 text-rose-200 hover:underline"
             onClick={() => { setPassiveNodeOverride(nodeId, null); setChosen(''); }}>

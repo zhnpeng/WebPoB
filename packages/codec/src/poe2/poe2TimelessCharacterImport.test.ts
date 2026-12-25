@@ -193,4 +193,72 @@ describe('PoE 2 character skill_overrides for conquered notables', () => {
     expect(restored.tree.nodeOverrides).toEqual(build.tree.nodeOverrides);
     expect(calculateBuild(restored).defence.int).toBe(15);
   });
+
+  it.each([
+    ['set2', false],
+    ['set2', true],
+    ['set1', false],
+  ] as const)('attaches conqueredBy for unambiguous %s socket imports (includeInHashes = %s) and suppresses on seed/conqueror change', (setKey, includeInHashes) => {
+    const baseHashes = hashes.slice(0, 26);
+    const inputHashes = includeInHashes ? baseHashes : baseHashes.filter(id => id !== 38615);
+    const build = parseCharacterJsonToBuild({
+      game: 'poe2',
+      itemsJson: {
+        character: {
+          class: 'Witch',
+          level: 90,
+          equipment: [],
+          skills: [],
+          passives: {
+            hashes: inputHashes,
+            specialisations: { [setKey]: [38615] },
+            skill_overrides: {
+              28267: { name: 'Scorched Earth', stats: ['40% increased Fire Damage', '+15 to Intelligence'] },
+            },
+          },
+          jewels: [{
+            id: 'timeless',
+            inventoryId: 'PassiveJewels',
+            x: POE2_V1_JEWEL_SLOTS.indexOf(38615),
+            frameType: 3,
+            name: 'Heroic Tragedy',
+            baseType: 'Timeless Jewel',
+            explicitMods: [medved, 'Passives in radius are Conquered by the Kalguur'],
+          }],
+        },
+      },
+    });
+
+    expect(build.tree.nodeOverrides?.[28267]?.conqueredBy).toBe(heroicOwner);
+    const roundTripped = xmlToBuild(buildToPobXml(build));
+    expect(roundTripped.tree.nodeOverrides?.[28267]?.conqueredBy).toBe(heroicOwner);
+
+    if (setKey === 'set2') {
+      expect(calculateBuild(roundTripped).defence.int).toBe(15);
+      roundTripped.activeWeaponSet = 2;
+      expect(calculateBuild(roundTripped).defence.int).toBe(30);
+    } else {
+      expect(calculateBuild(roundTripped).defence.int).toBe(30);
+    }
+
+    for (const replacementLine of [
+      'Remembrancing 200 songworthy deeds by the line of Medved',
+      'Remembrancing 100 songworthy deeds by the line of Vorana',
+    ]) {
+      const mutated = xmlToBuild(buildToPobXml(roundTripped));
+      mutated.activeWeaponSet = setKey === 'set2' ? 2 : 1;
+      const jewelId = mutated.tree.socketedJewels![38615]!;
+      mutated.items[jewelId] = {
+        ...mutated.items[jewelId]!,
+        id: 'timeless-replaced',
+        explicits: [replacementLine, 'Passives in radius are Conquered by the Kalguur'],
+        rawText: undefined,
+      };
+      mutated.tree.socketedJewels![38615] = 'timeless-replaced';
+      const afterXml = xmlToBuild(buildToPobXml(mutated));
+      afterXml.activeWeaponSet = setKey === 'set2' ? 2 : 1;
+      expect(calculateBuild(mutated).defence.int).toBe(15);
+      expect(calculateBuild(afterXml).defence.int).toBe(15);
+    }
+  });
 });

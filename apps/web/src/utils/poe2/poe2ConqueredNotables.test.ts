@@ -153,3 +153,24 @@ it.each([false, true])('restricts unkeyed exclusive names, aliases and exact sta
     expect(isPoe2NodeOverrideActiveForContext(28267, custom, context)).toBe(true);
   }
 });
+
+it('matches unnamed legacy XML overrides with reversed or localized stats across all 67 Timeless Notables while keeping custom manual overrides active', () => {
+  const heroic = resolveActivePoe2TimelessContext(timelessBuild(false), tree)!;
+  const abyss = resolveActivePoe2TimelessContext(timelessBuild(true), tree)!;
+  for (const [ctx, other] of [[heroic, abyss], [abyss, heroic]] as const) {
+    for (const passive of ctx.candidates) {
+      const reversedEn = { stats: [...passive.stats].reverse() };
+      const localizedCn = { stats: passive.stats.map(s => localizePoe2TimelessStat(s, 'zh-CN')) };
+      const localizedTw = { stats: passive.stats.map(s => localizePoe2TimelessStat(s, 'zh-TW')) };
+      for (const unnamed of [reversedEn, localizedCn, localizedTw]) {
+        expect(isPoe2NodeOverrideActiveForContext(28267, unnamed, ctx), passive.id).toBe(true);
+        expect(isPoe2NodeOverrideActiveForContext(28267, unnamed, other), passive.id).toBe(false);
+        expect(isPoe2NodeOverrideActiveForContext(28267, unnamed, null), passive.id).toBe(false);
+      }
+    }
+  }
+  const manualUnnamed = { stats: ['+17 to Intelligence'] };
+  expect(isPoe2NodeOverrideActiveForContext(28267, manualUnnamed, null)).toBe(true);
+  expect(isPoe2NodeOverrideActiveForContext(28267, manualUnnamed, heroic)).toBe(true);
+  expect(isPoe2NodeOverrideActiveForContext(28267, manualUnnamed, abyss)).toBe(true);
+});

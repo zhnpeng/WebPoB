@@ -3,8 +3,9 @@ import { localizeText, normalizeStatLineToEn } from '@webpob/i18n';
 import type { TimelessNodeAnnotation } from '../timelessNodeTooltipTypes';
 import {
   cleanPoe2OverrideStats, cleanPoe2TimelessText, isPoe2NodeOverrideActiveForContext,
-  localizePoe2TimelessStat, lookupPoe2TimelessPassiveByName,
+  localizePoe2TimelessStat,
   poe2KeystoneTable, poe2TimelessJewelLabel, resolveActivePoe2TimelessContext,
+  resolvePoe2TimelessPassive,
 } from './poe2ConqueredNotables';
 
 export const POE2_CONQUEROR_KEYSTONES = poe2KeystoneTable();
@@ -118,7 +119,7 @@ export function buildPoe2TimelessNodeAnnotations(
     if (override && isPoe2NodeOverrideActiveForContext(node.id, override, context)) {
       const stats = cleanPoe2OverrideStats(override.stats);
       const name = override.name?.trim() || node.name.en;
-      const known = lookupPoe2TimelessPassiveByName(name);
+      const known = resolvePoe2TimelessPassive({ name: override.name, stats });
       if (!known) treeNames ??= new Map(Object.values(tree.nodes).map(n => [n.name.en.toLowerCase(), n]));
       const fromTree = treeNames?.get(name.toLowerCase());
       const fallback = (locale: 'zh-CN' | 'zh-TW') => {

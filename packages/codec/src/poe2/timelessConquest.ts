@@ -1,15 +1,15 @@
-import { getWeaponSetNodeIds, isVariantActiveForItem, type Build, type Item, type PassiveTreeData, type TreeSpec } from '@webpob/core';
+import { getWeaponSetNodeIds, isVariantActiveForItem, type Build, type Item, type PassiveTreeData, type TreeSpec, type WeaponSetId } from '@webpob/core';
 import { getTimelessJewelData } from '@webpob/data';
 import { matchPoe2TimelessNotable, normalizeStatLineToPoe2En, poe2PassiveStatSignature } from '@webpob/i18n';
 
 type Overrides = NonNullable<TreeSpec['nodeOverrides']>;
 
-export function activePoe2Allocations(build: Build): Set<number> {
+export function activePoe2Allocations(build: Build, weaponSet: WeaponSetId = build.activeWeaponSet): Set<number> {
   const spec = build.tree;
   const exclusive = new Set([...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds, ...(spec.weaponSet3NodeIds ?? [])]);
   return new Set([
     ...spec.allocatedNodeIds.filter(id => !exclusive.has(id)),
-    ...getWeaponSetNodeIds(spec, build.activeWeaponSet),
+    ...getWeaponSetNodeIds(spec, weaponSet),
   ]);
 }
 
@@ -49,10 +49,15 @@ function parseOwner(lines: string[], id: number) {
   }
 }
 
-function activeConquest(build: Build, tree: PassiveTreeData, allocated: Set<number>) {
+function activeConquest(
+  build: Build,
+  tree: PassiveTreeData,
+  allocated: Set<number>,
+  weaponSet: WeaponSetId = build.activeWeaponSet,
+) {
   if (!build.tree.socketedJewels) return;
   const start = tree.classStartNodeIds[build.classId];
-  const weaponNodes = new Set(getWeaponSetNodeIds(build.tree, build.activeWeaponSet));
+  const weaponNodes = new Set(getWeaponSetNodeIds(build.tree, weaponSet));
   const shared = new Set([...allocated].filter(id => !weaponNodes.has(id)));
   const sharedReachable = reachableFromStart(tree, start, shared);
   const reachable = weaponNodes.size
@@ -101,14 +106,36 @@ export function exportablePoe2Overrides(build: Build, tree: PassiveTreeData, all
 }
 
 export function importedPoe2Overrides(build: Build, tree: PassiveTreeData, candidates: Overrides): Overrides {
-  const active = activeConquest(build, tree, activePoe2Allocations(build));
   const data = getTimelessJewelData('poe2');
+  const setConquests = ([1, 2, 3] as const).map(ws => {
+    const alloc = activePoe2Allocations(build, ws);
+    return { ws, alloc, conquest: activeConquest(build, tree, alloc, ws) };
+  });
+  const resolveUnambiguousOwner = (id: number, prelimJewelType?: string) => {
+    const coveringAllocated = setConquests
+      .filter(entry => entry.alloc.has(id) && entry.conquest?.covers(id))
+      .map(entry => entry.conquest!);
+    let covering = coveringAllocated.length > 0
+      ? coveringAllocated
+      : setConquests.filter(entry => entry.conquest?.covers(id)).map(entry => entry.conquest!);
+    if (prelimJewelType) {
+      const byFamily = covering.filter(c => c.jewelType === prelimJewelType);
+      if (byFamily.length > 0) covering = byFamily;
+    }
+    const uniqueByOwner = new Map<string, (typeof covering)[number]>();
+    for (const c of covering) {
+      const k = c.conqueredBy.toLowerCase();
+      if (!uniqueByOwner.has(k)) uniqueByOwner.set(k, c);
+    }
+    return uniqueByOwner.size === 1 ? [...uniqueByOwner.values()][0] : undefined;
+  };
   const result: Overrides = {};
   for (const [key, candidate] of Object.entries(candidates)) {
     const id = Number(key);
     const node = tree.nodes[id];
     if (node?.kind !== 'notable' || node.ascendancyId) continue;
-    const owner = active?.covers(id) ? active : undefined;
+    const prelimMatched = matchPoe2TimelessNotable({ name: candidate.name, stats: candidate.stats }, data);
+    const owner = resolveUnambiguousOwner(id, prelimMatched?.jewelType);
     const unique = new Map<string, string>();
     for (const line of candidate.stats) {
       const signature = poe2PassiveStatSignature([line]);

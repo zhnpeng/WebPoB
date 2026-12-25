@@ -4,7 +4,7 @@ import {
   prunePoe2OrphanAllocations, resolveActiveSocketedJewels,
 } from '@webpob/calc';
 import { getTimelessJewelData } from '@webpob/data';
-import { localizeStatLine, uiText } from '@webpob/i18n';
+import { localizeStatLine, matchPoe2TimelessNotable, uiText } from '@webpob/i18n';
 
 export interface Poe2TimelessPassive {
   id: string;
@@ -141,6 +141,16 @@ function getCatalog() {
 
 export function lookupPoe2TimelessPassiveByName(name?: string) {
   return name ? getCatalog().names.get(name.trim().toLowerCase()) : undefined;
+}
+
+export function resolvePoe2TimelessPassive(override?: { name?: string; stats?: readonly string[] }) {
+  if (!override) return undefined;
+  const byName = lookupPoe2TimelessPassiveByName(override.name);
+  if (byName) return byName;
+  const stats = cleanPoe2OverrideStats(override.stats);
+  if (!stats.length) return undefined;
+  const matched = matchPoe2TimelessNotable({ name: override.name, stats }, getTimelessJewelData('poe2'));
+  return matched ? lookupPoe2TimelessPassiveByName(matched.en) : undefined;
 }
 
 export function poe2TimelessJewelLabel(type: string, locale: Locale) {
@@ -282,8 +292,10 @@ export function isPoe2NodeOverrideActiveForContext(
   }
 
   // Legacy imports have no seed or socket. Only restrict exclusive Timeless Notables.
-  const named = lookupPoe2TimelessPassiveByName(override.name);
-  const jewelType = notableJewelType(named?.id) ?? getCatalog().jewelByStats.get(JSON.stringify(stats));
+  const resolved = resolvePoe2TimelessPassive({ name: override.name, stats });
+  const jewelType = notableJewelType(resolved?.id)
+    ?? matchPoe2TimelessNotable({ name: override.name, stats }, getTimelessJewelData('poe2'))?.jewelType
+    ?? getCatalog().jewelByStats.get(JSON.stringify(stats));
   if (!jewelType) return true;
   return context?.parsed.jewelType === jewelType && context.notables.some(node => node.id === nodeId);
 }
