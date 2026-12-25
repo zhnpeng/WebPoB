@@ -351,7 +351,13 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
         rawTaggedLine: grantLine,
       });
     }
-    registerGrant(gs);
+    // Structured character grants can disambiguate an otherwise identical implicit line.
+    if (spec.game === 'poe2' && gs.skillId && seenGrantKeys.has(key)) {
+      const existing = grantedSkills.find(grant => grant.name.toLowerCase() === key);
+      if (existing) existing.skillId = gs.skillId;
+    } else {
+      registerGrant(gs);
+    }
   }
 
   // Canonicalize runes & sockets

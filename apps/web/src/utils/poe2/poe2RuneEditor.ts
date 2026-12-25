@@ -787,6 +787,7 @@ export function classifyPoe2ItemRuneCategory(
 export function resolvePoe2RuneCandidateKeys(
   slot: EquipmentSlotId | string,
   item: Item,
+  dataset?: Poe2RunesDataset | null,
 ): string[] {
   const slotCategory = classifyPoe2ItemRuneCategory(slot, item);
   const keys: string[] = [];
@@ -802,8 +803,12 @@ export function resolvePoe2RuneCandidateKeys(
   if (impersonated) {
     if (impersonated === 'martial weapon') {
       keys.push('weapon');
-    } else if (['shield', 'buckler', 'targe', 'crest shield', 'tower shield'].includes(impersonated)) {
-      keys.push(resolveShieldRuneKey(impersonated, undefined, undefined), 'shield');
+    } else if (impersonated === 'shield') {
+      // Older catalogues only expose subtypes. Never leak subtype-only augments onto a generic Shield.
+      const hasShield = Object.values(getRuneCatalogMap(dataset)).some(entry => entry.shield);
+      return [hasShield ? 'shield' : 'tower shield', 'armour'];
+    } else if (['buckler', 'targe', 'crest shield', 'tower shield'].includes(impersonated)) {
+      keys.push(impersonated, 'shield');
     } else if (impersonated === 'wand' || impersonated === 'staff') {
       keys.push(impersonated, 'caster');
     } else if (impersonated === 'sceptre') {
@@ -900,15 +905,16 @@ export function getPoe2SocketLimits(slot: string, item: Item) {
   if (disabled) return { currentSockets: 0, maxSockets: 0, baseArtificerMax: 0, corruptedMax: 0 };
   const weapon = item.weaponStats ?? catalogBase?.weapon;
   const type = catalogBase?.itemType ?? item.baseName;
-  const twoHand = weapon?.twoHanded || /\b(?:bow|crossbow|quarterstaff|warstaff|two hand|staff|staves)\b/i.test(type);
+  const twoHand = weapon?.twoHanded || /\b(?:bow|crossbow|quarterstaff|warstaff|two hand|staff|staves|trap|talisman)\b/i.test(type);
   const standard = catalogBase?.jewelSocketLimit || jewelSocketCount ? 1 :
     /Exceptional/i.test(item.baseName) || catalogBase?.craftTags?.includes('exceptional') ? 3 :
     slot === 'Body Armour' || twoHand || (slot === 'Belt' && impersonated) ? 2 : 1;
   const baseArtificerMax = Math.min(6, modAugments ?? inherent ?? standard);
   const corruptedMax = Math.min(6, baseArtificerMax + (item.doubleCorrupted ? 2 : 1));
   const currentSockets = Math.max(explicitS || (modAugments ?? item.socketCount ?? baseArtificerMax), runes.length);
+  const socketLimit = catalogBase?.socketLimit ?? 0;
   const maxSockets = Math.max(currentSockets, item.corrupted || item.doubleCorrupted ? corruptedMax :
-    inherent ?? catalogBase?.socketLimit ?? (jewelSocketCount ? 1 : corruptedMax));
+    inherent ?? (socketLimit > 0 ? socketLimit : jewelSocketCount ? 1 : corruptedMax));
   return { currentSockets, maxSockets, baseArtificerMax, corruptedMax };
 }
 
@@ -1013,7 +1019,7 @@ export function resolvePoe2RuneEffectForItem(
   const slotEntries = Object.hasOwn(catalog, canonicalName) ? catalog[canonicalName] : undefined;
   if (!slotEntries) return null;
 
-  return candidateForKeys(canonicalName, slotEntries, resolvePoe2RuneCandidateKeys(slot, item), slot, item);
+  return candidateForKeys(canonicalName, slotEntries, resolvePoe2RuneCandidateKeys(slot, item, dataset), slot, item);
 }
 
 function candidateForKeys(canonicalName: string, slotEntries: Record<string, DatasetRuneSubEntry>,
@@ -1051,7 +1057,7 @@ export function listPoe2RunesForItem(
   const catalog = getRuneCatalogMap(dataset);
   const results: Poe2RuneCandidate[] = [];
   const allowed = allowedRuneKind(item);
-  const keys = resolvePoe2RuneCandidateKeys(slot, item);
+  const keys = resolvePoe2RuneCandidateKeys(slot, item, dataset);
   for (const [name, entries] of Object.entries(catalog)) {
     if (!entries) continue;
     const candidate = candidateForKeys(name, entries, keys, slot, item);

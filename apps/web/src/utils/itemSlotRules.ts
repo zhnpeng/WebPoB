@@ -7,6 +7,7 @@ import {
   type Poe2SquireSlotId,
   isMainHandWeaponSlot,
   isOffHandWeaponSlot,
+  isShieldItemType,
   getWeaponSetNodeIds,
   getWeaponSetForSlot,
   getWeaponSlotsForSet,
@@ -237,6 +238,10 @@ export function resolveItemWeaponHandedness(
   if (!item) return undefined;
   const base = getBaseItemStats(item.baseName, 0, game);
   const ws = item.weaponStats ?? base?.weapon;
+  if (game === 'poe2' && (base?.itemType === 'Trap' || ws?.weaponType === 'Trap' ||
+      (!base && /\btrap\b|陷阱工具/i.test(item.baseName)))) {
+    return { weaponType: 'Trap', twoHanded: true };
+  }
   if (ws) {
     return { weaponType: ws.weaponType, twoHanded: Boolean(ws.twoHanded) };
   }
@@ -290,7 +295,7 @@ type SquireCandidate = Pick<Item, 'baseName' | 'weaponStats'> & { slotType?: str
 function squireItemType(item: SquireCandidate) {
   const base = getBaseItemStats(item.baseName, 0, 'poe2');
   const type = base?.itemType ??
-    item.baseName.match(/\b(?:Quarterstaff|Shield|Buckler|Talisman|Sceptre|Staff|Wand|Bow|Crossbow|Quiver|Focus)$/i)?.[0] ??
+    item.baseName.match(/\b(?:Quarterstaff|Shield|Buckler|Targe|Talisman|Sceptre|Staff|Wand|Bow|Crossbow|Quiver|Focus)$/i)?.[0] ??
     item.weaponStats?.weaponType ?? base?.weapon?.weaponType ??
     item.baseName.match(/\b(?:(?:One|Two) Hand(?:ed)? )?(?:Sword|Axe|Mace|Spear|Dagger|Claw|Flail)$/i)?.[0];
   const twoHanded = /^(?:Quarterstaff|Two Hand)/i.test(type ?? '') ||
@@ -301,7 +306,7 @@ function squireItemType(item: SquireCandidate) {
 export function fitsSquireSlot(item: SquireCandidate, slot: Poe2SquireSlotId, metadata = squireItemType(item)): boolean {
   const { type, twoHanded, base } = metadata;
   if (slot === 'Squire Weapon 1' || slot === 'Squire Weapon 2') {
-    if (/^(Shield|Buckler)$/i.test(type ?? '')) return slot === 'Squire Weapon 2';
+    if (isShieldItemType(type) || /\b(?:shield|buckler|targe)\b/i.test(type ?? '')) return slot === 'Squire Weapon 2';
     const martial = /^(?:(?:(?:One|Two) Hand(?:ed)? )?(?:Sword|Axe|Mace)|Quarterstaff|Spear|Dagger|Claw|Flail)$/i;
     return martial.test(type ?? '') && (slot === 'Squire Weapon 1' || !twoHanded);
   }

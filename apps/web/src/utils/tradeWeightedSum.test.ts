@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createEmptyBuild, registerBaseItems } from '@webpob/data';
 import type { Build, Item } from '@webpob/core';
+import { calculateBuild, collectExtraSocketedEquipment } from '@webpob/calc';
+import { detectParentItemSubSockets } from './itemSubSockets';
+import { extractItemTradeAffixes, inferItemTradeCategory } from './itemTradeAffixQuery';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import {
   buildWeightedSumTradeQuery,
@@ -22,6 +25,72 @@ const weaponItem = (baseName: string): Item => ({
   quality: 0, implicits: [], explicits: [],
 });
 
+describe('equipment jewel trade searches (#2987)', () => {
+  it.each([
+    ['Weapon 1', 'Wooden Club', 'Ruby'],
+    ['Ring 1', 'Iron Ring', 'Sapphire'],
+    ['Gloves', 'Iron Gauntlets', 'Emerald'],
+    ['Amulet', 'Gold Amulet', 'Ruby'],
+  ] as const)('scores empty and filled %s sockets without replacing either hand', async (parentSlot, baseName, colour) => {
+    const build = createEmptyBuild('poe2');
+    const parent: Item = { ...weaponItem(baseName), id: 'parent', slotType: parentSlot, sockets: 'J',
+      explicits: parentSlot === 'Weapon 1' ? [] : [`You can only Socket ${colour} Jewels in this item`] };
+    const shield: Item = { ...weaponItem('Splintered Tower Shield'), id: 'off', slotType: 'Weapon 2', explicits: ['+25 to Strength'] };
+    build.items = { parent, off: shield };
+    build.equipped = { [parentSlot]: 'parent', 'Weapon 2': 'off' };
+    const [socket] = detectParentItemSubSockets(parentSlot, parent, build);
+    expect(socket?.slotKey).toBe(`${parentSlot} Jewel Socket 1`);
+    const slot = socket!.slotKey;
+    const jewel: Item = { ...weaponItem(colour), id: 'jewel', slotType: 'Any', explicits: ['+10 to Strength'] };
+    const emptyStrength = calculateBuild(build).defence.str;
+    for (const filled of [false, true]) {
+      if (filled) {
+        build.items.jewel = jewel;
+        build.equipped = { ...build.equipped, [slot]: jewel.id };
+      }
+      expect(slotTradeCategory(slot, filled ? jewel : undefined, build.game)).toBe('jewel');
+      expect(inferItemTradeCategory({ ...jewel, baseName: 'Unknown' }, build.game, slot)).toBe('jewel');
+      const query = buildWeightedSumTradeQuery({ slot, game: build.game, realm: 'intl', minSum: 0, weights: [],
+        equippedItem: filled ? jewel : undefined });
+      expect(JSON.parse(query.queryJson).query.filters.type_filters.filters.category.option).toBe('jewel');
+      const baseline = calculateBuild(build);
+      expect(baseline.defence.str).toBe(emptyStrength + (filled ? 10 : 0));
+      const mods: string[] = [];
+      await computeSlotStatWeights(build, slot, baseline, 'balanced', async probe => {
+        expect(probe.equipped['Weapon 2']).toBe('off');
+        expect(probe.items.off).toBe(shield);
+        expect(probe.equipped[parentSlot]).toBe('parent');
+        const [entry] = collectExtraSocketedEquipment(probe);
+        expect(entry?.slot).toBe(slot);
+        expect(entry?.item.baseName).toBe(colour);
+        const mod = entry!.item.explicits.at(-1)!;
+        mods.push(mod);
+        if (mod === '+1 to Strength') expect(calculateBuild(probe).defence.str).toBe(baseline.defence.str + 1);
+        return baseline;
+      });
+      expect(mods).toContain('+1 to Strength');
+      expect(mods).toContain('1% increased Attack Speed');
+      expect(mods).not.toContain('1% increased Movement Speed');
+      expect(jewel.explicits).toEqual(['+10 to Strength']);
+    }
+  });
+
+  it('keeps PoE 1 abyssal sockets separate from base jewels', async () => {
+    const slot = 'Weapon 1 Abyssal Socket 1';
+    const build = createEmptyBuild('poe1');
+    build.items.weapon = { ...weaponItem('Driftwood Club'), sockets: 'A' };
+    build.equipped = { 'Weapon 1': 'weapon' };
+    expect(slotTradeCategory(slot)).toBe('jewel.abyss');
+    expect(slotTradeCategory('Jewel')).toBe('jewel');
+    expect(inferItemTradeCategory(weaponItem('Unknown'), build.game, slot)).toBe('jewel.abyss');
+    const baseline = createEmptyCalcOutput(build);
+    await computeSlotStatWeights(build, slot, baseline, 'balanced', async probe => {
+      expect(collectExtraSocketedEquipment(probe)[0]?.item.baseName).toBe('Murderous Eye Jewel');
+      return baseline;
+    });
+  });
+});
+
 describe('refined weapon trade categories', () => {
   it.each([
     ['Basket Trap', 'weapon.trap'], ['Kopis', 'weapon.onesword'],
@@ -40,6 +109,14 @@ describe('refined weapon trade categories', () => {
     for (const slot of ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3'] as const) {
       expect(slotTradeCategory(slot, weaponItem(baseName), 'poe2')).toBe(expected);
     }
+  });
+
+  it.each(['Hardwood Targe', 'Baroque Targe'])('treats unequipped English %s as armour (#2844)', baseName => {
+    const item: Item = { ...weaponItem(baseName), slotType: 'Any', explicits: ['72% increased Armour and Evasion'] };
+    expect(inferItemTradeCategory(item, 'poe2')).toBe('armour.shield');
+    expect(slotTradeCategory('Weapon 2', item, 'poe2')).toBe('armour.shield');
+    expect(extractItemTradeAffixes(item, 'poe2', '80')).toMatchObject([{ matched: true, statId: 'explicit.stat_2451402625' }]);
+    expect(inferItemTradeCategory({ ...item, baseName: 'Leather Buckler' }, 'poe2')).toBe('armour.buckler');
   });
 
   it('uses Trap metadata and weapon headers independently of handedness', () => {

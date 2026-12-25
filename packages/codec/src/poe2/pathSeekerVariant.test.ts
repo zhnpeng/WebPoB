@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   createEmptyBuild, hydrateCompactTree, registerTreeData, type CompactTreePayload,
 } from '@webpob/data';
+import { parseCharacterJsonToBuild } from '../characterImporter.js';
 import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from '../pobCode.js';
 
 const tree = hydrateCompactTree(JSON.parse(readFileSync(
@@ -52,6 +53,34 @@ describe('Path Seeker official variant data', () => {
 });
 
 describe('native PoB2 VariantOverride XML interoperability', () => {
+  it.each([12795, 57253])('promotes explicit choice %i before a conflicting override (#2984)', effect => {
+    const opposite = effect === 12795 ? 57253 : 12795;
+    for (const override of ['', `<VariantOverride nodeId="16433" effectId="${opposite}" />`]) {
+      const xml = desktopXml(override).replace('16433,635', `16433,${effect}`);
+      for (const input of [xml, xml.replace(`16433,${effect}"`, `16433" weaponSet2Nodes="${effect}"`)]) {
+        const build = xmlToBuild(input);
+        expect(build.tree.masteryEffects[16433]).toBe(String(effect));
+        expect(build.tree.allocatedNodeIds).not.toContain(effect);
+        expect(build.tree.weaponSet2NodeIds).not.toContain(effect);
+        expect(buildToPobXml(build)).toContain(`<VariantOverride nodeId="16433" effectId="${effect}" />`);
+      }
+    }
+  });
+
+  it.each([12795, 57253])('promotes GGG choice %i and removes option hashes from all sets', effect => {
+    for (const passives of [{ hashes: [16433, effect] }, {
+      hashes: [16433], specialisations: { set1: [effect], set2: [effect], set3: [effect] },
+    }]) {
+      const { tree: spec } = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: {
+        character: { class: 'Pathfinder', passives, level: 90, equipment: [], skills: [] },
+      } });
+      expect(spec.masteryEffects[16433]).toBe(String(effect));
+      expect(spec.allocatedNodeIds).toContain(16433);
+      expect([...spec.allocatedNodeIds, ...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds,
+        ...(spec.weaponSet3NodeIds ?? [])]).not.toContain(effect);
+    }
+  });
+
   it('preserves both Pathfinder choices through XML and compressed build codes', () => {
     const build = buildFor('57253');
     build.tree.masteryEffects[57141] = '58379';

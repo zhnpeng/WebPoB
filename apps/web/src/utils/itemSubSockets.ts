@@ -5,8 +5,10 @@ import { toTraditionalZh } from '@webpob/i18n';
 
 export type SubSocketKind = 'abyssal' | 'jewel';
 
+export type SubSocketKey = `${EquipmentSlotId} ${'Abyssal' | 'Jewel'} Socket ${number}`;
+
 export interface ItemSubSocketInfo {
-  slotKey: string;
+  slotKey: SubSocketKey;
   parentSlot: EquipmentSlotId;
   kind: SubSocketKind;
   index: number;
@@ -30,6 +32,7 @@ const SUB_SOCKET_PARENT_SLOTS = new Set<string>([
   'Ring 1',
   'Ring 2',
   'Ring 3',
+  'Amulet',
   'Belt',
   'Body Armour',
   'Boots',
@@ -47,7 +50,7 @@ const ABYSSAL_SLOT_RE =
   /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Abyssal Socket (\d+)$/i;
 
 const JEWEL_SLOT_RE =
-  /^(Ring [123]|Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
+  /^(Ring [123]|Amulet|Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
 
 export function requiredJewelBase(parent?: Item) {
   if (!parent) return undefined;
@@ -63,7 +66,7 @@ export function acceptsSocketJewel(parent: Item, jewel: Pick<Item, 'baseName'>) 
   return /^(?:emerald|翡翠|翠绿|翠綠|绿宝石|綠寶石)$/.test(base);
 }
 
-export function isSubSocketKey(slotKey: string): boolean {
+export function isSubSocketKey(slotKey: string): slotKey is SubSocketKey {
   return ABYSSAL_SLOT_RE.test(slotKey) || JEWEL_SLOT_RE.test(slotKey);
 }
 
@@ -150,7 +153,7 @@ export function detectParentItemSubSockets(
   item: Item | undefined,
   build: Build,
 ): ItemSubSocketInfo[] {
-  if (!SUB_SOCKET_PARENT_SLOTS.has(parentSlot) || (build.game !== 'poe2' && parentSlot.startsWith('Ring '))) return [];
+  if (!SUB_SOCKET_PARENT_SLOTS.has(parentSlot) || (build.game !== 'poe2' && (parentSlot.startsWith('Ring ') || parentSlot === 'Amulet'))) return [];
 
   const equippedMap = build.equipped as Record<string, string | undefined>;
   const effectPct = extractSocketedJewelEffectPct(item);
@@ -189,7 +192,7 @@ export function detectParentItemSubSockets(
   const result: ItemSubSocketInfo[] = [];
 
   for (let i = 1; i <= abyssalCount; i++) {
-    const slotKey = `${parentSlot} Abyssal Socket ${i}`;
+    const slotKey: SubSocketKey = `${parentSlot} Abyssal Socket ${i}`;
     const equippedItemId = equippedMap[slotKey];
     result.push({
       slotKey,
@@ -203,7 +206,7 @@ export function detectParentItemSubSockets(
   }
 
   for (let i = 1; i <= jewelCount; i++) {
-    const slotKey = `${parentSlot} Jewel Socket ${i}`;
+    const slotKey: SubSocketKey = `${parentSlot} Jewel Socket ${i}`;
     const equippedItemId = equippedMap[slotKey];
     result.push({
       slotKey,

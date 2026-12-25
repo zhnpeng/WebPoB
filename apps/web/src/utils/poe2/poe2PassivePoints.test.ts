@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { resolveActiveAlternateClassStartIds, resolveActiveTreeReachability } from '@webpob/calc';
+import { reconcilePoe2Unlocks } from './poe2UnlockTransition';
 import type { Build } from '@webpob/core';
 import {
   createEmptyBuild,
@@ -81,6 +82,18 @@ function makePoe2Build(opts: {
 }
 
 describe('poe2PassivePoints', () => {
+  it.each([[12795, 'Sorceress'], [57253, 'Warrior']] as const)('hydrates explicit %i into the %s start (#2984)', (effect, classId) => {
+    const cold = makePoe2Build({ allocatedNodeIds: [tree.classStartNodeIds.Ranger!, effect,
+      ...Object.values(tree.nodes).filter(node => node.ascendancyId === 'Pathfinder').map(node => node.id)] });
+    const hydrated = reconcilePoe2Unlocks(cold, cold, tree);
+    expect(hydrated.tree.allocatedNodeIds).not.toContain(effect);
+    expect(hydrated.tree.masteryEffects[16433]).toBe(String(effect));
+    expect(resolveActiveAlternateClassStartIds(hydrated, tree)).toEqual(new Set([tree.classStartNodeIds[classId]]));
+    const cleared = reconcilePoe2Unlocks(hydrated, cold, tree);
+    expect(cleared.tree.masteryEffects[16433]).toBeUndefined();
+    expect(cleared.tree.allocatedNodeIds).not.toContain(effect);
+  });
+
   it.each([[12795, 'Sorceress'], [57253, 'Warrior']] as const)('unlocks only the selected %s / %s start and allocated neighboring nodes', (effect, classId) => {
     const build = makePoe2Build({
       allocatedNodeIds: [tree.classStartNodeIds.Ranger!,

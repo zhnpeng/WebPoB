@@ -488,8 +488,11 @@ function isWeGameGrantedSkillSocket(si: WeGameRawSocketedItem): boolean {
 function resolveCanonicalBaseFallback(rawBaseZh: string, props?: WeGameProperty[]): string {
   const propText = (props ?? []).map((p) => cleanWeGameMarkup(p.name)).join(' ');
   if (/法器|Focus/i.test(rawBaseZh) || /\bFocus\b|法器/i.test(propText)) return 'Focus';
-  if (/圆盾|轻盾|Buckler/i.test(rawBaseZh)) return 'Buckler';
-  if (/塔盾|巨盾|盾|Shield/i.test(rawBaseZh) || /格挡几率|Chance to Block/i.test(propText)) return 'Shield';
+  if (/圆盾|Targe/i.test(rawBaseZh)) return 'Targe';
+  if (/纹章盾|Crest Shield/i.test(rawBaseZh)) return 'Crest Shield';
+  if (/塔盾|Tower Shield/i.test(rawBaseZh)) return 'Tower Shield';
+  if (/轻盾|Buckler/i.test(rawBaseZh)) return 'Buckler';
+  if (/盾|Shield/i.test(rawBaseZh) || /格挡几率|Chance to Block/i.test(propText)) return 'Shield';
   if (/箭袋|Quiver/i.test(rawBaseZh)) return 'Quiver';
   if (/战矛|Spear/i.test(rawBaseZh) || /战矛|Spear/i.test(propText)) return 'Spear';
   if (/战弩|弩|Crossbow/i.test(rawBaseZh)) return 'Crossbow';
@@ -530,7 +533,7 @@ function inferWeaponType(
   baseName: string,
 ): { weaponType: WeaponBaseStats['weaponType']; twoHanded: boolean } {
   const joined = toSimplifiedZh(`${baseName} ${(rawProps ?? []).map((p) => cleanWeGameMarkup(p.name)).join(' ')}`);
-  if (/陷阱|Trap/i.test(joined)) return { weaponType: 'Trap', twoHanded: false };
+  if (/陷阱|Trap/i.test(joined)) return { weaponType: 'Trap', twoHanded: true };
   if (/长矛|战矛|Spear/i.test(joined)) return { weaponType: 'Spear', twoHanded: false };
   if (/战弩|弩|Crossbow/i.test(joined)) return { weaponType: 'Crossbow', twoHanded: true };
   if (/长弓|弓|Bow/i.test(joined)) return { weaponType: 'Bow', twoHanded: true };

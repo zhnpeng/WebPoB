@@ -36,6 +36,7 @@ export function Poe2RestrictedSubSocketInspector(props: ItemSubSocketInspectorPr
       <strong>{getSlotLabel(locale, subSocket.slotKey)}</strong>
       <button type="button" className={button} onClick={onClose}>{uiText(locale, '返回', 'Back', '返回')}</button>
     </div>
+    {props.children}
     <p>{t(locale, 'socket.only')} {uiText(locale, preset?.baseNameZh ?? required, required)}</p>
     {current && <div>
       {label(current)} <button type="button" data-testid="sub-socket-unequip-btn" className={button}

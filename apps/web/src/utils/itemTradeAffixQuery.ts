@@ -1,5 +1,5 @@
 import { isOffHandWeaponSlot, isMainHandWeaponSlot } from '@webpob/core';
-import type { EquipmentSlotId, GameId, Item, Locale } from '@webpob/core';
+import type { GameId, Item, Locale } from '@webpob/core';
 import { getBaseItemStats, resolveBaseItemName } from '@webpob/data';
 import { recoverItemModSourceTagQueues } from '@webpob/codec';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
@@ -11,12 +11,12 @@ import {
   type TradeStatusOption,
 } from './itemDisplayName';
 import { isValidTradeMinimum } from './tradeCandidateSearch';
-import { inferWeaponTradeCategory, slotTradeCategory } from './tradeWeightedSum';
+import { inferWeaponTradeCategory, slotTradeCategory, type TradeSlot } from './tradeWeightedSum';
 import { matchPoe2AllocatesNotable, matchPoe2TradeSiteStat } from './poe2/poe2TradeSiteStats';
 
 export type AffixOrigin = 'implicit' | 'explicit' | 'crafted' | 'enchant' | 'desecrated' | 'fractured';
 export type AffixMinPreset = '100' | '80' | 'none';
-export type TradeSlotOverride = EquipmentSlotId | 'Jewel';
+export type TradeSlotOverride = TradeSlot;
 
 export interface ExtractedTradeAffix {
   id: string;
@@ -737,15 +737,16 @@ function metadataOrigin(tags: ReturnType<typeof stripAffixMetadataTags>): AffixO
 const POE2_JEWEL_EXACT_BASE_RE =
   /^(?:(?:time-lost\s+)?(?:ruby|sapphire|emerald|diamond)|(?:失落)?(?:红玉|紅玉|蓝玉|藍玉|翡翠|宝钻|寶鑽))$/i;
 
-const SHIELD_OR_FOCUS_RE = /\b(?:shield|buckler|focus)\b|盾|法器/i;
+const SHIELD_OR_FOCUS_RE = /\b(?:shield|buckler|targe|focus)\b|盾|法器/i;
 const QUIVER_RE = /\bquiver\b|箭袋/i;
 const WEAPON_BASE_RE =
   /\b(?:wand|staff|quarterstaff|bow|crossbow|sword|foil|rapier|axe|chopper|cleaver|hatchet|mace|maul|club|hammer|sceptre|claw|dagger|kris|sai|spear|flail|talisman)\b|\btrap$|陷阱$|魔符$|法杖|长杖|長杖|细杖|細杖|长矛|長矛|弓|弩|剑|劍|斧|锤|錘|爪|匕首|短杖|连枷|連枷/i;
 const ARMOUR_BASE_RE =
-  /\b(?:plate|armour|armor|garb|regalia|robe|vest|vestment|brigandine|hauberk|doublet|coat|tunic|jacket|raiment|mantle|silks|helmet|helm|circlet|crown|burgonet|sallet|bascinet|tricorne|hood|pelt|cage|mask|gloves|gauntlets|mitts|bracers|wraps|boots|greaves|sollerets|slippers|shoes|shield|buckler|focus)\b|胸甲|板甲|法袍|外套|外衣|头盔|頭盔|头环|頭環|头冠|頭冠|手套|护手|護手|鞋子|长靴|長靴|胫甲|脛甲|盾|法器/i;
+  /\b(?:plate|armour|armor|garb|regalia|robe|vest|vestment|brigandine|hauberk|doublet|coat|tunic|jacket|raiment|mantle|silks|helmet|helm|circlet|crown|burgonet|sallet|bascinet|tricorne|hood|pelt|cage|mask|gloves|gauntlets|mitts|bracers|wraps|boots|greaves|sollerets|slippers|shoes|shield|buckler|targe|focus)\b|胸甲|板甲|法袍|外套|外衣|头盔|頭盔|头环|頭環|头冠|頭冠|手套|护手|護手|鞋子|长靴|長靴|胫甲|脛甲|盾|法器/i;
 
 function isJewelLikeItem(item: Item, slotOverride?: TradeSlotOverride): boolean {
-  if (slotOverride === 'Jewel' || (item.slotType as string) === 'Jewel') return true;
+  const slot = slotOverride ?? item.slotType;
+  if (slot === 'Jewel' || /\b(?:Jewel|Abyssal) Socket \d+$/i.test(slot)) return true;
   const baseEn = (item.baseName ?? '').trim();
   const baseZh = (item.baseNameZh ?? '').trim();
   if (POE2_JEWEL_EXACT_BASE_RE.test(baseEn) || (baseZh && POE2_JEWEL_EXACT_BASE_RE.test(baseZh))) {
@@ -980,6 +981,7 @@ export function inferItemTradeCategory(
   game: GameId,
   slotOverride?: TradeSlotOverride,
 ): string | undefined {
+  if (/\bAbyssal Socket \d+$/i.test(slotOverride ?? item.slotType)) return 'jewel.abyss';
   if (isJewelLikeItem(item, slotOverride)) return 'jewel';
   const slot =
     slotOverride && slotOverride !== 'Jewel'
@@ -1002,7 +1004,7 @@ export function inferItemTradeCategory(
   if (QUIVER_RE.test(hint)) return 'armour.quiver';
   if (/\bfocus\b|法器/i.test(hint)) return game === 'poe2' ? 'armour.focus' : undefined;
   if (/\bbuckler\b|轻盾|輕盾/i.test(hint)) return game === 'poe2' ? 'armour.buckler' : 'armour.shield';
-  if (/\bshield\b|盾/i.test(hint)) return 'armour.shield';
+  if (/\b(?:shield|buckler|targe)\b|盾/i.test(hint)) return 'armour.shield';
   if (/\bring\b|戒指|指环/i.test(hint)) return 'accessory.ring';
   if (/\bamulet\b|项链|項鍊|護身符|护身符/i.test(hint)) return 'accessory.amulet';
   if (/\bbelt\b|vise\b|腰带|腰帶/i.test(hint)) return 'accessory.belt';

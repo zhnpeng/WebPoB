@@ -52,6 +52,7 @@ import {
   resolveCanonicalPassiveNodeId,
   getSelectedPassiveVariantEffect,
   inferPassiveVariantEffects,
+  promoteExplicitPassiveVariantNodes,
   resolveBloodlineAscendancyId,
   resolveDefaultEnemyDefences,
   resolveDefaultEnemyLevel,
@@ -2196,6 +2197,10 @@ export function xmlToBuild(xml: string): Build {
         }
       }
       if (isFullSpecTree) {
+        masteryEffects = promoteExplicitPassiveVariantNodes(
+          specTree, allocatedNodeIds, [...rawSpecNodes, ...rawWs1NodeIds, ...rawWs2NodeIds, ...rawWs3NodeIds],
+          masteryEffects, specAscendancyId,
+        );
         masteryEffects = inferPassiveVariantEffects(specTree,
           [...allocatedNodeIds, ...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds], masteryEffects, specAscendancyId);
       }

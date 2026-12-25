@@ -80,19 +80,54 @@ describe('item effects sharing a support name (#3039)', () => {
     expect(skippedGems).toEqual([{ name, kind: 'active', skippedSupportCount: 2, itemGrantIssue: 'missing' }]);
   });
 
-  it.each(collisions)('retains both %s sources without assigning ambiguous links', (name, skillId) => {
+  it.each(collisions)('links the first %s source once and retains the bare swap skill (#3074)', (name, skillId) => {
     const gear = [hammer(name, 'Weapon', 16), hammer(name)];
     const { build, skippedGems } = profile([active(name)], gear);
-    expect(skippedGems).toEqual([{ name, kind: 'active', skippedSupportCount: 2, itemGrantIssue: 'ambiguous' }]);
-    expect(build.notes).toContain('skipped ambiguous support links');
+    expect(skippedGems).toEqual([]);
     for (const current of [build, roundTrip(build), reconcileCharacterImportSkills(profile([active(name)], gear.reverse()).build, build)]) {
       expect(current.skills).toHaveLength(2);
       for (const [index, slot] of ['Weapon 1', 'Weapon 1 Swap'].entries()) {
         expect(current.skills.find(g => g.slot === slot)).toMatchObject({
-          weaponSets: [index + 1], gems: [{ skillIdAttr: skillId, fromItem: true, level: index ? 18 : 16 }],
+          weaponSets: [index + 1], gems: [
+            { skillIdAttr: skillId, fromItem: true, level: index ? 18 : 16 },
+            ...(index ? [] : [{ gemId: 'poe2_executesupportthree' }, { gemId: 'poe2_cooldownrecoverysupporttwo' }]),
+          ],
         });
       }
     }
+  });
+
+  it.each(['Level', '等级', '等級'])('matches Crater by %s before slot and consumes each hammer once', name => {
+    const gear = [hammer('Crater', 'Weapon', 16), hammer('Crater')];
+    const linked: GggRawItem = { ...active('Crater'), properties: [{ name, values: [['18']] }] };
+    for (const skills of [[linked], [linked, { typeLine: 'Crater' }, linked]]) {
+      const { build, skippedGems } = profile(skills, gear);
+      expect(skippedGems).toEqual([]);
+      build.activeWeaponSet = 2;
+      for (const current of [build, roundTrip(build)]) {
+        expect(current.activeWeaponSet).toBe(2);
+        expect(current.skills).toHaveLength(2);
+        expect(current.skills.find(g => g.slot === 'Weapon 1 Swap')).toMatchObject({
+          weaponSets: [2], gems: [{ level: 18, skillIdAttr: 'TriggeredCraterFromEnduranceChargePlayer' },
+            { gemId: 'poe2_executesupportthree' }, { gemId: 'poe2_cooldownrecoverysupporttwo' }],
+        });
+        expect(current.skills.find(g => g.slot === 'Weapon 1')).toMatchObject({
+          weaponSets: [1], gems: [{ level: 16, skillIdAttr: 'TriggeredCraterFromEnduranceChargePlayer' }],
+        });
+      }
+    }
+  });
+
+  it('does not attach supports across different effect IDs sharing the same grant line', () => {
+    const ids = ['TriggeredCraterFromEnduranceChargePlayer', 'OtherCraterPlayer'];
+    const gear = ids.map((skillId, index) => ({
+      ...hammer('Crater', index ? 'Weapon2' : 'Weapon'),
+      implicitMods: ['Grants Skill: Level 18 Crater'],
+      grantedSkills: [{ name: 'Crater', level: 18, skillId }],
+    }));
+    const { build, skippedGems } = profile([active('Crater')], gear);
+    expect(skippedGems).toMatchObject([{ name: 'Crater', skippedSupportCount: 2, itemGrantIssue: 'ambiguous' }]);
+    expect(build.skills.map(group => group.gems.map(gem => gem.skillIdAttr))).toEqual(ids.map(id => [id]));
   });
 
   it('accepts a grant with only an effect ID and uses explicit identities for name collisions', () => {

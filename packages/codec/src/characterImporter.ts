@@ -11,7 +11,7 @@ import type {
   SkippedGemDiagnostic,
   WeaponSetId,
 } from '@webpob/core';
-import { getWeaponSetForSlot, isPoe2SquireSlot, isSlotActiveForWeaponSet, type Poe2SquireSlotId } from '@webpob/core';
+import { getWeaponSetForSlot, isPoe2SquireSlot, isShieldItemType, isSlotActiveForWeaponSet, type Poe2SquireSlotId } from '@webpob/core';
 import {
   createDefaultConfig,
   findGemByName,
@@ -24,7 +24,9 @@ import {
   getCraftModsForGame,
   getGemsForGame,
   getTreeForGame,
+  inferPassiveVariantEffects,
   lookupUniqueNameEnFromZh,
+  promoteExplicitPassiveVariantNodes,
   resolveBaseItemName,
   resolveCanonicalPassiveNodeId,
   resolveCharacterDefaultEnemyConfig,
@@ -494,7 +496,7 @@ function parseGggGrantedSkill(rawText: string, source: 'value' | 'modifier') {
 function extractGggGrantedSkills(raw: GggRawItem, game: GameId): ItemGrantedSkillRef[] {
   const out: ItemGrantedSkillRef[] = [];
   const seen = new Set<string>();
-  const pushFromText = (rawText: string, level?: number) => {
+  const pushFromText = (rawText: string, level?: number, skillId?: string) => {
     const grant = parseGggGrantedSkill(rawText, 'value');
     if (!grant) return;
     const effect = game === 'poe2' ? poe2ItemEffect(grant.name) : undefined;
@@ -502,22 +504,23 @@ function extractGggGrantedSkills(raw: GggRawItem, game: GameId): ItemGrantedSkil
     const key = name.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ name, level: Math.max(1, Math.min(40, grant.level ?? level ?? 20)) });
+    out.push({ name, ...(skillId ? { skillId } : {}), level: Math.max(1, Math.min(40, grant.level ?? level ?? 20)) });
   };
   for (const entry of Array.isArray(raw.grantedSkills) ? raw.grantedSkills : []) {
     if (typeof entry === 'string') {
       pushFromText(entry);
     } else if (isRecord(entry)) {
       const level = typeof entry.level === 'number' && Number.isFinite(entry.level) ? entry.level : undefined;
-      const effect = game === 'poe2' ? poe2ItemEffect(cleanGggName(entry.skillId)) : undefined;
+      const skillId = game === 'poe2' ? cleanGggName(entry.skillId) : undefined;
+      const effect = poe2ItemEffect(skillId);
       if (Array.isArray(entry.values) && entry.values.length > 0) {
         for (const pair of entry.values) {
-          if (Array.isArray(pair) && pair[0] !== undefined) pushFromText(String(pair[0]), level);
+          if (Array.isArray(pair) && pair[0] !== undefined) pushFromText(String(pair[0]), level, skillId);
         }
       } else if (effect) {
         pushFromText(effect.name, level);
       } else if (typeof entry.name === 'string') {
-        pushFromText(entry.name, level);
+        pushFromText(entry.name, level, skillId);
       }
     }
   }
@@ -584,8 +587,8 @@ export function isUnmappedPoe2Equipment(id: string | null | undefined, item: Pic
   if (!id?.trim() || /inventory|stash|backpack|jewel|flask|charm|socket|rucksack|cursor/i.test(id)) return false;
   const base = getBaseItemStats(item.baseName, 0, 'poe2');
   return Boolean(item.weaponStats || item.armourStats || base?.weapon || base?.armour ||
-    /^(?:Helmet|Body Armour|Boots|Gloves|Shield|Focus|Sceptre|Staff|Wand)$/.test(base?.itemType ?? '') ||
-    /\b(?:Quarterstaff|Sword|Axe|Mace|Spear|Dagger|Claw|Flail|Bow|Crossbow|Sceptre|Staff|Wand|Helmet|Gloves|Boots|Shield|Body Armour)$/i.test(item.baseName));
+    isShieldItemType(base?.itemType) || /^(?:Helmet|Body Armour|Boots|Gloves|Focus|Sceptre|Staff|Wand)$/.test(base?.itemType ?? '') ||
+    /\b(?:Quarterstaff|Sword|Axe|Mace|Spear|Dagger|Claw|Flail|Bow|Crossbow|Sceptre|Staff|Wand|Helmet|Gloves|Boots|Shield|Buckler|Targe|Body Armour)$/i.test(item.baseName));
 }
 
 function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
@@ -1024,7 +1027,7 @@ export function resolvePoe2EquipmentSkillId(skillName: string, item: Item): stri
     if (type === 'Dagger') return 'ParryDaggerPlayer';
     if (type === 'One Hand Sword') return 'ParrySwordPlayer';
     if (type === 'Two Hand Sword') return 'ParrySwordTwoHandPlayer';
-    if (type === 'Shield') return 'ParryPlayer';
+    if (isShieldItemType(type)) return 'ParryPlayer';
     return undefined;
   }
   return ({ 'Raise Shield': 'ShieldBlockPlayer', 'Spear Throw': 'SpearThrowPlayer',
@@ -1075,7 +1078,8 @@ function collectItemTriggeredGrants(items: Build['items'], equipped: Build['equi
       const name = cleanGggName(candidate.name);
       const effect = poe2ItemEffect(name);
       const gem = findGggGem('poe2', name);
-      const skillId = effect?.skillId ?? (gem?.uniqueTriggered ? itemTriggeredSkillId(gem) : undefined);
+      if (!effect && !gem?.uniqueTriggered) continue;
+      const skillId = candidate.skillId || effect?.skillId || (gem && itemTriggeredSkillId(gem));
       const gemId = effect?.gemId ?? gem?.id;
       const displayName = effect?.name ?? gem?.name.en;
       if (!skillId || !gemId || !displayName) continue;
@@ -1089,6 +1093,10 @@ function collectItemTriggeredGrants(items: Build['items'], equipped: Build['equi
       });
       grants.set(key, sources);
     }
+  }
+  // The API can return the swap set before the main set.
+  for (const sources of grants.values()) {
+    sources.sort((a, b) => (a.weaponSet ?? 1) - (b.weaponSet ?? 1));
   }
   return grants;
 }
@@ -1119,7 +1127,7 @@ function equipmentSkillVariants(items: Build['items'], equipped: Build['equipped
       const base = getBaseItemStats(item.baseName, 0, 'poe2', item);
       const ownLines = [...item.implicits, ...item.explicits];
       const skillName = (line: string) => cleanGggName(line).match(/^Grants Skill:\s*(?:Level \d+\s+)?(.+)$/i)?.[1]?.trim();
-      const equipmentSkills = base?.itemType === 'Shield' ? ['Parry', 'Raise Shield']
+      const equipmentSkills = isShieldItemType(base?.itemType) ? ['Parry', 'Raise Shield']
         : base?.itemType === 'Trap' ? ['Shrapnel Trap'] : base?.itemType === 'Spear' ? ['Spear Throw'] : ['Parry'];
       const hasReplacement = ownLines.some(line => equipmentSkills.includes(skillName(line) ?? ''));
       const baseLines = (base?.implicit ?? '').replace(/\\n/g, '\n').split(/\r?\n/)
@@ -1315,8 +1323,19 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
   const oauthCharacter = getOAuthCharacter(itemsPayload) ?? getOAuthCharacter(passivesPayload);
   const game = params.game ?? (oauthCharacter ? 'poe2' : 'poe1');
   const tree = getTreeForGame(game);
-  const canonicalNodeIds = (ids: number[]) => [...new Set(ids.map(id =>
-    game === 'poe2' ? resolveCanonicalPassiveNodeId(tree, id) : id))];
+  // Compact-tree choices are effects, never additional spent points. Keep the raw hashes for promotion.
+  const fullPoe2Tree = game === 'poe2' && tree.isOfficialFull;
+  const effectIds = new Set<number>();
+  if (fullPoe2Tree) {
+    for (const node of Object.values(tree.nodes)) {
+      for (const effect of node.variantEffects ?? []) {
+        if (!tree.nodes[effect.id]) effectIds.add(effect.id);
+      }
+    }
+  }
+  const canonicalNodeIds = (ids: number[]) => [...new Set(ids
+    .filter(id => !effectIds.has(id))
+    .map(id => game === 'poe2' ? resolveCanonicalPassiveNodeId(tree, id) : id))];
   const passives = oauthCharacter?.passives ?? (passivesPayload as GggPassiveSkillsResponse | undefined);
   const legacyItems = itemsPayload as GggItemsResponse | undefined;
   const charMeta = oauthCharacter ?? (isRecord(legacyItems?.character) ? legacyItems.character : undefined);
@@ -1452,7 +1471,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     }
   }
   const rawMasteries = passives?.mastery_effects;
-  const masteryEffects = rawMasteries && typeof rawMasteries === 'object'
+  let masteryEffects = rawMasteries && typeof rawMasteries === 'object'
     ? parseMasteryEffectsAttr(Object.entries(rawMasteries)
       .filter(([node, effect]) => /^\d+$/.test(node) && Number.isSafeInteger(effect))
       .map(([node, effect]) => `{${node},${effect}}`).join(','), tree)
@@ -1488,6 +1507,12 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
         break;
       }
     }
+  }
+
+  if (fullPoe2Tree) {
+    masteryEffects = promoteExplicitPassiveVariantNodes(tree, hashSet, allRawParsedNodes, masteryEffects, ascendancyId);
+    masteryEffects = inferPassiveVariantEffects(tree,
+      [...hashSet, ...weaponSet1NodeIds, ...weaponSet2NodeIds, ...weaponSet3NodeIds], masteryEffects, ascendancyId);
   }
 
   // Convert equipped items & extract socketed gems into SkillGroups
@@ -1638,7 +1663,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
   }
 
   const rawSkills = Array.isArray(oauthCharacter?.skills) ? oauthCharacter.skills : [];
-  const itemTriggeredGrants = game === 'poe2' && rawSkills.length ? collectItemTriggeredGrants(items, equipped) : undefined;
+  const itemTriggeredGrants = game === 'poe2' && oauthCharacter ? collectItemTriggeredGrants(items, equipped) : undefined;
   const variants = game === 'poe2' ? equipmentSkillVariants(items, equipped) : [];
   const matches = new Map<GggRawItem, EquipmentSkillVariant>();
   const takeVariant = (rawSkill: GggRawItem, required?: string) => {
@@ -1670,24 +1695,31 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       const name = effect?.name ?? (gem?.uniqueTriggered ? gem.name.en : undefined);
       if (name && (explicitEffect || explicit?.category !== 'support')) {
         const sources = itemTriggeredGrants.get(name.toLowerCase());
-        if (sources?.length === 1) {
-          variant = sources[0];
-        } else {
+        // Claim each granting item at most once. Equal IDs on different sets are interchangeable.
+        if (sources && !sources.length) continue;
+        const distinctSkillIds = new Set(sources?.map(source => source.skillId));
+        if (!sources || distinctSkillIds.size > 1) {
           // Never let a support win name lookup for a missing or ambiguous active.
-          if (effect && sources && !ambiguousSkills.has(name)) {
-            ambiguousSkills.add(name);
-            for (const source of sources) addSkillGroup([{ typeLine: name }], ++idx, source.slot, source);
-          }
-          if (effect && sources && !supports.length) continue;
+          if (sources) ambiguousSkills.add(name);
           skippedGems.push({
             name: typeLine || baseType || name, kind: 'active', skippedSupportCount: supports.length,
-            ...(effect ? { itemGrantIssue: sources ? 'ambiguous' : 'missing' } : {}),
+            ...(sources ? { itemGrantIssue: 'ambiguous' } : effect ? { itemGrantIssue: 'missing' } : {}),
           });
           continue;
         }
+        const level = extractNumericProp(rawSkill.properties, ['Level', '等级', '等級'], 0);
+        const match = sources.findIndex(source => level > 0 && source.level === level);
+        variant = sources.splice(Math.max(0, match), 1)[0];
       }
     }
     addSkillGroup([rawSkill, ...supports], ++idx, variant?.slot ?? resolveSlot(rawSkill), variant);
+  }
+
+  // Catalogued grants are discovered directly from gear. Effect-only grants need their own group.
+  for (const sources of itemTriggeredGrants?.values() ?? []) {
+    for (const source of sources) {
+      if (source.effectOnly) addSkillGroup([{ typeLine: source.name }], ++idx, source.slot, source);
+    }
   }
 
   // Reject payloads that produced no matched class, passives, equipped gear, socketed jewels, or skills

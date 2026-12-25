@@ -31,7 +31,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  getWeaponSetForSlot, getWeaponSlotsForSet, hasThirdWeaponSetState, isOffHandWeaponSlot,
+  getWeaponSetForSlot, getWeaponSlotsForSet, hasThirdWeaponSetState, isOffHandWeaponSlot, isShieldItemType,
   POE2_WEAPON_SET_3_SLOTS, type Build, type CalcOutput, type EquipmentSlotId, type Item, type Locale,
 } from '@webpob/core';
 import {
@@ -233,9 +233,7 @@ function defaultSlotMatchesItemClass(slot: EquipmentSlotId, itemClass: string): 
     case 'Weapon 2':
     case 'Weapon 2 Swap':
     case 'Weapon 2 Set 3':
-      return [
-        'Shield',
-        'Buckler',
+      return isShieldItemType(itemClass) || [
         'Focus',
         'Quiver',
         'One Hand Mace',
@@ -282,7 +280,7 @@ function categoryMatchesItemClass(cat: BaseCategoryFilter, itemClass: string): b
     return ['Two Hand Mace', 'Two Hand Sword', 'Two Hand Axe', 'Bow', 'Crossbow', 'Staff', 'Warstaff', 'Quarterstaff', 'Trap', 'Talisman'].includes(itemClass);
   }
   if (cat === 'offhand') {
-    return ['Shield', 'Buckler', 'Focus', 'Quiver'].includes(itemClass);
+    return isShieldItemType(itemClass) || itemClass === 'Focus' || itemClass === 'Quiver';
   }
   if (cat === 'armour') {
     return ['Helmet', 'Body Armour', 'Gloves', 'Boots'].includes(itemClass);

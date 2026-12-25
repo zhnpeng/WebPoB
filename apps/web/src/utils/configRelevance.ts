@@ -1432,6 +1432,25 @@ export function analyzeConfigRelevance(
       Number(raw.conditionChilledEffect ?? 0) > 0,
   });
 
+  const hasAscendancySkill = (id: string, name: string) => build.skills.some(group => group.enabled &&
+    group.gems.some(gem => gem.enabled && (gem.gemId === id || gem.nameSpec === name || gem.gemId === name)));
+  pushControl({
+    id: 'Unbound', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Are you Unbound? (Unbound Avatar)', labelZhCn: '无缚化身生效（无缚状态）', labelZhTw: '無縛化身生效（無縛狀態）',
+    keywords: ['Invoker', 'and I Shall Rage', '不羁化身', '不羈化身'],
+    mechanicallyRelevant: build.tree.allocatedNodeIds.includes(64031) ||
+      hasAscendancySkill('poe2_ascendancyunboundavatar', 'Unbound Avatar'),
+    isCustomized: Boolean(raw.Unbound),
+  });
+  pushControl({
+    id: 'multiplierPoisonsConverted', section: 'buffsAndAilments', game: 'poe2',
+    labelEn: 'Poisons Converted (Acidic Concoction)', labelZhCn: '酸蚀药剂转化的中毒层数', labelZhTw: '酸性調合轉化的中毒層數',
+    keywords: ['Pathfinder', 'Acidic Concoction', '酸性灵药', '酸性靈藥'],
+    mechanicallyRelevant: hasAscendancySkill('poe2_ascendancypoisonousconcoction', 'Acidic Concoction') ||
+      (build.tree.allocatedNodeIds.includes(57141) && build.tree.masteryEffects[57141] === '58379'),
+    isCustomized: Number(raw.multiplierPoisonsConverted ?? 0) > 0,
+  });
+
   pushControl({
     id: 'adhesiveGrenadesStationary', section: 'buffsAndAilments', game: 'poe2',
     labelEn: '# of seconds stationary', labelZhCn: '榴弹停留秒数', labelZhTw: '擲彈停留秒數',

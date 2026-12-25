@@ -73,6 +73,30 @@ describe.each(['poe1', 'poe2'] as const)('%s item requirements', game => {
 });
 
 describe('PoE 2 game clipboard modifier sections (PoB2 #2675)', () => {
+  it('treats an unknown Trap as two-handed (#2996)', () => {
+    const item = parseItemText('Rarity: RARE\nTest\nSynthetic Trap\nPhysical Damage: 4-8\nAttacks per Second: 1.2', 'trap', 'poe2')!;
+    expect(item.weaponStats).toMatchObject({ weaponType: 'Trap', twoHanded: true });
+  });
+
+  it.each(['Targe', 'Tower Shield', 'Crest Shield'])('exports a concrete offhand base for %s (#2844)', baseName => {
+    const text = formatItemToPobText({
+      id: 'off', name: 'Test', rarity: 'RARE', slotType: 'Weapon 2', baseName,
+      quality: 0, implicits: [], explicits: [],
+    }, 'poe2');
+    const item = parseItemText(text, 'off', 'poe2')!;
+    expect(item.baseName).not.toBe(baseName);
+    expect(item.baseName.endsWith(baseName)).toBe(true);
+    expect(item.slotType).toBe('Weapon 2');
+  });
+
+  it("keeps both untagged skills implicit before Sylvan's Effigy advanced modifiers (#3001)", () => {
+    const item = roundTrip(clipboard("Sylvan's Effigy", [
+      skills, sylvanMods.flatMap(line => ['{ Unique Modifier }', line]),
+    ], 'Unique'), ['{ Unique Modifier }']);
+    expect(item.implicits).toEqual(skills);
+    expect(item.explicits).toEqual(sylvanMods);
+  });
+
   it.each([false, true])("keeps Sylvan's Effigy skills and all five explicits (advanced: %s)", advanced => {
     const item = roundTrip(clipboard("Sylvan's Effigy", [
       ['Spirit: 172 (augmented)'],
