@@ -1,7 +1,7 @@
 import { getJewelRadiusPx } from '@webpob/calc';
 import { getWeaponSetNodeIds } from '@webpob/core';
 import type { Build, Item, Locale, PassiveTreeData } from '@webpob/core';
-import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
+import { localizeText, uiText } from '@webpob/i18n';
 import { POE2_CONQUEROR_KEYSTONES } from './poe2/poe2TimelessNodeTooltip';
 
 export interface JewelTransparencyHint {
@@ -13,7 +13,7 @@ export interface JewelTransparencyHint {
 function detectPoe2HeroicLeader(item: Item): 'vorana' | 'medved' | 'olroth' | null {
   const joined = [...item.implicits, ...item.explicits].join(' ');
   if (/vorana|沃拉娜/i.test(joined)) return 'vorana';
-  if (/medved|梅德[韦韋]德/i.test(joined)) return 'medved';
+  if (/medved|梅德[韦韋维維伟偉]德/i.test(joined)) return 'medved';
   if (/olroth|[欧歐][罗羅]什|[奥奧][尔爾][罗羅]斯/i.test(joined)) return 'olroth';
   return null;
 }
@@ -56,7 +56,7 @@ export function getJewelTransparencyHint(
     const targetKs = POE2_CONQUEROR_KEYSTONES[`heroic tragedy:${leader}`];
     if (!targetKs) return null;
     const targetLabel = uiText(locale, targetKs.nameZh, targetKs.nameEn,
-      leader === 'vorana' ? '黑鐮的訓練' : toTraditionalZh(targetKs.nameZh));
+      leader === 'vorana' ? '黑鐮的訓練' : targetKs.nameZhTw);
     const sockNode = tree.nodes[socketNodeId];
     const activeNodeIds = new Set<number>([
       ...build.tree.allocatedNodeIds,
@@ -84,9 +84,9 @@ export function getJewelTransparencyHint(
         shortBadge: uiText(locale, `基石→${targetLabel}`, `KS→${targetLabel}`, `基石→${targetLabel}`),
         detailText: uiText(
           locale,
-          `已自动生效领袖基石（${fromKs} → ${targetLabel}）；种子对应的半径大点由 PoE 2 服务端计算，接口未返回暂无法自动还原。`,
-          `Leader keystone active (${fromKs} → ${targetLabel}); seed-rolled notables in radius are computed server-side in PoE 2 and not exposed by profile APIs.`,
-          `已自動生效領袖基石（${fromKs} → ${targetLabel}）；種子對應的半徑大點由 PoE 2 伺服器計算，介面未回傳暫無法自動還原。`,
+          `已自动生效领袖基石（${fromKs} → ${targetLabel}）；征服核心天赋由服务器决定，请在天赋树右键或点选核心天赋，指定游戏内的转化结果。`,
+          `Leader keystone active (${fromKs} → ${targetLabel}); right-click or tap a conquered Notable on the passive tree to select its server-rolled result.`,
+          `已自動生效領袖基石（${fromKs} → ${targetLabel}）；征服核心天賦由伺服器決定，請在天賦樹右鍵或點選核心天賦，指定遊戲內的轉化結果。`,
         ),
       };
     }
@@ -96,9 +96,9 @@ export function getJewelTransparencyHint(
       shortBadge: uiText(locale, `基石:${targetLabel}`, `KS:${targetLabel}`, `基石:${targetLabel}`),
       detailText: uiText(
         locale,
-        `范围内基石将自动生效领袖基石（${targetLabel}）；种子对应的半径大点由 PoE 2 服务端计算，接口未返回暂无法自动还原。`,
-        `Keystones in radius convert to leader keystone (${targetLabel}); seed-rolled notables in radius are computed server-side in PoE 2 and not exposed by profile APIs.`,
-        `範圍內基石將自動生效領袖基石（${targetLabel}）；種子對應的半徑大點由 PoE 2 伺服器計算，介面未回傳暫無法自動還原。`,
+        `范围内基石将自动生效领袖基石（${targetLabel}）；征服核心天赋由服务器决定，请在天赋树右键或点选核心天赋，指定游戏内的转化结果。`,
+        `Keystones in radius convert to leader keystone (${targetLabel}); right-click or tap a conquered Notable on the passive tree to select its server-rolled result.`,
+        `範圍內基石將自動生效領袖基石（${targetLabel}）；征服核心天賦由伺服器決定，請在天賦樹右鍵或點選核心天賦，指定遊戲內的轉化結果。`,
       ),
     };
   }

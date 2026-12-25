@@ -1,3 +1,4 @@
+import { resolveActivePoe2TimelessContext } from './poe2ConqueredNotables';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -442,5 +443,87 @@ describe('PoE 2 Timeless Jewel node tooltip annotations', () => {
     useWebPobStore.getState().socketJewel(54127, zhUndying);
     expect(useWebPobStore.getState().build.tree.socketedJewels?.[7960]).toBeUndefined();
     expect(useWebPobStore.getState().build.tree.socketedJewels?.[54127]).toBe(zhUndying.id);
+  });
+});
+
+describe('PoE 2 1_0 conquered passives around 38615', () => {
+  const tree = hydrateCompactTree(JSON.parse(fs.readFileSync(
+    new URL('../../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8',
+  )));
+  function timelessBuild(abyss = false) {
+    const build = createEmptyBuild('poe2');
+    build.tree.treeVersion = '1_0';
+    build.items.timeless = {
+      id: 'timeless', name: abyss ? 'Undying Hate' : 'Heroic Tragedy',
+      baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [],
+      explicits: [abyss ? 'Glorifying the defilement of 79 souls in tribute to Amanamu'
+        : 'Remembrancing 100 songworthy deeds by the line of Medved'],
+    };
+    build.tree.allocatedNodeIds = [38615, 16820];
+    build.tree.socketedJewels = { 38615: 'timeless' };
+    return build;
+  }
+
+  it('marks all 17 Notables pending, replaces Pain Attunement and leaves every small unchanged', () => {
+    const build = timelessBuild();
+    const anns = buildPoe2TimelessNodeAnnotations(build, tree);
+    expect(anns.get(55048)).toMatchObject({
+      mode: 'replace', isKeystone: true, newNameEn: 'Circular Teachings', newNameZh: '循证的训诫', newNameZhTw: '循環教義',
+      jewelNameZh: '英雄的悲歌', jewelNameZhTw: '英雄悲劇', seed: 100,
+    });
+    expect(anns.size).toBe(18);
+    for (const [id, ann] of anns) {
+      if (id === 55048) continue;
+      expect(tree.nodes[id]!.kind).toBe('notable');
+      expect(ann).toMatchObject({ mode: 'conquered_pending', stats: [], statsZh: [], statsZhTw: [] });
+    }
+    build.tree.nodeOverrides = { 16820: { name: '焦土', stats: ['40% increased Fire Damage', '+15 to Intelligence'] } };
+    expect(buildPoe2TimelessNodeAnnotations(build, tree).get(16820)).toMatchObject({
+      mode: 'replace', newNameEn: 'Scorched Earth', newNameZh: '焦土', newNameZhTw: '焦土',
+      statsZh: ['火焰伤害提高 40%', '+15 智慧'], statsZhTw: ['增加 40% 火焰傷害', '+15 智慧'],
+    });
+  });
+
+  it.each([false, true])('uses exact trilingual names across the pool, including imported aliases (abyss = %s)', abyss => {
+    const build = timelessBuild(abyss);
+    const context = resolveActivePoe2TimelessContext(build, tree)!;
+    const { candidates, notables } = context;
+    for (let start = 0; start < candidates.length; start += notables.length) {
+      const batch = candidates.slice(start, start + notables.length);
+      build.tree.nodeOverrides = Object.fromEntries(batch.map((p, i) => [notables[i]!.id, {
+        name: [p.en, p.zhCn, p.zhTw][i % 3], stats: p.stats,
+      }]));
+      const anns = buildPoe2TimelessNodeAnnotations(build, tree, context);
+      batch.forEach((p, i) => {
+        const ann = anns.get(notables[i]!.id)!;
+        expect(ann).toMatchObject({ mode: 'replace', newNameEn: p.en, newNameZh: p.zhCn, newNameZhTw: p.zhTw, stats: p.stats });
+        expect(ann.statsZh).toHaveLength(p.stats.length);
+        expect(ann.statsZhTw).toHaveLength(p.stats.length);
+        expect([...ann.statsZh!, ...ann.statsZhTw!].join(' ')).not.toMatch(/[a-z\[\]|]/i);
+      });
+    }
+  });
+
+  it('adds Tribute to all-attribute travel nodes and keeps guaranteed bonuses on pending and configured Notables', () => {
+    const build = timelessBuild(true);
+    build.items.timeless!.explicits.push('Conquered Notable Passive Skills also grant +8 to Strength',
+      'Conquered Passive Skills also grant +5 to Tribute');
+    const nodes = { ...tree.nodes };
+    nodes[4140] = { ...nodes[4140]!, name: { en: 'Travel', zh: '属性' }, stats: ['+3 to all Attributes'] };
+    nodes[33722] = { ...nodes[33722]!, name: { en: 'All Attributes', zh: '全属性' }, stats: [] };
+    build.tree.nodeOverrides = {
+      16820: { name: 'Unresolved', stats: ['{0}'] },
+      23078: { name: 'Disciple of Darkness', stats: ['20% increased Tribute'] },
+    };
+    const anns = buildPoe2TimelessNodeAnnotations(build, { ...tree, nodes });
+    for (const id of [4140, 33722]) expect(anns.get(id)).toMatchObject({
+      mode: 'add', statsZh: ['+3 贡品', '+5 贡品'], statsZhTw: ['+3 貢禮', '+5 貢禮'],
+    });
+    expect(anns.get(270)).toMatchObject({ mode: 'replace', newNameZhTw: '貢禮', statsZhTw: ['+5 貢禮', '+5 貢禮'] });
+    expect(anns.get(16820)).toMatchObject({
+      mode: 'conquered_pending', jewelNameZh: '不朽之恨', jewelNameZhTw: '不朽恨意',
+      stats: ['+8 to Strength', '+5 to Tribute'], statsZh: ['+8 力量', '+5 贡品'], statsZhTw: ['+8 力量', '+5 貢禮'],
+    });
+    expect(anns.get(23078)).toMatchObject({ mode: 'replace', stats: ['20% increased Tribute', '+8 to Strength', '+5 to Tribute'] });
   });
 });

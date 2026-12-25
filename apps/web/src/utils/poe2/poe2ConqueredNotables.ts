@@ -1,0 +1,252 @@
+import { getWeaponSetNodeIds, type Build, type Locale, type PassiveTreeData } from '@webpob/core';
+import {
+  filterActiveHistoricJewels, getJewelRadiusPx, parseTimelessJewel,
+  prunePoe2OrphanAllocations, resolveActiveSocketedJewels,
+} from '@webpob/calc';
+import { getTimelessJewelData } from '@webpob/data';
+import { localizeStatLine, uiText } from '@webpob/i18n';
+
+export interface Poe2TimelessPassive {
+  id: string;
+  en: string;
+  zhCn: string;
+  zhTw: string;
+  stats: string[];
+}
+
+// Projected from poe2-timeless-jewels.json (id, dn, dnZh, dnZhTw, sd).
+// Keep the first hover usable offline. A parity test checks every row against the dataset.
+const fallback: [string, string, string, string, string[]][] = [
+  ["abyss_attribute_tribute","Tribute","贡品","貢禮",["+3 to Tribute"]],
+  ["kalguur_keystone_1","Black Scythe Training","黑镰的训练","黑暗血鐮訓練",["Gain no inherent bonus from Strength","1% increased Energy Shield per 2 Strength"]],
+  ["kalguur_keystone_2","Circular Teachings","循证的训诫","循環教義",["Gain no inherent bonus from Dexterity","1% increased Armour per 2 Dexterity"]],
+  ["kalguur_keystone_3","Knightly Tenets","骑士信条","騎士信條",["Gain no inherent bonus from Intelligence","1% increased Evasion Rating per 2 Intelligence"]],
+  ["kalguur_notable1","Scorched Earth","焦土","焦土",["40% increased Fire Damage","+15 to Intelligence"]],
+  ["kalguur_notable2","War Tactics","战争策略","戰爭策略",["20% increased Mana Regeneration Rate","40% increased Physical Damage"]],
+  ["kalguur_notable3","Kalguuran Forged","卡尔葛锻造","卡爾葛鍛造",["+2% to Maximum Fire Resistance","10% reduced Freeze Duration on you"]],
+  ["kalguur_notable4","Born of Middengard","密登加德之裔","密登加德之裔",["40% increased Armour","+10% to Cold Resistance"]],
+  ["kalguur_notable5","Force of Will","意志之力","意志之力",["2% increased maximum Mana","30% increased Stun Buildup"]],
+  ["kalguur_notable6","Runic Flows","符文奔流","符文奔流",["10% increased Curse Duration","Regenerate 1.5% of maximum Life per second"]],
+  ["kalguur_notable7","Siege Mentality","围攻心理","圍攻心理",["10% faster start of Energy Shield Recharge","Break 40% increased Armour"]],
+  ["kalguur_notable8","Rune Knight","魔符骑士","魔符騎士",["15% increased Critical Spell Damage Bonus","40% increased Melee Damage"]],
+  ["kalguur_notable9","Fiery Leadership","激情领导","激情領導",["40% increased Flammability Magnitude","Minions have +15% to all Elemental Resistances"]],
+  ["kalguur_notable10","Druidic Alliance","德鲁伊同盟","德魯伊同盟",["+7% to Chaos Resistance","40% increased Totem Damage"]],
+  ["kalguur_notable11","Steel and Sorcery","坚钢与巫术","堅鋼與巫術",["10% increased effect of Arcane Surge on you","20% increased Magnitude of Bleeding you inflict"]],
+  ["kalguur_notable12","Triskelion's Light","三曲之光","三曲之光",["10% increased Cold Exposure Effect","Empowered Attacks deal 50% increased Damage","10% increased Fire Exposure Effect","10% increased Lightning Exposure Effect"]],
+  ["kalguur_notable13","Stormtossed Voyager","暴风航行者","暴風航行者",["+2% to Maximum Lightning Resistance","10% reduced Ignite Duration on you"]],
+  ["kalguur_notable14","Wrest Control","强夺控制","強奪控制",["40% increased Lightning Damage","+15 to Strength"]],
+  ["kalguur_notable15","Firedancer","火焰舞者","火焰舞者",["40% increased Evasion Rating","+10% to Fire Resistance"]],
+  ["kalguur_notable16","Mercenary's Lot","雇佣兵之命","僱用兵之命",["10% increased Attack Speed","15% increased Stun Threshold"]],
+  ["kalguur_notable17","Vorana's Fury","沃拉娜之怒","沃拉娜之怒",["40% increased Projectile Damage","Gain 1 Rage on Melee Hit"]],
+  ["kalguur_notable18","Sensible Precautions","明智预防","明智預防",["6% increased Block chance","40% increased Life Recovery from Flasks"]],
+  ["kalguur_notable19","Aim for the Jugular","瞄准要害","瞄準要害",["30% increased Accuracy Rating","10% increased Magnitude of Bleeding you inflict"]],
+  ["kalguur_notable20","Survival Plan","生存计划","生存計畫",["2% increased maximum Life","40% increased Mana Recovery from Flasks"]],
+  ["kalguur_notable21","War of Attrition","消耗战","消耗戰",["10% increased amount of Life Leeched","20% increased Magnitude of Poison you inflict"]],
+  ["kalguur_notable22","Guerilla Warfare","游击战","游擊戰",["40% increased chance to Shock","15% increased Totem Life"]],
+  ["kalguur_notable23","One for the Road","饯行酒","餞行酒",["30% increased Flask Effect Duration","15% increased Warcry Cooldown Recovery Rate"]],
+  ["kalguur_notable24","Targeted Strike","指定打击","指定打擊",["8% increased Skill Effect Duration","20% increased Effect of your Mark Skills"]],
+  ["kalguur_notable25","Steel Bastion","钢铁堡垒","鋼鐵堡壘",["40% increased Elemental Damage","20% increased Armour, Evasion and Energy Shield from Equipped Shield"]],
+  ["kalguur_notable26","Forceful Energies","强力能量","強力能量",["10% increased Cast Speed","10% chance to Pierce an Enemy"]],
+  ["kalguur_notable27","Winter Forest","寒冬之林","寒冬之林",["40% increased Cold Damage","+15 to Dexterity"]],
+  ["kalguur_notable28","Fight as One","并肩作战","並肩作戰",["8% increased Accuracy Rating","Minions deal 40% increased Damage"]],
+  ["kalguur_notable29","Summer Meadows","盛夏草原","盛夏草原",["15% increased Evasion Rating","Minions have 30% increased maximum Life"]],
+  ["kalguur_notable30","Druidic Training","德鲁伊训练","德魯伊訓練",["40% increased Spell Damage","10% increased Flask and Charm Charges gained"]],
+  ["kalguur_notable31","Corrupted Vision","腐化视界","腐化視界",["30% increased Critical Hit Chance for Spells","5% chance to Blind Enemies on Hit"]],
+  ["kalguur_notable32","Runic Tattoos","符文纹身","符文紋身",["30% increased Mana Regeneration Rate","15% increased Elemental Ailment Threshold"]],
+  ["kalguur_notable33","Furs and Leather","毛皮与皮革","毛皮與皮革",["+2% to Maximum Cold Resistance","10% reduced Shock duration on you"]],
+  ["kalguur_notable34","Sudden Hail","突降冰雹","突降冰雹",["8% increased Projectile Speed","30% increased Freeze Buildup"]],
+  ["kalguur_notable35","Natural Energies","自然能量","自然能量",["40% increased maximum Energy Shield","+10% to Lightning Resistance"]],
+  ["kalguur_notable36","Oaken Form","橡木形态","橡木形態",["10% increased Charm Effect Duration","10% of Damage taken Recouped as Life"]],
+  ["kalguur_notable37","Spider's Lesson","毒蛛的教训","毒蛛的教訓",["37% increased Chaos Damage","Projectiles have 6% chance to Chain an additional time from terrain"]],
+  ["abyss_keystone_1","Sacrifice of Flesh","血肉牺牲","血肉獻祭",["When taking damage from Hits, 20% of Life Loss is prevented, then 150% of Life Loss prevented this way is Lost over 4 seconds"]],
+  ["abyss_keystone_2","Sacrifice of Loyalty","忠诚牺牲","忠誠獻祭",["You deal 1% more Damage per 2 total Power of your Undead Minions","Undead Minions have 25% less maximum Life"]],
+  ["abyss_keystone_3","Sacrifice of Mind","心智牺牲","心靈獻祭",["Mana Recovery from Regeneration Overflows maximum Mana","50% less Mana Regeneration Rate"]],
+  ["abyss_keystone_4","Sacrifice of Blood","鲜血牺牲","鮮血獻祭",["Regenerate 1 Life per second per 16 Life spent in the past 4 seconds","20% more Life Cost of Skills"]],
+  ["abyss_keystone_5","Sacrifice of Sight","视觉牺牲","遠目獻祭",["Projectiles do one of the following at random:","Fork an additional time","Chain an additional time","Chain from Terrain an additional time","Cannot collide with targets"]],
+  ["abyss_small_tribute","Tribute","贡品","貢禮",["+5 to Tribute"]],
+  ["abyss_notable_1","Disciple of Darkness","黑暗门徒","黑暗門徒",["20% increased Tribute"]],
+  ["abyss_notable_2","Creature of Death","死亡之兽","死亡之獸",["1% of damage taken Recouped as Life per 10 Tribute","Recover 1% of maximum Life on Kill per 50 Tribute"]],
+  ["abyss_notable_3","Creature of Magic","魔法之兽","魔法之獸",["1% of damage taken Recouped as Mana per 10 Tribute","Recover 1% of maximum Mana on Kill per 50 Tribute"]],
+  ["abyss_notable_4","Quickened Corpses","尸体激励","屍體激勵",["Minions have 3% increased Attack and Cast Speed per 50 Tribute","Minions deal 1% increased damage per 10 Tribute"]],
+  ["abyss_notable_5","Ambivalent Command","矛盾命令","矛盾命令",["Minions have 4% increased Cooldown Recovery Rate per 10 Tribute","Minions lose 2% Life per 10 Tribute you have when following Commands"]],
+  ["abyss_notable_6","Boneshedder","骸骨削切","骸骨削切",["Projectiles have 10% chance for an additional Projectile when Forking per 10 Tribute"]],
+  ["abyss_notable_7","Unfiltered Brutality","纯粹残暴","純粹殘暴",["8% increased Attack Damage per 10 Tribute","1% increased damage taken per 10 Tribute"]],
+  ["abyss_notable_8","Derogatory Gaze","贬损凝视","貶損凝視",["3% reduced Accuracy Rating per 25 Tribute","5% increased Attack Critical Hit Chance per 10 Tribute"]],
+  ["abyss_notable_9","Abyssal Conduit","深渊连结","深淵連結",["2% increased Mana Cost Efficiency per 10 Tribute"]],
+  ["abyss_notable_10","Expedited Horrors","加深恐惧","加深恐懼",["3% faster Curse Activation per 20 Tribute","3% increased Curse Duration per 10 Tribute"]],
+  ["abyss_notable_11","Confined Exaltation","局限喜悦","侷限喜悅",["1% increased Spirit Reservation Efficiency of Skills per 20 Tribute","2% reduced Presence Area of Effect per 10 Tribute"]],
+  ["abyss_notable_12","Arcane Ascension","秘术升华","秘術昇華",["1% of Maximum Life Converted to Energy Shield per 20 Tribute"]],
+  ["abyss_notable_13","Ravenous Mind","贪婪思想","貪婪思想",["2% increased Mana Recovery rate per 10 Tribute"]],
+  ["abyss_notable_14","Gluttonous Presence","暴食存在","暴食存在",["2% increased Life Recovery rate per 10 Tribute"]],
+  ["abyss_notable_15","Unrestrained Intellect","无缚智慧","無縛智慧",["1% increased Cooldown Recovery Rate per 10 Tribute","+2 to Intelligence per 25 Tribute"]],
+  ["abyss_notable_16","Cruel Strength","残忍力量","殘忍力量",["+2 to Strength per 25 Tribute","2% increased Stun Buildup per 10 Tribute"]],
+  ["abyss_notable_17","Opportunistic Dexterity","投机敏捷","投機敏捷",["+2 to Dexterity per 25 Tribute","2% increased Parried Debuff Duration per 10 Tribute"]],
+  ["abyss_notable_18","Unreal Potential","虚幻潜力","虛幻潛力",["1% chance when you gain a Charge to gain an additional Charge per 10 Tribute"]],
+  ["abyss_notable_19","I Have Darkvision","吾有黯视","吾有黯視",["2% increased Accuracy Rating per 10 Tribute","2% reduced Light Radius per 10 Tribute"]],
+  ["abyss_notable_20","Domineering Commands","跋扈命令","跋扈命令",["Empowered Attacks deal 2% increased damage per 10 Tribute","4% increased Warcry Speed per 25 Tribute"]],
+  ["abyss_notable_21","Worthy Tithes","值得的税负","值得的稅負",["Remnants you create have 2% increased effect per 10 Tribute"]],
+  ["abyss_notable_22","Buried Animosity","埋葬憎恶","埋葬憎惡",["+1 to Maximum Rage per 50 Tribute","Inherent loss of Rage is 2% slower per 10 Tribute"]],
+  ["abyss_notable_23","Fast Rot","快速腐烂","快速腐爛",["2% increased Magnitude of Damaging Ailments you inflict per 10 Tribute","1% reduced Duration of Damaging Ailments per 10 Tribute"]],
+  ["abyss_notable_24","Hollow Bones","空洞骸骨","空洞骸骨",["Gain Deflection Rating equal to 2% of Evasion Rating per 25 Tribute","2% increased Evasion Rating per 10 Tribute"]],
+  ["abyss_notable_25","Ancient Bastion","远古坚堡","遠古堅堡",["2% reduced Energy Shield Recharge Rate per 25 Tribute","4% increased maximum Energy Shield per 10 Tribute"]],
+  ["abyss_notable_26","Deformed Steel","残破坚钢","殘破堅鋼",["2% increased Armour per 10 Tribute","5% increased Stun Threshold per 25 Tribute"]],
+  ["abyss_notable_27","Mystic Brew","神秘精酿","神秘精釀",["3% increased Flask Effect Duration per 25 Tribute","1% increased Life and Mana Recovery from Flasks per 10 Tribute"]],
+  ["abyss_notable_28","Resilient Wards","坚韧守护","堅韌守護",["3% increased Charm Effect Duration per 25 Tribute","Charms applied to you have 1% increased Effect per 10 Tribute"]],
+  ["abyss_notable_29","Dreadful Fortitude","可敬的坚毅","可敬的堅毅",["Your Heavy Stun buildup empties 1% faster per 10 Tribute","5% increased Armour, Evasion and Energy Shield from Equipped Shield per 25 Tribute"]],
+  ["abyss_notable_30","Barbed Allegiance","带刺忠诚","帶刺忠誠",["+0.5% to Thorns Critical Hit Chance per 50 Tribute","2% increased Thorns damage per 10 Tribute"]],
+];
+
+type PassiveRecord = { id: string; dn: string; dnZh?: string; dnZhTw?: string; sd: string[] };
+
+function makeCatalog(records?: Record<string, PassiveRecord>) {
+  const byId = new Map(Object.values(records ?? {}).map(row => [row.id, row]));
+  const names = new Map<string, Poe2TimelessPassive>();
+  const entries = fallback.map(([id, en, zhCn, zhTw, stats]) => {
+    const row = byId.get(id);
+    const passive = {
+      id, en: row?.dn || en, zhCn: row?.dnZh || zhCn, zhTw: row?.dnZhTw || zhTw,
+      stats: row?.sd?.length ? row.sd : stats,
+    };
+    // Tribute is shared by both small-node effects. Those nodes use their explicit +3/+5 rules.
+    for (const name of [passive.en, passive.zhCn, passive.zhTw]) names.set(name.toLowerCase(), passive);
+    return passive;
+  });
+  return {
+    names, entries,
+    kalguur: entries.filter(p => p.id.startsWith('kalguur_notable')),
+    abyss: entries.filter(p => p.id.startsWith('abyss_notable_')),
+  };
+}
+
+let source: unknown;
+let catalog = makeCatalog();
+function getCatalog() {
+  const records = getTimelessJewelData('poe2')?.legionPassives;
+  if (records !== source) {
+    source = records;
+    catalog = makeCatalog(records as Record<string, PassiveRecord> | undefined);
+  }
+  return catalog;
+}
+
+export function lookupPoe2TimelessPassiveByName(name?: string) {
+  return name ? getCatalog().names.get(name.trim().toLowerCase()) : undefined;
+}
+
+export function poe2TimelessJewelLabel(type: string, locale: Locale) {
+  return type === 'Heroic Tragedy'
+    ? uiText(locale, '英雄的悲歌', type, '英雄悲劇')
+    : uiText(locale, '不朽之恨', type, '不朽恨意');
+}
+
+export function cleanPoe2TimelessText(line: string) {
+  return line.replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1').trim();
+}
+
+export function localizePoe2TimelessStat(raw: string, locale: Locale): string {
+  const line = cleanPoe2TimelessText(raw);
+  if (locale === 'en') return line;
+  const tw = locale === 'zh-TW';
+  const tribute = tw ? '貢禮' : '贡品';
+  const localized = cleanPoe2TimelessText(localizeStatLine(line, locale, 'poe2'))
+    .replace(/貢品/g, tribute).replace(/^该装备的/, '');
+  if (!/[a-z]/i.test(localized)) return localized;
+
+  // Older stat dictionaries lack the per-Tribute suffix and a few standalone effects.
+  const per = line.match(/^(.+) per (\d+) Tribute( you have when following Commands)?$/i);
+  if (per) {
+    const prefix = `每有 ${per[2]} ${tribute}，`;
+    return prefix + localizePoe2TimelessStat(per[1]!, locale);
+  }
+  const exposure = line.match(/^(\d+)% increased (Cold|Fire|Lightning) Exposure Effect$/i);
+  if (exposure) {
+    const element = exposure[2]!.toLowerCase();
+    const label = element === 'cold' ? '冰冷' : element === 'fire' ? '火焰' : (tw ? '閃電' : '闪电');
+    return tw ? `增加 ${exposure[1]}% ${label}曝曬效果` : `${label}曝露效果提高 ${exposure[1]}%`;
+  }
+  return line
+    .replace(/^\+(\d+) to Tribute$/i, `+$1 ${tribute}`)
+    .replace(/^(\d+)% increased Tribute$/i, tw ? '增加 $1% 貢禮' : '贡品提高 $1%')
+    .replace(/^(\d+)% increased Flask and Charm Charges gained$/i, tw ? '增加 $1% 藥劑和護符充能獲取量' : '药剂和咒符充能获取量提高 $1%')
+    .replace(/^Minions lose (\d+)% Life$/i, tw ? '召喚物遵循指令時失去 $1% 生命' : '召唤生物执行命令时失去 $1% 生命')
+    .replace(/^(\d+)% increased Attack Critical Hit Chance$/i, tw ? '增加 $1% 攻擊暴擊率' : '攻击暴击几率提高 $1%')
+    .replace(/^Inherent loss of Rage is (\d+)% slower$/i, tw ? '盛怒的固有流失速度減慢 $1%' : '怒火的固有流失速度减慢 $1%')
+    .replace(/^(\d+)% reduced Duration of Damaging Ailments$/i, tw ? '減少 $1% 傷害型異常狀態持續時間' : '伤害性异常状态持续时间缩短 $1%');
+}
+
+export function cleanPoe2OverrideStats(lines: readonly string[] = []) {
+  return lines.map(cleanPoe2TimelessText).filter(line => line && !/\{\d+\}/.test(line));
+}
+
+export const conquerorZh: Record<string, string> = { Vorana: '沃拉娜', Medved: '梅德伟德', Olroth: '奥尔罗斯', Amanamu: '阿曼纳姆', Kulemak: '库勒马克', Kurgal: '库尔加尔', Tecrod: '特克罗德', Ulaman: '乌拉曼' };
+
+const conquerorIds: Record<string, string> = {
+  Vorana: 'kalguur_keystone_1', Medved: 'kalguur_keystone_2', Olroth: 'kalguur_keystone_3',
+  Amanamu: 'abyss_keystone_1', Kulemak: 'abyss_keystone_2', Kurgal: 'abyss_keystone_3',
+  Tecrod: 'abyss_keystone_4', Ulaman: 'abyss_keystone_5',
+};
+
+interface KeystoneRecord {
+  keystoneId: string;
+  name: string;
+  nameZh?: string;
+  nameZhTw?: string;
+  stats: string[];
+}
+
+function buildKeystoneTable(official: KeystoneRecord[]) {
+  return Object.fromEntries(Object.entries(conquerorIds).map(([conqueror, id]) => {
+    const jewel = id.startsWith('kalguur') ? 'Heroic Tragedy' : 'Undying Hate';
+    const base = getCatalog().entries.find(p => p.id === id)!;
+    const entry = official.find(row => row.keystoneId === id);
+    const stats: string[] = entry?.stats ?? base.stats;
+    return [`${jewel}:${conqueror}`.toLowerCase(), {
+      nameEn: entry?.name ?? base.en, nameZh: entry?.nameZh ?? base.zhCn, nameZhTw: entry?.nameZhTw ?? base.zhTw,
+      stats, statsZh: stats.map(s => localizePoe2TimelessStat(s, 'zh-CN')),
+      statsZhTw: stats.map(s => localizePoe2TimelessStat(s, 'zh-TW')),
+    }];
+  }));
+}
+
+let keystoneSource: unknown;
+let keystoneTable: ReturnType<typeof buildKeystoneTable> | undefined;
+export function poe2KeystoneTable() {
+  const data = getTimelessJewelData('poe2');
+  if (!keystoneTable || data !== keystoneSource) {
+    keystoneSource = data;
+    const entries = data?.conquerorKeystones;
+    keystoneTable = buildKeystoneTable(Array.isArray(entries) ? entries : []);
+  }
+  return keystoneTable;
+}
+
+export function resolveActivePoe2TimelessContext(build: Build, tree: PassiveTreeData) {
+  if (build.game !== 'poe2') return null;
+  // Skip graph pruning for builds without a Timeless Jewel.
+  if (!Object.values(build.tree.socketedJewels ?? {}).some(id => {
+    const item = build.items[id];
+    return item && parseTimelessJewel(item, 'poe2');
+  })) return null;
+  const allocated = new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
+  prunePoe2OrphanAllocations(build, tree, allocated);
+  const jewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, allocated), 'poe2');
+  for (const { nodeId: socketNodeId, jewel } of jewels) {
+    const socket = tree.nodes[socketNodeId];
+    const parsed = parseTimelessJewel(jewel, 'poe2');
+    if (!socket || !parsed || (parsed.jewelType !== 'Heroic Tragedy' && parsed.jewelType !== 'Undying Hate')) continue;
+    const radiusPx = getJewelRadiusPx(parsed.radiusLabel, 'poe2', tree.version);
+    const nodesInRadius = Object.values(tree.nodes).filter(node =>
+      !node.isClassOptionShadow && !node.ascendancyId &&
+      (node.kind === 'keystone' || node.kind === 'notable' || node.kind === 'small') &&
+      (node.x - socket.x) ** 2 + (node.y - socket.y) ** 2 <= radiusPx ** 2);
+    const keystone = poe2KeystoneTable()[`${parsed.jewelType}:${parsed.conqueror}`.toLowerCase()];
+    const keystones = nodesInRadius.filter(node => node.kind === 'keystone' && keystone);
+    const notables = nodesInRadius.filter(node => node.kind === 'notable')
+      .sort((a, b) => Number(allocated.has(b.id)) - Number(allocated.has(a.id)) || a.id - b.id);
+    const candidates = parsed.jewelType === 'Heroic Tragedy' ? getCatalog().kalguur : getCatalog().abyss;
+    return { jewel, socketNodeId, parsed, radiusPx, allocated, nodesInRadius, keystones, keystone, notables, candidates };
+  }
+  return null;
+}
+
+export type Poe2TimelessContext = NonNullable<ReturnType<typeof resolveActivePoe2TimelessContext>>;
