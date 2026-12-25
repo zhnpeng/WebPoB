@@ -1,4 +1,5 @@
 import { combinePoe2WeaponHits } from './poe2/dualWieldHits.js';
+import { applyPoe2LightRadiusToArea } from './poe2/uniqueMechanicsPoe2.js';
 import { computePoe2Leech, type LeechHand, type Poe2Leech } from './poe2/leech.js';
 import { novaId, plagueBearerRelease } from './poe2/poe2Sync2779Mechanics.js';
 import { applyModTagEval, evaluateModTags } from './modTagEval.js';
@@ -357,6 +358,7 @@ export function computeGroupOffence(
   const activeBaseQuality = chosenActiveInst?.quality ?? 0;
   if (build.game === 'poe2') {
     migratePoe2SkillLimits(skillDb, supportEffectiveLevels, id => getGemById('poe2', id));
+    applyPoe2LightRadiusToArea(skillDb);
     primePoe2ChaosDebuffs(skillDb, groupEnemyDb, baseBuses.enemyDb, activeDef.id);
     // ActorCondition tags (e.g. Corrupted Cry's penalty against Uniques) query
     // the enemy actor directly, independently of player condition aliases.
