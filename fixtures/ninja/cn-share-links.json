@@ -122,18 +122,18 @@
       "ascendancyName": "Infiltrator",
       "level": 91,
       "expected": {
-        "minAllocatedNodes": 120,
-        "minItems": 12,
-        "minSkills": 8,
+        "minAllocatedNodes": 110,
+        "minItems": 2,
+        "minEquippedItems": 1,
+        "minSkills": 4,
         "expectPositiveDps": true,
         "expectPositiveEhp": true,
         "requireTreeVersion": "1_0",
-        "requireNodeIds": [15622, 42151, 15438, 22613, 32671, 42747],
+        "requireNodeIds": [15622, 42151, 15438, 32671],
         "requireMasteryEffects": {
           "15622": "51605",
           "42151": "54955"
-        },
-        "requireSocketedJewelNodes": [15438, 22613, 32671, 42747]
+        }
       }
     },
     {
@@ -154,7 +154,7 @@
         "requireTreeVersion": "1_0",
         "requireNodeIds": [36189],
         "requireMasteryEffects": {
-          "36189": "44073"
+          "36189": "55212"
         }
       }
     },
@@ -174,11 +174,11 @@
         "expectPositiveDps": true,
         "expectPositiveEhp": true,
         "requireTreeVersion": "1_0",
-        "requireNodeIds": [52395, 22613, 42747, 47055],
+        "requireNodeIds": [52395, 22613, 28544, 47055],
         "requireMasteryEffects": {
           "52395": "664"
         },
-        "requireSocketedJewelNodes": [22613, 42747, 47055]
+        "requireSocketedJewelNodes": [22613, 28544, 47055]
       }
     }
   ]

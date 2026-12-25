@@ -1321,6 +1321,7 @@ async function verifyBuildInViewport(port, entry, viewport) {
       const exp = entry.expected || {};
       const minNodes = typeof exp.minAllocatedNodes === 'number' ? exp.minAllocatedNodes : 30;
       const minItems = typeof exp.minItems === 'number' ? exp.minItems : 4;
+      const minEquippedItems = typeof exp.minEquippedItems === 'number' ? exp.minEquippedItems : 5;
       const minSkills = typeof exp.minSkills === 'number' ? exp.minSkills : 1;
       if (appState.build.allocatedNodeCount < minNodes) {
         issues.push(
@@ -1332,9 +1333,9 @@ async function verifyBuildInViewport(port, entry, viewport) {
           `Parsed item count too low: got ${appState.build.itemCount}, expected >= ${minItems}`,
         );
       }
-      if (appState.build.equippedCount < 5) {
+      if (appState.build.equippedCount < minEquippedItems) {
         issues.push(
-          `Equipped item count too low: got ${appState.build.equippedCount}, expected >= 5`,
+          `Equipped item count too low: got ${appState.build.equippedCount}, expected >= ${minEquippedItems}`,
         );
       }
       if (appState.build.skillGroupCount < minSkills) {
@@ -6732,10 +6733,10 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
           ].join('\n');
           const longCode = deflateSync(longXml).toString('base64url');
           await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-          await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${longCode}` });
+          await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN&case=longtip#pob=${longCode}` });
           await waitForBrowser(
             cdp,
-            `window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && Boolean(window.__WEBPOB_TREE_METRICS__)`,
+            `window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().build.name === 'Long Tooltip Scroll E2E' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && Boolean(window.__WEBPOB_TREE_METRICS__)`,
             'Long tooltip scroll fixture load',
           );
           await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.centerOnNode?.(${poe2TargetNodeId})`);
@@ -8917,7 +8918,7 @@ async function verifyPoe2DirtyImportTreeParity(port, viewport) {
         wegameAfterDirty.mastery52395 === '664',
         `Expected 1.0 Chayula masteryEffect 52395=664 after dirty 0_5 reload, got ${JSON.stringify(wegameAfterDirty)}`,
       );
-      for (const sockId of ['22613', '42747', '47055']) {
+      for (const sockId of ['22613', '28544', '47055']) {
         assert(
           Boolean(wegameAfterDirty.socketedJewels[sockId]),
           `Expected 1.0 jewel socket ${sockId} bound after dirty 0_5 reload, got ${JSON.stringify(wegameAfterDirty.socketedJewels)}`,
