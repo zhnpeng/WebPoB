@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.77",
+      "tag": "v0.9.77",
+      "commit": "eee36f00",
+      "deploymentId": "578d3356-c3dd-487b-8a2c-98a1bac37a1c",
+      "previewUrl": "https://578d3356.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add PoE 2 Vaal Cultivation Orb, Verisium Alloy and Essence workbench support, and align 1.0.1 CN/TW client stat wording",
+      "status": "active",
+      "deployedAt": "2026-12-25T06:40:57.949Z"
+    },
+    {
       "version": "0.9.76",
       "tag": "v0.9.76",
       "commit": "c7a3a3fa",
@@ -11,7 +22,7 @@
       "previewUrl": "https://4612dd7a.webpob.pages.dev",
       "branch": "main",
       "notes": "Add standalone Allies workspace tab, smart auto-default Ally in Presence config controls, smoother passive tree zoom/pan, and PoE 2 1.0.1 official CN names",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-24T23:40:57.871Z"
     },
     {
@@ -1455,5 +1466,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-24T23:40:57.871Z"
+  "updatedAt": "2026-12-25T06:40:57.949Z"
 }
