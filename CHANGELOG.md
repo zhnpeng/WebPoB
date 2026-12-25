@@ -1,3 +1,7 @@
+## v0.9.78 - 2026-12-25
+
+- Improve PoE 2 character import and passive choice loading, add Verisium bases, Trap sockets, Darkness Enthroned Shield augments and sub-socket Jewel trade search, and refine offence, cost, threshold and 1.0.1 skill calculations
+
 ## v0.9.77 - 2026-12-25
 
 - Add PoE 2 Vaal Cultivation Orb, Verisium Alloy and Essence workbench support, and align 1.0.1 CN/TW client stat wording

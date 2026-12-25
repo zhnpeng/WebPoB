@@ -1,6 +1,6 @@
 {
   "name": "@webpob/web",
-  "version": "0.9.77",
+  "version": "0.9.78",
   "private": true,
   "type": "module",
   "scripts": {
