@@ -175,13 +175,13 @@ describe('PoE 1 Upgraded Prefix / Suffix Rare Crafting Workbench', () => {
       catalyst: 'Fertile',
       catalystQuality: 20,
     });
-    // Catalyst scaling is baked once into explicits; Catalyst headers are omitted so Desktop PoB never double-scales.
-    expect(craftedRing.catalyst).toBeUndefined();
-    expect(craftedRing.catalystQuality).toBeUndefined();
+    // Catalyst metadata is preserved while baked rolls carry {unscalable} so Desktop PoB & WebPoB never double-scale.
+    expect(craftedRing.catalyst).toBe('Fertile');
+    expect(craftedRing.catalystQuality).toBe(20);
     expect(craftedRing.explicits).toContain('+106 to maximum Life');
     expect(craftedRing.explicits).toContain('{crafted}+45% to Fire Resistance');
 
-    // Verify crafted item with {crafted} & baked Catalyst round-trips cleanly through PoB code without double-scaling
+    // Verify crafted item with {crafted} & Catalyst metadata round-trips cleanly through PoB code without double-scaling
     const baseBuild = getSampleBuild('poe1');
     const buildWithCrafted: Build = {
       ...baseBuild,
@@ -191,10 +191,11 @@ describe('PoE 1 Upgraded Prefix / Suffix Rare Crafting Workbench', () => {
     const code = encodeBuildToPobCode(buildWithCrafted);
     const { build: decoded } = importBuildFromCode(code);
     const decodedRing = decoded.items[decoded.equipped['Ring 1']!]!;
-    expect(decodedRing.catalyst).toBeUndefined();
-    expect(decodedRing.catalystQuality).toBeUndefined();
+    expect(decodedRing.catalyst).toBe('Fertile');
+    expect(decodedRing.catalystQuality).toBe(20);
     expect(decodedRing.explicits).toContain('+106 to maximum Life');
-    expect(formatItemToPobText(craftedRing, 'poe1')).not.toContain('CatalystQuality:');
+    expect(formatItemToPobText(craftedRing, 'poe1')).toContain('CatalystQuality: 20');
+    expect(formatItemToPobText(craftedRing, 'poe1')).not.toContain('{tags:');
   });
 
   it('preserves crafted PoE 1 weapon/armour local stats across PoB code round-trip (no panel collapse)', () => {
