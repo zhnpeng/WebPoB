@@ -621,6 +621,8 @@ export interface ItemModLine {
   unscalable?: boolean;
   modTags?: string[];
   corruptedRange?: number;
+  forgemarkId?: string;
+  forgemarkSide?: 'P' | 'S';
 }
 
 export interface ItemGrantedSkillRef {

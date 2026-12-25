@@ -55,7 +55,7 @@ describe('Verisium equipment', () => {
       expect(base.a ?? base.w, name).toBeDefined();
       expect(base.rq, name).toEqual(base.r);
       expect(base.zh, name).toMatch(/^符文/);
-      expect(overlay.bases[name], name).toMatch(/^符[煉鑄]/);
+      expect(overlay.bases[name], name).toMatch(/^符[煉鍛]/);
       expect(base.tg, name).toContain('runeforged');
     }
     expect(catalog.bases['Runeforged Glass Shank']!.we).toEqual({ Cold: [30, 56] });
