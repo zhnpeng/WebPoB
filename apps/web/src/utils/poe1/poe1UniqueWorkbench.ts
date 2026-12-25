@@ -24,6 +24,7 @@ import {
   clampRollPct,
   countSockets,
   extractPoe1Influences,
+  extractPoe1SpecialFlags,
   getCatalystScaleForTags,
   inferPoe1ImplicitCatalystTags,
   interpolateAffixTemplate,
@@ -283,14 +284,34 @@ export function extractPoe1UniqueRolls(
       (ci >= 0 ? rangedList?.[ci] : undefined) ??
       rangedList?.[findTemplateIndex(rangedList, clean)] ??
       (rawIdx >= 0 ? rawRangeTemplates.splice(rawIdx, 1)[0] : undefined);
-    const template = rangedTemplate && templateHasRollRange(rangedTemplate) ? plainLine(rangedTemplate) : clean;
+    const template =
+      rangedTemplate && templateHasRollRange(rangedTemplate)
+        ? plainLine(rangedTemplate)
+        : catalogLine
+          ? plainLine(catalogLine)
+          : clean;
     const tags = resolveRowTags(template, catalogLine, clean, selection, entry, meta?.modTags, true);
     const impScale = getCatalystScaleForTags(tags, activeCatalyst, activeCatQual);
     const hasRange = templateHasRollRange(template);
     const roll = hasRange ? inferRollPct(template, clean, impScale) : undefined;
+    // Recover unscaled base text for non-catalog fixed implicits (e.g. Synthesised implicits on Circle of Guilt)
+    // so repeated saves with active Catalyst never double-scale.
+    let resolvedTemplate = template;
+    if (!hasRange && !catalogLine && impScale > 1) {
+      const candidate = clean.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_m, sign: string, numStr: string) => {
+        const decimals = numStr.includes('.') ? numStr.length - numStr.indexOf('.') - 1 : 0;
+        const factor = Math.pow(10, decimals);
+        const rawVal = Math.round((Number(numStr) / impScale) * factor) / factor;
+        const formatted = decimals > 0 ? rawVal.toFixed(decimals).replace(/\.?0+$/, '') : String(rawVal);
+        return `${sign}${formatted}`;
+      });
+      if (interpolateAffixTemplate(candidate, 50, impScale) === clean) {
+        resolvedTemplate = candidate;
+      }
+    }
     rows.push({
       implicit: true,
-      template,
+      template: resolvedTemplate,
       text: clean,
       ...(roll !== undefined ? { roll } : {}),
       tags,
@@ -314,14 +335,32 @@ export function extractPoe1UniqueRolls(
       (ci >= 0 ? rangedList?.[ci] : undefined) ??
       rangedList?.[findTemplateIndex(rangedList, clean)] ??
       (rawIdx >= 0 ? rawRangeTemplates.splice(rawIdx, 1)[0] : undefined);
-    const template = rangedTemplate && templateHasRollRange(rangedTemplate) ? plainLine(rangedTemplate) : clean;
+    const template =
+      rangedTemplate && templateHasRollRange(rangedTemplate)
+        ? plainLine(rangedTemplate)
+        : catalogLine
+          ? plainLine(catalogLine)
+          : clean;
     const tags = resolveRowTags(template, catalogLine, clean, selection, entry, meta?.modTags, false);
     const expScale = getCatalystScaleForTags(tags, activeCatalyst, activeCatQual);
     const hasRange = templateHasRollRange(template);
     const roll = hasRange ? inferRollPct(template, clean, expScale) : undefined;
+    let resolvedTemplate = template;
+    if (!hasRange && !catalogLine && expScale > 1) {
+      const candidate = clean.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_m, sign: string, numStr: string) => {
+        const decimals = numStr.includes('.') ? numStr.length - numStr.indexOf('.') - 1 : 0;
+        const factor = Math.pow(10, decimals);
+        const rawVal = Math.round((Number(numStr) / expScale) * factor) / factor;
+        const formatted = decimals > 0 ? rawVal.toFixed(decimals).replace(/\.?0+$/, '') : String(rawVal);
+        return `${sign}${formatted}`;
+      });
+      if (interpolateAffixTemplate(candidate, 50, expScale) === clean) {
+        resolvedTemplate = candidate;
+      }
+    }
     rows.push({
       implicit: false,
-      template,
+      template: resolvedTemplate,
       text: clean,
       ...(roll !== undefined ? { roll } : {}),
       tags,
@@ -444,7 +483,7 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     for (const row of sourceNativeImplicits) {
       const impScale = getCatalystScaleForTags(row.tags, nextCatalyst, nextCatalystQuality);
       const rendered =
-        row.roll !== undefined || impScale > 1
+        row.roll !== undefined || impScale > 1 || row.template !== row.text
           ? interpolateAffixTemplate(row.template, row.roll ?? 50, impScale)
           : row.text;
       implicits.push(rendered);
@@ -466,7 +505,7 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
   for (const row of explicitRows) {
     const expScale = getCatalystScaleForTags(row.tags, nextCatalyst, nextCatalystQuality);
     const rendered =
-      row.roll !== undefined || expScale > 1
+      row.roll !== undefined || expScale > 1 || row.template !== row.text
         ? interpolateAffixTemplate(row.template, row.roll ?? 50, expScale)
         : row.text;
     explicits.push(rendered);
@@ -505,9 +544,14 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     localStatsPrecomputed: false,
   };
 
+  const existingFlags = extractPoe1SpecialFlags(item.rawText);
   let rawText = formatItemToPobText(next, 'poe1');
-  if (nextInfluences.length > 0) {
-    rawText = appendPoe1InfluenceHeaders(rawText, nextInfluences);
+  if (nextInfluences.length > 0 || existingFlags.synthesised || existingFlags.exarch || existingFlags.eater) {
+    rawText = appendPoe1InfluenceHeaders(rawText, nextInfluences, {
+      synthesised: existingFlags.synthesised,
+      exarch: existingFlags.exarch,
+      eater: existingFlags.eater,
+    });
   }
   if (nextCorrupted && !/^\s*Corrupted\s*$/im.test(rawText)) {
     rawText = `${rawText}\nCorrupted`;

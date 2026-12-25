@@ -236,6 +236,14 @@ describe('PoE 1 Unique Workbench engine & safety contract (PART 4)', () => {
       expect(bodyHtml).toContain('data-testid="poe1-unique-influences-section"');
       expect(bodyHtml).not.toContain('data-testid="poe1-unique-catalyst-section"');
 
+      // Corrupted implicit dropdown MUST be populated with real corrupted:* options (not empty due to reference equality)
+      const corruptedShavs = savePoe1UniqueItem(shavs, { slot: 'Body Armour', corrupted: true });
+      const corruptHtml = renderToStaticMarkup(
+        createElement(Poe1UniqueWorkbenchPanel, { item: corruptedShavs, slot: 'Body Armour' }),
+      );
+      expect(corruptHtml).toContain('data-testid="poe1-unique-corrupt-implicit-0"');
+      expect(corruptHtml).toMatch(/<option value="corrupted:/);
+
       // Direct render for Amulet (shows Catalyst & Variant, hides Quality & Sockets)
       const anvil = instantiateCatalogUnique('The Anvil');
       const amuletHtml = renderToStaticMarkup(
@@ -259,4 +267,38 @@ describe('PoE 1 Unique Workbench engine & safety contract (PART 4)', () => {
       expect(tabHtml).not.toContain('data-testid="rare-workbench"');
     },
   );
+
+  it('prevents Catalyst double-scaling on fixed-value PoE 1 Jewellery Uniques, preserves Synthesised Item, and handles negative Divine rolls cleanly', () => {
+    // 1. Presence of Chayula (+60% to Chaos Resistance fixed explicit) + Prismatic 20%
+    const chayula = instantiateCatalogUnique('Presence of Chayula');
+    const save1 = savePoe1UniqueItem(chayula, { slot: 'Amulet', catalyst: 'Prismatic', catalystQuality: 20 });
+    const save2 = savePoe1UniqueItem(save1, { slot: 'Amulet', catalyst: 'Prismatic', catalystQuality: 20 });
+    const save3 = savePoe1UniqueItem(save2, { slot: 'Amulet', catalyst: 'Prismatic', catalystQuality: 20 });
+    expect(save1.explicits).toContain('+72% to Chaos Resistance');
+    expect(save2.explicits).toEqual(save1.explicits);
+    expect(save3.explicits).toEqual(save1.explicits);
+    // Removing Catalyst restores original +60%
+    const cleared = savePoe1UniqueItem(save3, { slot: 'Amulet', catalyst: '', catalystQuality: 0 });
+    expect(cleared.explicits).toContain('+60% to Chaos Resistance');
+
+    // 2. Circle of Guilt preserves Synthesised Item header across save
+    const synthRing = {
+      ...instantiateCatalogUnique('Circle of Guilt'),
+      implicits: ['+15% to Cold Resistance'],
+      rawText: 'Rarity: UNIQUE\nCircle of Guilt\nIron Ring\nImplicits: 1\n+15% to Cold Resistance\nSynthesised Item',
+    };
+    const synthSaved = savePoe1UniqueItem(synthRing, { slot: 'Ring 1', catalyst: 'Prismatic', catalystQuality: 20 });
+    expect(synthSaved.rawText).toContain('Synthesised Item');
+    expect(synthSaved.implicits).toEqual(['+18% to Cold Resistance']);
+    const synthSaved2 = savePoe1UniqueItem(synthSaved, { slot: 'Ring 1', catalyst: 'Prismatic', catalystQuality: 20 });
+    expect(synthSaved2.implicits).toEqual(['+18% to Cold Resistance']);
+
+    // 3. Ventor's Gamble negative Divine roll produces valid "-25% to Fire Resistance" (never "+-25%")
+    const ventors = instantiateCatalogUnique("Ventor's Gamble");
+    const extracted = extractPoe1UniqueRolls(ventors, 'Ring 1');
+    const minRolledRows = extracted.rows.map((r) => (r.roll !== undefined ? { ...r, roll: 0 } : r));
+    const minVentors = savePoe1UniqueItem(ventors, { slot: 'Ring 1', rows: minRolledRows });
+    expect(minVentors.explicits.join('\n')).not.toContain('+-');
+    expect(minVentors.explicits).toContain('-25% to Fire Resistance');
+  });
 });

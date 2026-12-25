@@ -2534,6 +2534,24 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     if (!variantMods.has(exp)) lines.push(exp);
   }
   lines.push(...variantRows);
+  if (game === 'poe1' && item.rawText) {
+    const specialHeaders = [
+      'Shaper Item',
+      'Elder Item',
+      'Crusader Item',
+      'Hunter Item',
+      'Redeemer Item',
+      'Warlord Item',
+      'Searing Exarch Item',
+      'Eater of Worlds Item',
+      'Synthesised Item',
+    ];
+    for (const header of specialHeaders) {
+      if (new RegExp(`^\\s*${header}\\s*$`, 'im').test(item.rawText)) {
+        lines.push(header);
+      }
+    }
+  }
   if (item.mirrored) {
     lines.push('Mirrored');
   }
@@ -2542,7 +2560,7 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   }
   if (item.doubleCorrupted) {
     lines.push('Twice Corrupted');
-  } else if (game === 'poe2' && item.corrupted) {
+  } else if (item.corrupted) {
     lines.push('Corrupted');
   }
   return lines.join('\n');

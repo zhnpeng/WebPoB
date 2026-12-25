@@ -145,7 +145,7 @@ function patchAnointInStructuredRawText(
   const keptImplicits = oldImplicitLines.filter((line) => extractAnointNotableFromLine(line) === null);
   const anointRawLines = nextAnoints.map((name) => `{enchant}Allocates ${name}`);
   const mergedImplicits = [...keptImplicits, ...anointRawLines];
-  const updatedCount = Math.max(nextImplicitCount, mergedImplicits.length);
+  const updatedCount = mergedImplicits.length;
   return [
     ...headerLines,
     `Implicits: ${updatedCount}`,

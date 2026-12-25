@@ -39,6 +39,7 @@ import {
   filterInfluenceFamilyForFactions,
   formatPoe1Sockets,
   getCatalystScaleForTags,
+  getPoe1MaxSocketCount,
   inferPoe1ImplicitCatalystTags,
   isCatalystSlot,
   isPoe1QualityEditableSlot,
@@ -2298,6 +2299,74 @@ describe('Round 2 crafting & equipment modifier audit regressions', () => {
     const loadedInf = loadEquippedItemIntoWorkbench(shaperBody, 'poe1', 'Body Armour');
     expect(loadedInf.influences).toEqual(['Shaper', 'Elder']);
     expect(loadedInf.preservedSockets).toBe('R-G-B-W-B-B');
+
+    // 5. Negative signed range interpolation emits "-25%" (never "+-25%")
+    expect(interpolateAffixTemplate('+(-25-50)% to Fire Resistance', 0)).toBe('-25% to Fire Resistance');
+    expect(interpolateAffixTemplate('+(-25-50)% to Fire Resistance', 100)).toBe('+50% to Fire Resistance');
+    expect(interpolateAffixTemplate('-(25-15)% to all Elemental Resistances', 50)).toBe('-20% to all Elemental Resistances');
+
+    // 6. Enemy/monster maximum Life explode line is NOT mis-tagged as player life for Fertile Catalyst
+    expect(
+      inferPoe1ImplicitCatalystTags(
+        'Enemies you Kill have a 25% chance to Explode, dealing a tenth of their maximum Life as Physical Damage',
+      ),
+    ).not.toContain('life');
+
+    // 7. PoE 1 Corrupted & Synthesised jewellery implicits do NOT double-scale on load -> save with active Catalyst
+    const rubyBase = data.getBaseItemStats('Ruby Ring', 0, 'poe1')!;
+    const corrFam = data
+      .queryCraftModFamilies({ game: 'poe1', slot: 'Ring 1', baseEntry: rubyBase, kind: 'corrupted', pool: 'corrupted' })
+      .find((f) => f.tiers.some((t) => /\+\(\d+-\d+\)% to all Elemental Resistances/i.test(t.template)))!;
+    const corrTier = corrFam.tiers.find((t) => /\+\(\d+-\d+\)% to all Elemental Resistances/i.test(t.template))!;
+    const corrRing = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Ruby Ring',
+      baseEntry: rubyBase,
+      slot: 'Ring 1',
+      quality: 0,
+      affixes: [],
+      catalyst: 'Prismatic',
+      catalystQuality: 20,
+      corruptedImplicit: {
+        familyId: corrFam.id,
+        tierId: corrTier.id,
+        group: corrFam.group,
+        template: corrTier.template,
+        tags: corrFam.modTags,
+        roll: 50,
+      },
+      corrupted: true,
+    });
+    const corrReloaded = loadEquippedItemIntoWorkbench(corrRing, 'poe1', 'Ring 1', rubyBase);
+    const corrResaved = buildCraftedRareItem({
+      game: 'poe1',
+      baseName: 'Ruby Ring',
+      baseEntry: rubyBase,
+      slot: 'Ring 1',
+      quality: 0,
+      affixes: [],
+      catalyst: corrReloaded.catalyst,
+      catalystQuality: corrReloaded.catalystQuality,
+      corruptedImplicit: corrReloaded.corruptedImplicit,
+      corrupted: true,
+    });
+    expect(corrResaved.implicits).toEqual(corrRing.implicits);
+
+    // 8. Darkness Enthroned (2 abyssal sockets) & Kaom's Heart (Has no Sockets -> 0)
+    expect(
+      getPoe1MaxSocketCount('Belt', 'Stygian Vise', data.getBaseItemStats('Stygian Vise', 0, 'poe1'), {
+        name: 'Darkness Enthroned',
+        implicits: ['Has 2 Abyssal Sockets'],
+        explicits: [],
+      }),
+    ).toBe(2);
+    expect(
+      getPoe1MaxSocketCount('Body Armour', 'Glorious Plate', data.getBaseItemStats('Glorious Plate', 0, 'poe1'), {
+        name: "Kaom's Heart",
+        implicits: [],
+        explicits: ['Has no Sockets', '+1000 to maximum Life'],
+      }),
+    ).toBe(0);
 
     // 5. PoE 1 Eldritch Implicits (Searing Exarch + Eater of Worlds) emit headers & are mutually exclusive with corrupted/synth
     const eldritchBoots = buildCraftedRareItem({

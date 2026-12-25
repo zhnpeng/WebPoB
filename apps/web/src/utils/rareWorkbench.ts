@@ -203,7 +203,12 @@ export function getPoe1MaxSocketCount(
   slot: WorkbenchSlotId,
   baseName?: string,
   baseEntry?: BaseItemStatsEntry,
+  item?: Pick<Item, 'name' | 'implicits' | 'explicits'>,
 ): number {
+  const modText = [...(item?.implicits ?? []), ...(item?.explicits ?? [])].join('\n');
+  if (/\bHas no Sockets\b/i.test(modText)) return 0;
+  const abyssMatch = modText.match(/\bHas (\d+) Abyssal Sockets?\b/i);
+  if (abyssMatch) return Math.min(6, Number(abyssMatch[1]));
   if (isJewelWorkbenchSlot(slot) || slot.startsWith('Flask ') || slot.startsWith('Charm ') || slot.startsWith('Graft ')) {
     return 0;
   }
@@ -212,10 +217,10 @@ export function getPoe1MaxSocketCount(
   }
   if (slot === 'Amulet') return 0;
   if (slot === 'Ring 1' || slot === 'Ring 2' || slot === 'Ring 3') {
-    return /Unset Ring/i.test(baseName ?? '') || /Has 1 Socket/i.test(baseEntry?.implicit ?? '') ? 1 : 0;
+    return /Unset Ring/i.test(baseName ?? '') || /Has 1 Socket/i.test(baseEntry?.implicit ?? '') || /\bHas 1 Socket\b/i.test(modText) ? 1 : 0;
   }
   if (slot === 'Belt') {
-    if (/Darkness Enthroned/i.test(baseName ?? '')) return 2;
+    if (/Darkness Enthroned/i.test(item?.name ?? '') || /Darkness Enthroned/i.test(baseName ?? '')) return 2;
     return /Stygian Vise/i.test(baseName ?? '') || /Has \d+ Abyssal Socket/i.test(baseEntry?.implicit ?? '') ? 1 : 0;
   }
   if (baseEntry?.socketLimit !== undefined && baseEntry.socketLimit > 0) {
@@ -329,7 +334,12 @@ export function inferPoe1ImplicitCatalystTags(line: string): string[] {
   const clean = stripModAnnotations(line).trim();
   if (!clean || POE1_UNSCALABLE_IMPLICIT_RE.test(clean)) return [];
   const tags: string[] = [];
-  if (/\bmaximum Life\b|\bLife per second\b|\bLife gained\b|\bLife Regeneration\b/i.test(clean)) tags.push('life');
+  if (
+    (/\bmaximum Life\b/i.test(clean) && !/\b(?:their|enemy'?s|enemies'?|corpse'?s|monster'?s)\s+maximum Life\b/i.test(clean)) ||
+    /\bLife per second\b|\bLife gained\b|\bLife Regeneration\b/i.test(clean)
+  ) {
+    tags.push('life');
+  }
   if (/\bmaximum Mana\b|\bMana Regeneration\b|\bMana gained\b/i.test(clean)) tags.push('mana');
   if (/\bEnergy Shield\b|\bArmour\b|\bEvasion\b|\bGlobal Defences\b|\bPhysical Damage Reduction\b/i.test(clean)) {
     tags.push('defences');
@@ -648,8 +658,8 @@ export function interpolateAffixTemplate(
   const ratio = clamped / 100;
   let replacedRange = false;
   const interpolated = template.replace(
-    /\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g,
-    (_full, minStr: string, maxStr: string) => {
+    /([+-]?)\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g,
+    (_full, sign: string, minStr: string, maxStr: string) => {
       replacedRange = true;
       const min = Number(minStr);
       const max = Number(maxStr);
@@ -661,7 +671,11 @@ export function interpolateAffixTemplate(
       if (catalystScale > 1) {
         val = Math.trunc(val * catalystScale * factor + Math.sign(val) * 1e-9) / factor;
       }
-      return decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
+      if (Object.is(val, -0)) val = 0;
+      const formatted = decimals > 0 ? val.toFixed(decimals).replace(/\.?0+$/, '') : String(val);
+      if (sign === '+') return val < 0 ? formatted : `+${formatted}`;
+      if (sign === '-') return val < 0 ? formatted.slice(1) : val === 0 ? '0' : `-${formatted}`;
+      return formatted;
     },
   );
   if (replacedRange || catalystScale <= 1) return interpolated;
@@ -2361,16 +2375,40 @@ export function loadEquippedItemIntoWorkbench(
     companions: number[],
   ): ActiveCorruptedImplicit => {
     const original = companions.map((i) => stripModAnnotations(item.implicits[i]!)).join('\n');
+    const unwrapped = unwrapWrappedTemplate(match.tier.template);
+    const impTags =
+      match.family.modTags.length > 0
+        ? match.family.modTags
+        : game === 'poe1'
+          ? inferPoe1ImplicitCatalystTags(unwrapped)
+          : [];
+    const impScale =
+      game === 'poe1' && state.catalyst && state.catalystQuality > 0
+        ? getCatalystScaleForTags(impTags, state.catalyst, state.catalystQuality)
+        : 1;
+    let resolvedRoll = clampRollPct(match.roll);
+    let resolvedTemplate = original;
+    if (interpolateAffixTemplate(unwrapped, resolvedRoll, impScale) === original) {
+      resolvedTemplate = match.tier.template;
+    } else if (impScale > 1) {
+      const exactRoll = findExactRoll(unwrapped, original, impScale, resolvedRoll);
+      if (exactRoll !== undefined) {
+        resolvedRoll = exactRoll;
+        resolvedTemplate = match.tier.template;
+      } else if (
+        !/\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/.test(unwrapped) &&
+        interpolateAffixTemplate(unwrapped, 50, impScale) === original
+      ) {
+        resolvedTemplate = match.tier.template;
+      }
+    }
     return {
       familyId: match.family.id,
       group: match.family.group,
       tierId: match.tier.id,
-      template:
-        interpolateAffixTemplate(unwrapWrappedTemplate(match.tier.template), match.roll) === original
-          ? match.tier.template
-          : original,
+      template: resolvedTemplate,
       tags: match.family.modTags,
-      roll: clampRollPct(match.roll),
+      roll: resolvedRoll,
       ilvl: match.tier.ilvl,
     };
   };

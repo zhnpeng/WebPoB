@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { createEmptyBuild, getTreeForGame, hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
-import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
+import { encodeBuildToPobCode, importBuildFromCode, parseItemText } from '@webpob/codec';
 import type { GameId, PassiveNode } from '@webpob/core';
 import {
   anointCandidates,
@@ -273,5 +273,37 @@ describe('official anoint planner contract', () => {
       explicits: ['30% increased Movement Speed'],
     };
     expect(isItemAnointable(ordinaryBoots, 'Boots', 'poe1')).toBe(false);
+  });
+
+  it('never inflates Implicits header count in structured rawText when Rune headers live above Implicits (P1-6)', () => {
+    const corona: CraftedCoreItem = {
+      id: 'corona-amulet',
+      name: 'Crafted Corona Amulet',
+      baseName: 'Corona Amulet',
+      rarity: 'RARE',
+      slotType: 'Amulet',
+      quality: 0,
+      implicits: [
+        'Has 1 Augment Socket (as though it was a Helmet)',
+        '+16% to Armour (Iron Rune)',
+      ],
+      explicits: ['+50 to maximum Life'],
+      rawText: [
+        'Rarity: RARE',
+        'Crafted Corona Amulet',
+        'Corona Amulet',
+        'Sockets: S',
+        'Rune: Iron Rune',
+        'Implicits: 1',
+        'Has 1 Augment Socket (as though it was a Helmet)',
+        '+50 to maximum Life',
+      ].join('\n'),
+    };
+    const anointed = applyAnointToItem(corona, 'Jack of all Trades');
+    expect(anointed.rawText).toContain('Implicits: 2');
+    expect(anointed.rawText).not.toContain('Implicits: 3');
+    const reparsed = parseItemText(anointed.rawText!, 'reparsed', 'poe2')!;
+    expect(reparsed.explicits).toContain('+50 to maximum Life');
+    expect(reparsed.implicits.some((l) => /Allocates Jack of all Trades/i.test(l))).toBe(true);
   });
 });

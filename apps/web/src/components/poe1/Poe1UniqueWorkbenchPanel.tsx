@@ -97,7 +97,7 @@ export function Poe1UniqueWorkbenchPanel({
   const { locale, updateItem } = useWebPobStore();
   const text = (zh: string, en: string, tw: string) => uiText(locale, zh, en, tw);
   const [corruptSearch, setCorruptSearch] = useState('');
-  const [, setRev] = useState(0);
+  const [rev, setRev] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -110,24 +110,28 @@ export function Poe1UniqueWorkbenchPanel({
   }, []);
 
   const baseEntry = getBaseItemStats(item.baseName, 0, 'poe1');
-  const variants = getPoe1UniqueVariantState(item);
+  const variants = useMemo(() => getPoe1UniqueVariantState(item), [item, rev]);
   const { rows, corruptedImplicits } = useMemo(
     () => extractPoe1UniqueRolls(item, slot),
-    [item, slot],
+    [item, slot, rev],
   );
   const showQuality = isPoe1QualityEditableSlot(slot, item.baseName, baseEntry);
   const showCatalyst = isCatalystSlot(slot, 'poe1');
   const showInfluences = isPoe1InfluenceableSlot(slot);
-  const maxSockets = getPoe1MaxSocketCount(slot, item.baseName, baseEntry);
+  const maxSockets = getPoe1MaxSocketCount(slot, item.baseName, baseEntry, item);
   const socketNodes = useMemo(() => parsePoe1Sockets(item.sockets), [item.sockets]);
   const influences = useMemo(() => extractPoe1Influences(item.rawText), [item.rawText]);
   const corruptChoices = useMemo(
     () => getPoe1UniqueCorruptedChoices(item, slot, corruptSearch, locale),
-    [item, slot, corruptSearch, locale],
+    [item, slot, corruptSearch, locale, rev],
   );
   const allCorruptChoices = useMemo(
     () => getPoe1UniqueCorruptedChoices(item, slot, '', locale),
-    [item, slot, locale],
+    [item, slot, locale, rev],
+  );
+  const visibleCorruptIds = useMemo(
+    () => new Set(corruptChoices.map((fam) => fam.id)),
+    [corruptChoices],
   );
   const divineRows = rows.filter((r) => r.roll !== undefined && !r.corruptedImplicit);
 
@@ -371,7 +375,7 @@ export function Poe1UniqueWorkbenchPanel({
                         .filter(
                           (fam) =>
                             fam.id === current?.familyId ||
-                            (corruptChoices.includes(fam) && fam.group !== otherGroup),
+                            (visibleCorruptIds.has(fam.id) && fam.group !== otherGroup),
                         )
                         .map((fam) => (
                           <option key={fam.id} value={fam.id}>

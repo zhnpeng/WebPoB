@@ -510,4 +510,53 @@ describe('PoE 2 exact Traditional base clipboard imports', () => {
     ].join('\n'), 'speed-ring', 'poe2')!;
     expect(speedRing.explicits).toEqual(['12% increased Cast Speed']);
   });
+
+  it('preserves PoE 1 Influence, Eldritch, Synthesised, and Corrupted headers through formatItemToPobText', () => {
+    const shaperText = [
+      'Rarity: RARE',
+      'Brimstone Shell',
+      'Vaal Regalia',
+      'Quality: 20',
+      'Sockets: B-B-B-B-B-B',
+      'Implicits: 0',
+      '+100 to maximum Energy Shield',
+      'Shaper Item',
+      'Elder Item',
+      'Corrupted',
+    ].join('\n');
+    const parsedShaper = parseItemText(shaperText, 'shaper-body', 'poe1')!;
+    const exportedShaper = formatItemToPobText(parsedShaper, 'poe1');
+    expect(exportedShaper).toContain('Shaper Item');
+    expect(exportedShaper).toContain('Elder Item');
+    expect(exportedShaper).toContain('Corrupted');
+
+    const eldritchText = [
+      'Rarity: RARE',
+      'Foe Greaves',
+      'Sorcerer Boots',
+      'Implicits: 2',
+      '8% increased Action Speed',
+      '10% increased Movement Speed',
+      '+30% to Fire Resistance',
+      'Searing Exarch Item',
+      'Eater of Worlds Item',
+    ].join('\n');
+    const parsedEldritch = parseItemText(eldritchText, 'eldritch-boots', 'poe1')!;
+    const exportedEldritch = formatItemToPobText(parsedEldritch, 'poe1');
+    expect(exportedEldritch).toContain('Searing Exarch Item');
+    expect(exportedEldritch).toContain('Eater of Worlds Item');
+
+    const synthText = [
+      'Rarity: UNIQUE',
+      'Circle of Guilt',
+      'Iron Ring',
+      'Implicits: 1',
+      '+15% to Cold Resistance',
+      '+20 to Strength',
+      'Synthesised Item',
+    ].join('\n');
+    const parsedSynth = parseItemText(synthText, 'synth-ring', 'poe1')!;
+    const exportedSynth = formatItemToPobText(parsedSynth, 'poe1');
+    expect(exportedSynth).toContain('Synthesised Item');
+  });
 });
