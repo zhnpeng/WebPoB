@@ -956,6 +956,14 @@ describe('Round 1 crafting & modifier audit regressions', () => {
 
     const ringSynth = query('poe1', 'Ring 1', 'Sapphire Ring', 'synthesised', 'implicit');
     expect(ringSynth.length).toBeGreaterThan(100);
+    // Flasks cannot be Synthesised; Belt Flask Synthesis implicits belong on Belts.
+    expect(query('poe1', 'Flask 1', 'Quicksilver Flask', 'synthesised', 'implicit')).toHaveLength(0);
+    const beltSynth = query('poe1', 'Belt', 'Leather Belt', 'synthesised', 'implicit');
+    expect(beltSynth.map(f => f.group)).toContain('BeltIncreasedFlaskChargesGained');
+    // EnergyShield Synthesis implicits must NOT be trapped on Shield only, and UnwaveringStance must NOT be trapped on Ring only.
+    const bodySynth = query('poe1', 'Body Armour', 'Vaal Regalia', 'synthesised', 'implicit');
+    expect(bodySynth.map(f => f.group)).toEqual(expect.arrayContaining(['LocalEnergyShield', 'LocalEnergyShieldPercent', 'UnwaveringStance']));
+    expect(bodySynth.flatMap(f => f.tiers.map(t => t.id))).not.toContain('SynthesisImplicitGlobalArmourTwoHand3');
 
     // PoE 1 Flasks (including Master663-667), Tinctures, Normal/Abyss/Cluster Jewels
     const quicksilver = query('poe1', 'Flask 1', 'Quicksilver Flask');
@@ -970,6 +978,9 @@ describe('Round 1 crafting & modifier audit regressions', () => {
     expect(crimson.length).toBeGreaterThan(30);
     expect(murderous.length).toBeGreaterThan(30);
     expect(largeCluster.length).toBeGreaterThan(50);
+    // Cluster Jewels cannot roll normal-jewel Delve or Synthesised implicits.
+    expect(query('poe1', 'Jewel' as EquipmentSlotId, 'Large Cluster Jewel', 'delve')).toHaveLength(0);
+    expect(query('poe1', 'Jewel' as EquipmentSlotId, 'Large Cluster Jewel', 'synthesised', 'implicit')).toHaveLength(0);
     // Ensure zero Jewel/Abyss/Cluster/Flask leak onto wearable equipment
     const swordBase = query('poe1', 'Weapon 1', 'Jewelled Foil', 'base').flatMap(f => f.tiers.map(t => t.id));
     expect(swordBase.some(id => /Jewel$|AfflictionNotable|^Flask/.test(id))).toBe(false);

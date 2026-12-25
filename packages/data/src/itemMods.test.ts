@@ -252,8 +252,12 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     for (const [suffix, targetGroup, bloodforgedFaction] of [['Karui', 'weapon', 'karui'], ['Ezomyte', 'armour', 'ezomyte'], ['Maraketh', 'jewellery', 'maraketh'], ['VampireJewellery', 'amulet_belt', 'vampire'], ['VampireJewel', 'jewel', 'vampire']]) {
       expect(marks.find(mark => mark.id === `ConquerorsReforge${suffix}`)).toMatchObject({ targetGroup, bloodforgedFaction });
     }
-    expect(Object.keys(meta.verisiumTransforms ?? {})).toHaveLength(560);
-    for (const targets of Object.values(meta.verisiumTransforms ?? {})) expect(targets).toEqual([...new Set(targets)].sort());
+    expect(Object.keys(meta.verisiumTransforms ?? {})).toHaveLength(559);
+    const knownBases = new Set(Object.keys(readData<CompactBaseItemsPayload>('poe2-bases.json').bases));
+    for (const [src, targets] of Object.entries(meta.verisiumTransforms ?? {})) {
+      expect(targets, src).toEqual([...new Set(targets)].sort());
+      for (const target of targets) expect(knownBases.has(target), `${src} -> ${target}`).toBe(true);
+    }
     expect(meta.verisiumTransforms?.['Aberrant Sledge']).toEqual(['Runemastered Aberrant Sledge']);
     expect(meta.verisiumTransforms?.['Sanctuary Sword']).toEqual(['Runeforged Sanctuary Sword']);
     expect(meta.verisiumTransforms?.['Shortsword']).toEqual(['Runeforged Shortsword']);

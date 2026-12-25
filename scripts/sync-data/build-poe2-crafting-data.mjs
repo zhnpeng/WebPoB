@@ -1598,8 +1598,15 @@ function enrichLiveCraftMeta(meta, client, pobDataDir) {
   }
   if (meta.marks.length !== 18) throw new Error(`Expected 18 Conqueror marks, found ${meta.marks.length}`);
   const transforms = new LuaParser(fs.readFileSync(path.join(pobDataDir, 'VerisiumCrafts.lua'), 'utf8')).parseReturnTable();
-  meta.verisiumTransforms = Object.fromEntries(Object.entries(transforms.map).map(([name, table]) =>
-    [name, [...new Set(table.arr.map(target => target.map.name))].sort()]));
+  const knownBases = new Set(Object.keys(JSON.parse(fs.readFileSync(path.join(OUT_DIR, 'poe2-bases.json'), 'utf8')).bases ?? {}));
+  meta.verisiumTransforms = Object.fromEntries(
+    Object.entries(transforms.map)
+      .map(([name, table]) => [
+        name,
+        [...new Set(table.arr.map(target => target.map.name).filter(target => knownBases.has(target)))].sort(),
+      ])
+      .filter(([, targets]) => targets.length > 0),
+  );
 }
 
 /* ========================= Main Execution ========================= */

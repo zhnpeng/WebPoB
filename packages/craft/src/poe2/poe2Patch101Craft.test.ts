@@ -299,3 +299,16 @@ it('falls back to registered base itemClass when state.itemClass is omitted on G
   const desReport = computePoolProbabilities(sword, ctx, { pool: 'desecrated', requiredDesecrationTag: 'kurgal_mod', ignoreSlotCapacity: true });
   expect(desReport.prefixGroups.length + desReport.suffixGroups.length).toBeGreaterThan(0);
 });
+
+it('rejects conflicting Omens in the same exclusiveGroup when passed directly to validateCraftAction', () => {
+  const ring = rare('Gold Ring');
+  const res = applyCraftAction(
+    ring,
+    { kind: 'currency', id: 'DivineOrb' },
+    ['OmenoftheBlessed', 'OmenofSanctification'],
+    ctx,
+    () => 0,
+  );
+  expect(res.ok).toBe(false);
+  expect(res.validation.reasonCode).toBe('conflicting_omens');
+});

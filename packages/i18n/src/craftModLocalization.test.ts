@@ -546,6 +546,18 @@ describe('equipment crafting descriptions across PoE 1 and PoE 2', () => {
     expect(normalizeStatLineToEn('装填速度提高 (10-20)%')).toBe('15% increased Reload Speed');
   });
 
+  it('distinguishes Eternal Suffering and Misery Everlasting cluster notables across zh-CN and zh-TW round-trips', () => {
+    for (const [en, cn, tw] of [
+      ['1 Added Passive Skill is Eternal Suffering', '其中 1 个增加的天赋为 永恒苦难', '其中 1 個增加的天賦為 永恆磨難'],
+      ['1 Added Passive Skill is Misery Everlasting', '其中 1 个增加的天赋为 苦痛永存', '其中 1 個增加的天賦為 永恆苦難'],
+    ] as const) {
+      expect(localizeStatLine(en, 'zh-CN', 'poe1')).toBe(cn);
+      expect(localizeStatLine(en, 'zh-TW', 'poe1')).toBe(tw);
+      expect(normalizeStatLineToEn(cn, 'poe1')).toBe(en);
+      expect(normalizeStatLineToEn(tw, 'poe1')).toBe(en);
+    }
+  });
+
   for (const [pool, lines] of Object.entries(craftingPools)) {
     describe(pool, () => {
       it.each(lines)('%s', line => {

@@ -1961,29 +1961,50 @@ const ITEM_ENTITY_NAMES: ReadonlyArray<readonly [string, string, string?]> = [
   ["Massive Ring", "巨大环形"],
 ];
 const POE1_CLUSTER_NOTABLE_BY_EN = new Map<string, readonly [string, string, string]>();
+const POE1_CLUSTER_NOTABLE_BY_CN_EXACT = new Map<string, string>();
+const POE1_CLUSTER_NOTABLE_BY_TW_EXACT = new Map<string, string>();
 const POE1_CLUSTER_NOTABLE_BY_ZH = new Map<string, string>();
 for (const entry of POE1_CLUSTER_NOTABLE_NAMES) {
   POE1_CLUSTER_NOTABLE_BY_EN.set(entry[0].toLowerCase(), entry);
+  POE1_CLUSTER_NOTABLE_BY_CN_EXACT.set(entry[1].toLowerCase(), entry[0]);
+  POE1_CLUSTER_NOTABLE_BY_TW_EXACT.set(entry[2].toLowerCase(), entry[0]);
   POE1_CLUSTER_NOTABLE_BY_ZH.set(toSimplifiedZh(entry[1]).toLowerCase(), entry[0]);
-  POE1_CLUSTER_NOTABLE_BY_ZH.set(toSimplifiedZh(entry[2]).toLowerCase(), entry[0]);
+}
+for (const entry of POE1_CLUSTER_NOTABLE_NAMES) {
+  const simplifiedTw = toSimplifiedZh(entry[2]).toLowerCase();
+  if (!POE1_CLUSTER_NOTABLE_BY_ZH.has(simplifiedTw)) {
+    POE1_CLUSTER_NOTABLE_BY_ZH.set(simplifiedTw, entry[0]);
+  }
 }
 
-function translateItemName(line: string, toEnglish: boolean, locale: Locale = 'zh-CN', knownOnly = false): string | undefined {
+function translateItemName(line: string, toEnglish: boolean, locale: Locale = 'zh-CN', knownOnly = false, rawLine?: string): string | undefined {
   for (const [en, zh] of ITEM_NAMED_TEMPLATES) {
     const prefix = toEnglish ? zh : en;
     const prefixPattern = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*'), 'i');
     const prefixMatch = line.match(prefixPattern);
     if (!prefixMatch) continue;
     let name = line.slice(prefixMatch[0].length).trim();
+    const rawPrefixMatch = rawLine?.match(new RegExp('^' + toTraditionalZh(prefix).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*'), 'i'))
+      ?? rawLine?.match(prefixPattern);
+    let rawName = rawPrefixMatch && rawLine ? rawLine.slice(rawPrefixMatch[0].length).trim() : name;
     const level = name.match(toEnglish ? /^等级 (\d+) (.+)$/ : /^Level (\d+) (.+)$/i);
-    if (level) name = level[2]!;
+    if (level) {
+      name = level[2]!;
+      const rawLevel = rawName.match(toEnglish ? /^[等][级級] (\d+) (.+)$/ : /^Level (\d+) (.+)$/i);
+      if (rawLevel) rawName = rawLevel[2]!;
+    }
     const pair = ITEM_ENTITY_NAMES.find(pair => toEnglish
       ? [pair[1], pair[2]].some(localized => localized && toSimplifiedZh(localized).toLowerCase() === name.toLowerCase())
       : pair[0].toLowerCase() === name.toLowerCase())
       ?? (en === '1 Added Passive Skill is '
         ? (toEnglish
           ? (() => {
-              const found = POE1_CLUSTER_NOTABLE_BY_ZH.get(toSimplifiedZh(name).toLowerCase());
+              const rawLower = rawName.toLowerCase();
+              const isTradInput = Boolean(rawLine && rawLine !== toSimplifiedZh(rawLine));
+              const found = (isTradInput
+                ? POE1_CLUSTER_NOTABLE_BY_TW_EXACT.get(rawLower) ?? POE1_CLUSTER_NOTABLE_BY_CN_EXACT.get(rawLower)
+                : POE1_CLUSTER_NOTABLE_BY_CN_EXACT.get(rawLower) ?? POE1_CLUSTER_NOTABLE_BY_TW_EXACT.get(rawLower))
+                ?? POE1_CLUSTER_NOTABLE_BY_ZH.get(toSimplifiedZh(name).toLowerCase());
               return found ? POE1_CLUSTER_NOTABLE_BY_EN.get(found.toLowerCase()) : undefined;
             })()
           : POE1_CLUSTER_NOTABLE_BY_EN.get(name.toLowerCase()))
@@ -6573,7 +6594,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
       `Allocates ${resolved} if you have the matching modifier on Forbidden ${partner}`,
     );
   }
-  const namedItem = translateItemName(normalized, true);
+  const namedItem = translateItemName(normalized, true, 'zh-CN', false, cleaned);
   if (namedItem) return wrapBonded(namedItem);
   // Strip local-item prefixes like "该装备的护甲提高 85%" / "该武器附加 12 - 24 点物理伤害"
   const withoutLocalPrefix = normalized.replace(/^(?:该|此)(?:装备|物品|武器)的?\s*/, '').trim();

@@ -564,6 +564,32 @@ export function validateCraftAction(
   activeOmenIds: readonly string[],
   ctx: CraftDataContext,
 ): CraftValidationResult {
+  const result = validateCraftActionCore(state, action, activeOmenIds, ctx);
+  if (result.valid && result.consumedOmenIds.length > 1) {
+    const seenGroups = new Set<string>();
+    for (const omenId of result.consumedOmenIds) {
+      const group = ctx.meta.omens.find((o) => o.id === omenId)?.exclusiveGroup;
+      if (!group) continue;
+      if (seenGroups.has(group)) {
+        return failValidation(
+          'conflicting_omens',
+          'Conflicting Omens in the same exclusive group cannot be applied together.',
+          '同一互斥组的预兆无法同时生效。',
+          '同一互斥組的預兆無法同時生效。',
+        );
+      }
+      seenGroups.add(group);
+    }
+  }
+  return result;
+}
+
+function validateCraftActionCore(
+  state: CraftingItemState,
+  action: CraftActionPayload,
+  activeOmenIds: readonly string[],
+  ctx: CraftDataContext,
+): CraftValidationResult {
   const isReveal = action.kind === 'reveal' || action.kind === 'reroll_reveal' || action.kind === 'pick_reveal';
   if (state.destroyed) return failValidation('destroyed', 'Destroyed items cannot be modified.', '已摧毁的物品无法修改。', '已摧毀的物品無法修改。');
   const valid = { valid: true, consumedOmenIds: [] };

@@ -176,34 +176,38 @@ function evaluateDomainWeights(
 }
 
 function inferPoe1SynthesisSlots(id: string, template: string): string[] {
-  if (/Jewel/i.test(id)) return ['jewel', 'strjewel', 'dexjewel', 'intjewel', 'abyss_jewel'];
-  if (/Flask/i.test(id) && !/Ring/i.test(id)) return ['flask', 'life_flask', 'mana_flask', 'utility_flask'];
+  if (/Jewel/i.test(id)) return ['strjewel', 'dexjewel', 'intjewel', 'abyss_jewel'];
+  if (/^SynthesisImplicit(?:Flask|ReducedFlask|GlobalFlask|Remove\w+OnFlaskUse)/i.test(id)) return ['belt'];
+  const slotId = id.replace(
+    /EnergyShield|ArcticArmour|GlobalArmour|Unwavering|Triggering|Suffering|Offering|Wandering|Enduring|During/gi,
+    '',
+  );
   const slots = new Set<string>();
-  if (/Trinket/i.test(id)) for (const s of POE1_ALL_JEWELLERY) slots.add(s);
-  if (/Ring/i.test(id) && !/Triggering|Suffering|Offering|Wandering|Enduring|During/i.test(id)) slots.add('ring');
-  if (/Amulet/i.test(id)) slots.add('amulet');
-  if (/Belt/i.test(id)) slots.add('belt');
-  if (/Quiver/i.test(id)) slots.add('quiver');
-  if (/Shield/i.test(id)) slots.add('shield');
-  if (/Boots/i.test(id)) slots.add('boots');
-  if (/Gloves/i.test(id)) slots.add('gloves');
-  if (/Helmet/i.test(id)) slots.add('helmet');
-  if (/Body/i.test(id)) slots.add('body_armour');
-  if (/Armour/i.test(id) && !/Body|Helmet|Gloves|Boots|Shield/i.test(id)) {
+  if (/Trinket/i.test(slotId)) for (const s of POE1_ALL_JEWELLERY) slots.add(s);
+  if (/Ring/i.test(slotId)) slots.add('ring');
+  if (/Amulet/i.test(slotId)) slots.add('amulet');
+  if (/Belt/i.test(slotId)) slots.add('belt');
+  if (/Quiver/i.test(slotId)) slots.add('quiver');
+  if (/Shield/i.test(slotId)) slots.add('shield');
+  if (/Boots/i.test(slotId)) slots.add('boots');
+  if (/Gloves/i.test(slotId)) slots.add('gloves');
+  if (/Helmet/i.test(slotId)) slots.add('helmet');
+  if (/Body/i.test(slotId)) slots.add('body_armour');
+  if (/Armour/i.test(slotId) && !/Body|Helmet|Gloves|Boots|Shield|TwoHand|OneHand/i.test(slotId)) {
     for (const s of POE1_ALL_ARMOUR) slots.add(s);
   }
-  if (/TwoHand/i.test(id)) for (const s of POE1_TWO_HAND_WEAPONS) slots.add(s);
-  if (/OneHand/i.test(id)) for (const s of POE1_ONE_HAND_WEAPONS) slots.add(s);
-  if (/Bow/i.test(id)) slots.add('bow');
-  if (/Wand/i.test(id)) slots.add('wand');
-  if (/Staff/i.test(id)) { slots.add('staff'); slots.add('warstaff'); }
-  if (/Sceptre/i.test(id)) slots.add('sceptre');
-  if (/Dagger/i.test(id)) { slots.add('dagger'); slots.add('rune_dagger'); }
-  if (/Claw/i.test(id)) slots.add('claw');
-  if (/Sword/i.test(id)) { slots.add('sword'); slots.add('one_hand_sword'); slots.add('two_hand_sword'); }
-  if (/Axe/i.test(id)) { slots.add('axe'); slots.add('one_hand_axe'); slots.add('two_hand_axe'); }
-  if (/Mace/i.test(id)) { slots.add('mace'); slots.add('one_hand_mace'); slots.add('two_hand_mace'); }
-  if (/Weapon/i.test(id) && !/OneHand|TwoHand/i.test(id)) {
+  if (/TwoHand/i.test(slotId)) for (const s of POE1_TWO_HAND_WEAPONS) slots.add(s);
+  if (/OneHand/i.test(slotId)) for (const s of POE1_ONE_HAND_WEAPONS) slots.add(s);
+  if (/Bow/i.test(slotId)) slots.add('bow');
+  if (/Wand/i.test(slotId)) slots.add('wand');
+  if (/Staff/i.test(slotId)) { slots.add('staff'); slots.add('warstaff'); }
+  if (/Sceptre/i.test(slotId)) slots.add('sceptre');
+  if (/Dagger/i.test(slotId)) { slots.add('dagger'); slots.add('rune_dagger'); }
+  if (/Claw/i.test(slotId)) slots.add('claw');
+  if (/Sword/i.test(slotId)) { slots.add('sword'); slots.add('one_hand_sword'); slots.add('two_hand_sword'); }
+  if (/Axe/i.test(slotId)) { slots.add('axe'); slots.add('one_hand_axe'); slots.add('two_hand_axe'); }
+  if (/Mace/i.test(slotId)) { slots.add('mace'); slots.add('one_hand_mace'); slots.add('two_hand_mace'); }
+  if (/Weapon/i.test(slotId) && !/OneHand|TwoHand/i.test(slotId)) {
     for (const s of POE1_ALL_WEAPONS) slots.add(s);
   }
   if (slots.size) return sorted(slots);
@@ -735,8 +739,10 @@ async function exportGame(game: GameId): Promise<void> {
         for (const { wk, ek } of eqClauses) add(id, mod, 'delve', wk, ek, Number(mod.level ?? 1), ['delve']);
         continue;
       }
-      // Also support Delve jewel mods (abyss_jewel / jewel).
-      const jewelWk = keys.filter((k, i) => vals[i] > 0 && (k === 'jewel' || k === 'abyss_jewel'));
+      // Also support Delve jewel mods (abyss_jewel / base jewels, excluding Cluster Jewels).
+      const jewelWk = keys
+        .filter((k, i) => vals[i] > 0 && (k === 'jewel' || k === 'abyss_jewel'))
+        .flatMap((k) => (k === 'jewel' ? ['strjewel', 'dexjewel', 'intjewel'] : [k]));
       if (jewelWk.length) {
         add(id, mod, 'delve', sorted(jewelWk), [], Number(mod.level ?? 1), ['delve']);
         continue;
