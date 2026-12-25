@@ -595,6 +595,81 @@ function equip(b: Build, slot: EquipmentSlotId, baseName: string, ...explicits: 
 const offence = (b: Build) => calculateBuild(b).offence;
 const parse = (line: string) => parseModLine(line, 'Synthetic', { game: 'poe2' });
 
+describe('PoE 2 Chaos Inoculation threshold bases and breakdowns (#2993)', () => {
+  const pooled = ['+101 to maximum Energy Shield', ...['Stun', 'Ailment'].flatMap(type =>
+    [8, 12].map(pct => `Add ${pct}% of maximum Energy Shield to your ${type} Threshold`))];
+  function thresholds(mods: string[], level = 1) {
+    const b = build('spark');
+    b.classId = 'Sorceress';
+    b.level = level;
+    // Connected Sorceress path used for the level 90 LuaJIT comparison (111 ES).
+    b.tree.allocatedNodeIds = level === 1 ? [56349] : [
+      54447, 44871, 56216, 9485, 60685, 42736, 4203, 49046, 8569, 46034, 41029, 25557, 4059, 10382, 48736, 61403, 56349,
+    ];
+    b.config.customMods = mods.join('\n');
+    const { defence, breakdowns } = calculateBuild(b);
+    const stun = breakdowns.find(row => row.label === 'Stun Threshold')!;
+    const ailment = breakdowns.find(row => row.label === 'Elemental Ailment Threshold')!;
+    expect(stun.total).toBe(defence.stunThreshold);
+    expect(ailment.total).toBe(defence.ailmentThreshold);
+    return { defence, stun, ailment };
+  }
+
+  it('clamps pre-CI Life to one before halving or adding the pooled contribution', () => {
+    const zeroLife = '100% less maximum Life';
+    expect(thresholds([zeroLife]).defence).toMatchObject({ life: 1, stunThreshold: 1, ailmentThreshold: 1 });
+    expect(thresholds(pooled, 90).defence).toMatchObject({
+      life: 1, energyShield: 111, stunThreshold: 1209, ailmentThreshold: 616,
+    });
+    const { defence, stun, ailment } = thresholds([...pooled, zeroLife], 90);
+    expect(defence).toMatchObject({ life: 1, energyShield: 111, stunThreshold: 23, ailmentThreshold: 23 });
+    for (const row of [stun, ailment]) {
+      expect(row.formulaSteps?.map(s => s.value)).toEqual(['1', '22', '1', '1', '23']);
+    }
+  });
+
+  it('attributes both ES percentages and floors their combined contribution once', () => {
+    const { stun, ailment } = thresholds(pooled);
+    for (const [row, base, total] of [[stun, 65, 85], [ailment, 33, 53]] as const) {
+      expect(row).toMatchObject({ section: 'def_ailments_stun', total });
+      expect(row.sources).toMatchObject([
+        { source: 'Base (Life)', value: base },
+        { source: 'Custom Modifiers', value: '8%' }, { source: 'Custom Modifiers', value: '12%' },
+        { source: 'Base (Energy Shield)', value: 20 },
+      ]);
+      expect(row.formulaSteps).toMatchObject([
+        { id: 'base', value: String(base) }, { id: 'pool', op: '+', label: 'Maximum Energy Shield ⌊101 × 20%⌋', value: '20' },
+        { id: 'inc', op: '×', value: '1' }, { id: 'more', op: '×', value: '1' }, { id: 'total', op: '=', value: String(total) },
+      ]);
+      expect([row, ...row.formulaSteps!].every(s => s.labelZh && s.labelZhTw)).toBe(true);
+    }
+  });
+
+  it('starts from scaled Life before CI and rounds half Life up before applying increases', () => {
+    const { stun, ailment } = thresholds(['+100 to maximum Life', '50% increased maximum Life',
+      '+1000 to maximum Energy Shield', 'Add 20% of maximum Energy Shield to your Ailment Threshold',
+      '100% increased Ailment Threshold']);
+    expect(stun.formulaSteps?.[0]).toMatchObject({ label: 'Life before Chaos Inoculation', value: '251' });
+    expect(stun.total).toBe(251);
+    expect(ailment).toMatchObject({ base: 326, incPct: 100, total: 652 });
+    expect(ailment.formulaSteps?.map(s => s.value)).toEqual(['126', '200', '2', '1', '652']);
+  });
+
+  it('substitutes Mana only for pooled modifiers and retains flat, PercentStat, INC and MORE sources', () => {
+    const { stun, ailment } = thresholds([...pooled, 'Indomitable Will', '+7 to Stun and Ailment Threshold',
+      'Gain additional Stun Threshold equal to 10% of maximum Energy Shield',
+      'Gain additional Ailment Threshold equal to 10% of maximum Energy Shield',
+      '20% increased Stun and Ailment Threshold', '50% more Stun Threshold', '50% more Ailment Threshold']);
+    for (const [row, initial, total] of [[stun, 65, 173], [ailment, 33, 115]] as const) {
+      expect(row.sources.map(s => s.value)).toEqual(expect.arrayContaining([7, 11, '8%', '12%', 20, 50]));
+      expect(row.sources).toContainEqual({ source: 'Base (Mana)', type: 'BASE', value: 13 });
+      expect(row.formulaSteps?.find(s => s.id === 'pool')?.label).toBe('Maximum Mana ⌊67 × 20%⌋');
+      expect(row.formulaSteps?.map(s => s.value)).toEqual([String(initial), '18', '13', '1.2', '1.5', String(total)]);
+      expect(row).toMatchObject({ base: initial + 31, incPct: 20, moreMultiplier: 1.5, total });
+    }
+  });
+});
+
 describe('PoE 2 hit and cost rules', () => {
   it('keeps Engage local, disables Parry globally and lets Pin independently prevent evasion', () => {
     const b = build('swordslash');

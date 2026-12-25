@@ -38,6 +38,19 @@ import { calcActionSpeedMod, injectAttributeScaling, resolveGemLevelEntry } from
 
 type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
 
+// Capture evaluated sources here so PercentStat and conditional modifiers in the
+// breakdown use the same resource values and conditions as the final thresholds.
+function evaluateThreshold(db: ModDB, name: 'StunThreshold' | 'AilmentThreshold', pool: number,
+  initial: number, { extraEs = 0, fromArmour = 0, extraInc = 0 } = {}) {
+  const stat = db.calcStat(name);
+  const poolPct = db.calcStat(name + 'FromEnergyShield');
+  const pooled = Math.floor(pool * poolPct.base / 100);
+  const base = initial + extraEs + pooled + stat.base + fromArmour;
+  const incPct = stat.incPct + extraInc;
+  const total = Math.round(Math.max(0, base * Math.max(0, 1 + incPct / 100) * stat.moreMultiplier));
+  return { initial, extraEs, fromArmour, extraInc, stat, poolPct, pooled, base, incPct, total };
+}
+
 export interface CalcDefenceResult {
   guardSkillName?: string;
   defence: Omit<CalcDefenceOutput, 'charmEmpowerments'> & Partial<RechargeOutput> & {
@@ -77,6 +90,15 @@ export interface CalcDefenceResult {
   referenceArmourDrPct: number;
   dotPools: Record<DefenceDamageType, number>;
   poe2Guard?: Poe2GuardResult;
+  thresholds?: {
+    ci: boolean;
+    life: number;
+    stunBasedOn: 'Life' | 'Energy Shield' | 'Mana';
+    pool: number;
+    usesMana: boolean;
+    stun: ReturnType<typeof evaluateThreshold>;
+    ailment: ReturnType<typeof evaluateThreshold>;
+  };
 }
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
@@ -838,8 +860,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       }
     }
   }
-  const preCiLife = Math.round((lifeEval.base * (1 + lifeEval.incPct / 100) * lifeEval.moreMultiplier +
-    poe2LifeTotalExtra) * (1 - totalLifeConvPct / 100));
+  const preCiLife = Math.max(1, Math.round((lifeEval.base * (1 + lifeEval.incPct / 100) * lifeEval.moreMultiplier +
+    poe2LifeTotalExtra) * (1 - totalLifeConvPct / 100)));
   const life = lifeOverriddenOne
     ? 1
     : totalLifeConvPct > 0 && lifeEval.total > 1
@@ -2157,49 +2179,35 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     defence.energyShield = postUniqueRes.energyBlade.postBladeEs;
     db.setStat('EnergyShield', postUniqueRes.energyBlade.postBladeEs);
   }
+  let thresholds: CalcDefenceResult['thresholds'];
   if (build.game === 'poe2') {
     const finalEs = defence.energyShield;
-    let stunThresholdBase = 0;
+    const thresholdLife = isCiFinal ? preCiLife : life;
+    let stunBasedOn: 'Life' | 'Energy Shield' | 'Mana' = 'Life';
+    let stunThresholdBase = thresholdLife;
     if (db.flag('StunThresholdBasedOnEnergyShieldInsteadOfLife')) {
+      stunBasedOn = 'Energy Shield';
       const pct = db.sum('BASE', 'StunThresholdEnergyShieldPercent') || 100;
       stunThresholdBase = finalEs * (pct / 100);
     } else if (db.flag('StunThresholdBasedOnManaInsteadOfLife')) {
+      stunBasedOn = 'Mana';
       const pct = db.sum('BASE', 'StunThresholdManaPercent') || 100;
       stunThresholdBase = mana * (pct / 100);
-    } else if (isCiFinal) {
-      stunThresholdBase = preCiLife;
-    } else {
-      stunThresholdBase = life;
-    }
-    if (db.flag('AddESToStunThreshold')) {
-      stunThresholdBase += finalEs * db.sum('BASE', 'ESToStunThresholdPercent') / 100;
     }
     // Sum the percentages first. Only these additions use Mana with Indomitable Will.
-    const pool = db.flag(['IndomitableWill', 'EsThresholdUsesManaInstead']) ? mana : finalEs;
-    stunThresholdBase += Math.floor(pool * db.sum('BASE', 'StunThresholdFromEnergyShield') / 100);
-    const stunThresholdFromArmour =
-      armour * Math.max(0, db.sum('BASE', 'StunThresholdFromArmourPct')) / 100;
-    const stunThresholdVal = Math.round(
-      Math.max(
-        0,
-        (stunThresholdBase + db.sum('BASE', 'StunThreshold') + stunThresholdFromArmour) *
-          Math.max(0, 1 + db.sum('INC', 'StunThreshold') / 100) *
-          db.more('StunThreshold'),
-      ),
-    );
+    const usesMana = db.flag(['IndomitableWill', 'EsThresholdUsesManaInstead']);
+    const pool = usesMana ? mana : finalEs;
+    const stun = evaluateThreshold(db, 'StunThreshold', pool, stunThresholdBase, {
+      extraEs: db.flag('AddESToStunThreshold') ? finalEs * db.sum('BASE', 'ESToStunThresholdPercent') / 100 : 0,
+      fromArmour: armour * Math.max(0, db.sum('BASE', 'StunThresholdFromArmourPct')) / 100,
+    });
     // Upstream PoB2 Misc.lua:103 (`PlayerAilmentThresholdLifeFactor = 0.5`) & CalcSetup.lua:73:
     // base Ailment / Freeze threshold is 50% of Maximum Life (rounded up via PercentStat).
-    const ailmentThresholdBase = Math.ceil((isCiFinal ? preCiLife : life) * 0.5) +
-      Math.floor(pool * db.sum('BASE', 'AilmentThresholdFromEnergyShield') / 100);
     const chaosResAilmentInc = db.flag('AilmentThresholdIncreasedByUncappedChaosRes') ? chaosRaw : 0;
-    const ailmentThresholdVal = Math.round(
-      Math.max(
-        0,
-        (ailmentThresholdBase + db.sum('BASE', 'AilmentThreshold')) *
-          Math.max(0, 1 + (db.sum('INC', 'AilmentThreshold') + chaosResAilmentInc) / 100) *
-          db.more('AilmentThreshold'),
-      ),
-    );
+    const ailment = evaluateThreshold(db, 'AilmentThreshold', pool, Math.ceil(thresholdLife * 0.5),
+      { extraInc: chaosResAilmentInc });
+    thresholds = { ci: isCiFinal, life: thresholdLife, stunBasedOn, pool, usesMana, stun, ailment };
+    const ailmentThresholdBase = ailment.initial + ailment.pooled;
     const freezeThresholdVal = Math.round(
       Math.max(
         0,
@@ -2211,11 +2219,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           db.more(['AilmentThreshold', 'FreezeThreshold']),
       ),
     );
-    defence.stunThreshold = stunThresholdVal;
-    defence.ailmentThreshold = ailmentThresholdVal;
+    defence.stunThreshold = stun.total;
+    defence.ailmentThreshold = ailment.total;
     defence.freezeThreshold = freezeThresholdVal;
-    db.setStat('StunThreshold', stunThresholdVal);
-    db.setStat('AilmentThreshold', ailmentThresholdVal);
+    db.setStat('StunThreshold', stun.total);
+    db.setStat('AilmentThreshold', ailment.total);
     db.setStat('FreezeThreshold', freezeThresholdVal);
   }
   db.setStat('Ward', ward);
@@ -3600,6 +3608,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     moveSpeedEval,
     momPct,
     lifeRecoveryRateMod,
+    thresholds,
     ...(poe2Guard ? { poe2Guard } : {}),
   };
 }

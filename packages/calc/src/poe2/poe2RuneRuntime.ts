@@ -10,6 +10,7 @@ import {
 } from '@webpob/core';
 import { getBaseItemStats, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
+import { genericShieldRuneKey, resolveShieldRuneKey } from './poe2RuneSlots.js';
 import { scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import { mkMod, stripPobTags } from '../timelessRuntimeHelpers.js';
 export type Poe2RuneSlotCategory = 'weapon' | 'caster' | 'sceptre' | 'armour';
@@ -19,17 +20,24 @@ export function refreshPoe2ItemRunesFromDataset(
   item: Item,
   dataset: import('@webpob/core').Poe2RunesDataset | null | undefined,
 ): Item {
-  if (!dataset?.runes || !item.rawText || !/\{rune\}/i.test(item.rawText)) return item;
-  const names = [...item.rawText.matchAll(/^\s*Rune\s*[:：]\s*(.+?)\s*$/gim)]
-    .map(m => resolvePoe2RuneNameToEn(m[1]!.trim())).filter(n => n && !/^none$/i.test(n));
+  if (!dataset?.runes) return item;
+  const rawText = item.rawText && /\{rune\}/i.test(item.rawText) ? item.rawText : undefined;
+  // Directly loaded Shield variants may have only structured runes and tagged implicits.
+  if (!rawText && (!item.implicits.some(line => /\{rune\}/i.test(line)) ||
+    extractImpersonatedRuneSlotKey(item) !== 'shield')) return item;
+  const names = extractRawRuneNames(item);
   const known = new Set(Object.keys(dataset.runes).map(n => n.toLowerCase()));
   if (!names.length || !names.every(n => known.has(n.toLowerCase()))) return item;
+  if (!rawText) {
+    const implicits = item.implicits.filter(line => !/\{rune\}/i.test(line));
+    return { ...item, implicits, __poe2RunesRefreshed: true } as Item;
+  }
   const clean = (line: string) => normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim()).toLowerCase();
   const groups: string[] = [];
   const retained: string[] = [];
   let pending = '';
   const dangling = /\b(?:for|per|between|while|among|with|from|into|of|to|an|or|and|is|are|as|than|their|your|if|when|until|without|containing)$/i;
-  for (const line of item.rawText.split(/\r?\n/)) {
+  for (const line of rawText.split(/\r?\n/)) {
     const tagged = /\{rune\}/i.test(line);
     const body = line.replace(/\{[^}]*\}/g, '').trim();
     if (pending && body && (tagged || !/^\w+\s*:/.test(body)) && (dangling.test(pending) || /^[a-z]/.test(body))) {
@@ -543,8 +551,8 @@ export function hasBakedRuneImplicits(
 
   const slotCategory = classifyPoe2RuneSlotCategory(slot ?? 'Body Armour', item);
   const dsMap = buildCaseInsensitiveRuneMap(datasetRunes);
-  const candidateKeys = resolveDatasetRuneCandidateKeys(slot ?? 'Body Armour', item, slotCategory);
-  const extraSoulCoreKeys = extractExtraSoulCoreSlotKeys(item);
+  const candidateKeys = resolveDatasetRuneCandidateKeys(slot ?? 'Body Armour', item, slotCategory, datasetRunes?.runes);
+  const extraSoulCoreKeys = extractExtraSoulCoreSlotKeys(item, datasetRunes?.runes);
   const implicitTemplates = new Set(item.implicits.map(normalizeRuneStatTemplate));
 
   for (const rawRuneName of runesFound) {
@@ -596,26 +604,6 @@ export function extractRawRuneNames(item: Item): string[] {
     if (canonical && !/^none$/i.test(canonical)) out.push(canonical);
   }
   return out;
-}
-
-/** Shield tags take precedence over names and defences, including Ward-only bases. */
-function resolveShieldRuneKey(
-  baseName: string,
-  craftTags: readonly string[] | undefined,
-  armour: { armour?: number; evasion?: number; energyShield?: number } | undefined,
-): string {
-  if (craftTags?.includes('dex_shield') || craftTags?.includes('buckler')) return 'buckler';
-  if (craftTags?.includes('str_dex_shield')) return 'targe';
-  if (craftTags?.includes('str_int_shield')) return 'crest shield';
-  if (craftTags?.includes('str_shield')) return 'tower shield';
-  if (/\bbuckler\b/i.test(baseName)) return 'buckler';
-  if (/\btarge\b/i.test(baseName)) return 'targe';
-  if (/\bcrest\s+shield\b/i.test(baseName)) return 'crest shield';
-  if (/\btower\s+shield\b/i.test(baseName)) return 'tower shield';
-  if (armour?.evasion && !armour.armour && !armour.energyShield) return 'buckler';
-  if (armour?.armour && armour.evasion) return 'targe';
-  if (armour?.armour && armour.energyShield) return 'crest shield';
-  return 'tower shield';
 }
 
 function extractImpersonatedRuneSlotKey(item: Item): string | null {
@@ -722,7 +710,7 @@ export function classifyPoe2RuneSlotCategory(
   return 'armour';
 }
 
-function extractExtraSoulCoreSlotKeys(item: Item): string[] {
+function extractExtraSoulCoreSlotKeys(item: Item, runes?: Record<string, unknown>): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of [...item.implicits, ...item.explicits]) {
@@ -731,7 +719,8 @@ function extractExtraSoulCoreSlotKeys(item: Item): string[] {
       /^This item gains bonuses from Socketed Soul Cores as though it (?:was|were) also (?:a |an )?(.+)$/i,
     );
     if (!m) continue;
-    const key = m[1]!.trim().toLowerCase();
+    const slot = m[1]!.trim().toLowerCase();
+    const key = slot === 'shield' ? genericShieldRuneKey(runes) : slot;
     if (key && !seen.has(key)) {
       seen.add(key);
       out.push(key);
@@ -866,6 +855,7 @@ function resolveDatasetRuneCandidateKeys(
   slot: EquipmentSlotId | string,
   item: Item,
   slotCategory: Poe2RuneSlotCategory,
+  runes?: Record<string, unknown>,
 ): string[] {
   const keys: string[] = [];
   const baseLower = item.baseName.trim().toLowerCase();
@@ -879,7 +869,7 @@ function resolveDatasetRuneCandidateKeys(
     if (impersonated === 'martial weapon') {
       return ['weapon'];
     }
-    if (impersonated === 'shield') return ['shield', 'armour'];
+    if (impersonated === 'shield') return [genericShieldRuneKey(runes), 'armour'];
     if (['buckler', 'targe', 'crest shield', 'tower shield'].includes(impersonated)) {
       return [...new Set([resolveShieldRuneKey(impersonated, undefined, undefined), 'shield', 'armour'])];
     }
@@ -964,7 +954,7 @@ function collectMatchingDatasetRuneSubEntries(
   let hasBonded = false;
   for (const k of candidateKeys) {
     if (seenKeys.has(k)) continue;
-    const sub = dsEntry.slots[k] ?? (k === 'shield' && candidateKeys[0] === 'shield' ? dsEntry.slots['tower shield'] : undefined);
+    const sub = dsEntry.slots[k];
     if (!sub || seenObjs.has(sub)) continue;
     const subHasLines = Array.isArray(sub.lines) && sub.lines.length > 0;
     const subHasBonded = Array.isArray(sub.bonded) && sub.bonded.length > 0;
@@ -997,7 +987,7 @@ function collectMatchingDatasetRuneSubEntries(
   }
   for (const scKey of extraSoulCoreKeys) {
     if (seenKeys.has(scKey) || candidateKeys.includes(scKey)) continue;
-    const sub = dsEntry.slots[scKey] ?? (scKey === 'shield' ? dsEntry.slots['tower shield'] : undefined);
+    const sub = dsEntry.slots[scKey];
     if (sub && sub.type === 'SoulCore' && !seenObjs.has(sub)) {
       seenKeys.add(scKey);
       seenObjs.add(sub);
@@ -1117,7 +1107,7 @@ export function resolvePoe2ItemLocalRuneLines(
   const slotCategory = classifyPoe2RuneSlotCategory(slot, item);
   const effectMults = getSocketedEffectMultipliers(item);
   const dsMap = buildCaseInsensitiveRuneMap(datasetRunes);
-  const candidateKeys = resolveDatasetRuneCandidateKeys(slot, item, slotCategory);
+  const candidateKeys = resolveDatasetRuneCandidateKeys(slot, item, slotCategory, datasetRunes?.runes);
   // Extra Soul Core slot bonuses (`as though it was also a <Slot>`) are owned exclusively by
   // `localItem.ts` (`applyPoe2SocketedAugmentBonuses`) for both baked and unbaked items, so
   // `resolvePoe2ItemLocalRuneLines` resolves only native/impersonated `candidateKeys`.
@@ -1284,7 +1274,7 @@ export function evaluatePoe2UnbakedSocketedRunes(
         (item.weaponStats.physicalMin > 0 || item.weaponStats.physicalMax > 0),
     );
     const effectMults = getSocketedEffectMultipliers(item);
-    const candidateKeys = resolveDatasetRuneCandidateKeys(slot, item, slotCategory);
+    const candidateKeys = resolveDatasetRuneCandidateKeys(slot, item, slotCategory, options?.datasetRunes?.runes);
     // Extra Soul Core slot bonuses (`as though it was also a <Slot>`) are owned exclusively by
     // `localItem.ts` (`applyPoe2SocketedAugmentBonuses`), preventing double-counting on unbaked items.
     const resolvedRunes = runesFound.map((rawRuneName) => {

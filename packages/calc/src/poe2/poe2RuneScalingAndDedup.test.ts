@@ -53,6 +53,90 @@ describe('upstream #2725 rune scaling and slot classifications', () => {
   });
 });
 
+describe('Darkness Enthroned generic Shield augments (#3019)', () => {
+  const shield = 'This item gains bonuses from Socketed Items as though it was a Shield';
+  const effect = '75% increased effect of Socketed Augment Items';
+  const belt = (name: string): Item => ({
+    ...item('Fine Belt', [name]), name: 'Darkness Enthroned', rarity: 'UNIQUE', slotType: 'Belt',
+    explicits: [shield, effect],
+  });
+  function baked(original: Item, lines: string[]) {
+    return parseItemText([
+      'Rarity: UNIQUE', original.name, original.baseName, 'Rune: ' + original.runes![0],
+      'Implicits: ' + lines.length, ...lines.map(l => '{enchant}{rune}' + l), ...original.explicits,
+    ].join('\n'), original.id, 'poe2')!;
+  }
+  function augmentMods(testBelt: Item) {
+    const build = createSamplePoe2Build();
+    build.ascendancyId = '';
+    build.tree.allocatedNodeIds = [];
+    build.config.customMods = '';
+    build.items = { [testBelt.id]: testBelt };
+    build.equipped = { Belt: testBelt.id };
+    return runCalcSetup(build).db.entriesByPrefix('').flatMap(([, mods]) => mods)
+      .filter(m => m.source.includes(testBelt.name) && !['SocketedItemsEffect', 'IdolsGainBondedModifiers'].includes(m.name))
+      .map(m => [m.name, m.value]);
+  }
+
+  it.each(['Idol of Greust', 'Ancient Rune of Dueling', 'Legacy of Dunkelhalt', 'Legacy of Rondel de Ezo'])(
+    'excludes subtype-only %s from imported, refreshed and unbaked belts', name => {
+      const direct = belt(name);
+      const entry = dataset.runes[name]!;
+      expect(entry.shield).toBeUndefined();
+      const subtype = entry['tower shield'] ?? entry.buckler!;
+      const imported = baked(direct, [...subtype.lines, ...(subtype.bonded ?? []).map(l => 'Bonded: ' + l)]);
+      const refreshed = refreshPoe2ItemRunesFromDataset(imported, dataset);
+      expect(refreshed.implicits).toEqual([]);
+      expect(resolveItemEffectiveStats(imported, 'poe2', { allowBonded: true }).globalImplicits).toEqual([]);
+      for (const testBelt of [direct, imported, refreshed]) {
+        const result = evaluatePoe2UnbakedSocketedRunes([{ item: testBelt, slot: 'Belt' }], 'poe2',
+          { datasetRunes: dataset, allowBonded: true });
+        expect(result.addedStatLines).toEqual([]);
+        expect(result.addedMods).toEqual([]);
+        expect(resolvePoe2ItemLocalRuneLines('Belt', testBelt, dataset, { allowBonded: true })).toEqual([]);
+        expect(augmentMods(testBelt)).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    { name: 'Rune of Vitality', expected: ['Recover 26 Life when you Block'], mods: [['LifeOnBlock', 26]] },
+    { name: 'Soul Core of Ticaba', expected: ['Hits against you have 87% reduced Critical Damage Bonus'],
+      mods: [['CritExtraDamageTaken', -87]] },
+    { name: 'Idol of Silk', expected: ['26% increased Block chance while your Companion is in your Presence',
+      '+5% to maximum Block chance'], mods: [['BlockChance', 26], ['BlockChanceMax', 5]] },
+  ])('scales $name exactly once and ignores stale Parry Range', ({ name, expected, mods }) => {
+    const direct = belt(name);
+    const generic = dataset.runes[name]!.shield!;
+    const raw = [...generic.lines];
+    if (name === 'Idol of Silk') {
+      direct.explicits.push('Idols socketed in this item gain the benefits of their Bonded modifiers');
+      expect(generic.bonded).toEqual(['+3% to maximum Block chance']);
+      raw.push('Bonded: +3% to maximum Block chance', 'Bonded: 30% increased Parry Range');
+    }
+    const imported = baked(direct, raw);
+    const refreshed = refreshPoe2ItemRunesFromDataset(imported, dataset);
+    expect(refreshed.implicits).toEqual([]);
+    expect(resolveItemEffectiveStats(imported, 'poe2').globalImplicits).toEqual(expected);
+    expect(effects(direct, 'Belt')).toEqual(expected);
+    expect(effects(refreshed, 'Belt')).toEqual(expected);
+    for (const testBelt of [direct, imported, refreshed]) expect(augmentMods(testBelt)).toEqual(mods);
+  });
+
+  it('keeps unrelated implicits and valid generic and Armour bonuses alongside a stale subtype line', () => {
+    const mixed = belt('Idol of Greust');
+    mixed.runes = ['Idol of Greust', 'Rune of Vitality', 'Lesser Desert Rune'];
+    mixed.implicits = ['+9 to maximum Mana', '{enchant}{rune}+43% of Armour also applies to Elemental Damage',
+      '{enchant}{rune}Recover 15 Life when you Block', '{enchant}{rune}+10% to Fire Resistance'];
+    expect(resolveItemEffectiveStats(mixed, 'poe2').globalImplicits).toEqual([
+      '+9 to maximum Mana', 'Recover 26 Life when you Block', '+17% to Fire Resistance',
+    ]);
+    const refreshed = refreshPoe2ItemRunesFromDataset(mixed, dataset);
+    expect(refreshed.implicits).toEqual(['+9 to maximum Mana']);
+    expect(effects(refreshed, 'Belt')).toEqual(['Recover 26 Life when you Block', '+17% to Fire Resistance']);
+  });
+});
+
 describe('four shield rune subtypes', () => {
   it.each([false, true])('uses only the Darkness Enthroned Shield bucket (generic key present: %s)', current => {
     const belt = item('Wide Belt', ['Synthetic Rune'], 100);
@@ -63,6 +147,15 @@ describe('four shield rune subtypes', () => {
     const data = { runes: { 'Synthetic Rune': { weapon: bucket(1), caster: bucket(2), targe: bucket(3),
       'tower shield': bucket(4), ...(current ? { shield: bucket(5) } : {}) } } } as Poe2RunesDataset;
     expect(effects(belt, 'Belt', data)).toEqual([current ? '+10 to maximum Life' : '+8 to maximum Life']);
+    registerPoe2RunesData(data);
+    try {
+      belt.implicits = [current ? '{rune}+5 to maximum Life' : '{rune}+4 to maximum Life'];
+      expect(resolveItemEffectiveStats(belt, 'poe2').globalImplicits).toEqual([
+        current ? '+10 to maximum Life' : '+8 to maximum Life',
+      ]);
+    } finally {
+      registerPoe2RunesData(dataset);
+    }
   });
   const shields = [
     ['Plated Buckler', 'buckler'], ['Aureate Targe', 'targe'],

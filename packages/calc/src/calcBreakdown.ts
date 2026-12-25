@@ -132,6 +132,53 @@ function stagedSources(stat: EvaluatedStat): Sources {
       : s.source === 'Campaign Penalty' ? { ...s, source: 'Base' } : s);
 }
 
+function thresholdRows(t: NonNullable<CalcDefenceResult['thresholds']>): StatBreakdownRow[] {
+  const life = t.ci
+    ? ['Life before Chaos Inoculation', '异灵之体前的生命', '異靈之體前的生命'] as const
+    : ['Maximum Life', '生命上限', '生命上限'] as const;
+  const half = ` ⌈${t.life} × 50%⌉`;
+  const stunBase = t.stunBasedOn === 'Energy Shield' ? ['From Energy Shield', '来自能量护盾', '來自能量護盾'] as const
+    : t.stunBasedOn === 'Mana' ? ['From Mana', '来自魔力', '來自魔力'] as const : life;
+  const rows = [
+    ['Stun Threshold', '晕眩门槛', '暈眩門檻', t.stun, t.stunBasedOn, stunBase],
+    ['Elemental Ailment Threshold', '元素异常状态门槛', '元素異常狀態門檻', t.ailment, 'Life',
+      [life[0] + half, life[1] + half, life[2] + half]],
+  ] as const;
+  return rows.map(([label, labelZh, labelZhTw, value, resource, baseLabel]) => {
+    const { initial, stat, poolPct, pooled, extraEs, fromArmour, extraInc, base, incPct, total } = value;
+    const sources: Sources = [{ source: `Base (${resource})`, type: 'BASE', value: initial }, ...stat.sources];
+    const steps = [step('base', baseLabel[0], baseLabel[1], baseLabel[2], initial)];
+    if (stat.base) steps.push(step('flat', 'Flat Modifiers', '固定加成', '固定加成', stat.base, '+'));
+    if (extraEs) {
+      sources.push({ source: 'Base (Energy Shield)', type: 'BASE', value: extraEs });
+      steps.push(step('es', 'Additional Energy Shield', '额外能量护盾加成', '額外能量護盾加成', extraEs, '+'));
+    }
+    if (fromArmour) {
+      sources.push({ source: 'Base (Armour)', type: 'BASE', value: fromArmour });
+      steps.push(step('armour', 'From Armour', '来自护甲', '來自護甲', fromArmour, '+'));
+    }
+    if (poolPct.sources.length) {
+      // Keep the individual percentages visible without summing them as flat threshold points.
+      for (const s of poolPct.sources) {
+        if (s.type === 'BASE') sources.push({ ...s, value: s.value + '%' });
+      }
+      const pool = t.usesMana ? 'Mana' : 'Energy Shield';
+      sources.push({ source: `Base (${pool})`, type: 'BASE', value: pooled });
+      const formula = ` ⌊${t.pool} × ${poolPct.base}%⌋`;
+      steps.push(step('pool', 'Maximum ' + pool + formula, (t.usesMana ? '魔力上限' : '能量护盾上限') + formula,
+        (t.usesMana ? '魔力上限' : '能量護盾上限') + formula, pooled, '+'));
+    }
+    if (extraInc) sources.push({ source: 'Base', type: 'INC', value: extraInc });
+    steps.push(
+      step('inc', 'Increased / Reduced', '提高与降低', '增加與減少', Math.max(0, 1 + incPct / 100), '×'),
+      step('more', 'More / Less', '总增与总降', '更多與更少', stat.moreMultiplier, '×'),
+      resultStep(total),
+    );
+    return { category: 'defence', section: 'def_ailments_stun', unit: '', label, labelZh, labelZhTw,
+      base, incPct, moreMultiplier: stat.moreMultiplier, total, sources, formulaSteps: steps };
+  });
+}
+
 function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefenceResult,
   offence: CalcOffenceOutput, offenceRows: StatBreakdownRow[], defenceRows: StatBreakdownRow[]) {
   const { db, ruleset } = setup;
@@ -436,8 +483,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
     add('def_ailments_stun', name + ' Avoidance (%)', '避免' + zh + '几率 (%)', '避免' + tw + '機率 (%)',
       value ?? 0, '%', contributors, stages);
   }
-  if (d.stunThreshold) add('def_ailments_stun', 'Stun Threshold', '晕眩门槛', '暈眩門檻',
-    d.stunThreshold, '', sources(['StunThreshold']));
+  if (def.thresholds) defenceRows.push(...thresholdRows(def.thresholds));
   for (const [name, zh, tw, value, stats] of [
     ['Curse', '诅咒', '詛咒', d.curseEffectOnSelfPct, ['CurseEffectOnSelf']],
     ['Shock', '感电', '感電', d.shockEffectOnSelfPct, SELF_SHOCK_EFFECT_STATS],

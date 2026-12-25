@@ -2,6 +2,7 @@ import { isShieldItemType } from '@webpob/core';
 import type { ArmourBaseStats, GameId, Item, ItemModLine, WeaponBaseStats } from '@webpob/core';
 import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn } from '@webpob/i18n';
+import { genericShieldRuneKey, resolveShieldRuneKey } from './poe2/poe2RuneSlots.js';
 import { normalizeWeaponType } from './offenceUpgrade.js';
 import {
   EXPLICIT_RESISTANCE_MAGNITUDE, RESISTANCE_BONUS, hasPoe2RollMetadata, poe2ResistanceCatalyst,
@@ -436,27 +437,7 @@ export function countPoe2EquipmentAugments(items: readonly Item[]): { idols: num
   return counts;
 }
 
-/** Shield tags take precedence over names and defences, including Ward-only bases. */
-function resolveShieldRuneKey(
-  baseName: string,
-  craftTags: readonly string[] | undefined,
-  armour: { armour?: number; evasion?: number; energyShield?: number } | undefined,
-): string {
-  if (craftTags?.includes('dex_shield') || craftTags?.includes('buckler')) return 'buckler';
-  if (craftTags?.includes('str_dex_shield')) return 'targe';
-  if (craftTags?.includes('str_int_shield')) return 'crest shield';
-  if (craftTags?.includes('str_shield')) return 'tower shield';
-  if (/\bbuckler\b/i.test(baseName)) return 'buckler';
-  if (/\btarge\b/i.test(baseName)) return 'targe';
-  if (/\bcrest\s+shield\b/i.test(baseName)) return 'crest shield';
-  if (/\btower\s+shield\b/i.test(baseName)) return 'tower shield';
-  if (armour?.evasion && !armour.armour && !armour.energyShield) return 'buckler';
-  if (armour?.armour && armour.evasion) return 'targe';
-  if (armour?.armour && armour.energyShield) return 'crest shield';
-  return 'tower shield';
-}
-
-function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string; extraSpecifics?: string[] } {
+function getItemAugmentSlotTypes(item: Item, runes?: Record<string, unknown>): { broad: string; specific: string; extraSpecifics?: string[] } {
   const allLines = [...item.implicits, ...item.explicits];
   for (const raw of allLines) {
     const clean = normalizeStatLineToEn(raw.replace(/\{[^}]*\}/g, '').trim()).toLowerCase();
@@ -464,6 +445,7 @@ function getItemAugmentSlotTypes(item: Item): { broad: string; specific: string;
     if (m) {
       const specific = m[1]!.trim();
       if (specific === 'martial weapon') return { broad: 'weapon', specific: 'weapon' };
+      if (specific === 'shield') return { broad: 'armour', specific: genericShieldRuneKey(runes) };
       if (/^(?:wand|staff|sceptre)$/.test(specific)) return { broad: 'caster', specific };
       if (/^(?:buckler|targe|crest shield|tower shield)$/.test(specific)) {
         return { broad: 'armour', specific, extraSpecifics: ['shield'] };
@@ -611,13 +593,8 @@ function applyPoe2SocketedAugmentBonuses(
     }
   }
 
-  if (
-    extraSoulCoreTypes.size === 0 &&
-    augmentEffectPct === 0 &&
-    runeEffectPct === 0 &&
-    soulCoreEffectPct === 0 &&
-    idolEffectPct === 0
-  ) {
+  const hasEffect = augmentEffectPct + runeEffectPct + soulCoreEffectPct + idolEffectPct > 0;
+  if (!hasRuneTaggedImplicits && extraSoulCoreTypes.size === 0 && !hasEffect) {
     return { implicits: [...implicits], explicits: [...explicits] };
   }
 
@@ -625,7 +602,7 @@ function applyPoe2SocketedAugmentBonuses(
   // `{rune}` lines in PoB XML are always unscaled raw augment lines (`Item.lua:2218-2228`).
   // Note: `itemParser.ts` strips `{enchant}{rune}` tags from `item.implicits`, so also check `item.rawText`!
   if (runeNames.length === 0) {
-    if (augmentEffectPct + runeEffectPct + soulCoreEffectPct + idolEffectPct <= 0) {
+    if (!hasEffect) {
       return { implicits: [...implicits], explicits: [...explicits] };
     }
     const rawRuneNormalized = new Set<string>();
@@ -659,6 +636,10 @@ function applyPoe2SocketedAugmentBonuses(
   if (!ds?.runes) {
     return { implicits: [...implicits], explicits: [...explicits] };
   }
+  const { broad, specific, extraSpecifics } = getItemAugmentSlotTypes(item, ds.runes);
+  if (specific !== 'shield' && extraSoulCoreTypes.size === 0 && !hasEffect) {
+    return { implicits: [...implicits], explicits: [...explicits] };
+  }
 
   const byLower = new Map<
     string,
@@ -675,13 +656,16 @@ function applyPoe2SocketedAugmentBonuses(
 
   const outImplicits = [...implicits];
   const outExplicits = [...explicits];
-  const { broad, specific, extraSpecifics } = getItemAugmentSlotTypes(item);
   for (const scType of extraSoulCoreTypes) {
     if (scType === broad || scType === specific ||
       (scType === 'shield' && (broad === 'shield' ||
         ['targe', 'buckler', 'crest shield', 'tower shield'].includes(specific)))) {
       extraSoulCoreTypes.delete(scType);
     }
+  }
+  if (extraSoulCoreTypes.has('shield') && genericShieldRuneKey(ds.runes) === 'tower shield') {
+    extraSoulCoreTypes.delete('shield');
+    extraSoulCoreTypes.add('tower shield');
   }
   const rebuiltSoulCoreTemplates = new Set<string>();
 
@@ -695,8 +679,7 @@ function applyPoe2SocketedAugmentBonuses(
       if (!entry) continue;
       for (const scType of new Set([broad, specific, ...(extraSpecifics ?? []), ...extraSoulCoreTypes])) {
         if (scType === 'shield' && extraSpecifics?.includes('shield') && entry[specific]?.lines?.length) continue;
-        const sub = entry[scType] ?? (scType === 'shield' && (specific === 'shield' || extraSoulCoreTypes.has(scType))
-          ? entry['tower shield'] : undefined);
+        const sub = entry[scType];
         if (!sub || sub.type !== 'SoulCore' || !Array.isArray(sub.lines)) continue;
         for (const scLine of sub.lines) {
           const tpl = normalizeBondedTemplate(scLine);
@@ -732,7 +715,10 @@ function applyPoe2SocketedAugmentBonuses(
   }
 
   // 2. Scale unscaled {rune} lines when item has Socketed Augment/Rune/SoulCore/Idol effect
-  if (augmentEffectPct > 0 || runeEffectPct > 0 || soulCoreEffectPct > 0 || idolEffectPct > 0) {
+  // Direct item previews can still contain tagged subtype effects before the setup refresh.
+  const validateShield = specific === 'shield' && hasRuneTaggedImplicits &&
+    runeNames.every(name => byLower.has(name.toLowerCase()));
+  if (validateShield || hasEffect) {
     // Aggregate raw unscaled numeric sums per (template, isBonded) across all socketed runes
     const rawSums = new Map<string, { nums: number[]; augType: string }>();
     for (const rn of runeNames) {
@@ -741,8 +727,7 @@ function applyPoe2SocketedAugmentBonuses(
       const slotEntries: Array<{ type?: string; lines?: string[]; bonded?: string[] }> = [];
       const slotKeys = new Set([broad, specific, ...(extraSpecifics ?? [])]);
       for (const key of new Set([...slotKeys, ...extraSoulCoreTypes])) {
-        const sub = entry[key] ?? (key === 'shield' && (specific === 'shield' || extraSoulCoreTypes.has(key))
-          ? entry['tower shield'] : undefined);
+        const sub = entry[key];
         if (!sub || !(slotKeys.has(key) || sub.type === 'SoulCore')) continue;
         if (key === 'shield' && extraSpecifics?.includes('shield') && entry[specific]) {
           // New catalogs include the shared Shield bucket alongside native subtype entries.
@@ -756,7 +741,7 @@ function applyPoe2SocketedAugmentBonuses(
         for (const rl of sub.lines ?? []) {
           const key = `0:${normalizeBondedTemplate(rl)}`;
           const nums = extractNumericSignature(rl);
-          if (nums.length === 0) continue;
+          if (nums.length === 0 && !validateShield) continue;
           const prev = rawSums.get(key);
           if (prev && prev.nums.length === nums.length) {
             for (let i = 0; i < nums.length; i++) prev.nums[i] = (prev.nums[i] ?? 0) + nums[i]!;
@@ -767,7 +752,7 @@ function applyPoe2SocketedAugmentBonuses(
         for (const bl of sub.bonded ?? []) {
           const key = `1:${normalizeBondedTemplate(bl)}`;
           const nums = extractNumericSignature(bl);
-          if (nums.length === 0) continue;
+          if (nums.length === 0 && !validateShield) continue;
           const prev = rawSums.get(key);
           if (prev && prev.nums.length === nums.length) {
             for (let i = 0; i < nums.length; i++) prev.nums[i] = (prev.nums[i] ?? 0) + nums[i]!;
@@ -778,13 +763,19 @@ function applyPoe2SocketedAugmentBonuses(
       }
     }
 
-    const scaleIfUnscaled = (rawLine: string): string => {
+    const taggedShieldLines = validateShield ? new Set((item.rawText ?? '').split(/\r?\n/)
+      .filter(line => /\{rune\}/i.test(line))
+      .map(line => normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim()))) : undefined;
+    const scaleIfUnscaled = (rawLine: string): string | undefined => {
       const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
       if (rebuiltSoulCoreTemplates.has(normalizeBondedTemplate(clean))) return rawLine;
       const isBonded = /^Bonded\s*:/i.test(clean);
       const key = `${isBonded ? '1' : '0'}:${normalizeBondedTemplate(clean)}`;
       const expected = rawSums.get(key);
-      if (!expected) return rawLine;
+      if (!expected) {
+        if (taggedShieldLines && (/\{rune\}/i.test(rawLine) || taggedShieldLines.has(clean))) return undefined;
+        return rawLine;
+      }
       const actualNums = extractNumericSignature(clean);
       if (actualNums.length !== expected.nums.length) return rawLine;
       const matchesRaw = actualNums.every((v, idx) => Math.abs(v - expected.nums[idx]!) < 1e-6);
@@ -801,8 +792,10 @@ function applyPoe2SocketedAugmentBonuses(
       return isBonded ? `Bonded: ${scaled}` : scaled;
     };
 
-    for (let i = 0; i < outImplicits.length; i++) {
-      outImplicits[i] = scaleIfUnscaled(outImplicits[i]!);
+    for (let i = outImplicits.length - 1; i >= 0; i--) {
+      const scaled = scaleIfUnscaled(outImplicits[i]!);
+      if (scaled === undefined) outImplicits.splice(i, 1);
+      else outImplicits[i] = scaled;
     }
   }
 
@@ -822,8 +815,9 @@ function replaceNumericValues(line: string, newNums: readonly number[]): string 
 function getIdolSlotSubEntries(
   item: Item,
   entry: Record<string, { type?: string; lines?: string[]; bonded?: string[] }>,
+  runes: Record<string, unknown>,
 ): Array<{ type?: string; lines?: string[]; bonded?: string[] }> {
-  const { broad, specific } = getItemAugmentSlotTypes(item);
+  const { broad, specific } = getItemAugmentSlotTypes(item, runes);
   const candidateKeys: string[] = [];
   if (specific) candidateKeys.push(specific);
   if (['buckler', 'targe', 'crest shield', 'tower shield'].includes(specific)) candidateKeys.push('shield');
@@ -835,7 +829,7 @@ function getIdolSlotSubEntries(
   const out: Array<{ type?: string; lines?: string[]; bonded?: string[] }> = [];
   const seen = new Set<object>();
   for (const key of candidateKeys) {
-    const sub = entry[key] ?? (key === 'shield' && specific === 'shield' ? entry['tower shield'] : undefined);
+    const sub = entry[key];
     if (sub && !seen.has(sub)) {
       seen.add(sub);
       out.push(sub);
@@ -959,7 +953,7 @@ function unlockSocketedIdolBondedLines(
     for (const rn of runeNames) {
       const entry = byLower.get(rn.trim().toLowerCase());
       if (!entry) continue;
-      for (const sub of getIdolSlotSubEntries(item, entry)) {
+      for (const sub of getIdolSlotSubEntries(item, entry, ds.runes)) {
         if (!Array.isArray(sub.bonded)) continue;
         // Upstream PoB2 #2827 (`fromIdolUnlockSource`): exclude the Idol granting the local unlock
         // itself so its own Bonded modifiers are not unlocked without global `allowBonded`.
