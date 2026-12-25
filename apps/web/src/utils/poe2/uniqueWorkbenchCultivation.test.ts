@@ -8,6 +8,7 @@ import { createEmptyBuild, getItemModsForGame, getUniquesForGame, instantiateUni
 import type { CultivableUnique } from '@webpob/craft';
 import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { UniqueWorkbenchPanel } from '../../components/poe2/UniqueWorkbenchPanel';
+import { buildAdornedWorkshopItem } from '../../components/poe2/Poe2JewelWorkshopModal';
 import { applyUniqueVariantToItem, getUniqueVariantOptions } from './itemVariantSwitch';
 import { cultivationOptions, localizedUniqueLine, saveUnique, searchCultivatedModifiers, setCorruptionMode, setCultivatedModifier,
   setDivineRoll, uniqueRolls } from './uniqueWorkbench';
@@ -230,5 +231,65 @@ describe('catalog cultivation in the Unique workbench', () => {
     // Exercise the catalog fallback with an unknown stat outside the dictionary.
     const fallback = mod('Example', '+(8-10) custom points per 100 Life', '每 100 点生命获得 +(8-10) 点', '每 100 點生命獲得 +(8-10) 點');
     expect(localizedUniqueLine('+9 custom points per 100 Life', locale, fallback).match(/\d+/g)).toEqual(['100', '9']);
+    const signedFallback = mod('SignedExample', '(-20-20)% reduced Custom Trap Throw Delay', '自定义陷阱投掷延迟缩短 (-20-20)%', '減少(-20-20)%自訂陷阱投擲延遲');
+    expect(localizedUniqueLine('20% increased Custom Trap Throw Delay', locale, signedFallback))
+      .toContain(locale === 'zh-CN' ? '延长 20%' : '增加20%');
+  });
+
+  it("retains current Atziri's Contempt cultivation slots across Current selection, save and share while distinguishing Pre 1.0.0", () => {
+    const fresh = unique("Atziri's Contempt");
+    for (const candidate of [fresh, applyUniqueVariantToItem('poe2', fresh, 'current'), saveUnique(fresh), roundTrip(fresh)]) {
+      expect(getUniqueVariantOptions('poe2', candidate)?.currentVariantId).toBe('current');
+      const opts = cultivationOptions(candidate);
+      expect(opts.slots.map(s => s.index)).toEqual([0, 1, 2, 3, 4]);
+      expect(opts.choices).toHaveLength(4);
+    }
+    const legacy = applyUniqueVariantToItem('poe2', fresh, 'version-1');
+    expect(getUniqueVariantOptions('poe2', legacy)?.currentVariantId).toBe('version-1');
+    expect(cultivationOptions(legacy).slots).toEqual([]);
+  });
+
+  it.each(['zh-CN', 'zh-TW'] as const)('preserves increased vs reduced polarity in %s for all signed Cultivated rolls', locale => {
+    for (const [itemName, modId, expectedPositiveEn] of [
+      ['Soul Mantle', 'UniqueMutatedVaalTotemDuration', '30% increased Totem Duration'],
+      ['Seed of Cataclysm', 'UniqueMutatedVaalCastSpeedIfCriticalStrikeDealtRecently', "15% increased Cast Speed if you've dealt a Critical Hit Recently"],
+      ['Snakepit', 'UniqueMutatedVaalSpellSkillProjectileSpeed', '30% increased Projectile Speed for Spell Skills'],
+      ['Powertread', 'UniqueMutatedVaalCriticalStrikeMultiplierIfConsumedPowerChargeRecently', "60% increased Critical Damage Bonus if you've consumed a Power Charge Recently"],
+    ] as const) {
+      const base = unique(itemName);
+      const slot = cultivationOptions(base).slots[0]!.index;
+      const mutated = mutate(base, slot, modId);
+      const rows = uniqueRolls(mutated);
+      const minSaved = saveUnique(mutated, rows.map((r, idx) => idx === rows.findIndex(x => !x.implicit) + slot ? setDivineRoll(r, 0) : r));
+      const choice = cultivationOptions(minSaved).choices.find(c => c.id === modId)!;
+      const minLine = minSaved.explicits.find(l => l.toLowerCase().includes('increased'))!;
+      expect(minLine.toLowerCase()).toBe(expectedPositiveEn.toLowerCase());
+      const rendered = localizedUniqueLine(minLine, locale, choice);
+      expect(rendered).not.toMatch(/缩短|降低|减少|減少|減緩/);
+      expect(rendered).toMatch(/延长|提高|增加/);
+    }
+  });
+
+  it('preserves The Adorned 75% Magic workshop roll and labels all nine custom mutations distinctly', () => {
+    const workshop75 = buildAdornedWorkshopItem(75, 'uncultivated');
+    for (const candidate of [workshop75, roundTrip(workshop75)]) {
+      expect(getUniqueVariantOptions('poe2', candidate)?.currentVariantId).toBe('1');
+      expect(cultivationOptions(candidate).slots).toHaveLength(1);
+      expect(uniqueRolls(candidate).find(r => !r.implicit && r.roll !== undefined)?.source).toContain('(13-127)%');
+    }
+
+    const preset = applyUniqueVariantToItem('poe2', unique('The Adorned'), 'cultivated');
+    const choices = cultivationOptions(preset).choices;
+    expect(choices).toHaveLength(10);
+    for (const choice of choices) {
+      const assigned = mutate(preset, 0, choice.id);
+      const expectedVariantId = choice.id === 'UniqueMutatedVaalCorruptedRareJewelModEffect' ? 'cultivated' : 'cultivated-custom';
+      for (const candidate of [assigned, roundTrip(assigned)]) {
+        expect(getUniqueVariantOptions('poe2', candidate)?.currentVariantId, choice.id).toBe(expectedVariantId);
+        expect(cultivationOptions(candidate).slots[0]?.mod?.id, choice.id).toBe(choice.id);
+      }
+      const restored = mutate(assigned, 0);
+      expect(getUniqueVariantOptions('poe2', restored)?.currentVariantId, choice.id).toBe('1');
+    }
   });
 });

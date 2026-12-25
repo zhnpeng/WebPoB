@@ -77,9 +77,31 @@ export interface JewelRadiusSpec {
   affectedNodeIds: number[];
 }
 
+const radiusSpecCache = new WeakMap<PassiveTreeData, WeakMap<Item, Map<string, JewelRadiusSpec | null>>>();
+
 /** World-space geometry; pass the socket for ordinary jewels, while remote jewels resolve their own center. */
 export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTreeData,
   socket?: Pick<PassiveNode, 'x' | 'y'> & { id?: number }, allocatedNodeIds?: ReadonlySet<number>): JewelRadiusSpec | null {
+  const hasBaryanic = game === 'poe2' && Boolean(allocatedNodeIds?.has(36891));
+  const cacheKey = `${game}\0${tree.version ?? ''}\0${item.name}\0${item.nameZh ?? ''}\0${item.baseName}\0${item.rarity}\0${item.implicits.join('\n')}\0${item.explicits.join('\n')}\0${item.rawText ?? ''}\0${socket?.id ?? `${socket?.x ?? ''},${socket?.y ?? ''}`}\0${hasBaryanic ? 1 : 0}`;
+  let byItem = radiusSpecCache.get(tree);
+  if (!byItem) {
+    byItem = new WeakMap();
+    radiusSpecCache.set(tree, byItem);
+  }
+  let byKey = byItem.get(item);
+  if (!byKey) {
+    byKey = new Map();
+    byItem.set(item, byKey);
+  }
+  if (byKey.has(cacheKey)) return byKey.get(cacheKey)!;
+  const computed = computeJewelRadiusSpec(item, game, tree, socket, hasBaryanic);
+  byKey.set(cacheKey, computed);
+  return computed;
+}
+
+function computeJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTreeData,
+  socket: (Pick<PassiveNode, 'x' | 'y'> & { id?: number }) | undefined, hasBaryanic: boolean): JewelRadiusSpec | null {
   if (game === 'poe2' && socket?.id !== undefined && (socket.id === 11184 || socket.id === 17788 || socket.id === 3367)) {
     return null;
   }
@@ -135,7 +157,7 @@ export function resolveJewelRadiusSpec(item: Item, game: GameId, tree: PassiveTr
     }
   }
   // Baryanic Leylines applies only to non-unique Time-Lost jewels.
-  if (game === 'poe2' && item.rarity !== 'UNIQUE' && /Time-Lost|失落的|时迭|時迭/i.test(identity) && allocatedNodeIds?.has(36891)) outerRadius *= 1.4;
+  if (game === 'poe2' && item.rarity !== 'UNIQUE' && /Time-Lost|失落的|时迭|時迭/i.test(identity) && hasBaryanic) outerRadius *= 1.4;
   const affectedNodeIds = Object.values(tree.nodes).filter(node => {
     if (remote && 'id' in center && node.id === center.id) return false;
     if (node.isClassOptionShadow || node.ascendancyId || !['small', 'notable', 'keystone'].includes(node.kind)) return false;

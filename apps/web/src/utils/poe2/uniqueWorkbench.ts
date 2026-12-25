@@ -255,6 +255,24 @@ export function cultivationOptions(item: Item, rows = uniqueRolls(item)) {
 
 /** Imported catalog lines can be newer than the stat dictionary. Keep the
  * translated template and substitute the actual Divine/corruption values. */
+const POLARITY_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['缩短', '延长'],
+  ['縮短', '延長'],
+  ['降低', '提高'],
+  ['减慢', '加快'],
+  ['減緩', '加快'],
+  ['减少', '增加'],
+  ['減少', '增加'],
+];
+
+function flipChinesePolarity(text: string): string {
+  for (const [neg, pos] of POLARITY_PAIRS) {
+    if (text.includes(neg)) return text.replace(neg, pos);
+    if (text.includes(pos)) return text.replace(pos, neg);
+  }
+  return text;
+}
+
 export function localizedUniqueLine(line: string, locale: Locale, mod?: CompactItemModEntry) {
   const text = plain(line);
   const viaDict = localizeStatLine(text, locale, 'poe2');
@@ -264,10 +282,11 @@ export function localizedUniqueLine(line: string, locale: Locale, mod?: CompactI
   if (!translated) return viaDict;
   // Translation can move "per 100" or "in the past 20 seconds" before
   // the variable. Pair each field with its catalog token before substituting.
-  const fields = [...plain(mod.s[index]!).matchAll(numericField)].map(([token], i) => ({ token, i }));
+  const sourceTemplate = plain(mod.s[index]!);
+  const fields = [...sourceTemplate.matchAll(numericField)].map(([token], i) => ({ token, i }));
   const values = text.match(numericField) ?? [];
   const unsigned = (token: string) => token.replace(/^\+/, '');
-  return plain(translated).replace(numericField, token => {
+  const substituted = plain(translated).replace(numericField, token => {
     let match = fields.findIndex(field => unsigned(field.token) === unsigned(token));
     if (match < 0) {
       const candidates = fields.filter(field => range.test(field.token) === range.test(token));
@@ -278,6 +297,7 @@ export function localizedUniqueLine(line: string, locale: Locale, mod?: CompactI
     if (!value) return token;
     return token.startsWith('+') && !/^[+-]/.test(value) ? '+' + value : value;
   });
+  return uniqueModShape(sourceTemplate) !== uniqueModShape(text) ? flipChinesePolarity(substituted) : substituted;
 }
 
 export function searchCultivatedModifiers(choices: CompactItemModEntry[], query: string) {

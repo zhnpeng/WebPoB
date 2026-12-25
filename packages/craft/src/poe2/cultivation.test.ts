@@ -223,4 +223,38 @@ describe('catalog cultivation variants in the simulator', () => {
     expect(imported.uniqueExplicits?.find(m => m.isMutated)?.cultivatedModId).toBe(id);
     expect(exportCraftingItemToCore(imported).explicits).toEqual(core.explicits);
   });
+
+  it("cultivates current Atziri's Contempt instead of replacing it while keeping Pre 1.0.0 historical", () => {
+    const data = context();
+    const entry = find("Atziri's Contempt");
+    const currentCore = exportCraftingItemToCore(createUniqueCraftingItem(entry, data));
+    const currentState = { ...importCoreItemToCrafting(currentCore, data), corrupted: true };
+    const plan = cultivationPlan(currentState, data);
+    expect(plan.slots?.map(s => s.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(plan.mods).toHaveLength(4);
+    expect(plan.replacements).toBeUndefined();
+    for (const seed of [0.1, 0.5, 0.99]) {
+      const mutated = applyCraftAction(currentState, orb, [], data, () => seed).nextState;
+      expect(mutated.uniqueName ?? mutated.name).toBe("Atziri's Contempt");
+      expect(mutated.uniqueExplicits?.some(m => m.isMutated)).toBe(true);
+    }
+    const legacy = entry.legacyVersions![0]!;
+    const legacyState = { ...createUniqueCraftingItem(entry, data, { variantId: legacy.id }), corrupted: true };
+    expect(cultivationPlan(legacyState, data).replacements?.length).toBeGreaterThan(1);
+  });
+
+  it('exposes all 52 default Vaal Uniques and 231 distinct Cultivated modifiers', () => {
+    const data = context();
+    const vaal = (data.uniques ?? []).filter(u => u.cultivated);
+    expect(vaal).toHaveLength(52);
+    const seen = new Set<string>();
+    for (const entry of vaal) {
+      const core = exportCraftingItemToCore(createUniqueCraftingItem(entry, data));
+      const state = { ...importCoreItemToCrafting(core, data), corrupted: true };
+      const plan = cultivationPlan(state, data);
+      expect(plan.slots?.map(s => s.baselineIndex), entry.en).toEqual(entry.cultivated!.mutatable);
+      for (const m of plan.mods ?? []) seen.add(m.id);
+    }
+    expect(seen.size).toBe(231);
+  });
 });

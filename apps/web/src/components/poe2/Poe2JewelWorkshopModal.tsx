@@ -10,6 +10,7 @@ import {
   isPoe2SplitPersonalityJewel,
   type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
+import { parseItemText } from '@webpob/codec';
 import { getGemsForGame, getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
 import { localizeStatLine, localizeText, uiText, toTraditionalZh } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
@@ -34,6 +35,48 @@ function clampAdornedEffect(raw: number, mode: AdornedMode) {
 export function adornedEffectLine(raw: number, mode: AdornedMode) {
   const cultivated = mode === 'cultivated';
   return `${cultivated ? '{mutated}' : ''}${clampAdornedEffect(raw, mode)}% increased Effect of Jewel Socket Passive Skills containing Corrupted ${cultivated ? 'Rare' : 'Magic'} Jewels`;
+}
+
+export function adornedSourceLine(raw: number, mode: AdornedMode) {
+  const cultivated = mode === 'cultivated';
+  const { min, max } = adornedModes[mode];
+  const clamped = clampAdornedEffect(raw, mode);
+  const ratio = max > min ? Number(((clamped - min) / (max - min)).toFixed(4)) : 0.5;
+  return `{range:${ratio}}${cultivated ? '{mutated}' : ''}(${min}-${max})% increased Effect of Jewel Socket Passive Skills containing Corrupted ${cultivated ? 'Rare' : 'Magic'} Jewels`;
+}
+
+export function buildAdornedWorkshopItem(raw: number, mode: AdornedMode): Item {
+  const corrupted = mode === 'cultivated';
+  const variant = adornedModes[mode].variant;
+  const rawText = [
+    'Rarity: UNIQUE',
+    'The Adorned',
+    'Diamond',
+    'Limited to: 1',
+    'Implicits: 0',
+    adornedSourceLine(raw, mode),
+    ...(corrupted ? ['Corrupted'] : []),
+  ].join('\n');
+  const parsed = parseItemText(rawText, 'poe2-workshop-preview', 'poe2', { variant });
+  return {
+    id: 'poe2-workshop-preview',
+    name: 'The Adorned',
+    nameZh: '浮华',
+    nameZhTw: '浮華',
+    baseName: 'Diamond',
+    baseNameZh: '宝钻',
+    baseNameZhTw: '寶鑽',
+    rarity: 'UNIQUE',
+    slotType: 'Any',
+    quality: 0,
+    corrupted,
+    variant,
+    selectedVariant: variant,
+    implicits: [],
+    explicits: ['Limited to: 1', adornedEffectLine(raw, mode)],
+    modLines: parsed?.modLines,
+    rawText,
+  };
 }
 
 function clampSeed(raw: number) {
@@ -536,6 +579,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const item = useMemo<Item>(() => {
     if (kind === 'Time-Lost') return buildTimeLostItem(base, radius, rolls);
     if (kind === 'Split Personality') return createPoe2SplitPersonalityItem(splitClass, 'poe2-workshop-preview');
+    if (kind === 'The Adorned') return buildAdornedWorkshopItem(adornedEffect, adornedMode);
     const explicits: string[] = [];
     const radiusLabel =
       kind === 'From Nothing'
@@ -599,7 +643,9 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       baseNameZhTw,
       rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits,
       rawText: ['Rarity: Unique', kind, baseName, '--------',
-        ...(['Controlled Metamorphosis', 'Against the Darkness', 'From Nothing', 'Heroic Tragedy', 'Undying Hate'].includes(kind) ? [`Radius: ${header}`] : []), '--------', ...explicits, ...(corrupted ? ['Corrupted'] : [])].join('\n') };
+        ...(['Controlled Metamorphosis', 'Against the Darkness', 'From Nothing', 'Heroic Tragedy', 'Undying Hate'].includes(kind) ? [`Radius: ${header}`] : []), '--------',
+        ...(kind === 'The Adorned' ? ['Limited to: 1', adornedSourceLine(adornedEffect, adornedMode)] : explicits),
+        ...(corrupted ? ['Corrupted'] : [])].join('\n') };
   }, [kind, splitClass, timeless, selected, seed, ring, resists, radius, rolls, tree, keystone, gem, level, bonus1, bonus2, base, adornedEffect, adornedMode, voicesCount, notableIds, notableCount, downside, price, heart]);
   const geometry = useMemo(() => resolveJewelRadiusSpec(item, 'poe2', tree, tree.nodes[socket], allocated), [item, tree, socket, allocated]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);

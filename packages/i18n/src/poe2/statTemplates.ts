@@ -1702,6 +1702,22 @@ const templates: StatTemplate[] = [
   ],
   ['Cold Damage also Contributes to Bleeding Magnitude', '冰霜伤害也作用于流血强度', '冰冷傷害同時會貢獻至流血幅度'],
   ['Aggravate Bleeding on targets you Freeze', '使你冻结的目标身上的流血效果变为恶性', '使你冰凍目標身上的流血加劇'],
+  ['{0}% increased Totem Duration', '图腾的持续时间延长 {0}%', '增加{0}%圖騰持續時間'],
+  [
+    "{0}% increased Cast Speed if you've dealt a Critical Hit Recently",
+    '若你近期内有打出过暴击，则施法速度提高 {0}%',
+    '若你近期造成暴擊，增加{0}%施法速度',
+  ],
+  [
+    '{0}% increased Projectile Speed for Spell Skills',
+    '法术技能的投射物速度提高 {0}%',
+    '增加{0}%法術技能的投射物速度',
+  ],
+  [
+    "{0}% increased Critical Damage Bonus if you've consumed a Power Charge Recently",
+    '若你近期消耗过暴击球，暴击伤害加成提高 {0}%',
+    '若你近期有消耗一顆暴擊球，增加{0}%暴擊傷害加成',
+  ],
 ];
 
 // Granted skill names can differ from the gem name (e.g. Load Graven Stakes).

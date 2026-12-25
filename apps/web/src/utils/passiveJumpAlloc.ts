@@ -10,7 +10,17 @@ const JUMP_JEWEL_MOD_RE = /can be Allocated without being connected/i;
 const REMOTE_KEYSTONE_MOD_RE =
   /(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i;
 
+const jumpJewelInfoCache = new WeakMap<Item, Map<string, { capable: boolean; allowKeystones: boolean; isRemoteKeystone: boolean }>>();
+
 function isJumpCapableJewel(item: Item, game: Build['game']): { capable: boolean; allowKeystones: boolean; isRemoteKeystone: boolean } {
+  const cacheKey = `${game}\0${item.name}\0${item.implicits.join('\n')}\0${item.explicits.join('\n')}\0${item.rawText ?? ''}`;
+  let byKey = jumpJewelInfoCache.get(item);
+  if (!byKey) {
+    byKey = new Map();
+    jumpJewelInfoCache.set(item, byKey);
+  }
+  const hit = byKey.get(cacheKey);
+  if (hit) return hit;
   const lines = [...item.implicits, ...item.explicits, item.rawText ?? '']
     .map((line) => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, ''), game))
     .join('\n');
@@ -26,7 +36,9 @@ function isJumpCapableJewel(item: Item, game: Build['game']): { capable: boolean
     !isRemoteKeystone &&
     !/Non-Keystone/i.test(lines) &&
     /^(Thread of Hope|Controlled Metamorphosis|可控变形|可控變形)$/i.test(item.name);
-  return { capable, allowKeystones, isRemoteKeystone };
+  const result = { capable, allowKeystones, isRemoteKeystone };
+  byKey.set(cacheKey, result);
+  return result;
 }
 
 function getEffectiveAllocatedSet(build: Build, overrideSet?: ReadonlySet<number>): ReadonlySet<number> {

@@ -4,7 +4,7 @@ import { parseItemText } from '@webpob/codec';
 import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { resolveCraftingItem } from '../ItemsTab';
 import {
-  adornedEffectLine, adornedModes, buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
+  adornedEffectLine, adornedModes, adornedSourceLine, buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
   POE2_TIME_LOST_MOD_CATALOG, POE2_TIME_LOST_MODS, POE2_WORKSHOP_JEWEL_BASE_NAMES,
   POE2_WORKSHOP_JEWEL_NAMES, POE2_WORKSHOP_KEYSTONE_NAMES, workshopSeedInput,
 } from './Poe2JewelWorkshopModal';
@@ -168,5 +168,12 @@ describe('The Adorned workshop modes', () => {
         expect(localized).not.toMatch(/[A-Za-z]|\[|\]/);
       }
     }
+  });
+
+  it('emits current ranged source lines so 75% Magic never collides with legacy midpoints', () => {
+    const source = adornedSourceLine(75, 'uncultivated');
+    expect(source).toBe('{range:0.5439}(13-127)% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels');
+    const parsed = parseItemText(['Rarity: UNIQUE', 'The Adorned', 'Diamond', 'Implicits: 0', 'Limited to: 1', source].join('\n'), undefined, 'poe2')!;
+    expect(parsed.explicits).toEqual(['75% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels']);
   });
 });

@@ -13,6 +13,7 @@ import { getUniqueVariantOptions, uniqueRolls, saveUnique, withCultivationStatus
 export { getUniqueVariantOptions };
 
 export function applyUniqueVariantToItem(game: GameId, item: Item, variantId: string): Item {
+  if (variantId === 'cultivated-custom') return item;
   const state = getUniqueVariantOptions(game, item);
   const variant = state?.variants.find((candidate) => candidate.id === variantId);
   if (!variant) return item;

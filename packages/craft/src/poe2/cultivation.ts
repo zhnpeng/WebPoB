@@ -14,42 +14,60 @@ function inferVariantFromItemLines(item: Item, variants: CompactUniqueVariant[])
   const itemLines = new Set([...item.implicits, ...item.explicits].map(normalizedStat).filter(Boolean));
   if (itemLines.size === 0) return undefined;
 
-  const complete = variants.filter(v => v.e.length === item.explicits.length &&
-    v.e.every((line, i) => normalizedStat(line) === normalizedStat(item.explicits[i]!)));
+  const complete = variants.filter(v => {
+    const vImp = v.i ?? [];
+    return vImp.length === item.implicits.length &&
+      vImp.every((line, i) => normalizedStat(line) === normalizedStat(item.implicits[i]!)) &&
+      v.e.length === item.explicits.length &&
+      v.e.every((line, i) => normalizedStat(line) === normalizedStat(item.explicits[i]!));
+  });
   if (complete.length === 1) return complete[0];
 
   const perVariantLines = variants.map(variantLines);
   const sharedAcrossAll = new Set(
     (perVariantLines[0] ?? []).filter((line) => perVariantLines.every((lines) => lines.includes(line))),
   );
-  const distinguishingExact = perVariantLines.map((lines) => {
-    const distinct = lines.filter((line) => !sharedAcrossAll.has(line));
-    return distinct.length > 0 ? distinct : lines;
-  });
+  const distinctOnly = perVariantLines.map((lines) => lines.filter((line) => !sharedAcrossAll.has(line)));
 
-  // Pass 1: exact normalized match on every distinguishing line of the variant.
-  const exactMatches = variants.filter((_, idx) => {
-    const req = distinguishingExact[idx]!;
+  // Pass 1a: variants with genuine non-shared distinguishing lines take strict priority over shared-only subsets.
+  const distinctMatches = variants.filter((_, idx) => {
+    const req = distinctOnly[idx]!;
     return req.length > 0 && req.every((line) => itemLines.has(line));
   });
-  if (exactMatches.length === 1) return exactMatches[0];
-  if (exactMatches.length > 1) {
-    const sorted = [...exactMatches].sort(
-      (a, b) => distinguishingExact[variants.indexOf(b)]!.length - distinguishingExact[variants.indexOf(a)]!.length,
+  if (distinctMatches.length === 1) return distinctMatches[0];
+  if (distinctMatches.length > 1) {
+    const sorted = [...distinctMatches].sort(
+      (a, b) => distinctOnly[variants.indexOf(b)]!.length - distinctOnly[variants.indexOf(a)]!.length,
     );
-    const bestLen = distinguishingExact[variants.indexOf(sorted[0]!)]!.length;
-    const secondLen = distinguishingExact[variants.indexOf(sorted[1]!)]!.length;
+    const bestLen = distinctOnly[variants.indexOf(sorted[0]!)]!.length;
+    const secondLen = distinctOnly[variants.indexOf(sorted[1]!)]!.length;
     if (bestLen > secondLen) return sorted[0];
+  }
+  if (distinctMatches.length === 0) {
+    // Pass 1b: subset variant whose lines are all shared, only when no distinguishing line of another variant is present.
+    const subsetMatches = variants.filter((_, idx) => {
+      const all = perVariantLines[idx]!;
+      return distinctOnly[idx]!.length === 0 && all.length > 0 && all.every((line) => itemLines.has(line));
+    });
+    if (subsetMatches.length === 1) return subsetMatches[0];
   }
 
   // Pass 2: numeric-template match for rolled distinguishing lines (e.g. seed/duration/roll ranges),
   // requiring an unambiguous single-variant match so numeric-only variants (like The Adorned / Voices) never collide.
   const itemTemplates = new Set([...itemLines].map(statShape));
-  const templateMatches = variants.filter((_, idx) => {
-    const req = distinguishingExact[idx]!.map(statShape);
+  const distinctTplMatches = variants.filter((_, idx) => {
+    const req = distinctOnly[idx]!.map(statShape);
     return req.length > 0 && req.every((tpl) => itemTemplates.has(tpl));
   });
-  return templateMatches.length === 1 ? templateMatches[0] : undefined;
+  if (distinctTplMatches.length === 1) return distinctTplMatches[0];
+  if (distinctTplMatches.length === 0) {
+    const subsetTplMatches = variants.filter((_, idx) => {
+      const all = perVariantLines[idx]!.map(statShape);
+      return distinctOnly[idx]!.length === 0 && all.length > 0 && all.every((tpl) => itemTemplates.has(tpl));
+    });
+    if (subsetTplMatches.length === 1) return subsetTplMatches[0];
+  }
+  return undefined;
 }
 
 /** Keep upstream selection numbers separate from historical version IDs. */
@@ -64,6 +82,21 @@ export function uniqueVariantOptions(entry: CompactUniqueEntry, item: Item, incl
     const before = version.en.replace(/^Pre /, '');
     variants.push({ ...version, variant: undefined, zh: version.zh ?? before + ' 之前', zhTw: version.zhTw ?? before + ' 之前' });
   }
+  const mutated = item.modLines?.some(m => m.mutated) || item.explicits.some(l => l.includes('{mutated}'));
+  const hasCultivatedPreset = curated.some(isCultivatedVariant);
+  const matchesCultivatedPreset = curated.filter(isCultivatedVariant).some(v =>
+    v.e.some(line => item.explicits.some(l => sameStatShape(l, line))));
+  const customOption: CompactUniqueVariant | undefined = mutated && hasCultivatedPreset && !matchesCultivatedPreset
+    ? {
+        id: 'cultivated-custom',
+        en: 'Cultivated (Custom)',
+        zh: '已培育（自选词缀）',
+        zhTw: '已栽培（自選詞綴）',
+        e: [...item.explicits],
+        cultivated: entry.cultivated,
+      }
+    : undefined;
+  if (customOption) variants.push(customOption);
   if (variants.length <= 1) return null;
   const meta = item.selectedVariant ?? item.variant;
   const fromMeta = curated.find(v => v.variant !== undefined && v.variant === meta);
@@ -76,12 +109,12 @@ export function uniqueVariantOptions(entry: CompactUniqueEntry, item: Item, incl
   const historyMatch = history.find(v => meta !== undefined && v.variant === meta && v.e.length === item.explicits.length &&
     v.e.every((line, i) => normalizedStat(line) === normalizedStat(item.explicits[i]!)));
   const historical = historyMatch && (sameVersion(historyMatch.en) ?? historyMatch);
-  const mutated = item.modLines?.some(m => m.mutated) || item.explicits.some(l => l.includes('{mutated}'));
   const compatible = fromMeta && (fromMeta.e.some(line => item.explicits.some(l => sameStatShape(l, line))) ||
     (mutated && !isCultivatedVariant(fromMeta)));
   const reused = !compatible && meta !== undefined && history.find(v => v.variant === meta &&
     v.e.some(line => item.explicits.some(l => sameStatShape(l, line))));
-  const matched = (ranged.length === 1 ? ranged[0] : undefined) ??
+  const matched = customOption ??
+    (ranged.length === 1 ? ranged[0] : undefined) ??
     (mutated && compatible ? fromMeta : undefined) ??
     (historical && !mutated ? historical : undefined) ??
     (includeHistory ? inferred ?? all ?? (compatible ? fromMeta : undefined) : fromMeta ?? inferred) ??
@@ -92,6 +125,7 @@ export function uniqueVariantOptions(entry: CompactUniqueEntry, item: Item, incl
 
 /** Project a selection onto its parent without changing the Unique's identity. */
 export function resolveUniqueVariant(entry: CompactUniqueEntry, id?: string): CompactUniqueEntry {
+  if (id === 'cultivated-custom') return cultivationBaseline(entry);
   const legacy = entry.legacyVersions?.find(v => v.id === id);
   const v = legacy ?? entry.variants?.find(v => v.id === id);
   if (!v) return entry;
@@ -112,11 +146,14 @@ export function cultivationBaseline(entry: CompactUniqueEntry) {
   return original && isCultivatedVariant(entry) ? resolveUniqueVariant(entry, original.id) : entry;
 }
 
-export function variantForMutation(entry: CompactUniqueEntry, mod?: CompactItemModEntry) {
+export function variantForMutation(entry: CompactUniqueEntry, mod?: CompactItemModEntry): CompactUniqueVariant | undefined {
   const variants = entry.variants?.filter(isCultivatedVariant);
   if (!variants?.length) return undefined;
-  return variants.find(v => mod && (v.er ?? v.e).some(line => normalizedStat(line) === normalizedStat(mod.s[0]!)))
-    ?? entry.variants?.find(v => v.cultivated?.mutatable?.length && !isCultivatedVariant(v));
+  if (mod) {
+    return variants.find(v => (v.er ?? v.e).some(line => normalizedStat(line) === normalizedStat(mod.s[0]!)))
+      ?? { id: 'cultivated-custom', en: 'Cultivated (Custom)', e: [...mod.s], variant: undefined };
+  }
+  return entry.variants?.find(v => v.cultivated?.mutatable?.length && !isCultivatedVariant(v));
 }
 
 export type CultivableUnique = CompactUniqueEntry & {
