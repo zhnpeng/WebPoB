@@ -300,5 +300,63 @@ describe('PoE 1 Unique Workbench engine & safety contract (PART 4)', () => {
     const minVentors = savePoe1UniqueItem(ventors, { slot: 'Ring 1', rows: minRolledRows });
     expect(minVentors.explicits.join('\n')).not.toContain('+-');
     expect(minVentors.explicits).toContain('-25% to Fire Resistance');
+
+    // 4. Dream Fragments under Prismatic 20% never overwrites "Cannot be Frozen" across repeated saves
+    const dream = instantiateCatalogUnique('Dream Fragments');
+    const df1 = savePoe1UniqueItem(dream, { slot: 'Ring 1', catalyst: 'Prismatic', catalystQuality: 20 });
+    const df2 = savePoe1UniqueItem(df1, { slot: 'Ring 1' });
+    const df3 = savePoe1UniqueItem(df2, { slot: 'Ring 1' });
+    expect(df1.explicits).toContain('Cannot be Frozen');
+    expect(df2.explicits).toEqual(df1.explicits);
+    expect(df3.explicits).toEqual(df1.explicits);
+
+    // 5. Circle of Ambition + Prismatic 20% and Circle of Guilt (+14 Life) + Fertile 20% never double-scale
+    const ambition = instantiateCatalogUnique('Circle of Ambition');
+    const ca1 = savePoe1UniqueItem(ambition, { slot: 'Ring 1', catalyst: 'Prismatic', catalystQuality: 20 });
+    const ca2 = savePoe1UniqueItem(ca1, { slot: 'Ring 1' });
+    const ca3 = savePoe1UniqueItem(ca2, { slot: 'Ring 1' });
+    expect(ca2.implicits).toEqual(ca1.implicits);
+    expect(ca3.implicits).toEqual(ca1.implicits);
+
+    const guiltLife = {
+      ...instantiateCatalogUnique('Circle of Guilt'),
+      implicits: ['+14 to maximum Life'],
+      rawText: 'Rarity: UNIQUE\nCircle of Guilt\nIron Ring\nImplicits: 1\n+14 to maximum Life\nSynthesised Item',
+    };
+    const gl1 = savePoe1UniqueItem(guiltLife, { slot: 'Ring 1', catalyst: 'Fertile', catalystQuality: 20 });
+    const gl2 = savePoe1UniqueItem(gl1, { slot: 'Ring 1' });
+    const gl3 = savePoe1UniqueItem(gl2, { slot: 'Ring 1' });
+    expect(gl1.implicits).toEqual(['+16 to maximum Life']);
+    expect(gl2.implicits).toEqual(gl1.implicits);
+    expect(gl3.implicits).toEqual(gl1.implicits);
+
+    // 6. Toggling off the last Influence removes the Influence header from rawText
+    const mageblood = instantiateCatalogUnique('Mageblood');
+    const mbShaper = savePoe1UniqueItem(mageblood, { slot: 'Belt', influences: ['Shaper'] });
+    expect(mbShaper.rawText).toContain('Shaper Item');
+    const mbClear = savePoe1UniqueItem(mbShaper, { slot: 'Belt', influences: [] });
+    expect(mbClear.rawText).not.toContain('Shaper Item');
+  });
+
+  it('maintains 100% Catalyst save idempotency across ALL PoE 1 Ring/Amulet/Belt Uniques', () => {
+    const jewellery = getUniquesForGame('poe1').filter((u) => /^(Ring|Amulet|Belt)/.test(u.s));
+    expect(jewellery.length).toBeGreaterThan(250);
+    const cats = ['Abrasive', 'Tempering', 'Fertile', 'Prismatic', 'Turbulent', 'Intrinsic', 'Imbued', 'Noxious', 'Accelerating', 'Unstable'];
+    const drifts: string[] = [];
+    for (const u of jewellery) {
+      const baseItem = instantiateUniqueItem('poe1', u);
+      const slot = u.s.startsWith('Ring') ? 'Ring 1' : u.s.startsWith('Belt') ? 'Belt' : 'Amulet';
+      for (const cat of cats) {
+        const s1 = savePoe1UniqueItem(baseItem, { slot, catalyst: cat, catalystQuality: 20 });
+        const s2 = savePoe1UniqueItem(s1, { slot });
+        if (
+          JSON.stringify(s1.implicits) !== JSON.stringify(s2.implicits) ||
+          JSON.stringify(s1.explicits) !== JSON.stringify(s2.explicits)
+        ) {
+          drifts.push(`${u.en}[${cat}]: ${JSON.stringify(s1.implicits)}/${JSON.stringify(s1.explicits)} -> ${JSON.stringify(s2.implicits)}/${JSON.stringify(s2.explicits)}`);
+        }
+      }
+    }
+    expect(drifts).toEqual([]);
   });
 });

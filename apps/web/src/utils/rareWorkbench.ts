@@ -207,8 +207,6 @@ export function getPoe1MaxSocketCount(
 ): number {
   const modText = [...(item?.implicits ?? []), ...(item?.explicits ?? [])].join('\n');
   if (/\bHas no Sockets\b/i.test(modText)) return 0;
-  const abyssMatch = modText.match(/\bHas (\d+) Abyssal Sockets?\b/i);
-  if (abyssMatch) return Math.min(6, Number(abyssMatch[1]));
   if (isJewelWorkbenchSlot(slot) || slot.startsWith('Flask ') || slot.startsWith('Charm ') || slot.startsWith('Graft ')) {
     return 0;
   }
@@ -220,8 +218,16 @@ export function getPoe1MaxSocketCount(
     return /Unset Ring/i.test(baseName ?? '') || /Has 1 Socket/i.test(baseEntry?.implicit ?? '') || /\bHas 1 Socket\b/i.test(modText) ? 1 : 0;
   }
   if (slot === 'Belt') {
-    if (/Darkness Enthroned/i.test(item?.name ?? '') || /Darkness Enthroned/i.test(baseName ?? '')) return 2;
-    return /Stygian Vise/i.test(baseName ?? '') || /Has \d+ Abyssal Socket/i.test(baseEntry?.implicit ?? '') ? 1 : 0;
+    let abyssTotal = 0;
+    for (const m of modText.matchAll(/\bHas (\d+) Abyssal Sockets?\b/gi)) {
+      abyssTotal += Number(m[1] ?? 0);
+    }
+    const baseFallback = /Darkness Enthroned/i.test(item?.name ?? '') || /Darkness Enthroned/i.test(baseName ?? '')
+      ? 2
+      : /Stygian Vise/i.test(baseName ?? '') || /Has \d+ Abyssal Socket/i.test(baseEntry?.implicit ?? '')
+        ? 1
+        : 0;
+    return Math.min(6, Math.max(abyssTotal, baseFallback));
   }
   if (baseEntry?.socketLimit !== undefined && baseEntry.socketLimit > 0) {
     return Math.min(6, baseEntry.socketLimit);

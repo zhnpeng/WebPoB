@@ -2352,12 +2352,12 @@ describe('Round 2 crafting & equipment modifier audit regressions', () => {
     });
     expect(corrResaved.implicits).toEqual(corrRing.implicits);
 
-    // 8. Darkness Enthroned (2 abyssal sockets) & Kaom's Heart (Has no Sockets -> 0)
+    // 8. Darkness Enthroned (2 separate Has 1 Abyssal Socket lines -> 2), Kaom's Heart (0), and Abyssal-socket armours (6/4/4)
     expect(
       getPoe1MaxSocketCount('Belt', 'Stygian Vise', data.getBaseItemStats('Stygian Vise', 0, 'poe1'), {
         name: 'Darkness Enthroned',
-        implicits: ['Has 2 Abyssal Sockets'],
-        explicits: [],
+        implicits: ['Has 1 Abyssal Socket'],
+        explicits: ['Has 1 Abyssal Socket'],
       }),
     ).toBe(2);
     expect(
@@ -2367,6 +2367,27 @@ describe('Round 2 crafting & equipment modifier audit regressions', () => {
         explicits: ['Has no Sockets', '+1000 to maximum Life'],
       }),
     ).toBe(0);
+    expect(
+      getPoe1MaxSocketCount('Body Armour', 'Carnal Armour', data.getBaseItemStats('Carnal Armour', 0, 'poe1'), {
+        name: 'Shroud of the Lightless',
+        implicits: [],
+        explicits: ['Has 1 Abyssal Socket'],
+      }),
+    ).toBe(6);
+    expect(
+      getPoe1MaxSocketCount('Boots', 'Murder Boots', data.getBaseItemStats('Murder Boots', 0, 'poe1'), {
+        name: 'Bubonic Trail',
+        implicits: [],
+        explicits: ['Has 2 Abyssal Sockets'],
+      }),
+    ).toBe(4);
+    expect(
+      getPoe1MaxSocketCount('Helmet', 'Great Crown', data.getBaseItemStats('Great Crown', 0, 'poe1'), {
+        name: 'Lightpoacher',
+        implicits: [],
+        explicits: ['Has 2 Abyssal Sockets'],
+      }),
+    ).toBe(4);
 
     // 5. PoE 1 Eldritch Implicits (Searing Exarch + Eater of Worlds) emit headers & are mutually exclusive with corrupted/synth
     const eldritchBoots = buildCraftedRareItem({

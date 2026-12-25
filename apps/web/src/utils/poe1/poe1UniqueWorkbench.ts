@@ -274,15 +274,23 @@ export function extractPoe1UniqueRolls(
 
     const catalogList = selection?.i ?? entry?.i ?? [];
     const rangedList = selection?.ir ?? entry?.ir;
+    const baseImpList = baseEntry?.implicit
+      ? baseEntry.implicit.replace(/\\n/g, '\n').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      : [];
     const ci =
       catalogList[idx] && uniqueModShape(catalogList[idx]!) === uniqueModShape(clean)
         ? idx
         : findTemplateIndex(catalogList, clean);
     const catalogLine = ci >= 0 ? catalogList[ci] : undefined;
     const rawIdx = findTemplateIndex(rawRangeTemplates, clean);
+    const alignedRanged =
+      ci >= 0 && rangedList?.[ci] && sameStatShape(rangedList[ci]!, clean)
+        ? rangedList[ci]
+        : undefined;
     const rangedTemplate =
-      (ci >= 0 ? rangedList?.[ci] : undefined) ??
+      alignedRanged ??
       rangedList?.[findTemplateIndex(rangedList, clean)] ??
+      baseImpList[findTemplateIndex(baseImpList, clean)] ??
       (rawIdx >= 0 ? rawRangeTemplates.splice(rawIdx, 1)[0] : undefined);
     const template =
       rangedTemplate && templateHasRollRange(rangedTemplate)
@@ -295,13 +303,13 @@ export function extractPoe1UniqueRolls(
     const hasRange = templateHasRollRange(template);
     const roll = hasRange ? inferRollPct(template, clean, impScale) : undefined;
     // Recover unscaled base text for non-catalog fixed implicits (e.g. Synthesised implicits on Circle of Guilt)
-    // so repeated saves with active Catalyst never double-scale.
+    // using the exact inverse of Math.trunc(val * scale) so repeated saves never double-scale.
     let resolvedTemplate = template;
     if (!hasRange && !catalogLine && impScale > 1) {
       const candidate = clean.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_m, sign: string, numStr: string) => {
         const decimals = numStr.includes('.') ? numStr.length - numStr.indexOf('.') - 1 : 0;
         const factor = Math.pow(10, decimals);
-        const rawVal = Math.round((Number(numStr) / impScale) * factor) / factor;
+        const rawVal = Math.ceil((Number(numStr) / impScale) * factor - 1e-9) / factor;
         const formatted = decimals > 0 ? rawVal.toFixed(decimals).replace(/\.?0+$/, '') : String(rawVal);
         return `${sign}${formatted}`;
       });
@@ -331,8 +339,12 @@ export function extractPoe1UniqueRolls(
         : findTemplateIndex(catalogList, clean);
     const catalogLine = ci >= 0 ? catalogList[ci] : undefined;
     const rawIdx = findTemplateIndex(rawRangeTemplates, clean);
+    const alignedRanged =
+      ci >= 0 && rangedList?.[ci] && sameStatShape(rangedList[ci]!, clean)
+        ? rangedList[ci]
+        : undefined;
     const rangedTemplate =
-      (ci >= 0 ? rangedList?.[ci] : undefined) ??
+      alignedRanged ??
       rangedList?.[findTemplateIndex(rangedList, clean)] ??
       (rawIdx >= 0 ? rawRangeTemplates.splice(rawIdx, 1)[0] : undefined);
     const template =
@@ -350,7 +362,7 @@ export function extractPoe1UniqueRolls(
       const candidate = clean.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (_m, sign: string, numStr: string) => {
         const decimals = numStr.includes('.') ? numStr.length - numStr.indexOf('.') - 1 : 0;
         const factor = Math.pow(10, decimals);
-        const rawVal = Math.round((Number(numStr) / expScale) * factor) / factor;
+        const rawVal = Math.ceil((Number(numStr) / expScale) * factor - 1e-9) / factor;
         const formatted = decimals > 0 ? rawVal.toFixed(decimals).replace(/\.?0+$/, '') : String(rawVal);
         return `${sign}${formatted}`;
       });
@@ -517,9 +529,17 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     });
   }
 
+  const variantState = getPoe1UniqueVariantState(item);
+  const resolvedVariantNum =
+    item.selectedVariant ??
+    item.variant ??
+    variantState?.variants.find((v) => v.id === variantState.currentVariantId)?.variant;
+  const existingFlags = extractPoe1SpecialFlags(item.rawText);
+
   const next: CraftedCoreItem = {
     ...item,
     craftState: undefined,
+    rawText: undefined,
     id: item.id,
     name: item.name,
     nameZh: item.nameZh,
@@ -529,6 +549,9 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     baseNameZhTw: item.baseNameZhTw,
     rarity: 'UNIQUE',
     slotType: item.slotType,
+    ...(resolvedVariantNum !== undefined
+      ? { variant: resolvedVariantNum, selectedVariant: resolvedVariantNum }
+      : {}),
     quality: nextQuality,
     ...(nextCatalyst
       ? { catalyst: nextCatalyst, catalystQuality: nextCatalystQuality }
@@ -544,15 +567,12 @@ export function savePoe1UniqueItem(item: Item, patch: SavePoe1UniquePatch = {}):
     localStatsPrecomputed: false,
   };
 
-  const existingFlags = extractPoe1SpecialFlags(item.rawText);
   let rawText = formatItemToPobText(next, 'poe1');
-  if (nextInfluences.length > 0 || existingFlags.synthesised || existingFlags.exarch || existingFlags.eater) {
-    rawText = appendPoe1InfluenceHeaders(rawText, nextInfluences, {
-      synthesised: existingFlags.synthesised,
-      exarch: existingFlags.exarch,
-      eater: existingFlags.eater,
-    });
-  }
+  rawText = appendPoe1InfluenceHeaders(rawText, nextInfluences, {
+    synthesised: existingFlags.synthesised,
+    exarch: existingFlags.exarch,
+    eater: existingFlags.eater,
+  });
   if (nextCorrupted && !/^\s*Corrupted\s*$/im.test(rawText)) {
     rawText = `${rawText}\nCorrupted`;
   }
