@@ -179,6 +179,7 @@ const ITEM_STAT_SUBJECTS: ReadonlyArray<readonly [string, string]> = [
   ['Dexterity', '敏捷'], ['Attributes', '属性'], ['Global Physical Damage', '全局物理伤害'],
   ['Explicit Defence Modifier magnitudes', '防御显式词缀幅度'],
   ['Explicit Modifier magnitudes', '显式词缀幅度'], ['Suffix Modifier magnitudes', '后缀词缀幅度'],
+  ['Enchantment Modifier magnitudes', '附魔词缀幅度'],
   ['Flask Life Recovery rate', '药剂生命回复速率'], ['Flask Mana Recovery rate', '药剂魔力回复速率'],
   ['Flask Charges gained', '药剂充能获取'], ['Mine Throwing Speed', '地雷投掷速度'],
   ['Stun Duration on Enemies', '敌人晕眩持续时间'], ['Mana Cost of Attacks', '攻击魔力消耗'],

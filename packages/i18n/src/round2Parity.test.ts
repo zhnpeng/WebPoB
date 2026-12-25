@@ -69,6 +69,7 @@ describe('PoE 1 gem summaries and unique equipment', () => {
     'Trigger Level 11 Unseen Strike every 0.5 seconds while Phasing',
     'Grants Level (12-16) Precision', '+(90-150) to Evasion Rating while on Low Life',
     'Adds 1 to 4 Cold Damage to Attacks per 10 Dexterity',
+    '75% increased Enchantment Modifier magnitudes',
     'With at least 40 Intelligence in Radius, Raised Spectres have a 25% chance to gain Soul Eater for 12 seconds on Kill',
   ])('round-trips %s', en => { roundTrip(en, 'poe1'); });
 
