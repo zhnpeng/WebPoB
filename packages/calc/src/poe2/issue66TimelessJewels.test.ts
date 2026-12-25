@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { getTreeForGame } from '@webpob/data';
 import { xmlToBuild } from '@webpob/codec';
-import { localizeStatLine, normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { localizeStatLine, matchPoe2TimelessNotable, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
 import { parseModLines } from '../modParser.js';
 import { registerOracleData, snapshots } from '../oracleTestFixtures.js';
-import { evaluateTimelessJewels } from '../timelessTreeRuntime.js';
+import { evaluateTimelessJewels, filterActivePoe2NodeOverrides } from '../timelessTreeRuntime.js';
 
 const data = JSON.parse(readFileSync(new URL(
   '../../../../apps/web/public/data/poe2-timeless-jewels.json', import.meta.url,
@@ -39,6 +39,67 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
         }
       }
     }
+  });
+
+  it('identifies every exclusive notable offline by name and complete stat signature', () => {
+    for (const row of passives.filter(row => /^(kalguur|abyss)_notable/.test(row.id))) {
+      const expected = { en: row.dn, jewelType: row.id.startsWith('kalguur') ? 'Heroic Tragedy' : 'Undying Hate' };
+      expect(matchPoe2TimelessNotable({ name: row.dn, stats: [] }, null)).toEqual(expected);
+      expect(matchPoe2TimelessNotable({ stats: [...row.sd].reverse() }, null)).toEqual(expected);
+    }
+  });
+
+  it('parses the client Blind and Surpassing Pierce lines like the English catalog', () => {
+    for (const [line, id, name, value] of [
+      ['击中敌人时有 5% 的几率致盲敌人', 'kalguur_notable31', 'CombatUtilityChance', 5],
+      ['有+10%滿溢機率穿透一個目標', 'kalguur_notable26', 'PierceChance', 10],
+    ] as const) {
+      const normalized = normalizeStatLineToPoe2En(line, { target: 'import' });
+      const mods = parseModLines([normalized], 'test', { game: 'poe2' });
+      expect(mods).toMatchObject([{ name, value }]);
+      expect(mods).toEqual(parseModLines([override(id).stats[1]!], 'test', { game: 'poe2' }));
+    }
+  });
+
+  it.each([undefined, 'HEROIC TRAGEDY:medved:100:38615'])('suspends and restores assignments with owner %s', conqueredBy => {
+    const build = buildAtSocket('medved');
+    const socket = build.tree.socketedJewels!;
+    const original = socket[38615]!;
+    const replacement = buildAtSocket('amanamu');
+    build.items.abyss = { ...replacement.items[replacement.tree.socketedJewels![38615]!]!, id: 'abyss' };
+    build.tree.nodeOverrides = { 28267: { ...override('kalguur_notable1'), conqueredBy } };
+    const int = () => calculateBuild(build).defence.int;
+    expect(int()).toBe(30);
+    delete socket[38615];
+    expect(int()).toBe(15);
+    socket[38615] = 'abyss';
+    expect(int()).toBe(15);
+    socket[38615] = original;
+    build.tree.allocatedNodeIds = build.tree.allocatedNodeIds.filter(id => id !== 38615);
+    build.tree.weaponSet1NodeIds = [38615];
+    for (const set of [1, 2, 1] as const) {
+      build.activeWeaponSet = set;
+      expect(int()).toBe(set === 1 ? 30 : 15);
+    }
+  });
+
+  it('checks the seed, socket, conqueror, node kind and radius without losing manual overrides', () => {
+    const build = buildAtSocket('medved');
+    const tree = getTreeForGame('poe2', '1_0');
+    const jewel = build.items[build.tree.socketedJewels![38615]!]!;
+    const active = [{ nodeId: 38615, jewel }];
+    const assignment = override('kalguur_notable1');
+    const manual = { name: 'Custom', stats: ['+17 to Intelligence'] };
+    for (const conqueredBy of ['Heroic Tragedy:Medved:101:38615', 'Heroic Tragedy:Medved:100:38616',
+      'Heroic Tragedy:Vorana:100:38615']) {
+      expect(filterActivePoe2NodeOverrides({ 28267: { ...assignment, conqueredBy } }, active, tree)).toEqual({});
+    }
+    const far = { ...tree.nodes[28267]!, x: tree.nodes[38615]!.x + 1300, y: tree.nodes[38615]!.y };
+    const moved = { ...tree, nodes: { ...tree.nodes, 28267: far } };
+    const overrides = { 28267: { stats: assignment.stats }, 33722: assignment, 16820: manual };
+    expect(filterActivePoe2NodeOverrides(overrides, active, moved)).toEqual({ 16820: manual });
+    expect(filterActivePoe2NodeOverrides(overrides, active, { ...moved, version: '0_5' }))
+      .toEqual({ 16820: manual, 28267: overrides[28267] });
   });
 
   it('replaces Pain Attunement with Circular Teachings and keeps small passive stats', () => {
@@ -87,6 +148,10 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
       explicits: ['Upgrades Radius to Large', '20% increased Effect of Notable Passive Skills in Radius'],
     };
     expect(calculateBuild(build).defence.int).toBe(base.defence.int + 18);
+    expect(runCalcSetup(build).db.sum('INC', 'FireDamage')).toBe(48);
+    build.items['time-lost'].explicits[1] = '20% reduced Effect of Notable Passive Skills in Radius';
+    expect(calculateBuild(build).defence.int).toBe(base.defence.int + 12);
+    expect(runCalcSetup(build).db.sum('INC', 'FireDamage')).toBe(32);
   });
 
   it('scales Ancient Bastion and Tribute multipliers after Disciple of Darkness', () => {

@@ -10,6 +10,7 @@ import {
   POE2_V1_NEW_ASCENDANCIES,
   resolvePoe2ClassFromSpecAttrs,
 } from './poe2/exportMetadata.js';
+import { activePoe2Allocations, exportablePoe2Overrides } from './poe2/timelessConquest.js';
 import { deflate, Inflate } from 'pako';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import {
@@ -21,7 +22,6 @@ import {
   normalizePoe2PlannerSlotNoteMode,
   sanitizePoe2BuildPlannerMetadata,
   sanitizeOrderIdsForSpec,
-  getWeaponSetNodeIds,
   getWeaponSetForSlot,
   type Build,
   type EquipmentSlotId,
@@ -493,13 +493,9 @@ function translatePoe2GroupMainActiveIndex(
 function exportPoe2NodeOverrideMods(build: Build): string[] {
   const spec = build.tree;
   const tree = getTreeForGame('poe2', spec.treeVersion);
-  const exclusive = new Set([...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds, ...(spec.weaponSet3NodeIds ?? [])]);
-  const allocated = new Set([
-    ...spec.allocatedNodeIds.filter(id => !exclusive.has(id)),
-    ...getWeaponSetNodeIds(spec, build.activeWeaponSet),
-  ]);
+  const allocated = activePoe2Allocations(build);
   const result: string[] = [];
-  for (const [id, override] of Object.entries(spec.nodeOverrides ?? {})) {
+  for (const [id, override] of Object.entries(exportablePoe2Overrides(build, tree, allocated))) {
     const nodeId = Number(id);
     const node = tree.nodes[nodeId];
     if (!allocated.has(nodeId) || !node) continue;

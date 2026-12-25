@@ -1,4 +1,4 @@
-import type { GameId, PassiveTreeData, WeaponSetId } from '@webpob/core';
+import type { GameId, PassiveTreeData, TreeSpec, WeaponSetId } from '@webpob/core';
 import { normalizeNumericRangeSeparators, stripRolledValueRanges } from '@webpob/i18n';
 
 export function escapeXml(str: string): string {
@@ -472,18 +472,19 @@ export function serializeMasteryEffectsAttr(
 }
 
 /**
- * Parses PoE 1 `<Overrides><Override nodeId="..." dn="...">stat lines</Override></Overrides>`
- * (Tattoos & Runegrafts) into `TreeSpec.nodeOverrides`.
+ * Parses `<Overrides><Override nodeId="..." dn="...">stat lines</Override></Overrides>`
+ * (Tattoos, Runegrafts and conquered Notables) into `TreeSpec.nodeOverrides`.
  */
 export function parseNodeOverrides(
   specInner: string,
-): Record<number, { name?: string; stats: string[] }> {
-  const overrides: Record<number, { name?: string; stats: string[] }> = {};
+): NonNullable<TreeSpec['nodeOverrides']> {
+  const overrides: NonNullable<TreeSpec['nodeOverrides']> = {};
   for (const el of iterateXmlElements(specInner, 'Override')) {
     const attrs = parseAttributes(el.attrText);
     const nodeId = Number(attrs.nodeId);
     if (!Number.isFinite(nodeId) || nodeId <= 0) continue;
     const name = attrs.dn?.trim() || undefined;
+    const conqueredBy = attrs.conqueredBy?.trim();
     const rawBody = unescapeXml(el.innerXml);
     const stats = rawBody
       .split(/\r?\n/)
@@ -491,6 +492,7 @@ export function parseNodeOverrides(
       .filter((l) => l.length > 0);
     overrides[nodeId] = {
       ...(name ? { name } : {}),
+      ...(conqueredBy ? { conqueredBy } : {}),
       stats,
     };
   }
@@ -501,7 +503,7 @@ export function parseNodeOverrides(
  * Serializes `TreeSpec.nodeOverrides` into PoB `<Override ...>` XML lines (indented for `<Overrides>`).
  */
 export function serializeNodeOverrides(
-  nodeOverrides: Record<number, { name?: string; stats: string[] }> | undefined,
+  nodeOverrides: TreeSpec['nodeOverrides'],
 ): string[] {
   if (!nodeOverrides) return [];
   const entries = Object.entries(nodeOverrides)
@@ -512,15 +514,16 @@ export function serializeNodeOverrides(
   const lines: string[] = [];
   for (const { nodeId, data } of entries) {
     const dnAttr = data.name ? ` dn="${escapeXml(data.name)}"` : '';
+    const ownerAttr = data.conqueredBy?.trim() ? ` conqueredBy="${escapeXml(data.conqueredBy.trim())}"` : '';
     const stats = data.stats.map((s) => s.trim()).filter(Boolean);
     if (stats.length > 0) {
-      lines.push(`        <Override nodeId="${nodeId}"${dnAttr}>`);
+      lines.push(`        <Override nodeId="${nodeId}"${dnAttr}${ownerAttr}>`);
       for (const stat of stats) {
         lines.push(`          ${escapeXml(stat)}`);
       }
       lines.push(`        </Override>`);
     } else {
-      lines.push(`        <Override nodeId="${nodeId}"${dnAttr} />`);
+      lines.push(`        <Override nodeId="${nodeId}"${dnAttr}${ownerAttr} />`);
     }
   }
   return lines;

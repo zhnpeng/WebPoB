@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcOutput } from '@webpob/core';
 import {
-  hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
+  getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
   registerTimelessJewelData, registerTreeData, setLatestTreeVersion,
 } from '@webpob/data';
 import { parseCharacterJsonToBuild } from '../characterImporter.js';
@@ -10,9 +10,12 @@ import { buildToPobXml, xmlToBuild } from '../pobCode.js';
 import { POE2_V1_JEWEL_SLOTS } from './exportMetadata.js';
 
 let calculateBuild: (build: Build) => CalcOutput;
+let runCalcSetup: (build: Build) => { db: { getEvalContext(): { stats: Record<string, number> } } };
 beforeAll(async () => {
   // The calculator consumes codec, so keep this reverse integration dependency test-only.
-  ({ calculateBuild } = await vi.importActual<{ calculateBuild: typeof calculateBuild }>('@webpob/calc'));
+  ({ calculateBuild, runCalcSetup } = await vi.importActual<{
+    calculateBuild: typeof calculateBuild; runCalcSetup: typeof runCalcSetup;
+  }>('@webpob/calc'));
   const read = (file: string) => JSON.parse(readFileSync(
     new URL(`../../../../apps/web/public/data/poe2-${file}.json`, import.meta.url), 'utf8',
   ));
@@ -31,13 +34,20 @@ const hashes = [
   7527, 4140, 4725, 49593, 34493, 54964, 23078,
 ];
 
-function character(name: string, explicitMods: string[], skillOverrides: Record<number, { name?: string; stats: string[] }>) {
+const medved = 'Remembrancing 100 songworthy deeds by the line of Medved';
+const amanamu = 'Glorifying the defilement of 100 souls in tribute to Amanamu';
+const heroicOwner = 'Heroic Tragedy:Medved:100:38615';
+const abyssOwner = 'Undying Hate:Amanamu:100:38615';
+
+function character(name: string, explicitMods: string[], skillOverrides: Record<number, {
+  name?: string; grantedIntelligence?: number; stats: string[];
+}>, nodes = hashes) {
   return parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { character: {
     class: 'Witch', level: 90, equipment: [], skills: [],
-    passives: { hashes, skill_overrides: {
-      ...skillOverrides, 33722: { stats: ['+5 to Intelligence'] }, 47931: { stats: ['  '] },
+    passives: { hashes: nodes, skill_overrides: {
+      33722: { stats: ['+5 to Intelligence'] }, 47931: { stats: ['  '] }, ...skillOverrides,
     } },
-    jewels: [{
+    jewels: !name ? [] : [{
       id: 'timeless', inventoryId: 'PassiveJewels', x: POE2_V1_JEWEL_SLOTS.indexOf(38615),
       frameType: 3, name, baseType: 'Timeless Jewel', explicitMods,
     }],
@@ -48,6 +58,8 @@ describe('PoE 2 character skill_overrides for conquered notables', () => {
   it.each([
     ['Remembrancing 100 songworthy deeds by the line of Medved', 'Passives in radius are Conquered by the Kalguur',
       'Scorched Earth', '40% increased Fire Damage', '+15 to Intelligence'],
+    [medved, 'Passives in radius are Conquered by the Kalguur',
+      '炽炎之地', '火焰伤害提高 40%', '+15 智慧'],
     ['纪念 100 件梅德维德世系值得传唱的事迹', '范围内的天赋被卡古兰抑制',
       '焦土', '[Fire|火焰]伤害提高 40%', '+15 智慧'],
     ['緬懷100個梅德偉血脈值得歌頌的事蹟', '範圍內的天賦被卡古爾征服',
@@ -58,7 +70,7 @@ describe('PoE 2 character skill_overrides for conquered notables', () => {
     });
     expect(build.tree.attributeOverrides).toEqual({ 33722: 'int' });
     expect(build.tree.nodeOverrides).toEqual({
-      16820: { name: 'Scorched Earth', stats: ['40% increased Fire Damage', '+15 to Intelligence'] },
+      16820: { conqueredBy: heroicOwner, name: 'Scorched Earth', stats: ['40% increased Fire Damage', '+15 to Intelligence'] },
     });
     for (const b of [build, xmlToBuild(buildToPobXml(build))]) {
       expect(b.tree.nodeOverrides).toEqual(build.tree.nodeOverrides);
@@ -71,6 +83,8 @@ describe('PoE 2 character skill_overrides for conquered notables', () => {
   it.each([
     ['Glorifying the defilement of 100 souls in tribute to Amanamu', 'Passives in radius are Conquered by the Abyssals',
       'Disciple of Darkness', '20% increased Tribute', 'Ancient Bastion', '4% increased maximum Energy Shield per 10 Tribute'],
+    [amanamu, 'Passives in radius are Conquered by the Abyssals',
+      '黑暗狂信者', '贡品提高 20%', '远古要塞', '每有 10 个贡品，能量护盾上限提高 4%'],
     ['赞颂以阿曼娜姆之名亵渎的 100 个灵魂', '范围内的天赋被深渊抑制',
       '黑暗门徒', '贡品提高 20%', '远古坚堡', '每有 10 个贡品，能量护盾上限提高 4%'],
     ['以100個玷污的靈魂榮耀阿姆納姆之名', '範圍內的天賦被深淵征服',
@@ -80,8 +94,8 @@ describe('PoE 2 character skill_overrides for conquered notables', () => {
       16820: { name: disciple, stats: [tribute] }, 23078: { name: bastion, stats: [es] },
     });
     expect(build.tree.nodeOverrides).toEqual({
-      16820: { name: 'Disciple of Darkness', stats: ['20% increased Tribute'] },
-      23078: { name: 'Ancient Bastion', stats: ['4% increased maximum Energy Shield per 10 Tribute'] },
+      16820: { conqueredBy: abyssOwner, name: 'Disciple of Darkness', stats: ['20% increased Tribute'] },
+      23078: { conqueredBy: abyssOwner, name: 'Ancient Bastion', stats: ['4% increased maximum Energy Shield per 10 Tribute'] },
     });
     build.config.customMods = '+100 to maximum Energy Shield';
     for (const b of [build, xmlToBuild(buildToPobXml(build))]) {
@@ -89,5 +103,94 @@ describe('PoE 2 character skill_overrides for conquered notables', () => {
       // Eight ordinary smalls and two attributes give 46 Tribute, increased to 55.
       expect(calculateBuild(b).defence.energyShield).toBe(120);
     }
+  });
+
+  it('keeps multiline travel choices and lets the jewel award Tribute once', () => {
+    const build = character('Undying Hate', [amanamu], {
+      33722: { grantedIntelligence: 5, stats: ['+5 to Intelligence', '+3 to Tribute'] },
+      2672: { stats: ['+5 to Tribute'] },
+      55048: { name: 'Sacrifice of Flesh', stats: ['+10 to Intelligence'] },
+    }, hashes.slice(0, 26));
+    expect(build.tree.attributeOverrides).toEqual({ 33722: 'int' });
+    expect(build.tree.nodeOverrides).toBeUndefined();
+    expect(runCalcSetup(build).db.getEvalContext().stats.Tribute).toBe(18);
+    expect(calculateBuild(build).defence.int).toBe(20);
+  });
+
+  it('keeps native Heart of the Brave stats when the client supplies a partial or complete vanilla override', () => {
+    const node = getTreeForGame('poe2', '1_0').nodes[16820]!;
+    for (const stats of [node.stats.slice(0, 1), node.stats]) {
+      const build = character('', [], { 16820: { name: 'Heart of the Brave', stats } });
+      expect(build.tree.nodeOverrides).toBeUndefined();
+      expect(build.tree.allocatedNodeIds).toContain(16820);
+    }
+    const vanilla = character('Heroic Tragedy', [medved], { 16820: { name: node.name.en, stats: node.stats } });
+    expect(vanilla.tree.nodeOverrides).toBeUndefined();
+  });
+
+  it('keeps normalized client stats and names when the jewel comes from jewel_data', () => {
+    const build = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { character: {
+      class: 'Witch', level: 90, equipment: [], skills: [], passives: { hashes,
+        jewel_data: { 38615: { name: 'Heroic Tragedy', frameType: 3, baseType: 'Timeless Jewel', explicitMods: [medved] } },
+        skill_overrides: {
+          16820: { name: '腐化幻象', stats: ['30% increased Critical Hit Chance for Spells', '击中敌人时有 5% 的几率致盲敌人'] },
+          28267: { name: '钢胆魄力', stats: ['10% increased Cast Speed', '有+10%滿溢機率穿透一個目標'] },
+        },
+      },
+    } } });
+    expect(build.tree.nodeOverrides).toEqual({
+      16820: { conqueredBy: heroicOwner, name: 'Corrupted Vision',
+        stats: ['30% increased Critical Hit Chance for Spells', '5% chance to Blind Enemies on Hit'] },
+      28267: { conqueredBy: heroicOwner, name: 'Forceful Energies',
+        stats: ['10% increased Cast Speed', '+10% Surpassing chance to Pierce a target'] },
+    });
+  });
+
+  it('strips jewel grants and repeated extras but preserves unknown conquered stats', () => {
+    const build = character('Undying Hate', [amanamu, 'Conquered Notable Passive Skills also grant +2 to Intelligence',
+      'Conquered Passive Skills also grant +1 to Intelligence'], {
+      16820: { name: '黑暗狂信者', stats: ['20% increased Tribute', '+2 to Intelligence', '+1 to Intelligence',
+        '+3 to Tribute', '+6 to Strength', '+6 to Strength'] },
+      28267: { name: 'New notable', stats: ['+7 to Dexterity'] },
+    });
+    expect(build.tree.nodeOverrides).toEqual({
+      16820: { conqueredBy: abyssOwner, name: 'Disciple of Darkness', stats: ['20% increased Tribute', '+6 to Strength'] },
+      28267: { conqueredBy: abyssOwner, name: 'New notable', stats: ['+7 to Dexterity'] },
+    });
+  });
+
+  it('round-trips dormant assignments but only exports additive custom mods while their jewel is active', () => {
+    const node = getTreeForGame('poe2', '1_0').nodes[16820]!;
+    const build = character('Heroic Tragedy', [medved], {
+      33722: { stats: [] },
+      16820: { name: 'Scorched Earth', stats: [...node.stats, '+15 to Intelligence'] },
+    }, hashes.slice(0, 26));
+    const marker = '# [WebPoB:NodeOverride:16820:1]';
+    expect(buildToPobXml(build)).toContain(marker);
+    expect(calculateBuild(build).defence.int).toBe(30);
+    const connected = build.tree.allocatedNodeIds;
+    build.tree.allocatedNodeIds = connected.filter(id => id !== 28267);
+    expect(buildToPobXml(build)).not.toContain(marker);
+    build.tree.allocatedNodeIds = connected.filter(id => id !== 38615);
+    build.tree.weaponSet1NodeIds = [38615];
+    build.activeWeaponSet = 2;
+    expect(buildToPobXml(build)).not.toContain(marker);
+    build.activeWeaponSet = 1;
+    expect(buildToPobXml(build)).toContain(marker);
+    const item = build.items[build.tree.socketedJewels![38615]!]!;
+    item.explicits = [amanamu];
+    delete item.rawText;
+    expect(buildToPobXml(build)).not.toContain(marker);
+    const saved = build.tree.nodeOverrides![16820]!;
+    delete saved.conqueredBy;
+    expect(buildToPobXml(build)).not.toContain(marker);
+    saved.conqueredBy = heroicOwner;
+    delete build.tree.socketedJewels![38615];
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('conqueredBy="' + heroicOwner + '"');
+    expect(xml).not.toContain(marker);
+    const restored = xmlToBuild(xml);
+    expect(restored.tree.nodeOverrides).toEqual(build.tree.nodeOverrides);
+    expect(calculateBuild(restored).defence.int).toBe(15);
   });
 });

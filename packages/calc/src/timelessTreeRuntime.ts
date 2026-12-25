@@ -9,10 +9,12 @@ import {
   type Mod,
   type PassiveNode,
   type PassiveTreeData,
+  type TreeSpec,
 } from '@webpob/core';
 import { filterPoe2LimitedJewels, getPoe2TimeLostRadiusScale } from './poe2/jewelAndTreePoe2.js';
 import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { getTimelessJewelData } from '@webpob/data';
+import { matchPoe2TimelessNotable, normalizeStatLineToEn } from '@webpob/i18n';
 import { getJewelRadiusPx, resolveJewelRadiusLabel, scaleStatLineNumeric, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 import { parseModLines } from './modParser.js';
 import { POE1_EXPANSION_SOCKETS } from './poe1/clusterJewelGraph.js';
@@ -821,6 +823,40 @@ export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: It
     historicActive = true;
     return true;
   });
+}
+
+/**
+ * Keep the saved spec intact. Older assignments have no owner fingerprint, so
+ * they can only be checked against their passive family and the current radius.
+ */
+export function filterActivePoe2NodeOverrides(
+  nodeOverrides: TreeSpec['nodeOverrides'],
+  activeSocketedJewels: readonly { nodeId: number; jewel: Item; isVoicesOrVirtual?: boolean }[],
+  tree: PassiveTreeData,
+): NonNullable<TreeSpec['nodeOverrides']> {
+  if (!nodeOverrides || !Object.keys(nodeOverrides).length) return {};
+  const active = activeSocketedJewels
+    .filter(entry => !entry.isVoicesOrVirtual && tree.nodes[entry.nodeId]?.kind === 'jewel')
+    .sort((a, b) => a.nodeId - b.nodeId)
+    .find(entry => isHistoricTimelessJewel(entry.jewel, 'poe2'));
+  const parsed = active && parseTimelessJewel(active.jewel, 'poe2');
+  const socket = active && tree.nodes[active.nodeId];
+  const owner = parsed && active && [parsed.jewelType, parsed.conqueror, parsed.seed, active.nodeId].join(':').toLowerCase();
+  const radius = parsed ? getJewelRadiusPx(parsed.radiusLabel, 'poe2', tree.version) : 0;
+  const dataset = getTimelessJewelData('poe2');
+  const result: NonNullable<TreeSpec['nodeOverrides']> = {};
+  for (const [id, override] of Object.entries(nodeOverrides)) {
+    const fingerprint = override.conqueredBy?.trim();
+    const family = !fingerprint && matchPoe2TimelessNotable(override, dataset)?.jewelType;
+    if (fingerprint || family) {
+      const node = tree.nodes[Number(id)];
+      if (!socket || !parsed || node?.kind !== 'notable' || node.ascendancyId ||
+          (fingerprint ? fingerprint.toLowerCase() !== owner : family !== parsed.jewelType) ||
+          Math.hypot(node.x - socket.x, node.y - socket.y) > radius) continue;
+    }
+    result[Number(id)] = override;
+  }
+  return result;
 }
 
 export function evaluateTimelessJewels(

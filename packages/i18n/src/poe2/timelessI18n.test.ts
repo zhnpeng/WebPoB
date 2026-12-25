@@ -35,6 +35,14 @@ describe('PoE 2 Timeless passives and jewel modifiers', () => {
     }
   });
 
+  it.each([5, 10, 17])('normalizes client Blind and Pierce lines at %i percent', n => {
+    expectEnglish('击中敌人时有 ' + n + '% 的几率致盲敌人', n + '% chance to Blind Enemies on Hit');
+    for (const line of ['有+' + n + '%滿溢機率穿透一個目標', '有 +' + n + '% 滿溢機率穿透一個目標',
+      '穿透目标的溢出几率 +' + n + '%']) {
+      expectEnglish(line, '+' + n + '% Surpassing chance to Pierce a target');
+    }
+  });
+
   it('recognizes the Chinese clients’ seed lines, spelling variants and conquest lines', () => {
     for (const [en, cn, tw] of [
       ['Vorana', '沃拉娜', '沃拉娜'], ['Medved', '梅德维德', '梅德韋德'],

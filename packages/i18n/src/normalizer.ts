@@ -1,6 +1,6 @@
-import type { GameId, Locale } from '@webpob/core';
+import type { GameId, Locale, TimelessJewelDataset } from '@webpob/core';
 import { POE1_CLUSTER_NOTABLE_NAMES, POE1_CRAFT_TEMPLATES } from './poe1/craftTemplates.js';
-import { POE2_CATALOG_TEMPLATES, POE2_CRAFT_CLIENT_TEMPLATES, POE2_STAT_TEMPLATES } from './poe2/statTemplates.js';
+import { POE2_CATALOG_TEMPLATES, POE2_CRAFT_CLIENT_TEMPLATES, POE2_STAT_TEMPLATES, POE2_TIMELESS_NOTABLES } from './poe2/statTemplates.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import {
   INITIAL_OFFICIAL_ITEM_TEMPLATES,
@@ -5952,7 +5952,6 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ["No Movement Speed Penalty from Blocking Skills","格挡技能没有移动速度惩罚","格擋技能沒有移動速度懲罰"],
   ["Runic Influx","符文涌流","符文湧流"],
   ["{0}% increased Immobilisation Buildup","不可移动积蓄提高 {0}%","增加 {0}% 禁錮累積"],
-  ["+{0}% Surpassing chance to Pierce a target","穿透目标的溢出几率 +{0}%","穿透目標的滿溢機率 +{0}%"],
   ["+{0}% to maximum Block chance if you've Blocked a Hit with a Blocking Skill Recently","若近期使用格挡技能格挡过击中，最大格挡几率 +{0}%","若近期使用格擋技能格擋過擊中，最大格擋率 +{0}%"],
   ["{0}% Surpassing chance for Slam Skills you use yourself to cause an Aftershock","你自己使用的猛击技能有 {0}% 的溢出几率造成余震","你自己使用的猛擊技能有 {0}% 的滿溢機率造成餘震"],
   ["{0}% Surpassing chance for Empowered Slams to cause an Aftershock","强化猛击有 {0}% 的溢出几率造成余震","強化猛擊有 {0}% 的滿溢機率造成餘震"],
@@ -6842,4 +6841,50 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
 
 function isLocalizedItemDescription(description: string): boolean {
   return /[\u3400-\u9fff]/.test(description) && !/[a-z]/i.test(description);
+}
+
+interface Poe2TimelessNotableName {
+  en: string;
+  jewelType: 'Heroic Tragedy' | 'Undying Hate';
+}
+
+export function poe2PassiveStatSignature(stats: readonly string[]): string {
+  return stats.flatMap(line => line.split(/\r?\n/))
+    .map(line => normalizeStatLineToPoe2En(line, { target: 'import' }).trim().toLowerCase()
+      .replace(/\s+/g, ' ')
+      .replace(/^\+(\d+)% surpassing chance to pierce a target$/, '$1% chance to pierce an enemy'))
+    .filter(Boolean).sort().join('\n');
+}
+
+function indexPoe2TimelessNotables(dataset: TimelessJewelDataset | null) {
+  type Row = { id: string; dn: string; sd: string[]; dnZh?: string; dnZhTw?: string; dnZhAliases?: string[] };
+  const rows = Object.values((dataset?.legionPassives ?? {}) as Record<string, Row>);
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const names = new Map<string, Poe2TimelessNotableName>();
+  const signatures = new Map<string, Poe2TimelessNotableName>();
+  for (const [id, en, aliases, stats] of POE2_TIMELESS_NOTABLES) {
+    const row = byId.get(id);
+    const passive: Poe2TimelessNotableName = {
+      en: row?.dn || en,
+      jewelType: id.startsWith('kalguur_') ? 'Heroic Tragedy' : 'Undying Hate',
+    };
+    for (const name of [en, ...aliases, row?.dn, row?.dnZh, row?.dnZhTw, ...(row?.dnZhAliases ?? [])]) {
+      if (name) names.set(name.trim().toLowerCase(), passive);
+    }
+    signatures.set(poe2PassiveStatSignature(stats), passive);
+    if (row?.sd?.length) signatures.set(poe2PassiveStatSignature(row.sd), passive);
+  }
+  return { dataset, names, signatures };
+}
+
+let timelessNotables: ReturnType<typeof indexPoe2TimelessNotables> | undefined;
+
+/** Identify a saved or imported replacement by localized name or its complete stat list. */
+export function matchPoe2TimelessNotable(
+  override: { name?: string; stats: readonly string[] },
+  dataset: TimelessJewelDataset | null,
+): Poe2TimelessNotableName | undefined {
+  if (timelessNotables?.dataset !== dataset) timelessNotables = indexPoe2TimelessNotables(dataset);
+  return timelessNotables.names.get(override.name?.trim().toLowerCase() ?? '') ??
+    timelessNotables.signatures.get(poe2PassiveStatSignature(override.stats));
 }

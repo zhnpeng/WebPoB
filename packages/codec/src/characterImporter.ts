@@ -24,7 +24,6 @@ import {
   getCraftModsForGame,
   getGemsForGame,
   getTreeForGame,
-  getTimelessJewelData,
   inferPassiveVariantEffects,
   lookupUniqueNameEnFromZh,
   promoteExplicitPassiveVariantNodes,
@@ -34,6 +33,7 @@ import {
   resolvePoe2RuneNameToEn,
 } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
+import { importedPoe2Overrides } from './poe2/timelessConquest.js';
 import { buildItemViaCanonicalPipeline } from './canonicalItemBuilder.js';
 import { itemGrantKey, poe2ItemEffect } from './poe2/itemSkillEffects.js';
 import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
@@ -1414,6 +1414,15 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     }
   }
 
+  if (game === 'poe2') {
+    for (const [key, value] of Object.entries(passives?.jewel_data ?? {})) {
+      const raw = isRecord(value) && isRecord(value.jewel) ? value.jewel : value;
+      if (!hasItemIdentity(raw)) continue;
+      const slot = POE2_JEWEL_SLOTS.findIndex(id => id === Number(key));
+      pushRawJewel({ ...raw, x: raw.x ?? (slot >= 0 ? slot : Number(key)) });
+    }
+  }
+
   const rawClass = typeof charMeta?.class === 'string' ? charMeta.class.trim() : '';
   const charMetaName = typeof charMeta?.name === 'string' ? charMeta.name.trim() : '';
   const hasPassivesData =
@@ -1512,7 +1521,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       .map(([node, effect]) => `{${node},${effect}}`).join(','), tree)
     : {};
 
-  const nodeOverrides: NonNullable<Build['tree']['nodeOverrides']> = {};
+  const notableCandidates: NonNullable<Build['tree']['nodeOverrides']> = {};
   const attributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
   for (const [rawNodeId, override] of Object.entries(passives?.skill_overrides ?? {})) {
     if (!/^\d+$/.test(rawNodeId) || !override) continue;
@@ -1535,28 +1544,21 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     }
     if (node?.isQuestReward || (game === 'poe2' && matched)) continue;
 
-    // A conquered notable can grant an attribute alongside other stats. Only
-    // plain travel choices belong in attributeOverrides.
+    // Travel choices can include deterministic Tribute or Desecrated bonuses.
     const lines = game === 'poe2' ? stats.flatMap(splitCleanModLines).map(cleanGggName).filter(Boolean) : stats;
-    if (game !== 'poe2' || (lines.length <= 1 && node?.kind !== 'notable' && node?.kind !== 'keystone')) {
-      for (const [attribute, field, stat] of [
+    if (game !== 'poe2' || (node?.kind !== 'notable' && node?.kind !== 'keystone')) {
+      const choices = [
         ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
         ['int', 'grantedIntelligence', 'Intelligence'],
-      ] as const) {
-        if ((override[field] ?? 0) > 0 || String(override.id ?? '').toLowerCase().includes(`generic_attribute_${stat.toLowerCase()}`) ||
-            lines.some(line => new RegExp(`^\\+\\d+ to ${stat}$`, 'i').test(line))) {
-          attributeOverrides[nodeId] = attribute;
-          break;
-        }
-      }
+      ] as const;
+      const choice = choices.find(([, field, stat]) => (override[field] ?? 0) > 0 ||
+        String(override.id ?? '').toLowerCase().includes('generic_attribute_' + stat.toLowerCase())) ??
+        choices.find(([, , stat]) => lines.some(line => new RegExp('^\\+\\d+ to ' + stat + '$', 'i').test(line)));
+      if (choice) attributeOverrides[nodeId] = choice[0];
     }
-    if (game !== 'poe2' || attributeOverrides[nodeId] || !lines.length) continue;
-    const legionPassives = getTimelessJewelData('poe2')?.legionPassives as
-      Record<string, { dn: string; dnZh?: string; dnZhTw?: string }> | undefined;
-    const name = Object.values(legionPassives ?? {}).find(
-      row => row.dnZh === displayName || row.dnZhTw === displayName,
-    )?.dn ?? displayName;
-    nodeOverrides[nodeId] = { ...(name ? { name } : {}), stats: lines };
+    if (game === 'poe2' && node?.kind === 'notable' && lines.length) {
+      notableCandidates[nodeId] = { name: displayName, stats: lines };
+    }
   }
 
   if (fullPoe2Tree) {
@@ -1699,7 +1701,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     items[item.id] = item;
     if (exactNodeId !== undefined) {
       socketedJewels[exactNodeId] = item.id;
-      hashSet.add(exactNodeId);
+      if (!wsExclusive.has(exactNodeId)) hashSet.add(exactNodeId);
     } else {
       unmappedJewelIds.push(item.id);
     }
@@ -1899,7 +1901,6 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       weaponSet2NodeIds,
       weaponSet3NodeIds,
       masteryEffects,
-      ...(Object.keys(nodeOverrides).length ? { nodeOverrides } : {}),
       ...(Object.keys(attributeOverrides).length ? { attributeOverrides } : {}),
       ...(Object.keys(socketedJewels).length > 0 ? { socketedJewels } : {}),
     },
@@ -1922,6 +1923,10 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       ? `\nMultiple items grant ${[...ambiguousSkills].join(', ')}. Kept each item skill and skipped ambiguous support links.`
       : ''),
   };
+  if (game === 'poe2' && Object.keys(notableCandidates).length) {
+    const overrides = importedPoe2Overrides(build, tree, notableCandidates);
+    if (Object.keys(overrides).length) build.tree.nodeOverrides = overrides;
+  }
   return { build, skippedGems };
 }
 

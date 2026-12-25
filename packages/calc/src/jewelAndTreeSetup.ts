@@ -2370,7 +2370,7 @@ export function evaluateRadiusAndDistanceJewels(
         // Effect deltas must use the same stats that tree collection actually grants.
         notables: tree.game !== 'poe2' ? notables : notables.map(node => {
           const stats = nodeOverrides?.[node.id]?.stats;
-          return stats?.length ? { ...node, stats } : node;
+          return stats ? { ...node, stats } : node;
         }),
         smalls,
         attrSmalls,

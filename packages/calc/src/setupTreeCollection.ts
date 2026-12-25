@@ -77,7 +77,7 @@ import {
   resolvePoe2ItemLocalRuneLines,
 } from './timelessAndTattooRuntime.js';
 
-import { filterActiveHistoricJewels, parseTimelessJewel } from './timelessTreeRuntime.js';
+import { filterActiveHistoricJewels, filterActivePoe2NodeOverrides, parseTimelessJewel } from './timelessTreeRuntime.js';
 import { stripPobTags } from './timelessRuntimeHelpers.js';
 export { filterActiveHistoricJewels };
 
@@ -423,7 +423,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   const hydratedNodeOverrides =
     build.game === 'poe1'
       ? hydratePoe1NodeOverrides(build.tree.nodeOverrides)
-      : (build.tree.nodeOverrides ?? {});
+      : filterActivePoe2NodeOverrides(build.tree.nodeOverrides, activeSocketedJewels, tree);
   const timelessDataset = getTimelessJewelData(build.game);
   const timelessLutLookup = createBinaryDatasetTimelessLutLookup(
     timelessDataset,
@@ -594,14 +594,11 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const selectedVariant = build.game === 'poe2' && (!node.ascendancyId || node.ascendancyId === build.ascendancyId)
       ? getSelectedPassiveVariantEffect(node, build.tree.masteryEffects?.[nodeId]) : undefined;
     const replacedRadiusStats =
-      !selectedVariant && !tattooOverride && !poe2ClassOpt
+      !selectedVariant && !poe2ClassOpt && (!tattooOverride || (build.game === 'poe2' && node.kind === 'notable'))
         ? radiusJewelEval.replacedNativeNodeStats?.get(nodeId)
         : undefined;
-    const rawNodeStats = selectedVariant ? selectedVariant.stats : tattooOverride
-      ? tattooOverride.stats
-      : poe2ClassOpt
-        ? poe2ClassOpt.stats
-        : replacedRadiusStats ?? node.stats;
+    const rawNodeStats = selectedVariant?.stats ?? poe2ClassOpt?.stats ??
+      replacedRadiusStats ?? tattooOverride?.stats ?? node.stats;
     const chosenAttr = attrOverrides[nodeId];
     const rawEffectiveStats = chosenAttr
       ? rawNodeStats.map((line) => {

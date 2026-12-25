@@ -45,6 +45,7 @@ export {
   parseTimelessJewel,
   evaluateTimelessJewels,
   filterActiveHistoricJewels,
+  filterActivePoe2NodeOverrides,
   isHistoricTimelessJewel,
   getConquerorKeystoneSpec,
 } from './timelessTreeRuntime.js';
