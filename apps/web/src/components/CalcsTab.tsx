@@ -489,14 +489,14 @@ export function CalcsTab() {
   return (
     <div data-calcs-scroll-root="" className="h-full min-w-0 space-y-3 overflow-y-auto bg-[var(--paper)] p-2 text-zinc-100 sm:p-3.5">
       <h2 className="sr-only">{t(locale, 'calcs.title')}</h2>
-      <div data-testid="calcs-main-skill-damage" className="min-w-0 space-y-2 rounded-lg border border-[var(--line)] bg-[var(--plate)] px-3.5 py-2.5 shadow-md text-xs text-zinc-400">
+      <div data-testid="calcs-main-skill-damage" className="min-w-0 space-y-2 rounded-lg border border-[var(--hair)] bg-[image:var(--hero)] px-3.5 py-2.5 shadow-md text-xs text-zinc-400">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <label className="flex min-w-0 max-w-full items-center gap-2">
-            <span className="shrink-0">{uiText(locale, '技能', 'Skill')}</span>
+            <span className="shrink-0 text-[var(--accent)] font-medium">{uiText(locale, '技能', 'Skill')}</span>
             <select data-testid="calcs-skill-select" value={currentSkill?.id ?? ''}
               disabled={!skills.length || !setMainSkillGroup}
               onChange={event => setMainSkillGroup?.(event.target.value)}
-              className="h-7 min-w-0 max-w-56 truncate rounded border border-[var(--f-edge)] bg-[var(--field)] px-2 text-xs font-semibold text-zinc-100 hover:border-[var(--f-over)] focus:border-[var(--f-over)] focus:outline-none">
+              className="h-7 min-w-0 max-w-56 truncate rounded border border-[var(--f-edge)] bg-[var(--field)] px-2 text-xs font-semibold text-zinc-100 hover:border-[var(--f-over)] focus:border-[var(--accent)] focus:outline-none">
               {!currentSkill && (
                 <option value="" disabled>{stripPoe2ClientKeyMarkup(localizeText(offence.mainSkillName, locale))}</option>
               )}
@@ -523,15 +523,15 @@ export function CalcsTab() {
           </div>
           <span className="flex items-baseline gap-1.5">
             {uiText(locale, '总 DPS', 'Total DPS', '總 DPS')}
-            <strong className="font-mono text-lg font-bold tabular-nums text-zinc-100">{Math.round(offence.totalDps).toLocaleString()}</strong>
+            <strong className="font-mono text-lg font-bold tabular-nums text-[var(--lit)]">{Math.round(offence.totalDps).toLocaleString()}</strong>
           </span>
           {(offence.fullDps ?? 0) > offence.totalDps && (
-            <span className="rounded-full border border-[var(--f-edge)] bg-[var(--high)] text-zinc-200 px-2 py-1">
+            <span className="rounded-full border border-[var(--hair)] bg-[var(--fade)] text-[var(--lit)] px-2.5 py-0.5">
               {uiText(locale, '全技能 DPS', 'Full DPS', '全技能 DPS')}{' '}
-              <strong className="font-mono tabular-nums text-zinc-100">{Math.round(offence.fullDps!).toLocaleString()}</strong>
+              <strong className="font-mono tabular-nums text-[var(--lit)]">{Math.round(offence.fullDps!).toLocaleString()}</strong>
             </span>
           )}
-          <button type="button" className="ml-auto inline-flex items-center gap-1 py-1 hover:text-zinc-100"
+          <button type="button" className="ml-auto inline-flex items-center gap-1 py-1 hover:text-[var(--lit)] transition"
             aria-expanded={showDamage} aria-controls="calcs-damage-details" onClick={() => setShowDamage(!showDamage)}>
             {showDamage ? uiText(locale, '收起伤害构成', 'Hide Details', '收起傷害構成')
               : uiText(locale, '展开伤害构成', 'Skill Details', '展開傷害構成')}
@@ -704,7 +704,7 @@ export function CalcsTab() {
               onClick={() => setCurveMode('gem')}
               className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
                 curveMode === 'gem'
-                  ? 'border border-[var(--f-over)] bg-[var(--high)] text-zinc-100'
+                  ? 'border border-[var(--hair)] bg-[var(--fade)] text-[var(--lit)]'
                   : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
@@ -715,7 +715,7 @@ export function CalcsTab() {
               onClick={() => setCurveMode('char')}
               className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
                 curveMode === 'char'
-                  ? 'border border-[var(--f-over)] bg-[var(--high)] text-zinc-100'
+                  ? 'border border-[var(--hair)] bg-[var(--fade)] text-[var(--lit)]'
                   : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >

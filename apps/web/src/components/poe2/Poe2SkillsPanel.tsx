@@ -27,9 +27,9 @@ export function renderPoe2SkillsCapacityBar(
   const free = max - reserved;
   return (
     <div data-testid="poe2-support-capacity-bar"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#5a4a31]/80 bg-gradient-to-b from-[#1a1714] via-[#121113] to-[#0c0c0f] px-3.5 py-2.5 shadow-lg">
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--plate)] px-3.5 py-2.5 shadow-sm">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums">
-        <strong className="font-sans text-[#d8c194]">{labels.title}:</strong>
+        <strong className="font-sans text-zinc-200">{labels.title}:</strong>
         {(['str', 'dex', 'int'] as const).map(key => {
           const { used, cap, exceeded } = capacity[key];
           return (
@@ -42,8 +42,10 @@ export function renderPoe2SkillsCapacityBar(
         })}
       </div>
       {(max > 0 || spiritRows.length > 0) && (
-        <span className={'rounded-full border border-amber-500/25 bg-black/30 px-2 py-1 font-mono text-xs ' +
-          (free < 0 ? 'text-rose-300' : 'text-amber-200')}>
+        <span className={'rounded-full border px-2.5 py-0.5 font-mono text-xs ' +
+          (free < 0
+            ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+            : 'border-[var(--hair)] bg-[var(--field)] text-[var(--lit)]')}>
           {uiText(locale, '精魂: 已保留', 'Spirit: Reserved', '精魂: 已保留')} {reserved} / {max} · {uiText(locale, '剩余', 'Remaining', '剩餘')} {free}
         </span>
       )}
@@ -84,10 +86,10 @@ interface CardProps {
 }
 
 const metal = {
-  red: 'border-rose-400/60 ring-[#785043]',
-  green: 'border-emerald-400/60 ring-[#5e6345]',
-  blue: 'border-sky-400/60 ring-[#52566a]',
-  white: 'border-zinc-300/60 ring-[#706149]',
+  red: 'border-rose-400/55 ring-[#4d3338]',
+  green: 'border-emerald-400/55 ring-[#334b42]',
+  blue: 'border-sky-400/55 ring-[#34465a]',
+  white: 'border-zinc-300/55 ring-[#454d5c]',
 };
 
 export function poe2SocketName(def: GemDefinition, locale: Locale) {
@@ -127,7 +129,11 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
     const ring = status && !status.ok
       ? status.typeCompatible ? 'border-amber-400 ring-amber-400/40' : 'border-rose-500 ring-rose-500/40'
       : main
-        ? source === 'weapon' || source === 'ascendancy' ? 'border-slate-300 ring-[#886e45]' : 'border-[#e7be78] ring-[#846333]'
+        ? source === 'weapon' || source === 'ascendancy'
+          ? 'border-slate-300/75 ring-[var(--f-edge)]'
+          : props.isMain
+            ? 'border-[var(--accent)] ring-[var(--hair)]'
+            : 'border-slate-300/65 ring-[var(--f-edge)]'
         : metal[def.color];
     const show = (event: SyntheticEvent<HTMLButtonElement>) => setTooltip({
       gem: def, level: instance.level, quality: instance.quality, locale,
@@ -143,10 +149,10 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
         onMouseEnter={show} onFocus={show} onBlur={() => setTooltip(null)} onMouseLeave={() => setTooltip(null)}
         onKeyDown={event => { if (event.key === 'Escape') setTooltip(null); }}
         onClick={() => props.inspect(def, instance)}
-        className={square ? 'flex shrink-0 rounded border border-[#715937] shadow-md cursor-pointer' :
-          'flex shrink-0 cursor-pointer rounded-full border p-[3px] bg-gradient-to-b from-[#513f29] via-black to-[#372a1a] transition hover:brightness-125 ' +
+        className={square ? 'flex shrink-0 rounded border border-[var(--f-edge)] shadow-md cursor-pointer' :
+          'flex shrink-0 cursor-pointer rounded-full border p-[3px] bg-gradient-to-b from-[#1e2636] via-[#0b0e14] to-[#131924] transition hover:brightness-125 ' +
           (main ? 'w-12 h-12 ' : 'w-11 h-11 ') + (status && !status.typeCompatible ? 'ring-2 ' : 'ring-1 ') + ring +
-          (!instance.enabled ? ' opacity-50' : main && group.enabled ? ' shadow-[0_0_10px_#c69a4a66]' : '')}>
+          (!instance.enabled ? ' opacity-50' : main && props.isMain && group.enabled ? ' shadow-[0_0_10px_rgba(232,189,126,0.28)]' : '')}>
         <GemIcon game="poe2" gemId={def.id} color={def.color} name={name}
           shape={square ? 'square' : 'circle'} size={!square && main ? 40 : 36} decorative />
       </button>
@@ -157,14 +163,14 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
     return (
       <input type="checkbox" checked={instance.enabled} aria-label={t(locale, 'skills.enabled') + ' · ' + name}
         onChange={event => update(instance.instanceId, { enabled: event.target.checked })}
-        className="w-3 h-3 cursor-pointer accent-amber-500" />
+        className="w-3 h-3 cursor-pointer accent-[#6b7c96]" />
     );
   }
 
   function editor(instance: GemInstance) {
-    const input = 'w-11 bg-[#0a0a0d] border border-[#3a3226] font-mono text-xs text-center rounded py-0.5 ';
+    const input = 'w-11 bg-[var(--field)] border border-[var(--f-edge)] font-mono text-xs text-center rounded py-0.5 ';
     return (
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#b3a389]">
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
         <label>{uiText(locale, '等级', 'Level', '等級')}: <input type="number" min={1} max={40}
           value={instance.level} className={input + 'text-[#9ec5ff]'}
           onChange={event => update(instance.instanceId, {
@@ -198,7 +204,7 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
         <div className="flex min-w-0 w-[68px] @min-[33rem]:w-[74px] flex-col items-center gap-1 text-center">
           {gemButton(gem)}
           <span title={name} className={'w-full truncate text-[10px] leading-tight ' +
-            (active ? 'font-semibold text-[#e7be78]' : 'text-[#ddd2bc]')}>{name}</span>
+            (active ? (props.isMain ? 'font-semibold text-[var(--lit)]' : 'font-semibold text-zinc-100') : 'text-zinc-300')}>{name}</span>
           {gem !== primary && qualityBadge(gem)}
           {badge && status && (
             <span data-testid="socketed-support-status-badge" data-support-status={status.kind}
@@ -208,7 +214,7 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
               {badge}
             </span>
           )}
-          <div className="flex items-center justify-center gap-0.5 text-[#aa9c87]">
+          <div className="flex items-center justify-center gap-0.5 text-zinc-400">
             {enabledInput(instance, name)}
             {!active && primary && (
               <button type="button" data-testid="quick-replace-support-btn" aria-pressed={props.replacingId === id}
@@ -218,7 +224,7 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
             )}
             <button type="button" data-testid={GEM_ENGRAVING_TEST_IDS.inspectSocketedBtn} data-gem-id={def.id}
               title={inspectLabel} onClick={() => props.inspect(def, instance)}
-              className="p-0.5 cursor-pointer hover:text-amber-200"><BookOpen className="w-3 h-3" /></button>
+              className="p-0.5 cursor-pointer hover:text-zinc-100"><BookOpen className="w-3 h-3" /></button>
             <button type="button" title={removeLabel} aria-label={removeLabel + ' · ' + name}
               onClick={() => props.remove(id)} className="p-0.5 cursor-pointer hover:text-rose-400"><X className="w-3 h-3" /></button>
           </div>
@@ -226,7 +232,7 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
         {/* Order controls after the rail without detaching them from their gem row. */}
         {active && (
           <div className="order-last flex flex-wrap items-center gap-1.5 min-w-0 max-w-full empty:hidden">
-            {extraActives.length > 0 && <span className="truncate text-xs text-[#d8c194]">{name}</span>}
+            {extraActives.length > 0 && <span className="truncate text-xs text-zinc-200">{name}</span>}
             {props.combatControls(def, instance)}
           </div>
         )}
@@ -247,7 +253,7 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
       <button key={index} type="button" aria-label={label}
         data-testid={index < 0 ? 'poe2-empty-primary-socket' : 'poe2-empty-support-socket'}
         onClick={() => props.openAddPicker(targetCategory)}
-        className="flex items-center justify-center w-11 h-11 mx-3 @min-[33rem]:mx-[15px] rounded-full border-2 border-[#4d3f2a]/75 bg-[#08080b] shadow-inner ring-1 ring-[#2e271c] ring-offset-2 ring-offset-black hover:border-[#c9a35d] hover:bg-[#15120e] text-[#6e5b3d] hover:text-[#e5c484] transition cursor-pointer">
+        className="flex items-center justify-center w-11 h-11 mx-3 @min-[33rem]:mx-[15px] rounded-full border-2 border-[var(--f-edge)]/85 bg-[var(--paper)] shadow-inner ring-1 ring-[var(--line)] ring-offset-2 ring-offset-[var(--field)] hover:border-[var(--hair)] hover:bg-[var(--high)] text-zinc-500 hover:text-[var(--lit)] transition cursor-pointer">
         <Plus className="w-4 h-4" />
       </button>
     );
@@ -256,7 +262,7 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
   function drawer() {
     const byIndex = new Map([...(primary ? [primary] : []), ...extraActives, ...supports].map(gem => [gem.index, gem]));
     return (
-      <div data-testid="poe2-skill-details-drawer" className="rounded border border-[#423628] bg-[#0a090d] divide-y divide-[#30291e]">
+      <div data-testid="poe2-skill-details-drawer" className="rounded border border-[var(--line)] bg-[var(--field)] divide-y divide-[var(--line)]">
         {group.gems.map((instance, index) => {
           const gem = byIndex.get(index);
           const name = gem ? poe2SocketName(gem.def, locale) : uiText(locale, '未知宝石', 'Unknown Gem', '未知寶石');
@@ -265,7 +271,7 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
           return (
             <div key={instance.instanceId} className="p-2 space-y-1 text-[11px] [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-[#ead5af]">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
                   {enabledInput(instance, name)}{name}
                 </label>
                 {editor(instance)}
@@ -273,7 +279,7 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
               </div>
               {detail && (
                 <>
-                  <div className="text-[#b3a389]">{detail.tags.join(' · ')}</div>
+                  <div className="text-zinc-400">{detail.tags.join(' · ')}</div>
                   <div className="text-[#a5c2e4]">{[spirit || detail.costLine, ...detail.timingLines, detail.requirementLine].filter(Boolean).join(' · ')}</div>
                   {detail.description && <p className="text-zinc-400">{detail.description}</p>}
                   {[...new Set([...detail.scalingLines, ...detail.statLines, ...detail.qualityLines])].map(line =>
@@ -289,16 +295,16 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
 
   return (
     <div key={group.id} data-testid="skill-group-card" data-group-id={group.id}
-      className={'rounded-lg border bg-[#0e0d10] shadow-md overflow-visible min-w-0 ' +
-        (props.isMain ? 'border-[#c7a15a]/85 ring-1 ring-[#c7a15a]/45' : 'border-[#362f25]') +
+      className={'rounded-lg border bg-[var(--plate)] shadow-md overflow-visible min-w-0 ' +
+        (props.isMain ? 'border-[var(--hair)] ring-1 ring-[var(--accent)]/25' : 'border-[var(--line)]') +
         (!group.enabled ? ' opacity-75' : '')}>
       {/* The primary row spans the header editor and socket rail. */}
       <div data-testid={primary ? 'socketed-gem-row' : undefined}>
-        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0 bg-gradient-to-b from-[#1a1816] to-[#121114] border-b border-[#332b20] px-3 py-2 rounded-t-lg">
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0 bg-[var(--high)]/55 border-b border-[var(--line)] px-3 py-2 rounded-t-lg">
           <div className="flex items-center gap-2 min-w-0 flex-1 basis-48">
             <input type="checkbox" checked={group.enabled} onChange={props.toggleGroup}
-              aria-label={t(locale, 'skills.enabled')} className="accent-amber-500 cursor-pointer" />
-            {primary ? gemButton(primary, true) : <span className="grid h-9 w-9 place-items-center rounded border border-[#493d2b] text-[#715937]">◇</span>}
+              aria-label={t(locale, 'skills.enabled')} className="accent-[#6b7c96] cursor-pointer" />
+            {primary ? gemButton(primary, true) : <span className="grid h-9 w-9 place-items-center rounded border border-[var(--f-edge)] text-zinc-500">◇</span>}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1">
                 {props.nameEditor}
@@ -307,7 +313,7 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
               {primary && (
                 <div className="flex flex-wrap gap-1 mt-0.5">
                   {props.displayGemTags(primary.def.tags).map(tag => (
-                    <span key={tag} className="rounded px-1 text-[9px] text-[#9b8e78] bg-[#19171a] border border-[#2e2820]">
+                    <span key={tag} className="rounded px-1 text-[9px] text-zinc-400 bg-[var(--field)] border border-[var(--line)]">
                       {localizeGemTag(tag.charAt(0).toUpperCase() + tag.slice(1), locale)}
                     </span>
                   ))}
@@ -321,29 +327,29 @@ export function renderPoe2SkillGroupCard(props: CardProps) {
             {props.weaponSets}
             <button type="button" data-testid="skill-group-dps-badge" aria-expanded={expandedDetails}
               title={uiText(locale, '技能详情与宝石编辑', 'Skill details and gem editor', '技能詳情與寶石編輯')}
-              className="min-w-[7.5rem] justify-between bg-[#09090c] border border-[#4a3e2c] hover:border-[#b99658] rounded px-2.5 py-1 text-[11px] font-mono tabular-nums text-[#e8dcc2] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="min-w-[7.5rem] justify-between bg-[var(--field)] border border-[var(--f-edge)] hover:border-[var(--f-over)] rounded px-2.5 py-1 text-[11px] font-mono tabular-nums text-zinc-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition"
               onClick={props.toggleDetails}>
               <span className="flex-1 text-center">
                 {damage.hasValue ? damage.label + ': ' + damage.value : damage.value}
               </span>
-              {props.share !== null && <span className="text-amber-200">{props.share.toFixed(1)}%</span>}
-              <span aria-hidden="true">{expandedDetails ? '▾' : '▸'}</span>
+              {props.share !== null && <span className="text-[var(--lit)]">{props.share.toFixed(1)}%</span>}
+              <span aria-hidden="true" className="text-zinc-400">{expandedDetails ? '▾' : '▸'}</span>
             </button>
             {(groupSpirit.length > 0 || primary?.def.isAuraOrBuff) && (
               <button type="button" data-testid="poe2-spirit-toggle-btn" aria-pressed={group.enabled}
                 title={uiText(locale, '切换持续技能', 'Toggle persistent skill', '切換持續技能')}
-                className="rounded border border-[#544530] bg-[#0a090b] px-1.5 text-[#786c59] aria-pressed:text-amber-200 aria-pressed:bg-amber-400/15 aria-pressed:shadow-[0_0_8px_#c69a4a44] cursor-pointer"
+                className="rounded border border-[var(--f-edge)] bg-[var(--field)] px-1.5 text-zinc-400 aria-pressed:border-[var(--hair)] aria-pressed:text-[var(--lit)] aria-pressed:bg-[var(--fade)] cursor-pointer transition"
                 onClick={props.toggleGroup}>◈</button>
             )}
             {props.actions}
           </div>
         </div>
         <div className="px-3 py-2.5 space-y-2">
-          <div data-testid="poe2-socket-track" className="@container rounded-lg border border-[#2f281f] bg-gradient-to-b from-[#0b0a0d] to-[#111015] px-2.5 py-2 shadow-inner">
+          <div data-testid="poe2-socket-track" className="@container rounded-lg border border-[var(--line)] bg-[var(--field)] px-2.5 py-2 shadow-inner">
             <div className="flex flex-wrap items-start gap-2 @min-[33rem]:gap-3 min-w-0">
               {primary ? socket(primary) : emptySocket(-1)}
               {extraActives.map(socket)}
-              <span aria-hidden="true" className="hidden @min-[30rem]:block mt-6 w-3 h-[2px] bg-gradient-to-r from-[#5a4a31] to-[#342c21] shrink-0" />
+              <span aria-hidden="true" className="hidden @min-[30rem]:block mt-6 w-3 h-[2px] bg-gradient-to-r from-[var(--f-edge)] to-[var(--line)] shrink-0" />
               {supports.map(socket)}
               {Array.from({ length: emptySupportSlots }, (_, index) => emptySocket(index))}
             </div>

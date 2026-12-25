@@ -123,9 +123,9 @@ function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'loca
 
 type SummaryProps = { locale: Locale; summary: DefenceHitSimulationSummary };
 const chip = 'rounded border border-current/20 bg-current/5 px-1.5 py-0.5 text-[10px]';
-const toggle = `${control} hover:border-[var(--f-over)] aria-expanded:border-[var(--f-over)] aria-expanded:bg-[var(--high)] aria-expanded:text-zinc-100`;
+const toggle = `${control} hover:border-[var(--f-over)] aria-expanded:border-[var(--hair)] aria-expanded:bg-[var(--fade)] aria-expanded:text-[var(--lit)]`;
 const segmented = 'flex min-w-0 flex-wrap items-center gap-0.5 bg-[var(--field)] p-0.5 rounded border border-[var(--line)]';
-const pressed = 'aria-pressed:border-[var(--f-over)] aria-pressed:bg-[var(--high)] aria-pressed:text-zinc-100';
+const pressed = 'aria-pressed:border-[var(--hair)] aria-pressed:bg-[var(--fade)] aria-pressed:text-[var(--lit)]';
 const segment = `rounded-sm border border-transparent px-2 py-1 text-zinc-200 hover:bg-[var(--high)]/65 disabled:opacity-40 focus-visible:outline-[var(--f-over)] ${pressed}`;
 const toolbar = 'flex flex-wrap items-center gap-2 border border-[var(--line)] bg-[var(--field)] rounded-md p-2.5';
 

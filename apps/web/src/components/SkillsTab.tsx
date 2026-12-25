@@ -117,7 +117,7 @@ const CLASS_COLOR_DOT = {
 };
 
 const FULL_DPS_SHARE_COLORS = [
-  '#f59e0b',
+  '#d8b278',
   '#34d399',
   '#38bdf8',
   '#f472b6',
@@ -1450,14 +1450,14 @@ export function SkillsTab() {
     <div className="h-full overflow-y-auto p-3 sm:p-5 pb-32 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <h2 className="text-base font-bold text-amber-200">{t(locale, 'skills.title')}</h2>
+          <h2 className="text-base font-bold text-[var(--ink)]">{t(locale, 'skills.title')}</h2>
           <span className="text-[11px] font-mono text-zinc-400">
             {gemsCatalog.length} {uiText(locale, '颗官方技能宝石', 'official gems', '顆官方技能寶石')}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {build.game === 'poe2' && (
-            <div data-testid="poe2-skills-view-toggle" className="inline-flex rounded border border-[#5a4a31] bg-[#0d0c0e] p-0.5">
+            <div data-testid="poe2-skills-view-toggle" className="inline-flex rounded border border-[var(--line)] bg-[var(--field)] p-0.5">
               {(['game', 'classic'] as const).map(mode => (
                 <button key={mode} type="button" data-testid={`poe2-skills-view-${mode}`}
                   aria-pressed={poe2ViewMode === mode}
@@ -1466,14 +1466,14 @@ export function SkillsTab() {
                     setPoe2ViewMode(mode);
                     writePoe2SkillsViewMode(mode);
                   }}
-                  className="rounded px-2 py-1 text-xs cursor-pointer text-[#b5a78e] hover:text-amber-100 aria-pressed:bg-[#403322] aria-pressed:text-[#f4d59c]">
+                  className="rounded px-2 py-1 text-xs cursor-pointer text-zinc-400 hover:text-zinc-100 aria-pressed:bg-[var(--fade)] aria-pressed:text-[var(--lit)] aria-pressed:shadow-[inset_0_0_0_1px_var(--hair)]">
                   {mode === 'game' ? uiText(locale, '游戏视图', 'Game View', '遊戲視圖') : uiText(locale, '经典列表', 'Classic List', '經典列表')}
                 </button>
               ))}
             </div>
           )}
           {/* Multi-SkillSet Switcher */}
-          <div className="flex items-center gap-1 rounded bg-[#0c0f18] border border-[#262d42] px-2 py-1 text-xs">
+          <div className="flex items-center gap-1 rounded bg-[var(--plate)] border border-[var(--line)] px-2 py-1 text-xs">
             <span className="text-[10px] text-zinc-400">
               {uiText(locale, '技能方案:', 'Skill Set:', '技能方案:')}
             </span>
@@ -1497,7 +1497,7 @@ export function SkillsTab() {
                 )
               }
               title={uiText(locale, '克隆当前技能组为新方案', 'Clone current skills into new Skill Set', '複製目前技能組為新方案')}
-              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#181e2f] hover:bg-[#232b42] text-amber-200 border border-[#2b344d] text-[11px] cursor-pointer"
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--field)] hover:bg-[var(--high)] text-zinc-300 hover:text-zinc-100 border border-[var(--f-edge)] text-[11px] cursor-pointer transition"
             >
               <Copy className="w-3 h-3" />
               <span>{uiText(locale, '克隆', 'Clone', '複製')}</span>
@@ -1551,9 +1551,9 @@ export function SkillsTab() {
             data-testid={GEM_ENGRAVING_TEST_IDS.toggleBtn}
             aria-expanded={engravingOpen}
             onClick={() => { setInspectTarget(null); setEngravingOpen((value) => !value); }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-[var(--btn)] hover:bg-[var(--btn-hover)] text-zinc-200 border border-[var(--f-edge)] hover:border-[var(--f-over)] aria-expanded:border-[var(--hair)] aria-expanded:bg-[var(--fade)] aria-expanded:text-[var(--lit)] cursor-pointer transition"
           >
-            <BookOpen className="w-3.5 h-3.5" />
+            <BookOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
             {uiText(locale, '技能图鉴', 'Skill Catalog', '技能圖鑑')}
           </button>
           <button
@@ -1579,7 +1579,7 @@ export function SkillsTab() {
           <button
             type="button"
             onClick={addSkillGroup}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-[var(--fade)] hover:bg-amber-500/20 text-[var(--lit)] border border-[var(--hair)] cursor-pointer transition"
           >
             <Plus className="w-3.5 h-3.5" />
             {t(locale, 'skills.addGroup')}
@@ -1620,18 +1620,18 @@ export function SkillsTab() {
       {grantedSkills.length > 0 && (
         <div
           data-testid="granted-skills-panel"
-          className="rounded-lg border border-amber-500/30 bg-[#121015] px-3 py-2.5 space-y-2"
+          className="rounded-lg border border-[var(--line)] bg-[var(--plate)] px-3 py-2.5 space-y-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
+              <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
               {uiText(
                 locale,
                 '装备 / 升华自带技能 (支持挂载辅助宝石)',
                 'Granted Skills from Gear & Ascendancy',
                 '裝備 / 昇華自帶技能（可連結輔助寶石）',
               )}
-              <span className="text-[10px] font-mono font-normal text-amber-300/70">
+              <span className="text-[10px] font-mono font-normal text-zinc-400">
                 {grantedSkills.length}
               </span>
             </div>
@@ -1676,7 +1676,7 @@ export function SkillsTab() {
                       <span className="font-semibold text-zinc-100 truncate">
                         {displaySkill}
                       </span>
-                      <span className="text-[10px] font-mono text-amber-300">
+                      <span className="text-[10px] font-mono text-zinc-400">
                         Lv.{cand.level}
                       </span>
                     </div>
@@ -1856,7 +1856,7 @@ export function SkillsTab() {
               }}
               aria-label={gameView ? uiText(locale, '技能组名称', 'Skill group name', '技能組名稱') : undefined}
               className={gameView
-                ? 'bg-transparent hover:bg-[#1c1916] focus:bg-[#0c0b0e] border border-transparent hover:border-[#493d2b] focus:border-[#b59150] rounded px-1.5 py-0.5 text-sm font-semibold text-[#ede3cf] min-w-0 w-full max-w-[13rem]'
+                ? 'bg-transparent hover:bg-[var(--high)] focus:bg-[var(--field)] border border-transparent hover:border-[var(--f-edge)] focus:border-[var(--accent)] rounded px-1.5 py-0.5 text-sm font-semibold text-zinc-100 min-w-0 w-full max-w-[13rem]'
                 : 'pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs font-semibold w-44'}
             />
           );
@@ -1865,7 +1865,7 @@ export function SkillsTab() {
               {groupSpirit[0] && (
                 <span
                   data-spirit-group={group.id}
-                  className="max-w-full break-words rounded-full border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-200"
+                  className="max-w-full break-words rounded-full border border-[var(--f-edge)] bg-[var(--field)] px-2 py-0.5 text-[10px] font-mono text-zinc-300"
                 >
                   {spiritSkillStatus(
                     {
@@ -1991,10 +1991,10 @@ export function SkillsTab() {
                 onClick={() => setMainSkillGroup(group.id)}
                 title={gameView ? t(locale, isMain ? 'skills.mainSkill' : 'skills.setAsMain') : undefined}
                 aria-pressed={gameView ? isMain : undefined}
-                className={`flex items-center gap-1 px-2 py-1 rounded text-xs cursor-pointer ${
+                className={`flex items-center gap-1 px-2 py-1 rounded text-xs cursor-pointer transition ${
                   isMain
-                    ? 'bg-amber-500/25 text-amber-200 border border-amber-500/50 font-semibold'
-                    : 'bg-[#1a1f2e] text-zinc-300 hover:text-amber-200 border border-[#2a3147]'
+                    ? 'bg-[var(--fade)] text-[var(--lit)] border border-[var(--hair)] font-semibold'
+                    : 'bg-[var(--field)] text-zinc-400 hover:text-zinc-100 hover:border-[var(--f-over)] border border-[var(--f-edge)]'
                 }`}
               >
                 <Star className="w-3 h-3" />
@@ -2068,13 +2068,7 @@ export function SkillsTab() {
                   disabled={group.gems.length === 0}
                   onClick={() => applyGemPreset(group.id, preset.id)}
                   title={uiText(locale, preset.tipZh, preset.tipEn, preset.tipZhTw)}
-                  className={gameView ? 'px-2 py-0.5 rounded border border-[#52442c] bg-[#211b14] text-[#dbc08d] text-[10px] hover:border-[#b99658] cursor-pointer disabled:opacity-40' : `px-2 py-0.5 rounded-md text-[10px] font-semibold border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                    preset.id === '21/20' || preset.id === '21/23'
-                      ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/40'
-                      : preset.id === 'q0'
-                        ? 'bg-[#161c2b] hover:bg-[#1e263a] text-zinc-300 border-[#2a3147]'
-                        : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/40'
-                  }`}
+                  className="px-2 py-0.5 rounded-md text-[10px] font-medium border border-[var(--f-edge)] bg-[var(--field)] text-zinc-300 hover:bg-[var(--high)] hover:border-[var(--f-over)] hover:text-zinc-100 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {gameView && preset.id !== 'q0' ? preset.id : uiText(locale, preset.zh, preset.en, preset.zhTw)}
                 </button>
@@ -2616,17 +2610,17 @@ export function SkillsTab() {
               data-testid="skill-group-card"
               data-group-id={group.id}
               className={`pob-panel min-w-0 rounded-lg p-4 space-y-3 ${
-                isMain ? 'ring-1 ring-amber-500/60' : ''
+                isMain ? 'border-[var(--hair)] shadow-[inset_0_1px_0_rgba(232,189,126,0.14)]' : ''
               }`}
             >
               {/* Group Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#242a3c] pb-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-2.5">
                 <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                   <input
                     type="checkbox"
                     checked={group.enabled}
                     onChange={() => toggleSkillGroup(group.id)}
-                    className="accent-amber-500 w-4 h-4 cursor-pointer"
+                    className="accent-[#6b7c96] w-4 h-4 cursor-pointer"
                   />
                   {nameEditor}
                   {badges}
@@ -2712,7 +2706,7 @@ export function SkillsTab() {
                             onChange={(e) =>
                               updateGem(group.id, gemInst.instanceId, { enabled: e.target.checked })
                             }
-                            className="accent-amber-500 cursor-pointer shrink-0"
+                            className="accent-[#6b7c96] cursor-pointer shrink-0"
                           />
                           <GemIcon game={build.game} gemId={def.id} color={def.color} name={localizeText(def.name, locale)} decorative />
                           <span
