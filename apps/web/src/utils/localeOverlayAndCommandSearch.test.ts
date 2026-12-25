@@ -99,7 +99,7 @@ describe('async locale overlay memo invalidation', () => {
       const common = { treeRevision, locale: 'zh-TW', build };
       const officialUniques = uniqueCatalog({ ...common, getUniquesForGame });
       const candidates = anoints({ ...common, tree, recipes, anointCandidates });
-      const searchIndex = treeSearchIndex({ ...common, visibleNodes, buildPassiveSearchIndex, overrideLabel: () => '' });
+      const searchIndex = treeSearchIndex({ ...common, visibleNodes, activeNodeOverrides: build.tree.nodeOverrides, buildPassiveSearchIndex, overrideLabel: () => '' });
       return {
         nodes: treeSearch({ ...common, searchIndex, searchQuery: '高效獵殺', filterPassiveSearchIndex }),
         uniques: uniqueSearch({
@@ -157,12 +157,12 @@ describe('async locale overlay memo invalidation', () => {
     const searchIndex = memoRunner<ReturnType<typeof buildPassiveSearchIndex>>('PassiveTreeCanvas', 'searchIndex');
     const search = memoRunner<PassiveNode[]>('PassiveTreeCanvas', 'matchedSearchList');
     const emptyBuild = createEmptyBuild('poe2');
-    const projectedIndex = searchIndex({ visibleNodes: [projected], treeRevision: 1, locale: 'zh-TW', build: emptyBuild, buildPassiveSearchIndex, overrideLabel: () => '' });
+    const projectedIndex = searchIndex({ visibleNodes: [projected], treeRevision: 1, locale: 'zh-TW', build: emptyBuild, activeNodeOverrides: emptyBuild.tree.nodeOverrides, buildPassiveSearchIndex, overrideLabel: () => '' });
     for (const query of ['Class Option', '职业特选', '職業特選', '中文专属词缀', '繁體專屬詞綴']) {
       expect(search({ searchIndex: projectedIndex, searchQuery: query, treeRevision: 1, locale: 'zh-TW', filterPassiveSearchIndex })).toEqual([projected]);
     }
     const fallback = { ...projected, statsZh: undefined, statsZhTw: undefined };
-    const fallbackIndex = searchIndex({ visibleNodes: [fallback], treeRevision: 2, locale: 'zh-CN', build: emptyBuild, buildPassiveSearchIndex, overrideLabel: () => '' });
+    const fallbackIndex = searchIndex({ visibleNodes: [fallback], treeRevision: 2, locale: 'zh-CN', build: emptyBuild, activeNodeOverrides: emptyBuild.tree.nodeOverrides, buildPassiveSearchIndex, overrideLabel: () => '' });
     expect(search({ searchIndex: fallbackIndex, searchQuery: '生命', treeRevision: 2, locale: 'zh-CN', filterPassiveSearchIndex })).toEqual([fallback]);
   });
 

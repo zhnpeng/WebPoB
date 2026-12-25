@@ -271,11 +271,11 @@ describe('PoE 2 workshop interactions', () => {
     for (const line of lines.slice(0, 2)) expect(POE2_HEART_PREFIXES).toContain(line.replace('{desecrated}', ''));
     for (const line of lines.slice(2)) expect(POE2_HEART_SUFFIXES).toContain(line.replace('{desecrated}', ''));
   });
-  it('bounds Undying Hate seeds to 100..8000 in Traditional Chinese', () => {
+  it('bounds Undying Hate seeds to 79..30977 in Traditional Chinese', () => {
     store.setState({ locale: 'zh-TW' });
     const modal = choose('Undying Hate');
     const seed = find(modal, el => el.type === 'input' && el.props.type === 'number');
-    expect(seed?.props.min).toBe(100); expect(seed?.props.max).toBe(8000);
+    expect(seed?.props.min).toBe(79); expect(seed?.props.max).toBe(30977);
     expect(byId(modal, 'poe2-workshop-kind').props.children.find((el: Element) => el.props.value === 'Undying Hate').props.children).toBe('不朽恨意');
   });
   it("exposes Zarokh's Gift (#11184) as an allocated Sinister socket when anointed on an equipped Amulet across locales", () => {

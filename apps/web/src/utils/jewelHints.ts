@@ -84,7 +84,7 @@ export function getJewelTransparencyHint(
         shortBadge: uiText(locale, `基石→${targetLabel}`, `KS→${targetLabel}`, `基石→${targetLabel}`),
         detailText: uiText(
           locale,
-          `已自动生效领袖基石（${fromKs} → ${targetLabel}）；征服核心天赋由服务器决定，请在天赋树右键或点选核心天赋，指定游戏内的转化结果。`,
+          `已自动生效领袖基石（${fromKs} → ${targetLabel}）；征服核心天赋由服务端决定，请在天赋树右键或点选核心天赋，指定游戏内的转化结果。`,
           `Leader keystone active (${fromKs} → ${targetLabel}); right-click or tap a conquered Notable on the passive tree to select its server-rolled result.`,
           `已自動生效領袖基石（${fromKs} → ${targetLabel}）；征服核心天賦由伺服器決定，請在天賦樹右鍵或點選核心天賦，指定遊戲內的轉化結果。`,
         ),
@@ -96,7 +96,7 @@ export function getJewelTransparencyHint(
       shortBadge: uiText(locale, `基石:${targetLabel}`, `KS:${targetLabel}`, `基石:${targetLabel}`),
       detailText: uiText(
         locale,
-        `范围内基石将自动生效领袖基石（${targetLabel}）；征服核心天赋由服务器决定，请在天赋树右键或点选核心天赋，指定游戏内的转化结果。`,
+        `范围内基石将自动生效领袖基石（${targetLabel}）；征服核心天赋由服务端决定，请在天赋树右键或点选核心天赋，指定游戏内的转化结果。`,
         `Keystones in radius convert to leader keystone (${targetLabel}); right-click or tap a conquered Notable on the passive tree to select its server-rolled result.`,
         `範圍內基石將自動生效領袖基石（${targetLabel}）；征服核心天賦由伺服器決定，請在天賦樹右鍵或點選核心天賦，指定遊戲內的轉化結果。`,
       ),
