@@ -1,4 +1,5 @@
 import type { Item, ItemModLine } from '@webpob/core';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 
 export const EXPLICIT_RESISTANCE_MAGNITUDE = /^(\d+)% increased (?:Explicit Resistance Modifier magnitudes|Magnitude of Explicit Resistance Modifiers)$/i;
 
@@ -6,14 +7,38 @@ export const EXPLICIT_RESISTANCE_MAGNITUDE = /^(\d+)% increased (?:Explicit Resi
 // bonuses only. Maximum resistances require a resistance tag, as in Item.lua.
 export const RESISTANCE_BONUS = /^[+-]?\d+% to (?:all )?(?:(?:Fire|Cold|Lightning|Chaos|Elemental)(?: and (?:Fire|Cold|Lightning|Chaos))? )?Resistances?\b/i;
 
-// Item.lua applies modMagnitudeMods to advanced copies and crafted items.
-// A flat clipboard or workbench export already contains the final values.
-export function hasPoe2RollMetadata(item: Item): boolean {
-  const raw = item.rawText || [...item.implicits, ...item.explicits].join('\n');
-  return /\{(?:(?:corrupted)?range:[^}]+|crafted|mutated)\}/i.test(raw)
-    || /^\s*(?:Crafted\s*:\s*true|\{ [^}]+ \})/im.test(raw)
-    || /\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/.test(raw)
-    || (!item.rawText && Boolean(item.modLines?.some(m => m.crafted || m.mutated || m.corruptedRange !== undefined)));
+const ROLL_MARKER = /\{(?:corrupted)?range:[^}]+\}|\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/i;
+const ADVANCED_AFFIX = /^\{\s*(?:(?:Prefix|Suffix) Modifier\b|[前后後][缀綴][词詞][缀綴])[^}]*\}$/i;
+
+export function poe2ResistanceSources(item: Item) {
+  const lines = item.rawText?.split(/\r?\n/).map(line => line.trim()).filter(Boolean) ?? [];
+  const header = lines.findIndex(line => /^Implicits\s*:\s*\d+$/i.test(line));
+  const count = header < 0 ? 0 : Number(lines[header]!.split(':')[1]);
+  const explicit = lines.slice(header + 1 + count);
+  return {
+    crafted: lines.some(line => /^Crafted\s*:\s*true$/i.test(line)) || explicit.some(line => ADVANCED_AFFIX.test(line)),
+    rawExplicits: header < 0 ? [] : explicit.filter(line => !ADVANCED_AFFIX.test(line)),
+    modLines: item.modLines?.filter(mod => mod.bucket === 'explicit'),
+  };
+}
+
+export type Poe2ResistanceSources = ReturnType<typeof poe2ResistanceSources>;
+
+// Flat workbench rolls already include the Alloy. Only a crafted item header
+// or advanced affix header applies to the whole item. Tags on one modifier
+// (including an implicit range) cannot establish another modifier's origin.
+export function hasPoe2RollMetadata(sources: Poe2ResistanceSources, rawLine: string, index: number, mod?: ItemModLine): boolean {
+  if (mod?.unscalable || /\{unscalable\}/i.test(rawLine)) return false;
+  // Older item models may have raw PoB text but no structured modLines.
+  // Match both position and value so identical implicit/explicit stats and
+  // edits that leave stale rawText cannot borrow each other's roll markers.
+  const original = sources.rawExplicits[index];
+  if (original && normalizeStatLineToEn(original, 'poe2') === normalizeStatLineToEn(rawLine, 'poe2')) {
+    if (/\{unscalable\}/i.test(original)) return false;
+    if (ROLL_MARKER.test(original)) return true;
+  }
+  return sources.crafted || ROLL_MARKER.test(rawLine)
+    || Boolean(mod && ('corruptionSource' in mod || mod.corruptedRange !== undefined));
 }
 
 const catalystElements: Record<string, string> = {

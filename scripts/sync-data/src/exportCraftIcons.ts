@@ -4,7 +4,7 @@
  * (`apps/web/public/data/craft-icons/poe2.webp` + `poe2.json`).
  *
  * Maps every currency, essence, omen, abyssal bone, catalyst (ordinary + refined jewel),
- * resistance flux, and Conqueror mark in `poe2-craft-meta.json` + `poe2-item-mods.json`
+ * resistance flux, Verisium Alloy, and Conqueror mark in `poe2-craft-meta.json` + `poe2-item-mods.json`
  * to its official PoE 2 1.0 `ItemVisualIdentity.DDSFile` artwork, packs all unique icons
  * at 64x64 into a single WebP sprite sheet, and emits deterministic coordinates.
  */
@@ -277,6 +277,7 @@ async function main() {
   const materialToDds = new Map<string, string>();
   const allEntries: Array<{ id: string; en?: string }> = [
     ...(meta.currencies ?? []),
+    ...(meta.alloyCurrencies ?? []),
     ...(meta.omens ?? []),
     ...(meta.bones ?? []),
     ...(meta.catalysts ?? []),

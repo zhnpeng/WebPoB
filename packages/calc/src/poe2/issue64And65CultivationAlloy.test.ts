@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { parseItemText, xmlToBuild } from '@webpob/codec';
+import { encodeBuildToPobCode, formatItemToPobText, importBuildFromCode, parseItemText, xmlToBuild } from '@webpob/codec';
 import { ModFlag, type Item } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
 import { computeAuthenticAilmentAndSkillDots } from '../ailmentAndDotEngine.js';
@@ -19,18 +19,44 @@ const ring = (...lines: string[]) => parseItemText([
 ].join('\n'), 'ring', 'poe2')!;
 
 describe('Cultivated Vaal modifiers (#64)', () => {
-  it.each(['', ' of your'])('evaluates minion damage and crit per 100%s maximum Life on the summon', wording => {
+  it.each(['of your', 'player'])('uses the player for minion bonuses per 100 %s maximum Life', wording => {
     const build = fixture('poe2_cultivated_adorned_rathpith');
     const focus = build.items[build.equipped['Weapon 2']!]!;
-    focus.explicits = focus.explicits.map(line => line.replace('100 maximum', '100' + wording + ' maximum'));
-    // LuaJIT f5cddbd1, level 20 Skeletal Sniper. The player has 1187 Life.
+    const golden = snapshots.find(s => s.id === 'poe2_cultivated_adorned_rathpith')!;
+    const exported = formatItemToPobText(focus, 'poe2').split('\n').filter(line => line.startsWith('{mutated}'));
+    expect(exported).toHaveLength(3);
+    expect(golden.xml).toContain(exported.join('\n'));
+    focus.explicits = focus.explicits.map(line => line.replace('of your', wording));
     const result = calculateBuild(build);
+    expect(result.defence.life).toBe(2237);
     expect(result.allies?.[0]?.life).toBe(1369);
+    expect(result.offence.critChance).toBeCloseTo(5 * (1 + 22 * 0.02));
+    expect(Math.abs(result.offence.totalDps / golden.oracle.CombinedDPS! - 1)).toBeLessThanOrEqual(0.005);
+    expect(result.allies?.[0]?.critChance).toBeCloseTo(result.offence.critChance);
+    expect(result.allies?.[0]?.perUnitDps).toBeCloseTo(result.offence.totalDps);
+
+    build.config.customMods = 'Minions have 20% increased maximum Life';
+    const minionLife = calculateBuild(build);
+    expect(minionLife.allies?.[0]?.life).toBe(1643);
+    expect(minionLife.offence.totalDps).toBe(result.offence.totalDps);
+    delete build.equipped['Ring 1'];
+    const lessLife = calculateBuild(build);
+    expect(lessLife.defence.life).toBe(1187);
+    expect(lessLife.offence.critChance).toBeCloseTo(5 * (1 + 11 * 0.02));
+    expect(lessLife.offence.totalDps).toBeLessThan(result.offence.totalDps);
+    expect(lessLife.allies?.[0]?.perUnitDps).toBeCloseTo(lessLife.offence.totalDps);
+  });
+
+  it('uses the summon for unqualified maximum Life and respects the parsed divisor', () => {
+    expect(parse('Minions deal 7% increased Damage per 250 player maximum Life')[0]?.tags)
+      .toEqual([{ type: 'PerStat', stat: 'Life', div: 250, actor: 'parent' }]);
+    const build = fixture('poe2_cultivated_adorned_rathpith');
+    const focus = build.items[build.equipped['Weapon 2']!]!;
+    focus.explicits = focus.explicits.map(line => line.replace('of your ', ''));
+    const result = calculateBuild(build);
     expect(result.offence.critChance).toBeCloseTo(5 * (1 + 13 * 0.02));
-    build.config.customMods = '+1000 to maximum Life';
-    const playerLife = calculateBuild(build);
-    expect(playerLife.defence.life).toBeGreaterThan(2000);
-    expect(playerLife.offence.totalDps).toBe(result.offence.totalDps);
+    delete build.equipped['Ring 1'];
+    expect(calculateBuild(build).offence.totalDps).toBe(result.offence.totalDps);
     build.config.customMods = 'Minions have 20% increased maximum Life';
     const minionLife = calculateBuild(build);
     expect(minionLife.allies?.[0]?.life).toBe(1643);
@@ -152,6 +178,84 @@ describe('Verisium Alloy and Essence equipment (#65)', () => {
   });
 
   const magnitude = '30% increased Explicit Resistance Modifier magnitudes';
+  it.each([
+    ['Gold Ring', 'Ring 1'], ['Gold Amulet', 'Amulet'], ['Heavy Belt', 'Belt'],
+  ] as const)('preserves baked +40%% on a %s (%s) with a ranged implicit across share codes', (baseName, slotType) => {
+    const build = createEmptyBuild('poe2');
+    const baseline = calculateBuild(build).defence.fireResist;
+    for (const crafted of [false, true]) {
+      for (const unscalable of [false, true]) {
+        const item: Item = {
+          id: 'workbench', name: 'Crafted ' + baseName, baseName, rarity: 'RARE', slotType,
+          quality: 0, localStatsPrecomputed: false, implicits: ['(6-15)% increased Rarity of Items found'],
+          explicits: [(crafted ? '{crafted}' : '') + magnitude, '+40% to Fire Resistance'],
+          ...(unscalable ? { modLines: [
+            { line: magnitude, bucket: 'explicit', crafted },
+            { line: '+40% to Fire Resistance', bucket: 'explicit', unscalable: true },
+          ] } : {}),
+        };
+        build.items[item.id] = item;
+        build.equipped[slotType] = item.id;
+        const { build: imported } = importBuildFromCode(encodeBuildToPobCode(build));
+        for (const current of [build, imported]) {
+          const equipped = current.items[current.equipped[slotType]!]!;
+          expect(resolveItemEffectiveStats(equipped, 'poe2').globalExplicits[1]).toBe('+40% to Fire Resistance');
+          expect(calculateBuild(current).defence.fireResist - baseline).toBe(40);
+        }
+      }
+    }
+  });
+
+  it.each([false, true])('scales only the rolled explicit and adds Xoph quality before truncation (Catalyst %s)', catalyst => {
+    const item = ring(...(catalyst ? ["Catalyst: Xoph's", 'CatalystQuality: 20'] : []),
+      'Implicits: 1', '(6-15)% increased Rarity of Items found', magnitude,
+      '{range:0.5}' + (catalyst ? '{tags:fire,resistance}' : '') + '+(30-32)% to Fire Resistance',
+      '+40% to Cold Resistance');
+    const build = createEmptyBuild('poe2');
+    const baseline = calculateBuild(build).defence.fireResist;
+    build.items[item.id] = item;
+    build.equipped['Ring 1'] = item.id;
+    const { build: imported } = importBuildFromCode(encodeBuildToPobCode(build));
+    const fire = catalyst ? 46 : 40;
+    for (const current of [build, imported]) {
+      const equipped = current.items[current.equipped['Ring 1']!]!;
+      expect(resolveItemEffectiveStats(equipped, 'poe2').globalExplicits.slice(1))
+        .toEqual(['+' + fire + '% to Fire Resistance', '+40% to Cold Resistance']);
+      expect(calculateBuild(current).defence.fireResist - baseline).toBe(fire);
+    }
+  });
+
+  it('keeps identical rolls separate, including unscalable and implicit lines', () => {
+    const item = ring('Implicits: 1', '{range:0.5}+(30-32)% to Fire Resistance', '{crafted}' + magnitude,
+      '+31% to Fire Resistance', '{range:0.5}+(30-32)% to Fire Resistance',
+      '{unscalable}{range:0.5}+(30-32)% to Fire Resistance');
+    for (const source of [item, { ...item, modLines: undefined }]) {
+      const stats = resolveItemEffectiveStats(source, 'poe2');
+      expect(stats.globalImplicits).toEqual(['+31% to Fire Resistance']);
+      expect(stats.globalExplicits.slice(1)).toEqual([
+        '+31% to Fire Resistance', '+40% to Fire Resistance', '+31% to Fire Resistance',
+      ]);
+    }
+  });
+
+  it('honors unscalable on advanced and crafted items', () => {
+    for (const header of ['Crafted: true', '{ Prefix Modifier "Test" }']) {
+      const item = ring(header, magnitude, '{unscalable}+40% to Fire Resistance', '+31% to Cold Resistance');
+      expect(resolveItemEffectiveStats(item, 'poe2').globalExplicits.slice(1))
+        .toEqual(['+40% to Fire Resistance', '+40% to Cold Resistance']);
+    }
+  });
+
+  it('respects inline ranges and unscalable markers without structured metadata', () => {
+    const item = ring('Implicits: 0', magnitude);
+    item.rawText = undefined;
+    item.modLines = undefined;
+    item.explicits.push('{range:1}+(30-32)% to Fire Resistance', '{unscalable}{range:1}+40% to Cold Resistance');
+    expect(resolveItemEffectiveStats(item, 'poe2').globalExplicits.slice(1)).toEqual([
+      '+41% to Fire Resistance', '{unscalable}{range:1}+40% to Cold Resistance',
+    ]);
+  });
+
   it('keeps a flat workbench item without raw text at its supplied values', () => {
     const item: Item = { id: 'workbench', name: 'Crafted Gold Ring', baseName: 'Gold Ring',
       rarity: 'RARE', slotType: 'Ring 1', quality: 0, implicits: [], localStatsPrecomputed: false,
@@ -164,7 +268,7 @@ describe('Verisium Alloy and Essence equipment (#65)', () => {
     const item = ring("Catalyst: Xoph's", 'CatalystQuality: 20', 'Implicits: 1',
       '{tags:resistance,fire}+10% to Fire Resistance', line,
       '{range:0.5}{tags:resistance,fire}+(21-25)% to Fire Resistance',
-      '{tags:resistance,fire}-23% to Fire Resistance', '{tags:resistance,cold}+23% to Cold Resistance',
+      '{tags:resistance,fire}-23% to Fire Resistance', '{range:0.5}{tags:resistance,cold}+(22-24)% to Cold Resistance',
       '{unscalable}{tags:resistance,fire}+15% to Fire Resistance', '+30 to maximum Life');
     const resolved = resolveItemEffectiveStats(item, 'poe2');
     expect(item.explicits[1]).toBe('+27% to Fire Resistance');
@@ -189,8 +293,8 @@ describe('Verisium Alloy and Essence equipment (#65)', () => {
   });
 
   it.each([
-    ['{crafted}+23% to Fire Resistance', '+29% to Fire Resistance'],
-    ['{mutated}+23% to Fire Resistance', '+29% to Fire Resistance'],
+    ['{crafted}+23% to Fire Resistance', '+23% to Fire Resistance'],
+    ['{mutated}+23% to Fire Resistance', '+23% to Fire Resistance'],
     ['{corruptedRange:1.2}+23% to Fire Resistance', '+36% to Fire Resistance'],
     ['{ Suffix Modifier "of the Dragon" (Tier: 1) — Fire, Resistance }\n+23(21-25)% to Fire Resistance', '+29% to Fire Resistance'],
     ['+29% to Fire Resistance', '+29% to Fire Resistance'],

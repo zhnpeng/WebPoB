@@ -45,6 +45,9 @@ describe('PoE 2 advanced modifier copy and sharing', () => {
     build.equipped['Ring 1'] = 'ring';
     const { build: imported, xml } = importBuildFromCode(encodeBuildToPobCode(build));
     expect(xml).not.toMatch(/词缀|詞綴|Vaal Unique Modifier/);
+    expect(xml).not.toContain('per 100 of your maximum Life');
+    expect(xml).toContain('Minions have 2% increased Critical Hit Chance per 100 player maximum Life');
+    expect(xml).toContain('Minions deal 7% increased Damage per 100 player maximum Life');
     for (const item of [globe, parseItemText(formatItemToPobText(globe, 'poe2'), 'globe', 'poe2')!,
       imported.items[imported.equipped['Weapon 2']!]!]) {
       expect(item).toMatchObject({ corrupted: true, doubleCorrupted: true, sanctified: true, mirrored: true });
@@ -59,6 +62,40 @@ describe('PoE 2 advanced modifier copy and sharing', () => {
         '25% increased Explicit Resistance Modifier magnitudes', 'Bears the Mark of the Abyssal Lord']);
       expect(item.modLines?.some(line => line.mutated)).toBe(false);
     }
+  });
+
+  it.each([
+    ['已汙染', false], ['已污染', false], ['雙倍汙染', true], ['雙倍污染', true],
+    ['双重汙染', true], ['双重污染', true],
+  ] as const)('reads %s as a corruption state on a cultivated focus', (state, twice) => {
+    const item = parseItemText([
+      'Rarity: UNIQUE', 'Rathpith Globe', 'Sacred Focus', '--------',
+      '{ 瓦爾傳奇詞綴 — 召喚物, 生命 }', ...clients[2].lines, '--------', state,
+    ].join('\n'), 'globe', 'poe2')!;
+    expect(item.corrupted).toBe(true);
+    expect(Boolean(item.doubleCorrupted)).toBe(twice);
+    expect(item.explicits).toEqual(clients[0].lines);
+    expect(item.modLines?.every(line => line.mutated)).toBe(true);
+    expect(formatItemToPobText(item, 'poe2').split('\n').at(-1)).toBe(twice ? 'Twice Corrupted' : 'Corrupted');
+  });
+
+  it('preserves source tags and roll templates while exporting player Life to PoB2', () => {
+    const prefix = '{mutated}{tags:minion,life}{corruptedRange:1.1}{range:0.5}';
+    const lines = [
+      prefix + 'Minions have (1-3)% increased Critical Hit Chance per 100 of your maximum Life',
+      prefix + 'Minions deal (6-8)% increased Damage per 100 of your maximum Life',
+      '{mutated}Minions deal 4% increased Damage per 100 maximum Life',
+    ];
+    const item = parseItemText([
+      'Rarity: UNIQUE', 'Rathpith Globe', 'Sacred Focus', 'Implicits: 0', ...lines,
+    ].join('\n'), 'globe', 'poe2')!;
+    const exported = lines.map(line => line.replace('of your', 'player')).join('\n');
+    expect(formatItemToPobText(item, 'poe2')).toContain(exported);
+    const build = createEmptyBuild('poe2');
+    build.items.globe = item;
+    const { xml } = importBuildFromCode(encodeBuildToPobCode(build));
+    expect(xml).toContain(exported);
+    expect(formatItemToPobText(item, 'poe1')).not.toContain('player maximum Life');
   });
 
   it.each(['培育词缀', '栽培詞綴', '变异词缀', '變異詞綴'])('recognizes the %s header', header => {
