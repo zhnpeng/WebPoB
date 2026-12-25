@@ -155,7 +155,7 @@ describe('The Adorned workshop modes', () => {
     ['uncultivated', 'Magic', 13, 127],
     ['cultivated', 'Rare', 3, 29],
   ] as const)('clamps %s effects and marks only cultivated jewels', (mode, rarity, min, max) => {
-    expect(adornedModes[mode]).toMatchObject({ min, max });
+    expect(adornedModes[mode]).toMatchObject({ min, max, variant: mode === 'cultivated' ? 2 : 1 });
     for (const [input, expected] of [[0, min], [200, max]] as const) {
       const line = adornedEffectLine(input, mode);
       const item = parseItemText(['Rarity: UNIQUE', 'The Adorned', 'Diamond', 'Implicits: 0', line].join('\n'), undefined, 'poe2')!;

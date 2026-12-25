@@ -1,11 +1,15 @@
+import { readFileSync } from 'node:fs';
+import type { Item } from '@webpob/core';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { instantiateUniqueItem, registerItemMods, registerUniques, type CompactItemModEntry } from '@webpob/data';
+import { createEmptyBuild, getItemModsForGame, getUniquesForGame, instantiateUniqueItem,
+  registerItemMods, registerUniques, type CompactItemModEntry } from '@webpob/data';
 import type { CultivableUnique } from '@webpob/craft';
-import { parseItemText } from '@webpob/codec';
+import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { UniqueWorkbenchPanel } from '../../components/poe2/UniqueWorkbenchPanel';
-import { cultivationOptions, saveUnique, searchCultivatedModifiers, setCorruptionMode, setCultivatedModifier,
+import { applyUniqueVariantToItem, getUniqueVariantOptions } from './itemVariantSwitch';
+import { cultivationOptions, localizedUniqueLine, saveUnique, searchCultivatedModifiers, setCorruptionMode, setCultivatedModifier,
   setDivineRoll, uniqueRolls } from './uniqueWorkbench';
 
 const store = vi.hoisted(() => ({ locale: 'en' }));
@@ -71,4 +75,160 @@ describe('Unique cultivation editor', () => {
       expect(html).toContain(text);
       expect(html).not.toContain('data-testid="unique-cultivation-2"');
     });
+});
+
+describe('catalog cultivation in the Unique workbench', () => {
+  beforeAll(() => {
+    const read = (name: string) => JSON.parse(readFileSync(
+      new URL('../../../public/data/poe2-' + name + '.json', import.meta.url), 'utf8'));
+    registerUniques(read('uniques'));
+    registerItemMods(read('item-mods'));
+  });
+  const find = (name: string) => getUniquesForGame('poe2').find(u => u.en === name)!;
+  const unique = (name: string, variant?: string) => instantiateUniqueItem('poe2', find(name), 0, variant);
+  const mutate = (item: Item, index: number, mod?: string) => setCultivatedModifier(item, uniqueRolls(item), index, mod);
+  const roundTrip = (item: Item) => {
+    const build = createEmptyBuild('poe2');
+    build.items[item.id] = item;
+    build.equipped['Weapon 1'] = item.id;
+    const shared = xmlToBuild(buildToPobXml(build));
+    return shared.items[shared.equipped['Weapon 1']!]!;
+  };
+
+  it('matches the exact allowed indices across all 47 cultivation variants', () => {
+    let checked = 0;
+    for (const u of getUniquesForGame('poe2')) for (const v of u.variants ?? []) {
+      if (!v.cultivated) continue;
+      const item = instantiateUniqueItem('poe2', u, 0, v.id);
+      const options = cultivationOptions(item);
+      expect(options.slots.filter(s => !s.mutated).map(s => s.baselineIndex), u.en + ' ' + v.en)
+        .toEqual(v.cultivated.mutatable ?? []);
+      checked++;
+    }
+    expect(checked).toBe(47);
+    expect(cultivationOptions(unique('The Covenant', 'variant-1')).slots.map(s => s.index)).toEqual([0, 1]);
+    expect(cultivationOptions(unique('The Adorned', '2')).slots).toEqual([]);
+  });
+
+  it("restores each slot of every Atziri's Splendour variant to its own original stat", () => {
+    const u = find("Atziri's Splendour");
+    for (const v of u.variants!) {
+      const item = unique(u.en, v.id);
+      const { slots, choices } = cultivationOptions(item);
+      expect(slots.map(s => s.index)).toEqual([1, 2, 3, 4, 5]);
+      for (const { index } of slots) {
+        const changed = mutate(item, index, choices[0]!.id);
+        expect(cultivationOptions(changed).slots.find(s => s.mutated)?.baselineIndex).toBe(index);
+        const restored = mutate(changed, index);
+        expect(restored.explicits, v.en + ' ' + index).toEqual(v.e);
+        if (v.en === 'Gloves') {
+          expect(restored.explicits[2]).toBe('Has no Attribute Requirements');
+          expect(restored.explicits.join(' ')).not.toContain('also a Helmet');
+        }
+      }
+    }
+  });
+
+  it.each([
+    ['Rearguard', 'IncreasedAttackSpeed1', '9% increased Attack Speed'],
+    ['Rearguard', 'LocalEvasionRating1', '+175 to Evasion Rating'],
+    ["Viper's Pledge", 'LocalPhysicalDamage2', 'Adds 38 to 69 Physical Damage'],
+    ["Saitha's Spear", 'GlobalFireGemLevel1', '+3 to Level of all Fire Skills'],
+  ] as const)('retains %s %s and prevents duplicate choices on re-import', (name, suffix, line) => {
+    const id = 'UniqueMutatedVaal' + suffix;
+    const item = unique(name);
+    const { slots, choices } = cultivationOptions(item);
+    const first = slots[0]!.index, other = slots[1]!.index;
+    const changed = mutate(item, first, id);
+    const template = choices.find(m => m.id === id)!.s[0]!;
+    expect(changed.rawText).toContain('{mutated}' + template);
+    expect(changed.explicits[first]).toBe(line);
+    const rolled = parseItemText(changed.rawText!.replace(/\{range:[^}]+\}\{mutated\}.*/, '{mutated}' + line), undefined, 'poe2')!;
+    for (const saved of [changed, saveUnique(changed), roundTrip(changed), rolled]) {
+      const options = cultivationOptions(saved);
+      expect(options.slots.find(s => s.mutated)?.mod?.id).toBe(id);
+      expect(options.explicit[first]!.source).toBe('{mutated}' + template);
+      expect(mutate(saved, other, id)).toBe(saved);
+    }
+  });
+
+  it("keeps Serpent's Egg signed Divine roll and multiplier stable while editing another slot", () => {
+    const item = unique("Serpent's Egg");
+    const { slots } = cultivationOptions(item);
+    const first = slots[0]!.index, other = slots[1]!.index;
+    const id = 'UniqueMutatedVaalChargeDuration';
+    const changed = mutate(item, first, id);
+    const rows = uniqueRolls(changed).map(row => row.cultivatedModId === id ? { ...setDivineRoll(row, 0), multiplier: .78 } : row);
+    const saved = saveUnique(changed, rows);
+    const line = '47% increased Endurance, Frenzy and Power Charge Duration';
+    expect(saved.rawText).toContain('{range:0}{corruptedRange:0.78}{mutated}(-60-60)% reduced');
+    const both = mutate(saved, other, 'UniqueMutatedVaalChargeChanceToNotConsume');
+    expect(cultivationOptions(both).slots.filter(s => s.mutated)).toHaveLength(2);
+    for (const next of [saved, roundTrip(saved), both, mutate(both, other)]) {
+      expect(next.explicits[first]).toBe(line);
+      expect(cultivationOptions(next).explicit[first]).toMatchObject({ roll: 0, multiplier: .78, cultivatedModId: id });
+    }
+    const plain = parseItemText(saved.rawText!.replace(/\{range:0\}.*Duration/, '{mutated}60% increased Endurance, Frenzy and Power Charge Duration'), undefined, 'poe2')!;
+    expect(cultivationOptions(plain).explicit[first]?.roll).toBe(0);
+  });
+
+  it('synchronizes The Adorned across the slot, preset, XML and clean reset', () => {
+    const item = unique('The Adorned');
+    const id = 'UniqueMutatedVaalCorruptedRareJewelModEffect';
+    const slot = mutate(item, 0, id);
+    const preset = applyUniqueVariantToItem('poe2', item, 'cultivated');
+    for (const changed of [slot, preset, unique('The Adorned', 'cultivated')]) {
+      expect(changed).toMatchObject({ variant: 2, selectedVariant: 2, corrupted: true });
+      expect(getUniqueVariantOptions('poe2', changed)?.currentVariantId).toBe('cultivated');
+      expect(cultivationOptions(changed).slots[0]?.mod?.id).toBe(id);
+      for (const reset of [mutate(changed, 0), setCorruptionMode(changed, 'clean', 'Any'),
+        setCorruptionMode(roundTrip(changed), 'clean', 'Any')]) {
+        expect(reset).toMatchObject({ variant: 1, selectedVariant: 1, explicits: item.explicits });
+        expect(getUniqueVariantOptions('poe2', reset)?.currentVariantId).toBe('1');
+        expect(reset.rawText).toContain('(13-127)%');
+        expect(reset.rawText).not.toContain('{mutated}');
+      }
+    }
+  });
+
+  it('recognizes exported per-player Life wording as one Rathpith Globe mutation', () => {
+    const item = unique('Rathpith Globe');
+    const id = 'UniqueMutatedVaalMinionDamageAndCritPerLife1';
+    const index = cultivationOptions(item).slots[0]!.index;
+    const changed = mutate(item, index, id);
+    const imported = parseItemText(changed.rawText!.replaceAll('per 100 of your maximum Life', 'per 100 player maximum Life'), undefined, 'poe2')!;
+    for (const candidate of [changed, imported, roundTrip(changed)]) {
+      expect(cultivationOptions(candidate).slots.filter(s => s.mutated)).toMatchObject([{ index, length: 3, mod: { id } }]);
+    }
+  });
+
+  it.each(['zh-CN', 'zh-TW'] as const)('keeps divisors in place for all 231 Cultivated modifiers in %s', locale => {
+    const mods = getItemModsForGame('poe2').filter(m => m.p === 'cultivated');
+    expect(mods).toHaveLength(231);
+    for (const m of mods) for (const source of m.s) {
+      const line = source.replace(/\((-?[\d.]+)-(-?[\d.]+)\)/g, (_, a, b) => String((Number(a) + Number(b)) / 2));
+      const localized = localizedUniqueLine(line, locale, m);
+      expect(localized, m.id).not.toMatch(/[A-Za-z]{3,}|[\[\]{}|]/);
+      expect(localized, m.id).toMatch(/[\u3400-\u9fff]/);
+      if (line.includes('per 100')) {
+        expect(localized, m.id).toMatch(/每有?\s*100\s*(?:点|點|最大)/);
+        expect(localized, m.id).toContain(line.match(/\d+%/)![0]);
+      }
+    }
+    const globe = cultivationOptions(unique('Rathpith Globe')).choices;
+    for (const [id, first, second] of [
+      ['UniqueMutatedVaalMinionDamageAndCritPerLife1', 2, 7],
+      ['UniqueMutatedVaalDamageOverTimeAndDecayPerLife1', 7, 3],
+    ] as const) {
+      const mutation = globe.find(m => m.id === id)!;
+      expect(mutation.s.slice(1).map(line => localizedUniqueLine(line, locale, mutation).match(/\d+/g)))
+        .toEqual([['100', String(first)], ['100', String(second)]]);
+    }
+    const rage = cultivationOptions(unique('Hateforge')).choices.find(m => m.id === 'UniqueMutatedVaalMaximumRagePerGlorySkillUsed')!;
+    const rolled = rage.s[0]!.replace('(8-10)', '9');
+    expect(localizedUniqueLine(rolled, locale, rage).match(/\d+/g)).toEqual(['20', '9']);
+    // Exercise the catalog fallback with an unknown stat outside the dictionary.
+    const fallback = mod('Example', '+(8-10) custom points per 100 Life', '每 100 点生命获得 +(8-10) 点', '每 100 點生命獲得 +(8-10) 點');
+    expect(localizedUniqueLine('+9 custom points per 100 Life', locale, fallback).match(/\d+/g)).toEqual(['100', '9']);
+  });
 });

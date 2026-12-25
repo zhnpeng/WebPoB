@@ -1,7 +1,8 @@
 import { stripItemModTags, type Item, type ItemModLine } from '@webpob/core';
 import type { BaseItemStatsEntry, CompactUniqueEntry } from '@webpob/data';
-import { applyRollsToTemplateLines, rollMultiplier, stripPoe2Markup } from '../rolls.js';
-import type { CraftingItemState, CraftRng, UniqueCraftModLine } from '../types.js';
+import { interpolateModRanges, parseModLineRangeTag } from '@webpob/codec';
+import { rollMultiplier, stripPoe2Markup } from '../rolls.js';
+import type { CraftingItemState, CraftRng, UniqueCraftModLine, UniqueModProvenance } from '../types.js';
 
 export const MAX_SOCKETS = 6;
 export const convertsSockets = (name: string) => /^Cadigan['’]s Epiphany$/i.test(name);
@@ -58,23 +59,43 @@ export function standardSocketMax(name: string, cls: string, base?: BaseItemStat
   return 0;
 }
 
-const ranges = /\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g;
+export const hasUniqueRange = (line: string) => /\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/.test(line);
 const clean = (line: string) => stripPoe2Markup(stripItemModTags(line));
-export const statShape = (line: string) => clean(line).replace(ranges, '#').replace(/\d+(?:\.\d+)?/g, '#').replace(/[+-]#/g, '#');
+export const numericField = /([+-]?)\(([+-]?\d+(?:\.\d+)?)\s*-\s*([+-]?\d+(?:\.\d+)?)\)|[+-]?\d+(?:\.\d+)?/g;
+export const normalizedStat = (line: string) => clean(line).toLowerCase().replace(/\s+/g, ' ').trim()
+  .replace(/\bper (\d+) player maximum life\b/g, 'per $1 of your maximum life');
+export const statShape = (line: string) => normalizedStat(line).replace(numericField, '#')
+  .replace(/\b(slot|time|charge|target|socket|skill|stack|second|metre|meter)s\b/g, '$1')
+  .replace(/\benemies\b/g, 'enemy').replace(/\ballies\b/g, 'ally');
+const unsignedShape = (shape: string) => shape.replace(/\b(increased|reduced)\b/g, 'inc_red').replace(/\b(more|less)\b/g, 'more_less');
+export function sameStatShape(a: string, b: string) {
+  return unsignedShape(statShape(a)) === unsignedShape(statShape(b));
+}
+function polarityFlipped(source: string, current: string) {
+  return statShape(source) !== statShape(current) && sameStatShape(source, current);
+}
 
-function resolveRoll(template: string, range: number): string {
-  const values = [...template.matchAll(ranges)].map(([, min, max]) => {
-    const digits = Math.max(min!.split('.')[1]?.length ?? 0, max!.split('.')[1]?.length ?? 0);
-    const factor = 10 ** digits;
-    return Math.round((Number(min) + (Number(max) - Number(min)) * range) * factor) / factor;
-  });
-  return applyRollsToTemplateLines([template], values)[0]!;
+export function inferRolls(source: string, current: string) {
+  const tagged = parseModLineRangeTag(source) ?? parseModLineRangeTag(current);
+  const values = clean(current).match(numericField) ?? [];
+  const polarity = polarityFlipped(source, current) ? -1 : 1;
+  const rolls: number[] = [];
+  // Count fixed numbers as fields too, but only consume ratios for ranges.
+  for (const [index, match] of [...clean(source).matchAll(numericField)].entries()) {
+    const [, sign, low, high] = match;
+    if (low === undefined) continue;
+    const value = Number(values[index]) * polarity * (sign === '-' ? -1 : 1);
+    const min = Number(low), max = Number(high);
+    rolls.push(tagged?.[rolls.length] ?? tagged?.[0] ??
+      (Number.isFinite(value) && min !== max ? Math.min(1, Math.max(0, (value - min) / (max - min))) : .5));
+  }
+  return rolls.length ? rolls : undefined;
 }
 
 export function rerollUnique(mod: UniqueCraftModLine, rng: CraftRng): UniqueCraftModLine {
-  if (mod.unscalable || !mod.template.match(ranges)) return mod;
+  if (mod.unscalable || !hasUniqueRange(mod.template)) return mod;
   const range = rng();
-  return { ...mod, range, line: resolveRoll(mod.template, range) };
+  return { ...mod, range, ranges: undefined, line: interpolateModRanges(mod.template, range) };
 }
 
 export function scaleUnique(mod: UniqueCraftModLine, rng: CraftRng, sanctify: boolean): UniqueCraftModLine {
@@ -102,30 +123,45 @@ export function uniqueMods(item: Item, entry: UniqueWithRanges | undefined, buck
   const metadata = item.modLines?.filter(m => m.bucket === bucket) ?? [];
   return rawLines.map((raw, index) => {
     const line = clean(raw);
-    const idx = templates[index] && statShape(templates[index]!) === statShape(line)
-      ? index : templates.findIndex(t => statShape(t) === statShape(line));
-    const source = templates[idx] ?? raw;
+    const mi = metadata.findIndex(m => clean(m.line) === line);
+    const meta: (ItemModLine & UniqueModProvenance) | undefined = mi < 0 ? undefined : metadata.splice(mi, 1)[0];
+    const isMutated = meta?.mutated || /\{mutated\}/i.test(raw);
+    const idx = templates[index] && sameStatShape(templates[index]!, line)
+      ? index : templates.findIndex(t => sameStatShape(t, line));
+    const original = meta?.corruptionSource?.resolved === line ? meta.corruptionSource : undefined;
+    const source = isMutated ? original?.body ?? raw : templates[idx] ?? raw;
     const template = clean(source);
-    const meta = metadata.find(m => clean(m.line) === line);
     const tags = raw.match(/\{tags:([^}]+)\}/i)?.[1] ?? source.match(/\{tags:([^}]+)\}/i)?.[1]
       ?? entry?.modTags?.[defaults[idx] ?? line] ?? entry?.modTags?.[line];
     const modTags = meta?.modTags?.slice() ?? tags?.split(',').map(t => t.trim());
-    const range = Number(raw.match(/\{range:([\d.]+)\}/i)?.[1] ?? 0.5);
+    const ratios = original?.range ?? parseModLineRangeTag(raw) ?? .5;
+    const range = Array.isArray(ratios) ? ratios[0] : ratios;
     const unmutatable = /\bunmutatable\b/i.test(raw + source + ' ' + (modTags ?? []).join(','));
     const unscalable = meta?.unscalable || /\{unscalable\}/i.test(raw + source);
     const corruptedMultiplier = meta?.corruptedRange ?? Number(raw.match(/\{corruptedRange:([\d.]+)\}/i)?.[1] ?? 1);
     // Parsed clipboard lines already include Catalyst and corruption effects.
     const cat = item.rawText && modTags?.some(tag => catalyst.matchTags.includes(tag)) ? catalyst.mult : 1;
     const baked = unscalable ? 1 : (meta?.corruptedRange ?? 1) * cat;
-    return { template, line: line.match(ranges) ? resolveRoll(line, range) : scaleValues(line, 1 / baked),
-      range, modTags, unscalable, unmutatable, corruptedMultiplier, isMutated: meta?.mutated || /\{mutated\}/i.test(raw) };
+    const unscaled = isMutated && original ? template : line;
+    return { template, line: hasUniqueRange(unscaled) ? interpolateModRanges(unscaled, ratios)
+      : isMutated && original ? unscaled : scaleValues(line, 1 / baked),
+      range, ranges: Array.isArray(ratios) ? ratios : undefined, modTags, unscalable, unmutatable, corruptedMultiplier, isMutated,
+      cultivatedModId: meta?.cultivatedModId, baselineIndex: meta?.baselineIndex };
   });
 }
 
 export function effectiveUniqueMod(mod: UniqueCraftModLine, bucket: 'implicit' | 'explicit',
-  catalyst: { matchTags: readonly string[]; mult: number }): ItemModLine {
+  catalyst: { matchTags: readonly string[]; mult: number; name?: string; quality?: number }): ItemModLine & UniqueModProvenance {
   const cat = mod.modTags?.some(tag => catalyst.matchTags.includes(tag)) ? catalyst.mult : 1;
   const mult = mod.unscalable ? 1 : cat * (mod.corruptedMultiplier ?? 1) * (mod.sanctifiedMultiplier ?? 1);
-  return { line: scaleValues(mod.line, mult), bucket, modTags: mod.modTags?.slice(),
-    mutated: mod.isMutated, unscalable: mod.unscalable || cat !== 1 };
+  const line = scaleValues(mod.line, mult);
+  const preserve = mod.isMutated && !mod.unscalable;
+  return { line, bucket, modTags: mod.modTags?.slice(), mutated: mod.isMutated,
+    unscalable: mod.unscalable || (!preserve && cat !== 1),
+    ...(preserve ? {
+      cultivatedModId: mod.cultivatedModId, baselineIndex: mod.baselineIndex,
+      corruptedRange: mod.corruptedMultiplier !== 1 ? mod.corruptedMultiplier : undefined,
+      corruptionSource: { body: mod.template, resolved: line, catalyst: catalyst.name, catalystQuality: catalyst.quality,
+        range: hasUniqueRange(mod.template) ? mod.ranges ?? mod.range : undefined },
+    } : {}) };
 }

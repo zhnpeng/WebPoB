@@ -79,10 +79,7 @@ export function UniqueWorkbenchPanel({ item, slot, onAnoint }: { item: Item; slo
   }, []);
 
   const variants = getUniqueVariantOptions('poe2', item);
-  const selected = variants?.variants.find(v => v.id === variants.currentVariantId);
-  const rows = uniqueRolls(item, selected && variants ? {
-    ...variants.entry, ...selected, modTags: selected.modTags ?? variants.entry.modTags,
-  } : undefined);
+  const rows = uniqueRolls(item);
   const cultivation = cultivationOptions(item, rows);
   const mutations = cultivation.slots.filter(slot => slot.mutated);
   const filteredCultivated = searchCultivatedModifiers(cultivation.choices, cultivationSearch);

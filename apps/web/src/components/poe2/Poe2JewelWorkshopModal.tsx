@@ -21,8 +21,8 @@ import { poe2LimitedJewelKey, socketJewelInBuild } from '../../utils/itemBuildTr
 const minSeed = 100;
 const maxSeed = 8000;
 export const adornedModes = {
-  uncultivated: { min: 13, max: 127, initial: 70 },
-  cultivated: { min: 3, max: 29, initial: 16 },
+  uncultivated: { min: 13, max: 127, initial: 70, variant: 1 },
+  cultivated: { min: 3, max: 29, initial: 16, variant: 2 },
 } as const;
 type AdornedMode = keyof typeof adornedModes;
 
@@ -589,6 +589,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     const baseNameZhTw = basePair?.[1] ?? resolveLocalizedBaseName(baseName, 'zh-TW', 'poe2');
     return {
       corrupted,
+      ...(kind === 'The Adorned' ? { variant: adornedModes[adornedMode].variant, selectedVariant: adornedModes[adornedMode].variant } : {}),
       id: 'poe2-workshop-preview',
       name: kind,
       nameZh: jewelEntry?.[1],

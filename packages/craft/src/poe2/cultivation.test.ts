@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
-import { registerBaseItems, registerCraftMeta, registerItemMods, type CompactItemModEntry } from '@webpob/data';
+import { getUniquesForGame, instantiateUniqueItem, registerBaseItems, registerCraftMeta, registerItemMods, registerUniques, type CompactItemModEntry } from '@webpob/data';
 import {
   applyCraftAction, buildCraftDataContext, createBlankCraftingItem, createUniqueCraftingItem,
-  exportCraftingItemToCore, importCoreItemToCrafting, instantiateRolledMod, validateCraftAction,
+  cultivationPlan, exportCraftingItemToCore, importCoreItemToCrafting, instantiateRolledMod, validateCraftAction,
   type CraftDataContext, type CultivableUnique,
 } from '../index.js';
 
@@ -31,6 +31,7 @@ beforeAll(() => {
   const read = (name: string) => JSON.parse(readFileSync(
     new URL('../../../../apps/web/public/data/poe2-' + name + '.json', import.meta.url), 'utf8'));
   registerBaseItems(read('bases'));
+  registerUniques(read('uniques'));
   registerCraftMeta(read('craft-meta'));
   registerItemMods(read('item-mods'));
   const base = buildCraftDataContext()!;
@@ -139,5 +140,87 @@ describe('PoE 2 guaranteed modifiers', () => {
       modId: roll === 0 ? 'EssenceAbyssSuffix' : 'EssenceAbyssPrefix',
       enLines: ['Bears the Mark of the Abyssal Lord'], zhLines: ['承受深渊领主的印记'], isMarkOfAbyssalLord: true,
     });
+  });
+});
+
+describe('catalog cultivation variants in the simulator', () => {
+  const find = (name: string) => getUniquesForGame('poe2').find(u => u.en === name)!;
+  const context = () => ({ ...ctx, uniques: getUniquesForGame('poe2') });
+
+  it('uses each of the 47 variant contracts for new and imported items', () => {
+    const data = context();
+    let checked = 0;
+    for (const entry of data.uniques) for (const v of entry.variants ?? []) {
+      if (!v.cultivated) continue;
+      checked++;
+      const created = createUniqueCraftingItem(entry, data, { variantId: v.id });
+      const imported = importCoreItemToCrafting(instantiateUniqueItem('poe2', entry, 0, v.id), data);
+      for (const state of [created, imported]) {
+        const label = entry.en + ' ' + v.en;
+        expect(state.variantId, label).toBe(v.id);
+        const plan = cultivationPlan({ ...state, corrupted: true }, data);
+        expect(plan.slots?.filter(s => !s.mutated).map(s => s.baselineIndex), label).toEqual(v.cultivated.mutatable ?? []);
+        expect(exportCraftingItemToCore(state).variant, label).toBe(v.variant ?? entry.variants!.indexOf(v) + 1);
+      }
+    }
+    expect(checked).toBe(47);
+  });
+
+  it("restores the exact Gloves baseline after replacing Atziri's attribute requirement", () => {
+    const data = context();
+    const entry = find("Atziri's Splendour");
+    const gloves = entry.variants!.find(v => v.en === 'Gloves')!;
+    const state = { ...createUniqueCraftingItem(entry, data, { variantId: gloves.id }), corrupted: true };
+    expect(cultivationPlan(state, data).slots?.map(s => s.index)).toEqual([1, 2, 3, 4, 5]);
+    const changed = applyCraftAction(state, orb, [], data, () => .25).nextState;
+    expect(changed.uniqueExplicits![2]).toMatchObject({ isMutated: true, baselineIndex: 2 });
+    const exported = exportCraftingItemToCore(changed);
+    const reimported = importCoreItemToCrafting(parseItemText(exported.rawText!, undefined, 'poe2')!, data);
+    for (const candidate of [changed, reimported]) {
+      const restored = applyCraftAction(candidate, { kind: 'uncorrupt' }, [], data).nextState;
+      expect(exportCraftingItemToCore(restored).explicits).toEqual(gloves.e);
+      expect(restored.uniqueExplicits![2]!.line).toBe('Has no Attribute Requirements');
+    }
+  });
+
+  it('synchronizes the Rare Jewel preset and restores the Magic Jewel baseline', () => {
+    const data = context();
+    const clean = createUniqueCraftingItem(find('The Adorned'), data);
+    const changed = applyCraftAction({ ...clean, corrupted: true }, orb, [], data, () => 0).nextState;
+    expect(changed).toMatchObject({ variantId: 'cultivated', uniqueProperties: { variant: 2, selectedVariant: 2 } });
+    const restored = applyCraftAction(changed, { kind: 'uncorrupt' }, [], data).nextState;
+    expect(restored).toMatchObject({ variantId: '1', uniqueProperties: { variant: 1, selectedVariant: 1 } });
+    expect(exportCraftingItemToCore(restored).explicits).toEqual(find('The Adorned').e);
+  });
+
+  it('preserves both physical damage ratios from a rolled-only clipboard import', () => {
+    const data = context();
+    const entry = find("Viper's Pledge");
+    const line = 'Adds 29 to 79 Physical Damage';
+    const text = ['Rarity: UNIQUE', entry.en, entry.b, 'Implicits: 0', '{mutated}' + line, 'Corrupted'].join('\n');
+    const state = importCoreItemToCrafting(parseItemText(text, undefined, 'poe2')!, data);
+    const item = exportCraftingItemToCore(state);
+    expect(item.rawText).toContain('{range:0,1}Adds (29-47) to (59-79) Physical Damage');
+    const imported = importCoreItemToCrafting(parseItemText(item.rawText!, undefined, 'poe2')!, data);
+    expect(exportCraftingItemToCore(imported).explicits).toEqual([line]);
+  });
+
+  it.each([
+    ['Rearguard', 'IncreasedAttackSpeed1'], ['Rearguard', 'LocalEvasionRating1'],
+    ["Viper's Pledge", 'LocalPhysicalDamage2'], ["Saitha's Spear", 'GlobalFireGemLevel1'],
+  ])('retains the ranged %s %s template and ID through a clipboard round trip', (name, suffix) => {
+    const data = context();
+    const state = { ...createUniqueCraftingItem(find(name!), data), corrupted: true };
+    const choices = cultivationPlan(state, data).mods!;
+    const id = 'UniqueMutatedVaal' + suffix;
+    const index = choices.findIndex(m => m.id === id);
+    const rng = [0, 0, (index + .5) / choices.length, .5];
+    const changed = applyCraftAction(state, orb, [], data, () => rng.shift() ?? .5).nextState;
+    const core = exportCraftingItemToCore(changed);
+    expect(core.rawText).toContain(choices[index]!.s[0]);
+    expect(core.rawText).toContain('{range:0.5}');
+    const imported = importCoreItemToCrafting(parseItemText(formatItemToPobText(core, 'poe2'), undefined, 'poe2')!, data);
+    expect(imported.uniqueExplicits?.find(m => m.isMutated)?.cultivatedModId).toBe(id);
+    expect(exportCraftingItemToCore(imported).explicits).toEqual(core.explicits);
   });
 });

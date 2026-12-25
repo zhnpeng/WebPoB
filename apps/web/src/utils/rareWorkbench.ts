@@ -2051,8 +2051,7 @@ export function buildCraftedRareItem(opts: {
       ) !== opts.importedLocalState.signature),
   );
 
-  // PoE 2 keeps the header for subsequent edits. Mark baked values unscalable
-  // so PoB will not reapply Catalyst Quality during a clipboard round trip.
+  // Both Catalyst quality and Alloy magnitude are already baked into these rolls.
   return {
     id: opts.id ?? `craft_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
     name: `Crafted ${opts.baseName}`,
@@ -2062,6 +2061,8 @@ export function buildCraftedRareItem(opts: {
     quality: clampedQuality,
     ...(game === 'poe2' && activeCatalyst ? {
       catalyst: activeCatalyst, catalystQuality: activeCatQual,
+    } : {}),
+    ...(game === 'poe2' && (activeCatalyst || magnitude > 0) ? {
       modLines: explicits.map(line => ({ line: stripModAnnotations(line), bucket: 'explicit' as const,
         ...getModProvenance(line), unscalable: true })),
     } : {}),

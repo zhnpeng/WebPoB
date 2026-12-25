@@ -270,7 +270,10 @@ describe('Unique crafting and sockets', () => {
 
   it('excludes all rare-only mutations and recombination', () => {
     const item = unique('Bonemeld');
-    for (const cur of ctx.meta.currencies.filter(c => !['divine', 'socket', 'quality', 'vaal'].includes(c.operation))) {
+    const orb = currency('VaalCultivationOrb');
+    expect(validateCraftAction(item, orb, [], ctx).valid).toBe(true);
+    expect(craft(item, orb)).toMatchObject({ rarity: 'UNIQUE', itemClass: 'Amulet', corrupted: true });
+    for (const cur of ctx.meta.currencies.filter(c => !['divine', 'socket', 'quality', 'vaal', 'vaal_cultivate'].includes(c.operation))) {
       expect(validateCraftAction(item, currency(cur.id), [], ctx).reasonCode).toBe('unique');
     }
     expect(previewRecombine({ itemA: item, itemB: unique('Bonemeld'), selectedAUids: [], selectedBUids: [] }, ctx).valid).toBe(false);

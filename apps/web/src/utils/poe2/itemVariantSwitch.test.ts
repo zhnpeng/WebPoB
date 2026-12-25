@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import { corruptionMode, cultivationOptions, setCorruptionMode, uniqueRolls } from './uniqueWorkbench';
 import type { Item } from '@webpob/core';
 import { getUniquesForGame, instantiateUniqueItem, registerBaseItems, registerUniques, type CompactBaseItemsPayload, type CompactUniquesPayload } from '@webpob/data';
 import {
@@ -31,7 +33,7 @@ describe('PoE 2 in-place item variant switching', () => {
     expect(selected.e.join(' ')).toContain(expected);
   });
 
-  it('prioritizes and writes upstream identities even outside the dropdown bounds', () => {
+  it('honors upstream identities outside the dropdown bounds unless contradicted by the stats', () => {
     registerUniques({ game: 'poe2', count: 1, uniques: [{
       en: 'Test Belt', b: 'Fine Belt', s: 'Belt', e: ['+10 to Strength'],
       variants: [
@@ -40,8 +42,9 @@ describe('PoE 2 in-place item variant switching', () => {
       ],
     }] });
     const item = { ...baseItem('Fine Belt', [], { name: 'Test Belt', rarity: 'UNIQUE',
-      explicits: ['+10 to Strength'], selectedVariant: 4 }), craftState: { uniqueExplicits: [] } };
+      explicits: ['+20 to Strength'], selectedVariant: 4 }), craftState: { uniqueExplicits: [] } };
     expect(getUniqueVariantOptions('poe2', item)?.currentVariantId).toBe('second');
+    expect(getUniqueVariantOptions('poe2', { ...item, explicits: ['+10 to Strength'] })?.currentVariantId).toBe('first');
     const switched = applyUniqueVariantToItem('poe2', item, 'first');
     expect(switched).toMatchObject({ variant: 8, selectedVariant: 8, craftState: undefined });
     expect(getUniqueVariantOptions('poe2', switched)?.currentVariantId).toBe('first');
@@ -157,4 +160,65 @@ it('round-trips a historical unique and keeps anoint, enchant, catalyst and sock
     expect(next.rawText).toContain('{enchant}Allocates Arcane Intensity');
   }
   expect(historical.explicits).not.toEqual(current.explicits);
+});
+
+describe('The Adorned version and corruption transitions', () => {
+  function catalog() {
+    registerUniques(read<CompactUniquesPayload>('poe2-uniques.json'));
+    return getUniquesForGame('poe2').find(e => e.en === 'The Adorned')!;
+  }
+  const selected = (item: Item) => getUniqueVariantOptions('poe2', item)?.currentVariantId;
+
+  it('separates curated versions from reused legacy IDs and preserves historical ranges', () => {
+    const entry = catalog();
+    const initial = instantiateUniqueItem('poe2', entry);
+    const options = getUniqueVariantOptions('poe2', initial)!;
+    expect(options.variants.map(v => v.id)).toEqual(['1', 'cultivated', '2', 'version-2']);
+    expect(options.variants.at(-1)?.variant).toBeUndefined();
+    expect(selected(instantiateUniqueItem('poe2', entry, 0, 'version-1'))).toBe('2');
+    expect(selected(instantiateUniqueItem('poe2', entry, 0, 'version-2'))).toBe('version-2');
+    expect(selected({ ...initial, selectedVariant: 2, variant: 2 })).toBe('1');
+    for (const [id, range] of [['2', '(0-100)%'], ['version-2', '(0-150)%']] as const) {
+      const historical = applyUniqueVariantToItem('poe2', initial, id);
+      expect(historical.rawText).toContain(range);
+      for (const item of [historical, parseItemText(formatItemToPobText(historical, 'poe2'), undefined, 'poe2')!]) {
+        expect(selected(item)).toBe(id);
+        expect(cultivationOptions(item).slots).toEqual([]);
+        expect(item.explicits[0]).toContain('Corrupted Magic Jewels');
+      }
+    }
+  });
+
+  it('sets the mutated flag, enables corruption controls and resets to the clean preset', () => {
+    const initial = instantiateUniqueItem('poe2', catalog());
+    const cultivated = applyUniqueVariantToItem('poe2', { ...initial, sanctified: true }, 'cultivated');
+    expect(cultivated).toMatchObject({ corrupted: true, sanctified: false, variant: 2, selectedVariant: 2 });
+    expect(cultivated.modLines?.[0]?.mutated).toBe(true);
+    expect(corruptionMode(cultivated)).toBe('corrupted');
+    expect(uniqueRolls(cultivated)[0]).toMatchObject({ multiplier: 1, roll: .5 });
+    expect(formatItemToPobText(cultivated, 'poe2')).toMatch(/\{mutated\}.*Rare Jewels\nCorrupted/);
+    expect(selected(cultivated)).toBe('cultivated');
+    for (const id of ['1', '2', 'version-2']) {
+      const restored = applyUniqueVariantToItem('poe2', { ...cultivated, doubleCorrupted: true }, id);
+      expect(selected(restored)).toBe(id);
+      expect(corruptionMode(restored)).toBe('clean');
+      expect(restored.rawText).not.toContain('{mutated}');
+      expect(restored.explicits[0]).toContain('Corrupted Magic Jewels');
+    }
+    const reset = setCorruptionMode(cultivated, 'clean', 'Any');
+    expect(reset).toMatchObject({ variant: 1, selectedVariant: 1, explicits: initial.explicits });
+    expect(reset.rawText).toContain('(13-127)%');
+    expect(reset.rawText).not.toContain('{mutated}');
+  });
+
+  it('retains independent corruption effects on returning to the Magic Jewel preset', () => {
+    const initial = instantiateUniqueItem('poe2', catalog());
+    const cultivated = applyUniqueVariantToItem('poe2', initial, 'cultivated');
+    for (const patch of [{ quality: 24 }, { socketCount: 1 }, { implicits: ['{enchant}+1 to Level of all Skills'] }]) {
+      const switched = applyUniqueVariantToItem('poe2', { ...cultivated, ...patch }, '1');
+      expect(switched.corrupted).toBe(true);
+      expect(switched.rawText).not.toContain('{mutated}');
+      if (patch.implicits) expect(switched.modLines?.[0]?.bucket).toBe('enchant');
+    }
+  });
 });

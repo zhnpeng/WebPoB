@@ -27,6 +27,7 @@ describe('PoE 2 1.0 crafting material icons catalog', () => {
 
     const allIds = [
       ...meta.currencies.map((x) => x.id),
+      ...(meta.alloyCurrencies ?? []).map((x) => x.id),
       ...meta.omens.map((x) => x.id),
       ...meta.bones.map((x) => x.id),
       ...meta.catalysts.map((x) => x.id),

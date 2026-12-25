@@ -33,8 +33,8 @@ import {
   resolvePrimaryModPool,
 } from './poolResolver.js';
 import { applyRollsToTemplateLines, instantiateRolledMod, makeAffixUid, stripPoe2Markup } from './rolls.js';
-import { cultivatedModifiers, cultivationSlots, isCultivatedLine } from './poe2/cultivation.js';
-import { convertsSockets, effectiveUniqueMod, MAX_SOCKETS, normalizeCraftSockets, standardSocketMax, statShape, uniqueMods } from './poe2/uniqueCraft.js';
+import { cultivatedModifiers, cultivationSlots, isCultivatedLine, resolveUniqueVariant, uniqueVariantOptions } from './poe2/cultivation.js';
+import { convertsSockets, effectiveUniqueMod, hasUniqueRange, inferRolls, MAX_SOCKETS, normalizeCraftSockets, standardSocketMax, statShape, uniqueMods } from './poe2/uniqueCraft.js';
 import type { CraftDataContext, CraftedAffixInstance, CraftingItemState } from './types.js';
 
 /** Optional bridge metadata keeps compound rolls and pending crafting state lossless.
@@ -453,9 +453,13 @@ export function importCoreItemToCrafting(
   item: Item,
   ctx: CraftDataContext,
   catalogEntry?: CompactUniqueEntry,
+  variantId?: string,
 ): CraftingItemState {
   const matches = item.rarity === 'UNIQUE' && !catalogEntry ? (ctx.uniques ?? getUniquesForGame('poe2')).filter(u => u.en === item.name) : [];
-  const entry = catalogEntry ?? matches.find(u => u.b === item.baseName) ?? matches[0];
+  const parent = catalogEntry ?? matches.find(u => u.b === item.baseName) ?? matches[0];
+  const selection = parent && uniqueVariantOptions(parent, item);
+  const activeId = variantId ?? selection?.currentVariantId;
+  const entry = parent && resolveUniqueVariant(parent, activeId);
   const extended = item as CraftedCoreItem;
   const saved = extended.craftState;
   // Older partial snapshots cannot establish that the live fields still match.
@@ -488,11 +492,19 @@ export function importCoreItemToCrafting(
         : slot;
       blank.socketLimit = blank.baseSocketMax = standardSocketMax(baseName, blank.itemClass);
     }
+    blank.variantId = activeId;
     blank.uniqueName = item.name;
     blank.uniqueNameZh = item.nameZh ?? entry?.zh;
     blank.uniqueNameZhTw = item.nameZhTw ?? entry?.zhTw;
     const { variant, selectedVariant, variantAlts, league, spiritBase, charmSlots, grantedSkills, levelReq, baseNameZh, baseNameZhTw } = item;
-    blank.uniqueProperties = { variant, selectedVariant, variantAlts, league, spiritBase, charmSlots, grantedSkills, levelReq,
+    const historical = parent?.legacyVersions?.some(v => v.id === activeId);
+    const variants = parent?.variants ?? [];
+    const curated = variants.find(v => v.id === activeId);
+    // Other Uniques can have independent live selections pending an editor refresh.
+    const activeNumber = curated?.cultivated ? curated.variant ?? variants.indexOf(curated) + 1 : undefined;
+    blank.uniqueProperties = { variant: historical ? undefined : activeNumber ?? variant,
+      selectedVariant: historical ? undefined : activeNumber ?? selectedVariant,
+      variantAlts, league, spiritBase, charmSlots, grantedSkills, levelReq,
       baseNameZh: baseNameZh ?? entry?.bz, baseNameZhTw: baseNameZhTw ?? entry?.bzTw };
     const inherent = entry?.sk?.match(/S/g)?.length ?? 0;
     if (inherent) blank.socketLimit = blank.baseSocketMax = Math.min(MAX_SOCKETS, inherent);
@@ -612,7 +624,22 @@ export function importCoreItemToCrafting(
       const choices = cultivatedModifiers(entry, ctx.mods);
       for (const slot of cultivationSlots(entry, blank.uniqueExplicits, choices)) {
         if (!slot.mod) continue;
-        for (let j = 0; j < slot.length; j++) blank.uniqueExplicits[slot.index + j]!.cultivatedModId = slot.mod.id;
+        for (let j = 0; j < slot.length; j++) {
+          const row = blank.uniqueExplicits[slot.index + j]!;
+          row.cultivatedModId = slot.mod.id;
+          row.baselineIndex = slot.baselineIndex;
+          // Rolled-only clipboard imports lack the original range. Reconstruct
+          // it after disambiguating the modifier, keeping independent endpoints.
+          if (!row.unscalable && !hasUniqueRange(row.template)) {
+            const template = stripPoe2Markup(slot.mod.s[j]!);
+            const ratios = inferRolls(template, row.line);
+            if (ratios) {
+              row.template = template;
+              row.range = ratios[0];
+              row.ranges = ratios.length > 1 ? ratios : undefined;
+            }
+          }
+        }
       }
     }
     blank.implicits = blank.uniqueImplicits.map(m => m.line);
@@ -792,10 +819,11 @@ export function importCoreItemToCrafting(
 
 export function createUniqueCraftingItem(
   entry: CompactUniqueEntry, ctx: CraftDataContext,
-  opts?: { itemLevel?: number; slotType?: EquipmentSlotId | 'Any' },
+  opts?: { itemLevel?: number; slotType?: EquipmentSlotId | 'Any'; variantId?: string },
 ): CraftingItemState {
-  const item = instantiateUniqueItem('poe2', entry, 0);
-  return importCoreItemToCrafting({ ...item, ...opts }, ctx, entry);
+  const { variantId, ...properties } = opts ?? {};
+  const item = instantiateUniqueItem('poe2', entry, 0, variantId);
+  return importCoreItemToCrafting({ ...item, ...properties }, ctx, entry, variantId);
 }
 
 /**
@@ -817,7 +845,8 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
   const { matchTags: exportCatTags, mult: exportCatMult } = resolveCatalystMatchTags(state);
   let native = state.implicits;
   if (state.rarity === 'UNIQUE' && !state.destroyed) {
-    const cat = { matchTags: exportCatTags, mult: exportCatMult };
+    const cat = { matchTags: exportCatTags, mult: exportCatMult, name: state.catalystTag,
+      quality: state.catalystTag ? state.catalystQuality : undefined };
     const implicitMods = state.uniqueImplicits?.map(m => effectiveUniqueMod(m, 'implicit', cat));
     const explicitMods = state.uniqueExplicits?.map(m => effectiveUniqueMod(m, 'explicit', cat)) ?? [];
     native = implicitMods?.map(m => m.line) ?? native;
@@ -935,6 +964,7 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     item.levelReq = props?.levelReq ?? base?.req?.level ?? base?.requirements?.level ?? maxLevelReq;
     if (base?.weapon) item.weaponStats = { ...base.weapon };
     if (base?.armour) item.armourStats = { ...base.armour };
+    if (state.uniqueExplicits?.some(isCultivatedLine)) item.rawText = formatItemToPobText(item, 'poe2');
   }
   if (state.baseName.startsWith('Time-Lost ') || base?.tags?.includes('radius_jewel') || base?.craftTags?.includes('radius_jewel')) {
     // Seed the header even when a source tag such as {fractured} precedes the upgrade.

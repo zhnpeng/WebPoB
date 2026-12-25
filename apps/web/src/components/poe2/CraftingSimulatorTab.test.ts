@@ -21,6 +21,10 @@ describe('PoE 2 simulator material browser', () => {
     ['zh-TW', '迅捷合金', '瓦爾栽培寶珠', '整件物品將被替換'],
   ] as const)('shows Alloy names and a clear replacement warning in %s', (locale, alloy, orb, warning) => {
     expect(alloyCurrencyName('AlloyAttackSpeedRing1', locale)).toBe(alloy);
+    for (const currency of ctx.meta.alloyCurrencies!) {
+      const name = locale === 'en' ? currency.en : locale === 'zh-CN' ? currency.zh : currency.zhTw;
+      for (const id of currency.mods) expect(alloyCurrencyName(id, locale), id).toBe(name);
+    }
     const currencies = craftingCurrencies(ctx).filter(c => c.id === 'VaalCultivationOrb');
     expect(currencies).toHaveLength(1);
     expect(currencies[0]?.operation).toBe('vaal_cultivate');

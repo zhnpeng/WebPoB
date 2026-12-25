@@ -84,13 +84,30 @@ export interface UniqueCraftModLine {
   template: string;
   line: string;
   range?: number;
+  /** Independent ratios when an imported modifier has multiple numeric ranges. */
+  ranges?: number[];
   corruptedMultiplier?: number;
   sanctifiedMultiplier?: number;
   modTags?: string[];
   isMutated?: boolean;
   unmutatable?: boolean;
   cultivatedModId?: string;
+  /** Index in the selected variant's original explicit modifiers, before multi-line replacements. */
+  baselineIndex?: number;
   unscalable?: boolean;
+}
+
+/** Optional editor metadata alongside the codec's original PoB roll. */
+export interface UniqueModProvenance {
+  cultivatedModId?: string;
+  baselineIndex?: number;
+  corruptionSource?: {
+    body: string;
+    range?: number | number[];
+    resolved: string;
+    catalyst?: string;
+    catalystQuality?: number;
+  };
 }
 
 export interface CraftingItemState {
@@ -103,6 +120,7 @@ export interface CraftingItemState {
   itemLevel: number;
   rarity: 'NORMAL' | 'MAGIC' | 'RARE' | 'UNIQUE';
   uniqueName?: string;
+  variantId?: string;
   uniqueNameZh?: string;
   uniqueNameZhTw?: string;
   uniqueImplicits?: UniqueCraftModLine[];

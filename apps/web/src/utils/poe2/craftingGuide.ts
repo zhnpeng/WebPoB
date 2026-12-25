@@ -1014,19 +1014,21 @@ const alloyFamilies = [
   ['Runic Alloy', '符文合金', '符文合金', ['MaximumRunicWard1', 'MaximumRunicWardPercent1', 'RunicWardRechargeRate1']],
   ['Adaptive Alloy', '适应合金', '適應合金', ['DamageAsExtraFireWhileMissingRunicWard1', 'DamageAsExtraFireTwoHandWhileMissingRunicWard1', 'AttackSpeedIfMissingWardRecently1']],
   ['Protective Alloy', '防护合金', '防護合金', ['RunicWardOnBlock1', 'RecoverRunicWardOnCharmUse1', 'MaximumRunicWardWeapon1']],
-  ['Expansive Alloy', '延展合金', '延展合金', ['RemnantPickupRange1', 'PresenceAreaOfEffect1', 'ManaCostEfficiency1', 'TemporaryMinionSkillLimit1']],
+  ['Expansive Alloy', '扩张合金', '延展合金', ['RemnantPickupRange1', 'PresenceAreaOfEffect1', 'ManaCostEfficiency1', 'TemporaryMinionSkillLimit1']],
   ['Swift Alloy', '迅捷合金', '迅捷合金', ['CastSpeedGloves1', 'AttackSpeedRing1', 'TotemPlacementSpeed1']],
-  ['Cyclonic Alloy', '气旋合金', '氣旋合金', ['ReducedSlowPotency1', 'SkillEffectDuration1', 'DamagingAilmentDuration1', 'ArchonDuration1']],
-  ['Prismatic Alloy', '焕彩合金', '煥彩合金', ['ElementalPenetration1', 'AilmentMagnitude1', 'ExposureEffect1', 'MinionDamagingAilmentMagnitude1']],
-  ['Mystic Alloy', '秘能合金', '秘能合金', ['SpellAreaOfEffect1', 'AttackAreaOfEffect1', 'SpiritOnBoots1', 'ChanceToChain1', 'MaximumElementalInfusions1']],
-  ['Sovereign Alloy', '君主合金', '君主合金', ['EffectOfSocketedAugments1', 'LocalWardIncreasePercent1', 'EffectOfResistanceMods1']],
-  ['Celestial Alloy', '星界合金', '星界合金', ['SpellLevelManaHybrid1', 'AccuracyCritChanceHybrid1']],
-  ['Transcendent Alloy', '超凡合金', '超凡合金', ['CastSpeedDamageAsExtraColdHybrid1', 'CastSpeedDamageAsExtraColdHybridOneHand1', 'AttributeIncreasedLocalPhysicalDamageHybrid1']],
-  ["The Runebinder's Alloy", '符文缚者的合金', '符文縛者的合金', ['NaturesArchon1', 'ElementalSkillLimit1', 'PuppeteerStacks1', 'BallistaLimit1', 'MarkEffect']],
+  ['Cyclonic Alloy', '旋风合金', '氣旋合金', ['ReducedSlowPotency1', 'SkillEffectDuration1', 'DamagingAilmentDuration1', 'ArchonDuration1']],
+  ['Prismatic Alloy', '棱镜合金', '煥彩合金', ['ElementalPenetration1', 'AilmentMagnitude1', 'ExposureEffect1', 'MinionDamagingAilmentMagnitude1']],
+  ['Mystic Alloy', '神秘合金', '秘能合金', ['SpellAreaOfEffect1', 'AttackAreaOfEffect1', 'SpiritOnBoots1', 'ChanceToChain1', 'MaximumElementalInfusions1']],
+  ['Sovereign Alloy', '君王合金', '君主合金', ['EffectOfSocketedAugments1', 'LocalWardIncreasePercent1', 'EffectOfResistanceMods1']],
+  ['Celestial Alloy', '天体合金', '星界合金', ['SpellLevelManaHybrid1', 'AccuracyCritChanceHybrid1']],
+  ['Transcendent Alloy', '超越合金', '超凡合金', ['CastSpeedDamageAsExtraColdHybrid1', 'CastSpeedDamageAsExtraColdHybridOneHand1', 'AttributeIncreasedLocalPhysicalDamageHybrid1']],
+  ["The Runebinder's Alloy", '缚符者合金', '符文縛者的合金', ['NaturesArchon1', 'ElementalSkillLimit1', 'PuppeteerStacks1', 'BallistaLimit1', 'MarkEffect']],
   ["The Runefather's Alloy", '符文之父的合金', '符文之父的合金', ['RetainGlory1', 'BellLimit1', 'MeleeStrikeRange1', 'LightningDamageIgnites1']],
 ] as const;
 
 export function alloyCurrencyName(id: string, locale: Locale) {
+  const currency = getCraftMetaForGame('poe2')?.alloyCurrencies?.find(c => c.mods.includes(id));
+  if (currency) return uiText(locale, currency.zh, currency.en, currency.zhTw);
   const family = alloyFamilies.find(([, , , ids]) => ids.some(key => 'Alloy' + key === id));
   return family ? uiText(locale, family[1], family[0], family[2]) : uiText(locale, '维里西姆合金', 'Verisium Alloy', '維里西姆合金');
 }

@@ -57,6 +57,23 @@ describe('PoE 2 Rare workbench', () => {
     expect(workbenchCatalystCap('poe1', [ring.implicit], [ring.implicit])).toBe(20);
   });
 
+  it.each(['Gold Ring', 'Gold Amulet', 'Breach Ring'])('marks baked %s resistances without a Catalyst', baseName => {
+    const itemType = baseName.endsWith('Ring') ? 'Ring' : 'Amulet';
+    const implicit = baseName === 'Breach Ring' ? ring.implicit : '(6-15)% increased Rarity of Items found';
+    for (const crafted of [false, true]) {
+      const item = buildCraftedRareItem({ ...defaults, baseName, slot: itemType === 'Ring' ? 'Ring 1' : 'Amulet',
+        baseEntry: { itemType, implicit }, affixes: [{ ...affix(magnitude), crafted }, affix(fire, 0)] });
+      expect(item.explicits).toEqual([(crafted ? '{crafted}' : '') + '30% increased Explicit Resistance Modifier magnitudes',
+        '+40% to Fire Resistance']);
+      expect(item.modLines).toMatchObject([
+        { bucket: 'explicit', line: '30% increased Explicit Resistance Modifier magnitudes', crafted, unscalable: true },
+        { bucket: 'explicit', line: '+40% to Fire Resistance', unscalable: true },
+      ]);
+      expect(item.catalyst).toBeUndefined();
+      expect(item.catalystQuality).toBeUndefined();
+    }
+  });
+
   it('adds resistance magnitude to matching Catalyst quality and recovers raw rolls from the baked lines', () => {
     const built = buildCraftedRareItem({ ...defaults, catalyst: "Xoph's", catalystQuality: 20,
       affixes: [affix(magnitude), affix(fire, 0), affix(cold, 0), affix(speed)] });

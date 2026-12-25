@@ -1,6 +1,6 @@
-import { evaluateModSpawnTag, modBelongsToPool, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
+import { evaluateModSpawnTag, modBelongsToPool, type CompactUniqueEntry, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
 import { createUniqueCraftingItem } from './itemBridge.js';
-import { applyCultivation, cultivationPlan, isCultivatedLine } from './poe2/cultivation.js';
+import { applyCultivation, cultivationBaseline, cultivationPlan, isCultivatedLine, variantForMutation } from './poe2/cultivation.js';
 import { artificerLimit, augmentCapacity, rerollUnique, scaleUnique, standardSocketMax } from './poe2/uniqueCraft.js';
 import { toTraditionalZh } from '@webpob/i18n';
 import { applyEndgameAction, baseQualityCap, isEndgameAction, validateEndgameAction } from './endgameOps.js';
@@ -489,11 +489,20 @@ function sanctifyItem(next: CraftingItemState, rng: CraftRng) {
   next.sanctified = true;
 }
 
+function syncCultivationVariant(next: CraftingItemState, entry: CompactUniqueEntry,
+  mod?: CompactItemModEntry) {
+  const selected = variantForMutation(entry, mod);
+  if (!selected) return;
+  next.variantId = selected.id;
+  next.uniqueProperties = { ...next.uniqueProperties, variant: selected.variant, selectedVariant: selected.variant };
+}
+
 function clearCorruption(next: CraftingItemState, ctx: CraftDataContext) {
   if (next.uniqueExplicits?.some(isCultivatedLine)) {
     const plan = cultivationPlan(next, ctx);
     if (plan.entry && plan.slots) {
-      const baseline = createUniqueCraftingItem(plan.entry, ctx).uniqueExplicits ?? [];
+      const baseline = createUniqueCraftingItem(cultivationBaseline(plan.entry), ctx).uniqueExplicits ?? [];
+      syncCultivationVariant(next, plan.entry);
       const rows = next.uniqueExplicits.slice();
       for (const slot of plan.slots.slice().reverse()) {
         if (!slot.mutated) continue;
@@ -1085,6 +1094,8 @@ export function applyCraftAction(
       };
     }
     next.uniqueExplicits = applyCultivation(state.uniqueExplicits!, plan.slots, plan.mods, rng);
+    const id = next.uniqueExplicits.find(isCultivatedLine)?.cultivatedModId;
+    if (plan.entry) syncCultivationVariant(next, plan.entry, plan.mods.find(m => m.id === id));
     return result('Cultivated the Corrupted Vaal Unique.', '已培育腐化瓦尔传奇物品。', '已栽培汙染瓦爾傳奇物品。');
   }
   if (action.kind === 'artificer_max') {
