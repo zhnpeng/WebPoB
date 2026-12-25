@@ -312,7 +312,7 @@ const CRAFT_ITEM_CLIENT_TEMPLATES: readonly OfficialItemTemplateTuple[] = [
   ["{0}% chance for Mace Slam Skills you use yourself to cause an additional Aftershock", "你对自己使用的锤类猛击技能有 {0}% 的几率造成一次额外余震", "你自身使用的錘重擊技能有{0}%機率造成額外一次餘震"],
   ["Charms gain {0} charges per Second", "咒符每秒获得 {0} 次充能", "護符每秒獲得{0}充能"],
   ["Projectiles have {0}% chance to Fork if you've dealt a Melee Hit in the past eight seconds", "若你在过去 8 秒内造成过近战击中，投射物有 {0}% 的几率分叉", "如果你在過去8秒內以近戰擊中，則投射物有{0}%機率分裂"],
-  ["{0}% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill", "每当你使用指令技能时，有 {0}% 超额几率获得一层傀儡大师", "每當你使用號令技能時，有{0}%滿溢機率獲得一層傀儡大師"],
+  ["{0}% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill", "使用命令技能时，有 {0}% 的溢出几率获得一层傀儡大师", "每當你使用號令技能時，有{0}%滿溢機率獲得一層傀儡大師"],
   ["Hits have {0}% reduced Critical Hit Chance against you", "击中对你的暴击率降低 {0}%", "對你的擊中減少{0}%暴擊率"],
   ["Leech Life {0}% faster", "生命偷取速度加快 {0}%", "加快{0}%生命偷取速度"],
   ["{0}% reduced Grenade Damage", "榴弹伤害降低 {0}%", "減少{0}%擲彈傷害"],
@@ -493,7 +493,7 @@ const ITEM_TEMPLATES: Array<readonly [string, string]> = [
   ['Minions Break Armour equal to #% of Physical damage dealt', '召唤生物破坏护甲，数值等于造成的物理伤害的 #%'],
   ['Minions have #% increased Magnitude of Damaging Ailments', '召唤生物的伤害性异常状态强度提高 #%'],
   ['Minions have #% increased Skill Speed with Command Skills', '召唤生物的指令技能速度提高 #%'],
-  ['#% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill', '每当你使用指令技能时，有 #% 超额几率获得一层傀儡大师'],
+  ['#% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill', '使用命令技能时，有 #% 的溢出几率获得一层傀儡大师'],
   ['Invocated skills have #% increased Maximum Energy', '祈愿技能的能量上限提高 #%'],
   ['#% increased Magnitude of Impales inflicted with Spells', '法术施加的穿刺强度提高 #%'],
   ["Skills have #% chance to not remove Elemental Infusions but still count as consuming them if you've lost an Archon Buff in the past # seconds", '技能有 #% 几率不移除元素灌注但仍视为消耗，条件为你在过去 # 秒内失去过执政官增益'],
@@ -2350,7 +2350,7 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
   { zhPattern: /^闪避翻滚时，获得相当于失去的能量护盾 (\d+)% 的 防卫，持续 (\d+) 秒$/, toEn: (_, n, t) => `Gain Guard equal to ${n}% of missing Energy Shield for ${t} seconds when you Dodge Roll` },
   { zhPattern: /^法术暴击会粉碎护甲，相当于造成物理伤害的 (\d+)%$/, toEn: (_, n) => `Critical Hits with Spells Break Armour equal to ${n}% of Physical Damage dealt` },
   { zhPattern: /^\+(\d+) 傀儡大师层数上限$/, toEn: (_, n) => `+${n} to Maximum Puppet Master Stacks` },
-  { zhPattern: /^使用命令技能时，有 (\d+)% 的溢出几率获得一层傀儡大师$/, toEn: (_, n) => `${n}% chance to gain a Puppet Master Stack when you use a Command Skill` },
+  { zhPattern: /^使用命令技能时，有 (\d+)% 的溢出几率获得一层傀儡大师$/, toEn: (_, n) => `${n}% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill` },
   { zhPattern: /^晕眩回复提高 (\d+)%$/, toEn: (_, n) => `${n}% increased Stun Recovery` },
   { zhPattern: /^低血时移动速度提高 (\d+)%$/, toEn: (_, n) => `${n}% increased Movement Speed when on Low Life` },
   { zhPattern: /^终结敌人时，获得 (\d+) 个恐惧化身$/, toEn: (_, n) => `Gain ${n} Fear Incarnate when you Cull a target` },
@@ -5667,7 +5667,7 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
     return `Add ${twEsThreshold[1]}% of maximum Energy Shield to your ${twEsThreshold[2] === '晕眩' ? 'Stun' : 'Ailment'} Threshold`;
   }
   const entwinedRadius = zh.match(
-    /^(?:天赋树中)?在?已配置的?(?:钥石|基石|关键)天赋(?:的|周围)?\s*(非常大型?|特大型?|极大型?|超大型?|巨大型?|巨型|大型?|中等|中型|中|小型?)\s*(?:半径)?范围内(?:的)?(?:未连[接结]的?)?非(?:钥石|基石|关键)天赋(?:仍然可以|(?:无需|无须)(?:与|连[接结])?(?:到|至)?(?:你的)?天赋树(?:相连)?(?:即可)?)(?:配置|分配)$/,
+    /^(?:天赋树中)?(?:位于|在)?已配置的?(?:钥石|基石|关键)天赋(?:的|周围)?\s*(非常大型?|特大型?|极大型?|超大型?|巨大型?|巨型|大型?|中等|中型|中|小型?)\s*(?:半径)?范围内(?:的)?(?:未连[接结]的?)?非(?:钥石|基石|关键)天赋[，,]?(?:仍然可以|(?:无需|无须)(?:与|连[接结])?(?:到|至)?(?:你的)?天赋树(?:相连)?(?:即可)?)(?:配置|分配)$/,
   );
   if (entwinedRadius) {
     const rawSize = entwinedRadius[1]!;
@@ -5742,6 +5742,23 @@ function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string 
   if (ring) {
     const entry = POE2_JEWEL_RINGS.find(([en]) => en.toLowerCase() === ring[1]!.toLowerCase());
     if (entry) return tw ? `僅影響${entry[2]}內的天賦` : `仅影响${entry[1]}内的天赋`;
+  }
+  const entwined = line.match(
+    /^Non-Keystone Passive Skills in (Small|Medium|Large|Very Large|Massive) Radius of allocated Keystone Passive Skills can be Allocated without being connected to your tree$/i,
+  );
+  if (entwined) {
+    const sizeKey = entwined[1]!.toLowerCase();
+    const sizeMap: Record<string, readonly [string, string]> = {
+      small: ['小', '小型'],
+      medium: ['中', '中型'],
+      large: ['大', '大型'],
+      'very large': ['极大', '非常大型'],
+      massive: ['巨型', '巨大型'],
+    };
+    const label = sizeMap[sizeKey]!;
+    return tw
+      ? `天賦樹中在已配置的關鍵天賦${label[1]}範圍內未連結的非關鍵天賦仍然可以配置`
+      : `位于已配置的基石天赋${label[0]}范围内的非基石天赋，无需与天赋树相连即可配置`;
   }
   const LEGACY_POE2_SKILL_EN_ALIASES: Readonly<Record<string, string>> = {
     'spiraling conspiracy': 'Spiralling Conspiracy',
@@ -5939,7 +5956,6 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ['Cannot be Light Stunned while Channeling', '吟唱时无法被轻度晕眩', '引導期間無法被輕微暈眩'],
   ['Physical Damage from Hits also Contributes to Shock Chance', '击中造成的物理伤害也会作用于感电几率', '擊中的物理傷害也會貢獻至感電機率'],
   ['+{0} base number of crossbow bolts', '基础战弩弩箭数量 +{0}', '基礎十字弓弩箭數量 +{0}'],
-  ['{0}% increased Cooldown Recovery Rate for throwing Traps', '陷阱冷却回复速度提高 {0}%', '陷阱冷卻回復速度增加 {0}%'],
   ['+{0} to Trap Limit', '陷阱上限 +{0}', '陷阱上限 +{0}'],
   ['Skills which Throw Traps have +{0} Cooldown Use', '陷阱投掷技能 +{0} 冷却时间次数', '陷阱投擲技能 +{0} 冷卻時間次數'],
   ['{0}% increased Hazard Area of Effect', '危害效果范围提高 {0}%', '危險增加 {0}% 範圍效果'],
@@ -6110,14 +6126,8 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ["When you stop Sprinting, gain Guard equal to {0}% of maximum Life per second spent Sprinting, up to a maximum of {1}%, for {2} seconds", "停止奔跑时，每奔跑 1 秒获得等同于最大生命 {0}% 的防卫，最多 {1}%，持续 {2} 秒", "停止衝刺時，每衝刺 1 秒獲得等同於最大生命 {0}% 的守護，最多 {1}%，持續 {2} 秒"],
   ["You Recoup {0}% of Damage taken by your Offerings as Life", "你的奉献承受伤害的 {0}% 补偿为你的生命", "你的奉獻承受傷害的 {0}% 補償為你的生命"],
   ["You have no Critical Damage Bonus", "你没有暴击伤害加成", "你沒有暴擊加成"],
-  // PoE 2 1.0.1 Bat Idol, Bloodvial of Eldra, and Conqueror/Bloodline Essences
+  // PoE 2 1.0.1 Sceptre Allies Rage regeneration
   ["Allies in your Presence Regenerate {0} Rage per second if you have gained Rage Recently", "当你在场时，若你近期有获得怒火，则友军每秒再生 {0} 点怒火", "如果你近期獲得盛怒，你存在中的友方每秒獲得{0}盛怒"],
-  ["Critical Hits with this weapon inflicts Corrupted Blood on Hit equal to {0}% of Damage Dealt", "该武器的暴击在击中时施加相当于造成伤害 {0}% 的腐化之血", "以此武器造成的暴擊會於擊中時施加等同於{0}%造成傷害的腐化之血"],
-  ["Empowered Spells inflict Corrupted Blood on Hit equal to {0}% of Damage Dealt", "强化法术击中时施加相当于造成伤害 {0}% 的腐化之血", "強化法術於擊中時施加等同於{0}%造成傷害的腐化之血"],
-  ["Drop Blood Ground while moving, dealing {0}% of your maximum Life per second as Physical Damage", "移动时留下鲜血地面，每秒造成相当于你最大生命 {0}% 的物理伤害", "移動時留下鮮血地面，每秒造成等同於你最大生命 {0}% 的物理傷害"],
-  ["Regenerate {0}% of maximum Life per second while Sprinting", "奔跑时每秒再生 {0}% 最大生命", "衝刺時每秒回復 {0}% 最大生命"],
-  ["Minions Leech {0}% of Physical Attack Damage as Life", "召唤生物将物理攻击伤害的 {0}% 偷取为生命", "召喚物將物理攻擊傷害的 {0}% 偷取為生命"],
-  ["Minions Leeching Life from their Hits also causes you to Leech {0}% of that much Life", "召唤生物从其击中偷取生命时，你也会偷取其中 {0}% 的生命", "召喚物從其擊中偷取生命時，你也會偷取其中 {0}% 的生命"],
   // Wrapped two-line PoE 2 rune descriptions (both joined single-line and split-half forms)
   ["Energy Shield Recharge starts after spending a total of {0} Mana, no more than once every {1} seconds", "累计消耗 {0} 点魔力后开始能量护盾充能，每 {1} 秒最多触发一次", "累計消耗 {0} 魔力後開始能量護盾充能，每 {1} 秒最多觸發一次"],
   ["Energy Shield Recharge starts after spending a total of", "能量护盾充能会在累计消耗以下魔力后开始：", "能量護盾充能會在累計消耗以下魔力後開始："],
@@ -6153,7 +6163,7 @@ function canonicalPoe2RuneLine(line: string): string {
 
 // The item parser may repeat a rune prefix on its wrapped second half.
 function cleanBondedContinuation(body: string): string {
-  return body.replace(/^(?:(?:Bonded|羁绊|羈絆)\s*[:：]\s*)+/i, '')
+  return body.replace(/^(?:(?:Bonded|羁绊|羈絆|命定)\s*[:：]\s*)+/i, '')
     .replace(/(to gain an)\s+Bonded:\s*(additional Elemental Infusion of the same type)$/i, '$1 $2')
     .trim();
 }
@@ -6215,9 +6225,9 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
 
   if (!preCleaned) return '';
 
-  // Preserve PoE 2 Shaman-only Bonded prefix ("Bonded:" / "羁绊：" / "羈絆：") so the calc engine
+  // Preserve PoE 2 Shaman-only Bonded prefix ("Bonded:" / "羁绊：" / "羈絆：" / "命定：") so the calc engine
   // activates Bonded modifiers ONLY for Shaman ascendancy characters.
-  const bondedMatch = preCleaned.match(/^(?:Bonded|羁绊|羈絆)\s*[：:]\s*(.+)$/i);
+  const bondedMatch = preCleaned.match(/^(?:Bonded|羁绊|羈絆|命定)\s*[：:]\s*(.+)$/i);
   const isBonded = Boolean(bondedMatch);
   const cleaned = bondedMatch ? cleanBondedContinuation(bondedMatch[1]!) : preCleaned;
   if (!cleaned) return '';

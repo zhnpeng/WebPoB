@@ -157,19 +157,68 @@ describe('PoE 2 1.0.1 passive skill tree sync contract', () => {
     expect(tree.nodes[62963]!.stats).toContain('5% reduced Movement Speed Penalty from using Fire Skills while moving');
     expect(tree.nodes[48699]!.stats).toContain('5% reduced Movement Speed Penalty from using Cold Skills while moving');
     expect(tree.nodes[13515]!.stats).toContain('5% reduced Movement Speed Penalty from using Lightning Skills while moving');
+    expect(tree.nodes[52548]!.name).toMatchObject({ en: 'Echoed Spell Area of Effect', zh: '回响法术的效果范围' });
+    expect(tree.nodes[27417]!.statsZh).toEqual(['陷阱引爆时间降低 15%', '陷阱的暴击伤害加成提高 40%']);
+    expect(tree.nodes[33964]!.statsZh).toEqual(['陷阱引爆时间降低 10%']);
+    expect(tree.nodes[64295]!.statsZh).toEqual(['陷阱引爆时间降低 10%']);
+    expect(tree.nodes[55540]!.statsZh).toEqual(['陷阱冷却回复速度加快 10%']);
+    expect(tree.nodes[22031]!.statsZh).toEqual(['陷阱冷却回复速度加快 10%']);
     expect(tree.nodes[32905]!.stats[0]).toContain('Very Large Radius');
-    expect(tree.nodes[32905]!.statsZh?.[0]).toContain('极大范围');
+    expect(tree.nodes[32905]!.statsZh).toEqual(['位于已配置的基石天赋极大范围内的非基石天赋，无需与天赋树相连即可配置']);
     expect(twScope.nodeStats['32905']?.[0]).toContain('非常大型範圍');
     expect(tree.nodes[15622]!.stats[3]).toContain('no base Reservation');
-    expect(tree.nodes[15622]!.statsZh?.[3]).toContain('基础保留');
+    expect(tree.nodes[15622]!.statsZh).toEqual([
+      '你潜入了卡古兰人的锻造厂，带着符文锻造的秘密归来：',
+      '• 已装备的胸甲每有 5 点护甲和闪避，符文结界上限 +1',
+      '• 已装备的胸甲每有 5 点能量护盾，符文结界上限 +2',
+      '• 所选技能的符文结界消耗效能提高 100%，且无基础保留',
+    ]);
     expect(twScope.nodeStats['15622']?.[3]).toContain('基礎保留');
     expect(tree.nodes[15622]!.variantEffects).toHaveLength(4);
     for (const variant of tree.nodes[15622]!.variantEffects!) {
       expect(variant.stats.some((l) => l.includes('no base Reservation')), `variant ${variant.id} en`).toBe(true);
       expect(variant.stats.some((l) => /no Reservation/.test(l)), `variant ${variant.id} stale en`).toBe(false);
-      expect(variant.statsZh?.some((l) => l.includes('且不产生基础保留')), `variant ${variant.id} zh`).toBe(true);
+      expect(variant.statsZh?.some((l) => l.includes('且无基础保留')), `variant ${variant.id} zh`).toBe(true);
+      expect(variant.statsZh?.some((l) => /符文守护|不产生基础保留/.test(l)), `variant ${variant.id} stale zh`).toBe(false);
       expect(variant.statsZhTw?.some((l) => l.includes('且不產生基礎保留')), `variant ${variant.id} tw`).toBe(true);
     }
+    expect(tree.nodes[9609]!.statsZh?.[0]).toContain('因打破潜行状态而触发的陷阱会根据触发顺序为其触发的技能提供加成：');
     expect(twScope.nodeStats['9609']?.[0]).not.toContain('的的');
+  });
+
+  it('aligns PoE 2 1.0.1 official CN descriptions in poe2-gems.json and poe2-item-mods.json', () => {
+    const { gems } = readPublic<{ gems: Array<{ id: string; descZh?: string; stZh?: string[] }> }>('poe2-gems.json');
+    const byGem = new Map(gems.map((g) => [g.id, g]));
+    expect(byGem.get('poe2_toxicresiduesupport')).toMatchObject({
+      descZh: '辅助产生剧毒云雾的技能，使你或友军发射的投射物穿过云雾时附上毒素涂层。附有涂层的投射物会在击中时施加中毒。',
+      stZh: ['投射物穿过被辅助技能生成的毒云后，会在击中时使目标中毒，强度总增 15%'],
+    });
+    expect(byGem.get('poe2_scatteredfragmentssupport')?.descZh).toBe(
+      '辅助产生碎片的技能，使这些碎片以变化更大的角度和速度射出，散布到更广的范围。',
+    );
+    expect(byGem.get('poe2_multitrapsupport')?.descZh).toBe(
+      '辅助陷阱技能，使其可额外投掷陷阱，但可储存的冷却使用次数减少 1 次。若因此失去所有冷却使用次数，该技能可能无法使用。',
+    );
+    expect(byGem.get('poe2_worldcutter')?.stZh?.[1]).toBe('额外每层使伤害总增 150%');
+
+    const { mods } = readPublic<{ mods: Array<{ id: string; sz?: string[] }> }>('poe2-item-mods.json');
+    const byMod = new Map(mods.map((m) => [m.id, m]));
+    expect(byMod.get('EssenceVampireCorruptedBloodWithEmpoweredSpells1')?.sz).toEqual([
+      '强化的法术在击中时施加等同于所造成伤害 (20-30)% 的腐化之血',
+    ]);
+    expect(byMod.get('EssenceVampireCorruptedBloodWithCriticalHits1')?.sz).toEqual([
+      '使用此武器造成暴击会在击中时施加等同于所造成伤害 (21-27)% 的腐化之血',
+    ]);
+    expect(byMod.get('ConquerorsShieldFociAdditionalTotem1')?.sz).toEqual(['+1 召唤图腾数量上限']);
+    expect(byMod.get('ConquerorsShieldMaxBlock1')?.sz).toEqual(['+(2-4)% 格挡几率上限']);
+    expect(byMod.get('ConquerorsShieldFociReducedCritDamageTaken1')?.sz).toEqual([
+      '对你的击中的暴击伤害加成降低 (75-100)%',
+    ]);
+    expect(byMod.get('PuppetMasterChance1')?.sz).toEqual([
+      '使用命令技能时，有 (20-35)% 的溢出几率获得一层傀儡大师',
+    ]);
+    expect(byMod.get('PuppetMasterChance2')?.sz).toEqual([
+      '使用命令技能时，有 (36-50)% 的溢出几率获得一层傀儡大师',
+    ]);
   });
 });

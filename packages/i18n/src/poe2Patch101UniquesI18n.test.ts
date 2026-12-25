@@ -250,4 +250,136 @@ describe('PoE 2 1.0.1 drop-enabled uniques', () => {
       '{range:1,0}Adds 7 to 931 Lightning Damage',
     );
   });
+
+  it('localizes and imports official CN/TW 1.0.1 Bat Idol, Essences, Puppet Master, Prospero Coin and passive wording while keeping legacy aliases', () => {
+    const officialRoundTrips: ReadonlyArray<readonly [en: string, cn: string, tw: string, aliases?: readonly string[]]> = [
+      [
+        'Drop Blood Ground while moving, dealing 25% of your maximum Life per second as Physical Damage',
+        '移动时留下鲜血地面，每秒造成等同于你生命上限 25% 的物理伤害',
+        '移動時掉落鮮血地面，每秒造成等同於你25%最大生命的物理傷害',
+        [
+          '移动时留下鲜血地面，每秒造成相当于你最大生命 25% 的物理伤害',
+          '移動時留下鮮血地面，每秒造成等同於你最大生命 25% 的物理傷害',
+        ],
+      ],
+      [
+        'Regenerate 2% of maximum Life per second while Sprinting',
+        '奔跑时，每秒再生生命上限的 2%',
+        '衝刺時每秒回復2%最大生命',
+        ['奔跑时每秒再生 2% 最大生命', '衝刺時每秒回復 2% 最大生命'],
+      ],
+      [
+        'Minions Leech 8% of Physical Attack Damage as Life',
+        '召唤生物将物理攻击伤害的 8% 转化为生命偷取',
+        '召喚物偷取等同於8%物理攻擊傷害的生命',
+        ['召唤生物将物理攻击伤害的 8% 偷取为生命', '召喚物將物理攻擊傷害的 8% 偷取為生命'],
+      ],
+      [
+        'Minions Leeching Life from their Hits also causes you to Leech 25% of that much Life',
+        '召唤生物通过击中偷取生命时，你也会偷取相当于其偷取量 25% 的生命',
+        '召喚物擊中所偷取的生命量同時會使你偷取等同於25%該數值的生命',
+        [
+          '召唤生物从其击中偷取生命时，你也会偷取其中 25% 的生命',
+          '召喚物從其擊中偷取生命時，你也會偷取其中 25% 的生命',
+        ],
+      ],
+      [
+        'Empowered Spells inflict Corrupted Blood on Hit equal to 25% of Damage Dealt',
+        '强化的法术在击中时施加等同于所造成伤害 25% 的腐化之血',
+        '強化法術於擊中時施加等同於25%造成傷害的腐化之血',
+        ['强化法术击中时施加相当于造成伤害 25% 的腐化之血'],
+      ],
+      [
+        'Critical Hits with this weapon inflicts Corrupted Blood on Hit equal to 24% of Damage Dealt',
+        '使用此武器造成暴击会在击中时施加等同于所造成伤害 24% 的腐化之血',
+        '以此武器造成的暴擊會於擊中時施加等同於24%造成傷害的腐化之血',
+        ['该武器的暴击在击中时施加相当于造成伤害 24% 的腐化之血'],
+      ],
+      [
+        '40% Surpassing Chance to gain a Puppet Master stack whenever you use a Command Skill',
+        '使用命令技能时，有 40% 的溢出几率获得一层傀儡大师',
+        '每當你使用號令技能時，有40%滿溢機率獲得一層傀儡大師',
+        [
+          '每当你使用指令技能时，有 40% 超额几率获得一层傀儡大师',
+          '每当你使用号令技能时，有 40% 溢出几率获得一层傀儡大师',
+          '每次使用命令技能时，有 40% 的超额几率获得一层傀儡大师',
+        ],
+      ],
+      ['Hulking Form', '雄伟英姿', '壓倒性的身姿'],
+      [
+        '15% reduced Trap Detonation Time',
+        '陷阱引爆时间降低 15%',
+        '減少15%陷阱的引爆時間',
+        ['陷阱引爆时间缩短 15%', '減少 15% 陷阱的引爆時間', '減少 15% 陷阱引爆時間'],
+      ],
+      [
+        '40% increased Critical Damage Bonus with Traps',
+        '陷阱的暴击伤害加成提高 40%',
+        '增加40%陷阱的暴擊傷害加成',
+        ['增加 40% 陷阱的暴擊傷害加成'],
+      ],
+      [
+        '6% increased Cast Speed per Spell Echoed Recently, up to 30%',
+        '近期法术每回响一次，施法速度提高 6%，最多提高 30%',
+        '近期每迴響一個法術，即增加6%施法速度，最多30%',
+        ['近期每回响 1 次法术，施法速度提高 6%，最多提高 30%'],
+      ],
+      [
+        'Echoed Spells have 8% increased Area of Effect',
+        '回响的法术效果区域提高 8%',
+        '迴響的法術增加8%範圍效果',
+        ['回响的法术效果范围提高 8%'],
+      ],
+      [
+        '10% increased Cooldown Recovery Rate for throwing Traps',
+        '陷阱冷却回复速度提高 10%',
+        '陷阱冷卻回復速度增加 10%',
+        ['陷阱冷却回复速度加快 10%', '投掷陷阱冷却回复速度提高 10%', '增加10%投擲陷阱的冷卻時間恢復率'],
+      ],
+    ];
+
+    for (const [en, cn, twText, aliases = []] of officialRoundTrips) {
+      expect(localizeStatLine(en, 'zh-CN', 'poe2'), `cn:${en}`).toBe(cn);
+      expect(localizeStatLine(en, 'zh-TW', 'poe2'), `tw:${en}`).toBe(twText);
+      expect(normalizeStatLineToPoe2En(cn, { target: 'import', item: true }), `norm-cn:${cn}`).toBe(en);
+      expect(normalizeStatLineToPoe2En(twText, { target: 'import', item: true }), `norm-tw:${twText}`).toBe(en);
+      for (const alias of aliases) {
+        expect(normalizeStatLineToPoe2En(alias, { target: 'import', item: true }), `norm-alias:${alias}`).toBe(en);
+      }
+    }
+
+    // TW client Bonded ("命定:") prefix + CN Bonded ("羁绊：") prefix on Bat Idol
+    expect(normalizeStatLineToPoe2En('羁绊：奔跑时，每秒再生生命上限的 2%', { target: 'import', item: true })).toBe(
+      'Bonded: Regenerate 2% of maximum Life per second while Sprinting',
+    );
+    expect(normalizeStatLineToPoe2En('命定: 衝刺時每秒回復2%最大生命', { target: 'import', item: true })).toBe(
+      'Bonded: Regenerate 2% of maximum Life per second while Sprinting',
+    );
+    expect(
+      normalizeStatLineToPoe2En('命定：召喚物擊中所偷取的生命量同時會使你偷取等同於25%該數值的生命', { target: 'import', item: true }),
+    ).toBe('Bonded: Minions Leeching Life from their Hits also causes you to Leech 25% of that much Life');
+
+    // Entwined Realities official CN & TW round-trip across all 5 radius sizes
+    for (const [sizeEn, sizeCn, sizeTw] of [
+      ['Small', '小', '小型'],
+      ['Medium', '中', '中型'],
+      ['Large', '大', '大型'],
+      ['Very Large', '极大', '非常大型'],
+      ['Massive', '巨型', '巨大型'],
+    ] as const) {
+      const en = `Non-Keystone Passive Skills in ${sizeEn} Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree`;
+      const cn = `位于已配置的基石天赋${sizeCn}范围内的非基石天赋，无需与天赋树相连即可配置`;
+      const twLine = `天賦樹中在已配置的關鍵天賦${sizeTw}範圍內未連結的非關鍵天賦仍然可以配置`;
+      expect(localizeStatLine(en, 'zh-CN', 'poe2'), `entwined-cn:${sizeEn}`).toBe(cn);
+      expect(localizeStatLine(en, 'zh-TW', 'poe2'), `entwined-tw:${sizeEn}`).toBe(twLine);
+      expect(normalizeStatLineToPoe2En(cn, { target: 'import', item: true }), `norm-entwined-cn:${sizeEn}`).toBe(en);
+      expect(normalizeStatLineToPoe2En(twLine, { target: 'import', item: true }), `norm-entwined-tw:${sizeEn}`).toBe(en);
+    }
+
+    // Half-bracketed Chinese Hulking Form markup must never falsely normalize to bare Hulking Form
+    expect(normalizeStatLineToPoe2En('雄伟英姿]', { target: 'import', item: true })).toBe('雄伟英姿]');
+    expect(normalizeStatLineToPoe2En('[HulkingForm|雄伟英姿', { target: 'import', item: true })).toBe('[HulkingForm|雄伟英姿');
+    // PoE 1 must not trigger PoE 2 Coin Hulking Form mapping
+    expect(normalizeStatLineToEn('雄伟英姿', 'poe1')).toBe('雄伟英姿');
+  });
 });
