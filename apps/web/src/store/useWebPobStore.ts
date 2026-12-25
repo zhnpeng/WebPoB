@@ -2788,6 +2788,56 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
 
     setPassiveNodeOverride: (nodeId, override) => {
       const cur = get().build;
+      if (cur.game === 'poe2') {
+        if (!Number.isSafeInteger(nodeId) || nodeId <= 0) return;
+        if (override && hasOfficialTreeLoaded('poe2', cur.tree.treeVersion)) {
+          const tree = getTreeForGame('poe2', cur.tree.treeVersion);
+          const node = tree.nodes[nodeId];
+          if (!node || node.ascendancyId || node.kind === 'jewel' || node.kind === 'start' || node.kind === 'mastery') {
+            return;
+          }
+        }
+        const prevOverride = cur.tree.nodeOverrides?.[nodeId];
+        if (!override) {
+          if (!prevOverride) return;
+          const nextOverrides = { ...cur.tree.nodeOverrides };
+          delete nextOverrides[nodeId];
+          void commitBuild({
+            ...cur,
+            tree: {
+              ...cur.tree,
+              nodeOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+            },
+          });
+          return;
+        }
+        const nextStats = override.stats.map((s) => s.trim()).filter((s) => s.length > 0);
+        if (nextStats.length === 0) return;
+        const nextName = override.name?.trim() || undefined;
+        if (
+          prevOverride &&
+          prevOverride.name === nextName &&
+          prevOverride.stats.length === nextStats.length &&
+          prevOverride.stats.every((s, idx) => s === nextStats[idx])
+        ) {
+          return;
+        }
+        const nextOverrides = {
+          ...cur.tree.nodeOverrides,
+          [nodeId]: {
+            ...(nextName ? { name: nextName } : {}),
+            stats: nextStats,
+          },
+        };
+        void commitBuild({
+          ...cur,
+          tree: {
+            ...cur.tree,
+            nodeOverrides: nextOverrides,
+          },
+        });
+        return;
+      }
       const next = withPassiveNodeOverride(cur, nodeId, override);
       if (next !== cur) void commitBuild(next);
     },
@@ -2832,6 +2882,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           weaponSet3NodeIds: [],
           attributeOverrides: {},
           masteryEffects: {},
+          nodeOverrides: undefined,
         },
       });
     },
