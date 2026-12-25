@@ -6576,7 +6576,7 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
           if (!poe2DesktopTip.hasSection || !/永恆珠寶(替換|附加效果)/.test(poe2DesktopTip.text)) {
             issues.push(`PoE 2 Desktop Timeless tooltip missing Traditional Chinese header: "${poe2DesktopTip.text.slice(0, 140)}"`);
           }
-          if (!/貢品|視野獻祭/.test(poe2DesktopTip.text)) {
+          if (!/貢品|貢禮|視野獻祭|遠目獻祭/.test(poe2DesktopTip.text)) {
             issues.push(`PoE 2 Desktop Timeless tooltip missing translated Undying Hate stats: "${poe2DesktopTip.text.slice(0, 140)}"`);
           }
           if (poe2DesktopTip.overflow) {
@@ -6604,7 +6604,7 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
           if (!poe2MobileCard.hasSection || !/永恆珠寶(替換|附加效果)/.test(poe2MobileCard.text)) {
             issues.push(`PoE 2 Mobile Timeless card missing Traditional Chinese header: "${poe2MobileCard.text.slice(0, 140)}"`);
           }
-          if (!/貢品|視野獻祭/.test(poe2MobileCard.text)) {
+          if (!/貢品|貢禮|視野獻祭|遠目獻祭/.test(poe2MobileCard.text)) {
             issues.push(`PoE 2 Mobile Timeless card missing translated Undying Hate stats: "${poe2MobileCard.text.slice(0, 140)}"`);
           }
           if (poe2MobileCard.overflow) {
@@ -6648,6 +6648,71 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
         await clickWeaponSet(1);
         await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`, 'PoE 2 active Weapon Set 1 restores Timeless annotations', 10_000);
         evidence.poe2TimelessWeaponSet = { poe2SocketId, poe2TargetNodeId, set2Cleared: true, set1Restored: true };
+
+        // Part C2 (Issue #66): PoE 2 1_0 Heroic Tragedy conquered notables indicator + interactive Conquered Notable picker
+        {
+          const htXml = [
+            '<PathOfBuilding2>',
+            '  <Build level="90" className="Witch" ascendClassName="Blood Mage" ascendancyName="Blood Mage" buildName="PoE 2 Heroic Tragedy Conquered Notables E2E" activeWeaponSet="1"/>',
+            '  <Tree activeSpec="1">',
+            '    <Spec title="Heroic Tragedy 38615" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="2" ascendancyInternalId="Witch2" nodes="54447,59822,4739,22419,18407,47555,53697,3041,59795,10156,6744,49357,32194,28002,49938,30494,11741,39131,55596,45569,2672,28267,38615,47931,33722,55450,50118,21784,9324,30334,56214,43939,53329,64724,11525,53030,41701,11027,59433,21568,41105,38835,4091,54288,35966,11248,35831,27068,25503,45632,904,28578,27388,4140,4725,49593,34493,17229,54964,23078,49694,28580,7527,45880,15801,57089,53893,51807,55635,52440,16820">',
+            '      <Sockets><Socket nodeId="38615" itemId="18"/></Sockets>',
+            '    </Spec>',
+            '  </Tree>',
+            '  <Items activeItemSet="1">',
+            '    <Item id="18">',
+            'Rarity: UNIQUE',
+            'Heroic Tragedy',
+            'Timeless Jewel',
+            'Radius: Very Large',
+            'Implicits: 0',
+            'Limited to: 1 Historic',
+            'Remembrancing 100 songworthy deeds by the line of Medved',
+            'Passives in radius are Conquered by the Kalguur',
+            '    </Item>',
+            '    <ItemSet id="1"/>',
+            '  </Items>',
+            '  <Skills/><Config/><Notes/>',
+            '</PathOfBuilding2>',
+          ].join('\n');
+          const htCode = deflateSync(htXml).toString('base64url');
+          await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+          await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${htCode}` });
+          await waitForBrowser(
+            cdp,
+            `document.documentElement?.lang === 'zh-CN' && window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && (window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) >= 18`,
+            'PoE 2 Heroic Tragedy 1_0 conquered notables ready',
+            20_000,
+          );
+          await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.centerOnNode?.(16820)`);
+          await sleep(250);
+          const htPos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(16820)`);
+          if (!htPos) {
+            issues.push('Could not resolve client coordinates for Heroic Tragedy conquered notable 16820');
+          } else {
+            if (!viewport.mobile) {
+              await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: htPos.x, y: htPos.y });
+              await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conquered-pending-badge"]'))`, 'Desktop conquered pending badge on notable 16820', 10_000);
+            } else {
+              await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(htPos.x), y: Math.round(htPos.y), id: 4 }] });
+              await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+              await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conquered-pending-badge"]'))`, 'Mobile conquered pending badge on notable 16820', 10_000);
+            }
+            await cdpClick(cdp, viewport, visible('[data-testid="open-conquered-notable-picker-btn"]'), 'Open PoE 2 conquered notable picker');
+            await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-conquered-notable-modal"]'))`, 'PoE 2 conquered notable modal open', 10_000);
+            await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="poe2-conquered-option"]')).find(b => /焦土/.test(b.textContent || ''))`, 'Select Scorched Earth (焦土)');
+            await cdpClick(cdp, viewport, visible('[data-testid="poe2-conquered-apply-btn"]'), 'Apply Scorched Earth override');
+            await waitForBrowser(
+              cdp,
+              `(() => { const sel = document.querySelector('[data-testid="poe2-conquered-node-select"]'); return Boolean(sel && /焦土/.test(sel.selectedOptions?.[0]?.textContent || '') && document.documentElement.scrollWidth <= document.documentElement.clientWidth); })()`,
+              'Scorched Earth applied cleanly in conquered notable modal',
+              10_000,
+            );
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+            await sleep(200);
+          }
+          evidence.poe2HeroicTragedyConquered = { socket: 38615, notable: 16820, applied: '焦土' };
+        }
 
         // Part D (R4): Desktop overflowing tooltip must be interactively wheel-scrollable to reveal bottom lines
         if (!viewport.mobile) {

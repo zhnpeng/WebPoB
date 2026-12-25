@@ -517,12 +517,12 @@ describe('PoE 2 1_0 conquered passives around 38615', () => {
     };
     const anns = buildPoe2TimelessNodeAnnotations(build, { ...tree, nodes });
     for (const id of [4140, 33722]) expect(anns.get(id)).toMatchObject({
-      mode: 'add', statsZh: ['+3 贡品', '+5 贡品'], statsZhTw: ['+3 貢禮', '+5 貢禮'],
+      mode: 'add', statsZh: ['+3 贡品', '+5 贡品'], statsZhTw: ['+3貢禮', '+5貢禮'],
     });
-    expect(anns.get(270)).toMatchObject({ mode: 'replace', newNameZhTw: '貢禮', statsZhTw: ['+5 貢禮', '+5 貢禮'] });
+    expect(anns.get(270)).toMatchObject({ mode: 'replace', newNameZhTw: '貢禮', statsZhTw: ['+5貢禮', '+5貢禮'] });
     expect(anns.get(16820)).toMatchObject({
       mode: 'conquered_pending', jewelNameZh: '不朽之恨', jewelNameZhTw: '不朽恨意',
-      stats: ['+8 to Strength', '+5 to Tribute'], statsZh: ['+8 力量', '+5 贡品'], statsZhTw: ['+8 力量', '+5 貢禮'],
+      stats: ['+8 to Strength', '+5 to Tribute'], statsZh: ['+8 力量', '+5 贡品'], statsZhTw: ['+8 力量', '+5貢禮'],
     });
     expect(anns.get(23078)).toMatchObject({ mode: 'replace', stats: ['20% increased Tribute', '+8 to Strength', '+5 to Tribute'] });
   });

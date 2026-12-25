@@ -47,7 +47,7 @@ it.each([false, true])('matches official names and stats with metadata registere
       }
     }
     expect(lookupPoe2TimelessPassiveByName('Unknown')).toBeUndefined();
-    expect(localizePoe2TimelessStat('+5 to [Tribute|Tribute]', 'zh-TW')).toBe('+5 貢禮');
+    expect(localizePoe2TimelessStat('+5 to [Tribute|Tribute]', 'zh-TW')).toBe('+5貢禮');
   } finally {
     registerTimelessJewelData('poe2', null);
   }

@@ -165,7 +165,7 @@ export function localizePoe2TimelessStat(raw: string, locale: Locale): string {
     return tw ? `增加 ${exposure[1]}% ${label}曝曬效果` : `${label}曝露效果提高 ${exposure[1]}%`;
   }
   return line
-    .replace(/^\+(\d+) to Tribute$/i, `+$1 ${tribute}`)
+    .replace(/^\+(\d+) to Tribute$/i, tw ? '+$1貢禮' : '+$1 贡品')
     .replace(/^(\d+)% increased Tribute$/i, tw ? '增加 $1% 貢禮' : '贡品提高 $1%')
     .replace(/^(\d+)% increased Flask and Charm Charges gained$/i, tw ? '增加 $1% 藥劑和護符充能獲取量' : '药剂和咒符充能获取量提高 $1%')
     .replace(/^Minions lose (\d+)% Life$/i, tw ? '召喚物遵循指令時失去 $1% 生命' : '召唤生物执行命令时失去 $1% 生命')

@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.80",
+    "date": "2026-12-26",
+    "notes": {
+      "zh-CN": [
+        "优化 PoE 2 永恒珠宝「英雄的悲歌」与「不朽之恨」在天赋树上的受征服范围展示、转化预览与交互配置：镶嵌后，作用半径内的全部受征服核心天赋现会在天赋树画布上显示醒目的征服环形标记，并在悬浮提示与移动端节点详情中说明转化状态（其中「英雄的悲歌」仅转化范围内的基石与核心天赋，小型与属性天赋保持原效果；「不朽之恨」同时为属性小点附加 +3 贡品、将普通小点转化为 +5 贡品）。由于 PoE 2 永恒珠宝种子的核心天赋结果由游戏服务端生成，玩家现可直接通过角色导入自动带入游戏内已生效的转化核心天赋，或在桌面端右键点击受征服核心天赋（以及通过节点提示按钮、插槽转化概览或「工艺与珠宝」菜单）打开「永恒珠宝征服核心天赋」面板，从 37 个卡尔葛核心天赋或 30 个深渊贡品核心天赋中搜索指定转化结果并实时联动构筑属性计算；同时修正特殊珠宝工坊中「不朽之恨」的完整种子范围（79–30977）。",
+        "补齐 PoE 2 全部 77 项永恒珠宝基石、核心天赋与贡品天赋的三语名称、词条翻译与机制计算：完整支持全部 37 个卡尔葛核心天赋与 30 个深渊贡品核心天赋（含按每定额贡品缩放属性、「黑暗门徒」提高 20% 贡品总量，以及「时迭珠宝」对已指定征服核心天赋的效果放大）的简中、繁中与英文展示、中文导入识别及数值结算。",
+        "补齐 PoE 1 与 PoE 2 全部多阶段主动技能在中文界面下的技能分段名称翻译：修复「震波图腾」（「猛击」／「锯齿地面喷发」）等共 813 项技能阶段选项在简体中文与繁体中文界面下残留英文分段名的问题。"
+      ],
+      "zh-TW": [
+        "最佳化 PoE 2 永恆珠寶「英雄悲劇」與「不朽恨意」於天賦樹上的受征服範圍顯示、轉化預覽與互動設定：鑲嵌後，作用半徑內的全部受征服核心天賦現會於天賦樹畫布上顯示醒目的征服環形標記，並在懸浮提示與行動端節點詳情中說明轉化狀態（其中「英雄悲劇」僅轉化範圍內的關鍵天賦與核心天賦，小型與能力值天賦維持原效果；「不朽恨意」同時為能力值小點附加 +3 貢禮、將一般小點轉化為 +5 貢禮）。由於 PoE 2 永恆珠寶種子的核心天賦結果由遊戲伺服器產生，玩家現可直接透過角色匯入自動帶入遊戲內已生效的轉化核心天賦，或於桌面端右鍵點擊受征服核心天賦（以及透過節點提示按鈕、插槽轉化概覽或「工藝與珠寶」選單）開啟「永恆珠寶征服核心天賦」面板，從 37 個卡爾葛核心天賦或 30 個深淵貢禮核心天賦中搜尋指定轉化結果並即時連動流派屬性計算；同時修正特殊珠寶工坊中「不朽恨意」的完整種子範圍（79–30977）。",
+        "補齊 PoE 2 全部 77 項永恆珠寶關鍵天賦、核心天賦與貢禮天賦的三語名稱、詞綴翻譯與機制計算：完整支援全部 37 個卡爾葛核心天賦與 30 個深淵貢禮核心天賦（含依每定額貢禮縮放屬性、「黑暗門徒」增加 20% 貢禮總量，以及「時迭珠寶」對已指定征服核心天賦的效果放大）的繁中、簡中與英文顯示、中文匯入辨識及數值結算。",
+        "補齊 PoE 1 與 PoE 2 全部多階段主動技能於中文介面下的技能分段名稱翻譯：修正「震波圖騰」（「猛擊」／「鋸齒地面噴發」）等共 813 項技能階段選項於繁體中文與簡體中文介面下殘留英文分段名的問題。"
+      ],
+      "en": [
+        "Improved PoE 2 Timeless Jewel (Heroic Tragedy and Undying Hate) passive tree visualization, socket summaries, and conquered Notable assignment: all conquered Notables inside an active Timeless Jewel's radius now display a distinct conquered ring marker on the passive tree canvas and clear conquest details in desktop hover tooltips and mobile node cards (reflecting that Heroic Tragedy leaves Small and Attribute passives unchanged while Undying Hate grants +3 Tribute on Attribute smalls and replaces other Small passives with +5 Tribute). Because PoE 2 computes seed-rolled Notable outcomes server-side, conquered Notable replacements are now imported automatically from character profiles or can be searched and assigned directly from the 37 Kalguuran Notables or 30 Abyssal Tribute Notables via right-clicking a conquered Notable on desktop, the tooltip/mobile action button, the socket conquest summary, or the Craft & Jewels menu, updating build calculations immediately; also updated the Jewel Workshop seed range for Undying Hate to 79–30977.",
+        "Completed trilingual names, modifier localization, and calculation support across all 77 PoE 2 Timeless Keystones, Kalguuran Notables, and Abyssal Tribute passives, including per-Tribute stat scaling, Disciple of Darkness (20% increased Tribute), Time-Lost Notable effect scaling on assigned conquered Notables, and Chinese import normalization.",
+        "Localized all 813 multi-part active skill stage and part selector labels across PoE 1 and PoE 2 in Simplified and Traditional Chinese (such as Shockwave Totem's Slam and Jagged Ground Eruption stages), eliminating remaining English part labels in Chinese UI."
+      ]
+    }
+  },
+  {
     "version": "0.9.79",
     "date": "2026-12-25",
     "notes": {
