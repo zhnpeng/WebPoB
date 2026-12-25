@@ -951,4 +951,55 @@ describe('Round 3 Codec Full-Chain XML, Tag Provenance & Catalyst Round-Trip Mat
       expect(strangle.corrupted).toBe(true);
     }
   });
+
+  it('scales fresh PoE 1 catalog unique Catalyst rolls once on first export/import and freezes thereafter', () => {
+    const freshUnique: Item = {
+      id: 'poe1-astramentis',
+      name: 'Astramentis',
+      baseName: 'Onyx Amulet',
+      rarity: 'UNIQUE',
+      slotType: 'Amulet',
+      quality: 0,
+      catalyst: 'Intrinsic',
+      catalystQuality: 20,
+      implicits: ['+13 to all Attributes'],
+      explicits: ['+90 to all Attributes', '-4 Physical Damage taken from Attack Hits'],
+      modLines: [
+        {
+          bucket: 'implicit',
+          line: '+13 to all Attributes',
+          modTags: ['attribute'],
+          rawTaggedLine: '{tags:attribute}+13 to all Attributes',
+        } as Item['modLines'] extends Array<infer T> ? T & { rawTaggedLine?: string } : never,
+        {
+          bucket: 'explicit',
+          line: '+90 to all Attributes',
+          modTags: ['attribute'],
+          rawTaggedLine: '{tags:attribute}+90 to all Attributes',
+        } as Item['modLines'] extends Array<infer T> ? T & { rawTaggedLine?: string } : never,
+        {
+          bucket: 'explicit',
+          line: '-4 Physical Damage taken from Attack Hits',
+          rawTaggedLine: '-4 Physical Damage taken from Attack Hits',
+        } as Item['modLines'] extends Array<infer T> ? T & { rawTaggedLine?: string } : never,
+      ],
+    };
+
+    const pass1Text = formatItemToPobText(freshUnique, 'poe1');
+    expect(pass1Text).toContain('{tags:attribute}+13 to all Attributes');
+    expect(pass1Text).toContain('{tags:attribute}+90 to all Attributes');
+    expect(pass1Text).not.toContain('{unscalable}');
+
+    const pass1 = parseItemText(pass1Text, 'poe1-astramentis', 'poe1')!;
+    expect(pass1.implicits).toEqual(['+15 to all Attributes']);
+    expect(pass1.explicits[0]).toBe('+108 to all Attributes');
+
+    // Subsequent passes must remain frozen with zero double-scaling
+    const pass2Text = formatItemToPobText(pass1, 'poe1');
+    expect(pass2Text).toContain('{unscalable}+15 to all Attributes');
+    expect(pass2Text).toContain('{unscalable}+108 to all Attributes');
+    const pass2 = parseItemText(pass2Text, 'poe1-astramentis', 'poe1')!;
+    expect(pass2.implicits).toEqual(['+15 to all Attributes']);
+    expect(pass2.explicits[0]).toBe('+108 to all Attributes');
+  });
 });

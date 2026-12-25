@@ -3914,7 +3914,16 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     poe1Only: true,
     pattern: /^(Bone Offering|Flesh Offering|Spirit Offering) has (\d+(?:\.\d+)?)% increased Effect$/i,
-    build: (m, src) => [mkMod('OfferingEffect', 'INC', Number(m[2]), src)],
+    build: (m, src) => {
+      const lower = m[1]!.toLowerCase();
+      const canonical =
+        lower === 'bone offering'
+          ? 'Bone Offering'
+          : lower === 'flesh offering'
+            ? 'Flesh Offering'
+            : 'Spirit Offering';
+      return [mkMod(`OfferingEffect:${canonical}`, 'INC', Number(m[2]), src)];
+    },
   },
   {
     poe1Only: true,
@@ -3939,12 +3948,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     poe1Only: true,
     pattern: /^Unnerve Enemies(?: for \d+ seconds?)? on Hit$/i,
-    build: (_, src) => [
-      {
-        ...mkMod('Unnerved', 'FLAG', true, src),
-        tags: [{ type: 'Condition', var: 'Unnerved', neg: true }],
-      },
-    ],
+    build: (_, src) => [mkMod('UnnerveOnHitChance', 'BASE', 100, src)],
   },
   {
     poe1Only: true,
@@ -3998,10 +4002,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     poe1Only: true,
     pattern: /^Gain Arcane Surge on Hit with Spells$/i,
-    build: (_, src) => [
-      mkMod('ArcaneSurgeOnHit', 'FLAG', true, src, ModFlag.Spell),
-      mkMod('Condition:ArcaneSurge', 'FLAG', true, src),
-    ],
+    build: (_, src) => [mkMod('ArcaneSurgeOnHit', 'FLAG', true, src, ModFlag.Spell)],
   },
   {
     poe1Only: true,

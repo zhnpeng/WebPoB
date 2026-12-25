@@ -2217,9 +2217,14 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_, src) => [mkMod('DamageTakenFromManaBeforeLife', 'BASE', 100, src)],
   },
   {
-    pattern: /^(\d+(?:\.\d+)?)% of Elemental Damage(?: from Hits)? (?:is )?taken from Mana before Life$/i,
+    pattern: /^(\d+(?:\.\d+)?)% of Elemental Damage( from Hits)? (?:is )?taken from Mana before Life$/i,
     build: (m, src) => [
-      mkMod('ElementalDamageTakenFromManaBeforeLife', 'BASE', Number(m[1]), src),
+      mkMod(
+        m[2] ? 'ElementalHitDamageTakenFromManaBeforeLife' : 'ElementalDamageTakenFromManaBeforeLife',
+        'BASE',
+        Number(m[1]),
+        src,
+      ),
     ],
   },
 

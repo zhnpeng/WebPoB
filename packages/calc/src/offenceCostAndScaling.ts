@@ -537,16 +537,17 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
     if (
       !isAttack &&
       skillDb.sum('BASE', 'UnnerveOnHitChance', flags, kwFlags) > 0 &&
+      !build.config.enemyUnnerved &&
       !groupEnemyDb.getEvalContext().conditions.Unnerved &&
       !skillDb.getEvalContext().conditions.EnemyUnnerved
     ) {
       groupEnemyDb.setCondition('Unnerved', true);
       skillDb.setCondition('EnemyUnnerved', true);
       groupEnemyDb.addMod({
-        name: 'SpellDamageTaken',
+        name: 'DamageTaken',
         type: 'INC',
         value: 10,
-        flags: 0,
+        flags: ModFlag.Spell,
         keywordFlags: 0,
         source: 'Unnerved (On Hit)',
       });
@@ -1501,8 +1502,12 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     }
   }
 
-  // PoE 2 Lich Price of Power: Spells consume a Power Charge if able to deal 40% more Damage
-  if (!isAttack && activePowerCharges > 0) {
+  // PoE 2 Lich Price of Power: Spells which do not already consume Power Charges
+  // consume a Power Charge if able to deal 35-40% more Damage
+  const alreadyConsumesPowerCharges =
+    effectiveSkillTypeSet.has('skillconsumespowerchargesonuse') ||
+    Boolean(activeDef.skillTypes?.some((t) => t.toLowerCase() === 'skillconsumespowerchargesonuse'));
+  if (!isAttack && activePowerCharges > 0 && !alreadyConsumesPowerCharges) {
     // Ascendancy fallback and the parsed passive can both describe this same
     // charge-consuming effect; it is one bonus, not two additive bonuses.
     const priceMore = Math.max(0, ...skillDb.calcStat('PriceOfPowerSpellMore', flags, kwFlags)

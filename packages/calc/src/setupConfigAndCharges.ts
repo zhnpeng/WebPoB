@@ -39,6 +39,55 @@ export function elementalAvoidStats(build: Build, db: ModDB): readonly string[] 
     : ELEMENTAL_AVOID_STATS;
 }
 
+/**
+ * True when a PoE 1 build has Spell-scoped `ArcaneSurgeOnHit` ("Gain Arcane Surge on Hit with Spells")
+ * AND actually equips at least one enabled hitting Spell skill (excluding pure Auras, Guards, Curses,
+ * Heralds, non-hit Buffs, and pure Attack skills).
+ */
+export function hasSpellArcaneSurgeOnHit(build: Build, db: ModDB): boolean {
+  if (build.game !== 'poe1') return false;
+  // Evaluates tags/conditions via ModDB while isolating Spell-flagged ArcaneSurgeOnHit mods.
+  if (!db.flag('ArcaneSurgeOnHit', ModFlag.Spell) || db.flag('ArcaneSurgeOnHit', 0)) return false;
+  return build.skills.some(
+    (grp) =>
+      grp.enabled &&
+      grp.gems.some((gm) => {
+        if (!gm.enabled) return false;
+        const gd = getGemById('poe1', gm.gemId);
+        if (!gd || gd.category !== 'active' || gd.hit === false) return false;
+        const tagsLower = new Set((gd.tags ?? []).map((t) => t.toLowerCase()));
+        const stypesLower = new Set((gd.skillTypes ?? []).map((t) => t.toLowerCase()));
+        const isSpell =
+          (gd.modFlags & ModFlag.Spell) !== 0 ||
+          tagsLower.has('spell') ||
+          stypesLower.has('spell') ||
+          stypesLower.has('areaspell');
+        const isAttack =
+          (gd.modFlags & ModFlag.Attack) !== 0 ||
+          tagsLower.has('attack') ||
+          stypesLower.has('attack');
+        if (!isSpell || isAttack) return false;
+        const isNonHitUtility =
+          tagsLower.has('aura') ||
+          tagsLower.has('guard') ||
+          tagsLower.has('curse') ||
+          tagsLower.has('hex') ||
+          tagsLower.has('herald') ||
+          stypesLower.has('aura') ||
+          stypesLower.has('guard') ||
+          stypesLower.has('appliescurse') ||
+          (stypesLower.has('buff') && !stypesLower.has('damage') && (gd.modFlags & ModFlag.Hit) === 0);
+        if (isNonHitUtility) return false;
+        const canHit =
+          (gd.modFlags & ModFlag.Hit) !== 0 ||
+          stypesLower.has('damage') ||
+          stypesLower.has('hit') ||
+          Boolean(gd.baseDamage);
+        return canHit;
+      }),
+  );
+}
+
 /** Evaluate after equipment, charges and other sources of immunity have been collected. */
 export function applyPlayerStress(build: Build, db: ModDB) {
   const raw = build.config.rawInputs ?? {};
@@ -379,7 +428,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     cfg.buffArcaneSurge ||
     db.getEvalContext().conditions.AffectedByArcaneSurge ||
     db.flag('Condition:ArcaneSurge') ||
-    db.flag('Condition:AffectedByArcaneSurge')
+    db.flag('Condition:AffectedByArcaneSurge') ||
+    hasSpellArcaneSurgeOnHit(build, db)
   ) {
     db.setCondition('AffectedByArcaneSurge', true);
   }
@@ -563,6 +613,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     });
   }
   if (cfg.enemyUnnerved) {
+    db.setCondition('EnemyUnnerved', true);
+    auraEnemyDb.setCondition('Unnerved', true);
     db.addMod({ name: 'EnemyDamageTaken', type: 'INC', value: 10, flags: ModFlag.Spell, keywordFlags: 0, source: 'Unnerved' });
   }
   if (typeof cfg.witheredStacks === 'number' && cfg.witheredStacks > 0) {

@@ -2285,10 +2285,13 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       // Flat lines contain the final roll. PoB1/PoB2 Catalyst scaling honors
       // {unscalable} so already-baked rolls never double-scale on re-import,
       // while PoE 2 retains {tags:...} used by Affinity.
-      const tags = game === 'poe2' && ml.modTags?.length ? '{tags:' + ml.modTags.join(',') + '}' : '';
       // Catalog rolls have not yet been through the parser. Only freeze
       // resolved values on re-export, keeping corruption metadata intact.
       const catalogRoll = 'rawTaggedLine' in ml && typeof ml.rawTaggedLine === 'string';
+      const tags =
+        (game === 'poe2' || (catalogRoll && Boolean(catalystTags))) && ml.modTags?.length
+          ? '{tags:' + ml.modTags.join(',') + '}'
+          : '';
       const source = (ml as ItemModLine & { corruptionSource?: CorruptionSource }).corruptionSource;
       let template: string | undefined;
       const sourceCat = source?.catalyst ? canonicalizePoe2Catalyst(source.catalyst) : undefined;

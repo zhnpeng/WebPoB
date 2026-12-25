@@ -320,6 +320,25 @@ describe('Round 3 PoE 2 live calculateBuild semantic deltas', () => {
     expect(withVarashta.maxPhysHitTaken).toBe(base.maxPhysHitTaken);
     expect(withVarashta.maxChaosHitTaken).toBe(base.maxChaosHitTaken);
     expect(withVarashta.effectiveHitPool).toBeGreaterThan(base.effectiveHitPool * 1.8);
+
+    // activeBuffers must qualify per-type MoM clearly instead of showing an unqualified global percentage
+    const momBuf = withVarashta.mitigationBreakdown?.activeBuffers?.find((b) => b.id === 'mom');
+    expect(momBuf?.value).toContain('Ele 50%');
+    expect(momBuf?.labelEn).toContain('By Type');
+
+    // "from Hits" Elemental MoM must increase hit max hit without leaking into DoT EHP pools
+    const withHitsOnly = calculateBuild(
+      makePoe2Build({
+        customMods:
+          '+2000 to maximum Mana\n+75% to all Elemental Resistances\n50% of Elemental Damage from Hits is taken from Mana before Life',
+        rawInputs,
+      }),
+    ).defence;
+    expect(withHitsOnly.maxFireHitTaken!).toBeGreaterThan(base.maxFireHitTaken! * 1.8);
+    expect(withHitsOnly.maxPhysHitTaken).toBe(base.maxPhysHitTaken);
+    expect(withHitsOnly.mitigationBreakdown?.byType.find((r) => r.damageType === 'Fire')?.dotEhp).toBe(
+      base.mitigationBreakdown?.byType.find((r) => r.damageType === 'Fire')?.dotEhp,
+    );
   });
 
   it('Pyromantic Pact adds 2% max Mana cost and Fire extra damage scaling with Mana for non-channelling Spells only', () => {
@@ -400,6 +419,22 @@ describe('Round 3 PoE 2 live calculateBuild semantic deltas', () => {
       }),
     ).offence;
     expect(coinWithCharges.totalDps / baseWithCharges.totalDps).toBeCloseTo(1.2, 3);
+
+    // Spells that already consume Power Charges (e.g. Bonestorm) must NOT receive Price of Power MORE bonus
+    const boneBase = calculateBuild(
+      makePoe2Build({
+        skillId: 'poe2_bonestorm',
+        config: { usePowerCharges: true, powerCharges: 1 },
+      }),
+    ).offence;
+    const boneWithCoin = calculateBuild(
+      makePoe2Build({
+        skillId: 'poe2_bonestorm',
+        customMods: line,
+        config: { usePowerCharges: true, powerCharges: 1 },
+      }),
+    ).offence;
+    expect(boneWithCoin.totalDps).toBeCloseTo(boneBase.totalDps, 4);
 
     // Attacks must not receive Price of Power Spell MORE multiplier.
     const mace = makeMace();

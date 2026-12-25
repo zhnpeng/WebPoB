@@ -454,7 +454,7 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
     });
 
     it.each(['Bone Offering', 'Flesh Offering', 'Spirit Offering'] as const)(
-      'parses "%s has 35%% increased Effect" -> OfferingEffect INC 35',
+      'parses "%s has 35%% increased Effect" -> OfferingEffect:%s INC 35',
       (offeringName) => {
         expect(
           parseModLine(`${offeringName} has 35% increased Effect`, 'Item (Body Armour): Chest [Implicit]', {
@@ -462,7 +462,7 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
           }),
         ).toEqual([
           expect.objectContaining({
-            name: 'OfferingEffect',
+            name: `OfferingEffect:${offeringName}`,
             type: 'INC',
             value: 35,
           }),
@@ -578,6 +578,21 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
 
       expect(baseDef.blockChance).toBe(20);
       expect(buffedDef.blockChance).toBe(27);
+
+      // Cross-offering isolation: Flesh Offering effect must NOT leak onto Bone Offering
+      const wrongOfferingBody: Item = {
+        ...body,
+        implicits: ['Flesh Offering has 50% increased Effect'],
+      };
+      const wrongDef = calculateBuild(
+        makeBaseBuild({
+          extraSkillGroups: offeringGroup,
+          customMods: 'Your Offering Skills also affect you',
+          items: { body1: wrongOfferingBody },
+          equipped: { 'Body Armour': 'body1' },
+        }),
+      ).defence;
+      expect(wrongDef.blockChance).toBe(20);
     });
   });
 
@@ -669,10 +684,9 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
         parseModLine('Unnerve Enemies for 4 seconds on Hit', 'Item (Gloves)', { game: 'poe1' }),
       ).toEqual([
         expect.objectContaining({
-          name: 'Unnerved',
-          type: 'FLAG',
-          value: true,
-          tags: [{ type: 'Condition', var: 'Unnerved', neg: true }],
+          name: 'UnnerveOnHitChance',
+          type: 'BASE',
+          value: 100,
         }),
       ]);
 
@@ -730,6 +744,30 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
       ).offence.averageHit;
       expect(spellUnnerve / spellBase).toBeCloseTo(1.1, 3);
       expect(atkWithUnnerve).toBeCloseTo(atkBase, 3);
+
+      // Unnerve must NOT double-stack with config.enemyUnnerved, duplicate sources, or % chance
+      const spellUnnervePlusCfg = calculateBuild(
+        makeBaseBuild({
+          mainGemId: 'poe1_r3_cold_spell',
+          customMods: 'Unnerve Enemies for 4 seconds on Hit',
+          configOverrides: { enemyUnnerved: true },
+        }),
+      ).offence.averageHit;
+      const spellUnnerveDuplicate = calculateBuild(
+        makeBaseBuild({
+          mainGemId: 'poe1_r3_cold_spell',
+          customMods: 'Unnerve Enemies on Hit\nUnnerve Enemies for 4 seconds on Hit',
+        }),
+      ).offence.averageHit;
+      const spellUnnervePlusChance = calculateBuild(
+        makeBaseBuild({
+          mainGemId: 'poe1_r3_cold_spell',
+          customMods: '10% chance to Unnerve Enemies for 4 seconds on Hit\nUnnerve Enemies on Hit',
+        }),
+      ).offence.averageHit;
+      expect(spellUnnervePlusCfg).toBeCloseTo(spellUnnerve, 3);
+      expect(spellUnnerveDuplicate).toBeCloseTo(spellUnnerve, 3);
+      expect(spellUnnervePlusChance).toBeCloseTo(spellUnnerve, 3);
 
       const spellPresNormal = calculateBuild(
         makeBaseBuild({
@@ -899,11 +937,6 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
           value: true,
           flags: ModFlag.Spell,
         }),
-        expect.objectContaining({
-          name: 'Condition:ArcaneSurge',
-          type: 'FLAG',
-          value: true,
-        }),
       ]);
 
       const baseRes = calculateBuild(makeBaseBuild({ mainGemId: 'poe1_r3_cold_spell' }));
@@ -938,6 +971,24 @@ describe('Round 3 PoE 1 Craft & Equipment Calc Semantic Coverage', () => {
       expect(surgeRes.offence.speed / baseRes.offence.speed).toBeCloseTo(1.2, 2);
       expect(surgeRes.defence.manaRegen).toBeGreaterThan(baseRes.defence.manaRegen);
       expect(surgePlusCfg.offence.speed).toBeCloseTo(surgeRes.offence.speed, 4);
+
+      // Pure Attack build (no hitting Spells) must NOT receive Arcane Surge from "on Hit with Spells"
+      const atkBaseRes = calculateBuild(
+        makeBaseBuild({
+          mainGemId: 'poe1_r3_bow_attack',
+          customMods: '50% increased Damage while you have Arcane Surge',
+        }),
+      );
+      const atkWithSpellSurgeRing = calculateBuild(
+        makeBaseBuild({
+          mainGemId: 'poe1_r3_bow_attack',
+          customMods: '50% increased Damage while you have Arcane Surge',
+          items: { ring1: ring },
+          equipped: { 'Ring 1': 'ring1' },
+        }),
+      );
+      expect(atkWithSpellSurgeRing.defence.manaRegen).toBe(atkBaseRes.defence.manaRegen);
+      expect(atkWithSpellSurgeRing.offence.hitDps).toBeCloseTo(atkBaseRes.offence.hitDps, 4);
     });
 
     it('gates Synthesis "<Stat> if Corrupted" strictly on the equipped item corrupted flag', () => {
