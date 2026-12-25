@@ -13,7 +13,7 @@ import {
   setLatestTreeVersion,
 } from '@webpob/data';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
-import { discoverGrantedSkills } from '@webpob/calc';
+import { discoverGrantedSkills, isSkillGroupValidForActiveWeaponSet } from '@webpob/calc';
 
 vi.mock('../../workers/calcWorkerClient', () => ({
   calculateBuildInWorker: vi.fn(async () => ({})),
@@ -228,6 +228,105 @@ describe('store granted-skill linking across ItemSets and SkillSets (#3074)', ()
     const legacyExportXml = buildToPobXml(store.getState().build);
     expect(legacyExportXml).toContain('source="Item:1:Tidebreaker, Pointed Maul"');
 
+    // 3b) Legacy dual-linked Crater 16 + Execute III and Crater 18 + Minion Pact I (shared & paired SkillSets,
+    //     plus paired equal-level Crater 18 / 18) MUST distinguish both items across switchItemSet(1).
+    const legacyDualCraterXml = (mode: 'shared-16-18' | 'paired-16-18' | 'paired-18-18') => {
+      const lv1 = mode === 'paired-18-18' ? 18 : 16;
+      const g1 = `<Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" source="Item:Weapon 1:Fortified Hammer" label="Crater ${lv1}" slot="Weapon 1" set1="true" set2="false" set3="false">
+        <Gem skillId="TriggeredCraterFromEnduranceChargePlayer" fromItem="true" nameSpec="Crater" level="${lv1}" quality="0" enabled="true" />
+        <Gem gemId="poe2_executesupportthree" nameSpec="Execute III" level="20" quality="0" enabled="true" />
+      </Skill>`;
+      const g2 = `<Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" source="Item:Weapon 1:Fortified Hammer" label="Crater 18" slot="Weapon 1" set1="true" set2="false" set3="false">
+        <Gem skillId="TriggeredCraterFromEnduranceChargePlayer" fromItem="true" nameSpec="Crater" level="18" quality="0" enabled="true" />
+        <Gem gemId="poe2_minionpactsupport" nameSpec="Minion Pact I" level="20" quality="0" enabled="true" />
+      </Skill>`;
+      const spark = `<Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Spark" set1="true" set2="true" set3="true">
+        <Gem gemId="poe2_spark" nameSpec="Spark" level="20" quality="0" enabled="true" />
+      </Skill>`;
+      const skillsXml =
+        mode === 'shared-16-18'
+          ? `    <SkillSet id="1" title="Shared">${spark}${g1}${g2}</SkillSet>`
+          : `    <SkillSet id="1" title="Set 1">${spark}${g1}</SkillSet>
+    <SkillSet id="2" title="Set 2">${spark}${g2}</SkillSet>`;
+      return `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Warrior" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" />
+  <Tree activeSpec="1">
+    <Spec title="Warrior" treeVersion="1_0" classId="5" classInternalId="5" ascendClassId="0" nodes="44683" />
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+${skillsXml}
+  </Skills>
+  <Items activeItemSet="1" weaponSet="1" useSecondWeaponSet="false">
+    <Item id="1">
+Rarity: NORMAL
+Fortified Hammer
+Implicits: 1
+Grants Skill: Level ${lv1} Crater
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Fortified Hammer
+Implicits: 1
+Grants Skill: Level 18 Crater
+    </Item>
+    <ItemSet id="1" title="Set 1" weaponSet="1" useSecondWeaponSet="false">
+      <Slot name="Weapon 1" itemId="1" />
+    </ItemSet>
+    <ItemSet id="2" title="Set 2" weaponSet="1" useSecondWeaponSet="false">
+      <Slot name="Weapon 1" itemId="2" />
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1" /></Config>
+</PathOfBuilding2>`;
+    };
+
+    // Shared 16 / 18
+    store.setState({ build: xmlToBuild(legacyDualCraterXml('shared-16-18')), past: [], future: [] });
+    expect(store.getState().build.skills.slice(1).map((g) => g.sourceItemId)).toEqual([undefined, undefined]);
+    store.getState().switchItemSet(1);
+    const shared1618Build = store.getState().build;
+    expect(shared1618Build.skills.slice(1).map((g) => g.sourceItemId)).toEqual(['imp_item_1', 'imp_item_2']);
+    expect(isSkillGroupValidForActiveWeaponSet(shared1618Build, shared1618Build.skills[1]!)).toBe(false);
+    expect(isSkillGroupValidForActiveWeaponSet(shared1618Build, shared1618Build.skills[2]!)).toBe(true);
+    expect(discoverGrantedSkills(shared1618Build).find((c) => c.skillNameRaw === 'Crater')?.alreadyLinkedGroupId).toBe(
+      shared1618Build.skills[2]!.id,
+    );
+    const legacyShared1618Xml = buildToPobXml(shared1618Build);
+    expect([...legacyShared1618Xml.matchAll(/source="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'Item:1:Fortified Hammer',
+      'Item:2:Fortified Hammer',
+    ]);
+
+    // Paired 16 / 18
+    store.setState({ build: xmlToBuild(legacyDualCraterXml('paired-16-18')), past: [], future: [] });
+    store.getState().switchItemSet(1);
+    store.getState().switchSkillSet(1);
+    const paired1618Build = store.getState().build;
+    expect(paired1618Build.skillSets![0]!.skills[1]!.sourceItemId).toBe('imp_item_1');
+    expect(paired1618Build.skills[1]!.sourceItemId).toBe('imp_item_2');
+    expect(isSkillGroupValidForActiveWeaponSet(paired1618Build, paired1618Build.skills[1]!)).toBe(true);
+    expect(discoverGrantedSkills(paired1618Build).find((c) => c.skillNameRaw === 'Crater')?.alreadyLinkedGroupId).toBe(
+      paired1618Build.skills[1]!.id,
+    );
+    const legacyPaired1618Xml = buildToPobXml(paired1618Build);
+    expect([...legacyPaired1618Xml.matchAll(/source="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'Item:1:Fortified Hammer',
+      'Item:2:Fortified Hammer',
+    ]);
+
+    // Paired 18 / 18
+    store.setState({ build: xmlToBuild(legacyDualCraterXml('paired-18-18')), past: [], future: [] });
+    store.getState().switchItemSet(1);
+    store.getState().switchSkillSet(1);
+    const paired1818Build = store.getState().build;
+    expect(isSkillGroupValidForActiveWeaponSet(paired1818Build, paired1818Build.skills[1]!)).toBe(true);
+    const legacyPaired1818Xml = buildToPobXml(paired1818Build);
+    expect([...legacyPaired1818Xml.matchAll(/source="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'Item:1:Fortified Hammer',
+      'Item:2:Fortified Hammer',
+    ]);
+
     // 4) Live Desktop PoB2 HeadlessWrapper verification across 2 -> 1 -> 2 -> 1 visits.
     const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
     const cacheDir = path.join(repoRoot, '.cache');
@@ -295,6 +394,9 @@ describe('store granted-skill linking across ItemSets and SkillSets (#3074)', ()
       { mode: 'single', id: 'both-linked', xml: bothLinkedXml, set2: ['Weapon 1 | Anchor Drop | 6 | 2 | Execute III'], set1: ['Weapon 1 | Anchor Drop | 5 | 2 | Minion Pact I'] },
       { mode: 'paired', id: 'paired-switch', xml: pairedExportXml, set2: ['Weapon 1 | Anchor Drop | 6 | 1 | -'], set1: ['Weapon 1 | Anchor Drop | 5 | 2 | Minion Pact I'] },
       { mode: 'single', id: 'legacy-pinned', xml: legacyExportXml, set2: ['Weapon 1 | Anchor Drop | 6 | 1 | -'], set1: ['Weapon 1 | Anchor Drop | 5 | 2 | Minion Pact I'] },
+      { mode: 'single', id: 'legacy-shared-16-18', xml: legacyShared1618Xml, set2: ['Weapon 1 | Crater | 18 | 2 | Minion Pact I'], set1: ['Weapon 1 | Crater | 16 | 2 | Execute III'] },
+      { mode: 'paired', id: 'legacy-paired-16-18', xml: legacyPaired1618Xml, set2: ['Weapon 1 | Crater | 18 | 2 | Minion Pact I'], set1: ['Weapon 1 | Crater | 16 | 2 | Execute III'] },
+      { mode: 'paired', id: 'legacy-paired-18-18', xml: legacyPaired1818Xml, set2: ['Weapon 1 | Crater | 18 | 2 | Minion Pact I'], set1: ['Weapon 1 | Crater | 18 | 2 | Execute III'] },
     ] as const;
 
     const stdinText = luaCases.map((c) => `<<<CASE:${c.mode}:${c.id}>>>\n${c.xml}\n<<<END>>>`).join('\n');

@@ -466,8 +466,12 @@ export function discoverGrantedSkills(
 
 /**
  * Stamps `sourceItemId` onto legacy slot-only item-granted `SkillGroup`s (`!group.sourceItemId`)
- * across `build.skills` and `build.skillSets` when the currently equipped item in that slot
- * grants the group's primary skill, preserving item identity before switching `<ItemSet>`s.
+ * across `build.skills` and `build.skillSets` before switching `<ItemSet>`s:
+ * - Compares each legacy group against grants across ALL `<ItemSet>`s first so a unique level,
+ *   effect ID, or item title match to another `<ItemSet>`'s item is preserved rather than
+ *   collapsing onto the outgoing item.
+ * - For identical/tied grants across `<ItemSet>`s, binds the active `<SkillSet>`'s outgoing group
+ *   to the outgoing equipped item without hijacking tied groups in inactive `<SkillSet>`s.
  */
 export function pinLegacyEquippedSkillGroupItemIds(build: Build): Build {
   const needsPin = (groups: readonly SkillGroup[]) =>
@@ -478,46 +482,141 @@ export function pinLegacyEquippedSkillGroupItemIds(build: Build): Build {
   ) {
     return build;
   }
-  const activeGrants = discoverGrantedSkills(build, { includeInactive: true });
-  const pinGroup = (group: SkillGroup): SkillGroup => {
-    if (group.sourceItemId || !group.source) return group;
-    const m = group.source.match(/^Item:([^:]+)(?::(.*))?$/i);
-    if (!m) return group;
-    const token = m[1]!.trim();
-    if (/^\d+$/.test(token) || build.items[token]) return group;
-    const slot = (build.equipped[token as EquipmentSlotId] ? token : group.slot) as EquipmentSlotId | undefined;
-    const equippedId = slot ? build.equipped[slot] : undefined;
-    if (!slot || !equippedId || !build.items[equippedId]) return group;
-    const primary = group.gems.find((g) => g.fromItem) ?? group.gems[0];
-    if (!primary) return group;
-    const matchesGrant = activeGrants.some(
-      (grant) =>
-        grant.sourceKind === 'item' &&
-        grant.slot === slot &&
-        grant.sourceItemId === equippedId &&
-        (grant.gem?.id === primary.gemId ||
-          Boolean(
-            primary.skillIdAttr &&
-              (grant.skillIdAttr === primary.skillIdAttr || grant.gem?.grantedEffectId === primary.skillIdAttr),
-          )),
-    );
-    return matchesGrant ? { ...group, sourceItemId: equippedId } : group;
+
+  interface LoadoutGrantEntry {
+    itemId: string;
+    itemNameLower: string;
+    itemBaseLower: string;
+    grant: GrantedSkillCandidate;
+  }
+  const grantsBySlot = new Map<EquipmentSlotId, LoadoutGrantEntry[]>();
+  const seenItemGrantKeys = new Set<string>();
+  const collectLoadout = (
+    equippedMap: Build['equipped'],
+    flaskMap: Build['activeFlaskSlots'],
+    weaponSet?: WeaponSetId,
+  ) => {
+    const probe: Build = {
+      ...build,
+      equipped: equippedMap,
+      activeFlaskSlots: flaskMap,
+      ...(build.game === 'poe2' && weaponSet !== undefined ? { activeWeaponSet: weaponSet } : {}),
+    };
+    for (const grant of discoverGrantedSkills(probe, { includeInactive: true })) {
+      if (grant.sourceKind !== 'item' || !grant.slot || !grant.sourceItemId) continue;
+      const dedupKey = `${grant.slot}::${grant.sourceItemId}::${grant.gem?.id ?? ''}::${grant.skillIdAttr ?? ''}::${grant.level}`;
+      if (seenItemGrantKeys.has(dedupKey)) continue;
+      seenItemGrantKeys.add(dedupKey);
+      const item = build.items[grant.sourceItemId];
+      if (!item) continue;
+      const list = grantsBySlot.get(grant.slot) ?? [];
+      list.push({
+        itemId: grant.sourceItemId,
+        itemNameLower: (item.name ?? '').trim().toLowerCase(),
+        itemBaseLower: (item.baseName ?? '').trim().toLowerCase(),
+        grant,
+      });
+      grantsBySlot.set(grant.slot, list);
+    }
   };
+
+  collectLoadout(build.equipped, build.activeFlaskSlots, build.activeWeaponSet);
+  for (const setSpec of build.itemSets ?? []) {
+    collectLoadout(setSpec.equipped, setSpec.activeFlaskSlots, setSpec.weaponSet);
+  }
+
   let changed = false;
-  const mapList = (groups: readonly SkillGroup[]): SkillGroup[] =>
-    groups.map((g) => {
-      const next = pinGroup(g);
-      if (next !== g) changed = true;
-      return next;
+  const pinSkillSetGroups = (groups: readonly SkillGroup[], isActiveSkillSet: boolean): SkillGroup[] => {
+    const claimedTied = new Set<string>();
+    return groups.map((group) => {
+      if (group.sourceItemId || !group.source) return group;
+      const m = group.source.match(/^Item:([^:]+)(?::(.*))?$/i);
+      if (!m) return group;
+      const token = m[1]!.trim();
+      const hintLower = m[2]?.trim().toLowerCase();
+      if (/^\d+$/.test(token) || build.items[token]) return group;
+      const slot = (grantsBySlot.has(token as EquipmentSlotId) || build.equipped[token as EquipmentSlotId]
+        ? token
+        : group.slot) as EquipmentSlotId | undefined;
+      if (!slot) return group;
+      const primary = group.gems.find((g) => g.fromItem) ?? group.gems[0];
+      if (!primary) return group;
+      const slotEntries = grantsBySlot.get(slot) ?? [];
+      if (slotEntries.length === 0) return group;
+
+      const primaryNameLower = (
+        getGemById(build.game, primary.gemId)?.name.en ??
+        primary.nameSpec ??
+        ''
+      ).trim().toLowerCase();
+
+      const bestScoreByItem = new Map<string, number>();
+      for (const entry of slotEntries) {
+        const { grant } = entry;
+        const sameSkill =
+          (grant.gem !== undefined &&
+            (grant.gem.id === primary.gemId ||
+              grant.gem.id === primary.skillIdAttr ||
+              (grant.gem.grantedEffectId !== undefined && grant.gem.grantedEffectId === primary.skillIdAttr))) ||
+          Boolean(primary.skillIdAttr && grant.skillIdAttr && grant.skillIdAttr === primary.skillIdAttr) ||
+          (!grant.gem && !grant.skillIdAttr && Boolean(primaryNameLower) && grant.skillNameRaw.trim().toLowerCase() === primaryNameLower);
+        if (!sameSkill) continue;
+        let score = 0;
+        if (grant.level === primary.level) score += 8;
+        if (primary.skillIdAttr && grant.skillIdAttr === primary.skillIdAttr) score += 4;
+        if (
+          hintLower &&
+          (entry.itemNameLower === hintLower ||
+            entry.itemBaseLower === hintLower ||
+            `${entry.itemNameLower}, ${entry.itemBaseLower}` === hintLower)
+        ) {
+          score += 2;
+        }
+        const prev = bestScoreByItem.get(entry.itemId);
+        if (prev === undefined || score > prev) {
+          bestScoreByItem.set(entry.itemId, score);
+        }
+      }
+      if (bestScoreByItem.size === 0) return group;
+
+      const maxScore = Math.max(...bestScoreByItem.values());
+      const topItemIds = [...bestScoreByItem.entries()]
+        .filter(([, score]) => score === maxScore)
+        .map(([itemId]) => itemId);
+
+      let chosenItemId: string | undefined;
+      if (topItemIds.length === 1) {
+        chosenItemId = topItemIds[0];
+      } else if (isActiveSkillSet) {
+        const skillKey = `${slot}::${primary.skillIdAttr ?? primary.gemId}::${primary.level}`;
+        const outgoingId = build.equipped[slot];
+        if (outgoingId && topItemIds.includes(outgoingId) && !claimedTied.has(`${outgoingId}::${skillKey}`)) {
+          chosenItemId = outgoingId;
+        } else {
+          const remaining = topItemIds.filter((id) => !claimedTied.has(`${id}::${skillKey}`));
+          if (remaining.length === 1) {
+            chosenItemId = remaining[0];
+          }
+        }
+        if (chosenItemId) {
+          claimedTied.add(`${chosenItemId}::${skillKey}`);
+        }
+      }
+
+      if (!chosenItemId) return group;
+      changed = true;
+      return { ...group, sourceItemId: chosenItemId };
     });
-  const nextSkills = mapList(build.skills);
+  };
+
+  const nextSkills = pinSkillSetGroups(build.skills, true);
   const activeSkillIdx = build.skillSets?.length
     ? Math.max(0, Math.min(build.skillSets.length - 1, build.activeSkillSetIndex ?? 0))
     : 0;
   const nextSkillSets = build.skillSets?.map((setSpec, idx) =>
     idx === activeSkillIdx
       ? { ...setSpec, skills: nextSkills }
-      : { ...setSpec, skills: mapList(setSpec.skills) },
+      : { ...setSpec, skills: pinSkillSetGroups(setSpec.skills, false) },
   );
   if (!changed) return build;
   return {
