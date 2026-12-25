@@ -213,9 +213,9 @@ function SectionSummary({ id, stats, locale }: { id: Section; stats: StatBreakdo
 
 function BreakdownTable({ table, locale }: { table: StatBreakdownTable; locale: Locale }) {
   return (
-    <div data-testid="calcs-breakdown-table" className="overflow-x-auto rounded border border-[#3d3322] bg-[#0c0c0f] text-[11px] tabular-nums">
+    <div data-testid="calcs-breakdown-table" className="overflow-x-auto rounded border border-[var(--line)] bg-[var(--field)] text-[11px] tabular-nums">
       <table className="w-full min-w-0 border-collapse">
-        <caption className="border-b border-[#3d3322]/80 px-2.5 py-1.5 text-left text-[11px] font-semibold text-[#d8c194]">
+        <caption className="border-b border-[var(--line)] px-2.5 py-1.5 text-left text-[11px] font-semibold text-zinc-200">
           {stripPoe2ClientKeyMarkup(uiText(locale, table.captionZh, table.caption, table.captionZhTw))}
         </caption>
         <thead className="text-zinc-400">
@@ -255,19 +255,19 @@ function FormulaBox({ row, locale }: { row: StatBreakdownRow; locale: Locale }) 
   const adjusted = totalValue({ ...row, total: subtotal }, locale) !== total;
   const last = formulaSteps?.at(-1);
   return (
-    <div data-testid="calcs-formula-box" className="rounded border border-[#3d3322] bg-[#0c0c0f] px-3 py-2 text-xs tabular-nums text-zinc-300">
+    <div data-testid="calcs-formula-box" className="rounded border border-[var(--line)] bg-[var(--field)] px-3 py-2 text-xs tabular-nums text-zinc-300">
       {formulaSteps?.length ? (
         <ol className="space-y-1">
           {formulaSteps.map(step => (
-            <li key={step.id} className={`grid grid-cols-[1rem_minmax(0,1fr)_minmax(0,auto)] items-baseline gap-1 ${step === last && step.op === '=' ? 'border-t border-[#3d3322] pt-1.5 font-semibold' : ''}`}>
-              <span className="inline-block w-4 rounded-sm bg-amber-500/10 text-center font-mono text-amber-400 empty:bg-transparent">{step.op}</span>
+            <li key={step.id} className={`grid grid-cols-[1rem_minmax(0,1fr)_minmax(0,auto)] items-baseline gap-1 ${step === last && step.op === '=' ? 'border-t border-[var(--line)] pt-1.5 font-semibold' : ''}`}>
+              <span className="inline-block w-4 rounded-sm bg-[var(--high)] text-center font-mono text-[var(--muted)] empty:bg-transparent">{step.op}</span>
               <span>{localizedLabel(locale, step)}</span>
               <span className="text-right font-mono tabular-nums text-zinc-100">{stripPoe2ClientKeyMarkup(localizeBreakdownValue(step.value, locale))}</span>
             </li>
           ))}
           {last?.op !== '=' && (
-            <li className="flex justify-between gap-2 border-t border-[#3d3322] pt-1.5 font-semibold text-zinc-100">
-              <span><span className="inline-block w-4 rounded-sm bg-amber-500/10 text-center font-mono text-amber-400 empty:bg-transparent">=</span> {uiText(locale, '总计', 'Total', '總計')}</span>
+            <li className="flex justify-between gap-2 border-t border-[var(--line)] pt-1.5 font-semibold text-zinc-100">
+              <span><span className="inline-block w-4 rounded-sm bg-[var(--high)] text-center font-mono text-[var(--muted)] empty:bg-transparent">=</span> {uiText(locale, '总计', 'Total', '總計')}</span>
               <span className="font-mono tabular-nums">{total}</span>
             </li>
           )}
@@ -275,13 +275,13 @@ function FormulaBox({ row, locale }: { row: StatBreakdownRow; locale: Locale }) 
       ) : row.unit === 'count' ? (
         <p className="font-mono leading-relaxed">
           {uiText(locale, '生效词缀条数', 'Active Modifiers', '生效詞綴條數')}
-          <strong className="text-amber-100 tabular-nums"> = {total}</strong>
+          <strong className="text-zinc-100 tabular-nums"> = {total}</strong>
         </p>
       ) : (
         <p className="font-mono leading-relaxed">
           {uiText(locale, '基础', 'Base', '基礎')} {number.format(base)} × (1 + {number.format(incPct)}%) × {number.format(moreMultiplier)}
           {adjusted && <> = {number.format(subtotal)} → {uiText(locale, '最终值', 'Final value', '最終值')}</>}
-          <strong className="text-amber-100 tabular-nums"> = {total}</strong>
+          <strong className="text-zinc-100 tabular-nums"> = {total}</strong>
         </p>
       )}
     </div>
@@ -332,9 +332,9 @@ function sourceSummary(sources: Source[]) {
   ].filter(Boolean).join(' · ');
 }
 
-const segmented = 'flex min-w-0 flex-wrap items-center rounded border border-zinc-800 bg-[#0c0c0f] p-0.5 empty:hidden';
-const segment = 'rounded-sm border border-transparent px-1.5 py-1 text-[11px] leading-tight text-zinc-400 transition hover:text-amber-200 aria-pressed:border-amber-400/50 aria-pressed:bg-amber-500/15 aria-pressed:text-amber-200';
-const ghost = 'inline-flex items-center gap-1 rounded border border-zinc-800 bg-black/35 px-2 py-1 text-[11px] text-zinc-300 transition hover:border-amber-500/40 hover:text-amber-200 aria-pressed:border-amber-400/50 aria-pressed:bg-amber-500/15 aria-pressed:text-amber-200';
+const segmented = 'flex min-w-0 flex-wrap items-center rounded border border-[var(--line)] bg-[var(--field)] p-0.5 empty:hidden';
+const segment = 'rounded-sm border border-transparent px-1.5 py-1 text-[11px] leading-tight text-zinc-400 transition hover:text-zinc-100 aria-pressed:border-[var(--f-over)] aria-pressed:bg-[var(--high)] aria-pressed:text-zinc-100';
+const ghost = 'inline-flex items-center gap-1 rounded border border-[var(--line)] bg-[var(--field)] px-2 py-1 text-[11px] text-zinc-300 transition hover:border-[var(--f-over)] hover:text-zinc-100 aria-pressed:border-[var(--f-over)] aria-pressed:bg-[var(--high)] aria-pressed:text-zinc-100';
 
 type SourceProps = Pick<Props, 'game' | 'locale' | 'sourceContext' | 'focusPassiveNode' | 'setActiveTab'>;
 
@@ -349,18 +349,18 @@ export function SourceItem({ src, locale, game, sourceContext, focusPassiveNode,
     tree: uiText(locale, '查看天赋', 'Tree', '查看天賦'),
   }[target.kind];
   const value = sourceValue(src, locale);
-  const tone = value.startsWith('-') ? 'text-rose-300' : src.type === 'MORE' ? 'text-amber-300' : 'text-zinc-100';
+  const tone = value.startsWith('-') ? 'text-rose-300' : src.type === 'MORE' ? 'text-sky-200' : 'text-zinc-100';
   return (
-    <div data-testid="breakdown-source-item" className="flex min-w-0 items-baseline justify-between gap-2 border-b border-[#4a3e2a]/50 px-2 py-1.5 text-zinc-300 hover:bg-amber-500/5">
+    <div data-testid="breakdown-source-item" className="flex min-w-0 items-baseline justify-between gap-2 border-b border-[var(--line)]/70 px-2 py-1.5 text-zinc-300 hover:bg-[var(--high)]/55">
       {target ? (
         <button
           type="button"
           data-testid={`calcs-source-jump-${nodeId ?? target.kind}`}
           onClick={() => nodeId != null ? focusPassiveNode(nodeId) : setActiveTab(target.kind)}
-          className="min-w-0 flex-1 text-left hover:text-amber-200"
+          className="group min-w-0 flex-1 text-left hover:text-zinc-100"
           title={action ?? undefined}
         >
-          {label}<span className="ml-1 text-[10px] text-amber-400/80" aria-hidden>↗</span>
+          {label}<span className="ml-1 text-[10px] text-[var(--soft)] group-hover:text-zinc-200" aria-hidden>↗</span>
         </button>
       ) : (
         <span className="min-w-0 flex-1">{label}</span>
@@ -431,7 +431,7 @@ function Provenance({ row, grouped, byImpact, ...props }: SourceProps & {
         )}
         {grouped ? (active ? [active] : groups).map(({ id, sources }) => (
           <div key={id}>
-            <h5 className="flex flex-wrap justify-between gap-1 px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-[#d8c194]">
+            <h5 className="flex flex-wrap justify-between gap-1 px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
               <span>{uiText(locale, ...originNames[id])} · {sources.length}</span>
               <span className="font-mono tabular-nums text-zinc-300">{sourceSummary(sources)}</span>
             </h5>
@@ -676,12 +676,12 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
     const open = !collapsed.includes(id);
     const cardId = `calcs-section-card-${id}`;
     return (
-      <section key={id} id={cardId} data-testid={cardId} className="min-w-0 scroll-mt-3 overflow-hidden rounded-md border border-zinc-800/90 bg-[#121114]">
+      <section key={id} id={cardId} data-testid={cardId} className="min-w-0 scroll-mt-3 overflow-hidden rounded-md border border-[var(--line)] bg-[var(--plate)]">
         <h4>
           <button type="button" aria-expanded={open}
-            className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-zinc-800/90 border-l-2 border-l-[#c8a96e]/70 bg-gradient-to-r from-[#1b1814] via-[#151417] to-[#121114] px-2.5 py-2 text-left text-xs font-semibold text-zinc-100 hover:text-amber-200"
+            className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-[var(--line)] bg-[var(--high)]/55 px-2.5 py-2 text-left text-xs font-semibold text-zinc-100 transition hover:bg-[var(--high)] hover:text-white"
             onClick={() => setCollapsed(open ? [...collapsed, id] : collapsed.filter(key => key !== id))}>
-            <ChevronDown size={14} className={open ? '' : '-rotate-90'} aria-hidden />
+            <ChevronDown size={14} className={`text-zinc-400 ${open ? '' : '-rotate-90'}`} aria-hidden />
             {sectionName(locale, id)}
             <span className="ml-auto font-mono text-xs font-semibold tabular-nums text-zinc-200">
               <SectionSummary id={id} stats={stats} locale={locale} />
@@ -696,7 +696,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
               data-testid={`breakdown-row-${row.category ?? 'defence'}`} data-selected={row === selectedRow}
               aria-pressed={row === selectedRow}
               title={name}
-              className="flex min-h-[30px] w-full items-center justify-between gap-1 px-2.5 py-1.5 text-left text-xs text-zinc-300 transition hover:bg-amber-500/5 hover:text-amber-200 data-[selected=true]:bg-amber-500/12 data-[selected=true]:text-amber-100 data-[selected=true]:shadow-[inset_3px_0_0_#f59e0b]"
+              className="flex min-h-[30px] w-full items-center justify-between gap-1 px-2.5 py-1.5 text-left text-xs text-zinc-300 transition hover:bg-[var(--high)]/60 hover:text-zinc-100 data-[selected=true]:bg-[var(--high)] data-[selected=true]:text-zinc-100 data-[selected=true]:shadow-[inset_2px_0_0_var(--accent)]"
               onClick={() => {
                 select(row);
                 if (!window.matchMedia('(min-width: 64rem)').matches) {
@@ -721,13 +721,13 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
   return (
     <>
       <div ref={stickyBar} data-testid="calcs-sticky-nav"
-        className="sticky -top-2 sm:-top-3.5 z-30 -mx-2 sm:-mx-3.5 bg-[#0c0c0f]/95 px-2 pt-2 pb-1.5 sm:px-3.5 sm:pt-2.5 sm:pb-2 backdrop-blur-md [overflow-wrap:anywhere]">
-        <header data-testid="calcs-workbench-header" className="space-y-1.5 rounded-lg border border-[#4a3e2a]/80 bg-gradient-to-b from-[#1a1713] via-[#131215] to-[#0e0e11] px-2.5 py-2 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.55)]">
+        className="sticky -top-2 sm:-top-3.5 z-30 -mx-2 sm:-mx-3.5 bg-[var(--paper)]/95 px-2 pt-2 pb-1.5 sm:px-3.5 sm:pt-2.5 sm:pb-2 backdrop-blur-md [overflow-wrap:anywhere]">
+        <header data-testid="calcs-workbench-header" className="space-y-1.5 rounded-lg border border-[var(--line)] bg-[var(--plate)] px-2.5 py-2 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="flex w-full flex-wrap items-center gap-1 sm:w-auto">
               {jumps.map(([id, title]) => (
                 <button key={id} type="button" aria-current={activeZone === id ? 'location' : undefined}
-                  className="rounded border border-transparent px-1.5 py-0.5 text-[11px] text-zinc-400 hover:border-amber-500/40 hover:text-amber-200 aria-[current=location]:border-amber-400/50 aria-[current=location]:bg-amber-500/15 aria-[current=location]:text-amber-200 disabled:opacity-40 sm:px-2 sm:py-1 sm:text-xs"
+                  className="rounded border border-transparent px-1.5 py-0.5 text-[11px] text-zinc-400 transition hover:border-[var(--f-edge)] hover:text-zinc-100 aria-[current=location]:border-[var(--f-over)] aria-[current=location]:bg-[var(--high)] aria-[current=location]:text-zinc-100 disabled:opacity-40 sm:px-2 sm:py-1 sm:text-xs"
                   disabled={id === 'calcs-mod-coverage' && !hasCoverage} onClick={() => jumpToZone(id)}>
                   {title}
                 </button>
@@ -742,7 +742,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
                   const sectionRows = buckets.get(event.target.value as Section);
                   if (sectionRows?.[0]) reveal(sectionRows[0]);
                 }}
-                className="h-7 min-w-0 flex-1 basis-32 truncate rounded border border-[#4a3e2a] bg-[#0c0c0f] px-2 text-xs font-medium text-amber-100 focus:border-amber-400/60 focus:outline-amber-400/50 lg:hidden"
+                className="h-7 min-w-0 flex-1 basis-32 truncate rounded border border-[var(--f-edge)] bg-[var(--field)] px-2 text-xs font-medium text-zinc-100 focus:border-[var(--f-over)] focus:outline-none lg:hidden"
               >
                 {(Object.keys(groupNames) as (keyof typeof groupNames)[]).map(group => {
                   const items = ids.filter(id => sections[id][0] === group);
@@ -761,7 +761,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
             )}
             <label className="relative min-w-0 flex-1 basis-32 sm:basis-36">
               <Search size={14} className="absolute left-2 top-1.5 text-zinc-500" aria-hidden />
-              <input type="search" data-testid="calcs-search" className="h-7 w-full min-w-0 rounded border border-zinc-800 bg-[#0c0c0f] pl-7 pr-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-400/60 focus:outline-amber-400/50"
+              <input type="search" data-testid="calcs-search" className="h-7 w-full min-w-0 rounded border border-[var(--f-edge)] bg-[var(--field)] pl-7 pr-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-[var(--f-over)] focus:outline-none"
                 aria-label={uiText(locale, '搜索计算明细', 'Search breakdowns', '搜尋計算明細')}
                 placeholder={uiText(locale, '搜索属性或来源', 'Search stats or sources', '搜尋屬性或來源')}
                 value={search} onChange={event => { setSearch(event.target.value); setFilter('all'); setCollapsed([]); }} />
@@ -786,18 +786,18 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
 
       <div ref={sectionsRef} id="calcs-sections" className="grid min-w-0 scroll-mt-24 grid-cols-1 gap-3 lg:grid-cols-12 [overflow-wrap:anywhere]">
         <nav ref={navRef} data-testid="calcs-section-nav" aria-label={jumps[0][1]}
-          className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap rounded-lg border border-[#4a3e2a]/70 bg-gradient-to-b from-[#171512] via-[#121114] to-[#0d0d10] px-2 py-1.5 empty:hidden [scrollbar-width:thin] lg:sticky lg:top-[var(--calcs-sticky-top,4.25rem)] lg:col-span-2 lg:block lg:max-h-[var(--calcs-inspector-max-h,calc(100dvh-10rem))] lg:self-start lg:space-y-1.5 lg:overflow-y-auto lg:whitespace-normal lg:p-1.5">
+          className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap rounded-lg border border-[var(--line)] bg-[var(--plate)] px-2 py-1.5 empty:hidden [scrollbar-width:thin] lg:sticky lg:top-[var(--calcs-sticky-top,4.25rem)] lg:col-span-2 lg:block lg:max-h-[var(--calcs-inspector-max-h,calc(100dvh-10rem))] lg:self-start lg:space-y-1.5 lg:overflow-y-auto lg:whitespace-normal lg:p-1.5">
           {(Object.keys(groupNames) as (keyof typeof groupNames)[]).map((group, groupIndex) => {
             const items = ids.filter(id => sections[id][0] === group);
             if (!items.length) return null;
             return (
-              <div key={group} className={`flex shrink-0 items-center gap-1 lg:block lg:space-y-0.5 ${groupIndex > 0 ? 'border-l border-zinc-800 pl-2 ml-1 lg:ml-0 lg:border-l-0 lg:border-t lg:border-zinc-800/80 lg:pl-0 lg:pt-1.5' : ''}`}>
-                <h3 className="shrink-0 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#d8c194] lg:px-2">
+              <div key={group} className={`flex shrink-0 items-center gap-1 lg:block lg:space-y-0.5 ${groupIndex > 0 ? 'border-l border-[var(--line)] pl-2 ml-1 lg:ml-0 lg:border-l-0 lg:border-t lg:border-[var(--line)] lg:pl-0 lg:pt-1.5' : ''}`}>
+                <h3 className="shrink-0 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 lg:px-2">
                   {uiText(locale, ...groupNames[group])}
                 </h3>
                 {items.map(id => (
                   <button key={id} type="button" data-section-pill={id} aria-pressed={selected === id}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-800 bg-black/35 px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-amber-500/40 hover:text-amber-200 aria-pressed:border-amber-400/50 aria-pressed:bg-amber-500/15 aria-pressed:text-amber-100 lg:flex lg:w-full lg:justify-between lg:rounded lg:border-0 lg:border-l-2 lg:border-transparent lg:bg-transparent lg:px-2 lg:py-1 lg:text-left lg:text-xs lg:hover:bg-amber-500/10 lg:aria-pressed:border-amber-400 lg:aria-pressed:bg-amber-500/15 lg:aria-pressed:font-medium"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--field)] px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-[var(--f-over)] hover:text-zinc-100 aria-pressed:border-[var(--f-over)] aria-pressed:bg-[var(--high)] aria-pressed:text-zinc-100 lg:flex lg:w-full lg:justify-between lg:rounded lg:border-0 lg:border-l-2 lg:border-transparent lg:bg-transparent lg:px-2 lg:py-1 lg:text-left lg:text-xs lg:hover:bg-[var(--high)]/65 lg:aria-pressed:border-[var(--accent)] lg:aria-pressed:bg-[var(--high)] lg:aria-pressed:font-medium"
                     onClick={() => reveal(buckets.get(id)![0]!)}>
                     <span className="lg:truncate">{sectionName(locale, id)}</span>
                     <span className="rounded-full bg-white/5 px-1.5 text-[10px] tabular-nums text-zinc-400 lg:bg-transparent lg:px-0 lg:text-[11px]">{buckets.get(id)!.length}</span>
@@ -828,9 +828,9 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
 
         {selectedRow && selected && (
           <aside ref={inspector} data-testid="calcs-source-inspector"
-            className="min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-[#4a3e2a]/75 bg-gradient-to-b from-[#171512] via-[#121114] to-[#0d0d10] p-3.5 lg:sticky lg:top-[var(--calcs-sticky-top,4.25rem)] lg:col-span-4 lg:max-h-[var(--calcs-inspector-max-h,calc(100dvh-10rem))] lg:self-start lg:overflow-y-auto">
+            className="min-w-0 scroll-mt-24 space-y-2 rounded-lg border border-[var(--line)] bg-[var(--plate)] p-3.5 lg:sticky lg:top-[var(--calcs-sticky-top,4.25rem)] lg:col-span-4 lg:max-h-[var(--calcs-inspector-max-h,calc(100dvh-10rem))] lg:self-start lg:overflow-y-auto">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-              <span className="text-[11px] text-[#d8c194]">
+              <span className="text-[11px] text-zinc-400">
                 {uiText(locale, ...groupNames[sections[selected][0]])} · {sectionName(locale, selected)}
               </span>
               <button type="button" className={`${ghost} lg:hidden`} onClick={() => reveal(selectedRow)}>
@@ -839,7 +839,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
             </div>
             <h3 className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm font-semibold text-zinc-100">
               {localizedLabel(locale, selectedRow)}
-              <span className="font-mono text-2xl font-bold tabular-nums text-amber-100">{totalValue(selectedRow, locale)}</span>
+              <span className="font-mono text-2xl font-bold tabular-nums text-zinc-100">{totalValue(selectedRow, locale)}</span>
             </h3>
             <div className="flex flex-wrap gap-1">
               <button type="button" className={ghost} data-testid="calcs-open-inspector" onClick={() => inspect(selectedRow.label)}>
@@ -858,7 +858,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
             {selectedRow.breakdownTable && <BreakdownTable table={selectedRow.breakdownTable} locale={locale} />}
             <FormulaBox row={selectedRow} locale={locale} />
             {(selectedRow.note || selectedRow.noteZh) && (
-              <p data-testid="breakdown-selected-note" className="border-l-2 border-[#c8a96e]/70 pl-2 text-[11px] leading-relaxed text-zinc-400">
+              <p data-testid="breakdown-selected-note" className="border-l-2 border-[var(--f-over)] pl-2 text-[11px] leading-relaxed text-zinc-400">
                 {stripPoe2ClientKeyMarkup(uiText(locale, selectedRow.noteZh ?? selectedRow.note ?? '',
                   selectedRow.note ?? selectedRow.noteZh ?? '', selectedRow.noteZhTw || undefined))}
               </p>

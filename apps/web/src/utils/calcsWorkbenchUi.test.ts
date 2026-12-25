@@ -104,7 +104,7 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     Object.assign(store.calc.offence, { totalDps: 40, fullDps: 160 });
     const html = renderToStaticMarkup(createElement(CalcsTab));
     expect(html).not.toMatch(/#0b0e14|#111622/i);
-    expect(html).toContain('border-[#5a4a31]/80');
+    expect(html).toContain('border-[var(--line)] bg-[var(--plate)]');
     const selector = html.match(/<select data-testid="calcs-skill-select"[^]*?<\/select>/)?.[0];
     expect(selector).toContain(`value="${active.id}">${game === 'poe1' ? '电弧' : '电球'} ×4`);
     expect(selector).not.toMatch(/value="(supports|disabled|inactive)"/);
@@ -169,7 +169,7 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(cards).not.toContain('xl:columns-2');
     expect(cards).toContain('lg:col-span-6');
     expect(cards).toContain('border-dotted');
-    expect(cards).toContain('data-[selected=true]:bg-amber-500/12');
+    expect(cards).toContain('data-[selected=true]:bg-[var(--high)]');
     expect(cards).toContain('text-zinc-300">Physical Damage Reduction');
     expect(cards).toContain('text-orange-400');
     expect(cards).toContain('text-sky-400');
@@ -195,7 +195,7 @@ describe.each(['poe1', 'poe2'] as const)('Calcs workbench · %s', game => {
     expect(header).not.toContain('<nav data-testid="calcs-section-nav"');
     const nav = html.split('<nav data-testid="calcs-section-nav"')[1]!.split('</nav>')[0]!;
     expect(nav.match(/<h3 /g)).toHaveLength(3);
-    expect(nav).toContain('aria-pressed:border-amber-400/50');
+    expect(nav).toContain('aria-pressed:border-[var(--f-over)]');
     expect(html).toMatch(/<nav [^>]*data-testid="calcs-section-nav"[^>]*lg:sticky[^>]*lg:col-span-2/);
     expect(html).toMatch(/<aside [^>]*lg:col-span-4/);
     for (const id of ids) expect(html).toContain(`data-testid="calcs-section-card-${id}"`);

@@ -57,12 +57,12 @@ const DMG_SEGMENT_COLOR: Record<string, string> = {
   Chaos: 'bg-purple-500',
 };
 
-const metricChip = 'flex min-w-0 items-baseline gap-1.5 rounded border border-zinc-800 bg-black/35 px-2.5 py-1.5 text-zinc-400 transition hover:border-amber-500/40 hover:text-amber-200';
+const metricChip = 'flex min-w-0 items-baseline gap-1.5 rounded border border-[var(--line)] bg-[var(--field)] px-2.5 py-1.5 text-zinc-400 transition hover:border-[var(--f-over)] hover:text-zinc-100';
 const metricValue = 'font-mono font-semibold tabular-nums text-zinc-100';
 
-const card = 'min-w-0 space-y-3 rounded-md border border-zinc-800/90 bg-[#121114] px-3 pb-3';
-const cardHeader = '-mx-3 flex flex-wrap items-center justify-between gap-2 rounded-t-md border-b border-zinc-800/90 border-l-2 border-l-[#c8a96e]/70 bg-gradient-to-r from-[#1b1814] via-[#151417] to-[#121114] px-3 py-2';
-const coverageButton = 'inline-flex items-center gap-1 rounded border border-zinc-800 bg-black/35 px-2 py-1 text-[11px] text-zinc-200 hover:border-amber-500/40 hover:text-amber-200 transition-colors';
+const card = 'min-w-0 space-y-3 rounded-md border border-[var(--line)] bg-[var(--plate)] px-3 pb-3';
+const cardHeader = '-mx-3 flex flex-wrap items-center justify-between gap-2 rounded-t-md border-b border-[var(--line)] bg-[var(--high)]/55 px-3 py-2';
+const coverageButton = 'inline-flex items-center gap-1 rounded border border-[var(--line)] bg-[var(--field)] px-2 py-1 text-[11px] text-zinc-200 hover:border-[var(--f-over)] hover:text-zinc-100 transition-colors';
 
 const DAMAGE_COMPOSITION_ORDER: DamageType[] = [
   'Physical',
@@ -487,16 +487,16 @@ export function CalcsTab() {
   const supports = summary?.itemGrantedSupports?.filter(s => s.applied) ?? [];
 
   return (
-    <div data-calcs-scroll-root="" className="h-full min-w-0 space-y-3 overflow-y-auto bg-[#0c0c0f] p-2 text-zinc-100 sm:p-3.5">
+    <div data-calcs-scroll-root="" className="h-full min-w-0 space-y-3 overflow-y-auto bg-[var(--paper)] p-2 text-zinc-100 sm:p-3.5">
       <h2 className="sr-only">{t(locale, 'calcs.title')}</h2>
-      <div data-testid="calcs-main-skill-damage" className="min-w-0 space-y-2 rounded-lg border border-[#5a4a31]/80 bg-gradient-to-b from-[#1a1714] via-[#121113] to-[#0d0d10] px-3.5 py-2.5 shadow-md text-xs text-zinc-400">
+      <div data-testid="calcs-main-skill-damage" className="min-w-0 space-y-2 rounded-lg border border-[var(--line)] bg-[var(--plate)] px-3.5 py-2.5 shadow-md text-xs text-zinc-400">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <label className="flex min-w-0 max-w-full items-center gap-2">
             <span className="shrink-0">{uiText(locale, '技能', 'Skill')}</span>
             <select data-testid="calcs-skill-select" value={currentSkill?.id ?? ''}
               disabled={!skills.length || !setMainSkillGroup}
               onChange={event => setMainSkillGroup?.(event.target.value)}
-              className="h-7 min-w-0 max-w-56 truncate rounded border border-[#4a3e2a] bg-[#0c0c0f] px-2 text-xs font-semibold text-amber-100 hover:border-amber-500/40 focus:border-amber-400 focus:outline-amber-400/50">
+              className="h-7 min-w-0 max-w-56 truncate rounded border border-[var(--f-edge)] bg-[var(--field)] px-2 text-xs font-semibold text-zinc-100 hover:border-[var(--f-over)] focus:border-[var(--f-over)] focus:outline-none">
               {!currentSkill && (
                 <option value="" disabled>{stripPoe2ClientKeyMarkup(localizeText(offence.mainSkillName, locale))}</option>
               )}
@@ -514,7 +514,7 @@ export function CalcsTab() {
                 ` (+${offence.mainSkillQuality - offence.mainSkillBaseQuality}%)`}
             </span>
           )}
-          <div className="flex h-1.5 min-w-16 flex-1 basis-20 overflow-hidden rounded-sm bg-[#0c0c0f]">
+          <div className="flex h-1.5 min-w-16 flex-1 basis-20 overflow-hidden rounded-sm bg-[var(--field)]">
             {damageComposition.segments.map(segment => (
               <span key={segment.type} className={DMG_SEGMENT_COLOR[segment.type]}
                 style={{ width: `${segment.pct}%` }}
@@ -523,15 +523,15 @@ export function CalcsTab() {
           </div>
           <span className="flex items-baseline gap-1.5">
             {uiText(locale, '总 DPS', 'Total DPS', '總 DPS')}
-            <strong className="font-mono text-lg font-bold tabular-nums text-amber-100">{Math.round(offence.totalDps).toLocaleString()}</strong>
+            <strong className="font-mono text-lg font-bold tabular-nums text-zinc-100">{Math.round(offence.totalDps).toLocaleString()}</strong>
           </span>
           {(offence.fullDps ?? 0) > offence.totalDps && (
-            <span className="rounded-full border border-amber-500/30 bg-amber-500/12 text-amber-200 px-2 py-1">
+            <span className="rounded-full border border-[var(--f-edge)] bg-[var(--high)] text-zinc-200 px-2 py-1">
               {uiText(locale, '全技能 DPS', 'Full DPS', '全技能 DPS')}{' '}
-              <strong className="font-mono tabular-nums">{Math.round(offence.fullDps!).toLocaleString()}</strong>
+              <strong className="font-mono tabular-nums text-zinc-100">{Math.round(offence.fullDps!).toLocaleString()}</strong>
             </span>
           )}
-          <button type="button" className="ml-auto inline-flex items-center gap-1 py-1 hover:text-amber-200"
+          <button type="button" className="ml-auto inline-flex items-center gap-1 py-1 hover:text-zinc-100"
             aria-expanded={showDamage} aria-controls="calcs-damage-details" onClick={() => setShowDamage(!showDamage)}>
             {showDamage ? uiText(locale, '收起伤害构成', 'Hide Details', '收起傷害構成')
               : uiText(locale, '展开伤害构成', 'Skill Details', '展開傷害構成')}
@@ -652,9 +652,9 @@ export function CalcsTab() {
       />
 
       <div id="calcs-survive-lab" className="min-w-0 scroll-mt-3 space-y-3">
-        <header className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#4a3e2a]/70 bg-gradient-to-b from-[#1a1713] via-[#131215] to-[#0e0e11] px-3 py-2">
+        <header className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--plate)] px-3 py-2">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-zinc-100">
-            <ShieldCheck className="size-4 text-[#d8c194]" />
+            <ShieldCheck className="size-4 text-sky-300" />
             {uiText(locale, '防御与生存', 'Defence & Survival', '防禦與生存')}
           </h3>
           {(defence.energyShield > 0 || defence.esRegen !== 0 || (defence.esRecharge ?? 0) > 0) && (
@@ -664,7 +664,7 @@ export function CalcsTab() {
                 { label: uiText(locale, '护盾充能速率', 'ES Recharge', '護盾充能速率'), metric: 'ES Recharge Rate', value: defence.esRecharge ?? 0, delay: defence.esRechargeDelay },
                 { label: uiText(locale, '护盾偷取速率', 'ES Leech Rate', '護盾偷取速率'), metric: 'ES Leech Rate', value: defence.esLeechRate ?? 0 },
               ].map(({ label, metric, value, delay }) => (
-                <button key={metric} type="button" className="min-w-0 rounded border border-zinc-800 bg-black/35 px-2 py-1.5 text-left text-zinc-100 hover:border-amber-500/40 hover:text-amber-200" onClick={() => { jumpToBreakdownRow(l => l === metric); inspect(metric); }}>
+                <button key={metric} type="button" className="min-w-0 rounded border border-[var(--line)] bg-[var(--field)] px-2 py-1.5 text-left text-zinc-100 hover:border-[var(--f-over)] hover:text-white" onClick={() => { jumpToBreakdownRow(l => l === metric); inspect(metric); }}>
                   <span className="block truncate text-zinc-400">{label}</span>
                   <span className="font-mono break-words">{value > 0 ? '+' : ''}{value.toLocaleString()} /s{delay !== undefined ? ` (${delay}s)` : ''}</span>
                 </button>
@@ -698,14 +698,14 @@ export function CalcsTab() {
               '等級與主技能寶石成長曲線（收益預測）',
             )}
           </h3>
-          <div className="flex flex-wrap items-center gap-1 rounded bg-[#0c0c0f] p-0.5 border border-zinc-800 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1 rounded bg-[var(--field)] p-0.5 border border-[var(--line)] text-[11px]">
             <button
               type="button"
               onClick={() => setCurveMode('gem')}
               className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
                 curveMode === 'gem'
-                  ? 'border border-amber-400/50 bg-amber-500/15 text-amber-200'
-                  : 'text-zinc-400 hover:text-amber-200'
+                  ? 'border border-[var(--f-over)] bg-[var(--high)] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
               {uiText(locale, '主技能宝石 Lv.18–30', 'Main Gem Lv.18–30')}
@@ -715,8 +715,8 @@ export function CalcsTab() {
               onClick={() => setCurveMode('char')}
               className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
                 curveMode === 'char'
-                  ? 'border border-amber-400/50 bg-amber-500/15 text-amber-200'
-                  : 'text-zinc-400 hover:text-amber-200'
+                  ? 'border border-[var(--f-over)] bg-[var(--high)] text-zinc-100'
+                  : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
               {uiText(locale, '角色等级 Lv.60–100', 'Character Lv.60–100')}
@@ -741,14 +741,14 @@ export function CalcsTab() {
                 key={row.key}
                 className={`grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 rounded px-2.5 py-1.5 text-xs font-mono sm:grid-cols-12 ${
                   row.isCurrent
-                    ? 'border border-amber-400/50 bg-amber-500/15'
-                    : 'bg-[#0c0c0f] border border-zinc-800/80'
+                    ? 'border border-[var(--f-over)] bg-[var(--high)]'
+                    : 'bg-[var(--field)] border border-[var(--line)]'
                 }`}
               >
                 <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2 font-semibold text-zinc-200">
                   <span>{row.displayLabel}</span>
                   {row.isCurrent && (
-                    <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/15 text-amber-200">
+                    <span className="text-[9px] px-1 py-0.5 rounded border border-[var(--f-edge)] bg-[var(--plate)] text-zinc-200">
                       {uiText(locale, '当前', 'NOW', '目前')}
                     </span>
                   )}
@@ -758,9 +758,9 @@ export function CalcsTab() {
                     <div
                       className={`h-full rounded-full transition-all ${
                         useEhpBar
-                          ? 'bg-gradient-to-r from-[#805f35] to-[#d8c194]'
+                          ? 'bg-gradient-to-r from-sky-600 to-sky-400'
                           : row.isCurrent
-                          ? 'bg-gradient-to-r from-amber-600 to-amber-300'
+                          ? 'bg-gradient-to-r from-sky-500 to-sky-300'
                           : 'bg-gradient-to-r from-zinc-600 to-zinc-400'
                       }`}
                       style={{ width: `${barWidth}%` }}
@@ -776,7 +776,7 @@ export function CalcsTab() {
                       ? Math.abs(row.ehpPct) < 0.05
                         ? 'text-zinc-500'
                         : row.ehpPct > 0
-                          ? 'text-[#d8c194]'
+                          ? 'text-sky-300'
                           : 'text-rose-400'
                       : Math.abs(row.dpsPct) < 0.05
                       ? 'text-zinc-500'
@@ -797,7 +797,7 @@ export function CalcsTab() {
                     </>
                   )}
                 </div>
-                <div className="sm:col-span-2 text-right text-[10px] sm:text-[11px] text-[#d8c194]">
+                <div className="sm:col-span-2 text-right text-[10px] sm:text-[11px] text-zinc-300">
                   {curveMode === 'char' ? (
                     <span className="text-zinc-400">
                       {uiText(locale, '生命', 'Life', '生命')} {row.life.toLocaleString()} ·{' '}
@@ -819,7 +819,7 @@ export function CalcsTab() {
       <div data-testid="calcs-scenarios" className={card}>
         <div className={cardHeader}>
           <h3 className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
-            <Zap className="w-4 h-4 text-amber-400" />
+            <Zap className="w-4 h-4 text-sky-300" />
             {uiText(
               locale,
               '快速情景与假设收益模拟',
@@ -835,7 +835,7 @@ export function CalcsTab() {
           {scenarioRows.map((row) => (
             <div
               key={row.id}
-              className="rounded bg-[#0c0c0f] border border-zinc-800 px-3 py-2 flex flex-col justify-between gap-1.5"
+              className="rounded bg-[var(--field)] border border-[var(--line)] px-3 py-2 flex flex-col justify-between gap-1.5"
             >
               <div className="text-xs text-zinc-200 font-medium">{row.label}</div>
               <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
@@ -859,7 +859,7 @@ export function CalcsTab() {
                     Math.abs(row.ehpPct) < 0.05
                       ? 'text-zinc-500'
                       : row.ehpPct > 0
-                        ? 'text-[#d8c194] font-semibold'
+                        ? 'text-sky-300 font-semibold'
                         : 'text-rose-400 font-semibold'
                   }
                 >
@@ -1079,8 +1079,8 @@ export function CalcsTab() {
                     onClick={() => setUnparsedFilter('all')}
                     className={`rounded px-2 py-0.5 text-[11px] border transition-colors ${
                       activeFilter === 'all'
-                        ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 font-semibold'
-                        : 'bg-[#0c0c0f] border-zinc-800 hover:border-amber-500/40 text-zinc-400 hover:text-amber-200'
+                        ? 'border-[var(--f-over)] bg-[var(--high)] text-zinc-100 font-semibold'
+                        : 'bg-[var(--field)] border-[var(--line)] hover:border-[var(--f-over)] text-zinc-400 hover:text-zinc-100'
                     }`}
                   >
                     {uiText(locale, '全部', 'All')} ({cov.unparsedMods.length})
@@ -1096,8 +1096,8 @@ export function CalcsTab() {
                           onClick={() => setUnparsedFilter(cat)}
                           className={`rounded px-2 py-0.5 text-[11px] border transition-colors ${
                             activeFilter === cat
-                              ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 font-semibold'
-                              : 'bg-[#0c0c0f] border-zinc-800 hover:border-amber-500/40 text-zinc-400 hover:text-amber-200'
+                              ? 'border-[var(--f-over)] bg-[var(--high)] text-zinc-100 font-semibold'
+                              : 'bg-[var(--field)] border-[var(--line)] hover:border-[var(--f-over)] text-zinc-400 hover:text-zinc-100'
                           }`}
                         >
                           {categoryLabel(cat)} ({count})
@@ -1111,7 +1111,7 @@ export function CalcsTab() {
                   {visibleUnparsed.map((entry, idx) => (
                     <div
                       key={`${entry.category}-${entry.source}-${idx}`}
-                      className="rounded bg-[#0c0c0f] border border-zinc-800 px-2.5 py-1.5 text-xs flex flex-col sm:flex-row sm:items-start gap-1.5"
+                      className="rounded bg-[var(--field)] border border-[var(--line)] px-2.5 py-1.5 text-xs flex flex-col sm:flex-row sm:items-start gap-1.5"
                     >
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span
@@ -1144,7 +1144,7 @@ export function CalcsTab() {
         );
       })()}
 
-      <button type="button" className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-[#121114] px-3 py-2 text-xs hover:border-amber-500/40 hover:text-amber-200" onClick={() => setActiveTab('compare')}><GitCompare size={16} />{uiText(locale, '打开只读参考对比', 'Open reference comparison', '開啟唯讀參考對比')}</button>
+      <button type="button" className="inline-flex items-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--plate)] px-3 py-2 text-xs text-zinc-200 hover:border-[var(--f-over)] hover:text-white" onClick={() => setActiveTab('compare')}><GitCompare size={16} />{uiText(locale, '打开只读参考对比', 'Open reference comparison', '開啟唯讀參考對比')}</button>
     </div>
   );
 }
