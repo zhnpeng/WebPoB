@@ -97,7 +97,7 @@ describe('item effects sharing a support name (#3039)', () => {
     }
   });
 
-  it.each(['Level', '等级', '等級'])('matches Crater by %s before slot and consumes each hammer once', name => {
+  it.each(['Level', '等级', '等級'])('matches unassigned Crater by %s and consumes each hammer once', name => {
     const gear = [hammer('Crater', 'Weapon', 16), hammer('Crater')];
     const linked: GggRawItem = { ...active('Crater'), properties: [{ name, values: [['18']] }] };
     for (const skills of [[linked], [linked, { typeLine: 'Crater' }, linked]]) {
@@ -118,16 +118,106 @@ describe('item effects sharing a support name (#3039)', () => {
     }
   });
 
-  it('does not attach supports across different effect IDs sharing the same grant line', () => {
+  const crater = (level?: number, inventoryId?: string, linked = false): GggRawItem => ({
+    typeLine: 'Crater', inventoryId,
+    properties: level ? [{ name: 'Level', values: [[String(level)]] }] : [],
+    socketedItems: linked ? [{ baseType: 'Execute III', support: true }] : [],
+  });
+  const main = hammer('Crater', 'Weapon', 16);
+  const swap = hammer('Crater');
+  const equalMain = hammer('Crater', 'Weapon');
+  const offhand = hammer('Crater', 'Offhand');
+  const linkedMain = crater(16, 'Weapon', true);
+  const expectedMain = [['Weapon 1', 16, 2], ['Weapon 1 Swap', 18, 1]];
+  const expectedHands = [['Weapon 1', 18, 2], ['Weapon 2', 18, 1]];
+  it.each([
+    ['bare before slotted', [main, swap], [crater(), linkedMain], expectedMain],
+    ['slotted before bare', [main, swap], [linkedMain, crater()], expectedMain],
+    ['bare before leveled', [swap, main], [crater(), crater(16, undefined, true)], expectedMain],
+    ['leveled before bare', [main, swap], [crater(16, undefined, true), crater()], expectedMain],
+    ['explicit swap', [equalMain, swap], [crater(18, 'Weapon2', true)], [['Weapon 1', 18, 1], ['Weapon 1 Swap', 18, 2]]],
+    ['offhand first', [offhand, equalMain], [crater(18, 'Weapon', true)], expectedHands],
+    ['main hand first', [equalMain, offhand], [crater(18, 'Weapon', true)], expectedHands],
+    ['unassigned links', [offhand, equalMain], [crater(), crater(undefined, undefined, true)], expectedHands],
+    ['slot before level', [main, swap], [crater(16), crater(18, 'Weapon', true)], expectedMain],
+    ['unmatched level', [main, swap], [crater(16), crater(17, undefined, true)], [['Weapon 1', 16, 1], ['Weapon 1 Swap', 18, 2]]],
+  ] as const)('reserves Crater grants across the entire list and preserves levels through XML (%s)', (_, gear, requests, expected) => {
+    const { build, skippedGems } = profile([...requests], [...gear]);
+    expect(skippedGems).toEqual([]);
+    for (const set of [1, 2] as const) {
+      build.activeWeaponSet = set;
+      for (const current of [build, roundTrip(build)]) {
+        expect(current.activeWeaponSet).toBe(set);
+        expect(current.skills.map(g => [g.slot, g.gems[0]!.level, g.gems.length])).toEqual(expected);
+        for (const group of current.skills) {
+          expect(group.weaponSets).toEqual([group.slot!.endsWith(' Swap') ? 2 : 1]);
+          expect(group.gems[0]!.level).toBe(current.items[current.equipped[group.slot!]!]!.grantedSkills![0]!.level);
+          if (group.gems.length > 1) expect(group.gems[1]!.gemId).toBe('poe2_executesupportthree');
+        }
+      }
+    }
+  });
+
+  it('orders all three sets by hand before other slots and respects explicit offhand links', () => {
+    const gear = ['Ring2', 'Offhand3', 'Weapon2', 'Offhand', 'Ring', 'Weapon3', 'Offhand2', 'Weapon']
+      .map(slot => hammer('Crater', slot));
+    const { build } = profile([crater(18, 'Offhand2', true), crater(18, 'Offhand3', true)], gear);
+    expect(build.skills.map(g => [g.slot, g.gems.length])).toEqual([
+      ['Weapon 1', 1], ['Weapon 2', 1], ['Weapon 1 Swap', 1], ['Weapon 2 Swap', 2],
+      ['Weapon 1 Set 3', 1], ['Weapon 2 Set 3', 2], ['Ring 1', 1], ['Ring 2', 1],
+    ]);
+  });
+
+  it('prefers the matching level among multiple grants on one hand without duplicating its implicit', () => {
+    const gear = [{
+      ...main, implicitMods: ['Grants Skill: Level 16 Crater'],
+      grantedSkills: [{ name: 'Crater', level: 16 }, { name: 'Crater', level: 18 }],
+    }];
+    const { build } = profile([crater(undefined, 'Weapon'), crater(18, 'Weapon', true)], gear);
+    for (const current of [build, roundTrip(build)]) {
+      expect(current.skills.map(g => [g.slot, g.gems[0]!.level, g.gems.length])).toEqual([
+        ['Weapon 1', 16, 1], ['Weapon 1', 18, 2],
+      ]);
+      expect(current.items[current.equipped['Weapon 1']!]!.grantedSkills?.map(g => g.level)).toEqual([16, 18]);
+    }
+  });
+
+  it('does not attach supports across different effect IDs sharing the same grant line, including through XML', () => {
     const ids = ['TriggeredCraterFromEnduranceChargePlayer', 'OtherCraterPlayer'];
     const gear = ids.map((skillId, index) => ({
       ...hammer('Crater', index ? 'Weapon2' : 'Weapon'),
       implicitMods: ['Grants Skill: Level 18 Crater'],
       grantedSkills: [{ name: 'Crater', level: 18, skillId }],
     }));
-    const { build, skippedGems } = profile([active('Crater')], gear);
-    expect(skippedGems).toMatchObject([{ name: 'Crater', skippedSupportCount: 2, itemGrantIssue: 'ambiguous' }]);
-    expect(build.skills.map(group => group.gems.map(gem => gem.skillIdAttr))).toEqual(ids.map(id => [id]));
+    const { build, skippedGems } = profile([crater(undefined, undefined, true)], gear);
+    expect(skippedGems).toMatchObject([{ name: 'Crater', skippedSupportCount: 1, itemGrantIssue: 'ambiguous' }]);
+    const xml = buildToPobXml(build);
+    // A source-only Skill must also recover its effect from the granting Item.
+    const rediscovered = xmlToBuild(xml.replace(/<Gem [^>]*\/>/g, ''));
+    for (const current of [build, xmlToBuild(xml), rediscovered, roundTrip(rediscovered)]) {
+      expect(current.skills).toHaveLength(2);
+      for (const [index, slot] of (['Weapon 1', 'Weapon 1 Swap'] as const).entries()) {
+        const id = ids[index]!;
+        const group = current.skills[index]!;
+        expect(group.slot).toBe(slot);
+        expect(group.gems).toMatchObject([{ gemId: id, skillIdAttr: id, nameSpec: 'Crater', fromItem: true, level: 18 }]);
+        expect(data.getGemById('poe2', group.gems[0]!.gemId)?.category).not.toBe('support');
+        expect(current.items[current.equipped[slot]!]!.grantedSkills).toEqual([{ name: 'Crater', level: 18, skillId: id }]);
+      }
+    }
+  });
+
+  it('keeps unknown active IDs separate from a same-name linked support without custom XML metadata', () => {
+    const { build } = profile([crater()], [main]);
+    const xml = buildToPobXml(build).replace('TriggeredCraterFromEnduranceChargePlayer', 'OtherCraterPlayer')
+      .replace('</Skill>', '<Gem nameSpec="Crater" skillId="SupportCraterPlayer" /></Skill>');
+    const standalone = xml.replace(/ source="[^"]+"| fromItem="true"/g, '');
+    for (const input of [xml, xml.replace(' fromItem="true"', ''), standalone, standalone.replace('<Gem ', '<Gem gemId="Unknown" ')]) {
+      expect(xmlToBuild(input).skills[0]!.gems).toMatchObject([
+        { gemId: 'OtherCraterPlayer', skillIdAttr: 'OtherCraterPlayer' },
+        { gemId: 'poe2_cratersupport', skillIdAttr: 'SupportCraterPlayer' },
+      ]);
+    }
   });
 
   it('accepts a grant with only an effect ID and uses explicit identities for name collisions', () => {

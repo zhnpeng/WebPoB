@@ -11,7 +11,7 @@ import type {
 } from '@webpob/core';
 import { getBaseItemStats, resolvePoe2RuneNameToEn } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
-import { identifyItemGrant } from './poe2/itemSkillEffects.js';
+import { identifyItemGrant, itemGrantKey } from './poe2/itemSkillEffects.js';
 import { canonicalizePoe2Catalyst, convertsPoe2AugmentSockets, inferPoe2AugmentSockets, parseItemText, poe2BaseHeader } from './itemParser.js';
 import { parseModLineRangeTag } from './pobXmlHelpers.js';
 
@@ -322,10 +322,12 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
   // Collect grantedSkills from explicit `spec.grantedSkills` + any `Grants Skill:` mod lines.
   const grantedSkills: ItemGrantedSkillRef[] = [];
   const seenGrantKeys = new Set<string>();
+  const grantKey = (gs: ItemGrantedSkillRef) => spec.game === 'poe2'
+    ? itemGrantKey(gs.name, gs.level) : gs.name.trim().toLowerCase();
   const registerGrant = (raw: ItemGrantedSkillRef) => {
     const gs = spec.game === 'poe2' ? identifyItemGrant(raw) : raw;
-    const key = gs.name.trim().toLowerCase();
-    if (!key || seenGrantKeys.has(key)) return;
+    const key = grantKey(gs);
+    if (!gs.name.trim() || seenGrantKeys.has(key)) return;
     seenGrantKeys.add(key);
     grantedSkills.push({
       name: gs.name.trim(),
@@ -342,7 +344,7 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
   for (const gs of spec.grantedSkills ?? []) {
     const cleanName = gs.name.trim();
     if (!cleanName) continue;
-    const key = cleanName.toLowerCase();
+    const key = grantKey(gs);
     if (!seenGrantKeys.has(key)) {
       const level = Math.max(1, Math.min(40, Math.trunc(gs.level) || 20));
       const grantLine = `Grants Skill: Level ${level} ${cleanName}`;
@@ -353,7 +355,7 @@ function prepareCanonicalItem(spec: CanonicalItemSpec): PreparedItemData {
     }
     // Structured character grants can disambiguate an otherwise identical implicit line.
     if (spec.game === 'poe2' && gs.skillId && seenGrantKeys.has(key)) {
-      const existing = grantedSkills.find(grant => grant.name.toLowerCase() === key);
+      const existing = grantedSkills.find(grant => grantKey(grant) === key);
       if (existing) existing.skillId = gs.skillId;
     } else {
       registerGrant(gs);

@@ -60,8 +60,8 @@ describe('PoE 2 ascendancy skill controls (#2983, #3036)', () => {
 
   it.each([
     ['en', 'Are you Unbound? (Unbound Avatar)', 'Poisons Converted (Acidic Concoction)'],
-    ['zh-CN', '无缚化身生效（无缚状态）', '酸蚀药剂转化的中毒层数'],
-    ['zh-TW', '無縛化身生效（無縛狀態）', '酸性調合轉化的中毒層數'],
+    ['zh-CN', '不羁化身生效（无缚状态）', '酸性灵药转化的中毒层数'],
+    ['zh-TW', '無縛化身生效（無縛狀態）', '酸性靈藥轉化的中毒層數'],
   ] as const)('shows passive grants in %s and writes typed raw inputs', (locale, unbound, poisons) => {
     const build = createEmptyBuild('poe2');
     build.tree.allocatedNodeIds.push(64031, 57141);
@@ -84,6 +84,67 @@ describe('PoE 2 ascendancy skill controls (#2983, #3036)', () => {
     expect(apply('Unbound', { checked: true })).toBe(true);
     expect(apply('multiplierPoisonsConverted', { value: '4.7' })).toBe(4);
     expect(apply('multiplierPoisonsConverted', { value: '-1' })).toBe(0);
+  });
+
+  it.each([
+    ['Unbound', '无缚化身'],
+    ['multiplierPoisonsConverted', '酸蚀药剂'],
+    ['multiplierPoisonsConverted', '酸性調合'],
+  ] as const)('still finds %s with the former label %s', (id, searchQuery) => {
+    const result = analyzeConfigRelevance(createEmptyBuild('poe2'), null, { searchQuery, relevantOnly: false });
+    expect(result.byId[id]?.visible).toBe(true);
+  });
+
+  it('matches both Chinese 0.9.78 notes and Config controls to the shipped PoE 2 names', () => {
+    const read = (path: string) => JSON.parse(readFileSync(new URL('../../' + path, import.meta.url), 'utf8'));
+    const data = (name: string) => read('public/data/poe2-' + name + '.json');
+    const { notes } = read('changelog.json').find((entry: { version: string }) => entry.version === '0.9.78');
+    const tw = data('i18n-zh-TW');
+    const cnText = notes['zh-CN'].join('\n');
+    const twText = notes['zh-TW'].join('\n');
+    const checkTerm = (cn: string, traditional: string) => {
+      expect(cnText).toContain('「' + cn + '」');
+      expect(twText).toContain('「' + traditional + '」');
+    };
+    const tree = data('tree-1_0').nodes;
+    const node = (id: number) => tree.find((n: { id: number }) => n.id === id);
+    for (const id of [16433, 42959, 56349, 16498]) checkTerm(node(id).zh, tw.treeOverlays['1_0'].nodes[id]);
+    for (const id of [12795, 57253]) {
+      const child = node(16433).ve.find((n: { id: number }) => n.id === id);
+      checkTerm(child.zh, child.tw);
+    }
+    const classes = data('classes').classes;
+    const cnClass = (id: string) => classes.find((c: { id: string }) => c.id === id).name.zh;
+    expect(cnText).toContain(cnClass('Warrior') + '或' + cnClass('Sorceress') + '起点');
+    expect(twText).toContain(tw.classes.Warrior + '或' + tw.classes.Sorceress + '起點');
+    expect(cnText + twText).not.toContain('女巫');
+
+    const { byId } = analyzeConfigRelevance(createEmptyBuild('poe2'));
+    const gems = data('gems').gems;
+    for (const name of ['Unbound Avatar', 'Acidic Concoction', 'Explosive Concoction', 'Bleeding Concoction',
+      'Archmage', 'Living Lightning I', 'Living Lightning II', 'Swift Affliction I', 'Swift Affliction II',
+      'Eviscerate', 'Worldcutter', 'Batwing Brume', 'Voltaic Barrier', 'Despair', 'Radiance',
+      'Shadow Illusion', "Queen's Procession", 'Molten Crash', 'Volcanic Fissure', 'Starborn Onslaught', 'Streamlined Rounds']) {
+      const gem = gems.find((g: { en: string }) => g.en === name);
+      checkTerm(gem.zh, tw.gems[gem.id]);
+      if (name === 'Unbound Avatar' || name === 'Acidic Concoction') {
+        const control = byId[name === 'Unbound Avatar' ? 'Unbound' : 'multiplierPoisonsConverted']!;
+        expect(control.labelZhCn).toContain(gem.zh);
+        expect(control.labelZhTw).toContain(tw.gems[gem.id]);
+      }
+      if (name === 'Living Lightning I') {
+        // Living Bolt is a secondary effect named in the support description.
+        expect(gem.descZh).toContain('活体电光');
+        expect(gem.descZhTw).toContain('活體電光');
+        checkTerm('活体电光', '活體電光');
+      }
+    }
+    const uniques = data('uniques').uniques;
+    for (const name of ['Darkness Enthroned', 'Radiant Grief', 'Blackflame', "Ngamahu's Chosen",
+      "Coward's Legacy", "Winter's Bite", 'Cradle of Blood']) {
+      const unique = uniques.find((u: { en: string }) => u.en === name);
+      checkTerm(unique.zh, tw.uniques[name]);
+    }
   });
 });
 
