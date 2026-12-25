@@ -2153,11 +2153,11 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     },
   },
   {
-    zhPattern: /^(?:纪念|[缅緬]怀|追忆)\s*(\d+)\s*(?:件|个|项)(沃拉娜|弗拉娜|梅德韦德|梅德维德|梅德伟德|欧罗什|奥尔罗斯|奥罗斯|乌特雷德|尤特雷德)(?:世系|血脉|家族)值得(?:传唱|歌[颂頌]|铭记)的事[迹蹟](\s+范围[内中]的天赋被卡古(?:兰|尔|爾)(?:抑制|征服))?[。.]?$/,
+    zhPattern: /^(?:纪念|[缅緬]怀|追忆)\s*(\d+)\s*(?:件|个|项)(沃拉娜|弗拉娜|梅德韦德|梅德维德|梅德伟德?|欧罗什|奥尔罗斯|奥罗斯|乌特雷德|尤特雷德)(?:世系|血脉|家族)值得(?:传唱|歌[颂頌]|铭记)的事[迹蹟](\s+范围[内中]的天赋被卡古(?:兰|尔|爾)(?:抑制|征服))?[。.]?$/,
     toEn: (_, n, rawName, conq) => {
       const map: Record<string, string> = {
         沃拉娜: 'Vorana', 弗拉娜: 'Vorana',
-        梅德韦德: 'Medved', 梅德维德: 'Medved', 梅德伟德: 'Medved',
+        梅德韦德: 'Medved', 梅德维德: 'Medved', 梅德伟德: 'Medved', 梅德伟: 'Medved',
         欧罗什: 'Olroth', 奥尔罗斯: 'Olroth', 奥罗斯: 'Olroth',
         乌特雷德: 'Uhtred', 尤特雷德: 'Uhtred',
       };
@@ -5735,7 +5735,8 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   }
   const sinister = zh.match(/^配置\s*(\d+)\s*个(?:恶劣|邪恶)之?珠宝插槽$/);
   if (sinister) return `Allocates ${sinister[1]} Sinister Jewel sockets`;
-  if (/^范围内的天赋被卡古(?:兰|尔)征服$/.test(zh)) return 'Passives in radius are Conquered by the Kalguur';
+  if (game === 'poe2' && zh === '范围内的天赋被深渊抑制') return 'Passives in radius are Conquered by the Abyssals';
+  if (/^范围内的天赋被卡古(?:兰|尔)(?:征服|抑制)$/.test(zh)) return 'Passives in radius are Conquered by the Kalguur';
   const grant = zh.match(/^范围内的?(核心|显赫|显著|显着|小型?)天赋(?:技能)?(?:还会赋予|还会使|同时提供|同时赋予|還提供|还提供|也会赋予|也会使|还会提供)[：:]?\s*(.+)$/);
   if (grant) return `${grant[1]!.startsWith('小') ? 'Small' : 'Notable'} Passive Skills in Radius also grant ${normalizeStatLineToEn(grant[2]!, 'poe2')}`;
   const effect =
@@ -6374,7 +6375,10 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
 
   // Normalize Traditional Chinese (International TW) modifiers to Simplified Chinese
   // so both CN and TW client lines reuse the full rule table seamlessly.
-  const normalized = toSimplifiedZh(cleaned);
+  const simplified = toSimplifiedZh(cleaned);
+  const normalized = game === 'poe2'
+    ? simplified.replace(/^((?:你)?每有\s*\d+\s*)点贡品/, '$1个贡品').replace(/^•\s*/, '')
+    : simplified;
   if (game === 'poe2') {
     // Older passive descriptions used per-use wording for this 20-second condition.
     const gloryRage = normalized.match(/^过去\s*20\s*秒内(?:每使用一次|若你使用了|如果你使用过)需要荣耀的技能时?[，,]\s*怒火上限\s*\+(\d+)$/);
@@ -6543,7 +6547,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
           : 'Small ';
     return wrapBonded(`Conquered ${scope}Passive Skills also grant ${normalizeStatLineToEn(mConqueredGrant[2]!.trim(), game)}`);
   }
-  const mPerTributeLead = normalized.match(/^每(?:有)?\s*(\d+)\s*点?(?:贡品|贡礼)[，,\s]*(?:使)?(.+)$/);
+  const mPerTributeLead = normalized.match(/^每(?:有)?\s*(\d+)\s*[点个]?(?:贡品|贡礼)[，,\s]*(?:使)?(.+)$/);
   if (mPerTributeLead) {
     return wrapBonded(`${normalizeStatLineToEn(mPerTributeLead[2]!.trim(), game)} per ${mPerTributeLead[1]} Tribute`);
   }

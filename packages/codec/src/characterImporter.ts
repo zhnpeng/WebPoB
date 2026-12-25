@@ -24,6 +24,7 @@ import {
   getCraftModsForGame,
   getGemsForGame,
   getTreeForGame,
+  getTimelessJewelData,
   inferPassiveVariantEffects,
   lookupUniqueNameEnFromZh,
   promoteExplicitPassiveVariantNodes,
@@ -1511,18 +1512,20 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       .map(([node, effect]) => `{${node},${effect}}`).join(','), tree)
     : {};
 
+  const nodeOverrides: NonNullable<Build['tree']['nodeOverrides']> = {};
   const attributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
   for (const [rawNodeId, override] of Object.entries(passives?.skill_overrides ?? {})) {
     if (!/^\d+$/.test(rawNodeId) || !override) continue;
     const nodeId = resolveCanonicalPassiveNodeId(tree, Number(rawNodeId));
     const node = tree.nodes[nodeId];
     const rawStats = (override.stats ?? []).filter((line): line is string => typeof line === 'string');
+    const displayName = cleanGggName(override.name);
     const stats = node?.isQuestReward
       ? questOverrideExplicitStats(override)
       : rawStats.map(line => normalizeStatLineToPoe2En(line, { target: 'import' }));
     const matched = matchPassiveVariantEffect(node?.variantEffects, {
       id: override.id,
-      name: cleanGggName(override.name),
+      name: displayName,
       grantedSkill: override.grantedSkill,
       statLists: [rawStats, stats],
       ...(node?.isQuestReward && stats.length === 0 ? { fallbackStatLists: [questOverrideFallbackStats(override)] } : {}),
@@ -1530,17 +1533,30 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     if (matched) {
       masteryEffects[nodeId] = String(matched.id);
     }
-    if (node?.isQuestReward) continue;
-    for (const [attribute, field, stat] of [
-      ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
-      ['int', 'grantedIntelligence', 'Intelligence'],
-    ] as const) {
-      if ((override[field] ?? 0) > 0 || String(override.id ?? '').toLowerCase().includes(`generic_attribute_${stat.toLowerCase()}`) ||
-          stats.some(line => new RegExp(`^\\+\\d+ to ${stat}$`, 'i').test(line))) {
-        attributeOverrides[nodeId] = attribute;
-        break;
+    if (node?.isQuestReward || (game === 'poe2' && matched)) continue;
+
+    // A conquered notable can grant an attribute alongside other stats. Only
+    // plain travel choices belong in attributeOverrides.
+    const lines = game === 'poe2' ? stats.flatMap(splitCleanModLines).map(cleanGggName).filter(Boolean) : stats;
+    if (game !== 'poe2' || (lines.length <= 1 && node?.kind !== 'notable' && node?.kind !== 'keystone')) {
+      for (const [attribute, field, stat] of [
+        ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
+        ['int', 'grantedIntelligence', 'Intelligence'],
+      ] as const) {
+        if ((override[field] ?? 0) > 0 || String(override.id ?? '').toLowerCase().includes(`generic_attribute_${stat.toLowerCase()}`) ||
+            lines.some(line => new RegExp(`^\\+\\d+ to ${stat}$`, 'i').test(line))) {
+          attributeOverrides[nodeId] = attribute;
+          break;
+        }
       }
     }
+    if (game !== 'poe2' || attributeOverrides[nodeId] || !lines.length) continue;
+    const legionPassives = getTimelessJewelData('poe2')?.legionPassives as
+      Record<string, { dn: string; dnZh?: string; dnZhTw?: string }> | undefined;
+    const name = Object.values(legionPassives ?? {}).find(
+      row => row.dnZh === displayName || row.dnZhTw === displayName,
+    )?.dn ?? displayName;
+    nodeOverrides[nodeId] = { ...(name ? { name } : {}), stats: lines };
   }
 
   if (fullPoe2Tree) {
@@ -1883,6 +1899,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       weaponSet2NodeIds,
       weaponSet3NodeIds,
       masteryEffects,
+      ...(Object.keys(nodeOverrides).length ? { nodeOverrides } : {}),
       ...(Object.keys(attributeOverrides).length ? { attributeOverrides } : {}),
       ...(Object.keys(socketedJewels).length > 0 ? { socketedJewels } : {}),
     },

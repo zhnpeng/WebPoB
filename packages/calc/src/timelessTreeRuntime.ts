@@ -520,7 +520,11 @@ export function getConquerorKeystoneSpec(
         return {
           keystoneName: 'Sacrifice of Sight',
           descriptionLines: [
-            'Projectiles do one of the following at random: Fork an additional time, Chain an additional time, Chain from Terrain an additional time, Cannot collide with targets',
+            'Projectiles do one of the following at random:',
+            'Fork an additional time',
+            'Chain an additional time',
+            'Chain from Terrain an additional time',
+            'Cannot collide with targets',
           ],
           buildMods: (src) => [mkMod('SacrificeOfSight', 'FLAG', true, src)],
         };
@@ -688,10 +692,10 @@ function parseEquippedTimelessJewel(jewel: Item, game: GameId, includeLegacy: bo
 
 function isAttributeTravelSmallNode(node: PassiveNode, game: GameId = 'poe1'): boolean {
   if (node.kind !== 'small' || node.ascendancyId) return false;
-  if (node.name.en.trim().toLowerCase() === 'attribute' || (game === 'poe2' && /^(?:strength|dexterity|intelligence)$/i.test(node.name.en.trim()))) return true;
-  if (node.stats.length !== 1) return false;
-  const line = stripPobTags(node.stats[0]!);
-  return (game === 'poe2' ? /^\+\d+\s+to\s+(?:Strength|Dexterity|Intelligence|all Attributes|any Attribute)$/i : /^\+(?:5|10) to (?:Strength|Dexterity|Intelligence|any Attribute)$/i).test(line);
+  // PassiveSpec checks the display name. "All Attributes" is a regular small passive.
+  if (game === 'poe2') return /^(?:Attribute|Strength|Dexterity|Intelligence)$/i.test(node.name.en.trim());
+  if (node.name.en.trim().toLowerCase() === 'attribute') return true;
+  return node.stats.length === 1 && /^\+(?:5|10) to (?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(stripPobTags(node.stats[0]!));
 }
 
 /**
@@ -1142,6 +1146,11 @@ export function evaluateTimelessJewels(
       // - Non-attribute small passives in radius are replaced (`abyss_small_tribute`: `+5 to Tribute`).
       // Desecrated `Conquered (Attribute|Small|Notable) Passive Skills also grant ...` lines
       // (including `+N to Tribute`) are evaluated once by `evaluateRadiusAndDistanceJewels`.
+      // Resolve the multiplier lazily from the final stat, including Desecrated grants
+      // and increased Tribute on allocated overrides added later by tree collection.
+      addedMods.push(mkMod('Multiplier:Tribute', 'BASE', 1, jewelSrc, 0, 0, [
+        { type: 'PerStat', stat: 'Tribute', div: 1 },
+      ]));
       let jewelTribute = 0;
       const effectNodes = [...effectiveNodes].map(id => tree.nodes[id]).filter((node): node is PassiveNode => Boolean(node));
       const globalEffect = (computeSmallPassiveEffectMultiplier(effectNodes) - 1) * 100;

@@ -11044,3 +11044,38 @@ Never deal Critical Hits"/>
 </PathOfBuilding2>`,
   },
 );
+
+for (const [id, jewel, keystone, seed, faction] of [
+  ['poe2-timeless-heroic-tragedy-medved-38615', 'Heroic Tragedy', 'Circular Teachings',
+    'Remembrancing 100 songworthy deeds by the line of Medved', 'Kalguur'],
+  ['poe2-timeless-undying-hate-amanamu-38615', 'Undying Hate', 'Sacrifice of Flesh',
+    'Glorifying the defilement of 100 souls in tribute to Amanamu', 'Abyssals'],
+] as const) {
+  ORACLE_BENCHMARKS.push({
+    id,
+    title: `PoE 2 — ${jewel} at 38615 replaces Pain Attunement with ${keystone}`,
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,4739,22419,18407,47555,53697,3041,59795,10156,6744,49357,32194,28002,49938,30494,11741,39131,55596,45569,2672,28267,38615,47931,33722,55048,${campaignNodes}">
+    <Sockets><Socket nodeId="38615" itemId="1"/></Sockets>
+  </Spec></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+${jewel}
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+${seed}
+Passives in radius are Conquered by the ${faction}
+Historic
+  </Item><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+100 to Dexterity
++1000 to Armour"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  });
+}

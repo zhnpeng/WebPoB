@@ -2179,6 +2179,15 @@ export function evaluateRadiusAndDistanceJewels(
         attrAlsoGrants.push(normalizeStatLineToEn(m[1]!.trim()));
         continue;
       }
+      m = line.match(/^Conquered Passive Skills also grant\s+(.+)$/i);
+      if (tree.game === 'poe2' && m) {
+        // Reuse the scoped grants so each passive receives its own effect multiplier.
+        const grant = normalizeStatLineToEn(m[1]!.trim(), 'poe2');
+        notableAlsoGrants.push(grant);
+        smallAlsoGrants.push(grant);
+        attrAlsoGrants.push(grant);
+        continue;
+      }
       m = line.match(/^Passive Skills in Radius also grant\s+(.+)$/i);
       if (m) {
         allAlsoGrants.push(normalizeStatLineToEn(m[1]!.trim()));
@@ -2358,7 +2367,11 @@ export function evaluateRadiusAndDistanceJewels(
         radiusLabel,
         radiusPx,
         inRadius,
-        notables,
+        // Effect deltas must use the same stats that tree collection actually grants.
+        notables: tree.game !== 'poe2' ? notables : notables.map(node => {
+          const stats = nodeOverrides?.[node.id]?.stats;
+          return stats?.length ? { ...node, stats } : node;
+        }),
         smalls,
         attrSmalls,
         notableAlsoGrants,

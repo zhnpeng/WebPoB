@@ -25,6 +25,10 @@ function mkMod(
   return { name, type, value, flags, keywordFlags, source };
 }
 
+function perTribute(mod: Mod, divisor: string): Mod {
+  return { ...mod, tags: [{ type: 'Multiplier', var: 'Tribute', div: Number(divisor) }] };
+}
+
 function signedVal(amount: string, kind: string): { type: ModType; value: number } {
   const n = Number(amount);
   const k = kind.toLowerCase();
@@ -1437,6 +1441,26 @@ const rules: readonly Poe2ParserRule[] = [
     build: (m, src) => [
       mkMod('Tribute', 'INC', (m[2]!.toLowerCase() === 'reduced' ? -1 : 1) * Number(m[1]), src),
     ],
+  },
+  {
+    pattern: /^Minions lose (\d+)% Life per ([1-9]\d*) Tribute you have when following Commands$/i,
+    build: (m, src) => [perTribute({ ...mkMod('LifeLossOnCommandPercent', 'BASE', Number(m[1]), src), target: 'minion' }, m[2]!)],
+  },
+  {
+    pattern: /^Projectiles have (\d+)% chance for an additional Projectile when Forking per ([1-9]\d*) Tribute$/i,
+    build: (m, src) => [perTribute(mkMod('ExtraForkProjectileChance', 'BASE', Number(m[1]), src, ModFlag.Projectile), m[2]!)],
+  },
+  {
+    pattern: /^(\d+)% chance when you gain a Charge to gain an additional Charge per ([1-9]\d*) Tribute$/i,
+    build: (m, src) => [perTribute(mkMod('AdditionalChargeOnGainChance', 'BASE', Number(m[1]), src), m[2]!)],
+  },
+  {
+    pattern: /^Remnants you create have (\d+)% increased effect per ([1-9]\d*) Tribute$/i,
+    build: (m, src) => [perTribute(mkMod('RemnantEffect', 'INC', Number(m[1]), src), m[2]!)],
+  },
+  {
+    pattern: /^Your Heavy Stun buildup empties (\d+)% faster per ([1-9]\d*) Tribute$/i,
+    build: (m, src) => [perTribute(mkMod('HeavyStunBuildupDecayRate', 'INC', Number(m[1]), src), m[2]!)],
   },
   {
     pattern: /^(.+) per ([1-9]\d*) Tribute$/i,
