@@ -38,6 +38,8 @@ export interface ParseItemOptions {
   variant?: number;
   /** Additional selected alt variant indices from `<Item variantAlt="N" ...>`. */
   variantAlts?: number[];
+  /** Explicit effect IDs for PoE 2 grant lines with ambiguous names. */
+  grantSkillIds?: ReadonlyMap<string, string>;
   /** Preserve fractured, crafted, and desecrated metadata for crafting workflows. */
   preserveCraftTags?: boolean;
 }
@@ -2149,7 +2151,9 @@ export function parseItemText(
     implicits: implicits.flatMap(line => line.split(/\r?\n/).filter(Boolean)),
     explicits: explicits.flatMap(line => line.split(/\r?\n/).filter(Boolean)),
     ...(modLines.length > 0 ? { modLines } : {}),
-    ...(grantedSkills.length > 0 ? { grantedSkills: game === 'poe2' ? grantedSkills.map(identifyItemGrant) : grantedSkills } : {}),
+    ...(grantedSkills.length > 0 ? {
+      grantedSkills: game === 'poe2' ? grantedSkills.map(g => identifyItemGrant(g, options?.grantSkillIds)) : grantedSkills,
+    } : {}),
     rawText: trimmed,
     ...(corrupted ? { corrupted: true } : {}),
     ...(doubleCorrupted ? { doubleCorrupted: true } : {}),

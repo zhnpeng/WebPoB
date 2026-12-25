@@ -34,7 +34,7 @@ import {
 } from '@webpob/data';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from './canonicalItemBuilder.js';
-import { poe2ItemEffect } from './poe2/itemSkillEffects.js';
+import { itemGrantKey, poe2ItemEffect } from './poe2/itemSkillEffects.js';
 import { parseMasteryEffectsAttr } from './pobXmlHelpers.js';
 import { getCatalystTags, parseCatalystQualityProperty } from './itemParser.js';
 import {
@@ -501,10 +501,11 @@ function extractGggGrantedSkills(raw: GggRawItem, game: GameId): ItemGrantedSkil
     if (!grant) return;
     const effect = game === 'poe2' ? poe2ItemEffect(grant.name) : undefined;
     const name = effect?.name ?? findGggGem(game, grant.name)?.name.en ?? grant.name;
-    const key = name.toLowerCase();
+    const grantLevel = Math.max(1, Math.min(40, grant.level ?? level ?? 20));
+    const key = game === 'poe2' ? itemGrantKey(name, grantLevel) : name.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ name, ...(skillId ? { skillId } : {}), level: Math.max(1, Math.min(40, grant.level ?? level ?? 20)) });
+    out.push({ name, ...(skillId ? { skillId } : {}), level: grantLevel });
   };
   for (const entry of Array.isArray(raw.grantedSkills) ? raw.grantedSkills : []) {
     if (typeof entry === 'string') {
@@ -1048,6 +1049,11 @@ interface ItemTriggeredVariant extends EquipmentSkillVariant {
   level: number;
 }
 
+interface ItemGrantGroup {
+  sources: ItemTriggeredVariant[];
+  requests: GggRawItem[];
+}
+
 function itemTriggeredSkillId(gem: GemDefinition): string | undefined {
   if (gem.grantedEffectId) return gem.grantedEffectId;
   const ids = gem.altIds?.filter(id => /Player$/.test(id) && !/^(?:SkillGem|PlayerDefault)/.test(id));
@@ -1060,11 +1066,12 @@ function itemTriggeredSkillId(gem: GemDefinition): string | undefined {
 }
 
 function collectItemTriggeredGrants(items: Build['items'], equipped: Build['equipped']) {
-  const grants = new Map<string, ItemTriggeredVariant[]>();
+  const grants = new Map<string, ItemGrantGroup>();
   for (const [slot, itemId] of Object.entries(equipped) as [EquipmentSlotId, string][]) {
     const item = items[itemId];
     if (!item || isPoe2SquireSlot(slot)) continue;
     const candidates = [...(item.grantedSkills ?? [])];
+    const structuredCount = candidates.length;
     const baseImplicit = getBaseItemStats(item.baseName, 0, 'poe2', item)?.implicit;
     for (const text of [...item.implicits, ...item.explicits, baseImplicit ?? '']) {
       for (const line of text.split(/\\n|\r?\n/)) {
@@ -1072,33 +1079,60 @@ function collectItemTriggeredGrants(items: Build['items'], equipped: Build['equi
         if (grant) candidates.push({ name: grant.name, level: grant.level ?? 20 });
       }
     }
-    // The same grant can appear in grantedSkills, mod lines and the base, even in different locales.
+    // Structured grants can include distinct levels on one item. Mod and base
+    // lines only supply missing skills, even when written in another locale.
     const seen = new Set<string>();
-    for (const candidate of candidates) {
+    for (const [index, candidate] of candidates.entries()) {
       const name = cleanGggName(candidate.name);
       const effect = poe2ItemEffect(name);
       const gem = findGggGem('poe2', name);
       if (!effect && !gem?.uniqueTriggered) continue;
       const skillId = candidate.skillId || effect?.skillId || (gem && itemTriggeredSkillId(gem));
-      const gemId = effect?.gemId ?? gem?.id;
+      const gemId = effect && skillId !== effect.skillId ? skillId : effect?.gemId ?? gem?.id;
       const displayName = effect?.name ?? gem?.name.en;
       if (!skillId || !gemId || !displayName) continue;
       const key = displayName.toLowerCase();
-      if (seen.has(key)) continue;
+      if (index >= structuredCount && seen.has(key)) continue;
       seen.add(key);
-      const sources = grants.get(key) ?? [];
-      sources.push({
+      const group = grants.get(key) ?? { sources: [], requests: [] };
+      group.sources.push({
         name: displayName, gemId, skillId, slot, item, level: candidate.level, effectOnly: Boolean(effect),
         weaponSet: getWeaponSetForSlot(slot) ?? undefined,
       });
-      grants.set(key, sources);
+      grants.set(key, group);
     }
   }
-  // The API can return the swap set before the main set.
-  for (const sources of grants.values()) {
-    sources.sort((a, b) => (a.weaponSet ?? 1) - (b.weaponSet ?? 1));
+  // The inventory table lists main hand then offhand for each set, then other equipment.
+  const slots = [...Object.values(INVENTORY_TO_SLOT), ...POE2_FLASK_SLOTS];
+  for (const { sources } of grants.values()) {
+    sources.sort((a, b) => slots.indexOf(a.slot) - slots.indexOf(b.slot));
   }
   return grants;
+}
+
+function matchItemGrants({ sources, requests }: ItemGrantGroup, equipped: Build['equipped']) {
+  const pending = requests.map(raw => ({
+    raw,
+    slot: resolveOAuthSlot(raw, equipped),
+    level: extractNumericProp(raw.properties, ['Level', '等级', '等級'], 0),
+  })).sort((a, b) => (b.raw.socketedItems?.length ?? 0) - (a.raw.socketedItems?.length ?? 0));
+  const claimed = new Map<ItemTriggeredVariant, GggRawItem>();
+  const reserve = (matches: (source: ItemTriggeredVariant, request: typeof pending[number]) => boolean) => {
+    for (const source of sources) {
+      if (claimed.has(source)) continue;
+      const index = pending.findIndex(request => matches(source, request));
+      if (index >= 0) claimed.set(source, pending.splice(index, 1)[0]!.raw);
+    }
+  };
+  // Reserve all explicit slots before level-only requests can consume another hand's grant.
+  reserve((source, request) => source.slot === request.slot && source.level === request.level);
+  reserve((source, request) => source.slot === request.slot);
+  reserve((source, request) => request.level > 0 && source.level === request.level);
+  // Prefer a bare request over a duplicate with a conflicting level. Within each
+  // pass, linked skills get the earliest available slot.
+  reserve((_, request) => !request.level);
+  reserve(() => true);
+  return claimed;
 }
 
 function equipmentSkillVariants(items: Build['items'], equipped: Build['equipped']): EquipmentSkillVariant[] {
@@ -1584,7 +1618,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
         ...(gemIndex === 0 && variant ? { skillIdAttr: variant.skillId, fromItem: true } : {}),
         ...(grant?.effectOnly ? { nameSpec: grant.name } : {}),
         ...(supportId ? { skillIdAttr: supportId } : {}),
-        level: extractNumericProp(rawGem.properties, ['Level', '等级', '等級'], grant?.level ?? 20),
+        level: grant?.level ?? extractNumericProp(rawGem.properties, ['Level', '等级', '等級'], 20),
         quality: extractNumericProp(rawGem.properties, ['Quality', '品质', '品質'], 0),
         enabled: true,
       });
@@ -1680,11 +1714,11 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     if (requirement) takeVariant(rawSkill, requirement);
   }
   for (const rawSkill of rawSkills) if (rawSkill && !matches.has(rawSkill)) takeVariant(rawSkill);
+  const groupOrder: Array<{ rawSkill: GggRawItem } | ItemGrantGroup> = [];
   for (const rawSkill of rawSkills) {
     if (!rawSkill || typeof rawSkill !== 'object') continue;
     const supports = Array.isArray(rawSkill.socketedItems) ? rawSkill.socketedItems : [];
-    let variant: EquipmentSkillVariant | ItemTriggeredVariant | undefined = matches.get(rawSkill);
-    if (itemTriggeredGrants && !variant && !rawSkill.support) {
+    if (itemTriggeredGrants && !matches.has(rawSkill) && !rawSkill.support) {
       const skillId = cleanGggName(rawSkill.skillId);
       const explicit = getGemById('poe2', skillId) ?? getGemById('poe2', cleanGggName(rawSkill.gemId));
       const typeLine = cleanGggName(rawSkill.typeLine);
@@ -1694,31 +1728,43 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       const effect = explicitEffect ?? poe2ItemEffect(typeLine) ?? poe2ItemEffect(baseType);
       const name = effect?.name ?? (gem?.uniqueTriggered ? gem.name.en : undefined);
       if (name && (explicitEffect || explicit?.category !== 'support')) {
-        const sources = itemTriggeredGrants.get(name.toLowerCase());
-        // Claim each granting item at most once. Equal IDs on different sets are interchangeable.
-        if (sources && !sources.length) continue;
-        const distinctSkillIds = new Set(sources?.map(source => source.skillId));
-        if (!sources || distinctSkillIds.size > 1) {
+        const group = itemTriggeredGrants.get(name.toLowerCase());
+        if (!group || new Set(group.sources.map(source => source.skillId)).size > 1) {
           // Never let a support win name lookup for a missing or ambiguous active.
-          if (sources) ambiguousSkills.add(name);
+          if (group) ambiguousSkills.add(name);
           skippedGems.push({
             name: typeLine || baseType || name, kind: 'active', skippedSupportCount: supports.length,
-            ...(sources ? { itemGrantIssue: 'ambiguous' } : effect ? { itemGrantIssue: 'missing' } : {}),
+            ...(group ? { itemGrantIssue: 'ambiguous' } : effect ? { itemGrantIssue: 'missing' } : {}),
           });
           continue;
         }
-        const level = extractNumericProp(rawSkill.properties, ['Level', '等级', '等級'], 0);
-        const match = sources.findIndex(source => level > 0 && source.level === level);
-        variant = sources.splice(Math.max(0, match), 1)[0];
+        if (!group.requests.length) groupOrder.push(group);
+        group.requests.push(rawSkill);
+        continue;
       }
     }
-    addSkillGroup([rawSkill, ...supports], ++idx, variant?.slot ?? resolveSlot(rawSkill), variant);
+    groupOrder.push({ rawSkill });
   }
 
-  // Catalogued grants are discovered directly from gear. Effect-only grants need their own group.
-  for (const sources of itemTriggeredGrants?.values() ?? []) {
-    for (const source of sources) {
-      if (source.effectOnly) addSkillGroup([{ typeLine: source.name }], ++idx, source.slot, source);
+  // Emit each name at its first occurrence, with all hands in canonical order.
+  for (const group of itemTriggeredGrants?.values() ?? []) {
+    if (!group.requests.length) groupOrder.push(group);
+  }
+  for (const entry of groupOrder) {
+    if ('rawSkill' in entry) {
+      const { rawSkill } = entry;
+      const variant = matches.get(rawSkill);
+      const supports = Array.isArray(rawSkill.socketedItems) ? rawSkill.socketedItems : [];
+      addSkillGroup([rawSkill, ...supports], ++idx, variant?.slot ?? resolveSlot(rawSkill), variant);
+      continue;
+    }
+    const claimed = matchItemGrants(entry, equipped);
+    for (const source of entry.sources) {
+      const raw = claimed.get(source);
+      // Unlinked catalogued grants are discovered directly from gear.
+      if (!raw && !source.effectOnly) continue;
+      const supports = Array.isArray(raw?.socketedItems) ? raw.socketedItems : [];
+      addSkillGroup([raw ?? { typeLine: source.name }, ...supports], ++idx, source.slot, source);
     }
   }
 
