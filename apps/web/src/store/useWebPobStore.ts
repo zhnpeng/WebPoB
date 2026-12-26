@@ -935,7 +935,25 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
   let officialLoadCount = 0;
   let calcInFlightCount = 0;
   let manualSaveQueue: Promise<unknown> = Promise.resolve();
+  const buildNeedsAutoPickBestSkill = (b: Build): boolean => {
+    if (b.skills.length === 0) return false;
+    if (b.skills.length > 1) return true;
+    return Boolean(
+      b.equipped['Weapon 1 Swap'] ||
+        b.equipped['Weapon 2 Swap'] ||
+        b.equipped['Weapon 1 Set 3'] ||
+        b.equipped['Weapon 2 Set 3'] ||
+        (b.tree.weaponSet3NodeIds?.length ?? 0) > 0 ||
+        (b.game === 'poe2' && (b.tree.weaponSet2NodeIds?.length ?? 0) > 0),
+    );
+  };
   let inFlightCalcTarget: { mutationSeq: number; locale: Locale; promise: Promise<void> } | null = null;
+  let pendingAutoPickTarget: {
+    mutationSeq: number;
+    locale: Locale;
+    outputPublished: boolean;
+    promise: Promise<void>;
+  } | null = null;
   let queuedCoalescedCalc: {
     build: Build;
     mutationSeq: number;
@@ -963,7 +981,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     const runPromise = calculation
       .then((output) => {
         if (output && ticket === calcSeq && buildMutationSeq === mutationSeq && get().locale === locale) {
-          set({ calc: output, calcReady: true, calcError: null });
+          const holdingForAutoPick =
+            pendingAutoPickTarget !== null &&
+            pendingAutoPickTarget.mutationSeq === mutationSeq &&
+            pendingAutoPickTarget.locale === locale;
+          if (holdingForAutoPick) {
+            pendingAutoPickTarget!.outputPublished = true;
+          }
+          set({ calc: output, calcReady: !holdingForAutoPick, calcError: null });
         }
       })
       .catch((err) => {
@@ -1226,6 +1251,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       preserveRecoverableDraft?: boolean;
       backgroundHydration?: boolean;
       preserveUserInteraction?: boolean;
+      onBeforeScheduleCalc?: (reconciledBuild: Build) => void;
     },
   ): Promise<void> => {
     if (!opts?.backgroundHydration && !opts?.preserveUserInteraction) {
@@ -1309,6 +1335,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     } else {
       set({ build: nextBuild, calcReady: false, calcError: null, ...recoverablePatch });
     }
+    opts?.onBeforeScheduleCalc?.(nextBuild);
     return scheduleCalc(nextBuild, { coalesce: opts?.coalesceCalc });
   };
 
@@ -1939,7 +1966,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           if (!get().calcReady) {
             const curBuild = get().build;
             const curLocale = get().locale;
-            if (inFlightCalcTarget && inFlightCalcTarget.mutationSeq === buildMutationSeq && inFlightCalcTarget.locale === curLocale) {
+            if (pendingAutoPickTarget && pendingAutoPickTarget.mutationSeq === buildMutationSeq && pendingAutoPickTarget.locale === curLocale) {
+              await pendingAutoPickTarget.promise;
+            } else if (inFlightCalcTarget && inFlightCalcTarget.mutationSeq === buildMutationSeq && inFlightCalcTarget.locale === curLocale) {
               await inFlightCalcTarget.promise;
             } else if (queuedCoalescedCalc && queuedCoalescedCalc.mutationSeq === buildMutationSeq && queuedCoalescedCalc.locale === curLocale) {
               await queuedCoalescedCalc.promise;
@@ -2228,69 +2257,107 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         craftHandoff: null,
       });
       const replaceMutationSeq = ++buildMutationSeq;
-      const calcPromise = commitBuild(effectiveBuild, {
-        clearHistory: true,
-        preserveMutationSeq: true,
-        preserveUserInteraction: Boolean(options?.fromColdStartRecovery),
-      });
-      // Imported builds may target a historical tree version (old share links). Load
-      // that exact passive tree so allocated nodes keep rendering correctly.
-      const targetVersion = effectiveBuild.tree?.treeVersion;
-      if (targetVersion && !hasOfficialTreeLoaded(effectiveBuild.game, targetVersion)) {
-        await get().ensureOfficialDataLoaded(effectiveBuild.game, targetVersion);
-      }
-      await calcPromise;
-      const committedBuild = get().build;
-      const hasWeaponSwap = Boolean(
-        committedBuild.equipped['Weapon 1 Swap'] ||
-          committedBuild.equipped['Weapon 2 Swap'] || committedBuild.equipped['Weapon 1 Set 3'] || committedBuild.equipped['Weapon 2 Set 3'] || (committedBuild.tree.weaponSet3NodeIds?.length ?? 0) > 0 ||
-          (committedBuild.game === 'poe2' && (committedBuild.tree.weaponSet2NodeIds?.length ?? 0) > 0),
-      );
-      if (
-        options?.autoPickBestSkill &&
-        !preservedMainSkill &&
-        committedBuild.id === effectiveBuild.id &&
-        buildMutationSeq === replaceMutationSeq &&
-        committedBuild.skills.length > 0 &&
-        (committedBuild.skills.length > 1 || hasWeaponSwap)
-      ) {
-        set({ calcReady: false });
-        try {
-          const picked = await pickBestSkillInWorker(committedBuild, get().locale);
-          const cur = get().build;
-          if (cur === committedBuild && buildMutationSeq === replaceMutationSeq) {
-            if (picked?.changed && picked.totalDps > 0) {
-              let upgraded: Build = syncActiveItemSetWeaponSet(
-                { ...cur, mainSkillGroupId: picked.mainSkillGroupId },
-                picked.activeWeaponSet,
-              );
-              if (upgraded.skillSets && upgraded.skillSets.length > 0) {
-                const idx = Math.max(
-                  0,
-                  Math.min(upgraded.skillSets.length - 1, upgraded.activeSkillSetIndex ?? 0),
-                );
-                upgraded = {
-                  ...upgraded,
-                  skillSets: upgraded.skillSets.map((s, i) =>
-                    i === idx ? { ...s, mainSkillGroupId: upgraded.mainSkillGroupId } : s,
-                  ),
-                };
-              }
-              ++calcSeq;
-              persistState(upgraded, get().locale);
-              set({ build: upgraded, calc: picked.output, calcReady: true, calcError: null });
-            } else {
-              set({ calcReady: true });
+      const replaceLocale = get().locale;
+      const autoPickBox: {
+        finish: (() => void) | null;
+        target: {
+          mutationSeq: number;
+          locale: Locale;
+          outputPublished: boolean;
+          promise: Promise<void>;
+        } | null;
+      } = { finish: null, target: null };
+      try {
+        const calcPromise = commitBuild(effectiveBuild, {
+          clearHistory: true,
+          preserveMutationSeq: true,
+          preserveUserInteraction: Boolean(options?.fromColdStartRecovery),
+          onBeforeScheduleCalc: (reconciledBuild) => {
+            if (options?.autoPickBestSkill && !preservedMainSkill && buildNeedsAutoPickBestSkill(reconciledBuild)) {
+              const gatePromise = new Promise<void>((resolve) => {
+                autoPickBox.finish = resolve;
+              });
+              autoPickBox.target = {
+                mutationSeq: replaceMutationSeq,
+                locale: replaceLocale,
+                outputPublished: false,
+                promise: gatePromise,
+              };
+              pendingAutoPickTarget = autoPickBox.target;
             }
-          }
-        } catch (err) {
-          console.warn('[WebPoB] Auto-pick highest DPS skill failed:', err);
-          if (get().build === committedBuild && buildMutationSeq === replaceMutationSeq) {
+          },
+        });
+        // Imported builds may target a historical tree version (old share links). Load
+        // that exact passive tree so allocated nodes keep rendering correctly.
+        const targetVersion = effectiveBuild.tree?.treeVersion;
+        if (targetVersion && !hasOfficialTreeLoaded(effectiveBuild.game, targetVersion)) {
+          await get().ensureOfficialDataLoaded(effectiveBuild.game, targetVersion);
+        }
+        await calcPromise;
+        const committedBuild = get().build;
+        const activeAutoPickTarget = autoPickBox.target;
+        if (activeAutoPickTarget) {
+          const initialCalcSucceeded =
+            activeAutoPickTarget.outputPublished &&
+            get().calcError === null &&
+            committedBuild.id === effectiveBuild.id &&
+            buildMutationSeq === replaceMutationSeq &&
+            get().locale === replaceLocale;
+          if (initialCalcSucceeded && buildNeedsAutoPickBestSkill(committedBuild)) {
+            try {
+              const picked = await pickBestSkillInWorker(committedBuild, get().locale);
+              const cur = get().build;
+              if (
+                cur === committedBuild &&
+                buildMutationSeq === replaceMutationSeq &&
+                get().locale === replaceLocale
+              ) {
+                if (picked?.changed && picked.totalDps > 0) {
+                  let upgraded: Build = syncActiveItemSetWeaponSet(
+                    { ...cur, mainSkillGroupId: picked.mainSkillGroupId },
+                    picked.activeWeaponSet,
+                  );
+                  if (upgraded.skillSets && upgraded.skillSets.length > 0) {
+                    const idx = Math.max(
+                      0,
+                      Math.min(upgraded.skillSets.length - 1, upgraded.activeSkillSetIndex ?? 0),
+                    );
+                    upgraded = {
+                      ...upgraded,
+                      skillSets: upgraded.skillSets.map((s, i) =>
+                        i === idx ? { ...s, mainSkillGroupId: upgraded.mainSkillGroupId } : s,
+                      ),
+                    };
+                  }
+                  ++calcSeq;
+                  persistState(upgraded, get().locale);
+                  set({ build: upgraded, calc: picked.output, calcReady: true, calcError: null });
+                } else if (get().calcError === null) {
+                  set({ calcReady: true });
+                }
+              }
+            } catch (err) {
+              console.warn('[WebPoB] Auto-pick highest DPS skill failed:', err);
+              if (
+                get().build === committedBuild &&
+                buildMutationSeq === replaceMutationSeq &&
+                get().locale === replaceLocale &&
+                get().calcError === null
+              ) {
+                set({ calcReady: true });
+              }
+            }
+          } else if (initialCalcSucceeded && get().build === committedBuild) {
             set({ calcReady: true });
           }
         }
+        return true;
+      } finally {
+        if (autoPickBox.target && pendingAutoPickTarget === autoPickBox.target) {
+          pendingAutoPickTarget = null;
+        }
+        autoPickBox.finish?.();
       }
-      return true;
     },
 
     autoPickBestDpsSkill: async () => {

@@ -749,14 +749,28 @@ describe('URL imports and worker calculation settlement', () => {
     mocks.pickBest.mockReturnValueOnce(pickDeferred.promise);
 
     const replacing = store.getState().replaceBuild(imported, { autoPickBestSkill: true });
+    const observedReadyTransitions: boolean[] = [];
+    const unsubscribe = store.subscribe((state, prev) => {
+      if (state.calcReady !== prev.calcReady) {
+        observedReadyTransitions.push(state.calcReady);
+      }
+    });
     const zeroDpsOut = createEmptyCalcOutput(imported);
     zeroDpsOut.offence.totalDps = 0;
     initialCalc.resolve(zeroDpsOut);
     await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
 
-    // Must NOT expose calcReady=true on the temporary 0-DPS utility skill before pickBest resolves
+    // Must NOT expose calcReady=true on the temporary 0-DPS utility skill (not even transiently to synchronous subscribers),
+    // and overlapping ensureOfficialDataLoaded for the same build must await the pending picker instead of launching a 2nd calc.
     expect(store.getState().calcReady).toBe(false);
+    expect(observedReadyTransitions).toEqual([]);
     expect(store.getState().build.mainSkillGroupId).toBe('sg_barrage');
+
+    const overlappingDataLoad = store.getState().ensureOfficialDataLoaded('poe2', imported.tree.treeVersion);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
+    expect(store.getState().calcReady).toBe(false);
 
     const twisterOut = createEmptyCalcOutput(imported);
     twisterOut.offence.totalDps = 8632.15;
@@ -768,9 +782,12 @@ describe('URL imports and worker calculation settlement', () => {
       changed: true,
       output: twisterOut,
     });
-    await replacing;
+    await Promise.all([replacing, overlappingDataLoad]);
+    unsubscribe();
 
     expect(store.getState().calcReady).toBe(true);
+    expect(observedReadyTransitions).toEqual([true]);
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
     expect(store.getState().build.mainSkillGroupId).toBe('sg_twister');
     expect(store.getState().calc.offence.totalDps).toBe(8632.15);
 
@@ -787,5 +804,56 @@ describe('URL imports and worker calculation settlement', () => {
     });
     await store.getState().replaceBuild(unchangedBuild, { autoPickBestSkill: true });
     expect(store.getState().calcReady).toBe(true);
+  });
+
+  it('preserves calcReady=false and calcError (keeping Retry operable) when initial replaceBuild calculation fails under autoPickBestSkill', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const imported: Build = {
+        ...createEmptyBuild('poe2'),
+        id: 'wegame-initial-calc-fail',
+        mainSkillGroupId: 'sg1',
+        skills: [
+          { id: 'sg1', label: 'Skill 1', enabled: true, gems: [] },
+          { id: 'sg2', label: 'Skill 2', enabled: true, gems: [] },
+        ],
+      };
+
+      // Case 1: initial worker calculation rejects (even if picker mock would return unchanged)
+      mocks.calculate.mockRejectedValueOnce(new Error('Initial worker crash'));
+      mocks.pickBest.mockResolvedValueOnce({
+        mainSkillGroupId: 'sg1',
+        activeWeaponSet: 1,
+        totalDps: 0,
+        skillName: { en: 'Skill 1', zh: '技能 1' },
+        changed: false,
+        output: createEmptyCalcOutput(imported),
+      });
+      await store.getState().replaceBuild(imported, { autoPickBestSkill: true });
+      expect(mocks.pickBest).not.toHaveBeenCalled();
+      expect(store.getState().calcReady).toBe(false);
+      expect(store.getState().calcError).toBe('Initial worker crash');
+
+      // Case 2: initial worker calculation rejects (even if picker mock would reject)
+      const imported2: Build = { ...imported, id: 'wegame-initial-calc-fail-2' };
+      mocks.calculate.mockRejectedValueOnce(new Error('Second worker crash'));
+      mocks.pickBest.mockRejectedValueOnce(new Error('Picker crash'));
+      await store.getState().replaceBuild(imported2, { autoPickBestSkill: true });
+      expect(mocks.pickBest).not.toHaveBeenCalled();
+      expect(store.getState().calcReady).toBe(false);
+      expect(store.getState().calcError).toBe('Second worker crash');
+
+      // Recovery via Retry button (retryCalc) clears calcError and marks calculation ready
+      const recoveredOut = createEmptyCalcOutput(imported2);
+      recoveredOut.offence.totalDps = 12345;
+      mocks.calculate.mockResolvedValueOnce(recoveredOut);
+      await store.getState().retryCalc();
+      expect(store.getState().calcReady).toBe(true);
+      expect(store.getState().calcError).toBeNull();
+      expect(store.getState().calc).toBe(recoveredOut);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
