@@ -65,6 +65,7 @@ import { scaleModNumericValue } from './equipmentAndFlasks.js';
 import { resolveActiveTreeNodes } from './setupTreeCollection.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
+import { snapshots } from './oracleTestFixtures.js';
 
 import { estimatePoe2EnergySource } from './poe2/poe2MetaTriggers.js';
 import { countAffinityTags } from './poe2/poe2Sync2854Affinity.js';
@@ -1493,6 +1494,44 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       }
       return build;
     }
+
+    it('gates only the Exarch implicit on Pinnacle Presence after PoE 1 XML import', () => {
+      const golden = snapshots.find(s => s.id === 'poe1_eldritch_pinnacle_gloves')!;
+      const build = xmlToBuild(golden.xml);
+      expect(golden.oracle).toMatchObject({ ColdResist: 78, SpellSuppressionChance: 5 });
+      for (const enemy of ['None', 'Guardian', 'Pinnacle'] as const) {
+        build.config.enemyIsBoss = enemy;
+        expect(calculateBuild(build).defence, enemy).toMatchObject({
+          coldResist: enemy === 'Pinnacle' ? golden.oracle.ColdResist : 75,
+          spellSuppressionChance: golden.oracle.SpellSuppressionChance,
+        });
+      }
+    });
+
+    it('applies the PoE 2 bow reduction once and leaves the gloves requirement unchanged', () => {
+      const golden = snapshots.find(s => s.id === 'poe2_local_bow_attribute_requirements')!;
+      const build = xmlToBuild(golden.xml);
+      const bow = build.items[build.equipped['Weapon 1']!]!;
+      expect(golden.oracle).toMatchObject({ ReqDex: 130, ReqStr: 37 });
+      expect(calculateBuild(build).defence).toMatchObject({
+        attrReqDex: golden.oracle.ReqDex, attrReqStr: golden.oracle.ReqStr, attrReqInt: 0,
+      });
+      expect(resolveItemEffectiveStats(bow, 'poe2').globalExplicits).toEqual([]);
+      bow.explicits = [];
+      expect(calculateBuild(build).defence).toMatchObject({ attrReqDex: 163, attrReqStr: 37 });
+    });
+
+    it.each(['20% reduced Attribute Requirements', '属性需求降低 20%', '減少20%能力值需求'])(
+      'keeps a PoE 2 glove modifier local to its 35 Strength requirement (%s)', line => {
+        const build = createEmptyBuild('poe2');
+        build.items = {
+          bow: parseItemText('Rarity: NORMAL\nWarmonger Bow', 'bow', 'poe2')!,
+          gloves: parseItemText(`Rarity: RARE\nLight Grip\nBolstered Mitts\nImplicits: 0\n${line}`, 'gloves', 'poe2')!,
+        };
+        build.equipped = { 'Weapon 1': 'bow', Gloves: 'gloves' };
+        expect(calculateBuild(build).defence).toMatchObject({ attrReqDex: 163, attrReqStr: 28, attrReqInt: 0 });
+      },
+    );
 
     describe('Moving and stationary conditions', () => {
       const etherFlow = [

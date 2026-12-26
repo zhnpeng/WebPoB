@@ -26,6 +26,49 @@ import {
   parseWeGamePoe2Build, xmlToBuild,
 } from './index.js';
 
+describe('PoE 1 Eldritch item XML and share codes', () => {
+  it.each([
+    ['Searing Exarch Item', 'Eater of Worlds Item'],
+    ['炙阳物品', '灭界物品'],
+    ['炽阳物品', '灭界物品'],
+    ['熾陽物品', '滅界物品'],
+  ])('canonicalizes %s and %s without turning headers into explicit mods', (exarch, eater) => {
+    const cold = 'While a Pinnacle Atlas Boss is in your Presence, +3% to maximum Cold Resistance';
+    const suppression = '+5% chance to Suppress Spell Damage';
+    const build = xmlToBuild(`<PathOfBuilding>
+      <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None"/>
+      <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Frost Grip
+Titan Gauntlets
+Implicits: 2
+{exarch}${cold}
+{eater}${suppression}
+${exarch}
+${eater}
+      </Item><ItemSet id="1"><Slot name="Gloves" itemId="1"/></ItemSet></Items>
+    </PathOfBuilding>`);
+    const gloves = (b: Build) => b.items[b.equipped.Gloves!]!;
+    const expected = {
+      searingExarch: true, eaterOfWorlds: true, implicits: [cold, suppression], explicits: [],
+      modLines: [
+        { bucket: 'implicit', eldritch: 'exarch', line: cold },
+        { bucket: 'implicit', eldritch: 'eater', line: suppression },
+      ],
+    };
+    expect(gloves(build)).toMatchObject(expected);
+    const code = encodeBuildToPobCode(build);
+    const xml = decodePobCodeToXml(code);
+    expect(xml).toContain(`Implicits: 2\n{exarch}${cold}\n{eater}${suppression}\nSearing Exarch Item\nEater of Worlds Item`);
+    expect(gloves(importBuildFromCode(code).build)).toMatchObject(expected);
+
+    // Untagged imports must retain both headers even without raw text or polarity hints.
+    const untagged = xmlToBuild(xml.replace('{exarch}', '').replace('{eater}', ''));
+    delete gloves(untagged).rawText;
+    expect(buildToPobXml(untagged)).toContain('Searing Exarch Item\nEater of Worlds Item');
+  });
+});
+
 describe('Ally counts and party buffs', () => {
   beforeAll(() => {
     for (const game of ['poe1', 'poe2'] as const) {
