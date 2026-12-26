@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.82",
+    "date": "2026-12-26",
+    "notes": {
+      "zh-CN": [
+        "大幅提升 Microsoft Edge 及各类桌面浏览器在复杂构筑下的交互响应与画面流畅度（尤其改善开启浏览器「效率模式」、未启用图形硬件加速或中低配设备下的卡顿问题）：优化天赋树节点图标与边框重绘管线，连续拖拽平移、滚轮缩放与大范围永恒珠宝悬停扫点更加顺滑跟手；点亮或取消天赋点、从其他工作区切回「天赋树」不再出现瞬时停顿；优化天赋树搜索框逐字输入与正则检索响应（大范围匹配时自动精简远景重叠小点文字以保持高帧率高亮，并确保繁体中文语言包加载后基石与核心天赋跳转列表按译名准确排序）。",
+        "优化多技能组构筑切换至「技能」页及滚动浏览「计算明细」时的响应速度：含十余组技能的构筑打开「技能」标签页时不再预先扫描全套辅助宝石候选库，改为展开宝石选择器时即时检索并复用多语言词条索引；同时精简天赋节点悬浮提示框与「计算明细」吸顶导航栏的半透明背景模糊合成开销，长列表滚动与高频悬停更轻快。"
+      ],
+      "zh-TW": [
+        "大幅提升 Microsoft Edge 及各類桌面瀏覽器在複雜流派下的操作回應與畫面流暢度（特別改善開啟瀏覽器「效率模式」、未啟用圖形硬體加速或中低階裝置下的卡頓問題）：最佳化天賦樹節點圖示與邊框重繪流程，連續拖曳平移、滾輪縮放與大範圍永恆珠寶懸浮掃點更加順暢跟手；點亮或取消天賦點、從其他工作區切回「天賦樹」不再出現瞬間停頓；最佳化天賦樹搜尋欄逐字輸入與正規表示式檢索回應（大範圍符合時自動精簡遠景重疊小點文字以維持高幀率醒目標示，並確保繁體中文語言包載入後關鍵與核心天賦跳轉清單依譯名準確排序）。",
+        "最佳化多技能組流派切換至「技能」分頁及捲動瀏覽「計算明細」時的回應速度：含十餘組技能的流派開啟「技能」分頁時不再預先掃描全套輔助寶石候選庫，改為展開寶石選擇器時即時檢索並重用多語系詞條索引；同時精簡天賦節點懸浮提示框與「計算明細」置頂導覽列的半透明背景模糊合成開銷，長清單捲動與高頻懸浮更輕快。"
+      ],
+      "en": [
+        "Significantly improved passive tree and workspace responsiveness in Microsoft Edge and other desktop browsers on complex builds (especially when browser Efficiency Mode is active, hardware graphics acceleration is unavailable, or on mid-range hardware): streamlined passive node icon and frame rendering for smoother panning, wheel zooming, and Timeless Jewel hover sweeps; eliminated brief pauses when allocating or deallocating passives or switching back to the Passive Tree tab; and improved passive search bar typing responsiveness while keeping jump-drawer keystone sorting aligned after Traditional Chinese language packs finish loading.",
+        "Improved tab-switching speed on builds with many skill groups and scrolling smoothness in Calcs: opening the Skills tab no longer pre-evaluates the full support gem catalog across closed gem pickers, instead searching on demand with cached multilingual gem metadata when a picker opens; also reduced compositor overhead on passive tree hover tooltips and the sticky Calcs navigation bar for smoother scrolling and pointer tracking."
+      ]
+    }
+  },
+  {
     "version": "0.9.81",
     "date": "2026-12-26",
     "notes": {
