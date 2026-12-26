@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, LockKeyhole, Wrench } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import {
@@ -11,7 +11,12 @@ import {
 } from '@webpob/data';
 import { toTraditionalZh, uiText } from '@webpob/i18n';
 import { anointReagents } from '../../utils/anointPlanner';
+import {
+  calculateCraftBuildDeltas, synthesizeRecombinePreviewItem, type CraftBuildDelta, type CraftEndgameBuildDeltaContext,
+} from '../../utils/poe2/craftBuildEval';
 import { localizedCraftText } from './CraftingDecisionTreeView';
+
+export type { CraftEndgameBuildDeltaContext } from '../../utils/poe2/craftBuildEval';
 
 export interface CraftAnointOption {
   passiveId: string;
@@ -22,6 +27,7 @@ export interface CraftAnointOption {
 }
 
 export interface CraftingEndgameToolsPanelProps {
+  buildDeltaContext?: CraftEndgameBuildDeltaContext;
   locale: Locale;
   ctx: CraftDataContext;
   craftState: CraftingItemState;
@@ -236,10 +242,42 @@ export function isHinekoraPreviewFresh(
   return preview?.item === item && preview.omenKey === omenKeyFor(activeOmenIds) && preview.seed === seed;
 }
 
-function HinekoraTools({ locale, craftState, activeOmenIds = [], onPreviewHinekora, onApplyAction, onExecuteHinekora }: Props) {
+function useBuildDeltas(context: Props['buildDeltaContext'], candidates: { key: string; item: CraftingItemState }[], locale: Locale) {
+  const { baseline, slot, isSlotCompatible, jewelSocketNodeId, tree } = context ?? {};
+  const request = useMemo(() => baseline && slot && candidates.length ? {
+    context: { baseline, slot, isSlotCompatible: !!isSlotCompatible, jewelSocketNodeId, tree }, candidates, locale,
+  } : undefined, [baseline, slot, isSlotCompatible, jewelSocketNodeId, tree, candidates, locale]);
+  const [result, setResult] = useState<{ request: typeof request; deltas: Record<string, CraftBuildDelta> }>();
+  useEffect(() => {
+    if (!request) return;
+    let cancelled = false;
+    void calculateCraftBuildDeltas(request.context, request.candidates, request.locale)
+      .then(deltas => { if (!cancelled) setResult({ request, deltas }); })
+      .catch(() => { if (!cancelled) setResult(undefined); });
+    return () => { cancelled = true; };
+  }, [request]);
+  return result && result.request === request ? result.deltas : {};
+}
+
+export function CraftDeltaBadge({ delta, testId }: { delta?: CraftBuildDelta; testId: string }) {
+  if (!delta) return null;
+  const metric = (name: string, pct: number) => (
+    <span className={pct > 0 ? 'text-emerald-300' : pct < 0 ? 'text-rose-300' : 'text-slate-300'}>
+      Δ{name} {pct > 0 ? '+' : ''}{pct.toFixed(2)}%
+    </span>
+  );
+  return <span data-testid={testId} className="inline-flex max-w-full flex-wrap gap-x-2 rounded-lg bg-black/25 px-2 py-1 text-xs tabular-nums">
+    {metric('DPS', delta.dpsDeltaPct)}{metric('EHP', delta.ehpDeltaPct)}
+  </span>;
+}
+
+function HinekoraTools({ locale, craftState, activeOmenIds = [], onPreviewHinekora, onApplyAction, onExecuteHinekora, buildDeltaContext }: Props) {
   const [seed, setSeed] = useState(1);
   const [preview, setPreview] = useState<HinekoraPreviewKey & { paths: HinekoraPreviewOutcome[] }>();
   const paths = isHinekoraPreviewFresh(preview, craftState, activeOmenIds, seed) ? preview?.paths : undefined;
+  const candidates = useMemo(() => paths?.flatMap(path => path.valid && path.nextState
+    ? [{ key: path.actionId, item: path.nextState }] : []) ?? [], [paths]);
+  const deltas = useBuildDeltas(buildDeltaContext, candidates, locale);
   return (
     <section data-testid="craft-endgame-hinekora" className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -263,6 +301,7 @@ function HinekoraTools({ locale, craftState, activeOmenIds = [], onPreviewHineko
                 <span className={`rounded-full px-2 py-1 ${color}`}>{uiText(locale, zh, en, tw)}</span>
               </div>
               <p className="flex-1 text-slate-300">{localizedCraftText(locale, path.summaryEn, path.summaryZh, path.summaryZhTw)}</p>
+              <CraftDeltaBadge delta={deltas[path.actionId]} testId={`hinekora-delta-${path.actionId}`} />
               <button type="button" className={primary} disabled={!path.valid}
                 onClick={() => {
                   setPreview(undefined);
@@ -310,6 +349,7 @@ function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointO
   const options = useMemo(() => filterAnointOptions(anointOptions, query), [anointOptions, query]);
   const selected = options.find(option => option.passiveId === selectedId);
   const reason = infuserReason(item, ctx, locale);
+  const qualityCap = baseQualityCap(item, 30);
   const amulet = item.itemClass === 'Amulet';
   const canAnoint = amulet && !item.sanctified && !item.corrupted && !item.destroyed && !item.pendingDesecration;
   const search = uiText(locale, '搜索天赋或涂油材料', 'Search passives or oils', '搜尋天賦或塗油材料');
@@ -317,9 +357,9 @@ function VaalAnointTools({ locale, craftState: item, ctx, onApplyAction, anointO
     <section data-testid="craft-endgame-vaal-anoint" className={columns}>
       <div className={card}>
         <h4 className="font-semibold text-amber-200">{uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置')}</h4>
-        <p>{uiText(locale, '当前品质', 'Current quality', '目前品質')} {item.quality}% / {item.rarity === 'UNIQUE' ? 30 : baseQualityCap(item, 30)}%</p>
+        <p>{uiText(locale, '当前品质', 'Current quality', '目前品質')} {item.quality}% / {qualityCap}%</p>
         <p className={item.quality >= 27 ? 'text-rose-300' : 'text-amber-300'}>
-          {item.rarity === 'UNIQUE' ? uiText(locale, '提升品质至 30% 并腐化装备。', 'Raises quality to 30% and corrupts the item.', '提升品質至 30% 並腐化裝備。') : uiText(
+          {item.rarity === 'UNIQUE' ? uiText(locale, `提升品质至 ${qualityCap}% 并腐化装备。`, `Raises quality to ${qualityCap}% and corrupts the item.`, `提升品質至 ${qualityCap}% 並腐化裝備。`) : uiText(
             locale,
             item.quality < 24 ? '当前腐化风险约 15%（品质越高风险越高）。' : item.quality < 27 ? '当前腐化风险约 25%（中风险）。' : '当前腐化风险约 35%（高风险，请谨慎冲击）。',
             item.quality < 24 ? 'Corruption risk ~15% (rises with quality).' : item.quality < 27 ? 'Corruption risk ~25% (medium risk).' : 'Corruption risk ~35% (high risk).',
@@ -380,7 +420,7 @@ export function areRecombineDonorsDistinct(a: CraftingItemState, b: CraftingItem
   return !a.id || a.id !== b.id;
 }
 
-export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onExecuteRecombine, onLoadRecombinedItem }: Props) {
+export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onExecuteRecombine, onLoadRecombinedItem, buildDeltaContext }: Props) {
   const [donors, setDonors] = useState<Partial<Record<Side, Donor>>>({});
   const [chosenBase, setChosenBase] = useState<Side>('A');
   const [result, setResult] = useState<RecombineExecutionResult>();
@@ -390,6 +430,10 @@ export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onEx
     itemA: A.item, itemB: B.item, selectedAUids: A.selected, selectedBUids: B.selected, chosenBase,
   } : undefined, [A, B, sameItem, chosenBase]);
   const preview = useMemo(() => input && onPreviewRecombine(input), [input, onPreviewRecombine]);
+  const compare = !!buildDeltaContext && preview?.valid && input?.itemA.itemClass === craftState.itemClass;
+  const candidates = useMemo(() => compare && input
+    ? [{ key: 'recombine', item: synthesizeRecombinePreviewItem(input) }] : [], [compare, input]);
+  const deltas = useBuildDeltas(buildDeltaContext, candidates, locale);
 
   function update(side: Side, donor?: Donor) {
     setDonors(previous => ({ ...previous, [side]: donor }));
@@ -462,7 +506,10 @@ export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onEx
         'Recombination requires two distinct items. Replace one of the donors.',
         '重組需要兩件不同的物品，請更換其中一件基底。')}</p>}
       {preview && <div aria-live="polite" className="space-y-1">
-        <p className="font-semibold tabular-nums text-emerald-300">{chanceLabel} {chance.toFixed(1)}%</p>
+        <p className="flex flex-wrap items-center gap-2 font-semibold tabular-nums text-emerald-300">
+          {chanceLabel} {chance.toFixed(1)}%
+          <CraftDeltaBadge delta={deltas.recombine} testId="recombine-delta" />
+        </p>
         <progress aria-label={chanceLabel} className="block h-2 w-full accent-emerald-400" value={chance} max={100} />
         {preview.valid
           ? <p>{localizedCraftText(locale, preview.expectedCostNoteEn, preview.expectedCostNoteZh, preview.expectedCostNoteZhTw)}</p>
