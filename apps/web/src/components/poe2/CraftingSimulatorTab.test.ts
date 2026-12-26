@@ -168,3 +168,106 @@ describe('PoE 2 workbench previews', () => {
     expect(guided!.runes).toEqual(["Serle's Triumph", "Thrud's Might"]);
   });
 });
+
+import { applyCraftAction } from '@webpob/craft';
+import type { CalcOutput } from '@webpob/core';
+import { autoRollSummary, matchesTargets, runAutoRoll } from './CraftAutoRollBar';
+import { checkpointDiff } from './CraftCheckpointsBar';
+import { formatPoolDelta, poolStat, sameTarget, type PinnedTarget } from './CraftModPoolPanel';
+import { craftCodeFromLocation } from './CraftingSimulatorTab';
+
+describe('PoE 2 workbench branches and pinned rolls', () => {
+  function scenario() {
+    const item = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82 });
+    const first = applyCraftAction(item, { kind: 'currency', id: 'OrbofTransmutation' }, [], ctx, () => 0);
+    const affix = first.addedAffixes[0]!;
+    const target: PinnedTarget = {
+      side: affix.side, group: affix.group, representative: ctx.mods.find(mod => mod.id === affix.modId)!,
+    };
+    const miss = { ...target, modId: 'unavailable' };
+    const options = { item, ctx, targets: [target], mode: 'any' as const, currency: 'OrbofTransmutation' as const,
+      cap: 10 as const, omens: [] as string[] };
+    return { options, target, miss, affix, magic: first.nextState };
+  }
+
+  it('stops on the first transmutation before spending an augmentation and leaves the branch intact', () => {
+    const { options, target, miss, affix } = scenario();
+    const result = runAutoRoll({ ...options, targets: [miss, target] }, () => 0);
+    expect(result.reason).toBe('hit');
+    expect(result.attempts).toBe(1);
+    expect(result.consumed).toEqual({ OrbofTransmutation: 1 });
+    expect(options.item.rarity).toBe('NORMAL');
+    expect(result.item.rarity).toBe('MAGIC');
+    expect(sameTarget(target, miss)).toBe(false);
+    expect(matchesTargets(result.item, [target, miss], 'all')).toBe(false);
+    expect(matchesTargets(result.item, [{ ...target, modId: affix.modId }], 'all')).toBe(true);
+    expect(matchesTargets(result.item, [{ ...target, side: target.side === 'P' ? 'S' : 'P' }], 'any')).toBe(false);
+    expect(runAutoRoll({ ...options, item: result.item }).attempts).toBe(0);
+  });
+
+  it('resumes a magic item with an augmentation and stops when all targets are present', () => {
+    const { options, target, magic } = scenario();
+    const second = applyCraftAction(magic, { kind: 'currency', id: 'OrbofAugmentation' }, [], ctx, () => 0);
+    const affix = second.addedAffixes[0]!;
+    const result = runAutoRoll({ ...options, item: magic, mode: 'all',
+      targets: [target, { ...target, side: affix.side, group: affix.group, modId: affix.modId }] }, () => 0);
+    expect(result.reason).toBe('hit');
+    expect(result.consumed).toEqual({ OrbofAugmentation: 1 });
+  });
+
+  it.each(['OrbofTransmutation', 'GreaterOrbofTransmutation', 'PerfectOrbofTransmutation'] as const)(
+    'caps complete %s cycles, accounting for both currencies', currency => {
+      const { options, miss } = scenario();
+      const result = runAutoRoll({ ...options, targets: [miss], currency }, () => 0);
+      expect(result.reason).toBe('cap');
+      expect(result.consumed).toEqual({ [currency]: 10, [currency.replace('Transmutation', 'Augmentation')]: 10 });
+      expect(autoRollSummary(result, 28).en).toBe('Stopped at cap 10 without hit (28 Ex)');
+    },
+  );
+
+  it('resets between Alchemy attempts, consumes a matching Omen once and rolls Chaos on the resulting rare', () => {
+    const { options, miss } = scenario();
+    const omen = ctx.meta.omens.find(o => o.alchemyMaxSide)!.id;
+    const result = runAutoRoll({ ...options, currency: 'OrbofAlchemy', targets: [miss], omens: [omen] }, () => 0);
+    expect(result.consumed).toEqual({ OrbofAlchemy: 10, [omen]: 1 });
+    expect(result.remaining).toEqual([]);
+    expect(result.item.prefixes.length + result.item.suffixes.length).toBe(4);
+    for (const currency of ['ChaosOrb', 'GreaterChaosOrb', 'PerfectChaosOrb'] as const) {
+      const chaos = runAutoRoll({ ...options, currency, targets: [miss], item: result.item }, () => 0);
+      expect(chaos.consumed).toEqual({ [currency]: 10 });
+      expect(chaos.reason).toBe('cap');
+    }
+  });
+
+  it('does not spend on an invalid item, missing pins or an invalid cap', () => {
+    const { options } = scenario();
+    for (const input of [{ item: { ...options.item, corrupted: true } }, { targets: [] }, { cap: Infinity as 10 }]) {
+      expect(runAutoRoll({ ...options, ...input })).toMatchObject({ attempts: 0, consumed: {}, reason: 'invalid' });
+    }
+  });
+
+  it('compares checkpoint DPS to the current draft and handles missing calculations', () => {
+    const { options } = scenario();
+    const point = { id: 1, label: 'Gold', createdAt: 1, craftState: options.item, consumption: {}, activeOmenIds: [],
+      targetSlot: 'Ring 1' as const, totalCostEx: 10, dpsDeltaPct: 50 };
+    expect(checkpointDiff(point, { totalCostEx: 12, dpsDeltaPct: 25 }, 'en')).toBe('-2 Ex · DPS +20%');
+    expect(checkpointDiff(point, { totalCostEx: 0, dpsDeltaPct: null }, 'en')).toBe('+10 Ex');
+  });
+
+  it('reads each build-value stat, including full DPS and uncapped resistances', () => {
+    const out = { offence: { totalDps: 0, fullDps: 1, critChance: 6 }, defence: {
+      effectiveHitPool: 2, life: 3, energyShield: 4, spirit: 5, fireResist: 7, coldResist: 8,
+      lightningResist: 9, chaosResist: -10,
+    } } as CalcOutput;
+    expect(['dps', 'ehp', 'life', 'es', 'spirit', 'crit', 'fireRes', 'coldRes', 'lightRes', 'chaosRes']
+      .map(stat => poolStat(out, stat))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, -10]);
+    expect(formatPoolDelta(1.5, 50, 'en')).toBe('+1.5 (+3%)');
+    expect(formatPoolDelta(3, 0, 'en')).toBe('+3');
+  });
+
+  it('accepts fragment and query craft codes while leaving unrelated imports alone', () => {
+    expect(craftCodeFromLocation({ hash: '#craft=a_b-c', search: '?lang=en&craft=fallback' })).toBe('a_b-c');
+    expect(craftCodeFromLocation({ hash: '#pob=build', search: '?lang=zh-TW&craft=abc' })).toBe('abc');
+    expect(craftCodeFromLocation({ hash: '#pob=build', search: '?lang=en' })).toBeNull();
+  });
+});

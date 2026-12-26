@@ -5,27 +5,18 @@ import {
   BookOpen,
   Check,
   ChevronDown,
-  ChevronRight,
-  ClipboardPaste,
   Compass,
-  Copy,
   Eye,
   Flame,
-  FolderOpen,
   Save,
-  Hammer,
-  Info,
   Loader2,
   Lock,
-  Plus,
-  Redo2,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
   Trash2,
-  Undo2,
   Unlock,
   X,
   Zap,
@@ -111,7 +102,6 @@ import {
   alloyCurrencyName,
   craftingCurrencies,
   cultivationWarning,
-  essencePoolPreview,
   formatMarkKindLabel,
   getAffixStateBadges,
   getItemStateBadges,
@@ -130,20 +120,13 @@ import {
   searchCraftBases,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
-import {
-  classifyDesecrationChoiceOrigin,
-  classifyDesecrationGroupOrigin,
-  getDesecrationOriginLabel,
-  getDesecrationPoolBannerText,
-  resolveCraftPoolPreview,
-  type DesecrationModOrigin,
-} from '../../utils/poe2/desecrationUiHelpers';
+import { classifyDesecrationChoiceOrigin } from '../../utils/poe2/desecrationUiHelpers';
 import { ItemIcon } from '../ItemIcon';
 import { CraftingEndgameToolsPanel, type CraftAnointOption } from './CraftingEndgameToolsPanel';
 import { CraftingFormulaBookModal } from './CraftingFormulaBookModal';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
 import {
-  clearCraftWorkbenchDraft, createCraftPlanId, listSavedCraftPlans, readCraftWorkbenchDraft,
+  decodeCraftPlanShareCode, clearCraftWorkbenchDraft, createCraftPlanId, listSavedCraftPlans, readCraftWorkbenchDraft,
   loadSavedCraftPricesFromStorage, subscribeCraftPricesChanged,
   saveCraftPlanRecord, subscribeCraftPlansChanged, writeCraftWorkbenchDraft, CRAFT_DRAFT_MAX_LOGS,
   type CraftWorkbenchDraftSnapshot, type PersistedGuidedSessionRef, type SavedCraftPlanRecord,
@@ -151,6 +134,19 @@ import {
 import { CraftingRoutePlannerModal, loadSavedCraftPrices, summarizeCraftRoute } from './CraftingRoutePlannerModal';
 import { localizedUniqueLine } from '../../utils/poe2/uniqueWorkbench';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
+import { CraftWorkbenchHeader } from './CraftWorkbenchHeader';
+import { CraftAutoRollBar } from './CraftAutoRollBar';
+import { CraftMobileStickyBar } from './CraftMobileStickyBar';
+import { CraftCheckpointsBar, type WorkbenchSnapshot } from './CraftCheckpointsBar';
+import {
+  CraftModPoolPanel, craftPreviewBuild, DesecrationOriginBadge, formatModTemplateLines, sameTarget, type PinnedTarget,
+} from './CraftModPoolPanel';
+
+export { craftPreviewBuild, formatModTemplateLines };
+
+export function craftCodeFromLocation({ hash, search }: Pick<Location, 'hash' | 'search'>) {
+  return new URLSearchParams(hash.slice(1)).get('craft') || new URLSearchParams(search).get('craft');
+}
 
 const CRAFTABLE_SLOTS: EquipmentSlotId[] = [
   'Weapon 1',
@@ -461,43 +457,6 @@ export function searchCraftUniques(ctx: CraftDataContext, locale: Locale, query:
   });
 }
 
-export function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
-  if (locale === 'en') return mod.s.map(stripPoe2Markup);
-  const localized = locale === 'zh-TW' ? mod.stw : mod.sz;
-  // The source sometimes wraps a single sentence across two rows. A complete
-  // translation on the preceding row already includes the continuation.
-  return mod.s.flatMap((line, index) => {
-    const translated = localized?.[index];
-    if (translated) return [locale === 'zh-TW' ? stripPoe2Markup(translated) : formatCraftText(translated, locale)];
-    if (localized?.[index - 1] && /\b(?:a|an|among|to)$/.test(mod.s[index - 1]!)) return [];
-    const cn = mod.sz?.[index];
-    if (locale === 'zh-TW' && cn) return [toTraditionalZh(stripPoe2Markup(cn))];
-    return [formatCraftText(localizeStatLine(line, locale, 'poe2'), locale)];
-  });
-}
-
-const ORIGIN_BADGE_COLORS = {
-  abyss: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200',
-  base: 'bg-sky-500/15 border-sky-400/40 text-sky-200',
-  mixed: 'bg-violet-500/20 border-violet-400/50 text-violet-200',
-};
-
-function DesecrationOriginBadge({ origin, locale, compact = false, testId }: {
-  origin: DesecrationModOrigin;
-  locale: Locale;
-  compact?: boolean;
-  testId?: string;
-}) {
-  return (
-    <span
-      data-testid={testId}
-      className={`shrink-0 rounded-full border px-1.5 text-[10px] font-semibold leading-4 ${ORIGIN_BADGE_COLORS[origin]}`}
-    >
-      {getDesecrationOriginLabel(origin, locale, compact)}
-    </span>
-  );
-}
-
 function formatAffixLines(aff: CraftedAffixInstance, locale: Locale): string[] {
   const lines = locale === 'en' ? aff.enLines : locale === 'zh-TW' ? aff.zhTwLines : aff.zhLines;
   return (lines.length ? lines : [uiText(locale, '词缀译文待补充', 'Modifier description unavailable', '詞綴譯文待補充')]).map((line) => formatCraftText(line, locale));
@@ -507,17 +466,6 @@ function formatSignedNum(val: number, decimals = 0): string {
   const rounded = decimals > 0 ? Number(val.toFixed(decimals)) : Math.round(val);
   if (rounded > 0) return `+${rounded.toLocaleString()}`;
   return rounded.toLocaleString();
-}
-
-export function craftPreviewBuild(build: Build, slot: EquipmentSlotId, item: Item): Build {
-  // A preview must never edit the same item's other equipped copies.
-  let id = '__craft_preview__';
-  while (build.items[id]) id += '_';
-  return {
-    ...build,
-    items: { ...build.items, [id]: { ...item, slotType: slot, id } },
-    equipped: { ...build.equipped, [slot]: id },
-  };
 }
 
 const MIN_ANOINT_TREE_NODES = 500;
@@ -669,8 +617,17 @@ export function CraftingSimulatorTab() {
   const [itemLevelInput, setItemLevelInput] = useState<number>(82);
 
   const [craftState, setCraftState] = useState<CraftingItemState | null>(null);
-  const [historyPast, setHistoryPast] = useState<CraftingItemState[]>([]);
-  const [historyFuture, setHistoryFuture] = useState<CraftingItemState[]>([]);
+  const [historyPast, setHistoryPast] = useState<WorkbenchSnapshot[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<WorkbenchSnapshot[]>([]);
+  const [pinnedTargets, setPinnedTargets] = useState<PinnedTarget[]>([]);
+  const [rollSummary, setRollSummary] = useState<Omit<CraftLogEntry, 'id'> | null>(null);
+  const toggleTarget = (target: PinnedTarget) => setPinnedTargets(prev =>
+    prev.some(t => sameTarget(t, target)) ? prev.filter(t => !sameTarget(t, target)) : [...prev, target]);
+  useEffect(() => { setPinnedTargets([]); setRollSummary(null); }, [craftState?.baseName]);
+  const [showMaterialLabels, setShowMaterialLabels] = useState(() => {
+    try { return localStorage.getItem('webpob.craft.labels') === '1'; } catch { return false; }
+  });
+  const itemPane = useRef<HTMLDivElement>(null);
   const [activeOmenIds, setActiveOmenIds] = useState<string[]>([]);
   const [showLegacyOmens, setShowLegacyOmens] = useState<boolean>(false);
   const [consumption, setConsumption] = useState<Record<string, number>>({});
@@ -688,15 +645,12 @@ export function CraftingSimulatorTab() {
   const [mobilePane, setMobilePane] = useState<MobilePaneId>('item');
 
   const [manualPoolViewMode, setPoolViewMode] = useState<'normal' | 'desecrated' | 'bloodforged' | 'alloy' | 'essence'>('normal');
-  const [poolSideFilter, setPoolSideFilter] = useState<'ALL' | 'P' | 'S'>('ALL');
   const [manualPoolMinLevel, setPoolMinLevel] = useState<number>(0);
   const [hoverPoolPreview, setHoverPoolPreview] = useState<{
     mode: 'normal' | 'desecrated'; minLevel: number;
   } | null>(null);
   const poolViewMode = hoverPoolPreview?.mode ?? manualPoolViewMode;
   const poolMinLevel = hoverPoolPreview?.minLevel ?? manualPoolMinLevel;
-  const [poolSearch, setPoolSearch] = useState('');
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -743,6 +697,32 @@ export function CraftingSimulatorTab() {
     setHoverPoolPreview(null);
   }, []);
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [shareCode, setShareCode] = useState(() => typeof window === 'undefined' ? null : craftCodeFromLocation(window.location));
+  const [sharedPlan, setSharedPlan] = useState<SavedCraftPlanRecord | null>(null);
+  useEffect(() => {
+    setSharedPlan(null);
+    if (!shareCode) return;
+    let cancelled = false;
+    void decodeCraftPlanShareCode(shareCode).then(plan => {
+      if (cancelled) return;
+      if (plan) setSharedPlan(plan);
+      else {
+        setShareCode(null);
+        setStatusBanner({ ok: false, text: uiText(locale, '无效的方案分享码。', 'Invalid plan share code.', '無效的方案分享碼。') });
+      }
+    });
+    return () => { cancelled = true; };
+  }, [shareCode, locale]);
+  const dismissShare = () => {
+    setShareCode(null);
+    setSharedPlan(null);
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    if (hash.get('craft') === shareCode) {
+      hash.delete('craft');
+      const { pathname, search } = window.location;
+      window.history.replaceState(window.history.state, '', pathname + search + (hash.size ? '#' + hash : ''));
+    }
+  };
 
   const [isCalculatingDelta, setIsCalculatingDelta] = useState(false);
   const [buildDelta, setBuildDelta] = useState<BuildDeltaPreview | null>(null);
@@ -840,7 +820,10 @@ export function CraftingSimulatorTab() {
     setSelectedBaseName(draft.selectedBaseName);
     setItemLevelInput(draft.itemLevelInput);
     setCraftState(draft.craftState);
-    setHistoryPast(draft.historyPast);
+    // The persisted draft contract contains only historical items.
+    setHistoryPast(draft.historyPast.map(item => ({
+      craftState: item, consumption: draft.consumption, targetSlot: draft.targetSlot, activeOmenIds: draft.activeOmenIds,
+    })));
     setHistoryFuture([]);
     setActiveOmenIds(draft.activeOmenIds);
     setConsumption(draft.consumption);
@@ -860,7 +843,7 @@ export function CraftingSimulatorTab() {
     latestDraftRef.current = {
       targetSlot, selectedBaseName, itemLevelInput, craftState, activeOmenIds, consumption,
       // Bench logs are newest first, whereas storage trims from the beginning.
-      craftLogs: craftLogs.slice(0, CRAFT_DRAFT_MAX_LOGS), historyPast,
+      craftLogs: craftLogs.slice(0, CRAFT_DRAFT_MAX_LOGS), historyPast: historyPast.map(p => p.craftState),
       guidedSession: toPersistedGuidedSessionRef(guidedSession),
     };
     const timer = window.setTimeout(flushDraft, 700);
@@ -879,13 +862,12 @@ export function CraftingSimulatorTab() {
         setPoolViewMode('desecrated');
         setPoolMinLevel(next.pendingDesecration.minLevel);
       }
-      setCraftState((prev) => {
-        if (prev) {
-          setHistoryPast((p) => [...p.slice(-49), prev]);
-          setHistoryFuture([]);
-        }
-        return next;
-      });
+      if (craftState) {
+        setHistoryPast(p => [...p.slice(-49), { craftState, consumption, targetSlot, activeOmenIds }]);
+        setHistoryFuture([]);
+      }
+      setRollSummary(null);
+      setCraftState(next);
       if (usedMaterials && Object.keys(usedMaterials).length > 0) {
         setConsumption((prev) => {
           const copy = { ...prev };
@@ -902,34 +884,38 @@ export function CraftingSimulatorTab() {
         ]);
       }
     },
-    [],
+    [craftState, consumption, targetSlot, activeOmenIds],
   );
 
-  const handleCraftUndo = useCallback(() => {
-    if (historyPast.length === 0 || !craftState) return;
-    const prev = historyPast[historyPast.length - 1]!;
-    setHistoryPast((p) => p.slice(0, -1));
-    setHistoryFuture((f) => [craftState, ...f.slice(0, 49)]);
-    setSelectedBaseName(prev.baseName);
-    setItemLevelInput(prev.itemLevel);
-    if (guidedSession && !isGuidedSessionCompatible(guidedSession, prev)) {
-      setGuidedSession(null);
-    }
-    setCraftState(prev);
-  }, [historyPast, craftState, guidedSession]);
+  function restoreSnapshot(point: WorkbenchSnapshot) {
+    const item = point.craftState;
+    setCraftState(item);
+    setTargetSlot(point.targetSlot);
+    setConsumption(point.consumption);
+    setActiveOmenIds(point.activeOmenIds);
+    setSelectedBaseName(item.baseName);
+    setItemLevelInput(item.itemLevel);
+    setRollSummary(null);
+    if (guidedSession && !isGuidedSessionCompatible(guidedSession, item)) setGuidedSession(null);
+  }
 
-  const handleCraftRedo = useCallback(() => {
-    if (historyFuture.length === 0 || !craftState) return;
-    const next = historyFuture[0]!;
-    setHistoryFuture((f) => f.slice(1));
-    setHistoryPast((p) => [...p.slice(-49), craftState]);
-    setSelectedBaseName(next.baseName);
-    setItemLevelInput(next.itemLevel);
-    if (guidedSession && !isGuidedSessionCompatible(guidedSession, next)) {
-      setGuidedSession(null);
-    }
-    setCraftState(next);
-  }, [historyFuture, craftState, guidedSession]);
+  function handleCraftUndo() {
+    const prev = historyPast.at(-1);
+    if (!prev || !craftState) return;
+    setHistoryPast(p => p.slice(0, -1));
+    setHistoryFuture(f => [{ craftState, consumption, targetSlot, activeOmenIds }, ...f.slice(0, 49)]);
+    restoreSnapshot(prev);
+    setStatusBanner({ ok: true, text: uiText(locale, '已撤销做装步骤', 'Undid crafting step', '已復原做裝步驟') });
+  }
+
+  function handleCraftRedo() {
+    const next = historyFuture[0];
+    if (!next || !craftState) return;
+    setHistoryFuture(f => f.slice(1));
+    setHistoryPast(p => [...p.slice(-49), { craftState, consumption, targetSlot, activeOmenIds }]);
+    restoreSnapshot(next);
+    setStatusBanner({ ok: true, text: uiText(locale, '已重做做装步骤', 'Redid crafting step', '已重做做裝步驟') });
+  }
 
   const handleActionClick = useCallback(
     (action: CraftActionPayload) => {
@@ -1209,77 +1195,6 @@ export function CraftingSimulatorTab() {
       cancelled = true;
     };
   }, [craftState, isSlotCompatible, comparison, targetSlot, locale]);
-
-  // Live Candidate Pool & Probability Report
-  const poolPreview = useMemo(() => {
-    if (!ctx || !craftState) return null;
-    if (poolViewMode === 'essence') return essencePoolPreview(craftState, ctx, poolSideFilter, poolMinLevel);
-    return resolveCraftPoolPreview(craftState, activeOmenIds, ctx, poolViewMode, poolSideFilter, poolMinLevel);
-  }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds]);
-  const activeBossOmenTag = poolPreview?.query.requiredDesecrationTag;
-  const poolReport = poolPreview?.report;
-  const pendingPool = poolViewMode === 'desecrated' ? craftState?.pendingDesecration : undefined;
-
-  const filteredPoolGroups = useMemo(() => {
-    if (!poolReport) return [];
-    const merged = [...poolReport.prefixGroups, ...poolReport.suffixGroups];
-    const q = poolSearch.trim().toLowerCase();
-    if (!q) return merged;
-    return merged.filter((g) => {
-      if (g.group.toLowerCase().includes(q)) return true;
-      return g.tiers.some((t) => {
-        const lines = formatModTemplateLines(t.mod, locale);
-        return (
-          lines.some((l) => l.toLowerCase().includes(q)) ||
-          [...t.mod.s, ...t.mod.sz ?? [], ...t.mod.stw ?? []].some(l => l.toLowerCase().includes(q)) ||
-          (t.mod.p === 'alloy' && alloyCurrencyName(t.mod.id, locale).toLowerCase().includes(q))
-        );
-      });
-    });
-  }, [poolReport, poolSearch, locale]);
-
-  // Rank the best available tier at its midpoint roll, relative to the
-  // current draft. Keep the default probability order until a stat is chosen.
-  const [sortStat, setSortStat] = useState('');
-  const [poolDeltas, setPoolDeltas] = useState<Record<string, number>>({});
-  useEffect(() => {
-    setPoolDeltas({});
-    if (!sortStat || !exportedCoreItem || !craftState || !isSlotCompatible || craftState.itemClass === 'Jewel') return;
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      const stat = (out: CalcOutput) => sortStat === 'life' ? out.defence.life :
-        sortStat === 'ehp' ? out.defence.effectiveHitPool : out.offence.fullDps ?? out.offence.totalDps;
-      const preview = (item: Item) => craftPreviewBuild(comparison.baseline, comparison.slot, item);
-      try {
-        const base = stat(await calculateBuildInWorker(preview(exportedCoreItem), locale));
-        const deltas: Record<string, number> = {};
-        for (let i = 0; !cancelled && i < filteredPoolGroups.length; i += 12) {
-          const batch = filteredPoolGroups.slice(i, i + 12).map(group => {
-            const { mod, tierRank } = group.tiers[0]!;
-            const affix = instantiateRolledMod(mod, group.side, () => 0.5, {
-              tierRank, isDesecrated: poolViewMode === 'desecrated' || mod.p === 'desecrated',
-            });
-            const draft = exportCraftingItemToCore({
-              ...craftState, slotType: comparison.slot,
-              prefixes: group.side === 'P' ? [...craftState.prefixes, affix] : craftState.prefixes,
-              suffixes: group.side === 'S' ? [...craftState.suffixes, affix] : craftState.suffixes,
-            });
-            return { key: group.side + ':' + group.group, build: preview(draft) };
-          });
-          const results = await calculateBatchInWorker(batch, locale);
-          for (const [key, result] of Object.entries(results)) deltas[key] = stat(result) - base;
-        }
-        if (!cancelled) setPoolDeltas(deltas);
-      } catch {
-        if (!cancelled) setPoolDeltas({});
-      }
-    }, 150);
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [sortStat, exportedCoreItem, craftState, isSlotCompatible, comparison, filteredPoolGroups, poolViewMode, locale]);
-  const visiblePoolGroups = useMemo(() => {
-    const score = (g: typeof filteredPoolGroups[number]) => poolDeltas[g.side + ':' + g.group] ?? 0;
-    return sortStat ? [...filteredPoolGroups].sort((a, b) => score(b) - score(a)) : filteredPoolGroups;
-  }, [filteredPoolGroups, poolDeltas, sortStat]);
 
   // Compatible Essences for the current item (uses PoE 2 1.0 itemClass/subType/tag normalization)
   const filteredEssences = useMemo(() => {
@@ -1753,6 +1668,8 @@ export function CraftingSimulatorTab() {
     setItemLevelInput(item.itemLevel);
     setGuidedSession(session);
     setActiveOmenIds([]);
+    setRollSummary(null);
+    setPinnedTargets([]);
     setConsumption(plan.consumption ?? {});
     setHistoryPast([]);
     setHistoryFuture([]);
@@ -1771,6 +1688,15 @@ export function CraftingSimulatorTab() {
     setRouteModalOpen(true);
   };
 
+  const liveDelta = isCalculatingDelta ? null : buildDelta;
+  const lastLog = craftLogs[0];
+  const materialGrid = showMaterialLabels ? 'grid grid-cols-2 gap-1 max-h-72 overflow-y-auto' : 'grid grid-cols-6 gap-0.5 sm:gap-1';
+  const materialButton = showMaterialLabels ? 'min-h-11 gap-1 p-1 text-left' : 'h-[52px] sm:h-[56px] justify-center';
+  const materialLabel = (name: string) => {
+    if (!showMaterialLabels) return null;
+    const short = locale === 'en' ? name.replace(/^Omen of |\bEssence of (?:the )?/, '') : name;
+    return <span className="min-w-0 break-words text-[11px] leading-tight">{short}</span>;
+  };
   const capacities = getAffixCapacities(craftState);
   const isUnique = craftState.rarity === 'UNIQUE';
   const uniqueName = uniqueLabel(craftState.uniqueName ?? craftState.name, craftState.uniqueNameZh, craftState.uniqueNameZhTw, locale);
@@ -1862,113 +1788,33 @@ export function CraftingSimulatorTab() {
     >
       {/* Top Header & Base / Slot Selector Bar */}
       <div className="pob-panel rounded-lg p-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <Hammer className="w-4 h-4 text-amber-400 shrink-0" />
-            <h2 className="text-sm font-bold text-amber-200 truncate">
-              {uiText(locale, '流放之路 2 模拟做装台', 'PoE 2 Crafting Simulator', '流亡黯道 2 模擬做裝台')}
-            </h2>
-            <span
-              data-testid="craft-experimental-badge"
-              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 border border-amber-400/50 text-amber-200 shrink-0"
-            >
-              {t(locale, 'craft.experimentalBadge')}
-            </span>
-            <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 border border-amber-500/35 text-amber-300">
-              {uiText(locale, 'PoE 2 1.0 · 实时 BD 收益联动', 'PoE 2 1.0 · Live Build DPS Sync', 'PoE 2 1.0 · 即時 BD 收益連動')}
-            </span>
-          </div>
+        <CraftWorkbenchHeader locale={locale} dpsDeltaPct={liveDelta?.dpsDeltaPct}
+          canUndo={historyPast.length > 0} canRedo={historyFuture.length > 0}
+          onUndo={handleCraftUndo} onRedo={handleCraftRedo}
+          onRoute={() => { setPlannerInitialSavedPlan(null); setPlannerInitialRecipe(null); setRouteModalOpen(true); }}
+          onBook={() => { setFormulaModalTab('official'); setFormulaModalOpen(true); }}
+          saveOpen={saveName !== null} savedCount={savedPlans.length}
+          onSave={() => {
+            const route = guidedSession?.route;
+            const title = route ? uiText(locale, route.titleZh, route.titleEn, route.titleZhTw) : '';
+            setSaveName(saveName === null ? [formatBaseDisplayName(craftState.baseName, locale), `iLvl ${craftState.itemLevel}`, title].filter(Boolean).join(' · ') : null);
+            setSaveNote('');
+          }}
+          onPlans={() => { setFormulaModalTab('saved'); setFormulaModalOpen(true); }}
+          onGuide={() => setGuideModalOpen(true)} onPaste={() => setPasteModalOpen(true)}
+          onCopy={handleCopyItemText} onImport={setShareCode} />
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleCraftUndo}
-              disabled={historyPast.length === 0}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-[#151a28] hover:bg-[#1c2336] disabled:opacity-40 border border-[#2a3147] text-zinc-200 cursor-pointer disabled:cursor-not-allowed"
-              title={uiText(locale, '撤销做装步骤', 'Undo crafting step', '復原做裝步驟')}
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{uiText(locale, '上一步', 'Undo', '上一步')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCraftRedo}
-              disabled={historyFuture.length === 0}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-[#151a28] hover:bg-[#1c2336] disabled:opacity-40 border border-[#2a3147] text-zinc-200 cursor-pointer disabled:cursor-not-allowed"
-              title={uiText(locale, '重做做装步骤', 'Redo crafting step', '重做做裝步驟')}
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{uiText(locale, '下一步', 'Redo', '下一步')}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="craft-route-open-btn"
-              onClick={() => {
-                setPlannerInitialSavedPlan(null);
-                setPlannerInitialRecipe(null);
-                setRouteModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/55 text-emerald-200 cursor-pointer"
-              title={uiText(locale, '勾选目标词缀或粘贴市集成品，自动推导最优做装路线与期望造价', 'Select target affixes or paste an item to solve the optimal crafting route & cost', '勾選目標詞綴或貼上市集成品，自動推導最優做裝路線與期望造價')}
-            >
-              <Compass className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '智能做装路线', 'Optimal Route', '智慧做裝路線')}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="craft-formula-book-btn"
-              onClick={() => { setFormulaModalTab('official'); setFormulaModalOpen(true); }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/55 text-amber-200 cursor-pointer"
-              title={uiText(locale, '按部位、职业流派与预算筛选 1.0 实战公式化做装宝典，一键载入底材或导入智能路线', 'Browse 16 PoE 2 1.0 formula guides by slot, build archetype & budget', '依部位、職業流派與預算篩選 1.0 實戰公式化做裝寶典，一鍵載入基底或匯入智慧路線')}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '1.0 公式化做装宝典', '1.0 Formula Book', '1.0 公式化做裝寶典')}</span>
-            </button>
-            <button type="button" data-testid="craft-save-plan-btn" aria-expanded={saveName !== null}
-              onClick={() => {
-                const route = guidedSession?.route;
-                const title = route ? uiText(locale, route.titleZh, route.titleEn, route.titleZhTw) : '';
-                setSaveName(saveName === null ? [formatBaseDisplayName(craftState.baseName, locale), `iLvl ${craftState.itemLevel}`, title].filter(Boolean).join(' · ') : null);
-                setSaveNote('');
-              }}
-              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25">
-              <Save size={14} />{uiText(locale, '保存做装方案', 'Save Plan', '儲存做裝方案')}
-            </button>
-            <button type="button" data-testid="craft-my-plans-btn"
-              onClick={() => { setFormulaModalTab('saved'); setFormulaModalOpen(true); }}
-              className="inline-flex items-center gap-1 rounded border border-sky-400/40 bg-sky-500/10 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/20">
-              <FolderOpen size={14} />{uiText(locale, '我的方案', 'My Plans', '我的方案')}
-              {savedPlans.length > 0 && <span data-testid="craft-my-plans-count" className="rounded-full bg-sky-400/20 px-1.5 tabular-nums">{savedPlans.length}</span>}
-            </button>
-            <button
-              type="button"
-              data-testid="craft-guide-open-btn"
-              onClick={() => setGuideModalOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/45 text-purple-200 cursor-pointer"
-              title={uiText(locale, '打开全部通货与预兆效果速查百科', 'Open full Currencies & Omens reference guide', '開啟全部通貨與預兆效果速查百科')}
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '通货与预兆百科', 'Orb & Omen Guide', '通貨與預兆百科')}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="craft-paste-open-btn"
-              onClick={() => setPasteModalOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 cursor-pointer"
-            >
-              <ClipboardPaste className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '粘贴导入', 'Paste Item', '貼上匯入')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyItemText}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs bg-[#151a28] hover:bg-[#1c2336] border border-[#2a3147] text-zinc-200 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '复制文本', 'Copy Text', '複製文字')}</span>
-            </button>
-          </div>
-        </div>
+        {sharedPlan && <div role="status" data-testid="craft-shared-plan" className="flex flex-wrap items-center gap-2 rounded bg-sky-500/10 p-2 text-xs text-sky-100">
+          <span className="min-w-0 break-words">{uiText(locale,
+            `载入分享方案「${sharedPlan.name}」将替换当前工作台。`,
+            `Loading shared plan “${sharedPlan.name}” will replace this draft.`,
+            `載入分享方案「${sharedPlan.name}」將取代目前的工作台。`)}</span>
+          <button className="rounded border border-sky-400/40 px-2 py-1" type="button"
+            onClick={() => { handleLoadSavedPlanIntoWorkbench(sharedPlan); dismissShare(); }}>
+            {uiText(locale, '载入', 'Load', '載入')}
+          </button>
+          <button type="button" onClick={dismissShare}>{uiText(locale, '取消', 'Cancel', '取消')}</button>
+        </div>}
 
         {saveName !== null && (
           <form data-testid="craft-save-plan-dialog" onSubmit={event => { event.preventDefault(); void saveWorkbench(); }}
@@ -2435,6 +2281,12 @@ export function CraftingSimulatorTab() {
             mobilePane !== 'materials' ? 'hidden lg:block' : ''
           }`}
         >
+          <CraftMobileStickyBar locale={locale} item={craftState} base={formatBaseDisplayName(craftState.baseName, locale)}
+            delta={liveDelta} result={statusBanner?.text ?? (lastLog && uiText(locale, lastLog.zh, lastLog.en, lastLog.zhTw))}
+            onView={() => {
+              setMobilePane('item');
+              requestAnimationFrame(() => itemPane.current?.scrollIntoView({ block: 'start' }));
+            }} />
           <div className="pob-panel rounded-lg p-3 space-y-2.5">
             {/* Compact Utility Bar: hover popover hint + safe Inspect Only mode + Guide shortcut */}
             <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -2453,7 +2305,15 @@ export function CraftingSimulatorTab() {
                       '懸浮圖示彈出完整說明與連動提示',
                     )}
               </span>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex flex-wrap items-center gap-1">
+                <button type="button" data-testid="craft-material-labels" aria-pressed={showMaterialLabels}
+                  className="rounded border border-white/15 px-2 py-0.5 text-[10px] text-zinc-200 aria-pressed:bg-sky-500/20"
+                  onClick={() => {
+                    setShowMaterialLabels(!showMaterialLabels);
+                    try { localStorage.setItem('webpob.craft.labels', showMaterialLabels ? '0' : '1'); } catch { /* Session only. */ }
+                  }}>
+                  {showMaterialLabels ? uiText(locale, '图标', 'Icons', '圖示') : uiText(locale, '名称', 'Labels', '名稱')}
+                </button>
                 <button
                   type="button"
                   data-testid="craft-inspect-mode-toggle"
@@ -2559,7 +2419,7 @@ export function CraftingSimulatorTab() {
 
             {/* Tab 1: Standard & Tiered Currencies */}
             {materialTab === 'currency' && (
-              <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-currency-grid">
+              <div className={materialGrid} onScroll={hideMaterialHover} data-testid="craft-currency-grid">
                 {craftingCurrencies(ctx).map((cur) => {
                   const check = validateCraftAction(
                     craftState,
@@ -2595,7 +2455,7 @@ export function CraftingSimulatorTab() {
                           if (inspectOnlyMode || !check.valid) return;
                           handleActionClick({ kind: 'currency', id: cur.id });
                         }}
-                        className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
+                        className={`group relative ${materialButton} rounded-md border transition flex items-center min-w-0 ${
                           check.valid
                             ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                             : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
@@ -2603,9 +2463,10 @@ export function CraftingSimulatorTab() {
                       >
                         <CraftMaterialIcon
                           materialId={cur.id}
-                          size={50}
+                          size={showMaterialLabels ? 30 : 50}
                           className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                         />
+                        {materialLabel(name)}
                       </button>
                       {cur.operation === 'socket' && utilityButton('artificer_max', 'craft-artificer-max-btn',
                         uiText(locale, '工匠石打满孔', 'Max Sockets', '工匠石打滿孔'))}
@@ -2665,7 +2526,7 @@ export function CraftingSimulatorTab() {
                   </div>
                 ) : (
                   <div
-                    className="grid grid-cols-6 gap-0.5 sm:gap-1 max-h-72 overflow-y-auto py-1 pr-0.5"
+                    className={`${materialGrid} max-h-72 overflow-y-auto py-1 pr-0.5`}
                     data-testid="craft-essence-grid"
                     onScroll={hideMaterialHover}
                   >
@@ -2707,7 +2568,7 @@ export function CraftingSimulatorTab() {
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'essence', id: ess.id });
                           }}
-                          className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
+                          className={`group relative ${materialButton} rounded-md border transition flex items-center min-w-0 ${
                             check.valid
                               ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                               : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
@@ -2715,9 +2576,10 @@ export function CraftingSimulatorTab() {
                         >
                           <CraftMaterialIcon
                             materialId={ess.id}
-                            size={50}
+                            size={showMaterialLabels ? 30 : 50}
                             className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                           />
+                          {materialLabel(name)}
                         </button>
                       );
                     })}
@@ -2899,7 +2761,130 @@ export function CraftingSimulatorTab() {
               </div>
             )}
 
-            <details open className="min-w-0 rounded-lg border border-rose-400/35 bg-[#1b1420] p-2.5 space-y-2" data-testid="craft-marks-panel">
+            {/* Steering Omens Shelf */}
+            <div className="border-t border-[#23293c] pt-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-xs font-bold text-purple-300 flex items-center gap-1">
+                    <Flame className="w-3.5 h-3.5 shrink-0" />
+                    <span>{uiText(locale, '预兆激活栏', 'Active Omens', '預兆啟用欄')}</span>
+                  </span>
+                  <span className="px-1.5 py-0.2 rounded text-[10px] bg-purple-500/12 border border-purple-400/30 text-purple-200">
+                    {uiText(locale, '左旋=前缀 · 右旋=后缀', 'Sinistral=P · Dextral=S', '左旋=前綴 · 右旋=後綴')}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setGuideModalOpen(true)}
+                    className="text-[10px] text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                  >
+                    {uiText(locale, '效果速查', 'Guide', '效果速查')}
+                  </button>
+                  <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showLegacyOmens}
+                      onChange={(e) => setShowLegacyOmens(e.target.checked)}
+                      className="rounded"
+                    />
+                    <span>{uiText(locale, '标准服遗产', 'Legacy', '標準服遺產')}</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Active Omens Combined Live Effect Summary */}
+              {activeOmensSummary.items.length > 0 && (
+                <div
+                  className="rounded-lg border border-purple-400/50 bg-purple-950/35 p-2 space-y-1"
+                  data-testid="craft-active-omens-summary"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-purple-200">
+                      {uiText(
+                        locale,
+                        `已挂起 ${activeOmensSummary.items.length} 个预兆（下次对应通货自动生效）：`,
+                        `${activeOmensSummary.items.length} Active Omen(s) Armed:`,
+                        `已掛起 ${activeOmensSummary.items.length} 個預兆（下次對應通貨自動生效）：`,
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveOmenIds([])}
+                      className="text-[10px] text-zinc-300 hover:text-rose-300 cursor-pointer shrink-0"
+                    >
+                      {uiText(locale, '全部取消', 'Clear', '全部取消')}
+                    </button>
+                  </div>
+                  <div className="space-y-0.5 text-[11px] text-purple-100">
+                    {activeOmensSummary.items.map((item) => (
+                      <div key={item.id} className="break-words">
+                        <span className="font-semibold text-amber-200">[{item.triggerLabel}]</span>{' '}
+                        <span className="font-semibold">{item.name}{uiText(locale, '：', ': ', '：')}</span>
+                        <span className="text-zinc-200">{item.description}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {activeOmensSummary.whittlingTargets.length > 0 && (
+                    <div className="pt-0.5 text-[10px] font-mono text-emerald-200 break-words">
+                      🎯 {uiText(locale, '消减目标：', 'Whittling target: ', '削切目標：')}
+                      {activeOmensSummary.whittlingTargets.join(' / ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className={materialGrid} onScroll={hideMaterialHover} data-testid="craft-omen-grid">
+                {ctx.meta.omens
+                  .filter((o) => showLegacyOmens || !o.legacy)
+                  .map((omen) => {
+                    const active = activeOmenIds.includes(omen.id);
+                    const name = formatCraftText(
+                      locale === 'en' ? omen.en : locale === 'zh-TW' ? omen.zhTw : omen.zh,
+                      locale,
+                    );
+                    const isInspected =
+                      inspectOnlyMode && inspectedMaterial.kind === 'omen' && inspectedMaterial.id === omen.id;
+                    return (
+                      <button
+                        key={omen.id}
+                        type="button"
+                        data-testid={`craft-omen-${omen.id}`}
+                        aria-label={name}
+                        aria-pressed={active}
+                        onMouseEnter={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
+                        onMouseLeave={hideMaterialHover}
+                        onFocus={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
+                        onBlur={hideMaterialHover}
+                        onClick={() => {
+                          setInspectedMaterial({ kind: 'omen', id: omen.id });
+                          if (inspectOnlyMode) return;
+                          setActiveOmenIds((prev) => toggleActiveOmen(prev, omen.id, ctx));
+                        }}
+                        className={`group relative ${materialButton} rounded-md border transition flex items-center min-w-0 cursor-pointer ${
+                          active
+                            ? 'bg-purple-500/25 border-purple-400 ring-1 ring-purple-400/70 shadow-[0_0_8px_rgba(168,85,247,0.35)]'
+                            : 'bg-transparent border-transparent hover:bg-white/8 hover:border-purple-400/35'
+                        } ${isInspected && !active ? 'bg-white/8 border-purple-400/55' : ''}`}
+                      >
+                        <CraftMaterialIcon
+                          materialId={omen.id}
+                          size={showMaterialLabels ? 30 : 50}
+                          className="transition-transform group-hover:scale-110"
+                        />
+                        {materialLabel(name)}
+                        {active && (
+                          <span className="pointer-events-none absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-purple-500 border border-purple-200 flex items-center justify-center shadow">
+                            <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <details open={!!selectedMark || allAffixes.some(affix => !!affix.forgemark)} className="min-w-0 rounded-lg border border-rose-400/35 bg-[#1b1420] p-2.5 space-y-2" data-testid="craft-marks-panel">
               <summary className="cursor-pointer font-semibold text-xs text-rose-200">{t(locale, 'craft.marks')}</summary>
               <p className="text-[11px] text-zinc-300">{uiText(locale, '选印记后可点选物品上的目标词缀，或在下方选择；最后在重铸台揭示。', 'Choose a mark, then click a target modifier on the item or select it below. Reveal at the Reforging Bench.', '選印記後可點選物品上的目標詞綴，或在下方選擇；最後在重鑄台揭示。')}</p>
               <label className="block text-[11px] text-rose-100 space-y-1">
@@ -2989,137 +2974,24 @@ export function CraftingSimulatorTab() {
               onExecuteRecombine={(input: RecombineInput) => executeRecombine(input, ctx, Math.random)}
               onLoadRecombinedItem={handleLoadRecombinedItem}
             />
-
-            {/* Steering Omens Shelf */}
-            <div className="border-t border-[#23293c] pt-2.5 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-xs font-bold text-purple-300 flex items-center gap-1">
-                    <Flame className="w-3.5 h-3.5 shrink-0" />
-                    <span>{uiText(locale, '预兆激活栏', 'Active Omens', '預兆啟用欄')}</span>
-                  </span>
-                  <span className="px-1.5 py-0.2 rounded text-[10px] bg-purple-500/12 border border-purple-400/30 text-purple-200">
-                    {uiText(locale, '左旋=前缀 · 右旋=后缀', 'Sinistral=P · Dextral=S', '左旋=前綴 · 右旋=後綴')}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setGuideModalOpen(true)}
-                    className="text-[10px] text-amber-300 hover:text-amber-200 underline cursor-pointer"
-                  >
-                    {uiText(locale, '效果速查', 'Guide', '效果速查')}
-                  </button>
-                  <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showLegacyOmens}
-                      onChange={(e) => setShowLegacyOmens(e.target.checked)}
-                      className="rounded"
-                    />
-                    <span>{uiText(locale, '标准服遗产', 'Legacy', '標準服遺產')}</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* Active Omens Combined Live Effect Summary */}
-              {activeOmensSummary.items.length > 0 && (
-                <div
-                  className="rounded-lg border border-purple-400/50 bg-purple-950/35 p-2 space-y-1"
-                  data-testid="craft-active-omens-summary"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-purple-200">
-                      {uiText(
-                        locale,
-                        `已挂起 ${activeOmensSummary.items.length} 个预兆（下次对应通货自动生效）：`,
-                        `${activeOmensSummary.items.length} Active Omen(s) Armed:`,
-                        `已掛起 ${activeOmensSummary.items.length} 個預兆（下次對應通貨自動生效）：`,
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveOmenIds([])}
-                      className="text-[10px] text-zinc-300 hover:text-rose-300 cursor-pointer shrink-0"
-                    >
-                      {uiText(locale, '全部取消', 'Clear', '全部取消')}
-                    </button>
-                  </div>
-                  <div className="space-y-0.5 text-[11px] text-purple-100">
-                    {activeOmensSummary.items.map((item) => (
-                      <div key={item.id} className="break-words">
-                        <span className="font-semibold text-amber-200">[{item.triggerLabel}]</span>{' '}
-                        <span className="font-semibold">{item.name}{uiText(locale, '：', ': ', '：')}</span>
-                        <span className="text-zinc-200">{item.description}</span>
-                      </div>
-                    ))}
-                  </div>
-                  {activeOmensSummary.whittlingTargets.length > 0 && (
-                    <div className="pt-0.5 text-[10px] font-mono text-emerald-200 break-words">
-                      🎯 {uiText(locale, '消减目标：', 'Whittling target: ', '削切目標：')}
-                      {activeOmensSummary.whittlingTargets.join(' / ')}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-omen-grid">
-                {ctx.meta.omens
-                  .filter((o) => showLegacyOmens || !o.legacy)
-                  .map((omen) => {
-                    const active = activeOmenIds.includes(omen.id);
-                    const name = formatCraftText(
-                      locale === 'en' ? omen.en : locale === 'zh-TW' ? omen.zhTw : omen.zh,
-                      locale,
-                    );
-                    const isInspected =
-                      inspectOnlyMode && inspectedMaterial.kind === 'omen' && inspectedMaterial.id === omen.id;
-                    return (
-                      <button
-                        key={omen.id}
-                        type="button"
-                        data-testid={`craft-omen-${omen.id}`}
-                        aria-label={name}
-                        aria-pressed={active}
-                        onMouseEnter={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
-                        onMouseLeave={hideMaterialHover}
-                        onFocus={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
-                        onBlur={hideMaterialHover}
-                        onClick={() => {
-                          setInspectedMaterial({ kind: 'omen', id: omen.id });
-                          if (inspectOnlyMode) return;
-                          setActiveOmenIds((prev) => toggleActiveOmen(prev, omen.id, ctx));
-                        }}
-                        className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 cursor-pointer ${
-                          active
-                            ? 'bg-purple-500/25 border-purple-400 ring-1 ring-purple-400/70 shadow-[0_0_8px_rgba(168,85,247,0.35)]'
-                            : 'bg-transparent border-transparent hover:bg-white/8 hover:border-purple-400/35'
-                        } ${isInspected && !active ? 'bg-white/8 border-purple-400/55' : ''}`}
-                      >
-                        <CraftMaterialIcon
-                          materialId={omen.id}
-                          size={50}
-                          className="transition-transform group-hover:scale-110"
-                        />
-                        {active && (
-                          <span className="pointer-events-none absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-purple-500 border border-purple-200 flex items-center justify-center shadow">
-                            <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
           </div>
         </div>
 
         {/* CENTER COLUMN: PoE 2 Item Card, Well of Souls 3-Choice Reveal & Live Build Impact */}
         <div
+          ref={itemPane}
           className={`lg:col-span-4 space-y-3 min-w-0 ${
             mobilePane !== 'item' ? 'hidden lg:block' : ''
           }`}
         >
+          <CraftCheckpointsBar locale={locale} current={{
+            craftState, consumption, activeOmenIds, targetSlot, totalCostEx: spend.totalEx, dpsDeltaPct: liveDelta?.dpsDeltaPct ?? null,
+          }} onRestore={point => {
+            setHistoryPast(p => [...p.slice(-49), { craftState, consumption, activeOmenIds, targetSlot }]);
+            setHistoryFuture([]);
+            restoreSnapshot(point);
+            setStatusBanner({ ok: true, text: uiText(locale, `已恢复「${point.label}」`, `Restored “${point.label}”`, `已還原「${point.label}」`) });
+          }} />
           {/* Authentic PoE 2 Item Card */}
           <div className={`rounded-lg border-2 p-4 space-y-3 shadow-lg ${rarityBorder}`}>
             <div className="text-center space-y-0.5">
@@ -3697,236 +3569,24 @@ export function CraftingSimulatorTab() {
             mobilePane !== 'pool' ? 'hidden lg:block' : ''
           }`}
         >
-          <div className="pob-panel rounded-lg p-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-amber-200">
-                {uiText(locale, '当前可用词缀池', 'Available Mod Pool', '目前可用詞綴池')}
-              </span>
-              <div className="flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setPoolViewMode('normal')}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
-                    poolViewMode === 'normal'
-                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                      : 'bg-[#131722] border-[#262d42] text-zinc-400'
-                  }`}
-                >
-                  {uiText(locale, '基础池', 'Normal', '基礎池')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPoolViewMode('desecrated')}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
-                    poolViewMode === 'desecrated'
-                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                      : 'bg-[#131722] border-[#262d42] text-zinc-400'
-                  }`}
-                >
-                  {uiText(locale, '深渊池', 'Abyss', '深淵池')}
-                </button>
-                {(['bloodforged', 'essence', 'alloy'] as const).map((pool) => <button key={pool} type="button" data-testid={`craft-pool-${pool}`} onClick={() => setPoolViewMode(pool)}
-                  className={`px-2 py-0.5 rounded text-[10px] border ${poolViewMode === pool ? 'border-rose-400/50 text-rose-200 bg-rose-950/30' : 'border-[#262d42] text-zinc-400'}`}>
-                  {pool === 'bloodforged' ? uiText(locale, '鲜血池', 'Bloodforged', '鮮血池') : pool === 'essence' ? uiText(locale, '精华池', 'Essence Pool', '精華池') : uiText(locale, '合金池', 'Alloy', '合金池')}
-                </button>)}
-              </div>
-            </div>
-
-            {/* Side + MinLevel + Search Filter */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="inline-flex rounded border border-[#262d42] bg-[#10141f] p-0.5 text-[11px]">
-                {([
-                  ['ALL', uiText(locale, '全部', 'All', '全部')],
-                  ['P', uiText(locale, '前缀', 'Prefix', '前綴')],
-                  ['S', uiText(locale, '后缀', 'Suffix', '後綴')],
-                ] as const).map(([sideId, label]) => (
-                  <button
-                    key={sideId}
-                    type="button"
-                    onClick={() => setPoolSideFilter(sideId)}
-                    disabled={!!pendingPool}
-                    className={`px-2 py-0.5 rounded cursor-pointer disabled:cursor-default ${
-                      (pendingPool?.side ?? poolSideFilter) === sideId ? 'bg-sky-500/25 text-sky-200 font-semibold' : 'text-zinc-400'
-                    }`}
-                  >
-                    {formatCraftText(label, locale)}
-                  </button>
-                ))}
-              </div>
-
-              <select
-                value={poolPreview?.query.minLevel ?? poolMinLevel}
-                onChange={(e) => setPoolMinLevel(Number(e.target.value))}
-                className="pob-input rounded px-1.5 py-1 text-[11px]"
-                title={uiText(locale, '预览最低词缀等级截断（对应高阶/完美通货）', 'Minimum Modifier Level cutoff preview', '預覽最低詞綴等級截斷（對應高階/完美通貨）')}
-              >
-                <option value={0}>Lv ≥ 1</option>
-                <option value={35}>{uiText(locale, 'Lv ≥ 35 (高阶)', 'Lv ≥ 35 (Greater)', 'Lv ≥ 35 (高階)')}</option>
-                <option value={40}>{uiText(locale, 'Lv ≥ 40 (远古)', 'Lv ≥ 40 (Ancient)', 'Lv ≥ 40 (遠古)')}</option>
-                <option value={44}>{uiText(locale, 'Lv ≥ 44 (高阶魔法)', 'Lv ≥ 44 (Gr. Magic)', 'Lv ≥ 44 (高階魔法)')}</option>
-                <option value={50}>{uiText(locale, 'Lv ≥ 50 (完美)', 'Lv ≥ 50 (Perfect)', 'Lv ≥ 50 (完美)')}</option>
-                <option value={70}>{uiText(locale, 'Lv ≥ 70 (完美魔法)', 'Lv ≥ 70 (Pf. Magic)', 'Lv ≥ 70 (完美魔法)')}</option>
-              </select>
-
-              <div className="relative flex-1 min-w-[110px]">
-                <Search className="w-3 h-3 text-zinc-500 absolute left-2 top-2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={poolSearch}
-                  onChange={(e) => setPoolSearch(e.target.value)}
-                  placeholder={uiText(locale, '搜索词缀...', 'Search mods...', '搜尋詞綴...')}
-                  className="pob-input w-full rounded pl-6 pr-2 py-1 text-[11px]"
-                />
-              </div>
-            </div>
-
-            <label className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-300">
-              {uiText(locale, '按最高阶中值排序', 'Sort by top-tier midpoint', '按最高階中值排序')}
-              <select
-                data-testid="craft-pool-sort"
-                className="pob-input min-w-0 flex-1 rounded px-2 py-1 text-xs"
-                value={sortStat} onChange={e => setSortStat(e.target.value)}
-              >
-                <option value="">{uiText(locale, '默认', 'Default', '預設')}</option>
-                <option value="life">{uiText(locale, '生命', 'Life', '生命')}</option>
-                <option value="dps">DPS</option>
-                <option value="ehp">{uiText(locale, '有效生命', 'EHP', '有效生命')}</option>
-              </select>
-            </label>
-            {/* Prefix / Suffix Group Count Summary */}
-            {poolReport && (
-              <div className="rounded bg-[#111520] border border-[#22283a] px-2.5 py-1.5 flex items-center justify-between text-[11px]">
-                <span className="text-sky-300 font-mono">
-                  {uiText(locale, '前缀', 'Prefix', '前綴')}: {poolReport.prefixGroups.length}
-                </span>
-                <span className="text-zinc-400 font-mono">
-                  {uiText(
-                    locale,
-                    `共 ${visiblePoolGroups.length} 组可用词缀`,
-                    `${visiblePoolGroups.length} mod groups`,
-                    `共 ${visiblePoolGroups.length} 組可用詞綴`,
-                  )}
-                </span>
-                <span className="text-amber-300 font-mono">
-                  {uiText(locale, '后缀', 'Suffix', '後綴')}: {poolReport.suffixGroups.length}
-                </span>
-              </div>
-            )}
-
-            {poolViewMode === 'desecrated' && (
-              <div
-                data-testid="craft-desecration-pool-banner"
-                className="flex min-w-0 items-start gap-1.5 rounded border border-emerald-400/30 bg-emerald-950/30 px-2.5 py-2 text-[11px] leading-4 text-emerald-100"
-              >
-                <Info className="mt-0.5 h-3 w-3 shrink-0" />
-                <span className="min-w-0 break-words">{getDesecrationPoolBannerText(activeBossOmenTag, locale)}</span>
-              </div>
-            )}
-
-            {/* Mother Affix Groups List */}
-            <div className="max-h-[480px] overflow-y-auto space-y-1 pr-0.5" data-testid="craft-pool-list">
-              {visiblePoolGroups.length === 0 ? (
-                <div className="py-6 text-center text-xs text-zinc-500">
-                  {uiText(locale, '当前筛选条件下没有可用候选词缀', 'No eligible modifiers under current filters', '目前篩選條件下沒有可用候選詞綴')}
-                </div>
-              ) : (
-                visiblePoolGroups.map((grp) => {
-                  const key = `${grp.side}:${grp.group}`;
-                  const expanded = Boolean(expandedGroups[key]);
-                  const topTier = grp.tiers[0]!;
-                  const repText = formatModTemplateLines(topTier.mod, locale).join(' / ');
-                  return (
-                    <div key={key} className="rounded border border-[#242b3e] bg-[#131724]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }))
-                        }
-                        className="w-full px-2.5 py-1.5 text-left flex items-start justify-between gap-2 hover:bg-[#191f31] cursor-pointer"
-                      >
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {sortStat && poolDeltas[key] != null && (
-                              <span className="font-mono text-xs text-emerald-300">
-                                {poolDeltas[key] > 0 ? '+' : ''}{Math.round(poolDeltas[key])}
-                              </span>
-                            )}
-                            {expanded ? (
-                              <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
-                            ) : (
-                              <ChevronRight className="w-3 h-3 text-zinc-400 shrink-0" />
-                            )}
-                            <span
-                              className={`font-mono text-[9px] px-1 rounded font-bold ${
-                                grp.side === 'P'
-                                  ? 'bg-sky-500/20 text-sky-200'
-                                  : 'bg-amber-500/20 text-amber-200'
-                              }`}
-                            >
-                              {grp.side === 'P' ? uiText(locale, '前', 'P', '前') : uiText(locale, '后', 'S', '後')}
-                            </span>
-                            <span className="text-[10px] text-zinc-400 font-mono">
-                              {grp.tiers.length} {uiText(locale, '阶', 'tiers', '階')}
-                            </span>
-                            {poolViewMode === 'desecrated' && (
-                              <DesecrationOriginBadge
-                                origin={classifyDesecrationGroupOrigin(grp.tiers.map(t => t.mod.p))}
-                                locale={locale}
-                                compact
-                              />
-                            )}
-                          </div>
-                          {topTier.mod.p === 'alloy' && <div className="text-[11px] text-cyan-200">{alloyCurrencyName(topTier.mod.id, locale)}</div>}
-                          <div className="text-xs text-zinc-100 break-words">{repText}</div>
-                        </div>
-                      </button>
-
-                      {expanded && (
-                        <div className="border-t border-[#22283a] bg-[#0e121c] px-2.5 py-1.5 space-y-1">
-                          {grp.tiers.map((tier) => (
-                            <div
-                              key={tier.mod.id}
-                              className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-[#191f2e] last:border-b-0"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono text-[10px] text-amber-200 font-bold">
-                                    T{tier.tierRank}
-                                  </span>
-                                  <span className="font-mono text-[10px] text-zinc-400">
-                                    Lv.{tier.mod.lv}
-                                  </span>
-                                  {poolViewMode === 'desecrated' && (
-                                    <DesecrationOriginBadge
-                                      origin={classifyDesecrationChoiceOrigin(tier.mod.p)}
-                                      locale={locale}
-                                      compact
-                                    />
-                                  )}
-                                </div>
-                                <div className="text-zinc-200 break-words">
-                                  {formatModTemplateLines(tier.mod, locale).join(' / ')}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={lockedAffixes}
-                                onClick={() => handleDirectSandboxAddMod(tier.mod, tier.tierRank)}
-                                title={uiText(locale, '沙盒直接添加此阶级词缀', 'Add this tier directly (sandbox)', '沙盒直接添加此階級詞綴')}
-                                className="p-1 rounded bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 cursor-pointer shrink-0"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
+          <div className="pob-panel space-y-2 rounded-lg p-3">
+            <CraftAutoRollBar locale={locale} ctx={ctx} item={craftState} targets={pinnedTargets} onRemove={toggleTarget}
+              prices={craftPrices} activeOmenIds={activeOmenIds} inspectOnly={inspectOnlyMode}
+              onFinish={(result, log) => {
+                setActiveOmenIds(result.remaining);
+                if (result.attempts) commitNextState(result.item, log, result.consumed);
+                setStatusBanner({ ok: result.reason === 'hit', text: uiText(locale, log.zh, log.en, log.zhTw) });
+                setRollSummary(log);
+              }} />
+            {rollSummary && <div className="text-xs text-amber-200" role="status">
+              {uiText(locale, rollSummary.zh, rollSummary.en, rollSummary.zhTw)}
+            </div>}
           </div>
+          <CraftModPoolPanel locale={locale} craftState={craftState} ctx={ctx} activeOmenIds={activeOmenIds}
+            poolViewMode={poolViewMode} setPoolViewMode={setPoolViewMode} poolMinLevel={poolMinLevel}
+            setPoolMinLevel={setPoolMinLevel} comparison={comparison} exportedCoreItem={exportedCoreItem}
+            isSlotCompatible={isSlotCompatible} lockedAffixes={!!lockedAffixes}
+            handleDirectSandboxAddMod={handleDirectSandboxAddMod} pinnedTargets={pinnedTargets} onToggle={toggleTarget} />
         </div>
       </div>
 
