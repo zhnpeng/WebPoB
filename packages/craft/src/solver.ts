@@ -4970,13 +4970,14 @@ export function solveCraftingRoutes(
         const buildConcreteMagicCandidates = (
           baseSt: AbstractMdpState,
           concreteItem: CraftingItemState,
-          augNodeIdx?: number,
+          augNodeByBaseIdx?: ReadonlyMap<number, number>,
         ): MdpCandidateAction[] => {
           const out: MdpCandidateAction[] = [];
           for (const cand of currentSolved.actionsByState[baseSt.idx] ?? []) {
             if (cand.spec.action?.kind === 'essence') {
               const ess = ctx.essenceById.get(cand.spec.action.id);
               if (!ess) continue;
+              if (!validateCraftAction(concreteItem, { kind: 'essence', id: ess.id }, [], ctx).valid) continue;
               const outcomes = resolveAllEssenceConcreteMods(ess, concreteItem, ctx);
               const raw: MdpTransition[] = [];
               let totalHitProb = 0;
@@ -5022,13 +5023,12 @@ export function solveCraftingRoutes(
               });
               continue;
             }
-            if (augNodeIdx !== undefined && cand.spec.action?.kind === 'currency' && /Augmentation$/i.test(cand.spec.action.id)) {
-              // Augmenting from a 1-mod Magic start preserves its existing non-target sibling/conflict affix.
+            if (augNodeByBaseIdx?.size && cand.spec.action?.kind === 'currency' && /Augmentation$/i.test(cand.spec.action.id)) {
+              // Augmenting from a 1-mod Magic start preserves its existing non-target sibling/conflict affix
+              // across BOTH missed Augmentations and Augmentations that hit another target on the open side.
               const remapped = mergeTransitions(cand.transitions.map((tr) => {
-                const dst = states[tr.toIdx]!;
-                return dst.rarity === 'M' && dst.mask === baseSt.mask
-                  ? { toIdx: augNodeIdx, prob: tr.prob }
-                  : tr;
+                const mapped = augNodeByBaseIdx.get(tr.toIdx);
+                return mapped !== undefined ? { toIdx: mapped, prob: tr.prob } : tr;
               }));
               out.push({ ...cand, transitions: remapped });
               continue;
@@ -5051,18 +5051,17 @@ export function solveCraftingRoutes(
           return { best, bestQ };
         };
 
-        // If the Magic start has an open side, first create a concrete 2-mod companion node so
-        // Augmentation cannot leak back into the generic 33% Magic state.
-        let augNodeIdx: number | undefined;
-        const hp0 = countSideTargetsInMask(start.mask, bundle.targets, 'P');
-        const hs0 = countSideTargetsInMask(start.mask, bundle.targets, 'S');
-        if (hp0 + start.jp < 1 || hs0 + start.js < 1) {
-          const addP = Number(hp0 + start.jp < 1);
-          const addS = Number(addP === 0 && hs0 + start.js < 1);
-          const augBase = lookupState(encodeStateKey('M', start.mask, start.jp + addP, start.js + addS, 0));
-          if (augBase) {
-            augNodeIdx = states.length;
-            const augState: AbstractMdpState = { ...augBase, idx: augNodeIdx, key: `${augBase.key}:start_aug` };
+        // Create concrete 2-mod companion nodes for EVERY Magic state reachable via 1 Augmentation
+        // from `start` (both miss AND target-hit masks) so neither branch leaks into generic Magic odds.
+        const augNodeByBaseIdx = new Map<number, number>();
+        for (const cand of currentSolved.actionsByState[start.idx] ?? []) {
+          if (cand.spec.action?.kind !== 'currency' || !/Augmentation$/i.test(cand.spec.action.id)) continue;
+          for (const tr of cand.transitions) {
+            if (augNodeByBaseIdx.has(tr.toIdx)) continue;
+            const augBase = currentSolved.states[tr.toIdx];
+            if (!augBase || augBase.rarity !== 'M' || augBase.complete) continue;
+            const augIdx = states.length;
+            const augState: AbstractMdpState = { ...augBase, idx: augIdx, key: `${augBase.key}:start_aug` };
             const augCands = buildConcreteMagicCandidates(augBase, item);
             const { best: augBest, bestQ: augQ } = evalBest(augCands);
             states.push(augState);
@@ -5070,12 +5069,13 @@ export function solveCraftingRoutes(
             actionsByState.push(augCands);
             bestActionByIdx.push(augBest);
             vArr.push(augQ);
+            augNodeByBaseIdx.set(tr.toIdx, augIdx);
           }
         }
 
         const startNodeIdx = states.length;
         const concreteStart: AbstractMdpState = { ...start, idx: startNodeIdx, key: `${start.key}:start` };
-        const startCands = buildConcreteMagicCandidates(start, item, augNodeIdx);
+        const startCands = buildConcreteMagicCandidates(start, item, augNodeByBaseIdx);
         const { best: startBest, bestQ: startQ } = evalBest(startCands);
         if (startBest && Number.isFinite(startQ)) {
           states.push(concreteStart);
@@ -5398,9 +5398,19 @@ export function adviseLiveNextStep(
       list.map((x) => `${x.side}:${x.group}:${x.modId}:${Number(!!x.isFractured)}:${Number(!!x.isCrafted)}:${Number(!!x.isDesecrated)}:${Number(!!x.isEssence)}`).sort().join('|');
     return sig(a.prefixes) === sig(b.prefixes) && sig(a.suffixes) === sig(b.suffixes);
   };
+  const genericKey = stateKey(route.policy.stateValueByKey, baseLock);
+  const preservesStartNonTargetAffixes = (a: CraftingItemState, b?: CraftingItemState): boolean => {
+    if (!b || a.rarity !== 'MAGIC' || b.rarity !== 'MAGIC' || a.baseName !== b.baseName) return false;
+    const startAffixes = [...b.prefixes, ...b.suffixes];
+    if (!startAffixes.length) return false;
+    const curGroups = new Set([...a.prefixes, ...a.suffixes].map((x) => `${x.side}:${x.group}:${x.modId}`));
+    return startAffixes.every((x) => curGroups.has(`${x.side}:${x.group}:${x.modId}`));
+  };
   let key = route.policy.startKey?.endsWith(':start') && itemMatchesStart(state, _goal.startingItem)
     ? route.policy.startKey
-    : stateKey(route.policy.stateValueByKey, baseLock);
+    : route.policy.stateActionByKey.has(`${genericKey}:start_aug`) && preservesStartNonTargetAffixes(state, _goal.startingItem)
+      ? `${genericKey}:start_aug`
+      : genericKey;
   const mark = allAffixes.find(a => a.isMarkOfAbyssalLord && !a.isFractured);
   if (mark) {
     const stripped = { ...state, prefixes: state.prefixes.filter(a => a !== mark), suffixes: state.suffixes.filter(a => a !== mark) };
@@ -5651,12 +5661,13 @@ export function adviseLiveNextStep(
   let remCost = route.policy.stateValueByKey.get(key) ?? route.expectedCostEx;
   let progProb = route.policy.stateProgressProbByKey.get(key) ?? 0.25;
 
-  // Adjust live Magic upgrade Essence hit odds (or switch to reset_base when 0%) if the concrete item
-  // holds a non-target sibling/conflicting affix group such as natural Strength on an Attribute Essence roll.
+  // Adjust live Magic upgrade Essence hit odds (or switch to reset_base when illegal / 0%) if the concrete item
+  // holds a non-target sibling/conflicting affix group such as natural Strength or natural Fire Resistance.
   if (state.rarity === 'MAGIC' && spec?.action?.kind === 'essence') {
     const ess = _ctx.essenceById.get(spec.action.id);
     if (ess && ess.tier !== 'perfect' && ess.tier !== 'corrupted') {
-      const outcomes = resolveAllEssenceConcreteMods(ess, state, _ctx);
+      const legal = validateCraftAction(state, spec.action, spec.omenIds, _ctx).valid;
+      const outcomes = legal ? resolveAllEssenceConcreteMods(ess, state, _ctx) : [];
       let liveHitProb = 0;
       let missSide: 'P' | 'S' | undefined;
       for (const outcome of outcomes) {
@@ -5669,7 +5680,7 @@ export function adviseLiveNextStep(
         if (hitsMissing) liveHitProb += outcome.probability;
         else missSide ??= outcome.side;
       }
-      if (liveHitProb <= 0) {
+      if (!legal || liveHitProb <= 0) {
         const whiteBaseCost = getMaterialPriceEx('__white_base__', prices, _ctx);
         const normalVal = route.policy.stateValueByKey.get('N:0:0:0:0') ?? route.expectedCostEx;
         progProb = 0;
@@ -5680,8 +5691,8 @@ export function adviseLiveNextStep(
           attemptCostEx: whiteBaseCost,
           materialsPerAttempt: { __white_base__: 1 },
           labelEn: 'Reset Base to Normal (existing affix blocks this Essence)',
-          labelZh: '更换新白底重来（已有同类词缀导致该精髓 0% 命中）',
-          labelZhTw: '更換新普通基底重來（已有同類詞綴導致該精髓 0% 命中）',
+          labelZh: '更换新白底重来（已有同类词缀导致该精髓不可用或 0% 命中）',
+          labelZhTw: '更換新普通基底重來（已有同類詞綴導致該精髓不可用或 0% 命中）',
         };
       } else if (Math.abs(liveHitProb - progProb) > 1e-3) {
         const pct = Math.round(liveHitProb * 100);

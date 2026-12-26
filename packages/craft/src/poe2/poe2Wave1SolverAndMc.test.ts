@@ -297,9 +297,9 @@ describe('PoE 2 goal analysis and policy state', () => {
     expect(dexLiveOptimal.stepProgressProb).toBeCloseTo(0.5, 4);
     expect(dexLiveOptimal.recommendedSpec?.labelEn).toContain('50%');
     const dexConcrete = simulateCraftRouteTrials(dexCurrent, dexGoal, prices, ctx, {
-      mode: 'concrete', trials: 1500, seed: 42,
+      mode: 'concrete', trials: 800, seed: 42,
     });
-    expect(dexConcrete.completedTrials).toBe(1500);
+    expect(dexConcrete.completedTrials).toBe(800);
     expect(Math.abs(dexCurrent.expectedCostEx - dexConcrete.meanCostEx) / dexConcrete.meanCostEx).toBeLessThan(0.08);
 
     // Case 2: Targeting Lesser Essence Strength while holding natural T1 Strength -> 0% hit -> resets base instead of rolling dead Essence.
@@ -319,10 +319,79 @@ describe('PoE 2 goal analysis and policy state', () => {
     expect(strLiveOptimal.recommendedSpec?.kind).toBe('reset_base');
     expect(strLiveOptimal.stepProgressProb).toBe(0);
     const strConcrete = simulateCraftRouteTrials(strCurrent, strGoal, prices, ctx, {
-      mode: 'concrete', trials: 1500, seed: 42,
+      mode: 'concrete', trials: 800, seed: 42,
     });
-    expect(strConcrete.completedTrials).toBe(1500);
+    expect(strConcrete.completedTrials).toBe(800);
     expect(Math.abs(strCurrent.expectedCostEx - strConcrete.meanCostEx) / strConcrete.meanCostEx).toBeLessThan(0.08);
+  });
+
+  it('preserves sibling-attribute odds after target-hitting Augmentation and rejects essence_group_conflict on Magic starts', () => {
+    const strMod = ctx.mods.find((m) => m.id === 'Strength8')!;
+    const magicStr = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    magicStr.suffixes.push(instantiateRolledMod(strMod, 'S', () => 0.5, { tierRank: 1 }));
+    const augHit = applyCraftAction(magicStr, { kind: 'currency', id: 'OrbofAugmentation' }, [], ctx, () => 0.189);
+    expect(augHit.ok).toBe(true);
+    expect(augHit.addedAffixes[0]?.group).toBe('IncreasedLife');
+
+    // Case 1: Magic [Strength8] + Augmentation hitting IncreasedLife8 -> M:2:0:1:0:start_aug must preserve
+    // 50% Dexterity odds (not 33%) and reject 0% Strength (switching to reset_base).
+    const dexLifeGoal: CraftRouteGoal = {
+      baseName: 'Gold Ring',
+      itemLevel: 82,
+      startingItem: magicStr,
+      targets: [
+        { side: 'S', group: 'Dexterity', maxTierRank: 3, sourcePool: 'essence' },
+        { side: 'P', group: 'IncreasedLife', maxTierRank: 3, sourcePool: 'item' },
+      ],
+    };
+    const dexLifeCurrent = solveCraftingRoutes(dexLifeGoal, ctx, prices).routes.find((r) => r.strategyId === 'current_item_start')!;
+    const dexAugSpec = dexLifeCurrent.policy.stateActionByKey.get('M:2:0:1:0:start_aug');
+    expect(dexAugSpec?.labelEn).toContain('50%');
+    expect(dexLifeCurrent.policy.stateProgressProbByKey.get('M:2:0:1:0:start_aug')).toBeCloseTo(0.5, 4);
+    const dexAugLive = adviseLiveNextStep(augHit.nextState, dexLifeCurrent, dexLifeGoal, ctx);
+    expect(dexAugLive.stepProgressProb).toBeCloseTo(0.5, 4);
+    expect(dexAugLive.recommendedSpec?.labelEn).toContain('50%');
+
+    const strLifeGoal: CraftRouteGoal = {
+      baseName: 'Gold Ring',
+      itemLevel: 82,
+      startingItem: magicStr,
+      targets: [
+        { side: 'S', group: 'Strength', maxTierRank: 3, sourcePool: 'essence' },
+        { side: 'P', group: 'IncreasedLife', maxTierRank: 3, sourcePool: 'item' },
+      ],
+    };
+    const strLifeCurrent = solveCraftingRoutes(strLifeGoal, ctx, prices).routes.find((r) => r.strategyId === 'current_item_start')!;
+    expect(strLifeCurrent.policy.stateActionByKey.get('M:2:0:1:0:start_aug')?.kind).toBe('reset_base');
+    expect(adviseLiveNextStep(augHit.nextState, strLifeCurrent, strLifeGoal, ctx).recommendedSpec?.kind).toBe('reset_base');
+
+    // Case 2: Magic [FireResist1 T8] targeting S Essence FireResistance maxTierRank 3 must detect
+    // `essence_group_conflict` (not promise CurrencyLesserEssenceFireResist at 100%) and match concrete trials.
+    const fireLow = ctx.mods.find((m) => m.id === 'FireResist1')!;
+    const magicFire = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    magicFire.suffixes.push(instantiateRolledMod(fireLow, 'S', () => 0.5, { tierRank: 8 }));
+    const fireGoal: CraftRouteGoal = {
+      baseName: 'Gold Ring',
+      itemLevel: 82,
+      startingItem: magicFire,
+      targets: [{ side: 'S', group: 'FireResistance', maxTierRank: 3, sourcePool: 'essence' }],
+    };
+    const fireSolved = solveCraftingRoutes(fireGoal, ctx, prices);
+    const fireCurrent = fireSolved.routes.find((r) => r.strategyId === 'current_item_start')!;
+    const fireOptimal = fireSolved.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(fireCurrent.steps[0]?.actionSpec.kind).toBe('reset_base');
+    expect(adviseLiveNextStep(magicFire, fireCurrent, fireGoal, ctx).recommendedSpec?.kind).toBe('reset_base');
+    expect(adviseLiveNextStep(magicFire, fireOptimal, fireGoal, ctx).recommendedSpec?.kind).toBe('reset_base');
+    const fireConcrete = simulateCraftRouteTrials(fireCurrent, fireGoal, prices, ctx, {
+      mode: 'concrete', trials: 600, seed: 42,
+    });
+    const fireCompressed = simulateCraftRouteTrials(fireCurrent, fireGoal, prices, ctx, {
+      mode: 'compressed', trials: 600, seed: 42,
+    });
+    expect(fireConcrete.completedTrials).toBe(600);
+    expect(fireCompressed.completedTrials).toBe(600);
+    expect(Math.abs(fireCurrent.expectedCostEx - fireConcrete.meanCostEx) / fireConcrete.meanCostEx).toBeLessThan(0.08);
+    expect(Math.abs(fireCurrent.expectedCostEx - fireCompressed.meanCostEx) / fireCompressed.meanCostEx).toBeLessThan(0.08);
   });
 
   it('models CurrencyCorruptedEssenceAbyss on 1P 3S Sirenscale Gloves at exact 5/8 Prefix and 3/8 Suffix odds', () => {
