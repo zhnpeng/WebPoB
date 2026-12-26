@@ -1,3 +1,7 @@
+## v0.9.80 - 2026-12-26
+
+- PoE 2 Timeless Jewel conquered Notable visualization, picker, trilingual passives & Tribute/Time-Lost calculations, dual-game 813 multi-part skill stage Chinese labels, and Allies tab Companion badge & Summon Squire gear status refinements
+
 ## v0.9.79 - 2026-12-25
 
 - PoE 1 Unique Workbench & 11-pool Rare Workbench expansion, PoE 2 1.0.1 Prospero's Coin & Jewel/Flask/Charm crafting pools, trilingual crafting localization & round-trip preservation, PoE 1/2 item & hit-only MoM calculation fixes, and Obsidian & Champagne Gold Astrolabe UI refresh
