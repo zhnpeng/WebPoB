@@ -26,6 +26,8 @@ export function createSeededRng(seed: number): CraftRng {
 export interface CraftDataContext {
   bases: Record<string, BaseItemStatsEntry>;
   mods: CompactItemModEntry[];
+  /** Optional pre-indexed modifier lists by pool (`poolResolver` also lazily caches by `mods` array). */
+  modsByPool?: ReadonlyMap<ItemModPoolId, readonly CompactItemModEntry[]>;
   /** Optional snapshot for standalone simulations. Otherwise use the loaded PoE 2 catalog. */
   uniques?: readonly CompactUniqueEntry[];
   modById: ReadonlyMap<string, CompactItemModEntry>;
@@ -357,9 +359,66 @@ export interface IlvlBreakpointAnalysis {
   unlockedCheapToolsZh: string[];
   unlockedCheapToolsZhTw: string[];
   isRecommended: boolean;
+  /** True when this item level corresponds to a target-affix tier unlock cutoff. */
+  isUnlockedTierCutoff?: boolean;
+  /** Optional MDP expected route cost (in Ex) when cost-ranked across top feasible breakpoints. */
+  expectedCostEx?: number;
   noteEn: string;
   noteZh: string;
   noteZhTw: string;
+}
+
+export interface CraftMonteCarloBin {
+  minEx: number;
+  maxEx: number;
+  count: number;
+  pct: number;
+}
+
+export interface CraftMonteCarloOptions {
+  trials?: number;
+  seed?: number;
+  mode?: 'compressed' | 'concrete';
+  maxStepsPerTrial?: number;
+}
+
+export interface CraftMonteCarloReport {
+  strategyId: string;
+  mode: 'compressed' | 'concrete';
+  trials: number;
+  completedTrials: number;
+  truncatedTrials: number;
+  meanCostEx: number;
+  p10CostEx: number;
+  p25CostEx: number;
+  p50CostEx: number;
+  p75CostEx: number;
+  p90CostEx: number;
+  p95CostEx: number;
+  p99CostEx: number;
+  minCostEx: number;
+  maxCostEx: number;
+  avgActions: number;
+  avgResets: number;
+  brickRate: number;
+  histogram: CraftMonteCarloBin[];
+}
+
+export type CraftEconomyPresetId = 'mid_league' | 'league_start' | 'cn_server' | 'ssf';
+
+export interface CraftEconomyPreset {
+  id: CraftEconomyPresetId;
+  labelEn: string;
+  labelZh: string;
+  labelZhTw: string;
+  descEn: string;
+  descZh: string;
+  descZhTw: string;
+  divineToExalt: number;
+  whiteBaseCost: number;
+  fracturedBaseCost: number;
+  materialMultipliers: Record<string, number>;
+  materialOverrides: Record<string, number>;
 }
 
 export interface IlvlOptimizationReport {
