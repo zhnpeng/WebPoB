@@ -65,6 +65,7 @@ import {
   getActiveItemTags,
   getAffixCapacities,
   getApplicableCraftRunes,
+  getMaterialPriceEx,
   importCoreItemToCrafting,
   normalizeCraftSockets,
   instantiateRolledMod,
@@ -85,6 +86,7 @@ import {
   type CraftingItemState,
   type CraftRouteGoal,
   type HinekoraPreviewOutcome,
+  type PoolProbabilityReport,
   type RecombineInput,
   type SolvedCraftRoute,
 } from '@webpob/craft';
@@ -123,6 +125,17 @@ import {
 import { classifyDesecrationChoiceOrigin } from '../../utils/poe2/desecrationUiHelpers';
 import { ItemIcon } from '../ItemIcon';
 import { CraftingEndgameToolsPanel, type CraftAnointOption } from './CraftingEndgameToolsPanel';
+import {
+  buildCraftComparisonBuild,
+  computeSingleStepExpectedValue,
+  listAllocatedPoe2JewelSockets,
+  type CraftBuildDelta,
+} from '../../utils/poe2/craftBuildEval';
+import {
+  computeHoveredAffixHighlights,
+  computePinnedTargetHitOdds,
+  type AffixHoverHighlight,
+} from '../../utils/poe2/craftActionHighlight';
 import { CraftingFormulaBookModal } from './CraftingFormulaBookModal';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
 import {
@@ -727,6 +740,26 @@ export function CraftingSimulatorTab() {
   const [isCalculatingDelta, setIsCalculatingDelta] = useState(false);
   const [buildDelta, setBuildDelta] = useState<BuildDeltaPreview | null>(null);
   const [revealDeltas, setRevealDeltas] = useState<Record<number, RevealChoiceDelta>>({});
+  const [poolBuildDeltas, setPoolBuildDeltas] = useState<{ report: PoolProbabilityReport; deltas: Record<string, CraftBuildDelta> } | null>(null);
+  const poe2Tree = useMemo(() => getTreeForGame('poe2', build.tree.treeVersion), [build.tree.treeVersion]);
+  const allocatedJewelSockets = useMemo(
+    () => (poe2Tree ? listAllocatedPoe2JewelSockets(build, poe2Tree, locale) : []),
+    [build, poe2Tree, locale],
+  );
+  const [selectedJewelSocketId, setSelectedJewelSocketId] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    setSelectedJewelSocketId((prev) =>
+      prev !== undefined && allocatedJewelSockets.some((s) => s.nodeId === prev)
+        ? prev
+        : allocatedJewelSockets[0]?.nodeId,
+    );
+  }, [allocatedJewelSockets]);
+  const handleFamilyBuildDeltas = useCallback(
+    (report: PoolProbabilityReport, deltas: Record<string, CraftBuildDelta>) => {
+      setPoolBuildDeltas(Object.keys(deltas).length > 0 ? { report, deltas } : null);
+    },
+    [],
+  );
 
   // Lazy-load crafting data contracts on first visit
   useEffect(() => {
@@ -1098,15 +1131,22 @@ export function CraftingSimulatorTab() {
   const weapon = resolved?.weaponStats;
   const weaponDps = weapon && craftWeaponDps(weapon);
 
-  // Live Character Build Delta via `@webpob/calc` Web Worker
+  // Live Character Build Delta via `@webpob/calc` Web Worker (supports both gear slots and allocated Jewel sockets)
+  const canEvaluateJewelDelta = craftState?.itemClass === 'Jewel' && selectedJewelSocketId != null && Boolean(poe2Tree);
+  const canEvaluateBuildDelta = Boolean(
+    ctx && exportedCoreItem && craftState && !craftState.destroyed &&
+    (craftState.itemClass === 'Jewel' ? canEvaluateJewelDelta : isSlotCompatible),
+  );
   useEffect(() => {
-    if (!ctx || !exportedCoreItem || !craftState || craftState.destroyed || craftState.itemClass === 'Jewel' || !isSlotCompatible) {
+    if (!canEvaluateBuildDelta || !ctx || !exportedCoreItem || !craftState) {
       setIsCalculatingDelta(false);
       setBuildDelta(null);
       return;
     }
     let cancelled = false;
-    const simBuild = craftPreviewBuild(comparison.baseline, comparison.slot, exportedCoreItem);
+    const simBuild = craftState.itemClass === 'Jewel'
+      ? buildCraftComparisonBuild(comparison.baseline, comparison.slot, exportedCoreItem, selectedJewelSocketId, poe2Tree)
+      : craftPreviewBuild(comparison.baseline, comparison.slot, exportedCoreItem);
     setIsCalculatingDelta(true);
     void Promise.all([
       comparison.baseline === build ? calc : calculateBuildInWorker(comparison.baseline, locale),
@@ -1144,12 +1184,12 @@ export function CraftingSimulatorTab() {
     return () => {
       cancelled = true;
     };
-  }, [ctx, exportedCoreItem, craftState, build, comparison, calc, locale, isSlotCompatible]);
+  }, [canEvaluateBuildDelta, ctx, exportedCoreItem, craftState, build, comparison, calc, locale, selectedJewelSocketId, poe2Tree]);
 
   // Batch DPS/EHP evaluation for all 3 Well of Souls Desecration Reveal choices!
   useEffect(() => {
     const choices = craftState?.pendingDesecration?.revealedChoices;
-    if (!choices || choices.length === 0 || !craftState || craftState.destroyed || craftState.itemClass === 'Jewel' || !isSlotCompatible) {
+    if (!choices || choices.length === 0 || !canEvaluateBuildDelta || !craftState) {
       setRevealDeltas({});
       return;
     }
@@ -1164,7 +1204,9 @@ export function CraftingSimulatorTab() {
       const candidateCore = exportCraftingItemToCore({ ...candidateState, slotType: targetSlot });
       return {
         key: String(idx),
-        build: craftPreviewBuild(comparison.baseline, comparison.slot, candidateCore),
+        build: craftState.itemClass === 'Jewel'
+          ? buildCraftComparisonBuild(comparison.baseline, comparison.slot, candidateCore, selectedJewelSocketId, poe2Tree)
+          : craftPreviewBuild(comparison.baseline, comparison.slot, candidateCore),
       };
     });
     setRevealDeltas({});
@@ -1194,7 +1236,24 @@ export function CraftingSimulatorTab() {
     return () => {
       cancelled = true;
     };
-  }, [craftState, isSlotCompatible, comparison, targetSlot, locale]);
+  }, [craftState, canEvaluateBuildDelta, comparison, targetSlot, locale, selectedJewelSocketId, poe2Tree]);
+
+  // Live Item-Card visual affix highlighting on hovered/inspected material
+  const activeInspectRef = hoveredPopover?.ref ?? (inspectOnlyMode ? inspectedMaterial : null);
+  const hoveredAffixHighlights = useMemo<Record<string, AffixHoverHighlight>>(
+    () => (ctx && craftState ? computeHoveredAffixHighlights(craftState, activeInspectRef, activeOmenIds, ctx) : {}),
+    [ctx, craftState, activeInspectRef, activeOmenIds],
+  );
+  const endgameBuildDeltaContext = useMemo(
+    () => ({
+      baseline: comparison.baseline,
+      slot: comparison.slot,
+      isSlotCompatible,
+      jewelSocketNodeId: selectedJewelSocketId,
+      tree: poe2Tree ?? undefined,
+    }),
+    [comparison.baseline, comparison.slot, isSlotCompatible, selectedJewelSocketId, poe2Tree],
+  );
 
   // Compatible Essences for the current item (uses PoE 2 1.0 itemClass/subType/tag normalization)
   const filteredEssences = useMemo(() => {
@@ -2961,6 +3020,7 @@ export function CraftingSimulatorTab() {
 
             {/* Phase 2 Endgame Workbench Tools (Runes/Aldur, Hinekora Preview, Vaal Infuser & Anoint, Recombinator) */}
             <CraftingEndgameToolsPanel
+              buildDeltaContext={endgameBuildDeltaContext}
               locale={locale}
               ctx={ctx}
               craftState={craftState}
@@ -3212,13 +3272,49 @@ export function CraftingSimulatorTab() {
                         : aff.isCrafted
                           ? 'text-cyan-300'
                           : 'text-indigo-100';
+                    const highlight = hoveredAffixHighlights[aff.uid];
+                    const highlightClass =
+                      highlight?.kind === 'target_remove'
+                        ? 'bg-rose-950/55 border-rose-400/90 ring-1 ring-rose-400/60'
+                        : highlight?.kind === 'maybe_remove'
+                          ? 'bg-amber-950/35 border-amber-400/70'
+                          : highlight?.kind === 'protected'
+                            ? 'bg-black/25 border-emerald-500/35 opacity-85'
+                            : highlight?.kind === 'flux_convert'
+                              ? 'bg-cyan-950/40 border-cyan-400/80'
+                              : highlight?.kind === 'fracture_candidate'
+                                ? 'bg-yellow-950/35 border-yellow-400/75'
+                                : highlight?.kind === 'mark_eligible'
+                                  ? 'bg-fuchsia-950/35 border-fuchsia-400/75'
+                                  : 'bg-black/25 border-white/8';
+                    const highlightBadgeClass =
+                      highlight?.kind === 'target_remove'
+                        ? 'bg-rose-500/25 border-rose-400/70 text-rose-100'
+                        : highlight?.kind === 'maybe_remove'
+                          ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
+                          : highlight?.kind === 'protected'
+                            ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                            : highlight?.kind === 'flux_convert'
+                              ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100'
+                              : highlight?.kind === 'fracture_candidate'
+                                ? 'bg-yellow-500/20 border-yellow-400/60 text-yellow-100'
+                                : 'bg-fuchsia-500/20 border-fuchsia-400/60 text-fuchsia-100';
                     return (
                       <div
                         key={aff.uid}
-                        className="group rounded bg-black/25 border border-white/8 px-2.5 py-1.5 flex items-start justify-between gap-2"
+                        data-highlight-kind={highlight?.kind}
+                        className={`group rounded border px-2.5 py-1.5 flex items-start justify-between gap-2 transition-colors ${highlightClass}`}
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1">
+                            {highlight && (
+                              <span
+                                data-testid={`craft-affix-highlight-${highlight.kind}`}
+                                className={`text-[9px] px-1 rounded border font-semibold ${highlightBadgeClass}`}
+                              >
+                                {uiText(locale, highlight.labelZh, highlight.labelEn, highlight.labelZhTw)}
+                              </span>
+                            )}
                             <span
                               className={`font-mono text-[9px] px-1 rounded font-bold ${
                                 aff.side === 'P'
@@ -3461,7 +3557,27 @@ export function CraftingSimulatorTab() {
               )}
             </div>
 
-            {buildDelta && !craftState.destroyed && isSlotCompatible && craftState.itemClass !== 'Jewel' ? (
+            {craftState.itemClass === 'Jewel' && allocatedJewelSockets.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="text-zinc-400 shrink-0">
+                  {uiText(locale, '对比天赋树珠宝孔：', 'Compare Tree Jewel Socket:', '對比天賦樹珠寶孔：')}
+                </span>
+                <select
+                  data-testid="craft-jewel-socket-select"
+                  value={selectedJewelSocketId ?? ''}
+                  onChange={(e) => setSelectedJewelSocketId(Number(e.target.value) || undefined)}
+                  className="pob-input rounded px-2 py-0.5 text-[11px] min-w-0 flex-1 max-w-full"
+                >
+                  {allocatedJewelSockets.map((s) => (
+                    <option key={s.nodeId} value={s.nodeId}>
+                      {s.label}{s.currentItemName ? ` (${s.currentItemName})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {buildDelta && !craftState.destroyed && (craftState.itemClass === 'Jewel' ? canEvaluateJewelDelta : isSlotCompatible) ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-mono" data-testid="craft-build-delta">
                 <div className="rounded bg-[#121723] border border-[#232a3d] p-2">
                   <div className="text-[10px] text-zinc-400">{uiText(locale, '全技能总 DPS', 'Full DPS', '全技能總 DPS')}</div>
@@ -3586,7 +3702,8 @@ export function CraftingSimulatorTab() {
             poolViewMode={poolViewMode} setPoolViewMode={setPoolViewMode} poolMinLevel={poolMinLevel}
             setPoolMinLevel={setPoolMinLevel} comparison={comparison} exportedCoreItem={exportedCoreItem}
             isSlotCompatible={isSlotCompatible} lockedAffixes={!!lockedAffixes}
-            handleDirectSandboxAddMod={handleDirectSandboxAddMod} pinnedTargets={pinnedTargets} onToggle={toggleTarget} />
+            handleDirectSandboxAddMod={handleDirectSandboxAddMod} pinnedTargets={pinnedTargets} onToggle={toggleTarget}
+            jewelSocketNodeId={selectedJewelSocketId} tree={poe2Tree ?? undefined} onFamilyBuildDeltas={handleFamilyBuildDeltas} />
         </div>
       </div>
 
@@ -3676,6 +3793,8 @@ export function CraftingSimulatorTab() {
         }}
         locale={locale}
         ctx={ctx}
+        activeBuild={build}
+        activeCalc={calc}
         currentWorkbenchItem={craftState}
         initialRecipe={plannerInitialRecipe}
         initialSavedPlan={plannerInitialSavedPlan}
@@ -3771,6 +3890,52 @@ export function CraftingSimulatorTab() {
                 ))}
               </div>
             )}
+
+            {pinnedTargets.length > 0 && (() => {
+              const pinnedOdds = computePinnedTargetHitOdds(
+                craftState,
+                hoveredPopover.ref,
+                activeOmenIds,
+                pinnedTargets.map((t) => ({ side: t.side, group: t.group, maxTierRank: t.tierRank })),
+                ctx,
+              );
+              if (pinnedOdds.draws <= 0) return null;
+              const pct = (pinnedOdds.hitProbability * 100).toFixed(pinnedOdds.hitProbability >= 0.1 ? 1 : 2);
+              const tries = pinnedOdds.avgAttempts ? (pinnedOdds.avgAttempts >= 100 ? Math.round(pinnedOdds.avgAttempts) : pinnedOdds.avgAttempts.toFixed(1)) : '∞';
+              return (
+                <div
+                  data-testid="craft-hover-pinned-odds"
+                  className="text-[11px] text-emerald-200 bg-emerald-500/15 border border-emerald-400/40 rounded px-2 py-1 font-mono break-words"
+                >
+                  🎯 {uiText(locale, `命中钉选：${pct}%（约 ${tries} 次 · ${pinnedOdds.draws} 抽）`, `Hit pinned: ${pct}% (~${tries} tries · ${pinnedOdds.draws} draws)`, `命中釘選：${pct}%（約 ${tries} 次 · ${pinnedOdds.draws} 抽）`)}
+                </div>
+              );
+            })()}
+
+            {poolBuildDeltas && !popDetail.disabledReason && (
+              hoveredPopover.ref.kind === 'bone' ||
+              (hoveredPopover.ref.kind === 'currency' &&
+                ['transmute', 'augment', 'regal', 'exalt', 'chaos', 'alchemy'].includes(
+                  ctx.meta.currencies.find((c) => c.id === hoveredPopover.ref.id)?.operation ?? '',
+                ))
+            ) && (() => {
+              const costEx = getMaterialPriceEx(hoveredPopover.ref.id, craftPrices, ctx);
+              const ev = computeSingleStepExpectedValue(poolBuildDeltas.report, poolBuildDeltas.deltas, costEx);
+              if (ev.evaluatedWeightPct <= 0) return null;
+              return (
+                <div
+                  data-testid="craft-hover-expected-value"
+                  className="text-[11px] text-sky-200 bg-sky-500/12 border border-sky-400/35 rounded px-2 py-1 font-mono break-words"
+                >
+                  ⚡ {uiText(
+                    locale,
+                    `单步期望：${formatSignedNum(ev.expectedDpsDeltaPct, 2)}% DPS / ${formatSignedNum(ev.expectedEhpDeltaPct, 2)}% EHP · 正提升 ${Math.round(ev.dpsUpgradeChance * 100)}%` + (costEx > 0 ? ` · ${formatSignedNum(ev.dpsPctPerEx, 3)}%/Ex` : ''),
+                    `Step EV: ${formatSignedNum(ev.expectedDpsDeltaPct, 2)}% DPS / ${formatSignedNum(ev.expectedEhpDeltaPct, 2)}% EHP · +DPS ${Math.round(ev.dpsUpgradeChance * 100)}%` + (costEx > 0 ? ` · ${formatSignedNum(ev.dpsPctPerEx, 3)}%/Ex` : ''),
+                    `單步期望：${formatSignedNum(ev.expectedDpsDeltaPct, 2)}% DPS / ${formatSignedNum(ev.expectedEhpDeltaPct, 2)}% EHP · 正提升 ${Math.round(ev.dpsUpgradeChance * 100)}%` + (costEx > 0 ? ` · ${formatSignedNum(ev.dpsPctPerEx, 3)}%/Ex` : ''),
+                  )}
+                </div>
+              );
+            })()}
 
             {popDetail.disabledReason && (
               <div className="text-[11px] text-amber-200 bg-amber-500/12 border border-amber-400/35 rounded px-2 py-1 break-words">
