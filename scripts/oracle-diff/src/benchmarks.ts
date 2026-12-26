@@ -11079,3 +11079,83 @@ Historic
 </PathOfBuilding2>`,
   });
 }
+
+ORACLE_BENCHMARKS.push(
+  {
+    id: 'poe1_eldritch_pinnacle_gloves',
+    title: 'PoE 1 — Exarch maximum Cold Resistance in Pinnacle Presence and Eater spell suppression',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1">
+    <Gem skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Frost Grip
+Titan Gauntlets
+Quality: 0
+Implicits: 2
+{exarch}While a Pinnacle Atlas Boss is in your Presence, +3% to maximum Cold Resistance
+{eater}+5% chance to Suppress Spell Damage
++150% to Cold Resistance
+Searing Exarch Item
+Eater of Worlds Item
+  </Item><ItemSet id="1"><Slot name="Gloves" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  // Capture build.calcsTab.mainOutput.ReqDex and ReqStr after OnFrame as well.
+  // Level 1 Lightning Arrow leaves both requirements determined by equipment.
+  {
+    id: 'poe2_local_bow_attribute_requirements',
+    title: 'PoE 2 — Warmonger Bow with 20% reduced Attribute Requirements and unmodified Burnished Gauntlets',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" activeWeaponSet="1" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrowPlayer" nameSpec="Lightning Arrow" level="1" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Light Reach
+Warmonger Bow
+Quality: 0
+Implicits: 0
+20% reduced Attribute Requirements
+  </Item><Item id="2">
+Rarity: NORMAL
+Burnished Gauntlets
+Quality: 0
+  </Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Gloves" itemId="2"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0"/><Input name="enemyEvasion" number="0"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  // Capture mainOutput.ReqStr, ReqDex, StrRequirementsOnGloves and DexRequirementsOnGloves.
+  // 125% distinguishes per-slot ceiling from rounding to the nearest point of Armour.
+  {
+    id: 'poe2_local_glove_requirements_heavy_armour',
+    title: 'PoE 2 — Heavy Armour scales with reduced Strength requirements on Burnished Gauntlets',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="1" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Light Grip
+Burnished Gauntlets
+Quality: 0
+Implicits: 0
+20% reduced Attribute Requirements
+  </Item><ItemSet id="1"><Slot name="Gloves" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="customMods" string="Gain Armour equal to 125% of total Strength Requirements of Equipped Boots, Gloves and Helmet"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+);

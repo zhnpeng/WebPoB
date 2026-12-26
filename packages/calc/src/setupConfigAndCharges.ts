@@ -295,6 +295,84 @@ export interface SetupConfigPrimingResult {
   activePower: number;
   effEnemyDist: number;
 }
+
+function localRequirementMultiplier(item: Item): number {
+  let change = 0;
+  for (const raw of [...item.implicits, ...item.explicits]) {
+    const line = normalizeStatLineToEn(raw.replace(/^(?:\{[^}]+\})+/, '').trim());
+    if (/^Has no Attribute Requirements$/i.test(line)) return 0;
+    const match = line.match(/^(\d+(?:\.\d+)?)% (reduced|increased) Attribute Requirements$/i);
+    if (match) change += Number(match[1]) * (match[2]!.toLowerCase() === 'reduced' ? -1 : 1);
+  }
+  return Math.max(0, 1 + change / 100);
+}
+
+function primeEquipmentRequirements({ build, db, slotAttrReqs, nonFlaskEquippedForUniques }: SetupConfigPrimingInput) {
+  const itemAttrReqMore = build.game === 'poe2' ? db.more('GlobalItemAttributeRequirements') : 1;
+  const attrReqMult = Math.max(0, (1 + db.sum('INC', 'AttributeRequirements') / 100) * itemAttrReqMore);
+  const globalWeaponAttrReqMult = Math.max(0,
+    (1 + (db.sum('INC', 'GlobalWeaponAttributeRequirements') +
+      db.sum('INC', 'MartialWeaponAttributeRequirements') + db.sum('INC', 'AttributeRequirements')) / 100) *
+      db.more('GlobalWeaponAttributeRequirements') * db.more('MartialWeaponAttrReq') * itemAttrReqMore);
+  db.setStat('GlobalItemAttributeRequirements', attrReqMult);
+  db.setStat('GlobalWeaponAttributeRequirements', globalWeaponAttrReqMult);
+
+  const ignoreAll = db.flag('IgnoreAttributeRequirements') || db.flag('NoAttributeRequirements');
+  const ignoreGloves = build.game === 'poe2' && db.flag('IgnoreGlovesAttributeRequirements');
+  const ignoreMainHandStr = build.game === 'poe2' && db.flag('IgnoreMainHandWeaponStrReq');
+  const maximum = { Str: 0, Dex: 0, Int: 0 };
+  for (const { slot, item } of nonFlaskEquippedForUniques) {
+    let requirements = slotAttrReqs[slot];
+    // PoE 1 XML often omits the Requires header. Its base contract stores requirements in rq.
+    if (build.game === 'poe1' && !requirements?.str && !requirements?.dex && !requirements?.int) {
+      const req = getBaseItemStats(item.baseName, 0, 'poe1')?.req;
+      if (req) requirements = { str: req.str ?? 0, dex: req.dex ?? 0, int: req.int ?? 0 };
+    }
+    if (!requirements) continue;
+
+    let globalMult = attrReqMult;
+    if (build.game === 'poe2' && isWeaponSlot(slot)) {
+      const base = getBaseItemStats(item.baseName, 0, 'poe2');
+      // Prefer the base type to distinguish Quarterstaves from caster Staves.
+      const martial = base?.itemType
+        ? /^(?:Bow|Claw|Crossbow|Dagger|Flail|(?:One|Two) Hand (?:Axe|Mace|Sword)|Quarterstaff|Spear|Talisman|Trap)$/i.test(base.itemType)
+        : /^(?:Sword|Axe|Mace|Bow|Claw|Crossbow|Dagger|Quarterstaff|Spear|Talisman|Trap)$/i.test(item.weaponStats?.weaponType ?? base?.weapon?.weaponType ?? '');
+      if (martial) globalMult = globalWeaponAttrReqMult;
+    }
+    const localMult = ignoreGloves && slot === 'Gloves' ? 0 : localRequirementMultiplier(item);
+    const canonicalSlot = getBaseWeaponSlotName(slot);
+    for (const [attr, key] of [['Str', 'str'], ['Dex', 'dex'], ['Int', 'int']] as const) {
+      // Item.lua floors local modifiers before CalcPerform.lua floors the global multiplier.
+      const local = Math.floor(requirements[key] * localMult);
+      const effective = attr === 'Str' && ignoreMainHandStr && isMainHandWeaponSlot(slot)
+        ? 0 : Math.floor(local * globalMult);
+      db.setStat(`${attr}RequirementsOn${slot}`, effective);
+      if (slot !== canonicalSlot) db.setStat(`${attr}RequirementsOn${canonicalSlot}`, effective);
+      // A global waiver clears the character requirement but retains item stats for scaling.
+      if (!ignoreAll) maximum[attr] = Math.max(maximum[attr], effective);
+    }
+  }
+  for (const attr of ['Str', 'Dex', 'Int'] as const) db.setStat(`EquippedAttrReq${attr}`, maximum[attr]);
+
+  const heavyArmourPct = db.sum('BASE', 'ArmourPerStrReqBootsGlovesHelmetPct');
+  if (heavyArmourPct > 0) {
+    // PoB 2 ModStore.lua rounds each PercentStat contribution up independently.
+    const { stats } = db.getEvalContext();
+    const bonusArmour = ['Helmet', 'Gloves', 'Boots'].reduce((sum, slot) =>
+      sum + Math.ceil((stats[`StrRequirementsOn${slot}`] ?? 0) * (heavyArmourPct / 100)), 0);
+    if (bonusArmour > 0) {
+      db.addMod({
+        name: 'Armour',
+        type: 'BASE',
+        value: bonusArmour,
+        flags: 0,
+        keywordFlags: 0,
+        source: 'Tree: Heavy Armour (Strength Requirements)',
+      });
+    }
+  }
+}
+
 export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPrimingResult {
   const {
     build, cfg, db, flaskEval,
@@ -307,7 +385,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     bodyLocalEs, bodyLocalEvasion, bodyLocalArmour, helmetLocalEs,
     helmetLocalArmour, helmetLocalEvasion, glovesLocalArmour, glovesLocalEvasion,
     glovesLocalEs, bootsLocalArmour, bootsLocalEvasion, bootsLocalEs,
-    shieldLocalEs, slotAttrReqs, beltCharmSlots, charmEval, corruptedEquippedCount,
+    shieldLocalEs, beltCharmSlots, charmEval, corruptedEquippedCount,
     tree, uniqueGearResult,
   } = input;
   if (build.game === 'poe2') {
@@ -1231,112 +1309,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   db.setStat('ArmourEvasionOnWeapon 2', shieldLocalArmour + shieldLocalEvasion);
   db.setStat('EnergyShieldOnWeapon 2', shieldLocalEs + focusLocalEs);
   applyMountainsTeachings(build, db);
-  const itemAttrReqMore = build.game === 'poe2' ? db.more('GlobalItemAttributeRequirements') : 1;
-  const attrReqMult = Math.max(0, (1 + db.sum('INC', 'AttributeRequirements') / 100) * itemAttrReqMore);
-  const globalWeaponAttrReqMult = Math.max(0,
-    (1 + (db.sum('INC', 'GlobalWeaponAttributeRequirements') +
-      db.sum('INC', 'MartialWeaponAttributeRequirements') + db.sum('INC', 'AttributeRequirements')) / 100) *
-      db.more('GlobalWeaponAttributeRequirements') * db.more('MartialWeaponAttrReq') * itemAttrReqMore);
-  db.setStat('GlobalItemAttributeRequirements', attrReqMult);
-  db.setStat('GlobalWeaponAttributeRequirements', globalWeaponAttrReqMult);
-  if (build.game === 'poe2') {
-    const ignoreMainHandStr = db.flag('IgnoreMainHandWeaponStrReq');
-    for (const { slot, item } of nonFlaskEquippedForUniques) {
-      if (!isWeaponSlot(slot)) continue;
-      const base = getBaseItemStats(item.baseName, 0, build.game);
-      // Official types distinguish Quarterstaves (sometimes normalized to Staff)
-      // from caster Staves, Wands and Sceptres.
-      const martialType = /^(?:Bow|Claw|Crossbow|Dagger|Flail|(?:One|Two) Hand (?:Axe|Mace|Sword)|Quarterstaff|Spear|Talisman|Trap)$/i;
-      const weaponType = item.weaponStats?.weaponType ?? base?.weapon?.weaponType ?? '';
-      const martial = base?.itemType ? martialType.test(base.itemType)
-        : /^(?:Sword|Axe|Mace|Bow|Claw|Crossbow|Dagger|Quarterstaff|Spear|Talisman|Trap)$/i.test(weaponType);
-      const mult = martial ? globalWeaponAttrReqMult : attrReqMult;
-      const canonicalSlot = getBaseWeaponSlotName(slot);
-      const rq = slotAttrReqs[slot];
-      if (!rq) continue;
-      for (const [stat, value] of [['Str', rq.str], ['Dex', rq.dex], ['Int', rq.int]] as const) {
-        const requirement = stat === 'Str' && ignoreMainHandStr && isMainHandWeaponSlot(slot)
-          ? 0 : Math.floor(value * mult);
-        db.setStat(`${stat}RequirementsOn${slot}`, requirement);
-        // Active swap weapons also supply the actor's canonical weapon slots.
-        if (slot !== canonicalSlot) db.setStat(`${stat}RequirementsOn${canonicalSlot}`, requirement);
-      }
-    }
-  }
-  for (const sName of ['Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
-    const rq = slotAttrReqs[sName];
-    if (rq) {
-      db.setStat(`StrRequirementsOn${sName}`, Math.round(rq.str * attrReqMult));
-      db.setStat(`DexRequirementsOn${sName}`, Math.round(rq.dex * attrReqMult));
-      db.setStat(`IntRequirementsOn${sName}`, Math.round(rq.int * attrReqMult));
-    }
-  }
-  {
-    const ignoreAllAttrReqs = db.flag('IgnoreAttributeRequirements') || db.flag('NoAttributeRequirements');
-    const ignoreGlovesAttrReqs = build.game === 'poe2' && db.flag('IgnoreGlovesAttributeRequirements');
-    const ignoreMainHandStr = build.game === 'poe2' && db.flag('IgnoreMainHandWeaponStrReq');
-    const martialType = /^(?:Bow|Claw|Crossbow|Dagger|Flail|(?:One|Two) Hand (?:Axe|Mace|Sword)|Quarterstaff|Spear|Talisman|Trap)$/i;
-    let eqReqStr = 0;
-    let eqReqDex = 0;
-    let eqReqInt = 0;
-    if (!ignoreAllAttrReqs) {
-      for (const { slot, item } of nonFlaskEquippedForUniques) {
-        if (ignoreGlovesAttrReqs && slot === 'Gloves') continue;
-        const rq = slotAttrReqs[slot];
-        if (!rq || (rq.str <= 0 && rq.dex <= 0 && rq.int <= 0)) continue;
-        const lines = [...item.implicits, ...item.explicits].map((raw) =>
-          normalizeStatLineToEn(raw.replace(/^(\{[^}]+\})+/g, '').trim()));
-        if (lines.some((clean) => /^(?:Has no Attribute Requirements|Ignore Attribute Requirements)$/i.test(clean))) {
-          continue;
-        }
-        let localIncPct = 0;
-        for (const clean of lines) {
-          const mRed = clean.match(/^(\d+(?:\.\d+)?)% reduced Attribute Requirements$/i);
-          if (mRed) localIncPct -= Number(mRed[1]);
-          const mInc = clean.match(/^(\d+(?:\.\d+)?)% increased Attribute Requirements$/i);
-          if (mInc) localIncPct += Number(mInc[1]);
-        }
-        const localMult = Math.max(0, 1 + localIncPct / 100);
-        const isWeapon = isWeaponSlot(slot);
-        let mult = attrReqMult * localMult;
-        if (isWeapon) {
-          const base = getBaseItemStats(item.baseName, 0, build.game);
-          const weaponType = item.weaponStats?.weaponType ?? base?.weapon?.weaponType ?? '';
-          const martial = base?.itemType ? martialType.test(base.itemType)
-            : /^(?:Sword|Axe|Mace|Bow|Claw|Crossbow|Dagger|Quarterstaff|Spear|Talisman|Trap)$/i.test(weaponType);
-          mult = (martial ? globalWeaponAttrReqMult : attrReqMult) * localMult;
-        }
-        const roundFn = isWeapon ? Math.floor : Math.round;
-        const effStr = ignoreMainHandStr && isMainHandWeaponSlot(slot) ? 0 : roundFn(rq.str * mult);
-        const effDex = roundFn(rq.dex * mult);
-        const effInt = roundFn(rq.int * mult);
-        if (effStr > eqReqStr) eqReqStr = effStr;
-        if (effDex > eqReqDex) eqReqDex = effDex;
-        if (effInt > eqReqInt) eqReqInt = effInt;
-      }
-    }
-    db.setStat('EquippedAttrReqStr', eqReqStr);
-    db.setStat('EquippedAttrReqDex', eqReqDex);
-    db.setStat('EquippedAttrReqInt', eqReqInt);
-  }
-  const heavyArmourPct = db.sum('BASE', 'ArmourPerStrReqBootsGlovesHelmetPct');
-  if (heavyArmourPct > 0) {
-    // Upstream PoB 2 CalcSetup.lua evaluates each slot (Helmet / Gloves / Boots) separately and rounds.
-    const bonusArmour = (['Helmet', 'Gloves', 'Boots'] as const).reduce((sum, sName) => {
-      const strReq = Math.round((slotAttrReqs[sName]?.str ?? 0) * attrReqMult);
-      return sum + Math.round((strReq * heavyArmourPct) / 100);
-    }, 0);
-    if (bonusArmour > 0) {
-      db.addMod({
-        name: 'Armour',
-        type: 'BASE',
-        value: bonusArmour,
-        flags: 0,
-        keywordFlags: 0,
-        source: 'Tree: Heavy Armour (Strength Requirements)',
-      });
-    }
-  }
+  primeEquipmentRequirements(input);
   db.setStat(
     'EvasionOnAllArmourItems',
     bodyLocalEvasion + helmetLocalEvasion + glovesLocalEvasion + bootsLocalEvasion + shieldLocalEvasion,

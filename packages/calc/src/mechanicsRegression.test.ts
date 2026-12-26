@@ -65,6 +65,7 @@ import { scaleModNumericValue } from './equipmentAndFlasks.js';
 import { resolveActiveTreeNodes } from './setupTreeCollection.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
+import { snapshots } from './oracleTestFixtures.js';
 
 import { estimatePoe2EnergySource } from './poe2/poe2MetaTriggers.js';
 import { countAffinityTags } from './poe2/poe2Sync2854Affinity.js';
@@ -1493,6 +1494,78 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       }
       return build;
     }
+
+    it('gates only the Exarch implicit on Pinnacle Presence after PoE 1 XML import', () => {
+      const golden = snapshots.find(s => s.id === 'poe1_eldritch_pinnacle_gloves')!;
+      const build = xmlToBuild(golden.xml);
+      expect(golden.oracle).toMatchObject({ ColdResist: 78, SpellSuppressionChance: 5 });
+      for (const enemy of ['None', 'Guardian', 'Pinnacle'] as const) {
+        build.config.enemyIsBoss = enemy;
+        expect(calculateBuild(build).defence, enemy).toMatchObject({
+          coldResist: enemy === 'Pinnacle' ? golden.oracle.ColdResist : 75,
+          spellSuppressionChance: golden.oracle.SpellSuppressionChance,
+        });
+      }
+    });
+
+    it('floors PoE 1 local requirements on Titan Gauntlets without a Requires header', () => {
+      // PoB1 55021d3 reports ReqStr from the 98 Strength base after Item.lua local scaling.
+      const build = createEmptyBuild('poe1');
+      const gloves = parseItemText('Rarity: RARE\nFrost Grip\nTitan Gauntlets\nImplicits: 0', 'gloves', 'poe1')!;
+      build.items = { gloves };
+      build.equipped = { Gloves: 'gloves' };
+      for (const [line, expected] of [
+        ['20% reduced Attribute Requirements', 78],
+        ['20% increased Attribute Requirements', 117],
+        ['Has no Attribute Requirements', 0],
+      ] as const) {
+        gloves.explicits = [line];
+        expect(runCalcSetup(build).db.getEvalContext().stats, line).toMatchObject({
+          StrRequirementsOnGloves: expected, EquippedAttrReqStr: expected,
+        });
+      }
+    });
+
+    it('applies the PoE 2 bow reduction once and leaves the gloves requirement unchanged', () => {
+      const golden = snapshots.find(s => s.id === 'poe2_local_bow_attribute_requirements')!;
+      const build = xmlToBuild(golden.xml);
+      const bow = build.items[build.equipped['Weapon 1']!]!;
+      expect(golden.oracle).toMatchObject({ ReqDex: 130, ReqStr: 37 });
+      expect(runCalcSetup(build).db.getEvalContext().stats).toMatchObject({
+        'DexRequirementsOnWeapon 1': golden.oracle.ReqDex, StrRequirementsOnGloves: golden.oracle.ReqStr,
+      });
+      expect(calculateBuild(build).defence).toMatchObject({
+        attrReqDex: golden.oracle.ReqDex, attrReqStr: golden.oracle.ReqStr, attrReqInt: 0,
+      });
+      expect(resolveItemEffectiveStats(bow, 'poe2').globalExplicits).toEqual([]);
+      bow.explicits = [];
+      expect(calculateBuild(build).defence).toMatchObject({ attrReqDex: 163, attrReqStr: 37 });
+    });
+
+    it('uses the same floored PoE 2 glove requirements for equipment and Heavy Armour', () => {
+      const { xml, oracle } = snapshots.find(s => s.id === 'poe2_local_glove_requirements_heavy_armour')!;
+      const build = xmlToBuild(xml);
+      expect(oracle).toMatchObject({ ReqStr: 29, ReqDex: 29, Armour: 112 });
+      expect(runCalcSetup(build).db.getEvalContext().stats).toMatchObject({
+        StrRequirementsOnGloves: oracle.StrRequirementsOnGloves,
+        DexRequirementsOnGloves: oracle.DexRequirementsOnGloves,
+      });
+      expect(calculateBuild(build).defence).toMatchObject({
+        attrReqStr: oracle.ReqStr, attrReqDex: oracle.ReqDex, armour: oracle.Armour,
+      });
+    });
+
+    it.each(['20% reduced Attribute Requirements', '属性需求降低 20%', '減少20%能力值需求'])(
+      'keeps a PoE 2 glove modifier local to its 35 Strength requirement (%s)', line => {
+        const build = createEmptyBuild('poe2');
+        build.items = {
+          bow: parseItemText('Rarity: NORMAL\nWarmonger Bow', 'bow', 'poe2')!,
+          gloves: parseItemText(`Rarity: RARE\nLight Grip\nBolstered Mitts\nImplicits: 0\n${line}`, 'gloves', 'poe2')!,
+        };
+        build.equipped = { 'Weapon 1': 'bow', Gloves: 'gloves' };
+        expect(calculateBuild(build).defence).toMatchObject({ attrReqDex: 163, attrReqStr: 28, attrReqInt: 0 });
+      },
+    );
 
     describe('Moving and stationary conditions', () => {
       const etherFlow = [
