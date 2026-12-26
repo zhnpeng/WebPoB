@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.83",
+    "date": "2026-12-26",
+    "notes": {
+      "zh-CN": [
+        "扩充 PoE 2「做装宝典」至 33 套 1.0 配方并优化移动端浏览体验：新增 11 套终局与平价过渡做装配方，覆盖「重型陷阱」（+5 物理陷阱与额外冷却次数）、「塔萨里奥法器」（艾德拉 +1 法术护盾法器）、「精致腰带」（塞维拉法师传承或戒指效果）、「日曜项链」（塞维拉技能精魂项链）、「秽恶长袍」（艾德拉高护盾精魂胸甲）、「先祖冠冕」（双 T1 护盾冠冕与可选腐化）、「罪孽权杖」（+4 召唤精魂友军伤害权杖）、「海妖之鳞手套」（艾德拉 +2 近战暴击终结手套）、「飞矢箭袋」（+1 投射物双暴箭袋）、「蓝玉」（四词蓝玉与塞维拉血石检查）及「毁灭者之弓」（平价物理弓与领主攻速），并校准全部精华、渎灵、血锻与锻印词缀来源；同时支持移动端折叠筛选面板并保留已启用筛选标签，首屏展示更多配方。",
+        "重塑 PoE 2「模拟做装」首屏工作台布局、快捷粘贴与词缀行内编辑：精简工作台顶栏，支持直接按 Ctrl+V / ⌘V 或点击「粘贴导入」载入游戏内复制的 PoE 2 装备（自动识别并拦截误粘贴的 PoE 1 专属装备文本），并将做装步骤的 Ctrl+Z / Ctrl+Y 撤销重做与全局构筑历史隔离；通货与预兆按功能分组排布（「基础升阶」「雕琢重洗」「品质打孔与腐化」及四类定向预兆），支持一键过滤「仅显示当前可用」操作；装备卡片上的已生成词缀支持行内直接切换阶级、调整数值或单条移除，实时刷新武器 DPS 与防具护甲／闪避／能量护盾面板；词缀池新增受阻词缀原因诊断（清晰标注词缀族占用、前后缀已满、物等不足、最低词缀等级截断、预兆或渎灵限制，以及鲜血印记与维里西姆合金的前置条件）。",
+        "升级 PoE 2 路线规划器目标诊断、一键修复与精华／重组求解准确度：求解前自动检查目标词缀合法性（底材不支持、重复词缀、超出词缀上限、物等不足或目标阶级不可用），支持「一键自动修复」目标配置与同槽位「做装宝典」配方推荐；同时提升三档防御／属性精华阶级识别、多结果属性精华双底材重组推导、魔法底材带初始词缀时的升级精华实时命中率，以及腐化深渊精华跨前后缀替换概率的计算准确度。"
+      ],
+      "zh-TW": [
+        "擴充 PoE 2「做裝寶典」至 33 套 1.0 配方並最佳化行動端瀏覽體驗：新增 11 套終局與平價過渡做裝配方，涵蓋「重型陷阱」（+5 物理陷阱與額外冷卻次數）、「塔薩里奧法器」（艾爾德拉 +1 法術護盾法器）、「精緻腰帶」（瑟薇拉法師傳承或戒指效果）、「日曜項鍊」（瑟薇拉技能精神項鍊）、「穢惡長袍」（艾爾德拉高護盾精神胸甲）、「先祖冠冕」（雙 T1 護盾冠冕與可選汙染）、「罪孽權杖」（+4 召喚精神友軍傷害權杖）、「海妖之鱗手套」（艾爾德拉 +2 近戰暴擊撲殺手套）、「飛矢箭袋」（+1 投射物雙暴箭袋）、「藍玉」（四詞藍玉與瑟薇拉血石檢查）及「毀滅者之弓」（平價物理弓與諸侯攻速），並校準全部精髓、褻瀆、血鍛與鍛印詞綴來源；同時支援行動端收合篩選面板並保留已啟用篩選標籤，首屏顯示更多配方。",
+        "重塑 PoE 2「模擬做裝」首屏工作台版面、快捷貼上與詞綴行內編輯：精簡工作台頂欄，支援直接按 Ctrl+V / ⌘V 或點擊「貼上匯入」載入遊戲內複製的 PoE 2 裝備（自動辨識並攔截誤貼上的 PoE 1 專屬裝備文字），並將做裝步驟的 Ctrl+Z / Ctrl+Y 復原重做與全域流派歷史隔離；通貨與預兆依功能分組排列（「基礎升階」「雕琢重洗」「品質打洞與汙染」及四類定向預兆），支援一鍵篩選「僅顯示目前可用」操作；裝備卡片上的已生成詞綴支援行內直接切換階級、調整數值或單條移除，即時重新整理武器 DPS 與防具護甲／閃避／能量護盾面板；詞綴池新增受阻詞綴原因診斷（清楚標註詞綴族佔用、前後綴已滿、物等不足、低於最低詞綴等級截斷、預兆或褻瀆限制，以及鮮血印記與維里西姆合金的前置條件）。",
+        "升級 PoE 2 路線規劃器目標診斷、一鍵修復與精髓／重組求解準確度：求解前自動檢查目標詞綴合法性（目前基底無法生成、重複詞綴、超出詞綴上限、物等不足或目標階級無法取得），支援「一鍵自動修復」目標設定與同欄位「做裝寶典」配方推薦；同時提升三檔防禦／能力值精髓階級辨識、多結果能力值精髓雙基底重組推導、魔法基底帶初始詞綴時的升級精髓即時命中率，以及腐化深淵精髓跨前後綴替換機率的計算準確度。"
+      ],
+      "en": [
+        "Expanded the PoE 2 Formula Book to 33 1.0 crafting recipes and streamlined mobile browsing: added 11 endgame and budget progression guides covering Heavy Trap (+5 physical trap with extra cooldown use), Tasalian Focus (Eldra +1 spell Energy Shield Focus), Fine Belt (Sevira Mage's Legacy or ring effect), Solar Amulet (Sevira skill and Spirit amulet), Vile Robe (Eldra Energy Shield and Spirit robe), Ancestral Tiara (double T1 Energy Shield with optional corruption), Rattling Sceptre (+4 minion sceptre with Spirit and ally damage), Sirenscale Gloves (Eldra +2 melee gloves with critical culling), Volant Quiver (+1 projectile double-crit quiver), Sapphire (four-mod Sapphire and Sevira Bloodstone check), and Obliterator Bow (budget physical bow with Liege attack speed), with verified Essence, Desecrated, Bloodforged, and Forgemark source pools; Formula Book filters now collapse cleanly on mobile while keeping active filter pills visible.",
+        "Streamlined the PoE 2 Crafting Simulator workbench layout, quick clipboard paste, and inline affix editing: simplified the workbench header with direct Ctrl+V / ⌘V and Paste Item support for PoE 2 items copied in-game (automatically rejecting accidentally pasted PoE 1 items with a clear notice) while isolating workbench Ctrl+Z / Ctrl+Y undo/redo from global build history; grouped currencies (Base & Upgrade, Sculpt & Reroll, Quality, Sockets & Corrupt) and Omens (Exalt, Chaos & Annul, Abyss Desecration, Essence & Endgame) with an available-only filter; added inline affix tier switching, roll editing, and single-affix removal with live weapon DPS and armour/evasion/energy shield recalculation; and added explicit blocked-modifier diagnostics in the affix pool (mod family occupied, full prefix/suffix slots, item level requirements, minimum modifier level cutoffs, active Omen/Desecration exclusions, and Bloodmark or Verisium Alloy prerequisites).",
+        "Added Route Planner goal diagnostics, one-click auto-repair, and Essence/Recombination solver refinements: the Route Planner now flags invalid target combinations before solving (unsupported base modifiers, duplicates, affix slot overflows, insufficient item level, or unavailable tiers) with one-click target auto-repair and matching Formula Book recommendations; also improved three-tier defence and attribute Essence tier ranking, multi-outcome Attribute Essence two-donor recombination planning, live upgrade-Essence hit odds on Magic items carrying existing non-target modifiers, and Corrupted Abyssal Essence prefix/suffix swap probabilities."
+      ]
+    }
+  },
+  {
     "version": "0.9.82",
     "date": "2026-12-26",
     "notes": {

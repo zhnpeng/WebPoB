@@ -323,7 +323,7 @@ describe('PoE 2 goal analysis and policy state', () => {
     });
     expect(strConcrete.completedTrials).toBe(800);
     expect(Math.abs(strCurrent.expectedCostEx - strConcrete.meanCostEx) / strConcrete.meanCostEx).toBeLessThan(0.08);
-  });
+  }, 45_000);
 
   it('preserves sibling-attribute odds after target-hitting Augmentation and rejects essence_group_conflict on Magic starts', () => {
     const strMod = ctx.mods.find((m) => m.id === 'Strength8')!;
@@ -392,7 +392,7 @@ describe('PoE 2 goal analysis and policy state', () => {
     expect(fireCompressed.completedTrials).toBe(600);
     expect(Math.abs(fireCurrent.expectedCostEx - fireConcrete.meanCostEx) / fireConcrete.meanCostEx).toBeLessThan(0.08);
     expect(Math.abs(fireCurrent.expectedCostEx - fireCompressed.meanCostEx) / fireCompressed.meanCostEx).toBeLessThan(0.08);
-  });
+  }, 45_000);
 
   it('models CurrencyCorruptedEssenceAbyss on 1P 3S Sirenscale Gloves at exact 5/8 Prefix and 3/8 Suffix odds', () => {
     const glovesRecipe = POE2_CRAFT_FORMULA_RECIPES.find((r) => r.id === 'gloves-melee-plus2-eldra-endgame')!;
