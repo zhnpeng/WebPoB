@@ -1,3 +1,7 @@
+## v0.9.83 - 2026-12-26
+
+- PoE 2 Crafting Simulator Wave 4 UX refactor, 33 1.0 Formula Book recipes, inline affix editing, and Route Planner goal diagnostics
+
 ## v0.9.82 - 2026-12-26
 
 - Passive tree and workspace interaction performance optimizations for Microsoft Edge and desktop browsers (on-demand passive search indexing with cached node haystacks, ready art and sprite draw-plan reuse, deferred closed gem-picker evaluation, reduced tooltip/sticky compositor blur overhead, and late Traditional Chinese jump-drawer re-sorting)
