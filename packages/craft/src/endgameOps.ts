@@ -421,7 +421,8 @@ export function applyEndgameAction(
 }
 
 const LOCK_ACTIONS: Record<HinekoraPreviewActionId, string> = {
-  fracture: 'FracturingOrb', vaal: 'CurrencyCorrupt', vaal_infuser: 'VaalInfuser',
+  fracture: 'FracturingOrb', vaal: 'CurrencyCorrupt', double_corrupt: 'ArchitectsOrb',
+  sanctify: 'OmenofSanctification', vaal_cultivate: 'VaalCultivationOrb', vaal_infuser: 'VaalInfuser',
   chaos: 'ChaosOrb', greater_chaos: 'GreaterChaosOrb', perfect_chaos: 'PerfectChaosOrb',
   annul: 'OrbofAnnulment', exalt: 'ExaltedOrb', greater_exalt: 'GreaterExaltedOrb',
   perfect_exalt: 'PerfectExaltedOrb', divine: 'DivineOrb',

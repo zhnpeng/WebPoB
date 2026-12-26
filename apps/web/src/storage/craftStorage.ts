@@ -377,7 +377,7 @@ function validGoal(x: unknown): x is CraftRouteGoal {
 }
 
 function strategy(x: unknown): x is RouteStrategyId {
-  return x === 'optimal_mdp' || x === 'budget_progressive' || x === 'pre_fractured' || x === 'current_item_start';
+  return x === 'optimal_mdp' || x === 'budget_progressive' || x === 'pre_fractured' || x === 'current_item_start' || x === 'recombinator';
 }
 
 function summary(x: unknown): SavedCraftRouteSummary | undefined {

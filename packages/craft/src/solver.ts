@@ -280,7 +280,7 @@ export interface ShoppingListEntry {
   totalCostEx: number;
 }
 
-export type RouteStrategyId = 'optimal_mdp' | 'budget_progressive' | 'pre_fractured' | 'current_item_start';
+export type RouteStrategyId = 'optimal_mdp' | 'budget_progressive' | 'pre_fractured' | 'current_item_start' | 'recombinator';
 
 export interface BreachSkillPromotionSpec {
   skillTargetGroup: string;

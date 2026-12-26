@@ -2,6 +2,7 @@ import type { GameId } from '@webpob/core';
 import { fetchVersionedDataJson, loadDataManifest } from './manifestResolver.js';
 
 export type ModWeightConfidence =
+  | 'ggg_exact'
   | 'recomb_verified'
   | 'trade_estimated'
   | 'desecrated_uniform'
@@ -26,6 +27,7 @@ export type CraftCurrencyOperation =
   | 'annul'
   | 'divine'
   | 'fracture'
+  | 'chance'
   | 'vaal'
   | 'vaal_cultivate'
   | 'socket'
@@ -58,7 +60,8 @@ export interface CraftOmenDef {
     | 'vaal'
     | 'perfect_essence'
     | 'desecrate'
-    | 'reveal';
+    | 'reveal'
+    | 'recombine';
   exclusiveGroup: string;
   addSide?: 'P' | 'S';
   removeSide?: 'P' | 'S';
@@ -76,6 +79,7 @@ export interface CraftOmenDef {
   sanctify?: boolean;
   putrefyCorrupt?: boolean;
   removeDoNothing?: boolean;
+  luckyRecombine?: boolean;
   legacy?: boolean;
   en: string;
   zh: string;
@@ -184,42 +188,43 @@ export interface CraftMetaPayload {
   verisiumTransforms?: Record<string, string[]>;
 }
 
-export const OFFICIAL_CRAFT_META_FILES: Partial<Record<GameId, string>> = {
+export const OFFICIAL_CRAFT_META_FILES: Record<GameId, string> = {
+  poe1: 'poe1-craft-meta.json',
   poe2: 'poe2-craft-meta.json',
 };
 
-let registeredCraftMeta: CraftMetaPayload | null = null;
-let craftMetaLoadPromise: Promise<CraftMetaPayload | null> | undefined;
+const registeredCraftMetaByGame: Record<GameId, CraftMetaPayload | null> = { poe1: null, poe2: null };
+const craftMetaLoadPromiseByGame: Partial<Record<GameId, Promise<CraftMetaPayload | null>>> = {};
 
 export function registerCraftMeta(payload: CraftMetaPayload): CraftMetaPayload {
-  registeredCraftMeta = payload;
+  const game: GameId = payload.game === 'poe1' ? 'poe1' : 'poe2';
+  registeredCraftMetaByGame[game] = payload;
   return payload;
 }
 
 export function getCraftMetaForGame(game: GameId = 'poe2'): CraftMetaPayload | null {
-  return game === 'poe2' ? registeredCraftMeta : null;
+  return registeredCraftMetaByGame[game];
 }
 
 export async function loadOfficialCraftMeta(
   game: GameId = 'poe2',
   basePath = '/data',
 ): Promise<CraftMetaPayload | null> {
-  if (!OFFICIAL_CRAFT_META_FILES[game]) return null;
-  if (registeredCraftMeta) return registeredCraftMeta;
-  if (craftMetaLoadPromise) return craftMetaLoadPromise;
+  if (registeredCraftMetaByGame[game]) return registeredCraftMetaByGame[game];
+  if (craftMetaLoadPromiseByGame[game]) return craftMetaLoadPromiseByGame[game]!;
   const promise = (async () => {
     const manifest = await loadDataManifest(basePath);
-    const file = manifest?.games?.[game]?.craftMeta ?? OFFICIAL_CRAFT_META_FILES[game] ?? OFFICIAL_CRAFT_META_FILES.poe2;
+    const file = manifest?.games?.[game]?.craftMeta ?? OFFICIAL_CRAFT_META_FILES[game];
     if (!file) return null;
     try {
       const payload = await fetchVersionedDataJson<CraftMetaPayload>(basePath, file, manifest);
-      return registerCraftMeta(payload);
+      return registerCraftMeta({ ...payload, game: payload.game ?? game });
     } catch {
       return null;
     }
   })().finally(() => {
-    craftMetaLoadPromise = undefined;
+    craftMetaLoadPromiseByGame[game] = undefined;
   });
-  craftMetaLoadPromise = promise;
+  craftMetaLoadPromiseByGame[game] = promise;
   return promise;
 }

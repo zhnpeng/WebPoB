@@ -12,7 +12,17 @@ export type ItemModPoolId =
   | 'essence'
   | 'alloy'
   | 'cultivated'
-  | 'limb';
+  | 'limb'
+  | 'influence'
+  | 'crafted'
+  | 'veiled'
+  | 'delve'
+  | 'eldritch_exarch'
+  | 'eldritch_eater'
+  | 'synthesised'
+  | 'abyss_jewel'
+  | 'cluster_jewel'
+  | 'tincture';
 
 export type EssenceTierId = 'lesser' | 'normal' | 'greater' | 'perfect' | 'corrupted';
 
@@ -72,58 +82,65 @@ export interface CompactItemModsPayload {
   essences: CompactEssenceEntry[];
 }
 
-export const OFFICIAL_ITEM_MODS_FILES: Partial<Record<GameId, string>> = {
+export const OFFICIAL_ITEM_MODS_FILES: Record<GameId, string> = {
+  poe1: 'poe1-item-mods.json',
   poe2: 'poe2-item-mods.json',
 };
 
-let registeredItemMods: CompactItemModEntry[] = [];
-let registeredEssences: CompactEssenceEntry[] = [];
-let modById = new Map<string, CompactItemModEntry>();
-let loadedItemModsFlag = false;
-let itemModsLoadPromise: Promise<number> | undefined;
+const registeredItemModsByGame: Record<GameId, CompactItemModEntry[]> = { poe1: [], poe2: [] };
+const registeredEssencesByGame: Record<GameId, CompactEssenceEntry[]> = { poe1: [], poe2: [] };
+const modByIdByGame: Record<GameId, Map<string, CompactItemModEntry>> = {
+  poe1: new Map(),
+  poe2: new Map(),
+};
+const loadedItemModsFlagByGame: Record<GameId, boolean> = { poe1: false, poe2: false };
+const itemModsLoadPromiseByGame: Partial<Record<GameId, Promise<number>>> = {};
 
 export function registerItemMods(payload: CompactItemModsPayload): number {
-  registeredItemMods = Array.isArray(payload.mods) ? payload.mods : [];
-  registeredEssences = Array.isArray(payload.essences) ? payload.essences : [];
-  modById = new Map(registeredItemMods.map((m) => [m.id, m]));
-  loadedItemModsFlag = true;
-  return registeredItemMods.length;
+  const game: GameId = payload.game === 'poe1' ? 'poe1' : 'poe2';
+  const mods = Array.isArray(payload.mods) ? payload.mods : [];
+  const essences = Array.isArray(payload.essences) ? payload.essences : [];
+  registeredItemModsByGame[game] = mods;
+  registeredEssencesByGame[game] = essences;
+  modByIdByGame[game] = new Map(mods.map((m) => [m.id, m]));
+  loadedItemModsFlagByGame[game] = true;
+  return mods.length;
 }
 
 export async function loadOfficialItemMods(game: GameId = 'poe2', basePath = '/data'): Promise<number> {
-  if (!OFFICIAL_ITEM_MODS_FILES[game]) return 0;
-  if (loadedItemModsFlag) return registeredItemMods.length;
-  if (itemModsLoadPromise) return itemModsLoadPromise;
+  if (loadedItemModsFlagByGame[game]) return registeredItemModsByGame[game].length;
+  if (itemModsLoadPromiseByGame[game]) return itemModsLoadPromiseByGame[game]!;
   const promise = (async () => {
     const manifest = await loadDataManifest(basePath);
-    const file = manifest?.games?.[game]?.itemMods ?? OFFICIAL_ITEM_MODS_FILES[game] ?? OFFICIAL_ITEM_MODS_FILES.poe2;
+    const file = manifest?.games?.[game]?.itemMods ?? OFFICIAL_ITEM_MODS_FILES[game];
     if (!file) return 0;
     try {
       const payload = await fetchVersionedDataJson<CompactItemModsPayload>(basePath, file, manifest);
-      return registerItemMods(payload);
+      return registerItemMods({ ...payload, game: payload.game ?? game });
     } catch {
       return 0;
     }
   })().finally(() => {
-    itemModsLoadPromise = undefined;
+    itemModsLoadPromiseByGame[game] = undefined;
   });
-  itemModsLoadPromise = promise;
+  itemModsLoadPromiseByGame[game] = promise;
   return promise;
 }
 
 export function getItemModsForGame(game: GameId = 'poe2'): CompactItemModEntry[] {
-  return game === 'poe2' ? registeredItemMods : [];
+  return registeredItemModsByGame[game];
 }
 
 export function getEssencesForGame(game: GameId = 'poe2'): CompactEssenceEntry[] {
-  return game === 'poe2' ? registeredEssences : [];
+  return registeredEssencesByGame[game];
 }
 
-export function getItemModById(id: string): CompactItemModEntry | undefined {
-  return modById.get(id);
+export function getItemModById(id: string, game: GameId = 'poe2'): CompactItemModEntry | undefined {
+  return modByIdByGame[game].get(id);
 }
 
 export interface ItemModFilterOptions {
+  game?: GameId;
   pool?: ItemModPoolId | ItemModPoolId[];
   type?: 'P' | 'S' | 'C' | 'E';
   weightTags?: string[];
@@ -173,11 +190,12 @@ export function modBelongsToPool(
  * spawn weight tags (evaluated first-match-wins via `wk` so 0-weight exclusions apply!), and item level.
  */
 export function filterItemMods(opts: ItemModFilterOptions = {}): CompactItemModEntry[] {
+  const game: GameId = opts.game ?? 'poe2';
   const pools = opts.pool ? (Array.isArray(opts.pool) ? new Set(opts.pool) : new Set([opts.pool])) : null;
   const tagSet = opts.weightTags && opts.weightTags.length > 0 ? new Set(opts.weightTags) : null;
   const maxLv = typeof opts.maxLevel === 'number' ? opts.maxLevel : Infinity;
 
-  return registeredItemMods.filter((m) => {
+  return registeredItemModsByGame[game].filter((m) => {
     if (pools && !modBelongsToPool(m, pools)) return false;
     if (opts.type && m.t !== opts.type) return false;
     if (m.lv > maxLv) return false;

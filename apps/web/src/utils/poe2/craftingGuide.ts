@@ -252,6 +252,8 @@ export function getCurrencyBriefTag(cur: CraftCurrencyDef, locale: Locale): stri
       return uiText(locale, '重骰数值', 'Reroll values', '重骰數值');
     case 'fracture':
       return uiText(locale, '4+词 锁1词', '4+ mods Lock', '4+詞 鎖1詞');
+    case 'chance':
+      return uiText(locale, '机会传奇', 'Chance Unique', '機會傳奇');
     case 'vaal':
       return uiText(locale, '腐化改造', 'Corrupt', '腐化改造');
     case 'socket':
@@ -285,6 +287,8 @@ export function formatOmenOperationTrigger(operation: CraftOmenDef['operation'],
       return uiText(locale, '深渊骸骨', 'Desecrate', '深淵骸骨');
     case 'reveal':
       return uiText(locale, '灵魂之井', 'Reveal', '靈魂之井');
+    case 'recombine':
+      return uiText(locale, '重组台', 'Recombinator', '重組台');
   }
 }
 

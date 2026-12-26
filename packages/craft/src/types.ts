@@ -279,6 +279,9 @@ export interface CraftRuneDef {
 export type HinekoraPreviewActionId =
   | 'fracture'
   | 'vaal'
+  | 'double_corrupt'
+  | 'sanctify'
+  | 'vaal_cultivate'
   | 'vaal_infuser'
   | 'chaos'
   | 'greater_chaos'
@@ -309,6 +312,10 @@ export interface RecombineInput {
   selectedAUids: string[];
   selectedBUids: string[];
   chosenBase?: 'A' | 'B';
+  /** When true, applies Omen of Recombination (Lucky roll: 1 - (1 - p)^2). */
+  useLuckyOmen?: boolean;
+  /** When true, picks base A or B uniformly at random (50/50) instead of fixing chosenBase. */
+  randomBase?: boolean;
 }
 
 export interface RecombinePreview {
@@ -317,6 +324,8 @@ export interface RecombinePreview {
   reasonZh?: string;
   reasonZhTw?: string;
   successProbability: number;
+  baseSuccessProbability?: number;
+  luckyApplied?: boolean;
   expectedCostNoteEn: string;
   expectedCostNoteZh: string;
   expectedCostNoteZhTw: string;
@@ -329,6 +338,8 @@ export interface RecombineExecutionResult {
   ok: boolean;
   succeeded: boolean;
   successProbability: number;
+  chosenBase?: 'A' | 'B';
+  consumedMaterials?: Record<string, number>;
   resultItem?: CraftingItemState;
   logEn: string;
   logZh: string;
