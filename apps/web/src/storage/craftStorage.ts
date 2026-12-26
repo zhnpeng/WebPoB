@@ -128,12 +128,18 @@ function materialPrices(x: unknown): Record<string, number> {
 export function normalizeCraftPriceTable(raw: unknown): CraftPriceTable {
   const defaults = DEFAULT_CRAFT_PRICES;
   const data = isObject(raw) ? raw : {};
+  const materials = materialPrices(data.materials);
+  const divineToExalt = finite(data.divineToExalt) && data.divineToExalt > 0
+    ? data.divineToExalt : (materials.DivineOrb || defaults.divineToExalt);
+  // A partial price table (or a shallow copy of defaults) has no explicit Divine override.
+  if (materials.DivineOrb === undefined || data.materials === defaults.materials) {
+    materials.DivineOrb = divineToExalt;
+  }
   return {
-    divineToExalt: finite(data.divineToExalt) && data.divineToExalt > 0
-      ? data.divineToExalt : defaults.divineToExalt,
+    divineToExalt,
     whiteBaseCost: validPrice(data.whiteBaseCost) ? data.whiteBaseCost : defaults.whiteBaseCost,
     fracturedBaseCost: validPrice(data.fracturedBaseCost) ? data.fracturedBaseCost : defaults.fracturedBaseCost,
-    materials: { ...defaults.materials, ...materialPrices(data.materials) },
+    materials: { ...defaults.materials, ...materials },
   };
 }
 
@@ -141,8 +147,25 @@ export function loadSavedCraftPricesFromStorage(): CraftPriceTable {
   return normalizeCraftPriceTable(read(CRAFT_PRICE_STORAGE_KEY));
 }
 
+const priceListeners = new Set<(prices: CraftPriceTable) => void>();
+
+export function subscribeCraftPricesChanged(listener: (prices: CraftPriceTable) => void) {
+  priceListeners.add(listener);
+  const refresh = (event: StorageEvent) => {
+    if (!event.key || event.key === CRAFT_PRICE_STORAGE_KEY) listener(loadSavedCraftPricesFromStorage());
+  };
+  globalThis.window?.addEventListener('storage', refresh);
+  return () => {
+    priceListeners.delete(listener);
+    globalThis.window?.removeEventListener('storage', refresh);
+  };
+}
+
 export function saveCraftPricesToStorage(prices: CraftPriceTable): boolean {
-  return write(CRAFT_PRICE_STORAGE_KEY, normalizeCraftPriceTable(prices));
+  const next = normalizeCraftPriceTable(prices);
+  if (!write(CRAFT_PRICE_STORAGE_KEY, next)) return false;
+  for (const listener of priceListeners) listener(next);
+  return true;
 }
 
 function hasPrices(raw: unknown): raw is Record<string, unknown> {
@@ -155,10 +178,10 @@ export function hasCustomCraftPricesInStorage(): boolean {
   return hasPrices(read(CRAFT_PRICE_STORAGE_KEY));
 }
 
-export function exportCraftPricesPayload(): CraftPricesExportPayload {
+export function exportCraftPricesPayload(prices = loadSavedCraftPricesFromStorage()): CraftPricesExportPayload {
   return {
     format: CRAFT_PRICES_JSON_FORMAT, exportedAt: new Date().toISOString(),
-    prices: loadSavedCraftPricesFromStorage(),
+    prices: normalizeCraftPriceTable(prices),
   };
 }
 
@@ -378,6 +401,70 @@ export function exportCraftPlanToJson(record: SavedCraftPlanRecord): string {
   const plan = validateAndNormalizeCraftPlanRecord(record);
   if (!plan) throw new Error('Invalid craft plan');
   return JSON.stringify({ format: CRAFT_PLAN_JSON_FORMAT, exportedAt: new Date().toISOString(), plan }, null, 2);
+}
+
+// Bound both the URL input and the inflated UTF-8 payload before parsing untrusted plans.
+const MAX_SHARE_CHARS = 16_384;
+const MAX_PLAN_BYTES = 128 * 1024;
+
+async function readBounded(stream: ReadableStream<Uint8Array>, limit: number) {
+  const reader = stream.getReader();
+  const bytes = new Uint8Array(limit);
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return bytes.subarray(0, size);
+      if (size + value.length > limit) {
+        await reader.cancel();
+        throw new RangeError('Craft plan exceeds share limit');
+      }
+      bytes.set(value, size);
+      size += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function sharePlan(raw: unknown) {
+  const plan = validateAndNormalizeCraftPlanRecord(raw);
+  // Local recovery can discard malformed optional fields. Sharing must reject them.
+  if (!plan || !isObject(raw) || Object.keys(raw).some(key => !Object.hasOwn(plan, key))
+    || !optStr(raw.note) || (raw.goal !== undefined && !plan.goal)
+    || (raw.workbenchState !== undefined && !plan.workbenchState)
+    || (raw.routeSummary !== undefined && !plan.routeSummary)
+    || (raw.consumption !== undefined && (!plan.consumption || Object.entries(plan.consumption)
+      .some(([key, count]) => !nonempty(key) || !Number.isSafeInteger(count))))
+    || (raw.guidedSession != null && (!plan.guidedSession
+      || (isObject(raw.guidedSession) && raw.guidedSession.routeSummary !== undefined && !plan.guidedSession.routeSummary)))) {
+    throw new Error('Invalid craft plan');
+  }
+  return plan;
+}
+
+export async function encodeCraftPlanShareCode(record: SavedCraftPlanRecord): Promise<string> {
+  const json = JSON.stringify({ format: CRAFT_PLAN_JSON_FORMAT, plan: sharePlan(record) });
+  const blob = new Blob([json]);
+  if (blob.size > MAX_PLAN_BYTES) throw new RangeError('Craft plan exceeds share limit');
+  const bytes = await readBounded(blob.stream().pipeThrough(new CompressionStream('deflate')), MAX_SHARE_CHARS * 3 / 4);
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+export async function decodeCraftPlanShareCode(code: string): Promise<SavedCraftPlanRecord | null> {
+  if (typeof code !== 'string' || code.length > MAX_SHARE_CHARS || !/^[A-Za-z0-9_-]+$/.test(code)) return null;
+  try {
+    const bytes = Uint8Array.from(atob(code.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+    const inflated = await readBounded(
+      new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate')), MAX_PLAN_BYTES,
+    );
+    const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(inflated), (key, value) => {
+      if (RESERVED_MATERIAL_KEYS.has(key)) throw new Error('Invalid craft plan field');
+      return value;
+    });
+    if (!isObject(raw) || raw.format !== CRAFT_PLAN_JSON_FORMAT || Object.keys(raw).length !== 2) return null;
+    return sharePlan(raw.plan);
+  } catch { return null; }
 }
 
 export function parseCraftPlansFromJson(text: string): SavedCraftPlanRecord[] {

@@ -18,6 +18,9 @@ import {
   CRAFT_RUNE_CATALOG,
   buildPoolReport,
   getActiveItemTags,
+  getMaterialPriceEx,
+  DEFAULT_CRAFT_PRICES,
+  type CraftPriceTable,
   resolveEssenceConcreteMod,
   type PoolQueryOptions,
   getCatalystMaxQuality,
@@ -983,17 +986,20 @@ export { getEligibleMarkTargets };
 const AVERAGE_PRICES = [
   { id: 'essence:greater', zh: '高阶精髓（均价）', en: 'Greater Essence (avg)', zhTw: '高階精髓（均價）' },
   { id: 'essence:perfect', zh: '完美精髓（均价）', en: 'Perfect Essence (avg)', zhTw: '完美精髓（均價）' },
+  { id: 'essence:corrupted', zh: '腐化精髓（均价）', en: 'Corrupted Essence (avg)', zhTw: '汙染精髓（均價）' },
   { id: 'alloy:default', zh: '维里西姆合金（均价）', en: 'Verisium Alloy (avg)', zhTw: '維里西姆合金（均價）' },
 ];
 
 const EDITABLE_CURRENCIES = [
+  'FracturingOrb', 'DivineOrb', 'ChaosOrb', 'ExaltedOrb', 'OrbofAlchemy', 'CurrencyCorrupt',
+  'ArchitectsOrb', 'VaalCultivationOrb', 'PerfectOrbofTransmutation', 'PerfectOrbofAugmentation',
+  ...['VaalInfuser', 'HinekorasLock'].filter(id => Object.hasOwn(DEFAULT_CRAFT_PRICES.materials, id)),
   'PerfectExaltedOrb', 'GreaterExaltedOrb', 'PerfectChaosOrb', 'GreaterChaosOrb', 'PerfectRegalOrb', 'OrbofAnnulment',
 ];
 
 export function getRoutePlannerEditableMaterials(baseClass: string, ctx: CraftDataContext, locale: Locale) {
-  const { currencies, omens, marks, bones, fluxes, catalysts } = ctx.meta;
+  const { omens, marks, bones, fluxes, catalysts } = ctx.meta;
   const materials = [
-    ...EDITABLE_CURRENCIES.flatMap(id => currencies.filter(cur => cur.id === id)),
     ...omens,
     ...AVERAGE_PRICES,
     ...(marks ?? []),
@@ -1001,13 +1007,31 @@ export function getRoutePlannerEditableMaterials(baseClass: string, ctx: CraftDa
     ...fluxes,
     ...getApplicableCatalysts(baseClass, catalysts),
   ];
-  return materials.map(({ id, zh, en, zhTw }) => ({ id, label: uiText(locale, zh, en, zhTw) }));
+  return [
+    ...EDITABLE_CURRENCIES.map(id => ({ id, label: getCraftMaterialLabel(id, ctx, locale) })),
+    ...materials.map(({ id, zh, en, zhTw }) => ({ id, label: uiText(locale, zh, en, zhTw) })),
+  ];
+}
+
+export function computeCraftConsumptionSummary(
+  consumption: Readonly<Record<string, number>>, prices: CraftPriceTable, ctx: CraftDataContext,
+) {
+  const breakdown = Object.entries(consumption)
+    .filter(([, count]) => Number.isFinite(count) && count > 0)
+    .map(([materialId, count]) => {
+      const unitPriceEx = getMaterialPriceEx(materialId, prices, ctx);
+      return { materialId, count, unitPriceEx, costEx: count * unitPriceEx };
+    })
+    .sort((a, b) => b.costEx - a.costEx);
+  const totalEx = breakdown.reduce((sum, row) => sum + row.costEx, 0);
+  return { totalEx, totalDiv: totalEx / prices.divineToExalt, breakdown };
 }
 
 /** One catalog lookup for workbench consumption, route steps, and the shopping list. */
 export function getCraftMaterialLabel(id: string, ctx: CraftDataContext, locale: Locale): string {
   if (id === cultivationCurrency.id) return t(locale, 'bench.cultivation');
   if (id === 'ArchitectsOrb') return uiText(locale, '建筑师宝珠', "Architect's Orb", '建築師寶珠');
+  if (id === 'HinekorasLock') return uiText(locale, '辛格拉的发辫', "Hinekora's Lock", '辛格拉的髮辮');
   if (id === 'VaalInfuser') return uiText(locale, '瓦尔助能装置', 'Vaal Infuser', '瓦爾助能裝置');
   const material = [...AVERAGE_PRICES, ...ctx.meta.currencies, ...ctx.meta.omens, ...ctx.meta.bones, ...ctx.meta.catalysts, ...ctx.meta.fluxes, ...(ctx.meta.marks ?? [])].find((m) => m.id === id);
   if (material) return formatCraftText(locale === 'en' ? material.en : locale === 'zh-TW' ? material.zhTw : material.zh, locale);

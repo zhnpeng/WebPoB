@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
-import { buildCraftDataContext, createBlankCraftingItem, type CraftDataContext } from '@webpob/craft';
-import { alloyCurrencyName, buildMaterialInspectorDetail, craftingCurrencies, essencePoolPreview } from '../../utils/poe2/craftingGuide';
-import { filterCraftBases, indexCraftBases } from './CraftingSimulatorTab';
+import { DEFAULT_CRAFT_PRICES, exportCraftingItemToCore, buildCraftDataContext, createBlankCraftingItem, type CraftDataContext } from '@webpob/craft';
+import { computeCraftConsumptionSummary, getRoutePlannerEditableMaterials, alloyCurrencyName, buildMaterialInspectorDetail, craftingCurrencies, essencePoolPreview } from '../../utils/poe2/craftingGuide';
+import { craftAttributeShortfalls, craftResistanceDeltas, craftWeaponDps, filterCraftBases, indexCraftBases } from './CraftingSimulatorTab';
 
 let ctx: CraftDataContext;
 beforeAll(() => {
@@ -78,5 +78,54 @@ describe('PoE 2 simulator material browser', () => {
     expect(index.some(entry => entry.result.enName === 'Gold Ring')).toBe(true);
     expect(filterCraftBases(index, 'Calm Leg', () => true)).toEqual([]);
     expect(filterCraftBases(index, '', cls => cls === 'Ring').some(r => r.enName === 'Ring')).toBe(false);
+  });
+});
+
+describe('PoE 2 workbench previews', () => {
+  it('uses active equipment requirements and the simulated defensive attributes', () => {
+    const item = exportCraftingItemToCore(createBlankCraftingItem('Gold Ring', ctx));
+    const build = {
+      activeWeaponSet: 1 as const,
+      equipped: { 'Ring 1': 'a', 'Weapon 1': 'b', 'Weapon 1 Swap': 'c' },
+      items: { a: item, b: { ...item, baseName: 'Wand' }, c: { ...item, baseName: 'Mace' } },
+    };
+    expect(craftAttributeShortfalls(build, { str: 55, dex: 20, int: 30 }, {
+      'Gold Ring': { req: { str: 60, dex: 20 } }, Wand: { requirements: { int: 100 } }, Mace: { req: { str: 200 } },
+    })).toEqual([{ attr: 'str', deficit: 5 }, { attr: 'int', deficit: 70 }]);
+  });
+
+  it('checks each actual resistance cap after equipping', () => {
+    const before = { fireResist: 75, coldResist: 0, lightningResist: 0, chaosResist: -5,
+      fireMaxResist: 75, coldMaxResist: 75, lightningMaxResist: 75, chaosMaxResist: 75 };
+    const rows = craftResistanceDeltas(before, { ...before, fireResist: 77, fireMaxResist: 78,
+      coldResist: 75, coldMaxResist: 75, lightningResist: 72, lightningMaxResist: 75, chaosResist: -15, chaosMaxResist: 75 });
+    expect(rows.filter(row => row.uncapped).map(row => row.type)).toEqual(['fire', 'lightning', 'chaos']);
+    expect(rows.map(row => row.delta)).toEqual([2, 75, 72, -10]);
+  });
+
+  it('separates chaos from the elemental weapon ranges and totals before rounding', () => {
+    expect(craftWeaponDps({ weaponType: 'Crossbow', twoHanded: true, critChance: 5, reloadTime: 1,
+      physicalMin: 10, physicalMax: 20, attacksPerSecond: 1.5,
+      elementalDamage: { Fire: [1, 3], Cold: [2, 4], Lightning: [1, 9], Chaos: [2, 6] },
+    })).toEqual({ physical: 22.5, elemental: 15, chaos: 6, total: 43.5 });
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('offers localized pricing for high-impact materials in %s', locale => {
+    const materials = new Map(getRoutePlannerEditableMaterials('Ring', ctx, locale).map(m => [m.id, m.label]));
+    for (const id of ['FracturingOrb', 'DivineOrb', 'ChaosOrb', 'ExaltedOrb', 'OrbofAlchemy', 'CurrencyCorrupt',
+      'ArchitectsOrb', 'VaalCultivationOrb', 'PerfectOrbofTransmutation', 'PerfectOrbofAugmentation', 'essence:corrupted']) {
+      expect(materials.get(id)).toMatch(locale === 'en' ? /[a-z]/i : /[\u3400-\u9fff]/);
+      expect(materials.get(id)).not.toBe(id);
+    }
+  });
+
+  it('sorts spend by extended cost using solver fallbacks and custom prices', () => {
+    const catalyst = ctx.meta.catalysts[0]!.id;
+    const prices = { ...DEFAULT_CRAFT_PRICES, divineToExalt: 60,
+      materials: { ...DEFAULT_CRAFT_PRICES.materials, ChaosOrb: 5, DivineOrb: 60 } };
+    const result = computeCraftConsumptionSummary({ [catalyst]: 5, ChaosOrb: 10, DivineOrb: 1 }, prices, ctx);
+    expect(result.totalEx).toBe(120);
+    expect(result.totalDiv).toBe(2);
+    expect(result.breakdown.map(row => row.costEx)).toEqual([60, 50, 10]);
   });
 });

@@ -1,8 +1,10 @@
+import { deflateSync } from 'node:zlib';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CRAFT_PRICES, type CraftingItemState } from '@webpob/craft';
 import {
   CRAFT_DRAFT_STORAGE_KEY, CRAFT_IDB_OPEN_TIMEOUT_MS, CRAFT_IDB_TX_TIMEOUT_MS,
   CRAFT_PLANS_JSON_FORMAT, CRAFT_PRICE_STORAGE_KEY, CRAFT_PRICES_JSON_FORMAT,
+  CRAFT_PLAN_JSON_FORMAT, decodeCraftPlanShareCode, encodeCraftPlanShareCode, normalizeCraftPriceTable, subscribeCraftPricesChanged,
   clearCraftWorkbenchDraft, computeCraftPlanFingerprint, createCraftPlanId, deleteSavedCraftPlan,
   exportCraftPlanToJson, exportCraftPricesPayload, hasCustomCraftPricesInStorage,
   importCraftPricesPayload, listSavedCraftPlans, loadSavedCraftPricesFromStorage,
@@ -324,5 +326,42 @@ describe('saved craft plans', () => {
     expect(await deleteSavedCraftPlan(plan.id)).toBe(true);
     expect(await listSavedCraftPlans()).toEqual([]);
     expect(await deleteSavedCraftPlan('nonexistent-when-idb-broken')).toBe(false);
+  });
+});
+
+describe('shared craft plans and price edits', () => {
+  it('synchronizes partial price tables and preserves explicit custom values', () => {
+    expect(normalizeCraftPriceTable({ divineToExalt: 80 }).materials.DivineOrb).toBe(80);
+    expect(normalizeCraftPriceTable({ materials: { DivineOrb: 45 } }).divineToExalt).toBe(45);
+    const changed = vi.fn();
+    const unsubscribe = subscribeCraftPricesChanged(changed);
+    expect(saveCraftPricesToStorage({ ...DEFAULT_CRAFT_PRICES, divineToExalt: 75 })).toBe(true);
+    expect(loadSavedCraftPricesFromStorage().materials.DivineOrb).toBe(75);
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ divineToExalt: 75 }));
+    unsubscribe();
+    expect(importCraftPricesPayload({ format: CRAFT_PRICES_JSON_FORMAT,
+      prices: { divineToExalt: 90, materials: { DivineOrb: 105 } } }).ok).toBe(true);
+    expect(exportCraftPricesPayload().prices).toMatchObject({ divineToExalt: 90, materials: { DivineOrb: 105 } });
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it('round-trips URL-safe multilingual route and workbench codes', async () => {
+    for (const row of [plan, { ...plan, mode: 'workbench' as const, workbenchState: state, guidedSession }]) {
+      const input = { ...row, name: '头盔 / 頭盔 / Helm ⚒', note: '稀有 ＋ 魔力' };
+      const code = await encodeCraftPlanShareCode(input);
+      expect(code).toMatch(/^[A-Za-z0-9_-]+$/);
+      expect(await decodeCraftPlanShareCode(code)).toEqual(input);
+    }
+  });
+
+  it('rejects malformed and oversized compressed or inflated input before import', async () => {
+    const code = (value: unknown, format = CRAFT_PLAN_JSON_FORMAT) =>
+      deflateSync(JSON.stringify({ format, plan: value })).toString('base64url');
+    for (const invalid of ['!?', 'A'.repeat(17000), code(plan, 'unknown'), code({ ...plan, itemLevel: 101 }),
+      code({ ...plan, goal: { ...goal, targets: [null] } }), code({ ...plan, guidedSession: { goal } }),
+      code({ ...plan, note: 'x'.repeat(140000) }), code({ ...plan, consumption: { constructor: 1 } })]) {
+      expect(await decodeCraftPlanShareCode(invalid)).toBeNull();
+    }
+    await expect(encodeCraftPlanShareCode({ ...plan, note: 'x'.repeat(140000) })).rejects.toThrow();
   });
 });

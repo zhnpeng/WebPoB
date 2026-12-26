@@ -31,7 +31,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  getWeaponSetForSlot, getWeaponSlotsForSet, hasThirdWeaponSetState, isOffHandWeaponSlot, isShieldItemType,
+  getWeaponSetForSlot, getWeaponSlotsForSet, isSlotActiveForWeaponSet, hasThirdWeaponSetState, isOffHandWeaponSlot, isShieldItemType,
   POE2_WEAPON_SET_3_SLOTS, type Build, type CalcOutput, type EquipmentSlotId, type Item, type Locale,
 } from '@webpob/core';
 import {
@@ -105,6 +105,7 @@ import {
 } from '../../utils/anointPlanner';
 import {
   formatCraftText,
+  computeCraftConsumptionSummary,
   alloyCurrencyName,
   craftingCurrencies,
   cultivationWarning,
@@ -141,6 +142,7 @@ import { CraftingFormulaBookModal } from './CraftingFormulaBookModal';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
 import {
   clearCraftWorkbenchDraft, createCraftPlanId, listSavedCraftPlans, readCraftWorkbenchDraft,
+  loadSavedCraftPricesFromStorage, subscribeCraftPricesChanged,
   saveCraftPlanRecord, subscribeCraftPlansChanged, writeCraftWorkbenchDraft, CRAFT_DRAFT_MAX_LOGS,
   type CraftWorkbenchDraftSnapshot, type PersistedGuidedSessionRef, type SavedCraftPlanRecord,
 } from '../../storage/craftStorage';
@@ -186,8 +188,62 @@ interface CraftLogEntry {
   zhTw: string;
 }
 
+const resistanceLabels = {
+  fire: ['火焰抗性', 'Fire Resistance', '火焰抗性'],
+  cold: ['冰霜抗性', 'Cold Resistance', '冰冷抗性'],
+  lightning: ['闪电抗性', 'Lightning Resistance', '閃電抗性'],
+  chaos: ['混沌抗性', 'Chaos Resistance', '混沌抗性'],
+} satisfies Record<string, [string, string, string]>;
+
+const attributeLabels = {
+  str: ['力量', 'STR', '力量'],
+  dex: ['敏捷', 'DEX', '敏捷'],
+  int: ['智慧', 'INT', '智慧'],
+} satisfies Record<string, [string, string, string]>;
+
+type CraftResistances = Pick<CalcOutput['defence'], `${keyof typeof resistanceLabels}${'Resist' | 'MaxResist'}`>;
+
+export function craftResistanceDeltas(before: CraftResistances, after: CraftResistances) {
+  return (['fire', 'cold', 'lightning', 'chaos'] as const).map(type => {
+    const value = after[`${type}Resist`];
+    const cap = after[`${type}MaxResist`];
+    return { type, value, cap, delta: value - before[`${type}Resist`], uncapped: value < cap };
+  });
+}
+
+export function craftAttributeShortfalls(
+  build: Pick<Build, 'equipped' | 'items' | 'activeWeaponSet'>,
+  defence: Pick<CalcOutput['defence'], 'str' | 'dex' | 'int'>,
+  bases: CraftDataContext['bases'],
+) {
+  // Replacing an attribute item can also invalidate another equipped base.
+  const required = { str: 0, dex: 0, int: 0 };
+  const attributes = ['str', 'dex', 'int'] as const;
+  for (const [slot, id] of Object.entries(build.equipped)) {
+    if (!id || !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, 'poe2')) continue;
+    const item = build.items[id];
+    const base = item && bases[item.baseName];
+    for (const attr of attributes) {
+      required[attr] = Math.max(required[attr], base?.req?.[attr] ?? base?.requirements?.[attr] ?? 0);
+    }
+  }
+  return attributes.flatMap(attr => required[attr] > defence[attr]
+    ? [{ attr, deficit: required[attr] - defence[attr] }] : []);
+}
+
+export function craftWeaponDps(weapon: NonNullable<ResolvedItemStats['weaponStats']>) {
+  const average = (range?: [number, number]) => range ? (range[0] + range[1]) / 2 : 0;
+  const damage = weapon.elementalDamage;
+  const aps = weapon.attacksPerSecond;
+  const physical = (weapon.physicalMin + weapon.physicalMax) / 2 * aps;
+  const elemental = (average(damage?.Fire) + average(damage?.Cold) + average(damage?.Lightning)) * aps;
+  const chaos = average(damage?.Chaos) * aps;
+  return { physical, elemental, chaos, total: physical + elemental + chaos };
+}
+
 interface BuildDeltaPreview {
-  resolved: ResolvedItemStats;
+  resistances: ReturnType<typeof craftResistanceDeltas>;
+  shortfalls: ReturnType<typeof craftAttributeShortfalls>;
   dpsDelta: number;
   dpsDeltaPct: number;
   ehpDelta: number;
@@ -597,6 +653,8 @@ export function CraftingSimulatorTab() {
   const [activeOmenIds, setActiveOmenIds] = useState<string[]>([]);
   const [showLegacyOmens, setShowLegacyOmens] = useState<boolean>(false);
   const [consumption, setConsumption] = useState<Record<string, number>>({});
+  const [craftPrices, setCraftPrices] = useState(loadSavedCraftPricesFromStorage);
+  useEffect(() => subscribeCraftPricesChanged(setCraftPrices), []);
   const [craftLogs, setCraftLogs] = useState<CraftLogEntry[]>([]);
 
   const [selectedMarkId, setSelectedMarkId] = useState('');
@@ -608,16 +666,21 @@ export function CraftingSimulatorTab() {
   const [essenceSearch, setEssenceSearch] = useState('');
   const [mobilePane, setMobilePane] = useState<MobilePaneId>('item');
 
-  const [poolViewMode, setPoolViewMode] = useState<'normal' | 'desecrated' | 'bloodforged' | 'alloy' | 'essence'>('normal');
+  const [manualPoolViewMode, setPoolViewMode] = useState<'normal' | 'desecrated' | 'bloodforged' | 'alloy' | 'essence'>('normal');
   const [poolSideFilter, setPoolSideFilter] = useState<'ALL' | 'P' | 'S'>('ALL');
-  const [poolMinLevel, setPoolMinLevel] = useState<number>(0);
+  const [manualPoolMinLevel, setPoolMinLevel] = useState<number>(0);
+  const [hoverPoolPreview, setHoverPoolPreview] = useState<{
+    mode: 'normal' | 'desecrated'; minLevel: number;
+  } | null>(null);
+  const poolViewMode = hoverPoolPreview?.mode ?? manualPoolViewMode;
+  const poolMinLevel = hoverPoolPreview?.minLevel ?? manualPoolMinLevel;
   const [poolSearch, setPoolSearch] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [guideModalOpen, setGuideModalOpen] = useState(false);
-  const [routeModalOpen, setRouteModalOpen] = useState(false);
+  const [routeModalOpen, setRouteModalOpen] = useState<boolean | 'prices'>(false);
   const [formulaModalOpen, setFormulaModalOpen] = useState(false);
   const [formulaModalTab, setFormulaModalTab] = useState<'official' | 'saved'>('official');
   const [plannerInitialSavedPlan, setPlannerInitialSavedPlan] = useState<SavedCraftPlanRecord | null>(null);
@@ -656,9 +719,11 @@ export function CraftingSimulatorTab() {
 
   const hideMaterialHover = useCallback(() => {
     setHoveredPopover(null);
+    setHoverPoolPreview(null);
   }, []);
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const [isCalculatingDelta, setIsCalculatingDelta] = useState(false);
   const [buildDelta, setBuildDelta] = useState<BuildDeltaPreview | null>(null);
   const [revealDeltas, setRevealDeltas] = useState<Record<number, RevealChoiceDelta>>({});
 
@@ -846,11 +911,8 @@ export function CraftingSimulatorTab() {
   }, [historyFuture, craftState, guidedSession]);
 
   const handleActionClick = useCallback(
-    (action: CraftActionPayload, previewMinLevel?: number) => {
+    (action: CraftActionPayload) => {
       if (!ctx || !craftState) return;
-      if (typeof previewMinLevel === 'number') {
-        setPoolMinLevel(previewMinLevel);
-      }
       const res = applyCraftAction(craftState, action, activeOmenIds, ctx);
       if (!res.ok) {
         const msg =
@@ -1024,16 +1086,21 @@ export function CraftingSimulatorTab() {
     return { baseline, slot: weaponComparisonSlot(baseline, targetSlot) };
   }, [build, targetSlot]);
 
+  const resolved = useMemo(() => exportedCoreItem ? resolveItemEffectiveStats(exportedCoreItem, 'poe2') : null,
+    [exportedCoreItem]);
+  const weapon = resolved?.weaponStats;
+  const weaponDps = weapon && craftWeaponDps(weapon);
+
   // Live Character Build Delta via `@webpob/calc` Web Worker
   useEffect(() => {
-    if (!exportedCoreItem || !craftState || craftState.destroyed || craftState.itemClass === 'Jewel' || !isSlotCompatible) {
+    if (!ctx || !exportedCoreItem || !craftState || craftState.destroyed || craftState.itemClass === 'Jewel' || !isSlotCompatible) {
+      setIsCalculatingDelta(false);
       setBuildDelta(null);
       return;
     }
     let cancelled = false;
-    const resolved = resolveItemEffectiveStats(exportedCoreItem, 'poe2');
     const simBuild = craftPreviewBuild(comparison.baseline, comparison.slot, exportedCoreItem);
-    setBuildDelta(null);
+    setIsCalculatingDelta(true);
     void Promise.all([
       comparison.baseline === build ? calc : calculateBuildInWorker(comparison.baseline, locale),
       calculateBuildInWorker(simBuild, locale),
@@ -1049,7 +1116,8 @@ export function CraftingSimulatorTab() {
             ? (ehpDelta / baseCalc.defence.effectiveHitPool) * 100
             : 0;
         setBuildDelta({
-          resolved,
+          resistances: craftResistanceDeltas(baseCalc.defence, nextCalc.defence),
+          shortfalls: craftAttributeShortfalls(simBuild, nextCalc.defence, ctx.bases),
           dpsDelta,
           dpsDeltaPct,
           ehpDelta,
@@ -1062,11 +1130,14 @@ export function CraftingSimulatorTab() {
       })
       .catch(() => {
         if (!cancelled) setBuildDelta(null);
+      })
+      .finally(() => {
+        if (!cancelled) setIsCalculatingDelta(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [exportedCoreItem, craftState, build, comparison, calc, locale, isSlotCompatible]);
+  }, [ctx, exportedCoreItem, craftState, build, comparison, calc, locale, isSlotCompatible]);
 
   // Batch DPS/EHP evaluation for all 3 Well of Souls Desecration Reveal choices!
   useEffect(() => {
@@ -1692,6 +1763,10 @@ export function CraftingSimulatorTab() {
   );
   const activeOmensSummary = buildActiveOmensSummary(activeOmenIds, craftState, ctx, locale);
   const guidedSessionCompatible = isGuidedSessionCompatible(guidedSession, craftState);
+  const spend = computeCraftConsumptionSummary(consumption, craftPrices, ctx);
+  const budget = guidedSessionCompatible ? guidedSession?.route : null;
+  const budgetMax = budget ? Math.max(budget.expectedCostEx, budget.p90CostEx, 1) : 1;
+  const formatSpend = (value: number) => value.toLocaleString(locale, { maximumFractionDigits: 2 });
   const liveGuidedAdvice =
     guidedSession && guidedSessionCompatible
       ? adviseLiveNextStep(craftState, guidedSession.route, guidedSession.goal, ctx)
@@ -2482,8 +2557,7 @@ export function CraftingSimulatorTab() {
                         onMouseEnter={(e) => {
                           showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
                           if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos'].includes(cur.operation)) {
-                            setPoolViewMode('normal');
-                            setPoolMinLevel(cur.minLevel);
+                            setHoverPoolPreview({ mode: 'normal', minLevel: cur.minLevel });
                           }
                         }}
                         onMouseLeave={hideMaterialHover}
@@ -2492,7 +2566,7 @@ export function CraftingSimulatorTab() {
                         onClick={() => {
                           setInspectedMaterial({ kind: 'currency', id: cur.id });
                           if (inspectOnlyMode || !check.valid) return;
-                          handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
+                          handleActionClick({ kind: 'currency', id: cur.id });
                         }}
                         className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                           check.valid
@@ -2650,8 +2724,7 @@ export function CraftingSimulatorTab() {
                       aria-disabled={!check.valid}
                       onMouseEnter={(e) => {
                         showMaterialHover({ kind: 'bone', id: bone.id }, e.currentTarget);
-                        setPoolViewMode('desecrated');
-                        if (!craftState.pendingDesecration) setPoolMinLevel(bone.minLevel);
+                        setHoverPoolPreview({ mode: 'desecrated', minLevel: craftState.pendingDesecration?.minLevel ?? bone.minLevel });
                       }}
                       onMouseLeave={hideMaterialHover}
                       onFocus={(e) => showMaterialHover({ kind: 'bone', id: bone.id }, e.currentTarget)}
@@ -2659,7 +2732,7 @@ export function CraftingSimulatorTab() {
                       onClick={() => {
                         setInspectedMaterial({ kind: 'bone', id: bone.id });
                         if (inspectOnlyMode || !check.valid) return;
-                        handleActionClick({ kind: 'bone', id: bone.id }, bone.minLevel);
+                        handleActionClick({ kind: 'bone', id: bone.id });
                       }}
                       className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                         check.valid
@@ -3084,45 +3157,45 @@ export function CraftingSimulatorTab() {
             </div>}
 
             {/* Resolved Local Weapon / Defence Header */}
-            {buildDelta?.resolved && (buildDelta.resolved.weaponStats || buildDelta.resolved.armourStats) && (
+            {resolved && (weapon || resolved.armourStats) && (
               <div className="border-t border-white/10 pt-2 text-center text-xs text-zinc-200 space-y-0.5">
-                {buildDelta.resolved.weaponStats && (
+                {weapon && weaponDps && (
                   <>
                     <div>
                       {uiText(locale, '物理伤害：', 'Physical Damage: ', '物理傷害：')}
-                      <span className="font-mono text-sky-200">
-                        {buildDelta.resolved.weaponStats.physicalMin}–{buildDelta.resolved.weaponStats.physicalMax}
-                      </span>
-                      {' · '}
-                      <span className="font-mono text-amber-300">
-                        {Math.round(
-                          ((buildDelta.resolved.weaponStats.physicalMin + buildDelta.resolved.weaponStats.physicalMax) / 2) *
-                            buildDelta.resolved.weaponStats.attacksPerSecond,
-                        )}{' '}
-                        {uiText(locale, '物伤 DPS', 'pDPS', '物傷 DPS')}
-                      </span>
+                      <span className="font-mono text-sky-200">{weapon.physicalMin}–{weapon.physicalMax}</span>
                     </div>
-                    <div className="text-[11px] text-zinc-400">
-                      {uiText(locale, '暴击率', 'Crit', '暴擊率')}: {buildDelta.resolved.weaponStats.critChance.toFixed(2)}% · {uiText(locale, '攻速', 'APS', '攻速')}: {buildDelta.resolved.weaponStats.attacksPerSecond.toFixed(2)}
+                    <div className="flex flex-wrap justify-center gap-x-3 font-mono" data-testid="craft-weapon-dps">
+                      <span>{uiText(locale, '物理 DPS', 'pDPS', '物理 DPS')} {Math.round(weaponDps.physical)}</span>
+                      {weaponDps.elemental > 0 && <span>{uiText(locale, '元素 DPS', 'eDPS', '元素 DPS')} {Math.round(weaponDps.elemental)}</span>}
+                      {weaponDps.chaos > 0 && <span>{uiText(locale, '混沌 DPS', 'cDPS', '混沌 DPS')} {Math.round(weaponDps.chaos)}</span>}
+                      <span className="text-amber-300">{uiText(locale, '总 DPS', 'Total DPS', '總 DPS')} {Math.round(weaponDps.total)}</span>
+                    </div>
+                    <div className="flex flex-wrap justify-center gap-x-3 text-[11px] text-zinc-400">
+                      <span>{uiText(locale, '暴击率', 'Crit', '暴擊率')}: {weapon.critChance.toFixed(2)}%</span>
+                      <span>{uiText(locale, '攻速', 'APS', '攻速')}: {weapon.attacksPerSecond.toFixed(2)}</span>
+                      {weapon.reloadTime !== undefined && (
+                        <span>{uiText(locale, '装填时间', 'Reload Time', '裝填時間')}: {weapon.reloadTime.toFixed(2)}{uiText(locale, '秒', 's', '秒')}</span>
+                      )}
                     </div>
                   </>
                 )}
-                {buildDelta.resolved.armourStats && (
+                {resolved.armourStats && (
                   <div className="flex flex-wrap items-center justify-center gap-3 font-mono text-xs">
-                    {buildDelta.resolved.armourStats.armour ? (
-                      <span>{uiText(locale, '护甲', 'AR', '護甲')}: {buildDelta.resolved.armourStats.armour}</span>
+                    {resolved.armourStats.armour ? (
+                      <span>{uiText(locale, '护甲', 'AR', '護甲')}: {resolved.armourStats.armour}</span>
                     ) : null}
-                    {buildDelta.resolved.armourStats.evasion ? (
-                      <span>{uiText(locale, '闪避', 'EV', '閃避值')}: {buildDelta.resolved.armourStats.evasion}</span>
+                    {resolved.armourStats.evasion ? (
+                      <span>{uiText(locale, '闪避', 'EV', '閃避值')}: {resolved.armourStats.evasion}</span>
                     ) : null}
-                    {buildDelta.resolved.armourStats.energyShield ? (
-                      <span className="text-sky-200">{uiText(locale, '护盾', 'ES', '護盾')}: {buildDelta.resolved.armourStats.energyShield}</span>
+                    {resolved.armourStats.energyShield ? (
+                      <span className="text-sky-200">{uiText(locale, '护盾', 'ES', '護盾')}: {resolved.armourStats.energyShield}</span>
                     ) : null}
-                    {buildDelta.resolved.armourStats.ward ? (
-                      <span className="text-amber-200">{uiText(locale, '结界', 'Ward', '結界')}: {buildDelta.resolved.armourStats.ward}</span>
+                    {resolved.armourStats.ward ? (
+                      <span className="text-amber-200">{uiText(locale, '结界', 'Ward', '結界')}: {resolved.armourStats.ward}</span>
                     ) : null}
-                    {buildDelta.resolved.armourStats.blockChance ? (
-                      <span>{uiText(locale, '格挡', 'Block', '格擋')}: {buildDelta.resolved.armourStats.blockChance}%</span>
+                    {resolved.armourStats.blockChance ? (
+                      <span>{uiText(locale, '格挡', 'Block', '格擋')}: {resolved.armourStats.blockChance}%</span>
                     ) : null}
                   </div>
                 )}
@@ -3409,11 +3482,19 @@ export function CraftingSimulatorTab() {
 
           {/* Session Currency Consumption Summary — directly below the Item Card */}
           <div className="pob-panel rounded-lg p-3 space-y-2" data-testid="craft-consumption-panel">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-zinc-300">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-auto text-xs font-bold text-zinc-300">
                 {uiText(locale, '本次做装消耗统计', 'Materials Consumed', '本次做裝消耗統計')}
               </span>
-              {Object.keys(consumption).length > 0 && (
+              <button type="button" data-testid="craft-consumption-prices" className="rounded border border-amber-400/40 px-2 py-1 text-[11px] text-amber-200"
+                onClick={() => {
+                  setPlannerInitialSavedPlan(null);
+                  setPlannerInitialRecipe(null);
+                  setRouteModalOpen('prices');
+                }}>
+                {uiText(locale, '物价', 'Prices', '物價')}
+              </button>
+              {spend.breakdown.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setConsumption({})}
@@ -3423,20 +3504,39 @@ export function CraftingSimulatorTab() {
                 </button>
               )}
             </div>
-            {Object.keys(consumption).length === 0 ? (
+            <div className="text-xs font-semibold text-amber-200 break-words" data-testid="craft-total-spent">
+              {uiText(locale, '总花费', 'Total Spent', '總花費')} · {formatSpend(spend.totalEx)} Ex ≈ {spend.totalDiv.toLocaleString(locale, { maximumFractionDigits: 4 })} Div
+            </div>
+            {budget && (
+              <div className="space-y-1 text-[11px] text-zinc-300" data-testid="craft-route-spend">
+                <div className="flex flex-wrap justify-between gap-x-2">
+                  <span>{uiText(locale, '路线预期', 'Expected', '路線預期')} {formatSpend(budget.expectedCostEx)} Ex</span>
+                  <span>P90 {formatSpend(budget.p90CostEx)} Ex</span>
+                </div>
+                <div className="relative h-1.5 overflow-hidden rounded bg-zinc-700" role="progressbar"
+                  aria-label={uiText(locale, '路线预算消耗', 'Route budget spent', '路線預算消耗')}
+                  aria-valuenow={Math.min(spend.totalEx, budgetMax)} aria-valuemax={budgetMax}>
+                  <div className={`h-full ${spend.totalEx > budget.p90CostEx ? 'bg-rose-400' : spend.totalEx > budget.expectedCostEx ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                    style={{ width: `${Math.min(100, spend.totalEx / budgetMax * 100)}%` }} />
+                  <span className="absolute top-0 h-full w-0.5 bg-white" style={{ left: `${budget.expectedCostEx / budgetMax * 100}%` }} />
+                </div>
+              </div>
+            )}
+            {spend.breakdown.length === 0 ? (
               <div className="text-[11px] text-zinc-500">
                 {uiText(locale, '尚未消耗通货', 'No currency used yet', '尚未消耗通貨')}
               </div>
             ) : (
               <div className="flex flex-wrap gap-1.5">
-                {Object.entries(consumption).map(([matId, count]) => (
+                {spend.breakdown.map(({ materialId: matId, count, costEx }) => (
                   <span
                     key={matId}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-[#161b29] border border-[#2a324a] text-zinc-200"
+                    className="inline-flex max-w-full flex-wrap items-center break-words gap-1 px-2 py-0.5 rounded text-[11px] bg-[#161b29] border border-[#2a324a] text-zinc-200"
                   >
                     <CraftMaterialIcon materialId={matId} size={16} />
-                    <span>{materialNameById(matId)}</span>
+                    <span className="min-w-0">{materialNameById(matId)}</span>
                     <span className="font-mono font-bold text-amber-300">×{count}</span>
+                    <span className="text-zinc-400">{formatSpend(costEx)} Ex</span>
                   </span>
                 ))}
               </div>
@@ -3455,9 +3555,14 @@ export function CraftingSimulatorTab() {
                   `穿戴收益即時預覽 — 對比「${getSlotLabel(locale, targetSlot)}」`,
                 )}
               </span>
+              {isCalculatingDelta && (
+                <span role="status" className="shrink-0 animate-pulse text-[10px] text-emerald-300">
+                  {uiText(locale, '计算中…', 'Calculating…', '計算中…')}
+                </span>
+              )}
             </div>
 
-            {buildDelta ? (
+            {buildDelta && !craftState.destroyed && isSlotCompatible && craftState.itemClass !== 'Jewel' ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-mono" data-testid="craft-build-delta">
                 <div className="rounded bg-[#121723] border border-[#232a3d] p-2">
                   <div className="text-[10px] text-zinc-400">{uiText(locale, '全技能总 DPS', 'Full DPS', '全技能總 DPS')}</div>
@@ -3475,12 +3580,33 @@ export function CraftingSimulatorTab() {
                 </div>
                 <div className="rounded bg-[#121723] border border-[#232a3d] p-2 col-span-2 sm:col-span-1">
                   <div className="text-[10px] text-zinc-400">
-                    {uiText(locale, '生命 / 护盾 / 精魂', 'Life / ES / Spirit', '生命 / 護盾 / 精魂')}
+                    {uiText(locale, '生命 / 护盾 / 魔力 / 精魂', 'Life / ES / Mana / Spirit', '生命 / 護盾 / 魔力 / 精魂')}
                   </div>
                   <div className="text-[11px] text-zinc-200">
-                    {formatSignedNum(buildDelta.lifeDelta)} / {formatSignedNum(buildDelta.esDelta)} / {formatSignedNum(buildDelta.spiritDelta)}
+                    {formatSignedNum(buildDelta.lifeDelta)} / {formatSignedNum(buildDelta.esDelta)} / {formatSignedNum(buildDelta.manaDelta)} / {formatSignedNum(buildDelta.spiritDelta)}
                   </div>
                 </div>
+                <div className="col-span-full grid grid-cols-2 gap-1.5">
+                  {buildDelta.resistances.map(({ type, value, cap, delta, uncapped }) => (
+                    <div key={type} className="rounded border border-[#232a3d] bg-[#121723] p-2 text-[11px]">
+                      <div className="text-zinc-400">{uiText(locale, ...resistanceLabels[type])}</div>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                        <span className={delta < 0 ? 'text-rose-300' : 'text-zinc-200'}>{formatSignedNum(delta)}%</span>
+                        <span>{value}/{cap}%</span>
+                        {uncapped && <span className="rounded bg-amber-500/15 px-1 text-amber-300">
+                          {uiText(locale, '未达上限', 'Below cap', '未達上限')}
+                        </span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {buildDelta.shortfalls.length > 0 && (
+                  <div className="col-span-full rounded bg-rose-500/10 p-2 text-rose-300" data-testid="craft-attribute-shortfall">
+                    {uiText(locale, '装备属性需求不足', 'Equipment requirements unmet', '裝備屬性需求不足')} · {' '}
+                    {buildDelta.shortfalls.map(({ attr, deficit }) =>
+                      `${uiText(locale, ...attributeLabels[attr])} −${deficit}`).join(' / ')}
+                  </div>
+                )}
               </div>
             ) : craftState.destroyed ? (
               <div className="text-[11px] text-red-300">
@@ -3490,9 +3616,13 @@ export function CraftingSimulatorTab() {
               <div className="text-[11px] text-amber-300">
                 {uiText(locale, `当前底材与槽位「${getSlotLabel(locale, targetSlot)}」不匹配，请先切换兼容槽位或底材。`, `Current base is incompatible with ${getSlotLabel(locale, targetSlot)}; switch to a matching slot or base.`, `目前基底與欄位「${getSlotLabel(locale, targetSlot)}」不相容，請先切換相容欄位或基底。`)}
               </div>
-            ) : (
+            ) : craftState.itemClass === 'Jewel' ? (
               <div className="text-[11px] text-zinc-500">
                 {uiText(locale, '珠宝请存入装备库后在天赋树插槽查看收益', 'Save Jewel to Stash to socket in Passive Tree', '珠寶請存入裝備庫後在天賦樹插槽查看收益')}
+              </div>
+            ) : !isCalculatingDelta && (
+              <div className="text-[11px] text-zinc-400">
+                {uiText(locale, '暂无收益预览', 'Preview unavailable', '暫無收益預覽')}
               </div>
             )}
 
@@ -3851,7 +3981,8 @@ export function CraftingSimulatorTab() {
 
       {/* MDP Optimal Crafting Route Solver & Reverse-Craft Modal */}
       <CraftingRoutePlannerModal
-        open={routeModalOpen}
+        open={Boolean(routeModalOpen)}
+        initialPriceDrawerOpen={routeModalOpen === 'prices'}
         onClose={() => {
           setRouteModalOpen(false);
           setPlannerInitialRecipe(null);
