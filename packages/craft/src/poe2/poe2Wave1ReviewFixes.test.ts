@@ -60,6 +60,20 @@ describe('Wave 1 independent review regression suite', () => {
       });
       expect(concrete.completedTrials).toBe(10);
     }
+    // Negative control: a single Transmutation rolling IncreasedLife1 (T9) must NOT satisfy explicit Essence IncreasedLife.
+    const gloveGoal: CraftRouteGoal = {
+      baseName: 'Burnished Gauntlets',
+      itemLevel: 82,
+      targets: [{ side: 'P', group: 'IncreasedLife', maxTierRank: 1, sourcePool: 'essence' }],
+    };
+    const gloveSolved = solveCraftingRoutes(gloveGoal, ctx, DEFAULT_CRAFT_PRICES);
+    const singleStep = simulateCraftRouteTrials(gloveSolved.routes[0]!, gloveGoal, DEFAULT_CRAFT_PRICES, ctx, {
+      trials: 1,
+      mode: 'concrete',
+      maxStepsPerTrial: 1,
+      seed: 19,
+    });
+    expect(singleStep.completedTrials).toBe(0);
   });
 
   it('P1-2: createRouteBase preserves Serle and Thrud craft-rule runes on guided Warmonger Bow starts', () => {
@@ -83,6 +97,10 @@ describe('Wave 1 independent review regression suite', () => {
     const solved = solveCraftingRoutes(goal, ctx, DEFAULT_CRAFT_PRICES);
     expect(solved.feasible).toBe(true);
     expect(solved.routes.length).toBeGreaterThan(0);
+    const ilvlWithRunes = analyzeOptimalItemLevels('Warmonger Bow', 82, goal.targets, ctx, { startingItem: start });
+    expect(ilvlWithRunes.breakpoints.some((b) => b.feasible)).toBe(true);
+    const ilvlWithoutRunes = analyzeOptimalItemLevels('Warmonger Bow', 82, goal.targets, ctx);
+    expect(ilvlWithoutRunes.breakpoints.every((b) => !b.feasible)).toBe(true);
   });
 
   it('P1-3: ilvlOptimizer accepts flexibleGroups minCount >= 2 without doubling union weight', () => {
@@ -143,6 +161,21 @@ describe('Wave 1 independent review regression suite', () => {
     const pool = computePoolProbabilities(item, miniCtx);
     const lifeGroup = pool.prefixGroups.find((g) => g.group === 'IncreasedLife');
     expect(lifeGroup?.tiers.map((t) => t.mod.id)).toContain(mod4.id);
+
+    // In-place element replacement (same length) also invalidates both rank map and pool.
+    const singleMods = [mod3];
+    const singleCtx: CraftDataContext = {
+      ...ctx,
+      mods: singleMods,
+      modsByPool: undefined,
+      modById: new Map([[mod3.id, mod3], [mod4.id, mod4]]),
+    };
+    expect(buildBaseTierRankMap('item', baseTags, singleCtx).get(mod3.id)).toBe(1);
+    singleMods[0] = mod4;
+    expect(buildBaseTierRankMap('item', baseTags, singleCtx).get(mod4.id)).toBe(1);
+    expect(buildBaseTierRankMap('item', baseTags, singleCtx).get(mod3.id)).toBeUndefined();
+    const replacedPool = computePoolProbabilities(item, singleCtx);
+    expect(replacedPool.prefixGroups.find((g) => g.group === 'IncreasedLife')?.tiers.map((t) => t.mod.id)).toEqual([mod4.id]);
   });
 
   it('P2-8: respects explicit DivineOrb price even when equal to default 120 while divineToExalt differs', () => {

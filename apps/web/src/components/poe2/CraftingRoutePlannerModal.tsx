@@ -336,12 +336,16 @@ export function CraftingRoutePlannerModal({
   const hasTargets = targets.length > 0 || flexibleGroups.length > 0;
   const levels = usePlannerReport(useMemo(() => {
     if (!open || !hasTargets) return null;
-    const opts = { flexibleGroups, promoteSkillPlusOneViaBreach: effectivePromoteBreach };
+    const opts = {
+      flexibleGroups,
+      promoteSkillPlusOneViaBreach: effectivePromoteBreach,
+      ...(goal.startingItem ? { startingItem: goal.startingItem } : {}),
+    };
     return {
       run: (signal: AbortSignal) => analyzeOptimalItemLevelsInWorker(baseName, itemLevel, targets, ctx, opts, signal),
       server: () => analyzeOptimalItemLevels(baseName, itemLevel, targets, ctx, opts),
     };
-  }, [open, hasTargets, baseName, itemLevel, targets, ctx, flexibleGroups, effectivePromoteBreach]));
+  }, [open, hasTargets, baseName, itemLevel, targets, ctx, flexibleGroups, effectivePromoteBreach, goal.startingItem]));
   const routes = usePlannerReport(useMemo(() => open ? {
     run: (signal: AbortSignal) => solveCraftingRoutesInWorker(goal, prices, ctx, signal),
     server: () => solveCraftingRoutes(goal, ctx, prices),

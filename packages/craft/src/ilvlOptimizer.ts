@@ -2,9 +2,9 @@ import { createBlankCraftingItem } from './itemBridge.js';
 import { resolveEssenceConcreteMod } from './operations.js';
 import { computePoolProbabilities, getAffixCapacities, resolveDesecrationTargetGroup } from './poolResolver.js';
 import {
-  cleanModPreview, eligibleItemMarks, expandGoalTargets, resolveBreachSkillPromotion, type CraftTargetAffix,
+  cleanModPreview, createRouteBase, eligibleItemMarks, expandGoalTargets, resolveBreachSkillPromotion, type CraftTargetAffix,
 } from './solver.js';
-import type { CraftDataContext, CraftFlexibleTargetGroup, IlvlBreakpointAnalysis, IlvlOptimizationReport, MotherAffixGroup } from './types.js';
+import type { CraftDataContext, CraftFlexibleTargetGroup, CraftingItemState, IlvlBreakpointAnalysis, IlvlOptimizationReport, MotherAffixGroup } from './types.js';
 
 const SPECIAL_POOLS = ['desecrated', 'bloodforged', 'alloy'] as const;
 type SpecialPool = typeof SPECIAL_POOLS[number];
@@ -17,11 +17,14 @@ export function analyzeOptimalItemLevels(
   opts?: {
     flexibleGroups?: readonly CraftFlexibleTargetGroup[];
     promoteSkillPlusOneViaBreach?: boolean;
+    startingItem?: CraftingItemState;
   },
 ): IlvlOptimizationReport {
   const minBaseIlvl = Math.max(1, ctx.bases[baseName]?.req?.level ?? 1);
-  // Probe at the item level cap once. This report is also the full-pool comparison.
-  const base = createBlankCraftingItem(baseName, ctx, { rarity: 'RARE', itemLevel: 100 });
+  // Probe at the item level cap once. Preserve craft-rule runes / limit bonuses from startingItem when present.
+  const base = opts?.startingItem
+    ? createRouteBase({ baseName, itemLevel: 100, targets: [], startingItem: opts.startingItem }, ctx, 'RARE')
+    : createBlankCraftingItem(baseName, ctx, { rarity: 'RARE', itemLevel: 100 });
   const baseline = computePoolProbabilities(base, ctx);
   const families = [...baseline.prefixGroups, ...baseline.suffixGroups];
   const maxEligibleBaseLv = Math.max(82, minBaseIlvl, ...families.flatMap(g => g.tiers.map(t => t.mod.lv)));

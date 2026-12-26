@@ -346,18 +346,36 @@ export interface PoolQueryOptions {
   ignoreSlotCapacity?: boolean;
 }
 
-// Track array length alongside array identity so in-place push/pop mutations invalidate without reading elements.
-type CatalogStamp<T> = { len: number; value: T };
+// Track length + element references (exact snapshot for small catalogs, O(1) probes for large ones)
+// so both push/pop and in-place element replacement invalidate cleanly without rescanning O(N).
+type CatalogStamp<T> = {
+  len: number;
+  snapshot?: readonly CompactItemModEntry[];
+  first?: CompactItemModEntry;
+  mid?: CompactItemModEntry;
+  last?: CompactItemModEntry;
+  value: T;
+};
 const modsByPool = new WeakMap<CraftDataContext['mods'], CatalogStamp<Map<ItemModPoolId, CompactItemModEntry[]>>>();
 const mixedDesecrationPools = new WeakMap<CraftDataContext['mods'], CatalogStamp<Map<ItemModPoolId, CompactItemModEntry[]>>>();
 const tierRankMapCache = new WeakMap<readonly CompactItemModEntry[], CatalogStamp<Map<string, Map<string, number>>>>();
 
 function stampMatches<T>(arr: readonly CompactItemModEntry[], entry: CatalogStamp<T> | undefined): entry is CatalogStamp<T> {
-  return !!entry && entry.len === arr.length;
+  if (!entry || entry.len !== arr.length) return false;
+  if (entry.snapshot) {
+    for (let i = 0; i < arr.length; i += 1) {
+      if (arr[i] !== entry.snapshot[i]) return false;
+    }
+    return true;
+  }
+  const n = arr.length;
+  return n === 0 || (arr[0] === entry.first && arr[n >> 1] === entry.mid && arr[n - 1] === entry.last);
 }
 
 function makeStamp<T>(arr: readonly CompactItemModEntry[], value: T): CatalogStamp<T> {
-  return { len: arr.length, value };
+  const n = arr.length;
+  if (n <= 64) return { len: n, snapshot: arr.slice(), value };
+  return { len: n, first: arr[0], mid: arr[n >> 1], last: arr[n - 1], value };
 }
 
 function poolMods(ctx: CraftDataContext, pool: ItemModPoolId): readonly CompactItemModEntry[] {

@@ -1271,7 +1271,8 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     }
   }
   {
-    const ignoreAllAttrReqs = db.flag('IgnoreAttributeRequirements');
+    const ignoreAllAttrReqs = db.flag('IgnoreAttributeRequirements') || db.flag('NoAttributeRequirements');
+    const ignoreGlovesAttrReqs = build.game === 'poe2' && db.flag('IgnoreGlovesAttributeRequirements');
     const ignoreMainHandStr = build.game === 'poe2' && db.flag('IgnoreMainHandWeaponStrReq');
     const martialType = /^(?:Bow|Claw|Crossbow|Dagger|Flail|(?:One|Two) Hand (?:Axe|Mace|Sword)|Quarterstaff|Spear|Talisman|Trap)$/i;
     let eqReqStr = 0;
@@ -1279,6 +1280,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     let eqReqInt = 0;
     if (!ignoreAllAttrReqs) {
       for (const { slot, item } of nonFlaskEquippedForUniques) {
+        if (ignoreGlovesAttrReqs && slot === 'Gloves') continue;
         const rq = slotAttrReqs[slot];
         if (!rq || (rq.str <= 0 && rq.dex <= 0 && rq.int <= 0)) continue;
         const lines = [...item.implicits, ...item.explicits];
