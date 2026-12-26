@@ -223,10 +223,16 @@ main input[type="range"],
   color: var(--lit);
   letter-spacing: -0.025em;
   font-family: var(--font-num);
-  font-size: 30px;
+  font-size: 26px;
   line-height: 1.08;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 1024px) {
+  .pob-sidebar-dps {
+    font-size: 30px;
+  }
 }
 
 .pob-sidebar-heading {

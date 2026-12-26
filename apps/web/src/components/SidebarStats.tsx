@@ -45,8 +45,8 @@ function SkillEmblem() {
   return (
     <svg
       aria-hidden="true"
-      className="pointer-events-none absolute top-1 right-0 h-24 w-24 text-[var(--pob-gold)] opacity-[0.16]"
-      viewBox="-74 -70 120 140"
+      className="pointer-events-none absolute top-7 right-0.5 h-16 w-11 lg:h-20 lg:w-14 text-[var(--pob-gold)] opacity-[0.16]"
+      viewBox="-70 -70 140 140"
       fill="none"
       stroke="currentColor"
       strokeWidth=".7"
@@ -294,7 +294,7 @@ export function SidebarStats() {
               : uiText(locale, '复制战绩', 'Copy Stats')}
           </button>
         </div>
-        <div className="relative flex flex-wrap justify-start items-baseline gap-2.5 my-1.5">
+        <div className="relative flex flex-wrap justify-start items-baseline gap-x-2 gap-y-0.5 my-1.5 pr-12 lg:pr-15">
           <span className="pob-sidebar-dps [overflow-wrap:anywhere]">
             {fmtNum(offence.totalDps)}
           </span>
@@ -307,7 +307,7 @@ export function SidebarStats() {
             {offence.showAverage ? uiText(locale, '平均伤害', 'Average Damage', '平均傷害') : t(locale, 'sidebar.totalDps')}
           </button>
         </div>
-        <div className="relative flex flex-wrap items-center justify-start gap-x-2 gap-y-0.5 text-[11px] text-zinc-300 mt-0.5">
+        <div className="relative flex flex-wrap items-center justify-start gap-x-2 gap-y-0.5 text-[11px] text-zinc-300 mt-0.5 pr-12 lg:pr-15">
           <span className="[overflow-wrap:anywhere]">{localizeText(offence.mainSkillName, locale)}</span>
           {offence.mainSkillLevel !== undefined && (
             <span className="font-mono text-[10px] shrink-0 text-zinc-400">

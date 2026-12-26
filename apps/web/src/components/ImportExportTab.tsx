@@ -97,9 +97,9 @@ export function ImportExportTab() {
   const activeImportOpRef = useRef<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [inputInvalid, setInputInvalid] = useState(false);
   const [message, setMessage] = useState<{
     ok: boolean;
-    invalidInput?: boolean;
     text: string;
     plannerSummary?: { name: string; diagnostics: Poe2BuildPlannerImportDiagnosticsLike };
   } | null>(null);
@@ -268,7 +268,8 @@ export function ImportExportTab() {
   const handleImport = async (overrideRaw?: string, inheritedOp?: ImportOpGuard) => {
     const raw = normalizeBuildImportInput(overrideRaw ?? importInput);
     if (!raw) {
-      setMessage({ ok: false, invalidInput: true, text: t(locale, 'import.pasteCodePlaceholder') });
+      setInputInvalid(true);
+      setMessage({ ok: false, text: t(locale, 'import.pasteCodePlaceholder') });
       if (inheritedOp && mountedRef.current && activeImportOpRef.current === inheritedOp.opId) {
         activeImportOpRef.current = null;
         setLoading(false);
@@ -305,10 +306,12 @@ export function ImportExportTab() {
         );
         if (outcome === 'cancelled') return;
         if (outcome === 'rejected') {
-          setMessage({ ok: false, invalidInput: false, text: formatImportReplaceRejectedMessage(locale) });
+          setInputInvalid(false);
+          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
           return;
         }
         setImportNotice({ skippedGems: diagnostics.skippedGems, planner: true });
+        setInputInvalid(false);
         setMessage({
           ok: true,
           text: formatPoe2BuildPlannerImportStatus(imported.name, diagnostics, locale),
@@ -337,10 +340,12 @@ export function ImportExportTab() {
         );
         if (outcome === 'cancelled') return;
         if (outcome === 'rejected') {
-          setMessage({ ok: false, invalidInput: false, text: formatImportReplaceRejectedMessage(locale) });
+          setInputInvalid(false);
+          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
           return;
         }
         setImportNotice({ skippedGems, planner: false });
+        setInputInvalid(false);
         setMessage({
           ok: true,
           text:
@@ -365,9 +370,11 @@ export function ImportExportTab() {
         );
         if (outcome === 'cancelled') return;
         if (outcome === 'rejected') {
-          setMessage({ ok: false, invalidInput: false, text: formatImportReplaceRejectedMessage(locale) });
+          setInputInvalid(false);
+          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
           return;
         }
+        setInputInvalid(false);
         setMessage({
           ok: true,
           text: uiText(
@@ -383,9 +390,9 @@ export function ImportExportTab() {
 
       const ninjaChar = parsePoeNinjaCharacterUrl(raw);
       if (ninjaChar) {
+        setInputInvalid(true);
         setMessage({
           ok: false,
-          invalidInput: true,
           text: uiText(
             locale,
             `检测到 poe.ninja 角色详情页链接（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）。poe.ninja 受 Cloudflare 人机校验防护，无法直接抓取网页；请在浏览器中打开该页面，点击「Copy PoB code」复制 PoB 分享码后直接粘贴导入。`,
@@ -416,16 +423,18 @@ export function ImportExportTab() {
       );
       if (outcome === 'cancelled') return;
       if (outcome === 'rejected') {
-        setMessage({ ok: false, invalidInput: false, text: formatImportReplaceRejectedMessage(locale) });
+        setInputInvalid(false);
+        setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
         return;
       }
+      setInputInvalid(false);
       setMessage({ ok: true, text: `${t(locale, 'import.success')} (${imported.name})` });
       setImportInput('');
     } catch (err) {
       if (isCancelled()) return;
+      setInputInvalid(true);
       setMessage({
         ok: false,
-        invalidInput: true,
         text: `${t(locale, 'import.error')} ${formatRemoteImportError(err, locale)}`,
       });
     } finally {
@@ -455,9 +464,9 @@ export function ImportExportTab() {
       if (isCancelled()) return;
       activeImportOpRef.current = null;
       setLoading(false);
+      if (!importInput.trim()) setInputInvalid(true);
       setMessage({
         ok: false,
-        invalidInput: !importInput.trim(),
         text: uiText(locale, '无法读取剪贴板，请手动粘贴后导入。', 'Clipboard access blocked. Paste the text manually, then import.', '無法讀取剪貼簿，請手動貼上後匯入。'),
       });
       return;
@@ -466,14 +475,15 @@ export function ImportExportTab() {
     if (!normalizeBuildImportInput(pastedText)) {
       activeImportOpRef.current = null;
       setLoading(false);
+      if (!importInput.trim()) setInputInvalid(true);
       setMessage({
         ok: false,
-        invalidInput: !importInput.trim(),
         text: uiText(locale, '剪贴板为空，请先复制分享码或链接。', 'Clipboard is empty. Copy a share code or link first.', '剪貼簿是空的，請先複製分享碼或連結。'),
       });
       return;
     }
     setImportInput(pastedText);
+    setInputInvalid(false);
     await handleImport(pastedText, guard);
   };
 
@@ -634,12 +644,12 @@ export function ImportExportTab() {
           ref={importTextareaRef}
           data-testid="main-build-import-input"
           aria-labelledby="build-import-title"
-          aria-invalid={message && !message.ok && message.invalidInput !== false ? true : undefined}
+          aria-invalid={inputInvalid ? true : undefined}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           spellCheck={false}
           disabled={loading}
           value={importInput}
-          onChange={(e) => { setImportInput(e.target.value); setMessage(null); }}
+          onChange={(e) => { setImportInput(e.target.value); setInputInvalid(false); setMessage(null); }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
               e.preventDefault();

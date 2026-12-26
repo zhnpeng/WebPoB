@@ -51,6 +51,7 @@ function importForm() {
   const byId = (id: string) => controls.find(el => el.props['data-testid'] === id)?.props;
   return {
     input: byId('main-build-import-input')!,
+    submit: controls.find(el => el.type === 'button' && String(el.props.className || '').includes('pob-primary'))?.props,
     paste: byId('import-paste-clipboard-btn')!,
     badge: byId('import-input-kind-badge'),
     alert: controls.find(el => el.props.role === 'alert')?.props.children,
@@ -80,6 +81,22 @@ describe('build import feedback', () => {
     expect(input.value).toBe(code);
     expect(badge?.children).toContain('PoB');
     expect(input['aria-invalid']).toBeUndefined();
+  });
+
+  it.each(['denied', 'empty'])('preserves aria-invalid on a known parse error across repeated %s clipboard reads', async reason => {
+    const readText = reason === 'denied' ? vi.fn().mockRejectedValue(new Error('Blocked')) : vi.fn().mockResolvedValue('  ');
+    vi.stubGlobal('navigator', { clipboard: { readText } });
+    importForm().input.onChange({ target: { value: 'invalid code!' } });
+    importForm().submit!.onClick();
+    await vi.waitFor(() => expect(importForm().input['aria-invalid']).toBe(true));
+    for (const call of [1, 2]) {
+      importForm().paste.onClick();
+      await vi.waitFor(() => expect(readText).toHaveBeenCalledTimes(call));
+      expect(importForm().input.value).toBe('invalid code!');
+      expect(importForm().input['aria-invalid']).toBe(true);
+    }
+    importForm().input.onChange({ target: { value: '' } });
+    expect(importForm().input['aria-invalid']).toBeUndefined();
   });
 
   it.each(['  ', 'invalid code!'])('marks empty or unparseable content invalid (%s)', async text => {

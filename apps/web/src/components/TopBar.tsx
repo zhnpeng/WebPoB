@@ -403,7 +403,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   const betaBadge = Object.values(experiments).some(Boolean) ? (
     <button data-testid="active-experiments-badge" type="button" onClick={onOpenLabs}
       title={uiText(locale, '实验功能', 'Experimental Labs', '實驗功能')}
-      className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">{uiText(locale, '实验', 'Beta', '實驗')}</button>
+      className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1 sm:px-1.5 py-0.5 text-[9px] sm:text-[10px] leading-tight font-semibold text-amber-200">{uiText(locale, '实验', 'Beta', '實驗')}</button>
   ) : null;
   const brandEmblem = (sizeClass: string, gradId: string) => (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" aria-hidden="true" className={`${sizeClass} shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]`}>
@@ -424,17 +424,17 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     </svg>
   );
   return (
-    <header className="h-12 shrink-0 pob-header border-b px-2.5 md:px-3 xl:px-4 flex items-center justify-between gap-2 md:gap-2.5 select-none relative z-30">
+    <header className="h-12 shrink-0 pob-header border-b px-2 sm:px-2.5 md:px-3 xl:px-4 flex items-center justify-between gap-1.5 sm:gap-2 md:gap-2.5 select-none relative z-30">
       {treeVersionError && <div role="alert" className="absolute top-full inset-x-0 bg-rose-950 px-3 py-2 text-xs text-rose-100 break-words">{treeVersionError}</div>}
       {/* Compact Header (< lg) */}
       <div className="flex lg:hidden items-center justify-between gap-1 sm:gap-2 w-full min-w-0">
         {/* Keep the mobile import verifier's .md:hidden button selector through the tablet range. */}
         <div className="flex md:hidden md:max-lg:flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
-          {brandEmblem('h-7 w-7', 'wp-emblem-mobile')}
+          {brandEmblem('h-6 w-6 sm:h-7 sm:w-7', 'wp-emblem-mobile')}
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className="min-w-0 flex-1 flex flex-col rounded-md bg-transparent hover:bg-white/5 border border-transparent hover:border-[#2d3544] px-1.5 py-0.5 text-left cursor-pointer transition-colors"
+            className="min-w-0 flex-1 flex flex-col rounded-md bg-transparent hover:bg-white/5 border border-transparent hover:border-[#2d3544] px-1 sm:px-1.5 py-0.5 text-left cursor-pointer transition-colors"
             aria-expanded={mobileMenuOpen}
             title={uiText(locale, '点击编辑 BD 信息或展开菜单', 'Tap to edit build info or open menu', '點擊編輯流派資訊或開啟選單')}
           >
@@ -456,14 +456,14 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           </button>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           {betaBadge}
           <button
             type="button"
             data-testid="mobile-topbar-feedback-btn"
             onClick={() => setFeedbackOpen(true)}
             title={uiText(locale, '问题反馈与建议（免登录直提，支持贴图）', 'Feedback & Bug Report', '問題回饋與建議（免登入直提，支援貼圖）')}
-            className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${HEADER_GHOST}`}
+            className={`flex items-center gap-1 rounded p-1 sm:px-2 sm:py-1 text-[11px] font-semibold whitespace-nowrap ${HEADER_GHOST}`}
             aria-label={uiText(locale, '问题反馈', 'Feedback', '問題回饋')}
           >
             <MessageSquarePlus className="w-3 h-3 shrink-0" />
@@ -473,7 +473,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             type="button"
             onClick={() => void handleCopyShareUrl()}
             title={uiText(locale, '复制直达分享链接', 'Copy Shareable URL')}
-            className={`p-1.5 rounded ${HEADER_GHOST}`}
+            className={`p-1 sm:p-1.5 rounded ${HEADER_GHOST}`}
             aria-label={uiText(locale, '分享链接', 'Share build URL')}
           >
             {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Link2 className="w-3.5 h-3.5" />}
@@ -483,11 +483,11 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               type="button"
               data-testid="mobile-lang-btn"
               onClick={() => setLangMenuOpen((v) => !v)}
-              className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${HEADER_GHOST}`}
+              className={`flex items-center gap-1 rounded px-1.5 sm:px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${HEADER_GHOST}`}
               aria-label={uiText(locale, '切换语言', 'Toggle language', '切換語言')}
               aria-expanded={langMenuOpen}
             >
-              <Globe className="w-3 h-3" />
+              <Globe className="hidden min-[420px]:block w-3 h-3" />
               <span>{currentLocaleOption.shortLabel}</span>
               <ChevronDown className="w-2.5 h-2.5 opacity-75" />
             </button>
@@ -558,7 +558,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                       `目前版本 v${APP_VERSION} · 點擊查看更新日誌與檢查更新`,
                     )
               }
-              className={`relative p-1.5 rounded shrink-0 ${HEADER_GHOST}`}
+              className={`relative p-1 sm:p-1.5 rounded shrink-0 ${HEADER_GHOST}`}
               aria-label={uiText(
                 locale,
                 `查看 v${APP_VERSION} 更新日志`,
@@ -575,7 +575,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className={`p-1.5 rounded border transition cursor-pointer ${
+            className={`p-1 sm:p-1.5 rounded border transition cursor-pointer ${
               mobileMenuOpen
                 ? 'bg-amber-500/25 border-amber-400/50 text-amber-200'
                 : 'bg-[#1a1f2e] border-[#2c3348] text-zinc-200 hover:bg-[#242b3f]'
