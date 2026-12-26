@@ -6,6 +6,9 @@ import {
 } from './solver.js';
 import type { CraftDataContext, CraftFlexibleTargetGroup, IlvlBreakpointAnalysis, IlvlOptimizationReport, MotherAffixGroup } from './types.js';
 
+const SPECIAL_POOLS = ['desecrated', 'bloodforged', 'alloy'] as const;
+type SpecialPool = typeof SPECIAL_POOLS[number];
+
 export function analyzeOptimalItemLevels(
   baseName: string,
   currentIlvl: number,
@@ -16,13 +19,16 @@ export function analyzeOptimalItemLevels(
     promoteSkillPlusOneViaBreach?: boolean;
   },
 ): IlvlOptimizationReport {
+  const minBaseIlvl = Math.max(1, ctx.bases[baseName]?.req?.level ?? 1);
+  // Probe at the item level cap once. This report is also the full-pool comparison.
+  const base = createBlankCraftingItem(baseName, ctx, { rarity: 'RARE', itemLevel: 100 });
+  const baseline = computePoolProbabilities(base, ctx);
+  const families = [...baseline.prefixGroups, ...baseline.suffixGroups];
+  const maxEligibleBaseLv = Math.max(82, minBaseIlvl, ...families.flatMap(g => g.tiers.map(t => t.mod.lv)));
   const breachRef = opts?.promoteSkillPlusOneViaBreach
-    ? resolveBreachSkillPromotion(baseName, Math.max(82, currentIlvl), targets, ctx)
+    ? resolveBreachSkillPromotion(baseName, maxEligibleBaseLv, targets, ctx)
     : null;
   const expanded = expandGoalTargets({ targets, ...opts }, breachRef);
-  const minBaseIlvl = ctx.bases[baseName]?.req?.level ?? 1;
-  const levels = [...new Set([35, 64, 72, 75, 78, 80, 82, currentIlvl, ...(minBaseIlvl > 35 && minBaseIlvl < 82 ? [minBaseIlvl] : [])])].sort((a, b) => a - b);
-  const base = createBlankCraftingItem(baseName, ctx, { rarity: 'RARE' });
   const caps = getAffixCapacities(base);
   const boneGroup = resolveDesecrationTargetGroup(base.itemClass);
   const sides = new Set(expanded.map((t) => t.side));
@@ -32,14 +38,53 @@ export function analyzeOptimalItemLevels(
     new Set(expanded.map((t) => t.group)).size === expanded.length;
   const matches = (g: MotherAffixGroup, t: typeof expanded[number]) =>
     g.side === t.side && (t.groups?.includes(g.group) ?? (g.group === t.group));
-  // Explicitly probe the requested ilvl, independent of the blank item's equip-level default.
-  const baseline = computePoolProbabilities({ ...base, itemLevel: 82 }, ctx);
-  const pollutants = [...baseline.prefixGroups, ...baseline.suffixGroups]
+  const pollutants = families
     .filter((g) => sides.has(g.side) && !expanded.some((t) => matches(g, t)))
     .flatMap((g) => g.tiers).sort((a, b) => b.effectiveWeight - a.effectiveWeight);
 
+  // A blank base's spawn tags are constant, so special pools can also be filtered by unlock level.
+  const specialFamilies = new Map<SpecialPool, MotherAffixGroup[]>();
+  function getSpecialFamilies(pool: SpecialPool) {
+    let groups = specialFamilies.get(pool);
+    if (!groups) {
+      const report = computePoolProbabilities(base, ctx, { pool });
+      groups = [...report.prefixGroups, ...report.suffixGroups];
+      specialFamilies.set(pool, groups);
+    }
+    return groups;
+  }
+  const cutoffs = new Set<number>();
+  let firstNaturalLevel = minBaseIlvl;
+  for (const target of expanded) {
+    let candidates = families.filter(g => matches(g, target));
+    if (target.sourcePool ? target.sourcePool !== baseline.pool : !candidates.length) {
+      candidates = SPECIAL_POOLS.filter(pool => !target.sourcePool || pool === target.sourcePool)
+        .flatMap(getSpecialFamilies).filter(g => matches(g, target));
+    }
+    const unlocks = candidates.flatMap(g => g.tiers)
+      .filter(t => t.tierRank <= target.maxTierRank).map(t => t.mod.lv);
+    if (!unlocks.length) continue;
+    firstNaturalLevel = Math.max(firstNaturalLevel, Math.min(...unlocks));
+    for (const level of unlocks) cutoffs.add(level);
+  }
+  // Compare the last level before each large influx of unwanted weight.
+  const unwantedWeight = new Map<number, number>();
+  for (const { mod, effectiveWeight } of pollutants) {
+    const level = mod.lv - 1;
+    if (level >= firstNaturalLevel) unwantedWeight.set(level, (unwantedWeight.get(level) ?? 0) + effectiveWeight);
+  }
+  const beforePollutants = [...unwantedWeight].sort(([a, wa], [b, wb]) => wb - wa || b - a).map(([lv]) => lv);
+  // Keep just the closest locked tier below the base requirement for comparison.
+  const tierLevels = [...cutoffs].sort((a, b) => b - a);
+  const firstLocked = tierLevels.find(lv => lv < minBaseIlvl);
+  const priority = [minBaseIlvl, currentIlvl, maxEligibleBaseLv, 35, 64, firstNaturalLevel,
+    ...tierLevels.filter(lv => lv >= minBaseIlvl || lv === firstLocked), ...beforePollutants];
+  const levels = [...new Set(priority)].filter(lv => Number.isInteger(lv) && lv >= 1 && lv <= maxEligibleBaseLv)
+    .slice(0, 12).sort((a, b) => a - b);
+
   const breakpoints = levels.map((itemLevel): IlvlBreakpointAnalysis => {
     if (itemLevel < minBaseIlvl) return {
+      isUnlockedTierCutoff: cutoffs.has(itemLevel),
       itemLevel, feasible: false, usesUpgradingForgemark: false, targetWeightPct: 0,
       relativeEfficiencyVs82: 0, isRecommended: false, excludedPollutantCount: 0,
       excludedHighlightsEn: [], excludedHighlightsZh: [], excludedHighlightsZhTw: [],
@@ -48,7 +93,7 @@ export function analyzeOptimalItemLevels(
       noteZh: `该底材最低掉落物等为 ${minBaseIlvl}。`, noteZhTw: `該基底最低掉落物等為 ${minBaseIlvl}。`,
     };
     const state = { ...base, itemLevel };
-    const report = itemLevel === 82 ? baseline : computePoolProbabilities(state, ctx);
+    const report = itemLevel === maxEligibleBaseLv ? baseline : computePoolProbabilities(state, ctx);
     const groups = [...report.prefixGroups, ...report.suffixGroups];
     const marks = eligibleItemMarks(state, ctx);
     const bones = ctx.meta.bones.filter((b) => b.targetGroup === boneGroup && b.minLevel <= itemLevel &&
@@ -97,7 +142,7 @@ export function analyzeOptimalItemLevels(
           continue;
         }
         // A lower-tier essence of the same family cannot satisfy a natural tier requirement.
-        if (family || pool) { feasible = false; continue; }
+        if (pool || families.some(g => matches(g, target))) { feasible = false; continue; }
       }
       if (!pool || pool === 'essence') {
         const match = ctx.essences.find((e) => {
@@ -110,13 +155,12 @@ export function analyzeOptimalItemLevels(
           continue;
         }
       }
-      const source = (['desecrated', 'bloodforged', 'alloy'] as const).find((special) => {
+      const source = SPECIAL_POOLS.find((special) => {
         if (pool && pool !== special) return false;
         if (special === 'desecrated' && !bones.length) return false;
         if (special === 'bloodforged' && !marks.some((m) => m.kind === 'bloodmark')) return false;
-        const extra = computePoolProbabilities(state, ctx, { pool: special });
-        return [...extra.prefixGroups, ...extra.suffixGroups].some((g) =>
-          matches(g, target) && g.tiers.some((t) => t.tierRank <= target.maxTierRank));
+        return getSpecialFamilies(special).some((g) => matches(g, target) &&
+          g.tiers.some((t) => t.mod.lv <= itemLevel && t.tierRank <= target.maxTierRank));
       });
       if (source === 'desecrated') desecrated++;
       else if (source === 'bloodforged') blood++;
@@ -132,6 +176,7 @@ export function analyzeOptimalItemLevels(
     const count = excluded.length;
     const pct = targetWeightPct.toFixed(2);
     return {
+      isUnlockedTierCutoff: cutoffs.has(itemLevel),
       itemLevel, feasible, usesUpgradingForgemark, targetWeightPct, relativeEfficiencyVs82: 0,
       excludedPollutantCount: count,
       excludedHighlightsEn: highlights.map((h) => `Lv ${h.lv} · ${h.en}`),
@@ -139,23 +184,25 @@ export function analyzeOptimalItemLevels(
       excludedHighlightsZhTw: highlights.map((h) => `${h.lv} 級 · ${h.zhTw}`),
       unlockedCheapToolsEn: tools.map((t) => t.en), unlockedCheapToolsZh: tools.map((t) => t.zh),
       unlockedCheapToolsZhTw: tools.map((t) => t.zhTw), isRecommended: false,
-      noteEn: feasible ? `Natural hit weight ${pct}%. Excludes ${count} unwanted tiers vs. ilvl 82.` +
+      noteEn: feasible ? `Natural hit weight ${pct}%. Excludes ${count} unwanted tiers vs. ilvl ${maxEligibleBaseLv}.` +
         (usesUpgradingForgemark ? ' Requires an Upgrading Forgemark.' : '') + (essence ? ' Requires an Essence.' : '')
         : 'Cannot reach all selected tiers at this item level.',
-      noteZh: feasible ? `自然命中权重 ${pct}%，比物等 82 少 ${count} 条干扰词缀。` +
+      noteZh: feasible ? `自然命中权重 ${pct}%，比物等 ${maxEligibleBaseLv} 少 ${count} 条干扰词缀。` +
         (usesUpgradingForgemark ? '需用印记跨物等升阶锁定。' : '') + (essence ? '需使用精髓。' : '')
         : '该物等无法达成全部目标阶级。',
-      noteZhTw: feasible ? `自然命中權重 ${pct}%，比物等 82 少 ${count} 條干擾詞綴。` +
+      noteZhTw: feasible ? `自然命中權重 ${pct}%，比物等 ${maxEligibleBaseLv} 少 ${count} 條干擾詞綴。` +
         (usesUpgradingForgemark ? '需用印記跨物等升階鎖定。' : '') + (essence ? '需使用精髓。' : '')
         : '此物等無法達成全部目標階級。',
     };
   });
-  const reference = breakpoints.find((b) => b.itemLevel === 82)!.targetWeightPct;
+  // Keep the public field name while comparing against the full eligible pool.
+  const reference = breakpoints.at(-1)!.targetWeightPct;
   for (const b of breakpoints) b.relativeEfficiencyVs82 = reference ? b.targetWeightPct / reference : 0;
-  // Compare low-cost tool access first, then roll efficiency. Equal scores prefer the lower level.
+  // On equal efficiency prefer a cheap tool's level cap, otherwise the lower level.
+  const atToolCap = (b: IlvlBreakpointAnalysis) => b.unlockedCheapToolsEn.length > 0 && [35, 64].includes(b.itemLevel);
   const best = breakpoints.filter((b) => b.feasible).sort((a, b) =>
     Number(!!b.unlockedCheapToolsEn.length) - Number(!!a.unlockedCheapToolsEn.length) ||
-    b.targetWeightPct - a.targetWeightPct || a.itemLevel - b.itemLevel)[0];
+    b.targetWeightPct - a.targetWeightPct || Number(atToolCap(b)) - Number(atToolCap(a)) || a.itemLevel - b.itemLevel)[0];
   if (best) best.isRecommended = true;
   const recommendedIlvl = best?.itemLevel ?? Math.max(currentIlvl, minBaseIlvl);
   return {

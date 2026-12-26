@@ -520,6 +520,18 @@ function corruptionMods(state: CraftingItemState, ctx: CraftDataContext) {
       && modBelongsToPool(m, 'corrupted') && evaluateModSpawnTag(m, tags).canSpawn));
 }
 
+function isDoubleCorruption(action: CraftActionPayload): boolean {
+  return action.kind === 'double_corrupt' || (action.kind === 'currency' && action.id === 'ArchitectsOrb');
+}
+
+function validateCorruption(state: CraftingItemState, activeOmenIds: readonly string[], ctx: CraftDataContext) {
+  const omens = getMatchingOmens('vaal', activeOmenIds, ctx);
+  if (!vaalOutcomes(state, ctx, omens.some(o => o.removeDoNothing)).length) {
+    return failValidation('no_vaal_outcome', 'No eligible corruption outcome.', '没有可用的腐化结果。', '沒有可用的腐化結果。');
+  }
+  return { valid: true, consumedOmenIds: omens.map(o => o.id) };
+}
+
 function vaalOutcomes(state: CraftingItemState, ctx: CraftDataContext, omitNothing: boolean) {
   const outcomes: Array<keyof typeof corruptionLabels> = omitNothing ? [] : ['nothing'];
   if (corruptionMods(state, ctx).length) outcomes.push('implicit');
@@ -572,10 +584,11 @@ function corruptOnce(next: CraftingItemState, ctx: CraftDataContext, rng: CraftR
   return outcome;
 }
 
-function sanctifyItem(next: CraftingItemState, rng: CraftRng) {
+function sanctifyItem(next: CraftingItemState, rng: CraftRng, ctx: CraftDataContext) {
   next.uniqueExplicits = next.uniqueExplicits?.map(m => scaleUnique(m, rng, true));
-  next.prefixes = next.prefixes.map(a => sanctifyAffix(a, rng));
-  next.suffixes = next.suffixes.map(a => sanctifyAffix(a, rng));
+  const sanctify = (a: CraftedAffixInstance) => sanctifyAffix(a, rng, ctx.modById.get(a.modId));
+  next.prefixes = next.prefixes.map(sanctify);
+  next.suffixes = next.suffixes.map(sanctify);
   next.sanctified = true;
 }
 
@@ -699,8 +712,13 @@ function validateCraftActionCore(
     return plan.slots.length && plan.mods.length ? valid : failValidation('no_cultivation',
       'No eligible modifier to cultivate.', '没有可培育的词缀。', '沒有可栽培的詞綴。');
   }
-  if (action.kind === 'double_corrupt') return state.doubleCorrupted
-    ? failValidation('double_corrupted', 'Already twice corrupted.', '已经双倍腐化。', '已經雙倍腐化。') : valid;
+  if (isDoubleCorruption(action)) {
+    if (state.doubleCorrupted) return failValidation('double_corrupted', 'Already twice corrupted.', '已经双倍腐化。', '已經雙倍腐化。');
+    // Only the simulator shortcut can perform both corruptions on a clean item.
+    if (action.kind === 'currency' && !state.corrupted) return failValidation('not_corrupted',
+      'Requires a corrupted item.', '需要已腐化的物品。', '需要已腐化的物品。');
+    return validateCorruption(state, activeOmenIds, ctx);
+  }
   const runeAction = action.kind === 'socket_rune' || action.kind === 'replace_rune' || action.kind === 'unsocket_rune';
   if (runeAction && (state.corrupted || state.doubleCorrupted)) return validateEndgameAction(state, action);
   if ((state.corrupted || state.doubleCorrupted) && !(isReveal && state.pendingDesecration)) {
@@ -1101,11 +1119,7 @@ function validateCraftActionCore(
         return failValidation('no_affix', 'No modifiers to reroll.', '没有可重掷的词缀。', '沒有可重擲的詞綴。');
       return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
     }
-    case 'vaal': {
-      const omens = getMatchingOmens('vaal', activeOmenIds, ctx);
-      if (!vaalOutcomes(state, ctx, omens.some((o) => o.removeDoNothing)).length) return failValidation('no_vaal_outcome', 'No eligible corruption outcome.', '没有可用的腐化结果。', '沒有可用的腐化結果。');
-      return { valid: true, consumedOmenIds: omens.map((o) => o.id) };
-    }
+    case 'vaal': return validateCorruption(state, activeOmenIds, ctx);
     case 'fracture': {
       if (isMagicMaxItemClass(state.itemClass)) {
         return failValidation('magic_max_class', 'Flasks and Charms cannot be Rare and do not support Fracturing Orbs.', '药剂与护符最高仅能为魔法稀有度，无法使用破裂石。', '藥劑與護符最高僅能為魔法稀有度，無法使用破裂石。');
@@ -1238,14 +1252,15 @@ export function applyCraftAction(
     return result('Opened all sockets.', '已打满镶嵌孔。', '已打滿鑲嵌孔。');
   }
   if (action.kind === 'sanctify') {
-    sanctifyItem(next, rng);
+    sanctifyItem(next, rng, ctx);
     consumedMaterials.DivineOrb = 1;
     return result('Sanctified all explicit modifiers.', '已圣化所有外延词缀。', '已聖化所有外延詞綴。');
   }
-  if (action.kind === 'double_corrupt') {
+  if (isDoubleCorruption(action)) {
     const outcomes: Array<keyof typeof corruptionLabels> = [];
+    const omitNothing = getMatchingOmens('vaal', activeOmenIds, ctx).some(o => o.removeDoNothing);
     for (let i = 0; i < (state.corrupted ? 1 : 2); i++) {
-      outcomes.push(corruptOnce(next, ctx, rng, false, addedAffixes, removedAffixes, outcomes[0]));
+      outcomes.push(corruptOnce(next, ctx, rng, omitNothing, addedAffixes, removedAffixes, outcomes[0]));
     }
     next.doubleCorrupted = true;
     consumedMaterials.ArchitectsOrb = 1;
@@ -1468,11 +1483,14 @@ export function applyCraftAction(
   if (action.kind === 'essence') {
     const essence = ctx.essenceById.get(action.id)!;
     consumedMaterials[essence.id] = 1;
+    const base = ctx.bases[next.baseName];
+    const tags = base?.tags ?? base?.craftTags ?? [];
+    const tierMap = buildBaseTierRankMap(resolvePrimaryModPool(next.itemClass, tags), new Set(tags).add('default'), ctx);
     const isHighReplace = essence.tier === 'perfect' || essence.tier === 'corrupted';
     if (!isHighReplace) {
       next.rarity = 'RARE';
       const resolved = resolveEssenceConcreteMod(essence, next, ctx, rng)!;
-      const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, { tierRank: 1 });
+      const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, { tierRank: tierMap.get(resolved.mod.id) ?? 1 });
       appendAffixToState(next, inst);
       addedAffixes.push(inst);
       return {
@@ -1506,7 +1524,7 @@ export function applyCraftAction(
 
     const resolved = resolveEssenceConcreteMod(essence, next, ctx, rng)!;
     const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, {
-      tierRank: 1,
+      tierRank: tierMap.get(resolved.mod.id) ?? 1,
       isCrafted: true,
       isFractured: essence.id === 'CurrencyCorruptedEssenceBreach',
     });
@@ -1736,7 +1754,7 @@ export function applyCraftAction(
       const blessed = omens.some((o) => o.rerollImplicitsOnly);
       const sanctify = omens.some((o) => o.sanctify);
       if (sanctify) {
-        sanctifyItem(next, rng);
+        sanctifyItem(next, rng, ctx);
       } else if (next.rarity === 'UNIQUE') {
         if (blessed) {
           next.uniqueImplicits = next.uniqueImplicits?.map(m => rerollUnique(m, rng));

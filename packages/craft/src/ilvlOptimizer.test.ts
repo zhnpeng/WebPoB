@@ -47,13 +47,17 @@ describe('PoE 2 item level optimizer', () => {
     expect(best.excludedPollutantCount).toBeGreaterThan(0);
     expect(best.targetWeightPct).toBeGreaterThan(0);
     expect(best.relativeEfficiencyVs82).toBeCloseTo(best.targetWeightPct / report.breakpoints.at(-1)!.targetWeightPct);
-    expect(report.breakpoints.map((b) => b.itemLevel)).toEqual([35, 64, 72, 75, 78, 80, 82]);
+    expect(report.breakpoints.filter(b => b.isUnlockedTierCutoff).map(b => b.itemLevel))
+      .toEqual([41, 60, 71, 75, 82]);
   });
 
   it('keeps +3 spells while excluding late suffix tiers and deduplicating the comparison pool', () => {
     const report = analyzeOptimalItemLevels('Crimson Amulet', 81, [spell], ctx);
-    expect([75, 78]).toContain(report.recommendedIlvl);
-    expect(report.breakpoints.map((b) => b.itemLevel)).toEqual([35, 64, 72, 75, 78, 80, 81, 82]);
+    expect(report.recommendedIlvl).toBe(75);
+    const levels = report.breakpoints.map(b => b.itemLevel);
+    expect(levels).toEqual([...new Set(levels)].sort((a, b) => a - b));
+    expect(levels).toEqual(expect.arrayContaining([35, 64, 75, 81, 82]));
+    expect(levels.length).toBeLessThanOrEqual(12);
     const best = report.breakpoints.find((b) => b.isRecommended)!;
     expect(best.relativeEfficiencyVs82).toBeGreaterThan(1);
     expect(best.excludedHighlightsEn.length).toBeLessThanOrEqual(3);
@@ -76,12 +80,12 @@ describe('PoE 2 item level optimizer', () => {
     ['Twig Circlet', 'S', 'GlobalIncreaseMinionSpellSkillGemLevel', 1, '赤红之革'],
   ] as const)('promotes exactly one tier on %s at 35', (base, side, group, maxTierRank, mark) => {
     const target = { side, group, maxTierRank };
-    const row = analyzeOptimalItemLevels(base, 35, [target], ctx).breakpoints[0]!;
+    const row = analyzeOptimalItemLevels(base, 35, [target], ctx).breakpoints.find(b => b.itemLevel === 35)!;
     expect(row).toMatchObject({ feasible: true, usesUpgradingForgemark: true, targetWeightPct: 0 });
     expect(row.unlockedCheapToolsZh.join()).toContain(mark);
     expect(solveCraftingRoutes({ baseName: base, itemLevel: 35, targets: [target] }, ctx).feasible).toBe(true);
     const without = analyzeOptimalItemLevels(base, 35, [target], { ...ctx, meta: { ...ctx.meta, marks: [] } });
-    expect(without.breakpoints[0]!.feasible).toBe(false);
+    expect(without.breakpoints.find(b => b.itemLevel === 35)?.feasible).toBe(false);
   });
 
   it('excludes unavailable bases and includes the first legal level for Warmonger Bow', () => {
@@ -123,8 +127,10 @@ describe('PoE 2 item level optimizer', () => {
     const targets = pool.prefixGroups.filter((g) => g.tiers[0]!.tierRank > 1).slice(0, 2)
       .map((g) => ({ group: g.group, side: g.side, maxTierRank: g.tiers[0]!.tierRank - 1 }));
     expect(targets).toHaveLength(2);
-    for (const t of targets) expect(analyzeOptimalItemLevels(baseName, 35, [t], ctx).breakpoints[0]?.usesUpgradingForgemark).toBe(true);
-    expect(analyzeOptimalItemLevels(baseName, 35, targets, ctx).breakpoints[0]?.feasible).toBe(false);
+    const at35 = (goal: typeof targets) => analyzeOptimalItemLevels(baseName, 35, goal, ctx)
+      .breakpoints.find(b => b.itemLevel === 35);
+    for (const t of targets) expect(at35([t])?.usesUpgradingForgemark).toBe(true);
+    expect(at35(targets)?.feasible).toBe(false);
     expect(solveCraftingRoutes({ baseName, itemLevel: 35, targets }, ctx).feasible).toBe(false);
   });
 

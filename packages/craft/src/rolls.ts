@@ -157,17 +157,41 @@ export function rollMultiplier(rng: CraftRng): number {
   return (78 + Math.floor(rng() * 45)) / 100;
 }
 
+// As for unique modifiers, distinguish magnitudes from the conditions on those magnitudes.
+function isStructuralNumber(line: string, offset: number, token: string): boolean {
+  const before = line.slice(0, offset);
+  const after = line.slice(offset + token.length);
+  if (/^(?:Has \d+ (?:Augment |Jewel )?Sockets?|Grants Skill:|Requires |Limited to:|Maximum Quality\b)/i.test(line) ||
+      /\b(?:per|every|for each|up to(?: a maximum of)?|for|within|over|last|past|at least|at most|maximum of)\s+$/i.test(before) ||
+      /^\s*(?:seconds?|metres?|meters?|m|stacks?|times?|enemies|allies)\b/i.test(after) ||
+      /(?:每(?:有|隔|具有)?|最多|至多|至少有?|上限[为為]|高[于於]|低[于於]|少[于於]|超过|超過|接下[来來])\s*$/.test(before) ||
+      /^\s*(?:秒|公尺|米|%\s*以[上下])/.test(after)) return true;
+  return !/^[+-]/.test(token) && (/\b(?:level|above|below|under)\s+$/i.test(before) ||
+    /等[级級]\s*$/.test(before) || /^\s*[级級]/.test(after));
+}
+
 /** Sanctification scales each explicit with one independent multiplier, including fixed stats. */
-export function sanctifyAffix(affix: CraftedAffixInstance, rng: CraftRng): CraftedAffixInstance {
+export function sanctifyAffix(affix: CraftedAffixInstance, rng: CraftRng, mod?: CompactItemModEntry): CraftedAffixInstance {
   const multiplier = rollMultiplier(rng);
   const { rolls, enLines, zhLines, zhTwLines } = affix;
-  const scaleToken = (token: string) => Number.isInteger(Number(token))
-    ? Math.sign(Number(token)) * Math.round(Math.abs(Number(token)) * multiplier + 1e-9)
-    : Math.sign(Number(token)) * Math.round(Math.abs(Number(token)) * multiplier * 100 + 1e-9) / 100;
-  const lines = (input: string[]) => input.map((line) => line.replace(/-?\d+(?:\.\d+)?/g,
-    (token) => String(scaleToken(token))));
+  const scale = (value: number) => {
+    const unit = Number.isInteger(value) ? 1 : 100;
+    return Math.sign(value) * Math.round(Math.abs(value) * multiplier * unit + 1e-9) / unit;
+  };
+  const lines = (input: string[]) => input.map(line => line.replace(/[+-]?\d+(?:\.\d+)?/g,
+    (token, offset: number) => isStructuralNumber(line, offset, token)
+      ? token : (token.startsWith('+') ? '+' : '') + scale(Number(token))));
+  // Only ranges own roll slots. A fixed duration can have exactly the same value as a roll.
+  const protectedRolls: boolean[] = [];
+  for (const raw of mod?.s ?? enLines) {
+    const line = stripPoe2Markup(raw);
+    for (const match of line.matchAll(mod ? RANGE_TOKEN_RE : /[+-]?\d+(?:\.\d+)?/g)) {
+      if (!mod && Math.abs(Number(match[0])) !== Math.abs(rolls[protectedRolls.length]!)) continue;
+      protectedRolls.push(isStructuralNumber(line, match.index!, match[0]));
+    }
+  }
   return { ...affix, beforeSanctification: { rolls, enLines, zhLines, zhTwLines },
-    sanctifiedMultiplier: multiplier, rolls: affix.rolls.map((v) => scaleToken(String(v))),
+    sanctifiedMultiplier: multiplier, rolls: rolls.map((v, i) => protectedRolls[i] ? v : scale(v)),
     enLines: lines(affix.enLines), zhLines: lines(affix.zhLines), zhTwLines: lines(affix.zhTwLines) };
 }
 

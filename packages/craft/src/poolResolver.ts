@@ -346,6 +346,43 @@ export interface PoolQueryOptions {
   ignoreSlotCapacity?: boolean;
 }
 
+// Catalog snapshots are immutable. Replacing the array invalidates both indexes.
+const modsByPool = new WeakMap<CraftDataContext['mods'], Map<ItemModPoolId, CompactItemModEntry[]>>();
+const mixedDesecrationPools = new WeakMap<CraftDataContext['mods'], Map<ItemModPoolId, CompactItemModEntry[]>>();
+const tierRankMapCache = new WeakMap<readonly CompactItemModEntry[], Map<string, Map<string, number>>>();
+
+function poolMods(ctx: CraftDataContext, pool: ItemModPoolId): readonly CompactItemModEntry[] {
+  const supplied = ctx.modsByPool?.get(pool);
+  if (supplied) return supplied;
+  let index = modsByPool.get(ctx.mods);
+  if (!index) {
+    index = new Map();
+    for (const mod of ctx.mods) {
+      const memberships = mod.pools ? new Set([mod.p, ...mod.pools]) : [mod.p];
+      for (const member of memberships) {
+        const bucket = index.get(member) ?? [];
+        bucket.push(mod);
+        index.set(member, bucket);
+      }
+    }
+    modsByPool.set(ctx.mods, index);
+  }
+  return index.get(pool) ?? [];
+}
+
+function mixedDesecrationMods(ctx: CraftDataContext, primary: ItemModPoolId): readonly CompactItemModEntry[] {
+  if (ctx.modsByPool) return [...new Set([...poolMods(ctx, primary), ...poolMods(ctx, 'desecrated')])];
+  // Preserve original order on tied tiers, including mods shared by both pools.
+  const mixed = mixedDesecrationPools.get(ctx.mods) ?? new Map<ItemModPoolId, CompactItemModEntry[]>();
+  let list = mixed.get(primary);
+  if (!list) {
+    list = ctx.mods.filter(m => modBelongsToPool(m, primary) || modBelongsToPool(m, 'desecrated'));
+    mixed.set(primary, list);
+    mixedDesecrationPools.set(ctx.mods, mixed);
+  }
+  return list;
+}
+
 /**
  * Computes full tier rankings (`T1` = highest level on this base) for `(pool, side, group)`
  * across all mods spawnable on this base regardless of current itemLevel, so T-ranks match PoE 2's
@@ -356,9 +393,13 @@ export function buildBaseTierRankMap(
   baseOnlyTags: ReadonlySet<string>,
   ctx: CraftDataContext,
 ): Map<string, number> {
+  const cacheKey = `${pool}|${[...baseOnlyTags].sort().join('|')}`;
+  const catalog = ctx.modsByPool?.get(pool) ?? ctx.mods;
+  const cache = tierRankMapCache.get(catalog) ?? new Map<string, Map<string, number>>();
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
   const byFamily = new Map<string, CompactItemModEntry[]>();
-  for (const m of ctx.mods) {
-    if (!modBelongsToPool(m, pool)) continue;
+  for (const m of poolMods(ctx, pool)) {
     if (m.t !== 'P' && m.t !== 'S') continue;
     if (!evaluateModSpawnTag(m, baseOnlyTags).canSpawn) continue;
     const key = `${m.t}::${m.g}`;
@@ -374,6 +415,8 @@ export function buildBaseTierRankMap(
       rankByModId.set(m.id, idx + 1);
     });
   }
+  cache.set(cacheKey, rankByModId);
+  tierRankMapCache.set(catalog, cache);
   return rankByModId;
 }
 
@@ -583,8 +626,8 @@ export function computePoolProbabilities(
   // BetterCurrencyMinimumLevel keeps the best eligible tier of families that
   // would otherwise disappear entirely. Establish eligibility before applying it.
   const factions = ['karui', 'ezomyte', 'maraketh', 'vampire'];
-  const eligible = ctx.mods.filter((mod) => {
-    if (!modBelongsToPool(mod, pool) && !(includeBasePool && modBelongsToPool(mod, primaryPool))) return false;
+  const source = includeBasePool ? mixedDesecrationMods(ctx, primaryPool) : poolMods(ctx, pool);
+  const eligible = source.filter((mod) => {
     if ((mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv
       || !evaluateModSpawnTag(mod, activeTags).canSpawn) return false;
     if (pool === 'bloodforged' && opts.bloodforgedFaction) {
