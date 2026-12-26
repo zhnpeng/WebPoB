@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.83",
+      "tag": "v0.9.83",
+      "commit": "86c20605",
+      "deploymentId": "d7e22133-2cc6-4611-9ffa-51b6e97a172c",
+      "previewUrl": "https://d7e22133.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 Crafting Simulator Wave 4 UX refactor, 33 1.0 Formula Book recipes, inline affix editing, and Route Planner goal diagnostics",
+      "status": "active",
+      "deployedAt": "2026-12-26T14:29:21.779Z"
+    },
+    {
       "version": "0.9.82",
       "tag": "v0.9.82",
       "commit": "7e4f3cac",
@@ -11,7 +22,7 @@
       "previewUrl": "https://f2d7a52c.webpob.pages.dev",
       "branch": "main",
       "notes": "Passive tree and workspace interaction performance optimizations for Microsoft Edge and desktop browsers (on-demand passive search indexing with cached node haystacks, ready art and sprite draw-plan reuse, deferred closed gem-picker evaluation, reduced tooltip/sticky compositor blur overhead, and late Traditional Chinese jump-drawer re-sorting)",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-26T12:17:08.102Z"
     },
     {
@@ -1521,5 +1532,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-26T12:17:08.102Z"
+  "updatedAt": "2026-12-26T14:29:21.779Z"
 }
