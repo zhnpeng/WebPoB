@@ -1,3 +1,7 @@
+## v0.9.81 - 2026-12-26
+
+- PoE 2 1.0.1 Crafting Simulator overhaul (22 Formula Book recipes across 11 slots, build-aware modifier recommendations, Web Worker route solver with item-level optimizer and Monte Carlo histogram, #craft= share links, 5 checkpoints, Orb of Chance, Omen of Recombination, 36 Breach Ring Desecrated mods, Hinekora's Lock previews, and live DPS/EHP deltas), two-stage equipment attribute requirement flooring, and Chinese Eldritch/Influence header round-trip fidelity
+
 ## v0.9.80 - 2026-12-26
 
 - PoE 2 Timeless Jewel conquered Notable visualization, picker, trilingual passives & Tribute/Time-Lost calculations, dual-game 813 multi-part skill stage Chinese labels, and Allies tab Companion badge & Summon Squire gear status refinements
