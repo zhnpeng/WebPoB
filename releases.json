@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.81",
+      "tag": "v0.9.81",
+      "commit": "40922bd0",
+      "deploymentId": "c2e650ff-41fd-4f98-aea3-192194d51525",
+      "previewUrl": "https://c2e650ff.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 1.0.1 Crafting Simulator overhaul (22 Formula Book recipes across 11 slots, build-aware modifier recommendations, Web Worker route solver with item-level optimizer and Monte Carlo histogram, #craft= share links, 5 checkpoints, Orb of Chance, Omen of Recombination, 36 Breach Ring Desecrated mods, Hinekora's Lock previews, and live DPS/EHP deltas), two-stage equipment attribute requirement flooring, and Chinese Eldritch/Influence header round-trip fidelity",
+      "status": "active",
+      "deployedAt": "2026-12-26T08:49:31.910Z"
+    },
+    {
       "version": "0.9.80",
       "tag": "v0.9.80",
       "commit": "fcb3f47c",
@@ -11,7 +22,7 @@
       "previewUrl": "https://2db648d5.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 Timeless Jewel conquered Notable visualization, picker, trilingual passives & Tribute/Time-Lost calculations, dual-game 813 multi-part skill stage Chinese labels, and Allies tab Companion badge & Summon Squire gear status refinements",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-26T03:43:27.905Z"
     },
     {
@@ -1499,5 +1510,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-26T03:43:27.905Z"
+  "updatedAt": "2026-12-26T08:49:31.910Z"
 }
