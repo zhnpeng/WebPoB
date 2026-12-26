@@ -5186,21 +5186,23 @@ function doesAffixMatchTarget(
   } else if (aff.pool === 'alloy') {
     if (target.sourcePool || !tm || tm.canRollNaturally || tm.alloyOptions.length === 0) return false;
   }
-  if (target.sourcePool === 'essence') {
-    if (aff.pool === 'alloy' || aff.pool === 'desecrated' || aff.pool === 'bloodforged') return false;
-    if (!aff.isEssence && !aff.isCrafted && aff.pool !== 'essence') return false;
+  // Crafted flags also occur on special pools such as Alloy.
+  const fromEssence = aff.pool !== 'alloy' && aff.pool !== 'desecrated' && aff.pool !== 'bloodforged' &&
+    (aff.pool === 'essence' || aff.isEssence || aff.isCrafted);
+  const essenceGoal = target.sourcePool === 'essence';
+  if (essenceGoal && !fromEssence) return false;
+  if (fromEssence) {
+    if (!tm) return false;
+    if (!essenceGoal) {
+      const natural = tm.naturalTiers[0].find((tier) => tier.mod.id === aff.modId);
+      if (natural) return natural.rank <= target.maxTierRank;
+    }
+    // An Essence-exclusive ID can be Essence T1 yet fall short of a natural T1 goal.
     const matchesMod = (opt: AnalyzedEssenceOption) => opt.satisfiesGoal && opt.modId === aff.modId;
-    const matchedEssenceOpt = tm && (
-      aff.isCrafted
-        ? tm.swapEssences.some(matchesMod) || tm.upgradeEssences.some(matchesMod)
-        : tm.upgradeEssences.some(matchesMod)
-    );
-    return Boolean(matchedEssenceOpt);
+    return tm.upgradeEssences.some(matchesMod) ||
+      ((!essenceGoal || !!aff.isCrafted) && tm.swapEssences.some(matchesMod));
   }
-  // Essence execution reports rank 1 even when the granted mod is a lower natural tier.
-  const exactRank = aff.isCrafted && tm?.naturalTiers[0].find((tier) => tier.mod.id === aff.modId)?.rank;
-  const rank = exactRank || aff.tierRank || 1;
-  return rank <= target.maxTierRank;
+  return (aff.tierRank || 1) <= target.maxTierRank;
 }
 
 /** Use the same assignment and state key for a bought base and live advice. */

@@ -252,6 +252,51 @@ describe('PoE 2 goal analysis and policy state', () => {
     }
   });
 
+  it.each(['item', undefined, 'essence'] as const)(
+    'evaluates +25 Essence Strength against the %s T1 goal in live advice and current-item routes',
+    (sourcePool) => {
+      const goal: CraftRouteGoal = {
+        baseName: 'Gold Ring', itemLevel: 82, targets: [{ ...suffix('Strength'), sourcePool }],
+      };
+      const magic = createBlankCraftingItem(goal.baseName, ctx, { itemLevel: goal.itemLevel, rarity: 'MAGIC' });
+      magic.prefixes.push(instantiateRolledMod(ctx.modById.get('IncreasedLife1')!, 'P', () => 0));
+      const result = applyCraftAction(magic, { kind: 'essence', id: 'CurrencyGreaterEssenceAttribute' }, [], ctx, () => 0);
+      expect(result.ok).toBe(true);
+      const startingItem = result.nextState;
+      expect(startingItem.suffixes[0]).toMatchObject({
+        modId: 'EssenceDisplayAttributes3', pool: 'essence', isEssence: true, tierRank: 1, enLines: ['+25 to Strength'],
+      });
+
+      const optimal = solveCraftingRoutes(goal, ctx).routes.find(r => r.strategyId === 'optimal_mdp')!;
+      const live = adviseLiveNextStep(startingItem, optimal, goal, ctx);
+      const current = solveCraftingRoutes({ ...goal, startingItem }, ctx).routes.find(r => r.strategyId === 'current_item_start')!;
+      expect(live.goalCompleted).toBe(sourcePool === 'essence');
+      if (sourcePool === 'essence') {
+        expect(current.steps).toHaveLength(0);
+        expect(current.expectedCostEx).toBe(0);
+      } else {
+        expect(current.steps.length).toBeGreaterThan(0);
+        expect(current.expectedCostEx).toBeGreaterThan(0);
+      }
+    },
+  );
+
+  it.each([['Gold Ring', 'Strength8'], ['Fine Belt', 'Strength9']])(
+    'accepts natural T1 Strength on a %s in live advice and current-item routes',
+    (baseName, modId) => {
+      const goal: CraftRouteGoal = { baseName, itemLevel: 82, targets: [{ ...suffix('Strength'), sourcePool: 'item' }] };
+      const optimal = solveCraftingRoutes(goal, ctx).routes.find(r => r.strategyId === 'optimal_mdp')!;
+      const tier = optimal.policy.targetMeta[0]!.naturalTiers[0].find(t => t.rank === 1)!;
+      expect(tier.mod.id).toBe(modId);
+      const startingItem = createBlankCraftingItem(baseName, ctx, { itemLevel: 82, rarity: 'MAGIC' });
+      startingItem.suffixes.push(instantiateRolledMod(tier.mod, 'S', () => 0, { tierRank: tier.rank }));
+      expect(adviseLiveNextStep(startingItem, optimal, goal, ctx).goalCompleted).toBe(true);
+      const current = solveCraftingRoutes({ ...goal, startingItem }, ctx).routes.find(r => r.strategyId === 'current_item_start')!;
+      expect(current.steps).toHaveLength(0);
+      expect(current.expectedCostEx).toBe(0);
+    },
+  );
+
   it('solves Recombinator routes for two flat Attribute Essence targets across all three tiers', () => {
     for (const [essId, maxTierRank] of [
       ['CurrencyLesserEssenceAttribute', 3],

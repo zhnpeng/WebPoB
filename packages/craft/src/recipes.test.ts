@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   registerBaseItems, registerCraftMeta, registerItemMods,
-  type CompactBaseItemsPayload, type CompactItemModsPayload, type CraftMetaPayload,
+  type CompactBaseItemsPayload, type CompactItemModsPayload, type CraftMetaPayload, type LocaleOverlayPack,
 } from '@webpob/data';
 import {
   adviseLiveNextStep, applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
@@ -303,6 +303,19 @@ it('combines slot, budget and build filters and distinguishes universal builds f
   expect(filterFormulaRecipes(recipes, { slot: 'Weapon', archetype: 'melee' })).toHaveLength(3);
   expect(filterFormulaRecipes(recipes, { slot: 'Weapon', archetype: 'melee', budget: 'endgame' }).map(r => r.baseName)).toEqual(['Claymore', 'Heavy Trap']);
   expect(filterFormulaRecipes(recipes, { slot: 'Helmet', budget: 'endgame' }).map(r => r.baseName)).toEqual(['Ancestral Tiara']);
+});
+
+it('finds every recipe by its English and shipped Chinese base names', () => {
+  const tw = read<LocaleOverlayPack>('i18n-zh-TW');
+  for (const recipe of recipes) {
+    const { baseName, id } = recipe;
+    const localized = [bases.bases[baseName]?.zh, tw.bases[baseName]];
+    for (const query of [baseName, ...localized]) {
+      expect(query, id).toBeTruthy();
+      expect(filterFormulaRecipes(recipes, { query }), `${id} / ${query}`).toContain(recipe);
+    }
+    expect(recipe.tags, id).toEqual(expect.arrayContaining(localized));
+  }
 });
 
 it.each(['  WARMONGER   poison ', '追猎者', '追獵者', '尋戰之弓'])('searches across locales for %s', query => {
