@@ -1723,9 +1723,11 @@ async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, 
     let rect;
     let x = 0;
     let y = 0;
+    let prevX = NaN;
+    let prevY = NaN;
     let hit = null;
     let inViewport = false;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 6; attempt++) {
       el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       await new Promise(requestAnimationFrame);
       rect = el.getBoundingClientRect();
@@ -1734,7 +1736,10 @@ async function cdpClick(cdp, viewport, locatorJs, description, offset = { x: 0, 
       y = rect.top + rect.height / 2 + ${offY};
       inViewport = x >= 0 && y >= 0 && x <= ${viewport.width} && y <= ${viewport.height};
       hit = inViewport ? document.elementFromPoint(x, y) : null;
-      if (inViewport && hit && (hit === el || el.contains(hit))) break;
+      const stable = Math.abs(x - prevX) < 0.5 && Math.abs(y - prevY) < 0.5;
+      prevX = x;
+      prevY = y;
+      if (stable && inViewport && hit && (hit === el || el.contains(hit))) break;
       await new Promise(requestAnimationFrame);
     }
     if (!inViewport)
@@ -8952,12 +8957,13 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
       if (ov.doc) issues.push(`Craft workbench overflow on ${viewport.name} (${label}): scrollWidth=${ov.sw} > clientWidth=${ov.cw}`);
     };
     const setSelect = async (selector, value) => {
-      await cdp.evaluate(`(() => {
+      await cdp.evaluate(`(async () => {
         const sel = document.querySelector(${JSON.stringify(selector)});
         if (!sel) throw new Error('Missing select: ' + ${JSON.stringify(selector)});
         const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
         setter.call(sel, ${JSON.stringify(value)});
         sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       })()`);
     };
 
@@ -9215,10 +9221,20 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
       'Desecrated toggle auto-activated on Abyss suffix',
     );
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-toggle-fractured-suffix-0"]')`, 'Enable Fractured toggle on Ring suffix');
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="workbench-toggle-fractured-suffix-0"]')?.getAttribute('aria-pressed') === 'true'`,
+      'Fractured toggle active on Ring suffix',
+    );
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-corrupted-picker"]')`, 'Open PoE 2 Ring corrupted implicit picker');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'PoE 2 Ring corrupted implicit visible');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick PoE 2 Ring corrupted implicit');
     await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'PoE 2 Ring corrupted picker closed');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="workbench-equip-btn"]:not([disabled])'))`,
+      'PoE 2 Ring 1 Craft & Equip button enabled',
+    );
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip crafted PoE 2 Ring 1');
     await waitForBrowser(
       cdp,
@@ -9244,6 +9260,7 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="nav-craft"]')`, 'Open PoE 2 Crafting Simulator');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-select"]'))`, 'Crafting Simulator base selector ready');
     await setSelect('[data-testid="craft-slot-select"]', 'Ring 1');
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="craft-slot-select"]')?.value === 'Ring 1'`, 'Crafting Simulator slot switched to Ring 1');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Open Crafting Simulator Ring base dropdown');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-dropdown"]'))`, 'Crafting Simulator Ring dropdown open');
     const hasRingPlaceholder = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="craft-base-option-Ring"]'))`);
@@ -9251,6 +9268,7 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Close Crafting Simulator Ring base dropdown');
     await waitForBrowser(cdp, `!document.querySelector('[data-testid="craft-base-dropdown"]')`, 'Crafting Simulator Ring dropdown closed');
     await setSelect('[data-testid="craft-slot-select"]', 'Weapon 1');
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="craft-slot-select"]')?.value === 'Weapon 1'`, 'Crafting Simulator slot switched to Weapon 1');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Open Crafting Simulator Weapon 1 dropdown');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-dropdown"]'))`, 'Crafting Simulator Weapon 1 dropdown open');
     const hasTranscendentLimb = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="craft-base-option-Transcendent Limb"]'))`);

@@ -723,4 +723,69 @@ describe('URL imports and worker calculation settlement', () => {
     expect(otherDagger?.enabled).toBe(true);
     expect(otherDagger?.gems.some((g) => g.gemId === 'poe2_minionpactsupport')).toBe(false);
   });
+
+  it('holds calcReady false during replaceBuild while autoPickBestSkill is still evaluating in the worker', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const imported: Build = {
+      ...createEmptyBuild('poe2'),
+      id: 'wegame-spirit-walker-settlement',
+      mainSkillGroupId: 'sg_barrage',
+      activeWeaponSet: 2,
+      skills: [
+        { id: 'sg_barrage', label: 'Barrage', enabled: true, gems: [] },
+        { id: 'sg_twister', label: 'Twister', enabled: true, gems: [] },
+      ],
+    };
+    const initialCalc = deferred<CalcOutput>();
+    const pickDeferred = deferred<{
+      mainSkillGroupId: string;
+      activeWeaponSet: 1 | 2;
+      totalDps: number;
+      skillName: { en: string; zh: string };
+      changed: boolean;
+      output: CalcOutput;
+    }>();
+    mocks.calculate.mockReturnValueOnce(initialCalc.promise);
+    mocks.pickBest.mockReturnValueOnce(pickDeferred.promise);
+
+    const replacing = store.getState().replaceBuild(imported, { autoPickBestSkill: true });
+    const zeroDpsOut = createEmptyCalcOutput(imported);
+    zeroDpsOut.offence.totalDps = 0;
+    initialCalc.resolve(zeroDpsOut);
+    await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
+
+    // Must NOT expose calcReady=true on the temporary 0-DPS utility skill before pickBest resolves
+    expect(store.getState().calcReady).toBe(false);
+    expect(store.getState().build.mainSkillGroupId).toBe('sg_barrage');
+
+    const twisterOut = createEmptyCalcOutput(imported);
+    twisterOut.offence.totalDps = 8632.15;
+    pickDeferred.resolve({
+      mainSkillGroupId: 'sg_twister',
+      activeWeaponSet: 2,
+      totalDps: 8632.15,
+      skillName: { en: 'Twister', zh: '旋龙' },
+      changed: true,
+      output: twisterOut,
+    });
+    await replacing;
+
+    expect(store.getState().calcReady).toBe(true);
+    expect(store.getState().build.mainSkillGroupId).toBe('sg_twister');
+    expect(store.getState().calc.offence.totalDps).toBe(8632.15);
+
+    // Also verify calcReady settles to true when pickBest returns changed=false
+    const unchangedBuild: Build = { ...imported, id: 'wegame-unchanged' };
+    mocks.calculate.mockResolvedValueOnce(twisterOut);
+    mocks.pickBest.mockResolvedValueOnce({
+      mainSkillGroupId: 'sg_barrage',
+      activeWeaponSet: 2,
+      totalDps: 0,
+      skillName: { en: 'Barrage', zh: '弹幕' },
+      changed: false,
+      output: zeroDpsOut,
+    });
+    await store.getState().replaceBuild(unchangedBuild, { autoPickBestSkill: true });
+    expect(store.getState().calcReady).toBe(true);
+  });
 });

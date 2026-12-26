@@ -2254,37 +2254,40 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         committedBuild.skills.length > 0 &&
         (committedBuild.skills.length > 1 || hasWeaponSwap)
       ) {
+        set({ calcReady: false });
         try {
           const picked = await pickBestSkillInWorker(committedBuild, get().locale);
           const cur = get().build;
-          if (
-            cur === committedBuild &&
-            buildMutationSeq === replaceMutationSeq &&
-            picked.changed &&
-            picked.totalDps > 0
-          ) {
-            let upgraded: Build = syncActiveItemSetWeaponSet(
-              { ...cur, mainSkillGroupId: picked.mainSkillGroupId },
-              picked.activeWeaponSet,
-            );
-            if (upgraded.skillSets && upgraded.skillSets.length > 0) {
-              const idx = Math.max(
-                0,
-                Math.min(upgraded.skillSets.length - 1, upgraded.activeSkillSetIndex ?? 0),
+          if (cur === committedBuild && buildMutationSeq === replaceMutationSeq) {
+            if (picked?.changed && picked.totalDps > 0) {
+              let upgraded: Build = syncActiveItemSetWeaponSet(
+                { ...cur, mainSkillGroupId: picked.mainSkillGroupId },
+                picked.activeWeaponSet,
               );
-              upgraded = {
-                ...upgraded,
-                skillSets: upgraded.skillSets.map((s, i) =>
-                  i === idx ? { ...s, mainSkillGroupId: upgraded.mainSkillGroupId } : s,
-                ),
-              };
+              if (upgraded.skillSets && upgraded.skillSets.length > 0) {
+                const idx = Math.max(
+                  0,
+                  Math.min(upgraded.skillSets.length - 1, upgraded.activeSkillSetIndex ?? 0),
+                );
+                upgraded = {
+                  ...upgraded,
+                  skillSets: upgraded.skillSets.map((s, i) =>
+                    i === idx ? { ...s, mainSkillGroupId: upgraded.mainSkillGroupId } : s,
+                  ),
+                };
+              }
+              ++calcSeq;
+              persistState(upgraded, get().locale);
+              set({ build: upgraded, calc: picked.output, calcReady: true, calcError: null });
+            } else {
+              set({ calcReady: true });
             }
-            ++calcSeq;
-            persistState(upgraded, get().locale);
-            set({ build: upgraded, calc: picked.output, calcReady: true, calcError: null });
           }
         } catch (err) {
           console.warn('[WebPoB] Auto-pick highest DPS skill failed:', err);
+          if (get().build === committedBuild && buildMutationSeq === replaceMutationSeq) {
+            set({ calcReady: true });
+          }
         }
       }
       return true;

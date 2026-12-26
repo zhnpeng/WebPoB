@@ -2214,10 +2214,10 @@ export function RareWorkbenchPanel({
               </div>
             </details>
           )}
-          <div className="rounded border border-yellow-500/30 bg-[#0a0d14] p-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="rounded border border-yellow-500/30 bg-[#0a0d14] p-2.5 flex items-center justify-between gap-2">
             <div
               aria-live="polite"
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]"
+              className="min-w-0 flex-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]"
             >
               {slotError ? <span role="status" className="text-rose-400">{slotError}</span> : delta ? (
                 (
@@ -2247,7 +2247,7 @@ export function RareWorkbenchPanel({
               type="button"
               data-testid="workbench-equip-btn"
               disabled={!craftedDraftItem || !!slotError}
-              className="rounded border border-yellow-400/60 bg-yellow-500/20 px-3 py-1.5 text-xs font-semibold text-yellow-200 hover:bg-yellow-500/30 disabled:opacity-40 cursor-pointer"
+              className="shrink-0 rounded border border-yellow-400/60 bg-yellow-500/20 px-3 py-1.5 text-xs font-semibold text-yellow-200 hover:bg-yellow-500/30 disabled:opacity-40 cursor-pointer whitespace-nowrap"
               onClick={() => {
                 if (!craftedDraftItem || slotError) return;
                 const item = {
