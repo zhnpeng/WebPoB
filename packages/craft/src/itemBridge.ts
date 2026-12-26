@@ -1074,10 +1074,12 @@ export function exportCraftingItemToCore(state: CraftingItemState): CraftedCoreI
     localStatsPrecomputed: false,
   };
   const base = getBaseItemStats(state.baseName, 0, 'poe2', item);
-  if (state.rarity === 'UNIQUE' && !state.destroyed) {
-    item.levelReq = props?.levelReq ?? base?.req?.level ?? base?.requirements?.level ?? maxLevelReq;
+  if (!state.destroyed) {
     if (base?.weapon) item.weaponStats = { ...base.weapon };
     if (base?.armour) item.armourStats = { ...base.armour };
+  }
+  if (state.rarity === 'UNIQUE' && !state.destroyed) {
+    item.levelReq = props?.levelReq ?? base?.req?.level ?? base?.requirements?.level ?? maxLevelReq;
     if (
       state.uniqueExplicits?.some(isCultivatedLine) ||
       modLines.some((m) => m.corruptedRange !== undefined || Boolean((m as UniqueModProvenance).corruptionSource))

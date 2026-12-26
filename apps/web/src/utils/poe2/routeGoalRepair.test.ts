@@ -119,6 +119,63 @@ describe('PoE 2 route goal repair', () => {
     const diagnostic = diagnoseRouteTargets({ baseName, itemLevel: 82, targets, ctx });
     expect([...diagnostic.issuesByTargetIndex]).toEqual([[1, { kind: 'over_capacity' }]]);
   });
+
+  it('recognizes valid iLvl 35 Upgrading Forgemark routes without raising iLvl or relaxing tiers', () => {
+    for (const id of ['weapon-sceptre-ilvl35-minion', 'helmet-ilvl35-minion-upgrade']) {
+      const recipe = POE2_CRAFT_FORMULA_RECIPES.find(r => r.id === id)!;
+      const diagnostic = diagnoseRouteTargets({
+        baseName: recipe.baseName,
+        itemLevel: recipe.recommendedIlvl,
+        targets: recipe.plannerTargets,
+        ctx,
+      });
+      expect(diagnostic.issuesByTargetIndex.size, id).toBe(0);
+      expect(diagnostic.canAutoRepair, id).toBe(false);
+      expect(diagnostic.suggestedMinIlvl, id).toBeUndefined();
+    }
+  });
+
+  it('accounts for implicit Breach prefix, fixed-vs-flexible family conflicts, and preserves unknown targets on Raise/Relax', () => {
+    const plus4 = POE2_CRAFT_FORMULA_RECIPES.find(r => r.id === 'amulet-endgame-plus4-spirit')!;
+    const breachParams = {
+      baseName: plus4.baseName,
+      itemLevel: 82,
+      targets: [...plus4.plannerTargets, prefix('IncreasedLife', 2), prefix('IncreasedMana', 2)],
+      promoteSkillPlusOneViaBreach: true,
+      ctx,
+    };
+    const breachDiag = diagnoseRouteTargets(breachParams);
+    expect(breachDiag.hasCapacityOrDuplicateConflict).toBe(true);
+    expect(breachDiag.issuesByTargetIndex.get(breachParams.targets.length - 1)).toEqual({ kind: 'over_capacity' });
+    const breachRepaired = buildRepairedRouteGoal({ ...breachParams, strategy: 'auto' });
+    expect(solveCraftingRoutes({ baseName: plus4.baseName, promoteSkillPlusOneViaBreach: true, ...breachRepaired }, ctx).feasible).toBe(true);
+
+    const flexOverlap = {
+      baseName,
+      itemLevel: 82,
+      targets: [prefix('IncreasedLife', 2)],
+      flexibleGroups: [{
+        id: 'life-only', groups: ['IncreasedLife'], side: 'P' as const,
+        minCount: 1, maxTierRank: 2, labelEn: 'Life', labelZh: '生命', labelZhTw: '生命',
+      }],
+      ctx,
+    };
+    const flexDiag = diagnoseRouteTargets(flexOverlap);
+    expect(flexDiag.hasCapacityOrDuplicateConflict).toBe(true);
+    expect(flexDiag.issuesByTargetIndex.get(0)).toEqual({ kind: 'duplicate' });
+    const flexRepaired = buildRepairedRouteGoal({ ...flexOverlap, strategy: 'auto' });
+    expect(flexRepaired.targets).toHaveLength(0);
+    expect(solveCraftingRoutes({ baseName, flexibleGroups: flexOverlap.flexibleGroups, ...flexRepaired }, ctx).feasible).toBe(true);
+
+    const unknownTarget = { side: 'P' as const, group: 'LegacyUnmatchedMod', maxTierRank: 1 };
+    const mixed = { baseName, itemLevel: 70, targets: [fire, unknownTarget], ctx };
+    const raised = buildRepairedRouteGoal({ ...mixed, strategy: 'raise_ilvl' });
+    expect(raised.itemLevel).toBe(82);
+    expect(raised.targets).toContainEqual(unknownTarget);
+    const relaxed = buildRepairedRouteGoal({ ...mixed, strategy: 'relax_tiers' });
+    expect(relaxed.targets).toContainEqual(unknownTarget);
+    expect(relaxed.relaxedCount).toBe(1);
+  });
 });
 
 it.each([

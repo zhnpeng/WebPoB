@@ -515,7 +515,8 @@ export function App() {
         return;
       }
       // A contained dialog owns keyboard input. The palette may toggle itself.
-      if (!commandPaletteOpen && document.querySelector('[role="dialog"][aria-modal="true"]')) {
+      const hasOpenDialog = Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]'));
+      if (!commandPaletteOpen && hasOpenDialog) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') e.preventDefault();
         return;
       }
@@ -525,9 +526,10 @@ export function App() {
         else openCommandPalette('command');
         return;
       }
-      if (commandPaletteOpen || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (commandPaletteOpen || hasOpenDialog) return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || targetEl?.isContentEditable) return;
       if ((e.metaKey || e.ctrlKey) && !e.altKey) {
         const key = e.key.toLowerCase();
         if (key === 'z' && !e.shiftKey) {

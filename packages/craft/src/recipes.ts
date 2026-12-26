@@ -144,6 +144,9 @@ const spiritLoop = step('desecrate', [gold, leftBone, 'AncientCollarbone'],
 const plusAttack = step('suffix', [crystal, attack],
   ['Trade a suffix for +3', '右旋结晶换 +3', '右旋結晶換 +3'],
   ['Use Dextral Crystallisation with a Perfect attack essence to replace a suffix with +3 to attack skills.', '用右旋结晶预兆配完美激战精髓，牺牲一条后缀换攻击技能 +3。', '用右旋結晶之兆配完美戰鬥精髓，犧牲一條後綴換攻擊技能 +3。']);
+const plusAttackBow = step('suffix', [crystal, attack],
+  ['Trade a suffix for +2', '右旋结晶换 +2', '右旋結晶換 +2'],
+  ['Use Dextral Crystallisation with a Perfect Essence of Battle to replace a suffix with +2 to attack skills on bows.', '用右旋结晶预兆配完美激战精髓，牺牲一条后缀换弓的攻击技能 +2。', '用右旋結晶之兆配完美戰鬥精髓，犧牲一條後綴換弓的攻擊技能 +2。']);
 const protectSuffix: Copy = ['Any unprotected suffix can be lost. Check the removal pool first.', '未保护的后缀都可能被吃，先检查移除池。', '未保護的後綴都可能消失，先檢查移除池。'];
 
 // Costs describe materials for one pass. Market prices and retry counts vary.
@@ -380,7 +383,7 @@ export const POE2_CRAFT_FORMULA_RECIPES: readonly CraftFormulaRecipe[] = [
     steps: [
       step('base', ['PerfectOrbofTransmutation', 'OrbofAugmentation', 'RegalOrb'], ['Screen the bases', '筛底升黄', '篩選基底升稀有'],
         ['Transmute for physical damage, augment a suffix and Regal. Accept +2 skills on a budget.', '蜕变出物理，增幅补后再富豪。预算紧可留 +2 技能。', '蛻變出物理，增幅補後再富豪。預算緊可留 +2 技能。']),
-      plusAttack,
+      plusAttackBow,
       step('desecrate', [rightBone, liege, 'AncientJawbone'], ['Reveal attack speed', '揭露攻速', '揭露攻速'],
         ['Combine Dextral Necromancy and the Liege. With at most three eligible Amanamu suffix families, take attack speed at the Well.', '右旋死灵配领主点颚骨。阿曼纳姆可选后缀组不超过三组且含攻速时，灵魂之井三选一必见攻速。', '右旋死靈配諸侯用顎骨。阿曼納姆可選後綴組不超過三組且含攻速時，靈魂之井三選一必見攻速。']),
       step('finish', ['OmenofGreaterExaltation', perfect, 'ConquerorsReforgeWeaponHigh', iron], ['Salvage weak hits', '双路翻盘', '雙路補救'],
@@ -684,16 +687,16 @@ export const POE2_CRAFT_FORMULA_RECIPES: readonly CraftFormulaRecipe[] = [
     starterRarity: 'RARE', starterMods: [prefix('IncreasedLife8'), suffix('CastSpeedJewellery6'), suffix('FireResist1')],
     // Unleash is the caster branch.
     plannerTargets: [bloodSuffix('ModType:13160'), spirit, target('P', 'GlobalEnergyShieldPercent')],
-    tags: ['日曜项链', '日曜項鍊', 'warcry', 'Spirit'],
+    tags: ['日曜项链', '日曜項鍊', 'Unleash', 'Spirit'],
     title: ['Sevira skill and Spirit amulet', '塞维拉技能精魂项链', '瑟薇拉技能精神項鍊'],
-    builds: ['Spellcasters or melee builds scaling Warcries.', '施法或强化战吼的近战流派。', '施法或強化戰吼的近戰流派。'],
+    builds: ['Spellcasters, chaos darkness and physical leech builds.', '法系、混沌黑暗与物理偷取流派。', '法術、混沌黑暗與物理偷取流派。'],
     cost: ['1 vial, then 1 Ancient Collarbone and catalysts', '1 血瓶，命中后再用远古锁骨和催化剂', '1 血瓶，命中後再用遠古鎖骨和催化劑'],
-    summary: ['Secure a granted skill or +2–3 Warcry levels before rolling Spirit.', '先验授予技能或战吼等级 +2–3，再洗精魂。', '先驗賦予技能或戰吼等級 +2–3，再洗精神。'],
+    summary: ['Verify Unleash, Impurity or another vampire bloodforged suffix before rolling Spirit.', '先验释出、不净等血族词缀，再洗精魂。', '先驗釋出、不淨等血族詞綴，再洗精神。'],
     guide: ['Find a rare Solar Amulet with two open prefixes and a disposable suffix. Keep cast speed for spells.', '找两个空前缀和一条废后缀的稀有日曜项链，法系留施法速度。', '找兩個空前綴和一條廢後綴的稀有日曜項鍊，法系留施法速度。'],
     steps: [
-      step('mark', [sevira], ['Check the granted skill first', '先验技能后缀', '先驗技能後綴'],
-        ['Use Sevira on the weakest suffix and reforge. Look for Unleash, Spellslinger, Sigil of Power or Impurity.', '最弱后缀用塞维拉血瓶重铸，找释出、法术节魔、威能法印或不净。', '最弱後綴用瑟薇拉的血瓶重鑄，找釋出、法術節魔、威能法印或不淨。'],
-        ['For melee, keep +2–3 to Warcry gems.', '近战留战吼技能宝石等级 +2–3。', '近戰留戰吼技能寶石等級 +2–3。']),
+      step('mark', [sevira], ['Check the bloodforged suffix first', '先验鲜血后缀', '先驗鮮血後綴'],
+        ['Use Sevira on the weakest suffix and reforge. Look for Unleash, Impurity, Blood Ground boost, Opening Blows physical leech or Darkness on Chaos hit.', '最弱后缀用塞维拉血瓶重铸，找释出、不净、鲜血地面加持、起手重击物理偷取或混沌击中获得黑暗。', '最弱後綴用瑟薇拉的血瓶重鑄，找釋出、不淨、鮮血地面加持、起手重擊物理偷取或混沌擊中獲得黑暗。'],
+        ['Spellslinger, Sigil of Power and +2–3 Warcry levels belong to Bloodvial of Rithva instead of Sevira.', '法术节魔、威能法印与战吼等级 +2–3 属于瑞瑟瓦血瓶池，不在塞维拉池内。', '法術節魔、威能法印與戰吼等級 +2–3 屬於瑞瑟瓦的血瓶池，不在瑟薇拉池內。']),
       step('desecrate', [leftBone, 'AncientCollarbone'], ['Add Spirit', '补精魂', '補精神'],
         ['Only after a hit, use Sinistral Necromancy and an Ancient Collarbone. Choose Spirit or increased defences.', '命中后开左旋死灵预兆点远古锁骨，选精魂或防御提高。', '命中後開左旋死靈術之兆用遠古鎖骨，選精神或防禦增加。']),
       step('prefix', ['CarapaceCatalyst', catalyse, left, exalt], ['Weight the last defence roll', '提高防御词权重', '提高防禦詞權重'],

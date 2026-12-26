@@ -1312,22 +1312,55 @@ function analyzeGoalPool(
     const upgradeEssences: AnalyzedEssenceOption[] = [];
     const swapEssences: AnalyzedEssenceOption[] = [];
     let relaxedEssenceHint: AnalyzedEssenceOption | undefined;
+    const essenceTierScore: Record<string, number> = {
+      lesser: 1,
+      normal: 2,
+      greater: 3,
+      perfect: 4,
+      corrupted: 5,
+    };
+    const matchedEssences: Array<{ ess: (typeof ctx.essences)[number]; resolved: NonNullable<ReturnType<typeof resolveEssenceConcreteMod>> }> = [];
 
     for (const ess of ctx.essences) {
       if (upgradingMarkId || t.groups || t.sourcePool === 'bloodforged' || t.sourcePool === 'desecrated' || t.sourcePool === 'alloy') continue;
       const resolved = resolveEssenceConcreteMod(ess, refState, ctx);
       if (!resolved) continue;
       if (resolved.side !== t.side || resolved.mod.g !== t.group) continue;
+      matchedEssences.push({ ess, resolved });
+    }
 
+    const essenceRankByModId = new Map<string, number>();
+    if (matchedEssences.length > 0) {
+      const bestByModId = new Map<string, { lv: number; tierScore: number; maxVal: number }>();
+      for (const { ess, resolved } of matchedEssences) {
+        const tierScore = essenceTierScore[ess.tier ?? ''] ?? 0;
+        const maxVal = extractFirstMaxNumber(resolved.mod.s[0] ?? '');
+        const prev = bestByModId.get(resolved.mod.id);
+        if (!prev || resolved.mod.lv > prev.lv || tierScore > prev.tierScore || maxVal > prev.maxVal) {
+          bestByModId.set(resolved.mod.id, { lv: resolved.mod.lv, tierScore, maxVal });
+        }
+      }
+      [...bestByModId.entries()]
+        .sort(([, a], [, b]) => (b.lv - a.lv) || (b.tierScore - a.tierScore) || (b.maxVal - a.maxVal))
+        .forEach(([modId], idx) => essenceRankByModId.set(modId, idx + 1));
+    }
+
+    for (const { ess, resolved } of matchedEssences) {
       const isUpgrade = ess.tier !== 'perfect' && ess.tier !== 'corrupted';
       const mappedRank = baseRankById.get(resolved.mod.id);
-      let grantedTierRank = mappedRank ?? 1;
-      if (mappedRank === undefined && hasNaturalFamily && bestAcceptedNumeric > 0) {
+      let grantedTierRank: number;
+      if (t.sourcePool === 'essence' || !hasNaturalFamily) {
+        grantedTierRank = essenceRankByModId.get(resolved.mod.id) ?? 1;
+      } else if (mappedRank !== undefined) {
+        grantedTierRank = mappedRank;
+      } else if (bestAcceptedNumeric > 0) {
         const essVal = extractFirstMaxNumber(resolved.mod.s[0] ?? '');
         grantedTierRank = essVal >= bestAcceptedNumeric * 0.92 ? t.maxTierRank : t.maxTierRank + 2;
+      } else {
+        grantedTierRank = 1;
       }
 
-      const satisfiesGoal = t.sourcePool === 'essence' || !hasNaturalFamily || grantedTierRank <= t.maxTierRank;
+      const satisfiesGoal = grantedTierRank <= t.maxTierRank;
       const lines = cleanModPreview(resolved.mod);
       const opt: AnalyzedEssenceOption = {
         essence: ess,

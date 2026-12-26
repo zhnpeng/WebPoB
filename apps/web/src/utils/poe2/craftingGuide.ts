@@ -1103,33 +1103,47 @@ export function alloyCurrencyName(id: string, locale: Locale) {
  * by class, including shared natural tiers, before adding eligible Alloys. */
 export function essencePoolPreview(state: CraftingItemState, ctx: CraftDataContext, side: 'ALL' | 'P' | 'S', minLevel: number) {
   const query: PoolQueryOptions = { pool: 'essence', minLevel, allowedSides: side === 'ALL' ? ['P', 'S'] : [side] };
-  const mods = new Map<string, CompactItemModEntry>();
+  const tierWeight: Record<string, number> = { lesser: 1, normal: 2, greater: 3, perfect: 4, corrupted: 5 };
+  const maxNumber = (mod: CompactItemModEntry) => {
+    let best = 0;
+    for (const line of mod.s) {
+      for (const m of line.matchAll(/-?\d+(?:\.\d+)?/g)) best = Math.max(best, Math.abs(Number(m[0])));
+    }
+    return best;
+  };
+  const mods = new Map<string, { mod: CompactItemModEntry; tierScore: number }>();
+  const record = (key: string, mod: CompactItemModEntry, tierScore: number) => {
+    const prev = mods.get(key);
+    if (!prev || tierScore > prev.tierScore) mods.set(key, { mod, tierScore });
+  };
   const preview = { ...state, rarity: 'RARE' as const, prefixes: [], suffixes: [] };
   for (const essence of ctx.essences) {
+    const score = tierWeight[essence.tier ?? ''] ?? 0;
     const resolved = resolveEssenceConcreteMod(essence, preview, ctx);
     if (resolved) {
       if (/^EssenceDisplayAttributes\d+$/i.test(resolved.mod.id)) {
         for (let idx = 0; idx < 3; idx++) {
           const choice = resolveEssenceConcreteMod(essence, preview, ctx, () => idx / 3);
-          if (choice) mods.set(`${choice.mod.id}:${choice.mod.g}`, { ...choice.mod, t: choice.side });
+          if (choice) record(`${choice.mod.id}:${choice.mod.g}`, { ...choice.mod, t: choice.side }, score);
         }
       } else {
-        mods.set(resolved.mod.id, { ...resolved.mod, t: resolved.side });
+        record(resolved.mod.id, { ...resolved.mod, t: resolved.side }, score);
       }
     }
     if (essence.id === 'CurrencyCorruptedEssenceAbyss') {
       const prefix = ctx.modById.get('EssenceAbyssPrefix');
-      if (prefix) mods.set(prefix.id, prefix);
+      if (prefix) record(prefix.id, prefix, score);
     }
   }
   const tags = getActiveItemTags(state, ctx);
   for (const mod of ctx.mods) {
-    if (mod.p === 'alloy' && evaluateModSpawnTag(mod, tags).canSpawn) mods.set(mod.id, mod);
+    if (mod.p === 'alloy' && evaluateModSpawnTag(mod, tags).canSpawn) record(mod.id, mod, 4);
   }
-  const eligible = [...mods.values()].filter(mod => mod.lv >= minLevel && mod.lv <= state.itemLevel &&
-    (side === 'ALL' || mod.t === side)).sort((a, b) => b.lv - a.lv);
+  const eligible = [...mods.values()]
+    .filter(({ mod }) => mod.lv >= minLevel && mod.lv <= state.itemLevel && (side === 'ALL' || mod.t === side))
+    .sort((a, b) => (b.mod.lv - a.mod.lv) || (b.tierScore - a.tierScore) || (maxNumber(b.mod) - maxNumber(a.mod)));
   const groups = new Map<string, number>();
-  const report = buildPoolReport('essence', eligible.map(mod => {
+  const report = buildPoolReport('essence', eligible.map(({ mod }) => {
     const rank = (groups.get(mod.g) ?? 0) + 1;
     groups.set(mod.g, rank);
     return { mod, side: mod.t === 'S' ? 'S' : 'P', tierRank: rank,

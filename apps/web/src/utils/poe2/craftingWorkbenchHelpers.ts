@@ -1,8 +1,8 @@
 import type { Locale } from '@webpob/core';
 import type { CompactItemModEntry, CraftCurrencyDef, CraftOmenDef } from '@webpob/data';
 import {
-  buildPoolReport, computePoolProbabilities, getAffixCapacities, getExistingModGroups,
-  instantiateRolledMod, stripPoe2Markup, validateCraftAction,
+  buildPoolReport, computePoolProbabilities, eligibleItemMarks, getAffixCapacities, getExistingModGroups,
+  instantiateRolledMod, resolveEssenceConcreteMod, stripPoe2Markup, validateCraftAction,
   type CraftedAffixInstance, type CraftDataContext, type CraftingItemState, type MotherAffixGroup,
   type PoolProbabilityReport,
 } from '@webpob/craft';
@@ -80,11 +80,12 @@ export function getCompactOmenTag(omen: CraftOmenDef, locale: Locale): string {
 }
 
 export function isOmenRelevantToItem(omen: CraftOmenDef, item: CraftingItemState, ctx: CraftDataContext): boolean {
-  if (omen.operation === 'recombine') return true;
+  if (omen.operation === 'recombine') {
+    return !(item.destroyed || item.corrupted || item.sanctified || item.rarity === 'UNIQUE'
+      || Boolean(item.pendingDesecration) || Boolean(item.pendingDesecrations?.length));
+  }
   if (item.destroyed || item.sanctified) return false;
-  if (omen.operation === 'alchemy' && item.rarity !== 'NORMAL') return false;
   if (omen.operation === 'reveal') return Boolean(item.pendingDesecration && !item.pendingDesecration.revealedChoices);
-  if (omen.desecratedOnly && item.pendingDesecration) return true;
   if (omen.operation === 'desecrate') {
     return ctx.meta.bones.some(b => validateCraftAction(item, { kind: 'bone', id: b.id }, [omen.id], ctx).valid);
   }
@@ -96,7 +97,15 @@ export function isOmenRelevantToItem(omen: CraftOmenDef, item: CraftingItemState
     && validateCraftAction(item, { kind: 'currency', id: c.id }, [omen.id], ctx).valid);
 }
 
+const POE1_ONLY_ITEM_LINE_RE = /^\s*(?:(?:Shaper|Elder|Crusader|Hunter|Redeemer|Warlord|Searing Exarch|Eater of Worlds|Synthesised)\s+Item|Split|Sockets:\s*[RGBW]+(?:-[RGBW]+)+|(?:塑界者|裂界者|圣战者|聖戰者|狩猎者|狩獵者|救赎者|救贖者|督军|督軍|炙阳|炽阳|熾陽|灭界|滅界|忆境|憶境|追憶)物品|已分化)\s*$/im;
+const POE1_ONLY_CLASS_RE = /^\s*(?:Item Class|物品(?:类别|類別|种类|種類|类型|類型))\s*[:：]\s*.*(?:Cluster Jewel|星团珠宝|星團珠寶)/im;
+
+export function hasPoe1OnlyItemMarkers(text: string): boolean {
+  return POE1_ONLY_ITEM_LINE_RE.test(text) || POE1_ONLY_CLASS_RE.test(text);
+}
+
 export function isLikelyPoe2ItemClipboardText(text: string): boolean {
+  if (hasPoe1OnlyItemMarkers(text)) return false;
   return /^\s*(?:Item Class|Rarity|(?:物品)?稀有度|物品(?:类别|類別|种类|種類|类型|類型))\s*[:：]/i.test(text);
 }
 
@@ -220,16 +229,71 @@ export function workbenchPoolPreview(item: CraftingItemState, ctx: CraftDataCont
   const craftedFull = (mode === 'essence' || mode === 'alloy') && affixes.filter(a => a.isCrafted).length >= caps.maxCrafted;
   const desecrated = mode === 'desecrated' && !item.pendingDesecration && item.itemClass !== 'Jewel'
     && affixes.some(a => a.isDesecrated) && !activeOmenIds.includes('OmenofPutrefaction');
+  const bloodmarks = mode === 'bloodforged'
+    ? eligibleItemMarks(item, ctx).filter(m => m.kind === 'bloodmark')
+    : [];
+  const validBloodfactions = new Set<string>();
+  let anyBloodmarkValid = false;
+  if (mode === 'bloodforged') {
+    for (const mark of bloodmarks) {
+      for (const aff of item.suffixes) {
+        if (validateCraftAction(item, { kind: 'mark', id: mark.id, targetUid: aff.uid }, [], ctx).valid) {
+          anyBloodmarkValid = true;
+          if (mark.bloodforgedFaction) validBloodfactions.add(`conquerors_${mark.bloodforgedFaction}_mod`);
+          else validBloodfactions.add('*');
+          break;
+        }
+      }
+    }
+  }
+  const validEssenceGroups = new Set<string>();
+  if (mode === 'essence') {
+    const blankPreview = { ...item, rarity: 'RARE' as const, prefixes: [], suffixes: [] };
+    for (const ess of ctx.essences) {
+      if (!validateCraftAction(item, { kind: 'essence', id: ess.id }, activeOmenIds, ctx).valid) continue;
+      if (ess.id === 'CurrencyCorruptedEssenceAbyss') {
+        for (const id of ['EssenceAbyssPrefix', 'EssenceAbyssSuffix']) {
+          const m = ctx.modById.get(id);
+          if (m) validEssenceGroups.add(`${m.t}:${m.g}`);
+        }
+        continue;
+      }
+      const probe = resolveEssenceConcreteMod(ess, blankPreview, ctx);
+      if (!probe) continue;
+      if (/^EssenceDisplayAttributes\d+$/i.test(probe.mod.id)) {
+        for (let idx = 0; idx < 3; idx++) {
+          const choice = resolveEssenceConcreteMod(ess, blankPreview, ctx, () => idx / 3);
+          if (choice) validEssenceGroups.add(`${choice.side}:${choice.mod.g}`);
+        }
+      } else {
+        validEssenceGroups.add(`${probe.side}:${probe.mod.g}`);
+      }
+    }
+  }
   const key = (g: MotherAffixGroup) => g.side + ':' + g.group;
   const eligible = new Set(allGroups(report).map(key));
   for (const group of allGroups(catalogue)) {
     const levels = group.tiers.map(t => t.mod.lv);
     const requiredIlvl = Math.min(...levels);
     const cutoff = query.minLevel ?? 0;
+    const isReplacementValid =
+      (mode === 'bloodforged' && anyBloodmarkValid && group.tiers.some(t =>
+        t.mod.lv <= item.itemLevel && (!t.mod.tags?.some(tag => tag.startsWith('conquerors_'))
+          || validBloodfactions.has('*')
+          || t.mod.tags.some(tag => validBloodfactions.has(tag)))))
+      || (mode === 'alloy' && group.tiers.some(t =>
+        t.mod.lv >= cutoff && validateCraftAction(item, { kind: 'alloy', modId: t.mod.id }, activeOmenIds, ctx).valid))
+      || (mode === 'essence' && (
+        validEssenceGroups.has(key(group))
+        || group.tiers.some(t => t.mod.p === 'alloy' && t.mod.lv >= cutoff
+          && validateCraftAction(item, { kind: 'alloy', modId: t.mod.id }, activeOmenIds, ctx).valid)
+      ));
     let reason: UnavailableModGroup['reason'];
     // Full-item and Essence previews normally allow browsing the entire catalogue.
-    // In diagnostic mode separate these browse-only entries from available ones.
+    // In diagnostic mode separate these browse-only entries from available ones,
+    // while keeping legal replacement actions (Bloodmarks, Alloys, Perfect/Corrupted Essences) available.
     if (occupied.has(group.group)) reason = 'occupied';
+    else if (isReplacementValid && eligible.has(key(group))) continue;
     else if (craftedFull) reason = 'crafted_limit';
     else if (desecrated) reason = 'desecrate_blocked';
     else if (full[group.side]) reason = 'side_full';

@@ -2,14 +2,16 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import {
-  buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem, instantiateRolledMod,
+  applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
+  createFormulaStarterItem, exportCraftingItemToCore, instantiateRolledMod, POE2_CRAFT_FORMULA_RECIPES,
   type CraftDataContext, type CraftingItemState,
 } from '@webpob/craft';
+import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { craftingCurrencies } from './craftingGuide';
 import {
   affixRollRanges, computeUnavailableModGroups, getCompactOmenTag, groupCraftCurrencies, groupCraftOmens,
-  isLikelyPoe2ItemClipboardText, isOmenRelevantToItem, listAffixTierOptions, switchAffixTier,
-  unavailableModReason, updateAffixRollValues, workbenchPoolPreview,
+  hasPoe1OnlyItemMarkers, isLikelyPoe2ItemClipboardText, isOmenRelevantToItem, listAffixTierOptions,
+  switchAffixTier, unavailableModReason, updateAffixRollValues, workbenchPoolPreview,
 } from './craftingWorkbenchHelpers';
 
 let ctx: CraftDataContext;
@@ -58,16 +60,17 @@ describe('crafting material shelves', () => {
       isOmenRelevantToItem(ctx.meta.omens.find(o => o.id === id)!, item, ctx);
     expect(relevant('OmenofSinistralAlchemy', { ...ring, rarity: 'NORMAL' })).toBe(true);
     expect(relevant('OmenofSinistralAlchemy', ring)).toBe(false);
-    expect(relevant('OmenofSinistralAlchemy', { ...ring, rarity: 'MAGIC' })).toBe(false);
+    expect(relevant('OmenofSinistralAlchemy', { ...ring, rarity: 'MAGIC' })).toBe(true);
     expect(relevant('OmenofDextralCoronation', { ...ring, rarity: 'MAGIC' })).toBe(true);
     expect(relevant('OmenofDextralCoronation', ring)).toBe(false);
     expect(relevant('OmenofSinistralExaltation', ring)).toBe(true);
     expect(relevant('OmenofLight', ring)).toBe(false);
     expect(relevant('OmenofLight', { ...ring, prefixes: [{ ...roll('IncreasedLife'), isDesecrated: true }] })).toBe(true);
     const pending = { ...ring, pendingDesecration: { boneId: 'bone', side: 'P' as const, minLevel: 0, rerollsRemaining: 0 } };
-    expect(relevant('OmenofLight', pending)).toBe(true);
+    expect(relevant('OmenofLight', pending)).toBe(false);
     expect(relevant('OmenofAbyssalEchoes', pending)).toBe(true);
-    expect(relevant('OmenofRecombination', pending)).toBe(true);
+    expect(relevant('OmenofRecombination', pending)).toBe(false);
+    expect(relevant('OmenofRecombination', ring)).toBe(true);
   });
 
   it('recognizes clipboard headers only at the start of item text', () => {
@@ -151,5 +154,77 @@ describe('unavailable families', () => {
     expect(blocked.some(g => g.reason === 'desecrate_blocked')).toBe(true);
     const groups = [...report.prefixGroups, ...report.suffixGroups, ...blocked];
     expect(new Set(groups.map(g => g.side + g.group)).size).toBe(groups.length);
+  });
+
+  it('keeps legal Bloodmark, Corrupted Essence, and Alloy replacements available on full-suffix Sirenscale Gloves', () => {
+    const glovesRecipe = POE2_CRAFT_FORMULA_RECIPES.find(r => r.id === 'gloves-melee-plus2-eldra-endgame')!;
+    const gloves = createFormulaStarterItem(glovesRecipe, ctx);
+    const blood = workbenchPoolPreview(gloves, ctx, 'bloodforged', 'ALL', 0, [], undefined, true);
+    expect(blood.blocked.some(g => g.group === 'ModType:13028')).toBe(false);
+    expect(blood.report.suffixGroups.some(g => g.group === 'ModType:13028')).toBe(true);
+
+    const ess = workbenchPoolPreview(gloves, ctx, 'essence', 'ALL', 0, [], undefined, true);
+    expect(ess.blocked.some(g => g.tiers.some(t => t.mod.id === 'EssenceGlovesDoubleSocketEffect1' || t.mod.id === 'AlloyAttackAreaOfEffect1'))).toBe(false);
+
+    const alloyBefore = workbenchPoolPreview(gloves, ctx, 'alloy', 'ALL', 0, [], undefined, true);
+    expect(alloyBefore.blocked.some(g => g.tiers.some(t => t.mod.id === 'AlloyAttackAreaOfEffect1'))).toBe(false);
+
+    const applied = applyCraftAction(gloves, { kind: 'alloy', modId: 'AlloyAttackAreaOfEffect1' }, [], ctx, () => 0.5);
+    expect(applied.ok).toBe(true);
+    const alloyAfter = workbenchPoolPreview(applied.nextState, ctx, 'alloy', 'ALL', 0, [], undefined, true);
+    expect(alloyAfter.blocked.some(g => g.tiers.some(t => t.mod.id === 'AlloyDamagingAilmentDuration1'))).toBe(false);
+    expect([...alloyAfter.report.prefixGroups, ...alloyAfter.report.suffixGroups].some(g =>
+      g.tiers.some(t => t.mod.id === 'AlloyDamagingAilmentDuration1'))).toBe(true);
+  });
+
+  it('matches actual engine legality in isOmenRelevantToItem for Alchemy, Light, and Recombination', () => {
+    const omen = (id: string) => ctx.meta.omens.find(o => o.id === id)!;
+    const magicRing = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    expect(isOmenRelevantToItem(omen('OmenofSinistralAlchemy'), magicRing, ctx)).toBe(true);
+    expect(isOmenRelevantToItem(omen('OmenofDextralAlchemy'), magicRing, ctx)).toBe(true);
+
+    const pendingRing: CraftingItemState = {
+      ...ring,
+      pendingDesecration: { boneId: 'PreservedCollarbone', side: 'S', minLevel: 0, rerollsRemaining: 0 },
+    };
+    expect(isOmenRelevantToItem(omen('OmenofLight'), pendingRing, ctx)).toBe(false);
+    expect(isOmenRelevantToItem(omen('OmenofRecombination'), pendingRing, ctx)).toBe(false);
+    expect(isOmenRelevantToItem(omen('OmenofRecombination'), { ...ring, destroyed: true }, ctx)).toBe(false);
+    expect(isOmenRelevantToItem(omen('OmenofRecombination'), { ...ring, corrupted: true }, ctx)).toBe(false);
+    expect(isOmenRelevantToItem(omen('OmenofRecombination'), { ...ring, rarity: 'UNIQUE' }, ctx)).toBe(false);
+    expect(isOmenRelevantToItem(omen('OmenofRecombination'), ring, ctx)).toBe(true);
+  });
+
+  it('ranks Greater Enhancement as T1 and Lesser as T3 in Focus essence tier editing', () => {
+    const focus = createBlankCraftingItem('Tasalian Focus', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    const upgraded = applyCraftAction(focus, { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' }, [], ctx, () => 0.5);
+    expect(upgraded.ok).toBe(true);
+    const esAffix = upgraded.nextState.prefixes.find(a => a.group === 'LocalIncreasedEnergyShieldPercent')!;
+    const options = listAffixTierOptions(esAffix, upgraded.nextState, ctx);
+    expect(options[0]?.mod.id).toBe('EssenceDisplayDefences3');
+    expect(options[0]?.tierRank).toBe(1);
+    expect(options.at(-1)?.mod.id).toBe('EssenceDisplayDefences1');
+    expect(options.at(-1)?.tierRank).toBe(options.length);
+    const toLesser = switchAffixTier(upgraded.nextState, esAffix.uid, options.at(-1)!.mod, options.at(-1)!.tierRank, ctx);
+    const backToGreater = switchAffixTier(toLesser, esAffix.uid, options[0]!.mod, options[0]!.tierRank, ctx);
+    expect(backToGreater.prefixes.find(a => a.uid === esAffix.uid)?.tierRank).toBe(1);
+  });
+
+  it('rejects PoE 1 influence/exclusive items in quick paste detection and recomputes bow/trap weapon DPS after roll edits', () => {
+    const shaperRing = 'Rarity: Rare\nDoom Band\nGold Ring\n--------\nItem Level: 84\n--------\n+35 to maximum Life\n--------\nShaper Item';
+    expect(hasPoe1OnlyItemMarkers(shaperRing)).toBe(true);
+    expect(isLikelyPoe2ItemClipboardText(shaperRing)).toBe(false);
+    expect(hasPoe1OnlyItemMarkers('稀有度: 稀有\n灭界物品\n黄金戒指')).toBe(true);
+
+    for (const id of ['weapon-bow-budget-phys-liege', 'weapon-trap-phys-cooldown-10']) {
+      const recipe = POE2_CRAFT_FORMULA_RECIPES.find(r => r.id === id)!;
+      const starter = createFormulaStarterItem(recipe, ctx);
+      const physAffix = starter.prefixes.find(a => a.group === 'LocalPhysicalDamagePercent')!;
+      const beforeStats = resolveItemEffectiveStats(exportCraftingItemToCore(starter), 'poe2').weaponStats;
+      const edited = updateAffixRollValues(starter, physAffix.uid, [169], ctx);
+      const afterStats = resolveItemEffectiveStats(exportCraftingItemToCore(edited), 'poe2').weaponStats;
+      expect(beforeStats?.physicalMax, id).toBeGreaterThan(0);
+      expect(afterStats?.physicalMax, id).toBeGreaterThan(beforeStats!.physicalMax);
+    }
   });
 });

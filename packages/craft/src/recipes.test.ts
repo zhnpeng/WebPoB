@@ -6,7 +6,7 @@ import {
 } from '@webpob/data';
 import {
   applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
-  getAffixCapacities, resolveEssenceConcreteMod, solveCraftingRoutes, validateCraftAction,
+  exportCraftingItemToCore, getAffixCapacities, resolveEssenceConcreteMod, solveCraftingRoutes, validateCraftAction,
   type CraftActionPayload, type CraftDataContext, type CraftFormulaSlot, type CraftingItemState,
 } from './index.js';
 import {
@@ -307,4 +307,44 @@ it('combines slot, budget and build filters and distinguishes universal builds f
 
 it.each(['  WARMONGER   poison ', '追猎者', '追獵者', '尋戰之弓'])('searches across locales for %s', query => {
   expect(filterFormulaRecipes(recipes, { query }).map(r => r.id)).toEqual(['weapon-bow-poison-fire-endgame']);
+});
+
+it('solves Eldra Focus and Vile Robe ES targets with Greater Enhancement rather than Lesser', () => {
+  for (const id of ['focus-es-spell-eldra-10', 'body-es-spirit-eldra-endgame']) {
+    const r = recipes.find(recipe => recipe.id === id)!;
+    const report = solveCraftingRoutes({
+      baseName: r.baseName,
+      itemLevel: r.recommendedIlvl,
+      targets: r.plannerTargets,
+    }, ctx);
+    expect(report.feasible, `${id}: ${report.infeasibleReasonEn}`).toBe(true);
+    const materialsUsed = report.routes.flatMap(route =>
+      route.steps.flatMap(step => Object.keys(step.actionSpec.materialsPerAttempt)),
+    );
+    expect(materialsUsed, id).toContain('CurrencyGreaterEssenceDefences');
+    expect(materialsUsed, id).not.toContain('CurrencyLesserEssenceDefences');
+  }
+});
+
+it('keeps Sevira amulet outcomes vampire-only and bow Perfect Essence of Battle at +2', () => {
+  const sevira = recipes.find(r => r.id === 'amulet-sevira-skill-endgame')!;
+  expect(sevira.steps[0]?.detailEn).toContain('Unleash');
+  expect(sevira.steps[0]?.detailEn).toContain('Impurity');
+  expect(sevira.steps[0]?.detailEn).not.toMatch(/Spellslinger|Sigil of Power|Warcry/);
+  expect(sevira.steps[0]?.branchNoteEn).toContain('Rithva');
+  const warmonger = recipes.find(r => r.id === 'weapon-bow-poison-fire-endgame')!;
+  const battleStep = warmonger.steps.find(s => s.materialIds?.includes('CurrencyPerfectEssenceAttack'))!;
+  expect(battleStep.titleEn).toContain('+2');
+  expect(battleStep.detailEn).toContain('+2');
+  expect(battleStep.detailEn).not.toContain('+3');
+});
+
+it('exports base weaponStats on non-Unique Obliterator Bow and Heavy Trap starters', () => {
+  for (const id of ['weapon-bow-budget-phys-liege', 'weapon-trap-phys-cooldown-10']) {
+    const r = recipes.find(recipe => recipe.id === id)!;
+    const core = exportCraftingItemToCore(createFormulaStarterItem(r, ctx));
+    expect(core.localStatsPrecomputed).toBe(false);
+    expect(core.weaponStats?.physicalMax).toBeGreaterThan(0);
+    expect(core.weaponStats?.attacksPerSecond).toBeGreaterThan(0);
+  }
 });

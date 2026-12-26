@@ -88,7 +88,8 @@ export function resolveCraftPoolPreview(
     ) {
       query.homogenisingTags = getExistingModCategoryTags(craftState);
     }
-    query.ignoreSlotCapacity = previewState.prefixes.length >= 3 && previewState.suffixes.length >= 3;
+    query.ignoreSlotCapacity = poolViewMode === 'bloodforged' || poolViewMode === 'alloy'
+      || (previewState.prefixes.length >= 3 && previewState.suffixes.length >= 3);
   }
   const report = computePoolProbabilities(previewState, ctx, query);
   return { previewState, query, report: applyMarkUpgradeFilterToReport(report, pending?.upgradedFromMark) };

@@ -12,6 +12,7 @@ interface RouteTargets {
   targets: readonly CraftTargetAffix[];
   flexibleGroups?: readonly CraftFlexibleTargetGroup[];
   startingItem?: CraftingItemState;
+  promoteSkillPlusOneViaBreach?: boolean;
   ctx: CraftDataContext;
 }
 
@@ -50,6 +51,42 @@ type Slot = 'crafted' | 'desecrated' | 'bloodforged';
 interface Family {
   tiers: { rank: number; level: number }[];
   slot?: Slot;
+  natural?: boolean;
+}
+
+function canAssignDistinctFlexibleFamilies(
+  flexibleGroups: readonly CraftFlexibleTargetGroup[] | undefined,
+  takenFamilies: ReadonlySet<string>,
+): boolean {
+  if (!flexibleGroups?.length) return true;
+  for (const side of ['P', 'S'] as const) {
+    const slots: string[][] = [];
+    for (const flex of flexibleGroups) {
+      if (flex.side !== side) continue;
+      const count = Math.max(1, Math.floor(flex.minCount || 1));
+      const candidates = [...new Set(flex.groups)].filter(g => !takenFamilies.has(g));
+      if (candidates.length < count) return false;
+      for (let i = 0; i < count; i++) slots.push(candidates);
+    }
+    if (!slots.length) continue;
+    const owner = new Map<string, number>();
+    const tryMatch = (slotIdx: number, visited: Set<string>): boolean => {
+      for (const fam of slots[slotIdx]!) {
+        if (visited.has(fam)) continue;
+        visited.add(fam);
+        const prev = owner.get(fam);
+        if (prev === undefined || tryMatch(prev, visited)) {
+          owner.set(fam, slotIdx);
+          return true;
+        }
+      }
+      return false;
+    };
+    for (let i = 0; i < slots.length; i++) {
+      if (!tryMatch(i, new Set())) return false;
+    }
+  }
+  return true;
 }
 
 // Like the iLvl optimizer, probe once at the cap and filter by unlock level.
@@ -64,7 +101,7 @@ function lookupFamilies(base: CraftingItemState, ctx: CraftDataContext) {
       (side === 'P' ? report.prefixGroups : report.suffixGroups).find(g => g.group === group);
     const natural = match(normal);
     if (natural && (!sourcePool || sourcePool === normal.pool)) {
-      return { tiers: natural.tiers.map(t => ({ rank: t.tierRank, level: Math.max(minimum, t.mod.lv) })) };
+      return { natural: true, tiers: natural.tiers.map(t => ({ rank: t.tierRank, level: Math.max(minimum, t.mod.lv) })) };
     }
     if (!sourcePool || sourcePool === 'essence') {
       for (const essence of ctx.essences) {
@@ -95,15 +132,30 @@ function lookupFamilies(base: CraftingItemState, ctx: CraftDataContext) {
 }
 
 export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic {
-  const { baseName, itemLevel, targets, flexibleGroups, startingItem, ctx } = params;
+  const { baseName, itemLevel, targets, flexibleGroups, startingItem, promoteSkillPlusOneViaBreach, ctx } = params;
   const base = createRouteBase({ baseName, itemLevel: MAX_ILVL, targets: [], startingItem }, ctx, 'RARE');
+  const currentBase = createRouteBase({ baseName, itemLevel, targets: [], startingItem }, ctx, 'RARE');
   const caps = getAffixCapacities(base);
   const remaining = { P: caps.maxPrefixes, S: caps.maxSuffixes, crafted: caps.maxCrafted, desecrated: 1, bloodforged: 1 };
+  const seen = new Set<string>();
+  const implicitBreach = Boolean(
+    promoteSkillPlusOneViaBreach && !targets.some(t => t.side === 'P' && t.group === 'LocalMaximumQuality'),
+  );
+  if (implicitBreach) {
+    remaining.P--;
+    remaining.crafted--;
+    seen.add('LocalMaximumQuality');
+  }
   for (const flex of flexibleGroups ?? []) remaining[flex.side] -= Math.max(1, Math.floor(flex.minCount || 1));
-  const flexOverflow = remaining.P < 0 || remaining.S < 0;
+  const flexOverflow = remaining.P < 0 || remaining.S < 0 || remaining.crafted < 0
+    || !canAssignDistinctFlexibleFamilies(flexibleGroups, seen);
+  const hasFracturedStart = Boolean(startingItem && [...startingItem.prefixes, ...startingItem.suffixes].some(a => a.isFractured));
+  const upgradingMarks = !hasFracturedStart && itemLevel <= 35
+    ? eligibleItemMarks(currentBase, ctx).filter(m => m.kind === 'upgrading_forgemark')
+    : [];
+  let upgradingUsed = false;
   const findFamily = targets.length && ctx.bases[baseName] ? lookupFamilies(base, ctx) : () => undefined;
   const issuesByTargetIndex = new Map<number, TargetIssue>();
-  const seen = new Set<string>();
   let suggestedMinIlvl: number | undefined;
   let removalCount = 0;
   let canRelaxTiers = false;
@@ -116,8 +168,11 @@ export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic 
       removalCount++;
       return;
     }
-    if (seen.has(group) || remaining[side] <= 0 || (family.slot && remaining[family.slot] <= 0)) {
-      issuesByTargetIndex.set(index, { kind: seen.has(group) ? 'duplicate' : 'over_capacity' });
+    const nextSeen = new Set(seen);
+    nextSeen.add(group);
+    const flexConflict = !seen.has(group) && !flexOverflow && !canAssignDistinctFlexibleFamilies(flexibleGroups, nextSeen);
+    if (seen.has(group) || flexConflict || remaining[side] <= 0 || (family.slot && remaining[family.slot] <= 0)) {
+      issuesByTargetIndex.set(index, { kind: seen.has(group) || flexConflict ? 'duplicate' : 'over_capacity' });
       removalCount++;
       return;
     }
@@ -127,6 +182,17 @@ export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic 
     const bestReachableTierAtCurrentIlvl = family.tiers.find(t => t.level <= itemLevel)?.rank;
     if (bestReachableTierAtCurrentIlvl !== undefined && bestReachableTierAtCurrentIlvl <= maxTierRank) return;
     const bestReachableTierAtMaxIlvl = family.tiers[0]!.rank;
+    // Mirror solver.ts Upgrading Forgemark allowance (iLvl <= 35 upgrades +1 tier at Reforging Bench).
+    if (
+      !upgradingUsed &&
+      family.natural &&
+      bestReachableTierAtCurrentIlvl === maxTierRank + 1 &&
+      maxTierRank >= bestReachableTierAtMaxIlvl &&
+      upgradingMarks.some(m => !m.sideRestriction || m.sideRestriction === side)
+    ) {
+      upgradingUsed = true;
+      return;
+    }
     const details = { bestReachableTierAtCurrentIlvl, bestReachableTierAtMaxIlvl };
     canRelaxTiers ||= bestReachableTierAtCurrentIlvl !== undefined;
     if (maxTierRank < bestReachableTierAtMaxIlvl) {
@@ -160,7 +226,11 @@ export function buildRepairedRouteGoal(params: RouteTargets & { strategy: Repair
       targets.push(target);
       return;
     }
-    if (issue.kind !== 'ilvl_too_low' && issue.kind !== 'tier_unavailable') return;
+    if (issue.kind !== 'ilvl_too_low' && issue.kind !== 'tier_unavailable') {
+      if (strategy === 'auto' || strategy === 'remove_uncraftable') return;
+      targets.push(target);
+      return;
+    }
     if (strategy === 'auto' && issue.minRequiredIlvl && issue.minRequiredIlvl <= AUTO_ILVL_LIMIT) {
       itemLevel = Math.max(itemLevel, issue.minRequiredIlvl);
     } else if (strategy === 'auto' || strategy === 'relax_tiers') {

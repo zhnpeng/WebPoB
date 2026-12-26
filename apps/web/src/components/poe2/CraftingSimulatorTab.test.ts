@@ -4,6 +4,8 @@ import { registerBaseItems, registerCraftMeta, registerItemMods, registerLocaleO
 import { DEFAULT_CRAFT_PRICES, exportCraftingItemToCore, buildCraftDataContext, createBlankCraftingItem, solveCraftingRoutes, type CraftDataContext } from '@webpob/craft';
 import { computeCraftConsumptionSummary, getRoutePlannerEditableMaterials, alloyCurrencyName, buildMaterialInspectorDetail, craftingCurrencies, essencePoolPreview } from '../../utils/poe2/craftingGuide';
 import { getCompactOmenTag, groupCraftCurrencies, groupCraftOmens } from '../../utils/poe2/craftingWorkbenchHelpers';
+import { CraftingReferenceModal } from './CraftingReferenceModal';
+import { CraftingRoutePlannerModal } from './CraftingRoutePlannerModal';
 import { AffixInlineEditor, CraftDisclaimer, CraftMaterialGroups, craftAttributeShortfalls, craftResistanceDeltas, craftWeaponDps, createGuidedBase, filterCraftBases, indexCraftBases, searchCraftUniques, bootstrapWorkbench, bindCraftDraftFlush } from './CraftingSimulatorTab';
 
 let ctx: CraftDataContext;
@@ -421,5 +423,18 @@ describe('compact crafting workbench', () => {
     expect(html).toContain('craft-affix-roll-input-0');
     expect(html).toMatch(/type="range" min="120" max="139"/);
     expect(html).not.toMatch(/\[\w+\|/);
+  });
+
+  it('marks Route Planner and Reference Guide modals as aria-modal dialogs to block global Ctrl+Z leaks', () => {
+    const guide = renderToStaticMarkup(createElement(CraftingReferenceModal, {
+      open: true, onClose: vi.fn(), locale: 'en', ctx, activeOmenIds: [], onToggleOmen: vi.fn(),
+    }));
+    expect(guide).toMatch(/role="dialog"[^>]*aria-modal="true"[^>]*data-testid="craft-guide-modal"/);
+    const planner = renderToStaticMarkup(createElement(CraftingRoutePlannerModal, {
+      open: true, onClose: vi.fn(), locale: 'en', ctx,
+      currentWorkbenchItem: createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82 }),
+      onOpenFormulaBook: vi.fn(), onStartGuidedRoute: vi.fn(),
+    }));
+    expect(planner).toMatch(/role="dialog"[^>]*aria-modal="true"[^>]*data-testid="craft-route-planner-modal"/);
   });
 });

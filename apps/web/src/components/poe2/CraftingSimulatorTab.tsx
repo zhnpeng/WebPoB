@@ -118,8 +118,8 @@ import {
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
 import {
-  affixRollRanges, getCompactOmenTag, groupCraftCurrencies, groupCraftOmens, isLikelyPoe2ItemClipboardText,
-  isOmenRelevantToItem, listAffixTierOptions, switchAffixTier, updateAffixRollValues,
+  affixRollRanges, getCompactOmenTag, groupCraftCurrencies, groupCraftOmens, hasPoe1OnlyItemMarkers,
+  isLikelyPoe2ItemClipboardText, isOmenRelevantToItem, listAffixTierOptions, switchAffixTier, updateAffixRollValues,
 } from '../../utils/poe2/craftingWorkbenchHelpers';
 import { classifyDesecrationChoiceOrigin } from '../../utils/poe2/desecrationUiHelpers';
 import { ItemIcon } from '../ItemIcon';
@@ -567,6 +567,7 @@ export function bindCraftDraftFlush(flush: () => void) {
 }
 
 function parseWorkbenchItem(text: string) {
+  if (hasPoe1OnlyItemMarkers(text)) return null;
   return parseItemText(text.replace(/^物品稀有度(?=\s*[:：])/gm, '稀有度'), undefined, 'poe2', { preserveCraftTags: true });
 }
 
@@ -1535,16 +1536,23 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
   }, [exportedCoreItem, locale]);
 
   useEffect(() => {
-    if (!ctx || !craftState || pasteModalOpen || guideModalOpen || formulaModalOpen || routeModalOpen || saveName !== null) return;
-    const ignore = (event: Event) => {
+    if (!ctx || !craftState) return;
+    const modalOpen = pasteModalOpen || guideModalOpen || formulaModalOpen || Boolean(routeModalOpen);
+    const ignoreInput = (event: Event) => {
       const target = event.target;
-      return event.defaultPrevented || (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable))
-        || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');
+      return event.defaultPrevented || (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable));
     };
+    const ignoreDialog = () => modalOpen || Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]'));
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
       const key = event.key.toLowerCase();
-      if ((key !== 'z' && key !== 'y') || ignore(event)) return;
+      if ((key !== 'z' && key !== 'y') || ignoreInput(event)) return;
+      if (ignoreDialog() || saveName !== null) {
+        // Keep workbench modals and inline save form from leaking Ctrl+Z/Y to App build history.
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       event.preventDefault();
       // App also binds these keys for build history. Only change workbench history here.
       event.stopPropagation();
@@ -1552,7 +1560,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
       else handleCraftRedo();
     };
     const onPaste = (event: ClipboardEvent) => {
-      if (ignore(event)) return;
+      if (ignoreInput(event) || ignoreDialog() || saveName !== null) return;
       const text = event.clipboardData?.getData('text') ?? '';
       if (!isLikelyPoe2ItemClipboardText(text)) return;
       const parsed = parseWorkbenchItem(text);
@@ -3936,7 +3944,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
       {/* Paste In-Game Ctrl+C Item Modal */}
       {pasteModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div className="pob-panel rounded-lg max-w-lg w-full p-4 space-y-3 border border-sky-500/40 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-sky-200">

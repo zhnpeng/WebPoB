@@ -583,7 +583,7 @@ export function CraftingRoutePlannerModal({
 
   const hasTargets = targets.length > 0 || flexibleGroups.length > 0;
   const diagnostic = useMemo(() => open ? diagnoseRouteTargets({ ...goal, ctx }) : null,
-    [open, baseName, itemLevel, targets, flexibleGroups, goal.startingItem, ctx]);
+    [open, baseName, itemLevel, targets, flexibleGroups, goal.startingItem, effectivePromoteBreach, ctx]);
   const levels = usePlannerReport(useMemo(() => {
     if (!open || !hasTargets) return null;
     const opts = {
@@ -871,6 +871,8 @@ export function CraftingRoutePlannerModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4"
       data-testid="craft-route-planner-modal"
       onClick={onClose}
