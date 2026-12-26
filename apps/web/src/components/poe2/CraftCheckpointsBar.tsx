@@ -91,14 +91,17 @@ export function CraftCheckpointsBar({ locale, current, onRestore }: {
     setLabel('');
   }
   return (
-    <div className="pob-panel space-y-1 rounded-lg p-2 text-[11px]" data-testid="craft-checkpoints">
+    <details className="pob-panel space-y-1 rounded-lg px-2 py-1.5 text-[11px]" data-testid="craft-checkpoints" open={points.length > 0}>
+      <summary className="cursor-pointer text-sky-200">
+        {uiText(locale, '检查点', 'Checkpoints', '檢查點')} · {points.length}/5
+      </summary>
       <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); save(); }}>
         <input value={label} onChange={e => setLabel(e.target.value)} maxLength={40} disabled={points.length >= 5}
           className="pob-input min-w-0 flex-1 rounded px-2 py-1"
           placeholder={uiText(locale, '名称（可选）', 'Optional label', '名稱（選填）')} />
         <button type="submit" data-testid="craft-checkpoint-save" disabled={points.length >= 5}
           className="rounded border border-sky-400/40 bg-sky-500/10 px-2 py-1 text-sky-200 disabled:opacity-50">
-          {uiText(locale, '保存检查点', 'Save Checkpoint', '儲存檢查點')} · {points.length}/5
+          {uiText(locale, '保存检查点', 'Save Checkpoint', '儲存檢查點')}
         </button>
       </form>
       {points.map(point => <div key={point.id} className="flex items-center gap-1">
@@ -113,6 +116,6 @@ export function CraftCheckpointsBar({ locale, current, onRestore }: {
           <Trash2 size={13} />
         </button>
       </div>)}
-    </div>
+    </details>
   );
 }

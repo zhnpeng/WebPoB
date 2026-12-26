@@ -1,0 +1,155 @@
+import { readFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
+import {
+  buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem, instantiateRolledMod,
+  type CraftDataContext, type CraftingItemState,
+} from '@webpob/craft';
+import { craftingCurrencies } from './craftingGuide';
+import {
+  affixRollRanges, computeUnavailableModGroups, getCompactOmenTag, groupCraftCurrencies, groupCraftOmens,
+  isLikelyPoe2ItemClipboardText, isOmenRelevantToItem, listAffixTierOptions, switchAffixTier,
+  unavailableModReason, updateAffixRollValues, workbenchPoolPreview,
+} from './craftingWorkbenchHelpers';
+
+let ctx: CraftDataContext;
+let ring: CraftingItemState;
+beforeAll(() => {
+  const read = (name: string) => JSON.parse(readFileSync(
+    new URL('../../../public/data/poe2-' + name + '.json', import.meta.url), 'utf8'));
+  registerBaseItems(read('bases'));
+  registerCraftMeta(read('craft-meta'));
+  registerItemMods(read('item-mods'));
+  ctx = buildCraftDataContext()!;
+  ring = createBlankCraftingItem('Gold Ring', ctx, { rarity: 'RARE', itemLevel: 82 });
+});
+
+function roll(group: string, index = 0) {
+  const report = computePoolProbabilities(ring, ctx);
+  const tier = [...report.prefixGroups, ...report.suffixGroups].find(g => g.group === group)!.tiers[index]!;
+  return instantiateRolledMod(tier.mod, tier.side, () => 0, { tierRank: tier.tierRank });
+}
+
+describe('crafting material shelves', () => {
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('groups each material exactly once in %s', locale => {
+    const currencies = craftingCurrencies(ctx);
+    const groups = groupCraftCurrencies(currencies, locale);
+    expect(groups.map(g => g.id)).toEqual(['upgrade', 'sculpt', 'finish']);
+    const ids = groups.flatMap(g => g.items.map(c => c.id));
+    expect(ids.sort()).toEqual(currencies.map(c => c.id).sort());
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(groups[0].items.some(c => c.operation === 'alchemy')).toBe(true);
+    expect(groups[2].items.some(c => c.operation === 'socket')).toBe(true);
+    const omens = groupCraftOmens(ctx.meta.omens, locale);
+    expect(omens.map(g => g.id)).toEqual(['exalt', 'chaos_annul', 'desecrate', 'other']);
+    const items = omens.flatMap(g => g.items);
+    expect(items.map(o => o.id).sort()).toEqual(ctx.meta.omens.map(o => o.id).sort());
+    expect(new Set(items.map(o => o.id)).size).toBe(items.length);
+    const tags = items.map(o => getCompactOmenTag(o, locale));
+    expect(new Set(tags).size).toBe(items.length);
+    for (const tag of tags) {
+      expect(tag).toMatch(/^[^\[\]|]{2,5}$/);
+      if (locale !== 'en') expect(tag).not.toMatch(/[a-z]/i);
+    }
+  });
+
+  it('checks the trigger, available side and pending reveal', () => {
+    const relevant = (id: string, item: CraftingItemState) =>
+      isOmenRelevantToItem(ctx.meta.omens.find(o => o.id === id)!, item, ctx);
+    expect(relevant('OmenofSinistralAlchemy', { ...ring, rarity: 'NORMAL' })).toBe(true);
+    expect(relevant('OmenofSinistralAlchemy', ring)).toBe(false);
+    expect(relevant('OmenofSinistralAlchemy', { ...ring, rarity: 'MAGIC' })).toBe(false);
+    expect(relevant('OmenofDextralCoronation', { ...ring, rarity: 'MAGIC' })).toBe(true);
+    expect(relevant('OmenofDextralCoronation', ring)).toBe(false);
+    expect(relevant('OmenofSinistralExaltation', ring)).toBe(true);
+    expect(relevant('OmenofLight', ring)).toBe(false);
+    expect(relevant('OmenofLight', { ...ring, prefixes: [{ ...roll('IncreasedLife'), isDesecrated: true }] })).toBe(true);
+    const pending = { ...ring, pendingDesecration: { boneId: 'bone', side: 'P' as const, minLevel: 0, rerollsRemaining: 0 } };
+    expect(relevant('OmenofLight', pending)).toBe(true);
+    expect(relevant('OmenofAbyssalEchoes', pending)).toBe(true);
+    expect(relevant('OmenofRecombination', pending)).toBe(true);
+  });
+
+  it('recognizes clipboard headers only at the start of item text', () => {
+    for (const header of ['Item Class: Rings', 'Rarity: Normal', '稀有度：普通', '物品类别: 戒指', '物品種類：戒指', '物品稀有度: 魔法']) {
+      expect(isLikelyPoe2ItemClipboardText('  ' + header + '\r\nGold Ring\r\n--------')).toBe(true);
+    }
+    for (const text of ['', 'hello', 'Try Rarity: Rare', 'https://example.test/item?Rarity:Rare']) {
+      expect(isLikelyPoe2ItemClipboardText(text)).toBe(false);
+    }
+  });
+});
+
+describe('inline affix editing', () => {
+  it('preserves flags and identity, shows the current over-level tier and clamps multiple ranges', () => {
+    const affix = { ...roll('PhysicalDamage', 1), isFractured: true, isDesecrated: true, isCrafted: true };
+    const item = { ...ring, prefixes: [affix] };
+    const options = listAffixTierOptions(affix, item, ctx);
+    expect(options.map(t => t.tierRank)).toEqual(options.map((_, index) => index + 1));
+    const top = options[0]!;
+    const changed = switchAffixTier(item, affix.uid, top.mod, top.tierRank, ctx);
+    const updated = changed.prefixes[0]!;
+    expect(updated).toMatchObject({ modId: top.mod.id, tierRank: 1, uid: affix.uid, pool: affix.pool,
+      isFractured: true, isDesecrated: true, isCrafted: true, rolls: [16, 27] });
+    expect(item.prefixes[0]).toBe(affix);
+    expect(affix.modId).not.toBe(updated.modId);
+    const legacy = listAffixTierOptions(updated, { ...changed, itemLevel: 1 }, ctx);
+    expect(legacy[0]?.mod.id).toBe(updated.modId);
+    expect(legacy.slice(1).every(t => t.mod.lv <= 1)).toBe(true);
+    const clamped = updateAffixRollValues(changed, affix.uid, [-20, 999], ctx).prefixes[0]!;
+    expect(clamped.rolls).toEqual([12, 32]);
+    expect(clamped.isFractured && clamped.isDesecrated).toBe(true);
+    for (const lines of [clamped.enLines, clamped.zhLines, clamped.zhTwLines]) {
+      expect(lines.join(' ')).toMatch(/12.*32/);
+      expect(lines.join(' ')).not.toMatch(/[\[\]|]/);
+    }
+    expect(clamped.zhLines.join('')).toMatch(/物理/);
+    expect(clamped.zhTwLines.join('')).toMatch(/物理/);
+  });
+
+  it('keeps a concrete Essence attribute when several attributes share a template ID', () => {
+    const { report } = workbenchPoolPreview(ring, ctx, 'essence', 'S', 0, []);
+    const tier = report.suffixGroups.find(group => group.group === 'Dexterity')!.tiers
+      .find(t => t.mod.id === 'EssenceDisplayAttributes1')!;
+    const affix = instantiateRolledMod(tier.mod, 'S', () => 0, { isCrafted: true });
+    const next = updateAffixRollValues({ ...ring, suffixes: [affix] }, affix.uid, [999], ctx).suffixes[0]!;
+    expect(next.rolls[0]).toBeGreaterThan(affix.rolls[0]!);
+    expect(next.enLines[0]).toContain('Dexterity');
+    expect(next.zhLines[0]).toContain('敏捷');
+  });
+
+  it('respects decimal precision and leaves a missing UID alone', () => {
+    const affix = roll('LifeRegeneration');
+    const item = { ...ring, suffixes: [affix] };
+    expect(affixRollRanges(ctx.modById.get(affix.modId)!)[0]?.step).toBe(0.1);
+    expect(updateAffixRollValues(item, affix.uid, [15.67], ctx).suffixes[0]?.rolls).toEqual([15.7]);
+    expect(updateAffixRollValues(item, 'missing', [11], ctx)).toBe(item);
+  });
+});
+
+describe('unavailable families', () => {
+  it('separates occupied families, full sides, required levels and cutoff exclusions', () => {
+    const item = { ...ring, prefixes: [roll('IncreasedLife'), roll('IncreasedMana'), roll('SpellDamage')] };
+    const blocked = computeUnavailableModGroups(item, ctx, 'normal', 'ALL', 0, []);
+    expect(blocked.find(g => g.group === 'IncreasedLife')?.reason).toBe('occupied');
+    expect(blocked.find(g => g.group === 'MinionLife')?.reason).toBe('side_full');
+    expect(blocked.every(g => g.side === 'P')).toBe(true);
+    const low = { ...ring, itemLevel: 10 };
+    const level = computeUnavailableModGroups(low, ctx, 'normal', 'S', 0, []).find(g => g.group === 'ChaosResistance')!;
+    expect(level).toMatchObject({ reason: 'ilvl_too_low', requiredIlvl: 16 });
+    expect(unavailableModReason(level, 'zh-CN')).toContain('iLvl 16');
+    const cutoff = computeUnavailableModGroups(low, ctx, 'normal', 'P', 35, []);
+    expect(cutoff.find(g => g.group === 'IncreasedLife')?.reason).toBe('min_level_cutoff');
+    expect(computeUnavailableModGroups(ring, ctx, 'normal', 'P', 70, []).some(g => g.group === 'IncreasedLife')).toBe(false);
+  });
+
+  it('distinguishes the crafted limit from a boss restriction and never lists an available family twice', () => {
+    const item = { ...ring, prefixes: [{ ...roll('IncreasedLife'), isCrafted: true }] };
+    const crafted = computeUnavailableModGroups(item, ctx, 'essence', 'ALL', 0, []);
+    expect(crafted.some(g => g.reason === 'crafted_limit')).toBe(true);
+    const { report, blocked } = workbenchPoolPreview(ring, ctx, 'desecrated', 'ALL', 0, ['OmenoftheLiege'], undefined, true);
+    expect(blocked.some(g => g.reason === 'desecrate_blocked')).toBe(true);
+    const groups = [...report.prefixGroups, ...report.suffixGroups, ...blocked];
+    expect(new Set(groups.map(g => g.side + g.group)).size).toBe(groups.length);
+  });
+});
