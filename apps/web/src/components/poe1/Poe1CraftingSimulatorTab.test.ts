@@ -213,7 +213,7 @@ describe('PoE 1 localized workbench', () => {
     if (locale !== 'en') expect(visible).not.toMatch(/[A-Za-z]{4,}/);
   });
 
-  it('rejects clear PoE 2 cross-game paste markers while accepting legitimate PoE 1 Eldritch Presence items', () => {
+  it('rejects clear PoE 2 cross-game paste markers while accepting legitimate PoE 1 Eldritch Presence items and Tinctures in Flask slots', () => {
     expect(hasPoe2CrossGameMarker({
       id: 'poe2-ring', name: 'Spirit Band', baseName: 'Gold Ring', rarity: 'RARE', slotType: 'Ring 1',
       quality: 0, implicits: [], explicits: ['+45 to Spirit'],
@@ -223,6 +223,9 @@ describe('PoE 1 localized workbench', () => {
       quality: 20, implicits: ['While a Unique Enemy is in your Presence, 12% increased Attack Speed'],
       explicits: ['+80 to maximum Life'],
     })).toBe(false);
+    expect(poe1SlotMatchesItemClass('Flask 1', 'Tincture')).toBe(true);
+    expect(poe1SlotMatchesItemClass('Flask 5', 'Tincture')).toBe(true);
+    expect(poe1SlotMatchesItemClass('Ring 1', 'Tincture')).toBe(false);
   });
 
   it('localizes Accumulator Wand and all shipped PoE 1 base implicits cleanly without untranslated fallbacks', async () => {

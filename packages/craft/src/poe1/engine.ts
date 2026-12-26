@@ -19,6 +19,17 @@ type Side = 'P' | 'S';
 const factions: Record<Influence, string> = {
   shaper: 'shaper', elder: 'elder', crusader: 'crusader', warlord: 'adjudicator', hunter: 'basilisk', redeemer: 'eyrie',
 };
+const influenceList = Object.keys(factions) as Influence[];
+const influencePool = new Set<ItemModPoolId>(['influence']);
+function modRequiredInfluences(mod: Mod | undefined): Influence[] {
+  if (!mod || !modBelongsToPool(mod, influencePool)) return [];
+  return influenceList.filter(i => mod.wk?.some(([k, w]) => w > 0 && k.endsWith('_' + factions[i])));
+}
+function affixInfluences(a: Affix, ctx: Context): Influence[] {
+  const fromMod = modRequiredInfluences(ctx.modById.get(a.modId));
+  if (fromMod.length) return fromMod;
+  return a.isInfluence ? [a.isInfluence] : [];
+}
 const fossils = new Map(POE1_FOSSIL_DEFS.map(f => [f.id, f]));
 const all = (s: State) => [...s.prefixes, ...s.suffixes];
 const sideMods = (s: State, side: Side) => side === 'P' ? s.prefixes : s.suffixes;
@@ -80,10 +91,11 @@ function render(mod: Mod, rolls: number[]) {
   };
 }
 function affix(s: State, mod: Mod, rng: CraftRng, tierRank?: number, rolls = roll(mod.s, rng)): Affix {
+  const modInfs = modRequiredInfluences(mod);
   return {
     uid: makeAffixUid(mod.id), modId: mod.id, pool: mod.p, side: mod.t === 'P' ? 'P' : 'S',
     group: mod.g, level: mod.lv, tierRank, affixName: mod.a, addsTags: mod.at, modTags: mod.tags,
-    isInfluence: s.influences.find(i => mod.wk?.some(([k, w]) => w > 0 && k.endsWith('_' + factions[i]))),
+    isInfluence: s.influences.find(i => modInfs.includes(i)) ?? modInfs[0],
     isCrafted: mod.p === 'crafted', isVeiled: mod.p === 'veiled', ...render(mod, rolls),
   };
 }
@@ -181,6 +193,9 @@ export function exportPoe1CraftingItemToCore(state: State): Item {
     implicits,
     explicits: explicitLines.map(l => l.line),
     corrupted: state.corrupted,
+    ...(state.mirrored ? { mirrored: true } : { mirrored: undefined }),
+    ...(state.synthesised ? { synthesised: true } : { synthesised: undefined }),
+    ...(state.fracturedItem ? { fractured: true } : { fractured: undefined }),
     modLines: [
       ...original?.modLines?.filter(l => l.bucket !== 'explicit' && l.bucket !== 'implicit') ?? [],
       ...implicitModLines,
@@ -225,6 +240,9 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
       restored.quality = item.quality;
       restored.itemLevel = item.itemLevel ?? restored.itemLevel;
       restored.corrupted = item.corrupted;
+      restored.mirrored = item.mirrored;
+      restored.synthesised = item.synthesised;
+      restored.fracturedItem = item.fractured;
       restored.slotType = item.slotType;
       if (item.sockets !== snapshot.sockets || item.socketCount !== snapshot.socketCount) restored.originalItem = original;
       return restored;
@@ -249,18 +267,38 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
       if (re.test(item.rawText) && !recoveredInfluences.includes(inf)) recoveredInfluences.push(inf);
     }
   }
+  const mirrored = Boolean(item.mirrored || /^\s*Mirrored\s*$/im.test(item.rawText ?? ''));
+  const synthesised = Boolean(item.synthesised || /^\s*Synthesised Item\s*$/im.test(item.rawText ?? ''));
+  const fracturedItem = Boolean(item.fractured || /^\s*Fractured Item\s*$/im.test(item.rawText ?? ''));
   const s: ImportedState = createBlankPoe1CraftingItem(item.baseName, ctx, {
-    itemLevel: item.itemLevel, slotType: item.slotType, influences: recoveredInfluences,
+    itemLevel: item.itemLevel, slotType: item.slotType,
+    influences: synthesised || fracturedItem ? [] : recoveredInfluences,
     rarity: item.rarity === 'MAGIC' || item.rarity === 'NORMAL' ? item.rarity : 'RARE',
   });
-  Object.assign(s, { originalItem: original, id: item.id, name: item.name, quality: item.quality, corrupted: item.corrupted });
+  Object.assign(s, {
+    originalItem: original, id: item.id, name: item.name, quality: item.quality,
+    corrupted: item.corrupted,
+    ...(mirrored ? { mirrored: true } : {}),
+    ...(synthesised ? { synthesised: true } : {}),
+    ...(fracturedItem ? { fracturedItem: true } : {}),
+  });
   const strip = (l: string) => l.replace(/^(?:\{[^}]+\}\s*)+/, '');
   s.implicits = [];
   const tags = activeTags(s, ctx);
   const implicitModLines = item.modLines?.filter((l) => l.bucket === 'implicit');
-  // Recover Eldritch polarity, exact ModId and tier from structured modLines,
-  // annotated PoB tags (`{exarch}`, `{eater}`, `{eldritch_tier:N}`, `{eldritch_mod:ID}`),
-  // or slot-eligible templates.
+  const hasExarchHeader = Boolean(item.rawText && /^\s*Searing Exarch Item\s*$/im.test(item.rawText));
+  const hasEaterHeader = Boolean(item.rawText && /^\s*Eater of Worlds Item\s*$/im.test(item.rawText));
+  const nativeImplicitTemplates = (ctx.bases[s.baseName]?.implicit ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const matchesNativeImplicit = (line: string) => nativeImplicitTemplates.some((tpl) => {
+    const fakeMod = { s: [tpl] } as Mod;
+    return Boolean(matchRolls([line], fakeMod));
+  });
+  // Recover Eldritch polarity, exact ModId and tier ONLY when explicit Eldritch
+  // evidence exists (structured modLines, inline tags, or Eldritch item headers),
+  // so native base implicits like Astral Plate's all-resist never misclassify as Eater/Exarch.
   for (let i = 0; i < item.implicits.length;) {
     const raw = item.implicits[i]!;
     const cleanLine = strip(raw);
@@ -268,9 +306,12 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
     const kind = metaLine?.eldritch ?? (raw.includes('{exarch}') ? 'exarch' : raw.includes('{eater}') ? 'eater' : undefined);
     const hintedTier = metaLine?.eldritchTier ?? Number(raw.match(/\{eldritch_tier:([1-6])\}/i)?.[1] ?? 0);
     const hintedModId = metaLine?.eldritchModId ?? raw.match(/\{eldritch_mod:([^}\s]+)\}/i)?.[1];
+    const hasPerLineEvidence = Boolean(kind || hintedTier || hintedModId);
+    const hasHeaderEvidence = hasExarchHeader || hasEaterHeader;
     const remaining = item.implicits.slice(i).map(strip);
     let match: Mod | undefined;
-    if (!s.influences.length && hintedModId) {
+    const allowEldritch = !s.influences.length && !s.synthesised && (hasPerLineEvidence || (hasHeaderEvidence && !matchesNativeImplicit(cleanLine)));
+    if (allowEldritch && hintedModId) {
       const exact = ctx.modById.get(hintedModId);
       if (
         exact &&
@@ -282,10 +323,11 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
         match = exact;
       }
     }
-    if (!match && !s.influences.length) {
+    if (!match && allowEldritch) {
+      const allowedKind = kind ?? (hasExarchHeader && !hasEaterHeader ? 'exarch' : hasEaterHeader && !hasExarchHeader ? 'eater' : undefined);
       const poolMatches = ctx.mods.filter((m) => {
         if (m.p !== 'eldritch_eater' && m.p !== 'eldritch_exarch') return false;
-        if (kind && m.p !== 'eldritch_' + kind) return false;
+        if (allowedKind && m.p !== 'eldritch_' + allowedKind) return false;
         const tier = eldritchTier(m);
         if (!tier) return false;
         if (hintedTier && tier !== hintedTier) return false;
@@ -503,24 +545,31 @@ const influenceError = invalid('influences', 'Incompatible influences or fractur
 export function validatePoe1CraftAction(s: State, action: Action, ctx: Context): Validation {
   const mods = all(s), magic = s.rarity === 'MAGIC', rare = s.rarity === 'RARE';
   const magicOnly = isMagicOnlyClass(s.itemClass);
-  const fractured = mods.some(a => a.isFractured);
+  const fractured = Boolean(s.fracturedItem) || mods.some(a => a.isFractured);
+  const synthesised = Boolean(s.synthesised);
   if (s.pendingVeiled && action.kind !== 'pick_veiled') {
     return invalid('pending', 'Choose a veiled modifier first.', '请先选择隐匿词缀。', '請先選擇隱匿詞綴。');
   }
   if (s.corrupted && !action.kind.startsWith('sandbox_')) {
     return invalid('corrupted', 'Item is corrupted.', '物品已腐化。', '物品已腐化。');
   }
+  if (s.mirrored && !action.kind.startsWith('sandbox_')) {
+    return invalid('mirrored', 'Item is mirrored.', '物品已复制，无法修改。', '物品已複製，無法修改。');
+  }
   switch (action.kind) {
     case 'sandbox_add_mod': {
       const m = ctx.modById.get(action.modId);
-      return m && m.t === action.side && hasSpace(s, action.side) && !mods.some(a => a.group === m.g) ? valid : noMods;
+      if (!m || m.t !== action.side || !hasSpace(s, action.side) || mods.some(a => a.group === m.g)) return noMods;
+      const reqInfs = modRequiredInfluences(m);
+      if (reqInfs.length && !reqInfs.some(i => s.influences.includes(i))) return influenceError;
+      return valid;
     }
     case 'sandbox_toggle_fracture':
     case 'sandbox_remove_mod': return mods.some(a => a.uid === action.uid) ? valid : noMods;
     case 'pick_veiled': return s.pendingVeiled?.choices[action.choiceIndex] ? valid : noMods;
     case 'conqueror_exalt': {
       if (magicOnly || !rare) return rarityError;
-      if (s.influences.length || hasEldritch(s) || fractured || !influenceSlot(s, ctx)) return influenceError;
+      if (s.influences.length || hasEldritch(s) || fractured || synthesised || !influenceSlot(s, ctx)) return influenceError;
       const preview = { ...s, influences: [action.influence] };
       const tag = influenceSlot(s, ctx)! + '_' + factions[action.influence];
       const pool = candidates(preview, ctx, { pool: 'influence' }).filter(c => c.mod.wk?.some(([k, w]) => w > 0 && k === tag));
@@ -528,14 +577,17 @@ export function validatePoe1CraftAction(s: State, action: Action, ctx: Context):
     }
     case 'set_influences': {
       const inf = action.influences;
-      if (mods.some(a => a.isInfluence && !inf.includes(a.isInfluence))) {
+      if (mods.some(a => {
+        const req = affixInfluences(a, ctx);
+        return req.length > 0 && !req.some(i => inf.includes(i));
+      })) {
         return invalid('influence_mod_present',
           'Remove influenced modifiers before clearing their influence.',
           '请先移除对应势力词缀，再取消该势力。',
           '請先移除對應勢力詞綴，再取消該勢力。');
       }
       return !inf.length || (inf.length <= 2 && new Set(inf).size === inf.length &&
-        inf.every(i => Object.hasOwn(factions, i)) && influenceSlot(s, ctx) && !hasEldritch(s) && !fractured)
+        inf.every(i => Object.hasOwn(factions, i)) && influenceSlot(s, ctx) && !hasEldritch(s) && !fractured && !synthesised)
         ? valid : influenceError;
     }
     case 'bench_craft': return listPoe1BenchCrafts(s, ctx).some(m => m.id === action.modId) ? valid : noMods;
@@ -570,7 +622,7 @@ export function validatePoe1CraftAction(s: State, action: Action, ctx: Context):
       return candidates(augment ? s : without(s, removable(s)), ctx, { requiredTag: action.tag }).length ? valid : noMods;
     }
     case 'eldritch_implicit':
-      if (s.influences.length || mods.some(a => a.isInfluence) || !['Helmet', 'Body Armour', 'Gloves', 'Boots'].includes(s.itemClass)) return influenceError;
+      if (s.influences.length || synthesised || mods.some(a => affixInfluences(a, ctx).length > 0) || !['Helmet', 'Body Armour', 'Gloves', 'Boots'].includes(s.itemClass)) return influenceError;
       return implicitOptions(s, ctx, action.kindType, action.tier).length ? valid : noMods;
     case 'eldritch_currency': {
       if (action.id === 'orb_of_conflict') {
@@ -598,7 +650,7 @@ export function validatePoe1CraftAction(s: State, action: Action, ctx: Context):
         case 'divine': return removable(s).some(a => a.rolls.length) ? valid : noMods;
         case 'scour': return magic || rare ? valid : rarityError;
         case 'blessed': return s.implicits.length || hasEldritch(s) ? valid : noMods;
-        case 'fracture': return magicOnly || !rare ? rarityError : fractured || s.influences.length ? influenceError :
+        case 'fracture': return magicOnly || !rare ? rarityError : fractured || synthesised || s.influences.length ? influenceError :
           mods.length >= 4 ? valid : invalid('four', 'Requires at least four modifiers.', '至少需要四条词缀。', '至少需要四條詞綴。');
         case 'veiled_orb':
           if (magicOnly || !rare) return rarityError;

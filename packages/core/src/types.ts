@@ -691,6 +691,10 @@ export interface Item {
   sanctified?: boolean;
   /** Whether the item is Mirrored. */
   mirrored?: boolean;
+  /** Whether the item carries the PoE 1 `Fractured Item` flag. */
+  fractured?: boolean;
+  /** Whether the item carries the PoE 1 `Synthesised Item` flag. */
+  synthesised?: boolean;
   /** Selected unique variant index (PoB `<Item variant="N">` / `Selected Variant: N`). */
   variant?: number;
   /** Selected unique variant index when specified in PoB item text (`Selected Variant: N`). */

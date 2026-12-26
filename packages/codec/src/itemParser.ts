@@ -1057,6 +1057,8 @@ export function parseItemText(
   let doubleCorrupted = false;
   let sanctified = false;
   let mirrored = false;
+  let fracturedItem = false;
+  let synthesised = false;
   const parsedInfluences: string[] = [];
   let inReminderBlock = false;
   let pendingAdvancedHeader: AdvancedModHeaderMeta | undefined;
@@ -1254,6 +1256,14 @@ export function parseItemText(
     }
     if (/^(?:Mirrored|已复制)$/i.test(line)) {
       mirrored = true;
+      continue;
+    }
+    if (/^(?:Fractured Item|分裂物品|破溃物品|破潰物品)$/i.test(line)) {
+      fracturedItem = true;
+      continue;
+    }
+    if (/^(?:Synthesised Item|追忆物品|追憶物品)$/i.test(line)) {
+      synthesised = true;
       continue;
     }
     if (/^(?:Desecrated\s+(?:Prefix|Suffix)|(?:渎灵|亵渎)(?:前缀|后缀))$/i.test(line)) {
@@ -2231,6 +2241,8 @@ export function parseItemText(
     ...(doubleCorrupted ? { doubleCorrupted: true } : {}),
     ...(sanctified ? { sanctified: true } : {}),
     ...(mirrored ? { mirrored: true } : {}),
+    ...(fracturedItem ? { fractured: true } : {}),
+    ...(synthesised ? { synthesised: true } : {}),
     ...(league ? { league } : {}),
     ...(resolvedAltVariants.length ? { variantAlts: resolvedAltVariants } : {}),
     ...(resolvedPrimaryVariant !== undefined ? { variant: resolvedPrimaryVariant } : {}),
@@ -2643,12 +2655,15 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       'Searing Exarch Item',
       'Eater of Worlds Item',
       'Synthesised Item',
+      'Fractured Item',
     ];
     const activeHeaders = new Set<string>();
     for (const inf of item.influences ?? []) {
       const h = infHeaderByKey[inf.toLowerCase()];
       if (h) activeHeaders.add(h);
     }
+    if (item.synthesised) activeHeaders.add('Synthesised Item');
+    if (item.fractured) activeHeaders.add('Fractured Item');
     if (item.modLines?.some((ml) => ml.eldritch === 'exarch') || canonicalImplicits.some((l) => /\{exarch\}/i.test(l))) {
       activeHeaders.add('Searing Exarch Item');
     }

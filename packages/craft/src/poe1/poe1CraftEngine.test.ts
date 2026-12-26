@@ -439,7 +439,7 @@ describe('PoE 1 round trips and conditional spawn rules', () => {
     vRing = execute(vRing, { kind: 'pick_veiled', choiceIndex: 0 }, () => 0);
     expect(validatePoe1CraftAction(vRing, { kind: 'currency', id: 'veiled_orb' }, ctx).valid).toBe(false);
 
-    // Conqueror Exalted Orb slams influence + weighted Conqueror mod on clean Rare, and rejects already-influenced/Eldritch/Fractured items.
+    // Conqueror Exalted Orb slams influence + weighted Conqueror mod on clean Rare, and rejects already-influenced/Eldritch/Fractured/Synthesised/Mirrored items.
     const slam = applyPoe1CraftAction(blank('Vaal Regalia'), { kind: 'conqueror_exalt', influence: 'hunter' }, ctx, () => 0);
     expect(slam.ok).toBe(true);
     expect(slam.nextState.influences).toEqual(['hunter']);
@@ -449,5 +449,14 @@ describe('PoE 1 round trips and conditional spawn rules', () => {
     expect(validatePoe1CraftAction(slam.nextState, { kind: 'conqueror_exalt', influence: 'crusader' }, ctx).valid).toBe(false);
     const eldritchClean = eldritch(blank('Vaal Regalia'), 'exarch', 1);
     expect(validatePoe1CraftAction(eldritchClean, { kind: 'conqueror_exalt', influence: 'hunter' }, ctx).valid).toBe(false);
+
+    // Sandbox rejects adding an influence mod when the item lacks that influence, and validates dependencies via modId even if isInfluence is omitted.
+    const cleanRegalia = blank('Vaal Regalia');
+    expect(validatePoe1CraftAction(cleanRegalia, { kind: 'sandbox_add_mod', modId: 'MaximumLifeBodyInfluence2_', side: 'P' }, ctx).valid).toBe(false);
+    const forgedState = structuredClone(hunterBody);
+    delete forgedState.prefixes[0]!.isInfluence;
+    expect(validatePoe1CraftAction(forgedState, { kind: 'set_influences', influences: [] }, ctx).valid).toBe(false);
+    forgedState.influences = [];
+    expect(validatePoe1CraftAction(forgedState, { kind: 'eldritch_implicit', kindType: 'exarch', tier: 1 }, ctx).valid).toBe(false);
   });
 });

@@ -994,7 +994,57 @@ function analyzeGoalPool(
     }
     seenFixedGroups.add(t.group);
   }
+  const declaredSlotFamilies: string[][] = [
+    ...goal.targets.map((t) => [t.group]),
+    ...(goal.flexibleGroups ?? []).flatMap((flex) => {
+      const uniq = [...new Set(flex.groups)];
+      const count = Math.min(Math.max(1, uniq.length), Math.max(1, Math.floor(flex.minCount || 1)));
+      return Array.from({ length: count }, () => uniq);
+    }),
+  ];
   const targets = expandGoalTargets(goal, breachPromotion);
+  // Every expanded target slot (fixed or flexible) must map to a distinct modifier family.
+  // Use Kuhn's maximum bipartite matching across all slots (<= 6 slots, O(1) cost).
+  const hasDistinctFamilyAssignment = (slotFamilies: readonly (readonly string[])[]): boolean => {
+    const matchedByFamily = new Map<string, number>();
+    const tryMatch = (slotIdx: number, visited: Set<string>): boolean => {
+      for (const fam of slotFamilies[slotIdx] ?? []) {
+        if (visited.has(fam)) continue;
+        visited.add(fam);
+        const occupant = matchedByFamily.get(fam);
+        if (occupant === undefined || tryMatch(occupant, visited)) {
+          matchedByFamily.set(fam, slotIdx);
+          return true;
+        }
+      }
+      return false;
+    };
+    for (let i = 0; i < slotFamilies.length; i++) {
+      if (!tryMatch(i, new Set())) return false;
+    }
+    return true;
+  };
+  if (
+    (declaredSlotFamilies.length > 1 && !hasDistinctFamilyAssignment(declaredSlotFamilies)) ||
+    (targets.length > 1 &&
+      !hasDistinctFamilyAssignment(targets.map((t) => (t.groups?.length ? [...new Set(t.groups)] : [t.group]))))
+  ) {
+    return {
+      refState,
+      maxPrefixes: caps.maxPrefixes,
+      maxSuffixes: caps.maxSuffixes,
+      targets: [],
+      sideStats: { P: {} as never, S: {} as never },
+      desecrateOptions: [],
+      feasible: false,
+      infeasibleReason: {
+        en: 'Target modifier groups do not contain enough distinct modifier families to fill all requested slots.',
+        zh: '所选目标词缀组中互不重复的词缀族数量不足，无法同时填满全部槽位。',
+        zhTw: '所選目標詞綴組中互不重複的詞綴族數量不足，無法同時填滿全部槽位。',
+      },
+      globalInsights: [],
+    };
+  }
   const pTargets = targets.filter((t) => t.side === 'P');
   const sTargets = targets.filter((t) => t.side === 'S');
   if (targets.length === 0) {
@@ -1599,6 +1649,36 @@ function analyzeGoalPool(
         en: 'PoE 2 allows at most 1 Abyssal Desecrated modifier per item, but multiple Desecrated-only modifiers were selected.',
         zh: '流放之路 2 每件装备最多只能拥有 1 条深渊亵渎专属词缀，当前勾选了多条深渊专属词缀。',
         zhTw: '流亡黯道 2 每件裝備最多只能擁有 1 條深淵褻瀆專屬詞綴，目前勾選了多條深淵專屬詞綴。',
+      },
+      globalInsights,
+    };
+  }
+
+  // Re-verify unique family assignment using only families actually achievable at this item level & tier.
+  const achievableFamiliesBySlot = analyzedTargets.map((tm) => {
+    const fams = new Set<string>();
+    const effectiveMaxRank = tm.target.maxTierRank + Number(!!tm.upgradingForgemark);
+    for (const tier of tm.naturalTiers[0]) {
+      if (tier.rank <= effectiveMaxRank) fams.add(tier.mod.g);
+    }
+    if (!tm.target.groups?.length && (tm.canRollNaturally || tm.canRollBloodforged || tm.canRollDesecrated || tm.upgradeEssences.length || tm.swapEssences.length || tm.alloyOptions.length || !!tm.fluxShortcut)) {
+      fams.add(tm.target.group);
+    }
+    return [...fams];
+  });
+  if (analyzedTargets.length > 1 && !hasDistinctFamilyAssignment(achievableFamiliesBySlot)) {
+    return {
+      refState,
+      maxPrefixes: caps.maxPrefixes,
+      maxSuffixes: caps.maxSuffixes,
+      targets: analyzedTargets,
+      sideStats,
+      desecrateOptions,
+      feasible: false,
+      infeasibleReason: {
+        en: 'Available modifier families at this item level and tier cannot assign a distinct family to every target slot.',
+        zh: '当前物等与 T 阶下可生成的互异词缀族数量不足，无法为每个目标槽位分配不同词缀族。',
+        zhTw: '目前物等與 T 階下可生成的互異詞綴族數量不足，無法為每個目標槽位分配不同詞綴族。',
       },
       globalInsights,
     };

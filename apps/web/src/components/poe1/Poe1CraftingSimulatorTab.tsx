@@ -47,7 +47,7 @@ const matches = (query: string, ...parts: (string | undefined)[]) =>
 
 export function poe1SlotMatchesItemClass(slot: EquipmentSlotId, itemClass: string): boolean {
   if (/^Ring [12]$/.test(slot)) return itemClass === 'Ring';
-  if (/^Flask [1-5]$/.test(slot)) return /^(?:(?:Life|Mana|Hybrid|Utility) )?Flask$/.test(itemClass);
+  if (/^Flask [1-5]$/.test(slot)) return /^(?:(?:Life|Mana|Hybrid|Utility) )?Flask$|^Tincture$/.test(itemClass);
   if (slot === 'Weapon 1' || slot === 'Weapon 2') {
     if (/^(Shield|Quiver)$/.test(itemClass)) return slot === 'Weapon 2';
     if (/^(Bow|Staff|Warstaff|Two Handed (Sword|Axe|Mace))$/.test(itemClass)) return slot === 'Weapon 1';
@@ -514,6 +514,9 @@ function ItemCard({ session }: { session: Session }) {
       </div>;
     })}
     {state.corrupted && <p className="rounded bg-red-950/50 p-2 text-center font-bold text-red-400">{uiText(locale, '已腐化', 'Corrupted', '已汙染')}</p>}
+    {state.mirrored && <p className="rounded bg-sky-950/50 p-2 text-center font-bold text-sky-300">{uiText(locale, '已复制', 'Mirrored', '已複製')}</p>}
+    {state.synthesised && <p className="rounded bg-indigo-950/50 p-2 text-center font-bold text-indigo-300">{uiText(locale, '追忆物品', 'Synthesised', '追憶物品')}</p>}
+    {state.fracturedItem && <p className="rounded bg-amber-950/50 p-2 text-center font-bold text-amber-300">{uiText(locale, '分裂物品', 'Fractured', '破裂物品')}</p>}
   </section>;
 }
 
@@ -545,7 +548,7 @@ function BaseControls({ session, slot, change }: {
     setLevel(String(value));
     if (value !== state.itemLevel) change({ ...state, itemLevel: value }, slot, ['调整物品等级', 'Change item level', '調整物品等級']);
   }
-  const incompatible = !!state.exarchImplicit || !!state.eaterImplicit || [...state.prefixes, ...state.suffixes].some(a => a.isFractured);
+  const incompatible = !!state.exarchImplicit || !!state.eaterImplicit || !!state.synthesised || !!state.fracturedItem || !!state.mirrored || [...state.prefixes, ...state.suffixes].some(a => a.isFractured);
   return <div className={panel}>
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_5rem] items-end gap-2 md:grid-cols-[9rem_minmax(0,1fr)_5rem_auto]">
       <label>{uiText(locale, '装备栏', 'Slot', '裝備欄')}

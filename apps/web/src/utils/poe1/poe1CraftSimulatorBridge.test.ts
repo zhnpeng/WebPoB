@@ -102,4 +102,41 @@ describe('PoE 1 Crafting Simulator <-> Codec <-> Calc round-trip parity', () => 
       expect(reimported.eaterImplicit?.modId, `sample ${i} eater modId`).toBe(item.eaterImplicit?.modId);
     }
   });
+
+  it('keeps native base implicits like Astral Plate as native (never Eater T3) and blocks Conqueror Exalt on Fractured/Synthesised/Mirrored pastes', () => {
+    const astral = createBlankPoe1CraftingItem('Astral Plate', ctx, { itemLevel: 86, rarity: 'RARE' });
+    const astralText = formatItemToPobText(exportPoe1CraftingItemToCore(astral), 'poe1');
+    for (const preserveCraftTags of [false, true]) {
+      const parsed = parseItemText(astralText, 'astral', 'poe1', { preserveCraftTags })!;
+      const reimported = importCoreItemToPoe1Crafting(parsed, ctx);
+      expect(reimported.eaterImplicit, `preserve=${preserveCraftTags}`).toBeUndefined();
+      expect(reimported.exarchImplicit, `preserve=${preserveCraftTags}`).toBeUndefined();
+      expect(reimported.implicits).toHaveLength(1);
+      expect(validatePoe1CraftAction(reimported, { kind: 'eldritch_currency', id: 'eldritch_exalt' }, ctx).valid).toBe(false);
+      expect(validatePoe1CraftAction(reimported, { kind: 'conqueror_exalt', influence: 'hunter' }, ctx).valid).toBe(true);
+    }
+
+    // Pasting Vaal Regalia ending in Fractured Item, Synthesised Item, or Mirrored must block Hunter Conqueror Exalt.
+    for (const trailer of ['Fractured Item', 'Synthesised Item', 'Mirrored'] as const) {
+      const paste = [
+        'Rarity: RARE',
+        'Test Regalia',
+        'Vaal Regalia',
+        'Item Level: 86',
+        'Implicits: 0',
+        '+91 to maximum Energy Shield',
+        trailer,
+      ].join('\n');
+      const parsed = parseItemText(paste, trailer, 'poe1', { preserveCraftTags: true })!;
+      const state = importCoreItemToPoe1Crafting(parsed, ctx);
+      expect(validatePoe1CraftAction(state, { kind: 'conqueror_exalt', influence: 'hunter' }, ctx).valid, trailer).toBe(false);
+      expect(applyPoe1CraftAction(state, { kind: 'conqueror_exalt', influence: 'hunter' }, ctx, () => 0).ok, trailer).toBe(false);
+      if (trailer === 'Mirrored') {
+        expect(validatePoe1CraftAction(state, { kind: 'currency', id: 'chaos' }, ctx).valid).toBe(false);
+      }
+      if (trailer === 'Synthesised Item') {
+        expect(validatePoe1CraftAction(state, { kind: 'eldritch_implicit', kindType: 'exarch', tier: 1 }, ctx).valid).toBe(false);
+      }
+    }
+  });
 });

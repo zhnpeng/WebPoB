@@ -123,6 +123,9 @@ export interface Poe1CraftingItemState {
     choices: Poe1CraftAffix[];
   };
   corrupted?: boolean;
+  mirrored?: boolean;
+  synthesised?: boolean;
+  fracturedItem?: boolean;
 }
 
 export interface Poe1CraftDataContext {

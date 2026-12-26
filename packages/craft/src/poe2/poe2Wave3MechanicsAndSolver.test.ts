@@ -329,7 +329,7 @@ describe('Wave 3 policy choices', () => {
     expect(Math.abs(mc.meanCostEx - recomb.expectedCostEx) / recomb.expectedCostEx).toBeLessThan(0.02);
   });
 
-  it('rejects duplicate fixed target modifier families before solving', () => {
+  it('rejects duplicate fixed target modifier families and overlapping flexible slots with insufficient distinct families', () => {
     const dupGoal: CraftRouteGoal = {
       baseName: 'Crimson Amulet', itemLevel: 82,
       targets: [target('IncreasedLife', 'P'), target('IncreasedLife', 'P')],
@@ -338,6 +338,28 @@ describe('Wave 3 policy choices', () => {
     expect(report.feasible).toBe(false);
     expect(report.routes).toEqual([]);
     expect(report.infeasibleReasonEn).toContain('IncreasedLife');
+
+    // Two distinct flexible group IDs both requiring ColdResistance S T1 cannot simultaneously exist on one item.
+    const overlappingFlexGoal: CraftRouteGoal = {
+      baseName: 'Crimson Amulet', itemLevel: 82, targets: [],
+      flexibleGroups: [
+        { id: 'flex-cold-a', side: 'S', groups: ['ColdResistance'], minCount: 1, maxTierRank: 1, labelEn: 'Cold A', labelZh: '冰抗 A', labelZhTw: '冰抗 A' },
+        { id: 'flex-cold-b', side: 'S', groups: ['ColdResistance'], minCount: 1, maxTierRank: 1, labelEn: 'Cold B', labelZh: '冰抗 B', labelZhTw: '冰抗 B' },
+      ],
+    };
+    const flexReport = solveCraftingRoutes(overlappingFlexGoal, ctx, DEFAULT_CRAFT_PRICES);
+    expect(flexReport.feasible).toBe(false);
+    expect(flexReport.routes).toEqual([]);
+
+    // Negative control: overlapping pools that DO admit a distinct 2-family matching remain feasible.
+    const validFlexGoal: CraftRouteGoal = {
+      baseName: 'Crimson Amulet', itemLevel: 82, targets: [],
+      flexibleGroups: [
+        { id: 'flex-a', side: 'S', groups: ['ColdResistance', 'FireResistance'], minCount: 1, maxTierRank: 1, labelEn: 'Res A', labelZh: '抗性 A', labelZhTw: '抗性 A' },
+        { id: 'flex-b', side: 'S', groups: ['ColdResistance', 'LightningResistance'], minCount: 1, maxTierRank: 1, labelEn: 'Res B', labelZh: '抗性 B', labelZhTw: '抗性 B' },
+      ],
+    };
+    expect(solveCraftingRoutes(validFlexGoal, ctx, DEFAULT_CRAFT_PRICES).feasible).toBe(true);
   });
 
   it('blocks boss-only/jewel uniques on Orb of Chance and enforces non-jewel Recombinator desecration cap', () => {
