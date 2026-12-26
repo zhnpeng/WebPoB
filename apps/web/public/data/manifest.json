@@ -27,7 +27,9 @@
       "i18n": {
         "zh-TW": "poe1-i18n-zh-TW.json"
       },
-      "craftMods": "poe1-craft-mods.json"
+      "craftMods": "poe1-craft-mods.json",
+      "itemMods": "poe1-item-mods.json",
+      "craftMeta": "poe1-craft-meta.json"
     },
     "poe2": {
       "latestTreeVersion": "1_0",
@@ -52,6 +54,8 @@
         "zh-TW": "poe2-i18n-zh-TW.json"
       },
       "craftMods": "poe2-craft-mods.json",
+      "itemMods": "poe2-item-mods.json",
+      "craftMeta": "poe2-craft-meta.json",
       "constants": "poe2-constants.json",
       "spectres": "poe2-spectres.json"
     }
@@ -1789,12 +1793,14 @@
     "item-icons/README.md": "5241418fc8",
     "poe1-anoint-recipes.json": "090cc8e2c0",
     "poe1-ascendancy.webp": "966bde805f",
-    "poe1-bases.json": "8cab9736b1",
+    "poe1-bases.json": "ba4783e4ab",
     "poe1-classes.json": "62a49eff1a",
     "poe1-clusters.json": "b11a63c0c3",
+    "poe1-craft-meta.json": "bf48b6e169",
     "poe1-craft-mods.json": "09001c1b5a",
     "poe1-gems.json": "1369c9c06e",
     "poe1-i18n-zh-TW.json": "b48dfef7ff",
+    "poe1-item-mods.json": "352f02dcc8",
     "poe1-passive-mods.json": "8893032edc",
     "poe1-stat-matcher.json": "a7817b7805",
     "poe1-timeless-jewels.json": "72cbab4091",
@@ -1851,7 +1857,7 @@
     "poe2-bases.json": "b8e1ec436c",
     "poe2-classes.json": "c6cfc9102e",
     "poe2-constants.json": "e00a82f5c3",
-    "poe2-craft-meta.json": "3d0510f16e",
+    "poe2-craft-meta.json": "0106a55eed",
     "poe2-craft-mods.json": "4ea22acfd7",
     "poe2-gems.json": "3be129317a",
     "poe2-i18n-zh-TW.json": "7426a6d348",

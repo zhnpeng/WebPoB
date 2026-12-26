@@ -633,7 +633,12 @@ export function computePoolProbabilities(
     if ((mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv) return false;
     const { canSpawn, rawWeight } = evaluateModSpawnTag(mod, activeTags);
     if (!canSpawn) return false;
-    if (rawWeight > 1 || ctx.meta.game === 'poe1') rawWeights.set(mod, rawWeight);
+    if (
+      ctx.meta.game === 'poe1' ||
+      (rawWeight > 1 && mod.p !== 'bloodforged' && mod.p !== 'desecrated' && mod.p !== 'corrupted' && mod.p !== 'alloy')
+    ) {
+      rawWeights.set(mod, rawWeight);
+    }
     if (pool === 'bloodforged' && opts.bloodforgedFaction) {
       const factionTags = [...(mod.tags ?? []), ...Object.keys(mod.w), ...(mod.wk ?? []).map(([tag]) => tag)];
       const declared = factions.filter((f) => factionTags.some((t) => t.split('_').includes(f)));

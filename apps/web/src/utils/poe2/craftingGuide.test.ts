@@ -358,10 +358,10 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     }
   });
 
-  it.each(locales)('distinguishes all six confidence sources and all three mark kinds in %s', (locale) => {
-    const confidence: ModWeightConfidence[] = ['recomb_verified', 'trade_estimated', 'unverified_1_0', 'bloodforged_uniform', 'desecrated_uniform', 'corrupted_uniform'];
+  it.each(locales)('distinguishes all seven confidence sources and all three mark kinds in %s', (locale) => {
+    const confidence: ModWeightConfidence[] = ['ggg_exact', 'recomb_verified', 'trade_estimated', 'unverified_1_0', 'bloodforged_uniform', 'desecrated_uniform', 'corrupted_uniform'];
     const labels = confidence.map((c) => formatWeightConfidenceLabel(c, locale));
-    expect(new Set(labels).size).toBe(6);
+    expect(new Set(labels).size).toBe(7);
     labels.forEach((label, i) => { expect(label).not.toContain(confidence[i]!); expect(label).not.toContain('craft.'); });
     expect(formatWeightConfidenceLabel('unverified_1_0', locale)).toContain('1.0');
     const markLabels = (['forgemark', 'upgrading_forgemark', 'bloodmark'] as const).map((kind) => formatMarkKindLabel(kind, locale));
@@ -415,7 +415,7 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     expect(prices.get('alloy:default')).toBe(alloy[field]);
     expect(getCraftMaterialLabel('alloy:default', ctx, locale)).toBe(alloy[field]);
     const { omens, marks = [] } = ctx.meta;
-    expect(omens).toHaveLength(29);
+    expect(omens).toHaveLength(30);
     expect(marks).toHaveLength(18);
     for (const entry of [...omens, ...marks]) {
       expect(prices.get(entry.id), entry.id).toBe(entry[field]);
