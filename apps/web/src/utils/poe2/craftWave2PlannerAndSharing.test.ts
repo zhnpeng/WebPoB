@@ -13,8 +13,13 @@ import { CraftingFormulaBookModal, decodeSharedCraftPlan } from '../../component
 import {
   canSuggestBuildModsForSlot, copyCraftPlan, CraftingRoutePlannerModal, evaluateBuildMods, topBuildMods,
 } from '../../components/poe2/CraftingRoutePlannerModal';
-import type { SavedCraftPlanRecord } from '../../storage/craftStorage';
+import { reviewCraftShare } from '../../App';
+import { useWebPobStore } from '../../store/useWebPobStore';
+import { encodeCraftPlanShareCode, type SavedCraftPlanRecord } from '../../storage/craftStorage';
 import * as client from '../../workers/calcWorkerClient';
+
+vi.mock('../../components/SidebarStats', () => ({ SidebarStats: () => null }));
+vi.mock('../../components/TopBar', () => ({ TopBar: () => null }));
 
 let ctx: CraftDataContext;
 const baseName = 'Vaal Gloves';
@@ -34,6 +39,77 @@ beforeAll(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe.each(['#craft=', '?craft='])('PoE 1 session safety on %s links', prefix => {
+  const mismatch = 'eJxljjFrwzAUhP9KuFkevJSizdkCaSlpt9DhOXo2IpKekZ6TFOP_HpQsgW533HH3LRgkR1JYXLmfpG9OmQZtpkCpubQwqAp2gXewuMEgUWRYbLOcOcEgiqs-y6wMg54Kfz4rH74Un8bNlkpNvHLc84UD7PubQQlSb7v0B4NTZlJ2ncK2BvPkXtwoFCrBy_K3BMqbLs6B9f-yUh5ZC-xxQfEPui8YjFnmCRa7VN8Ku70fKlek24_nfKB0hm3X33Vd7xCgWoc';
+  it('requests the protected game switch only on Load and hands over the validated starter', async () => {
+    const code = await encodeCraftPlanShareCode(plan);
+    const location = new URL('https://example.test/viewer/' + prefix + code);
+    const replaceState = vi.fn();
+    vi.stubGlobal('window', { location, history: { replaceState } });
+    const previous = useWebPobStore.getState();
+    const switchGame = vi.fn();
+    try {
+      const build = getSampleBuild('poe1');
+      useWebPobStore.setState({ build, switchGame });
+      const offer = await reviewCraftShare(() => true, vi.fn());
+      expect(switchGame).not.toHaveBeenCalled();
+      const accepted = offer!.decide(true);
+      expect(switchGame).toHaveBeenCalledExactlyOnceWith('poe2');
+      expect(replaceState).toHaveBeenCalledWith(undefined, '', '/viewer/');
+      expect(accepted?.item).toMatchObject({ baseName, itemLevel });
+      expect(accepted?.session?.goal).toEqual(goal);
+    } finally {
+      useWebPobStore.setState(previous, true);
+    }
+  });
+
+  it.each(['mismatch', 'unknown', 'unsolvable', 'wrong starter', 'cancel route', 'cancel workbench'])(
+    'preserves build identity and both history stacks on %s', async scenario => {
+      const unknown = 'Missing Base';
+      const starter = createBlankCraftingItem(baseName, ctx, { itemLevel });
+      const code = scenario === 'mismatch' ? mismatch : await encodeCraftPlanShareCode(
+        scenario === 'unknown' ? { ...plan, baseName: unknown, goal: { ...goal, baseName: unknown } }
+          : scenario === 'unsolvable' ? { ...plan, goal: { ...goal, targets: [] } }
+          : scenario === 'wrong starter' ? { ...plan, goal: { ...goal, startingItem: { ...starter, baseName: 'Solar Amulet' } } }
+          : scenario === 'cancel workbench' ? { ...plan, mode: 'workbench', workbenchState: starter, goal: undefined }
+          : plan);
+      const location = new URL('https://example.test/viewer/' + prefix + code);
+      const replaceState = vi.fn((_state, _title, url) => { location.href = new URL(url, location).href; });
+      vi.stubGlobal('window', { location, history: { replaceState } });
+      const previous = useWebPobStore.getState();
+      const build = getSampleBuild('poe1');
+      const past = [{ ...build, name: 'Before' }];
+      const future = [{ ...build, name: 'After' }];
+      const invalid = vi.fn();
+      const assertUntouched = () => {
+        const state = useWebPobStore.getState();
+        expect(state.build).toBe(build);
+        expect(state.past).toBe(past);
+        expect(state.future).toBe(future);
+        expect(state.canUndo && state.canRedo).toBe(true);
+        expect(state.activeTab).toBe('items');
+      };
+      try {
+        useWebPobStore.setState({ build, past, future, canUndo: true, canRedo: true, activeTab: 'items', locale: 'en' });
+        const offer = await reviewCraftShare(() => true, invalid);
+        assertUntouched();
+        if (scenario.startsWith('cancel')) {
+          expect(invalid).not.toHaveBeenCalled();
+          expect(replaceState).not.toHaveBeenCalled();
+          expect(offer?.name).toEqual(plan.name);
+          expect(offer!.decide(false)).toBeNull();
+          assertUntouched();
+        } else {
+          expect(offer).toBeNull();
+          expect(invalid).toHaveBeenCalledWith(expect.stringContaining('Invalid craft plan'));
+        }
+        expect(location.href).toBe('https://example.test/viewer/');
+      } finally {
+        useWebPobStore.setState(previous, true);
+      }
+    });
 });
 
 describe('craft plan sharing', () => {

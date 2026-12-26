@@ -1,6 +1,8 @@
+import { loadOfficialBaseItems, loadOfficialCraftMeta, loadOfficialItemMods } from '@webpob/data';
+import type { PreparedCraftPlan } from '../utils/poe2/craftingGuide';
 import type { EquipmentSlotId } from '@webpob/core';
 import {
-  DEFAULT_CRAFT_PRICES, type CraftPriceTable, type CraftRouteGoal,
+  buildCraftDataContext, DEFAULT_CRAFT_PRICES, type CraftPriceTable, type CraftRouteGoal,
   type CraftingItemState, type RouteStrategyId,
 } from '@webpob/craft';
 
@@ -58,23 +60,31 @@ export interface CraftWorkbenchDraftSnapshot {
 }
 
 export function craftCodeFromLocation({ hash, search }: Pick<Location, 'hash' | 'search'>): string | null {
-  return new URLSearchParams(hash.slice(1)).get('craft') || new URLSearchParams(search).get('craft');
+  return new URLSearchParams(hash.slice(1)).get('craft') ?? new URLSearchParams(search).get('craft');
 }
 
 export async function resolveValidatedCraftShareLocation(
   loc: Pick<Location, 'pathname' | 'search' | 'hash'>,
 ): Promise<
   | { status: 'none' }
-  | { status: 'valid'; code: string; plan: SavedCraftPlanRecord }
+  | ({ status: 'valid'; code: string } & PreparedCraftPlan)
   | { status: 'invalid'; code: string; cleanedUrl: string | null }
 > {
   const code = craftCodeFromLocation(loc);
-  if (!code) return { status: 'none' };
+  if (code === null) return { status: 'none' };
   const plan = await decodeCraftPlanShareCode(code);
-  if (!plan) {
-    return { status: 'invalid', code, cleanedUrl: stripCraftCodeFromUrl(loc, code) };
+  if (plan) {
+    try {
+      const [{ prepareCraftPlan }, bases] = await Promise.all([
+        import('../utils/poe2/craftingGuide'),
+        loadOfficialBaseItems('poe2'), loadOfficialItemMods('poe2'), loadOfficialCraftMeta('poe2'),
+      ]);
+      const ctx = bases && buildCraftDataContext();
+      const prepared = ctx && prepareCraftPlan(plan, ctx, loadSavedCraftPricesFromStorage());
+      if (prepared) return { status: 'valid', code, ...prepared };
+    } catch { /* Unavailable data cannot authorize a game switch. */ }
   }
-  return { status: 'valid', code, plan };
+  return { status: 'invalid', code, cleanedUrl: stripCraftCodeFromUrl(loc, code) };
 }
 
 export function stripCraftCodeFromUrl(
@@ -146,6 +156,20 @@ function write(key: string, value: unknown): boolean {
     target.setItem(key, JSON.stringify(value));
     return true;
   } catch { return false; }
+}
+
+// Keep failed writes in this tab, even when storage is readable but over quota.
+// The serialized fallback also isolates every read from subsequent mutations.
+const sessionFallback = new Map<string, string>();
+
+export function readCraftSession(key: string): unknown {
+  const pending = sessionFallback.get(key);
+  return pending === undefined ? read(key) : JSON.parse(pending);
+}
+
+export function writeCraftSession(key: string, value: unknown): void {
+  if (write(key, value)) sessionFallback.delete(key);
+  else sessionFallback.set(key, JSON.stringify(value));
 }
 
 function isObject(x: unknown): x is Record<string, unknown> {
@@ -323,7 +347,7 @@ function validUniqueMods(lines: unknown): boolean {
     && (m.modTags === undefined || strings(m.modTags)) && optBool(m.isMutated) && optBool(m.unscalable)));
 }
 
-function validItem(x: unknown): x is CraftingItemState {
+export function validCraftItem(x: unknown): x is CraftingItemState {
   return isObject(x) && nonempty(x.id) && typeof x.name === 'string'
     && nonempty(x.baseName) && nonempty(x.itemClass) && optStr(x.subType)
     && (x.slotType === 'Any' || slot(x.slotType))
@@ -367,7 +391,7 @@ function validGoal(x: unknown): x is CraftRouteGoal {
       && (t.side === 'P' || t.side === 'S') && nonempty(t.group) && intRange(t.maxTierRank, 1, 99)
       && (t.sourcePool === undefined || (typeof t.sourcePool === 'string' && VALID_MOD_POOLS.has(t.sourcePool)))
       && optStr(t.sampleEn) && optStr(t.sampleZh) && optStr(t.sampleZhTw))
-    && (x.startingItem === undefined || validItem(x.startingItem))
+    && (x.startingItem === undefined || validCraftItem(x.startingItem))
     && (x.flexibleGroups === undefined || (Array.isArray(x.flexibleGroups) && x.flexibleGroups.length <= 12
       && x.flexibleGroups.every(g => isObject(g)
         && nonempty(g.id) && (g.side === 'P' || g.side === 'S')
@@ -394,13 +418,13 @@ function guidedRef(x: unknown): PersistedGuidedSessionRef | null | undefined {
   return { goal: x.goal, strategyId: x.strategyId, routeSummary: summary(x.routeSummary) };
 }
 
-function validHistoryMeta(x: unknown): x is CraftWorkbenchHistoryMeta {
+export function validHistoryMeta(x: unknown): x is CraftWorkbenchHistoryMeta {
   return isObject(x) && counts(x.consumption) && slot(x.targetSlot) && strings(x.activeOmenIds);
 }
 
 export function validateCraftWorkbenchDraft(raw: unknown): CraftWorkbenchDraftSnapshot | null {
   if (!isObject(raw) || raw.version !== 1 || !finite(raw.updatedAt) || !slot(raw.targetSlot)
-    || !nonempty(raw.selectedBaseName) || !intRange(raw.itemLevelInput, 1, 100) || !validItem(raw.craftState)
+    || !nonempty(raw.selectedBaseName) || !intRange(raw.itemLevelInput, 1, 100) || !validCraftItem(raw.craftState)
     || !strings(raw.activeOmenIds) || !counts(raw.consumption)
     || !Array.isArray(raw.historyPast) || !Array.isArray(raw.craftLogs)) return null;
   const hasAlignedMeta = Array.isArray(raw.historyMetaPast) && raw.historyMetaPast.length === raw.historyPast.length;
@@ -409,7 +433,7 @@ export function validateCraftWorkbenchDraft(raw: unknown): CraftWorkbenchDraftSn
   const historyMetaPast: CraftWorkbenchHistoryMeta[] = [];
   for (let i = startIdx; i < raw.historyPast.length; i++) {
     const item = raw.historyPast[i];
-    if (!validItem(item)) continue;
+    if (!validCraftItem(item)) continue;
     historyPast.push(item);
     if (hasAlignedMeta) {
       const meta = (raw.historyMetaPast as unknown[])[i];
@@ -466,8 +490,8 @@ export function validateAndNormalizeCraftPlanRecord(
   const createdAt = raw.createdAt === undefined && opts?.allowDefaultTimestamps ? updatedAt : raw.createdAt;
   if (!finite(createdAt) || !finite(updatedAt)) return null;
   const goal = validGoal(raw.goal) ? raw.goal : undefined;
-  const workbenchState = validItem(raw.workbenchState) ? raw.workbenchState : undefined;
-  if (raw.mode === 'route' ? !goal : !workbenchState) return null;
+  const workbenchState = validCraftItem(raw.workbenchState) ? raw.workbenchState : undefined;
+  if ((raw.mode === 'route' ? goal : workbenchState)?.baseName !== raw.baseName) return null;
   return {
     id: raw.id, name: raw.name.trim(), mode: raw.mode, baseName: raw.baseName, itemLevel: raw.itemLevel,
     slot: raw.slot, createdAt, updatedAt, note: typeof raw.note === 'string' ? raw.note : undefined,

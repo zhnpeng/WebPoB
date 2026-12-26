@@ -54,9 +54,7 @@ import {
   adviseLiveNextStep,
   applyCraftAction,
   buildCraftDataContext,
-  computePoolProbabilities,
   createBlankCraftingItem,
-  createRouteBase,
   createUniqueCraftingItem,
   createFormulaStarterItem,
   executeHinekoraOutcome,
@@ -73,8 +71,6 @@ import {
   previewHinekoraOutcomes,
   previewRecombine,
   resolveEssenceModIdForItem,
-  resolvePrimaryModPool,
-  solveCraftingRoutes,
   stripPoe2Markup,
   toggleActiveOmen,
   validateCraftAction,
@@ -117,7 +113,7 @@ import {
   formatItemClassLabel,
   formatRarityLabel,
   getCraftItemIconSpec,
-  isGuidedSessionCompatible,
+  createGuidedBase, isGuidedSessionCompatible, prepareCraftPlan, restoreGuidedSessionWithPrices, type PreparedCraftPlan,
   searchCraftBases,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
@@ -140,7 +136,7 @@ import {
 import { CraftingFormulaBookModal } from './CraftingFormulaBookModal';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
 import {
-  craftCodeFromLocation, decodeCraftPlanShareCode, stripCraftCodeFromUrl, clearCraftWorkbenchDraft, createCraftPlanId,
+  craftCodeFromLocation, decodeCraftPlanShareCode, clearCraftWorkbenchDraft, createCraftPlanId,
   listSavedCraftPlans, readCraftWorkbenchDraft, loadSavedCraftPricesFromStorage, subscribeCraftPricesChanged,
   saveCraftPlanRecord, subscribeCraftPlansChanged, writeCraftWorkbenchDraft, CRAFT_DRAFT_MAX_HISTORY, CRAFT_DRAFT_MAX_LOGS,
   type CraftWorkbenchDraftSnapshot, type PersistedGuidedSessionRef, type SavedCraftPlanRecord,
@@ -157,7 +153,7 @@ import {
   type PinnedTarget, type PoolBuildDeltaSnapshot,
 } from './CraftModPoolPanel';
 
-export { craftCodeFromLocation, craftPreviewBuild, formatModTemplateLines };
+export { createGuidedBase, craftCodeFromLocation, craftPreviewBuild, formatModTemplateLines };
 
 const CRAFTABLE_SLOTS: EquipmentSlotId[] = [
   'Weapon 1',
@@ -386,17 +382,16 @@ export function isCraftableSimulatorBase(enName: string, entry: CraftDataContext
   return true;
 }
 
-function formatBaseDisplayName(baseName: string, locale: Locale): string {
+function formatBaseDisplayName(baseName: string, locale: Locale, unique?: CompactUniqueEntry): string {
   if (locale === 'en') return baseName;
   const extra = getCraftMetaForGame('poe2')?.extraBases?.[baseName];
-  if (locale === 'zh-TW') {
-    return (
-      lookupBaseNameZhTw(baseName, 'poe2') ??
-      extra?.zhTw ??
-      toTraditionalZh(lookupBaseNameZh(baseName, 'poe2') ?? extra?.zh ?? baseName)
-    );
-  }
-  return lookupBaseNameZh(baseName, 'poe2') ?? extra?.zh ?? baseName;
+  const zh = lookupBaseNameZh(baseName, 'poe2') ?? extra?.zh;
+  const localized = locale === 'zh-TW'
+    ? lookupBaseNameZhTw(baseName, 'poe2') ?? extra?.zhTw ?? (zh && toTraditionalZh(zh))
+    : zh;
+  if (localized && localized !== baseName) return localized;
+  const source = unique ?? getUniquesForGame('poe2').find(row => row.b === baseName);
+  return uniqueLabel(baseName, source?.bz, source?.bzTw, locale);
 }
 
 // The stat catalog also contains longer immunity descriptions that do not match
@@ -459,7 +454,7 @@ export function searchCraftUniques(ctx: CraftDataContext, locale: Locale, query:
     const itemClass = base?.itemClass ?? base?.itemType ?? unique.s;
     const itemClassLabel = formatItemClassLabel(itemClass, locale);
     const label = uniqueLabel(unique.en, unique.zh, unique.zhTw, locale);
-    const baseName = formatBaseDisplayName(unique.b, locale);
+    const baseName = formatBaseDisplayName(unique.b, locale, unique);
     const text = [unique.en, unique.zh, unique.zhTw, unique.b, unique.bz, unique.bzTw,
       label, baseName, itemClass, itemClassLabel].join(' ').toLowerCase();
     return tokens.every(t => text.includes(t)) ? [{
@@ -496,32 +491,6 @@ export function getCraftAnointOptions(tree: ReturnType<typeof getTreeForGame>, r
   return list.sort((a, b) => a.en.localeCompare(b.en));
 }
 
-export function createGuidedBase(goal: CraftRouteGoal, route: SolvedCraftRoute, ctx: CraftDataContext): CraftingItemState | null {
-  if (!ctx.bases[goal.baseName]) return null;
-  const fracIdx = route.fracturedTargetIndex;
-  const fracMeta = fracIdx !== undefined ? route.policy.targetMeta[fracIdx] : undefined;
-  const fresh = createRouteBase(goal, ctx, fracMeta ? 'RARE' : 'NORMAL');
-  if (fracIdx === undefined) return fresh;
-  if (!fracMeta) return null;
-  const { target } = fracMeta;
-  const candidateGroups = target.groups?.length ? target.groups : [target.group];
-  const pool = computePoolProbabilities(fresh, ctx, {
-    pool: resolvePrimaryModPool(fresh.itemClass),
-    minLevel: 0,
-    ignoreSlotCapacity: true,
-  });
-  const grpList = target.side === 'P' ? pool.prefixGroups : pool.suffixGroups;
-  const hitGrp = grpList.find(g => candidateGroups.includes(g.group) && g.tiers.some(t => t.tierRank <= target.maxTierRank));
-  const bestTier = hitGrp?.tiers.find(t => t.tierRank <= target.maxTierRank);
-  if (!bestTier) return null;
-  const affixes = target.side === 'P' ? fresh.prefixes : fresh.suffixes;
-  affixes.push(instantiateRolledMod(bestTier.mod, target.side, Math.random, {
-    tierRank: bestTier.tierRank,
-    isFractured: true,
-  }));
-  return fresh;
-}
-
 type GuidedSession = { goal: CraftRouteGoal; route: SolvedCraftRoute };
 type Draft = Omit<CraftWorkbenchDraftSnapshot, 'version' | 'updatedAt'>;
 
@@ -532,20 +501,8 @@ export function toPersistedGuidedSessionRef(session: GuidedSession | null): Pers
   return { goal, strategyId: route.strategyId, routeSummary: summarizeCraftRoute(route, prices.divineToExalt) };
 }
 
-function solveSavedRoute(goal: CraftRouteGoal, ctx: CraftDataContext, strategyId?: SolvedCraftRoute['strategyId']) {
-  const { routes } = solveCraftingRoutes(goal, ctx, loadSavedCraftPrices());
-  return routes.find(r => r.strategyId === strategyId) ?? routes.find(r => r.recommended) ?? routes[0];
-}
-
 export function restoreGuidedSession(ref: Draft['guidedSession'], item: CraftingItemState, ctx: CraftDataContext): GuidedSession | null {
-  if (!ref || !isGuidedSessionCompatible(ref, item)) return null;
-  try {
-    const route = solveSavedRoute(ref.goal, ctx, ref.strategyId);
-    return route ? { goal: ref.goal, route } : null;
-  } catch {
-    // A removed mod or obsolete strategy must not prevent recovery of the item.
-    return null;
-  }
+  return restoreGuidedSessionWithPrices(ref, item, ctx, loadSavedCraftPrices());
 }
 
 export function draftHistoryToSnapshots(draft: Pick<Draft, 'historyPast' | 'historyMetaPast' | 'consumption' | 'targetSlot' | 'activeOmenIds'>): WorkbenchSnapshot[] {
@@ -605,7 +562,10 @@ export function bindCraftDraftFlush(flush: () => void) {
   };
 }
 
-export function CraftingSimulatorTab() {
+export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
+  acceptedShare?: PreparedCraftPlan | null;
+  onShareLoaded?: () => void;
+}) {
   const {
     locale,
     build,
@@ -734,22 +694,9 @@ export function CraftingSimulatorTab() {
     setHoveredHighlightAction(null);
   }, []);
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
-  const [shareCode, setShareCode] = useState(() => typeof window === 'undefined' ? null : craftCodeFromLocation(window.location));
+  // URL shares are handled once in App. This prompt is only for manually pasted codes.
+  const [shareCode, setShareCode] = useState<string | null>(null);
   const [sharedPlan, setSharedPlan] = useState<SavedCraftPlanRecord | null>(null);
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const syncShareFromLocation = () => {
-      const nextCode = craftCodeFromLocation(window.location);
-      setShareCode(nextCode);
-      if (!nextCode) setSharedPlan(null);
-    };
-    window.addEventListener('hashchange', syncShareFromLocation);
-    window.addEventListener('popstate', syncShareFromLocation);
-    return () => {
-      window.removeEventListener('hashchange', syncShareFromLocation);
-      window.removeEventListener('popstate', syncShareFromLocation);
-    };
-  }, []);
   useEffect(() => {
     setSharedPlan(null);
     if (!shareCode) return;
@@ -758,8 +705,6 @@ export function CraftingSimulatorTab() {
       if (cancelled) return;
       if (plan) setSharedPlan(plan);
       else {
-        const cleaned = typeof window !== 'undefined' ? stripCraftCodeFromUrl(window.location, shareCode) : null;
-        if (cleaned) window.history.replaceState(window.history.state, '', cleaned);
         setShareCode(null);
         setStatusBanner({ ok: false, text: uiText(locale, '无效的方案分享码。', 'Invalid plan share code.', '無效的方案分享碼。') });
       }
@@ -767,13 +712,8 @@ export function CraftingSimulatorTab() {
     return () => { cancelled = true; };
   }, [shareCode, locale]);
   const dismissShare = () => {
-    const currentCode = shareCode;
     setShareCode(null);
     setSharedPlan(null);
-    if (typeof window !== 'undefined') {
-      const cleaned = stripCraftCodeFromUrl(window.location, currentCode);
-      if (cleaned) window.history.replaceState(window.history.state, '', cleaned);
-    }
   };
 
   const [isCalculatingDelta, setIsCalculatingDelta] = useState(false);
@@ -1715,6 +1655,35 @@ export function CraftingSimulatorTab() {
     );
   }, [ctx, craftState, guidedSession, buildGuidedStartingBase, locale, commitNextState]);
 
+  function applyPreparedPlan({ plan, item: starter, session }: PreparedCraftPlan) {
+    const slot = plan.slot !== 'Any' && craftableSlots.includes(plan.slot) ? plan.slot : undefined;
+    const item = plan.mode === 'route' && slot && slotMatchesItemClass(slot, starter.itemClass)
+      ? { ...starter, slotType: slot } : starter;
+    if (slot && (plan.mode === 'workbench' || slotMatchesItemClass(slot, item.itemClass))) setTargetSlot(slot);
+    else if (plan.mode === 'route' && item.slotType !== 'Any') setTargetSlot(inferSlot(item.slotType));
+    setCraftState(item);
+    setSelectedBaseName(item.baseName);
+    setItemLevelInput(item.itemLevel);
+    setGuidedSession(session);
+    setActiveOmenIds([]);
+    setRollSummary(null);
+    setPinnedTargets([]);
+    setConsumption(plan.consumption ?? {});
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setCraftLogs([]);
+    setFormulaModalOpen(false);
+    setSaveName(null);
+    setMobilePane('item');
+    setStatusBanner({ ok: true, text: uiText(locale, `已载入方案「${plan.name}」。`, `Loaded “${plan.name}”.`, `已載入方案「${plan.name}」。`) });
+  }
+  useLayoutEffect(() => {
+    if (!acceptedShare || !ctx || !craftState || craftHandoff) return;
+    applyPreparedPlan(acceptedShare);
+    dismissShare();
+    onShareLoaded?.();
+  }, [acceptedShare, ctx, craftState, craftHandoff, onShareLoaded]);
+
   if (loadingData || !ctx || !craftState) {
     return (
       <div className="h-full w-full flex items-center justify-center gap-2 text-xs text-zinc-400">
@@ -1761,40 +1730,9 @@ export function CraftingSimulatorTab() {
   };
 
   const handleLoadSavedPlanIntoWorkbench = (plan: SavedCraftPlanRecord) => {
-    const slot = plan.slot !== 'Any' && craftableSlots.includes(plan.slot) ? plan.slot : undefined;
-    let item: CraftingItemState;
-    let session: GuidedSession | null;
-    try {
-      if (plan.mode === 'workbench' && plan.workbenchState && Object.hasOwn(ctx.bases, plan.workbenchState.baseName)) {
-        item = normalizeCraftSockets(plan.workbenchState);
-        session = restoreGuidedSession(plan.guidedSession, item, ctx);
-      } else if (plan.goal && Object.hasOwn(ctx.bases, plan.baseName) && plan.goal.baseName === plan.baseName) {
-        const goal = plan.goal;
-        const route = solveSavedRoute(goal, ctx, plan.routeSummary?.strategyId);
-        if (!route) return loadError();
-        const starter = route.strategyId === 'current_item_start' ? goal.startingItem : createGuidedBase(goal, route, ctx);
-        if (!starter || !isGuidedSessionCompatible({ goal }, starter)) return loadError();
-        item = slot && slotMatchesItemClass(slot, starter.itemClass) ? { ...starter, slotType: slot } : starter;
-        session = { goal, route };
-      } else return loadError();
-    } catch { return loadError(); }
-    if (slot && (plan.mode === 'workbench' || slotMatchesItemClass(slot, item.itemClass))) setTargetSlot(slot);
-    else if (plan.mode === 'route' && item.slotType !== 'Any') setTargetSlot(inferSlot(item.slotType));
-    setCraftState(item);
-    setSelectedBaseName(item.baseName);
-    setItemLevelInput(item.itemLevel);
-    setGuidedSession(session);
-    setActiveOmenIds([]);
-    setRollSummary(null);
-    setPinnedTargets([]);
-    setConsumption(plan.consumption ?? {});
-    setHistoryPast([]);
-    setHistoryFuture([]);
-    setCraftLogs([]);
-    setFormulaModalOpen(false);
-    setSaveName(null);
-    setMobilePane('item');
-    setStatusBanner({ ok: true, text: uiText(locale, `已载入方案「${plan.name}」。`, `Loaded “${plan.name}”.`, `已載入方案「${plan.name}」。`) });
+    const prepared = prepareCraftPlan(plan, ctx, loadSavedCraftPrices());
+    if (!prepared) return loadError();
+    applyPreparedPlan(prepared);
   };
 
   const handleOpenSavedPlanInPlanner = (plan: SavedCraftPlanRecord) => {

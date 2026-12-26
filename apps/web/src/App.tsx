@@ -55,7 +55,7 @@ import { BuildInspectorProvider } from './components/BuildInspector';
 import { containDialog } from './utils/experienceDialog';
 import { formatCompactChromeDps, readDesktopStatsCollapsed, shouldHandleTreeFocusShortcut, writeDesktopStatsCollapsed } from './utils/desktopWorkspaceChrome';
 import { hasAlliesWorkspace } from './utils/alliesWorkspace';
-import { craftCodeFromLocation, resolveValidatedCraftShareLocation } from './storage/craftStorage';
+import { craftCodeFromLocation, resolveValidatedCraftShareLocation, stripCraftCodeFromUrl } from './storage/craftStorage';
 
 const BuildOverview = lazyWithRetry(() => import('./components/BuildOverview').then(m => ({ default: m.BuildOverview })));
 const BuildCompare = lazyWithRetry(() => import('./components/BuildCompare').then(m => ({ default: m.BuildCompare })));
@@ -191,8 +191,45 @@ export function formatRecoverableDraftTimestamp(savedAt: unknown, locale: Locale
 
 export { formatStaleAssetBannerMessage };
 
+// Only an explicit Load may start the protected game switch. Keep stale URL
+// decisions from acting on a newer link, including while craft data is loading.
+export async function reviewCraftShare(isCurrent: () => boolean, onInvalid: (message: string) => void) {
+  const code = craftCodeFromLocation(window.location);
+  if (code === null) return null;
+  const current = () => isCurrent() && craftCodeFromLocation(window.location) === code;
+  const resolved = await resolveValidatedCraftShareLocation(window.location);
+  if (!current() || resolved.status === 'none') return null;
+  const dismiss = () => {
+    const url = stripCraftCodeFromUrl(window.location, code);
+    if (url) window.history.replaceState(window.history.state, '', url);
+  };
+  const store = useWebPobStore.getState();
+  if (resolved.status === 'invalid') {
+    dismiss();
+    onInvalid(uiText(store.locale,
+      '无效的做装方案分享码，已保留当前构筑。',
+      'Invalid craft plan share code. Your current build was kept unchanged.',
+      '無效的做裝方案分享碼，已保留目前流派。'));
+    return null;
+  }
+  if (store.build.game === 'poe2') store.setActiveTab('craft');
+  return {
+    name: resolved.plan.name,
+    decide(load: boolean) {
+      if (!current()) return null;
+      dismiss();
+      if (!load) return null;
+      const active = useWebPobStore.getState();
+      if (active.build.game !== 'poe2') active.switchGame('poe2');
+      return { ...resolved, sourceBuild: active.build };
+    },
+  };
+}
+
+type CraftOffer = NonNullable<Awaited<ReturnType<typeof reviewCraftShare>>>;
+
 export function App() {
-  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSavedId, lastManualSavedBuild, savedBuildCount, openBuildLibraryModal, lastManualSaveError, clearManualSaveError, recoverableDraft, acceptRecoverableDraft, dismissRecoverableDraft, undo, redo } =
+  const { locale, activeTab, setActiveTab, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSavedId, lastManualSavedBuild, savedBuildCount, openBuildLibraryModal, lastManualSaveError, clearManualSaveError, recoverableDraft, acceptRecoverableDraft, dismissRecoverableDraft, undo, redo } =
     useWebPobStore();
   const showAlliesTab = useMemo(() => hasAlliesWorkspace(build, calc), [build, calc]);
   const visibleNavTabs = useMemo(() => {
@@ -306,51 +343,37 @@ export function App() {
     };
   }, []);
 
-  // Route validated #craft= / ?craft= shared crafting plan links into PoE 2 Crafting Simulator
-  const craftShareGenRef = useRef(0);
+  const [craftOffer, setCraftOffer] = useState<CraftOffer | null>(null);
+  const [acceptedShare, setAcceptedShare] = useState<ReturnType<CraftOffer['decide']>>(null);
   useEffect(() => {
-    let cancelled = false;
-    const openSharedCraftPlan = async () => {
-      const code = craftCodeFromLocation(window.location);
-      if (!code) return;
-      const gen = ++craftShareGenRef.current;
-      const resolved = await resolveValidatedCraftShareLocation(window.location);
-      if (cancelled || gen !== craftShareGenRef.current) return;
-      if (craftCodeFromLocation(window.location) !== code) return;
-      if (resolved.status === 'invalid') {
-        if (resolved.cleanedUrl) window.history.replaceState(window.history.state, '', resolved.cleanedUrl);
-        const curLocale = useWebPobStore.getState().locale;
-        setImportErrorToast(
-          uiText(
-            curLocale,
-            '无效的做装方案分享码，已保留当前构筑。',
-            'Invalid craft plan share code. Your current build was kept unchanged.',
-            '無效的做裝方案分享碼，已保留目前流派。',
-          ),
-        );
-        return;
-      }
-      if (resolved.status !== 'valid') return;
-      const store = useWebPobStore.getState();
-      if (store.build.game !== 'poe2') {
-        store.switchGame('poe2');
-      }
-      if (useWebPobStore.getState().build.game === 'poe2') {
-        useWebPobStore.getState().setActiveTab('craft');
-      }
-    };
-    void openSharedCraftPlan();
+    let generation = 0;
     const onLocationChange = () => {
-      void openSharedCraftPlan();
+      const ticket = ++generation;
+      setCraftOffer(null);
+      void reviewCraftShare(() => ticket === generation, setImportErrorToast).then(offer => {
+        if (ticket === generation) setCraftOffer(offer);
+      });
     };
+    onLocationChange();
     window.addEventListener('hashchange', onLocationChange);
     window.addEventListener('popstate', onLocationChange);
     return () => {
-      cancelled = true;
+      generation++;
       window.removeEventListener('hashchange', onLocationChange);
       window.removeEventListener('popstate', onLocationChange);
     };
   }, []);
+  const decideCraftShare = (load: boolean) => {
+    if (!craftOffer) return;
+    setAcceptedShare(craftOffer.decide(load));
+    setCraftOffer(null);
+  };
+  // switchGame may wait for an IndexedDB rescue before committing the new build.
+  useEffect(() => {
+    if (!acceptedShare) return;
+    if (build.game === 'poe2') setActiveTab('craft');
+    else if (lastManualSaveError || build !== acceptedShare.sourceBuild) setAcceptedShare(null);
+  }, [acceptedShare, build, lastManualSaveError, setActiveTab]);
 
   // Expose read-only runtime state snapshot for browser E2E verification
   useEffect(() => {
@@ -820,6 +843,26 @@ export function App() {
         <TopBar onOpenCommandPalette={() => openCommandPalette('command')} onOpenLabs={openLabs} />
       </div>
 
+      {craftOffer && (
+        <div role="status" data-testid="craft-shared-plan" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-sky-500/40 bg-sky-950 px-3 py-2 text-xs text-sky-100">
+          <span className="min-w-0 flex-1 max-h-32 overflow-y-auto [overflow-wrap:anywhere]">
+            {build.game === 'poe2' ? uiText(locale,
+              `载入分享方案「${craftOffer.name}」将替换当前工作台。`,
+              `Loading shared plan “${craftOffer.name}” will replace this draft.`,
+              `載入分享方案「${craftOffer.name}」將取代目前的工作台。`) : uiText(locale,
+              '加载此 PoE 2 做装分享方案将切换至流放之路 2，清空当前构筑的撤销和重做记录，并替换 PoE 2 做装台草稿。',
+              'Loading this shared plan will switch to Path of Exile 2, clear Undo and Redo for the current build, and replace the PoE 2 workbench draft.',
+              '載入此 PoE 2 做裝分享方案將切換至流亡黯道 2，清空目前流派的復原與重做紀錄，並取代 PoE 2 做裝台草稿。')}
+          </span>
+          <button type="button" className="rounded border border-sky-400/50 px-3 py-2" onClick={() => decideCraftShare(true)}>
+            {uiText(locale, '加载', 'Load', '載入')}
+          </button>
+          <button type="button" className="px-2 py-2" onClick={() => decideCraftShare(false)}>
+            {uiText(locale, '取消', 'Cancel', '取消')}
+          </button>
+        </div>
+      )}
+
       {recoverableDraft && (
         <div
           role="status"
@@ -1169,7 +1212,7 @@ export function App() {
                   {activeTab === 'allies' && <AlliesTab />}
                   {activeTab === 'items' && <ItemsTab />}
                   {activeTab === 'craft' && (
-                    build.game === 'poe1' ? <Poe1CraftingSimulatorTab /> : <CraftingSimulatorTab />
+                    build.game === 'poe1' ? <Poe1CraftingSimulatorTab /> : <CraftingSimulatorTab acceptedShare={acceptedShare} onShareLoaded={() => setAcceptedShare(null)} />
                   )}
                   {activeTab === 'calcs' && <CalcsTab />}
                   {activeTab === 'config' && <ConfigTab />}

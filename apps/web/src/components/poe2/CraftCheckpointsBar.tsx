@@ -1,8 +1,11 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { EquipmentSlotId, Locale } from '@webpob/core';
 import type { CraftingItemState } from '@webpob/craft';
 import { uiText } from '@webpob/i18n';
+import { readCraftSession, validCraftItem, validHistoryMeta, writeCraftSession } from '../../storage/craftStorage';
+
+const CHECKPOINT_KEY = 'webpob.craftCheckpoints.poe2.v1';
 
 export interface WorkbenchSnapshot {
   craftState: CraftingItemState;
@@ -17,6 +20,19 @@ export interface CraftCheckpoint extends WorkbenchSnapshot {
   createdAt: number;
   totalCostEx: number;
   dpsDeltaPct: number | null;
+}
+
+export function readCraftCheckpoints(): CraftCheckpoint[] {
+  const raw = readCraftSession(CHECKPOINT_KEY);
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((point): point is CraftCheckpoint =>
+    Number.isSafeInteger(point?.id) && typeof point.label === 'string' && Number.isFinite(point.createdAt)
+    && Number.isFinite(point.totalCostEx) && (point.dpsDeltaPct === null || Number.isFinite(point.dpsDeltaPct))
+    && validCraftItem(point.craftState) && validHistoryMeta(point)).slice(0, 5);
+}
+
+export function writeCraftCheckpoints(points: CraftCheckpoint[]) {
+  writeCraftSession(CHECKPOINT_KEY, points.slice(0, 5));
 }
 
 export function checkpointDiff(point: CraftCheckpoint, current: Pick<CraftCheckpoint, 'totalCostEx' | 'dpsDeltaPct'>, locale: Locale) {
@@ -62,13 +78,16 @@ export function CraftCheckpointsBar({ locale, current, onRestore }: {
   current: Omit<CraftCheckpoint, 'id' | 'label' | 'createdAt'>;
   onRestore(point: CraftCheckpoint): void;
 }) {
-  const [points, setPoints] = useState<CraftCheckpoint[]>([]);
+  const [points, setPoints] = useState(readCraftCheckpoints);
   const [label, setLabel] = useState('');
-  const serial = useRef(0);
+  function update(next: CraftCheckpoint[]) {
+    writeCraftCheckpoints(next);
+    setPoints(next);
+  }
   function save() {
     if (points.length >= 5) return;
-    const id = ++serial.current;
-    setPoints(prev => [...prev, createCraftCheckpoint(current, id, label, locale)]);
+    const id = Math.max(0, ...points.map(point => point.id)) + 1;
+    update([...points, createCraftCheckpoint(current, id, label, locale)]);
     setLabel('');
   }
   return (
@@ -89,7 +108,7 @@ export function CraftCheckpointsBar({ locale, current, onRestore }: {
           <span className="min-w-0 break-words text-sky-200">↶ {point.label}</span>
           <span className="tabular-nums text-zinc-300">{checkpointDiff(point, current, locale)}</span>
         </button>
-        <button type="button" data-testid="craft-checkpoint-delete" onClick={() => setPoints(points.filter(p => p.id !== point.id))}
+        <button type="button" data-testid="craft-checkpoint-delete" onClick={() => update(points.filter(p => p.id !== point.id))}
           className="p-2 text-zinc-400 hover:text-rose-300" aria-label={uiText(locale, '删除', 'Delete', '刪除') + ' ' + point.label}>
           <Trash2 size={13} />
         </button>

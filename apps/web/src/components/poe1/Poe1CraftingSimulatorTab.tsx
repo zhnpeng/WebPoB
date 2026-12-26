@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ClipboardPaste, Copy as CopyIcon, Hammer, Lock, Plus, Redo2, Save, Trash2, Undo2, Unlock, X } from 'lucide-react';
 import type { Build, CalcOutput, EquipmentSlotId, Item, Locale } from '@webpob/core';
 import {
@@ -15,6 +15,7 @@ import {
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
 import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { ItemIcon } from '../ItemIcon';
+import { CRAFT_DRAFT_MAX_HISTORY, readCraftSession, writeCraftSession } from '../../storage/craftStorage';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBuildInWorker } from '../../workers/calcWorkerClient';
 import { addItemToBuild, normalizeActiveBuildSets } from '../../utils/itemBuildTransition';
@@ -166,6 +167,49 @@ export function startPoe1Workbench(ctx: Context | null, preferred: Slot = 'Ring 
 }
 
 type Timeline = { past: Poe1Snapshot[]; current: Poe1Snapshot; future: Poe1Snapshot[] };
+
+type Checkpoint = { label: string; snapshot: Poe1Snapshot; damage?: number };
+type StoredSession = Timeline & { checkpoints: Checkpoint[] };
+const SESSION_KEY = 'webpob.craftSession.poe1.v1';
+
+function validSnapshot(snapshot: Poe1Snapshot, ctx: Context): boolean {
+  const item = snapshot?.craftState;
+  const lines = (value: unknown) => Array.isArray(value) && value.every(line => typeof line === 'string');
+  const mod = (value: Poe1CraftAffix | CraftItem['exarchImplicit']) => !!value && typeof value.modId === 'string'
+    && lines(value.enLines) && lines(value.zhLines) && lines(value.zhTwLines) && Array.isArray(value.rolls);
+  const affixes = (list: Poe1CraftAffix[]) => Array.isArray(list) && list.every(mod);
+  return !!item && slots.includes(snapshot.targetSlot) && Object.hasOwn(ctx.bases, item.baseName)
+    && typeof item.id === 'string' && typeof item.name === 'string' && poe1SlotMatchesItemClass(snapshot.targetSlot, item.itemClass)
+    && Number.isInteger(item.itemLevel) && item.itemLevel >= 1 && item.itemLevel <= 100
+    && Object.hasOwn(rarityLabels, item.rarity) && Number.isFinite(item.quality)
+    && lines(item.influences) && lines(item.implicits) && (!item.corruptedImplicits || lines(item.corruptedImplicits))
+    && affixes(item.prefixes) && affixes(item.suffixes) && (!item.pendingVeiled || affixes(item.pendingVeiled.choices))
+    && (!item.exarchImplicit || mod(item.exarchImplicit)) && (!item.eaterImplicit || mod(item.eaterImplicit))
+    && !!snapshot.consumption && typeof snapshot.consumption === 'object' && Object.values(snapshot.consumption).every(Number.isFinite)
+    && Array.isArray(snapshot.log) && snapshot.log.every(entry => lines(entry) && entry.length === 3);
+}
+
+export function readPoe1CraftSession(ctx: Context, initial: Poe1Snapshot): StoredSession {
+  const raw = readCraftSession(SESSION_KEY) as Partial<StoredSession> | null;
+  const checkpoints = Array.isArray(raw?.checkpoints) ? raw.checkpoints.filter(entry =>
+    typeof entry?.label === 'string' && validSnapshot(entry.snapshot, ctx)
+    && (entry.damage == null || Number.isFinite(entry.damage))).slice(0, 5) : [];
+  if (!raw?.current || !validSnapshot(raw.current, ctx)) return { current: initial, past: [], future: [], checkpoints };
+  const valid = (snapshot: Poe1Snapshot) => validSnapshot(snapshot, ctx);
+  return {
+    current: raw.current, checkpoints,
+    past: Array.isArray(raw.past) ? raw.past.slice(-CRAFT_DRAFT_MAX_HISTORY).filter(valid) : [],
+    future: Array.isArray(raw.future) ? raw.future.slice(0, CRAFT_DRAFT_MAX_HISTORY).filter(valid) : [],
+  };
+}
+
+export function writePoe1CraftSession({ past, current, future }: Timeline, checkpoints: Checkpoint[]) {
+  writeCraftSession(SESSION_KEY, {
+    current, checkpoints: checkpoints.slice(0, 5),
+    past: past.slice(-CRAFT_DRAFT_MAX_HISTORY), future: future.slice(0, CRAFT_DRAFT_MAX_HISTORY),
+  });
+}
+
 export function poe1HistoryStep(history: Timeline, step: 'undo' | 'redo' | Poe1Snapshot): Timeline {
   const { past, current, future } = history;
   if (step === 'undo') return past.length
@@ -684,13 +728,14 @@ function VeiledPicker({ session, preview, base }: { session: Session; preview: P
 
 const spent = (snapshot: Poe1Snapshot) => Object.values(snapshot.consumption).reduce((n, amount) => n + amount, 0);
 
-function Checkpoints({ locale, snapshot, current, restore }: {
+function Checkpoints({ locale, snapshot, current, restore, saved, setSaved }: {
+  saved: Checkpoint[]; setSaved: Dispatch<SetStateAction<Checkpoint[]>>;
   locale: Locale; snapshot: Poe1Snapshot; current?: CalcOutput; restore: (s: Poe1Snapshot) => void;
 }) {
   const [label, setLabel] = useState('');
   const build = useWebPobStore(s => s.build);
-  const [saved, setSaved] = useState<{ label: string; snapshot: Poe1Snapshot; damage?: number }[]>([]);
   function save() {
+    if (saved.length >= 5) return;
     const copy = clonePoe1Checkpoint(snapshot);
     setSaved([...saved, { label: label.trim(), snapshot: copy, damage: current && dps(current) }]);
     setLabel('');
@@ -761,7 +806,10 @@ export function Poe1Workbench({ locale, ctx, initial }: { locale: Locale; ctx: C
   const addItem = useWebPobStore(s => s.addItem);
   const handoff = useWebPobStore(s => s.craftHandoff);
   const clearHandoff = useWebPobStore(s => s.clearCraftHandoff);
-  const [history, setHistory] = useState<Timeline>({ past: [], current: initial, future: [] });
+  const [restored] = useState(() => readPoe1CraftSession(ctx, initial));
+  const [history, setHistory] = useState<Timeline>(restored);
+  const [saved, setSaved] = useState(restored.checkpoints);
+  useLayoutEffect(() => writePoe1CraftSession(history, saved), [history, saved]);
   const [pane, setPane] = useState<Pane>('item');
   const [tool, setTool] = useState<Tool>('orbs');
   const [fossils, setFossils] = useState<string[]>([]);
@@ -802,7 +850,7 @@ export function Poe1Workbench({ locale, ctx, initial }: { locale: Locale; ctx: C
     }
   }
   useEffect(() => {
-    if (!handoff) return;
+    if (!handoff || useWebPobStore.getState().craftHandoff !== handoff) return;
     const target = slots.find(s => s === handoff.slot) ?? slot;
     if (handoff.item) {
       if (!loadItem(handoff.item, target)) setMessage(uiText(locale, ...invalidItem));
@@ -859,7 +907,7 @@ export function Poe1Workbench({ locale, ctx, initial }: { locale: Locale; ctx: C
         <Poe1CraftTools session={session} tool={tool} select={setTool} fossils={fossils} setFossils={setFossils} />
       </div>
       <div className={visible('item')}>
-        <Checkpoints locale={locale} snapshot={current} current={preview?.current} restore={move} />
+        <Checkpoints saved={saved} setSaved={setSaved} locale={locale} snapshot={current} current={preview?.current} restore={move} />
         <ItemCard session={session} />
         <VeiledPicker session={session} preview={preview} base={base} />
         <Impact locale={locale} base={base} preview={preview} slot={slot} pending={!!state.pendingVeiled} equip={equip} />

@@ -1,14 +1,16 @@
 import { readFileSync } from 'node:fs';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { registerBaseItems, registerCraftMeta, registerItemMods, registerLocaleOverlay, registerUniques } from '@webpob/data';
 import { DEFAULT_CRAFT_PRICES, exportCraftingItemToCore, buildCraftDataContext, createBlankCraftingItem, solveCraftingRoutes, type CraftDataContext } from '@webpob/craft';
 import { computeCraftConsumptionSummary, getRoutePlannerEditableMaterials, alloyCurrencyName, buildMaterialInspectorDetail, craftingCurrencies, essencePoolPreview } from '../../utils/poe2/craftingGuide';
-import { craftAttributeShortfalls, craftResistanceDeltas, craftWeaponDps, createGuidedBase, filterCraftBases, indexCraftBases } from './CraftingSimulatorTab';
+import { craftAttributeShortfalls, craftResistanceDeltas, craftWeaponDps, createGuidedBase, filterCraftBases, indexCraftBases, searchCraftUniques, bootstrapWorkbench, bindCraftDraftFlush } from './CraftingSimulatorTab';
 
 let ctx: CraftDataContext;
 beforeAll(() => {
   const read = (name: string) => JSON.parse(readFileSync(
     new URL('../../../public/data/poe2-' + name + '.json', import.meta.url), 'utf8'));
+  registerLocaleOverlay('poe2', 'zh-TW', read('i18n-zh-TW'));
+  registerUniques(read('uniques'));
   registerBaseItems(read('bases'));
   registerCraftMeta(read('craft-meta'));
   registerItemMods(read('item-mods'));
@@ -16,6 +18,18 @@ beforeAll(() => {
 });
 
 describe('PoE 2 simulator material browser', () => {
+  it.each(['zh-CN', 'zh-TW'] as const)('localizes every selectable base, unique and class or slot in %s', locale => {
+    const bases = indexCraftBases(ctx, locale).map(row => row.result);
+    const uniques = searchCraftUniques(ctx, locale, '');
+    expect(bases).toHaveLength(1866);
+    expect(uniques).toHaveLength(509);
+    const leaks = [...bases, ...uniques].filter(({ displayName, itemClassLabel }) =>
+      !displayName || !itemClassLabel || /[a-z]|\[|\|/i.test(displayName + itemClassLabel));
+    expect(leaks.map(({ enName, displayName, itemClassLabel }) => [enName, displayName, itemClassLabel])).toEqual([]);
+    const cradle = uniques.find(row => row.enName === 'Cradle of Blood')!;
+    expect(cradle.displayName).toContain(locale === 'zh-CN' ? '贫血药剂' : '貧血藥劑');
+  });
+
   it.each([
     ['en', 'Swift Alloy', 'Vaal Cultivation Orb', 'replaced entirely'],
     ['zh-CN', '迅捷合金', '瓦尔培育宝珠', '整件物品将被替换'],
@@ -174,7 +188,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { applyCraftAction, createFormulaStarterItem, POE2_CRAFT_FORMULA_RECIPES } from '@webpob/craft';
 import type { CalcOutput } from '@webpob/core';
 import { autoRollSummary, matchesTargets, runAutoRoll } from './CraftAutoRollBar';
-import { checkpointDiff, cloneWorkbenchSnapshot, createCraftCheckpoint } from './CraftCheckpointsBar';
+import { writeCraftWorkbenchDraft } from '../../storage/craftStorage';
+import { CraftCheckpointsBar, readCraftCheckpoints, writeCraftCheckpoints, checkpointDiff, cloneWorkbenchSnapshot, createCraftCheckpoint } from './CraftCheckpointsBar';
 import { formatPoolDelta, poolStat, sameTarget, type PinnedTarget } from './CraftModPoolPanel';
 import { CraftWorkbenchHeader } from './CraftWorkbenchHeader';
 import { craftCodeFromLocation, draftHistoryToSnapshots } from './CraftingSimulatorTab';
@@ -193,6 +208,49 @@ describe('PoE 2 workbench branches and pinned rolls', () => {
       cap: 10 as const, omens: [] as string[] };
     return { options, target, miss, affix, magic: first.nextState };
   }
+
+  it('restores a saved checkpoint alongside the Magic draft and Undo after Craft → Items → Craft', () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+    });
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('document', new EventTarget());
+    try {
+      const { magic, options } = scenario();
+      const current = {
+        craftState: magic, targetSlot: 'Ring 1' as const, consumption: { OrbofTransmutation: 1 },
+        activeOmenIds: [], totalCostEx: 1, dpsDeltaPct: null,
+      };
+      const mount = () => renderToStaticMarkup(createElement(CraftCheckpointsBar, { current, locale: 'en', onRestore: vi.fn() }));
+      expect(mount()).toContain('0/5');
+      const unmount = bindCraftDraftFlush(() => writeCraftWorkbenchDraft({
+        ...current, historyPast: [options.item], selectedBaseName: magic.baseName, itemLevelInput: magic.itemLevel, craftLogs: [],
+      }));
+      const point = createCraftCheckpoint(current, 1, 'Magic checkpoint', 'en');
+      writeCraftCheckpoints([point]);
+      point.craftState.rarity = 'RARE';
+      unmount();
+      expect(data.has('webpob.craftCheckpoints.poe2.v1')).toBe(true);
+      expect(mount()).toContain('1/5');
+      expect(mount()).toContain('Magic checkpoint');
+      const draft = bootstrapWorkbench(ctx, null, 'Ring 1', undefined, () => 'Gold Ring');
+      expect(draft.craftState).toEqual(magic);
+      expect(draft.historyPast).toEqual([options.item]);
+      expect(readCraftCheckpoints()[0]!.craftState.rarity).toBe('MAGIC');
+      vi.stubGlobal('localStorage', undefined);
+      writeCraftCheckpoints(Array(6).fill(point));
+      const restored = readCraftCheckpoints();
+      expect(restored).toHaveLength(5);
+      restored[0]!.craftState.rarity = 'NORMAL';
+      expect(readCraftCheckpoints()[0]!.craftState.rarity).toBe('RARE');
+    } finally {
+      vi.stubGlobal('localStorage', { setItem: vi.fn() });
+      writeCraftCheckpoints([]);
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('stops on the first transmutation before spending an augmentation and leaves the branch intact', () => {
     const { options, target, miss, affix } = scenario();

@@ -1,4 +1,5 @@
 import { isShieldItemType, type EquipmentSlotId, type Locale } from '@webpob/core';
+import type { SavedCraftPlanRecord } from '../../storage/craftStorage';
 import type {
   CompactEssenceEntry,
   CraftBoneDef,
@@ -16,6 +17,8 @@ import {
 } from '@webpob/data';
 import {
   CRAFT_RUNE_CATALOG,
+  computePoolProbabilities, createRouteBase, instantiateRolledMod, normalizeCraftSockets,
+  resolvePrimaryModPool, solveCraftingRoutes, type CraftRouteGoal, type SolvedCraftRoute,
   buildPoolReport,
   getActiveItemTags,
   getMaterialPriceEx,
@@ -33,7 +36,7 @@ import {
   type CraftedAffixInstance,
   type CraftingItemState,
 } from '@webpob/craft';
-import { t, toTraditionalZh, uiText } from '@webpob/i18n';
+import { getSlotLabel, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { anointReagents } from '../anointPlanner';
 
 export type InspectableMaterialRef =
@@ -103,6 +106,7 @@ const ITEM_CLASS_LABELS: Record<string, [zh: string, en: string, zhTw: string]> 
   Buckler: ['轻盾', 'Buckler', '輕盾'],
   Focus: ['法器', 'Focus', '法器'],
   Quiver: ['箭袋', 'Quiver', '箭袋'],
+  "Prospero's Coin": ['普洛斯彼罗的硬币', "Prospero's Coin", '普洛斯彼羅的硬幣'],
   Ring: ['戒指', 'Ring', '戒指'],
   Amulet: ['项链', 'Amulet', '項鍊'],
   Belt: ['腰带', 'Belt', '腰帶'],
@@ -117,7 +121,7 @@ const ITEM_CLASS_LABELS: Record<string, [zh: string, en: string, zhTw: string]> 
 
 export function formatItemClassLabel(itemClass: string, locale: Locale): string {
   const hit = ITEM_CLASS_LABELS[itemClass];
-  if (!hit) return itemClass;
+  if (!hit) return getSlotLabel(locale, itemClass);
   return uiText(locale, hit[0], hit[1], hit[2]);
 }
 
@@ -1149,6 +1153,76 @@ export function isGuidedSessionCompatible(
       item.baseName === session.goal.baseName &&
       item.itemLevel === session.goal.itemLevel,
   );
+}
+
+export function createGuidedBase(goal: CraftRouteGoal, route: SolvedCraftRoute, ctx: CraftDataContext): CraftingItemState | null {
+  if (!ctx.bases[goal.baseName]) return null;
+  const fracIdx = route.fracturedTargetIndex;
+  const fracMeta = fracIdx !== undefined ? route.policy.targetMeta[fracIdx] : undefined;
+  const fresh = createRouteBase(goal, ctx, fracMeta ? 'RARE' : 'NORMAL');
+  if (fracIdx === undefined) return fresh;
+  if (!fracMeta) return null;
+  const { target } = fracMeta;
+  const candidateGroups = target.groups?.length ? target.groups : [target.group];
+  const pool = computePoolProbabilities(fresh, ctx, {
+    pool: resolvePrimaryModPool(fresh.itemClass),
+    minLevel: 0,
+    ignoreSlotCapacity: true,
+  });
+  const grpList = target.side === 'P' ? pool.prefixGroups : pool.suffixGroups;
+  const hitGrp = grpList.find(g => candidateGroups.includes(g.group) && g.tiers.some(t => t.tierRank <= target.maxTierRank));
+  const bestTier = hitGrp?.tiers.find(t => t.tierRank <= target.maxTierRank);
+  if (!bestTier) return null;
+  const affixes = target.side === 'P' ? fresh.prefixes : fresh.suffixes;
+  affixes.push(instantiateRolledMod(bestTier.mod, target.side, Math.random, {
+    tierRank: bestTier.tierRank,
+    isFractured: true,
+  }));
+  return fresh;
+}
+
+function solveSavedRoute(goal: CraftRouteGoal, ctx: CraftDataContext, prices: CraftPriceTable, strategyId?: SolvedCraftRoute['strategyId']) {
+  const { routes } = solveCraftingRoutes(goal, ctx, prices);
+  return routes.find(r => r.strategyId === strategyId) ?? routes.find(r => r.recommended) ?? routes[0];
+}
+
+export interface PreparedCraftPlan {
+  plan: SavedCraftPlanRecord;
+  item: CraftingItemState;
+  session: { goal: CraftRouteGoal; route: SolvedCraftRoute } | null;
+}
+
+// Resolve the actual starter before asking to replace a build. Reuse it on Load so
+// a shared route is solved (and any fractured starter rolled) exactly once.
+export function prepareCraftPlan(plan: SavedCraftPlanRecord, ctx: CraftDataContext, prices: CraftPriceTable): PreparedCraftPlan | null {
+  if (!Object.hasOwn(ctx.bases, plan.baseName)) return null;
+  try {
+    if (plan.mode === 'workbench') {
+      if (plan.workbenchState?.baseName !== plan.baseName) return null;
+      const item = normalizeCraftSockets(plan.workbenchState);
+      return { plan, item, session: restoreGuidedSessionWithPrices(plan.guidedSession, item, ctx, prices) };
+    }
+    const goal = plan.goal;
+    if (goal?.baseName !== plan.baseName || (goal.startingItem && !isGuidedSessionCompatible({ goal }, goal.startingItem))) return null;
+    const route = solveSavedRoute(goal, ctx, prices, plan.routeSummary?.strategyId);
+    if (!route) return null;
+    const item = route.strategyId === 'current_item_start' ? goal.startingItem : createGuidedBase(goal, route, ctx);
+    if (!item || !isGuidedSessionCompatible({ goal }, item)) return null;
+    return { plan, item, session: { goal, route } };
+  } catch { return null; }
+}
+
+export function restoreGuidedSessionWithPrices(
+  ref: SavedCraftPlanRecord['guidedSession'], item: CraftingItemState, ctx: CraftDataContext, prices: CraftPriceTable,
+) {
+  if (!ref || !isGuidedSessionCompatible(ref, item)) return null;
+  try {
+    const route = solveSavedRoute(ref.goal, ctx, prices, ref.strategyId);
+    return route ? { goal: ref.goal, route } : null;
+  } catch {
+    // A removed mod or obsolete strategy must not prevent recovery of the item.
+    return null;
+  }
 }
 
 type GuideCopy = readonly [title: string, description: string, hint: string];

@@ -358,7 +358,9 @@ describe('shared craft plans and price edits', () => {
   it('rejects malformed and oversized compressed or inflated input before import', async () => {
     const code = (value: unknown, format = CRAFT_PLAN_JSON_FORMAT) =>
       deflateSync(JSON.stringify({ format, plan: value })).toString('base64url');
-    for (const invalid of ['!?', 'A'.repeat(17000), code(plan, 'unknown'), code({ ...plan, itemLevel: 101 }),
+    for (const invalid of ['!?', 'A'.repeat(17000), code(plan, 'unknown'),
+      code({ ...plan, baseName: 'Missing Base' }),
+      code({ ...plan, mode: 'workbench', baseName: 'Missing Base', workbenchState: state }), code({ ...plan, itemLevel: 101 }),
       code({ ...plan, goal: { ...goal, targets: [null] } }),
       code({ ...plan, goal: { ...goal, targets: [{ side: 'P', group: 'IncreasedLife', maxTierRank: 1, groups: 1 }] } }),
       code({ ...plan, guidedSession: { goal } }),
@@ -396,12 +398,8 @@ describe('shared craft plans and price edits', () => {
     const garbage = await resolveValidatedCraftShareLocation({ pathname: '/', search: '?lang=en', hash: '#craft=garbage' });
     expect(garbage).toEqual({ status: 'invalid', code: 'garbage', cleanedUrl: '/?lang=en' });
 
-    const code = await encodeCraftPlanShareCode(plan);
-    const valid = await resolveValidatedCraftShareLocation({ pathname: '/', search: '', hash: `#craft=${code}` });
-    expect(valid.status).toBe('valid');
-    if (valid.status === 'valid') {
-      expect(valid.plan).toEqual(plan);
-    }
+    expect(await resolveValidatedCraftShareLocation({ pathname: '/', search: '?craft=', hash: '' }))
+      .toEqual({ status: 'invalid', code: '', cleanedUrl: '/' });
 
     const empty = await resolveValidatedCraftShareLocation({ pathname: '/', search: '', hash: '' });
     expect(empty).toEqual({ status: 'none' });

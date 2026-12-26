@@ -9,7 +9,7 @@ import {
 } from '@webpob/craft';
 import {
   clonePoe1Checkpoint, formatPoe1AffixLines, formatPoe1FossilTags, hasPoe2CrossGameMarker, poe1BuildPreviewItem, poe1HistoryStep,
-  poe1SlotMatchesItemClass, Poe1CraftingSimulatorTab, Poe1CraftTools, Poe1Workbench, startPoe1Workbench, type Poe1Snapshot,
+  poe1SlotMatchesItemClass, Poe1CraftingSimulatorTab, Poe1CraftTools, Poe1Workbench, startPoe1Workbench, readPoe1CraftSession, writePoe1CraftSession, type Poe1Snapshot,
 } from './Poe1CraftingSimulatorTab';
 
 const store = vi.hoisted(() => ({ locale: 'en' as Locale, build: undefined as Build | undefined }));
@@ -142,6 +142,51 @@ describe('PoE 1 workbench item and session boundaries', () => {
     initial.log[0]![0] = '变更';
     initial.targetSlot = 'Ring 2';
     expect(saved).toEqual(snapshot());
+  });
+
+  it.each(['storage', 'quota exceeded'])('restores the Magic item, Undo, Redo and checkpoint on Craft → Items → Craft with %s', mode => {
+    const data = new Map<string, string>();
+    const initial = startPoe1Workbench(ctx)!;
+    const magic = clonePoe1Checkpoint(initial);
+    magic.craftState.rarity = 'MAGIC';
+    magic.craftState.itemLevel = 91;
+    magic.targetSlot = 'Ring 2';
+    magic.craftState.slotType = 'Ring 2';
+    const mount = () => renderToStaticMarkup(createElement(Poe1Workbench, { locale: 'en', ctx, initial }));
+    const setItem = (key: string, value: string) => data.set(key, value);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: mode === 'storage' ? setItem : () => { throw new DOMException('', 'QuotaExceededError'); },
+    });
+    try {
+      expect(mount()).toContain('0/5');
+      const history = poe1HistoryStep({ past: [], current: initial, future: [] }, magic);
+      const rare = poe1HistoryStep(history, snapshot());
+      const checkpoints = [{ label: 'Magic checkpoint', snapshot: clonePoe1Checkpoint(magic) }];
+      writePoe1CraftSession(poe1HistoryStep(rare, 'undo'), checkpoints);
+      checkpoints[0]!.snapshot.craftState.itemLevel = 1;
+      if (mode === 'storage') expect(data.has('webpob.craftSession.poe1.v1')).toBe(true);
+      const html = mount();
+      expect(html).toContain('1/5');
+      expect(html).toContain('Magic checkpoint');
+      for (const label of ['Undo', 'Redo']) {
+        const button = html.split('</button>').find(text => text.endsWith(label));
+        expect(button).toBeDefined();
+        expect(button!.split('<button').at(-1)).not.toContain('disabled=""');
+      }
+      const session = readPoe1CraftSession(ctx, initial);
+      expect(session.current).toEqual(magic);
+      expect(session.checkpoints[0]!.snapshot).toEqual(magic);
+      expect(poe1HistoryStep(session, 'undo').current).toEqual(initial);
+      expect(poe1HistoryStep(session, 'redo').current).toEqual(snapshot());
+      writePoe1CraftSession(poe1HistoryStep(session, 'redo'), session.checkpoints);
+      expect(readPoe1CraftSession(ctx, initial).current).toEqual(snapshot());
+      expect(mount()).toContain('Magic checkpoint');
+    } finally {
+      vi.stubGlobal('localStorage', { setItem });
+      writePoe1CraftSession({ current: initial, past: [], future: [] }, []);
+      vi.unstubAllGlobals();
+    }
   });
 
   it('undoes and redoes slot, item and costs together and drops stale futures on branching', () => {
