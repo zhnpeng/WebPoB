@@ -45,7 +45,7 @@ function SkillEmblem() {
   return (
     <svg
       aria-hidden="true"
-      className="pointer-events-none absolute top-2 right-0 h-28 w-24 text-[var(--pob-gold)] opacity-20"
+      className="pointer-events-none absolute top-1 right-0 h-24 w-24 text-[var(--pob-gold)] opacity-[0.16]"
       viewBox="-74 -70 120 140"
       fill="none"
       stroke="currentColor"
@@ -271,7 +271,7 @@ export function SidebarStats() {
         </div>
       )}
       {/* Main Skill */}
-      <section className="pob-panel pob-sidebar-hero p-3">
+      <section className="pob-panel pob-sidebar-hero shrink-0 px-3 py-2.5">
         <SkillEmblem />
         <div className="relative flex items-center justify-between gap-2 mb-1">
           <h3 className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[var(--pob-gold)] font-semibold">
@@ -294,7 +294,7 @@ export function SidebarStats() {
               : uiText(locale, '复制战绩', 'Copy Stats')}
           </button>
         </div>
-        <div className="relative my-1 flex flex-wrap items-baseline justify-between gap-x-2">
+        <div className="relative flex flex-wrap justify-start items-baseline gap-2.5 my-1.5">
           <span className="pob-sidebar-dps [overflow-wrap:anywhere]">
             {fmtNum(offence.totalDps)}
           </span>
@@ -307,8 +307,8 @@ export function SidebarStats() {
             {offence.showAverage ? uiText(locale, '平均伤害', 'Average Damage', '平均傷害') : t(locale, 'sidebar.totalDps')}
           </button>
         </div>
-        <div className="relative flex items-center justify-between gap-1 text-[11px] text-zinc-300 mt-0.5">
-          <span className="truncate">{localizeText(offence.mainSkillName, locale)}</span>
+        <div className="relative flex flex-wrap items-center justify-start gap-x-2 gap-y-0.5 text-[11px] text-zinc-300 mt-0.5">
+          <span className="[overflow-wrap:anywhere]">{localizeText(offence.mainSkillName, locale)}</span>
           {offence.mainSkillLevel !== undefined && (
             <span className="font-mono text-[10px] shrink-0 text-zinc-400">
               Lv.{offence.mainSkillLevel}

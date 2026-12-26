@@ -50,6 +50,8 @@ interface TopBarProps {
   onOpenLabs?: () => void;
 }
 
+const HEADER_GHOST = 'bg-[#141a25] hover:bg-[#1d2534] border border-[#2d3544] hover:border-[var(--hair)] text-zinc-300 hover:text-[var(--lit)] transition-colors cursor-pointer';
+
 const APP_VERSION = __APP_VERSION__;
 const GIT_SHA = __GIT_SHA__;
 const BUILT_AT = __BUILT_AT__;
@@ -424,30 +426,32 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
   return (
     <header className="h-12 shrink-0 pob-header border-b px-2.5 md:px-3 xl:px-4 flex items-center justify-between gap-2 md:gap-2.5 select-none relative z-30">
       {treeVersionError && <div role="alert" className="absolute top-full inset-x-0 bg-rose-950 px-3 py-2 text-xs text-rose-100 break-words">{treeVersionError}</div>}
-      {/* Mobile Compact Header (< md) */}
-      <div className="flex md:hidden items-center justify-between gap-2 w-full min-w-0">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+      {/* Compact Header (< lg) */}
+      <div className="flex lg:hidden items-center justify-between gap-1 sm:gap-2 w-full min-w-0">
+        {/* Keep the mobile import verifier's .md:hidden button selector through the tablet range. */}
+        <div className="flex md:hidden md:max-lg:flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
           {brandEmblem('h-7 w-7', 'wp-emblem-mobile')}
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className="min-w-0 flex-1 flex items-center gap-1.5 rounded-md bg-[var(--field)] hover:bg-[var(--f-bg)] border border-[var(--f-edge)] px-2 py-1 text-left cursor-pointer transition-colors"
+            className="min-w-0 flex-1 flex flex-col rounded-md bg-transparent hover:bg-white/5 border border-transparent hover:border-[#2d3544] px-1.5 py-0.5 text-left cursor-pointer transition-colors"
+            aria-expanded={mobileMenuOpen}
             title={uiText(locale, '点击编辑 BD 信息或展开菜单', 'Tap to edit build info or open menu', '點擊編輯流派資訊或開啟選單')}
           >
-            <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 leading-none ${
-                build.game === 'poe2'
-                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/35'
-                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/35'
-              }`}
-            >
-              {build.game === 'poe2' ? 'PoE2' : 'PoE1'}
+            <span className="flex items-center gap-1.5 leading-none">
+              <span
+                className={`px-1 py-0.5 rounded text-[9px] font-bold shrink-0 leading-none ${
+                  build.game === 'poe2'
+                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/35'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/35'
+                }`}
+              >
+                {build.game === 'poe2' ? 'PoE2' : 'PoE1'}
+              </span>
+              <span className="text-[10px] font-mono text-zinc-400 leading-none">Lv.{build.level}</span>
             </span>
-            <span className="text-xs font-semibold text-zinc-100 truncate">
+            <span className="text-xs font-semibold text-zinc-100 truncate leading-tight mt-0.5">
               {currentClass ? localizeText(currentAsc?.name ?? currentClass.name, locale) : uiText(locale, '未知职业', 'Unknown Class', '未知職業')}
-            </span>
-            <span className="text-[11px] font-mono text-zinc-400 shrink-0">
-              Lv.{build.level}
             </span>
           </button>
         </div>
@@ -459,7 +463,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             data-testid="mobile-topbar-feedback-btn"
             onClick={() => setFeedbackOpen(true)}
             title={uiText(locale, '问题反馈与建议（免登录直提，支持贴图）', 'Feedback & Bug Report', '問題回饋與建議（免登入直提，支援貼圖）')}
-            className="flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-emerald-950 bg-emerald-400 hover:bg-emerald-300 border border-emerald-300/80 shadow-[0_0_10px_rgba(52,211,153,0.28)] transition cursor-pointer whitespace-nowrap"
+            className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${HEADER_GHOST}`}
             aria-label={uiText(locale, '问题反馈', 'Feedback', '問題回饋')}
           >
             <MessageSquarePlus className="w-3 h-3 shrink-0" />
@@ -469,7 +473,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             type="button"
             onClick={() => void handleCopyShareUrl()}
             title={uiText(locale, '复制直达分享链接', 'Copy Shareable URL')}
-            className="p-1.5 rounded text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 transition cursor-pointer"
+            className={`p-1.5 rounded ${HEADER_GHOST}`}
             aria-label={uiText(locale, '分享链接', 'Share build URL')}
           >
             {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Link2 className="w-3.5 h-3.5" />}
@@ -479,7 +483,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               type="button"
               data-testid="mobile-lang-btn"
               onClick={() => setLangMenuOpen((v) => !v)}
-              className="flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/40 transition cursor-pointer whitespace-nowrap"
+              className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${HEADER_GHOST}`}
               aria-label={uiText(locale, '切换语言', 'Toggle language', '切換語言')}
               aria-expanded={langMenuOpen}
             >
@@ -554,11 +558,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                       `目前版本 v${APP_VERSION} · 點擊查看更新日誌與檢查更新`,
                     )
               }
-              className={`relative p-1.5 rounded border transition cursor-pointer shrink-0 ${
-                hasUnseenVersion
-                  ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/70 shadow-[0_0_10px_rgba(245,158,11,0.25)]'
-                  : 'bg-[#161b29] hover:bg-[#1f263a] text-zinc-300 hover:text-amber-200 border-[#2c3348] hover:border-amber-500/45'
-              }`}
+              className={`relative p-1.5 rounded shrink-0 ${HEADER_GHOST}`}
               aria-label={uiText(
                 locale,
                 `查看 v${APP_VERSION} 更新日志`,
@@ -566,12 +566,9 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 `查看 v${APP_VERSION} 更新日誌`,
               )}
             >
-              <Sparkles className={`w-3.5 h-3.5 ${hasUnseenVersion ? 'text-amber-300' : 'text-zinc-300'}`} />
+              <Sparkles className="w-3.5 h-3.5" />
               {hasUnseenVersion && (
-                <span className="absolute top-1 right-1 flex h-1.5 w-1.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-full w-full bg-amber-400" />
-                </span>
+                <span className="absolute top-1 right-1 rounded-full h-1.5 w-1.5 bg-amber-400" />
               )}
             </button>
           )}
@@ -591,9 +588,9 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         </div>
       </div>
 
-      {/* Mobile Slide-Down Sheet (< md) */}
+      {/* Compact Slide-Down Sheet (< lg) */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 top-12 z-40 md:hidden flex flex-col">
+        <div className="fixed inset-0 top-12 z-40 lg:hidden flex flex-col">
           <div className="relative z-10 bg-[var(--pob-panel)] border-b border-[var(--pob-line)] shadow-2xl p-3 space-y-3 max-h-[calc(100dvh-3rem)] overflow-y-auto">
             <button type="button" data-testid="mobile-labs-btn" onClick={() => { setMobileMenuOpen(false); onOpenLabs?.(); }} className="text-xs text-amber-200 rounded border border-[var(--f-edge)] bg-[var(--field)] px-3 py-2">
               {uiText(locale, '实验功能', 'Experimental Labs', '實驗功能')}
@@ -976,17 +973,17 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         </div>
       )}
 
-      {/* Desktop Header (md+) */}
-      <div className="hidden md:flex items-center justify-between gap-2 xl:gap-2.5 w-full min-w-0">
+      {/* Desktop Header (lg+) */}
+      <div className="hidden lg:flex items-center justify-between gap-2 xl:gap-2.5 w-full min-w-0">
       {betaBadge}
       {/* Left: Brand & Game Selector */}
       <div className="flex items-center gap-2 shrink-0">
         <div
-          className="flex items-center gap-2 shrink-0"
+          className="hidden min-[1120px]:flex items-center gap-2 shrink-0"
           title={`${t(locale, 'app.title')} — ${t(locale, 'app.subtitle')}`}
         >
           {brandEmblem('h-7 w-7', 'wp-emblem-desktop')}
-          <div className="hidden min-[1800px]:block pob-wordmark whitespace-nowrap">
+          <div className="hidden min-[1440px]:block pob-wordmark whitespace-nowrap">
             {t(locale, 'app.title')}
           </div>
         </div>
@@ -1023,7 +1020,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
       {/* Center: Build Meta (Name, Class, Ascendancy, Level, PoE 2 Weapon Set) */}
       <div
         data-testid="topbar-build-meta"
-        className="pob-meta flex-1 flex items-center gap-1 min-[1536px]:gap-2 overflow-x-auto min-w-0"
+        className="pob-meta flex-1 flex items-center gap-1 min-[1680px]:gap-2 min-w-0"
       >
         <input
           type="text"
@@ -1036,7 +1033,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             setEditingBuildName((cur) => (cur ? { ...cur, value: next } : cur));
             setBuildMeta({ name: next });
           }}
-          className="pob-input rounded px-1.5 min-[1536px]:px-2 py-1 text-xs font-medium min-w-[48px] max-w-[116px] min-[1536px]:max-w-[168px] min-[1680px]:max-w-[216px] flex-1"
+          className="pob-input rounded py-1 text-xs font-medium min-w-[44px] max-w-[96px] min-[1440px]:max-w-[112px] min-[1536px]:max-w-[160px] min-[1680px]:max-w-[210px] flex-1"
           aria-label={uiText(locale, '构筑名称', 'Build Name', '流派名稱')}
         />
 
@@ -1044,7 +1041,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           testId="topbar-class-select"
           ariaLabel={t(locale, 'topbar.class')}
           prefixLabel={t(locale, 'topbar.class')}
-          prefixClassName="hidden min-[1360px]:inline text-zinc-400 hover:text-zinc-200"
+          prefixClassName="hidden min-[1440px]:inline text-zinc-400 hover:text-zinc-200"
           value={build.classId}
           options={classOptions}
           onChange={(classId) => setBuildMeta({ classId })}
@@ -1056,7 +1053,9 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           testId="topbar-ascendancy-select"
           ariaLabel={t(locale, 'topbar.ascendancy')}
           prefixLabel={t(locale, 'topbar.ascendancy')}
-          prefixClassName="hidden min-[1680px]:inline text-zinc-400 hover:text-zinc-200"
+          prefixClassName="hidden min-[1920px]:inline text-zinc-400 hover:text-zinc-200"
+          fullWidth
+          containerClassName="flex items-center gap-1 text-xs min-w-[72px] whitespace-nowrap"
           value={build.ascendancyId}
           options={ascendancyOptions}
           onChange={(ascendancyId) => setBuildMeta({ ascendancyId })}
@@ -1069,7 +1068,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             testId="bloodline-ascendancy-select"
             ariaLabel={t(locale, 'topbar.bloodline')}
             prefixLabel={t(locale, 'topbar.bloodline')}
-            prefixClassName="text-rose-300/90 hover:text-rose-200"
+            prefixClassName="hidden xl:inline text-rose-300/90 hover:text-rose-200"
             value={build.secondaryAscendancyId ?? ''}
             options={bloodlineOptions}
             onChange={(secondaryAscendancyId) => setBuildMeta({ secondaryAscendancyId })}
@@ -1082,9 +1081,9 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         )}
 
         <div className="flex items-center gap-1 text-xs shrink-0 whitespace-nowrap">
-          <span className="text-zinc-400 shrink-0" title={t(locale, 'topbar.level')}>
-            <span className="hidden min-[1680px]:inline">{t(locale, 'topbar.level')}</span>
-            <span className="min-[1680px]:hidden">{uiText(locale, '级', 'Lv', '級')}</span>
+          <span className="hidden min-[1120px]:inline text-zinc-400 shrink-0" title={t(locale, 'topbar.level')}>
+            <span className="hidden min-[1920px]:inline">{t(locale, 'topbar.level')}</span>
+            <span className="min-[1920px]:hidden">{uiText(locale, '级', 'Lv', '級')}</span>
           </span>
           <input
             type="number"
@@ -1094,16 +1093,16 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             onChange={(e) =>
               setBuildMeta({ level: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })
             }
-            className="pob-input rounded px-1 py-1 text-xs w-[52px] text-center shrink-0"
+            className="pob-input rounded px-1 py-1 text-xs w-9 min-[1536px]:w-[52px] text-center shrink-0"
             aria-label={t(locale, 'topbar.level')}
           />
         </div>
 
         {build.game === 'poe2' && (
           <div className="flex items-center gap-0.5 min-[1680px]:gap-1 bg-[var(--field)] p-0.5 rounded-[var(--small)] border border-[var(--f-edge)] shrink-0 whitespace-nowrap">
-            <span className="text-[11px] text-zinc-400 px-1" title={t(locale, 'topbar.weaponSet')}>
-              <span className="hidden min-[1680px]:inline">{t(locale, 'topbar.weaponSet')}</span>
-              <span className="min-[1680px]:hidden">{uiText(locale, '武器', 'Set', '武器')}</span>
+            <span className="hidden xl:inline text-[11px] text-zinc-400 px-1" title={t(locale, 'topbar.weaponSet')}>
+              <span className="hidden min-[1920px]:inline">{t(locale, 'topbar.weaponSet')}</span>
+              <span className="min-[1920px]:hidden">{uiText(locale, '武器', 'Set', '武器')}</span>
             </span>
             {(hasThirdWeaponSetState(build) ? [1, 2, 3] as const : [1, 2] as const).map(ws => (
               <button key={ws} type="button" data-testid={`topbar-weapon-set-${ws}`}
@@ -1111,7 +1110,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 aria-label={`${t(locale, 'topbar.weaponSet')} ${getWeaponSetRomanLabel(ws)}`}
                 title={`${t(locale, 'topbar.weaponSet')} ${getWeaponSetRomanLabel(ws)}`}
                 onClick={() => setBuildMeta({ activeWeaponSet: ws })}
-                className={`px-1.5 min-[1680px]:px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
+                className={`px-1 min-[1536px]:px-1.5 min-[1680px]:px-2 py-0.5 text-xs rounded font-semibold cursor-pointer ${build.activeWeaponSet === ws
                   ? `border ${getPoe2WeaponSetTokens(ws).pillActiveClass}`
                   : `text-zinc-400 ${getPoe2WeaponSetTokens(ws).pillIdleHoverClass}`}`}>
                 {getWeaponSetRomanLabel(ws)}
@@ -1122,7 +1121,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
       </div>
 
       {/* Right: Streamlined 4-Cluster Action Bar */}
-      <div className="flex items-center gap-1 min-[1500px]:gap-1.5 shrink-0 whitespace-nowrap">
+      <div className="pob-header-tools flex items-center gap-0.5 xl:gap-1 min-[1680px]:gap-1.5 shrink-0 whitespace-nowrap">
         {/* Cluster 1: Quick Editor Tools (Search + Undo/Redo) */}
         <div className="flex items-center rounded-[var(--small)] bg-[var(--field)] p-0.5 border border-[var(--f-edge)] shrink-0">
           {onOpenCommandPalette && (
@@ -1177,7 +1176,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 ? 'border-amber-400/55'
                 : justManualSaved
                   ? 'border-emerald-400/60'
-                  : 'border-emerald-500/35'
+                  : 'border-[#2d3544]'
           }`}
         >
           <button
@@ -1196,18 +1195,20 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               'Save build (Ctrl/Cmd+S)',
               '儲存目前流派 (Ctrl/Cmd+S)',
             )}
-            className={`flex items-center gap-1 px-2 py-1 text-xs text-emerald-200 transition cursor-pointer whitespace-nowrap ${
+            className={`flex items-center gap-1 px-2 py-1 text-xs transition cursor-pointer whitespace-nowrap ${
               justManualSaved
-                ? 'bg-emerald-500/20 hover:bg-emerald-500/25'
-                : 'bg-emerald-500/10 hover:bg-emerald-500/20'
+                ? 'text-emerald-200 bg-emerald-500/20 hover:bg-emerald-500/25'
+                : autosaveIsError || autosaveWarning
+                  ? 'text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20'
+                  : 'text-zinc-200 bg-[#141a25] hover:bg-[#1d2534]'
             }`}
           >
             {justManualSaved ? (
               <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
             ) : (
-              <Save className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <Save className="w-3.5 h-3.5 text-emerald-300/80 shrink-0" />
             )}
-            <span className="hidden min-[1280px]:inline">
+            <span className="hidden min-[1360px]:inline">
               {justManualSaved
                 ? uiText(locale, '已保存', 'Saved', '已儲存')
                 : uiText(locale, '保存', 'Save', '儲存')}
@@ -1219,7 +1220,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 ? 'bg-rose-500/40'
                 : autosaveWarning
                   ? 'bg-amber-400/40'
-                  : 'bg-emerald-500/25'
+                  : justManualSaved ? 'bg-emerald-500/25' : 'bg-[#2d3544]'
             }`}
             aria-hidden="true"
           />
@@ -1235,9 +1236,9 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 ? 'text-rose-200 bg-rose-500/15 hover:bg-rose-500/25'
                 : autosaveWarning
                   ? 'text-amber-200 bg-amber-500/15 hover:bg-amber-500/25'
-                  : autosaveIsIdle
-                    ? 'text-zinc-300 bg-emerald-500/10 hover:bg-zinc-500/20'
-                    : 'text-emerald-200/90 bg-emerald-500/10 hover:bg-emerald-500/20'
+                  : justManualSaved
+                    ? 'text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20'
+                    : 'text-zinc-200 bg-[#141a25] hover:bg-[#1d2534]'
             }`}
           >
             {autosaveIsError ? (
@@ -1298,12 +1299,12 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
         </button>
 
         {/* Cluster 3: Unified Share + Card Split Button & More Menu */}
-        <div className="relative flex items-center rounded border border-sky-500/40 bg-sky-500/12 shrink-0">
+        <div className="relative flex items-center rounded border border-[#2d3544] hover:border-[var(--hair)] bg-[#141a25] text-zinc-300 shrink-0">
           <button
             type="button"
             onClick={() => void handleCopyShareUrl()}
             title={uiText(locale, '复制直达分享链接 (#pob=...)', 'Copy Shareable URL (#pob=...)')}
-            className="flex items-center gap-1 px-2 py-1 text-xs text-sky-200 hover:bg-sky-500/22 transition cursor-pointer rounded-l"
+            className="flex items-center gap-1 px-2 py-1 text-xs hover:bg-[#1d2534] hover:text-[var(--lit)] transition cursor-pointer rounded-l"
           >
             {copiedUrl ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Link2 className="w-3.5 h-3.5" />}
             <span className="hidden min-[1800px]:inline">
@@ -1312,7 +1313,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                 : uiText(locale, '分享', 'Share')}
             </span>
           </button>
-          <span className="w-px self-stretch bg-sky-500/30" aria-hidden="true" />
+          <span className="w-px self-stretch bg-[#2d3544]" aria-hidden="true" />
           <button
             type="button"
             data-testid="topbar-card-btn"
@@ -1324,7 +1325,7 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
             title={uiText(locale, '导出 PNG 构筑卡片 / Markdown 摘要', 'Export Build Card (PNG / Markdown)', '匯出 PNG 流派戰報卡片 / Markdown 摘要')}
             aria-label={uiText(locale, '导出战报卡片与摘要', 'Export build card and summary', '匯出戰報卡片與摘要')}
             aria-expanded={cardMenuOpen}
-            className="flex items-center px-1.5 py-1 text-xs text-sky-200 hover:bg-sky-500/22 transition cursor-pointer rounded-r"
+            className="flex items-center px-1.5 py-1 text-xs hover:bg-[#1d2534] hover:text-[var(--lit)] transition cursor-pointer rounded-r"
           >
             {copiedMd ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <ChevronDown className="w-3.5 h-3.5 opacity-85" />}
           </button>
@@ -1441,13 +1442,13 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
               setMoreMenuOpen(false);
               setLangMenuOpen((v) => !v);
             }}
-            className="flex items-center gap-1 rounded-[var(--small)] px-2 py-1 text-xs font-semibold bg-[var(--fade)] hover:bg-amber-500/20 text-[var(--lit)] border border-[var(--hair)] transition cursor-pointer whitespace-nowrap"
+            className={`flex items-center gap-1 rounded-[var(--small)] px-2 py-1 text-xs font-semibold whitespace-nowrap ${HEADER_GHOST}`}
             aria-label={uiText(locale, '切换语言', 'Language switcher', '切換語言')}
             aria-expanded={langMenuOpen}
           >
             <Globe className="w-3.5 h-3.5" />
-            <span>{currentLocaleOption.shortLabel}</span>
-            <ChevronDown className="w-3 h-3 opacity-75" />
+            <span className="hidden xl:inline">{currentLocaleOption.shortLabel}</span>
+            <ChevronDown className="hidden xl:block w-3 h-3 opacity-75" />
           </button>
           {langMenuOpen && (
             <>
@@ -1484,10 +1485,10 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
           data-testid="topbar-feedback-btn"
           onClick={() => setFeedbackOpen(true)}
           title={uiText(locale, '问题反馈与建议（免登录直提，支持贴图）', 'Feedback & Bug Report (no login, screenshot paste)', '問題回饋與建議（免登入直提，支援貼圖）')}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-emerald-950 bg-emerald-400 hover:bg-emerald-300 border border-emerald-300/80 shadow-[0_0_12px_rgba(52,211,153,0.35)] transition cursor-pointer whitespace-nowrap"
+          className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold whitespace-nowrap ${HEADER_GHOST}`}
         >
           <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
-          <span className="sr-only min-[1500px]:not-sr-only">{uiText(locale, '反馈', 'Feedback', '回饋')}</span>
+          <span className="sr-only min-[1600px]:not-sr-only">{uiText(locale, '反馈', 'Feedback', '回饋')}</span>
         </button>
 
         <div className="hidden min-[1360px]:flex shrink-0">
@@ -1540,19 +1541,13 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
                     `目前版本 v${APP_VERSION} (${GIT_SHA}) · 點擊查看更新日誌與檢查更新`,
                   )
             }
-            className={`flex items-center gap-1 rounded-md px-1.5 xl:px-2 py-1 text-[11px] font-mono transition cursor-pointer whitespace-nowrap border ${
-              hasUnseenVersion
-                ? 'font-semibold text-amber-100 bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/75 shadow-[0_0_12px_rgba(245,158,11,0.24)]'
-                : 'text-zinc-300 bg-[#161b29] hover:bg-[#1f263a] hover:text-amber-200 border-[#2c3348] hover:border-amber-500/45'
-            }`}
+            className={`flex items-center gap-1 rounded-md px-1.5 xl:px-2 py-1 text-[11px] font-mono whitespace-nowrap ${HEADER_GHOST}`}
           >
             {hasUnseenVersion && (
-              <span className="relative flex h-1.5 w-1.5 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-75" />
-                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-400" />
-              </span>
+              <span className="rounded-full h-1.5 w-1.5 bg-amber-400 shrink-0" />
             )}
-            <span>v{APP_VERSION}</span>
+            <Sparkles className="w-3.5 h-3.5 xl:hidden" />
+            <span className="sr-only xl:not-sr-only">v{APP_VERSION}</span>
           </button>
         )}
       </div>

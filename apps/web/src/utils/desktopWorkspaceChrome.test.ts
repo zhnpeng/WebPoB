@@ -191,6 +191,28 @@ describe('desktop workspace chrome SSR', () => {
     expect(html).toMatch(/<div role="alert"[^>]*>Synthetic tree version warning<\/div>/);
   });
 
+  it.each([
+    ['poe1', 'PoE1', 'Elementalist'],
+    ['poe2', 'PoE2', 'Sorceress'],
+  ] as const)('stacks the %s badge and level above the compact header ascendancy or class', (game, badge, name) => {
+    const sample = getSampleBuild(game);
+    const build = game === 'poe2' ? { ...sample, ascendancyId: '' } : sample;
+    store.setState({ build });
+    const html = renderToStaticMarkup(createElement(TopBar));
+    const summary = html.match(/<button[^>]*class="[^"]*flex-col[^"]*"[^>]*>[\s\S]*?<\/button>/)?.[0];
+    expect(html).toContain('flex lg:hidden');
+    expect(html).toContain('hidden lg:flex');
+    expect(summary).toContain(`>${badge}</span>`);
+    expect(summary).toContain(`>Lv.${build.level}</span></span><span class="`);
+    expect(summary).toContain(`>${name}</span></button>`);
+  });
+
+  it.each(['poe1', 'poe2'] as const)('keeps the %s main skill card at full height inside the scrolling sidebar', game => {
+    store.setState({ build: getSampleBuild(game), calcReady: true, dataLoading: false });
+    const hero = renderApp().match(/<section class="[^"]*pob-sidebar-hero[^"]*">/)?.[0];
+    expect(hero).toContain('shrink-0');
+  });
+
   for (const game of ['poe1', 'poe2'] as const) {
     it.each(labels)(`${game}: defaults to expanded in %s`, (locale, hideLabel) => {
       store.setState({ locale, build: getSampleBuild(game) });
