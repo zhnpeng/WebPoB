@@ -30,6 +30,12 @@ export interface PassiveSearchIndexOptions {
 
 const zhCnStatCache = new Map<string, string>();
 const zhTwStatCache = new Map<string, string>();
+// The deferred Traditional Chinese overlay can update these two fields in place.
+const baseEntries = new WeakMap<PassiveNode, {
+  entry: PassiveSearchEntry;
+  nameZhTw: PassiveNode['name']['zhTw'];
+  statsZhTw: PassiveNode['statsZhTw'];
+}>();
 
 function cachedLocalizeStat(stat: string, locale: 'zh-CN' | 'zh-TW'): string {
   const cache = locale === 'zh-TW' ? zhTwStatCache : zhCnStatCache;
@@ -68,6 +74,7 @@ function expandStatsMultilingual(
 function buildEffectiveNodeParts(
   node: PassiveNode,
   options?: PassiveSearchIndexOptions,
+  chosenMastery?: string,
 ): string[] {
   const parts: string[] = [`#${node.id}`];
 
@@ -117,7 +124,6 @@ function buildEffectiveNodeParts(
   );
 
   // 4. Unselected multiple-choice nodes preview every candidate; a selection narrows the index.
-  const chosenMastery = options?.masteryEffects?.[node.id];
   if (!chosenMastery?.trim() && node.variantEffects?.length) {
     const baseStats = new Set(expandStatsMultilingual(node.stats, node.statsZh, node.statsZhTw));
     for (const variant of node.variantEffects) {
@@ -462,7 +468,7 @@ export function compilePassiveSearchQuery(rawQuery: string): CompiledPassiveSear
 
 /**
  * Precompute lowercased, newline-delimited, and simplified-Chinese search
- * haystacks once per tree/build-override/locale revision instead of re-running
+ * haystacks once per unmodified node across locales and mounts, avoiding
  * `localizeStatLine` and `toSimplifiedZh` across all ~5,000 passive nodes on
  * every keystroke. Joining lines with `\n` keeps regex anchors (`^`, `$`) and
  * `.` wildcards scoped to individual names and stat lines.
@@ -475,16 +481,23 @@ export function buildPassiveSearchIndex(
   const entries: PassiveSearchEntry[] = new Array(nodes.length);
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]!;
-    const raw = buildEffectiveNodeParts(node, options)
+    const chosenMastery = node.kind === 'mastery' || node.variantEffects?.length
+      ? options?.masteryEffects?.[node.id] : undefined;
+    const customized = options?.nodeOverrides?.[node.id] || options?.attributeOverrides?.[node.id] || chosenMastery;
+    if (!customized) {
+      const cached = baseEntries.get(node);
+      if (cached && cached.nameZhTw === node.name.zhTw && cached.statsZhTw === node.statsZhTw) {
+        entries[i] = cached.entry;
+        continue;
+      }
+    }
+    const raw = buildEffectiveNodeParts(node, options, chosenMastery)
       .filter(Boolean)
       .join('\n')
       .toLowerCase();
-    const simpCandidate = toSimplifiedZh(raw);
-    entries[i] = {
-      node,
-      raw,
-      simp: simpCandidate === raw ? raw : simpCandidate,
-    };
+    const entry = { node, raw, simp: toSimplifiedZh(raw) };
+    entries[i] = entry;
+    if (!customized) baseEntries.set(node, { entry, nameZhTw: node.name.zhTw, statsZhTw: node.statsZhTw });
   }
   return entries;
 }

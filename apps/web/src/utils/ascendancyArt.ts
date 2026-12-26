@@ -56,7 +56,29 @@ export function loadAscendancyArtManifest(): Promise<AscendancyArtManifest | nul
 
 const imageCache = new Map<string, HTMLImageElement>();
 const imageCallbacks = new Map<string, Set<() => void>>();
-const medallionCanvases = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>();
+const readyRawUrlCache = new Map<string, HTMLImageElement>();
+let lastManifestRef = getDataManifest();
+let imageRevision = 0;
+let medallionCanvases = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>();
+
+/** Sprite plans may bypass image lookup entirely, so they check the same revision. */
+export function getArtImageCacheRevision(): number {
+  const currentManifest = getDataManifest();
+  if (currentManifest !== lastManifestRef) {
+    readyRawUrlCache.clear();
+    lastManifestRef = currentManifest;
+    imageRevision++;
+  }
+  return imageRevision;
+}
+
+export function clearArtImageCache(): void {
+  imageCache.clear();
+  imageCallbacks.clear();
+  readyRawUrlCache.clear();
+  medallionCanvases = new WeakMap();
+  imageRevision++;
+}
 
 /** Cache the circular center crop and rim together so camera changes only scale the result. */
 export function getCachedCircularMedallionCanvas(
@@ -100,14 +122,19 @@ export function getCachedCircularMedallionCanvas(
  */
 export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImageElement | null {
   const isDataAsset = rawUrl.startsWith('/data/');
+  if (isDataAsset) getArtImageCacheRevision();
+  const ready = readyRawUrlCache.get(rawUrl);
+  if (ready) return ready;
   const relFile = isDataAsset ? rawUrl.slice('/data/'.length) : '';
-  const manifest = isDataAsset ? getDataManifest() : null;
+  const manifest = isDataAsset ? lastManifestRef : null;
   const cacheKey = isDataAsset ? resolveSameOriginDataUrl('/data', relFile, manifest) : rawUrl;
-  const primaryUrl = isDataAsset ? resolveVersionedDataUrl('/data', relFile, manifest) : rawUrl;
 
   const existing = imageCache.get(cacheKey);
   if (existing) {
-    if (existing.complete && existing.naturalWidth > 0) return existing;
+    if (existing.complete && existing.naturalWidth > 0) {
+      readyRawUrlCache.set(rawUrl, existing);
+      return existing;
+    }
     if (onLoad) {
       let cbs = imageCallbacks.get(cacheKey);
       if (!cbs) {
@@ -119,6 +146,7 @@ export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImag
     return null;
   }
 
+  const primaryUrl = isDataAsset ? resolveVersionedDataUrl('/data', relFile, manifest) : rawUrl;
   const img = new Image();
   img.crossOrigin = 'anonymous';
   imageCache.set(cacheKey, img);
@@ -130,6 +158,7 @@ export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImag
   const usingCdn = primaryUrl !== cacheKey;
 
   img.onload = () => {
+    if (imageCache.get(cacheKey) !== img) return;
     if (usingCdn && !retriedSameOrigin) {
       recordDataCdnSuccess();
     }
@@ -140,6 +169,7 @@ export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImag
     }
   };
   img.onerror = () => {
+    if (imageCache.get(cacheKey) !== img) return;
     if (usingCdn && !retriedSameOrigin) {
       retriedSameOrigin = true;
       recordDataCdnFailure();

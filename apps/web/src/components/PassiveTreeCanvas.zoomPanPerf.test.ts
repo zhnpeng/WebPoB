@@ -1,8 +1,10 @@
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PassiveNode } from '@webpob/core';
 import { createEmptyBuild, registerTreeData } from '@webpob/data';
 import { getCachedCircularMedallionCanvas } from '../utils/ascendancyArt';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
+import { buildPassiveSearchIndex } from '../utils/passiveTreeSearch';
 import { useWebPobStore as store } from '../store/useWebPobStore';
 import { PassiveTreeCanvas } from './PassiveTreeCanvas';
 
@@ -11,12 +13,30 @@ const hooks = vi.hoisted(() => ({
   effects: [] as Array<() => unknown>,
   setState: vi.fn(),
   baked: true,
+  queries: [] as string[],
+  refs: [] as { current: unknown }[],
+  memos: [] as { deps: unknown[]; value: unknown }[],
+  refIndex: 0,
+  memoIndex: 0,
 }));
+vi.mock('../utils/passiveTreeSearch', { spy: true });
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
-  useState: (initial: unknown) => [typeof initial === 'function' ? initial() : initial, hooks.setState],
-  useRef: (current: unknown) => ({ current }),
-  useMemo: (factory: () => unknown) => factory(),
+  useState: (initial: unknown) => [
+    initial === '' ? hooks.queries.shift() ?? '' : typeof initial === 'function' ? initial() : initial,
+    hooks.setState,
+  ],
+  useRef: (current: unknown) => hooks.refs[hooks.refIndex++] ??= { current },
+  useMemo: (factory: () => unknown, deps: unknown[]) => {
+    const index = hooks.memoIndex++;
+    const prev = hooks.memos[index];
+    if (prev && deps.length === prev.deps.length && deps.every((dep, i) => Object.is(dep, prev.deps[i]))) {
+      return prev.value;
+    }
+    const value = factory();
+    hooks.memos[index] = { deps, value };
+    return value;
+  },
   useCallback: (callback: unknown) => callback,
   useEffect: (run: () => unknown) => { hooks.effects.push(run); },
   useLayoutEffect: () => {},
@@ -39,18 +59,34 @@ class TestPath {
   arc = vi.fn();
 }
 
-function mount() {
+function mount({ search = '', jump = '', extraHits = 0, oracle = false }:
+  { search?: string; jump?: string; extraHits?: number; oracle?: boolean } = {}) {
   const build = createEmptyBuild('poe2');
   build.tree.treeVersion = 'canvas-motion';
   build.tree.allocatedNodeIds = [1, 2];
+  const nodes: Record<number, PassiveNode> = {
+    1: { id: 1, name: { en: 'Start', zh: '起点' }, kind: 'start', x: 0, y: 0, stats: [], adjacent: [2] },
+    2: { id: 2, name: { en: 'Test', zh: '测试' }, kind: 'keystone', x: 500, y: 0, stats: [], adjacent: [1, 3] },
+    3: { id: 3, name: { en: 'Small', zh: '小点' }, kind: 'small', x: 900, y: 0, stats: [], adjacent: [2] },
+  };
+  if (oracle) {
+    build.ascendancyId = 'Oracle';
+    build.tree.nodeOverrides = { 2: { name: 'Override', stats: ['+10 to Strength'] } };
+    nodes[5571] = {
+      id: 5571, kind: 'notable', x: 1200, y: 800, stats: [], adjacent: [], ascendancyId: 'Oracle',
+      name: { en: 'Default', zh: '默认' }, classOptions: { Oracle: { name: 'Projected', stats: [] } },
+    };
+    nodes[5572] = {
+      id: 5572, kind: 'small', x: 1100, y: 200, stats: [], adjacent: [],
+      name: { en: 'Hidden', zh: '隐藏' }, unlockConstraint: { nodes: [5571] },
+    };
+  }
+  for (let i = 0; i < extraHits; i++) {
+    nodes[4 + i] = { ...nodes[3]!, id: 4 + i, x: 100 + i * 10, y: 100, adjacent: [] };
+  }
   registerTreeData({
     game: build.game, version: build.tree.treeVersion, isOfficialFull: true,
-    classStartNodeIds: { [build.classId]: 1 },
-    nodes: {
-      1: { id: 1, name: { en: 'Start', zh: '起点' }, kind: 'start', x: 0, y: 0, stats: [], adjacent: [2] },
-      2: { id: 2, name: { en: 'Test', zh: '测试' }, kind: 'keystone', x: 500, y: 0, stats: [], adjacent: [1, 3] },
-      3: { id: 3, name: { en: 'Small', zh: '小点' }, kind: 'small', x: 900, y: 0, stats: [], adjacent: [2] },
-    },
+    classStartNodeIds: { [build.classId]: 1 }, nodes,
   });
   store.setState({ build, locale: 'zh-CN', calc: createEmptyCalcOutput(build), treePaintMode: 'shared' });
   const frames: FrameRequestCallback[] = [];
@@ -64,11 +100,16 @@ function mount() {
   });
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
   const calls = {
+    searchRing: vi.fn(),
     createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
     stroke: vi.fn(), clip: vi.fn(), drawImage: vi.fn(), setTransform: vi.fn(), strokeText: vi.fn(),
   };
   const ctx = new Proxy<Record<string, unknown>>({ ...calls }, {
     get: (obj, key: string) => obj[key] ?? (() => {}),
+    set: (obj, key, value) => {
+      if (key === 'strokeStyle' && value === '#facc15') calls.searchRing();
+      return Reflect.set(obj, key, value);
+    },
   });
   const resizes = vi.fn();
   const surface = new Proxy({
@@ -81,10 +122,19 @@ function mount() {
       return Reflect.set(obj, key, value);
     },
   });
-  hooks.effects = [];
+  hooks.memos = [];
+  hooks.refs = [];
   hooks.setState.mockClear();
   hooks.baked = true;
-  const view = PassiveTreeCanvas();
+  vi.mocked(buildPassiveSearchIndex).mockClear();
+  const render = () => {
+    hooks.effects = [];
+    hooks.refIndex = hooks.memoIndex = 0;
+    // Empty-string state fields in render order: search, jewel, cluster, jump.
+    hooks.queries = [search, '', '', jump];
+    return PassiveTreeCanvas();
+  };
+  const view = render();
   const children = view.props.children as ReactElement<Record<string, any>>[];
   const canvas = children.find(el => el?.type === 'canvas')!.props;
   const controls = children.find(el => el?.props?.['data-testid'] === 'tree-camera-controls')!.props.children;
@@ -104,14 +154,54 @@ function mount() {
     currentTarget: surface, clientX, clientY: 200, pointerId, pointerType, button: 0,
   });
   const wheel = surface.addEventListener.mock.calls.find(([name]) => name === 'wheel')![1];
-  return { canvas, surface, calls, frame, frames, resizes, resize, metrics, pointer, controls, wheel, rect };
+  return { canvas, surface, calls, frame, frames, resizes, resize, metrics, pointer, controls, wheel, rect, render };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('passive tree camera and render loop', () => {
+  it('preserves projected nodes and overrides on normal allocations and reindexes Oracle unlocks', () => {
+    const { render } = mount({ search: 'Projected', oracle: true });
+    const calls = vi.mocked(buildPassiveSearchIndex).mock.calls;
+    expect(calls[0]![0].find(n => n.id === 5571)?.name.en).toBe('Projected');
+    expect(calls[0]![0].some(n => n.id === 5572)).toBe(false);
+    const { build } = store.getState();
+    const allocate = (...ids: number[]) => {
+      store.setState({ build: { ...build, tree: { ...build.tree, allocatedNodeIds: ids,
+        nodeOverrides: { ...build.tree.nodeOverrides } } } });
+      render();
+    };
+    allocate(1, 2, 3);
+    allocate(1, 2);
+    expect(calls).toHaveLength(1);
+    allocate(1, 2, 5571);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]![0].some(n => n.id === 5572)).toBe(true);
+  });
+
+  it('skips whitespace queries and builds the index for jump-only searches', () => {
+    mount({ search: '  ', jump: '  ' });
+    expect(buildPassiveSearchIndex).not.toHaveBeenCalled();
+    mount({ jump: 'Test' });
+    expect(buildPassiveSearchIndex).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(buildPassiveSearchIndex).mock.calls[0]![0]).toHaveLength(3);
+  });
+
+  it('keeps all search rings and limits only broad small-node labels at overview zoom', () => {
+    const narrow = mount({ search: '小', extraHits: 63 });
+    expect(narrow.calls.searchRing).toHaveBeenCalledTimes(64);
+    expect(narrow.calls.strokeText.mock.calls.filter(([text]) => text === '小点')).toHaveLength(64);
+    const { calls, frame, metrics } = mount({ search: '小', extraHits: 64 });
+    expect(calls.searchRing).toHaveBeenCalledTimes(65);
+    expect(calls.strokeText.mock.calls.some(([text]) => text === '小点')).toBe(false);
+    metrics.centerOnNode(2);
+    frame();
+    expect(calls.strokeText.mock.calls.filter(([text]) => text === '小点')).toHaveLength(65);
+  });
+
   it('coalesces captured pan events and redraws existing paths without React, resize, clipping or layout reads', () => {
     const { surface, canvas, calls, frame, resizes, metrics, pointer } = mount();
+    expect(buildPassiveSearchIndex).not.toHaveBeenCalled();
     expect(surface).toMatchObject({ width: 1352, height: 902 });
     expect(metrics.duplicateVisibleCoordCount).toBe(0);
     expect(metrics.getAllocationOrderMap()).toEqual({});
@@ -134,6 +224,7 @@ describe('passive tree camera and render loop', () => {
     expect(calls.createRadialGradient).toHaveBeenCalledTimes(gradients);
     expect(calls.strokeText).not.toHaveBeenCalled();
     expect(calls.clip).not.toHaveBeenCalled();
+    expect(buildPassiveSearchIndex).not.toHaveBeenCalled();
     for (const path of paths) expect(calls.stroke.mock.calls.filter(([item]) => item === path)).toHaveLength(2);
     canvas.onPointerUp(pointer(180));
     frame();
@@ -156,6 +247,8 @@ describe('passive tree camera and render loop', () => {
     expect(hooks.setState).not.toHaveBeenCalled();
     expect(calls.strokeText).not.toHaveBeenCalled();
     expect(metrics.camera.zoom).toBeGreaterThan(0.08);
+    expect(calls.clip).not.toHaveBeenCalled();
+    expect(buildPassiveSearchIndex).not.toHaveBeenCalled();
     expect(metrics.camera.zoom).toBeLessThan(0.08 * 1.16);
     expect(metrics.getNodeClientPos(2).x).toBeCloseTo(500.5);
     for (let i = 0; frames.length && i < 40; i++) frame();

@@ -3,9 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getCachedArtImage, getCachedCircularMedallionCanvas } from './ascendancyArt';
-import { hydrateCompactTree, type CompactTreePayload } from '@webpob/data';
+import { clearArtImageCache, getCachedArtImage, getCachedCircularMedallionCanvas } from './ascendancyArt';
 import {
+  configureDataCdnBase, getDataManifest, hydrateCompactTree, registerDataManifest, resetDataCdnState,
+  type CompactTreePayload, type DataManifest,
+} from '@webpob/data';
+import {
+  clearCircularSpriteCache,
   getNodeSpriteScales,
   resolveAnointOilArtKey,
   resolveAnointOilCssStyle,
@@ -60,6 +64,101 @@ describe('Circular tree art caches', () => {
     return { image, params };
   }
 
+  it('waits for both sheets, reuses ready URLs and plans, and reloads after manifest or cache changes', async () => {
+    const { params } = fixture();
+    mockCanvas();
+    const art = await vi.importActual<typeof import('./ascendancyArt')>('./ascendancyArt');
+    vi.mocked(getCachedArtImage).mockImplementation(art.getCachedArtImage);
+    const images: FakeImage[] = [];
+    class FakeImage {
+      src = '';
+      complete = false;
+      naturalWidth = 240;
+      naturalHeight = 160;
+      onload!: () => void;
+      onerror!: () => void;
+      constructor() { images.push(this); }
+      finish() { this.complete = true; this.onload(); }
+    }
+    vi.stubGlobal('Image', FakeImage);
+    const previous = getDataManifest();
+    const hash = vi.fn(() => 'one');
+    const manifest: DataManifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA, 'manifest.json'), 'utf8'));
+    manifest.hashes = { get 'active.jpg'() { return hash(); } };
+    try {
+      configureDataCdnBase('https://cdn.example.test');
+      registerDataManifest(manifest);
+      const onSheetReady = vi.fn();
+      const repaint = vi.fn();
+      expect(resolveNodeSpriteDrawPlan({ ...params, onSheetReady })).toBeNull();
+      expect(art.getCachedArtImage('/data/active.jpg', repaint)).toBeNull();
+      expect(images).toHaveLength(2);
+      const icon = images.find(image => image.src.includes('active.jpg'))!;
+      const frame = images.find(image => image !== icon)!;
+      expect(icon.src).toBe('https://cdn.example.test/data/active.jpg?v=one');
+      icon.onerror();
+      expect(icon.src).toBe('/data/active.jpg?v=one');
+      icon.finish();
+      expect(repaint).toHaveBeenCalledTimes(1);
+      expect(resolveNodeSpriteDrawPlan({ ...params, onSheetReady })).toBeNull();
+      frame.finish();
+      expect(onSheetReady).toHaveBeenCalledTimes(2);
+      hash.mockClear();
+      expect(art.getCachedArtImage('/data/active.jpg')).toBe(icon);
+      expect(hash).not.toHaveBeenCalled();
+      const plan = resolveNodeSpriteDrawPlan(params)!;
+      expect(plan.frame?.image).toBe(frame);
+      vi.mocked(getCachedArtImage).mockClear();
+      expect(resolveNodeSpriteDrawPlan(params)).toBe(plan);
+      expect(getCachedArtImage).not.toHaveBeenCalled();
+      clearCircularSpriteCache();
+      const refreshed = resolveNodeSpriteDrawPlan(params)!;
+      expect(refreshed).not.toBe(plan);
+      expect(refreshed.icon).not.toBe(plan.icon);
+      expect(refreshed.frame).not.toBe(plan.frame);
+      registerDataManifest({ ...manifest, hashes: { 'active.jpg': 'two' } });
+      expect(resolveNodeSpriteDrawPlan(params)).toBeNull();
+      expect(images[2]!.src).toContain('active.jpg?v=two');
+      images[2]!.finish();
+      expect(resolveNodeSpriteDrawPlan(params)?.icon).not.toBe(refreshed.icon);
+      clearArtImageCache();
+      expect(resolveNodeSpriteDrawPlan(params)).toBeNull();
+      expect(images).toHaveLength(5);
+    } finally {
+      registerDataManifest(previous);
+      resetDataCdnState();
+      clearArtImageCache();
+    }
+  });
+
+  it('shares slices across nodes while separating circular, raw, mastery, state and attribute choices', () => {
+    const { image, params } = fixture();
+    mockCanvas();
+    const { manifest } = params;
+    manifest.nodeIcons[11] = 'a';
+    manifest.masteryIcons = { 12: { i: 'a', c: 'duplicate', a: 'a' } };
+    const plan = resolveNodeSpriteDrawPlan(params)!;
+    const other = resolveNodeSpriteDrawPlan({ ...params, node: { ...params.node, id: 11 } })!;
+    expect(other).not.toBe(plan);
+    expect(other.icon).toBe(plan.icon);
+    expect(other.frame).toBe(plan.frame);
+    expect(resolveNodeSpriteDrawPlan({ ...params, state: 'unallocated' })).not.toBe(plan);
+    const mastery = { ...params, state: 'unallocated' as const, node: { id: 12, kind: 'mastery' as const } };
+    const raw = resolveNodeSpriteDrawPlan(mastery)!;
+    expect(raw.icon?.image).toBe(image);
+    expect(raw.icon?.preClippedCircle).toBeUndefined();
+    expect(resolveNodeSpriteDrawPlan(mastery)).toBe(raw);
+    expect(resolveNodeSpriteDrawPlan({ ...mastery, masteryConnected: true })).not.toBe(raw);
+
+    const p2 = { ...manifest, game: 'poe2' as const,
+      activeIcons: { '235': manifest.activeIcons.a!, '35': { ...manifest.activeIcons.a!, x: 48 } } };
+    const strength = { ...params, manifest: p2, attributeChoice: 'str' as const };
+    const str = resolveNodeSpriteDrawPlan(strength)!;
+    expect(resolveNodeSpriteDrawPlan(strength)).toBe(str);
+    expect(str.icon?.sx).toBe(2);
+    expect(resolveNodeSpriteDrawPlan({ ...strength, attributeChoice: 'dex' })?.icon?.sx).toBe(48);
+  });
+
   it('renders at the inclusive radius threshold for each node kind', () => {
     expect(shouldRenderNodeSpritesAtZoom('small', 30, 0.099)).toBe(false);
     expect(shouldRenderNodeSpritesAtZoom('small', 30, 0.1)).toBe(true);
@@ -89,6 +188,7 @@ describe('Circular tree art caches', () => {
     expect(resolveNodeSpriteDrawPlan({ ...params, state: 'unallocated' })?.icon?.image).not.toBe(plan.icon?.image);
     expect(resolveNodeSpriteDrawPlan({ ...params, manifest: { ...params.manifest } })?.icon?.image).not.toBe(plan.icon?.image);
     vi.mocked(getCachedArtImage).mockReturnValue({ ...image });
+    clearArtImageCache();
     expect(resolveNodeSpriteDrawPlan(params)?.icon?.image).not.toBe(plan.icon?.image);
     expect(createElement).toHaveBeenCalledTimes(4);
   });
@@ -227,6 +327,7 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
       expect(resolveNodeSpriteDrawPlan({ ...params, replaced: true })).toBeNull();
       expect(resolveNodeSpriteDrawPlan({ ...params, treeVersion: '0_4' })).toBeNull();
       vi.mocked(getCachedArtImage).mockReturnValue(null);
+      clearArtImageCache();
       expect(resolveNodeSpriteDrawPlan(params)).toBeNull();
     });
   });
@@ -331,6 +432,7 @@ describe('Official Passive Tree Node Sprite Manifests (PoE 1 & PoE 2)', () => {
       vi.mocked(getCachedArtImage).mockImplementation(url => url.includes('frames') ? image : null);
       expect(resolveNodeSpriteDrawPlan(params)).toBeNull();
       vi.mocked(getCachedArtImage).mockImplementation(url => url.includes('frames') ? null : image);
+      clearArtImageCache();
       expect(resolveNodeSpriteDrawPlan(params)).toBeNull();
       vi.mocked(getCachedArtImage).mockReturnValue(image);
       expect(resolveNodeSpriteDrawPlan(params)).toMatchObject({ icon: { image }, frame: { image } });

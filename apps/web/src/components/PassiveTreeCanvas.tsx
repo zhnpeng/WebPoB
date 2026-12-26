@@ -40,6 +40,7 @@ import {
   getWeaponSetNodeIds,
   hasThirdWeaponSetState,
   type AllocationOrderBadge,
+  type Build,
   getCleanItemModLines,
   stripItemModTags,
   type Item,
@@ -63,6 +64,7 @@ import {
 } from './poe2/WarbandChoiceSelector';
 import { buildJumpAuthorizedNodeSet, canAllocateDisconnectedNode, resolveEntwinedRealitiesRings } from '../utils/passiveJumpAlloc';
 import {
+  type PassiveSearchEntry,
   buildPassiveSearchIndex,
   compilePassiveSearchQuery,
   filterPassiveSearchIndex,
@@ -523,6 +525,46 @@ export async function loadTimelessAnnotations(
   }
 }
 
+const EMPTY_SEARCH_INDEX: readonly PassiveSearchEntry[] = [];
+const EMPTY_SEARCH_ENTRY_MAP: ReadonlyMap<number, PassiveSearchEntry> = new Map();
+const EMPTY_ORDER_BADGES: ReadonlyMap<number, AllocationOrderBadge> = new Map();
+
+function usePassiveSearchIndex(
+  visibleNodes: readonly PassiveNode[] | null,
+  build: Build,
+  activeNodeOverrides: Build['tree']['nodeOverrides'],
+  locale: Locale,
+  treeRevision: number,
+) {
+  const searchIndex = useMemo(() => {
+    if (!visibleNodes) return EMPTY_SEARCH_INDEX;
+    void treeRevision;
+    return buildPassiveSearchIndex(visibleNodes, locale, {
+      nodeOverrides: activeNodeOverrides,
+      attributeOverrides: build.tree.attributeOverrides,
+      masteryEffects: build.tree.masteryEffects,
+      resolveOverrideNames: (override) => [
+        overrideLabel(override, 'zh-CN'),
+        overrideLabel(override, 'zh-TW'),
+      ],
+    });
+  }, [
+    visibleNodes,
+    treeRevision,
+    locale,
+    activeNodeOverrides,
+    build.tree.attributeOverrides,
+    build.tree.masteryEffects,
+  ]);
+
+  const searchEntryById = useMemo(
+    () => searchIndex.length ? new Map(searchIndex.map((entry) => [entry.node.id, entry])) : EMPTY_SEARCH_ENTRY_MAP,
+    [searchIndex],
+  );
+
+  return { searchIndex, searchEntryById };
+}
+
 export function PassiveTreeCanvas() {
   const {
     locale,
@@ -876,11 +918,20 @@ export function PassiveTreeCanvas() {
   }, [build, tree, timelessDataTick]);
 
   // Keep dormant assignments in the spec, but omit them from sprites, rings, search and tooltips.
+  const previousOverrides = useRef<Build['tree']['nodeOverrides']>(undefined);
   const activeNodeOverrides = useMemo(() => {
     const overrides = build.tree.nodeOverrides;
-    if (build.game !== 'poe2' || !overrides) return overrides;
-    return Object.fromEntries(Object.entries(overrides).filter(([id, override]) =>
-      isPoe2NodeOverrideActiveForContext(Number(id), override, poe2Context)));
+    const active = build.game === 'poe2' && overrides
+      ? Object.fromEntries(Object.entries(overrides).filter(([id, override]) =>
+          isPoe2NodeOverrideActiveForContext(Number(id), override, poe2Context)))
+      : overrides;
+    const prev = previousOverrides.current;
+    if (active === prev) return prev;
+    const ids = Object.keys(active ?? {});
+    if (ids.length === Object.keys(prev ?? {}).length &&
+        ids.every(id => active?.[Number(id)] === prev?.[Number(id)])) return prev;
+    previousOverrides.current = active;
+    return active;
   }, [build.game, build.tree.nodeOverrides, poe2Context]);
 
   const isConqueredNotable = (id: number) => {
@@ -1005,11 +1056,28 @@ export function PassiveTreeCanvas() {
   // Hide PoE 1 nested cluster proxy placeholders (`Medium Jewel Socket` / unallocated `Charm Socket`) and
   // PoE 2 same-coordinate class-option shadow nodes (`isClassOptionShadow`); project PoE 2 switchable nodes
   // onto the active `ascendancyId` / `classId` so canvas labels, search, hit-test, and tooltips never overlap.
+  // Project once per layout. Recreating shifted and switchable nodes on each click
+  // would invalidate every consumer of visibleNodes even when membership is unchanged.
+  const projectedNodes = useMemo(() => {
+    const out: PassiveNode[] = [];
+    const shiftAsc = ascOffset.dx !== 0 || ascOffset.dy !== 0;
+    for (const n of Object.values(tree.nodes)) {
+      if (n.isClassOptionShadow) continue;
+      const resolved = resolvePassiveNodeForClass(n, build.game, build.classId, build.ascendancyId);
+      const key = resolved.ascendancyId?.toLowerCase();
+      if (key && key !== ascTreeKey && key !== secondaryAscTreeKey) continue;
+      out.push(shiftAsc && key && key === ascTreeKey
+        ? { ...resolved, x: resolved.x + ascOffset.dx, y: resolved.y + ascOffset.dy }
+        : resolved);
+    }
+    return out;
+  }, [tree, treeRevision, locale, build.game, build.classId, build.ascendancyId, ascTreeKey, secondaryAscTreeKey, ascOffset.dx, ascOffset.dy]);
+
+  const previousVisibleNodes = useRef<PassiveNode[]>([]);
   const previewUnlockNodeId = build.game === 'poe2' && ascTreeKey === 'oracle' &&
     (hoveredNodeId === 5571 || mobileInspectedNodeId === 5571) ? 5571 : null;
   const visibleNodes = useMemo(() => {
     const out: PassiveNode[] = [];
-    const shiftAsc = ascOffset.dx !== 0 || ascOffset.dy !== 0;
     const sharedCanonical = new Set<number>(
       build.tree.allocatedNodeIds.map((id) => resolveCanonicalPassiveNodeId(tree, id)),
     );
@@ -1047,8 +1115,8 @@ export function PassiveTreeCanvas() {
         : null;
     const warbandSelected = build.game === 'poe2' && allocatedSet.has(635) &&
       Boolean(getSelectedPassiveVariantEffect(tree.nodes[635], build.tree.masteryEffects[635]));
-    for (const n of Object.values(tree.nodes)) {
-      if (warbandSelected && isWarbandPreviewNode(n.name.en)) continue;
+    for (const n of projectedNodes) {
+      if (warbandSelected && isWarbandPreviewNode(tree.nodes[n.id]!.name.en)) continue;
       const unlockedForDisplay =
         isPassiveNodeUnlockedForDisplay(n, allocatedSet, ascTreeKey, previewUnlockNodeId) ||
         (build.game === 'poe2' &&
@@ -1060,29 +1128,17 @@ export function PassiveTreeCanvas() {
             (activePaintUnlockSet !== null &&
               isPassiveNodeUnlockedForDisplay(n, activePaintUnlockSet, ascTreeKey, previewUnlockNodeId))));
       if (!unlockedForDisplay) continue;
-      if (n.isClassOptionShadow) {
-        continue;
-      }
-      if (shouldHideStaticPassiveTreeProxyNode(n, build.game, isOfficialFull, allocatedSet)) {
-        continue;
-      }
-      const resolved = resolvePassiveNodeForClass(n, build.game, build.classId, build.ascendancyId);
-      if (!resolved.ascendancyId) {
-        out.push(resolved);
-      } else {
-        const nodeAscKey = resolved.ascendancyId.toLowerCase();
-        if (ascTreeKey && nodeAscKey === ascTreeKey) {
-          out.push(shiftAsc ? { ...resolved, x: resolved.x + ascOffset.dx, y: resolved.y + ascOffset.dy } : resolved);
-        } else if (secondaryAscTreeKey && nodeAscKey === secondaryAscTreeKey) {
-          out.push(resolved);
-        }
-      }
+      if (shouldHideStaticPassiveTreeProxyNode(n, build.game, isOfficialFull, allocatedSet)) continue;
+      out.push(n);
     }
+    const prev = previousVisibleNodes.current;
+    if (out.length === prev.length && out.every((node, i) => node === prev[i])) return prev;
+    previousVisibleNodes.current = out;
     return out;
   }, [
+    projectedNodes,
     tree,
     build.game,
-    build.classId,
     build.ascendancyId,
     build.tree.allocatedNodeIds,
     build.tree.weaponSet1NodeIds,
@@ -1095,8 +1151,6 @@ export function PassiveTreeCanvas() {
     locale,
     isOfficialFull,
     ascTreeKey,
-    secondaryAscTreeKey,
-    ascOffset,
   ]);
 
   const visibleNodeMap = useMemo(() => {
@@ -1171,7 +1225,7 @@ export function PassiveTreeCanvas() {
   );
 
   const allocationOrderBadges = useMemo(() => {
-    if (!showAllocationOrder) return new Map<number, AllocationOrderBadge>();
+    if (!showAllocationOrder) return EMPTY_ORDER_BADGES;
     const primaryRootIds = [tree.classStartNodeIds[build.classId], ...resolveActiveAlternateClassStartIds(build, tree)]
       .filter((id): id is number => id !== undefined);
     const ascendancyRootIds = [getAscendancyStartNodeId(tree, build.ascendancyId),
@@ -1290,6 +1344,9 @@ export function PassiveTreeCanvas() {
   const ascNodeCount = useMemo(() => visibleNodes.filter(n => n.ascendancyId).length, [visibleNodes]);
   const attributeNodeIds = useMemo(() => precomputePoe2AnyAttributeNodeIds(visibleNodes, build.game), [visibleNodes, build.game]);
 
+  const timelessAnnotatedCount = timelessAnnotations.size;
+  const sampleTimelessNodeId = timelessAnnotations.keys().next().value ?? null;
+
   // Expose geometry once per tree change. The camera stays live even between React commits.
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1306,8 +1363,8 @@ export function PassiveTreeCanvas() {
       ascOffset,
       secondaryAscendancyCenter,
       camera: cameraMetrics(cameraRef.current),
-      timelessAnnotatedCount: timelessAnnotations.size,
-      sampleTimelessNodeId: timelessAnnotations.keys().next().value ?? null,
+      timelessAnnotatedCount,
+      sampleTimelessNodeId,
       getVisibleNodeInfo: (nodeId: number) => {
         const n = visibleNodes.find((item) => item.id === nodeId);
         return n
@@ -1355,7 +1412,8 @@ export function PassiveTreeCanvas() {
     visibleNodes,
     ascOffset,
     secondaryAscendancyCenter,
-    timelessAnnotations,
+    timelessAnnotatedCount,
+    sampleTimelessNodeId,
     coordMetrics,
     ascNodeCount,
     measureViewport,
@@ -1833,29 +1891,9 @@ export function PassiveTreeCanvas() {
     };
   }, [heatmapEnabled, calcReady, dataLoading, build, tree, visibleNodes, sharedSet]);
 
-  const searchIndex = useMemo(() => {
-    void treeRevision;
-    return buildPassiveSearchIndex(visibleNodes, locale, {
-      nodeOverrides: activeNodeOverrides,
-      attributeOverrides: build.tree.attributeOverrides,
-      masteryEffects: build.tree.masteryEffects,
-      resolveOverrideNames: (override) => [
-        overrideLabel(override, 'zh-CN'),
-        overrideLabel(override, 'zh-TW'),
-      ],
-    });
-  }, [
-    visibleNodes,
-    treeRevision,
-    locale,
-    activeNodeOverrides,
-    build.tree.attributeOverrides,
-    build.tree.masteryEffects,
-  ]);
-
-  const searchEntryById = useMemo(
-    () => new Map(searchIndex.map((entry) => [entry.node.id, entry])),
-    [searchIndex],
+  const hasActiveSearch = searchQuery.trim().length > 0 || jumpQuery.trim().length > 0;
+  const { searchIndex, searchEntryById } = usePassiveSearchIndex(
+    hasActiveSearch ? visibleNodes : null, build, activeNodeOverrides, locale, treeRevision,
   );
 
   const compiledSearch = useMemo(
@@ -3053,7 +3091,7 @@ export function PassiveTreeCanvas() {
         const shouldLabel =
           isHovered ||
           isJumpHighlighted ||
-          isSearchHit ||
+          (isSearchHit && (matchedSearchIds.size <= 64 || node.kind !== 'small' || camera.zoom >= 0.14)) ||
           (node.kind === 'start' && (isShared || !isOfficialFull || camera.zoom >= 0.085)) ||
           (node.kind === 'keystone' && showKeystoneLabels) ||
           (node.kind === 'notable' && showNotableLabels) ||
@@ -5667,7 +5705,7 @@ export function PassiveTreeCanvas() {
       {hoveredClusterNode && !hoveredNode && !masteryModalNode && !activeChoiceModalNode && jewelModalNodeId === null && (
         <div
           ref={clusterTooltipRef}
-          className="pointer-events-none absolute z-30 w-80 rounded-md border border-amber-400/55 bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm"
+          className="pointer-events-none absolute z-30 w-80 rounded-md border border-amber-400/55 bg-[#0e111a]/98 shadow-2xl p-3 text-xs"
           style={{
             left: Math.min(mousePos.x + 18, (viewportRef.current?.width ?? 800) - 335),
             top: Math.min(mousePos.y + 18, (viewportRef.current?.height ?? 600) - 220),
@@ -5756,7 +5794,7 @@ export function PassiveTreeCanvas() {
               e.stopPropagation();
             }
           }}
-          className={`${tooltipOverflowing || interactiveTooltip ? 'pointer-events-auto' : 'pointer-events-none'} hidden md:block absolute z-30 w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto break-words [overflow-wrap:anywhere] whitespace-pre-line rounded-md border bg-[#0e111a]/95 shadow-2xl p-3 text-xs backdrop-blur-sm ${
+          className={`${tooltipOverflowing || interactiveTooltip ? 'pointer-events-auto' : 'pointer-events-none'} hidden md:block absolute z-30 w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto break-words [overflow-wrap:anywhere] whitespace-pre-line rounded-md border bg-[#0e111a]/98 shadow-2xl p-3 text-xs ${
             (isTimelessReplace || timelessAnn?.mode === 'conquered_pending')
               ? 'border-purple-400/60'
               : timelessAnn
@@ -6074,7 +6112,7 @@ export function PassiveTreeCanvas() {
         return (
           <div
             data-testid="mobile-node-detail-card"
-            className={`md:hidden absolute left-2 right-2 ${treeCompareEnabled ? 'bottom-14' : 'bottom-2'} z-30 max-w-full rounded-lg border bg-[#0e111a]/95 p-3 text-xs shadow-2xl backdrop-blur-sm space-y-1.5 ${
+            className={`md:hidden absolute left-2 right-2 ${treeCompareEnabled ? 'bottom-14' : 'bottom-2'} z-30 max-w-full rounded-lg border bg-[#0e111a]/98 p-3 text-xs shadow-2xl space-y-1.5 ${
               (isTimelessReplace || timelessAnn?.mode === 'conquered_pending')
                 ? 'border-purple-400/60'
                 : timelessAnn

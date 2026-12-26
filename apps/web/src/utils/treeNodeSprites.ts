@@ -5,7 +5,7 @@ import {
   loadDataManifest,
   resolveVersionedDataUrl,
 } from '@webpob/data';
-import { getCachedArtImage } from './ascendancyArt';
+import { getArtImageCacheRevision, getCachedArtImage } from './ascendancyArt';
 
 export interface SpriteRect {
   s: string;
@@ -150,7 +150,17 @@ function warmManifestSheets(manifest: TreeNodeSpriteManifest, onLoad: () => void
   }
 }
 
-const circularAtlases = new WeakMap<HTMLImageElement, WeakMap<TreeNodeSpriteManifest, Map<string, HTMLCanvasElement | null>>>();
+type RectSlices = { raw?: SpriteDrawSlice; circle?: SpriteDrawSlice };
+let circularAtlases = new WeakMap<HTMLImageElement, WeakMap<TreeNodeSpriteManifest, Map<string, HTMLCanvasElement | null>>>();
+let spriteSlices = new WeakMap<TreeNodeSpriteManifest, WeakMap<SpriteRect, RectSlices>>();
+let spritePlans = new WeakMap<TreeNodeSpriteManifest, Map<string, NodeSpriteDrawPlan>>();
+let spriteImageRevision = 0;
+
+export function clearCircularSpriteCache(): void {
+  circularAtlases = new WeakMap();
+  spriteSlices = new WeakMap();
+  spritePlans = new WeakMap();
+}
 
 function getCircularAtlas(
   image: HTMLImageElement,
@@ -202,6 +212,11 @@ function resolveSlice(
   circularIcon = false,
 ): SpriteDrawSlice | undefined {
   if (!rect) return undefined;
+  let slices = spriteSlices.get(manifest);
+  let pair = slices?.get(rect);
+  const key = circularIcon ? 'circle' : 'raw';
+  const cached = pair?.[key];
+  if (cached) return cached;
   const relPath = manifest.sheets[rect.s];
   if (!relPath) return undefined;
   const img = getCachedArtImage(`/data/${relPath}`, onLoad);
@@ -211,7 +226,11 @@ function resolveSlice(
     const atlas = getCircularAtlas(img, manifest, rect.s);
     slice.image = atlas ?? img;
     slice.preClippedCircle = atlas !== null;
+    if (!atlas) return slice;
   }
+  if (!slices) spriteSlices.set(manifest, slices = new WeakMap());
+  if (!pair) slices.set(rect, pair = {});
+  pair[key] = slice;
   return slice;
 }
 
@@ -353,6 +372,23 @@ export function resolveNodeSpriteDrawPlan(params: {
   // Node IDs can be reused; share sprites only across explicitly supported versions.
   if (!manifest || !(manifest.treeVersion === treeVersion || manifest.supportedVersions?.includes(treeVersion)) || replaced || node.kind === 'start') return null;
 
+  const revision = getArtImageCacheRevision();
+  if (revision !== spriteImageRevision) {
+    clearCircularSpriteCache();
+    spriteImageRevision = revision;
+  }
+
+  // Quest selections and socketed items can change independently of allocation.
+  const isQuest = manifest.game === 'poe2' && node.isQuestReward;
+  let plans: Map<string, NodeSpriteDrawPlan> | undefined;
+  let planKey = '';
+  if (node.kind !== 'jewel' && !isQuest) {
+    plans = spritePlans.get(manifest);
+    if (!plans) spritePlans.set(manifest, plans = new Map());
+    planKey = `${treeVersion}|${node.id}|${state}|${params.attributeChoice ?? ''}|${masteryConnected ? 1 : 0}`;
+    const cached = plans.get(planKey);
+    if (cached) return cached;
+  }
   const scales = getNodeSpriteScales(manifest.game, node);
 
   if (node.kind === 'mastery') {
@@ -365,7 +401,10 @@ export function resolveNodeSpriteDrawPlan(params: {
           ? masteryEntry.c
           : masteryEntry.i;
     const icon = resolveSlice(manifest, manifest.activeIcons[iconId], onSheetReady);
-    return icon ? { icon, ...scales } : null;
+    if (!icon) return null;
+    const plan = { icon, ...scales };
+    plans?.set(planKey, plan);
+    return plan;
   }
 
   const frameKey = resolveNodeFrameKey(manifest, node, state);
@@ -378,7 +417,6 @@ export function resolveNodeSpriteDrawPlan(params: {
     return { frame, jewel, ...scales };
   }
 
-  const isQuest = manifest.game === 'poe2' && node.isQuestReward;
   let overrideIcon: string | undefined;
   let badge: SpriteDrawSlice | undefined;
   if (isQuest) {
@@ -406,7 +444,9 @@ export function resolveNodeSpriteDrawPlan(params: {
   // Keep a complete vector node while either required sheet is loading or unavailable.
   if (!icon || !frame) return null;
   if (isQuest) return { icon, frame, ...scales, frameBelowIcon: true, badge, badgeDiameterScale: 0.72 };
-  return { icon, frame, ...scales };
+  const plan = { icon, frame, ...scales };
+  if (icon.preClippedCircle) plans?.set(planKey, plan);
+  return plan;
 }
 
 /**
@@ -463,6 +503,7 @@ export function resolveAnointOilCssStyle(
 
 /** Test-only helper to reset in-memory manifest cache. */
 export function __resetTreeNodeSpritesCacheForTest(): void {
+  clearCircularSpriteCache();
   manifestCache.clear();
   manifestPromises.clear();
 }

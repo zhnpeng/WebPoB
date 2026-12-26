@@ -73,6 +73,20 @@ describe('passiveTreeSearch', () => {
     },
   ];
 
+  it('reuses base entries across locales and refreshes deferred Traditional Chinese overlays', () => {
+    const node = { ...syntheticNodes[1]!, name: { ...syntheticNodes[1]!.name } };
+    const base = buildPassiveSearchIndex([node])[0]!;
+    expect(buildPassiveSearchIndex([node], 'zh-CN', { masteryEffects: { [node.id]: 'unrelated' } })[0]).toBe(base);
+    expect(buildPassiveSearchIndex([{ ...node }])[0]).not.toBe(base);
+    node.name.zhTw = '額外名稱';
+    const renamed = buildPassiveSearchIndex([node], 'zh-TW')[0]!;
+    expect(renamed.raw).toContain('額外名稱');
+    node.statsZhTw = ['額外詞綴'];
+    const updated = buildPassiveSearchIndex([node])[0]!;
+    expect(updated.raw).toContain('額外詞綴');
+    expect(buildPassiveSearchIndex([node], 'zh-CN')[0]).toBe(updated);
+  });
+
   it('matches English, Simplified/Traditional Chinese, exact #id, and fallback stats', () => {
     const fallbackNode: PassiveNode = {
       id: 205,
@@ -363,7 +377,9 @@ describe('passiveTreeSearch', () => {
       adjacent: [],
     };
 
-    const withOverrides = buildPassiveSearchIndex([strNode, attrNode, warbandNode, masteryNode], 'zh-CN', {
+    const nodes = [strNode, attrNode, warbandNode, masteryNode, syntheticNodes[2]!];
+    const base = buildPassiveSearchIndex(nodes);
+    const withOverrides = buildPassiveSearchIndex(nodes, 'zh-CN', {
       nodeOverrides: {
         301: { name: 'Tattoo of the Rongokurai Warrior', stats: ['6% increased Armour'] },
       },
@@ -380,6 +396,22 @@ describe('passiveTreeSearch', () => {
     expect(filterPassiveSearchIndex(withOverrides, firstVariant.stats[0]!).map((n) => n.id)).toEqual([635]);
     expect(filterPassiveSearchIndex(withOverrides, '+30 to maximum Life').map((n) => n.id)).toEqual([404]);
     expect(filterPassiveSearchIndex(withOverrides, '最大生命').map((n) => n.id)).toEqual([404]);
+
+    const changed = buildPassiveSearchIndex(nodes, 'zh-TW', {
+      nodeOverrides: { 301: { name: 'Runegraft', stats: ['+10 to Intelligence'] } },
+      attributeOverrides: { 722: 'int' },
+      masteryEffects: { 635: String(warbandNode.variantEffects![1]!.id), 404: '9002' },
+    });
+    for (let i = 0; i < 4; i++) {
+      expect(withOverrides[i]).not.toBe(base[i]);
+      expect(changed[i]).not.toBe(withOverrides[i]);
+    }
+    expect(changed[4]).toBe(base[4]);
+    expect(changed[0]!.raw).toContain('runegraft');
+    expect(changed[1]!.raw).toContain('+5 to intelligence');
+    expect(changed[2]!.raw).toContain(warbandNode.variantEffects![1]!.name.en.toLowerCase());
+    expect(changed[3]!.raw).toContain('no life modifiers');
+    buildPassiveSearchIndex(nodes).forEach((entry, i) => expect(entry).toBe(base[i]));
 
     // Removing the override restores the original Strength node searchability
     const withoutOverrides = buildPassiveSearchIndex([strNode, attrNode], 'zh-CN', {});
