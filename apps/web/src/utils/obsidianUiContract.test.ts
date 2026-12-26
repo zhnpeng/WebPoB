@@ -63,8 +63,10 @@ describe('Scheme A (Obsidian & Champagne Gold Astrolabe) UI & Editor Contract', 
     expect(indexCss).toContain('[readonly]');
     expect(indexCss).toContain('.pob-input:disabled');
 
-    // Compact TopBar level & 36px tree search & 140px import editor rules
-    expect(workspaceCss).toContain('min-width: 52px;');
+    // Compact TopBar level, elevated panel specificity, 36px tree search & 140px import editor rules
+    expect(workspaceCss).toContain('appearance: textfield;');
+    expect(workspaceCss).toContain('.pob-panel.pob-sidebar-hero');
+    expect(workspaceCss).toContain('.pob-panel.pob-import-source');
     expect(workspaceCss).toContain('height: 30px;');
     expect(workspaceCss).toContain('height: 36px;');
     expect(workspaceCss).toContain('min-height: 140px;');
@@ -85,10 +87,10 @@ describe('Scheme A (Obsidian & Champagne Gold Astrolabe) UI & Editor Contract', 
 
       const topbarHtml = renderToStaticMarkup(createElement(() => TopBar({ onOpenCommandPalette: () => undefined })));
       expect(topbarHtml).toMatch(/^<header class="h-12 shrink-0 pob-header /);
-      expect(topbarHtml).toContain('flex md:hidden');
-      expect(topbarHtml).toContain('hidden md:flex');
+      expect(topbarHtml).toContain('flex lg:hidden');
+      expect(topbarHtml).toContain('hidden lg:flex');
       expect(topbarHtml).toContain('pob-meta');
-      expect(topbarHtml).toContain('w-[52px]');
+      expect(topbarHtml).toContain('min-[1536px]:w-[52px]');
       expect(topbarHtml).toContain('value="100"');
       expect(topbarHtml).toContain('pob-primary');
       expect(topbarHtml).toContain('Ctrl/Cmd+K');
