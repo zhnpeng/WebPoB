@@ -4444,13 +4444,13 @@ function doesAffixMatchTarget(
   }
   if (target.sourcePool === 'essence') {
     if (aff.pool === 'alloy' || aff.pool === 'desecrated' || aff.pool === 'bloodforged') return false;
+    if (!aff.isEssence && !aff.isCrafted && aff.pool !== 'essence') return false;
     const matchedEssenceOpt = tm && (
       aff.isCrafted || aff.pool === 'essence'
         ? tm.swapEssences.some((opt) => opt.satisfiesGoal && opt.modId === aff.modId)
         : tm.upgradeEssences.some((opt) => opt.satisfiesGoal && opt.modId === aff.modId)
     );
-    if (matchedEssenceOpt) return true;
-    return false;
+    return Boolean(matchedEssenceOpt);
   }
   // Essence execution reports rank 1 even when the granted mod is a lower natural tier.
   const exactRank = aff.isCrafted && tm?.naturalTiers[0].find((tier) => tier.mod.id === aff.modId)?.rank;

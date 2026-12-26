@@ -249,7 +249,7 @@ function validAffixList(list: unknown, expectedSide?: 'P' | 'S'): boolean {
     && (a.tierRank === undefined || intRange(a.tierRank, 1, 99))
     && optStr(a.affixName)
     && optBool(a.isFractured) && optBool(a.isDesecrated) && optBool(a.isCrafted)
-    && optBool(a.isBloodforged) && optBool(a.isMarkOfAbyssalLord));
+    && optBool(a.isEssence) && optBool(a.isBloodforged) && optBool(a.isMarkOfAbyssalLord));
 }
 
 function validPendingDesecration(x: unknown): boolean {

@@ -56,6 +56,7 @@ import {
   type CompactItemModEntry,
 } from '@webpob/data';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import { POE2_CHARM_BASE_BUFFS, POE2_RECOVERY_FLASK_BASES } from '@webpob/calc';
 import { resolveItemEffectiveStats, type ResolvedItemStats } from '@webpob/calc/localItem';
 import {
@@ -234,11 +235,11 @@ export function craftAttributeShortfalls(
     const item = build.items[id];
     const base = item && bases[item.baseName];
     if (!item || !base) continue;
-    const lines = [...item.implicits, ...item.explicits];
-    if (lines.some(l => /^(?:\{[^}]+\})*(?:Has no Attribute Requirements|Ignore Attribute Requirements)$/i.test(l.trim()))) continue;
+    const lines = [...item.implicits, ...item.explicits].map(raw =>
+      normalizeStatLineToEn(raw.replace(/^(\{[^}]+\})+/g, '').trim()));
+    if (lines.some(clean => /^(?:Has no Attribute Requirements|Ignore Attribute Requirements)$/i.test(clean))) continue;
     let incPct = 0;
-    for (const raw of lines) {
-      const clean = raw.replace(/^(\{[^}]+\})+/g, '').trim();
+    for (const clean of lines) {
       const mRed = clean.match(/^(\d+(?:\.\d+)?)% reduced Attribute Requirements$/i);
       if (mRed) incPct -= Number(mRed[1]);
       const mInc = clean.match(/^(\d+(?:\.\d+)?)% increased Attribute Requirements$/i);

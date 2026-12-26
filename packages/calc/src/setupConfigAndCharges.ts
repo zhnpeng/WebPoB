@@ -19,6 +19,7 @@ import {
   type PassiveTreeData,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById } from '@webpob/data';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import { injectChargeScaling, resolveGemLevelEntry, resolveItemWeaponHandedness } from './calcSharedHelpers.js';
 import { type SpecialUniqueGearResult } from './equipmentAndFlasks.js';
 import { applyMountainsTeachings } from './poe2/martialArtistRuntime.js';
@@ -1283,13 +1284,13 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
         if (ignoreGlovesAttrReqs && slot === 'Gloves') continue;
         const rq = slotAttrReqs[slot];
         if (!rq || (rq.str <= 0 && rq.dex <= 0 && rq.int <= 0)) continue;
-        const lines = [...item.implicits, ...item.explicits];
-        if (lines.some((l) => /^(?:\{[^}]+\})*(?:Has no Attribute Requirements|Ignore Attribute Requirements)$/i.test(l.trim()))) {
+        const lines = [...item.implicits, ...item.explicits].map((raw) =>
+          normalizeStatLineToEn(raw.replace(/^(\{[^}]+\})+/g, '').trim()));
+        if (lines.some((clean) => /^(?:Has no Attribute Requirements|Ignore Attribute Requirements)$/i.test(clean))) {
           continue;
         }
         let localIncPct = 0;
-        for (const raw of lines) {
-          const clean = raw.replace(/^(\{[^}]+\})+/g, '').trim();
+        for (const clean of lines) {
           const mRed = clean.match(/^(\d+(?:\.\d+)?)% reduced Attribute Requirements$/i);
           if (mRed) localIncPct -= Number(mRed[1]);
           const mInc = clean.match(/^(\d+(?:\.\d+)?)% increased Attribute Requirements$/i);

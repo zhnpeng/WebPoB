@@ -77,6 +77,7 @@ export function instantiateRolledMod(
     isFractured?: boolean;
     isDesecrated?: boolean;
     isCrafted?: boolean;
+    isEssence?: boolean;
     explicitRolls?: number[];
   },
 ): CraftedAffixInstance {
@@ -130,6 +131,7 @@ export function instantiateRolledMod(
     ...(opts?.isFractured ? { isFractured: true } : {}),
     ...(opts?.isDesecrated ? { isDesecrated: true } : {}),
     ...(opts?.isCrafted ? { isCrafted: true } : {}),
+    ...(opts?.isEssence ? { isEssence: true } : {}),
     ...(mod.p === 'bloodforged' ? { isBloodforged: true } : {}),
     ...(mod.g === 'MarkOfTheAbyssalLord' || /^EssenceAbyss(Prefix|Suffix)$/.test(mod.id) ? { isMarkOfAbyssalLord: true } : {}),
     ...(mod.at && mod.at.length > 0 ? { addsTags: [...mod.at] } : {}),
@@ -149,6 +151,7 @@ export function rerollAffixValues(
     isFractured: affix.isFractured,
     isDesecrated: affix.isDesecrated,
     isCrafted: affix.isCrafted,
+    isEssence: affix.isEssence,
   });
   return { ...affix, rolls: fresh.rolls, enLines: fresh.enLines, zhLines: fresh.zhLines, zhTwLines: fresh.zhTwLines };
 }

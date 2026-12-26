@@ -1505,7 +1505,10 @@ export function applyCraftAction(
     if (!isHighReplace) {
       next.rarity = 'RARE';
       const resolved = resolveEssenceConcreteMod(essence, next, ctx, rng)!;
-      const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, { tierRank: tierMap.get(resolved.mod.id) ?? 1 });
+      const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, {
+        tierRank: tierMap.get(resolved.mod.id) ?? 1,
+        isEssence: true,
+      });
       appendAffixToState(next, inst);
       addedAffixes.push(inst);
       return {
@@ -1541,6 +1544,7 @@ export function applyCraftAction(
     const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, {
       tierRank: tierMap.get(resolved.mod.id) ?? 1,
       isCrafted: true,
+      isEssence: true,
       isFractured: essence.id === 'CurrencyCorruptedEssenceBreach',
     });
     appendAffixToState(next, inst);

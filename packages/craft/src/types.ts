@@ -54,6 +54,7 @@ export interface CraftedAffixInstance {
   isFractured?: boolean;
   isDesecrated?: boolean;
   isCrafted?: boolean;
+  isEssence?: boolean;
   isBloodforged?: boolean;
   isMarkOfAbyssalLord?: boolean;
   /** Applied Forgemark / Upgrading Forgemark / Bloodmark waiting for Reforging Bench reveal. */

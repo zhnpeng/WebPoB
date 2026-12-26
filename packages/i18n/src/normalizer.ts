@@ -3310,8 +3310,8 @@ const ZH_TO_EN_RULES: StatRewriteRule[] = [
     toEn: () => 'Enemies in your Presence resist Elemental Damage based on their Lowest Resistance',
   },
   {
-    zhPattern: /^属性需求(?:降低|减少)\s*(\d+)%$/,
-    toEn: (_, v) => `${v}% reduced Attribute Requirements`,
+    zhPattern: /^(?:(?:属性|能力值)需求(?:降低|减少)\s*(\d+)%|(?:降低|减少)\s*(\d+)%\s*(?:属性|能力值)需求)$/,
+    toEn: (_, a, b) => `${a || b}% reduced Attribute Requirements`,
   },
   {
     zhPattern: /^你受到的诅咒效果(提高|增加|降低|减少)\s*(\d+)%$/,

@@ -26,7 +26,10 @@ worker.onmessage = ({ data }: MessageEvent<SolverRequest>) => {
   const { id } = data;
   try {
     // Structured clone preserves the catalogue indexes and the solver's policy Maps.
-    context = data.ctx ?? context;
+    if (data.ctx) {
+      if (!Object.isFrozen(data.ctx.mods)) Object.freeze(data.ctx.mods);
+      context = data.ctx;
+    }
     if (!context) throw new Error('Missing crafting data');
     const result = data.type === 'SOLVE_ROUTES'
       ? solveCraftingRoutes(data.goal, context, data.prices)

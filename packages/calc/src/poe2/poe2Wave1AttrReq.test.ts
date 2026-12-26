@@ -48,5 +48,14 @@ describe('PoE 2 effective equipped attribute requirements', () => {
     const ignoredGloves = calculateBuild(build);
     expect(ignoredGloves.defence.attrReqStr).toBe(0);
     expect(ignoredGloves.defence.attrReqDex).toBe(130);
+
+    // Localized CN and TW lines for ReducedLocalAttributeRequirements2 produce the same 130 DEX / 37 STR.
+    build.config.customMods = '';
+    for (const line of ['属性需求降低 20%', '減少20%能力值需求']) {
+      build.items.bow!.explicits = [line];
+      const locOut = calculateBuild(build);
+      expect(locOut.defence.attrReqDex, line).toBe(130);
+      expect(locOut.defence.attrReqStr, line).toBe(37);
+    }
   });
 });

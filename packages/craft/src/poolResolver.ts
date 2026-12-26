@@ -346,43 +346,17 @@ export interface PoolQueryOptions {
   ignoreSlotCapacity?: boolean;
 }
 
-// Track length + element references (exact snapshot for small catalogs, O(1) probes for large ones)
-// so both push/pop and in-place element replacement invalidate cleanly without rescanning O(N).
-type CatalogStamp<T> = {
-  len: number;
-  snapshot?: readonly CompactItemModEntry[];
-  first?: CompactItemModEntry;
-  mid?: CompactItemModEntry;
-  last?: CompactItemModEntry;
-  value: T;
-};
-const modsByPool = new WeakMap<CraftDataContext['mods'], CatalogStamp<Map<ItemModPoolId, CompactItemModEntry[]>>>();
-const mixedDesecrationPools = new WeakMap<CraftDataContext['mods'], CatalogStamp<Map<ItemModPoolId, CompactItemModEntry[]>>>();
-const tierRankMapCache = new WeakMap<readonly CompactItemModEntry[], CatalogStamp<Map<string, Map<string, number>>>>();
-
-function stampMatches<T>(arr: readonly CompactItemModEntry[], entry: CatalogStamp<T> | undefined): entry is CatalogStamp<T> {
-  if (!entry || entry.len !== arr.length) return false;
-  if (entry.snapshot) {
-    for (let i = 0; i < arr.length; i += 1) {
-      if (arr[i] !== entry.snapshot[i]) return false;
-    }
-    return true;
-  }
-  const n = arr.length;
-  return n === 0 || (arr[0] === entry.first && arr[n >> 1] === entry.mid && arr[n - 1] === entry.last);
-}
-
-function makeStamp<T>(arr: readonly CompactItemModEntry[], value: T): CatalogStamp<T> {
-  const n = arr.length;
-  if (n <= 64) return { len: n, snapshot: arr.slice(), value };
-  return { len: n, first: arr[0], mid: arr[n >> 1], last: arr[n - 1], value };
-}
+// Only cache WeakMap indexes for frozen immutable catalogs (e.g. `buildCraftDataContext()`).
+// Unfrozen caller-supplied arrays skip cross-call caching so arbitrary in-place mutations are always observed.
+const modsByPool = new WeakMap<CraftDataContext['mods'], Map<ItemModPoolId, CompactItemModEntry[]>>();
+const mixedDesecrationPools = new WeakMap<CraftDataContext['mods'], Map<ItemModPoolId, CompactItemModEntry[]>>();
+const tierRankMapCache = new WeakMap<readonly CompactItemModEntry[], Map<string, Map<string, number>>>();
 
 function poolMods(ctx: CraftDataContext, pool: ItemModPoolId): readonly CompactItemModEntry[] {
   const supplied = ctx.modsByPool?.get(pool);
   if (supplied) return supplied;
-  const cached = modsByPool.get(ctx.mods);
-  let index = stampMatches(ctx.mods, cached) ? cached.value : undefined;
+  const frozen = Object.isFrozen(ctx.mods);
+  let index = frozen ? modsByPool.get(ctx.mods) : undefined;
   if (!index) {
     index = new Map();
     for (const mod of ctx.mods) {
@@ -393,17 +367,23 @@ function poolMods(ctx: CraftDataContext, pool: ItemModPoolId): readonly CompactI
         index.set(member, bucket);
       }
     }
-    modsByPool.set(ctx.mods, makeStamp(ctx.mods, index));
+    if (frozen) modsByPool.set(ctx.mods, index);
   }
   return index.get(pool) ?? [];
 }
 
 function mixedDesecrationMods(ctx: CraftDataContext, primary: ItemModPoolId): readonly CompactItemModEntry[] {
   if (ctx.modsByPool) return [...new Set([...poolMods(ctx, primary), ...poolMods(ctx, 'desecrated')])];
+  const frozen = Object.isFrozen(ctx.mods);
+  if (!frozen) {
+    return ctx.mods.filter(m => modBelongsToPool(m, primary) || modBelongsToPool(m, 'desecrated'));
+  }
   // Preserve original order on tied tiers, including mods shared by both pools.
-  const cached = mixedDesecrationPools.get(ctx.mods);
-  const mixed = stampMatches(ctx.mods, cached) ? cached.value : new Map<ItemModPoolId, CompactItemModEntry[]>();
-  if (!stampMatches(ctx.mods, cached)) mixedDesecrationPools.set(ctx.mods, makeStamp(ctx.mods, mixed));
+  let mixed = mixedDesecrationPools.get(ctx.mods);
+  if (!mixed) {
+    mixed = new Map();
+    mixedDesecrationPools.set(ctx.mods, mixed);
+  }
   let list = mixed.get(primary);
   if (!list) {
     list = ctx.mods.filter(m => modBelongsToPool(m, primary) || modBelongsToPool(m, 'desecrated'));
@@ -424,10 +404,13 @@ export function buildBaseTierRankMap(
 ): Map<string, number> {
   const cacheKey = `${pool}|${[...baseOnlyTags].sort().join('|')}`;
   const catalog = ctx.modsByPool?.get(pool) ?? ctx.mods;
-  const stamped = tierRankMapCache.get(catalog);
-  const cache = stampMatches(catalog, stamped) ? stamped.value : new Map<string, Map<string, number>>();
-  if (!stampMatches(catalog, stamped)) tierRankMapCache.set(catalog, makeStamp(catalog, cache));
-  const cached = cache.get(cacheKey);
+  const frozen = Object.isFrozen(catalog);
+  let cache = frozen ? tierRankMapCache.get(catalog) : undefined;
+  if (frozen && !cache) {
+    cache = new Map();
+    tierRankMapCache.set(catalog, cache);
+  }
+  const cached = cache?.get(cacheKey);
   if (cached) return cached;
   const byFamily = new Map<string, CompactItemModEntry[]>();
   for (const m of poolMods(ctx, pool)) {
@@ -446,7 +429,7 @@ export function buildBaseTierRankMap(
       rankByModId.set(m.id, idx + 1);
     });
   }
-  cache.set(cacheKey, rankByModId);
+  if (cache) cache.set(cacheKey, rankByModId);
   return rankByModId;
 }
 
