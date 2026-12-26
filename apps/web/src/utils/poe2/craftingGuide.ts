@@ -24,7 +24,7 @@ import {
   getMaterialPriceEx,
   DEFAULT_CRAFT_PRICES,
   type CraftPriceTable,
-  resolveEssenceConcreteMod,
+  resolveAllEssenceConcreteMods,
   type PoolQueryOptions,
   getCatalystMaxQuality,
   getEligibleMarkTargets,
@@ -1119,20 +1119,11 @@ export function essencePoolPreview(state: CraftingItemState, ctx: CraftDataConte
   const preview = { ...state, rarity: 'RARE' as const, prefixes: [], suffixes: [] };
   for (const essence of ctx.essences) {
     const score = tierWeight[essence.tier ?? ''] ?? 0;
-    const resolved = resolveEssenceConcreteMod(essence, preview, ctx);
-    if (resolved) {
-      if (/^EssenceDisplayAttributes\d+$/i.test(resolved.mod.id)) {
-        for (let idx = 0; idx < 3; idx++) {
-          const choice = resolveEssenceConcreteMod(essence, preview, ctx, () => idx / 3);
-          if (choice) record(`${choice.mod.id}:${choice.mod.g}`, { ...choice.mod, t: choice.side }, score);
-        }
-      } else {
-        record(resolved.mod.id, { ...resolved.mod, t: resolved.side }, score);
-      }
-    }
-    if (essence.id === 'CurrencyCorruptedEssenceAbyss') {
-      const prefix = ctx.modById.get('EssenceAbyssPrefix');
-      if (prefix) record(prefix.id, prefix, score);
+    for (const resolved of resolveAllEssenceConcreteMods(essence, preview, ctx)) {
+      const key = resolved.mod.id.startsWith('EssenceDisplayAttributes')
+        ? `${resolved.mod.id}:${resolved.mod.g}`
+        : resolved.mod.id;
+      record(key, { ...resolved.mod, t: resolved.side }, score);
     }
   }
   const tags = getActiveItemTags(state, ctx);

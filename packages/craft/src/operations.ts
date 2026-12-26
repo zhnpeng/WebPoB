@@ -132,6 +132,69 @@ function maxEssenceModNumber(mod: CompactItemModEntry): number {
   return best;
 }
 
+export interface ResolvedEssenceOutcome {
+  mod: CompactItemModEntry;
+  side: 'P' | 'S';
+  probability: number;
+}
+
+/**
+ * Enumerates all distinct concrete modifiers an Essence can roll on `state`
+ * (e.g. Strength / Dexterity / Intelligence at 1/3 each for Attribute Essences,
+ * or Prefix / Suffix for Essence of the Abyss), along with each outcome's probability.
+ */
+export function resolveAllEssenceConcreteMods(
+  essence: CompactEssenceEntry,
+  state: CraftingItemState,
+  ctx: CraftDataContext,
+  excludeUid?: string,
+): ResolvedEssenceOutcome[] {
+  if (essence.id === 'CurrencyCorruptedEssenceAbyss') {
+    const caps = getAffixCapacities(state);
+    const catalog = ['EssenceAbyssSuffix', 'EssenceAbyssPrefix']
+      .map(id => ctx.modById.get(id)).filter((mod): mod is CompactItemModEntry => !!mod);
+    if (catalog.length) {
+      const eligible = catalog.filter(mod => mod.t === 'P'
+        ? state.prefixes.filter(a => a.uid !== excludeUid).length < caps.maxPrefixes
+        : state.suffixes.filter(a => a.uid !== excludeUid).length < caps.maxSuffixes);
+      if (!eligible.length) return [];
+      const prob = 1 / eligible.length;
+      return eligible.map(mod => ({ mod, side: mod.t === 'P' ? 'P' : 'S', probability: prob }));
+    }
+    const fallback = resolveEssenceConcreteMod(essence, state, ctx, undefined, excludeUid);
+    return fallback ? [{ ...fallback, probability: 1 }] : [];
+  }
+
+  const baseEntry = ctx.bases[state.baseName];
+  const baseTags = baseEntry?.tags ?? baseEntry?.craftTags;
+  const modId = resolveEssenceModIdForItem(
+    essence,
+    state.itemClass,
+    state.subType ?? baseEntry?.subType,
+    baseTags,
+  );
+  const rawMod = modId ? ctx.modById.get(modId) : undefined;
+  if (!rawMod) return [];
+
+  if (rawMod.g === 'EssenceDisplayAttributes' || rawMod.g === 'EssenceDisplayAttributesIncrease') {
+    const existing = getExistingModGroups(state, excludeUid);
+    const groups = rawMod.g === 'EssenceDisplayAttributes'
+      ? ['Strength', 'Dexterity', 'Intelligence']
+      : ['PercentageStrength', 'PercentageDexterity', 'PercentageIntelligence'];
+    const count = groups.filter(g => !existing.has(g)).length;
+    if (count === 0) return [];
+    const out: ResolvedEssenceOutcome[] = [];
+    for (let idx = 0; idx < count; idx++) {
+      const choice = resolveEssenceConcreteMod(essence, state, ctx, () => (idx + 0.5) / count, excludeUid);
+      if (choice) out.push({ ...choice, probability: 1 / count });
+    }
+    return out;
+  }
+
+  const single = resolveEssenceConcreteMod(essence, state, ctx, undefined, excludeUid);
+  return single ? [{ ...single, probability: 1 }] : [];
+}
+
 /**
  * Ranks Essence-granted modifiers within each `(side, group)` family on the given base
  * descending by `(lv, essenceTier, maxValue)` so Lesser/Normal/Greater Essence tiers
@@ -155,22 +218,8 @@ export function buildEssenceTierRankMap(
   };
   for (const ess of ctx.essences) {
     const score = ESSENCE_TIER_SCORE[ess.tier ?? ''] ?? 0;
-    if (ess.id === 'CurrencyCorruptedEssenceAbyss') {
-      for (const id of ['EssenceAbyssPrefix', 'EssenceAbyssSuffix']) {
-        const m = ctx.modById.get(id);
-        if (m) record(m.t === 'S' ? 'S' : 'P', m, score);
-      }
-      continue;
-    }
-    const resolved = resolveEssenceConcreteMod(ess, preview, ctx);
-    if (!resolved) continue;
-    if (/^EssenceDisplayAttributes\d+$/i.test(resolved.mod.id)) {
-      for (let idx = 0; idx < 3; idx++) {
-        const choice = resolveEssenceConcreteMod(ess, preview, ctx, () => idx / 3);
-        if (choice) record(choice.side, choice.mod, score);
-      }
-    } else {
-      record(resolved.side, resolved.mod, score);
+    for (const outcome of resolveAllEssenceConcreteMods(ess, preview, ctx)) {
+      record(outcome.side, outcome.mod, score);
     }
   }
   const ranks = new Map<string, number>();

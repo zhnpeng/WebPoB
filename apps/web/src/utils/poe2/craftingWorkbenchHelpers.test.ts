@@ -192,6 +192,24 @@ describe('unavailable families', () => {
     const alloyBefore = workbenchPoolPreview(gloves, ctx, 'alloy', 'ALL', 0, [], undefined, true);
     expect(alloyBefore.blocked.some(g => g.tiers.some(t => t.mod.id === 'AlloyAttackAreaOfEffect1'))).toBe(false);
 
+    // Empty Normal, Magic, and Rare Sirenscale Gloves with no active Omens must report `alloy_blocked`,
+    // never `omen_blocked`; an active Crystallisation omen blocking an otherwise-legal Rare reports `omen_blocked`.
+    for (const rarity of ['NORMAL', 'MAGIC', 'RARE'] as const) {
+      const emptyGloves = createBlankCraftingItem('Sirenscale Gloves', ctx, { itemLevel: 82, rarity });
+      const emptyAlloy = workbenchPoolPreview(emptyGloves, ctx, 'alloy', 'ALL', 0, [], undefined, true);
+      expect([...emptyAlloy.report.prefixGroups, ...emptyAlloy.report.suffixGroups], rarity).toHaveLength(0);
+      expect(emptyAlloy.blocked.length, rarity).toBeGreaterThan(0);
+      expect(emptyAlloy.blocked.every(g => g.reason === 'alloy_blocked'), rarity).toBe(true);
+      expect(unavailableModReason(emptyAlloy.blocked[0]!, 'en')).toContain('Rare');
+      expect(unavailableModReason(emptyAlloy.blocked[0]!, 'zh-CN')).toContain('稀有');
+      expect(unavailableModReason(emptyAlloy.blocked[0]!, 'zh-TW')).toContain('稀有');
+    }
+    const prefixOnlyGloves: CraftingItemState = { ...gloves, suffixes: [] };
+    const omenBlockedAlloy = workbenchPoolPreview(
+      prefixOnlyGloves, ctx, 'alloy', 'ALL', 0, ['OmenofDextralCrystallisation'], undefined, true,
+    );
+    expect(omenBlockedAlloy.blocked.some(g => g.reason === 'omen_blocked')).toBe(true);
+
     const applied = applyCraftAction(gloves, { kind: 'alloy', modId: 'AlloyAttackAreaOfEffect1' }, [], ctx, () => 0.5);
     expect(applied.ok).toBe(true);
     const alloyAfter = workbenchPoolPreview(applied.nextState, ctx, 'alloy', 'ALL', 0, [], undefined, true);
@@ -270,33 +288,44 @@ describe('unavailable families', () => {
   });
 
   it('rejects all PoE 1 influence/codec aliases in paste detection without rejecting PoE 2 items, and recomputes bow/trap weapon DPS after roll edits', () => {
-    const poe1Samples = [
-      'Rarity: Rare\nDoom Band\nGold Ring\n--------\nItem Level: 84\n--------\n+35 to maximum Life\n--------\nShaper Item',
-      '稀有度: 稀有\n灭界物品\n黄金戒指',
-      '稀有度: 稀有\n塑界之物\n黄金戒指',
-      '稀有度: 稀有\n吞噬天地物品\n黄金戒指',
-      '稀有度: 稀有\n裂界之物\n黄金戒指',
-      '稀有度: 稀有\n尊師物品\n黃金戒指',
-      '稀有度: 稀有\n聖戰軍王物品\n黃金戒指',
-      '稀有度: 稀有\n總督軍物品\n黃金戒指',
-      '稀有度: 稀有\n炙灼主教物品\n黃金戒指',
-      '稀有度: 稀有\n焚界者物品\n黄金戒指',
-      '稀有度: 稀有\n滅世物品\n黃金戒指',
-      '稀有度: 稀有\n吞噬者物品\n黄金戒指',
-      '稀有度: 稀有\n追憶物品\n黃金戒指',
-      '稀有度: 稀有\n已分裂\n黄金戒指',
-      'Rarity: Rare\nGold Ring\nSockets: R G B\n+35 to maximum Life',
-      '稀有度: 稀有\n黄金戒指\n插槽: R-G-B\n+35 最大生命',
-      'Rarity: Rare\nVaal Regalia\n{exarch}+1% to maximum Lightning Resistance',
+    const poe1Aliases = [
+      'Shaper Item', 'Elder Item', 'Crusader Item', 'Hunter Item', 'Redeemer Item', 'Warlord Item',
+      'Searing Exarch Item', 'Eater of Worlds Item', 'Synthesised Item', 'Split',
+      '塑界者物品', '塑界之物', '塑界物品',
+      '裂界者物品', '裂界之物', '尊师物品', '尊師物品',
+      '圣战者物品', '聖戰者物品', '圣战物品', '聖戰物品', '圣战军王物品', '聖戰軍王物品',
+      '狩猎者物品', '狩獵者物品', '狩猎物品', '狩獵物品',
+      '救赎者物品', '救贖者物品', '救赎物品', '救贖物品',
+      '督军物品', '督軍物品', '总督军物品', '總督軍物品',
+      '炙阳物品', '炙陽物品', '炽阳物品', '熾陽物品', '焚界者物品', '焚界物品', '炙灼主教物品',
+      '灭界物品', '滅界物品', '吞噬天地物品', '灭世物品', '滅世物品', '吞噬者物品',
+      '追忆物品', '追憶物品', '忆境物品', '憶境物品',
+      '已分化', '已分裂',
+      'Sockets: R G B', 'Sockets: R-G-B', '插槽: R-G-B', '插槽：W W',
+      'Item Class: Cluster Jewels', '物品类别: 星团珠宝', '物品類別：星團珠寶',
+      'Cluster Jewel Skill: Added Small Passive Skills grant: +12% to Fire Damage',
+      'Memory Strands: 50', 'Foulborn Unique', 'Foil Unique (Voidborn)',
+      '{exarch}+1% to maximum Lightning Resistance',
+      '{eater}+1% to maximum Cold Resistance',
+      '{synthesised}+1 to Maximum Frenzy Charges',
     ];
-    for (const sample of poe1Samples) {
-      expect(hasPoe1OnlyItemMarkers(sample), sample).toBe(true);
-      expect(isLikelyPoe2ItemClipboardText(sample), sample).toBe(false);
+    for (const marker of poe1Aliases) {
+      const sample = marker.startsWith('Item Class') || marker.startsWith('物品')
+        ? `${marker}\nRarity: Rare\nGold Ring`
+        : `Rarity: Rare\nDoom Band\nGold Ring\n--------\nItem Level: 84\n--------\n+35 to maximum Life\n--------\n${marker}`;
+      expect(hasPoe1OnlyItemMarkers(sample), marker).toBe(true);
+      expect(isLikelyPoe2ItemClipboardText(sample), marker).toBe(false);
     }
     const validPoe2Samples = [
       'Rarity: Rare\nDoom Band\nGold Ring\n--------\nSockets: S S\n--------\nItem Level: 82\n--------\n+35 to maximum Life\n--------\nFractured Item',
       '稀有度: 稀有\n黄金戒指\n--------\n插槽: S S\n--------\n破溃物品',
       '稀有度: 稀有\n黃金戒指\n--------\n分裂物品',
+      'Rarity: Rare\nTasalian Focus\n--------\nSockets: J\n--------\n{fractured}+1 to Level of all Spell Skills',
+      'Rarity: Rare\nFine Belt\n--------\n{bloodforged}Grants Skill: Level 20 Purity of Fire',
+      'Rarity: Rare\nVile Robe\n--------\n{desecrated}+50 to Spirit',
+      'Rarity: Rare\nGold Ring\n--------\nCorrupted',
+      'Rarity: Rare\nGold Ring\n--------\nTwice Corrupted',
+      'Rarity: Rare\nGold Ring\n--------\nSanctified',
     ];
     for (const sample of validPoe2Samples) {
       expect(hasPoe1OnlyItemMarkers(sample), sample).toBe(false);

@@ -4,8 +4,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { getSampleBuild, registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import {
-  buildCraftDataContext, createBlankCraftingItem, extractTargetsFromItemState, importCoreItemToCrafting,
-  POE2_CRAFT_FORMULA_RECIPES, solveCraftingRoutes, type CraftDataContext, type CraftTargetAffix,
+  applyCraftAction, buildCraftDataContext, createBlankCraftingItem, DEFAULT_CRAFT_PRICES, extractTargetsFromItemState,
+  importCoreItemToCrafting, POE2_CRAFT_FORMULA_RECIPES, simulateCraftRouteTrials, solveCraftingRoutes,
+  type CraftDataContext, type CraftTargetAffix,
 } from '@webpob/craft';
 import { CraftingFormulaBookModal } from '../../components/poe2/CraftingFormulaBookModal';
 import { CraftingRoutePlannerModal } from '../../components/poe2/CraftingRoutePlannerModal';
@@ -220,6 +221,60 @@ describe('PoE 2 route goal repair', () => {
     const relaxed = buildRepairedRouteGoal({ ...mixed, strategy: 'relax_tiers' });
     expect(relaxed.targets).toContainEqual(unknownTarget);
     expect(relaxed.relaxedCount).toBe(1);
+  });
+
+  it('recognizes, keeps and solves all 9 Attribute Essence outcomes (Strength/Dexterity/Intelligence) and Perfect % Attribute Amulet outcomes', () => {
+    const magicRing = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    const tiers = [
+      ['CurrencyLesserEssenceAttribute', 3],
+      ['CurrencyEssenceAttribute', 2],
+      ['CurrencyGreaterEssenceAttribute', 1],
+    ] as const;
+    const rolls = [
+      [0, 'Strength'],
+      [0.5, 'Dexterity'],
+      [0.999, 'Intelligence'],
+    ] as const;
+    for (const [essId, expectedRank] of tiers) {
+      for (const [rollVal, expectedGroup] of rolls) {
+        const applied = applyCraftAction(magicRing, { kind: 'essence', id: essId }, [], ctx, () => rollVal);
+        expect(applied.ok, `${essId}@${rollVal}`).toBe(true);
+        const extracted = extractTargetsFromItemState(applied.nextState, ctx);
+        expect(extracted, `${essId}@${rollVal}`).toMatchObject([{
+          side: 'S',
+          group: expectedGroup,
+          maxTierRank: expectedRank,
+          sourcePool: 'essence',
+        }]);
+        const diag = diagnoseRouteTargets({ baseName: 'Gold Ring', itemLevel: 82, targets: extracted, ctx });
+        expect(diag.issuesByTargetIndex.size, `${essId}@${rollVal} diag`).toBe(0);
+        expect(diag.canAutoRepair, `${essId}@${rollVal} auto`).toBe(false);
+        const auto = buildRepairedRouteGoal({ baseName: 'Gold Ring', itemLevel: 82, targets: extracted, ctx, strategy: 'auto' });
+        expect(auto.removedCount, `${essId}@${rollVal} removed`).toBe(0);
+        expect(auto.targets, `${essId}@${rollVal} targets`).toEqual(extracted);
+
+        const goal = { baseName: 'Gold Ring', itemLevel: 82, targets: extracted };
+        const solved = solveCraftingRoutes(goal, ctx, DEFAULT_CRAFT_PRICES);
+        expect(solved.feasible, `${essId}@${rollVal} solve`).toBe(true);
+        expect(solved.routes.length, `${essId}@${rollVal} routes`).toBeGreaterThan(0);
+        const concrete = simulateCraftRouteTrials(solved.routes[0]!, goal, DEFAULT_CRAFT_PRICES, ctx, {
+          trials: 10,
+          mode: 'concrete',
+          maxStepsPerTrial: 40,
+          seed: 7,
+        });
+        expect(concrete.completedTrials, `${essId}@${rollVal} concrete`).toBe(10);
+      }
+    }
+
+    // Perfect Essence of the Infinite on Amulet rolls PercentageStrength / PercentageDexterity / PercentageIntelligence.
+    for (const group of ['PercentageStrength', 'PercentageDexterity', 'PercentageIntelligence'] as const) {
+      const targets: CraftTargetAffix[] = [{ side: 'S', group, maxTierRank: 1, sourcePool: 'essence' }];
+      const diag = diagnoseRouteTargets({ baseName: 'Solar Amulet', itemLevel: 82, targets, ctx });
+      expect(diag.issuesByTargetIndex.size, group).toBe(0);
+      const solved = solveCraftingRoutes({ baseName: 'Solar Amulet', itemLevel: 82, targets }, ctx, DEFAULT_CRAFT_PRICES);
+      expect(solved.feasible, group).toBe(true);
+    }
   });
 });
 

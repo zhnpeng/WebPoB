@@ -8,7 +8,7 @@ import {
 import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { createBlankCraftingItem } from './itemBridge.js';
 import { CRAFT_RUNE_CATALOG, previewRecombine, convertElementalAffixesForAldurRune } from './endgameOps.js';
-import { applyCraftAction, upgradedAbyssReport, getCatalystMaxQuality, resolveEssenceConcreteMod, validateCraftAction } from './operations.js';
+import { applyCraftAction, upgradedAbyssReport, getCatalystMaxQuality, resolveAllEssenceConcreteMods, validateCraftAction } from './operations.js';
 import {
   computePoolProbabilities,
   getAffixCapacities,
@@ -475,24 +475,24 @@ export function listAvailableGoalGroups(
   // Perfect & Corrupted Essences compatible with this item class
   for (const ess of ctx.essences) {
     if (ess.tier !== 'perfect' && ess.tier !== 'corrupted') continue;
-    const resolved = resolveEssenceConcreteMod(ess, ref, ctx);
-    if (!resolved) continue;
-    const key = `${resolved.side}:${resolved.mod.g}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const lines = cleanModPreview(resolved.mod);
-    out.push({
-      side: resolved.side,
-      group: resolved.mod.g,
-      origin: 'essence',
-      totalTiers: 1,
-      bestModId: resolved.mod.id,
-      bestModLevel: resolved.mod.lv,
-      bestWeight: 0,
-      sampleEn: lines.en,
-      sampleZh: lines.zh,
-      sampleZhTw: lines.zhTw,
-    });
+    for (const resolved of resolveAllEssenceConcreteMods(ess, ref, ctx)) {
+      const key = `${resolved.side}:${resolved.mod.g}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const lines = cleanModPreview(resolved.mod);
+      out.push({
+        side: resolved.side,
+        group: resolved.mod.g,
+        origin: 'essence',
+        totalTiers: 1,
+        bestModId: resolved.mod.id,
+        bestModLevel: resolved.mod.lv,
+        bestWeight: 0,
+        sampleEn: lines.en,
+        sampleZh: lines.zh,
+        sampleZhTw: lines.zhTw,
+      });
+    }
   }
 
   // Abyssal Desecrated groups compatible with this item class
@@ -543,6 +543,10 @@ interface AnalyzedEssenceOption {
   grantedTierRank: number;
   satisfiesGoal: boolean;
   costEx: number;
+  /** Probability of rolling this specific target group when the Essence chooses among several outcomes (e.g. 1/3 for Attributes). */
+  hitProbability: number;
+  /** All distinct modifier groups this Essence can roll on the base (used to adjust odds if sibling groups are already held). */
+  outcomeGroups: readonly string[];
   modPreviewEn: string;
   modPreviewZh: string;
   modPreviewZhTw: string;
@@ -1319,14 +1323,21 @@ function analyzeGoalPool(
       perfect: 4,
       corrupted: 5,
     };
-    const matchedEssences: Array<{ ess: (typeof ctx.essences)[number]; resolved: NonNullable<ReturnType<typeof resolveEssenceConcreteMod>> }> = [];
+    const matchedEssences: Array<{
+      ess: (typeof ctx.essences)[number];
+      resolved: { mod: CompactItemModEntry; side: 'P' | 'S'; probability: number };
+      outcomeGroups: string[];
+    }> = [];
 
     for (const ess of ctx.essences) {
       if (upgradingMarkId || t.groups || t.sourcePool === 'bloodforged' || t.sourcePool === 'desecrated' || t.sourcePool === 'alloy') continue;
-      const resolved = resolveEssenceConcreteMod(ess, refState, ctx);
-      if (!resolved) continue;
-      if (resolved.side !== t.side || resolved.mod.g !== t.group) continue;
-      matchedEssences.push({ ess, resolved });
+      const outcomes = resolveAllEssenceConcreteMods(ess, refState, ctx);
+      if (!outcomes.length) continue;
+      const outcomeGroups = outcomes.map((o) => o.mod.g);
+      for (const resolved of outcomes) {
+        if (resolved.side !== t.side || resolved.mod.g !== t.group) continue;
+        matchedEssences.push({ ess, resolved, outcomeGroups });
+      }
     }
 
     const essenceRankByModId = new Map<string, number>();
@@ -1345,7 +1356,7 @@ function analyzeGoalPool(
         .forEach(([modId], idx) => essenceRankByModId.set(modId, idx + 1));
     }
 
-    for (const { ess, resolved } of matchedEssences) {
+    for (const { ess, resolved, outcomeGroups } of matchedEssences) {
       const isUpgrade = ess.tier !== 'perfect' && ess.tier !== 'corrupted';
       const mappedRank = baseRankById.get(resolved.mod.id);
       let grantedTierRank: number;
@@ -1370,6 +1381,8 @@ function analyzeGoalPool(
         grantedTierRank,
         satisfiesGoal,
         costEx: getMaterialPriceEx(ess.id, prices, ctx),
+        hitProbability: resolved.probability,
+        outcomeGroups,
         modPreviewEn: lines.en,
         modPreviewZh: lines.zh,
         modPreviewZhTw: lines.zhTw,
@@ -1387,10 +1400,10 @@ function analyzeGoalPool(
       }
     }
 
-    upgradeEssences.sort((a, b) => a.costEx - b.costEx);
-    swapEssences.sort((a, b) => a.costEx - b.costEx);
+    upgradeEssences.sort((a, b) => (a.costEx / a.hitProbability) - (b.costEx / b.hitProbability));
+    swapEssences.sort((a, b) => (a.costEx / a.hitProbability) - (b.costEx / b.hitProbability));
 
-    if (relaxedEssenceHint && upgradeEssences.length === 0) {
+    if (relaxedEssenceHint && upgradeEssences.length === 0 && relaxedEssenceHint.hitProbability >= 0.999) {
       const essZh = relaxedEssenceHint.essence.zh ?? relaxedEssenceHint.essence.en;
       const essTw = relaxedEssenceHint.essence.zhTw ?? essZh;
       globalInsights.push({
@@ -2683,18 +2696,50 @@ function solveMdpForStrategy(
         }
       }
 
-      // Upgrade Essences (Lesser / Normal / Greater): 100% deterministic Magic -> Rare!
+      // Upgrade Essences (Lesser / Normal / Greater): Magic -> Rare, supporting both deterministic
+      // single-outcome Essences (100%) and multi-outcome Essences (e.g. Attribute Essences at 1/3 each).
+      const triedUpgradeEssences = new Set<string>();
       for (const tm of bundle.targets) {
         if ((st.mask & (1 << tm.index)) !== 0) continue;
         const bestEss = tm.upgradeEssences[0];
-        if (!bestEss) continue;
+        if (!bestEss || triedUpgradeEssences.has(bestEss.essence.id)) continue;
+        triedUpgradeEssences.add(bestEss.essence.id);
         const sideCount = tm.target.side === 'P' ? hp + st.jp : hs + st.js;
         const sideCap = tm.target.side === 'P' ? bundle.maxPrefixes : bundle.maxSuffixes;
         if (sideCount >= sideCap) continue;
-        const nextSt = findState(
-          encodeStateKey('R', st.mask | (1 << tm.index), st.jp, st.js, 0),
-        );
-        if (!nextSt) continue;
+        const outcomeGroups = bestEss.outcomeGroups;
+        const heldSiblings = outcomeGroups.length > 1
+          ? bundle.targets.filter((t) => (st.mask & (1 << t.index)) !== 0 && outcomeGroups.includes(t.target.group)).length
+          : 0;
+        const availOutcomes = Math.max(1, outcomeGroups.length - heldSiblings);
+        const hitTargets = outcomeGroups.length > 1
+          ? bundle.targets.filter((t) =>
+              (st.mask & (1 << t.index)) === 0
+              && t.target.side === tm.target.side
+              && t.upgradeEssences.some((opt) => opt.essence.id === bestEss.essence.id),
+            )
+          : [tm];
+        const raw: MdpTransition[] = [];
+        let totalHitProb = 0;
+        for (const hitTm of hitTargets) {
+          const hitProb = 1 / availOutcomes;
+          const nextSt = findState(encodeStateKey('R', st.mask | (1 << hitTm.index), st.jp, st.js, 0));
+          if (nextSt) {
+            raw.push({ toIdx: nextSt.idx, prob: hitProb });
+            totalHitProb += hitProb;
+          }
+        }
+        const missProb = Math.max(0, 1 - totalHitProb);
+        if (missProb > 1e-9) {
+          const missSt = findState(
+            encodeStateKey('R', st.mask, st.jp + Number(tm.target.side === 'P'), st.js + Number(tm.target.side === 'S'), 0),
+          );
+          if (missSt) raw.push({ toIdx: missSt.idx, prob: missProb });
+        }
+        const transitions = mergeTransitions(raw);
+        if (!transitions.length) continue;
+        const pct = Math.round(totalHitProb * 100);
+        const isDeterministic = totalHitProb >= 0.999;
         candList.push({
           spec: {
             kind: 'craft_action',
@@ -2702,12 +2747,18 @@ function solveMdpForStrategy(
             omenIds: [],
             attemptCostEx: bestEss.costEx,
             materialsPerAttempt: { [bestEss.essence.id]: 1 },
-            labelEn: `${bestEss.essence.en} (Magic→Rare 100% lock)`,
-            labelZh: `${bestEss.essence.zh ?? bestEss.essence.en}（蓝升黄 100% 必出）`,
-            labelZhTw: `${bestEss.essence.zhTw ?? (bestEss.essence.zh ? toTraditionalZh(bestEss.essence.zh) : bestEss.essence.en)}（藍升黃 100% 必出）`,
+            labelEn: isDeterministic
+              ? `${bestEss.essence.en} (Magic→Rare 100% lock)`
+              : `${bestEss.essence.en} (Magic→Rare ${pct}% hit)`,
+            labelZh: isDeterministic
+              ? `${bestEss.essence.zh ?? bestEss.essence.en}（蓝升黄 100% 必出）`
+              : `${bestEss.essence.zh ?? bestEss.essence.en}（蓝升黄约 ${pct}% 命中）`,
+            labelZhTw: isDeterministic
+              ? `${bestEss.essence.zhTw ?? (bestEss.essence.zh ? toTraditionalZh(bestEss.essence.zh) : bestEss.essence.en)}（藍升黃 100% 必出）`
+              : `${bestEss.essence.zhTw ?? (bestEss.essence.zh ? toTraditionalZh(bestEss.essence.zh) : bestEss.essence.en)}（藍升黃約 ${pct}% 命中）`,
           },
           expectedExtraCostEx: 0,
-          transitions: [{ toIdx: nextSt.idx, prob: 1 }],
+          transitions,
         });
       }
 
@@ -2965,6 +3016,8 @@ function solveMdpForStrategy(
           replacements.push({
             action: { kind: 'essence' as const, id: essence.id }, material: essence.id, cost: swap.costEx,
             isBreachFracture: isBreachSwap(tm),
+            essenceId: essence.id,
+            outcomeGroups: swap.outcomeGroups,
             en: essence.en, zh: essence.zh ?? essence.en,
             zhTw: essence.zhTw ?? (essence.zh ? toTraditionalZh(essence.zh) : essence.en),
           });
@@ -2972,6 +3025,8 @@ function solveMdpForStrategy(
         if (alloy) replacements.push({
           action: { kind: 'alloy' as const, modId: alloy.mod.id }, material: `alloy:${alloy.mod.id}`, cost: alloy.costEx,
           isBreachFracture: false,
+          essenceId: undefined as string | undefined,
+          outcomeGroups: [tm.target.group] as readonly string[],
           en: `Alloy • ${alloy.previewEn}`, zh: `合金 · ${alloy.previewZh}`, zhTw: `合金 · ${alloy.previewZhTw}`,
         });
 
@@ -2988,6 +3043,35 @@ function solveMdpForStrategy(
             const add = (mask: number, jp: number, js: number, count: number) => {
               afterRemoval(st, mask, jp, js, (des, remaining, probability) => {
                 const crafted = atCap ? maxCrafted : Math.min(maxCrafted, remaining + 1);
+                if (rep.essenceId && rep.outcomeGroups.length > 1) {
+                  const heldSiblings = bundle.targets.filter((t) =>
+                    (mask & (1 << t.index)) !== 0 && rep.outcomeGroups.includes(t.target.group),
+                  ).length;
+                  const avail = Math.max(1, rep.outcomeGroups.length - heldSiblings);
+                  const hitTargets = bundle.targets.filter((t) =>
+                    (mask & (1 << t.index)) === 0
+                    && t.target.side === tm.target.side
+                    && t.swapEssences.some((opt) => opt.essence.id === rep.essenceId),
+                  );
+                  let usedProb = 0;
+                  for (const hitTm of hitTargets) {
+                    const pHit = 1 / avail;
+                    const next = findState(encodeStateKey('R', mask | (1 << hitTm.index), jp, js, des, crafted), nextLockedMask);
+                    if (next) {
+                      raw.push({ toIdx: next.idx, prob: count * probability * pHit });
+                      usedProb += pHit;
+                    }
+                  }
+                  const pMiss = Math.max(0, 1 - usedProb);
+                  if (pMiss > 1e-9) {
+                    const miss = findState(
+                      encodeStateKey('R', mask, jp + Number(tm.target.side === 'P'), js + Number(tm.target.side === 'S'), des, crafted),
+                      nextLockedMask,
+                    );
+                    if (miss) raw.push({ toIdx: miss.idx, prob: count * probability * pMiss });
+                  }
+                  return;
+                }
                 const next = findState(encodeStateKey('R', mask | (1 << tm.index), jp, js, des, crafted), nextLockedMask);
                 if (next) raw.push({ toIdx: next.idx, prob: count * probability });
               });

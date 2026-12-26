@@ -1,7 +1,7 @@
 import type { Locale } from '@webpob/core';
 import {
   computePoolProbabilities, createRouteBase, eligibleItemMarks, getAffixCapacities,
-  resolveDesecrationTargetGroup, resolveEssenceConcreteMod,
+  resolveAllEssenceConcreteMods, resolveDesecrationTargetGroup,
   type CraftDataContext, type CraftFlexibleTargetGroup, type CraftingItemState, type CraftTargetAffix,
 } from '@webpob/craft';
 import { uiText } from '@webpob/i18n';
@@ -104,10 +104,11 @@ function lookupFamilies(base: CraftingItemState, ctx: CraftDataContext) {
       return { natural: true, tiers: natural.tiers.map(t => ({ rank: t.tierRank, level: Math.max(minimum, t.mod.lv) })) };
     }
     if (!sourcePool || sourcePool === 'essence') {
-      const matched = ctx.essences.filter(essence => {
-        const resolved = resolveEssenceConcreteMod(essence, base, ctx);
-        return resolved?.side === side && resolved.mod.g === group;
-      });
+      const matched = ctx.essences.filter(essence =>
+        resolveAllEssenceConcreteMods(essence, base, ctx).some(
+          resolved => resolved.side === side && resolved.mod.g === group,
+        ),
+      );
       if (matched.length > 0) {
         const craftedOnly = matched.every(e => e.tier === 'perfect' || e.tier === 'corrupted');
         return { tiers: [{ rank: 1, level: minimum }], slot: craftedOnly ? 'crafted' : undefined };
