@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.80",
+      "tag": "v0.9.80",
+      "commit": "fcb3f47c",
+      "deploymentId": "2db648d5-e4bf-4d20-bf0d-66869cfa72ba",
+      "previewUrl": "https://2db648d5.webpob.pages.dev",
+      "branch": "main",
+      "notes": "PoE 2 Timeless Jewel conquered Notable visualization, picker, trilingual passives & Tribute/Time-Lost calculations, dual-game 813 multi-part skill stage Chinese labels, and Allies tab Companion badge & Summon Squire gear status refinements",
+      "status": "active",
+      "deployedAt": "2026-12-26T03:43:27.905Z"
+    },
+    {
       "version": "0.9.79",
       "tag": "v0.9.79",
       "commit": "465192a8",
@@ -11,7 +22,7 @@
       "previewUrl": "https://a5ae0ab8.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 1 Unique Workbench & 11-pool Rare Workbench expansion, PoE 2 1.0.1 Prospero's Coin & Jewel/Flask/Charm crafting pools, trilingual crafting localization & round-trip preservation, PoE 1/2 item & hit-only MoM calculation fixes, and Obsidian & Champagne Gold Astrolabe UI refresh",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-25T14:58:21.681Z"
     },
     {
@@ -1488,5 +1499,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-25T14:58:21.681Z"
+  "updatedAt": "2026-12-26T03:43:27.905Z"
 }
