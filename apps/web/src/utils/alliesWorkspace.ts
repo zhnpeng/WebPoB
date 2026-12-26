@@ -119,10 +119,20 @@ export function formatAllyNumber(value: number, decimals = 0): string {
   return Math.round(value).toLocaleString('en-US');
 }
 
-export function formatAllyKindLabel(kind: CalcAllyKind, locale: Locale): string {
+export function formatAllyKindLabel(
+  kind: CalcAllyKind,
+  locale: Locale,
+  ally?: Pick<CalcAllySummary, 'monsterPickerKind' | 'sourceKind'>,
+): string {
   switch (kind) {
     case 'companion':
-      return uiText(locale, '野兽伙伴', 'Beast Companion', '野獸夥伴');
+      if (ally?.monsterPickerKind === 'beast') {
+        return uiText(locale, '野兽伙伴', 'Beast Companion', '野獸夥伴');
+      }
+      if (ally?.sourceKind === 'ascendancy') {
+        return uiText(locale, '升华伙伴', 'Ascendancy Companion', '昇華夥伴');
+      }
+      return uiText(locale, '伙伴', 'Companion', '夥伴');
     case 'spectre':
       return uiText(locale, '灵体', 'Spectre', '幽魂');
     case 'itemMinion':
@@ -326,8 +336,8 @@ export function resolveWorkspaceAllies(build: Build, calc?: CalcOutput | null): 
     const picker = getSpectreSelectorKind(candidate.def);
     const kind: CalcAllyKind = isSpectre ? 'spectre'
       : sourceKind === 'item' ? 'itemMinion'
-      : sourceKind === 'ascendancy' ? 'ascendancyMinion'
       : isCompanion ? 'companion'
+      : sourceKind === 'ascendancy' ? 'ascendancyMinion'
       : 'minion';
     return {
       id: candidate.id,

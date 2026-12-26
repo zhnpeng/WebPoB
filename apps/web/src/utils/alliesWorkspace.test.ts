@@ -18,6 +18,7 @@ import {
   addPartyBuffLinesToBuild,
   clearPartyBuffsInBuild,
   ensureAllySkillGroupMounted,
+  formatAllyKindLabel,
   formatAllyNumber,
   formatAllyOriginLabel,
   hasAlliesWorkspace,
@@ -761,5 +762,43 @@ describe('AlliesTab responsive single-ally vs multi-ally & trilingual DOM render
     mockStore.calc = mixedCull;
     const cullHtml = renderToStaticMarkup(createElement(AlliesTab));
     expect(cullHtml).toContain(formatAllyNumber(onlyCull.offence.fullDps!));
+  });
+
+  it('distinguishes Beast Companion, Ascendancy Companion (Summon Squire), and non-beast Companion badges across locales', () => {
+    expect(formatAllyKindLabel('companion', 'zh-CN', { monsterPickerKind: 'beast', sourceKind: 'gem' })).toBe('野兽伙伴');
+    expect(formatAllyKindLabel('companion', 'zh-TW', { monsterPickerKind: 'beast', sourceKind: 'gem' })).toBe('野獸夥伴');
+    expect(formatAllyKindLabel('companion', 'en', { monsterPickerKind: 'beast', sourceKind: 'gem' })).toBe('Beast Companion');
+
+    expect(formatAllyKindLabel('companion', 'zh-CN', { sourceKind: 'ascendancy' })).toBe('升华伙伴');
+    expect(formatAllyKindLabel('companion', 'zh-TW', { sourceKind: 'ascendancy' })).toBe('昇華夥伴');
+    expect(formatAllyKindLabel('companion', 'en', { sourceKind: 'ascendancy' })).toBe('Ascendancy Companion');
+
+    expect(formatAllyKindLabel('companion', 'zh-CN', { sourceKind: 'gem' })).toBe('伙伴');
+    expect(formatAllyKindLabel('companion', 'zh-TW', { sourceKind: 'gem' })).toBe('夥伴');
+    expect(formatAllyKindLabel('companion', 'en', { sourceKind: 'gem' })).toBe('Companion');
+
+    const knightBuild = createEmptyBuild('poe2');
+    knightBuild.classId = 'Duelist';
+    knightBuild.ascendancyId = 'Knight';
+    knightBuild.tree.treeVersion = '1_0';
+    knightBuild.tree.allocatedNodeIds = [52006];
+    knightBuild.skills = [
+      {
+        id: 'wg_squire',
+        label: 'Summon Squire',
+        enabled: true,
+        gems: [{ instanceId: 'g_squire', gemId: 'poe2_summonsquire', level: 19, quality: 0, enabled: true }],
+      },
+    ];
+    const knightCalc = calculateBuild(knightBuild);
+    mockStore.locale = 'zh-CN';
+    mockStore.build = knightBuild;
+    mockStore.calc = knightCalc;
+    const html = renderToStaticMarkup(createElement(AlliesTab));
+    expect(html).toContain('召唤侍从');
+    expect(html).toContain('升华伙伴');
+    expect(html).toContain('来自升华 · 尊崇导师');
+    expect(html).toContain('ally-squire-gear-bar');
+    expect(html).not.toContain('野兽伙伴');
   });
 });

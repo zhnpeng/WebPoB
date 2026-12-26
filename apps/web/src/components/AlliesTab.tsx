@@ -17,8 +17,10 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { CalcAllySummary, DamageType, Locale } from '@webpob/core';
+import { isPoe2SquireGem, type CalcAllySummary, type DamageType, type Locale } from '@webpob/core';
 import {
+  getLocalizedBaseName,
+  getLocalizedUniqueName,
   getSpectreCompanionCatalog,
   getUniquesForGame,
   hasOfficialPoe2SpectresLoaded,
@@ -26,7 +28,7 @@ import {
   loadOfficialUniques,
   type SpectreCompanionEntry,
 } from '@webpob/data';
-import { localizeStatLine, uiText } from '@webpob/i18n';
+import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import {
   addPartyBuffLinesToBuild,
@@ -413,7 +415,7 @@ export function AlliesTab() {
                   {localizeCleanText(ally.name, locale)}
                 </h2>
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 border border-amber-400/35 text-amber-200 shrink-0">
-                  {formatAllyKindLabel(ally.kind, locale)}
+                  {formatAllyKindLabel(ally.kind, locale, ally)}
                 </span>
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#141a2b] border border-[#28324e] text-zinc-300 shrink-0">
                   Lv.{ally.level}
@@ -603,6 +605,45 @@ export function AlliesTab() {
               )}
             </div>
           )}
+
+          {/* Inline PoE 2 Summon Squire Gear & Attack Skill Status */}
+          {build.game === 'poe2' && isPoe2SquireGem({ gemId: ally.gemId, nameSpec: ally.name.en }) && (() => {
+            const squireWeapon = build.items[build.equipped['Squire Weapon 1'] ?? ''];
+            const squireWeaponLabel = squireWeapon
+              ? (() => {
+                  const explicit = (locale === 'zh-TW' ? squireWeapon.nameZhTw : squireWeapon.nameZh)?.trim();
+                  if (locale !== 'en' && explicit) return stripPoEMarkup(explicit);
+                  if (locale !== 'en' && squireWeapon.rarity === 'UNIQUE' && squireWeapon.name?.trim()) {
+                    return stripPoEMarkup(getLocalizedUniqueName(squireWeapon.name.trim(), locale, 'poe2'));
+                  }
+                  const base = squireWeapon.baseName || squireWeapon.name || '';
+                  return locale === 'en' ? stripPoEMarkup(squireWeapon.name || base) : stripPoEMarkup(getLocalizedBaseName(base, locale, 'poe2'));
+                })()
+              : uiText(
+                  locale,
+                  '未装备（角色导入不含侍从装备，请前往装备页配置武器并在技能页镶嵌侍从攻击技能）',
+                  'Empty (character imports omit Squire gear; equip Squire Weapon 1 in Items and socket an Attack skill in Skills)',
+                  '未裝備（角色匯入不含侍從裝備，請前往裝備頁設定武器並於技能頁鑲嵌侍從攻擊技能）',
+                );
+            return (
+              <div
+                data-testid="ally-squire-gear-bar"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-950/15 px-2.5 py-2 text-xs min-w-0"
+              >
+                <span className="min-w-0 flex-1 text-zinc-300 break-words">
+                  {getSlotLabel(locale, 'Squire Weapon 1')} · <span className={squireWeapon ? 'text-amber-200 font-semibold' : 'text-zinc-400'}>{squireWeaponLabel}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('items')}
+                  className="inline-flex items-center gap-1 rounded border border-amber-400/45 bg-amber-500/15 hover:bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold text-amber-200 cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  <span>{uiText(locale, '前往装备页配置侍从装备', 'Configure Squire Gear in Items', '前往裝備頁設定侍從裝備')}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })()}
 
           {/* Monster Mods / Beast Characteristics */}
           {ally.monsterMods && ally.monsterMods.length > 0 && (
@@ -1319,7 +1360,7 @@ export function AlliesTab() {
 
                     <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
                       <span className="text-zinc-400 truncate max-w-[165px]">
-                        {formatAllyKindLabel(ally.kind, locale)}
+                        {formatAllyKindLabel(ally.kind, locale, ally)}
                         {originLabel ? ` · ${originLabel}` : ''}
                       </span>
                       <span className="font-mono font-semibold text-amber-300 shrink-0">

@@ -638,4 +638,50 @@ describe('Issue #62 — PoE 2 Smart Auto-Default Ally in Presence & CalcOutput.a
       assertFiniteAllySummary(ally);
     }
   });
+
+  it('attributes imported Knight Summon Squire to Esteemed Mentor as an ascendancy companion without beast picker', () => {
+    const build = makePoe2Build({
+      classId: 'Duelist',
+      ascendancyId: 'Knight',
+      tree: {
+        ...makePoe2Build().tree,
+        treeVersion: '1_0',
+        allocatedNodeIds: [52006],
+      },
+      skills: [
+        {
+          id: 'wg_squire',
+          label: 'Summon Squire',
+          enabled: true,
+          gems: [
+            {
+              instanceId: 'g_squire',
+              gemId: 'poe2_summonsquire',
+              level: 19,
+              quality: 0,
+              enabled: true,
+            },
+          ],
+        },
+      ],
+    });
+
+    const out = calculateBuild(build);
+    expect(out.allies).toHaveLength(1);
+    const squire = out.allies![0]!;
+    expect(squire).toMatchObject({
+      gemId: 'poe2_summonsquire',
+      kind: 'companion',
+      sourceKind: 'ascendancy',
+      activeCount: 1,
+    });
+    expect(squire.monsterPickerKind).toBeUndefined();
+    expect(squire.sourceLabel?.en).toBe('Esteemed Mentor');
+    expect(squire.sourceLabel?.zh).toBe('尊崇导师');
+    expect(out.allyPresence).toMatchObject({
+      allyInPresence: true,
+      hasCompanion: true,
+      companionInPresence: true,
+    });
+  });
 });

@@ -168,6 +168,13 @@ function isSpectreAllyGem(game: GameId, def: GemDefinition, rawGemId?: string): 
   return isPoe2SpectreGemId(def.id) || isPoe2SpectreGemId(rawGemId);
 }
 
+function isAscendancyGemDef(def: GemDefinition): boolean {
+  return (
+    def.id.toLowerCase().includes('ascendancy') ||
+    Boolean(def.altIds?.some((id) => /ascendancy/i.test(id)))
+  );
+}
+
 function isPoe2SpectreOrCompanionConfigured(
   gem: Pick<GemInstance, 'gemId' | 'skillMinion' | 'nameSpec'>,
   def: GemDefinition,
@@ -289,7 +296,14 @@ export function detectActiveAllyCandidates(
       if (!isAllySummonGem(build.game, def, gem)) continue;
 
       const granted = needsActiveGrant(group, gem);
-      const grant = granted ? findActiveGrant(build, group, gem, activeGrants) : undefined;
+      const grant = granted
+        ? findActiveGrant(build, group, gem, activeGrants)
+        : activeGrants.find(
+            (g) =>
+              (g.alreadyLinkedGroupId === group.id ||
+                (!g.alreadyLinkedGroupId && g.sourceKind === 'ascendancy')) &&
+              (g.gem?.id === def.id || g.gem?.id === gem.gemId),
+          );
       if (granted && !grant) continue;
       if (grant) mountedGrantKeys.add(grant.key);
 
@@ -310,7 +324,7 @@ export function detectActiveAllyCandidates(
       const isConfiguredActive =
         build.game === 'poe2' ? isPoe2SpectreOrCompanionConfigured(gem, def) : true;
 
-      const sourceKind = grant?.sourceKind ?? (def.id.includes('ascendancy') ? 'ascendancy' : 'gem');
+      const sourceKind = grant?.sourceKind ?? (isAscendancyGemDef(def) ? 'ascendancy' : 'gem');
       const sourceLabel = grant && resolveGrantSourceLabel(build, grant);
       const grantKey = grant?.key;
       const estimatedCount = estimateQuickAllyCount(build, gem, def, isConfiguredActive, db);
@@ -490,8 +504,8 @@ export function resolveAllyPresenceState(
 function resolveAllyKind(cand: DetectedAllyCandidate): CalcAllyKind {
   if (cand.isSpectre) return 'spectre';
   if (cand.sourceKind === 'item') return 'itemMinion';
-  if (cand.sourceKind === 'ascendancy') return 'ascendancyMinion';
   if (cand.isCompanion) return 'companion';
+  if (cand.sourceKind === 'ascendancy') return 'ascendancyMinion';
   return 'minion';
 }
 
