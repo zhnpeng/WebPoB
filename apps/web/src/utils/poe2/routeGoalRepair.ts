@@ -1,6 +1,6 @@
 import type { Locale } from '@webpob/core';
 import {
-  computePoolProbabilities, createRouteBase, eligibleItemMarks, getAffixCapacities,
+  computePoolProbabilities, createBlankCraftingItem, createRouteBase, eligibleItemMarks, getAffixCapacities,
   resolveAllEssenceConcreteMods, resolveDesecrationTargetGroup,
   type CraftDataContext, type CraftFlexibleTargetGroup, type CraftingItemState, type CraftTargetAffix,
 } from '@webpob/craft';
@@ -33,6 +33,7 @@ export interface RouteGoalDiagnostic {
   canAutoRepair: boolean;
   removalCount: number;
   canRelaxTiers: boolean;
+  requiresStartingCapacity: boolean;
 }
 
 export function describeTargetIssue(issue: TargetIssue, locale: Locale): string {
@@ -134,8 +135,14 @@ function lookupFamilies(base: CraftingItemState, ctx: CraftDataContext) {
   };
 }
 
+export function eligibleRouteStartingItem(baseName: string, itemLevel: number, item?: CraftingItemState) {
+  return item?.baseName === baseName && item.itemLevel === itemLevel && !item.corrupted && !item.sanctified
+    ? item : undefined;
+}
+
 export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic {
-  const { baseName, itemLevel, targets, flexibleGroups, startingItem, promoteSkillPlusOneViaBreach, ctx } = params;
+  const { baseName, itemLevel, targets, flexibleGroups, promoteSkillPlusOneViaBreach, ctx } = params;
+  const startingItem = eligibleRouteStartingItem(baseName, itemLevel, params.startingItem);
   const base = createRouteBase({ baseName, itemLevel: MAX_ILVL, targets: [], startingItem }, ctx, 'RARE');
   const currentBase = createRouteBase({ baseName, itemLevel, targets: [], startingItem }, ctx, 'RARE');
   const caps = getAffixCapacities(base);
@@ -219,8 +226,15 @@ export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic 
     suggestedMinIlvl = Math.max(suggestedMinIlvl, upgradedTargetMinIlvl);
   }
   const kinds = new Set([...issuesByTargetIndex.values()].map(issue => issue.kind));
+  // Count only reserved slots, including flexible groups and the implicit Breach craft.
+  const blank = startingItem && getAffixCapacities(createBlankCraftingItem(baseName, ctx, { itemLevel, rarity: 'RARE' }));
+  const requiresStartingCapacity = Boolean(blank && (
+    caps.maxPrefixes - remaining.P > blank.maxPrefixes ||
+    caps.maxSuffixes - remaining.S > blank.maxSuffixes ||
+    caps.maxCrafted - remaining.crafted > blank.maxCrafted
+  ));
   return {
-    issuesByTargetIndex, suggestedMinIlvl, removalCount, canRelaxTiers,
+    issuesByTargetIndex, suggestedMinIlvl, removalCount, canRelaxTiers, requiresStartingCapacity,
     hasUncraftable: kinds.has('uncraftable'),
     hasIlvlConflict: kinds.has('ilvl_too_low'),
     hasTierConflict: kinds.has('tier_unavailable'),
@@ -230,9 +244,15 @@ export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic 
 }
 
 export function buildRepairedRouteGoal(params: RouteTargets & { strategy: RepairStrategy }) {
-  const { strategy, itemLevel: original } = params;
+  const { strategy, baseName, itemLevel: original, ctx } = params;
+  const originalItem = eligibleRouteStartingItem(baseName, original, params.startingItem);
   const firstDiag = diagnoseRouteTargets(params);
-  let itemLevel = strategy === 'raise_ilvl' ? firstDiag.suggestedMinIlvl ?? original : original;
+  const preferRelaxing = firstDiag.requiresStartingCapacity && [...firstDiag.issuesByTargetIndex.values()].every(
+    issue => (issue.kind !== 'ilvl_too_low' && issue.kind !== 'tier_unavailable')
+      || issue.bestReachableTierAtCurrentIlvl !== undefined,
+  );
+  let itemLevel = original;
+  let startingItem = originalItem;
   let targets: CraftTargetAffix[] = [...params.targets];
   let relaxedCount = 0;
 
@@ -241,9 +261,10 @@ export function buildRepairedRouteGoal(params: RouteTargets & { strategy: Repair
   // `auto` resolves the cascading iLvl jump cleanly in one click.
   const passes = strategy === 'auto' ? 2 : 1;
   for (let pass = 0; pass < passes; pass++) {
-    const diag = pass === 0 ? firstDiag : diagnoseRouteTargets({ ...params, itemLevel, targets });
+    const diag = pass === 0 ? firstDiag : diagnoseRouteTargets({ ...params, itemLevel, targets, startingItem });
     if (pass > 0 && diag.issuesByTargetIndex.size === 0) break;
     const prevLevel = itemLevel;
+    if (strategy === 'raise_ilvl') itemLevel = diag.suggestedMinIlvl ?? original;
     const nextTargets: CraftTargetAffix[] = [];
     targets.forEach((target, index) => {
       const issue = diag.issuesByTargetIndex.get(index);
@@ -256,7 +277,7 @@ export function buildRepairedRouteGoal(params: RouteTargets & { strategy: Repair
         nextTargets.push(target);
         return;
       }
-      if (strategy === 'auto' && issue.minRequiredIlvl && issue.minRequiredIlvl <= AUTO_ILVL_LIMIT) {
+      if (strategy === 'auto' && !preferRelaxing && issue.minRequiredIlvl && issue.minRequiredIlvl <= AUTO_ILVL_LIMIT) {
         itemLevel = Math.max(itemLevel, issue.minRequiredIlvl);
       } else if (strategy === 'auto' || strategy === 'relax_tiers') {
         const rank = issue.bestReachableTierAtCurrentIlvl;
@@ -272,10 +293,15 @@ export function buildRepairedRouteGoal(params: RouteTargets & { strategy: Repair
     });
     targets = nextTargets;
     if (itemLevel === prevLevel) break;
+    // A level change needs a new base. Carry socket and limit requirements, never the old rolls.
+    startingItem = firstDiag.requiresStartingCapacity && originalItem
+      ? createRouteBase({ baseName, itemLevel, targets, startingItem: originalItem }, ctx, 'RARE')
+      : undefined;
   }
 
   return {
     itemLevel, targets, removedCount: params.targets.length - targets.length, relaxedCount,
+    ...(startingItem ? { startingItem } : {}),
     ...(itemLevel > original ? { raisedIlvlFrom: original } : {}),
   };
 }

@@ -12,7 +12,7 @@ import { craftingCurrencies } from './craftingGuide';
 import {
   affixRollRanges, computeUnavailableModGroups, getCompactOmenTag, groupCraftCurrencies, groupCraftOmens,
   hasPoe1OnlyItemMarkers, isLikelyPoe2ItemClipboardText, isOmenRelevantToItem, listAffixTierOptions,
-  switchAffixTier, unavailableModReason, updateAffixRollValues, workbenchPoolPreview,
+  readQuickCraftPaste, switchAffixTier, unavailableModReason, updateAffixRollValues, workbenchPoolPreview,
 } from './craftingWorkbenchHelpers';
 
 let ctx: CraftDataContext;
@@ -78,8 +78,9 @@ describe('crafting material shelves', () => {
     for (const header of ['Item Class: Rings', 'Rarity: Normal', '稀有度：普通', '物品类别: 戒指', '物品種類：戒指', '物品稀有度: 魔法']) {
       expect(isLikelyPoe2ItemClipboardText('  ' + header + '\r\nGold Ring\r\n--------')).toBe(true);
     }
-    for (const text of ['', 'hello', 'Try Rarity: Rare', 'https://example.test/item?Rarity:Rare']) {
+    for (const text of ['', 'hello', 'Try Rarity: Rare', 'https://example.test/item?Rarity:Rare', 'Split', 'Shaper Item']) {
       expect(isLikelyPoe2ItemClipboardText(text)).toBe(false);
+      expect(readQuickCraftPaste(text, 'en', ctx)).toBeNull();
     }
   });
 });
@@ -132,6 +133,34 @@ describe('inline affix editing', () => {
 });
 
 describe('unavailable families', () => {
+  it('shows identical Alloy actions and reasons in the combined Essence catalogue and Alloy tab', () => {
+    const recipe = POE2_CRAFT_FORMULA_RECIPES.find(r => r.id === 'gloves-melee-plus2-eldra-endgame')!;
+    const gloves = createFormulaStarterItem(recipe, ctx);
+    expect(gloves.suffixes).toHaveLength(3);
+    const empty = createBlankCraftingItem('Sirenscale Gloves', ctx, { itemLevel: 82, rarity: 'NORMAL' });
+    const prefixOnly = { ...gloves, suffixes: [] };
+    for (const [item, omens, expected] of [
+      [empty, [], 'alloy_blocked'],
+      [prefixOnly, ['OmenofDextralCrystallisation'], 'omen_blocked'],
+      [gloves, [], 'available'],
+    ] as const) {
+      const entries = (mode: 'essence' | 'alloy') => {
+        const { report, blocked } = workbenchPoolPreview(item, ctx, mode, 'ALL', 0, omens, undefined, true);
+        const available = [...report.prefixGroups, ...report.suffixGroups].flatMap(group =>
+          group.tiers.filter(t => t.mod.p === 'alloy').map(t => ({ id: t.mod.id, reason: 'available' })));
+        const unavailable = blocked.flatMap(group => group.tiers.filter(t => t.mod.p === 'alloy').map(t => ({
+          id: t.mod.id, reason: group.reason,
+          messages: (['en', 'zh-CN', 'zh-TW'] as const).map(locale => unavailableModReason(group, locale)),
+        })));
+        return [...available, ...unavailable].sort((a, b) => a.id.localeCompare(b.id));
+      };
+      const alloys = entries('alloy');
+      expect(alloys).toHaveLength(7);
+      expect(alloys.every(a => a.reason === expected)).toBe(true);
+      expect(entries('essence')).toEqual(alloys);
+    }
+  });
+
   it('separates occupied families, full sides, required levels and cutoff exclusions', () => {
     const item = { ...ring, prefixes: [roll('IncreasedLife'), roll('IncreasedMana'), roll('SpellDamage')] };
     const blocked = computeUnavailableModGroups(item, ctx, 'normal', 'ALL', 0, []);
@@ -315,6 +344,7 @@ describe('unavailable families', () => {
         : `Rarity: Rare\nDoom Band\nGold Ring\n--------\nItem Level: 84\n--------\n+35 to maximum Life\n--------\n${marker}`;
       expect(hasPoe1OnlyItemMarkers(sample), marker).toBe(true);
       expect(isLikelyPoe2ItemClipboardText(sample), marker).toBe(false);
+      expect(readQuickCraftPaste(sample, 'en', ctx), marker).toMatchObject({ item: null, error: expect.stringContaining('PoE 1') });
     }
     const validPoe2Samples = [
       'Rarity: Rare\nDoom Band\nGold Ring\n--------\nSockets: S S\n--------\nItem Level: 82\n--------\n+35 to maximum Life\n--------\nFractured Item',

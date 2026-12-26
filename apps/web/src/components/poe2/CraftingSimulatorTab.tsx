@@ -46,7 +46,7 @@ import {
   type CompactEssenceEntry,
   type CompactItemModEntry,
 } from '@webpob/data';
-import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import { formatItemToPobText } from '@webpob/codec';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { POE2_CHARM_BASE_BUFFS, POE2_RECOVERY_FLASK_BASES } from '@webpob/calc';
 import { resolveItemEffectiveStats, type ResolvedItemStats } from '@webpob/calc/localItem';
@@ -118,8 +118,8 @@ import {
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
 import {
-  affixRollRanges, getCompactOmenTag, groupCraftCurrencies, groupCraftOmens, hasPoe1OnlyItemMarkers,
-  isLikelyPoe2ItemClipboardText, isOmenRelevantToItem, listAffixTierOptions, switchAffixTier, updateAffixRollValues,
+  affixRollRanges, getCompactOmenTag, groupCraftCurrencies, groupCraftOmens, isOmenRelevantToItem,
+  listAffixTierOptions, parseCraftItemPaste, readQuickCraftPaste, switchAffixTier, updateAffixRollValues,
 } from '../../utils/poe2/craftingWorkbenchHelpers';
 import { classifyDesecrationChoiceOrigin } from '../../utils/poe2/desecrationUiHelpers';
 import { ItemIcon } from '../ItemIcon';
@@ -566,9 +566,89 @@ export function bindCraftDraftFlush(flush: () => void) {
   };
 }
 
-function parseWorkbenchItem(text: string) {
-  if (hasPoe1OnlyItemMarkers(text)) return null;
-  return parseItemText(text.replace(/^物品稀有度(?=\s*[:：])/gm, '稀有度'), undefined, 'poe2', { preserveCraftTags: true });
+type PasteActions = { locale: Locale; onImport: (item: Item, route?: boolean) => void; onClose: () => void };
+
+export function CraftQuickPasteBar({ locale, preview, onImport, onClose }: PasteActions & {
+  preview: NonNullable<ReturnType<typeof readQuickCraftPaste>>;
+}) {
+  const { item, error } = preview;
+  return (
+    <div data-testid="craft-quick-paste-bar" role="status"
+      className="flex flex-wrap items-center gap-1.5 rounded border border-sky-400/40 bg-sky-950/40 p-1.5 text-xs text-sky-100">
+      {item ? <>
+        <span className="mr-auto min-w-0 break-words">
+          {formatRarityLabel(item.rarity, locale)} · {item.name && item.name !== item.baseName
+            ? stripPoe2Markup(item.name) + ' · ' : ''}{formatBaseDisplayName(item.baseName, locale)}
+        </span>
+        <button type="button" data-testid="craft-quick-paste-import-btn" onClick={() => onImport(item)}
+          className="rounded bg-sky-500/20 px-2 py-1 hover:bg-sky-500/30">
+          {uiText(locale, '导入工作台继续做', 'Import to Workbench', '匯入工作台繼續做')}
+        </button>
+        <button type="button" data-testid="craft-quick-paste-route-btn" onClick={() => onImport(item, true)}
+          className="rounded bg-emerald-500/20 px-2 py-1 text-emerald-200 hover:bg-emerald-500/30">
+          {uiText(locale, '一键反推做装路线', 'Reverse-Solve Route', '一鍵反推做裝路線')}
+        </button>
+      </> : <span role="alert" className="mr-auto min-w-0 break-words text-rose-300">{error}</span>}
+      <button type="button" onClick={onClose} className="px-1 text-base"
+        aria-label={uiText(locale, '关闭', 'Dismiss', '關閉')}>×</button>
+    </div>
+  );
+}
+
+export function CraftPasteDialog({ locale, pasteText, onChange, onImport, onClose }: PasteActions & {
+  pasteText: string; onChange: (text: string) => void;
+}) {
+  const result = useMemo(() => pasteText.trim() ? parseCraftItemPaste(pasteText, locale) : null, [pasteText, locale]);
+  return (
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <div className="pob-panel rounded-lg max-w-lg w-full p-4 space-y-3 border border-sky-500/40 shadow-2xl">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-sky-200">
+            {uiText(locale, '粘贴导入游戏内装备（支持简中 / 繁中 / 英文 Ctrl+C）', 'Paste In-Game PoE 2 Item (EN / zh-CN / zh-TW)', '貼上匯入遊戲內裝備（支援繁中 / 簡中 / 英文 Ctrl+C）')}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-zinc-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <textarea
+          data-testid="craft-paste-textarea"
+          rows={8}
+          value={pasteText}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={uiText(
+            locale,
+            '在游戏内指向半成品装备按 Ctrl+C，粘贴到此处即可自动识别底材、物等、破溃锁与词缀...',
+            'Hover an item in Path of Exile 2, press Ctrl+C, and paste here...',
+            '在遊戲內指向半成品裝備按 Ctrl+C，貼上到此處即可自動識別基底、物等、分裂鎖與詞綴...',
+          )}
+          className="pob-input w-full rounded p-2.5 text-xs font-mono"
+        />
+        {result?.error && <p role="alert" className="text-xs text-rose-300">{result.error}</p>}
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3 py-1.5 rounded text-xs bg-[#171c29] border border-[#2a3147] text-zinc-300 cursor-pointer"
+          >
+            {uiText(locale, '取消', 'Cancel', '取消')}
+          </button>
+          <button
+            type="button"
+            data-testid="craft-paste-confirm-btn"
+            disabled={!result?.item}
+            onClick={() => result?.item && onImport(result.item)}
+            className="px-3 py-1.5 rounded text-xs font-bold bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/50 text-sky-100 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {uiText(locale, '解析并载入做装台', 'Import to Bench', '解析並載入做裝台')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function CraftDisclaimer({ locale }: { locale: Locale }) {
@@ -768,7 +848,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
   const [usableOnly, setUsableOnly] = useState(false);
   const [editingUid, setEditingUid] = useState<string | null>(null);
-  const [quickPasteDraft, setQuickPasteDraft] = useState<Item | null>(null);
+  const [quickPaste, setQuickPaste] = useState<ReturnType<typeof readQuickCraftPaste>>(null);
   const workbenchRef = useRef<HTMLDivElement>(null);
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -1562,11 +1642,10 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
     const onPaste = (event: ClipboardEvent) => {
       if (ignoreInput(event) || ignoreDialog() || saveName !== null) return;
       const text = event.clipboardData?.getData('text') ?? '';
-      if (!isLikelyPoe2ItemClipboardText(text)) return;
-      const parsed = parseWorkbenchItem(text);
-      if (!parsed || !Object.hasOwn(ctx.bases, parsed.baseName)) return;
+      const preview = readQuickCraftPaste(text, locale, ctx);
+      if (!preview) return;
       event.preventDefault();
-      setQuickPasteDraft(parsed);
+      setQuickPaste(preview);
       setBaseDropdownOpen(false);
       workbenchRef.current?.scrollTo({ top: 0 });
     };
@@ -1578,15 +1657,8 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
     };
   });
 
-  const handleConfirmPasteImport = (parsed: Item | null, route = false) => {
+  const handleConfirmPasteImport = (parsed: Item, route = false) => {
     if (!ctx) return;
-    if (!parsed) {
-      setStatusBanner({
-        ok: false,
-        text: uiText(locale, '无法识别粘贴的装备文本，请确认格式正确。', 'Could not parse pasted item text.', '無法識別貼上的裝備文字，請確認格式正確。'),
-      });
-      return;
-    }
     const imported = importCoreItemToCrafting(parsed, ctx);
     setActiveOmenIds([]);
     setSelectedBaseName(imported.baseName);
@@ -1604,7 +1676,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
       zhTw: `成功貼上匯入裝備：${formatBaseDisplayName(imported.baseName, 'zh-TW')}`,
     });
     setPasteModalOpen(false);
-    setQuickPasteDraft(null);
+    setQuickPaste(null);
     setMobilePane('item');
     if (route) {
       setPlannerInitialSavedPlan(null);
@@ -2039,7 +2111,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
             setSaveNote('');
           }}
           onPlans={() => { setFormulaModalTab('saved'); setFormulaModalOpen(true); }}
-          onGuide={() => setGuideModalOpen(true)} onPaste={() => setPasteModalOpen(true)}
+          onGuide={() => setGuideModalOpen(true)} onPaste={() => { setQuickPaste(null); setPasteModalOpen(true); }}
           onCopy={handleCopyItemText} onImport={setShareCode} />
 
         {sharedPlan && <div role="status" data-testid="craft-shared-plan" className="flex flex-wrap items-center gap-2 rounded bg-sky-500/10 p-2 text-xs text-sky-100">
@@ -2074,23 +2146,8 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
           {uiText(locale, '未能自动保存工作台，请检查浏览器存储空间。', 'Workbench autosave failed. Check browser storage.', '未能自動儲存工作台，請檢查瀏覽器儲存空間。')}
         </p>}
 
-        {quickPasteDraft && <div data-testid="craft-quick-paste-bar" role="status"
-          className="flex flex-wrap items-center gap-1.5 rounded border border-sky-400/40 bg-sky-950/40 p-1.5 text-xs text-sky-100">
-          <span className="mr-auto min-w-0 break-words">
-            {formatRarityLabel(quickPasteDraft.rarity, locale)} · {quickPasteDraft.name && quickPasteDraft.name !== quickPasteDraft.baseName
-              ? stripPoe2Markup(quickPasteDraft.name) + ' · ' : ''}{formatBaseDisplayName(quickPasteDraft.baseName, locale)}
-          </span>
-          <button type="button" data-testid="craft-quick-paste-import-btn" onClick={() => handleConfirmPasteImport(quickPasteDraft)}
-            className="rounded bg-sky-500/20 px-2 py-1 hover:bg-sky-500/30">
-            {uiText(locale, '导入工作台继续做', 'Import to Workbench', '匯入工作台繼續做')}
-          </button>
-          <button type="button" data-testid="craft-quick-paste-route-btn" onClick={() => handleConfirmPasteImport(quickPasteDraft, true)}
-            className="rounded bg-emerald-500/20 px-2 py-1 text-emerald-200 hover:bg-emerald-500/30">
-            {uiText(locale, '一键反推做装路线', 'Reverse-Solve Route', '一鍵反推做裝路線')}
-          </button>
-          <button type="button" onClick={() => setQuickPasteDraft(null)} className="px-1 text-base"
-            aria-label={uiText(locale, '关闭', 'Dismiss', '關閉')}>×</button>
-        </div>}
+        {quickPaste && <CraftQuickPasteBar locale={locale} preview={quickPaste}
+          onImport={handleConfirmPasteImport} onClose={() => setQuickPaste(null)} />}
         <CraftDisclaimer locale={locale} />
 
         {/* Slot + Base + ItemLevel Controls */}
@@ -3943,54 +4000,8 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
       </div>
 
       {/* Paste In-Game Ctrl+C Item Modal */}
-      {pasteModalOpen && (
-        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="pob-panel rounded-lg max-w-lg w-full p-4 space-y-3 border border-sky-500/40 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-sky-200">
-                {uiText(locale, '粘贴导入游戏内装备（支持简中 / 繁中 / 英文 Ctrl+C）', 'Paste In-Game PoE 2 Item (EN / zh-CN / zh-TW)', '貼上匯入遊戲內裝備（支援繁中 / 簡中 / 英文 Ctrl+C）')}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setPasteModalOpen(false)}
-                className="text-zinc-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <textarea
-              data-testid="craft-paste-textarea"
-              rows={8}
-              value={pasteText}
-              onChange={(e) => setPasteText(e.target.value)}
-              placeholder={uiText(
-                locale,
-                '在游戏内指向半成品装备按 Ctrl+C，粘贴到此处即可自动识别底材、物等、破溃锁与词缀...',
-                'Hover an item in Path of Exile 2, press Ctrl+C, and paste here...',
-                '在遊戲內指向半成品裝備按 Ctrl+C，貼上到此處即可自動識別基底、物等、分裂鎖與詞綴...',
-              )}
-              className="pob-input w-full rounded p-2.5 text-xs font-mono"
-            />
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPasteModalOpen(false)}
-                className="px-3 py-1.5 rounded text-xs bg-[#171c29] border border-[#2a3147] text-zinc-300 cursor-pointer"
-              >
-                {uiText(locale, '取消', 'Cancel', '取消')}
-              </button>
-              <button
-                type="button"
-                data-testid="craft-paste-confirm-btn"
-                onClick={() => handleConfirmPasteImport(parseWorkbenchItem(pasteText))}
-                className="px-3 py-1.5 rounded text-xs font-bold bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/50 text-sky-100 cursor-pointer"
-              >
-                {uiText(locale, '解析并载入做装台', 'Import to Bench', '解析並載入做裝台')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {pasteModalOpen && <CraftPasteDialog locale={locale} pasteText={pasteText} onChange={setPasteText}
+        onImport={handleConfirmPasteImport} onClose={() => setPasteModalOpen(false)} />}
 
       {/* Currencies, Omens & Crafting Mechanics Quick Reference Modal */}
       <CraftingReferenceModal

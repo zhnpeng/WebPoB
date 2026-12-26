@@ -10,6 +10,7 @@ import {
 } from '@webpob/craft';
 import { CraftingFormulaBookModal } from '../../components/poe2/CraftingFormulaBookModal';
 import { CraftingRoutePlannerModal } from '../../components/poe2/CraftingRoutePlannerModal';
+import { createGuidedBase } from './craftingGuide';
 import { buildRepairedRouteGoal, diagnoseRouteTargets } from './routeGoalRepair';
 
 let ctx: CraftDataContext;
@@ -31,6 +32,82 @@ const fire: CraftTargetAffix = { side: 'S', group: 'FireResistance', maxTierRank
 const baseName = 'Crimson Amulet';
 
 describe('PoE 2 route goal repair', () => {
+  function runedBow() {
+    const baseName = 'Warmonger Bow';
+    const itemLevel = 77;
+    const startingItem = createBlankCraftingItem(baseName, ctx, { itemLevel, rarity: 'RARE' });
+    startingItem.socketCount = 1;
+    startingItem.runes = ["Serle's Triumph"];
+    const targets = ['LocalCriticalStrikeMultiplier', 'Dexterity', 'LocalCriticalStrikeChance',
+      'GlobalIncreaseProjectileSkillGemLevelWeapon'].map(group => ({ side: 'S' as const, group, maxTierRank: 1 }));
+    return { baseName, itemLevel, startingItem, targets, ctx };
+  }
+
+  it.each(['auto', 'raise_ilvl'] as const)('keeps all four bow suffixes through %s, planning and guided loading', strategy => {
+    const params = runedBow();
+    const { baseName, startingItem, targets } = params;
+    expect([...diagnoseRouteTargets(params).issuesByTargetIndex]).toMatchObject([
+      [3, { kind: 'ilvl_too_low', minRequiredIlvl: 81, bestReachableTierAtCurrentIlvl: 2 }],
+    ]);
+    const repaired = buildRepairedRouteGoal({ ...params, strategy });
+    expect(repaired.removedCount).toBe(0);
+    if (strategy === 'auto') {
+      expect(repaired.startingItem).toBe(startingItem);
+      expect(repaired).toMatchObject({ itemLevel: 77, relaxedCount: 1 });
+      expect(repaired.targets).toEqual([...targets.slice(0, 3), { ...targets[3], maxTierRank: 2 }]);
+    } else {
+      expect(repaired).toMatchObject({ itemLevel: 81, raisedIlvlFrom: 77, relaxedCount: 0, targets });
+      expect(repaired.startingItem).toMatchObject({
+        baseName, itemLevel: 81, rarity: 'RARE', socketCount: 1, runes: startingItem.runes, prefixes: [], suffixes: [],
+      });
+      expect(repaired.startingItem!.runes).not.toBe(startingItem.runes);
+      expect(startingItem.itemLevel).toBe(77);
+    }
+    const goal = { baseName, ...repaired };
+    expect(diagnoseRouteTargets({ ...goal, ctx }).issuesByTargetIndex.size).toBe(0);
+    expect(buildRepairedRouteGoal({ ...goal, ctx, strategy: 'auto' }).targets).toEqual(goal.targets);
+    const solved = solveCraftingRoutes(goal, ctx);
+    expect(solved.feasible).toBe(true);
+    expect(createGuidedBase(goal, solved.routes[0]!, ctx)).toMatchObject({
+      itemLevel: goal.itemLevel, socketCount: 1, runes: startingItem.runes,
+    });
+    const html = renderToStaticMarkup(createElement(CraftingRoutePlannerModal, {
+      open: true, locale: 'en', ctx, onClose: vi.fn(), onStartGuidedRoute: vi.fn(),
+      currentWorkbenchItem: goal.startingItem!,
+      initialRecipe: { ...POE2_CRAFT_FORMULA_RECIPES[0]!, baseName, recommendedIlvl: goal.itemLevel, plannerTargets: goal.targets },
+    }));
+    expect(html).not.toContain('craft-route-autofix-btn');
+    expect(html).toMatch(/data-testid="craft-route-use-current-item-checkbox"[^>]*checked/);
+    const startButton = html.match(/<button[^>]*data-testid="craft-route-start-guide-btn"[^>]*>/)?.[0];
+    expect(startButton).toBeDefined();
+    expect(startButton).not.toContain(' disabled=');
+  });
+
+  it('proposes a runed blank when no tier can be rolled at the original level', () => {
+    const params = runedBow();
+    // Leave only the iLvl 81 tier of the fourth suffix.
+    const mods = ctx.mods.filter(mod => mod.g !== params.targets[3]!.group || mod.lv >= 81);
+    const restricted = { ...ctx, mods, modsByPool: undefined, modById: new Map(mods.map(mod => [mod.id, mod])) };
+    const repaired = buildRepairedRouteGoal({ ...params, ctx: restricted, strategy: 'auto' });
+    expect(repaired).toMatchObject({ itemLevel: 81, targets: params.targets, removedCount: 0,
+      startingItem: { itemLevel: 81, runes: params.startingItem.runes, socketCount: 1 } });
+    const goal = { baseName: params.baseName, ...repaired };
+    expect(diagnoseRouteTargets({ ...goal, ctx: restricted }).issuesByTargetIndex.size).toBe(0);
+    expect(solveCraftingRoutes(goal, restricted).feasible).toBe(true);
+  });
+
+  it('ignores an ineligible starting item in both diagnosis and repair', () => {
+    const params = runedBow();
+    for (const change of [{ baseName }, { itemLevel: 81 }, { corrupted: true }, { sanctified: true }]) {
+      const invalid = { ...params, startingItem: { ...params.startingItem, ...change } };
+      expect(diagnoseRouteTargets(invalid).issuesByTargetIndex.get(3)).toEqual({ kind: 'over_capacity' });
+      const repaired = buildRepairedRouteGoal({ ...invalid, strategy: 'auto' });
+      expect(repaired.startingItem).toBeUndefined();
+      expect(repaired.targets).toEqual(params.targets.slice(0, 3));
+    }
+    expect(diagnoseRouteTargets({ ...params, itemLevel: 81 }).issuesByTargetIndex.get(3)).toEqual({ kind: 'over_capacity' });
+  });
+
   it('isolates the two legacy Stormweaver lines and keeps the three actual rolls', () => {
     const wand = sampleWand();
     expect(wand).toMatchObject({ baseName: 'Siphoning Wand', itemLevel: 82 });
@@ -119,6 +196,19 @@ describe('PoE 2 route goal repair', () => {
       .map(group => ({ ...prefix(group, 99), sourcePool: 'alloy' as const }));
     const diagnostic = diagnoseRouteTargets({ baseName, itemLevel: 82, targets, ctx });
     expect([...diagnostic.issuesByTargetIndex]).toEqual([[1, { kind: 'over_capacity' }]]);
+
+    const startingItem = createBlankCraftingItem(baseName, ctx, { itemLevel: 70, rarity: 'RARE' });
+    startingItem.craftedLimitBonus = 1;
+    const extraCraft = { baseName, itemLevel: 70, targets: [...targets, fire], startingItem, ctx };
+    const relaxed = buildRepairedRouteGoal({ ...extraCraft, strategy: 'auto' });
+    expect(relaxed).toMatchObject({ itemLevel: 70, relaxedCount: 1, removedCount: 0 });
+    const raised = buildRepairedRouteGoal({ ...extraCraft, strategy: 'raise_ilvl' });
+    expect(raised).toMatchObject({ itemLevel: 82, startingItem: { itemLevel: 82, craftedLimitBonus: 1 } });
+    for (const goal of [relaxed, raised]) expect(solveCraftingRoutes({ baseName, ...goal }, ctx).feasible).toBe(true);
+    // A bonus the remaining goal doesn't need should not change the normal Auto-Fix preference.
+    const ordinary = buildRepairedRouteGoal({ ...extraCraft, targets: [fire], strategy: 'auto' });
+    expect(ordinary.itemLevel).toBe(82);
+    expect(ordinary.startingItem).toBeUndefined();
   });
 
   it('recognizes valid iLvl 35 Upgrading Forgemark routes without raising iLvl or relaxing tiers', () => {

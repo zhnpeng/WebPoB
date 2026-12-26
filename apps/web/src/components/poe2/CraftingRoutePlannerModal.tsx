@@ -19,7 +19,6 @@ import {
   X,
 } from 'lucide-react';
 import { getWeaponSetForSlot, type Build, type CalcOutput, type EquipmentSlotId, type Locale } from '@webpob/core';
-import { parseItemText } from '@webpob/codec';
 import { getCraftMetaForGame, lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
 import { candidateFitsSlot } from '../../utils/tradeCandidate';
 import {
@@ -72,9 +71,10 @@ import {
 } from '../../storage/craftStorage';
 
 import { analyzeOptimalItemLevelsInWorker, solveCraftingRoutesInWorker } from '../../workers/craftSolverWorkerClient';
+import { parseCraftItemPaste } from '../../utils/poe2/craftingWorkbenchHelpers';
 
 import {
-  buildRepairedRouteGoal, describeTargetIssue, diagnoseRouteTargets, type RepairStrategy,
+  buildRepairedRouteGoal, describeTargetIssue, diagnoseRouteTargets, eligibleRouteStartingItem, type RepairStrategy,
 } from '../../utils/poe2/routeGoalRepair';
 
 interface PlannerJob<T> {
@@ -378,6 +378,20 @@ function matchingRecipes(itemClass: string, ctx: CraftDataContext) {
 
 const recoveryButton = 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-amber-400/40 px-2.5 py-1.5 text-xs text-amber-100 hover:bg-amber-400/15';
 
+export function extractReversePasteGoal(text: string, locale: Locale, ctx: CraftDataContext) {
+  const { item, error } = parseCraftItemPaste(text, locale);
+  if (!item) return { error, goal: null };
+  const imported = importCoreItemToCrafting(item, ctx);
+  const targets = extractTargetsFromItemState(imported, ctx);
+  if (!targets.length) {
+    return { goal: null, error: uiText(locale,
+      '该装备没有可反推的外延词缀。',
+      'No explicit modifiers found on pasted item.',
+      '該裝備沒有可反推的外延詞綴。') };
+  }
+  return { error: null, goal: { baseName: imported.baseName, itemLevel: imported.itemLevel, targets } };
+}
+
 interface CraftingRoutePlannerModalProps {
   open: boolean;
   initialPriceDrawerOpen?: boolean;
@@ -430,8 +444,12 @@ export function CraftingRoutePlannerModal({
   const initialPrice = Number.isFinite(saved?.marketFinishedPriceEx) ? String(saved?.marketFinishedPriceEx) : '';
   const initialPromotion = Boolean((initialRecipe ?? saved)?.promoteSkillPlusOneViaBreach);
   const initialAllowLegacyOmens = Boolean(saved?.allowLegacyOmens);
-  const [baseName, setBaseName] = useState(initialBase);
-  const [itemLevel, setItemLevel] = useState(initialLevel);
+  const [{ baseName, itemLevel, replacementStartingItem }, setRouteBase] = useState<{
+    baseName: string; itemLevel: number; replacementStartingItem?: CraftingItemState;
+  }>({ baseName: initialBase, itemLevel: initialLevel });
+  const setItemLevel = (level: number) => {
+    if (level !== itemLevel) setRouteBase({ baseName, itemLevel: level });
+  };
   const [targets, setTargets] = useState<CraftTargetAffix[]>(initialTargets);
   const [flexibleGroups, setFlexibleGroups] = useState<CraftFlexibleTargetGroup[]>(saved?.flexibleGroups ?? []);
   const [useCurrentItemAsStart, setUseCurrentItemAsStart] = useState(Boolean(saved?.startingItem || currentWorkbenchItem.runes.length > 0));
@@ -478,8 +496,7 @@ export function CraftingRoutePlannerModal({
     setSaveName(null);
     setSaveResult(null);
     setPrepareCleanStart(true);
-    setBaseName(initialBase);
-    setItemLevel(initialLevel);
+    setRouteBase({ baseName: initialBase, itemLevel: initialLevel });
     if (initialRecipe || plan || initialTargets.length) {
       setTargets(initialTargets);
       return;
@@ -525,18 +542,19 @@ export function CraftingRoutePlannerModal({
   const flexSCount = flexibleGroups.filter((g) => g.side === 'S').reduce((sum, g) => sum + Math.max(1, g.minCount), 0);
 
   const benchMatchesGoalBase = currentWorkbenchItem.baseName === baseName && currentWorkbenchItem.itemLevel === itemLevel;
-  const canUseCurrentItemAsStart =
-    benchMatchesGoalBase &&
-    (currentWorkbenchItem.prefixes.length + currentWorkbenchItem.suffixes.length > 0 || currentWorkbenchItem.runes.length > 0) &&
-    !currentWorkbenchItem.corrupted &&
-    !currentWorkbenchItem.sanctified;
+  const candidate = eligibleRouteStartingItem(baseName, itemLevel, replacementStartingItem ?? currentWorkbenchItem);
+  const canUseCurrentItemAsStart = Boolean(candidate && (
+    candidate.prefixes.length || candidate.suffixes.length || candidate.runes.length ||
+    candidate.prefixLimitBonus || candidate.suffixLimitBonus || candidate.craftedLimitBonus
+  ));
+  const startingItem = useCurrentItemAsStart && canUseCurrentItemAsStart ? candidate : undefined;
 
   const capacities = useMemo(() => {
-    const base = useCurrentItemAsStart && canUseCurrentItemAsStart
-      ? { ...currentWorkbenchItem, rarity: 'RARE' as const }
+    const base = startingItem
+      ? { ...startingItem, rarity: 'RARE' as const }
       : createBlankCraftingItem(baseName, ctx, { itemLevel, rarity: 'RARE' });
     return getAffixCapacities(base);
-  }, [useCurrentItemAsStart, canUseCurrentItemAsStart, currentWorkbenchItem, baseName, itemLevel, ctx]);
+  }, [startingItem, baseName, itemLevel, ctx]);
 
   const canPromoteBreach = useMemo(
     () =>
@@ -559,9 +577,7 @@ export function CraftingRoutePlannerModal({
       baseName,
       itemLevel,
       targets,
-      ...(useCurrentItemAsStart && canUseCurrentItemAsStart
-        ? { startingItem: currentWorkbenchItem }
-        : {}),
+      ...(startingItem ? { startingItem } : {}),
       ...(flexibleGroups.length > 0 ? { flexibleGroups } : {}),
       ...(allowLegacyOmens ? { allowLegacyOmens: true } : {}),
       ...(marketFinishedPriceEx !== undefined ? { marketFinishedPriceEx } : {}),
@@ -571,9 +587,7 @@ export function CraftingRoutePlannerModal({
       baseName,
       itemLevel,
       targets,
-      useCurrentItemAsStart,
-      canUseCurrentItemAsStart,
-      currentWorkbenchItem,
+      startingItem,
       flexibleGroups,
       allowLegacyOmens,
       marketFinishedPriceEx,
@@ -720,13 +734,16 @@ export function CraftingRoutePlannerModal({
     const repaired = buildRepairedRouteGoal({ ...goal, ctx, strategy });
     revealResult.current = true;
     setTargets(repaired.targets);
-    setItemLevel(repaired.itemLevel);
+    setRouteBase({
+      baseName,
+      itemLevel: repaired.itemLevel,
+      replacementStartingItem: repaired.startingItem === currentWorkbenchItem ? undefined : repaired.startingItem,
+    });
     setSelectedStrategyId(null);
   };
   const loadRecipe = (recipe: CraftFormulaRecipe) => {
     revealResult.current = true;
-    setBaseName(recipe.baseName);
-    setItemLevel(recipe.recommendedIlvl);
+    setRouteBase({ baseName: recipe.baseName, itemLevel: recipe.recommendedIlvl });
     setTargets(localizedTargets(recipe.plannerTargets, recipe.baseName, recipe.recommendedIlvl, ctx));
     setFlexibleGroups([]);
     setPromoteSkillPlusOneViaBreach(Boolean(recipe.promoteSkillPlusOneViaBreach));
@@ -784,40 +801,14 @@ export function CraftingRoutePlannerModal({
 
   const handleReversePasteExtract = () => {
     if (!reversePasteText.trim()) return;
-    const parsed = parseItemText(reversePasteText, undefined, 'poe2', {
-      preserveCraftTags: true,
-    });
-    if (!parsed) {
-      setReverseError(
-        uiText(
-          locale,
-          '无法解析粘贴的装备文本，请在游戏或市集复制完整物品信息。',
-          'Could not parse pasted item text. Please paste full PoE 2 item text.',
-          '無法解析貼上的裝備文字，請在遊戲或市集複製完整物品資訊。',
-        ),
-      );
-      return;
-    }
-    const imported = importCoreItemToCrafting(parsed, ctx);
-    const extracted = extractTargetsFromItemState(imported, ctx);
-    if (extracted.length === 0) {
-      setReverseError(
-        uiText(
-          locale,
-          '该装备没有可反推的外延词缀。',
-          'No explicit modifiers found on pasted item.',
-          '該裝備沒有可反推的外延詞綴。',
-        ),
-      );
-      return;
-    }
-    setBaseName(imported.baseName);
-    setItemLevel(imported.itemLevel);
-    setTargets(extracted);
+    const result = extractReversePasteGoal(reversePasteText, locale, ctx);
+    setReverseError(result.error);
+    if (!result.goal) return;
+    setRouteBase({ baseName: result.goal.baseName, itemLevel: result.goal.itemLevel });
+    setTargets(result.goal.targets);
     setFlexibleGroups([]);
     setUseCurrentItemAsStart(false);
     setPromoteSkillPlusOneViaBreach(false);
-    setReverseError(null);
     setReversePasteOpen(false);
     setReversePasteText('');
   };
@@ -942,8 +933,7 @@ export function CraftingRoutePlannerModal({
               onClick={() => {
                 const extracted = extractTargetsFromItemState(currentWorkbenchItem, ctx);
                 if (extracted.length > 0) {
-                  setBaseName(currentWorkbenchItem.baseName);
-                  setItemLevel(currentWorkbenchItem.itemLevel);
+                  setRouteBase({ baseName: currentWorkbenchItem.baseName, itemLevel: currentWorkbenchItem.itemLevel });
                   setTargets(extracted);
                   setFlexibleGroups([]);
                   setUseCurrentItemAsStart(false);
@@ -1003,7 +993,10 @@ export function CraftingRoutePlannerModal({
                 ref={pasteBox}
                 rows={5}
                 value={reversePasteText}
-                onChange={(e) => setReversePasteText(e.target.value)}
+                onChange={(e) => {
+                  setReversePasteText(e.target.value);
+                  setReverseError(null);
+                }}
                 placeholder={uiText(
                   locale,
                   '在此粘贴装备文本（支持简中 / 繁中 / 英文）...',
@@ -1012,7 +1005,7 @@ export function CraftingRoutePlannerModal({
                 )}
                 className="pob-input w-full rounded p-2 text-xs font-mono"
               />
-              {reverseError && <div className="text-rose-300 text-[11px]">{reverseError}</div>}
+              {reverseError && <div role="alert" className="text-rose-300 text-[11px]">{reverseError}</div>}
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -1332,11 +1325,19 @@ export function CraftingRoutePlannerModal({
                         type="checkbox"
                         data-testid="craft-route-use-current-item-checkbox"
                         checked={useCurrentItemAsStart}
-                        onChange={(e) => setUseCurrentItemAsStart(e.target.checked)}
+                        onChange={(e) => {
+                          setUseCurrentItemAsStart(e.target.checked);
+                          if (replacementStartingItem) setRouteBase({ baseName, itemLevel });
+                        }}
                         className="mt-0.5 rounded"
                       />
                       <span className="break-words">
-                        {uiText(
+                        {replacementStartingItem ? uiText(
+                          locale,
+                          '使用保留原有符文与词缀上限的新底材（不保留原有词缀）',
+                          'Use a new base with the same runes and affix limits, without the original modifiers',
+                          '使用保留原有符文與詞綴上限的新基底（不保留原有詞綴）',
+                        ) : uiText(
                           locale,
                           '以当前工作台半成品为起点规划（并计算半成品底材止盈线）',
                           'Solve from current workbench semi-finished item (+ break-even value)',

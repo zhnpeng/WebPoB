@@ -3,9 +3,9 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods, registerLocaleOverlay, registerUniques } from '@webpob/data';
 import { DEFAULT_CRAFT_PRICES, exportCraftingItemToCore, buildCraftDataContext, createBlankCraftingItem, solveCraftingRoutes, type CraftDataContext } from '@webpob/craft';
 import { computeCraftConsumptionSummary, getRoutePlannerEditableMaterials, alloyCurrencyName, buildMaterialInspectorDetail, craftingCurrencies, essencePoolPreview } from '../../utils/poe2/craftingGuide';
-import { getCompactOmenTag, groupCraftCurrencies, groupCraftOmens } from '../../utils/poe2/craftingWorkbenchHelpers';
+import { getCompactOmenTag, groupCraftCurrencies, groupCraftOmens, readQuickCraftPaste } from '../../utils/poe2/craftingWorkbenchHelpers';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
-import { CraftingRoutePlannerModal } from './CraftingRoutePlannerModal';
+import { CraftingRoutePlannerModal, extractReversePasteGoal } from './CraftingRoutePlannerModal';
 import { AffixInlineEditor, CraftDisclaimer, CraftMaterialGroups, craftAttributeShortfalls, craftResistanceDeltas, craftWeaponDps, createGuidedBase, filterCraftBases, indexCraftBases, searchCraftUniques, bootstrapWorkbench, bindCraftDraftFlush } from './CraftingSimulatorTab';
 
 let ctx: CraftDataContext;
@@ -195,8 +195,41 @@ import { writeCraftWorkbenchDraft } from '../../storage/craftStorage';
 import { CraftCheckpointsBar, readCraftCheckpoints, writeCraftCheckpoints, checkpointDiff, cloneWorkbenchSnapshot, createCraftCheckpoint } from './CraftCheckpointsBar';
 import { formatPoolDelta, poolStat, sameTarget, type PinnedTarget } from './CraftModPoolPanel';
 import { CraftWorkbenchHeader } from './CraftWorkbenchHeader';
-import { craftCodeFromLocation, draftHistoryToSnapshots } from './CraftingSimulatorTab';
+import { CraftPasteDialog, CraftQuickPasteBar, craftCodeFromLocation, draftHistoryToSnapshots } from './CraftingSimulatorTab';
 import { resolveCraftPoolPreview } from '../../utils/poe2/desecrationUiHelpers';
+
+describe('PoE 2 workbench and planner paste', () => {
+  const valid = 'Item Class: Rings\nRarity: Rare\nDoom Band\nGold Ring\n--------\nItem Level: 84\n--------\n+35 to maximum Life';
+  it.each([
+    ['en', 'Shaper Item', 'This is a PoE 1 item. Please paste a PoE 2 item.'],
+    ['zh-CN', '圣战者物品', '这是 PoE 1 装备。请粘贴 PoE 2 装备文本。'],
+    ['zh-TW', '聖戰者物品', '這是 PoE 1 裝備。請貼上 PoE 2 裝備文字。'],
+  ] as const)('invalidates the quick preview and rejects PoE 1 in both dialogs in %s', (locale, marker, notice) => {
+    const rejected = valid + '\n--------\n' + marker;
+    const actions = { locale, onClose: vi.fn(), onImport: vi.fn() };
+    const quick = (text: string) => renderToStaticMarkup(createElement(CraftQuickPasteBar, {
+      ...actions, preview: readQuickCraftPaste(text, locale, ctx)!,
+    }));
+    const before = quick(valid);
+    expect(before).toContain('craft-quick-paste-import-btn');
+    expect(before).toContain('craft-quick-paste-route-btn');
+    const after = quick(rejected);
+    expect(after).toContain(notice);
+    expect(after).not.toMatch(/craft-quick-paste-(import|route)-btn|Doom Band/);
+    const dialog = (pasteText: string) => renderToStaticMarkup(createElement(CraftPasteDialog, {
+      ...actions, pasteText, onChange: vi.fn(),
+    }));
+    const html = dialog(rejected);
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain(notice);
+    expect(html).toMatch(/data-testid="craft-paste-confirm-btn"[^>]* disabled=/);
+    expect(dialog(valid)).not.toMatch(/role="alert"| disabled=/);
+    expect(extractReversePasteGoal(rejected, locale, ctx)).toEqual({ goal: null, error: notice });
+    expect(extractReversePasteGoal(valid, locale, ctx)).toMatchObject({
+      error: null, goal: { baseName: 'Gold Ring', itemLevel: 84, targets: [{ group: 'IncreasedLife' }] },
+    });
+  });
+});
 
 describe('PoE 2 workbench branches and pinned rolls', () => {
   function scenario() {

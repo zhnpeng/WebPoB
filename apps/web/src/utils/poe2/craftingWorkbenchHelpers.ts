@@ -1,4 +1,5 @@
 import type { Locale } from '@webpob/core';
+import { parseItemText } from '@webpob/codec';
 import type { CompactItemModEntry, CraftCurrencyDef, CraftOmenDef } from '@webpob/data';
 import {
   buildPoolReport, computePoolProbabilities, eligibleItemMarks, getAffixCapacities, getExistingModGroups,
@@ -110,9 +111,37 @@ export function hasPoe1OnlyItemMarkers(text: string): boolean {
     || POE1_ONLY_MOD_TAG_RE.test(text);
 }
 
-export function isLikelyPoe2ItemClipboardText(text: string): boolean {
-  if (hasPoe1OnlyItemMarkers(text)) return false;
+function hasItemClipboardHeader(text: string): boolean {
   return /^\s*(?:Item Class|Rarity|(?:物品)?稀有度|物品(?:类别|類別|种类|種類|类型|類型))\s*[:：]/i.test(text);
+}
+
+export function isLikelyPoe2ItemClipboardText(text: string): boolean {
+  return hasItemClipboardHeader(text) && !hasPoe1OnlyItemMarkers(text);
+}
+
+export function parseCraftItemPaste(text: string, locale: Locale) {
+  if (hasPoe1OnlyItemMarkers(text)) {
+    return { item: null, error: uiText(locale,
+      '这是 PoE 1 装备。请粘贴 PoE 2 装备文本。',
+      'This is a PoE 1 item. Please paste a PoE 2 item.',
+      '這是 PoE 1 裝備。請貼上 PoE 2 裝備文字。') };
+  }
+  const item = parseItemText(text.replace(/^物品稀有度(?=\s*[:：])/gm, '稀有度'), undefined, 'poe2', { preserveCraftTags: true });
+  if (!item) {
+    return { item: null, error: uiText(locale,
+      '无法解析粘贴的装备文本，请在游戏或市集复制完整物品信息。',
+      'Could not parse pasted item text. Please paste full PoE 2 item text.',
+      '無法解析貼上的裝備文字，請在遊戲或市集複製完整物品資訊。') };
+  }
+  return { item, error: null };
+}
+
+// An unrelated clipboard event leaves the existing preview alone. A rejected item replaces it.
+export function readQuickCraftPaste(text: string, locale: Locale, ctx: CraftDataContext) {
+  if (!hasItemClipboardHeader(text)) return null;
+  const result = parseCraftItemPaste(text, locale);
+  if (result.item && !Object.hasOwn(ctx.bases, result.item.baseName)) return null;
+  return result;
 }
 
 export function affixRollRanges(mod: CompactItemModEntry) {
@@ -273,18 +302,16 @@ export function workbenchPoolPreview(item: CraftingItemState, ctx: CraftDataCont
     const levels = group.tiers.map(t => t.mod.lv);
     let requiredIlvl = Math.min(...levels);
     const cutoff = query.minLevel ?? 0;
+    // The Essence catalogue also lists Alloys, which always require a legal replacement.
+    const isAlloy = mode === 'alloy' || (mode === 'essence' && group.tiers.some(t => t.mod.p === 'alloy'));
     const isReplacementValid =
       (mode === 'bloodforged' && anyBloodmarkValid && group.tiers.some(t =>
         t.mod.lv <= item.itemLevel && (!t.mod.tags?.some(tag => tag.startsWith('conquerors_'))
           || validBloodfactions.has('*')
           || t.mod.tags.some(tag => validBloodfactions.has(tag)))))
-      || (mode === 'alloy' && group.tiers.some(t =>
-        t.mod.lv >= cutoff && validateCraftAction(item, { kind: 'alloy', modId: t.mod.id }, activeOmenIds, ctx).valid))
-      || (mode === 'essence' && (
-        validEssenceGroups.has(key(group))
-        || group.tiers.some(t => t.mod.p === 'alloy' && t.mod.lv >= cutoff
-          && validateCraftAction(item, { kind: 'alloy', modId: t.mod.id }, activeOmenIds, ctx).valid)
-      ));
+      || (isAlloy && group.tiers.some(t => t.mod.p === 'alloy' && t.mod.lv >= cutoff
+        && validateCraftAction(item, { kind: 'alloy', modId: t.mod.id }, activeOmenIds, ctx).valid))
+      || (mode === 'essence' && !isAlloy && validEssenceGroups.has(key(group)));
     let reason: UnavailableModGroup['reason'];
     // Full-item and Essence previews normally allow browsing the entire catalogue.
     // In diagnostic mode separate these browse-only entries from available ones,
@@ -304,7 +331,7 @@ export function workbenchPoolPreview(item: CraftingItemState, ctx: CraftDataCont
       } else {
         reason = 'bloodmark_blocked';
       }
-    } else if (mode === 'alloy') {
+    } else if (isAlloy) {
       if (isReplacementValid && eligible.has(key(group))) continue;
       if (craftedFull) reason = 'crafted_limit';
       else if (requiredIlvl > state.itemLevel) reason = 'ilvl_too_low';
