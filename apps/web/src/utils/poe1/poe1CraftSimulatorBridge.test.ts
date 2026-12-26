@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import { resolveItemEffectiveStats } from '@webpob/calc';
-import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import { encodeBuildToPobCode, formatItemToPobText, importBuildFromCode, parseItemText } from '@webpob/codec';
+import { createEmptyBuild } from '@webpob/data';
 import {
   applyPoe1CraftAction,
   buildPoe1CraftDataContext,
@@ -169,6 +170,67 @@ describe('PoE 1 Crafting Simulator <-> Codec <-> Calc round-trip parity', () => 
     const zhEater = importCoreItemToPoe1Crafting(parseItemText(zhEaterPaste, 'ze', 'poe1', { preserveCraftTags: true })!, ctx);
     expect(zhEater.eaterImplicit?.tier).toBe(3);
     expect(validatePoe1CraftAction(zhEater, { kind: 'eldritch_currency', id: 'eldritch_exalt' }, ctx).valid).toBe(true);
+
+    // EN/CN/TW Eldritch headers must never become fake explicit prefixes and must survive encodeBuildToPobCode -> importBuildFromCode as canonical English headers.
+    const baseBuild = createEmptyBuild('poe1');
+    for (const header of ['Eater of Worlds Item', '灭界物品', '滅界物品'] as const) {
+      const paste = [
+        'Rarity: RARE',
+        'Test Eater Vest',
+        'Vaal Regalia',
+        'Item Level: 86',
+        'Implicits: 1',
+        '+10% to all Elemental Resistances',
+        '+91 to maximum Energy Shield',
+        header,
+      ].join('\n');
+      const parsed = parseItemText(paste, 'eater-code', 'poe1', { preserveCraftTags: true })!;
+      expect(parsed.eaterOfWorlds, header).toBe(true);
+      expect(parsed.explicits, header).toEqual(['+91 to maximum Energy Shield']);
+      expect(formatItemToPobText(parsed, 'poe1'), header).toContain('Eater of Worlds Item');
+      const code = encodeBuildToPobCode({
+        ...baseBuild,
+        items: { ...baseBuild.items, [parsed.id]: parsed },
+        equipped: { ...baseBuild.equipped, 'Body Armour': parsed.id },
+      });
+      const decoded = importBuildFromCode(code).build;
+      const roundTrippedItem = decoded.items[decoded.equipped['Body Armour']!]!;
+      const reimported = importCoreItemToPoe1Crafting(roundTrippedItem, ctx);
+      expect(reimported.eaterImplicit?.tier, header).toBe(3);
+      expect(reimported.prefixes, header).toHaveLength(1);
+      expect(validatePoe1CraftAction(reimported, { kind: 'conqueror_exalt', influence: 'hunter' }, ctx).valid, header).toBe(false);
+      expect(validatePoe1CraftAction(reimported, { kind: 'eldritch_currency', id: 'eldritch_exalt' }, ctx).valid, header).toBe(true);
+    }
+
+    for (const header of ['Searing Exarch Item', '炙阳物品', '炽阳物品', '熾陽物品'] as const) {
+      const paste = [
+        'Rarity: RARE',
+        'Test Exarch Vest',
+        'Vaal Regalia',
+        'Item Level: 86',
+        'Implicits: 1',
+        '+1% to maximum Lightning Resistance',
+        header,
+      ].join('\n');
+      const parsed = parseItemText(paste, 'exarch-code', 'poe1', { preserveCraftTags: true })!;
+      expect(parsed.searingExarch, header).toBe(true);
+      expect(parsed.explicits, header).toEqual([]);
+      expect(formatItemToPobText(parsed, 'poe1'), header).toContain('Searing Exarch Item');
+      const reimportedDirect = importCoreItemToPoe1Crafting(parsed, ctx);
+      expect(reimportedDirect.exarchImplicit?.kind, header).toBe('exarch');
+      expect(reimportedDirect.prefixes, header).toEqual([]);
+      expect(validatePoe1CraftAction(reimportedDirect, { kind: 'eldritch_currency', id: 'eldritch_annul' }, ctx).valid, header).toBe(false);
+
+      const code = encodeBuildToPobCode({
+        ...baseBuild,
+        items: { ...baseBuild.items, [parsed.id]: parsed },
+        equipped: { ...baseBuild.equipped, 'Body Armour': parsed.id },
+      });
+      const decoded = importBuildFromCode(code).build;
+      const reimportedCode = importCoreItemToPoe1Crafting(decoded.items[decoded.equipped['Body Armour']!]!, ctx);
+      expect(reimportedCode.exarchImplicit?.kind, header).toBe('exarch');
+      expect(reimportedCode.prefixes, header).toEqual([]);
+    }
 
     // Ambiguous untagged Eldritch roll (`{exarch}+1% to maximum Lightning Resistance` matches both T1 and T2) flags tierAmbiguous and blocks ambiguous dominance / Conflict.
     const ambigPaste = [

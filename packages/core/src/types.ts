@@ -695,6 +695,10 @@ export interface Item {
   fractured?: boolean;
   /** Whether the item carries the PoE 1 `Synthesised Item` flag. */
   synthesised?: boolean;
+  /** Whether the item carries the PoE 1 `Searing Exarch Item` header. */
+  searingExarch?: boolean;
+  /** Whether the item carries the PoE 1 `Eater of Worlds Item` header. */
+  eaterOfWorlds?: boolean;
   /** Selected unique variant index (PoB `<Item variant="N">` / `Selected Variant: N`). */
   variant?: number;
   /** Selected unique variant index when specified in PoB item text (`Selected Variant: N`). */

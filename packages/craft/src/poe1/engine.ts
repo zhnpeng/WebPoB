@@ -198,6 +198,8 @@ export function exportPoe1CraftingItemToCore(state: State): Item {
     ...(state.mirrored ? { mirrored: true } : { mirrored: undefined }),
     ...(state.synthesised ? { synthesised: true } : { synthesised: undefined }),
     ...(state.fracturedItem ? { fractured: true } : { fractured: undefined }),
+    ...(state.exarchImplicit ? { searingExarch: true } : { searingExarch: undefined }),
+    ...(state.eaterImplicit ? { eaterOfWorlds: true } : { eaterOfWorlds: undefined }),
     modLines: [
       ...original?.modLines?.filter(l => l.bucket !== 'explicit' && l.bucket !== 'implicit') ?? [],
       ...implicitModLines,
@@ -288,8 +290,14 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
   s.implicits = [];
   const tags = activeTags(s, ctx);
   const implicitModLines = item.modLines?.filter((l) => l.bucket === 'implicit');
-  const hasExarchHeader = Boolean(item.rawText && /^\s*(?:Searing Exarch Item|炙阳物品|熾陽物品|焚界者物品)\s*$/im.test(item.rawText));
-  const hasEaterHeader = Boolean(item.rawText && /^\s*(?:Eater of Worlds Item|灭界物品|滅界物品|吞噬天地物品)\s*$/im.test(item.rawText));
+  const hasExarchHeader = Boolean(
+    item.searingExarch ||
+    (item.rawText && /^\s*(?:Searing Exarch Item|炙阳物品|炙陽物品|炽阳物品|熾陽物品|焚界者物品|焚界物品|炙灼主教物品)\s*$/im.test(item.rawText)),
+  );
+  const hasEaterHeader = Boolean(
+    item.eaterOfWorlds ||
+    (item.rawText && /^\s*(?:Eater of Worlds Item|灭界物品|滅界物品|吞噬天地物品|灭世物品|滅世物品|吞噬者物品)\s*$/im.test(item.rawText)),
+  );
   // Recover Eldritch polarity, exact ModId and tier ONLY when explicit Eldritch
   // evidence exists (structured modLines, inline tags, or EN/ZH Eldritch item headers).
   // Explicit Eldritch headers take precedence over native base implicits (Eldritch

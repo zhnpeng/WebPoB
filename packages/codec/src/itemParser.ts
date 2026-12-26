@@ -1059,6 +1059,8 @@ export function parseItemText(
   let mirrored = false;
   let fracturedItem = false;
   let synthesised = false;
+  let searingExarch = false;
+  let eaterOfWorlds = false;
   const parsedInfluences: string[] = [];
   let inReminderBlock = false;
   let pendingAdvancedHeader: AdvancedModHeaderMeta | undefined;
@@ -1264,6 +1266,14 @@ export function parseItemText(
     }
     if (/^(?:Synthesised Item|追忆物品|追憶物品)$/i.test(line)) {
       synthesised = true;
+      continue;
+    }
+    if (POE1_EXARCH_HEADER_LINE_RE.test(line)) {
+      searingExarch = true;
+      continue;
+    }
+    if (POE1_EATER_HEADER_LINE_RE.test(line)) {
+      eaterOfWorlds = true;
       continue;
     }
     if (/^(?:Desecrated\s+(?:Prefix|Suffix)|(?:渎灵|亵渎)(?:前缀|后缀))$/i.test(line)) {
@@ -2243,6 +2253,8 @@ export function parseItemText(
     ...(mirrored ? { mirrored: true } : {}),
     ...(fracturedItem ? { fractured: true } : {}),
     ...(synthesised ? { synthesised: true } : {}),
+    ...(searingExarch ? { searingExarch: true } : {}),
+    ...(eaterOfWorlds ? { eaterOfWorlds: true } : {}),
     ...(league ? { league } : {}),
     ...(resolvedAltVariants.length ? { variantAlts: resolvedAltVariants } : {}),
     ...(resolvedPrimaryVariant !== undefined ? { variant: resolvedPrimaryVariant } : {}),
@@ -2285,6 +2297,12 @@ export function poe2BaseHeader(baseName: string, baseTypeId?: string) {
   const id = baseTypeId ?? (displayName !== baseName ? getBaseItemStats(baseName, 0, 'poe2')?.baseTypeId : undefined);
   return { displayName, id };
 }
+
+const POE1_EXARCH_HEADER_RE = /^\s*(?:Searing Exarch Item|炙阳物品|炙陽物品|炽阳物品|熾陽物品|焚界者物品|焚界物品|炙灼主教物品)\s*$/im;
+const POE1_EATER_HEADER_RE = /^\s*(?:Eater of Worlds Item|灭界物品|滅界物品|吞噬天地物品|灭世物品|滅世物品|吞噬者物品)\s*$/im;
+
+const POE1_EXARCH_HEADER_LINE_RE = /^(?:Searing Exarch Item|炙阳物品|炙陽物品|炽阳物品|熾陽物品|焚界者物品|焚界物品|炙灼主教物品)$/i;
+const POE1_EATER_HEADER_LINE_RE = /^(?:Eater of Worlds Item|灭界物品|滅界物品|吞噬天地物品|灭世物品|滅世物品|吞噬者物品)$/i;
 
 /**
  * Formats a normalized Item into Path of Building's canonical `<Item>` text format.
@@ -2664,10 +2682,20 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     }
     if (item.synthesised) activeHeaders.add('Synthesised Item');
     if (item.fractured) activeHeaders.add('Fractured Item');
-    if (item.modLines?.some((ml) => ml.eldritch === 'exarch') || canonicalImplicits.some((l) => /\{exarch\}/i.test(l))) {
+    if (
+      item.searingExarch ||
+      item.modLines?.some((ml) => ml.eldritch === 'exarch') ||
+      canonicalImplicits.some((l) => /\{exarch\}/i.test(l)) ||
+      (item.rawText && POE1_EXARCH_HEADER_RE.test(item.rawText))
+    ) {
       activeHeaders.add('Searing Exarch Item');
     }
-    if (item.modLines?.some((ml) => ml.eldritch === 'eater') || canonicalImplicits.some((l) => /\{eater\}/i.test(l))) {
+    if (
+      item.eaterOfWorlds ||
+      item.modLines?.some((ml) => ml.eldritch === 'eater') ||
+      canonicalImplicits.some((l) => /\{eater\}/i.test(l)) ||
+      (item.rawText && POE1_EATER_HEADER_RE.test(item.rawText))
+    ) {
       activeHeaders.add('Eater of Worlds Item');
     }
     if (item.rawText) {
