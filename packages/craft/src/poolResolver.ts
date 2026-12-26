@@ -30,28 +30,11 @@ const VERIFIED_BASELINE_1000_GROUPS = new Set([
   'ManaRegeneration',
   'IncreasedStunThreshold',
   'StunThreshold',
-  'FreezeThreshold',
-  'AilmentThreshold',
   'LocalPhysicalDamageReductionRating',
   'LocalPhysicalDamageReductionRatingPercent',
   'LocalEvasionRating',
-  'LocalIncreasedEvasionRatingPercent',
   'LocalEnergyShield',
-  'LocalIncreasedEnergyShieldPercent',
-  'LocalIncreasedArmourAndEvasion',
-  'LocalIncreasedArmourAndEnergyShield',
-  'LocalIncreasedEvasionAndEnergyShield',
-  'LocalAddedFireDamage',
-  'LocalAddedFireDamageTwoHand',
-  'LocalAddedColdDamage',
-  'LocalAddedColdDamageTwoHand',
-  'LocalAddedLightningDamage',
-  'LocalAddedLightningDamageTwoHand',
-  'AddedFireDamage',
-  'AddedColdDamage',
-  'AddedLightningDamage',
   'SpellDamage',
-  'SpellDamageTwoHand',
   'WeaponSpellDamageAndMana',
   'FireDamageWeaponPrefix',
   'ColdDamageWeaponPrefix',
@@ -539,6 +522,11 @@ export function resolveCalibratedWeight(
     const resolved = slotOverride ?? exactEntry['*'] ?? ctx.meta.defaultNormalWeight;
     return { weight: resolved, confidence: 'recomb_verified' };
   }
+  // Binary eligibility on new 1.0 domains does not establish an older family's weight.
+  if (mod.p === 'item' && Object.keys(mod.w).length && Object.keys(mod.w).every(tag =>
+    /^(genesis_tree_|destruction$|trap$|cannon$)/.test(tag))) {
+    return { weight: ctx.meta.defaultNormalWeight, confidence: 'unverified_1_0' };
+  }
   const rule = ctx.meta.familyWeights[mod.g];
   if (rule && rule.w.length > 0) {
     const idx = Math.min(Math.max(0, tierRank - 1), rule.w.length - 1);
@@ -640,9 +628,12 @@ export function computePoolProbabilities(
   // would otherwise disappear entirely. Establish eligibility before applying it.
   const factions = ['karui', 'ezomyte', 'maraketh', 'vampire'];
   const source = includeBasePool ? mixedDesecrationMods(ctx, primaryPool) : poolMods(ctx, pool);
+  const rawWeights = new Map<CompactItemModEntry, number>();
   const eligible = source.filter((mod) => {
-    if ((mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv
-      || !evaluateModSpawnTag(mod, activeTags).canSpawn) return false;
+    if ((mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv) return false;
+    const { canSpawn, rawWeight } = evaluateModSpawnTag(mod, activeTags);
+    if (!canSpawn) return false;
+    if (rawWeight > 1 || ctx.meta.game === 'poe1') rawWeights.set(mod, rawWeight);
     if (pool === 'bloodforged' && opts.bloodforgedFaction) {
       const factionTags = [...(mod.tags ?? []), ...Object.keys(mod.w), ...(mod.wk ?? []).map(([tag]) => tag)];
       const declared = factions.filter((f) => factionTags.some((t) => t.split('_').includes(f)));
@@ -671,7 +662,10 @@ export function computePoolProbabilities(
 
     const ranks = primaryTierRankMap && mod.p !== 'desecrated' ? primaryTierRankMap : tierRankMap;
     const tierRank = ranks.get(mod.id) ?? 1;
-    const { weight: baseWeight, confidence } = pool === 'bloodforged'
+    const rawWeight = rawWeights.get(mod);
+    const { weight: baseWeight, confidence } = rawWeight !== undefined
+      ? { weight: rawWeight, confidence: 'ggg_exact' as const }
+      : pool === 'bloodforged'
       ? { weight: 1000, confidence: 'bloodforged_uniform' as const }
       : resolveCalibratedWeight(mod, tierRank, ctx, recombBaseCategory);
     let effectiveWeight = baseWeight;

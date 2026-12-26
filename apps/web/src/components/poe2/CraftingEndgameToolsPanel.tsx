@@ -39,7 +39,8 @@ export interface CraftingEndgameToolsPanelProps {
   onPreviewHinekora: (seed: number) => HinekoraPreviewOutcome[];
   onPreviewRecombine: (input: RecombineInput) => RecombinePreview;
   onExecuteRecombine: (input: RecombineInput) => RecombineExecutionResult;
-  onLoadRecombinedItem: (item: CraftingItemState) => void;
+  onToggleLuckyOmen?: () => void;
+  onLoadRecombinedItem: (item: CraftingItemState, consumed?: Record<string, number>) => void;
 }
 
 type Props = CraftingEndgameToolsPanelProps;
@@ -302,13 +303,13 @@ function HinekoraTools({ locale, craftState, activeOmenIds = [], onPreviewHineko
               </div>
               <p className="flex-1 text-slate-300">{localizedCraftText(locale, path.summaryEn, path.summaryZh, path.summaryZhTw)}</p>
               <CraftDeltaBadge delta={deltas[path.actionId]} testId={`hinekora-delta-${path.actionId}`} />
-              <button type="button" className={primary} disabled={!path.valid}
+              <button type="button" className={primary} disabled={!path.valid} data-testid={`craft-lock-${path.actionId}`}
                 onClick={() => {
                   setPreview(undefined);
                   if (onExecuteHinekora) onExecuteHinekora(path, seed);
                   else onApplyAction(path.actionPayload);
                 }}>
-                {path.valid ? uiText(locale, '执行此路', 'Execute this path', '執行此路徑')
+                {path.valid ? uiText(locale, '执行（消耗 1 个发辫）', 'Execute (1 Lock)', '執行（消耗 1 個髮辮）')
                   : uiText(locale, '不可用', 'Unavailable', '無法使用')}
               </button>
             </article>
@@ -420,17 +421,20 @@ export function areRecombineDonorsDistinct(a: CraftingItemState, b: CraftingItem
   return !a.id || a.id !== b.id;
 }
 
-export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onExecuteRecombine, onLoadRecombinedItem, buildDeltaContext }: Props) {
+export function Recombinator({ locale, ctx, craftState, activeOmenIds, onToggleLuckyOmen, onPreviewRecombine, onExecuteRecombine, onLoadRecombinedItem, buildDeltaContext }: Props) {
   const [donors, setDonors] = useState<Partial<Record<Side, Donor>>>({});
   const [chosenBase, setChosenBase] = useState<Side>('A');
   const [result, setResult] = useState<RecombineExecutionResult>();
+  const [randomBase, setRandomBase] = useState(false);
+  const [localLucky, setLocalLucky] = useState(false);
+  const useLuckyOmen = onToggleLuckyOmen ? !!activeOmenIds?.includes('OmenofRecombination') : localLucky;
   const { A, B } = donors;
   const sameItem = Boolean(A && B && !areRecombineDonorsDistinct(A.item, B.item));
   const input = useMemo<RecombineInput | undefined>(() => A && B && !sameItem ? {
-    itemA: A.item, itemB: B.item, selectedAUids: A.selected, selectedBUids: B.selected, chosenBase,
-  } : undefined, [A, B, sameItem, chosenBase]);
+    itemA: A.item, itemB: B.item, selectedAUids: A.selected, selectedBUids: B.selected, chosenBase, useLuckyOmen, randomBase,
+  } : undefined, [A, B, sameItem, chosenBase, useLuckyOmen, randomBase]);
   const preview = useMemo(() => input && onPreviewRecombine(input), [input, onPreviewRecombine]);
-  const compare = !!buildDeltaContext && preview?.valid && input?.itemA.itemClass === craftState.itemClass;
+  const compare = !randomBase && !!buildDeltaContext && preview?.valid && input?.itemA.itemClass === craftState.itemClass;
   const candidates = useMemo(() => compare && input
     ? [{ key: 'recombine', item: synthesizeRecombinePreviewItem(input) }] : [], [compare, input]);
   const deltas = useBuildDeltas(buildDeltaContext, candidates, locale);
@@ -445,7 +449,7 @@ export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onEx
     const res = onExecuteRecombine(input);
     if (res.ok) setDonors({});
     setResult(res);
-    if (res.ok && res.succeeded && res.resultItem) onLoadRecombinedItem(res.resultItem);
+    if (res.ok && res.succeeded && res.resultItem) onLoadRecombinedItem(res.resultItem, res.consumedMaterials);
   }
 
   function donorCard(side: Side) {
@@ -486,7 +490,7 @@ export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onEx
             ))}
           </>
         )}
-        <button type="button" aria-pressed={chosenBase === side} className={`${button} aria-pressed:border-amber-400 aria-pressed:text-amber-200`}
+        <button type="button" disabled={randomBase} aria-pressed={!randomBase && chosenBase === side} className={`${button} aria-pressed:border-amber-400 aria-pressed:text-amber-200`}
           onClick={() => { setChosenBase(side); setResult(undefined); }}>
           {uiText(locale, '保留底材', 'Keep base', '保留基底')} {side}
         </button>
@@ -500,6 +504,14 @@ export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onEx
     <section data-testid="craft-endgame-recombinator" className="min-w-0 space-y-3">
       <p className="text-slate-300">{uiText(locale, '依次从工作台保存两件底材，再勾选要保留的词缀。',
         'Save two items from the workbench, then select the modifiers to keep.', '依序從工作台儲存兩件基底，再勾選要保留的詞綴。')}</p>
+      <div className="flex flex-wrap gap-3">
+        <label><input type="checkbox" data-testid="craft-recomb-lucky-omen" checked={useLuckyOmen}
+          onChange={() => { setResult(undefined); if (onToggleLuckyOmen) onToggleLuckyOmen(); else setLocalLucky(!localLucky); }} />{' '}
+          {uiText(locale, '重组预兆（幸运）', 'Omen of Recombination (Lucky)', '重組之兆（幸運）')}</label>
+        <label><input type="checkbox" data-testid="craft-recomb-random-base" checked={randomBase}
+          onChange={event => { setResult(undefined); setRandomBase(event.target.checked); }} />{' '}
+          {uiText(locale, '随机底材（各 50%）', '50/50 Random Base', '隨機基底（各 50%）')}</label>
+      </div>
       <div className={columns}>{donorCard('A')}{donorCard('B')}</div>
       {sameItem && <p role="alert" className={error}>{uiText(locale,
         '重组需要两件不同的物品，请更换其中一件底材。',
@@ -507,7 +519,8 @@ export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onEx
         '重組需要兩件不同的物品，請更換其中一件基底。')}</p>}
       {preview && <div aria-live="polite" className="space-y-1">
         <p className="flex flex-wrap items-center gap-2 font-semibold tabular-nums text-emerald-300">
-          {chanceLabel} {chance.toFixed(1)}%
+          {preview.luckyApplied && <span>{uiText(locale, '基础', 'Base', '基礎')} {((preview.baseSuccessProbability ?? 0) * 100).toFixed(2)}% →</span>}
+          {preview.luckyApplied ? uiText(locale, '幸运', 'Lucky', '幸運') : chanceLabel} {chance.toFixed(2)}%
           <CraftDeltaBadge delta={deltas.recombine} testId="recombine-delta" />
         </p>
         <progress aria-label={chanceLabel} className="block h-2 w-full accent-emerald-400" value={chance} max={100} />
@@ -520,6 +533,7 @@ export function Recombinator({ locale, ctx, craftState, onPreviewRecombine, onEx
         {uiText(locale, '执行重组', 'Recombine', '執行重組')}
       </button>
       {result && <p role="status" className={result.ok && result.succeeded ? 'rounded-md bg-emerald-950 p-2 text-emerald-200' : error}>
+        {result.succeeded && result.chosenBase && <span>{uiText(locale, '底材', 'Base', '基底')} {result.chosenBase} · </span>}
         {localizedCraftText(locale, result.logEn, result.logZh, result.logZhTw)}
       </p>}
     </section>

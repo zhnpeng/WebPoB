@@ -7,7 +7,8 @@ import {
 } from '@webpob/data';
 import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { createBlankCraftingItem } from './itemBridge.js';
-import { applyCraftAction, getCatalystMaxQuality, resolveEssenceConcreteMod, validateCraftAction } from './operations.js';
+import { CRAFT_RUNE_CATALOG, previewRecombine, convertElementalAffixesForAldurRune } from './endgameOps.js';
+import { applyCraftAction, upgradedAbyssReport, getCatalystMaxQuality, resolveEssenceConcreteMod, validateCraftAction } from './operations.js';
 import {
   computePoolProbabilities,
   getAffixCapacities,
@@ -209,6 +210,8 @@ export interface CraftRouteGoal {
   baseName: string;
   itemLevel: number;
   targets: CraftTargetAffix[];
+  /** Compare a particular eligible fracture on both routes. Defaults to the scarcest natural target. */
+  fractureTargetIndex?: number;
   allowLegacyOmens?: boolean;
   startingItem?: CraftingItemState;
   flexibleGroups?: CraftFlexibleTargetGroup[];
@@ -231,7 +234,7 @@ export interface AvailableGoalGroupOption {
 }
 
 export interface CraftSolverActionSpec {
-  kind: 'craft_action' | 'reset_base' | 'flux_convert' | 'desecrate_block';
+  kind: 'craft_action' | 'reset_base' | 'flux_convert' | 'desecrate_block' | 'recombine';
   action?: CraftActionPayload;
   omenIds: string[];
   /** Desired family for the Well of Souls picker when blocking an Exalt roll. */
@@ -553,6 +556,7 @@ interface AnalyzedDesecrateOption {
   bossOmenId?: string;
   sideOmenId?: string;
   useEchoes: boolean;
+  upgraded?: boolean;
   reveal: Record<'P' | 'S', RevealSide>;
   attemptCostEx: number;
   materials: Record<string, number>;
@@ -592,6 +596,7 @@ interface AnalyzedTargetMeta {
   canRollNaturally: boolean;
   canRollBloodforged: boolean;
   canRollDesecrated: boolean;
+  aldur?: { rune: typeof CRAFT_RUNE_CATALOG[number]; sourceIds: Set<string>; materials: Record<string, number> };
   /** Flux ID if this single resistance target can be obtained by converting any elemental resist. */
   fluxShortcut?: {
     fluxId: string;
@@ -607,8 +612,6 @@ interface PrecomputedSideCutoffStats {
   totalWeight: number;
   nonTargetTotalWeight: number;
   topBlocker?: { group: string; weight: number; shareOfNonTarget: number; en: string; zh: string; zhTw: string };
-  /** `lowWeightBelowLv[lv]` = sum of non-target mod weights with `mod.lv < lv` (`lv` in `0..105`). */
-  lowWeightBelowLv: Float64Array;
   nonTargetMods: Array<{ lv: number; weight: number; tags: string[]; mod: CompactItemModEntry }>;
 }
 
@@ -910,7 +913,9 @@ export function expandGoalTargets(
   return targets;
 }
 
-function hardestNaturalTarget(bundle: GoalAnalysisBundle) {
+function fractureTarget(bundle: GoalAnalysisBundle, goal: CraftRouteGoal) {
+  const requested = goal.fractureTargetIndex === undefined ? undefined : bundle.targets[goal.fractureTargetIndex];
+  if (requested?.canRollNaturally && !requested.upgradingForgemark) return requested;
   return bundle.targets.filter((tm) => tm.canRollNaturally)
     .sort((a, b) => a.naturalAcceptWeight[0] - b.naturalAcceptWeight[0])[0];
 }
@@ -1041,16 +1046,13 @@ function analyzeGoalPool(
       const targetGroups = side === 'P' ? targetGroupSetP : targetGroupSetS;
       const nonTargetMods: Array<{ lv: number; weight: number; tags: string[]; mod: CompactItemModEntry }> = [];
       let nonTargetTotalWeight = 0;
-      const byExactLv = new Float64Array(106);
       // Keep the same family at every cutoff, using its actual remaining tier weights.
       let top: (typeof groups)[number] | undefined;
       for (const g of groups) {
         if (targetGroups.has(g.group)) continue;
         if (lv === 0 ? g.totalWeight > (top?.totalWeight ?? 0) : g.group === sideStats[side][0].topBlocker?.group) top = g;
         for (const tier of g.tiers) {
-          const clampedLv = Math.max(0, Math.min(105, tier.mod.lv));
           nonTargetTotalWeight += tier.effectiveWeight;
-          byExactLv[clampedLv] = (byExactLv[clampedLv] ?? 0) + tier.effectiveWeight;
           nonTargetMods.push({
             lv: tier.mod.lv,
             mod: tier.mod,
@@ -1059,12 +1061,6 @@ function analyzeGoalPool(
           });
         }
       }
-      const lowWeightBelowLv = new Float64Array(106);
-      let running = 0;
-      for (let l = 0; l < 106; l++) {
-        lowWeightBelowLv[l] = running;
-        running += byExactLv[l]!;
-      }
       sideStats[side][lv] = {
         totalWeight: side === 'P' ? rep.prefixWeight : rep.suffixWeight,
         nonTargetTotalWeight,
@@ -1072,7 +1068,6 @@ function analyzeGoalPool(
           group: top.group, weight: top.totalWeight, shareOfNonTarget: top.totalWeight / nonTargetTotalWeight,
           ...cleanModPreview(top.tiers[0].mod),
         } : undefined,
-        lowWeightBelowLv,
         nonTargetMods,
       };
     }
@@ -1324,7 +1319,37 @@ function analyzeGoalPool(
       }
     }
 
+    let aldur: AnalyzedTargetMeta['aldur'];
+    const element = /Fire|Cold|Lightning/.exec(t.group)?.[0];
+    // Aldur is irreversible and converts the entire item. Reserve it for the
+    // finishing roll and reject goals where it could overwrite another hit.
+    if (element && !t.groups && naturalAcceptWeight[0] && !fluxShortcut && !upgradingMarkId &&
+        resolveDesecrationTargetGroup(refState.itemClass) === 'weapon' &&
+        !targets.some(other => other !== t && /Fire|Cold|Lightning/.test(other.group))) {
+      const rune = CRAFT_RUNE_CATALOG.find(r => r.id ===
+        (element === 'Fire' ? 'PassionOfAldur' : element === 'Cold' ? 'BreathOfAldur' : 'IreOfAldur'))!;
+      const socket = refState.socketCount <= refState.runes.length;
+      const probe = { ...refState, socketCount: refState.socketCount + Number(socket) };
+      if ((!socket || validateCraftAction(refState, { kind: 'currency', id: 'ArtificersOrb' }, [], ctx).valid) &&
+          validateCraftAction(probe, { kind: 'socket_rune', runeName: rune.en }, [], ctx).valid) {
+        const sourceIds = new Set<string>();
+        const groups = t.side === 'P' ? reportsByCutoff[0].prefixGroups : reportsByCutoff[0].suffixGroups;
+        for (const source of ['Fire', 'Cold', 'Lightning']) {
+          if (source === element) continue;
+          const group = groups.find(g => g.group === t.group.replaceAll(element, source));
+          for (const tier of group?.tiers ?? []) {
+            const id = tier.mod.id.replaceAll(source, element).replace(/_$/, '');
+            const dest = naturalTiers[0].find(x => x.mod.id.replace(/_$/, '') === id)
+              ?? naturalTiers[0].find(x => x.rank === tier.tierRank);
+            if (dest && dest.rank <= t.maxTierRank) sourceIds.add(tier.mod.id);
+          }
+        }
+        if (sourceIds.size) aldur = { rune, sourceIds,
+          materials: { [rune.id]: 1, ...(socket ? { ArtificersOrb: 1 } : {}) } };
+      }
+    }
     analyzedTargets.push({
+      aldur,
       index: idx,
       target: t,
       labelEn: sampleEn,
@@ -1367,13 +1392,14 @@ function analyzeGoalPool(
   // Side omens select from the same conditional pools. Only the cutoff and
   // boss tag change the underlying family and tier weights.
   const revealReports = new Map<string, AnalyzedDesecrateOption['reveal']>();
-  const revealFor = (minLevel: number, requiredDesecrationTag?: string) => {
-    const key = `${minLevel}:${requiredDesecrationTag ?? ''}`;
+  const revealFor = (minLevel: number, requiredDesecrationTag?: string, upgraded = false) => {
+    const key = `${minLevel}:${requiredDesecrationTag ?? ''}:${upgraded}`;
     let reveal = revealReports.get(key);
     if (!reveal) {
-      const report = computePoolProbabilities(refState, ctx, {
+      let report = computePoolProbabilities(refState, ctx, {
         pool: 'desecrated', minLevel, requiredDesecrationTag, ignoreSlotCapacity: true,
       });
+      if (upgraded) report = upgradedAbyssReport(report);
       reveal = {
         P: analyzeRevealSide(report.prefixGroups, analyzedTargets, sideStats.P[0].topBlocker?.group),
         S: analyzeRevealSide(report.suffixGroups, analyzedTargets, sideStats.S[0].topBlocker?.group),
@@ -1436,8 +1462,12 @@ function analyzeGoalPool(
 
     for (const bone of validBones) {
       for (const boss of bossOmens) {
-        const reveal = revealFor(bone.minLevel, boss.tag);
-        for (const sideOpt of sideOmens) {
+        const canMark = !boss.tag && refState.itemClass !== 'Jewel' &&
+          ctx.essenceById.has('CurrencyCorruptedEssenceAbyss') &&
+          analyzedTargets.some(t => t.target.sourcePool === 'desecrated' || t.target.maxTierRank <= 2);
+        for (const sideOpt of [...sideOmens.map(o => ({ ...o, upgraded: false })),
+          ...(canMark ? [{ id: undefined, side: undefined, upgraded: true }] : [])]) {
+          const reveal = revealFor(bone.minLevel, boss.tag, sideOpt.upgraded);
           if (sideOpt.side ? !reveal[sideOpt.side].hasTarget : !reveal.P.hasTarget && !reveal.S.hasTarget) continue;
           for (const useEchoes of [false, true]) {
             const mats: Record<string, number> = { [bone.id]: 1 };
@@ -1455,6 +1485,7 @@ function analyzeGoalPool(
               cost += getMaterialPriceEx('OmenofAbyssalEchoes', prices, ctx);
             }
             desecrateOptions.push({
+              upgraded: sideOpt.upgraded,
               boneId: bone.id,
               boneEn: bone.en,
               boneZh: bone.zh,
@@ -1628,6 +1659,7 @@ interface AbstractMdpState {
   lockedMask: number;
   crafted: number;
   blockSide?: 'P' | 'S';
+  abyssSide?: 'P' | 'S';
   des: 0 | 1 | 2; // 0 = none, 1 = junk desecrated mod present, 2 = target desecrated mod present
 }
 
@@ -1689,6 +1721,7 @@ function computeSingleRollOutcomesUncached(
   },
 ): {
   targetHits: Array<{ targetIdx: number; prob: number; fluxCost?: number; fluxId?: string; fluxProb?: number }>;
+  aldurProb?: number;
   junkPProb: number;
   junkSProb: number;
   valid: boolean;
@@ -1821,7 +1854,21 @@ function computeSingleRollOutcomesUncached(
   const junkPProb = Math.max(0, pData.availW / totalW - sumTargetP);
   const junkSProb = Math.max(0, sData.availW / totalW - sumTargetS);
 
-  return { targetHits, junkPProb, junkSProb, valid: true };
+  let aldurProb = 0;
+  if (opts?.allowFluxShortcut && !sharedTags && targetHits.length === 1 && popcount(mask) === bundle.targets.length - 1) {
+    const tm = bundle.targets[targetHits[0]!.targetIdx]!;
+    if (tm.aldur) {
+      const side = tm.target.side;
+      const stats = bundle.sideStats[side][cutoff];
+      const blocked = opts.blockTopJunkSide === side ? stats.topBlocker?.group : undefined;
+      const junk = (side === 'P' ? jp : js) - Number(!!blocked);
+      for (const m of stats.nonTargetMods) {
+        if (m.mod.g !== blocked && tm.aldur.sourceIds.has(m.mod.id) && eligibleMod(m.mod))
+          aldurProb += m.weight * Math.max(0.4, 1 - junk * 0.06) / totalW;
+      }
+    }
+  }
+  return { targetHits, junkPProb, junkSProb, aldurProb, valid: true };
 }
 
 const rollOutcomeCaches = new WeakMap<GoalAnalysisBundle, Map<string, ReturnType<typeof computeSingleRollOutcomesUncached>>>();
@@ -1851,6 +1898,38 @@ function mergeTransitions(raw: MdpTransition[]): MdpTransition[] {
   if (sum <= 0) return [];
   const norm = 1 / sum;
   return Array.from(map.entries()).map(([toIdx, p]) => ({ toIdx, prob: p * norm }));
+}
+
+/**
+ * Weighted subsets of distinct junk families, conditional on side occupancy.
+ * The coefficient at k counts draws containing no lower roll and k ties.
+ * Removing each family after one draw avoids treating filled slots as independent.
+ */
+function whittlingTies(pool: Array<{ group: string; level: number; weight: number }>, slots: number, level: number) {
+  if (!slots) return [1];
+  const groups = new Map<string, { total: number; equal: number; above: number }>();
+  for (const m of pool) {
+    const g = groups.get(m.group) ?? { total: 0, equal: 0, above: 0 };
+    g.total += m.weight;
+    if (m.level === level) g.equal += m.weight;
+    if (m.level > level) g.above += m.weight;
+    groups.set(m.group, g);
+  }
+  if (!groups.size) return [1];
+  slots = Math.min(groups.size, slots);
+  const total = new Float64Array(slots + 1);
+  const ties = Array.from(total, () => new Float64Array(slots + 1));
+  total[0] = ties[0]![0] = 1;
+  for (const g of groups.values()) {
+    for (let n = slots; n > 0; n--) {
+      total[n] = total[n]! + total[n - 1]! * g.total;
+      const row = ties[n]!, prev = ties[n - 1]!;
+      for (let k = 0; k <= n; k++) {
+        row[k] = row[k]! + prev[k]! * g.above + (k ? prev[k - 1]! * g.equal : 0);
+      }
+    }
+  }
+  return Array.from(ties[slots]!, w => w / total[slots]!);
 }
 
 interface StrategyConfig {
@@ -1908,18 +1987,9 @@ function solveMdpForStrategy(
   const markLockedMask = mayMark ? markTargets.reduce((mask, tm) => mask | (1 << tm.index), 0) : 0;
   const isBreachSwap = (tm: AnalyzedTargetMeta) => tm.swapEssences[0]?.essence.id === 'CurrencyCorruptedEssenceBreach';
   const breachTargetMask = bundle.targets.reduce((mask, tm) => isBreachSwap(tm) ? mask | (1 << tm.index) : mask, 0);
-  const lockedPhases = new Set([baseLockedMask]);
-  if (upgradeBit && !baseLockedMask) lockedPhases.add(upgradeBit);
   const primary = !upgrade && !baseLockedMask && K > 1 && ctx.meta.currencies.some((c) => c.id === 'FracturingOrb')
-    ? hardestNaturalTarget(bundle) : undefined;
+    ? fractureTarget(bundle, goal) : undefined;
   const primaryMask = primary ? 1 << primary.index : 0;
-  if (primaryMask) lockedPhases.add(primaryMask);
-  if (markLockedMask) lockedPhases.add(markLockedMask);
-  // Breach permanently occupies a crafted slot, including on an already fractured base.
-  for (const tm of bundle.targets) {
-    if (!isBreachSwap(tm)) continue;
-    for (const phase of [...lockedPhases]) lockedPhases.add(phase | (1 << tm.index));
-  }
   const minPhaseCrafted = (lockedMask: number) => Math.min(maxCrafted, popcount(lockedMask & breachTargetMask));
   let activeLockedMask = baseLockedMask;
   const phaseKey = (key: string, lockedMask: number) => lockedMask === baseLockedMask ? key : `${key}:f${lockedMask}`;
@@ -1956,51 +2026,47 @@ function solveMdpForStrategy(
     if (removed > 0) visit(0, crafted, removed);
     if (removed < 1) visit(2, crafted, 1 - removed);
   };
-  // Enumerate all reachable compressed states
-  if (cfg.fracturedTargetIdx < 0) {
-    addState('N', 0, 0, 0, 0);
-    for (let mask = 0; mask <= goalMask; mask++) {
-      const hp = countSideTargetsInMask(mask, bundle.targets, 'P');
-      const hs = countSideTargetsInMask(mask, bundle.targets, 'S');
-      if (hp > 1 || hs > 1) continue;
-      for (let jp = 0; jp <= 1 - hp; jp++) {
-        for (let js = 0; js <= 1 - hs; js++) {
-          if (hp + jp + hs + js === 0) continue;
-          addState('M', mask, jp, js, 0);
-          if (mask & upgradeBit) addState('M', mask, jp, js, 0, upgradeBit);
-        }
-      }
+  // The states array doubles as a FIFO queue. Intern a destination only when
+  // an action discovers it, instead of enumerating every mask × slots × phase.
+  const startState = baseLockedMask
+    ? addState('R', baseLockedMask, 0, 0, 0)
+    : addState('N', 0, 0, 0, 0);
+  const findState = (key: string, lockedMask = activeLockedMask) => {
+    const known = stateByKey.get(phaseKey(key, lockedMask));
+    if (known) return known;
+    const [rarity, m, p, s, d, ...flags] = key.split(':');
+    if (rarity !== 'R' && rarity !== 'M') return;
+    const mask = Number(m), jp = Number(p), js = Number(s), des = Number(d);
+    const crafted = Number(flags.find(f => f.startsWith('c'))?.slice(1) ?? 0);
+    const block = flags.find(f => f.startsWith('b'))?.slice(1);
+    if (flags.some(f => f.startsWith('f')) || (mask & lockedMask) !== lockedMask ||
+        jp < 0 || js < 0 || crafted > maxCrafted || crafted < minPhaseCrafted(lockedMask) ||
+        crafted > popcount(mask) + jp + js || (des === 2 && !(mask & desTargetMask)) ||
+        (des === 1 && !jp && !js) || (block === 'P' && !jp) || (block === 'S' && !js) ||
+        countSideTargetsInMask(mask, bundle.targets, 'P') + jp > (rarity === 'M' ? 1 : bundle.maxPrefixes) ||
+        countSideTargetsInMask(mask, bundle.targets, 'S') + js > (rarity === 'M' ? 1 : bundle.maxSuffixes)) return;
+    return addState(rarity, mask, jp, js, des as 0 | 1 | 2, lockedMask, crafted,
+      block === 'P' || block === 'S' ? block : undefined);
+  };
+  // A partially crafted workbench can be a second entry point, including
+  // states that a fresh-base policy never visits (e.g. a carried desecration).
+  if (goal.startingItem?.baseName === goal.baseName) {
+    const live = matchWorkbench(goal.startingItem, bundle.targets, {
+      P: bundle.blockers?.P?.spec.blockerGroup, S: bundle.blockers?.S?.spec.blockerGroup,
+    });
+    if ((live.locked & baseLockedMask) === baseLockedMask) {
+      const liveKey = live.stateKey(stateByKey, live.locked, live.jp, live.js, undefined, true);
+      if (!findState(liveKey, live.locked)) findState(live.stateKey(stateByKey, live.locked), live.locked);
     }
   }
 
-  for (const lockedMask of lockedPhases) {
-    const minCrafted = minPhaseCrafted(lockedMask);
-    for (let mask = 0; mask <= goalMask; mask++) {
-      if ((mask & lockedMask) !== lockedMask) {
-        continue; // Pre-fractured target can NEVER be lost!
-      }
-      const hp = countSideTargetsInMask(mask, bundle.targets, 'P');
-      const hs = countSideTargetsInMask(mask, bundle.targets, 'S');
-      if (hp > bundle.maxPrefixes || hs > bundle.maxSuffixes) continue;
-      for (let jp = 0; jp <= bundle.maxPrefixes - hp; jp++) {
-        for (let js = 0; js <= bundle.maxSuffixes - hs; js++) {
-          const desecrationStates: ReadonlyArray<0 | 1 | 2> = bundle.desecrateOptions.length || bundle.blockers?.P || bundle.blockers?.S ||
-            goal.startingItem?.prefixes.some((a) => a.isDesecrated) || goal.startingItem?.suffixes.some((a) => a.isDesecrated)
-            ? [0, 1, 2] : [0];
-          for (const des of desecrationStates) {
-            if (des === 2 && !(mask & desTargetMask)) continue;
-            if (des === 1 && jp + js === 0) continue; // Junk desecrated mod occupies at least 1 junk slot
-            for (let crafted = minCrafted; crafted <= Math.min(hp + hs + jp + js, maxCrafted); crafted++) {
-              addState('R', mask, jp, js, des, lockedMask, crafted);
-              if (des === 1 && jp && bundle.blockers?.P) addState('R', mask, jp, js, des, lockedMask, crafted, 'P');
-              if (des === 1 && js && bundle.blockers?.S) addState('R', mask, jp, js, des, lockedMask, crafted, 'S');
-            }
-          }
-        }
-      }
+  // Imported Alloy carriers are legal live entry points even for an Alloy-only goal.
+  if (!baseLockedMask && bundle.targets.some(t => t.alloyOptions.length)) {
+    for (const side of ['P', 'S'] as const) {
+      if (ctx.mods.some(m => modBelongsToPool(m, 'alloy') && m.t === side))
+        findState(encodeStateKey('R', 0, Number(side === 'P'), Number(side === 'S'), 0, 1));
     }
   }
-
   let promotedGoalState: AbstractMdpState | undefined;
   if (bundle.breachPromotion) {
     promotedGoalState = {
@@ -2019,19 +2085,12 @@ function solveMdpForStrategy(
     stateByKey.set(promotedGoalState.key, promotedGoalState);
   }
 
-  const startState =
-    cfg.fracturedTargetIdx >= 0
-      ? stateByKey.get(encodeStateKey('R', 1 << cfg.fracturedTargetIdx, 0, 0, 0))!
-      : stateByKey.get(encodeStateKey('N', 0, 0, 0, 0))!;
-
   const resetBaseCost =
     cfg.fracturedTargetIdx >= 0
       ? getMaterialPriceEx('OrbofAnnulment', prices, ctx) * 2
       : getMaterialPriceEx('__white_base__', prices, ctx);
 
-  const findState = (key: string, lockedMask = activeLockedMask) => stateByKey.get(phaseKey(key, lockedMask));
-
-  const actionsByState: MdpCandidateAction[][] = states.map(() => []);
+  const actionsByState: MdpCandidateAction[][] = [];
 
   const currencyById = new Map(ctx.meta.currencies.map((c) => [c.id, c]));
   const omenById = new Map(ctx.meta.omens.map((o) => [o.id, o]));
@@ -2057,6 +2116,7 @@ function solveMdpForStrategy(
     extraFluxCost: number;
     extraFluxMaterials?: Record<string, number>;
   };
+  const conversions = new WeakMap<MdpTransition[], { target: AnalyzedTargetMeta; prob: number }>();
   const rollTransitions = new Map<string, WeakMap<ReturnType<typeof computeSingleRollOutcomes>, RollTransitions>>();
   const makeRollTransitions = (
     nextRarity: 'M' | 'R',
@@ -2102,6 +2162,9 @@ function solveMdpForStrategy(
       extraFluxCost,
       ...(extraFluxMaterials ? { extraFluxMaterials } : {}),
     };
+    if (outcomes.aldurProb) conversions.set(result.transitions, {
+      target: bundle.targets[outcomes.targetHits[0]!.targetIdx]!, prob: outcomes.aldurProb,
+    });
     cache.set(outcomes, result);
     return result;
   };
@@ -2214,14 +2277,74 @@ function solveMdpForStrategy(
     tm.target.group === 'LocalMaximumQuality' ? mask | (1 << tm.index) : mask, 0);
   const hasGreaterExaltation = ctx.meta.omens.some((o) => o.id === 'OmenofGreaterExaltation');
   const revealSpecs = new Map<AnalyzedDesecrateOption, CraftSolverActionSpec>();
+  const abyss = ctx.essenceById.get('CurrencyCorruptedEssenceAbyss');
+  const abyssOptions = bundle.desecrateOptions.filter(o => o.upgraded);
+  const normalOptions = bundle.desecrateOptions.filter(o => !o.upgraded);
+  const abyssCap = getAffixCapacities(bundle.refState).maxCrafted;
+  const tieCache = new Map<string, number[]>();
+  const junkTies = (st: AbstractMdpState, side: 'P' | 'S', slots: number, level: number) => {
+    if (!slots) return [1];
+    const key = [side, st.mask, slots, level, st.blockSide].join(':');
+    const cached = tieCache.get(key);
+    if (cached) return cached;
+    const stats = bundle.sideStats[side][0];
+    const tags = bundle.activeTagsByMask?.[st.mask];
+    const junk = stats.nonTargetMods.filter(m => !tags || evaluateModSpawnTag(m.mod, tags).canSpawn)
+      .map(m => ({ group: m.mod.g, level: m.lv, weight: m.weight }));
+    for (const tm of bundle.targets) {
+      if (tm.target.side !== side || (st.mask & (1 << tm.index))) continue;
+      for (const tier of tm.naturalTiers[0]) {
+        if (tier.rank > tm.target.maxTierRank && (!tags || evaluateModSpawnTag(tier.mod, tags).canSpawn))
+          junk.push({ group: tier.mod.g, level: tier.mod.lv, weight: tier.weight });
+      }
+    }
+    const blocker = st.blockSide === side && stats.topBlocker?.group;
+    let ties = whittlingTies(junk.filter(m => m.group !== blocker), slots - Number(!!blocker), level);
+    if (blocker) {
+      const fixed = whittlingTies(junk.filter(m => m.group === blocker), 1, level);
+      ties = Array.from({ length: ties.length + 1 }, (_, i) =>
+        (ties[i] ?? 0) * fixed[0]! + (ties[i - 1] ?? 0) * (fixed[1] ?? 0));
+    }
+    tieCache.set(key, ties);
+    return ties;
+  };
   const chaosSpecs = new Map<string, CraftSolverActionSpec>();
-  let alchemyDistribution: MdpTransition[] | undefined;
+  const alchemyDistributions = new Map<string, MdpTransition[]>();
+  const alchemyOmens = ctx.meta.omens.filter(o => o.alchemyMaxSide &&
+    countSideTargetsInMask(goalMask, bundle.targets, o.alchemyMaxSide) >= 3);
 
   // Build candidate actions for every non-goal state
   for (const st of states) {
+    const candList: MdpCandidateAction[] = [];
+    actionsByState.push(candList);
     if (st.complete) continue;
-    const candList = actionsByState[st.idx]!;
     activeLockedMask = st.lockedMask;
+    if (st.abyssSide) {
+      // The Bone consumes the temporary craft on its own side, even if other slots are open.
+      const side = st.abyssSide;
+      for (const option of abyssOptions) {
+        const dist = option.reveal[side].distribution(st.mask, option.useEchoes);
+        if (!dist.weight) continue;
+        const raw: MdpTransition[] = [];
+        for (const hit of dist.hits) {
+          const next = findState(encodeStateKey('R', st.mask | (1 << hit.index), st.jp, st.js, 2, st.crafted));
+          if (next) raw.push({ toIdx: next.idx, prob: hit.prob });
+        }
+        const miss = findState(encodeStateKey('R', st.mask, st.jp + Number(side === 'P'), st.js + Number(side === 'S'), 1, st.crafted));
+        if (miss && dist.miss) raw.push({ toIdx: miss.idx, prob: dist.miss });
+        if (raw.length) candList.push({
+          spec: {
+            kind: 'craft_action', action: { kind: 'bone', id: option.boneId },
+            omenIds: option.useEchoes ? ['OmenofAbyssalEchoes'] : [],
+            attemptCostEx: option.attemptCostEx, materialsPerAttempt: option.materials,
+            labelEn: option.boneEn + ' → Replace Mark and reveal upper-half tiers',
+            labelZh: option.boneZh + ' → 替换深渊领主印记，揭露上半档阶级',
+            labelZhTw: option.boneZhTw + ' → 替換深淵領主印記，揭露上半檔階級',
+          }, expectedExtraCostEx: 0, transitions: mergeTransitions(raw),
+        });
+      }
+      continue;
+    }
     // The mask reserves a slot for the one-tier-short roll. Only the locked phase
     // counts as a finished target, even when this is the last missing modifier.
     if (upgradeMark && (st.mask & upgradeBit) && !(st.lockedMask & upgradeBit)) {
@@ -2299,27 +2422,31 @@ function solveMdpForStrategy(
     if (!st.lockedMask && (st.rarity === 'N' || st.rarity === 'M') && cfg.fracturedTargetIdx < 0 &&
         ctx.meta.currencies.some((c) => c.id === 'OrbofAlchemy')) {
       const blank = findState(encodeStateKey('R', 0, 0, 0, 0));
-      if (blank) {
+      if (blank) for (const omen of [undefined, ...alchemyOmens]) {
+        const side = omen?.alchemyMaxSide;
+        const alchemyDistribution = alchemyDistributions.get(side ?? '');
         let distribution: MdpTransition[] = alchemyDistribution ?? [{ toIdx: blank.idx, prob: 1 }];
         for (let roll = 0; !alchemyDistribution && roll < 4; roll++) {
           const raw: MdpTransition[] = [];
           for (const tr of distribution) {
             const cur = states[tr.toIdx]!;
-            const out = computeSingleRollOutcomes(bundle, cur.mask, cur.jp, cur.js, 0, ['P', 'S']);
+            const out = computeSingleRollOutcomes(bundle, cur.mask, cur.jp, cur.js, 0,
+              !side ? ['P', 'S'] : roll < 3 ? [side] : [side === 'P' ? 'S' : 'P']);
             const next = makeRollTransitions('R', cur, out, 0).transitions;
             if (!next.length) raw.push(tr);
             else for (const dst of next) raw.push({ toIdx: dst.toIdx, prob: tr.prob * dst.prob });
           }
           distribution = mergeTransitions(raw);
         }
-        alchemyDistribution = distribution;
-        const cost = getMaterialPriceEx('OrbofAlchemy', prices, ctx);
+        alchemyDistributions.set(side ?? '', distribution);
+        const materials = { OrbofAlchemy: 1, ...(omen ? { [omen.id]: 1 } : {}) };
         candList.push({
           spec: {
-            kind: 'craft_action', action: { kind: 'currency', id: 'OrbofAlchemy' }, omenIds: [],
-            attemptCostEx: cost, materialsPerAttempt: { OrbofAlchemy: 1 },
-            labelEn: 'Orb of Alchemy (four fresh modifiers)', labelZh: '点金石（重掷四条全新词缀）',
-            labelZhTw: '點金石（重擲四條全新詞綴）',
+            kind: 'craft_action', action: { kind: 'currency', id: 'OrbofAlchemy' }, omenIds: omen ? [omen.id] : [],
+            attemptCostEx: materialCost(materials, prices, ctx), materialsPerAttempt: materials,
+            labelEn: omen ? omen.en + ' → Orb of Alchemy' : 'Orb of Alchemy (four fresh modifiers)',
+            labelZh: omen ? omen.zh + ' → 点金石' : '点金石（重掷四条全新词缀）',
+            labelZhTw: omen ? omen.zhTw + ' → 點金石' : '點金石（重擲四條全新詞綴）',
           }, expectedExtraCostEx: 0, transitions: distribution,
         });
       }
@@ -2487,7 +2614,7 @@ function solveMdpForStrategy(
           labelZhTw: `破潰寶珠 · 25% 機率鎖定「${primary.labelZhTw}」`,
         },
         expectedExtraCostEx: 0.75 * resetBaseCost,
-        expectedExtraMaterials: cfg.fracturedTargetIdx >= 0 ? { OrbofAnnulment: 1.5 } : { __white_base__: 0.75 },
+        expectedExtraMaterials: { __white_base__: 0.75 },
         transitions: [{ toIdx: success.idx, prob: 0.25 }, { toIdx: startState.idx, prob: 0.75 }],
       });
     }
@@ -2500,8 +2627,8 @@ function solveMdpForStrategy(
     }
     const markMacro = !st.lockedMask && !st.des && markMacros.get(st.mask);
     if (markMacro && st.jp >= markMacro.pCount && st.js >= markMacro.sCount) {
-      const success = stateByKey.get(phaseKey(encodeStateKey('R', st.mask ? goalMask : markLockedMask,
-        st.jp - markMacro.pCount, st.js - markMacro.sCount, 0, st.crafted), st.mask ? 0 : markLockedMask));
+      const success = findState(encodeStateKey('R', st.mask ? goalMask : markLockedMask,
+        st.jp - markMacro.pCount, st.js - markMacro.sCount, 0, st.crafted), st.mask ? 0 : markLockedMask);
       const missProb = 1 - markMacro.hitProbability;
       if (success) candList.push({
         spec: markMacro.spec,
@@ -2547,11 +2674,12 @@ function solveMdpForStrategy(
         for (const sm of sideModes) {
           const homogenising = sm.omenId === 'OmenofHomogenisingExaltation';
           const variants: Array<{ catId?: string; double?: boolean }> = [{}];
-          if (!homogenising && cfg.allowHighEndOmens && orbId !== 'ExaltedOrb') {
+          if (!homogenising && cfg.allowHighEndOmens && omenById.has('OmenofCatalysingExaltation')) {
             for (const catId of activeCatalystIds) variants.push({ catId });
           }
           const slots = (sm.sides.includes('P') ? openP : 0) + (sm.sides.includes('S') ? openS : 0);
-          if (!homogenising && hasGreaterExaltation && slots >= 2) variants.push({ double: true });
+          if (!homogenising && hasGreaterExaltation && slots >= 2)
+            variants.push(...variants.map(v => ({ ...v, double: true })));
 
           for (const { catId, double } of variants) {
             const catDef = catId ? ctx.meta.catalysts.find((c) => c.id === catId) : undefined;
@@ -2571,7 +2699,8 @@ function solveMdpForStrategy(
               for (const first of transitions) {
                 const mid = states[first.toIdx]!;
                 const second = computeSingleRollOutcomes(bundle, mid.mask, mid.jp, mid.js, info.minLv, sm.sides,
-                  { allowFluxShortcut: true, blockTopJunkSide: mid.blockSide });
+                  { allowFluxShortcut: true, blockTopJunkSide: mid.blockSide,
+                    catalystMatchTags: catDef?.matchTags, catalystMultiplier: catDef ? catMult : 1 });
                 if (!second.valid) {
                   raw.push(first);
                   continue;
@@ -2758,7 +2887,49 @@ function solveMdpForStrategy(
         }
         candList.push({ spec, expectedExtraCostEx: 0, transitions });
       }
-      for (const desOpt of bundle.desecrateOptions) {
+      if (abyss && abyssOptions.length && st.crafted < abyssCap && st.jp + st.js > 0 &&
+          bundle.targets.some(t => !(st.mask & (1 << t.index)) && t.canRollDesecrated)) {
+        // The Essence first removes a random unfractured modifier. The Mark then
+        // chooses uniformly between the sides with room after that removal.
+        const raw: MdpTransition[] = [];
+        let legal = true;
+        const replace = (mask: number, jp: number, js: number, count: number) => {
+          if (!count) return;
+          const sides = (['P', 'S'] as const).filter(side => {
+            const capacity = side === 'P' ? bundle.maxPrefixes - jp : bundle.maxSuffixes - js;
+            return countSideTargetsInMask(mask, bundle.targets, side) < capacity &&
+              (side === 'S' || ctx.modById.has('EssenceAbyssPrefix'));
+          });
+          const crafted = craftedAfterRemoval(st, mask, jp, js);
+          for (const side of sides) {
+            if (!abyssOptions.some(o => o.reveal[side].distribution(mask, false).weight)) { legal = false; continue; }
+            const key = phaseKey(encodeStateKey('R', mask, jp, js, 0, crafted) + ':abyss' + side, activeLockedMask);
+            let dst = stateByKey.get(key);
+            if (!dst) {
+              dst = { idx: states.length, key, rarity: 'R', mask, jp, js, des: 0, crafted,
+                complete: false, lockedMask: activeLockedMask, abyssSide: side };
+              stateByKey.set(key, dst);
+              states.push(dst);
+            }
+            raw.push({ toIdx: dst.idx, prob: count / sides.length });
+          }
+        };
+        replace(st.mask, st.jp - 1, st.js, st.jp);
+        replace(st.mask, st.jp, st.js - 1, st.js);
+        for (const tm of bundle.targets) {
+          const bit = 1 << tm.index;
+          if (st.mask & ~st.lockedMask & bit) replace(st.mask ^ bit, st.jp, st.js, 1);
+        }
+        if (legal && raw.length) candList.push({
+          spec: {
+            kind: 'craft_action', action: { kind: 'essence', id: abyss.id }, omenIds: [],
+            attemptCostEx: getMaterialPriceEx(abyss.id, prices, ctx), materialsPerAttempt: { [abyss.id]: 1 },
+            labelEn: 'Essence of the Abyss → Mark of the Abyssal Lord',
+            labelZh: '深渊精髓 → 深渊领主印记', labelZhTw: '深淵精髓 → 深淵領主印記',
+          }, expectedExtraCostEx: 0, transitions: mergeTransitions(raw),
+        });
+      }
+      for (const desOpt of normalOptions) {
         if (!cfg.allowHighEndOmens && (desOpt.bossOmenId || desOpt.useEchoes)) continue;
         const forcedSide = desOpt.sideOmenId === 'OmenofSinistralNecromancy' ? 'P'
           : desOpt.sideOmenId === 'OmenofDextralNecromancy' ? 'S' : undefined;
@@ -2796,10 +2967,11 @@ function solveMdpForStrategy(
               raw.push({ toIdx: next.idx, prob: prob * hit.prob });
             }
           }
-          if (result.miss) {
+          // A live workbench can carry a miss even if the current reveal is guaranteed.
+          if (result.miss || wipeMark) {
             const miss = findState(encodeStateKey('R', state.mask,
               state.jp + Number(side === 'P'), state.js + Number(side === 'S'), 1, state.crafted));
-            if (miss) raw.push({ toIdx: miss.idx, prob: prob * result.miss });
+            if (miss && result.miss) raw.push({ toIdx: miss.idx, prob: prob * result.miss });
           }
         }
         if (!anyMissingHit) continue;
@@ -3015,7 +3187,7 @@ function solveMdpForStrategy(
           // Skip pairing 140 Ex Whittling with 2 Ex normal Chaos when Greater Chaos is strictly better
           if (orbId === 'ChaosOrb' && (cm.whittling || cm.sideOmenId)) continue;
           const checkSides: Array<'P' | 'S'> = cm.side ? [cm.side] : ['P', 'S'];
-          const nonFracHitOnChecked = bundle.targets.filter(
+          let nonFracHitOnChecked = bundle.targets.filter(
             (x) =>
               checkSides.includes(x.target.side) &&
               (st.mask & (1 << x.index)) !== 0 &&
@@ -3032,29 +3204,23 @@ function solveMdpForStrategy(
             if (!cm.whittling) {
               pRemoveJunk = junkChecked / (junkChecked + nonFracHitOnChecked.length);
             } else {
-              const minHitLv = Math.max(
-                0,
-                Math.min(105, Math.min(...nonFracHitOnChecked.map((x) => x.minAcceptedLevel))),
-              );
-              // O(1) lookup of fraction of non-target pool with `lv < minHitLv`
-              let lowW = 0;
-              let totW = 0;
-              for (const sd of checkSides) {
-                const st0 = bundle.sideStats[sd][0];
-                totW += st0.nonTargetTotalWeight;
-                lowW += st0.lowWeightBelowLv[minHitLv]!;
-              }
-              const qLow = totW > 0 ? lowW / totW : 0.5;
-              pRemoveJunk = Math.max(
-                junkChecked / (junkChecked + nonFracHitOnChecked.length),
-                1 - Math.pow(1 - qLow, junkChecked),
-              );
+              const minHitLv = Math.min(...nonFracHitOnChecked.map(x => x.minAcceptedLevel));
+              const lowest = nonFracHitOnChecked.filter(x => x.minAcceptedLevel === minHitLv);
+              const p = junkTies(st, 'P', junkPCount, minHitLv);
+              const s = junkTies(st, 'S', junkSCount, minHitLv);
+              // Any lower junk wins. At equal level choose uniformly among tied victims.
+              let risk = 0;
+              p.forEach((pp, i) => s.forEach((ps, j) => {
+                risk += pp * ps * lowest.length / (lowest.length + i + j);
+              }));
+              pRemoveJunk = Math.max(0, 1 - risk);
+              if (pRemoveJunk <= junkChecked / (junkChecked + nonFracHitOnChecked.length)) continue;
+              nonFracHitOnChecked = lowest;
             }
           }
 
           // Whittling cannot improve a guaranteed junk removal.
-          if (cm.whittling && (!nonFracHitOnChecked.length ||
-              pRemoveJunk <= junkChecked / (junkChecked + nonFracHitOnChecked.length))) continue;
+          if (cm.whittling && !nonFracHitOnChecked.length) continue;
           const raw: MdpTransition[] = [];
           let chaosExtraFluxCost = 0;
           let chaosExtraFluxMats: Record<string, number> | undefined;
@@ -3152,6 +3318,38 @@ function solveMdpForStrategy(
     }
   }
 
+  // Keep the direct roll alongside the conversion so a costly rune can never
+  // force a more expensive route. Charge socket and rune only on sibling hits.
+  if (bundle.targets.some(tm => tm.aldur)) for (const actions of actionsByState) {
+    for (const action of actions.slice()) {
+      const branch = conversions.get(action.transitions);
+      if (!branch) continue;
+      const { target, prob } = branch;
+      const { rune, materials } = target.aldur!;
+      const hit = action.transitions.find(tr => states[tr.toIdx]!.complete);
+      if (!hit) continue;
+      const dest = states[hit.toIdx]!;
+      const miss = action.transitions.find(tr => {
+        const next = states[tr.toIdx]!;
+        return next.jp === dest.jp + Number(target.target.side === 'P') &&
+          next.js === dest.js + Number(target.target.side === 'S');
+      });
+      if (!miss || prob > miss.prob + 1e-9) continue;
+      const spec = action.spec;
+      actions.push({
+        spec: { ...spec,
+          labelEn: spec.labelEn + ' → ' + rune.en + ' on an equivalent elemental roll',
+          labelZh: spec.labelZh + ' → 命中同阶元素词缀后镶嵌' + rune.zh,
+          labelZhTw: spec.labelZhTw + ' → 命中同階元素詞綴後鑲嵌' + rune.zhTw,
+        },
+        transitions: mergeTransitions(action.transitions.map(tr => ({
+          toIdx: tr.toIdx, prob: tr.prob + (tr === hit ? prob : tr === miss ? -prob : 0),
+        }))),
+        expectedExtraCostEx: materialCost(materials, prices, ctx) * prob,
+        expectedExtraMaterials: Object.fromEntries(Object.keys(materials).map(id => [id, prob])),
+      });
+    }
+  }
   return evaluatePolicy(states, stateByKey, actionsByState, startState, goalMask);
 }
 
@@ -4063,12 +4261,13 @@ export function simulateCraftRouteTrials(
   ctx: CraftDataContext,
   opts: CraftMonteCarloOptions = {},
 ): CraftMonteCarloReport {
-  const mode = opts.mode ?? 'compressed';
+  // Two donor inventories cannot be represented by the single-item concrete sampler.
+  const mode = route.strategyId === 'recombinator' ? 'compressed' : opts.mode ?? 'compressed';
   const trials = Math.max(1, Math.min(10_000, Math.floor(opts.trials ?? (mode === 'concrete' ? 200 : 2000)) || 1));
   const cap = Number.isFinite(opts.maxStepsPerTrial)
     ? Math.max(1, Math.floor(opts.maxStepsPerTrial!)) : mode === 'concrete' ? 100 : Infinity;
   const rng = createSeededRng(opts.seed ?? 20260412);
-  const initialCost = route.strategyId === 'current_item_start' ? 0 :
+  const initialCost = route.strategyId === 'current_item_start' || route.strategyId === 'recombinator' ? 0 :
     getMaterialPriceEx(route.strategyId === 'pre_fractured' ? '__fractured_base__' : '__white_base__', prices, ctx);
   const sample = mode === 'concrete'
     ? concreteSampler(route, goal, initialCost, prices, ctx, rng, cap)
@@ -4121,6 +4320,120 @@ function reuseFracturedPhase(solved: ReturnType<typeof solveMdpForStrategy>, ind
   return evaluatePolicy(states, stateByKey, actions, stateByKey.get(start)!, solved.goalMask);
 }
 
+/**
+ * Stitch two independent donor policies into one renewal graph. A failed
+ * recombination restarts at the purchase of A, so costs, shopping quantities
+ * and sample quantiles all include both replacement donors and repeated Omens.
+ */
+function recombinationStrategy(bundle: GoalAnalysisBundle, goal: CraftRouteGoal, ctx: CraftDataContext, prices: CraftPriceTable) {
+  const { targets, refState } = bundle;
+  if (targets.length < 2 || goal.startingItem?.rarity === 'UNIQUE' ||
+      /Flask|Charm/.test(refState.itemClass) || bundle.breachPromotion ||
+      targets.some(t => t.upgradingForgemark || t.target.groups)) return;
+  const split = Math.ceil(targets.length / 2);
+  const makeDonor = (name: 'A' | 'B', part: AnalyzedTargetMeta[]) => {
+    const subGoal = { baseName: goal.baseName, itemLevel: goal.itemLevel, targets: part.map(t => t.target),
+      allowLegacyOmens: goal.allowLegacyOmens };
+    const item = createRouteBase(subGoal, ctx, 'RARE');
+    item.id = name;
+    const uids: string[] = [];
+    const reveal = part.some(t => !t.canRollNaturally && t.canRollDesecrated)
+      ? computePoolProbabilities(item, ctx, { pool: 'desecrated', ignoreSlotCapacity: true }) : undefined;
+    for (const t of part) {
+      // Price survival at the requested minimum tier, never at a fabricated weight.
+      const natural = t.naturalTiers[0].filter(x => x.rank <= t.target.maxTierRank).sort((a, b) => b.rank - a.rank)[0];
+      const essence = t.upgradeEssences[0] ?? t.swapEssences[0];
+      const group = (t.target.side === 'P' ? reveal?.prefixGroups : reveal?.suffixGroups)?.find(g => g.group === t.target.group);
+      const tier = group?.tiers.filter(x => x.mod.p === 'desecrated' && x.tierRank <= t.target.maxTierRank).at(-1);
+      const mod = natural?.mod ?? (essence && ctx.modById.get(essence.modId)) ?? t.alloyOptions[0]?.mod ?? tier?.mod;
+      if (!mod) return;
+      const aff = instantiateRolledMod(mod, t.target.side, () => 0.5, {
+        tierRank: natural?.rank ?? essence?.grantedTierRank ?? tier?.tierRank ?? 1, isDesecrated: mod.p === 'desecrated',
+        isCrafted: !natural && !t.upgradeEssences.length && (!!t.swapEssences.length || !!t.alloyOptions.length),
+        isFractured: essence?.essence.id === 'CurrencyCorruptedEssenceBreach' && !natural,
+      });
+      (t.target.side === 'P' ? item.prefixes : item.suffixes).push(aff);
+      uids.push(aff.uid);
+    }
+    return { item, uids, subGoal };
+  };
+  const a = makeDonor('A', targets.slice(0, split)), b = makeDonor('B', targets.slice(split));
+  if (!a || !b) return;
+  const input = { itemA: a.item, itemB: b.item, selectedAUids: a.uids, selectedBUids: b.uids, randomBase: true };
+  const preview = previewRecombine(input, ctx);
+  if (!preview.valid || !preview.successProbability) return;
+  // Independent donors must not both rely on permanent fractures.
+  const donorCtx = { ...ctx, meta: { ...ctx.meta, marks: [],
+    currencies: ctx.meta.currencies.filter(c => c.operation !== 'fracture') } };
+  const donors: ReturnType<typeof solveMdpForStrategy>[] = [];
+  for (const { subGoal } of [a, b]) {
+    const analysis = analyzeGoalPool(subGoal, prices, donorCtx);
+    if (!analysis.feasible) return;
+    const solved = solveMdpForStrategy(analysis, subGoal, prices, donorCtx,
+      { strategyId: 'optimal_mdp', fracturedTargetIdx: -1, allowHighEndOmens: true });
+    if (!solved.converged || solved.V[solved.startIdx]! >= 1e15) return;
+    donors.push(solved);
+  }
+  const baseCost = getMaterialPriceEx('__white_base__', prices, ctx);
+  const attempt = donors.reduce((cost, d) => cost + d.V[d.startIdx]!, 2 * baseCost);
+  const omen = ctx.meta.omens.find(o => o.luckyRecombine);
+  const luckyP = previewRecombine({ ...input, useLuckyOmen: true }, ctx).successProbability;
+  const lucky = omen && (attempt + getMaterialPriceEx(omen.id, prices, ctx)) / luckyP < attempt / preview.successProbability;
+  const probability = lucky ? luckyP : preview.successProbability;
+  const goalMask = (1 << targets.length) - 1;
+  const states: AbstractMdpState[] = [];
+  const actions: MdpCandidateAction[][] = [];
+  const node = (key: string, mask = 0, complete = false) => {
+    const idx = states.length;
+    states.push({ idx, key, mask, complete, rarity: complete ? 'R' : 'N', jp: 0, js: 0, des: 0, lockedMask: 0, crafted: 0 });
+    actions.push([]);
+    return idx;
+  };
+  const first = node('BUY_A'), second = node('BUY_B', (1 << split) - 1), combine = node('COMBINE', goalMask);
+  const done = node(encodeStateKey('R', goalMask, 0, 0, 0), goalMask, true);
+  const combineMaterials: Record<string, number> = lucky ? { OmenofRecombination: 1 } : {};
+  actions[combine]!.push({
+    spec: { kind: 'recombine', omenIds: Object.keys(combineMaterials), materialsPerAttempt: combineMaterials,
+      attemptCostEx: materialCost(combineMaterials, prices, ctx),
+      labelEn: lucky ? 'Omen of Recombination → Recombine A and B' : 'Recombine A and B',
+      labelZh: lucky ? '重组预兆 → 重组 A 和 B' : '重组 A 和 B',
+      labelZhTw: lucky ? '重組之兆 → 重組 A 和 B' : '重組 A 和 B' },
+    expectedExtraCostEx: 0, transitions: [{ toIdx: done, prob: probability }, { toIdx: first, prob: 1 - probability }],
+  });
+  donors.forEach((donor, i) => {
+    const id = i ? 'B' : 'A';
+    const map = new Map<number, number>();
+    const queue: number[] = [];
+    const destination = (old: number) => {
+      const st = donor.states[old]!;
+      if (st.complete) return i ? combine : second;
+      if (map.has(old)) return map.get(old)!;
+      const idx = node(st.key + ':' + id);
+      states[idx] = { ...st, idx, key: states[idx]!.key,
+        mask: i ? (st.mask << split) | ((1 << split) - 1) : st.mask };
+      queue.push(old);
+      map.set(old, idx);
+      return idx;
+    };
+    actions[i ? second : first]!.push({
+      spec: { kind: 'reset_base', omenIds: [], materialsPerAttempt: { __white_base__: 1 }, attemptCostEx: baseCost,
+        labelEn: i ? 'Save A and start donor B' : 'Start donor A',
+        labelZh: i ? '保存 A，开始制作底材 B' : '开始制作底材 A',
+        labelZhTw: i ? '儲存 A，開始製作基底 B' : '開始製作基底 A' },
+      expectedExtraCostEx: 0, transitions: [{ toIdx: destination(donor.startIdx), prob: 1 }],
+    });
+    for (const old of queue) {
+      const act = donor.bestActionByIdx[old]!;
+      if (!act) continue;
+      const spec = act.spec;
+      actions[map.get(old)!]!.push({ ...act, spec: { ...spec, labelEn: id + ' · ' + spec.labelEn,
+        labelZh: id + ' · ' + spec.labelZh, labelZhTw: id + ' · ' + spec.labelZhTw },
+        transitions: act.transitions.map(tr => ({ ...tr, toIdx: destination(tr.toIdx) })) });
+    }
+  });
+  return evaluatePolicy(states, new Map(states.map(st => [st.key, st])), actions, states[first]!, goalMask);
+}
+
 /* ========================= Top-Level Multi-Route Solver Entry ========================= */
 
 export function solveCraftingRoutes(
@@ -4162,7 +4475,7 @@ export function solveCraftingRoutes(
     },
   ): SolvedCraftRoute | null => {
     const rawExpected = solved.V[solved.startIdx]!;
-    if (!solved.converged || !Number.isFinite(rawExpected) || rawExpected >= 1e9) return null;
+    if (!solved.converged || !Number.isFinite(rawExpected) || rawExpected >= 1e15) return null;
     const expectedCostEx = baseStartupCost + rawExpected;
     const { steps, progressProbByKey } = buildGoldenPathSteps(solved, bundle);
     if (steps.length === 0 && !solved.states[solved.startIdx]?.complete) return null;
@@ -4281,7 +4594,7 @@ export function solveCraftingRoutes(
   let fracturedPolicy: ReturnType<typeof solveMdpForStrategy> | undefined;
   // Route 3: Pre-Fractured Base Route (locks the scarcest natural target affix)
   if (bundle.targets.length >= 2 && !bundle.targets.some((tm) => tm.upgradingForgemark)) {
-    const hardest = hardestNaturalTarget(bundle);
+    const hardest = fractureTarget(bundle, goal);
     if (hardest) {
       const fracSolved = fracturedPolicy = reuseFracturedPhase(optimalSolved, hardest.index) ?? solveMdpForStrategy(bundle, goal, prices, ctx, {
         strategyId: 'pre_fractured',
@@ -4331,7 +4644,7 @@ export function solveCraftingRoutes(
   if (item?.baseName === goal.baseName && item.prefixes.length + item.suffixes.length &&
       !item.destroyed && !item.sanctified && !item.corrupted) {
     const live = matchWorkbench(item, bundle.targets, optimalRoute?.policy.blockerGroups);
-    const primary = hardestNaturalTarget(bundle);
+    const primary = fractureTarget(bundle, goal);
     const lockedTarget = bundle.targets.find((tm) => tm.canRollNaturally && (live.locked & (1 << tm.index)));
     let solved = optimalSolved;
     let baseLock = 0;
@@ -4382,6 +4695,26 @@ export function solveCraftingRoutes(
         routes.push(current);
         if (optimalRoute) semiFinishedBreakEvenEx = Math.max(0, optimalRoute.expectedCostEx - current.expectedCostEx);
       }
+    }
+  }
+
+  const combined = recombinationStrategy(bundle, goal, ctx, prices);
+  if (combined) {
+    const comparison = buildRouteFromSolved('recombinator', combined, 0, '', {
+      titleEn: 'Two-donor Recombinator', titleZh: '双底材重组', titleZhTw: '雙基底重組',
+      subtitleEn: 'Craft each half separately. Estimated odds use the requested tiers. Failure consumes both items.',
+      subtitleZh: '分别制作两组词缀，按目标阶级估算成功率。失败时两件物品均会被摧毁。',
+      subtitleZhTw: '分別製作兩組詞綴，按目標階級估算成功率。失敗時兩件物品均會被摧毀。',
+    });
+    if (comparison) {
+      const last = comparison.steps.at(-1)!;
+      last.phaseEn = 'Recombination';
+      last.phaseZh = '重组';
+      last.phaseZhTw = '重組';
+      last.rationaleEn = comparison.subtitleEn;
+      last.rationaleZh = comparison.subtitleZh;
+      last.rationaleZhTw = comparison.subtitleZhTw;
+      routes.push(comparison);
     }
   }
 
@@ -4499,12 +4832,12 @@ function matchWorkbench(state: CraftingItemState, meta: readonly AnalyzedTargetM
   const desFlag = !desAff ? 0 : assigned.has(desAff) ? 2 : 1;
   const crafted = Math.min(getAffixCapacities(state).maxCrafted, allAffixes.filter((a) => a.isCrafted).length);
   const rarity = state.rarity === 'NORMAL' ? 'N' : state.rarity === 'MAGIC' ? 'M' : 'R';
-  const stateKey = (keys: ReadonlyMap<string, unknown>, baseLock: number, p = jp, s = js, des: 0 | 1 | 2 = desFlag) => {
+  const stateKey = (keys: ReadonlyMap<string, unknown>, baseLock: number, p = jp, s = js, des: 0 | 1 | 2 = desFlag, discovering = false) => {
     const block = des === 1 && desAff && blockers?.[desAff.side] === desAff.group ? ':b' + desAff.side : '';
     const phase = block + (locked === baseLock ? '' : `:f${locked}`);
     const reserved = mask | (pendingUpgrade?.bit ?? 0);
     const key = encodeStateKey(rarity, reserved, p, s, des, crafted) + phase;
-    return crafted && !keys.has(key) ? encodeStateKey(rarity, reserved, p, s, des) + phase : key;
+    return crafted && !discovering && !keys.has(key) ? encodeStateKey(rarity, reserved, p, s, des) + phase : key;
   };
   return { mask, locked, jp, js, desAff, allAffixes, matchedTargetIndices, missingTargetIndices,
     matchesAnyTarget, matchesTarget, stateKey, pendingUpgrade };
@@ -4638,8 +4971,23 @@ export function adviseLiveNextStep(
     };
   }
 
+  if (route.strategyId === 'recombinator') {
+    return {
+      goalCompleted: false, matchedTargetIndices, missingTargetIndices, expectedRemainingCostEx: route.expectedCostEx,
+      stepProgressProb: route.steps.at(-1)!.stepProgressProb, recommendedSpec: null,
+      headlineEn: 'Save both donors in the Recombinator', headlineZh: '在重组器中保存两件底材', headlineZhTw: '在重組器中儲存兩件基底',
+      detailEn: route.subtitleEn, detailZh: route.subtitleZh, detailZhTw: route.subtitleZhTw,
+    };
+  }
   const baseLock = route.policy.fracturedTargetIdx >= 0 ? 1 << route.policy.fracturedTargetIdx : 0;
-  const key = stateKey(route.policy.stateValueByKey, baseLock);
+  let key = stateKey(route.policy.stateValueByKey, baseLock);
+  const mark = allAffixes.find(a => a.isMarkOfAbyssalLord && !a.isFractured);
+  if (mark) {
+    const stripped = { ...state, prefixes: state.prefixes.filter(a => a !== mark), suffixes: state.suffixes.filter(a => a !== mark) };
+    const cleanKey = matchWorkbench(stripped, route.policy.targetMeta).stateKey(route.policy.stateValueByKey, baseLock);
+    const markedKey = cleanKey.replace(/(:f\d+)?$/, ':abyss' + mark.side + '$1');
+    if (route.policy.stateActionByKey.has(markedKey)) key = markedKey;
+  }
 
   // Handle pending Well of Souls Desecration Reveal / 3-Choice Picker immediately
   if (state.pendingDesecration) {
@@ -4805,6 +5153,34 @@ export function adviseLiveNextStep(
       headlineEn: 'Restart the bounded mark route', headlineZh: '重启铭刻路线', headlineZhTw: '重啟銘刻路線',
       detailEn: 'This route discards partial fractures after a miss.', detailZh: '此路线在未全中时放弃部分分裂结果。', detailZhTw: '此路線在未全中時放棄部分分裂結果。',
     };
+  }
+
+  if (missingTargetIndices.length === 1) {
+    const tm = route.policy.targetMeta[missingTargetIndices[0]!]!;
+    const shortcut = tm.aldur;
+    if (shortcut && allAffixes.some(a => shortcut.sourceIds.has(a.modId))) {
+      const { rune } = shortcut;
+      const socket = state.socketCount <= state.runes.length;
+      const probe = { ...state, socketCount: state.socketCount + Number(socket) };
+      const converted = convertElementalAffixesForAldurRune(probe, rune.en, _ctx, () => 0.5);
+      const cost = getMaterialPriceEx(rune.id, prices, _ctx) + (socket ? getMaterialPriceEx('ArtificersOrb', prices, _ctx) : 0);
+      const action: CraftActionPayload = socket ? { kind: 'currency', id: 'ArtificersOrb' } : { kind: 'socket_rune', runeName: rune.en };
+      if (matchWorkbench(converted, route.policy.targetMeta).mask === goalMask &&
+          cost <= (route.policy.stateValueByKey.get(key) ?? route.expectedCostEx) &&
+          validateCraftAction(state, action, [], _ctx).valid &&
+          validateCraftAction(probe, { kind: 'socket_rune', runeName: rune.en }, [], _ctx).valid) {
+        const id = socket ? 'ArtificersOrb' : rune.id;
+        const label = socket ? _ctx.meta.currencies.find(c => c.id === id)! : rune;
+        return {
+          goalCompleted: false, matchedTargetIndices, missingTargetIndices, expectedRemainingCostEx: cost, stepProgressProb: 1,
+          recommendedSpec: { kind: 'craft_action', action, omenIds: [], attemptCostEx: getMaterialPriceEx(id, prices, _ctx),
+            materialsPerAttempt: { [id]: 1 }, labelEn: label.en, labelZh: label.zh, labelZhTw: label.zhTw },
+          headlineEn: label.en, headlineZh: label.zh, headlineZhTw: label.zhTw,
+          detailEn: rune.en + ' converts this tier permanently.', detailZh: rune.zh + '可永久转换此阶词缀。',
+          detailZhTw: rune.zhTw + '可永久轉換此階詞綴。',
+        };
+      }
+    }
   }
 
   // Check if a single Resistance Flux can immediately complete a missing resistance target right now!

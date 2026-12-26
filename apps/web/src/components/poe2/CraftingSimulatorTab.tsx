@@ -59,7 +59,7 @@ import {
   createRouteBase,
   createUniqueCraftingItem,
   createFormulaStarterItem,
-  createHinekoraRng,
+  executeHinekoraOutcome,
   executeRecombine,
   exportCraftingItemToCore,
   getActiveItemTags,
@@ -1604,9 +1604,8 @@ export function CraftingSimulatorTab() {
 
   const handleExecuteHinekora = useCallback(
     (outcome: HinekoraPreviewOutcome, seed: number) => {
-      if (!ctx || !craftState) return;
-      const rng = createHinekoraRng(seed, outcome.actionId);
-      const res = applyCraftAction(craftState, outcome.actionPayload, activeOmenIds, ctx, rng);
+      if (!ctx || !craftState || !outcome.valid) return;
+      const res = executeHinekoraOutcome(craftState, ctx, outcome, seed, activeOmenIds);
       if (!res.ok) {
         const msg = locale === 'en' ? res.logEn : locale === 'zh-TW' ? res.logZhTw : res.logZh;
         setStatusBanner({ ok: false, text: msg });
@@ -1624,7 +1623,7 @@ export function CraftingSimulatorTab() {
   );
 
   const handleLoadRecombinedItem = useCallback(
-    (nextItem: CraftingItemState) => {
+    (nextItem: CraftingItemState, consumed?: Record<string, number>) => {
       setGuidedSession(null);
       setSelectedBaseName(nextItem.baseName);
       setItemLevelInput(nextItem.itemLevel);
@@ -1641,7 +1640,7 @@ export function CraftingSimulatorTab() {
         en: 'Loaded Recombined Item onto workbench',
         zh: '已将重组产物载入工作台',
         zhTw: '已將重組產物載入工作台',
-      });
+      }, consumed);
     },
     [locale, commitNextState],
   );
@@ -3127,7 +3126,18 @@ export function CraftingSimulatorTab() {
               onExecuteHinekora={handleExecuteHinekora}
               onPreviewHinekora={(seed) => previewHinekoraOutcomes(craftState, ctx, seed, activeOmenIds)}
               onPreviewRecombine={(input: RecombineInput) => previewRecombine(input, ctx)}
-              onExecuteRecombine={(input: RecombineInput) => executeRecombine(input, ctx, Math.random)}
+              onToggleLuckyOmen={() => setActiveOmenIds(ids => toggleActiveOmen(ids, 'OmenofRecombination', ctx))}
+              onExecuteRecombine={(input: RecombineInput) => {
+                const result = executeRecombine(input, ctx, Math.random);
+                if (result.consumedMaterials?.OmenofRecombination)
+                  setActiveOmenIds(ids => ids.filter(id => id !== 'OmenofRecombination'));
+                if (result.ok && !result.succeeded) {
+                  const lost = craftState.id === input.itemA.id || craftState.id === input.itemB.id;
+                  commitNextState(lost ? { ...craftState, destroyed: true } : craftState,
+                    { en: result.logEn, zh: result.logZh, zhTw: result.logZhTw }, result.consumedMaterials);
+                }
+                return result;
+              }}
               onLoadRecombinedItem={handleLoadRecombinedItem}
             />
           </div>

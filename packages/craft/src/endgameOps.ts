@@ -10,6 +10,7 @@ import {
 } from './poolResolver.js';
 import { instantiateRolledMod, stripPoe2Markup } from './rolls.js';
 import { augmentCapacity, convertsSockets, normalizeCraftSockets, withoutCraftRune } from './poe2/uniqueCraft.js';
+import { cultivationPlan } from './poe2/cultivation.js';
 import { createSeededRng } from './types.js';
 import type {
   CraftActionPayload,
@@ -439,6 +440,7 @@ function previewRisk(
   state: CraftingItemState, actionId: HinekoraPreviewActionId, result: CraftExecutionResult,
 ): HinekoraPreviewOutcome['risk'] {
   const { nextState: next, removedAffixes, addedAffixes } = result;
+  if (actionId === 'vaal_cultivate' || actionId === 'sanctify') return 'high';
   const valuable = (a: CraftedAffixInstance) => a.tierRank != null ? a.tierRank <= 2 : a.level >= 75;
   const lost = removedAffixes.some(valuable);
   const corruptionGain = next.quality > state.quality || next.corruptedImplicits?.length || next.socketCount > state.socketCount || addedAffixes.length;
@@ -447,6 +449,7 @@ function previewRisk(
   const added = addedAffixes[0];
   if (!next.corrupted && removed && added && removed.group === added.group && added.level > removed.level) return 'safe';
   if (lost) return 'high';
+  if (actionId === 'double_corrupt') return 'high';
   if (next.corrupted) return 'medium';
   if (next.quality > state.quality || (!removedAffixes.length && addedAffixes.length)) return 'safe';
   if (actionId === 'fracture' && allAffixes(next).some((a) => a.isFractured && valuable(a))) return 'safe';
@@ -458,9 +461,14 @@ export function previewHinekoraOutcomes(
 ): HinekoraPreviewOutcome[] {
   return (Object.keys(LOCK_ACTIONS) as HinekoraPreviewActionId[]).map((actionId): HinekoraPreviewOutcome => {
     const id = LOCK_ACTIONS[actionId];
-    const actionPayload: CraftActionPayload = actionId === 'vaal_infuser' ? { kind: 'vaal_infuser' } : { kind: 'currency', id };
+    const actionPayload: CraftActionPayload = actionId === 'vaal_infuser' || actionId === 'double_corrupt' || actionId === 'sanctify'
+      ? { kind: actionId } : { kind: 'currency', id };
     const label = actionId === 'vaal_infuser'
       ? { en: 'Vaal Infuser', zh: '瓦尔助能装置', zhTw: '瓦爾助能裝置' }
+      : actionId === 'double_corrupt'
+      ? { en: "Twice Corrupt · Architect's Orb", zh: '双倍腐化 · 建筑师宝珠', zhTw: '雙倍腐化 · 建築師寶珠' }
+      : actionId === 'sanctify'
+      ? { en: 'Divine Orb + Omen of Sanctification', zh: '神圣石 + 神圣预兆', zhTw: '神聖石 + 聖化之兆' }
       : ctx.meta.currencies.find((c) => c.id === id);
     const base = {
       actionId, actionPayload, labelEn: label?.en ?? 'Unavailable currency',
@@ -472,6 +480,11 @@ export function previewHinekoraOutcomes(
       ...base, valid: false, risk: 'medium', summaryEn: validation.reasonEn!,
       summaryZh: validation.reasonZh!, summaryZhTw: validation.reasonZhTw!,
     };
+    // The currency can also replace an unrelated Unique. Only preview actual cultivation.
+    if (actionId === 'vaal_cultivate' && !cultivationPlan(item, ctx).entry?.cultivated) return {
+      ...base, valid: false, risk: 'high', summaryEn: 'Requires a Corrupted Vaal Unique eligible for cultivation.',
+      summaryZh: '需要可培育的已腐化瓦尔传奇物品。', summaryZhTw: '需要可栽培的已腐化瓦爾傳奇物品。',
+    };
     const result = applyCraftAction(item, actionPayload, activeOmenIds, ctx, createHinekoraRng(seed, actionId));
     // The normal engine allocates transient UIDs from a process-wide counter.
     // Keep inherited UIDs intact and give new rolls reproducible preview identities.
@@ -482,6 +495,25 @@ export function previewHinekoraOutcomes(
       summaryZhTw: stripPoe2Markup(result.logZhTw),
     };
   });
+}
+
+/** Replay the locked substream and charge a Lock only when the craft actually executes. */
+export function executeHinekoraOutcome(
+  state: CraftingItemState, ctx: CraftDataContext, outcome: HinekoraPreviewOutcome,
+  seed: number, activeOmenIds: readonly string[] = [],
+): CraftExecutionResult {
+  if (!outcome.valid || (outcome.actionId === 'vaal_cultivate' && !cultivationPlan(state, ctx).entry?.cultivated)) {
+    const logEn = 'This locked outcome is unavailable.';
+    const logZh = '此发辫预览结果不可用。';
+    const logZhTw = '此髮辮預覽結果無法使用。';
+    return { ok: false, nextState: state, remainingOmenIds: [...activeOmenIds], consumedMaterials: {},
+      addedAffixes: [], removedAffixes: [], logEn, logZh, logZhTw,
+      validation: { valid: false, reasonCode: 'invalid_lock', consumedOmenIds: [],
+        reasonEn: logEn, reasonZh: logZh, reasonZhTw: logZhTw } };
+  }
+  const result = applyCraftAction(state, outcome.actionPayload, activeOmenIds, ctx, createHinekoraRng(seed, outcome.actionId));
+  if (result.ok) result.consumedMaterials.HinekorasLock = 1;
+  return result;
 }
 
 function selectedAffixes(item: CraftingItemState, uids: string[]): CraftedAffixInstance[] {
@@ -498,8 +530,10 @@ function survivalFactor(aff: CraftedAffixInstance, base: CraftingItemState, ctx:
   const normal = ctx.meta.defaultNormalWeight;
   const weight = mod ? resolveCalibratedWeight(mod, aff.tierRank ?? 1, ctx, resolveRecombBaseCategory(base, ctx)).weight : normal;
   const relativeWeight = Math.max(0, weight) / Math.max(1, normal);
-  const factor = 0.85 - 0.44 * aff.level / 82 + 0.16 * relativeWeight / (1 + relativeWeight);
-  return Math.max(0.01, Math.min(0.99, factor));
+  // Smooth estimate, not a client weight. Mod level dominates donor item level.
+  const factor = 0.85 - 0.40 * aff.level / 82 - 0.05 * base.itemLevel / 82
+    + 0.16 * relativeWeight / (1 + relativeWeight);
+  return Math.max(0.011, Math.min(0.989, factor));
 }
 
 function recombinePlan(input: RecombineInput, ctx: CraftDataContext) {
@@ -517,7 +551,7 @@ function recombinePlan(input: RecombineInput, ctx: CraftDataContext) {
     expectedCostNoteZhTw: '成功率為估算值，每次嘗試消耗兩件物品。',
   };
   const invalid = (reasonEn: string, reasonZh: string, reasonZhTw: string) =>
-    ({ preview: { ...preview, reasonEn, reasonZh, reasonZhTw }, base, selected });
+    ({ preview: { ...preview, reasonEn, reasonZh, reasonZhTw }, selected });
   if (itemA.rarity === 'UNIQUE' || itemB.rarity === 'UNIQUE')
     return invalid('Unique items cannot be recombined.', '传奇装备无法重组。', '傳奇裝備無法重組。');
   if (itemA === itemB || (itemA.id && itemA.id === itemB.id))
@@ -533,15 +567,22 @@ function recombinePlan(input: RecombineInput, ctx: CraftDataContext) {
     return invalid('Selected modifiers share a family.', '所选词缀属于同一词缀组。', '所選詞綴屬於同一詞綴組。');
   if (selected.filter((a) => a.isFractured).length > 1)
     return invalid('Only one fractured modifier can be selected.', '只能选择一个分裂词缀。', '只能選擇一個分裂詞綴。');
-  const caps = getAffixCapacities({ ...base, rarity: 'RARE' });
-  if (prefixCount > caps.maxPrefixes || suffixCount > caps.maxSuffixes)
-    return invalid('Too many prefixes or suffixes for this base.', '前缀或后缀超出底材上限。', '前綴或後綴超出基底上限。');
-  if (selected.filter((a) => a.isCrafted).length > caps.maxCrafted)
-    return invalid('Too many crafted modifiers.', '工艺词缀超出上限。', '工藝詞綴超出上限。');
+  for (const candidate of input.randomBase ? [itemA, itemB] : [base]) {
+    const caps = getAffixCapacities({ ...candidate, rarity: 'RARE' });
+    if (prefixCount > caps.maxPrefixes || suffixCount > caps.maxSuffixes)
+      return invalid('Too many prefixes or suffixes for this base.', '前缀或后缀超出底材上限。', '前綴或後綴超出基底上限。');
+    if (selected.filter((a) => a.isCrafted).length > caps.maxCrafted)
+      return invalid('Too many crafted modifiers.', '工艺词缀超出上限。', '工藝詞綴超出上限。');
+  }
 
+  // Survival is determined by each donor before selecting the output base.
+  const p = fromA.reduce((prob, aff) => prob * survivalFactor(aff, itemA, ctx), 1)
+    * fromB.reduce((prob, aff) => prob * survivalFactor(aff, itemB, ctx), 1);
   preview.valid = true;
-  preview.successProbability = selected.reduce((p, aff) => p * survivalFactor(aff, base, ctx), 1);
-  return { preview, base, selected };
+  preview.baseSuccessProbability = p;
+  preview.luckyApplied = !!input.useLuckyOmen;
+  preview.successProbability = input.useLuckyOmen ? 1 - (1 - p) ** 2 : p;
+  return { preview, selected };
 }
 
 export function previewRecombine(input: RecombineInput, ctx: CraftDataContext): RecombinePreview {
@@ -549,14 +590,17 @@ export function previewRecombine(input: RecombineInput, ctx: CraftDataContext): 
 }
 
 export function executeRecombine(input: RecombineInput, ctx: CraftDataContext, rng: CraftRng): RecombineExecutionResult {
-  const { preview, base, selected } = recombinePlan(input, ctx);
+  const { preview, selected } = recombinePlan(input, ctx);
   const { successProbability } = preview;
   if (!preview.valid) return {
     ok: false, succeeded: false, successProbability,
     logEn: preview.reasonEn!, logZh: preview.reasonZh!, logZhTw: preview.reasonZhTw!,
   };
+  const chosenBase = input.randomBase ? (rng() < 0.5 ? 'A' : 'B') : input.chosenBase ?? 'A';
+  const base = chosenBase === 'A' ? input.itemA : input.itemB;
+  const consumedMaterials: Record<string, number> = preview.luckyApplied ? { OmenofRecombination: 1 } : {};
   if (rng() >= successProbability) return {
-    ok: true, succeeded: false, successProbability,
+    ok: true, succeeded: false, successProbability, chosenBase, consumedMaterials,
     logEn: 'Recombination failed — both items were destroyed!',
     logZh: '重组失败，两件物品均已摧毁！', logZhTw: '重組失敗，兩件物品均已摧毀！',
   };
@@ -579,7 +623,7 @@ export function executeRecombine(input: RecombineInput, ctx: CraftDataContext, r
     (aff.side === 'P' ? resultItem.prefixes : resultItem.suffixes).push(aff);
   }
   return {
-    ok: true, succeeded: true, successProbability, resultItem,
+    ok: true, succeeded: true, successProbability, resultItem, chosenBase, consumedMaterials,
     logEn: 'Recombination succeeded. All selected modifiers were retained.',
     logZh: '重组成功，已保留所有选中的词缀。', logZhTw: '重組成功，已保留所有選中的詞綴。',
   };

@@ -1,4 +1,4 @@
-import { evaluateModSpawnTag, modBelongsToPool, type CompactUniqueEntry, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
+import { getUniquesForGame, evaluateModSpawnTag, modBelongsToPool, type CompactUniqueEntry, type CompactEssenceEntry, type CompactItemModEntry, type CraftMarkDef, type CraftOmenDef } from '@webpob/data';
 import { createUniqueCraftingItem } from './itemBridge.js';
 import { applyCultivation, cultivationBaseline, cultivationPlan, isCultivatedLine, variantForMutation } from './poe2/cultivation.js';
 import { artificerLimit, augmentCapacity, normalizeCraftSockets, rerollUnique, scaleUnique, standardSocketMax } from './poe2/uniqueCraft.js';
@@ -662,20 +662,20 @@ function revealReport(state: CraftingItemState, ctx: CraftDataContext) {
   const report = computePoolProbabilities({ ...state, pendingDesecration: undefined }, ctx, {
     pool: 'desecrated', allowedSides: [pending.side], minLevel: pending.minLevel,
     requiredDesecrationTag: pending.desecrationTag });
-  if (pending.upgradedFromMark) {
-    const retained = [...report.prefixGroups, ...report.suffixGroups].flatMap((group) => {
-      const levels = [...new Set(group.tiers.map((t) => t.mod.lv))].sort((a, b) => b - a);
-      const cutoff = levels[Math.ceil(levels.length / 2) - 1] ?? 0;
-      return group.tiers.filter((t) => t.mod.lv >= cutoff);
-    });
-    return buildPoolReport(report.pool, retained);
-  }
-  return report;
+  return pending.upgradedFromMark ? upgradedAbyssReport(report) : report;
 }
 
-/**
- * Validates whether a `CraftActionPayload` can be legally executed on `state` given `activeOmenIds`.
- */
+/** Mark of the Abyssal Lord retains the upper half of distinct eligible levels per family. */
+export function upgradedAbyssReport(report: ReturnType<typeof computePoolProbabilities>) {
+  const retained = [...report.prefixGroups, ...report.suffixGroups].flatMap((group) => {
+    const levels = [...new Set(group.tiers.map((t) => t.mod.lv))].sort((a, b) => b - a);
+    const cutoff = levels[Math.ceil(levels.length / 2) - 1] ?? 0;
+    return group.tiers.filter((t) => t.mod.lv >= cutoff);
+  });
+  return buildPoolReport(report.pool, retained);
+}
+
+/** Validate a craft and the active Omens before consuming materials. */
 export function validateCraftAction(
   state: CraftingItemState,
   action: CraftActionPayload,
@@ -700,6 +700,12 @@ export function validateCraftAction(
     }
   }
   return result;
+}
+
+function chanceUniques(state: CraftingItemState, ctx: CraftDataContext) {
+  return (ctx.uniques ?? getUniquesForGame('poe2')).filter(u => u.b === state.baseName &&
+    !('bossOnly' in u && u.bossOnly) && !('quest' in u && u.quest) && !('questOnly' in u && u.questOnly) &&
+    !('chanceable' in u && u.chanceable === false));
 }
 
 function validateCraftActionCore(
@@ -990,6 +996,11 @@ function validateCraftActionCore(
   if (state.itemLevel < cur.minLevel) return failValidation('ilvl_too_low', 'Item level is below the currency minimum.', '物品等级低于通货要求。', '物品等級低於通貨要求。');
 
   switch (cur.operation) {
+    case 'chance':
+      if (state.rarity !== 'NORMAL') return failValidation('normal_only',
+        'Requires a Normal item.', '需要普通物品。', '需要普通物品。');
+      return chanceUniques(state, ctx).length ? valid : failValidation('no_unique',
+        'No eligible Unique on this base.', '此底材没有可获得的传奇物品。', '此基底沒有可取得的傳奇物品。');
     case 'transmute': {
       if (state.rarity !== 'NORMAL') {
         return failValidation('normal_only', 'Can only be used on Normal items.', '只能用于普通（白装）物品。', '只能用於普通（白裝）物品。');
@@ -1652,6 +1663,22 @@ export function applyCraftAction(
   consumedMaterials[cur.id] = 1;
 
   switch (cur.operation) {
+    case 'chance': {
+      if (rng() >= 0.25) {
+        next.destroyed = true;
+        return result('Orb of Chance destroyed the item (simulated 25% success rate).',
+          '机会石摧毁了物品（模拟成功率 25%）。', '機會石摧毀了物品（模擬成功率 25%）。');
+      }
+      const choices = chanceUniques(state, ctx);
+      const unique = createUniqueCraftingItem(choices[Math.floor(rng() * choices.length)]!, ctx,
+        { itemLevel: state.itemLevel, slotType: state.slotType });
+      unique.uniqueExplicits = unique.uniqueExplicits?.map(line => rerollUnique(line, rng));
+      unique.uniqueImplicits = unique.uniqueImplicits?.map(line => rerollUnique(line, rng));
+      return { ...result('Upgraded to a Unique item (simulated 25% success rate).',
+        '升级为传奇物品（模拟成功率 25%）。', '升級為傳奇物品（模擬成功率 25%）。'),
+        nextState: { ...unique, id: state.id, quality: state.quality, socketCount: state.socketCount,
+          runes: next.runes, lockedRunes: state.lockedRunes?.slice() } };
+    }
     case 'transmute': {
       next.rarity = 'MAGIC';
       const report = computePoolProbabilities(next, ctx, { minLevel: cur.minLevel });
