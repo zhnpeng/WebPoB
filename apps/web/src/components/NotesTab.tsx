@@ -276,12 +276,12 @@ export function NotesTab() {
       onChange={(e) => setBuildMeta({ notes: e.target.value })}
       placeholder={t(locale, 'notes.placeholder')}
       spellCheck={false}
-      className="pob-input pob-notes-editor flex-1 w-full rounded-xl resize-none min-h-[260px]"
+      className="pob-input pob-notes-editor flex-1 w-full rounded-xl resize-none min-h-0 text-[13.5px]! md:text-[14px]! leading-[1.8]!"
     />
   );
 
   const preview = (
-    <div className="pob-notes-preview flex-1 w-full p-4 overflow-y-auto min-h-[260px]">
+    <div className="pob-notes-preview flex-1 w-full min-w-0 p-4 overflow-y-auto min-h-0 [overflow-wrap:anywhere]! break-words">
       {build.notes.trim().length > 0 ? (
         <NotesPreview text={build.notes} />
       ) : (
@@ -299,7 +299,7 @@ export function NotesTab() {
 
   return (
     <div className="h-full flex flex-col p-5 gap-3 max-w-6xl">
-      <div className="flex items-center justify-between flex-wrap gap-2">
+      <div className="flex items-center justify-between flex-wrap gap-2 shrink-0">
         <h2 style={{ fontFamily: 'var(--font-display)' }} className="text-lg font-semibold text-[var(--lit)]">
           {t(locale, 'notes.title')}
         </h2>
@@ -323,7 +323,7 @@ export function NotesTab() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
         <button
           type="button"
           onClick={insertBuildSummary}
@@ -362,21 +362,15 @@ export function NotesTab() {
       </div>
 
       <div className="flex-1 flex gap-3 min-h-0">
-        {mode === 'edit' && (
-          <div className="flex-1 flex flex-col min-h-0">{editor}</div>
+        {mode !== 'preview' && (
+          <div className="flex-1 flex flex-col min-h-0 min-w-0">{editor}</div>
         )}
-        {mode === 'preview' && (
-          <div className="flex-1 flex flex-col min-h-0">{preview}</div>
-        )}
-        {mode === 'split' && (
-          <>
-            <div className="flex-1 flex flex-col min-h-0">{editor}</div>
-            <div className="flex-1 flex flex-col min-h-0">{preview}</div>
-          </>
+        {mode !== 'edit' && (
+          <div className="flex-1 flex flex-col min-h-0 min-w-0">{preview}</div>
         )}
       </div>
 
-      <div className="text-[10px] text-zinc-500 flex items-center gap-1.5 flex-wrap">
+      <div className="text-[10px] text-zinc-500 flex items-center gap-1.5 flex-wrap shrink-0">
         <ScrollText className="w-3 h-3" />
         {uiText(
           locale,

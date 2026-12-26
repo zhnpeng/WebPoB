@@ -99,6 +99,7 @@ export function ImportExportTab() {
   const [copiedLink, setCopiedLink] = useState(false);
   const [message, setMessage] = useState<{
     ok: boolean;
+    invalidInput?: boolean;
     text: string;
     plannerSummary?: { name: string; diagnostics: Poe2BuildPlannerImportDiagnosticsLike };
   } | null>(null);
@@ -267,6 +268,7 @@ export function ImportExportTab() {
   const handleImport = async (overrideRaw?: string, inheritedOp?: ImportOpGuard) => {
     const raw = normalizeBuildImportInput(overrideRaw ?? importInput);
     if (!raw) {
+      setMessage({ ok: false, invalidInput: true, text: t(locale, 'import.pasteCodePlaceholder') });
       if (inheritedOp && mountedRef.current && activeImportOpRef.current === inheritedOp.opId) {
         activeImportOpRef.current = null;
         setLoading(false);
@@ -303,7 +305,7 @@ export function ImportExportTab() {
         );
         if (outcome === 'cancelled') return;
         if (outcome === 'rejected') {
-          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
+          setMessage({ ok: false, invalidInput: false, text: formatImportReplaceRejectedMessage(locale) });
           return;
         }
         setImportNotice({ skippedGems: diagnostics.skippedGems, planner: true });
@@ -335,7 +337,7 @@ export function ImportExportTab() {
         );
         if (outcome === 'cancelled') return;
         if (outcome === 'rejected') {
-          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
+          setMessage({ ok: false, invalidInput: false, text: formatImportReplaceRejectedMessage(locale) });
           return;
         }
         setImportNotice({ skippedGems, planner: false });
@@ -363,7 +365,7 @@ export function ImportExportTab() {
         );
         if (outcome === 'cancelled') return;
         if (outcome === 'rejected') {
-          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
+          setMessage({ ok: false, invalidInput: false, text: formatImportReplaceRejectedMessage(locale) });
           return;
         }
         setMessage({
@@ -383,6 +385,7 @@ export function ImportExportTab() {
       if (ninjaChar) {
         setMessage({
           ok: false,
+          invalidInput: true,
           text: uiText(
             locale,
             `检测到 poe.ninja 角色详情页链接（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）。poe.ninja 受 Cloudflare 人机校验防护，无法直接抓取网页；请在浏览器中打开该页面，点击「Copy PoB code」复制 PoB 分享码后直接粘贴导入。`,
@@ -413,7 +416,7 @@ export function ImportExportTab() {
       );
       if (outcome === 'cancelled') return;
       if (outcome === 'rejected') {
-        setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
+        setMessage({ ok: false, invalidInput: false, text: formatImportReplaceRejectedMessage(locale) });
         return;
       }
       setMessage({ ok: true, text: `${t(locale, 'import.success')} (${imported.name})` });
@@ -422,6 +425,7 @@ export function ImportExportTab() {
       if (isCancelled()) return;
       setMessage({
         ok: false,
+        invalidInput: true,
         text: `${t(locale, 'import.error')} ${formatRemoteImportError(err, locale)}`,
       });
     } finally {
@@ -453,6 +457,7 @@ export function ImportExportTab() {
       setLoading(false);
       setMessage({
         ok: false,
+        invalidInput: !importInput.trim(),
         text: uiText(locale, '无法读取剪贴板，请手动粘贴后导入。', 'Clipboard access blocked. Paste the text manually, then import.', '無法讀取剪貼簿，請手動貼上後匯入。'),
       });
       return;
@@ -463,6 +468,7 @@ export function ImportExportTab() {
       setLoading(false);
       setMessage({
         ok: false,
+        invalidInput: !importInput.trim(),
         text: uiText(locale, '剪贴板为空，请先复制分享码或链接。', 'Clipboard is empty. Copy a share code or link first.', '剪貼簿是空的，請先複製分享碼或連結。'),
       });
       return;
@@ -590,15 +596,15 @@ export function ImportExportTab() {
             <Download className="w-4 h-4 text-[var(--pob-gold)] shrink-0" />
             {uiText(locale, '导入 PoB 分享码 / poe.ninja / 链接', 'Import PoB Code / poe.ninja / Link', '匯入 PoB 分享碼 / poe.ninja / 連結')}
           </h3>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-200">
+          <span className="text-[11px] text-[var(--muted)]">
             {uiText(locale, '支持', 'Supports', '支援')} PoE 1 / PoE 2 · PoB XML · .build
           </span>
         </div>
-        <div data-testid="poe-ninja-import-guide" className="rounded-md border border-sky-500/25 bg-sky-950/20 px-3 py-2 text-[11px] text-sky-100/90">
-          <h4 className="font-semibold text-sky-200">
+        <div data-testid="poe-ninja-import-guide" className="border-l-2 border-[#6d5b41] pl-3 py-0.5 text-xs leading-relaxed text-[#adb7c9]">
+          <h4 className="font-semibold text-[#e2e5ed]">
             {uiText(locale, '从 poe.ninja 导入 BD', 'Import a build from poe.ninja', '從 poe.ninja 匯入 BD')}
           </h4>
-          <ol className="mt-1 list-decimal ps-4 space-y-0.5 marker:text-sky-300">
+          <ol className="mt-1 list-decimal ps-4 space-y-0.5 marker:text-[#cfb083]">
             <li>{uiText(
               locale,
               '打开 poe.ninja（PoE 2 / PoE 1）任意角色 BD 页面。',
@@ -607,7 +613,7 @@ export function ImportExportTab() {
             )}</li>
             <li>
               {uiText(locale, '点击页面中的「', 'Click ', '點擊頁面中的「')}
-              <strong className="text-sky-200">Copy PoB code</strong>
+              <strong className="text-[#e2e5ed]">Copy PoB code</strong>
               {uiText(
                 locale,
                 '」按钮，或复制 poe.ninja/poe2/pob/...、pobb.in/... 链接。',
@@ -628,7 +634,7 @@ export function ImportExportTab() {
           ref={importTextareaRef}
           data-testid="main-build-import-input"
           aria-labelledby="build-import-title"
-          aria-invalid={message ? !message.ok : undefined}
+          aria-invalid={message && !message.ok && message.invalidInput !== false ? true : undefined}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           spellCheck={false}
           disabled={loading}

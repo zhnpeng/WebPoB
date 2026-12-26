@@ -799,6 +799,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
   const [baseDropdownOpen, setBaseDropdownOpen] = useState(false);
   const [baseHighlightIdx, setBaseHighlightIdx] = useState(0);
   const baseComboboxRef = useRef<HTMLDivElement | null>(null);
+  const baseListRef = useRef<HTMLDivElement | null>(null);
   const baseSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedBaseName, setSelectedBaseName] = useState<string>('Attuned Wand');
   const [itemLevelInput, setItemLevelInput] = useState<number>(82);
@@ -2151,8 +2152,8 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
         <CraftDisclaimer locale={locale} />
 
         {/* Slot + Base + ItemLevel Controls */}
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)_auto] gap-1.5 items-center">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] xl:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)_auto] gap-1.5 items-center">
+          <div className="flex items-center gap-1.5 min-w-0 sm:col-span-2 xl:col-auto">
             <label className="text-[11px] text-zinc-400 shrink-0">
               {uiText(locale, '目标槽位', 'Slot', '目標欄位')}
             </label>
@@ -2273,14 +2274,16 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                     value={baseSearch}
                     onChange={(e) => setBaseSearch(e.target.value)}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       if (e.key === 'Escape') {
                         setBaseDropdownOpen(false);
-                      } else if (e.key === 'ArrowDown') {
+                      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                         e.preventDefault();
-                        setBaseHighlightIdx((idx) => Math.min(Math.max(0, filteredBases.length - 1), idx + 1));
-                      } else if (e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        setBaseHighlightIdx((idx) => Math.max(0, idx - 1));
+                        if (!filteredBases.length) return;
+                        const delta = e.key === 'ArrowDown' ? 1 : -1;
+                        const next = Math.max(0, Math.min(filteredBases.length - 1, baseHighlightIdx + delta));
+                        setBaseHighlightIdx(next);
+                        baseListRef.current?.children[next]?.scrollIntoView({ block: 'nearest' });
                       } else if (e.key === 'Enter' && filteredBases[baseHighlightIdx]) {
                         e.preventDefault();
                         const option = filteredBases[baseHighlightIdx]!;
@@ -2312,7 +2315,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                       : uiText(locale, `当前分类 ${filteredBases.length} 件底材（输入关键词可跨分类搜全部）`, `${filteredBases.length} bases in category (type to search all)`, `目前分類 ${filteredBases.length} 件基底（輸入關鍵字可跨分類搜全部）`)}
                   </span>
                 </div>
-                <div className="max-h-64 overflow-y-auto py-1">
+                <div ref={baseListRef} className="max-h-64 overflow-y-auto py-1">
                   {filteredBases.length === 0 ? (
                     <div className="px-3 py-2 text-center text-xs text-zinc-500">
                       {uiText(locale, '未找到匹配的底材', 'No matching base items', '未找到符合的基底')}
@@ -2327,7 +2330,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                           key={item.enName + idx}
                           type="button"
                           data-testid={`craft-base-option-${item.enName}`}
-                          onMouseEnter={() => setBaseHighlightIdx(idx)}
+                          onMouseMove={() => setBaseHighlightIdx(idx)}
                           onClick={() => handleSelectBaseFromCombobox(item.enName, unique)}
                           className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition ${
                             highlighted

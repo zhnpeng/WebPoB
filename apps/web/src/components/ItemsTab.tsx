@@ -2691,14 +2691,14 @@ export function ItemsTab() {
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setPasteText(EXAMPLE_ZH_ITEM)}
+                onClick={() => { setPasteText(EXAMPLE_ZH_ITEM); setStatusMsg(null); }}
                 className="px-2 py-1 rounded text-[11px] bg-[#1a1f2e] hover:bg-[#232a3e] text-amber-200 border border-[#2c3348] cursor-pointer"
               >
                 {t(locale, 'items.loadExampleZh')}
               </button>
               <button
                 type="button"
-                onClick={() => setPasteText(EXAMPLE_EN_ITEM)}
+                onClick={() => { setPasteText(EXAMPLE_EN_ITEM); setStatusMsg(null); }}
                 className="px-2 py-1 rounded text-[11px] bg-[#1a1f2e] hover:bg-[#232a3e] text-sky-200 border border-[#2c3348] cursor-pointer"
               >
                 {t(locale, 'items.loadExampleEn')}

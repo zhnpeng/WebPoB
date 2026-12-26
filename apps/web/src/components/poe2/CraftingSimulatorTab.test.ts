@@ -423,6 +423,32 @@ describe('PoE 2 workbench branches and pinned rolls', () => {
   });
 });
 
+describe('crafting base picker', () => {
+  const source = readFileSync(new URL('./CraftingSimulatorTab.tsx', import.meta.url), 'utf8');
+  const search = source.slice(source.indexOf('data-testid="craft-base-search-input"'), source.indexOf('placeholder={uniqueMode'));
+
+  it('ignores IME candidate keys before handling Escape, arrows or Enter', () => {
+    expect(search).toMatch(/onKeyDown=\{\(e\) => \{\s*if \(e\.nativeEvent\.isComposing \|\| e\.keyCode === 229\) return;/);
+  });
+
+  it('scrolls the highlighted option in the base list only during arrow navigation', () => {
+    expect(source).toContain('ref={baseListRef} className="max-h-64 overflow-y-auto');
+    const arrows = search.slice(search.indexOf("e.key === 'ArrowDown'"), search.indexOf("e.key === 'Enter'"));
+    expect(arrows).toContain("e.key === 'ArrowUp'");
+    expect(arrows).toContain('setBaseHighlightIdx(next)');
+    expect(arrows).toContain("baseListRef.current?.children[next]?.scrollIntoView({ block: 'nearest' })");
+    expect(source).toContain('onMouseMove={() => setBaseHighlightIdx(idx)}');
+  });
+
+  it('gives the slot selector a full row until the three-column xl breakpoint', () => {
+    const slotBar = source.slice(source.indexOf('Slot + Base + ItemLevel Controls'), source.indexOf('data-testid="craft-slot-select"'));
+    expect(slotBar).toContain('sm:grid-cols-[minmax(0,1fr)_auto]');
+    expect(slotBar).toContain('sm:col-span-2 xl:col-auto');
+    expect(slotBar).toContain('xl:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)_auto]');
+    expect(slotBar).not.toContain('lg:grid-cols-');
+  });
+});
+
 describe('compact crafting workbench', () => {
   it('keeps the full disclaimer behind a visible localized summary', () => {
     const html = renderToStaticMarkup(createElement(CraftDisclaimer, { locale: 'zh-CN' }));
