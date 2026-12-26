@@ -1074,4 +1074,46 @@ describe('Round 3 Codec Full-Chain XML, Tag Provenance & Catalyst Round-Trip Mat
       bucket: 'implicit', eldritch: 'eater', eldritchTier: 2, eldritchModId: 'AuraEffectEldritchImplicit2',
     });
   });
+
+  it('normalizes EN, zh-CN, and zh-TW Eldritch item headers without leaking fake explicit prefixes across round-trips', () => {
+    for (const header of ['Eater of Worlds Item', '灭界物品', '滅界物品'] as const) {
+      const paste = [
+        'Rarity: RARE',
+        'Test Eater Vest',
+        'Vaal Regalia',
+        'Item Level: 86',
+        'Implicits: 1',
+        '+10% to all Elemental Resistances',
+        '+91 to maximum Energy Shield',
+        header,
+      ].join('\n');
+      const parsed = parseItemText(paste, 'eater-header', 'poe1', { preserveCraftTags: true })!;
+      expect(parsed.eaterOfWorlds, header).toBe(true);
+      expect(parsed.explicits, header).toEqual(['+91 to maximum Energy Shield']);
+      const serialized = formatItemToPobText(parsed, 'poe1');
+      expect(serialized, header).toContain('Eater of Worlds Item');
+      const reparsed = parseItemText(serialized, 'eater-reparsed', 'poe1', { preserveCraftTags: true })!;
+      expect(reparsed.eaterOfWorlds, header).toBe(true);
+      expect(reparsed.explicits, header).toEqual(['+91 to maximum Energy Shield']);
+    }
+    for (const header of ['Searing Exarch Item', '炙阳物品', '炽阳物品', '熾陽物品'] as const) {
+      const paste = [
+        'Rarity: RARE',
+        'Test Exarch Vest',
+        'Vaal Regalia',
+        'Item Level: 86',
+        'Implicits: 1',
+        '+1% to maximum Lightning Resistance',
+        header,
+      ].join('\n');
+      const parsed = parseItemText(paste, 'exarch-header', 'poe1', { preserveCraftTags: true })!;
+      expect(parsed.searingExarch, header).toBe(true);
+      expect(parsed.explicits, header).toEqual([]);
+      const serialized = formatItemToPobText(parsed, 'poe1');
+      expect(serialized, header).toContain('Searing Exarch Item');
+      const reparsed = parseItemText(serialized, 'exarch-reparsed', 'poe1', { preserveCraftTags: true })!;
+      expect(reparsed.searingExarch, header).toBe(true);
+      expect(reparsed.explicits, header).toEqual([]);
+    }
+  });
 });

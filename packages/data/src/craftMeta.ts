@@ -195,8 +195,7 @@ export interface CraftMetaPayload {
   verisiumTransforms?: Record<string, string[]>;
 }
 
-export const OFFICIAL_CRAFT_META_FILES: Record<GameId, string> = {
-  poe1: 'poe1-craft-meta.json',
+export const OFFICIAL_CRAFT_META_FILES: Partial<Record<GameId, string>> = {
   poe2: 'poe2-craft-meta.json',
 };
 

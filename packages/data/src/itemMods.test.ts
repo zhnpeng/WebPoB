@@ -368,25 +368,52 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     expect(getCraftMetaForGame()).toBe(meta);
   });
 
-  it('isolates PoE 1 and PoE 2 crafting datasets per game and validates shipped PoE 1 GGG-weight contracts', () => {
+  it('isolates PoE 1 and PoE 2 crafting datasets per game in memory', () => {
     const poe2Payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
     registerItemMods(poe2Payload);
     expect(getItemModsForGame('poe1')).toEqual([]);
     expect(getEssencesForGame('poe1')).toEqual([]);
     expect(getCraftMetaForGame('poe1')).toBeNull();
 
-    const poe1Mods = readData<CompactItemModsPayload>('poe1-item-mods.json');
-    const poe1Meta = readData<CraftMetaPayload>('poe1-craft-meta.json');
-    expect(poe1Mods.game).toBe('poe1');
-    expect(poe1Mods.mods.length).toBe(11641);
-    expect(poe1Mods.essences.length).toBe(105);
-    expect(poe1Meta.game).toBe('poe1');
-    expect(poe1Meta.currencies.length).toBeGreaterThanOrEqual(14);
-    expect(registerItemMods(poe1Mods)).toBe(11641);
-    expect(registerCraftMeta(poe1Meta)).toBe(poe1Meta);
-    expect(getItemModsForGame('poe1')).toHaveLength(11641);
-    expect(getEssencesForGame('poe1')).toHaveLength(105);
-    expect(getCraftMetaForGame('poe1')).toBe(poe1Meta);
+    const syntheticPoe1Mods: CompactItemModsPayload = {
+      game: 'poe1',
+      schemaVersion: 1,
+      source: 'test',
+      generatedAt: '2026-12-26T00:00:00.000Z',
+      counts: { item: 1 },
+      mods: [
+        {
+          id: 'IncreasedLife1',
+          p: 'item',
+          t: 'P',
+          g: 'IncreasedLife',
+          lv: 1,
+          s: ['+(10-19) to maximum Life'],
+          sz: ['+(10-19) 最大生命'],
+          tags: ['life'],
+          w: { default: 1000 },
+        },
+      ],
+      essences: [],
+    };
+    const syntheticPoe1Meta: CraftMetaPayload = {
+      game: 'poe1',
+      schemaVersion: 1,
+      patchTarget: '3_30',
+      source: 'test',
+      generatedAt: '2026-12-26T00:00:00.000Z',
+      defaultNormalWeight: 1000,
+      familyWeights: {},
+      currencies: [],
+      omens: [],
+      bones: [],
+      catalysts: [],
+      fluxes: [],
+    };
+    expect(registerItemMods(syntheticPoe1Mods)).toBe(1);
+    expect(registerCraftMeta(syntheticPoe1Meta)).toBe(syntheticPoe1Meta);
+    expect(getItemModsForGame('poe1')).toHaveLength(1);
+    expect(getCraftMetaForGame('poe1')).toBe(syntheticPoe1Meta);
     // PoE 2 registry remains unaffected by PoE 1 registration.
     expect(getItemModsForGame('poe2')).toHaveLength(poe2Payload.mods.length);
   });

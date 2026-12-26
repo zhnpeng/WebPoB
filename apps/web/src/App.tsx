@@ -68,9 +68,6 @@ const LabsModal = lazyWithRetry(() => import('./components/LabsModal').then(m =>
 const SkillsTab = lazyWithRetry(() => import('./components/SkillsTab').then((m) => ({ default: m.SkillsTab })));
 const AlliesTab = lazyWithRetry(() => import('./components/AlliesTab').then((m) => ({ default: m.AlliesTab })));
 const ItemsTab = lazyWithRetry(() => import('./components/ItemsTab').then((m) => ({ default: m.ItemsTab })));
-const Poe1CraftingSimulatorTab = lazyWithRetry(() =>
-  import('./components/poe1/Poe1CraftingSimulatorTab').then((m) => ({ default: m.Poe1CraftingSimulatorTab })),
-);
 const CraftingSimulatorTab = lazyWithRetry(() =>
   import('./components/poe2/CraftingSimulatorTab').then((m) => ({ default: m.CraftingSimulatorTab })),
 );
@@ -229,7 +226,7 @@ export async function reviewCraftShare(isCurrent: () => boolean, onInvalid: (mes
 type CraftOffer = NonNullable<Awaited<ReturnType<typeof reviewCraftShare>>>;
 
 export function App() {
-  const { locale, activeTab, setActiveTab, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSavedId, lastManualSavedBuild, savedBuildCount, openBuildLibraryModal, lastManualSaveError, clearManualSaveError, recoverableDraft, acceptRecoverableDraft, dismissRecoverableDraft, undo, redo } =
+  const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSavedId, lastManualSavedBuild, savedBuildCount, openBuildLibraryModal, lastManualSaveError, clearManualSaveError, recoverableDraft, acceptRecoverableDraft, dismissRecoverableDraft, undo, redo } =
     useWebPobStore();
   const showAlliesTab = useMemo(() => hasAlliesWorkspace(build, calc), [build, calc]);
   const visibleNavTabs = useMemo(() => {
@@ -241,10 +238,12 @@ export function App() {
       tabs.push({ id: 'allies' as ActiveTab, labelKey: 'nav.allies' as MessageKey, icon: Users });
     }
     tabs.push(NAV_TABS[2]!);
-    tabs.push({ id: 'craft', labelKey: 'nav.craft', icon: Hammer });
+    if (build.game === 'poe2') {
+      tabs.push({ id: 'craft' as ActiveTab, labelKey: 'nav.craft' as MessageKey, icon: Hammer });
+    }
     tabs.push(...NAV_TABS.slice(3));
     return tabs;
-  }, [showAlliesTab]);
+  }, [build.game, showAlliesTab]);
   const isTreeFocusActive = activeTab === 'tree' && treeFocusMode;
   // Resolve localStorage inside the helper's try/catch: its getter can throw too.
   const [desktopStatsCollapsed, setDesktopStatsCollapsed] = useState<boolean>(() => readDesktopStatsCollapsed());
@@ -1212,7 +1211,52 @@ export function App() {
                   {activeTab === 'allies' && <AlliesTab />}
                   {activeTab === 'items' && <ItemsTab />}
                   {activeTab === 'craft' && (
-                    build.game === 'poe1' ? <Poe1CraftingSimulatorTab /> : <CraftingSimulatorTab acceptedShare={acceptedShare} onShareLoaded={() => setAcceptedShare(null)} />
+                    build.game === 'poe2' ? (
+                      <CraftingSimulatorTab acceptedShare={acceptedShare} onShareLoaded={() => setAcceptedShare(null)} />
+                    ) : (
+                      <div className="h-full w-full flex items-center justify-center p-4">
+                        <div className="pob-panel rounded-lg border border-amber-500/35 max-w-md w-full p-5 space-y-3 text-center">
+                          <div className="flex items-center justify-center gap-2 text-amber-200 font-bold text-sm">
+                            <Hammer className="w-4 h-4 text-amber-400 shrink-0" />
+                            <span>
+                              {uiText(
+                                locale,
+                                '模拟做装台仅支持《流放之路 2》',
+                                'Crafting Simulator is PoE 2 Only',
+                                '模擬做裝台僅支援《流亡黯道 2》',
+                              )}
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-400 leading-relaxed">
+                            {uiText(
+                              locale,
+                              '当前构筑为《流放之路 1》。您可以切换到《流放之路 2》体验通货与预兆模拟做装台，或返回装备页使用 PoE 1 稀有制作台。',
+                              'Your active build is for Path of Exile 1. Switch to Path of Exile 2 to use the Currency & Omen Crafting Simulator, or return to Items for the PoE 1 Rare Crafting Bench.',
+                              '目前流派為《流亡黯道 1》。您可以切換到《流亡黯道 2》體驗通貨與預兆模擬做裝台，或返回裝備頁使用 PoE 1 稀有製作台。',
+                            )}
+                          </p>
+                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                switchGame('poe2');
+                                setActiveTab('craft');
+                              }}
+                              className="px-3 py-1.5 rounded text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 cursor-pointer"
+                            >
+                              {uiText(locale, '切换到 PoE 2 做装', 'Switch to PoE 2', '切換到 PoE 2 做裝')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('items')}
+                              className="px-3 py-1.5 rounded text-xs bg-[#171c29] hover:bg-[#1f263a] border border-[#2a3147] text-zinc-200 cursor-pointer"
+                            >
+                              {uiText(locale, '返回装备页', 'Back to Items', '返回裝備頁')}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )
                   )}
                   {activeTab === 'calcs' && <CalcsTab />}
                   {activeTab === 'config' && <ConfigTab />}

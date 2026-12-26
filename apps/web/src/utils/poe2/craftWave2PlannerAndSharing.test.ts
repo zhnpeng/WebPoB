@@ -249,3 +249,22 @@ it('aborts suggestions between batches', async () => {
     'dps', abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
   expect(worker).toHaveBeenCalledOnce();
 });
+
+it('keeps Crafting Simulator PoE 2-only by ignoring PoE 1 openCraftingBench and redirecting activeTab away from craft on PoE 1 transitions', async () => {
+  const previous = useWebPobStore.getState();
+  try {
+    const poe1Build = getSampleBuild('poe1');
+    useWebPobStore.setState({ build: poe1Build, activeTab: 'items', craftHandoff: null });
+    useWebPobStore.getState().openCraftingBench('Ring 1', null);
+    expect(useWebPobStore.getState().activeTab).toBe('items');
+    expect(useWebPobStore.getState().craftHandoff).toBeNull();
+
+    const poe2Build = getSampleBuild('poe2');
+    useWebPobStore.setState({ build: poe2Build, activeTab: 'craft', craftHandoff: null });
+    await useWebPobStore.getState().replaceBuild(poe1Build, { skipBeforeReplaceBackup: true });
+    expect(useWebPobStore.getState().build.game).toBe('poe1');
+    expect(useWebPobStore.getState().activeTab).toBe('items');
+  } finally {
+    useWebPobStore.setState(previous, true);
+  }
+});

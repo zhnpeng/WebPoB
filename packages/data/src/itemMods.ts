@@ -82,8 +82,7 @@ export interface CompactItemModsPayload {
   essences: CompactEssenceEntry[];
 }
 
-export const OFFICIAL_ITEM_MODS_FILES: Record<GameId, string> = {
-  poe1: 'poe1-item-mods.json',
+export const OFFICIAL_ITEM_MODS_FILES: Partial<Record<GameId, string>> = {
   poe2: 'poe2-item-mods.json',
 };
 
