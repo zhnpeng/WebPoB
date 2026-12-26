@@ -22,6 +22,11 @@ export function applyMarkUpgradeFilterToReport(report: PoolProbabilityReport, up
   return buildPoolReport(report.pool, retained);
 }
 
+export interface CraftPoolPreviewOptions {
+  rarityOverride?: 'MAGIC' | 'RARE';
+  operation?: string;
+}
+
 export function resolveCraftPoolPreview(
   craftState: CraftingItemState,
   activeOmenIds: readonly string[],
@@ -29,12 +34,16 @@ export function resolveCraftPoolPreview(
   poolViewMode: 'normal' | 'desecrated' | 'bloodforged' | 'alloy',
   poolSideFilter: 'ALL' | 'P' | 'S',
   poolMinLevel: number,
+  previewOptions?: CraftPoolPreviewOptions,
 ) {
   const pending = poolViewMode === 'desecrated' ? craftState.pendingDesecration : undefined;
-  // Normal items can still browse the Rare pool. Only free the current reveal's reserved slot.
+  const effectiveRarity = previewOptions?.rarityOverride
+    ?? (craftState.rarity === 'NORMAL' ? 'RARE' : craftState.rarity);
+  // Normal items can still browse the Rare pool; Regal hover previews the Rare pool on Magic items.
   const previewState: CraftingItemState = {
     ...craftState,
-    rarity: craftState.rarity === 'NORMAL' ? 'RARE' : craftState.rarity,
+    rarity: effectiveRarity,
+    ...(previewOptions?.operation === 'alchemy' ? { prefixes: [], suffixes: [] } : {}),
     pendingDesecration: pending ? undefined : craftState.pendingDesecration,
   };
   const query: PoolQueryOptions = {
@@ -48,30 +57,35 @@ export function resolveCraftPoolPreview(
     query.allowedSides = [pending.side];
     query.minLevel = Math.max(poolMinLevel, pending.minLevel);
   } else {
+    const op = previewOptions?.operation;
+    const isRegal = op === 'regal';
+    const isExaltScope = poolViewMode === 'normal' && (!op || op === 'exalt');
     if (poolViewMode === 'desecrated') {
       query.requiredDesecrationTag = ctx.meta.omens.find(o => activeOmenIds.includes(o.id) && o.desecrationTag)?.desecrationTag;
     }
     if (poolSideFilter === 'ALL') {
-      if (
-        (poolViewMode === 'normal' && activeOmenIds.includes('OmenofSinistralExaltation')) ||
-        (poolViewMode === 'desecrated' && activeOmenIds.includes('OmenofSinistralNecromancy'))
-      ) {
-        query.allowedSides = ['P'];
-      } else if (
-        (poolViewMode === 'normal' && activeOmenIds.includes('OmenofDextralExaltation')) ||
-        (poolViewMode === 'desecrated' && activeOmenIds.includes('OmenofDextralNecromancy'))
-      ) {
-        query.allowedSides = ['S'];
+      if (poolViewMode === 'normal' && isRegal) {
+        if (activeOmenIds.includes('OmenofSinistralCoronation')) query.allowedSides = ['P'];
+        else if (activeOmenIds.includes('OmenofDextralCoronation')) query.allowedSides = ['S'];
+      } else if (isExaltScope) {
+        if (activeOmenIds.includes('OmenofSinistralExaltation')) query.allowedSides = ['P'];
+        else if (activeOmenIds.includes('OmenofDextralExaltation')) query.allowedSides = ['S'];
+      } else if (poolViewMode === 'desecrated') {
+        if (activeOmenIds.includes('OmenofSinistralNecromancy')) query.allowedSides = ['P'];
+        else if (activeOmenIds.includes('OmenofDextralNecromancy')) query.allowedSides = ['S'];
       }
     }
-    if (activeOmenIds.includes('OmenofCatalysingExaltation') && craftState.catalystQuality > 0) {
+    if (isExaltScope && activeOmenIds.includes('OmenofCatalysingExaltation') && craftState.catalystQuality > 0) {
       const catalyst = ctx.meta.catalysts.find(c => c.id === craftState.catalystId);
       if (catalyst) {
         query.catalystMatchTags = catalyst.matchTags;
         query.catalystMultiplier = 1 + craftState.catalystQuality * 0.1;
       }
     }
-    if (activeOmenIds.includes('OmenofHomogenisingExaltation') || activeOmenIds.includes('OmenofHomogenisingCoronation')) {
+    if (
+      (poolViewMode === 'normal' && isRegal && activeOmenIds.includes('OmenofHomogenisingCoronation')) ||
+      (isExaltScope && activeOmenIds.includes('OmenofHomogenisingExaltation'))
+    ) {
       query.homogenisingTags = getExistingModCategoryTags(craftState);
     }
     query.ignoreSlotCapacity = previewState.prefixes.length >= 3 && previewState.suffixes.length >= 3;

@@ -211,9 +211,12 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     expect(get('ConquerorsBowPoisonOnHit1').s.join(' ')).toContain('Always Poison');
   });
 
-  it('ships 18 Conqueror marks, 26 catalysts, 29 official Omens, Vaal and quality currencies', () => {
+  it('ships 18 Conqueror marks, 26 catalysts, 30 official Omens, Vaal, Chance and quality currencies', () => {
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
-    expect(meta.currencies).toHaveLength(27);
+    expect(meta.currencies).toHaveLength(28);
+    expect(meta.currencies.find(c => c.id === 'OrbofChance')).toMatchObject({
+      operation: 'chance', en: 'Orb of Chance',
+    });
     expect(meta.currencies.find(c => c.id === 'ArchitectsOrb')).toMatchObject({
       operation: 'vaal', en: "Architect's Orb", zh: '建筑师宝珠', zhTw: '建築師寶珠',
       descEn: expect.stringContaining('Twice Corrupted'),
@@ -226,7 +229,10 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     const refined = meta.catalysts.filter(c => c.targetCategory === 'jewel');
     expect(refined).toHaveLength(13);
     expect(refined.every(c => c.id.startsWith('CurrencyJewelQuality') && c.zh.startsWith('精炼'))).toBe(true);
-    expect(meta.omens).toHaveLength(29);
+    expect(meta.omens).toHaveLength(30);
+    expect(meta.omens.find(o => o.id === 'OmenofRecombination')).toMatchObject({
+      operation: 'recombine', luckyRecombine: true,
+    });
     expect(meta.omens.every(omen => omen.zh.endsWith('预兆'))).toBe(true);
     expect(meta.omens.find(o => o.id === 'OmenofSanctification')).toMatchObject({ operation: 'divine', sanctify: true, zh: '神圣预兆' });
     expect(meta.omens.find(o => o.id === 'OmenofPutrefaction')).toMatchObject({ operation: 'desecrate', putrefyCorrupt: true, zh: '腐烂预兆' });
@@ -348,6 +354,9 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
     expect(meta.patchTarget).toBe('1.0.1');
     expect(Object.keys(meta.modWeights ?? {})).toHaveLength(1322);
+    expect(Object.keys(meta.inferredModWeights ?? {})).toHaveLength(57);
+    expect(meta.nonChanceableUniques?.length).toBeGreaterThanOrEqual(50);
+    expect(meta.nonChanceableUniques).toContain('Against the Darkness');
     expect(meta.modWeights?.AddedColdDamage1).toBe(500);
     expect(Object.values(meta.modWeights ?? {}).some(weight => typeof weight === 'object')).toBe(true);
     expect(Object.keys(meta.familyWeights)).toHaveLength(62);
@@ -359,13 +368,27 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     expect(getCraftMetaForGame()).toBe(meta);
   });
 
-  it('keeps PoE 2 crafting datasets out of PoE 1 calls', async () => {
-    registerItemMods(readData<CompactItemModsPayload>('poe2-item-mods.json'));
+  it('isolates PoE 1 and PoE 2 crafting datasets per game and validates shipped PoE 1 GGG-weight contracts', () => {
+    const poe2Payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
+    registerItemMods(poe2Payload);
     expect(getItemModsForGame('poe1')).toEqual([]);
     expect(getEssencesForGame('poe1')).toEqual([]);
     expect(getCraftMetaForGame('poe1')).toBeNull();
-    expect(await loadOfficialItemMods('poe1')).toBe(0);
-    expect(await loadOfficialCraftMeta('poe1')).toBeNull();
+
+    const poe1Mods = readData<CompactItemModsPayload>('poe1-item-mods.json');
+    const poe1Meta = readData<CraftMetaPayload>('poe1-craft-meta.json');
+    expect(poe1Mods.game).toBe('poe1');
+    expect(poe1Mods.mods.length).toBe(11641);
+    expect(poe1Mods.essences.length).toBe(105);
+    expect(poe1Meta.game).toBe('poe1');
+    expect(poe1Meta.currencies.length).toBeGreaterThanOrEqual(14);
+    expect(registerItemMods(poe1Mods)).toBe(11641);
+    expect(registerCraftMeta(poe1Meta)).toBe(poe1Meta);
+    expect(getItemModsForGame('poe1')).toHaveLength(11641);
+    expect(getEssencesForGame('poe1')).toHaveLength(105);
+    expect(getCraftMetaForGame('poe1')).toBe(poe1Meta);
+    // PoE 2 registry remains unaffected by PoE 1 registration.
+    expect(getItemModsForGame('poe2')).toHaveLength(poe2Payload.mods.length);
   });
   it('ships current PoE 2 equipment mod pools and localized essences', () => {
     const payload = JSON.parse(

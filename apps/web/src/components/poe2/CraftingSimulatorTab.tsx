@@ -5,33 +5,24 @@ import {
   BookOpen,
   Check,
   ChevronDown,
-  ChevronRight,
-  ClipboardPaste,
   Compass,
-  Copy,
   Eye,
   Flame,
-  FolderOpen,
   Save,
-  Hammer,
-  Info,
   Loader2,
   Lock,
-  Plus,
-  Redo2,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
   Trash2,
-  Undo2,
   Unlock,
   X,
   Zap,
 } from 'lucide-react';
 import {
-  getWeaponSetForSlot, getWeaponSlotsForSet, hasThirdWeaponSetState, isOffHandWeaponSlot, isShieldItemType,
+  getWeaponSetForSlot, getWeaponSlotsForSet, isSlotActiveForWeaponSet, hasThirdWeaponSetState, isOffHandWeaponSlot, isShieldItemType,
   POE2_WEAPON_SET_3_SLOTS, type Build, type CalcOutput, type EquipmentSlotId, type Item, type Locale,
 } from '@webpob/core';
 import {
@@ -56,6 +47,7 @@ import {
   type CompactItemModEntry,
 } from '@webpob/data';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
+import { normalizeStatLineToEn } from '@webpob/i18n';
 import { POE2_CHARM_BASE_BUFFS, POE2_RECOVERY_FLASK_BASES } from '@webpob/calc';
 import { resolveItemEffectiveStats, type ResolvedItemStats } from '@webpob/calc/localItem';
 import {
@@ -64,9 +56,10 @@ import {
   buildCraftDataContext,
   computePoolProbabilities,
   createBlankCraftingItem,
+  createRouteBase,
   createUniqueCraftingItem,
   createFormulaStarterItem,
-  createHinekoraRng,
+  executeHinekoraOutcome,
   executeRecombine,
   exportCraftingItemToCore,
   getActiveItemTags,
@@ -92,6 +85,7 @@ import {
   type CraftingItemState,
   type CraftRouteGoal,
   type HinekoraPreviewOutcome,
+  type PoolProbabilityReport,
   type RecombineInput,
   type SolvedCraftRoute,
 } from '@webpob/craft';
@@ -105,10 +99,10 @@ import {
 } from '../../utils/anointPlanner';
 import {
   formatCraftText,
+  computeCraftConsumptionSummary,
   alloyCurrencyName,
   craftingCurrencies,
   cultivationWarning,
-  essencePoolPreview,
   formatMarkKindLabel,
   getAffixStateBadges,
   getItemStateBadges,
@@ -127,26 +121,43 @@ import {
   searchCraftBases,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
-import {
-  classifyDesecrationChoiceOrigin,
-  classifyDesecrationGroupOrigin,
-  getDesecrationOriginLabel,
-  getDesecrationPoolBannerText,
-  resolveCraftPoolPreview,
-  type DesecrationModOrigin,
-} from '../../utils/poe2/desecrationUiHelpers';
+import { classifyDesecrationChoiceOrigin } from '../../utils/poe2/desecrationUiHelpers';
 import { ItemIcon } from '../ItemIcon';
 import { CraftingEndgameToolsPanel, type CraftAnointOption } from './CraftingEndgameToolsPanel';
+import {
+  buildCraftComparisonBuild,
+  computeSingleAddStepCostEx,
+  computeSingleAddStepPoolReport,
+  computeSingleStepExpectedValue,
+  listAllocatedPoe2JewelSockets,
+} from '../../utils/poe2/craftBuildEval';
+import { canSocketPoe2JewelInNode } from '../../utils/poe2/poe2JewelSockets';
+import {
+  computeHoveredAffixHighlights,
+  computePinnedTargetHitOdds,
+  type AffixHoverHighlight,
+} from '../../utils/poe2/craftActionHighlight';
 import { CraftingFormulaBookModal } from './CraftingFormulaBookModal';
 import { CraftingReferenceModal } from './CraftingReferenceModal';
 import {
-  clearCraftWorkbenchDraft, createCraftPlanId, listSavedCraftPlans, readCraftWorkbenchDraft,
-  saveCraftPlanRecord, subscribeCraftPlansChanged, writeCraftWorkbenchDraft, CRAFT_DRAFT_MAX_LOGS,
+  craftCodeFromLocation, decodeCraftPlanShareCode, stripCraftCodeFromUrl, clearCraftWorkbenchDraft, createCraftPlanId,
+  listSavedCraftPlans, readCraftWorkbenchDraft, loadSavedCraftPricesFromStorage, subscribeCraftPricesChanged,
+  saveCraftPlanRecord, subscribeCraftPlansChanged, writeCraftWorkbenchDraft, CRAFT_DRAFT_MAX_HISTORY, CRAFT_DRAFT_MAX_LOGS,
   type CraftWorkbenchDraftSnapshot, type PersistedGuidedSessionRef, type SavedCraftPlanRecord,
 } from '../../storage/craftStorage';
 import { CraftingRoutePlannerModal, loadSavedCraftPrices, summarizeCraftRoute } from './CraftingRoutePlannerModal';
 import { localizedUniqueLine } from '../../utils/poe2/uniqueWorkbench';
 import { CraftMaterialIcon } from './CraftMaterialIcon';
+import { CraftWorkbenchHeader } from './CraftWorkbenchHeader';
+import { CraftAutoRollBar } from './CraftAutoRollBar';
+import { CraftMobileStickyBar } from './CraftMobileStickyBar';
+import { CraftCheckpointsBar, cloneWorkbenchSnapshot, type WorkbenchSnapshot } from './CraftCheckpointsBar';
+import {
+  CraftModPoolPanel, craftPreviewBuild, DesecrationOriginBadge, formatModTemplateLines, sameTarget,
+  type PinnedTarget, type PoolBuildDeltaSnapshot,
+} from './CraftModPoolPanel';
+
+export { craftCodeFromLocation, craftPreviewBuild, formatModTemplateLines };
 
 const CRAFTABLE_SLOTS: EquipmentSlotId[] = [
   'Weapon 1',
@@ -186,8 +197,84 @@ interface CraftLogEntry {
   zhTw: string;
 }
 
+const resistanceLabels = {
+  fire: ['火焰抗性', 'Fire Resistance', '火焰抗性'],
+  cold: ['冰霜抗性', 'Cold Resistance', '冰冷抗性'],
+  lightning: ['闪电抗性', 'Lightning Resistance', '閃電抗性'],
+  chaos: ['混沌抗性', 'Chaos Resistance', '混沌抗性'],
+} satisfies Record<string, [string, string, string]>;
+
+const attributeLabels = {
+  str: ['力量', 'STR', '力量'],
+  dex: ['敏捷', 'DEX', '敏捷'],
+  int: ['智慧', 'INT', '智慧'],
+} satisfies Record<string, [string, string, string]>;
+
+type CraftResistances = Pick<CalcOutput['defence'], `${keyof typeof resistanceLabels}${'Resist' | 'MaxResist'}`>;
+
+export function craftResistanceDeltas(before: CraftResistances, after: CraftResistances) {
+  return (['fire', 'cold', 'lightning', 'chaos'] as const).map(type => {
+    const value = after[`${type}Resist`];
+    const cap = after[`${type}MaxResist`];
+    return { type, value, cap, delta: value - before[`${type}Resist`], uncapped: value < cap };
+  });
+}
+
+export function craftAttributeShortfalls(
+  build: Pick<Build, 'equipped' | 'items' | 'activeWeaponSet'>,
+  defence: Pick<CalcOutput['defence'], 'str' | 'dex' | 'int' | 'attrReqStr' | 'attrReqDex' | 'attrReqInt'>,
+  bases: CraftDataContext['bases'],
+) {
+  const attributes = ['str', 'dex', 'int'] as const;
+  if (defence.attrReqStr !== undefined || defence.attrReqDex !== undefined || defence.attrReqInt !== undefined) {
+    const required = {
+      str: defence.attrReqStr ?? 0,
+      dex: defence.attrReqDex ?? 0,
+      int: defence.attrReqInt ?? 0,
+    };
+    return attributes.flatMap(attr => required[attr] > defence[attr]
+      ? [{ attr, deficit: required[attr] - defence[attr] }] : []);
+  }
+  // Fallback when calc-resolved attribute requirements are unavailable (e.g. lightweight unit fixtures).
+  const required = { str: 0, dex: 0, int: 0 };
+  for (const [slot, id] of Object.entries(build.equipped)) {
+    if (!id || !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, 'poe2')) continue;
+    const item = build.items[id];
+    const base = item && bases[item.baseName];
+    if (!item || !base) continue;
+    const lines = [...item.implicits, ...item.explicits].map(raw =>
+      normalizeStatLineToEn(raw.replace(/^(\{[^}]+\})+/g, '').trim()));
+    if (lines.some(clean => /^(?:Has no Attribute Requirements|Ignore Attribute Requirements)$/i.test(clean))) continue;
+    let incPct = 0;
+    for (const clean of lines) {
+      const mRed = clean.match(/^(\d+(?:\.\d+)?)% reduced Attribute Requirements$/i);
+      if (mRed) incPct -= Number(mRed[1]);
+      const mInc = clean.match(/^(\d+(?:\.\d+)?)% increased Attribute Requirements$/i);
+      if (mInc) incPct += Number(mInc[1]);
+    }
+    const mult = Math.max(0, 1 + incPct / 100);
+    for (const attr of attributes) {
+      const rawReq = base.req?.[attr] ?? base.requirements?.[attr] ?? 0;
+      required[attr] = Math.max(required[attr], Math.floor(rawReq * mult));
+    }
+  }
+  return attributes.flatMap(attr => required[attr] > defence[attr]
+    ? [{ attr, deficit: required[attr] - defence[attr] }] : []);
+}
+
+export function craftWeaponDps(weapon: NonNullable<ResolvedItemStats['weaponStats']>) {
+  const average = (range?: [number, number]) => range ? (range[0] + range[1]) / 2 : 0;
+  const damage = weapon.elementalDamage;
+  const aps = weapon.attacksPerSecond;
+  const physical = (weapon.physicalMin + weapon.physicalMax) / 2 * aps;
+  const elemental = (average(damage?.Fire) + average(damage?.Cold) + average(damage?.Lightning)) * aps;
+  const chaos = average(damage?.Chaos) * aps;
+  return { physical, elemental, chaos, total: physical + elemental + chaos };
+}
+
 interface BuildDeltaPreview {
-  resolved: ResolvedItemStats;
+  resistances: ReturnType<typeof craftResistanceDeltas>;
+  shortfalls: ReturnType<typeof craftAttributeShortfalls>;
   dpsDelta: number;
   dpsDeltaPct: number;
   ehpDelta: number;
@@ -381,43 +468,6 @@ export function searchCraftUniques(ctx: CraftDataContext, locale: Locale, query:
   });
 }
 
-export function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
-  if (locale === 'en') return mod.s.map(stripPoe2Markup);
-  const localized = locale === 'zh-TW' ? mod.stw : mod.sz;
-  // The source sometimes wraps a single sentence across two rows. A complete
-  // translation on the preceding row already includes the continuation.
-  return mod.s.flatMap((line, index) => {
-    const translated = localized?.[index];
-    if (translated) return [locale === 'zh-TW' ? stripPoe2Markup(translated) : formatCraftText(translated, locale)];
-    if (localized?.[index - 1] && /\b(?:a|an|among|to)$/.test(mod.s[index - 1]!)) return [];
-    const cn = mod.sz?.[index];
-    if (locale === 'zh-TW' && cn) return [toTraditionalZh(stripPoe2Markup(cn))];
-    return [formatCraftText(localizeStatLine(line, locale, 'poe2'), locale)];
-  });
-}
-
-const ORIGIN_BADGE_COLORS = {
-  abyss: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200',
-  base: 'bg-sky-500/15 border-sky-400/40 text-sky-200',
-  mixed: 'bg-violet-500/20 border-violet-400/50 text-violet-200',
-};
-
-function DesecrationOriginBadge({ origin, locale, compact = false, testId }: {
-  origin: DesecrationModOrigin;
-  locale: Locale;
-  compact?: boolean;
-  testId?: string;
-}) {
-  return (
-    <span
-      data-testid={testId}
-      className={`shrink-0 rounded-full border px-1.5 text-[10px] font-semibold leading-4 ${ORIGIN_BADGE_COLORS[origin]}`}
-    >
-      {getDesecrationOriginLabel(origin, locale, compact)}
-    </span>
-  );
-}
-
 function formatAffixLines(aff: CraftedAffixInstance, locale: Locale): string[] {
   const lines = locale === 'en' ? aff.enLines : locale === 'zh-TW' ? aff.zhTwLines : aff.zhLines;
   return (lines.length ? lines : [uiText(locale, '词缀译文待补充', 'Modifier description unavailable', '詞綴譯文待補充')]).map((line) => formatCraftText(line, locale));
@@ -427,17 +477,6 @@ function formatSignedNum(val: number, decimals = 0): string {
   const rounded = decimals > 0 ? Number(val.toFixed(decimals)) : Math.round(val);
   if (rounded > 0) return `+${rounded.toLocaleString()}`;
   return rounded.toLocaleString();
-}
-
-export function craftPreviewBuild(build: Build, slot: EquipmentSlotId, item: Item): Build {
-  // A preview must never edit the same item's other equipped copies.
-  let id = '__craft_preview__';
-  while (build.items[id]) id += '_';
-  return {
-    ...build,
-    items: { ...build.items, [id]: { ...item, slotType: slot, id } },
-    equipped: { ...build.equipped, [slot]: id },
-  };
 }
 
 const MIN_ANOINT_TREE_NODES = 500;
@@ -461,10 +500,7 @@ export function createGuidedBase(goal: CraftRouteGoal, route: SolvedCraftRoute, 
   if (!ctx.bases[goal.baseName]) return null;
   const fracIdx = route.fracturedTargetIndex;
   const fracMeta = fracIdx !== undefined ? route.policy.targetMeta[fracIdx] : undefined;
-  const fresh = createBlankCraftingItem(goal.baseName, ctx, {
-    itemLevel: goal.itemLevel,
-    rarity: fracMeta ? 'RARE' : 'NORMAL',
-  });
+  const fresh = createRouteBase(goal, ctx, fracMeta ? 'RARE' : 'NORMAL');
   if (fracIdx === undefined) return fresh;
   if (!fracMeta) return null;
   const { target } = fracMeta;
@@ -512,6 +548,18 @@ export function restoreGuidedSession(ref: Draft['guidedSession'], item: Crafting
   }
 }
 
+export function draftHistoryToSnapshots(draft: Pick<Draft, 'historyPast' | 'historyMetaPast' | 'consumption' | 'targetSlot' | 'activeOmenIds'>): WorkbenchSnapshot[] {
+  return draft.historyPast.map((item, idx) => {
+    const meta = draft.historyMetaPast?.[idx];
+    return {
+      craftState: item,
+      consumption: meta ? { ...meta.consumption } : { ...draft.consumption },
+      targetSlot: meta?.targetSlot ?? draft.targetSlot,
+      activeOmenIds: meta ? [...meta.activeOmenIds] : [...draft.activeOmenIds],
+    };
+  });
+}
+
 export function bootstrapWorkbench(
   ctx: CraftDataContext, handoff: { slot: EquipmentSlotId; item: Item | null } | null,
   slot: EquipmentSlotId, equipped: Item | undefined, defaultBase: (slot: EquipmentSlotId, ctx: CraftDataContext) => string,
@@ -520,7 +568,12 @@ export function bootstrapWorkbench(
   if (!handoff) {
     const draft = readCraftWorkbenchDraft();
     if (draft && (draft.craftState.rarity === 'UNIQUE' || Object.hasOwn(ctx.bases, draft.craftState.baseName))) {
-      return { ...draft, craftState: normalizeCraftSockets(draft.craftState), historyPast: draft.historyPast.map(normalizeCraftSockets) };
+      return {
+        ...draft,
+        craftState: normalizeCraftSockets(draft.craftState),
+        historyPast: draft.historyPast.map(normalizeCraftSockets),
+        ...(draft.historyMetaPast ? { historyMetaPast: draft.historyMetaPast } : {}),
+      };
     }
     if (draft) clearCraftWorkbenchDraft();
   }
@@ -531,7 +584,7 @@ export function bootstrapWorkbench(
     : createBlankCraftingItem(defaultBase(targetSlot, ctx), ctx, { itemLevel: 82, slotType: targetSlot });
   const draft: Draft = {
     targetSlot, craftState, selectedBaseName: craftState.baseName, itemLevelInput: craftState.itemLevel,
-    historyPast: [], activeOmenIds: [], consumption: {}, craftLogs: [], guidedSession: null,
+    historyPast: [], historyMetaPast: [], activeOmenIds: [], consumption: {}, craftLogs: [], guidedSession: null,
   };
   if (handoff) {
     // Commit before clearing the handoff, even if the tab closes before the debounced autosave.
@@ -592,11 +645,22 @@ export function CraftingSimulatorTab() {
   const [itemLevelInput, setItemLevelInput] = useState<number>(82);
 
   const [craftState, setCraftState] = useState<CraftingItemState | null>(null);
-  const [historyPast, setHistoryPast] = useState<CraftingItemState[]>([]);
-  const [historyFuture, setHistoryFuture] = useState<CraftingItemState[]>([]);
+  const [historyPast, setHistoryPast] = useState<WorkbenchSnapshot[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<WorkbenchSnapshot[]>([]);
+  const [pinnedTargets, setPinnedTargets] = useState<PinnedTarget[]>([]);
+  const [rollSummary, setRollSummary] = useState<Omit<CraftLogEntry, 'id'> | null>(null);
+  const toggleTarget = (target: PinnedTarget) => setPinnedTargets(prev =>
+    prev.some(t => sameTarget(t, target)) ? prev.filter(t => !sameTarget(t, target)) : [...prev, target]);
+  useEffect(() => { setPinnedTargets([]); setRollSummary(null); }, [craftState?.baseName]);
+  const [showMaterialLabels, setShowMaterialLabels] = useState(() => {
+    try { return localStorage.getItem('webpob.craft.labels') === '1'; } catch { return false; }
+  });
+  const itemPane = useRef<HTMLDivElement>(null);
   const [activeOmenIds, setActiveOmenIds] = useState<string[]>([]);
   const [showLegacyOmens, setShowLegacyOmens] = useState<boolean>(false);
   const [consumption, setConsumption] = useState<Record<string, number>>({});
+  const [craftPrices, setCraftPrices] = useState(loadSavedCraftPricesFromStorage);
+  useEffect(() => subscribeCraftPricesChanged(setCraftPrices), []);
   const [craftLogs, setCraftLogs] = useState<CraftLogEntry[]>([]);
 
   const [selectedMarkId, setSelectedMarkId] = useState('');
@@ -608,16 +672,25 @@ export function CraftingSimulatorTab() {
   const [essenceSearch, setEssenceSearch] = useState('');
   const [mobilePane, setMobilePane] = useState<MobilePaneId>('item');
 
-  const [poolViewMode, setPoolViewMode] = useState<'normal' | 'desecrated' | 'bloodforged' | 'alloy' | 'essence'>('normal');
-  const [poolSideFilter, setPoolSideFilter] = useState<'ALL' | 'P' | 'S'>('ALL');
-  const [poolMinLevel, setPoolMinLevel] = useState<number>(0);
-  const [poolSearch, setPoolSearch] = useState('');
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [manualPoolViewMode, setPoolViewMode] = useState<'normal' | 'desecrated' | 'bloodforged' | 'alloy' | 'essence'>('normal');
+  const [manualPoolMinLevel, setPoolMinLevel] = useState<number>(0);
+  const [hoverPoolPreview, setHoverPoolPreview] = useState<{
+    mode: 'normal' | 'desecrated'; minLevel: number; rarityOverride?: 'MAGIC' | 'RARE'; operation?: string;
+  } | null>(null);
+  const [hoveredHighlightAction, setHoveredHighlightAction] = useState<CraftActionPayload | null>(null);
+  const poolViewMode = hoverPoolPreview?.mode ?? manualPoolViewMode;
+  const poolMinLevel = hoverPoolPreview?.minLevel ?? manualPoolMinLevel;
+  const poolPreviewOptions = useMemo(
+    () => (hoverPoolPreview?.rarityOverride || hoverPoolPreview?.operation
+      ? { rarityOverride: hoverPoolPreview.rarityOverride, operation: hoverPoolPreview.operation }
+      : undefined),
+    [hoverPoolPreview?.rarityOverride, hoverPoolPreview?.operation],
+  );
 
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [guideModalOpen, setGuideModalOpen] = useState(false);
-  const [routeModalOpen, setRouteModalOpen] = useState(false);
+  const [routeModalOpen, setRouteModalOpen] = useState<boolean | 'prices'>(false);
   const [formulaModalOpen, setFormulaModalOpen] = useState(false);
   const [formulaModalTab, setFormulaModalTab] = useState<'official' | 'saved'>('official');
   const [plannerInitialSavedPlan, setPlannerInitialSavedPlan] = useState<SavedCraftPlanRecord | null>(null);
@@ -646,6 +719,7 @@ export function CraftingSimulatorTab() {
   const [inspectOnlyMode, setInspectOnlyMode] = useState<boolean>(false);
 
   const showMaterialHover = useCallback((ref: InspectableMaterialRef, el: HTMLElement) => {
+    setHoveredHighlightAction(null);
     setInspectedMaterial(ref);
     const r = el.getBoundingClientRect();
     setHoveredPopover({
@@ -656,11 +730,68 @@ export function CraftingSimulatorTab() {
 
   const hideMaterialHover = useCallback(() => {
     setHoveredPopover(null);
+    setHoverPoolPreview(null);
+    setHoveredHighlightAction(null);
   }, []);
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [shareCode, setShareCode] = useState(() => typeof window === 'undefined' ? null : craftCodeFromLocation(window.location));
+  const [sharedPlan, setSharedPlan] = useState<SavedCraftPlanRecord | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncShareFromLocation = () => {
+      const nextCode = craftCodeFromLocation(window.location);
+      setShareCode(nextCode);
+      if (!nextCode) setSharedPlan(null);
+    };
+    window.addEventListener('hashchange', syncShareFromLocation);
+    window.addEventListener('popstate', syncShareFromLocation);
+    return () => {
+      window.removeEventListener('hashchange', syncShareFromLocation);
+      window.removeEventListener('popstate', syncShareFromLocation);
+    };
+  }, []);
+  useEffect(() => {
+    setSharedPlan(null);
+    if (!shareCode) return;
+    let cancelled = false;
+    void decodeCraftPlanShareCode(shareCode).then(plan => {
+      if (cancelled) return;
+      if (plan) setSharedPlan(plan);
+      else {
+        const cleaned = typeof window !== 'undefined' ? stripCraftCodeFromUrl(window.location, shareCode) : null;
+        if (cleaned) window.history.replaceState(window.history.state, '', cleaned);
+        setShareCode(null);
+        setStatusBanner({ ok: false, text: uiText(locale, '无效的方案分享码。', 'Invalid plan share code.', '無效的方案分享碼。') });
+      }
+    });
+    return () => { cancelled = true; };
+  }, [shareCode, locale]);
+  const dismissShare = () => {
+    const currentCode = shareCode;
+    setShareCode(null);
+    setSharedPlan(null);
+    if (typeof window !== 'undefined') {
+      const cleaned = stripCraftCodeFromUrl(window.location, currentCode);
+      if (cleaned) window.history.replaceState(window.history.state, '', cleaned);
+    }
+  };
 
+  const [isCalculatingDelta, setIsCalculatingDelta] = useState(false);
   const [buildDelta, setBuildDelta] = useState<BuildDeltaPreview | null>(null);
   const [revealDeltas, setRevealDeltas] = useState<Record<number, RevealChoiceDelta>>({});
+  const [poolBuildDeltas, setPoolBuildDeltas] = useState<PoolBuildDeltaSnapshot | null>(null);
+  const poe2Tree = useMemo(() => getTreeForGame('poe2', build.tree.treeVersion), [build.tree.treeVersion]);
+  const allocatedJewelSockets = useMemo(
+    () => (poe2Tree ? listAllocatedPoe2JewelSockets(build, poe2Tree, locale) : []),
+    [build, poe2Tree, locale],
+  );
+  const [selectedJewelSocketId, setSelectedJewelSocketId] = useState<number | undefined>(undefined);
+  const handleFamilyBuildDeltas = useCallback(
+    (snapshot: PoolBuildDeltaSnapshot | null) => {
+      setPoolBuildDeltas(snapshot);
+    },
+    [],
+  );
 
   // Lazy-load crafting data contracts on first visit
   useEffect(() => {
@@ -754,7 +885,7 @@ export function CraftingSimulatorTab() {
     setSelectedBaseName(draft.selectedBaseName);
     setItemLevelInput(draft.itemLevelInput);
     setCraftState(draft.craftState);
-    setHistoryPast(draft.historyPast);
+    setHistoryPast(draftHistoryToSnapshots(draft));
     setHistoryFuture([]);
     setActiveOmenIds(draft.activeOmenIds);
     setConsumption(draft.consumption);
@@ -771,10 +902,17 @@ export function CraftingSimulatorTab() {
   }, []);
   useLayoutEffect(() => {
     if (!ctx || !craftState || craftHandoff) return;
+    const recentHistory = historyPast.slice(-CRAFT_DRAFT_MAX_HISTORY);
     latestDraftRef.current = {
       targetSlot, selectedBaseName, itemLevelInput, craftState, activeOmenIds, consumption,
       // Bench logs are newest first, whereas storage trims from the beginning.
-      craftLogs: craftLogs.slice(0, CRAFT_DRAFT_MAX_LOGS), historyPast,
+      craftLogs: craftLogs.slice(0, CRAFT_DRAFT_MAX_LOGS),
+      historyPast: recentHistory.map(p => p.craftState),
+      historyMetaPast: recentHistory.map(p => ({
+        consumption: { ...p.consumption },
+        targetSlot: p.targetSlot,
+        activeOmenIds: [...p.activeOmenIds],
+      })),
       guidedSession: toPersistedGuidedSessionRef(guidedSession),
     };
     const timer = window.setTimeout(flushDraft, 700);
@@ -793,13 +931,12 @@ export function CraftingSimulatorTab() {
         setPoolViewMode('desecrated');
         setPoolMinLevel(next.pendingDesecration.minLevel);
       }
-      setCraftState((prev) => {
-        if (prev) {
-          setHistoryPast((p) => [...p.slice(-49), prev]);
-          setHistoryFuture([]);
-        }
-        return next;
-      });
+      if (craftState) {
+        setHistoryPast(p => [...p.slice(-49), { craftState, consumption, targetSlot, activeOmenIds }]);
+        setHistoryFuture([]);
+      }
+      setRollSummary(null);
+      setCraftState(next);
       if (usedMaterials && Object.keys(usedMaterials).length > 0) {
         setConsumption((prev) => {
           const copy = { ...prev };
@@ -816,41 +953,43 @@ export function CraftingSimulatorTab() {
         ]);
       }
     },
-    [],
+    [craftState, consumption, targetSlot, activeOmenIds],
   );
 
-  const handleCraftUndo = useCallback(() => {
-    if (historyPast.length === 0 || !craftState) return;
-    const prev = historyPast[historyPast.length - 1]!;
-    setHistoryPast((p) => p.slice(0, -1));
-    setHistoryFuture((f) => [craftState, ...f.slice(0, 49)]);
-    setSelectedBaseName(prev.baseName);
-    setItemLevelInput(prev.itemLevel);
-    if (guidedSession && !isGuidedSessionCompatible(guidedSession, prev)) {
-      setGuidedSession(null);
-    }
-    setCraftState(prev);
-  }, [historyPast, craftState, guidedSession]);
+  function restoreSnapshot(point: WorkbenchSnapshot) {
+    const cloned = cloneWorkbenchSnapshot(point);
+    const item = cloned.craftState;
+    setCraftState(item);
+    setTargetSlot(cloned.targetSlot);
+    setConsumption(cloned.consumption);
+    setActiveOmenIds(cloned.activeOmenIds);
+    setSelectedBaseName(item.baseName);
+    setItemLevelInput(item.itemLevel);
+    setRollSummary(null);
+    if (guidedSession && !isGuidedSessionCompatible(guidedSession, item)) setGuidedSession(null);
+  }
 
-  const handleCraftRedo = useCallback(() => {
-    if (historyFuture.length === 0 || !craftState) return;
-    const next = historyFuture[0]!;
-    setHistoryFuture((f) => f.slice(1));
-    setHistoryPast((p) => [...p.slice(-49), craftState]);
-    setSelectedBaseName(next.baseName);
-    setItemLevelInput(next.itemLevel);
-    if (guidedSession && !isGuidedSessionCompatible(guidedSession, next)) {
-      setGuidedSession(null);
-    }
-    setCraftState(next);
-  }, [historyFuture, craftState, guidedSession]);
+  function handleCraftUndo() {
+    const prev = historyPast.at(-1);
+    if (!prev || !craftState) return;
+    setHistoryPast(p => p.slice(0, -1));
+    setHistoryFuture(f => [{ craftState, consumption, targetSlot, activeOmenIds }, ...f.slice(0, 49)]);
+    restoreSnapshot(prev);
+    setStatusBanner({ ok: true, text: uiText(locale, '已撤销做装步骤', 'Undid crafting step', '已復原做裝步驟') });
+  }
+
+  function handleCraftRedo() {
+    const next = historyFuture[0];
+    if (!next || !craftState) return;
+    setHistoryFuture(f => f.slice(1));
+    setHistoryPast(p => [...p.slice(-49), { craftState, consumption, targetSlot, activeOmenIds }]);
+    restoreSnapshot(next);
+    setStatusBanner({ ok: true, text: uiText(locale, '已重做做装步骤', 'Redid crafting step', '已重做做裝步驟') });
+  }
 
   const handleActionClick = useCallback(
-    (action: CraftActionPayload, previewMinLevel?: number) => {
+    (action: CraftActionPayload) => {
       if (!ctx || !craftState) return;
-      if (typeof previewMinLevel === 'number') {
-        setPoolMinLevel(previewMinLevel);
-      }
       const res = applyCraftAction(craftState, action, activeOmenIds, ctx);
       if (!res.ok) {
         const msg =
@@ -1024,18 +1163,48 @@ export function CraftingSimulatorTab() {
     return { baseline, slot: weaponComparisonSlot(baseline, targetSlot) };
   }, [build, targetSlot]);
 
-  // Live Character Build Delta via `@webpob/calc` Web Worker
+  const resolved = useMemo(() => exportedCoreItem ? resolveItemEffectiveStats(exportedCoreItem, 'poe2') : null,
+    [exportedCoreItem]);
+  const weapon = resolved?.weaponStats;
+  const weaponDps = weapon && craftWeaponDps(weapon);
+
+  // Live Character Build Delta via `@webpob/calc` Web Worker (supports both gear slots and allocated Jewel sockets)
   useEffect(() => {
-    if (!exportedCoreItem || !craftState || craftState.destroyed || craftState.itemClass === 'Jewel' || !isSlotCompatible) {
+    setSelectedJewelSocketId((prev) => {
+      if (prev !== undefined && allocatedJewelSockets.some((s) => s.nodeId === prev)) return prev;
+      const eligible = exportedCoreItem && craftState?.itemClass === 'Jewel'
+        ? allocatedJewelSockets.find((s) => canSocketPoe2JewelInNode(s.nodeId, exportedCoreItem, poe2Tree ?? undefined))
+        : undefined;
+      return (eligible ?? allocatedJewelSockets[0])?.nodeId;
+    });
+  }, [allocatedJewelSockets, exportedCoreItem, craftState?.itemClass, poe2Tree]);
+
+  const jewelSimBuild = useMemo(() => {
+    if (craftState?.itemClass !== 'Jewel' || !exportedCoreItem || selectedJewelSocketId == null || !poe2Tree) return null;
+    const next = buildCraftComparisonBuild(build, comparison.slot, exportedCoreItem, selectedJewelSocketId, poe2Tree);
+    return next === build ? null : next;
+  }, [craftState?.itemClass, exportedCoreItem, selectedJewelSocketId, poe2Tree, build, comparison.slot]);
+  const isJewelSocketCompatible = Boolean(jewelSimBuild);
+  const canEvaluateJewelDelta = craftState?.itemClass === 'Jewel' && isJewelSocketCompatible;
+  const canEvaluateBuildDelta = Boolean(
+    ctx && exportedCoreItem && craftState && !craftState.destroyed &&
+    (craftState.itemClass === 'Jewel' ? canEvaluateJewelDelta : isSlotCompatible),
+  );
+  useEffect(() => {
+    if (!canEvaluateBuildDelta || !ctx || !exportedCoreItem || !craftState) {
+      setIsCalculatingDelta(false);
       setBuildDelta(null);
       return;
     }
     let cancelled = false;
-    const resolved = resolveItemEffectiveStats(exportedCoreItem, 'poe2');
-    const simBuild = craftPreviewBuild(comparison.baseline, comparison.slot, exportedCoreItem);
-    setBuildDelta(null);
+    const isJewel = craftState.itemClass === 'Jewel';
+    const baseBuild = isJewel ? build : comparison.baseline;
+    const simBuild = isJewel
+      ? jewelSimBuild!
+      : craftPreviewBuild(comparison.baseline, comparison.slot, exportedCoreItem);
+    setIsCalculatingDelta(true);
     void Promise.all([
-      comparison.baseline === build ? calc : calculateBuildInWorker(comparison.baseline, locale),
+      baseBuild === build ? calc : calculateBuildInWorker(baseBuild, locale),
       calculateBuildInWorker(simBuild, locale),
     ]).then(([baseCalc, nextCalc]) => {
         if (cancelled) return;
@@ -1049,7 +1218,8 @@ export function CraftingSimulatorTab() {
             ? (ehpDelta / baseCalc.defence.effectiveHitPool) * 100
             : 0;
         setBuildDelta({
-          resolved,
+          resistances: craftResistanceDeltas(baseCalc.defence, nextCalc.defence),
+          shortfalls: craftAttributeShortfalls(simBuild, nextCalc.defence, ctx.bases),
           dpsDelta,
           dpsDeltaPct,
           ehpDelta,
@@ -1062,21 +1232,26 @@ export function CraftingSimulatorTab() {
       })
       .catch(() => {
         if (!cancelled) setBuildDelta(null);
+      })
+      .finally(() => {
+        if (!cancelled) setIsCalculatingDelta(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [exportedCoreItem, craftState, build, comparison, calc, locale, isSlotCompatible]);
+  }, [canEvaluateBuildDelta, ctx, exportedCoreItem, craftState, build, comparison, jewelSimBuild, calc, locale]);
 
   // Batch DPS/EHP evaluation for all 3 Well of Souls Desecration Reveal choices!
   useEffect(() => {
     const choices = craftState?.pendingDesecration?.revealedChoices;
-    if (!choices || choices.length === 0 || !craftState || craftState.destroyed || craftState.itemClass === 'Jewel' || !isSlotCompatible) {
+    if (!choices || choices.length === 0 || !canEvaluateBuildDelta || !craftState) {
       setRevealDeltas({});
       return;
     }
     let cancelled = false;
-    const batch = choices.map((choice, idx) => {
+    const isJewel = craftState.itemClass === 'Jewel';
+    const baseBuild = isJewel ? build : comparison.baseline;
+    const batch = choices.flatMap((choice, idx) => {
       const candidateState: CraftingItemState = {
         ...craftState,
         pendingDesecration: undefined,
@@ -1084,13 +1259,17 @@ export function CraftingSimulatorTab() {
         suffixes: choice.side === 'S' ? [...craftState.suffixes, choice] : craftState.suffixes,
       };
       const candidateCore = exportCraftingItemToCore({ ...candidateState, slotType: targetSlot });
-      return {
-        key: String(idx),
-        build: craftPreviewBuild(comparison.baseline, comparison.slot, candidateCore),
-      };
+      const candidateBuild = isJewel
+        ? buildCraftComparisonBuild(baseBuild, comparison.slot, candidateCore, selectedJewelSocketId, poe2Tree)
+        : craftPreviewBuild(baseBuild, comparison.slot, candidateCore);
+      return isJewel && candidateBuild === baseBuild ? [] : [{ key: String(idx), build: candidateBuild }];
     });
+    if (!batch.length) {
+      setRevealDeltas({});
+      return;
+    }
     setRevealDeltas({});
-    batch.push({ key: 'baseline', build: comparison.baseline });
+    batch.push({ key: 'baseline', build: baseBuild });
     void calculateBatchInWorker(batch, locale)
       .then((outputs) => {
         if (cancelled) return;
@@ -1116,78 +1295,24 @@ export function CraftingSimulatorTab() {
     return () => {
       cancelled = true;
     };
-  }, [craftState, isSlotCompatible, comparison, targetSlot, locale]);
+  }, [craftState, canEvaluateBuildDelta, build, comparison, targetSlot, locale, selectedJewelSocketId, poe2Tree]);
 
-  // Live Candidate Pool & Probability Report
-  const poolPreview = useMemo(() => {
-    if (!ctx || !craftState) return null;
-    if (poolViewMode === 'essence') return essencePoolPreview(craftState, ctx, poolSideFilter, poolMinLevel);
-    return resolveCraftPoolPreview(craftState, activeOmenIds, ctx, poolViewMode, poolSideFilter, poolMinLevel);
-  }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds]);
-  const activeBossOmenTag = poolPreview?.query.requiredDesecrationTag;
-  const poolReport = poolPreview?.report;
-  const pendingPool = poolViewMode === 'desecrated' ? craftState?.pendingDesecration : undefined;
-
-  const filteredPoolGroups = useMemo(() => {
-    if (!poolReport) return [];
-    const merged = [...poolReport.prefixGroups, ...poolReport.suffixGroups];
-    const q = poolSearch.trim().toLowerCase();
-    if (!q) return merged;
-    return merged.filter((g) => {
-      if (g.group.toLowerCase().includes(q)) return true;
-      return g.tiers.some((t) => {
-        const lines = formatModTemplateLines(t.mod, locale);
-        return (
-          lines.some((l) => l.toLowerCase().includes(q)) ||
-          [...t.mod.s, ...t.mod.sz ?? [], ...t.mod.stw ?? []].some(l => l.toLowerCase().includes(q)) ||
-          (t.mod.p === 'alloy' && alloyCurrencyName(t.mod.id, locale).toLowerCase().includes(q))
-        );
-      });
-    });
-  }, [poolReport, poolSearch, locale]);
-
-  // Rank the best available tier at its midpoint roll, relative to the
-  // current draft. Keep the default probability order until a stat is chosen.
-  const [sortStat, setSortStat] = useState('');
-  const [poolDeltas, setPoolDeltas] = useState<Record<string, number>>({});
-  useEffect(() => {
-    setPoolDeltas({});
-    if (!sortStat || !exportedCoreItem || !craftState || !isSlotCompatible || craftState.itemClass === 'Jewel') return;
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      const stat = (out: CalcOutput) => sortStat === 'life' ? out.defence.life :
-        sortStat === 'ehp' ? out.defence.effectiveHitPool : out.offence.fullDps ?? out.offence.totalDps;
-      const preview = (item: Item) => craftPreviewBuild(comparison.baseline, comparison.slot, item);
-      try {
-        const base = stat(await calculateBuildInWorker(preview(exportedCoreItem), locale));
-        const deltas: Record<string, number> = {};
-        for (let i = 0; !cancelled && i < filteredPoolGroups.length; i += 12) {
-          const batch = filteredPoolGroups.slice(i, i + 12).map(group => {
-            const { mod, tierRank } = group.tiers[0]!;
-            const affix = instantiateRolledMod(mod, group.side, () => 0.5, {
-              tierRank, isDesecrated: poolViewMode === 'desecrated' || mod.p === 'desecrated',
-            });
-            const draft = exportCraftingItemToCore({
-              ...craftState, slotType: comparison.slot,
-              prefixes: group.side === 'P' ? [...craftState.prefixes, affix] : craftState.prefixes,
-              suffixes: group.side === 'S' ? [...craftState.suffixes, affix] : craftState.suffixes,
-            });
-            return { key: group.side + ':' + group.group, build: preview(draft) };
-          });
-          const results = await calculateBatchInWorker(batch, locale);
-          for (const [key, result] of Object.entries(results)) deltas[key] = stat(result) - base;
-        }
-        if (!cancelled) setPoolDeltas(deltas);
-      } catch {
-        if (!cancelled) setPoolDeltas({});
-      }
-    }, 150);
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [sortStat, exportedCoreItem, craftState, isSlotCompatible, comparison, filteredPoolGroups, poolViewMode, locale]);
-  const visiblePoolGroups = useMemo(() => {
-    const score = (g: typeof filteredPoolGroups[number]) => poolDeltas[g.side + ':' + g.group] ?? 0;
-    return sortStat ? [...filteredPoolGroups].sort((a, b) => score(b) - score(a)) : filteredPoolGroups;
-  }, [filteredPoolGroups, poolDeltas, sortStat]);
+  // Live Item-Card visual affix highlighting on hovered/inspected material
+  const activeInspectRef = hoveredHighlightAction ?? hoveredPopover?.ref ?? (inspectOnlyMode ? inspectedMaterial : null);
+  const hoveredAffixHighlights = useMemo<Record<string, AffixHoverHighlight>>(
+    () => (ctx && craftState ? computeHoveredAffixHighlights(craftState, activeInspectRef, activeOmenIds, ctx) : {}),
+    [ctx, craftState, activeInspectRef, activeOmenIds],
+  );
+  const endgameBuildDeltaContext = useMemo(
+    () => ({
+      baseline: craftState?.itemClass === 'Jewel' ? build : comparison.baseline,
+      slot: comparison.slot,
+      isSlotCompatible,
+      jewelSocketNodeId: selectedJewelSocketId,
+      tree: poe2Tree ?? undefined,
+    }),
+    [craftState?.itemClass, build, comparison.baseline, comparison.slot, isSlotCompatible, selectedJewelSocketId, poe2Tree],
+  );
 
   // Compatible Essences for the current item (uses PoE 2 1.0 itemClass/subType/tag normalization)
   const filteredEssences = useMemo(() => {
@@ -1435,6 +1560,12 @@ export function CraftingSimulatorTab() {
         Weapon: inferSlot('Weapon 1'),
         Boots: 'Boots',
         Helmet: 'Helmet',
+        BodyArmour: 'Body Armour',
+        Gloves: 'Gloves',
+        Belt: 'Belt',
+        Shield: 'Weapon 2',
+        Quiver: 'Weapon 2',
+        Jewel: targetSlot,
       };
       const starter = createFormulaStarterItem(recipe, ctx);
       const nextSlot = slotMap[recipe.slot];
@@ -1473,9 +1604,8 @@ export function CraftingSimulatorTab() {
 
   const handleExecuteHinekora = useCallback(
     (outcome: HinekoraPreviewOutcome, seed: number) => {
-      if (!ctx || !craftState) return;
-      const rng = createHinekoraRng(seed, outcome.actionId);
-      const res = applyCraftAction(craftState, outcome.actionPayload, activeOmenIds, ctx, rng);
+      if (!ctx || !craftState || !outcome.valid) return;
+      const res = executeHinekoraOutcome(craftState, ctx, outcome, seed, activeOmenIds);
       if (!res.ok) {
         const msg = locale === 'en' ? res.logEn : locale === 'zh-TW' ? res.logZhTw : res.logZh;
         setStatusBanner({ ok: false, text: msg });
@@ -1493,7 +1623,7 @@ export function CraftingSimulatorTab() {
   );
 
   const handleLoadRecombinedItem = useCallback(
-    (nextItem: CraftingItemState) => {
+    (nextItem: CraftingItemState, consumed?: Record<string, number>) => {
       setGuidedSession(null);
       setSelectedBaseName(nextItem.baseName);
       setItemLevelInput(nextItem.itemLevel);
@@ -1510,7 +1640,7 @@ export function CraftingSimulatorTab() {
         en: 'Loaded Recombined Item onto workbench',
         zh: '已将重组产物载入工作台',
         zhTw: '已將重組產物載入工作台',
-      });
+      }, consumed);
     },
     [locale, commitNextState],
   );
@@ -1655,6 +1785,8 @@ export function CraftingSimulatorTab() {
     setItemLevelInput(item.itemLevel);
     setGuidedSession(session);
     setActiveOmenIds([]);
+    setRollSummary(null);
+    setPinnedTargets([]);
     setConsumption(plan.consumption ?? {});
     setHistoryPast([]);
     setHistoryFuture([]);
@@ -1673,6 +1805,15 @@ export function CraftingSimulatorTab() {
     setRouteModalOpen(true);
   };
 
+  const liveDelta = isCalculatingDelta ? null : buildDelta;
+  const lastLog = craftLogs[0];
+  const materialGrid = showMaterialLabels ? 'grid grid-cols-2 gap-1 max-h-72 overflow-y-auto' : 'grid grid-cols-6 gap-0.5 sm:gap-1';
+  const materialButton = showMaterialLabels ? 'min-h-11 gap-1 p-1 text-left' : 'h-[52px] sm:h-[56px] justify-center';
+  const materialLabel = (name: string) => {
+    if (!showMaterialLabels) return null;
+    const short = locale === 'en' ? name.replace(/^Omen of |\bEssence of (?:the )?/, '') : name;
+    return <span className="min-w-0 break-words text-[11px] leading-tight">{short}</span>;
+  };
   const capacities = getAffixCapacities(craftState);
   const isUnique = craftState.rarity === 'UNIQUE';
   const uniqueName = uniqueLabel(craftState.uniqueName ?? craftState.name, craftState.uniqueNameZh, craftState.uniqueNameZhTw, locale);
@@ -1692,6 +1833,10 @@ export function CraftingSimulatorTab() {
   );
   const activeOmensSummary = buildActiveOmensSummary(activeOmenIds, craftState, ctx, locale);
   const guidedSessionCompatible = isGuidedSessionCompatible(guidedSession, craftState);
+  const spend = computeCraftConsumptionSummary(consumption, craftPrices, ctx);
+  const budget = guidedSessionCompatible ? guidedSession?.route : null;
+  const budgetMax = budget ? Math.max(budget.expectedCostEx, budget.p90CostEx, 1) : 1;
+  const formatSpend = (value: number) => value.toLocaleString(locale, { maximumFractionDigits: 2 });
   const liveGuidedAdvice =
     guidedSession && guidedSessionCompatible
       ? adviseLiveNextStep(craftState, guidedSession.route, guidedSession.goal, ctx)
@@ -1760,113 +1905,33 @@ export function CraftingSimulatorTab() {
     >
       {/* Top Header & Base / Slot Selector Bar */}
       <div className="pob-panel rounded-lg p-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <Hammer className="w-4 h-4 text-amber-400 shrink-0" />
-            <h2 className="text-sm font-bold text-amber-200 truncate">
-              {uiText(locale, '流放之路 2 模拟做装台', 'PoE 2 Crafting Simulator', '流亡黯道 2 模擬做裝台')}
-            </h2>
-            <span
-              data-testid="craft-experimental-badge"
-              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 border border-amber-400/50 text-amber-200 shrink-0"
-            >
-              {t(locale, 'craft.experimentalBadge')}
-            </span>
-            <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 border border-amber-500/35 text-amber-300">
-              {uiText(locale, 'PoE 2 1.0 · 实时 BD 收益联动', 'PoE 2 1.0 · Live Build DPS Sync', 'PoE 2 1.0 · 即時 BD 收益連動')}
-            </span>
-          </div>
+        <CraftWorkbenchHeader locale={locale} dpsDeltaPct={liveDelta?.dpsDeltaPct}
+          canUndo={historyPast.length > 0} canRedo={historyFuture.length > 0}
+          onUndo={handleCraftUndo} onRedo={handleCraftRedo}
+          onRoute={() => { setPlannerInitialSavedPlan(null); setPlannerInitialRecipe(null); setRouteModalOpen(true); }}
+          onBook={() => { setFormulaModalTab('official'); setFormulaModalOpen(true); }}
+          saveOpen={saveName !== null} savedCount={savedPlans.length}
+          onSave={() => {
+            const route = guidedSession?.route;
+            const title = route ? uiText(locale, route.titleZh, route.titleEn, route.titleZhTw) : '';
+            setSaveName(saveName === null ? [formatBaseDisplayName(craftState.baseName, locale), `iLvl ${craftState.itemLevel}`, title].filter(Boolean).join(' · ') : null);
+            setSaveNote('');
+          }}
+          onPlans={() => { setFormulaModalTab('saved'); setFormulaModalOpen(true); }}
+          onGuide={() => setGuideModalOpen(true)} onPaste={() => setPasteModalOpen(true)}
+          onCopy={handleCopyItemText} onImport={setShareCode} />
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleCraftUndo}
-              disabled={historyPast.length === 0}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-[#151a28] hover:bg-[#1c2336] disabled:opacity-40 border border-[#2a3147] text-zinc-200 cursor-pointer disabled:cursor-not-allowed"
-              title={uiText(locale, '撤销做装步骤', 'Undo crafting step', '復原做裝步驟')}
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{uiText(locale, '上一步', 'Undo', '上一步')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCraftRedo}
-              disabled={historyFuture.length === 0}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-[#151a28] hover:bg-[#1c2336] disabled:opacity-40 border border-[#2a3147] text-zinc-200 cursor-pointer disabled:cursor-not-allowed"
-              title={uiText(locale, '重做做装步骤', 'Redo crafting step', '重做做裝步驟')}
-            >
-              <Redo2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{uiText(locale, '下一步', 'Redo', '下一步')}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="craft-route-open-btn"
-              onClick={() => {
-                setPlannerInitialSavedPlan(null);
-                setPlannerInitialRecipe(null);
-                setRouteModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/55 text-emerald-200 cursor-pointer"
-              title={uiText(locale, '勾选目标词缀或粘贴市集成品，自动推导最优做装路线与期望造价', 'Select target affixes or paste an item to solve the optimal crafting route & cost', '勾選目標詞綴或貼上市集成品，自動推導最優做裝路線與期望造價')}
-            >
-              <Compass className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '智能做装路线', 'Optimal Route', '智慧做裝路線')}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="craft-formula-book-btn"
-              onClick={() => { setFormulaModalTab('official'); setFormulaModalOpen(true); }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/55 text-amber-200 cursor-pointer"
-              title={uiText(locale, '按部位、职业流派与预算筛选 1.0 实战公式化做装宝典，一键载入底材或导入智能路线', 'Browse 16 PoE 2 1.0 formula guides by slot, build archetype & budget', '依部位、職業流派與預算篩選 1.0 實戰公式化做裝寶典，一鍵載入基底或匯入智慧路線')}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '1.0 公式化做装宝典', '1.0 Formula Book', '1.0 公式化做裝寶典')}</span>
-            </button>
-            <button type="button" data-testid="craft-save-plan-btn" aria-expanded={saveName !== null}
-              onClick={() => {
-                const route = guidedSession?.route;
-                const title = route ? uiText(locale, route.titleZh, route.titleEn, route.titleZhTw) : '';
-                setSaveName(saveName === null ? [formatBaseDisplayName(craftState.baseName, locale), `iLvl ${craftState.itemLevel}`, title].filter(Boolean).join(' · ') : null);
-                setSaveNote('');
-              }}
-              className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25">
-              <Save size={14} />{uiText(locale, '保存做装方案', 'Save Plan', '儲存做裝方案')}
-            </button>
-            <button type="button" data-testid="craft-my-plans-btn"
-              onClick={() => { setFormulaModalTab('saved'); setFormulaModalOpen(true); }}
-              className="inline-flex items-center gap-1 rounded border border-sky-400/40 bg-sky-500/10 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/20">
-              <FolderOpen size={14} />{uiText(locale, '我的方案', 'My Plans', '我的方案')}
-              {savedPlans.length > 0 && <span data-testid="craft-my-plans-count" className="rounded-full bg-sky-400/20 px-1.5 tabular-nums">{savedPlans.length}</span>}
-            </button>
-            <button
-              type="button"
-              data-testid="craft-guide-open-btn"
-              onClick={() => setGuideModalOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/45 text-purple-200 cursor-pointer"
-              title={uiText(locale, '打开全部通货与预兆效果速查百科', 'Open full Currencies & Omens reference guide', '開啟全部通貨與預兆效果速查百科')}
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '通货与预兆百科', 'Orb & Omen Guide', '通貨與預兆百科')}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="craft-paste-open-btn"
-              onClick={() => setPasteModalOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 cursor-pointer"
-            >
-              <ClipboardPaste className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '粘贴导入', 'Paste Item', '貼上匯入')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyItemText}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs bg-[#151a28] hover:bg-[#1c2336] border border-[#2a3147] text-zinc-200 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>{uiText(locale, '复制文本', 'Copy Text', '複製文字')}</span>
-            </button>
-          </div>
-        </div>
+        {sharedPlan && <div role="status" data-testid="craft-shared-plan" className="flex flex-wrap items-center gap-2 rounded bg-sky-500/10 p-2 text-xs text-sky-100">
+          <span className="min-w-0 break-words">{uiText(locale,
+            `载入分享方案「${sharedPlan.name}」将替换当前工作台。`,
+            `Loading shared plan “${sharedPlan.name}” will replace this draft.`,
+            `載入分享方案「${sharedPlan.name}」將取代目前的工作台。`)}</span>
+          <button className="rounded border border-sky-400/40 px-2 py-1" type="button"
+            onClick={() => { handleLoadSavedPlanIntoWorkbench(sharedPlan); dismissShare(); }}>
+            {uiText(locale, '载入', 'Load', '載入')}
+          </button>
+          <button type="button" onClick={dismissShare}>{uiText(locale, '取消', 'Cancel', '取消')}</button>
+        </div>}
 
         {saveName !== null && (
           <form data-testid="craft-save-plan-dialog" onSubmit={event => { event.preventDefault(); void saveWorkbench(); }}
@@ -2333,6 +2398,12 @@ export function CraftingSimulatorTab() {
             mobilePane !== 'materials' ? 'hidden lg:block' : ''
           }`}
         >
+          <CraftMobileStickyBar locale={locale} item={craftState} base={formatBaseDisplayName(craftState.baseName, locale)}
+            delta={liveDelta} result={statusBanner?.text ?? (lastLog && uiText(locale, lastLog.zh, lastLog.en, lastLog.zhTw))}
+            onView={() => {
+              setMobilePane('item');
+              requestAnimationFrame(() => itemPane.current?.scrollIntoView({ block: 'start' }));
+            }} />
           <div className="pob-panel rounded-lg p-3 space-y-2.5">
             {/* Compact Utility Bar: hover popover hint + safe Inspect Only mode + Guide shortcut */}
             <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -2351,7 +2422,15 @@ export function CraftingSimulatorTab() {
                       '懸浮圖示彈出完整說明與連動提示',
                     )}
               </span>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex flex-wrap items-center gap-1">
+                <button type="button" data-testid="craft-material-labels" aria-pressed={showMaterialLabels}
+                  className="rounded border border-white/15 px-2 py-0.5 text-[10px] text-zinc-200 aria-pressed:bg-sky-500/20"
+                  onClick={() => {
+                    setShowMaterialLabels(!showMaterialLabels);
+                    try { localStorage.setItem('webpob.craft.labels', showMaterialLabels ? '0' : '1'); } catch { /* Session only. */ }
+                  }}>
+                  {showMaterialLabels ? uiText(locale, '图标', 'Icons', '圖示') : uiText(locale, '名称', 'Labels', '名稱')}
+                </button>
                 <button
                   type="button"
                   data-testid="craft-inspect-mode-toggle"
@@ -2457,7 +2536,7 @@ export function CraftingSimulatorTab() {
 
             {/* Tab 1: Standard & Tiered Currencies */}
             {materialTab === 'currency' && (
-              <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-currency-grid">
+              <div className={materialGrid} onScroll={hideMaterialHover} data-testid="craft-currency-grid">
                 {craftingCurrencies(ctx).map((cur) => {
                   const check = validateCraftAction(
                     craftState,
@@ -2481,20 +2560,42 @@ export function CraftingSimulatorTab() {
                         aria-disabled={!check.valid}
                         onMouseEnter={(e) => {
                           showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
-                          if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos'].includes(cur.operation)) {
-                            setPoolViewMode('normal');
-                            setPoolMinLevel(cur.minLevel);
+                          if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos', 'alchemy'].includes(cur.operation)) {
+                            setHoverPoolPreview({
+                              mode: 'normal',
+                              minLevel: cur.minLevel,
+                              rarityOverride: cur.operation === 'regal' || cur.operation === 'alchemy'
+                                ? 'RARE'
+                                : cur.operation === 'transmute' || cur.operation === 'augment'
+                                  ? 'MAGIC'
+                                  : undefined,
+                              operation: cur.operation,
+                            });
                           }
                         }}
                         onMouseLeave={hideMaterialHover}
-                        onFocus={(e) => showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget)}
+                        onFocus={(e) => {
+                          showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
+                          if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos', 'alchemy'].includes(cur.operation)) {
+                            setHoverPoolPreview({
+                              mode: 'normal',
+                              minLevel: cur.minLevel,
+                              rarityOverride: cur.operation === 'regal' || cur.operation === 'alchemy'
+                                ? 'RARE'
+                                : cur.operation === 'transmute' || cur.operation === 'augment'
+                                  ? 'MAGIC'
+                                  : undefined,
+                              operation: cur.operation,
+                            });
+                          }
+                        }}
                         onBlur={hideMaterialHover}
                         onClick={() => {
                           setInspectedMaterial({ kind: 'currency', id: cur.id });
                           if (inspectOnlyMode || !check.valid) return;
-                          handleActionClick({ kind: 'currency', id: cur.id }, cur.minLevel);
+                          handleActionClick({ kind: 'currency', id: cur.id });
                         }}
-                        className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
+                        className={`group relative ${materialButton} rounded-md border transition flex items-center min-w-0 ${
                           check.valid
                             ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                             : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
@@ -2502,9 +2603,10 @@ export function CraftingSimulatorTab() {
                       >
                         <CraftMaterialIcon
                           materialId={cur.id}
-                          size={50}
+                          size={showMaterialLabels ? 30 : 50}
                           className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                         />
+                        {materialLabel(name)}
                       </button>
                       {cur.operation === 'socket' && utilityButton('artificer_max', 'craft-artificer-max-btn',
                         uiText(locale, '工匠石打满孔', 'Max Sockets', '工匠石打滿孔'))}
@@ -2564,7 +2666,7 @@ export function CraftingSimulatorTab() {
                   </div>
                 ) : (
                   <div
-                    className="grid grid-cols-6 gap-0.5 sm:gap-1 max-h-72 overflow-y-auto py-1 pr-0.5"
+                    className={`${materialGrid} max-h-72 overflow-y-auto py-1 pr-0.5`}
                     data-testid="craft-essence-grid"
                     onScroll={hideMaterialHover}
                   >
@@ -2606,7 +2708,7 @@ export function CraftingSimulatorTab() {
                             if (inspectOnlyMode || !check.valid) return;
                             handleActionClick({ kind: 'essence', id: ess.id });
                           }}
-                          className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
+                          className={`group relative ${materialButton} rounded-md border transition flex items-center min-w-0 ${
                             check.valid
                               ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
                               : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
@@ -2614,9 +2716,10 @@ export function CraftingSimulatorTab() {
                         >
                           <CraftMaterialIcon
                             materialId={ess.id}
-                            size={50}
+                            size={showMaterialLabels ? 30 : 50}
                             className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
                           />
+                          {materialLabel(name)}
                         </button>
                       );
                     })}
@@ -2650,8 +2753,7 @@ export function CraftingSimulatorTab() {
                       aria-disabled={!check.valid}
                       onMouseEnter={(e) => {
                         showMaterialHover({ kind: 'bone', id: bone.id }, e.currentTarget);
-                        setPoolViewMode('desecrated');
-                        if (!craftState.pendingDesecration) setPoolMinLevel(bone.minLevel);
+                        setHoverPoolPreview({ mode: 'desecrated', minLevel: craftState.pendingDesecration?.minLevel ?? bone.minLevel });
                       }}
                       onMouseLeave={hideMaterialHover}
                       onFocus={(e) => showMaterialHover({ kind: 'bone', id: bone.id }, e.currentTarget)}
@@ -2659,7 +2761,7 @@ export function CraftingSimulatorTab() {
                       onClick={() => {
                         setInspectedMaterial({ kind: 'bone', id: bone.id });
                         if (inspectOnlyMode || !check.valid) return;
-                        handleActionClick({ kind: 'bone', id: bone.id }, bone.minLevel);
+                        handleActionClick({ kind: 'bone', id: bone.id });
                       }}
                       className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 ${
                         check.valid
@@ -2799,97 +2901,6 @@ export function CraftingSimulatorTab() {
               </div>
             )}
 
-            <details open className="min-w-0 rounded-lg border border-rose-400/35 bg-[#1b1420] p-2.5 space-y-2" data-testid="craft-marks-panel">
-              <summary className="cursor-pointer font-semibold text-xs text-rose-200">{t(locale, 'craft.marks')}</summary>
-              <p className="text-[11px] text-zinc-300">{uiText(locale, '选印记后可点选物品上的目标词缀，或在下方选择；最后在重铸台揭示。', 'Choose a mark, then click a target modifier on the item or select it below. Reveal at the Reforging Bench.', '選印記後可點選物品上的目標詞綴，或在下方選擇；最後在重鑄台揭示。')}</p>
-              <label className="block text-[11px] text-rose-100 space-y-1">
-                <span>{uiText(locale, '征服者印记', 'Conqueror mark', '征服者印記')}</span>
-                <select data-testid="craft-mark-select" className="block w-full min-w-0 max-w-full rounded bg-[#131826] border border-rose-400/30 p-1.5 text-xs" value={selectedMark?.id ?? ''}
-                  onChange={(e) => { setSelectedMarkId(e.target.value); setSelectedMarkTargetUid(''); setInspectedMaterial({ kind: 'mark', id: e.target.value }); }}>
-                  <option value="">{uiText(locale, '选择印记', 'Choose a mark', '選擇印記')}</option>
-                  {marks.map((mark) => <option key={mark.id} value={mark.id} disabled={getEligibleMarkTargets(craftState, mark, ctx).length === 0}>
-                    {formatCraftText(locale === 'en' ? mark.en : locale === 'zh-TW' ? mark.zhTw : mark.zh, locale)} · {formatMarkKindLabel(mark.kind, locale)}
-                  </option>)}
-                </select>
-              </label>
-              {marks.length === 0 && <p className="text-[11px] text-zinc-400">{uiText(locale, '当前数据尚未提供可用印记。', 'No marks are available in the current data.', '目前資料尚未提供可用印記。')}</p>}
-              {selectedMark && <>
-                <div className="flex items-start gap-2 min-w-0">
-                  <CraftMaterialIcon materialId={selectedMark.id} size={30} />
-                  <p className="text-[11px] text-zinc-300 break-words min-w-0">{formatCraftText(locale === 'en' ? selectedMark.descEn : locale === 'zh-TW' ? selectedMark.descZhTw : selectedMark.descZh, locale)}</p>
-                </div>
-                <label className="block text-[11px] space-y-1 text-zinc-200">
-                  <span>{uiText(locale, '目标词缀', 'Target modifier', '目標詞綴')}</span>
-                  <select data-testid="craft-mark-target-select" className="block w-full min-w-0 max-w-full rounded bg-[#131826] p-1.5 text-xs" value={markTarget?.uid ?? ''} onChange={(e) => setSelectedMarkTargetUid(e.target.value)}>
-                    {!markTarget && <option value="">{uiText(locale, '没有符合条件的词缀', 'No eligible modifiers', '沒有符合條件的詞綴')}</option>}
-                    {markTargets.map((aff) => <option key={aff.uid} value={aff.uid}>{formatAffixLines(aff, locale).join(' / ')}</option>)}
-                  </select>
-                </label>
-                <button type="button" data-testid="craft-apply-mark" disabled={!markCheck?.valid} onClick={() => { if (markAction) handleActionClick(markAction); }}
-                  className="w-full rounded border border-rose-400/50 bg-rose-900/40 p-2 text-xs text-rose-100 disabled:opacity-50 disabled:cursor-not-allowed">
-                  {uiText(locale, '应用印记', 'Apply mark', '套用印記')}
-                </button>
-                {!markCheck?.valid && <p className="text-[11px] text-amber-200 break-words">{validationReason(markCheck) || getCraftingSystemGuide(selectedMark.kind, locale).hint}</p>}
-              </>}
-              {allAffixes.some((aff) => aff.forgemark) && <>
-                <button type="button" data-testid="craft-reforge-marks" disabled={!reforgeCheck.valid} title={validationReason(reforgeCheck)}
-                  onClick={() => handleActionClick({ kind: 'reforge_marks' })}
-                  className="w-full rounded border-2 border-amber-300/70 bg-amber-700/35 p-2 font-bold text-xs text-amber-100 disabled:opacity-50">{t(locale, 'craft.reforgeMarks')}</button>
-                {!reforgeCheck.valid && <p className="text-[11px] text-amber-200 break-words">{validationReason(reforgeCheck)}</p>}
-              </>}
-            </details>
-
-            {(alloys.length > 0 || transforms.length > 0) && <details className="min-w-0 rounded-lg border border-cyan-400/30 p-2.5 space-y-2" data-testid="craft-runeforging-panel">
-              <summary className="cursor-pointer text-xs font-semibold text-cyan-200">{t(locale, 'craft.runeforging')}</summary>
-              <p className="text-[11px] text-zinc-300">{getCraftingSystemGuide('runeforging', locale).hint}</p>
-              {alloys.map((mod) => {
-                const action: CraftActionPayload = { kind: 'alloy', modId: mod.id };
-                const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
-                return <div key={mod.id} className="min-w-0">
-                  <button type="button" data-testid={`craft-alloy-${mod.id}`} disabled={!check.valid} onClick={() => handleActionClick(action)}
-                    className="w-full rounded border border-cyan-400/30 bg-cyan-950/25 p-2 text-left text-[11px] text-cyan-100 break-words disabled:opacity-50">
-                    <strong className="block text-cyan-200">{alloyCurrencyName(mod.id, locale)}</strong>
-                    {formatModTemplateLines(mod, locale).join(' / ')}
-                  </button>
-                  {!check.valid && <p className="text-[10px] text-zinc-400 break-words">{validationReason(check)}</p>}
-                </div>;
-              })}
-              {transforms.map((targetBaseName) => {
-                const action: CraftActionPayload = { kind: 'verisium', targetBaseName };
-                const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
-                return <div key={targetBaseName} className="min-w-0">
-                  <button type="button" data-testid="craft-verisium-transform" disabled={!check.valid} onClick={() => handleActionClick(action)}
-                    className="w-full rounded border border-cyan-400/30 bg-cyan-950/25 p-1.5 text-left text-[11px] text-cyan-100 break-words disabled:opacity-50 flex items-center gap-2">
-                    <ItemIcon
-                      game="poe2"
-                      item={{ baseName: targetBaseName, rarity: craftState.rarity }}
-                      slotHint={getCraftItemIconSpec(ctx.bases[targetBaseName]?.itemClass ?? craftState.itemClass, targetSlot).slotHint}
-                      size="xs"
-                      decorative
-                    />
-                    <span className="min-w-0 break-words">→ {formatBaseDisplayName(targetBaseName, locale)}</span>
-                  </button>
-                  {!check.valid && <p className="text-[10px] text-zinc-400 break-words">{validationReason(check)}</p>}
-                </div>;
-              })}
-            </details>}
-
-            {/* Phase 2 Endgame Workbench Tools (Runes/Aldur, Hinekora Preview, Vaal Infuser & Anoint, Recombinator) */}
-            <CraftingEndgameToolsPanel
-              locale={locale}
-              ctx={ctx}
-              craftState={craftState}
-              applicableRunes={applicableEndgameRunes}
-              activeOmenIds={activeOmenIds}
-              anointOptions={anointOptions}
-              onApplyAction={(action) => handleActionClick(action)}
-              onExecuteHinekora={handleExecuteHinekora}
-              onPreviewHinekora={(seed) => previewHinekoraOutcomes(craftState, ctx, seed, activeOmenIds)}
-              onPreviewRecombine={(input: RecombineInput) => previewRecombine(input, ctx)}
-              onExecuteRecombine={(input: RecombineInput) => executeRecombine(input, ctx, Math.random)}
-              onLoadRecombinedItem={handleLoadRecombinedItem}
-            />
-
             {/* Steering Omens Shelf */}
             <div className="border-t border-[#23293c] pt-2.5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -2963,7 +2974,7 @@ export function CraftingSimulatorTab() {
                 </div>
               )}
 
-              <div className="grid grid-cols-6 gap-0.5 sm:gap-1" data-testid="craft-omen-grid">
+              <div className={materialGrid} onScroll={hideMaterialHover} data-testid="craft-omen-grid">
                 {ctx.meta.omens
                   .filter((o) => showLegacyOmens || !o.legacy)
                   .map((omen) => {
@@ -2990,7 +3001,7 @@ export function CraftingSimulatorTab() {
                           if (inspectOnlyMode) return;
                           setActiveOmenIds((prev) => toggleActiveOmen(prev, omen.id, ctx));
                         }}
-                        className={`group relative h-[52px] sm:h-[56px] rounded-md border transition flex items-center justify-center min-w-0 cursor-pointer ${
+                        className={`group relative ${materialButton} rounded-md border transition flex items-center min-w-0 cursor-pointer ${
                           active
                             ? 'bg-purple-500/25 border-purple-400 ring-1 ring-purple-400/70 shadow-[0_0_8px_rgba(168,85,247,0.35)]'
                             : 'bg-transparent border-transparent hover:bg-white/8 hover:border-purple-400/35'
@@ -2998,9 +3009,10 @@ export function CraftingSimulatorTab() {
                       >
                         <CraftMaterialIcon
                           materialId={omen.id}
-                          size={50}
+                          size={showMaterialLabels ? 30 : 50}
                           className="transition-transform group-hover:scale-110"
                         />
+                        {materialLabel(name)}
                         {active && (
                           <span className="pointer-events-none absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-purple-500 border border-purple-200 flex items-center justify-center shadow">
                             <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
@@ -3011,15 +3023,141 @@ export function CraftingSimulatorTab() {
                   })}
               </div>
             </div>
+
+            <details open={!!selectedMark || allAffixes.some(affix => !!affix.forgemark)} className="min-w-0 rounded-lg border border-rose-400/35 bg-[#1b1420] p-2.5 space-y-2" data-testid="craft-marks-panel">
+              <summary className="cursor-pointer font-semibold text-xs text-rose-200">{t(locale, 'craft.marks')}</summary>
+              <p className="text-[11px] text-zinc-300">{uiText(locale, '选印记后可点选物品上的目标词缀，或在下方选择；最后在重铸台揭示。', 'Choose a mark, then click a target modifier on the item or select it below. Reveal at the Reforging Bench.', '選印記後可點選物品上的目標詞綴，或在下方選擇；最後在重鑄台揭示。')}</p>
+              <label className="block text-[11px] text-rose-100 space-y-1">
+                <span>{uiText(locale, '征服者印记', 'Conqueror mark', '征服者印記')}</span>
+                <select data-testid="craft-mark-select" className="block w-full min-w-0 max-w-full rounded bg-[#131826] border border-rose-400/30 p-1.5 text-xs" value={selectedMark?.id ?? ''}
+                  onMouseEnter={(e) => { if (selectedMark) showMaterialHover({ kind: 'mark', id: selectedMark.id, targetUid: markTarget?.uid }, e.currentTarget); }}
+                  onMouseLeave={hideMaterialHover}
+                  onFocus={(e) => { if (selectedMark) showMaterialHover({ kind: 'mark', id: selectedMark.id, targetUid: markTarget?.uid }, e.currentTarget); }}
+                  onBlur={hideMaterialHover}
+                  onChange={(e) => { setSelectedMarkId(e.target.value); setSelectedMarkTargetUid(''); setInspectedMaterial({ kind: 'mark', id: e.target.value }); }}>
+                  <option value="">{uiText(locale, '选择印记', 'Choose a mark', '選擇印記')}</option>
+                  {marks.map((mark) => <option key={mark.id} value={mark.id} disabled={getEligibleMarkTargets(craftState, mark, ctx).length === 0}>
+                    {formatCraftText(locale === 'en' ? mark.en : locale === 'zh-TW' ? mark.zhTw : mark.zh, locale)} · {formatMarkKindLabel(mark.kind, locale)}
+                  </option>)}
+                </select>
+              </label>
+              {marks.length === 0 && <p className="text-[11px] text-zinc-400">{uiText(locale, '当前数据尚未提供可用印记。', 'No marks are available in the current data.', '目前資料尚未提供可用印記。')}</p>}
+              {selectedMark && <>
+                <div className="flex items-start gap-2 min-w-0">
+                  <CraftMaterialIcon materialId={selectedMark.id} size={30} />
+                  <p className="text-[11px] text-zinc-300 break-words min-w-0">{formatCraftText(locale === 'en' ? selectedMark.descEn : locale === 'zh-TW' ? selectedMark.descZhTw : selectedMark.descZh, locale)}</p>
+                </div>
+                <label className="block text-[11px] space-y-1 text-zinc-200">
+                  <span>{uiText(locale, '目标词缀', 'Target modifier', '目標詞綴')}</span>
+                  <select data-testid="craft-mark-target-select" className="block w-full min-w-0 max-w-full rounded bg-[#131826] p-1.5 text-xs" value={markTarget?.uid ?? ''} onChange={(e) => setSelectedMarkTargetUid(e.target.value)}>
+                    {!markTarget && <option value="">{uiText(locale, '没有符合条件的词缀', 'No eligible modifiers', '沒有符合條件的詞綴')}</option>}
+                    {markTargets.map((aff) => <option key={aff.uid} value={aff.uid}>{formatAffixLines(aff, locale).join(' / ')}</option>)}
+                  </select>
+                </label>
+                <button type="button" data-testid="craft-apply-mark" disabled={!markCheck?.valid}
+                  onMouseEnter={(e) => showMaterialHover({ kind: 'mark', id: selectedMark.id, targetUid: markTarget?.uid }, e.currentTarget)}
+                  onMouseLeave={hideMaterialHover}
+                  onFocus={(e) => showMaterialHover({ kind: 'mark', id: selectedMark.id, targetUid: markTarget?.uid }, e.currentTarget)}
+                  onBlur={hideMaterialHover}
+                  onClick={() => { if (markAction) handleActionClick(markAction); }}
+                  className="w-full rounded border border-rose-400/50 bg-rose-900/40 p-2 text-xs text-rose-100 disabled:opacity-50 disabled:cursor-not-allowed">
+                  {uiText(locale, '应用印记', 'Apply mark', '套用印記')}
+                </button>
+                {!markCheck?.valid && <p className="text-[11px] text-amber-200 break-words">{validationReason(markCheck) || getCraftingSystemGuide(selectedMark.kind, locale).hint}</p>}
+              </>}
+              {allAffixes.some((aff) => aff.forgemark) && <>
+                <button type="button" data-testid="craft-reforge-marks" disabled={!reforgeCheck.valid} title={validationReason(reforgeCheck)}
+                  onClick={() => handleActionClick({ kind: 'reforge_marks' })}
+                  className="w-full rounded border-2 border-amber-300/70 bg-amber-700/35 p-2 font-bold text-xs text-amber-100 disabled:opacity-50">{t(locale, 'craft.reforgeMarks')}</button>
+                {!reforgeCheck.valid && <p className="text-[11px] text-amber-200 break-words">{validationReason(reforgeCheck)}</p>}
+              </>}
+            </details>
+
+            {(alloys.length > 0 || transforms.length > 0) && <details className="min-w-0 rounded-lg border border-cyan-400/30 p-2.5 space-y-2" data-testid="craft-runeforging-panel">
+              <summary className="cursor-pointer text-xs font-semibold text-cyan-200">{t(locale, 'craft.runeforging')}</summary>
+              <p className="text-[11px] text-zinc-300">{getCraftingSystemGuide('runeforging', locale).hint}</p>
+              {alloys.map((mod) => {
+                const action: CraftActionPayload = { kind: 'alloy', modId: mod.id };
+                const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
+                return <div key={mod.id} className="min-w-0">
+                  <button type="button" data-testid={`craft-alloy-${mod.id}`} disabled={!check.valid}
+                    onMouseEnter={() => setHoveredHighlightAction(action)}
+                    onMouseLeave={hideMaterialHover}
+                    onFocus={() => setHoveredHighlightAction(action)}
+                    onBlur={hideMaterialHover}
+                    onClick={() => handleActionClick(action)}
+                    className="w-full rounded border border-cyan-400/30 bg-cyan-950/25 p-2 text-left text-[11px] text-cyan-100 break-words disabled:opacity-50">
+                    <strong className="block text-cyan-200">{alloyCurrencyName(mod.id, locale)}</strong>
+                    {formatModTemplateLines(mod, locale).join(' / ')}
+                  </button>
+                  {!check.valid && <p className="text-[10px] text-zinc-400 break-words">{validationReason(check)}</p>}
+                </div>;
+              })}
+              {transforms.map((targetBaseName) => {
+                const action: CraftActionPayload = { kind: 'verisium', targetBaseName };
+                const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
+                return <div key={targetBaseName} className="min-w-0">
+                  <button type="button" data-testid="craft-verisium-transform" disabled={!check.valid} onClick={() => handleActionClick(action)}
+                    className="w-full rounded border border-cyan-400/30 bg-cyan-950/25 p-1.5 text-left text-[11px] text-cyan-100 break-words disabled:opacity-50 flex items-center gap-2">
+                    <ItemIcon
+                      game="poe2"
+                      item={{ baseName: targetBaseName, rarity: craftState.rarity }}
+                      slotHint={getCraftItemIconSpec(ctx.bases[targetBaseName]?.itemClass ?? craftState.itemClass, targetSlot).slotHint}
+                      size="xs"
+                      decorative
+                    />
+                    <span className="min-w-0 break-words">→ {formatBaseDisplayName(targetBaseName, locale)}</span>
+                  </button>
+                  {!check.valid && <p className="text-[10px] text-zinc-400 break-words">{validationReason(check)}</p>}
+                </div>;
+              })}
+            </details>}
+
+            {/* Phase 2 Endgame Workbench Tools (Runes/Aldur, Hinekora Preview, Vaal Infuser & Anoint, Recombinator) */}
+            <CraftingEndgameToolsPanel
+              buildDeltaContext={endgameBuildDeltaContext}
+              locale={locale}
+              ctx={ctx}
+              craftState={craftState}
+              applicableRunes={applicableEndgameRunes}
+              activeOmenIds={activeOmenIds}
+              anointOptions={anointOptions}
+              onApplyAction={(action) => handleActionClick(action)}
+              onExecuteHinekora={handleExecuteHinekora}
+              onPreviewHinekora={(seed) => previewHinekoraOutcomes(craftState, ctx, seed, activeOmenIds)}
+              onPreviewRecombine={(input: RecombineInput) => previewRecombine(input, ctx)}
+              onToggleLuckyOmen={() => setActiveOmenIds(ids => toggleActiveOmen(ids, 'OmenofRecombination', ctx))}
+              onExecuteRecombine={(input: RecombineInput) => {
+                const result = executeRecombine(input, ctx, Math.random);
+                if (result.consumedMaterials?.OmenofRecombination)
+                  setActiveOmenIds(ids => ids.filter(id => id !== 'OmenofRecombination'));
+                if (result.ok && !result.succeeded) {
+                  const lost = craftState.id === input.itemA.id || craftState.id === input.itemB.id;
+                  commitNextState(lost ? { ...craftState, destroyed: true } : craftState,
+                    { en: result.logEn, zh: result.logZh, zhTw: result.logZhTw }, result.consumedMaterials);
+                }
+                return result;
+              }}
+              onLoadRecombinedItem={handleLoadRecombinedItem}
+            />
           </div>
         </div>
 
         {/* CENTER COLUMN: PoE 2 Item Card, Well of Souls 3-Choice Reveal & Live Build Impact */}
         <div
+          ref={itemPane}
           className={`lg:col-span-4 space-y-3 min-w-0 ${
             mobilePane !== 'item' ? 'hidden lg:block' : ''
           }`}
         >
+          <CraftCheckpointsBar locale={locale} current={{
+            craftState, consumption, activeOmenIds, targetSlot, totalCostEx: spend.totalEx, dpsDeltaPct: liveDelta?.dpsDeltaPct ?? null,
+          }} onRestore={point => {
+            setHistoryPast(p => [...p.slice(-49), { craftState, consumption, activeOmenIds, targetSlot }]);
+            setHistoryFuture([]);
+            restoreSnapshot(point);
+            setStatusBanner({ ok: true, text: uiText(locale, `已恢复「${point.label}」`, `Restored “${point.label}”`, `已還原「${point.label}」`) });
+          }} />
           {/* Authentic PoE 2 Item Card */}
           <div className={`rounded-lg border-2 p-4 space-y-3 shadow-lg ${rarityBorder}`}>
             <div className="text-center space-y-0.5">
@@ -3084,45 +3222,45 @@ export function CraftingSimulatorTab() {
             </div>}
 
             {/* Resolved Local Weapon / Defence Header */}
-            {buildDelta?.resolved && (buildDelta.resolved.weaponStats || buildDelta.resolved.armourStats) && (
+            {resolved && (weapon || resolved.armourStats) && (
               <div className="border-t border-white/10 pt-2 text-center text-xs text-zinc-200 space-y-0.5">
-                {buildDelta.resolved.weaponStats && (
+                {weapon && weaponDps && (
                   <>
                     <div>
                       {uiText(locale, '物理伤害：', 'Physical Damage: ', '物理傷害：')}
-                      <span className="font-mono text-sky-200">
-                        {buildDelta.resolved.weaponStats.physicalMin}–{buildDelta.resolved.weaponStats.physicalMax}
-                      </span>
-                      {' · '}
-                      <span className="font-mono text-amber-300">
-                        {Math.round(
-                          ((buildDelta.resolved.weaponStats.physicalMin + buildDelta.resolved.weaponStats.physicalMax) / 2) *
-                            buildDelta.resolved.weaponStats.attacksPerSecond,
-                        )}{' '}
-                        {uiText(locale, '物伤 DPS', 'pDPS', '物傷 DPS')}
-                      </span>
+                      <span className="font-mono text-sky-200">{weapon.physicalMin}–{weapon.physicalMax}</span>
                     </div>
-                    <div className="text-[11px] text-zinc-400">
-                      {uiText(locale, '暴击率', 'Crit', '暴擊率')}: {buildDelta.resolved.weaponStats.critChance.toFixed(2)}% · {uiText(locale, '攻速', 'APS', '攻速')}: {buildDelta.resolved.weaponStats.attacksPerSecond.toFixed(2)}
+                    <div className="flex flex-wrap justify-center gap-x-3 font-mono" data-testid="craft-weapon-dps">
+                      <span>{uiText(locale, '物理 DPS', 'pDPS', '物理 DPS')} {Math.round(weaponDps.physical)}</span>
+                      {weaponDps.elemental > 0 && <span>{uiText(locale, '元素 DPS', 'eDPS', '元素 DPS')} {Math.round(weaponDps.elemental)}</span>}
+                      {weaponDps.chaos > 0 && <span>{uiText(locale, '混沌 DPS', 'cDPS', '混沌 DPS')} {Math.round(weaponDps.chaos)}</span>}
+                      <span className="text-amber-300">{uiText(locale, '总 DPS', 'Total DPS', '總 DPS')} {Math.round(weaponDps.total)}</span>
+                    </div>
+                    <div className="flex flex-wrap justify-center gap-x-3 text-[11px] text-zinc-400">
+                      <span>{uiText(locale, '暴击率', 'Crit', '暴擊率')}: {weapon.critChance.toFixed(2)}%</span>
+                      <span>{uiText(locale, '攻速', 'APS', '攻速')}: {weapon.attacksPerSecond.toFixed(2)}</span>
+                      {weapon.reloadTime !== undefined && (
+                        <span>{uiText(locale, '装填时间', 'Reload Time', '裝填時間')}: {weapon.reloadTime.toFixed(2)}{uiText(locale, '秒', 's', '秒')}</span>
+                      )}
                     </div>
                   </>
                 )}
-                {buildDelta.resolved.armourStats && (
+                {resolved.armourStats && (
                   <div className="flex flex-wrap items-center justify-center gap-3 font-mono text-xs">
-                    {buildDelta.resolved.armourStats.armour ? (
-                      <span>{uiText(locale, '护甲', 'AR', '護甲')}: {buildDelta.resolved.armourStats.armour}</span>
+                    {resolved.armourStats.armour ? (
+                      <span>{uiText(locale, '护甲', 'AR', '護甲')}: {resolved.armourStats.armour}</span>
                     ) : null}
-                    {buildDelta.resolved.armourStats.evasion ? (
-                      <span>{uiText(locale, '闪避', 'EV', '閃避值')}: {buildDelta.resolved.armourStats.evasion}</span>
+                    {resolved.armourStats.evasion ? (
+                      <span>{uiText(locale, '闪避', 'EV', '閃避值')}: {resolved.armourStats.evasion}</span>
                     ) : null}
-                    {buildDelta.resolved.armourStats.energyShield ? (
-                      <span className="text-sky-200">{uiText(locale, '护盾', 'ES', '護盾')}: {buildDelta.resolved.armourStats.energyShield}</span>
+                    {resolved.armourStats.energyShield ? (
+                      <span className="text-sky-200">{uiText(locale, '护盾', 'ES', '護盾')}: {resolved.armourStats.energyShield}</span>
                     ) : null}
-                    {buildDelta.resolved.armourStats.ward ? (
-                      <span className="text-amber-200">{uiText(locale, '结界', 'Ward', '結界')}: {buildDelta.resolved.armourStats.ward}</span>
+                    {resolved.armourStats.ward ? (
+                      <span className="text-amber-200">{uiText(locale, '结界', 'Ward', '結界')}: {resolved.armourStats.ward}</span>
                     ) : null}
-                    {buildDelta.resolved.armourStats.blockChance ? (
-                      <span>{uiText(locale, '格挡', 'Block', '格擋')}: {buildDelta.resolved.armourStats.blockChance}%</span>
+                    {resolved.armourStats.blockChance ? (
+                      <span>{uiText(locale, '格挡', 'Block', '格擋')}: {resolved.armourStats.blockChance}%</span>
                     ) : null}
                   </div>
                 )}
@@ -3240,13 +3378,49 @@ export function CraftingSimulatorTab() {
                         : aff.isCrafted
                           ? 'text-cyan-300'
                           : 'text-indigo-100';
+                    const highlight = hoveredAffixHighlights[aff.uid];
+                    const highlightClass =
+                      highlight?.kind === 'target_remove'
+                        ? 'bg-rose-950/55 border-rose-400/90 ring-1 ring-rose-400/60'
+                        : highlight?.kind === 'maybe_remove'
+                          ? 'bg-amber-950/35 border-amber-400/70'
+                          : highlight?.kind === 'protected'
+                            ? 'bg-black/25 border-emerald-500/35 opacity-85'
+                            : highlight?.kind === 'flux_convert'
+                              ? 'bg-cyan-950/40 border-cyan-400/80'
+                              : highlight?.kind === 'fracture_candidate'
+                                ? 'bg-yellow-950/35 border-yellow-400/75'
+                                : highlight?.kind === 'mark_eligible'
+                                  ? 'bg-fuchsia-950/35 border-fuchsia-400/75'
+                                  : 'bg-black/25 border-white/8';
+                    const highlightBadgeClass =
+                      highlight?.kind === 'target_remove'
+                        ? 'bg-rose-500/25 border-rose-400/70 text-rose-100'
+                        : highlight?.kind === 'maybe_remove'
+                          ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
+                          : highlight?.kind === 'protected'
+                            ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                            : highlight?.kind === 'flux_convert'
+                              ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100'
+                              : highlight?.kind === 'fracture_candidate'
+                                ? 'bg-yellow-500/20 border-yellow-400/60 text-yellow-100'
+                                : 'bg-fuchsia-500/20 border-fuchsia-400/60 text-fuchsia-100';
                     return (
                       <div
                         key={aff.uid}
-                        className="group rounded bg-black/25 border border-white/8 px-2.5 py-1.5 flex items-start justify-between gap-2"
+                        data-highlight-kind={highlight?.kind}
+                        className={`group rounded border px-2.5 py-1.5 flex items-start justify-between gap-2 transition-colors ${highlightClass}`}
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1">
+                            {highlight && (
+                              <span
+                                data-testid={`craft-affix-highlight-${highlight.kind}`}
+                                className={`text-[9px] px-1 rounded border font-semibold ${highlightBadgeClass}`}
+                              >
+                                {uiText(locale, highlight.labelZh, highlight.labelEn, highlight.labelZhTw)}
+                              </span>
+                            )}
                             <span
                               className={`font-mono text-[9px] px-1 rounded font-bold ${
                                 aff.side === 'P'
@@ -3409,11 +3583,19 @@ export function CraftingSimulatorTab() {
 
           {/* Session Currency Consumption Summary — directly below the Item Card */}
           <div className="pob-panel rounded-lg p-3 space-y-2" data-testid="craft-consumption-panel">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-zinc-300">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-auto text-xs font-bold text-zinc-300">
                 {uiText(locale, '本次做装消耗统计', 'Materials Consumed', '本次做裝消耗統計')}
               </span>
-              {Object.keys(consumption).length > 0 && (
+              <button type="button" data-testid="craft-consumption-prices" className="rounded border border-amber-400/40 px-2 py-1 text-[11px] text-amber-200"
+                onClick={() => {
+                  setPlannerInitialSavedPlan(null);
+                  setPlannerInitialRecipe(null);
+                  setRouteModalOpen('prices');
+                }}>
+                {uiText(locale, '物价', 'Prices', '物價')}
+              </button>
+              {spend.breakdown.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setConsumption({})}
@@ -3423,20 +3605,39 @@ export function CraftingSimulatorTab() {
                 </button>
               )}
             </div>
-            {Object.keys(consumption).length === 0 ? (
+            <div className="text-xs font-semibold text-amber-200 break-words" data-testid="craft-total-spent">
+              {uiText(locale, '总花费', 'Total Spent', '總花費')} · {formatSpend(spend.totalEx)} Ex ≈ {spend.totalDiv.toLocaleString(locale, { maximumFractionDigits: 4 })} Div
+            </div>
+            {budget && (
+              <div className="space-y-1 text-[11px] text-zinc-300" data-testid="craft-route-spend">
+                <div className="flex flex-wrap justify-between gap-x-2">
+                  <span>{uiText(locale, '路线预期', 'Expected', '路線預期')} {formatSpend(budget.expectedCostEx)} Ex</span>
+                  <span>P90 {formatSpend(budget.p90CostEx)} Ex</span>
+                </div>
+                <div className="relative h-1.5 overflow-hidden rounded bg-zinc-700" role="progressbar"
+                  aria-label={uiText(locale, '路线预算消耗', 'Route budget spent', '路線預算消耗')}
+                  aria-valuenow={Math.min(spend.totalEx, budgetMax)} aria-valuemax={budgetMax}>
+                  <div className={`h-full ${spend.totalEx > budget.p90CostEx ? 'bg-rose-400' : spend.totalEx > budget.expectedCostEx ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                    style={{ width: `${Math.min(100, spend.totalEx / budgetMax * 100)}%` }} />
+                  <span className="absolute top-0 h-full w-0.5 bg-white" style={{ left: `${budget.expectedCostEx / budgetMax * 100}%` }} />
+                </div>
+              </div>
+            )}
+            {spend.breakdown.length === 0 ? (
               <div className="text-[11px] text-zinc-500">
                 {uiText(locale, '尚未消耗通货', 'No currency used yet', '尚未消耗通貨')}
               </div>
             ) : (
               <div className="flex flex-wrap gap-1.5">
-                {Object.entries(consumption).map(([matId, count]) => (
+                {spend.breakdown.map(({ materialId: matId, count, costEx }) => (
                   <span
                     key={matId}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-[#161b29] border border-[#2a324a] text-zinc-200"
+                    className="inline-flex max-w-full flex-wrap items-center break-words gap-1 px-2 py-0.5 rounded text-[11px] bg-[#161b29] border border-[#2a324a] text-zinc-200"
                   >
                     <CraftMaterialIcon materialId={matId} size={16} />
-                    <span>{materialNameById(matId)}</span>
+                    <span className="min-w-0">{materialNameById(matId)}</span>
                     <span className="font-mono font-bold text-amber-300">×{count}</span>
+                    <span className="text-zinc-400">{formatSpend(costEx)} Ex</span>
                   </span>
                 ))}
               </div>
@@ -3448,16 +3649,48 @@ export function CraftingSimulatorTab() {
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
-                {uiText(
-                  locale,
-                  `穿戴收益实时预览 — 对比「${getSlotLabel(locale, targetSlot)}」`,
-                  `Live Build Impact vs ${getSlotLabel(locale, targetSlot)}`,
-                  `穿戴收益即時預覽 — 對比「${getSlotLabel(locale, targetSlot)}」`,
-                )}
+                {craftState.itemClass === 'Jewel'
+                  ? uiText(
+                      locale,
+                      `珠宝收益实时预览 — ${allocatedJewelSockets.find((s) => s.nodeId === selectedJewelSocketId)?.label ?? '天赋树珠宝孔'}`,
+                      `Live Jewel Impact — ${allocatedJewelSockets.find((s) => s.nodeId === selectedJewelSocketId)?.label ?? 'Passive Tree Socket'}`,
+                      `珠寶收益即時預覽 — ${allocatedJewelSockets.find((s) => s.nodeId === selectedJewelSocketId)?.label ?? '天賦樹珠寶孔'}`,
+                    )
+                  : uiText(
+                      locale,
+                      `穿戴收益实时预览 — 对比「${getSlotLabel(locale, targetSlot)}」`,
+                      `Live Build Impact vs ${getSlotLabel(locale, targetSlot)}`,
+                      `穿戴收益即時預覽 — 對比「${getSlotLabel(locale, targetSlot)}」`,
+                    )}
               </span>
+              {isCalculatingDelta && (
+                <span role="status" className="shrink-0 animate-pulse text-[10px] text-emerald-300">
+                  {uiText(locale, '计算中…', 'Calculating…', '計算中…')}
+                </span>
+              )}
             </div>
 
-            {buildDelta ? (
+            {craftState.itemClass === 'Jewel' && allocatedJewelSockets.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="text-zinc-400 shrink-0">
+                  {uiText(locale, '对比天赋树珠宝孔：', 'Compare Tree Jewel Socket:', '對比天賦樹珠寶孔：')}
+                </span>
+                <select
+                  data-testid="craft-jewel-socket-select"
+                  value={selectedJewelSocketId ?? ''}
+                  onChange={(e) => setSelectedJewelSocketId(Number(e.target.value) || undefined)}
+                  className="pob-input rounded px-2 py-0.5 text-[11px] min-w-0 flex-1 max-w-full"
+                >
+                  {allocatedJewelSockets.map((s) => (
+                    <option key={s.nodeId} value={s.nodeId}>
+                      {s.label}{s.currentItemName ? ` (${s.currentItemName})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {buildDelta && !craftState.destroyed && (craftState.itemClass === 'Jewel' ? canEvaluateJewelDelta : isSlotCompatible) ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-mono" data-testid="craft-build-delta">
                 <div className="rounded bg-[#121723] border border-[#232a3d] p-2">
                   <div className="text-[10px] text-zinc-400">{uiText(locale, '全技能总 DPS', 'Full DPS', '全技能總 DPS')}</div>
@@ -3475,12 +3708,33 @@ export function CraftingSimulatorTab() {
                 </div>
                 <div className="rounded bg-[#121723] border border-[#232a3d] p-2 col-span-2 sm:col-span-1">
                   <div className="text-[10px] text-zinc-400">
-                    {uiText(locale, '生命 / 护盾 / 精魂', 'Life / ES / Spirit', '生命 / 護盾 / 精魂')}
+                    {uiText(locale, '生命 / 护盾 / 魔力 / 精魂', 'Life / ES / Mana / Spirit', '生命 / 護盾 / 魔力 / 精魂')}
                   </div>
                   <div className="text-[11px] text-zinc-200">
-                    {formatSignedNum(buildDelta.lifeDelta)} / {formatSignedNum(buildDelta.esDelta)} / {formatSignedNum(buildDelta.spiritDelta)}
+                    {formatSignedNum(buildDelta.lifeDelta)} / {formatSignedNum(buildDelta.esDelta)} / {formatSignedNum(buildDelta.manaDelta)} / {formatSignedNum(buildDelta.spiritDelta)}
                   </div>
                 </div>
+                <div className="col-span-full grid grid-cols-2 gap-1.5">
+                  {buildDelta.resistances.map(({ type, value, cap, delta, uncapped }) => (
+                    <div key={type} className="rounded border border-[#232a3d] bg-[#121723] p-2 text-[11px]">
+                      <div className="text-zinc-400">{uiText(locale, ...resistanceLabels[type])}</div>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                        <span className={delta < 0 ? 'text-rose-300' : 'text-zinc-200'}>{formatSignedNum(delta)}%</span>
+                        <span>{value}/{cap}%</span>
+                        {uncapped && <span className="rounded bg-amber-500/15 px-1 text-amber-300">
+                          {uiText(locale, '未达上限', 'Below cap', '未達上限')}
+                        </span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {buildDelta.shortfalls.length > 0 && (
+                  <div className="col-span-full rounded bg-rose-500/10 p-2 text-rose-300" data-testid="craft-attribute-shortfall">
+                    {uiText(locale, '装备属性需求不足', 'Equipment requirements unmet', '裝備屬性需求不足')} · {' '}
+                    {buildDelta.shortfalls.map(({ attr, deficit }) =>
+                      `${uiText(locale, ...attributeLabels[attr])} −${deficit}`).join(' / ')}
+                  </div>
+                )}
               </div>
             ) : craftState.destroyed ? (
               <div className="text-[11px] text-red-300">
@@ -3490,9 +3744,24 @@ export function CraftingSimulatorTab() {
               <div className="text-[11px] text-amber-300">
                 {uiText(locale, `当前底材与槽位「${getSlotLabel(locale, targetSlot)}」不匹配，请先切换兼容槽位或底材。`, `Current base is incompatible with ${getSlotLabel(locale, targetSlot)}; switch to a matching slot or base.`, `目前基底與欄位「${getSlotLabel(locale, targetSlot)}」不相容，請先切換相容欄位或基底。`)}
               </div>
+            ) : craftState.itemClass === 'Jewel' && !canEvaluateJewelDelta ? (
+              <div className="text-[11px] text-amber-300" data-testid="craft-jewel-socket-incompatible">
+                {allocatedJewelSockets.length > 0
+                  ? uiText(
+                      locale,
+                      '该珠宝无法嵌入当前所选插槽（例如仅限基础或非传奇珠宝插槽），请切换其他已分配插槽。',
+                      'This Jewel cannot be socketed into the selected socket (e.g. restricted to basic or non-Unique jewels); choose another allocated socket.',
+                      '此珠寶無法嵌入目前所選插槽（例如僅限基礎或非傳奇珠寶插槽），請切換其他已分配插槽。',
+                    )
+                  : uiText(locale, '珠宝请存入装备库后在天赋树插槽查看收益', 'Save Jewel to Stash to socket in Passive Tree', '珠寶請存入裝備庫後在天賦樹插槽查看收益')}
+              </div>
+            ) : isCalculatingDelta ? (
+              <div className="text-[11px] text-zinc-400">
+                {uiText(locale, '正在计算穿戴收益…', 'Calculating build impact…', '正在計算穿戴收益…')}
+              </div>
             ) : (
-              <div className="text-[11px] text-zinc-500">
-                {uiText(locale, '珠宝请存入装备库后在天赋树插槽查看收益', 'Save Jewel to Stash to socket in Passive Tree', '珠寶請存入裝備庫後在天賦樹插槽查看收益')}
+              <div className="text-[11px] text-zinc-400">
+                {uiText(locale, '暂无收益预览', 'Preview unavailable', '暫無收益預覽')}
               </div>
             )}
 
@@ -3540,236 +3809,26 @@ export function CraftingSimulatorTab() {
             mobilePane !== 'pool' ? 'hidden lg:block' : ''
           }`}
         >
-          <div className="pob-panel rounded-lg p-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-amber-200">
-                {uiText(locale, '当前可用词缀池', 'Available Mod Pool', '目前可用詞綴池')}
-              </span>
-              <div className="flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setPoolViewMode('normal')}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
-                    poolViewMode === 'normal'
-                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                      : 'bg-[#131722] border-[#262d42] text-zinc-400'
-                  }`}
-                >
-                  {uiText(locale, '基础池', 'Normal', '基礎池')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPoolViewMode('desecrated')}
-                  className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
-                    poolViewMode === 'desecrated'
-                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                      : 'bg-[#131722] border-[#262d42] text-zinc-400'
-                  }`}
-                >
-                  {uiText(locale, '深渊池', 'Abyss', '深淵池')}
-                </button>
-                {(['bloodforged', 'essence', 'alloy'] as const).map((pool) => <button key={pool} type="button" data-testid={`craft-pool-${pool}`} onClick={() => setPoolViewMode(pool)}
-                  className={`px-2 py-0.5 rounded text-[10px] border ${poolViewMode === pool ? 'border-rose-400/50 text-rose-200 bg-rose-950/30' : 'border-[#262d42] text-zinc-400'}`}>
-                  {pool === 'bloodforged' ? uiText(locale, '鲜血池', 'Bloodforged', '鮮血池') : pool === 'essence' ? uiText(locale, '精华池', 'Essence Pool', '精華池') : uiText(locale, '合金池', 'Alloy', '合金池')}
-                </button>)}
-              </div>
-            </div>
-
-            {/* Side + MinLevel + Search Filter */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="inline-flex rounded border border-[#262d42] bg-[#10141f] p-0.5 text-[11px]">
-                {([
-                  ['ALL', uiText(locale, '全部', 'All', '全部')],
-                  ['P', uiText(locale, '前缀', 'Prefix', '前綴')],
-                  ['S', uiText(locale, '后缀', 'Suffix', '後綴')],
-                ] as const).map(([sideId, label]) => (
-                  <button
-                    key={sideId}
-                    type="button"
-                    onClick={() => setPoolSideFilter(sideId)}
-                    disabled={!!pendingPool}
-                    className={`px-2 py-0.5 rounded cursor-pointer disabled:cursor-default ${
-                      (pendingPool?.side ?? poolSideFilter) === sideId ? 'bg-sky-500/25 text-sky-200 font-semibold' : 'text-zinc-400'
-                    }`}
-                  >
-                    {formatCraftText(label, locale)}
-                  </button>
-                ))}
-              </div>
-
-              <select
-                value={poolPreview?.query.minLevel ?? poolMinLevel}
-                onChange={(e) => setPoolMinLevel(Number(e.target.value))}
-                className="pob-input rounded px-1.5 py-1 text-[11px]"
-                title={uiText(locale, '预览最低词缀等级截断（对应高阶/完美通货）', 'Minimum Modifier Level cutoff preview', '預覽最低詞綴等級截斷（對應高階/完美通貨）')}
-              >
-                <option value={0}>Lv ≥ 1</option>
-                <option value={35}>{uiText(locale, 'Lv ≥ 35 (高阶)', 'Lv ≥ 35 (Greater)', 'Lv ≥ 35 (高階)')}</option>
-                <option value={40}>{uiText(locale, 'Lv ≥ 40 (远古)', 'Lv ≥ 40 (Ancient)', 'Lv ≥ 40 (遠古)')}</option>
-                <option value={44}>{uiText(locale, 'Lv ≥ 44 (高阶魔法)', 'Lv ≥ 44 (Gr. Magic)', 'Lv ≥ 44 (高階魔法)')}</option>
-                <option value={50}>{uiText(locale, 'Lv ≥ 50 (完美)', 'Lv ≥ 50 (Perfect)', 'Lv ≥ 50 (完美)')}</option>
-                <option value={70}>{uiText(locale, 'Lv ≥ 70 (完美魔法)', 'Lv ≥ 70 (Pf. Magic)', 'Lv ≥ 70 (完美魔法)')}</option>
-              </select>
-
-              <div className="relative flex-1 min-w-[110px]">
-                <Search className="w-3 h-3 text-zinc-500 absolute left-2 top-2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={poolSearch}
-                  onChange={(e) => setPoolSearch(e.target.value)}
-                  placeholder={uiText(locale, '搜索词缀...', 'Search mods...', '搜尋詞綴...')}
-                  className="pob-input w-full rounded pl-6 pr-2 py-1 text-[11px]"
-                />
-              </div>
-            </div>
-
-            <label className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-300">
-              {uiText(locale, '按最高阶中值排序', 'Sort by top-tier midpoint', '按最高階中值排序')}
-              <select
-                data-testid="craft-pool-sort"
-                className="pob-input min-w-0 flex-1 rounded px-2 py-1 text-xs"
-                value={sortStat} onChange={e => setSortStat(e.target.value)}
-              >
-                <option value="">{uiText(locale, '默认', 'Default', '預設')}</option>
-                <option value="life">{uiText(locale, '生命', 'Life', '生命')}</option>
-                <option value="dps">DPS</option>
-                <option value="ehp">{uiText(locale, '有效生命', 'EHP', '有效生命')}</option>
-              </select>
-            </label>
-            {/* Prefix / Suffix Group Count Summary */}
-            {poolReport && (
-              <div className="rounded bg-[#111520] border border-[#22283a] px-2.5 py-1.5 flex items-center justify-between text-[11px]">
-                <span className="text-sky-300 font-mono">
-                  {uiText(locale, '前缀', 'Prefix', '前綴')}: {poolReport.prefixGroups.length}
-                </span>
-                <span className="text-zinc-400 font-mono">
-                  {uiText(
-                    locale,
-                    `共 ${visiblePoolGroups.length} 组可用词缀`,
-                    `${visiblePoolGroups.length} mod groups`,
-                    `共 ${visiblePoolGroups.length} 組可用詞綴`,
-                  )}
-                </span>
-                <span className="text-amber-300 font-mono">
-                  {uiText(locale, '后缀', 'Suffix', '後綴')}: {poolReport.suffixGroups.length}
-                </span>
-              </div>
-            )}
-
-            {poolViewMode === 'desecrated' && (
-              <div
-                data-testid="craft-desecration-pool-banner"
-                className="flex min-w-0 items-start gap-1.5 rounded border border-emerald-400/30 bg-emerald-950/30 px-2.5 py-2 text-[11px] leading-4 text-emerald-100"
-              >
-                <Info className="mt-0.5 h-3 w-3 shrink-0" />
-                <span className="min-w-0 break-words">{getDesecrationPoolBannerText(activeBossOmenTag, locale)}</span>
-              </div>
-            )}
-
-            {/* Mother Affix Groups List */}
-            <div className="max-h-[480px] overflow-y-auto space-y-1 pr-0.5" data-testid="craft-pool-list">
-              {visiblePoolGroups.length === 0 ? (
-                <div className="py-6 text-center text-xs text-zinc-500">
-                  {uiText(locale, '当前筛选条件下没有可用候选词缀', 'No eligible modifiers under current filters', '目前篩選條件下沒有可用候選詞綴')}
-                </div>
-              ) : (
-                visiblePoolGroups.map((grp) => {
-                  const key = `${grp.side}:${grp.group}`;
-                  const expanded = Boolean(expandedGroups[key]);
-                  const topTier = grp.tiers[0]!;
-                  const repText = formatModTemplateLines(topTier.mod, locale).join(' / ');
-                  return (
-                    <div key={key} className="rounded border border-[#242b3e] bg-[#131724]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }))
-                        }
-                        className="w-full px-2.5 py-1.5 text-left flex items-start justify-between gap-2 hover:bg-[#191f31] cursor-pointer"
-                      >
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {sortStat && poolDeltas[key] != null && (
-                              <span className="font-mono text-xs text-emerald-300">
-                                {poolDeltas[key] > 0 ? '+' : ''}{Math.round(poolDeltas[key])}
-                              </span>
-                            )}
-                            {expanded ? (
-                              <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
-                            ) : (
-                              <ChevronRight className="w-3 h-3 text-zinc-400 shrink-0" />
-                            )}
-                            <span
-                              className={`font-mono text-[9px] px-1 rounded font-bold ${
-                                grp.side === 'P'
-                                  ? 'bg-sky-500/20 text-sky-200'
-                                  : 'bg-amber-500/20 text-amber-200'
-                              }`}
-                            >
-                              {grp.side === 'P' ? uiText(locale, '前', 'P', '前') : uiText(locale, '后', 'S', '後')}
-                            </span>
-                            <span className="text-[10px] text-zinc-400 font-mono">
-                              {grp.tiers.length} {uiText(locale, '阶', 'tiers', '階')}
-                            </span>
-                            {poolViewMode === 'desecrated' && (
-                              <DesecrationOriginBadge
-                                origin={classifyDesecrationGroupOrigin(grp.tiers.map(t => t.mod.p))}
-                                locale={locale}
-                                compact
-                              />
-                            )}
-                          </div>
-                          {topTier.mod.p === 'alloy' && <div className="text-[11px] text-cyan-200">{alloyCurrencyName(topTier.mod.id, locale)}</div>}
-                          <div className="text-xs text-zinc-100 break-words">{repText}</div>
-                        </div>
-                      </button>
-
-                      {expanded && (
-                        <div className="border-t border-[#22283a] bg-[#0e121c] px-2.5 py-1.5 space-y-1">
-                          {grp.tiers.map((tier) => (
-                            <div
-                              key={tier.mod.id}
-                              className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-[#191f2e] last:border-b-0"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono text-[10px] text-amber-200 font-bold">
-                                    T{tier.tierRank}
-                                  </span>
-                                  <span className="font-mono text-[10px] text-zinc-400">
-                                    Lv.{tier.mod.lv}
-                                  </span>
-                                  {poolViewMode === 'desecrated' && (
-                                    <DesecrationOriginBadge
-                                      origin={classifyDesecrationChoiceOrigin(tier.mod.p)}
-                                      locale={locale}
-                                      compact
-                                    />
-                                  )}
-                                </div>
-                                <div className="text-zinc-200 break-words">
-                                  {formatModTemplateLines(tier.mod, locale).join(' / ')}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={lockedAffixes}
-                                onClick={() => handleDirectSandboxAddMod(tier.mod, tier.tierRank)}
-                                title={uiText(locale, '沙盒直接添加此阶级词缀', 'Add this tier directly (sandbox)', '沙盒直接添加此階級詞綴')}
-                                className="p-1 rounded bg-sky-500/15 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 cursor-pointer shrink-0"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
+          <div className="pob-panel space-y-2 rounded-lg p-3">
+            <CraftAutoRollBar locale={locale} ctx={ctx} item={craftState} targets={pinnedTargets} onRemove={toggleTarget}
+              prices={craftPrices} activeOmenIds={activeOmenIds} inspectOnly={inspectOnlyMode}
+              onFinish={(result, log) => {
+                setActiveOmenIds(result.remaining);
+                if (result.attempts) commitNextState(result.item, log, result.consumed);
+                setStatusBanner({ ok: result.reason === 'hit', text: uiText(locale, log.zh, log.en, log.zhTw) });
+                setRollSummary(log);
+              }} />
+            {rollSummary && <div className="text-xs text-amber-200" role="status">
+              {uiText(locale, rollSummary.zh, rollSummary.en, rollSummary.zhTw)}
+            </div>}
           </div>
+          <CraftModPoolPanel locale={locale} craftState={craftState} ctx={ctx} activeOmenIds={activeOmenIds}
+            poolViewMode={poolViewMode} setPoolViewMode={setPoolViewMode} poolMinLevel={poolMinLevel}
+            setPoolMinLevel={setPoolMinLevel} previewOptions={poolPreviewOptions} comparison={comparison}
+            jewelBaselineBuild={build} exportedCoreItem={exportedCoreItem}
+            isSlotCompatible={isSlotCompatible} lockedAffixes={!!lockedAffixes}
+            handleDirectSandboxAddMod={handleDirectSandboxAddMod} pinnedTargets={pinnedTargets} onToggle={toggleTarget}
+            jewelSocketNodeId={selectedJewelSocketId} tree={poe2Tree ?? undefined} onFamilyBuildDeltas={handleFamilyBuildDeltas} />
         </div>
       </div>
 
@@ -3851,13 +3910,16 @@ export function CraftingSimulatorTab() {
 
       {/* MDP Optimal Crafting Route Solver & Reverse-Craft Modal */}
       <CraftingRoutePlannerModal
-        open={routeModalOpen}
+        open={Boolean(routeModalOpen)}
+        initialPriceDrawerOpen={routeModalOpen === 'prices'}
         onClose={() => {
           setRouteModalOpen(false);
           setPlannerInitialRecipe(null);
         }}
         locale={locale}
         ctx={ctx}
+        activeBuild={build}
+        activeCalc={calc}
         currentWorkbenchItem={craftState}
         initialRecipe={plannerInitialRecipe}
         initialSavedPlan={plannerInitialSavedPlan}
@@ -3953,6 +4015,69 @@ export function CraftingSimulatorTab() {
                 ))}
               </div>
             )}
+
+            {pinnedTargets.length > 0 && (() => {
+              const pinnedOdds = computePinnedTargetHitOdds(
+                craftState,
+                hoveredPopover.ref,
+                activeOmenIds,
+                pinnedTargets.map((t) => ({
+                  side: t.side,
+                  group: t.group,
+                  ...(t.modId ? { modId: t.modId } : { maxTierRank: t.tierRank }),
+                })),
+                ctx,
+              );
+              if (pinnedOdds.draws <= 0) return null;
+              const pct = (pinnedOdds.hitProbability * 100).toFixed(pinnedOdds.hitProbability >= 0.1 ? 1 : 2);
+              const tries = pinnedOdds.avgAttempts ? (pinnedOdds.avgAttempts >= 100 ? Math.round(pinnedOdds.avgAttempts) : pinnedOdds.avgAttempts.toFixed(1)) : '∞';
+              return (
+                <div
+                  data-testid="craft-hover-pinned-odds"
+                  className="text-[11px] text-emerald-200 bg-emerald-500/15 border border-emerald-400/40 rounded px-2 py-1 font-mono break-words"
+                >
+                  🎯 {uiText(locale, `命中钉选：${pct}%（约 ${tries} 次 · ${pinnedOdds.draws} 抽）`, `Hit pinned: ${pct}% (~${tries} tries · ${pinnedOdds.draws} draws)`, `命中釘選：${pct}%（約 ${tries} 次 · ${pinnedOdds.draws} 抽）`)}
+                </div>
+              );
+            })()}
+
+            {poolBuildDeltas && !popDetail.disabledReason && hoveredPopover.ref.kind === 'currency' && (() => {
+              const stepPool = computeSingleAddStepPoolReport(craftState, hoveredPopover.ref.id, activeOmenIds, ctx);
+              if (!stepPool) return null;
+              const expectedBaseline = craftState.itemClass === 'Jewel' ? build : comparison.baseline;
+              if (
+                poolBuildDeltas.craftState !== craftState ||
+                poolBuildDeltas.baselineBuild !== expectedBaseline ||
+                poolBuildDeltas.slot !== comparison.slot ||
+                poolBuildDeltas.jewelSocketNodeId !== selectedJewelSocketId ||
+                poolBuildDeltas.targetRarity !== stepPool.targetRarity ||
+                poolBuildDeltas.consumesCatalyst !== stepPool.consumesCatalyst
+              ) {
+                return null;
+              }
+              const allTiers = [...stepPool.report.prefixGroups, ...stepPool.report.suffixGroups].flatMap((g) =>
+                g.tiers.map((t) => `${g.side}:${g.group}:${t.mod.id}`),
+              );
+              if (!allTiers.length || !allTiers.every((k) => Object.hasOwn(poolBuildDeltas.tierDeltas, k))) {
+                return null;
+              }
+              const costEx = computeSingleAddStepCostEx(hoveredPopover.ref.id, stepPool.consumedOmenIds, craftPrices, ctx);
+              const ev = computeSingleStepExpectedValue(stepPool.report, {}, costEx, poolBuildDeltas.tierDeltas);
+              if (ev.evaluatedWeightPct <= 0) return null;
+              return (
+                <div
+                  data-testid="craft-hover-expected-value"
+                  className="text-[11px] text-sky-200 bg-sky-500/12 border border-sky-400/35 rounded px-2 py-1 font-mono break-words"
+                >
+                  ⚡ {uiText(
+                    locale,
+                    `单步期望：${formatSignedNum(ev.expectedDpsDeltaPct, 2)}% DPS / ${formatSignedNum(ev.expectedEhpDeltaPct, 2)}% EHP · 正提升 ${Math.round(ev.dpsUpgradeChance * 100)}%` + (costEx > 0 ? ` · ${formatSignedNum(ev.dpsPctPerEx, 3)}%/Ex` : ''),
+                    `Step EV: ${formatSignedNum(ev.expectedDpsDeltaPct, 2)}% DPS / ${formatSignedNum(ev.expectedEhpDeltaPct, 2)}% EHP · +DPS ${Math.round(ev.dpsUpgradeChance * 100)}%` + (costEx > 0 ? ` · ${formatSignedNum(ev.dpsPctPerEx, 3)}%/Ex` : ''),
+                    `單步期望：${formatSignedNum(ev.expectedDpsDeltaPct, 2)}% DPS / ${formatSignedNum(ev.expectedEhpDeltaPct, 2)}% EHP · 正提升 ${Math.round(ev.dpsUpgradeChance * 100)}%` + (costEx > 0 ? ` · ${formatSignedNum(ev.dpsPctPerEx, 3)}%/Ex` : ''),
+                  )}
+                </div>
+              );
+            })()}
 
             {popDetail.disabledReason && (
               <div className="text-[11px] text-amber-200 bg-amber-500/12 border border-amber-400/35 rounded px-2 py-1 break-words">

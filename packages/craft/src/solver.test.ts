@@ -1513,7 +1513,7 @@ describe('PoE 2 conditional crafting routes', () => {
       edges.some((edge) => edge.key.endsWith(':f5')))).toBe(true);
   });
 
-  it('includes unfinished trials in double-fracture amulet budgets without inflating permanent 1-shot Breach essences above 1.0', () => {
+  it('samples long double-fracture amulet renewals without inflating permanent 1-shot Breach essences above 1.0', () => {
     const skillMod = { ...solverMod('Skill', 'S'), s: ['+3 to Level of all Spell Skills'], tags: ['caster', 'gem'] };
     const data = tinySolverContext([skillMod, solverMod('Life', 'P'), solverMod('Other', 'P'),
       solverMod('Junk', 'S'), ctx.modById.get('EssenceBreach')!]);
@@ -1524,8 +1524,9 @@ describe('PoE 2 conditional crafting routes', () => {
     data.essenceById = new Map([[breach.id, breach]]);
     const goal = { ...base, targets: [suffix('Skill'), prefix('Life')], promoteSkillPlusOneViaBreach: true };
     const route = solveCraftingRoutes(goal, data).routes.find((r) => r.strategyId === 'pre_fractured')!;
-    expect(route.p50CostEx).toBeGreaterThanOrEqual(route.expectedCostEx * Math.LN2);
-    expect(route.p90CostEx).toBeGreaterThanOrEqual(route.expectedCostEx * Math.LN10);
+    // Empirical quantiles fluctuate around the renewal limit on either side.
+    expect(Math.abs(route.p50CostEx / route.expectedCostEx - Math.LN2)).toBeLessThan(0.15);
+    expect(Math.abs(route.p90CostEx / route.expectedCostEx - Math.LN10)).toBeLessThan(0.4);
     const total = route.shoppingList.reduce((sum, m) => sum + m.totalCostEx, 0);
     expect(total / route.expectedCostEx).toBeCloseTo(1, 1);
     expect(route.shoppingList.find((m) => m.materialId === '__fractured_base__')?.expectedCount).toBe(1);

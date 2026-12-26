@@ -36,6 +36,12 @@ export interface PersistedGuidedSessionRef {
   routeSummary?: SavedCraftRouteSummary;
 }
 
+export interface CraftWorkbenchHistoryMeta {
+  consumption: Record<string, number>;
+  targetSlot: EquipmentSlotId;
+  activeOmenIds: string[];
+}
+
 export interface CraftWorkbenchDraftSnapshot {
   version: 1;
   updatedAt: number;
@@ -47,7 +53,49 @@ export interface CraftWorkbenchDraftSnapshot {
   consumption: Record<string, number>;
   craftLogs: CraftLogEntry[];
   historyPast: CraftingItemState[];
+  historyMetaPast?: CraftWorkbenchHistoryMeta[];
   guidedSession?: PersistedGuidedSessionRef | null;
+}
+
+export function craftCodeFromLocation({ hash, search }: Pick<Location, 'hash' | 'search'>): string | null {
+  return new URLSearchParams(hash.slice(1)).get('craft') || new URLSearchParams(search).get('craft');
+}
+
+export async function resolveValidatedCraftShareLocation(
+  loc: Pick<Location, 'pathname' | 'search' | 'hash'>,
+): Promise<
+  | { status: 'none' }
+  | { status: 'valid'; code: string; plan: SavedCraftPlanRecord }
+  | { status: 'invalid'; code: string; cleanedUrl: string | null }
+> {
+  const code = craftCodeFromLocation(loc);
+  if (!code) return { status: 'none' };
+  const plan = await decodeCraftPlanShareCode(code);
+  if (!plan) {
+    return { status: 'invalid', code, cleanedUrl: stripCraftCodeFromUrl(loc, code) };
+  }
+  return { status: 'valid', code, plan };
+}
+
+export function stripCraftCodeFromUrl(
+  loc: Pick<Location, 'pathname' | 'search' | 'hash'>,
+  codeToStrip?: string | null,
+): string | null {
+  const search = new URLSearchParams(loc.search);
+  const hash = new URLSearchParams(loc.hash.slice(1));
+  let changed = false;
+  if (search.has('craft') && (!codeToStrip || search.get('craft') === codeToStrip)) {
+    search.delete('craft');
+    changed = true;
+  }
+  if (hash.has('craft') && (!codeToStrip || hash.get('craft') === codeToStrip)) {
+    hash.delete('craft');
+    changed = true;
+  }
+  if (!changed) return null;
+  const nextSearch = search.size ? `?${search.toString()}` : '';
+  const nextHash = hash.size ? `#${hash.toString()}` : '';
+  return `${loc.pathname}${nextSearch}${nextHash}`;
 }
 
 export type SavedCraftPlanMode = 'route' | 'workbench';
@@ -128,12 +176,18 @@ function materialPrices(x: unknown): Record<string, number> {
 export function normalizeCraftPriceTable(raw: unknown): CraftPriceTable {
   const defaults = DEFAULT_CRAFT_PRICES;
   const data = isObject(raw) ? raw : {};
+  const materials = materialPrices(data.materials);
+  const divineToExalt = finite(data.divineToExalt) && data.divineToExalt > 0
+    ? data.divineToExalt : (materials.DivineOrb || defaults.divineToExalt);
+  // A partial price table (or a shallow copy of defaults) has no explicit Divine override.
+  if (materials.DivineOrb === undefined || data.materials === defaults.materials) {
+    materials.DivineOrb = divineToExalt;
+  }
   return {
-    divineToExalt: finite(data.divineToExalt) && data.divineToExalt > 0
-      ? data.divineToExalt : defaults.divineToExalt,
+    divineToExalt,
     whiteBaseCost: validPrice(data.whiteBaseCost) ? data.whiteBaseCost : defaults.whiteBaseCost,
     fracturedBaseCost: validPrice(data.fracturedBaseCost) ? data.fracturedBaseCost : defaults.fracturedBaseCost,
-    materials: { ...defaults.materials, ...materialPrices(data.materials) },
+    materials: { ...defaults.materials, ...materials },
   };
 }
 
@@ -141,8 +195,25 @@ export function loadSavedCraftPricesFromStorage(): CraftPriceTable {
   return normalizeCraftPriceTable(read(CRAFT_PRICE_STORAGE_KEY));
 }
 
+const priceListeners = new Set<(prices: CraftPriceTable) => void>();
+
+export function subscribeCraftPricesChanged(listener: (prices: CraftPriceTable) => void) {
+  priceListeners.add(listener);
+  const refresh = (event: StorageEvent) => {
+    if (!event.key || event.key === CRAFT_PRICE_STORAGE_KEY) listener(loadSavedCraftPricesFromStorage());
+  };
+  globalThis.window?.addEventListener('storage', refresh);
+  return () => {
+    priceListeners.delete(listener);
+    globalThis.window?.removeEventListener('storage', refresh);
+  };
+}
+
 export function saveCraftPricesToStorage(prices: CraftPriceTable): boolean {
-  return write(CRAFT_PRICE_STORAGE_KEY, normalizeCraftPriceTable(prices));
+  const next = normalizeCraftPriceTable(prices);
+  if (!write(CRAFT_PRICE_STORAGE_KEY, next)) return false;
+  for (const listener of priceListeners) listener(next);
+  return true;
 }
 
 function hasPrices(raw: unknown): raw is Record<string, unknown> {
@@ -155,10 +226,10 @@ export function hasCustomCraftPricesInStorage(): boolean {
   return hasPrices(read(CRAFT_PRICE_STORAGE_KEY));
 }
 
-export function exportCraftPricesPayload(): CraftPricesExportPayload {
+export function exportCraftPricesPayload(prices = loadSavedCraftPricesFromStorage()): CraftPricesExportPayload {
   return {
     format: CRAFT_PRICES_JSON_FORMAT, exportedAt: new Date().toISOString(),
-    prices: loadSavedCraftPricesFromStorage(),
+    prices: normalizeCraftPriceTable(prices),
   };
 }
 
@@ -226,7 +297,7 @@ function validAffixList(list: unknown, expectedSide?: 'P' | 'S'): boolean {
     && (a.tierRank === undefined || intRange(a.tierRank, 1, 99))
     && optStr(a.affixName)
     && optBool(a.isFractured) && optBool(a.isDesecrated) && optBool(a.isCrafted)
-    && optBool(a.isBloodforged) && optBool(a.isMarkOfAbyssalLord));
+    && optBool(a.isEssence) && optBool(a.isBloodforged) && optBool(a.isMarkOfAbyssalLord));
 }
 
 function validPendingDesecration(x: unknown): boolean {
@@ -283,11 +354,16 @@ function validItem(x: unknown): x is CraftingItemState {
       || (Array.isArray(x.pendingDesecrations) && x.pendingDesecrations.every(validPendingDesecration)));
 }
 
+const ALLOWED_TARGET_KEYS = new Set([
+  'side', 'group', 'maxTierRank', 'sourcePool', 'sampleEn', 'sampleZh', 'sampleZhTw',
+]);
+
 function validGoal(x: unknown): x is CraftRouteGoal {
   return isObject(x) && nonempty(x.baseName) && intRange(x.itemLevel, 1, 100)
     && optBool(x.allowLegacyOmens) && optBool(x.promoteSkillPlusOneViaBreach)
     && (x.marketFinishedPriceEx === undefined || validPrice(x.marketFinishedPriceEx))
     && Array.isArray(x.targets) && x.targets.length <= 12 && x.targets.every(t => isObject(t)
+      && Object.keys(t).every(k => ALLOWED_TARGET_KEYS.has(k))
       && (t.side === 'P' || t.side === 'S') && nonempty(t.group) && intRange(t.maxTierRank, 1, 99)
       && (t.sourcePool === undefined || (typeof t.sourcePool === 'string' && VALID_MOD_POOLS.has(t.sourcePool)))
       && optStr(t.sampleEn) && optStr(t.sampleZh) && optStr(t.sampleZhTw))
@@ -301,7 +377,7 @@ function validGoal(x: unknown): x is CraftRouteGoal {
 }
 
 function strategy(x: unknown): x is RouteStrategyId {
-  return x === 'optimal_mdp' || x === 'budget_progressive' || x === 'pre_fractured' || x === 'current_item_start';
+  return x === 'optimal_mdp' || x === 'budget_progressive' || x === 'pre_fractured' || x === 'current_item_start' || x === 'recombinator';
 }
 
 function summary(x: unknown): SavedCraftRouteSummary | undefined {
@@ -318,19 +394,45 @@ function guidedRef(x: unknown): PersistedGuidedSessionRef | null | undefined {
   return { goal: x.goal, strategyId: x.strategyId, routeSummary: summary(x.routeSummary) };
 }
 
+function validHistoryMeta(x: unknown): x is CraftWorkbenchHistoryMeta {
+  return isObject(x) && counts(x.consumption) && slot(x.targetSlot) && strings(x.activeOmenIds);
+}
+
 export function validateCraftWorkbenchDraft(raw: unknown): CraftWorkbenchDraftSnapshot | null {
   if (!isObject(raw) || raw.version !== 1 || !finite(raw.updatedAt) || !slot(raw.targetSlot)
     || !nonempty(raw.selectedBaseName) || !intRange(raw.itemLevelInput, 1, 100) || !validItem(raw.craftState)
     || !strings(raw.activeOmenIds) || !counts(raw.consumption)
     || !Array.isArray(raw.historyPast) || !Array.isArray(raw.craftLogs)) return null;
-  const historyPast = raw.historyPast.slice(-CRAFT_DRAFT_MAX_HISTORY).filter(validItem);
+  const hasAlignedMeta = Array.isArray(raw.historyMetaPast) && raw.historyMetaPast.length === raw.historyPast.length;
+  const startIdx = Math.max(0, raw.historyPast.length - CRAFT_DRAFT_MAX_HISTORY);
+  const historyPast: CraftingItemState[] = [];
+  const historyMetaPast: CraftWorkbenchHistoryMeta[] = [];
+  for (let i = startIdx; i < raw.historyPast.length; i++) {
+    const item = raw.historyPast[i];
+    if (!validItem(item)) continue;
+    historyPast.push(item);
+    if (hasAlignedMeta) {
+      const meta = (raw.historyMetaPast as unknown[])[i];
+      historyMetaPast.push(validHistoryMeta(meta) ? {
+        consumption: { ...meta.consumption },
+        targetSlot: meta.targetSlot,
+        activeOmenIds: [...meta.activeOmenIds],
+      } : {
+        consumption: { ...raw.consumption },
+        targetSlot: raw.targetSlot,
+        activeOmenIds: [...raw.activeOmenIds],
+      });
+    }
+  }
   const craftLogs = raw.craftLogs.slice(-CRAFT_DRAFT_MAX_LOGS).filter(log =>
     isObject(log) && finite(log.id) && strings([log.en, log.zh, log.zhTw]));
   return {
     version: 1, updatedAt: raw.updatedAt, targetSlot: raw.targetSlot,
     selectedBaseName: raw.selectedBaseName, itemLevelInput: raw.itemLevelInput,
     craftState: raw.craftState, activeOmenIds: raw.activeOmenIds, consumption: raw.consumption,
-    historyPast, craftLogs, guidedSession: guidedRef(raw.guidedSession),
+    historyPast,
+    ...(hasAlignedMeta ? { historyMetaPast } : {}),
+    craftLogs, guidedSession: guidedRef(raw.guidedSession),
   };
 }
 
@@ -343,7 +445,7 @@ export function writeCraftWorkbenchDraft(
 ): boolean {
   const snapshot = validateCraftWorkbenchDraft({ ...draft, version: 1, updatedAt: draft.updatedAt ?? Date.now() });
   return !!snapshot && (write(CRAFT_DRAFT_STORAGE_KEY, snapshot)
-    || write(CRAFT_DRAFT_STORAGE_KEY, { ...snapshot, historyPast: [], craftLogs: [] }));
+    || write(CRAFT_DRAFT_STORAGE_KEY, { ...snapshot, historyPast: [], historyMetaPast: [], craftLogs: [] }));
 }
 
 export function clearCraftWorkbenchDraft(): void {
@@ -378,6 +480,70 @@ export function exportCraftPlanToJson(record: SavedCraftPlanRecord): string {
   const plan = validateAndNormalizeCraftPlanRecord(record);
   if (!plan) throw new Error('Invalid craft plan');
   return JSON.stringify({ format: CRAFT_PLAN_JSON_FORMAT, exportedAt: new Date().toISOString(), plan }, null, 2);
+}
+
+// Bound both the URL input and the inflated UTF-8 payload before parsing untrusted plans.
+const MAX_SHARE_CHARS = 16_384;
+const MAX_PLAN_BYTES = 128 * 1024;
+
+async function readBounded(stream: ReadableStream<Uint8Array>, limit: number) {
+  const reader = stream.getReader();
+  const bytes = new Uint8Array(limit);
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return bytes.subarray(0, size);
+      if (size + value.length > limit) {
+        await reader.cancel();
+        throw new RangeError('Craft plan exceeds share limit');
+      }
+      bytes.set(value, size);
+      size += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function sharePlan(raw: unknown) {
+  const plan = validateAndNormalizeCraftPlanRecord(raw);
+  // Local recovery can discard malformed optional fields. Sharing must reject them.
+  if (!plan || !isObject(raw) || Object.keys(raw).some(key => !Object.hasOwn(plan, key))
+    || !optStr(raw.note) || (raw.goal !== undefined && !plan.goal)
+    || (raw.workbenchState !== undefined && !plan.workbenchState)
+    || (raw.routeSummary !== undefined && !plan.routeSummary)
+    || (raw.consumption !== undefined && (!plan.consumption || Object.entries(plan.consumption)
+      .some(([key, count]) => !nonempty(key) || !Number.isSafeInteger(count))))
+    || (raw.guidedSession != null && (!plan.guidedSession
+      || (isObject(raw.guidedSession) && raw.guidedSession.routeSummary !== undefined && !plan.guidedSession.routeSummary)))) {
+    throw new Error('Invalid craft plan');
+  }
+  return plan;
+}
+
+export async function encodeCraftPlanShareCode(record: SavedCraftPlanRecord): Promise<string> {
+  const json = JSON.stringify({ format: CRAFT_PLAN_JSON_FORMAT, plan: sharePlan(record) });
+  const blob = new Blob([json]);
+  if (blob.size > MAX_PLAN_BYTES) throw new RangeError('Craft plan exceeds share limit');
+  const bytes = await readBounded(blob.stream().pipeThrough(new CompressionStream('deflate')), MAX_SHARE_CHARS * 3 / 4);
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+export async function decodeCraftPlanShareCode(code: string): Promise<SavedCraftPlanRecord | null> {
+  if (typeof code !== 'string' || code.length > MAX_SHARE_CHARS || !/^[A-Za-z0-9_-]+$/.test(code)) return null;
+  try {
+    const bytes = Uint8Array.from(atob(code.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+    const inflated = await readBounded(
+      new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate')), MAX_PLAN_BYTES,
+    );
+    const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(inflated), (key, value) => {
+      if (RESERVED_MATERIAL_KEYS.has(key)) throw new Error('Invalid craft plan field');
+      return value;
+    });
+    if (!isObject(raw) || raw.format !== CRAFT_PLAN_JSON_FORMAT || Object.keys(raw).length !== 2) return null;
+    return sharePlan(raw.plan);
+  } catch { return null; }
 }
 
 export function parseCraftPlansFromJson(text: string): SavedCraftPlanRecord[] {

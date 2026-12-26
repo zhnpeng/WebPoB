@@ -141,7 +141,7 @@ describe('Formula book library', () => {
   });
   it('keeps the original API and opens official formulas by default', () => {
     const html = renderToStaticMarkup(createElement(CraftingFormulaBookModal, props()));
-    expect(html).toContain('Official Formulas (16)');
+    expect(html).toContain(`Official Formulas (${POE2_CRAFT_FORMULA_RECIPES.length})`);
     expect(html).toContain('formula-open-planner');
     expect(html).toContain('My Craft Plans (0)');
     expect(html).not.toContain('craft-saved-plans-panel');

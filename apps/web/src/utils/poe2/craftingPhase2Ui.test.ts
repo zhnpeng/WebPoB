@@ -262,3 +262,27 @@ describe('Endgame workbench tools', () => {
     expect(disabled({ quality: 20, sanctified: true })).toBe(true);
   });
 });
+
+describe('Endgame impact previews', () => {
+  it.each([
+    ['en', 'Raises quality to 40%'], ['zh-CN', '提升品质至 40%'], ['zh-TW', '提升品質至 40%'],
+  ] as const)('uses the rune-adjusted unique infuser cap in %s', (locale, copy) => {
+    const html = tools(locale, { rarity: 'UNIQUE', quality: 25, runes: ["Legacy of Serle's Grit"] });
+    expect(html).toContain('25% / 40%');
+    expect(html).toContain(copy);
+    expect(html).not.toContain('hinekora-delta-');
+    expect(html).not.toContain('recombine-delta');
+  });
+
+  it('renders signed build impacts only after a calculation is available', async () => {
+    const { CraftDeltaBadge } = await import('../../components/poe2/CraftingEndgameToolsPanel');
+    const testId = 'hinekora-delta-exalt';
+    expect(renderToStaticMarkup(createElement(CraftDeltaBadge, { testId }))).toBe('');
+    const html = renderToStaticMarkup(createElement(CraftDeltaBadge, {
+      testId, delta: { dpsDelta: 12, dpsDeltaPct: 1.25, ehpDelta: -1, ehpDeltaPct: -0.5 },
+    }));
+    expect(html).toContain(`data-testid="${testId}"`);
+    expect(html).toContain('ΔDPS +1.25%');
+    expect(html).toContain('ΔEHP -0.50%');
+  });
+});

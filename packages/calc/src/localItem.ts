@@ -1365,6 +1365,11 @@ export function resolveItemEffectiveStats(
         /^(?:Has )?\+[\d.]+ to (?:maximum )?(?:Armour|Evasion Rating|Energy Shield|Runic Ward) per (?:(?:\d+) player levels|(?:player )?level)$/i.test(line);
     })
   );
+  const isLocalAttrReqLine = (l: string): boolean => {
+    const clean = normalizeStatLineToEn(l.replace(/\{[^}]*\}/g, '').trim());
+    return /^(?:\d+(?:\.\d+)?%\s+(?:reduced|increased)\s+Attribute Requirements|Has no Attribute Requirements)$/i.test(clean);
+  };
+  const isEquipAttrReqItem = !/Jewel$/i.test(item.baseName);
   if (
     item.localStatsPrecomputed === undefined &&
     !item.weaponStats &&
@@ -1380,9 +1385,9 @@ export function resolveItemEffectiveStats(
       armourStats: item.armourStats,
       weaponStats: zeroLocalPhysical(item.weaponStats),
       globalImplicits: unlockSocketedIdolBondedLines(item, game, augNoPre.implicits, opts?.allowBonded)
-        .filter(line => !item.weaponStats || !isNoPhysicalDamage(line)),
+        .filter(line => (!item.weaponStats || !isNoPhysicalDamage(line)) && (!isEquipAttrReqItem || !isLocalAttrReqLine(line))),
       globalExplicits: unlockSocketedIdolBondedLines(item, game, augNoPre.explicits, opts?.allowBonded)
-        .filter(line => !item.weaponStats || !isNoPhysicalDamage(line)),
+        .filter(line => (!item.weaponStats || !isNoPhysicalDamage(line)) && (!isEquipAttrReqItem || !isLocalAttrReqLine(line))),
     };
   }
 
@@ -1443,10 +1448,12 @@ export function resolveItemEffectiveStats(
   };
   // Only items with an inherent Spirit base (Sceptres / `item.spiritBase`) have local Spirit;
   // never strip global `% increased Spirit` from non-Sceptre items!
-  const stripLocalSpirit = (lines: readonly string[]): string[] =>
-    hasInherentSpiritBase && (noSpirit || hasPrecomputedSpiritHeader || injectSceptreBaseSpirit)
-      ? lines.filter((l) => !isLocalSceptreSpiritLine(l))
-      : [...lines];
+  // Also strip local `reduced/increased Attribute Requirements` on weapons/armour so they stay local to the item.
+  const stripLocalSpirit = (lines: readonly string[]): string[] => {
+    const stripSpirit = hasInherentSpiritBase && (noSpirit || hasPrecomputedSpiritHeader || injectSceptreBaseSpirit);
+    if (!stripSpirit && !isEquipAttrReqItem) return [...lines];
+    return lines.filter((l) => (!stripSpirit || !isLocalSceptreSpiritLine(l)) && (!isEquipAttrReqItem || !isLocalAttrReqLine(l)));
+  };
 
   const extraSceptreImplicits: string[] = [];
   if (injectSceptreBaseSpirit && !noSpirit) {

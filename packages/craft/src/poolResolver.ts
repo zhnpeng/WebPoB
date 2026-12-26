@@ -30,28 +30,11 @@ const VERIFIED_BASELINE_1000_GROUPS = new Set([
   'ManaRegeneration',
   'IncreasedStunThreshold',
   'StunThreshold',
-  'FreezeThreshold',
-  'AilmentThreshold',
   'LocalPhysicalDamageReductionRating',
   'LocalPhysicalDamageReductionRatingPercent',
   'LocalEvasionRating',
-  'LocalIncreasedEvasionRatingPercent',
   'LocalEnergyShield',
-  'LocalIncreasedEnergyShieldPercent',
-  'LocalIncreasedArmourAndEvasion',
-  'LocalIncreasedArmourAndEnergyShield',
-  'LocalIncreasedEvasionAndEnergyShield',
-  'LocalAddedFireDamage',
-  'LocalAddedFireDamageTwoHand',
-  'LocalAddedColdDamage',
-  'LocalAddedColdDamageTwoHand',
-  'LocalAddedLightningDamage',
-  'LocalAddedLightningDamageTwoHand',
-  'AddedFireDamage',
-  'AddedColdDamage',
-  'AddedLightningDamage',
   'SpellDamage',
-  'SpellDamageTwoHand',
   'WeaponSpellDamageAndMana',
   'FireDamageWeaponPrefix',
   'ColdDamageWeaponPrefix',
@@ -346,6 +329,52 @@ export interface PoolQueryOptions {
   ignoreSlotCapacity?: boolean;
 }
 
+// Only cache WeakMap indexes for frozen immutable catalogs (e.g. `buildCraftDataContext()`).
+// Unfrozen caller-supplied arrays skip cross-call caching so arbitrary in-place mutations are always observed.
+const modsByPool = new WeakMap<CraftDataContext['mods'], Map<ItemModPoolId, CompactItemModEntry[]>>();
+const mixedDesecrationPools = new WeakMap<CraftDataContext['mods'], Map<ItemModPoolId, CompactItemModEntry[]>>();
+const tierRankMapCache = new WeakMap<readonly CompactItemModEntry[], Map<string, Map<string, number>>>();
+
+function poolMods(ctx: CraftDataContext, pool: ItemModPoolId): readonly CompactItemModEntry[] {
+  const supplied = ctx.modsByPool?.get(pool);
+  if (supplied) return supplied;
+  const frozen = Object.isFrozen(ctx.mods);
+  let index = frozen ? modsByPool.get(ctx.mods) : undefined;
+  if (!index) {
+    index = new Map();
+    for (const mod of ctx.mods) {
+      const memberships = mod.pools ? new Set([mod.p, ...mod.pools]) : [mod.p];
+      for (const member of memberships) {
+        const bucket = index.get(member) ?? [];
+        bucket.push(mod);
+        index.set(member, bucket);
+      }
+    }
+    if (frozen) modsByPool.set(ctx.mods, index);
+  }
+  return index.get(pool) ?? [];
+}
+
+function mixedDesecrationMods(ctx: CraftDataContext, primary: ItemModPoolId): readonly CompactItemModEntry[] {
+  if (ctx.modsByPool) return [...new Set([...poolMods(ctx, primary), ...poolMods(ctx, 'desecrated')])];
+  const frozen = Object.isFrozen(ctx.mods);
+  if (!frozen) {
+    return ctx.mods.filter(m => modBelongsToPool(m, primary) || modBelongsToPool(m, 'desecrated'));
+  }
+  // Preserve original order on tied tiers, including mods shared by both pools.
+  let mixed = mixedDesecrationPools.get(ctx.mods);
+  if (!mixed) {
+    mixed = new Map();
+    mixedDesecrationPools.set(ctx.mods, mixed);
+  }
+  let list = mixed.get(primary);
+  if (!list) {
+    list = ctx.mods.filter(m => modBelongsToPool(m, primary) || modBelongsToPool(m, 'desecrated'));
+    mixed.set(primary, list);
+  }
+  return list;
+}
+
 /**
  * Computes full tier rankings (`T1` = highest level on this base) for `(pool, side, group)`
  * across all mods spawnable on this base regardless of current itemLevel, so T-ranks match PoE 2's
@@ -356,9 +385,18 @@ export function buildBaseTierRankMap(
   baseOnlyTags: ReadonlySet<string>,
   ctx: CraftDataContext,
 ): Map<string, number> {
+  const cacheKey = `${pool}|${[...baseOnlyTags].sort().join('|')}`;
+  const catalog = ctx.modsByPool?.get(pool) ?? ctx.mods;
+  const frozen = Object.isFrozen(catalog);
+  let cache = frozen ? tierRankMapCache.get(catalog) : undefined;
+  if (frozen && !cache) {
+    cache = new Map();
+    tierRankMapCache.set(catalog, cache);
+  }
+  const cached = cache?.get(cacheKey);
+  if (cached) return cached;
   const byFamily = new Map<string, CompactItemModEntry[]>();
-  for (const m of ctx.mods) {
-    if (!modBelongsToPool(m, pool)) continue;
+  for (const m of poolMods(ctx, pool)) {
     if (m.t !== 'P' && m.t !== 'S') continue;
     if (!evaluateModSpawnTag(m, baseOnlyTags).canSpawn) continue;
     const key = `${m.t}::${m.g}`;
@@ -374,6 +412,7 @@ export function buildBaseTierRankMap(
       rankByModId.set(m.id, idx + 1);
     });
   }
+  if (cache) cache.set(cacheKey, rankByModId);
   return rankByModId;
 }
 
@@ -483,6 +522,20 @@ export function resolveCalibratedWeight(
     const resolved = slotOverride ?? exactEntry['*'] ?? ctx.meta.defaultNormalWeight;
     return { weight: resolved, confidence: 'recomb_verified' };
   }
+  const inferredEntry = ctx.meta.inferredModWeights?.[mod.id];
+  if (typeof inferredEntry === 'number') {
+    return { weight: inferredEntry, confidence: 'trade_estimated' };
+  }
+  if (inferredEntry && typeof inferredEntry === 'object') {
+    const slotOverride = recombBaseCategory ? inferredEntry[recombBaseCategory] : undefined;
+    const resolved = slotOverride ?? inferredEntry['*'] ?? ctx.meta.defaultNormalWeight;
+    return { weight: resolved, confidence: 'trade_estimated' };
+  }
+  // Binary eligibility on new 1.0 domains does not establish an older family's weight.
+  if (mod.p === 'item' && Object.keys(mod.w).length && Object.keys(mod.w).every(tag =>
+    /^(genesis_tree_|destruction$|trap$|cannon$)/.test(tag))) {
+    return { weight: ctx.meta.defaultNormalWeight, confidence: 'unverified_1_0' };
+  }
   const rule = ctx.meta.familyWeights[mod.g];
   if (rule && rule.w.length > 0) {
     const idx = Math.min(Math.max(0, tierRank - 1), rule.w.length - 1);
@@ -583,10 +636,18 @@ export function computePoolProbabilities(
   // BetterCurrencyMinimumLevel keeps the best eligible tier of families that
   // would otherwise disappear entirely. Establish eligibility before applying it.
   const factions = ['karui', 'ezomyte', 'maraketh', 'vampire'];
-  const eligible = ctx.mods.filter((mod) => {
-    if (!modBelongsToPool(mod, pool) && !(includeBasePool && modBelongsToPool(mod, primaryPool))) return false;
-    if ((mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv
-      || !evaluateModSpawnTag(mod, activeTags).canSpawn) return false;
+  const source = includeBasePool ? mixedDesecrationMods(ctx, primaryPool) : poolMods(ctx, pool);
+  const rawWeights = new Map<CompactItemModEntry, number>();
+  const eligible = source.filter((mod) => {
+    if ((mod.t !== 'P' && mod.t !== 'S') || mod.lv > maxLv) return false;
+    const { canSpawn, rawWeight } = evaluateModSpawnTag(mod, activeTags);
+    if (!canSpawn) return false;
+    if (
+      ctx.meta.game === 'poe1' ||
+      (rawWeight > 1 && mod.p !== 'bloodforged' && mod.p !== 'desecrated' && mod.p !== 'corrupted' && mod.p !== 'alloy')
+    ) {
+      rawWeights.set(mod, rawWeight);
+    }
     if (pool === 'bloodforged' && opts.bloodforgedFaction) {
       const factionTags = [...(mod.tags ?? []), ...Object.keys(mod.w), ...(mod.wk ?? []).map(([tag]) => tag)];
       const declared = factions.filter((f) => factionTags.some((t) => t.split('_').includes(f)));
@@ -615,7 +676,10 @@ export function computePoolProbabilities(
 
     const ranks = primaryTierRankMap && mod.p !== 'desecrated' ? primaryTierRankMap : tierRankMap;
     const tierRank = ranks.get(mod.id) ?? 1;
-    const { weight: baseWeight, confidence } = pool === 'bloodforged'
+    const rawWeight = rawWeights.get(mod);
+    const { weight: baseWeight, confidence } = rawWeight !== undefined
+      ? { weight: rawWeight, confidence: 'ggg_exact' as const }
+      : pool === 'bloodforged'
       ? { weight: 1000, confidence: 'bloodforged_uniform' as const }
       : resolveCalibratedWeight(mod, tierRank, ctx, recombBaseCategory);
     let effectiveWeight = baseWeight;

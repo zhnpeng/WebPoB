@@ -89,10 +89,11 @@ export function buildCraftDataContext(): CraftDataContext | null {
     }
   }
 
+  const frozenMods = Object.freeze(mods.slice()) as CompactItemModEntry[];
   return {
     bases: basesMap,
-    mods,
-    modById: new Map(mods.map((m) => [m.id, m])),
+    mods: frozenMods,
+    modById: new Map(frozenMods.map((m) => [m.id, m])),
     essences,
     essenceById: new Map(essences.map((e) => [e.id, e])),
     meta,

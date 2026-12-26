@@ -178,3 +178,34 @@ describe.each([
     });
   }
 });
+
+describe('Operation-scoped legacy Omen pool previews', () => {
+  let ctx: CraftDataContext;
+  beforeAll(() => {
+    const load = (name: string) => JSON.parse(readFileSync(new URL(`../../../public/data/poe2-${name}.json`, import.meta.url), 'utf8'));
+    registerBaseItems(load('bases'));
+    registerItemMods(load('item-mods'));
+    registerCraftMeta(load('craft-meta'));
+    ctx = buildCraftDataContext()!;
+  });
+
+  it('does not let legacy OmenofHomogenisingCoronation empty the rare Gold Ring Exalt pool', () => {
+    const ring = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'RARE' });
+    const plain = resolveCraftPoolPreview(ring, [], ctx, 'normal', 'ALL', 0);
+    const withCoronationDefault = resolveCraftPoolPreview(ring, ['OmenofHomogenisingCoronation'], ctx, 'normal', 'ALL', 0);
+    const withCoronationExalt = resolveCraftPoolPreview(
+      ring, ['OmenofHomogenisingCoronation'], ctx, 'normal', 'ALL', 0, { operation: 'exalt' },
+    );
+    expect(plain.report.totalWeight).toBeGreaterThan(0);
+    expect(withCoronationDefault.report.totalWeight).toBe(plain.report.totalWeight);
+    expect(withCoronationExalt.report.totalWeight).toBe(plain.report.totalWeight);
+
+    // On Regal hover, OmenofHomogenisingCoronation DOES apply its homogenising filter.
+    const magicRing = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    const regalWithCoronation = resolveCraftPoolPreview(
+      magicRing, ['OmenofHomogenisingCoronation'], ctx, 'normal', 'ALL', 0, { rarityOverride: 'RARE', operation: 'regal' },
+    );
+    expect(regalWithCoronation.query.homogenisingTags).toBeDefined();
+    expect(regalWithCoronation.report.totalWeight).toBe(0);
+  });
+});

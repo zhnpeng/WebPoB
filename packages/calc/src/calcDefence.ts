@@ -1938,6 +1938,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     str,
     dex,
     int,
+    attrReqStr: db.getEvalContext().stats['EquippedAttrReqStr'] ?? 0,
+    attrReqDex: db.getEvalContext().stats['EquippedAttrReqDex'] ?? 0,
+    attrReqInt: db.getEvalContext().stats['EquippedAttrReqInt'] ?? 0,
     ...(build.game === 'poe1' && preUniqueRes.crystallisedOmniscienceActive
       ? {
           omniscience: preUniqueRes.omniscienceTotal,

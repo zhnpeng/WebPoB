@@ -1057,6 +1057,11 @@ export function parseItemText(
   let doubleCorrupted = false;
   let sanctified = false;
   let mirrored = false;
+  let fracturedItem = false;
+  let synthesised = false;
+  let searingExarch = false;
+  let eaterOfWorlds = false;
+  const parsedInfluences: string[] = [];
   let inReminderBlock = false;
   let pendingAdvancedHeader: AdvancedModHeaderMeta | undefined;
   const rawCollectedSections: RawCollectedSection[] = [{ entries: [], hasAdvancedModHeader: false }];
@@ -1255,6 +1260,22 @@ export function parseItemText(
       mirrored = true;
       continue;
     }
+    if (/^(?:Fractured Item|分裂物品|破溃物品|破潰物品)$/i.test(line)) {
+      fracturedItem = true;
+      continue;
+    }
+    if (/^(?:Synthesised Item|追忆物品|追憶物品)$/i.test(line)) {
+      synthesised = true;
+      continue;
+    }
+    if (POE1_EXARCH_HEADER_LINE_RE.test(line)) {
+      searingExarch = true;
+      continue;
+    }
+    if (POE1_EATER_HEADER_LINE_RE.test(line)) {
+      eaterOfWorlds = true;
+      continue;
+    }
     if (/^(?:Desecrated\s+(?:Prefix|Suffix)|(?:渎灵|亵渎)(?:前缀|后缀))$/i.test(line)) {
       continue;
     }
@@ -1272,13 +1293,27 @@ export function parseItemText(
       continue;
     }
 
+    const influenceMap: ReadonlyArray<[RegExp, string]> = [
+      [/^(?:Shaper Item|塑界者物品|塑界之物)$/i, 'shaper'],
+      [/^(?:Elder Item|裂界者物品|裂界之物|尊师物品)$/i, 'elder'],
+      [/^(?:Crusader Item|圣战者物品|圣战物品|圣战军王物品)$/i, 'crusader'],
+      [/^(?:Hunter Item|狩猎者物品|狩猎物品)$/i, 'hunter'],
+      [/^(?:Redeemer Item|救赎者物品|救赎物品)$/i, 'redeemer'],
+      [/^(?:Warlord Item|督军物品|总督军物品)$/i, 'warlord'],
+    ];
+    const matchedInf = influenceMap.find(([re]) => re.test(line))?.[1];
+    if (matchedInf) {
+      if (!parsedInfluences.includes(matchedInf)) parsedInfluences.push(matchedInf);
+      continue;
+    }
+
     if (
       /^Requires\s*(?::|Level\b|(?:\d+\s+)?(?:Str|Dex|Int|Strength|Dexterity|Intelligence)\b)/i.test(line) ||
       /^(?:范围|範圍|半径|半徑)\s*[:：]/.test(line) ||
       /^(?:Unique ID|Requirements|需求|Item Level|物品等级|需求等级|Note|备注|Weapon Range|攻击范围|Limited to|仅限|Radius|影响范围|ArmourBasePercentile|EvasionBasePercentile|EnergyShieldBasePercentile|WardBasePercentile|<ModRange\b)/i.test(line) ||
       /^(?:Rune|符文|Crafted|Prefix|Suffix|League|Source|Upgrade|Unreleased|Catalyst|CatalystQuality|Cluster Jewel Skill|Cluster Jewel Node Count|Talisman Tier|Memory Strands|Graftblood|Intangibility|Charm Slots|Has Alt Variant(?:\s*(?:Two|Three|Four|Five|[2-5]))?|Allow Duplicate Variants|Has Variants|Selected Variants)\s*[:：]/i.test(line) ||
       /^(?:Str|Dex|Int|Strength|Dexterity|Intelligence|力量|敏捷|智慧|Class|职业)\s*[:：]\s*\d+/i.test(line) ||
-      /^(?:Unidentified|未鉴定|未鑑定|Split|已分裂|Historic|Foulborn Unique|Foil Unique(?:\s*\([^)]*\))?|Synthesised Item|追忆物品|追憶物品|Fractured Item|分裂物品|破溃物品|破潰物品|Searing Exarch Item|Eater of Worlds Item|Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item)$/i.test(line)
+      /^(?:Unidentified|未鉴定|未鑑定|Split|已分裂|Historic|Foulborn Unique|Foil Unique(?:\s*\([^)]*\))?|Synthesised Item|追忆物品|追憶物品|Fractured Item|分裂物品|破溃物品|破潰物品|Searing Exarch Item|Eater of Worlds Item|炙阳物品|熾陽物品|焚界者物品|灭界物品|滅界物品|吞噬天地物品|Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item)$/i.test(line)
     ) {
       continue;
     }
@@ -1504,6 +1539,14 @@ export function parseItemText(
       Boolean(headerMeta?.bloodforged);
     const forgemarkId = rawLine.match(/\{forgemark:([^}\s]+)\}/i)?.[1];
     const forgemarkSide = rawLine.match(/\{forgemarkside:([PS])\}/i)?.[1]?.toUpperCase() as ItemModLine['forgemarkSide'];
+    const eldritch: ItemModLine['eldritch'] = /\{exarch\}/i.test(rawLine)
+      ? 'exarch'
+      : /\{eater\}/i.test(rawLine)
+        ? 'eater'
+        : undefined;
+    const eldritchTierRaw = rawLine.match(/\{eldritch_tier:([1-6])\}/i)?.[1];
+    const eldritchTier = eldritchTierRaw ? Number(eldritchTierRaw) : undefined;
+    const eldritchModId = rawLine.match(/\{eldritch_mod:([^}\s]+)\}/i)?.[1];
     const isVeiled =
       /\{veiled\}|[（(](?:veiled|加密|隐匿|隱匿)[）)]/i.test(rawLine) ||
       Boolean(headerMeta?.veiled);
@@ -1683,6 +1726,10 @@ export function parseItemText(
       if (isBloodforged) prefixTags += '{bloodforged}';
       if (forgemarkId) prefixTags += `{forgemark:${forgemarkId}}`;
       if (forgemarkSide) prefixTags += `{forgemarkside:${forgemarkSide}}`;
+      if (eldritch === 'exarch') prefixTags += '{exarch}';
+      if (eldritch === 'eater') prefixTags += '{eater}';
+      if (eldritchTier) prefixTags += `{eldritch_tier:${eldritchTier}}`;
+      if (eldritchModId) prefixTags += `{eldritch_mod:${eldritchModId}}`;
       if (isVeiled) prefixTags += '{veiled}';
     }
     interpolated = interpolated
@@ -1730,6 +1777,9 @@ export function parseItemText(
         ...(isBloodforged ? { bloodforged: true } : {}),
         ...(forgemarkId ? { forgemarkId } : {}),
         ...(forgemarkSide ? { forgemarkSide } : {}),
+        ...(eldritch ? { eldritch } : {}),
+        ...(eldritchTier ? { eldritchTier } : {}),
+        ...(eldritchModId ? { eldritchModId } : {}),
         ...(isVeiled ? { veiled: true } : {}),
         ...(isBonded ? { bonded: true } : {}),
         ...(isUnscalable ? { unscalable: true } : {}),
@@ -2196,10 +2246,15 @@ export function parseItemText(
       grantedSkills: game === 'poe2' ? grantedSkills.map(g => identifyItemGrant(g, options?.grantSkillIds)) : grantedSkills,
     } : {}),
     rawText: trimmed,
+    ...(parsedInfluences.length > 0 ? { influences: parsedInfluences } : {}),
     ...(corrupted ? { corrupted: true } : {}),
     ...(doubleCorrupted ? { doubleCorrupted: true } : {}),
     ...(sanctified ? { sanctified: true } : {}),
     ...(mirrored ? { mirrored: true } : {}),
+    ...(fracturedItem ? { fractured: true } : {}),
+    ...(synthesised ? { synthesised: true } : {}),
+    ...(searingExarch ? { searingExarch: true } : {}),
+    ...(eaterOfWorlds ? { eaterOfWorlds: true } : {}),
     ...(league ? { league } : {}),
     ...(resolvedAltVariants.length ? { variantAlts: resolvedAltVariants } : {}),
     ...(resolvedPrimaryVariant !== undefined ? { variant: resolvedPrimaryVariant } : {}),
@@ -2242,6 +2297,12 @@ export function poe2BaseHeader(baseName: string, baseTypeId?: string) {
   const id = baseTypeId ?? (displayName !== baseName ? getBaseItemStats(baseName, 0, 'poe2')?.baseTypeId : undefined);
   return { displayName, id };
 }
+
+const POE1_EXARCH_HEADER_RE = /^\s*(?:Searing Exarch Item|炙阳物品|炙陽物品|炽阳物品|熾陽物品|焚界者物品|焚界物品|炙灼主教物品)\s*$/im;
+const POE1_EATER_HEADER_RE = /^\s*(?:Eater of Worlds Item|灭界物品|滅界物品|吞噬天地物品|灭世物品|滅世物品|吞噬者物品)\s*$/im;
+
+const POE1_EXARCH_HEADER_LINE_RE = /^(?:Searing Exarch Item|炙阳物品|炙陽物品|炽阳物品|熾陽物品|焚界者物品|焚界物品|炙灼主教物品)$/i;
+const POE1_EATER_HEADER_LINE_RE = /^(?:Eater of Worlds Item|灭界物品|滅界物品|吞噬天地物品|灭世物品|滅世物品|吞噬者物品)$/i;
 
 /**
  * Formats a normalized Item into Path of Building's canonical `<Item>` text format.
@@ -2295,6 +2356,10 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       if (ml.bloodforged) t += '{bloodforged}';
       if (ml.forgemarkId) t += `{forgemark:${ml.forgemarkId}}`;
       if (ml.forgemarkSide) t += `{forgemarkside:${ml.forgemarkSide}}`;
+      if (ml.eldritch === 'exarch') t += '{exarch}';
+      if (ml.eldritch === 'eater') t += '{eater}';
+      if (ml.eldritchTier) t += `{eldritch_tier:${ml.eldritchTier}}`;
+      if (ml.eldritchModId) t += `{eldritch_mod:${ml.eldritchModId}}`;
       if (ml.veiled) t += '{veiled}';
       // Flat lines contain the final roll. PoB1/PoB2 Catalyst scaling honors
       // {unscalable} so already-baked rolls never double-scale on re-import,
@@ -2589,7 +2654,15 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
     if (!variantMods.has(exp)) lines.push(exp);
   }
   lines.push(...variantRows);
-  if (game === 'poe1' && item.rawText) {
+  if (game === 'poe1') {
+    const infHeaderByKey: Record<string, string> = {
+      shaper: 'Shaper Item',
+      elder: 'Elder Item',
+      crusader: 'Crusader Item',
+      hunter: 'Hunter Item',
+      redeemer: 'Redeemer Item',
+      warlord: 'Warlord Item',
+    };
     const specialHeaders = [
       'Shaper Item',
       'Elder Item',
@@ -2600,11 +2673,40 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
       'Searing Exarch Item',
       'Eater of Worlds Item',
       'Synthesised Item',
+      'Fractured Item',
     ];
-    for (const header of specialHeaders) {
-      if (new RegExp(`^\\s*${header}\\s*$`, 'im').test(item.rawText)) {
-        lines.push(header);
+    const activeHeaders = new Set<string>();
+    for (const inf of item.influences ?? []) {
+      const h = infHeaderByKey[inf.toLowerCase()];
+      if (h) activeHeaders.add(h);
+    }
+    if (item.synthesised) activeHeaders.add('Synthesised Item');
+    if (item.fractured) activeHeaders.add('Fractured Item');
+    if (
+      item.searingExarch ||
+      item.modLines?.some((ml) => ml.eldritch === 'exarch') ||
+      canonicalImplicits.some((l) => /\{exarch\}/i.test(l)) ||
+      (item.rawText && POE1_EXARCH_HEADER_RE.test(item.rawText))
+    ) {
+      activeHeaders.add('Searing Exarch Item');
+    }
+    if (
+      item.eaterOfWorlds ||
+      item.modLines?.some((ml) => ml.eldritch === 'eater') ||
+      canonicalImplicits.some((l) => /\{eater\}/i.test(l)) ||
+      (item.rawText && POE1_EATER_HEADER_RE.test(item.rawText))
+    ) {
+      activeHeaders.add('Eater of Worlds Item');
+    }
+    if (item.rawText) {
+      for (const header of specialHeaders) {
+        if (new RegExp(`^\\s*${header}\\s*$`, 'im').test(item.rawText)) {
+          activeHeaders.add(header);
+        }
       }
+    }
+    for (const header of specialHeaders) {
+      if (activeHeaders.has(header)) lines.push(header);
     }
   }
   if (item.mirrored) {

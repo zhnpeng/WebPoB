@@ -256,10 +256,15 @@ describe("Hinekora's Lock", () => {
     const before = structuredClone(item);
     const omens = ['OmenofDextralExaltation'];
     const outcomes = previewHinekoraOutcomes(item, ctx, 777, omens);
-    expect(outcomes).toHaveLength(11);
+    expect(outcomes).toHaveLength(14);
     expect(previewHinekoraOutcomes(item, ctx, 777, omens)).toEqual(outcomes);
-    expect(new Set(outcomes.map((o) => createHinekoraRng(777, o.actionId)())).size).toBe(11);
+    expect(new Set(outcomes.map((o) => createHinekoraRng(777, o.actionId)())).size).toBe(14);
     for (const o of outcomes) {
+      if (o.actionId === 'vaal_cultivate') {
+        expect(o.valid, o.actionId).toBe(false);
+        expect(o.nextState).toBeUndefined();
+        continue;
+      }
       expect(o.valid, o.actionId).toBe(true);
       const result = applyCraftAction(item, o.actionPayload, omens, ctx, createHinekoraRng(777, o.actionId));
       expect(o.summaryEn).toBe(result.logEn);
@@ -279,9 +284,14 @@ describe("Hinekora's Lock", () => {
     const item = { ...rare(), corrupted: true };
     for (const o of previewHinekoraOutcomes(item, ctx, 1)) {
       const check = validateCraftAction(item, o.actionPayload, [], ctx);
-      expect(o.valid).toBe(false);
-      expect(o.summaryZhTw).toEqual(check.reasonZhTw);
-      expect(o.nextState).toBeUndefined();
+      expect(o.valid, o.actionId).toBe(check.valid);
+      if (check.valid) {
+        expect(o.actionId).toBe('double_corrupt');
+        expect(o.nextState?.doubleCorrupted).toBe(true);
+      } else {
+        expect(o.summaryZhTw).toEqual(check.reasonZhTw);
+        expect(o.nextState).toBeUndefined();
+      }
     }
   });
 

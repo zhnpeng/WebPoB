@@ -9,3 +9,5 @@ export { normalizeCraftSockets } from './poe2/uniqueCraft.js';
 export * from './ilvlOptimizer.js';
 export * from './recipes.js';
 export * from './solver.js';
+export * from './economyPresets.js';
+export * from './poe1/index.js';

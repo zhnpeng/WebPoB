@@ -623,6 +623,9 @@ export interface ItemModLine {
   corruptedRange?: number;
   forgemarkId?: string;
   forgemarkSide?: 'P' | 'S';
+  eldritch?: 'exarch' | 'eater';
+  eldritchTier?: number;
+  eldritchModId?: string;
 }
 
 export interface ItemGrantedSkillRef {
@@ -678,6 +681,8 @@ export interface Item {
   grantedSkills?: ItemGrantedSkillRef[];
   /** Optional raw source text (EN or ZH) preserved for tooltip/export. */
   rawText?: string;
+  /** Optional PoE 1 item influences (e.g. `['shaper', 'hunter']`). */
+  influences?: string[];
   /** Whether the item is Corrupted (or Twice Corrupted in PoE 2). */
   corrupted?: boolean;
   /** Whether the item is Twice Corrupted in PoE 2. */
@@ -686,6 +691,14 @@ export interface Item {
   sanctified?: boolean;
   /** Whether the item is Mirrored. */
   mirrored?: boolean;
+  /** Whether the item carries the PoE 1 `Fractured Item` flag. */
+  fractured?: boolean;
+  /** Whether the item carries the PoE 1 `Synthesised Item` flag. */
+  synthesised?: boolean;
+  /** Whether the item carries the PoE 1 `Searing Exarch Item` header. */
+  searingExarch?: boolean;
+  /** Whether the item carries the PoE 1 `Eater of Worlds Item` header. */
+  eaterOfWorlds?: boolean;
   /** Selected unique variant index (PoB `<Item variant="N">` / `Selected Variant: N`). */
   variant?: number;
   /** Selected unique variant index when specified in PoB item text (`Selected Variant: N`). */
@@ -1467,6 +1480,12 @@ export interface CalcDefenceOutput {
   str: number;
   dex: number;
   int: number;
+  /** Highest effective Strength requirement across active equipped gear (after global/martial/local modifiers). */
+  attrReqStr?: number;
+  /** Highest effective Dexterity requirement across active equipped gear (after global/martial/local modifiers). */
+  attrReqDex?: number;
+  /** Highest effective Intelligence requirement across active equipped gear (after global/martial/local modifiers). */
+  attrReqInt?: number;
   /** Total Omniscience when Crystallised Omniscience is active (PoE 1). */
   omniscience?: number;
   /** All Elemental Resistances % bonus granted by Crystallised Omniscience (PoE 1). */
