@@ -324,7 +324,8 @@ export function resolveBrowserSelection(env = process.env, existsSync = fs.exist
   if (binary) {
     const isEdge = edgeCandidates.includes(binary);
     const family = isEdge ? 'edge' : 'chrome';
-    const source = browser ? `BROWSER=${browser}` : 'auto';
+    const recognizedBrowser = browser === 'edge' || chromeOnly ? browser : '';
+    const source = recognizedBrowser ? `BROWSER=${recognizedBrowser}` : 'auto';
     return {
       binary,
       family,

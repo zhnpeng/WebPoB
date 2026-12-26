@@ -158,7 +158,7 @@ export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImag
   const img = new Image();
   img.crossOrigin = 'anonymous';
   imageCache.set(cacheKey, img);
-  const cbs = new Set<() => void>();
+  const cbs = imageCallbacks.get(cacheKey) ?? new Set<() => void>();
   if (onLoad) cbs.add(onLoad);
   imageCallbacks.set(cacheKey, cbs);
 

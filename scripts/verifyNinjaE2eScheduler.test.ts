@@ -618,6 +618,15 @@ describe('browser binary selection and override path redaction', () => {
     expect(thrownMessage).toContain('CHROME_BIN');
     expect(thrownMessage).not.toContain(privateDir);
     expect(thrownMessage).not.toContain('missing-edge');
+
+    const inheritedPathBrowser = resolveBrowserSelection(
+      { BROWSER: `${privateDir}/chromium-launcher` },
+      (p: string) => p === '/usr/bin/google-chrome',
+    );
+    expect(inheritedPathBrowser.binary).toBe('/usr/bin/google-chrome');
+    expect(inheritedPathBrowser.source).toBe('auto');
+    expect(inheritedPathBrowser.label).toBe('chrome (via auto, binary: google-chrome)');
+    expect(inheritedPathBrowser.label).not.toContain(privateDir);
   });
 
   it('enforces strict BROWSER=edge without falling back to Chrome and supports Windows Chrome paths', () => {
