@@ -1,5 +1,5 @@
 import { createBlankCraftingItem } from './itemBridge.js';
-import { resolveEssenceConcreteMod } from './operations.js';
+import { resolveAllEssenceConcreteMods } from './operations.js';
 import { computePoolProbabilities, getAffixCapacities, resolveDesecrationTargetGroup } from './poolResolver.js';
 import {
   cleanModPreview, createRouteBase, eligibleItemMarks, expandGoalTargets, resolveBreachSkillPromotion, type CraftTargetAffix,
@@ -169,10 +169,11 @@ export function analyzeOptimalItemLevels(
         if (pool || families.some(g => matches(g, target))) { feasible = false; continue; }
       }
       if (!pool || pool === 'essence') {
-        const match = ctx.essences.find((e) => {
-          const resolved = resolveEssenceConcreteMod(e, state, ctx);
-          return resolved?.side === target.side && resolved.mod.g === target.group;
-        });
+        const match = ctx.essences.find((e) =>
+          resolveAllEssenceConcreteMods(e, state, ctx).some(
+            (resolved) => resolved.side === target.side && resolved.mod.g === target.group,
+          ),
+        );
         if (match) {
           essence = true;
           if (match.tier === 'perfect' || match.tier === 'corrupted') crafted++;

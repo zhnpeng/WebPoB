@@ -1,8 +1,8 @@
 import { hasPoe2LifeManaFlaskAnySlot, naturalPoe2FlaskSlot, resolvePoe2FlaskSlot } from '../../utils/poe2/poe2FlaskSlots';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  BookOpen,
+  Pencil,
   Check,
   ChevronDown,
   Compass,
@@ -117,6 +117,10 @@ import {
   searchCraftBases,
   type InspectableMaterialRef,
 } from '../../utils/poe2/craftingGuide';
+import {
+  affixRollRanges, getCompactOmenTag, groupCraftCurrencies, groupCraftOmens, hasPoe1OnlyItemMarkers,
+  isLikelyPoe2ItemClipboardText, isOmenRelevantToItem, listAffixTierOptions, switchAffixTier, updateAffixRollValues,
+} from '../../utils/poe2/craftingWorkbenchHelpers';
 import { classifyDesecrationChoiceOrigin } from '../../utils/poe2/desecrationUiHelpers';
 import { ItemIcon } from '../ItemIcon';
 import { CraftingEndgameToolsPanel, type CraftAnointOption } from './CraftingEndgameToolsPanel';
@@ -562,6 +566,121 @@ export function bindCraftDraftFlush(flush: () => void) {
   };
 }
 
+function parseWorkbenchItem(text: string) {
+  if (hasPoe1OnlyItemMarkers(text)) return null;
+  return parseItemText(text.replace(/^物品稀有度(?=\s*[:：])/gm, '稀有度'), undefined, 'poe2', { preserveCraftTags: true });
+}
+
+export function CraftDisclaimer({ locale }: { locale: Locale }) {
+  return (
+    <details data-testid="craft-experimental-disclaimer" className="rounded border border-amber-500/25 bg-amber-950/20 px-2 text-[11px] text-amber-200">
+      <summary className="flex cursor-pointer items-center gap-1.5 py-1">
+        <AlertTriangle size={13} className="shrink-0 text-amber-400" />
+        <span className="font-semibold">{t(locale, 'craft.disclaimerTitle')}</span>
+        <span className="ml-auto rounded-full bg-amber-500/10 px-2 text-[10px]">
+          {uiText(locale, '展开', 'Details', '展開')}
+        </span>
+      </summary>
+      <p className="pb-1.5 leading-relaxed text-amber-100/90">{t(locale, 'craft.disclaimerBody')}</p>
+    </details>
+  );
+}
+
+export function CraftMaterialGroups<T>({ groups, labels, testId, onScroll, renderItem, utilities }: {
+  groups: readonly { id: string; label: string; items: readonly T[] }[];
+  labels: boolean;
+  testId: 'craft-currency-grid' | 'craft-omen-grid';
+  onScroll?(): void;
+  renderItem(item: T): ReactNode;
+  utilities?: ReactNode;
+}) {
+  const currency = testId === 'craft-currency-grid';
+  return <div data-testid={testId} onScroll={onScroll} className={labels ? 'max-h-80 space-y-2 overflow-y-auto' : 'space-y-1.5'}>
+    {groups.map(group => {
+      const footer = group.id === 'finish' && utilities;
+      if (!group.items.length && !footer) return null;
+      return <section key={group.id}>
+        <h4 className={`mb-0.5 flex items-center gap-2 text-[11px] font-medium ${currency ? 'text-amber-200/85' : 'text-purple-200/85'}`}>
+          {group.label}<span className="h-px flex-1 bg-white/10" />
+        </h4>
+        <div className={labels ? 'grid grid-cols-2 gap-1' : currency
+          ? 'grid grid-cols-7 gap-0.5' : 'grid grid-cols-5 gap-0.5 xl:grid-cols-6'}>
+          {group.items.map(renderItem)}
+        </div>
+        {footer}
+      </section>;
+    })}
+  </div>;
+}
+
+function AffixRollControl({ range, value, index, locale, onChange, onFinish }: {
+  range: ReturnType<typeof affixRollRanges>[number];
+  value: number;
+  index: number;
+  locale: Locale;
+  onChange(value: number): void;
+  onFinish(): void;
+}) {
+  // Allow intermediate digits while typing a number, but only commit legal rolls.
+  const [draft, setDraft] = useState<string | null>(null);
+  const label = uiText(locale, '数值', 'Roll', '數值') + ' ' + (index + 1);
+  return <div className="flex items-center gap-2 text-[11px] tabular-nums text-zinc-400">
+    <span>{range.min}</span>
+    <input type="range" {...range} aria-label={label} value={value} className="min-w-0 flex-1 accent-sky-400"
+      onChange={event => onChange(event.target.valueAsNumber)} onPointerUp={onFinish} onKeyUp={onFinish} onBlur={onFinish} />
+    <span>{range.max}</span>
+    <input type="number" {...range} aria-label={label} data-testid={`craft-affix-roll-input-${index}`}
+      className="pob-input w-20 rounded px-1 py-0.5 text-zinc-100" value={draft ?? value}
+      onChange={event => {
+        setDraft(event.target.value);
+        if (Number.isFinite(event.target.valueAsNumber)) onChange(event.target.valueAsNumber);
+      }}
+      onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+      onBlur={() => { setDraft(null); onFinish(); }} />
+  </div>;
+}
+
+export function AffixInlineEditor({ affix, item, ctx, locale, commit }: {
+  affix: CraftedAffixInstance;
+  item: CraftingItemState;
+  ctx: CraftDataContext;
+  locale: Locale;
+  commit(next: CraftingItemState, continueRoll?: boolean): void;
+}) {
+  const lastRoll = useRef<CraftingItemState | null>(null);
+  const tiers = listAffixTierOptions(affix, item, ctx);
+  const mod = tiers.find(t => t.mod.id === affix.modId)?.mod;
+  return <div data-testid="craft-affix-inline-editor" className="w-full space-y-1 rounded bg-black/25 p-2">
+    {mod ? <>
+      <label className="flex items-center gap-2 text-[11px] text-sky-200">
+        {uiText(locale, '阶级', 'Tier', '階級')}
+        <select data-testid="craft-affix-tier-select" className="pob-input min-w-0 flex-1 rounded px-1 py-1"
+          value={affix.modId} onChange={event => {
+            const target = tiers.find(t => t.mod.id === event.target.value);
+            if (target) commit(switchAffixTier(item, affix.uid, target.mod, target.tierRank, ctx));
+          }}>
+          {tiers.map(t => <option key={t.mod.id} value={t.mod.id}>
+            T{t.tierRank} · Lv {t.mod.lv} · {formatModTemplateLines(t.mod, locale).join(' / ')}
+          </option>)}
+        </select>
+      </label>
+      {affixRollRanges(mod).map((range, index) => range.min !== range.max && <AffixRollControl
+        key={mod.id + index} range={range} value={affix.rolls[index] ?? range.min} index={index} locale={locale}
+        onFinish={() => { lastRoll.current = null; }}
+        onChange={value => {
+          const rolls = [...affix.rolls];
+          rolls[index] = value;
+          const next = updateAffixRollValues(item, affix.uid, rolls, ctx);
+          if (next === item) return;
+          commit(next, lastRoll.current === item);
+          lastRoll.current = next;
+        }} />)}
+    </> : <p className="text-[11px] text-zinc-400">
+      {uiText(locale, '此导入词缀没有匹配的阶级数据。', 'No matching tier data for this imported mod.', '此匯入詞綴沒有匹配的階級資料。')}
+    </p>}
+  </div>;
+}
+
 export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
   acceptedShare?: PreparedCraftPlan | null;
   onShareLoaded?: () => void;
@@ -647,6 +766,10 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
     [hoverPoolPreview?.rarityOverride, hoverPoolPreview?.operation],
   );
 
+  const [usableOnly, setUsableOnly] = useState(false);
+  const [editingUid, setEditingUid] = useState<string | null>(null);
+  const [quickPasteDraft, setQuickPasteDraft] = useState<Item | null>(null);
+  const workbenchRef = useRef<HTMLDivElement>(null);
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [guideModalOpen, setGuideModalOpen] = useState(false);
@@ -963,7 +1086,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
   useEffect(() => {
     setBaseHighlightIdx(0);
-  }, [baseSearch, baseDropdownOpen, uniqueMode]);
+  }, [baseSearch, baseDropdownOpen, uniqueMode, baseCategory]);
 
   useEffect(() => {
     if (!baseDropdownOpen) return;
@@ -1412,9 +1535,51 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
     });
   }, [exportedCoreItem, locale]);
 
-  const handleConfirmPasteImport = useCallback(() => {
-    if (!ctx || !pasteText.trim()) return;
-    const parsed = parseItemText(pasteText, undefined, 'poe2', { preserveCraftTags: true });
+  useEffect(() => {
+    if (!ctx || !craftState) return;
+    const modalOpen = pasteModalOpen || guideModalOpen || formulaModalOpen || Boolean(routeModalOpen);
+    const ignoreInput = (event: Event) => {
+      const target = event.target;
+      return event.defaultPrevented || (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable));
+    };
+    const ignoreDialog = () => modalOpen || Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]'));
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      if ((key !== 'z' && key !== 'y') || ignoreInput(event)) return;
+      if (ignoreDialog() || saveName !== null) {
+        // Keep workbench modals and inline save form from leaking Ctrl+Z/Y to App build history.
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      event.preventDefault();
+      // App also binds these keys for build history. Only change workbench history here.
+      event.stopPropagation();
+      if (key === 'z' && !event.shiftKey) handleCraftUndo();
+      else handleCraftRedo();
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      if (ignoreInput(event) || ignoreDialog() || saveName !== null) return;
+      const text = event.clipboardData?.getData('text') ?? '';
+      if (!isLikelyPoe2ItemClipboardText(text)) return;
+      const parsed = parseWorkbenchItem(text);
+      if (!parsed || !Object.hasOwn(ctx.bases, parsed.baseName)) return;
+      event.preventDefault();
+      setQuickPasteDraft(parsed);
+      setBaseDropdownOpen(false);
+      workbenchRef.current?.scrollTo({ top: 0 });
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('paste', onPaste);
+    };
+  });
+
+  const handleConfirmPasteImport = (parsed: Item | null, route = false) => {
+    if (!ctx) return;
     if (!parsed) {
       setStatusBanner({
         ok: false,
@@ -1439,12 +1604,19 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
       zhTw: `成功貼上匯入裝備：${formatBaseDisplayName(imported.baseName, 'zh-TW')}`,
     });
     setPasteModalOpen(false);
+    setQuickPasteDraft(null);
+    setMobilePane('item');
+    if (route) {
+      setPlannerInitialSavedPlan(null);
+      setPlannerInitialRecipe(null);
+      setRouteModalOpen(true);
+    }
     setPasteText('');
     setStatusBanner({
       ok: true,
       text: uiText(locale, '已成功解析游戏内装备并载入做装台！', 'Imported pasted item into Crafting Bench!', '已成功解析遊戲內裝備並載入做裝台！'),
     });
-  }, [ctx, pasteText, locale, commitNextState, targetSlot, inferSlot, slotMatchesItemClass, guidedSession]);
+  };
 
   const buildGuidedStartingBase = useCallback(
     (goal: CraftRouteGoal, route: SolvedCraftRoute): CraftingItemState | null => {
@@ -1684,6 +1856,12 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
     onShareLoaded?.();
   }, [acceptedShare, ctx, craftState, craftHandoff, onShareLoaded]);
 
+  const validCurrencyIds = useMemo(() => new Set(ctx && craftState ? craftingCurrencies(ctx)
+    .filter(cur => validateCraftAction(craftState, { kind: 'currency', id: cur.id }, activeOmenIds, ctx).valid)
+    .map(cur => cur.id) : []), [craftState, ctx, activeOmenIds]);
+  const relevantOmenIds = useMemo(() => new Set(ctx && craftState ? ctx.meta.omens
+    .filter(omen => isOmenRelevantToItem(omen, craftState, ctx)).map(omen => omen.id) : []), [craftState, ctx]);
+
   if (loadingData || !ctx || !craftState) {
     return (
       <div className="h-full w-full flex items-center justify-center gap-2 text-xs text-zinc-400">
@@ -1745,6 +1923,9 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
   const liveDelta = isCalculatingDelta ? null : buildDelta;
   const lastLog = craftLogs[0];
+  const currencyGroups = groupCraftCurrencies(craftingCurrencies(ctx).filter(cur => !usableOnly || validCurrencyIds.has(cur.id)), locale);
+  const omenGroups = groupCraftOmens(ctx.meta.omens.filter(omen => activeOmenIds.includes(omen.id)
+    || ((showLegacyOmens || !omen.legacy) && (!usableOnly || relevantOmenIds.has(omen.id)))), locale);
   const materialGrid = showMaterialLabels ? 'grid grid-cols-2 gap-1 max-h-72 overflow-y-auto' : 'grid grid-cols-6 gap-0.5 sm:gap-1';
   const materialButton = showMaterialLabels ? 'min-h-11 gap-1 p-1 text-left' : 'h-[52px] sm:h-[56px] justify-center';
   const materialLabel = (name: string) => {
@@ -1829,6 +2010,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
   const utilityButton = (kind: 'double_corrupt' | 'uncorrupt' | 'sanctify' | 'artificer_max', testId: string, label: string, hint?: string) => {
     const action: CraftActionPayload = { kind };
     const check = validateCraftAction(craftState, action, activeOmenIds, ctx);
+    if (usableOnly && !check.valid) return null;
     return <button type="button" data-testid={testId} disabled={inspectOnlyMode || !check.valid}
       title={check.valid ? hint ?? label : validationReason(check)}
       className="min-w-0 rounded border border-amber-400/30 bg-amber-800/15 px-1 py-1.5 text-[11px] text-amber-200 [overflow-wrap:anywhere] hover:bg-amber-500/15 disabled:opacity-40"
@@ -1837,12 +2019,13 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
   return (
     <div
-      className="h-full overflow-y-auto overflow-x-hidden p-3 md:p-4 space-y-3"
+      ref={workbenchRef}
+      className="h-full overflow-y-auto overflow-x-hidden p-2 md:p-3 space-y-2"
       data-testid="poe2-crafting-simulator"
       onScroll={hideMaterialHover}
     >
       {/* Top Header & Base / Slot Selector Bar */}
-      <div className="pob-panel rounded-lg p-3 space-y-2.5">
+      <div className="pob-panel rounded-lg px-3 py-2 space-y-1.5">
         <CraftWorkbenchHeader locale={locale} dpsDeltaPct={liveDelta?.dpsDeltaPct}
           canUndo={historyPast.length > 0} canRedo={historyFuture.length > 0}
           onUndo={handleCraftUndo} onRedo={handleCraftRedo}
@@ -1891,22 +2074,28 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
           {uiText(locale, '未能自动保存工作台，请检查浏览器存储空间。', 'Workbench autosave failed. Check browser storage.', '未能自動儲存工作台，請檢查瀏覽器儲存空間。')}
         </p>}
 
-        {/* Experimental Feature & Disclaimer Notice */}
-        <div
-          data-testid="craft-experimental-disclaimer"
-          role="note"
-          className="flex items-start gap-2 rounded-md border border-amber-500/35 bg-amber-950/25 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-100/90 min-w-0"
-        >
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-          <p className="min-w-0 break-words">
-            <span className="font-semibold text-amber-200 mr-1.5">{t(locale, 'craft.disclaimerTitle')}{uiText(locale, '：', ': ', '：')}</span>
-            <span>{t(locale, 'craft.disclaimerBody')}</span>
-          </p>
-        </div>
+        {quickPasteDraft && <div data-testid="craft-quick-paste-bar" role="status"
+          className="flex flex-wrap items-center gap-1.5 rounded border border-sky-400/40 bg-sky-950/40 p-1.5 text-xs text-sky-100">
+          <span className="mr-auto min-w-0 break-words">
+            {formatRarityLabel(quickPasteDraft.rarity, locale)} · {quickPasteDraft.name && quickPasteDraft.name !== quickPasteDraft.baseName
+              ? stripPoe2Markup(quickPasteDraft.name) + ' · ' : ''}{formatBaseDisplayName(quickPasteDraft.baseName, locale)}
+          </span>
+          <button type="button" data-testid="craft-quick-paste-import-btn" onClick={() => handleConfirmPasteImport(quickPasteDraft)}
+            className="rounded bg-sky-500/20 px-2 py-1 hover:bg-sky-500/30">
+            {uiText(locale, '导入工作台继续做', 'Import to Workbench', '匯入工作台繼續做')}
+          </button>
+          <button type="button" data-testid="craft-quick-paste-route-btn" onClick={() => handleConfirmPasteImport(quickPasteDraft, true)}
+            className="rounded bg-emerald-500/20 px-2 py-1 text-emerald-200 hover:bg-emerald-500/30">
+            {uiText(locale, '一键反推做装路线', 'Reverse-Solve Route', '一鍵反推做裝路線')}
+          </button>
+          <button type="button" onClick={() => setQuickPasteDraft(null)} className="px-1 text-base"
+            aria-label={uiText(locale, '关闭', 'Dismiss', '關閉')}>×</button>
+        </div>}
+        <CraftDisclaimer locale={locale} />
 
         {/* Slot + Base + ItemLevel Controls */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-center pt-1 border-t border-[#22283a]">
-          <div className="lg:col-span-3 flex items-center gap-1.5 min-w-0">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(260px,1fr)_minmax(0,2fr)_auto] gap-1.5 items-center">
+          <div className="flex items-center gap-1.5 min-w-0">
             <label className="text-[11px] text-zinc-400 shrink-0">
               {uiText(locale, '目标槽位', 'Slot', '目標欄位')}
             </label>
@@ -1953,23 +2142,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
             </button>
           </div>
 
-          <div className="lg:col-span-2 min-w-0">
-            <select
-              value={baseCategory}
-              onChange={(e) => setBaseCategory(e.target.value as BaseCategoryFilter)}
-              className="pob-input w-full rounded px-2 py-1 text-xs"
-            >
-              <option value="slot">{uiText(locale, '匹配当前槽位', 'Match Target Slot', '匹配目前欄位')}</option>
-              <option value="weapon_1h">{uiText(locale, '单手武器', 'One-Hand Weapons', '單手武器')}</option>
-              <option value="weapon_2h">{uiText(locale, '双手武器 / 陷阱', 'Two-Hand / Traps', '雙手武器 / 陷阱')}</option>
-              <option value="offhand">{uiText(locale, '副手 / 盾 / 箭袋', 'Off-Hand', '副手 / 盾 / 箭袋')}</option>
-              <option value="armour">{uiText(locale, '护甲防具', 'Armours', '護甲防具')}</option>
-              <option value="accessory">{uiText(locale, '戒指 / 项链 / 腰带', 'Accessories', '戒指 / 項鍊 / 腰帶')}</option>
-              <option value="jewel_flask">{uiText(locale, '珠宝 / 药剂 / 护符 / 义肢', 'Jewels, Flasks & Limbs', '珠寶 / 藥劑 / 護符 / 義肢')}</option>
-            </select>
-          </div>
-
-          <div className="lg:col-span-4 relative min-w-0" ref={baseComboboxRef} data-testid="craft-base-combobox">
+          <div className="relative min-w-0" ref={baseComboboxRef} data-testid="craft-base-combobox">
             <button
               type="button"
               data-testid="craft-base-select"
@@ -2018,6 +2191,22 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                     {mode ? uiText(locale, '传奇装备', 'Unique Items', '傳奇裝備') : uiText(locale, '普通底材', 'Normal Bases', '普通基底')}
                   </button>)}
                 </div>
+                {!uniqueMode && <div className="flex flex-wrap gap-1 px-2 pt-1.5">
+                  {([
+                    ['slot', uiText(locale, '匹配当前槽位', 'Match Target Slot', '匹配目前欄位')],
+                    ['weapon_1h', uiText(locale, '单手武器', 'One-Hand Weapons', '單手武器')],
+                    ['weapon_2h', uiText(locale, '双手武器 / 陷阱', 'Two-Hand / Traps', '雙手武器 / 陷阱')],
+                    ['offhand', uiText(locale, '副手 / 盾 / 箭袋', 'Off-Hand', '副手 / 盾 / 箭袋')],
+                    ['armour', uiText(locale, '护甲防具', 'Armours', '護甲防具')],
+                    ['accessory', uiText(locale, '戒指 / 项链 / 腰带', 'Accessories', '戒指 / 項鍊 / 腰帶')],
+                    ['jewel_flask', uiText(locale, '珠宝 / 药剂 / 护符 / 义肢', 'Jewels, Flasks & Limbs', '珠寶 / 藥劑 / 護符 / 義肢')],
+                  ] as const).map(([category, label]) => <button key={category} type="button"
+                    className="rounded-full bg-white/5 px-2 py-1 text-[11px] text-zinc-300 aria-pressed:bg-sky-500/20 aria-pressed:text-sky-200"
+                    aria-pressed={baseCategory === category}
+                    onClick={() => { setBaseCategory(category); baseSearchInputRef.current?.focus(); }}>
+                    {label}
+                  </button>)}
+                </div>}
                 <div className="p-2 border-b border-[#22293e] flex items-center gap-1.5">
                   <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                   <input
@@ -2068,7 +2257,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                 </div>
                 <div className="max-h-64 overflow-y-auto py-1">
                   {filteredBases.length === 0 ? (
-                    <div className="px-3 py-5 text-center text-xs text-zinc-500">
+                    <div className="px-3 py-2 text-center text-xs text-zinc-500">
                       {uiText(locale, '未找到匹配的底材', 'No matching base items', '未找到符合的基底')}
                     </div>
                   ) : (
@@ -2116,7 +2305,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
             )}
           </div>
 
-          <div className="lg:col-span-3 flex items-center justify-end gap-1.5 min-w-0">
+          <div className="flex items-center justify-end gap-1.5 min-w-0">
             <label className="text-[11px] text-zinc-400 shrink-0">
               {uiText(locale, '物等', 'iLvl', '物等')}
             </label>
@@ -2342,24 +2531,13 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
               setMobilePane('item');
               requestAnimationFrame(() => itemPane.current?.scrollIntoView({ block: 'start' }));
             }} />
-          <div className="pob-panel rounded-lg p-3 space-y-2.5">
-            {/* Compact Utility Bar: hover popover hint + safe Inspect Only mode + Guide shortcut */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <span className="text-[11px] text-zinc-400 truncate min-w-0">
-                {inspectOnlyMode
-                  ? uiText(
-                      locale,
-                      '👀 仅看效果：点选图标只看说明，不消耗',
-                      '👀 Inspect Only: tap any icon safely',
-                      '👀 僅看效果：點選圖示只看說明，不消耗',
-                    )
-                  : uiText(
-                      locale,
-                      '悬浮图标弹出完整说明与联动提示',
-                      'Hover any icon for full details & synergies',
-                      '懸浮圖示彈出完整說明與連動提示',
-                    )}
-              </span>
+          <div className="pob-panel rounded-lg p-2 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <label className="flex items-center gap-1 text-[11px] text-zinc-300">
+                <input type="checkbox" data-testid="craft-usable-only-toggle" checked={usableOnly}
+                  onChange={event => setUsableOnly(event.target.checked)} />
+                {uiText(locale, '仅看可用', 'Usable Only', '僅看可用')}
+              </label>
               <div className="flex flex-wrap items-center gap-1">
                 <button type="button" data-testid="craft-material-labels" aria-pressed={showMaterialLabels}
                   className="rounded border border-white/15 px-2 py-0.5 text-[10px] text-zinc-200 aria-pressed:bg-sky-500/20"
@@ -2392,14 +2570,6 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                       ? uiText(locale, '仅看效果中', 'Inspecting', '僅看效果中')
                       : uiText(locale, '仅看效果', 'Inspect Only', '僅看效果')}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGuideModalOpen(true)}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/40 text-purple-200 cursor-pointer"
-                >
-                  <BookOpen className="w-3 h-3 shrink-0" />
-                  <span>{uiText(locale, '百科', 'Guide', '百科')}</span>
                 </button>
               </div>
             </div>
@@ -2474,14 +2644,21 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
             {/* Tab 1: Standard & Tiered Currencies */}
             {materialTab === 'currency' && (
-              <div className={materialGrid} onScroll={hideMaterialHover} data-testid="craft-currency-grid">
-                {craftingCurrencies(ctx).map((cur) => {
-                  const check = validateCraftAction(
-                    craftState,
-                    { kind: 'currency', id: cur.id },
-                    activeOmenIds,
-                    ctx,
-                  );
+              <CraftMaterialGroups groups={currencyGroups} labels={showMaterialLabels} onScroll={hideMaterialHover}
+                testId="craft-currency-grid" utilities={<>
+                  <div className="mt-1 grid grid-cols-2 gap-1 xl:grid-cols-4">
+                    {utilityButton('artificer_max', 'craft-artificer-max-btn', uiText(locale, '工匠石打满孔', 'Max Sockets', '工匠石打滿孔'))}
+                    {utilityButton('double_corrupt', 'craft-double-corrupt-btn', uiText(locale, '双倍腐化', 'Twice Corrupt', '雙倍腐化'),
+                      uiText(locale, '建筑师宝珠 / 腐化神庙', "Architect's Orb / Locus of Corruption", '建築師寶珠 / 腐化神廟'))}
+                    {utilityButton('sanctify', 'craft-sanctify-btn', uiText(locale, '圣化', 'Sanctify', '聖化'), '0.78×–1.22×')}
+                    {utilityButton('uncorrupt', 'craft-uncorrupt-btn', uiText(locale, '清除腐化', 'Uncorrupt', '清除腐化'))}
+                  </div>
+                  {isUnique && <p className="min-w-0 break-words text-[11px] text-amber-200">
+                    <strong>{t(locale, 'bench.cultivation')}</strong> · {cultivationWarning(locale)}
+                  </p>}
+                </>}
+                renderItem={cur => {
+                  const valid = validCurrencyIds.has(cur.id);
                   const name = formatCraftText(
                     locale === 'en' ? cur.en : locale === 'zh-TW' ? cur.zhTw : cur.zh,
                     locale,
@@ -2489,79 +2666,64 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                   const isInspected =
                     inspectOnlyMode && inspectedMaterial.kind === 'currency' && inspectedMaterial.id === cur.id;
                   return (
-                    <Fragment key={cur.id}>
-                      <button
-                        type="button"
-                        data-testid={`craft-orb-${cur.id}`}
-                        title={cur.id === 'VaalCultivationOrb' ? cultivationWarning(locale) : undefined}
-                        aria-label={name}
-                        aria-disabled={!check.valid}
-                        onMouseEnter={(e) => {
-                          showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
-                          if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos', 'alchemy'].includes(cur.operation)) {
-                            setHoverPoolPreview({
-                              mode: 'normal',
-                              minLevel: cur.minLevel,
-                              rarityOverride: cur.operation === 'regal' || cur.operation === 'alchemy'
-                                ? 'RARE'
-                                : cur.operation === 'transmute' || cur.operation === 'augment'
-                                  ? 'MAGIC'
-                                  : undefined,
-                              operation: cur.operation,
-                            });
-                          }
-                        }}
-                        onMouseLeave={hideMaterialHover}
-                        onFocus={(e) => {
-                          showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
-                          if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos', 'alchemy'].includes(cur.operation)) {
-                            setHoverPoolPreview({
-                              mode: 'normal',
-                              minLevel: cur.minLevel,
-                              rarityOverride: cur.operation === 'regal' || cur.operation === 'alchemy'
-                                ? 'RARE'
-                                : cur.operation === 'transmute' || cur.operation === 'augment'
-                                  ? 'MAGIC'
-                                  : undefined,
-                              operation: cur.operation,
-                            });
-                          }
-                        }}
-                        onBlur={hideMaterialHover}
-                        onClick={() => {
-                          setInspectedMaterial({ kind: 'currency', id: cur.id });
-                          if (inspectOnlyMode || !check.valid) return;
-                          handleActionClick({ kind: 'currency', id: cur.id });
-                        }}
-                        className={`group relative ${materialButton} rounded-md border transition flex items-center min-w-0 ${
-                          check.valid
-                            ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
-                            : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
-                        } ${isInspected ? 'bg-white/8 border-amber-400/50' : ''}`}
-                      >
-                        <CraftMaterialIcon
-                          materialId={cur.id}
-                          size={showMaterialLabels ? 30 : 50}
-                          className={check.valid ? 'transition-transform group-hover:scale-110' : ''}
-                        />
-                        {materialLabel(name)}
-                      </button>
-                      {cur.operation === 'socket' && utilityButton('artificer_max', 'craft-artificer-max-btn',
-                        uiText(locale, '工匠石打满孔', 'Max Sockets', '工匠石打滿孔'))}
-                    </Fragment>
+                    <button key={cur.id}
+                      type="button"
+                      data-testid={`craft-orb-${cur.id}`}
+                      title={cur.id === 'VaalCultivationOrb' ? cultivationWarning(locale) : undefined}
+                      aria-label={name}
+                      aria-disabled={!valid}
+                      onMouseEnter={(e) => {
+                        showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
+                        if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos', 'alchemy'].includes(cur.operation)) {
+                          setHoverPoolPreview({
+                            mode: 'normal',
+                            minLevel: cur.minLevel,
+                            rarityOverride: cur.operation === 'regal' || cur.operation === 'alchemy'
+                              ? 'RARE'
+                              : cur.operation === 'transmute' || cur.operation === 'augment'
+                                ? 'MAGIC'
+                                : undefined,
+                            operation: cur.operation,
+                          });
+                        }
+                      }}
+                      onMouseLeave={hideMaterialHover}
+                      onFocus={(e) => {
+                        showMaterialHover({ kind: 'currency', id: cur.id }, e.currentTarget);
+                        if (!craftState.pendingDesecration && cur.minLevel >= 0 && ['transmute', 'augment', 'regal', 'exalt', 'chaos', 'alchemy'].includes(cur.operation)) {
+                          setHoverPoolPreview({
+                            mode: 'normal',
+                            minLevel: cur.minLevel,
+                            rarityOverride: cur.operation === 'regal' || cur.operation === 'alchemy'
+                              ? 'RARE'
+                              : cur.operation === 'transmute' || cur.operation === 'augment'
+                                ? 'MAGIC'
+                                : undefined,
+                            operation: cur.operation,
+                          });
+                        }
+                      }}
+                      onBlur={hideMaterialHover}
+                      onClick={() => {
+                        setInspectedMaterial({ kind: 'currency', id: cur.id });
+                        if (inspectOnlyMode || !valid) return;
+                        handleActionClick({ kind: 'currency', id: cur.id });
+                      }}
+                      className={`group relative ${showMaterialLabels ? materialButton : 'h-10 justify-center'} rounded-md border transition flex items-center min-w-0 ${
+                        valid
+                          ? 'bg-transparent border-transparent hover:bg-white/8 hover:border-white/15 cursor-pointer'
+                          : 'bg-transparent border-transparent cursor-not-allowed opacity-35 grayscale-[45%] hover:opacity-70'
+                      } ${isInspected ? 'bg-white/8 border-amber-400/50' : ''}`}
+                    >
+                      <CraftMaterialIcon
+                        materialId={cur.id}
+                        size={showMaterialLabels ? 30 : 38}
+                        className={valid ? 'transition-transform group-hover:scale-110' : ''}
+                      />
+                      {materialLabel(name)}
+                    </button>
                   );
-                })}
-                {isUnique && <p className="col-span-full min-w-0 break-words text-[11px] text-amber-200">
-                  <strong>{t(locale, 'bench.cultivation')}</strong> · {cultivationWarning(locale)}
-                </p>}
-                <div className="col-span-full grid grid-cols-2 gap-1">
-                  {utilityButton('double_corrupt', 'craft-double-corrupt-btn', uiText(locale, '双倍腐化', 'Twice Corrupt', '雙倍腐化'),
-                    uiText(locale, '建筑师宝珠 / 腐化神庙', "Architect's Orb / Locus of Corruption", '建築師寶珠 / 腐化神廟'))}
-                  {utilityButton('sanctify', 'craft-sanctify-btn', uiText(locale, '圣化', 'Sanctify', '聖化') + ' 0.78×–1.22×')}
-                  {(craftState.corrupted || craftState.doubleCorrupted || craftState.sanctified || craftState.uniqueExplicits?.some(m => m.isMutated)) &&
-                    utilityButton('uncorrupt', 'craft-uncorrupt-btn', uiText(locale, '清除腐化', 'Uncorrupt', '清除腐化'))}
-                </div>
-              </div>
+                }} />
             )}
 
             {/* Tab 2: Essences (82 Official PoE 2 Essences) */}
@@ -2912,54 +3074,54 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                 </div>
               )}
 
-              <div className={materialGrid} onScroll={hideMaterialHover} data-testid="craft-omen-grid">
-                {ctx.meta.omens
-                  .filter((o) => showLegacyOmens || !o.legacy)
-                  .map((omen) => {
-                    const active = activeOmenIds.includes(omen.id);
-                    const name = formatCraftText(
-                      locale === 'en' ? omen.en : locale === 'zh-TW' ? omen.zhTw : omen.zh,
-                      locale,
-                    );
-                    const isInspected =
-                      inspectOnlyMode && inspectedMaterial.kind === 'omen' && inspectedMaterial.id === omen.id;
-                    return (
-                      <button
-                        key={omen.id}
-                        type="button"
-                        data-testid={`craft-omen-${omen.id}`}
-                        aria-label={name}
-                        aria-pressed={active}
-                        onMouseEnter={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
-                        onMouseLeave={hideMaterialHover}
-                        onFocus={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
-                        onBlur={hideMaterialHover}
-                        onClick={() => {
-                          setInspectedMaterial({ kind: 'omen', id: omen.id });
-                          if (inspectOnlyMode) return;
-                          setActiveOmenIds((prev) => toggleActiveOmen(prev, omen.id, ctx));
-                        }}
-                        className={`group relative ${materialButton} rounded-md border transition flex items-center min-w-0 cursor-pointer ${
-                          active
-                            ? 'bg-purple-500/25 border-purple-400 ring-1 ring-purple-400/70 shadow-[0_0_8px_rgba(168,85,247,0.35)]'
-                            : 'bg-transparent border-transparent hover:bg-white/8 hover:border-purple-400/35'
-                        } ${isInspected && !active ? 'bg-white/8 border-purple-400/55' : ''}`}
-                      >
-                        <CraftMaterialIcon
-                          materialId={omen.id}
-                          size={showMaterialLabels ? 30 : 50}
-                          className="transition-transform group-hover:scale-110"
-                        />
+              <CraftMaterialGroups groups={omenGroups} labels={showMaterialLabels} onScroll={hideMaterialHover}
+                testId="craft-omen-grid" renderItem={omen => {
+                  const active = activeOmenIds.includes(omen.id);
+                  const name = formatCraftText(
+                    locale === 'en' ? omen.en : locale === 'zh-TW' ? omen.zhTw : omen.zh,
+                    locale,
+                  );
+                  const isInspected =
+                    inspectOnlyMode && inspectedMaterial.kind === 'omen' && inspectedMaterial.id === omen.id;
+                  return (
+                    <button
+                      key={omen.id}
+                      type="button"
+                      data-testid={`craft-omen-${omen.id}`}
+                      aria-label={name}
+                      aria-pressed={active}
+                      onMouseEnter={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
+                      onMouseLeave={hideMaterialHover}
+                      onFocus={(e) => showMaterialHover({ kind: 'omen', id: omen.id }, e.currentTarget)}
+                      onBlur={hideMaterialHover}
+                      onClick={() => {
+                        setInspectedMaterial({ kind: 'omen', id: omen.id });
+                        if (inspectOnlyMode) return;
+                        setActiveOmenIds((prev) => toggleActiveOmen(prev, omen.id, ctx));
+                      }}
+                      className={`group relative ${showMaterialLabels ? materialButton : 'flex-col py-0.5'} rounded-md border transition flex items-center min-w-0 cursor-pointer ${
+                        active
+                          ? 'bg-purple-500/25 border-purple-400 ring-1 ring-purple-400/70 shadow-[0_0_8px_rgba(168,85,247,0.35)]'
+                          : 'bg-transparent border-transparent hover:bg-white/8 hover:border-purple-400/35'
+                      } ${!active && !relevantOmenIds.has(omen.id) ? 'opacity-45 hover:opacity-100' : ''} ${isInspected && !active ? 'bg-white/8 border-purple-400/55' : ''}`}
+                    >
+                      <CraftMaterialIcon
+                        materialId={omen.id}
+                        size={showMaterialLabels ? 30 : 32}
+                        className="transition-transform group-hover:scale-110"
+                      />
+                      <span className="min-w-0 text-[11px] leading-tight text-purple-100">
+                        <span className="block font-semibold">{getCompactOmenTag(omen, locale)}</span>
                         {materialLabel(name)}
-                        {active && (
-                          <span className="pointer-events-none absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-purple-500 border border-purple-200 flex items-center justify-center shadow">
-                            <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-              </div>
+                      </span>
+                      {active && (
+                        <span className="pointer-events-none absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-purple-500 border border-purple-200 flex items-center justify-center shadow">
+                          <Check className="w-2.5 h-2.5 text-white stroke-[3]" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                }} />
             </div>
 
             <details open={!!selectedMark || allAffixes.some(affix => !!affix.forgemark)} className="min-w-0 rounded-lg border border-rose-400/35 bg-[#1b1420] p-2.5 space-y-2" data-testid="craft-marks-panel">
@@ -3084,20 +3246,12 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
         {/* CENTER COLUMN: PoE 2 Item Card, Well of Souls 3-Choice Reveal & Live Build Impact */}
         <div
           ref={itemPane}
-          className={`lg:col-span-4 space-y-3 min-w-0 ${
+          className={`lg:col-span-4 space-y-2 min-w-0 ${
             mobilePane !== 'item' ? 'hidden lg:block' : ''
           }`}
         >
-          <CraftCheckpointsBar locale={locale} current={{
-            craftState, consumption, activeOmenIds, targetSlot, totalCostEx: spend.totalEx, dpsDeltaPct: liveDelta?.dpsDeltaPct ?? null,
-          }} onRestore={point => {
-            setHistoryPast(p => [...p.slice(-49), { craftState, consumption, activeOmenIds, targetSlot }]);
-            setHistoryFuture([]);
-            restoreSnapshot(point);
-            setStatusBanner({ ok: true, text: uiText(locale, `已恢复「${point.label}」`, `Restored “${point.label}”`, `已還原「${point.label}」`) });
-          }} />
           {/* Authentic PoE 2 Item Card */}
-          <div className={`rounded-lg border-2 p-4 space-y-3 shadow-lg ${rarityBorder}`}>
+          <div className={`rounded-lg border-2 p-3 space-y-2 shadow-lg ${rarityBorder}`}>
             <div className="text-center space-y-0.5">
               <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-zinc-400">
                 <span>
@@ -3113,7 +3267,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                   )}
                 </span>
               </div>
-              <div className="flex justify-center pt-1.5 pb-1" data-testid="craft-item-card-icon">
+              <div className="flex justify-center py-0.5" data-testid="craft-item-card-icon">
                 {(() => {
                   const iconSpec = getCraftItemIconSpec(craftState.itemClass, targetSlot);
                   return (
@@ -3122,8 +3276,8 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                       item={{ baseName: craftState.baseName, rarity: craftState.rarity, name: craftState.uniqueName }}
                       slotHint={iconSpec.slotHint}
                       variant="slot"
-                      width={iconSpec.cardWidth}
-                      height={iconSpec.cardHeight}
+                      width={Math.round(iconSpec.cardWidth * 0.8)}
+                      height={Math.round(iconSpec.cardHeight * 0.8)}
                       label={formatBaseDisplayName(craftState.baseName, locale)}
                       className="shadow-[0_0_20px_rgba(0,0,0,0.55)]"
                     />
@@ -3278,7 +3432,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
             </p>}
 
             {/* Explicits (Prefixes + Suffixes) */}
-            <div className="border-t border-white/15 pt-2.5 space-y-1.5" data-testid="craft-item-explicits">
+            <div className="border-t border-white/15 pt-1.5 space-y-1" data-testid="craft-item-explicits">
               {isUnique ? exportedCoreItem?.explicits.map((line, idx) =>
                 <div key={idx} className="break-words text-center text-xs text-indigo-200">
                   {craftState.uniqueExplicits?.[idx]?.isMutated &&
@@ -3316,6 +3470,8 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                         : aff.isCrafted
                           ? 'text-cyan-300'
                           : 'text-indigo-100';
+                    const canEdit = !lockedAffixes && !aff.forgemark;
+                    const editing = canEdit && editingUid === aff.uid;
                     const highlight = hoveredAffixHighlights[aff.uid];
                     const highlightClass =
                       highlight?.kind === 'target_remove'
@@ -3347,7 +3503,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                       <div
                         key={aff.uid}
                         data-highlight-kind={highlight?.kind}
-                        className={`group rounded border px-2.5 py-1.5 flex items-start justify-between gap-2 transition-colors ${highlightClass}`}
+                        className={`group rounded border px-2 py-1 flex flex-wrap items-start justify-between gap-1 transition-colors ${highlightClass}`}
                       >
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1">
@@ -3401,6 +3557,12 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                           ))}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          {canEdit && <button type="button" data-testid="craft-affix-edit-btn" aria-expanded={editing}
+                            title={uiText(locale, '编辑阶级与数值', 'Edit tier and rolls', '編輯階級與數值')}
+                            className="rounded p-1 text-sky-300 hover:bg-sky-500/20 aria-expanded:bg-sky-500/25"
+                            onClick={() => setEditingUid(editing ? null : aff.uid)}>
+                            <Pencil size={12} />
+                          </button>}
                           <button
                             type="button"
                             disabled={lockedAffixes}
@@ -3424,6 +3586,11 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                             <Trash2 className="w-3 h-3" />
                           </button>
                         </div>
+                        {editing && <AffixInlineEditor affix={aff} item={craftState} ctx={ctx} locale={locale}
+                          commit={(next, continueRoll) => {
+                            if (continueRoll) setCraftState(next);
+                            else if (next !== craftState) commitNextState(next);
+                          }} />}
                       </div>
                     );
                   })}
@@ -3520,7 +3687,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
           </div>
 
           {/* Session Currency Consumption Summary — directly below the Item Card */}
-          <div className="pob-panel rounded-lg p-3 space-y-2" data-testid="craft-consumption-panel">
+          <div className="pob-panel rounded-lg p-2 space-y-1" data-testid="craft-consumption-panel">
             <div className="flex flex-wrap items-center gap-2">
               <span className="mr-auto text-xs font-bold text-zinc-300">
                 {uiText(locale, '本次做装消耗统计', 'Materials Consumed', '本次做裝消耗統計')}
@@ -3561,12 +3728,8 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
                 </div>
               </div>
             )}
-            {spend.breakdown.length === 0 ? (
-              <div className="text-[11px] text-zinc-500">
-                {uiText(locale, '尚未消耗通货', 'No currency used yet', '尚未消耗通貨')}
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
+            {spend.breakdown.length > 0 && (
+              <div className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto">
                 {spend.breakdown.map(({ materialId: matId, count, costEx }) => (
                   <span
                     key={matId}
@@ -3583,7 +3746,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
           </div>
 
           {/* Live @webpob/calc Character Build Delta & 1-Click Equip Card */}
-          <div className="pob-panel rounded-lg p-3 space-y-2.5 border-emerald-500/35">
+          <div className="pob-panel rounded-lg p-2 space-y-1.5 border-emerald-500/35">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
@@ -3630,21 +3793,21 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
             {buildDelta && !craftState.destroyed && (craftState.itemClass === 'Jewel' ? canEvaluateJewelDelta : isSlotCompatible) ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs font-mono" data-testid="craft-build-delta">
-                <div className="rounded bg-[#121723] border border-[#232a3d] p-2">
+                <div className="rounded bg-[#121723] border border-[#232a3d] p-1.5">
                   <div className="text-[10px] text-zinc-400">{uiText(locale, '全技能总 DPS', 'Full DPS', '全技能總 DPS')}</div>
                   <div className={`font-bold ${buildDelta.dpsDelta >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                     {formatSignedNum(buildDelta.dpsDeltaPct, 1)}%
                   </div>
                   <div className="text-[10px] text-zinc-400">{formatSignedNum(buildDelta.dpsDelta)}</div>
                 </div>
-                <div className="rounded bg-[#121723] border border-[#232a3d] p-2">
+                <div className="rounded bg-[#121723] border border-[#232a3d] p-1.5">
                   <div className="text-[10px] text-zinc-400">{uiText(locale, '有效血池', 'EHP', '有效血池')}</div>
                   <div className={`font-bold ${buildDelta.ehpDelta >= 0 ? 'text-sky-300' : 'text-rose-300'}`}>
                     {formatSignedNum(buildDelta.ehpDeltaPct, 1)}%
                   </div>
                   <div className="text-[10px] text-zinc-400">{formatSignedNum(buildDelta.ehpDelta)}</div>
                 </div>
-                <div className="rounded bg-[#121723] border border-[#232a3d] p-2 col-span-2 sm:col-span-1">
+                <div className="rounded bg-[#121723] border border-[#232a3d] p-1.5 col-span-2 sm:col-span-1">
                   <div className="text-[10px] text-zinc-400">
                     {uiText(locale, '生命 / 护盾 / 魔力 / 精魂', 'Life / ES / Mana / Spirit', '生命 / 護盾 / 魔力 / 精魂')}
                   </div>
@@ -3724,6 +3887,15 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
             </button>
           </div>
 
+          <CraftCheckpointsBar locale={locale} current={{
+            craftState, consumption, activeOmenIds, targetSlot, totalCostEx: spend.totalEx, dpsDeltaPct: liveDelta?.dpsDeltaPct ?? null,
+          }} onRestore={point => {
+            setHistoryPast(p => [...p.slice(-49), { craftState, consumption, activeOmenIds, targetSlot }]);
+            setHistoryFuture([]);
+            restoreSnapshot(point);
+            setStatusBanner({ ok: true, text: uiText(locale, `已恢复「${point.label}」`, `Restored “${point.label}”`, `已還原「${point.label}」`) });
+          }} />
+
           {/* Crafting Step History Log */}
           {craftLogs.length > 0 && (
             <div className="pob-panel rounded-lg p-3 space-y-1.5">
@@ -3743,11 +3915,11 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
         {/* RIGHT COLUMN: Live Candidate Affix Pool & Sandbox Adder */}
         <div
-          className={`lg:col-span-4 space-y-3 min-w-0 ${
+          className={`lg:col-span-4 space-y-1.5 min-w-0 ${
             mobilePane !== 'pool' ? 'hidden lg:block' : ''
           }`}
         >
-          <div className="pob-panel space-y-2 rounded-lg p-3">
+          <div className="space-y-2">
             <CraftAutoRollBar locale={locale} ctx={ctx} item={craftState} targets={pinnedTargets} onRemove={toggleTarget}
               prices={craftPrices} activeOmenIds={activeOmenIds} inspectOnly={inspectOnlyMode}
               onFinish={(result, log) => {
@@ -3772,7 +3944,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
 
       {/* Paste In-Game Ctrl+C Item Modal */}
       {pasteModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div className="pob-panel rounded-lg max-w-lg w-full p-4 space-y-3 border border-sky-500/40 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-sky-200">
@@ -3810,7 +3982,7 @@ export function CraftingSimulatorTab({ acceptedShare, onShareLoaded }: {
               <button
                 type="button"
                 data-testid="craft-paste-confirm-btn"
-                onClick={handleConfirmPasteImport}
+                onClick={() => handleConfirmPasteImport(parseWorkbenchItem(pasteText))}
                 className="px-3 py-1.5 rounded text-xs font-bold bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/50 text-sky-100 cursor-pointer"
               >
                 {uiText(locale, '解析并载入做装台', 'Import to Bench', '解析並載入做裝台')}

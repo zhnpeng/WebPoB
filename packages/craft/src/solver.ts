@@ -8,7 +8,7 @@ import {
 import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { createBlankCraftingItem } from './itemBridge.js';
 import { CRAFT_RUNE_CATALOG, previewRecombine, convertElementalAffixesForAldurRune } from './endgameOps.js';
-import { applyCraftAction, upgradedAbyssReport, getCatalystMaxQuality, resolveEssenceConcreteMod, validateCraftAction } from './operations.js';
+import { applyCraftAction, upgradedAbyssReport, getCatalystMaxQuality, resolveAllEssenceConcreteMods, validateCraftAction } from './operations.js';
 import {
   computePoolProbabilities,
   getAffixCapacities,
@@ -475,24 +475,24 @@ export function listAvailableGoalGroups(
   // Perfect & Corrupted Essences compatible with this item class
   for (const ess of ctx.essences) {
     if (ess.tier !== 'perfect' && ess.tier !== 'corrupted') continue;
-    const resolved = resolveEssenceConcreteMod(ess, ref, ctx);
-    if (!resolved) continue;
-    const key = `${resolved.side}:${resolved.mod.g}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const lines = cleanModPreview(resolved.mod);
-    out.push({
-      side: resolved.side,
-      group: resolved.mod.g,
-      origin: 'essence',
-      totalTiers: 1,
-      bestModId: resolved.mod.id,
-      bestModLevel: resolved.mod.lv,
-      bestWeight: 0,
-      sampleEn: lines.en,
-      sampleZh: lines.zh,
-      sampleZhTw: lines.zhTw,
-    });
+    for (const resolved of resolveAllEssenceConcreteMods(ess, ref, ctx)) {
+      const key = `${resolved.side}:${resolved.mod.g}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const lines = cleanModPreview(resolved.mod);
+      out.push({
+        side: resolved.side,
+        group: resolved.mod.g,
+        origin: 'essence',
+        totalTiers: 1,
+        bestModId: resolved.mod.id,
+        bestModLevel: resolved.mod.lv,
+        bestWeight: 0,
+        sampleEn: lines.en,
+        sampleZh: lines.zh,
+        sampleZhTw: lines.zhTw,
+      });
+    }
   }
 
   // Abyssal Desecrated groups compatible with this item class
@@ -537,12 +537,19 @@ type CutoffLevel = (typeof CUTOFF_LEVELS)[number];
 
 interface AnalyzedEssenceOption {
   essence: CompactEssenceEntry;
+  mod: CompactItemModEntry;
   modId: string;
   side: 'P' | 'S';
   isUpgrade: boolean;
   grantedTierRank: number;
   satisfiesGoal: boolean;
   costEx: number;
+  /** Probability of rolling this specific target group when the Essence chooses among several outcomes (e.g. 1/3 for Attributes). */
+  hitProbability: number;
+  /** All distinct `(side, group)` outcomes this Essence can roll on the base. */
+  outcomes: readonly { side: 'P' | 'S'; group: string }[];
+  /** All distinct modifier groups this Essence can roll on the base (used to adjust odds if sibling groups are already held). */
+  outcomeGroups: readonly string[];
   modPreviewEn: string;
   modPreviewZh: string;
   modPreviewZhTw: string;
@@ -1312,31 +1319,77 @@ function analyzeGoalPool(
     const upgradeEssences: AnalyzedEssenceOption[] = [];
     const swapEssences: AnalyzedEssenceOption[] = [];
     let relaxedEssenceHint: AnalyzedEssenceOption | undefined;
+    const essenceTierScore: Record<string, number> = {
+      lesser: 1,
+      normal: 2,
+      greater: 3,
+      perfect: 4,
+      corrupted: 5,
+    };
+    const matchedEssences: Array<{
+      ess: (typeof ctx.essences)[number];
+      resolved: { mod: CompactItemModEntry; side: 'P' | 'S'; probability: number };
+      outcomes: Array<{ side: 'P' | 'S'; group: string }>;
+      outcomeGroups: string[];
+    }> = [];
 
     for (const ess of ctx.essences) {
       if (upgradingMarkId || t.groups || t.sourcePool === 'bloodforged' || t.sourcePool === 'desecrated' || t.sourcePool === 'alloy') continue;
-      const resolved = resolveEssenceConcreteMod(ess, refState, ctx);
-      if (!resolved) continue;
-      if (resolved.side !== t.side || resolved.mod.g !== t.group) continue;
+      const allOutcomes = resolveAllEssenceConcreteMods(ess, refState, ctx);
+      if (!allOutcomes.length) continue;
+      const outcomes = allOutcomes.map((o) => ({ side: o.side, group: o.mod.g }));
+      const outcomeGroups = [...new Set(outcomes.map((o) => o.group))];
+      for (const resolved of allOutcomes) {
+        if (resolved.side !== t.side || resolved.mod.g !== t.group) continue;
+        matchedEssences.push({ ess, resolved, outcomes, outcomeGroups });
+      }
+    }
 
+    const essenceRankByModId = new Map<string, number>();
+    if (matchedEssences.length > 0) {
+      const bestByModId = new Map<string, { lv: number; tierScore: number; maxVal: number }>();
+      for (const { ess, resolved } of matchedEssences) {
+        const tierScore = essenceTierScore[ess.tier ?? ''] ?? 0;
+        const maxVal = extractFirstMaxNumber(resolved.mod.s[0] ?? '');
+        const prev = bestByModId.get(resolved.mod.id);
+        if (!prev || resolved.mod.lv > prev.lv || tierScore > prev.tierScore || maxVal > prev.maxVal) {
+          bestByModId.set(resolved.mod.id, { lv: resolved.mod.lv, tierScore, maxVal });
+        }
+      }
+      [...bestByModId.entries()]
+        .sort(([, a], [, b]) => (b.lv - a.lv) || (b.tierScore - a.tierScore) || (b.maxVal - a.maxVal))
+        .forEach(([modId], idx) => essenceRankByModId.set(modId, idx + 1));
+    }
+
+    for (const { ess, resolved, outcomes, outcomeGroups } of matchedEssences) {
       const isUpgrade = ess.tier !== 'perfect' && ess.tier !== 'corrupted';
       const mappedRank = baseRankById.get(resolved.mod.id);
-      let grantedTierRank = mappedRank ?? 1;
-      if (mappedRank === undefined && hasNaturalFamily && bestAcceptedNumeric > 0) {
+      let grantedTierRank: number;
+      if (t.sourcePool === 'essence' || !hasNaturalFamily) {
+        grantedTierRank = essenceRankByModId.get(resolved.mod.id) ?? 1;
+      } else if (mappedRank !== undefined) {
+        grantedTierRank = mappedRank;
+      } else if (bestAcceptedNumeric > 0) {
         const essVal = extractFirstMaxNumber(resolved.mod.s[0] ?? '');
         grantedTierRank = essVal >= bestAcceptedNumeric * 0.92 ? t.maxTierRank : t.maxTierRank + 2;
+      } else {
+        grantedTierRank = 1;
       }
 
-      const satisfiesGoal = t.sourcePool === 'essence' || !hasNaturalFamily || grantedTierRank <= t.maxTierRank;
+      const satisfiesGoal = grantedTierRank <= t.maxTierRank;
       const lines = cleanModPreview(resolved.mod);
       const opt: AnalyzedEssenceOption = {
         essence: ess,
+        mod: resolved.mod,
         modId: resolved.mod.id,
         side: resolved.side,
         isUpgrade,
         grantedTierRank,
         satisfiesGoal,
         costEx: getMaterialPriceEx(ess.id, prices, ctx),
+        hitProbability: resolved.probability,
+        outcomes,
+        outcomeGroups,
         modPreviewEn: lines.en,
         modPreviewZh: lines.zh,
         modPreviewZhTw: lines.zhTw,
@@ -1354,10 +1407,10 @@ function analyzeGoalPool(
       }
     }
 
-    upgradeEssences.sort((a, b) => a.costEx - b.costEx);
-    swapEssences.sort((a, b) => a.costEx - b.costEx);
+    upgradeEssences.sort((a, b) => (a.costEx / a.hitProbability) - (b.costEx / b.hitProbability));
+    swapEssences.sort((a, b) => (a.costEx / a.hitProbability) - (b.costEx / b.hitProbability));
 
-    if (relaxedEssenceHint && upgradeEssences.length === 0) {
+    if (relaxedEssenceHint && upgradeEssences.length === 0 && relaxedEssenceHint.hitProbability >= 0.999) {
       const essZh = relaxedEssenceHint.essence.zh ?? relaxedEssenceHint.essence.en;
       const essTw = relaxedEssenceHint.essence.zhTw ?? essZh;
       globalInsights.push({
@@ -2650,18 +2703,50 @@ function solveMdpForStrategy(
         }
       }
 
-      // Upgrade Essences (Lesser / Normal / Greater): 100% deterministic Magic -> Rare!
+      // Upgrade Essences (Lesser / Normal / Greater): Magic -> Rare, supporting both deterministic
+      // single-outcome Essences (100%) and multi-outcome Essences (e.g. Attribute Essences at 1/3 each).
+      const triedUpgradeEssences = new Set<string>();
       for (const tm of bundle.targets) {
         if ((st.mask & (1 << tm.index)) !== 0) continue;
         const bestEss = tm.upgradeEssences[0];
-        if (!bestEss) continue;
+        if (!bestEss || triedUpgradeEssences.has(bestEss.essence.id)) continue;
+        triedUpgradeEssences.add(bestEss.essence.id);
         const sideCount = tm.target.side === 'P' ? hp + st.jp : hs + st.js;
         const sideCap = tm.target.side === 'P' ? bundle.maxPrefixes : bundle.maxSuffixes;
         if (sideCount >= sideCap) continue;
-        const nextSt = findState(
-          encodeStateKey('R', st.mask | (1 << tm.index), st.jp, st.js, 0),
-        );
-        if (!nextSt) continue;
+        const outcomeGroups = bestEss.outcomeGroups;
+        const heldSiblings = outcomeGroups.length > 1
+          ? bundle.targets.filter((t) => (st.mask & (1 << t.index)) !== 0 && outcomeGroups.includes(t.target.group)).length
+          : 0;
+        const availOutcomes = Math.max(1, outcomeGroups.length - heldSiblings);
+        const hitTargets = outcomeGroups.length > 1
+          ? bundle.targets.filter((t) =>
+              (st.mask & (1 << t.index)) === 0
+              && t.target.side === tm.target.side
+              && t.upgradeEssences.some((opt) => opt.essence.id === bestEss.essence.id),
+            )
+          : [tm];
+        const raw: MdpTransition[] = [];
+        let totalHitProb = 0;
+        for (const hitTm of hitTargets) {
+          const hitProb = 1 / availOutcomes;
+          const nextSt = findState(encodeStateKey('R', st.mask | (1 << hitTm.index), st.jp, st.js, 0));
+          if (nextSt) {
+            raw.push({ toIdx: nextSt.idx, prob: hitProb });
+            totalHitProb += hitProb;
+          }
+        }
+        const missProb = Math.max(0, 1 - totalHitProb);
+        if (missProb > 1e-9) {
+          const missSt = findState(
+            encodeStateKey('R', st.mask, st.jp + Number(tm.target.side === 'P'), st.js + Number(tm.target.side === 'S'), 0),
+          );
+          if (missSt) raw.push({ toIdx: missSt.idx, prob: missProb });
+        }
+        const transitions = mergeTransitions(raw);
+        if (!transitions.length) continue;
+        const pct = Math.round(totalHitProb * 100);
+        const isDeterministic = totalHitProb >= 0.999;
         candList.push({
           spec: {
             kind: 'craft_action',
@@ -2669,12 +2754,18 @@ function solveMdpForStrategy(
             omenIds: [],
             attemptCostEx: bestEss.costEx,
             materialsPerAttempt: { [bestEss.essence.id]: 1 },
-            labelEn: `${bestEss.essence.en} (Magic→Rare 100% lock)`,
-            labelZh: `${bestEss.essence.zh ?? bestEss.essence.en}（蓝升黄 100% 必出）`,
-            labelZhTw: `${bestEss.essence.zhTw ?? (bestEss.essence.zh ? toTraditionalZh(bestEss.essence.zh) : bestEss.essence.en)}（藍升黃 100% 必出）`,
+            labelEn: isDeterministic
+              ? `${bestEss.essence.en} (Magic→Rare 100% lock)`
+              : `${bestEss.essence.en} (Magic→Rare ${pct}% hit)`,
+            labelZh: isDeterministic
+              ? `${bestEss.essence.zh ?? bestEss.essence.en}（蓝升黄 100% 必出）`
+              : `${bestEss.essence.zh ?? bestEss.essence.en}（蓝升黄约 ${pct}% 命中）`,
+            labelZhTw: isDeterministic
+              ? `${bestEss.essence.zhTw ?? (bestEss.essence.zh ? toTraditionalZh(bestEss.essence.zh) : bestEss.essence.en)}（藍升黃 100% 必出）`
+              : `${bestEss.essence.zhTw ?? (bestEss.essence.zh ? toTraditionalZh(bestEss.essence.zh) : bestEss.essence.en)}（藍升黃約 ${pct}% 命中）`,
           },
           expectedExtraCostEx: 0,
-          transitions: [{ toIdx: nextSt.idx, prob: 1 }],
+          transitions,
         });
       }
 
@@ -2921,17 +3012,21 @@ function solveMdpForStrategy(
         if (totalRemovableP > 0) crystModes.push({ side: 'P', omenId: 'OmenofSinistralCrystallisation' });
         if (totalRemovableS > 0) crystModes.push({ side: 'S', omenId: 'OmenofDextralCrystallisation' });
       }
+      const triedSwapEssences = new Set<string>();
       for (const tm of bundle.targets) {
         if (st.mask & (1 << tm.index)) continue;
         const swap = tm.swapEssences[0];
         const alloy = tm.alloyOptions[0];
         if (!swap && !alloy) continue;
         const replacements = [];
-        if (swap && !atCap) {
+        if (swap && !atCap && !triedSwapEssences.has(swap.essence.id)) {
+          triedSwapEssences.add(swap.essence.id);
           const { essence } = swap;
           replacements.push({
             action: { kind: 'essence' as const, id: essence.id }, material: essence.id, cost: swap.costEx,
             isBreachFracture: isBreachSwap(tm),
+            essenceId: essence.id,
+            outcomes: swap.outcomes,
             en: essence.en, zh: essence.zh ?? essence.en,
             zhTw: essence.zhTw ?? (essence.zh ? toTraditionalZh(essence.zh) : essence.en),
           });
@@ -2939,22 +3034,62 @@ function solveMdpForStrategy(
         if (alloy) replacements.push({
           action: { kind: 'alloy' as const, modId: alloy.mod.id }, material: `alloy:${alloy.mod.id}`, cost: alloy.costEx,
           isBreachFracture: false,
+          essenceId: undefined as string | undefined,
+          outcomes: [{ side: tm.target.side, group: tm.target.group }] as readonly { side: 'P' | 'S'; group: string }[],
           en: `Alloy • ${alloy.previewEn}`, zh: `合金 · ${alloy.previewZh}`, zhTw: `合金 · ${alloy.previewZhTw}`,
         });
 
         for (const cm of crystModes) {
-          // A cross-side removal is legal only if the destination already has room.
+          // A cross-side removal is legal only if the destination already has room
+          // (or, for multi-side Essences like Abyss, at least one outcome side has room after removal).
           const hasSpace = tm.target.side === 'P' ? openP > 0 : openS > 0;
-          const canRemove = (side: 'P' | 'S') =>
-            (!cm.side || cm.side === side) && (hasSpace || tm.target.side === side);
           const omen = cm.omenId && omenName(cm.omenId);
           for (const rep of replacements) {
             if (rep.isBreachFracture && upgradeBit && !(st.lockedMask & upgradeBit)) continue;
+            const isMultiSideSwap = Boolean(
+              rep.essenceId
+              && rep.outcomes.some((o) => o.side === 'P')
+              && rep.outcomes.some((o) => o.side === 'S'),
+            );
+            const canRemove = (side: 'P' | 'S') =>
+              (!cm.side || cm.side === side) && (isMultiSideSwap || hasSpace || tm.target.side === side);
             const nextLockedMask = rep.isBreachFracture ? st.lockedMask | (1 << tm.index) : st.lockedMask;
             const raw: MdpTransition[] = [];
             const add = (mask: number, jp: number, js: number, count: number) => {
               afterRemoval(st, mask, jp, js, (des, remaining, probability) => {
                 const crafted = atCap ? maxCrafted : Math.min(maxCrafted, remaining + 1);
+                if (rep.essenceId && rep.outcomes.length > 1) {
+                  const postP = countSideTargetsInMask(mask, bundle.targets, 'P') + jp;
+                  const postS = countSideTargetsInMask(mask, bundle.targets, 'S') + js;
+                  const heldGroups = new Set(
+                    bundle.targets.filter((t) => (mask & (1 << t.index)) !== 0).map((t) => t.target.group),
+                  );
+                  const legalOutcomes = rep.outcomes.filter((o) => {
+                    const hasRoom = o.side === 'P' ? postP < bundle.maxPrefixes : postS < bundle.maxSuffixes;
+                    return hasRoom && !heldGroups.has(o.group);
+                  });
+                  const avail = legalOutcomes.length;
+                  if (avail === 0) return;
+                  for (const outcome of legalOutcomes) {
+                    const hitTm = bundle.targets.find((t) =>
+                      (mask & (1 << t.index)) === 0
+                      && t.target.side === outcome.side
+                      && t.target.group === outcome.group
+                      && t.swapEssences.some((opt) => opt.essence.id === rep.essenceId),
+                    );
+                    if (hitTm) {
+                      const next = findState(encodeStateKey('R', mask | (1 << hitTm.index), jp, js, des, crafted), nextLockedMask);
+                      if (next) raw.push({ toIdx: next.idx, prob: (count * probability) / avail });
+                    } else {
+                      const miss = findState(
+                        encodeStateKey('R', mask, jp + Number(outcome.side === 'P'), js + Number(outcome.side === 'S'), des, crafted),
+                        nextLockedMask,
+                      );
+                      if (miss) raw.push({ toIdx: miss.idx, prob: (count * probability) / avail });
+                    }
+                  }
+                  return;
+                }
                 const next = findState(encodeStateKey('R', mask | (1 << tm.index), jp, js, des, crafted), nextLockedMask);
                 if (next) raw.push({ toIdx: next.idx, prob: count * probability });
               });
@@ -4477,10 +4612,11 @@ function recombinationStrategy(bundle: GoalAnalysisBundle, goal: CraftRouteGoal,
       const essence = t.upgradeEssences[0] ?? t.swapEssences[0];
       const group = (t.target.side === 'P' ? reveal?.prefixGroups : reveal?.suffixGroups)?.find(g => g.group === t.target.group);
       const tier = group?.tiers.filter(x => x.mod.p === 'desecrated' && x.tierRank <= t.target.maxTierRank).at(-1);
-      const mod = natural?.mod ?? (essence && ctx.modById.get(essence.modId)) ?? t.alloyOptions[0]?.mod ?? tier?.mod;
+      const mod = natural?.mod ?? essence?.mod ?? t.alloyOptions[0]?.mod ?? tier?.mod;
       if (!mod) return;
       const aff = instantiateRolledMod(mod, t.target.side, () => 0.5, {
         tierRank: natural?.rank ?? essence?.grantedTierRank ?? tier?.tierRank ?? 1, isDesecrated: mod.p === 'desecrated',
+        isEssence: !natural && Boolean(essence),
         isCrafted: !natural && !t.upgradeEssences.length && (!!t.swapEssences.length || !!t.alloyOptions.length),
         isFractured: essence?.essence.id === 'CurrencyCorruptedEssenceBreach' && !natural,
       });
@@ -4816,6 +4952,149 @@ export function solveCraftingRoutes(
         }
       }
     }
+    if (start && !start.complete && item.rarity === 'MAGIC') {
+      const nonTargetGroups = new Set(
+        live.allAffixes.filter((a) => !live.matchesAnyTarget(a)).map((a) => a.group),
+      );
+      const affectsMagicEssence = bundle.targets.some((tm) =>
+        !(start!.mask & (1 << tm.index))
+        && tm.upgradeEssences.some((opt) => opt.outcomeGroups.some((g) => nonTargetGroups.has(g))),
+      );
+      if (affectsMagicEssence) {
+        const states = [...currentSolved.states];
+        const stateByKey = new Map(currentSolved.stateByKey);
+        const actionsByState = [...currentSolved.actionsByState];
+        const bestActionByIdx = [...currentSolved.bestActionByIdx];
+        const vArr = [...currentSolved.V];
+        const lookupState = (k: string) => stateByKey.get(k);
+        const buildConcreteMagicCandidates = (
+          baseSt: AbstractMdpState,
+          concreteItem: CraftingItemState,
+          augNodeByBaseIdx?: ReadonlyMap<number, number>,
+        ): MdpCandidateAction[] => {
+          const out: MdpCandidateAction[] = [];
+          for (const cand of currentSolved.actionsByState[baseSt.idx] ?? []) {
+            if (cand.spec.action?.kind === 'essence') {
+              const ess = ctx.essenceById.get(cand.spec.action.id);
+              if (!ess) continue;
+              if (!validateCraftAction(concreteItem, { kind: 'essence', id: ess.id }, [], ctx).valid) continue;
+              const outcomes = resolveAllEssenceConcreteMods(ess, concreteItem, ctx);
+              const raw: MdpTransition[] = [];
+              let totalHitProb = 0;
+              for (const outcome of outcomes) {
+                const hitTm = bundle.targets.find((t) =>
+                  (baseSt.mask & (1 << t.index)) === 0
+                  && t.target.side === outcome.side
+                  && t.target.group === outcome.mod.g
+                  && t.upgradeEssences.some((opt) => opt.essence.id === ess.id && opt.modId === outcome.mod.id),
+                );
+                if (hitTm) {
+                  const dst = lookupState(encodeStateKey('R', baseSt.mask | (1 << hitTm.index), baseSt.jp, baseSt.js, 0));
+                  if (dst) {
+                    raw.push({ toIdx: dst.idx, prob: outcome.probability });
+                    totalHitProb += outcome.probability;
+                  }
+                } else {
+                  const miss = lookupState(encodeStateKey(
+                    'R', baseSt.mask, baseSt.jp + Number(outcome.side === 'P'), baseSt.js + Number(outcome.side === 'S'), 0,
+                  ));
+                  if (miss) raw.push({ toIdx: miss.idx, prob: outcome.probability });
+                }
+              }
+              const transitions = mergeTransitions(raw);
+              if (!transitions.length) continue;
+              const pct = Math.round(totalHitProb * 100);
+              const isDet = totalHitProb >= 0.999;
+              out.push({
+                ...cand,
+                spec: {
+                  ...cand.spec,
+                  labelEn: isDet
+                    ? `${ess.en} (Magic→Rare 100% lock)`
+                    : `${ess.en} (Magic→Rare ${pct}% hit)`,
+                  labelZh: isDet
+                    ? `${ess.zh ?? ess.en}（蓝升黄 100% 必出）`
+                    : `${ess.zh ?? ess.en}（蓝升黄约 ${pct}% 命中）`,
+                  labelZhTw: isDet
+                    ? `${ess.zhTw ?? (ess.zh ? toTraditionalZh(ess.zh) : ess.en)}（藍升黃 100% 必出）`
+                    : `${ess.zhTw ?? (ess.zh ? toTraditionalZh(ess.zh) : ess.en)}（藍升黃約 ${pct}% 命中）`,
+                },
+                transitions,
+              });
+              continue;
+            }
+            if (augNodeByBaseIdx?.size && cand.spec.action?.kind === 'currency' && /Augmentation$/i.test(cand.spec.action.id)) {
+              // Augmenting from a 1-mod Magic start preserves its existing non-target sibling/conflict affix
+              // across BOTH missed Augmentations and Augmentations that hit another target on the open side.
+              const remapped = mergeTransitions(cand.transitions.map((tr) => {
+                const mapped = augNodeByBaseIdx.get(tr.toIdx);
+                return mapped !== undefined ? { toIdx: mapped, prob: tr.prob } : tr;
+              }));
+              out.push({ ...cand, transitions: remapped });
+              continue;
+            }
+            out.push(cand);
+          }
+          return out;
+        };
+        const evalBest = (cands: MdpCandidateAction[]) => {
+          let best: MdpCandidateAction | null = null;
+          let bestQ = Infinity;
+          for (const cand of cands) {
+            const q = cand.spec.attemptCostEx + cand.expectedExtraCostEx
+              + cand.transitions.reduce((acc, tr) => acc + tr.prob * (vArr[tr.toIdx] ?? Infinity), 0);
+            if (q < bestQ) {
+              bestQ = q;
+              best = cand;
+            }
+          }
+          return { best, bestQ };
+        };
+
+        // Create concrete 2-mod companion nodes for EVERY Magic state reachable via 1 Augmentation
+        // from `start` (both miss AND target-hit masks) so neither branch leaks into generic Magic odds.
+        const augNodeByBaseIdx = new Map<number, number>();
+        for (const cand of currentSolved.actionsByState[start.idx] ?? []) {
+          if (cand.spec.action?.kind !== 'currency' || !/Augmentation$/i.test(cand.spec.action.id)) continue;
+          for (const tr of cand.transitions) {
+            if (augNodeByBaseIdx.has(tr.toIdx)) continue;
+            const augBase = currentSolved.states[tr.toIdx];
+            if (!augBase || augBase.rarity !== 'M' || augBase.complete) continue;
+            const augIdx = states.length;
+            const augState: AbstractMdpState = { ...augBase, idx: augIdx, key: `${augBase.key}:start_aug` };
+            const augCands = buildConcreteMagicCandidates(augBase, item);
+            const { best: augBest, bestQ: augQ } = evalBest(augCands);
+            states.push(augState);
+            stateByKey.set(augState.key, augState);
+            actionsByState.push(augCands);
+            bestActionByIdx.push(augBest);
+            vArr.push(augQ);
+            augNodeByBaseIdx.set(tr.toIdx, augIdx);
+          }
+        }
+
+        const startNodeIdx = states.length;
+        const concreteStart: AbstractMdpState = { ...start, idx: startNodeIdx, key: `${start.key}:start` };
+        const startCands = buildConcreteMagicCandidates(start, item, augNodeByBaseIdx);
+        const { best: startBest, bestQ: startQ } = evalBest(startCands);
+        if (startBest && Number.isFinite(startQ)) {
+          states.push(concreteStart);
+          stateByKey.set(concreteStart.key, concreteStart);
+          actionsByState.push(startCands);
+          bestActionByIdx.push(startBest);
+          vArr.push(startQ);
+          start = concreteStart;
+          currentSolved = {
+            ...currentSolved,
+            states,
+            stateByKey,
+            actionsByState,
+            bestActionByIdx,
+            V: Float64Array.from(vArr),
+          };
+        }
+      }
+    }
     if (start) {
       const current = buildRouteFromSolved('current_item_start', { ...currentSolved, startIdx: start.idx }, 0, '', {
         titleEn: 'Continue from the current item', titleZh: '从当前半成品继续制作', titleZhTw: '從目前半成品繼續製作',
@@ -4910,10 +5189,11 @@ function doesAffixMatchTarget(
   if (target.sourcePool === 'essence') {
     if (aff.pool === 'alloy' || aff.pool === 'desecrated' || aff.pool === 'bloodforged') return false;
     if (!aff.isEssence && !aff.isCrafted && aff.pool !== 'essence') return false;
+    const matchesMod = (opt: AnalyzedEssenceOption) => opt.satisfiesGoal && opt.modId === aff.modId;
     const matchedEssenceOpt = tm && (
-      aff.isCrafted || aff.pool === 'essence'
-        ? tm.swapEssences.some((opt) => opt.satisfiesGoal && opt.modId === aff.modId)
-        : tm.upgradeEssences.some((opt) => opt.satisfiesGoal && opt.modId === aff.modId)
+      aff.isCrafted
+        ? tm.swapEssences.some(matchesMod) || tm.upgradeEssences.some(matchesMod)
+        : tm.upgradeEssences.some(matchesMod)
     );
     return Boolean(matchedEssenceOpt);
   }
@@ -5112,7 +5392,25 @@ export function adviseLiveNextStep(
     };
   }
   const baseLock = route.policy.fracturedTargetIdx >= 0 ? 1 << route.policy.fracturedTargetIdx : 0;
-  let key = stateKey(route.policy.stateValueByKey, baseLock);
+  const itemMatchesStart = (a: CraftingItemState, b?: CraftingItemState): boolean => {
+    if (!b || a.rarity !== b.rarity || a.baseName !== b.baseName || a.prefixes.length !== b.prefixes.length || a.suffixes.length !== b.suffixes.length) return false;
+    const sig = (list: readonly CraftedAffixInstance[]) =>
+      list.map((x) => `${x.side}:${x.group}:${x.modId}:${Number(!!x.isFractured)}:${Number(!!x.isCrafted)}:${Number(!!x.isDesecrated)}:${Number(!!x.isEssence)}`).sort().join('|');
+    return sig(a.prefixes) === sig(b.prefixes) && sig(a.suffixes) === sig(b.suffixes);
+  };
+  const genericKey = stateKey(route.policy.stateValueByKey, baseLock);
+  const preservesStartNonTargetAffixes = (a: CraftingItemState, b?: CraftingItemState): boolean => {
+    if (!b || a.rarity !== 'MAGIC' || b.rarity !== 'MAGIC' || a.baseName !== b.baseName) return false;
+    const startAffixes = [...b.prefixes, ...b.suffixes];
+    if (!startAffixes.length) return false;
+    const curGroups = new Set([...a.prefixes, ...a.suffixes].map((x) => `${x.side}:${x.group}:${x.modId}`));
+    return startAffixes.every((x) => curGroups.has(`${x.side}:${x.group}:${x.modId}`));
+  };
+  let key = route.policy.startKey?.endsWith(':start') && itemMatchesStart(state, _goal.startingItem)
+    ? route.policy.startKey
+    : route.policy.stateActionByKey.has(`${genericKey}:start_aug`) && preservesStartNonTargetAffixes(state, _goal.startingItem)
+      ? `${genericKey}:start_aug`
+      : genericKey;
   const mark = allAffixes.find(a => a.isMarkOfAbyssalLord && !a.isFractured);
   if (mark) {
     const stripped = { ...state, prefixes: state.prefixes.filter(a => a !== mark), suffixes: state.suffixes.filter(a => a !== mark) };
@@ -5362,6 +5660,64 @@ export function adviseLiveNextStep(
   let spec = route.policy.stateActionByKey.get(key) ?? null;
   let remCost = route.policy.stateValueByKey.get(key) ?? route.expectedCostEx;
   let progProb = route.policy.stateProgressProbByKey.get(key) ?? 0.25;
+
+  // Adjust live Magic upgrade Essence hit odds (or switch to reset_base when illegal / 0%) if the concrete item
+  // holds a non-target sibling/conflicting affix group such as natural Strength or natural Fire Resistance.
+  if (state.rarity === 'MAGIC' && spec?.action?.kind === 'essence') {
+    const ess = _ctx.essenceById.get(spec.action.id);
+    if (ess && ess.tier !== 'perfect' && ess.tier !== 'corrupted') {
+      const legal = validateCraftAction(state, spec.action, spec.omenIds, _ctx).valid;
+      const outcomes = legal ? resolveAllEssenceConcreteMods(ess, state, _ctx) : [];
+      let liveHitProb = 0;
+      let missSide: 'P' | 'S' | undefined;
+      for (const outcome of outcomes) {
+        const hitsMissing = missingTargetIndices.some((mIdx) => {
+          const tm = route.policy.targetMeta[mIdx]!;
+          return tm.target.side === outcome.side
+            && tm.target.group === outcome.mod.g
+            && tm.upgradeEssences.some((opt) => opt.essence.id === ess.id && opt.modId === outcome.mod.id);
+        });
+        if (hitsMissing) liveHitProb += outcome.probability;
+        else missSide ??= outcome.side;
+      }
+      if (!legal || liveHitProb <= 0) {
+        const whiteBaseCost = getMaterialPriceEx('__white_base__', prices, _ctx);
+        const normalVal = route.policy.stateValueByKey.get('N:0:0:0:0') ?? route.expectedCostEx;
+        progProb = 0;
+        remCost = whiteBaseCost + normalVal;
+        spec = {
+          kind: 'reset_base',
+          omenIds: [],
+          attemptCostEx: whiteBaseCost,
+          materialsPerAttempt: { __white_base__: 1 },
+          labelEn: 'Reset Base to Normal (existing affix blocks this Essence)',
+          labelZh: '更换新白底重来（已有同类词缀导致该精髓不可用或 0% 命中）',
+          labelZhTw: '更換新普通基底重來（已有同類詞綴導致該精髓不可用或 0% 命中）',
+        };
+      } else if (Math.abs(liveHitProb - progProb) > 1e-3) {
+        const pct = Math.round(liveHitProb * 100);
+        const isDet = liveHitProb >= 0.999;
+        progProb = liveHitProb;
+        spec = {
+          ...spec,
+          labelEn: isDet ? `${ess.en} (Magic→Rare 100% lock)` : `${ess.en} (Magic→Rare ${pct}% hit)`,
+          labelZh: isDet
+            ? `${ess.zh ?? ess.en}（蓝升黄 100% 必出）`
+            : `${ess.zh ?? ess.en}（蓝升黄约 ${pct}% 命中）`,
+          labelZhTw: isDet
+            ? `${ess.zhTw ?? (ess.zh ? toTraditionalZh(ess.zh) : ess.en)}（藍升黃 100% 必出）`
+            : `${ess.zhTw ?? (ess.zh ? toTraditionalZh(ess.zh) : ess.en)}（藍升黃約 ${pct}% 命中）`,
+        };
+        if (missSide && missingTargetIndices.length === 1) {
+          const missKey = encodeStateKey('R', mask, jp + Number(missSide === 'P'), js + Number(missSide === 'S'), 0);
+          const missVal = route.policy.stateValueByKey.get(missKey);
+          if (missVal !== undefined) {
+            remCost = spec.attemptCostEx + (1 - liveHitProb) * missVal;
+          }
+        }
+      }
+    }
+  }
 
   const junkFracture = allAffixes.some((a) => a.isFractured && !matchesAnyTarget(a));
   const illegalFracture = spec?.action?.kind === 'currency' && spec.action.id === 'FracturingOrb' &&

@@ -114,6 +114,123 @@ function inferExclusiveModSide(mod: CompactItemModEntry): 'P' | 'S' {
   return 'P';
 }
 
+const ESSENCE_TIER_SCORE: Record<string, number> = {
+  lesser: 1,
+  normal: 2,
+  greater: 3,
+  perfect: 4,
+  corrupted: 5,
+};
+
+function maxEssenceModNumber(mod: CompactItemModEntry): number {
+  let best = 0;
+  for (const line of mod.s) {
+    for (const m of line.matchAll(/-?\d+(?:\.\d+)?/g)) {
+      best = Math.max(best, Math.abs(Number(m[0])));
+    }
+  }
+  return best;
+}
+
+export interface ResolvedEssenceOutcome {
+  mod: CompactItemModEntry;
+  side: 'P' | 'S';
+  probability: number;
+}
+
+/**
+ * Enumerates all distinct concrete modifiers an Essence can roll on `state`
+ * (e.g. Strength / Dexterity / Intelligence at 1/3 each for Attribute Essences,
+ * or Prefix / Suffix for Essence of the Abyss), along with each outcome's probability.
+ */
+export function resolveAllEssenceConcreteMods(
+  essence: CompactEssenceEntry,
+  state: CraftingItemState,
+  ctx: CraftDataContext,
+  excludeUid?: string,
+): ResolvedEssenceOutcome[] {
+  if (essence.id === 'CurrencyCorruptedEssenceAbyss') {
+    const caps = getAffixCapacities(state);
+    const catalog = ['EssenceAbyssSuffix', 'EssenceAbyssPrefix']
+      .map(id => ctx.modById.get(id)).filter((mod): mod is CompactItemModEntry => !!mod);
+    if (catalog.length) {
+      const eligible = catalog.filter(mod => mod.t === 'P'
+        ? state.prefixes.filter(a => a.uid !== excludeUid).length < caps.maxPrefixes
+        : state.suffixes.filter(a => a.uid !== excludeUid).length < caps.maxSuffixes);
+      if (!eligible.length) return [];
+      const prob = 1 / eligible.length;
+      return eligible.map(mod => ({ mod, side: mod.t === 'P' ? 'P' : 'S', probability: prob }));
+    }
+    const fallback = resolveEssenceConcreteMod(essence, state, ctx, undefined, excludeUid);
+    return fallback ? [{ ...fallback, probability: 1 }] : [];
+  }
+
+  const baseEntry = ctx.bases[state.baseName];
+  const baseTags = baseEntry?.tags ?? baseEntry?.craftTags;
+  const modId = resolveEssenceModIdForItem(
+    essence,
+    state.itemClass,
+    state.subType ?? baseEntry?.subType,
+    baseTags,
+  );
+  const rawMod = modId ? ctx.modById.get(modId) : undefined;
+  if (!rawMod) return [];
+
+  if (rawMod.g === 'EssenceDisplayAttributes' || rawMod.g === 'EssenceDisplayAttributesIncrease') {
+    const existing = getExistingModGroups(state, excludeUid);
+    const groups = rawMod.g === 'EssenceDisplayAttributes'
+      ? ['Strength', 'Dexterity', 'Intelligence']
+      : ['PercentageStrength', 'PercentageDexterity', 'PercentageIntelligence'];
+    const count = groups.filter(g => !existing.has(g)).length;
+    if (count === 0) return [];
+    const out: ResolvedEssenceOutcome[] = [];
+    for (let idx = 0; idx < count; idx++) {
+      const choice = resolveEssenceConcreteMod(essence, state, ctx, () => (idx + 0.5) / count, excludeUid);
+      if (choice) out.push({ ...choice, probability: 1 / count });
+    }
+    return out;
+  }
+
+  const single = resolveEssenceConcreteMod(essence, state, ctx, undefined, excludeUid);
+  return single ? [{ ...single, probability: 1 }] : [];
+}
+
+/**
+ * Ranks Essence-granted modifiers within each `(side, group)` family on the given base
+ * descending by `(lv, essenceTier, maxValue)` so Lesser/Normal/Greater Essence tiers
+ * receive consistent `T3`/`T2`/`T1` ranks across execution, badges, reverse goals and UI editors.
+ */
+export function buildEssenceTierRankMap(
+  state: CraftingItemState,
+  ctx: CraftDataContext,
+): Map<string, number> {
+  const preview: CraftingItemState = { ...state, rarity: 'RARE', prefixes: [], suffixes: [] };
+  const byFamily = new Map<string, Map<string, { mod: CompactItemModEntry; tierScore: number }>>();
+  const record = (side: 'P' | 'S', mod: CompactItemModEntry, tierScore: number) => {
+    const famKey = `${side}:${mod.g}`;
+    let fam = byFamily.get(famKey);
+    if (!fam) {
+      fam = new Map();
+      byFamily.set(famKey, fam);
+    }
+    const prev = fam.get(mod.id);
+    if (!prev || tierScore > prev.tierScore) fam.set(mod.id, { mod, tierScore });
+  };
+  for (const ess of ctx.essences) {
+    const score = ESSENCE_TIER_SCORE[ess.tier ?? ''] ?? 0;
+    for (const outcome of resolveAllEssenceConcreteMods(ess, preview, ctx)) {
+      record(outcome.side, outcome.mod, score);
+    }
+  }
+  const ranks = new Map<string, number>();
+  for (const [famKey, entries] of byFamily) {
+    [...entries.values()]
+      .sort((a, b) => (b.mod.lv - a.mod.lv) || (b.tierScore - a.tierScore) || (maxEssenceModNumber(b.mod) - maxEssenceModNumber(a.mod)))
+      .forEach(({ mod }, idx) => ranks.set(`${famKey}:${mod.id}`, idx + 1));
+  }
+  return ranks;
+}
+
 export function resolveEssenceConcreteMod(
   essence: CompactEssenceEntry,
   state: CraftingItemState,
@@ -1517,11 +1634,17 @@ export function applyCraftAction(
     const tags = base?.tags ?? base?.craftTags ?? [];
     const tierMap = buildBaseTierRankMap(resolvePrimaryModPool(next.itemClass, tags), new Set(tags).add('default'), ctx);
     const isHighReplace = essence.tier === 'perfect' || essence.tier === 'corrupted';
+    const resolveTierRank = (resolved: { mod: CompactItemModEntry; side: 'P' | 'S' }): number => {
+      const naturalRank = tierMap.get(resolved.mod.id);
+      if (naturalRank !== undefined) return naturalRank;
+      const essenceRanks = buildEssenceTierRankMap(next, ctx);
+      return essenceRanks.get(`${resolved.side}:${resolved.mod.g}:${resolved.mod.id}`) ?? 1;
+    };
     if (!isHighReplace) {
       next.rarity = 'RARE';
       const resolved = resolveEssenceConcreteMod(essence, next, ctx, rng)!;
       const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, {
-        tierRank: tierMap.get(resolved.mod.id) ?? 1,
+        tierRank: resolveTierRank(resolved),
         isEssence: true,
       });
       appendAffixToState(next, inst);
@@ -1557,7 +1680,7 @@ export function applyCraftAction(
 
     const resolved = resolveEssenceConcreteMod(essence, next, ctx, rng)!;
     const inst = instantiateRolledMod(resolved.mod, resolved.side, rng, {
-      tierRank: tierMap.get(resolved.mod.id) ?? 1,
+      tierRank: resolveTierRank(resolved),
       isCrafted: true,
       isEssence: true,
       isFractured: essence.id === 'CurrencyCorruptedEssenceBreach',

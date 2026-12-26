@@ -128,6 +128,8 @@ export function CraftingReferenceModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
       className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2.5 sm:p-4"
       data-testid="craft-guide-modal"
       onClick={onClose}

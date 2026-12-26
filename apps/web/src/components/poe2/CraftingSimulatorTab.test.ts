@@ -3,7 +3,10 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods, registerLocaleOverlay, registerUniques } from '@webpob/data';
 import { DEFAULT_CRAFT_PRICES, exportCraftingItemToCore, buildCraftDataContext, createBlankCraftingItem, solveCraftingRoutes, type CraftDataContext } from '@webpob/craft';
 import { computeCraftConsumptionSummary, getRoutePlannerEditableMaterials, alloyCurrencyName, buildMaterialInspectorDetail, craftingCurrencies, essencePoolPreview } from '../../utils/poe2/craftingGuide';
-import { craftAttributeShortfalls, craftResistanceDeltas, craftWeaponDps, createGuidedBase, filterCraftBases, indexCraftBases, searchCraftUniques, bootstrapWorkbench, bindCraftDraftFlush } from './CraftingSimulatorTab';
+import { getCompactOmenTag, groupCraftCurrencies, groupCraftOmens } from '../../utils/poe2/craftingWorkbenchHelpers';
+import { CraftingReferenceModal } from './CraftingReferenceModal';
+import { CraftingRoutePlannerModal } from './CraftingRoutePlannerModal';
+import { AffixInlineEditor, CraftDisclaimer, CraftMaterialGroups, craftAttributeShortfalls, craftResistanceDeltas, craftWeaponDps, createGuidedBase, filterCraftBases, indexCraftBases, searchCraftUniques, bootstrapWorkbench, bindCraftDraftFlush } from './CraftingSimulatorTab';
 
 let ctx: CraftDataContext;
 beforeAll(() => {
@@ -185,7 +188,7 @@ describe('PoE 2 workbench previews', () => {
 
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { applyCraftAction, createFormulaStarterItem, POE2_CRAFT_FORMULA_RECIPES } from '@webpob/craft';
+import { applyCraftAction, instantiateRolledMod, createFormulaStarterItem, POE2_CRAFT_FORMULA_RECIPES } from '@webpob/craft';
 import type { CalcOutput } from '@webpob/core';
 import { autoRollSummary, matchesTargets, runAutoRoll } from './CraftAutoRollBar';
 import { writeCraftWorkbenchDraft } from '../../storage/craftStorage';
@@ -225,6 +228,9 @@ describe('PoE 2 workbench branches and pinned rolls', () => {
       };
       const mount = () => renderToStaticMarkup(createElement(CraftCheckpointsBar, { current, locale: 'en', onRestore: vi.fn() }));
       expect(mount()).toContain('0/5');
+      expect(mount()).toMatch(/<details [^>]*data-testid="craft-checkpoints"[^>]*>/);
+      expect(mount()).not.toMatch(/<details [^>]* open/);
+      expect(mount()).toContain('data-testid="craft-checkpoint-save"');
       const unmount = bindCraftDraftFlush(() => writeCraftWorkbenchDraft({
         ...current, historyPast: [options.item], selectedBaseName: magic.baseName, itemLevelInput: magic.itemLevel, craftLogs: [],
       }));
@@ -234,6 +240,7 @@ describe('PoE 2 workbench branches and pinned rolls', () => {
       unmount();
       expect(data.has('webpob.craftCheckpoints.poe2.v1')).toBe(true);
       expect(mount()).toContain('1/5');
+      expect(mount()).toMatch(/<details [^>]* open/);
       expect(mount()).toContain('Magic checkpoint');
       const draft = bootstrapWorkbench(ctx, null, 'Ring 1', undefined, () => 'Gold Ring');
       expect(draft.craftState).toEqual(magic);
@@ -376,7 +383,58 @@ describe('PoE 2 workbench branches and pinned rolls', () => {
       onUndo: () => {}, onRedo: () => {}, onRoute: () => {}, onBook: () => {}, onSave: () => {},
       onPlans: () => {}, onGuide: () => {}, onPaste: () => {}, onCopy: () => {}, onImport: () => {},
     }));
+    expect(headerHtml).toContain('data-testid="craft-paste-open-btn"');
+    expect(headerHtml).not.toContain('data-testid="craft-my-plans-btn"');
     expect(headerHtml).toContain(`Browse ${POE2_CRAFT_FORMULA_RECIPES.length} PoE 2 1.0 formula guides`);
     expect(headerHtml).not.toContain('Browse 16 PoE 2 1.0 formula guides');
+  });
+});
+
+describe('compact crafting workbench', () => {
+  it('keeps the full disclaimer behind a visible localized summary', () => {
+    const html = renderToStaticMarkup(createElement(CraftDisclaimer, { locale: 'zh-CN' }));
+    expect(html).toMatch(/^<details data-testid="craft-experimental-disclaimer"[^>]*><summary[^>]*>.*实验性功能.*免责声明.*展开.*<\/summary><p/);
+    expect(html).not.toMatch(/<details [^>]* open/);
+  });
+
+  it('renders grouped shelves with tags in icon mode', () => {
+    const html = renderToStaticMarkup(createElement(CraftMaterialGroups<(typeof ctx.meta.currencies)[number]>, {
+      testId: 'craft-currency-grid', labels: false, groups: groupCraftCurrencies(craftingCurrencies(ctx), 'zh-CN'),
+      renderItem: cur => createElement('button', { key: cur.id }, cur.zh),
+    }));
+    expect(html).toMatch(/基础升阶.*点金石.*雕琢重洗.*品质打孔与腐化/);
+    const omens = renderToStaticMarkup(createElement(CraftMaterialGroups<(typeof ctx.meta.omens)[number]>, {
+      testId: 'craft-omen-grid', labels: false, groups: groupCraftOmens(ctx.meta.omens, 'zh-CN'),
+      renderItem: omen => createElement('button', { key: omen.id }, getCompactOmenTag(omen, 'zh-CN')),
+    }));
+    expect(omens).toMatch(/崇高定向.*左旋·前.*混沌 \/ 剥离.*光明.*深渊渎灵.*精髓 \/ 重组 \/ 腐化/);
+  });
+
+  it('renders the tier selector and bounded numeric and slider inputs', () => {
+    const item = createBlankCraftingItem('Gold Ring', ctx, { rarity: 'RARE', itemLevel: 82 });
+    const tier = resolveCraftPoolPreview(item, [], ctx, 'normal', 'P', 0).report.prefixGroups
+      .find(group => group.group === 'IncreasedLife')!.tiers[0]!;
+    const affix = instantiateRolledMod(tier.mod, 'P', () => 0.5, { tierRank: 1 });
+    const html = renderToStaticMarkup(createElement(AffixInlineEditor, {
+      item: { ...item, prefixes: [affix] }, affix, ctx, locale: 'zh-TW', commit: vi.fn(),
+    }));
+    expect(html).toContain('craft-affix-tier-select');
+    expect(html).toContain('T2');
+    expect(html).toContain('craft-affix-roll-input-0');
+    expect(html).toMatch(/type="range" min="120" max="139"/);
+    expect(html).not.toMatch(/\[\w+\|/);
+  });
+
+  it('marks Route Planner and Reference Guide modals as aria-modal dialogs to block global Ctrl+Z leaks', () => {
+    const guide = renderToStaticMarkup(createElement(CraftingReferenceModal, {
+      open: true, onClose: vi.fn(), locale: 'en', ctx, activeOmenIds: [], onToggleOmen: vi.fn(),
+    }));
+    expect(guide).toMatch(/role="dialog"[^>]*aria-modal="true"[^>]*data-testid="craft-guide-modal"/);
+    const planner = renderToStaticMarkup(createElement(CraftingRoutePlannerModal, {
+      open: true, onClose: vi.fn(), locale: 'en', ctx,
+      currentWorkbenchItem: createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82 }),
+      onOpenFormulaBook: vi.fn(), onStartGuidedRoute: vi.fn(),
+    }));
+    expect(planner).toMatch(/role="dialog"[^>]*aria-modal="true"[^>]*data-testid="craft-route-planner-modal"/);
   });
 });

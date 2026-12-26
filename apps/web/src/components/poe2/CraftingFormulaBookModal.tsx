@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Hammer, Route, Search, TriangleAlert, X } from 'lucide-react';
+import { BookOpen, ChevronDown, Hammer, Route, Search, TriangleAlert, X } from 'lucide-react';
 import type { Locale } from '@webpob/core';
 import {
   filterFormulaRecipes,
@@ -48,7 +48,7 @@ function Pills<T extends string>({ label, options, value, select }: {
       <span className="w-16 text-xs text-slate-400 max-sm:sr-only">{label}</span>
       {(Object.keys(options) as T[]).map(key => (
         <button type="button" key={key} aria-pressed={key === value} onClick={() => select(key)}
-          className={`rounded-full border px-2.5 py-1.5 text-xs transition-colors ${value === key
+          className={`max-lg:min-h-9 rounded-full border px-2.5 py-1.5 text-xs transition-colors ${value === key
             ? 'border-amber-300/60 bg-amber-300/15 text-amber-100'
             : 'border-slate-700 text-slate-300 hover:bg-slate-800'}`}>
           {options[key]}
@@ -329,8 +329,13 @@ export function CraftingFormulaBookModal({
   open, onClose, locale, ctx, recipes, onLoadStarterIntoWorkbench, onOpenRecipeInPlanner,
   initialTab = 'official', savedPlans = [], onRefreshSavedPlans, onLoadSavedPlanIntoWorkbench, onOpenSavedPlanInPlanner,
 }: CraftingFormulaBookModalProps) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [activeTab, setActiveTab] = useState(initialTab);
-  useEffect(() => { if (open) setActiveTab(initialTab); }, [open, initialTab]);
+  useEffect(() => {
+    if (!open) return;
+    setActiveTab(initialTab);
+    setFiltersOpen(false);
+  }, [open, initialTab]);
   const dialog = useRef<HTMLDialogElement>(null);
   const detail = useRef<HTMLElement>(null);
   const [slot, setSlot] = useState<CraftFormulaSlot | 'ALL'>('ALL');
@@ -369,13 +374,19 @@ export function CraftingFormulaBookModal({
     Jewel: text('珠宝', 'Jewel', '珠寶'),
   };
   const builds = {
-    ALL: text('全职业', 'All classes'), caster: text('法系', 'Caster'), melee: text('近战', 'Melee'),
+    ALL: text('全职业', 'All classes'), caster: text('法系', 'Caster', '法系'), melee: text('近战', 'Melee'),
     bow_crossbow: text('弓弩', 'Bow & crossbow'), minion: text('召唤', 'Minions'), es_defense: text('护盾防御', 'Energy Shield'),
   };
   const budgets = {
     ALL: text('全部预算', 'All budgets'), starter: text('开荒低价', 'Starter', '拓荒平價'),
     midgame: text('中期进阶', 'Midgame'), endgame: text('终局毕业', 'Endgame'),
   };
+  const activeFilters = [
+    slot !== 'ALL' && slots[slot],
+    archetype !== 'ALL' && builds[archetype],
+    budget !== 'ALL' && budgets[budget],
+  ].filter((label): label is string => !!label);
+  const filterLabel = text('筛选（部位/流派/预算）', 'Filters (Slot / Build / Budget)', '篩選（部位/流派/預算）');
   const phases = {
     base: text('底材', 'Base', '基底'), prefix: text('前缀', 'Prefix'), suffix: text('后缀', 'Suffix'),
     desecrate: text('渎灵', 'Desecrate', '褻瀆'), mark: text('印记', 'Mark'), finish: text('收尾', 'Finish'),
@@ -433,13 +444,27 @@ export function CraftingFormulaBookModal({
             onLoadSavedPlanIntoWorkbench={onLoadSavedPlanIntoWorkbench} onOpenSavedPlanInPlanner={onOpenSavedPlanInPlanner} />
         ) : (
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain lg:flex lg:flex-col lg:overflow-hidden">
-          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 border-b border-slate-700/60 p-3 lg:shrink-0 lg:px-5">
-            <div className="min-w-0 space-y-2">
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 border-b border-slate-700/60 p-3 lg:shrink-0 lg:gap-3 lg:px-5">
+            <button type="button" data-testid="formula-mobile-filters-toggle"
+              aria-expanded={filtersOpen} aria-controls="formula-filters"
+              aria-label={[filterLabel, ...activeFilters].join(' · ')}
+              onClick={() => setFiltersOpen(open => !open)}
+              className="flex min-h-10 w-full min-w-0 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/50 px-2.5 text-xs lg:hidden">
+              <span className="shrink-0 font-semibold text-amber-100">{activeFilters.length
+                ? text('筛选', 'Filters', '篩選') : filterLabel}</span>
+              {activeFilters.map(label => (
+                <span key={label} className="truncate rounded-full bg-amber-300/10 px-1.5 py-1 text-amber-200">
+                  {label}
+                </span>
+              ))}
+              <ChevronDown aria-hidden size={16} className={`ml-auto shrink-0 transition-transform ${filtersOpen ? 'rotate-180' : ''}`} />
+            </button>
+            <div id="formula-filters" className={`min-w-0 space-y-2 lg:block ${filtersOpen ? 'block' : 'hidden'}`}>
               <Pills label={text('部位', 'Slot')} options={slots} value={slot} select={setSlot} />
               <Pills label={text('流派', 'Build')} options={builds} value={archetype} select={setArchetype} />
               <Pills label={text('预算', 'Budget')} options={budgets} value={budget} select={setBudget} />
             </div>
-            <label className="flex w-full min-w-0 items-center gap-2 rounded-md border border-slate-700 bg-black/25 px-3 focus-within:border-amber-300 lg:w-80">
+            <label className="max-lg:order-first flex w-full min-w-0 items-center gap-2 rounded-md border border-slate-700 bg-black/25 px-3 focus-within:border-amber-300 lg:w-80">
               <Search size={16} className="shrink-0 text-slate-400" />
               <input type="search" value={query} onChange={e => setQuery(e.target.value)} aria-label={placeholder}
                 placeholder={placeholder} className="min-w-0 flex-1 bg-transparent py-2 text-base outline-none sm:text-sm" />
@@ -455,10 +480,10 @@ export function CraftingFormulaBookModal({
             </div>
           ) : (
             <div className="grid min-h-0 min-w-0 grid-cols-1 lg:flex-1 lg:grid-cols-12">
-              <div className="max-h-[31dvh] min-w-0 space-y-2 overflow-x-hidden overflow-y-auto bg-black/20 p-3 lg:col-span-5 lg:max-h-none lg:border-r lg:border-slate-700">
+              <div className="max-h-[31dvh] min-w-0 space-y-2 max-lg:border-b max-lg:border-slate-700 overflow-x-hidden overflow-y-auto bg-black/20 p-3 lg:col-span-5 lg:max-h-none lg:border-r lg:border-slate-700">
                 {matches.map(r => (
                   <button type="button" key={r.id} onClick={() => choose(r.id)} aria-pressed={r.id === selected.id}
-                    className={`block w-full min-w-0 rounded-lg border p-3 text-left transition-colors ${r.id === selected.id
+                    className={`block w-full min-w-0 rounded-lg border p-2.5 lg:p-3 text-left transition-colors ${r.id === selected.id
                       ? 'border-amber-300/60 bg-amber-200/5' : 'border-slate-700/80 bg-[#181e2a] hover:border-slate-500'}`}>
                     <span className="flex flex-wrap items-center gap-1.5 text-xs">
                       <span className="rounded bg-slate-700/60 px-2 py-0.5">{slots[r.slot]}</span>
@@ -466,13 +491,13 @@ export function CraftingFormulaBookModal({
                       <span className="text-amber-200">{ilvl(r)}</span>
                     </span>
                     <strong className="mt-2 block text-sm text-slate-100">{r[`title${lang}`]}</strong>
-                    <span className="mt-1 block text-xs leading-relaxed text-slate-300">{r[`applicableBuilds${lang}`]}</span>
+                    <span className="mt-1 max-lg:line-clamp-1 lg:block text-xs leading-relaxed text-slate-300">{r[`applicableBuilds${lang}`]}</span>
                     <span className="mt-1.5 block text-xs text-amber-200/90">{r[`estimatedCost${lang}`]}</span>
                   </button>
                 ))}
               </div>
               <article key={selected.id} ref={detail}
-                className="min-w-0 space-y-4 p-3 text-sm leading-relaxed lg:col-span-7 lg:overflow-x-hidden lg:overflow-y-auto lg:p-5">
+                className="min-w-0 space-y-3 p-3 text-sm leading-relaxed lg:space-y-4 lg:col-span-7 lg:overflow-x-hidden lg:overflow-y-auto lg:p-5">
                 <div className="flex min-w-0 items-center gap-3">
                   <div className="shrink-0 rounded-lg border border-slate-700 bg-black/30 p-1">
                     <ItemIcon game="poe2" item={{ baseName: selected.baseName, rarity: selected.starterRarity }}

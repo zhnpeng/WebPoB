@@ -7,12 +7,13 @@ import {
   type CraftDataContext, type CraftingItemState, type MotherAffixGroup,
 } from '@webpob/craft';
 import { localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
+import { unavailableModReason, workbenchPoolPreview, type WorkbenchPoolMode as PoolMode } from '../../utils/poe2/craftingWorkbenchHelpers';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../../workers/calcWorkerClient';
 import { buildCraftComparisonBuild, buildSingleAddDraftState, type CraftBuildDelta } from '../../utils/poe2/craftBuildEval';
-import { alloyCurrencyName, essencePoolPreview, formatCraftText, formatWeightConfidenceLabel } from '../../utils/poe2/craftingGuide';
+import { alloyCurrencyName, formatCraftText, formatWeightConfidenceLabel } from '../../utils/poe2/craftingGuide';
 import {
   classifyDesecrationChoiceOrigin, classifyDesecrationGroupOrigin, getDesecrationOriginLabel,
-  getDesecrationPoolBannerText, resolveCraftPoolPreview, type CraftPoolPreviewOptions, type DesecrationModOrigin,
+  getDesecrationPoolBannerText, type CraftPoolPreviewOptions, type DesecrationModOrigin,
 } from '../../utils/poe2/desecrationUiHelpers';
 
 export function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
@@ -85,7 +86,6 @@ export interface PoolBuildDeltaSnapshot {
   tierDeltas: Record<string, CraftBuildDelta>;
 }
 
-type PoolMode = 'normal' | 'desecrated' | 'bloodforged' | 'alloy' | 'essence';
 interface Props {
   locale: Locale;
   ctx: CraftDataContext;
@@ -148,19 +148,19 @@ export function CraftModPoolPanel({
   const [poolSearch, setPoolSearch] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   // Live Candidate Pool & Probability Report
-  const poolPreview = useMemo(() => {
-    if (poolViewMode === 'essence') return essencePoolPreview(craftState, ctx, poolSideFilter, poolMinLevel);
-    return resolveCraftPoolPreview(craftState, activeOmenIds, ctx, poolViewMode, poolSideFilter, poolMinLevel, previewOptions);
-  }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds, previewOptions]);
+  const [showBlocked, setShowBlocked] = useState(false);
+  const poolPreview = useMemo(() => workbenchPoolPreview(
+    craftState, ctx, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds, previewOptions, showBlocked,
+  ), [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds, previewOptions, showBlocked]);
   const activeBossOmenTag = poolPreview.query.requiredDesecrationTag;
   const poolReport = poolPreview.report;
   const pendingPool = poolViewMode === 'desecrated' ? craftState.pendingDesecration : undefined;
 
   const poolGroups = useMemo(() => [...poolReport.prefixGroups, ...poolReport.suffixGroups], [poolReport]);
-  const filteredPoolGroups = useMemo(() => {
+  const [filteredPoolGroups, filteredBlocked] = useMemo(() => {
     const q = poolSearch.trim().toLowerCase();
-    if (!q) return poolGroups;
-    return poolGroups.filter((g) => {
+    const matches = (g: MotherAffixGroup) => {
+      if (!q) return true;
       if (g.group.toLowerCase().includes(q)) return true;
       return g.tiers.some((t) => {
         const lines = formatModTemplateLines(t.mod, locale);
@@ -170,8 +170,9 @@ export function CraftModPoolPanel({
           (t.mod.p === 'alloy' && alloyCurrencyName(t.mod.id, locale).toLowerCase().includes(q))
         );
       });
-    });
-  }, [poolGroups, poolSearch, locale]);
+    };
+    return [poolGroups.filter(matches), poolPreview.blocked.filter(matches)] as const;
+  }, [poolGroups, poolPreview.blocked, poolSearch, locale]);
 
   // Rank the best available tier at its midpoint roll, relative to the
   // current draft. Keep the default probability order until a stat is chosen.
@@ -368,16 +369,16 @@ export function CraftModPoolPanel({
   }
 
   return (
-    <div className="pob-panel rounded-lg p-3 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="pob-panel rounded-lg p-2 space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1">
         <span className="text-xs font-bold text-amber-200">
-          {uiText(locale, '当前可用词缀池', 'Available Mod Pool', '目前可用詞綴池')}
+          {uiText(locale, '词缀池', 'Mod Pool', '詞綴池')} · {visiblePoolGroups.length}
         </span>
         <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setPoolViewMode('normal')}
-            className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
               poolViewMode === 'normal'
                 ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
                 : 'bg-[#131722] border-[#262d42] text-zinc-400'
@@ -388,7 +389,7 @@ export function CraftModPoolPanel({
           <button
             type="button"
             onClick={() => setPoolViewMode('desecrated')}
-            className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
               poolViewMode === 'desecrated'
                 ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
                 : 'bg-[#131722] border-[#262d42] text-zinc-400'
@@ -397,8 +398,8 @@ export function CraftModPoolPanel({
             {uiText(locale, '深渊池', 'Abyss', '深淵池')}
           </button>
           {(['bloodforged', 'essence', 'alloy'] as const).map((pool) => <button key={pool} type="button" data-testid={`craft-pool-${pool}`} onClick={() => setPoolViewMode(pool)}
-            className={`px-2 py-0.5 rounded text-[10px] border ${poolViewMode === pool ? 'border-rose-400/50 text-rose-200 bg-rose-950/30' : 'border-[#262d42] text-zinc-400'}`}>
-            {pool === 'bloodforged' ? uiText(locale, '鲜血池', 'Bloodforged', '鮮血池') : pool === 'essence' ? uiText(locale, '精华池', 'Essence Pool', '精華池') : uiText(locale, '合金池', 'Alloy', '合金池')}
+            className={`px-1.5 py-0.5 rounded text-[10px] border ${poolViewMode === pool ? 'border-rose-400/50 text-rose-200 bg-rose-950/30' : 'border-[#262d42] text-zinc-400'}`}>
+            {pool === 'bloodforged' ? uiText(locale, '鲜血池', 'Bloodforged', '鮮血池') : pool === 'essence' ? uiText(locale, '精华池', 'Essence', '精華池') : uiText(locale, '合金池', 'Alloy', '合金池')}
           </button>)}
         </div>
       </div>
@@ -416,11 +417,11 @@ export function CraftModPoolPanel({
               type="button"
               onClick={() => setPoolSideFilter(sideId)}
               disabled={!!pendingPool}
-              className={`px-2 py-0.5 rounded cursor-pointer disabled:cursor-default ${
+              className={`px-1.5 py-0.5 rounded cursor-pointer disabled:cursor-default ${
                 (pendingPool?.side ?? poolSideFilter) === sideId ? 'bg-sky-500/25 text-sky-200 font-semibold' : 'text-zinc-400'
               }`}
             >
-              {formatCraftText(label, locale)}
+              {formatCraftText(label, locale)} {sideId === 'P' ? poolReport.prefixGroups.length : sideId === 'S' ? poolReport.suffixGroups.length : ''}
             </button>
           ))}
         </div>
@@ -428,7 +429,7 @@ export function CraftModPoolPanel({
         <select
           value={poolPreview?.query.minLevel ?? poolMinLevel}
           onChange={(e) => setPoolMinLevel(Number(e.target.value))}
-          className="pob-input rounded px-1.5 py-1 text-[11px]"
+          className="pob-input w-[74px] rounded px-1 py-1 text-[11px]"
           title={uiText(locale, '预览最低词缀等级截断（对应高阶/完美通货）', 'Minimum Modifier Level cutoff preview', '預覽最低詞綴等級截斷（對應高階/完美通貨）')}
         >
           <option value={0}>Lv ≥ 1</option>
@@ -439,7 +440,7 @@ export function CraftModPoolPanel({
           <option value={70}>{uiText(locale, 'Lv ≥ 70 (完美魔法)', 'Lv ≥ 70 (Pf. Magic)', 'Lv ≥ 70 (完美魔法)')}</option>
         </select>
 
-        <div className="relative flex-1 min-w-[110px]">
+        <div className="relative flex-1 min-w-[70px]">
           <Search className="w-3 h-3 text-zinc-500 absolute left-2 top-2 pointer-events-none" />
           <input
             type="text"
@@ -451,55 +452,59 @@ export function CraftModPoolPanel({
         </div>
       </div>
 
-      <label className="flex min-w-0 items-center gap-2 text-[11px] text-zinc-300">
-        {uiText(locale, '按最高阶中值排序', 'Sort by top-tier midpoint', '按最高階中值排序')}
-        <select
-          data-testid="craft-pool-sort"
-          className="pob-input min-w-0 flex-1 rounded px-2 py-1 text-xs"
-          value={sortStat} onChange={e => setSortStat(e.target.value)}
-        >
-          <option value="">{uiText(locale, '默认', 'Default', '預設')}</option>
-          <option value="life">{uiText(locale, '生命', 'Life', '生命')}</option>
-          <option value="dps">DPS</option>
-          <option value="ehp">{uiText(locale, '有效生命', 'EHP', '有效生命')}</option>
-          <option value="es">{uiText(locale, '能量护盾', 'ES', '能量護盾')}</option>
-          <option value="spirit">{uiText(locale, '精魂', 'Spirit', '精魂')}</option>
-          <option value="crit">{uiText(locale, '暴击率', 'Crit', '暴擊率')}</option>
-          <option value="fireRes">{uiText(locale, '火焰抗性', 'Fire Res', '火焰抗性')}</option>
-          <option value="coldRes">{uiText(locale, '冰霜抗性', 'Cold Res', '冰冷抗性')}</option>
-          <option value="lightRes">{uiText(locale, '闪电抗性', 'Lightning Res', '閃電抗性')}</option>
-          <option value="chaosRes">{uiText(locale, '混沌抗性', 'Chaos Res', '混沌抗性')}</option>
-        </select>
-      </label>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-zinc-300">
+        <label className="flex min-w-0 flex-1 basis-24 items-center gap-1"
+          title={uiText(locale, '按最高阶中值排序', 'Sort by top-tier midpoint', '按最高階中值排序')}>
+          {uiText(locale, '排序', 'Sort', '排序')}
+          <select
+            data-testid="craft-pool-sort"
+            className="pob-input min-w-0 flex-1 rounded px-2 py-1 text-xs"
+            value={sortStat} onChange={e => setSortStat(e.target.value)}
+          >
+            <option value="">{uiText(locale, '默认', 'Default', '預設')}</option>
+            <option value="life">{uiText(locale, '生命', 'Life', '生命')}</option>
+            <option value="dps">DPS</option>
+            <option value="ehp">{uiText(locale, '有效生命', 'EHP', '有效生命')}</option>
+            <option value="es">{uiText(locale, '能量护盾', 'ES', '能量護盾')}</option>
+            <option value="spirit">{uiText(locale, '精魂', 'Spirit', '精魂')}</option>
+            <option value="crit">{uiText(locale, '暴击率', 'Crit', '暴擊率')}</option>
+            <option value="fireRes">{uiText(locale, '火焰抗性', 'Fire Res', '火焰抗性')}</option>
+            <option value="coldRes">{uiText(locale, '冰霜抗性', 'Cold Res', '冰冷抗性')}</option>
+            <option value="lightRes">{uiText(locale, '闪电抗性', 'Lightning Res', '閃電抗性')}</option>
+            <option value="chaosRes">{uiText(locale, '混沌抗性', 'Chaos Res', '混沌抗性')}</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+          <input type="checkbox" data-testid="craft-pool-odds" checked={showPoolOdds}
+            onChange={event => setShowPoolOdds(event.target.checked)} />
+          {uiText(locale, '显示权重与概率', 'Show Weights & Odds', '顯示權重與機率')}
+        </label>
+        <label className="flex items-center gap-1">
+          <input type="checkbox" data-testid="craft-pool-show-blocked" checked={showBlocked}
+            onChange={event => setShowBlocked(event.target.checked)} />
+          {uiText(locale, '显示不可出现原因', 'Show Unavailable', '顯示無法出現原因')}
+        </label>
+      </div>
       {evaluated !== null && <div className="flex items-center gap-2 text-[11px] text-sky-300" role="status">
         <Loader2 className="animate-spin" size={12} />
         <progress value={evaluated} max={poolGroups.length || 1} className="h-1 min-w-0 flex-1" />
         {evaluated} / {poolGroups.length}
       </div>}
-      <label className="flex items-center gap-1.5 text-[11px] text-zinc-300">
-        <input type="checkbox" data-testid="craft-pool-odds" checked={showPoolOdds}
-          onChange={event => setShowPoolOdds(event.target.checked)} />
-        {uiText(locale, '显示权重与概率', 'Show Weights & Odds', '顯示權重與機率')}
-      </label>
-      {/* Prefix / Suffix Group Count Summary */}
-      {poolReport && (
-        <div className="rounded bg-[#111520] border border-[#22283a] px-2.5 py-1.5 flex items-center justify-between text-[11px]">
-          <span className="text-sky-300 font-mono">
-            {uiText(locale, '前缀', 'Prefix', '前綴')}: {poolReport.prefixGroups.length}
-          </span>
-          <span className="text-zinc-400 font-mono">
-            {uiText(
-              locale,
-              `共 ${visiblePoolGroups.length} 组可用词缀`,
-              `${visiblePoolGroups.length} mod groups`,
-              `共 ${visiblePoolGroups.length} 組可用詞綴`,
-            )}
-          </span>
-          <span className="text-amber-300 font-mono">
-            {uiText(locale, '后缀', 'Suffix', '後綴')}: {poolReport.suffixGroups.length}
-          </span>
+      {showBlocked && <details open data-testid="craft-pool-blocked-list" className="rounded border border-white/10 bg-black/15 text-[11px] text-zinc-400">
+        <summary className="cursor-pointer px-2 py-1">
+          {uiText(locale, '不可出现的词缀', 'Unavailable mods', '無法出現的詞綴')} · {filteredBlocked.length}
+        </summary>
+        <div className="max-h-40 overflow-y-auto px-2">
+          {filteredBlocked.map(group => <div key={group.side + ':' + group.group}
+            className="flex flex-wrap items-center gap-1 border-t border-white/5 py-1">
+            <span className="min-w-0 flex-1 basis-32 break-words">
+              {group.side === 'P' ? uiText(locale, '前', 'P', '前') : uiText(locale, '后', 'S', '後')}
+              {' · '}{formatModTemplateLines(group.tiers.at(-1)!.mod, locale).join(' / ')}
+            </span>
+            <span className="rounded bg-amber-500/10 px-1 text-amber-200/80">{unavailableModReason(group, locale)}</span>
+          </div>)}
         </div>
-      )}
+      </details>}
 
       {poolViewMode === 'desecrated' && (
         <div
