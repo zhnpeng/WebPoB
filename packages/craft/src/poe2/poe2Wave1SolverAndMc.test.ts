@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import {
-  adviseLiveNextStep, buildCraftDataContext, createBlankCraftingItem, DEFAULT_CRAFT_PRICES,
-  expandGoalTargets, getMaterialPriceEx, instantiateRolledMod, simulateCraftRouteTrials, solveCraftingRoutes,
+  adviseLiveNextStep, applyCraftAction, buildCraftDataContext, createBlankCraftingItem, createFormulaStarterItem,
+  DEFAULT_CRAFT_PRICES, expandGoalTargets, getMaterialPriceEx, instantiateRolledMod, POE2_CRAFT_FORMULA_RECIPES,
+  simulateCraftRouteTrials, solveCraftingRoutes,
   type CraftDataContext, type CraftRouteGoal, type CraftRouteSolution,
 } from '../index.js';
 
@@ -248,6 +249,125 @@ describe('PoE 2 goal analysis and policy state', () => {
       const lost = transitionsByKey!.get(key)!.filter((e) => !(Number(e.key.split(':')[1]) & 1));
       expect(lost.length).toBeGreaterThan(0);
       expect(lost.every((e) => e.key.endsWith(':0'))).toBe(true);
+    }
+  });
+
+  it('solves Recombinator routes for two flat Attribute Essence targets across all three tiers', () => {
+    for (const [essId, maxTierRank] of [
+      ['CurrencyLesserEssenceAttribute', 3],
+      ['CurrencyEssenceAttribute', 2],
+      ['CurrencyGreaterEssenceAttribute', 1],
+    ] as const) {
+      const goal: CraftRouteGoal = {
+        baseName: 'Gold Ring',
+        itemLevel: 82,
+        targets: [
+          { side: 'S', group: 'Strength', maxTierRank, sourcePool: 'essence' },
+          { side: 'S', group: 'Dexterity', maxTierRank, sourcePool: 'essence' },
+        ],
+      };
+      const solved = solveCraftingRoutes(goal, ctx, prices);
+      expect(solved.feasible, essId).toBe(true);
+      const recomb = solved.routes.find((r) => r.strategyId === 'recombinator');
+      expect(recomb, essId).toBeDefined();
+      expect(recomb!.steps.at(-1)!.stepProgressProb, essId).toBeGreaterThan(0.7);
+    }
+  });
+
+  it('matches concrete sibling-attribute odds (50% Dex, 0% Str) and expected cost on a Magic Gold Ring with natural T1 Strength', () => {
+    const strMod = ctx.mods.find((m) => m.id === 'Strength8')!;
+    const startItem = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    startItem.suffixes.push(instantiateRolledMod(strMod, 'S', () => 0.5, { tierRank: 1 }));
+
+    // Case 1: Targeting Lesser Essence Dexterity while holding natural T1 Strength -> 50% hit (not 33%).
+    const dexGoal: CraftRouteGoal = {
+      baseName: 'Gold Ring',
+      itemLevel: 82,
+      startingItem: startItem,
+      targets: [{ side: 'S', group: 'Dexterity', maxTierRank: 3, sourcePool: 'essence' }],
+    };
+    const dexSolved = solveCraftingRoutes(dexGoal, ctx, prices);
+    const dexCurrent = dexSolved.routes.find((r) => r.strategyId === 'current_item_start')!;
+    const dexOptimal = dexSolved.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(dexCurrent.steps[0]?.stepProgressProb).toBeCloseTo(0.5, 4);
+    expect(dexCurrent.steps[0]?.actionSpec.labelEn).toContain('50%');
+    const dexLiveCurrent = adviseLiveNextStep(startItem, dexCurrent, dexGoal, ctx);
+    const dexLiveOptimal = adviseLiveNextStep(startItem, dexOptimal, dexGoal, ctx);
+    expect(dexLiveCurrent.stepProgressProb).toBeCloseTo(0.5, 4);
+    expect(dexLiveOptimal.stepProgressProb).toBeCloseTo(0.5, 4);
+    expect(dexLiveOptimal.recommendedSpec?.labelEn).toContain('50%');
+    const dexConcrete = simulateCraftRouteTrials(dexCurrent, dexGoal, prices, ctx, {
+      mode: 'concrete', trials: 1500, seed: 42,
+    });
+    expect(dexConcrete.completedTrials).toBe(1500);
+    expect(Math.abs(dexCurrent.expectedCostEx - dexConcrete.meanCostEx) / dexConcrete.meanCostEx).toBeLessThan(0.08);
+
+    // Case 2: Targeting Lesser Essence Strength while holding natural T1 Strength -> 0% hit -> resets base instead of rolling dead Essence.
+    const strGoal: CraftRouteGoal = {
+      baseName: 'Gold Ring',
+      itemLevel: 82,
+      startingItem: startItem,
+      targets: [{ side: 'S', group: 'Strength', maxTierRank: 3, sourcePool: 'essence' }],
+    };
+    const strSolved = solveCraftingRoutes(strGoal, ctx, prices);
+    const strCurrent = strSolved.routes.find((r) => r.strategyId === 'current_item_start')!;
+    const strOptimal = strSolved.routes.find((r) => r.strategyId === 'optimal_mdp')!;
+    expect(strCurrent.steps[0]?.actionSpec.kind).toBe('reset_base');
+    const strLiveCurrent = adviseLiveNextStep(startItem, strCurrent, strGoal, ctx);
+    const strLiveOptimal = adviseLiveNextStep(startItem, strOptimal, strGoal, ctx);
+    expect(strLiveCurrent.recommendedSpec?.kind).toBe('reset_base');
+    expect(strLiveOptimal.recommendedSpec?.kind).toBe('reset_base');
+    expect(strLiveOptimal.stepProgressProb).toBe(0);
+    const strConcrete = simulateCraftRouteTrials(strCurrent, strGoal, prices, ctx, {
+      mode: 'concrete', trials: 1500, seed: 42,
+    });
+    expect(strConcrete.completedTrials).toBe(1500);
+    expect(Math.abs(strCurrent.expectedCostEx - strConcrete.meanCostEx) / strConcrete.meanCostEx).toBeLessThan(0.08);
+  });
+
+  it('models CurrencyCorruptedEssenceAbyss on 1P 3S Sirenscale Gloves at exact 5/8 Prefix and 3/8 Suffix odds', () => {
+    const glovesRecipe = POE2_CRAFT_FORMULA_RECIPES.find((r) => r.id === 'gloves-melee-plus2-eldra-endgame')!;
+    const starter = createFormulaStarterItem(glovesRecipe, ctx);
+    expect(starter.prefixes).toHaveLength(1);
+    expect(starter.suffixes).toHaveLength(3);
+    // Sanity check real applyCraftAction distribution across all 4 removal victims × 2 side draws = 8 combinations.
+    let prefixHits = 0;
+    let suffixHits = 0;
+    for (let v = 0; v < 4; v++) {
+      for (let s = 0; s < 2; s++) {
+        let step = 0;
+        const rolls = [(v + 0.5) / 4, (s + 0.5) / 2];
+        const res = applyCraftAction(starter, { kind: 'essence', id: 'CurrencyCorruptedEssenceAbyss' }, [], ctx, () => rolls[step++] ?? 0.5);
+        expect(res.ok).toBe(true);
+        if (res.addedAffixes[0]?.side === 'P') prefixHits++;
+        else if (res.addedAffixes[0]?.side === 'S') suffixHits++;
+      }
+    }
+    expect(prefixHits).toBe(5);
+    expect(suffixHits).toBe(3);
+
+    // Verify MDP swapEssences transitions on 1P 3S without Omens predict 5/8 for Prefix and 3/8 for Suffix.
+    const noOmenCtx: CraftDataContext = {
+      ...ctx,
+      meta: { ...ctx.meta, omens: [] },
+    };
+    const cheapAbyssPrices = {
+      ...prices,
+      whiteBaseCost: 1000,
+      materials: { ...prices.materials, CurrencyCorruptedEssenceAbyss: 0.01 },
+    };
+    for (const [side, expectedProb] of [['P', 5 / 8], ['S', 3 / 8]] as const) {
+      const goal: CraftRouteGoal = {
+        baseName: starter.baseName,
+        itemLevel: starter.itemLevel,
+        startingItem: starter,
+        targets: [{ side, group: 'AbyssTargetMod', maxTierRank: 1, sourcePool: 'essence' }],
+      };
+      const solved = solveCraftingRoutes(goal, noOmenCtx, cheapAbyssPrices);
+      expect(solved.feasible, side).toBe(true);
+      const current = solved.routes.find((r) => r.strategyId === 'current_item_start')!;
+      expect(current.steps[0]?.actionSpec.action).toEqual({ kind: 'essence', id: 'CurrencyCorruptedEssenceAbyss' });
+      expect(current.steps[0]?.stepProgressProb, side).toBeCloseTo(expectedProb, 6);
     }
   });
 });
