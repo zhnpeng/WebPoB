@@ -721,7 +721,7 @@ export function CalcsSectionWorkbench({ ref, rows, inspect, hasCoverage, ...sour
   return (
     <>
       <div ref={stickyBar} data-testid="calcs-sticky-nav"
-        className="sticky -top-2 sm:-top-3.5 z-30 -mx-2 sm:-mx-3.5 bg-[var(--paper)]/95 px-2 pt-2 pb-1.5 sm:px-3.5 sm:pt-2.5 sm:pb-2 backdrop-blur-md [overflow-wrap:anywhere]">
+        className="sticky -top-2 sm:-top-3.5 z-30 -mx-2 sm:-mx-3.5 bg-[var(--paper)] px-2 pt-2 pb-1.5 sm:px-3.5 sm:pt-2.5 sm:pb-2 [overflow-wrap:anywhere]">
         <header data-testid="calcs-workbench-header" className="space-y-1.5 rounded-lg border border-[var(--line)] bg-[var(--plate)] px-2.5 py-2 text-xs shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="flex w-full flex-wrap items-center gap-1 sm:w-auto">

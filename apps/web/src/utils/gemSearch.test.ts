@@ -27,6 +27,71 @@ function makeGem(
 }
 
 describe('searchGemsCatalog', () => {
+  it('preserves match ranking, localized ties and counts across cached queries and locale switches', () => {
+    const gems: GemDefinition[] = [
+      { ...makeGem('tag', 'Storm', '风暴', 'support', ['Lightning']), gemClasses: ['Warrior', 'Monk'] },
+      { ...makeGem('inside', 'Super Spark', '超级电球'), gemClasses: ['Warrior'] },
+      { ...makeGem('prefix', 'Spark Nova', '电球新星'), gemClasses: ['Warrior'], uncutTier: 3 },
+      { ...makeGem('exact', 'Spark', '电球'), gemClasses: ['Warrior'] },
+      { ...makeGem('other', 'Spark Wave', '电球波'), gemClasses: ['Monk'] },
+    ];
+    const queries = ['電球', 'Spark', '奇塔弗鐵匠', 'Smith of Kitava', '閃電', ''];
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      for (const query of queries) {
+        const options = { locale, classFilter: 'warrior', preferActive: true };
+        const cold = searchGemsCatalog(structuredClone(gems), query, options);
+        for (let i = 0; i < 2; i++) {
+          const warm = searchGemsCatalog(gems, query, options);
+          expect(warm).toEqual(cold);
+          expect(warm.items.every(gem => gems.includes(gem))).toBe(true);
+        }
+        if (query === '電球' || query === 'Spark') {
+          expect(cold.items.map(gem => gem.id)).toEqual(['exact', 'prefix', 'inside']);
+          expect(cold.classCounts).toMatchObject({ all: 4, Warrior: 3, Monk: 1 });
+          expect(cold).toMatchObject({ totalMatched: 3, totalAcrossClasses: 4, totalActive: 3, totalSupport: 0 });
+        } else if (query === '閃電') {
+          expect(cold.items).toEqual([gems[0]]);
+        } else {
+          expect(cold.classCounts.Warrior).toBe(4);
+          expect(cold.totalSupport).toBe(1);
+          if (!query) expect(cold.items[0]?.id).toBe('prefix');
+        }
+      }
+    }
+  });
+
+  it('reindexes a Traditional Chinese name added by a late locale overlay', () => {
+    const gem = makeGem('spark', 'Spark', '电球');
+    expect(searchGemsCatalog([gem], '電弧', { locale: 'zh-TW' }).items).toEqual([]);
+    gem.name.zhTw = '電弧';
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      expect(searchGemsCatalog([gem], '电弧', { locale }).items).toEqual([gem]);
+    }
+  });
+
+  it('reuses normalized metadata across keystrokes on a frozen 900-gem catalog', () => {
+    let tagReads = 0;
+    const gems = Array.from({ length: 900 }, (_, i) => {
+      const gem = makeGem(`gem_${i}`, `Spark ${i}`, `电球${i}`, 'active', ['Lightning', 'Spell']);
+      const tags = Object.freeze(gem.tags);
+      Object.freeze(gem.name);
+      Object.defineProperty(gem, 'tags', { get() { tagReads++; return tags; } });
+      return Object.freeze(gem);
+    });
+    Object.freeze(gems);
+    const before = JSON.stringify(gems);
+    searchGemsCatalog(gems, 's', { locale: 'en' });
+    tagReads = 0;
+    // Count work instead of relying on a machine-specific timing threshold.
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      for (const query of ['sp', 'spa', 'spark', '電球', '閃電 法術']) {
+        expect(searchGemsCatalog(gems, query, { locale }).totalMatched).toBe(900);
+      }
+    }
+    expect(tagReads).toBe(0);
+    expect(JSON.stringify(gems)).toBe(before);
+  });
+
   it('finds active gems beyond index 120 without truncation loss', () => {
     const synthetic: GemDefinition[] = [];
     for (let i = 0; i < 200; i++) {

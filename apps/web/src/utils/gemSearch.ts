@@ -62,7 +62,8 @@ const CLASS_ALIASES = Object.fromEntries(
         ...(game === 'poe2' ? definition.archetype : []), ...definition.aliases.split(' ')]) {
         const key = toSimplifiedZh(alias.toLowerCase());
         const classes = aliases.get(key) ?? [];
-        if (!classes.includes(definition.id)) classes.push(definition.id);
+        const id = definition.id.toLowerCase();
+        if (!classes.includes(id)) classes.push(id);
         aliases.set(key, classes);
       }
     }
@@ -268,30 +269,65 @@ const GEM_SEARCH_SYNONYMS: Record<string, string[]> = {
   poe1_raisespectre: ['spectre', '灵体', '幽魂'],
 };
 
-function expandToken(token: string): string[] {
+function expandToken(token: string) {
   const simplified = toSimplifiedZh(token);
   const aliases = ZH_TAG_ALIASES[token] ?? ZH_TAG_ALIASES[simplified];
   const base = simplified !== token ? [token, simplified] : [token];
-  return aliases ? [...base, ...aliases] : base;
+  return { simplified, candidates: aliases ? [...base, ...aliases] : base };
+}
+
+interface LocalizedGemSearch {
+  label: string;
+  primary: string;
+  secondaries: string[];
+}
+
+interface GemSearchMetadata {
+  zhTw?: string;
+  names: string[];
+  tagsLower: string[];
+  localized: Partial<Record<Locale, LocalizedGemSearch>>;
+  classes: Partial<Record<GameId, string[]>>;
+}
+
+const gemSearchCache = new WeakMap<GemDefinition, GemSearchMetadata>();
+
+function getGemSearchMetadata(gem: GemDefinition): GemSearchMetadata {
+  const cached = gemSearchCache.get(gem);
+  // Locale overlays can populate zhTw in place after the catalog is registered.
+  if (cached && cached.zhTw === gem.name.zhTw) return cached;
+  const metadata: GemSearchMetadata = {
+    zhTw: gem.name.zhTw,
+    names: [
+      gem.name.en.toLowerCase(),
+      toSimplifiedZh(gem.name.zh.toLowerCase()),
+      toSimplifiedZh((gem.name.zhTw ?? '').toLowerCase()),
+      ...(GEM_SEARCH_SYNONYMS[gem.id] ?? []).map((s) => s.toLowerCase()),
+    ],
+    tagsLower: [...gem.tags, gem.weaponRequirements ?? '', gem.gemType ?? ''].map((tag) => tag.toLowerCase()),
+    localized: {},
+    classes: {},
+  };
+  gemSearchCache.set(gem, metadata);
+  return metadata;
+}
+
+function localizeGemSearch(gem: GemDefinition, locale: Locale, names: string[]): LocalizedGemSearch {
+  const label = localizeText(gem.name, locale);
+  const primary = toSimplifiedZh(label.toLowerCase());
+  return { label, primary, secondaries: names.filter((s) => s && s !== primary) };
 }
 
 function scoreGemMatch(
   gem: GemDefinition,
   rawQuery: string,
-  tokens: string[],
-  locale: Locale,
+  tokens: ReturnType<typeof expandToken>[],
+  { primary, secondaries }: LocalizedGemSearch,
+  tagsLower: string[],
   preferActive: boolean,
   game: GameId,
   classes: string[],
 ): number | null {
-  const en = gem.name.en.toLowerCase();
-  const zh = toSimplifiedZh(gem.name.zh.toLowerCase());
-  const zhTw = toSimplifiedZh((gem.name.zhTw ?? '').toLowerCase());
-  const primary = toSimplifiedZh(localizeText(gem.name, locale).toLowerCase());
-  const extraSynonyms = (GEM_SEARCH_SYNONYMS[gem.id] ?? []).map((s) => s.toLowerCase());
-  const secondaries = [en, zh, zhTw, ...extraSynonyms].filter((s) => s && s !== primary);
-  const tagsLower = [...gem.tags, gem.weaponRequirements ?? '', gem.gemType ?? ''].map((tag) => tag.toLowerCase());
-
   if (tokens.length === 0) {
     // Unfiltered default order: optionally prioritize active skills first, then alphabetical/primary
     const catScore = preferActive ? (gem.category === 'active' ? 0 : 100) : gem.category === 'active' ? 0 : 10;
@@ -300,10 +336,9 @@ function scoreGemMatch(
 
   // Every token must match name (ZH-CN / ZH-TW / EN) or tag (including Chinese tag alias)
   let tokenScore = 0;
-  for (const tok of tokens) {
-    const candidates = expandToken(tok);
-    const classIds = CLASS_ALIASES[game].get(toSimplifiedZh(tok));
-    let bestTok = classIds?.some(classId => classes.some(id => id.toLowerCase() === classId.toLowerCase())) ? 30 : Infinity;
+  for (const { simplified, candidates } of tokens) {
+    const classIds = CLASS_ALIASES[game].get(simplified);
+    let bestTok = classIds?.some(classId => classes.includes(classId)) ? 30 : Infinity;
     for (const c of candidates) {
       if (primary === c) bestTok = Math.min(bestTok, 0);
       else if (secondaries.some((s) => s === c)) bestTok = Math.min(bestTok, 2);
@@ -319,7 +354,6 @@ function scoreGemMatch(
   }
 
   // Bonus for matching the full query string directly
-  rawQuery = toSimplifiedZh(rawQuery);
   if (primary === rawQuery || secondaries.some((s) => s === rawQuery)) tokenScore -= 50;
   else if (primary.startsWith(rawQuery) || secondaries.some((s) => s.startsWith(rawQuery))) tokenScore -= 20;
   else if (primary.includes(rawQuery) || secondaries.some((s) => s.includes(rawQuery))) tokenScore -= 8;
@@ -372,44 +406,47 @@ export function searchGemsCatalog(
   } = options;
   const rawQuery = query.trim().toLowerCase();
   const normalizedForTokens = normalizeCompoundSearchPhrases(rawQuery);
-  const tokens = normalizedForTokens ? normalizedForTokens.split(/\s+/).filter(Boolean) : [];
+  const tokens = normalizedForTokens ? normalizedForTokens.split(/\s+/).filter(Boolean).map(expandToken) : [];
+  const simplifiedQuery = toSimplifiedZh(rawQuery);
+  const classKey = classFilter.toLowerCase();
+  const filterByClass = !!classKey && classKey !== 'all';
 
-  const matched: Array<{ gem: GemDefinition; score: number }> = [];
+  const matched: Array<{ gem: GemDefinition; score: number; label: string }> = [];
   let totalActive = 0;
   let totalSupport = 0;
   let totalAcrossClasses = 0;
   const activeGame = game ?? gems[0]?.game ?? 'poe1';
-  const classCounts: Record<string, number> = Object.fromEntries(
-    getGemClassFilterOptions(activeGame, locale).map(({ id }) => [id, 0]),
-  );
+  const classKeys = CLASS_DEFINITIONS[activeGame].map(({ id }) => ({ id, key: id.toLowerCase() }));
+  const classCounts: Record<string, number> = { all: 0 };
+  for (const { id } of classKeys) classCounts[id] = 0;
 
   for (const gem of gems) {
     const gemGame = game ?? gem.game;
-    const classes = resolveEffectiveGemClasses(gem, gemGame);
-    let score = scoreGemMatch(gem, rawQuery, tokens, locale, preferActive, gemGame, classes);
+    const metadata = getGemSearchMetadata(gem);
+    const classes = metadata.classes[gemGame] ??= resolveEffectiveGemClasses(gem, gemGame).map(id => id.toLowerCase());
+    const names = metadata.localized[locale] ??= localizeGemSearch(gem, locale, metadata.names);
+    let score = scoreGemMatch(gem, simplifiedQuery, tokens, names, metadata.tagsLower, preferActive, gemGame, classes);
     if (score === null) continue;
-    if (tokens.length === 0 && classFilter && classFilter.toLowerCase() !== 'all' && gemGame === 'poe2' && (gem.uncutTier ?? 0) > 0) score -= 1;
+    if (tokens.length === 0 && filterByClass && gemGame === 'poe2' && (gem.uncutTier ?? 0) > 0) score -= 1;
     const catMatches = category === 'all' || gem.category === category;
     if (catMatches) {
       totalAcrossClasses++;
       classCounts.all = (classCounts.all ?? 0) + 1;
-      for (const { id } of CLASS_DEFINITIONS[activeGame]) {
-        if (classes.some((cls) => cls.toLowerCase() === id.toLowerCase())) classCounts[id] = (classCounts[id] ?? 0) + 1;
+      for (const { id, key } of classKeys) {
+        if (classes.includes(key)) classCounts[id] = (classCounts[id] ?? 0) + 1;
       }
     }
-    if (!gemMatchesClassFilter(gem, classFilter, game)) continue;
+    if (filterByClass && !classes.includes(classKey)) continue;
     if (gem.category === 'active') totalActive++;
     else totalSupport++;
     if (catMatches) {
-      matched.push({ gem, score });
+      matched.push({ gem, score, label: names.label });
     }
   }
 
   matched.sort((a, b) => {
     if (a.score !== b.score) return a.score - b.score;
-    const aName = localizeText(a.gem.name, locale);
-    const bName = localizeText(b.gem.name, locale);
-    return aName.localeCompare(bName, locale);
+    return a.label.localeCompare(b.label, locale);
   });
 
   return {

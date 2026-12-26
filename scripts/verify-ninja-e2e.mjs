@@ -282,7 +282,13 @@ function sleep(ms) {
 }
 
 function findChromeBinary() {
-  const preferEdge = (process.env.BROWSER || '').trim().toLowerCase() === 'edge';
+  const override = process.env.CHROME_PATH || process.env.CHROME_BIN;
+  if (override) {
+    if (fs.existsSync(override)) return override;
+    const variable = process.env.CHROME_PATH ? 'CHROME_PATH' : 'CHROME_BIN';
+    throw new Error(`${variable} points to a missing browser executable: ${override}`);
+  }
+  const browser = (process.env.BROWSER || '').trim().toLowerCase();
   const edgeCandidates = [
     '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
     '/usr/bin/microsoft-edge',
@@ -298,16 +304,16 @@ function findChromeBinary() {
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
   ];
-  const candidates = [
-    process.env.CHROME_PATH,
-    process.env.CHROME_BIN,
-    ...(preferEdge ? [...edgeCandidates, ...chromeCandidates] : [...chromeCandidates, ...edgeCandidates]),
-  ].filter(Boolean);
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
+  const chromeOnly = browser === 'chrome' || browser === 'chromium';
+  const candidates = browser === 'edge' ? edgeCandidates
+    : chromeOnly ? chromeCandidates : [...chromeCandidates, ...edgeCandidates];
+  const binary = candidates.find(candidate => fs.existsSync(candidate));
+  if (binary) return binary;
+  if (browser === 'edge') {
+    throw new Error('BROWSER=edge was requested, but Microsoft Edge executable was not found. Install Microsoft Edge or set CHROME_PATH.');
+  }
+  if (chromeOnly) {
+    throw new Error(`BROWSER=${browser} was requested, but Google Chrome / Chromium executable was not found. Install Chrome or Chromium or set CHROME_PATH.`);
   }
   throw new Error(
     'Could not find Google Chrome / Microsoft Edge / Chromium executable. Set CHROME_PATH=/path/to/browser.',
@@ -943,8 +949,7 @@ export function createBrowserLeasePool({
   };
 }
 
-async function launchHeadlessChrome(port, userDataDir, registerProcess, rendererLimit = 6) {
-  const chromeBin = findChromeBinary();
+async function launchHeadlessChrome(chromeBin, port, userDataDir, registerProcess, rendererLimit = 6) {
   const args = [
     '--headless=new',
     `--remote-debugging-port=${port}`,
@@ -9515,6 +9520,8 @@ async function main() {
 
   const options = parseE2eCliOptions(process.argv.slice(2));
   const { gameFilter, jsonOutPath } = options;
+  const chromeBin = findChromeBinary();
+  console.log(`Browser executable: ${chromeBin}`);
 
   const allBuilds = loadFixtures();
   const builds = gameFilter === 'all' ? allBuilds : allBuilds.filter((b) => b.game === gameFilter);
@@ -9562,7 +9569,7 @@ async function main() {
       const worker = { port, userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-ninja-e2e-')) };
       allLaunchedWorkers.add(worker);
       try {
-        await launchHeadlessChrome(port, worker.userDataDir, proc => { worker.proc = proc; }, workerCount + 2);
+        await launchHeadlessChrome(chromeBin, port, worker.userDataDir, proc => { worker.proc = proc; }, workerCount + 2);
         if (staticAssetCache) {
           const browser = await getBrowserClient(port);
           await staticAssetCache.attachToBrowser(browser);

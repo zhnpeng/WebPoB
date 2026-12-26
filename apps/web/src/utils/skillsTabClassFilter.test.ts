@@ -158,6 +158,41 @@ beforeEach(() => {
 });
 
 describe('SkillsTab class filter UI', () => {
+  it('defers search and compatibility checks until open, including global query changes', () => {
+    const evaluateCandidate = vi.fn(() => ({
+      kind: 'compatible' as const, ok: true, typeCompatible: true, activeSkillNames: ['Test skill'],
+    }));
+    props.hasActiveGem = true;
+    props.supportAnalysis = {
+      hasActiveSkills: true, activeSkillDefs: [props.gemsCatalog[0]!], socketedStatusByInstanceId: new Map(), evaluateCandidate,
+    };
+    props.gemsCatalog.push({ ...props.gemsCatalog[0]!, id: 'support', category: 'support' });
+    render();
+    props.globalQuery = 'test';
+    render();
+    expect(searchGemsCatalog).not.toHaveBeenCalled();
+    expect(evaluateCandidate).not.toHaveBeenCalled();
+    click('gem-picker-toggle-btn');
+    expect(searchGemsCatalog).toHaveBeenCalledWith(props.gemsCatalog, 'test', expect.objectContaining({ category: 'support' }));
+    expect(evaluateCandidate).toHaveBeenCalledOnce();
+    click('gem-picker-toggle-btn');
+    props.globalQuery = '';
+    render();
+    expect(searchGemsCatalog).toHaveBeenCalledOnce();
+    expect(evaluateCandidate).toHaveBeenCalledOnce();
+  });
+
+  it.each([1, 2])('starts at the first option and advances on ArrowDown (%i presses)', presses => {
+    props.gemsCatalog.push({ ...props.gemsCatalog[0]!, id: 'second' });
+    render();
+    for (let i = 0; i < presses; i++) {
+      byId('gem-picker-input').props.onKeyDown({ key: 'ArrowDown', preventDefault: vi.fn() });
+      render();
+    }
+    byId('gem-picker-input').props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() });
+    expect(props.onAddOrReplaceGem).toHaveBeenCalledWith(props.gemsCatalog[presses - 1], undefined);
+  });
+
   it('defaults to all, renders counts/current class and toggles a selected pill off without blurring', () => {
     open();
     expect(byId('gem-picker-class-bar').props.className).toContain('flex-wrap');
@@ -254,9 +289,14 @@ describe('SkillsTab class filter UI', () => {
     expect(searchGemsCatalog).toHaveBeenLastCalledWith(props.gemsCatalog, 'test', expect.objectContaining({ category: 'active' }));
   });
 
-  it('switches to supports immediately after picking an active gem', () => {
-    open(); click('gem-picker-option');
+  it('switches to supports after picking an active gem and searches only on reopen', () => {
+    open();
+    vi.mocked(searchGemsCatalog).mockClear();
+    click('gem-picker-option');
     expect(props.onAddOrReplaceGem).toHaveBeenCalledWith(props.gemsCatalog[0], undefined);
+    expect(byId('gem-picker-input').props['aria-expanded']).toBe(false);
+    expect(searchGemsCatalog).not.toHaveBeenCalled();
+    open();
     expect(searchGemsCatalog).toHaveBeenLastCalledWith(props.gemsCatalog, '', expect.objectContaining({ category: 'support' }));
   });
 

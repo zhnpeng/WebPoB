@@ -49,6 +49,7 @@ import {
   searchGemsCatalog,
   type GemCategoryFilter,
   type GemClassFilterId,
+  type GemSearchResult,
 } from '../utils/gemSearch';
 import {
   applyGemSkillPart,
@@ -543,6 +544,22 @@ function SpectreCompanionSelector({
   );
 }
 
+const EMPTY_GEM_SEARCH: GemSearchResult = {
+  items: [], totalMatched: 0, totalActive: 0, totalSupport: 0, classCounts: {}, totalAcrossClasses: 0,
+};
+const EMPTY_COMPAT_VIEW = { items: [], totalVisibleMatched: 0, hiddenIncompatibleCount: 0 };
+
+// Skill groups share the same catalog. Filter it once, when the first picker opens.
+const publicGemCatalogs = new WeakMap<GemDefinition[], GemDefinition[]>();
+function getPublicGems(catalog: GemDefinition[]): GemDefinition[] {
+  let gems = publicGemCatalogs.get(catalog);
+  if (!gems) {
+    gems = catalog.filter(isPublicGem);
+    publicGemCatalogs.set(catalog, gems);
+  }
+  return gems;
+}
+
 interface GemSearchPickerProps {
   build: Build;
   groupId: string;
@@ -618,11 +635,12 @@ export function GemSearchPicker({
     : '';
 
   const fallbackAnalysis = useMemo(() => {
+    if (!open) return null;
     if (supportAnalysis) return supportAnalysis;
     const targetGroup = build.skills.find((g) => g.id === groupId);
     return analyzeSkillGroupSupportStatus(build, targetGroup, gemsCatalog, locale);
-  }, [supportAnalysis, build, groupId, gemsCatalog, locale]);
-  const canFilterCompatible = fallbackAnalysis.hasActiveSkills && category !== 'active';
+  }, [open, supportAnalysis, build, groupId, gemsCatalog, locale]);
+  const canFilterCompatible = !!fallbackAnalysis?.hasActiveSkills && category !== 'active';
   const effectiveOnlyCompatible = canFilterCompatible && onlyCompatible;
 
   useEffect(() => {
@@ -654,19 +672,22 @@ export function GemSearchPicker({
   }, [open, sortByDps, hasActiveGem, build, groupId, locale, validReplaceId]);
 
   const result = useMemo(
-    () =>
-      searchGemsCatalog(gemsCatalog.filter(isPublicGem), effectiveQuery, {
+    () => {
+      if (!open) return EMPTY_GEM_SEARCH;
+      return searchGemsCatalog(getPublicGems(gemsCatalog), effectiveQuery, {
         category,
         classFilter: effectiveClassFilter,
         game: build.game,
         locale,
         limit: sortByDps || (hasActiveGem && category !== 'active') ? 1000 : 80,
         preferActive: !hasActiveGem && !sortByDps,
-      }),
-    [gemsCatalog, treeRevision, effectiveQuery, category, effectiveClassFilter, build.game, locale, hasActiveGem, sortByDps],
+      });
+    },
+    [open, gemsCatalog, treeRevision, effectiveQuery, category, effectiveClassFilter, build.game, locale, hasActiveGem, sortByDps],
   );
 
   const compatView = useMemo(() => {
+    if (!open || !fallbackAnalysis) return EMPTY_COMPAT_VIEW;
     const merged = mergeAndSortGemsByDps(result.items, rankedForPicker, sortByDps)
       .filter((item) => isPublicGem(item.gem))
       .map((item) => ({
@@ -698,7 +719,7 @@ export function GemSearchPicker({
       totalVisibleMatched: effectiveOnlyCompatible ? filtered.length : result.totalMatched,
       hiddenIncompatibleCount: hidden,
     };
-  }, [result.items, result.totalMatched, rankedForPicker, sortByDps, treeRevision, locale, fallbackAnalysis, validReplaceId, effectiveOnlyCompatible]);
+  }, [open, result.items, result.totalMatched, rankedForPicker, sortByDps, treeRevision, locale, fallbackAnalysis, validReplaceId, effectiveOnlyCompatible]);
 
   const displayItems = useMemo(
     () => compatView.items.slice(0, 80),
@@ -755,8 +776,12 @@ export function GemSearchPicker({
               inputRef.current?.blur();
             } else if (e.key === 'ArrowDown') {
               e.preventDefault();
-              if (!open) setOpen(true);
-              setHighlightIdx((i) => Math.min(Math.max(0, displayItems.length - 1), i + 1));
+              if (!open) {
+                setOpen(true);
+                setHighlightIdx(0);
+              } else {
+                setHighlightIdx((i) => Math.min(Math.max(0, displayItems.length - 1), i + 1));
+              }
             } else if (e.key === 'ArrowUp') {
               e.preventDefault();
               setHighlightIdx((i) => Math.max(0, i - 1));
