@@ -2119,7 +2119,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         importFocusNonce: state.importFocusNonce + 1,
       })),
     openCraftingBench: (slot, item = null) => {
-      if (get().build.game !== 'poe2') return;
       set((state) => ({
         craftHandoff: { slot, item, nonce: Date.now() + Math.random() },
         activeTab: 'craft',
@@ -2140,13 +2139,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const cur = get().build;
       const sample = withPoe2DefaultTree(getSampleBuild(game));
       applyProtectedDestructiveAction(cur, sample, () => {
-        set((state) => ({
+        set({
           treePaintMode: 'shared',
           showAllocationOrder: false,
           craftHandoff: null,
           recoverableDraft: null,
-          ...(game === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab } : {}),
-        }));
+        });
         void commitBuild(sample, { clearHistory: true });
         void get().ensureOfficialDataLoaded(game);
       });
@@ -2223,14 +2221,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             effectiveBuild.skills.some((group) => group.id === existingBuild.mainSkillGroupId),
         );
       }
-      set((state) => ({
+      set({
         treePaintMode: 'shared',
         showAllocationOrder: hasSpecAllocationOrder(effectiveBuild.tree),
         recoverableDraft: null,
-        ...(effectiveBuild.game === 'poe1' && state.activeTab === 'craft'
-          ? { activeTab: 'items' as ActiveTab, craftHandoff: null }
-          : {}),
-      }));
+        craftHandoff: null,
+      });
       const replaceMutationSeq = ++buildMutationSeq;
       const calcPromise = commitBuild(effectiveBuild, {
         clearHistory: true,
