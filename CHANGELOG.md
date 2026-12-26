@@ -1,3 +1,7 @@
+## v0.9.82 - 2026-12-26
+
+- Passive tree and workspace interaction performance optimizations for Microsoft Edge and desktop browsers (on-demand passive search indexing with cached node haystacks, ready art and sprite draw-plan reuse, deferred closed gem-picker evaluation, reduced tooltip/sticky compositor blur overhead, and late Traditional Chinese jump-drawer re-sorting)
+
 ## v0.9.81 - 2026-12-26
 
 - PoE 2 1.0.1 Crafting Simulator overhaul (22 Formula Book recipes across 11 slots, build-aware modifier recommendations, Web Worker route solver with item-level optimizer and Monte Carlo histogram, #craft= share links, 5 checkpoints, Orb of Chance, Omen of Recombination, 36 Breach Ring Desecrated mods, Hinekora's Lock previews, and live DPS/EHP deltas), two-stage equipment attribute requirement flooring, and Chinese Eldritch/Influence header round-trip fidelity
