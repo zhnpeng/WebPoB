@@ -281,6 +281,59 @@ describe('PoE 2 goal analysis and policy state', () => {
     },
   );
 
+  it.each([
+    { itemLevel: 82, maxTierRank: 2, expectedComplete: false },
+    { itemLevel: 82, maxTierRank: 3, expectedComplete: true },
+    { itemLevel: 82, maxTierRank: 99, expectedComplete: true },
+    { itemLevel: 55, maxTierRank: 3, expectedComplete: true },
+    { itemLevel: 55, maxTierRank: 99, expectedComplete: true },
+  ] as const)(
+    'matches concrete Essence attribute rolls to absolute natural tiers at iLvl $itemLevel (<= T$maxTierRank)',
+    ({ itemLevel, maxTierRank, expectedComplete }) => {
+      for (const [group, rngValue] of [
+        ['Strength', 0],
+        ['Dexterity', 0.5],
+        ['Intelligence', 0.999],
+      ] as const) {
+        const magic = createBlankCraftingItem('Gold Ring', ctx, { itemLevel, rarity: 'MAGIC' });
+        magic.prefixes.push(instantiateRolledMod(ctx.modById.get('IncreasedLife1')!, 'P', () => 0));
+        const rolled = applyCraftAction(
+          magic,
+          { kind: 'essence', id: 'CurrencyGreaterEssenceAttribute' },
+          [],
+          ctx,
+          () => rngValue,
+        );
+        expect(rolled.ok).toBe(true);
+        const startingItem = rolled.nextState;
+        expect(startingItem.suffixes[0]?.group).toBe(group);
+
+        for (const sourcePool of [undefined, 'item'] as const) {
+          const goal: CraftRouteGoal = {
+            baseName: 'Gold Ring',
+            itemLevel,
+            targets: [{ side: 'S', group, maxTierRank, ...(sourcePool ? { sourcePool } : {}) }],
+          };
+          const optimal = solveCraftingRoutes(goal, ctx).routes.find((r) => r.strategyId === 'optimal_mdp')!;
+          const live = adviseLiveNextStep(startingItem, optimal, goal, ctx);
+          const current = solveCraftingRoutes({ ...goal, startingItem }, ctx).routes.find(
+            (r) => r.strategyId === 'current_item_start',
+          )!;
+          expect(live.goalCompleted, `${group} iLvl=${itemLevel} T${maxTierRank} pool=${sourcePool}`).toBe(
+            expectedComplete,
+          );
+          if (expectedComplete) {
+            expect(current.steps).toHaveLength(0);
+            expect(current.expectedCostEx).toBe(0);
+          } else {
+            expect(current.steps.length).toBeGreaterThan(0);
+            expect(current.expectedCostEx).toBeGreaterThan(0);
+          }
+        }
+      }
+    },
+  );
+
   it.each([['Gold Ring', 'Strength8'], ['Fine Belt', 'Strength9']])(
     'accepts natural T1 Strength on a %s in live advice and current-item routes',
     (baseName, modId) => {

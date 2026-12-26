@@ -764,11 +764,42 @@ function analyzeRevealSide(groups: MotherAffixGroup[], targets: AnalyzedTargetMe
   };
 }
 
-function extractFirstMaxNumber(line: string): number {
+function extractFirstMinMaxNumbers(line: string): { min: number; max: number } | undefined {
   const range = line.match(/\((\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\)/);
-  if (range) return Number(range[2]);
+  if (range) return { min: Number(range[1]), max: Number(range[2]) };
   const single = line.match(/[+-]?(\d+(?:\.\d+)?)/);
-  return single ? Number(single[1]) : 0;
+  if (single) {
+    const v = Number(single[1]);
+    return { min: v, max: v };
+  }
+  return undefined;
+}
+
+function extractFirstMaxNumber(line: string): number {
+  return extractFirstMinMaxNumbers(line)?.max ?? 0;
+}
+
+function inferNaturalEquivalentRank(
+  statLine: string,
+  naturalTiers: ReadonlyArray<{ mod: CompactItemModEntry; rank: number }>,
+  isConcreteRoll = false,
+): number {
+  const numericTiers = naturalTiers
+    .map((nt) => ({ rank: nt.rank, bounds: extractFirstMinMaxNumbers(nt.mod.s[0] ?? '') }))
+    .filter((nt): nt is { rank: number; bounds: { min: number; max: number } } =>
+      nt.bounds !== undefined && nt.bounds.max > 0,
+    );
+  if (numericTiers.length === 0) return 1;
+  const val = extractFirstMinMaxNumbers(statLine)?.max ?? 0;
+  if (val > 0) {
+    for (const nt of numericTiers) {
+      if (isConcreteRoll ? val >= nt.bounds.min : val >= nt.bounds.max * 0.92) {
+        return nt.rank;
+      }
+    }
+  }
+  const worstRank = naturalTiers[naturalTiers.length - 1]?.rank ?? 1;
+  return Math.min(98, worstRank + 1);
 }
 
 // Keep exclusive (non-P/S) mod inference aligned with workbench replacement rules.
@@ -1208,7 +1239,6 @@ function analyzeGoalPool(
     const naturalFamilyWeight = {} as Record<CutoffLevel, number>;
     const naturalTiers: AnalyzedTargetMeta['naturalTiers'] = {} as AnalyzedTargetMeta['naturalTiers'];
     let minAcceptedLevel = goal.itemLevel;
-    let bestAcceptedNumeric = 0;
     let upgradingMarkId: string | undefined;
     const modTagCounts = new Map<string, number>();
 
@@ -1260,9 +1290,6 @@ function analyzeGoalPool(
             accW += tier.effectiveWeight;
             if (lv === 0) {
               minAcceptedLevel = Math.min(minAcceptedLevel, tier.mod.lv);
-              if (bestAcceptedNumeric === 0) {
-                bestAcceptedNumeric = extractFirstMaxNumber(tier.mod.s[0] ?? '');
-              }
               for (const tg of tier.mod.tags ?? []) {
                 modTagCounts.set(tg, (modTagCounts.get(tg) ?? 0) + 1);
               }
@@ -1369,9 +1396,8 @@ function analyzeGoalPool(
         grantedTierRank = essenceRankByModId.get(resolved.mod.id) ?? 1;
       } else if (mappedRank !== undefined) {
         grantedTierRank = mappedRank;
-      } else if (bestAcceptedNumeric > 0) {
-        const essVal = extractFirstMaxNumber(resolved.mod.s[0] ?? '');
-        grantedTierRank = essVal >= bestAcceptedNumeric * 0.92 ? t.maxTierRank : t.maxTierRank + 2;
+      } else if (naturalTiers[0].length > 0) {
+        grantedTierRank = inferNaturalEquivalentRank(resolved.mod.s[0] ?? '', naturalTiers[0]);
       } else {
         grantedTierRank = 1;
       }
@@ -5199,8 +5225,19 @@ function doesAffixMatchTarget(
     }
     // An Essence-exclusive ID can be Essence T1 yet fall short of a natural T1 goal.
     const matchesMod = (opt: AnalyzedEssenceOption) => opt.satisfiesGoal && opt.modId === aff.modId;
-    return tm.upgradeEssences.some(matchesMod) ||
-      ((!essenceGoal || !!aff.isCrafted) && tm.swapEssences.some(matchesMod));
+    if (
+      tm.upgradeEssences.some(matchesMod) ||
+      ((!essenceGoal || !!aff.isCrafted) && tm.swapEssences.some(matchesMod))
+    ) {
+      return true;
+    }
+    if (!essenceGoal && (tm.upgradingMarkId || tm.target.groups)) {
+      const groupTiers = tm.naturalTiers[0].filter((tier) => tier.mod.g === aff.group);
+      if (groupTiers.length > 0) {
+        return inferNaturalEquivalentRank(aff.enLines[0] ?? '', groupTiers, true) <= target.maxTierRank;
+      }
+    }
+    return false;
   }
   return (aff.tierRank || 1) <= target.maxTierRank;
 }
