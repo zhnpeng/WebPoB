@@ -353,7 +353,10 @@ describe('PoE 2 1.0 crafting data contracts', () => {
   it('retains empirical slot weights and complete trilingual crafting catalogs', () => {
     const meta = readData<CraftMetaPayload>('poe2-craft-meta.json');
     expect(meta.patchTarget).toBe('1.0.1');
-    expect(Object.keys(meta.modWeights ?? {})).toHaveLength(1379);
+    expect(Object.keys(meta.modWeights ?? {})).toHaveLength(1322);
+    expect(Object.keys(meta.inferredModWeights ?? {})).toHaveLength(57);
+    expect(meta.nonChanceableUniques?.length).toBeGreaterThanOrEqual(50);
+    expect(meta.nonChanceableUniques).toContain('Against the Darkness');
     expect(meta.modWeights?.AddedColdDamage1).toBe(500);
     expect(Object.values(meta.modWeights ?? {}).some(weight => typeof weight === 'object')).toBe(true);
     expect(Object.keys(meta.familyWeights)).toHaveLength(62);

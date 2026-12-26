@@ -6,7 +6,7 @@ import {
   type CompactEssenceEntry, type CompactItemModEntry,
 } from '@webpob/data';
 import {
-  POE1_CURRENCY_DEFS, POE1_ELDRITCH_CURRENCY_DEFS, POE1_FOSSIL_DEFS, POE1_HARVEST_TAGS, POE1_INFLUENCE_LABELS,
+  POE1_CONQUEROR_EXALT_DEFS, POE1_CURRENCY_DEFS, POE1_ELDRITCH_CURRENCY_DEFS, POE1_FOSSIL_DEFS, POE1_HARVEST_TAGS, POE1_INFLUENCE_LABELS,
   applyPoe1CraftAction, buildPoe1CraftDataContext, computePoe1PoolProbabilities, createBlankPoe1CraftingItem,
   exportPoe1CraftingItemToCore, importCoreItemToPoe1Crafting, listPoe1BenchCrafts, stripPoe2Markup, validatePoe1CraftAction,
   type Poe1CraftActionPayload as Action, type Poe1CraftAffix, type Poe1CraftDataContext as Context,
@@ -133,8 +133,21 @@ export function poe1BuildPreviewItem(build: Build, state: CraftItem, slot: Slot)
   return normalizeActiveBuildSets(addItemToBuild(build, exportedItem(build, state, slot), slot));
 }
 
-function imported(ctx: Context, item: Item, preferred: Slot) {
-  if (item.rarity === 'UNIQUE' || !Object.hasOwn(ctx.bases, item.baseName)) return null;
+const POE2_ONLY_PASTE_MARKER = /(?:^\s*(?:Charm Slots|Spirit|精魂|咒符栏位?|护符栏位?|Rune|符文|Soul Core|魂核)\s*[:：]|^\s*(?:Item Class|物品类别)\s*[:：]\s*(?:Crossbows|Quarterstaves|Spears|Flails|Foci|Charms|Soul Cores|Waystones|弩|战杖|长矛|链枷|法器|护符|魂核)|^\s*(?:Sanctified|Twice Corrupted|已圣化|双重腐化|双倍腐化)\s*$|\{(?:desecrated|bloodforged|forgemark:|forgemarkside:|mutated)\})/im;
+const POE2_ONLY_MOD_MARKER = /(?:\bto (?:maximum )?Spirit\b|\b(?:increased|reduced) Spirit\b|\bCharm (?:Slots?|Charges?|Effect|Duration)\b|\bRunic Ward\b|\bHeavy Stun\b|\bPresence Area of Effect\b|\bGlory\b|精魂|护符栏|符文结界|重度晕眩)/i;
+
+export function hasPoe2CrossGameMarker(item: Item, rawText?: string): boolean {
+  const source = rawText ?? item.rawText ?? '';
+  if (source && POE2_ONLY_PASTE_MARKER.test(source)) return true;
+  if (item.spiritBase !== undefined || item.charmSlots !== undefined || item.sanctified || item.doubleCorrupted || item.runes?.length) return true;
+  const allLines = [...item.implicits, ...item.explicits, ...(item.modLines?.map(m => m.line) ?? [])];
+  if (allLines.some(line => POE2_ONLY_MOD_MARKER.test(line))) return true;
+  if (item.modLines?.some(m => m.desecrated || m.bloodforged || m.mutated || m.forgemarkId)) return true;
+  return false;
+}
+
+function imported(ctx: Context, item: Item, preferred: Slot, rawText?: string) {
+  if (item.rarity === 'UNIQUE' || !Object.hasOwn(ctx.bases, item.baseName) || hasPoe2CrossGameMarker(item, rawText)) return null;
   const state = importCoreItemToPoe1Crafting(structuredClone(item), ctx);
   const slot = [preferred, ...slots].find(s => poe1SlotMatchesItemClass(s, state.itemClass));
   return slot ? { targetSlot: slot, craftState: { ...state, slotType: slot } } : null;
@@ -216,7 +229,10 @@ function CurrencyGrid({ session, eldritch = false }: { session: Session; eldritc
   const { locale } = session;
   const currencies = eldritch
     ? POE1_ELDRITCH_CURRENCY_DEFS.map(def => ({ def, action: { kind: 'eldritch_currency', id: def.id } as const }))
-    : POE1_CURRENCY_DEFS.map(def => ({ def, action: { kind: 'currency', id: def.id } as const }));
+    : [
+        ...POE1_CURRENCY_DEFS.map(def => ({ def, action: { kind: 'currency', id: def.id } as const })),
+        ...POE1_CONQUEROR_EXALT_DEFS.map(def => ({ def, action: { kind: 'conqueror_exalt', influence: def.influence } as const })),
+      ];
   return <div className="grid min-w-0 grid-cols-2 gap-1.5">
     {currencies.map(({ def, action }) =>
       <CraftButton key={def.id} session={session} action={action}
@@ -575,9 +591,12 @@ function BaseControls({ session, slot, change }: {
           onBlur={updateLevel} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
       </label>
       <div className="col-span-2 flex flex-wrap gap-1 md:col-span-1">
-        {(['NORMAL', 'MAGIC', 'RARE'] as const).map(rarity => <button key={rarity} className={normal}
-          title={uiText(locale, '重置为空白基底', 'Reset to blank base', '重設為空白基底')}
-          onClick={() => blank(state.baseName, slot, rarity)}>{rarity === 'NORMAL' ? uiText(locale, '白装', 'White', '白裝') : uiText(locale, ...rarityLabels[rarity])}</button>)}
+        {(['NORMAL', 'MAGIC', 'RARE'] as const).map(rarity => {
+          const disabled = rarity === 'RARE' && (state.itemClass === 'Flask' || state.itemClass === 'Tincture');
+          return <button key={rarity} className={normal} disabled={disabled}
+            title={uiText(locale, '重置为空白基底', 'Reset to blank base', '重設為空白基底')}
+            onClick={() => blank(state.baseName, slot, rarity)}>{rarity === 'NORMAL' ? uiText(locale, '白装', 'White', '白裝') : uiText(locale, ...rarityLabels[rarity])}</button>;
+        })}
       </div>
     </div>
     <div className="flex flex-wrap items-center gap-1">
@@ -693,7 +712,7 @@ function Checkpoints({ locale, snapshot, current, restore }: {
 
 function materialName(key: string, locale: Locale, ctx: Context) {
   const id = key.split(':').at(-1)!;
-  const def = [...POE1_CURRENCY_DEFS, ...POE1_ELDRITCH_CURRENCY_DEFS, ...POE1_FOSSIL_DEFS].find(d => d.id === id || d.en === key);
+  const def = [...POE1_CURRENCY_DEFS, ...POE1_CONQUEROR_EXALT_DEFS, ...POE1_ELDRITCH_CURRENCY_DEFS, ...POE1_FOSSIL_DEFS].find(d => d.id === id || d.en === key);
   if (def) return pick(locale, def);
   const essence = ctx.essenceById.get(id);
   if (essence) return essenceLabel(locale, essence);
@@ -761,9 +780,9 @@ export function Poe1Workbench({ locale, ctx, initial }: { locale: Locale; ctx: C
     change(outcome.nextState, slot, [outcome.logZh, outcome.logEn, outcome.logZhTw], outcome.consumedMaterials);
   }
   const session = { locale, ctx, state, run };
-  function loadItem(item: Item | null, preferred = slot) {
+  function loadItem(item: Item | null, preferred = slot, rawText?: string) {
     try {
-      const next = item && imported(ctx, item, preferred);
+      const next = item && imported(ctx, item, preferred, rawText);
       if (!next) return false;
       change(next.craftState, next.targetSlot, ['导入装备', 'Import item', '匯入裝備']);
       setPane('item');
@@ -849,7 +868,7 @@ export function Poe1Workbench({ locale, ctx, initial }: { locale: Locale; ctx: C
         <button className={normal} onClick={() => dialog.current?.close()}>{uiText(locale, '取消', 'Cancel', '取消')}</button>
         <button className={accent} onClick={() => {
           try {
-            if (loadItem(parseItemText(paste, undefined, 'poe1', { preserveCraftTags: true }))) {
+            if (loadItem(parseItemText(paste, undefined, 'poe1', { preserveCraftTags: true }), slot, paste)) {
               setPaste('');
               dialog.current?.close();
               return;

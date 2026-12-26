@@ -7,7 +7,7 @@ import {
 import { localizeStatLine } from '@webpob/i18n';
 import { applyRollsToTemplateLines, makeAffixUid } from '../rolls.js';
 import type { CraftRng, MotherAffixGroup, PoolProbabilityReport } from '../types.js';
-import { POE1_CURRENCY_DEFS, POE1_ELDRITCH_CURRENCY_DEFS, POE1_FOSSIL_DEFS } from './constants.js';
+import { POE1_CONQUEROR_EXALT_DEFS, POE1_CURRENCY_DEFS, POE1_ELDRITCH_CURRENCY_DEFS, POE1_FOSSIL_DEFS } from './constants.js';
 import type {
   Poe1BlankItemOptions, Poe1CraftActionPayload as Action, Poe1CraftAffix as Affix,
   Poe1CraftDataContext as Context, Poe1CraftExecutionResult, Poe1CraftingItemState as State,
@@ -22,7 +22,8 @@ const factions: Record<Influence, string> = {
 const fossils = new Map(POE1_FOSSIL_DEFS.map(f => [f.id, f]));
 const all = (s: State) => [...s.prefixes, ...s.suffixes];
 const sideMods = (s: State, side: Side) => side === 'P' ? s.prefixes : s.suffixes;
-const capacity = (s: State) => s.rarity === 'MAGIC' || ['Flask', 'Tincture'].includes(s.itemClass)
+const isMagicOnlyClass = (itemClass: string) => itemClass === 'Flask' || itemClass === 'Tincture';
+const capacity = (s: State) => s.rarity === 'MAGIC' || isMagicOnlyClass(s.itemClass)
   ? 1 : s.itemClass.includes('Jewel') ? 2 : 3;
 const hasSpace = (s: State, side: Side) => sideMods(s, side).length < capacity(s);
 const hasEldritch = (s: State) => !!(s.exarchImplicit || s.eaterImplicit);
@@ -97,10 +98,12 @@ export function createBlankPoe1CraftingItem(baseName: string, ctx: Context, opts
     Flask: 'Flask 1', Tincture: 'Flask 1',
   };
   const lines = base.implicit?.split('\n') ?? [];
+  const requestedRarity = opts.rarity ?? 'NORMAL';
+  const rarity = isMagicOnlyClass(itemClass) && requestedRarity === 'RARE' ? 'MAGIC' : requestedRarity;
   const s: State = {
     id: makeAffixUid('poe1_craft'), name: 'Crafted ' + baseName, baseName, itemClass, subType: base.subType,
     slotType: opts.slotType ?? slots[itemClass] ?? (base.weapon ? 'Weapon 1' : 'Any'),
-    itemLevel: opts.itemLevel ?? 86, rarity: opts.rarity ?? 'NORMAL', quality: 0,
+    itemLevel: opts.itemLevel ?? 86, rarity, quality: 0,
     influences: [], implicits: applyRollsToTemplateLines(lines, roll(lines, () => 0.5)), prefixes: [], suffixes: [],
   };
   if (opts.influences?.length) {
@@ -112,8 +115,8 @@ export function createBlankPoe1CraftingItem(baseName: string, ctx: Context, opts
 }
 
 // Keep the canonical stat lines clean for calc. Structured provenance carries
-// crafted/fractured/veiled flags. Core has no dedicated influence or tier fields.
-type BridgeItem = Item & { influences?: Influence[]; poe1CraftState?: State };
+// crafted/fractured/veiled/eldritch flags and item influences.
+type BridgeItem = Item & { poe1CraftState?: State };
 type ImportedState = State & { originalItem?: Item; originalOrder?: string[] };
 
 export function exportPoe1CraftingItemToCore(state: State): Item {
@@ -124,24 +127,67 @@ export function exportPoe1CraftingItemToCore(state: State): Item {
     ordered.sort((a, b) => (position.get(a.uid) ?? Infinity) - (position.get(b.uid) ?? Infinity));
   }
   const base = getBaseItemStats(state.baseName, 0, 'poe1');
-  const implicits = [
-    ...state.implicits, ...state.exarchImplicit?.enLines ?? [], ...state.eaterImplicit?.enLines ?? [],
-    ...state.corruptedImplicits ?? [],
+  const implicitModLines: ItemModLine[] = [
+    ...state.implicits.map((line) => ({ line, bucket: 'implicit' as const })),
+    ...(state.exarchImplicit
+      ? state.exarchImplicit.enLines.map((line) => ({
+          line,
+          bucket: 'implicit' as const,
+          eldritch: 'exarch' as const,
+          eldritchTier: state.exarchImplicit!.tier,
+          eldritchModId: state.exarchImplicit!.modId,
+        }))
+      : []),
+    ...(state.eaterImplicit
+      ? state.eaterImplicit.enLines.map((line) => ({
+          line,
+          bucket: 'implicit' as const,
+          eldritch: 'eater' as const,
+          eldritchTier: state.eaterImplicit!.tier,
+          eldritchModId: state.eaterImplicit!.modId,
+        }))
+      : []),
+    ...(state.corruptedImplicits ?? []).map((line) => ({ line, bucket: 'implicit' as const })),
   ];
+  const implicits = implicitModLines.map((m) => m.line);
   const explicitLines: ItemModLine[] = ordered.flatMap(a => a.enLines.map(line => ({
     line, bucket: 'explicit' as const, crafted: a.isCrafted, fractured: a.isFractured,
     veiled: a.isVeiled, modTags: a.modTags,
   })));
+  const cleanOriginal = original
+    ? {
+        ...original,
+        weaponStats: undefined,
+        armourStats: undefined,
+        rawText: undefined,
+        localStatsPrecomputed: false,
+      }
+    : undefined;
   const item: BridgeItem = {
-    ...original, id: state.id, name: state.name, baseName: state.baseName, rarity: state.rarity,
-    slotType: state.slotType, itemLevel: state.itemLevel, quality: state.quality,
-    weaponStats: original?.weaponStats ?? base?.weapon, armourStats: original?.armourStats ?? base?.armour,
-    implicits, explicits: explicitLines.map(l => l.line), corrupted: state.corrupted,
+    ...cleanOriginal,
+    id: state.id,
+    name: state.name,
+    baseName: state.baseName,
+    rarity: state.rarity,
+    slotType: state.slotType,
+    itemLevel: state.itemLevel,
+    quality: state.quality,
+    // Always invalidate precomputed panel stats on crafted items so `@webpob/calc`
+    // and `formatItemToPobText` recompute live local ES/Armour/Evasion/Weapon DPS.
+    weaponStats: base?.weapon,
+    armourStats: base?.armour,
+    localStatsPrecomputed: false,
+    rawText: undefined,
+    implicits,
+    explicits: explicitLines.map(l => l.line),
+    corrupted: state.corrupted,
     modLines: [
       ...original?.modLines?.filter(l => l.bucket !== 'explicit' && l.bucket !== 'implicit') ?? [],
-      ...implicits.map(line => ({ line, bucket: 'implicit' as const })), ...explicitLines,
+      ...implicitModLines,
+      ...explicitLines,
     ],
-    influences: [...state.influences], poe1CraftState: structuredClone(state),
+    ...(state.influences.length ? { influences: [...state.influences] } : { influences: undefined }),
+    poe1CraftState: structuredClone(state),
   };
   return item;
 }
@@ -184,25 +230,69 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
       return restored;
     }
   }
+  const recoveredInfluences: Influence[] = [];
+  const validInf = (value: string): value is Influence => Object.hasOwn(factions, value);
+  for (const inf of influences ?? []) {
+    const lower = inf.toLowerCase();
+    if (validInf(lower) && !recoveredInfluences.includes(lower)) recoveredInfluences.push(lower);
+  }
+  if (!recoveredInfluences.length && item.rawText) {
+    const headerToInf: ReadonlyArray<[RegExp, Influence]> = [
+      [/^\s*Shaper Item\s*$/im, 'shaper'],
+      [/^\s*Elder Item\s*$/im, 'elder'],
+      [/^\s*Crusader Item\s*$/im, 'crusader'],
+      [/^\s*Hunter Item\s*$/im, 'hunter'],
+      [/^\s*Redeemer Item\s*$/im, 'redeemer'],
+      [/^\s*Warlord Item\s*$/im, 'warlord'],
+    ];
+    for (const [re, inf] of headerToInf) {
+      if (re.test(item.rawText) && !recoveredInfluences.includes(inf)) recoveredInfluences.push(inf);
+    }
+  }
   const s: ImportedState = createBlankPoe1CraftingItem(item.baseName, ctx, {
-    itemLevel: item.itemLevel, slotType: item.slotType, influences,
+    itemLevel: item.itemLevel, slotType: item.slotType, influences: recoveredInfluences,
     rarity: item.rarity === 'MAGIC' || item.rarity === 'NORMAL' ? item.rarity : 'RARE',
   });
   Object.assign(s, { originalItem: original, id: item.id, name: item.name, quality: item.quality, corrupted: item.corrupted });
   const strip = (l: string) => l.replace(/^(?:\{[^}]+\}\s*)+/, '');
   s.implicits = [];
   const tags = activeTags(s, ctx);
-  // Vanilla item imports have no snapshot. Recover Eldritch polarity from
-  // annotated lines or uniquely matching slot-eligible templates.
+  const implicitModLines = item.modLines?.filter((l) => l.bucket === 'implicit');
+  // Recover Eldritch polarity, exact ModId and tier from structured modLines,
+  // annotated PoB tags (`{exarch}`, `{eater}`, `{eldritch_tier:N}`, `{eldritch_mod:ID}`),
+  // or slot-eligible templates.
   for (let i = 0; i < item.implicits.length;) {
     const raw = item.implicits[i]!;
-    const kind = raw.includes('{exarch}') ? 'exarch' : raw.includes('{eater}') ? 'eater' : undefined;
+    const cleanLine = strip(raw);
+    const metaLine = implicitModLines?.[i]?.line === cleanLine ? implicitModLines[i] : undefined;
+    const kind = metaLine?.eldritch ?? (raw.includes('{exarch}') ? 'exarch' : raw.includes('{eater}') ? 'eater' : undefined);
+    const hintedTier = metaLine?.eldritchTier ?? Number(raw.match(/\{eldritch_tier:([1-6])\}/i)?.[1] ?? 0);
+    const hintedModId = metaLine?.eldritchModId ?? raw.match(/\{eldritch_mod:([^}\s]+)\}/i)?.[1];
     const remaining = item.implicits.slice(i).map(strip);
-    const match = !s.influences.length && ctx.mods.find(m => {
-      if (m.p !== 'eldritch_eater' && m.p !== 'eldritch_exarch') return false;
-      if (kind && m.p !== 'eldritch_' + kind) return false;
-      return eldritchTier(m) && evaluateModSpawnTag(m, tags).canSpawn && matchRolls(remaining, m);
-    });
+    let match: Mod | undefined;
+    if (!s.influences.length && hintedModId) {
+      const exact = ctx.modById.get(hintedModId);
+      if (
+        exact &&
+        (exact.p === 'eldritch_eater' || exact.p === 'eldritch_exarch') &&
+        (!kind || exact.p === 'eldritch_' + kind) &&
+        eldritchTier(exact) &&
+        matchRolls(remaining, exact)
+      ) {
+        match = exact;
+      }
+    }
+    if (!match && !s.influences.length) {
+      const poolMatches = ctx.mods.filter((m) => {
+        if (m.p !== 'eldritch_eater' && m.p !== 'eldritch_exarch') return false;
+        if (kind && m.p !== 'eldritch_' + kind) return false;
+        const tier = eldritchTier(m);
+        if (!tier) return false;
+        if (hintedTier && tier !== hintedTier) return false;
+        return evaluateModSpawnTag(m, tags).canSpawn && Boolean(matchRolls(remaining, m));
+      });
+      match = poolMatches[0];
+    }
     if (match) {
       const polarity = match.p === 'eldritch_exarch' ? 'exarch' : 'eater';
       const field = polarity === 'exarch' ? 'exarchImplicit' : 'eaterImplicit';
@@ -215,7 +305,7 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
         continue;
       }
     }
-    s.implicits.push(strip(raw));
+    s.implicits.push(cleanLine);
     i++;
   }
   s.originalOrder = [];
@@ -358,9 +448,16 @@ export function computePoe1PoolProbabilities(s: State, ctx: Context, opts: Query
   };
 }
 
+const UNSUPPORTED_BENCH_GROUPS = new Set([
+  'ItemGenerationCannotChangePrefixesCount',
+  'ItemGenerationCannotChangeSuffixesCount',
+]);
+
 export function listPoe1BenchCrafts(s: State, ctx: Context): Mod[] {
-  if (s.corrupted || s.pendingVeiled || all(s).filter(a => a.isCrafted).length >= (metamods(s).multi ? 3 : 1)) return [];
-  return candidates(s, ctx, { pool: 'crafted', respectMetamods: false }).map(c => c.mod);
+  if (s.corrupted || s.pendingVeiled || isMagicOnlyClass(s.itemClass) || all(s).filter(a => a.isCrafted).length >= (metamods(s).multi ? 3 : 1)) return [];
+  return candidates(s, ctx, { pool: 'crafted', respectMetamods: false })
+    .map(c => c.mod)
+    .filter(m => !UNSUPPORTED_BENCH_GROUPS.has(m.g));
 }
 
 function essenceMod(s: State, id: string, ctx: Context) {
@@ -405,6 +502,7 @@ const influenceError = invalid('influences', 'Incompatible influences or fractur
 
 export function validatePoe1CraftAction(s: State, action: Action, ctx: Context): Validation {
   const mods = all(s), magic = s.rarity === 'MAGIC', rare = s.rarity === 'RARE';
+  const magicOnly = isMagicOnlyClass(s.itemClass);
   const fractured = mods.some(a => a.isFractured);
   if (s.pendingVeiled && action.kind !== 'pick_veiled') {
     return invalid('pending', 'Choose a veiled modifier first.', '请先选择隐匿词缀。', '請先選擇隱匿詞綴。');
@@ -420,8 +518,22 @@ export function validatePoe1CraftAction(s: State, action: Action, ctx: Context):
     case 'sandbox_toggle_fracture':
     case 'sandbox_remove_mod': return mods.some(a => a.uid === action.uid) ? valid : noMods;
     case 'pick_veiled': return s.pendingVeiled?.choices[action.choiceIndex] ? valid : noMods;
+    case 'conqueror_exalt': {
+      if (magicOnly || !rare) return rarityError;
+      if (s.influences.length || hasEldritch(s) || fractured || !influenceSlot(s, ctx)) return influenceError;
+      const preview = { ...s, influences: [action.influence] };
+      const tag = influenceSlot(s, ctx)! + '_' + factions[action.influence];
+      const pool = candidates(preview, ctx, { pool: 'influence' }).filter(c => c.mod.wk?.some(([k, w]) => w > 0 && k === tag));
+      return pool.length ? valid : noMods;
+    }
     case 'set_influences': {
       const inf = action.influences;
+      if (mods.some(a => a.isInfluence && !inf.includes(a.isInfluence))) {
+        return invalid('influence_mod_present',
+          'Remove influenced modifiers before clearing their influence.',
+          '请先移除对应势力词缀，再取消该势力。',
+          '請先移除對應勢力詞綴，再取消該勢力。');
+      }
       return !inf.length || (inf.length <= 2 && new Set(inf).size === inf.length &&
         inf.every(i => Object.hasOwn(factions, i)) && influenceSlot(s, ctx) && !hasEldritch(s) && !fractured)
         ? valid : influenceError;
@@ -429,12 +541,21 @@ export function validatePoe1CraftAction(s: State, action: Action, ctx: Context):
     case 'bench_craft': return listPoe1BenchCrafts(s, ctx).some(m => m.id === action.modId) ? valid : noMods;
     case 'remove_crafted': return mods.some(a => a.isCrafted && !a.isFractured) ? valid : noRemoval;
     case 'essence': {
-      if (magic) return rarityError;
+      if (magicOnly || magic) return rarityError;
+      const essence = ctx.essenceById.get(action.id);
+      // PoE 1 tiers 1–4 (Whispering/Muttering/Weeping/Wailing) only upgrade Normal items to Rare;
+      // Screaming (5), Shrieking (6), Deafening (7), and Corrupted (8) can also reforge Rare items.
+      if (rare && (!essence || essence.lv <= 4)) {
+        return invalid('essence_tier',
+          'Only Screaming, Shrieking, Deafening, or Corrupted Essences can reforge Rare items.',
+          '仅咆哮、尖啸、破空及腐化精华可重铸稀有物品，低阶精华只能作用于普通物品。',
+          '僅咆哮、尖嘯、破空及汙染精髓可重鑄稀有物品，低階精髓只能作用於普通物品。');
+      }
       const m = essenceMod(s, action.id, ctx);
       return m && !mods.some(a => a.isFractured && a.group === m.g) ? valid : noMods;
     }
     case 'fossil': {
-      if (magic) return rarityError;
+      if (magicOnly || magic) return rarityError;
       const ids = action.fossilIds;
       if (!ids.length || ids.length > 4 || new Set(ids).size !== ids.length || !ids.every(id => fossils.has(id))) {
         return invalid('fossils', 'Select 1–4 distinct fossils.', '请选择 1–4 种不同的化石。', '請選擇 1–4 種不同的化石。');
@@ -442,13 +563,14 @@ export function validatePoe1CraftAction(s: State, action: Action, ctx: Context):
       return candidates(without(s, mods.filter(a => !a.isFractured)), ctx, { fossilIds: ids }).length ? valid : noMods;
     }
     case 'harvest': {
-      if (!rare) return rarityError;
+      if (magicOnly || !rare) return rarityError;
       const augment = action.mode === 'augment';
+      if (augment && s.influences.length) return influenceError;
       if (augment && !removable(s).length) return noRemoval;
       return candidates(augment ? s : without(s, removable(s)), ctx, { requiredTag: action.tag }).length ? valid : noMods;
     }
     case 'eldritch_implicit':
-      if (s.influences.length || !['Helmet', 'Body Armour', 'Gloves', 'Boots'].includes(s.itemClass)) return influenceError;
+      if (s.influences.length || mods.some(a => a.isInfluence) || !['Helmet', 'Body Armour', 'Gloves', 'Boots'].includes(s.itemClass)) return influenceError;
       return implicitOptions(s, ctx, action.kindType, action.tier).length ? valid : noMods;
     case 'eldritch_currency': {
       if (action.id === 'orb_of_conflict') {
@@ -465,19 +587,25 @@ export function validatePoe1CraftAction(s: State, action: Action, ctx: Context):
     }
     case 'currency': {
       switch (action.id) {
-        case 'transmute': case 'alchemy': return !magic && !rare ? valid : rarityError;
+        case 'transmute': return !magic && !rare ? valid : rarityError;
+        case 'alchemy': return !magicOnly && !magic && !rare ? valid : rarityError;
         case 'augment': return magic && mods.length === 1 ? (candidates(s, ctx).length ? valid : noMods) : rarityError;
         case 'alteration': return magic ? valid : rarityError;
-        case 'regal': return magic ? (candidates({ ...s, rarity: 'RARE' }, ctx).length ? valid : noMods) : rarityError;
-        case 'chaos': return rare ? valid : rarityError;
-        case 'exalt': return !rare ? rarityError : candidates(s, ctx).length ? valid : noMods;
+        case 'regal': return !magicOnly && magic ? (candidates({ ...s, rarity: 'RARE' }, ctx).length ? valid : noMods) : rarityError;
+        case 'chaos': return !magicOnly && rare ? valid : rarityError;
+        case 'exalt': return magicOnly || !rare ? rarityError : candidates(s, ctx).length ? valid : noMods;
         case 'annul': return removable(s, true).length ? valid : noRemoval;
         case 'divine': return removable(s).some(a => a.rolls.length) ? valid : noMods;
         case 'scour': return magic || rare ? valid : rarityError;
         case 'blessed': return s.implicits.length || hasEldritch(s) ? valid : noMods;
-        case 'fracture': return !rare ? rarityError : fractured || s.influences.length ? influenceError :
+        case 'fracture': return magicOnly || !rare ? rarityError : fractured || s.influences.length ? influenceError :
           mods.length >= 4 ? valid : invalid('four', 'Requires at least four modifiers.', '至少需要四条词缀。', '至少需要四條詞綴。');
-        case 'veiled_orb': return !rare ? rarityError : canUnveilAfter(s, ctx).length ? valid : noMods;
+        case 'veiled_orb':
+          if (magicOnly || !rare) return rarityError;
+          if (mods.some(a => a.isVeiled)) {
+            return invalid('already_veiled', 'Item already has a veiled modifier.', '物品已包含隐匿词缀。', '物品已包含隱匿詞綴。');
+          }
+          return canUnveilAfter(s, ctx).length ? valid : noMods;
         case 'vaal': return valid;
       }
     }
@@ -513,7 +641,7 @@ export function applyPoe1CraftAction(
   const add = (a: Affix) => {
     sideMods(s, a.side).push(a);
     if (s.rarity === 'NORMAL') s.rarity = 'MAGIC';
-    if (s.prefixes.length > 1 || s.suffixes.length > 1) s.rarity = 'RARE';
+    if (!isMagicOnlyClass(s.itemClass) && (s.prefixes.length > 1 || s.suffixes.length > 1)) s.rarity = 'RARE';
   };
   function rollOne(opts: Filter = {}) {
     const options = candidates(s, ctx, opts);
@@ -535,6 +663,17 @@ export function applyPoe1CraftAction(
   }
   switch (action.kind) {
     case 'set_influences': s.influences = [...action.influences]; break;
+    case 'conqueror_exalt': {
+      s.influences = [action.influence];
+      const tag = influenceSlot(s, ctx)! + '_' + factions[action.influence];
+      const options = candidates(s, ctx, { pool: 'influence' }).filter(c => c.mod.wk?.some(([k, w]) => w > 0 && k === tag));
+      const mod = draw(options, rng);
+      if (!mod) return failure(noMods);
+      const rank = 1 + options.filter(c => c.mod.g === mod.g && c.mod.t === mod.t && c.mod.lv > mod.lv).length;
+      add({ ...affix(s, mod, rng, rank), isInfluence: action.influence });
+      consumedMaterials[action.influence + '_exalt'] = 1;
+      break;
+    }
     case 'sandbox_add_mod': add(affix(s, ctx.modById.get(action.modId)!, rng, action.tierRank)); break;
     case 'sandbox_remove_mod': s = without(s, all(s).filter(a => a.uid === action.uid)); break;
     case 'sandbox_toggle_fracture': {
@@ -677,8 +816,15 @@ export function applyPoe1CraftAction(
               s.corruptedImplicits = render(mod, roll(mod.s, rng)).enLines;
             }
           } else if (outcome === 2) {
-            reset(true);
-            if (!fill()) return failure(noMods);
+            if (isMagicOnlyClass(s.itemClass)) {
+              s = without(s, all(s).filter(a => !a.isFractured));
+              s.rarity = 'MAGIC';
+              const target = 1 + Math.floor(rng() * 2);
+              while (all(s).length < target) if (!rollOne()) return failure(noMods);
+            } else {
+              reset(true);
+              if (!fill()) return failure(noMods);
+            }
           } else if (outcome === 3) s.quality += 1;
           s.corrupted = true;
           break;
@@ -690,7 +836,9 @@ export function applyPoe1CraftAction(
   }
   const label = action.kind === 'currency' || action.kind === 'eldritch_currency'
     ? [...POE1_CURRENCY_DEFS, ...POE1_ELDRITCH_CURRENCY_DEFS].find(c => c.id === action.id)
-    : action.kind === 'essence' ? ctx.essenceById.get(action.id) : undefined;
+    : action.kind === 'conqueror_exalt'
+      ? POE1_CONQUEROR_EXALT_DEFS.find(c => c.influence === action.influence)
+      : action.kind === 'essence' ? ctx.essenceById.get(action.id) : undefined;
   const before = all(state), after = all(s);
   return {
     ok: true, nextState: s, validation, consumedMaterials,

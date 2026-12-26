@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { registerBaseItems, registerCraftMeta, registerItemMods, type CompactItemModEntry } from '@webpob/data';
+import { registerBaseItems, registerCraftMeta, registerItemMods, registerUniques, type CompactItemModEntry } from '@webpob/data';
 import {
   adviseLiveNextStep, applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
   createUniqueCraftingItem, DEFAULT_CRAFT_PRICES, executeHinekoraOutcome, executeRecombine, instantiateRolledMod,
@@ -20,6 +20,7 @@ beforeAll(() => {
   registerBaseItems(read('bases'));
   registerCraftMeta(read('craft-meta'));
   registerItemMods(read('item-mods'));
+  registerUniques(read('uniques'));
   ctx = buildCraftDataContext()!;
 });
 function tiny(mods: CompactItemModEntry[]): CraftDataContext {
@@ -57,12 +58,13 @@ describe('1.0.1 spawn data', () => {
       expect(entry.p).toBe('item');
       expect(entry.wk?.some(([, value]) => value > 0), id).toBe(true);
       expect(ctx.meta.modWeights![source]).toBeGreaterThan(0);
-      expect(ctx.meta.modWeights![id], id).toEqual(ctx.meta.modWeights![source]);
-      expect(resolveCalibratedWeight(entry, 1, ctx).confidence).toBe('recomb_verified');
+      expect(ctx.meta.modWeights![id], id).toBeUndefined();
+      expect(ctx.meta.inferredModWeights![id], id).toEqual(ctx.meta.modWeights![source]);
+      expect(resolveCalibratedWeight(entry, 1, ctx).confidence).toBe('trade_estimated');
     }
     for (const tag of ['destruction', 'trap', 'cannon', 'genesis_tree_minion']) {
       const fresh = ctx.mods.filter(m => m.p === 'item' && m.w[tag] && !ctx.meta.modWeights![m.id] &&
-        Object.keys(m.w).length === 1);
+        !ctx.meta.inferredModWeights?.[m.id] && Object.keys(m.w).length === 1);
       expect(fresh.length, tag).toBeGreaterThan(0);
       for (const m of fresh) expect(resolveCalibratedWeight(m, 1, ctx).confidence, m.id).toBe('unverified_1_0');
     }
@@ -312,5 +314,47 @@ describe('Wave 3 policy choices', () => {
     expect(keys.length).toBeLessThan(200);
     expect(keys).not.toContain('R:0:3:3:0');
     expect(report.computeTimeMs).toBeLessThan(500);
+  });
+
+  it('matches Recombinator DP and 10,000-trial Monte Carlo after merging donor victory transitions', () => {
+    const goal: CraftRouteGoal = {
+      baseName: 'Crimson Amulet', itemLevel: 82,
+      targets: [target('IncreasedLife', 'P'), target('FireResistance', 'S')],
+    };
+    const report = solveCraftingRoutes(goal, ctx, DEFAULT_CRAFT_PRICES);
+    const recomb = report.routes.find(r => r.strategyId === 'recombinator')!;
+    expect(recomb).toBeDefined();
+    const mc = simulateCraftRouteTrials(recomb, goal, DEFAULT_CRAFT_PRICES, ctx, { trials: 10_000, seed: 1, mode: 'compressed' });
+    expect(mc.completedTrials).toBe(10_000);
+    expect(Math.abs(mc.meanCostEx - recomb.expectedCostEx) / recomb.expectedCostEx).toBeLessThan(0.02);
+  });
+
+  it('rejects duplicate fixed target modifier families before solving', () => {
+    const dupGoal: CraftRouteGoal = {
+      baseName: 'Crimson Amulet', itemLevel: 82,
+      targets: [target('IncreasedLife', 'P'), target('IncreasedLife', 'P')],
+    };
+    const report = solveCraftingRoutes(dupGoal, ctx, DEFAULT_CRAFT_PRICES);
+    expect(report.feasible).toBe(false);
+    expect(report.routes).toEqual([]);
+    expect(report.infeasibleReasonEn).toContain('IncreasedLife');
+  });
+
+  it('blocks boss-only/jewel uniques on Orb of Chance and enforces non-jewel Recombinator desecration cap', () => {
+    const diamond = createBlankCraftingItem('Time-Lost Diamond', ctx, { itemLevel: 82, rarity: 'NORMAL' });
+    expect(validateCraftAction(diamond, currency('OrbofChance'), [], ctx).valid).toBe(false);
+
+    const ringA = rare('Gold Ring');
+    const ringB = rare('Gold Ring');
+    const desPool = computePoolProbabilities(ringA, ctx, { pool: 'desecrated' });
+    const desP = instantiateRolledMod(desPool.prefixGroups[0]!.tiers[0]!.mod, 'P', () => 0, { isDesecrated: true });
+    const desS = instantiateRolledMod(desPool.suffixGroups[0]!.tiers[0]!.mod, 'S', () => 0, { isDesecrated: true });
+    ringA.prefixes.push(desP);
+    ringB.suffixes.push(desS);
+    const preview = previewRecombine({
+      itemA: ringA, itemB: ringB, selectedAUids: [desP.uid], selectedBUids: [desS.uid],
+    }, ctx);
+    expect(preview.valid).toBe(false);
+    expect(preview.reasonEn).toContain('desecrated');
   });
 });

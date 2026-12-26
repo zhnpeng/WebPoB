@@ -623,6 +623,9 @@ export interface ItemModLine {
   corruptedRange?: number;
   forgemarkId?: string;
   forgemarkSide?: 'P' | 'S';
+  eldritch?: 'exarch' | 'eater';
+  eldritchTier?: number;
+  eldritchModId?: string;
 }
 
 export interface ItemGrantedSkillRef {
@@ -678,6 +681,8 @@ export interface Item {
   grantedSkills?: ItemGrantedSkillRef[];
   /** Optional raw source text (EN or ZH) preserved for tooltip/export. */
   rawText?: string;
+  /** Optional PoE 1 item influences (e.g. `['shaper', 'hunter']`). */
+  influences?: string[];
   /** Whether the item is Corrupted (or Twice Corrupted in PoE 2). */
   corrupted?: boolean;
   /** Whether the item is Twice Corrupted in PoE 2. */

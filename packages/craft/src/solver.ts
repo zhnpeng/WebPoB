@@ -972,6 +972,28 @@ function analyzeGoalPool(
       },
     };
   }
+  const seenFixedGroups = new Set<string>();
+  for (const t of goal.targets) {
+    if (!t.group) continue;
+    if (seenFixedGroups.has(t.group)) {
+      return {
+        refState,
+        maxPrefixes: caps.maxPrefixes,
+        maxSuffixes: caps.maxSuffixes,
+        targets: [],
+        sideStats: { P: {} as never, S: {} as never },
+        desecrateOptions: [],
+        feasible: false,
+        infeasibleReason: {
+          en: `Duplicate target modifier family (${t.group}) cannot appear twice on the same item.`,
+          zh: `目标包含重复词缀族（${t.group}），同一件装备无法同时拥有两条相同词缀族。`,
+          zhTw: `目標包含重複詞綴族（${t.group}），同一件裝備無法同時擁有兩條相同詞綴族。`,
+        },
+        globalInsights: [],
+      };
+    }
+    seenFixedGroups.add(t.group);
+  }
   const targets = expandGoalTargets(goal, breachPromotion);
   const pTargets = targets.filter((t) => t.side === 'P');
   const sTargets = targets.filter((t) => t.side === 'S');
@@ -4110,8 +4132,17 @@ function compressedSampler(
         keys.push(tr.key);
       }
       const restart = conditionalReset && tr.key.startsWith('N:');
-      row.set(to, { to, prob: tr.prob, actions: 1, resets: Number(restart || spec.kind === 'reset_base'),
-        cost: cost + (restart ? getMaterialPriceEx('__white_base__', prices, ctx) : 0) });
+      const edgeCost = cost + (restart ? getMaterialPriceEx('__white_base__', prices, ctx) : 0);
+      const edgeResets = Number(restart || spec.kind === 'reset_base');
+      const prev = row.get(to);
+      if (prev) {
+        const totalProb = prev.prob + tr.prob;
+        prev.cost = (prev.cost * prev.prob + edgeCost * tr.prob) / totalProb;
+        prev.resets = (prev.resets * prev.prob + edgeResets * tr.prob) / totalProb;
+        prev.prob = totalProb;
+      } else {
+        row.set(to, { to, prob: tr.prob, actions: 1, resets: edgeResets, cost: edgeCost });
+      }
     }
   }
   if (!observed && !Number.isFinite(cap)) foldLongCycles(rows, visits);
@@ -4428,7 +4459,7 @@ function recombinationStrategy(bundle: GoalAnalysisBundle, goal: CraftRouteGoal,
       const spec = act.spec;
       actions[map.get(old)!]!.push({ ...act, spec: { ...spec, labelEn: id + ' · ' + spec.labelEn,
         labelZh: id + ' · ' + spec.labelZh, labelZhTw: id + ' · ' + spec.labelZhTw },
-        transitions: act.transitions.map(tr => ({ ...tr, toIdx: destination(tr.toIdx) })) });
+        transitions: mergeTransitions(act.transitions.map(tr => ({ ...tr, toIdx: destination(tr.toIdx) }))) });
     }
   });
   return evaluatePolicy(states, new Map(states.map(st => [st.key, st])), actions, states[first]!, goalMask);

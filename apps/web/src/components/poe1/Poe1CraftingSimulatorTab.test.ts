@@ -8,7 +8,7 @@ import {
   type Poe1CraftAffix, type Poe1CraftDataContext, type Poe1CraftingItemState,
 } from '@webpob/craft';
 import {
-  clonePoe1Checkpoint, formatPoe1AffixLines, formatPoe1FossilTags, poe1BuildPreviewItem, poe1HistoryStep,
+  clonePoe1Checkpoint, formatPoe1AffixLines, formatPoe1FossilTags, hasPoe2CrossGameMarker, poe1BuildPreviewItem, poe1HistoryStep,
   poe1SlotMatchesItemClass, Poe1CraftingSimulatorTab, Poe1CraftTools, Poe1Workbench, startPoe1Workbench, type Poe1Snapshot,
 } from './Poe1CraftingSimulatorTab';
 
@@ -211,5 +211,35 @@ describe('PoE 1 localized workbench', () => {
     const visible = (html + tools).replace(/<[^>]+>/g, ' ');
     expect(visible).not.toMatch(/\[[^\]]+\||invalid_rarity|MaximumLife|Life1/);
     if (locale !== 'en') expect(visible).not.toMatch(/[A-Za-z]{4,}/);
+  });
+
+  it('rejects clear PoE 2 cross-game paste markers while accepting legitimate PoE 1 Eldritch Presence items', () => {
+    expect(hasPoe2CrossGameMarker({
+      id: 'poe2-ring', name: 'Spirit Band', baseName: 'Gold Ring', rarity: 'RARE', slotType: 'Ring 1',
+      quality: 0, implicits: [], explicits: ['+45 to Spirit'],
+    })).toBe(true);
+    expect(hasPoe2CrossGameMarker({
+      id: 'poe1-gloves', name: 'Eldritch Grasp', baseName: 'Titan Gauntlets', rarity: 'RARE', slotType: 'Gloves',
+      quality: 20, implicits: ['While a Unique Enemy is in your Presence, 12% increased Attack Speed'],
+      explicits: ['+80 to maximum Life'],
+    })).toBe(false);
+  });
+
+  it('localizes Accumulator Wand and all shipped PoE 1 base implicits cleanly without untranslated fallbacks', async () => {
+    const fs = await import('node:fs');
+    const bases = JSON.parse(fs.readFileSync(
+      new URL('../../../public/data/poe1-bases.json', import.meta.url), 'utf8',
+    )).bases as Record<string, { i?: string }>;
+    const wandLines = formatPoe1AffixLines({ enLines: [bases['Accumulator Wand']!.i!], zhLines: [], zhTwLines: [] }, 'zh-CN');
+    expect(wandLines[0]).toContain('耐力');
+    expect(wandLines[0]).not.toContain('未翻译词缀');
+    for (const [name, base] of Object.entries(bases)) {
+      if (!base.i) continue;
+      const lines = base.i.split('\n').map(l => l.replace(/\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g, (_, a) => a));
+      for (const locale of ['zh-CN', 'zh-TW'] as const) {
+        const localized = formatPoe1AffixLines({ enLines: lines, zhLines: [], zhTwLines: [] }, locale);
+        expect(localized.join(' '), `${name} (${locale})`).not.toMatch(/未翻译词缀|未翻譯詞綴/);
+      }
+    }
   });
 });

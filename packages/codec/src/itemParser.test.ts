@@ -1039,4 +1039,39 @@ describe('Round 3 Codec Full-Chain XML, Tag Provenance & Catalyst Round-Trip Mat
     expect(pass2.implicits).toEqual(['+15 to all Attributes']);
     expect(pass2.explicits[0]).toBe('+108 to all Attributes');
   });
+
+  it('round-trips PoE 1 structured influences and Eldritch implicit polarity/tier/modId through PoB text', () => {
+    const crafted: Item = {
+      id: 'poe1-eldritch',
+      name: 'Crafted Vaal Regalia',
+      baseName: 'Vaal Regalia',
+      rarity: 'RARE',
+      slotType: 'Body Armour',
+      quality: 20,
+      localStatsPrecomputed: false,
+      influences: ['hunter'],
+      implicits: ['+1% to maximum Cold Resistance', '10% increased Effect of Non-Curse Auras from your Skills'],
+      explicits: ['+100 to maximum Energy Shield'],
+      modLines: [
+        { bucket: 'implicit', line: '+1% to maximum Cold Resistance', eldritch: 'exarch', eldritchTier: 1, eldritchModId: 'MaxColdResistEldritchImplicit1' },
+        { bucket: 'implicit', line: '10% increased Effect of Non-Curse Auras from your Skills', eldritch: 'eater', eldritchTier: 2, eldritchModId: 'AuraEffectEldritchImplicit2' },
+        { bucket: 'explicit', line: '+100 to maximum Energy Shield' },
+      ],
+    };
+    const text = formatItemToPobText(crafted, 'poe1');
+    expect(text).toContain('Hunter Item');
+    expect(text).toContain('Searing Exarch Item');
+    expect(text).toContain('Eater of Worlds Item');
+    expect(text).toContain('{exarch}{eldritch_tier:1}{eldritch_mod:MaxColdResistEldritchImplicit1}+1% to maximum Cold Resistance');
+    expect(text).toContain('{eater}{eldritch_tier:2}{eldritch_mod:AuraEffectEldritchImplicit2}10% increased Effect of Non-Curse Auras from your Skills');
+
+    const parsed = parseItemText(text, 'roundtrip', 'poe1', { preserveCraftTags: true })!;
+    expect(parsed.influences).toEqual(['hunter']);
+    expect(parsed.modLines?.[0]).toMatchObject({
+      bucket: 'implicit', eldritch: 'exarch', eldritchTier: 1, eldritchModId: 'MaxColdResistEldritchImplicit1',
+    });
+    expect(parsed.modLines?.[1]).toMatchObject({
+      bucket: 'implicit', eldritch: 'eater', eldritchTier: 2, eldritchModId: 'AuraEffectEldritchImplicit2',
+    });
+  });
 });

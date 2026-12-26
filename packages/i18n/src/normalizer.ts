@@ -3925,6 +3925,37 @@ const EN_TO_ZH_RULES: EnToZhRule[] = [
   { enPattern: /^(\d+)% increased maximum Life$/i, toZh: (_, v) => `最大生命提高 ${v}%` },
   { enPattern: /^(\d+)% increased maximum Energy Shield$/i, toZh: (_, v) => `最大能量护盾提高 ${v}%` },
   { enPattern: /^(\d+)% increased Energy Shield$/i, toZh: (_, v) => `能量护盾提高 ${v}%` },
+  // PoE 1 base item implicit templates (experimented bases, tinctures, heist, flasks, talismans)
+  { enPattern: /^Gain (an|\d+) Endurance, Frenzy or Power Charges? every (\d+) seconds$/i, toZh: (_, n, s) => `每 ${s} 秒获得 ${n.toLowerCase() === 'an' ? '1' : n} 个耐力、狂怒或暴击球` },
+  { enPattern: /^(\d+)% chance when you pay a Skill's Cost to gain that much Mana$/i, toZh: (_, v) => `支付技能消耗时有 ${v}% 几率回复等量魔力` },
+  { enPattern: /^Secrets of Suffering$/i, toZh: () => '苦痛之秘' },
+  { enPattern: /^Hits with this Weapon ignore Enemy Physical Damage Reduction$/i, toZh: () => '该武器击中无视敌人物理伤害减免' },
+  { enPattern: /^(\d+)% reduced Cooldown Recovery Rate for throwing Traps$/i, toZh: (_, v) => `投掷陷阱的冷却回复速度降低 ${v}%` },
+  { enPattern: /^Trap Skills have (\d+)% increased Skill Effect Duration$/i, toZh: (_, v) => `陷阱技能的技能效果持续时间延长 ${v}%` },
+  { enPattern: /^Creates Chilled Ground on Use$/i, toZh: () => '使用时制造冰缓地面' },
+  { enPattern: /^You are Crushed$/i, toZh: () => '你处于碾压状态' },
+  { enPattern: /^Attack Critical Strikes ignore Enemy Monster Elemental Resistances$/i, toZh: () => '攻击暴击无视敌方怪物元素抗性' },
+  { enPattern: /^Taunts Enemies within (\d+(?:\.\d+)?) metres on use$/i, toZh: (_, m) => `使用时嘲讽 ${m} 米内的敌人` },
+  { enPattern: /^(\d+)% reduced Stun Threshold$/i, toZh: (_, v) => `晕眩门槛降低 ${v}%` },
+  { enPattern: /^Warcries Exert (\d+) additional Attacks?$/i, toZh: (_, n) => `战吼额外增助 ${n} 次攻击` },
+  { enPattern: /^Trigger Level (\d+) Fiery Impact on Melee Hit with this Weapon$/i, toZh: (_, lv) => `使用该武器近战击中时触发 ${lv} 级烈焰冲击` },
+  { enPattern: /^Trigger Level (\d+) Flame Dash when you use a Socketed Skill$/i, toZh: (_, lv) => `使用插槽中技能时触发 ${lv} 级烈焰冲刺` },
+  { enPattern: /^Trigger Level (\d+) Summon Taunting Contraption when you use a Flask$/i, toZh: (_, lv) => `使用药剂时触发 ${lv} 级召唤嘲讽装置` },
+  { enPattern: /^(\d+)% chance to Freeze with Melee Weapons$/i, toZh: (_, v) => `近战武器有 ${v}% 几率冰冻敌人` },
+  { enPattern: /^(\d+)% chance to Shock with Melee Weapons$/i, toZh: (_, v) => `近战武器有 ${v}% 几率感电敌人` },
+  { enPattern: /^(\d+)% increased Effect of Chill from Melee Weapons$/i, toZh: (_, v) => `近战武器造成的冰缓效果提高 ${v}%` },
+  { enPattern: /^(\d+)% increased Effect of Shock from Melee Weapons$/i, toZh: (_, v) => `近战武器造成的感电效果提高 ${v}%` },
+  { enPattern: /^(\d+)% reduced Enemy Stun Threshold with Melee Weapons$/i, toZh: (_, v) => `近战武器使敌人晕眩门槛降低 ${v}%` },
+  { enPattern: /^(\d+)% increased Stun Duration with Melee Weapons$/i, toZh: (_, v) => `近战武器造成的晕眩持续时间延长 ${v}%` },
+  { enPattern: /^Properties are doubled while in a Breach$/i, toZh: () => '在裂隙内时属性翻倍' },
+  { enPattern: /^Inflict Brittle on Enemies when you Block their Damage$/i, toZh: () => '格挡敌人伤害时对其施加易碎' },
+  { enPattern: /^(\d+)% increased Cooldown Recovery Rate of Movement Skills$/i, toZh: (_, v) => `位移技能的冷却回复速度提高 ${v}%` },
+  { enPattern: /^Cannot roll Modifiers of Non-Physical Damage Types$/i, toZh: () => '无法骰出非物理伤害类型词缀' },
+  { enPattern: /^(\d+)% increased Fish Bite Sensitivity$/i, toZh: (_, v) => `鱼咬钩灵敏度提高 ${v}%` },
+  { enPattern: /^Left ring slot: (\d+)% of Lightning Damage from Hits taken as Cold Damage$/i, toZh: (_, v) => `左戒指栏位：承受击中的 ${v}% 闪电伤害转化为冰霜伤害` },
+  { enPattern: /^Right ring slot: (\d+)% of Cold Damage from Hits taken as Lightning Damage$/i, toZh: (_, v) => `右戒指栏位：承受击中的 ${v}% 冰霜伤害转化为闪电伤害` },
+  { enPattern: /^Left ring slot: (\d+)% reduced Duration of Ailments on You$/i, toZh: (_, v) => `左戒指栏位：你身上的异常状态持续时间缩短 ${v}%` },
+  { enPattern: /^Right ring slot: (\d+)% increased Duration of Ailments on You$/i, toZh: (_, v) => `右戒指栏位：你身上的异常状态持续时间延长 ${v}%` },
   { enPattern: /^(\d+)% increased maximum Mana$/i, toZh: (_, v) => `最大魔力提高 ${v}%` },
   { enPattern: /^(\d+)% increased Armour$/i, toZh: (_, v) => `护甲提高 ${v}%` },
   { enPattern: /^(\d+)% increased Evasion Rating$/i, toZh: (_, v) => `闪避值提高 ${v}%` },
@@ -6668,7 +6699,7 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
   const clean = enLine
     .replace(/^\{unscalable\}/i, '')
     .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
-    .replace(/\{(?:tags|range|crafted|fractured|implicit|enchant|rune|desecrated|scourge|mutated|variant|custom|radius|corrupted)[^}]*\}/gi, '')
+    .replace(/\{(?:tags|range|crafted|fractured|implicit|enchant|rune|desecrated|scourge|mutated|variant|custom|radius|corrupted|exarch|eater|eldritch_tier|eldritch_mod)[^}]*\}/gi, '')
     .replace(/\[(?:[^|\]\r\n]+\|)?([^\]\r\n]+)\]/g, '$1');
   if (locale === 'en') return clean.replace(/^Bonded:\s*(.+)$/i, (_, body: string) => 'Bonded: ' + cleanBondedContinuation(body));
   if (/\r?\n/.test(clean)) {

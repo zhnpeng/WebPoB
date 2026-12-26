@@ -16,6 +16,8 @@ export type Poe1InfluenceType =
   | 'hunter'
   | 'redeemer';
 
+export type Poe1ConquerorInfluence = 'crusader' | 'warlord' | 'hunter' | 'redeemer';
+
 export type Poe1EldritchTier = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type Poe1HarvestTag =
@@ -142,6 +144,7 @@ export type Poe1CraftActionPayload =
   | { kind: 'eldritch_implicit'; kindType: 'exarch' | 'eater'; tier: 1 | 2 | 3 | 4 }
   | { kind: 'eldritch_currency'; id: Poe1EldritchCurrencyId }
   | { kind: 'pick_veiled'; choiceIndex: number }
+  | { kind: 'conqueror_exalt'; influence: Poe1ConquerorInfluence }
   | { kind: 'set_influences'; influences: Poe1InfluenceType[] }
   | { kind: 'sandbox_add_mod'; modId: string; side: 'P' | 'S'; tierRank?: number }
   | { kind: 'sandbox_remove_mod'; uid: string }

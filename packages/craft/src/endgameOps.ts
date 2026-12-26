@@ -567,6 +567,8 @@ function recombinePlan(input: RecombineInput, ctx: CraftDataContext) {
     return invalid('Selected modifiers share a family.', '所选词缀属于同一词缀组。', '所選詞綴屬於同一詞綴組。');
   if (selected.filter((a) => a.isFractured).length > 1)
     return invalid('Only one fractured modifier can be selected.', '只能选择一个分裂词缀。', '只能選擇一個分裂詞綴。');
+  if (base.itemClass !== 'Jewel' && selected.filter((a) => a.isDesecrated).length > 1)
+    return invalid('Only one desecrated modifier can be selected on non-jewel items.', '非珠宝物品只能选择一条渎灵词缀。', '非珠寶物品只能選擇一條褻瀆詞綴。');
   for (const candidate of input.randomBase ? [itemA, itemB] : [base]) {
     const caps = getAffixCapacities({ ...candidate, rarity: 'RARE' });
     if (prefixCount > caps.maxPrefixes || suffixCount > caps.maxSuffixes)

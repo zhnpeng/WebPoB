@@ -703,9 +703,13 @@ export function validateCraftAction(
 }
 
 function chanceUniques(state: CraftingItemState, ctx: CraftDataContext) {
-  return (ctx.uniques ?? getUniquesForGame('poe2')).filter(u => u.b === state.baseName &&
+  const blocked = new Set((ctx.meta.nonChanceableUniques ?? []).map((n) => n.toLowerCase()));
+  return (ctx.uniques ?? getUniquesForGame('poe2')).filter((u) =>
+    u.b === state.baseName &&
+    !blocked.has(u.en.toLowerCase()) &&
     !('bossOnly' in u && u.bossOnly) && !('quest' in u && u.quest) && !('questOnly' in u && u.questOnly) &&
-    !('chanceable' in u && u.chanceable === false));
+    !('chanceable' in u && u.chanceable === false),
+  );
 }
 
 function validateCraftActionCore(

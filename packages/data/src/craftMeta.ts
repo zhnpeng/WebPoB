@@ -173,6 +173,13 @@ export interface CraftMetaPayload {
    * Value is either a uniform integer weight or `{ "*": defaultWeight, "<RECOMB_BASE_CAT>": slotWeight }`.
    */
   modWeights?: Record<string, number | Record<string, number>>;
+  /**
+   * Non-measured weights transferred from sibling 0.4 modifier families onto 1.0+ ModIds.
+   * Resolved with `'trade_estimated'` confidence rather than measured `'recomb_verified'`.
+   */
+  inferredModWeights?: Record<string, number | Record<string, number>>;
+  /** Official non-chanceable Unique names (boss-drop, trial/pinnacle, quest, or unobtainable). */
+  nonChanceableUniques?: string[];
   /** Craftable non-equipment PoE 2 bases (such as Flasks) kept outside `poe2-bases.json` to preserve its 1,831-equipment contract. */
   extraBases?: Record<string, CompactCraftExtraBase>;
   familyWeights: Record<string, FamilyWeightRule>;

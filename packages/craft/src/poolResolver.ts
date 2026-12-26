@@ -522,6 +522,15 @@ export function resolveCalibratedWeight(
     const resolved = slotOverride ?? exactEntry['*'] ?? ctx.meta.defaultNormalWeight;
     return { weight: resolved, confidence: 'recomb_verified' };
   }
+  const inferredEntry = ctx.meta.inferredModWeights?.[mod.id];
+  if (typeof inferredEntry === 'number') {
+    return { weight: inferredEntry, confidence: 'trade_estimated' };
+  }
+  if (inferredEntry && typeof inferredEntry === 'object') {
+    const slotOverride = recombBaseCategory ? inferredEntry[recombBaseCategory] : undefined;
+    const resolved = slotOverride ?? inferredEntry['*'] ?? ctx.meta.defaultNormalWeight;
+    return { weight: resolved, confidence: 'trade_estimated' };
+  }
   // Binary eligibility on new 1.0 domains does not establish an older family's weight.
   if (mod.p === 'item' && Object.keys(mod.w).length && Object.keys(mod.w).every(tag =>
     /^(genesis_tree_|destruction$|trap$|cannon$)/.test(tag))) {

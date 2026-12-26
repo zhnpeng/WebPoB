@@ -1,4 +1,4 @@
-import type { Poe1CurrencyId, Poe1EldritchCurrencyId, Poe1FossilDef, Poe1HarvestTag, Poe1InfluenceType } from './types.js';
+import type { Poe1ConquerorInfluence, Poe1CurrencyId, Poe1EldritchCurrencyId, Poe1FossilDef, Poe1HarvestTag, Poe1InfluenceType } from './types.js';
 
 export const POE1_INFLUENCE_LABELS: Record<Poe1InfluenceType, { en: string; zh: string; zhTw: string }> = {
   shaper: { en: 'Shaper', zh: '塑界者', zhTw: '塑界者' },
@@ -32,6 +32,22 @@ export const POE1_CURRENCY_DEFS: readonly {
   { id: 'fracture', en: 'Fracturing Orb', zh: '破裂石', zhTw: '破裂石', descEn: 'Locks 1 random modifier permanently on a 4+ mod uninfluenced Rare item.', descZh: '在无势力且至少 4 条词缀的稀有物品上永久分裂锁定 1 条词缀。', descZhTw: '在無勢力且至少 4 條詞綴的稀有物品上永久分裂鎖定 1 條詞綴。' },
   { id: 'veiled_orb', en: 'Veiled Orb', zh: '隐匿宝珠', zhTw: '隱匿寶珠', descEn: 'Removes 1 random modifier and unveils 3 Veiled choices (respects lock metamods).', descZh: '移除 1 条可移除词缀并触发 3 选 1 隐匿揭露（遵循锁前/锁后）。', descZhTw: '移除 1 條可移除詞綴並觸發 3 選 1 隱匿揭露（遵循鎖前/鎖後）。' },
   { id: 'vaal', en: 'Vaal Orb', zh: '瓦尔宝珠', zhTw: '瓦爾寶珠', descEn: 'Unpredictably corrupts the item (corrupted implicit, no change, or brick rare).', descZh: '腐化物品，可能赋予瓦尔基底、无变化或砖化重铸。', descZhTw: '腐化物品，可能賦予瓦爾基底、無變化或磚化重鑄。' },
+];
+
+export const POE1_CONQUEROR_EXALT_DEFS: readonly {
+  id: `${Poe1ConquerorInfluence}_exalt`;
+  influence: Poe1ConquerorInfluence;
+  en: string;
+  zh: string;
+  zhTw: string;
+  descEn: string;
+  descZh: string;
+  descZhTw: string;
+}[] = [
+  { id: 'crusader_exalt', influence: 'crusader', en: "Crusader's Exalted Orb", zh: '圣战者的崇高石', zhTw: '聖戰軍王的崇高石', descEn: 'Adds Crusader influence and a new Crusader modifier to an uninfluenced Rare item.', descZh: '为无势力稀有物品赋予圣战者势力并新增 1 条圣战者词缀。', descZhTw: '為無勢力稀有物品賦予聖戰軍王勢力並新增 1 條聖戰軍王詞綴。' },
+  { id: 'warlord_exalt', influence: 'warlord', en: "Warlord's Exalted Orb", zh: '督军的崇高石', zhTw: '總督軍的崇高石', descEn: 'Adds Warlord influence and a new Warlord modifier to an uninfluenced Rare item.', descZh: '为无势力稀有物品赋予督军势力并新增 1 条督军词缀。', descZhTw: '為無勢力稀有物品賦予總督軍勢力並新增 1 條總督軍詞綴。' },
+  { id: 'hunter_exalt', influence: 'hunter', en: "Hunter's Exalted Orb", zh: '狩猎者的崇高石', zhTw: '狩獵者的崇高石', descEn: 'Adds Hunter influence and a new Hunter modifier to an uninfluenced Rare item.', descZh: '为无势力稀有物品赋予狩猎者势力并新增 1 条狩猎者词缀。', descZhTw: '為無勢力稀有物品賦予狩獵者勢力並新增 1 條狩獵者詞綴。' },
+  { id: 'redeemer_exalt', influence: 'redeemer', en: "Redeemer's Exalted Orb", zh: '救赎者的崇高石', zhTw: '救贖者的崇高石', descEn: 'Adds Redeemer influence and a new Redeemer modifier to an uninfluenced Rare item.', descZh: '为无势力稀有物品赋予救赎者势力并新增 1 条救赎者词缀。', descZhTw: '為無勢力稀有物品賦予救贖者勢力並新增 1 條救贖者詞綴。' },
 ];
 
 export const POE1_ELDRITCH_CURRENCY_DEFS: readonly {

@@ -373,4 +373,81 @@ describe('PoE 1 round trips and conditional spawn rules', () => {
     expect(s.exarchImplicit).toMatchObject({ tier: 2, modId: 'IncreasedAttackSpeedEldritchImplicit2' });
     expect(s.implicits).toEqual([]);
   });
+
+  it('invalidates baked local stats and preserves Influence and Eldritch metadata on core export/re-import', () => {
+    const regalia = execute(blank('Vaal Regalia'), { kind: 'sandbox_add_mod', modId: 'LocalIncreasedEnergyShield11', side: 'P' }, () => 0);
+    const regCore = exportPoe1CraftingItemToCore(regalia);
+    expect(regCore.localStatsPrecomputed).toBe(false);
+    expect(regCore.rawText).toBeUndefined();
+
+    const hunterBody = execute(blank('Vaal Regalia'), { kind: 'set_influences', influences: ['hunter'] });
+    const hunterCore = exportPoe1CraftingItemToCore(hunterBody);
+    expect(hunterCore.influences).toEqual(['hunter']);
+    expect(importCoreItemToPoe1Crafting({ ...hunterCore, poe1CraftState: undefined } as typeof hunterCore, ctx).influences).toEqual(['hunter']);
+
+    const eldritchBody = eldritch(eldritch(blank('Vaal Regalia'), 'exarch', 1), 'eater', 2);
+    const eldritchCore = exportPoe1CraftingItemToCore(eldritchBody);
+    expect(eldritchCore.modLines?.filter(m => m.bucket === 'implicit')).toEqual([
+      expect.objectContaining({ eldritch: 'exarch', eldritchTier: 1, eldritchModId: eldritchBody.exarchImplicit!.modId }),
+      expect.objectContaining({ eldritch: 'eater', eldritchTier: 2, eldritchModId: eldritchBody.eaterImplicit!.modId }),
+    ]);
+    const reEldritch = importCoreItemToPoe1Crafting({ ...eldritchCore, poe1CraftState: undefined } as typeof eldritchCore, ctx);
+    expect(reEldritch.exarchImplicit?.tier).toBe(1);
+    expect(reEldritch.eaterImplicit?.tier).toBe(2);
+    expect(reEldritch.eaterImplicit?.modId).toBe(eldritchBody.eaterImplicit?.modId);
+    expect(validatePoe1CraftAction(reEldritch, { kind: 'eldritch_currency', id: 'eldritch_exalt' }, ctx).valid).toBe(true);
+  });
+
+  it('enforces bench count-lock filtering, influence dependency locks, Conqueror Exalts and PoE 1 crafting legality gates', () => {
+    const ring = blank('Coral Ring');
+    // Unsupported count-lock crafts like Master730 are hidden from bench crafts.
+    expect(listPoe1BenchCrafts(ring, ctx).some(m => m.id === 'Master730' || m.g === 'ItemGenerationCannotChangePrefixesCount')).toBe(false);
+
+    // Clearing Hunter influence while a Hunter mod is present is blocked; Eldritch is also blocked.
+    const hunterBody = execute(
+      execute(blank('Vaal Regalia'), { kind: 'set_influences', influences: ['hunter'] }),
+      { kind: 'sandbox_add_mod', modId: 'MaximumLifeBodyInfluence2_', side: 'P' },
+      () => 0,
+    );
+    expect(validatePoe1CraftAction(hunterBody, { kind: 'set_influences', influences: [] }, ctx).valid).toBe(false);
+    expect(validatePoe1CraftAction(hunterBody, { kind: 'eldritch_implicit', kindType: 'eater', tier: 1 }, ctx).valid).toBe(false);
+
+    // Essence tier gate: Whispering (lv 1) cannot reforge Rare, only upgrades Normal.
+    const whisper = ctx.essences.find(e => e.en === 'Whispering Essence of Hatred')!;
+    const deafening = ctx.essences.find(e => e.en === 'Deafening Essence of Hatred')!;
+    expect(validatePoe1CraftAction(ring, { kind: 'essence', id: whisper.id }, ctx).valid).toBe(false);
+    expect(validatePoe1CraftAction(blank('Coral Ring', 'NORMAL'), { kind: 'essence', id: whisper.id }, ctx).valid).toBe(true);
+    expect(validatePoe1CraftAction(ring, { kind: 'essence', id: deafening.id }, ctx).valid).toBe(true);
+
+    // Harvest Augment is blocked on Influenced items; allowed on uninfluenced Rare with removable mods.
+    expect(validatePoe1CraftAction(hunterBody, { kind: 'harvest', mode: 'augment', tag: 'fire' }, ctx).valid).toBe(false);
+    const uninfBody = execute(blank('Vaal Regalia'), { kind: 'sandbox_add_mod', modId: 'IncreasedLife1', side: 'P' }, () => 0);
+    expect(validatePoe1CraftAction(uninfBody, { kind: 'harvest', mode: 'augment', tag: 'fire' }, ctx).valid).toBe(true);
+
+    // Flasks are Magic-only: Alchemy/Regal/Chaos/Essence/Harvest/Veiled are rejected.
+    const flask = blank('Quicksilver Flask', 'NORMAL');
+    expect(validatePoe1CraftAction(flask, { kind: 'currency', id: 'alchemy' }, ctx).valid).toBe(false);
+    expect(validatePoe1CraftAction(flask, { kind: 'currency', id: 'transmute' }, ctx).valid).toBe(true);
+    const magicFlask = execute(flask, { kind: 'currency', id: 'transmute' }, () => 0);
+    expect(magicFlask.rarity).toBe('MAGIC');
+    expect(validatePoe1CraftAction(magicFlask, { kind: 'currency', id: 'regal' }, ctx).valid).toBe(false);
+
+    // Veiled Orb cannot be applied twice when an unveiled modifier is already present.
+    let vRing = execute(ring, { kind: 'sandbox_add_mod', modId: 'IncreasedLife1', side: 'P' }, () => 0);
+    vRing = execute(vRing, { kind: 'sandbox_add_mod', modId: 'Strength1', side: 'S' }, () => 0);
+    vRing = execute(vRing, { kind: 'currency', id: 'veiled_orb' }, () => 0);
+    vRing = execute(vRing, { kind: 'pick_veiled', choiceIndex: 0 }, () => 0);
+    expect(validatePoe1CraftAction(vRing, { kind: 'currency', id: 'veiled_orb' }, ctx).valid).toBe(false);
+
+    // Conqueror Exalted Orb slams influence + weighted Conqueror mod on clean Rare, and rejects already-influenced/Eldritch/Fractured items.
+    const slam = applyPoe1CraftAction(blank('Vaal Regalia'), { kind: 'conqueror_exalt', influence: 'hunter' }, ctx, () => 0);
+    expect(slam.ok).toBe(true);
+    expect(slam.nextState.influences).toEqual(['hunter']);
+    expect(slam.addedAffixes).toHaveLength(1);
+    expect(slam.addedAffixes[0]?.isInfluence).toBe('hunter');
+    expect(slam.consumedMaterials).toEqual({ hunter_exalt: 1 });
+    expect(validatePoe1CraftAction(slam.nextState, { kind: 'conqueror_exalt', influence: 'crusader' }, ctx).valid).toBe(false);
+    const eldritchClean = eldritch(blank('Vaal Regalia'), 'exarch', 1);
+    expect(validatePoe1CraftAction(eldritchClean, { kind: 'conqueror_exalt', influence: 'hunter' }, ctx).valid).toBe(false);
+  });
 });
