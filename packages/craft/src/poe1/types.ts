@@ -72,6 +72,10 @@ export interface Poe1EldritchImplicit {
   modId: string;
   kind: 'exarch' | 'eater';
   tier: Poe1EldritchTier;
+  /** True when imported from untagged text whose roll matches multiple Eldritch tiers. */
+  tierAmbiguous?: boolean;
+  /** Distinct candidate tiers matched when `tierAmbiguous` is true. */
+  candidateTiers?: Poe1EldritchTier[];
   group: string;
   enLines: string[];
   zhLines: string[];

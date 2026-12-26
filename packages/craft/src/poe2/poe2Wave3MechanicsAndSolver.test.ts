@@ -351,6 +351,17 @@ describe('Wave 3 policy choices', () => {
     expect(flexReport.feasible).toBe(false);
     expect(flexReport.routes).toEqual([]);
 
+    // Single flexible group requesting minCount > unique families must be rejected instead of silently clamped.
+    const excessFlexGoal: CraftRouteGoal = {
+      baseName: 'Crimson Amulet', itemLevel: 82, targets: [],
+      flexibleGroups: [
+        { id: 'flex-excess', side: 'S', groups: ['ColdResistance', 'FireResistance'], minCount: 3, maxTierRank: 1, labelEn: 'Res 3/2', labelZh: '抗性 3/2', labelZhTw: '抗性 3/2' },
+      ],
+    };
+    const excessReport = solveCraftingRoutes(excessFlexGoal, ctx, DEFAULT_CRAFT_PRICES);
+    expect(excessReport.feasible).toBe(false);
+    expect(excessReport.routes).toEqual([]);
+
     // Negative control: overlapping pools that DO admit a distinct 2-family matching remain feasible.
     const validFlexGoal: CraftRouteGoal = {
       baseName: 'Crimson Amulet', itemLevel: 82, targets: [],

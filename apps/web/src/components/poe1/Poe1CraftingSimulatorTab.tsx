@@ -325,7 +325,11 @@ function Bench({ session }: { session: Session }) {
   const [query, setQuery] = useState('');
   const crafts = useMemo(() => listPoe1BenchCrafts(state, ctx), [state, ctx]);
   const results = crafts.filter(m => matches(query, ...m.s, ...(m.sz ?? []), ...(m.stw ?? []), modText(m, locale)));
-  const dominance = (state.exarchImplicit?.tier ?? 0) - (state.eaterImplicit?.tier ?? 0);
+  const exMin = state.exarchImplicit ? (state.exarchImplicit.tierAmbiguous && state.exarchImplicit.candidateTiers?.length ? state.exarchImplicit.candidateTiers[0]! : state.exarchImplicit.tier) : 0;
+  const exMax = state.exarchImplicit ? (state.exarchImplicit.tierAmbiguous && state.exarchImplicit.candidateTiers?.length ? state.exarchImplicit.candidateTiers.at(-1)! : state.exarchImplicit.tier) : 0;
+  const eaMin = state.eaterImplicit ? (state.eaterImplicit.tierAmbiguous && state.eaterImplicit.candidateTiers?.length ? state.eaterImplicit.candidateTiers[0]! : state.eaterImplicit.tier) : 0;
+  const eaMax = state.eaterImplicit ? (state.eaterImplicit.tierAmbiguous && state.eaterImplicit.candidateTiers?.length ? state.eaterImplicit.candidateTiers.at(-1)! : state.eaterImplicit.tier) : 0;
+  const dominance = exMin > eaMax ? 1 : eaMin > exMax ? -1 : (state.exarchImplicit?.tierAmbiguous || state.eaterImplicit?.tierAmbiguous) ? null : 0;
   return <>
     <h3 className={heading}>{uiText(locale, '大师工艺', 'Metamods', '大師工藝')}</h3>
     <div className="grid gap-1">
@@ -341,7 +345,8 @@ function Bench({ session }: { session: Session }) {
     </div>
     {['Helmet', 'Body Armour', 'Gloves', 'Boots'].includes(state.itemClass) && <>
       <h3 className={heading}>{uiText(locale, '古灵基底', 'Eldritch implicits', '古靈基底')}</h3>
-      <span className={badge}>{dominance > 0 ? uiText(locale, '炙阳主导 → 前缀', 'Exarch dominant → Prefixes', '熾陽主導 → 前綴')
+      <span className={badge}>{dominance === null ? uiText(locale, '阶位待确认', 'Tier ambiguous', '階級待確認')
+        : dominance > 0 ? uiText(locale, '炙阳主导 → 前缀', 'Exarch dominant → Prefixes', '熾陽主導 → 前綴')
         : dominance < 0 ? uiText(locale, '灭界主导 → 后缀', 'Eater dominant → Suffixes', '滅界主導 → 後綴')
           : uiText(locale, '势均力敌', 'Equal', '勢均力敵')}</span>
       {(['exarch', 'eater'] as const).map(kindType => <div key={kindType} className={kindType === 'exarch' ? 'text-orange-300' : 'text-sky-300'}>
@@ -484,7 +489,9 @@ function ItemCard({ session }: { session: Session }) {
     {state.corruptedImplicits?.length ? <p className="text-rose-300">{implicitLines(state.corruptedImplicits)}</p> : null}
     {[state.exarchImplicit, state.eaterImplicit].map(implicit => implicit && <p key={implicit.kind}
       className={implicit.kind === 'exarch' ? 'text-orange-300' : 'text-cyan-300'}>
-      <span className={badge}>{uiText(locale, ...eldritchNames[implicit.kind])} T{implicit.tier}</span> {formatPoe1AffixLines(implicit, locale).join(' · ')}
+      <span className={badge}>{uiText(locale, ...eldritchNames[implicit.kind])} {implicit.tierAmbiguous && implicit.candidateTiers?.length
+        ? `T${implicit.candidateTiers[0]}–T${implicit.candidateTiers.at(-1)}?`
+        : `T${implicit.tier}`}</span> {formatPoe1AffixLines(implicit, locale).join(' · ')}
     </p>)}
     {(['P', 'S'] as const).map(side => {
       const rows = side === 'P' ? state.prefixes : state.suffixes;

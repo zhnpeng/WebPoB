@@ -146,8 +146,9 @@ export function exportPoe1CraftingItemToCore(state: State): Item {
           line,
           bucket: 'implicit' as const,
           eldritch: 'exarch' as const,
-          eldritchTier: state.exarchImplicit!.tier,
-          eldritchModId: state.exarchImplicit!.modId,
+          ...(state.exarchImplicit!.tierAmbiguous
+            ? {}
+            : { eldritchTier: state.exarchImplicit!.tier, eldritchModId: state.exarchImplicit!.modId }),
         }))
       : []),
     ...(state.eaterImplicit
@@ -155,8 +156,9 @@ export function exportPoe1CraftingItemToCore(state: State): Item {
           line,
           bucket: 'implicit' as const,
           eldritch: 'eater' as const,
-          eldritchTier: state.eaterImplicit!.tier,
-          eldritchModId: state.eaterImplicit!.modId,
+          ...(state.eaterImplicit!.tierAmbiguous
+            ? {}
+            : { eldritchTier: state.eaterImplicit!.tier, eldritchModId: state.eaterImplicit!.modId }),
         }))
       : []),
     ...(state.corruptedImplicits ?? []).map((line) => ({ line, bucket: 'implicit' as const })),
@@ -286,19 +288,12 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
   s.implicits = [];
   const tags = activeTags(s, ctx);
   const implicitModLines = item.modLines?.filter((l) => l.bucket === 'implicit');
-  const hasExarchHeader = Boolean(item.rawText && /^\s*Searing Exarch Item\s*$/im.test(item.rawText));
-  const hasEaterHeader = Boolean(item.rawText && /^\s*Eater of Worlds Item\s*$/im.test(item.rawText));
-  const nativeImplicitTemplates = (ctx.bases[s.baseName]?.implicit ?? '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const matchesNativeImplicit = (line: string) => nativeImplicitTemplates.some((tpl) => {
-    const fakeMod = { s: [tpl] } as Mod;
-    return Boolean(matchRolls([line], fakeMod));
-  });
+  const hasExarchHeader = Boolean(item.rawText && /^\s*(?:Searing Exarch Item|炙阳物品|熾陽物品|焚界者物品)\s*$/im.test(item.rawText));
+  const hasEaterHeader = Boolean(item.rawText && /^\s*(?:Eater of Worlds Item|灭界物品|滅界物品|吞噬天地物品)\s*$/im.test(item.rawText));
   // Recover Eldritch polarity, exact ModId and tier ONLY when explicit Eldritch
-  // evidence exists (structured modLines, inline tags, or Eldritch item headers),
-  // so native base implicits like Astral Plate's all-resist never misclassify as Eater/Exarch.
+  // evidence exists (structured modLines, inline tags, or EN/ZH Eldritch item headers).
+  // Explicit Eldritch headers take precedence over native base implicits (Eldritch
+  // implicits replace native implicits in PoE 1), while headerless bases stay native.
   for (let i = 0; i < item.implicits.length;) {
     const raw = item.implicits[i]!;
     const cleanLine = strip(raw);
@@ -310,7 +305,8 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
     const hasHeaderEvidence = hasExarchHeader || hasEaterHeader;
     const remaining = item.implicits.slice(i).map(strip);
     let match: Mod | undefined;
-    const allowEldritch = !s.influences.length && !s.synthesised && (hasPerLineEvidence || (hasHeaderEvidence && !matchesNativeImplicit(cleanLine)));
+    let candidateTiers: Poe1EldritchTier[] | undefined;
+    const allowEldritch = !s.influences.length && !s.synthesised && (hasPerLineEvidence || hasHeaderEvidence);
     if (allowEldritch && hintedModId) {
       const exact = ctx.modById.get(hintedModId);
       if (
@@ -327,6 +323,8 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
       const allowedKind = kind ?? (hasExarchHeader && !hasEaterHeader ? 'exarch' : hasEaterHeader && !hasExarchHeader ? 'eater' : undefined);
       const poolMatches = ctx.mods.filter((m) => {
         if (m.p !== 'eldritch_eater' && m.p !== 'eldritch_exarch') return false;
+        if (m.p === 'eldritch_exarch' && s.exarchImplicit) return false;
+        if (m.p === 'eldritch_eater' && s.eaterImplicit) return false;
         if (allowedKind && m.p !== 'eldritch_' + allowedKind) return false;
         const tier = eldritchTier(m);
         if (!tier) return false;
@@ -334,13 +332,23 @@ export function importCoreItemToPoe1Crafting(item: Item, ctx: Context): State {
         return evaluateModSpawnTag(m, tags).canSpawn && Boolean(matchRolls(remaining, m));
       });
       match = poolMatches[0];
+      if (match && !hintedTier) {
+        const polarity = match.p;
+        const samePolarity = poolMatches.filter((m) => m.p === polarity);
+        const distinctTiers = [...new Set(samePolarity.map((m) => eldritchTier(m) as Poe1EldritchTier))].sort((a, b) => a - b);
+        if (distinctTiers.length > 1) candidateTiers = distinctTiers;
+      }
     }
     if (match) {
       const polarity = match.p === 'eldritch_exarch' ? 'exarch' : 'eater';
       const field = polarity === 'exarch' ? 'exarchImplicit' : 'eaterImplicit';
       if (!s[field]) {
         s[field] = {
-          kind: polarity, tier: eldritchTier(match) as Poe1EldritchTier, group: match.g, modId: match.id,
+          kind: polarity,
+          tier: eldritchTier(match) as Poe1EldritchTier,
+          ...(candidateTiers ? { tierAmbiguous: true, candidateTiers } : {}),
+          group: match.g,
+          modId: match.id,
           ...render(match, matchRolls(remaining, match)!),
         };
         i += match.s.length;
@@ -508,9 +516,20 @@ function essenceMod(s: State, id: string, ctx: Context) {
   const key = mods[s.itemClass + ': ' + s.subType] ?? mods[s.subType ?? ''] ?? mods[s.itemClass];
   return key ? ctx.modById.get(key) : undefined;
 }
-function dominant(s: State): Side | undefined {
-  const diff = (s.exarchImplicit?.tier ?? 0) - (s.eaterImplicit?.tier ?? 0);
-  return diff > 0 ? 'P' : diff < 0 ? 'S' : undefined;
+function eldritchTierRange(imp: Implicit | undefined): [number, number] {
+  if (!imp) return [0, 0];
+  if (imp.tierAmbiguous && imp.candidateTiers?.length) {
+    return [imp.candidateTiers[0]!, imp.candidateTiers.at(-1)!];
+  }
+  return [imp.tier, imp.tier];
+}
+function dominant(s: State): Side | 'ambiguous' | undefined {
+  const [exMin, exMax] = eldritchTierRange(s.exarchImplicit);
+  const [eaMin, eaMax] = eldritchTierRange(s.eaterImplicit);
+  if (exMin > eaMax) return 'P';
+  if (eaMin > exMax) return 'S';
+  if (s.exarchImplicit?.tierAmbiguous || s.eaterImplicit?.tierAmbiguous) return 'ambiguous';
+  return undefined;
 }
 function implicitOptions(s: State, ctx: Context, kind: Implicit['kind'], tier: number) {
   return candidates(s, ctx, { pool: kind === 'exarch' ? 'eldritch_exarch' : 'eldritch_eater', tier });
@@ -626,10 +645,22 @@ export function validatePoe1CraftAction(s: State, action: Action, ctx: Context):
       return implicitOptions(s, ctx, action.kindType, action.tier).length ? valid : noMods;
     case 'eldritch_currency': {
       if (action.id === 'orb_of_conflict') {
+        if (s.exarchImplicit?.tierAmbiguous || s.eaterImplicit?.tierAmbiguous) {
+          return invalid('ambiguous_eldritch_tier',
+            'Eldritch implicit tier is ambiguous from imported text; re-roll with an Ichor/Ember to establish exact tiers first.',
+            '导入文本无法唯一确定古灵基底阶位，请先使用灵液或余烬确定阶位后再使用冲突宝珠。',
+            '匯入文字無法唯一確定古靈基底階級，請先使用靈液或餘燼確定階級後再使用衝突寶珠。');
+        }
         return s.exarchImplicit && s.eaterImplicit && (s.exarchImplicit.tier < 6 || s.eaterImplicit.tier < 6) ? valid :
           invalid('both', 'Requires both implicits and an upgradeable tier.', '需要两种古灵基底且至少一方可升级。', '需要兩種古靈基底且至少一方可升級。');
       }
       const side = dominant(s);
+      if (side === 'ambiguous') {
+        return invalid('ambiguous_eldritch_tier',
+          'Eldritch implicit dominance is ambiguous from imported text; re-roll with an Ichor/Ember to establish exact tiers first.',
+          '导入文本无法唯一确定古灵主导势力，请先使用灵液或余烬确定阶位后再使用古灵通货。',
+          '匯入文字無法唯一確定古靈主導勢力，請先使用靈液或餘燼確定階級後再使用古靈通貨。');
+      }
       if (!side) return invalid('dominance', 'One Eldritch implicit must have a higher tier.',
         '两种古灵基底阶级相同，无法确定主导势力。', '兩種古靈基底階級相同，無法確定主導勢力。');
       if (!rare) return rarityError;
@@ -773,7 +804,7 @@ export function applyPoe1CraftAction(
       break;
     }
     case 'eldritch_currency': {
-      const side = dominant(s)!;
+      const side = dominant(s) as Side;
       switch (action.id) {
         case 'eldritch_exalt': if (!rollOne({ allowedSides: [side] })) return failure(noMods); break;
         case 'eldritch_annul': s = without(s, [pick(removable(s, true, side), rng)]); break;

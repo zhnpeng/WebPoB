@@ -138,5 +138,75 @@ describe('PoE 1 Crafting Simulator <-> Codec <-> Calc round-trip parity', () => 
         expect(validatePoe1CraftAction(state, { kind: 'eldritch_implicit', kindType: 'exarch', tier: 1 }, ctx).valid).toBe(false);
       }
     }
+
+    // Explicit EN/ZH Eldritch headers take precedence over native base implicits (Astral Plate + Eater of Worlds Item -> Eater T3; Vaal Regalia + 灭界物品 -> Eater).
+    const astralEaterPaste = [
+      'Rarity: RARE',
+      'Eldritch Plate',
+      'Astral Plate',
+      'Item Level: 86',
+      'Implicits: 1',
+      '+10% to all Elemental Resistances',
+      '+80 to maximum Life',
+      'Eater of Worlds Item',
+    ].join('\n');
+    const astralEater = importCoreItemToPoe1Crafting(parseItemText(astralEaterPaste, 'ae', 'poe1', { preserveCraftTags: true })!, ctx);
+    expect(astralEater.eaterImplicit?.tier).toBe(3);
+    expect(astralEater.implicits).toEqual([]);
+    expect(validatePoe1CraftAction(astralEater, { kind: 'conqueror_exalt', influence: 'hunter' }, ctx).valid).toBe(false);
+    expect(validatePoe1CraftAction(astralEater, { kind: 'eldritch_currency', id: 'eldritch_exalt' }, ctx).valid).toBe(true);
+
+    const zhEaterPaste = [
+      'Rarity: RARE',
+      '灭界法袍',
+      'Vaal Regalia',
+      'Item Level: 86',
+      'Implicits: 1',
+      '+10% to all Elemental Resistances',
+      '+91 to maximum Energy Shield',
+      '灭界物品',
+    ].join('\n');
+    const zhEater = importCoreItemToPoe1Crafting(parseItemText(zhEaterPaste, 'ze', 'poe1', { preserveCraftTags: true })!, ctx);
+    expect(zhEater.eaterImplicit?.tier).toBe(3);
+    expect(validatePoe1CraftAction(zhEater, { kind: 'eldritch_currency', id: 'eldritch_exalt' }, ctx).valid).toBe(true);
+
+    // Ambiguous untagged Eldritch roll (`{exarch}+1% to maximum Lightning Resistance` matches both T1 and T2) flags tierAmbiguous and blocks ambiguous dominance / Conflict.
+    const ambigPaste = [
+      'Rarity: RARE',
+      'Ambiguous Vest',
+      'Vaal Regalia',
+      'Item Level: 86',
+      'Implicits: 2',
+      '{exarch}+1% to maximum Lightning Resistance',
+      '{eater}+10% to all Elemental Resistances',
+      '+91 to maximum Energy Shield',
+      'Searing Exarch Item',
+      'Eater of Worlds Item',
+    ].join('\n');
+    const ambig = importCoreItemToPoe1Crafting(parseItemText(ambigPaste, 'amb1', 'poe1', { preserveCraftTags: true })!, ctx);
+    expect(ambig.exarchImplicit?.tierAmbiguous).toBe(true);
+    expect(ambig.exarchImplicit?.candidateTiers).toEqual([1, 2]);
+    // Eater T3 > Exarch max T2, so dominance IS unambiguous ('S'), whereas Orb of Conflict is blocked due to unknown exact Exarch tier.
+    expect(validatePoe1CraftAction(ambig, { kind: 'eldritch_currency', id: 'eldritch_exalt' }, ctx).valid).toBe(true);
+    expect(validatePoe1CraftAction(ambig, { kind: 'eldritch_currency', id: 'orb_of_conflict' }, ctx).reasonCode).toBe('ambiguous_eldritch_tier');
+
+    // When Eater is T2 against ambiguous Exarch T1/T2, dominance itself is ambiguous -> Eldritch Exalt must be blocked.
+    const ambigDomPaste = [
+      'Rarity: RARE',
+      'Ambiguous Dominance',
+      'Vaal Regalia',
+      'Item Level: 86',
+      'Implicits: 2',
+      '{exarch}+1% to maximum Lightning Resistance',
+      '{eater}{eldritch_tier:2}+8% to all Elemental Resistances',
+      '+91 to maximum Energy Shield',
+      'Searing Exarch Item',
+      'Eater of Worlds Item',
+    ].join('\n');
+    const ambigDom = importCoreItemToPoe1Crafting(parseItemText(ambigDomPaste, 'amb2', 'poe1', { preserveCraftTags: true })!, ctx);
+    expect(ambigDom.exarchImplicit?.tierAmbiguous).toBe(true);
+    expect(validatePoe1CraftAction(ambigDom, { kind: 'eldritch_currency', id: 'eldritch_exalt' }, ctx).reasonCode).toBe('ambiguous_eldritch_tier');
+    // Re-exporting an ambiguous implicit must NOT fabricate a confirmed eldritch_tier tag.
+    expect(formatItemToPobText(exportPoe1CraftingItemToCore(ambigDom), 'poe1')).not.toContain('{exarch}{eldritch_tier:');
   });
 });

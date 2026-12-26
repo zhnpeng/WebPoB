@@ -994,11 +994,32 @@ function analyzeGoalPool(
     }
     seenFixedGroups.add(t.group);
   }
+  for (const flex of goal.flexibleGroups ?? []) {
+    const requested = Math.max(1, Math.floor(flex.minCount || 1));
+    const uniq = [...new Set(flex.groups)];
+    if (requested > uniq.length) {
+      return {
+        refState,
+        maxPrefixes: caps.maxPrefixes,
+        maxSuffixes: caps.maxSuffixes,
+        targets: [],
+        sideStats: { P: {} as never, S: {} as never },
+        desecrateOptions: [],
+        feasible: false,
+        infeasibleReason: {
+          en: `Flexible target group requires ${requested} distinct modifiers, but only ${uniq.length} unique family(s) were provided.`,
+          zh: `灵活目标词缀组要求至少 ${requested} 条互不重复词缀，但仅提供了 ${uniq.length} 个词缀族。`,
+          zhTw: `靈活目標詞綴組要求至少 ${requested} 條互不重複詞綴，但僅提供了 ${uniq.length} 個詞綴族。`,
+        },
+        globalInsights: [],
+      };
+    }
+  }
   const declaredSlotFamilies: string[][] = [
     ...goal.targets.map((t) => [t.group]),
     ...(goal.flexibleGroups ?? []).flatMap((flex) => {
       const uniq = [...new Set(flex.groups)];
-      const count = Math.min(Math.max(1, uniq.length), Math.max(1, Math.floor(flex.minCount || 1)));
+      const count = Math.max(1, Math.floor(flex.minCount || 1));
       return Array.from({ length: count }, () => uniq);
     }),
   ];
