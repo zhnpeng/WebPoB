@@ -281,14 +281,25 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function findChromeBinary() {
-  const override = process.env.CHROME_PATH || process.env.CHROME_BIN;
+export function resolveBrowserSelection(env = process.env, existsSync = fs.existsSync) {
+  const safeExecName = (filePath) => {
+    const normalized = String(filePath).replace(/\\/g, '/');
+    return normalized.split('/').filter(Boolean).pop() || 'browser';
+  };
+  const override = env.CHROME_PATH || env.CHROME_BIN;
   if (override) {
-    if (fs.existsSync(override)) return override;
-    const variable = process.env.CHROME_PATH ? 'CHROME_PATH' : 'CHROME_BIN';
-    throw new Error(`${variable} points to a missing browser executable: ${override}`);
+    const variable = env.CHROME_PATH ? 'CHROME_PATH' : 'CHROME_BIN';
+    if (existsSync(override)) {
+      return {
+        binary: override,
+        family: 'custom',
+        source: variable,
+        label: `custom (via ${variable}, binary: ${safeExecName(override)})`,
+      };
+    }
+    throw new Error(`${variable} points to a missing browser executable (verify the configured ${variable} path).`);
   }
-  const browser = (process.env.BROWSER || '').trim().toLowerCase();
+  const browser = (env.BROWSER || '').trim().toLowerCase();
   const edgeCandidates = [
     '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
     '/usr/bin/microsoft-edge',
@@ -303,12 +314,24 @@ function findChromeBinary() {
     '/usr/bin/google-chrome-stable',
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
   ];
   const chromeOnly = browser === 'chrome' || browser === 'chromium';
   const candidates = browser === 'edge' ? edgeCandidates
     : chromeOnly ? chromeCandidates : [...chromeCandidates, ...edgeCandidates];
-  const binary = candidates.find(candidate => fs.existsSync(candidate));
-  if (binary) return binary;
+  const binary = candidates.find(candidate => existsSync(candidate));
+  if (binary) {
+    const isEdge = edgeCandidates.includes(binary);
+    const family = isEdge ? 'edge' : 'chrome';
+    const source = browser ? `BROWSER=${browser}` : 'auto';
+    return {
+      binary,
+      family,
+      source,
+      label: `${family} (via ${source}, binary: ${safeExecName(binary)})`,
+    };
+  }
   if (browser === 'edge') {
     throw new Error('BROWSER=edge was requested, but Microsoft Edge executable was not found. Install Microsoft Edge or set CHROME_PATH.');
   }
@@ -318,6 +341,10 @@ function findChromeBinary() {
   throw new Error(
     'Could not find Google Chrome / Microsoft Edge / Chromium executable. Set CHROME_PATH=/path/to/browser.',
   );
+}
+
+function findChromeBinary() {
+  return resolveBrowserSelection().binary;
 }
 
 function getFreePort() {
@@ -9520,8 +9547,9 @@ async function main() {
 
   const options = parseE2eCliOptions(process.argv.slice(2));
   const { gameFilter, jsonOutPath } = options;
-  const chromeBin = findChromeBinary();
-  console.log(`Browser executable: ${chromeBin}`);
+  const browserSelection = resolveBrowserSelection();
+  const chromeBin = browserSelection.binary;
+  console.log(`Browser selection: ${browserSelection.label}`);
 
   const allBuilds = loadFixtures();
   const builds = gameFilter === 'all' ? allBuilds : allBuilds.filter((b) => b.game === gameFilter);

@@ -380,12 +380,16 @@ export function resolveNodeSpriteDrawPlan(params: {
 
   // Quest selections and socketed items can change independently of allocation.
   const isQuest = manifest.game === 'poe2' && node.isQuestReward;
+  const attrOverrideIcon =
+    !isQuest && manifest.game === 'poe2' && params.attributeChoice
+      ? resolvePoe2AttributeChoiceIconIds(manifest, params.treeNodes)[params.attributeChoice]
+      : undefined;
   let plans: Map<string, NodeSpriteDrawPlan> | undefined;
   let planKey = '';
   if (node.kind !== 'jewel' && !isQuest) {
     plans = spritePlans.get(manifest);
     if (!plans) spritePlans.set(manifest, plans = new Map());
-    planKey = `${treeVersion}|${node.id}|${state}|${params.attributeChoice ?? ''}|${masteryConnected ? 1 : 0}`;
+    planKey = `${treeVersion}|${node.id}|${node.kind}|${node.ascendancyId ?? ''}|${state}|${attrOverrideIcon ?? params.attributeChoice ?? ''}|${masteryConnected ? 1 : 0}`;
     const cached = plans.get(planKey);
     if (cached) return cached;
   }
@@ -428,8 +432,8 @@ export function resolveNodeSpriteDrawPlan(params: {
         badge = resolveSlice(manifest, manifest.questChoiceNumbers?.[String(index + 1)], onSheetReady);
       }
     }
-  } else if (manifest.game === 'poe2' && params.attributeChoice) {
-    overrideIcon = resolvePoe2AttributeChoiceIconIds(manifest, params.treeNodes)[params.attributeChoice];
+  } else {
+    overrideIcon = attrOverrideIcon;
   }
   const iconId = overrideIcon ?? manifest.versionNodeIcons?.[treeVersion]?.[String(node.id)] ?? manifest.nodeIcons[String(node.id)];
   const iconRect =

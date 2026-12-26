@@ -30,10 +30,14 @@ export interface PassiveSearchIndexOptions {
 
 const zhCnStatCache = new Map<string, string>();
 const zhTwStatCache = new Map<string, string>();
-// The deferred Traditional Chinese overlay can update these two fields in place.
+// Guard all localized name and stat fields so late overlays or in-place edits invalidate cleanly.
 const baseEntries = new WeakMap<PassiveNode, {
   entry: PassiveSearchEntry;
+  nameEn: string;
+  nameZh: string;
   nameZhTw: PassiveNode['name']['zhTw'];
+  stats: readonly string[];
+  statsZh: PassiveNode['statsZh'];
   statsZhTw: PassiveNode['statsZhTw'];
 }>();
 
@@ -486,7 +490,15 @@ export function buildPassiveSearchIndex(
     const customized = options?.nodeOverrides?.[node.id] || options?.attributeOverrides?.[node.id] || chosenMastery;
     if (!customized) {
       const cached = baseEntries.get(node);
-      if (cached && cached.nameZhTw === node.name.zhTw && cached.statsZhTw === node.statsZhTw) {
+      if (
+        cached &&
+        cached.nameEn === node.name.en &&
+        cached.nameZh === node.name.zh &&
+        cached.nameZhTw === node.name.zhTw &&
+        cached.stats === node.stats &&
+        cached.statsZh === node.statsZh &&
+        cached.statsZhTw === node.statsZhTw
+      ) {
         entries[i] = cached.entry;
         continue;
       }
@@ -497,7 +509,17 @@ export function buildPassiveSearchIndex(
       .toLowerCase();
     const entry = { node, raw, simp: toSimplifiedZh(raw) };
     entries[i] = entry;
-    if (!customized) baseEntries.set(node, { entry, nameZhTw: node.name.zhTw, statsZhTw: node.statsZhTw });
+    if (!customized) {
+      baseEntries.set(node, {
+        entry,
+        nameEn: node.name.en,
+        nameZh: node.name.zh,
+        nameZhTw: node.name.zhTw,
+        stats: node.stats,
+        statsZh: node.statsZh,
+        statsZhTw: node.statsZhTw,
+      });
+    }
   }
   return entries;
 }

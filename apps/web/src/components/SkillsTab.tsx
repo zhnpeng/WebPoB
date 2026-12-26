@@ -550,13 +550,15 @@ const EMPTY_GEM_SEARCH: GemSearchResult = {
 const EMPTY_COMPAT_VIEW = { items: [], totalVisibleMatched: 0, hiddenIncompatibleCount: 0 };
 
 // Skill groups share the same catalog. Filter it once, when the first picker opens.
-const publicGemCatalogs = new WeakMap<GemDefinition[], GemDefinition[]>();
+const publicGemCatalogs = new WeakMap<GemDefinition[], { length: number; last: GemDefinition | undefined; gems: GemDefinition[] }>();
 function getPublicGems(catalog: GemDefinition[]): GemDefinition[] {
-  let gems = publicGemCatalogs.get(catalog);
-  if (!gems) {
-    gems = catalog.filter(isPublicGem);
-    publicGemCatalogs.set(catalog, gems);
+  const last = catalog[catalog.length - 1];
+  const cached = publicGemCatalogs.get(catalog);
+  if (cached && cached.length === catalog.length && cached.last === last) {
+    return cached.gems;
   }
+  const gems = catalog.filter(isPublicGem);
+  publicGemCatalogs.set(catalog, { length: catalog.length, last, gems });
   return gems;
 }
 

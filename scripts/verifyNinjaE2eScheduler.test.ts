@@ -7,6 +7,7 @@ import {
   createBrowserLeasePool,
   createStaticAssetCache,
   parseE2eCliOptions,
+  resolveBrowserSelection,
   runPoolWithConcurrency,
   runScheduledPool,
 } from './verify-ninja-e2e.mjs';
@@ -596,5 +597,39 @@ describe('remote static asset cache (deduplication, LRU bound, and non-200 pass-
     await cache.fetchAsset('https://example.test/data/b.json');
     expect(cache.stats.cachedBytes).toBeLessThanOrEqual(150);
     expect(cache.stats.cachedCount).toBe(2);
+  });
+});
+
+describe('browser binary selection and override path redaction', () => {
+  it('never leaks raw override directories in diagnostic labels or missing-binary errors', () => {
+    const privateDir = '/opt/private-account-dir/custom-browsers';
+    const privateBin = `${privateDir}/msedge-canary`;
+    const ok = resolveBrowserSelection({ CHROME_PATH: privateBin }, (p: string) => p === privateBin);
+    expect(ok.binary).toBe(privateBin);
+    expect(ok.label).toBe('custom (via CHROME_PATH, binary: msedge-canary)');
+    expect(ok.label).not.toContain(privateDir);
+
+    let thrownMessage = '';
+    try {
+      resolveBrowserSelection({ CHROME_BIN: `${privateDir}/missing-edge` }, () => false);
+    } catch (err) {
+      thrownMessage = err instanceof Error ? err.message : String(err);
+    }
+    expect(thrownMessage).toContain('CHROME_BIN');
+    expect(thrownMessage).not.toContain(privateDir);
+    expect(thrownMessage).not.toContain('missing-edge');
+  });
+
+  it('enforces strict BROWSER=edge without falling back to Chrome and supports Windows Chrome paths', () => {
+    const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    const winChrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+    expect(() =>
+      resolveBrowserSelection({ BROWSER: 'edge' }, (p: string) => p === macChrome),
+    ).toThrow(/BROWSER=edge was requested/);
+
+    const winSel = resolveBrowserSelection({ BROWSER: 'chrome' }, (p: string) => p === winChrome);
+    expect(winSel.binary).toBe(winChrome);
+    expect(winSel.family).toBe('chrome');
+    expect(winSel.label).toBe('chrome (via BROWSER=chrome, binary: chrome.exe)');
   });
 });

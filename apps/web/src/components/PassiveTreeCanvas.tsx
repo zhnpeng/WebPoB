@@ -1941,6 +1941,7 @@ export function PassiveTreeCanvas() {
   );
 
   const jumpDrawerNodes = useMemo(() => {
+    void treeRevision;
     const compiledJump = compilePassiveSearchQuery(jumpQuery);
     const pool = visibleNodes.filter((node) => {
       if (jumpFilter === 'keystone') return node.kind === 'keystone';
@@ -1965,7 +1966,7 @@ export function PassiveTreeCanvas() {
         return localizeText(a.name, locale).localeCompare(localizeText(b.name, locale));
       })
       .slice(0, 120);
-  }, [visibleNodes, jumpFilter, jumpQuery, allocatedTreeSet, searchEntryById, locale]);
+  }, [visibleNodes, jumpFilter, jumpQuery, allocatedTreeSet, searchEntryById, locale, treeRevision]);
 
   const allocatedSummary = useMemo(() => {
     const allocatedNodes = [...allocatedTreeSet]

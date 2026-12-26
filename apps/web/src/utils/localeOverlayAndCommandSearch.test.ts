@@ -60,7 +60,7 @@ describe('command palette Chinese script normalization', () => {
 
 describe('async locale overlay memo invalidation', () => {
   it.each([
-    ['PassiveTreeCanvas', 'visibleNodes'], ['PassiveTreeCanvas', 'searchIndex'], ['PassiveTreeCanvas', 'matchedSearchList'],
+    ['PassiveTreeCanvas', 'visibleNodes'], ['PassiveTreeCanvas', 'searchIndex'], ['PassiveTreeCanvas', 'matchedSearchList'], ['PassiveTreeCanvas', 'jumpDrawerNodes'],
     ['ItemsTab', 'officialUniques'], ['ItemsTab', 'filteredUniques'],
     ['GemEngravingPanel', 'view'], ['SkillsTab', 'classOptions'], ['SkillsTab', 'result'], ['SkillsTab', 'displayItems'],
     ['AnointSelectorModal', 'candidates'], ['AnointSelectorModal', 'matchingCandidates'],
@@ -92,8 +92,19 @@ describe('async locale overlay memo invalidation', () => {
     const uniqueSearch = memoRunner<typeof uniques>('ItemsTab', 'filteredUniques');
     const gemSearch = memoRunner<ReturnType<typeof resolveEngravingCatalogView>>('GemEngravingPanel', 'view');
     const pickerSearch = memoRunner<ReturnType<typeof searchGemsCatalog>>('SkillsTab', 'result');
+    const jumpDrawer = memoRunner<PassiveNode[]>('PassiveTreeCanvas', 'jumpDrawerNodes');
     const anoints = memoRunner<PassiveNode[]>('AnointSelectorModal', 'candidates');
     const anointSearch = memoRunner<PassiveNode[]>('AnointSelectorModal', 'matchingCandidates');
+    const EMPTY_GEM_SEARCH = { items: [], totalMatched: 0, totalActive: 0, totalSupport: 0, classCounts: {}, totalAcrossClasses: 0 };
+    const getPublicGems = (cat: typeof gems) => cat.filter(isPublicGem);
+    const compilePassiveSearchQuery = () => ({ mode: 'empty' as const });
+    const matchesCompiledPassiveSearch = () => false;
+    const localizeText = (n: PassiveNode['name'], loc: string) => (loc === 'zh-TW' ? n.zhTw || n.zh || n.en : loc === 'zh-CN' ? n.zh || n.en : n.en);
+    const keystoneA = { id: 13019, kind: 'keystone', name: { en: 'A', zh: '喋血之刃' }, stats: [], adjacent: [], x: 0, y: 0 } as PassiveNode;
+    const keystoneB = { id: 31961, kind: 'keystone', name: { en: 'B', zh: '堅毅之心', zhTw: '堅毅之心' }, stats: [], adjacent: [], x: 1, y: 1 } as PassiveNode;
+    const drawerVisibleNodes = [keystoneA, keystoneB];
+    const emptyAllocated = new Set<number>();
+    const emptySearchMap = new Map();
     let treeRevision = 0;
     const render = () => {
       const common = { treeRevision, locale: 'zh-TW', build };
@@ -102,6 +113,7 @@ describe('async locale overlay memo invalidation', () => {
       const searchIndex = treeSearchIndex({ ...common, visibleNodes, activeNodeOverrides: build.tree.nodeOverrides, buildPassiveSearchIndex, overrideLabel: () => '' });
       return {
         nodes: treeSearch({ ...common, searchIndex, searchQuery: '高效獵殺', filterPassiveSearchIndex }),
+        drawerIds: jumpDrawer({ ...common, visibleNodes: drawerVisibleNodes, jumpFilter: 'keystone', jumpQuery: '', allocatedTreeSet: emptyAllocated, searchEntryById: emptySearchMap, compilePassiveSearchQuery, matchesCompiledPassiveSearch, localizeText }).map(n => n.id),
         uniques: uniqueSearch({
           ...common,
           officialUniques,
@@ -117,13 +129,15 @@ describe('async locale overlay memo invalidation', () => {
           POE2_SPLIT_PERSONALITY_VARIANTS: [],
         }),
         gems: gemSearch({ ...common, gemsCatalog: gems, catalog: gems, query: '疾速施法 I', state: { classFilter: 'all', subCategory: 'all' }, resolveEngravingCatalogView }).items,
-        picker: pickerSearch({ ...common, gemsCatalog: gems, effectiveQuery: '疾速施法 I', category: 'all', effectiveClassFilter: 'all', hasActiveGem: true, sortByDps: false, searchGemsCatalog, isPublicGem }).items,
+        closedPicker: pickerSearch({ ...common, open: false, EMPTY_GEM_SEARCH, getPublicGems, gemsCatalog: gems, effectiveQuery: '疾速施法 I', category: 'all', effectiveClassFilter: 'all', hasActiveGem: true, sortByDps: false, searchGemsCatalog }).items,
+        picker: pickerSearch({ ...common, open: true, EMPTY_GEM_SEARCH, getPublicGems, gemsCatalog: gems, effectiveQuery: '疾速施法 I', category: 'all', effectiveClassFilter: 'all', hasActiveGem: true, sortByDps: false, searchGemsCatalog }).items,
         anoints: anointSearch({ ...common, candidates, recipes, query: '高效獵殺', matchesAnointSearch }),
       };
     };
     try {
       const before = render();
       expect(before.nodes).toEqual([]);
+      expect(before.closedPicker).toEqual([]);
       expect(before.uniques).toEqual([]);
       expect(before.anoints).toEqual([]);
       expect(before.gems).not.toContain(rapidCasting);
@@ -131,6 +145,7 @@ describe('async locale overlay memo invalidation', () => {
       let complete!: () => void;
       const deferred = new Promise<void>(resolve => { complete = resolve; }).then(() => {
         registerLocaleOverlay('poe2', 'zh-TW', official);
+        keystoneA.name.zhTw = '浸血之刃';
         treeRevision++;
       });
       expect(render()).toEqual(before);
@@ -140,6 +155,12 @@ describe('async locale overlay memo invalidation', () => {
       expect(getUniquesForGame('poe2')).toBe(uniques);
       const after = render();
       expect(after.nodes.map(node => node.id)).toEqual([94]);
+      const expectedDrawerOrder = [keystoneA, keystoneB]
+        .slice()
+        .sort((a, b) => localizeText(a.name, 'zh-TW').localeCompare(localizeText(b.name, 'zh-TW')))
+        .map(n => n.id);
+      expect(after.drawerIds).toEqual(expectedDrawerOrder);
+      expect(after.closedPicker).toEqual([]);
       expect(after.uniques.map(unique => unique.en)).toContain('Beacon of Azis');
       expect(after.gems).toContain(rapidCasting);
       expect(after.picker).toContain(rapidCasting);

@@ -124,7 +124,11 @@ export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImag
   const isDataAsset = rawUrl.startsWith('/data/');
   if (isDataAsset) getArtImageCacheRevision();
   const ready = readyRawUrlCache.get(rawUrl);
-  if (ready) return ready;
+  if (ready) {
+    if (ready.complete && ready.naturalWidth > 0) return ready;
+    readyRawUrlCache.delete(rawUrl);
+    imageRevision++;
+  }
   const relFile = isDataAsset ? rawUrl.slice('/data/'.length) : '';
   const manifest = isDataAsset ? lastManifestRef : null;
   const cacheKey = isDataAsset ? resolveSameOriginDataUrl('/data', relFile, manifest) : rawUrl;
@@ -135,15 +139,19 @@ export function getCachedArtImage(rawUrl: string, onLoad?: () => void): HTMLImag
       readyRawUrlCache.set(rawUrl, existing);
       return existing;
     }
-    if (onLoad) {
-      let cbs = imageCallbacks.get(cacheKey);
-      if (!cbs) {
-        cbs = new Set();
-        imageCallbacks.set(cacheKey, cbs);
+    if (existing.complete && existing.naturalWidth === 0) {
+      imageCache.delete(cacheKey);
+    } else {
+      if (onLoad) {
+        let cbs = imageCallbacks.get(cacheKey);
+        if (!cbs) {
+          cbs = new Set();
+          imageCallbacks.set(cacheKey, cbs);
+        }
+        cbs.add(onLoad);
       }
-      cbs.add(onLoad);
+      return null;
     }
-    return null;
   }
 
   const primaryUrl = isDataAsset ? resolveVersionedDataUrl('/data', relFile, manifest) : rawUrl;

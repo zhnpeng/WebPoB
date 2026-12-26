@@ -283,6 +283,8 @@ interface LocalizedGemSearch {
 }
 
 interface GemSearchMetadata {
+  en: string;
+  zh: string;
   zhTw?: string;
   names: string[];
   tagsLower: string[];
@@ -294,9 +296,18 @@ const gemSearchCache = new WeakMap<GemDefinition, GemSearchMetadata>();
 
 function getGemSearchMetadata(gem: GemDefinition): GemSearchMetadata {
   const cached = gemSearchCache.get(gem);
-  // Locale overlays can populate zhTw in place after the catalog is registered.
-  if (cached && cached.zhTw === gem.name.zhTw) return cached;
+  // Locale overlays populate zhTw in place; also check en/zh without reading tags getters on cache hits.
+  if (
+    cached &&
+    cached.en === gem.name.en &&
+    cached.zh === gem.name.zh &&
+    cached.zhTw === gem.name.zhTw
+  ) {
+    return cached;
+  }
   const metadata: GemSearchMetadata = {
+    en: gem.name.en,
+    zh: gem.name.zh,
     zhTw: gem.name.zhTw,
     names: [
       gem.name.en.toLowerCase(),
