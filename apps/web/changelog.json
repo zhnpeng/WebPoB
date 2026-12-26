@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.81",
+    "date": "2026-12-26",
+    "notes": {
+      "zh-CN": [
+        "全新上线 PoE 1「模拟做装台」并与 PoE 2 实现双游戏做装页签联动：收录 1,058 件 PoE 1 装备底材（覆盖武器、防具、首饰、药剂及全部 10 种酊剂底材）与 11,641 条官方权重词缀并补全三语汉化。完整支持基础通货、全部 105 种精华（含低阶精华仅限普通物品规则）、16 种地心化石组合、庄园重铸与增幅、工艺台附魔及 5 项大师锁词操作（前缀无法被改变、后缀无法被改变、无法骰出攻击词缀、无法骰出施法词缀、可拥有多条工艺词缀）、4 种征服者崇高石、焚界者余烬／灭界者灵液及古灵混沌／崇高／剥离／冲突宝珠、隐匿词缀三选一揭晓与瓦尔宝珠腐化，严格遵循分裂、追忆、已腐化与已复制物品的做装限制；支持 5 个独立存档槽位、撤销／重做、装备文本粘贴与分享码无损往返（完整保留势力与古灵基底阶位），并实时对比当前穿戴装备的 DPS、有效血池与抗性变化。",
+        "升级 PoE 2「模拟做装」1.0.1 通货预兆机制、路线规划器与成本模拟：做装宝典扩充至 22 套配方，完整覆盖全部 11 类装备槽位，并新增「基于当前构筑推荐高收益词缀」一键填入做装目标；路线规划器改为独立后台线程运算（支持随时取消且不阻塞界面），新增动态物品等级优化建议（自动测算过滤高物等干扰词缀的最佳底材物等）、多次试跑成本分布直方图抽屉、可自定义编辑及 JSON 导入／导出的通货经济预设，以及 #craft= 做装方案分享链接；同时补齐「机会石」（自动排除首领专属等不可通过机会石获得的传奇装备）、「重组预兆」（幸运重组双掷概率与随机底材选择）、36 条裂隙戒指渎灵词缀、非珠宝重组渎灵词缀上限、14 类「希内克拉的发丝」结果预览，以及实测权重与同族估算权重的置信度标识。",
+        "优化 PoE 2 做装工作台交互体验与实时构筑收益评估：新增 5 个独立做装存档点、置顶目标词缀自动连点洗词、单步通货悬停期望收益预览（自动计入已启用预兆与催化剂消耗）及词缀池置顶命中概率展示，并在「希内克拉的发丝」预览、重组器及珠宝插槽做装中实时展示对当前构筑的 DPS 与有效血池增量。"
+      ],
+      "zh-TW": [
+        "全新上線 PoE 1「模擬做裝台」並與 PoE 2 實現雙遊戲做裝分頁連動：收錄 1,058 件 PoE 1 裝備基底（涵蓋武器、防具、飾品、藥劑及全部 10 種萃取物基底）與 11,641 條官方權重詞綴並補全三語中文化。完整支援基礎通貨、全部 105 種精髓（含低階精髓僅限普通物品規則）、16 種地心化石組合、莊園重鑄與增幅、工藝台附魔及 5 項大師鎖詞操作（前綴無法被變更、後綴無法被變更、無法骰出攻擊詞綴、無法骰出施法詞綴、可擁有多條工藝詞綴）、4 種征服者崇高石、灼烙總督餘燼／吞噬天地靈液及古靈混沌／崇高／剝離／衝突寶珠、加密詞綴三選一揭露與瓦爾寶珠腐化，嚴格遵循破裂、追憶、已腐化與已複製物品的做裝限制；支援 5 個獨立存檔欄位、復原／重做、裝備文字貼上與分享碼無損往返（完整保留勢力與古靈固定詞綴階位），並即時對比目前穿戴裝備的 DPS、有效血池與抗性變化。",
+        "升級 PoE 2「模擬做裝」1.0.1 通貨預兆機制、路線規劃器與成本模擬：做裝寶典擴充至 22 套配方，完整涵蓋全部 11 類裝備欄位，並新增「依目前流派推薦高收益詞綴」一鍵帶入做裝目標；路線規劃器改由獨立背景執行緒運算（支援隨時取消且不阻塞畫面），新增動態物品等級最佳化建議（自動測算過濾高物等干擾詞綴的最佳基底物等）、多次試跑成本分佈直方圖抽屜、可自訂編輯及 JSON 匯入／匯出的通貨經濟預設，以及 #craft= 做裝方案分享連結；同時補齊「機會石」（自動排除頭目專屬等不可透過機會石獲得的傳奇裝備）、「重組預兆」（幸運重組雙擲機率與隨機基底選擇）、36 條裂痕戒指褻瀆詞綴、非珠寶重組褻瀆詞綴上限、14 類「希內克拉的髮絲」結果預覽，以及實測權重與同族估算權重的信賴度標示。",
+        "最佳化 PoE 2 做裝工作台互動體驗與即時流派收益評估：新增 5 個獨立做裝存檔點、置頂目標詞綴自動連點洗詞、單步通貨懸浮期望收益預覽（自動計入已啟用預兆與催化劑消耗）及詞綴池置頂命中機率顯示，並於「希內克拉的髮絲」預覽、重組器及珠寶插槽做裝中即時顯示對目前流派的 DPS 與有效血池增量。"
+      ],
+      "en": [
+        "Launched the PoE 1 Crafting Simulator and unified dual-game Craft tab navigation: includes 1,058 PoE 1 item bases (covering weapons, armour, jewellery, flasks, and all 10 Tincture bases) and 11,641 weighted modifiers with full English, Simplified Chinese, and Traditional Chinese localization. Supports core currencies, all 105 Essences (enforcing Normal-rarity restrictions on lower tiers), 16 Delve Fossil combinations, Harvest Reforge and Augment, Crafting Bench mods and 5 metamods (Prefixes Cannot Be Changed, Suffixes Cannot Be Changed, Cannot Roll Attack Modifiers, Cannot Roll Caster Modifiers, and Can Have Up to 3 Crafted Modifiers), 4 Conqueror Exalted Orbs, Searing Exarch Embers, Eater of Worlds Ichors, Eldritch Chaos/Exalted/Annulment/Conflict Orbs, 3-choice Veiled modifier unveiling, and Vaal Orb corruption while respecting Fractured, Synthesised, Corrupted, and Mirrored item rules; includes 5 checkpoint slots, Undo/Redo, item paste and share-code round-trips (preserving Influence and Eldritch implicit tiers), and live DPS, EHP, and resistance deltas against equipped gear.",
+        "Upgraded PoE 2 Crafting Simulator 1.0.1 mechanics, Route Planner, and Monte Carlo cost analysis: expanded the Formula Book to 22 recipes covering all 11 equipment slots and added one-click build-aware high-impact modifier recommendations; moved route solving to a cancellable background Web Worker, added data-driven item-level optimization advice, an interactive Monte Carlo cost distribution histogram drawer, editable currency economy presets with JSON import/export, and #craft= shareable plan links; added Orb of Chance (excluding boss-only and non-chanceable Uniques), Omen of Recombination (lucky double-roll transfer odds and 50/50 base selection), 36 Breach Ring Desecrated modifiers, non-jewel recombination Desecrated caps, 14 Hinekora's Lock previews, and clear confidence badges distinguishing empirically verified weights from family-inferred estimates.",
+        "Refined PoE 2 Crafting Simulator UX and live build impact previews: added 5 independent item checkpoints, pinned-target auto-rolling, per-step weighted expected-value hover previews (accounting for active Omens and Catalyst removal), pinned modifier hit odds in the affix pool, and live build DPS and EHP delta evaluations across Hinekora's Lock previews, Recombinator outcomes, and Jewel socket simulations."
+      ]
+    }
+  },
+  {
     "version": "0.9.80",
     "date": "2026-12-26",
     "notes": {
