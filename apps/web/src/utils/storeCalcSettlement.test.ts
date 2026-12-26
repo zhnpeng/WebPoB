@@ -954,6 +954,204 @@ describe('URL imports and worker calculation settlement', () => {
     expect(store.getState().build.mainSkillGroupId).toBe('sg1');
   });
 
+  it('deduplicates concurrent cold-cache zh-TW overlay fetches and runs autoPickBestSkill when original calc finishes first', async () => {
+    let overlayFetches = 0;
+    const overlayFetchDeferred = deferred<Response>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: unknown) => {
+        const url = String(input);
+        if (url.includes('manifest.json')) {
+          return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+        }
+        if (url.includes('poe2-i18n-zh-TW.json')) {
+          overlayFetches += 1;
+          return overlayFetchDeferred.promise;
+        }
+        return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+      }),
+    );
+
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    // Put store in zh-TW without resolving the cold overlay fetch yet
+    store.setState({ locale: 'zh-TW' });
+    mocks.calculate.mockReset().mockImplementation(() => new Promise(() => {}));
+    mocks.pickBest.mockReset().mockImplementation(() => new Promise(() => {}));
+
+    const imported: Build = {
+      ...createEmptyBuild('poe2'),
+      id: 'tw-cold-orig-first',
+      mainSkillGroupId: 'sg_aura',
+      skills: [
+        { id: 'sg_aura', label: 'Aura', enabled: true, gems: [] },
+        { id: 'sg_twister', label: 'Twister', enabled: true, gems: [] },
+      ],
+    };
+    const origCalc = deferred<CalcOutput>();
+    const replacementCalc = deferred<CalcOutput>();
+    const pickDeferred = deferred<{
+      mainSkillGroupId: string;
+      activeWeaponSet: 1 | 2;
+      totalDps: number;
+      skillName: { en: string; zh: string };
+      changed: boolean;
+      output: CalcOutput;
+    }>();
+    mocks.calculate.mockReturnValueOnce(origCalc.promise).mockReturnValueOnce(replacementCalc.promise);
+    mocks.pickBest.mockReturnValueOnce(pickDeferred.promise);
+
+    const replacing = store.getState().replaceBuild(imported, { autoPickBestSkill: true });
+    // Two concurrent data loads hit cold-cache zh-TW overlay simultaneously
+    const loadA = store.getState().ensureOfficialDataLoaded('poe2', imported.tree.treeVersion);
+    const loadB = store.getState().ensureOfficialDataLoaded('poe2', imported.tree.treeVersion);
+    await vi.waitFor(() => expect(overlayFetches).toBe(1));
+
+    // Deliver cold overlay while origCalc is still pending -> schedules exactly ONE replacement calc (2 total, never 3)
+    overlayFetchDeferred.resolve({
+      ok: true,
+      json: async () => ({
+        game: 'poe2',
+        locale: 'zh-TW',
+        source: 'test',
+        generatedAt: '2026-12-26T00:00:00.000Z',
+        classes: {},
+        ascendancies: {},
+        nodes: {},
+        nodeStats: {},
+        masteries: {},
+        gems: {},
+        bases: {},
+        uniques: {},
+      }),
+    } as Response);
+    await vi.waitFor(() => expect(mocks.calculate).toHaveBeenCalledTimes(2));
+
+    // Original calculation resolves FIRST -> replaceBuild must follow replacementCalc instead of exiting early
+    origCalc.resolve(createEmptyCalcOutput(imported));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.getState().calcReady).toBe(false);
+    expect(mocks.pickBest).not.toHaveBeenCalled();
+
+    // Replacement calculation resolves -> now autoPickBestSkill runs exactly once
+    replacementCalc.resolve(createEmptyCalcOutput(imported));
+    await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
+    expect(store.getState().calcReady).toBe(false);
+
+    const pickedOut = createEmptyCalcOutput(imported);
+    pickedOut.offence.totalDps = 8632.15;
+    pickDeferred.resolve({
+      mainSkillGroupId: 'sg_twister',
+      activeWeaponSet: 1,
+      totalDps: 8632.15,
+      skillName: { en: 'Twister', zh: '旋龍' },
+      changed: true,
+      output: pickedOut,
+    });
+    await Promise.all([replacing, loadA, loadB]);
+
+    expect(overlayFetches).toBe(1);
+    expect(mocks.calculate).toHaveBeenCalledTimes(2);
+    expect(mocks.pickBest).toHaveBeenCalledTimes(1);
+    expect(store.getState().calcReady).toBe(true);
+    expect(store.getState().build.mainSkillGroupId).toBe('sg_twister');
+    expect(store.getState().calc.offence.totalDps).toBe(8632.15);
+  });
+
+  it('runs autoPickBestSkill on cold-cache zh-TW overlay when replacement calc finishes before original calc', async () => {
+    let overlayFetches = 0;
+    const overlayFetchDeferred = deferred<Response>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: unknown) => {
+        const url = String(input);
+        if (url.includes('manifest.json')) {
+          return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+        }
+        if (url.includes('poe1-i18n-zh-TW.json')) {
+          overlayFetches += 1;
+          return overlayFetchDeferred.promise;
+        }
+        return Promise.reject(new Error(`Unexpected fetch: ${url}`));
+      }),
+    );
+
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    store.setState({ locale: 'zh-TW' });
+    mocks.calculate.mockReset().mockImplementation(() => new Promise(() => {}));
+    mocks.pickBest.mockReset().mockImplementation(() => new Promise(() => {}));
+
+    const imported: Build = {
+      ...createEmptyBuild('poe1'),
+      id: 'tw-cold-repl-first',
+      mainSkillGroupId: 'sg_aura',
+      skills: [
+        { id: 'sg_aura', label: 'Aura', enabled: true, gems: [] },
+        { id: 'sg_arc', label: 'Arc', enabled: true, gems: [] },
+      ],
+    };
+    const origCalc = deferred<CalcOutput>();
+    const replacementCalc = deferred<CalcOutput>();
+    const pickDeferred = deferred<{
+      mainSkillGroupId: string;
+      activeWeaponSet: 1 | 2;
+      totalDps: number;
+      skillName: { en: string; zh: string };
+      changed: boolean;
+      output: CalcOutput;
+    }>();
+    mocks.calculate.mockReturnValueOnce(origCalc.promise).mockReturnValueOnce(replacementCalc.promise);
+    mocks.pickBest.mockReturnValueOnce(pickDeferred.promise);
+
+    const replacing = store.getState().replaceBuild(imported, { autoPickBestSkill: true });
+    const loading = store.getState().ensureOfficialDataLoaded('poe1', imported.tree.treeVersion);
+    await vi.waitFor(() => expect(overlayFetches).toBe(1));
+
+    overlayFetchDeferred.resolve({
+      ok: true,
+      json: async () => ({
+        game: 'poe1',
+        locale: 'zh-TW',
+        source: 'test',
+        generatedAt: '2026-12-26T00:00:00.000Z',
+        classes: {},
+        ascendancies: {},
+        nodes: {},
+        nodeStats: {},
+        masteries: {},
+        gems: {},
+        bases: {},
+        uniques: {},
+      }),
+    } as Response);
+    await vi.waitFor(() => expect(mocks.calculate).toHaveBeenCalledTimes(2));
+
+    // Replacement calculation resolves FIRST while origCalc is still pending
+    replacementCalc.resolve(createEmptyCalcOutput(imported));
+    origCalc.resolve(createEmptyCalcOutput(imported));
+    await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
+    expect(store.getState().calcReady).toBe(false);
+
+    const pickedOut = createEmptyCalcOutput(imported);
+    pickedOut.offence.totalDps = 9250;
+    pickDeferred.resolve({
+      mainSkillGroupId: 'sg_arc',
+      activeWeaponSet: 1,
+      totalDps: 9250,
+      skillName: { en: 'Arc', zh: '電弧' },
+      changed: true,
+      output: pickedOut,
+    });
+    await Promise.all([replacing, loading]);
+
+    expect(overlayFetches).toBe(1);
+    expect(mocks.calculate).toHaveBeenCalledTimes(2);
+    expect(mocks.pickBest).toHaveBeenCalledTimes(1);
+    expect(store.getState().calcReady).toBe(true);
+    expect(store.getState().build.mainSkillGroupId).toBe('sg_arc');
+    expect(store.getState().calc.offence.totalDps).toBe(9250);
+  });
+
   it('deduplicates cached zh-TW overlay during overlapping ensureOfficialDataLoaded across both pre-calc and mid-pick timings', async () => {
     const dataMod = await import('@webpob/data');
     dataMod.registerLocaleOverlay('poe2', 'zh-TW', {

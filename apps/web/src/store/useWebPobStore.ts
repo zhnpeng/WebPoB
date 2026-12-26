@@ -954,8 +954,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     build: Build;
     ticket: number;
     outputPublished: boolean;
+    calcPromise: Promise<void>;
     promise: Promise<void>;
   }
+  const localeOverlayInflight = new Map<string, Promise<void>>();
   let inFlightCalcTarget: { mutationSeq: number; locale: Locale; promise: Promise<void> } | null = null;
   let pendingAutoPickTarget: PendingAutoPickTarget | null = null;
   let queuedCoalescedCalc: {
@@ -1047,13 +1049,20 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       let resolveQueued!: () => void;
       const promise = new Promise<void>((res) => { resolveQueued = res; });
       queuedCoalescedCalc = { build: targetBuild, mutationSeq, locale, ticket, resolve: resolveQueued, promise };
+      if (opts?.autoPickTarget) {
+        opts.autoPickTarget.calcPromise = promise;
+      }
       return promise;
     }
     if (queuedCoalescedCalc) {
       queuedCoalescedCalc.resolve();
       queuedCoalescedCalc = null;
     }
-    return dispatchCalcNow(targetBuild, locale, ticket, mutationSeq);
+    const runPromise = dispatchCalcNow(targetBuild, locale, ticket, mutationSeq);
+    if (opts?.autoPickTarget) {
+      opts.autoPickTarget.calcPromise = runPromise;
+    }
+    return runPromise;
   };
 
   const doesCurrentBuildMatch = (snapshotBuild: Build, expectedFp: string): boolean => {
@@ -1950,26 +1959,36 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const locale = localeArg ?? get().locale;
       if (locale !== 'zh-TW') return;
       if (hasLocaleOverlayLoaded(game, locale)) return;
-      const manifest = await loadDataManifest('/data');
-      const manifestFile = manifest?.games?.[game]?.i18n?.[locale];
-      const wasLoadedBeforeFetch = hasLocaleOverlayLoaded(game, locale);
-      const loaded = await loadLocaleOverlay(game, locale, '/data', manifestFile);
-      if (loaded && !wasLoadedBeforeFetch && get().build.game === game && get().locale === locale) {
-        const cur = get().build;
-        set({ treeRevision: get().treeRevision + 1 });
-        if (
-          pendingAutoPickTarget &&
-          pendingAutoPickTarget.build === cur &&
-          pendingAutoPickTarget.mutationSeq === buildMutationSeq &&
-          pendingAutoPickTarget.locale === locale
-        ) {
-          if (!pendingAutoPickTarget.outputPublished) {
-            void scheduleCalc(cur, { autoPickTarget: pendingAutoPickTarget });
+      const inflightKey = `${game}:${locale}`;
+      const existing = localeOverlayInflight.get(inflightKey);
+      if (existing) return existing;
+      const task = (async () => {
+        const manifest = await loadDataManifest('/data');
+        const manifestFile = manifest?.games?.[game]?.i18n?.[locale];
+        const loaded = await loadLocaleOverlay(game, locale, '/data', manifestFile);
+        if (loaded && get().build.game === game && get().locale === locale) {
+          const cur = get().build;
+          set({ treeRevision: get().treeRevision + 1 });
+          if (
+            pendingAutoPickTarget &&
+            pendingAutoPickTarget.build === cur &&
+            pendingAutoPickTarget.mutationSeq === buildMutationSeq &&
+            pendingAutoPickTarget.locale === locale
+          ) {
+            if (!pendingAutoPickTarget.outputPublished) {
+              void scheduleCalc(cur, { autoPickTarget: pendingAutoPickTarget });
+            }
+            return;
           }
-          return;
+          void scheduleCalc(cur);
         }
-        void scheduleCalc(cur);
-      }
+      })().finally(() => {
+        if (localeOverlayInflight.get(inflightKey) === task) {
+          localeOverlayInflight.delete(inflightKey);
+        }
+      });
+      localeOverlayInflight.set(inflightKey, task);
+      return task;
     },
 
     ensureOfficialDataLoaded: async (gameArg, treeVersionArg, options) => {
@@ -2335,6 +2354,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
                 build: reconciledBuild,
                 ticket: 0,
                 outputPublished: false,
+                calcPromise: Promise.resolve(),
                 promise: gatePromise,
               };
               return autoPickBox.target;
@@ -2348,7 +2368,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         if (targetVersion && !hasOfficialTreeLoaded(effectiveBuild.game, targetVersion)) {
           await get().ensureOfficialDataLoaded(effectiveBuild.game, targetVersion);
         }
-        await calcPromise;
+        let lastAwaitedCalc: Promise<void> = calcPromise;
+        await lastAwaitedCalc;
+        while (
+          autoPickBox.target &&
+          pendingAutoPickTarget === autoPickBox.target &&
+          autoPickBox.target.calcPromise !== lastAwaitedCalc
+        ) {
+          lastAwaitedCalc = autoPickBox.target.calcPromise;
+          await lastAwaitedCalc;
+        }
         const committedBuild = get().build;
         const activeAutoPickTarget = autoPickBox.target;
         if (activeAutoPickTarget) {
