@@ -358,7 +358,9 @@ describe('shared craft plans and price edits', () => {
     const code = (value: unknown, format = CRAFT_PLAN_JSON_FORMAT) =>
       deflateSync(JSON.stringify({ format, plan: value })).toString('base64url');
     for (const invalid of ['!?', 'A'.repeat(17000), code(plan, 'unknown'), code({ ...plan, itemLevel: 101 }),
-      code({ ...plan, goal: { ...goal, targets: [null] } }), code({ ...plan, guidedSession: { goal } }),
+      code({ ...plan, goal: { ...goal, targets: [null] } }),
+      code({ ...plan, goal: { ...goal, targets: [{ side: 'P', group: 'IncreasedLife', maxTierRank: 1, groups: 1 }] } }),
+      code({ ...plan, guidedSession: { goal } }),
       code({ ...plan, note: 'x'.repeat(140000) }), code({ ...plan, consumption: { constructor: 1 } })]) {
       expect(await decodeCraftPlanShareCode(invalid)).toBeNull();
     }

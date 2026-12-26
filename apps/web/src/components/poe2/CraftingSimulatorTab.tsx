@@ -64,6 +64,7 @@ import {
   buildCraftDataContext,
   computePoolProbabilities,
   createBlankCraftingItem,
+  createRouteBase,
   createUniqueCraftingItem,
   createFormulaStarterItem,
   createHinekoraRng,
@@ -213,18 +214,40 @@ export function craftResistanceDeltas(before: CraftResistances, after: CraftResi
 
 export function craftAttributeShortfalls(
   build: Pick<Build, 'equipped' | 'items' | 'activeWeaponSet'>,
-  defence: Pick<CalcOutput['defence'], 'str' | 'dex' | 'int'>,
+  defence: Pick<CalcOutput['defence'], 'str' | 'dex' | 'int' | 'attrReqStr' | 'attrReqDex' | 'attrReqInt'>,
   bases: CraftDataContext['bases'],
 ) {
-  // Replacing an attribute item can also invalidate another equipped base.
-  const required = { str: 0, dex: 0, int: 0 };
   const attributes = ['str', 'dex', 'int'] as const;
+  if (defence.attrReqStr !== undefined || defence.attrReqDex !== undefined || defence.attrReqInt !== undefined) {
+    const required = {
+      str: defence.attrReqStr ?? 0,
+      dex: defence.attrReqDex ?? 0,
+      int: defence.attrReqInt ?? 0,
+    };
+    return attributes.flatMap(attr => required[attr] > defence[attr]
+      ? [{ attr, deficit: required[attr] - defence[attr] }] : []);
+  }
+  // Fallback when calc-resolved attribute requirements are unavailable (e.g. lightweight unit fixtures).
+  const required = { str: 0, dex: 0, int: 0 };
   for (const [slot, id] of Object.entries(build.equipped)) {
     if (!id || !isSlotActiveForWeaponSet(slot, build.activeWeaponSet, 'poe2')) continue;
     const item = build.items[id];
     const base = item && bases[item.baseName];
+    if (!item || !base) continue;
+    const lines = [...item.implicits, ...item.explicits];
+    if (lines.some(l => /^(?:\{[^}]+\})*(?:Has no Attribute Requirements|Ignore Attribute Requirements)$/i.test(l.trim()))) continue;
+    let incPct = 0;
+    for (const raw of lines) {
+      const clean = raw.replace(/^(\{[^}]+\})+/g, '').trim();
+      const mRed = clean.match(/^(\d+(?:\.\d+)?)% reduced Attribute Requirements$/i);
+      if (mRed) incPct -= Number(mRed[1]);
+      const mInc = clean.match(/^(\d+(?:\.\d+)?)% increased Attribute Requirements$/i);
+      if (mInc) incPct += Number(mInc[1]);
+    }
+    const mult = Math.max(0, 1 + incPct / 100);
     for (const attr of attributes) {
-      required[attr] = Math.max(required[attr], base?.req?.[attr] ?? base?.requirements?.[attr] ?? 0);
+      const rawReq = base.req?.[attr] ?? base.requirements?.[attr] ?? 0;
+      required[attr] = Math.max(required[attr], Math.floor(rawReq * mult));
     }
   }
   return attributes.flatMap(attr => required[attr] > defence[attr]
@@ -517,10 +540,7 @@ export function createGuidedBase(goal: CraftRouteGoal, route: SolvedCraftRoute, 
   if (!ctx.bases[goal.baseName]) return null;
   const fracIdx = route.fracturedTargetIndex;
   const fracMeta = fracIdx !== undefined ? route.policy.targetMeta[fracIdx] : undefined;
-  const fresh = createBlankCraftingItem(goal.baseName, ctx, {
-    itemLevel: goal.itemLevel,
-    rarity: fracMeta ? 'RARE' : 'NORMAL',
-  });
+  const fresh = createRouteBase(goal, ctx, fracMeta ? 'RARE' : 'NORMAL');
   if (fracIdx === undefined) return fresh;
   if (!fracMeta) return null;
   const { target } = fracMeta;

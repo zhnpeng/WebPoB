@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
-import { DEFAULT_CRAFT_PRICES, exportCraftingItemToCore, buildCraftDataContext, createBlankCraftingItem, type CraftDataContext } from '@webpob/craft';
+import { DEFAULT_CRAFT_PRICES, exportCraftingItemToCore, buildCraftDataContext, createBlankCraftingItem, solveCraftingRoutes, type CraftDataContext } from '@webpob/craft';
 import { computeCraftConsumptionSummary, getRoutePlannerEditableMaterials, alloyCurrencyName, buildMaterialInspectorDetail, craftingCurrencies, essencePoolPreview } from '../../utils/poe2/craftingGuide';
-import { craftAttributeShortfalls, craftResistanceDeltas, craftWeaponDps, filterCraftBases, indexCraftBases } from './CraftingSimulatorTab';
+import { craftAttributeShortfalls, craftResistanceDeltas, craftWeaponDps, createGuidedBase, filterCraftBases, indexCraftBases } from './CraftingSimulatorTab';
 
 let ctx: CraftDataContext;
 beforeAll(() => {
@@ -127,5 +127,44 @@ describe('PoE 2 workbench previews', () => {
     expect(result.totalEx).toBe(120);
     expect(result.totalDiv).toBe(2);
     expect(result.breakdown.map(row => row.costEx)).toEqual([60, 50, 10]);
+    expect(computeCraftConsumptionSummary({ ChaosOrb: 10 }, { ...prices, divineToExalt: 0 }, ctx).totalDiv).toBe(0);
+  });
+
+  it('honors calc-resolved attrReqDex and local reduced attribute requirements without false shortfalls', () => {
+    const bow = exportCraftingItemToCore(createBlankCraftingItem('Warmonger Bow', ctx));
+    const build = {
+      activeWeaponSet: 1 as const,
+      equipped: { 'Weapon 1': 'w1' },
+      items: { w1: { ...bow, explicits: ['20% reduced Attribute Requirements'] } },
+    };
+    expect(craftAttributeShortfalls(build, { str: 0, dex: 140, int: 0, attrReqStr: 0, attrReqDex: 130, attrReqInt: 0 }, {
+      'Warmonger Bow': { req: { dex: 163 } },
+    })).toEqual([]);
+    expect(craftAttributeShortfalls(build, { str: 0, dex: 140, int: 0 }, {
+      'Warmonger Bow': { req: { dex: 163 } },
+    })).toEqual([]);
+  });
+
+  it('createGuidedBase preserves Serle and Thrud craft-rule runes for 4-suffix and destruction pre-fracture goals', () => {
+    const start = createBlankCraftingItem('Warmonger Bow', ctx, { itemLevel: 82, rarity: 'RARE' });
+    start.socketCount = 2;
+    start.runes = ["Serle's Triumph", "Thrud's Might"];
+    const goal = {
+      baseName: 'Warmonger Bow',
+      itemLevel: 82,
+      startingItem: start,
+      targets: [
+        { side: 'S' as const, group: 'LocalIncreasedAttackSpeed', maxTierRank: 2 },
+        { side: 'S' as const, group: 'LocalCriticalStrikeChance', maxTierRank: 2 },
+        { side: 'S' as const, group: 'LocalCriticalStrikeMultiplier', maxTierRank: 2 },
+        { side: 'S' as const, group: 'DestructionInfluenceElementalModifierEffect', maxTierRank: 2 },
+      ],
+    };
+    const solved = solveCraftingRoutes(goal, ctx, DEFAULT_CRAFT_PRICES);
+    expect(solved.feasible).toBe(true);
+    const preFrac = solved.routes.find(r => r.strategyId === 'pre_fractured') ?? solved.routes[0]!;
+    const guided = createGuidedBase(goal, preFrac, ctx);
+    expect(guided).not.toBeNull();
+    expect(guided!.runes).toEqual(["Serle's Triumph", "Thrud's Might"]);
   });
 });

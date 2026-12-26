@@ -185,11 +185,13 @@ export function CraftingRoutePlannerModal({
   }, [initialRecipe, saved, currentWorkbenchItem, ctx, initialBase, initialLevel]);
   const initialPrice = Number.isFinite(saved?.marketFinishedPriceEx) ? String(saved?.marketFinishedPriceEx) : '';
   const initialPromotion = Boolean((initialRecipe ?? saved)?.promoteSkillPlusOneViaBreach);
+  const initialAllowLegacyOmens = Boolean(saved?.allowLegacyOmens);
   const [baseName, setBaseName] = useState(initialBase);
   const [itemLevel, setItemLevel] = useState(initialLevel);
   const [targets, setTargets] = useState<CraftTargetAffix[]>(initialTargets);
   const [flexibleGroups, setFlexibleGroups] = useState<CraftFlexibleTargetGroup[]>(saved?.flexibleGroups ?? []);
-  const [useCurrentItemAsStart, setUseCurrentItemAsStart] = useState(Boolean(saved?.startingItem));
+  const [useCurrentItemAsStart, setUseCurrentItemAsStart] = useState(Boolean(saved?.startingItem || currentWorkbenchItem.runes.length > 0));
+  const [allowLegacyOmens, setAllowLegacyOmens] = useState(initialAllowLegacyOmens);
   const [marketPriceInput, setMarketPriceInput] = useState(initialPrice);
   const [marketPriceUnit, setMarketPriceUnit] = useState<'ex' | 'div'>('ex');
   const [promoteSkillPlusOneViaBreach, setPromoteSkillPlusOneViaBreach] = useState(initialPromotion);
@@ -221,7 +223,8 @@ export function CraftingRoutePlannerModal({
     setRouteViewMode('steps');
     setFlexibleGroups(saved?.flexibleGroups ?? []);
     setPromoteSkillPlusOneViaBreach(initialPromotion);
-    setUseCurrentItemAsStart(Boolean(saved?.startingItem));
+    setAllowLegacyOmens(initialAllowLegacyOmens);
+    setUseCurrentItemAsStart(Boolean(saved?.startingItem || currentWorkbenchItem.runes.length > 0));
     setMarketPriceUnit('ex');
     setMarketPriceInput(initialPrice);
     setSaveName(null);
@@ -258,7 +261,7 @@ export function CraftingRoutePlannerModal({
       });
     }
     setTargets(seeded);
-  }, [open, initialPriceDrawerOpen, initialRecipe, plan, saved, initialPromotion, initialPrice, initialBase, initialLevel, initialTargets, currentWorkbenchItem, ctx]);
+  }, [open, initialPriceDrawerOpen, initialRecipe, plan, saved, initialPromotion, initialAllowLegacyOmens, initialPrice, initialBase, initialLevel, initialTargets, currentWorkbenchItem, ctx]);
 
   const availableGroups = useMemo(
     () => (open ? listCraftGuideGoalGroups(baseName, itemLevel, ctx) : []),
@@ -270,13 +273,13 @@ export function CraftingRoutePlannerModal({
 
   const pCount = targets.filter((t) => t.side === 'P').length;
   const sCount = targets.filter((t) => t.side === 'S').length;
-  const flexPCount = flexibleGroups.filter((g) => g.side === 'P').length;
-  const flexSCount = flexibleGroups.filter((g) => g.side === 'S').length;
+  const flexPCount = flexibleGroups.filter((g) => g.side === 'P').reduce((sum, g) => sum + Math.max(1, g.minCount), 0);
+  const flexSCount = flexibleGroups.filter((g) => g.side === 'S').reduce((sum, g) => sum + Math.max(1, g.minCount), 0);
 
   const benchMatchesGoalBase = currentWorkbenchItem.baseName === baseName && currentWorkbenchItem.itemLevel === itemLevel;
   const canUseCurrentItemAsStart =
     benchMatchesGoalBase &&
-    currentWorkbenchItem.prefixes.length + currentWorkbenchItem.suffixes.length > 0 &&
+    (currentWorkbenchItem.prefixes.length + currentWorkbenchItem.suffixes.length > 0 || currentWorkbenchItem.runes.length > 0) &&
     !currentWorkbenchItem.corrupted &&
     !currentWorkbenchItem.sanctified;
 
@@ -312,6 +315,7 @@ export function CraftingRoutePlannerModal({
         ? { startingItem: currentWorkbenchItem }
         : {}),
       ...(flexibleGroups.length > 0 ? { flexibleGroups } : {}),
+      ...(allowLegacyOmens ? { allowLegacyOmens: true } : {}),
       ...(marketFinishedPriceEx !== undefined ? { marketFinishedPriceEx } : {}),
       ...(effectivePromoteBreach ? { promoteSkillPlusOneViaBreach: true } : {}),
     }),
@@ -323,6 +327,7 @@ export function CraftingRoutePlannerModal({
       canUseCurrentItemAsStart,
       currentWorkbenchItem,
       flexibleGroups,
+      allowLegacyOmens,
       marketFinishedPriceEx,
       effectivePromoteBreach,
     ],
@@ -1034,6 +1039,24 @@ export function CraftingRoutePlannerModal({
                       </span>
                     </label>
                   )}
+
+                  <label className="flex items-start gap-1.5 text-[11px] text-amber-200/90 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="craft-route-allow-legacy-omens-checkbox"
+                      checked={allowLegacyOmens}
+                      onChange={(e) => setAllowLegacyOmens(e.target.checked)}
+                      className="mt-0.5 rounded"
+                    />
+                    <span className="break-words">
+                      {uiText(
+                        locale,
+                        '允许标准服遗产同质化预兆（同质化崇高 / 加冕）',
+                        'Allow legacy Standard Homogenising Omens (Exaltation / Coronation)',
+                        '允許標準服遺產均勻預兆（均勻喜悅 / 加冕）',
+                      )}
+                    </span>
+                  </label>
 
                   {canPromoteBreach && (
                     <label className="flex items-start gap-1.5 text-[11px] text-purple-200 cursor-pointer">

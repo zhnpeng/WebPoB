@@ -1270,6 +1270,52 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       db.setStat(`IntRequirementsOn${sName}`, Math.round(rq.int * attrReqMult));
     }
   }
+  {
+    const ignoreAllAttrReqs = db.flag('IgnoreAttributeRequirements');
+    const ignoreMainHandStr = build.game === 'poe2' && db.flag('IgnoreMainHandWeaponStrReq');
+    const martialType = /^(?:Bow|Claw|Crossbow|Dagger|Flail|(?:One|Two) Hand (?:Axe|Mace|Sword)|Quarterstaff|Spear|Talisman|Trap)$/i;
+    let eqReqStr = 0;
+    let eqReqDex = 0;
+    let eqReqInt = 0;
+    if (!ignoreAllAttrReqs) {
+      for (const { slot, item } of nonFlaskEquippedForUniques) {
+        const rq = slotAttrReqs[slot];
+        if (!rq || (rq.str <= 0 && rq.dex <= 0 && rq.int <= 0)) continue;
+        const lines = [...item.implicits, ...item.explicits];
+        if (lines.some((l) => /^(?:\{[^}]+\})*(?:Has no Attribute Requirements|Ignore Attribute Requirements)$/i.test(l.trim()))) {
+          continue;
+        }
+        let localIncPct = 0;
+        for (const raw of lines) {
+          const clean = raw.replace(/^(\{[^}]+\})+/g, '').trim();
+          const mRed = clean.match(/^(\d+(?:\.\d+)?)% reduced Attribute Requirements$/i);
+          if (mRed) localIncPct -= Number(mRed[1]);
+          const mInc = clean.match(/^(\d+(?:\.\d+)?)% increased Attribute Requirements$/i);
+          if (mInc) localIncPct += Number(mInc[1]);
+        }
+        const localMult = Math.max(0, 1 + localIncPct / 100);
+        const isWeapon = isWeaponSlot(slot);
+        let mult = attrReqMult * localMult;
+        if (isWeapon) {
+          const base = getBaseItemStats(item.baseName, 0, build.game);
+          const weaponType = item.weaponStats?.weaponType ?? base?.weapon?.weaponType ?? '';
+          const martial = base?.itemType ? martialType.test(base.itemType)
+            : /^(?:Sword|Axe|Mace|Bow|Claw|Crossbow|Dagger|Quarterstaff|Spear|Talisman|Trap)$/i.test(weaponType);
+          mult = (martial ? globalWeaponAttrReqMult : attrReqMult) * localMult;
+        }
+        const roundFn = isWeapon ? Math.floor : Math.round;
+        const effStr = ignoreMainHandStr && isMainHandWeaponSlot(slot) ? 0 : roundFn(rq.str * mult);
+        const effDex = roundFn(rq.dex * mult);
+        const effInt = roundFn(rq.int * mult);
+        if (effStr > eqReqStr) eqReqStr = effStr;
+        if (effDex > eqReqDex) eqReqDex = effDex;
+        if (effInt > eqReqInt) eqReqInt = effInt;
+      }
+    }
+    db.setStat('EquippedAttrReqStr', eqReqStr);
+    db.setStat('EquippedAttrReqDex', eqReqDex);
+    db.setStat('EquippedAttrReqInt', eqReqInt);
+  }
   const heavyArmourPct = db.sum('BASE', 'ArmourPerStrReqBootsGlovesHelmetPct');
   if (heavyArmourPct > 0) {
     // Upstream PoB 2 CalcSetup.lua evaluates each slot (Helmet / Gloves / Boots) separately and rounds.

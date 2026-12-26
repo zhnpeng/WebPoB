@@ -524,9 +524,23 @@ function isDoubleCorruption(action: CraftActionPayload): boolean {
   return action.kind === 'double_corrupt' || (action.kind === 'currency' && action.id === 'ArchitectsOrb');
 }
 
-function validateCorruption(state: CraftingItemState, activeOmenIds: readonly string[], ctx: CraftDataContext) {
+function maxNonNothingCorruptionDraws(state: CraftingItemState, ctx: CraftDataContext): number {
+  let draws = Math.min(2, corruptionMods(state, ctx).length);
+  if (state.rarity === 'RARE' && getRemovableAffixes(state).some(a =>
+    computePoolProbabilities(state, ctx, { excludeUid: a.uid }).totalWeight > 0)) draws += 1;
+  if (state.rarity === 'UNIQUE' && state.uniqueExplicits?.some(m => !m.unscalable && /\d/.test(m.line))
+      && !state.uniqueExplicits.some(m => m.corruptedMultiplier !== undefined && m.corruptedMultiplier !== 1)) draws += 1;
+  if (artificerLimit(state) > 0 && state.socketCount < augmentCapacity(state) && (state.corruptedBonusSockets ?? 0) < 2) {
+    draws += Math.min(2 - (state.corruptedBonusSockets ?? 0), augmentCapacity(state) - state.socketCount);
+  }
+  return draws;
+}
+
+function validateCorruption(state: CraftingItemState, activeOmenIds: readonly string[], ctx: CraftDataContext, isDouble = false) {
   const omens = getMatchingOmens('vaal', activeOmenIds, ctx);
-  if (!vaalOutcomes(state, ctx, omens.some(o => o.removeDoNothing)).length) {
+  const omitNothing = omens.some(o => o.removeDoNothing);
+  const requiredDraws = isDouble && !state.corrupted ? 2 : 1;
+  if (!vaalOutcomes(state, ctx, omitNothing).length || (omitNothing && maxNonNothingCorruptionDraws(state, ctx) < requiredDraws)) {
     return failValidation('no_vaal_outcome', 'No eligible corruption outcome.', '没有可用的腐化结果。', '沒有可用的腐化結果。');
   }
   return { valid: true, consumedOmenIds: omens.map(o => o.id) };
@@ -553,8 +567,9 @@ const corruptionLabels = {
 
 function corruptOnce(next: CraftingItemState, ctx: CraftDataContext, rng: CraftRng, omitNothing: boolean,
   addedAffixes: CraftedAffixInstance[], removedAffixes: CraftedAffixInstance[], previous?: string) {
-  const outcomes = vaalOutcomes(next, ctx, omitNothing)
-    .filter(kind => kind !== previous || kind === 'implicit' || kind === 'socket');
+  const eligible = vaalOutcomes(next, ctx, omitNothing);
+  const filtered = eligible.filter(kind => kind !== previous || kind === 'implicit' || kind === 'socket');
+  const outcomes = filtered.length > 0 ? filtered : (omitNothing ? eligible : filtered);
   const outcome = outcomes[Math.floor(rng() * outcomes.length)] ?? 'nothing';
   if (outcome === 'implicit') {
     const mods = corruptionMods(next, ctx);
@@ -717,7 +732,7 @@ function validateCraftActionCore(
     // Only the simulator shortcut can perform both corruptions on a clean item.
     if (action.kind === 'currency' && !state.corrupted) return failValidation('not_corrupted',
       'Requires a corrupted item.', '需要已腐化的物品。', '需要已腐化的物品。');
-    return validateCorruption(state, activeOmenIds, ctx);
+    return validateCorruption(state, activeOmenIds, ctx, true);
   }
   const runeAction = action.kind === 'socket_rune' || action.kind === 'replace_rune' || action.kind === 'unsocket_rune';
   if (runeAction && (state.corrupted || state.doubleCorrupted)) return validateEndgameAction(state, action);

@@ -306,11 +306,16 @@ function validItem(x: unknown): x is CraftingItemState {
       || (Array.isArray(x.pendingDesecrations) && x.pendingDesecrations.every(validPendingDesecration)));
 }
 
+const ALLOWED_TARGET_KEYS = new Set([
+  'side', 'group', 'maxTierRank', 'sourcePool', 'sampleEn', 'sampleZh', 'sampleZhTw',
+]);
+
 function validGoal(x: unknown): x is CraftRouteGoal {
   return isObject(x) && nonempty(x.baseName) && intRange(x.itemLevel, 1, 100)
     && optBool(x.allowLegacyOmens) && optBool(x.promoteSkillPlusOneViaBreach)
     && (x.marketFinishedPriceEx === undefined || validPrice(x.marketFinishedPriceEx))
     && Array.isArray(x.targets) && x.targets.length <= 12 && x.targets.every(t => isObject(t)
+      && Object.keys(t).every(k => ALLOWED_TARGET_KEYS.has(k))
       && (t.side === 'P' || t.side === 'S') && nonempty(t.group) && intRange(t.maxTierRank, 1, 99)
       && (t.sourcePool === undefined || (typeof t.sourcePool === 'string' && VALID_MOD_POOLS.has(t.sourcePool)))
       && optStr(t.sampleEn) && optStr(t.sampleZh) && optStr(t.sampleZhTw))

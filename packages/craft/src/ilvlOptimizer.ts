@@ -33,9 +33,20 @@ export function analyzeOptimalItemLevels(
   const boneGroup = resolveDesecrationTargetGroup(base.itemClass);
   const sides = new Set(expanded.map((t) => t.side));
   const prefixes = expanded.filter((t) => t.side === 'P').length;
+  const nonFlexTargets = expanded.filter((t) => !t.groups);
+  const flexCounts = new Map<string, { count: number; groups: Set<string> }>();
+  for (const t of expanded) {
+    if (!t.groups) continue;
+    const key = `${t.side}:${t.group}:${t.groups.join(',')}:${t.maxTierRank}`;
+    const entry = flexCounts.get(key) ?? { count: 0, groups: new Set(t.groups) };
+    entry.count += 1;
+    flexCounts.set(key, entry);
+  }
+  const flexValid = [...flexCounts.values()].every((f) => f.count <= f.groups.size);
   const valid = !!ctx.bases[baseName] && expanded.length > 0 && prefixes <= caps.maxPrefixes &&
     expanded.length - prefixes <= caps.maxSuffixes &&
-    new Set(expanded.map((t) => t.group)).size === expanded.length;
+    new Set(nonFlexTargets.map((t) => t.group)).size === nonFlexTargets.length &&
+    flexValid;
   const matches = (g: MotherAffixGroup, t: typeof expanded[number]) =>
     g.side === t.side && (t.groups?.includes(g.group) ?? (g.group === t.group));
   const pollutants = families
@@ -116,16 +127,26 @@ export function analyzeOptimalItemLevels(
       Boolean(resolveBreachSkillPromotion(baseName, itemLevel, targets, ctx)));
     let upgradingCount = 0;
     let accepted = 0;
+    const countedTierIds = new Set<string>();
+    const addTierWeight = (tier: MotherAffixGroup['tiers'][number]) => {
+      if (countedTierIds.has(tier.mod.id)) return;
+      countedTierIds.add(tier.mod.id);
+      accepted += tier.effectiveWeight;
+    };
+    const flexSlotNeeds = new Map<string, { need: number; target: typeof expanded[number] }>();
     let desecrated = 0;
     let crafted = 0;
     let blood = 0;
     let essence = false;
     for (const target of expanded) {
       if (target.groups) {
-        const weight = groups.filter((g) => matches(g, target)).flatMap((g) => g.tiers)
-          .reduce((sum, tier) => sum + (tier.tierRank <= target.maxTierRank ? tier.effectiveWeight : 0), 0);
-        feasible &&= weight > 0;
-        accepted += weight;
+        const key = `${target.side}:${target.group}:${target.groups.join(',')}:${target.maxTierRank}`;
+        const existing = flexSlotNeeds.get(key);
+        if (existing) {
+          existing.need += 1;
+        } else {
+          flexSlotNeeds.set(key, { need: 1, target });
+        }
         continue;
       }
       const pool = target.sourcePool;
@@ -133,7 +154,7 @@ export function analyzeOptimalItemLevels(
         const family = groups.find((g) => matches(g, target));
         const best = family?.tiers[0];
         if (best && best.tierRank <= target.maxTierRank) {
-          for (const tier of family!.tiers) if (tier.tierRank <= target.maxTierRank) accepted += tier.effectiveWeight;
+          for (const tier of family!.tiers) if (tier.tierRank <= target.maxTierRank) addTierWeight(tier);
           continue;
         }
         if (upgrade && best?.tierRank === target.maxTierRank + 1 &&
@@ -166,6 +187,22 @@ export function analyzeOptimalItemLevels(
       else if (source === 'bloodforged') blood++;
       else if (source === 'alloy') crafted++;
       else feasible = false;
+    }
+    const nonFlexGroupSet = new Set(nonFlexTargets.map((t) => `${t.side}:${t.group}`));
+    for (const { need, target } of flexSlotNeeds.values()) {
+      const eligibleFamilies = groups.filter((g) =>
+        matches(g, target) && !nonFlexGroupSet.has(`${g.side}:${g.group}`) &&
+        g.tiers.some((tier) => tier.tierRank <= target.maxTierRank),
+      );
+      if (eligibleFamilies.length < need) {
+        feasible = false;
+      } else {
+        for (const family of eligibleFamilies) {
+          for (const tier of family.tiers) {
+            if (tier.tierRank <= target.maxTierRank) addTierWeight(tier);
+          }
+        }
+      }
     }
     const usesUpgradingForgemark = upgradingCount === 1;
     feasible &&= upgradingCount <= 1 && desecrated <= 1 && blood <= 1 && crafted <= caps.maxCrafted;

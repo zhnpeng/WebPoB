@@ -1024,7 +1024,8 @@ export function computeCraftConsumptionSummary(
     })
     .sort((a, b) => b.costEx - a.costEx);
   const totalEx = breakdown.reduce((sum, row) => sum + row.costEx, 0);
-  return { totalEx, totalDiv: totalEx / prices.divineToExalt, breakdown };
+  const totalDiv = prices.divineToExalt > 0 ? totalEx / prices.divineToExalt : 0;
+  return { totalEx, totalDiv, breakdown };
 }
 
 /** One catalog lookup for workbench consumption, route steps, and the shopping list. */

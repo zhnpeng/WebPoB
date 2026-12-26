@@ -171,7 +171,7 @@ export function getMaterialPriceEx(
   ctx?: CraftDataContext,
 ): number {
   const direct = prices.materials[materialId];
-  if (materialId === 'DivineOrb' && (direct === undefined || direct === DEFAULT_CRAFT_PRICES.materials.DivineOrb)) {
+  if (materialId === 'DivineOrb' && (direct === undefined || !Number.isFinite(direct) || prices.materials === DEFAULT_CRAFT_PRICES.materials)) {
     return Math.max(0, prices.divineToExalt);
   }
   if (typeof direct === 'number' && Number.isFinite(direct)) return Math.max(0, direct);
@@ -914,15 +914,20 @@ function hardestNaturalTarget(bundle: GoalAnalysisBundle) {
     .sort((a, b) => a.naturalAcceptWeight[0] - b.naturalAcceptWeight[0])[0];
 }
 
-function createRouteBase(goal: CraftRouteGoal, ctx: CraftDataContext, rarity: CraftingItemState['rarity']) {
+export function createRouteBase(goal: CraftRouteGoal, ctx: CraftDataContext, rarity: CraftingItemState['rarity']) {
   const state = createBlankCraftingItem(goal.baseName, ctx, { itemLevel: goal.itemLevel, rarity });
   const item = goal.startingItem;
   if (item?.baseName === goal.baseName) {
     const { prefixLimitBonus, suffixLimitBonus, craftedLimitBonus, socketLimit, socketCount,
       baseSocketMax, corruptedBonusSockets, jewelSocketLimit, jewelSocketCount, socketsBeforeConversion } = item;
-    Object.assign(state, { prefixLimitBonus, suffixLimitBonus, craftedLimitBonus, socketLimit, socketCount,
+    const runeLen = item.runes.length;
+    Object.assign(state, {
+      prefixLimitBonus, suffixLimitBonus, craftedLimitBonus,
+      socketLimit: Math.max(state.socketLimit, socketLimit, runeLen),
+      socketCount: Math.max(socketCount, runeLen),
       baseSocketMax, corruptedBonusSockets, jewelSocketLimit, jewelSocketCount, socketsBeforeConversion,
-      runes: [...item.runes], lockedRunes: item.lockedRunes?.slice() });
+      runes: [...item.runes], lockedRunes: item.lockedRunes?.slice(),
+    });
   }
   return state;
 }
@@ -4435,7 +4440,16 @@ function doesAffixMatchTarget(
   } else if (aff.pool === 'alloy') {
     if (target.sourcePool || !tm || tm.canRollNaturally || tm.alloyOptions.length === 0) return false;
   }
-  if (target.sourcePool === 'essence' && (aff.pool === 'alloy' || (!aff.isCrafted && aff.pool !== 'essence'))) return false;
+  if (target.sourcePool === 'essence') {
+    if (aff.pool === 'alloy' || aff.pool === 'desecrated' || aff.pool === 'bloodforged') return false;
+    const matchedEssenceOpt = tm && (
+      aff.isCrafted || aff.pool === 'essence'
+        ? tm.swapEssences.some((opt) => opt.satisfiesGoal)
+        : tm.upgradeEssences.some((opt) => opt.satisfiesGoal)
+    );
+    if (matchedEssenceOpt) return true;
+    if (!aff.isCrafted && aff.pool !== 'essence') return false;
+  }
   // Essence execution reports rank 1 even when the granted mod is a lower natural tier.
   const exactRank = aff.isCrafted && tm?.naturalTiers[0].find((tier) => tier.mod.id === aff.modId)?.rank;
   const rank = exactRank || aff.tierRank || 1;
