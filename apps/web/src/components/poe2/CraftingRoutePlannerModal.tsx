@@ -32,6 +32,7 @@ import {
   exportCraftingItemToCore,
   inferSlotTypeFromItemClass,
   instantiateRolledMod,
+  POE2_CRAFT_FORMULA_RECIPES,
   DEFAULT_CRAFT_PRICES,
   extractTargetsFromItemState,
   getAffixCapacities,
@@ -71,6 +72,10 @@ import {
 } from '../../storage/craftStorage';
 
 import { analyzeOptimalItemLevelsInWorker, solveCraftingRoutesInWorker } from '../../workers/craftSolverWorkerClient';
+
+import {
+  buildRepairedRouteGoal, describeTargetIssue, diagnoseRouteTargets, type RepairStrategy,
+} from '../../utils/poe2/routeGoalRepair';
 
 interface PlannerJob<T> {
   run: (signal: AbortSignal) => Promise<T>;
@@ -344,6 +349,35 @@ function BuildModPicker({ build, activeCalc, slot, baseName, itemLevel, ctx, loc
   );
 }
 
+function localizedTargets(source: readonly CraftTargetAffix[], baseName: string, itemLevel: number, ctx: CraftDataContext) {
+  const groups = listCraftGuideGoalGroups(baseName, itemLevel, ctx);
+  return source.map((target: CraftTargetAffix) => {
+    const match = groups.find(g => g.side === target.side && g.group === target.group &&
+      (!target.sourcePool || (g.origin === 'normal' ? (ctx.modById.get(g.bestModId)?.p ?? 'item') : g.origin) === target.sourcePool))
+      ?? groups.find(g => g.side === target.side && g.group === target.group);
+    return {
+      ...target,
+      sampleEn: target.sampleEn ?? match?.sampleEn ?? target.group,
+      sampleZh: target.sampleZh ?? match?.sampleZh ?? '目标词缀',
+      sampleZhTw: target.sampleZhTw ?? match?.sampleZhTw ?? target.sampleZh ?? match?.sampleZh ?? '目標詞綴',
+    };
+  });
+}
+
+function matchingRecipes(itemClass: string, ctx: CraftDataContext) {
+  const slot = inferSlotTypeFromItemClass(itemClass);
+  const available = POE2_CRAFT_FORMULA_RECIPES.filter(recipe => ctx.bases[recipe.baseName]);
+  const exact = available.filter(recipe => ctx.bases[recipe.baseName]?.itemClass === itemClass);
+  if (exact.length) return exact.slice(0, 3);
+  if (!itemClass || slot === 'Any') return [];
+  return available.filter(recipe =>
+    slot === 'Weapon 2' ? recipe.slot === 'Shield' :
+      inferSlotTypeFromItemClass(ctx.bases[recipe.baseName]!.itemClass ?? '') === slot,
+  ).slice(0, 3);
+}
+
+const recoveryButton = 'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-amber-400/40 px-2.5 py-1.5 text-xs text-amber-100 hover:bg-amber-400/15';
+
 interface CraftingRoutePlannerModalProps {
   open: boolean;
   initialPriceDrawerOpen?: boolean;
@@ -391,18 +425,7 @@ export function CraftingRoutePlannerModal({
   const initialTargets = useMemo(() => {
     const source = initialRecipe?.plannerTargets ?? saved?.targets;
     if (!source) return extractTargetsFromItemState(currentWorkbenchItem, ctx);
-    const groups = listCraftGuideGoalGroups(initialBase, initialLevel, ctx);
-    return source.map((target: CraftTargetAffix) => {
-      const match = groups.find(g => g.side === target.side && g.group === target.group &&
-        (!target.sourcePool || (g.origin === 'normal' ? (ctx.modById.get(g.bestModId)?.p ?? 'item') : g.origin) === target.sourcePool))
-        ?? groups.find(g => g.side === target.side && g.group === target.group);
-      return {
-        ...target,
-        sampleEn: target.sampleEn ?? match?.sampleEn ?? target.group,
-        sampleZh: target.sampleZh ?? match?.sampleZh ?? target.group,
-        sampleZhTw: target.sampleZhTw ?? match?.sampleZhTw ?? target.sampleZh ?? match?.sampleZh ?? target.group,
-      };
-    });
+    return localizedTargets(source, initialBase, initialLevel, ctx);
   }, [initialRecipe, saved, currentWorkbenchItem, ctx, initialBase, initialLevel]);
   const initialPrice = Number.isFinite(saved?.marketFinishedPriceEx) ? String(saved?.marketFinishedPriceEx) : '';
   const initialPromotion = Boolean((initialRecipe ?? saved)?.promoteSkillPlusOneViaBreach);
@@ -420,6 +443,9 @@ export function CraftingRoutePlannerModal({
 
   const [pickerSide, setPickerSide] = useState<'ALL' | 'P' | 'S'>('ALL');
   const [pickerSearch, setPickerSearch] = useState('');
+  const resultPanel = useRef<HTMLDivElement>(null);
+  const revealResult = useRef(false);
+  const pasteBox = useRef<HTMLTextAreaElement>(null);
   const [reversePasteOpen, setReversePasteOpen] = useState(false);
   const [reversePasteText, setReversePasteText] = useState('');
   const [reverseError, setReverseError] = useState<string | null>(null);
@@ -556,6 +582,8 @@ export function CraftingRoutePlannerModal({
   );
 
   const hasTargets = targets.length > 0 || flexibleGroups.length > 0;
+  const diagnostic = useMemo(() => open ? diagnoseRouteTargets({ ...goal, ctx }) : null,
+    [open, baseName, itemLevel, targets, flexibleGroups, goal.startingItem, ctx]);
   const levels = usePlannerReport(useMemo(() => {
     if (!open || !hasTargets) return null;
     const opts = {
@@ -568,12 +596,22 @@ export function CraftingRoutePlannerModal({
       server: () => analyzeOptimalItemLevels(baseName, itemLevel, targets, ctx, opts),
     };
   }, [open, hasTargets, baseName, itemLevel, targets, ctx, flexibleGroups, effectivePromoteBreach, goal.startingItem]));
-  const routes = usePlannerReport(useMemo(() => open ? {
+  const routes = usePlannerReport(useMemo(() => open && hasTargets ? {
     run: (signal: AbortSignal) => solveCraftingRoutesInWorker(goal, prices, ctx, signal),
     server: () => solveCraftingRoutes(goal, ctx, prices),
-  } : null, [open, goal, prices, ctx]));
+  } : null, [open, hasTargets, goal, prices, ctx]));
   const ilvlReport = levels.result;
   const report = routes.result;
+
+  // The recovery card sits above the editor on phones. Follow the newly solved
+  // route when it moves below the editor, but never interrupt manual edits.
+  useEffect(() => {
+    if (routes.pending) return;
+    if (revealResult.current && report?.feasible && window.matchMedia('(max-width: 1023px)').matches) {
+      resultPanel.current?.scrollIntoView({ block: 'start' });
+    }
+    revealResult.current = false;
+  }, [routes.pending, report]);
 
   const activeRoute: SolvedCraftRoute | null = useMemo(() => {
     if (!report || report.routes.length === 0) return null;
@@ -675,7 +713,38 @@ export function CraftingRoutePlannerModal({
     return presets;
   }, [open, availableGroups, targets]);
 
-  if (!open) return null;
+  if (!open || !diagnostic) return null;
+
+  const text = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
+  const repair = (strategy: RepairStrategy) => {
+    const repaired = buildRepairedRouteGoal({ ...goal, ctx, strategy });
+    revealResult.current = true;
+    setTargets(repaired.targets);
+    setItemLevel(repaired.itemLevel);
+    setSelectedStrategyId(null);
+  };
+  const loadRecipe = (recipe: CraftFormulaRecipe) => {
+    revealResult.current = true;
+    setBaseName(recipe.baseName);
+    setItemLevel(recipe.recommendedIlvl);
+    setTargets(localizedTargets(recipe.plannerTargets, recipe.baseName, recipe.recommendedIlvl, ctx));
+    setFlexibleGroups([]);
+    setPromoteSkillPlusOneViaBreach(Boolean(recipe.promoteSkillPlusOneViaBreach));
+    setUseCurrentItemAsStart(false);
+    setMarketPriceInput('');
+    setSelectedStrategyId(null);
+    setPickerSearch('');
+    setPickerSide('ALL');
+    setRouteViewMode('steps');
+    setReversePasteOpen(false);
+  };
+  const browseBook = onOpenFormulaBook && (
+    <button type="button" className={recoveryButton} onClick={onOpenFormulaBook}>
+      <BookOpen size={14} />
+      {hasTargets ? text('打开 1.0 公式宝典挑热门配方', 'Browse 1.0 Formula Book', '開啟 1.0 公式寶典挑熱門配方')
+        : text('1.0 公式化宝典', '1.0 Formula Book', '1.0 公式化寶典')}
+    </button>
+  );
 
   const suggestionSlot = targetSlot === 'Any' ? inferSlotTypeFromItemClass(selectedBaseClass, baseName) : targetSlot;
   const totalPCount = pCount + flexPCount + (effectivePromoteBreach && !targets.some((t) => t.group === 'LocalMaximumQuality') ? 1 : 0);
@@ -908,11 +977,11 @@ export function CraftingRoutePlannerModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 text-xs">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-6 sm:px-4 sm:pt-4 space-y-3 text-xs [overflow-wrap:anywhere]">
           <div
             data-testid="craft-route-disclaimer"
             role="note"
-            className="flex items-start gap-2 rounded-md border border-amber-500/35 bg-amber-950/25 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-100/90 min-w-0"
+            className="flex items-start gap-2 rounded-md border border-amber-500/35 bg-amber-950/25 px-2.5 py-1 text-[10px] leading-snug text-amber-100/90 min-w-0"
           >
             <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
             <p className="min-w-0 break-words">{translate(locale, 'craft.routeDisclaimer')}</p>
@@ -929,6 +998,7 @@ export function CraftingRoutePlannerModal({
                 )}
               </div>
               <textarea
+                ref={pasteBox}
                 rows={5}
                 value={reversePasteText}
                 onChange={(e) => setReversePasteText(e.target.value)}
@@ -1353,7 +1423,10 @@ export function CraftingRoutePlannerModal({
                         const grpMeta = availableGroups.find(
                           (g) => g.side === t.side && g.group === t.group && (!t.sourcePool || (g.origin === 'normal' ? ctx.modById.get(g.bestModId)?.p ?? 'item' : g.origin) === t.sourcePool),
                         );
-                        const maxTiers = grpMeta?.totalTiers ?? 6;
+                        const issue = diagnostic.issuesByTargetIndex.get(idx);
+                        const best = issue && 'bestReachableTierAtCurrentIlvl' in issue
+                          ? issue.bestReachableTierAtCurrentIlvl : undefined;
+                        const maxTiers = Math.max(grpMeta?.totalTiers ?? 6, best ?? 1, t.maxTierRank === 99 ? 1 : t.maxTierRank);
                         const label =
                           locale === 'en'
                             ? t.sampleEn ?? grpMeta?.sampleEn ?? t.group
@@ -1362,8 +1435,10 @@ export function CraftingRoutePlannerModal({
                               : t.sampleZh ?? grpMeta?.sampleZh ?? '目标词缀';
                         return (
                           <div
-                            key={`${t.side}:${t.group}`}
-                            className="rounded border border-[#2a334d] bg-[#0e121d] px-2.5 py-1.5 flex items-center justify-between gap-2"
+                            key={`${t.side}:${t.group}:${idx}`}
+                            className={`rounded border bg-[#0e121d] px-2.5 py-1.5 flex items-center justify-between gap-2 ${
+                              !issue ? 'border-[#2a334d]' : issue.kind === 'ilvl_too_low' ? 'border-amber-400/50' : 'border-rose-400/50'
+                            }`}
                           >
                             <div className="min-w-0 flex-1 space-y-0.5">
                               <div className="flex flex-wrap items-center gap-1">
@@ -1378,6 +1453,9 @@ export function CraftingRoutePlannerModal({
                                     ? uiText(locale, '前缀', 'P', '前綴')
                                     : uiText(locale, '后缀', 'S', '後綴')}
                                 </span>
+                                {issue && <span className="rounded bg-amber-400/10 px-1 py-0.5 text-[10px] font-semibold text-amber-200">
+                                  {describeTargetIssue(issue, locale)}
+                                </span>}
                                 {grpMeta?.origin === 'essence' && (
                                   <span className="px-1 rounded text-[9px] bg-cyan-500/15 text-cyan-200">
                                     {uiText(locale, '完美精髓', 'Essence', '完美精髓')}
@@ -1393,6 +1471,12 @@ export function CraftingRoutePlannerModal({
                                 )}
                               </div>
                               <div className="text-[11px] text-zinc-100 break-words">{formatCraftText(label, locale)}</div>
+                              {best !== undefined && <button type="button"
+                                className="py-1 text-[11px] text-sky-200 underline underline-offset-2"
+                                onClick={() => setTargets(prev => prev.map((item, i) =>
+                                  i === idx ? { ...item, maxTierRank: best } : item))}>
+                                {text(`放宽至当前物等最高 T${best}`, `Relax to best available T${best}`, `放寬至目前物等最高 T${best}`)}
+                              </button>}
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0">
@@ -1424,6 +1508,7 @@ export function CraftingRoutePlannerModal({
                                 onClick={() =>
                                   setTargets((prev) => prev.filter((_, i) => i !== idx))
                                 }
+                                aria-label={text('移除词缀', 'Remove modifier', '移除詞綴')}
                                 className="p-1 rounded text-zinc-500 hover:text-rose-400 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1638,16 +1723,52 @@ export function CraftingRoutePlannerModal({
             </div>
 
             {/* RIGHT (7 cols): Multi-Route Comparison & Step-by-Step Roadmap */}
-            <div className="lg:col-span-7 space-y-3 min-w-0">
-              {!report ? null : !report.feasible || !activeRoute ? (
-                <div className="rounded-lg border border-amber-500/40 bg-amber-950/20 p-4 flex items-start gap-2.5 text-amber-200">
+            <div ref={resultPanel} className={`lg:col-span-7 space-y-3 min-w-0 ${!hasTargets || report?.feasible === false ? 'max-lg:order-first' : ''}`}>
+              {!hasTargets ? (
+                <section data-testid="craft-route-quick-start" className="space-y-3 rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-3">
+                  <h4 className="font-semibold text-emerald-100">
+                    {text('快速开始 · 选择配方或导入成品', 'Quick start · Choose a recipe or paste an item', '快速開始 · 選擇配方或匯入成品')}
+                  </h4>
+                  {matchingRecipes(selectedBaseClass, ctx).map(recipe => (
+                    <button type="button" key={recipe.id} onClick={() => loadRecipe(recipe)}
+                      className="flex w-full items-center justify-between gap-2 rounded-md border border-emerald-500/25 bg-black/20 p-3 text-left hover:bg-emerald-500/10">
+                      <span className="min-w-0">
+                        <strong className="block text-emerald-100">{formatCraftText(text(recipe.titleZh, recipe.titleEn, recipe.titleZhTw), locale)}</strong>
+                        <span className="text-[11px] text-zinc-300">{formatBaseName(recipe.baseName, locale)} · iLvl {recipe.recommendedIlvl}</span>
+                      </span>
+                      <ArrowRight className="shrink-0 text-emerald-300" size={16} />
+                    </button>
+                  ))}
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={recoveryButton} onClick={() => {
+                      setReversePasteOpen(true);
+                      requestAnimationFrame(() => {
+                        pasteBox.current?.focus();
+                        pasteBox.current?.scrollIntoView({ block: 'center' });
+                      });
+                    }}>
+                      <ClipboardPaste size={14} />{text('粘贴市集成品反推', 'Reverse-Craft Paste', '貼上市集成品反推')}
+                    </button>
+                    {browseBook}
+                  </div>
+                </section>
+              ) : !report ? null : !report.feasible || !activeRoute ? (
+                <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-950/20 p-4 flex items-start gap-2.5 text-amber-200">
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <div className="font-bold">
                       {uiText(locale, '当前目标词缀组合暂无法生成路线', 'Cannot solve route for current goal', '目前目標詞綴組合暫無法生成路線')}
                     </div>
                     <div className="text-[11px] text-amber-100/90">
-                      {formatCraftText(
+                      {diagnostic.hasUncraftable ? text(
+                        '标记的词缀在此底材上即使物等达到 100 也无法生成。移除后可保留其他目标。',
+                        'The flagged modifiers cannot roll on this base even at iLvl 100. Remove them to keep the other targets.',
+                        '標記的詞綴在此基底上即使物等達到 100 也無法生成。移除後可保留其他目標。',
+                      ) : diagnostic.hasCapacityOrDuplicateConflict ? text(
+                        '请移除重复或超出词缀上限的目标。灵活目标也会占用词缀位。',
+                        'Remove duplicate or excess modifiers. Flexible targets also use affix slots.',
+                        '請移除重複或超出詞綴上限的目標。彈性目標也會佔用詞綴位。',
+                      ) : formatCraftText(
                         (locale === 'en'
                           ? report?.infeasibleReasonEn
                           : locale === 'zh-TW'
@@ -1655,6 +1776,34 @@ export function CraftingRoutePlannerModal({
                             : report?.infeasibleReasonZh) ?? '',
                         locale,
                       )}
+                    </div>
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      {diagnostic.canAutoRepair && (
+                        <button type="button" data-testid="craft-route-autofix-btn" disabled={routes.pending}
+                          className="inline-flex min-h-10 items-center gap-1.5 rounded-md bg-emerald-300 px-3 py-2 font-semibold text-emerald-950 hover:bg-emerald-200 disabled:opacity-50"
+                          onClick={() => repair('auto')}>
+                          <Sparkles size={15} />{text('一键修复目标并重新规划', 'Auto-Fix Goal & Solve', '一鍵修復目標並重新規劃')}
+                        </button>
+                      )}
+                      {diagnostic.removalCount > 0 && (
+                        <button type="button" data-testid="craft-route-remove-uncraftable-btn" disabled={routes.pending}
+                          className={recoveryButton} onClick={() => repair('remove_uncraftable')}>
+                          {text('移除不可制作词缀', 'Remove Uncraftable', '移除不可製作詞綴')} ({diagnostic.removalCount})
+                        </button>
+                      )}
+                      {diagnostic.suggestedMinIlvl && (
+                        <button type="button" data-testid="craft-route-raise-ilvl-btn" disabled={routes.pending}
+                          className={recoveryButton} onClick={() => repair('raise_ilvl')}>
+                          {text('升至所需物等', 'Raise to', '升至所需物等')} iLvl {diagnostic.suggestedMinIlvl}
+                        </button>
+                      )}
+                      {diagnostic.canRelaxTiers && (
+                        <button type="button" data-testid="craft-route-relax-tiers-btn" disabled={routes.pending}
+                          className={recoveryButton} onClick={() => repair('relax_tiers')}>
+                          {text('放宽至当前物等最高阶', 'Relax Tiers for Current iLvl', '放寬至目前物等最高階')}
+                        </button>
+                      )}
+                      {browseBook}
                     </div>
                   </div>
                 </div>
