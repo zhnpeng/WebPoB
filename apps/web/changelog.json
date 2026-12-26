@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.84",
+    "date": "2026-12-27",
+    "notes": {
+      "zh-CN": [
+        "修复左侧属性面板与移动端「面板」抽屉顶部「主技能 / 总 DPS」卡片在部分视口下被纵向压缩裁切的问题，并优化顶栏视觉焦点与多端适配：主技能卡片恢复完整高度、暗金渐变层次与右侧星盘纹样，将大号总 DPS 与明细跳转入口并排展示；顶栏收敛为仅突出「导入」金色主按钮，将保存、分享、反馈、语言与版本号统一为低对比深石板细描边工具按钮（保留版本更新提示金点），在 1440px 及以上宽屏展示 WebPoB 字标，优化 768–1023px 中等宽度顶栏布局，并将手机端顶栏改为「游戏 + 等级」与「完整升华名」双行排布，不再截断升华名称。",
+        "优化导入、装备、笔记与 PoE 2「模拟做装」表单及键盘交互体验：导入区保留全部指引说明并改用细金竖线降噪以突出输入框焦点，装备与工作区通用滑杆柔化为香槟金配色（保留全部装备稀有度与词缀语义色）；修复装备页点击「填入示例」后或导入页在已有有效分享码但剪贴板权限受阻时残留红色错误边框的问题；修复「笔记」页手机分屏粘贴超长链接挤占左栏及横屏低高度视口下底部颜色说明重叠的问题，并将桌面端笔记编辑字号提升至 14px；在 PoE 2「模拟做装」底材搜索框中补齐中文输入法组字状态（IME）按键保护、方向键移动自动滚入可视区，以及 1024px 展开侧栏时「目标槽位」下拉框的完整宽度展示。"
+      ],
+      "zh-TW": [
+        "修正左側屬性面板與行動端「面板」抽屜頂部「主技能 / 總 DPS」卡片於部分視口下被縱向壓縮裁切的問題，並最佳化頂欄視覺焦點與多端適配：主技能卡片恢復完整高度、暗金漸層層次與右側星盤紋樣，將大字總 DPS 與明細跳轉入口並排顯示；頂欄收斂為僅突顯「匯入」金色主按鈕，將儲存、分享、回饋、語言與版本號統一為低對比深石板細描邊工具按鈕（保留版本更新提示金點），於 1440px 及以上寬螢幕顯示 WebPoB 字標，最佳化 768–1023px 中等寬度頂欄版面，並將手機端頂欄改為「遊戲 + 等級」與「完整昇華名」雙行排列，不再截斷昇華名稱。",
+        "最佳化匯入、裝備、筆記與 PoE 2「模擬做裝」表單及鍵盤互動體驗：匯入區保留全部指引說明並改用細金直線降噪以突顯輸入框焦點，裝備與工作區通用滑桿柔化為香檳金配色（保留全部裝備稀有度與詞綴語意色）；修正裝備頁點擊「填入範例」後或匯入頁在已有有效分享碼但剪貼簿權限受阻時殘留紅色錯誤邊框的問題；修正「筆記」頁手機分割畫面貼上超長連結擠壓左欄及橫向低高度視口下底部顏色說明重疊的問題，並將桌面端筆記編輯字級提升至 14px；於 PoE 2「模擬做裝」基底搜尋框中補齊中文輸入法組字狀態（IME）按鍵保護、方向鍵移動自動捲入可視區，以及 1024px 展開側欄時「目標欄位」下拉選單的完整寬度顯示。"
+      ],
+      "en": [
+        "Fixed vertical clipping on the Main Skill / Total DPS hero card at the top of the desktop stats sidebar and mobile Stats drawer, and refined TopBar visual hierarchy across screen sizes: restored full hero card height, warm obsidian-gold surface depth, and subtle astrolabe emblem with paired Total DPS readout and breakdown link; focused TopBar hierarchy around Import as the single champagne-gold primary CTA while unifying Save, Share, Feedback, Language, and Version controls into restrained dark-slate bordered buttons (preserving the gold update indicator dot), added the WebPoB wordmark on ≥1440px desktops, improved 768–1023px tablet/split-screen header fitting, and switched mobile headers to a clean two-line Game + Level and full Ascendancy layout without truncation.",
+        "Refined form validation, readability, and keyboard ergonomics across Import, Items, Notes, and the PoE 2 Crafting Simulator: replaced the heavy blue poe.ninja guide box on the Import tab with a subtle gold hairline accent and softened generic range sliders to champagne gold while preserving all item rarity and modifier colors; cleared stale red error borders when loading sample items on the Items tab or when clipboard access is blocked over an already valid share code on Import; fixed mobile split-view long-URL wrapping, low-height landscape scroll bounds, and 14px desktop editor readability in Notes; and added IME composition key protection, arrow-key auto-scrolling in the base selector, and full-width Target Slot display at 1024px with an expanded sidebar in the PoE 2 Crafting Simulator."
+      ]
+    }
+  },
+  {
     "version": "0.9.83",
     "date": "2026-12-26",
     "notes": {
