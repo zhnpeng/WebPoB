@@ -57,6 +57,7 @@ import {
   getTreeForGame,
   hasOfficialPoe2SpectresLoaded,
   hasOfficialTreeLoaded,
+  hasLocaleOverlayLoaded,
   isBloodlineAscendancyId,
   isUnallocatablePlaceholderNode,
   isWeaponSetDisallowedNode,
@@ -947,13 +948,16 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         (b.game === 'poe2' && (b.tree.weaponSet2NodeIds?.length ?? 0) > 0),
     );
   };
-  let inFlightCalcTarget: { mutationSeq: number; locale: Locale; promise: Promise<void> } | null = null;
-  let pendingAutoPickTarget: {
+  interface PendingAutoPickTarget {
     mutationSeq: number;
     locale: Locale;
+    build: Build;
+    ticket: number;
     outputPublished: boolean;
     promise: Promise<void>;
-  } | null = null;
+  }
+  let inFlightCalcTarget: { mutationSeq: number; locale: Locale; promise: Promise<void> } | null = null;
+  let pendingAutoPickTarget: PendingAutoPickTarget | null = null;
   let queuedCoalescedCalc: {
     build: Build;
     mutationSeq: number;
@@ -983,6 +987,8 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         if (output && ticket === calcSeq && buildMutationSeq === mutationSeq && get().locale === locale) {
           const holdingForAutoPick =
             pendingAutoPickTarget !== null &&
+            pendingAutoPickTarget.ticket === ticket &&
+            pendingAutoPickTarget.build === targetBuild &&
             pendingAutoPickTarget.mutationSeq === mutationSeq &&
             pendingAutoPickTarget.locale === locale;
           if (holdingForAutoPick) {
@@ -1016,10 +1022,23 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     return runPromise;
   };
 
-  const scheduleCalc = (targetBuild: Build, opts?: { coalesce?: boolean }): Promise<void> => {
+  const scheduleCalc = (
+    targetBuild: Build,
+    opts?: { coalesce?: boolean; autoPickTarget?: PendingAutoPickTarget },
+  ): Promise<void> => {
     const ticket = ++calcSeq;
     const mutationSeq = buildMutationSeq;
     const locale = get().locale;
+    if (opts?.autoPickTarget) {
+      opts.autoPickTarget.ticket = ticket;
+      opts.autoPickTarget.build = targetBuild;
+      opts.autoPickTarget.outputPublished = false;
+      pendingAutoPickTarget = opts.autoPickTarget;
+    } else if (pendingAutoPickTarget) {
+      // Any replacement calculation (including non-history mutations such as setShowAllocationOrder)
+      // supersedes the pending auto-pick and takes independent ownership of calcReady.
+      pendingAutoPickTarget = null;
+    }
     set({ calcReady: false, calcError: null });
     if (opts?.coalesce && calcInFlightCount > 0) {
       if (queuedCoalescedCalc) {
@@ -1251,7 +1270,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       preserveRecoverableDraft?: boolean;
       backgroundHydration?: boolean;
       preserveUserInteraction?: boolean;
-      onBeforeScheduleCalc?: (reconciledBuild: Build) => void;
+      createAutoPickTarget?: (reconciledBuild: Build) => PendingAutoPickTarget | undefined;
     },
   ): Promise<void> => {
     if (!opts?.backgroundHydration && !opts?.preserveUserInteraction) {
@@ -1335,8 +1354,15 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     } else {
       set({ build: nextBuild, calcReady: false, calcError: null, ...recoverablePatch });
     }
-    opts?.onBeforeScheduleCalc?.(nextBuild);
-    return scheduleCalc(nextBuild, { coalesce: opts?.coalesceCalc });
+    const autoPickTarget =
+      opts?.createAutoPickTarget?.(nextBuild) ??
+      (opts?.backgroundHydration &&
+      pendingAutoPickTarget &&
+      pendingAutoPickTarget.mutationSeq === buildMutationSeq &&
+      pendingAutoPickTarget.locale === get().locale
+        ? pendingAutoPickTarget
+        : undefined);
+    return scheduleCalc(nextBuild, { coalesce: opts?.coalesceCalc, autoPickTarget });
   };
 
   const commitPlanner = (cur: Build, planner: Poe2BuildPlannerMetadata) => {
@@ -1923,12 +1949,25 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const game = gameArg ?? get().build.game;
       const locale = localeArg ?? get().locale;
       if (locale !== 'zh-TW') return;
+      if (hasLocaleOverlayLoaded(game, locale)) return;
       const manifest = await loadDataManifest('/data');
       const manifestFile = manifest?.games?.[game]?.i18n?.[locale];
+      const wasLoadedBeforeFetch = hasLocaleOverlayLoaded(game, locale);
       const loaded = await loadLocaleOverlay(game, locale, '/data', manifestFile);
-      if (loaded && get().build.game === game && get().locale === locale) {
+      if (loaded && !wasLoadedBeforeFetch && get().build.game === game && get().locale === locale) {
         const cur = get().build;
         set({ treeRevision: get().treeRevision + 1 });
+        if (
+          pendingAutoPickTarget &&
+          pendingAutoPickTarget.build === cur &&
+          pendingAutoPickTarget.mutationSeq === buildMutationSeq &&
+          pendingAutoPickTarget.locale === locale
+        ) {
+          if (!pendingAutoPickTarget.outputPublished) {
+            void scheduleCalc(cur, { autoPickTarget: pendingAutoPickTarget });
+          }
+          return;
+        }
         void scheduleCalc(cur);
       }
     },
@@ -1963,17 +2002,35 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
           normalizeTreeVersion(get().build.tree.treeVersion) === normalizeTreeVersion(expectedVersion)
         ) {
           if (!officialLoadCount) set({ dataLoading: false });
-          if (!get().calcReady) {
+          while (
+            !get().calcReady &&
+            get().calcError === null &&
+            get().build.game === game &&
+            normalizeTreeVersion(get().build.tree.treeVersion) === normalizeTreeVersion(expectedVersion)
+          ) {
             const curBuild = get().build;
             const curLocale = get().locale;
-            if (pendingAutoPickTarget && pendingAutoPickTarget.mutationSeq === buildMutationSeq && pendingAutoPickTarget.locale === curLocale) {
+            if (
+              pendingAutoPickTarget &&
+              pendingAutoPickTarget.build === curBuild &&
+              pendingAutoPickTarget.locale === curLocale
+            ) {
               await pendingAutoPickTarget.promise;
-            } else if (inFlightCalcTarget && inFlightCalcTarget.mutationSeq === buildMutationSeq && inFlightCalcTarget.locale === curLocale) {
+            } else if (
+              inFlightCalcTarget &&
+              inFlightCalcTarget.mutationSeq === buildMutationSeq &&
+              inFlightCalcTarget.locale === curLocale
+            ) {
               await inFlightCalcTarget.promise;
-            } else if (queuedCoalescedCalc && queuedCoalescedCalc.mutationSeq === buildMutationSeq && queuedCoalescedCalc.locale === curLocale) {
+            } else if (
+              queuedCoalescedCalc &&
+              queuedCoalescedCalc.mutationSeq === buildMutationSeq &&
+              queuedCoalescedCalc.locale === curLocale
+            ) {
               await queuedCoalescedCalc.promise;
             } else {
               await scheduleCalc(curBuild);
+              break;
             }
           }
         }
@@ -2260,19 +2317,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       const replaceLocale = get().locale;
       const autoPickBox: {
         finish: (() => void) | null;
-        target: {
-          mutationSeq: number;
-          locale: Locale;
-          outputPublished: boolean;
-          promise: Promise<void>;
-        } | null;
+        target: PendingAutoPickTarget | null;
       } = { finish: null, target: null };
       try {
         const calcPromise = commitBuild(effectiveBuild, {
           clearHistory: true,
           preserveMutationSeq: true,
           preserveUserInteraction: Boolean(options?.fromColdStartRecovery),
-          onBeforeScheduleCalc: (reconciledBuild) => {
+          createAutoPickTarget: (reconciledBuild) => {
             if (options?.autoPickBestSkill && !preservedMainSkill && buildNeedsAutoPickBestSkill(reconciledBuild)) {
               const gatePromise = new Promise<void>((resolve) => {
                 autoPickBox.finish = resolve;
@@ -2280,11 +2332,14 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               autoPickBox.target = {
                 mutationSeq: replaceMutationSeq,
                 locale: replaceLocale,
+                build: reconciledBuild,
+                ticket: 0,
                 outputPublished: false,
                 promise: gatePromise,
               };
-              pendingAutoPickTarget = autoPickBox.target;
+              return autoPickBox.target;
             }
+            return undefined;
           },
         });
         // Imported builds may target a historical tree version (old share links). Load
@@ -2298,7 +2353,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         const activeAutoPickTarget = autoPickBox.target;
         if (activeAutoPickTarget) {
           const initialCalcSucceeded =
+            pendingAutoPickTarget === activeAutoPickTarget &&
             activeAutoPickTarget.outputPublished &&
+            activeAutoPickTarget.build === committedBuild &&
+            activeAutoPickTarget.ticket === calcSeq &&
             get().calcError === null &&
             committedBuild.id === effectiveBuild.id &&
             buildMutationSeq === replaceMutationSeq &&
@@ -2308,7 +2366,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               const picked = await pickBestSkillInWorker(committedBuild, get().locale);
               const cur = get().build;
               if (
+                pendingAutoPickTarget === activeAutoPickTarget &&
                 cur === committedBuild &&
+                activeAutoPickTarget.ticket === calcSeq &&
                 buildMutationSeq === replaceMutationSeq &&
                 get().locale === replaceLocale
               ) {
@@ -2339,7 +2399,9 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
             } catch (err) {
               console.warn('[WebPoB] Auto-pick highest DPS skill failed:', err);
               if (
+                pendingAutoPickTarget === activeAutoPickTarget &&
                 get().build === committedBuild &&
+                activeAutoPickTarget.ticket === calcSeq &&
                 buildMutationSeq === replaceMutationSeq &&
                 get().locale === replaceLocale &&
                 get().calcError === null

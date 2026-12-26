@@ -856,4 +856,217 @@ describe('URL imports and worker calculation settlement', () => {
       warn.mockRestore();
     }
   });
+
+  it('gives setShowAllocationOrder replacement calculations independent readiness ownership in both completion orders', async () => {
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    const makeImported = (id: string): Build => ({
+      ...createEmptyBuild('poe2'),
+      id,
+      mainSkillGroupId: 'sg1',
+      skills: [
+        { id: 'sg1', label: 'Skill 1', enabled: true, gems: [] },
+        { id: 'sg2', label: 'Skill 2', enabled: true, gems: [] },
+      ],
+    });
+
+    // Order A: replacement calc resolves BEFORE stale picker resolves
+    const importedA = makeImported('alloc-order-a');
+    const initCalcA = deferred<CalcOutput>();
+    const allocCalcA = deferred<CalcOutput>();
+    const pickA = deferred<{
+      mainSkillGroupId: string;
+      activeWeaponSet: 1 | 2;
+      totalDps: number;
+      skillName: { en: string; zh: string };
+      changed: boolean;
+      output: CalcOutput;
+    }>();
+    mocks.calculate.mockReturnValueOnce(initCalcA.promise).mockReturnValueOnce(allocCalcA.promise);
+    mocks.pickBest.mockReturnValueOnce(pickA.promise);
+
+    const replacingA = store.getState().replaceBuild(importedA, { autoPickBestSkill: true });
+    initCalcA.resolve(createEmptyCalcOutput(importedA));
+    await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
+
+    store.getState().setShowAllocationOrder(true);
+    expect(store.getState().calcReady).toBe(false);
+
+    const allocOutA = createEmptyCalcOutput(store.getState().build);
+    allocOutA.offence.totalDps = 3333;
+    allocCalcA.resolve(allocOutA);
+    await vi.waitFor(() => expect(store.getState().calcReady).toBe(true));
+    expect(store.getState().calc).toBe(allocOutA);
+
+    const stalePickOutA = createEmptyCalcOutput(importedA);
+    stalePickOutA.offence.totalDps = 9999;
+    pickA.resolve({
+      mainSkillGroupId: 'sg2',
+      activeWeaponSet: 1,
+      totalDps: 9999,
+      skillName: { en: 'Skill 2', zh: '技能 2' },
+      changed: true,
+      output: stalePickOutA,
+    });
+    await replacingA;
+    expect(store.getState().calcReady).toBe(true);
+    expect(store.getState().calc).toBe(allocOutA);
+    expect(store.getState().build.mainSkillGroupId).toBe('sg1');
+
+    // Order B: stale picker resolves BEFORE replacement calc resolves
+    store.getState().setShowAllocationOrder(false);
+    const importedB = makeImported('alloc-order-b');
+    const initCalcB = deferred<CalcOutput>();
+    const allocCalcB = deferred<CalcOutput>();
+    const pickB = deferred<{
+      mainSkillGroupId: string;
+      activeWeaponSet: 1 | 2;
+      totalDps: number;
+      skillName: { en: string; zh: string };
+      changed: boolean;
+      output: CalcOutput;
+    }>();
+    mocks.pickBest.mockClear();
+    mocks.calculate.mockReset().mockReturnValueOnce(initCalcB.promise).mockReturnValueOnce(allocCalcB.promise);
+    mocks.pickBest.mockReturnValueOnce(pickB.promise);
+
+    const replacingB = store.getState().replaceBuild(importedB, { autoPickBestSkill: true });
+    initCalcB.resolve(createEmptyCalcOutput(importedB));
+    await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
+
+    store.getState().setShowAllocationOrder(true);
+    pickB.resolve({
+      mainSkillGroupId: 'sg2',
+      activeWeaponSet: 1,
+      totalDps: 9999,
+      skillName: { en: 'Skill 2', zh: '技能 2' },
+      changed: true,
+      output: stalePickOutA,
+    });
+    await replacingB;
+    // Must stay pending until allocCalcB resolves
+    expect(store.getState().calcReady).toBe(false);
+
+    const allocOutB = createEmptyCalcOutput(store.getState().build);
+    allocOutB.offence.totalDps = 4444;
+    allocCalcB.resolve(allocOutB);
+    await vi.waitFor(() => expect(store.getState().calcReady).toBe(true));
+    expect(store.getState().calc).toBe(allocOutB);
+    expect(store.getState().build.mainSkillGroupId).toBe('sg1');
+  });
+
+  it('deduplicates cached zh-TW overlay during overlapping ensureOfficialDataLoaded across both pre-calc and mid-pick timings', async () => {
+    const dataMod = await import('@webpob/data');
+    dataMod.registerLocaleOverlay('poe2', 'zh-TW', {
+      game: 'poe2',
+      locale: 'zh-TW',
+      source: 'test',
+      generatedAt: '2026-12-26T00:00:00.000Z',
+      classes: {},
+      ascendancies: {},
+      nodes: {},
+      nodeStats: {},
+      masteries: {},
+      gems: {},
+      bases: {},
+      uniques: {},
+    });
+    const { useWebPobStore: store } = await import('../store/useWebPobStore');
+    // Put store in zh-TW before importing
+    mocks.calculate.mockResolvedValueOnce(createEmptyCalcOutput(store.getState().build));
+    store.getState().setLocale('zh-TW');
+    await Promise.resolve();
+    mocks.calculate.mockReset().mockImplementation(() => new Promise(() => {}));
+    mocks.pickBest.mockReset().mockImplementation(() => new Promise(() => {}));
+
+    const makeTwImport = (id: string): Build => ({
+      ...createEmptyBuild('poe2'),
+      id,
+      mainSkillGroupId: 'sg_aura',
+      skills: [
+        { id: 'sg_aura', label: 'Aura', enabled: true, gems: [] },
+        { id: 'sg_twister', label: 'Twister', enabled: true, gems: [] },
+      ],
+    });
+
+    // Timing 1: ensureOfficialDataLoaded starts BEFORE initial calculation resolves
+    const tw1 = makeTwImport('tw-overlap-pre-calc');
+    const init1 = deferred<CalcOutput>();
+    const pick1 = deferred<{
+      mainSkillGroupId: string;
+      activeWeaponSet: 1 | 2;
+      totalDps: number;
+      skillName: { en: string; zh: string };
+      changed: boolean;
+      output: CalcOutput;
+    }>();
+    mocks.calculate.mockReturnValueOnce(init1.promise);
+    mocks.pickBest.mockReturnValueOnce(pick1.promise);
+
+    const replacing1 = store.getState().replaceBuild(tw1, { autoPickBestSkill: true });
+    const loading1 = store.getState().ensureOfficialDataLoaded('poe2', tw1.tree.treeVersion);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
+
+    init1.resolve(createEmptyCalcOutput(tw1));
+    await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
+    expect(store.getState().calcReady).toBe(false);
+
+    const pickedOut1 = createEmptyCalcOutput(tw1);
+    pickedOut1.offence.totalDps = 8632.15;
+    pick1.resolve({
+      mainSkillGroupId: 'sg_twister',
+      activeWeaponSet: 1,
+      totalDps: 8632.15,
+      skillName: { en: 'Twister', zh: '旋龍' },
+      changed: true,
+      output: pickedOut1,
+    });
+    await Promise.all([replacing1, loading1]);
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
+    expect(store.getState().calcReady).toBe(true);
+    expect(store.getState().build.mainSkillGroupId).toBe('sg_twister');
+
+    // Timing 2: ensureOfficialDataLoaded starts AFTER initial calculation resolves (during deferred pick)
+    mocks.calculate.mockReset().mockImplementation(() => new Promise(() => {}));
+    mocks.pickBest.mockReset().mockImplementation(() => new Promise(() => {}));
+    const tw2 = makeTwImport('tw-overlap-mid-pick');
+    const init2 = deferred<CalcOutput>();
+    const pick2 = deferred<{
+      mainSkillGroupId: string;
+      activeWeaponSet: 1 | 2;
+      totalDps: number;
+      skillName: { en: string; zh: string };
+      changed: boolean;
+      output: CalcOutput;
+    }>();
+    mocks.calculate.mockReturnValueOnce(init2.promise);
+    mocks.pickBest.mockReturnValueOnce(pick2.promise);
+
+    const replacing2 = store.getState().replaceBuild(tw2, { autoPickBestSkill: true });
+    init2.resolve(createEmptyCalcOutput(tw2));
+    await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
+
+    const loading2 = store.getState().ensureOfficialDataLoaded('poe2', tw2.tree.treeVersion);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
+    expect(store.getState().calcReady).toBe(false);
+
+    const pickedOut2 = createEmptyCalcOutput(tw2);
+    pickedOut2.offence.totalDps = 9100;
+    pick2.resolve({
+      mainSkillGroupId: 'sg_twister',
+      activeWeaponSet: 1,
+      totalDps: 9100,
+      skillName: { en: 'Twister', zh: '旋龍' },
+      changed: true,
+      output: pickedOut2,
+    });
+    await Promise.all([replacing2, loading2]);
+    expect(mocks.calculate).toHaveBeenCalledTimes(1);
+    expect(store.getState().calcReady).toBe(true);
+    expect(store.getState().build.mainSkillGroupId).toBe('sg_twister');
+  });
 });
