@@ -1,8 +1,9 @@
 import type { Build, EquipmentSlotId, Item, Locale, PassiveTreeData } from '@webpob/core';
 import {
-  computePoolProbabilities, exportCraftingItemToCore, getExistingModCategoryTags, validateCraftAction,
-  type CraftDataContext, type CraftedCoreItem, type CraftingItemState, type PoolProbabilityReport,
-  type PoolQueryOptions, type RecombineInput,
+  computePoolProbabilities, exportCraftingItemToCore, getExistingModCategoryTags, getMaterialPriceEx,
+  validateCraftAction, type CraftDataContext, type CraftedAffixInstance, type CraftedCoreItem,
+  type CraftingItemState, type CraftPriceTable, type PoolProbabilityReport, type PoolQueryOptions,
+  type RecombineInput,
 } from '@webpob/craft';
 import { getTreeForGame } from '@webpob/data';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
@@ -81,6 +82,41 @@ export async function calculateCraftBuildDeltas(
   return deltas;
 }
 
+export function buildSingleAddDraftState(
+  craftState: CraftingItemState,
+  affix: CraftedAffixInstance,
+  slot: EquipmentSlotId,
+  targetRarity: CraftingItemState['rarity'],
+  consumesCatalyst: boolean,
+): CraftingItemState {
+  const next: CraftingItemState = {
+    ...craftState,
+    rarity: targetRarity,
+    slotType: slot,
+    prefixes: affix.side === 'P' ? [...craftState.prefixes, affix] : craftState.prefixes,
+    suffixes: affix.side === 'S' ? [...craftState.suffixes, affix] : craftState.suffixes,
+  };
+  if (consumesCatalyst) {
+    next.catalystQuality = 0;
+    delete next.catalystId;
+    delete next.catalystTag;
+  }
+  return next;
+}
+
+export function computeSingleAddStepCostEx(
+  currencyId: string,
+  consumedOmenIds: readonly string[],
+  prices: CraftPriceTable,
+  ctx: CraftDataContext,
+): number {
+  let total = getMaterialPriceEx(currencyId, prices, ctx);
+  for (const omenId of consumedOmenIds) {
+    total += getMaterialPriceEx(omenId, prices, ctx);
+  }
+  return total;
+}
+
 /**
  * Returns the exact pool report for pure single-addition currencies (1 draw, no removal):
  * Transmutation, Augmentation, Regal (promoting Magic -> Rare), and single-draw Exalted Orbs.
@@ -92,12 +128,18 @@ export function computeSingleAddStepPoolReport(
   currencyId: string,
   activeOmenIds: readonly string[],
   ctx: CraftDataContext,
-): { report: PoolProbabilityReport; targetRarity: 'MAGIC' | 'RARE' } | null {
+): {
+  report: PoolProbabilityReport;
+  targetRarity: 'MAGIC' | 'RARE';
+  consumesCatalyst: boolean;
+  consumedOmenIds: string[];
+} | null {
   const cur = ctx.meta.currencies.find(c => c.id === currencyId);
   if (!cur) return null;
   const op = cur.operation;
   if (op !== 'transmute' && op !== 'augment' && op !== 'regal' && op !== 'exalt') return null;
-  if (!validateCraftAction(state, { kind: 'currency', id: currencyId }, activeOmenIds, ctx).valid) return null;
+  const validation = validateCraftAction(state, { kind: 'currency', id: currencyId }, activeOmenIds, ctx);
+  if (!validation.valid) return null;
   const omens = op === 'transmute' || op === 'augment'
     ? []
     : activeOmenIds.flatMap(id => ctx.meta.omens.filter(o => o.id === id && o.operation === op));
@@ -107,6 +149,7 @@ export function computeSingleAddStepPoolReport(
   const side = omens.find(o => o.addSide)?.addSide;
   const cat = omens.find(o => o.catalystWeightPerPct);
   const def = state.catalystQuality > 0 ? ctx.meta.catalysts.find(c => c.id === state.catalystId) : undefined;
+  const consumesCatalyst = Boolean(op === 'exalt' && cat && state.catalystQuality > 0);
   const options: PoolQueryOptions = {
     minLevel: cur.minLevel,
     allowedSides: side ? [side] : undefined,
@@ -115,7 +158,9 @@ export function computeSingleAddStepPoolReport(
     homogenisingTags: omens.some(o => o.homogenising) ? getExistingModCategoryTags(state) : undefined,
   };
   const report = computePoolProbabilities({ ...state, rarity: targetRarity }, ctx, options);
-  return report.totalWeight > 0 ? { report, targetRarity } : null;
+  return report.totalWeight > 0
+    ? { report, targetRarity, consumesCatalyst, consumedOmenIds: validation.consumedOmenIds }
+    : null;
 }
 
 /**

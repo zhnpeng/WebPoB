@@ -61,6 +61,22 @@ export function craftCodeFromLocation({ hash, search }: Pick<Location, 'hash' | 
   return new URLSearchParams(hash.slice(1)).get('craft') || new URLSearchParams(search).get('craft');
 }
 
+export async function resolveValidatedCraftShareLocation(
+  loc: Pick<Location, 'pathname' | 'search' | 'hash'>,
+): Promise<
+  | { status: 'none' }
+  | { status: 'valid'; code: string; plan: SavedCraftPlanRecord }
+  | { status: 'invalid'; code: string; cleanedUrl: string | null }
+> {
+  const code = craftCodeFromLocation(loc);
+  if (!code) return { status: 'none' };
+  const plan = await decodeCraftPlanShareCode(code);
+  if (!plan) {
+    return { status: 'invalid', code, cleanedUrl: stripCraftCodeFromUrl(loc, code) };
+  }
+  return { status: 'valid', code, plan };
+}
+
 export function stripCraftCodeFromUrl(
   loc: Pick<Location, 'pathname' | 'search' | 'hash'>,
   codeToStrip?: string | null,

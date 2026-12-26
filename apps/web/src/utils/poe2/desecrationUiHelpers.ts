@@ -59,7 +59,7 @@ export function resolveCraftPoolPreview(
   } else {
     const op = previewOptions?.operation;
     const isRegal = op === 'regal';
-    const isNoOmenNormalOp = op === 'transmute' || op === 'augment';
+    const isExaltScope = poolViewMode === 'normal' && (!op || op === 'exalt');
     if (poolViewMode === 'desecrated') {
       query.requiredDesecrationTag = ctx.meta.omens.find(o => activeOmenIds.includes(o.id) && o.desecrationTag)?.desecrationTag;
     }
@@ -67,31 +67,25 @@ export function resolveCraftPoolPreview(
       if (poolViewMode === 'normal' && isRegal) {
         if (activeOmenIds.includes('OmenofSinistralCoronation')) query.allowedSides = ['P'];
         else if (activeOmenIds.includes('OmenofDextralCoronation')) query.allowedSides = ['S'];
-      } else if (!isNoOmenNormalOp) {
-        if (
-          (poolViewMode === 'normal' && activeOmenIds.includes('OmenofSinistralExaltation')) ||
-          (poolViewMode === 'desecrated' && activeOmenIds.includes('OmenofSinistralNecromancy'))
-        ) {
-          query.allowedSides = ['P'];
-        } else if (
-          (poolViewMode === 'normal' && activeOmenIds.includes('OmenofDextralExaltation')) ||
-          (poolViewMode === 'desecrated' && activeOmenIds.includes('OmenofDextralNecromancy'))
-        ) {
-          query.allowedSides = ['S'];
-        }
+      } else if (isExaltScope) {
+        if (activeOmenIds.includes('OmenofSinistralExaltation')) query.allowedSides = ['P'];
+        else if (activeOmenIds.includes('OmenofDextralExaltation')) query.allowedSides = ['S'];
+      } else if (poolViewMode === 'desecrated') {
+        if (activeOmenIds.includes('OmenofSinistralNecromancy')) query.allowedSides = ['P'];
+        else if (activeOmenIds.includes('OmenofDextralNecromancy')) query.allowedSides = ['S'];
       }
     }
-    if (!isRegal && !isNoOmenNormalOp && activeOmenIds.includes('OmenofCatalysingExaltation') && craftState.catalystQuality > 0) {
+    if (isExaltScope && activeOmenIds.includes('OmenofCatalysingExaltation') && craftState.catalystQuality > 0) {
       const catalyst = ctx.meta.catalysts.find(c => c.id === craftState.catalystId);
       if (catalyst) {
         query.catalystMatchTags = catalyst.matchTags;
         query.catalystMultiplier = 1 + craftState.catalystQuality * 0.1;
       }
     }
-    if (!isNoOmenNormalOp && (
-      (isRegal && activeOmenIds.includes('OmenofHomogenisingCoronation')) ||
-      (!isRegal && (activeOmenIds.includes('OmenofHomogenisingExaltation') || activeOmenIds.includes('OmenofHomogenisingCoronation')))
-    )) {
+    if (
+      (poolViewMode === 'normal' && isRegal && activeOmenIds.includes('OmenofHomogenisingCoronation')) ||
+      (isExaltScope && activeOmenIds.includes('OmenofHomogenisingExaltation'))
+    ) {
       query.homogenisingTags = getExistingModCategoryTags(craftState);
     }
     query.ignoreSlotCapacity = previewState.prefixes.length >= 3 && previewState.suffixes.length >= 3;

@@ -5,7 +5,7 @@ import {
   CRAFT_DRAFT_STORAGE_KEY, CRAFT_IDB_OPEN_TIMEOUT_MS, CRAFT_IDB_TX_TIMEOUT_MS,
   CRAFT_PLANS_JSON_FORMAT, CRAFT_PRICE_STORAGE_KEY, CRAFT_PRICES_JSON_FORMAT,
   CRAFT_PLAN_JSON_FORMAT, craftCodeFromLocation, decodeCraftPlanShareCode, encodeCraftPlanShareCode,
-  normalizeCraftPriceTable, stripCraftCodeFromUrl, subscribeCraftPricesChanged,
+  normalizeCraftPriceTable, resolveValidatedCraftShareLocation, stripCraftCodeFromUrl, subscribeCraftPricesChanged,
   clearCraftWorkbenchDraft, computeCraftPlanFingerprint, createCraftPlanId, deleteSavedCraftPlan,
   exportCraftPlanToJson, exportCraftPricesPayload, hasCustomCraftPricesInStorage,
   importCraftPricesPayload, listSavedCraftPlans, loadSavedCraftPricesFromStorage,
@@ -390,5 +390,20 @@ describe('shared craft plans and price edits', () => {
     expect(stripCraftCodeFromUrl({ pathname: '/', search: '?lang=zh-CN&craft=abc', hash: '' }, 'abc')).toBe('/?lang=zh-CN');
     expect(stripCraftCodeFromUrl({ pathname: '/', search: '?craft=abc', hash: '#craft=abc&other=1' }, 'abc')).toBe('/#other=1');
     expect(stripCraftCodeFromUrl({ pathname: '/', search: '?lang=en', hash: '#pob=xyz' }, 'abc')).toBeNull();
+  });
+
+  it('validates #craft= share links before navigating so #craft=garbage never switches games or wipes undo', async () => {
+    const garbage = await resolveValidatedCraftShareLocation({ pathname: '/', search: '?lang=en', hash: '#craft=garbage' });
+    expect(garbage).toEqual({ status: 'invalid', code: 'garbage', cleanedUrl: '/?lang=en' });
+
+    const code = await encodeCraftPlanShareCode(plan);
+    const valid = await resolveValidatedCraftShareLocation({ pathname: '/', search: '', hash: `#craft=${code}` });
+    expect(valid.status).toBe('valid');
+    if (valid.status === 'valid') {
+      expect(valid.plan).toEqual(plan);
+    }
+
+    const empty = await resolveValidatedCraftShareLocation({ pathname: '/', search: '', hash: '' });
+    expect(empty).toEqual({ status: 'none' });
   });
 });

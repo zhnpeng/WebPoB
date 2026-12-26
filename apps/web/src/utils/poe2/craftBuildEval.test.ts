@@ -4,13 +4,14 @@ import { createEmptyBuild, registerBaseItems, registerCraftMeta, registerItemMod
 import type { CalcOutput, PassiveTreeData } from '@webpob/core';
 import {
   buildCraftDataContext, buildPoolReport, createBlankCraftingItem, createFormulaStarterItem,
-  executeRecombine, exportCraftingItemToCore, instantiateRolledMod, POE2_CRAFT_FORMULA_RECIPES,
-  type CraftDataContext,
+  DEFAULT_CRAFT_PRICES, executeRecombine, exportCraftingItemToCore, instantiateRolledMod,
+  POE2_CRAFT_FORMULA_RECIPES, type CraftDataContext,
 } from '@webpob/craft';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import {
-  buildCraftComparisonBuild, calculateCraftBuildDeltas, computeSingleAddStepPoolReport,
-  computeSingleStepExpectedValue, listAllocatedPoe2JewelSockets, synthesizeRecombinePreviewItem,
+  buildCraftComparisonBuild, buildSingleAddDraftState, calculateCraftBuildDeltas,
+  computeSingleAddStepCostEx, computeSingleAddStepPoolReport, computeSingleStepExpectedValue,
+  listAllocatedPoe2JewelSockets, synthesizeRecombinePreviewItem,
 } from './craftBuildEval';
 
 vi.mock('../../workers/calcWorkerClient', () => ({ calculateBatchInWorker: vi.fn() }));
@@ -150,6 +151,52 @@ it('weights per-tier deltas accurately and restricts single-step EV pools to 1-d
     expect(regal!.targetRarity).toBe('RARE');
     expect(regal!.report.totalWeight).toBeGreaterThan(0);
   }
+});
+
+it('strips catalyst quality and prices active Omens when evaluating Catalysing Exaltation step EV', () => {
+  const read = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../public/data/poe2-${name}.json`, import.meta.url), 'utf8'));
+  registerBaseItems(read('bases'));
+  registerItemMods(read('item-mods'));
+  registerCraftMeta(read('craft-meta'));
+  const realCtx = buildCraftDataContext()!;
+  const ring = createBlankCraftingItem('Gold Ring', realCtx, { itemLevel: 82, rarity: 'RARE' });
+  const lifeMod = realCtx.mods.find(m => m.p === 'item' && m.g === 'IncreasedLife' && m.lv <= 82 && m.s[0]?.includes('130'))
+    ?? realCtx.mods.find(m => m.p === 'item' && m.g === 'IncreasedLife' && m.lv <= 82)!;
+  const lifeAffix = instantiateRolledMod(lifeMod, 'P', () => 1, { tierRank: 1 });
+  ring.prefixes = [lifeAffix];
+  ring.catalystId = 'FleshCatalyst';
+  ring.catalystTag = 'Life';
+  ring.catalystQuality = 20;
+
+  const baseExport = exportCraftingItemToCore(ring);
+  expect(baseExport.catalystQuality).toBe(20);
+  const baseLifeNum = Number(baseExport.explicits[0]!.match(/\+(\d+)/)?.[1]);
+
+  const step = computeSingleAddStepPoolReport(ring, 'ExaltedOrb', ['OmenofCatalysingExaltation'], realCtx)!;
+  expect(step).not.toBeNull();
+  expect(step.consumesCatalyst).toBe(true);
+  expect(step.consumedOmenIds).toEqual(['OmenofCatalysingExaltation']);
+  expect(computeSingleAddStepCostEx('ExaltedOrb', step.consumedOmenIds, DEFAULT_CRAFT_PRICES, realCtx)).toBe(
+    DEFAULT_CRAFT_PRICES.materials.ExaltedOrb! + DEFAULT_CRAFT_PRICES.materials.OmenofCatalysingExaltation!,
+  );
+
+  const fireRes = realCtx.mods.find(m => m.p === 'item' && m.g === 'FireResistance' && m.lv <= 82)!;
+  const added = instantiateRolledMod(fireRes, 'S', () => 0.5, { tierRank: 1 });
+  const postCatalysing = exportCraftingItemToCore(buildSingleAddDraftState(ring, added, 'Ring 1', 'RARE', true));
+  expect(postCatalysing.catalystQuality).toBeUndefined();
+  const postLifeNum = Number(postCatalysing.explicits[0]!.match(/\+(\d+)/)?.[1]);
+  expect(postLifeNum).toBeLessThan(baseLifeNum);
+
+  // Without Catalysing Omen, catalyst quality and boosted life remain intact and cost is 1 Ex.
+  const plainStep = computeSingleAddStepPoolReport(ring, 'ExaltedOrb', [], realCtx)!;
+  expect(plainStep.consumesCatalyst).toBe(false);
+  expect(plainStep.consumedOmenIds).toEqual([]);
+  expect(computeSingleAddStepCostEx('ExaltedOrb', plainStep.consumedOmenIds, DEFAULT_CRAFT_PRICES, realCtx)).toBe(
+    DEFAULT_CRAFT_PRICES.materials.ExaltedOrb!,
+  );
+  const postPlain = exportCraftingItemToCore(buildSingleAddDraftState(ring, added, 'Ring 1', 'RARE', false));
+  expect(postPlain.catalystQuality).toBe(20);
+  expect(Number(postPlain.explicits[0]!.match(/\+(\d+)/)?.[1])).toBe(baseLifeNum);
 });
 
 it('matches a successful engine recombination and isolates all retained rolls and sockets', () => {

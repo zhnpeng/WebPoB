@@ -8,7 +8,7 @@ import {
 } from '@webpob/craft';
 import { localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../../workers/calcWorkerClient';
-import { buildCraftComparisonBuild, type CraftBuildDelta } from '../../utils/poe2/craftBuildEval';
+import { buildCraftComparisonBuild, buildSingleAddDraftState, type CraftBuildDelta } from '../../utils/poe2/craftBuildEval';
 import { alloyCurrencyName, essencePoolPreview, formatCraftText, formatWeightConfidenceLabel } from '../../utils/poe2/craftingGuide';
 import {
   classifyDesecrationChoiceOrigin, classifyDesecrationGroupOrigin, getDesecrationOriginLabel,
@@ -81,6 +81,7 @@ export interface PoolBuildDeltaSnapshot {
   slot: EquipmentSlotId;
   jewelSocketNodeId?: number;
   targetRarity: CraftingItemState['rarity'];
+  consumesCatalyst: boolean;
   tierDeltas: Record<string, CraftBuildDelta>;
 }
 
@@ -184,9 +185,17 @@ export function CraftModPoolPanel({
     slot: EquipmentSlotId;
     jewelSocketNodeId?: number;
     targetRarity: CraftingItemState['rarity'];
+    consumesCatalyst: boolean;
     locale: Locale;
     deltas: Record<string, CraftBuildDelta>;
   } | null>(null);
+  const consumesCatalyst = Boolean(
+    poolViewMode === 'normal' &&
+    (!previewOptions?.operation || previewOptions.operation === 'exalt') &&
+    craftState.rarity === 'RARE' &&
+    activeOmenIds.includes('OmenofCatalysingExaltation') &&
+    craftState.catalystQuality > 0,
+  );
   useEffect(() => {
     setPoolDeltas({});
     setEvaluated(null);
@@ -199,6 +208,7 @@ export function CraftModPoolPanel({
       tierCacheRef.current.slot === comparison.slot &&
       tierCacheRef.current.jewelSocketNodeId === jewelSocketNodeId &&
       tierCacheRef.current.targetRarity === effectiveRarity &&
+      tierCacheRef.current.consumesCatalyst === consumesCatalyst &&
       tierCacheRef.current.locale === locale,
     );
     if (!cacheMatches) {
@@ -228,13 +238,9 @@ export function CraftModPoolPanel({
         const affix = instantiateRolledMod(tier.mod, group.side, () => 0.5, {
           tierRank: tier.tierRank, isDesecrated: poolViewMode === 'desecrated' || tier.mod.p === 'desecrated',
         });
-        return exportCraftingItemToCore({
-          ...craftState,
-          rarity: effectiveRarity,
-          slotType: comparison.slot,
-          prefixes: group.side === 'P' ? [...craftState.prefixes, affix] : craftState.prefixes,
-          suffixes: group.side === 'S' ? [...craftState.suffixes, affix] : craftState.suffixes,
-        });
+        return exportCraftingItemToCore(
+          buildSingleAddDraftState(craftState, affix, comparison.slot, effectiveRarity, consumesCatalyst),
+        );
       };
       try {
         const baseOut = await calculateBuildInWorker(basePreviewBuild, locale);
@@ -313,6 +319,7 @@ export function CraftModPoolPanel({
               slot: comparison.slot,
               jewelSocketNodeId,
               targetRarity: effectiveRarity,
+              consumesCatalyst,
               locale,
               deltas: nextTierDeltas,
             };
@@ -322,6 +329,7 @@ export function CraftModPoolPanel({
               slot: comparison.slot,
               jewelSocketNodeId,
               targetRarity: effectiveRarity,
+              consumesCatalyst,
               tierDeltas: nextTierDeltas,
             });
           }
@@ -337,7 +345,7 @@ export function CraftModPoolPanel({
       }
     }, 150);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [sortStat, exportedCoreItem, craftState, isSlotCompatible, comparison, jewelBaselineBuild, previewOptions?.rarityOverride, poolGroups, poolViewMode, locale, jewelSocketNodeId, tree, onFamilyBuildDeltas]);
+  }, [sortStat, exportedCoreItem, craftState, isSlotCompatible, comparison, jewelBaselineBuild, previewOptions?.rarityOverride, consumesCatalyst, poolGroups, poolViewMode, locale, jewelSocketNodeId, tree, onFamilyBuildDeltas]);
   const visiblePoolGroups = useMemo(() => {
     const score = (g: typeof filteredPoolGroups[number]) => poolDeltas[g.side + ':' + g.group] ?? 0;
     return sortStat ? [...filteredPoolGroups].sort((a, b) => score(b) - score(a)) : filteredPoolGroups;

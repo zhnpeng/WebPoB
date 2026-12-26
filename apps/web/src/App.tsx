@@ -55,7 +55,7 @@ import { BuildInspectorProvider } from './components/BuildInspector';
 import { containDialog } from './utils/experienceDialog';
 import { formatCompactChromeDps, readDesktopStatsCollapsed, shouldHandleTreeFocusShortcut, writeDesktopStatsCollapsed } from './utils/desktopWorkspaceChrome';
 import { hasAlliesWorkspace } from './utils/alliesWorkspace';
-import { craftCodeFromLocation } from './storage/craftStorage';
+import { craftCodeFromLocation, resolveValidatedCraftShareLocation } from './storage/craftStorage';
 
 const BuildOverview = lazyWithRetry(() => import('./components/BuildOverview').then(m => ({ default: m.BuildOverview })));
 const BuildCompare = lazyWithRetry(() => import('./components/BuildCompare').then(m => ({ default: m.BuildCompare })));
@@ -305,10 +305,31 @@ export function App() {
     };
   }, []);
 
-  // Route #craft= / ?craft= shared crafting plan links directly into PoE 2 Crafting Simulator
+  // Route validated #craft= / ?craft= shared crafting plan links into PoE 2 Crafting Simulator
+  const craftShareGenRef = useRef(0);
   useEffect(() => {
-    const openSharedCraftPlan = () => {
-      if (!craftCodeFromLocation(window.location)) return;
+    let cancelled = false;
+    const openSharedCraftPlan = async () => {
+      const code = craftCodeFromLocation(window.location);
+      if (!code) return;
+      const gen = ++craftShareGenRef.current;
+      const resolved = await resolveValidatedCraftShareLocation(window.location);
+      if (cancelled || gen !== craftShareGenRef.current) return;
+      if (craftCodeFromLocation(window.location) !== code) return;
+      if (resolved.status === 'invalid') {
+        if (resolved.cleanedUrl) window.history.replaceState(window.history.state, '', resolved.cleanedUrl);
+        const curLocale = useWebPobStore.getState().locale;
+        setImportErrorToast(
+          uiText(
+            curLocale,
+            '无效的做装方案分享码，已保留当前构筑。',
+            'Invalid craft plan share code. Your current build was kept unchanged.',
+            '無效的做裝方案分享碼，已保留目前流派。',
+          ),
+        );
+        return;
+      }
+      if (resolved.status !== 'valid') return;
       const store = useWebPobStore.getState();
       if (store.build.game !== 'poe2') {
         store.switchGame('poe2');
@@ -317,12 +338,16 @@ export function App() {
         useWebPobStore.getState().setActiveTab('craft');
       }
     };
-    openSharedCraftPlan();
-    window.addEventListener('hashchange', openSharedCraftPlan);
-    window.addEventListener('popstate', openSharedCraftPlan);
+    void openSharedCraftPlan();
+    const onLocationChange = () => {
+      void openSharedCraftPlan();
+    };
+    window.addEventListener('hashchange', onLocationChange);
+    window.addEventListener('popstate', onLocationChange);
     return () => {
-      window.removeEventListener('hashchange', openSharedCraftPlan);
-      window.removeEventListener('popstate', openSharedCraftPlan);
+      cancelled = true;
+      window.removeEventListener('hashchange', onLocationChange);
+      window.removeEventListener('popstate', onLocationChange);
     };
   }, []);
 

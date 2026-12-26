@@ -65,7 +65,6 @@ import {
   getActiveItemTags,
   getAffixCapacities,
   getApplicableCraftRunes,
-  getMaterialPriceEx,
   importCoreItemToCrafting,
   normalizeCraftSockets,
   instantiateRolledMod,
@@ -127,6 +126,7 @@ import { ItemIcon } from '../ItemIcon';
 import { CraftingEndgameToolsPanel, type CraftAnointOption } from './CraftingEndgameToolsPanel';
 import {
   buildCraftComparisonBuild,
+  computeSingleAddStepCostEx,
   computeSingleAddStepPoolReport,
   computeSingleStepExpectedValue,
   listAllocatedPoe2JewelSockets,
@@ -740,7 +740,8 @@ export function CraftingSimulatorTab() {
     if (typeof window === 'undefined') return;
     const syncShareFromLocation = () => {
       const nextCode = craftCodeFromLocation(window.location);
-      if (nextCode) setShareCode(nextCode);
+      setShareCode(nextCode);
+      if (!nextCode) setSharedPlan(null);
     };
     window.addEventListener('hashchange', syncShareFromLocation);
     window.addEventListener('popstate', syncShareFromLocation);
@@ -3733,7 +3734,7 @@ export function CraftingSimulatorTab() {
               <div className="text-[11px] text-amber-300">
                 {uiText(locale, `当前底材与槽位「${getSlotLabel(locale, targetSlot)}」不匹配，请先切换兼容槽位或底材。`, `Current base is incompatible with ${getSlotLabel(locale, targetSlot)}; switch to a matching slot or base.`, `目前基底與欄位「${getSlotLabel(locale, targetSlot)}」不相容，請先切換相容欄位或基底。`)}
               </div>
-            ) : craftState.itemClass === 'Jewel' ? (
+            ) : craftState.itemClass === 'Jewel' && !canEvaluateJewelDelta ? (
               <div className="text-[11px] text-amber-300" data-testid="craft-jewel-socket-incompatible">
                 {allocatedJewelSockets.length > 0
                   ? uiText(
@@ -3744,7 +3745,11 @@ export function CraftingSimulatorTab() {
                     )
                   : uiText(locale, '珠宝请存入装备库后在天赋树插槽查看收益', 'Save Jewel to Stash to socket in Passive Tree', '珠寶請存入裝備庫後在天賦樹插槽查看收益')}
               </div>
-            ) : !isCalculatingDelta && (
+            ) : isCalculatingDelta ? (
+              <div className="text-[11px] text-zinc-400">
+                {uiText(locale, '正在计算穿戴收益…', 'Calculating build impact…', '正在計算穿戴收益…')}
+              </div>
+            ) : (
               <div className="text-[11px] text-zinc-400">
                 {uiText(locale, '暂无收益预览', 'Preview unavailable', '暫無收益預覽')}
               </div>
@@ -4035,7 +4040,8 @@ export function CraftingSimulatorTab() {
                 poolBuildDeltas.baselineBuild !== expectedBaseline ||
                 poolBuildDeltas.slot !== comparison.slot ||
                 poolBuildDeltas.jewelSocketNodeId !== selectedJewelSocketId ||
-                poolBuildDeltas.targetRarity !== stepPool.targetRarity
+                poolBuildDeltas.targetRarity !== stepPool.targetRarity ||
+                poolBuildDeltas.consumesCatalyst !== stepPool.consumesCatalyst
               ) {
                 return null;
               }
@@ -4045,7 +4051,7 @@ export function CraftingSimulatorTab() {
               if (!allTiers.length || !allTiers.every((k) => Object.hasOwn(poolBuildDeltas.tierDeltas, k))) {
                 return null;
               }
-              const costEx = getMaterialPriceEx(hoveredPopover.ref.id, craftPrices, ctx);
+              const costEx = computeSingleAddStepCostEx(hoveredPopover.ref.id, stepPool.consumedOmenIds, craftPrices, ctx);
               const ev = computeSingleStepExpectedValue(stepPool.report, {}, costEx, poolBuildDeltas.tierDeltas);
               if (ev.evaluatedWeightPct <= 0) return null;
               return (
