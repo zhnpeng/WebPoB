@@ -36,6 +36,12 @@ export interface PersistedGuidedSessionRef {
   routeSummary?: SavedCraftRouteSummary;
 }
 
+export interface CraftWorkbenchHistoryMeta {
+  consumption: Record<string, number>;
+  targetSlot: EquipmentSlotId;
+  activeOmenIds: string[];
+}
+
 export interface CraftWorkbenchDraftSnapshot {
   version: 1;
   updatedAt: number;
@@ -47,7 +53,33 @@ export interface CraftWorkbenchDraftSnapshot {
   consumption: Record<string, number>;
   craftLogs: CraftLogEntry[];
   historyPast: CraftingItemState[];
+  historyMetaPast?: CraftWorkbenchHistoryMeta[];
   guidedSession?: PersistedGuidedSessionRef | null;
+}
+
+export function craftCodeFromLocation({ hash, search }: Pick<Location, 'hash' | 'search'>): string | null {
+  return new URLSearchParams(hash.slice(1)).get('craft') || new URLSearchParams(search).get('craft');
+}
+
+export function stripCraftCodeFromUrl(
+  loc: Pick<Location, 'pathname' | 'search' | 'hash'>,
+  codeToStrip?: string | null,
+): string | null {
+  const search = new URLSearchParams(loc.search);
+  const hash = new URLSearchParams(loc.hash.slice(1));
+  let changed = false;
+  if (search.has('craft') && (!codeToStrip || search.get('craft') === codeToStrip)) {
+    search.delete('craft');
+    changed = true;
+  }
+  if (hash.has('craft') && (!codeToStrip || hash.get('craft') === codeToStrip)) {
+    hash.delete('craft');
+    changed = true;
+  }
+  if (!changed) return null;
+  const nextSearch = search.size ? `?${search.toString()}` : '';
+  const nextHash = hash.size ? `#${hash.toString()}` : '';
+  return `${loc.pathname}${nextSearch}${nextHash}`;
 }
 
 export type SavedCraftPlanMode = 'route' | 'workbench';
@@ -346,19 +378,45 @@ function guidedRef(x: unknown): PersistedGuidedSessionRef | null | undefined {
   return { goal: x.goal, strategyId: x.strategyId, routeSummary: summary(x.routeSummary) };
 }
 
+function validHistoryMeta(x: unknown): x is CraftWorkbenchHistoryMeta {
+  return isObject(x) && counts(x.consumption) && slot(x.targetSlot) && strings(x.activeOmenIds);
+}
+
 export function validateCraftWorkbenchDraft(raw: unknown): CraftWorkbenchDraftSnapshot | null {
   if (!isObject(raw) || raw.version !== 1 || !finite(raw.updatedAt) || !slot(raw.targetSlot)
     || !nonempty(raw.selectedBaseName) || !intRange(raw.itemLevelInput, 1, 100) || !validItem(raw.craftState)
     || !strings(raw.activeOmenIds) || !counts(raw.consumption)
     || !Array.isArray(raw.historyPast) || !Array.isArray(raw.craftLogs)) return null;
-  const historyPast = raw.historyPast.slice(-CRAFT_DRAFT_MAX_HISTORY).filter(validItem);
+  const hasAlignedMeta = Array.isArray(raw.historyMetaPast) && raw.historyMetaPast.length === raw.historyPast.length;
+  const startIdx = Math.max(0, raw.historyPast.length - CRAFT_DRAFT_MAX_HISTORY);
+  const historyPast: CraftingItemState[] = [];
+  const historyMetaPast: CraftWorkbenchHistoryMeta[] = [];
+  for (let i = startIdx; i < raw.historyPast.length; i++) {
+    const item = raw.historyPast[i];
+    if (!validItem(item)) continue;
+    historyPast.push(item);
+    if (hasAlignedMeta) {
+      const meta = (raw.historyMetaPast as unknown[])[i];
+      historyMetaPast.push(validHistoryMeta(meta) ? {
+        consumption: { ...meta.consumption },
+        targetSlot: meta.targetSlot,
+        activeOmenIds: [...meta.activeOmenIds],
+      } : {
+        consumption: { ...raw.consumption },
+        targetSlot: raw.targetSlot,
+        activeOmenIds: [...raw.activeOmenIds],
+      });
+    }
+  }
   const craftLogs = raw.craftLogs.slice(-CRAFT_DRAFT_MAX_LOGS).filter(log =>
     isObject(log) && finite(log.id) && strings([log.en, log.zh, log.zhTw]));
   return {
     version: 1, updatedAt: raw.updatedAt, targetSlot: raw.targetSlot,
     selectedBaseName: raw.selectedBaseName, itemLevelInput: raw.itemLevelInput,
     craftState: raw.craftState, activeOmenIds: raw.activeOmenIds, consumption: raw.consumption,
-    historyPast, craftLogs, guidedSession: guidedRef(raw.guidedSession),
+    historyPast,
+    ...(hasAlignedMeta ? { historyMetaPast } : {}),
+    craftLogs, guidedSession: guidedRef(raw.guidedSession),
   };
 }
 
@@ -371,7 +429,7 @@ export function writeCraftWorkbenchDraft(
 ): boolean {
   const snapshot = validateCraftWorkbenchDraft({ ...draft, version: 1, updatedAt: draft.updatedAt ?? Date.now() });
   return !!snapshot && (write(CRAFT_DRAFT_STORAGE_KEY, snapshot)
-    || write(CRAFT_DRAFT_STORAGE_KEY, { ...snapshot, historyPast: [], craftLogs: [] }));
+    || write(CRAFT_DRAFT_STORAGE_KEY, { ...snapshot, historyPast: [], historyMetaPast: [], craftLogs: [] }));
 }
 
 export function clearCraftWorkbenchDraft(): void {

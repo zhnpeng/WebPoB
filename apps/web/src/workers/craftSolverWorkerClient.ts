@@ -60,9 +60,19 @@ function request<T extends CraftSolverReport | IlvlOptimizationReport | CraftMon
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const id = ++nextId;
+    let settled = false;
     const cancel = () => {
+      if (settled) return;
+      settled = true;
       signal?.removeEventListener('abort', cancel);
       if (pending.get(task.type)?.id === id) pending.delete(task.type);
+      if (running?.id === id) {
+        // Terminate the active worker so a cancelled long-running trial cannot stall queued solves.
+        running = undefined;
+        worker?.terminate?.();
+        worker = cachedContext = undefined;
+        dispatch();
+      }
       reject(new DOMException('Craft calculation cancelled', 'AbortError'));
     };
     if (signal?.aborted) return cancel();
@@ -72,6 +82,8 @@ function request<T extends CraftSolverReport | IlvlOptimizationReport | CraftMon
     const job: Job = {
       id, task, ctx, cancel,
       finish(reply) {
+        if (settled) return;
+        settled = true;
         signal?.removeEventListener('abort', cancel);
         if ('error' in reply) reject(new Error(reply.error));
         else resolve(reply.result as T);
@@ -80,7 +92,8 @@ function request<T extends CraftSolverReport | IlvlOptimizationReport | CraftMon
     pending.set(task.type, job);
     if (typeof Worker === 'undefined') {
       queueMicrotask(() => {
-        if (pending.get(task.type) !== job) return;
+        if (settled || pending.get(task.type) !== job) return;
+        settled = true;
         pending.delete(task.type);
         signal?.removeEventListener('abort', cancel);
         try { resolve(fallback()); } catch (error) { reject(error); }

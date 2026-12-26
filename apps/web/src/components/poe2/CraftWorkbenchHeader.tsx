@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BookOpen, ClipboardPaste, Compass, Copy, FolderOpen, Hammer, Redo2, Save, Sparkles, Undo2 } from 'lucide-react';
 import type { Locale } from '@webpob/core';
+import { POE2_CRAFT_FORMULA_RECIPES } from '@webpob/craft';
 import { t, uiText } from '@webpob/i18n';
 
 interface Props {
@@ -82,7 +83,7 @@ export function CraftWorkbenchHeader({
           data-testid="craft-formula-book-btn"
           onClick={onBook}
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/55 text-amber-200 cursor-pointer"
-          title={uiText(locale, '按部位、职业流派与预算筛选 1.0 实战公式化做装宝典，一键载入底材或导入智能路线', 'Browse 16 PoE 2 1.0 formula guides by slot, build archetype & budget', '依部位、職業流派與預算篩選 1.0 實戰公式化做裝寶典，一鍵載入基底或匯入智慧路線')}
+          title={uiText(locale, `按部位、职业流派与预算筛选 ${POE2_CRAFT_FORMULA_RECIPES.length} 套 1.0 实战公式化做装宝典，一键载入底材或导入智能路线`, `Browse ${POE2_CRAFT_FORMULA_RECIPES.length} PoE 2 1.0 formula guides by slot, build archetype & budget`, `依部位、職業流派與預算篩選 ${POE2_CRAFT_FORMULA_RECIPES.length} 套 1.0 實戰公式化做裝寶典，一鍵載入基底或匯入智慧路線`)}
         >
           <Sparkles className="w-3.5 h-3.5" />
           <span>{uiText(locale, '做装宝典', 'Formula Book', '做裝寶典')}</span>

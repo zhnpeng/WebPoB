@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import { getWeaponSetForSlot, type Build, type CalcOutput, type EquipmentSlotId, type Locale } from '@webpob/core';
 import { parseItemText } from '@webpob/codec';
-import { baseMatchesEquipmentSlot, getCraftMetaForGame, lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
+import { getCraftMetaForGame, lookupBaseNameZh, lookupBaseNameZhTw } from '@webpob/data';
+import { candidateFitsSlot } from '../../utils/tradeCandidate';
 import {
   analyzeOptimalItemLevels,
   applyCraftEconomyPreset,
@@ -175,6 +176,22 @@ interface SuggestionInput {
   baseName: string;
   itemLevel: number;
   locale: Locale;
+}
+
+export function canSuggestBuildModsForSlot(
+  build: Build | undefined,
+  slot: EquipmentSlotId | 'Any',
+  baseName: string,
+  itemLevel: number,
+  ctx: CraftDataContext,
+): boolean {
+  if (build?.game !== 'poe2' || slot === 'Any') return false;
+  const base = ctx.bases[baseName];
+  if (!base) return false;
+  const itemClass = base.itemClass ?? base.itemType ?? '';
+  if (itemClass === 'Jewel') return false;
+  const probe = exportCraftingItemToCore(createBlankCraftingItem(baseName, ctx, { rarity: 'RARE', itemLevel, slotType: slot }));
+  return candidateFitsSlot(probe, base, slot, 'poe2', false, build);
 }
 
 export async function evaluateBuildMods(
@@ -1512,9 +1529,8 @@ export function CraftingRoutePlannerModal({
                   )}
                 </div>
 
-                {build?.game === 'poe2' && suggestionSlot !== 'Any' && selectedBaseClass !== 'Jewel' && ctx.bases[baseName] &&
-                  baseMatchesEquipmentSlot(suggestionSlot, ctx.bases[baseName], 'poe2', baseName) && (
-                    <BuildModPicker build={build} activeCalc={activeCalc} slot={suggestionSlot} baseName={baseName}
+                {canSuggestBuildModsForSlot(build, suggestionSlot, baseName, itemLevel, ctx) && (
+                    <BuildModPicker build={build!} activeCalc={activeCalc} slot={suggestionSlot as EquipmentSlotId} baseName={baseName}
                       itemLevel={itemLevel} ctx={ctx} locale={locale} capacities={capacities} flexible={flexibleGroups}
                       apply={next => {
                         setTargets(next);

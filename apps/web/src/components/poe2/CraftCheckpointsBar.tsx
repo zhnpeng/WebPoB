@@ -27,6 +27,36 @@ export function checkpointDiff(point: CraftCheckpoint, current: Pick<CraftCheckp
   return `${cost} · DPS ${signed(relative)}%`;
 }
 
+export function cloneWorkbenchSnapshot(snap: WorkbenchSnapshot): WorkbenchSnapshot {
+  return {
+    craftState: structuredClone(snap.craftState),
+    consumption: { ...snap.consumption },
+    targetSlot: snap.targetSlot,
+    activeOmenIds: [...snap.activeOmenIds],
+  };
+}
+
+export function createCraftCheckpoint(
+  current: Omit<CraftCheckpoint, 'id' | 'label' | 'createdAt'>,
+  id: number,
+  customLabel: string,
+  locale: Locale,
+  createdAt = Date.now(),
+): CraftCheckpoint {
+  const cloned = cloneWorkbenchSnapshot(current);
+  const { prefixes, suffixes } = cloned.craftState;
+  const fractured = [...prefixes, ...suffixes].some(a => a.isFractured);
+  const auto = fractured ? uiText(locale, '破溃后', 'Post-Fracture', '分裂後') : `${prefixes.length}P / ${suffixes.length}S`;
+  return {
+    ...cloned,
+    totalCostEx: current.totalCostEx,
+    dpsDeltaPct: current.dpsDeltaPct,
+    id,
+    createdAt,
+    label: customLabel.trim() || `#${id} ${auto}`,
+  };
+}
+
 export function CraftCheckpointsBar({ locale, current, onRestore }: {
   locale: Locale;
   current: Omit<CraftCheckpoint, 'id' | 'label' | 'createdAt'>;
@@ -38,11 +68,7 @@ export function CraftCheckpointsBar({ locale, current, onRestore }: {
   function save() {
     if (points.length >= 5) return;
     const id = ++serial.current;
-    const { prefixes, suffixes } = current.craftState;
-    const fractured = [...prefixes, ...suffixes].some(a => a.isFractured);
-    const auto = fractured ? uiText(locale, '破溃后', 'Post-Fracture', '分裂後') : `${prefixes.length}P / ${suffixes.length}S`;
-    // Item edits and spend changes replace their state objects, so branches can share snapshots.
-    setPoints([...points, { ...current, id, createdAt: Date.now(), label: label.trim() || `#${id} ${auto}` }]);
+    setPoints(prev => [...prev, createCraftCheckpoint(current, id, label, locale)]);
     setLabel('');
   }
   return (
@@ -57,7 +83,7 @@ export function CraftCheckpointsBar({ locale, current, onRestore }: {
         </button>
       </form>
       {points.map(point => <div key={point.id} className="flex items-center gap-1">
-        <button type="button" data-testid="craft-checkpoint-restore" onClick={() => onRestore(point)}
+        <button type="button" data-testid="craft-checkpoint-restore" onClick={() => onRestore({ ...point, ...cloneWorkbenchSnapshot(point) })}
           title={uiText(locale, '恢复检查点', 'Restore Checkpoint', '還原檢查點')}
           className="flex min-w-0 flex-1 flex-wrap justify-between gap-1 rounded bg-white/5 p-1.5 text-left hover:bg-white/10">
           <span className="min-w-0 break-words text-sky-200">↶ {point.label}</span>

@@ -169,12 +169,16 @@ describe('PoE 2 workbench previews', () => {
   });
 });
 
-import { applyCraftAction } from '@webpob/craft';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { applyCraftAction, createFormulaStarterItem, POE2_CRAFT_FORMULA_RECIPES } from '@webpob/craft';
 import type { CalcOutput } from '@webpob/core';
 import { autoRollSummary, matchesTargets, runAutoRoll } from './CraftAutoRollBar';
-import { checkpointDiff } from './CraftCheckpointsBar';
+import { checkpointDiff, cloneWorkbenchSnapshot, createCraftCheckpoint } from './CraftCheckpointsBar';
 import { formatPoolDelta, poolStat, sameTarget, type PinnedTarget } from './CraftModPoolPanel';
-import { craftCodeFromLocation } from './CraftingSimulatorTab';
+import { CraftWorkbenchHeader } from './CraftWorkbenchHeader';
+import { craftCodeFromLocation, draftHistoryToSnapshots } from './CraftingSimulatorTab';
+import { resolveCraftPoolPreview } from '../../utils/poe2/desecrationUiHelpers';
 
 describe('PoE 2 workbench branches and pinned rolls', () => {
   function scenario() {
@@ -269,5 +273,52 @@ describe('PoE 2 workbench branches and pinned rolls', () => {
     expect(craftCodeFromLocation({ hash: '#craft=a_b-c', search: '?lang=en&craft=fallback' })).toBe('a_b-c');
     expect(craftCodeFromLocation({ hash: '#pob=build', search: '?lang=zh-TW&craft=abc' })).toBe('abc');
     expect(craftCodeFromLocation({ hash: '#pob=build', search: '?lang=en' })).toBeNull();
+  });
+
+  it('deep-clones checkpoints on save and restore, restores per-step undo spend, previews Regal on Magic starters, and shows dynamic recipe count in header', () => {
+    const { magic } = scenario();
+    const firstAffix = magic.prefixes[0] ?? magic.suffixes[0]!;
+    firstAffix.rolls = [15];
+    const point = createCraftCheckpoint({
+      craftState: magic, consumption: { ChaosOrb: 2 }, targetSlot: 'Ring 1', activeOmenIds: ['OmenofWhittling'],
+      totalCostEx: 5, dpsDeltaPct: 12,
+    }, 1, 'Saved', 'en', 100);
+    // Mutating the source roll/consumption/omens after saving must NOT mutate the checkpoint.
+    firstAffix.rolls[0] = 999;
+    const savedAffix = point.craftState.prefixes[0] ?? point.craftState.suffixes[0]!;
+    expect(savedAffix.rolls[0]).toBe(15);
+    const restored = cloneWorkbenchSnapshot(point);
+    (restored.craftState.prefixes[0] ?? restored.craftState.suffixes[0]!).rolls[0] = 777;
+    expect(savedAffix.rolls[0]).toBe(15);
+
+    // Persisted historyMetaPast restores per-step consumption (e.g. 5 Chaos -> undo back to 1 Ex).
+    const snaps = draftHistoryToSnapshots({
+      historyPast: [magic, magic],
+      historyMetaPast: [
+        { consumption: { ExaltedOrb: 1 }, targetSlot: 'Ring 1', activeOmenIds: [] },
+        { consumption: { ExaltedOrb: 1, ChaosOrb: 4 }, targetSlot: 'Ring 1', activeOmenIds: [] },
+      ],
+      consumption: { ExaltedOrb: 1, ChaosOrb: 5 },
+      targetSlot: 'Ring 1',
+      activeOmenIds: [],
+    });
+    expect(snaps[0]?.consumption).toEqual({ ExaltedOrb: 1 });
+    expect(snaps[1]?.consumption).toEqual({ ExaltedOrb: 1, ChaosOrb: 4 });
+
+    // Regal hover preview promotes full 1P+1S Magic starters to Rare so Regal pool weight is non-zero.
+    for (const recipe of POE2_CRAFT_FORMULA_RECIPES.filter(r => r.starterRarity === 'MAGIC')) {
+      const starter = createFormulaStarterItem(recipe, ctx);
+      const preview = resolveCraftPoolPreview(starter, [], ctx, 'normal', 'ALL', 0, { rarityOverride: 'RARE', operation: 'regal' });
+      expect(preview.report.totalWeight, recipe.id).toBeGreaterThan(0);
+    }
+
+    // Header formula book tooltip uses dynamic recipe count (22), never hardcoded 16.
+    const headerHtml = renderToStaticMarkup(createElement(CraftWorkbenchHeader, {
+      locale: 'en', canUndo: false, canRedo: false, saveOpen: false, savedCount: 0,
+      onUndo: () => {}, onRedo: () => {}, onRoute: () => {}, onBook: () => {}, onSave: () => {},
+      onPlans: () => {}, onGuide: () => {}, onPaste: () => {}, onCopy: () => {}, onImport: () => {},
+    }));
+    expect(headerHtml).toContain(`Browse ${POE2_CRAFT_FORMULA_RECIPES.length} PoE 2 1.0 formula guides`);
+    expect(headerHtml).not.toContain('Browse 16 PoE 2 1.0 formula guides');
   });
 });

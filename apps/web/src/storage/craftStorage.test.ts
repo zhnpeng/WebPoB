@@ -4,7 +4,8 @@ import { DEFAULT_CRAFT_PRICES, type CraftingItemState } from '@webpob/craft';
 import {
   CRAFT_DRAFT_STORAGE_KEY, CRAFT_IDB_OPEN_TIMEOUT_MS, CRAFT_IDB_TX_TIMEOUT_MS,
   CRAFT_PLANS_JSON_FORMAT, CRAFT_PRICE_STORAGE_KEY, CRAFT_PRICES_JSON_FORMAT,
-  CRAFT_PLAN_JSON_FORMAT, decodeCraftPlanShareCode, encodeCraftPlanShareCode, normalizeCraftPriceTable, subscribeCraftPricesChanged,
+  CRAFT_PLAN_JSON_FORMAT, craftCodeFromLocation, decodeCraftPlanShareCode, encodeCraftPlanShareCode,
+  normalizeCraftPriceTable, stripCraftCodeFromUrl, subscribeCraftPricesChanged,
   clearCraftWorkbenchDraft, computeCraftPlanFingerprint, createCraftPlanId, deleteSavedCraftPlan,
   exportCraftPlanToJson, exportCraftPricesPayload, hasCustomCraftPricesInStorage,
   importCraftPricesPayload, listSavedCraftPlans, loadSavedCraftPricesFromStorage,
@@ -365,5 +366,29 @@ describe('shared craft plans and price edits', () => {
       expect(await decodeCraftPlanShareCode(invalid)).toBeNull();
     }
     await expect(encodeCraftPlanShareCode({ ...plan, note: 'x'.repeat(140000) })).rejects.toThrow();
+  });
+
+  it('persists aligned historyMetaPast for undo consumption restoration and strips both ?craft= and #craft= share URLs', () => {
+    const historyPast = Array.from({ length: 5 }, (_, idx) => ({ ...state, id: `step_${idx}` }));
+    const historyMetaPast = Array.from({ length: 5 }, (_, idx) => ({
+      consumption: (idx === 0 ? { ExaltedOrb: 1 } : { ExaltedOrb: 1, ChaosOrb: idx }) as Record<string, number>,
+      targetSlot: 'Helmet' as const,
+      activeOmenIds: idx === 2 ? ['OmenofWhittling'] : [],
+    }));
+    expect(writeCraftWorkbenchDraft({
+      targetSlot: 'Helmet', selectedBaseName: state.baseName, itemLevelInput: 82, craftState: state,
+      activeOmenIds: [], consumption: { ExaltedOrb: 1, ChaosOrb: 5 }, craftLogs: [],
+      historyPast, historyMetaPast,
+    })).toBe(true);
+    const loaded = readCraftWorkbenchDraft()!;
+    expect(loaded.historyPast).toHaveLength(5);
+    expect(loaded.historyMetaPast).toEqual(historyMetaPast);
+    expect(loaded.historyMetaPast![0]?.consumption).toEqual({ ExaltedOrb: 1 });
+    expect(loaded.historyMetaPast![4]?.consumption).toEqual({ ExaltedOrb: 1, ChaosOrb: 4 });
+
+    expect(craftCodeFromLocation({ hash: '#craft=abc', search: '?lang=en' })).toBe('abc');
+    expect(stripCraftCodeFromUrl({ pathname: '/', search: '?lang=zh-CN&craft=abc', hash: '' }, 'abc')).toBe('/?lang=zh-CN');
+    expect(stripCraftCodeFromUrl({ pathname: '/', search: '?craft=abc', hash: '#craft=abc&other=1' }, 'abc')).toBe('/#other=1');
+    expect(stripCraftCodeFromUrl({ pathname: '/', search: '?lang=en', hash: '#pob=xyz' }, 'abc')).toBeNull();
   });
 });

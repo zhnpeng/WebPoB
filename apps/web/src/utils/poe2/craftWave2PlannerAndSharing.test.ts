@@ -11,7 +11,7 @@ import {
 import { CraftMonteCarloResults, trialPresets } from '../../components/poe2/CraftMonteCarloDrawer';
 import { CraftingFormulaBookModal, decodeSharedCraftPlan } from '../../components/poe2/CraftingFormulaBookModal';
 import {
-  copyCraftPlan, CraftingRoutePlannerModal, evaluateBuildMods, topBuildMods,
+  canSuggestBuildModsForSlot, copyCraftPlan, CraftingRoutePlannerModal, evaluateBuildMods, topBuildMods,
 } from '../../components/poe2/CraftingRoutePlannerModal';
 import type { SavedCraftPlanRecord } from '../../storage/craftStorage';
 import * as client from '../../workers/calcWorkerClient';
@@ -105,9 +105,26 @@ it('provides all compressed and concrete presets', () => {
   ]);
 });
 
-it('hides build picks on jewels and incompatible slots', () => {
+it('hides build picks on jewels, incompatible slots, and illegal PoE 2 Bow + Shield offhands', () => {
   expect(planner('en', 'Sapphire')).not.toContain('craft-route-suggest-build-mods-btn');
   expect(planner('en', baseName, 'Boots')).not.toContain('craft-route-suggest-build-mods-btn');
+  const bowBuild = getSampleBuild('poe2');
+  const bowItem = {
+    id: 'test-bow', name: 'Test Bow', baseName: 'Warmonger Bow', rarity: 'RARE' as const,
+    slotType: 'Weapon 1' as const, quality: 0, implicits: [], explicits: [],
+    weaponStats: { weaponType: 'Bow' as const, twoHanded: true, physicalMin: 10, physicalMax: 20, critChance: 5, attacksPerSecond: 1.2 },
+  };
+  bowBuild.items = { ...bowBuild.items, [bowItem.id]: bowItem };
+  bowBuild.equipped = { ...bowBuild.equipped, 'Weapon 1': bowItem.id };
+  const shieldBase = Object.keys(ctx.bases).find(name => /Shield/i.test(ctx.bases[name]?.itemClass ?? ctx.bases[name]?.itemType ?? ''))!;
+  const quiverBase = Object.keys(ctx.bases).find(name => (ctx.bases[name]?.itemClass ?? ctx.bases[name]?.itemType) === 'Quiver')!;
+  expect(canSuggestBuildModsForSlot(bowBuild, 'Weapon 2', shieldBase, itemLevel, ctx)).toBe(false);
+  expect(canSuggestBuildModsForSlot(bowBuild, 'Weapon 2', quiverBase, itemLevel, ctx)).toBe(true);
+  const illegalShieldHtml = renderToStaticMarkup(createElement(CraftingRoutePlannerModal, {
+    open: true, locale: 'en', ctx, activeBuild: bowBuild, targetSlot: 'Weapon 2', onClose: vi.fn(), onStartGuidedRoute: vi.fn(),
+    currentWorkbenchItem: createBlankCraftingItem(shieldBase, ctx, { itemLevel }),
+  }));
+  expect(illegalShieldHtml).not.toContain('craft-route-suggest-build-mods-btn');
 });
 
 function calc(dps: number, ehp: number) {

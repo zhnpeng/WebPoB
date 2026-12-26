@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Info, Loader2, Plus, Search, Star } from 'lucide-react';
 import type { Build, CalcOutput, EquipmentSlotId, Item, Locale, PassiveTreeData } from '@webpob/core';
 import type { CompactItemModEntry } from '@webpob/data';
 import {
   exportCraftingItemToCore, instantiateRolledMod, stripPoe2Markup,
-  type CraftDataContext, type CraftingItemState, type MotherAffixGroup, type PoolProbabilityReport,
+  type CraftDataContext, type CraftingItemState, type MotherAffixGroup,
 } from '@webpob/craft';
 import { localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { calculateBatchInWorker, calculateBuildInWorker } from '../../workers/calcWorkerClient';
@@ -12,7 +12,7 @@ import { buildCraftComparisonBuild, type CraftBuildDelta } from '../../utils/poe
 import { alloyCurrencyName, essencePoolPreview, formatCraftText, formatWeightConfidenceLabel } from '../../utils/poe2/craftingGuide';
 import {
   classifyDesecrationChoiceOrigin, classifyDesecrationGroupOrigin, getDesecrationOriginLabel,
-  getDesecrationPoolBannerText, resolveCraftPoolPreview, type DesecrationModOrigin,
+  getDesecrationPoolBannerText, resolveCraftPoolPreview, type CraftPoolPreviewOptions, type DesecrationModOrigin,
 } from '../../utils/poe2/desecrationUiHelpers';
 
 export function formatModTemplateLines(mod: CompactItemModEntry, locale: Locale): string[] {
@@ -75,6 +75,15 @@ export function sameTarget(a: PinnedTarget, b: PinnedTarget) {
   return a.side === b.side && a.group === b.group && a.modId === b.modId;
 }
 
+export interface PoolBuildDeltaSnapshot {
+  craftState: CraftingItemState;
+  baselineBuild: Build;
+  slot: EquipmentSlotId;
+  jewelSocketNodeId?: number;
+  targetRarity: CraftingItemState['rarity'];
+  tierDeltas: Record<string, CraftBuildDelta>;
+}
+
 type PoolMode = 'normal' | 'desecrated' | 'bloodforged' | 'alloy' | 'essence';
 interface Props {
   locale: Locale;
@@ -85,8 +94,10 @@ interface Props {
   setPoolViewMode(mode: PoolMode): void;
   poolMinLevel: number;
   setPoolMinLevel(level: number): void;
+  previewOptions?: CraftPoolPreviewOptions;
   exportedCoreItem: Item | null;
   comparison: { baseline: Build; slot: EquipmentSlotId };
+  jewelBaselineBuild?: Build;
   isSlotCompatible: boolean;
   lockedAffixes: boolean;
   handleDirectSandboxAddMod(mod: CompactItemModEntry, rank: number): void;
@@ -94,7 +105,7 @@ interface Props {
   onToggle(target: PinnedTarget): void;
   jewelSocketNodeId?: number;
   tree?: PassiveTreeData;
-  onFamilyBuildDeltas?: (report: PoolProbabilityReport, deltas: Record<string, CraftBuildDelta>) => void;
+  onFamilyBuildDeltas?: (snapshot: PoolBuildDeltaSnapshot | null) => void;
 }
 
 export function poolStat(out: CalcOutput, stat: string) {
@@ -128,8 +139,8 @@ function Weight({ value, confidence, locale }: {
 
 export function CraftModPoolPanel({
   locale, ctx, craftState, activeOmenIds, poolViewMode, setPoolViewMode, poolMinLevel, setPoolMinLevel,
-  exportedCoreItem, comparison, isSlotCompatible, lockedAffixes, handleDirectSandboxAddMod, pinnedTargets, onToggle,
-  jewelSocketNodeId, tree, onFamilyBuildDeltas,
+  previewOptions, exportedCoreItem, comparison, jewelBaselineBuild, isSlotCompatible, lockedAffixes,
+  handleDirectSandboxAddMod, pinnedTargets, onToggle, jewelSocketNodeId, tree, onFamilyBuildDeltas,
 }: Props) {
   const [showPoolOdds, setShowPoolOdds] = useState(false);
   const [poolSideFilter, setPoolSideFilter] = useState<'ALL' | 'P' | 'S'>('ALL');
@@ -138,8 +149,8 @@ export function CraftModPoolPanel({
   // Live Candidate Pool & Probability Report
   const poolPreview = useMemo(() => {
     if (poolViewMode === 'essence') return essencePoolPreview(craftState, ctx, poolSideFilter, poolMinLevel);
-    return resolveCraftPoolPreview(craftState, activeOmenIds, ctx, poolViewMode, poolSideFilter, poolMinLevel);
-  }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds]);
+    return resolveCraftPoolPreview(craftState, activeOmenIds, ctx, poolViewMode, poolSideFilter, poolMinLevel, previewOptions);
+  }, [ctx, craftState, poolViewMode, poolSideFilter, poolMinLevel, activeOmenIds, previewOptions]);
   const activeBossOmenTag = poolPreview.query.requiredDesecrationTag;
   const poolReport = poolPreview.report;
   const pendingPool = poolViewMode === 'desecrated' ? craftState.pendingDesecration : undefined;
@@ -167,73 +178,166 @@ export function CraftModPoolPanel({
   const [poolDeltas, setPoolDeltas] = useState<Record<string, number>>({});
   const [baseline, setBaseline] = useState(0);
   const [evaluated, setEvaluated] = useState<number | null>(null);
+  const tierCacheRef = useRef<{
+    craftState: CraftingItemState;
+    baselineBuild: Build;
+    slot: EquipmentSlotId;
+    jewelSocketNodeId?: number;
+    targetRarity: CraftingItemState['rarity'];
+    locale: Locale;
+    deltas: Record<string, CraftBuildDelta>;
+  } | null>(null);
   useEffect(() => {
     setPoolDeltas({});
     setEvaluated(null);
+    const effectiveBaseline = craftState.itemClass === 'Jewel' ? (jewelBaselineBuild ?? comparison.baseline) : comparison.baseline;
+    const effectiveRarity = previewOptions?.rarityOverride ?? (craftState.rarity === 'NORMAL' ? 'RARE' : craftState.rarity);
+    const cacheMatches = Boolean(
+      tierCacheRef.current &&
+      tierCacheRef.current.craftState === craftState &&
+      tierCacheRef.current.baselineBuild === effectiveBaseline &&
+      tierCacheRef.current.slot === comparison.slot &&
+      tierCacheRef.current.jewelSocketNodeId === jewelSocketNodeId &&
+      tierCacheRef.current.targetRarity === effectiveRarity &&
+      tierCacheRef.current.locale === locale,
+    );
+    if (!cacheMatches) {
+      tierCacheRef.current = null;
+      onFamilyBuildDeltas?.(null);
+    }
     const jewelReady = craftState.itemClass === 'Jewel' && jewelSocketNodeId != null;
     if (!sortStat || !exportedCoreItem || craftState.destroyed || (!jewelReady && (!isSlotCompatible || craftState.itemClass === 'Jewel'))) {
-      onFamilyBuildDeltas?.(poolReport, {});
+      tierCacheRef.current = null;
+      onFamilyBuildDeltas?.(null);
+      return;
+    }
+    const preview = (item: Item) => craftState.itemClass === 'Jewel'
+      ? buildCraftComparisonBuild(effectiveBaseline, comparison.slot, item, jewelSocketNodeId, tree)
+      : craftPreviewBuild(effectiveBaseline, comparison.slot, item);
+    const basePreviewBuild = preview(exportedCoreItem);
+    if (craftState.itemClass === 'Jewel' && basePreviewBuild === effectiveBaseline) {
+      tierCacheRef.current = null;
+      onFamilyBuildDeltas?.(null);
       return;
     }
     setEvaluated(0);
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       const stat = (out: CalcOutput) => poolStat(out, sortStat);
-      const preview = (item: Item) => craftState.itemClass === 'Jewel'
-        ? buildCraftComparisonBuild(comparison.baseline, comparison.slot, item, jewelSocketNodeId, tree)
-        : craftPreviewBuild(comparison.baseline, comparison.slot, item);
+      const buildDraftForTier = (group: MotherAffixGroup, tier: MotherAffixGroup['tiers'][number]) => {
+        const affix = instantiateRolledMod(tier.mod, group.side, () => 0.5, {
+          tierRank: tier.tierRank, isDesecrated: poolViewMode === 'desecrated' || tier.mod.p === 'desecrated',
+        });
+        return exportCraftingItemToCore({
+          ...craftState,
+          rarity: effectiveRarity,
+          slotType: comparison.slot,
+          prefixes: group.side === 'P' ? [...craftState.prefixes, affix] : craftState.prefixes,
+          suffixes: group.side === 'S' ? [...craftState.suffixes, affix] : craftState.suffixes,
+        });
+      };
       try {
-        const baseOut = await calculateBuildInWorker(preview(exportedCoreItem), locale);
+        const baseOut = await calculateBuildInWorker(basePreviewBuild, locale);
         if (cancelled) return;
         const base = stat(baseOut);
         const baseDps = baseOut.offence.fullDps ?? baseOut.offence.totalDps;
         const baseEhp = baseOut.defence.effectiveHitPool;
         setBaseline(base);
         const deltas: Record<string, number> = {};
-        const buildDeltas: Record<string, CraftBuildDelta> = {};
+        const nextTierDeltas: Record<string, CraftBuildDelta> = cacheMatches && tierCacheRef.current
+          ? { ...tierCacheRef.current.deltas }
+          : {};
         for (let i = 0; !cancelled && i < poolGroups.length; i += 12) {
-          const batch = poolGroups.slice(i, i + 12).map(group => {
-            const { mod, tierRank } = group.tiers[0]!;
-            const affix = instantiateRolledMod(mod, group.side, () => 0.5, {
-              tierRank, isDesecrated: poolViewMode === 'desecrated' || mod.p === 'desecrated',
-            });
-            const draft = exportCraftingItemToCore({
-              ...craftState, slotType: comparison.slot,
-              prefixes: group.side === 'P' ? [...craftState.prefixes, affix] : craftState.prefixes,
-              suffixes: group.side === 'S' ? [...craftState.suffixes, affix] : craftState.suffixes,
-            });
-            return { key: group.side + ':' + group.group, build: preview(draft) };
+          const slice = poolGroups.slice(i, i + 12);
+          const batch = slice.map(group => {
+            const top = group.tiers[0]!;
+            return {
+              key: group.side + ':' + group.group,
+              tierKey: `${group.side}:${group.group}:${top.mod.id}`,
+              build: preview(buildDraftForTier(group, top)),
+            };
           });
-          const results = await calculateBatchInWorker(batch, locale);
+          const results = await calculateBatchInWorker(batch.map(({ key, build }) => ({ key, build })), locale);
           if (cancelled) return;
           setEvaluated(i + batch.length);
-          for (const [key, result] of Object.entries(results)) {
-            deltas[key] = stat(result) - base;
+          for (const entry of batch) {
+            const result = results[entry.key];
+            if (!result) continue;
+            deltas[entry.key] = stat(result) - base;
             const dpsDelta = (result.offence.fullDps ?? result.offence.totalDps) - baseDps;
             const ehpDelta = result.defence.effectiveHitPool - baseEhp;
-            buildDeltas[key] = {
-              dpsDelta,
-              ehpDelta,
-              dpsDeltaPct: baseDps > 0 ? (dpsDelta / baseDps) * 100 : 0,
-              ehpDeltaPct: baseEhp > 0 ? (ehpDelta / baseEhp) * 100 : 0,
-            };
+            if (poolViewMode === 'normal') {
+              nextTierDeltas[entry.tierKey] = {
+                dpsDelta,
+                ehpDelta,
+                dpsDeltaPct: baseDps > 0 ? (dpsDelta / baseDps) * 100 : 0,
+                ehpDeltaPct: baseEhp > 0 ? (ehpDelta / baseEhp) * 100 : 0,
+              };
+            }
           }
         }
-        if (!cancelled) {
-          setPoolDeltas(deltas);
-          onFamilyBuildDeltas?.(poolReport, buildDeltas);
+        if (cancelled) return;
+        setPoolDeltas(deltas);
+        setEvaluated(null);
+
+        if (poolViewMode === 'normal') {
+          const missingTiers = poolGroups.flatMap(group =>
+            group.tiers.slice(1).flatMap(tier => {
+              const tierKey = `${group.side}:${group.group}:${tier.mod.id}`;
+              return Object.hasOwn(nextTierDeltas, tierKey) ? [] : [{ group, tier, tierKey }];
+            }),
+          );
+          for (let i = 0; !cancelled && i < missingTiers.length; i += 24) {
+            const slice = missingTiers.slice(i, i + 24);
+            const batch = slice.map(({ group, tier, tierKey }) => ({
+              key: tierKey,
+              build: preview(buildDraftForTier(group, tier)),
+            }));
+            const results = await calculateBatchInWorker(batch, locale);
+            if (cancelled) return;
+            for (const [tierKey, result] of Object.entries(results)) {
+              const dpsDelta = (result.offence.fullDps ?? result.offence.totalDps) - baseDps;
+              const ehpDelta = result.defence.effectiveHitPool - baseEhp;
+              nextTierDeltas[tierKey] = {
+                dpsDelta,
+                ehpDelta,
+                dpsDeltaPct: baseDps > 0 ? (dpsDelta / baseDps) * 100 : 0,
+                ehpDeltaPct: baseEhp > 0 ? (ehpDelta / baseEhp) * 100 : 0,
+              };
+            }
+          }
+          if (!cancelled) {
+            tierCacheRef.current = {
+              craftState,
+              baselineBuild: effectiveBaseline,
+              slot: comparison.slot,
+              jewelSocketNodeId,
+              targetRarity: effectiveRarity,
+              locale,
+              deltas: nextTierDeltas,
+            };
+            onFamilyBuildDeltas?.({
+              craftState,
+              baselineBuild: effectiveBaseline,
+              slot: comparison.slot,
+              jewelSocketNodeId,
+              targetRarity: effectiveRarity,
+              tierDeltas: nextTierDeltas,
+            });
+          }
         }
       } catch {
         if (!cancelled) {
           setPoolDeltas({});
-          onFamilyBuildDeltas?.(poolReport, {});
+          tierCacheRef.current = null;
+          onFamilyBuildDeltas?.(null);
         }
       } finally {
         if (!cancelled) setEvaluated(null);
       }
     }, 150);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [sortStat, exportedCoreItem, craftState, isSlotCompatible, comparison, poolGroups, poolReport, poolViewMode, locale, jewelSocketNodeId, tree, onFamilyBuildDeltas]);
+  }, [sortStat, exportedCoreItem, craftState, isSlotCompatible, comparison, jewelBaselineBuild, previewOptions?.rarityOverride, poolGroups, poolViewMode, locale, jewelSocketNodeId, tree, onFamilyBuildDeltas]);
   const visiblePoolGroups = useMemo(() => {
     const score = (g: typeof filteredPoolGroups[number]) => poolDeltas[g.side + ':' + g.group] ?? 0;
     return sortStat ? [...filteredPoolGroups].sort((a, b) => score(b) - score(a)) : filteredPoolGroups;

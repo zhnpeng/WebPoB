@@ -55,6 +55,7 @@ import { BuildInspectorProvider } from './components/BuildInspector';
 import { containDialog } from './utils/experienceDialog';
 import { formatCompactChromeDps, readDesktopStatsCollapsed, shouldHandleTreeFocusShortcut, writeDesktopStatsCollapsed } from './utils/desktopWorkspaceChrome';
 import { hasAlliesWorkspace } from './utils/alliesWorkspace';
+import { craftCodeFromLocation } from './storage/craftStorage';
 
 const BuildOverview = lazyWithRetry(() => import('./components/BuildOverview').then(m => ({ default: m.BuildOverview })));
 const BuildCompare = lazyWithRetry(() => import('./components/BuildCompare').then(m => ({ default: m.BuildCompare })));
@@ -301,6 +302,27 @@ export function App() {
     return () => {
       unsubRecovery();
       unsubFlush();
+    };
+  }, []);
+
+  // Route #craft= / ?craft= shared crafting plan links directly into PoE 2 Crafting Simulator
+  useEffect(() => {
+    const openSharedCraftPlan = () => {
+      if (!craftCodeFromLocation(window.location)) return;
+      const store = useWebPobStore.getState();
+      if (store.build.game !== 'poe2') {
+        store.switchGame('poe2');
+      }
+      if (useWebPobStore.getState().build.game === 'poe2') {
+        useWebPobStore.getState().setActiveTab('craft');
+      }
+    };
+    openSharedCraftPlan();
+    window.addEventListener('hashchange', openSharedCraftPlan);
+    window.addEventListener('popstate', openSharedCraftPlan);
+    return () => {
+      window.removeEventListener('hashchange', openSharedCraftPlan);
+      window.removeEventListener('popstate', openSharedCraftPlan);
     };
   }, []);
 

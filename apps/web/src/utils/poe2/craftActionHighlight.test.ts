@@ -56,9 +56,22 @@ describe('Affix hover', () => {
     expect(light.ColdResistance?.kind).toBe('target_remove');
     expect(light.Y?.kind).toBe('protected');
     expect(computeHoveredAffixHighlights(state, action, ['OmenofDextralAnnulment'], ctx).A?.kind).toBe('protected');
-    const fracture = computeHoveredAffixHighlights(state, currency('FracturingOrb'), [], ctx);
-    expect(Object.keys(fracture)).toEqual(['A', 'B', 'Y']);
-    expect(fracture.A).toMatchObject({ kind: 'fracture_candidate', labelZh: '1/3 分裂候选' });
+    // Already fractured or desecrated items cannot use Fracturing Orb.
+    expect(computeHoveredAffixHighlights(state, currency('FracturingOrb'), [], ctx)).toEqual({});
+    const alreadyFractured = item({
+      prefixes: [affix('A', 'P', 7), affix('B', 'P', 7), { ...affix('C', 'P'), isFractured: true }],
+      suffixes: [affix('Y', 'S', 70)],
+    });
+    expect(computeHoveredAffixHighlights(alreadyFractured, currency('FracturingOrb'), [], ctx)).toEqual({});
+    const tooFew = item({ prefixes: [affix('A', 'P', 7), affix('B', 'P', 7)], suffixes: [affix('Y', 'S', 70)] });
+    expect(computeHoveredAffixHighlights(tooFew, currency('FracturingOrb'), [], ctx)).toEqual({});
+    const cleanFourMod = item({
+      prefixes: [affix('A', 'P', 7), affix('B', 'P', 7), affix('C', 'P', 10)],
+      suffixes: [affix('Y', 'S', 70)],
+    });
+    const fracture = computeHoveredAffixHighlights(cleanFourMod, currency('FracturingOrb'), [], ctx);
+    expect(Object.keys(fracture)).toEqual(['A', 'B', 'C', 'Y']);
+    expect(fracture.A).toMatchObject({ kind: 'fracture_candidate', labelZh: '1/4 分裂候选' });
   });
 
   it('respects collision, side and fracture exclusions for essence and alloy replacements', () => {
@@ -85,13 +98,20 @@ describe('Affix hover', () => {
 });
 
 describe('Next-step odds', () => {
-  it('accounts for tier filters, absolute ranks and duplicate targets without double counting', () => {
+  it('accounts for tier filters, exact modId pins, absolute ranks and duplicate targets without double counting', () => {
     const data = context([...pool, mod('A', 'P', 3)]);
     const targets = [{ ...pin('A'), maxTierRank: 1 }, pin('A'), pin('B')];
     const result = computePinnedTargetHitOdds(item(), exalt, [], targets, data);
     expect(result.perTarget.map(t => t.hitProbability)).toEqual([1 / 6, 2 / 6, 1 / 6]);
     expect(result).toMatchObject({ hitProbability: 0.5, avgAttempts: 2, draws: 1 });
     expect(computePinnedTargetHitOdds(item(), currency('PerfectExaltedOrb'), [], [pin('A')], data).hitProbability).toBe(0.2);
+    // Exact T2 modId pin matches ONLY A3 (1/6), not T1+T2 (2/6), matching CraftAutoRollBar.
+    const exactT2 = computePinnedTargetHitOdds(item(), exalt, [], [{ side: 'P', group: 'A', modId: 'A3', maxTierRank: 2 }], data);
+    expect(exactT2.hitProbability).toBeCloseTo(1 / 6, 12);
+    const hasT1 = item({ prefixes: [{ ...affix('A', 'P', 70), modId: 'A70', tierRank: 1 }] });
+    expect(computePinnedTargetHitOdds(hasT1, exalt, [], [{ side: 'P', group: 'A', modId: 'A3', maxTierRank: 2 }], data).alreadyPresent).toBe(false);
+    const hasT2 = item({ prefixes: [{ ...affix('A', 'P', 3), modId: 'A3', tierRank: 2 }] });
+    expect(computePinnedTargetHitOdds(hasT2, exalt, [], [{ side: 'P', group: 'A', modId: 'A3', maxTierRank: 2 }], data).alreadyPresent).toBe(true);
   });
 
   it('combines catalytic weighting, direction, family exclusion and greater exaltation', () => {

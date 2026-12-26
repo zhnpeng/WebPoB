@@ -1,7 +1,8 @@
 import type { Build, EquipmentSlotId, Item, Locale, PassiveTreeData } from '@webpob/core';
 import {
-  exportCraftingItemToCore, type CraftedCoreItem, type CraftingItemState, type PoolProbabilityReport,
-  type RecombineInput,
+  computePoolProbabilities, exportCraftingItemToCore, getExistingModCategoryTags, validateCraftAction,
+  type CraftDataContext, type CraftedCoreItem, type CraftingItemState, type PoolProbabilityReport,
+  type PoolQueryOptions, type RecombineInput,
 } from '@webpob/craft';
 import { getTreeForGame } from '@webpob/data';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
@@ -80,13 +81,72 @@ export async function calculateCraftBuildDeltas(
   return deltas;
 }
 
-/** Missing families contribute zero without renormalizing the measured portion of the pool. */
+/**
+ * Returns the exact pool report for pure single-addition currencies (1 draw, no removal):
+ * Transmutation, Augmentation, Regal (promoting Magic -> Rare), and single-draw Exalted Orbs.
+ * Returns null for multi-draw actions (Alchemy, Greater Exaltation Omen), remove+add (Chaos),
+ * Desecration Bones, or invalid actions.
+ */
+export function computeSingleAddStepPoolReport(
+  state: CraftingItemState,
+  currencyId: string,
+  activeOmenIds: readonly string[],
+  ctx: CraftDataContext,
+): { report: PoolProbabilityReport; targetRarity: 'MAGIC' | 'RARE' } | null {
+  const cur = ctx.meta.currencies.find(c => c.id === currencyId);
+  if (!cur) return null;
+  const op = cur.operation;
+  if (op !== 'transmute' && op !== 'augment' && op !== 'regal' && op !== 'exalt') return null;
+  if (!validateCraftAction(state, { kind: 'currency', id: currencyId }, activeOmenIds, ctx).valid) return null;
+  const omens = op === 'transmute' || op === 'augment'
+    ? []
+    : activeOmenIds.flatMap(id => ctx.meta.omens.filter(o => o.id === id && o.operation === op));
+  const draws = omens.find(o => o.addCount)?.addCount ?? 1;
+  if (draws !== 1) return null;
+  const targetRarity: 'MAGIC' | 'RARE' = op === 'transmute' || op === 'augment' ? 'MAGIC' : 'RARE';
+  const side = omens.find(o => o.addSide)?.addSide;
+  const cat = omens.find(o => o.catalystWeightPerPct);
+  const def = state.catalystQuality > 0 ? ctx.meta.catalysts.find(c => c.id === state.catalystId) : undefined;
+  const options: PoolQueryOptions = {
+    minLevel: cur.minLevel,
+    allowedSides: side ? [side] : undefined,
+    catalystMatchTags: cat && def?.matchTags,
+    catalystMultiplier: cat && def ? 1 + state.catalystQuality * (cat.catalystWeightPerPct ?? 0.1) : undefined,
+    homogenisingTags: omens.some(o => o.homogenising) ? getExistingModCategoryTags(state) : undefined,
+  };
+  const report = computePoolProbabilities({ ...state, rarity: targetRarity }, ctx, options);
+  return report.totalWeight > 0 ? { report, targetRarity } : null;
+}
+
+/**
+ * Missing entries contribute zero without renormalizing the measured portion of the pool.
+ * When `tierDeltas` (`${side}:${group}:${modId}`) is provided, weights every tier by its exact
+ * draw probability instead of approximating each family by its top tier.
+ */
 export function computeSingleStepExpectedValue(
-  poolReport: PoolProbabilityReport, familyDeltas: Record<string, CraftBuildDelta>, actionCostEx: number,
+  poolReport: PoolProbabilityReport,
+  familyDeltas: Record<string, CraftBuildDelta>,
+  actionCostEx: number,
+  tierDeltas?: Record<string, CraftBuildDelta>,
 ) {
   let expectedDpsDelta = 0, expectedDpsDeltaPct = 0, expectedEhpDelta = 0, expectedEhpDeltaPct = 0;
   let dpsUpgradeChance = 0, ehpUpgradeChance = 0, evaluatedWeight = 0;
   for (const family of [...poolReport.prefixGroups, ...poolReport.suffixGroups]) {
+    if (tierDeltas) {
+      for (const tier of family.tiers) {
+        const delta = tierDeltas[`${family.side}:${family.group}:${tier.mod.id}`];
+        if (!delta) continue;
+        const p = tier.probability;
+        expectedDpsDelta += p * delta.dpsDelta;
+        expectedDpsDeltaPct += p * delta.dpsDeltaPct;
+        expectedEhpDelta += p * delta.ehpDelta;
+        expectedEhpDeltaPct += p * delta.ehpDeltaPct;
+        if (delta.dpsDelta > 0) dpsUpgradeChance += p;
+        if (delta.ehpDelta > 0) ehpUpgradeChance += p;
+        evaluatedWeight += tier.effectiveWeight;
+      }
+      continue;
+    }
     const delta = familyDeltas[`${family.side}:${family.group}`];
     if (!delta) continue;
     const p = family.motherProbability;

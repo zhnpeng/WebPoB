@@ -1,14 +1,16 @@
+import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { createEmptyBuild } from '@webpob/data';
+import { createEmptyBuild, registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import type { CalcOutput, PassiveTreeData } from '@webpob/core';
 import {
-  buildPoolReport, createBlankCraftingItem, executeRecombine, exportCraftingItemToCore, instantiateRolledMod,
+  buildCraftDataContext, buildPoolReport, createBlankCraftingItem, createFormulaStarterItem,
+  executeRecombine, exportCraftingItemToCore, instantiateRolledMod, POE2_CRAFT_FORMULA_RECIPES,
   type CraftDataContext,
 } from '@webpob/craft';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import {
-  buildCraftComparisonBuild, calculateCraftBuildDeltas, computeSingleStepExpectedValue,
-  listAllocatedPoe2JewelSockets, synthesizeRecombinePreviewItem,
+  buildCraftComparisonBuild, calculateCraftBuildDeltas, computeSingleAddStepPoolReport,
+  computeSingleStepExpectedValue, listAllocatedPoe2JewelSockets, synthesizeRecombinePreviewItem,
 } from './craftBuildEval';
 
 vi.mock('../../workers/calcWorkerClient', () => ({ calculateBatchInWorker: vi.fn() }));
@@ -110,6 +112,44 @@ it('uses total pool probability for gains, losses, coverage and value per Ex', (
   });
   expect(computeSingleStepExpectedValue(report, deltas, 0)).toMatchObject({ dpsPctPerEx: 0, ehpPctPerEx: 0 });
   expect(computeSingleStepExpectedValue(buildPoolReport('item', []), {}, 1).evaluatedWeightPct).toBe(0);
+});
+
+it('weights per-tier deltas accurately and restricts single-step EV pools to 1-draw additions (including Regal on Magic starters)', () => {
+  const t1 = { ...tier('Life', 'P', 1), mod: { id: 'Life1', p: 'item' as const, g: 'Life', t: 'P' as const, lv: 70, s: ['+100 Life'], w: {} }, tierRank: 1 };
+  const t2 = { ...tier('Life', 'P', 1), mod: { id: 'Life2', p: 'item' as const, g: 'Life', t: 'P' as const, lv: 10, s: ['+20 Life'], w: {} }, tierRank: 2 };
+  const fullPool = buildPoolReport('item', [t1, t2]);
+  const perfectPool = buildPoolReport('item', [t1]);
+  const tierDeltas = {
+    'P:Life:Life1': { dpsDelta: 0, dpsDeltaPct: 0, ehpDelta: 100, ehpDeltaPct: 10 },
+    'P:Life:Life2': { dpsDelta: 0, dpsDeltaPct: 0, ehpDelta: 20, ehpDeltaPct: 2 },
+  };
+  expect(computeSingleStepExpectedValue(fullPool, {}, 1, tierDeltas).expectedEhpDeltaPct).toBeCloseTo(6, 12);
+  expect(computeSingleStepExpectedValue(perfectPool, {}, 1, tierDeltas).expectedEhpDeltaPct).toBeCloseTo(10, 12);
+
+  const read = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../public/data/poe2-${name}.json`, import.meta.url), 'utf8'));
+  registerBaseItems(read('bases'));
+  registerItemMods(read('item-mods'));
+  registerCraftMeta(read('craft-meta'));
+  const realCtx = buildCraftDataContext()!;
+  const rareGloves = createBlankCraftingItem('Vaal Gloves', realCtx, { itemLevel: 82, rarity: 'RARE' });
+  expect(computeSingleAddStepPoolReport(rareGloves, 'ExaltedOrb', [], realCtx)?.report.totalWeight).toBeGreaterThan(0);
+  expect(computeSingleAddStepPoolReport(rareGloves, 'PerfectExaltedOrb', [], realCtx)?.report.totalWeight).toBeGreaterThan(0);
+  // Multi-draw & remove+add actions must NOT produce single-add step EV pools.
+  expect(computeSingleAddStepPoolReport(rareGloves, 'ExaltedOrb', ['OmenofGreaterExaltation'], realCtx)).toBeNull();
+  expect(computeSingleAddStepPoolReport(rareGloves, 'ChaosOrb', [], realCtx)).toBeNull();
+  const normalGloves = createBlankCraftingItem('Vaal Gloves', realCtx, { itemLevel: 82, rarity: 'NORMAL' });
+  expect(computeSingleAddStepPoolReport(normalGloves, 'OrbofAlchemy', [], realCtx)).toBeNull();
+  expect(computeSingleAddStepPoolReport(normalGloves, 'OrbofTransmutation', [], realCtx)?.targetRarity).toBe('MAGIC');
+  // All Magic starters (even full 1P+1S) must resolve a positive Rare Regal pool.
+  const magicStarters = POE2_CRAFT_FORMULA_RECIPES.filter(r => r.starterRarity === 'MAGIC');
+  expect(magicStarters.length).toBeGreaterThanOrEqual(6);
+  for (const recipe of magicStarters) {
+    const starter = createFormulaStarterItem(recipe, realCtx);
+    const regal = computeSingleAddStepPoolReport(starter, 'RegalOrb', [], realCtx);
+    expect(regal, recipe.id).not.toBeNull();
+    expect(regal!.targetRarity).toBe('RARE');
+    expect(regal!.report.totalWeight).toBeGreaterThan(0);
+  }
 });
 
 it('matches a successful engine recombination and isolates all retained rolls and sockets', () => {

@@ -51,6 +51,7 @@ describe('craft solver client', () => {
 
   it('coalesces rapid edits, preserves the other operation, and reuses the worker context and policy Maps', async () => {
     const requests: SolverRequest[] = [];
+    let terminated = 0;
     const scope = {
       onmessage: (_event: { data: SolverRequest }) => {},
       postMessage: (data: SolverReply) => instance.onmessage({ data: structuredClone(data) }),
@@ -59,31 +60,70 @@ describe('craft solver client', () => {
       constructor() { instance = this; }
       onmessage = (_event: { data: SolverReply }) => {};
       postMessage(data: SolverRequest) { requests.push(structuredClone(data)); }
+      terminate() { terminated++; }
     }
     let instance: FakeWorker;
     vi.stubGlobal('self', scope);
     vi.stubGlobal('Worker', FakeWorker);
     await import('./craftSolver.worker');
     const solve = () => solveCraftingRoutesInWorker(goal, prices, ctx);
-    const first = solve();
     const levels = analyzeOptimalItemLevelsInWorker(goal.baseName, 82, goal.targets, ctx);
     const skipped = solve();
     const abort = new AbortController();
     const cancelled = solveCraftingRoutesInWorker(goal, prices, ctx, abort.signal);
     abort.abort();
     const last = solve();
-    for (const job of [first, skipped, cancelled]) await expect(job).rejects.toMatchObject({ name: 'AbortError' });
+    for (const job of [skipped, cancelled]) await expect(job).rejects.toMatchObject({ name: 'AbortError' });
+    expect(terminated).toBe(0);
     expect(requests).toHaveLength(1);
+    expect(requests[0]?.type).toBe('ANALYZE_ILVL');
     expect(requests[0]?.ctx?.modById).toBeInstanceOf(Map);
     scope.onmessage({ data: requests[0]! });
-    expect(requests[1]?.type).toBe('ANALYZE_ILVL');
+    expect((await levels).breakpoints.length).toBeGreaterThan(0);
+    expect(requests[1]?.type).toBe('SOLVE_ROUTES');
     expect(requests[1]?.ctx).toBeUndefined();
     scope.onmessage({ data: requests[1]! });
-    expect((await levels).breakpoints.length).toBeGreaterThan(0);
-    expect(requests[2]?.type).toBe('SOLVE_ROUTES');
-    expect(requests[2]?.ctx).toBeUndefined();
-    scope.onmessage({ data: requests[2]! });
     expect((await last).routes[0]?.policy.stateActionByKey).toBeInstanceOf(Map);
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('terminates a cancelled running trial worker so the next solve starts immediately without waiting for the old reply', async () => {
+    vi.resetModules();
+    const workers: Array<{ requests: SolverRequest[]; terminated: boolean; onmessage: (event: { data: SolverReply }) => void }> = [];
+    const scope = {
+      onmessage: (_event: { data: SolverRequest }) => {},
+      postMessage: (data: SolverReply) => {
+        const current = workers.at(-1);
+        if (current && !current.terminated) current.onmessage({ data: structuredClone(data) });
+      },
+    };
+    class FakeWorker {
+      requests: SolverRequest[] = [];
+      terminated = false;
+      onmessage = (_event: { data: SolverReply }) => {};
+      constructor() { workers.push(this); }
+      postMessage(data: SolverRequest) { this.requests.push(structuredClone(data)); }
+      terminate() { this.terminated = true; }
+    }
+    vi.stubGlobal('self', scope);
+    vi.stubGlobal('Worker', FakeWorker);
+    await import('./craftSolver.worker');
+    const client = await import('./craftSolverWorkerClient');
+    const route = solveCraftingRoutes(goal, ctx, prices).routes[0]!;
+    const abort = new AbortController();
+    const trialPromise = client.simulateCraftRouteTrialsInWorker(route, goal, prices, ctx, { mode: 'compressed', trials: 1000 }, abort.signal);
+    expect(workers).toHaveLength(1);
+    expect(workers[0]!.requests[0]?.type).toBe('SIMULATE_TRIALS');
+    const nextSolve = client.solveCraftingRoutesInWorker(goal, prices, ctx);
+    // Cancel the in-flight trial without ever replying on worker 0.
+    abort.abort();
+    await expect(trialPromise).rejects.toMatchObject({ name: 'AbortError' });
+    expect(workers[0]!.terminated).toBe(true);
+    expect(workers).toHaveLength(2);
+    expect(workers[1]!.requests[0]?.type).toBe('SOLVE_ROUTES');
+    expect(workers[1]!.requests[0]?.ctx?.modById).toBeInstanceOf(Map);
+    scope.onmessage({ data: workers[1]!.requests[0]! });
+    const solved = await nextSolve;
+    expect(solved.routes.length).toBeGreaterThan(0);
   });
 });

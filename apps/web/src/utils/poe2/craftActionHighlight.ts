@@ -20,6 +20,7 @@ export interface AffixHoverHighlight {
 export interface PinnedModTarget {
   side: Side;
   group: string;
+  modId?: string;
   maxTierRank?: number;
 }
 
@@ -81,13 +82,16 @@ export function computeHoveredAffixHighlights(
     if (!currency) return {};
     const { operation, minLevel } = currency;
     if (operation === 'chaos' || operation === 'annul') {
+      if (!validateCraftAction(state, { kind: 'currency', id: action.id }, activeOmenIds, ctx).valid) return {};
       const omens = activeOmens(activeOmenIds, ctx, operation);
       const victims = operation === 'chaos' ? chaosPlans(state, ctx, omens, minLevel).map(p => p.victim) : removable(state, omens);
       removal(victims, omens.some(o => o.removeLowestLevel)
         ? label('target_remove', 'Whittling target', '消减目标', '消減目標')
         : omens.some(o => o.desecratedOnly) ? label('target_remove', 'Light target', '光明目标', '光明目標') : undefined);
     } else if (operation === 'fracture') {
+      if (!validateCraftAction(state, { kind: 'currency', id: action.id }, activeOmenIds, ctx).valid) return {};
       const candidates = all.filter(a => !a.isFractured && !a.isDesecrated && !a.forgemark);
+      if (!candidates.length) return {};
       const odds = `1/${candidates.length}`;
       mark(candidates, label('fracture_candidate', `${odds} fracture candidate`, `${odds} 分裂候选`, `${odds} 分裂候選`));
     }
@@ -109,9 +113,11 @@ export function computeHoveredAffixHighlights(
 
 type Targets = readonly PinnedModTarget[];
 
-function matches(targets: Targets, side: Side, group: string, rank?: number) {
-  return targets.some(t => t.side === side && t.group === group &&
-    (t.maxTierRank == null || (rank != null && rank <= t.maxTierRank)));
+function matches(targets: Targets, side: Side, group: string, rank?: number, modId?: string) {
+  return targets.some(t => t.side === side && t.group === group && (
+    t.modId ? modId === t.modId
+      : (t.maxTierRank == null || (rank != null && rank <= t.maxTierRank))
+  ));
 }
 
 function singleDraw(report: PoolProbabilityReport, targets: Targets) {
@@ -119,7 +125,7 @@ function singleDraw(report: PoolProbabilityReport, targets: Targets) {
   let weight = 0;
   for (const family of [...report.prefixGroups, ...report.suffixGroups]) {
     for (const tier of family.tiers) {
-      if (matches(targets, family.side, family.group, tier.tierRank)) weight += tier.effectiveWeight;
+      if (matches(targets, family.side, family.group, tier.tierRank, tier.mod.id)) weight += tier.effectiveWeight;
     }
   }
   return weight / report.totalWeight;
@@ -172,7 +178,7 @@ function distinctDraws(
         }
         branch.weight += tier.effectiveWeight;
         total += tier.effectiveWeight;
-        if (matches(targets, side, group, tier.tierRank)) {
+        if (matches(targets, side, group, tier.tierRank, tier.mod.id)) {
           branch.hit += tier.effectiveWeight;
           hit += tier.effectiveWeight;
         }
@@ -279,17 +285,17 @@ function essenceOdds(state: CraftingItemState, action: Extract<CraftActionPayloa
   const options = victims.map(victim => {
     // Concrete essences have one outcome, Abyss has up to two sides and
     // attribute essences have up to three uniformly chosen attributes.
-    const distinct = new Map<string, { side: Side; group: string; rank: number }>();
+    const distinct = new Map<string, { side: Side; group: string; rank: number; modId: string }>();
     for (const roll of [0, 0.5, 0.99]) {
       const resolved = resolveEssenceConcreteMod(essence, { ...state, rarity: 'RARE' }, ctx, () => roll, victim?.uid);
       if (!resolved) continue;
       const { side, mod } = resolved;
-      distinct.set(`${side}:${mod.g}`, { side, group: mod.g, rank: ranks.get(mod.id) ?? 1 });
+      distinct.set(`${side}:${mod.g}:${mod.id}`, { side, group: mod.g, rank: ranks.get(mod.id) ?? 1, modId: mod.id });
     }
     return [...distinct.values()];
   });
   return { draws: 1, chance: (targets: Targets) => options.reduce((sum, choices) =>
-    sum + choices.filter(c => matches(targets, c.side, c.group, c.rank)).length / choices.length, 0) / options.length };
+    sum + choices.filter(c => matches(targets, c.side, c.group, c.rank, c.modId)).length / choices.length, 0) / options.length };
 }
 
 function upgradedPool(report: PoolProbabilityReport) {
@@ -368,7 +374,7 @@ export function computePinnedTargetHitOdds(
   const perTarget = pinnedTargets.map(target => {
     const hitProbability = probability([target]);
     const alreadyPresent = explicit(state).some(a => (!a.forgemark || a.forgemark.kind === 'upgrading_forgemark')
-      && matches([target], a.side, a.group, a.tierRank));
+      && matches([target], a.side, a.group, a.tierRank, a.modId));
     return { ...target, alreadyPresent, blocked: hitProbability === 0, hitProbability };
   });
   const hitProbability = perTarget.length === 1 ? perTarget[0]!.hitProbability : probability(pinnedTargets);
