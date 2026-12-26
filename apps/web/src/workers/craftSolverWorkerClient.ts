@@ -1,6 +1,7 @@
 import {
-  analyzeOptimalItemLevels, solveCraftingRoutes,
-  type CraftDataContext, type CraftPriceTable, type CraftRouteGoal, type CraftTargetAffix,
+  analyzeOptimalItemLevels, simulateCraftRouteTrials, solveCraftingRoutes,
+  type CraftDataContext, type CraftMonteCarloOptions, type CraftMonteCarloReport,
+  type CraftPriceTable, type CraftRouteGoal, type CraftRouteSolution, type CraftTargetAffix,
   type CraftSolverReport, type IlvlOptimizationReport,
 } from '@webpob/craft';
 import type { SolverReply, SolverRequest, SolverTask } from './craftSolver.worker';
@@ -54,7 +55,7 @@ function dispatch() {
   }
 }
 
-function request<T extends CraftSolverReport | IlvlOptimizationReport>(
+function request<T extends CraftSolverReport | IlvlOptimizationReport | CraftMonteCarloReport>(
   task: SolverTask, ctx: CraftDataContext, fallback: () => T, signal?: AbortSignal,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -102,4 +103,12 @@ export function analyzeOptimalItemLevelsInWorker(
 ) {
   return request({ type: 'ANALYZE_ILVL', baseName, currentIlvl, targets, opts }, ctx,
     () => analyzeOptimalItemLevels(baseName, currentIlvl, targets, ctx, opts), signal);
+}
+
+export function simulateCraftRouteTrialsInWorker(
+  route: CraftRouteSolution, goal: CraftRouteGoal, prices: CraftPriceTable, ctx: CraftDataContext,
+  opts?: CraftMonteCarloOptions, signal?: AbortSignal,
+) {
+  return request({ type: 'SIMULATE_TRIALS', route, goal, prices, opts }, ctx,
+    () => simulateCraftRouteTrials(route, goal, prices, ctx, opts), signal);
 }

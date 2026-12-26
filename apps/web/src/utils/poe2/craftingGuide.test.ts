@@ -390,8 +390,11 @@ describe('PoE 2 1.0 Crafting Guide & Live Effect Inspector', () => {
     expect(new Set(ids).size).toBe(ids.length);
     const expected = [...(marks ?? []), ...omens, ...bones, ...fluxes, ...getApplicableCatalysts(baseClass, catalysts)];
     expect(new Set(ids)).toEqual(new Set([
+      'FracturingOrb', 'DivineOrb', 'ChaosOrb', 'ExaltedOrb', 'OrbofAlchemy', 'CurrencyCorrupt',
+      'ArchitectsOrb', 'VaalCultivationOrb', 'PerfectOrbofTransmutation', 'PerfectOrbofAugmentation',
+      'VaalInfuser', 'HinekorasLock',
       'PerfectExaltedOrb', 'GreaterExaltedOrb', 'PerfectChaosOrb', 'GreaterChaosOrb', 'PerfectRegalOrb', 'OrbofAnnulment',
-      'essence:greater', 'essence:perfect', 'alloy:default', ...expected.map((m) => m.id),
+      'essence:greater', 'essence:perfect', 'essence:corrupted', 'alloy:default', ...expected.map((m) => m.id),
     ]));
     expect(ids).toEqual(expect.arrayContaining([
       'OmenofSinistralAnnulment', 'OmenofDextralAnnulment', 'OmenoftheLiege', 'OmenoftheSovereign',
