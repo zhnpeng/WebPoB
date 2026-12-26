@@ -298,9 +298,19 @@ export function CraftingFormulaBookModal({
   if (!open) return null;
   const lang = locale === 'en' ? 'En' : locale === 'zh-TW' ? 'ZhTw' : 'Zh';
   const text = (cn: string, en: string, tw?: string) => uiText(locale, cn, en, tw);
-  const slots = {
-    ALL: text('全部', 'All'), Amulet: text('项链', 'Amulet', '項鍊'), Ring: text('戒指', 'Ring'),
-    Weapon: text('武器', 'Weapon'), Boots: text('鞋子', 'Boots'), Helmet: text('头盔', 'Helmet'),
+  const slots: Record<CraftFormulaSlot | 'ALL', string> = {
+    ALL: text('全部', 'All'),
+    Amulet: text('项链', 'Amulet', '項鍊'),
+    Ring: text('戒指', 'Ring'),
+    Weapon: text('武器', 'Weapon'),
+    Boots: text('鞋子', 'Boots'),
+    Helmet: text('头盔', 'Helmet', '頭盔'),
+    BodyArmour: text('胸甲', 'Body Armour', '胸甲'),
+    Gloves: text('手套', 'Gloves', '手套'),
+    Belt: text('腰带', 'Belt', '腰帶'),
+    Shield: text('盾/法器', 'Shield / Focus', '盾/法器'),
+    Quiver: text('箭袋', 'Quiver', '箭袋'),
+    Jewel: text('珠宝', 'Jewel', '珠寶'),
   };
   const builds = {
     ALL: text('全职业', 'All classes'), caster: text('法系', 'Caster'), melee: text('近战', 'Melee'),

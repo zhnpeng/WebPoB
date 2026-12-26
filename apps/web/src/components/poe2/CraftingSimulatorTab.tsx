@@ -1527,6 +1527,12 @@ export function CraftingSimulatorTab() {
         Weapon: inferSlot('Weapon 1'),
         Boots: 'Boots',
         Helmet: 'Helmet',
+        BodyArmour: 'Body Armour',
+        Gloves: 'Gloves',
+        Belt: 'Belt',
+        Shield: 'Weapon 2',
+        Quiver: 'Weapon 2',
+        Jewel: targetSlot,
       };
       const starter = createFormulaStarterItem(recipe, ctx);
       const nextSlot = slotMap[recipe.slot];

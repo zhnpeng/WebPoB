@@ -463,7 +463,18 @@ export interface CraftDecisionTreeNode {
   branches: CraftDecisionTreeBranch[];
 }
 
-export type CraftFormulaSlot = 'Amulet' | 'Ring' | 'Weapon' | 'Boots' | 'Helmet';
+export type CraftFormulaSlot =
+  | 'Amulet'
+  | 'Ring'
+  | 'Weapon'
+  | 'Boots'
+  | 'Helmet'
+  | 'BodyArmour'
+  | 'Gloves'
+  | 'Belt'
+  | 'Shield'
+  | 'Quiver'
+  | 'Jewel';
 export type CraftFormulaArchetype = 'all' | 'caster' | 'melee' | 'bow_crossbow' | 'minion' | 'es_defense';
 export type CraftFormulaBudgetTier = 'starter' | 'midgame' | 'endgame';
 
