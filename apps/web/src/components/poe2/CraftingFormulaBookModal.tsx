@@ -8,12 +8,12 @@ import {
 import { sanitizeArchiveFilename } from '@webpob/codec';
 import { stripPoe2Markup } from '@webpob/craft';
 import {
-  computeCraftPlanFingerprint, createCraftPlanId, deleteSavedCraftPlan, exportCraftPlanToJson,
+  computeCraftPlanFingerprint, createCraftPlanId, decodeCraftPlanShareCode, deleteSavedCraftPlan, exportCraftPlanToJson,
   listSavedCraftPlans, parseCraftPlansFromJson, renameSavedCraftPlan, saveCraftPlanRecord,
   type SavedCraftPlanRecord,
 } from '../../storage/craftStorage';
 import { triggerBlobDownload } from '../../utils/buildFileIo';
-import { formatBaseName as baseLabel, formatExAndDiv } from './CraftingRoutePlannerModal';
+import { copyCraftPlan, formatBaseName as baseLabel, formatExAndDiv } from './CraftingRoutePlannerModal';
 import { uiText } from '@webpob/i18n';
 import { getCraftItemIconSpec, getCraftMaterialLabel } from '../../utils/poe2/craftingGuide';
 import { ItemIcon } from '../ItemIcon';
@@ -92,6 +92,23 @@ export async function importCraftPlansWithDedup(
   return { total: plans.length, imported, skippedDuplicate };
 }
 
+export async function decodeSharedCraftPlan(input: string) {
+  let code = input.trim();
+  if (/^https?:\/\//i.test(code)) {
+    try {
+      const url = new URL(code);
+      code = new URLSearchParams(url.hash.slice(1)).get('craft') ?? url.searchParams.get('craft') ?? '';
+    } catch {
+      return null;
+    }
+  }
+  const plan = await decodeCraftPlanShareCode(code);
+  if (!plan) return null;
+  // Shared IDs must never overwrite the recipient's local plan.
+  const now = Date.now();
+  return { ...plan, id: createCraftPlanId(now), createdAt: now, updatedAt: now };
+}
+
 function SavedPlansPanel({
   locale, ctx, savedPlans = [], onRefreshSavedPlans, onLoadSavedPlanIntoWorkbench, onOpenSavedPlanInPlanner,
 }: SavedPlansProps) {
@@ -99,6 +116,9 @@ function SavedPlansPanel({
   const file = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
+  const [shareInput, setShareInput] = useState('');
+  const [copied, setCopied] = useState<{ id: string; message: string } | null>(null);
+  const shareLabel = text('导入分享链接或分享码', 'Import share link or code', '匯入分享連結或分享碼');
   const [edit, setEdit] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -126,6 +146,23 @@ function SavedPlansPanel({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function importSharedPlan() {
+    const plan = await decodeSharedCraftPlan(shareInput);
+    if (!plan || !Object.hasOwn(ctx.bases, plan.baseName)) {
+      return text('分享链接或分享码无效，请检查是否完整。', 'Invalid share link or code. Check that it is complete.',
+        '分享連結或分享碼無效，請檢查是否完整。');
+    }
+    const fingerprint = computeCraftPlanFingerprint(plan);
+    setQuery('');
+    if (savedPlans.some(other => computeCraftPlanFingerprint(other) === fingerprint)) {
+      return text('已存在相同方案。', 'This plan is already saved.', '已有相同方案。');
+    }
+    if (!(await saveCraftPlanRecord(plan)).ok) return null;
+    setShareInput('');
+    return text('已导入，可载入工作台或打开路线。', 'Plan imported. Load it to the bench or open it in the planner.',
+      '已匯入，可載入工作台或開啟路線。');
   }
 
   async function importFile(input: File) {
@@ -174,6 +211,17 @@ function SavedPlansPanel({
           {text('导入 .craft.json', 'Import .craft.json', '匯入 .craft.json')}
         </button>
       </div>
+      <form className="flex min-w-0 flex-wrap gap-2" onSubmit={event => {
+        event.preventDefault();
+        if (!busy && shareInput.trim()) void update(importSharedPlan);
+      }}>
+        <input data-testid="craft-plan-share-import-input" aria-label={shareLabel} placeholder={shareLabel}
+          autoComplete="off" spellCheck={false} value={shareInput} onChange={e => setShareInput(e.target.value)}
+          className="min-w-0 flex-1 basis-44 rounded border border-slate-600 bg-black/25 p-2 text-sm" />
+        <button type="submit" data-testid="craft-plan-share-import-btn" className={actionStyle} disabled={busy || !shareInput.trim()}>
+          {text('导入方案', 'Import plan', '匯入方案')}
+        </button>
+      </form>
       <p role="status" className="text-amber-200">{notice}</p>
       {!matches.length && <p className="p-6 text-center text-sm text-slate-300">{savedPlans.length
         ? text('没有匹配的方案', 'No matching plans', '沒有符合的方案')
@@ -233,6 +281,14 @@ function SavedPlansPanel({
                 disabled={!onOpenSavedPlanInPlanner} onClick={() => onOpenSavedPlanInPlanner?.(plan)}>
                 {text('打开智能路线', 'Open in Planner', '開啟智慧路線')}
               </button>}
+              {(['link', 'code'] as const).map(kind => (
+                <button key={kind} type="button" className={actionStyle} data-testid={`craft-plan-share-${kind}-btn`}
+                  onClick={async () => setCopied({ id: plan.id, message: await copyCraftPlan(plan, kind, locale) })}>
+                  {kind === 'link' ? text('复制分享链接', 'Copy Share Link', '複製分享連結')
+                    : text('复制分享码', 'Copy Share Code', '複製分享碼')}
+                </button>
+              ))}
+              {copied?.id === plan.id && <span role="status" className="self-center text-sky-200">{copied.message}</span>}
               <button type="button" className={actionStyle} data-testid="craft-plan-export-btn" onClick={() => download(plan)}>
                 {text('导出 .craft.json', 'Export', '匯出')}
               </button>

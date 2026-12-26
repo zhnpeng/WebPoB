@@ -6,7 +6,7 @@ import {
 } from '@webpob/data';
 import {
   applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
-  getAffixCapacities, resolveEssenceConcreteMod, solveCraftingRoutes, type CraftDataContext,
+  getAffixCapacities, resolveEssenceConcreteMod, solveCraftingRoutes, type CraftDataContext, type CraftFormulaSlot,
 } from './index.js';
 import {
   POE2_CRAFT_FORMULA_RECIPES as recipes, createFormulaStarterItem, filterFormulaRecipes,
@@ -29,13 +29,32 @@ beforeAll(() => {
   materials = new Set([...currencies, ...omens, ...bones, ...catalysts, ...fluxes, ...(marks ?? [])].map(m => m.id));
 });
 
-it('covers all 16 formulas with unique identifiers and the expected slot distribution', () => {
-  expect(recipes).toHaveLength(16);
-  expect(new Set(recipes.map(r => r.id)).size).toBe(16);
-  for (const [slot, count] of Object.entries({ Amulet: 4, Ring: 3, Weapon: 7, Boots: 1, Helmet: 1 })) {
-    expect(recipes.filter(r => r.slot === slot)).toHaveLength(count);
+it('covers every formula slot with distinct recipe identifiers', () => {
+  const classes: Record<CraftFormulaSlot, string> = {
+    Amulet: 'Amulet', Ring: 'Ring', Weapon: '', Boots: 'Boots', Helmet: 'Helmet',
+    BodyArmour: 'Body Armour', Gloves: 'Gloves', Belt: 'Belt', Shield: 'Shield', Quiver: 'Quiver', Jewel: 'Jewel',
+  };
+  expect(recipes.length).toBeGreaterThanOrEqual(22);
+  expect(new Set(recipes.map(r => r.id)).size).toBe(recipes.length);
+  for (const [slot, itemClass] of Object.entries(classes)) {
+    const matches = recipes.filter(r => r.slot === slot);
+    expect(matches.length, slot).toBeGreaterThan(0);
+    if (itemClass) expect(matches.every(r => ctx.bases[r.baseName]?.itemClass === itemClass), slot).toBe(true);
   }
 });
+
+it.each(['gloves-physical-speed-life', 'belt-life-dual-res', 'shield-block-life'])(
+  'upgrades %s with its specified essence and meets every target', id => {
+    const r = recipes.find(recipe => recipe.id === id)!;
+    const essence = r.steps.flatMap(s => s.materialIds ?? []).find(m => m.startsWith('CurrencyGreaterEssence'))!;
+    const result = applyCraftAction(createFormulaStarterItem(r, ctx), { kind: 'essence', id: essence }, [], ctx, () => 0.5);
+    expect(result.ok).toBe(true);
+    const { prefixes, suffixes } = result.nextState;
+    for (const t of r.plannerTargets) {
+      expect([...prefixes, ...suffixes].some(a => a.side === t.side && a.group === t.group && (a.tierRank ?? Infinity) <= t.maxTierRank)).toBe(true);
+    }
+  },
+);
 
 describe.each(recipes)('$id', r => {
   const { baseName, recommendedIlvl: itemLevel } = r;
@@ -163,7 +182,7 @@ it('copies socketed starter runes without mutating the recipe', () => {
 
 it('combines slot, budget and build filters and distinguishes universal builds from no filter', () => {
   expect(filterFormulaRecipes(recipes, { slot: 'ALL', archetype: 'ALL', budget: 'ALL', query: '  ' })).toEqual(recipes);
-  expect(filterFormulaRecipes(recipes, { archetype: 'all' })).toHaveLength(4);
+  expect(filterFormulaRecipes(recipes, { archetype: 'all' })).toHaveLength(5);
   expect(filterFormulaRecipes(recipes, { slot: 'Weapon', archetype: 'melee' })).toHaveLength(2);
   expect(filterFormulaRecipes(recipes, { slot: 'Weapon', archetype: 'melee', budget: 'endgame' }).map(r => r.baseName)).toEqual(['Claymore']);
   expect(filterFormulaRecipes(recipes, { slot: 'Helmet', budget: 'endgame' })).toHaveLength(0);

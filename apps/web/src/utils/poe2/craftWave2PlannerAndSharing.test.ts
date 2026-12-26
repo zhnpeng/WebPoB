@@ -1,0 +1,158 @@
+import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { CalcOutput, Locale } from '@webpob/core';
+import { getSampleBuild, registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
+import {
+  buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem, DEFAULT_CRAFT_PRICES,
+  simulateCraftRouteTrials, solveCraftingRoutes, type CraftDataContext, type CraftRouteGoal,
+} from '@webpob/craft';
+import { CraftMonteCarloResults, trialPresets } from '../../components/poe2/CraftMonteCarloDrawer';
+import { CraftingFormulaBookModal, decodeSharedCraftPlan } from '../../components/poe2/CraftingFormulaBookModal';
+import {
+  copyCraftPlan, CraftingRoutePlannerModal, evaluateBuildMods, topBuildMods,
+} from '../../components/poe2/CraftingRoutePlannerModal';
+import type { SavedCraftPlanRecord } from '../../storage/craftStorage';
+import * as client from '../../workers/calcWorkerClient';
+
+let ctx: CraftDataContext;
+const baseName = 'Vaal Gloves';
+const itemLevel = 82;
+const goal: CraftRouteGoal = { baseName, itemLevel, targets: [{ group: 'IncreasedLife', side: 'P', maxTierRank: 2 }] };
+const plan: SavedCraftPlanRecord = {
+  id: 'external', name: 'Gloves', createdAt: 1, updatedAt: 1, mode: 'route', baseName, itemLevel, slot: 'Gloves', goal,
+};
+
+beforeAll(() => {
+  const read = (name: string) => JSON.parse(readFileSync(new URL(`../../../public/data/poe2-${name}.json`, import.meta.url), 'utf8'));
+  registerBaseItems(read('bases'));
+  registerItemMods(read('item-mods'));
+  registerCraftMeta(read('craft-meta'));
+  ctx = buildCraftDataContext()!;
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('craft plan sharing', () => {
+  it.each(['route', 'workbench'] as const)('round trips %s links and codes without copying local URL data or IDs', async mode => {
+    const row = mode === 'route' ? plan : {
+      ...plan, mode, goal: undefined, workbenchState: createBlankCraftingItem(baseName, ctx, { itemLevel }),
+    };
+    const writeText = vi.fn();
+    vi.stubGlobal('window', { location: { origin: 'https://example.test', pathname: '/viewer/', search: '?lang=en', hash: '#old' } });
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await copyCraftPlan(row, 'link', 'en');
+    await copyCraftPlan(row, 'code', 'zh-TW');
+    const link = writeText.mock.calls[0]![0];
+    const code = writeText.mock.calls[1]![0];
+    expect(link).toBe('https://example.test/viewer/#craft=' + code);
+    for (const input of [link, '  ' + code + '  ', 'https://example.test/?lang=en&craft=' + code + '#other']) {
+      const decoded = await decodeSharedCraftPlan(input);
+      expect(decoded).toMatchObject({ mode, baseName, name: plan.name, itemLevel });
+      expect(decoded!.id).not.toBe(plan.id);
+      expect(decoded!.goal).toEqual(row.goal);
+      expect(decoded!.workbenchState).toEqual(row.workbenchState);
+    }
+    expect(window.location.hash).toBe('#old');
+  });
+
+  it.each(['', 'https://example.test/', 'https://example.test/#craft=bad', 'not a code', 'https://%'])(
+    'rejects invalid input %s', async input => expect(await decodeSharedCraftPlan(input)).toBeNull(),
+  );
+});
+
+function planner(locale: Locale, name = baseName, targetSlot: 'Gloves' | 'Boots' = 'Gloves') {
+  return renderToStaticMarkup(createElement(CraftingRoutePlannerModal, {
+    open: true, locale, ctx, activeBuild: getSampleBuild('poe2'), targetSlot, onClose: vi.fn(), onStartGuidedRoute: vi.fn(),
+    currentWorkbenchItem: createBlankCraftingItem(name, ctx, { itemLevel }), initialSavedPlan: name === baseName ? plan : null,
+  }));
+}
+
+it.each([
+  ['en', 'Copy Share Link', 'Suggest Top Build Mods', 'Brick rate'],
+  ['zh-CN', '复制分享链接', '按当前 BD 推荐目标词缀', '毁装率'],
+  ['zh-TW', '複製分享連結', '依目前 BD 推薦目標詞綴', '毀裝率'],
+] as const)('renders localized sharing, suggestions and simulation metrics in %s', (locale, share, suggest, brick) => {
+  const book = renderToStaticMarkup(createElement(CraftingFormulaBookModal, {
+    open: true, initialTab: 'saved', ctx, locale, recipes: [], savedPlans: [plan], onClose: vi.fn(),
+    onLoadStarterIntoWorkbench: vi.fn(), onOpenRecipeInPlanner: vi.fn(),
+  }));
+  for (const value of [share, 'craft-plan-share-import-input', 'craft-plan-share-import-btn', 'craft-plan-share-code-btn']) {
+    expect(book).toContain(value);
+  }
+  const html = planner(locale);
+  for (const value of [suggest, 'craft-route-suggest-build-mods-btn', 'craft-route-share-link-btn', 'craft-mc-toggle-btn']) {
+    expect(html).toContain(value);
+  }
+  const route = solveCraftingRoutes(goal, ctx).routes[0]!;
+  const report = simulateCraftRouteTrials(route, goal, DEFAULT_CRAFT_PRICES, ctx, { trials: 100 });
+  const metrics = renderToStaticMarkup(createElement(CraftMonteCarloResults, {
+    locale, report: { ...report, brickRate: 0.125, truncatedTrials: 4, completedTrials: 96 }, divineToExalt: 200,
+  }));
+  for (const value of [brick, '12.5%', '96 / 4', ' Ex / ', ' Div', 'P10', 'P25', 'P50', 'P75', 'P90', 'P95', 'P99']) {
+    expect(metrics).toContain(value);
+  }
+  expect(metrics.match(/width:/g)).toHaveLength(report.histogram.length);
+  expect(book + html + metrics).not.toMatch(/\[[^\]|]+\|[^\]]+\]/);
+});
+
+it('provides all compressed and concrete presets', () => {
+  expect(trialPresets.map(p => p.mode + ':' + p.trials)).toEqual([
+    'compressed:1000', 'compressed:5000', 'compressed:10000', 'concrete:200', 'concrete:500',
+  ]);
+});
+
+it('hides build picks on jewels and incompatible slots', () => {
+  expect(planner('en', 'Sapphire')).not.toContain('craft-route-suggest-build-mods-btn');
+  expect(planner('en', baseName, 'Boots')).not.toContain('craft-route-suggest-build-mods-btn');
+});
+
+function calc(dps: number, ehp: number) {
+  return { offence: { totalDps: dps }, defence: { effectiveHitPool: ehp, life: ehp, energyShield: ehp } } as CalcOutput;
+}
+
+it('previews one natural top tier per family, respects slot reservations and leaves the active build alone', async () => {
+  const build = getSampleBuild('poe2');
+  const original = structuredClone(build);
+  const pool = computePoolProbabilities(createBlankCraftingItem(baseName, ctx, { itemLevel, rarity: 'RARE' }), ctx);
+  const families = [...pool.prefixGroups, ...pool.suffixGroups];
+  const worker = vi.spyOn(client, 'calculateBatchInWorker').mockImplementation(async rows => {
+    expect(rows.length).toBeLessThanOrEqual(12);
+    return Object.fromEntries(rows.map(({ key, build: preview }) => {
+      const item = preview.items[preview.equipped.Gloves!]!;
+      expect(item.baseName).toBe(baseName);
+      expect(item.explicits.length === 0).toBe(key === 'blank');
+      if (key === 'P:IncreasedLife') expect(item.explicits[0]).toContain('150');
+      const dps = key === 'S:IncreasedAttackSpeed' || key === 'P:PhysicalDamage' ? 30 : 1;
+      const ehp = key === 'P:IncreasedLife' ? 60 : 1;
+      return [key, key === 'blank' ? calc(100, 100) : calc(100 + dps, 100 + ehp)];
+    }));
+  });
+  const ranked = await evaluateBuildMods({ build, slot: 'Gloves', ctx, baseName, itemLevel, locale: 'en' },
+    'balanced', new AbortController().signal);
+  expect(worker).toHaveBeenCalledTimes(1 + Math.ceil(families.length / 12));
+  expect(ranked).toHaveLength(families.length);
+  expect(ranked[0]).toMatchObject({ target: { group: 'IncreasedLife', maxTierRank: 1 }, gain: { ehp: 60 } });
+  const caps = { maxPrefixes: 3, maxSuffixes: 3, maxCrafted: 0 };
+  expect(topBuildMods(ranked, caps, []).map(s => s.target.side)).toEqual(['P', 'P', 'S', 'S']);
+  const picks = topBuildMods(ranked, { ...caps, maxPrefixes: 2, maxSuffixes: 1 }, [{
+    id: 'flex', side: 'P', groups: ['IncreasedLife'], minCount: 1, maxTierRank: 1,
+    labelEn: 'Life', labelZh: '生命', labelZhTw: '生命',
+  }]);
+  expect(picks.map(s => s.target.group)).toEqual(['PhysicalDamage', 'IncreasedAttackSpeed']);
+  expect(build).toEqual(original);
+});
+
+it('aborts suggestions between batches', async () => {
+  const abort = new AbortController();
+  const worker = vi.spyOn(client, 'calculateBatchInWorker').mockImplementation(async () => {
+    abort.abort();
+    return { blank: calc(100, 100) };
+  });
+  await expect(evaluateBuildMods({ build: getSampleBuild('poe2'), slot: 'Gloves', ctx, baseName, itemLevel, locale: 'en' },
+    'dps', abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(worker).toHaveBeenCalledOnce();
+});
