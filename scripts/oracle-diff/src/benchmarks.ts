@@ -11133,4 +11133,29 @@ Quality: 0
   <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyArmour" number="0"/><Input name="enemyEvasion" number="0"/></ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  // Capture mainOutput.ReqStr, ReqDex, StrRequirementsOnGloves and DexRequirementsOnGloves.
+  // 125% distinguishes per-slot ceiling from rounding to the nearest point of Armour.
+  {
+    id: 'poe2_local_glove_requirements_heavy_armour',
+    title: 'PoE 2 — Heavy Armour scales with reduced Strength requirements on Burnished Gauntlets',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="1" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Light Grip
+Burnished Gauntlets
+Quality: 0
+Implicits: 0
+20% reduced Attribute Requirements
+  </Item><ItemSet id="1"><Slot name="Gloves" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="customMods" string="Gain Armour equal to 125% of total Strength Requirements of Equipped Boots, Gloves and Helmet"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );

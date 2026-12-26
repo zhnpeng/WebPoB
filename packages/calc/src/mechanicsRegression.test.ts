@@ -1508,17 +1508,51 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
       }
     });
 
+    it('floors PoE 1 local requirements on Titan Gauntlets without a Requires header', () => {
+      // PoB1 55021d3 reports ReqStr from the 98 Strength base after Item.lua local scaling.
+      const build = createEmptyBuild('poe1');
+      const gloves = parseItemText('Rarity: RARE\nFrost Grip\nTitan Gauntlets\nImplicits: 0', 'gloves', 'poe1')!;
+      build.items = { gloves };
+      build.equipped = { Gloves: 'gloves' };
+      for (const [line, expected] of [
+        ['20% reduced Attribute Requirements', 78],
+        ['20% increased Attribute Requirements', 117],
+        ['Has no Attribute Requirements', 0],
+      ] as const) {
+        gloves.explicits = [line];
+        expect(runCalcSetup(build).db.getEvalContext().stats, line).toMatchObject({
+          StrRequirementsOnGloves: expected, EquippedAttrReqStr: expected,
+        });
+      }
+    });
+
     it('applies the PoE 2 bow reduction once and leaves the gloves requirement unchanged', () => {
       const golden = snapshots.find(s => s.id === 'poe2_local_bow_attribute_requirements')!;
       const build = xmlToBuild(golden.xml);
       const bow = build.items[build.equipped['Weapon 1']!]!;
       expect(golden.oracle).toMatchObject({ ReqDex: 130, ReqStr: 37 });
+      expect(runCalcSetup(build).db.getEvalContext().stats).toMatchObject({
+        'DexRequirementsOnWeapon 1': golden.oracle.ReqDex, StrRequirementsOnGloves: golden.oracle.ReqStr,
+      });
       expect(calculateBuild(build).defence).toMatchObject({
         attrReqDex: golden.oracle.ReqDex, attrReqStr: golden.oracle.ReqStr, attrReqInt: 0,
       });
       expect(resolveItemEffectiveStats(bow, 'poe2').globalExplicits).toEqual([]);
       bow.explicits = [];
       expect(calculateBuild(build).defence).toMatchObject({ attrReqDex: 163, attrReqStr: 37 });
+    });
+
+    it('uses the same floored PoE 2 glove requirements for equipment and Heavy Armour', () => {
+      const { xml, oracle } = snapshots.find(s => s.id === 'poe2_local_glove_requirements_heavy_armour')!;
+      const build = xmlToBuild(xml);
+      expect(oracle).toMatchObject({ ReqStr: 29, ReqDex: 29, Armour: 112 });
+      expect(runCalcSetup(build).db.getEvalContext().stats).toMatchObject({
+        StrRequirementsOnGloves: oracle.StrRequirementsOnGloves,
+        DexRequirementsOnGloves: oracle.DexRequirementsOnGloves,
+      });
+      expect(calculateBuild(build).defence).toMatchObject({
+        attrReqStr: oracle.ReqStr, attrReqDex: oracle.ReqDex, armour: oracle.Armour,
+      });
     });
 
     it.each(['20% reduced Attribute Requirements', '属性需求降低 20%', '減少20%能力值需求'])(
