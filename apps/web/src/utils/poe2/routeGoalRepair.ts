@@ -104,11 +104,13 @@ function lookupFamilies(base: CraftingItemState, ctx: CraftDataContext) {
       return { natural: true, tiers: natural.tiers.map(t => ({ rank: t.tierRank, level: Math.max(minimum, t.mod.lv) })) };
     }
     if (!sourcePool || sourcePool === 'essence') {
-      for (const essence of ctx.essences) {
+      const matched = ctx.essences.filter(essence => {
         const resolved = resolveEssenceConcreteMod(essence, base, ctx);
-        if (resolved?.side !== side || resolved.mod.g !== group) continue;
-        const crafted = essence.tier === 'perfect' || essence.tier === 'corrupted';
-        return { tiers: [{ rank: 1, level: minimum }], slot: crafted ? 'crafted' : undefined };
+        return resolved?.side === side && resolved.mod.g === group;
+      });
+      if (matched.length > 0) {
+        const craftedOnly = matched.every(e => e.tier === 'perfect' || e.tier === 'corrupted');
+        return { tiers: [{ rank: 1, level: minimum }], slot: craftedOnly ? 'crafted' : undefined };
       }
     }
     for (const pool of ['desecrated', 'bloodforged', 'alloy'] as const) {
@@ -154,6 +156,8 @@ export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic 
     ? eligibleItemMarks(currentBase, ctx).filter(m => m.kind === 'upgrading_forgemark')
     : [];
   let upgradingUsed = false;
+  let upgradedMarkMaxIlvl: number | undefined;
+  let upgradedTargetMinIlvl: number | undefined;
   const findFamily = targets.length && ctx.bases[baseName] ? lookupFamilies(base, ctx) : () => undefined;
   const issuesByTargetIndex = new Map<number, TargetIssue>();
   let suggestedMinIlvl: number | undefined;
@@ -183,14 +187,14 @@ export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic 
     if (bestReachableTierAtCurrentIlvl !== undefined && bestReachableTierAtCurrentIlvl <= maxTierRank) return;
     const bestReachableTierAtMaxIlvl = family.tiers[0]!.rank;
     // Mirror solver.ts Upgrading Forgemark allowance (iLvl <= 35 upgrades +1 tier at Reforging Bench).
-    if (
-      !upgradingUsed &&
-      family.natural &&
-      bestReachableTierAtCurrentIlvl === maxTierRank + 1 &&
-      maxTierRank >= bestReachableTierAtMaxIlvl &&
-      upgradingMarks.some(m => !m.sideRestriction || m.sideRestriction === side)
-    ) {
+    const upgradingMark = !upgradingUsed && family.natural && bestReachableTierAtCurrentIlvl === maxTierRank + 1 &&
+      maxTierRank >= bestReachableTierAtMaxIlvl
+      ? upgradingMarks.find(m => !m.sideRestriction || m.sideRestriction === side)
+      : undefined;
+    if (upgradingMark) {
       upgradingUsed = true;
+      upgradedMarkMaxIlvl = upgradingMark.maxItemLevel ?? 35;
+      upgradedTargetMinIlvl = Math.min(...family.tiers.filter(t => t.rank <= maxTierRank).map(t => t.level));
       return;
     }
     const details = { bestReachableTierAtCurrentIlvl, bestReachableTierAtMaxIlvl };
@@ -203,6 +207,16 @@ export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic 
       issuesByTargetIndex.set(index, { kind: 'ilvl_too_low', minRequiredIlvl, ...details });
     }
   });
+  // Raising item level above the Upgrading Forgemark cap (35) drops that +1 tier
+  // boost, so the suggested target level must also cover the boosted target naturally.
+  if (
+    upgradedTargetMinIlvl !== undefined &&
+    upgradedMarkMaxIlvl !== undefined &&
+    suggestedMinIlvl !== undefined &&
+    suggestedMinIlvl > upgradedMarkMaxIlvl
+  ) {
+    suggestedMinIlvl = Math.max(suggestedMinIlvl, upgradedTargetMinIlvl);
+  }
   const kinds = new Set([...issuesByTargetIndex.values()].map(issue => issue.kind));
   return {
     issuesByTargetIndex, suggestedMinIlvl, removalCount, canRelaxTiers,
@@ -216,35 +230,49 @@ export function diagnoseRouteTargets(params: RouteTargets): RouteGoalDiagnostic 
 
 export function buildRepairedRouteGoal(params: RouteTargets & { strategy: RepairStrategy }) {
   const { strategy, itemLevel: original } = params;
-  const { issuesByTargetIndex, suggestedMinIlvl } = diagnoseRouteTargets(params);
-  let itemLevel = strategy === 'raise_ilvl' ? suggestedMinIlvl ?? original : original;
+  const firstDiag = diagnoseRouteTargets(params);
+  let itemLevel = strategy === 'raise_ilvl' ? firstDiag.suggestedMinIlvl ?? original : original;
+  let targets: CraftTargetAffix[] = [...params.targets];
   let relaxedCount = 0;
-  const targets: CraftTargetAffix[] = [];
-  params.targets.forEach((target, index) => {
-    const issue = issuesByTargetIndex.get(index);
-    if (!issue) {
-      targets.push(target);
-      return;
-    }
-    if (issue.kind !== 'ilvl_too_low' && issue.kind !== 'tier_unavailable') {
-      if (strategy === 'auto' || strategy === 'remove_uncraftable') return;
-      targets.push(target);
-      return;
-    }
-    if (strategy === 'auto' && issue.minRequiredIlvl && issue.minRequiredIlvl <= AUTO_ILVL_LIMIT) {
-      itemLevel = Math.max(itemLevel, issue.minRequiredIlvl);
-    } else if (strategy === 'auto' || strategy === 'relax_tiers') {
-      const rank = issue.bestReachableTierAtCurrentIlvl;
-      if (rank !== undefined) {
-        targets.push({ ...target, maxTierRank: rank });
-        relaxedCount++;
+
+  // Raising iLvl past the iLvl <= 35 Upgrading Forgemark cap can newly expose the
+  // previously-boosted target's natural iLvl requirement; run up to 2 passes so
+  // `auto` resolves the cascading iLvl jump cleanly in one click.
+  const passes = strategy === 'auto' ? 2 : 1;
+  for (let pass = 0; pass < passes; pass++) {
+    const diag = pass === 0 ? firstDiag : diagnoseRouteTargets({ ...params, itemLevel, targets });
+    if (pass > 0 && diag.issuesByTargetIndex.size === 0) break;
+    const prevLevel = itemLevel;
+    const nextTargets: CraftTargetAffix[] = [];
+    targets.forEach((target, index) => {
+      const issue = diag.issuesByTargetIndex.get(index);
+      if (!issue) {
+        nextTargets.push(target);
         return;
       }
-      // No tier at this level and no realistic upgrade. Keep other goals solvable.
-      if (strategy === 'auto') return;
-    }
-    targets.push(target);
-  });
+      if (issue.kind !== 'ilvl_too_low' && issue.kind !== 'tier_unavailable') {
+        if (strategy === 'auto' || strategy === 'remove_uncraftable') return;
+        nextTargets.push(target);
+        return;
+      }
+      if (strategy === 'auto' && issue.minRequiredIlvl && issue.minRequiredIlvl <= AUTO_ILVL_LIMIT) {
+        itemLevel = Math.max(itemLevel, issue.minRequiredIlvl);
+      } else if (strategy === 'auto' || strategy === 'relax_tiers') {
+        const rank = issue.bestReachableTierAtCurrentIlvl;
+        if (rank !== undefined) {
+          nextTargets.push({ ...target, maxTierRank: rank });
+          relaxedCount++;
+          return;
+        }
+        // No tier at this level and no realistic upgrade. Keep other goals solvable.
+        if (strategy === 'auto') return;
+      }
+      nextTargets.push(target);
+    });
+    targets = nextTargets;
+    if (itemLevel === prevLevel) break;
+  }
+
   return {
     itemLevel, targets, removedCount: params.targets.length - targets.length, relaxedCount,
     ...(itemLevel > original ? { raisedIlvlFrom: original } : {}),

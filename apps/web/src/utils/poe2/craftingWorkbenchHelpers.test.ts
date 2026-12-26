@@ -3,10 +3,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { registerBaseItems, registerCraftMeta, registerItemMods } from '@webpob/data';
 import {
   applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
-  createFormulaStarterItem, exportCraftingItemToCore, instantiateRolledMod, POE2_CRAFT_FORMULA_RECIPES,
+  createFormulaStarterItem, exportCraftingItemToCore, extractTargetsFromItemState, instantiateRolledMod, POE2_CRAFT_FORMULA_RECIPES,
   type CraftDataContext, type CraftingItemState,
 } from '@webpob/craft';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
+import { computePinnedTargetHitOdds } from './craftActionHighlight';
 import { craftingCurrencies } from './craftingGuide';
 import {
   affixRollRanges, computeUnavailableModGroups, getCompactOmenTag, groupCraftCurrencies, groupCraftOmens,
@@ -156,12 +157,34 @@ describe('unavailable families', () => {
     expect(new Set(groups.map(g => g.side + g.group)).size).toBe(groups.length);
   });
 
-  it('keeps legal Bloodmark, Corrupted Essence, and Alloy replacements available on full-suffix Sirenscale Gloves', () => {
+  it('keeps legal Bloodmark, Corrupted Essence, and Alloy replacements available on full-suffix Sirenscale Gloves and blocks illegal Bloodmark states', () => {
     const glovesRecipe = POE2_CRAFT_FORMULA_RECIPES.find(r => r.id === 'gloves-melee-plus2-eldra-endgame')!;
     const gloves = createFormulaStarterItem(glovesRecipe, ctx);
     const blood = workbenchPoolPreview(gloves, ctx, 'bloodforged', 'ALL', 0, [], undefined, true);
     expect(blood.blocked.some(g => g.group === 'ModType:13028')).toBe(false);
     expect(blood.report.suffixGroups.some(g => g.group === 'ModType:13028')).toBe(true);
+
+    // Zero suffixes (`invalid_mark_affix`) and one fractured suffix (`already_fractured`) must expose
+    // ZERO available Bloodforged families and classify all four (including ModType:13028) as blocked.
+    const noSuffixGloves: CraftingItemState = { ...gloves, suffixes: [] };
+    const noSuffixBlood = workbenchPoolPreview(noSuffixGloves, ctx, 'bloodforged', 'ALL', 0, [], undefined, true);
+    expect(noSuffixBlood.report.suffixGroups).toHaveLength(0);
+    expect(noSuffixBlood.blocked.some(g => g.group === 'ModType:13028' && g.reason === 'bloodmark_blocked')).toBe(true);
+
+    const fracturedSuffixGloves: CraftingItemState = {
+      ...gloves,
+      suffixes: [{ ...gloves.suffixes[0]!, isFractured: true }],
+    };
+    const fracturedBlood = workbenchPoolPreview(fracturedSuffixGloves, ctx, 'bloodforged', 'ALL', 0, [], undefined, true);
+    expect(fracturedBlood.report.suffixGroups).toHaveLength(0);
+    expect(fracturedBlood.blocked.some(g => g.group === 'ModType:13028' && g.reason === 'bloodmark_blocked')).toBe(true);
+    expect(unavailableModReason(fracturedBlood.blocked[0]!, 'en')).toContain('Bloodmark');
+    expect(unavailableModReason(fracturedBlood.blocked[0]!, 'zh-CN')).toContain('鲜血印记');
+
+    // One unfractured suffix remains legally markable.
+    const oneSuffixGloves: CraftingItemState = { ...gloves, suffixes: [gloves.suffixes[0]!] };
+    const oneSuffixBlood = workbenchPoolPreview(oneSuffixGloves, ctx, 'bloodforged', 'ALL', 0, [], undefined, true);
+    expect(oneSuffixBlood.report.suffixGroups.some(g => g.group === 'ModType:13028')).toBe(true);
 
     const ess = workbenchPoolPreview(gloves, ctx, 'essence', 'ALL', 0, [], undefined, true);
     expect(ess.blocked.some(g => g.tiers.some(t => t.mod.id === 'EssenceGlovesDoubleSocketEffect1' || t.mod.id === 'AlloyAttackAreaOfEffect1'))).toBe(false);
@@ -195,26 +218,90 @@ describe('unavailable families', () => {
     expect(isOmenRelevantToItem(omen('OmenofRecombination'), ring, ctx)).toBe(true);
   });
 
-  it('ranks Greater Enhancement as T1 and Lesser as T3 in Focus essence tier editing', () => {
+  it('ranks Greater Enhancement as T1, Normal as T2 (56-67%), and Lesser as T3 across execution, badge, reverse goal, editor, and pinned odds', () => {
     const focus = createBlankCraftingItem('Tasalian Focus', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    const expected = [
+      ['CurrencyGreaterEssenceDefences', 'EssenceDisplayDefences3', 1],
+      ['CurrencyEssenceDefences', 'EssenceDisplayDefences2', 2],
+      ['CurrencyLesserEssenceDefences', 'EssenceDisplayDefences1', 3],
+    ] as const;
+    for (const [essId, modId, rank] of expected) {
+      const upgraded = applyCraftAction(focus, { kind: 'essence', id: essId }, [], ctx, () => 0.5);
+      expect(upgraded.ok, essId).toBe(true);
+      const esAffix = upgraded.nextState.prefixes.find(a => a.group === 'LocalIncreasedEnergyShieldPercent')!;
+      expect(esAffix.modId, essId).toBe(modId);
+      expect(esAffix.tierRank, essId).toBe(rank);
+      const options = listAffixTierOptions(esAffix, upgraded.nextState, ctx);
+      expect(options.find(o => o.mod.id === modId)?.tierRank, essId).toBe(rank);
+      expect(extractTargetsFromItemState(upgraded.nextState, ctx).find(t => t.group === 'LocalIncreasedEnergyShieldPercent')).toMatchObject({
+        maxTierRank: rank,
+        sourcePool: 'essence',
+      });
+    }
+    // Pinned odds for T1 ES must hit on Greater (1.0) and miss on Normal/Lesser (0).
+    const pinT1 = [{ side: 'P' as const, group: 'LocalIncreasedEnergyShieldPercent', maxTierRank: 1 }];
+    expect(computePinnedTargetHitOdds(focus, { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' }, [], pinT1, ctx).hitProbability).toBe(1);
+    expect(computePinnedTargetHitOdds(focus, { kind: 'essence', id: 'CurrencyEssenceDefences' }, [], pinT1, ctx).hitProbability).toBe(0);
+    expect(computePinnedTargetHitOdds(focus, { kind: 'essence', id: 'CurrencyLesserEssenceDefences' }, [], pinT1, ctx).hitProbability).toBe(0);
+
     const upgraded = applyCraftAction(focus, { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' }, [], ctx, () => 0.5);
-    expect(upgraded.ok).toBe(true);
     const esAffix = upgraded.nextState.prefixes.find(a => a.group === 'LocalIncreasedEnergyShieldPercent')!;
     const options = listAffixTierOptions(esAffix, upgraded.nextState, ctx);
     expect(options[0]?.mod.id).toBe('EssenceDisplayDefences3');
-    expect(options[0]?.tierRank).toBe(1);
+    expect(options[1]?.mod.id).toBe('EssenceDisplayDefences2');
+    expect(options[1]?.mod.s[0]).toContain('56-67');
     expect(options.at(-1)?.mod.id).toBe('EssenceDisplayDefences1');
-    expect(options.at(-1)?.tierRank).toBe(options.length);
     const toLesser = switchAffixTier(upgraded.nextState, esAffix.uid, options.at(-1)!.mod, options.at(-1)!.tierRank, ctx);
+    expect(toLesser.prefixes.find(a => a.uid === esAffix.uid)?.tierRank).toBe(3);
     const backToGreater = switchAffixTier(toLesser, esAffix.uid, options[0]!.mod, options[0]!.tierRank, ctx);
     expect(backToGreater.prefixes.find(a => a.uid === esAffix.uid)?.tierRank).toBe(1);
+
+    // Multi-tier Attribute Essences also rank Greater T1 / Normal T2 / Lesser T3.
+    const magicRing = createBlankCraftingItem('Gold Ring', ctx, { itemLevel: 82, rarity: 'MAGIC' });
+    for (const [essId, rank] of [
+      ['CurrencyGreaterEssenceAttribute', 1],
+      ['CurrencyEssenceAttribute', 2],
+      ['CurrencyLesserEssenceAttribute', 3],
+    ] as const) {
+      const res = applyCraftAction(magicRing, { kind: 'essence', id: essId }, [], ctx, () => 0);
+      expect(res.ok, essId).toBe(true);
+      expect(res.addedAffixes[0]?.tierRank, essId).toBe(rank);
+    }
   });
 
-  it('rejects PoE 1 influence/exclusive items in quick paste detection and recomputes bow/trap weapon DPS after roll edits', () => {
-    const shaperRing = 'Rarity: Rare\nDoom Band\nGold Ring\n--------\nItem Level: 84\n--------\n+35 to maximum Life\n--------\nShaper Item';
-    expect(hasPoe1OnlyItemMarkers(shaperRing)).toBe(true);
-    expect(isLikelyPoe2ItemClipboardText(shaperRing)).toBe(false);
-    expect(hasPoe1OnlyItemMarkers('稀有度: 稀有\n灭界物品\n黄金戒指')).toBe(true);
+  it('rejects all PoE 1 influence/codec aliases in paste detection without rejecting PoE 2 items, and recomputes bow/trap weapon DPS after roll edits', () => {
+    const poe1Samples = [
+      'Rarity: Rare\nDoom Band\nGold Ring\n--------\nItem Level: 84\n--------\n+35 to maximum Life\n--------\nShaper Item',
+      '稀有度: 稀有\n灭界物品\n黄金戒指',
+      '稀有度: 稀有\n塑界之物\n黄金戒指',
+      '稀有度: 稀有\n吞噬天地物品\n黄金戒指',
+      '稀有度: 稀有\n裂界之物\n黄金戒指',
+      '稀有度: 稀有\n尊師物品\n黃金戒指',
+      '稀有度: 稀有\n聖戰軍王物品\n黃金戒指',
+      '稀有度: 稀有\n總督軍物品\n黃金戒指',
+      '稀有度: 稀有\n炙灼主教物品\n黃金戒指',
+      '稀有度: 稀有\n焚界者物品\n黄金戒指',
+      '稀有度: 稀有\n滅世物品\n黃金戒指',
+      '稀有度: 稀有\n吞噬者物品\n黄金戒指',
+      '稀有度: 稀有\n追憶物品\n黃金戒指',
+      '稀有度: 稀有\n已分裂\n黄金戒指',
+      'Rarity: Rare\nGold Ring\nSockets: R G B\n+35 to maximum Life',
+      '稀有度: 稀有\n黄金戒指\n插槽: R-G-B\n+35 最大生命',
+      'Rarity: Rare\nVaal Regalia\n{exarch}+1% to maximum Lightning Resistance',
+    ];
+    for (const sample of poe1Samples) {
+      expect(hasPoe1OnlyItemMarkers(sample), sample).toBe(true);
+      expect(isLikelyPoe2ItemClipboardText(sample), sample).toBe(false);
+    }
+    const validPoe2Samples = [
+      'Rarity: Rare\nDoom Band\nGold Ring\n--------\nSockets: S S\n--------\nItem Level: 82\n--------\n+35 to maximum Life\n--------\nFractured Item',
+      '稀有度: 稀有\n黄金戒指\n--------\n插槽: S S\n--------\n破溃物品',
+      '稀有度: 稀有\n黃金戒指\n--------\n分裂物品',
+    ];
+    for (const sample of validPoe2Samples) {
+      expect(hasPoe1OnlyItemMarkers(sample), sample).toBe(false);
+      expect(isLikelyPoe2ItemClipboardText(sample), sample).toBe(true);
+    }
 
     for (const id of ['weapon-bow-budget-phys-liege', 'weapon-trap-phys-cooldown-10']) {
       const recipe = POE2_CRAFT_FORMULA_RECIPES.find(r => r.id === id)!;

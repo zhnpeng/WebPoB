@@ -4943,10 +4943,11 @@ function doesAffixMatchTarget(
   if (target.sourcePool === 'essence') {
     if (aff.pool === 'alloy' || aff.pool === 'desecrated' || aff.pool === 'bloodforged') return false;
     if (!aff.isEssence && !aff.isCrafted && aff.pool !== 'essence') return false;
+    const matchesMod = (opt: AnalyzedEssenceOption) => opt.satisfiesGoal && opt.modId === aff.modId;
     const matchedEssenceOpt = tm && (
-      aff.isCrafted || aff.pool === 'essence'
-        ? tm.swapEssences.some((opt) => opt.satisfiesGoal && opt.modId === aff.modId)
-        : tm.upgradeEssences.some((opt) => opt.satisfiesGoal && opt.modId === aff.modId)
+      aff.isCrafted
+        ? tm.swapEssences.some(matchesMod) || tm.upgradeEssences.some(matchesMod)
+        : tm.upgradeEssences.some(matchesMod)
     );
     return Boolean(matchedEssenceOpt);
   }

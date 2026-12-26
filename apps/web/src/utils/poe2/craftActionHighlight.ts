@@ -1,5 +1,5 @@
 import {
-  applyCraftAction, buildBaseTierRankMap, buildPoolReport, computePoolProbabilities, getAffixCapacities,
+  applyCraftAction, buildBaseTierRankMap, buildEssenceTierRankMap, buildPoolReport, computePoolProbabilities, getAffixCapacities,
   getEligibleMarkTargets, getExistingModCategoryTags, resolveEssenceConcreteMod, resolvePrimaryModPool,
   validateCraftAction, type CraftActionPayload, type CraftDataContext, type CraftedAffixInstance,
   type CraftingItemState, type PoolProbabilityReport, type PoolQueryOptions,
@@ -282,6 +282,7 @@ function essenceOdds(state: CraftingItemState, action: Extract<CraftActionPayloa
   const base = ctx.bases[state.baseName];
   const tags = base?.tags ?? base?.craftTags ?? [];
   const ranks = buildBaseTierRankMap(resolvePrimaryModPool(state.itemClass, tags), new Set(tags).add('default'), ctx);
+  let essenceRanks: Map<string, number> | undefined;
   const options = victims.map(victim => {
     // Concrete essences have one outcome, Abyss has up to two sides and
     // attribute essences have up to three uniformly chosen attributes.
@@ -290,7 +291,9 @@ function essenceOdds(state: CraftingItemState, action: Extract<CraftActionPayloa
       const resolved = resolveEssenceConcreteMod(essence, { ...state, rarity: 'RARE' }, ctx, () => roll, victim?.uid);
       if (!resolved) continue;
       const { side, mod } = resolved;
-      distinct.set(`${side}:${mod.g}:${mod.id}`, { side, group: mod.g, rank: ranks.get(mod.id) ?? 1, modId: mod.id });
+      const naturalRank = ranks.get(mod.id);
+      const rank = naturalRank ?? (essenceRanks ??= buildEssenceTierRankMap(state, ctx)).get(`${side}:${mod.g}:${mod.id}`) ?? 1;
+      distinct.set(`${side}:${mod.g}:${mod.id}`, { side, group: mod.g, rank, modId: mod.id });
     }
     return [...distinct.values()];
   });

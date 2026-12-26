@@ -135,6 +135,51 @@ describe('PoE 2 route goal repair', () => {
     }
   });
 
+  it('raises past the invalidated Upgrading Forgemark natural iLvl when two upgrades collide at iLvl 35', () => {
+    const cases = [
+      {
+        id: 'weapon-sceptre-ilvl35-minion',
+        targets: [
+          { side: 'P' as const, group: 'GlobalIncreaseMinionSpellSkillGemLevelWeapon', maxTierRank: 2 },
+          { side: 'P' as const, group: 'AlliesInPresenceAllDamage', maxTierRank: 4 },
+        ],
+        expectedIlvl: 55,
+      },
+      {
+        id: 'helmet-ilvl35-minion-upgrade',
+        targets: [
+          { side: 'S' as const, group: 'GlobalIncreaseMinionSpellSkillGemLevel', maxTierRank: 1 },
+          { side: 'S' as const, group: 'FireResistance', maxTierRank: 5 },
+        ],
+        expectedIlvl: 41,
+      },
+    ];
+    for (const { id, targets, expectedIlvl } of cases) {
+      const recipe = POE2_CRAFT_FORMULA_RECIPES.find(r => r.id === id)!;
+      const params = { baseName: recipe.baseName, itemLevel: 35, targets, ctx };
+      const diag = diagnoseRouteTargets(params);
+      expect(diag.hasIlvlConflict, id).toBe(true);
+      expect(diag.suggestedMinIlvl, id).toBe(expectedIlvl);
+
+      for (const strategy of ['auto', 'raise_ilvl'] as const) {
+        const repaired = buildRepairedRouteGoal({ ...params, strategy });
+        expect(repaired.itemLevel, `${id} ${strategy}`).toBe(expectedIlvl);
+        expect(repaired.raisedIlvlFrom, `${id} ${strategy}`).toBe(35);
+        expect(repaired.relaxedCount, `${id} ${strategy}`).toBe(0);
+        expect(repaired.removedCount, `${id} ${strategy}`).toBe(0);
+        expect(diagnoseRouteTargets({ ...params, ...repaired }).issuesByTargetIndex.size, `${id} ${strategy} recheck`).toBe(0);
+        expect(solveCraftingRoutes({ baseName: recipe.baseName, ...repaired }, ctx).feasible, `${id} ${strategy} solve`).toBe(true);
+      }
+
+      // Relax Tiers keeps iLvl 35 so the first target retains Upgrading Forgemark and only the second relaxes.
+      const relaxed = buildRepairedRouteGoal({ ...params, strategy: 'relax_tiers' });
+      expect(relaxed.itemLevel, `${id} relax`).toBe(35);
+      expect(relaxed.relaxedCount, `${id} relax`).toBe(1);
+      expect(diagnoseRouteTargets({ ...params, ...relaxed }).issuesByTargetIndex.size, `${id} relax recheck`).toBe(0);
+      expect(solveCraftingRoutes({ baseName: recipe.baseName, ...relaxed }, ctx).feasible, `${id} relax solve`).toBe(true);
+    }
+  });
+
   it('accounts for implicit Breach prefix, fixed-vs-flexible family conflicts, and preserves unknown targets on Raise/Relax', () => {
     const plus4 = POE2_CRAFT_FORMULA_RECIPES.find(r => r.id === 'amulet-endgame-plus4-spirit')!;
     const breachParams = {

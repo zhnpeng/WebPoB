@@ -6,7 +6,7 @@ import {
   type CraftedAffixInstance, type CraftDataContext, type CraftingItemState, type MotherAffixGroup,
   type PoolProbabilityReport,
 } from '@webpob/craft';
-import { uiText } from '@webpob/i18n';
+import { toSimplifiedZh, uiText } from '@webpob/i18n';
 import { essencePoolPreview } from './craftingGuide';
 import { resolveCraftPoolPreview, type CraftPoolPreviewOptions } from './desecrationUiHelpers';
 
@@ -97,11 +97,15 @@ export function isOmenRelevantToItem(omen: CraftOmenDef, item: CraftingItemState
     && validateCraftAction(item, { kind: 'currency', id: c.id }, [omen.id], ctx).valid);
 }
 
-const POE1_ONLY_ITEM_LINE_RE = /^\s*(?:(?:Shaper|Elder|Crusader|Hunter|Redeemer|Warlord|Searing Exarch|Eater of Worlds|Synthesised)\s+Item|Split|Sockets:\s*[RGBW]+(?:-[RGBW]+)+|(?:塑界者|裂界者|圣战者|聖戰者|狩猎者|狩獵者|救赎者|救贖者|督军|督軍|炙阳|炽阳|熾陽|灭界|滅界|忆境|憶境|追憶)物品|已分化)\s*$/im;
-const POE1_ONLY_CLASS_RE = /^\s*(?:Item Class|物品(?:类别|類別|种类|種類|类型|類型))\s*[:：]\s*.*(?:Cluster Jewel|星团珠宝|星團珠寶)/im;
+const POE1_ONLY_ITEM_LINE_RE = /^\s*(?:(?:Shaper|Elder|Crusader|Hunter|Redeemer|Warlord|Searing Exarch|Eater of Worlds|Synthesised)\s+Item|Split|Foulborn Unique|Foil Unique(?:\s*\([^)]*\))?|(?:Sockets|插槽)\s*[:：]\s*[RGBWA](?:[\s-]+[RGBWA])*|(?:Cluster Jewel (?:Skill|Node Count)|Memory Strands)\s*[:：].*|(?:塑界者|塑界|裂界者|尊师|圣战者|圣战|圣战军王|狩猎者|狩猎|救赎者|救赎|督军|总督军|炙阳|炽阳|焚界者|焚界|炙灼主教|灭界|吞噬天地|灭世|吞噬者|追忆|忆境)物品|(?:塑界|裂界)之物|已分化|已分裂)\s*$/im;
+const POE1_ONLY_CLASS_RE = /^\s*(?:Item Class|物品(?:类别|种类|类型))\s*[:：]\s*.*(?:Cluster Jewel|星团珠宝)/im;
+const POE1_ONLY_MOD_TAG_RE = /\{(?:exarch|eater|synthesised)\}/i;
 
 export function hasPoe1OnlyItemMarkers(text: string): boolean {
-  return POE1_ONLY_ITEM_LINE_RE.test(text) || POE1_ONLY_CLASS_RE.test(text);
+  const normalized = toSimplifiedZh(text);
+  return POE1_ONLY_ITEM_LINE_RE.test(normalized)
+    || POE1_ONLY_CLASS_RE.test(normalized)
+    || POE1_ONLY_MOD_TAG_RE.test(normalized);
 }
 
 export function isLikelyPoe2ItemClipboardText(text: string): boolean {
@@ -183,7 +187,7 @@ export function updateAffixRollValues(item: CraftingItemState, uid: string, valu
 export type WorkbenchPoolMode = 'normal' | 'desecrated' | 'bloodforged' | 'alloy' | 'essence';
 type Side = 'ALL' | 'P' | 'S';
 export type UnavailableModGroup = MotherAffixGroup & {
-  reason: 'occupied' | 'side_full' | 'ilvl_too_low' | 'min_level_cutoff' | 'crafted_limit' | 'desecrate_blocked' | 'omen_blocked';
+  reason: 'occupied' | 'side_full' | 'ilvl_too_low' | 'min_level_cutoff' | 'crafted_limit' | 'desecrate_blocked' | 'omen_blocked' | 'bloodmark_blocked';
   requiredIlvl?: number;
   cutoff?: number;
 };
@@ -198,6 +202,7 @@ export function unavailableModReason(entry: UnavailableModGroup, locale: Locale)
     case 'crafted_limit': return uiText(locale, '已达精髓/工艺词缀上限', 'Crafted mod limit reached', '已達精髓/工藝詞綴上限');
     case 'desecrate_blocked': return uiText(locale, '受当前深渊首领预兆或渎灵状态限制', 'Excluded by active Omen or Desecration state', '受目前深淵首領預兆或褻瀆狀態限制');
     case 'omen_blocked': return uiText(locale, '受当前预兆限制', 'Excluded by active Omen', '受目前預兆限制');
+    case 'bloodmark_blocked': return uiText(locale, '需要未破溃装备且含可标记后缀以使用鲜血印记', 'Requires an unfractured item with a markable suffix for Bloodmarks', '需要未分裂裝備且含可標記後綴以使用鮮血印記');
   }
 }
 
@@ -229,6 +234,9 @@ export function workbenchPoolPreview(item: CraftingItemState, ctx: CraftDataCont
   const craftedFull = (mode === 'essence' || mode === 'alloy') && affixes.filter(a => a.isCrafted).length >= caps.maxCrafted;
   const desecrated = mode === 'desecrated' && !item.pendingDesecration && item.itemClass !== 'Jewel'
     && affixes.some(a => a.isDesecrated) && !activeOmenIds.includes('OmenofPutrefaction');
+  const allBloodmarks = mode === 'bloodforged'
+    ? eligibleItemMarks(unrestricted, ctx).filter(m => m.kind === 'bloodmark')
+    : [];
   const bloodmarks = mode === 'bloodforged'
     ? eligibleItemMarks(item, ctx).filter(m => m.kind === 'bloodmark')
     : [];
@@ -274,7 +282,7 @@ export function workbenchPoolPreview(item: CraftingItemState, ctx: CraftDataCont
   const eligible = new Set(allGroups(report).map(key));
   for (const group of allGroups(catalogue)) {
     const levels = group.tiers.map(t => t.mod.lv);
-    const requiredIlvl = Math.min(...levels);
+    let requiredIlvl = Math.min(...levels);
     const cutoff = query.minLevel ?? 0;
     const isReplacementValid =
       (mode === 'bloodforged' && anyBloodmarkValid && group.tiers.some(t =>
@@ -293,11 +301,29 @@ export function workbenchPoolPreview(item: CraftingItemState, ctx: CraftDataCont
     // In diagnostic mode separate these browse-only entries from available ones,
     // while keeping legal replacement actions (Bloodmarks, Alloys, Perfect/Corrupted Essences) available.
     if (occupied.has(group.group)) reason = 'occupied';
-    else if (isReplacementValid && eligible.has(key(group))) continue;
+    else if (mode === 'bloodforged') {
+      if (isReplacementValid && eligible.has(key(group))) continue;
+      const matchingMarks = allBloodmarks.filter(m =>
+        !m.bloodforgedFaction
+        || !group.tiers.every(t => t.mod.tags?.some(tag => tag.startsWith('conquerors_')))
+        || group.tiers.some(t => t.mod.tags?.includes(`conquerors_${m.bloodforgedFaction}_mod`)));
+      const markMinIlvl = matchingMarks.length ? Math.min(...matchingMarks.map(m => m.minLevel)) : 0;
+      const needIlvl = Math.max(requiredIlvl, markMinIlvl);
+      if (needIlvl > state.itemLevel) {
+        reason = 'ilvl_too_low';
+        requiredIlvl = needIlvl;
+      } else {
+        reason = 'bloodmark_blocked';
+      }
+    } else if (isReplacementValid && eligible.has(key(group))) continue;
     else if (craftedFull) reason = 'crafted_limit';
     else if (desecrated) reason = 'desecrate_blocked';
     else if (full[group.side]) reason = 'side_full';
-    else if (eligible.has(key(group))) continue;
+    else if (mode === 'alloy') {
+      if (requiredIlvl > state.itemLevel) reason = 'ilvl_too_low';
+      else if (cutoff && !levels.some(lv => lv >= cutoff && lv <= state.itemLevel)) reason = 'min_level_cutoff';
+      else reason = 'omen_blocked';
+    } else if (eligible.has(key(group))) continue;
     else if (requiredIlvl > state.itemLevel) reason = 'ilvl_too_low';
     else if (cutoff && !levels.some(lv => lv >= cutoff && lv <= state.itemLevel)) reason = 'min_level_cutoff';
     else reason = mode === 'desecrated' ? 'desecrate_blocked' : 'omen_blocked';

@@ -5,8 +5,8 @@ import {
   type CompactBaseItemsPayload, type CompactItemModsPayload, type CraftMetaPayload,
 } from '@webpob/data';
 import {
-  applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
-  exportCraftingItemToCore, getAffixCapacities, resolveEssenceConcreteMod, solveCraftingRoutes, validateCraftAction,
+  adviseLiveNextStep, applyCraftAction, buildCraftDataContext, computePoolProbabilities, createBlankCraftingItem,
+  exportCraftingItemToCore, extractTargetsFromItemState, getAffixCapacities, resolveEssenceConcreteMod, solveCraftingRoutes, validateCraftAction,
   type CraftActionPayload, type CraftDataContext, type CraftFormulaSlot, type CraftingItemState,
 } from './index.js';
 import {
@@ -309,20 +309,51 @@ it.each(['  WARMONGER   poison ', '追猎者', '追獵者', '尋戰之弓'])('se
   expect(filterFormulaRecipes(recipes, { query }).map(r => r.id)).toEqual(['weapon-bow-poison-fire-endgame']);
 });
 
-it('solves Eldra Focus and Vile Robe ES targets with Greater Enhancement rather than Lesser', () => {
+it('solves Eldra Focus and Vile Robe ES targets with Greater Enhancement rather than Lesser and advances live advice cleanly', () => {
   for (const id of ['focus-es-spell-eldra-10', 'body-es-spirit-eldra-endgame']) {
     const r = recipes.find(recipe => recipe.id === id)!;
-    const report = solveCraftingRoutes({
+    const goal = {
       baseName: r.baseName,
       itemLevel: r.recommendedIlvl,
       targets: r.plannerTargets,
-    }, ctx);
+    };
+    const report = solveCraftingRoutes(goal, ctx);
     expect(report.feasible, `${id}: ${report.infeasibleReasonEn}`).toBe(true);
     const materialsUsed = report.routes.flatMap(route =>
       route.steps.flatMap(step => Object.keys(step.actionSpec.materialsPerAttempt)),
     );
     expect(materialsUsed, id).toContain('CurrencyGreaterEssenceDefences');
     expect(materialsUsed, id).not.toContain('CurrencyLesserEssenceDefences');
+
+    // Applying Greater Enhancement on the Magic starter must match target 1 (ES essence)
+    // in live guided advice and continue the route instead of recommending reset_base.
+    const starter = createFormulaStarterItem(r, ctx);
+    const afterGreater = perform(starter, { kind: 'essence', id: 'CurrencyGreaterEssenceDefences' });
+    const greaterEs = afterGreater.prefixes.find(a => a.group === 'LocalIncreasedEnergyShieldPercent')!;
+    expect(greaterEs.tierRank, id).toBe(1);
+    const advice = adviseLiveNextStep(afterGreater, report.routes[0]!, goal, ctx);
+    expect(advice.matchedTargetIndices, id).toContain(1);
+    expect(advice.recommendedSpec?.kind, id).not.toBe('reset_base');
+
+    // Negative controls: Lesser (T3) and Normal (T2) Enhancement must NOT satisfy T1 essence ES,
+    // and must carry T3 / T2 ranks in both the item affix and reverse-extracted goals.
+    const afterNormal = perform(starter, { kind: 'essence', id: 'CurrencyEssenceDefences' });
+    const normalEs = afterNormal.prefixes.find(a => a.group === 'LocalIncreasedEnergyShieldPercent')!;
+    expect(normalEs.tierRank, `${id} normal`).toBe(2);
+    expect(adviseLiveNextStep(afterNormal, report.routes[0]!, goal, ctx).matchedTargetIndices, `${id} normal`).not.toContain(1);
+    expect(extractTargetsFromItemState(afterNormal, ctx).find(t => t.group === 'LocalIncreasedEnergyShieldPercent')).toMatchObject({
+      maxTierRank: 2,
+      sourcePool: 'essence',
+    });
+
+    const afterLesser = perform(starter, { kind: 'essence', id: 'CurrencyLesserEssenceDefences' });
+    const lesserEs = afterLesser.prefixes.find(a => a.group === 'LocalIncreasedEnergyShieldPercent')!;
+    expect(lesserEs.tierRank, `${id} lesser`).toBe(3);
+    expect(adviseLiveNextStep(afterLesser, report.routes[0]!, goal, ctx).matchedTargetIndices, `${id} lesser`).not.toContain(1);
+    expect(extractTargetsFromItemState(afterLesser, ctx).find(t => t.group === 'LocalIncreasedEnergyShieldPercent')).toMatchObject({
+      maxTierRank: 3,
+      sourcePool: 'essence',
+    });
   }
 });
 
