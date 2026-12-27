@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
+import { parseWeGamePoe2BuildWithDiagnostics } from "@webpob/codec";
+import { importWeGameBuildInWorker } from "../workers/importPobWorkerClient";
 import type { Build, CalcOutput } from "@webpob/core";
 import { getSampleBuild, getTreeForGame, registerTreeData } from "@webpob/data";
 import { createEmptyCalcOutput } from "./emptyCalcOutput";
@@ -173,7 +175,7 @@ function setup() {
   const store = createStore(() => ({
     build,
     calc,
-    locale: "en" as const,
+    locale: "en" as import("@webpob/core").Locale,
     activeTab: "compare",
     calcReady: true,
     dataLoading: false,
@@ -189,10 +191,10 @@ function setup() {
   mock.parse.mockResolvedValue({ build, game: "poe1" });
   mock.batch.mockResolvedValue({ current: calc, reference: calc });
   render();
-  const submit = () => {
+  const submit = (value = "code") => {
     let tree = render();
     (byId(tree, "reference-input")!.props.onChange as (event: unknown) => void)(
-      { target: { value: "code" } },
+      { target: { value } },
     );
     tree = render();
     (byId(tree, "reference-import")!.props.onClick as () => void)();
@@ -375,9 +377,42 @@ describe("actual BuildCompare controlled-hook lifecycle", () => {
     expect(store.getState().build).toBe(build);
   });
 
+  describe.each(["structured", "notes"])("direct WeGame reference with %s diagnostics", source => {
+    it.each([
+      ["en", "Incomplete reference import. Unrecognized passive nodes: 0. Unrecognized gems: 2."],
+      ["zh-CN", "参考导入不完整。未识别的天赋节点数为 0，宝石数为 2。"],
+      ["zh-TW", "參考匯入不完整。未識別的天賦節點數為 0，寶石數為 2。"],
+    ] as const)("keeps the %s warning on its entry across tab and entry changes", async (locale, warning) => {
+      const { store, submit } = setup();
+      const current = getSampleBuild("poe2");
+      store.setState({ build: current, locale });
+      render();
+      const { build, skippedGems } = parseWeGamePoe2BuildWithDiagnostics({ skills: { skills: [
+        { baseType: "Unknown Skill" }, { baseType: "Spark", socketedItems: [{ baseType: "Unknown Support", support: true }] },
+      ] } });
+      expect(skippedGems).toHaveLength(2);
+      vi.mocked(importWeGameBuildInWorker).mockResolvedValueOnce(source === "structured"
+        ? { build: { ...build, notes: "" }, game: "poe2", skippedGemsCount: 2 }
+        : { build, game: "poe2" });
+      submit("https://www.wegame.com.cn/helper/poe2/#/share/Example123");
+      const message = () => byId(render(), "reference-import-incomplete-warning")?.props.children;
+      await vi.waitFor(() => expect(message()).toBe(warning));
+      store.setState({ activeTab: "items" });
+      expect(render(false)).toBeNull();
+      store.setState({ activeTab: "compare" });
+      expect(message()).toBe(warning);
+      handoffBuildToCompare(current);
+      expect(message()).toBeUndefined();
+      (byId(render(), "reference-entry-select")!.props.onChange as (event: unknown) => void)({ target: { value: "1" } });
+      await settle();
+      expect(message()).toBe(warning);
+      expect(importWeGameBuildInWorker).toHaveBeenCalledOnce();
+    });
+  });
+
   it.each(["en", "zh-CN", "zh-TW"] as const)("localizes set labels and keeps incomplete warnings on their entry in %s", async locale => {
     const { build, store } = setup();
-    store.setState({ locale } as never);
+    store.setState({ locale });
     const ref = structuredClone(build);
     ref.treeSpecs = [{ ...ref.tree, title: undefined as never }, { ...ref.tree, title: "Spec 2" }];
     ref.itemSets = [{ id: "A", title: 42 as never, equipped: {} }, { id: "B", title: "Set 2", equipped: {} }];

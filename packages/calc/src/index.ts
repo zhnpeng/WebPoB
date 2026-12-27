@@ -13,6 +13,7 @@ export * from './calcSharedHelpers.js';
 export * from './calcSetup.js';
 export * from './calcDefence.js';
 export * from './calcOffence.js';
+export { resolveGroupActiveCandidates } from './activeSkillResolver.js';
 export * from './damageConversion.js';
 export * from './setupTreeCollection.js';
 export * from './setupCollectionRuntime.js';

@@ -200,7 +200,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
         source, build, locale, corsProxyUrl || `${window.location.origin}/api/proxy`, existing?.overrides,
       );
       if (!valid() || !result) return;
-      const target = existing ?? append(result.reference);
+      const target = existing ?? append(result.reference, result.importDiagnostics);
       if (ready) setPublished({ entry: target, epoch, result });
     } catch {
       if (valid()) setError(true);

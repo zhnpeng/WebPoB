@@ -45,7 +45,7 @@ import {
   type ActorModBuses,
 } from './skillActorRuntime.js';
 import { enduringLegacy, supportsBanner, POE2_GEM_LEVEL_REQS } from './poe2/bannerSupports.js';
-import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
+import { enumerateGroupActiveSkills, type GroupActiveSkill } from './poe2/poe2SupportGrantedSkills.js';
 import { resolveSquireAttack } from './poe2/squireRuntime.js';
 
 const DYNAMIC_INHERIT_SKILL_TYPE_RE = /^(?:DynamicDamageTag|InheritDamageTag)$/i;
@@ -133,6 +133,8 @@ export interface ActiveSkillResolutionInput {
   targetActiveInstanceId?: string;
   energySources?: import('./poe2/poe2MetaTriggers.js').Poe2EnergySource[];
 }
+type ActiveCandidate = GroupActiveSkill & { fromVaalGem?: boolean };
+
 export interface ActiveSkillResolutionResult {
   activeCount: number;
   activeDef: GemDefinition | undefined;
@@ -146,7 +148,7 @@ export interface ActiveSkillResolutionResult {
   groupMinionDb: ModDB;
   activeBaseLevel: number;
   compatibleSupportNames: Set<string>;
-  activeCandidates: { inst: GemInstance; def: GemDefinition; fromVaalGem?: boolean; }[];
+  activeCandidates: ActiveCandidate[];
   socketedRules: SocketedGemBonusRule[];
   consumeMatchingSocketBonus: (def: GemDefinition, gemInstanceId?: string) => { qualBonus: number; diallaLevelBonus: number; diallaQualBonus: number; };
   poe1SupportCostMultiplier: number;
@@ -156,6 +158,158 @@ export interface ActiveSkillResolutionResult {
   poe2MetaResolution: Poe2MetaGemResolution | null;
   appliedItemSupports: ItemGrantedSupportSummary[];
 }
+
+/** Resolve socket order once for the calculator and reference skill selectors.
+ * Level bonuses and trigger stats affect effect values, not the selection order. */
+export function resolveGroupActiveCandidates(
+  build: Build,
+  mainGroup: SkillGroup,
+  options: {
+    targetActiveInstanceId?: string;
+    resolveLevel?: (def: GemDefinition, inst: GemInstance) => number;
+    energyContext?: Parameters<typeof resolvePoe2MetaGemGroup>[2];
+  } = {},
+) {
+  const socketedActives: ActiveCandidate[] = [];
+  const supportCandidates: ActiveSkillResolutionResult['supportCandidates'] = [];
+
+  for (const gemInst of mainGroup.gems) {
+    if (!gemInst.enabled) continue;
+    let def = getGemById(build.game, gemInst.gemId, build.tree.treeVersion);
+    if (!def && build.game === 'poe2') def = itemPustule(gemInst);
+    if (!def && build.game === 'poe2' && /^poe2_.+ammoplayer$/i.test(gemInst.gemId)) {
+      def = getGemById('poe2', gemInst.gemId.slice(5), build.tree.treeVersion);
+    }
+    // The former Artillery effect's second stat set predates the current
+    // Ripwire metadata alias. PoB migrates those instances to Siege Ballista.
+    if (build.game === 'poe2' && def?.id === 'poe2_artilleryballista' &&
+        gemInst.skillIdAttr === 'ArtilleryBallistaPlayer' && gemInst.statSetIndex === 2) {
+      def = getGemById('poe2', 'poe2_siegeballista') ?? def;
+    }
+    if (!def) continue;
+    const minionSkillTypes = build.game === 'poe1' ? poe1SelectedMinionSkillTypes(gemInst) : undefined;
+    if (minionSkillTypes) def = { ...def, minionSkillTypes };
+    const isDamagingMineSkill =
+      def.tags.some((t) => t.toLowerCase() === 'mine') ||
+      (def.skillTypes ?? []).some((t) => {
+        const tl = t.toLowerCase();
+        return tl === 'remotemined' || tl === 'mine';
+      });
+    const isExplicitQualityTarget = Boolean(
+      options.targetActiveInstanceId && gemInst.instanceId === options.targetActiveInstanceId,
+    );
+    const isUnboundOrInvalidPoe2Summon =
+      build.game === 'poe2' &&
+      isPoe2SpectreOrCompanionGemId(gemInst.gemId) &&
+      !resolvePoe2MinionProfile(gemInst, def.minionBase);
+    if (
+      def.category === 'active' &&
+      (isExplicitQualityTarget ||
+        (!isUnboundOrInvalidPoe2Summon &&
+          (build.game === 'poe1' ||
+            !def.isAuraOrBuff || def.id === 'poe2_plaguebearer' ||
+            isDamagingMineSkill ||
+            (martialArtistOption(build, 'hollowBellsTriggerDps') &&
+              isMartialArtistSkill(def, 'poe2_hollowfocus', 'HollowFocusPlayer')) ||
+            (build.game === 'poe2' && Boolean(resolvePoe2MinionProfile(gemInst, def.minionBase))))))
+    ) {
+      if (build.game === 'poe1' && /^Vaal\s+/i.test(def.name.en)) {
+        // In PoB 1 Data/Gems.lua, Vaal gems expose [1] Vaal <Skill> (enableGlobal1) and [2] Base <Skill> (enableGlobal2)
+        // Keep `baseDef` free of `'vaal'` so Multistrike / Spell Echo / Warcry Exertion are NOT falsely excluded!
+        const baseName = def.name.en
+          .replace(/^Vaal\s+Domination(?=\s+of\b|$)/i, 'Dominating Blow')
+          .replace(/^Vaal\s+/i, '')
+          .trim();
+        const slug = `poe1_${baseName.toLowerCase().replace(/[^a-z0-9]+/g, '')}`;
+        const baseDef =
+          getGemById('poe1', slug) ?? resolveGemFromPobRef('poe1', { nameSpec: baseName });
+        if (baseDef && baseDef.id !== def.id) {
+          if (gemInst.enableGlobal1 !== false) {
+            socketedActives.push({ inst: gemInst, def, fromVaalGem: true });
+          }
+          if (gemInst.enableGlobal2 !== false) {
+            socketedActives.push({ inst: gemInst, def: baseDef, fromVaalGem: true });
+          }
+          if (gemInst.enableGlobal1 === false && gemInst.enableGlobal2 === false) {
+            socketedActives.push({ inst: gemInst, def: baseDef, fromVaalGem: true });
+          }
+          continue;
+        }
+      }
+      socketedActives.push({ inst: gemInst, def });
+      if (build.game === 'poe1' && def.id === 'poe1_spellslinger') {
+        const ssSupport = getGemById('poe1', 'poe1_supportspellslinger');
+        if (ssSupport) {
+          supportCandidates.push({ gem: ssSupport, instance: gemInst, enabled: true });
+        }
+      }
+      const secondary = poisonSecondary(def) ?? getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id));
+      if (secondary) {
+        const secondaryInst = secondary.id === 'poe2_defaultunarmedattack'
+          ? { ...gemInst, level: 1, quality: 0, fromItem: true }
+          : secondary.id === 'poe2_siegeballistaprojectileplayer' && def.id !== gemInst.gemId
+            ? { ...gemInst, statSetIndex: 1 }
+            : gemInst;
+        socketedActives.push({ inst: secondaryInst, def: secondary });
+      }
+    } else if (def.category === 'support') {
+      supportCandidates.push({ gem: def, instance: gemInst, enabled: true });
+      // PoE 1 support gems that also grant a triggered active skill (e.g. Shockwave Support, Void Shockwave Support)
+      if (build.game === 'poe1' && def.tags.includes('grants_active_skill')) {
+        const grantedActiveId =
+          def.id === 'poe1_supportshockwave'
+            ? 'poe1_supportbluntweaponshockwave'
+            : def.id === 'poe1_supportvoidshockwave'
+              ? 'poe1_triggeredsupportvoidshockwave'
+              : def.id === 'poe1_supportwindburst'
+                ? 'poe1_triggeredsupportwindburst'
+              : undefined;
+        const grantedDef = grantedActiveId ? getGemById('poe1', grantedActiveId) : undefined;
+        if (grantedDef) {
+          socketedActives.push({ inst: gemInst, def: grantedDef, supportInstanceId: gemInst.instanceId });
+        }
+      }
+    }
+  }
+
+  const lookup = (id: string) => getGemById(build.game, id);
+  const poe2MetaResolution = build.game === 'poe2'
+    ? resolvePoe2MetaGemGroup(mainGroup, lookup, options.energyContext)
+    : null;
+  const activeCandidates: ActiveCandidate[] = build.game === 'poe2'
+    ? enumerateGroupActiveSkills(build.game, mainGroup, lookup, options.resolveLevel, socketedActives)
+    : socketedActives;
+  const effectiveActiveCandidates: ActiveCandidate[] =
+    poe2MetaResolution?.isMetaGroup && poe2MetaResolution.payloadActives.length > 0
+      ? poe2MetaResolution.payloadActives.map(entry => activeCandidates.find(candidate =>
+          candidate.inst.instanceId === entry.inst.instanceId && candidate.def.id === entry.def.id) ?? entry)
+      : activeCandidates;
+
+  const pickIdx = Math.max(
+    0,
+    Math.min(effectiveActiveCandidates.length - 1, (mainGroup.mainActiveSkillIndex ?? 1) - 1),
+  );
+  let primary = effectiveActiveCandidates[pickIdx];
+  if (
+    build.game === 'poe2' &&
+    !(mainGroup.mainActiveSkillIndex && mainGroup.mainActiveSkillIndex > 1) &&
+    primary &&
+    primary.def.id !== 'poe2_unloadammoplayer' &&
+    /AmmoPlayer$/i.test(primary.inst.gemId)
+  ) {
+    const { instanceId, gemId } = primary.inst;
+    const rawLower = gemId.toLowerCase();
+    primary = effectiveActiveCandidates.find(
+      (c) =>
+        c.inst.instanceId === instanceId &&
+        (c.def.id.toLowerCase() === rawLower ||
+          c.def.altIds?.some((a) => a.toLowerCase() === rawLower || /AmmoPlayer$/i.test(a))) &&
+        c.def.hit === false,
+    ) ?? primary;
+  }
+  return { activeCandidates, supportCandidates, poe2MetaResolution, effectiveActiveCandidates, primary };
+}
+
 export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSkillResolutionResult {
   const { baseBuses, build, mainGroup, squireBridgedSupports, uniqueGearResult, _defence } = input;
   let activeDef: GemDefinition | undefined;
@@ -486,107 +640,16 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     return effectiveQuality;
   };
 
-  const activeCandidates: Array<{ inst: GemInstance; def: GemDefinition; fromVaalGem?: boolean }> = [];
-  const supportCandidates: Array<{ gem: GemDefinition; instance: GemInstance; enabled: boolean; preScaledBySquire?: boolean; requiredScope?: string }> = [];
-
-  for (const gemInst of mainGroup.gems) {
-    if (!gemInst.enabled) continue;
-    let def = getGemById(build.game, gemInst.gemId, build.tree.treeVersion);
-    if (!def && build.game === 'poe2') def = itemPustule(gemInst);
-    if (!def && build.game === 'poe2' && /^poe2_.+ammoplayer$/i.test(gemInst.gemId)) {
-      def = getGemById('poe2', gemInst.gemId.slice(5), build.tree.treeVersion);
-    }
-    // The former Artillery effect's second stat set predates the current
-    // Ripwire metadata alias. PoB migrates those instances to Siege Ballista.
-    if (build.game === 'poe2' && def?.id === 'poe2_artilleryballista' &&
-        gemInst.skillIdAttr === 'ArtilleryBallistaPlayer' && gemInst.statSetIndex === 2) {
-      def = getGemById('poe2', 'poe2_siegeballista') ?? def;
-    }
-    if (!def) continue;
-    const minionSkillTypes = build.game === 'poe1' ? poe1SelectedMinionSkillTypes(gemInst) : undefined;
-    if (minionSkillTypes) def = { ...def, minionSkillTypes };
-    const isDamagingMineSkill =
-      def.tags.some((t) => t.toLowerCase() === 'mine') ||
-      (def.skillTypes ?? []).some((t) => {
-        const tl = t.toLowerCase();
-        return tl === 'remotemined' || tl === 'mine';
-      });
-    const isExplicitQualityTarget = Boolean(
-      input.targetActiveInstanceId && gemInst.instanceId === input.targetActiveInstanceId,
-    );
-    const isUnboundOrInvalidPoe2Summon =
-      build.game === 'poe2' &&
-      isPoe2SpectreOrCompanionGemId(gemInst.gemId) &&
-      !resolvePoe2MinionProfile(gemInst, def.minionBase);
-    if (
-      def.category === 'active' &&
-      (isExplicitQualityTarget ||
-        (!isUnboundOrInvalidPoe2Summon &&
-          (build.game === 'poe1' ||
-            !def.isAuraOrBuff || def.id === 'poe2_plaguebearer' ||
-            isDamagingMineSkill ||
-            (martialArtistOption(build, 'hollowBellsTriggerDps') &&
-              isMartialArtistSkill(def, 'poe2_hollowfocus', 'HollowFocusPlayer')) ||
-            (build.game === 'poe2' && Boolean(resolvePoe2MinionProfile(gemInst, def.minionBase))))))
-    ) {
-      if (build.game === 'poe1' && /^Vaal\s+/i.test(def.name.en)) {
-        // In PoB 1 Data/Gems.lua, Vaal gems expose [1] Vaal <Skill> (enableGlobal1) and [2] Base <Skill> (enableGlobal2)
-        // Keep `baseDef` free of `'vaal'` so Multistrike / Spell Echo / Warcry Exertion are NOT falsely excluded!
-        const baseName = def.name.en
-          .replace(/^Vaal\s+Domination(?=\s+of\b|$)/i, 'Dominating Blow')
-          .replace(/^Vaal\s+/i, '')
-          .trim();
-        const slug = `poe1_${baseName.toLowerCase().replace(/[^a-z0-9]+/g, '')}`;
-        const baseDef =
-          getGemById('poe1', slug) ?? resolveGemFromPobRef('poe1', { nameSpec: baseName });
-        if (baseDef && baseDef.id !== def.id) {
-          if (gemInst.enableGlobal1 !== false) {
-            activeCandidates.push({ inst: gemInst, def, fromVaalGem: true });
-          }
-          if (gemInst.enableGlobal2 !== false) {
-            activeCandidates.push({ inst: gemInst, def: baseDef, fromVaalGem: true });
-          }
-          if (gemInst.enableGlobal1 === false && gemInst.enableGlobal2 === false) {
-            activeCandidates.push({ inst: gemInst, def: baseDef, fromVaalGem: true });
-          }
-          continue;
-        }
-      }
-      activeCandidates.push({ inst: gemInst, def });
-      if (build.game === 'poe1' && def.id === 'poe1_spellslinger') {
-        const ssSupport = getGemById('poe1', 'poe1_supportspellslinger');
-        if (ssSupport) {
-          supportCandidates.push({ gem: ssSupport, instance: gemInst, enabled: true });
-        }
-      }
-      const secondary = poisonSecondary(def) ?? getPoe2SecondaryGrantedEffect(def, (id) => getGemById(build.game, id));
-      if (secondary) {
-        const secondaryInst = secondary.id === 'poe2_defaultunarmedattack'
-          ? { ...gemInst, level: 1, quality: 0, fromItem: true }
-          : secondary.id === 'poe2_siegeballistaprojectileplayer' && def.id !== gemInst.gemId
-            ? { ...gemInst, statSetIndex: 1 }
-            : gemInst;
-        activeCandidates.push({ inst: secondaryInst, def: secondary });
-      }
-    } else if (def.category === 'support') {
-      supportCandidates.push({ gem: def, instance: gemInst, enabled: true });
-      // PoE 1 support gems that also grant a triggered active skill (e.g. Shockwave Support, Void Shockwave Support)
-      if (build.game === 'poe1' && def.tags.includes('grants_active_skill')) {
-        const grantedActiveId =
-          def.id === 'poe1_supportshockwave'
-            ? 'poe1_supportbluntweaponshockwave'
-            : def.id === 'poe1_supportvoidshockwave'
-              ? 'poe1_triggeredsupportvoidshockwave'
-              : def.id === 'poe1_supportwindburst'
-                ? 'poe1_triggeredsupportwindburst'
-              : undefined;
-        const grantedDef = grantedActiveId ? getGemById('poe1', grantedActiveId) : undefined;
-        if (grantedDef) {
-          activeCandidates.push({ inst: gemInst, def: grantedDef });
-        }
-      }
-    }
-  }
+  const { activeCandidates, supportCandidates, poe2MetaResolution, effectiveActiveCandidates, primary } =
+    resolveGroupActiveCandidates(build, mainGroup, {
+      targetActiveInstanceId: input.targetActiveInstanceId,
+      resolveLevel: (def, inst) => inst.level + resolveGemBonuses(def, baseBuses.playerDb, socketedRules).levelBonus,
+      energyContext: build.game === 'poe2' ? {
+        db: baseBuses.playerDb, sources: input.energySources,
+        movementSpeedMod: Math.max(0, baseBuses.playerDb.calcStat('MovementSpeed').total / 100),
+        actionSpeedMod: calcActionSpeedMod(baseBuses.playerDb, build.game, 0, 0),
+      } : undefined,
+    });
   // Item-granted skills inherit supports socketed in their granting item.
   if (build.game === 'poe1' && mainGroup.slot &&
       (mainGroup.source?.startsWith('Item:') || activeCandidates.some(candidate => candidate.inst.fromItem))) {
@@ -681,16 +744,6 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     }
   }
 
-  // Detect PoE 2 Meta Gem wrapper groups (`Cast on Critical`, `Cast on Shock`, `Cast on Freeze`, `Elemental Invocation`, etc.)
-  const poe2MetaResolution =
-    build.game === 'poe2'
-      ? resolvePoe2MetaGemGroup(mainGroup, (id) => getGemById(build.game, id), {
-          db: baseBuses.playerDb, sources: input.energySources,
-          movementSpeedMod: Math.max(0, baseBuses.playerDb.calcStat('MovementSpeed').total / 100),
-          actionSpeedMod: calcActionSpeedMod(baseBuses.playerDb, build.game, 0, 0),
-        })
-      : null;
-
   let triggerAttackDef: GemDefinition | undefined;
   let chosenActiveInst: GemInstance | undefined;
   let resolvedPartStats: ReturnType<typeof resolveActiveSkillPartAndStats> | undefined;
@@ -724,62 +777,11 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     }
   }
 
-  if (build.game === 'poe2') {
-    const original = [...activeCandidates];
-    const enumerated = enumerateGroupActiveSkills(
-      build.game,
-      mainGroup,
-      id => getGemById(build.game, id),
-      (def, inst) => inst.level + resolveGemBonuses(def, baseBuses.playerDb, socketedRules).levelBonus,
-      original,
-    );
-    activeCandidates.splice(0, activeCandidates.length, ...enumerated);
-  }
-  const effectiveActiveCandidates =
-    poe2MetaResolution?.isMetaGroup && poe2MetaResolution.payloadActives.length > 0
-      ? poe2MetaResolution.payloadActives.map(entry => activeCandidates.find(candidate =>
-          candidate.inst.instanceId === entry.inst.instanceId && candidate.def.id === entry.def.id) ?? entry)
-      : activeCandidates;
-
   if (effectiveActiveCandidates.length > 0 || (input.targetActiveInstanceId && activeCandidates.length > 0)) {
-    let pickIdx = Math.max(
-      0,
-      Math.min(effectiveActiveCandidates.length - 1, (mainGroup.mainActiveSkillIndex ?? 1) - 1),
-    );
-    let chosen = effectiveActiveCandidates[pickIdx];
-    if (
-      build.game === 'poe2' &&
-      !(mainGroup.mainActiveSkillIndex && mainGroup.mainActiveSkillIndex > 1) &&
-      chosen &&
-      chosen.def.id !== 'poe2_unloadammoplayer' &&
-      /AmmoPlayer$/i.test(chosen.inst.gemId)
-    ) {
-      const rawLower = chosen.inst.gemId.toLowerCase();
-      const ammoMatchIdx = effectiveActiveCandidates.findIndex(
-        (c) =>
-          c.inst.instanceId === chosen!.inst.instanceId &&
-          (c.def.id.toLowerCase() === rawLower ||
-            c.def.altIds?.some((a) => a.toLowerCase() === rawLower || /AmmoPlayer$/i.test(a))) &&
-          c.def.hit === false,
-      );
-      if (ammoMatchIdx >= 0) {
-        pickIdx = ammoMatchIdx;
-        chosen = effectiveActiveCandidates[pickIdx];
-      }
-    }
+    let chosen = primary;
     if (input.targetActiveInstanceId) {
-      const matchedPayloadIdx = effectiveActiveCandidates.findIndex(
-        (c) => c.inst.instanceId === input.targetActiveInstanceId,
-      );
-      if (matchedPayloadIdx >= 0) {
-        pickIdx = matchedPayloadIdx;
-        chosen = effectiveActiveCandidates[pickIdx]!;
-      } else {
-        const matchedRaw = activeCandidates.find((c) => c.inst.instanceId === input.targetActiveInstanceId);
-        if (matchedRaw) {
-          chosen = matchedRaw;
-        }
-      }
+      const matchesTarget = (candidate: ActiveCandidate) => candidate.inst.instanceId === input.targetActiveInstanceId;
+      chosen = effectiveActiveCandidates.find(matchesTarget) ?? activeCandidates.find(matchesTarget) ?? primary;
     }
     if (!chosen) {
       return {
@@ -1020,7 +1022,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       skillTypeMap['retaliation'] = true;
     }
     if (
-      Boolean((chosen as { fromVaalGem?: boolean }).fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en)) ||
+      Boolean(chosen.fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en)) ||
       effectiveSkillTypeSet.has('vaal')
     ) {
       skillTypeMap['Vaal'] = true;
@@ -1039,7 +1041,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     }
     if (build.game === 'poe1' && slotItem && !chosen.inst.fromItem) {
       const isVaalActive =
-        Boolean((chosen as { fromVaalGem?: boolean }).fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en)) ||
+        Boolean(chosen.fromVaalGem && /^Vaal\s+/i.test(activeDef.name.en)) ||
         effectiveSkillTypeSet.has('vaal');
       const slotModSrc = `Item (${mainGroup.slot ?? 'Socketed'}): ${slotItem.name}`;
       const hasSlotMod = (
@@ -1776,7 +1778,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       ? activeDef
       : parentGem && parentGem.id !== chosen.def.id && parentGem.category === 'active'
         ? parentGem
-        : (chosen as { fromVaalGem?: boolean }).fromVaalGem &&
+        : chosen.fromVaalGem &&
       !chosen.def.tags.some((t) => t.toLowerCase() === 'vaal')
         ? { ...chosen.def, tags: [...chosen.def.tags, 'vaal'] }
         : chosen.def;
@@ -1785,7 +1787,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       explicitCorrupted !== undefined
         ? explicitCorrupted
         : Boolean(
-            (chosen as { fromVaalGem?: boolean }).fromVaalGem ||
+            chosen.fromVaalGem ||
               (build.game === 'poe1' &&
                 (chosen.inst.level >= 21 || chosen.inst.quality >= 21)) ||
               defForBonus.tags.some((t) => t.toLowerCase() === 'vaal') ||

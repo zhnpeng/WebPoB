@@ -2,6 +2,7 @@ import type { Build, GameId } from '@webpob/core';
 
 const DEFAULT_IMPORT_TIMEOUT_MS = 15_000;
 interface ImportWorkerOptions { kind?: 'wegame' | 'maxroll-planner'; proxy?: string; signal?: AbortSignal }
+interface ImportWorkerResult { build: Build; game: GameId; skippedGemsCount?: number }
 
 /**
  * Decodes AND parses a PoB share code (or raw XML) into a `Build` inside a dedicated,
@@ -13,7 +14,7 @@ export async function importBuildInWorker(
   input: string,
   timeoutMs = DEFAULT_IMPORT_TIMEOUT_MS,
   options?: ImportWorkerOptions,
-): Promise<{ build: Build; game: GameId }> {
+): Promise<ImportWorkerResult> {
   if (typeof Worker === 'undefined') {
     if (options?.kind === 'wegame') throw new Error('Isolated WeGame import requires a Web Worker');
     if (options?.kind === 'maxroll-planner') throw new Error('Isolated Maxroll planner import requires a Web Worker');
@@ -24,7 +25,7 @@ export async function importBuildInWorker(
     return { build, game: build.game };
   }
 
-  return new Promise<{ build: Build; game: GameId }>((resolve, reject) => {
+  return new Promise<ImportWorkerResult>((resolve, reject) => {
     options?.signal?.throwIfAborted();
     const worker = new Worker(new URL('./importPob.worker.ts', import.meta.url), {
       type: 'module',
@@ -51,7 +52,7 @@ export async function importBuildInWorker(
 
     worker.onmessage = (
       event: MessageEvent<
-        | { id: number; ok: true; build: Build; game: GameId }
+        | ({ id: number; ok: true } & ImportWorkerResult)
         | { id: number; ok: false; error: string }
       >,
     ) => {
@@ -59,7 +60,8 @@ export async function importBuildInWorker(
       if (!data || data.id !== reqId) return;
       if (!finish()) return;
       if (data.ok) {
-        resolve({ build: data.build, game: data.game });
+        resolve({ build: data.build, game: data.game,
+          ...(data.skippedGemsCount !== undefined && { skippedGemsCount: data.skippedGemsCount }) });
       } else {
         reject(new Error(data.error || 'Failed to import PoB code'));
       }

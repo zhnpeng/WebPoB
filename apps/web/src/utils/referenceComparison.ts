@@ -1,8 +1,9 @@
 import { hasThirdWeaponSetState, type Build, type CalcOutput, type Locale, type SkillGroup, type WeaponSetId } from "@webpob/core";
-import { enumerateGroupActiveSkills } from "@webpob/calc";
+import { resolveGroupActiveCandidates } from "@webpob/calc";
+import type { CompareHandoffPayload } from "./compareHandoff";
 import { isValidConfigForCopy } from "./compareConfigDiff";
 import { normalizeBuildImportInput } from "./importInputHelpers";
-import { getGemById, normalizeTreeVersion } from "@webpob/data";
+import { normalizeTreeVersion } from "@webpob/data";
 import {
   importBuildInWorker,
   importMaxrollPoe2PlannerInWorker,
@@ -16,6 +17,20 @@ import {
 } from "./buildExperience";
 import { verifiedOutputContext } from "../workers/calcContext";
 
+type CompareImportDiagnostics = NonNullable<CompareHandoffPayload["importDiagnostics"]>;
+type RemoteReference = Build | string | { build: Build; importDiagnostics?: CompareImportDiagnostics };
+
+/** Only freshly decoded WeGame shares carry this generated note on older workers. */
+export function extractWeGameImportDiagnostics(result: {
+  build: Build;
+  skippedGemsCount?: number;
+  skippedGems?: readonly unknown[];
+}): CompareImportDiagnostics | undefined {
+  const skippedGemsCount = result.skippedGemsCount ?? result.skippedGems?.length ??
+    Number(result.build.notes?.match(/^Skipped unrecognized gems \((\d+)\):/m)?.[1] ?? 0);
+  return skippedGemsCount > 0 ? { skippedGemsCount } : undefined;
+}
+
 export interface ReferenceServices {
   import: typeof importBuildInWorker;
   remote: (
@@ -23,7 +38,7 @@ export interface ReferenceServices {
     proxy: string,
     valid: () => boolean,
     signal?: AbortSignal,
-  ) => Promise<Build | string>;
+  ) => Promise<RemoteReference>;
   batch: typeof calculateBatchInWorker;
   available: () => boolean;
   /** Integration seam: only worker-owned resolution metadata can certify this. */
@@ -40,24 +55,28 @@ export function normalizeReferenceInput(input: string): string {
   return normalized;
 }
 
-export const defaultReferenceServices: ReferenceServices = {
+export const defaultReferenceServices = {
   import: importBuildInWorker,
   batch: calculateBatchInWorker,
   available: () => typeof Worker !== "undefined",
   verifiedContext: verifiedOutputContext,
-  remote: async (input, proxy, valid, signal) => {
+  remote: async (input, proxy, valid, signal?: AbortSignal) => {
     const document = normalizeReferenceInput(input);
     if (!document) throw new Error("INVALID_WEBPOB_FRAGMENT");
     if (document !== input.trim()) return document;
     const codec = await import("@webpob/codec");
     if (!valid()) throw new Error("REFERENCE_CANCELLED");
-    if (codec.isWeGamePoe2ShareUrl(input))
-      return (await importWeGameBuildInWorker(input, proxy, signal)).build;
+    if (codec.isWeGamePoe2ShareUrl(input)) {
+      const result = await importWeGameBuildInWorker(input, proxy, signal);
+      const importDiagnostics = extractWeGameImportDiagnostics(result);
+      // Preserve top-level Build fields for callers that consume the remote service directly.
+      return { ...result.build, build: result.build, ...(importDiagnostics && { importDiagnostics }) };
+    }
     if (codec.isMaxrollPoe2PlannerUrl(input))
       return (await importMaxrollPoe2PlannerInWorker(input, proxy, signal)).build;
     return codec.fetchRemoteBuildCode(input, proxy);
   },
-};
+} satisfies ReferenceServices;
 export interface ReferencePair {
   current: CalcOutput;
   reference: CalcOutput;
@@ -74,12 +93,9 @@ export interface ReferenceEvalOverrides {
 }
 
 export function referenceActiveSkill(build: Build, group: SkillGroup, instanceId?: string) {
-  const candidates = enumerateGroupActiveSkills(build.game, group,
-    id => getGemById(build.game, id, build.tree.treeVersion));
-  const index = Math.max(0, Math.min(candidates.length - 1, (group.mainActiveSkillIndex ?? 1) - 1));
-  const primary = candidates[index];
+  const { effectiveActiveCandidates, primary } = resolveGroupActiveCandidates(build, group);
   if (instanceId === undefined || primary?.inst.instanceId === instanceId) return primary;
-  return candidates.find(candidate => candidate.inst.instanceId === instanceId);
+  return effectiveActiveCandidates.find(candidate => candidate.inst.instanceId === instanceId);
 }
 
 export function deriveEffectiveReferenceBuild(
@@ -120,9 +136,11 @@ export function deriveEffectiveReferenceBuild(
   if (main) {
     derived.mainSkillGroupId = main.id;
     if (mainGemSkillPart !== undefined && Number.isInteger(mainGemSkillPart) && mainGemSkillPart > 0) {
-      const target = referenceActiveSkill(derived, main, overrides.mainGemInstanceId);
+      const target = referenceActiveSkill(derived, main);
       const parts = target?.def.parts;
-      if (target && !target.supportInstanceId && (!parts || parts.some(part => part.index === mainGemSkillPart))) {
+      if (target && !target.supportInstanceId &&
+          (overrides.mainGemInstanceId === undefined || overrides.mainGemInstanceId === target.inst.instanceId) &&
+          (!parts || parts.some(part => part.index === mainGemSkillPart))) {
         const gem = main.gems.find(item => item.enabled && item.instanceId === target.inst.instanceId);
         if (gem) {
           gem.skillPart = mainGemSkillPart;
@@ -136,6 +154,7 @@ export function deriveEffectiveReferenceBuild(
 
 export type ReferenceResult = {
   reference: Build;
+  importDiagnostics?: CompareImportDiagnostics;
   effectiveReference: Build;
   compatibility: Compatibility;
   pair: ReferencePair | null;
@@ -195,11 +214,12 @@ export class ReferenceComparisonController {
     const valid = () => generation === this.generation;
     const captured = frozenBuild(current);
     let reference: Build;
+    let importDiagnostics: CompareImportDiagnostics | undefined;
     if (typeof input !== "string") reference = frozenBuild(input);
     else {
       if (!this.api.available())
         throw new Error("REFERENCE_WORKER_UNAVAILABLE");
-      let document: string | Build = normalizeReferenceInput(input);
+      let document: RemoteReference = normalizeReferenceInput(input);
       if (!document) throw new Error("INVALID_WEBPOB_FRAGMENT");
       if (/^https?:\/\//i.test(document)) {
         try {
@@ -219,12 +239,15 @@ export class ReferenceComparisonController {
         const imported = await this.api.import(document);
         if (!valid()) return null;
         reference = frozenBuild(imported.build);
+      } else if ("build" in document) {
+        reference = frozenBuild(document.build);
+        if (document.importDiagnostics) importDiagnostics = Object.freeze({ ...document.importDiagnostics });
       } else reference = frozenBuild(document);
     }
     if (!valid()) return null;
     const effectiveReference = deriveEffectiveReferenceBuild(reference, captured, overrides);
     const compatibility = comparisonCompatibility(captured, effectiveReference);
-    const structural = { reference, effectiveReference, compatibility, pair: null };
+    const structural = { reference, effectiveReference, compatibility, pair: null, importDiagnostics };
     // Historical versions can be resolved independently in the same worker batch.
     if (!isValidConfigForCopy(reference.config) || compatibility === "game" || compatibility === "unresolved" ||
         !normalizeTreeVersion(captured.tree.treeVersion) ||
@@ -267,6 +290,6 @@ export class ReferenceComparisonController {
     );
     if (!matchedRevision || !usable(a, captured) || !usable(b, effectiveReference))
       return structural;
-    return { reference, effectiveReference, compatibility: "compatible", pair: { current: a!, reference: b! } };
+    return { ...structural, compatibility: "compatible", pair: { current: a!, reference: b! } };
   }
 }

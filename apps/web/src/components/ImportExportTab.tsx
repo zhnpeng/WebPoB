@@ -35,7 +35,7 @@ import {
 import type { Build, SkippedGemDiagnostic } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { normalizeReferenceInput } from '../utils/referenceComparison';
+import { extractWeGameImportDiagnostics, normalizeReferenceInput } from '../utils/referenceComparison';
 import { handoffBuildToCompare } from '../utils/compareHandoff';
 import { importBuildInWorker, importMaxrollPoe2PlannerInWorker, importWeGameBuildInWorker } from '../workers/importPobWorkerClient';
 import { formatRemoteImportError } from '../utils/importErrors';
@@ -322,11 +322,8 @@ export function ImportExportTab() {
     }
     if (isWeGamePoe2ShareUrl(raw)) {
       if (comparison) {
-        // The isolated worker returns only Build. Its codec records skippedGems.length
-        // in this generated line. Read it only for freshly decoded WeGame shares.
-        const result: { build: Build; skippedGems?: SkippedGemDiagnostic[] } =
-          await importWeGameBuildInWorker(raw, effectiveProxy);
-        const skippedGemsCount = result.skippedGems?.length ?? Number(result.build.notes?.match(/^Skipped unrecognized gems \((\d+)\):/m)?.[1] ?? 0);
+        const result = await importWeGameBuildInWorker(raw, effectiveProxy);
+        const skippedGemsCount = extractWeGameImportDiagnostics(result)?.skippedGemsCount ?? 0;
         return { kind: 'wegameReference' as const, build: result.build, skippedGemsCount };
       }
       await Promise.all([

@@ -4,7 +4,7 @@ import {
   decodePobCodeToXml,
   fetchMaxrollPoe2PlannerBuild,
   importBuildFromCode,
-  fetchWeGamePoe2Build,
+  fetchWeGamePoe2BuildWithDiagnostics,
   isMaxrollPoe2PlannerUrl,
   isWeGamePoe2ShareUrl,
   MAX_POB_XML_CHARS,
@@ -51,6 +51,7 @@ interface ImportBuildSuccess {
   ok: true;
   build: Build;
   game: GameId;
+  skippedGemsCount?: number;
 }
 
 interface ImportBuildError {
@@ -135,8 +136,8 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
           getGemsForGame('poe2') === POE2_GEMS || !getGemsForGame('poe2').length || !bases) {
           throw new Error('Required WeGame import catalogs unavailable');
         }
-        const build = await fetchWeGamePoe2Build(input, proxy);
-        self.postMessage({ id, ok: true, build, game: 'poe2' } satisfies ImportBuildSuccess);
+        const { build, skippedGems } = await fetchWeGamePoe2BuildWithDiagnostics(input, proxy);
+        self.postMessage({ id, ok: true, build, game: 'poe2', skippedGemsCount: skippedGems.length } satisfies ImportBuildSuccess);
         return;
       }
       if (kind === 'maxroll-planner') {

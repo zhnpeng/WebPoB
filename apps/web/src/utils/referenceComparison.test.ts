@@ -1,7 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
-import { encodeBuildToPobCode } from "@webpob/codec";
+import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { encodeBuildToPobCode, importBuildFromCode, parseWeGamePoe2BuildWithDiagnostics } from "@webpob/codec";
+import { calculateBuild, resolveGroupActiveCandidates } from "@webpob/calc";
 import { createStore } from "zustand/vanilla";
-import { getSampleBuild, registerTreeData, getTreeForGame, getGemsForGame, setRegisteredGems } from "@webpob/data";
+import { getSampleBuild, registerTreeData, getTreeForGame, getGemsForGame, registerGemsData, setRegisteredGems } from "@webpob/data";
+import { showGemSkillPart } from "./combatControls";
 import type { Build } from "@webpob/core";
 import { createEmptyCalcOutput } from "./emptyCalcOutput";
 import {
@@ -9,6 +12,7 @@ import {
   bindReferenceInvalidation,
   deriveEffectiveReferenceBuild,
   defaultReferenceServices,
+  extractWeGameImportDiagnostics,
   referenceActiveSkill,
   type ReferenceServices,
 } from "./referenceComparison";
@@ -76,6 +80,42 @@ function setup(build = fixture()) {
   };
 }
 describe("reference comparison service lifecycle", () => {
+  it("prefers WeGame worker counts, including zero, over arrays and generated notes", () => {
+    const decoded = parseWeGamePoe2BuildWithDiagnostics({ skills: { skills: [
+      { baseType: "Unknown Skill" }, { baseType: "Spark", socketedItems: [{ baseType: "Unknown Support", support: true }] },
+    ] } });
+    expect(decoded.skippedGems).toHaveLength(2);
+    expect(extractWeGameImportDiagnostics({ build: decoded.build })).toEqual({ skippedGemsCount: 2 });
+    expect(extractWeGameImportDiagnostics({ ...decoded, skippedGems: [{}] })).toEqual({ skippedGemsCount: 1 });
+    expect(extractWeGameImportDiagnostics({ ...decoded, skippedGemsCount: 0 })).toBeUndefined();
+  });
+
+  it("retains worker counts through direct WeGame imports with and without numerical results", async () => {
+    const build = structuredClone(getSampleBuild("poe2"));
+    build.tree.treeVersion = "wegame_test";
+    registerTreeData({ ...getTreeForGame("poe2"), version: "wegame_test", isOfficialFull: true });
+    const { controller, api } = setup(build);
+    api.remote = defaultReferenceServices.remote;
+    vi.stubGlobal("Worker", class {
+      onmessage?: (event: unknown) => void;
+      postMessage({ id }: { id: number }) {
+        this.onmessage?.({ data: { id, ok: true, build, game: "poe2", skippedGemsCount: 2 } });
+      }
+      terminate() {}
+    });
+    try {
+      const url = "https://www.wegame.com.cn/helper/poe2/#/share/Example123";
+      for (const current of [build, getSampleBuild("poe1")]) {
+        const result = await controller.resolve(url, current, "en", "/api/proxy");
+        expect(result?.importDiagnostics).toEqual({ skippedGemsCount: 2 });
+        expect(Object.isFrozen(result?.importDiagnostics)).toBe(true);
+        expect(Boolean(result?.pair)).toBe(current.game === "poe2");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     "edit",
     "game",
@@ -399,6 +439,60 @@ describe("reference input routing", () => {
     });
 });
 
+describe("PoE 1 reference skill expansion", () => {
+  const original = getGemsForGame("poe1");
+  beforeAll(() => {
+    registerGemsData("poe1", JSON.parse(readFileSync("apps/web/public/data/poe1-gems.json", "utf8")));
+  });
+  afterAll(() => setRegisteredGems("poe1", original));
+
+  it.each([
+    [true, true, ["Vaal Arc", "Arc", "Fireball"]],
+    [false, true, ["Arc", "Fireball"]],
+    [true, false, ["Vaal Arc", "Fireball"]],
+    [false, false, ["Arc", "Fireball"]],
+  ] as const)("aligns mainActiveSkill 2 with Vaal Arc toggles %s / %s", (first, second, expected) => {
+    const { build } = importBuildFromCode(`<PathOfBuilding>
+      <Build level="92" className="Witch" ascendClassName="Elementalist" mainSocketGroup="1" />
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="2" mainActiveSkillCalcs="2" label="Main 6L Arc" slot="Body Armour">
+          <Gem gemId="poe1_vaalarc" nameSpec="Vaal Arc" level="20" quality="20" enabled="true" enableGlobal1="${first}" enableGlobal2="${second}" />
+          <Gem gemId="poe1_fireball" nameSpec="Fireball" level="20" quality="20" enabled="true" />
+        </Skill>
+      </SkillSet></Skills>
+    </PathOfBuilding>`);
+    const group = build.skills.find(g => g.id === build.mainSkillGroupId)!;
+    const { effectiveActiveCandidates } = resolveGroupActiveCandidates(build, group);
+    expect(effectiveActiveCandidates.map(candidate => candidate.def.name.en)).toEqual(expected);
+    const selected = referenceActiveSkill(build, group)!;
+    const offence = calculateBuild(build).offence;
+    expect(offence.mainSkillName?.en).toBe(expected[1]);
+    expect(selected.def.name.en).toBe(offence.mainSkillName?.en);
+    expect(selected.inst.instanceId).toBe(offence.mainSkillGemInstanceId);
+    expect(referenceActiveSkill(build, group, selected.inst.instanceId)?.def.id).toBe(selected.def.id);
+    expect(showGemSkillPart(selected.def)).toBe(expected[1] === "Fireball");
+    const withPart = (mainGemInstanceId?: string) =>
+      deriveEffectiveReferenceBuild(build, build, { mainGemInstanceId, mainGemSkillPart: 2 }).skills[0]!.gems;
+    if (expected[1] === "Arc") {
+      expect(selected.def.parts).toBeUndefined();
+      expect(withPart(group.gems[1]!.instanceId)).toEqual(group.gems);
+      expect(withPart(selected.inst.instanceId)[1]).toEqual(group.gems[1]);
+      expect(withPart()[1]).toEqual(group.gems[1]);
+    } else {
+      expect(withPart().map(gem => gem.skillPart)).toEqual([undefined, 2]);
+    }
+  });
+
+  it.each(["shockwave", "voidshockwave", "windburst"])("leaves %s support untouched when its granted effect is selected", name => {
+    const build = fixture();
+    const group = build.skills[0]!;
+    group.gems = [{ ...group.gems[0]!, gemId: "poe1_support" + name }];
+    const selected = referenceActiveSkill(build, group);
+    expect(selected?.supportInstanceId).toBe(group.gems[0]!.instanceId);
+    expect(deriveEffectiveReferenceBuild(build, build, { mainGemSkillPart: 2 }).skills[0]!.gems).toEqual(group.gems);
+  });
+});
+
 describe.each(["poe1", "poe2"] as const)("reference evaluation for %s", game => {
   it("targets one enabled active instance, ignoring supports, disabled gems and stale selections", () => {
     const build = structuredClone(getSampleBuild(game));
@@ -413,8 +507,7 @@ describe.each(["poe1", "poe2"] as const)("reference evaluation for %s", game => 
       deriveEffectiveReferenceBuild(build, build, { ...overrides, mainGemInstanceId }).skills[0]!.gems;
     expect(evaluate().map(gem => gem.skillPart)).toEqual([undefined, undefined, undefined, 2]);
     expect(evaluate()[3]!.statSetIndex).toBe(game === "poe2" ? 2 : undefined);
-    expect(evaluate(first!.instanceId).map(gem => gem.skillPart)).toEqual([undefined, undefined, 2, 1]);
-    for (const id of ["disabled", "removed", support!.instanceId]) expect(evaluate(id)).toEqual(group.gems);
+    for (const id of [first!.instanceId, "disabled", "removed", support!.instanceId]) expect(evaluate(id)).toEqual(group.gems);
     const other = { ...group, id: "other" };
     build.skillSets = [{ id: "B", title: "B", mainSkillGroupId: other.id, skills: [other] }];
     const switched = deriveEffectiveReferenceBuild(build, build, { ...overrides, skillSetIndex: 0 });
