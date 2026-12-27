@@ -589,7 +589,7 @@ describe('PoE 2 In-Game Build Planner (.build) UI helpers & panel', () => {
       const path = await import('node:path');
       const importTabSrc = fs.readFileSync(path.resolve(process.cwd(), 'apps/web/src/components/ImportExportTab.tsx'), 'utf8');
       const panelSrc = fs.readFileSync(path.resolve(process.cwd(), 'apps/web/src/components/poe2/Poe2BuildPlannerPanel.tsx'), 'utf8');
-      expect(importTabSrc).toMatch(/return replaceBuild\(imported, \{ autoPickBestSkill: true \}\);/);
+      expect(importTabSrc).toMatch(/return (?:await )?replaceBuild\(imported, \{ autoPickBestSkill: true \}\);/);
       expect(panelSrc).toMatch(/const applied = await onImportBuild\(result\.build\);\s*if \(applied === false\)/);
     });
   });
