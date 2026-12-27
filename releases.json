@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.84",
+      "tag": "v0.9.84",
+      "commit": "8384c913",
+      "deploymentId": "ff56d6d5-9888-4d26-9226-0051d8ee57de",
+      "previewUrl": "https://ff56d6d5.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Restore Main Skill hero card, focus TopBar hierarchy, and polish responsive forms and IME controls",
+      "status": "active",
+      "deployedAt": "2026-12-27T00:30:25.588Z"
+    },
+    {
       "version": "0.9.83",
       "tag": "v0.9.83",
       "commit": "86c20605",
@@ -11,7 +22,7 @@
       "previewUrl": "https://d7e22133.webpob.pages.dev",
       "branch": "main",
       "notes": "PoE 2 Crafting Simulator Wave 4 UX refactor, 33 1.0 Formula Book recipes, inline affix editing, and Route Planner goal diagnostics",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-26T14:29:21.779Z"
     },
     {
@@ -1532,5 +1543,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-26T14:29:21.779Z"
+  "updatedAt": "2026-12-27T00:30:25.588Z"
 }
