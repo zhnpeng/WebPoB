@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.86",
+      "tag": "v0.9.86",
+      "commit": "ae983dfe",
+      "deploymentId": "b2de11eb-f3a2-4cbc-8553-1f7fcde3e6c1",
+      "previewUrl": "https://b2de11eb.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Overhaul Reference Comparison workspace (nav placement after Config, Import as Comparison, multi-reference & set/skill switchers, 4-column Summary, Config Diff audit & Normalize Config toggle), graduate Multi-Spec Passive Tree Management & Comparison Drawer to default-on GA, and add 7-day unpublished feedback ticket expiry & dismiss",
+      "status": "active",
+      "deployedAt": "2026-12-27T12:18:29.378Z"
+    },
+    {
       "version": "0.9.85",
       "tag": "v0.9.85",
       "commit": "a121a57c",
@@ -11,7 +22,7 @@
       "previewUrl": "https://86b50233.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 2 conquered Timeless Notable Chinese search indexing, align WeGame Timeless import ownership, and expand dual-game Timeless regression coverage",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-27T03:30:46.871Z"
     },
     {
@@ -1554,5 +1565,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-27T03:30:46.871Z"
+  "updatedAt": "2026-12-27T12:18:29.378Z"
 }
