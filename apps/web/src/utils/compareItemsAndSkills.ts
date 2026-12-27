@@ -10,7 +10,7 @@ import {
 import { resolveGroupActiveCandidates } from '@webpob/calc';
 import {
   baseMatchesEquipmentSlot, findGemByName, getBaseItemStats, getGemById, getRuleset,
-  getTreeForGame, normalizeTreeVersion,
+  getTreeForGame, hasOfficialGemsLoaded, normalizeTreeVersion,
 } from '@webpob/data';
 import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { isPoe1WickermanActive, POE1_WICKERMAN_SLOTS } from '../components/EquipmentPaperdoll';
@@ -576,6 +576,23 @@ function enumerateSelectionEntries(build: Build, group: SkillGroup): {
   return { entries, primary, hasPlaceholders };
 }
 
+export function isSkillCopyRemapAmbiguous(effectiveReference: Build, group: SkillGroup): boolean {
+  const removedEnabledGrant = group.gems.some(gem => gem.fromItem && gem.enabled);
+  if (!removedEnabledGrant || (group.mainActiveSkillIndex ?? 1) <= 1) return false;
+  if (hasOfficialGemsLoaded(effectiveReference.game)) return false;
+  const resolved = resolveGroupActiveCandidates(effectiveReference, group);
+  return group.gems.some(inst => {
+    if (!inst.enabled) return false;
+    if (getGemById(effectiveReference.game, inst.gemId, effectiveReference.tree.treeVersion) ??
+        findGemByName(effectiveReference.game, inst.nameSpec ?? inst.gemId)) {
+      return false;
+    }
+    return !resolved.effectiveActiveCandidates.some(
+      c => c.inst.instanceId === inst.instanceId || c.supportInstanceId === inst.instanceId,
+    );
+  });
+}
+
 function prepareSkillCopy(current: Build, effectiveReference: Build, group: SkillGroup, locale: Locale) {
   if (current.game !== effectiveReference.game) return wrongGame(locale);
   const resolved = group.gems.map(gem => resolveGem(effectiveReference, gem, locale));
@@ -594,7 +611,12 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
   let mainActiveSkillIndex = group.mainActiveSkillIndex;
   // Removing only disabled item-granted gems cannot alter the eligible active candidate list.
   const removedEnabledGrant = resolved.some(g => g.gem.fromItem && g.gem.enabled);
-  if (mainActiveSkillIndex != null && removedEnabledGrant) {
+  if (mainActiveSkillIndex != null && mainActiveSkillIndex > 1 && removedEnabledGrant) {
+    if (isSkillCopyRemapAmbiguous(effectiveReference, group)) {
+      return reject(uiText(locale, '需先加载完整宝石目录以保留主技能选择',
+        'Full gem catalog is required to preserve active skill selection',
+        '需先載入完整寶石目錄以保留主技能選擇'));
+    }
     const before = enumerateSelectionEntries(effectiveReference, group);
     const after = enumerateSelectionEntries(effectiveReference, {
       ...group, gems: kept.map(g => g.gem), mainActiveSkillIndex: 1,

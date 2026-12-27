@@ -414,7 +414,7 @@ describe('verified worker previews', () => {
 
 // Render the parent with persistent hook slots. Flush effects separately so we can inspect
 // the first frame after a prop change, then render the children with React's real hooks.
-function itemViewHarness() {
+function componentHarness<P>(Component: (props: P) => React.ReactNode) {
   const slots: { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void }[] = [];
   const effects: Array<() => void> = [];
   let index = 0;
@@ -425,13 +425,15 @@ function itemViewHarness() {
     }
     return slots[index++]!.value as T;
   };
-  const render = (props: Parameters<typeof CompareItemsView>[0]) => {
+  const render = (props: P) => {
     index = 0;
     const stateHook = vi.spyOn(React, 'useState').mockImplementation(((initial: unknown) => {
-      const entry = slots[index++] ??= { value: initial };
+      const entry = slots[index++] ??= { value: typeof initial === 'function' ? (initial as () => unknown)() : initial };
       return [entry.value, (next: unknown) => { entry.value = typeof next === 'function' ? next(entry.value) : next; }];
     }) as typeof React.useState);
     const memoHook = vi.spyOn(React, 'useMemo').mockImplementation(memo);
+    const callbackHook = vi.spyOn(React, 'useCallback').mockImplementation(((fn: unknown, deps: readonly unknown[]) =>
+      memo(() => fn, deps)) as typeof React.useCallback);
     const refHook = vi.spyOn(React, 'useRef').mockImplementation(value => memo(() => ({ current: value }), []));
     const effectHook = vi.spyOn(React, 'useEffect').mockImplementation((effect, deps) => {
       const previous = slots[index];
@@ -443,12 +445,16 @@ function itemViewHarness() {
       const entry = slots[index - 1]!;
     });
     try {
-      return CompareItemsView(props);
+      return Component(props);
     } finally {
-      for (const hook of [stateHook, memoHook, refHook, effectHook]) hook.mockRestore();
+      for (const hook of [stateHook, memoHook, callbackHook, refHook, effectHook]) hook.mockRestore();
     }
   };
   return { render, flush: () => effects.splice(0).forEach(effect => effect()) };
+}
+
+function itemViewHarness() {
+  return componentHarness(CompareItemsView);
 }
 
 function buttonClick(tree: React.ReactNode, id: string): (() => void) | undefined {
@@ -530,14 +536,14 @@ describe('weighted skill comparison', () => {
     expect(copyReferenceSkillGroupToBuild(a, b, g).ok).toBe(false);
     expect(copyReferenceSkillGroupToBuild(a, b, group('empty')).ok).toBe(false);
     expect(copyReferenceSkillGroupToBuild(a, b, group('supports', support)).ok).toBe(true);
-    g.gems.push(...group('kept', 'poe2_spark', 'poe2_fireball').gems);
+    g.gems.push(...group('kept', 'poe2_spark', 'poe2_comet').gems);
     Object.assign(g.gems[2]!, { noReservation: true, spiritReservationOverride: 15 });
     for (const [index, expected] of [[undefined, undefined], [1, 1], [2, 1], [3, 2], [9, 2]] as const) {
       const result = copyReferenceSkillGroupToBuild(a, b, { ...g, mainActiveSkillIndex: index });
       if (!result.ok) throw Error(result.reason);
       const copied = result.nextBuild.skills.at(-1)!;
       expect(copied.mainActiveSkillIndex).toBe(expected);
-      expect(copied.gems.map(gem => gem.gemId)).toEqual([support, 'poe2_spark', 'poe2_fireball']);
+      expect(copied.gems.map(gem => gem.gemId)).toEqual([support, 'poe2_spark', 'poe2_comet']);
       expect(copied.gems[1]).toMatchObject({ noReservation: true, spiritReservationOverride: 15 });
     }
 
@@ -558,16 +564,28 @@ describe('weighted skill comparison', () => {
       if (!coldCopy.ok) throw Error(coldCopy.reason);
       expect(coldCopy.nextBuild.skills.at(-1)?.mainActiveSkillIndex).toBe(expectedIndex);
     }
-    // Enabled Poison Pustule + bundled Comet/Spark + unresolved Fireball remaps index 3 (Spark) -> 2 and index 4 (Fireball) -> 3
-    for (const [pick, expectedIndex] of [[3, 2], [4, 3]] as const) {
-      const coldEnabled = group('cold-enabled', 'poe2_triggeredtoxicpustuleonpoisonplayer', 'poe2_comet', 'poe2_spark', 'poe2_fireball');
-      coldEnabled.mainActiveSkillIndex = pick;
-      coldEnabled.gems[0]!.fromItem = true;
-      coldEnabled.gems[0]!.nameSpec = 'Poison Pustule';
-      coldEnabled.gems[0]!.skillIdAttr = 'TriggeredToxicPustuleOnPoisonPlayer';
-      const coldCopy = copyReferenceSkillGroupToBuild(a, b, coldEnabled);
-      if (!coldCopy.ok) throw Error(coldCopy.reason);
-      expect(coldCopy.nextBuild.skills.at(-1)?.mainActiveSkillIndex).toBe(expectedIndex);
+    // Enabled grant removal with an unresolved non-bundled gem (`poe2_fireball`) is ambiguous at index > 1
+    // until the official catalog is registered, while index 1 / undefined remain deterministic.
+    for (const pick of [undefined, 1] as const) {
+      const coldFirst = group('cold-first', 'poe2_triggeredtoxicpustuleonpoisonplayer', 'poe2_comet', 'poe2_fireball');
+      coldFirst.mainActiveSkillIndex = pick;
+      coldFirst.gems[0]!.fromItem = true;
+      coldFirst.gems[0]!.nameSpec = 'Poison Pustule';
+      coldFirst.gems[0]!.skillIdAttr = 'TriggeredToxicPustuleOnPoisonPlayer';
+      const res = copyReferenceSkillGroupToBuild(a, b, coldFirst);
+      if (!res.ok) throw Error(res.reason);
+      expect(res.nextBuild.skills.at(-1)?.mainActiveSkillIndex).toBe(pick);
+    }
+    for (const pick of [2, 3, 4] as const) {
+      const coldAmbiguous = group('cold-ambiguous', 'poe2_triggeredtoxicpustuleonpoisonplayer', 'poe2_comet', 'poe2_spark', 'poe2_fireball');
+      coldAmbiguous.mainActiveSkillIndex = pick;
+      coldAmbiguous.gems[0]!.fromItem = true;
+      coldAmbiguous.gems[0]!.nameSpec = 'Poison Pustule';
+      coldAmbiguous.gems[0]!.skillIdAttr = 'TriggeredToxicPustuleOnPoisonPlayer';
+      expect(canCopyReferenceSkillGroup(a, b, coldAmbiguous, 'en')).toMatchObject({
+        ok: false, reason: expect.stringContaining('Full gem catalog'),
+      });
+      expect(copyReferenceSkillGroupToBuild(a, b, coldAmbiguous).ok).toBe(false);
     }
   });
 
@@ -755,4 +773,272 @@ it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders both views, default filters,
   expect(skills).toContain('compare-skill-copy-B');
   expect(skills).toMatch(/compare-skill-copy-C[^>]+disabled/);
   if (locale === 'zh-TW') expect(skills + items).not.toMatch(/[复组参备缀仅测]/);
+});
+
+describe('cold-catalog skill copy gating, catalog retry and multi-effect remapping', () => {
+  const poe1TreePayload = JSON.parse(
+    readFileSync(new URL('../../public/data/poe1-tree-3_30.json', import.meta.url), 'utf8'),
+  );
+  const poe2TreePayload = JSON.parse(
+    readFileSync(new URL('../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8'),
+  );
+  const poe1GemsPayload = JSON.parse(
+    readFileSync(new URL('../../public/data/poe1-gems.json', import.meta.url), 'utf8'),
+  );
+  const poe2GemsPayload = JSON.parse(
+    readFileSync(new URL('../../public/data/poe2-gems.json', import.meta.url), 'utf8'),
+  );
+
+  it('keeps disabled-grant fast path on cold data, gates ambiguous enabled-grant remaps until catalog registration, and handles fetch failure + localized retry across both games', async () => {
+    const pustule = 'triggeredtoxicpustuleonpoisonplayer';
+    const scenarios = [
+      // PoE 1 in-range secondary (Vaal Arc -> 2: Arc) + later selected effect (4 -> 3: Fireball of Radiation) + support-granted Shockwave (3 -> 2)
+      {
+        game: 'poe1' as const,
+        version: '3_30',
+        treePayload: poe1TreePayload,
+        gemsPayload: poe1GemsPayload,
+        disabledRows: ['!-icenova', 'vaalarc', 'fireballaltx'] as const,
+        disabledPick: 3,
+        disabledExpected: 'poe1_fireballaltx',
+        enabledCases: [
+          { id: 'inrange', rows: ['vaalarc', '!repeatingshockwave', 'fireball'], pick: 2, expected: 'poe1_arc', expectedIndex: 2 },
+          { id: 'later', rows: ['!repeatingshockwave', 'vaalarc', 'fireballaltx'], pick: 4, expected: 'poe1_fireballaltx', expectedIndex: 3 },
+          { id: 'supgrant', rows: ['!icenova', 'fireball', 'supportshockwave', 'arc'], pick: 3, expected: 'poe1_supportbluntweaponshockwave', expectedIndex: 2 },
+        ],
+      },
+      // PoE 2 in-range secondary (Plague Bearer -> 2: Nova) + later selected effect (4 -> 3: Spark) + support-granted Doom Blast (3 -> 2)
+      {
+        game: 'poe2' as const,
+        version: '1_0',
+        treePayload: poe2TreePayload,
+        gemsPayload: poe2GemsPayload,
+        disabledRows: ['plaguebearer', '!-' + pustule, 'spark'] as const,
+        disabledPick: 2,
+        disabledExpected: 'poe2_plaguebearernovaplayer',
+        enabledCases: [
+          { id: 'inrange', rows: ['plaguebearer', '!' + pustule, 'spark'], pick: 2, expected: 'poe2_plaguebearernovaplayer', expectedIndex: 2 },
+          { id: 'later', rows: ['!' + pustule, 'plaguebearer', 'spark'], pick: 4, expected: 'poe2_spark', expectedIndex: 3 },
+          { id: 'supgrant', rows: ['!' + pustule, 'despair', 'impendingdoomsupport'], pick: 3, expected: 'poe2_doomblastplayer', expectedIndex: 2 },
+        ],
+      },
+    ];
+
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const sc of scenarios) {
+        // Warm encode/decode round-trip to produce realistic saved XML reference JSON
+        vi.resetModules();
+        const warmData = await import('@webpob/data');
+        const warmCodec = await import('@webpob/codec');
+        const hydratedTree = warmData.hydrateCompactTree(sc.treePayload);
+        warmData.registerTreeData(hydratedTree);
+        warmData.registerGemsData(sc.game, sc.gemsPayload);
+
+        const makeGroup = (id: string, rows: readonly string[], pick: number): SkillGroup => ({
+          id,
+          label: id,
+          enabled: true,
+          mainActiveSkillIndex: pick,
+          gems: rows.map((row, idx) => {
+            const raw = row.replace(/^[!-]+/, '');
+            return {
+              instanceId: `${id}_g${idx}`,
+              gemId: `${sc.game}_${raw}`,
+              level: 20,
+              quality: 0,
+              enabled: !row.includes('-'),
+              fromItem: row.includes('!'),
+              ...(raw === pustule
+                ? { nameSpec: 'Poison Pustule', skillIdAttr: 'TriggeredToxicPustuleOnPoisonPlayer' }
+                : {}),
+            };
+          }),
+        });
+
+        const warmRef = warmData.createEmptyBuild(sc.game);
+        warmRef.level = 90;
+        warmRef.classId = 'Ranger';
+        warmRef.ascendancyId = '';
+        warmRef.tree.treeVersion = sc.version;
+        if (sc.game === 'poe2') warmRef.tree.allocatedNodeIds = [50459];
+        warmRef.skills = [
+          makeGroup('disabled_fast', sc.disabledRows, sc.disabledPick),
+          ...sc.enabledCases.map(c => makeGroup(c.id, c.rows, c.pick)),
+        ];
+        warmRef.mainSkillGroupId = 'inrange';
+        const savedJson = JSON.stringify(warmCodec.xmlToBuild(warmCodec.buildToPobXml(warmRef)));
+
+        // Reset modules to simulate a cold saved-reference session with only bundled sample gems
+        vi.resetModules();
+        const freshReact = await import('react');
+        const freshData = await import('@webpob/data');
+        const freshCalc = await import('@webpob/calc');
+        const { deriveEffectiveReferenceBuild: freshDerive } = await import('./referenceComparison');
+        const {
+          canCopyReferenceSkillGroup: freshCan,
+          copyReferenceSkillGroupToBuild: freshCopy,
+          isSkillCopyRemapAmbiguous: freshAmbiguous,
+        } = await import('./compareItemsAndSkills');
+        const { CompareSkillsView: FreshSkillsView } = await import('../components/CompareSkillsView');
+
+        freshData.registerTreeData(hydratedTree);
+        expect(freshData.hasOfficialGemsLoaded(sc.game)).toBe(false);
+
+        const cur = freshData.createEmptyBuild(sc.game);
+        cur.level = 90;
+        cur.tree.treeVersion = sc.version;
+        const ref = freshDerive(JSON.parse(savedJson), cur);
+
+        const disabledSrc = ref.skills.find(g => g.label === 'disabled_fast')!;
+        expect(freshAmbiguous(ref, disabledSrc)).toBe(false);
+        expect(freshCan(cur, ref, disabledSrc, 'en').ok).toBe(true);
+        // Copy disabled-grant group BEFORE catalog registration
+        const coldDisabledRes = freshCopy(cur, ref, disabledSrc, 'en');
+        if (!coldDisabledRes.ok) throw Error(coldDisabledRes.reason);
+        const alreadyCopiedDisabled = coldDisabledRes.nextBuild.skills.at(-1)!;
+
+        // Every enabled-grant ambiguous case must be blocked before catalog registration
+        for (const c of sc.enabledCases) {
+          const src = ref.skills.find(g => g.label === c.id)!;
+          expect(freshAmbiguous(ref, src)).toBe(true);
+          expect(freshCan(cur, ref, src, 'en').ok).toBe(false);
+          expect(freshCopy(cur, ref, src, 'en').ok).toBe(false);
+        }
+
+        // Mount CompareSkillsView while fetch fails (loadOfficialGems resolves with bundled data, hasOfficialGemsLoaded stays false)
+        let shouldFailFetch = true;
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (shouldFailFetch) {
+            return new Response('unavailable', { status: 503 });
+          }
+          if (url.endsWith('/manifest.json')) {
+            return new Response('not-found', { status: 404 });
+          }
+          if (url.includes(`${sc.game}-gems.json`)) {
+            return new Response(JSON.stringify(sc.gemsPayload), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response('not-found', { status: 404 });
+        }) as typeof fetch;
+
+        const slots: { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void }[] = [];
+        const effects: Array<() => void> = [];
+        const renderFresh = (locale: 'en' | 'zh-CN' | 'zh-TW', onTransformBuild: (fn: (b: Build) => Build) => void) => {
+          let idx = 0;
+          const memo = <T>(factory: () => T, deps: readonly unknown[]) => {
+            const prev = slots[idx];
+            if (!prev || deps.some((v, i) => !Object.is(v, prev.deps?.[i]))) {
+              slots[idx] = { value: factory(), deps };
+            }
+            return slots[idx++]!.value as T;
+          };
+          const s1 = vi.spyOn(freshReact, 'useState').mockImplementation(((init: unknown) => {
+            const entry = slots[idx++] ??= { value: typeof init === 'function' ? (init as () => unknown)() : init };
+            return [entry.value, (next: unknown) => { entry.value = typeof next === 'function' ? next(entry.value) : next; }];
+          }) as typeof freshReact.useState);
+          const s2 = vi.spyOn(freshReact, 'useMemo').mockImplementation(memo);
+          const s3 = vi.spyOn(freshReact, 'useCallback').mockImplementation(((fn: unknown, deps: readonly unknown[]) =>
+            memo(() => fn, deps)) as typeof freshReact.useCallback);
+          const s4 = vi.spyOn(freshReact, 'useRef').mockImplementation(val => memo(() => ({ current: val }), []));
+          const s5 = vi.spyOn(freshReact, 'useEffect').mockImplementation((effect, deps) => {
+            const prev = slots[idx];
+            memo(() => effects.push(() => {
+              prev?.cleanup?.();
+              const cleanup = effect();
+              if (cleanup) entry.cleanup = cleanup;
+            }), deps ?? []);
+            const entry = slots[idx - 1]!;
+          });
+          try {
+            return FreshSkillsView({ current: cur, effectiveReference: ref, locale, onTransformBuild });
+          } finally {
+            for (const h of [s1, s2, s3, s4, s5]) h.mockRestore();
+          }
+        };
+        const findButton = (node: React.ReactNode, testId: string): (() => void) | undefined => {
+          if (Array.isArray(node)) {
+            for (const ch of node) {
+              const found = findButton(ch, testId);
+              if (found) return found;
+            }
+          }
+          if (!freshReact.isValidElement<{ 'data-testid'?: string; onClick?: () => void; children?: React.ReactNode }>(node)) {
+            return undefined;
+          }
+          if (typeof node.type === 'function') {
+            return findButton((node.type as (props: unknown) => React.ReactNode)(node.props), testId);
+          }
+          return node.props['data-testid'] === testId ? node.props.onClick : findButton(node.props.children, testId);
+        };
+        const settleAsync = async () => {
+          for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+        };
+
+        let working = cur;
+        const applyTransform = (updater: (b: Build) => Build) => { working = updater(working); };
+        const inrangeSrc = ref.skills.find(g => g.label === 'inrange')!;
+
+        // Cold initial render: disabled_fast copy button is enabled, ambiguous copy buttons are disabled
+        const initialHtml = renderToStaticMarkup(renderFresh('en', applyTransform) as React.ReactElement);
+        expect(initialHtml.match(new RegExp(`<button[^>]*data-testid="compare-skill-copy-${disabledSrc.id}"[^>]*>`))?.[0]).not.toContain('disabled=');
+        for (const c of sc.enabledCases) {
+          const src = ref.skills.find(g => g.label === c.id)!;
+          expect(initialHtml.match(new RegExp(`<button[^>]*data-testid="compare-skill-copy-${src.id}"[^>]*>`))?.[0]).toContain('disabled=');
+        }
+
+        // Flush mount effect -> fetch returns 503 -> loadOfficialGems falls back to bundled data -> retry button appears!
+        effects.splice(0).forEach(fn => fn());
+        await settleAsync();
+        expect(freshData.hasOfficialGemsLoaded(sc.game)).toBe(false);
+
+        for (const [locale, expectedRetry] of [
+          ['en', 'Retry loading gem catalog'],
+          ['zh-CN', '重试加载宝石目录'],
+          ['zh-TW', '重試載入寶石目錄'],
+        ] as const) {
+          const failedHtml = renderToStaticMarkup(renderFresh(locale, applyTransform) as React.ReactElement);
+          expect(failedHtml).toContain(expectedRetry);
+          expect(failedHtml).toContain(`compare-skill-retry-catalog-${inrangeSrc.id}`);
+          if (locale === 'zh-TW') expect(failedHtml).not.toMatch(/[复组参备缀仅测载宝录试择败]/);
+        }
+
+        // Recover network and click retry button -> catalog loads & verifies -> copy buttons enable and preserve every selection!
+        shouldFailFetch = false;
+        const retryTree = renderFresh('en', applyTransform);
+        const retryClick = findButton(retryTree, `compare-skill-retry-catalog-${inrangeSrc.id}`);
+        expect(retryClick).toBeDefined();
+        retryClick!();
+        await settleAsync();
+        expect(freshData.hasOfficialGemsLoaded(sc.game)).toBe(true);
+
+        const readyTree = renderFresh('en', applyTransform);
+        const readyHtml = renderToStaticMarkup(readyTree as React.ReactElement);
+        expect(readyHtml).not.toContain('compare-skill-retry-catalog-');
+
+        // Recheck the already-copied disabled-grant group AFTER catalog registration!
+        expect(
+          freshCalc.resolveGroupActiveCandidates(coldDisabledRes.nextBuild, alreadyCopiedDisabled).primary?.def.id,
+        ).toBe(sc.disabledExpected);
+
+        // Now copy all 3 enabled-grant groups (in-range secondary, later selected effect, support-granted effect) and verify!
+        for (const c of sc.enabledCases) {
+          const refSrc = ref.skills.find(g => g.label === c.id)!;
+          const btnTag = readyHtml.match(new RegExp(`<button[^>]*data-testid="compare-skill-copy-${refSrc.id}"[^>]*>`))?.[0];
+          expect(btnTag).toBeDefined();
+          expect(btnTag).not.toContain('disabled=');
+          findButton(readyTree, `compare-skill-copy-${refSrc.id}`)!();
+          const copied = working.skills.at(-1)!;
+          expect(copied.mainActiveSkillIndex).toBe(c.expectedIndex);
+          expect(freshCalc.resolveGroupActiveCandidates(ref, refSrc).primary?.def.id).toBe(c.expected);
+          expect(freshCalc.resolveGroupActiveCandidates(working, copied).primary?.def.id).toBe(c.expected);
+        }
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

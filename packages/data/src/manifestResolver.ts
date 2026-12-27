@@ -450,7 +450,9 @@ export async function loadDataManifest(basePath = '/data'): Promise<DataManifest
     } catch {
       return null;
     }
-  })();
+  })().finally(() => {
+    if (!cachedManifest) manifestLoadPromise = null;
+  });
   return manifestLoadPromise;
 }
 

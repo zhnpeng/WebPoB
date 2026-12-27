@@ -2331,6 +2331,10 @@ export function registerGemsData(game: GameId, payload: CompactGemsPayload): Gem
 
 const gemsLoadPromises: Partial<Record<GameId, Promise<GemDefinition[]>>> = {};
 
+export function hasOfficialGemsLoaded(game: GameId): boolean {
+  return Boolean(loadedGemsFlag[game]);
+}
+
 export async function loadOfficialGems(game: GameId, basePath = '/data'): Promise<GemDefinition[]> {
   if (loadedGemsFlag[game]) {
     return getGemsForGame(game);
