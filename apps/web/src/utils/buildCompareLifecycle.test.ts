@@ -358,6 +358,76 @@ describe("actual BuildCompare controlled-hook lifecycle", () => {
     expect(store.getState().build).toBe(build);
   });
 
+  it.each([undefined, {}, { enemyLevel: NaN }])("guards rendering and copying a malformed config %j", async config => {
+    const { build, store } = setup();
+    const reference = structuredClone(build);
+    Object.assign(reference, { config });
+    handoffBuildToCompare(reference);
+    render();
+    await settle();
+    expect(find(render(), element => element.props.role === "alert")).toBeDefined();
+    (byId(render(), "compare-subtab-config")!.props.onClick as () => void)();
+    const button = byId(render(), "compare-copy-reference-config")!;
+    expect(button.props.disabled).toBe(true);
+    (button.props.onClick as () => void)();
+    expect(store.getState().updateConfig).not.toHaveBeenCalled();
+    expect(mock.batch).not.toHaveBeenCalled();
+    expect(store.getState().build).toBe(build);
+  });
+
+  it.each(["en", "zh-CN", "zh-TW"] as const)("localizes set labels and keeps incomplete warnings on their entry in %s", async locale => {
+    const { build, store } = setup();
+    store.setState({ locale } as never);
+    const ref = structuredClone(build);
+    ref.treeSpecs = [{ ...ref.tree, title: undefined as never }, { ...ref.tree, title: "Spec 2" }];
+    ref.itemSets = [{ id: "A", title: 42 as never, equipped: {} }, { id: "B", title: "Set 2", equipped: {} }];
+    ref.skillSets = ["[Key|效果]", "Skill Set 2"].map(title => ({
+      id: title, title, skills: ref.skills, mainSkillGroupId: ref.mainSkillGroupId,
+    }));
+    const group = ref.skills[0]!;
+    group.label = undefined as never;
+    group.gems.unshift({ ...group.gems[0]!, instanceId: "off", gemId: "poe1_wrath", enabled: false });
+    handoffBuildToCompare(ref, undefined, { skippedPassivesCount: 3, skippedGemsCount: 7 });
+    render();
+    await settle();
+    const tree = render();
+    const warning = byId(tree, "reference-import-incomplete-warning")!;
+    expect(warning.props.role).toBe("status");
+    expect(warning.props.children).toMatch(/3.*7/);
+    const labels = JSON.stringify(byId(tree, "reference-result"));
+    expect(labels).not.toContain("[Key|");
+    expect(labels).toContain("效果");
+    if (locale !== "en") expect(labels).not.toMatch(/Default|Spec 2|Set 2/);
+    else expect(JSON.stringify(byId(tree, "reference-main-skill-select"))).toContain("Arc");
+    expect(JSON.stringify(byId(tree, "reference-weapon-set-select"))).not.toContain("III");
+    handoffBuildToCompare(build);
+    expect(byId(render(), "reference-import-incomplete-warning")).toBeUndefined();
+    (byId(render(), "reference-entry-select")!.props.onChange as (event: unknown) => void)({ target: { value: "1" } });
+    expect(byId(render(), "reference-import-incomplete-warning")).toBeDefined();
+  });
+
+  it("suspends normalization and copy when the active game changes", async () => {
+    const { build, store } = setup();
+    const ref = structuredClone(build);
+    ref.config.pantheonMajor = "Lunaris";
+    handoffBuildToCompare(ref);
+    render();
+    await settle();
+    (byId(render(), "reference-normalize-config")!.props.onChange as (event: unknown) => void)({ target: { checked: true } });
+    render();
+    await settle();
+    expect(byId(render(), "reference-normalize-config")!.props.checked).toBe(true);
+    store.setState({ build: getSampleBuild("poe2") });
+    render();
+    await settle();
+    expect(byId(render(), "reference-normalize-config")!.props).toMatchObject({ checked: false, disabled: true });
+    (byId(render(), "compare-subtab-config")!.props.onClick as () => void)();
+    const copy = byId(render(), "compare-copy-reference-config")!;
+    expect(copy.props.disabled).toBe(true);
+    (copy.props.onClick as () => void)();
+    expect(store.getState().updateConfig).not.toHaveBeenCalled();
+  });
+
   it("does not let an obsolete batch finally settle a newer pending request", async () => {
     const { calc, store, submit } = setup();
     const old = deferred<Record<string, CalcOutput>>(),

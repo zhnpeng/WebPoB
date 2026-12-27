@@ -26,6 +26,41 @@ import {
   parseWeGamePoe2Build, xmlToBuild,
 } from './index.js';
 
+describe('typed configuration input validation', () => {
+  it('keeps finite PoE 1 defaults and ignores PoE 2 controls', () => {
+    const { config } = xmlToBuild(`<PathOfBuilding><Build className="Witch"/><Config>
+      <Input name="enemyLevel" number="bad"/>
+      <Input name="enemyFireResist" number="Infinity"/>
+      <Input name="powerCharges" number="NaN"/>
+      <Input name="conditionShockEffect" number="bad"/>
+      <Input name="overrideFortification" number="bad"/>
+      <Input name="guardAmount" number="4321"/>
+      <Input name="multiplierGlory" number="15"/>
+      <Input name="conditionEnemyHasDecay" boolean="true"/>
+    </Config></PathOfBuilding>`);
+    for (const value of [config.enemyLevel, config.enemyFireResist, config.powerCharges, config.shockValue])
+      expect(Number.isFinite(value)).toBe(true);
+    expect(config.fortificationStacks).toBeUndefined();
+    expect(config.guardAmount).toBeUndefined();
+    expect(config.glory).toBeUndefined();
+    expect(config.conditionEnemyAlwaysDecayed).toBeUndefined();
+  });
+
+  it('retains valid PoE 2 controls without importing PoE 1 pantheons or fortification', () => {
+    const { config } = xmlToBuild(`<PathOfBuilding2><Build className="Witch"/><Config>
+      <Input name="guardAmount" number="4321"/>
+      <Input name="multiplierGlory" number="15"/>
+      <Input name="multiplierGlory" number="bad"/>
+      <Input name="buffFortification" boolean="true"/>
+      <Input name="pantheonMajorGod" string="Lunaris"/>
+    </Config></PathOfBuilding2>`);
+    expect(config.guardAmount).toBe(4321);
+    expect(config.glory).toBe(15);
+    expect(config.fortified).toBeUndefined();
+    expect(config.pantheonMajor).toBeUndefined();
+  });
+});
+
 describe('PoE 1 Eldritch item XML and share codes', () => {
   it.each([
     ['Searing Exarch Item', 'Eater of Worlds Item'],

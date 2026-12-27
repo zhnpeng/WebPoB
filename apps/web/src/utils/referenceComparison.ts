@@ -1,4 +1,7 @@
-import type { Build, CalcOutput, Locale, WeaponSetId } from "@webpob/core";
+import { hasThirdWeaponSetState, type Build, type CalcOutput, type Locale, type SkillGroup, type WeaponSetId } from "@webpob/core";
+import { enumerateGroupActiveSkills } from "@webpob/calc";
+import { isValidConfigForCopy } from "./compareConfigDiff";
+import { normalizeBuildImportInput } from "./importInputHelpers";
 import { getGemById, normalizeTreeVersion } from "@webpob/data";
 import {
   importBuildInWorker,
@@ -26,12 +29,26 @@ export interface ReferenceServices {
   /** Integration seam: only worker-owned resolution metadata can certify this. */
   verifiedContext?: (output: CalcOutput, build: Build) => boolean;
 }
+
+// A WebPoB fragment is local, even when malformed or attached to a supported remote host.
+export function normalizeReferenceInput(input: string): string {
+  const trimmed = input.trim();
+  const raw = /^pob=/i.test(trimmed) ? "#" + trimmed : trimmed;
+  const normalized = normalizeBuildImportInput(raw);
+  if ((/^#pob/i.test(raw) || (/^https?:\/\//i.test(raw) && /#pob/i.test(raw))) &&
+      !/^[A-Za-z0-9+/_-]{8,}={0,2}$/.test(normalized)) return "";
+  return normalized;
+}
+
 export const defaultReferenceServices: ReferenceServices = {
   import: importBuildInWorker,
   batch: calculateBatchInWorker,
   available: () => typeof Worker !== "undefined",
   verifiedContext: verifiedOutputContext,
   remote: async (input, proxy, valid, signal) => {
+    const document = normalizeReferenceInput(input);
+    if (!document) throw new Error("INVALID_WEBPOB_FRAGMENT");
+    if (document !== input.trim()) return document;
     const codec = await import("@webpob/codec");
     if (!valid()) throw new Error("REFERENCE_CANCELLED");
     if (codec.isWeGamePoe2ShareUrl(input))
@@ -51,8 +68,18 @@ export interface ReferenceEvalOverrides {
   itemSetIndex?: number;
   activeWeaponSet?: WeaponSetId;
   mainSkillGroupId?: string;
+  mainGemInstanceId?: string;
   mainGemSkillPart?: number;
   normalizeConfigToCurrent?: boolean;
+}
+
+export function referenceActiveSkill(build: Build, group: SkillGroup, instanceId?: string) {
+  const candidates = enumerateGroupActiveSkills(build.game, group,
+    id => getGemById(build.game, id, build.tree.treeVersion));
+  const index = Math.max(0, Math.min(candidates.length - 1, (group.mainActiveSkillIndex ?? 1) - 1));
+  const primary = candidates[index];
+  if (instanceId === undefined || primary?.inst.instanceId === instanceId) return primary;
+  return candidates.find(candidate => candidate.inst.instanceId === instanceId);
 }
 
 export function deriveEffectiveReferenceBuild(
@@ -65,6 +92,7 @@ export function deriveEffectiveReferenceBuild(
   const tree = treeSpecIndex === undefined ? undefined : derived.treeSpecs?.[treeSpecIndex];
   if (tree) {
     derived.tree = tree;
+    if (derived.game === "poe1") derived.secondaryAscendancyId = tree.secondaryAscendancyId;
     derived.activeTreeSpecIndex = treeSpecIndex;
   }
   const skills = skillSetIndex === undefined ? undefined : derived.skillSets?.[skillSetIndex];
@@ -79,21 +107,30 @@ export function deriveEffectiveReferenceBuild(
     derived.activeFlaskSlots = items.activeFlaskSlots;
     derived.activeItemSetIndex = itemSetIndex;
   }
-  derived.activeWeaponSet = activeWeaponSet ?? items?.weaponSet ?? derived.activeWeaponSet;
-  if (mainSkillGroupId && derived.skills.some(group => group.id === mainSkillGroupId))
-    derived.mainSkillGroupId = mainSkillGroupId;
-  const main = derived.skills.find(group => group.id === derived.mainSkillGroupId);
-  if (main && mainGemSkillPart !== undefined) {
-    main.skillPart = mainGemSkillPart;
-    if (main.statSetIndex !== undefined) main.statSetIndex = mainGemSkillPart;
-    for (const gem of main.gems) {
-      if (getGemById(derived.game, gem.gemId, derived.tree.treeVersion)?.category === "active") {
-        gem.skillPart = mainGemSkillPart;
-        if (derived.game === "poe2") gem.statSetIndex = mainGemSkillPart;
+  if (overrides.normalizeConfigToCurrent && reference.game === current.game &&
+      isValidConfigForCopy(reference.config) && isValidConfigForCopy(current.config))
+    derived.config = structuredClone(current.config);
+
+  // Check eligibility after all set changes, before the override itself can enable set III.
+  const requested = activeWeaponSet ?? items?.weaponSet ?? derived.activeWeaponSet;
+  derived.activeWeaponSet = requested === 3 && (derived.game !== "poe2" || !hasThirdWeaponSetState(derived))
+    ? 1 : requested;
+
+  const main = derived.skills.find(group => group.id === (mainSkillGroupId ?? derived.mainSkillGroupId));
+  if (main) {
+    derived.mainSkillGroupId = main.id;
+    if (mainGemSkillPart !== undefined && Number.isInteger(mainGemSkillPart) && mainGemSkillPart > 0) {
+      const target = referenceActiveSkill(derived, main, overrides.mainGemInstanceId);
+      const parts = target?.def.parts;
+      if (target && !target.supportInstanceId && (!parts || parts.some(part => part.index === mainGemSkillPart))) {
+        const gem = main.gems.find(item => item.enabled && item.instanceId === target.inst.instanceId);
+        if (gem) {
+          gem.skillPart = mainGemSkillPart;
+          if (derived.game === "poe2") gem.statSetIndex = mainGemSkillPart;
+        }
       }
     }
   }
-  if (overrides.normalizeConfigToCurrent) derived.config = structuredClone(current.config);
   return frozenBuild(derived);
 }
 
@@ -162,7 +199,8 @@ export class ReferenceComparisonController {
     else {
       if (!this.api.available())
         throw new Error("REFERENCE_WORKER_UNAVAILABLE");
-      let document: string | Build = input.trim();
+      let document: string | Build = normalizeReferenceInput(input);
+      if (!document) throw new Error("INVALID_WEBPOB_FRAGMENT");
       if (/^https?:\/\//i.test(document)) {
         try {
           document = await this.api.remote(
@@ -188,7 +226,7 @@ export class ReferenceComparisonController {
     const compatibility = comparisonCompatibility(captured, effectiveReference);
     const structural = { reference, effectiveReference, compatibility, pair: null };
     // Historical versions can be resolved independently in the same worker batch.
-    if (compatibility === "game" || compatibility === "unresolved" ||
+    if (!isValidConfigForCopy(reference.config) || compatibility === "game" || compatibility === "unresolved" ||
         !normalizeTreeVersion(captured.tree.treeVersion) ||
         !normalizeTreeVersion(effectiveReference.tree.treeVersion) || !this.api.available())
       return structural;

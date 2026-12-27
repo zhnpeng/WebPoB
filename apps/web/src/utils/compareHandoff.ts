@@ -5,14 +5,19 @@ export interface CompareHandoffPayload {
   build: Build;
   label?: string;
   nonce: number;
+  importDiagnostics?: { skippedPassivesCount?: number; skippedGemsCount?: number };
 }
 
 let nonce = 0;
 let pending: CompareHandoffPayload | null = null;
 const listeners = new Set<(payload: CompareHandoffPayload) => void>();
 
-export function handoffBuildToCompare(build: Build, label?: string): CompareHandoffPayload {
-  const payload = { build: frozenBuild(build), label, nonce: ++nonce };
+export function handoffBuildToCompare(
+  build: Build, label?: string, importDiagnostics?: CompareHandoffPayload["importDiagnostics"],
+): CompareHandoffPayload {
+  const payload = { build: frozenBuild(build), label, nonce: ++nonce,
+    ...(importDiagnostics && { importDiagnostics: Object.freeze({ ...importDiagnostics }) }),
+  };
   pending = payload;
   listeners.forEach(listener => listener(payload));
   return payload;

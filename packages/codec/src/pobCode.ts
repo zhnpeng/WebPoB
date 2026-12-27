@@ -3090,6 +3090,8 @@ export function xmlToBuild(xml: string): Build {
       }
       continue;
     }
+    // Validate once before either raw or typed assignments (including explicit enemy overrides).
+    if (attrs.number !== undefined && (!attrs.number.trim() || !Number.isFinite(Number(attrs.number)))) continue;
     if (key && !/^quest/i.test(key) && key !== 'customMods') {
       if (attrs.boolean !== undefined) {
         const boolVal = attrs.boolean === 'true';
@@ -3186,10 +3188,10 @@ export function xmlToBuild(xml: string): Build {
     if (game === 'poe2' && key === 'conditionBlazingCritical' && attrs.boolean !== undefined) {
       config.conditionBlazingCritical = attrs.boolean === 'true';
     }
-    if (key === 'reservedNightguard' && attrs.number !== undefined && Number.isFinite(Number(attrs.number))) {
+    if (game === 'poe2' && key === 'reservedNightguard' && attrs.number !== undefined && Number.isFinite(Number(attrs.number))) {
       config.reservedNightguard = Math.max(0, Number(attrs.number));
     }
-    if (key === 'guardAmount' && attrs.number !== undefined && Number.isFinite(Number(attrs.number))) {
+    if (game === 'poe2' && key === 'guardAmount' && attrs.number !== undefined && Number.isFinite(Number(attrs.number))) {
       config.guardAmount = Number(attrs.number);
     }
     if (key === 'enemyLevel' && attrs.number !== undefined) {
@@ -3245,15 +3247,15 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'useEnduranceCharges' && attrs.boolean) config.useEnduranceCharges = attrs.boolean === 'true';
     if ((key === 'enduranceCharges' || (game === 'poe2' && key === 'overrideEnduranceCharges')) && attrs.number !== undefined) config.enduranceCharges = Number(attrs.number);
     if ((key === 'onslaught' || key === 'buffOnslaught') && attrs.boolean) config.onslaught = attrs.boolean === 'true';
-    if (key === 'adhesiveGrenadesStationary' && attrs.number !== undefined) {
+    if (game === 'poe2' && key === 'adhesiveGrenadesStationary' && attrs.number !== undefined) {
       const stationary = Number(attrs.number);
       if (Number.isFinite(stationary)) config.adhesiveGrenadesStationary = Math.max(0, stationary);
     }
-    if (key === 'decayInflictedPerSecond' && attrs.number !== undefined) {
+    if (game === 'poe2' && key === 'decayInflictedPerSecond' && attrs.number !== undefined) {
       const decay = Number(attrs.number);
       if (Number.isFinite(decay)) config.decayInflictedPerSecond = Math.max(0, decay);
     }
-    if (key === 'conditionEnemyAlwaysDecayed' && attrs.boolean !== undefined) {
+    if (game === 'poe2' && key === 'conditionEnemyAlwaysDecayed' && attrs.boolean !== undefined) {
       config.conditionEnemyAlwaysDecayed = attrs.boolean === 'true';
     }
     if ((key === 'enemyShocked' || key === 'conditionEnemyShocked') && attrs.boolean) {
@@ -3265,10 +3267,10 @@ export function xmlToBuild(xml: string): Build {
     if ((key === 'enemyChilled' || key === 'conditionEnemyChilled') && attrs.boolean) {
       config.enemyChilled = attrs.boolean === 'true';
     }
-    if (key === 'haveMountainsTeachings' && attrs.boolean) config.haveMountainsTeachings = attrs.boolean === 'true';
-    if (key === 'hollowFormChannelDps' && attrs.boolean) config.hollowFormChannelDps = attrs.boolean === 'true';
-    if (key === 'hollowBellsTriggerDps' && attrs.boolean) config.hollowBellsTriggerDps = attrs.boolean === 'true';
-    if (key === 'poe2MartyrPassivePoint' && attrs.boolean !== undefined) {
+    if (game === 'poe2' && key === 'haveMountainsTeachings' && attrs.boolean) config.haveMountainsTeachings = attrs.boolean === 'true';
+    if (game === 'poe2' && key === 'hollowFormChannelDps' && attrs.boolean) config.hollowFormChannelDps = attrs.boolean === 'true';
+    if (game === 'poe2' && key === 'hollowBellsTriggerDps' && attrs.boolean) config.hollowBellsTriggerDps = attrs.boolean === 'true';
+    if (game === 'poe2' && key === 'poe2MartyrPassivePoint' && attrs.boolean !== undefined) {
       config.poe2MartyrPassivePoint = attrs.boolean === 'true';
     }
     if (key === 'conditionLowLife' && attrs.boolean) config.conditionLowLife = attrs.boolean === 'true';
@@ -3286,22 +3288,22 @@ export function xmlToBuild(xml: string): Build {
       else if (stance === 'ready') config.stance = 'Ready';
       else if (stance === 'none') config.stance = 'None';
     }
-    if (key === 'conditionSurrounded' && attrs.boolean) config.conditionSurrounded = attrs.boolean === 'true';
-    if (key === 'conditionInStealth' && attrs.boolean) config.conditionInStealth = attrs.boolean === 'true';
-    if (key === 'multiplierValour' && attrs.number) config.valour = Number(attrs.number);
-    if (key === 'multiplierGlory' && attrs.number) config.glory = Number(attrs.number);
-    if (key === 'multiplierDarkness' && attrs.number) config.darkness = Number(attrs.number);
+    if (game === 'poe2' && key === 'conditionSurrounded' && attrs.boolean) config.conditionSurrounded = attrs.boolean === 'true';
+    if (game === 'poe2' && key === 'conditionInStealth' && attrs.boolean) config.conditionInStealth = attrs.boolean === 'true';
+    if (game === 'poe2' && key === 'multiplierValour' && attrs.number) config.valour = Number(attrs.number);
+    if (game === 'poe2' && key === 'multiplierGlory' && attrs.number) config.glory = Number(attrs.number);
+    if (game === 'poe2' && key === 'multiplierDarkness' && attrs.number) config.darkness = Number(attrs.number);
     if (key === 'multiplierWitheredStackCount' && attrs.number) config.witheredStacks = Number(attrs.number);
-    if (key === 'witheredStacksFromYou' && attrs.number?.trim() && Number.isFinite(Number(attrs.number))) {
+    if (game === 'poe2' && key === 'witheredStacksFromYou' && attrs.number?.trim() && Number.isFinite(Number(attrs.number))) {
       config.witheredStacksFromYou = Math.max(0, Math.min(10, Math.trunc(Number(attrs.number))));
     }
     if (key === 'conditionEnemyFireExposure' && attrs.boolean) config.enemyFireExposure = attrs.boolean === 'true';
     if (key === 'conditionEnemyColdExposure' && attrs.boolean) config.enemyColdExposure = attrs.boolean === 'true';
     if (key === 'conditionEnemyLightningExposure' && attrs.boolean) config.enemyLightningExposure = attrs.boolean === 'true';
     if (key === 'multiplierRage' && attrs.number) config.rage = Number(attrs.number);
-    if (key === 'buffFortification' && attrs.boolean) config.fortified = attrs.boolean === 'true';
-    if (key === 'overrideFortification' && attrs.number) config.fortificationStacks = Number(attrs.number);
-    if (key === 'activeGuardSkill' && attrs.string) {
+    if (game === 'poe1' && key === 'buffFortification' && attrs.boolean) config.fortified = attrs.boolean === 'true';
+    if (game === 'poe1' && key === 'overrideFortification' && attrs.number) config.fortificationStacks = Number(attrs.number);
+    if (game === 'poe1' && key === 'activeGuardSkill' && attrs.string) {
       if (
         attrs.string === 'None' ||
         attrs.string === 'MoltenShell' ||
@@ -3311,13 +3313,13 @@ export function xmlToBuild(xml: string): Build {
         config.activeGuardSkill = attrs.string;
       }
     }
-    if ((key === 'pantheonMajorGod' || key === 'pantheonMajor') && attrs.string) {
+    if (game === 'poe1' && (key === 'pantheonMajorGod' || key === 'pantheonMajor') && attrs.string) {
       const normalized = normalizePantheonMajor(attrs.string);
       if (normalized) {
         config.pantheonMajor = normalized;
       }
     }
-    if ((key === 'pantheonMinorGod' || key === 'pantheonMinor') && attrs.string) {
+    if (game === 'poe1' && (key === 'pantheonMinorGod' || key === 'pantheonMinor') && attrs.string) {
       const normalized = normalizePantheonMinor(attrs.string);
       if (normalized) {
         config.pantheonMinor = normalized;
@@ -3649,7 +3651,7 @@ export function xmlToBuild(xml: string): Build {
     }
   }
 
-  if (config.conditionEnemyAlwaysDecayed === undefined && rawInputs.conditionEnemyHasDecay === true) {
+  if (game === 'poe2' && config.conditionEnemyAlwaysDecayed === undefined && rawInputs.conditionEnemyHasDecay === true) {
     config.conditionEnemyAlwaysDecayed = true;
   }
   if (Object.keys(rawInputs).length > 0) {

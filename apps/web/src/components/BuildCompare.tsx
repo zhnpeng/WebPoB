@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { uiText } from "@webpob/i18n";
-import type { Build, BuildConfig, CalcOutput, Locale, SkillGroup, WeaponSetId } from "@webpob/core";
-import { getGemById } from "@webpob/data";
+import { hasThirdWeaponSetState, type Build, type CalcOutput, type Locale, type WeaponSetId } from "@webpob/core";
+import { formatItemSetTitle, formatSkillGroupLabel, formatSkillSetTitle, formatTreeSpecTitle } from "../utils/buildDisplayLabels";
 import { localizeCleanText, stripPoEMarkup } from "../utils/alliesWorkspace";
 import { localizeSkillPartLabel, resolveEffectiveSkillPart, showGemSkillPart } from "../utils/combatControls";
-import { consumePendingCompareHandoff, subscribeCompareHandoff } from "../utils/compareHandoff";
-import { diffBuildConfigs } from "../utils/compareConfigDiff";
+import { consumePendingCompareHandoff, subscribeCompareHandoff, type CompareHandoffPayload } from "../utils/compareHandoff";
+import { buildSafeReferenceConfigPatch, diffBuildConfigs, isValidConfigForCopy } from "../utils/compareConfigDiff";
 import { useWebPobStore } from "../store/useWebPobStore";
 import {
   listSavedBuilds,
@@ -22,6 +22,7 @@ import {
 import {
   ReferenceComparisonController,
   deriveEffectiveReferenceBuild,
+  referenceActiveSkill,
   type ReferenceEvalOverrides,
   type ReferencePair,
   type ReferenceResult,
@@ -122,13 +123,7 @@ interface ReferenceEntry {
   id: string;
   build: Build;
   overrides: ReferenceEvalOverrides;
-}
-
-function activeSkill(build: Build, group: SkillGroup) {
-  const active = group.gems.map(gem => ({
-    gem, def: getGemById(build.game, gem.gemId, build.tree.treeVersion),
-  })).filter(item => item.def?.category === "active");
-  return active[(group.mainActiveSkillIndex ?? 1) - 1] ?? active[0];
+  importDiagnostics?: CompareHandoffPayload["importDiagnostics"];
 }
 
 export function BuildCompare({ active = true }: { active?: boolean }) {
@@ -166,8 +161,8 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
     controller.current.invalidate();
   }, []);
 
-  const append = (reference: Build): ReferenceEntry => {
-    const added = { id: String(++nextId.current), build: reference, overrides: {} };
+  const append = (reference: Build, importDiagnostics?: ReferenceEntry["importDiagnostics"]): ReferenceEntry => {
+    const added = { id: String(++nextId.current), build: reference, overrides: {}, importDiagnostics };
     setEntries(old => [...old, added]);
     setActiveEntryId(added.id);
     setSubtab("summary");
@@ -179,7 +174,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
       const pending = consumePendingCompareHandoff();
       if (!pending) return;
       invalidate();
-      append(pending.build);
+      append(pending.build, pending.importDiagnostics);
     };
     const unsubscribe = subscribeCompareHandoff(intake);
     intake();
@@ -246,36 +241,36 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
   const configRows = useMemo(() => active && reference
     ? diffBuildConfigs(build.config, reference.config, build.game, locale) : [],
     [active, build.config, build.game, reference, locale]);
-  const differences = useMemo(() => active && effective ? buildDifferences(build, effective) : [],
-    [active, build, effective]);
+  const sameGame = reference?.game === build.game;
+  const structuralReference = sameGame ? effective : result?.reference ?? reference;
+  const differences = useMemo(() => active && structuralReference ? buildDifferences(build, structuralReference) : [],
+    [active, build, structuralReference]);
   const contextDiff = useMemo(() => active && effective && hasComparisonContextDiff(build, effective),
     [active, build, effective]);
   if (!active) return null;
 
   const text = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
   const main = effective?.skills.find(group => group.id === effective.mainSkillGroupId);
-  const skill = main && effective ? activeSkill(effective, main) : undefined;
+  const skill = main && effective ? referenceActiveSkill(effective, main) : undefined;
   const pair = result?.pair;
   const changedCount = configRows.filter(row => row.changed).length;
-  const sameGame = reference?.game === build.game;
+  const validConfig = isValidConfigForCopy(reference?.config);
+  const canNormalize = sameGame && validConfig && isValidConfigForCopy(build.config);
   const copyConfig = () => {
-    if (!reference || !sameGame) return;
-    // updateConfig merges a patch. Clear optional values absent on the reference
-    // in the same undoable operation (including raw inputs and party modifiers).
-    const config = structuredClone(reference.config);
-    for (const key of Object.keys(build.config) as (keyof BuildConfig)[]) {
-      if (!Object.hasOwn(config, key)) Object.assign(config, { [key]: undefined });
-    }
-    useWebPobStore.getState().updateConfig(config);
+    const state = useWebPobStore.getState();
+    if (!result || state.build !== build || result.reference.game !== build.game || currentEpoch.current !== epoch) return;
+    const safe = buildSafeReferenceConfigPatch(build.config, result.reference.config, build.game);
+    if (safe.ok) state.updateConfig(safe.patch);
   };
+  const { skippedPassivesCount = 0, skippedGemsCount = 0 } = entry?.importDiagnostics ?? {};
   const setSelector = (
     id: string, label: string, sets: { title: string }[] | undefined,
-    index: number | undefined, choose: (index: number) => void,
+    formatTitle: typeof formatTreeSpecTitle, index: number | undefined, choose: (index: number) => void,
   ) => sets && sets.length > 1 && (
     <label className="min-w-0">{label}
       <select className="pob-input block w-full mt-1 p-2" data-testid={id}
         value={index ?? 0} onChange={e => choose(Number(e.target.value))}>
-        {sets.map((set, i) => <option key={i} value={i}>#{i + 1} {stripPoEMarkup(set.title)}</option>)}
+        {sets.map((set, i) => <option key={i} value={i}>#{i + 1} {stripPoEMarkup(formatTitle(typeof set?.title === "string" ? set.title : undefined, locale))}</option>)}
       </select>
     </label>
   );
@@ -466,40 +461,52 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
               {text("用当前上下文重新比较", "Compare again with current context", "用目前上下文重新比較")}
             </button>
           </div>
+          {!validConfig && (
+            <p role="alert" className="text-rose-300">{text(
+              "参考构筑的配置缺失或无效，无法复制或重算。",
+              "Reference configuration is missing or invalid. Copying and recalculation are unavailable.",
+              "參考流派的設定缺失或無效，無法複製或重新計算。")}</p>
+          )}
+          {(skippedPassivesCount > 0 || skippedGemsCount > 0) && (
+            <p data-testid="reference-import-incomplete-warning" role="status" className="text-amber-200">{text(
+              `参考导入不完整。未识别的天赋节点数为 ${skippedPassivesCount}，宝石数为 ${skippedGemsCount}。`,
+              `Incomplete reference import. Unrecognized passive nodes: ${skippedPassivesCount}. Unrecognized gems: ${skippedGemsCount}.`,
+              `參考匯入不完整。未識別的天賦節點數為 ${skippedPassivesCount}，寶石數為 ${skippedGemsCount}。`)}</p>
+          )}
           <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {setSelector("reference-tree-spec-select", text("天赋方案", "Tree spec", "天賦方案"),
-              reference.treeSpecs, effective.activeTreeSpecIndex, treeSpecIndex => changeOverrides({ treeSpecIndex }))}
+              reference.treeSpecs, formatTreeSpecTitle, effective.activeTreeSpecIndex, treeSpecIndex => changeOverrides({ treeSpecIndex }))}
             {setSelector("reference-skill-set-select", text("技能方案", "Skill set", "技能方案"),
-              reference.skillSets, effective.activeSkillSetIndex, skillSetIndex =>
-                changeOverrides({ skillSetIndex, mainSkillGroupId: undefined, mainGemSkillPart: undefined }))}
+              reference.skillSets, formatSkillSetTitle, effective.activeSkillSetIndex, skillSetIndex =>
+                changeOverrides({ skillSetIndex, mainSkillGroupId: undefined, mainGemInstanceId: undefined, mainGemSkillPart: undefined }))}
             {setSelector("reference-item-set-select", text("装备方案", "Item set", "裝備方案"),
-              reference.itemSets, effective.activeItemSetIndex, itemSetIndex => changeOverrides({ itemSetIndex }))}
+              reference.itemSets, formatItemSetTitle, effective.activeItemSetIndex, itemSetIndex => changeOverrides({ itemSetIndex }))}
             <label className="min-w-0">{text("武器组", "Weapon set", "武器組")}
               <select data-testid="reference-weapon-set-select" className="pob-input block w-full mt-1 p-2"
                 value={effective.activeWeaponSet}
                 onChange={e => changeOverrides({ activeWeaponSet: Number(e.target.value) as WeaponSetId })}>
-                {["I", "II", "III"].map((roman, i) =>
+                {(effective.game === "poe2" && hasThirdWeaponSetState(effective) ? ["I", "II", "III"] : ["I", "II"]).map((roman, i) =>
                   <option key={roman} value={i + 1}>{text("武器组", "Weapon Set", "武器組")} {roman}</option>)}
               </select>
             </label>
             <label className="min-w-0">{text("主技能", "Main skill", "主技能")}
               <select data-testid="reference-main-skill-select" className="pob-input block w-full mt-1 p-2"
                 value={effective.mainSkillGroupId} disabled={!effective.skills.length}
-                onChange={e => changeOverrides({ mainSkillGroupId: e.target.value, mainGemSkillPart: undefined })}>
+                onChange={e => changeOverrides({ mainSkillGroupId: e.target.value, mainGemInstanceId: undefined, mainGemSkillPart: undefined })}>
                 {!main && <option value={effective.mainSkillGroupId}>—</option>}
                 {effective.skills.map((group, i) => (
                   <option key={group.id} value={group.id}>
-                    #{i + 1} {localizeCleanText(activeSkill(effective, group)?.def?.name, locale) ||
-                      text("技能组", "Skill group", "技能組")}
+                    #{i + 1} {localizeCleanText(referenceActiveSkill(effective, group)?.def.name, locale) ||
+                      stripPoEMarkup(formatSkillGroupLabel(typeof group.label === "string" ? group.label : undefined, i + 1, locale))}
                   </option>
                 ))}
               </select>
             </label>
-            {skill?.def && showGemSkillPart(skill.def) && (
+            {skill && !skill.supportInstanceId && showGemSkillPart(skill.def) && (
               <label className="min-w-0">{text("技能部分", "Skill part", "技能部分")}
                 <select data-testid="reference-skill-part-select" className="pob-input block w-full mt-1 p-2"
-                  value={resolveEffectiveSkillPart(skill.gem, main)}
-                  onChange={e => changeOverrides({ mainGemSkillPart: Number(e.target.value) })}>
+                  value={resolveEffectiveSkillPart(skill.inst, main)}
+                  onChange={e => changeOverrides({ mainSkillGroupId: main?.id, mainGemInstanceId: skill.inst.instanceId, mainGemSkillPart: Number(e.target.value) })}>
                   {skill.def.parts?.map(part => <option key={part.index} value={part.index}>
                     {stripPoEMarkup(localizeSkillPartLabel(skill.def!, part, locale))}
                   </option>)}
@@ -508,8 +515,8 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
             )}
           </div>
           <label className="flex gap-2 items-center">
-            <input type="checkbox" data-testid="reference-normalize-config" disabled={!sameGame}
-              checked={Boolean(entry.overrides.normalizeConfigToCurrent)}
+            <input type="checkbox" data-testid="reference-normalize-config" disabled={!canNormalize}
+              checked={canNormalize && Boolean(entry.overrides.normalizeConfigToCurrent)}
               onChange={e => changeOverrides({ normalizeConfigToCurrent: e.target.checked })} />
             {text("统一按我的配置靶场重算对方（剔除配置水分）", "Recalculate reference with my Config (strip config inflation)", "統一按我的設定靶場重算對方（剔除設定水分）")}
           </label>
@@ -557,7 +564,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
                   {text("仅显示差异项", "Differences only", "僅顯示差異項")}
                 </label>
                 <button type="button" className="experience-button" data-testid="compare-copy-reference-config"
-                  disabled={!sameGame} onClick={copyConfig}>
+                  disabled={!sameGame || !validConfig || !result} onClick={copyConfig}>
                   {text("同步对方配置到当前构筑", "Copy Config from Reference", "同步對方設定到目前流派")}
                 </button>
               </div>
@@ -582,7 +589,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
                         <td className="p-2">{row.referenceText}</td>
                       </tr>
                     ))}
-                    {differencesOnly && !changedCount && (
+                    {validConfig && differencesOnly && !changedCount && (
                       <tr><td colSpan={3} className="py-3">{text("没有配置差异", "No config differences", "沒有設定差異")}</td></tr>
                     )}
                   </tbody>

@@ -1,6 +1,7 @@
-import type { BuildConfig, GameId, Locale } from "@webpob/core";
+import type { BuildConfig, GameId, Locale, Mod, ModTag } from "@webpob/core";
+import { createDefaultConfig } from "@webpob/data";
 import { localizeStatLine, uiText } from "@webpob/i18n";
-import { stripPoEMarkup } from "./alliesWorkspace";
+import { formatPartyModSummary, stripPoEMarkup } from "./alliesWorkspace";
 import { semanticJson } from "./buildExperience";
 import { configOptions } from "./configRelevance";
 
@@ -79,6 +80,8 @@ const fields: Record<Field, Descriptor> = {
 };
 
 const rawAliases = new Map<string, Field>([
+  ["multiplierValour", "valour"], ["multiplierGlory", "glory"], ["multiplierDarkness", "darkness"],
+  ["buffFortification", "fortified"], ["overrideFortification", "fortificationStacks"],
   ["conditionShockEffect", "shockValue"], ["conditionEnemyFireExposure", "enemyFireExposure"],
   ["conditionEnemyColdExposure", "enemyColdExposure"], ["conditionEnemyLightningExposure", "enemyLightningExposure"],
   ["pantheonMajorGod", "pantheonMajor"], ["pantheonMinorGod", "pantheonMinor"],
@@ -111,6 +114,8 @@ const rawLabels = new Map<string, [string, string, string]>([
   ["windDancerStacks", ["风舞者层数", "Wind Dancer stacks", "風魔舞者層數"]],
   ["BrandsAttachedToEnemy", ["附着于敌人的烙印数", "Attached brands", "附著於敵人的烙印數"]],
   ["skill_number", ["技能序号", "Skill number", "技能序號"]],
+  ["spectreIds", ["灵体标识", "Spectre IDs", "幽魂識別碼"]],
+  ["beastCompanionIds", ["野兽伙伴标识", "Beast companion IDs", "野獸夥伴識別碼"]],
   ["misc_buffMode", ["增益模式", "Buff mode", "增益模式"]],
   ["prideEffect", ["骄傲效果", "Pride effect", "驕傲效果"]],
   ["MomentumStacks", ["动量层数", "Momentum stacks", "動量層數"]],
@@ -126,40 +131,176 @@ const rawLabels = new Map<string, [string, string, string]>([
   ["__enemyIsUber", ["超级终局首领", "Uber boss", "超級終局首領"]],
 ]);
 
+const required = createDefaultConfig();
+const numericOptions = new Set<Field>([
+  "witheredStacks", "witheredStacksFromYou", "rage", "fortificationStacks", "valour", "glory", "darkness",
+  "guardAmount", "reservedNightguard", "decayInflictedPerSecond", "adhesiveGrenadesStationary", "configBossFaceBroken",
+]);
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function scalar(value: unknown): value is string | number | boolean {
+  return typeof value === "string" || typeof value === "boolean" || Number.isFinite(value);
+}
+
+function eligible(key: string, game: GameId) {
+  const canonical = rawAliases.get(key) ?? key;
+  const only = Object.hasOwn(fields, canonical) ? fields[canonical as Field][4] : undefined;
+  if (only) return only === game;
+  if (/^(?:__)?quest|^override(?:Power|Frenzy|Endurance)Charges$/.test(key)) return game === "poe2";
+  if (key === "bandit") return game === "poe1";
+  return true;
+}
+
+function safeRawInputs(raw: unknown, game: GameId) {
+  if (!record(raw)) return undefined;
+  return Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, string | boolean | number] => {
+    const [key, value] = entry;
+    return !!key.trim() && !["__proto__", "constructor", "prototype"].includes(key) &&
+      eligible(key, game) && scalar(value);
+  }));
+}
+
+const tagRequirements: Record<ModTag["type"], string[]> = {
+  Condition: ["var"], Multiplier: ["var"], PerStat: ["stat", "div"], SkillType: ["skillType"],
+  SocketedIn: [], DistanceRamp: ["ramp"], MultiplierThreshold: ["var", "threshold"],
+  StatThreshold: ["stat", "threshold"], Limit: [], PercentStat: ["stat"], SkillName: [],
+  SkillId: ["skillId"], SkillPart: [], SlotName: [], SlotNumber: ["num"], InSlot: [],
+  ActorCondition: [], ItemCondition: ["itemSlot"], ModFlagOr: ["modFlags"],
+  KeywordFlagAnd: ["keywordFlags"], BaseFlag: ["baseFlag"], MonsterTag: [],
+};
+function validTag(tag: unknown): boolean {
+  if (!record(tag) || typeof tag.type !== "string" || !Object.hasOwn(tagRequirements, tag.type)) return false;
+  if (!tagRequirements[tag.type as ModTag["type"]].every(key => Object.hasOwn(tag, key))) return false;
+  return Object.entries(tag).every(([key, value]) => {
+    if (key === "ramp") return Array.isArray(value) && value.length > 0 &&
+      value.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite));
+    if (key.endsWith("List")) return Array.isArray(value) &&
+      value.every(item => typeof item === "string" || (key === "skillPartList" && Number.isFinite(item)));
+    if (key === "skillPart") return typeof value === "string" || Number.isFinite(value);
+    if (["threshold", "div", "limit", "base", "percent", "num", "modFlags", "keywordFlags"].includes(key))
+      return Number.isFinite(value);
+    if (["neg", "noFloor", "limitTotal", "limitNegTotal", "upper", "floor", "summonSkill", "includeTransfigured",
+      "bothSlots", "allSlots", "excludeSelf", "corruptedCond", "shaperCond", "elderCond"].includes(key))
+      return typeof value === "boolean";
+    return typeof value === "string";
+  });
+}
+
+function validPartyMod(mod: unknown): mod is Mod {
+  if (!record(mod) || typeof mod.name !== "string" || !mod.name.trim() || typeof mod.source !== "string" ||
+      typeof mod.type !== "string" || !["BASE", "INC", "MORE", "OVERRIDE", "FLAG", "LIST", "MAX"].includes(mod.type) ||
+      !scalar(mod.value) || !Number.isFinite(mod.flags) || !Number.isFinite(mod.keywordFlags)) return false;
+  const { target, condition, tags } = mod;
+  return (target === undefined || (typeof target === "string" && ["skill", "player", "enemy", "minion"].includes(target))) &&
+    (condition === undefined || (record(condition) && typeof condition.type === "string" &&
+      ["Condition", "Multiplier", "StatThreshold"].includes(condition.type) && typeof condition.var === "string" &&
+      (condition.neg === undefined || typeof condition.neg === "boolean") &&
+      (condition.threshold === undefined || Number.isFinite(condition.threshold)))) &&
+    (tags === undefined || (Array.isArray(tags) && tags.every(validTag))) &&
+    (mod.omniDiv === undefined || mod.omniDiv === 2 || mod.omniDiv === 3) &&
+    (mod.omniGroupId === undefined || Number.isFinite(mod.omniGroupId)) &&
+    (mod.sourceNodeId === undefined || Number.isFinite(mod.sourceNodeId));
+}
+
+function option(key: string, value: unknown) {
+  if (Object.hasOwn(configOptions, key))
+    return configOptions[key as keyof typeof configOptions].find(([id]) => id === value);
+}
+
+export function isValidConfigForCopy(config: unknown): config is BuildConfig {
+  if (!record(config)) return false;
+  return (Object.keys(fields) as Field[]).every(key => {
+    const value = Object.hasOwn(config, key) ? config[key] : undefined;
+    if (value === undefined) return !Object.hasOwn(required, key);
+    if (key === "importedPartyMods") return Array.isArray(value);
+    if (key === "customMods") return typeof value === "string";
+    if (Object.hasOwn(configOptions, key)) return !!option(key, value);
+    return numericOptions.has(key) || typeof required[key] === "number"
+      ? Number.isFinite(value) : typeof value === "boolean";
+  }) && (config.rawInputs === undefined || record(config.rawInputs));
+}
+
+export function buildSafeReferenceConfigPatch(
+  currentConfig: BuildConfig, referenceConfig: unknown, game: GameId,
+): { ok: true; patch: BuildConfig } | { ok: false; reason: "invalid_config" } {
+  if (!isValidConfigForCopy(referenceConfig)) return { ok: false, reason: "invalid_config" };
+  // updateConfig merges this patch. Clear missing eligible settings in that same edit.
+  const patch = createDefaultConfig();
+  for (const key of Object.keys(fields) as Field[]) {
+    if (!eligible(key, game) || key === "importedPartyMods") continue;
+    if (Object.hasOwn(referenceConfig, key) || Object.hasOwn(currentConfig, key))
+      Object.assign(patch, { [key]: referenceConfig[key] });
+  }
+  if (currentConfig.rawInputs || referenceConfig.rawInputs)
+    patch.rawInputs = safeRawInputs(referenceConfig.rawInputs, game);
+  if (currentConfig.importedPartyMods || referenceConfig.importedPartyMods)
+    patch.importedPartyMods = structuredClone(safePartyMods(referenceConfig.importedPartyMods, game));
+  return { ok: true, patch };
+}
+
+function safePartyMods(value: unknown, game: GameId): Mod[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter(validPartyMod).filter(mod => eligible(mod.name, game) &&
+    (!mod.condition || eligible(mod.condition.var, game)) &&
+    !mod.tags?.some(tag => "var" in tag && tag.var && !eligible(tag.var, game)));
+}
+
+function partyText(mod: Mod, game: GameId, locale: Locale) {
+  const targets = {
+    player: uiText(locale, "玩家", "Player", "玩家"), enemy: uiText(locale, "敌人", "Enemy", "敵人"),
+    minion: uiText(locale, "召唤生物", "Minion", "召喚物"), skill: uiText(locale, "技能", "Skill", "技能"),
+  };
+  const { name, type, value, source, target, flags, keywordFlags, ...qualifiers } = mod;
+  const summary = name === "Mana" && type === "BASE"
+    ? uiText(locale, "最大魔力", "Maximum Mana", "最大魔力") + " " + value
+    : formatPartyModSummary(mod, locale, game);
+  const details = { ...(flags && { flags }), ...(keywordFlags && { keywordFlags }), ...qualifiers };
+  const sourceLabel = uiText(locale, "来源", "Source", "來源");
+  const rawLabel = uiText(locale, "原始值", "Raw value", "原始值");
+  const raw = [name, type, JSON.stringify(value), Object.keys(details).length && semanticJson(details)]
+    .filter(Boolean).join(" ");
+  return [stripPoEMarkup(summary), target && targets[target], sourceLabel + " · " + stripPoEMarkup(source),
+    rawLabel + " · " + stripPoEMarkup(raw)].filter(Boolean).join(" · ");
+}
+
 type Value = BuildConfig[Field];
 function formatValue(key: string, value: Value, game: GameId, locale: Locale): string {
   if (value == null || value === "") return "—";
   if (typeof value === "boolean")
     return value ? uiText(locale, "开启", "On", "開啟") : uiText(locale, "关闭", "Off", "關閉");
-  if (typeof value === "number") return String(value) + (/Resist$|^shockValue$/.test(key) ? "%" : "");
-  if (Array.isArray(value))
-    return value.map(mod => formatValue("", mod.value, game, locale)).join(", ") || "—";
-  if (Object.hasOwn(configOptions, key)) {
-    const choice = configOptions[key as keyof typeof configOptions].find(([id]) => id === value);
-    if (choice) return uiText(locale, choice[1], choice[2], choice[3]);
-  }
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) + (/Resist$|^shockValue$/.test(key) ? "%" : "") : "—";
+  if (Array.isArray(value)) return key === "importedPartyMods" && value.map(mod => partyText(mod, game, locale)).join("\n") || "—";
+  if (typeof value !== "string") return "—";
+  const choice = option(key, value);
+  if (choice) return uiText(locale, choice[1], choice[2], choice[3]);
+  if (key === "misc_buffMode" && value === "Full Power") return uiText(locale, "全力", "Full Power", "全力");
   const clean = stripPoEMarkup(value);
-  if (key === "customMods")
-    return clean.split("\n").map(line => stripPoEMarkup(localizeStatLine(line, locale, game))).join("\n");
-  if (locale !== "en" && /^[A-Za-z_]+$/.test(clean))
-    return uiText(locale, "已指定", "Specified", "已指定");
-  return clean;
+  if (key === "customMods") {
+    const source = uiText(locale, "自定义原文", "Custom text", "自訂原文") + " · " + clean;
+    const translated = clean.split("\n").map(line => stripPoEMarkup(localizeStatLine(line, locale, game))).join("\n");
+    return translated === clean ? source : translated + "\n" + source;
+  }
+  return uiText(locale, "原始值", "Raw value", "原始值") + " · " + clean;
 }
 
 const bossRank = { None: 0, Guardian: 1, Pinnacle: 2 };
 function aggressive(key: string, category: ConfigDiffRow["category"], a: Value, b: Value) {
-  if (key === "enemyIsBoss")
+  if (key === "enemyIsBoss" && typeof a === "string" && typeof b === "string")
     return bossRank[b as BuildConfig["enemyIsBoss"]] < bossRank[a as BuildConfig["enemyIsBoss"]];
   if (key === "customMods") return typeof b === "string" && Boolean(b.trim());
   if (typeof b === "boolean") return b && !a && (category !== "custom" || key.startsWith("condition") || key.startsWith("buff"));
   if (typeof b !== "number") return false;
   if (category === "enemy") return typeof a === "number" && b < a;
-  return category !== "custom" && key !== "reservedNightguard" && b > Number(a ?? 0);
+  return category !== "custom" && key !== "reservedNightguard" && b > (typeof a === "number" ? a : 0);
 }
 
 export function diffBuildConfigs(
-  currentConfig: BuildConfig, referenceConfig: BuildConfig, game: GameId, locale: Locale,
+  currentConfig: BuildConfig, referenceConfig: unknown, game: GameId, locale: Locale,
 ): ConfigDiffRow[] {
+  if (!record(referenceConfig)) return [];
   const rows: ConfigDiffRow[] = [];
   const add = (id: string, key: string, category: ConfigDiffRow["category"], label: string, a: Value, b: Value) => {
     const changed = semanticJson(a) !== semanticJson(b);
@@ -171,13 +312,16 @@ export function diffBuildConfigs(
     });
   };
   for (const key of Object.keys(fields) as Field[]) {
-    const [category, cn, en, tw, only] = fields[key];
-    if (!only || game === only)
-      add(key, key, category, uiText(locale, cn, en, tw), currentConfig[key], referenceConfig[key]);
+    const [category, cn, en, tw] = fields[key];
+    if (!eligible(key, game)) continue;
+    const label = uiText(locale, cn, en, tw);
+    if (key === "importedPartyMods")
+      add(key, key, category, label, safePartyMods(currentConfig[key], game), safePartyMods(referenceConfig[key], game));
+    else add(key, key, category, label, currentConfig[key], referenceConfig[key] as Value);
   }
 
-  const current = currentConfig.rawInputs ?? {};
-  const reference = referenceConfig.rawInputs ?? {};
+  const current = safeRawInputs(currentConfig.rawInputs, game) ?? {};
+  const reference = safeRawInputs(referenceConfig.rawInputs, game) ?? {};
   const keys = new Set([...Object.keys(current), ...Object.keys(reference)]);
   let unknown = 0;
   for (const key of [...keys].sort()) {
@@ -186,7 +330,6 @@ export function diffBuildConfigs(
     if (a === b) continue;
     const canonical = rawAliases.get(key) ?? key;
     const field = Object.hasOwn(fields, canonical) ? fields[canonical as Field] : undefined;
-    if (field?.[4] && field[4] !== game) continue;
     const known = rawLabels.get(key);
     const title = field ? uiText(locale, field[1], field[2], field[3])
       : known ? uiText(locale, ...known)

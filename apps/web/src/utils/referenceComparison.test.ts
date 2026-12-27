@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import { encodeBuildToPobCode } from "@webpob/codec";
 import { createStore } from "zustand/vanilla";
-import { getSampleBuild, registerTreeData, getTreeForGame } from "@webpob/data";
+import { getSampleBuild, registerTreeData, getTreeForGame, getGemsForGame, setRegisteredGems } from "@webpob/data";
 import type { Build } from "@webpob/core";
 import { createEmptyCalcOutput } from "./emptyCalcOutput";
 import {
   ReferenceComparisonController,
   bindReferenceInvalidation,
   deriveEffectiveReferenceBuild,
+  defaultReferenceServices,
+  referenceActiveSkill,
   type ReferenceServices,
 } from "./referenceComparison";
 import {
@@ -231,7 +234,7 @@ describe("reference comparison service lifecycle", () => {
     });
     expect(explicit).toMatchObject({
       activeTreeSpecIndex: 1, activeItemSetIndex: 0, activeSkillSetIndex: 0,
-      activeWeaponSet: 3, mainSkillGroupId: ref.skills[0]!.id,
+      activeWeaponSet: 1, mainSkillGroupId: ref.skills[0]!.id,
     });
     expect(explicit.skills[0]!.gems[0]!.skillPart).toBe(2);
     expect(explicit.skills[0]!.gems[1]!.skillPart).toBeUndefined();
@@ -358,5 +361,108 @@ describe("current-schema comparison and display", () => {
     expect(deltaPercent(0, 0)).toBeNull();
     expect(deltaPercent(Infinity, 1)).toBeNull();
     expect(deltaPercent(50, 100)).toBe(-50);
+  });
+});
+
+describe("reference input routing", () => {
+  it("never sends local fragments or malformed local links to the proxy", async () => {
+    const { build, controller, api } = setup();
+    const code = encodeBuildToPobCode(build);
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    try {
+      for (const prefix of ["https://example.test/#pob=", "http://example.test/?lang=zh-CN#pob=", "#pob=", "pob="]) {
+        const input = prefix + encodeURIComponent(code);
+        await controller.resolve(input, build, "en", "/api/proxy");
+        expect(api.import).toHaveBeenLastCalledWith(code);
+        expect(await defaultReferenceServices.remote(input, "/api/proxy", () => true)).toBe(code);
+        for (const invalid of ["", "bad", "%", "https://pobb.in/example"]) {
+          await expect(controller.resolve(prefix + invalid, build, "en", "")).rejects.toThrow();
+          await expect(defaultReferenceServices.remote(prefix + invalid, "", () => true)).rejects.toThrow();
+        }
+      }
+      await expect(controller.resolve("https://pobb.in/example#pob", build, "en", "")).rejects.toThrow();
+      expect(api.remote).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["https://pobb.in/example", "https://poe.ninja/poe1/pob/example",
+    "https://www.wegame.com.cn/helper/poe2/#/share/Example123", "https://maxroll.gg/poe2/planner/abcd"])(
+    "keeps remote routing for %s", async url => {
+      const { build, controller, api } = setup();
+      await controller.resolve(url, build, "en", "");
+      expect(api.remote).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(api.remote).mock.calls[0]![0]).toBe(url);
+    });
+});
+
+describe.each(["poe1", "poe2"] as const)("reference evaluation for %s", game => {
+  it("targets one enabled active instance, ignoring supports, disabled gems and stale selections", () => {
+    const build = structuredClone(getSampleBuild(game));
+    const group = build.skills[0]!;
+    const [first, support] = group.gems;
+    group.gems = [{ ...first!, instanceId: "disabled", enabled: false }, support!, first!,
+      { ...first!, instanceId: "second", skillPart: 1 }];
+    group.mainActiveSkillIndex = 2;
+    expect(referenceActiveSkill(build, group)?.inst.instanceId).toBe("second");
+    const overrides = { mainSkillGroupId: group.id, mainGemSkillPart: 2 };
+    const evaluate = (mainGemInstanceId?: string) =>
+      deriveEffectiveReferenceBuild(build, build, { ...overrides, mainGemInstanceId }).skills[0]!.gems;
+    expect(evaluate().map(gem => gem.skillPart)).toEqual([undefined, undefined, undefined, 2]);
+    expect(evaluate()[3]!.statSetIndex).toBe(game === "poe2" ? 2 : undefined);
+    expect(evaluate(first!.instanceId).map(gem => gem.skillPart)).toEqual([undefined, undefined, 2, 1]);
+    for (const id of ["disabled", "removed", support!.instanceId]) expect(evaluate(id)).toEqual(group.gems);
+    const other = { ...group, id: "other" };
+    build.skillSets = [{ id: "B", title: "B", mainSkillGroupId: other.id, skills: [other] }];
+    const switched = deriveEffectiveReferenceBuild(build, build, { ...overrides, skillSetIndex: 0 });
+    expect(switched.mainSkillGroupId).toBe(other.id);
+    expect(switched.skills[0]).toEqual(other);
+  });
+
+  it("rejects unsupported parts when the gem has part metadata", () => {
+    const build = structuredClone(getSampleBuild(game));
+    const gem = build.skills[0]!.gems[0]!;
+    const catalog = getGemsForGame(game);
+    try {
+      setRegisteredGems(game, catalog.map(def => def.id === gem.gemId
+        ? { ...def, parts: [{ index: 1, name: "First" }, { index: 2, name: "Second" }] } : def));
+      const evaluate = (mainGemSkillPart: number) => deriveEffectiveReferenceBuild(build, build,
+        { mainGemSkillPart }).skills[0]!.gems[0]!.skillPart;
+      expect(evaluate(2)).toBe(2);
+      for (const part of [0, 1.5, 3, Infinity]) expect(evaluate(part)).toBe(gem.skillPart);
+    } finally {
+      setRegisteredGems(game, catalog);
+    }
+  });
+
+  it("checks weapon availability after switching specs and synchronizes bloodlines", () => {
+    const build = structuredClone(getSampleBuild(game));
+    const third = { activeWeaponSet: 3 as const };
+    expect(deriveEffectiveReferenceBuild(build, build, third).activeWeaponSet).toBe(1);
+    build.secondaryAscendancyId = "bloodline_aul";
+    build.treeSpecs = [{ ...build.tree, weaponSet3NodeIds: [1], secondaryAscendancyId: "bloodline_other" },
+      { ...build.tree, secondaryAscendancyId: undefined }];
+    const a = deriveEffectiveReferenceBuild(build, build, { ...third, treeSpecIndex: 0 });
+    const b = deriveEffectiveReferenceBuild(build, build, { ...third, treeSpecIndex: 1 });
+    expect(a.activeWeaponSet).toBe(game === "poe2" ? 3 : 1);
+    expect(b.activeWeaponSet).toBe(1);
+    if (game === "poe1") {
+      expect(a.secondaryAscendancyId).toBe("bloodline_other");
+      expect(b.secondaryAscendancyId).toBeUndefined();
+    }
+  });
+
+  it("suspends normalization on game changes or malformed configuration", () => {
+    const build = getSampleBuild(game);
+    const overrides = { normalizeConfigToCurrent: true };
+    const other = getSampleBuild(game === "poe1" ? "poe2" : "poe1");
+    const ref = structuredClone(build);
+    ref.config.enemyLevel = 21;
+    expect(deriveEffectiveReferenceBuild(ref, other, overrides).config).toEqual(ref.config);
+    expect(deriveEffectiveReferenceBuild(ref, build, overrides).config).toEqual(build.config);
+    expect(deriveEffectiveReferenceBuild(ref, { ...build, config: {} as Build["config"] }, overrides).config).toEqual(ref.config);
   });
 });

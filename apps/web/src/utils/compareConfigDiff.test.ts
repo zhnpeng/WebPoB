@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultConfig } from "@webpob/data";
-import { diffBuildConfigs } from "./compareConfigDiff";
+import { buildSafeReferenceConfigPatch, diffBuildConfigs } from "./compareConfigDiff";
 
 describe("reference combat configuration audit", () => {
   it("orders warnings above ordinary differences and compares in the reference direction", () => {
@@ -43,5 +43,60 @@ describe("reference combat configuration audit", () => {
       expect(rows.find(row => row.id === "stance")?.referenceText)
         .toBe(locale === "en" ? "Blood" : locale === "zh-CN" ? "鲜血" : "鮮血");
     }
+  });
+});
+
+describe("safe reference configuration", () => {
+  const base = createDefaultConfig();
+  const party = { name: "Life", type: "BASE" as const, value: 40, flags: 0, keywordFlags: 0,
+    source: "Party (Aura): Test", target: "player" as const };
+  it("rejects missing core fields, non-finite numbers and invalid scalar types", () => {
+    const malformed = [undefined, null, 3, [], {}, ...Object.keys(base).map(key => ({ ...base, [key]: undefined })),
+      ...[{ enemyLevel: NaN }, { enemyIsBoss: "Unknown" }, { rage: Infinity }, { guardAmount: "4" },
+        { enemyShocked: 1 }, { conditionLowLife: "false" }, { customMods: {} }, { pantheonMajor: "Oak" },
+        { stance: "none" }, { importedPartyMods: {} }, { rawInputs: [] }].map(value => ({ ...base, ...value }))];
+    for (const reference of malformed) {
+      expect(buildSafeReferenceConfigPatch(base, reference, "poe1")).toEqual({ ok: false, reason: "invalid_config" });
+      expect(() => diffBuildConfigs(base, reference, "poe1", "zh-TW")).not.toThrow();
+    }
+  });
+
+  it.each(["poe1", "poe2"] as const)("uses the same game filter for preview and copy in %s", game => {
+    const current = { ...base, rage: 7, guardAmount: 5, fortified: true };
+    const reference = { ...base, guardAmount: 4321, fortified: false, unknown: true,
+      rawInputs: { multiplierValour: 10, buffFortification: true, conditionMoving: true, bad: NaN, nested: {} },
+      importedPartyMods: [party, null, { ...party, value: Infinity }, { ...party, target: "bad" },
+        { ...party, tags: [{ type: "Multiplier" }] }] };
+    const result = buildSafeReferenceConfigPatch(current, reference, game);
+    if (!result.ok) throw new Error("Expected a valid patch");
+    const { patch } = result;
+    expect(Object.hasOwn(patch, "rage")).toBe(true);
+    expect(patch.rage).toBeUndefined();
+    expect(patch).not.toHaveProperty("unknown");
+    expect(patch).not.toHaveProperty(game === "poe1" ? "guardAmount" : "fortified");
+    expect(patch.rawInputs).toEqual(game === "poe1" ? { buffFortification: true, conditionMoving: true }
+      : { multiplierValour: 10, conditionMoving: true });
+    expect(patch.importedPartyMods).toEqual([party]);
+    expect(patch.importedPartyMods![0]).not.toBe(party);
+    const changes = diffBuildConfigs(current, reference, game, "en").filter(row => row.changed).map(row => row.id);
+    expect(changes).not.toContain(game === "poe1" ? "guardAmount" : "fortified");
+    expect(changes).not.toContain(game === "poe1" ? "rawInputs.multiplierValour" : "rawInputs.buffFortification");
+  });
+
+  it.each(["en", "zh-CN", "zh-TW"] as const)("shows distinct party effects and source values in %s", locale => {
+    const current = { ...base, importedPartyMods: [party], customMods: "One line",
+      rawInputs: { misc_buffMode: "Full Power", spectreIds: "Metadata/Monsters/A", unknown: "First" } };
+    const reference = { ...base, customMods: "Another line", importedPartyMods: [{ ...party, name: "Mana",
+      condition: { type: "Condition", var: "Moving" }, tags: [{ type: "SkillId", skillId: "Arc" }] }],
+      rawInputs: { misc_buffMode: "Other Mode", spectreIds: "Metadata/Monsters/B", unknown: "Second" } };
+    const changed = diffBuildConfigs(current, reference, "poe1", locale).filter(row => row.changed);
+    expect(changed).toHaveLength(5);
+    for (const row of changed) expect(row.currentText).not.toBe(row.referenceText);
+    const read = (id: string) => changed.find(row => row.id === id)!.referenceText;
+    for (const detail of ["Mana", "BASE", "40", "Party (Aura): Test", "Moving", "Arc"])
+      expect(read("importedPartyMods")).toContain(detail);
+    expect(read("customMods")).toMatch(/(Custom text|自定义原文|自訂原文).*Another line/);
+    expect(read("rawInputs.spectreIds")).toMatch(/(Raw value|原始值).*Metadata\/Monsters\/B/);
+    expect(read("rawInputs.unknown")).toContain("Second");
   });
 });

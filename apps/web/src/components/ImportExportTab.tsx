@@ -35,6 +35,7 @@ import {
 import type { Build, SkippedGemDiagnostic } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { normalizeReferenceInput } from '../utils/referenceComparison';
 import { handoffBuildToCompare } from '../utils/compareHandoff';
 import { importBuildInWorker, importMaxrollPoe2PlannerInWorker, importWeGameBuildInWorker } from '../workers/importPobWorkerClient';
 import { formatRemoteImportError } from '../utils/importErrors';
@@ -127,6 +128,8 @@ export function ImportExportTab() {
   const [charMsg, setCharMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [charSkippedGems, setCharSkippedGems] = useState<SkippedGemDiagnostic[]>([]);
   const [charLoading, setCharLoading] = useState(false);
+  const [plannerLoading, setPlannerLoading] = useState(false);
+  const importBusy = loading || charLoading || loadingPresetId !== null || plannerLoading;
   const isPoe2 = build.game === 'poe2';
   const poe2Guidance = getPoe2InternationalImportGuidance(locale);
 
@@ -177,7 +180,24 @@ export function ImportExportTab() {
     [presetFilter],
   );
 
+  const invalidatePendingImport = () => {
+    importOpController.invalidateIfActive(activeImportOpRef.current);
+    activeImportOpRef.current = null;
+    setLoading(false);
+  };
+
+  const handleLoadSample = async (game: Build['game']) => {
+    invalidatePendingImport();
+    setLoadingPresetId(`sample-${game}`);
+    try {
+      await loadSampleBuild(game);
+    } finally {
+      if (mountedRef.current) setLoadingPresetId(null);
+    }
+  };
+
   const handleLoadPreset = async (preset: CuratedPresetMeta) => {
+    invalidatePendingImport();
     const xml = PRESET_XML[preset.id];
     if (!xml) return;
     setLoadingPresetId(preset.id);
@@ -263,7 +283,13 @@ export function ImportExportTab() {
   };
 
   const handlePoe2BuildPlannerImport = async (imported: Build): Promise<boolean> => {
-    return replaceBuild(imported, { autoPickBestSkill: true });
+    invalidatePendingImport();
+    setPlannerLoading(true);
+    try {
+      return await replaceBuild(imported, { autoPickBestSkill: true });
+    } finally {
+      if (mountedRef.current) setPlannerLoading(false);
+    }
   };
 
   const decodeImportInputToBuild = async (raw: string, guard: ImportOpGuard, comparison: boolean) => {
@@ -295,7 +321,14 @@ export function ImportExportTab() {
       return { kind: 'planner' as const, ...result };
     }
     if (isWeGamePoe2ShareUrl(raw)) {
-      if (comparison) return { kind: 'worker' as const, ...await importWeGameBuildInWorker(raw, effectiveProxy) };
+      if (comparison) {
+        // The isolated worker returns only Build. Its codec records skippedGems.length
+        // in this generated line. Read it only for freshly decoded WeGame shares.
+        const result: { build: Build; skippedGems?: SkippedGemDiagnostic[] } =
+          await importWeGameBuildInWorker(raw, effectiveProxy);
+        const skippedGemsCount = result.skippedGems?.length ?? Number(result.build.notes?.match(/^Skipped unrecognized gems \((\d+)\):/m)?.[1] ?? 0);
+        return { kind: 'wegameReference' as const, build: result.build, skippedGemsCount };
+      }
       await Promise.all([
         ensureOfficialDataLoaded('poe2', 'latest', { forUrlImport: true }),
         ensureBuildCodecDataLoaded('poe2'),
@@ -344,7 +377,7 @@ export function ImportExportTab() {
   const handleImportAsComparison = () => handleImport(importInput, undefined, true);
 
   const handleImport = async (overrideRaw?: string, inheritedOp?: ImportOpGuard, comparison = false) => {
-    const raw = normalizeBuildImportInput(overrideRaw ?? importInput);
+    const raw = normalizeReferenceInput(overrideRaw ?? importInput);
     if (!raw) {
       setInputInvalid(true);
       setMessage({ ok: false, text: t(locale, 'import.pasteCodePlaceholder') });
@@ -371,9 +404,20 @@ export function ImportExportTab() {
       if (!decoded || isCancelled()) return;
       const { build: imported } = decoded;
       if (comparison) {
+        const skippedPassivesCount = decoded.kind === 'planner' ? decoded.diagnostics.skippedPassives.length : 0;
+        const skippedGemsCount = decoded.kind === 'planner' ? decoded.diagnostics.skippedGems.length
+          : decoded.kind === 'wegameReference' ? decoded.skippedGemsCount : 0;
+        const diagnostics = skippedPassivesCount || skippedGemsCount ? { skippedPassivesCount, skippedGemsCount } : undefined;
+        const stillCurrent = () => {
+          const state = useWebPobStore.getState();
+          return !isCancelled() && state.buildSessionEpoch === guard.expectedSessionEpoch &&
+            state.getBuildMutationSeq() === guard.expectedMutationSeq;
+        };
+        if (!stillCurrent()) return;
+        handoffBuildToCompare(imported, imported.name, diagnostics);
+        if (!stillCurrent()) return;
         setInputInvalid(false);
         setImportInput('');
-        handoffBuildToCompare(imported, imported.name);
         useWebPobStore.getState().setActiveTab('compare');
         return;
       }
@@ -504,6 +548,7 @@ export function ImportExportTab() {
   };
 
   const handleCharacterFetch = async () => {
+    invalidatePendingImport();
     setCharLoading(true);
     setCharMsg(null);
     setCharSkippedGems([]);
@@ -539,6 +584,7 @@ export function ImportExportTab() {
   };
 
   const handleCharacterJsonImport = async () => {
+    invalidatePendingImport();
     setCharMsg(null);
     setCharSkippedGems([]);
     setCharLoading(true);
@@ -637,7 +683,7 @@ export function ImportExportTab() {
           aria-invalid={inputInvalid ? true : undefined}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           spellCheck={false}
-          disabled={loading}
+          disabled={importBusy}
           value={importInput}
           onChange={(e) => { setImportInput(e.target.value); setInputInvalid(false); setMessage(null); }}
           onKeyDown={(e) => {
@@ -661,7 +707,7 @@ export function ImportExportTab() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={loading || !importInput.trim()}
+            disabled={importBusy || !importInput.trim()}
             onClick={() => void handleImport()}
             className="pob-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs cursor-pointer"
           >
@@ -671,7 +717,7 @@ export function ImportExportTab() {
           <button
             type="button"
             data-testid="import-paste-clipboard-btn"
-            disabled={loading}
+            disabled={importBusy}
             onClick={() => void handlePasteImport()}
             className="experience-button font-semibold"
           >
@@ -681,7 +727,7 @@ export function ImportExportTab() {
           <button
             type="button"
             data-testid="import-as-compare-btn"
-            disabled={loading || !importInput.trim()}
+            disabled={importBusy || !importInput.trim()}
             onClick={() => void handleImportAsComparison()}
             className="experience-button font-semibold"
           >
@@ -761,15 +807,17 @@ export function ImportExportTab() {
 
       {/* PoE 2 In-Game Build Planner (.build) */}
       {isPoe2 && (
-        <Poe2BuildPlannerPanel
-          locale={locale}
-          build={build}
-          shareUrl={shareUrl}
-          onImportBuild={handlePoe2BuildPlannerImport}
-          onUpdatePlannerMeta={updatePoe2PlannerMeta}
-          onSetPlannerSlotNote={setPoe2PlannerSlotNote}
-          ensurePoe2DataReady={ensurePoe2DataReady}
-        />
+        <fieldset disabled={importBusy} className="min-w-0">
+          <Poe2BuildPlannerPanel
+            locale={locale}
+            build={build}
+            shareUrl={shareUrl}
+            onImportBuild={handlePoe2BuildPlannerImport}
+            onUpdatePlannerMeta={updatePoe2PlannerMeta}
+            onSetPlannerSlotNote={setPoe2PlannerSlotNote}
+            ensurePoe2DataReady={ensurePoe2DataReady}
+          />
+        </fieldset>
       )}
 
       {/* Character Profile Importer (GGG International & Tencent CN + Zero-Proxy JSON) */}
@@ -867,7 +915,7 @@ export function ImportExportTab() {
             <button
               type="button"
               data-testid="character-import-fetch"
-              disabled={charLoading || !accountName.trim() || !characterName.trim()}
+              disabled={importBusy || !accountName.trim() || !characterName.trim()}
               onClick={handleCharacterFetch}
               className="px-3 py-1.5 rounded text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/50 cursor-pointer disabled:opacity-50"
             >
@@ -954,7 +1002,7 @@ export function ImportExportTab() {
           <div className="flex justify-end">
             <button
               type="button"
-              disabled={charLoading || (isPoe2
+              disabled={importBusy || (isPoe2
                 ? !poe2JsonInput.trim()
                 : !passivesJsonInput.trim() && !itemsJsonInput.trim())}
               onClick={handleCharacterJsonImport}
@@ -1043,7 +1091,8 @@ export function ImportExportTab() {
                   </div>
                   <button
                     type="button"
-                    disabled={loadingPresetId !== null}
+                    data-testid={`import-preset-${preset.id}`}
+                    disabled={importBusy}
                     onClick={() => void handleLoadPreset(preset)}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold border shrink-0 cursor-pointer transition disabled:opacity-50 ${
                       isPoe2
@@ -1113,14 +1162,16 @@ export function ImportExportTab() {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => loadSampleBuild('poe1')}
+            disabled={importBusy}
+            onClick={() => void handleLoadSample('poe1')}
             className="px-3 py-1.5 rounded text-xs bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 border border-amber-500/40 cursor-pointer"
           >
             {uiText(locale, 'PoE 1 — 女巫元素使电弧', 'PoE 1 — Elementalist Arc', 'PoE 1 — 女巫元素使電弧')}
           </button>
           <button
             type="button"
-            onClick={() => loadSampleBuild('poe2')}
+            disabled={importBusy}
+            onClick={() => void handleLoadSample('poe2')}
             className="px-3 py-1.5 rounded text-xs bg-sky-600/20 hover:bg-sky-600/30 text-sky-200 border border-sky-500/40 cursor-pointer"
           >
             {uiText(locale, 'PoE 2 — 风暴编织者大法师电球', 'PoE 2 — Stormweaver Archmage Spark', 'PoE 2 — 風暴編織者大法師電球')}
