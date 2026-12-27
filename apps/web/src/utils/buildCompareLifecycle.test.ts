@@ -7,6 +7,11 @@ import { getSampleBuild, getTreeForGame, registerTreeData } from "@webpob/data";
 import { createEmptyCalcOutput } from "./emptyCalcOutput";
 import { consumePendingCompareHandoff, handoffBuildToCompare, resetCompareHandoffForTests } from "./compareHandoff";
 import { BuildCompare } from "../components/BuildCompare";
+import { CompareCalcsView } from "../components/CompareCalcsView";
+import { CompareItemsView } from "../components/CompareItemsView";
+import { ComparePowerReport } from "../components/ComparePowerReport";
+import { CompareSkillsView } from "../components/CompareSkillsView";
+import { CompareTreeView } from "../components/CompareTreeView";
 import { CalcsTab } from "../components/CalcsTab";
 import { CalculationCoveragePanel } from '../components/CalculationCoveragePanel';
 
@@ -182,6 +187,7 @@ function setup() {
     treeRevision: 1,
     corsProxyUrl: "/api/proxy",
     updateConfig: vi.fn(),
+    transformBuild: vi.fn(),
   }));
   mock.state = store.getState();
   mock.subscribe = store.subscribe;
@@ -485,6 +491,35 @@ describe("actual BuildCompare controlled-hook lifecycle", () => {
     await settle();
     expect(byId(render(), "reference-numbers")).toBeDefined();
     expect(byId(render(), "reference-import")!.props.disabled).toBe(false);
+  });
+
+  it("mounts all six sub-tabs and guards build transforms against no-ops and stale epochs", async () => {
+    const { build, store, submit } = setup();
+    submit();
+    await settle();
+    let tree = render();
+    expect(find(tree, el => el.type === ComparePowerReport)).toBeDefined();
+    for (const [id, component] of [
+      ["compare-subtab-tree", CompareTreeView],
+      ["compare-subtab-items", CompareItemsView],
+      ["compare-subtab-skills", CompareSkillsView],
+      ["compare-subtab-calcs", CompareCalcsView],
+    ] as const) {
+      (byId(render(), id)!.props.onClick as () => void)();
+      tree = render();
+      expect(find(tree, el => el.type === component)).toBeDefined();
+    }
+    (byId(render(), "compare-subtab-tree")!.props.onClick as () => void)();
+    const treeView = find(render(), el => el.type === CompareTreeView)!;
+    const onTransform = treeView.props.onTransformBuild as (updater: (cur: Build) => Build) => boolean;
+    expect(onTransform(cur => cur)).toBe(false);
+    expect(store.getState().transformBuild).not.toHaveBeenCalled();
+    expect(onTransform(cur => ({ ...cur, level: cur.level + 1 }))).toBe(true);
+    expect(store.getState().transformBuild).toHaveBeenCalledTimes(1);
+    // Simulate a pre-render store build change invalidating the captured closure
+    store.setState({ build: structuredClone(build) });
+    expect(onTransform(cur => ({ ...cur, level: cur.level + 2 }))).toBe(false);
+    expect(store.getState().transformBuild).toHaveBeenCalledTimes(1);
   });
 });
 

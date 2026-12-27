@@ -545,7 +545,21 @@ export async function verifyBuildExperience({
   );
   await wait('Boolean(document.querySelector("[data-testid=reference-numbers]"))',
     "verified same-game reference with different skills and configuration");
+  await wait('Boolean(document.querySelector("[data-testid=compare-power-panel]"))',
+    "Compare Power Report panel on summary");
   await inspect("cross-context reference");
+  await click('[data-testid="compare-subtab-tree"]');
+  await wait('Boolean(document.querySelector("[data-testid=compare-tree-view]"))', "Compare Tree subtab");
+  await inspect("reference tree diff");
+  await click('[data-testid="compare-subtab-items"]');
+  await wait('Boolean(document.querySelector("[data-testid=compare-items-view]"))', "Compare Items subtab");
+  await inspect("reference items diff");
+  await click('[data-testid="compare-subtab-skills"]');
+  await wait('Boolean(document.querySelector("[data-testid=compare-skills-view]"))', "Compare Skills subtab");
+  await inspect("reference skills diff");
+  await click('[data-testid="compare-subtab-calcs"]');
+  await wait('Boolean(document.querySelector("[data-testid=compare-calcs-view]"))', "Compare Calcs subtab");
+  await inspect("reference calcs diff");
   await click('[data-testid="compare-subtab-config"]');
   await inspect("reference config differences");
   await click('[data-testid="compare-subtab-summary"]');

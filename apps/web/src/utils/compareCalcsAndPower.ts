@@ -322,11 +322,15 @@ function allocated(build: Build) {
 function treeCandidates(current: Build, ref: Build, tree: PassiveTreeData, locale: Locale) {
   const left = allocated(current);
   const ascendancy = normalizeAscendancyTreeKey(current.ascendancyId);
+  const secondary = normalizeAscendancyTreeKey(current.tree.secondaryAscendancyId ?? current.secondaryAscendancyId);
   const eligible = (id: number) => {
     const node = tree.nodes[id];
-    return node && (!node.classStartId || node.classStartId === current.classId) &&
-      (!node.ascendancyId || isBloodlineAscendancyId(node.ascendancyId) ||
-        normalizeAscendancyTreeKey(node.ascendancyId) === ascendancy);
+    if (!node || (node.classStartId && node.classStartId !== current.classId)) return false;
+    if (!node.ascendancyId) return true;
+    if (isBloodlineAscendancyId(node.ascendancyId)) {
+      return Boolean(secondary) && normalizeAscendancyTreeKey(node.ascendancyId) === secondary;
+    }
+    return normalizeAscendancyTreeKey(node.ascendancyId) === ascendancy;
   };
   const paths = [];
   for (const id of allocated(ref)) {
@@ -396,6 +400,7 @@ export async function evaluateComparePowerReport({
   chunkSize = 12, signal, isValid, onProgress,
 }: ReportOptions): Promise<ComparePowerRow[]> {
   const valid = () => !signal?.aborted && (isValid?.() ?? true);
+  if (!base.context?.dataRevision || base.game !== current.game) return [];
   const size = Number.isSafeInteger(chunkSize) && chunkSize > 0 ? chunkSize : 12;
   const rows: ComparePowerRow[] = [];
   const baseDps = base.offence.fullDps ?? base.offence.totalDps;

@@ -274,6 +274,20 @@ describe('passive paths and jewels', () => {
     expect(rows.at(-1)?.id).toBe('tree-82');
     expect(rows.every(r => r.pointsCost === 1)).toBe(true);
   });
+
+  it('excludes foreign Bloodline notables unless current build selects the matching Bloodline', () => {
+    const { current, ref } = graph('poe1');
+    const tree = structuredClone(getTreeForGame('poe1', '99_88'));
+    tree.nodes[55] = { ...tree.nodes[4]!, id: 55, ascendancyId: 'bloodline_oshabi' };
+    tree.nodes[1]!.adjacent.push(55);
+    ref.tree.allocatedNodeIds.push(55);
+    registerTreeData(tree);
+    expect(buildComparePowerCandidates(current, ref, 'en').some(r => r.id === 'tree-55')).toBe(false);
+    current.secondaryAscendancyId = 'bloodline_aul';
+    expect(buildComparePowerCandidates(current, ref, 'en').some(r => r.id === 'tree-55')).toBe(false);
+    current.secondaryAscendancyId = 'bloodline_oshabi';
+    expect(buildComparePowerCandidates(current, ref, 'en').some(r => r.id === 'tree-55')).toBe(true);
+  });
 });
 
 describe('power report evaluation', () => {
@@ -323,6 +337,9 @@ describe('power report evaluation', () => {
     expect(verify).toHaveBeenCalledTimes(4);
     expect(rows.map(r => r.id)).toEqual(['c4', 'c5']);
     expect(rows[0]!.dpsDelta).toBe(-50);
+    const unrevisioned = structuredClone(baselineCalc);
+    delete unrevisioned.context;
+    expect(await evaluateComparePowerReport({ ...options, baselineCalc: unrevisioned, batch })).toEqual([]);
   });
 
   it.each(['abort', 'invalidate'])('discards partial results on mid-batch %s', async mode => {

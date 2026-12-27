@@ -28,6 +28,13 @@ import {
   type ReferenceResult,
 } from "../utils/referenceComparison";
 import { useCalculationEpoch } from "../utils/useCalculationEpoch";
+import { CompareCalcsView } from "./CompareCalcsView";
+import { CompareItemsView } from "./CompareItemsView";
+import { ComparePowerReport } from "./ComparePowerReport";
+import { CompareSkillsView } from "./CompareSkillsView";
+import { CompareTreeView } from "./CompareTreeView";
+
+type CompareSubtab = "summary" | "tree" | "items" | "skills" | "calcs" | "config";
 
 function renderNumbers(pair: ReferencePair, locale: Locale) {
   const rows: Array<{
@@ -140,7 +147,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
     epoch: number;
     result: ReferenceResult;
   } | null>(null);
-  const [subtab, setSubtab] = useState<"summary" | "config">("summary");
+  const [subtab, setSubtab] = useState<CompareSubtab>("summary");
   const [differencesOnly, setDifferencesOnly] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -262,6 +269,14 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
     const safe = buildSafeReferenceConfigPatch(build.config, result.reference.config, build.game);
     if (safe.ok) state.updateConfig(safe.patch);
   };
+  const applyBuildTransform = (updater: (cur: Build) => Build): boolean => {
+    const state = useWebPobStore.getState();
+    if (!entry || state.build !== build || currentEpoch.current !== epoch) return false;
+    const next = updater(state.build);
+    if (next === state.build) return false;
+    state.transformBuild(() => next);
+    return true;
+  };
   const { skippedPassivesCount = 0, skippedGemsCount = 0 } = entry?.importDiagnostics ?? {};
   const setSelector = (
     id: string, label: string, sets: { title: string }[] | undefined,
@@ -318,8 +333,8 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
       ? text("无法验证天赋版本。", "Could not verify the tree versions.", "無法驗證天賦版本。")
       : text("尚未确认计算数据可用。", "Calculation data is not verified yet.", "尚未確認計算資料可用。");
   return (
-    <div data-testid="build-compare" className="experience-page space-y-5">
-      <header>
+    <div data-testid="build-compare" className="experience-page space-y-4">
+      <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-lg text-amber-200 font-semibold">
           {uiText(
             locale,
@@ -328,7 +343,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
             "參考流派對比",
           )}
         </h1>
-        <p className="text-xs text-zinc-400 mt-2">
+        <p className="text-xs text-zinc-400">
           {uiText(
             locale,
             "添加只读参考，不替换当前构筑。默认使用各自的配置。",
@@ -337,82 +352,89 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
           )}
         </p>
       </header>
-      <section className="pob-panel rounded-lg p-4 space-y-3">
-        <label className="block text-xs">
-          {uiText(locale, "本地构筑库", "Local build library", "本地流派庫")}
-          <select
-            data-testid="reference-saved"
-            className="pob-input block w-full mt-1 p-2 rounded"
-            value={selected}
-            onChange={(e) => {
-              setSelected(e.target.value);
-            }}
-          >
-            <option value="">
+      <section className="pob-panel rounded-lg p-3 space-y-2.5">
+        <div className="grid min-w-0 grid-cols-1 gap-2.5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)]">
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
+            <label className="min-w-0 flex-1 basis-44 text-xs">
+              {uiText(locale, "本地构筑库", "Local build library", "本地流派庫")}
+              <select
+                data-testid="reference-saved"
+                className="pob-input block w-full min-w-0 mt-1 h-9 px-2 py-1.5 rounded"
+                value={selected}
+                onChange={(e) => {
+                  setSelected(e.target.value);
+                }}
+              >
+                <option value="">
+                  {uiText(
+                    locale,
+                    "选择已保存构筑",
+                    "Choose a saved build",
+                    "選擇已儲存流派",
+                  )}
+                </option>
+                {saved.map((record) => (
+                  <option key={record.id} value={record.id}>
+                    {stripPoEMarkup(record.name)} · {record.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{record.level}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={!selected || busy}
+              className="experience-button h-9"
+              onClick={() => {
+                const record = saved.find((r) => r.id === selected);
+                if (record) void compare(record.build);
+              }}
+            >
               {uiText(
                 locale,
-                "选择已保存构筑",
-                "Choose a saved build",
-                "選擇已儲存流派",
+                "固定库中参考",
+                "Freeze saved reference",
+                "固定庫中參考",
               )}
-            </option>
-            {saved.map((record) => (
-              <option key={record.id} value={record.id}>
-                {stripPoEMarkup(record.name)} · {record.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{record.level}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          type="button"
-          disabled={!selected || busy}
-          className="experience-button"
-          onClick={() => {
-            const record = saved.find((r) => r.id === selected);
-            if (record) void compare(record.build);
-          }}
-        >
-          {uiText(
-            locale,
-            "固定库中参考",
-            "Freeze saved reference",
-            "固定庫中參考",
-          )}
-        </button>
-        <label className="block text-xs">
-          {uiText(
-            locale,
-            "PoB 分享码、XML 或支持的分享链接",
-            "PoB code, XML or supported share link",
-            "PoB 分享碼、XML 或支援的分享連結",
-          )}
-          <textarea
-            data-testid="reference-input"
-            className="pob-input block w-full mt-1 rounded p-2 min-h-24"
-            value={input}
-            onChange={(e) => {
-              setInput(e.target.value);
-            }}
-          />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={!input.trim() || busy}
-            data-testid="reference-import"
-            className="experience-button"
-            onClick={() => void compare(input)}
-          >
-            {uiText(locale, "导入只读参考", "Import reference", "匯入唯讀參考")}
-          </button>
-          <button
-            type="button"
-            className="experience-button"
-            data-testid="reference-clear"
-            onClick={clear}
-          >
-            {uiText(locale, "清除参考", "Clear reference", "清除參考")}
-          </button>
+            </button>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
+            <label className="min-w-0 flex-1 basis-52 text-xs">
+              {uiText(
+                locale,
+                "PoB 分享码、XML 或支持的分享链接",
+                "PoB code, XML or supported share link",
+                "PoB 分享碼、XML 或支援的分享連結",
+              )}
+              <textarea
+                rows={1}
+                data-testid="reference-input"
+                className="pob-input block w-full min-w-0 mt-1 rounded px-2.5 py-1.5 h-9 min-h-9 max-h-36 resize-y"
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                }}
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={!input.trim() || busy}
+                data-testid="reference-import"
+                className="experience-button h-9"
+                onClick={() => void compare(input)}
+              >
+                {uiText(locale, "导入只读参考", "Import reference", "匯入唯讀參考")}
+              </button>
+              <button
+                type="button"
+                className="experience-button h-9"
+                data-testid="reference-clear"
+                onClick={clear}
+              >
+                {uiText(locale, "清除参考", "Clear reference", "清除參考")}
+              </button>
+            </div>
+          </div>
         </div>
         {busy && (
           <p role="status" className="text-xs">
@@ -435,169 +457,231 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
           </p>
         )}
         {entries.length > 0 && (
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2 border-t border-[#2b3145] pt-2">
             <label className="min-w-0 flex-1 basis-56 text-xs">{text("当前参考", "Active reference", "目前參考")}
-              <select data-testid="reference-entry-select" className="pob-input block w-full min-w-0 mt-1 p-2"
+              <select data-testid="reference-entry-select" className="pob-input block w-full min-w-0 mt-1 h-9 px-2 py-1.5"
                 value={activeEntryId} onChange={e => { invalidate(); setActiveEntryId(e.target.value); }}>
                 {entries.map(({ id, build: item }) => (
                   <option key={id} value={id}>#{id} {stripPoEMarkup(item.name)} · {item.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{item.level}</option>
                 ))}
               </select>
             </label>
-            <button type="button" className="experience-button" data-testid="reference-remove" onClick={remove}>
+            <button type="button" className="experience-button h-9" data-testid="reference-remove" onClick={remove}>
               {text("移除当前", "Remove", "移除目前參考")}
             </button>
           </div>
         )}
       </section>
       {entry && reference && effective && (
-        <section data-testid="reference-result" className="pob-panel min-w-0 rounded-lg p-3 sm:p-4 space-y-4 text-xs">
-          <div className="flex flex-wrap justify-between gap-2 items-center">
-            <h2 className="min-w-0 text-sm text-amber-200 break-words">
-              {stripPoEMarkup(reference.name)} · {reference.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{effective.level} · {effective.tree.treeVersion}
-            </h2>
-            <button type="button" data-testid="reference-again" className="experience-button"
-              disabled={busy || !ready} onClick={() => void compare(reference, entry)}>
-              {text("用当前上下文重新比较", "Compare again with current context", "用目前上下文重新比較")}
-            </button>
-          </div>
-          {!validConfig && (
-            <p role="alert" className="text-rose-300">{text(
-              "参考构筑的配置缺失或无效，无法复制或重算。",
-              "Reference configuration is missing or invalid. Copying and recalculation are unavailable.",
-              "參考流派的設定缺失或無效，無法複製或重新計算。")}</p>
-          )}
-          {(skippedPassivesCount > 0 || skippedGemsCount > 0) && (
-            <p data-testid="reference-import-incomplete-warning" role="status" className="text-amber-200">{text(
-              `参考导入不完整。未识别的天赋节点数为 ${skippedPassivesCount}，宝石数为 ${skippedGemsCount}。`,
-              `Incomplete reference import. Unrecognized passive nodes: ${skippedPassivesCount}. Unrecognized gems: ${skippedGemsCount}.`,
-              `參考匯入不完整。未識別的天賦節點數為 ${skippedPassivesCount}，寶石數為 ${skippedGemsCount}。`)}</p>
-          )}
-          <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {setSelector("reference-tree-spec-select", text("天赋方案", "Tree spec", "天賦方案"),
-              reference.treeSpecs, formatTreeSpecTitle, effective.activeTreeSpecIndex, treeSpecIndex => changeOverrides({ treeSpecIndex }))}
-            {setSelector("reference-skill-set-select", text("技能方案", "Skill set", "技能方案"),
-              reference.skillSets, formatSkillSetTitle, effective.activeSkillSetIndex, skillSetIndex =>
-                changeOverrides({ skillSetIndex, mainSkillGroupId: undefined, mainGemInstanceId: undefined, mainGemSkillPart: undefined }))}
-            {setSelector("reference-item-set-select", text("装备方案", "Item set", "裝備方案"),
-              reference.itemSets, formatItemSetTitle, effective.activeItemSetIndex, itemSetIndex => changeOverrides({ itemSetIndex }))}
-            <label className="min-w-0">{text("武器组", "Weapon set", "武器組")}
-              <select data-testid="reference-weapon-set-select" className="pob-input block w-full mt-1 p-2"
-                value={effective.activeWeaponSet}
-                onChange={e => changeOverrides({ activeWeaponSet: Number(e.target.value) as WeaponSetId })}>
-                {(effective.game === "poe2" && hasThirdWeaponSetState(effective) ? ["I", "II", "III"] : ["I", "II"]).map((roman, i) =>
-                  <option key={roman} value={i + 1}>{text("武器组", "Weapon Set", "武器組")} {roman}</option>)}
-              </select>
-            </label>
-            <label className="min-w-0">{text("主技能", "Main skill", "主技能")}
-              <select data-testid="reference-main-skill-select" className="pob-input block w-full mt-1 p-2"
-                value={effective.mainSkillGroupId} disabled={!effective.skills.length}
-                onChange={e => changeOverrides({ mainSkillGroupId: e.target.value, mainGemInstanceId: undefined, mainGemSkillPart: undefined })}>
-                {!main && <option value={effective.mainSkillGroupId}>—</option>}
-                {effective.skills.map((group, i) => (
-                  <option key={group.id} value={group.id}>
-                    #{i + 1} {localizeCleanText(referenceActiveSkill(effective, group)?.def.name, locale) ||
-                      stripPoEMarkup(formatSkillGroupLabel(typeof group.label === "string" ? group.label : undefined, i + 1, locale))}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {skill && !skill.supportInstanceId && showGemSkillPart(skill.def) && (
-              <label className="min-w-0">{text("技能部分", "Skill part", "技能部分")}
-                <select data-testid="reference-skill-part-select" className="pob-input block w-full mt-1 p-2"
-                  value={resolveEffectiveSkillPart(skill.inst, main)}
-                  onChange={e => changeOverrides({ mainSkillGroupId: main?.id, mainGemInstanceId: skill.inst.instanceId, mainGemSkillPart: Number(e.target.value) })}>
-                  {skill.def.parts?.map(part => <option key={part.index} value={part.index}>
-                    {stripPoEMarkup(localizeSkillPartLabel(skill.def!, part, locale))}
-                  </option>)}
+        <>
+          <section data-testid="reference-result" className="pob-panel min-w-0 rounded-lg p-3 sm:p-4 space-y-4 text-xs">
+            <div className="flex flex-wrap justify-between gap-2 items-center">
+              <h2 className="min-w-0 text-sm text-amber-200 break-words">
+                {stripPoEMarkup(reference.name)} · {reference.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{effective.level} · {effective.tree.treeVersion}
+              </h2>
+              <button type="button" data-testid="reference-again" className="experience-button"
+                disabled={busy || !ready} onClick={() => void compare(reference, entry)}>
+                {text("用当前上下文重新比较", "Compare again with current context", "用目前上下文重新比較")}
+              </button>
+            </div>
+            {!validConfig && (
+              <p role="alert" className="text-rose-300">{text(
+                "参考构筑的配置缺失或无效，无法复制或重算。",
+                "Reference configuration is missing or invalid. Copying and recalculation are unavailable.",
+                "參考流派的設定缺失或無效，無法複製或重新計算。")}</p>
+            )}
+            {(skippedPassivesCount > 0 || skippedGemsCount > 0) && (
+              <p data-testid="reference-import-incomplete-warning" role="status" className="text-amber-200">{text(
+                `参考导入不完整。未识别的天赋节点数为 ${skippedPassivesCount}，宝石数为 ${skippedGemsCount}。`,
+                `Incomplete reference import. Unrecognized passive nodes: ${skippedPassivesCount}. Unrecognized gems: ${skippedGemsCount}.`,
+                `參考匯入不完整。未識別的天賦節點數為 ${skippedPassivesCount}，寶石數為 ${skippedGemsCount}。`)}</p>
+            )}
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {setSelector("reference-tree-spec-select", text("天赋方案", "Tree spec", "天賦方案"),
+                reference.treeSpecs, formatTreeSpecTitle, effective.activeTreeSpecIndex, treeSpecIndex => changeOverrides({ treeSpecIndex }))}
+              {setSelector("reference-skill-set-select", text("技能方案", "Skill set", "技能方案"),
+                reference.skillSets, formatSkillSetTitle, effective.activeSkillSetIndex, skillSetIndex =>
+                  changeOverrides({ skillSetIndex, mainSkillGroupId: undefined, mainGemInstanceId: undefined, mainGemSkillPart: undefined }))}
+              {setSelector("reference-item-set-select", text("装备方案", "Item set", "裝備方案"),
+                reference.itemSets, formatItemSetTitle, effective.activeItemSetIndex, itemSetIndex => changeOverrides({ itemSetIndex }))}
+              <label className="min-w-0">{text("武器组", "Weapon set", "武器組")}
+                <select data-testid="reference-weapon-set-select" className="pob-input block w-full mt-1 p-2"
+                  value={effective.activeWeaponSet}
+                  onChange={e => changeOverrides({ activeWeaponSet: Number(e.target.value) as WeaponSetId })}>
+                  {(effective.game === "poe2" && hasThirdWeaponSetState(effective) ? ["I", "II", "III"] : ["I", "II"]).map((roman, i) =>
+                    <option key={roman} value={i + 1}>{text("武器组", "Weapon Set", "武器組")} {roman}</option>)}
                 </select>
               </label>
-            )}
-          </div>
-          <label className="flex gap-2 items-center">
-            <input type="checkbox" data-testid="reference-normalize-config" disabled={!canNormalize}
-              checked={canNormalize && Boolean(entry.overrides.normalizeConfigToCurrent)}
-              onChange={e => changeOverrides({ normalizeConfigToCurrent: e.target.checked })} />
-            {text("统一按我的配置靶场重算对方（剔除配置水分）", "Recalculate reference with my Config (strip config inflation)", "統一按我的設定靶場重算對方（剔除設定水分）")}
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="experience-button" data-testid="compare-subtab-summary"
-              aria-current={subtab === "summary" ? "page" : undefined} onClick={() => setSubtab("summary")}>
-              {text("总览面板", "Summary", "總覽面板")}
-            </button>
-            <button type="button" className="experience-button" data-testid="compare-subtab-config"
-              aria-current={subtab === "config" ? "page" : undefined} onClick={() => setSubtab("config")}>
-              {text("配置排雷", "Config Diff", "設定排雷")}
-              <span className="rounded bg-amber-400/10 text-amber-200 px-1.5">{changedCount}</span>
-            </button>
-          </div>
-          {subtab === "summary" ? (
-            <>
-              <ul className="grid gap-2 md:grid-cols-2">
-                {(Object.keys(sections) as DifferenceSection[]).map(section => (
-                  <li key={section} className="flex justify-between gap-3">
-                    <span>{sections[section]}</span>
-                    <strong className={differences.includes(section) ? "text-amber-200" : "text-zinc-500"}>
-                      {differences.includes(section) ? text("有差异", "Changed", "有差異") : text("相同", "Same", "相同")}
-                    </strong>
-                  </li>
-                ))}
-              </ul>
-              {pair && contextDiff && (
-                <p className="text-amber-200">{text(
-                  "技能、武器组或战斗配置不同，数值按双方所选条件估算。",
-                  "Skills, weapon sets or combat settings differ. Estimates use each side’s selected conditions.",
-                  "技能、武器組或戰鬥設定不同，數值按雙方所選條件估算。")}</p>
-              )}
-              {pair ? renderNumbers(pair, locale) : !busy && (
-                <p data-testid="reference-structural-only" role="status" className="text-amber-200">
-                  {text("仅结构比较。", "Structural comparison only.", "僅結構比較。")} {reason}
-                </p>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={differencesOnly} data-testid="compare-differences-only"
-                    onChange={e => setDifferencesOnly(e.target.checked)} />
-                  {text("仅显示差异项", "Differences only", "僅顯示差異項")}
+              <label className="min-w-0">{text("主技能", "Main skill", "主技能")}
+                <select data-testid="reference-main-skill-select" className="pob-input block w-full mt-1 p-2"
+                  value={effective.mainSkillGroupId} disabled={!effective.skills.length}
+                  onChange={e => changeOverrides({ mainSkillGroupId: e.target.value, mainGemInstanceId: undefined, mainGemSkillPart: undefined })}>
+                  {!main && <option value={effective.mainSkillGroupId}>—</option>}
+                  {effective.skills.map((group, i) => (
+                    <option key={group.id} value={group.id}>
+                      #{i + 1} {localizeCleanText(referenceActiveSkill(effective, group)?.def.name, locale) ||
+                        stripPoEMarkup(formatSkillGroupLabel(typeof group.label === "string" ? group.label : undefined, i + 1, locale))}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {skill && !skill.supportInstanceId && showGemSkillPart(skill.def) && (
+                <label className="min-w-0">{text("技能部分", "Skill part", "技能部分")}
+                  <select data-testid="reference-skill-part-select" className="pob-input block w-full mt-1 p-2"
+                    value={resolveEffectiveSkillPart(skill.inst, main)}
+                    onChange={e => changeOverrides({ mainSkillGroupId: main?.id, mainGemInstanceId: skill.inst.instanceId, mainGemSkillPart: Number(e.target.value) })}>
+                    {skill.def.parts?.map(part => <option key={part.index} value={part.index}>
+                      {stripPoEMarkup(localizeSkillPartLabel(skill.def!, part, locale))}
+                    </option>)}
+                  </select>
                 </label>
-                <button type="button" className="experience-button" data-testid="compare-copy-reference-config"
-                  disabled={!sameGame || !validConfig || !result} onClick={copyConfig}>
-                  {text("同步对方配置到当前构筑", "Copy Config from Reference", "同步對方設定到目前流派")}
-                </button>
-              </div>
-              <p className="text-zinc-400">{text(
-                "此处始终显示参考的原始配置。⚠ 表示可能抬高数值的条件。",
-                "This table always uses the original reference config. ⚠ marks conditions that may inflate estimates.",
-                "此處始終顯示參考的原始設定。⚠ 表示可能提高數值的條件。")}</p>
-              <div className="min-w-0 overflow-x-auto">
-                <table className="w-full table-fixed text-left">
-                  <thead>
-                    <tr>
-                      <th>{text("配置项", "Setting", "設定項")}</th>
-                      <th>{text("当前", "Current", "目前")}</th>
-                      <th>{text("参考", "Reference", "參考")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    {configRows.filter(row => !differencesOnly || row.changed).map(row => (
-                      <tr key={row.id} className={`border-t border-[#2b3145] ${row.inflationWarning ? "bg-amber-400/10 text-amber-200" : row.changed ? "text-amber-200" : "text-zinc-400"}`}>
-                        <th scope="row" className="p-2 font-normal">{row.inflationWarning && "⚠ "}{row.label}</th>
-                        <td className="p-2">{row.currentText}</td>
-                        <td className="p-2">{row.referenceText}</td>
+              )}
+            </div>
+            <label className="flex gap-2 items-center">
+              <input type="checkbox" data-testid="reference-normalize-config" disabled={!canNormalize}
+                checked={canNormalize && Boolean(entry.overrides.normalizeConfigToCurrent)}
+                onChange={e => changeOverrides({ normalizeConfigToCurrent: e.target.checked })} />
+              {text("统一按我的配置靶场重算对方（剔除配置水分）", "Recalculate reference with my Config (strip config inflation)", "統一按我的設定靶場重算對方（剔除設定水分）")}
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="experience-button" data-testid="compare-subtab-summary"
+                aria-current={subtab === "summary" ? "page" : undefined} onClick={() => setSubtab("summary")}>
+                {text("总览面板", "Summary", "總覽面板")}
+              </button>
+              <button type="button" className="experience-button" data-testid="compare-subtab-tree"
+                aria-current={subtab === "tree" ? "page" : undefined} onClick={() => setSubtab("tree")}>
+                {text("天赋对比", "Tree", "天賦對比")}
+                {differences.includes("tree") && <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />}
+              </button>
+              <button type="button" className="experience-button" data-testid="compare-subtab-items"
+                aria-current={subtab === "items" ? "page" : undefined} onClick={() => setSubtab("items")}>
+                {text("装备对比", "Items", "裝備對比")}
+                {differences.includes("equipment") && <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />}
+              </button>
+              <button type="button" className="experience-button" data-testid="compare-subtab-skills"
+                aria-current={subtab === "skills" ? "page" : undefined} onClick={() => setSubtab("skills")}>
+                {text("技能对比", "Skills", "技能對比")}
+                {differences.includes("skills") && <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />}
+              </button>
+              <button type="button" className="experience-button" data-testid="compare-subtab-calcs"
+                aria-current={subtab === "calcs" ? "page" : undefined} onClick={() => setSubtab("calcs")}>
+                {text("计算明细", "Calcs", "計算明細")}
+              </button>
+              <button type="button" className="experience-button" data-testid="compare-subtab-config"
+                aria-current={subtab === "config" ? "page" : undefined} onClick={() => setSubtab("config")}>
+                {text("配置排雷", "Config Diff", "設定排雷")}
+                <span className="rounded bg-amber-400/10 text-amber-200 px-1.5">{changedCount}</span>
+              </button>
+            </div>
+            {subtab === "summary" ? (
+              <>
+                <ul className="grid gap-2 md:grid-cols-2">
+                  {(Object.keys(sections) as DifferenceSection[]).map(section => (
+                    <li key={section} className="flex justify-between gap-3">
+                      <span>{sections[section]}</span>
+                      <strong className={differences.includes(section) ? "text-amber-200" : "text-zinc-500"}>
+                        {differences.includes(section) ? text("有差异", "Changed", "有差異") : text("相同", "Same", "相同")}
+                      </strong>
+                    </li>
+                  ))}
+                </ul>
+                {pair && contextDiff && (
+                  <p className="text-amber-200">{text(
+                    "技能、武器组或战斗配置不同，数值按双方所选条件估算。",
+                    "Skills, weapon sets or combat settings differ. Estimates use each side’s selected conditions.",
+                    "技能、武器組或戰鬥設定不同，數值按雙方所選條件估算。")}</p>
+                )}
+                {pair ? renderNumbers(pair, locale) : !busy && (
+                  <p data-testid="reference-structural-only" role="status" className="text-amber-200">
+                    {text("仅结构比较。", "Structural comparison only.", "僅結構比較。")} {reason}
+                  </p>
+                )}
+              </>
+            ) : subtab === "tree" ? (
+              <CompareTreeView
+                current={build}
+                reference={reference}
+                effectiveReference={effective}
+                locale={locale}
+                onTransformBuild={applyBuildTransform}
+              />
+            ) : subtab === "items" ? (
+              <CompareItemsView
+                current={build}
+                effectiveReference={effective}
+                pair={pair}
+                locale={locale}
+                epoch={epoch}
+                onTransformBuild={applyBuildTransform}
+              />
+            ) : subtab === "skills" ? (
+              <CompareSkillsView
+                current={build}
+                effectiveReference={effective}
+                locale={locale}
+                onTransformBuild={applyBuildTransform}
+              />
+            ) : subtab === "calcs" ? (
+              <CompareCalcsView
+                currentBuild={build}
+                referenceBuild={effective}
+                pair={pair}
+                locale={locale}
+              />
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={differencesOnly} data-testid="compare-differences-only"
+                      onChange={e => setDifferencesOnly(e.target.checked)} />
+                    {text("仅显示差异项", "Differences only", "僅顯示差異項")}
+                  </label>
+                  <button type="button" className="experience-button" data-testid="compare-copy-reference-config"
+                    disabled={!sameGame || !validConfig || !result} onClick={copyConfig}>
+                    {text("同步对方配置到当前构筑", "Copy Config from Reference", "同步對方設定到目前流派")}
+                  </button>
+                </div>
+                <p className="text-zinc-400">{text(
+                  "此处始终显示参考的原始配置。⚠ 表示可能抬高数值的条件。",
+                  "This table always uses the original reference config. ⚠ marks conditions that may inflate estimates.",
+                  "此處始終顯示參考的原始設定。⚠ 表示可能提高數值的條件。")}</p>
+                <div className="min-w-0 overflow-x-auto">
+                  <table className="w-full table-fixed text-left">
+                    <thead>
+                      <tr>
+                        <th>{text("配置项", "Setting", "設定項")}</th>
+                        <th>{text("当前", "Current", "目前")}</th>
+                        <th>{text("参考", "Reference", "參考")}</th>
                       </tr>
-                    ))}
-                    {validConfig && differencesOnly && !changedCount && (
-                      <tr><td colSpan={3} className="py-3">{text("没有配置差异", "No config differences", "沒有設定差異")}</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </>
+                    </thead>
+                    <tbody className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      {configRows.filter(row => !differencesOnly || row.changed).map(row => (
+                        <tr key={row.id} className={`border-t border-[#2b3145] ${row.inflationWarning ? "bg-amber-400/10 text-amber-200" : row.changed ? "text-amber-200" : "text-zinc-400"}`}>
+                          <th scope="row" className="p-2 font-normal">{row.inflationWarning && "⚠ "}{row.label}</th>
+                          <td className="p-2">{row.currentText}</td>
+                          <td className="p-2">{row.referenceText}</td>
+                        </tr>
+                      ))}
+                      {validConfig && differencesOnly && !changedCount && (
+                        <tr><td colSpan={3} className="py-3">{text("没有配置差异", "No config differences", "沒有設定差異")}</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </section>
+          {subtab === "summary" && sameGame && (
+            <ComparePowerReport
+              current={build}
+              effectiveReference={effective}
+              pair={pair}
+              locale={locale}
+              epoch={epoch}
+              onTransformBuild={applyBuildTransform}
+            />
           )}
-        </section>
+        </>
       )}
     </div>
   );
