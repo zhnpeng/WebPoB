@@ -1050,8 +1050,13 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
     ] as const) {
       for (const entry of [...payload.gems, ...(payload.pre1Gems ?? [])]) {
         expect(lookupKnownGemCategoryById(game, entry.id), entry.id).toBe(entry.cat);
+        if (entry.gid && /^metadata\/items\/gems?\//i.test(entry.gid)) {
+          expect(lookupKnownGemCategoryById(game, entry.gid), entry.gid).toBe(entry.cat);
+        }
         for (const alt of entry.altIds ?? []) {
-          if (/^(skillgem|supportgem)/i.test(alt)) {
+          if (/^metadata\/items\/gems?\//i.test(alt)) {
+            expect(lookupKnownGemCategoryById(game, alt), alt).toBe(entry.cat);
+          } else if (/^(skillgem|supportgem)/i.test(alt)) {
             expect(lookupKnownGemCategoryById(game, `Metadata/Items/Gems/${alt}`), alt).toBe(entry.cat);
           }
         }
@@ -1062,6 +1067,7 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
     }
     expect(lookupKnownGemCategoryById('poe1', 'Metadata/Items/Gems/SkillGemSupportAddedColdDamage')).toBe('support');
     expect(lookupKnownGemCategoryById('poe2', 'Metadata/Items/Gems/SkillGemControlledDestructionSupport')).toBe('support');
+    expect(lookupKnownGemCategoryById('poe2', 'Metadata/Items/Gems/SupportOlrothsConviction')).toBe('support');
   });
 
   it('rejects unloaded orphan-support groups on cold and registered builds, keeps deliberate support-only and retained-active groups immediate, and gates unknown survivors on catalog retry', async () => {
@@ -1541,6 +1547,110 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
       }
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('aligns cold remap gating and survivor eligibility strictly with calculator gemId identity even when secondary skillIdAttr or nameSpec matches', async () => {
+    for (const game of ['poe1', 'poe2'] as const) {
+      const one = game === 'poe1';
+      const version = one ? '3_30' : '1_0';
+      const treePayload = one ? poe1TreePayload : poe2TreePayload;
+      const gemsPayload = one ? poe1GemsPayload : poe2GemsPayload;
+
+      vi.resetModules();
+      const freshData = await import('@webpob/data');
+      const freshCalc = await import('@webpob/calc');
+      const {
+        canCopyReferenceSkillGroup: freshCan,
+        copyReferenceSkillGroupToBuild: freshCopy,
+        needsSkillCopyCatalogLoad: freshNeeds,
+      } = await import('./compareItemsAndSkills');
+
+      freshData.registerTreeData(freshData.hydrateCompactTree(treePayload));
+      const cur = freshData.createEmptyBuild(game);
+      const ref = freshData.createEmptyBuild(game);
+      cur.skills = [];
+      cur.tree.treeVersion = ref.tree.treeVersion = version;
+
+      const grantId = one ? 'poe1_fireball' : 'poe2_spark';
+      const extraId = one ? 'poe1_cyclone' : 'poe2_ice_strike';
+      const rawMeta = one
+        ? { gemId: 'Metadata/Items/Gems/SkillGemArc', skillIdAttr: 'Arc', nameSpec: 'Arc' }
+        : { gemId: 'Metadata/Items/Gems/SkillGemComet', skillIdAttr: 'Comet', nameSpec: 'Comet' };
+      const secondarySkillId = one ? 'FireballAltX' : 'FireballPlayer';
+
+      const rawSurvivor: SkillGroup = {
+        id: 'raw_survivor',
+        label: 'raw_survivor',
+        enabled: true,
+        mainActiveSkillIndex: 3,
+        gems: [
+          { instanceId: 'rs0', gemId: grantId, level: 20, quality: 0, enabled: true, fromItem: true },
+          { instanceId: 'rs1', ...rawMeta, level: 20, quality: 0, enabled: true },
+          { instanceId: 'rs2', gemId: extraId, level: 20, quality: 0, enabled: true },
+        ],
+      };
+      const rawGranted: SkillGroup = {
+        id: 'raw_granted',
+        label: 'raw_granted',
+        enabled: true,
+        mainActiveSkillIndex: 2,
+        gems: [
+          { instanceId: 'rg0', ...rawMeta, level: 20, quality: 0, enabled: true, fromItem: true },
+          { instanceId: 'rg1', gemId: grantId, level: 20, quality: 0, enabled: true },
+          { instanceId: 'rg2', gemId: extraId, level: 20, quality: 0, enabled: true },
+        ],
+      };
+      const staleWithSkillId: SkillGroup = {
+        id: 'stale_with_skill',
+        label: 'stale_with_skill',
+        enabled: true,
+        mainActiveSkillIndex: 1,
+        gems: [
+          { instanceId: 'sw0', gemId: grantId, level: 20, quality: 0, enabled: true, fromItem: true },
+          { instanceId: 'sw1', gemId: `${game}_retired_fireball`, skillIdAttr: secondarySkillId, nameSpec: 'Fireball', level: 20, quality: 0, enabled: true },
+        ],
+      };
+      const nameOnlySurvivor: SkillGroup = {
+        id: 'name_only',
+        label: 'name_only',
+        enabled: true,
+        mainActiveSkillIndex: 1,
+        gems: [
+          { instanceId: 'no0', gemId: grantId, level: 20, quality: 0, enabled: true, fromItem: true },
+          { instanceId: 'no1', gemId: 'RetiredSpellId', nameSpec: one ? 'Arc' : 'Comet', level: 20, quality: 0, enabled: true },
+        ],
+      };
+
+      // Before registration: non-default raw paths with secondary skillIdAttr must gate instead of remapping against an incomplete list
+      for (const grp of [rawSurvivor, rawGranted, staleWithSkillId, nameOnlySurvivor]) {
+        expect(freshNeeds(cur, ref, grp), grp.id).toBe(true);
+        expect(freshCan(cur, ref, grp, 'en').ok, grp.id).toBe(false);
+        expect(freshCopy(cur, ref, grp, 'en').ok, grp.id).toBe(false);
+      }
+
+      // After registration: raw metadata paths resolve and preserve exact selected active, while stale primary IDs remain rejected
+      freshData.registerGemsData(game, gemsPayload);
+      for (const [grp, expectedPrimaryId, expectedIndex] of [
+        [rawSurvivor, extraId, 2],
+        [rawGranted, grantId, 1],
+      ] as const) {
+        expect(freshNeeds(cur, ref, grp)).toBe(false);
+        expect(freshCan(cur, ref, grp, 'en').ok).toBe(true);
+        const res = freshCopy(cur, ref, grp, 'en');
+        if (!res.ok) throw Error(res.reason);
+        const copied = res.nextBuild.skills.at(-1)!;
+        expect(copied.mainActiveSkillIndex).toBe(expectedIndex);
+        expect(freshCalc.resolveGroupActiveCandidates(res.nextBuild, copied).primary?.def.id).toBe(expectedPrimaryId);
+      }
+
+      for (const grp of [staleWithSkillId, nameOnlySurvivor]) {
+        expect(freshNeeds(cur, ref, grp)).toBe(false);
+        expect(freshCan(cur, ref, grp, 'en')).toMatchObject({
+          ok: false, reason: expect.stringContaining('no verified active skill'),
+        });
+        expect(freshCopy(cur, ref, grp, 'en').ok).toBe(false);
+      }
     }
   });
 });

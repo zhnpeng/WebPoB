@@ -394,9 +394,8 @@ export async function previewEquipReferenceItems(
   return deltas;
 }
 
-function resolveGemDefinitionById(build: Build, gem: GemInstance) {
-  return getGemById(build.game, gem.gemId, build.tree.treeVersion) ??
-    (gem.skillIdAttr ? getGemById(build.game, gem.skillIdAttr, build.tree.treeVersion) : undefined);
+function resolveCalculatorGemDefinition(build: Build, gem: GemInstance) {
+  return getGemById(build.game, gem.gemId, build.tree.treeVersion);
 }
 
 function classifyGemCategory(
@@ -404,30 +403,15 @@ function classifyGemCategory(
   gem: GemInstance,
   groupCandidates?: ReturnType<typeof resolveGroupActiveCandidates>,
 ): ColdGemCategory {
-  const byId = resolveGemDefinitionById(build, gem);
+  const byId = resolveCalculatorGemDefinition(build, gem);
   if (byId) return byId.category;
   if (groupCandidates?.effectiveActiveCandidates.some(
     c => c.inst.instanceId === gem.instanceId && !c.supportInstanceId,
   )) {
     return 'active';
   }
-  const known = lookupKnownGemCategoryById(build.game, gem.gemId);
-  if (known !== 'unknown') return known;
-  if (gem.skillIdAttr) {
-    const bySkill = lookupKnownGemCategoryById(build.game, gem.skillIdAttr);
-    if (bySkill !== 'unknown') return bySkill;
-  }
-  const rawId = gem.gemId.trim();
-  const hasExplicitUnmatchedId = Boolean(
-    gem.skillIdAttr ||
-    /^metadata\/items\/gems?\//i.test(rawId) ||
-    rawId.toLowerCase().startsWith(`${build.game}_`),
-  );
-  if (!hasExplicitUnmatchedId) {
-    const byName = findGemByName(build.game, gem.nameSpec ?? gem.gemId);
-    if (byName && !(gem.fromItem && byName.category === 'support')) {
-      return byName.category;
-    }
+  if (!hasOfficialGemsLoaded(build.game)) {
+    return lookupKnownGemCategoryById(build.game, gem.gemId);
   }
   return 'unknown';
 }
@@ -438,13 +422,18 @@ function resolveGem(
   locale: Locale,
   groupCandidates?: ReturnType<typeof resolveGroupActiveCandidates>,
 ) {
-  const byId = resolveGemDefinitionById(build, gem);
+  const byId = resolveCalculatorGemDefinition(build, gem);
   const category = classifyGemCategory(build, gem, groupCandidates);
-  const byName = !byId ? findGemByName(build.game, gem.nameSpec ?? gem.gemId) : undefined;
-  const def = byId ?? (byName && (category === 'unknown' ? !gem.fromItem : byName.category === category) ? byName : undefined);
+  const bySecondary = !byId
+    ? (gem.skillIdAttr ? getGemById(build.game, gem.skillIdAttr, build.tree.treeVersion) : undefined) ??
+      findGemByName(build.game, gem.nameSpec ?? gem.gemId)
+    : undefined;
+  const def = byId ?? (bySecondary && !(gem.fromItem && bySecondary.category === 'support') ? bySecondary : undefined);
   const fallback = stripPoEMarkup(gem.nameSpec ?? gem.gemId);
   return {
-    gem, key: (def?.id ?? gem.gemId).trim().toLowerCase(),
+    gem,
+    key: (def?.id ?? gem.gemId).trim().toLowerCase(),
+    displayCategory: def?.category ?? category,
     name: localizeCleanText(def?.name, locale) || (locale === 'en' || /[\u3400-\u9fff]/.test(fallback)
       ? (locale === 'zh-TW' ? toTraditionalZh(fallback) : fallback) : uiText(locale, '未知宝石', 'Unknown gem', '未知寶石')),
     color: def?.color ?? 'white',
@@ -461,7 +450,7 @@ function indexedGroups(build: Build, locale: Locale) {
     const active = new Set<string>();
     for (const gem of gems) {
       if (!gem.key) continue;
-      const nonSupport = gem.category !== 'support';
+      const nonSupport = gem.displayCategory !== 'support';
       if (nonSupport) active.add(gem.key);
       weights.set(gem.key, (weights.get(gem.key) ?? 0) + (nonSupport ? 3 : 1));
     }
@@ -620,7 +609,7 @@ export function isSkillCopyRemapAmbiguous(effectiveReference: Build, group: Skil
   const resolved = resolveGroupActiveCandidates(effectiveReference, group);
   return group.gems.some(inst => {
     if (!inst.enabled) return false;
-    if (resolveGemDefinitionById(effectiveReference, inst)) {
+    if (resolveCalculatorGemDefinition(effectiveReference, inst)) {
       return false;
     }
     return !resolved.effectiveActiveCandidates.some(
