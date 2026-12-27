@@ -1,0 +1,528 @@
+import {
+  getAllWeaponSetNodeIds, getCleanItemModLines, getWeaponSetForSlot, getWeaponSetNodeIds,
+  getWeaponSlotsForSet, hasPoe2ExtraRingSlotUnlock, hasPoe2SquireUiState, hasProsperosBladeUnlock,
+  hasThirdWeaponSetState, isOffHandWeaponSlot, isPoe2SquireSlot, isProsperoCoinSlot,
+  POE2_EXTRA_RING_SLOT, POE2_PROSPERO_COIN_SLOTS, POE2_SQUIRE_SLOTS, POE2_WEAPON_SET_3_SLOTS,
+  stripPoe2ClientKeyMarkup,
+  type Build, type CalcOutput, type EquipmentSlotId, type GameId, type GemInstance,
+  type Item, type Locale, type SkillGroup,
+} from '@webpob/core';
+import {
+  baseMatchesEquipmentSlot, findGemByName, getBaseItemStats, getGemById, getRuleset,
+  getSelectedPassiveVariantEffect, getTreeForGame, normalizeTreeVersion,
+} from '@webpob/data';
+import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
+import { verifiedOutputContext } from '../workers/calcContext';
+import { calculateBatchInWorker } from '../workers/calcWorkerClient';
+import { localizeCleanText, stripPoEMarkup } from './alliesWorkspace';
+import { deltaPercent, semanticJson } from './buildExperience';
+import { addItemToBuild, socketJewelInBuild } from './itemBuildTransition';
+import {
+  canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand, hasCantUseBodyArmour, hasCantUseHelmet,
+  resolveItemWeaponHandedness, validatePoe2OffHandSlot,
+} from './itemSlotRules';
+import { canSocketPoe2JewelInNode, isJewelItem } from './jewelSockets';
+
+type Rejection = { ok: false; reason: string };
+type Check = { ok: true } | Rejection;
+type Change = { ok: true; nextBuild: Build } | Rejection;
+const reject = (reason: string): Rejection => ({ ok: false, reason });
+const wrongGame = (locale: Locale) => reject(uiText(locale,
+  '只能在同一游戏中复制或装备。', 'Copy and equip require the same game.', '只能在同一遊戲中複製或裝備。'));
+
+let sequence = 0;
+function freshId(kind: string, taken: (id: string) => boolean) {
+  let id: string;
+  do { id = 'cmp_' + kind + '_' + Date.now() + '_' + ++sequence; } while (taken(id));
+  return id;
+}
+
+export type ItemTarget = { kind: 'slot'; slot: EquipmentSlotId } | { kind: 'jewel'; nodeId: number };
+export interface ComparedItemSlot {
+  key: string;
+  label: string;
+  target: ItemTarget;
+  currentItem?: Item;
+  referenceItem?: Item;
+  currentFlaskActive?: boolean;
+  referenceFlaskActive?: boolean;
+  different: boolean;
+  equip: Check;
+  mods: ReturnType<typeof diffItemModLines>;
+}
+
+export interface ComparedMod {
+  template: string;
+  magnitude: number;
+  text: string;
+  status: 'exclusive' | 'higher' | 'lower' | 'equal';
+}
+
+function cleanMods(item: Item | undefined, game: GameId, locale: Locale): ComparedMod[] {
+  return getCleanItemModLines(item).map(raw => {
+    const line = stripPoe2ClientKeyMarkup(raw).trim().replace(/\s+/g, ' ');
+    const values: number[] = [];
+    const template = line.toLowerCase().replace(/[-+]?\d+(?:\.\d+)?/g, token => {
+      values.push(Number(token));
+      return token.startsWith('+') ? '+#' : '#';
+    });
+    let text = stripPoe2ClientKeyMarkup(localizeStatLine(line, locale, game));
+    if (locale === 'zh-TW') text = toTraditionalZh(text);
+    // Custom modifiers can lack a translation. Keep their rolls visible without leaking raw templates.
+    if (locale !== 'en' && /[a-z]{3,}/i.test(text) && !/[\u3400-\u9fff]/.test(text)) {
+      text = [uiText(locale, '未翻译词缀', '', '未翻譯詞綴'), ...values].join(' ');
+    }
+    return { template, magnitude: values.reduce((a, b) => a + b, 0) / (values.length || 1), text, status: 'exclusive' };
+  });
+}
+
+export function diffItemModLines(
+  currentItem: Item | undefined, referenceItem: Item | undefined, game: GameId, refGame: GameId, locale: Locale,
+) {
+  const current = cleanMods(currentItem, game, locale);
+  const reference = cleanMods(referenceItem, refGame, locale);
+  // Pair successive occurrences once, preserving each item's original order.
+  for (const a of current) {
+    const b = reference.find(line => line.status === 'exclusive' && line.template === a.template);
+    if (!b) continue;
+    const delta = a.magnitude - b.magnitude;
+    a.status = delta > 0 ? 'higher' : delta < 0 ? 'lower' : 'equal';
+    b.status = delta > 0 ? 'lower' : delta < 0 ? 'higher' : 'equal';
+  }
+  return { current, reference };
+}
+
+function allocated(build: Build) {
+  return new Set([...build.tree.allocatedNodeIds, ...getAllWeaponSetNodeIds(build.tree), ...(build.tree.clusterNodeIds ?? [])]);
+}
+
+function jewelEntries(build: Build) {
+  const ids = allocated(build);
+  return new Map(Object.entries(build.tree.socketedJewels ?? {}).flatMap(([id, itemId]) => {
+    const item = build.items[itemId];
+    return item && ids.has(Number(id)) ? [[Number(id), item] as const] : [];
+  }));
+}
+
+// Match the belt, selected passive and quest capacity used by the store's charm reconciliation.
+function charmCapacity(build: Build) {
+  if (build.game !== 'poe2') return 0;
+  const belt = build.items[build.equipped.Belt ?? ''];
+  const tree = getTreeForGame(build.game, build.tree.treeVersion);
+  let count = 0;
+  function add(lines: string[]) {
+    for (const line of lines) {
+      const match = /^(Has |\+)(\d+) Charm Slots?$/i.exec(line.trim());
+      if (match) count = match[1] === '+' ? count + Number(match[2]) : Math.max(count, Number(match[2]));
+    }
+  }
+  if (belt) {
+    add(getCleanItemModLines(belt));
+    count ||= belt.charmSlots || Number(belt.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1]) || 1;
+  }
+  for (const id of new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)])) {
+    const node = tree.nodes[id];
+    if (node) add(getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[id])?.stats ?? node.stats);
+  }
+  add((build.config.customMods ?? '').split(/\r?\n/));
+  if (!build.tree.allocatedNodeIds.includes(22820)) count += Number(build.config.rawInputs?.__questCharmSlots ?? 0);
+  return count;
+}
+
+function slotOrder(a: Build, b: Build): EquipmentSlotId[] {
+  const builds = [a, b];
+  const occupied = (slot: EquipmentSlotId) => builds.some(build => Boolean(build.equipped[slot]));
+  const inRules = (slot: EquipmentSlotId) => builds.some(build => getRuleset(build.game).equipmentSlots.includes(slot));
+  const slots: EquipmentSlotId[] = ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap'];
+  if (builds.some(build => hasThirdWeaponSetState(build))) slots.push(...POE2_WEAPON_SET_3_SLOTS);
+  slots.push('Helmet', 'Body Armour', 'Gloves', 'Boots', 'Amulet', 'Ring 1', 'Ring 2');
+  if (builds.some(build => hasPoe2ExtraRingSlotUnlock(build)) || occupied(POE2_EXTRA_RING_SLOT)) slots.push(POE2_EXTRA_RING_SLOT);
+  slots.push('Belt');
+  if (builds.some(build => hasProsperosBladeUnlock(build)) || POE2_PROSPERO_COIN_SLOTS.some(occupied)) {
+    slots.push(...POE2_PROSPERO_COIN_SLOTS);
+  }
+  for (const slot of ['Graft 1', 'Graft 2'] as const) if (inRules(slot) || occupied(slot)) slots.push(slot);
+  if (builds.some(build => hasPoe2SquireUiState(build))) slots.push(...POE2_SQUIRE_SLOTS);
+  for (const slot of ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] as const) if (inRules(slot)) slots.push(slot);
+  const capacity = Math.max(charmCapacity(a), charmCapacity(b));
+  for (const slot of ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const) {
+    if (inRules(slot) && (Number(slot.slice(-1)) <= capacity || occupied(slot))) slots.push(slot);
+  }
+  return slots;
+}
+
+function itemSignature(item?: Item) {
+  if (!item) return '';
+  const { name, baseName, baseTypeId, rarity, quality, sockets, socketCount, jewelSocketCount, filledSocketCount,
+    runes, catalyst, catalystQuality, spiritBase, charmSlots, weaponStats, armourStats, influences, corrupted,
+    doubleCorrupted, sanctified, mirrored, fractured, synthesised, searingExarch, eaterOfWorlds } = item;
+  return semanticJson({ name, baseName, baseTypeId, rarity, quality, sockets, socketCount, jewelSocketCount,
+    filledSocketCount, runes, catalyst, catalystQuality, spiritBase, charmSlots, weaponStats, armourStats,
+    influences, corrupted, doubleCorrupted, sanctified, mirrored, fractured, synthesised, searingExarch, eaterOfWorlds,
+    mods: getCleanItemModLines(item).map(stripPoe2ClientKeyMarkup).sort() });
+}
+
+export function buildComparedItemSlots(current: Build, effectiveReference: Build, locale: Locale): ComparedItemSlot[] {
+  const ref = effectiveReference;
+  const rows: ComparedItemSlot[] = [];
+  function append(key: string, label: string, target: ItemTarget, currentItem?: Item, referenceItem?: Item) {
+    const toggle = target.kind === 'slot' && /^(Flask|Charm) /.test(target.slot) ? target.slot : undefined;
+    const currentFlaskActive = toggle ? Boolean(current.activeFlaskSlots?.[toggle]) : undefined;
+    const referenceFlaskActive = toggle ? Boolean(ref.activeFlaskSlots?.[toggle]) : undefined;
+    rows.push({
+      key, label, target, currentItem, referenceItem, currentFlaskActive, referenceFlaskActive,
+      different: currentFlaskActive !== referenceFlaskActive || itemSignature(currentItem) !== itemSignature(referenceItem),
+      mods: diffItemModLines(currentItem, referenceItem, current.game, ref.game, locale),
+      equip: referenceItem ? canEquipReferenceItemInTarget(current, ref.game, target, referenceItem, locale) : { ok: true },
+    });
+  }
+  for (const slot of slotOrder(current, ref)) {
+    append(slot, getSlotLabel(locale, slot), { kind: 'slot', slot },
+      current.items[current.equipped[slot] ?? ''], ref.items[ref.equipped[slot] ?? '']);
+  }
+  const left = jewelEntries(current);
+  const right = jewelEntries(ref);
+  const shared = current.game === ref.game && normalizeTreeVersion(current.tree.treeVersion) === normalizeTreeVersion(ref.tree.treeVersion);
+  function jewel(build: Build, nodeId: number, side?: 'current' | 'reference') {
+    const node = getTreeForGame(build.game, build.tree.treeVersion).nodes[nodeId];
+    const name = localizeCleanText(node?.name, locale);
+    const label = name && (locale === 'en' || /[\u3400-\u9fff]/.test(name)) ? name : getSlotLabel(locale, 'Jewel');
+    append('jewel:' + (side ? side + ':' : '') + nodeId, label + ' #' + nodeId, { kind: 'jewel', nodeId },
+      side !== 'reference' ? left.get(nodeId) : undefined, side !== 'current' ? right.get(nodeId) : undefined);
+  }
+  if (shared) {
+    for (const id of new Set([...left.keys(), ...right.keys()])) jewel(current, id);
+  } else {
+    for (const id of left.keys()) jewel(current, id, 'current');
+    for (const id of right.keys()) jewel(ref, id, 'reference');
+  }
+  return rows;
+}
+
+function cloneItem(current: Build, item: Item) {
+  const clone = structuredClone(item);
+  clone.id = freshId('item', id => id === item.id || Object.hasOwn(current.items, id));
+  return clone;
+}
+
+export function copyReferenceItemToBuild(current: Build, refGame: GameId, refItem: Item, locale: Locale = 'en'): Change {
+  if (current.game !== refGame) return wrongGame(locale);
+  return { ok: true, nextBuild: addItemToBuild(current, cloneItem(current, refItem)) };
+}
+
+function slotUnlocked(build: Build, slot: EquipmentSlotId) {
+  if (slot === POE2_EXTRA_RING_SLOT) return build.game === 'poe1' || hasPoe2ExtraRingSlotUnlock(build);
+  if (isProsperoCoinSlot(slot)) return hasProsperosBladeUnlock(build);
+  if (POE2_WEAPON_SET_3_SLOTS.includes(slot)) return hasThirdWeaponSetState(build);
+  if (isPoe2SquireSlot(slot)) return hasPoe2SquireUiState(build);
+  if (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap') return true;
+  if (slot.startsWith('Graft ') && build.game === 'poe1' && build.equipped[slot]) return true;
+  if (!getRuleset(build.game).equipmentSlots.includes(slot)) return false;
+  return !slot.startsWith('Charm ') || Number(slot.slice(-1)) <= charmCapacity(build);
+}
+
+export function canEquipReferenceItemInTarget(
+  current: Build, refGame: GameId, target: ItemTarget, refItem: Item, locale: Locale,
+): Check {
+  const { game } = current;
+  if (game !== refGame) return wrongGame(locale);
+  const incompatible = () => reject(uiText(locale,
+    '物品类型与槽位不兼容。', 'This item does not fit this slot.', '物品類型與欄位不相容。'));
+  if (target.kind === 'jewel') {
+    const { nodeId } = target;
+    const tree = getTreeForGame(game, current.tree.treeVersion);
+    const node = tree.nodes[nodeId];
+    if (!node || !(node.kind === 'jewel' || ('isJewelSocket' in node && node.isJewelSocket))) {
+      return reject(uiText(locale, '当前天赋树没有此珠宝插槽。', 'This jewel socket is missing from the current tree.',
+        '目前天賦樹沒有此珠寶插槽。'));
+    }
+    if (!allocated(current).has(nodeId)) {
+      return reject(uiText(locale, '可先复制进装备库，分配此珠宝插槽后才能装备。',
+        'Copy to Stash is available. Allocate this jewel socket first to equip.',
+        '可先複製進裝備庫，配置此珠寶插槽後才能裝備。'));
+    }
+    if (!isJewelItem(refItem, game) || (game === 'poe2' && !canSocketPoe2JewelInNode(nodeId, refItem, tree))) {
+      return incompatible();
+    }
+    return { ok: true };
+  }
+  const { slot } = target;
+  if (!slotUnlocked(current, slot)) {
+    return reject(uiText(locale, '当前构筑未解锁此槽位。', 'This slot is locked in the current build.', '目前構築尚未解鎖此欄位。'));
+  }
+  if (slot === 'Helmet') {
+    const tree = getTreeForGame(game, current.tree.treeVersion);
+    const active = [...current.tree.allocatedNodeIds, ...getWeaponSetNodeIds(current.tree, current.activeWeaponSet),
+      ...(current.tree.clusterNodeIds ?? [])].flatMap(id => tree.nodes[id] ?? []);
+    if (hasCantUseHelmet(current, active)) {
+      return reject(uiText(locale, '当前构筑无法使用头盔。', 'This build cannot use helmets.', '目前構築無法使用頭盔。'));
+    }
+  }
+  if (slot === 'Body Armour' && hasCantUseBodyArmour(current)) {
+    return reject(uiText(locale, '当前构筑无法使用胸甲。', 'This build cannot use body armour.', '目前構築無法使用胸甲。'));
+  }
+  const validation = validatePoe2OffHandSlot(current, refItem, slot, locale);
+  if (!validation.valid) return validation.reason ? reject(validation.reason) : incompatible();
+  // Squire validation already applies the companion's own base/handedness rules.
+  if (isPoe2SquireSlot(slot)) return { ok: true };
+  const base = getBaseItemStats(refItem.baseName, 0, game, refItem);
+  let fits = baseMatchesEquipmentSlot(slot, base ?? {}, game, refItem.baseName);
+  if (!base?.itemType && !base?.craftTags?.length && !base?.weapon && !isJewelItem(refItem, game) &&
+      (!base?.armour || (base.armour.blockChance && isOffHandWeaponSlot(slot)))) {
+    fits ||= refItem.slotType === slot;
+  }
+  if (isOffHandWeaponSlot(slot)) {
+    const activeWeaponSet = getWeaponSetForSlot(slot) ?? 1;
+    const hand = resolveItemWeaponHandedness(refItem, game);
+    if (hand?.twoHanded) {
+      if (!canWieldWeaponInOneHand(hand, canWieldTwoHandedMartialInOneHand({ ...current, activeWeaponSet }))) {
+        return incompatible();
+      }
+      // A permitted two-hander is normally classified only as a main-hand base.
+      fits ||= baseMatchesEquipmentSlot('Weapon 1', base ?? {}, game, refItem.baseName) || !base;
+    }
+    if (game === 'poe1') {
+      const { main } = getWeaponSlotsForSet(activeWeaponSet);
+      const weapon = resolveItemWeaponHandedness(current.items[current.equipped[main] ?? ''], game);
+      const quiver = base?.itemType === 'Quiver' || /\bquiver\b/i.test(refItem.baseName);
+      if (weapon?.twoHanded && !(weapon.weaponType === 'Bow' && quiver)) return incompatible();
+    }
+  }
+  return fits ? { ok: true } : incompatible();
+}
+
+export function equipReferenceItemInBuild(
+  current: Build, refGame: GameId, target: ItemTarget, refItem: Item, locale: Locale,
+): Change {
+  const check = canEquipReferenceItemInTarget(current, refGame, target, refItem, locale);
+  if (!check.ok) return check;
+  const clone = cloneItem(current, refItem);
+  const nextBuild = target.kind === 'slot' ? addItemToBuild(current, clone, target.slot)
+    : socketJewelInBuild(current, target.nodeId, clone, getTreeForGame(current.game, current.tree.treeVersion));
+  if (target.kind === 'jewel' && nextBuild.tree.socketedJewels?.[target.nodeId] !== clone.id) {
+    return reject(uiText(locale, '此珠宝插槽已失效。', 'This jewel socket is no longer available.', '此珠寶插槽已失效。'));
+  }
+  return { ok: true, nextBuild };
+}
+
+export interface EquipDelta {
+  dpsDelta: number;
+  dpsPct: number | null;
+  ehpDelta: number;
+  ehpPct: number | null;
+  lifeDelta: number;
+  esDelta: number;
+}
+
+type PreviewTarget = Pick<ComparedItemSlot, 'key' | 'target' | 'referenceItem'>;
+interface PreviewOptions {
+  batch?: typeof calculateBatchInWorker;
+  verify?: typeof verifiedOutputContext;
+  signal?: AbortSignal;
+}
+
+/** Each candidate changes one slot relative to the same baseline. Never publish partial cancelled batches. */
+export async function previewEquipReferenceItems(
+  current: Build, baselineCalc: CalcOutput, refGame: GameId, targets: readonly PreviewTarget[], locale: Locale,
+  { batch = calculateBatchInWorker, verify = verifiedOutputContext, signal }: PreviewOptions = {},
+): Promise<Record<string, EquipDelta>> {
+  const revision = baselineCalc.context?.dataRevision;
+  if (!revision || current.game !== refGame || baselineCalc.game !== current.game || !verify(baselineCalc, current)) return {};
+  const deltas: Record<string, EquipDelta> = {};
+  const baseDps = baselineCalc.offence.fullDps ?? baselineCalc.offence.totalDps;
+  const base = baselineCalc.defence;
+  for (let i = 0; i < targets.length; i += 10) {
+    if (signal?.aborted) return {};
+    const candidates = targets.slice(i, i + 10).flatMap(({ key, target, referenceItem }) => {
+      if (!referenceItem) return [];
+      const result = equipReferenceItemInBuild(current, refGame, target, referenceItem, locale);
+      return result.ok ? [{ key, build: result.nextBuild }] : [];
+    });
+    if (!candidates.length) continue;
+    const outputs = await batch(candidates, locale);
+    if (signal?.aborted) return {};
+    for (const { key, build } of candidates) {
+      const out = outputs[key];
+      if (!out || out.game !== build.game || out.context?.dataRevision !== revision || !verify(out, build)) continue;
+      const dps = out.offence.fullDps ?? out.offence.totalDps;
+      const defence = out.defence;
+      if (![dps, defence.effectiveHitPool, defence.life, defence.energyShield].every(Number.isFinite)) continue;
+      deltas[key] = {
+        dpsDelta: dps - baseDps, dpsPct: deltaPercent(dps, baseDps),
+        ehpDelta: defence.effectiveHitPool - base.effectiveHitPool,
+        ehpPct: deltaPercent(defence.effectiveHitPool, base.effectiveHitPool),
+        lifeDelta: defence.life - base.life, esDelta: defence.energyShield - base.energyShield,
+      };
+    }
+  }
+  return deltas;
+}
+
+function resolveGem(build: Build, gem: GemInstance, locale: Locale) {
+  const def = getGemById(build.game, gem.gemId, build.tree.treeVersion) ??
+    findGemByName(build.game, gem.nameSpec ?? gem.gemId);
+  const fallback = stripPoEMarkup(gem.nameSpec ?? gem.gemId);
+  return {
+    gem, key: (def?.id ?? gem.gemId).trim().toLowerCase(),
+    name: localizeCleanText(def?.name, locale) || (locale === 'en' || /[\u3400-\u9fff]/.test(fallback)
+      ? (locale === 'zh-TW' ? toTraditionalZh(fallback) : fallback) : uiText(locale, '未知宝石', 'Unknown gem', '未知寶石')),
+    color: def?.color ?? 'white', active: def?.category !== 'support',
+  };
+}
+export type ComparedGem = ReturnType<typeof resolveGem>;
+
+function indexedGroups(build: Build, locale: Locale) {
+  return build.skills.map((group, index) => {
+    const gems = group.gems.map(gem => resolveGem(build, gem, locale));
+    const weights = new Map<string, number>();
+    const active = new Set<string>();
+    for (const gem of gems) {
+      if (!gem.key) continue;
+      if (gem.active) active.add(gem.key);
+      weights.set(gem.key, (weights.get(gem.key) ?? 0) + (gem.active ? 3 : 1));
+    }
+    return { group, gems, weights, active, index, main: group.id === build.mainSkillGroupId };
+  });
+}
+type IndexedGroup = ReturnType<typeof indexedGroups>[number];
+
+function similarity(a: IndexedGroup, b: IndexedGroup) {
+  // Supports alone cannot identify two unrelated active setups. Support-only groups still participate.
+  if (a.active.size && b.active.size && ![...a.active].some(key => b.active.has(key))) return 0;
+  let intersection = 0, union = 0;
+  for (const key of new Set([...a.weights.keys(), ...b.weights.keys()])) {
+    const left = a.weights.get(key) ?? 0, right = b.weights.get(key) ?? 0;
+    intersection += Math.min(left, right);
+    union += Math.max(left, right);
+  }
+  return union ? intersection / union : 0;
+}
+
+function diffLabels(a: Record<string, string>, b: Record<string, string>) {
+  return Object.keys(a).filter(key => a[key] !== b[key]).map(key => a[key] + ' → ' + b[key]);
+}
+
+function enabledText(value: boolean, locale: Locale) {
+  return value ? uiText(locale, '启用', 'Enabled', '啟用') : uiText(locale, '禁用', 'Disabled', '停用');
+}
+
+function partLabels(value: SkillGroup | GemInstance, locale: Locale) {
+  return {
+    part: uiText(locale, '部分 ', 'Part ', '部分 ') + (value.skillPart ?? 1),
+    statSet: uiText(locale, '属性组 ', 'Stat set ', '屬性組 ') + (value.statSetIndex ?? 1),
+    stage: uiText(locale, '阶段 ', 'Stage ', '階段 ') + (value.stageCount ?? 1),
+  };
+}
+
+function gemDiffs(a: GemInstance, b: GemInstance, locale: Locale) {
+  const diffs: string[] = [];
+  if (a.level !== b.level) diffs.push('Lv.' + a.level + ' → Lv.' + b.level);
+  if (a.quality !== b.quality) diffs.push('Q' + a.quality + '% → Q' + b.quality + '%');
+  if (a.enabled !== b.enabled) diffs.push(enabledText(a.enabled, locale) + ' → ' + enabledText(b.enabled, locale));
+  if ((a.count ?? 1) !== (b.count ?? 1)) {
+    diffs.push(uiText(locale, '数量 ', 'Count ', '數量 ') + (a.count ?? 1) + ' → ' + (b.count ?? 1));
+  }
+  return [...diffs, ...diffLabels(partLabels(a, locale), partLabels(b, locale))];
+}
+
+function groupLabels({ group, main }: IndexedGroup, locale: Locale) {
+  return {
+    enabled: enabledText(group.enabled, locale),
+    fullDps: 'Full DPS ' + enabledText(Boolean(group.includeInFullDps), locale),
+    main: main ? uiText(locale, '主技能', 'Main') : uiText(locale, '非主技能', 'Non-main'),
+    slot: group.slot ? getSlotLabel(locale, group.slot) : uiText(locale, '未指定槽位', 'No slot', '未指定欄位'),
+    sets: uiText(locale, '武器组 ', 'Weapon sets ', '武器組 ') +
+      ([...(group.weaponSets ?? [])].sort().join('/') || uiText(locale, '全部', 'All')),
+    active: uiText(locale, '主动技能 ', 'Active skill ', '主動技能 ') + (group.mainActiveSkillIndex ?? 1),
+    ...partLabels(group, locale),
+  };
+}
+
+export interface GemComparison {
+  current?: ComparedGem;
+  reference?: ComparedGem;
+  status: 'same' | 'changed' | 'current_only' | 'reference_only';
+  diffs: string[];
+}
+
+function alignGems(a: ComparedGem[], b: ComparedGem[], locale: Locale) {
+  const remaining = [...b];
+  const gems: GemComparison[] = a.map(current => {
+    const index = remaining.findIndex(other => other.key === current.key);
+    if (index < 0) return { current, status: 'current_only', diffs: [] };
+    const reference = remaining.splice(index, 1)[0]!;
+    const diffs = gemDiffs(current.gem, reference.gem, locale);
+    return { current, reference, status: diffs.length ? 'changed' : 'same', diffs };
+  });
+  for (const reference of remaining) gems.push({ reference, status: 'reference_only', diffs: [] });
+  return gems;
+}
+
+export interface SkillComparison {
+  status: 'paired' | 'reference_only' | 'current_only';
+  curGroup?: SkillGroup;
+  refGroup?: SkillGroup;
+  similarity: number;
+  different: boolean;
+  diffs: string[];
+  gems: GemComparison[];
+}
+
+export function pairSkillGroupsForCompare(current: Build, effectiveReference: Build, locale: Locale): SkillComparison[] {
+  const left = indexedGroups(current, locale), right = indexedGroups(effectiveReference, locale);
+  const scores = left.flatMap(a => right.map(b => ({
+    a, b, score: similarity(a, b), priority: Number(a.main) + Number(b.main),
+  }))).filter(pair => pair.score > 0);
+  scores.sort((x, y) => y.score - x.score || y.priority - x.priority || x.a.index - y.a.index || x.b.index - y.b.index);
+
+  const matches = new Map<IndexedGroup, typeof scores[number]>();
+  const used = new Set<IndexedGroup>();
+  for (const pair of scores) {
+    if (matches.has(pair.a) || used.has(pair.b)) continue;
+    matches.set(pair.a, pair);
+    used.add(pair.b);
+  }
+  function compare(a?: IndexedGroup, b?: IndexedGroup, score = 0): SkillComparison {
+    const gems = alignGems(a?.gems ?? [], b?.gems ?? [], locale);
+    const diffs = a && b ? diffLabels(groupLabels(a, locale), groupLabels(b, locale)) : [];
+    return {
+      status: !a ? 'reference_only' : !b ? 'current_only' : 'paired',
+      curGroup: a?.group, refGroup: b?.group, similarity: score, diffs, gems,
+      different: !a || !b || !!diffs.length || gems.some(gem => gem.status !== 'same'),
+    };
+  }
+  return [
+    ...left.map(a => compare(a, matches.get(a)?.b, matches.get(a)?.score)),
+    ...right.filter(b => !used.has(b)).map(b => compare(undefined, b)),
+  ];
+}
+
+export function canCopyReferenceSkillGroup(current: Build, effectiveReference: Build, group: SkillGroup, locale: Locale): Check {
+  if (current.game !== effectiveReference.game) return wrongGame(locale);
+  if (group.source || group.sourceItemId || (group.gems.length && group.gems.every(gem => gem.fromItem))) {
+    return reject(uiText(locale, '装备自带技能（可在装备对比页试穿对应装备）',
+      'Granted by item (equip the item in Items tab)', '裝備自帶技能（可在裝備對比頁試穿對應裝備）'));
+  }
+  return { ok: true };
+}
+
+export function copyReferenceSkillGroupToBuild(
+  current: Build, effectiveReference: Build, group: SkillGroup, locale: Locale = 'en',
+): Change {
+  const check = canCopyReferenceSkillGroup(current, effectiveReference, group, locale);
+  if (!check.ok) return check;
+  const clone = structuredClone(group);
+  const groups = [...current.skills, ...(current.skillSets?.flatMap(set => set.skills) ?? []), group];
+  const instances = new Set(groups.flatMap(g => g.gems.map(gem => gem.instanceId)));
+  clone.id = freshId('group', id => groups.some(g => g.id === id));
+  clone.source = undefined;
+  clone.sourceItemId = undefined;
+  clone.gems = clone.gems.filter(gem => !gem.fromItem);
+  for (const gem of clone.gems) {
+    gem.instanceId = freshId('gem', id => instances.has(id));
+    gem.skillMinionItemSet = undefined;
+  }
+  clone.weaponSets = clone.weaponSets?.filter(set => set === 1 || set === 2 || (set === 3 && hasThirdWeaponSetState(current)));
+  if (clone.slot && !getRuleset(current.game).equipmentSlots.includes(clone.slot)) clone.slot = undefined;
+  return { ok: true, nextBuild: { ...current, skills: [...current.skills, clone] } };
+}
