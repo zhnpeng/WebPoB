@@ -154,6 +154,28 @@ describe('WeGame Timeless Jewel skill overrides', () => {
       expect(current.tree.nodeOverrides).toEqual({ 16820: customNotable });
       expect(calculateBuild(current).defence.mana).toBe(546);
     }
+
+    const customPlusTribute = wegame({
+      16820: { name: 'Custom', stats: ['+100 to maximum Mana', '+3 贡品'] },
+    }, { conqueror: '' });
+    for (const current of [customPlusTribute, roundTrip(customPlusTribute)]) {
+      expect(current.tree.nodeOverrides).toEqual({ 16820: customNotable });
+      expect(calculateBuild(current).defence.mana).toBe(546);
+    }
+
+    for (const partialOrFullEchoWithTribute of [
+      [native.stats[0]!, '+3 贡品'],
+      [...native.stats, '+5 贡品'],
+    ]) {
+      const echoed = wegame({
+        16820: { name: '勇者之心', stats: partialOrFullEchoWithTribute },
+      }, { conqueror: '' });
+      for (const current of [echoed, roundTrip(echoed)]) {
+        expect(current.tree.nodeOverrides).toBeUndefined();
+        expect(runCalcSetup(current).db.getEvalContext().stats).toBeDefined();
+        expect((runCalcSetup(current).db as unknown as { sum(type: string, name: string): number }).sum('INC', 'RecoupSpeed')).toBe(15);
+      }
+    }
   });
 
   it('drops conquered keystone echoes even when optional Timeless metadata has not loaded yet', () => {
@@ -191,6 +213,31 @@ describe('WeGame Timeless Jewel skill overrides', () => {
       expect(current.tree.attributeOverrides).toEqual({ 33722: 'int' });
       expect(current.tree.nodeOverrides).toEqual({ 2672: customSmall });
       expect(calculateBuild(current).defence).toMatchObject({ mana: 567, int: 25 });
+    }
+
+    const travel = getTreeForGame('poe2', '1_0').nodes[33722]!;
+    for (const [travelOv, conqueror] of [
+      [{ grantedIntelligence: 5, stats: travel.stats }, ''],
+      [{ id: 'generic_attribute_intelligence', stats: travel.statsZh }, ''],
+      [{ grantedIntelligence: 5, stats: [...travel.stats, '+3 贡品'] }, '阿曼娜姆'],
+    ] as Array<[WeGameSkillOverride, string]>) {
+      const b = wegame({ 33722: travelOv }, { conqueror });
+      for (const current of [b, roundTrip(b)]) {
+        expect(current.tree.attributeOverrides).toEqual({ 33722: 'int' });
+        expect(current.tree.nodeOverrides).toBeUndefined();
+        expect(calculateBuild(current).defence).toMatchObject({ int: 20, mana: 452 });
+      }
+    }
+
+    const multiAttrNonTravel = wegame({
+      2672: { name: 'Custom', stats: ['+5 to Intelligence', '+8 to Strength'], grantedIntelligence: 5 },
+    }, { conqueror: '' });
+    for (const current of [multiAttrNonTravel, roundTrip(multiAttrNonTravel)]) {
+      expect(current.tree.attributeOverrides).toBeUndefined();
+      expect(current.tree.nodeOverrides).toEqual({
+        2672: { name: 'Custom', stats: ['+5 to Intelligence', '+8 to Strength'] },
+      });
+      expect(calculateBuild(current).defence).toMatchObject({ int: 20, str: 15 });
     }
   });
 

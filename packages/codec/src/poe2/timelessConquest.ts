@@ -198,7 +198,7 @@ export function importedPoe2Overrides(
     const unique = new Map<string, string>();
     for (const line of candidate.stats) {
       const signature = poe2PassiveStatSignature([line]);
-      if (owner?.grants.has(signature) || (owner?.jewelType === 'Undying Hate' && /^\+[35] to tribute$/.test(signature))) continue;
+      if (owner?.grants.has(signature) || /^\+[35] to tribute$/.test(signature)) continue;
       unique.set(signature, line);
     }
     const stats = [...unique.values()];
@@ -209,9 +209,7 @@ export function importedPoe2Overrides(
       if (vanillaEcho) continue;
       if (!owner) {
         if (!options?.preserveUnownedCustom) continue;
-        const customStats = stats.filter(line => !/^\+[35] to Tribute$/i.test(line));
-        if (!customStats.length) continue;
-        result[id] = { ...(candidate.name ? { name: candidate.name } : {}), stats: customStats };
+        result[id] = { ...(candidate.name ? { name: candidate.name } : {}), stats };
         continue;
       }
     }

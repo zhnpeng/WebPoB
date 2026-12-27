@@ -980,10 +980,25 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const stats = mainTree && node.kind === 'small'
       ? lines.filter(line => !/^\+[35] to Tribute$/i.test(line))
       : lines;
-    if (node?.kind !== 'notable' && node?.kind !== 'keystone') {
-      const isTravelAttrNode = !mainTree ||
-        /^(?:attribute|all attributes)$/i.test(node.name.en.trim()) ||
-        node.stats.some(s => /^\+\d+\s+to\s+any\s+Attribute$/i.test(s.replace(/\{[^}]*\}/g, '').trim()));
+    const isTravelAttrNode = !mainTree
+      ? node?.kind !== 'notable' && node?.kind !== 'keystone'
+      : node.kind === 'small' && (
+          /^(?:attribute|all attributes)$/i.test(node.name.en.trim()) ||
+          node.stats.some(s => /^\+\d+\s+to\s+any\s+Attribute$/i.test(s.replace(/\{[^}]*\}/g, '').trim()))
+        );
+    if (isTravelAttrNode) {
+      const nativeTravelSigs = mainTree
+        ? new Set(
+            [...node.stats, ...(node.statsZh ?? []), ...(node.statsZhTw ?? [])]
+              .flatMap(s => s.split(/\r?\n/))
+              .map(s => poe2PassiveStatSignature([s]))
+              .filter(Boolean),
+          )
+        : undefined;
+      const isTravelEchoOrAttrLine = (line: string) =>
+        /^\+\d+\s+to (?:Strength|Dexterity|Intelligence|any Attribute)$/i.test(line) ||
+        /^\+\d+\s*(?:任意属性|任意能力值|任意屬性)$/i.test(line) ||
+        Boolean(nativeTravelSigs?.has(poe2PassiveStatSignature([line])));
       const choices = [
         ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
         ['int', 'grantedIntelligence', 'Intelligence'],
@@ -993,11 +1008,11 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       const soleAttr = stats.length === 1
         ? /^\+\d+\s+to (Strength|Dexterity|Intelligence)$/i.exec(stats[0]!)?.[1]?.toLowerCase()
         : undefined;
-      const inferredChoice = soleAttr && isTravelAttrNode
+      const inferredChoice = soleAttr
         ? choices.find(([, , stat]) => stat.toLowerCase() === soleAttr)
         : undefined;
-      const hasNonAttrCustomLine = stats.some(line => !/^\+\d+\s+to (?:Strength|Dexterity|Intelligence)$/i.test(line));
-      const choice = (!hasNonAttrCustomLine ? explicitChoice : undefined) ?? inferredChoice;
+      const hasNonTravelCustomLine = stats.some(line => !isTravelEchoOrAttrLine(line));
+      const choice = (!hasNonTravelCustomLine && stats.length <= 1 ? explicitChoice : undefined) ?? inferredChoice;
       if (choice) {
         attributeOverrides[nodeId] = choice[0];
         continue;
