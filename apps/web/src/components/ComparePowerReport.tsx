@@ -95,9 +95,9 @@ export function ComparePowerReport({ current, effectiveReference, pair, locale, 
         <div className="min-w-0">
           <h3 className="font-semibold text-amber-200">{t('抄作业收益排行', 'Upgrade Impact', '抄作業收益排行')}</h3>
           <p className="text-xs text-zinc-400">
-            {t(`${gear} 件装备 · ${skills} 项技能 · ${tree} 个天赋大点/核心`,
+            {t(`${gear} 件装备 · ${skills} 项技能 · ${tree} 个核心/基石天赋`,
               `${gear} gear · ${skills} skills · ${tree} notables/keystones`,
-              `${gear} 件裝備 · ${skills} 項技能 · ${tree} 個顯著/核心天賦`)}
+              `${gear} 件裝備 · ${skills} 項技能 · ${tree} 個核心/關鍵天賦`)}
           </p>
         </div>
         {running ? (
@@ -156,6 +156,7 @@ export function ComparePowerReport({ current, effectiveReference, pair, locale, 
                 <Delta name={t('生命', 'Life', '生命')} value={row.lifeDelta} />
               </div>
               <button type="button" data-testid={`compare-power-apply-${row.id}`}
+                aria-label={`${t('应用', 'Apply', '套用')}: #${i + 1} ${row.label}`}
                 className="rounded border border-amber-300/40 px-3 py-2 text-amber-200 hover:bg-amber-300/10"
                 onClick={() => onTransformBuild(cur => cur === current ? row.apply(cur) : cur)}>
                 {t('应用', 'Apply', '套用')}

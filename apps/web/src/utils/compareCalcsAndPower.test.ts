@@ -1,24 +1,36 @@
-import { createElement } from 'react';
+import { readFileSync } from 'node:fs';
+import { createElement, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { resolveActiveTreeReachability } from '@webpob/calc';
+import { getWeaponSlotsForSet } from '@webpob/core';
 import type {
   Build, CalcOutput, EquipmentSlotId, GameId, GemInstance, Item, PassiveNode, SkillGroup, StatBreakdownRow,
 } from '@webpob/core';
-import { createEmptyBuild, getTreeForGame, registerTreeData } from '@webpob/data';
+import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerBaseItems, registerTreeData } from '@webpob/data';
 import { CompareCalcsView } from '../components/CompareCalcsView';
 import { ComparePowerReport } from '../components/ComparePowerReport';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
+import { computePoe2PassivePoints } from './poe2/poe2PassivePoints';
+import { reconcilePoe2Unlocks } from './poe2/poe2UnlockTransition';
+import * as power from './compareCalcsAndPower';
 import {
   buildComparePowerCandidates, diffBreakdownRowSources, diffCalcBreakdowns, evaluateComparePowerReport,
   sortComparePowerRows, type ComparePowerCandidate,
 } from './compareCalcsAndPower';
+
+vi.mock('react', async original => {
+  const react = await original<typeof import('react')>();
+  return { ...react, useState: vi.fn(react.useState) };
+});
 
 function metric(label: string, props: Partial<StatBreakdownRow> = {}): StatBreakdownRow {
   return { label, labelZh: label, base: 1, incPct: 0, moreMultiplier: 1, total: 1, sources: [], ...props };
 }
 function calc(build: Build, ...breakdowns: StatBreakdownRow[]): CalcOutput {
   return {
-    ...createEmptyCalcOutput(build), breakdowns,
+    ...createEmptyCalcOutput(build),
+    breakdowns: breakdowns.length ? breakdowns : [metric('Total DPS', { labelZh: '总 DPS' })],
     context: {
       requestedGame: build.game, resolvedGame: build.game, status: 'ready',
       requestedTreeVersion: build.tree.treeVersion, resolvedTreeVersion: build.tree.treeVersion,
@@ -115,6 +127,7 @@ describe('reference upgrades', () => {
   it('uses active slots, enforces unlocks, rejects invalid gear and clones a fresh item on every apply', () => {
     const cur = createEmptyBuild('poe2');
     equip(cur, 'Weapon 1', 'Test Bow');
+    equip(cur, 'Belt', 'Test Belt');
     equip(cur, 'Body Armour', 'Test Armour', { id: 'compare-item-Body-Armour' });
     const ref = structuredClone(cur);
     equip(ref, 'Body Armour', 'Test Armour', { explicits: ['+90 to maximum Life'] });
@@ -142,6 +155,46 @@ describe('reference upgrades', () => {
     cur.tree.allocatedNodeIds.push(34785);
     expect(buildComparePowerCandidates(cur, ref, 'en').some(c => c.detail === 'Ring 3')).toBe(true);
     expect(buildComparePowerCandidates(cur, createEmptyBuild('poe1'), 'en')).toEqual([]);
+  });
+
+  it('requires usable PoE 2 charm capacity and the belt exception for swapped flasks', () => {
+    const cur = createEmptyBuild('poe2');
+    const ref = structuredClone(cur);
+    equip(ref, 'Flask 1', 'Ultimate Mana Flask');
+    equip(ref, 'Flask 2', 'Ultimate Life Flask');
+    equip(ref, 'Charm 1', 'Amethyst Charm');
+    equip(ref, 'Charm 3', 'Amethyst Charm');
+    equip(ref, 'Charm 4', 'Amethyst Charm');
+    const ids = () => buildComparePowerCandidates(cur, ref, 'en').map(c => c.id);
+    expect(ids()).toEqual([]);
+    const belt = equip(cur, 'Belt', 'Test Belt', { charmSlots: 3 });
+    expect(ids()).toEqual(['item-Charm-1', 'item-Charm-3']);
+    delete belt.charmSlots;
+    belt.rawText = 'Charm Slots: 3';
+    expect(ids()).toEqual(['item-Charm-1', 'item-Charm-3']);
+    belt.explicits = ['Life and Mana Flasks can be equipped in either slot', 'Has 1 Charm Slot', '+1 Charm Slot'];
+    expect(ids()).toEqual(['item-Flask-1', 'item-Flask-2', 'item-Charm-1']);
+    cur.config.customMods = '+1 Charm Slot';
+    cur.config.rawInputs = { __questCharmSlots: 1 };
+    expect(ids()).toContain('item-Charm-4');
+    cur.tree.allocatedNodeIds.push(22820);
+    expect(ids()).not.toContain('item-Charm-4');
+    expect(ids()).toContain('item-Charm-3');
+  });
+
+  it('uses only the active set and selected passive effect for charm grants', () => {
+    const { current, ref } = graph('poe2');
+    const tree = structuredClone(getTreeForGame('poe2', '99_88'));
+    tree.nodes[7]!.stats = ['+1 Charm Slot'];
+    tree.nodes[7]!.variantEffects = [{ id: 99, name: { en: 'Choice', zh: '选项' }, stats: ['+3 Charm Slots'] }];
+    registerTreeData(tree);
+    equip(ref, 'Charm 3', 'Amethyst Charm');
+    const offered = () => buildComparePowerCandidates(current, ref, 'en').some(c => c.id === 'item-Charm-3');
+    expect(offered()).toBe(false);
+    current.tree.masteryEffects[7] = '99';
+    expect(offered()).toBe(true);
+    current.activeWeaponSet = 2;
+    expect(offered()).toBe(false);
   });
 
   it('respects equipment disablers and ignores identity-only differences', () => {
@@ -201,6 +254,49 @@ describe('reference upgrades', () => {
   });
 });
 
+describe.each([1, 2] as const)('PoE 1 weapon set %i', set => {
+  beforeAll(() => {
+    registerBaseItems(JSON.parse(readFileSync(new URL('../../public/data/poe1-bases.json', import.meta.url), 'utf8')));
+  });
+  const { main, off } = getWeaponSlotsForSet(set);
+
+  it.each([
+    ['Vaal Axe', 'Archon Kite Shield', false],
+    ['Iron Sword', 'Artillery Quiver', false],
+    ['Short Bow', 'Archon Kite Shield', false],
+    ['Short Bow', 'Rusted Sword', false],
+    ['Rusted Sword', 'Vaal Axe', false],
+    ['Driftwood Wand', 'Rusted Sword', false],
+    ['Rusted Sword', 'Driftwood Wand', false],
+    ['Short Bow', 'Artillery Quiver', true],
+    ['Driftwood Wand', 'Archon Kite Shield', true],
+    ['Driftwood Wand', 'Driftwood Wand', true],
+    ['Rusted Sword', 'Rusted Sword', true],
+  ] as const)('checks both directions of %s and %s', (mainName, offName, compatible) => {
+    const cur = createEmptyBuild('poe1');
+    cur.activeWeaponSet = set;
+    const ref = structuredClone(cur);
+    // Iron Sword is an imported base without a catalogue record.
+    const weapon = equip(cur, main, mainName, mainName === 'Iron Sword' ? { weaponStats: {
+      weaponType: 'Sword', twoHanded: false, physicalMin: 1, physicalMax: 2, attacksPerSecond: 1, critChance: 5,
+    } } : {});
+    const other = equip(ref, off, offName);
+    const incomingOff = buildComparePowerCandidates(cur, ref, 'en');
+    expect(incomingOff).toHaveLength(compatible ? 1 : 0);
+    if (compatible) expect(incomingOff[0]!.apply(cur).equipped[main]).toBe(weapon.id);
+
+    const inactive = getWeaponSlotsForSet(set === 1 ? 2 : 1);
+    equip(ref, inactive.off, 'Archon Kite Shield');
+    const [incomingMain] = buildComparePowerCandidates(ref, cur, 'en');
+    const next = incomingMain!.apply(ref);
+    expect(next.items[next.equipped[main]!]!.baseName).toBe(mainName);
+    expect(next.equipped[off]).toBe(compatible ? other.id : undefined);
+    expect(next.items[other.id]).toEqual(other);
+    expect(next.equipped[inactive.off]).toBe(inactive.off);
+    expect(ref.equipped[off]).toBe(other.id);
+  });
+});
+
 function graph(game: GameId) {
   const version = '99_88';
   const nodes: Record<number, PassiveNode> = {};
@@ -252,6 +348,14 @@ describe('passive paths and jewels', () => {
     expect(id).not.toBe('j');
     expect(next.items[id]).toMatchObject({ name: 'Example' });
     expect(rows[1]?.label).toBe('天賦 4');
+    expect(rows.slice(1).map(r => r.detail)).toEqual(['核心天賦', '關鍵天賦']);
+    expect(buildComparePowerCandidates(current, ref, 'zh-CN').slice(1).map(r => r.detail))
+      .toEqual(['核心天赋', '基石天赋']);
+    for (const [locale, subtitle] of [['zh-CN', '2 个核心/基石天赋'], ['zh-TW', '2 個核心/關鍵天賦']] as const) {
+      expect(renderToStaticMarkup(createElement(ComparePowerReport, {
+        current, effectiveReference: ref, pair: null, locale, epoch: 1, onTransformBuild: vi.fn(),
+      }))).toContain(subtitle);
+    }
     expect(rows[2]!.apply(current).tree.allocatedNodeIds).toEqual([1, 8, 17788, 2, 3]);
     expect([current, ref]).toEqual(before);
     ref.tree.treeVersion = 'other';
@@ -259,6 +363,84 @@ describe('passive paths and jewels', () => {
     current.tree.treeVersion = 'other';
     expect(buildComparePowerCandidates(current, ref, 'en')).toEqual([]);
   });
+
+  it('resolves shadow IDs, requires shared prerequisites and rejects conflicting sibling choices', () => {
+    const { current, ref } = graph('poe2');
+    const tree = structuredClone(getTreeForGame('poe2', '99_88'));
+    tree.nodes[41] = { ...tree.nodes[4]!, id: 41, shadowOfNodeId: 4 };
+    tree.nodes[42] = { ...tree.nodes[2]!, id: 42, shadowOfNodeId: 2 };
+    tree.nodes[1]!.isMultipleChoice = true;
+    tree.nodes[4]!.isMultipleChoiceOption = tree.nodes[7]!.isMultipleChoiceOption = true;
+    tree.nodes[2]!.unlockConstraint = { nodes: [7] };
+    registerTreeData(tree);
+    current.tree.weaponSet2NodeIds = [42];
+    ref.tree.allocatedNodeIds = [1, 3, 41];
+    ref.tree.weaponSet1NodeIds = [];
+    ref.tree.weaponSet2NodeIds = [];
+    const rows = () => buildComparePowerCandidates(current, ref, 'en');
+    expect(rows()).toEqual([]);
+    current.tree.weaponSet1NodeIds = [];
+    expect(rows().map(c => c.id)).toEqual(['tree-4']);
+    current.tree.allocatedNodeIds.push(7);
+    expect(rows().map(c => c.id)).toEqual(['tree-3']);
+    const next = rows()[0]!.apply(current);
+    expect(next.tree.allocatedNodeIds.slice(-2)).toEqual([2, 3]);
+    expect(next.tree.weaponSet2NodeIds).toEqual([]);
+    current.tree.allocatedNodeIds.push(41);
+    current.tree.allocatedNodeIds = current.tree.allocatedNodeIds.filter(id => id !== 7);
+    expect(rows()).toEqual([]);
+  });
+
+  it('uses a shared Intuitive Leap socket to skip travel to Potency of Will', () => {
+    const tree = hydrateCompactTree(JSON.parse(readFileSync(new URL('../../public/data/poe1-tree-3_30.json', import.meta.url), 'utf8')));
+    registerTreeData(tree);
+    const current = createEmptyBuild('poe1');
+    current.tree.treeVersion = tree.version;
+    current.tree.allocatedNodeIds = [54447, 57264, 37569, 36542, 4397, 31875, 60398, 7388, 47251, 10490, 33479, 63976, 6204, 48423, 6230];
+    const ref = structuredClone(current);
+    ref.tree.allocatedNodeIds.push(1006);
+    current.items.jump = { id: 'jump', name: 'Intuitive Leap', baseName: 'Viridian Jewel', slotType: 'Any',
+      quality: 0, rarity: 'UNIQUE', implicits: [], explicits: [], rawText: 'Radius: Small' };
+    current.tree.socketedJewels = { 6230: 'jump' };
+    const [candidate] = buildComparePowerCandidates(current, ref, 'en');
+    expect(candidate).toMatchObject({ id: 'tree-1006', pointsCost: 1 });
+    expect(candidate!.apply(current).tree.allocatedNodeIds).toEqual(ref.tree.allocatedNodeIds);
+    current.tree.socketedJewels = {};
+    expect(buildComparePowerCandidates(current, ref, 'en')[0]?.pointsCost).not.toBe(1);
+  });
+
+  it.each([
+    [[52241], [], [], 1],
+    [[], [52241], [], 1],
+    [[], [], [52241], 1],
+    [[4739], [52241], [], 2],
+  ] as [number[], number[], number[], number][])('promotes travel from sets %j / %j / %j for %i normal points',
+    (ws1, ws2, ws3, pointsCost) => {
+      const tree = hydrateCompactTree(JSON.parse(readFileSync(new URL('../../public/data/poe2-tree-1_0.json', import.meta.url), 'utf8')));
+      registerTreeData(tree);
+      const current = createEmptyBuild('poe2');
+      current.tree.treeVersion = tree.version;
+      current.tree.allocatedNodeIds = [54447, 44871, 56216, 9485, 60685, 1826, 39037, 11672, 58115];
+      const ref = structuredClone(current);
+      ref.tree.allocatedNodeIds.push(52241, 94);
+      current.tree.weaponSet1NodeIds = ws1;
+      current.tree.weaponSet2NodeIds = ws2;
+      current.tree.weaponSet3NodeIds = ws3;
+      const before = structuredClone(current);
+      const [candidate] = buildComparePowerCandidates(current, ref, 'en');
+      expect(candidate).toMatchObject({ id: 'tree-94', label: 'Efficient Killing', pointsCost });
+      const after = reconcilePoe2Unlocks(current, candidate!.apply(current), tree);
+      expect(after.tree.allocatedNodeIds).toEqual(ref.tree.allocatedNodeIds);
+      expect(after.tree.weaponSet1NodeIds).toEqual(ws1.filter(id => id !== 52241));
+      expect(after.tree.weaponSet2NodeIds).toEqual([]);
+      expect(after.tree.weaponSet3NodeIds).toEqual([]);
+      expect(resolveActiveTreeReachability(after, tree, { mode: 0 }).reachable.has(94)).toBe(true);
+      const beforePoints = computePoe2PassivePoints(current, tree);
+      const afterPoints = computePoe2PassivePoints(after, tree);
+      expect(afterPoints.sharedUsed - beforePoints.sharedUsed).toBe(2);
+      expect(afterPoints.normalUsed - beforePoints.normalUsed).toBe(pointsCost);
+      expect(current).toEqual(before);
+    });
 
   it('keeps only the nearest 24 nodes, with stable ties', () => {
     const { current, ref } = graph('poe1');
@@ -310,6 +492,28 @@ describe('power report evaluation', () => {
       return [key, out];
     }));
 
+  it.each([['en', 'Apply'], ['zh-CN', '应用'], ['zh-TW', '套用']] as const)(
+    'names each %s Apply control by visible rank and candidate', async (locale, action) => {
+      const rows = await evaluateComparePowerReport({ ...options, batch });
+      // Render a completed report with the same candidate identity as its published rows.
+      const generated = vi.spyOn(power, 'buildComparePowerCandidates').mockReturnValue(candidates);
+      const state = vi.mocked(useState)
+        .mockReturnValueOnce(['all', vi.fn()])
+        .mockReturnValueOnce(['dps', vi.fn()])
+        .mockReturnValueOnce([{ candidates, rows, completed: rows.length }, vi.fn()]);
+      try {
+        const markup = renderToStaticMarkup(createElement(ComparePowerReport, {
+          current, effectiveReference: current, pair: { current: baselineCalc, reference: baselineCalc },
+          locale, epoch: 1, onTransformBuild: vi.fn(),
+        }));
+        expect(markup).toContain(`aria-label="${action}: #1 5"`);
+        expect(markup).toContain(`aria-label="${action}: #2 4"`);
+      } finally {
+        state.mockReset();
+        generated.mockRestore();
+      }
+    });
+
   it('batches independent deltas, uses Full DPS and sorts without mutating results', async () => {
     const run = vi.fn(batch);
     const progress = vi.fn();
@@ -334,12 +538,43 @@ describe('power report evaluation', () => {
       if (out.c4) out.c4.offence.fullDps = undefined;
       return out;
     } });
-    expect(verify).toHaveBeenCalledTimes(4);
+    expect(verify).toHaveBeenCalledTimes(5);
+    expect(verify.mock.calls[0]).toEqual([baselineCalc, current]);
     expect(rows.map(r => r.id)).toEqual(['c4', 'c5']);
     expect(rows[0]!.dpsDelta).toBe(-50);
     const unrevisioned = structuredClone(baselineCalc);
     delete unrevisioned.context;
     expect(await evaluateComparePowerReport({ ...options, baselineCalc: unrevisioned, batch })).toEqual([]);
+  });
+
+  it('does not start batches when the baseline verifier rejects the build', async () => {
+    const run = vi.fn(batch);
+    expect(await evaluateComparePowerReport({ ...options, batch: run, verify: () => false })).toEqual([]);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['partial context', (out: CalcOutput) => { out.context!.status = 'partial'; }],
+    ['wrong game', (out: CalcOutput) => { out.game = 'poe2'; }],
+    ['empty breakdowns', (out: CalcOutput) => { out.breakdowns = []; }],
+    ['invalid Full DPS', (out: CalcOutput) => { out.offence.fullDps = NaN; }],
+    ['invalid total DPS', (out: CalcOutput) => { out.offence.totalDps = Infinity; }],
+    ['invalid mana', (out: CalcOutput) => { out.defence.mana = NaN; }],
+    ['failure warning', (out: CalcOutput) => {
+      out.warnings.push({ code: 'CALC_FAILED', message: { en: 'Failed', zh: '失败' } });
+    }],
+  ] as const)('rejects %s on either side while preserving independent valid rows', async (_, invalidate) => {
+    const invalidBase = structuredClone(baselineCalc);
+    invalidate(invalidBase);
+    const run = vi.fn(batch);
+    expect(await evaluateComparePowerReport({ ...options, batch: run, baselineCalc: invalidBase })).toEqual([]);
+    expect(run).not.toHaveBeenCalled();
+    const rows = await evaluateComparePowerReport({ ...options, batch: async entries => {
+      const outputs = await batch(entries);
+      if (outputs.c2) invalidate(outputs.c2);
+      return outputs;
+    } });
+    expect(rows.map(r => r.id)).toEqual(['c1', 'c3', 'c4', 'c5']);
   });
 
   it.each(['abort', 'invalidate'])('discards partial results on mid-batch %s', async mode => {

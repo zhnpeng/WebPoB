@@ -1,15 +1,17 @@
 import {
   getAllWeaponSetNodeIds, getCleanItemModLines, getWeaponSetNodeIds, getWeaponSlotsForSet,
   hasPoe2ExtraRingSlotUnlock, hasPoe2SquireUiState, hasProsperosBladeUnlock, hasThirdWeaponSetState,
-  isPoe2SquireSlot, isSlotActiveForWeaponSet, POE2_PROSPERO_COIN_SLOTS, POE2_SQUIRE_SLOTS,
+  isPoe2SquireSlot, isShieldItemType, isSlotActiveForWeaponSet, POE2_PROSPERO_COIN_SLOTS, POE2_SQUIRE_SLOTS,
   stripPoe2ClientKeyMarkup,
   type Build, type CalcOutput, type EquipmentSlotId, type GameId, type GemInstance, type Item,
   type Locale, type PassiveTreeData, type SkillGroup, type StatBreakdownRow, type StatBreakdownSectionId,
 } from '@webpob/core';
-import { resolveGroupActiveCandidates } from '@webpob/calc';
+import { resolveActiveAlternateClassStartIds, resolveGroupActiveCandidates } from '@webpob/calc';
 import {
-  findGemByName, findShortestPathToNode, getBaseItemStats, getGemById, getRuleset, getTreeForGame,
+  areNodeUnlockConstraintsMet, findGemByName, findMutuallyExclusiveMultipleChoiceOptionIds,
+  findShortestPathToNode, getBaseItemStats, getGemById, getRuleset, getSelectedPassiveVariantEffect, getTreeForGame,
   hasOfficialTreeLoaded, isBloodlineAscendancyId, normalizeAscendancyTreeKey, normalizeTreeVersion,
+  resolveCanonicalPassiveNodeId, resolvePassiveUnlockSet,
 } from '@webpob/data';
 import { getSlotLabel, localizeText, uiText } from '@webpob/i18n';
 import { classifyStatBreakdownSection } from '../components/CalcsSectionWorkbench';
@@ -23,9 +25,11 @@ import {
 import { deltaPercent, semanticJson } from './buildExperience';
 import { addItemToBuild, normalizeActiveBuildSets, socketJewelInBuild } from './itemBuildTransition';
 import { resolveLocalizedItemDisplay } from './itemDisplayName';
-import { hasCantUseBodyArmour, hasCantUseHelmet, validatePoe2OffHandSlot } from './itemSlotRules';
+import { hasCantUseBodyArmour, hasCantUseHelmet, resolveItemWeaponHandedness, validatePoe2OffHandSlot } from './itemSlotRules';
 import { canSocketPoe2JewelInNode, isJewelItem, listBuildJewelSocketEntries } from './jewelSockets';
-import { reconcilePoe2CharmSlots } from './poe2/poe2PassivePoints';
+import { buildJumpAuthorizedNodeSet, canAllocateDisconnectedNode } from './passiveJumpAlloc';
+import { hasPoe2LifeManaFlaskAnySlot, naturalPoe2FlaskSlot } from './poe2/poe2FlaskSlots';
+import { computePoe2PassivePoints } from './poe2/poe2PassivePoints';
 import { candidateFitsSlot } from './tradeCandidate';
 
 type Source = StatBreakdownRow['sources'][number];
@@ -172,11 +176,47 @@ function itemSignature(item: Item) {
     text: rawText?.split(/\r?\n/).map(line => line.trim()).filter(Boolean).join('\n') || undefined });
 }
 
+function validPoe1WeaponPair(main: Item | undefined, off: Item) {
+  const offHand = resolveItemWeaponHandedness(off, 'poe1');
+  if (offHand?.twoHanded) return false;
+  const base = getBaseItemStats(off.baseName, 0, 'poe1', off);
+  const quiver = base?.itemType === 'Quiver' || /\bquiver\b/i.test(off.baseName);
+  const shield = isShieldItemType(base?.itemType) || /\b(?:shield|buckler)\b/i.test(off.baseName);
+  if (!main) return true;
+  const mainHand = resolveItemWeaponHandedness(main, 'poe1');
+  if (mainHand?.weaponType === 'Bow') return quiver;
+  if (mainHand?.twoHanded || quiver) return false;
+  return shield || !offHand || (mainHand?.weaponType === 'Wand') === (offHand.weaponType === 'Wand');
+}
+
+// Reconciliation retains the first three slots for planning even when they cannot grant effects.
+function usablePoe2CharmCapacity(build: Build, tree: PassiveTreeData) {
+  let slots = 0;
+  function count(lines: readonly string[]) {
+    for (const line of lines) {
+      const match = /^(Has |\+)(\d+) Charm Slots?$/i.exec(line.replace(/\{[^}]*\}/g, '').trim());
+      if (match) slots = match[1] === '+' ? slots + Number(match[2]) : Math.max(slots, Number(match[2]));
+    }
+  }
+  const belt = build.items[build.equipped.Belt ?? ''];
+  if (belt) {
+    count(getCleanItemModLines(belt));
+    slots ||= belt.charmSlots || Number(belt.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1]) || 1;
+  }
+  for (const id of new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)])) {
+    const node = tree.nodes[id];
+    if (node) count(getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[id])?.stats ?? node.stats);
+  }
+  count((build.config.customMods ?? '').split(/\r?\n/));
+  if (!build.tree.allocatedNodeIds.includes(22820)) slots += Number(build.config.rawInputs?.__questCharmSlots ?? 0);
+  return Math.min(6, slots) || 0;
+}
+
 function equipmentCandidates(current: Build, ref: Build, tree: PassiveTreeData, locale: Locale, sharedTree: boolean) {
   const { game, activeWeaponSet } = current;
   const slots = new Set(getRuleset(game).equipmentSlots);
+  const { main, off } = getWeaponSlotsForSet(activeWeaponSet);
   if (activeWeaponSet === 2 || (activeWeaponSet === 3 && hasThirdWeaponSetState(current))) {
-    const { main, off } = getWeaponSlotsForSet(activeWeaponSet);
     slots.add(main).add(off);
   }
   if (hasPoe2ExtraRingSlotUnlock(current)) slots.add('Ring 3');
@@ -203,21 +243,32 @@ function equipmentCandidates(current: Build, ref: Build, tree: PassiveTreeData, 
     candidates.push({ category: 'item', id, label, detail: clean(detail),
       apply: cur => equip(cur, { ...structuredClone(item), id: copyId }) });
   }
+  const charmCapacity = game === 'poe2' ? usablePoe2CharmCapacity(current, tree) : 0;
   for (const slot of slots) {
     const item = ref.items[ref.equipped[slot] ?? ''];
     if (!item || !isSlotActiveForWeaponSet(slot, activeWeaponSet, game)) continue;
+    if (game === 'poe1' && slot === off && !validPoe1WeaponPair(current.items[current.equipped[main] ?? ''], item)) continue;
+    if (game === 'poe2' && (slot === 'Flask 1' || slot === 'Flask 2')) {
+      const natural = naturalPoe2FlaskSlot(item);
+      if (natural && natural !== slot && !hasPoe2LifeManaFlaskAnySlot(current)) continue;
+    }
+    if (game === 'poe2' && slot.startsWith('Charm ') && Number(slot.slice(-1)) > charmCapacity) continue;
     const base = getBaseItemStats(item.baseName, 0, game, item);
     // Reuse trade's base/slot family, flask and off-hand rules. Squire has its own slot mapping.
     const fits = isPoe2SquireSlot(slot) ? validatePoe2OffHandSlot(current, item, slot, locale).valid
       : POE1_WICKERMAN_SLOTS.includes(slot) ? item.slotType === slot
       : candidateFitsSlot(item, base, slot, game, false, current);
     if (!fits) continue;
-    if (game === 'poe2' && slot.startsWith('Charm ')) {
-      const probe = addItemToBuild(current, { ...item, id: freshId('compare-charm', used) }, slot);
-      if (!reconcilePoe2CharmSlots(current, probe, tree).equipped[slot]) continue;
-    }
     offer(item, current.equipped[slot], `item-${slot.replace(/[^a-z0-9]+/gi, '-')}`, getSlotLabel(locale, slot),
-      (cur, copy) => addItemToBuild(cur, copy, slot));
+      (cur, copy) => {
+        const next = addItemToBuild(cur, copy, slot);
+        if (game !== 'poe1' || slot !== main) return next;
+        const existing = next.items[next.equipped[off] ?? ''];
+        if (!existing || validPoe1WeaponPair(copy, existing)) return next;
+        const equipped = { ...next.equipped };
+        delete equipped[off];
+        return { ...next, equipped };
+      });
   }
   if (!sharedTree || !ref.tree.socketedJewels) return candidates;
   const left = allocated(current);
@@ -320,12 +371,20 @@ function allocated(build: Build) {
 }
 
 function treeCandidates(current: Build, ref: Build, tree: PassiveTreeData, locale: Locale) {
-  const left = allocated(current);
+  const canonical = (id: number) => resolveCanonicalPassiveNodeId(tree, id);
+  const allAllocated = (build: Build) => new Set([...allocated(build)].map(canonical));
+  // A set-specific allocation excludes an existing target, but cannot start a shared path.
+  const left = allAllocated(current);
+  const shared = new Set(current.tree.allocatedNodeIds.map(canonical));
+  const starts = resolveActiveAlternateClassStartIds(current, tree, { mode: current.game === 'poe2' ? 0 : 'all' });
+  const seeds = new Set(resolvePassiveUnlockSet(tree, new Set([...shared, ...starts]),
+    current.tree.masteryEffects, current.ascendancyId));
+  const precomputedJumpSet = buildJumpAuthorizedNodeSet(current, tree, shared);
   const ascendancy = normalizeAscendancyTreeKey(current.ascendancyId);
   const secondary = normalizeAscendancyTreeKey(current.tree.secondaryAscendancyId ?? current.secondaryAscendancyId);
   const eligible = (id: number) => {
     const node = tree.nodes[id];
-    if (!node || (node.classStartId && node.classStartId !== current.classId)) return false;
+    if (!node || node.isOnlyWeaponSet || (node.classStartId && node.classStartId !== current.classId)) return false;
     if (!node.ascendancyId) return true;
     if (isBloodlineAscendancyId(node.ascendancyId)) {
       return Boolean(secondary) && normalizeAscendancyTreeKey(node.ascendancyId) === secondary;
@@ -333,22 +392,45 @@ function treeCandidates(current: Build, ref: Build, tree: PassiveTreeData, local
     return normalizeAscendancyTreeKey(node.ascendancyId) === ascendancy;
   };
   const paths = [];
-  for (const id of allocated(ref)) {
+  for (const id of allAllocated(ref)) {
     const node = tree.nodes[id];
     if (id >= 65536 || left.has(id) || !node || !eligible(id) ||
         (node.kind !== 'notable' && node.kind !== 'keystone')) continue;
-    const path = findShortestPathToNode(tree, left, id);
-    if (path.length && path.length <= 12 && path.every(eligible)) paths.push({ node, path });
+    let path = canAllocateDisconnectedNode(current, tree, id, shared, { precomputedJumpSet })
+      ? [id] : findShortestPathToNode(tree, seeds, id).map(canonical);
+    if (!path.length && canAllocateDisconnectedNode(current, tree, id, shared,
+      { graphUnreachable: true, precomputedJumpSet })) path = [id];
+    if (!path.length || path.length > 12 || !path.every(pid => eligible(pid) &&
+      areNodeUnlockConstraintsMet(tree.nodes[pid], seeds, current.ascendancyId))) continue;
+    if (path.some(pid => tree.nodes[pid]?.isMultipleChoiceOption) &&
+        findMutuallyExclusiveMultipleChoiceOptionIds(tree, [...left, ...path], path).length) continue;
+    paths.push({ node, path });
   }
+  const normalUsed = current.game === 'poe2' && tree.isOfficialFull
+    ? computePoe2PassivePoints(current, tree).normalUsed : undefined;
   return paths.sort((a, b) => a.path.length - b.path.length || a.node.id - b.node.id)
-    .slice(0, 24).map<ComparePowerCandidate>(({ node, path }) => ({
-      id: `tree-${node.id}`, category: 'tree', label: localizeText(node.name, locale),
-      detail: node.kind === 'keystone' ? uiText(locale, '基石天赋', 'Keystone', '核心天賦')
-        : uiText(locale, '天赋大点', 'Notable', '顯著天賦'),
-      pointsCost: path.length,
-      apply: cur => ({ ...cur, tree: { ...cur.tree,
-        allocatedNodeIds: [...new Set([...cur.tree.allocatedNodeIds, ...path])] } }),
-    }));
+    .slice(0, 24).map<ComparePowerCandidate>(({ node, path }) => {
+      const apply = (cur: Build): Build => {
+        const merged = new Set([...cur.tree.allocatedNodeIds.map(canonical), ...path]);
+        const strip = (ids: number[] = []) => ids.filter(id => !merged.has(canonical(id)));
+        return { ...cur, tree: {
+          ...cur.tree,
+          allocatedNodeIds: [...merged],
+          weaponSet1NodeIds: strip(cur.tree.weaponSet1NodeIds),
+          weaponSet2NodeIds: strip(cur.tree.weaponSet2NodeIds),
+          ...(cur.tree.weaponSet3NodeIds && { weaponSet3NodeIds: strip(cur.tree.weaponSet3NodeIds) }),
+        } };
+      };
+      // Promoting travel can refund points from the largest weapon set.
+      const delta = normalUsed === undefined ? 0 : computePoe2PassivePoints(apply(current), tree).normalUsed - normalUsed;
+      return {
+        id: `tree-${node.id}`, category: 'tree', label: localizeText(node.name, locale),
+        detail: node.kind === 'keystone' ? uiText(locale, '基石天赋', 'Keystone', '關鍵天賦')
+          : uiText(locale, '核心天赋', 'Notable', '核心天賦'),
+        pointsCost: delta > 0 ? delta : path.length,
+        apply,
+      };
+    });
 }
 
 export function buildComparePowerCandidates(current: Build, effectiveReference: Build, locale: Locale): ComparePowerCandidate[] {
@@ -394,13 +476,21 @@ interface ReportOptions {
   onProgress?: (completed: number, total: number) => void;
 }
 
+function isUsableCalcOutput(out: CalcOutput | undefined, build: Build, verify: typeof verifiedOutputContext):
+  out is CalcOutput & { context: NonNullable<CalcOutput['context']> } {
+  return Boolean(out && out.game === build.game && out.breakdowns.length > 0 && out.context?.dataRevision &&
+    verify(out, build) && [out.offence.fullDps ?? out.offence.totalDps, out.offence.totalDps,
+      out.defence.life, out.defence.energyShield, out.defence.mana, out.defence.effectiveHitPool].every(Number.isFinite) &&
+    !out.warnings.some(w => /(?:MISSING|UNAVAILABLE|FAILED|FALLBACK|INCOMPLETE)/i.test(w.code)));
+}
+
 /** Each experiment starts from the same editor build. Never publish a partial, stale report. */
 export async function evaluateComparePowerReport({
   current, baselineCalc: base, candidates, locale, batch = calculateBatchInWorker, verify = verifiedOutputContext,
   chunkSize = 12, signal, isValid, onProgress,
 }: ReportOptions): Promise<ComparePowerRow[]> {
   const valid = () => !signal?.aborted && (isValid?.() ?? true);
-  if (!base.context?.dataRevision || base.game !== current.game) return [];
+  if (!isUsableCalcOutput(base, current, verify)) return [];
   const size = Number.isSafeInteger(chunkSize) && chunkSize > 0 ? chunkSize : 12;
   const rows: ComparePowerRow[] = [];
   const baseDps = base.offence.fullDps ?? base.offence.totalDps;
@@ -413,7 +503,7 @@ export async function evaluateComparePowerReport({
     if (!valid()) return [];
     builds.forEach(({ key, build }, i) => {
       const out = outputs[key];
-      if (!out || !verify(out, build) || out.context?.dataRevision !== base.context?.dataRevision) return;
+      if (!isUsableCalcOutput(out, build, verify) || out.context.dataRevision !== base.context.dataRevision) return;
       const candidate = chunk[i]!;
       const dps = out.offence.fullDps ?? out.offence.totalDps;
       const ehp = out.defence.effectiveHitPool;
