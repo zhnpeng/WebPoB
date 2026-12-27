@@ -1,3 +1,7 @@
+## v0.9.87 - 2026-12-27
+
+- Expand Reference Comparison to a six-view suite (Summary with Upgrade Impact ranking, visual Passive Tree diff & spec copy, slot-by-slot Items diff & equip previews, smart-paired Skills diff & copy, dual-column Calcs provenance, and Config Diff) and highlight the top-bar Feedback button.
+
 ## v0.9.86 - 2026-12-27
 
 - Overhaul Reference Comparison workspace (nav placement after Config, Import as Comparison, multi-reference & set/skill switchers, 4-column Summary, Config Diff audit & Normalize Config toggle), graduate Multi-Spec Passive Tree Management & Comparison Drawer to default-on GA, and add 7-day unpublished feedback ticket expiry & dismiss
