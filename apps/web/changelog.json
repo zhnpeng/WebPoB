@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.85",
+    "date": "2026-12-27",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2 天赋树搜索框无法按中文名称或旧版译名检索已指定永恒珠宝征服核心天赋的问题：镶嵌「英雄的悲歌」或「不朽之恨」并指定转化后的核心天赋后，现可在天赋树搜索框直接按官方简体中文名、繁体中文名、英文名或历史译名（如「炽炎之地」／「焦土」）精准定位对应节点，并在摘除珠宝或切换至未激活武器组时自动同步更新搜索索引。",
+        "修复 WeGame 分享链接导入 PoE 2 永恒珠宝构筑时的核心天赋词条识别与珠宝归属问题：完整保留附带力量／敏捷／智慧加成的征服核心天赋（如「炽炎之地」「争夺掌控权」「冬日寒林」）的全部伤害与属性词条，不再误判为普通属性过路点；补齐多武器组专属插槽下永恒珠宝的转化归属绑定（更换种子、切换征服者或摘除珠宝后不再残留失效属性），并过滤「不朽之恨」在过路点、核心天赋与征服基石上的重复贡品或回声词条。"
+      ],
+      "zh-TW": [
+        "修正 PoE 2 天賦樹搜尋欄無法依中文名稱或舊版譯名檢索已指定永恆珠寶征服核心天賦的問題：鑲嵌「英雄悲劇」或「不朽之恨」並指定轉化後的核心天賦後，現可於天賦樹搜尋欄直接依繁體中文名、簡體中文名、英文名或別名（如「焦土」／「熾炎之地」）精準定位對應節點，並於取下珠寶或切換至未啟用武器組時自動同步更新搜尋索引。",
+        "修正 WeGame 分享連結匯入 PoE 2 永恆珠寶流派時的核心天賦詞綴辨識與珠寶歸屬問題：完整保留附帶力量／敏捷／智慧加成的征服核心天賦（如「焦土」「強奪控制」「寒冬之林」）的全部傷害與能力值詞綴，不再誤判為一般能力值過路點；補齊多武器組專屬插槽下永恆珠寶的轉化歸屬綁定（更換種子、切換征服者或取下珠寶後不再殘留失效屬性），並過濾「不朽之恨」於過路點、核心天賦與征服關鍵天賦上的重複貢禮或回聲詞綴。"
+      ],
+      "en": [
+        "Fixed PoE 2 Passive Tree search indexing for assigned Timeless Jewel conquered Notables: after socketing Heroic Tragedy or Undying Hate and assigning a conquered Notable, the passive search bar now matches Simplified Chinese, Traditional Chinese, English, and historical alias names (such as Scorched Earth) and automatically clears dormant entries when the jewel is unsocketed or on an inactive weapon set.",
+        "Fixed PoE 2 Timeless Jewel conquered Notable recognition and jewel ownership on WeGame share-link imports: conquered Notables that also grant Strength, Dexterity, or Intelligence (such as Scorched Earth, Wrest Control, and Winter Forest) now retain all damage and attribute modifiers instead of collapsing into travel attribute choices; weapon-set-specific Timeless sockets now bind conquered Notables to the active jewel identity without leaving stale stats after seed changes or removal, and duplicate Undying Hate Tribute or keystone echoes are cleanly filtered."
+      ]
+    }
+  },
+  {
     "version": "0.9.84",
     "date": "2026-12-27",
     "notes": {
