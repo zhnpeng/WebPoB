@@ -3,6 +3,7 @@ import * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { resolveGroupActiveCandidates } from '@webpob/calc';
 import type { Build, CalcOutput, EquipmentSlotId, Item, SkillGroup } from '@webpob/core';
 import { createEmptyBuild, getTreeForGame, registerBaseItems, registerTreeData } from '@webpob/data';
 import { getSlotLabel } from '@webpob/i18n';
@@ -537,6 +538,53 @@ describe('weighted skill comparison', () => {
       expect(copied.gems.map(gem => gem.gemId)).toEqual([support, 'poe2_spark', 'poe2_fireball']);
       expect(copied.gems[1]).toMatchObject({ noReservation: true, spiritReservationOverride: 15 });
     }
+  });
+
+  it('preserves the resolved primary active candidate when removing disabled or PoE 2 buff fromItem gems', () => {
+    const cases = [
+      { game: 'poe1' as const, gems: ['poe1_ice_nova', 'poe1_fireball', 'poe1_arc'], disableFirst: true, expected: 'poe1_arc' },
+      { game: 'poe2' as const, gems: ['poe2_ice_strike', 'poe2_comet', 'poe2_spark'], disableFirst: true, expected: 'poe2_spark' },
+      { game: 'poe2' as const, gems: ['poe2_herald_of_ice', 'poe2_comet', 'poe2_spark'], disableFirst: false, expected: 'poe2_spark' },
+    ];
+    for (const { game, gems, disableFirst, expected } of cases) {
+      const a = createEmptyBuild(game), b = createEmptyBuild(game);
+      const g = group('sel', ...gems);
+      g.mainActiveSkillIndex = 2;
+      g.gems[0]!.fromItem = true;
+      if (disableFirst) g.gems[0]!.enabled = false;
+      const beforeId = resolveGroupActiveCandidates(b, g).primary?.def.id;
+      expect(beforeId).toBe(expected);
+      const result = copyReferenceSkillGroupToBuild(a, b, g);
+      if (!result.ok) throw Error(result.reason);
+      const copied = result.nextBuild.skills.at(-1)!;
+      expect(copied.mainActiveSkillIndex).toBe(2);
+      expect(resolveGroupActiveCandidates(result.nextBuild, copied).primary?.def.id).toBe(expected);
+    }
+  });
+
+  it('blocks PoE 2 charms under Oasis and legacy 0_5 3-slot cap unless Wildwood Empowerment consumes equipped charms', () => {
+    const cur = createEmptyBuild('poe2'), ref = createEmptyBuild('poe2');
+    cur.tree.treeVersion = ref.tree.treeVersion = '1_0';
+    cur.items.belt = { ...item('Belt', 'Rawhide Belt', 'Has 3 Charm Slots'), id: 'belt' };
+    cur.equipped.Belt = 'belt';
+    ref.items.ruby = { ...item('Charm 3', 'Ruby Charm'), id: 'ruby' };
+    ref.equipped['Charm 3'] = 'ruby';
+    expect(canEquipReferenceItemInTarget(cur, 'poe2', slot('Charm 3'), ref.items.ruby!, 'en').ok).toBe(true);
+    cur.config.customMods = 'Cannot use Charms';
+    expect(canEquipReferenceItemInTarget(cur, 'poe2', slot('Charm 3'), ref.items.ruby!, 'en')).toMatchObject({
+      ok: false, reason: expect.stringContaining('Copy to Stash'),
+    });
+    expect(copyReferenceItemToBuild(cur, 'poe2', ref.items.ruby!, 'en').ok).toBe(true);
+    cur.config.customMods = 'Cannot use Charms\nGrants Wildwood Empowerment bonuses based on your Charms';
+    expect(canEquipReferenceItemInTarget(cur, 'poe2', slot('Charm 3'), ref.items.ruby!, 'en').ok).toBe(true);
+    cur.config.customMods = '';
+    cur.config.rawInputs = { __questCharmSlots: 1 };
+    const ruby4 = { ...item('Charm 4', 'Ruby Charm'), id: 'ruby4' };
+    ref.items.ruby4 = ruby4;
+    ref.equipped['Charm 4'] = 'ruby4';
+    expect(canEquipReferenceItemInTarget(cur, 'poe2', slot('Charm 4'), ruby4, 'en').ok).toBe(true);
+    cur.tree.treeVersion = '0_5';
+    expect(canEquipReferenceItemInTarget(cur, 'poe2', slot('Charm 4'), ruby4, 'en').ok).toBe(false);
   });
 
   it('never turns a Set III exclusive group into an unrestricted group', () => {

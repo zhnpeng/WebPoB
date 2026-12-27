@@ -180,6 +180,17 @@ describe('reference upgrades', () => {
     cur.tree.allocatedNodeIds.push(22820);
     expect(ids()).not.toContain('item-Charm-4');
     expect(ids()).toContain('item-Charm-3');
+    // Legacy 0_5 trees cap CharmLimit at 3 even with quest + belt grants = 4
+    cur.tree.allocatedNodeIds = cur.tree.allocatedNodeIds.filter(id => id !== 22820);
+    cur.tree.treeVersion = '0_5';
+    expect(ids()).not.toContain('item-Charm-4');
+    expect(ids()).toContain('item-Charm-3');
+    // Oasis / CannotUseCharms suppresses charm upgrades unless Wildwood Empowerment consumes equipped charms
+    cur.tree.treeVersion = '1_0';
+    cur.config.customMods = '+1 Charm Slot\nCannot use Charms';
+    expect(ids().some(id => id.startsWith('item-Charm-'))).toBe(false);
+    cur.config.customMods = '+1 Charm Slot\nCannot use Charms\nGrants Wildwood Empowerment bonuses based on your Charms';
+    expect(ids()).toContain('item-Charm-4');
   });
 
   it('uses only the active set and selected passive effect for charm grants', () => {
@@ -216,7 +227,7 @@ describe('reference upgrades', () => {
     cur.mainSkillGroupId = 'main';
     const ref = structuredClone(cur);
     ref.skills = [group('main', gem(aura)), group('other', gem(active, 15, 20), gem(support))];
-    Object.assign(ref.skills[0]!, { slot: 'Helmet', weaponSets: [3], includeInFullDps: true });
+    Object.assign(ref.skills[0]!, { slot: 'Helmet', weaponSets: [1, 3], includeInFullDps: true });
     const before = structuredClone([cur, ref]);
     const rows = buildComparePowerCandidates(cur, ref, 'en');
     expect(rows.map(c => c.category)).toEqual(['skill', 'skill', 'skill']);
@@ -227,8 +238,13 @@ describe('reference upgrades', () => {
     const buff = rows[2]!.apply(cur).skills[1]!;
     expect(buff.id).not.toBe('main');
     expect(buff.gems[0]!.instanceId).not.toBe(aura);
-    expect(buff.slot ?? buff.weaponSets ?? buff.includeInFullDps).toBeUndefined();
+    expect(buff.slot ?? buff.includeInFullDps).toBeUndefined();
+    expect(buff.weaponSets).toEqual(game === 'poe2' ? [1] : undefined);
     expect([cur, ref]).toEqual(before);
+    if (game === 'poe2') {
+      ref.skills[0]!.weaponSets = [3];
+      expect(buildComparePowerCandidates(cur, ref, 'en').map(c => c.id)).not.toContain('buff-1');
+    }
     cur.skills[0]!.gems.push(...Array.from({ length: 5 }, (_, i) => gem(`unknown-${i}`)));
     ref.skills[0]!.sourceItemId = 'granted';
     expect(buildComparePowerCandidates(cur, ref, 'en')).toHaveLength(1);

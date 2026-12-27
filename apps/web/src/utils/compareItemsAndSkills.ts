@@ -7,9 +7,10 @@ import {
   type Build, type CalcOutput, type EquipmentSlotId, type GameId, type GemInstance,
   type Item, type Locale, type SkillGroup,
 } from '@webpob/core';
+import { resolveGroupActiveCandidates } from '@webpob/calc';
 import {
   baseMatchesEquipmentSlot, findGemByName, getBaseItemStats, getGemById, getRuleset,
-  getSelectedPassiveVariantEffect, getTreeForGame, normalizeTreeVersion,
+  getTreeForGame, normalizeTreeVersion,
 } from '@webpob/data';
 import { getSlotLabel, localizeStatLine, toTraditionalZh, uiText } from '@webpob/i18n';
 import { isPoe1WickermanActive, POE1_WICKERMAN_SLOTS } from '../components/EquipmentPaperdoll';
@@ -23,6 +24,7 @@ import {
   resolveItemWeaponHandedness, validatePoe2OffHandSlot,
 } from './itemSlotRules';
 import { canSocketPoe2JewelInNode, isJewelItem } from './jewelSockets';
+import { resolvePoe2CompareCharmEligibility } from './poe2/poe2CompareCharms';
 import { hasPoe2LifeManaFlaskAnySlot, naturalPoe2FlaskSlot } from './poe2/poe2FlaskSlots';
 
 type Rejection = { ok: false; reason: string };
@@ -106,31 +108,6 @@ function jewelEntries(build: Build) {
   }));
 }
 
-// Match the belt, selected passive and quest capacity used by the store's charm reconciliation.
-function charmCapacity(build: Build) {
-  if (build.game !== 'poe2') return 0;
-  const belt = build.items[build.equipped.Belt ?? ''];
-  const tree = getTreeForGame(build.game, build.tree.treeVersion);
-  let count = 0;
-  function add(lines: string[]) {
-    for (const line of lines) {
-      const match = /^(Has |\+)(\d+) Charm Slots?$/i.exec(line.trim());
-      if (match) count = match[1] === '+' ? count + Number(match[2]) : Math.max(count, Number(match[2]));
-    }
-  }
-  if (belt) {
-    add(getCleanItemModLines(belt));
-    count ||= belt.charmSlots || Number(belt.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1]) || 1;
-  }
-  for (const id of new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)])) {
-    const node = tree.nodes[id];
-    if (node) add(getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[id])?.stats ?? node.stats);
-  }
-  add((build.config.customMods ?? '').split(/\r?\n/));
-  if (!build.tree.allocatedNodeIds.includes(22820)) count += Number(build.config.rawInputs?.__questCharmSlots ?? 0);
-  return count;
-}
-
 function slotOrder(a: Build, b: Build): EquipmentSlotId[] {
   const builds = [a, b];
   const occupied = (slot: EquipmentSlotId) => builds.some(build => Boolean(build.equipped[slot]));
@@ -147,7 +124,7 @@ function slotOrder(a: Build, b: Build): EquipmentSlotId[] {
   if (builds.some(isPoe1WickermanActive)) slots.push(...POE1_WICKERMAN_SLOTS);
   if (builds.some(build => hasPoe2SquireUiState(build))) slots.push(...POE2_SQUIRE_SLOTS);
   for (const slot of ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] as const) if (inRules(slot)) slots.push(slot);
-  const capacity = Math.max(charmCapacity(a), charmCapacity(b));
+  const capacity = Math.max(resolvePoe2CompareCharmEligibility(a).totalSlots, resolvePoe2CompareCharmEligibility(b).totalSlots);
   for (const slot of ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const) {
     if (inRules(slot) && (Number(slot.slice(-1)) <= capacity || occupied(slot))) slots.push(slot);
   }
@@ -228,7 +205,7 @@ function slotUnlocked(build: Build, slot: EquipmentSlotId) {
   if (slot === 'Weapon 1 Swap' || slot === 'Weapon 2 Swap') return true;
   if (slot.startsWith('Graft ') && build.game === 'poe1' && build.equipped[slot]) return true;
   if (!getRuleset(build.game).equipmentSlots.includes(slot)) return false;
-  return !slot.startsWith('Charm ') || Number(slot.slice(-1)) <= charmCapacity(build);
+  return !slot.startsWith('Charm ') || Number(slot.slice(-1)) <= resolvePoe2CompareCharmEligibility(build).usableSlots;
 }
 
 // Use the same pair rule for incoming off-hands and for displacement on a main-hand change.
@@ -278,6 +255,14 @@ export function canEquipReferenceItemInTarget(
     return { ok: true };
   }
   const { slot } = target;
+  if (game === 'poe2' && slot.startsWith('Charm ')) {
+    const charm = resolvePoe2CompareCharmEligibility(current);
+    if (charm.cannotUseCharms && !charm.hasEquippedCharmConsumer && Number(slot.slice(-1)) <= charm.totalSlots) {
+      return reject(uiText(locale, '当前构筑无法使用护符（可先复制进装备库）。',
+        'Charms cannot be used in the current build (Copy to Stash remains available).',
+        '目前構築無法使用護符（可先複製進裝備庫）。'));
+    }
+  }
   if (!slotUnlocked(current, slot)) {
     return reject(uiText(locale, '当前构筑未解锁此槽位。', 'This slot is locked in the current build.', '目前構築尚未解鎖此欄位。'));
   }
@@ -333,8 +318,12 @@ export function equipReferenceItemInBuild(
   const check = canEquipReferenceItemInTarget(current, refGame, target, refItem, locale);
   if (!check.ok) return check;
   const clone = cloneItem(current, refItem);
-  const nextBuild = target.kind === 'slot' ? addItemToBuild(current, clone, target.slot)
+  let nextBuild = target.kind === 'slot' ? addItemToBuild(current, clone, target.slot)
     : socketJewelInBuild(current, target.nodeId, clone, getTreeForGame(current.game, current.tree.treeVersion));
+  if (current.game === 'poe2' && target.kind === 'slot' && target.slot.startsWith('Charm ') &&
+      !resolvePoe2CompareCharmEligibility(current).cannotUseCharms) {
+    nextBuild = { ...nextBuild, activeFlaskSlots: { ...(nextBuild.activeFlaskSlots ?? {}), [target.slot]: true } };
+  }
   if (current.game === 'poe1' && target.kind === 'slot' && isMainHandWeaponSlot(target.slot)) {
     const { off } = getWeaponSlotsForSet(getWeaponSetForSlot(target.slot) ?? 1);
     const offItem = current.items[current.equipped[off] ?? ''];
@@ -560,9 +549,32 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
   }
   let mainActiveSkillIndex = group.mainActiveSkillIndex;
   if (mainActiveSkillIndex != null && kept.length !== resolved.length) {
-    // The selected index counts active gems only. If it was removed, prefer the preceding survivor.
-    const preceding = active.slice(0, Math.max(0, mainActiveSkillIndex)).filter(g => !g.gem.fromItem).length;
-    mainActiveSkillIndex = active.length ? Math.max(1, preceding) : undefined;
+    const hasUnresolvedActive = active.some(g =>
+      !getGemById(effectiveReference.game, g.gem.gemId, effectiveReference.tree.treeVersion));
+    const before = hasUnresolvedActive ? null : resolveGroupActiveCandidates(effectiveReference, group);
+    const probe: SkillGroup = { ...group, gems: kept.map(g => g.gem), mainActiveSkillIndex: 1 };
+    const after = before ? resolveGroupActiveCandidates(effectiveReference, probe).effectiveActiveCandidates : [];
+    const target = before?.primary;
+    if (!after.length) {
+      const preceding = active.slice(0, Math.max(0, mainActiveSkillIndex)).filter(g => !g.gem.fromItem).length;
+      mainActiveSkillIndex = active.length ? Math.max(1, preceding) : undefined;
+    } else if (target) {
+      const sameCandidate = (a: typeof target, b: typeof target) =>
+        a.inst.instanceId === b.inst.instanceId && a.def.id === b.def.id && a.supportInstanceId === b.supportInstanceId;
+      const exact = after.findIndex(c => sameCandidate(c, target));
+      if (exact >= 0) {
+        mainActiveSkillIndex = exact + 1;
+      } else {
+        const beforeIdx = before.effectiveActiveCandidates.findIndex(c => sameCandidate(c, target));
+        let survivor = -1;
+        for (let idx = beforeIdx - 1; idx >= 0; idx--) {
+          const prev = before.effectiveActiveCandidates[idx]!;
+          const found = after.findIndex(c => sameCandidate(c, prev));
+          if (found >= 0) { survivor = found; break; }
+        }
+        mainActiveSkillIndex = survivor >= 0 ? survivor + 1 : 1;
+      }
+    }
   }
   return { ok: true as const, weaponSets, mainActiveSkillIndex, gems: kept.map(g => g.gem) };
 }

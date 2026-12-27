@@ -28,6 +28,7 @@ import { resolveLocalizedItemDisplay } from './itemDisplayName';
 import { hasCantUseBodyArmour, hasCantUseHelmet, resolveItemWeaponHandedness, validatePoe2OffHandSlot } from './itemSlotRules';
 import { canSocketPoe2JewelInNode, isJewelItem, listBuildJewelSocketEntries } from './jewelSockets';
 import { buildJumpAuthorizedNodeSet, canAllocateDisconnectedNode } from './passiveJumpAlloc';
+import { resolvePoe2CompareCharmEligibility } from './poe2/poe2CompareCharms';
 import { hasPoe2LifeManaFlaskAnySlot, naturalPoe2FlaskSlot } from './poe2/poe2FlaskSlots';
 import { computePoe2PassivePoints } from './poe2/poe2PassivePoints';
 import { candidateFitsSlot } from './tradeCandidate';
@@ -189,29 +190,6 @@ function validPoe1WeaponPair(main: Item | undefined, off: Item) {
   return shield || !offHand || (mainHand?.weaponType === 'Wand') === (offHand.weaponType === 'Wand');
 }
 
-// Reconciliation retains the first three slots for planning even when they cannot grant effects.
-function usablePoe2CharmCapacity(build: Build, tree: PassiveTreeData) {
-  let slots = 0;
-  function count(lines: readonly string[]) {
-    for (const line of lines) {
-      const match = /^(Has |\+)(\d+) Charm Slots?$/i.exec(line.replace(/\{[^}]*\}/g, '').trim());
-      if (match) slots = match[1] === '+' ? slots + Number(match[2]) : Math.max(slots, Number(match[2]));
-    }
-  }
-  const belt = build.items[build.equipped.Belt ?? ''];
-  if (belt) {
-    count(getCleanItemModLines(belt));
-    slots ||= belt.charmSlots || Number(belt.rawText?.match(/^\s*Charm Slots\s*:\s*(\d+)/im)?.[1]) || 1;
-  }
-  for (const id of new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)])) {
-    const node = tree.nodes[id];
-    if (node) count(getSelectedPassiveVariantEffect(node, build.tree.masteryEffects[id])?.stats ?? node.stats);
-  }
-  count((build.config.customMods ?? '').split(/\r?\n/));
-  if (!build.tree.allocatedNodeIds.includes(22820)) slots += Number(build.config.rawInputs?.__questCharmSlots ?? 0);
-  return Math.min(6, slots) || 0;
-}
-
 function equipmentCandidates(current: Build, ref: Build, tree: PassiveTreeData, locale: Locale, sharedTree: boolean) {
   const { game, activeWeaponSet } = current;
   const slots = new Set(getRuleset(game).equipmentSlots);
@@ -243,7 +221,8 @@ function equipmentCandidates(current: Build, ref: Build, tree: PassiveTreeData, 
     candidates.push({ category: 'item', id, label, detail: clean(detail),
       apply: cur => equip(cur, { ...structuredClone(item), id: copyId }) });
   }
-  const charmCapacity = game === 'poe2' ? usablePoe2CharmCapacity(current, tree) : 0;
+  const charmEligibility = game === 'poe2' ? resolvePoe2CompareCharmEligibility(current) : null;
+  const charmCapacity = charmEligibility?.usableSlots ?? 0;
   for (const slot of slots) {
     const item = ref.items[ref.equipped[slot] ?? ''];
     if (!item || !isSlotActiveForWeaponSet(slot, activeWeaponSet, game)) continue;
@@ -261,7 +240,10 @@ function equipmentCandidates(current: Build, ref: Build, tree: PassiveTreeData, 
     if (!fits) continue;
     offer(item, current.equipped[slot], `item-${slot.replace(/[^a-z0-9]+/gi, '-')}`, getSlotLabel(locale, slot),
       (cur, copy) => {
-        const next = addItemToBuild(cur, copy, slot);
+        let next = addItemToBuild(cur, copy, slot);
+        if (game === 'poe2' && slot.startsWith('Charm ') && !charmEligibility?.cannotUseCharms) {
+          next = { ...next, activeFlaskSlots: { ...(next.activeFlaskSlots ?? {}), [slot]: true } };
+        }
         if (game !== 'poe1' || slot !== main) return next;
         const existing = next.items[next.equipped[off] ?? ''];
         if (!existing || validPoe1WeaponPair(copy, existing)) return next;
@@ -345,6 +327,10 @@ function skillCandidates(current: Build, ref: Build, locale: Locale) {
   for (const group of available) {
     if (added === 8) break;
     if (group.source || group.sourceItemId || group.gems.some(g => g.fromItem)) continue;
+    const weaponSets = current.game === 'poe2' && group.weaponSets?.length
+      ? group.weaponSets.filter(set => set === 1 || set === 2 || (set === 3 && hasThirdWeaponSetState(current)))
+      : undefined;
+    if (current.game === 'poe2' && group.weaponSets?.length && !weaponSets?.length) continue;
     const actives = group.gems.filter(g => g.enabled).map(definition).filter(def => def?.category === 'active');
     if (actives.some(def => def && present.has(def.id))) continue;
     const buff = actives.find(def => def && (def.isAuraOrBuff ||
@@ -356,6 +342,7 @@ function skillCandidates(current: Build, ref: Build, locale: Locale) {
       id: freshId('compare-group', used), label, enabled: true, gems: group.gems.map(copyGem),
       mainActiveSkillIndex: group.mainActiveSkillIndex, skillPart: group.skillPart,
       statSetIndex: group.statSetIndex, stageCount: group.stageCount,
+      ...(weaponSets && { weaponSets }),
     };
     candidates.push({
       id: `buff-${++added}`, category: 'skill', label,
