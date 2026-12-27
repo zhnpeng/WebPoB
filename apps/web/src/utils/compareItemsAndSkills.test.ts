@@ -1,8 +1,12 @@
+import { readFileSync } from 'node:fs';
+import * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Build, EquipmentSlotId, Item, SkillGroup } from '@webpob/core';
-import { createEmptyBuild, getTreeForGame, registerTreeData } from '@webpob/data';
+import type { Build, CalcOutput, EquipmentSlotId, Item, SkillGroup } from '@webpob/core';
+import { createEmptyBuild, getTreeForGame, registerBaseItems, registerTreeData } from '@webpob/data';
+import { getSlotLabel } from '@webpob/i18n';
+import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { CompareItemsView } from '../components/CompareItemsView';
 import { CompareSkillsView } from '../components/CompareSkillsView';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
@@ -19,7 +23,26 @@ const slot = (slot: EquipmentSlotId) => ({ kind: 'slot' as const, slot });
 const helmet = item('Helmet', 'Hubris Circlet', '+78 to maximum Life');
 const flask = item('Flask 1', 'Life Flask');
 const jewel = item('Any', 'Ruby');
-const socket = { kind: 'jewel' as const, nodeId: 62152 };
+const socket = { kind: 'jewel' as const, nodeId: 62152, refTreeVersion: 'v9.99' };
+
+vi.mock('../workers/calcWorkerClient', () => ({ calculateBatchInWorker: vi.fn() }));
+vi.mock('react', async original => ({ ...await original<typeof import('react')>() }));
+
+function readyCalc(build: Build, value = 100, hash = 'synthetic') {
+  const output = createEmptyCalcOutput(build);
+  output.context = {
+    requestedGame: build.game, resolvedGame: build.game, status: 'ready',
+    requestedTreeVersion: build.tree.treeVersion, resolvedTreeVersion: build.tree.treeVersion,
+    reasons: [], dataRevision: JSON.stringify(['manifest-v1', 1, [['tree', hash]]]),
+    assets: [{ file: 'tree', hash, required: true, status: 'ready' }],
+  };
+  output.breakdowns.push({ label: 'Life', labelZh: '生命', base: 1, incPct: 0, moreMultiplier: 1, total: 1, sources: [] });
+  output.offence.totalDps = value;
+  output.defence.life = value * 2;
+  output.defence.energyShield = value * 3;
+  output.defence.effectiveHitPool = value * 5;
+  return output;
+}
 
 function treeBuild() {
   const build = createEmptyBuild('poe2');
@@ -103,6 +126,97 @@ describe('slot and modifier comparison', () => {
 });
 
 describe('equipment transitions', () => {
+  it.each([
+    ['Weapon 1', 'Weapon 2', 'Weapon 2 Swap'],
+    ['Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 2'],
+  ] as const)('checks PoE 1 pairs in both directions for %s without changing other sets', (main, off, other) => {
+    registerBaseItems(JSON.parse(readFileSync('apps/web/public/data/poe1-bases.json', 'utf8')));
+    const a = createEmptyBuild('poe1');
+    const shield = 'Archon Kite Shield', quiver = 'Artillery Quiver', bow = 'Spine Bow', wand = 'Prophecy Wand';
+    a.config.customMods = 'You can wield Two-Handed Axes, Maces and Swords in one hand';
+    const equip = (build: Build, target: EquipmentSlotId, name: string) =>
+      equipReferenceItemInBuild(build, 'poe1', slot(target), item(target, name), 'en');
+    expect(equip(a, off, quiver).ok).toBe(true);
+    expect(equip(a, off, 'Vaal Axe').ok).toBe(false);
+    for (const [weapon, secondary, legal] of [
+      ['Vaal Axe', shield, false], ['Vaal Axe', quiver, false], ['Vaal Axe', 'Ancient Sword', false],
+      ['Iron Sword', quiver, false], [bow, shield, false], [bow, wand, false], [bow, quiver, true],
+      [wand, 'Ancient Sword', false], ['Ancient Sword', wand, false], [wand, wand, true],
+      [wand, 'Iron Sword', false], ['Iron Sword', wand, false], ['Iron Sword', shield, true],
+      [wand, shield, true], ['Ancient Sword', shield, true], ['Iron Sword', 'Vaal Axe', false],
+    ] as const) {
+      const pair = weapon + ' + ' + secondary;
+      a.items = { main: item(main, weapon), off: item(off, secondary), other: item(other, shield) };
+      a.equipped = { [main]: 'main', [other]: 'other' };
+      expect(equip(a, off, secondary).ok, pair).toBe(legal);
+      a.equipped = { [off]: 'off', [other]: 'other' };
+      const result = equip(a, main, weapon);
+      if (!result.ok) throw Error(pair + ' ' + result.reason);
+      expect(result.nextBuild.equipped[off], pair).toBe(legal ? 'off' : undefined);
+      expect(result.nextBuild.equipped[other]).toBe('other');
+      expect(result.nextBuild.items.off).toBe(a.items.off);
+      expect(a.equipped[off]).toBe('off');
+    }
+  });
+
+  it('validates and reconciles PoE 2 Set III against its own paired slot', () => {
+    const a = createEmptyBuild('poe2');
+    a.tree.allocatedNodeIds.push(50042);
+    a.items = { bow: item('Weapon 1 Set 3', 'Spine Bow'), wand: item('Weapon 2 Set 3', 'Prophecy Wand') };
+    a.equipped = { 'Weapon 1 Set 3': 'bow', 'Weapon 2': 'wand' };
+    expect(equipReferenceItemInBuild(a, a.game, slot('Weapon 2 Set 3'), a.items.wand!, 'en').ok).toBe(false);
+    a.equipped['Weapon 2 Set 3'] = 'wand';
+    const result = equipReferenceItemInBuild(a, a.game, slot('Weapon 1 Set 3'), a.items.bow!, 'en');
+    if (!result.ok) throw Error(result.reason);
+    expect(result.nextBuild.equipped['Weapon 2 Set 3']).toBeUndefined();
+    expect(result.nextBuild.equipped['Weapon 2']).toBe('wand');
+    expect(result.nextBuild.items.wand).toBe(a.items.wand);
+  });
+
+  it('requires Waistgate for cross-slot PoE 2 flasks and enforces actual charm capacity', () => {
+    const a = createEmptyBuild('poe2');
+    const equip = (target: EquipmentSlotId, name: string) =>
+      equipReferenceItemInBuild(a, a.game, slot(target), item(target, name), 'en');
+    const mana = 'Ultimate Mana Flask', life = 'Ultimate Life Flask';
+    expect(equip('Flask 1', mana)).toMatchObject({ ok: false, reason: expect.stringContaining('Waistgate') });
+    expect(equip('Flask 2', life).ok).toBe(false);
+    expect(equip('Flask 2', mana).ok).toBe(true);
+    expect(a.activeFlaskSlots?.['Flask 1']).toBeFalsy();
+    const charms = ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] as const;
+    const unlocked = () => charms.filter(target => equip(target, 'Amethyst Charm').ok);
+    expect(unlocked()).toEqual([]);
+    a.equipped.Belt = 'belt';
+    a.items.belt = { ...item('Belt', 'Belt', 'Life and Mana Flasks can be equipped in either slot'), charmSlots: 1 };
+    expect(equip('Flask 1', mana)).toMatchObject({ ok: true, nextBuild: { activeFlaskSlots: { 'Flask 1': true } } });
+    expect(equip('Flask 2', life).ok).toBe(true);
+    expect(unlocked()).toEqual(['Charm 1']);
+    a.config.customMods = '+2 Charm Slots';
+    expect(unlocked()).toEqual(['Charm 1', 'Charm 2', 'Charm 3']);
+  });
+
+  it('shows and validates all PoE 1 Wickerman organs only on active or equipped builds', () => {
+    const a = createEmptyBuild('poe1'), b = createEmptyBuild('poe1');
+    const organs = ['Head', 'Body', 'Arm', 'Leg'] as const;
+    const rows = () => buildComparedItemSlots(a, b, 'en').filter(row => organs.some(key => key === row.key));
+    a.tree.treeVersion = b.tree.treeVersion = '3_29';
+    expect(rows()).toEqual([]);
+    b.tree.treeVersion = '3_30';
+    expect(rows().map(row => row.key)).toEqual(organs);
+    for (const organ of organs) {
+      b.equipped[organ] = organ;
+      b.items[organ] = item(organ, 'Wickerman ' + organ);
+    }
+    expect(rows().every(row => !row.equip.ok)).toBe(true);
+    a.tree.treeVersion = '3_30';
+    expect(rows().every(row => row.equip.ok)).toBe(true);
+    for (const organ of organs) {
+      expect(equipReferenceItemInBuild(a, a.game, slot(organ), b.items[organ]!, 'en').ok).toBe(true);
+      expect(equipReferenceItemInBuild(a, a.game, slot(organ), helmet, 'en').ok).toBe(false);
+    }
+    a.tree.treeVersion = b.tree.treeVersion = '3_29';
+    expect(rows().map(row => row.key)).toEqual(organs);
+  });
+
   it('rejects cross-game changes, wrong bases and disabled slots', () => {
     const a = createEmptyBuild('poe2');
     expect(copyReferenceItemToBuild(a, 'poe1', helmet).ok).toBe(false);
@@ -157,9 +271,59 @@ describe('equipment transitions', () => {
     expect(Object.keys(a.items)).toEqual(['ref']);
   });
 
+  it.each([['poe1', '3_30', '3_29'], ['poe2', '1_0', '0_5']] as const)(
+    'rejects %s socket 2491 collisions before preview and equip while preserving stash copy', async (game, version, older) => {
+      const current = createEmptyBuild(game), effectiveReference = createEmptyBuild(game);
+      const refItem = game === 'poe1' ? item('Any', 'Crimson Jewel') : jewel;
+      const tree = getTreeForGame(game);
+      const node = { ...tree.nodes[current.tree.allocatedNodeIds[0]!]!, id: 2491, kind: 'jewel' as const };
+      for (const build of [current, effectiveReference]) {
+        build.tree.treeVersion = build === current ? version : older;
+        registerTreeData({ ...tree, version: build.tree.treeVersion, nodes: { ...tree.nodes, 2491: node } });
+        build.tree.allocatedNodeIds.push(2491);
+      }
+      current.items.old = { ...refItem, id: 'old', quality: 10 };
+      current.tree.socketedJewels = { 2491: 'old' };
+      effectiveReference.items.ref = refItem;
+      effectiveReference.tree.socketedJewels = { 2491: 'ref' };
+      const key = 'jewel:reference:2491';
+      const row = buildComparedItemSlots(current, effectiveReference, 'en').find(row => row.key === key)!;
+      expect(row.equip).toMatchObject({ ok: false, reason: expect.stringContaining('versions differ') });
+      expect(row.target).toEqual({ kind: 'jewel', nodeId: 2491, refTreeVersion: older });
+      expect(equipReferenceItemInBuild(current, game, row.target, refItem, 'en').ok).toBe(false);
+      const target = { kind: 'jewel' as const, nodeId: 2491 };
+      expect(canEquipReferenceItemInTarget(current, game, target, refItem, 'en').ok).toBe(false);
+      expect(canEquipReferenceItemInTarget(current, game, { ...target, refTreeVersion: version }, refItem, 'en').ok).toBe(true);
+      const batch = vi.fn(), baseline = readyCalc(current);
+      expect(await previewEquipReferenceItems(current, baseline, game, [row], 'en', { batch })).toEqual({});
+      expect(batch).not.toHaveBeenCalled();
+      const html = renderToStaticMarkup(createElement(CompareItemsView, { current, effectiveReference, locale: 'en',
+        onTransformBuild: vi.fn(), epoch: 1, pair: { current: baseline, reference: readyCalc(effectiveReference) } }));
+      for (const action of ['equip', 'preview', 'copy']) {
+        const button = html.match(new RegExp('data-testid="compare-item-' + action + '-' + key + '"[^>]*'))?.[0];
+        expect(button).toBeDefined();
+        expect(button?.includes('disabled')).toBe(action !== 'copy');
+      }
+      const copy = copyReferenceItemToBuild(current, game, refItem);
+      if (!copy.ok) throw Error(copy.reason);
+      expect(copy.nextBuild.tree.socketedJewels).toEqual({ 2491: 'old' });
+      expect(Object.keys(current.items)).toEqual(['old']);
+      expect(Object.keys(copy.nextBuild.items)).toHaveLength(2);
+      // Even a captured handler must return the same build (no history entry) when the editor changes trees.
+      const source = { ...effectiveReference, tree: { ...effectiveReference.tree, treeVersion: version } };
+      const changed = { ...current, tree: { ...current.tree, treeVersion: older } };
+      const onTransformBuild = vi.fn((update: (cur: Build) => Build) => update(changed));
+      const view = itemViewHarness().render({ current, effectiveReference: source, locale: 'en', epoch: 1,
+        pair: null, onTransformBuild });
+      buttonClick(view, 'compare-item-equip-jewel:2491')!();
+      expect(onTransformBuild.mock.results[0]?.value).toBe(changed);
+      current.tree.treeVersion = '';
+      expect(canEquipReferenceItemInTarget(current, game, { ...target, refTreeVersion: '' }, refItem, 'en').ok).toBe(false);
+    });
+
   it('requires a real allocated socket, disallows unique sinister jewels and sockets a cloned basic jewel', () => {
     const a = treeBuild();
-    const can = (nodeId: number) => canEquipReferenceItemInTarget(a, a.game, { kind: 'jewel', nodeId }, jewel, 'en');
+    const can = (nodeId: number) => canEquipReferenceItemInTarget(a, a.game, { ...socket, nodeId }, jewel, 'en');
     expect(can(-1).ok).toBe(false);
     expect(can(a.tree.allocatedNodeIds[0]!).ok).toBe(false);
     expect(can(socket.nodeId)).toMatchObject({ ok: false, reason: expect.stringContaining('Copy to Stash') });
@@ -183,16 +347,34 @@ describe('equipment transitions', () => {
 describe('verified worker previews', () => {
   const build = createEmptyBuild('poe1');
   const targets = Array.from({ length: 23 }, (_, i) => ({ key: String(i), target: slot('Helmet'), referenceItem: helmet }));
-  function calc(value: number, revision = 'v1') {
-    const output = createEmptyCalcOutput(build);
-    output.context = { requestedGame: build.game, resolvedGame: build.game,
-      requestedTreeVersion: '1', resolvedTreeVersion: '1', dataRevision: revision, status: 'ready', assets: [], reasons: [] };
-    output.offence.totalDps = value;
-    output.defence.life = value * 2;
-    output.defence.energyShield = value * 3;
-    output.defence.effectiveHitPool = value * 5;
-    return output;
-  }
+  const calc = (value: number, revision = 'v1') => readyCalc(build, value, revision);
+
+  it('rejects unusable baselines before dispatch and omits only the invalid candidates', async () => {
+    const invalid: Array<(out: CalcOutput) => void> = [
+      out => { out.context!.status = 'partial'; },
+      out => { out.game = 'poe2'; },
+      out => { out.breakdowns = []; },
+      out => { out.offence.fullDps = Infinity; },
+      out => { out.offence.fullDps = 100; out.offence.totalDps = NaN; },
+      out => { out.defence.mana = NaN; },
+      out => { out.defence.life = Infinity; },
+      out => { out.defence.energyShield = NaN; },
+      out => { out.defence.effectiveHitPool = Infinity; },
+      ...['MISSING', 'unavailable', 'FAILED', 'FALLBACK', 'INCOMPLETE'].map(code =>
+        (out: CalcOutput) => { out.warnings.push({ code: 'CALC_' + code, message: { en: '', zh: '' } }); }),
+    ];
+    for (const invalidate of invalid) {
+      const bad = calc(105);
+      invalidate(bad);
+      const batch = vi.fn(async () => ({ 0: bad, 1: calc(120) }));
+      const preview = (base: CalcOutput) => previewEquipReferenceItems(build, base, build.game, targets.slice(0, 2), 'en', { batch });
+      expect(await preview(bad)).toEqual({});
+      expect(batch).not.toHaveBeenCalled();
+      const result = await preview(calc(100));
+      expect(Object.keys(result)).toEqual(['1']);
+      expect(result[1]?.lifeDelta).toBe(40);
+    }
+  });
 
   it('batches independent candidates, checks the exact build, and omits missing, unverified and stale results', async () => {
     const batch = vi.fn(async (requests: { key: string; build: Build }[]) => {
@@ -227,6 +409,105 @@ describe('verified worker previews', () => {
   });
 });
 
+// Render the parent with persistent hook slots. Flush effects separately so we can inspect
+// the first frame after a prop change, then render the children with React's real hooks.
+function itemViewHarness() {
+  const slots: { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void }[] = [];
+  const effects: Array<() => void> = [];
+  let index = 0;
+  const memo = <T>(factory: () => T, deps: readonly unknown[]) => {
+    const previous = slots[index];
+    if (!previous || deps.some((value, i) => !Object.is(value, previous.deps?.[i]))) {
+      slots[index] = { value: factory(), deps };
+    }
+    return slots[index++]!.value as T;
+  };
+  const render = (props: Parameters<typeof CompareItemsView>[0]) => {
+    index = 0;
+    const stateHook = vi.spyOn(React, 'useState').mockImplementation(((initial: unknown) => {
+      const entry = slots[index++] ??= { value: initial };
+      return [entry.value, (next: unknown) => { entry.value = typeof next === 'function' ? next(entry.value) : next; }];
+    }) as typeof React.useState);
+    const memoHook = vi.spyOn(React, 'useMemo').mockImplementation(memo);
+    const refHook = vi.spyOn(React, 'useRef').mockImplementation(value => memo(() => ({ current: value }), []));
+    const effectHook = vi.spyOn(React, 'useEffect').mockImplementation((effect, deps) => {
+      const previous = slots[index];
+      memo(() => effects.push(() => {
+        previous?.cleanup?.();
+        const cleanup = effect();
+        if (cleanup) entry.cleanup = cleanup;
+      }), deps ?? []);
+      const entry = slots[index - 1]!;
+    });
+    try {
+      return CompareItemsView(props);
+    } finally {
+      for (const hook of [stateHook, memoHook, refHook, effectHook]) hook.mockRestore();
+    }
+  };
+  return { render, flush: () => effects.splice(0).forEach(effect => effect()) };
+}
+
+function buttonClick(tree: React.ReactNode, id: string): (() => void) | undefined {
+  if (Array.isArray(tree)) {
+    for (const child of tree) {
+      const click = buttonClick(child, id);
+      if (click) return click;
+    }
+  }
+  if (!React.isValidElement<{ 'data-testid'?: string; onClick?: () => void; children?: React.ReactNode }>(tree)) return;
+  return tree.props['data-testid'] === id ? tree.props.onClick : buttonClick(tree.props.children, id);
+}
+
+it('drops stale badges on retry, failure and the first render for new rows or baseline', async () => {
+  const { render, flush } = itemViewHarness();
+  const current = createEmptyBuild('poe1'), effectiveReference = createEmptyBuild('poe1');
+  effectiveReference.items = { helmet, boots: item('Boots', 'Sorcerer Boots') };
+  effectiveReference.equipped = { Helmet: 'helmet', Boots: 'boots' };
+  const props = { current, effectiveReference, locale: 'en' as const, epoch: 1, onTransformBuild: vi.fn(),
+    pair: { current: readyCalc(current), reference: readyCalc(effectiveReference) } };
+  const batch = vi.mocked(calculateBatchInWorker);
+  const frame = () => renderToStaticMarkup(render(props));
+  const click = (id = 'compare-item-preview-Helmet') => buttonClick(render(props), id)!();
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const good = { Helmet: readyCalc(current, 120), Boots: readyCalc(current, 115) };
+  frame();
+  flush();
+  batch.mockResolvedValueOnce(good);
+  click('compare-items-preview-all');
+  await settle();
+  expect(batch).toHaveBeenCalledTimes(1);
+  expect(frame()).toContain('+40 Life');
+  expect(frame()).toContain('+30 Life');
+  batch.mockResolvedValueOnce({ Helmet: readyCalc(current, 120, 'wrong') });
+  click();
+  expect(frame()).not.toContain('+40 Life');
+  await settle();
+  expect(frame()).not.toContain('+40 Life');
+  expect(frame()).toContain('+30 Life');
+  expect(frame()).toContain('could not be verified');
+  batch.mockResolvedValueOnce({ Helmet: good.Helmet });
+  click();
+  await settle();
+  expect(frame()).toContain('+40 Life');
+  batch.mockRejectedValueOnce(new Error('worker failed'));
+  click();
+  await settle();
+  expect(frame()).not.toContain('+40 Life');
+  expect(frame()).toContain('could not be verified');
+  props.pair.current = readyCalc(current, 95);
+  expect(frame()).not.toMatch(/\+30 Life|could not be verified/);
+  flush();
+  batch.mockResolvedValueOnce({ Helmet: readyCalc(current, 115) });
+  click();
+  await settle();
+  expect(frame()).toContain('+40 Life');
+  props.effectiveReference = { ...effectiveReference, items: { helmet: { ...helmet, quality: 12 } } };
+  props.epoch++;
+  expect(frame()).not.toContain('+40 Life');
+  flush();
+});
+
 function group(id: string, ...ids: string[]): SkillGroup {
   return { id, label: '', enabled: true, gems: ids.map((gemId, index) =>
     ({ gemId, instanceId: id + '-' + index, level: 20, quality: 0, enabled: true })) };
@@ -237,6 +518,41 @@ function setup(...skills: SkillGroup[]): Build {
 const supports = ['poe1_sup_spell_echo', 'poe1_sup_lightning_pen', 'poe1_sup_controlled_destruction', 'poe1_sup_inspiration'];
 
 describe('weighted skill comparison', () => {
+  it('rejects orphaned PoE 2 supports but preserves deliberate support-only groups and surviving active selections', () => {
+    const a = createEmptyBuild('poe2'), b = createEmptyBuild('poe2');
+    const support = 'poe2_rapidcastingsupport';
+    const g = group('mixed', 'poe2_spark', support);
+    g.gems[0]!.fromItem = true;
+    expect(canCopyReferenceSkillGroup(a, b, g, 'en')).toMatchObject({ ok: false, reason: expect.stringContaining('Granted') });
+    expect(copyReferenceSkillGroupToBuild(a, b, g).ok).toBe(false);
+    expect(copyReferenceSkillGroupToBuild(a, b, group('empty')).ok).toBe(false);
+    expect(copyReferenceSkillGroupToBuild(a, b, group('supports', support)).ok).toBe(true);
+    g.gems.push(...group('kept', 'poe2_spark', 'poe2_fireball').gems);
+    Object.assign(g.gems[2]!, { noReservation: true, spiritReservationOverride: 15 });
+    for (const [index, expected] of [[undefined, undefined], [1, 1], [2, 1], [3, 2], [9, 2]] as const) {
+      const result = copyReferenceSkillGroupToBuild(a, b, { ...g, mainActiveSkillIndex: index });
+      if (!result.ok) throw Error(result.reason);
+      const copied = result.nextBuild.skills.at(-1)!;
+      expect(copied.mainActiveSkillIndex).toBe(expected);
+      expect(copied.gems.map(gem => gem.gemId)).toEqual([support, 'poe2_spark', 'poe2_fireball']);
+      expect(copied.gems[1]).toMatchObject({ noReservation: true, spiritReservationOverride: 15 });
+    }
+  });
+
+  it('never turns a Set III exclusive group into an unrestricted group', () => {
+    const a = createEmptyBuild('poe2'), b = createEmptyBuild('poe2');
+    const g = group('third', 'poe2_spark');
+    g.weaponSets = [3];
+    for (const [locale, reason] of [['en', 'Weapon Set III'], ['zh-CN', '武器组 III'], ['zh-TW', '武器組 III']] as const) {
+      expect(canCopyReferenceSkillGroup(a, b, g, locale)).toMatchObject({ ok: false, reason: expect.stringContaining(reason) });
+    }
+    expect(copyReferenceSkillGroupToBuild(a, b, g).ok).toBe(false);
+    a.tree.allocatedNodeIds.push(50042);
+    const result = copyReferenceSkillGroupToBuild(a, b, g);
+    if (!result.ok) throw Error(result.reason);
+    expect(result.nextBuild.skills.at(-1)?.weaponSets).toEqual([3]);
+  });
+
   it('greedily pairs reordered setups by canonical active skill even when unrelated 6-links share four supports', () => {
     const a = setup(group('A', 'poe1_arc', ...supports, 'poe1_sup_faster_casting'), group('B', 'poe1_fireball'));
     const b = setup(group('C', 'poe1_fireball', ...supports, 'poe1_sup_elemental_focus'), group('D', 'legacy'));
@@ -306,6 +622,7 @@ describe('weighted skill comparison', () => {
 it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders both views, default filters, actions and blocked reasons in %s', locale => {
   const current = setup(group('A', 'poe1_arc'));
   const effectiveReference = setup(group('B', 'poe1_arc'), group('C', 'poe1_fireball'));
+  effectiveReference.skills[0]!.includeInFullDps = true;
   effectiveReference.skills[1]!.source = 'Item:1';
   effectiveReference.items.ref = { ...helmet, explicits: ['+78 to maximum [Life|Life]'] };
   effectiveReference.equipped.Helmet = 'ref';
@@ -315,6 +632,15 @@ it.each(['en', 'zh-CN', 'zh-TW'] as const)('renders both views, default filters,
   expect(items).toMatch(/compare-items-diff-only[^>]+checked/);
   expect(items).toContain('compare-item-equip-Helmet');
   expect(items).toContain('compare-item-copy-Helmet');
+  const actions = {
+    en: ['Copy', 'Preview', 'Equip', 'Copy Skill Group: Skill Group 1', 'Full DPS'],
+    'zh-CN': ['复制进装备库', '测算换装收益', '试穿并装备', '复制此技能组: 技能组 1', '计入总 DPS'],
+    'zh-TW': ['複製進裝備庫', '測算換裝收益', '試穿並裝備', '複製此技能組: 技能組 1', '計入總 DPS'],
+  }[locale];
+  for (const action of actions.slice(0, 3)) expect(items).toContain('aria-label="' + action + ': ' + getSlotLabel(locale, 'Helmet') + '"');
+  expect(skills).toContain('aria-label="' + actions[3] + '"');
+  expect(skills.split(actions[4]!).length - 1).toBe(3);
+  if (locale !== 'en') expect(skills).not.toContain('Full DPS');
   expect(items).toMatch(/compare-items-preview-all[^>]+disabled/);
   expect(items).not.toContain('[Life|');
   expect(skills).not.toMatch(/compare-skills-diff-only[^>]+checked/);

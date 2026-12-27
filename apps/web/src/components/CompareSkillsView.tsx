@@ -28,21 +28,24 @@ function Gem({ entry, locale }: { entry: ComparedGem; locale: Locale }) {
   </span>;
 }
 
+function groupTitle(build: Build, group: SkillGroup, locale: Locale) {
+  return stripPoEMarkup(formatSkillGroupLabel(group.label, build.skills.indexOf(group) + 1, locale, { group, game: build.game }));
+}
+
 function GroupHeader({ build, group, locale, reference }: {
   build: Build; group?: SkillGroup; locale: Locale; reference?: boolean;
 }) {
   if (!group) return null;
-  const label = formatSkillGroupLabel(group.label, build.skills.indexOf(group) + 1, locale, { group, game: build.game });
   return <div className="flex min-w-0 flex-wrap items-center gap-1.5">
     <span className="text-zinc-400">
       {reference ? uiText(locale, '参考', 'Reference', '參考') : uiText(locale, '当前', 'Current', '目前')}
     </span>
-    <strong className="min-w-0 text-zinc-100">{stripPoEMarkup(label)}</strong>
+    <strong className="min-w-0 text-zinc-100">{groupTitle(build, group, locale)}</strong>
     {group.id === build.mainSkillGroupId && <span className="rounded bg-amber-400/10 px-1.5 text-amber-200">
       {uiText(locale, '主技能', 'Main skill')}
     </span>}
     {!group.enabled && <span className="text-rose-300">{uiText(locale, '禁用', 'Disabled', '停用')}</span>}
-    {group.includeInFullDps && <span className="text-sky-300">Full DPS</span>}
+    {group.includeInFullDps && <span className="text-sky-300">{uiText(locale, '计入总 DPS', 'Full DPS', '計入總 DPS')}</span>}
     {group.slot && <span>{getSlotLabel(locale, group.slot)}</span>}
     {build.game === 'poe2' && !!group.weaponSets?.length &&
       <span>{uiText(locale, '武器组', 'Weapon sets', '武器組')} {group.weaponSets.join('/')}</span>}
@@ -57,6 +60,7 @@ function Changes({ diffs }: { diffs: string[] }) {
 function GroupCard({ current, effectiveReference, locale, onTransformBuild, row }: Props & { row: SkillComparison }) {
   const { curGroup, refGroup, gems, diffs } = row;
   const check = refGroup && canCopyReferenceSkillGroup(current, effectiveReference, refGroup, locale);
+  const copyLabel = uiText(locale, '复制此技能组', 'Copy Skill Group', '複製此技能組');
   function copy(group: SkillGroup) {
     onTransformBuild(cur => {
       const result = copyReferenceSkillGroupToBuild(cur, effectiveReference, group, locale);
@@ -83,9 +87,10 @@ function GroupCard({ current, effectiveReference, locale, onTransformBuild, row 
     </ul>
     {refGroup && check && <div className="flex flex-wrap items-center gap-2">
       <button type="button" data-testid={'compare-skill-copy-' + refGroup.id} disabled={!check.ok}
+        aria-label={copyLabel + ': ' + groupTitle(effectiveReference, refGroup, locale)}
         title={check.ok ? undefined : check.reason} onClick={() => copy(refGroup)}
         className="rounded border border-zinc-600 px-2 py-1.5 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50">
-        {uiText(locale, '复制此技能组', 'Copy Skill Group', '複製此技能組')}
+        {copyLabel}
       </button>
       {!check.ok && <span className="text-amber-300">{check.reason}</span>}
     </div>}

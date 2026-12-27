@@ -128,14 +128,18 @@ export function CompareItemsView({ current, effectiveReference: reference, pair,
   const visible = diffOnly ? rows.filter(row => row.different) : rows;
   const candidates = rows.filter(row => row.referenceItem && row.equip.ok);
   const request = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [deltas, setDeltas] = useState<Record<string, EquipDelta>>({});
   const baseline = pair?.current;
+  const [pub, setPub] = useState<{
+    rows: typeof rows;
+    baseline: typeof baseline;
+    deltas: Record<string, EquipDelta>;
+    busy: boolean;
+    failed: boolean;
+  } | null>(null);
+  const activePub = pub && pub.rows === rows && pub.baseline === baseline ? pub : null;
+  const busy = !!activePub?.busy;
   useEffect(() => {
-    setDeltas({});
-    setFailed(false);
-    setBusy(false);
+    setPub(null);
     return () => request.current?.abort();
   }, [rows, baseline]);
 
@@ -144,17 +148,15 @@ export function CompareItemsView({ current, effectiveReference: reference, pair,
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setBusy(true);
-    setFailed(false);
+    const retained = { ...activePub?.deltas };
+    for (const { key } of targets) delete retained[key];
+    setPub({ rows, baseline, deltas: retained, busy: true, failed: false });
     try {
       const next = await previewEquipReferenceItems(current, baseline, reference.game, targets, locale, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      setDeltas(previous => ({ ...previous, ...next }));
-      setFailed(targets.some(row => !next[row.key]));
+      setPub({ rows, baseline, deltas: { ...retained, ...next }, busy: false, failed: targets.some(row => !next[row.key]) });
     } catch {
-      if (!controller.signal.aborted) setFailed(true);
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) setPub({ rows, baseline, deltas: retained, busy: false, failed: true });
     }
   }
 
@@ -168,6 +170,9 @@ export function CompareItemsView({ current, effectiveReference: reference, pair,
     });
   }
 
+  const copyLabel = t('复制进装备库', 'Copy', '複製進裝備庫');
+  const previewLabel = t('测算换装收益', 'Preview', '測算換裝收益');
+  const equipLabel = t('试穿并装备', 'Equip', '試穿並裝備');
   return <div data-testid="compare-items-view" className="min-w-0 space-y-3 text-xs [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex items-center gap-1.5">
@@ -183,13 +188,13 @@ export function CompareItemsView({ current, effectiveReference: reference, pair,
         {busy ? t('测算中…', 'Calculating…', '測算中…') : t('一键测算换装收益', 'Preview All Equip Deltas', '一鍵測算換裝收益')}
       </button>
     </div>
-    {failed && <p role="status" className="text-amber-300">
+    {activePub?.failed && <p role="status" className="text-amber-300">
       {t('部分换装结果无法验证，请重试。', 'Some previews could not be verified. Please retry.', '部分換裝結果無法驗證，請重試。')}
     </p>}
     {!visible.length && <p className={neutral}>{t('没有装备差异', 'No equipment differences', '沒有裝備差異')}</p>}
     {visible.map(row => {
       const reason = row.equip.ok ? undefined : row.equip.reason;
-      const delta = deltas[row.key];
+      const delta = activePub?.deltas[row.key];
       const copyDisabled = current.game !== reference.game;
       return <section key={row.key} className="min-w-0 rounded border border-[#343a50] bg-black/10">
         <h4 className="bg-white/5 px-3 py-1.5 font-semibold text-zinc-200">{row.label}</h4>
@@ -205,16 +210,19 @@ export function CompareItemsView({ current, effectiveReference: reference, pair,
               {delta && <DeltaBadges delta={delta} locale={locale} />}
               <div className="flex flex-wrap gap-2 pt-1">
                 <button type="button" className={button} data-testid={'compare-item-copy-' + row.key}
+                  aria-label={copyLabel + ': ' + row.label}
                   disabled={copyDisabled} title={copyDisabled ? reason : undefined} onClick={() => apply(row, false)}>
-                  {t('复制进装备库', 'Copy', '複製進裝備庫')}
+                  {copyLabel}
                 </button>
                 <button type="button" className={button} data-testid={'compare-item-preview-' + row.key}
+                  aria-label={previewLabel + ': ' + row.label}
                   disabled={!baseline || busy || !row.equip.ok} title={reason} onClick={() => void preview([row])}>
-                  {t('测算换装收益', 'Preview', '測算換裝收益')}
+                  {previewLabel}
                 </button>
                 <button type="button" className={button + ' text-emerald-200'} data-testid={'compare-item-equip-' + row.key}
+                  aria-label={equipLabel + ': ' + row.label}
                   disabled={!row.equip.ok} title={reason} onClick={() => apply(row, true)}>
-                  {t('试穿并装备', 'Equip', '試穿並裝備')}
+                  {equipLabel}
                 </button>
               </div>
               {reason && <p className="text-amber-300">{reason}</p>}
