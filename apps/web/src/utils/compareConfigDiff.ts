@@ -205,9 +205,12 @@ function validPartyMod(mod: unknown): mod is Mod {
     (mod.sourceNodeId === undefined || Number.isFinite(mod.sourceNodeId));
 }
 
-function option(key: string, value: unknown) {
-  if (Object.hasOwn(configOptions, key))
-    return configOptions[key as keyof typeof configOptions].find(([id]) => id === value);
+function option(key: string, value: string) {
+  const canonicalKey = rawAliases.get(key) ?? key;
+  if (!Object.hasOwn(configOptions, canonicalKey)) return;
+  const id = canonicalKey === "pantheonMajor" || canonicalKey === "pantheonMinor"
+    ? value.trim().replace(/^(?:SoulOf)?The/i, "") : value.trim();
+  return configOptions[canonicalKey as keyof typeof configOptions].find(([choice]) => choice.toLowerCase() === id.toLowerCase());
 }
 
 export function isValidConfigForCopy(config: unknown): config is BuildConfig {
@@ -217,7 +220,8 @@ export function isValidConfigForCopy(config: unknown): config is BuildConfig {
     if (value === undefined) return !Object.hasOwn(required, key);
     if (key === "importedPartyMods") return Array.isArray(value);
     if (key === "customMods") return typeof value === "string";
-    if (Object.hasOwn(configOptions, key)) return !!option(key, value);
+    // Imported spellings are display aliases only. Typed config must retain canonical IDs.
+    if (Object.hasOwn(configOptions, key)) return typeof value === "string" && option(key, value)?.[0] === value;
     return numericOptions.has(key) || typeof required[key] === "number"
       ? Number.isFinite(value) : typeof value === "boolean";
   }) && (config.rawInputs === undefined || record(config.rawInputs));

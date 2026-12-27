@@ -3,6 +3,24 @@ import { createDefaultConfig } from "@webpob/data";
 import { buildSafeReferenceConfigPatch, diffBuildConfigs } from "./compareConfigDiff";
 
 describe("reference combat configuration audit", () => {
+  it.each([
+    ["en", "Sand", "Blood", "Ready", "Soul of the Brine King", "Kill All", "Alira", "Kraityn", "Oak"],
+    ["zh-CN", "沙砾", "鲜血", "备战", "惊海之王", "全杀", "阿莉亚", "克雷顿", "欧克"],
+    ["zh-TW", "沙礫", "鮮血", "備戰", "驚海之王", "全殺", "阿莉亞", "克雷頓", "歐克"],
+  ] as const)("localizes imported stance, Pantheon and bandit IDs in %s", (locale, sand, blood, ready, king, ...bandits) => {
+    const base = createDefaultConfig();
+    for (const [key, value, expected] of [
+      ["stance", " SAND ", sand], ["bloodSandStance", "BLOOD", blood], ["stance", "READY", ready],
+      ["pantheonMajorGod", "TheBrineKing", king], ["pantheonMajor", " SoulOfTheBrineKing ", king],
+      ...["None", "Alira", "Kraityn", "Oak"].map((id, i) => ["bandit", id.toUpperCase(), bandits[i]!] as const),
+    ] as const) {
+      const rows = diffBuildConfigs(base, { ...base, rawInputs: { [key]: value } }, "poe1", locale);
+      const text = rows.find(row => row.id === "rawInputs." + key)?.referenceText;
+      expect(text).toContain(expected);
+      expect(text).not.toMatch(/Raw value|原始值/);
+    }
+  });
+
   it("orders warnings above ordinary differences and compares in the reference direction", () => {
     const current = { ...createDefaultConfig(), enemyShocked: false, witheredStacks: 1 };
     const reference = {

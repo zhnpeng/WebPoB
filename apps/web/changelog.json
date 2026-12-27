@@ -7,19 +7,22 @@
         "全面升级「对比」工作区至六大对比视图，并精简顶部参考载入栏以释放首屏空间：在原有「总览面板」与「配置排雷」基础上，新增「天赋对比」「装备对比」「技能对比」与「计算明细」四个专项对比页签，支持在同一界面完成参考构筑与当前构筑的全维度逐项比对及无损试装／复制（全部应用操作均支持 Ctrl+Z 撤销）。",
         "新增「总览面板 → 抄作业收益排行」单项提升测算面板：自动扫描参考构筑中可装备的差异装备／珠宝、主技能差异辅助宝石与等级品质提升、缺失光环／增益技能组，以及最短路径可达的核心／基石天赋，支持一键分批测算每一项改动应用到当前构筑后的真实总 DPS、有效血池（EHP）、最大生命与每点天赋收益，按收益自由排序并一键应用。",
         "新增「天赋对比」可视化差异画布与方案复制：支持同版本天赋树「叠加差异视图」（绿点新增、红点移除、蓝点专精／属性覆盖／纹身／珠宝／PoE 2 武器组分配模式差异）与「左右并排双树」自由切换，提供多语言名称与属性检索、核心／基石／珠宝清单点击聚焦，以及一键「复制为新天赋方案」或「复制并立即切换」。",
-        "新增「装备对比」「技能对比」与「计算明细」逐项拆解：装备对比覆盖全部武器组、防具、饰品、药剂、PoE 2 护符与已分配天赋珠宝孔，支持紧凑与展开词缀模式（自动匹配同类词缀并标示新增 +、更高数值 >、更低数值 < 与相同 =），可一键测算换装收益、复制进装备库或直接试穿装备；技能对比按主动技能智能配对双方技能组（不再受插槽顺序影响），高亮等级、品质、启用状态与增减宝石并支持一键复制技能组；计算明细支持并排比对双方全部攻防乘区（基础值、提高 %、总增 ×、总计）并展开共有来源数值变化、仅参考来源与仅当前来源。"
+        "新增「装备对比」「技能对比」与「计算明细」逐项拆解：装备对比覆盖全部武器组、防具、饰品、药剂、PoE 2 护符与已分配天赋珠宝孔，支持紧凑与展开词缀模式（自动匹配同类词缀并标示新增 +、更高数值 >、更低数值 < 与相同 =），可一键测算换装收益、复制进装备库或直接试穿装备；技能对比按主动技能智能配对双方技能组（不再受插槽顺序影响），高亮等级、品质、启用状态与增减宝石并支持一键复制技能组；计算明细支持并排比对双方全部攻防乘区（基础值、提高 %、总增 ×、总计）并展开共有来源数值变化、仅参考来源与仅当前来源。",
+        "顶栏「反馈」按钮现已高亮，桌面端还会显示文字标签，方便报告问题和跟进处理进度。"
       ],
       "zh-TW": [
         "全面升級「對比」工作區至六大對比視圖，並精簡頂部參考載入列以釋放首屏空間：於既有「總覽面板」與「設定排雷」基礎上，新增「天賦對比」「裝備對比」「技能對比」與「計算明細」四個專項對比分頁，支援於同一介面完成參考流派與目前流派的全維度逐項比對及無損試穿／複製（全部套用操作皆支援 Ctrl+Z 復原）。",
         "新增「總覽面板 → 抄作業收益排行」單項提升測算面板：自動掃描參考流派中可裝備的差異裝備／珠寶、主技能差異輔助寶石與等級品質提升、缺少的光環／增益技能組，以及最短路徑可達的核心／關鍵天賦，支援一鍵分批測算每一項改動套用至目前流派後的真實總 DPS、有效血池（EHP）、最大生命與每點天賦收益，依收益自由排序並一鍵套用。",
         "新增「天賦對比」視覺化差異畫布與方案複製：支援同版本天賦樹「疊加差異視圖」（綠點新增、紅點移除、藍點專精／能力值覆寫／紋身／珠寶／PoE 2 武器組配置模式差異）與「左右並排雙樹」自由切換，提供多語系名稱與屬性檢索、核心／關鍵／珠寶清單點擊聚焦，以及一鍵「複製為新天賦方案」或「複製並立即切換」。",
-        "新增「裝備對比」「技能對比」與「計算明細」逐項拆解：裝備對比涵蓋全部武器組、防具、飾品、藥劑、PoE 2 護符與已配置天賦珠寶洞，支援精簡與展開詞綴模式（自動比對同類詞綴並標示新增 +、更高數值 >、更低數值 < 與相同 =），可一鍵測算換裝收益、複製進裝備庫或直接試穿裝備；技能對比依主動技能智慧配對雙方技能組（不再受插槽順序影響），醒目標示等級、品質、啟用狀態與增減寶石並支援一鍵複製技能組；計算明細支援並排比對雙方全部攻防乘區（基礎值、提高 %、更多 ×、總計）並展開共有來源數值變化、僅參考來源與僅目前來源。"
+        "新增「裝備對比」「技能對比」與「計算明細」逐項拆解：裝備對比涵蓋全部武器組、防具、飾品、藥劑、PoE 2 護符與已配置天賦珠寶洞，支援精簡與展開詞綴模式（自動比對同類詞綴並標示新增 +、更高數值 >、更低數值 < 與相同 =），可一鍵測算換裝收益、複製進裝備庫或直接試穿裝備；技能對比依主動技能智慧配對雙方技能組（不再受插槽順序影響），醒目標示等級、品質、啟用狀態與增減寶石並支援一鍵複製技能組；計算明細支援並排比對雙方全部攻防乘區（基礎值、提高 %、更多 ×、總計）並展開共有來源數值變化、僅參考來源與僅目前來源。",
+        "頂端列的「回饋」按鈕現在更醒目，桌面版也會顯示文字標籤，方便回報問題與追蹤處理進度。"
       ],
       "en": [
         "Expanded the Reference Comparison workspace into a full six-view comparison suite with a streamlined top reference loader bar: alongside Summary and Config Diff, added dedicated Tree, Items, Skills, and Calcs comparison sub-tabs for deep side-by-side auditing and non-destructive grafting (with full Ctrl+Z undo support across every apply/copy action).",
         "Added the Upgrade Impact ranking panel on the Summary sub-tab: automatically scans equipable gear and socketed jewel differences, main-skill support additions and gem level/quality upgrades, missing aura/buff groups, and shortest-path reachable Notables and Keystones from the reference build, evaluating each single change on your active build in cancellable batches and ranking them by Total / Full DPS, Effective Hit Pool (EHP), Maximum Life, or Per-Point gain with one-click Apply.",
         "Added the visual Passive Tree comparison view and safe Tree Spec copying: switch between Overlay Diff mode (green reference-only nodes, red current-only nodes, and sky-blue modified nodes for differing Masteries, attribute overrides, tattoos, jewels, or PoE 2 Weapon Set modes) and Side-by-Side dual canvases with multilingual node/stat search, clickable Keystone/Notable/Jewel focus lists, and one-click “Copy tree” or “Copy and use”.",
-        "Added slot-by-slot Items, smart-paired Skills, and dual-column Calcs breakdown comparisons: Items covers all weapon sets, armour, jewellery, flasks, PoE 2 charms, and allocated passive jewel sockets with Compact and Expanded modifier-template diffing (+ exclusive, > higher roll, < lower roll, = equal), live Equip stat-delta previews, Copy to Stash, and one-click Equip; Skills pairs socket groups by active skill similarity regardless of group order, highlights level/quality/enabled/gem differences, and supports Copy Skill Group; Calcs compares Base, Inc %, More ×, and Total side-by-side with expandable Common, Reference-Only, and Current-Only modifier provenance."
+        "Added slot-by-slot Items, smart-paired Skills, and dual-column Calcs breakdown comparisons: Items covers all weapon sets, armour, jewellery, flasks, PoE 2 charms, and allocated passive jewel sockets with Compact and Expanded modifier-template diffing (+ exclusive, > higher roll, < lower roll, = equal), live Equip stat-delta previews, Copy to Stash, and one-click Equip; Skills pairs socket groups by active skill similarity regardless of group order, highlights level/quality/enabled/gem differences, and supports Copy Skill Group; Calcs compares Base, Inc %, More ×, and Total side-by-side with expandable Common, Reference-Only, and Current-Only modifier provenance.",
+        "The top bar now highlights Feedback and shows its label on desktop, making it easier to report bugs and track their progress."
       ]
     }
   },

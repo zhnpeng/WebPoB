@@ -1,10 +1,19 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, GameId, Item, Locale, PassiveNode, TreeSpec } from '@webpob/core';
-import { createEmptyBuild, registerTreeData } from '@webpob/data';
-import { CompareTreeView } from '../components/CompareTreeView';
+import * as data from '@webpob/data';
+import { createEmptyBuild, hydrateCompactTree, registerTreeData } from '@webpob/data';
+import { CompareTreeView, keyboardCamera, loadComparisonTree } from '../components/CompareTreeView';
 import { canGraftReferenceTreeSpec, computeCrossBuildTreeDiff, graftReferenceTreeSpec } from './compareTreeDiff';
+import { canAllocateDisconnectedNode } from './passiveJumpAlloc';
+
+function resolvedDiff(current: Build, reference: Build, locale: Locale) {
+  const diff = computeCrossBuildTreeDiff(current, reference, locale);
+  if (!diff.resolved) throw new Error('Expected both trees to be resolved');
+  return diff;
+}
 
 function node(id: number, en: string, kind: PassiveNode['kind'], extra: Partial<PassiveNode> = {}): PassiveNode {
   return { id, name: { en, zh: en }, kind, stats: [], x: id * 80, y: 0, adjacent: [], ...extra };
@@ -71,11 +80,68 @@ function render(current: Build, effectiveReference: Build, locale: Locale = 'en'
 }
 
 describe('cross-build passive comparison', () => {
+  it('rejects built-in samples even when their version matches the request', () => {
+    const lookup = vi.spyOn(data, 'getTreeForGame').mockImplementation(game => game === 'poe1' ? data.POE1_TREE : data.POE2_TREE);
+    try {
+      const current = build([1006], 'poe1', { treeVersion: data.POE1_TREE.version });
+      const reference = build([94], 'poe2', { treeVersion: data.POE2_TREE.version });
+      expect(computeCrossBuildTreeDiff(current, reference, 'en')).toMatchObject({
+        currentTreeResolved: false, referenceTreeResolved: false, resolved: false,
+      });
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it('does not require an official flag for an exact registered synthetic tree', () => {
+    registerTreeData({ game: 'poe1', version: 'synthetic_2', nodes: { 6: node(6, 'Test', 'notable') }, classStartNodeIds: {} });
+    const a = build([6], 'poe1', { treeVersion: 'vsynthetic.2' });
+    expect(resolvedDiff(a, a, 'en').sharedCount).toBe(1);
+  });
+
+  it('withholds fallback counts and loads exact official trees in both directions and across versions', async () => {
+    const a = build([1006], 'poe1', { treeVersion: '3_29' });
+    const b = build([94], 'poe2', { treeVersion: '0_5' });
+    const c = build([94], 'poe2', { treeVersion: '1_0' });
+    const snapshot = structuredClone([a, b, c]);
+    const fetchData = vi.fn(async (url: string) => {
+      const file = new URL(url, 'https://example.test').pathname;
+      return new Response(readFileSync(new URL('../../public' + file, import.meta.url), 'utf8'));
+    });
+    vi.stubGlobal('fetch', fetchData);
+    try {
+      const cold = computeCrossBuildTreeDiff(a, b, 'en');
+      expect(cold).toMatchObject({ currentTreeResolved: false, referenceTreeResolved: false, overlaySupported: false });
+      expect(cold).not.toHaveProperty('currentTotalPoints');
+      expect(cold).not.toHaveProperty('referenceTotalPoints');
+      expect(render(a, b)).toContain('role="status"');
+      expect(render(a, b)).not.toContain('passives');
+      expect(render(b, a, 'zh-CN')).toContain('正在加载天赋树数据');
+      await loadComparisonTree(b.game, b.tree.treeVersion);
+      expect(computeCrossBuildTreeDiff(b, a, 'en')).toMatchObject({ currentTreeResolved: true, referenceTreeResolved: false });
+      expect(computeCrossBuildTreeDiff(c, b, 'en')).toMatchObject({ currentTreeResolved: false, referenceTreeResolved: true });
+      expect(render(c, b, 'zh-TW')).toContain('正在載入天賦樹資料');
+      await Promise.all([loadComparisonTree(a.game, a.tree.treeVersion), loadComparisonTree(c.game, c.tree.treeVersion)]);
+      for (const [current, reference] of [[a, b], [b, a], [b, c]] as const) {
+        const diff = resolvedDiff(current, reference, 'en');
+        expect(diff.currentTree.version).toBe(current.tree.treeVersion);
+        expect(diff.referenceTree.version).toBe(reference.tree.treeVersion);
+        expect(diff).toMatchObject({ currentTotalPoints: 1, referenceTotalPoints: 1, overlaySupported: false });
+      }
+      await loadComparisonTree('poe1', 'unlisted');
+      const unknown = build([1006], 'poe1', { treeVersion: 'unlisted' });
+      expect(computeCrossBuildTreeDiff(unknown, unknown, 'en')).toMatchObject({ resolved: false, overlaySupported: false });
+      expect([a, b, c]).toEqual(snapshot);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('deduplicates shadows and excludes class and ascendancy roots from both directions', () => {
     const a = build([1, 3, 7, 6, 8, 14], 'poe2');
     const b = build([2, 4, 6, 5], 'poe2', { treeVersion: 'vcompare.1' });
     b.ascendancyId = 'Beta';
-    const diff = computeCrossBuildTreeDiff(a, b, 'en');
+    const diff = resolvedDiff(a, b, 'en');
     expect(diff.overlaySupported).toBe(true);
     expect(diff.shared).toEqual(new Set([6]));
     expect(diff.added).toEqual(new Set([5]));
@@ -88,21 +154,21 @@ describe('cross-build passive comparison', () => {
   it('counts moves between shared and all three weapon sets once each, including shadows', () => {
     const a = build([7], 'poe2', { weaponSet1NodeIds: [8], weaponSet2NodeIds: [9], weaponSet3NodeIds: [16] });
     const b = build([16], 'poe2', { weaponSet1NodeIds: [6], weaponSet2NodeIds: [8], weaponSet3NodeIds: [9] });
-    const diff = computeCrossBuildTreeDiff(a, b, 'zh-CN');
+    const diff = resolvedDiff(a, b, 'zh-CN');
     expect(diff).toMatchObject({ addedCount: 0, removedCount: 0, sharedCount: 0, modifiedCount: 4,
       currentTotalPoints: 2, referenceTotalPoints: 2,
       currentWeaponSetCounts: { ws1: 1, ws2: 1, ws3: 1 } });
     expect(diff.modifiedEntries.map(e => e.changes[0])).toEqual([
       '通用 → 武器组 I', '武器组 I → 武器组 II', '武器组 II → 武器组 III', '武器组 III → 通用',
     ]);
-    expect(computeCrossBuildTreeDiff(a, b, 'zh-TW').modifiedEntries[0]?.changes).toEqual(['通用 → 武器組 I']);
+    expect(resolvedDiff(a, b, 'zh-TW').modifiedEntries[0]?.changes).toEqual(['通用 → 武器組 I']);
   });
 
   it('projects class choices independently and prefers official locale stats over marked-up text', () => {
     const a = build([6, 17], 'poe2');
     const b = build([7, 17], 'poe2');
     b.classId = 'Ranger';
-    const diff = computeCrossBuildTreeDiff(a, b, 'zh-TW');
+    const diff = resolvedDiff(a, b, 'zh-TW');
     expect(diff.current.allocated.get(17)).toMatchObject({ name: '威力', stats: ['護甲'] });
     expect(diff.reference.allocated.get(17)?.name).toBe('Choice of class');
     expect(diff.reference.allocated.get(6)?.stats).toEqual(['增加 6% 護甲']);
@@ -113,11 +179,11 @@ describe('cross-build passive comparison', () => {
   it('localizes mastery, attribute and variant changes', () => {
     const a = build([10], 'poe1', { masteryEffects: { 10: '100' } });
     const b = build([10], 'poe1', { masteryEffects: { 10: '101' } });
-    const diff = computeCrossBuildTreeDiff(a, b, 'zh-CN');
+    const diff = resolvedDiff(a, b, 'zh-CN');
     expect(diff.modifiedEntries[0]).toMatchObject({ current: { stats: ['+5 力量'] }, reference: { stats: ['+5 敏捷'] } });
     const c = build([9, 15], 'poe2', { attributeOverrides: { 9: 'str' } });
     const d = build([9, 15], 'poe2', { attributeOverrides: { 9: 'dex' }, masteryEffects: { 15: '502' } });
-    const delta = computeCrossBuildTreeDiff(c, d, 'zh-TW');
+    const delta = resolvedDiff(c, d, 'zh-TW');
     expect(delta.modified).toEqual(new Set([9, 15]));
     expect(delta.modifiedEntries[0]?.changes).toEqual(['力量 → 敏捷']);
     expect(delta.modifiedEntries[1]?.reference?.stats).toContain('火焰');
@@ -130,9 +196,9 @@ describe('cross-build passive comparison', () => {
   ])('detects name and stat changes in $name', override => {
     const a = build([9]);
     const b = build([9], 'poe1', { nodeOverrides: { 9: override } });
-    expect(computeCrossBuildTreeDiff(a, b, 'en').modified.has(9)).toBe(true);
+    expect(resolvedDiff(a, b, 'en').modified.has(9)).toBe(true);
     a.tree.nodeOverrides = { 9: { ...override, stats: ['+1 to Strength'] } };
-    expect(computeCrossBuildTreeDiff(a, b, 'en').modified.has(9)).toBe(true);
+    expect(resolvedDiff(a, b, 'en').modified.has(9)).toBe(true);
   });
 
   it('uses normalized jewel content instead of local item IDs and PoB tags', () => {
@@ -140,20 +206,20 @@ describe('cross-build passive comparison', () => {
     const b = build([11], 'poe1', { socketedJewels: { 11: 'b' } });
     a.items.a = jewel('a');
     b.items.b = { ...jewel('b', '{crafted}+3 to Strength'), name: ' TEST  JEWEL ' };
-    expect(computeCrossBuildTreeDiff(a, b, 'en').sharedCount).toBe(1);
+    expect(resolvedDiff(a, b, 'en').sharedCount).toBe(1);
     b.items.b = jewel('b', '+4 to Strength');
-    const diff = computeCrossBuildTreeDiff(a, b, 'en');
+    const diff = resolvedDiff(a, b, 'en');
     expect(diff.modified).toEqual(new Set([11]));
     expect(diff.jewelEntries[0]?.reference?.stats).toContain('+4 to Strength');
     b.tree.socketedJewels = {};
-    expect(computeCrossBuildTreeDiff(a, b, 'en').modifiedCount).toBe(1);
+    expect(resolvedDiff(a, b, 'en').modifiedCount).toBe(1);
   });
 
   it.each(['poe1', 'poe2'] as const)('matches structural entries by name despite colliding IDs in %s', game => {
     const a = build([6, 8, 9, 11], 'poe1', { socketedJewels: { 11: 'a' } });
     a.items.a = jewel('a');
     const b = build([8, 20, 9], game, { treeVersion: game === 'poe1' ? 'compare_0' : version });
-    const diff = computeCrossBuildTreeDiff(a, b, 'en');
+    const diff = resolvedDiff(a, b, 'en');
     expect(diff.overlaySupported).toBe(false);
     expect(diff.shared.size + diff.added.size + diff.removed.size + diff.modified.size).toBe(0);
     expect(diff.sharedNotableEntries[0]).toMatchObject({ current: { id: 8 }, reference: { id: 20 } });
@@ -165,6 +231,40 @@ describe('cross-build passive comparison', () => {
 });
 
 describe('grafting a reference spec', () => {
+  it.each([false, true])('drops Intuitive Leap allocations and their mastery unless connected, activate=%s', activate => {
+    const tree = hydrateCompactTree(JSON.parse(readFileSync(new URL('../../public/data/poe1-tree-3_30.json', import.meta.url), 'utf8')));
+    registerTreeData(tree);
+    const path = [54447, 57264, 37569, 36542, 4397, 31875, 60398, 7388, 47251, 10490, 33479, 63976, 6204, 48423, 6230];
+    const current = build([54447], 'poe1', { treeVersion: tree.version });
+    const reference = build([...path, 1006], 'poe1', { treeVersion: tree.version, socketedJewels: { 6230: 'leap' } });
+    current.ascendancyId = reference.ascendancyId = '';
+    reference.items.leap = { ...jewel('leap', 'Radius: Small'), name: 'Intuitive Leap', rarity: 'UNIQUE', baseName: 'Viridian Jewel' };
+    expect(canAllocateDisconnectedNode(reference, tree, 1006, new Set(path))).toBe(true);
+    const exact = graftReferenceTreeSpec(current, reference, { activate, locale: 'en' });
+    expect(exact.treeSpecs!.at(-1)!.allocatedNodeIds).toEqual(path);
+
+    reference.tree.allocatedNodeIds.push(13191, 41522);
+    reference.tree.masteryEffects = { 41522: '17852' };
+    reference.tree.attributeOverrides = { 13191: 'dex' };
+    reference.tree.nodeOverrides = { 13191: { name: 'Tattoo', stats: [] }, 7614: { name: 'Tattoo', stats: [] } };
+    const snapshot = structuredClone([current, reference]);
+    const next = graftReferenceTreeSpec(current, reference, { activate, locale: 'en' });
+    const spec = next.treeSpecs!.at(-1)!;
+    expect(next.tree).toBe(activate ? spec : current.tree);
+    expect(spec.socketedJewels).toBeUndefined();
+    expect(spec.allocatedNodeIds).toEqual(path);
+    expect(spec.masteryEffects).toEqual({});
+    expect(spec.attributeOverrides).toEqual({});
+    expect(spec.nodeOverrides).toEqual({});
+    expect([current, reference]).toEqual(snapshot);
+
+    // 7614 connects 13191 and Potency of Will to the normal path at 33479.
+    reference.tree.allocatedNodeIds.push(7614);
+    const connected = graftReferenceTreeSpec(current, reference, { activate, locale: 'en' }).treeSpecs!.at(-1)!;
+    expect(connected.allocatedNodeIds).toEqual(reference.tree.allocatedNodeIds);
+    expect(connected.masteryEffects).toEqual({ 41522: '17852' });
+  });
+
   it.each([
     ['en', 'same game', 'tree version', 'base class'],
     ['zh-CN', '同一游戏', '天赋树版本', '基础职业'],
@@ -229,7 +329,7 @@ describe('grafting a reference spec', () => {
     expect(copy.tree.allocatedNodeIds).toEqual([6, 1, 3]);
     expect(copy.tree.masteryEffects).toEqual({ 6: '100' });
     expect(copy.tree.attributeOverrides).toEqual({ 6: 'dex' });
-    expect(computeCrossBuildTreeDiff(copy, b, 'en').modifiedCount).toBe(0);
+    expect(resolvedDiff(copy, b, 'en').modifiedCount).toBe(0);
   });
 
   it('clears invalid Bloodlines, retains valid third-set nodes and caps copied titles', () => {
@@ -246,6 +346,21 @@ describe('grafting a reference spec', () => {
 });
 
 describe('comparison view', () => {
+  it('pans in screen space and zooms each focusable tree with the keyboard', () => {
+    const html = render(build([8]), build([8], 'poe2'));
+    expect(html.match(/<canvas[^>]*tabindex="0"/gi)).toHaveLength(2);
+    const camera = { x: 0, y: 0, spanX: 1000, spanY: 800, zoom: 1 };
+    for (const [key, x, y] of [['ArrowLeft', -20, 0], ['ArrowRight', 20, 0], ['ArrowUp', 0, -20], ['ArrowDown', 0, 20]] as const) {
+      expect(keyboardCamera(camera, key, 2)).toEqual({ ...camera, x, y });
+    }
+    for (const key of ['+', '=']) {
+      const zoomed = keyboardCamera(camera, key, 2)!;
+      expect(zoomed.zoom).toBeGreaterThan(1);
+      expect(keyboardCamera(zoomed, '-', 2)?.zoom).toBeCloseTo(1);
+    }
+    expect(keyboardCamera(camera, 'Tab', 2)).toBeUndefined();
+  });
+
   it.each([['en', 'Armour'], ['zh-CN', '护甲'], ['zh-TW', '護甲']] as const)('renders localized overlay controls in %s', (locale, name) => {
     const html = render(build([]), build([6]), locale);
     expect(html).toContain(name);

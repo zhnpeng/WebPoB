@@ -142,6 +142,8 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
   const [entries, setEntries] = useState<ReferenceEntry[]>([]);
   const [activeEntryId, setActiveEntryId] = useState("");
   const entry = entries.find(item => item.id === activeEntryId);
+  const liveEntry = useRef(entry);
+  liveEntry.current = active ? entry : undefined;
   const [published, setPublished] = useState<{
     entry: ReferenceEntry;
     epoch: number;
@@ -269,9 +271,11 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
     const safe = buildSafeReferenceConfigPatch(build.config, result.reference.config, build.game);
     if (safe.ok) state.updateConfig(safe.patch);
   };
+  const capturedRequest = request.current;
   const applyBuildTransform = (updater: (cur: Build) => Build): boolean => {
     const state = useWebPobStore.getState();
-    if (!entry || state.build !== build || currentEpoch.current !== epoch) return false;
+    if (!entry || liveEntry.current !== entry || request.current !== capturedRequest ||
+        state.build !== build || currentEpoch.current !== epoch) return false;
     const next = updater(state.build);
     if (next === state.build) return false;
     state.transformBuild(() => next);

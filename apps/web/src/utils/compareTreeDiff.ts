@@ -1,14 +1,15 @@
 import {
   getCleanItemModLines, sliceUtf16Safe, stripPoe2ClientKeyMarkup,
-  type Build, type Item, type Locale, type PassiveNode, type PassiveTreeData, type TreeSpec,
+  type Build, type Item, type Locale, type PassiveNode, type PassiveTreeData,
 } from '@webpob/core';
 import {
   getAscendancyStartNodeId, getSelectedPassiveVariantEffect, getTreeForGame, hasOfficialTreeLoaded,
-  isBloodlineAscendancyId, normalizeAscendancyTreeKey, normalizeTreeVersion, resolvePassiveNodeForClass,
+  isBloodlineAscendancyId, normalizeAscendancyTreeKey, normalizeTreeVersion, POE1_TREE, POE2_TREE, resolvePassiveNodeForClass,
 } from '@webpob/data';
 import { localizeStatLine, localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
 import { localizePassiveNodeName } from './breakdownSourceLabel';
 import { resolveLocalizedItemDisplay } from './itemDisplayName';
+import { pruneInvalidJumpNodes } from './passiveJumpAlloc';
 import { overrideLabel, overrideStatLabel } from './poe1/tattooEditor';
 import { computePoe2PassivePoints } from './poe2/poe2PassivePoints';
 import { collectCanonicalSpecNodeSet } from './treeSpecCompare';
@@ -220,12 +221,26 @@ function compareByName(a: ComparedTreeSide, b: ComparedTreeSide): TreeDiffEntry[
   return entries;
 }
 
+function isTreeResolved(build: Build, tree: PassiveTreeData) {
+  // The built-in samples carry real version numbers. Exact registered test trees are usable.
+  if (tree === POE1_TREE || tree === POE2_TREE) return false;
+  const version = normalizeTreeVersion(build.tree.treeVersion);
+  if (!version || version === 'latest') return hasOfficialTreeLoaded(build.game, build.tree.treeVersion);
+  return version === normalizeTreeVersion(tree.version);
+}
+
 export function computeCrossBuildTreeDiff(current: Build, effectiveReference: Build, locale: Locale) {
   const sameGame = current.game === effectiveReference.game;
   const version = normalizeTreeVersion(current.tree.treeVersion);
   const sameTreeVersion = sameGame && Boolean(version) && version === normalizeTreeVersion(effectiveReference.tree.treeVersion);
   const currentTree = getTreeForGame(current.game, current.tree.treeVersion);
   const referenceTree = getTreeForGame(effectiveReference.game, effectiveReference.tree.treeVersion);
+  const currentTreeResolved = isTreeResolved(current, currentTree);
+  const referenceTreeResolved = isTreeResolved(effectiveReference, referenceTree);
+  const context = { sameGame, sameTreeVersion, currentTree, referenceTree, currentTreeResolved, referenceTreeResolved };
+  if (!currentTreeResolved || !referenceTreeResolved) {
+    return { ...context, resolved: false as const, overlaySupported: false };
+  }
   const a = treeSide(current, currentTree, locale);
   const b = treeSide(effectiveReference, sameTreeVersion ? currentTree : referenceTree, locale);
   const entries: TreeDiffEntry[] = [];
@@ -245,7 +260,7 @@ export function computeCrossBuildTreeDiff(current: Build, effectiveReference: Bu
   const ofKind = (change: TreeChange) => entries.filter(e => e.change === change);
   const notables = (change: TreeChange) => ofKind(change).filter(e => notable((e.reference ?? e.current)!));
   return {
-    sameGame, sameTreeVersion, overlaySupported: sameTreeVersion, currentTree, referenceTree,
+    ...context, resolved: true as const, overlaySupported: sameTreeVersion,
     current: a, reference: b, entries, ...sets,
     currentTotalPoints: a.points.total, referenceTotalPoints: b.points.total,
     currentAscendancyPoints: a.points.ascendancy, referenceAscendancyPoints: b.points.ascendancy,
@@ -315,27 +330,53 @@ export function graftReferenceTreeSpec(
   const canonical = (ids: number[]) =>
     new Set(ids.filter(keep).map(id => tree.nodes[id]?.shadowOfNodeId ?? id).filter(keep));
   const shared = canonical(spec.allocatedNodeIds);
-  for (const start of [classStart, getAscendancyStartNodeId(tree, current.ascendancyId), bloodlineStart]) {
-    if (start !== undefined && keep(start)) shared.add(start);
-  }
+  const rootIds = [classStart, getAscendancyStartNodeId(tree, current.ascendancyId), bloodlineStart]
+    .filter((id): id is number => id !== undefined && keep(id));
+  for (const start of rootIds) shared.add(start);
   spec.allocatedNodeIds = [...shared];
   const exclusive = (ids: number[] = []) => [...canonical(ids)].filter(id => !shared.has(id));
   spec.weaponSet1NodeIds = exclusive(spec.weaponSet1NodeIds);
   spec.weaponSet2NodeIds = exclusive(spec.weaponSet2NodeIds);
   // A PoE 2 spec may itself unlock the third set even when the active tree does not.
   spec.weaponSet3NodeIds = current.game === 'poe2' ? exclusive(spec.weaponSet3NodeIds) : [];
+  spec.socketedJewels = undefined;
+  spec.clusterNodeIds = undefined;
+  spec.allocationOrder = undefined;
+  spec.ascendancyAllocationOrder = undefined;
+
+  // Imported specs can omit implicit starts. Use identical roots when checking support loss.
+  const prevForJump = {
+    ...current, items: effectiveReference.items, secondaryAscendancyId: spec.secondaryAscendancyId,
+    tree: { ...effectiveReference.tree, allocatedNodeIds: [...effectiveReference.tree.allocatedNodeIds, ...rootIds] },
+  };
+  const candidateForJump = { ...current, tree: spec, secondaryAscendancyId: spec.secondaryAscendancyId };
+  Object.assign(spec, pruneInvalidJumpNodes(prevForJump, candidateForJump, tree, rootIds));
+
+  // PoE 1 masteries have no graph edges. They lose support with their last group notable.
+  if (current.game === 'poe1' && shared.size !== spec.allocatedNodeIds.length) {
+    const notableGroups = (ids: Iterable<number>) => {
+      const groups = new Set<number>();
+      for (const id of ids) {
+        const node = tree.nodes[id];
+        if (node?.kind === 'notable' && node.group !== undefined) groups.add(node.group);
+      }
+      return groups;
+    };
+    const lostGroups = notableGroups(shared);
+    for (const group of notableGroups(spec.allocatedNodeIds)) lostGroups.delete(group);
+    spec.allocatedNodeIds = spec.allocatedNodeIds.filter(id => {
+      const node = tree.nodes[id];
+      return node?.kind !== 'mastery' || node.group === undefined || !lostGroups.has(node.group);
+    });
+  }
   const allocated = collectCanonicalSpecNodeSet(spec);
   const prune = <T>(record: Record<number, T>) =>
     Object.fromEntries(Object.entries(canonicalRecord(record, tree)).filter(([id]) => allocated.has(+id)));
   spec.masteryEffects = prune(spec.masteryEffects);
   if (spec.attributeOverrides) spec.attributeOverrides = prune(spec.attributeOverrides);
   if (spec.nodeOverrides) spec.nodeOverrides = Object.fromEntries(
-    Object.entries(canonicalRecord(spec.nodeOverrides, tree)).filter(([id, ov]) => keep(+id) && !ov.conqueredBy),
+    Object.entries(prune(spec.nodeOverrides)).filter(([, ov]) => !ov.conqueredBy),
   );
-  spec.socketedJewels = undefined;
-  spec.clusterNodeIds = undefined;
-  spec.allocationOrder = undefined;
-  spec.ascendancyAllocationOrder = undefined;
 
   const specs = [...(current.treeSpecs ?? [])];
   const index = current.activeTreeSpecIndex ?? 0;

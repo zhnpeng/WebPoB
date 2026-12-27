@@ -493,6 +493,34 @@ describe("actual BuildCompare controlled-hook lifecycle", () => {
     expect(byId(render(), "reference-import")!.props.disabled).toBe(false);
   });
 
+  it.each(["reference-clear", "reference-remove", "reference-entry-select"])(
+    "rejects a captured tree transform after %s", async action => {
+      const { store, submit } = setup();
+      submit();
+      await settle();
+      if (action === "reference-entry-select") {
+        submit("second");
+        await settle();
+      }
+      (byId(render(), "compare-subtab-tree")!.props.onClick as () => void)();
+      const tree = render();
+      const view = find(tree, el => el.type === CompareTreeView)!;
+      const transform = view.props.onTransformBuild as (updater: (cur: Build) => Build) => boolean;
+      const control = byId(tree, action)!;
+      if (action === "reference-entry-select") {
+        (control.props.onChange as (event: unknown) => void)({ target: { value: "1" } });
+        expect(byId(render(), action)?.props.value).toBe("1");
+      } else {
+        (control.props.onClick as () => void)();
+        expect(byId(render(), "reference-result")).toBeUndefined();
+      }
+      const updater = vi.fn((cur: Build) => ({ ...cur, level: cur.level + 1 }));
+      expect(transform(updater)).toBe(false);
+      expect(updater).not.toHaveBeenCalled();
+      expect(store.getState().transformBuild).not.toHaveBeenCalled();
+    },
+  );
+
   it("mounts all six sub-tabs and guards build transforms against no-ops and stale epochs", async () => {
     const { build, store, submit } = setup();
     submit();

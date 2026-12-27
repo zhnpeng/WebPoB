@@ -185,7 +185,16 @@ describe('desktop workspace chrome SSR', () => {
     expect(html).toContain('data-testid="autosave-status-btn"');
     expect(html).toContain('data-testid="topbar-new-build-btn"');
     expect(html).toContain('data-testid="topbar-more-btn"');
-    expect(html).toContain('data-testid="mobile-topbar-feedback-btn"');
+    const desktop = html.match(/<button\b[^>]*data-testid="topbar-feedback-btn"[^>]*>.*?<\/button>/)?.[0];
+    const mobile = html.match(/<button\b[^>]*data-testid="mobile-topbar-feedback-btn"[^>]*>.*?<\/button>/)?.[0];
+    for (const button of [desktop, mobile]) {
+      expect(button).toContain('bg-emerald-500/15');
+      expect(button).toContain('border-emerald-400/55');
+      expect(button).toContain('text-emerald-100');
+      expect(button).toContain('text-emerald-300');
+    }
+    expect(desktop).toContain('class="sr-only xl:not-sr-only">Feedback</span>');
+    expect(mobile).toContain('class="hidden min-[460px]:inline">Feedback</span>');
     expect(html).not.toContain('hidden 2xl:inline');
     expect(html).not.toContain('hidden 2xl:block');
     expect(html).toMatch(/<div role="alert"[^>]*>Synthetic tree version warning<\/div>/);

@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { Copy, CopyPlus, Maximize, Minus, Plus, Search } from 'lucide-react';
 import type { Build, Locale, PassiveNode } from '@webpob/core';
+import {
+  getAvailableTreeVersions, hasOfficialTreeLoaded, loadDataManifest, loadOfficialClasses,
+  loadOfficialTree, normalizeTreeVersion, OFFICIAL_TREE_FILES,
+} from '@webpob/data';
 import { toSimplifiedZh, uiText } from '@webpob/i18n';
 import {
   canGraftReferenceTreeSpec, computeCrossBuildTreeDiff, graftReferenceTreeSpec,
@@ -18,7 +22,7 @@ export interface CompareTreeViewProps {
 }
 
 type Side = 'current' | 'reference';
-type Diff = ReturnType<typeof computeCrossBuildTreeDiff>;
+type Diff = Extract<ReturnType<typeof computeCrossBuildTreeDiff>, { resolved: true }>;
 type Camera = { x: number; y: number; spanX: number; spanY: number; zoom: number };
 type Selection = { side: Side; id: number };
 const colors = { added: '#22c55e', removed: '#f43f5e', modified: '#38bdf8', shared: '#a18042' };
@@ -73,6 +77,19 @@ function zoomAt(camera: Camera, factor: number, dx = 0, dy = 0): Camera {
   const zoom = Math.max(0.1, Math.min(60, camera.zoom * factor));
   const offset = 1 - camera.zoom / zoom;
   return { ...camera, zoom, x: camera.x + dx * offset, y: camera.y + dy * offset };
+}
+
+export function keyboardCamera(camera: Camera, key: string, scale: number): Camera | undefined {
+  const step = 40 / scale;
+  switch (key) {
+    case 'ArrowLeft': return { ...camera, x: camera.x - step };
+    case 'ArrowRight': return { ...camera, x: camera.x + step };
+    case 'ArrowUp': return { ...camera, y: camera.y - step };
+    case 'ArrowDown': return { ...camera, y: camera.y + step };
+    case '+':
+    case '=': return zoomAt(camera, 1.4);
+    case '-': return zoomAt(camera, 1 / 1.4);
+  }
 }
 
 function TreeCanvas({ side, overlaySide, label, camera, entries, matches, selected, move, inspect }: {
@@ -190,7 +207,15 @@ function TreeCanvas({ side, overlaySide, label, camera, entries, matches, select
   }
   return <div className="relative min-w-0 overflow-hidden rounded-lg border border-slate-700 bg-[#090c14]">
     <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/60 px-2 py-1 text-xs text-slate-200">{label}</div>
-    <canvas ref={ref} aria-label={label} className="block h-[min(52vh,480px)] min-h-64 w-full touch-none cursor-grab active:cursor-grabbing"
+    <canvas ref={ref} aria-label={label} tabIndex={0}
+      className="block h-[min(52vh,480px)] min-h-64 w-full touch-none cursor-grab active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-300"
+      onKeyDown={e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const next = keyboardCamera(camera, e.key, scale);
+        if (!next) return;
+        e.preventDefault();
+        move(next);
+      }}
       onPointerDown={e => {
         if (drag.current || e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -226,9 +251,56 @@ function inspection(diff: Diff, selection: Selection) {
   return { current: resolve('current'), reference: resolve('reference'), entry };
 }
 
-export function CompareTreeView({ current, reference, effectiveReference, locale, onTransformBuild }: CompareTreeViewProps) {
+export async function loadComparisonTree(game: Build['game'], treeVersion: string) {
+  if (hasOfficialTreeLoaded(game, treeVersion)) return;
+  // The general loader can substitute the latest file and register it under a missing key.
+  const version = normalizeTreeVersion(treeVersion);
+  if (version && version !== 'latest') {
+    const manifest = await loadDataManifest('/data');
+    const available = manifest
+      ? getAvailableTreeVersions(game, manifest).some(key => normalizeTreeVersion(key) === version)
+      : OFFICIAL_TREE_FILES[game] === game + '-tree-' + version + '.json';
+    if (!available) return;
+  }
+  await Promise.all([loadOfficialClasses(game, '/data'), loadOfficialTree(game, '/data', treeVersion)]);
+}
+
+export function CompareTreeView(props: CompareTreeViewProps) {
+  const { current, effectiveReference } = props;
+  const key = JSON.stringify([current.game, current.tree.treeVersion, effectiveReference.game, effectiveReference.tree.treeVersion]);
+  return <TreeComparison key={key} {...props} />;
+}
+
+function TreeComparison(props: CompareTreeViewProps) {
+  const { current, effectiveReference, locale } = props;
+  const [attempted, setAttempted] = useState(false);
+  const diff = useMemo(() => computeCrossBuildTreeDiff(current, effectiveReference, locale),
+    [current, effectiveReference, locale, attempted]);
+  const { currentTreeResolved, referenceTreeResolved, sameTreeVersion } = diff;
+  useEffect(() => {
+    if (attempted || (currentTreeResolved && referenceTreeResolved)) return;
+    let cancelled = false;
+    const loads = [];
+    if (!currentTreeResolved) loads.push(loadComparisonTree(current.game, current.tree.treeVersion));
+    if (!referenceTreeResolved && !sameTreeVersion) {
+      loads.push(loadComparisonTree(effectiveReference.game, effectiveReference.tree.treeVersion));
+    }
+    void Promise.allSettled(loads).then(() => { if (!cancelled) setAttempted(true); });
+    return () => { cancelled = true; };
+  }, [current.game, current.tree.treeVersion, effectiveReference.game, effectiveReference.tree.treeVersion,
+    currentTreeResolved, referenceTreeResolved, sameTreeVersion, attempted]);
+  if (!diff.resolved) {
+    return <p data-testid="compare-tree-view" role="status" className="text-sm text-slate-300">
+      {attempted
+        ? uiText(locale, '无法加载该版本的天赋树数据', 'Passive tree dataset is unavailable for this version', '無法載入該版本的天賦樹資料')
+        : uiText(locale, '正在加载天赋树数据…', 'Loading passive tree data…', '正在載入天賦樹資料…')}
+    </p>;
+  }
+  return <ResolvedComparison {...props} diff={diff} />;
+}
+
+function ResolvedComparison({ current, reference, effectiveReference, locale, onTransformBuild, diff }: CompareTreeViewProps & { diff: Diff }) {
   const t = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
-  const diff = useMemo(() => computeCrossBuildTreeDiff(current, effectiveReference, locale), [current, effectiveReference, locale]);
   const check = useMemo(() => canGraftReferenceTreeSpec(current, effectiveReference, locale), [current, effectiveReference, locale]);
   const [split, setSplit] = useState(false);
   const overlay = diff.overlaySupported && !split;
