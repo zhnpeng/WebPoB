@@ -75,12 +75,12 @@ const GROUP_LABELS: Record<CommandGroup, { en: string; zh: string }> = {
 
 const NAV_TABS: Array<{ id: ActiveTab; en: string; zh: string; key: string; keywords: string[] }> = [
   { id: 'overview', en: 'Build Overview', zh: '构筑总览', key: '', keywords: ['overview', 'dashboard', '总览'] },
-  { id: 'compare', en: 'Reference Comparison', zh: '参考对比', key: '', keywords: ['compare', 'reference', '对比', '参考'] },
   { id: 'tree', en: 'Passive Tree', zh: '天赋树', key: '1', keywords: ['tree', 'passive', 'skill tree', '天赋', '树'] },
   { id: 'skills', en: 'Skills & Gems', zh: '技能与宝石', key: '2', keywords: ['skills', 'gems', '技能', '宝石'] },
   { id: 'items', en: 'Items & Flasks', zh: '装备与药剂', key: '3', keywords: ['items', 'gear', 'flasks', '装备', '药剂'] },
   { id: 'calcs', en: 'Calcs & Breakdown', zh: '计算明细', key: '4', keywords: ['calcs', 'damage', 'defence', '计算', '伤害', '防御'] },
   { id: 'config', en: 'Configuration', zh: '配置', key: '5', keywords: ['config', 'settings', '配置', '设置'] },
+  { id: 'compare', en: 'Reference Comparison', zh: '参考对比', key: '', keywords: ['compare', 'reference', '对比', '参考', '對比'] },
   { id: 'import', en: 'Import / Export', zh: '导入 / 导出', key: '6', keywords: ['import', 'export', 'pob', '导入', '导出', 'poe.ninja', 'ninja', 'pobb.in', 'wegame', '导入 pob', '匯入 pob'] },
   { id: 'notes', en: 'Notes', zh: '笔记', key: '7', keywords: ['notes', 'notes tab', '笔记'] },
 ];
@@ -94,12 +94,10 @@ const POE2_CRAFT_TAB = {
 };
 
 function getNavTabsForGame(game: 'poe1' | 'poe2') {
-  if (game !== 'poe2') return NAV_TABS;
-  return [
-    ...NAV_TABS.slice(0, 5),
-    POE2_CRAFT_TAB,
-    ...NAV_TABS.slice(5).map((tab, idx) => ({ ...tab, key: String(idx + 5) })),
-  ];
+  const tabs = [...NAV_TABS];
+  if (game === 'poe2') tabs.splice(tabs.findIndex(tab => tab.id === 'items') + 1, 0, POE2_CRAFT_TAB);
+  let digit = 0;
+  return tabs.map(tab => tab.key === '' ? tab : { ...tab, key: String(++digit) });
 }
 
 const SHORTCUTS: Array<{

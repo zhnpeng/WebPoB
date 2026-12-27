@@ -112,7 +112,6 @@ export type Compatibility =
   | "compatible"
   | "game"
   | "tree"
-  | "context"
   | "unresolved";
 export function comparisonCompatibility(
   current: Build,
@@ -129,7 +128,11 @@ export function comparisonCompatibility(
     normalizeTreeVersion(tree.version) !== version
   )
     return "unresolved";
-  if (
+  return "compatible";
+}
+
+export function hasComparisonContextDiff(current: Build, reference: Build): boolean {
+  return (
     semanticJson({
       config: current.config,
       skill: skillContext(current),
@@ -140,9 +143,7 @@ export function comparisonCompatibility(
       skill: skillContext(reference),
       weaponSet: reference.activeWeaponSet,
     })
-  )
-    return "context";
-  return "compatible";
+  );
 }
 
 export type DifferenceSection =

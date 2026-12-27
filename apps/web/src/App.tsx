@@ -1,6 +1,6 @@
 import type { Build, Locale } from '@webpob/core';
 import { hasThirdWeaponSetState } from '@webpob/core';
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasOfficialTreeLoaded } from '@webpob/data';
 import {
   Activity,
@@ -1058,33 +1058,45 @@ export function App() {
                 ? <span data-testid="desktop-stats-collapsed-dps" className="font-mono text-[11px]">{uiText(locale, `面板 · ${ready ? compactDps : '—'}`, `Stats · ${ready ? compactDps : '—'}`, `面板 · ${ready ? compactDps : '—'}`)}</span>
                 : <span>{uiText(locale, '面板', 'Stats', '面板')}</span>}
             </button>
-            {([{ id: 'overview' as const, icon: LayoutDashboard, label: uiText(locale, '总览', 'Overview', '總覽') }, { id: 'compare' as const, icon: GitCompare, label: uiText(locale, '对比', 'Compare', '對比') }]).map(({ id, icon: Icon, label }) => <button type="button" key={id} data-testid={`nav-${id}`} aria-current={activeTab === id ? 'page' : undefined} onClick={() => setActiveTab(id)} className={`shrink-0 rounded-t px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition cursor-pointer whitespace-nowrap ${activeTab === id ? 'border-[var(--pob-gold)] text-[var(--lit)]' : 'border-transparent text-[var(--pob-muted)] hover:text-[var(--pob-ink)] hover:bg-[var(--pob-raised)]/60'}`}><Icon size={14} />{label}</button>)}
+            <button type="button" data-testid="nav-overview" aria-current={activeTab === 'overview' ? 'page' : undefined}
+              onClick={() => setActiveTab('overview')}
+              className={`shrink-0 rounded-t px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition cursor-pointer whitespace-nowrap ${activeTab === 'overview' ? 'border-[var(--pob-gold)] text-[var(--lit)]' : 'border-transparent text-[var(--pob-muted)] hover:text-[var(--pob-ink)] hover:bg-[var(--pob-raised)]/60'}`}>
+              <LayoutDashboard size={14} />{uiText(locale, '总览', 'Overview', '總覽')}
+            </button>
             {visibleNavTabs.map(({ id, labelKey, icon: Icon }) => {
               const active = activeTab === id;
               return (
-                <button
-                  key={id}
-                  type="button"
-                  data-testid={id === 'craft' ? 'nav-craft' : id === 'allies' ? 'nav-allies' : undefined}
-                  aria-current={activeTab === id ? 'page' : undefined}
-                  onClick={() => setActiveTab(id)}
-                  className={`flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-t text-xs font-semibold transition border-b-2 cursor-pointer whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'border-[var(--pob-gold)] text-[var(--lit)]'
-                      : 'border-transparent text-[var(--pob-muted)] hover:text-[var(--pob-ink)] hover:bg-[var(--pob-raised)]/60'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  {t(locale, labelKey)}
-                  {id === 'craft' && (
-                    <span
-                      data-testid="nav-craft-experimental-badge"
-                      className="px-1 py-0.2 rounded text-[9px] font-bold leading-tight bg-amber-500/20 border border-amber-400/45 text-amber-200"
-                    >
-                      {t(locale, 'craft.experimentalTag')}
-                    </span>
+                <Fragment key={id}>
+                  <button
+                    type="button"
+                    data-testid={`nav-${id}`}
+                    aria-current={activeTab === id ? 'page' : undefined}
+                    onClick={() => setActiveTab(id)}
+                    className={`flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-t text-xs font-semibold transition border-b-2 cursor-pointer whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'border-[var(--pob-gold)] text-[var(--lit)]'
+                        : 'border-transparent text-[var(--pob-muted)] hover:text-[var(--pob-ink)] hover:bg-[var(--pob-raised)]/60'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    {t(locale, labelKey)}
+                    {id === 'craft' && (
+                      <span
+                        data-testid="nav-craft-experimental-badge"
+                        className="px-1 py-0.2 rounded text-[9px] font-bold leading-tight bg-amber-500/20 border border-amber-400/45 text-amber-200"
+                      >
+                        {t(locale, 'craft.experimentalTag')}
+                      </span>
+                    )}
+                  </button>
+                  {id === 'config' && (
+                    <button type="button" data-testid="nav-compare" aria-current={activeTab === 'compare' ? 'page' : undefined}
+                      onClick={() => setActiveTab('compare')}
+                      className={`shrink-0 rounded-t px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition cursor-pointer whitespace-nowrap ${activeTab === 'compare' ? 'border-[var(--pob-gold)] text-[var(--lit)]' : 'border-transparent text-[var(--pob-muted)] hover:text-[var(--pob-ink)] hover:bg-[var(--pob-raised)]/60'}`}>
+                      <GitCompare size={14} />{uiText(locale, '对比', 'Compare', '對比')}
+                    </button>
                   )}
-                </button>
+                </Fragment>
               );
             })}
           </nav>

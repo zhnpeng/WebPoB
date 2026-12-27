@@ -35,7 +35,8 @@ import {
 import type { Build, SkippedGemDiagnostic } from '@webpob/core';
 import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
-import { importBuildInWorker } from '../workers/importPobWorkerClient';
+import { handoffBuildToCompare } from '../utils/compareHandoff';
+import { importBuildInWorker, importMaxrollPoe2PlannerInWorker, importWeGameBuildInWorker } from '../workers/importPobWorkerClient';
 import { formatRemoteImportError } from '../utils/importErrors';
 import {
   classifyBuildImportInput,
@@ -265,7 +266,84 @@ export function ImportExportTab() {
     return replaceBuild(imported, { autoPickBestSkill: true });
   };
 
-  const handleImport = async (overrideRaw?: string, inheritedOp?: ImportOpGuard) => {
+  const decodeImportInputToBuild = async (raw: string, guard: ImportOpGuard, comparison: boolean) => {
+    const { isCancelled } = guard;
+    const effectiveProxy = corsProxyUrl.trim() ||
+      (typeof window !== 'undefined' ? `${window.location.origin}/api/proxy` : '');
+    if (isPoe2BuildPlannerJson(raw)) {
+      // Planner JSON has no worker decoder. Populate only the versioned codec
+      // registries here, without activating a tree or publishing editor changes.
+      if (comparison) {
+        const data = await import('@webpob/data');
+        await Promise.all([
+          data.loadOfficialTree('poe2', '/data'),
+          data.loadOfficialClasses('poe2', '/data'),
+          data.loadOfficialGems('poe2', '/data'),
+          data.loadOfficialBaseItems('poe2', '/data'),
+          data.loadOfficialUniques('poe2', '/data'),
+          data.loadOfficialPoe2Runes('/data'),
+        ]);
+      } else await ensurePoe2DataReady('latest');
+      if (isCancelled()) return;
+      let result = importBuildFromPoe2BuildPlanner(raw, { locale });
+      if (result.diagnostics.skippedPassives.length > 0) {
+        if (comparison) await (await import('@webpob/data')).loadOfficialTree('poe2', '/data', '0_5');
+        else await ensurePoe2DataReady('0_5');
+        if (isCancelled()) return;
+        result = importBuildFromPoe2BuildPlanner(raw, { locale });
+      }
+      return { kind: 'planner' as const, ...result };
+    }
+    if (isWeGamePoe2ShareUrl(raw)) {
+      if (comparison) return { kind: 'worker' as const, ...await importWeGameBuildInWorker(raw, effectiveProxy) };
+      await Promise.all([
+        ensureOfficialDataLoaded('poe2', 'latest', { forUrlImport: true }),
+        ensureBuildCodecDataLoaded('poe2'),
+        ensureSecondaryDataLoaded('poe2'),
+      ]);
+      if (isCancelled()) return;
+      return { kind: 'wegame' as const, ...await fetchWeGamePoe2BuildWithDiagnostics(raw, effectiveProxy) };
+    }
+    if (isMaxrollPoe2PlannerUrl(raw)) {
+      if (comparison) return { kind: 'worker' as const, ...await importMaxrollPoe2PlannerInWorker(raw, effectiveProxy) };
+      const imported = await loadAndFetchMaxrollPoe2Planner(raw, effectiveProxy, {
+        ensureOfficialDataLoaded: (game, treeVersion) =>
+          ensureOfficialDataLoaded(game, treeVersion, { forUrlImport: true }),
+        ensureBuildCodecDataLoaded,
+        ensureSecondaryDataLoaded,
+      });
+      return { kind: 'maxroll' as const, build: imported };
+    }
+    const ninjaChar = parsePoeNinjaCharacterUrl(raw);
+    if (ninjaChar) {
+      setInputInvalid(true);
+      setMessage({
+        ok: false,
+        text: uiText(
+          locale,
+          `检测到 poe.ninja 角色详情页链接（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）。poe.ninja 受 Cloudflare 人机校验防护，无法直接抓取网页；请在浏览器中打开该页面，点击「Copy PoB code」复制 PoB 分享码后直接粘贴导入。`,
+          `Detected a poe.ninja character webpage (${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}). poe.ninja is protected behind Cloudflare verification and cannot be fetched directly; open the page in your browser, click "Copy PoB code", and paste the PoB code directly into WebPoB.`,
+          `偵測到 poe.ninja 角色詳情頁連結（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）。poe.ninja 受 Cloudflare 人機驗證防護，無法直接擷取網頁；請在瀏覽器中開啟該頁面，點擊「Copy PoB code」複製 PoB 分享碼後直接貼上匯入。`,
+        ),
+      });
+      return;
+    }
+    const code = /^https?:\/\//i.test(raw) ? await fetchRemoteBuildCode(raw, effectiveProxy) : raw;
+    if (isCancelled()) return;
+    const { build: imported, game: targetGame } = await importBuildInWorker(code);
+    if (!comparison && !isCancelled()) {
+      await Promise.all([
+        ensureOfficialDataLoaded(targetGame, imported.tree.treeVersion || 'latest', { forUrlImport: true }),
+        ensureBuildCodecDataLoaded(targetGame),
+        ensureSecondaryDataLoaded(targetGame),
+      ]);
+    }
+    return { kind: 'worker' as const, build: imported };
+  };
+
+  const handleImportAsComparison = () => handleImport(importInput, undefined, true);
+
+  const handleImport = async (overrideRaw?: string, inheritedOp?: ImportOpGuard, comparison = false) => {
     const raw = normalizeBuildImportInput(overrideRaw ?? importInput);
     if (!raw) {
       setInputInvalid(true);
@@ -289,92 +367,46 @@ export function ImportExportTab() {
     setMessage(null);
     setImportNotice(null);
     try {
-      if (isPoe2BuildPlannerJson(raw)) {
-        await ensurePoe2DataReady('latest');
-        if (isCancelled()) return;
-        let result = importBuildFromPoe2BuildPlanner(raw, { locale });
-        if (result.diagnostics.skippedPassives.length > 0) {
-          await ensurePoe2DataReady('0_5');
-          if (isCancelled()) return;
-          result = importBuildFromPoe2BuildPlanner(raw, { locale });
-        }
-        const { build: imported, diagnostics } = result;
-        const outcome = await commitGuardedBuildImport(
-          (opts) => replaceBuild(imported, opts),
-          guard,
-          { autoPickBestSkill: true },
-        );
-        if (outcome === 'cancelled') return;
-        if (outcome === 'rejected') {
-          setInputInvalid(false);
-          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
-          return;
-        }
-        setImportNotice({ skippedGems: diagnostics.skippedGems, planner: true });
+      const decoded = await decodeImportInputToBuild(raw, guard, comparison);
+      if (!decoded || isCancelled()) return;
+      const { build: imported } = decoded;
+      if (comparison) {
         setInputInvalid(false);
+        setImportInput('');
+        handoffBuildToCompare(imported, imported.name);
+        useWebPobStore.getState().setActiveTab('compare');
+        return;
+      }
+      const outcome = await commitGuardedBuildImport(
+        (opts) => replaceBuild(imported, opts),
+        guard,
+        decoded.kind === 'worker' ? {} : {
+          autoPickBestSkill: true,
+          ...(decoded.kind === 'wegame' && { reconcileCharacterSkills: true }),
+        },
+      );
+      if (outcome === 'cancelled') return;
+      setInputInvalid(false);
+      if (outcome === 'rejected') {
+        setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
+        return;
+      }
+      if (decoded.kind === 'planner') {
+        const { diagnostics } = decoded;
+        setImportNotice({ skippedGems: diagnostics.skippedGems, planner: true });
         setMessage({
           ok: true,
           text: formatPoe2BuildPlannerImportStatus(imported.name, diagnostics, locale),
           plannerSummary: { name: imported.name, diagnostics },
         });
-        setImportInput('');
-        return;
-      }
-
-      const effectiveProxy =
-        corsProxyUrl.trim() ||
-        (typeof window !== 'undefined' ? `${window.location.origin}/api/proxy` : '');
-      if (isWeGamePoe2ShareUrl(raw)) {
-        await Promise.all([
-          ensureOfficialDataLoaded('poe2', 'latest', { forUrlImport: true }),
-          ensureBuildCodecDataLoaded('poe2'),
-          ensureSecondaryDataLoaded('poe2'),
-        ]);
-        if (isCancelled()) return;
-        const { build: imported, skippedGems } = await fetchWeGamePoe2BuildWithDiagnostics(raw, effectiveProxy);
-        if (isCancelled()) return;
-        const outcome = await commitGuardedBuildImport(
-          (opts) => replaceBuild(imported, opts),
-          guard,
-          { autoPickBestSkill: true, reconcileCharacterSkills: true },
-        );
-        if (outcome === 'cancelled') return;
-        if (outcome === 'rejected') {
-          setInputInvalid(false);
-          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
-          return;
-        }
-        setImportNotice({ skippedGems, planner: false });
-        setInputInvalid(false);
+      } else if (decoded.kind === 'wegame') {
+        setImportNotice({ skippedGems: decoded.skippedGems, planner: false });
         setMessage({
           ok: true,
           text:
             uiText(locale, `已导入 WeGame 国服角色：${imported.name}（${imported.tree.allocatedNodeIds.length} 天赋点 / ${Object.keys(imported.equipped).length} 件装备 / ${imported.skills.length} 组技能）`, `Imported WeGame PoE 2 build: ${imported.name} (${imported.tree.allocatedNodeIds.length} passives / ${Object.keys(imported.equipped).length} items / ${imported.skills.length} skill groups)`, `已匯入 WeGame 國服角色：${imported.name}（${imported.tree.allocatedNodeIds.length} 點天賦 / ${Object.keys(imported.equipped).length} 件裝備 / ${imported.skills.length} 組技能）`),
         });
-        setImportInput('');
-        return;
-      }
-
-      if (isMaxrollPoe2PlannerUrl(raw)) {
-        const imported = await loadAndFetchMaxrollPoe2Planner(raw, effectiveProxy, {
-          ensureOfficialDataLoaded: (game, treeVersion) =>
-            ensureOfficialDataLoaded(game, treeVersion, { forUrlImport: true }),
-          ensureBuildCodecDataLoaded,
-          ensureSecondaryDataLoaded,
-        });
-        if (isCancelled()) return;
-        const outcome = await commitGuardedBuildImport(
-          (opts) => replaceBuild(imported, opts),
-          guard,
-          { autoPickBestSkill: true },
-        );
-        if (outcome === 'cancelled') return;
-        if (outcome === 'rejected') {
-          setInputInvalid(false);
-          setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
-          return;
-        }
-        setInputInvalid(false);
+      } else if (decoded.kind === 'maxroll') {
         setMessage({
           ok: true,
           text: uiText(
@@ -384,51 +416,9 @@ export function ImportExportTab() {
             `已匯入 Maxroll PoE 2 Planner：${imported.name}（${imported.tree.allocatedNodeIds.length} 點天賦 / ${Object.keys(imported.equipped).length} 件裝備 / ${imported.skills.length} 組技能）`,
           ),
         });
-        setImportInput('');
-        return;
+      } else {
+        setMessage({ ok: true, text: `${t(locale, 'import.success')} (${imported.name})` });
       }
-
-      const ninjaChar = parsePoeNinjaCharacterUrl(raw);
-      if (ninjaChar) {
-        setInputInvalid(true);
-        setMessage({
-          ok: false,
-          text: uiText(
-            locale,
-            `检测到 poe.ninja 角色详情页链接（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）。poe.ninja 受 Cloudflare 人机校验防护，无法直接抓取网页；请在浏览器中打开该页面，点击「Copy PoB code」复制 PoB 分享码后直接粘贴导入。`,
-            `Detected a poe.ninja character webpage (${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}). poe.ninja is protected behind Cloudflare verification and cannot be fetched directly; open the page in your browser, click "Copy PoB code", and paste the PoB code directly into WebPoB.`,
-            `偵測到 poe.ninja 角色詳情頁連結（${ninjaChar.game.toUpperCase()} · ${ninjaChar.character}）。poe.ninja 受 Cloudflare 人機驗證防護，無法直接擷取網頁；請在瀏覽器中開啟該頁面，點擊「Copy PoB code」複製 PoB 分享碼後直接貼上匯入。`,
-          ),
-        });
-        return;
-      }
-
-      let code = raw;
-      if (/^https?:\/\//i.test(raw)) {
-        code = await fetchRemoteBuildCode(raw, effectiveProxy);
-        if (isCancelled()) return;
-      }
-      const { build: imported, game: targetGame } = await importBuildInWorker(code);
-      if (isCancelled()) return;
-      await Promise.all([
-        ensureOfficialDataLoaded(targetGame, imported.tree.treeVersion || 'latest', { forUrlImport: true }),
-        ensureBuildCodecDataLoaded(targetGame),
-        ensureSecondaryDataLoaded(targetGame),
-      ]);
-      if (isCancelled()) return;
-      const outcome = await commitGuardedBuildImport(
-        (opts) => replaceBuild(imported, opts),
-        guard,
-        {},
-      );
-      if (outcome === 'cancelled') return;
-      if (outcome === 'rejected') {
-        setInputInvalid(false);
-        setMessage({ ok: false, text: formatImportReplaceRejectedMessage(locale) });
-        return;
-      }
-      setInputInvalid(false);
-      setMessage({ ok: true, text: `${t(locale, 'import.success')} (${imported.name})` });
       setImportInput('');
     } catch (err) {
       if (isCancelled()) return;
@@ -687,6 +677,15 @@ export function ImportExportTab() {
           >
             <ClipboardPaste className="w-3.5 h-3.5 text-sky-300" />
             {uiText(locale, '粘贴并导入', 'Paste & Import', '貼上並匯入')}
+          </button>
+          <button
+            type="button"
+            data-testid="import-as-compare-btn"
+            disabled={loading || !importInput.trim()}
+            onClick={() => void handleImportAsComparison()}
+            className="experience-button font-semibold"
+          >
+            {uiText(locale, '作为对比导入', 'Import as Comparison', '作為對比匯入')}
           </button>
           <kbd className="hidden sm:inline text-[11px] text-zinc-400">Ctrl/Cmd+Enter</kbd>
           <button

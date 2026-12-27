@@ -6,6 +6,7 @@ import { createEmptyCalcOutput } from "./emptyCalcOutput";
 import {
   ReferenceComparisonController,
   bindReferenceInvalidation,
+  deriveEffectiveReferenceBuild,
   type ReferenceServices,
 } from "./referenceComparison";
 import {
@@ -13,6 +14,7 @@ import {
   comparisonCompatibility,
   deltaPercent,
   frozenBuild,
+  hasComparisonContextDiff,
   inspectorRow,
 } from "./buildExperience";
 
@@ -195,10 +197,65 @@ describe("reference comparison service lifecycle", () => {
     const reference = structuredClone(build);
     reference.config.enemyFireResist = 123;
     reference.skills[0]!.gems[0]!.stageCount = 7;
+    reference.activeWeaponSet = 2;
     const result = await controller.resolve(reference, build, "en", "");
-    expect(result).toMatchObject({ compatibility: "context", pair: null });
-    expect(result!.reference.config.enemyFireResist).toBe(123);
-    expect(api.batch).not.toHaveBeenCalled();
+    expect(result?.compatibility).toBe("compatible");
+    expect(result?.pair).toBeTruthy();
+    expect(hasComparisonContextDiff(build, reference)).toBe(true);
+    expect(hasComparisonContextDiff(build, frozenBuild(build))).toBe(false);
+    expect(result!.reference).toEqual(reference);
+    expect(vi.mocked(api.batch).mock.calls[0]![0][1]!.build).toEqual(reference);
+    const normalized = await controller.resolve(reference, build, "en", "", { normalizeConfigToCurrent: true });
+    expect(normalized?.pair).toBeTruthy();
+    expect(normalized?.reference.config.enemyFireResist).toBe(123);
+    expect(normalized?.effectiveReference.config).toEqual(build.config);
+    expect(normalized?.effectiveReference.config).not.toBe(build.config);
+    expect(vi.mocked(api.batch).mock.calls[1]![0][1]!.build).toBe(normalized?.effectiveReference);
+  });
+  it("applies spec, skill, part and item selections only to the evaluation copy", () => {
+    const build = fixture();
+    const ref = structuredClone(build);
+    ref.treeSpecs = [ref.tree, { ...ref.tree, title: "Other spec", allocatedNodeIds: [17] }];
+    ref.skillSets = [{ id: "skills", title: "Other skills", skills: ref.skills, mainSkillGroupId: ref.skills[1]!.id }];
+    ref.itemSets = [{ id: "gear", title: "Gear", equipped: {}, activeFlaskSlots: {}, weaponSet: 2 }];
+    const before = structuredClone(ref);
+    const overrides = { treeSpecIndex: 1, skillSetIndex: 0, itemSetIndex: 0 };
+    const auto = deriveEffectiveReferenceBuild(ref, build, overrides);
+    expect(auto.tree).toEqual(ref.treeSpecs[1]);
+    expect(auto.mainSkillGroupId).toBe(ref.skills[1]!.id);
+    expect(auto.activeWeaponSet).toBe(2);
+    expect(auto.equipped).toEqual({});
+    expect(auto.activeFlaskSlots).toEqual({});
+    const explicit = deriveEffectiveReferenceBuild(ref, build, {
+      ...overrides, activeWeaponSet: 3, mainSkillGroupId: ref.skills[0]!.id, mainGemSkillPart: 2,
+    });
+    expect(explicit).toMatchObject({
+      activeTreeSpecIndex: 1, activeItemSetIndex: 0, activeSkillSetIndex: 0,
+      activeWeaponSet: 3, mainSkillGroupId: ref.skills[0]!.id,
+    });
+    expect(explicit.skills[0]!.gems[0]!.skillPart).toBe(2);
+    expect(explicit.skills[0]!.gems[1]!.skillPart).toBeUndefined();
+    expect(Object.isFrozen(explicit.config)).toBe(true);
+    expect(ref).toEqual(before);
+    expect(deriveEffectiveReferenceBuild(ref, build, {
+      treeSpecIndex: -1, skillSetIndex: 20, itemSetIndex: 10, mainSkillGroupId: "missing",
+    })).toEqual(ref);
+  });
+  it("accepts independent verified historical trees but rejects fallback and skips blank versions", async () => {
+    const { controller, api, build, output } = setup();
+    const ref = structuredClone(build);
+    ref.tree.treeVersion = "different";
+    expect(await controller.resolve(ref, build, "en", "")).toMatchObject({ compatibility: "tree", pair: null });
+    const historical = structuredClone(output);
+    historical.context!.requestedTreeVersion = historical.context!.resolvedTreeVersion = "3_26";
+    ref.treeSpecs = [ref.tree, { ...ref.tree, treeVersion: "3_26" }];
+    vi.mocked(api.batch).mockResolvedValue({ current: output, reference: historical });
+    const result = await controller.resolve(ref, build, "en", "", { treeSpecIndex: 1 });
+    expect(result?.pair).toBeTruthy();
+    expect(result?.reference.tree.treeVersion).toBe("different");
+    ref.tree.treeVersion = "";
+    expect((await controller.resolve(ref, build, "en", ""))?.pair).toBeNull();
+    expect(api.batch).toHaveBeenCalledTimes(2);
   });
   it("returns structural only for empty, partial or failed worker output and unavailable Worker", async () => {
     const { build, controller, api, output } = setup();

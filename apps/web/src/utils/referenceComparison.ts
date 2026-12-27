@@ -1,4 +1,5 @@
-import type { Build, CalcOutput, Locale } from "@webpob/core";
+import type { Build, CalcOutput, Locale, WeaponSetId } from "@webpob/core";
+import { getGemById, normalizeTreeVersion } from "@webpob/data";
 import {
   importBuildInWorker,
   importMaxrollPoe2PlannerInWorker,
@@ -44,8 +45,61 @@ export interface ReferencePair {
   current: CalcOutput;
   reference: CalcOutput;
 }
+export interface ReferenceEvalOverrides {
+  treeSpecIndex?: number;
+  skillSetIndex?: number;
+  itemSetIndex?: number;
+  activeWeaponSet?: WeaponSetId;
+  mainSkillGroupId?: string;
+  mainGemSkillPart?: number;
+  normalizeConfigToCurrent?: boolean;
+}
+
+export function deriveEffectiveReferenceBuild(
+  reference: Build,
+  current: Build,
+  overrides: ReferenceEvalOverrides = {},
+): Build {
+  const derived = structuredClone(reference);
+  const { treeSpecIndex, skillSetIndex, itemSetIndex, activeWeaponSet, mainSkillGroupId, mainGemSkillPart } = overrides;
+  const tree = treeSpecIndex === undefined ? undefined : derived.treeSpecs?.[treeSpecIndex];
+  if (tree) {
+    derived.tree = tree;
+    derived.activeTreeSpecIndex = treeSpecIndex;
+  }
+  const skills = skillSetIndex === undefined ? undefined : derived.skillSets?.[skillSetIndex];
+  if (skills) {
+    derived.skills = skills.skills;
+    derived.mainSkillGroupId = skills.mainSkillGroupId;
+    derived.activeSkillSetIndex = skillSetIndex;
+  }
+  const items = itemSetIndex === undefined ? undefined : derived.itemSets?.[itemSetIndex];
+  if (items) {
+    derived.equipped = items.equipped;
+    derived.activeFlaskSlots = items.activeFlaskSlots;
+    derived.activeItemSetIndex = itemSetIndex;
+  }
+  derived.activeWeaponSet = activeWeaponSet ?? items?.weaponSet ?? derived.activeWeaponSet;
+  if (mainSkillGroupId && derived.skills.some(group => group.id === mainSkillGroupId))
+    derived.mainSkillGroupId = mainSkillGroupId;
+  const main = derived.skills.find(group => group.id === derived.mainSkillGroupId);
+  if (main && mainGemSkillPart !== undefined) {
+    main.skillPart = mainGemSkillPart;
+    if (main.statSetIndex !== undefined) main.statSetIndex = mainGemSkillPart;
+    for (const gem of main.gems) {
+      if (getGemById(derived.game, gem.gemId, derived.tree.treeVersion)?.category === "active") {
+        gem.skillPart = mainGemSkillPart;
+        if (derived.game === "poe2") gem.statSetIndex = mainGemSkillPart;
+      }
+    }
+  }
+  if (overrides.normalizeConfigToCurrent) derived.config = structuredClone(current.config);
+  return frozenBuild(derived);
+}
+
 export type ReferenceResult = {
   reference: Build;
+  effectiveReference: Build;
   compatibility: Compatibility;
   pair: ReferencePair | null;
 };
@@ -74,8 +128,7 @@ export function bindReferenceInvalidation(
       next.locale !== previous.locale ||
       next.calcReady !== previous.calcReady ||
       next.dataLoading !== previous.dataLoading ||
-      next.treeRevision !== previous.treeRevision ||
-      next.activeTab !== previous.activeTab
+      next.treeRevision !== previous.treeRevision
     )
       invalidate();
   });
@@ -97,6 +150,7 @@ export class ReferenceComparisonController {
     current: Build,
     locale: Locale,
     proxy: string,
+    overrides?: ReferenceEvalOverrides,
   ): Promise<ReferenceResult | null> {
     this.abort?.abort();
     this.abort = new AbortController();
@@ -130,20 +184,25 @@ export class ReferenceComparisonController {
       } else reference = frozenBuild(document);
     }
     if (!valid()) return null;
-    const compatibility = comparisonCompatibility(captured, reference);
-    if (compatibility !== "compatible" || !this.api.available())
-      return { reference, compatibility, pair: null };
+    const effectiveReference = deriveEffectiveReferenceBuild(reference, captured, overrides);
+    const compatibility = comparisonCompatibility(captured, effectiveReference);
+    const structural = { reference, effectiveReference, compatibility, pair: null };
+    // Historical versions can be resolved independently in the same worker batch.
+    if (compatibility === "game" || compatibility === "unresolved" ||
+        !normalizeTreeVersion(captured.tree.treeVersion) ||
+        !normalizeTreeVersion(effectiveReference.tree.treeVersion) || !this.api.available())
+      return structural;
     let outputs: Record<string, CalcOutput>;
     try {
       outputs = await this.api.batch(
         [
           { key: "current", build: captured },
-          { key: "reference", build: reference },
+          { key: "reference", build: effectiveReference },
         ],
         locale,
       );
     } catch {
-      return valid() ? { reference, compatibility, pair: null } : null;
+      return valid() ? structural : null;
     }
     if (!valid()) return null;
     const a = outputs.current,
@@ -168,13 +227,8 @@ export class ReferenceComparisonController {
       a?.context?.dataRevision &&
         a.context.dataRevision === b?.context?.dataRevision,
     );
-    return {
-      reference,
-      compatibility,
-      pair:
-        matchedRevision && usable(a, captured) && usable(b, reference)
-          ? { current: a!, reference: b! }
-          : null,
-    };
+    if (!matchedRevision || !usable(a, captured) || !usable(b, effectiveReference))
+      return structural;
+    return { reference, effectiveReference, compatibility: "compatible", pair: { current: a!, reference: b! } };
   }
 }

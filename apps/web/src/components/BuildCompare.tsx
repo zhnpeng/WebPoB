@@ -1,6 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { uiText } from "@webpob/i18n";
-import type { Build } from "@webpob/core";
+import type { Build, BuildConfig, CalcOutput, Locale, SkillGroup, WeaponSetId } from "@webpob/core";
+import { getGemById } from "@webpob/data";
+import { localizeCleanText, stripPoEMarkup } from "../utils/alliesWorkspace";
+import { localizeSkillPartLabel, resolveEffectiveSkillPart, showGemSkillPart } from "../utils/combatControls";
+import { consumePendingCompareHandoff, subscribeCompareHandoff } from "../utils/compareHandoff";
+import { diffBuildConfigs } from "../utils/compareConfigDiff";
 import { useWebPobStore } from "../store/useWebPobStore";
 import {
   listSavedBuilds,
@@ -11,130 +16,269 @@ import {
   deltaPercent,
   formatMetric,
   metricLabel,
-  metricValue,
+  hasComparisonContextDiff,
   type DifferenceSection,
-  type InspectorMetric,
 } from "../utils/buildExperience";
 import {
   ReferenceComparisonController,
+  deriveEffectiveReferenceBuild,
+  type ReferenceEvalOverrides,
+  type ReferencePair,
   type ReferenceResult,
 } from "../utils/referenceComparison";
 import { useCalculationEpoch } from "../utils/useCalculationEpoch";
 
+function renderNumbers(pair: ReferencePair, locale: Locale) {
+  const rows: Array<{
+    label: string;
+    current: number;
+    reference: number;
+    lowerIsBetter?: boolean;
+  }> = [];
+  function metric(label: string, read: (calc: CalcOutput) => number | undefined,
+    options: { lowerIsBetter?: boolean; threshold?: number } = {}) {
+    const current = read(pair.current) ?? 0;
+    const reference = read(pair.reference) ?? 0;
+    if (options.threshold !== undefined &&
+        Math.max(Math.abs(current), Math.abs(reference)) <= options.threshold) return;
+    rows.push({ label, current, reference, lowerIsBetter: options.lowerIsBetter });
+  }
+  const text = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
+  metric(text("总 / 完整 DPS", "Total / Full DPS", "總 / 完整 DPS"), c => c.offence.fullDps ?? c.offence.totalDps);
+  metric(text("击中 DPS", "Hit DPS", "擊中 DPS"), c => c.offence.hitDps);
+  metric(text("平均击中伤害", "Average Hit", "平均擊中傷害"), c => c.offence.averageHit);
+  metric(text("速度 (/秒)", "Speed (/s)", "速度 (/秒)"), c => c.offence.speed);
+  metric(text("有效暴击率 (%)", "Effective Crit Chance (%)", "有效暴擊率 (%)"), c => c.offence.offenceSummary?.effectiveCritChance ?? c.offence.critChance);
+  metric(text("暴击伤害倍率 (%)", "Crit Multiplier (%)", "暴擊傷害加成 (%)"), c => c.offence.critMultiplier);
+  metric(text("命中率 (%)", "Hit Chance (%)", "命中率 (%)"), c => c.offence.hitChance);
+  metric(text("点燃 DPS", "Ignite DPS", "點燃 DPS"), c => c.offence.igniteDps, { threshold: 0.5 });
+  metric(text("流血 DPS", "Bleed DPS", "流血 DPS"), c => c.offence.bleedDps, { threshold: 0.5 });
+  metric(text("中毒 DPS", "Poison DPS", "中毒 DPS"), c => c.offence.poisonDps, { threshold: 0.5 });
+  metric(text("魔力消耗", "Mana Cost", "魔力消耗"), c => c.offence.manaCost, { lowerIsBetter: true });
+  metric(metricLabel("ehp", locale), c => c.defence.effectiveHitPool);
+  metric(metricLabel("life", locale), c => c.defence.life);
+  metric(text("生命净回复 (/秒)", "Net Life Regen (/s)", "生命淨回復 (/秒)"),
+    c => c.defence.netLifeRegen ?? c.defence.lifeRegen - (c.defence.lifeDegen ?? 0), { threshold: 0 });
+  metric(metricLabel("energyShield", locale), c => c.defence.energyShield);
+  metric(metricLabel("mana", locale), c => c.defence.mana);
+  metric(text("未保留魔力", "Unreserved Mana", "未保留魔力"), c => c.defence.manaUnreserved);
+  if (pair.current.game === "poe2") {
+    metric(metricLabel("spirit", locale), c => c.defence.spirit);
+    metric(text("未保留精魂", "Unreserved Spirit", "未保留精魂"), c => c.defence.spiritUnreserved);
+  }
+  metric(metricLabel("armour", locale), c => c.defence.armour);
+  metric(metricLabel("evasion", locale), c => c.defence.evasion);
+  metric(text("格挡率 (%)", "Block (%)", "格擋率 (%)"), c => c.defence.blockChance);
+  metric(text("法术格挡率 (%)", "Spell Block (%)", "法術格擋率 (%)"), c => c.defence.spellBlockChance);
+  if (pair.current.game === "poe1")
+    metric(text("法术压制率 (%)", "Spell Suppression (%)", "法術壓抑率 (%)"), c => c.defence.spellSuppressionChance, { threshold: 0 });
+  else
+    metric(text("偏斜率 (%)", "Deflect (%)", "偏斜率 (%)"), c => c.defence.deflectChance, { threshold: 0 });
+  metric(text("火焰抗性 (%)", "Fire Resist (%)", "火焰抗性 (%)"), c => c.defence.fireResist);
+  metric(text("冰霜抗性 (%)", "Cold Resist (%)", "冰冷抗性 (%)"), c => c.defence.coldResist);
+  metric(text("闪电抗性 (%)", "Lightning Resist (%)", "閃電抗性 (%)"), c => c.defence.lightningResist);
+  metric(text("混沌抗性 (%)", "Chaos Resist (%)", "混沌抗性 (%)"), c => c.defence.chaosResist);
+  metric(text("最大承受物理击中", "Max Phys Hit", "最大承受物理擊中"), c => c.defence.maxPhysHitTaken);
+  metric(text("最大承受元素击中", "Max Ele Hit", "最大承受元素擊中"), c => c.defence.maxEleHitTaken);
+  metric(text("最大承受混沌击中", "Max Chaos Hit", "最大承受混沌擊中"), c => c.defence.maxChaosHitTaken);
+
+  return (
+    <div className="min-w-0 overflow-x-auto">
+      <table data-testid="reference-numbers" className="w-full text-xs text-right">
+        <thead>
+          <tr className="text-zinc-400">
+            <th className="text-left">{text("指标", "Metric", "指標")}</th>
+            <th>{text("当前", "Current", "目前")}</th>
+            <th>{text("参考", "Reference", "參考")}</th>
+            <th>{text("差值 (参考 vs 当前)", "Δ (Reference vs Current)", "差值 (參考 vs 目前)")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ label, current, reference, lowerIsBetter }) => {
+            const delta = reference - current;
+            const pct = deltaPercent(reference, current);
+            const gain = lowerIsBetter ? -delta : delta;
+            return (
+              <tr key={label} className="border-t border-[#2b3145]">
+                <th scope="row" className="text-left font-normal py-2">{label}</th>
+                <td className="px-1 font-mono whitespace-nowrap">{formatMetric(current)}</td>
+                <td className="px-1 font-mono whitespace-nowrap">{formatMetric(reference)}</td>
+                <td className={`font-mono whitespace-nowrap ${gain > 0 ? "text-emerald-300" : gain < 0 ? "text-rose-300" : "text-zinc-400"}`}>
+                  {delta > 0 ? "+" : ""}{formatMetric(delta)}
+                  <span className="block text-[10px]">
+                    {pct === null ? "—" : `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`}
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+interface ReferenceEntry {
+  id: string;
+  build: Build;
+  overrides: ReferenceEvalOverrides;
+}
+
+function activeSkill(build: Build, group: SkillGroup) {
+  const active = group.gems.map(gem => ({
+    gem, def: getGemById(build.game, gem.gemId, build.tree.treeVersion),
+  })).filter(item => item.def?.category === "active");
+  return active[(group.mainActiveSkillIndex ?? 1) - 1] ?? active[0];
+}
+
 export function BuildCompare({ active = true }: { active?: boolean }) {
-  const { build, locale, calcReady, dataLoading, treeRevision, corsProxyUrl } =
-    useWebPobStore();
+  const { build, locale, calcReady, dataLoading, treeRevision, corsProxyUrl } = useWebPobStore();
   const ready = calcReady && !dataLoading;
   const [input, setInput] = useState("");
   const [saved, setSaved] = useState<SavedBuildRecord[]>([]);
   const [selected, setSelected] = useState("");
-  const [result, setResult] = useState<ReferenceResult | null>(null);
-  const [captured, setCaptured] = useState<Build | null>(null);
+  const [entries, setEntries] = useState<ReferenceEntry[]>([]);
+  const [activeEntryId, setActiveEntryId] = useState("");
+  const entry = entries.find(item => item.id === activeEntryId);
+  const [published, setPublished] = useState<{
+    entry: ReferenceEntry;
+    epoch: number;
+    result: ReferenceResult;
+  } | null>(null);
+  const [subtab, setSubtab] = useState<"summary" | "config">("summary");
+  const [differencesOnly, setDifferencesOnly] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const controller = useRef(new ReferenceComparisonController());
   const request = useRef(0);
-  const mounted = useRef(true);
-  // Results are only ever published for this exact immutable editor revision.
-  const publication = useRef({ build, ready, locale, treeRevision });
-  const resultContext = useRef<{
-    locale: string;
-    treeRevision: number;
-    epoch: number;
-  } | null>(null);
-  publication.current = { build, ready, locale, treeRevision };
+  const nextId = useRef(0);
+
   const invalidate = () => {
     request.current++;
     controller.current.invalidate();
-    resultContext.current = null;
     setBusy(false);
-    setCaptured(null);
-    setResult((old) => (old ? { ...old, pair: null } : null));
+    setError(false);
+    setPublished(null);
   };
   const { epoch, current: currentEpoch } = useCalculationEpoch(invalidate);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      request.current++;
-      controller.current.invalidate();
-    };
+  useEffect(() => () => {
+    request.current++;
+    controller.current.invalidate();
   }, []);
+
+  const append = (reference: Build): ReferenceEntry => {
+    const added = { id: String(++nextId.current), build: reference, overrides: {} };
+    setEntries(old => [...old, added]);
+    setActiveEntryId(added.id);
+    setSubtab("summary");
+    return added;
+  };
   useEffect(() => {
-    if (!active) {
+    if (!active) return;
+    const intake = () => {
+      const pending = consumePendingCompareHandoff();
+      if (!pending) return;
       invalidate();
-      return;
-    }
+      append(pending.build);
+    };
+    const unsubscribe = subscribeCompareHandoff(intake);
+    intake();
     let cancelled = false;
     void listSavedBuilds()
-      .then((rows) => {
-        if (!cancelled) setSaved(rows);
-      })
+      .then(rows => { if (!cancelled) setSaved(rows); })
       .catch(() => {});
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [active]);
-  const clear = () => {
-    resultContext.current = null;
-    request.current++;
-    controller.current.invalidate();
-    setResult(null);
-    setCaptured(null);
-    setBusy(false);
-    setError(false);
-  };
-  const compare = async (source: string | Build) => {
-    if (!active) return;
-    invalidate();
-    setError(false);
+
+  const compare = async (source: string | Build, existing?: ReferenceEntry) => {
+    if (currentEpoch.current !== epoch) return;
     const id = ++request.current;
-    const revision = publication.current;
-    const requestEpoch = currentEpoch.current;
+    const valid = () => request.current === id && currentEpoch.current === epoch;
     setBusy(true);
-    const valid = () => {
-      const current = useWebPobStore.getState();
-      return (
-        mounted.current &&
-        currentEpoch.current === requestEpoch &&
-        current.activeTab === "compare" &&
-        id === request.current &&
-        current.build === revision.build &&
-        current.locale === revision.locale &&
-        current.treeRevision === revision.treeRevision &&
-        (current.calcReady && !current.dataLoading) === revision.ready &&
-        publication.current.build === revision.build &&
-        publication.current.ready === revision.ready &&
-        publication.current.locale === revision.locale &&
-        publication.current.treeRevision === revision.treeRevision
-      );
-    };
+    setError(false);
+    if (existing) setPublished(null);
     try {
-      const next = await controller.current.resolve(
-        source,
-        build,
-        locale,
-        corsProxyUrl || `${window.location.origin}/api/proxy`,
+      const result = await controller.current.resolve(
+        source, build, locale, corsProxyUrl || `${window.location.origin}/api/proxy`, existing?.overrides,
       );
-      if (!valid() || !next) return;
-      resultContext.current = { ...revision, epoch: requestEpoch };
-      setCaptured(build);
-      setResult(ready ? next : { ...next, pair: null });
+      if (!valid() || !result) return;
+      const target = existing ?? append(result.reference);
+      if (ready) setPublished({ entry: target, epoch, result });
     } catch {
       if (valid()) setError(true);
     } finally {
       if (valid()) setBusy(false);
     }
   };
-  const pair =
-    ready &&
-    active &&
-    resultContext.current?.epoch === epoch &&
-    captured === build &&
-    resultContext.current?.locale === locale &&
-    resultContext.current.treeRevision === treeRevision
-      ? result?.pair
-      : null;
+
+  // Entry identity includes its overrides. An edit invalidates the publication
+  // synchronously even if the store returns to its old values before render.
+  const result = ready && published?.epoch === epoch && published.entry === entry
+    ? published.result : null;
+  useEffect(() => {
+    if (active && ready && entry && !result && !busy && !error)
+      void compare(entry.build, entry);
+  }, [active, ready, entry, result, busy, error, epoch, build, locale, treeRevision]);
+
+  const changeOverrides = (patch: ReferenceEvalOverrides) => {
+    invalidate();
+    setEntries(old => old.map(item => item === entry
+      ? { ...item, overrides: { ...item.overrides, ...patch } } : item));
+  };
+  const remove = () => {
+    invalidate();
+    const remaining = entries.filter(item => item !== entry);
+    setEntries(remaining);
+    setActiveEntryId(remaining.at(-1)?.id ?? "");
+  };
+  const clear = () => {
+    invalidate();
+    setEntries([]);
+    setActiveEntryId("");
+  };
+  const reference = entry?.build;
+  const effective = useMemo(() => result?.effectiveReference ??
+    (entry && active ? deriveEffectiveReferenceBuild(entry.build, build, entry.overrides) : null),
+    [result, entry, active, build]);
+  const configRows = useMemo(() => active && reference
+    ? diffBuildConfigs(build.config, reference.config, build.game, locale) : [],
+    [active, build.config, build.game, reference, locale]);
+  const differences = useMemo(() => active && effective ? buildDifferences(build, effective) : [],
+    [active, build, effective]);
+  const contextDiff = useMemo(() => active && effective && hasComparisonContextDiff(build, effective),
+    [active, build, effective]);
+  if (!active) return null;
+
+  const text = (cn: string, en: string, tw: string) => uiText(locale, cn, en, tw);
+  const main = effective?.skills.find(group => group.id === effective.mainSkillGroupId);
+  const skill = main && effective ? activeSkill(effective, main) : undefined;
+  const pair = result?.pair;
+  const changedCount = configRows.filter(row => row.changed).length;
+  const sameGame = reference?.game === build.game;
+  const copyConfig = () => {
+    if (!reference || !sameGame) return;
+    // updateConfig merges a patch. Clear optional values absent on the reference
+    // in the same undoable operation (including raw inputs and party modifiers).
+    const config = structuredClone(reference.config);
+    for (const key of Object.keys(build.config) as (keyof BuildConfig)[]) {
+      if (!Object.hasOwn(config, key)) Object.assign(config, { [key]: undefined });
+    }
+    useWebPobStore.getState().updateConfig(config);
+  };
+  const setSelector = (
+    id: string, label: string, sets: { title: string }[] | undefined,
+    index: number | undefined, choose: (index: number) => void,
+  ) => sets && sets.length > 1 && (
+    <label className="min-w-0">{label}
+      <select className="pob-input block w-full mt-1 p-2" data-testid={id}
+        value={index ?? 0} onChange={e => choose(Number(e.target.value))}>
+        {sets.map((set, i) => <option key={i} value={i}>#{i + 1} {stripPoEMarkup(set.title)}</option>)}
+      </select>
+    </label>
+  );
   const sections: Record<DifferenceSection, string> = {
     character: uiText(
       locale,
@@ -173,44 +317,11 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
       "敵人與戰鬥配置",
     ),
   };
-  const compatibility = result?.compatibility;
-  const reason =
-    compatibility === "game"
-      ? uiText(locale, "游戏不同。", "Different games.", "遊戲不同。")
-      : compatibility === "tree"
-        ? uiText(
-            locale,
-            "天赋版本不同或未指定。",
-            "Tree versions differ or are unspecified.",
-            "天賦版本不同或未指定。",
-          )
-        : compatibility === "context"
-          ? uiText(
-              locale,
-              "敌人、技能或武器组配置不同；未自动改写配置。",
-              "Enemy, skill or weapon set context differs; configuration was preserved.",
-              "敵人、技能或武器組配置不同；未自動改寫配置。",
-            )
-          : uiText(
-              locale,
-              "数据、工作线程或计算上下文尚未确认可用。",
-              "Data, worker or calculation context is not confirmed available.",
-              "資料、工作執行緒或計算上下文尚未確認可用。",
-            );
-  const differences = result ? buildDifferences(build, result.reference) : [];
-  const metrics: InspectorMetric[] = [
-    "dps",
-    "life",
-    "energyShield",
-    "ehp",
-    "mana",
-    "armour",
-    "evasion",
-    ...(build.game === "poe2" ? ["spirit" as const] : []),
-  ];
-  // Keep the session hooks alive without leaving inactive form controls in the
-  // document, where workspace-wide input and clipboard handlers could find them.
-  if (!active) return null;
+  const reason = !sameGame
+    ? text("游戏不同。", "Different games.", "遊戲不同。")
+    : result?.compatibility === "tree"
+      ? text("无法验证天赋版本。", "Could not verify the tree versions.", "無法驗證天賦版本。")
+      : text("尚未确认计算数据可用。", "Calculation data is not verified yet.", "尚未確認計算資料可用。");
   return (
     <div data-testid="build-compare" className="experience-page space-y-5">
       <header>
@@ -225,9 +336,9 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
         <p className="text-xs text-zinc-400 mt-2">
           {uiText(
             locale,
-            "固定只读参考，不替换当前构筑。数值比较保留双方原始配置。",
-            "Freeze a read-only reference without replacing the current build. Numeric comparison preserves both configurations.",
-            "固定唯讀參考，不取代目前流派。數值比較保留雙方原始配置。",
+            "添加只读参考，不替换当前构筑。默认使用各自的配置。",
+            "Add read-only references without replacing your build. Each uses its own configuration by default.",
+            "新增唯讀參考，不取代目前流派。預設使用各自的設定。",
           )}
         </p>
       </header>
@@ -239,7 +350,6 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
             className="pob-input block w-full mt-1 p-2 rounded"
             value={selected}
             onChange={(e) => {
-              invalidate();
               setSelected(e.target.value);
             }}
           >
@@ -253,7 +363,7 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
             </option>
             {saved.map((record) => (
               <option key={record.id} value={record.id}>
-                {record.name} · {record.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{record.level}
+                {stripPoEMarkup(record.name)} · {record.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{record.level}
               </option>
             ))}
           </select>
@@ -286,7 +396,6 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
             className="pob-input block w-full mt-1 rounded p-2 min-h-24"
             value={input}
             onChange={(e) => {
-              invalidate();
               setInput(e.target.value);
             }}
           />
@@ -330,122 +439,155 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
             )}
           </p>
         )}
+        {entries.length > 0 && (
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="min-w-0 flex-1 basis-56 text-xs">{text("当前参考", "Active reference", "目前參考")}
+              <select data-testid="reference-entry-select" className="pob-input block w-full min-w-0 mt-1 p-2"
+                value={activeEntryId} onChange={e => { invalidate(); setActiveEntryId(e.target.value); }}>
+                {entries.map(({ id, build: item }) => (
+                  <option key={id} value={id}>#{id} {stripPoEMarkup(item.name)} · {item.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{item.level}</option>
+                ))}
+              </select>
+            </label>
+            <button type="button" className="experience-button" data-testid="reference-remove" onClick={remove}>
+              {text("移除当前", "Remove", "移除目前參考")}
+            </button>
+          </div>
+        )}
       </section>
-      {result && (
-        <section
-          className="pob-panel rounded-lg p-4 space-y-3"
-          data-testid="reference-result"
-        >
-          <h2 className="text-sm text-amber-200 break-words">
-            {result.reference.name} ·{" "}
-            {result.reference.game === "poe2" ? "PoE 2" : "PoE 1"} ·{" "}
-            {result.reference.tree.treeVersion}
-          </h2>
-          {!pair && (
-            <p
-              data-testid="reference-structural-only"
-              role="status"
-              className="text-xs text-amber-200"
-            >
-              {uiText(
-                locale,
-                "仅结构比较。",
-                "Structural comparison only.",
-                "僅結構比較。",
-              )}{" "}
-              {captured !== build
-                ? uiText(
-                    locale,
-                    "当前构筑已编辑；重新比较以验证上下文。",
-                    "The current build changed; compare again to verify context.",
-                    "目前流派已編輯；重新比較以驗證上下文。",
-                  )
-                : reason}
-            </p>
-          )}
-          <button
-            type="button"
-            data-testid="reference-again"
-            className="experience-button"
-            disabled={busy}
-            onClick={() => void compare(result.reference)}
-          >
-            {uiText(
-              locale,
-              "用当前上下文重新比较",
-              "Compare again with current context",
-              "用目前上下文重新比較",
+      {entry && reference && effective && (
+        <section data-testid="reference-result" className="pob-panel min-w-0 rounded-lg p-3 sm:p-4 space-y-4 text-xs">
+          <div className="flex flex-wrap justify-between gap-2 items-center">
+            <h2 className="min-w-0 text-sm text-amber-200 break-words">
+              {stripPoEMarkup(reference.name)} · {reference.game === "poe2" ? "PoE 2" : "PoE 1"} · Lv.{effective.level} · {effective.tree.treeVersion}
+            </h2>
+            <button type="button" data-testid="reference-again" className="experience-button"
+              disabled={busy || !ready} onClick={() => void compare(reference, entry)}>
+              {text("用当前上下文重新比较", "Compare again with current context", "用目前上下文重新比較")}
+            </button>
+          </div>
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {setSelector("reference-tree-spec-select", text("天赋方案", "Tree spec", "天賦方案"),
+              reference.treeSpecs, effective.activeTreeSpecIndex, treeSpecIndex => changeOverrides({ treeSpecIndex }))}
+            {setSelector("reference-skill-set-select", text("技能方案", "Skill set", "技能方案"),
+              reference.skillSets, effective.activeSkillSetIndex, skillSetIndex =>
+                changeOverrides({ skillSetIndex, mainSkillGroupId: undefined, mainGemSkillPart: undefined }))}
+            {setSelector("reference-item-set-select", text("装备方案", "Item set", "裝備方案"),
+              reference.itemSets, effective.activeItemSetIndex, itemSetIndex => changeOverrides({ itemSetIndex }))}
+            <label className="min-w-0">{text("武器组", "Weapon set", "武器組")}
+              <select data-testid="reference-weapon-set-select" className="pob-input block w-full mt-1 p-2"
+                value={effective.activeWeaponSet}
+                onChange={e => changeOverrides({ activeWeaponSet: Number(e.target.value) as WeaponSetId })}>
+                {["I", "II", "III"].map((roman, i) =>
+                  <option key={roman} value={i + 1}>{text("武器组", "Weapon Set", "武器組")} {roman}</option>)}
+              </select>
+            </label>
+            <label className="min-w-0">{text("主技能", "Main skill", "主技能")}
+              <select data-testid="reference-main-skill-select" className="pob-input block w-full mt-1 p-2"
+                value={effective.mainSkillGroupId} disabled={!effective.skills.length}
+                onChange={e => changeOverrides({ mainSkillGroupId: e.target.value, mainGemSkillPart: undefined })}>
+                {!main && <option value={effective.mainSkillGroupId}>—</option>}
+                {effective.skills.map((group, i) => (
+                  <option key={group.id} value={group.id}>
+                    #{i + 1} {localizeCleanText(activeSkill(effective, group)?.def?.name, locale) ||
+                      text("技能组", "Skill group", "技能組")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {skill?.def && showGemSkillPart(skill.def) && (
+              <label className="min-w-0">{text("技能部分", "Skill part", "技能部分")}
+                <select data-testid="reference-skill-part-select" className="pob-input block w-full mt-1 p-2"
+                  value={resolveEffectiveSkillPart(skill.gem, main)}
+                  onChange={e => changeOverrides({ mainGemSkillPart: Number(e.target.value) })}>
+                  {skill.def.parts?.map(part => <option key={part.index} value={part.index}>
+                    {stripPoEMarkup(localizeSkillPartLabel(skill.def!, part, locale))}
+                  </option>)}
+                </select>
+              </label>
             )}
-          </button>
-          <ul className="space-y-2 text-xs">
-            {(Object.keys(sections) as DifferenceSection[]).map((section) => (
-              <li key={section} className="flex justify-between gap-3">
-                <span>{sections[section]}</span>
-                <strong
-                  className={
-                    differences.includes(section)
-                      ? "text-amber-200"
-                      : "text-zinc-500"
-                  }
-                >
-                  {differences.includes(section)
-                    ? uiText(locale, "有差异", "Changed", "有差異")
-                    : uiText(locale, "相同", "Same")}
-                </strong>
-              </li>
-            ))}
-          </ul>
-          {pair && (
+          </div>
+          <label className="flex gap-2 items-center">
+            <input type="checkbox" data-testid="reference-normalize-config" disabled={!sameGame}
+              checked={Boolean(entry.overrides.normalizeConfigToCurrent)}
+              onChange={e => changeOverrides({ normalizeConfigToCurrent: e.target.checked })} />
+            {text("统一按我的配置靶场重算对方（剔除配置水分）", "Recalculate reference with my Config (strip config inflation)", "統一按我的設定靶場重算對方（剔除設定水分）")}
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="experience-button" data-testid="compare-subtab-summary"
+              aria-current={subtab === "summary" ? "page" : undefined} onClick={() => setSubtab("summary")}>
+              {text("总览面板", "Summary", "總覽面板")}
+            </button>
+            <button type="button" className="experience-button" data-testid="compare-subtab-config"
+              aria-current={subtab === "config" ? "page" : undefined} onClick={() => setSubtab("config")}>
+              {text("配置排雷", "Config Diff", "設定排雷")}
+              <span className="rounded bg-amber-400/10 text-amber-200 px-1.5">{changedCount}</span>
+            </button>
+          </div>
+          {subtab === "summary" ? (
             <>
-              <p className="text-xs text-zinc-400">
-                {uiText(
-                  locale,
-                  "同游戏、精确天赋版本与技能 / 战斗配置的工作线程估算；并非完整机制准确率证明。",
-                  "Worker estimates with matching game, exact tree and skill / combat configuration; this does not certify complete mechanic accuracy.",
-                  "同遊戲、精確天賦版本與技能 / 戰鬥配置的工作執行緒估算；並非完整機制準確率證明。",
-                )}
-              </p>
-              <table data-testid="reference-numbers" className="w-full text-xs">
-                <thead>
-                  <tr>
-                    <th className="text-left">
-                      {uiText(locale, "指标", "Metric", "指標")}
-                    </th>
-                    <th>{uiText(locale, "参考", "Reference", "參考")}</th>
-                    <th>{uiText(locale, "当前", "Current", "目前")}</th>
-                    <th>Δ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {metrics.map((metric) => {
-                    const a = metricValue(pair.current, metric),
-                      b = metricValue(pair.reference, metric),
-                      pct = deltaPercent(a, b);
-                    return (
-                      <tr key={metric} className="border-t border-[#2b3145]">
-                        <td className="py-2">{metricLabel(metric, locale)}</td>
-                        <td className="text-right font-mono">
-                          {formatMetric(b)}
-                        </td>
-                        <td className="text-right font-mono">
-                          {formatMetric(a)}
-                        </td>
-                        <td
-                          className={`text-right font-mono ${a > b ? "text-emerald-300" : a < b ? "text-rose-300" : "text-zinc-400"}`}
-                        >
-                          {a > b ? "+" : ""}
-                          {formatMetric(a - b)}
-                          <span className="block text-[10px]">
-                            {pct === null
-                              ? "—"
-                              : `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%`}
-                          </span>
-                        </td>
+              <ul className="grid gap-2 md:grid-cols-2">
+                {(Object.keys(sections) as DifferenceSection[]).map(section => (
+                  <li key={section} className="flex justify-between gap-3">
+                    <span>{sections[section]}</span>
+                    <strong className={differences.includes(section) ? "text-amber-200" : "text-zinc-500"}>
+                      {differences.includes(section) ? text("有差异", "Changed", "有差異") : text("相同", "Same", "相同")}
+                    </strong>
+                  </li>
+                ))}
+              </ul>
+              {pair && contextDiff && (
+                <p className="text-amber-200">{text(
+                  "技能、武器组或战斗配置不同，数值按双方所选条件估算。",
+                  "Skills, weapon sets or combat settings differ. Estimates use each side’s selected conditions.",
+                  "技能、武器組或戰鬥設定不同，數值按雙方所選條件估算。")}</p>
+              )}
+              {pair ? renderNumbers(pair, locale) : !busy && (
+                <p data-testid="reference-structural-only" role="status" className="text-amber-200">
+                  {text("仅结构比较。", "Structural comparison only.", "僅結構比較。")} {reason}
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={differencesOnly} data-testid="compare-differences-only"
+                    onChange={e => setDifferencesOnly(e.target.checked)} />
+                  {text("仅显示差异项", "Differences only", "僅顯示差異項")}
+                </label>
+                <button type="button" className="experience-button" data-testid="compare-copy-reference-config"
+                  disabled={!sameGame} onClick={copyConfig}>
+                  {text("同步对方配置到当前构筑", "Copy Config from Reference", "同步對方設定到目前流派")}
+                </button>
+              </div>
+              <p className="text-zinc-400">{text(
+                "此处始终显示参考的原始配置。⚠ 表示可能抬高数值的条件。",
+                "This table always uses the original reference config. ⚠ marks conditions that may inflate estimates.",
+                "此處始終顯示參考的原始設定。⚠ 表示可能提高數值的條件。")}</p>
+              <div className="min-w-0 overflow-x-auto">
+                <table className="w-full table-fixed text-left">
+                  <thead>
+                    <tr>
+                      <th>{text("配置项", "Setting", "設定項")}</th>
+                      <th>{text("当前", "Current", "目前")}</th>
+                      <th>{text("参考", "Reference", "參考")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {configRows.filter(row => !differencesOnly || row.changed).map(row => (
+                      <tr key={row.id} className={`border-t border-[#2b3145] ${row.inflationWarning ? "bg-amber-400/10 text-amber-200" : row.changed ? "text-amber-200" : "text-zinc-400"}`}>
+                        <th scope="row" className="p-2 font-normal">{row.inflationWarning && "⚠ "}{row.label}</th>
+                        <td className="p-2">{row.currentText}</td>
+                        <td className="p-2">{row.referenceText}</td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    ))}
+                    {differencesOnly && !changedCount && (
+                      <tr><td colSpan={3} className="py-3">{text("没有配置差异", "No config differences", "沒有設定差異")}</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </>
           )}
         </section>

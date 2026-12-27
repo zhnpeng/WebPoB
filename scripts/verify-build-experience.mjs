@@ -56,6 +56,7 @@ export async function verifyBuildExperience({
   cdp,
   viewport,
   referenceCode,
+  crossGameCode,
   numericCode,
   expectedBuild,
   previousBuildId,
@@ -158,10 +159,10 @@ export async function verifyBuildExperience({
     }
   };
   let before = await waitForExperienceBuild({ cdp, expectedBuild, previousBuildId });
-  const navTabs =
-    expectedBuild.game === "poe2"
-      ? ["tree", "skills", "items", "craft", "calcs", "config", "import", "notes"]
-      : ["tree", "skills", "items", "calcs", "config", "import", "notes"];
+  const navTabs = await cdp.evaluate(`Array.from(document.querySelectorAll("nav button[data-testid^='nav-']"),
+    button => button.dataset.testid.slice(4)).filter(tab => !["overview", "compare"].includes(tab))`);
+  assert.equal(await cdp.evaluate('document.querySelector("[data-testid=nav-config] + [data-testid=nav-compare] + [data-testid=nav-import]") !== null'),
+    true, "Compare follows Config before Import");
   const shortcutFor = (tab) => String(navTabs.indexOf(tab) + 1);
   // Warm the real lazy palette before testing modal policy, so a cold chunk
   // cannot hide a competing overlay until after a short assertion window.
@@ -415,7 +416,7 @@ export async function verifyBuildExperience({
       await click('.experience-more [data-experience-route="items"]');
     } else {
       await cdp.evaluate("document.activeElement?.blur()");
-      await key("3");
+      await key(shortcutFor("items"));
     }
     await wait('window.__WEBPOB_STATE__().activeTab === "items"', "edit route");
     assert.equal(
@@ -459,12 +460,15 @@ export async function verifyBuildExperience({
       ),
       referenceTitle,
     );
-    assert.equal(
-      await cdp.evaluate(
-        'Boolean(document.querySelector("[data-testid=reference-numbers]"))',
-      ),
-      false,
+    await wait(
+      `(() => {
+        const row = document.querySelector("[data-testid=reference-numbers] tbody tr");
+        const calc = window.__WEBPOB_STATE__().calc;
+        return row?.cells[1]?.textContent === (calc.fullDps ?? calc.totalDps).toLocaleString(undefined, { maximumFractionDigits: 2 });
+      })()`,
+      "automatic comparison with updated editor metrics after Items edit",
     );
+    const refreshedNumbers = await cdp.evaluate('document.querySelector("[data-testid=reference-numbers]").textContent');
     assert.ok(
       (await cdp.evaluate("window.__WEBPOB_STATE__().history.pastCount")) >
         historyBefore,
@@ -485,7 +489,8 @@ export async function verifyBuildExperience({
       } else await click('[data-testid="nav-compare"]');
       await wait('window.__WEBPOB_STATE__().activeTab === "compare"', `${route} return`);
       assert.equal(await cdp.evaluate('document.querySelector("[data-testid=reference-result] h2").textContent'), referenceTitle);
-      assert.equal(await cdp.evaluate('Boolean(document.querySelector("[data-testid=reference-numbers]"))'), false);
+      assert.equal(await cdp.evaluate('document.querySelector("[data-testid=reference-numbers]")?.textContent'), refreshedNumbers,
+        "Unedited navigation retains verified numbers");
     }
     await click('[data-testid="reference-again"]');
     await wait(
@@ -516,12 +521,21 @@ export async function verifyBuildExperience({
     before,
     "reference import must preserve active build",
   );
-  assert.ok(
-    await cdp.evaluate(
-      'Boolean(document.querySelector("[data-testid=reference-structural-only]"))',
-    ),
-  );
-  await inspect("reference");
+  await wait('Boolean(document.querySelector("[data-testid=reference-numbers]"))',
+    "verified same-game reference with different skills and configuration");
+  await inspect("cross-context reference");
+  await click('[data-testid="compare-subtab-config"]');
+  await inspect("reference config differences");
+  await click('[data-testid="compare-subtab-summary"]');
+  if (crossGameCode) {
+    await click('[data-testid="reference-input"]');
+    await key("a", process.platform === "darwin" ? 4 : 2);
+    await cdp.send("Input.insertText", { text: crossGameCode });
+    await click('[data-testid="reference-import"]');
+    await wait('document.querySelector("[data-testid=reference-entry-select]")?.options.length === 2 && Boolean(document.querySelector("[data-testid=reference-structural-only]"))',
+      "cross-game second reference stays structural");
+    await inspect("cross-game reference");
+  }
   await click('[data-testid="reference-clear"]');
   await wait(
     '!document.querySelector("[data-testid=reference-result]")',
@@ -777,8 +791,8 @@ async function runExperienceWorker({ binary, base, fixtures, nextScenario, resul
     for (let scenario; (scenario = nextScenario());) {
       signal.throwIfAborted();
       const { index, game, locale, mobile } = scenario;
-      const fixture = fixtures[game];
-      const cross = fixtures[game === "poe1" ? "poe2" : "poe1"];
+      const [fixture, reference] = fixtures[game];
+      const [cross] = fixtures[game === "poe1" ? "poe2" : "poe1"];
       // A fresh context isolates localStorage, IndexedDB and service workers,
       // even when the same Chrome worker handles consecutive fixture imports.
       const { browserContextId } = await browser.send("Target.createBrowserContext");
@@ -809,7 +823,8 @@ async function runExperienceWorker({ binary, base, fixtures, nextScenario, resul
         });
         const result = await verifyBuildExperience({
           cdp, viewport,
-          referenceCode: cross.pobCode,
+          referenceCode: reference.pobCode,
+          crossGameCode: cross.pobCode,
           numericCode: fixture.pobCode,
           expectedBuild: {
             game, locale, classId: fixture.className,
@@ -864,7 +879,7 @@ async function main() {
   assert.ok(binary, "Set CHROME_BIN to an installed Chromium browser");
   const fixtures = Object.fromEntries(["poe1", "poe2"].map((game) => [
     game,
-    JSON.parse(fs.readFileSync(path.join(root, `fixtures/ninja/${game}-builds.json`), "utf8")).builds[0],
+    JSON.parse(fs.readFileSync(path.join(root, `fixtures/ninja/${game}-builds.json`), "utf8")).builds.slice(0, 2),
   ]));
   const scenarios = [];
   for (const game of ["poe1", "poe2"])

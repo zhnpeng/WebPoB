@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla";
 import type { Build, CalcOutput } from "@webpob/core";
 import { getSampleBuild, getTreeForGame, registerTreeData } from "@webpob/data";
 import { createEmptyCalcOutput } from "./emptyCalcOutput";
+import { consumePendingCompareHandoff, handoffBuildToCompare, resetCompareHandoffForTests } from "./compareHandoff";
 import { BuildCompare } from "../components/BuildCompare";
 import { CalcsTab } from "../components/CalcsTab";
 import { CalculationCoveragePanel } from '../components/CalculationCoveragePanel';
@@ -92,6 +93,7 @@ vi.mock("../storage/buildLibrary", () => ({ listSavedBuilds: async () => [] }));
 vi.mock("../workers/importPobWorkerClient", () => ({
   importBuildInWorker: (...args: unknown[]) => mock.parse(...args),
   importWeGameBuildInWorker: vi.fn(),
+  importMaxrollPoe2PlannerInWorker: vi.fn(),
 }));
 vi.mock("../workers/calcWorkerClient", () => ({
   calculateBatchInWorker: (...args: unknown[]) => mock.batch(...args),
@@ -177,6 +179,7 @@ function setup() {
     dataLoading: false,
     treeRevision: 1,
     corsProxyUrl: "/api/proxy",
+    updateConfig: vi.fn(),
   }));
   mock.state = store.getState();
   mock.subscribe = store.subscribe;
@@ -206,6 +209,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   hooks.slots.forEach((slot) => slot.cleanup?.());
+  resetCompareHandoffForTests();
   vi.unstubAllGlobals();
 });
 
@@ -258,6 +262,9 @@ describe("actual BuildCompare controlled-hook lifecycle", () => {
     const tree = render(true);
     expect(byId(tree, "reference-result")).toBeDefined();
     expect(byId(tree, "reference-numbers")).toBeUndefined();
+    await settle();
+    expect(byId(render(), "reference-numbers")).toBeDefined();
+    expect(mock.batch.mock.calls.at(-1)![0][0].build.level).toBe(build.level + 1);
     const again = find(
       tree,
       (element) =>
@@ -265,6 +272,7 @@ describe("actual BuildCompare controlled-hook lifecycle", () => {
         String(element.props.children).includes("Compare again"),
     )!;
     (again.props.onClick as () => void)();
+    expect(byId(render(), "reference-numbers")).toBeUndefined();
     await settle();
     expect(byId(render(), "reference-numbers")).toBeDefined();
     expect(mock.batch.mock.calls.at(-1)![0][1].build).toEqual(reference);
@@ -273,6 +281,83 @@ describe("actual BuildCompare controlled-hook lifecycle", () => {
     ).toBe(true);
     expect(store.getState().build.level).toBe(build.level + 1);
   });
+  it("shows reference minus current, uses full DPS and rewards lower mana cost", async () => {
+    const { calc, submit } = setup();
+    const reference = structuredClone(calc);
+    Object.assign(calc.offence, { totalDps: 12, fullDps: 100, manaCost: 10 });
+    Object.assign(reference.offence, { totalDps: 8, fullDps: 150, manaCost: 7, igniteDps: 0.6 });
+    mock.batch.mockResolvedValueOnce({ current: calc, reference });
+    submit();
+    await settle();
+    const table = byId(render(), "reference-numbers");
+    const row = (label: string) => find(table, element => element.type === "tr" &&
+      Boolean(find(element.props.children, cell => cell.props.children === label)));
+    const cells = (label: string) => row(label)!.props.children as Element[];
+    const dps = cells("Total / Full DPS");
+    expect(dps.slice(1, 3).map(cell => cell.props.children)).toEqual(["100", "150"]);
+    expect(JSON.stringify(dps[3])).toContain("+50.0%");
+    const cost = cells("Mana Cost")[3]!;
+    expect(JSON.stringify(cost)).toContain("-30.0%");
+    expect(cost.props.className).toContain("text-emerald-300");
+    expect(row("Ignite DPS")).toBeDefined();
+    expect(row("Poison DPS")).toBeUndefined();
+  });
+
+  it("retains verified numbers across an unedited tab switch without a second batch", async () => {
+    const { store, submit } = setup();
+    submit();
+    await settle();
+    expect(byId(render(), "reference-numbers")).toBeDefined();
+    store.setState({ activeTab: "items" });
+    render(false);
+    store.setState({ activeTab: "compare" });
+    expect(byId(render(), "reference-numbers")).toBeDefined();
+    expect(mock.batch).toHaveBeenCalledTimes(1);
+  });
+
+  it("consumes a pending handoff, remembers overrides per entry and copies only the original config", async () => {
+    const { build, store } = setup();
+    render(false);
+    const reference = structuredClone(build);
+    reference.config.enemyLevel = 1;
+    handoffBuildToCompare(reference);
+    render();
+    expect(consumePendingCompareHandoff()).toBeNull();
+    render();
+    await settle();
+    const change = (id: string, target: unknown) =>
+      (byId(render(), id)!.props.onChange as (event: unknown) => void)({ target });
+    const click = (id: string) => (byId(render(), id)!.props.onClick as () => void)();
+    expect(byId(render(), "reference-numbers")).toBeDefined();
+    change("reference-normalize-config", { checked: true });
+    expect(byId(render(), "reference-numbers")).toBeUndefined();
+    await settle();
+    expect(mock.batch.mock.calls.at(-1)![0][1].build.config).toEqual(build.config);
+    click("compare-subtab-config");
+    click("compare-copy-reference-config");
+    expect(store.getState().updateConfig).toHaveBeenCalledWith(reference.config);
+    expect(store.getState().updateConfig.mock.calls[0]![0]).not.toBe(reference.config);
+    handoffBuildToCompare(build);
+    render();
+    await settle();
+    expect(byId(render(), "reference-entry-select")!.props.value).toBe("2");
+    expect(byId(render(), "reference-normalize-config")!.props.checked).toBe(false);
+    change("reference-weapon-set-select", { value: "2" });
+    render();
+    await settle();
+    expect(mock.batch.mock.calls.at(-1)![0][1].build.activeWeaponSet).toBe(2);
+    change("reference-entry-select", { value: "1" });
+    render();
+    await settle();
+    expect(byId(render(), "reference-normalize-config")!.props.checked).toBe(true);
+    expect(byId(render(), "reference-weapon-set-select")!.props.value).toBe(1);
+    click("reference-remove");
+    expect(byId(render(), "reference-entry-select")!.props.value).toBe("2");
+    click("reference-clear");
+    expect(byId(render(), "reference-result")).toBeUndefined();
+    expect(store.getState().build).toBe(build);
+  });
+
   it("does not let an obsolete batch finally settle a newer pending request", async () => {
     const { calc, store, submit } = setup();
     const old = deferred<Record<string, CalcOutput>>(),
