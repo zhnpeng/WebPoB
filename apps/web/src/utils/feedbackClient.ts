@@ -38,6 +38,7 @@ export interface MyFeedbackTicketRecord {
 
 export const MY_FEEDBACK_TICKETS_STORAGE_KEY = 'webpob_my_feedback_tickets_v1';
 export const MAX_MY_FEEDBACK_TICKETS = 30;
+export const PENDING_MY_TICKET_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface FeedbackEnvMeta {
   version: string;
@@ -764,7 +765,7 @@ export async function submitFeedbackToApi(
   }
 }
 
-const VALID_BOARD_TICKET_ID_RE = /^FB-[A-Za-z0-9_-]{1,24}$/;
+const VALID_BOARD_TICKET_ID_RE = /^FB-[A-Z0-9_-]{1,24}$/i;
 const VALID_BOARD_CATEGORIES = new Set<FeedbackCategory>(['calc', 'import', 'i18n-ui', 'feature']);
 const VALID_BOARD_GAMES = new Set<PublicFeedbackGame>(['poe1', 'poe2', 'both']);
 const VALID_BOARD_STATUSES = new Set<PublicFeedbackStatus>(['received', 'in_progress', 'fixed', 'needs_info']);
@@ -831,6 +832,22 @@ export function loadMyFeedbackTickets(
   }
 }
 
+function persistMyFeedbackTickets(
+  tickets: readonly MyFeedbackTicketRecord[],
+  store: (Pick<Storage, 'setItem'> & Partial<Pick<Storage, 'removeItem'>>) | null,
+) {
+  if (!store) return;
+  try {
+    if (!tickets.length && store.removeItem) {
+      store.removeItem(MY_FEEDBACK_TICKETS_STORAGE_KEY);
+    } else {
+      store.setItem(MY_FEEDBACK_TICKETS_STORAGE_KEY, JSON.stringify(tickets));
+    }
+  } catch {
+    // Keep the updated in-memory history if storage is restricted or full.
+  }
+}
+
 export function saveMyFeedbackTicket(
   record: {
     ticketId: string;
@@ -861,14 +878,19 @@ export function saveMyFeedbackTicket(
     .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
     .slice(0, MAX_MY_FEEDBACK_TICKETS);
 
-  if (store) {
-    try {
-      store.setItem(MY_FEEDBACK_TICKETS_STORAGE_KEY, JSON.stringify(merged));
-    } catch {
-      // ignore quota / privacy errors
-    }
-  }
+  persistMyFeedbackTickets(merged, store);
   return merged;
+}
+
+export function dismissMyFeedbackTickets(
+  ticketIds: readonly string[],
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null = getDefaultLocalStorage(),
+): MyFeedbackTicketRecord[] {
+  const dismissed = new Set(ticketIds.map((id) => normalizeFeedbackTicketId(id)?.toUpperCase()));
+  const existing = loadMyFeedbackTickets(storage);
+  const remaining = existing.filter((ticket) => !dismissed.has(ticket.ticketId.toUpperCase()));
+  if (remaining.length !== existing.length) persistMyFeedbackTickets(remaining, storage);
+  return remaining;
 }
 
 export function resolveLocalizedBoardText(
@@ -1030,13 +1052,41 @@ export async function fetchFeedbackBoard(
   }
 }
 
+// Only a newer public board can age out a submission. The user's clock may be far ahead.
+function isExpiredPendingTicket(ticket: MyFeedbackTicketRecord, boardMs: number, ttlMs: number) {
+  if (!Number.isFinite(boardMs)) return false;
+  const submittedMs = Date.parse(ticket.submittedAt);
+  return !Number.isFinite(submittedMs) || boardMs - submittedMs > ttlMs;
+}
+
 export function getPendingMyTickets(
   myTickets: readonly MyFeedbackTicketRecord[],
   boardItems: readonly PublicFeedbackBoardItem[],
+  opts?: { boardUpdatedAt?: string; ttlMs?: number },
 ): MyFeedbackTicketRecord[] {
   if (!myTickets.length) return [];
   const published = new Set(boardItems.map((item) => item.ticketId.toUpperCase()));
-  return myTickets.filter((ticket) => !published.has(ticket.ticketId.toUpperCase()));
+  const boardMs = Date.parse(opts?.boardUpdatedAt ?? '');
+  const ttlMs = opts?.ttlMs ?? PENDING_MY_TICKET_TTL_MS;
+  return myTickets.filter(
+    (ticket) => !published.has(ticket.ticketId.toUpperCase()) && !isExpiredPendingTicket(ticket, boardMs, ttlMs),
+  );
+}
+
+export function pruneExpiredMyFeedbackTickets(
+  myTickets: readonly MyFeedbackTicketRecord[],
+  boardItems: readonly PublicFeedbackBoardItem[],
+  boardUpdatedAt: string,
+  storage: Pick<Storage, 'setItem'> | null = getDefaultLocalStorage(),
+  ttlMs = PENDING_MY_TICKET_TTL_MS,
+): MyFeedbackTicketRecord[] {
+  const published = new Set(boardItems.map((item) => item.ticketId.toUpperCase()));
+  const boardMs = Date.parse(boardUpdatedAt);
+  const remaining = myTickets.filter(
+    (ticket) => published.has(ticket.ticketId.toUpperCase()) || !isExpiredPendingTicket(ticket, boardMs, ttlMs),
+  );
+  if (remaining.length !== myTickets.length) persistMyFeedbackTickets(remaining, storage);
+  return remaining;
 }
 
 export function filterAndSortFeedbackBoard(

@@ -20,6 +20,7 @@ import {
   buildFallbackDiagnosticText,
   compressImageToDataUrl,
   createSanitizedBuildForFeedback,
+  dismissMyFeedbackTickets,
   fetchFeedbackBoard,
   filterAndSortFeedbackBoard,
   formatFeedbackErrorMessage,
@@ -29,6 +30,7 @@ import {
   MAX_FEEDBACK_DESCRIPTION_LEN,
   MAX_FEEDBACK_IMAGES,
   MIN_FEEDBACK_DESCRIPTION_LEN,
+  pruneExpiredMyFeedbackTickets,
   resolveLocalizedBoardText,
   saveMyFeedbackTicket,
   submitFeedbackToApi,
@@ -129,6 +131,7 @@ export interface FeedbackBoardViewProps {
   onSearchChange: (next: string) => void;
   onRefresh: () => void;
   onSwitchToSubmit: () => void;
+  onDismissPending?: (ticketIds: string[]) => void;
 }
 
 export function FeedbackBoardView({
@@ -144,10 +147,11 @@ export function FeedbackBoardView({
   onSearchChange,
   onRefresh,
   onSwitchToSubmit,
+  onDismissPending,
 }: FeedbackBoardViewProps) {
   const pendingMyTickets = useMemo(
-    () => getPendingMyTickets(myTickets, items),
-    [myTickets, items],
+    () => getPendingMyTickets(myTickets, items, { boardUpdatedAt: updatedAt }),
+    [myTickets, items, updatedAt],
   );
   const visibleEntries = useMemo(
     () => filterAndSortFeedbackBoard(items, myTickets, { filter, query: searchQuery, locale }),
@@ -185,9 +189,9 @@ export function FeedbackBoardView({
       {pendingMyTickets.length > 0 && (
         <div
           data-testid="feedback-pending-tickets-banner"
-          className="rounded-lg border border-sky-500/35 bg-sky-950/25 px-3 py-2.5 text-[11px] leading-relaxed text-sky-100"
+          className="flex items-start justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-950/25 px-3 py-2.5 text-[11px] leading-relaxed text-sky-100"
         >
-          <p className="break-words">
+          <p className="min-w-0 flex-1 break-words">
             {uiText(
               locale,
               `您的单号 ${pendingIdText} 已收到，审核归类后将同步显示于下方进展看板。`,
@@ -195,6 +199,17 @@ export function FeedbackBoardView({
               `您的單號 ${pendingIdText} 已收到，審核歸類後將同步顯示於下方進展看板。`,
             )}
           </p>
+          {onDismissPending && (
+            <button
+              type="button"
+              data-testid="feedback-dismiss-pending-btn"
+              aria-label={uiText(locale, '不再提示待审核单号', 'Dismiss pending ticket notice', '不再提示待審核單號')}
+              onClick={() => onDismissPending(pendingMyTickets.map((t) => t.ticketId))}
+              className="shrink-0 cursor-pointer rounded p-1 text-sky-200 hover:bg-sky-500/20 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       )}
 
@@ -481,6 +496,13 @@ export function FeedbackModal({
   const boardReqSeqRef = useRef(0);
   const boardAbortRef = useRef<AbortController | null>(null);
 
+  const boardLoaded = Boolean(boardUpdatedAt) && !boardLoadError;
+  const myTicketCount = useMemo(() => {
+    if (!boardLoaded) return myTickets.length;
+    // Count published and current pending tickets without writing to storage during render.
+    return pruneExpiredMyFeedbackTickets(myTickets, boardItems, boardUpdatedAt, null).length;
+  }, [boardLoaded, myTickets, boardItems, boardUpdatedAt]);
+
   const turnstileSiteKey = getTurnstileSiteKey();
 
   const refreshBoard = useCallback(async () => {
@@ -497,8 +519,12 @@ export function FeedbackModal({
     }
     setBoardLoading(false);
     if (result.ok) {
-      setBoardItems(result.payload.items);
-      setBoardUpdatedAt(result.payload.updatedAt);
+      const { items, updatedAt } = result.payload;
+      setBoardItems(items);
+      setBoardUpdatedAt(updatedAt);
+      if (updatedAt) {
+        setMyTickets((prev) => pruneExpiredMyFeedbackTickets(prev, items, updatedAt));
+      }
     } else {
       setBoardLoadError(true);
     }
@@ -832,12 +858,12 @@ export function FeedbackModal({
               <span className="truncate">
                 {uiText(locale, '修复进展', 'Fix Progress', '修復進展')}
               </span>
-              {myTickets.length > 0 && (
+              {myTicketCount > 0 && (
                 <span
                   data-testid="feedback-tab-my-count"
                   className="shrink-0 rounded-full border border-amber-400/50 bg-amber-500/20 px-1.5 py-0.2 font-mono text-[10px] text-amber-200"
                 >
-                  {myTickets.length}
+                  {myTicketCount}
                 </span>
               )}
             </button>
@@ -859,6 +885,11 @@ export function FeedbackModal({
               onFilterChange={setBoardFilter}
               onSearchChange={setBoardQuery}
               onRefresh={() => void refreshBoard()}
+              onDismissPending={
+                boardLoaded && !boardLoading
+                  ? (ids) => setMyTickets(dismissMyFeedbackTickets(ids))
+                  : undefined
+              }
               onSwitchToSubmit={() => {
                 setTicketId(null);
                 setActiveTab('submit');
