@@ -532,6 +532,50 @@ export function pairSkillGroupsForCompare(current: Build, effectiveReference: Bu
   ];
 }
 
+type ActiveSelectionEntry = { instanceId: string; defId: string; supportInstanceId?: string };
+
+function enumerateSelectionEntries(build: Build, group: SkillGroup): {
+  entries: ActiveSelectionEntry[];
+  primary?: ActiveSelectionEntry;
+  hasPlaceholders: boolean;
+} {
+  const res = resolveGroupActiveCandidates(build, group);
+  const entries: ActiveSelectionEntry[] = res.effectiveActiveCandidates.map(c => ({
+    instanceId: c.inst.instanceId,
+    defId: c.def.id,
+    supportInstanceId: c.supportInstanceId,
+  }));
+  let hasPlaceholders = false;
+  for (let i = 0; i < group.gems.length; i++) {
+    const inst = group.gems[i]!;
+    if (!inst.enabled) continue;
+    const represented = res.effectiveActiveCandidates.some(
+      c => c.inst.instanceId === inst.instanceId || c.supportInstanceId === inst.instanceId,
+    );
+    if (represented) continue;
+    const def = getGemById(build.game, inst.gemId, build.tree.treeVersion) ??
+      findGemByName(build.game, inst.nameSpec ?? inst.gemId);
+    const looksLikeSupport = /(?:^poe[12]_sup_|support$)/i.test(inst.gemId) || /\bsupport\b/i.test(inst.nameSpec ?? '');
+    if (!def && !looksLikeSupport) {
+      hasPlaceholders = true;
+      const precedingIds = new Set(group.gems.slice(0, i).map(g => g.instanceId));
+      let insertAt = 0;
+      for (let j = 0; j < entries.length; j++) {
+        const entry = entries[j]!;
+        const ownerId = entry.supportInstanceId ?? entry.instanceId;
+        if (precedingIds.has(ownerId) && (build.game === 'poe1' || !entry.supportInstanceId)) {
+          insertAt = j + 1;
+        }
+      }
+      entries.splice(insertAt, 0, { instanceId: inst.instanceId, defId: inst.gemId.trim().toLowerCase() });
+    }
+  }
+  const primary = !hasPlaceholders && res.primary
+    ? { instanceId: res.primary.inst.instanceId, defId: res.primary.def.id, supportInstanceId: res.primary.supportInstanceId }
+    : undefined;
+  return { entries, primary, hasPlaceholders };
+}
+
 function prepareSkillCopy(current: Build, effectiveReference: Build, group: SkillGroup, locale: Locale) {
   if (current.game !== effectiveReference.game) return wrongGame(locale);
   const resolved = group.gems.map(gem => resolveGem(effectiveReference, gem, locale));
@@ -548,30 +592,30 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
       '此技能組僅限武器組 III，目前流派尚未解鎖武器組 III。'));
   }
   let mainActiveSkillIndex = group.mainActiveSkillIndex;
-  if (mainActiveSkillIndex != null && kept.length !== resolved.length) {
-    const before = resolveGroupActiveCandidates(effectiveReference, group);
-    const probe: SkillGroup = { ...group, gems: kept.map(g => g.gem), mainActiveSkillIndex: 1 };
-    const after = resolveGroupActiveCandidates(effectiveReference, probe).effectiveActiveCandidates;
-    const unrepresentedEnabledSurvivor = kept.some(g =>
-      g.active && g.gem.enabled &&
-      !getGemById(effectiveReference.game, g.gem.gemId, effectiveReference.tree.treeVersion) &&
-      !after.some(c => c.inst.instanceId === g.gem.instanceId || c.supportInstanceId === g.gem.instanceId));
-    const target = !unrepresentedEnabledSurvivor ? before.primary : undefined;
-    if (!after.length || unrepresentedEnabledSurvivor) {
-      const preceding = active.slice(0, Math.max(0, mainActiveSkillIndex)).filter(g => !g.gem.fromItem).length;
-      mainActiveSkillIndex = active.length ? Math.max(1, preceding) : undefined;
-    } else if (target) {
-      const sameCandidate = (a: typeof target, b: typeof target) =>
-        a.inst.instanceId === b.inst.instanceId && a.def.id === b.def.id && a.supportInstanceId === b.supportInstanceId;
-      const exact = after.findIndex(c => sameCandidate(c, target));
+  // Removing only disabled item-granted gems cannot alter the eligible active candidate list.
+  const removedEnabledGrant = resolved.some(g => g.gem.fromItem && g.gem.enabled);
+  if (mainActiveSkillIndex != null && removedEnabledGrant) {
+    const before = enumerateSelectionEntries(effectiveReference, group);
+    const after = enumerateSelectionEntries(effectiveReference, {
+      ...group, gems: kept.map(g => g.gem), mainActiveSkillIndex: 1,
+    }).entries;
+    if (!after.length) {
+      const enabledActive = active.filter(g => g.gem.enabled);
+      const preceding = enabledActive.slice(0, Math.max(0, mainActiveSkillIndex)).filter(g => !g.gem.fromItem).length;
+      mainActiveSkillIndex = enabledActive.some(g => !g.gem.fromItem) ? Math.max(1, preceding) : 1;
+    } else if (before.entries.length) {
+      const sameEntry = (a: ActiveSelectionEntry, b: ActiveSelectionEntry) =>
+        a.instanceId === b.instanceId && a.defId === b.defId && a.supportInstanceId === b.supportInstanceId;
+      const clampedIdx = Math.max(0, Math.min(before.entries.length - 1, mainActiveSkillIndex - 1));
+      const target = before.primary ?? before.entries[clampedIdx]!;
+      const exact = after.findIndex(c => sameEntry(c, target));
       if (exact >= 0) {
         mainActiveSkillIndex = exact + 1;
       } else {
-        const beforeIdx = before.effectiveActiveCandidates.findIndex(c => sameCandidate(c, target));
+        const beforeIdx = before.entries.findIndex(c => sameEntry(c, target));
         let survivor = -1;
-        for (let idx = beforeIdx - 1; idx >= 0; idx--) {
-          const prev = before.effectiveActiveCandidates[idx]!;
-          const found = after.findIndex(c => sameCandidate(c, prev));
+        for (let idx = (beforeIdx >= 0 ? beforeIdx : clampedIdx) - 1; idx >= 0; idx--) {
+          const found = after.findIndex(c => sameEntry(c, before.entries[idx]!));
           if (found >= 0) { survivor = found; break; }
         }
         mainActiveSkillIndex = survivor >= 0 ? survivor + 1 : 1;

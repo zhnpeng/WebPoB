@@ -540,6 +540,35 @@ describe('weighted skill comparison', () => {
       expect(copied.gems.map(gem => gem.gemId)).toEqual([support, 'poe2_spark', 'poe2_fireball']);
       expect(copied.gems[1]).toMatchObject({ noReservation: true, spiritReservationOverride: 15 });
     }
+
+    // Before full catalog registration (`poe2_fireball` still unresolved in bundled gems),
+    // removing a disabled item grant must preserve `mainActiveSkillIndex` verbatim (including for later Fireball).
+    for (const [rows, pick, expectedIndex] of [
+      [['poe2_comet', 'poe2_spark', 'poe2_fireball'], 2, 2],
+      [['poe2_comet', 'poe2_fireball'], 2, 2],
+      [['poe2_comet', 'poe2_spark', 'poe2_fireball'], 3, 3],
+    ] as const) {
+      const cold = group('cold-disabled', 'poe2_triggeredtoxicpustuleonpoisonplayer', ...rows);
+      cold.mainActiveSkillIndex = pick;
+      cold.gems[0]!.fromItem = true;
+      cold.gems[0]!.enabled = false;
+      cold.gems[0]!.nameSpec = 'Poison Pustule';
+      cold.gems[0]!.skillIdAttr = 'TriggeredToxicPustuleOnPoisonPlayer';
+      const coldCopy = copyReferenceSkillGroupToBuild(a, b, cold);
+      if (!coldCopy.ok) throw Error(coldCopy.reason);
+      expect(coldCopy.nextBuild.skills.at(-1)?.mainActiveSkillIndex).toBe(expectedIndex);
+    }
+    // Enabled Poison Pustule + bundled Comet/Spark + unresolved Fireball remaps index 3 (Spark) -> 2 and index 4 (Fireball) -> 3
+    for (const [pick, expectedIndex] of [[3, 2], [4, 3]] as const) {
+      const coldEnabled = group('cold-enabled', 'poe2_triggeredtoxicpustuleonpoisonplayer', 'poe2_comet', 'poe2_spark', 'poe2_fireball');
+      coldEnabled.mainActiveSkillIndex = pick;
+      coldEnabled.gems[0]!.fromItem = true;
+      coldEnabled.gems[0]!.nameSpec = 'Poison Pustule';
+      coldEnabled.gems[0]!.skillIdAttr = 'TriggeredToxicPustuleOnPoisonPlayer';
+      const coldCopy = copyReferenceSkillGroupToBuild(a, b, coldEnabled);
+      if (!coldCopy.ok) throw Error(coldCopy.reason);
+      expect(coldCopy.nextBuild.skills.at(-1)?.mainActiveSkillIndex).toBe(expectedIndex);
+    }
   });
 
   it('preserves the resolved primary active candidate when removing disabled or PoE 2 buff fromItem gems', () => {
