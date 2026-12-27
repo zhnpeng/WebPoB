@@ -6136,6 +6136,197 @@ Implicits: 2
   });
 }
 
+async function verifyHeroicTragedyJourney(cdp, viewport, issues) {
+  const htXml = [
+    '<PathOfBuilding2>',
+    '  <Build level="90" className="Witch" ascendClassName="Blood Mage" ascendancyName="Blood Mage" buildName="PoE 2 Heroic Tragedy Conquered Notables E2E" activeWeaponSet="1"/>',
+    '  <Tree activeSpec="1">',
+    '    <Spec title="Heroic Tragedy 38615" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="2" ascendancyInternalId="Witch2" nodes="54447,59822,4739,22419,18407,47555,53697,3041,59795,10156,6744,49357,32194,28002,49938,30494,11741,39131,55596,45569,2672,28267,38615,47931,33722,55450,50118,21784,9324,30334,56214,43939,53329,64724,11525,53030,41701,11027,59433,21568,41105,38835,4091,54288,35966,11248,35831,27068,25503,45632,904,28578,27388,4140,4725,49593,34493,17229,54964,23078,49694,28580,7527,45880,15801,57089,53893,51807,55635,52440,16820">',
+    '      <Sockets/>',
+    '    </Spec>',
+    '  </Tree>',
+    '  <Items activeItemSet="1"><ItemSet id="1"/></Items>',
+    '  <Skills/><Config/><Notes/>',
+    '</PathOfBuilding2>',
+  ].join('\n');
+  const htCode = deflateSync(htXml).toString('base64url');
+  const byId = id => visible(`[data-testid="${id}"]`);
+  const ready = `(() => {
+    const s = window.__WEBPOB_STATE__?.();
+    return s?.locale === 'zh-CN' && s.calcReady === true && !s.dataLoading &&
+      s.build.game === 'poe2' && s.build.classId === 'Witch' && s.build.ascendancyId === 'Blood Mage' &&
+      s.build.allocatedNodeIds.includes(38615) && s.build.allocatedNodeIds.includes(16820) &&
+      window.__WEBPOB_TREE_METRICS__?.getVisibleNodeInfo(16820)?.zh === '勇者之心';
+  })()`;
+  const annotated = `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) >= 18`;
+  const checkWidth = async (step, locator = 'document.documentElement') => {
+    const widths = await cdp.evaluate(`[document.documentElement, ${locator}].map(el => [el.scrollWidth, el.clientWidth])`);
+    if (widths.some(([scroll, client]) => scroll > client)) {
+      throw new Error(`${step} horizontal overflow (scroll/client): ${JSON.stringify(widths)}`);
+    }
+  };
+  // The public snapshot currently flattens selected stats. SidebarStats renders
+  // the worker's defence.int directly, including in the mobile stats drawer.
+  const readInt = async step => {
+    if (viewport.mobile) await cdpClick(cdp, viewport, byId('mobile-stats'), 'Open build stats');
+    const value = await waitForBrowser(cdp, `(() => {
+      const state = window.__WEBPOB_STATE__();
+      const label = Array.from(document.querySelectorAll('aside.pob-sidebar div'))
+        .find(el => el.getClientRects().length && el.textContent === '智慧');
+      const int = state.calc.defence?.int ?? Number(label?.nextElementSibling?.textContent);
+      return state.calcReady && Number.isInteger(int) && int;
+    })()`, step + ' worker Intelligence');
+    if (viewport.mobile) await cdpClick(cdp, viewport, byId('mobile-stats-close'), 'Close build stats');
+    return value;
+  };
+
+  await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+  await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN&case=empty-socket#pob=${htCode}` });
+  await waitForBrowser(cdp, ready, 'PoE 2 1_0 Blood Mage with allocated socket and notable');
+  if (!await cdp.evaluate(`window.__WEBPOB_STATE__().build.itemCount === 0 &&
+    !window.__WEBPOB_STATE__().build.socketedJewels[38615] &&
+    (window.__WEBPOB_TREE_METRICS__.timelessAnnotatedCount ?? 0) === 0`)) {
+    throw new Error('Expected an empty socket and no Timeless annotations before crafting');
+  }
+  const baselineInt = await readInt('Clean build');
+  const expectedInt = baselineInt + 15;
+
+  await openTreeToolButton(cdp, viewport, 'open-poe2-jewel-workshop-btn', 'Open PoE 2 Jewel Workshop');
+  const workshop = byId('poe2-jewel-workshop-modal');
+  const select = async (selector, value) => {
+    const locator = visible(`[data-testid="poe2-jewel-workshop-modal"] ${selector}`);
+    await waitForBrowser(cdp, `Boolean(${locator})`, 'Workshop selector for ' + value);
+    await cdp.evaluate(`(() => {
+      const el = ${locator};
+      el.value = ${JSON.stringify(value)};
+      if (!el.value) throw new Error('Missing workshop option: ' + ${JSON.stringify(value)});
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+  };
+  await select('[data-testid="poe2-workshop-socket"]', '38615');
+  await select('[data-testid="poe2-workshop-kind"]', 'Heroic Tragedy');
+  await select('select:has(option[value="Medved"])', 'Medved');
+  await fillControl(cdp, `(${workshop}).querySelector('input[type="number"]')`, '100');
+  const equip = byId('poe2-workshop-equip');
+  await waitForBrowser(cdp, `(${equip})?.disabled === false`, 'Heroic Tragedy worker preview');
+  await checkWidth('Workshop', workshop);
+  await cdpClick(cdp, viewport, equip, 'Craft and equip Heroic Tragedy');
+  await waitForBrowser(cdp, `!(${workshop}) && ${ready} && ${annotated} &&
+    window.__WEBPOB_STATE__().build.socketedJewels[38615]?.startsWith('poe2-workshop-')`,
+    'Workshop jewel active in socket 38615');
+  await checkWidth('Equipped tree');
+  if (await readInt('Before Apply') !== baselineInt) throw new Error('Pending Heroic Tragedy changed Intelligence before Apply');
+
+  const detail = byId(viewport.mobile ? 'mobile-node-detail-card' : 'tree-node-tooltip');
+  const pending = '[data-testid="timeless-conquered-pending-badge"]';
+  const dismissDetail = async () => {
+    if (viewport.mobile) {
+      if (await cdp.evaluate(`Boolean(${detail})`)) {
+        await cdpClick(cdp, viewport, `(${detail}).querySelector('[aria-label="关闭节点详情"]')`, 'Dismiss node card');
+      }
+    } else {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+    }
+    await waitForBrowser(cdp, `!(${detail})`, 'Previous node details dismissed');
+  };
+  const inspectNotable = async () => {
+    await dismissDetail();
+    await cdp.evaluate('window.__WEBPOB_TREE_METRICS__.centerOnNode(16820)');
+    const pos = await waitForBrowser(cdp, `(() => {
+      const p = window.__WEBPOB_TREE_METRICS__.getNodeClientPos(16820);
+      return p && document.elementFromPoint(p.x, p.y) instanceof HTMLCanvasElement && p;
+    })()`, 'Notable 16820 on canvas');
+    if (viewport.mobile) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...pos, id: 4 }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pos });
+    }
+    await waitForBrowser(cdp, `(${detail})?.innerText.includes('勇者之心')`, 'Node 16820 details');
+    return pos;
+  };
+  const pos = await inspectNotable();
+  await waitForBrowser(cdp, `(${detail}).querySelector('${pending}')?.getClientRects().length`, 'Visible pending badge on 16820');
+  await checkWidth('Pending notable', detail);
+  if (viewport.mobile) {
+    await cdpClick(cdp, viewport, `(${detail}).querySelector('[data-testid="open-conquered-notable-picker-btn"]')`, 'Open picker from node card');
+  } else {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await cdp.send('Input.dispatchMouseEvent', { type, ...pos, button: 'right', clickCount: 1 });
+    }
+  }
+  const modal = byId('poe2-conquered-notable-modal');
+  const nodeSelect = byId('poe2-conquered-node-select');
+  await waitForBrowser(cdp, `(${modal}) && (${nodeSelect})?.value === '16820'`, 'Conquered picker targeting 16820');
+  await fillControl(cdp, byId('poe2-conquered-search-input'), '炽炎之地');
+  const option = byId('poe2-conquered-option');
+  await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="poe2-conquered-option"]').length === 1 &&
+    (${option})?.innerText.includes('炽炎之地')`, 'Filter to Scorched Earth');
+  await cdpClick(cdp, viewport, option, 'Select Scorched Earth');
+  await cdpClick(cdp, viewport, byId('poe2-conquered-apply-btn'), 'Apply Scorched Earth');
+  await waitForBrowser(cdp, `(${nodeSelect}).selectedOptions[0].textContent.includes('炽炎之地')`, 'Scorched Earth assigned');
+  await checkWidth('Conquered picker', modal);
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+  await waitForBrowser(cdp, `!document.querySelector('[data-testid="poe2-conquered-notable-modal"]') && ${ready}`, 'Picker closed and recalculated');
+
+  const verifyReplacement = async step => {
+    const int = await readInt(step);
+    if (int !== expectedInt) throw new Error(`${step} Intelligence: expected ${baselineInt} + 15, got ${int}`);
+    await inspectNotable();
+    const result = await cdp.evaluate(`(() => {
+      const card = ${detail};
+      const section = card.querySelector('[data-testid="${viewport.mobile ? 'mobile-' : ''}timeless-tooltip-section"]');
+      const stats = section?.firstElementChild?.innerText ?? '';
+      const original = [...(section?.querySelectorAll('.line-through') ?? [])]
+        .filter(el => getComputedStyle(el).textDecorationLine.includes('line-through')).map(el => el.innerText);
+      return { text: card.innerText, stats, original, pending: Boolean(document.querySelector('${pending}')) };
+    })()`);
+    if (result.pending || !result.text.includes('炽炎之地') || !result.stats.includes('40%') ||
+        !result.stats.includes('+15') || /30%|15%/.test(result.stats) ||
+        !['30%', '15%'].every(value => result.original.some(line => line.includes(value)))) {
+      throw new Error(`${step} incorrect replacement on 16820: ${JSON.stringify(result)}`);
+    }
+    await checkWidth(step, detail);
+    await dismissDetail();
+    return int;
+  };
+  const appliedInt = await verifyReplacement('After Apply');
+
+  // Move off the target first so a no-op search jump cannot pass.
+  await cdp.evaluate('window.__WEBPOB_TREE_METRICS__.centerOnNode(38615)');
+  const search = byId(viewport.mobile ? 'mobile-tree-search-input' : 'tree-search-input');
+  const next = byId('tree-search-next-btn');
+  await fillControl(cdp, search, '炽炎之地');
+  const matchCount = await waitForBrowser(cdp, `(${search}).parentElement.innerText.trim()`, 'Tree search count for 炽炎之地');
+  if (matchCount !== '1') {
+    issues.push(`Expected one tree search match for 炽炎之地 (16820), got ${matchCount}`);
+  } else {
+    await cdpClick(cdp, viewport, next, 'Jump to 炽炎之地');
+    await waitForBrowser(cdp, `(() => {
+      const p = window.__WEBPOB_TREE_METRICS__.getNodeClientPos(16820);
+      const rect = document.querySelector('main canvas').getBoundingClientRect();
+      return Math.abs(p.x - rect.left - rect.width / 2) < 1 && Math.abs(p.y - rect.top - rect.height / 2) < 1;
+    })()`, 'Search centered on 16820');
+  }
+  await fillControl(cdp, search, '');
+  await waitForBrowser(cdp, `(${search}).value === '' && !(${next})`, 'Tree search cleared');
+
+  await cdpClick(cdp, viewport, navButton('导入 / 导出'), 'Export workshop build');
+  const exportedCode = await waitForBrowser(cdp, `document.querySelector('main textarea[readonly]')?.value.trim()`, 'Live PoB share code');
+  const xml = inflateSync(Buffer.from(exportedCode, 'base64url')).toString('utf8');
+  if (!xml.includes('Remembrancing 100 songworthy deeds by the line of Medved') || !xml.includes('Heroic Tragedy')) {
+    throw new Error('Exported PoB missing Heroic Tragedy with Medved seed 100');
+  }
+  // Unload before clearing saved drafts. A hash-only navigation can reuse the edited build.
+  await cdp.send('Page.navigate', { url: 'about:blank' });
+  await waitForBrowser(cdp, `location.href === 'about:blank'`, 'Edited build unloaded');
+  await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage,indexeddb' });
+  await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${exportedCode}` });
+  await waitForBrowser(cdp, `${ready} && ${annotated} && window.__WEBPOB_STATE__().build.socketedJewels[38615]`, 'Reimported Heroic Tragedy');
+  const reloadedInt = await verifyReplacement('After PoB reload');
+  return { socket: 38615, notable: 16820, applied: '炽炎之地', baselineInt, appliedInt, reloadedInt, matchCount };
+}
+
 async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFilter = 'all') {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const gamesToTest = gameFilter === 'all' ? ['poe1', 'poe2'] : [gameFilter];
@@ -6688,70 +6879,8 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
         await waitForBrowser(cdp, `(window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) > 0`, 'PoE 2 active Weapon Set 1 restores Timeless annotations', 10_000);
         evidence.poe2TimelessWeaponSet = { poe2SocketId, poe2TargetNodeId, set2Cleared: true, set1Restored: true };
 
-        // Part C2 (Issue #66): PoE 2 1_0 Heroic Tragedy conquered notables indicator + interactive Conquered Notable picker
-        {
-          const htXml = [
-            '<PathOfBuilding2>',
-            '  <Build level="90" className="Witch" ascendClassName="Blood Mage" ascendancyName="Blood Mage" buildName="PoE 2 Heroic Tragedy Conquered Notables E2E" activeWeaponSet="1"/>',
-            '  <Tree activeSpec="1">',
-            '    <Spec title="Heroic Tragedy 38615" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="2" ascendancyInternalId="Witch2" nodes="54447,59822,4739,22419,18407,47555,53697,3041,59795,10156,6744,49357,32194,28002,49938,30494,11741,39131,55596,45569,2672,28267,38615,47931,33722,55450,50118,21784,9324,30334,56214,43939,53329,64724,11525,53030,41701,11027,59433,21568,41105,38835,4091,54288,35966,11248,35831,27068,25503,45632,904,28578,27388,4140,4725,49593,34493,17229,54964,23078,49694,28580,7527,45880,15801,57089,53893,51807,55635,52440,16820">',
-            '      <Sockets><Socket nodeId="38615" itemId="18"/></Sockets>',
-            '    </Spec>',
-            '  </Tree>',
-            '  <Items activeItemSet="1">',
-            '    <Item id="18">',
-            'Rarity: UNIQUE',
-            'Heroic Tragedy',
-            'Timeless Jewel',
-            'Radius: Very Large',
-            'Implicits: 0',
-            'Limited to: 1 Historic',
-            'Remembrancing 100 songworthy deeds by the line of Medved',
-            'Passives in radius are Conquered by the Kalguur',
-            '    </Item>',
-            '    <ItemSet id="1"/>',
-            '  </Items>',
-            '  <Skills/><Config/><Notes/>',
-            '</PathOfBuilding2>',
-          ].join('\n');
-          const htCode = deflateSync(htXml).toString('base64url');
-          await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-          await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${htCode}` });
-          await waitForBrowser(
-            cdp,
-            `document.documentElement?.lang === 'zh-CN' && window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__?.().dataLoading && (window.__WEBPOB_TREE_METRICS__?.timelessAnnotatedCount ?? 0) >= 18`,
-            'PoE 2 Heroic Tragedy 1_0 conquered notables ready',
-            20_000,
-          );
-          await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.centerOnNode?.(16820)`);
-          await sleep(250);
-          const htPos = await cdp.evaluate(`window.__WEBPOB_TREE_METRICS__?.getNodeClientPos?.(16820)`);
-          if (!htPos) {
-            issues.push('Could not resolve client coordinates for Heroic Tragedy conquered notable 16820');
-          } else {
-            if (!viewport.mobile) {
-              await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: htPos.x, y: htPos.y });
-              await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conquered-pending-badge"]'))`, 'Desktop conquered pending badge on notable 16820', 10_000);
-            } else {
-              await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(htPos.x), y: Math.round(htPos.y), id: 4 }] });
-              await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-              await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conquered-pending-badge"]'))`, 'Mobile conquered pending badge on notable 16820', 10_000);
-            }
-            await cdpClick(cdp, viewport, visible('[data-testid="open-conquered-notable-picker-btn"]'), 'Open PoE 2 conquered notable picker');
-            await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-conquered-notable-modal"]'))`, 'PoE 2 conquered notable modal open', 10_000);
-            await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="poe2-conquered-option"]')).find(b => /炽炎之地/.test(b.textContent || ''))`, 'Select Scorched Earth (炽炎之地)');
-            await cdpClick(cdp, viewport, visible('[data-testid="poe2-conquered-apply-btn"]'), 'Apply Scorched Earth override');
-            await waitForBrowser(
-              cdp,
-              `(() => { const sel = document.querySelector('[data-testid="poe2-conquered-node-select"]'); return Boolean(sel && /炽炎之地/.test(sel.selectedOptions?.[0]?.textContent || '') && document.documentElement.scrollWidth <= document.documentElement.clientWidth); })()`,
-              'Scorched Earth applied cleanly in conquered notable modal',
-              10_000,
-            );
-            await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
-            await sleep(200);
-          }
-          evidence.poe2HeroicTragedyConquered = { socket: 38615, notable: 16820, applied: '炽炎之地' };
-        }
+        // Part C2 (Issue #66): create a Timeless Jewel from scratch and round-trip a conquered notable.
+        evidence.poe2HeroicTragedyConquered = await verifyHeroicTragedyJourney(cdp, viewport, issues);
 
         // Part D (R4): Desktop overflowing tooltip must be interactively wheel-scrollable to reveal bottom lines
         if (!viewport.mobile) {
@@ -9494,7 +9623,9 @@ export function parseE2eCliOptions(
       }
       if (!value) throw new Error(name === '--only' ? '--only requires a functional check ID' : `Missing value for ${name}`);
       if (name === '--only') {
-        only = [...new Set(value.split(',').map(id => id.trim()))];
+        // Keep the original combined check ID for scheduling and existing callers.
+        only = [...new Set(value.split(',').map(id => id.trim())
+          .map(id => id === 'fn-timeless-jewel-tooltips' ? 'fn-rare-trade-and-timeless-tooltip' : id))];
         if (only.includes('')) throw new Error('--only requires non-empty check IDs');
       } else if (name === '--concurrency') concurrencyValue = value;
       else jsonOutPath = value;
