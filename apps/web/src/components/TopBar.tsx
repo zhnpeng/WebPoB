@@ -6,6 +6,7 @@ import type { Locale } from '@webpob/core';
 import { getAvailableBloodlinesForTree, getClassesForGame, getTreeForGame } from '@webpob/data';
 import { localizeText, t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { EXPERIMENT_REGISTRY, experimentIds } from '../utils/experiments';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import {
   hasUnseenCurrentVersion,
@@ -400,7 +401,10 @@ export function TopBar({ onOpenCommandPalette, onOpenLabs }: TopBarProps = {}) {
     }
   };
 
-  const betaBadge = Object.values(experiments).some(Boolean) ? (
+  const hasActiveBeta = experimentIds.some(
+    (id) => !EXPERIMENT_REGISTRY[id].graduated && Boolean(experiments[id]),
+  );
+  const betaBadge = hasActiveBeta ? (
     <button data-testid="active-experiments-badge" type="button" onClick={onOpenLabs}
       title={uiText(locale, '实验功能', 'Experimental Labs', '實驗功能')}
       className="shrink-0 rounded border border-amber-500/50 bg-amber-500/15 px-1 sm:px-1.5 py-0.5 text-[9px] sm:text-[10px] leading-tight font-semibold text-amber-200">{uiText(locale, '实验', 'Beta', '實驗')}</button>

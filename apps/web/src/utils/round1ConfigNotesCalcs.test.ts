@@ -2,7 +2,6 @@ import { createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { t } from '@webpob/i18n';
 import { LabsModal } from '../components/LabsModal';
 import { createEmptyBuild, hydrateCompactTree, registerTreeData } from '@webpob/data';
 import { calculateBuild, runCalcSetup } from '@webpob/calc';
@@ -36,10 +35,14 @@ describe('Localized configuration and notes', () => {
       .toBe({ en: 'Unknown Class', 'zh-CN': '未知职业', 'zh-TW': '未知職業' }[locale]);
   });
 
-  it.each(['en', 'zh-CN', 'zh-TW'] as const)('uses the shared experimental badge in %s', locale => {
-    state.store = { locale, experiments: {} };
+  it.each([
+    ['en', 'Graduated · Default On'],
+    ['zh-CN', '已转正 · 默认开启'],
+    ['zh-TW', '已轉正 · 預設開啟'],
+  ] as const)('shows the graduated tree comparison badge in %s', (locale, badge) => {
+    state.store = { locale, experiments: { 'tree-compare': true } };
     const html = renderToStaticMarkup(createElement(LabsModal, { onClose: vi.fn() }));
-    expect(html).toContain('>' + t(locale, 'craft.experimentalTag') + '</span>');
+    expect(html).toContain('>' + badge + '</span>');
   });
 
   it('explains and indexes Exposure with and without Mastermind of Discord', () => {

@@ -1317,9 +1317,9 @@ async function verifyBuildInViewport(port, entry, viewport) {
 
     // 0b. Deep functional & numeric integrity assertions against live app state
     const appState = loadedSnapshot.state;
-    if (appState?.experiments?.['tree-compare'] !== false) issues.push('Default tree-compare experiment must be OFF');
-    if (await cdp.evaluate("document.querySelectorAll('[data-testid=tree-spec-manage-btn]').length") !== 0)
-      issues.push('Experimental tree manager leaked into default UI');
+    if (appState?.experiments?.['tree-compare'] !== true) issues.push('Tree comparison must be enabled by default');
+    if (await cdp.evaluate("document.querySelectorAll('[data-testid=active-experiments-badge]').length") !== 0)
+      issues.push('Graduated tree comparison triggered the Beta badge');
     if (!appState || !appState.build || !appState.calc) {
       issues.push('Live app state getter window.__WEBPOB_STATE__ returned null');
     } else {
@@ -1875,8 +1875,10 @@ async function functionalViewport(port, viewport, verify) {
       if (p.entry?.level === 'error') consoleErrors.push(p.entry.text || 'browser log error');
     });
     evidence = await verify(cdp, issues);
-    const flags = await cdp.evaluate("window.__WEBPOB_STATE__?.().experiments");
-    if (flags?.['tree-compare'] !== false) issues.push('Functional check did not finish with experiments OFF');
+    const appState = await cdp.evaluate("({ experiments: window.__WEBPOB_STATE__?.().experiments })");
+    if (appState?.experiments?.['tree-compare'] !== true) issues.push('Functional check did not restore default tree comparison');
+    if (await cdp.evaluate("document.querySelectorAll('[data-testid=active-experiments-badge]').length") !== 0)
+      issues.push('Unexpected Beta badge after functional check');
   } catch (error) {
     issues.push(error instanceof Error ? error.message : String(error));
   } finally {
@@ -3124,27 +3126,31 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
     await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
     cdp.on('Network.requestWillBeSent', event => requested.push(event.request.url));
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    const ready = () => waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'experiment app calculation');
+    const ready = () => waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'tree comparison calculation');
     const control = id => visible(`[data-testid="${id}"]`);
     const click = (id, label = id) => cdpClick(cdp, viewport, control(id), label);
     const press = async (key, code, windowsVirtualKeyCode) => {
       for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode });
     };
-    const assertOff = async () => {
-      await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().experiments?.['tree-compare'] === false && document.querySelectorAll('[data-testid="tree-spec-manage-btn"]').length === 0 && document.querySelectorAll('[data-testid="tree-spec-compare-drawer"]').length === 0 && document.querySelectorAll('[data-testid="active-experiments-badge"]').length === 0`, 'default-off tree UI');
-    };
+    const assertDefault = () => waitForBrowser(cdp, `
+      window.__WEBPOB_STATE__?.().experiments?.['tree-compare'] === true &&
+      Boolean(${control('tree-spec-manage-btn')}) &&
+      document.querySelectorAll('[data-testid="active-experiments-badge"]').length === 0
+    `, 'default tree manager without a Beta badge');
+    const featureRequests = () => requested.filter(url => /TreeSpec(?:ManagerModal|CompareDrawer)-[^/]+\.js/.test(url));
     await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
     await ready();
-    await assertOff();
-    const defaultRequests = [...requested];
-    if (defaultRequests.some(url => /TreeSpec(?:ManagerModal|CompareDrawer)-[^/]+\.js/.test(url)))
-      throw new Error('Default user downloaded experimental tree chunks');
+    await assertDefault();
+    if (featureRequests().length) throw new Error('Default tree downloaded comparison chunks eagerly');
     const entry = builds.find(build => build.id === 'poe2-stormweaver-spark');
-    if (!entry) throw new Error('Missing real PoE 2 experiment fixture');
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN&exp=tree-compare#pob=${entry.pobCode.trim()}` });
+    if (!entry) throw new Error('Missing real PoE 2 tree comparison fixture');
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${entry.pobCode.trim()}` });
+    await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === 'poe2' && !window.__WEBPOB_STATE__().build.id.startsWith('sample-')`, 'imported PoE 2 tree');
     await ready();
-    await waitForBrowser(cdp, `window.__WEBPOB_STATE__().build.game === 'poe2' && !window.__WEBPOB_STATE__().build.id.startsWith('sample-') && window.__WEBPOB_STATE__().experiments['tree-compare'] === true && Boolean(${control('active-experiments-badge')})`, 'URL experiment opt-in');
+    await assertDefault();
     const before = await cdp.evaluate(`({ count: window.__WEBPOB_STATE__().build.allocatedNodeCount, active: Number(document.querySelector('[data-testid="tree-spec-select"]').value), specs: document.querySelector('[data-testid="tree-spec-select"]').options.length })`);
+    const defaultFeatureRequests = featureRequests();
+    if (defaultFeatureRequests.length) throw new Error('Build import downloaded comparison chunks eagerly');
     await click('tree-spec-manage-btn');
     await waitForBrowser(cdp, `Boolean(${control('tree-spec-manager-modal')})`, 'lazy tree manager');
     await click('tree-spec-clone-btn');
@@ -3171,6 +3177,8 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
     await cdpUnallocateCanvasNode(cdp, viewport, 'document.querySelector("main canvas")', 'Deallocate one real notable');
     await waitForBrowser(cdp, `window.__WEBPOB_STATE__().build.allocatedNodeCount === ${before.count - 1}`, 'single-node deallocation');
     await ready();
+    if (featureRequests().some(url => url.includes('TreeSpecCompareDrawer-')))
+      throw new Error('Comparison drawer downloaded before choosing a baseline');
     await click('tree-spec-compare-select');
     // Close the platform popup, retaining focus so arrow keys change the native select.
     await press('Escape', 'Escape', 27);
@@ -3181,7 +3189,7 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
     const nativeSelection = await cdp.evaluate(`({ value: document.querySelector('[data-testid="tree-spec-compare-select"]').value, focus: document.activeElement?.outerHTML.slice(0, 500), options: Array.from(document.querySelector('[data-testid="tree-spec-compare-select"]').options).map(o => ({ value: o.value, selected: o.selected })) })`);
     if (nativeSelection.value !== String(before.active)) throw new Error('Native baseline selection mismatch: ' + JSON.stringify(nativeSelection));
     await waitForBrowser(cdp, `(() => { const drawer = document.querySelector('[data-testid="tree-spec-compare-drawer"]'); return drawer && drawer.querySelectorAll('section').length > 0 && drawer.innerText.includes('需洗点 1 点'); })()`, 'real changed stats and one respec point');
-    const comparison = await inspectFunctionalTab(cdp, 'experimental tree comparison ' + viewport.name, issues);
+    const comparison = await inspectFunctionalTab(cdp, 'tree comparison ' + viewport.name, issues);
     const drawerLayout = await cdp.evaluate(`(() => {
       const drawer = document.querySelector('[data-testid="tree-spec-compare-drawer"]').getBoundingClientRect();
       const bar = document.querySelector('[data-testid="tree-spec-bar"]').getBoundingClientRect();
@@ -3197,26 +3205,24 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
     if (!viewport.mobile && !drawerLayout.clearOfCamera) issues.push('Comparison drawer overlaps the desktop camera control cluster');
     if (!drawerLayout.aboveSpecBar) issues.push('Comparison drawer overlaps the bottom spec bar');
     for (const name of ['TreeSpecManagerModal', 'TreeSpecCompareDrawer'])
-      if (!requested.some(url => url.includes(name + '-'))) throw new Error('Enabled feature did not request lazy chunk ' + name);
-    await click('active-experiments-badge');
-    await waitForBrowser(cdp, `Boolean(${control('labs-modal')})`, 'Labs from active Beta badge');
-    await click('exp-toggle-tree-compare');
-    await assertOff();
-    await inspectFunctionalTab(cdp, 'disabled experiment Labs ' + viewport.name, issues);
-    // Turn it on through Labs to create a real persisted override before the escape hatch.
-    await click('exp-toggle-tree-compare');
-    const persistedOn = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_experiments_v1'))?.['tree-compare']`);
-    if (persistedOn !== true) throw new Error('Labs toggle did not persist opt-in');
+      if (!featureRequests().some(url => url.includes(name + '-'))) throw new Error('Missing lazy chunk ' + name);
+    // A saved opt-in must be cleared even though it matches the new default.
+    await cdp.evaluate(`localStorage.setItem('webpob_experiments_v1', '{"tree-compare":true}')`);
     await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN&exp=off` });
     await ready();
-    await assertOff();
+    await waitForBrowser(cdp, `
+      window.__WEBPOB_STATE__?.().experiments?.['tree-compare'] === false &&
+      document.querySelectorAll('[data-testid="tree-spec-manage-btn"]').length === 0 &&
+      document.querySelectorAll('[data-testid="tree-spec-compare-drawer"]').length === 0 &&
+      document.querySelectorAll('[data-testid="active-experiments-badge"]').length === 0
+    `, 'exp=off disables tree comparison');
     if (await cdp.evaluate(`localStorage.getItem('webpob_experiments_v1')`) !== null)
       throw new Error('exp=off failed to clear persisted flags');
     await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
     await ready();
-    await assertOff();
+    await assertDefault();
     await inspectFunctionalTab(cdp, 'escape-hatch default reload ' + viewport.name, issues);
-    return { defaultFeatureRequests: defaultRequests.filter(url => /TreeSpec(?:ManagerModal|CompareDrawer)-/.test(url)), leafId,
+    return { defaultFeatureRequests, leafId,
       beforeCount: before.count, afterCount: before.count - 1, changedStats: comparison.text.includes('需洗点 1 点'), escapeHatchClearedStorage: true };
   });
 }

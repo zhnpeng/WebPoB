@@ -60,7 +60,8 @@ export function TreeSpecManagerModal({
       previous?.focus();
     };
   }, [onClose]);
-  const text = (zh: string, en: string) => uiText(locale, zh, en);
+  const text = (zh: string, en: string, tw: string) => uiText(locale, zh, en, tw);
+  const nextTitle = text(`方案 ${specs.length + 1}`, `Spec ${specs.length + 1}`, `方案 ${specs.length + 1}`);
   const button =
     'rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800 disabled:opacity-30';
   const save = () => {
@@ -84,9 +85,9 @@ export function TreeSpecManagerModal({
       >
         <div className="flex items-center justify-between gap-2 mb-4">
           <h2 id="tree-spec-manager-title" className="font-semibold">
-            {text('管理天赋方案', 'Manage Tree Specs')}
+            {text('管理天赋方案', 'Manage Tree Specs', '管理天賦方案')}
           </h2>
-          <button className={button} onClick={onClose} aria-label={text('关闭', 'Close')}>
+          <button className={button} onClick={onClose} aria-label={text('关闭', 'Close', '關閉')}>
             ×
           </button>
         </div>
@@ -96,20 +97,20 @@ export function TreeSpecManagerModal({
             className={button}
             onClick={() => {
               beforeStructureChange();
-              addTreeSpec(text(`方案 ${specs.length + 1}`, `Spec ${specs.length + 1}`), true);
+              addTreeSpec(nextTitle, true);
             }}
           >
-            {text('复制当前方案', 'Clone Current')}
+            {text('复制当前方案', 'Clone Current', '複製目前方案')}
           </button>
           <button
             data-testid="tree-spec-new-blank-btn"
             className={button}
             onClick={() => {
               beforeStructureChange();
-              addTreeSpec(text(`方案 ${specs.length + 1}`, `Spec ${specs.length + 1}`), false);
+              addTreeSpec(nextTitle, false);
             }}
           >
-            {text('新建空白盘', 'New Blank Tree')}
+            {text('新建空白盘', 'New Blank Tree', '新建空白盤')}
           </button>
         </div>
         <div className="space-y-2">
@@ -127,14 +128,14 @@ export function TreeSpecManagerModal({
                     <input
                       autoFocus
                       data-testid="tree-spec-rename-input"
-                      aria-label={text('方案名称', 'Spec title')}
+                      aria-label={text('方案名称', 'Spec title', '方案名稱')}
                       maxLength={40}
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       className="pob-input min-w-0 w-full rounded px-2"
                     />
                     <button className={button} type="submit">
-                      {text('保存', 'Save')}
+                      {text('保存', 'Save', '儲存')}
                     </button>
                   </form>
                 ) : (
@@ -154,7 +155,7 @@ export function TreeSpecManagerModal({
                   disabled={active === index}
                   onClick={() => switchTreeSpec(index)}
                 >
-                  {text('切换', 'Switch')}
+                  {text('切换', 'Switch', '切換')}
                 </button>
                 <button
                   data-testid="tree-spec-rename-btn"
@@ -164,12 +165,12 @@ export function TreeSpecManagerModal({
                     setTitle(spec.title);
                   }}
                 >
-                  {text('重命名', 'Rename')}
+                  {text('重命名', 'Rename', '重新命名')}
                 </button>
                 <button
                   className={button}
                   disabled={index === 0}
-                  aria-label={text('上移', 'Move Up')}
+                  aria-label={text('上移', 'Move Up', '上移')}
                   onClick={() => {
                     beforeStructureChange();
                     setEditing(null);
@@ -181,7 +182,7 @@ export function TreeSpecManagerModal({
                 <button
                   className={button}
                   disabled={index === specs.length - 1}
-                  aria-label={text('下移', 'Move Down')}
+                  aria-label={text('下移', 'Move Down', '下移')}
                   onClick={() => {
                     beforeStructureChange();
                     setEditing(null);
@@ -199,7 +200,7 @@ export function TreeSpecManagerModal({
                     onClose();
                   }}
                 >
-                  {text('设为对比基准', 'Set Compare Baseline')}
+                  {text('设为对比基准', 'Set Compare Baseline', '設為對比基準')}
                 </button>
                 <button
                   data-testid="tree-spec-delete-btn"
@@ -211,7 +212,7 @@ export function TreeSpecManagerModal({
                     deleteTreeSpec(index);
                   }}
                 >
-                  {text('删除', 'Delete')}
+                  {text('删除', 'Delete', '刪除')}
                 </button>
               </div>
             </div>

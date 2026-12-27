@@ -7,7 +7,7 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
   const { locale, experiments, setExperimentEnabled, resetExperiments } = useWebPobStore();
   const dialog = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState<ExperimentId | null>(null);
-  const text = (zh: string, en: string, tw?: string) => uiText(locale, zh, en, tw);
+  const text = (zh: string, en: string, tw: string) => uiText(locale, zh, en, tw);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialog.current?.focus();
@@ -65,7 +65,7 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={onClose}
-            aria-label={text('关闭', 'Close')}
+            aria-label={text('关闭', 'Close', '關閉')}
             className="px-2 py-1"
           >
             ×
@@ -75,6 +75,7 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
           {text(
             '提前体验开发中的功能，可随时关闭。实验设置仅保存在此浏览器。',
             'Try features in development and turn them off at any time. Settings stay in this browser.',
+            '提前體驗開發中的功能，可隨時關閉。設定僅儲存在此瀏覽器。',
           )}
         </p>
         <div className="space-y-3">
@@ -87,7 +88,15 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
                     <h3 className="font-semibold text-sm break-words">
                       {definition.title[locale]}
                     </h3>
-                    <span className="inline-block text-[10px] text-amber-200 mt-1">{t(locale, 'craft.experimentalTag')}</span>
+                    {definition.graduated ? (
+                      <span className="inline-block text-[10px] text-emerald-300 mt-1">
+                        {text('已转正 · 默认开启', 'Graduated · Default On', '已轉正 · 預設開啟')}
+                      </span>
+                    ) : (
+                      <span className="inline-block text-[10px] text-amber-200 mt-1">
+                        {t(locale, 'craft.experimentalTag')}
+                      </span>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -101,7 +110,7 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
                     }}
                     className={`shrink-0 rounded-full px-3 py-1 text-xs border ${experiments[id] ? 'border-amber-500 bg-amber-500/20 text-amber-200' : 'border-zinc-600 text-zinc-400'}`}
                   >
-                    {experiments[id] ? text('开启', 'On') : text('关闭', 'Off')}
+                    {experiments[id] ? text('开启', 'On', '開啟') : text('关闭', 'Off', '關閉')}
                   </button>
                 </div>
                 <p className="text-xs text-zinc-400 mt-2 break-words">
@@ -122,8 +131,8 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
                   }}
                 >
                   {copied === id
-                    ? text('链接已复制', 'Link copied')
-                    : text('复制体验链接', 'Copy experiment link')}
+                    ? text('链接已复制', 'Link copied', '連結已複製')
+                    : text('复制体验链接', 'Copy experiment link', '複製體驗連結')}
                 </button>
               </section>
             );
@@ -138,7 +147,7 @@ export function LabsModal({ onClose }: { onClose: () => void }) {
             clearQuery();
           }}
         >
-          {text('重置全部实验功能', 'Reset all')}
+          {text('重置全部实验功能', 'Reset all', '重設全部實驗功能')}
         </button>
       </div>
     </div>

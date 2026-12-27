@@ -1,14 +1,16 @@
 import type { Locale } from '@webpob/core';
 
 type ExperimentDefinition = {
-  defaultEnabled: false;
+  defaultEnabled: boolean;
+  graduated?: boolean;
   title: Record<Locale, string>;
   description: Record<Locale, string>;
 };
 
 export const EXPERIMENT_REGISTRY = {
   'tree-compare': {
-    defaultEnabled: false,
+    defaultEnabled: true,
+    graduated: true,
     title: {
       en: 'Multi-Spec Passive Tree Comparison',
       'zh-CN': '多方案天赋树管理与属性对比',
@@ -93,13 +95,16 @@ export function resolveInitialExperiments(
   persisted: Partial<Experiments>,
 ): Experiments {
   const query = parseExperimentQuery(search);
+  if (query.mode === 'clear') {
+    return Object.fromEntries(experimentIds.map((id) => [id, false])) as Experiments;
+  }
   const defaults = defaultExperiments();
-  if (query.mode === 'clear') return defaults;
-  for (const id of experimentIds)
-    if (typeof persisted[id] === 'boolean') defaults[id] = persisted[id]!;
+  for (const id of experimentIds) {
+    const enabled = persisted[id];
+    if (typeof enabled === 'boolean') defaults[id] = enabled;
+  }
   if (query.mode === 'enable') {
     for (const id of query.ids) defaults[id] = true;
-    return defaults;
   }
   return defaults;
 }

@@ -11,10 +11,14 @@ import {
 } from './experiments';
 
 describe('experimental feature resolution', () => {
-  it('registers default-off flags with all three locales', () => {
-    expect(defaultExperiments()).toEqual({ 'tree-compare': false });
+  it('graduates tree comparison by default and registers all three locales', () => {
+    expect(EXPERIMENT_REGISTRY['tree-compare']).toMatchObject({
+      defaultEnabled: true,
+      graduated: true,
+    });
+    expect(defaultExperiments()).toEqual({ 'tree-compare': true });
+    expect(resolveInitialExperiments('', {})).toEqual({ 'tree-compare': true });
     for (const id of experimentIds) {
-      expect(EXPERIMENT_REGISTRY[id].defaultEnabled).toBe(false);
       for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
         expect(EXPERIMENT_REGISTRY[id].title[locale]).toBeTruthy();
         expect(EXPERIMENT_REGISTRY[id].description[locale]).toBeTruthy();
@@ -27,7 +31,7 @@ describe('experimental feature resolution', () => {
     (value) => {
       expect(parseExperimentQuery('?exp=' + value)).toEqual({ mode: 'clear' });
       expect(resolveInitialExperiments('?exp=' + value, { 'tree-compare': true })).toEqual(
-        defaultExperiments(),
+        { 'tree-compare': false },
       );
     },
   );
@@ -50,16 +54,16 @@ describe('experimental feature resolution', () => {
     expect(parseExperimentQuery('?exp=')).toEqual({ mode: 'enable', ids: [] });
   });
   it('resolves URL overrides before persisted settings without mutating inputs', () => {
-    const persisted = Object.freeze({ 'tree-compare': true });
-    expect(resolveInitialExperiments('', persisted)).toEqual({ 'tree-compare': true });
-    expect(resolveInitialExperiments('?exp=unknown', persisted)).toEqual({ 'tree-compare': true });
-    expect(resolveInitialExperiments('?exp=tree-compare', { 'tree-compare': false })).toEqual({
+    const persisted = Object.freeze({ 'tree-compare': false });
+    expect(resolveInitialExperiments('', persisted)).toEqual({ 'tree-compare': false });
+    expect(resolveInitialExperiments('?exp=unknown', persisted)).toEqual({ 'tree-compare': false });
+    expect(resolveInitialExperiments('?exp=tree-compare', persisted)).toEqual({
       'tree-compare': true,
     });
-    expect(resolveInitialExperiments('', { 'tree-compare': 'true' } as never)).toEqual({
-      'tree-compare': false,
+    expect(resolveInitialExperiments('', { 'tree-compare': 'false' } as never)).toEqual({
+      'tree-compare': true,
     });
-    expect(persisted).toEqual({ 'tree-compare': true });
+    expect(persisted).toEqual({ 'tree-compare': false });
   });
 });
 
@@ -119,18 +123,18 @@ describe('experimental feature persistence', () => {
     expect(() => savePersistedExperiments(null)).not.toThrow();
   });
   it('keeps URL opt-in session-only and supports immediate reactive toggles and reset', async () => {
+    savePersistedExperiments({ 'tree-compare': false });
     vi.stubGlobal('window', { location: { search: '?exp=tree-compare', hash: '#pob=synthetic' } });
     const { useWebPobStore } = await import('../store/useWebPobStore');
     expect(useWebPobStore.getState().experiments['tree-compare']).toBe(true);
-    expect(values.has(EXPERIMENT_STORAGE_KEY)).toBe(false);
+    expect(loadPersistedExperiments()).toEqual({ 'tree-compare': false });
     const listener = vi.fn();
     const unsubscribe = useWebPobStore.subscribe(listener);
     useWebPobStore.getState().setExperimentEnabled('tree-compare', false);
     expect(listener).toHaveBeenCalledOnce();
     expect(loadPersistedExperiments()).toEqual({ 'tree-compare': false });
-    useWebPobStore.getState().setExperimentEnabled('tree-compare', true);
     useWebPobStore.getState().resetExperiments();
-    expect(useWebPobStore.getState().experiments['tree-compare']).toBe(false);
+    expect(useWebPobStore.getState().experiments).toEqual({ 'tree-compare': true });
     expect(values.has(EXPERIMENT_STORAGE_KEY)).toBe(false);
     unsubscribe();
   });

@@ -4560,16 +4560,16 @@ export function PassiveTreeCanvas() {
 
       {treeCompareEnabled ? <>
       <div data-testid="tree-spec-bar" className="pob-tree-dock absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 border px-2 py-1.5 text-xs md:max-w-[600px]">
-        <select data-testid="tree-spec-select" value={activeTreeSpecIdx} onChange={e => switchTreeSpec(Number(e.target.value))} className="pob-input rounded px-1 py-0.5 min-w-0 flex-1 md:max-w-[160px]" aria-label={uiText(locale, '天赋方案', 'Tree Spec')}>
+        <select data-testid="tree-spec-select" value={activeTreeSpecIdx} onChange={e => switchTreeSpec(Number(e.target.value))} className="pob-input rounded px-1 py-0.5 min-w-0 flex-1 md:max-w-[160px]" aria-label={uiText(locale, '天赋方案', 'Tree Spec', '天賦方案')}>
           {treeSpecs.map((spec, idx) => <option key={idx} value={idx}>{formatTreeSpecTitle(spec.title, locale)}</option>)}
         </select>
-        <button data-testid="tree-spec-manage-btn" type="button" className="shrink-0 text-amber-200 px-1" onClick={() => setSpecManagerOpen(true)}>{uiText(locale, '管理…', 'Manage…')}</button>
+        <button data-testid="tree-spec-manage-btn" type="button" className="shrink-0 text-amber-200 px-1" onClick={() => setSpecManagerOpen(true)}>{uiText(locale, '管理…', 'Manage…', '管理…')}</button>
         {treeSpecs.length > 1 && <>
-          <select data-testid="tree-spec-compare-select" value={effectiveCompareIdx ?? ''} onChange={e => selectCompare(e.target.value === '' ? null : Number(e.target.value))} aria-label={uiText(locale, '对比方案', 'Compare Spec')} className="pob-input rounded px-1 py-0.5 min-w-0 flex-1 md:max-w-[160px]">
-            <option value="">{uiText(locale, '对比: 关', 'Compare: Off')}</option>
+          <select data-testid="tree-spec-compare-select" value={effectiveCompareIdx ?? ''} onChange={e => selectCompare(e.target.value === '' ? null : Number(e.target.value))} aria-label={uiText(locale, '对比方案', 'Compare Spec', '對比方案')} className="pob-input rounded px-1 py-0.5 min-w-0 flex-1 md:max-w-[160px]">
+            <option value="">{uiText(locale, '对比: 关', 'Compare: Off', '對比: 關')}</option>
             {treeSpecs.map((spec, idx) => idx === activeTreeSpecIdx ? null : <option key={idx} value={idx}>{uiText(locale, '对比', 'vs', '對比')} {formatTreeSpecTitle(spec.title, locale)}</option>)}
           </select>
-          {effectiveCompareSpec && <button data-testid="tree-spec-compare-toggle" aria-expanded={compareDrawerOpen} aria-label={uiText(locale, '展开或收起属性对比', 'Expand or collapse stat comparison')} onClick={() => { const next = !compareDrawerOpen; setCompareDrawerOpen(next); if (next) { setJumpDrawerOpen(false); setAllocatedDrawerOpen(false); setHeatmapEnabled(false); } }} className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px]"><span className="text-emerald-400">+{diffAddedSet.size}</span> <span className="text-rose-400">−{diffRemovedSet.size}</span> {compareDrawerOpen ? '▾' : '▴'}</button>}
+          {effectiveCompareSpec && <button data-testid="tree-spec-compare-toggle" aria-expanded={compareDrawerOpen} aria-label={uiText(locale, '展开或收起属性对比', 'Expand or collapse stat comparison', '展開或收起屬性對比')} onClick={() => { const next = !compareDrawerOpen; setCompareDrawerOpen(next); if (next) { setJumpDrawerOpen(false); setAllocatedDrawerOpen(false); setHeatmapEnabled(false); } }} className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px]"><span className="text-emerald-400">+{diffAddedSet.size}</span> <span className="text-rose-400">−{diffRemovedSet.size}</span> {compareDrawerOpen ? '▾' : '▴'}</button>}
         </>}
       </div>
       {specManagerOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[specManagerOpen]}><Suspense fallback={null}><TreeSpecManagerModal onClose={closeSpecManager} onCompare={selectCompare} beforeStructureChange={() => selectCompare(null)} /></Suspense></ErrorBoundary>}
@@ -4579,13 +4579,13 @@ export function PassiveTreeCanvas() {
       {/* Bottom-Right Multi-Spec Tree Switcher & Visual Diff Bar */}
       <div data-testid="tree-spec-bar" className="pob-tree-dock absolute bottom-2 left-2 right-2 md:left-auto md:bottom-3 md:right-3 z-10 pointer-events-auto flex items-center gap-1.5 border px-2 md:px-2.5 py-1.5 text-xs">
         <span className="hidden sm:inline text-[10px] uppercase tracking-wider text-zinc-400 font-semibold shrink-0">
-          {uiText(locale, '天赋方案', 'Spec')}
+          {uiText(locale, '天赋方案', 'Spec', '天賦方案')}
         </span>
         <select
           value={activeTreeSpecIdx}
           onChange={(e) => switchTreeSpec(Number(e.target.value))}
           className="pob-input rounded px-1.5 md:px-2 py-0.5 text-xs min-w-0 flex-1 md:flex-none md:max-w-[140px]"
-          aria-label={uiText(locale, '天赋方案', 'Tree Spec')}
+          aria-label={uiText(locale, '天赋方案', 'Tree Spec', '天賦方案')}
         >
           {treeSpecs.map((spec, idx) => (
             <option key={`${spec.title}_${idx}`} value={idx}>
@@ -4597,15 +4597,15 @@ export function PassiveTreeCanvas() {
           type="button"
           onClick={() =>
             addTreeSpec(
-              uiText(locale, `方案 ${treeSpecs.length + 1}`, `Spec ${treeSpecs.length + 1}`),
+              uiText(locale, `方案 ${treeSpecs.length + 1}`, `Spec ${treeSpecs.length + 1}`, `方案 ${treeSpecs.length + 1}`),
               true,
             )
           }
-          title={uiText(locale, '复制当前天赋树为新方案', 'Clone active tree into a new Spec')}
+          title={uiText(locale, '复制当前天赋树为新方案', 'Clone active tree into a new Spec', '複製目前天賦樹為新方案')}
           className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#161c2b] hover:bg-[#1e263a] border border-[#2e364f] text-[11px] text-amber-200 cursor-pointer shrink-0"
         >
           <Copy className="w-3 h-3" />
-          {uiText(locale, '新方案', 'Clone')}
+          {uiText(locale, '新方案', 'Clone', '新方案')}
         </button>
         {treeSpecs.length > 1 && (
           <>
@@ -4615,7 +4615,7 @@ export function PassiveTreeCanvas() {
                 deleteTreeSpec(activeTreeSpecIdx);
                 setCompareSpecIdx(null);
               }}
-              title={uiText(locale, '删除当前天赋方案', 'Delete active Tree Spec')}
+              title={uiText(locale, '删除当前天赋方案', 'Delete active Tree Spec', '刪除目前天賦方案')}
               className="hidden sm:inline-block p-1 rounded text-zinc-400 hover:text-rose-400 border border-[#2e364f] cursor-pointer shrink-0"
             >
               <Trash2 className="w-3 h-3" />
@@ -4628,9 +4628,9 @@ export function PassiveTreeCanvas() {
                 setCompareSpecIdx(e.target.value === '' ? null : Number(e.target.value))
               }
               className="pob-input rounded px-1.5 md:px-2 py-0.5 text-xs min-w-0 flex-1 md:flex-none max-w-[130px]"
-              title={uiText(locale, '叠加高亮对比另一套天赋方案的增减节点', 'Highlight node diff against another Spec')}
+              title={uiText(locale, '叠加高亮对比另一套天赋方案的增减节点', 'Highlight node diff against another Spec', '疊加醒目顯示另一套天賦方案的增減節點')}
             >
-              <option value="">{uiText(locale, '对比差异: 关闭', 'Diff: Off')}</option>
+              <option value="">{uiText(locale, '对比差异: 关闭', 'Diff: Off', '對比差異: 關閉')}</option>
               {treeSpecs.map((spec, idx) =>
                 idx === activeTreeSpecIdx ? null : (
                   <option key={`cmp_${idx}`} value={idx}>
