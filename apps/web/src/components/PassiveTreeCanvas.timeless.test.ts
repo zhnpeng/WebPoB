@@ -1,9 +1,11 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEmptyBuild, registerTreeData } from '@webpob/data';
-import type { Build, PassiveTreeData } from '@webpob/core';
+import type { Build, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { useWebPobStore as store } from '../store/useWebPobStore';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
 import { Poe2ConqueredNotableModal } from './poe2/Poe2ConqueredNotableModal';
+import { Poe2JewelWorkshopModal } from './poe2/Poe2JewelWorkshopModal';
 import {
   ConqueredNotableNotice, formatTimelessJewelLabel, formatTimelessNodeTitle,
   loadTimelessAnnotations, PassiveTreeCanvas, TimelessSocketSummary,
@@ -47,19 +49,32 @@ it('loads PoE 2 metadata without requesting binary shards', async () => {
   expect(loaders.loadTimelessLutBuffer).not.toHaveBeenCalled();
 });
 
-// Exercise canvas gestures and picker state with the real store, without browser effects.
-const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as any[] }));
+// Keep hook identity across renders, including the dependency checks on the passive search index.
+type Effect = { run: () => void | (() => void); deps?: unknown[] };
+const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as any[], effects: [] as Effect[] }));
+function unchanged(deps?: unknown[], previous?: unknown[]) {
+  return deps && previous && deps.length === previous.length && deps.every((dep, i) => Object.is(dep, previous[i]));
+}
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
   useState: (initial: any) => {
     const i = hooks.cursor++;
-    if (!(i in hooks.slots)) hooks.slots[i] = typeof initial === 'function' ? initial() : initial;
-    return [hooks.slots[i], (value: any) => { hooks.slots[i] = typeof value === 'function' ? value(hooks.slots[i]) : value; }];
+    const { slots } = hooks;
+    if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial;
+    return [slots[i], (value: any) => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
   },
   useRef: (initial: unknown) => hooks.slots[hooks.cursor++] ??= { current: initial },
-  useMemo: (factory: () => unknown) => factory(),
+  useMemo: (factory: () => unknown, deps: unknown[]) => {
+    const i = hooks.cursor++;
+    const previous = hooks.slots[i];
+    if (!unchanged(deps, previous?.deps)) {
+      hooks.slots[i] = { deps, value: factory() };
+    }
+    return hooks.slots[i].value;
+  },
   useCallback: (callback: unknown) => callback,
-  useEffect: () => {}, useLayoutEffect: () => {},
+  useEffect: (run: Effect['run'], deps?: unknown[]) => { hooks.effects.push({ run, deps }); },
+  useLayoutEffect: () => {},
 }));
 vi.mock('../store/useWebPobStore', async original => {
   const actual = await original<typeof import('../store/useWebPobStore')>();
@@ -67,7 +82,14 @@ vi.mock('../store/useWebPobStore', async original => {
 });
 vi.mock('../workers/calcWorkerClient', () => ({
   calculateBuildInWorker: vi.fn(async (build: Build) => createEmptyCalcOutput(build)),
+  calculateBatchInWorker: vi.fn(async (batch: Array<{ key: string; build: Build }>) =>
+    Object.fromEntries(batch.map(({ key, build }) => [key, createEmptyCalcOutput(build)]))),
 }));
+
+afterEach(() => {
+  hooks.effects = [];
+  vi.unstubAllGlobals();
+});
 
 function elements(node: any): any[] {
   if (!node || typeof node !== 'object') return [];
@@ -213,5 +235,304 @@ it.each([false, true])('opens the focused picker from the tree and applies, undo
     expect(current()).toBeUndefined();
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+const pending = { color: '#c4a0ff', dashed: true };
+const converted = { color: 'rgba(192, 132, 252, 0.92)', dashed: false };
+const additive = { color: 'rgba(251, 191, 36, 0.82)', dashed: false };
+const searchHit = '#facc15';
+
+// Record stroke state at the arc itself. Edges and radius overlays can also use dashes.
+function recordingContext() {
+  const rings: Array<{ x: number; y: number; color: string; dash: number[] }> = [];
+  const labels: Array<{ text: string; x: number }> = [];
+  const stack: Array<{ strokeStyle: string; dash: number[] }> = [];
+  let arc: { x: number; y: number } | undefined;
+  const noop = () => {};
+  const gradient = () => ({ addColorStop: noop });
+  return {
+    rings, labels, strokeStyle: '', dash: [] as number[],
+    save() { stack.push({ strokeStyle: this.strokeStyle, dash: this.dash }); },
+    restore() { Object.assign(this, stack.pop()); },
+    setLineDash(dash: number[]) { this.dash = [...dash]; },
+    beginPath() { arc = undefined; },
+    arc(x: number, y: number) { arc = { x, y }; },
+    stroke() { if (arc) rings.push({ ...arc, color: this.strokeStyle, dash: this.dash }); },
+    fillText(text: string, x: number) { labels.push({ text, x }); },
+    measureText: (text: string) => ({ width: text.length * 8 }),
+    createRadialGradient: gradient, createLinearGradient: gradient,
+    setTransform: noop, translate: noop, scale: noop, clearRect: noop, fillRect: noop,
+    closePath: noop, moveTo: noop, lineTo: noop, roundRect: noop, fill: noop, clip: noop,
+    drawImage: noop, strokeText: noop,
+  };
+}
+
+function renderWithHooks<T>(slots: any[], render: () => T) {
+  hooks.slots = slots;
+  hooks.cursor = 0;
+  hooks.effects = [];
+  return render();
+}
+
+function heroic(seed = 100, leader = 'Medved'): Item {
+  return {
+    id: 'historic', name: 'Heroic Tragedy', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+    slotType: 'Any', quality: 0, implicits: [],
+    explicits: [`Remembrancing ${seed} songworthy deeds by the line of ${leader}`],
+  };
+}
+
+function mountTree(locale: Locale = 'zh-CN') {
+  const build = createEmptyBuild('poe2');
+  build.tree.treeVersion = 'manual-conquest';
+  build.tree.allocatedNodeIds = [1, 3];
+  build.tree.weaponSet1NodeIds = [2];
+  build.activeWeaponSet = 1;
+  const tree: PassiveTreeData = {
+    game: 'poe2', isOfficialFull: true, version: build.tree.treeVersion, classStartNodeIds: { [build.classId]: 1 },
+    nodes: {
+      1: { id: 1, kind: 'start', x: -500, y: 0, adjacent: [2, 3], name: { en: 'Start', zh: '起点' }, stats: [] },
+      2: { id: 2, kind: 'jewel', x: 0, y: 0, adjacent: [1, 3], name: { en: 'Socket', zh: '插槽' }, stats: [] },
+      3: { id: 3, kind: 'notable', x: 500, y: 0, adjacent: [1, 2], name: { en: 'Heart of the Brave', zh: '勇者之心' }, stats: ['+10 to Strength'] },
+      4: { id: 4, kind: 'keystone', x: 800, y: 0, adjacent: [], name: { en: 'Pain Attunement', zh: '苦痛灵曲' }, stats: [] },
+      5: { id: 5, kind: 'notable', x: -800, y: 0, adjacent: [], name: { en: 'Holy Defender', zh: '神圣捍卫者' }, stats: [] },
+      6: { id: 6, kind: 'small', x: -250, y: 400, adjacent: [], name: { en: 'Armour', zh: '护甲' }, stats: ['8% increased Armour'] },
+      7: { id: 7, kind: 'small', x: 250, y: 400, adjacent: [], name: { en: 'Strength', zh: '力量' }, stats: ['+5 to Strength'] },
+    },
+  };
+  registerTreeData(tree);
+  expect(build.tree.nodeOverrides).toBeUndefined();
+  expect(build.tree.socketedJewels?.[2]).toBeUndefined();
+  store.setState({ build, locale, calc: createEmptyCalcOutput(build), past: [], future: [], canUndo: false, canRedo: false });
+  vi.stubGlobal('window', { innerWidth: 1440, clearTimeout, setTimeout });
+  const canvasSlots: any[] = [], pickerSlots: any[] = [];
+  const surface = {
+    clientWidth: 1000, clientHeight: 600,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 600 }),
+    getContext: (type: string) => type === '2d' ? ctx : null,
+  };
+  let ctx = recordingContext();
+  const render = () => {
+    const root = renderWithHooks(canvasSlots, PassiveTreeCanvas);
+    root.props.ref.current = surface;
+    const canvas = elements(root).find(n => n.type === 'canvas');
+    canvas.props.ref.current = surface;
+    return { root, canvas };
+  };
+  const draw = () => {
+    render();
+    const effect = hooks.effects.find(({ run }) => run.toString().includes('getContext('))!;
+    const cleanup = effect.run();
+    // Capture a fresh full-quality frame above both the small and notable label thresholds.
+    ctx = recordingContext();
+    const drawCanvasRef = canvasSlots.find(slot => typeof slot?.current === 'function');
+    drawCanvasRef.current({ x: 0, y: 0, zoom: 0.4 }, true);
+    cleanup?.();
+    const { rings, labels } = ctx;
+    return {
+      label: (id: number) => labels.filter(l => l.x === tree.nodes[id]!.x).map(l => l.text),
+      markers: (id: number) => rings.filter(r =>
+        r.x === tree.nodes[id]!.x && r.y === tree.nodes[id]!.y &&
+        [pending.color, converted.color, additive.color].includes(r.color)
+      ).map(r => ({ color: r.color, dashed: r.dash.length > 0 })),
+      hits: rings.filter(r => r.color === searchHit).map(r =>
+        Object.values(tree.nodes).find(node => node.x === r.x && node.y === r.y)?.id),
+    };
+  };
+  const hover = (id: number) => {
+    const { x, y } = tree.nodes[id]!;
+    render().canvas.props.onPointerMove({
+      currentTarget: surface, clientX: 500 + x * 0.08, clientY: 300 + y * 0.08, pointerType: 'mouse', button: 0,
+    });
+    return byId(render().root, 'tree-node-tooltip');
+  };
+  const notice = () => ConqueredNotableNotice(elements(hover(3)).find(n => n.type === ConqueredNotableNotice).props);
+  const open = () => byId(notice(), 'open-conquered-notable-picker-btn').props.onClick();
+  const picker = (id: string) => {
+    const modal = elements(render().root).find(n => n.props?.initialNodeId === 3);
+    return byId(renderWithHooks(pickerSlots, () => Poe2ConqueredNotableModal(modal.props)), 'poe2-conquered-' + id);
+  };
+  const option = (value: string) => {
+    picker('search-input').props.onChange({ target: { value } });
+    return picker('option').props;
+  };
+  const search = (value: string) => byId(render().root, 'tree-search-input').props.onChange({ target: { value } });
+  return { draw, hover, notice, open, picker, option, search };
+}
+
+it('draws pending and converted arcs per node, including a second unallocated notable and a reset', () => {
+  const ui = mountTree();
+  expect(ui.draw().label(4)).toEqual(['苦痛灵曲']);
+  store.getState().socketJewel(2, heroic());
+  const before = ui.draw();
+  for (const id of [3, 5]) expect(before.markers(id)).toEqual([pending]);
+  expect(before.label(3)).toEqual(['勇者之心']);
+  expect(before.label(5)).toEqual(['神圣捍卫者']);
+  expect(before.markers(4)).toEqual([converted]);
+  expect(before.label(4)).toEqual(['循证的训诫']);
+
+  ui.open();
+  ui.option('Scorched Earth').onClick();
+  const apply = ui.picker('apply-btn');
+  expect(apply.props.disabled).toBe(false);
+  apply.props.onClick();
+  ui.picker('node-select').props.onChange({ target: { value: '5' } });
+  expect(ui.picker('node-select').props.value).toBe(5);
+  ui.option('War Tactics').onDoubleClick();
+  expect(store.getState().build.tree.allocatedNodeIds).not.toContain(5);
+  const after = ui.draw();
+  for (const id of [3, 5]) expect(after.markers(id)).toEqual([converted]);
+  expect(after.label(3)).toEqual(['炽炎之地']);
+  expect(after.label(5)).toEqual(['战争军略']);
+  const summary = elements(ui.hover(2)).find(n => n.type === TimelessSocketSummary);
+  expect(content(TimelessSocketSummary(summary.props))).toContain('已指定 2 / 2');
+
+  store.getState().setBuildMeta({ activeWeaponSet: 2 });
+  const dormant = ui.draw();
+  expect(dormant.label(3)).toEqual(['勇者之心']);
+  expect(dormant.label(5)).toEqual(['神圣捍卫者']);
+  expect(dormant.label(4)).toEqual(['苦痛灵曲']);
+  for (const id of [3, 4, 5]) expect(dormant.markers(id)).toEqual([]);
+  store.getState().setBuildMeta({ activeWeaponSet: 1 });
+  ui.picker('clear-btn').props.onClick();
+  const reset = ui.draw();
+  expect(reset.markers(5)).toEqual([pending]);
+  expect(reset.label(5)).toEqual(['神圣捍卫者']);
+  expect(reset.label(3)).toEqual(['炽炎之地']);
+});
+
+it.each(['zh-CN', 'zh-TW', 'en'] as const)('refreshes an open tree search across every conquest transition in %s', locale => {
+  const ui = mountTree(locale);
+  const state = store.getState;
+  state().socketJewel(2, heroic());
+  ui.search('炽炎之地');
+  expect(ui.draw().hits).toEqual([]);
+  ui.open();
+  ui.option('Scorched Earth').onDoubleClick();
+  // Keep the query unchanged during store updates to catch stale memoized results.
+  const active = () => expect(ui.draw().hits).toEqual([3]);
+  const native = () => {
+    expect(ui.draw().hits).toEqual([]);
+    ui.search('勇者之心');
+    expect(ui.draw().hits).toEqual([3]);
+    ui.search('炽炎之地');
+    expect(ui.draw().hits).toEqual([]);
+  };
+  active();
+  ui.search('勇者之心');
+  expect(ui.draw().hits).toEqual([]);
+  for (const query of ['焦土', 'Scorched Earth', '火焰伤害', '炽炎之地']) {
+    ui.search(query);
+    active();
+  }
+  state().undo();
+  native();
+  state().redo();
+  active();
+  ui.picker('clear-btn').props.onClick();
+  native();
+  state().undo();
+  active();
+  for (const replacement of [null, heroic(2500), heroic(100, 'Vorana')]) {
+    state().socketJewel(2, replacement);
+    expect(state().build.tree.nodeOverrides?.[3]?.name).toBe('Scorched Earth');
+    native();
+    state().undo();
+    active();
+  }
+  state().setBuildMeta({ activeWeaponSet: 2 });
+  native();
+  state().setBuildMeta({ activeWeaponSet: 1 });
+  active();
+});
+
+it('draws automatic Tribute and merges the desecrated Undying Hate bonus with a manual assignment', () => {
+  const ui = mountTree();
+  store.getState().socketJewel(2, {
+    ...heroic(), name: 'Undying Hate', explicits: [
+      'Glorifying the defilement of 79 souls in tribute to Amanamu',
+      '{desecrated}Conquered Notable Passive Skills also grant +8 to Strength',
+    ],
+  });
+  const before = ui.draw();
+  expect(before.label(6)).toEqual(['贡品']);
+  expect(before.markers(6)).toEqual([converted]);
+  expect(before.label(7)).toEqual(['力量']);
+  expect(before.markers(7)).toEqual([additive]);
+  expect(content(ui.hover(7))).toContain('+3 贡品');
+  expect(before.markers(3)).toEqual([pending]);
+  const notice = ui.notice();
+  expect(content(notice)).toContain('不朽之恨');
+  expect(content(notice)).toContain('固定加成');
+  expect(content(notice)).toContain('+8 力量');
+  store.setState({ locale: 'zh-TW' });
+  expect(ui.draw().label(6)).toEqual(['貢禮']);
+  expect(content(ui.hover(7))).toContain('+3貢禮');
+  store.setState({ locale: 'zh-CN' });
+  ui.open();
+  ui.option('Disciple of Darkness').onDoubleClick();
+  const after = ui.draw();
+  expect(after.label(3)).toEqual(['黑暗狂信者']);
+  expect(after.markers(3)).toEqual([converted]);
+  const stats = content(byId(ui.hover(3), 'timeless-tooltip-section'));
+  expect(stats).toContain('贡品提高 20%');
+  expect(stats).toContain('+8 力量');
+  expect(store.getState().build.tree.nodeOverrides?.[3]?.stats).toEqual(['20% increased Tribute']);
+});
+
+it.each([
+  ['Heroic Tragedy', 'Medved', '2500', 'Remembrancing 2500 songworthy deeds by the line of Medved'],
+  ['Undying Hate', 'Amanamu', '712', 'Glorifying the defilement of 712 souls in tribute to Amanamu'],
+])('crafts and equips %s through the workshop preview', async (name, leader, seed, explicit) => {
+  const ui = mountTree();
+  const slots: any[] = [];
+  const onClose = vi.fn();
+  const mounted: Array<{ deps?: unknown[]; cleanup: ReturnType<Effect['run']> }> = [];
+  const workshop = () => {
+    const view = renderWithHooks(slots, () => Poe2JewelWorkshopModal({ socketNodeId: 2, onClose }));
+    // Let the real preview effect cancel stale drafts as the kind, conqueror and seed change.
+    hooks.effects.forEach(({ run, deps }, i) => {
+      if (unchanged(deps, mounted[i]?.deps)) return;
+      mounted[i]?.cleanup?.();
+      mounted[i] = { deps, cleanup: run() };
+    });
+    return view;
+  };
+  loaders.loadOfficialTimelessJewels.mockResolvedValue(JSON.parse(readFileSync(
+    new URL('../../public/data/poe2-timeless-jewels.json', import.meta.url), 'utf8',
+  )));
+  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { innerWidth: 1440, setTimeout, clearTimeout });
+  try {
+    const initial = workshop();
+    await Promise.resolve();
+    byId(initial, 'poe2-workshop-kind').props.onChange({ target: { value: name } });
+    const fields = elements(workshop());
+    const select = fields.find(n => n.type === 'select' && elements(n).some(o => o.props?.value === leader));
+    select.props.onChange({ target: { value: leader } });
+    fields.find(n => n.type === 'input' && n.props.type === 'number').props.onChange({ currentTarget: { value: seed } });
+    expect(byId(workshop(), 'poe2-workshop-equip').props.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    const ready = workshop();
+    expect(byId(ready, 'poe2-workshop-worker-preview').props['data-ready']).toBe(true);
+    const equip = byId(ready, 'poe2-workshop-equip');
+    expect(equip.props.disabled).toBe(false);
+    equip.props.onClick();
+    expect(onClose).toHaveBeenCalledOnce();
+    const { build } = store.getState();
+    const item = build.items[build.tree.socketedJewels![2]!];
+    expect(item?.name).toBe(name);
+    expect(item?.explicits).toContain(explicit);
+    expect(build.tree.nodeOverrides).toBeUndefined();
+    const frame = ui.draw();
+    expect(frame.markers(3)).toEqual([pending]);
+    expect(frame.label(3)).toEqual(['勇者之心']);
+    if (name === 'Heroic Tragedy') expect(frame.label(4)).toEqual(['循证的训诫']);
+    else expect(frame.label(6)).toEqual(['贡品']);
+  } finally {
+    for (const effect of mounted) effect.cleanup?.();
+    vi.useRealTimers();
   }
 });

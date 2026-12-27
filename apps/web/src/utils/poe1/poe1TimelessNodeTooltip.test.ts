@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Item, PassiveTreeData } from '@webpob/core';
 import {
   createEmptyBuild,
+  getTimelessJewelData,
   getTreeForGame,
   hydrateCompactTree,
   registerTimelessJewelData,
@@ -14,6 +15,8 @@ import {
   type CompactTreePayload,
 } from '@webpob/data';
 import { toTraditionalZh } from '@webpob/i18n';
+import { formatPassiveEffectStats, formatTimelessNodeTitle } from '../../components/PassiveTreeCanvas';
+import { socketJewelInBuild } from '../itemBuildTransition';
 import {
   buildPoe1TimelessNodeAnnotations,
   collectPoe1TimelessLutFilesForBuild,
@@ -64,6 +67,84 @@ function findSocketNearKeystoneAndSmalls(tree: PassiveTreeData): {
   }
   throw new Error('Could not find PoE 1 jewel socket near keystone + smalls');
 }
+
+describe('PoE 1 static Timeless Jewel tables at socket 2491', () => {
+  const socketId = 2491;
+  const files = ['heroic-tragedy', 'lethal-pride', 'brutal-restraint', 'militant-faith', 'elegant-hubris'];
+  const previous = getTimelessJewelData('poe1');
+  beforeAll(() => {
+    registerTimelessJewelData('poe1', JSON.parse(fs.readFileSync(path.join(dataDir, 'poe1-timeless-jewels.json'), 'utf8')));
+    for (const slug of files) {
+      const file = `timeless/poe1-${slug}.bin`;
+      registerTimelessLutBuffer(file, inflateRawSync(fs.readFileSync(path.join(dataDir, file))));
+    }
+  });
+  afterAll(() => registerTimelessJewelData('poe1', previous));
+
+  function socket(name: string, line: string, slug: string) {
+    const empty = createEmptyBuild('poe1');
+    empty.tree.treeVersion = poe1Tree.version;
+    empty.tree.allocatedNodeIds = [socketId];
+    const build = socketJewelInBuild(empty, socketId, {
+      id: 'historic', name, baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any',
+      quality: 0, implicits: [], explicits: [line],
+    }, poe1Tree);
+    expect(build.tree.nodeOverrides).toBeUndefined();
+    expect(collectPoe1TimelessLutFilesForBuild(build, poe1Tree)).toEqual([`timeless/poe1-${slug}.bin`]);
+    return buildPoe1TimelessNodeAnnotations(build, poe1Tree);
+  }
+
+  it.each(['Vorana', 'Medved', 'Olroth'])('resolves and localizes Heroic Tragedy rolls without overrides for %s', conqueror => {
+    const roll = (seed: number) => {
+      const annotations = socket('Heroic Tragedy', `Remembrancing ${seed} songworthy deeds by the line of ${conqueror}`, 'heroic-tragedy');
+      const notables = [...annotations].filter(([id]) => poe1Tree.nodes[id]?.kind === 'notable');
+      expect(notables).toHaveLength(11);
+      for (const [id, ann] of notables) {
+        expect(ann).toMatchObject({ mode: 'replace', jewelNameZh: '英雄的悲歌', seed, conqueror });
+        expect(ann.newNameZh).toMatch(/[\u3400-\u9fff]/);
+        expect(ann.stats.length).toBeGreaterThan(0);
+        for (const locale of ['zh-CN', 'zh-TW'] as const) {
+          const title = formatTimelessNodeTitle(poe1Tree.nodes[id]!.name, ann, locale);
+          // Static LUT rows store English stats. The tooltip localizes them on display.
+          const lines = formatPassiveEffectStats(ann, locale, 'poe1');
+          expect(lines).toHaveLength(ann.stats.length);
+          for (const text of [title, ...lines]) {
+            expect(text, `${locale} #${id} ${ann.newNameEn}`).toMatch(/[\u3400-\u9fff]/);
+            expect(text).not.toMatch(/[a-z\[\]|{}]|永恒替换天赋/i);
+          }
+        }
+      }
+      return annotations;
+    };
+    const first = roll(100);
+    expect(first.get(10016)).toMatchObject({
+      newNameEn: "Mage's Ward", newNameZh: '法师结界',
+      stats: ['5% Chance to Block Spell Damage', '10% chance to Restore Ward when you Block'],
+    });
+    expect(roll(2500).get(10016)).toMatchObject({
+      newNameEn: 'Starsoaked Time', newNameZh: '星浸时光',
+      stats: ['20% faster Restoration of Ward', '20% faster start of Energy Shield Recharge'],
+    });
+    expect(roll(100)).toEqual(first);
+  });
+
+  // Fixed rows from the shipped tables catch seed and node indexing errors, including the 20-coin step.
+  it.each([
+    ['Lethal Pride', 'lethal-pride', 'Commanded leadership over 14210 warriors under Kaom',
+      10016, 'add', '10% reduced Enemy Stun Threshold'],
+    ['Brutal Restraint', 'brutal-restraint', 'Denoted service of 1337 dekhara in the akhara of Deshret',
+      10016, 'add', '25% increased Critical Strike Chance'],
+    ['Militant Faith', 'militant-faith', 'Carved to glorify 5120 new faithful converted by High Templar Dominus',
+      27119, 'replace', '5% additional Physical Damage Reduction while you have at least 150 Devotion'],
+    ['Elegant Hubris', 'elegant-hubris', 'Commissioned 84200 coins to commemorate Caspiro',
+      10016, 'replace', '80% increased Melee Physical Damage'],
+    ['Elegant Hubris', 'elegant-hubris', 'Commissioned 84220 coins to commemorate Caspiro',
+      10016, 'replace', '+50% to Fire Resistance'],
+  ] as const)('loads the %s notable for %s (%s)', (name, slug, line, id, mode, stat) => {
+    expect(poe1Tree.nodes[id]?.kind).toBe('notable');
+    expect(socket(name, line, slug).get(id)).toMatchObject({ mode, stats: [stat] });
+  });
+});
 
 describe('PoE 1 Timeless Jewel node tooltip annotations', () => {
   it('annotates Glorious Vanity replace-mode Conqueror Keystone and Vaal passives', () => {

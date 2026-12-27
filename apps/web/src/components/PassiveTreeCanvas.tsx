@@ -142,7 +142,8 @@ import {
   type TimelessNodeAnnotation,
 } from '../utils/timelessNodeTooltip';
 import {
-  isPoe2NodeOverrideActiveForContext, resolveActivePoe2TimelessContext, type Poe2TimelessContext,
+  isPoe2NodeOverrideActiveForContext, resolveActivePoe2TimelessContext, resolvePoe2TimelessPassive,
+  type Poe2TimelessContext,
 } from '../utils/poe2/poe2ConqueredNotables';
 import { buildPoe2TimelessNodeAnnotations } from '../utils/poe2/poe2TimelessNodeTooltip';
 import { plannerText } from './PlannerDialog';
@@ -543,16 +544,19 @@ function usePassiveSearchIndex(
       nodeOverrides: activeNodeOverrides,
       attributeOverrides: build.tree.attributeOverrides,
       masteryEffects: build.tree.masteryEffects,
-      resolveOverrideNames: (override) => [
-        overrideLabel(override, 'zh-CN'),
-        overrideLabel(override, 'zh-TW'),
-      ],
+      resolveOverrideNames: (override) => {
+        const passive = build.game === 'poe2' && resolvePoe2TimelessPassive(override);
+        return passive
+          ? [passive.en, passive.zhCn, passive.zhTw, ...(passive.aliases ?? [])]
+          : [overrideLabel(override, 'zh-CN'), overrideLabel(override, 'zh-TW')];
+      },
     });
   }, [
     visibleNodes,
     treeRevision,
     locale,
     activeNodeOverrides,
+    build.game,
     build.tree.attributeOverrides,
     build.tree.masteryEffects,
   ]);
