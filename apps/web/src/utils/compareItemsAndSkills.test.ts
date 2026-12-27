@@ -1042,8 +1042,11 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
     }
   });
 
-  it('maintains 100% category parity with official poe1-gems.json and poe2-gems.json canonical and metadata aliases and returns unknown for unlisted IDs', async () => {
-    const { lookupKnownGemCategoryById } = await import('./knownGemCategories');
+  it('maintains 100% category and PoE 2 meta-wrapper parity with official poe1-gems.json and poe2-gems.json canonical and metadata aliases and returns unknown for unlisted IDs', async () => {
+    vi.resetModules();
+    const freshData = await import('@webpob/data');
+    const freshCalc = await import('@webpob/calc');
+    const { isKnownPoe2MetaWrapperId, lookupKnownGemCategoryById } = await import('./knownGemCategories');
     for (const [game, payload] of [
       ['poe1', poe1GemsPayload],
       ['poe2', poe2GemsPayload],
@@ -1068,6 +1071,34 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
     expect(lookupKnownGemCategoryById('poe1', 'Metadata/Items/Gems/SkillGemSupportAddedColdDamage')).toBe('support');
     expect(lookupKnownGemCategoryById('poe2', 'Metadata/Items/Gems/SkillGemControlledDestructionSupport')).toBe('support');
     expect(lookupKnownGemCategoryById('poe2', 'Metadata/Items/Gems/SupportOlrothsConviction')).toBe('support');
+
+    freshData.registerTreeData(freshData.hydrateCompactTree(poe2TreePayload));
+    freshData.registerGemsData('poe2', poe2GemsPayload);
+    const probeBuild = freshData.createEmptyBuild('poe2');
+    probeBuild.tree.treeVersion = '1_0';
+    for (const entry of [...poe2GemsPayload.gems, ...(poe2GemsPayload.pre1Gems ?? [])]) {
+      const isMeta = Boolean(
+        freshCalc.resolveGroupActiveCandidates(probeBuild, {
+          id: 'probe',
+          label: 'probe',
+          enabled: true,
+          gems: [{ instanceId: 'g0', gemId: entry.id, level: 20, quality: 0, enabled: true }],
+        }).poe2MetaResolution?.isMetaGroup,
+      );
+      expect(isKnownPoe2MetaWrapperId(entry.id), entry.id).toBe(isMeta);
+      if (entry.gid && /^metadata\/items\/gems?\//i.test(entry.gid)) {
+        expect(isKnownPoe2MetaWrapperId(entry.gid), entry.gid).toBe(isMeta);
+      }
+      for (const alt of entry.altIds ?? []) {
+        expect(isKnownPoe2MetaWrapperId(alt), `${entry.id}:${alt}`).toBe(isMeta);
+        if (/^(skillgem|supportgem)/i.test(alt)) {
+          expect(isKnownPoe2MetaWrapperId(`Metadata/Items/Gems/${alt}`), `${entry.id}:path:${alt}`).toBe(isMeta);
+        }
+      }
+    }
+    expect(isKnownPoe2MetaWrapperId('poe2_future_unlisted_support')).toBe(false);
+    expect(isKnownPoe2MetaWrapperId('Metadata/Items/Gems/SkillGemFuture')).toBe(false);
+    expect(isKnownPoe2MetaWrapperId('OtherCraterPlayer')).toBe(false);
   });
 
   it('rejects unloaded orphan-support groups on cold and registered builds, keeps deliberate support-only and retained-active groups immediate, and gates unknown survivors on catalog retry', async () => {
@@ -1690,19 +1721,20 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
 
     const scenarios = [
       // Fire #2 -> moves to position 1; must canonicalize copied instance so Fire does not flip to Load
-      { grp: makeAmmoGroup('raw_fire', 'ExplosiveShotAmmoPlayer', 2, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1 },
-      { grp: makeAmmoGroup('prefixed_fire', 'poe2_explosiveshotammoplayer', 2, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1 },
-      { grp: makeAmmoGroup('canon_fire', 'poe2_explosiveshot', 2, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1 },
-      // Deliberate Load #3 -> moves to position 2; must preserve Load and keep direct alias untouched
-      { grp: makeAmmoGroup('raw_load', 'ExplosiveShotAmmoPlayer', 3, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 2 },
-      { grp: makeAmmoGroup('prefixed_load', 'poe2_explosiveshotammoplayer', 3, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 2 },
+      { grp: makeAmmoGroup('raw_fire', 'ExplosiveShotAmmoPlayer', 2, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1, expectedGemId: 'poe2_explosiveshot' },
+      { grp: makeAmmoGroup('prefixed_fire', 'poe2_explosiveshotammoplayer', 2, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1, expectedGemId: 'poe2_explosiveshot' },
+      { grp: makeAmmoGroup('canon_fire', 'poe2_explosiveshot', 2, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1, expectedGemId: 'poe2_explosiveshot' },
+      // Deliberate Load #3 -> moves to position 2; must preserve Load and keep direct/canonical ID untouched
+      { grp: makeAmmoGroup('raw_load', 'ExplosiveShotAmmoPlayer', 3, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 2, expectedGemId: 'ExplosiveShotAmmoPlayer' },
+      { grp: makeAmmoGroup('prefixed_load', 'poe2_explosiveshotammoplayer', 3, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 2, expectedGemId: 'poe2_explosiveshotammoplayer' },
+      { grp: makeAmmoGroup('canon_load', 'poe2_explosiveshot', 3, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 2, expectedGemId: 'poe2_explosiveshot' },
       // Earlier survivor before direct alias -> stays at position 2 (Fire) without rewriting alias
-      { grp: makeAmmoGroup('earlier_fire', 'ExplosiveShotAmmoPlayer', 3, 'earlierSurvivor'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 2 },
+      { grp: makeAmmoGroup('earlier_fire', 'ExplosiveShotAmmoPlayer', 3, 'earlierSurvivor'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 2, expectedGemId: 'ExplosiveShotAmmoPlayer' },
       // Disabled grant & no-grant paths -> keep direct/prefixed alias Load behavior and canonical Fire fast path at position 1
-      { grp: makeAmmoGroup('disabled_load', 'ExplosiveShotAmmoPlayer', 1, 'disabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 1 },
-      { grp: makeAmmoGroup('disabled_prefixed_load', 'poe2_explosiveshotammoplayer', 1, 'disabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 1 },
-      { grp: makeAmmoGroup('disabled_canon_fire', 'poe2_explosiveshot', 1, 'disabledGrant'), coldGate: false, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1 },
-      { grp: makeAmmoGroup('nogrant_load', 'ExplosiveShotAmmoPlayer', 1, 'noGrant'), coldGate: false, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 1 },
+      { grp: makeAmmoGroup('disabled_load', 'ExplosiveShotAmmoPlayer', 1, 'disabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 1, expectedGemId: 'ExplosiveShotAmmoPlayer' },
+      { grp: makeAmmoGroup('disabled_prefixed_load', 'poe2_explosiveshotammoplayer', 1, 'disabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 1, expectedGemId: 'poe2_explosiveshotammoplayer' },
+      { grp: makeAmmoGroup('disabled_canon_fire', 'poe2_explosiveshot', 1, 'disabledGrant'), coldGate: false, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1, expectedGemId: 'poe2_explosiveshot' },
+      { grp: makeAmmoGroup('nogrant_load', 'ExplosiveShotAmmoPlayer', 1, 'noGrant'), coldGate: false, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 1, expectedGemId: 'ExplosiveShotAmmoPlayer' },
     ];
 
     for (const sc of scenarios) {
@@ -1724,9 +1756,280 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
       if (!res.ok) throw Error(res.reason);
       const copied = res.nextBuild.skills.at(-1)!;
       expect(copied.mainActiveSkillIndex, sc.grp.id).toBe(sc.expectedIndex);
+      expect(copied.gems.at(-1)?.gemId, sc.grp.id).toBe(sc.expectedGemId);
       const destPrimary = freshCalc.resolveGroupActiveCandidates(res.nextBuild, copied).primary?.def.id;
       expect(destPrimary, sc.grp.id).toBe(sc.expectedPrimary);
       expect(sc.grp).toEqual(frozenSnapshot[idx]);
     }
+  });
+
+  it('marks paired skill groups with different resolved primary effects as different under Differences-only while keeping unchanged support reorders equal', async () => {
+    vi.resetModules();
+    const freshReact = await import('react');
+    const freshData = await import('@webpob/data');
+    const freshCalc = await import('@webpob/calc');
+    const freshCodec = await import('@webpob/codec');
+    const { deriveEffectiveReferenceBuild: freshDerive } = await import('./referenceComparison');
+    const { pairSkillGroupsForCompare: freshPair } = await import('./compareItemsAndSkills');
+    const { CompareSkillsView: FreshSkillsView } = await import('../components/CompareSkillsView');
+
+    freshData.registerTreeData(freshData.hydrateCompactTree(poe1TreePayload));
+    freshData.registerTreeData(freshData.hydrateCompactTree(poe2TreePayload));
+    freshData.registerGemsData('poe1', poe1GemsPayload);
+    freshData.registerGemsData('poe2', poe2GemsPayload);
+
+    const makeSingleBuild = (game: 'poe1' | 'poe2', ids: string[], pick?: number) => {
+      const version = game === 'poe1' ? '3_30' : '1_0';
+      const b = freshData.createEmptyBuild(game);
+      b.tree.treeVersion = version;
+      b.level = 90;
+      b.classId = 'Ranger';
+      b.ascendancyId = '';
+      b.tree.allocatedNodeIds = [freshData.getTreeForGame(game, version).classStartNodeIds.Ranger!];
+      b.mainSkillGroupId = 's';
+      b.skills = [{
+        id: 's',
+        label: 'test',
+        enabled: true,
+        mainActiveSkillIndex: pick,
+        gems: ids.map((gemId, i) => ({
+          instanceId: `g${i}`,
+          gemId,
+          level: 20,
+          quality: 0,
+          enabled: true,
+        })),
+      }];
+      return b;
+    };
+
+    const cases = [
+      { game: 'poe1' as const, name: 'vaal_toggle', left: ['poe1_vaalarc'], right: ['poe1_vaalarc'], xml: true, expectDiff: true },
+      { game: 'poe1' as const, name: 'reordered_poe1', left: ['poe1_arc', 'poe1_fireball'], right: ['poe1_fireball', 'poe1_arc'], xml: true, expectDiff: true },
+      { game: 'poe2' as const, name: 'reordered_poe2', left: ['poe2_comet', 'poe2_spark'], right: ['poe2_spark', 'poe2_comet'], xml: true, expectDiff: true },
+      { game: 'poe2' as const, name: 'saved_fire_vs_load', left: ['poe2_explosiveshot'], right: ['ExplosiveShotAmmoPlayer'], xml: false, expectDiff: true },
+      { game: 'poe1' as const, name: 'support_reorder', left: ['poe1_arc', 'poe1_supportaddedcolddamage'], right: ['poe1_supportaddedcolddamage', 'poe1_arc'], xml: true, expectDiff: false },
+    ];
+
+    const findInput = (
+      node: React.ReactNode,
+      testId: string,
+    ): ((e: { target: { checked: boolean } }) => void) | undefined => {
+      if (Array.isArray(node)) {
+        for (const ch of node) {
+          const found = findInput(ch, testId);
+          if (found) return found;
+        }
+      }
+      if (!freshReact.isValidElement<{ 'data-testid'?: string; onChange?: (e: { target: { checked: boolean } }) => void; children?: React.ReactNode }>(node)) {
+        return undefined;
+      }
+      if (typeof node.type === 'function') {
+        return findInput((node.type as (props: unknown) => React.ReactNode)(node.props), testId);
+      }
+      return node.props['data-testid'] === testId ? node.props.onChange : findInput(node.props.children, testId);
+    };
+
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      const expectedPrefix = { en: 'Selected skill ', 'zh-CN': '所选技能 ', 'zh-TW': '所選技能 ' }[locale];
+      for (const tc of cases) {
+        const prepare = (b: Build) => (tc.xml ? freshCodec.xmlToBuild(freshCodec.buildToPobXml(b)) : b);
+        const cur = prepare(makeSingleBuild(tc.game, tc.left, tc.xml ? undefined : 1));
+        const rawRef = makeSingleBuild(tc.game, tc.right, tc.xml ? undefined : 1);
+        if (tc.name === 'vaal_toggle') rawRef.skills[0]!.gems[0]!.enableGlobal1 = false;
+        const ref = freshDerive(prepare(rawRef), cur);
+
+        const curPrimary = freshCalc.resolveGroupActiveCandidates(cur, cur.skills[0]!).primary?.def.id;
+        const refPrimary = freshCalc.resolveGroupActiveCandidates(ref, ref.skills[0]!).primary?.def.id;
+        if (tc.expectDiff) expect(curPrimary, tc.name).not.toBe(refPrimary);
+        else expect(curPrimary, tc.name).toBe(refPrimary);
+
+        const paired = freshPair(cur, ref, locale);
+        expect(paired).toHaveLength(1);
+        expect(paired[0]!.status).toBe('paired');
+        expect(paired[0]!.different, `${locale}:${tc.name}`).toBe(tc.expectDiff);
+        if (tc.expectDiff) {
+          expect(paired[0]!.diffs.some(d => d.startsWith(expectedPrefix)), `${locale}:${tc.name}`).toBe(true);
+        } else {
+          expect(paired[0]!.diffs, `${locale}:${tc.name}`).toEqual([]);
+        }
+
+        // Verify CompareSkillsView filtering when Differences-only is checked
+        const slots: { value?: unknown; deps?: readonly unknown[] }[] = [];
+        const renderSkills = () => {
+          let idx = 0;
+          const memo = <T>(factory: () => T, deps: readonly unknown[]) => {
+            const prev = slots[idx];
+            if (!prev || deps.some((v, i) => !Object.is(v, prev.deps?.[i]))) {
+              slots[idx] = { value: factory(), deps };
+            }
+            return slots[idx++]!.value as T;
+          };
+          const s1 = vi.spyOn(freshReact, 'useState').mockImplementation(((init: unknown) => {
+            const entry = slots[idx++] ??= { value: typeof init === 'function' ? (init as () => unknown)() : init };
+            return [entry.value, (next: unknown) => { entry.value = typeof next === 'function' ? next(entry.value) : next; }];
+          }) as typeof freshReact.useState);
+          const s2 = vi.spyOn(freshReact, 'useMemo').mockImplementation(memo);
+          const s3 = vi.spyOn(freshReact, 'useCallback').mockImplementation(((fn: unknown, deps: readonly unknown[]) =>
+            memo(() => fn, deps)) as typeof freshReact.useCallback);
+          const s4 = vi.spyOn(freshReact, 'useRef').mockImplementation(val => memo(() => ({ current: val }), []));
+          const s5 = vi.spyOn(freshReact, 'useEffect').mockImplementation(() => {});
+          try {
+            return FreshSkillsView({ current: cur, effectiveReference: ref, locale, onTransformBuild: () => {} });
+          } finally {
+            for (const h of [s1, s2, s3, s4, s5]) h.mockRestore();
+          }
+        };
+
+        const beforeFilterTree = renderSkills();
+        const toggle = findInput(beforeFilterTree, 'compare-skills-diff-only');
+        expect(toggle).toBeDefined();
+        toggle!({ target: { checked: true } });
+        const filteredHtml = renderToStaticMarkup(renderSkills() as React.ReactElement);
+        expect(filteredHtml.includes('<article'), `${locale}:${tc.name}:filtered`).toBe(tc.expectDiff);
+        if (locale === 'zh-TW') expect(filteredHtml).not.toMatch(/[复组参备缀仅测载宝录试择败选无]/);
+      }
+    }
+  });
+
+  it('gates cold PoE 2 meta-grant groups at default or first index and preserves surviving primaries after removing item-granted meta wrappers', async () => {
+    vi.resetModules();
+    const freshData = await import('@webpob/data');
+    const freshCalc = await import('@webpob/calc');
+    const freshCodec = await import('@webpob/codec');
+    const { deriveEffectiveReferenceBuild: freshDerive } = await import('./referenceComparison');
+    const { normalizeActiveBuildSets: freshNormalize } = await import('./itemBuildTransition');
+    const {
+      canCopyReferenceSkillGroup: freshCan,
+      copyReferenceSkillGroupToBuild: freshCopy,
+      isSkillCopyRemapAmbiguous: freshAmbiguous,
+      needsSkillCopyCatalogLoad: freshNeeds,
+    } = await import('./compareItemsAndSkills');
+
+    const hydratedPoe2Tree = freshData.hydrateCompactTree(poe2TreePayload);
+    freshData.registerTreeData(hydratedPoe2Tree);
+
+    // Prepare XML round-tripped snapshot for Spark-before-Ice-Strike while warm, then reset to cold
+    freshData.registerGemsData('poe2', poe2GemsPayload);
+    const makeMetaBuild = (seq: string[], idx: number | undefined) => {
+      const b = freshData.createEmptyBuild('poe2');
+      b.tree.treeVersion = '1_0';
+      b.level = 90;
+      b.classId = 'Ranger';
+      b.ascendancyId = '';
+      b.tree.allocatedNodeIds = [50459];
+      b.mainSkillGroupId = 's';
+      b.skills = [{
+        id: 's',
+        label: 'meta_test',
+        enabled: true,
+        mainActiveSkillIndex: idx,
+        gems: seq.map((raw, i) => ({
+          instanceId: `g${i}`,
+          gemId: raw.replace(/^!/, ''),
+          level: 20,
+          quality: 0,
+          enabled: true,
+          fromItem: raw.startsWith('!'),
+        })),
+      }];
+      return b;
+    };
+    const xmlSparkBeforeIceJson = JSON.stringify(
+      freshCodec.xmlToBuild(
+        freshCodec.buildToPobXml(makeMetaBuild(['!poe2_summonsquire', 'poe2_spark', 'poe2_ice_strike'], undefined)),
+      ),
+    );
+
+    // Reset to cold catalog to verify first/default meta-grant groups gate until catalog loads
+    vi.resetModules();
+    const coldData = await import('@webpob/data');
+    const coldCalc = await import('@webpob/calc');
+    const { deriveEffectiveReferenceBuild: coldDerive } = await import('./referenceComparison');
+    const { normalizeActiveBuildSets: coldNormalize } = await import('./itemBuildTransition');
+    const {
+      canCopyReferenceSkillGroup: coldCan,
+      copyReferenceSkillGroupToBuild: coldCopy,
+      isSkillCopyRemapAmbiguous: coldAmbiguous,
+      needsSkillCopyCatalogLoad: coldNeeds,
+    } = await import('./compareItemsAndSkills');
+
+    coldData.registerTreeData(hydratedPoe2Tree);
+    expect(coldData.hasOfficialGemsLoaded('poe2')).toBe(false);
+
+    const cur = coldData.createEmptyBuild('poe2');
+    cur.tree.treeVersion = '1_0';
+    cur.level = 90;
+    cur.classId = 'Ranger';
+    cur.ascendancyId = '';
+    cur.skills = [];
+    cur.tree.allocatedNodeIds = [50459];
+
+    const metaCases = [
+      {
+        name: 'squire_default_ammo',
+        raw: { ...cur, mainSkillGroupId: 's', skills: [{ id: 's', label: 'squire_default', enabled: true, mainActiveSkillIndex: undefined, gems: [
+          { instanceId: 'g0', gemId: 'poe2_summonsquire', level: 20, quality: 0, enabled: true, fromItem: true },
+          { instanceId: 'g1', gemId: 'ExplosiveShotAmmoPlayer', level: 20, quality: 0, enabled: true, fromItem: false },
+        ] }] },
+        expectedPrimary: 'poe2_explosiveshot',
+        expectedIndex: undefined,
+        expectedGems: ['poe2_explosiveshot'],
+      },
+      {
+        name: 'squire_index1_ammo',
+        raw: { ...cur, mainSkillGroupId: 's', skills: [{ id: 's', label: 'squire_1', enabled: true, mainActiveSkillIndex: 1, gems: [
+          { instanceId: 'g0', gemId: 'poe2_summonsquire', level: 20, quality: 0, enabled: true, fromItem: true },
+          { instanceId: 'g1', gemId: 'ExplosiveShotAmmoPlayer', level: 20, quality: 0, enabled: true, fromItem: false },
+        ] }] },
+        expectedPrimary: 'poe2_explosiveshot',
+        expectedIndex: 1,
+        expectedGems: ['poe2_explosiveshot'],
+      },
+      {
+        name: 'squire_xml_spark_before_ice_strike',
+        raw: JSON.parse(xmlSparkBeforeIceJson) as Build,
+        expectedPrimary: 'poe2_ice_strike',
+        expectedIndex: 2,
+        expectedGems: ['poe2_spark', 'poe2_ice_strike'],
+      },
+      {
+        name: 'coc_ammo_before_comet',
+        raw: { ...cur, mainSkillGroupId: 's', skills: [{ id: 's', label: 'coc_default', enabled: true, mainActiveSkillIndex: undefined, gems: [
+          { instanceId: 'g0', gemId: 'poe2_castoncriticalstrike', level: 20, quality: 0, enabled: true, fromItem: true },
+          { instanceId: 'g1', gemId: 'poe2_explosiveshotammoplayer', level: 20, quality: 0, enabled: true, fromItem: false },
+          { instanceId: 'g2', gemId: 'poe2_comet', level: 20, quality: 0, enabled: true, fromItem: false },
+        ] }] },
+        expectedPrimary: 'poe2_comet',
+        expectedIndex: 3,
+        expectedGems: ['poe2_explosiveshotammoplayer', 'poe2_comet'],
+      },
+    ];
+
+    const derivedCases = metaCases.map(mc => ({ ...mc, ref: coldDerive(mc.raw, cur) }));
+    for (const mc of derivedCases) {
+      const grp = mc.ref.skills[0]!;
+      expect(coldAmbiguous(mc.ref, grp), mc.name).toBe(true);
+      expect(coldNeeds(cur, mc.ref, grp), mc.name).toBe(true);
+      expect(coldCan(cur, mc.ref, grp, 'en').ok, mc.name).toBe(false);
+      expect(coldCopy(cur, mc.ref, grp, 'en').ok, mc.name).toBe(false);
+    }
+
+    coldData.registerGemsData('poe2', poe2GemsPayload);
+    for (const mc of derivedCases) {
+      const grp = mc.ref.skills[0]!;
+      const snap = JSON.stringify(mc.ref);
+      expect(coldCan(cur, mc.ref, grp, 'en').ok, mc.name).toBe(true);
+      expect(coldCalc.resolveGroupActiveCandidates(mc.ref, grp).primary?.def.id, mc.name).toBe(mc.expectedPrimary);
+      const out = coldCopy(cur, mc.ref, grp, 'en');
+      if (!out.ok) throw Error(`${mc.name}: ${out.reason}`);
+      const reconciled = coldCalc.reconcileGrantedSkillGroups(coldNormalize(out.nextBuild));
+      const copied = reconciled.skills.at(-1)!;
+      expect(copied.mainActiveSkillIndex, mc.name).toBe(mc.expectedIndex);
+      expect(copied.gems.map(g => g.gemId), mc.name).toEqual(mc.expectedGems);
+      expect(coldCalc.resolveGroupActiveCandidates(reconciled, copied).primary?.def.id, mc.name).toBe(mc.expectedPrimary);
+      expect(JSON.stringify(mc.ref), mc.name).toBe(snap);
+    }
+    void [freshCan, freshCopy, freshAmbiguous, freshNeeds, freshNormalize];
   });
 });

@@ -19,7 +19,7 @@ import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { localizeCleanText, stripPoEMarkup } from './alliesWorkspace';
 import { deltaPercent, semanticJson } from './buildExperience';
 import { addItemToBuild, socketJewelInBuild } from './itemBuildTransition';
-import { lookupKnownGemCategoryById, type ColdGemCategory } from './knownGemCategories';
+import { isKnownPoe2MetaWrapperId, lookupKnownGemCategoryById, type ColdGemCategory } from './knownGemCategories';
 import {
   canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand, hasCantUseBodyArmour, hasCantUseHelmet,
   resolveItemWeaponHandedness, validatePoe2OffHandSlot,
@@ -454,7 +454,7 @@ function indexedGroups(build: Build, locale: Locale) {
       if (nonSupport) active.add(gem.key);
       weights.set(gem.key, (weights.get(gem.key) ?? 0) + (nonSupport ? 3 : 1));
     }
-    return { group, gems, weights, active, index, main: group.id === build.mainSkillGroupId };
+    return { build, group, gems, weights, active, index, main: group.id === build.mainSkillGroupId };
   });
 }
 type IndexedGroup = ReturnType<typeof indexedGroups>[number];
@@ -492,10 +492,63 @@ function gemDiffs(a: GemInstance, b: GemInstance, locale: Locale) {
   if (a.level !== b.level) diffs.push('Lv.' + a.level + ' → Lv.' + b.level);
   if (a.quality !== b.quality) diffs.push('Q' + a.quality + '% → Q' + b.quality + '%');
   if (a.enabled !== b.enabled) diffs.push(enabledText(a.enabled, locale) + ' → ' + enabledText(b.enabled, locale));
+  if ((a.enableGlobal1 ?? true) !== (b.enableGlobal1 ?? true)) {
+    diffs.push(
+      uiText(locale, '主技能效果 ', 'Primary effect ', '主技能效果 ') +
+        enabledText(a.enableGlobal1 ?? true, locale) + ' → ' + enabledText(b.enableGlobal1 ?? true, locale),
+    );
+  }
+  if ((a.enableGlobal2 ?? true) !== (b.enableGlobal2 ?? true)) {
+    diffs.push(
+      uiText(locale, '次技能效果 ', 'Secondary effect ', '次技能效果 ') +
+        enabledText(a.enableGlobal2 ?? true, locale) + ' → ' + enabledText(b.enableGlobal2 ?? true, locale),
+    );
+  }
   if ((a.count ?? 1) !== (b.count ?? 1)) {
     diffs.push(uiText(locale, '数量 ', 'Count ', '數量 ') + (a.count ?? 1) + ' → ' + (b.count ?? 1));
   }
   return [...diffs, ...diffLabels(partLabels(a, locale), partLabels(b, locale))];
+}
+
+function selectedSkillDiff(a: IndexedGroup, b: IndexedGroup, locale: Locale): string | undefined {
+  const left = resolveGroupActiveCandidates(a.build, a.group).primary;
+  const right = resolveGroupActiveCandidates(b.build, b.group).primary;
+  const prefix = uiText(locale, '所选技能 ', 'Selected skill ', '所選技能 ');
+  const noneText = uiText(locale, '无', 'None', '無');
+  if (!left && !right) {
+    if (hasOfficialGemsLoaded(a.build.game) && hasOfficialGemsLoaded(b.build.game)) {
+      return undefined;
+    }
+    const pickCold = (entry: IndexedGroup) => {
+      const actives = entry.gems.filter(g => g.gem.enabled && g.displayCategory === 'active');
+      if (!actives.length) return undefined;
+      const idx = Math.max(0, Math.min(actives.length - 1, (entry.group.mainActiveSkillIndex ?? 1) - 1));
+      return actives[idx];
+    };
+    const leftCold = pickCold(a);
+    const rightCold = pickCold(b);
+    if ((leftCold?.key ?? '') === (rightCold?.key ?? '')) return undefined;
+    const leftName = leftCold?.name ?? noneText;
+    const rightName = rightCold?.name ?? noneText;
+    return leftName === rightName
+      ? `${prefix}${leftName} (${leftCold?.key ?? 'none'}) → ${rightName} (${rightCold?.key ?? 'none'})`
+      : `${prefix}${leftName} → ${rightName}`;
+  }
+  const leftId = left?.def.id.trim().toLowerCase() ?? '';
+  const rightId = right?.def.id.trim().toLowerCase() ?? '';
+  if (leftId === rightId) return undefined;
+  const formatPrimary = (entry: typeof left) => {
+    if (!entry) return noneText;
+    const localized = localizeCleanText(entry.def.name, locale);
+    if (localized) return localized;
+    const fallback = stripPoEMarkup(entry.inst.nameSpec ?? entry.def.id);
+    return locale === 'zh-TW' ? toTraditionalZh(fallback) : fallback;
+  };
+  const leftName = formatPrimary(left);
+  const rightName = formatPrimary(right);
+  return leftName === rightName
+    ? `${prefix}${leftName} (${left?.def.id ?? 'none'}) → ${rightName} (${right?.def.id ?? 'none'})`
+    : `${prefix}${leftName} → ${rightName}`;
 }
 
 function groupLabels({ group, main }: IndexedGroup, locale: Locale) {
@@ -558,6 +611,8 @@ export function pairSkillGroupsForCompare(current: Build, effectiveReference: Bu
   function compare(a?: IndexedGroup, b?: IndexedGroup, score = 0): SkillComparison {
     const gems = alignGems(a?.gems ?? [], b?.gems ?? [], locale);
     const diffs = a && b ? diffLabels(groupLabels(a, locale), groupLabels(b, locale)) : [];
+    const primaryDiff = a && b ? selectedSkillDiff(a, b, locale) : undefined;
+    if (primaryDiff) diffs.push(primaryDiff);
     return {
       status: !a ? 'reference_only' : !b ? 'current_only' : 'paired',
       curGroup: a?.group, refGroup: b?.group, similarity: score, diffs, gems,
@@ -602,11 +657,28 @@ export function isSkillCopyEligibilityAmbiguous(effectiveReference: Build, group
   return true;
 }
 
+function mightInvolvePoe2MetaWrapper(
+  effectiveReference: Build,
+  group: SkillGroup,
+  resolved: ReturnType<typeof resolveGroupActiveCandidates>,
+): boolean {
+  if (effectiveReference.game !== 'poe2') return false;
+  if (resolved.poe2MetaResolution?.isMetaGroup) return true;
+  if (hasOfficialGemsLoaded('poe2')) return false;
+  return group.gems.some(inst =>
+    inst.enabled &&
+    !resolveCalculatorGemDefinition(effectiveReference, inst) &&
+    isKnownPoe2MetaWrapperId(inst.gemId),
+  );
+}
+
 export function isSkillCopyRemapAmbiguous(effectiveReference: Build, group: SkillGroup): boolean {
   const removedEnabledGrant = group.gems.some(gem => gem.fromItem && gem.enabled);
-  if (!removedEnabledGrant || (group.mainActiveSkillIndex ?? 1) <= 1) return false;
-  if (hasOfficialGemsLoaded(effectiveReference.game)) return false;
+  if (!removedEnabledGrant || hasOfficialGemsLoaded(effectiveReference.game)) return false;
   const resolved = resolveGroupActiveCandidates(effectiveReference, group);
+  if ((group.mainActiveSkillIndex ?? 1) <= 1 && !mightInvolvePoe2MetaWrapper(effectiveReference, group, resolved)) {
+    return false;
+  }
   return group.gems.some(inst => {
     if (!inst.enabled) return false;
     if (resolveCalculatorGemDefinition(effectiveReference, inst)) {
@@ -666,38 +738,46 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
       '移除裝備自帶技能後未保留已驗證的主動技能，無法複製此技能組。'));
   }
   let plannedGems = kept.map(g => ({ ...g.gem }));
-  let mainActiveSkillIndex = group.mainActiveSkillIndex;
+  const origActiveSkillIndex = group.mainActiveSkillIndex;
+  let mainActiveSkillIndex = origActiveSkillIndex;
   // Removing only disabled item-granted gems cannot alter the eligible active candidate list.
   const removedEnabledGrant = resolved.some(g => g.gem.fromItem && g.gem.enabled);
-  if (mainActiveSkillIndex != null && mainActiveSkillIndex > 1 && removedEnabledGrant) {
-    if (isSkillCopyRemapAmbiguous(effectiveReference, group)) {
-      return reject(uiText(locale, '需先加载完整宝石目录以保留主技能选择',
-        'Full gem catalog is required to preserve active skill selection',
-        '需先載入完整寶石目錄以保留主技能選擇'));
-    }
+  if (removedEnabledGrant && isSkillCopyRemapAmbiguous(effectiveReference, group)) {
+    return reject(uiText(locale, '需先加载完整宝石目录以保留主技能选择',
+      'Full gem catalog is required to preserve active skill selection',
+      '需先載入完整寶石目錄以保留主技能選擇'));
+  }
+  const requestedIndex = origActiveSkillIndex ?? 1;
+  const needsActiveSelectionRemap =
+    removedEnabledGrant &&
+    (requestedIndex > 1 || Boolean(groupCandidates.poe2MetaResolution?.isMetaGroup));
+  if (needsActiveSelectionRemap) {
+    const toStoredIndex = (idx: number) => (origActiveSkillIndex === undefined && idx === 1 ? undefined : idx);
     const before = enumerateSelectionEntries(effectiveReference, group);
     let after = enumerateSelectionEntries(current, {
       ...group, gems: plannedGems, weaponSets, mainActiveSkillIndex: 1,
     }).entries;
     if (!after.length) {
       const enabledActive = resolved.filter(g => g.active && g.gem.enabled);
-      const preceding = enabledActive.slice(0, Math.max(0, mainActiveSkillIndex)).filter(g => !g.gem.fromItem).length;
-      mainActiveSkillIndex = enabledActive.some(g => !g.gem.fromItem) ? Math.max(1, preceding) : 1;
+      const preceding = enabledActive.slice(0, Math.max(0, requestedIndex)).filter(g => !g.gem.fromItem).length;
+      const fallbackIdx = enabledActive.some(g => !g.gem.fromItem) ? Math.max(1, preceding) : 1;
+      mainActiveSkillIndex = toStoredIndex(fallbackIdx);
     } else if (before.entries.length) {
       const sameEntry = (a: ActiveSelectionEntry, b: ActiveSelectionEntry) =>
         a.instanceId === b.instanceId && a.defId === b.defId && a.supportInstanceId === b.supportInstanceId;
-      const clampedIdx = Math.max(0, Math.min(before.entries.length - 1, mainActiveSkillIndex - 1));
+      const clampedIdx = Math.max(0, Math.min(before.entries.length - 1, requestedIndex - 1));
       const target = before.primary ?? before.entries[clampedIdx]!;
       const exact = after.findIndex(c => sameEntry(c, target));
       if (exact >= 0) {
-        mainActiveSkillIndex = exact + 1;
+        let nextIndex = exact + 1;
+        mainActiveSkillIndex = toStoredIndex(nextIndex);
         let destCheck = enumerateSelectionEntries(current, {
           ...group, gems: plannedGems, weaponSets, mainActiveSkillIndex,
         });
         if (
           (!destCheck.primary || !sameEntry(destCheck.primary, target)) &&
           current.game === 'poe2' &&
-          mainActiveSkillIndex === 1 &&
+          nextIndex === 1 &&
           !target.supportInstanceId
         ) {
           const instIdx = plannedGems.findIndex(g => g.instanceId === target.instanceId);
@@ -712,7 +792,10 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
               ...group, gems: plannedGems, weaponSets, mainActiveSkillIndex: 1,
             }).entries;
             const canonExact = after.findIndex(c => sameEntry(c, target));
-            if (canonExact >= 0) mainActiveSkillIndex = canonExact + 1;
+            if (canonExact >= 0) {
+              nextIndex = canonExact + 1;
+              mainActiveSkillIndex = toStoredIndex(nextIndex);
+            }
             destCheck = enumerateSelectionEntries(current, {
               ...group, gems: plannedGems, weaponSets, mainActiveSkillIndex,
             });
@@ -730,7 +813,7 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
           const found = after.findIndex(c => sameEntry(c, before.entries[idx]!));
           if (found >= 0) { survivor = found; break; }
         }
-        mainActiveSkillIndex = survivor >= 0 ? survivor + 1 : 1;
+        mainActiveSkillIndex = toStoredIndex(survivor >= 0 ? survivor + 1 : 1);
       }
     }
   }
