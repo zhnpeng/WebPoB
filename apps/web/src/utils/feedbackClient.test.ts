@@ -1800,4 +1800,19 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
     expect(sanitizedXml).not.toContain(']]&gt;');
     expect(sanitizedXml).toContain('Adds 10 to 20 Fire Damage &amp; token=[REDACTED]');
   });
+
+  it('shows a previously published ticket as pending against an older pre-submission board snapshot, while hiding it after post-submission rotation', () => {
+    const myTickets = [
+      { ticketId: 'FB-88', submittedAt: '2026-12-27T11:00:00Z', published: true },
+    ];
+    expect(
+      getPendingMyTickets(myTickets, [], { boardUpdatedAt: '2026-12-06T03:00:00Z' }).map(
+        (t) => t.ticketId,
+      ),
+    ).toEqual(['FB-88']);
+    expect(
+      getPendingMyTickets(myTickets, [], { boardUpdatedAt: '2026-12-27T12:00:00Z' }),
+    ).toEqual([]);
+    expect(getPendingMyTickets(myTickets, [])).toEqual([]);
+  });
 });

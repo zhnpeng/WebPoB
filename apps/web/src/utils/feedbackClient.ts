@@ -1071,10 +1071,14 @@ export function getPendingMyTickets(
   const published = new Set(boardItems.map((item) => item.ticketId.toUpperCase()));
   const boardMs = Date.parse(opts?.boardUpdatedAt ?? '');
   const ttlMs = opts?.ttlMs ?? PENDING_MY_TICKET_TTL_MS;
-  return myTickets.filter(
-    (ticket) => !ticket.published && !published.has(ticket.ticketId.toUpperCase())
-      && !isExpiredPendingTicket(ticket, boardMs, ttlMs),
-  );
+  return myTickets.filter((ticket) => {
+    if (published.has(ticket.ticketId.toUpperCase())) return false;
+    const submittedMs = Date.parse(ticket.submittedAt);
+    const predatesSubmission =
+      Number.isFinite(boardMs) && Number.isFinite(submittedMs) && boardMs < submittedMs;
+    if (ticket.published && !predatesSubmission) return false;
+    return !isExpiredPendingTicket(ticket, boardMs, ttlMs);
+  });
 }
 
 export function getMyFeedbackTicketCount(
