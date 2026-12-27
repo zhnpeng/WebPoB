@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyBuild } from '@webpob/data';
 import { t } from '@webpob/i18n';
 import { LabsModal } from '../components/LabsModal';
-import { TopBar } from '../components/TopBar';
 import { TreeSpecCompareDrawer, TreeSpecCompareStats } from '../components/TreeSpecCompareDrawer';
 import { TreeSpecManagerModal } from '../components/TreeSpecManagerModal';
 import { useWebPobStore as store } from '../store/useWebPobStore';
@@ -17,10 +16,17 @@ vi.mock('../store/useWebPobStore', async original => {
   return { useWebPobStore: Object.assign(() => actual.useWebPobStore.getState(), actual.useWebPobStore) };
 });
 
-afterEach(() => store.setState(store.getInitialState(), true));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  store.setState(store.getInitialState(), true);
+});
 
 describe('graduated passive tree comparison', () => {
-  it('enables tree management in the default store without a TopBar Beta badge', () => {
+  it('enables tree management in the default store without a TopBar Beta badge', async () => {
+    vi.stubGlobal('__APP_VERSION__', '0.9.86');
+    vi.stubGlobal('__GIT_SHA__', '0000000');
+    vi.stubGlobal('__BUILT_AT__', '2026-12-27T00:00:00Z');
+    const { TopBar } = await import('../components/TopBar');
     expect(store.getState().experiments['tree-compare']).toBe(true);
     expect(renderToStaticMarkup(createElement(TopBar))).not.toContain('active-experiments-badge');
   });
