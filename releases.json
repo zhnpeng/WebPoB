@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.85",
+      "tag": "v0.9.85",
+      "commit": "a121a57c",
+      "deploymentId": "86b50233-3b64-45dd-96e5-e643608f7549",
+      "previewUrl": "https://86b50233.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Fix PoE 2 conquered Timeless Notable Chinese search indexing, align WeGame Timeless import ownership, and expand dual-game Timeless regression coverage",
+      "status": "active",
+      "deployedAt": "2026-12-27T03:30:46.871Z"
+    },
+    {
       "version": "0.9.84",
       "tag": "v0.9.84",
       "commit": "8384c913",
@@ -11,7 +22,7 @@
       "previewUrl": "https://ff56d6d5.webpob.pages.dev",
       "branch": "main",
       "notes": "Restore Main Skill hero card, focus TopBar hierarchy, and polish responsive forms and IME controls",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-27T00:30:25.588Z"
     },
     {
@@ -1543,5 +1554,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-27T00:30:25.588Z"
+  "updatedAt": "2026-12-27T03:30:46.871Z"
 }
