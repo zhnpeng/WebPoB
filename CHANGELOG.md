@@ -1,3 +1,7 @@
+## v0.9.84 - 2026-12-27
+
+- Restore Main Skill hero card, focus TopBar hierarchy, and polish responsive forms and IME controls
+
 ## v0.9.83 - 2026-12-26
 
 - PoE 2 Crafting Simulator Wave 4 UX refactor, 33 1.0 Formula Book recipes, inline affix editing, and Route Planner goal diagnostics
