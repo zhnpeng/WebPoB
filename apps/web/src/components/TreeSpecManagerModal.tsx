@@ -162,7 +162,7 @@ export function TreeSpecManagerModal({
                   className={button}
                   onClick={() => {
                     setEditing(index);
-                    setTitle(spec.title);
+                    setTitle(typeof spec.title === 'string' ? spec.title : '');
                   }}
                 >
                   {text('重命名', 'Rename', '重新命名')}

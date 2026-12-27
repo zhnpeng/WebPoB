@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Build, CalcOutput, Locale, TreeSpec } from '@webpob/core';
 import { uiText } from '@webpob/i18n';
 import { getDesktopTreeTopDrawerClass } from '../utils/passiveTreeLayout';
 import { POE2_WEAPON_SET_PALETTE } from '../utils/poe2/weaponSetPalette';
 import { formatTreeSpecTitle } from '../utils/buildDisplayLabels';
 import { calculateBuildInWorker } from '../workers/calcWorkerClient';
+import { verifiedOutputContext } from '../workers/calcContext';
 import {
   buildBuildForTreeSpec,
   diffCalcOutputs,
@@ -46,10 +47,18 @@ const groups: Array<[CompareCategory, string, string, string]> = [
   ['attributes', '属性', 'Attributes', '屬性'],
 ];
 
+function verifiedStats(output: CalcOutput, build: Build): boolean {
+  return output.game === build.game && verifiedOutputContext(output, build) &&
+    !output.warnings.some(({ code }) => /MISSING|UNAVAILABLE|FAILED|FALLBACK|INCOMPLETE/i.test(code));
+}
+
 export function TreeSpecCompareDrawer({
   build,
   baseline,
   calc,
+  calcReady = true,
+  dataLoading = false,
+  calcError = null,
   locale,
   diff,
   open,
@@ -62,6 +71,9 @@ export function TreeSpecCompareDrawer({
   build: Build;
   baseline: TreeSpec;
   calc: CalcOutput;
+  calcReady?: boolean;
+  dataLoading?: boolean;
+  calcError?: string | null;
   locale: Locale;
   treeRevision: number;
   hasCompactWarband?: boolean;
@@ -82,30 +94,46 @@ export function TreeSpecCompareDrawer({
   // therefore reuse the exact same baseline calculation, including while collapsed.
   const input = buildBuildForTreeSpec(build, baseline);
   const key = JSON.stringify([input, locale, treeRevision]);
-  const latestInput = useRef(input);
-  latestInput.current = input;
-  const [result, setResult] = useState<{ key: string; calc?: CalcOutput; error?: boolean } | null>(
-    null,
-  );
+  const [result, setResult] = useState<{ key: string; calc: CalcOutput | 'unverified' | 'error' } | null>(null);
   useEffect(() => {
     let alive = true;
-    void calculateBuildInWorker(latestInput.current, locale)
+    void calculateBuildInWorker(input, locale)
       .then((value) => {
-        if (alive) setResult({ key, calc: value });
+        if (alive) setResult({ key, calc: verifiedStats(value, input) ? value : 'unverified' });
       })
       .catch(() => {
-        if (alive) setResult({ key, error: true });
+        if (alive) setResult({ key, calc: 'error' });
       });
     return () => {
       alive = false;
     };
   }, [key, locale]);
-  const rows = useMemo(
-    () =>
-      result?.key === key && result.calc ? diffCalcOutputs(calc, result.calc, build.game) : null,
-    [result, key, calc, build.game],
-  );
   const text = (zh: string, en: string, tw: string) => uiText(locale, zh, en, tw);
+  const comparison = useMemo(() => {
+    if (calcError) return text(
+      '当前构筑计算失败，暂时无法对比属性',
+      'Active build calculation failed; stat comparison unavailable',
+      '目前流派計算失敗，暫時無法對比屬性',
+    );
+    if (!calcReady || dataLoading) return text(
+      '正在更新当前方案属性…', 'Updating active spec stats…', '正在更新目前方案屬性…',
+    );
+    if (result?.key !== key) return text('正在计算基准方案…', 'Calculating baseline…', '正在計算基準方案…');
+    if (result.calc === 'error') return text(
+      '计算失败，请重新选择基准方案',
+      'Calculation failed. Select the baseline again.',
+      '計算失敗，請重新選擇基準方案',
+    );
+    if (result.calc === 'unverified' || !verifiedStats(calc, build) ||
+      calc.context?.dataRevision !== result.calc.context?.dataRevision) {
+      return text(
+        '基准或当前方案数据未完成校验，仅显示路线差异',
+        'Baseline or active tree data could not be verified; showing route diff only',
+        '基準或目前方案資料未完成校驗，僅顯示路線差異',
+      );
+    }
+    return diffCalcOutputs(calc, result.calc, build.game);
+  }, [calcError, calcReady, dataLoading, result, key, calc, build, locale]);
   if (!open) return null;
   return (
     <aside
@@ -142,22 +170,14 @@ export function TreeSpecCompareDrawer({
         </div>
       </div>
       <div className="p-3 space-y-4" aria-live="polite">
-        {!rows ? (
-          <p className="text-zinc-400">
-            {result?.key === key && result.error
-              ? text(
-                  '计算失败，请重新选择基准方案',
-                  'Calculation failed. Select the baseline again.',
-                  '計算失敗，請重新選擇基準方案',
-                )
-              : text('正在计算基准方案…', 'Calculating baseline…', '正在計算基準方案…')}
-          </p>
-        ) : rows.length === 0 ? (
+        {typeof comparison === 'string' ? (
+          <p className="text-zinc-400">{comparison}</p>
+        ) : comparison.length === 0 ? (
           <p className="text-zinc-400">
             {text('两套方案属性完全一致', 'Both specs have identical stats', '兩套方案屬性完全一致')}
           </p>
         ) : (
-          <TreeSpecCompareStats rows={rows} locale={locale} />
+          <TreeSpecCompareStats rows={comparison} locale={locale} />
         )}
       </div>
     </aside>

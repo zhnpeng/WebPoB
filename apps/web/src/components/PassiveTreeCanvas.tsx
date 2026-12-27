@@ -577,6 +577,7 @@ export function PassiveTreeCanvas() {
     build,
     calc,
     calcReady,
+    calcError,
     dataLoading,
     treeRevision,
     treePaintMode,
@@ -4573,7 +4574,28 @@ export function PassiveTreeCanvas() {
         </>}
       </div>
       {specManagerOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[specManagerOpen]}><Suspense fallback={null}><TreeSpecManagerModal onClose={closeSpecManager} onCompare={selectCompare} beforeStructureChange={() => selectCompare(null)} /></Suspense></ErrorBoundary>}
-      {effectiveCompareSpec && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[effectiveCompareIdx]}><Suspense fallback={null}><TreeSpecCompareDrawer build={build} baseline={effectiveCompareSpec} calc={calc} locale={locale} treeRevision={treeRevision} diff={specDiff} open={compareDrawerOpen && !jumpDrawerOpen && !allocatedDrawerOpen && !heatmapEnabled} hasCompactWarband={false} onCollapse={() => setCompareDrawerOpen(false)} onClose={() => selectCompare(null)} onSwitch={() => { switchTreeSpec(effectiveCompareIdx!); selectCompare(activeTreeSpecIdx); }} /></Suspense></ErrorBoundary>}
+      {effectiveCompareSpec && (
+        <ErrorBoundary scope="workspace" locale={locale} resetKeys={[effectiveCompareIdx]}>
+          <Suspense fallback={null}>
+            <TreeSpecCompareDrawer
+              build={build}
+              baseline={effectiveCompareSpec}
+              calc={calc}
+              calcReady={calcReady}
+              dataLoading={dataLoading}
+              calcError={calcError}
+              locale={locale}
+              treeRevision={treeRevision}
+              diff={specDiff}
+              open={compareDrawerOpen && !jumpDrawerOpen && !allocatedDrawerOpen && !heatmapEnabled}
+              hasCompactWarband={false}
+              onCollapse={() => setCompareDrawerOpen(false)}
+              onClose={() => selectCompare(null)}
+              onSwitch={() => { switchTreeSpec(effectiveCompareIdx!); selectCompare(activeTreeSpecIdx); }}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       </> : <>
       {/* Bottom-Right Multi-Spec Tree Switcher & Visual Diff Bar */}

@@ -16,11 +16,13 @@ import { getClassesForGame } from '@webpob/data';
 import { localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
 import { useWebPobStore, type ActiveTab } from '../store/useWebPobStore';
 import { computeUrlImportSignature, markUrlImported } from '../storage/draftAutosave';
+import { hasAlliesWorkspace } from '../utils/alliesWorkspace';
 import { buildSummaryToMarkdown, downloadBuildSummaryPng } from '../utils/exportBuildCard';
 
 export type CommandPaletteMode = 'command' | 'shortcuts';
 
 interface CommandPaletteModalProps {
+  shortcutTabs: readonly { id: ActiveTab }[];
   open: boolean;
   initialMode?: CommandPaletteMode;
   onOpenLabs?: () => void;
@@ -73,37 +75,24 @@ const GROUP_LABELS: Record<CommandGroup, { en: string; zh: string }> = {
   'Language & Help': { en: 'Language & Help', zh: '语言与帮助' },
 };
 
-const NAV_TABS: Array<{ id: ActiveTab; en: string; zh: string; key: string; keywords: string[] }> = [
-  { id: 'overview', en: 'Build Overview', zh: '构筑总览', key: '', keywords: ['overview', 'dashboard', '总览'] },
-  { id: 'tree', en: 'Passive Tree', zh: '天赋树', key: '1', keywords: ['tree', 'passive', 'skill tree', '天赋', '树'] },
-  { id: 'skills', en: 'Skills & Gems', zh: '技能与宝石', key: '2', keywords: ['skills', 'gems', '技能', '宝石'] },
-  { id: 'items', en: 'Items & Flasks', zh: '装备与药剂', key: '3', keywords: ['items', 'gear', 'flasks', '装备', '药剂'] },
-  { id: 'calcs', en: 'Calcs & Breakdown', zh: '计算明细', key: '4', keywords: ['calcs', 'damage', 'defence', '计算', '伤害', '防御'] },
-  { id: 'config', en: 'Configuration', zh: '配置', key: '5', keywords: ['config', 'settings', '配置', '设置'] },
-  { id: 'compare', en: 'Reference Comparison', zh: '参考对比', key: '', keywords: ['compare', 'reference', '对比', '参考', '對比'] },
-  { id: 'import', en: 'Import / Export', zh: '导入 / 导出', key: '6', keywords: ['import', 'export', 'pob', '导入', '导出', 'poe.ninja', 'ninja', 'pobb.in', 'wegame', '导入 pob', '匯入 pob'] },
-  { id: 'notes', en: 'Notes', zh: '笔记', key: '7', keywords: ['notes', 'notes tab', '笔记'] },
+const NAV_TABS: Array<{ id: ActiveTab; en: string; zh: string; keywords: string[] }> = [
+  { id: 'overview', en: 'Build Overview', zh: '构筑总览', keywords: ['overview', 'dashboard', '总览'] },
+  { id: 'tree', en: 'Passive Tree', zh: '天赋树', keywords: ['tree', 'passive', 'skill tree', '天赋', '树'] },
+  { id: 'skills', en: 'Skills & Gems', zh: '技能与宝石', keywords: ['skills', 'gems', '技能', '宝石'] },
+  { id: 'allies', en: 'Allies & Minions', zh: '友军与召唤物', keywords: ['allies', 'minions', 'spectres', 'companions', '友军', '召唤物', '灵体', '伙伴', '友軍', '召喚物'] },
+  { id: 'items', en: 'Items & Flasks', zh: '装备与药剂', keywords: ['items', 'gear', 'flasks', '装备', '药剂'] },
+  { id: 'craft', en: 'Crafting Simulator', zh: '模拟做装', keywords: ['craft', 'currency', 'omen', 'essence', '做装', '通货', '模拟', '模擬', '通貨'] },
+  { id: 'calcs', en: 'Calcs & Breakdown', zh: '计算明细', keywords: ['calcs', 'damage', 'defence', '计算', '伤害', '防御'] },
+  { id: 'config', en: 'Configuration', zh: '配置', keywords: ['config', 'settings', '配置', '设置'] },
+  { id: 'compare', en: 'Reference Comparison', zh: '参考对比', keywords: ['compare', 'reference', '对比', '参考', '對比'] },
+  { id: 'import', en: 'Import / Export', zh: '导入 / 导出', keywords: ['import', 'export', 'pob', '导入', '导出', 'poe.ninja', 'ninja', 'pobb.in', 'wegame', '导入 pob', '匯入 pob'] },
+  { id: 'notes', en: 'Notes', zh: '笔记', keywords: ['notes', 'notes tab', '笔记'] },
 ];
-
-const POE2_CRAFT_TAB = {
-  id: 'craft' as ActiveTab,
-  en: 'Crafting Simulator',
-  zh: '模拟做装',
-  key: '4',
-  keywords: ['craft', 'currency', 'omen', 'essence', '做装', '通货', '模拟', '模擬', '通貨'],
-};
-
-function getNavTabsForGame(game: 'poe1' | 'poe2') {
-  const tabs = [...NAV_TABS];
-  if (game === 'poe2') tabs.splice(tabs.findIndex(tab => tab.id === 'items') + 1, 0, POE2_CRAFT_TAB);
-  let digit = 0;
-  return tabs.map(tab => tab.key === '' ? tab : { ...tab, key: String(++digit) });
-}
 
 const SHORTCUTS: Array<{
   groupEn: string;
   groupZh: string;
-  rows: Array<{ keys: string; keysZh?: string; keysZhTw?: string; en: string; zh: string }>;
+  rows: Array<{ keys: string; keysPoe2?: string; keysZh?: string; keysZhTw?: string; en: string; zh: string }>;
 }> = [
   {
     groupEn: 'Global',
@@ -112,7 +101,7 @@ const SHORTCUTS: Array<{
       { keys: 'Ctrl/Cmd + S', en: 'Save current build to local library', zh: '保存当前构筑到本地 BD 库' },
       { keys: 'Ctrl/Cmd + K', en: 'Open Command Palette', zh: '打开命令面板' },
       { keys: '?', en: 'Open Shortcuts Cheat Sheet', zh: '打开快捷键速查表' },
-      { keys: '1 – 7', en: 'Switch navigation tabs', zh: '切换导航标签页' },
+      { keys: '1 – 7', keysPoe2: '1 – 7 (PoE 1) / 1 – 8 (PoE 2)', en: 'Switch navigation tabs', zh: '切换导航标签页' },
       { keys: 'Ctrl/Cmd + Z', en: 'Undo last build change', zh: '撤销上一步构筑修改' },
       { keys: 'Ctrl/Cmd + Y', en: 'Redo last build change', zh: '重做上一步构筑修改' },
       { keys: 'Ctrl/Cmd + Shift + Z', en: 'Redo (alternate)', zh: '重做（替代快捷键）' },
@@ -170,7 +159,7 @@ export function matchesCommandPaletteQuery(command: Pick<PaletteCommand, 'labelE
   return false;
 }
 
-export function CommandPaletteModal({ open, initialMode = 'command', onClose, onOpenLabs }: CommandPaletteModalProps) {
+export function CommandPaletteModal({ shortcutTabs, open, initialMode = 'command', onClose, onOpenLabs }: CommandPaletteModalProps) {
   const {
     locale,
     build,
@@ -241,13 +230,17 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
       return `${window.location.origin}${window.location.pathname}#pob=${code}`;
     };
 
-    const list: PaletteCommand[] = getNavTabsForGame(build.game).map((tab) => ({
+    const digits = new Map(shortcutTabs.map(({ id }, index) => [id, String(index + 1)]));
+    const showAllies = hasAlliesWorkspace(build, calc);
+    const tabs = NAV_TABS.filter(({ id }) =>
+      (id !== 'allies' || showAllies) && (id !== 'craft' || build.game === 'poe2'));
+    const list: PaletteCommand[] = tabs.map((tab) => ({
       id: `nav.${tab.id}`,
       group: 'Navigation',
       labelEn: `Jump to ${tab.en}`,
       labelZh: `跳转到${tab.zh}`,
       keywords: [tab.en, tab.zh, tab.id, ...tab.keywords],
-      shortcut: tab.key,
+      shortcut: digits.get(tab.id) ?? '',
       run: tab.id === 'import' ? openImportTab : () => setActiveTab(tab.id),
     }));
 
@@ -459,6 +452,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
 
     return list;
   }, [
+    shortcutTabs,
     build,
     calc,
     calcReady,
@@ -675,6 +669,7 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
                         return (
                           <button
                             key={command.id}
+                            data-command-id={command.id}
                             ref={(element) => {
                               if (element) itemRefs.current.set(command.id, element);
                               else itemRefs.current.delete(command.id);
@@ -770,8 +765,8 @@ export function CommandPaletteModal({ open, initialMode = 'command', onClose, on
                           {uiText(locale, row.zh, row.en)}
                         </span>
                         <kbd className="shrink-0 rounded border border-[#333c55] bg-[#121724] px-1.5 py-0.5 text-[9px] font-mono text-amber-200 whitespace-nowrap">
-                          {row.keys === '1 – 7' && build.game === 'poe2'
-                            ? '1 – 8'
+                          {row.keysPoe2 && build.game === 'poe2'
+                            ? row.keysPoe2
                             : row.keysZh
                               ? uiText(locale, row.keysZh, row.keys, row.keysZhTw)
                               : row.keys}

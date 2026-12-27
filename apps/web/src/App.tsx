@@ -229,21 +229,17 @@ export function App() {
   const { locale, activeTab, setActiveTab, switchGame, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, buildSessionEpoch, build, calc, calcReady, dataLoading, ensureOfficialDataLoaded, ensureBuildCodecDataLoaded, ensureSecondaryDataLoaded, replaceBuild, loadSampleBuild, saveCurrentBuildToLibrary, lastManualSavedAt, lastManualSavedName, lastManualSavedId, lastManualSavedBuild, savedBuildCount, openBuildLibraryModal, lastManualSaveError, clearManualSaveError, recoverableDraft, acceptRecoverableDraft, dismissRecoverableDraft, undo, redo } =
     useWebPobStore();
   const showAlliesTab = useMemo(() => hasAlliesWorkspace(build, calc), [build, calc]);
-  const visibleNavTabs = useMemo(() => {
-    const tabs: Array<{ id: ActiveTab; labelKey: MessageKey; icon: typeof GitBranch }> = [
-      NAV_TABS[0]!,
-      NAV_TABS[1]!,
-    ];
-    if (showAlliesTab) {
-      tabs.push({ id: 'allies' as ActiveTab, labelKey: 'nav.allies' as MessageKey, icon: Users });
-    }
-    tabs.push(NAV_TABS[2]!);
-    if (build.game === 'poe2') {
-      tabs.push({ id: 'craft' as ActiveTab, labelKey: 'nav.craft' as MessageKey, icon: Hammer });
-    }
-    tabs.push(...NAV_TABS.slice(3));
+  const shortcutTabs = useMemo(() => {
+    const tabs = [...NAV_TABS];
+    if (build.game === 'poe2') tabs.splice(3, 0, { id: 'craft', labelKey: 'nav.craft', icon: Hammer });
     return tabs;
-  }, [build.game, showAlliesTab]);
+  }, [build.game]);
+  const visibleNavTabs = useMemo(() => {
+    if (!showAlliesTab) return shortcutTabs;
+    const tabs = [...shortcutTabs];
+    tabs.splice(2, 0, { id: 'allies', labelKey: 'nav.allies', icon: Users });
+    return tabs;
+  }, [shortcutTabs, showAlliesTab]);
   const isTreeFocusActive = activeTab === 'tree' && treeFocusMode;
   // Resolve localStorage inside the helper's try/catch: its getter can throw too.
   const [desktopStatsCollapsed, setDesktopStatsCollapsed] = useState<boolean>(() => readDesktopStatsCollapsed());
@@ -483,7 +479,7 @@ export function App() {
     }
   }, [activeTab, showAlliesTab, calcReady, dataLoading, setActiveTab]);
 
-  // Global keyboard shortcuts (Ctrl/Cmd+K palette, ? cheatsheet, Ctrl/Cmd+Z undo, Ctrl/Cmd+Y or Shift+Z redo, 1-7 switch tabs)
+  // Global shortcuts include stable workspace digits 1–7 (PoE 1) or 1–8 (PoE 2).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -550,14 +546,12 @@ export function App() {
         openCommandPalette('shortcuts');
         return;
       }
-      const idx = Number(e.key) - 1;
-      if (idx >= 0 && idx < visibleNavTabs.length) {
-        setActiveTab(visibleNavTabs[idx]!.id);
-      }
+      const shortcut = shortcutTabs[Number(e.key) - 1];
+      if (shortcut) setActiveTab(shortcut.id);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, visibleNavTabs, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, labsOpen, mobileStatsOpen, moreOpen, commandPaletteOpen, setActiveTab, undo, redo, saveCurrentBuildToLibrary, openCommandPalette, closeCommandPalette]);
+  }, [activeTab, shortcutTabs, treeFocusMode, setTreeFocusMode, toggleTreeFocusMode, labsOpen, mobileStatsOpen, moreOpen, commandPaletteOpen, setActiveTab, undo, redo, saveCurrentBuildToLibrary, openCommandPalette, closeCommandPalette]);
 
   // Auto-load shared build from URL query (?import=https://pobb.in/... or poe.ninja/poe2/pob/...) or hash (#pob=...)
   useEffect(() => {
@@ -1286,7 +1280,38 @@ export function App() {
         {([{ id: 'overview' as const, label: uiText(locale, '总览', 'Overview', '總覽'), icon: LayoutDashboard }, { id: 'tree' as const, label: t(locale, 'nav.tree'), icon: GitBranch }, { id: 'skills' as const, label: t(locale, 'nav.skills'), icon: Sparkles }, { id: 'items' as const, label: t(locale, 'nav.items'), icon: Shield }]).map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={activeTab === id ? 'page' : undefined} onClick={() => setActiveTab(id)}><Icon size={18} /><span>{label}</span></button>)}
         <button type="button" data-testid="mobile-more" aria-expanded={moreOpen} aria-haspopup="dialog" onClick={() => setMoreOpen(true)}><MoreHorizontal size={18} /><span>{uiText(locale, '更多', 'More')}</span></button>
       </nav>
-      {moreOpen && <div className="experience-overlay md:hidden" onMouseDown={event => { if (event.target === event.currentTarget) closeMobile(); }}><div ref={mobileDialog} role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" tabIndex={-1} className="experience-more"><header className="flex justify-between items-center"><h2 id="mobile-more-title">{uiText(locale, '更多工作区', 'More workspaces', '更多工作區')}</h2><button type="button" className="experience-button" aria-label={uiText(locale, '关闭更多', 'Close More', '關閉更多')} onClick={closeMobile}><X size={18} /></button></header><div className="grid grid-cols-2 gap-2 mt-4">{visibleNavTabs.map(({ id, labelKey }) => <button type="button" className="experience-button" data-experience-route={id} key={id} onClick={() => { closeMobile(); setActiveTab(id); }}>{t(locale, labelKey)}</button>)}<button type="button" className="experience-button" data-testid="mobile-more-compare" onClick={() => { closeMobile(); setActiveTab('compare'); }}>{uiText(locale, '参考对比', 'Reference comparison', '參考對比')}</button><button type="button" className="experience-button" onClick={() => { closeMobile(); setMobileStatsOpen(true); }}>{uiText(locale, '构筑面板', 'Build stats', '流派面板')}</button><button type="button" className="experience-button" onClick={() => { closeMobile(); openLabs(); }}>{uiText(locale, '实验室', 'Labs', '實驗室')}</button><button type="button" className="experience-button" data-testid="mobile-more-commands" onClick={() => { closeMobile(); openCommandPalette(); }}>{uiText(locale, '命令与帮助', 'Commands and help', '命令與說明')}</button></div></div></div>}
+      {moreOpen && (
+        <div className="experience-overlay md:hidden" onMouseDown={event => { if (event.target === event.currentTarget) closeMobile(); }}>
+          <div ref={mobileDialog} role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" tabIndex={-1} className="experience-more">
+            <header className="flex justify-between items-center">
+              <h2 id="mobile-more-title">{uiText(locale, '更多工作区', 'More workspaces', '更多工作區')}</h2>
+              <button type="button" className="experience-button" aria-label={uiText(locale, '关闭更多', 'Close More', '關閉更多')} onClick={closeMobile}><X size={18} /></button>
+            </header>
+            <div className="grid grid-cols-2 gap-2 mt-4">
+              <button type="button" className="experience-button" data-experience-route="overview" onClick={() => { closeMobile(); setActiveTab('overview'); }}>
+                {uiText(locale, '总览', 'Overview', '總覽')}
+              </button>
+              {visibleNavTabs.map(({ id, labelKey }) => (
+                <button type="button" className="experience-button" data-experience-route={id} key={id} onClick={() => { closeMobile(); setActiveTab(id); }}>
+                  {t(locale, labelKey)}
+                </button>
+              ))}
+              <button type="button" className="experience-button" data-testid="mobile-more-compare" onClick={() => { closeMobile(); setActiveTab('compare'); }}>
+                {uiText(locale, '参考对比', 'Reference comparison', '參考對比')}
+              </button>
+              <button type="button" className="experience-button" onClick={() => { closeMobile(); setMobileStatsOpen(true); }}>
+                {uiText(locale, '构筑面板', 'Build stats', '流派面板')}
+              </button>
+              <button type="button" className="experience-button" onClick={() => { closeMobile(); openLabs(); }}>
+                {uiText(locale, '实验室', 'Labs', '實驗室')}
+              </button>
+              <button type="button" className="experience-button" data-testid="mobile-more-commands" onClick={() => { closeMobile(); openCommandPalette(); }}>
+                {uiText(locale, '命令与帮助', 'Commands and help', '命令與說明')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {labsOpen && <ErrorBoundary scope="workspace" locale={locale} resetKeys={[labsOpen]} onDismiss={closeLabs} onResetBuild={() => loadSampleBuild(build.game)}>
         <Suspense fallback={null}><LabsModal onClose={closeLabs} /></Suspense>
       </ErrorBoundary>}
@@ -1294,6 +1319,7 @@ export function App() {
         <ErrorBoundary scope="workspace" locale={locale} resetKeys={[commandPaletteOpen]} onDismiss={closeCommandPalette} onResetBuild={() => loadSampleBuild(build.game)}>
           <Suspense fallback={null}>
             <CommandPaletteModal
+              shortcutTabs={shortcutTabs}
               onOpenLabs={openLabs}
               open={commandPaletteOpen}
               initialMode={commandPaletteMode}

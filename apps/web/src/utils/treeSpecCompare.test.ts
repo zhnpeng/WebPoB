@@ -171,6 +171,15 @@ describe('tree spec comparison engine', () => {
     expect({ build, baseline }).toEqual(original);
     expect(snapshot.treeSpecs![0]).toBe(snapshot.tree);
   });
+  it('sets and clears the PoE 1 bloodline from the baseline without editing the active build', () => {
+    const build = createEmptyBuild('poe1');
+    const baseline = { ...spec([1]), secondaryAscendancyId: 'bloodline_aul' };
+    expect(buildBuildForTreeSpec(build, baseline).secondaryAscendancyId).toBe('bloodline_aul');
+    expect(build.secondaryAscendancyId).toBeUndefined();
+    build.secondaryAscendancyId = 'bloodline_aul';
+    expect(buildBuildForTreeSpec(build, spec([2])).secondaryAscendancyId).toBeUndefined();
+    expect(build.secondaryAscendancyId).toBe('bloodline_aul');
+  });
   it('keeps the baseline worker key stable across active clicks and spec switches', () => {
     const build = createEmptyBuild('poe2'),
       baseline = spec([1, 2]);

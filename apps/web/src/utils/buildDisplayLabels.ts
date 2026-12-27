@@ -9,6 +9,11 @@ const SKILL_GROUP_NUM_RE = /^Skill Group\s+(\d+)$/i;
 const CLASS_WITH_LEVEL_RE = /^([A-Za-z][A-Za-z\s'-]*?)\s*\(Lv\.(\d+)\)$/;
 const NEW_POE_BUILD_RE = /^New PoE\s*([12]) Build$/i;
 
+// Strip only linked display text. Plain bracketed labels can be player-authored.
+function displayTitle(title: unknown): string {
+  return typeof title === 'string' ? title.replace(/\[[^\[\]|]+\|([^\[\]]+)\]/g, '$1').trim() : '';
+}
+
 function findLocalizedClassOrAscendancy(
   candidate: string,
   game: GameId,
@@ -35,7 +40,7 @@ function findLocalizedClassOrAscendancy(
  * Never mutates canonical English PoB XML values such as `"Default"` or `"Spec 2"`.
  */
 export function formatTreeSpecTitle(title: string | undefined, locale: Locale): string {
-  const trimmed = title?.trim() ?? '';
+  const trimmed = displayTitle(title);
   if (!trimmed || /^Default$/i.test(trimmed)) {
     return uiText(locale, '默认', 'Default', '預設');
   }
@@ -57,7 +62,7 @@ export function formatTreeSpecPoints(points: number, locale: Locale): string {
  * Never mutates canonical English PoB XML values such as `"Default"` or `"Item Set 2"`.
  */
 export function formatItemSetTitle(title: string | undefined, locale: Locale): string {
-  const trimmed = title?.trim() ?? '';
+  const trimmed = displayTitle(title);
   if (!trimmed || /^Default(?:\s+Set)?$/i.test(trimmed)) {
     return uiText(locale, '默认', 'Default', '預設');
   }
@@ -74,7 +79,7 @@ export function formatItemSetTitle(title: string | undefined, locale: Locale): s
  * Never mutates canonical English PoB XML values such as `"Default"` or `"Skill Set 2"`.
  */
 export function formatSkillSetTitle(title: string | undefined, locale: Locale): string {
-  const trimmed = title?.trim() ?? '';
+  const trimmed = displayTitle(title);
   if (!trimmed || /^Default$/i.test(trimmed)) {
     return uiText(locale, '默认', 'Default', '預設');
   }

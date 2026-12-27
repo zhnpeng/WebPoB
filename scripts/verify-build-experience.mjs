@@ -6,10 +6,22 @@ import path from "node:path";
 import net from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { deflateSync, inflateSync } from "node:zlib";
 import { verifyIntegratedComparison } from './verify-integrated-comparison.mjs';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const selector = (value) => `document.querySelector(${JSON.stringify(value)})`;
+
+// Guarantee an Allies tab independently of which minions the fixture uses.
+function withPartyBuff(code) {
+  const xml = inflateSync(Buffer.from(code, "base64url")).toString("utf8");
+  const party = `<Party destination="All"><ImportedBuffs name="PlayerMods">
+1|Party (Aura): Test|Life|BASE|0|0|-
+</ImportedBuffs></Party>`;
+  const updated = xml.replace(/<Party\b[^>]*\/>/, party);
+  assert.ok(updated !== xml, "expected an empty Party element in the experience fixture");
+  return deflateSync(updated).toString("base64url");
+}
 
 export function resolveExperienceConcurrency(
   argv = process.argv.slice(2),
@@ -159,8 +171,10 @@ export async function verifyBuildExperience({
     }
   };
   let before = await waitForExperienceBuild({ cdp, expectedBuild, previousBuildId });
-  const navTabs = await cdp.evaluate(`Array.from(document.querySelectorAll("nav button[data-testid^='nav-']"),
-    button => button.dataset.testid.slice(4)).filter(tab => !["overview", "compare"].includes(tab))`);
+  // Optional workspaces must never change the public digit bindings.
+  const navTabs = before.game === "poe2"
+    ? ["tree", "skills", "items", "craft", "calcs", "config", "import", "notes"]
+    : ["tree", "skills", "items", "calcs", "config", "import", "notes"];
   assert.equal(await cdp.evaluate('document.querySelector("[data-testid=nav-config] + [data-testid=nav-compare] + [data-testid=nav-import]") !== null'),
     true, "Compare follows Config before Import");
   const shortcutFor = (tab) => String(navTabs.indexOf(tab) + 1);
@@ -168,6 +182,14 @@ export async function verifyBuildExperience({
   // cannot hide a competing overlay until after a short assertion window.
   await key('k', 2);
   await wait(`Boolean(document.querySelector(${JSON.stringify(paletteSelector)}))`, 'warm ordinary palette');
+  const paletteTabs = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-command-id^="nav."]'),
+    button => [button.dataset.commandId.slice(4), button.querySelector('kbd')?.textContent ?? ''])`);
+  const expectedTabs = navTabs.map(tab => [tab, shortcutFor(tab)]);
+  const allies = await cdp.evaluate('Boolean(document.querySelector("[data-testid=nav-allies]"))');
+  if (expectedBuild.partyBuff) assert.ok(allies, "imported party buff exposes the Allies tab");
+  if (allies) expectedTabs.splice(2, 0, ["allies", ""]);
+  expectedTabs.splice(expectedTabs.findIndex(([id]) => id === "import"), 0, ["compare", ""]);
+  assert.deepEqual(paletteTabs, [["overview", ""], ...expectedTabs], "palette navigation shortcuts");
   await key('k', 2);
   await wait(`!document.querySelector(${JSON.stringify(paletteSelector)})`, 'ordinary palette toggles closed');
   await click('[data-testid="nav-overview"]');
@@ -577,6 +599,10 @@ export async function verifyBuildExperience({
       ),
       true,
     );
+    const mobileRoutes = await cdp.evaluate(`Array.from(document.querySelectorAll('.experience-more [data-experience-route]'),
+      button => button.dataset.experienceRoute)`);
+    assert.ok(mobileRoutes.includes("overview"), "Overview available via More");
+    assert.equal(mobileRoutes.includes("allies"), allies, "Allies visibility agrees with the palette");
     await inspect("More");
     await blockedPalette(".experience-more");
     await key("Escape");
@@ -618,13 +644,13 @@ export async function verifyBuildExperience({
     `!document.querySelector(${JSON.stringify(paletteSelector)})`,
     "ordinary palette toggles closed",
   );
-  // Navigation shortcuts match the game-specific visible tab bar (including PoE 2 Craft at 4).
-  await cdp.evaluate("document.activeElement?.blur()");
-  for (const [index, tab] of navTabs.entries()) {
-    await key(String(index + 1));
+  // Exercise every digit independently of the visible tab order and any autofocus.
+  for (const tab of navTabs) {
+    await cdp.evaluate("document.activeElement?.blur()");
+    await key(shortcutFor(tab));
     await wait(
       `window.__WEBPOB_STATE__().activeTab === ${JSON.stringify(tab)}`,
-      `shortcut ${index + 1}`,
+      `shortcut ${shortcutFor(tab)} opens ${tab}`,
     );
   }
   await inspect("shortcuts");
@@ -818,16 +844,18 @@ async function runExperienceWorker({ binary, base, fixtures, nextScenario, resul
         });
         await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
         await cdp.send("Page.bringToFront").catch(() => {});
+        const partyBuff = locale === "zh-TW";
+        const activeCode = partyBuff ? withPartyBuff(fixture.pobCode) : fixture.pobCode;
         await cdp.send("Page.navigate", {
-          url: `${base}/?lang=${locale}#pob=${fixture.pobCode}`,
+          url: `${base}/?lang=${locale}#pob=${activeCode}`,
         });
         const result = await verifyBuildExperience({
           cdp, viewport,
           referenceCode: reference.pobCode,
           crossGameCode: cross.pobCode,
-          numericCode: fixture.pobCode,
+          numericCode: activeCode,
           expectedBuild: {
-            game, locale, classId: fixture.className,
+            game, locale, partyBuff, classId: fixture.className,
             ascendancyId: fixture.ascendancyName, level: fixture.level,
           },
         });

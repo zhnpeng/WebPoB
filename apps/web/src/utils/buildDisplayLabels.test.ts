@@ -12,6 +12,18 @@ import {
 } from './buildDisplayLabels';
 
 describe('buildDisplayLabels — display-only default name formatters', () => {
+  it.each([
+    ['en', 'Default'], ['zh-CN', '默认'], ['zh-TW', '預設'],
+  ] as const)('cleans game markup and handles malformed set and tree titles in %s', (locale, fallback) => {
+    for (const format of [formatTreeSpecTitle, formatItemSetTitle, formatSkillSetTitle]) {
+      expect(format(' [Key|效果] / [Other|Life] [Boss] ', locale)).toBe('效果 / Life [Boss]');
+      expect(format('[Key|Default]', locale)).toBe(fallback);
+      for (const invalid of [null, 7, {}, ['text']]) {
+        expect(format(invalid as unknown as string, locale)).toBe(fallback);
+      }
+    }
+  });
+
   it('formats tree spec titles across en / zh-CN / zh-TW and preserves custom titles', () => {
     expect(formatTreeSpecTitle('Default', 'en')).toBe('Default');
     expect(formatTreeSpecTitle('Default', 'zh-CN')).toBe('默认');

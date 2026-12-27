@@ -1,14 +1,54 @@
-import { createElement } from 'react';
+import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyBuild } from '@webpob/data';
+import type { Build } from '@webpob/core';
 import { t } from '@webpob/i18n';
 import { LabsModal } from '../components/LabsModal';
 import { TreeSpecCompareDrawer, TreeSpecCompareStats } from '../components/TreeSpecCompareDrawer';
 import { TreeSpecManagerModal } from '../components/TreeSpecManagerModal';
 import { useWebPobStore as store } from '../store/useWebPobStore';
+import * as worker from '../workers/calcWorkerClient';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { computeTreeSpecNodeDiff, diffCalcOutputs } from './treeSpecCompare';
+
+// SSR renders the real drawer markup. For worker tests only, retain the drawer's
+// single state slot and run its effect when the dependencies change.
+const hooks = vi.hoisted(() => ({
+  drawer: null as null | { result: unknown; deps?: readonly unknown[]; cleanup?: () => void },
+}));
+vi.mock('react', async original => {
+  const react = await original<typeof import('react')>();
+  return {
+    ...react,
+    useState(initial: unknown) {
+      const state = hooks.drawer;
+      if (!state) return react.useState(initial);
+      return [state.result, (result: unknown) => { state.result = result; }];
+    },
+    useEffect(effect: () => void | (() => void), deps: readonly unknown[]) {
+      const state = hooks.drawer;
+      if (!state) return react.useEffect(effect, deps);
+      if (state.deps?.length === deps.length && deps.every((dep, i) => Object.is(dep, state.deps?.[i]))) return;
+      state.cleanup?.();
+      state.deps = deps;
+      state.cleanup = effect() || undefined;
+    },
+  };
+});
+
+function stats(build: Build, life: number, hash = 'tree-hash') {
+  const output = createEmptyCalcOutput(build);
+  output.defence.life = life;
+  output.context = {
+    requestedGame: build.game, resolvedGame: build.game,
+    requestedTreeVersion: build.tree.treeVersion, resolvedTreeVersion: build.tree.treeVersion,
+    dataRevision: JSON.stringify(['manifest-v1', 1, [['tree', hash]]]),
+    assets: [{ file: 'tree', hash, required: true, status: 'ready' }],
+    status: 'ready', reasons: [],
+  };
+  return output;
+}
 
 // Zustand normally uses its initial snapshot on the server. Render the selected locale instead.
 vi.mock('../store/useWebPobStore', async original => {
@@ -17,6 +57,9 @@ vi.mock('../store/useWebPobStore', async original => {
 });
 
 afterEach(() => {
+  hooks.drawer?.cleanup?.();
+  hooks.drawer = null;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   store.setState(store.getInitialState(), true);
 });
@@ -32,6 +75,55 @@ describe('graduated passive tree comparison', () => {
   });
 
   describe.each(['poe1', 'poe2'] as const)('%s', game => {
+    it.each([
+      ['en', 'Updating active spec stats…', 'Active build calculation failed', 'showing route diff only'],
+      ['zh-CN', '正在更新当前方案属性…', '当前构筑计算失败', '仅显示路线差异'],
+      ['zh-TW', '正在更新目前方案屬性…', '目前流派計算失敗', '僅顯示路線差異'],
+    ] as const)('withholds stale and unverified rows while reusing a baseline in %s', async (locale, pending, failed, unverified) => {
+      const build = createEmptyBuild(game);
+      const baseline = { ...build.tree, title: '[Key|Base]', treeVersion: 'historical' };
+      const baselineBuild = { ...build, tree: baseline };
+      const calc = stats(build, 900);
+      const request = vi.spyOn(worker, 'calculateBuildInWorker').mockResolvedValue(stats(baselineBuild, 800));
+      hooks.drawer = { result: null };
+      const draw = (overrides: Partial<ComponentProps<typeof TreeSpecCompareDrawer>> = {}) =>
+        renderToStaticMarkup(createElement(TreeSpecCompareDrawer, {
+          build, baseline, calc, locale, treeRevision: 0, open: true,
+          diff: computeTreeSpecNodeDiff(build.tree, baseline),
+          onClose: vi.fn(), onCollapse: vi.fn(), onSwitch: vi.fn(), ...overrides,
+        }));
+      const notice = (html: string, message: string) => {
+        expect(html).toContain(message);
+        expect(html).not.toContain('<section>');
+        expect(html).not.toContain('800 → 900');
+        expect(html).toContain('>+1</span>');
+      };
+      draw();
+      await Promise.resolve();
+      expect(draw()).toContain('800 → 900');
+      expect(draw()).not.toContain('[Key|');
+      build.tree = { ...build.tree, allocatedNodeIds: [...build.tree.allocatedNodeIds, 123] };
+      notice(draw({ calcReady: false }), pending);
+      notice(draw({ dataLoading: true }), pending);
+      notice(draw({ calcReady: false, calcError: 'failed' }), failed);
+      notice(draw({ calc: stats(build, 900, 'different-hash') }), unverified);
+      notice(draw({ calc: createEmptyCalcOutput(build) }), unverified);
+      const warned = stats(build, 900);
+      warned.warnings.push({ code: 'DATA_FALLBACK', message: { en: 'Fallback', zh: '回退' } });
+      notice(draw({ calc: warned }), unverified);
+      expect(draw({ calc: stats(build, 950) })).toContain('800 → 950');
+      expect(request).toHaveBeenCalledTimes(1);
+
+      const partial = stats(baselineBuild, 800);
+      partial.context!.status = 'partial';
+      partial.context!.reasons = ['TREE_UNRESOLVED'];
+      request.mockResolvedValueOnce(partial);
+      draw({ treeRevision: 1 });
+      await Promise.resolve();
+      notice(draw({ treeRevision: 1 }), unverified);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
     it.each(['en', 'zh-CN', 'zh-TW'] as const)('localizes management and stat changes in %s', locale => {
       const build = createEmptyBuild(game);
       const baseline = {

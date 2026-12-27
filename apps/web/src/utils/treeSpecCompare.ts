@@ -18,6 +18,7 @@ export function resolveTreeSpecCompareIndex(
 export function buildBuildForTreeSpec(build: Build, spec: TreeSpec): Build {
   const { tree: _tree, treeSpecs: _specs, activeTreeSpecIndex: _index, ...metadata } = build;
   const tree = structuredClone(spec);
+  if (build.game === 'poe1') metadata.secondaryAscendancyId = spec.secondaryAscendancyId;
   return { ...structuredClone(metadata), tree, treeSpecs: [tree], activeTreeSpecIndex: 0 };
 }
 
