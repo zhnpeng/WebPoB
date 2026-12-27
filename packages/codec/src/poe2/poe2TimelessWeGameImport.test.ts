@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcOutput } from '@webpob/core';
 import {
-  getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
+  getTimelessJewelData, getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
   registerTimelessJewelData, registerTreeData, setLatestTreeVersion,
 } from '@webpob/data';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
@@ -137,7 +137,7 @@ describe('WeGame Timeless Jewel skill overrides', () => {
     expect(calculateBuild(build).defence.int).toBe(24);
   });
 
-  it('omits vanilla echoes and preserves unresolved ascendancy and custom keystone overrides', () => {
+  it('omits vanilla echoes and preserves unresolved ascendancy, custom notable, and custom keystone overrides on loaded trees', () => {
     const native = getTreeForGame('poe2', '1_0').nodes[16820]!;
     const echo = { name: '勇者之心', stats: native.stats };
     expect(wegame({ 16820: echo }).tree.nodeOverrides).toBeUndefined();
@@ -147,6 +147,101 @@ describe('WeGame Timeless Jewel skill overrides', () => {
       16820: { name: '勇者之心', stats: native.statsZh }, 11312: ambiguous, 55048: unknown,
     }, { conqueror: '' });
     expect(build.tree.nodeOverrides).toEqual({ 11312: ambiguous, 55048: unknown });
+
+    const customNotable = { name: 'Custom', stats: ['+100 to maximum Mana'] };
+    const withCustomNotable = wegame({ 16820: customNotable }, { conqueror: '' });
+    for (const current of [withCustomNotable, roundTrip(withCustomNotable)]) {
+      expect(current.tree.nodeOverrides).toEqual({ 16820: customNotable });
+      expect(calculateBuild(current).defence.mana).toBe(546);
+    }
+  });
+
+  it('drops conquered keystone echoes even when optional Timeless metadata has not loaded yet', () => {
+    const saved = getTimelessJewelData('poe2');
+    for (const withMetadata of [true, false]) {
+      registerTimelessJewelData('poe2', withMetadata ? saved : null);
+      let build: Build;
+      try {
+        build = wegame({
+          55048: { name: '血肉牺牲', stats: ['+10 智慧'], grantedIntelligence: 10 },
+        }, { conqueror: '阿曼娜姆' });
+      } finally {
+        registerTimelessJewelData('poe2', saved);
+      }
+      expect(build.tree.nodeOverrides).toBeUndefined();
+      expect(build.tree.attributeOverrides).toBeUndefined();
+      expect(calculateBuild(build).defence.int).toBe(15);
+      delete build.tree.socketedJewels![38615];
+      expect(calculateBuild(build).defence.int).toBe(15);
+    }
+  });
+
+  it('preserves multi-stat custom small replacements while keeping multiline travel choices', () => {
+    const customSmall = { name: 'Custom small', stats: ['+100 to maximum Mana', '+5 to Intelligence'] };
+    const solo = wegame({ 2672: customSmall }, { conqueror: '' });
+    expect(solo.tree.attributeOverrides).toBeUndefined();
+    expect(solo.tree.nodeOverrides).toEqual({ 2672: customSmall });
+    expect(calculateBuild(solo).defence).toMatchObject({ mana: 557, int: 20 });
+
+    const combined = wegame({
+      2672: customSmall,
+      33722: { stats: ['+5 [Intelligence|智慧]', '+3 贡品'] },
+    }, { conqueror: '' });
+    for (const current of [combined, roundTrip(combined)]) {
+      expect(current.tree.attributeOverrides).toEqual({ 33722: 'int' });
+      expect(current.tree.nodeOverrides).toEqual({ 2672: customSmall });
+      expect(calculateBuild(current).defence).toMatchObject({ mana: 567, int: 25 });
+    }
+  });
+
+  it('disambiguates cross-family Historic jewels across Weapon Sets 1 and 2 and preserves ambiguous same-family shared overrides', () => {
+    const dualSocketPath = [
+      ...path.filter(id => id !== 38615),
+      19240, 46358, 30979, 44733, 1433, 31238, 48552, 44495, 23382, 59093,
+      4140, 15801, 28580, 49694, 27980, 270, 56219, 52764,
+    ];
+    const buildDual = (secondJewel: { display_name: string; mod: string }) => parseWeGamePoe2Build({
+      roleInfo: { role: { class_name: 'Witch', level: 90 } },
+      talentTree: { talent_tree: {
+        hashes: dualSocketPath,
+        specialisations: { set1: [38615], set2: [17820] },
+        skill_overrides: {
+          16820: { name: '炽炎之地', stats: ['火焰伤害提高 40%', '+15 智慧'], grantedIntelligence: 15 },
+        },
+      } },
+      jewels: { jewel_data: [
+        {
+          socket_id: 'PassiveJewel_' + POE2_V1_JEWEL_SLOTS.indexOf(38615),
+          jewel: {
+            display_name: '英雄的悲歌', name: '永恒珠宝', rarity: 3,
+            mod_descriptions: [{ type: 0, values: ['纪念 100 件梅德维德世系值得传唱的事迹', '范围内的天赋被卡古兰抑制'] }],
+          },
+        },
+        {
+          socket_id: 'PassiveJewel_' + POE2_V1_JEWEL_SLOTS.indexOf(17820),
+          jewel: {
+            display_name: secondJewel.display_name, name: '永恒珠宝', rarity: 3,
+            mod_descriptions: [{ type: 0, values: [secondJewel.mod] }],
+          },
+        },
+      ] },
+    });
+
+    const crossFamily = buildDual({
+      display_name: '不朽之恨',
+      mod: '赞颂以阿曼娜姆之名亵渎的 100 个灵魂',
+    });
+    expect(crossFamily.tree.nodeOverrides?.[16820]?.conqueredBy).toBe(heroicOwner);
+    expect(([1, 2, 3] as const).map(ws => calculateBuild({ ...crossFamily, activeWeaponSet: ws }).defence.int))
+      .toEqual([30, 15, 15]);
+
+    const sameFamily = buildDual({
+      display_name: '英雄的悲歌',
+      mod: '纪念 100 件沃拉娜世系值得传唱的事迹',
+    });
+    expect(sameFamily.tree.nodeOverrides?.[16820]?.conqueredBy).toBeUndefined();
+    expect(([1, 2, 3] as const).map(ws => calculateBuild({ ...sameFamily, activeWeaponSet: ws }).defence.int))
+      .toEqual([30, 30, 15]);
   });
 
   it('retains custom overrides and attribute choices before the tree loads', () => {

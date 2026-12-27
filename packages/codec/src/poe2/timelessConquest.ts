@@ -4,6 +4,46 @@ import { matchPoe2TimelessNotable, normalizeStatLineToPoe2En, poe2PassiveStatSig
 
 type Overrides = NonNullable<TreeSpec['nodeOverrides']>;
 
+const BUILTIN_POE2_CONQUEROR_KEYSTONE_NAMES = new Set([
+  'black scythe training', '黑镰的训练', '黑暗血鐮訓練',
+  'circular teachings', '循证的训诫', '循環教義', '循环教诲',
+  'knightly tenets', '骑士信条', '騎士信條',
+  'sacrifice of flesh', '血肉牺牲', '血肉獻祭', '血肉献祭',
+  'sacrifice of loyalty', '忠诚牺牲', '忠誠獻祭', '忠诚献祭',
+  'sacrifice of mind', '心智牺牲', '心靈獻祭', '心智献祭',
+  'sacrifice of blood', '鲜血牺牲', '鮮血獻祭', '鲜血献祭',
+  'sacrifice of sight', '视觉牺牲', '遠目獻祭', '视野献祭', '視野獻祭',
+]);
+
+const BUILTIN_POE2_CONQUEROR_KEYSTONE_SIGNATURES = new Set([
+  poe2PassiveStatSignature(['Gain no inherent bonus from Strength', '1% increased Energy Shield per 2 Strength']),
+  poe2PassiveStatSignature(['Strength provides no inherent bonus to Maximum Life', '1% increased maximum Energy Shield per 2 Strength']),
+  poe2PassiveStatSignature(['Gain no inherent bonus from Dexterity', '1% increased Armour per 2 Dexterity']),
+  poe2PassiveStatSignature(['Gain no inherent bonus from Intelligence', '1% increased Evasion Rating per 2 Intelligence']),
+  poe2PassiveStatSignature(['When taking damage from Hits, 20% of Life Loss is prevented, then 150% of Life Loss prevented this way is Lost over 4 seconds']),
+  poe2PassiveStatSignature(['You deal 1% more Damage per 2 total Power of your Undead Minions', 'Undead Minions have 25% less maximum Life']),
+  poe2PassiveStatSignature(['Mana Recovery from Regeneration Overflows maximum Mana', '50% less Mana Regeneration Rate']),
+  poe2PassiveStatSignature(['Regenerate 1 Life per second per 16 Life spent in the past 4 seconds', '20% more Life Cost of Skills']),
+  poe2PassiveStatSignature(['Projectiles do one of the following at random:', 'Fork an additional time', 'Chain an additional time', 'Chain from Terrain an additional time', 'Cannot collide with targets']),
+  poe2PassiveStatSignature(['Projectiles do one of the following at random: Fork an additional time, Chain an additional time, Chain from Terrain an additional time, Cannot collide with targets']),
+]);
+
+export function isPoe2ConquerorKeystoneEcho(
+  name: string | undefined,
+  lines: readonly string[],
+  dataset = getTimelessJewelData('poe2'),
+): boolean {
+  const cleanName = name?.trim().toLowerCase() ?? '';
+  if (cleanName && BUILTIN_POE2_CONQUEROR_KEYSTONE_NAMES.has(cleanName)) return true;
+  const signature = poe2PassiveStatSignature(lines);
+  if (signature && BUILTIN_POE2_CONQUEROR_KEYSTONE_SIGNATURES.has(signature)) return true;
+  const keystones = dataset?.conquerorKeystones;
+  return Array.isArray(keystones) && keystones.some(row =>
+    (cleanName && [row?.name, row?.nameZh, row?.nameZhTw].some(n => n?.trim().toLowerCase() === cleanName)) ||
+    (signature && Array.isArray(row?.stats) && poe2PassiveStatSignature(row.stats) === signature),
+  );
+}
+
 export function activePoe2Allocations(build: Build, weaponSet: WeaponSetId = build.activeWeaponSet): Set<number> {
   const spec = build.tree;
   const exclusive = new Set([...spec.weaponSet1NodeIds, ...spec.weaponSet2NodeIds, ...(spec.weaponSet3NodeIds ?? [])]);
@@ -105,7 +145,12 @@ export function exportablePoe2Overrides(build: Build, tree: PassiveTreeData, all
   }));
 }
 
-export function importedPoe2Overrides(build: Build, tree: PassiveTreeData, candidates: Overrides): Overrides {
+export function importedPoe2Overrides(
+  build: Build,
+  tree: PassiveTreeData,
+  candidates: Overrides,
+  options?: { preserveUnownedCustom?: boolean },
+): Overrides {
   const data = getTimelessJewelData('poe2');
   const setConquests = ([1, 2, 3] as const).map(ws => {
     const alloc = activePoe2Allocations(build, ws);
@@ -129,6 +174,20 @@ export function importedPoe2Overrides(build: Build, tree: PassiveTreeData, candi
     }
     return uniqueByOwner.size === 1 ? [...uniqueByOwner.values()][0] : undefined;
   };
+  const isVanillaNotableEcho = (node: PassiveTreeData['nodes'][number], name: string | undefined, stats: readonly string[]) => {
+    if (poe2PassiveStatSignature(stats) === poe2PassiveStatSignature(node.stats)) return true;
+    const nativeLines = new Set(
+      [...node.stats, ...(node.statsZh ?? []), ...(node.statsZhTw ?? [])]
+        .flatMap(s => s.split(/\r?\n/))
+        .map(s => poe2PassiveStatSignature([s]))
+        .filter(Boolean),
+    );
+    const cleanName = name?.trim().toLowerCase() ?? '';
+    const matchesNativeName = !cleanName ||
+      [node.name.en, node.name.zh, node.name.zhTw].some(n => n?.trim().toLowerCase() === cleanName);
+    return matchesNativeName && nativeLines.size > 0 &&
+      stats.every(line => nativeLines.has(poe2PassiveStatSignature([line])));
+  };
   const result: Overrides = {};
   for (const [key, candidate] of Object.entries(candidates)) {
     const id = Number(key);
@@ -145,7 +204,17 @@ export function importedPoe2Overrides(build: Build, tree: PassiveTreeData, candi
     const stats = [...unique.values()];
     if (!stats.length) continue;
     const matched = matchPoe2TimelessNotable({ name: candidate.name, stats }, data);
-    if (!matched && (!owner || poe2PassiveStatSignature(stats) === poe2PassiveStatSignature(node.stats))) continue;
+    const vanillaEcho = isVanillaNotableEcho(node, candidate.name, stats);
+    if (!matched) {
+      if (vanillaEcho) continue;
+      if (!owner) {
+        if (!options?.preserveUnownedCustom) continue;
+        const customStats = stats.filter(line => !/^\+[35] to Tribute$/i.test(line));
+        if (!customStats.length) continue;
+        result[id] = { ...(candidate.name ? { name: candidate.name } : {}), stats: customStats };
+        continue;
+      }
+    }
     const name = matched?.en || candidate.name;
     result[id] = {
       ...(name ? { name } : {}), stats,

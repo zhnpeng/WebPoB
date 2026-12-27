@@ -48,7 +48,7 @@ import {
   POE2_CLASS_ZH_ALIASES,
   POE2_V1_JEWEL_SLOTS,
 } from './exportMetadata.js';
-import { importedPoe2Overrides } from './timelessConquest.js';
+import { importedPoe2Overrides, isPoe2ConquerorKeystoneEcho } from './timelessConquest.js';
 
 const normalizeStatLineToEn = (line: string): string => {
   // WeGame also spells Olroth's lineage with 奥 instead of 欧.
@@ -972,30 +972,32 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       if (lines.length) notableCandidates[nodeId] = { name, stats: lines };
       continue;
     }
-    // The jewel supplies its own keystone. Keep unrelated custom keystone overrides.
+    // The jewel supplies its own keystone even before optional Timeless metadata loads.
     if (mainTree && node.kind === 'keystone') {
-      const keystones = getTimelessJewelData('poe2')?.conquerorKeystones;
-      const signature = poe2PassiveStatSignature(lines);
-      if (Array.isArray(keystones) && keystones.some(row =>
-        (name && [row?.name, row?.nameZh, row?.nameZhTw].includes(name)) ||
-        (signature && Array.isArray(row?.stats) && poe2PassiveStatSignature(row.stats) === signature)
-      )) continue;
+      if (isPoe2ConquerorKeystoneEcho(name, lines)) continue;
     }
     // Tribute is deterministic even when the client sends it alongside a travel choice.
     const stats = mainTree && node.kind === 'small'
       ? lines.filter(line => !/^\+[35] to Tribute$/i.test(line))
       : lines;
     if (node?.kind !== 'notable' && node?.kind !== 'keystone') {
+      const isTravelAttrNode = !mainTree ||
+        /^(?:attribute|all attributes)$/i.test(node.name.en.trim()) ||
+        node.stats.some(s => /^\+\d+\s+to\s+any\s+Attribute$/i.test(s.replace(/\{[^}]*\}/g, '').trim()));
       const choices = [
         ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
         ['int', 'grantedIntelligence', 'Intelligence'],
       ] as const;
-      const choiceLines = mainTree || stats.length === 1 ? stats : [];
-      const attribute = choiceLines.map(line => /^\+\d+\s+to (Strength|Dexterity|Intelligence)$/i.exec(line)?.[1])
-        .find(Boolean)?.toLowerCase();
-      const choice = choices.find(([, field, stat]) => (ov[field] ?? 0) > 0 ||
-        ovId.includes('generic_attribute_' + stat.toLowerCase())) ??
-        choices.find(([, , stat]) => stat.toLowerCase() === attribute);
+      const explicitChoice = choices.find(([, field, stat]) => (ov[field] ?? 0) > 0 ||
+        ovId.includes('generic_attribute_' + stat.toLowerCase()));
+      const soleAttr = stats.length === 1
+        ? /^\+\d+\s+to (Strength|Dexterity|Intelligence)$/i.exec(stats[0]!)?.[1]?.toLowerCase()
+        : undefined;
+      const inferredChoice = soleAttr && isTravelAttrNode
+        ? choices.find(([, , stat]) => stat.toLowerCase() === soleAttr)
+        : undefined;
+      const hasNonAttrCustomLine = stats.some(line => !/^\+\d+\s+to (?:Strength|Dexterity|Intelligence)$/i.test(line));
+      const choice = (!hasNonAttrCustomLine ? explicitChoice : undefined) ?? inferredChoice;
       if (choice) {
         attributeOverrides[nodeId] = choice[0];
         continue;
@@ -2079,7 +2081,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     notes: noteLines.join('\n'),
   };
   if (Object.keys(notableCandidates).length) {
-    Object.assign(nodeOverrides, importedPoe2Overrides(build, tree, notableCandidates));
+    Object.assign(nodeOverrides, importedPoe2Overrides(build, tree, notableCandidates, { preserveUnownedCustom: true }));
   }
   if (Object.keys(nodeOverrides).length) build.tree.nodeOverrides = nodeOverrides;
   return { build, skippedGems };
