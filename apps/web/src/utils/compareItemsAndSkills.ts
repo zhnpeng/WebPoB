@@ -19,6 +19,7 @@ import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { localizeCleanText, stripPoEMarkup } from './alliesWorkspace';
 import { deltaPercent, semanticJson } from './buildExperience';
 import { addItemToBuild, socketJewelInBuild } from './itemBuildTransition';
+import { lookupKnownGemCategoryById, type ColdGemCategory } from './knownGemCategories';
 import {
   canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand, hasCantUseBodyArmour, hasCantUseHelmet,
   resolveItemWeaponHandedness, validatePoe2OffHandSlot,
@@ -393,15 +394,45 @@ export async function previewEquipReferenceItems(
   return deltas;
 }
 
-function resolveGem(build: Build, gem: GemInstance, locale: Locale) {
+function classifyGemCategory(
+  build: Build,
+  gem: GemInstance,
+  groupCandidates?: ReturnType<typeof resolveGroupActiveCandidates>,
+): ColdGemCategory {
   const def = getGemById(build.game, gem.gemId, build.tree.treeVersion) ??
     findGemByName(build.game, gem.nameSpec ?? gem.gemId);
+  if (def) return def.category;
+  if (groupCandidates?.effectiveActiveCandidates.some(
+    c => c.inst.instanceId === gem.instanceId && !c.supportInstanceId,
+  )) {
+    return 'active';
+  }
+  const known = lookupKnownGemCategoryById(build.game, gem.gemId);
+  if (known !== 'unknown') return known;
+  if (gem.skillIdAttr) {
+    const bySkill = lookupKnownGemCategoryById(build.game, `${build.game}_${gem.skillIdAttr}`);
+    if (bySkill !== 'unknown') return bySkill;
+  }
+  return hasOfficialGemsLoaded(build.game) ? 'active' : 'unknown';
+}
+
+function resolveGem(
+  build: Build,
+  gem: GemInstance,
+  locale: Locale,
+  groupCandidates?: ReturnType<typeof resolveGroupActiveCandidates>,
+) {
+  const def = getGemById(build.game, gem.gemId, build.tree.treeVersion) ??
+    findGemByName(build.game, gem.nameSpec ?? gem.gemId);
+  const category = classifyGemCategory(build, gem, groupCandidates);
   const fallback = stripPoEMarkup(gem.nameSpec ?? gem.gemId);
   return {
     gem, key: (def?.id ?? gem.gemId).trim().toLowerCase(),
     name: localizeCleanText(def?.name, locale) || (locale === 'en' || /[\u3400-\u9fff]/.test(fallback)
       ? (locale === 'zh-TW' ? toTraditionalZh(fallback) : fallback) : uiText(locale, '未知宝石', 'Unknown gem', '未知寶石')),
-    color: def?.color ?? 'white', active: def?.category !== 'support',
+    color: def?.color ?? 'white',
+    category,
+    active: category === 'active',
   };
 }
 export type ComparedGem = ReturnType<typeof resolveGem>;
@@ -413,8 +444,9 @@ function indexedGroups(build: Build, locale: Locale) {
     const active = new Set<string>();
     for (const gem of gems) {
       if (!gem.key) continue;
-      if (gem.active) active.add(gem.key);
-      weights.set(gem.key, (weights.get(gem.key) ?? 0) + (gem.active ? 3 : 1));
+      const nonSupport = gem.category !== 'support';
+      if (nonSupport) active.add(gem.key);
+      weights.set(gem.key, (weights.get(gem.key) ?? 0) + (nonSupport ? 3 : 1));
     }
     return { group, gems, weights, active, index, main: group.id === build.mainSkillGroupId };
   });
@@ -576,6 +608,20 @@ function enumerateSelectionEntries(build: Build, group: SkillGroup): {
   return { entries, primary, hasPlaceholders };
 }
 
+export function isSkillCopyEligibilityAmbiguous(effectiveReference: Build, group: SkillGroup): boolean {
+  if (group.source || group.sourceItemId || hasOfficialGemsLoaded(effectiveReference.game)) return false;
+  const removed = group.gems.filter(gem => gem.fromItem);
+  const kept = group.gems.filter(gem => !gem.fromItem);
+  if (!kept.length || !removed.length) return false;
+  const candidates = resolveGroupActiveCandidates(effectiveReference, group);
+  const removedCategories = removed.map(gem => classifyGemCategory(effectiveReference, gem, candidates));
+  const keptCategories = kept.map(gem => classifyGemCategory(effectiveReference, gem, candidates));
+  if (keptCategories.includes('active')) return false;
+  if (removedCategories.every(cat => cat === 'support')) return false;
+  if (removedCategories.includes('active') && keptCategories.every(cat => cat === 'support')) return false;
+  return true;
+}
+
 export function isSkillCopyRemapAmbiguous(effectiveReference: Build, group: SkillGroup): boolean {
   const removedEnabledGrant = group.gems.some(gem => gem.fromItem && gem.enabled);
   if (!removedEnabledGrant || (group.mainActiveSkillIndex ?? 1) <= 1) return false;
@@ -593,12 +639,30 @@ export function isSkillCopyRemapAmbiguous(effectiveReference: Build, group: Skil
   });
 }
 
+export function needsSkillCopyCatalogLoad(current: Build, effectiveReference: Build, group: SkillGroup): boolean {
+  if (current.game !== effectiveReference.game || hasOfficialGemsLoaded(effectiveReference.game)) return false;
+  if (group.source || group.sourceItemId) return false;
+  const kept = group.gems.filter(gem => !gem.fromItem);
+  if (!kept.length) return false;
+  const weaponSets = group.weaponSets?.filter(set => set === 1 || set === 2 || (set === 3 && hasThirdWeaponSetState(current)));
+  if (effectiveReference.game === 'poe2' && group.weaponSets?.length && !weaponSets?.length) return false;
+  const candidates = resolveGroupActiveCandidates(effectiveReference, group);
+  const removedCategories = group.gems.filter(g => g.fromItem).map(g => classifyGemCategory(effectiveReference, g, candidates));
+  const keptCategories = kept.map(g => classifyGemCategory(effectiveReference, g, candidates));
+  if (removedCategories.includes('active') && keptCategories.every(cat => cat === 'support')) return false;
+  return isSkillCopyEligibilityAmbiguous(effectiveReference, group) || isSkillCopyRemapAmbiguous(effectiveReference, group);
+}
+
 function prepareSkillCopy(current: Build, effectiveReference: Build, group: SkillGroup, locale: Locale) {
   if (current.game !== effectiveReference.game) return wrongGame(locale);
-  const resolved = group.gems.map(gem => resolveGem(effectiveReference, gem, locale));
-  const active = resolved.filter(g => g.active);
+  const groupCandidates = resolveGroupActiveCandidates(effectiveReference, group);
+  const resolved = group.gems.map(gem => resolveGem(effectiveReference, gem, locale, groupCandidates));
+  const removed = resolved.filter(g => g.gem.fromItem);
   const kept = resolved.filter(g => !g.gem.fromItem);
-  if (group.source || group.sourceItemId || !kept.length || (active.length && !kept.some(g => g.active))) {
+  const confirmedOrphanSupports =
+    removed.some(g => g.category === 'active') &&
+    kept.every(g => g.category === 'support');
+  if (group.source || group.sourceItemId || !kept.length || confirmedOrphanSupports) {
     return reject(uiText(locale, '装备自带技能（可在装备对比页试穿对应装备）',
       'Granted by item (equip the item in Items tab)', '裝備自帶技能（可在裝備對比頁試穿對應裝備）'));
   }
@@ -607,6 +671,11 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
     return reject(uiText(locale, '此技能组仅限武器组 III，当前构筑尚未解锁武器组 III。',
       'This skill group is exclusive to Weapon Set III, which is locked in the current build.',
       '此技能組僅限武器組 III，目前流派尚未解鎖武器組 III。'));
+  }
+  if (isSkillCopyEligibilityAmbiguous(effectiveReference, group)) {
+    return reject(uiText(locale, '需先加载完整宝石目录以确认保留主动技能',
+      'Full gem catalog is required to verify surviving active skills',
+      '需先載入完整寶石目錄以確認保留主動技能'));
   }
   let mainActiveSkillIndex = group.mainActiveSkillIndex;
   // Removing only disabled item-granted gems cannot alter the eligible active candidate list.
@@ -622,7 +691,7 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
       ...group, gems: kept.map(g => g.gem), mainActiveSkillIndex: 1,
     }).entries;
     if (!after.length) {
-      const enabledActive = active.filter(g => g.gem.enabled);
+      const enabledActive = resolved.filter(g => g.active && g.gem.enabled);
       const preceding = enabledActive.slice(0, Math.max(0, mainActiveSkillIndex)).filter(g => !g.gem.fromItem).length;
       mainActiveSkillIndex = enabledActive.some(g => !g.gem.fromItem) ? Math.max(1, preceding) : 1;
     } else if (before.entries.length) {

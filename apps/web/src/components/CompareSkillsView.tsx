@@ -5,7 +5,7 @@ import { getSlotLabel, uiText } from '@webpob/i18n';
 import { stripPoEMarkup } from '../utils/alliesWorkspace';
 import { formatSkillGroupLabel } from '../utils/buildDisplayLabels';
 import {
-  canCopyReferenceSkillGroup, copyReferenceSkillGroupToBuild, isSkillCopyRemapAmbiguous,
+  canCopyReferenceSkillGroup, copyReferenceSkillGroupToBuild, needsSkillCopyCatalogLoad,
   pairSkillGroupsForCompare, type ComparedGem, type SkillComparison,
 } from '../utils/compareItemsAndSkills';
 
@@ -67,9 +67,7 @@ function GroupCard({
 }) {
   const { curGroup, refGroup, gems, diffs } = row;
   const check = refGroup && canCopyReferenceSkillGroup(current, effectiveReference, refGroup, locale);
-  const ambiguous = Boolean(
-    refGroup && current.game === effectiveReference.game && isSkillCopyRemapAmbiguous(effectiveReference, refGroup),
-  );
+  const ambiguous = Boolean(refGroup && needsSkillCopyCatalogLoad(current, effectiveReference, refGroup));
   const copyLabel = uiText(locale, '复制此技能组', 'Copy Skill Group', '複製此技能組');
   const retryLabel = uiText(locale, '重试加载宝石目录', 'Retry loading gem catalog', '重試載入寶石目錄');
   const statusReason = ambiguous && catalogState === 'failed'
@@ -145,9 +143,9 @@ export function CompareSkillsView(props: Props) {
   const refGame = effectiveReference.game;
   const catalogReady = hasOfficialGemsLoaded(refGame);
   const hasAmbiguousCopy = useMemo(
-    () => current.game === refGame && !catalogReady &&
-      effectiveReference.skills.some(group => isSkillCopyRemapAmbiguous(effectiveReference, group)),
-    [current.game, refGame, catalogReady, effectiveReference, catalogRevision],
+    () => !catalogReady &&
+      effectiveReference.skills.some(group => needsSkillCopyCatalogLoad(current, effectiveReference, group)),
+    [current, refGame, catalogReady, effectiveReference, catalogRevision],
   );
   const catalogState: 'idle' | 'loading' | 'failed' = !catalogReady && loadStatus?.game === refGame
     ? loadStatus.state
