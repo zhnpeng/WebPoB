@@ -3,14 +3,16 @@ import * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { resolveGroupActiveCandidates } from '@webpob/calc';
 import type { Build, CalcOutput, EquipmentSlotId, Item, SkillGroup } from '@webpob/core';
-import { createEmptyBuild, getTreeForGame, registerBaseItems, registerTreeData } from '@webpob/data';
+import { createEmptyBuild, getTreeForGame, registerBaseItems, registerGemsData, registerTreeData } from '@webpob/data';
 import { getSlotLabel } from '@webpob/i18n';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { CompareItemsView } from '../components/CompareItemsView';
 import { CompareSkillsView } from '../components/CompareSkillsView';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
+import { deriveEffectiveReferenceBuild } from './referenceComparison';
 import {
   buildComparedItemSlots, canCopyReferenceSkillGroup, canEquipReferenceItemInTarget,
   copyReferenceItemToBuild, copyReferenceSkillGroupToBuild, diffItemModLines, equipReferenceItemInBuild,
@@ -559,6 +561,35 @@ describe('weighted skill comparison', () => {
       const copied = result.nextBuild.skills.at(-1)!;
       expect(copied.mainActiveSkillIndex).toBe(2);
       expect(resolveGroupActiveCandidates(result.nextBuild, copied).primary?.def.id).toBe(expected);
+    }
+
+    // Official PoE 2 catalog + XML round-trip with non-catalog item-granted Poison Pustule
+    const officialPoe2Gems = JSON.parse(
+      readFileSync(new URL('../../public/data/poe2-gems.json', import.meta.url), 'utf8'),
+    );
+    registerGemsData('poe2', officialPoe2Gems);
+    for (const disabled of [true, false]) {
+      const cur = createEmptyBuild('poe2'), ref = createEmptyBuild('poe2');
+      const gr = group(
+        'pustule',
+        'poe2_triggeredtoxicpustuleonpoisonplayer',
+        ...(disabled ? ['poe2_comet', 'poe2_spark'] : ['poe2_despair', 'poe2_impendingdoomsupport']),
+      );
+      gr.mainActiveSkillIndex = disabled ? 2 : 3;
+      gr.gems[0]!.fromItem = true;
+      gr.gems[0]!.enabled = !disabled;
+      gr.gems[0]!.skillIdAttr = 'TriggeredToxicPustuleOnPoisonPlayer';
+      gr.gems[0]!.nameSpec = 'Poison Pustule';
+      ref.skills = [gr];
+      ref.mainSkillGroupId = gr.id;
+      const imported = deriveEffectiveReferenceBuild(xmlToBuild(buildToPobXml(ref)), cur);
+      const source = imported.skills[0]!;
+      const beforeId = resolveGroupActiveCandidates(imported, source).primary?.def.id;
+      expect(beforeId).toBe(disabled ? 'poe2_spark' : 'poe2_doomblastplayer');
+      const copiedRes = copyReferenceSkillGroupToBuild(cur, imported, source);
+      if (!copiedRes.ok) throw Error(copiedRes.reason);
+      const copied = copiedRes.nextBuild.skills.at(-1)!;
+      expect(resolveGroupActiveCandidates(copiedRes.nextBuild, copied).primary?.def.id).toBe(beforeId);
     }
   });
 

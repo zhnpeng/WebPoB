@@ -549,13 +549,15 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
   }
   let mainActiveSkillIndex = group.mainActiveSkillIndex;
   if (mainActiveSkillIndex != null && kept.length !== resolved.length) {
-    const hasUnresolvedActive = active.some(g =>
-      !getGemById(effectiveReference.game, g.gem.gemId, effectiveReference.tree.treeVersion));
-    const before = hasUnresolvedActive ? null : resolveGroupActiveCandidates(effectiveReference, group);
+    const before = resolveGroupActiveCandidates(effectiveReference, group);
     const probe: SkillGroup = { ...group, gems: kept.map(g => g.gem), mainActiveSkillIndex: 1 };
-    const after = before ? resolveGroupActiveCandidates(effectiveReference, probe).effectiveActiveCandidates : [];
-    const target = before?.primary;
-    if (!after.length) {
+    const after = resolveGroupActiveCandidates(effectiveReference, probe).effectiveActiveCandidates;
+    const unrepresentedEnabledSurvivor = kept.some(g =>
+      g.active && g.gem.enabled &&
+      !getGemById(effectiveReference.game, g.gem.gemId, effectiveReference.tree.treeVersion) &&
+      !after.some(c => c.inst.instanceId === g.gem.instanceId || c.supportInstanceId === g.gem.instanceId));
+    const target = !unrepresentedEnabledSurvivor ? before.primary : undefined;
+    if (!after.length || unrepresentedEnabledSurvivor) {
       const preceding = active.slice(0, Math.max(0, mainActiveSkillIndex)).filter(g => !g.gem.fromItem).length;
       mainActiveSkillIndex = active.length ? Math.max(1, preceding) : undefined;
     } else if (target) {
