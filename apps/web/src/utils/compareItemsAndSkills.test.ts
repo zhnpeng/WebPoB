@@ -1653,4 +1653,80 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
       }
     }
   });
+
+  it('preserves both Fire and Load destination primaries across raw and prefixed PoE 2 *AmmoPlayer aliases without mutating the reference', async () => {
+    vi.resetModules();
+    const freshData = await import('@webpob/data');
+    const freshCalc = await import('@webpob/calc');
+    const {
+      canCopyReferenceSkillGroup: freshCan,
+      copyReferenceSkillGroupToBuild: freshCopy,
+      needsSkillCopyCatalogLoad: freshNeeds,
+    } = await import('./compareItemsAndSkills');
+
+    freshData.registerTreeData(freshData.hydrateCompactTree(poe2TreePayload));
+    const cur = freshData.createEmptyBuild('poe2');
+    const ref = freshData.createEmptyBuild('poe2');
+    cur.skills = [];
+    cur.tree.treeVersion = ref.tree.treeVersion = '1_0';
+
+    const makeAmmoGroup = (
+      id: string,
+      ammoGemId: string,
+      pick: number,
+      mode: 'enabledGrant' | 'disabledGrant' | 'earlierSurvivor' | 'noGrant',
+    ): SkillGroup => {
+      const gems = [
+        ...(mode !== 'noGrant'
+          ? [{ instanceId: `${id}_g0`, gemId: 'poe2_spark', level: 20, quality: 0, enabled: mode !== 'disabledGrant', fromItem: true }]
+          : []),
+        ...(mode === 'earlierSurvivor'
+          ? [{ instanceId: `${id}_early`, gemId: 'poe2_comet', level: 20, quality: 0, enabled: true, fromItem: false }]
+          : []),
+        { instanceId: `${id}_ammo`, gemId: ammoGemId, level: 20, quality: 0, enabled: true, fromItem: false },
+      ];
+      return { id, label: id, enabled: true, mainActiveSkillIndex: pick, gems };
+    };
+
+    const scenarios = [
+      // Fire #2 -> moves to position 1; must canonicalize copied instance so Fire does not flip to Load
+      { grp: makeAmmoGroup('raw_fire', 'ExplosiveShotAmmoPlayer', 2, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1 },
+      { grp: makeAmmoGroup('prefixed_fire', 'poe2_explosiveshotammoplayer', 2, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1 },
+      { grp: makeAmmoGroup('canon_fire', 'poe2_explosiveshot', 2, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1 },
+      // Deliberate Load #3 -> moves to position 2; must preserve Load and keep direct alias untouched
+      { grp: makeAmmoGroup('raw_load', 'ExplosiveShotAmmoPlayer', 3, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 2 },
+      { grp: makeAmmoGroup('prefixed_load', 'poe2_explosiveshotammoplayer', 3, 'enabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 2 },
+      // Earlier survivor before direct alias -> stays at position 2 (Fire) without rewriting alias
+      { grp: makeAmmoGroup('earlier_fire', 'ExplosiveShotAmmoPlayer', 3, 'earlierSurvivor'), coldGate: true, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 2 },
+      // Disabled grant & no-grant paths -> keep direct/prefixed alias Load behavior and canonical Fire fast path at position 1
+      { grp: makeAmmoGroup('disabled_load', 'ExplosiveShotAmmoPlayer', 1, 'disabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 1 },
+      { grp: makeAmmoGroup('disabled_prefixed_load', 'poe2_explosiveshotammoplayer', 1, 'disabledGrant'), coldGate: true, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 1 },
+      { grp: makeAmmoGroup('disabled_canon_fire', 'poe2_explosiveshot', 1, 'disabledGrant'), coldGate: false, expectedPrimary: 'poe2_explosiveshot', expectedIndex: 1 },
+      { grp: makeAmmoGroup('nogrant_load', 'ExplosiveShotAmmoPlayer', 1, 'noGrant'), coldGate: false, expectedPrimary: 'poe2_explosiveshotammoplayer', expectedIndex: 1 },
+    ];
+
+    for (const sc of scenarios) {
+      expect(freshNeeds(cur, ref, sc.grp), sc.grp.id).toBe(sc.coldGate);
+      if (sc.coldGate) {
+        expect(freshCan(cur, ref, sc.grp, 'en').ok, sc.grp.id).toBe(false);
+        expect(freshCopy(cur, ref, sc.grp, 'en').ok, sc.grp.id).toBe(false);
+      }
+    }
+
+    freshData.registerGemsData('poe2', poe2GemsPayload);
+    const frozenSnapshot = structuredClone(scenarios.map(s => s.grp));
+
+    for (const [idx, sc] of scenarios.entries()) {
+      expect(freshCan(cur, ref, sc.grp, 'en').ok, sc.grp.id).toBe(true);
+      const refPrimary = freshCalc.resolveGroupActiveCandidates(ref, sc.grp).primary?.def.id;
+      expect(refPrimary, sc.grp.id).toBe(sc.expectedPrimary);
+      const res = freshCopy(cur, ref, sc.grp, 'en');
+      if (!res.ok) throw Error(res.reason);
+      const copied = res.nextBuild.skills.at(-1)!;
+      expect(copied.mainActiveSkillIndex, sc.grp.id).toBe(sc.expectedIndex);
+      const destPrimary = freshCalc.resolveGroupActiveCandidates(res.nextBuild, copied).primary?.def.id;
+      expect(destPrimary, sc.grp.id).toBe(sc.expectedPrimary);
+      expect(sc.grp).toEqual(frozenSnapshot[idx]);
+    }
+  });
 });

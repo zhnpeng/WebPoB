@@ -665,6 +665,7 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
       'Removing item-granted skills leaves no verified active skill in this group.',
       '移除裝備自帶技能後未保留已驗證的主動技能，無法複製此技能組。'));
   }
+  let plannedGems = kept.map(g => ({ ...g.gem }));
   let mainActiveSkillIndex = group.mainActiveSkillIndex;
   // Removing only disabled item-granted gems cannot alter the eligible active candidate list.
   const removedEnabledGrant = resolved.some(g => g.gem.fromItem && g.gem.enabled);
@@ -675,8 +676,8 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
         '需先載入完整寶石目錄以保留主技能選擇'));
     }
     const before = enumerateSelectionEntries(effectiveReference, group);
-    const after = enumerateSelectionEntries(effectiveReference, {
-      ...group, gems: kept.map(g => g.gem), mainActiveSkillIndex: 1,
+    let after = enumerateSelectionEntries(current, {
+      ...group, gems: plannedGems, weaponSets, mainActiveSkillIndex: 1,
     }).entries;
     if (!after.length) {
       const enabledActive = resolved.filter(g => g.active && g.gem.enabled);
@@ -690,6 +691,38 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
       const exact = after.findIndex(c => sameEntry(c, target));
       if (exact >= 0) {
         mainActiveSkillIndex = exact + 1;
+        let destCheck = enumerateSelectionEntries(current, {
+          ...group, gems: plannedGems, weaponSets, mainActiveSkillIndex,
+        });
+        if (
+          (!destCheck.primary || !sameEntry(destCheck.primary, target)) &&
+          current.game === 'poe2' &&
+          mainActiveSkillIndex === 1 &&
+          !target.supportInstanceId
+        ) {
+          const instIdx = plannedGems.findIndex(g => g.instanceId === target.instanceId);
+          const canonDef = instIdx >= 0 &&
+            /AmmoPlayer$/i.test(plannedGems[instIdx]!.gemId) &&
+            !/AmmoPlayer$/i.test(target.defId)
+            ? getGemById('poe2', target.defId, current.tree.treeVersion)
+            : undefined;
+          if (canonDef && canonDef.id === target.defId && canonDef.category === 'active') {
+            plannedGems = plannedGems.map((g, idx) => idx === instIdx ? { ...g, gemId: canonDef.id } : g);
+            after = enumerateSelectionEntries(current, {
+              ...group, gems: plannedGems, weaponSets, mainActiveSkillIndex: 1,
+            }).entries;
+            const canonExact = after.findIndex(c => sameEntry(c, target));
+            if (canonExact >= 0) mainActiveSkillIndex = canonExact + 1;
+            destCheck = enumerateSelectionEntries(current, {
+              ...group, gems: plannedGems, weaponSets, mainActiveSkillIndex,
+            });
+          }
+        }
+        if (!destCheck.primary || !sameEntry(destCheck.primary, target)) {
+          return reject(uiText(locale, '移除装备自带技能后无法保留所选主动技能效果',
+            'Cannot preserve the selected active skill effect after removing item-granted skills',
+            '移除裝備自帶技能後無法保留所選主動技能效果'));
+        }
       } else {
         const beforeIdx = before.entries.findIndex(c => sameEntry(c, target));
         let survivor = -1;
@@ -701,7 +734,7 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
       }
     }
   }
-  return { ok: true as const, weaponSets, mainActiveSkillIndex, gems: kept.map(g => g.gem) };
+  return { ok: true as const, weaponSets, mainActiveSkillIndex, gems: plannedGems };
 }
 
 export function canCopyReferenceSkillGroup(current: Build, effectiveReference: Build, group: SkillGroup, locale: Locale): Check {
