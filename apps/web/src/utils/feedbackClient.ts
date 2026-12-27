@@ -32,6 +32,8 @@ export interface PublicFeedbackBoardPayload {
 export interface MyFeedbackTicketRecord {
   ticketId: string;
   submittedAt: string;
+  /** Once seen on the public board, even if it has since rotated out. */
+  published?: boolean;
   category?: FeedbackCategory;
   game?: GameId;
 }
@@ -819,9 +821,12 @@ export function loadMyFeedbackTickets(
         byId.set(key, {
           ticketId,
           submittedAt,
+          ...(prev?.published || obj.published === true ? { published: true } : {}),
           ...(category ? { category } : {}),
           ...(game ? { game } : {}),
         });
+      } else if (obj.published === true) {
+        prev.published = true;
       }
     }
     return [...byId.values()]
@@ -849,12 +854,7 @@ function persistMyFeedbackTickets(
 }
 
 export function saveMyFeedbackTicket(
-  record: {
-    ticketId: string;
-    submittedAt?: string;
-    category?: FeedbackCategory;
-    game?: GameId;
-  },
+  record: Omit<MyFeedbackTicketRecord, 'submittedAt'> & { submittedAt?: string },
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
 ): MyFeedbackTicketRecord[] {
   const store = storage === undefined ? getDefaultLocalStorage() : storage;
@@ -863,17 +863,19 @@ export function saveMyFeedbackTicket(
   if (!ticketId) return existing;
 
   const submittedAt = (record.submittedAt ?? new Date().toISOString()).trim().slice(0, 40);
+  const dedupeKey = ticketId.toUpperCase();
+  const previous = existing.find((item) => item.ticketId.toUpperCase() === dedupeKey);
   const nextRecord: MyFeedbackTicketRecord = {
     ticketId,
     submittedAt,
+    ...(previous?.published || record.published === true ? { published: true } : {}),
     ...(record.category && VALID_BOARD_CATEGORIES.has(record.category) ? { category: record.category } : {}),
     ...(record.game === 'poe1' || record.game === 'poe2' ? { game: record.game } : {}),
   };
 
-  const dedupeKey = ticketId.toUpperCase();
   const merged = [
     nextRecord,
-    ...existing.filter((item) => item.ticketId.toUpperCase() !== dedupeKey),
+    ...existing.filter((item) => item !== previous),
   ]
     .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
     .slice(0, MAX_MY_FEEDBACK_TICKETS);
@@ -888,7 +890,8 @@ export function dismissMyFeedbackTickets(
 ): MyFeedbackTicketRecord[] {
   const dismissed = new Set(ticketIds.map((id) => normalizeFeedbackTicketId(id)?.toUpperCase()));
   const existing = loadMyFeedbackTickets(storage);
-  const remaining = existing.filter((ticket) => !dismissed.has(ticket.ticketId.toUpperCase()));
+  // Another tab may have observed publication since this banner was rendered.
+  const remaining = existing.filter((ticket) => ticket.published || !dismissed.has(ticket.ticketId.toUpperCase()));
   if (remaining.length !== existing.length) persistMyFeedbackTickets(remaining, storage);
   return remaining;
 }
@@ -1069,23 +1072,54 @@ export function getPendingMyTickets(
   const boardMs = Date.parse(opts?.boardUpdatedAt ?? '');
   const ttlMs = opts?.ttlMs ?? PENDING_MY_TICKET_TTL_MS;
   return myTickets.filter(
-    (ticket) => !published.has(ticket.ticketId.toUpperCase()) && !isExpiredPendingTicket(ticket, boardMs, ttlMs),
+    (ticket) => !ticket.published && !published.has(ticket.ticketId.toUpperCase())
+      && !isExpiredPendingTicket(ticket, boardMs, ttlMs),
   );
+}
+
+export function getMyFeedbackTicketCount(
+  myTickets: readonly MyFeedbackTicketRecord[],
+  board: PublicFeedbackBoardPayload | null,
+): number {
+  if (!board) return myTickets.length;
+  const listed = new Set(board.items.map((item) => item.ticketId.toUpperCase()));
+  const pending = getPendingMyTickets(myTickets, board.items, { boardUpdatedAt: board.updatedAt });
+  return myTickets.filter((ticket) => listed.has(ticket.ticketId.toUpperCase())).length + pending.length;
 }
 
 export function pruneExpiredMyFeedbackTickets(
   myTickets: readonly MyFeedbackTicketRecord[],
   boardItems: readonly PublicFeedbackBoardItem[],
   boardUpdatedAt: string,
-  storage: Pick<Storage, 'setItem'> | null = getDefaultLocalStorage(),
   ttlMs = PENDING_MY_TICKET_TTL_MS,
 ): MyFeedbackTicketRecord[] {
-  const published = new Set(boardItems.map((item) => item.ticketId.toUpperCase()));
+  const listed = new Set(boardItems.map((item) => item.ticketId.toUpperCase()));
   const boardMs = Date.parse(boardUpdatedAt);
-  const remaining = myTickets.filter(
-    (ticket) => published.has(ticket.ticketId.toUpperCase()) || !isExpiredPendingTicket(ticket, boardMs, ttlMs),
-  );
-  if (remaining.length !== myTickets.length) persistMyFeedbackTickets(remaining, storage);
+  const remaining: MyFeedbackTicketRecord[] = [];
+  for (const ticket of myTickets) {
+    if (ticket.published) {
+      remaining.push(ticket);
+    } else if (listed.has(ticket.ticketId.toUpperCase())) {
+      remaining.push({ ...ticket, published: true });
+    } else if (!isExpiredPendingTicket(ticket, boardMs, ttlMs)) {
+      remaining.push(ticket);
+    }
+  }
+  return remaining;
+}
+
+export function reconcileMyFeedbackTicketsWithBoard(
+  boardItems: readonly PublicFeedbackBoardItem[],
+  boardUpdatedAt: string,
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null = getDefaultLocalStorage(),
+  ttlMs = PENDING_MY_TICKET_TTL_MS,
+): MyFeedbackTicketRecord[] {
+  // Other tabs can submit or dismiss tickets while the board request is in flight.
+  const latest = loadMyFeedbackTickets(storage);
+  const remaining = pruneExpiredMyFeedbackTickets(latest, boardItems, boardUpdatedAt, ttlMs);
+  if (remaining.length !== latest.length || remaining.some((ticket, i) => ticket !== latest[i])) {
+    persistMyFeedbackTickets(remaining, storage);
+  }
   return remaining;
 }
 

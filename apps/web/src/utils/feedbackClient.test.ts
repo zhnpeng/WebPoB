@@ -10,13 +10,16 @@ import {
   fetchFeedbackBoard,
   filterAndSortFeedbackBoard,
   formatFeedbackErrorMessage,
+  getMyFeedbackTicketCount,
   getPendingMyTickets,
   loadMyFeedbackTickets,
   MAX_MY_FEEDBACK_TICKETS,
   MY_FEEDBACK_TICKETS_STORAGE_KEY,
   normalizeFeedbackTicketId,
+  parsePublicFeedbackBoardResponse,
   PENDING_MY_TICKET_TTL_MS,
   pruneExpiredMyFeedbackTickets,
+  reconcileMyFeedbackTicketsWithBoard,
   redactSensitiveText,
   resolveLocalizedBoardText,
   sanitizePageUrl,
@@ -1296,11 +1299,83 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
     const tickets = loadMyFeedbackTickets(storage);
     expect(getPendingMyTickets(tickets, items, { boardUpdatedAt })).toEqual([localTickets[0]]);
 
-    const remaining = pruneExpiredMyFeedbackTickets(tickets, items, boardUpdatedAt, storage);
+    const remaining = reconcileMyFeedbackTicketsWithBoard(items, boardUpdatedAt, storage);
     expect(remaining.map((t) => t.ticketId)).toEqual(['FB-99', 'FB-2']);
     expect(loadMyFeedbackTickets(storage)).toEqual(remaining);
     const sorted = filterAndSortFeedbackBoard(items, remaining, { filter: 'all', query: '', locale: 'zh-CN' });
     expect(sorted[0]).toEqual({ item: publishedItem, isMine: true });
+  });
+
+  it('remembers publication across the 100-item board limit without adding rotated tickets to the pending banner or count', () => {
+    const storage = createMemoryStorage();
+    const old = { ticketId: 'FB-OLD', submittedAt: '2026-01-01' };
+    const listed = { ...publishedItem, ticketId: 'fb-old', updatedDate: '2026-01-15' };
+    saveMyFeedbackTicket(old, storage);
+    reconcileMyFeedbackTicketsWithBoard([listed], '2026-01-15', storage);
+    const published = { ...old, published: true };
+    expect(loadMyFeedbackTickets(storage)).toEqual([published]);
+
+    const rotated = parsePublicFeedbackBoardResponse({
+      schemaVersion: 1,
+      updatedAt: '2026-01-16',
+      items: [...Array.from({ length: 100 }, (_, i) => ({ ...listed, ticketId: `FB-${i}` })), listed],
+    });
+    expect(rotated.items).toHaveLength(100);
+    const retained = reconcileMyFeedbackTicketsWithBoard(rotated.items, rotated.updatedAt, storage);
+    expect(retained).toEqual([published]);
+    expect(loadMyFeedbackTickets(storage)).toEqual(retained);
+    expect(getPendingMyTickets(retained, rotated.items)).toEqual([]);
+    expect(getMyFeedbackTicketCount(retained, null)).toBe(1);
+    expect(getMyFeedbackTicketCount(retained, rotated)).toBe(0);
+    const mixed = [
+      ...retained,
+      { ticketId: 'fb-1', submittedAt: '2026-01-01' },
+      { ticketId: 'FB-PENDING', submittedAt: '2026-01-16' },
+    ];
+    expect(getMyFeedbackTicketCount(mixed, rotated)).toBe(2);
+
+    // Neither a stale banner dismissal nor a duplicate save can undo publication.
+    expect(dismissMyFeedbackTickets(['FB-OLD'], storage)).toEqual([published]);
+    saveMyFeedbackTicket({ ...old, ticketId: 'fb-OLD' }, storage);
+    const reloaded = loadMyFeedbackTickets(storage);
+    expect(reloaded).toEqual([{ ...published, ticketId: 'fb-OLD' }]);
+    expect(filterAndSortFeedbackBoard([listed], reloaded, { filter: 'all', query: '', locale: 'en' }))
+      .toEqual([{ item: listed, isMine: true }]);
+  });
+
+  it('reconciles a delayed board response with submissions and dismissals made in another tab', async () => {
+    const storage = createMemoryStorage();
+    const old = { ticketId: 'FB-OLD', submittedAt: '2026-01-01' };
+    const dismissed = { ticketId: 'FB-DISMISSED', submittedAt: '2026-01-15' };
+    const recent = { ticketId: 'FB-NEW', submittedAt: '2026-01-17' };
+    saveMyFeedbackTicket(old, storage);
+    saveMyFeedbackTicket(dismissed, storage);
+    const tabASnapshot = loadMyFeedbackTickets(storage);
+    expect(tabASnapshot).toEqual([dismissed, old]);
+    const inFlight = fetchFeedbackBoard(async () => Response.json({
+      schemaVersion: 1, updatedAt: '2026-01-16', items: [],
+    }));
+
+    saveMyFeedbackTicket(recent, storage);
+    dismissMyFeedbackTickets([dismissed.ticketId], storage);
+    const { payload, ok } = await inFlight;
+    expect(ok).toBe(true);
+    expect(reconcileMyFeedbackTicketsWithBoard(payload.items, payload.updatedAt, storage)).toEqual([recent]);
+    expect(loadMyFeedbackTickets(storage)).toEqual([recent]);
+  });
+
+  it('never rewrites unreadable history and still returns reconciled tickets if persistence fails', () => {
+    const storage = createMemoryStorage();
+    const raw = JSON.stringify(localTickets);
+    storage.setItem(MY_FEEDBACK_TICKETS_STORAGE_KEY, raw);
+    const setItem = vi.fn(() => { throw new Error('storage full'); });
+    const getItem = () => { throw new Error('access denied'); };
+    expect(reconcileMyFeedbackTicketsWithBoard([publishedItem], boardUpdatedAt, { getItem, setItem })).toEqual([]);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(reconcileMyFeedbackTicketsWithBoard([publishedItem], boardUpdatedAt, { ...storage, setItem }))
+      .toEqual([localTickets[0], { ...localTickets[3], published: true }]);
+    expect(setItem).toHaveBeenCalledOnce();
+    expect(storage.getItem(MY_FEEDBACK_TICKETS_STORAGE_KEY)).toBe(raw);
   });
 
   it('ages pending tickets only against a valid board timestamp and strictly beyond the TTL', () => {
@@ -1312,17 +1387,17 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
       { ticketId: 'FB-7', submittedAt: '' },
       { ticketId: 'FB-6', submittedAt: 'invalid' },
     ];
-    const storage = { setItem: vi.fn() };
+    const storage = { getItem: () => JSON.stringify(tickets), setItem: vi.fn() };
     expect(getPendingMyTickets(tickets, [])).toEqual(tickets);
     for (const timestamp of ['', 'invalid']) {
       expect(getPendingMyTickets(tickets, [], { boardUpdatedAt: timestamp })).toEqual(tickets);
-      expect(pruneExpiredMyFeedbackTickets(tickets, [], timestamp, storage)).toEqual(tickets);
+      expect(reconcileMyFeedbackTicketsWithBoard([], timestamp, storage)).toEqual(loadMyFeedbackTickets(storage));
     }
     expect(storage.setItem).not.toHaveBeenCalled();
     expect(getPendingMyTickets(tickets, [], { boardUpdatedAt })).toEqual(tickets.slice(0, 2));
-    expect(pruneExpiredMyFeedbackTickets(tickets, [], boardUpdatedAt, null)).toEqual(tickets.slice(0, 2));
+    expect(pruneExpiredMyFeedbackTickets(tickets, [], boardUpdatedAt)).toEqual(tickets.slice(0, 2));
     expect(getPendingMyTickets(tickets, [], { boardUpdatedAt, ttlMs: 0 })).toEqual([tickets[0]]);
-    expect(pruneExpiredMyFeedbackTickets(tickets, [], boardUpdatedAt, storage, 0)).toEqual([tickets[0]]);
+    expect(reconcileMyFeedbackTicketsWithBoard([], boardUpdatedAt, storage, 0)).toEqual([tickets[0]]);
     expect(storage.setItem).toHaveBeenCalledWith(MY_FEEDBACK_TICKETS_STORAGE_KEY, JSON.stringify([tickets[0]]));
   });
 
@@ -1359,9 +1434,10 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
     expect(before).not.toContain('#FB-7');
     expect(before).not.toContain('#FB-8');
 
-    pruneExpiredMyFeedbackTickets(localTickets, [publishedItem], boardUpdatedAt, storage);
-    expect(onDismissPending([' #fb-99 '])).toEqual([localTickets[3]]);
-    expect(loadMyFeedbackTickets(storage)).toEqual([localTickets[3]]);
+    reconcileMyFeedbackTicketsWithBoard([publishedItem], boardUpdatedAt, storage);
+    const pinned = { ...localTickets[3], published: true };
+    expect(onDismissPending([' #fb-99 '])).toEqual([pinned]);
+    expect(loadMyFeedbackTickets(storage)).toEqual([pinned]);
     const after = renderBoard();
     expect(after).not.toContain('feedback-pending-tickets-banner');
     expect(after).not.toContain('feedback-dismiss-pending-btn');
@@ -1376,7 +1452,7 @@ describe('feedback board client state, ticket tracking, and trilingual UI render
     expect(dismissMyFeedbackTickets(['#FB-7', 'fb-8'], storage)).toEqual([]);
     expect(storage.getItem(MY_FEEDBACK_TICKETS_STORAGE_KEY)).toBeNull();
     storage.setItem(MY_FEEDBACK_TICKETS_STORAGE_KEY, JSON.stringify(stale));
-    expect(pruneExpiredMyFeedbackTickets(stale, [], boardUpdatedAt, storage)).toEqual([]);
+    expect(reconcileMyFeedbackTicketsWithBoard([], boardUpdatedAt, storage)).toEqual([]);
     expect(storage.getItem(MY_FEEDBACK_TICKETS_STORAGE_KEY)).toBeNull();
   });
 

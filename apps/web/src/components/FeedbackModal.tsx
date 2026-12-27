@@ -24,13 +24,14 @@ import {
   fetchFeedbackBoard,
   filterAndSortFeedbackBoard,
   formatFeedbackErrorMessage,
+  getMyFeedbackTicketCount,
   getPendingMyTickets,
   getTurnstileSiteKey,
   loadMyFeedbackTickets,
   MAX_FEEDBACK_DESCRIPTION_LEN,
   MAX_FEEDBACK_IMAGES,
   MIN_FEEDBACK_DESCRIPTION_LEN,
-  pruneExpiredMyFeedbackTickets,
+  reconcileMyFeedbackTicketsWithBoard,
   resolveLocalizedBoardText,
   saveMyFeedbackTicket,
   submitFeedbackToApi,
@@ -39,6 +40,7 @@ import {
   type FeedbackCategory,
   type MyFeedbackTicketRecord,
   type PublicFeedbackBoardItem,
+  type PublicFeedbackBoardPayload,
   type PublicFeedbackGame,
   type PublicFeedbackStatus,
 } from '../utils/feedbackClient';
@@ -487,8 +489,7 @@ export function FeedbackModal({
   const [myTickets, setMyTickets] = useState<MyFeedbackTicketRecord[]>(() =>
     loadMyFeedbackTickets(),
   );
-  const [boardItems, setBoardItems] = useState<PublicFeedbackBoardItem[]>([]);
-  const [boardUpdatedAt, setBoardUpdatedAt] = useState('');
+  const [board, setBoard] = useState<PublicFeedbackBoardPayload | null>(null);
   const [boardLoading, setBoardLoading] = useState(false);
   const [boardLoadError, setBoardLoadError] = useState(false);
   const [boardFilter, setBoardFilter] = useState<FeedbackBoardFilter>('all');
@@ -496,12 +497,7 @@ export function FeedbackModal({
   const boardReqSeqRef = useRef(0);
   const boardAbortRef = useRef<AbortController | null>(null);
 
-  const boardLoaded = Boolean(boardUpdatedAt) && !boardLoadError;
-  const myTicketCount = useMemo(() => {
-    if (!boardLoaded) return myTickets.length;
-    // Count published and current pending tickets without writing to storage during render.
-    return pruneExpiredMyFeedbackTickets(myTickets, boardItems, boardUpdatedAt, null).length;
-  }, [boardLoaded, myTickets, boardItems, boardUpdatedAt]);
+  const myTicketCount = useMemo(() => getMyFeedbackTicketCount(myTickets, board), [myTickets, board]);
 
   const turnstileSiteKey = getTurnstileSiteKey();
 
@@ -520,11 +516,9 @@ export function FeedbackModal({
     setBoardLoading(false);
     if (result.ok) {
       const { items, updatedAt } = result.payload;
-      setBoardItems(items);
-      setBoardUpdatedAt(updatedAt);
-      if (updatedAt) {
-        setMyTickets((prev) => pruneExpiredMyFeedbackTickets(prev, items, updatedAt));
-      }
+      const next = reconcileMyFeedbackTicketsWithBoard(items, updatedAt);
+      setBoard(result.payload);
+      setMyTickets(next);
     } else {
       setBoardLoadError(true);
     }
@@ -736,13 +730,12 @@ export function FeedbackModal({
         const resolvedId = result.ticketId || 'FB-OK';
         setTicketId(resolvedId);
         if (result.ticketId) {
-          setMyTickets(
-            saveMyFeedbackTicket({
-              ticketId: result.ticketId,
-              category,
-              game: build.game,
-            }),
-          );
+          const next = saveMyFeedbackTicket({
+            ticketId: result.ticketId,
+            category,
+            game: build.game,
+          });
+          setMyTickets(next);
         }
         setDescription('');
         setAttachments([]);
@@ -875,19 +868,22 @@ export function FeedbackModal({
           {activeTab === 'board' ? (
             <FeedbackBoardView
               locale={locale}
-              items={boardItems}
+              items={board?.items ?? []}
               myTickets={myTickets}
               loading={boardLoading}
               loadError={boardLoadError}
-              updatedAt={boardUpdatedAt}
+              updatedAt={board?.updatedAt ?? ''}
               filter={boardFilter}
               searchQuery={boardQuery}
               onFilterChange={setBoardFilter}
               onSearchChange={setBoardQuery}
               onRefresh={() => void refreshBoard()}
               onDismissPending={
-                boardLoaded && !boardLoading
-                  ? (ids) => setMyTickets(dismissMyFeedbackTickets(ids))
+                board?.updatedAt && !boardLoadError && !boardLoading
+                  ? (ids) => {
+                      const next = dismissMyFeedbackTickets(ids);
+                      setMyTickets(next);
+                    }
                   : undefined
               }
               onSwitchToSubmit={() => {
