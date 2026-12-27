@@ -1,3 +1,7 @@
+## v0.9.86 - 2026-12-27
+
+- Overhaul Reference Comparison workspace (nav placement after Config, Import as Comparison, multi-reference & set/skill switchers, 4-column Summary, Config Diff audit & Normalize Config toggle), graduate Multi-Spec Passive Tree Management & Comparison Drawer to default-on GA, and add 7-day unpublished feedback ticket expiry & dismiss
+
 ## v0.9.85 - 2026-12-27
 
 - Fix PoE 2 conquered Timeless Notable Chinese search indexing, align WeGame Timeless import ownership, and expand dual-game Timeless regression coverage
