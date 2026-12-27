@@ -597,10 +597,22 @@ function disambiguateSameNamePrimaries(
   return [wrap(baseName, leftFirst ? v1 : v2), wrap(baseName, leftFirst ? v2 : v1)];
 }
 
+function selectedInstanceDiffs(a: GemInstance, b: GemInstance, locale: Locale) {
+  const diffs: string[] = [];
+  if (a.level !== b.level) diffs.push('Lv.' + a.level + ' → Lv.' + b.level);
+  if (a.quality !== b.quality) diffs.push('Q' + a.quality + '% → Q' + b.quality + '%');
+  if (a.enabled !== b.enabled) diffs.push(enabledText(a.enabled, locale) + ' → ' + enabledText(b.enabled, locale));
+  if ((a.count ?? 1) !== (b.count ?? 1)) {
+    diffs.push(uiText(locale, '数量 ', 'Count ', '數量 ') + (a.count ?? 1) + ' → ' + (b.count ?? 1));
+  }
+  return [...diffs, ...diffLabels(partLabels(a, locale), partLabels(b, locale))];
+}
+
 function selectedSkillDiff(
   a: IndexedGroup,
   b: IndexedGroup,
   locale: Locale,
+  allGemsMatchedSame: boolean,
 ): { text: string; pendingCatalog?: boolean } | undefined {
   const leftResolved = resolveGroupActiveCandidates(a.build, a.group);
   const rightResolved = resolveGroupActiveCandidates(b.build, b.group);
@@ -626,12 +638,11 @@ function selectedSkillDiff(
   const rightId = right?.def.id.trim().toLowerCase() ?? '';
   if (leftId === rightId) {
     if (left && right) {
-      const duplicateKeyCount = Math.max(
-        a.gems.filter(g => g.key === leftId).length,
-        b.gems.filter(g => g.key === rightId).length,
-      );
-      if (duplicateKeyCount > 1) {
-        const instDiffs = gemDiffs(left.inst, right.inst, locale);
+      const countCandidates = (res: ReturnType<typeof resolveGroupActiveCandidates>) =>
+        res.effectiveActiveCandidates.filter(c => c.def.id.trim().toLowerCase() === leftId).length;
+      const duplicateCandidateCount = Math.max(countCandidates(leftResolved), countCandidates(rightResolved));
+      if (duplicateCandidateCount > 1 || allGemsMatchedSame) {
+        const instDiffs = selectedInstanceDiffs(left.inst, right.inst, locale);
         if (instDiffs.length > 0) {
           const baseName = formatPrimarySkillLabel(left, locale);
           return { text: `${prefix}${baseName} (${instDiffs.join(', ')})` };
@@ -748,14 +759,15 @@ export function pairSkillGroupsForCompare(current: Build, effectiveReference: Bu
   }
   function compare(a?: IndexedGroup, b?: IndexedGroup, score = 0): SkillComparison {
     const gems = alignGems(a?.gems ?? [], b?.gems ?? [], locale);
+    const allGemsMatchedSame = gems.every(gem => gem.status === 'same');
     const diffs = a && b ? diffLabels(groupLabels(a, locale), groupLabels(b, locale)) : [];
-    const primaryDiff = a && b ? selectedSkillDiff(a, b, locale) : undefined;
+    const primaryDiff = a && b ? selectedSkillDiff(a, b, locale, allGemsMatchedSame) : undefined;
     if (primaryDiff) diffs.push(primaryDiff.text);
     return {
       status: !a ? 'reference_only' : !b ? 'current_only' : 'paired',
       curGroup: a?.group, refGroup: b?.group, similarity: score, diffs, gems,
       ...(primaryDiff?.pendingCatalog ? { pendingCatalogVerification: true } : {}),
-      different: !a || !b || !!diffs.length || gems.some(gem => gem.status !== 'same'),
+      different: !a || !b || !!diffs.length || !allGemsMatchedSame,
     };
   }
   return [

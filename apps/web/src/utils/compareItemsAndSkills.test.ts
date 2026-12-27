@@ -1046,7 +1046,9 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
     vi.resetModules();
     const freshData = await import('@webpob/data');
     const freshCalc = await import('@webpob/calc');
-    const { isKnownPoe2MetaWrapperId, lookupKnownGemCategoryById } = await import('./knownGemCategories');
+    const {
+      isKnownActiveGrantingSupportId, isKnownPoe2MetaWrapperId, lookupKnownGemCategoryById,
+    } = await import('./knownGemCategories');
     for (const [game, payload] of [
       ['poe1', poe1GemsPayload],
       ['poe2', poe2GemsPayload],
@@ -1106,6 +1108,43 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
     expect(isKnownPoe2MetaWrapperId('poe2_future_unlisted_support')).toBe(false);
     expect(isKnownPoe2MetaWrapperId('Metadata/Items/Gems/SkillGemFuture')).toBe(false);
     expect(isKnownPoe2MetaWrapperId('OtherCraterPlayer')).toBe(false);
+
+    // Every support in poe1-gems.json and poe2-gems.json that resolves a support-granted active candidate
+    // across standard attack/spell contexts (including untagged additionalGrantedEffectIds like Barbs I-III)
+    // must be recognized by isKnownActiveGrantingSupportId across canonical, gid, and altId spellings.
+    freshData.registerTreeData(freshData.hydrateCompactTree(poe1TreePayload));
+    freshData.registerGemsData('poe1', poe1GemsPayload);
+    for (const [game, payload, contexts] of [
+      ['poe1', poe1GemsPayload, ['poe1_arc', 'poe1_cyclone']],
+      ['poe2', poe2GemsPayload, ['poe2_spark', 'poe2_ice_strike', 'poe2_lightning_arrow', 'poe2_comet', 'poe2_explosiveshot']],
+    ] as const) {
+      const b = freshData.createEmptyBuild(game);
+      b.tree.treeVersion = game === 'poe1' ? '3_30' : '1_0';
+      for (const entry of [...payload.gems, ...(payload.pre1Gems ?? [])]) {
+        if (entry.cat !== 'support') continue;
+        const grantsActive = contexts.some(actId =>
+          freshCalc.resolveGroupActiveCandidates(b, {
+            id: 'probe',
+            label: 'probe',
+            enabled: true,
+            gems: [
+              { instanceId: 'g0', gemId: actId, level: 20, quality: 0, enabled: true },
+              { instanceId: 'g1', gemId: entry.id, level: 20, quality: 0, enabled: true },
+            ],
+          }).effectiveActiveCandidates.some(c => c.supportInstanceId === 'g1'),
+        );
+        if (grantsActive) {
+          expect(isKnownActiveGrantingSupportId(game, entry.id), entry.id).toBe(true);
+          if (entry.gid) expect(isKnownActiveGrantingSupportId(game, entry.gid), entry.gid).toBe(true);
+          for (const alt of entry.altIds ?? []) {
+            expect(isKnownActiveGrantingSupportId(game, alt), `${entry.id}:${alt}`).toBe(true);
+          }
+        }
+      }
+    }
+    for (const barbsId of ['poe2_barbssupport', 'poe2_barbssupporttwo', 'poe2_barbssupportthree', 'Metadata/Items/Gem/SupportGemBarbs']) {
+      expect(isKnownActiveGrantingSupportId('poe2', barbsId), barbsId).toBe(true);
+    }
   });
 
   it('rejects unloaded orphan-support groups on cold and registered builds, keeps deliberate support-only and retained-active groups immediate, and gates unknown survivors on catalog retry', async () => {
@@ -2268,6 +2307,77 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
           expect(joined).not.toMatch(/[复组参备缀仅测载宝录试择败选无电启动计总装击发弧绕弹击传闪错误级]/);
         }
         if (locale === 'en') expect(joined).toContain('Lightning Bolt (Standard skill) → Lightning Bolt (Triggered variant)');
+      }
+
+      // 3. Round 12 P2-1: Selected secondary, base-from-Vaal, mixed Vaal+base, and support-granted effects with differing selected levels
+      for (const [game, x, y, idx] of [
+        ['poe1', 'poe1_arc', 'poe1_arc', 1],
+        ['poe1', 'poe1_vaalarc', 'poe1_vaalarc', 2],
+        ['poe1', 'poe1_vaalarc', 'poe1_arc', 1],
+        ['poe1', 'poe1_supportshockwave', 'poe1_supportshockwave', 1],
+        ['poe2', 'poe2_spark', 'poe2_spark', 1],
+        ['poe2', 'poe2_explosiveshot', 'poe2_explosiveshot', 2],
+        ['poe2', 'poe2_siegeballista', 'poe2_siegeballista', 2],
+      ] as const) {
+        for (const useXml of [false, true]) {
+          const raw = makeBuild(game, [x, y], idx);
+          raw.skills[0]!.gems[0]!.level = 10;
+          if (x !== y) raw.skills[0]!.gems[0]!.enableGlobal1 = false;
+          const rev = structuredClone(raw);
+          rev.skills[0]!.gems.reverse();
+          const round = (b: Build) => (useXml ? freshCodec.xmlToBuild(freshCodec.buildToPobXml(b)) : b);
+          const leftBuild = round(raw);
+          const rightBuild = freshDerive(round(rev), leftBuild);
+          const lPrim = freshCalc.resolveGroupActiveCandidates(leftBuild, leftBuild.skills[0]!).primary!;
+          const rPrim = freshCalc.resolveGroupActiveCandidates(rightBuild, rightBuild.skills[0]!).primary!;
+          expect(lPrim.def.id).toBe(rPrim.def.id);
+          expect([lPrim.inst.level, rPrim.inst.level]).toEqual([10, 20]);
+          for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+            const row = freshPair(leftBuild, rightBuild, locale)[0]!;
+            expect(row.gems.every(g => g.status === 'same'), `r12-p2-1-gems:${x}:${y}:${String(useXml)}:${locale}`).toBe(true);
+            expect(row.different, `r12-p2-1-diff:${x}:${y}:${String(useXml)}:${locale}`).toBe(true);
+            expect(row.diffs.join(' ')).toContain('Lv.10 → Lv.20');
+          }
+        }
+      }
+
+      // Identical level reorder control on secondary/Vaal effects stays equal
+      for (const [game, x, idx] of [
+        ['poe1', 'poe1_vaalarc', 2],
+        ['poe2', 'poe2_explosiveshot', 2],
+      ] as const) {
+        const same = makeBuild(game, [x, x], idx);
+        const rev = structuredClone(same);
+        rev.skills[0]!.gems.reverse();
+        expect(freshPair(same, freshDerive(rev, same), 'en')[0]!.different).toBe(false);
+      }
+
+      // 4. Round 12 P2-2: Swapped Barbs I-III and Bone Shrapnel at fixed index 2 stay pending while cold and show resolved diff when warm
+      const barbsDocs = (['', 'two', 'three'] as const).flatMap(tier =>
+        ([false, true] as const).map(useXml => {
+          const barbsId = `poe2_barbssupport${tier}`;
+          const round = (b: Build) => (useXml ? freshCodec.xmlToBuild(freshCodec.buildToPobXml(b)) : b);
+          const leftBuild = round(makeBuild('poe2', ['poe2_ice_strike', barbsId, 'poe2_boneshrapnelsupport'], 2));
+          const rightBuild = freshDerive(round(makeBuild('poe2', ['poe2_ice_strike', 'poe2_boneshrapnelsupport', barbsId], 2)), leftBuild);
+          for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+            const warmRow = freshPair(leftBuild, rightBuild, locale)[0]!;
+            expect(warmRow.different, `warm-barbs:${barbsId}:${String(useXml)}:${locale}`).toBe(true);
+            expect(warmRow.pendingCatalogVerification).toBeUndefined();
+          }
+          return { barbsId, useXml, leftBuild, rightBuild };
+        }),
+      );
+
+      vi.resetModules();
+      const coldData2 = await import('@webpob/data');
+      const { pairSkillGroupsForCompare: coldPair2 } = await import('./compareItemsAndSkills');
+      expect(coldData2.hasOfficialGemsLoaded('poe2')).toBe(false);
+      for (const { barbsId, useXml, leftBuild, rightBuild } of barbsDocs) {
+        for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+          const coldRow = coldPair2(leftBuild, rightBuild, locale)[0]!;
+          expect(coldRow.different, `cold-barbs:${barbsId}:${String(useXml)}:${locale}`).toBe(true);
+          expect(coldRow.pendingCatalogVerification, `cold-barbs-pending:${barbsId}:${String(useXml)}:${locale}`).toBe(true);
+        }
       }
     } finally {
       globalThis.fetch = originalFetch;
