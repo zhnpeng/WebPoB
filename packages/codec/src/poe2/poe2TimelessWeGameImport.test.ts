@@ -1,0 +1,189 @@
+import { readFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Build, CalcOutput } from '@webpob/core';
+import {
+  getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
+  registerTimelessJewelData, registerTreeData, setLatestTreeVersion,
+} from '@webpob/data';
+import { buildToPobXml, xmlToBuild } from '../pobCode.js';
+import { POE2_V1_JEWEL_SLOTS } from './exportMetadata.js';
+import { parseWeGamePoe2Build, type WeGameSkillOverride } from './wegameImporter.js';
+
+let calculateBuild: (build: Build) => CalcOutput;
+let runCalcSetup: (build: Build) => { db: { getEvalContext(): { stats: Record<string, number> } } };
+beforeAll(async () => {
+  // Keep the reverse dependency on the calculator test-only.
+  ({ calculateBuild, runCalcSetup } = await vi.importActual<{
+    calculateBuild: typeof calculateBuild; runCalcSetup: typeof runCalcSetup;
+  }>('@webpob/calc'));
+  const read = (file: string) => JSON.parse(readFileSync(
+    new URL('../../../../apps/web/public/data/poe2-' + file + '.json', import.meta.url), 'utf8',
+  ));
+  registerBaseItems(read('bases'));
+  registerClassesData('poe2', read('classes'));
+  registerGemsData('poe2', read('gems'));
+  registerTimelessJewelData('poe2', read('timeless-jewels'));
+  registerTreeData(hydrateCompactTree(read('tree-1_0')));
+  setLatestTreeVersion('poe2', '1_0');
+}, 60_000);
+
+// Connected Witch path to the socket, Pain Attunement and Heart of the Brave.
+const path = [
+  54447, 4739, 22419, 18407, 47555, 53697, 3041, 59795, 10156, 6744, 49357, 32194, 28002,
+  49938, 30494, 11741, 39131, 55596, 45569, 2672, 28267, 38615, 47931, 33722, 55048, 16820,
+];
+const holyProtector = [...path, 7527, 4140, 4725, 49593, 34493, 54964, 23078];
+const heroicOwner = 'Heroic Tragedy:Medved:100:38615';
+const abyssOwner = 'Undying Hate:Amanamu:100:38615';
+
+function wegame(overrides: Record<number, WeGameSkillOverride>, {
+  conqueror = '梅德维德', hashes = path, set2 = false, desecratedMods = [] as string[],
+} = {}) {
+  const abyss = conqueror === '阿曼娜姆';
+  return parseWeGamePoe2Build({
+    roleInfo: { role: { class_name: 'Witch', level: 90 } },
+    talentTree: { talent_tree: {
+      hashes, skill_overrides: overrides, specialisations: set2 ? { set2: [38615] } : {},
+    } },
+    jewels: { jewel_data: !conqueror ? [] : [{
+      socket_id: 'PassiveJewel_' + POE2_V1_JEWEL_SLOTS.indexOf(38615),
+      jewel: {
+        display_name: abyss ? '不朽之恨' : '英雄的悲歌', name: '永恒珠宝', rarity: 3, desecratedMods,
+        mod_descriptions: [{ type: 0, values: abyss
+          ? ['赞颂以阿曼娜姆之名亵渎的 100 个灵魂', '范围内的天赋被深渊抑制']
+          : ['纪念 100 件' + conqueror + '世系值得传唱的事迹', '范围内的天赋被卡古兰抑制'],
+        }],
+      },
+    }] },
+  });
+}
+
+function roundTrip(build: Build) {
+  return xmlToBuild(buildToPobXml(build));
+}
+
+describe('WeGame Timeless Jewel skill overrides', () => {
+  it.each([
+    ['炽炎之地', 'Scorched Earth', '[Fire|火焰]', 'Fire', '智慧', 'Intelligence', 'grantedIntelligence', 'int'],
+    ['焦土', 'Scorched Earth', '火焰', 'Fire', '智慧', 'Intelligence', 'grantedIntelligence', 'int'],
+    ['争夺掌控权', 'Wrest Control', '闪电', 'Lightning', '力量', 'Strength', 'grantedStrength', 'str'],
+    ['冬日寒林', 'Winter Forest', '冰霜', 'Cold', '敏捷', 'Dexterity', 'grantedDexterity', 'dex'],
+  ] as const)('keeps %s with both its damage and its attribute', (zh, name, elementZh, element, attrZh, attr, field, key) => {
+    const build = wegame({
+      33722: { stats: ['+5 [Intelligence|智慧]'] },
+      16820: { name: '[Passive|' + zh + ']', [field]: 15, stats: [elementZh + '伤害提高 40%\n+15 ' + attrZh] },
+    });
+    const expected = { str: 7, dex: 7, int: 20 };
+    expected[key] += 15;
+    for (const current of [build, roundTrip(build)]) {
+      expect(current.tree.attributeOverrides).toEqual({ 33722: 'int' });
+      expect(current.tree.nodeOverrides).toEqual({
+        16820: { name, stats: ['40% increased ' + element + ' Damage', '+15 to ' + attr], conqueredBy: heroicOwner },
+      });
+      expect(calculateBuild(current).defence).toMatchObject(expected);
+    }
+  });
+
+  it.each([['沃拉娜', 'Vorana'], ['奥罗什', 'Olroth']])('binds %s and normalizes Blind and Pierce', (zh, en) => {
+    const build = wegame({
+      16820: { name: '腐化幻象', stats: ['30% increased Critical Hit Chance for Spells\n击中敌人时有 5% 的几率致盲敌人'] },
+      28267: { name: '钢胆魄力', stats: ['10% increased Cast Speed', '有+10%滿溢機率穿透一個目標'] },
+    }, { conqueror: zh });
+    const conqueredBy = 'Heroic Tragedy:' + en + ':100:38615';
+    expect(build.tree.nodeOverrides).toEqual({
+      16820: { conqueredBy, name: 'Corrupted Vision',
+        stats: ['30% increased Critical Hit Chance for Spells', '5% chance to Blind Enemies on Hit'] },
+      28267: { conqueredBy, name: 'Forceful Energies',
+        stats: ['10% increased Cast Speed', '+10% Surpassing chance to Pierce a target'] },
+    });
+  });
+
+  it.each([
+    ['黑暗狂信者', '远古要塞'], ['黑暗门徒', '远古坚堡'],
+  ])('counts small passives once and scales %s with %s', (disciple, bastion) => {
+    const build = wegame({
+      33722: { stats: ['+5 [Intelligence|智慧]', '+3 贡品'] },
+      2672: { stats: ['+5 贡品'] },
+      55048: { name: '血肉牺牲', stats: ['+10 智慧'], grantedIntelligence: 10 },
+      16820: { name: disciple, stats: ['贡品提高 20%'] },
+      23078: { name: bastion, stats: ['每有 10 个贡品，能量护盾上限提高 4%'] },
+    }, { conqueror: '阿曼娜姆', hashes: holyProtector });
+    build.config.customMods = '+100 to maximum Energy Shield';
+    for (const current of [build, roundTrip(build)]) {
+      expect(current.tree.attributeOverrides).toEqual({ 33722: 'int' });
+      expect(current.tree.nodeOverrides).toEqual({
+        16820: { conqueredBy: abyssOwner, name: 'Disciple of Darkness', stats: ['20% increased Tribute'] },
+        23078: { conqueredBy: abyssOwner, name: 'Ancient Bastion', stats: ['4% increased maximum Energy Shield per 10 Tribute'] },
+      });
+      // Eight ordinary smalls and two attribute choices give floor((40 + 6) * 1.2).
+      expect(runCalcSetup(current).db.getEvalContext().stats.Tribute).toBe(55);
+      expect(calculateBuild(current).defence).toMatchObject({ int: 20, energyShield: 120 });
+    }
+  });
+
+  it.each([
+    'Conquered Notable Passive Skills also grant +2 to Intelligence', '被抑制的核心天赋同时提供 +2 智慧',
+  ])('strips the echoed Desecrated grant %s and keeps the Abyssal notable', grant => {
+    const build = wegame({
+      33722: { stats: ['+5 智慧\n+3 贡品'] },
+      16820: { name: '无拘智慧', grantedIntelligence: 2, stats: ['每有 25 个贡品，+2 智慧', '+2 智慧', '+3 贡品'] },
+    }, { conqueror: '阿曼娜姆', desecratedMods: [grant] });
+    expect(build.tree.attributeOverrides).toEqual({ 33722: 'int' });
+    expect(build.tree.nodeOverrides).toEqual({
+      16820: { conqueredBy: abyssOwner, name: 'Unrestrained Intellect', stats: ['+2 to Intelligence per 25 Tribute'] },
+    });
+    expect(runCalcSetup(build).db.getEvalContext().stats.Tribute).toBe(18);
+    // Two conquered notables get +2 each. The per-25 Tribute bonus is still dormant.
+    expect(calculateBuild(build).defence.int).toBe(24);
+  });
+
+  it('omits vanilla echoes and preserves unresolved ascendancy and custom keystone overrides', () => {
+    const native = getTreeForGame('poe2', '1_0').nodes[16820]!;
+    const echo = { name: '勇者之心', stats: native.stats };
+    expect(wegame({ 16820: echo }).tree.nodeOverrides).toBeUndefined();
+    const unknown = { name: 'Custom', stats: ['+10 to maximum Mana'] };
+    const ambiguous = { stats: ['Grants Skill: Into The Shadows'] };
+    const build = wegame({
+      16820: { name: '勇者之心', stats: native.statsZh }, 11312: ambiguous, 55048: unknown,
+    }, { conqueror: '' });
+    expect(build.tree.nodeOverrides).toEqual({ 11312: ambiguous, 55048: unknown });
+  });
+
+  it('retains custom overrides and attribute choices before the tree loads', () => {
+    const tree = getTreeForGame('poe2', '1_0');
+    registerTreeData({ ...tree, nodes: {}, isOfficialFull: false });
+    try {
+      const custom = { name: 'Custom', stats: ['+10 to maximum Mana', '+5 to Intelligence'] };
+      const build = wegame({ 16820: custom, 33722: { grantedIntelligence: 5 } }, { conqueror: '' });
+      expect(build.tree.nodeOverrides).toEqual({ 16820: custom });
+      expect(build.tree.attributeOverrides).toEqual({ 33722: 'int' });
+    } finally {
+      registerTreeData(tree);
+    }
+  });
+
+  it.each([false, true])('tracks a set 2 socket while set 1 is active (also in hashes = %s)', shared => {
+    const build = wegame({
+      28267: { name: '炽炎之地', stats: ['火焰伤害提高 40%', '+15 智慧'], grantedIntelligence: 15 },
+    }, { hashes: shared ? path : path.filter(id => id !== 38615), set2: true });
+    expect(build.activeWeaponSet).toBe(1);
+    expect(build.tree.nodeOverrides?.[28267]?.conqueredBy).toBe(heroicOwner);
+    const current = roundTrip(build);
+    expect(current.tree.nodeOverrides).toEqual(build.tree.nodeOverrides);
+    expect(calculateBuild(current).defence.int).toBe(15);
+    current.activeWeaponSet = 2;
+    expect(calculateBuild(current).defence.int).toBe(30);
+    const sockets = current.tree.socketedJewels!;
+    const jewel = current.items[sockets[38615]!]!;
+    delete jewel.rawText;
+    for (const seed of ['200 songworthy deeds by the line of Medved', '100 songworthy deeds by the line of Vorana']) {
+      jewel.explicits = ['Remembrancing ' + seed];
+      expect(calculateBuild(current).defence.int).toBe(15);
+    }
+    jewel.explicits = ['Remembrancing 100 songworthy deeds by the line of Medved'];
+    expect(calculateBuild(current).defence.int).toBe(30);
+    delete sockets[38615];
+    expect(calculateBuild(current).defence.int).toBe(15);
+    expect(roundTrip(current).tree.nodeOverrides).toEqual(build.tree.nodeOverrides);
+  });
+});

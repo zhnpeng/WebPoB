@@ -25,13 +25,14 @@ import {
   getClassesForGame,
   getGemsForGame,
   getLocaleOverlay,
+  getTimelessJewelData,
   getTreeForGame,
   getUniquesForGame,
   lookupUniqueNameEnFromZh,
   resolvePoe2RuneNameToEn,
   resolveCanonicalPassiveNodeId,
 } from '@webpob/data';
-import { normalizeStatLineToPoe2En, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
+import { normalizeStatLineToPoe2En, poe2PassiveStatSignature, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
 import { isImportedDamageSkill, isUnmappedPoe2Equipment, resolveSquireInventorySlot } from '../characterImporter.js';
 import { parseCatalystQualityProperty } from '../itemParser.js';
@@ -47,9 +48,11 @@ import {
   POE2_CLASS_ZH_ALIASES,
   POE2_V1_JEWEL_SLOTS,
 } from './exportMetadata.js';
+import { importedPoe2Overrides } from './timelessConquest.js';
 
 const normalizeStatLineToEn = (line: string): string => {
-  let en = normalizeStatLineToPoe2En(line, { target: 'import', item: true });
+  // WeGame also spells Olroth's lineage with 奥 instead of 欧.
+  let en = normalizeStatLineToPoe2En(line.replace(/奥罗什(?=世系|血脉|家族)/g, '欧罗什'), { target: 'import', item: true });
   if (/[\u4e00-\u9fff]/.test(en)) {
     en = en
       .replace(
@@ -932,7 +935,8 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   // Parse PoE 2 self-selected attribute travel nodes & custom overrides from `talent_tree.skill_overrides`
   const masteryEffects: Record<number, string> = {};
   const attributeOverrides: Record<number, 'str' | 'dex' | 'int'> = {};
-  const nodeOverrides: Record<number, { name?: string; stats: string[] }> = {};
+  const nodeOverrides: NonNullable<Build['tree']['nodeOverrides']> = {};
+  const notableCandidates: typeof nodeOverrides = {};
 
   for (const [rawNodeId, ov] of Object.entries(rawTree?.skill_overrides ?? {})) {
     if (!/^\d+$/.test(rawNodeId) || !ov) continue;
@@ -940,44 +944,64 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     const node = tree.nodes[nodeId];
     const ovId = String(ov.id ?? '').toLowerCase();
     const rawOvStats = (ov.stats ?? []).filter((line): line is string => typeof line === 'string');
+    const name = cleanWeGameMarkup(ov.name);
+    const mainTree = !!node && !node.ascendancyId;
     const ovStats = node?.isQuestReward
       ? questOverrideExplicitStats(ov)
-      : rawOvStats.map(normalizeStatLineToEn).filter(Boolean);
+      : rawOvStats.map(line => mainTree
+        ? normalizeStatLineToPoe2En(line, { target: 'import' })
+        : normalizeStatLineToEn(line)).filter(Boolean);
     const matched = matchPassiveVariantEffect(node?.variantEffects, {
       id: ov.id,
-      name: cleanWeGameMarkup(ov.name),
+      name,
       grantedSkill: ov.grantedSkill,
       statLists: [rawOvStats, ovStats],
       ...(node?.isQuestReward && ovStats.length === 0 ? { fallbackStatLists: [questOverrideFallbackStats(ov)] } : {}),
     });
     if (matched) {
       masteryEffects[nodeId] = String(matched.id);
+      continue;
     }
     if (node?.isQuestReward) continue;
-    if (
-      (ov.grantedStrength && ov.grantedStrength > 0) ||
-      ovId.includes('generic_attribute_strength') ||
-      (ovStats.length === 1 && /^\+\d+\s+to Strength$/i.test(ovStats[0]!))
-    ) {
-      attributeOverrides[nodeId] = 'str';
-    } else if (
-      (ov.grantedDexterity && ov.grantedDexterity > 0) ||
-      ovId.includes('generic_attribute_dexterity') ||
-      (ovStats.length === 1 && /^\+\d+\s+to Dexterity$/i.test(ovStats[0]!))
-    ) {
-      attributeOverrides[nodeId] = 'dex';
-    } else if (
-      (ov.grantedIntelligence && ov.grantedIntelligence > 0) ||
-      ovId.includes('generic_attribute_intelligence') ||
-      (ovStats.length === 1 && /^\+\d+\s+to Intelligence$/i.test(ovStats[0]!))
-    ) {
-      attributeOverrides[nodeId] = 'int';
-    } else if (!matched && ovStats.length > 0) {
-      nodeOverrides[nodeId] = {
-        ...(ov.name ? { name: cleanWeGameMarkup(ov.name) } : {}),
-        stats: ovStats,
-      };
+    // Preserve custom override text on cold trees and unresolved ascendancy nodes.
+    const lines = mainTree
+      ? ovStats.flatMap(line => line.split(/\r?\n/)).map(cleanWeGameMarkup).filter(Boolean)
+      : ovStats;
+    if (mainTree && node.kind === 'notable') {
+      // A conquered notable can grant an attribute as part of its replacement stats.
+      if (lines.length) notableCandidates[nodeId] = { name, stats: lines };
+      continue;
     }
+    // The jewel supplies its own keystone. Keep unrelated custom keystone overrides.
+    if (mainTree && node.kind === 'keystone') {
+      const keystones = getTimelessJewelData('poe2')?.conquerorKeystones;
+      const signature = poe2PassiveStatSignature(lines);
+      if (Array.isArray(keystones) && keystones.some(row =>
+        (name && [row?.name, row?.nameZh, row?.nameZhTw].includes(name)) ||
+        (signature && Array.isArray(row?.stats) && poe2PassiveStatSignature(row.stats) === signature)
+      )) continue;
+    }
+    // Tribute is deterministic even when the client sends it alongside a travel choice.
+    const stats = mainTree && node.kind === 'small'
+      ? lines.filter(line => !/^\+[35] to Tribute$/i.test(line))
+      : lines;
+    if (node?.kind !== 'notable' && node?.kind !== 'keystone') {
+      const choices = [
+        ['str', 'grantedStrength', 'Strength'], ['dex', 'grantedDexterity', 'Dexterity'],
+        ['int', 'grantedIntelligence', 'Intelligence'],
+      ] as const;
+      const choiceLines = mainTree || stats.length === 1 ? stats : [];
+      const attribute = choiceLines.map(line => /^\+\d+\s+to (Strength|Dexterity|Intelligence)$/i.exec(line)?.[1])
+        .find(Boolean)?.toLowerCase();
+      const choice = choices.find(([, field, stat]) => (ov[field] ?? 0) > 0 ||
+        ovId.includes('generic_attribute_' + stat.toLowerCase())) ??
+        choices.find(([, , stat]) => stat.toLowerCase() === attribute);
+      if (choice) {
+        attributeOverrides[nodeId] = choice[0];
+        continue;
+      }
+    }
+    if (stats.length) nodeOverrides[nodeId] = { ...(name ? { name } : {}), stats };
   }
 
   // Build lookup tables for Delirium Anoints & Chinese Unique/Base -> Canonical English names
@@ -1590,7 +1614,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   // Socket parsed passive jewels into their exact allocated jewel socket nodes on the passive tree.
   // Any overflow jewels (e.g. Sinister/Ascendancy extra sockets PassiveJewel_24/25/26/30) preserve
   // their non-radius mods via customMods so equipped jewel stats are never dropped.
-  const allocatedJewelNodes = [...hashSet]
+  const allocatedJewelNodes = [...new Set(allAllocatedInputNodes)]
     .filter((id) => tree.nodes[id]?.kind === 'jewel')
     .sort((a, b) => a - b);
   const allocatedJewelNodeSet = new Set(allocatedJewelNodes);
@@ -2044,7 +2068,6 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       weaponSet3NodeIds,
       masteryEffects,
       ...(Object.keys(attributeOverrides).length > 0 ? { attributeOverrides } : {}),
-      ...(Object.keys(nodeOverrides).length > 0 ? { nodeOverrides } : {}),
       ...(Object.keys(socketedJewels).length > 0 ? { socketedJewels } : {}),
     },
     skills,
@@ -2055,6 +2078,10 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     config,
     notes: noteLines.join('\n'),
   };
+  if (Object.keys(notableCandidates).length) {
+    Object.assign(nodeOverrides, importedPoe2Overrides(build, tree, notableCandidates));
+  }
+  if (Object.keys(nodeOverrides).length) build.tree.nodeOverrides = nodeOverrides;
   return { build, skippedGems };
 }
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { getTreeForGame } from '@webpob/data';
-import { xmlToBuild } from '@webpob/codec';
+import { getTreeForGame, setLatestTreeVersion } from '@webpob/data';
+import { buildToPobXml, parseCharacterJsonToBuild, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, matchPoe2TimelessNotable, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
@@ -11,8 +11,13 @@ import { evaluateTimelessJewels, filterActivePoe2NodeOverrides } from '../timele
 
 const data = JSON.parse(readFileSync(new URL(
   '../../../../apps/web/public/data/poe2-timeless-jewels.json', import.meta.url,
-), 'utf8')) as { legionPassives: Record<string, { id: string; dn: string; sd: string[] }> };
+), 'utf8')) as {
+  legionPassives: Record<string, { id: string; dn: string; dnZh: string; dnZhTw: string; sd: string[] }>;
+  conquerorKeystones: { keystoneId: string; conqueror: string; name: string; nameZh: string; nameZhTw: string; stats: string[] }[];
+};
 const passives = Object.values(data.legionPassives);
+const notables = passives.filter(row => /^(kalguur|abyss)_notable/.test(row.id));
+const keystones = passives.filter(row => /^(kalguur|abyss)_keystone/.test(row.id));
 function override(id: string) {
   const row = passives.find(p => p.id === id)!;
   return { name: row.dn, stats: row.sd };
@@ -23,26 +28,99 @@ function buildAtSocket(conqueror: 'medved' | 'amanamu') {
   return xmlToBuild(snapshot.xml);
 }
 
-beforeAll(registerOracleData);
+beforeAll(() => {
+  registerOracleData();
+  setLatestTreeVersion('poe2', '1_0');
+});
 
-describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
-  it('parses every stat on all 67 conquered notables in all three languages', () => {
-    const notables = passives.filter(row => /^(kalguur|abyss)_notable/.test(row.id));
-    expect(notables).toHaveLength(67);
-    for (const { id, sd } of notables) {
+describe('PoE 2 1.0 Timeless Jewel catalog', () => {
+  it('covers every Kalguur and Abyssal notable and conqueror keystone', () => {
+    const ids = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => prefix + (i + 1));
+    expect(notables.map(row => row.id).sort()).toEqual([...ids('kalguur_notable', 37), ...ids('abyss_notable_', 30)].sort());
+    expect(keystones.map(row => row.id).sort()).toEqual([...ids('kalguur_keystone_', 3), ...ids('abyss_keystone_', 5)].sort());
+    expect(data.conquerorKeystones.map(row => row.keystoneId).sort()).toEqual(keystones.map(row => row.id).sort());
+  });
+
+  it('localizes every name and stat and detects lost parser coverage per line', () => {
+    const unparsed: string[] = [];
+    const markup = /\[[^\]]*\|[^\]]*\]|\{\d+\}/;
+    for (const { id, dn, dnZh, dnZhTw, sd } of [...notables, ...keystones]) {
+      expect(dn.trim(), id).not.toBe('');
+      for (const name of [dnZh, dnZhTw]) expect(name, id).toMatch(/\p{Script=Han}/u);
+      for (const name of [dn, dnZh, dnZhTw]) expect(name, id).not.toMatch(markup);
+      expect(sd.length, id).toBeGreaterThan(0);
+      expect(parseModLines(sd, id, { game: 'poe2' }), id).not.toHaveLength(0);
       for (const stat of sd) {
+        expect(stat, id).not.toMatch(markup);
         const mods = parseModLines([stat], id, { game: 'poe2' });
-        expect(mods, id + ' ' + stat).not.toHaveLength(0);
+        if (!mods.length) unparsed.push(id + ' ' + stat);
         for (const locale of ['zh-CN', 'zh-TW'] as const) {
-          const normalized = normalizeStatLineToPoe2En(localizeStatLine(stat, locale, 'poe2'), { target: 'import' });
+          const localized = localizeStatLine(stat, locale, 'poe2');
+          expect(localized, id + ' ' + locale).toMatch(/\p{Script=Han}/u);
+          expect(localized, id + ' ' + locale).not.toMatch(markup);
+          const normalized = normalizeStatLineToPoe2En(localized, { target: 'import' });
           expect(parseModLines([normalized], id, { game: 'poe2' }), normalized).toEqual(mods);
         }
       }
     }
+    // These conditional effects and random outcomes use the keystone flags checked below.
+    expect(unparsed.sort()).toEqual([
+      'abyss_keystone_2 You deal 1% more Damage per 2 total Power of your Undead Minions',
+      'abyss_keystone_3 Mana Recovery from Regeneration Overflows maximum Mana',
+      'abyss_keystone_5 Cannot collide with targets',
+      'abyss_keystone_5 Chain from Terrain an additional time',
+      'abyss_keystone_5 Projectiles do one of the following at random:',
+    ]);
+  });
+
+  it.each(data.conquerorKeystones)('replaces Pain Attunement with $name for $conqueror', row => {
+    const kalguur = row.keystoneId.startsWith('kalguur');
+    expect(keystones.find(p => p.id === row.keystoneId)).toMatchObject({
+      dn: row.name, dnZh: row.nameZh, dnZhTw: row.nameZhTw, sd: row.stats,
+    });
+    const build = buildAtSocket(kalguur ? 'medved' : 'amanamu');
+    const jewel = build.items[build.tree.socketedJewels![38615]!]!;
+    delete jewel.rawText;
+    jewel.explicits = [(kalguur ? 'Remembrancing 100 songworthy deeds by the line of ' :
+      'Glorifying the defilement of 100 souls in tribute to ') + row.conqueror];
+    const { db, timelessEval } = runCalcSetup(build);
+    expect(timelessEval.replacedKeystones).toMatchObject([{ replacedNodeId: 55048, keystoneName: row.name }]);
+    expect(db.flag(row.name.replace(' of ', ' Of ').replaceAll(' ', ''))).toBe(true);
+  });
+
+  it.each(notables)('preserves $id ($dn) through character import, XML and calculation', async ({ id, dn, sd }) => {
+    // Let Vitest process worker messages between CPU-intensive round trips.
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const kalguur = id.startsWith('kalguur');
+    const name = kalguur ? 'Heroic Tragedy' : 'Undying Hate';
+    const seed = kalguur ? 'Remembrancing 100 songworthy deeds by the line of Medved' :
+      'Glorifying the defilement of 100 souls in tribute to Amanamu';
+    const owner = kalguur ? 'Heroic Tragedy:Medved:100:38615' : 'Undying Hate:Amanamu:100:38615';
+    const hashes = [...buildAtSocket(kalguur ? 'medved' : 'amanamu').tree.allocatedNodeIds, 16820];
+    const build = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { character: {
+      class: 'Witch', level: 90, equipment: [], skills: [], passives: {
+        hashes, jewel_data: { 38615: { name, frameType: 3, baseType: 'Timeless Jewel', explicitMods: [seed] } },
+        skill_overrides: { 16820: { name: dn, stats: sd } },
+      },
+    } } });
+    const expected = { 16820: { name: dn, stats: sd, conqueredBy: owner } };
+    expect(build.tree.nodeOverrides).toEqual(expected);
+    const restored = xmlToBuild(buildToPobXml(build));
+    expect(restored.tree.nodeOverrides).toEqual(expected);
+    const setup = runCalcSetup(restored);
+    expect(setup.nodeOverrides).toEqual(expected);
+    const source = 'Tree: ' + dn;
+    const mods = setup.db.entriesByPrefix('').flatMap(([, group]) => group).filter(mod => mod.source === source);
+    const parsed = parseModLines(sd, source, { game: 'poe2' });
+    expect(parsed.length).toBeGreaterThan(0);
+    expect(mods).toHaveLength(parsed.length);
+    expect(mods).toEqual(expect.arrayContaining(parsed.map(mod => expect.objectContaining({ ...mod, sourceNodeId: 16820 }))));
+    expect(calculateBuild(restored).defence).toEqual(calculateBuild(build).defence);
+    expect(restored.tree.nodeOverrides).toEqual(expected);
   });
 
   it('identifies every exclusive notable offline by name and complete stat signature', () => {
-    for (const row of passives.filter(row => /^(kalguur|abyss)_notable/.test(row.id))) {
+    for (const row of notables) {
       const expected = { en: row.dn, jewelType: row.id.startsWith('kalguur') ? 'Heroic Tragedy' : 'Undying Hate' };
       expect(matchPoe2TimelessNotable({ name: row.dn, stats: [] }, null)).toEqual(expected);
       expect(matchPoe2TimelessNotable({ stats: [...row.sd].reverse() }, null)).toEqual(expected);
@@ -59,6 +137,32 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
       expect(mods).toMatchObject([{ name, value }]);
       expect(mods).toEqual(parseModLines([override(id).stats[1]!], 'test', { game: 'poe2' }));
     }
+  });
+});
+
+describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
+  it('enforces Limited to: 1 Historic across overlapping sockets and restores the dormant owner', () => {
+    const build = buildAtSocket('medved');
+    const abyss = buildAtSocket('amanamu');
+    build.tree.allocatedNodeIds.push(16820, 27980, 270, 56219, 52764, 17820);
+    build.items.abyss = { ...abyss.items[abyss.tree.socketedJewels![38615]!]!, id: 'abyss' };
+    build.tree.socketedJewels![17820] = 'abyss';
+    build.tree.nodeOverrides = {
+      16820: { ...override('kalguur_notable1'), conqueredBy: 'Heroic Tragedy:Medved:100:38615' },
+    };
+    const restored = xmlToBuild(buildToPobXml(build));
+    expect(restored.tree.nodeOverrides).toEqual(build.tree.nodeOverrides);
+    const first = runCalcSetup(restored);
+    expect(first.timelessEval.replacedKeystones).toMatchObject([{ keystoneName: 'Sacrifice of Flesh' }]);
+    expect(first.db.flag('CircularTeachings')).toBe(false);
+    expect(first.nodeOverrides).toEqual({});
+    expect(calculateBuild(restored).defence.int).toBe(15);
+    delete restored.tree.socketedJewels![17820];
+    const second = runCalcSetup(restored);
+    expect(second.timelessEval.replacedKeystones).toMatchObject([{ keystoneName: 'Circular Teachings' }]);
+    expect(second.db.flag('SacrificeOfFlesh')).toBe(false);
+    expect(second.nodeOverrides).toEqual(build.tree.nodeOverrides);
+    expect(calculateBuild(restored).defence.int).toBe(30);
   });
 
   it.each([undefined, 'HEROIC TRAGEDY:medved:100:38615'])('suspends and restores assignments with owner %s', conqueredBy => {
@@ -124,7 +228,7 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
     expect(out.offence.critMultiplier).toBe(270);
   });
 
-  it('replaces Heart of the Brave, scales Scorched Earth and applies Forceful Energies to Spark', () => {
+  it('replaces Heart of the Brave and applies Forceful Energies to Spark', () => {
     const build = buildAtSocket('medved');
     build.tree.allocatedNodeIds.push(16820);
     const base = calculateBuild(build);
@@ -138,20 +242,26 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
     const faster = calculateBuild(build);
     expect(faster.defence.int).toBe(base.defence.int);
     expect(faster.offence.totalDps / base.offence.totalDps).toBeCloseTo(1.1, 2);
+  });
 
-    build.tree.nodeOverrides[16820] = override('kalguur_notable1');
-    build.tree.allocatedNodeIds.push(27980, 270, 56219, 52764, 17820);
+  it.each([
+    ['increased', 18, 48], ['reduced', 12, 32],
+  ] as const)('applies 20%% %s Time-Lost effect to both Scorched Earth stats after XML import', (direction, int, fire) => {
+    const build = buildAtSocket('medved');
+    build.tree.allocatedNodeIds.push(16820, 27980, 270, 56219, 52764, 17820);
+    build.tree.nodeOverrides = {
+      16820: { ...override('kalguur_notable1'), conqueredBy: 'Heroic Tragedy:Medved:100:38615' },
+    };
     build.tree.socketedJewels![17820] = 'time-lost';
     build.items['time-lost'] = {
       id: 'time-lost', name: 'Test Sapphire', baseName: 'Time-Lost Sapphire', rarity: 'RARE',
       slotType: 'Any', quality: 0, implicits: [],
-      explicits: ['Upgrades Radius to Large', '20% increased Effect of Notable Passive Skills in Radius'],
+      explicits: ['Upgrades Radius to Large', '20% ' + direction + ' Effect of Notable Passive Skills in Radius'],
     };
-    expect(calculateBuild(build).defence.int).toBe(base.defence.int + 18);
-    expect(runCalcSetup(build).db.sum('INC', 'FireDamage')).toBe(48);
-    build.items['time-lost'].explicits[1] = '20% reduced Effect of Notable Passive Skills in Radius';
-    expect(calculateBuild(build).defence.int).toBe(base.defence.int + 12);
-    expect(runCalcSetup(build).db.sum('INC', 'FireDamage')).toBe(32);
+    for (const current of [build, xmlToBuild(buildToPobXml(build))]) {
+      expect(calculateBuild(current).defence.int).toBe(15 + int);
+      expect(runCalcSetup(current).db.sum('INC', 'FireDamage')).toBe(fire);
+    }
   });
 
   it('scales Ancient Bastion and Tribute multipliers after Disciple of Darkness', () => {
