@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.87",
+      "tag": "v0.9.87",
+      "commit": "e829d456",
+      "deploymentId": "5883cf17-c1f5-44ac-bd7d-44d65fd953a2",
+      "previewUrl": "https://5883cf17.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Expand Reference Comparison to a six-view suite (Summary with Upgrade Impact ranking, visual Passive Tree diff & spec copy, slot-by-slot Items diff & equip previews, smart-paired Skills diff & copy, dual-column Calcs provenance, and Config Diff) and highlight the top-bar Feedback button.",
+      "status": "active",
+      "deployedAt": "2026-12-27T23:48:47.731Z"
+    },
+    {
       "version": "0.9.86",
       "tag": "v0.9.86",
       "commit": "ae983dfe",
@@ -11,7 +22,7 @@
       "previewUrl": "https://b2de11eb.webpob.pages.dev",
       "branch": "main",
       "notes": "Overhaul Reference Comparison workspace (nav placement after Config, Import as Comparison, multi-reference & set/skill switchers, 4-column Summary, Config Diff audit & Normalize Config toggle), graduate Multi-Spec Passive Tree Management & Comparison Drawer to default-on GA, and add 7-day unpublished feedback ticket expiry & dismiss",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-27T12:18:29.378Z"
     },
     {
@@ -1565,5 +1576,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-27T12:18:29.378Z"
+  "updatedAt": "2026-12-27T23:48:47.731Z"
 }
