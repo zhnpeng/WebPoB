@@ -394,14 +394,18 @@ export async function previewEquipReferenceItems(
   return deltas;
 }
 
+function resolveGemDefinitionById(build: Build, gem: GemInstance) {
+  return getGemById(build.game, gem.gemId, build.tree.treeVersion) ??
+    (gem.skillIdAttr ? getGemById(build.game, gem.skillIdAttr, build.tree.treeVersion) : undefined);
+}
+
 function classifyGemCategory(
   build: Build,
   gem: GemInstance,
   groupCandidates?: ReturnType<typeof resolveGroupActiveCandidates>,
 ): ColdGemCategory {
-  const def = getGemById(build.game, gem.gemId, build.tree.treeVersion) ??
-    findGemByName(build.game, gem.nameSpec ?? gem.gemId);
-  if (def) return def.category;
+  const byId = resolveGemDefinitionById(build, gem);
+  if (byId) return byId.category;
   if (groupCandidates?.effectiveActiveCandidates.some(
     c => c.inst.instanceId === gem.instanceId && !c.supportInstanceId,
   )) {
@@ -410,10 +414,22 @@ function classifyGemCategory(
   const known = lookupKnownGemCategoryById(build.game, gem.gemId);
   if (known !== 'unknown') return known;
   if (gem.skillIdAttr) {
-    const bySkill = lookupKnownGemCategoryById(build.game, `${build.game}_${gem.skillIdAttr}`);
+    const bySkill = lookupKnownGemCategoryById(build.game, gem.skillIdAttr);
     if (bySkill !== 'unknown') return bySkill;
   }
-  return hasOfficialGemsLoaded(build.game) ? 'active' : 'unknown';
+  const rawId = gem.gemId.trim();
+  const hasExplicitUnmatchedId = Boolean(
+    gem.skillIdAttr ||
+    /^metadata\/items\/gems?\//i.test(rawId) ||
+    rawId.toLowerCase().startsWith(`${build.game}_`),
+  );
+  if (!hasExplicitUnmatchedId) {
+    const byName = findGemByName(build.game, gem.nameSpec ?? gem.gemId);
+    if (byName && !(gem.fromItem && byName.category === 'support')) {
+      return byName.category;
+    }
+  }
+  return 'unknown';
 }
 
 function resolveGem(
@@ -422,9 +438,10 @@ function resolveGem(
   locale: Locale,
   groupCandidates?: ReturnType<typeof resolveGroupActiveCandidates>,
 ) {
-  const def = getGemById(build.game, gem.gemId, build.tree.treeVersion) ??
-    findGemByName(build.game, gem.nameSpec ?? gem.gemId);
+  const byId = resolveGemDefinitionById(build, gem);
   const category = classifyGemCategory(build, gem, groupCandidates);
+  const byName = !byId ? findGemByName(build.game, gem.nameSpec ?? gem.gemId) : undefined;
+  const def = byId ?? (byName && (category === 'unknown' ? !gem.fromItem : byName.category === category) ? byName : undefined);
   const fallback = stripPoEMarkup(gem.nameSpec ?? gem.gemId);
   return {
     gem, key: (def?.id ?? gem.gemId).trim().toLowerCase(),
@@ -569,7 +586,6 @@ type ActiveSelectionEntry = { instanceId: string; defId: string; supportInstance
 function enumerateSelectionEntries(build: Build, group: SkillGroup): {
   entries: ActiveSelectionEntry[];
   primary?: ActiveSelectionEntry;
-  hasPlaceholders: boolean;
 } {
   const res = resolveGroupActiveCandidates(build, group);
   const entries: ActiveSelectionEntry[] = res.effectiveActiveCandidates.map(c => ({
@@ -577,35 +593,10 @@ function enumerateSelectionEntries(build: Build, group: SkillGroup): {
     defId: c.def.id,
     supportInstanceId: c.supportInstanceId,
   }));
-  let hasPlaceholders = false;
-  for (let i = 0; i < group.gems.length; i++) {
-    const inst = group.gems[i]!;
-    if (!inst.enabled) continue;
-    const represented = res.effectiveActiveCandidates.some(
-      c => c.inst.instanceId === inst.instanceId || c.supportInstanceId === inst.instanceId,
-    );
-    if (represented) continue;
-    const def = getGemById(build.game, inst.gemId, build.tree.treeVersion) ??
-      findGemByName(build.game, inst.nameSpec ?? inst.gemId);
-    const looksLikeSupport = /(?:^poe[12]_sup_|support$)/i.test(inst.gemId) || /\bsupport\b/i.test(inst.nameSpec ?? '');
-    if (!def && !looksLikeSupport) {
-      hasPlaceholders = true;
-      const precedingIds = new Set(group.gems.slice(0, i).map(g => g.instanceId));
-      let insertAt = 0;
-      for (let j = 0; j < entries.length; j++) {
-        const entry = entries[j]!;
-        const ownerId = entry.supportInstanceId ?? entry.instanceId;
-        if (precedingIds.has(ownerId) && (build.game === 'poe1' || !entry.supportInstanceId)) {
-          insertAt = j + 1;
-        }
-      }
-      entries.splice(insertAt, 0, { instanceId: inst.instanceId, defId: inst.gemId.trim().toLowerCase() });
-    }
-  }
-  const primary = !hasPlaceholders && res.primary
+  const primary = res.primary
     ? { instanceId: res.primary.inst.instanceId, defId: res.primary.def.id, supportInstanceId: res.primary.supportInstanceId }
     : undefined;
-  return { entries, primary, hasPlaceholders };
+  return { entries, primary };
 }
 
 export function isSkillCopyEligibilityAmbiguous(effectiveReference: Build, group: SkillGroup): boolean {
@@ -629,8 +620,7 @@ export function isSkillCopyRemapAmbiguous(effectiveReference: Build, group: Skil
   const resolved = resolveGroupActiveCandidates(effectiveReference, group);
   return group.gems.some(inst => {
     if (!inst.enabled) return false;
-    if (getGemById(effectiveReference.game, inst.gemId, effectiveReference.tree.treeVersion) ??
-        findGemByName(effectiveReference.game, inst.nameSpec ?? inst.gemId)) {
+    if (resolveGemDefinitionById(effectiveReference, inst)) {
       return false;
     }
     return !resolved.effectiveActiveCandidates.some(
@@ -676,6 +666,15 @@ function prepareSkillCopy(current: Build, effectiveReference: Build, group: Skil
     return reject(uiText(locale, '需先加载完整宝石目录以确认保留主动技能',
       'Full gem catalog is required to verify surviving active skills',
       '需先載入完整寶石目錄以確認保留主動技能'));
+  }
+  const unverifiedRemovalOrphan =
+    removed.length > 0 &&
+    !kept.some(g => g.category === 'active') &&
+    !removed.every(g => g.category === 'support');
+  if (unverifiedRemovalOrphan) {
+    return reject(uiText(locale, '移除装备自带技能后未保留已验证的主动技能，无法复制此技能组。',
+      'Removing item-granted skills leaves no verified active skill in this group.',
+      '移除裝備自帶技能後未保留已驗證的主動技能，無法複製此技能組。'));
   }
   let mainActiveSkillIndex = group.mainActiveSkillIndex;
   // Removing only disabled item-granted gems cannot alter the eligible active candidate list.

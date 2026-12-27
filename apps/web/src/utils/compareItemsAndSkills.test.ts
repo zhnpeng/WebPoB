@@ -1042,7 +1042,7 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
     }
   });
 
-  it('maintains 100% category parity with official poe1-gems.json and poe2-gems.json and returns unknown for unlisted IDs', async () => {
+  it('maintains 100% category parity with official poe1-gems.json and poe2-gems.json canonical and metadata aliases and returns unknown for unlisted IDs', async () => {
     const { lookupKnownGemCategoryById } = await import('./knownGemCategories');
     for (const [game, payload] of [
       ['poe1', poe1GemsPayload],
@@ -1050,11 +1050,18 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
     ] as const) {
       for (const entry of [...payload.gems, ...(payload.pre1Gems ?? [])]) {
         expect(lookupKnownGemCategoryById(game, entry.id), entry.id).toBe(entry.cat);
+        for (const alt of entry.altIds ?? []) {
+          if (/^(skillgem|supportgem)/i.test(alt)) {
+            expect(lookupKnownGemCategoryById(game, `Metadata/Items/Gems/${alt}`), alt).toBe(entry.cat);
+          }
+        }
       }
       expect(lookupKnownGemCategoryById(game, `${game}_unlisted_future_gem`)).toBe('unknown');
-      expect(lookupKnownGemCategoryById(game, 'Metadata/Items/Gems/SupportGemFuture')).toBe('support');
-      expect(lookupKnownGemCategoryById(game, 'Metadata/Items/Gems/SkillGemFuture')).toBe('active');
+      expect(lookupKnownGemCategoryById(game, 'Metadata/Items/Gems/SupportGemFuture')).toBe('unknown');
+      expect(lookupKnownGemCategoryById(game, 'Metadata/Items/Gems/SkillGemFuture')).toBe('unknown');
     }
+    expect(lookupKnownGemCategoryById('poe1', 'Metadata/Items/Gems/SkillGemSupportAddedColdDamage')).toBe('support');
+    expect(lookupKnownGemCategoryById('poe2', 'Metadata/Items/Gems/SkillGemControlledDestructionSupport')).toBe('support');
   });
 
   it('rejects unloaded orphan-support groups on cold and registered builds, keeps deliberate support-only and retained-active groups immediate, and gates unknown survivors on catalog retry', async () => {
@@ -1072,86 +1079,108 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
       { game: 'poe1' as const, rows: ['!fireball', 'brandsupport'], expected: 'ok' as const },
     ];
 
-    for (const { game, rows, expected } of cases) {
-      const version = game === 'poe1' ? '3_30' : '1_0';
-      const treePayload = game === 'poe1' ? poe1TreePayload : poe2TreePayload;
-      const gemsPayload = game === 'poe1' ? poe1GemsPayload : poe2GemsPayload;
-
+    const hydratedTrees = {
+      poe1: getTreeForGame('poe1'),
+      poe2: getTreeForGame('poe2'),
+    };
+    const savedByGame = {} as Record<'poe1' | 'poe2', Array<{ expected: 'ok' | 'reject'; saved: string }>>;
+    {
       vi.resetModules();
       const warmData = await import('@webpob/data');
       const warmCodec = await import('@webpob/codec');
-      const hydratedTree = warmData.hydrateCompactTree(treePayload);
-      warmData.registerTreeData(hydratedTree);
-      warmData.registerGemsData(game, gemsPayload);
+      hydratedTrees.poe1 = warmData.hydrateCompactTree(poe1TreePayload);
+      hydratedTrees.poe2 = warmData.hydrateCompactTree(poe2TreePayload);
+      warmData.registerTreeData(hydratedTrees.poe1);
+      warmData.registerTreeData(hydratedTrees.poe2);
+      warmData.registerGemsData('poe1', poe1GemsPayload);
+      warmData.registerGemsData('poe2', poe2GemsPayload);
+      for (const game of ['poe1', 'poe2'] as const) {
+        const version = game === 'poe1' ? '3_30' : '1_0';
+        savedByGame[game] = cases.filter(c => c.game === game).map(({ rows, expected }) => {
+          const srcBuild = warmData.createEmptyBuild(game);
+          srcBuild.level = 90;
+          srcBuild.classId = 'Ranger';
+          srcBuild.ascendancyId = '';
+          srcBuild.tree.treeVersion = version;
+          if (game === 'poe2') srcBuild.tree.allocatedNodeIds = [50459];
+          srcBuild.skills = [{
+            id: 'sg',
+            label: 'orphan_check',
+            enabled: true,
+            mainActiveSkillIndex: 1,
+            gems: rows.map((row, idx) => ({
+              instanceId: `g${idx}`,
+              gemId: `${game}_${row.replace(/^!/, '')}`,
+              level: 20,
+              quality: 0,
+              enabled: true,
+              fromItem: row.startsWith('!'),
+            })),
+          }];
+          srcBuild.mainSkillGroupId = 'sg';
+          return { expected, saved: JSON.stringify(warmCodec.xmlToBuild(warmCodec.buildToPobXml(srcBuild))) };
+        });
+      }
+    }
 
-      const srcBuild = warmData.createEmptyBuild(game);
-      srcBuild.level = 90;
-      srcBuild.classId = 'Ranger';
-      srcBuild.ascendancyId = '';
-      srcBuild.tree.treeVersion = version;
-      if (game === 'poe2') srcBuild.tree.allocatedNodeIds = [50459];
-      srcBuild.skills = [{
-        id: 'sg',
-        label: 'orphan_check',
-        enabled: true,
-        mainActiveSkillIndex: 1,
-        gems: rows.map((row, idx) => ({
-          instanceId: `g${idx}`,
-          gemId: `${game}_${row.replace(/^!/, '')}`,
-          level: 20,
-          quality: 0,
-          enabled: true,
-          fromItem: row.startsWith('!'),
-        })),
-      }];
-      srcBuild.mainSkillGroupId = 'sg';
-      const saved = JSON.stringify(warmCodec.xmlToBuild(warmCodec.buildToPobXml(srcBuild)));
+    vi.resetModules();
+    const freshData = await import('@webpob/data');
+    const { deriveEffectiveReferenceBuild: freshDerive } = await import('./referenceComparison');
+    const {
+      canCopyReferenceSkillGroup: freshCan,
+      copyReferenceSkillGroupToBuild: freshCopy,
+      isSkillCopyRemapAmbiguous: freshRemapAmbiguous,
+    } = await import('./compareItemsAndSkills');
+    const { CompareSkillsView: FreshSkillsView } = await import('../components/CompareSkillsView');
+    freshData.registerTreeData(hydratedTrees.poe1);
+    freshData.registerTreeData(hydratedTrees.poe2);
 
-      vi.resetModules();
-      const freshData = await import('@webpob/data');
-      const { deriveEffectiveReferenceBuild: freshDerive } = await import('./referenceComparison');
-      const {
-        canCopyReferenceSkillGroup: freshCan,
-        copyReferenceSkillGroupToBuild: freshCopy,
-        isSkillCopyRemapAmbiguous: freshRemapAmbiguous,
-      } = await import('./compareItemsAndSkills');
-      const { CompareSkillsView: FreshSkillsView } = await import('../components/CompareSkillsView');
-
-      freshData.registerTreeData(hydratedTree);
+    for (const game of ['poe1', 'poe2'] as const) {
+      const version = game === 'poe1' ? '3_30' : '1_0';
+      const gemsPayload = game === 'poe1' ? poe1GemsPayload : poe2GemsPayload;
       expect(freshData.hasOfficialGemsLoaded(game)).toBe(false);
       const cur = freshData.createEmptyBuild(game);
       cur.level = 90;
       cur.tree.treeVersion = version;
-      const ref = freshDerive(JSON.parse(saved), cur);
-      const group = ref.skills[0]!;
+      const derived = savedByGame[game].map(({ expected, saved }) => ({
+        expected,
+        ref: freshDerive(JSON.parse(saved), cur),
+      }));
 
-      const isCopyButtonEnabled = () => {
+      for (const { expected, ref } of derived) {
+        const group = ref.skills[0]!;
         const html = renderToStaticMarkup(createElement(FreshSkillsView, {
           current: cur, effectiveReference: ref, locale: 'en', onTransformBuild: () => {},
         }));
         const tag = html.match(new RegExp(`<button[^>]*data-testid="compare-skill-copy-${group.id}"[^>]*>`))?.[0];
         expect(tag).toBeDefined();
-        return !tag!.includes('disabled=');
-      };
-
-      expect(freshRemapAmbiguous(ref, group)).toBe(false);
-      const coldCheck = freshCan(cur, ref, group, 'en');
-      const coldCopy = freshCopy(cur, ref, group, 'en');
-      expect([coldCheck.ok, isCopyButtonEnabled(), coldCopy.ok]).toEqual(
-        expected === 'ok' ? [true, true, true] : [false, false, false],
-      );
-      if (expected === 'reject') {
-        expect(coldCheck.ok === false && coldCheck.reason).toContain('Granted by item');
+        expect(freshRemapAmbiguous(ref, group)).toBe(false);
+        const coldCheck = freshCan(cur, ref, group, 'en');
+        const coldCopy = freshCopy(cur, ref, group, 'en');
+        expect([coldCheck.ok, !tag!.includes('disabled='), coldCopy.ok]).toEqual(
+          expected === 'ok' ? [true, true, true] : [false, false, false],
+        );
+        if (expected === 'reject') {
+          expect(coldCheck.ok === false && coldCheck.reason).toContain('Granted by item');
+        }
       }
 
       freshData.registerGemsData(game, gemsPayload);
-      const warmCheck = freshCan(cur, ref, group, 'en');
-      const warmCopy = freshCopy(cur, ref, group, 'en');
-      expect([warmCheck.ok, isCopyButtonEnabled(), warmCopy.ok]).toEqual(
-        expected === 'ok' ? [true, true, true] : [false, false, false],
-      );
-      if (expected === 'reject') {
-        expect(warmCheck.ok === false && warmCheck.reason).toContain('Granted by item');
+      for (const { expected, ref } of derived) {
+        const group = ref.skills[0]!;
+        const html = renderToStaticMarkup(createElement(FreshSkillsView, {
+          current: cur, effectiveReference: ref, locale: 'en', onTransformBuild: () => {},
+        }));
+        const tag = html.match(new RegExp(`<button[^>]*data-testid="compare-skill-copy-${group.id}"[^>]*>`))?.[0];
+        expect(tag).toBeDefined();
+        const warmCheck = freshCan(cur, ref, group, 'en');
+        const warmCopy = freshCopy(cur, ref, group, 'en');
+        expect([warmCheck.ok, !tag!.includes('disabled='), warmCopy.ok]).toEqual(
+          expected === 'ok' ? [true, true, true] : [false, false, false],
+        );
+        if (expected === 'reject') {
+          expect(warmCheck.ok === false && warmCheck.reason).toContain('Granted by item');
+        }
       }
     }
 
@@ -1289,6 +1318,227 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
       expect(readyHtml.match(/<button[^>]*data-testid="compare-skill-copy-unk_act"[^>]*>/)?.[0]).not.toContain('disabled=');
       findButton(readyTree, 'compare-skill-copy-unk_act')!();
       expect(working.skills.at(-1)?.gems.map(g => g.gemId)).toEqual(['poe2_unlisted_future_act']);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('blocks SkillGem* support paths, post-registration unlisted survivors, and same-name support collisions on item grants across eligibility, transform and UI', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const game of ['poe1', 'poe2'] as const) {
+        const one = game === 'poe1';
+        const version = one ? '3_30' : '1_0';
+        const treePayload = one ? poe1TreePayload : poe2TreePayload;
+        const gemsPayload = one ? poe1GemsPayload : poe2GemsPayload;
+        const grant = one ? 'poe1_fireball' : 'poe2_spark';
+        const rawPath = `Metadata/Items/Gems/${one ? 'SkillGemSupportAddedColdDamage' : 'SkillGemControlledDestructionSupport'}`;
+        const skillIdAttr = one ? 'SupportAddedColdDamage' : 'SupportControlledDestructionPlayer';
+        const nameSpec = one ? 'Added Cold Damage' : 'Controlled Destruction';
+        const stale = `${game}_future_unlisted_support`;
+        const valid = one ? 'poe1_arc' : 'poe2_fireball';
+        const support = one ? 'poe1_supportaddedcolddamage' : 'poe2_controlleddestructionsupport';
+
+        vi.resetModules();
+        const freshReact = await import('react');
+        const freshData = await import('@webpob/data');
+        const {
+          canCopyReferenceSkillGroup: freshCan,
+          copyReferenceSkillGroupToBuild: freshCopy,
+          needsSkillCopyCatalogLoad: freshNeeds,
+        } = await import('./compareItemsAndSkills');
+        const { CompareSkillsView: FreshSkillsView } = await import('../components/CompareSkillsView');
+
+        freshData.registerTreeData(freshData.hydrateCompactTree(treePayload));
+        const cur = freshData.createEmptyBuild(game);
+        const ref = freshData.createEmptyBuild(game);
+        cur.skills = [];
+        cur.tree.treeVersion = ref.tree.treeVersion = version;
+
+        ref.skills = [
+          {
+            id: 'raw_path',
+            label: 'raw_path',
+            enabled: true,
+            gems: [
+              { instanceId: 'rp0', gemId: grant, level: 20, quality: 0, enabled: true, fromItem: true },
+              { instanceId: 'rp1', gemId: rawPath, nameSpec, skillIdAttr, level: 20, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'stale_only',
+            label: 'stale_only',
+            enabled: true,
+            gems: [
+              { instanceId: 'so0', gemId: grant, level: 20, quality: 0, enabled: true, fromItem: true },
+              { instanceId: 'so1', gemId: stale, nameSpec: 'Unlisted Future Support', level: 20, quality: 0, enabled: true },
+            ],
+          },
+          {
+            id: 'stale_plus_active',
+            label: 'stale_plus_active',
+            enabled: true,
+            gems: [
+              { instanceId: 'sa0', gemId: grant, level: 20, quality: 0, enabled: true, fromItem: true },
+              { instanceId: 'sa1', gemId: stale, nameSpec: 'Unlisted Future Support', level: 20, quality: 0, enabled: true },
+              { instanceId: 'sa2', gemId: valid, level: 20, quality: 0, enabled: true },
+            ],
+          },
+          ...(!one ? [
+            {
+              id: 'crater_collision',
+              label: 'crater_collision',
+              enabled: true,
+              gems: [
+                { instanceId: 'cc0', gemId: 'OtherCraterPlayer', nameSpec: 'Crater', skillIdAttr: 'OtherCraterPlayer', level: 20, quality: 0, enabled: true, fromItem: true },
+                { instanceId: 'cc1', gemId: support, level: 20, quality: 0, enabled: true },
+              ],
+            },
+            {
+              id: 'real_crater',
+              label: 'real_crater',
+              enabled: true,
+              gems: [
+                { instanceId: 'rc0', gemId: 'TriggeredCraterFromEnduranceChargePlayer', nameSpec: 'Crater', skillIdAttr: 'TriggeredCraterFromEnduranceChargePlayer', level: 20, quality: 0, enabled: true, fromItem: true },
+                { instanceId: 'rc1', gemId: support, level: 20, quality: 0, enabled: true },
+              ],
+            },
+          ] : []),
+        ];
+
+        // Cold checks before catalog registration
+        expect(freshNeeds(cur, ref, ref.skills[0]!)).toBe(false);
+        expect(freshCan(cur, ref, ref.skills[0]!, 'en')).toMatchObject({ ok: false, reason: expect.stringContaining('Granted by item') });
+        expect(freshCopy(cur, ref, ref.skills[0]!, 'en').ok).toBe(false);
+
+        expect(freshNeeds(cur, ref, ref.skills[1]!)).toBe(true);
+        expect(freshCan(cur, ref, ref.skills[1]!, 'en').ok).toBe(false);
+        expect(freshCopy(cur, ref, ref.skills[1]!, 'en').ok).toBe(false);
+
+        expect(freshNeeds(cur, ref, ref.skills[2]!)).toBe(false);
+        expect(freshCan(cur, ref, ref.skills[2]!, 'en').ok).toBe(true);
+        expect(freshCopy(cur, ref, ref.skills[2]!, 'en').ok).toBe(true);
+
+        if (!one) {
+          expect(freshNeeds(cur, ref, ref.skills[3]!)).toBe(true);
+          expect(freshCan(cur, ref, ref.skills[3]!, 'en').ok).toBe(false);
+          expect(freshCopy(cur, ref, ref.skills[3]!, 'en').ok).toBe(false);
+
+          expect(freshNeeds(cur, ref, ref.skills[4]!)).toBe(false);
+          expect(freshCan(cur, ref, ref.skills[4]!, 'en')).toMatchObject({ ok: false, reason: expect.stringContaining('Granted by item') });
+          expect(freshCopy(cur, ref, ref.skills[4]!, 'en').ok).toBe(false);
+        }
+
+        // Mounted UI lifecycle: 503 failure -> retry against shipped catalog (stale_only & crater_collision remain unresolvable)
+        let failFetch = true;
+        let fetchCount = 0;
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          fetchCount++;
+          if (failFetch) return new Response('unavailable', { status: 503 });
+          if (String(input).includes(`${game}-gems.json`)) {
+            return new Response(JSON.stringify(gemsPayload), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response('not-found', { status: 404 });
+        }) as typeof fetch;
+
+        const slots: { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void }[] = [];
+        const effects: Array<() => void> = [];
+        const renderFresh = (locale: 'en' | 'zh-CN' | 'zh-TW', onTransformBuild: (fn: (b: Build) => Build) => void) => {
+          let idx = 0;
+          const memo = <T>(factory: () => T, deps: readonly unknown[]) => {
+            const prev = slots[idx];
+            if (!prev || deps.some((v, i) => !Object.is(v, prev.deps?.[i]))) slots[idx] = { value: factory(), deps };
+            return slots[idx++]!.value as T;
+          };
+          const s1 = vi.spyOn(freshReact, 'useState').mockImplementation(((init: unknown) => {
+            const entry = slots[idx++] ??= { value: typeof init === 'function' ? (init as () => unknown)() : init };
+            return [entry.value, (next: unknown) => { entry.value = typeof next === 'function' ? next(entry.value) : next; }];
+          }) as typeof freshReact.useState);
+          const s2 = vi.spyOn(freshReact, 'useMemo').mockImplementation(memo);
+          const s3 = vi.spyOn(freshReact, 'useCallback').mockImplementation(((fn: unknown, deps: readonly unknown[]) =>
+            memo(() => fn, deps)) as typeof freshReact.useCallback);
+          const s4 = vi.spyOn(freshReact, 'useRef').mockImplementation(val => memo(() => ({ current: val }), []));
+          const s5 = vi.spyOn(freshReact, 'useEffect').mockImplementation((effect, deps) => {
+            const prev = slots[idx];
+            memo(() => effects.push(() => {
+              prev?.cleanup?.();
+              const cleanup = effect();
+              if (cleanup) entry.cleanup = cleanup;
+            }), deps ?? []);
+            const entry = slots[idx - 1]!;
+          });
+          try {
+            return FreshSkillsView({ current: cur, effectiveReference: ref, locale, onTransformBuild });
+          } finally {
+            for (const h of [s1, s2, s3, s4, s5]) h.mockRestore();
+          }
+        };
+        const findButton = (node: React.ReactNode, testId: string): (() => void) | undefined => {
+          if (Array.isArray(node)) {
+            for (const ch of node) {
+              const found = findButton(ch, testId);
+              if (found) return found;
+            }
+          }
+          if (!freshReact.isValidElement<{ 'data-testid'?: string; onClick?: () => void; children?: React.ReactNode }>(node)) {
+            return undefined;
+          }
+          if (typeof node.type === 'function') {
+            return findButton((node.type as (props: unknown) => React.ReactNode)(node.props), testId);
+          }
+          return node.props['data-testid'] === testId ? node.props.onClick : findButton(node.props.children, testId);
+        };
+        const settle = async () => {
+          for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+        };
+
+        let working = cur;
+        const applyTransform = (fn: (b: Build) => Build) => { working = fn(working); };
+        renderFresh('en', applyTransform);
+        effects.splice(0).forEach(fn => fn());
+        await settle();
+
+        const failedHtml = renderToStaticMarkup(renderFresh('en', applyTransform) as React.ReactElement);
+        expect(failedHtml).not.toContain('compare-skill-retry-catalog-raw_path');
+        expect(failedHtml).toContain('compare-skill-retry-catalog-stale_only');
+
+        failFetch = false;
+        findButton(renderFresh('en', applyTransform), 'compare-skill-retry-catalog-stale_only')!();
+        await settle();
+        expect(freshData.hasOfficialGemsLoaded(game)).toBe(true);
+        const fetchesAfterRegistration = fetchCount;
+
+        // Flush any newly scheduled effects to confirm zero repeated downloads after registration
+        for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+          const readyHtml = renderToStaticMarkup(renderFresh(locale, applyTransform) as React.ReactElement);
+          effects.splice(0).forEach(fn => fn());
+          await settle();
+          expect(fetchCount).toBe(fetchesAfterRegistration);
+          expect(readyHtml).not.toContain('compare-skill-retry-catalog-');
+          expect(readyHtml.match(/<button[^>]*data-testid="compare-skill-copy-raw_path"[^>]*>/)?.[0]).toContain('disabled=');
+          expect(readyHtml.match(/<button[^>]*data-testid="compare-skill-copy-stale_only"[^>]*>/)?.[0]).toContain('disabled=');
+          expect(readyHtml.match(/<button[^>]*data-testid="compare-skill-copy-stale_plus_active"[^>]*>/)?.[0]).not.toContain('disabled=');
+          if (!one) {
+            expect(readyHtml.match(/<button[^>]*data-testid="compare-skill-copy-crater_collision"[^>]*>/)?.[0]).toContain('disabled=');
+            expect(readyHtml.match(/<button[^>]*data-testid="compare-skill-copy-real_crater"[^>]*>/)?.[0]).toContain('disabled=');
+          }
+          if (locale === 'zh-TW') expect(readyHtml).not.toMatch(/[复组参备缀仅测载宝录试择败验]/);
+        }
+
+        expect(freshCan(cur, ref, ref.skills[1]!, 'en')).toMatchObject({
+          ok: false, reason: expect.stringContaining('no verified active skill'),
+        });
+        expect(freshCopy(cur, ref, ref.skills[1]!, 'en').ok).toBe(false);
+        if (!one) {
+          expect(freshCan(cur, ref, ref.skills[3]!, 'en')).toMatchObject({
+            ok: false, reason: expect.stringContaining('no verified active skill'),
+          });
+          expect(freshCopy(cur, ref, ref.skills[3]!, 'en').ok).toBe(false);
+        }
+      }
     } finally {
       globalThis.fetch = originalFetch;
     }
