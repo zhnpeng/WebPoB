@@ -1,3 +1,7 @@
+## v0.9.85 - 2026-12-27
+
+- Fix PoE 2 conquered Timeless Notable Chinese search indexing, align WeGame Timeless import ownership, and expand dual-game Timeless regression coverage
+
 ## v0.9.84 - 2026-12-27
 
 - Restore Main Skill hero card, focus TopBar hierarchy, and polish responsive forms and IME controls
