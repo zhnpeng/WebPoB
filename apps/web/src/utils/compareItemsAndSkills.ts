@@ -19,7 +19,9 @@ import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import { localizeCleanText, stripPoEMarkup } from './alliesWorkspace';
 import { deltaPercent, semanticJson } from './buildExperience';
 import { addItemToBuild, socketJewelInBuild } from './itemBuildTransition';
-import { isKnownPoe2MetaWrapperId, lookupKnownGemCategoryById, type ColdGemCategory } from './knownGemCategories';
+import {
+  isKnownActiveGrantingSupportId, isKnownPoe2MetaWrapperId, lookupKnownGemCategoryById, type ColdGemCategory,
+} from './knownGemCategories';
 import {
   canWieldTwoHandedMartialInOneHand, canWieldWeaponInOneHand, hasCantUseBodyArmour, hasCantUseHelmet,
   resolveItemWeaponHandedness, validatePoe2OffHandSlot,
@@ -510,45 +512,141 @@ function gemDiffs(a: GemInstance, b: GemInstance, locale: Locale) {
   return [...diffs, ...diffLabels(partLabels(a, locale), partLabels(b, locale))];
 }
 
-function selectedSkillDiff(a: IndexedGroup, b: IndexedGroup, locale: Locale): string | undefined {
-  const left = resolveGroupActiveCandidates(a.build, a.group).primary;
-  const right = resolveGroupActiveCandidates(b.build, b.group).primary;
-  const prefix = uiText(locale, '所选技能 ', 'Selected skill ', '所選技能 ');
-  const noneText = uiText(locale, '无', 'None', '無');
-  if (!left && !right) {
-    if (hasOfficialGemsLoaded(a.build.game) && hasOfficialGemsLoaded(b.build.game)) {
+function isColdSelectionRelevantGem(build: Build, entry: ComparedGem): boolean {
+  if (!entry.gem.enabled) return false;
+  if (entry.category === 'support') {
+    return isKnownActiveGrantingSupportId(build.game, entry.gem.gemId);
+  }
+  return true;
+}
+
+function hasUnresolvedColdSelectionGem(
+  groupEntry: IndexedGroup,
+  resolved: ReturnType<typeof resolveGroupActiveCandidates>,
+): boolean {
+  if (hasOfficialGemsLoaded(groupEntry.build.game)) return false;
+  return groupEntry.gems.some(g => {
+    if (!isColdSelectionRelevantGem(groupEntry.build, g)) return false;
+    if (resolveCalculatorGemDefinition(groupEntry.build, g.gem)) return false;
+    return !resolved.effectiveActiveCandidates.some(
+      c => c.inst.instanceId === g.gem.instanceId || c.supportInstanceId === g.gem.instanceId,
+    );
+  });
+}
+
+function coldSelectionSignature(groupEntry: IndexedGroup, locale: Locale): string {
+  const idx = groupEntry.group.mainActiveSkillIndex ?? 1;
+  const relevant = groupEntry.gems.filter(g => isColdSelectionRelevantGem(groupEntry.build, g));
+  const includeAttrs = relevant.length > 1;
+  const parts = relevant.map(g => [
+    g.gem.gemId.trim().toLowerCase(),
+    g.gem.statSetIndex ?? 1,
+    g.gem.enableGlobal1 ?? true,
+    g.gem.enableGlobal2 ?? true,
+    g.gem.skillIdAttr ?? '',
+    ...(includeAttrs ? [g.gem.level, g.gem.quality, g.gem.count ?? 1, g.gem.skillPart ?? 1, g.gem.stageCount ?? 1, locale] : []),
+  ].join(':'));
+  return `${idx}|${parts.join(',')}`;
+}
+
+function formatPrimarySkillLabel(
+  entry: NonNullable<ReturnType<typeof resolveGroupActiveCandidates>['primary']> | undefined,
+  locale: Locale,
+): string {
+  if (!entry) return uiText(locale, '无', 'None', '無');
+  const localized = localizeCleanText(entry.def.name, locale);
+  if (localized) return localized;
+  const fallback = stripPoEMarkup(entry.inst.nameSpec ?? '');
+  if (fallback && (locale === 'en' || /[\u3400-\u9fff]/.test(fallback))) {
+    return locale === 'zh-TW' ? toTraditionalZh(fallback) : fallback;
+  }
+  return uiText(locale, '未知技能', 'Unknown skill', '未知技能');
+}
+
+function disambiguateSameNamePrimaries(
+  left: NonNullable<ReturnType<typeof resolveGroupActiveCandidates>['primary']>,
+  right: NonNullable<ReturnType<typeof resolveGroupActiveCandidates>['primary']>,
+  baseName: string,
+  locale: Locale,
+): [string, string] {
+  const wrap = (label: string, tag: string) =>
+    locale === 'en' ? `${label} (${tag})` : `${label}（${tag}）`;
+  const isTriggeredVariant = (e: typeof left) =>
+    Boolean(e.def.internalOnly || e.def.uniqueTriggered || e.def.skillData?.fromItem || e.inst.fromItem || e.supportInstanceId);
+  const leftSpecial = isTriggeredVariant(left);
+  const rightSpecial = isTriggeredVariant(right);
+  if (leftSpecial !== rightSpecial) {
+    const stdTag = uiText(locale, '常规技能', 'Standard skill', '常規技能');
+    const trigTag = uiText(locale, '特殊触发', 'Triggered variant', '特殊觸發');
+    return [wrap(baseName, leftSpecial ? trigTag : stdTag), wrap(baseName, rightSpecial ? trigTag : stdTag)];
+  }
+  const transfiguredSuffix = (id: string) =>
+    id.endsWith('altx') ? 'X' : id.endsWith('alty') ? 'Y' : id.endsWith('altz') ? 'Z' : '';
+  const leftAlt = transfiguredSuffix(left.def.id.trim().toLowerCase());
+  const rightAlt = transfiguredSuffix(right.def.id.trim().toLowerCase());
+  if (leftAlt !== rightAlt) {
+    const altLabel = (tag: string) =>
+      tag
+        ? uiText(locale, '改造变体 ', 'Transfigured ', '改造變體 ') + tag
+        : uiText(locale, '基础版', 'Base', '基礎版');
+    return [wrap(baseName, altLabel(leftAlt)), wrap(baseName, altLabel(rightAlt))];
+  }
+  const leftFirst = left.def.id.trim().toLowerCase() < right.def.id.trim().toLowerCase();
+  const v1 = uiText(locale, '变体 1', 'Variant 1', '變體 1');
+  const v2 = uiText(locale, '变体 2', 'Variant 2', '變體 2');
+  return [wrap(baseName, leftFirst ? v1 : v2), wrap(baseName, leftFirst ? v2 : v1)];
+}
+
+function selectedSkillDiff(
+  a: IndexedGroup,
+  b: IndexedGroup,
+  locale: Locale,
+): { text: string; pendingCatalog?: boolean } | undefined {
+  const leftResolved = resolveGroupActiveCandidates(a.build, a.group);
+  const rightResolved = resolveGroupActiveCandidates(b.build, b.group);
+  if (hasUnresolvedColdSelectionGem(a, leftResolved) || hasUnresolvedColdSelectionGem(b, rightResolved)) {
+    if (coldSelectionSignature(a, locale) === coldSelectionSignature(b, locale)) {
       return undefined;
     }
-    const pickCold = (entry: IndexedGroup) => {
-      const actives = entry.gems.filter(g => g.gem.enabled && g.displayCategory === 'active');
-      if (!actives.length) return undefined;
-      const idx = Math.max(0, Math.min(actives.length - 1, (entry.group.mainActiveSkillIndex ?? 1) - 1));
-      return actives[idx];
+    return {
+      text: uiText(
+        locale,
+        '所选技能待加载完整宝石目录确认',
+        'Selected skill pending full gem catalog verification',
+        '所選技能待載入完整寶石目錄確認',
+      ),
+      pendingCatalog: true,
     };
-    const leftCold = pickCold(a);
-    const rightCold = pickCold(b);
-    if ((leftCold?.key ?? '') === (rightCold?.key ?? '')) return undefined;
-    const leftName = leftCold?.name ?? noneText;
-    const rightName = rightCold?.name ?? noneText;
-    return leftName === rightName
-      ? `${prefix}${leftName} (${leftCold?.key ?? 'none'}) → ${rightName} (${rightCold?.key ?? 'none'})`
-      : `${prefix}${leftName} → ${rightName}`;
   }
+  const left = leftResolved.primary;
+  const right = rightResolved.primary;
+  if (!left && !right) return undefined;
+  const prefix = uiText(locale, '所选技能 ', 'Selected skill ', '所選技能 ');
   const leftId = left?.def.id.trim().toLowerCase() ?? '';
   const rightId = right?.def.id.trim().toLowerCase() ?? '';
-  if (leftId === rightId) return undefined;
-  const formatPrimary = (entry: typeof left) => {
-    if (!entry) return noneText;
-    const localized = localizeCleanText(entry.def.name, locale);
-    if (localized) return localized;
-    const fallback = stripPoEMarkup(entry.inst.nameSpec ?? entry.def.id);
-    return locale === 'zh-TW' ? toTraditionalZh(fallback) : fallback;
-  };
-  const leftName = formatPrimary(left);
-  const rightName = formatPrimary(right);
-  return leftName === rightName
-    ? `${prefix}${leftName} (${left?.def.id ?? 'none'}) → ${rightName} (${right?.def.id ?? 'none'})`
-    : `${prefix}${leftName} → ${rightName}`;
+  if (leftId === rightId) {
+    if (left && right) {
+      const duplicateKeyCount = Math.max(
+        a.gems.filter(g => g.key === leftId).length,
+        b.gems.filter(g => g.key === rightId).length,
+      );
+      if (duplicateKeyCount > 1) {
+        const instDiffs = gemDiffs(left.inst, right.inst, locale);
+        if (instDiffs.length > 0) {
+          const baseName = formatPrimarySkillLabel(left, locale);
+          return { text: `${prefix}${baseName} (${instDiffs.join(', ')})` };
+        }
+      }
+    }
+    return undefined;
+  }
+  const leftName = formatPrimarySkillLabel(left, locale);
+  const rightName = formatPrimarySkillLabel(right, locale);
+  if (left && right && leftName === rightName) {
+    const [leftDisambiguated, rightDisambiguated] = disambiguateSameNamePrimaries(left, right, leftName, locale);
+    return { text: `${prefix}${leftDisambiguated} → ${rightDisambiguated}` };
+  }
+  return { text: `${prefix}${leftName} → ${rightName}` };
 }
 
 function groupLabels({ group, main }: IndexedGroup, locale: Locale) {
@@ -572,15 +670,54 @@ export interface GemComparison {
 }
 
 function alignGems(a: ComparedGem[], b: ComparedGem[], locale: Locale) {
-  const remaining = [...b];
-  const gems: GemComparison[] = a.map(current => {
-    const index = remaining.findIndex(other => other.key === current.key);
-    if (index < 0) return { current, status: 'current_only', diffs: [] };
-    const reference = remaining.splice(index, 1)[0]!;
-    const diffs = gemDiffs(current.gem, reference.gem, locale);
-    return { current, reference, status: diffs.length ? 'changed' : 'same', diffs };
-  });
-  for (const reference of remaining) gems.push({ reference, status: 'reference_only', diffs: [] });
+  const matchedB = new Set<number>();
+  const slots: Array<GemComparison | undefined> = Array(a.length);
+  for (let i = 0; i < a.length; i++) {
+    const current = a[i]!;
+    for (let j = 0; j < b.length; j++) {
+      if (matchedB.has(j)) continue;
+      const other = b[j]!;
+      if (other.key !== current.key) continue;
+      if (gemDiffs(current.gem, other.gem, locale).length === 0) {
+        matchedB.add(j);
+        slots[i] = { current, reference: other, status: 'same', diffs: [] };
+        break;
+      }
+    }
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (slots[i]) continue;
+    const current = a[i]!;
+    let bestJ = -1;
+    let bestDiffs: string[] = [];
+    for (let j = 0; j < b.length; j++) {
+      if (matchedB.has(j)) continue;
+      const other = b[j]!;
+      if (other.key !== current.key) continue;
+      const candDiffs = gemDiffs(current.gem, other.gem, locale);
+      if (bestJ < 0 || candDiffs.length < bestDiffs.length) {
+        bestJ = j;
+        bestDiffs = candDiffs;
+      }
+    }
+    if (bestJ >= 0) {
+      matchedB.add(bestJ);
+      slots[i] = {
+        current,
+        reference: b[bestJ]!,
+        status: bestDiffs.length ? 'changed' : 'same',
+        diffs: bestDiffs,
+      };
+    } else {
+      slots[i] = { current, status: 'current_only', diffs: [] };
+    }
+  }
+  const gems: GemComparison[] = slots.map(entry => entry!);
+  for (let j = 0; j < b.length; j++) {
+    if (!matchedB.has(j)) {
+      gems.push({ reference: b[j]!, status: 'reference_only', diffs: [] });
+    }
+  }
   return gems;
 }
 
@@ -590,6 +727,7 @@ export interface SkillComparison {
   refGroup?: SkillGroup;
   similarity: number;
   different: boolean;
+  pendingCatalogVerification?: boolean;
   diffs: string[];
   gems: GemComparison[];
 }
@@ -612,10 +750,11 @@ export function pairSkillGroupsForCompare(current: Build, effectiveReference: Bu
     const gems = alignGems(a?.gems ?? [], b?.gems ?? [], locale);
     const diffs = a && b ? diffLabels(groupLabels(a, locale), groupLabels(b, locale)) : [];
     const primaryDiff = a && b ? selectedSkillDiff(a, b, locale) : undefined;
-    if (primaryDiff) diffs.push(primaryDiff);
+    if (primaryDiff) diffs.push(primaryDiff.text);
     return {
       status: !a ? 'reference_only' : !b ? 'current_only' : 'paired',
       curGroup: a?.group, refGroup: b?.group, similarity: score, diffs, gems,
+      ...(primaryDiff?.pendingCatalog ? { pendingCatalogVerification: true } : {}),
       different: !a || !b || !!diffs.length || gems.some(gem => gem.status !== 'same'),
     };
   }

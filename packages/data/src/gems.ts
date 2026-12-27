@@ -1131,6 +1131,14 @@ function buildGemLookupIndex(game: GameId, gems: GemDefinition[]): GemLookupInde
 const registeredOfficialGems: Partial<Record<GameId, GemDefinition[]>> = {};
 const gemIndexCache = new WeakMap<GemDefinition[], GemLookupIndex>();
 const pre1Catalogs = new WeakMap<GemDefinition[], GemDefinition[]>();
+const gemsRegisteredListeners = new Set<(game: GameId) => void>();
+
+export function subscribeRegisteredGems(listener: (game: GameId) => void): () => void {
+  gemsRegisteredListeners.add(listener);
+  return () => {
+    gemsRegisteredListeners.delete(listener);
+  };
+}
 
 function getGemLookupIndex(game: GameId, treeVersion?: string): GemLookupIndex {
   const gems = getGemsForGame(game, treeVersion);
@@ -1147,6 +1155,9 @@ export function setRegisteredGems(game: GameId, gems: GemDefinition[], pre1Gems?
   if (game === 'poe2' && pre1Gems?.length) {
     const replacements = new Map(pre1Gems.map(gem => [gem.id, gem]));
     pre1Catalogs.set(gems, gems.map(gem => replacements.get(gem.id) ?? gem));
+  }
+  for (const listener of gemsRegisteredListeners) {
+    listener(game);
   }
 }
 

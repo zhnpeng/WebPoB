@@ -1086,8 +1086,12 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
         }).poe2MetaResolution?.isMetaGroup,
       );
       expect(isKnownPoe2MetaWrapperId(entry.id), entry.id).toBe(isMeta);
+      if (entry.id.toLowerCase().startsWith('poe2_')) {
+        expect(isKnownPoe2MetaWrapperId(entry.id.slice(5)), `${entry.id}:stripped`).toBe(isMeta);
+      }
       if (entry.gid && /^metadata\/items\/gems?\//i.test(entry.gid)) {
         expect(isKnownPoe2MetaWrapperId(entry.gid), entry.gid).toBe(isMeta);
+        expect(isKnownPoe2MetaWrapperId(entry.gid.split('/').pop()!), `${entry.gid}:tail`).toBe(isMeta);
       }
       for (const alt of entry.altIds ?? []) {
         expect(isKnownPoe2MetaWrapperId(alt), `${entry.id}:${alt}`).toBe(isMeta);
@@ -1095,6 +1099,9 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
           expect(isKnownPoe2MetaWrapperId(`Metadata/Items/Gems/${alt}`), `${entry.id}:path:${alt}`).toBe(isMeta);
         }
       }
+    }
+    for (const legacyMeta of ['spell totem', 'cast on ignite', 'cast on freeze', 'cast on shock']) {
+      expect(isKnownPoe2MetaWrapperId(legacyMeta), legacyMeta).toBe(true);
     }
     expect(isKnownPoe2MetaWrapperId('poe2_future_unlisted_support')).toBe(false);
     expect(isKnownPoe2MetaWrapperId('Metadata/Items/Gems/SkillGemFuture')).toBe(false);
@@ -2031,5 +2038,239 @@ describe('cold-catalog skill copy gating, catalog retry and multi-effect remappi
       expect(JSON.stringify(mc.ref), mc.name).toBe(snap);
     }
     void [freshCan, freshCopy, freshAmbiguous, freshNeeds, freshNormalize];
+  });
+
+  it('retains incomplete cold active comparisons across failed load, external registration and warm render, gates unprefixed summonsquire, ignores reordered duplicate supports, and never leaks raw gem IDs in Chinese', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      vi.resetModules();
+      const freshReact = await import('react');
+      const freshData = await import('@webpob/data');
+      const freshCalc = await import('@webpob/calc');
+      const freshCodec = await import('@webpob/codec');
+      const { deriveEffectiveReferenceBuild: freshDerive } = await import('./referenceComparison');
+      const { normalizeActiveBuildSets: freshNormalize } = await import('./itemBuildTransition');
+      const {
+        canCopyReferenceSkillGroup: freshCan,
+        copyReferenceSkillGroupToBuild: freshCopy,
+        isSkillCopyRemapAmbiguous: freshAmbiguous,
+        needsSkillCopyCatalogLoad: freshNeeds,
+        pairSkillGroupsForCompare: freshPair,
+      } = await import('./compareItemsAndSkills');
+      const { CompareSkillsView: FreshSkillsView } = await import('../components/CompareSkillsView');
+
+      freshData.registerTreeData(freshData.hydrateCompactTree(poe1TreePayload));
+      freshData.registerTreeData(freshData.hydrateCompactTree(poe2TreePayload));
+
+      const makeBuild = (game: 'poe1' | 'poe2', ids: string[], pick?: number): Build => {
+        const version = game === 'poe1' ? '3_30' : '1_0';
+        const b = freshData.createEmptyBuild(game);
+        b.tree.treeVersion = version;
+        b.level = 90;
+        b.classId = 'Ranger';
+        b.ascendancyId = '';
+        b.tree.allocatedNodeIds = [freshData.getTreeForGame(game, version).classStartNodeIds.Ranger!];
+        b.mainSkillGroupId = 's';
+        b.skills = [{
+          id: 's',
+          label: 'test',
+          enabled: true,
+          mainActiveSkillIndex: pick,
+          gems: ids.map((raw, i) => ({
+            instanceId: `g${i}`,
+            gemId: raw.replace(/^!/, ''),
+            level: 20,
+            quality: 0,
+            enabled: true,
+            fromItem: raw.startsWith('!'),
+          })),
+        }];
+        return b;
+      };
+
+      // 1. P2-2: unprefixed `summonsquire` at omitted and index 1 must gate on cold catalog, then preserve Ice Strike once warm
+      const emptyPoe2 = makeBuild('poe2', []);
+      emptyPoe2.skills = [];
+      const squireRefs = ([undefined, 1] as const).map(idx => ({
+        idx,
+        ref: freshDerive(makeBuild('poe2', ['!summonsquire', 'poe2_spark', 'poe2_ice_strike'], idx), emptyPoe2),
+      }));
+      for (const { idx, ref } of squireRefs) {
+        const grp = ref.skills[0]!;
+        expect(freshAmbiguous(ref, grp), `squire:${String(idx)}`).toBe(true);
+        expect(freshNeeds(emptyPoe2, ref, grp), `squire:${String(idx)}`).toBe(true);
+        expect(freshCan(emptyPoe2, ref, grp, 'en').ok, `squire:${String(idx)}`).toBe(false);
+        expect(freshCopy(emptyPoe2, ref, grp, 'en').ok, `squire:${String(idx)}`).toBe(false);
+      }
+
+      // 2. P2-1 + P2-3 + P2-4 on cold catalog (including failed load -> external registration -> warm render)
+      const coldPairs = [
+        { game: 'poe1' as const, name: 'arc_frostbolt', ids: ['poe1_arc', 'poe1_frostbolt'], expectDiff: true },
+        { game: 'poe2' as const, name: 'spark_fireball', ids: ['poe2_spark', 'poe2_fireball'], expectDiff: true },
+        { game: 'poe1' as const, name: 'cyclone_shockwave', ids: ['poe1_cyclone', 'poe1_supportshockwave'], expectDiff: true },
+        { game: 'poe1' as const, name: 'two_unresolved', ids: ['poe1_frostbolt', 'poe1_icespear'], expectDiff: true },
+        { game: 'poe1' as const, name: 'ordinary_support', ids: ['poe1_arc', 'poe1_supportaddedcolddamage'], expectDiff: false },
+      ];
+      for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+        for (const cp of coldPairs) {
+          const cur = makeBuild(cp.game, cp.ids);
+          const ref = freshDerive(makeBuild(cp.game, [...cp.ids].reverse()), cur);
+          const row = freshPair(cur, ref, locale)[0]!;
+          expect(row.different, `cold:${locale}:${cp.name}`).toBe(cp.expectDiff);
+          expect(row.diffs.join(' '), `cold-no-id:${locale}:${cp.name}`).not.toMatch(/poe[12]_|frostbolt|icespear|fireball|supportshockwave/i);
+        }
+      }
+
+      // Duplicate support reorder (enabled & disabled, cold) must stay equal
+      for (const [game, active, sup] of [
+        ['poe1', 'poe1_arc', 'poe1_supportaddedcolddamage'],
+        ['poe2', 'poe2_spark', 'poe2_rapidcastingsupport'],
+      ] as const) {
+        for (const disabled of [false, true]) {
+          const cur = makeBuild(game, [active, sup, sup]);
+          cur.skills[0]!.gems[1]!.level = 10;
+          cur.skills[0]!.gems[1]!.enabled = !disabled;
+          const rev = structuredClone(cur);
+          rev.skills[0]!.gems.reverse();
+          const ref = freshDerive(rev, cur);
+          const row = freshPair(cur, ref, 'en')[0]!;
+          expect(row.different, `cold-dupsup:${game}:${String(disabled)}`).toBe(false);
+          expect(row.gems.every(g => g.status === 'same'), `cold-dupsup-gems:${game}:${String(disabled)}`).toBe(true);
+        }
+      }
+
+      // Mount CompareSkillsView cold on [Arc, Frostbolt] vs [Frostbolt, Arc], fail manual catalog load (503),
+      // verify pair stays retained under Differences-only with retry button, then register catalog externally with stable props!
+      globalThis.fetch = (async () => new Response('unavailable', { status: 503 })) as typeof fetch;
+      const mixedCur = makeBuild('poe1', ['poe1_arc', 'poe1_frostbolt']);
+      const mixedRef = freshDerive(makeBuild('poe1', ['poe1_frostbolt', 'poe1_arc']), mixedCur);
+      const slots: { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void }[] = [];
+      const effects: Array<() => void> = [];
+      const renderMounted = (locale: 'en' | 'zh-CN' | 'zh-TW') => {
+        let idx = 0;
+        const memo = <T>(factory: () => T, deps: readonly unknown[]) => {
+          const prev = slots[idx];
+          if (!prev || deps.some((v, i) => !Object.is(v, prev.deps?.[i]))) {
+            slots[idx] = { value: factory(), deps };
+          }
+          return slots[idx++]!.value as T;
+        };
+        const s1 = vi.spyOn(freshReact, 'useState').mockImplementation(((init: unknown) => {
+          const entry = slots[idx++] ??= { value: typeof init === 'function' ? (init as () => unknown)() : init };
+          return [entry.value, (next: unknown) => { entry.value = typeof next === 'function' ? next(entry.value) : next; }];
+        }) as typeof freshReact.useState);
+        const s2 = vi.spyOn(freshReact, 'useMemo').mockImplementation(memo);
+        const s3 = vi.spyOn(freshReact, 'useCallback').mockImplementation(((fn: unknown, deps: readonly unknown[]) =>
+          memo(() => fn, deps)) as typeof freshReact.useCallback);
+        const s4 = vi.spyOn(freshReact, 'useRef').mockImplementation(val => memo(() => ({ current: val }), []));
+        const s5 = vi.spyOn(freshReact, 'useEffect').mockImplementation((effect, deps) => {
+          const prev = slots[idx];
+          memo(() => effects.push(() => {
+            prev?.cleanup?.();
+            const cleanup = effect();
+            if (cleanup) entry.cleanup = cleanup;
+          }), deps ?? []);
+          const entry = slots[idx - 1]!;
+        });
+        try {
+          return FreshSkillsView({ current: mixedCur, effectiveReference: mixedRef, locale, onTransformBuild: () => {} });
+        } finally {
+          for (const h of [s1, s2, s3, s4, s5]) h.mockRestore();
+        }
+      };
+      const findHandler = <T,>(node: React.ReactNode, testId: string, prop: 'onClick' | 'onChange'): T | undefined => {
+        if (Array.isArray(node)) {
+          for (const ch of node) {
+            const found = findHandler<T>(ch, testId, prop);
+            if (found) return found;
+          }
+        }
+        if (!freshReact.isValidElement<Record<string, unknown>>(node)) return undefined;
+        if (typeof node.type === 'function') {
+          return findHandler<T>((node.type as (p: unknown) => React.ReactNode)(node.props), testId, prop);
+        }
+        return node.props['data-testid'] === testId
+          ? (node.props[prop] as T | undefined)
+          : findHandler<T>(node.props.children as React.ReactNode, testId, prop);
+      };
+      const settle = async () => {
+        for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
+      };
+
+      const initialTree = renderMounted('zh-CN');
+      effects.splice(0).forEach(fn => fn());
+      expect(freshData.hasOfficialGemsLoaded('poe1')).toBe(false);
+      findHandler<(e: { target: { checked: boolean } }) => void>(initialTree, 'compare-skills-diff-only', 'onChange')!({
+        target: { checked: true },
+      });
+      const coldFilteredTree = renderMounted('zh-CN');
+      const coldFilteredHtml = renderToStaticMarkup(coldFilteredTree as React.ReactElement);
+      expect(coldFilteredHtml).toContain('<article');
+      expect(coldFilteredHtml).toContain('所选技能待加载完整宝石目录确认');
+      expect(coldFilteredHtml).not.toMatch(/poe1_/);
+
+      // Trigger manual load while fetch returns 503 -> failed state retains pair and renders retry button
+      findHandler<() => void>(coldFilteredTree, 'compare-skill-load-catalog-s', 'onClick')!();
+      await settle();
+      expect(freshData.hasOfficialGemsLoaded('poe1')).toBe(false);
+      const failedHtml = renderToStaticMarkup(renderMounted('zh-CN') as React.ReactElement);
+      expect(failedHtml).toContain('<article');
+      expect(failedHtml).toContain('compare-skill-retry-catalog-s');
+      expect(failedHtml).toContain('所选技能待加载完整宝石目录确认');
+
+      // External catalog registration with stable props refreshes rows automatically to verified primary diff!
+      freshData.registerGemsData('poe1', poe1GemsPayload);
+      freshData.registerGemsData('poe2', poe2GemsPayload);
+      const extWarmHtml = renderToStaticMarkup(renderMounted('en') as React.ReactElement);
+      expect(extWarmHtml).toContain('<article');
+      expect(extWarmHtml).toContain('Selected skill Arc → Frostbolt');
+      expect(extWarmHtml).not.toContain('compare-skill-retry-catalog-s');
+
+      // Warm verification of unprefixed summonsquire copies, duplicate support reorders (saved & XML), and P2-4 same-name Lightning Bolt in all 3 locales
+      for (const { idx, ref } of squireRefs) {
+        const grp = ref.skills[0]!;
+        const out = freshCopy(emptyPoe2, ref, grp, 'en');
+        if (!out.ok) throw Error(out.reason);
+        const reconciled = freshCalc.reconcileGrantedSkillGroups(freshNormalize(out.nextBuild));
+        const copied = reconciled.skills.at(-1)!;
+        expect(copied.mainActiveSkillIndex, `warm-squire:${String(idx)}`).toBe(2);
+        expect(freshCalc.resolveGroupActiveCandidates(reconciled, copied).primary?.def.id).toBe('poe2_ice_strike');
+      }
+
+      for (const [game, active, sup] of [
+        ['poe1', 'poe1_arc', 'poe1_supportaddedcolddamage'],
+        ['poe2', 'poe2_spark', 'poe2_rapidcastingsupport'],
+      ] as const) {
+        for (const disabled of [false, true]) {
+          const cur = makeBuild(game, [active, sup, sup]);
+          cur.skills[0]!.gems[1]!.level = 10;
+          cur.skills[0]!.gems[1]!.enabled = !disabled;
+          const rev = structuredClone(cur);
+          rev.skills[0]!.gems.reverse();
+          for (const useXml of [false, true]) {
+            const round = (b: Build) => (useXml ? freshCodec.xmlToBuild(freshCodec.buildToPobXml(b)) : b);
+            const row = freshPair(round(cur), freshDerive(round(rev), cur), 'en')[0]!;
+            expect(row.different, `warm-dupsup:${game}:${String(disabled)}:${String(useXml)}`).toBe(false);
+          }
+        }
+      }
+
+      for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+        const lbCur = makeBuild('poe2', ['poe2_lightningbolt', 'poe2_uniquebreachlightningbolt']);
+        const lbRef = freshDerive(makeBuild('poe2', ['poe2_uniquebreachlightningbolt', 'poe2_lightningbolt']), lbCur);
+        const lbRow = freshPair(lbCur, lbRef, locale)[0]!;
+        expect(lbRow.different, `same-name:${locale}`).toBe(true);
+        const joined = lbRow.diffs.join(' ');
+        expect(joined, `no-raw-key:${locale}`).not.toMatch(/poe[12]_|uniquebreach/i);
+        if (locale === 'zh-CN') expect(joined).toContain('闪电（常规技能） → 闪电（特殊触发）');
+        if (locale === 'zh-TW') {
+          expect(joined).toContain('雷彈（常規技能） → 雷彈（特殊觸發）');
+          expect(joined).not.toMatch(/[复组参备缀仅测载宝录试择败选无电启动计总装击发弧绕弹击传闪错误级]/);
+        }
+        if (locale === 'en') expect(joined).toContain('Lightning Bolt (Standard skill) → Lightning Bolt (Triggered variant)');
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

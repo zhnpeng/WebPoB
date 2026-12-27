@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Build, Locale, SkillGroup } from '@webpob/core';
-import { hasOfficialGemsLoaded, loadOfficialGems } from '@webpob/data';
+import { hasOfficialGemsLoaded, loadOfficialGems, subscribeRegisteredGems } from '@webpob/data';
 import { getSlotLabel, uiText } from '@webpob/i18n';
 import { stripPoEMarkup } from '../utils/alliesWorkspace';
 import { formatSkillGroupLabel } from '../utils/buildDisplayLabels';
@@ -65,11 +65,13 @@ function GroupCard({
   catalogState: 'idle' | 'loading' | 'failed';
   onRetryCatalog: () => void;
 }) {
-  const { curGroup, refGroup, gems, diffs } = row;
+  const { curGroup, refGroup, gems, diffs, pendingCatalogVerification } = row;
   const check = refGroup && canCopyReferenceSkillGroup(current, effectiveReference, refGroup, locale);
   const ambiguous = Boolean(refGroup && needsSkillCopyCatalogLoad(current, effectiveReference, refGroup));
+  const needsCatalog = ambiguous || Boolean(pendingCatalogVerification);
   const copyLabel = uiText(locale, '复制此技能组', 'Copy Skill Group', '複製此技能組');
   const retryLabel = uiText(locale, '重试加载宝石目录', 'Retry loading gem catalog', '重試載入寶石目錄');
+  const loadCatalogLabel = uiText(locale, '加载完整宝石目录', 'Load full gem catalog', '載入完整寶石目錄');
   const statusReason = ambiguous && catalogState === 'failed'
     ? uiText(
       locale,
@@ -116,12 +118,19 @@ function GroupCard({
         className="rounded border border-zinc-600 px-2 py-1.5 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50">
         {copyLabel}
       </button>
-      {ambiguous && catalogState === 'failed' && <button type="button"
+      {needsCatalog && catalogState === 'failed' && <button type="button"
         data-testid={'compare-skill-retry-catalog-' + refGroup.id}
         aria-label={retryLabel + ': ' + groupTitle(effectiveReference, refGroup, locale)}
         onClick={onRetryCatalog}
         className="rounded border border-amber-400/50 bg-amber-400/10 px-2 py-1.5 text-amber-200 hover:bg-amber-400/20">
         {retryLabel}
+      </button>}
+      {pendingCatalogVerification && !ambiguous && catalogState === 'idle' && <button type="button"
+        data-testid={'compare-skill-load-catalog-' + refGroup.id}
+        aria-label={loadCatalogLabel + ': ' + groupTitle(effectiveReference, refGroup, locale)}
+        onClick={onRetryCatalog}
+        className="rounded border border-amber-400/40 bg-amber-400/10 px-2 py-1.5 text-amber-200 hover:bg-amber-400/20">
+        {loadCatalogLabel}
       </button>}
       {statusReason && <span className="text-amber-300">{statusReason}</span>}
     </div>}
@@ -140,14 +149,26 @@ export function CompareSkillsView(props: Props) {
     return () => { mountedRef.current = false; };
   }, []);
 
+  const curGame = current.game;
   const refGame = effectiveReference.game;
-  const catalogReady = hasOfficialGemsLoaded(refGame);
+  const curCatalogReady = hasOfficialGemsLoaded(curGame);
+  const refCatalogReady = hasOfficialGemsLoaded(refGame);
+  useEffect(() => subscribeRegisteredGems(registeredGame => {
+    if (!mountedRef.current) return;
+    if (registeredGame === curGame || registeredGame === refGame) {
+      if (hasOfficialGemsLoaded(registeredGame)) {
+        setLoadStatus(prev => (prev?.game === registeredGame ? null : prev));
+      }
+      setCatalogRevision(rev => rev + 1);
+    }
+  }), [curGame, refGame]);
+
   const hasAmbiguousCopy = useMemo(
-    () => !catalogReady &&
+    () => !refCatalogReady &&
       effectiveReference.skills.some(group => needsSkillCopyCatalogLoad(current, effectiveReference, group)),
-    [current, refGame, catalogReady, effectiveReference, catalogRevision],
+    [current, refGame, refCatalogReady, effectiveReference, catalogRevision],
   );
-  const catalogState: 'idle' | 'loading' | 'failed' = !catalogReady && loadStatus?.game === refGame
+  const catalogState: 'idle' | 'loading' | 'failed' = !refCatalogReady && loadStatus?.game === refGame
     ? loadStatus.state
     : 'idle';
 
@@ -174,14 +195,14 @@ export function CompareSkillsView(props: Props) {
   }, []);
 
   useEffect(() => {
-    if (!catalogReady && hasAmbiguousCopy && catalogState === 'idle') {
+    if (!refCatalogReady && hasAmbiguousCopy && catalogState === 'idle') {
       requestGemCatalog(refGame);
     }
-  }, [refGame, catalogReady, hasAmbiguousCopy, catalogState, requestGemCatalog]);
+  }, [refGame, refCatalogReady, hasAmbiguousCopy, catalogState, requestGemCatalog]);
 
   const rows = useMemo(
     () => pairSkillGroupsForCompare(current, effectiveReference, locale),
-    [current, effectiveReference, locale, catalogRevision],
+    [current, effectiveReference, locale, curCatalogReady, refCatalogReady, catalogRevision],
   );
   const changed = rows.filter(row => row.different);
   const visible = diffOnly ? changed : rows;
