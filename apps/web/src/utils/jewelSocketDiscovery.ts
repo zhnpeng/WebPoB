@@ -13,7 +13,8 @@ import { localizeText, uiText } from '@webpob/i18n';
 import {
   computeJewelSocketPointCost,
   isPoe1InvalidHistoricJewelSocket,
-  resolveLimitedUniqueJewelRule,
+  resolveEffectiveUniqueJewelLimit,
+  uniqueJewelIdentityKey,
 } from './itemBuildTransition';
 import { canSocketPoe2JewelInNode, listBuildJewelSocketEntries } from './jewelSockets';
 import {
@@ -359,12 +360,14 @@ export function describeJewelEvictionConflict(
   targetSocketNodeId: number,
   item: Item | undefined | null,
   locale: Locale,
+  opts?: { excludeSocketNodeIds?: readonly number[] },
 ): { conflictingSocketIds: number[]; message: string } | null {
   if (!item) return null;
+  const excluded = new Set<number>([targetSocketNodeId, ...(opts?.excludeSocketNodeIds ?? [])]);
   const socketed = build.tree.socketedJewels ?? {};
   const otherEntries = Object.entries(socketed)
     .map(([idStr, itemId]) => ({ nodeId: Number(idStr), item: build.items[itemId] }))
-    .filter(e => Number.isFinite(e.nodeId) && e.nodeId !== targetSocketNodeId && Boolean(e.item));
+    .filter(e => Number.isFinite(e.nodeId) && !excluded.has(e.nodeId) && Boolean(e.item));
 
   if (isHistoricTimelessJewel(item, build.game)) {
     const conflicts = otherEntries
@@ -404,10 +407,14 @@ export function describeJewelEvictionConflict(
     }
   }
 
-  const limitedRule = resolveLimitedUniqueJewelRule(item, build.game);
+  const limitedRule = resolveEffectiveUniqueJewelLimit(
+    item,
+    otherEntries.map(e => e.item),
+    build.game,
+  );
   if (limitedRule) {
     const conflicts = otherEntries
-      .filter(e => e.item && resolveLimitedUniqueJewelRule(e.item, build.game)?.key === limitedRule.key)
+      .filter(e => e.item && uniqueJewelIdentityKey(e.item, build.game) === limitedRule.identityKey)
       .map(e => e.nodeId)
       .sort((a, b) => b - a);
     if (conflicts.length >= limitedRule.limit) {

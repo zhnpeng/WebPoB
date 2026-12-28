@@ -91,6 +91,23 @@ export function isPoe1InvalidHistoricJewelSocket(nodeId: number): boolean {
   return POE1_NESTED_EXPANSION_SOCKET_IDS.has(nodeId) || nodeId >= 65536;
 }
 
+export function uniqueJewelIdentityKey(item: Item | undefined | null, game: GameId): string | null {
+  if (!item || item.rarity !== 'UNIQUE') return null;
+  if (isHistoricTimelessJewel(item, game)) return null;
+  if (game === 'poe2') {
+    const key = poe2LimitedJewelKey(item);
+    if (key) return `poe2:${key}`;
+  } else {
+    const candidates = [item.name, item.nameZh, item.nameZhTw].filter(Boolean).map(s => s!.trim().toLowerCase());
+    const matched = POE1_LIMITED_JEWEL_RULES.find(rule =>
+      rule.names.some(n => candidates.includes(n.toLowerCase())),
+    );
+    if (matched) return `poe1:${matched.key}`;
+  }
+  const primary = (item.name || item.nameZh || item.nameZhTw || '').trim().toLowerCase();
+  return primary ? `unique:${game}:${primary}` : null;
+}
+
 export function resolveLimitedUniqueJewelRule(
   item: Item | undefined | null,
   game: GameId,
@@ -99,24 +116,48 @@ export function resolveLimitedUniqueJewelRule(
   if (isHistoricTimelessJewel(item, game)) return null;
   if (game === 'poe2') {
     const key = poe2LimitedJewelKey(item);
-    if (key) return { key, limit: key === 'Grand Spectrum' ? 3 : 1 };
+    if (key) return { key: `poe2:${key}`, limit: key === 'Grand Spectrum' ? 3 : 1 };
   } else {
     const candidates = [item.name, item.nameZh, item.nameZhTw].filter(Boolean).map(s => s!.trim().toLowerCase());
     const matched = POE1_LIMITED_JEWEL_RULES.find(rule =>
       rule.names.some(n => candidates.includes(n.toLowerCase())),
     );
-    if (matched) return { key: matched.key, limit: matched.limit };
+    if (matched) return { key: `poe1:${matched.key}`, limit: matched.limit };
   }
   const text = [item.rawText ?? '', ...item.implicits, ...item.explicits].join('\n');
   const limitMatch = text.match(/^(?:Limited to|仅限|僅限)\s*[:：]?\s*(\d+)\b/im);
   if (limitMatch) {
     const limit = Number(limitMatch[1]);
-    const key = (item.name || item.nameZh || item.nameZhTw || item.baseName).trim().toLowerCase();
-    if (Number.isInteger(limit) && limit > 0 && key) {
-      return { key: `limited:${game}:${key}`, limit };
+    const idKey = uniqueJewelIdentityKey(item, game);
+    if (Number.isInteger(limit) && limit > 0 && idKey) {
+      return { key: idKey, limit };
     }
   }
   return null;
+}
+
+/**
+ * Resolves the effective equip limit for `item` considering any same-identity unique jewels already
+ * present in `peers` (so editing a unique jewel in a way that stripped its rawText still enforces
+ * the limit carried by any sibling copy of the same unique jewel).
+ */
+export function resolveEffectiveUniqueJewelLimit(
+  item: Item | undefined | null,
+  peers: ReadonlyArray<Item | undefined | null>,
+  game: GameId,
+): { identityKey: string; limit: number } | null {
+  const identityKey = uniqueJewelIdentityKey(item, game);
+  if (!identityKey) return null;
+  const direct = resolveLimitedUniqueJewelRule(item, game);
+  let minLimit = direct ? direct.limit : Infinity;
+  for (const peer of peers) {
+    if (!peer || uniqueJewelIdentityKey(peer, game) !== identityKey) continue;
+    const peerRule = resolveLimitedUniqueJewelRule(peer, game);
+    if (peerRule && peerRule.limit < minLimit) {
+      minLimit = peerRule.limit;
+    }
+  }
+  return Number.isFinite(minLimit) ? { identityKey, limit: minLimit } : null;
 }
 
 /** Existing socket policy using the caller-resolved requested tree, without mutation. */
@@ -148,13 +189,14 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
         }
       }
     }
-    const limitedRule = resolveLimitedUniqueJewelRule(item, cur.game);
+    const peerItems = Object.values(nextSockets).map(id => nextItems[id]);
+    const limitedRule = resolveEffectiveUniqueJewelLimit(item, peerItems, cur.game);
     if (limitedRule) {
       const conflicts = Object.entries(nextSockets)
         .filter(([id, itemId]) =>
           Number(id) !== nodeId &&
           nextItems[itemId] &&
-          resolveLimitedUniqueJewelRule(nextItems[itemId], cur.game)?.key === limitedRule.key,
+          uniqueJewelIdentityKey(nextItems[itemId], cur.game) === limitedRule.identityKey,
         )
         .sort((a, b) => Number(b[0]) - Number(a[0]));
       for (const [id] of conflicts.slice(0, Math.max(0, conflicts.length - limitedRule.limit + 1))) {

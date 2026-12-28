@@ -22,6 +22,7 @@ import {
   getPoe2WorkshopSessionDraft,
   savePoe2WorkshopSessionDraft,
 } from './jewelWorkshopSession';
+import { candidateDraft, materializeCandidate } from './tradeCandidate';
 
 const poe1TreePayload = JSON.parse(
   readFileSync(new URL('../../public/data/poe1-tree-3_30.json', import.meta.url), 'utf8'),
@@ -222,5 +223,63 @@ describe('jewelSocketDiscovery & itemBuildTransition shared contracts', () => {
     expect(afterSecondWe.tree.socketedJewels?.[61419]).toBe('we2');
     // Original Watcher's Eye remains preserved in build.items (Build Stash)
     expect(afterSecondWe.items.we1).toEqual(we1);
+  });
+
+  it('preserves Limited-to-1 across candidate roll edits and enforces peer-inferred limits on Rain of Splinters (R2-4)', () => {
+    const tree = getTreeForGame('poe1', '3_30');
+    let build = createEmptyBuild('poe1');
+    build.tree.treeVersion = '3_30';
+    build.classId = 'Witch';
+    build.tree.allocatedNodeIds = [54447, 36634, 61419];
+
+    const rain1: Item = {
+      id: 'imp_item_1',
+      name: 'Rain of Splinters',
+      baseName: 'Crimson Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      corrupted: true,
+      implicits: [],
+      explicits: ['35% reduced Totem Damage', 'Totems fire 2 additional Projectiles'],
+      rawText: [
+        'Rarity: UNIQUE',
+        'Rain of Splinters',
+        'Crimson Jewel',
+        'Limited to: 1',
+        'Implicits: 0',
+        '35% reduced Totem Damage',
+        'Totems fire 2 additional Projectiles',
+        'Corrupted',
+      ].join('\n'),
+    };
+    const rain2: Item = {
+      ...rain1,
+      id: 'imp_item_2',
+      explicits: ['37% reduced Totem Damage', 'Totems fire 2 additional Projectiles'],
+      rawText: rain1.rawText!.replace('35%', '37%'),
+    };
+    build.items = { imp_item_1: rain1, imp_item_2: rain2 };
+    build.tree.socketedJewels = { 36634: 'imp_item_1' };
+
+    // Simulate editing 35% -> 33% in ItemCompareModal via candidateDraft + materializeCandidate
+    const draft = candidateDraft(rain1, 'imp_item_1');
+    draft.explicits = '33% reduced Totem Damage\nTotems fire 2 additional Projectiles';
+    const editedRain1 = materializeCandidate(draft, undefined, 'Weapon 1', true);
+    expect(editedRain1.rawText).toContain('Limited to: 1');
+
+    build = socketJewelInBuild(build, 36634, editedRain1, tree);
+    expect(describeJewelEvictionConflict(build, tree, 61419, rain2, 'en')?.conflictingSocketIds).toEqual([36634]);
+
+    // Even if an older item lost rawText completely, peer-inferred limit still warns and evicts #36634
+    const strippedRain1 = { ...editedRain1, rawText: undefined };
+    build = socketJewelInBuild(build, 36634, strippedRain1, tree);
+    expect(describeJewelEvictionConflict(build, tree, 61419, rain2, 'zh-CN')?.conflictingSocketIds).toEqual([36634]);
+
+    const afterStashSocket = socketJewelInBuild(build, 61419, rain2, tree);
+    expect(afterStashSocket.tree.socketedJewels?.[36634]).toBeUndefined();
+    expect(afterStashSocket.tree.socketedJewels?.[61419]).toBe('imp_item_2');
+    expect(afterStashSocket.items.imp_item_1).toBeDefined();
+    expect(afterStashSocket.items.imp_item_2).toBeDefined();
   });
 });

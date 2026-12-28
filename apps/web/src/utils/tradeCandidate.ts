@@ -38,17 +38,22 @@ function renderedModifierText(text: string): string {
 
 const POE1_INFLUENCE_HEADER_RE =
   /^\s*(Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item|Searing Exarch Item|Eater of Worlds Item|Synthesised Item)\s*$/gim;
+const JEWEL_METADATA_HEADER_RE =
+  /^\s*(?:(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+(?:\s+Historic)?|Radius\s*[:：]\s*[^\r\n]+)\s*$/gim;
 
-function extractPreservedInfluenceHeaders(rawText?: string): string[] {
+function extractPreservedInfluenceHeaders(rawText?: string, preserveJewelHeaders = false): string[] {
   if (!rawText) return [];
   const seen = new Set<string>();
   const headers: string[] = [];
-  for (const match of rawText.matchAll(POE1_INFLUENCE_HEADER_RE)) {
-    const header = match[1]!.trim();
-    const key = header.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      headers.push(header);
+  const patterns = preserveJewelHeaders ? [POE1_INFLUENCE_HEADER_RE, JEWEL_METADATA_HEADER_RE] : [POE1_INFLUENCE_HEADER_RE];
+  for (const pattern of patterns) {
+    for (const match of rawText.matchAll(pattern)) {
+      const header = match[0]!.trim();
+      const key = header.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        headers.push(header);
+      }
     }
   }
   return headers;
@@ -113,7 +118,14 @@ export function materializeCandidate(draft: CandidateDraft, base: BaseItemStatsE
     && sameImplicits && sameExplicits;
   const nextImplicits = sameImplicits ? [...source.implicits] : candidateLines(draft.implicits);
   const nextExplicits = sameExplicits ? [...source.explicits] : candidateLines(draft.explicits);
-  const preservedInfluenceHeaders = !sameStats ? extractPreservedInfluenceHeaders(source?.rawText) : [];
+  const sameUniqueIdentity =
+    source !== undefined &&
+    sameBase &&
+    source.rarity === draft.rarity &&
+    (draft.rarity !== 'UNIQUE' || source.name.trim().toLowerCase() === name.toLowerCase());
+  const preservedInfluenceHeaders = !sameStats
+    ? extractPreservedInfluenceHeaders(source?.rawText, jewel && sameUniqueIdentity)
+    : [];
   const item: CraftedCoreItem = {
     ...(source ?? {}), id: draft.id, name, baseName: draft.baseName,
     rarity: draft.rarity, quality: draft.quality,
