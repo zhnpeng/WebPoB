@@ -272,7 +272,30 @@ describe('Lua export skill identity', () => {
       { idx: 3, name: 'Blood Ground', nameZhTw: '鮮血地面', attack: true, area: true, hit: false, st: ['Old stat'], stZhTw: ['舊詞條'], sdata: { fromItem: true } },
     ]);
 
-    // 5. Seeding a new Lua-owned multi-part gem uses the exact same statSet normalization on pass 1 and pass 2.
+    // 4b. Inserting a duplicate label with different stats before an existing part preserves the original's translations.
+    const localizedGround = { ...bloodGround, nameZh: '鲜血地面', stZh: ['旧词条'] };
+    const [mergedDuplicateInsert] = mergeExportedLuaGems([{ ...existing[0]!, parts: [nova, localizedGround] }], {
+      [gid]: {
+        en: 'Blood Nova', sup: 0, gemId: gid,
+        statSets: [
+          { label: 'Nova', baseFlags: { attack: true, area: true }, sdata: { fromItem: true } },
+          { label: 'Blood Ground', baseFlags: { area: true }, st: ['Different stat'], sdata: { fromItem: true } },
+          { label: 'Blood Ground', baseFlags: { attack: true, area: true, hit: false }, st: ['Old stat'], sdata: { fromItem: true } },
+        ],
+      },
+    }, 'poe2');
+    expect(mergedDuplicateInsert?.parts).toEqual([
+      { idx: 1, name: 'Nova', nameZh: '新星', attack: true, area: true, sdata: { fromItem: true } },
+      { idx: 2, name: 'Blood Ground', area: true, st: ['Different stat'], sdata: { fromItem: true } },
+      {
+        idx: 3, name: 'Blood Ground', nameZh: '鲜血地面', nameZhTw: '鮮血地面',
+        attack: true, area: true, hit: false,
+        st: ['Old stat'], stZh: ['旧词条'], stZhTw: ['舊詞條'], sdata: { fromItem: true },
+      },
+    ]);
+
+    // 5. Seeding a new Lua-owned multi-part gem uses the exact same statSet normalization on pass 1 and pass 2,
+    //    and recovers cleanly after a partial snapshot failure.
     const seedRaw = {
       [gid]: {
         en: 'Blood Nova', sup: 0, gemId: gid,
@@ -289,6 +312,51 @@ describe('Lua export skill identity', () => {
     expect(seededPass1?.parts).toEqual([{ idx: 1, name: 'Nova', attack: true, area: false, sdata: { fromItem: true, radius: 42 } }]);
     expect(seededPass1?.parts?.[0]).not.toHaveProperty('st');
     expect(seededPass2).toEqual(seededPass1);
+
+    const degradedRaw = {
+      [gid]: {
+        en: 'Blood Nova', sup: 0, gemId: gid,
+        parts: [{ idx: 1, name: 'Nova', attack: true, sdata: { fromItem: true, radius: 25 } }],
+        statSets: [
+          { label: 'Nova', baseFlags: { attack: true }, sdata: { fromItem: true, radius: 25 } },
+          { label: 'Blood Ground', baseFlags: { area: true, hit: false } },
+        ],
+      },
+    };
+    const healthyRaw = {
+      [gid]: {
+        en: 'Blood Nova', sup: 0, gemId: gid,
+        parts: [
+          { idx: 1, name: 'Nova', attack: true, sdata: { fromItem: true, radius: 25 } },
+          { idx: 2, name: 'Blood Ground', area: true, hit: false, sdata: { fromItem: true, radius: 16, PhysicalDot: 10.08 } },
+        ],
+        statSets: [
+          { label: 'Nova', baseFlags: { attack: true }, sdata: { fromItem: true, radius: 25 } },
+          { label: 'Blood Ground', baseFlags: { area: true, hit: false }, sdata: { fromItem: true, radius: 16, PhysicalDot: 10.08 } },
+        ],
+      },
+    };
+    const [degradedSeed] = mergeExportedLuaGems([], degradedRaw, 'poe2');
+    const [recovered1] = mergeExportedLuaGems([degradedSeed!], healthyRaw, 'poe2');
+    const [recovered2] = mergeExportedLuaGems([recovered1!], healthyRaw, 'poe2');
+    expect(recovered1?.parts?.[1]?.sdata).toEqual({ fromItem: true, radius: 16, PhysicalDot: 10.08 });
+    expect(recovered1).not.toHaveProperty('statSets');
+    expect(recovered2).toEqual(recovered1);
+
+    // Also recover cleanly when Lua withholds rec.parts on snapshot failure and only emits statSets.
+    const withheldRaw = {
+      [gid]: {
+        en: 'Blood Nova', sup: 0, gemId: gid,
+        statSets: degradedRaw[gid].statSets,
+      },
+    };
+    const [withheldSeed] = mergeExportedLuaGems([], withheldRaw, 'poe2');
+    expect(withheldSeed).not.toHaveProperty('parts');
+    const [withheldRecovered1] = mergeExportedLuaGems([withheldSeed!], healthyRaw, 'poe2');
+    const [withheldRecovered2] = mergeExportedLuaGems([withheldRecovered1!], healthyRaw, 'poe2');
+    expect(withheldRecovered1?.parts?.[1]?.sdata).toEqual({ fromItem: true, radius: 16, PhysicalDot: 10.08 });
+    expect(withheldRecovered1).not.toHaveProperty('statSets');
+    expect(withheldRecovered2).toEqual(withheldRecovered1);
 
     // 6. Dropping multi-part statSets/parts clears parts completely.
     const [mergedSinglePart] = mergeExportedLuaGems([existing[0]!], {
@@ -498,6 +566,68 @@ describe.skipIf(!existsSync(CACHE))('real LuaJIT deterministic skill identity', 
       await fs.rm(dir, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it('preserves explicit false attack/delivery flags in Lua parts and withholds incomplete parts on snapshot error', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-lua-part-flags-'));
+    try {
+      await archivePoe2(dir, POE2_UNIQUES_1_0);
+      const srcDir = path.join(dir, 'src');
+      const headlessPath = path.join(srcDir, 'HeadlessWrapper.lua');
+      const originalHeadless = await fs.readFile(headlessPath, 'utf8');
+
+      // 1. Explicit false flags across all 6 part flags (including attack=false) survive Lua JSON serialization.
+      await fs.writeFile(headlessPath, originalHeadless + `
+for _, gem in pairs(data.gems) do
+  if gem.grantedEffectId == "TriggeredBloodNovaFromLifeFlaskPlayer" then
+    for _, part in ipairs(gem.grantedEffect.statSets) do
+      if part.label == "Blood Ground" then
+        part.baseFlags = { attack = false, spell = false, melee = false, area = false, projectile = false, hit = false }
+      end
+    end
+  end
+end
+`, 'utf8');
+      const targetPaths = { bases: path.join(dir, 'bases.json'), gems: path.join(dir, 'gems.json'), uniques: path.join(dir, 'uniques.json') };
+      await runProtectedLuaExport({
+        game: 'poe2', luajitBin: path.join(CACHE, 'luajit-src/src/luajit'),
+        luaScript: path.join(ROOT, 'scripts/sync-data/lua/export_pob_data.lua'),
+        upstreamSrc: srcDir, clibsDir: path.join(CACHE, 'clibs'), targetPaths,
+        validation: { requireExactGemKeyCount: true },
+      });
+      const falsePayload = JSON.parse(await fs.readFile(targetPaths.gems, 'utf8'));
+      const falseGround = falsePayload.gems.TriggeredBloodNovaFromLifeFlaskPlayer.parts.find((p: { name: string }) => p.name === 'Blood Ground');
+      expect(falseGround).toMatchObject({
+        attack: false, spell: false, melee: false, area: false, projectile: false, hit: false,
+      });
+
+      // 2. When a part snapshot evaluation fails, Lua withholds incomplete parts so a healthy merge recovers cleanly.
+      await fs.writeFile(headlessPath, originalHeadless + `
+local origBuild = calcLib.buildSkillInstanceStats
+calcLib.buildSkillInstanceStats = function(config, effect, statSet)
+  if effect and effect.name == "Blood Nova" and statSet and statSet.label == "Blood Ground" then
+    error("simulated snapshot failure")
+  end
+  return origBuild(config, effect, statSet)
+end
+`, 'utf8');
+      await runProtectedLuaExport({
+        game: 'poe2', luajitBin: path.join(CACHE, 'luajit-src/src/luajit'),
+        luaScript: path.join(ROOT, 'scripts/sync-data/lua/export_pob_data.lua'),
+        upstreamSrc: srcDir, clibsDir: path.join(CACHE, 'clibs'), targetPaths,
+        validation: { requireExactGemKeyCount: true },
+      });
+      const degradedPayload = JSON.parse(await fs.readFile(targetPaths.gems, 'utf8'));
+      const degradedRecord = degradedPayload.gems.TriggeredBloodNovaFromLifeFlaskPlayer;
+      expect(degradedRecord.parts).toBeUndefined();
+      const [seeded] = mergeExportedLuaGems([], { TriggeredBloodNovaFromLifeFlaskPlayer: degradedRecord }, 'poe2');
+      expect(seeded?.parts).toBeUndefined();
+      const [recovered] = mergeExportedLuaGems([seeded!], { TriggeredBloodNovaFromLifeFlaskPlayer: falsePayload.gems.TriggeredBloodNovaFromLifeFlaskPlayer }, 'poe2');
+      expect(recovered?.parts?.find(p => p.name === 'Blood Ground')?.sdata?.radius).toBe(16);
+      expect(recovered).not.toHaveProperty('statSets');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it.each(['itemBases', 'gems', 'uniques'])('aborts before touching output files when headless initialization lacks %s', async (missing) => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-headless-empty-'));

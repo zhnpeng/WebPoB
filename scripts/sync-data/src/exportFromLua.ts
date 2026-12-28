@@ -297,11 +297,11 @@ function cleanLuaGemDescription(value: string | undefined): string | undefined {
   return value?.replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, '$1').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
-// Only parts exported directly by export_pob_data.lua carry sdata.fromItem on
-// every part; pre-existing curated multi-part gems have a separate schema and
-// must remain untouched during Lua resyncs.
+// Only parts exported directly by export_pob_data.lua carry sdata.fromItem;
+// pre-existing curated multi-part gems never set part.sdata.fromItem and must
+// remain untouched during Lua resyncs.
 function hasLuaOwnedParts(entry: GemEntry): boolean {
-  return Boolean(entry.parts?.length && entry.parts.every(part => part.sdata?.fromItem === true));
+  return Boolean(entry.parts?.length && entry.parts.some(part => part.sdata?.fromItem === true));
 }
 
 function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
@@ -368,25 +368,44 @@ function buildLuaOwnedPart(source: ExportedStatSet | GemPartEntry, idx: number, 
   return next;
 }
 
+function sameNormalizedStats(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (!a?.length && !b?.length) return true;
+  return sameStringArray(a, b);
+}
+
 function refreshLuaOwnedParts(
   existingParts: readonly GemPartEntry[],
   incomingSets: readonly (ExportedStatSet | GemPartEntry)[],
 ): GemPartEntry[] {
-  const incomingNames = new Set(
-    incomingSets
-      .map(source => ('name' in source && typeof source.name === 'string' ? source.name : source.label))
-      .filter((name): name is string => Boolean(name)),
-  );
+  const labels = incomingSets.map(source => ('name' in source && typeof source.name === 'string' ? source.name : source.label));
+  const incomingNames = new Set(labels.filter((name): name is string => Boolean(name)));
+  const matched = new Array<GemPartEntry | undefined>(incomingSets.length);
   const used = new Set<GemPartEntry>();
-  return incomingSets.map((source, index) => {
-    const idx = index + 1;
-    const label = 'name' in source && typeof source.name === 'string' ? source.name : source.label;
-    const previous = label
-      ? existingParts.find(part => !used.has(part) && part.name === label)
-      : existingParts.find(part => !used.has(part) && part.idx === idx && !incomingNames.has(part.name));
-    if (previous) used.add(previous);
-    return buildLuaOwnedPart(source, idx, previous);
-  });
+
+  const claim = (
+    predicate: (part: GemPartEntry, source: ExportedStatSet | GemPartEntry, label: string | undefined, idx: number) => boolean,
+  ) => {
+    for (let index = 0; index < incomingSets.length; index++) {
+      if (matched[index]) continue;
+      const source = incomingSets[index]!;
+      const label = labels[index];
+      const idx = index + 1;
+      const hit = existingParts.find(part => !used.has(part) && predicate(part, source, label, idx));
+      if (hit) {
+        matched[index] = hit;
+        used.add(hit);
+      }
+    }
+  };
+
+  // Match duplicate labels by (label + stats + index), then (label + stats),
+  // then (label + index), then remaining exact label or unclaimed unnamed slot.
+  claim((part, source, label, idx) => Boolean(label) && part.name === label && part.idx === idx && sameNormalizedStats(part.st, source.st));
+  claim((part, source, label) => Boolean(label) && part.name === label && sameNormalizedStats(part.st, source.st));
+  claim((part, _source, label, idx) => Boolean(label) && part.name === label && part.idx === idx);
+  claim((part, _source, label, idx) => (label ? part.name === label : part.idx === idx && !incomingNames.has(part.name)));
+
+  return incomingSets.map((source, index) => buildLuaOwnedPart(source, index + 1, matched[index]));
 }
 
 function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2'): GemEntry {
@@ -402,11 +421,13 @@ function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2
     const incomingParts = lua.statSets ?? lua.parts;
     if (incomingParts.length) {
       enriched.parts = refreshLuaOwnedParts([], incomingParts);
+      delete enriched.statSets;
     }
   } else if (entry.parts && hasLuaOwnedParts(entry)) {
     const incomingParts = lua.statSets ?? lua.parts;
     if (incomingParts?.length) {
       enriched.parts = refreshLuaOwnedParts(entry.parts, incomingParts);
+      delete enriched.statSets;
     } else {
       delete enriched.parts;
     }

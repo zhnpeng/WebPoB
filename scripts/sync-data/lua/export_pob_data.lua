@@ -937,6 +937,7 @@ for _, gemKey in ipairs(gemKeys) do
           -- a secondary projectile count must never be inherited by the primary.
           rec.statSets = {}
           if isPoe2 and ge.fromItem then rec.parts = {} end
+          local allPartsEvaluated = true
           for i, part in ipairs(partEffect.statSets) do
             local exported = {}
             for k, v in pairs(part) do exported[k] = v end
@@ -957,18 +958,29 @@ for _, gemKey in ipairs(gemKeys) do
               end
             end
             rec.statSets[i] = exported
-            if rec.parts and snapshot then
-              local flags = part.baseFlags or {}
-              local attackFlag = (flags.attack or flags.nonWeaponAttack) and true
-                or ((flags.attack == false or flags.nonWeaponAttack == false) and false or nil)
-              table.insert(rec.parts, {
-                idx = i, name = part.label, bd = exported.bd, de = exported.de, st = exported.st,
-                attack = attackFlag, spell = flags.spell,
-                melee = flags.melee, area = flags.area, projectile = flags.projectile, cmods = snapshot.cmods,
-                hit = flags.hit, am = exported.am,
-                sdata = exported.sdata, ls = exported.ls,
-              })
+            if rec.parts then
+              if snapshot then
+                local flags = part.baseFlags or {}
+                local attackFlag = nil
+                if flags.attack or flags.nonWeaponAttack then
+                  attackFlag = true
+                elseif flags.attack == false or flags.nonWeaponAttack == false then
+                  attackFlag = false
+                end
+                table.insert(rec.parts, {
+                  idx = i, name = part.label, bd = exported.bd, de = exported.de, st = exported.st,
+                  attack = attackFlag, spell = flags.spell,
+                  melee = flags.melee, area = flags.area, projectile = flags.projectile, cmods = snapshot.cmods,
+                  hit = flags.hit, am = exported.am,
+                  sdata = exported.sdata, ls = exported.ls,
+                })
+              else
+                allPartsEvaluated = false
+              end
             end
+          end
+          if rec.parts and not allPartsEvaluated then
+            rec.parts = nil
           end
         end
         if ge.castTime and ge.castTime > 0 then rec.ct = ge.castTime end
