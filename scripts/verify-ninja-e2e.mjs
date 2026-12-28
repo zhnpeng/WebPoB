@@ -9710,7 +9710,7 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
         sw: document.documentElement.scrollWidth,
         cw: document.documentElement.clientWidth,
       })`);
-      if (ov.sw > ov.cw + 1) {
+      if (ov.sw > ov.cw) {
         issues.push(`${label}: horizontal overflow scrollWidth=${ov.sw} > clientWidth=${ov.cw}`);
       }
     };
@@ -9725,6 +9725,51 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       })()`);
     };
     const state = `window.__WEBPOB_STATE__?.()`;
+
+    const checkAmulet = async (locale, name, stat) => {
+      const slot = visible('[data-testid="equipment-slot-Amulet"]');
+      await waitForBrowser(cdp, `Boolean(${slot})`, `Amulet slot visible (${locale})`);
+      await cdpClick(cdp, viewport, slot, 'Select Amulet slot');
+      const detail = await waitForBrowser(cdp, `(() => {
+        const panel = document.querySelector('[data-testid="items-workspace-split"] .pob-panel');
+        if (!panel?.innerText.includes(${JSON.stringify(name)})) return null;
+        const row = Array.from(panel.querySelectorAll('span'))
+          .find(el => el.getClientRects().length && el.innerText.includes(${JSON.stringify(stat)}))?.parentElement;
+        return row && {
+          text: panel.innerText,
+          flagged: Boolean(panel.querySelector('[data-testid="unparsed-mod-badge"]') ||
+            row.matches('.unparsed, .unsupported, .text-zinc-500') ||
+            row.querySelector('.unparsed, .unsupported, .text-zinc-500')),
+        };
+      })()`, `Localized Eternal Damnation modifier on the selected amulet (${locale})`);
+      assert(!detail.flagged && !/未解析|未识别|未識別|未支援|不支持|Unparsed|Unsupported/i.test(detail.text),
+        `Unparsed modifier on the Eternal Damnation card (${locale}): ${detail.text}`);
+      assert(!detail.text.includes('Gain additional Elemental Damage Reduction'),
+        `Raw English Eternal Damnation line leaked on ItemsTab (${locale})`);
+      await checkOverflow(`poe1 items eternal damnation ${locale}`);
+    };
+    const checkAmuletCoverage = async (locale) => {
+      // ModBadges shows item metadata only. Calcs renders coverage.unparsedMods expanded by default.
+      const coverage = await waitForBrowser(cdp, `(() => {
+        const panel = document.querySelector('[data-testid="calcs-mod-coverage"]');
+        if (!panel || !${state}?.calcReady) return null;
+        const counts = panel.innerText.match(/(\\d+)\\/(\\d+)/);
+        if (!counts || !Number(counts[2])) return null;
+        const all = panel.innerText.match(/全部\\s*\\((\\d+)\\)/);
+        return { text: panel.innerText, complete: counts[1] === counts[2] || Number(all?.[1]) > 0 };
+      })()`, `Modifier parse coverage (${locale})`);
+      assert(coverage.complete && !/项链|項鍊|Amulet|永恒诅咒|永恆的?詛咒|Eternal Damnation/i.test(coverage.text),
+        `Expected coverage with no unparsed Amulet modifiers (${locale}): ${coverage.text}`);
+    };
+
+    const expandCold = async () => {
+      const row = `document.querySelector('[data-testid="calcs-mitigation-row-cold"]')`;
+      const expanded = `${row}?.querySelector('button')?.getAttribute('aria-expanded')`;
+      if (await waitForBrowser(cdp, expanded, 'Cold mitigation row ready') === 'false') {
+        await cdpClick(cdp, viewport, row, 'Expand Cold mitigation row');
+        await waitForBrowser(cdp, `${expanded} === 'true'`, 'Cold mitigation expanded');
+      }
+    };
 
     // Reproduces Issues #69, #70 & #71: PoE 1 3_30 Juggernaut with Eternal Damnation (74% Chaos Res -> +37% Ele DR),
     // 12 Endurance Charges (+48% Ele DR) + Unrelenting (+12% Ele DR) -> 97% uncapped -> 90% capped,
@@ -9809,21 +9854,7 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
     await settledCalcSnapshot(cdp);
 
     await cdpClick(cdp, viewport, navButton('装备'), 'Open PoE 1 Items tab (zh-CN)');
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('main')?.innerText.includes('永恒诅咒')`,
-      'ItemsTab rendered Eternal Damnation card (zh-CN)',
-    );
-    const itemsTextCn = await cdp.evaluate(`document.querySelector('main')?.innerText || ''`);
-    assert(
-      itemsTextCn.includes('获得等同于你混沌抗性一半的额外元素伤害减免'),
-      'Expected localized Eternal Damnation chaos-to-ele-DR line on ItemsTab (zh-CN)',
-    );
-    assert(
-      !itemsTextCn.includes('Gain additional Elemental Damage Reduction'),
-      'Raw English Eternal Damnation line leaked on ItemsTab (zh-CN)',
-    );
-    await checkOverflow('poe1 items eternal damnation zh-CN');
+    await checkAmulet('zh-CN', '永恒诅咒', '获得等同于你混沌抗性一半的额外元素伤害减免');
 
     await cdpClick(cdp, viewport, navButton('计算明细'), 'Open PoE 1 Calcs tab (zh-CN)');
     await waitForBrowser(
@@ -9831,6 +9862,7 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       `Boolean(document.querySelector('[data-testid="calcs-boss-preset-select"]') && document.querySelector('[data-testid="calcs-mitigation-layers"]'))`,
       'Calcs DefenceMitigationPanel ready (zh-CN)',
     );
+    await checkAmuletCoverage('zh-CN');
     const presetCheck = await cdp.evaluate(`({
       preset: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
       waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
@@ -9864,10 +9896,7 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       `document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText.includes('有效抗性 65%（面板 90% − 穿透 25%）')`,
       'Shaper Ball 25% Cold Penetration reflected in waterfall',
     );
-    const coldOpen = await cdp.evaluate(`document.querySelector('[data-testid="calcs-mitigation-row-cold"] button')?.getAttribute('aria-expanded') === 'true'`);
-    if (!coldOpen) {
-      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="calcs-mitigation-row-cold"]')`, 'Expand Cold mitigation row');
-    }
+    await expandCold();
     await waitForBrowser(
       cdp,
       `Boolean(document.querySelector('[data-testid="calcs-penetration-equation"]') && document.querySelector('[data-testid="calcs-penetration-source"]'))`,
@@ -9883,6 +9912,27 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
     assert(shaperPen.src.includes('穿透来源：首领技能预设「塑界者冰球」'), `Unexpected penetration source: ${shaperPen.src}`);
     await checkOverflow('poe1 calcs shaper_ball penetration zh-CN');
 
+    await cdpClick(cdp, viewport, navButton('配置'), 'Open Configuration after Shaper Ball');
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="config-enemy-type"]')?.value === 'Pinnacle'`,
+      'Shaper Ball set the enemy tier to Pinnacle');
+    await setSelect('[data-testid="config-enemy-type"]', 'None');
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="config-enemy-type"]')?.value === 'None'`,
+      'Enemy Type changed to None');
+    await settledCalcSnapshot(cdp);
+    await checkOverflow('poe1 config enemy type None zh-CN');
+    await cdpClick(cdp, viewport, navButton('计算明细'), 'Reopen Calcs after clearing the boss tier');
+    await expandCold();
+    const cleared = await cdp.evaluate(`({
+      preset: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      cold: document.querySelector('[data-testid="calcs-mitigation-row-cold"] td:nth-of-type(2) > div')?.innerText || '',
+      waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
+      hasPenEq: Boolean(document.querySelector('[data-testid="calcs-penetration-equation"]')),
+    })`);
+    assert(cleared.preset === 'default', `Expected default preset after changing Enemy Type, got ${cleared.preset}`);
+    assert(cleared.cold.includes('90%') && !cleared.cold.includes('穿透') && !cleared.hasPenEq && !cleared.waterfall.includes('穿透 25%'),
+      `Expected 0% Cold penetration after changing Enemy Type to None: ${JSON.stringify(cleared)}`);
+    await checkOverflow('poe1 calcs enemy type None zh-CN');
+
     // Part 2: zh-TW — ItemsTab & CalcsTab Traditional Chinese localization parity
     await cdp.send('Page.navigate', { url: 'about:blank' });
     await waitForBrowser(cdp, `location.href === 'about:blank'`, 'Unload before zh-TW load');
@@ -9894,22 +9944,14 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       'PoE 1 Juggernaut Eternal Damnation build ready (zh-TW)',
     );
     await cdpClick(cdp, viewport, navButton('裝備'), 'Open PoE 1 Items tab (zh-TW)');
-    await waitForBrowser(
-      cdp,
-      `/永恆的?詛咒/.test(document.querySelector('main')?.innerText || '')`,
-      'ItemsTab rendered Eternal Damnation card (zh-TW)',
-    );
-    const itemsTextTw = await cdp.evaluate(`document.querySelector('main')?.innerText || ''`);
-    assert(
-      itemsTextTw.includes('獲得等同於你一半混沌抗性的額外元素傷害減免'),
-      `Expected zh-TW Eternal Damnation stat line, got: ${itemsTextTw.slice(0, 400)}`,
-    );
+    await checkAmulet('zh-TW', '永恆的詛咒', '獲得等同於你一半混沌抗性的額外元素傷害減免');
     await cdpClick(cdp, viewport, navButton('計算明細'), 'Open PoE 1 Calcs tab (zh-TW)');
     await waitForBrowser(
       cdp,
       `Boolean(document.querySelector('[data-testid="calcs-boss-preset-select"]') && document.querySelector('[data-testid="calcs-mitigation-layers"]'))`,
       'Calcs DefenceMitigationPanel ready (zh-TW)',
     );
+    await checkAmuletCoverage('zh-TW');
     await setSelect('[data-testid="calcs-boss-preset-select"]', 'shaper_ball');
     await waitForBrowser(
       cdp,

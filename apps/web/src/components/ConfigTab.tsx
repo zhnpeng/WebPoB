@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import { Filter, Search, X } from 'lucide-react';
 import {
   buildEnemyHitConfigPatchFromPreset,
+  clearEnemyHitPresetOnEnemyTypeChange,
   ENEMY_HIT_RAW_INPUT_KEYS,
   findBossSkillPreset,
   getBossSkillPresetsForGame,
+  resolveBossSkillPresetFromUpstreamName,
   type Build,
   type BuildConfig,
   type Locale,
@@ -87,8 +89,11 @@ function EnemyHitSection({ build, locale, updateConfig }: {
   updateConfig: (patch: Partial<BuildConfig>) => void;
 }) {
   const raw = build.config.rawInputs ?? {};
-  const preset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
-  const active = ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
+  const imported = build.game === 'poe1' && typeof raw.presetBossSkills === 'string' && raw.presetBossSkills !== 'None'
+    ? raw.presetBossSkills : undefined;
+  const preset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''))
+    ?? resolveBossSkillPresetFromUpstreamName(imported, String(raw.enemyIsBoss ?? build.config.enemyIsBoss));
+  const active = !!imported || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
     raw[key] != null && raw[key] !== '' && raw[key] !== 'default',
   );
   const [expanded, setExpanded] = useState(active);
@@ -102,6 +107,8 @@ function EnemyHitSection({ build, locale, updateConfig }: {
   const edit = (key: typeof ENEMY_HIT_RAW_INPUT_KEYS[number], value: string | number) => {
     const rawInputs = { ...raw };
     delete rawInputs.bossSkillPreset;
+    delete rawInputs.presetBossSkills;
+    delete rawInputs.enemyDamageRollRange;
     if (value === '') delete rawInputs[key];
     else if (typeof value === 'number') {
       if (Number.isFinite(value)) rawInputs[key] = Math.min(1e12, Math.max(0, value));
@@ -1339,13 +1346,7 @@ export function ConfigTab() {
                         nextBoss,
                         cfg.enemyLevel,
                       );
-                      const skill = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
-                      const nextRawInputs = { ...raw };
-                      if (!skill?.isUber) {
-                        // Imported builds can retain either marker after the preset is removed.
-                        delete nextRawInputs.enemyIsBoss;
-                        delete nextRawInputs.__enemyIsUber;
-                      }
+                      const nextRawInputs = clearEnemyHitPresetOnEnemyTypeChange(build.game, cfg.rawInputs);
                       updateConfig({
                         enemyIsBoss: nextBoss,
                         ...preset,

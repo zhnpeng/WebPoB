@@ -7,6 +7,7 @@ import {
   isSolverCeilingReached,
   SURVIVE_LAB_RAW_INPUT_KEYS,
   getBossPresetGroupsForGame,
+  resolveBossSkillPresetFromUpstreamName,
   resolvePresetDamageForRollMode,
   stripPoe2ClientKeyMarkup,
   type BossSkillPreset,
@@ -129,9 +130,10 @@ const pressed = 'aria-pressed:border-[var(--hair)] aria-pressed:bg-[var(--fade)]
 const segment = `rounded-sm border border-transparent px-2 py-1 text-zinc-200 hover:bg-[var(--high)]/65 disabled:opacity-40 focus-visible:outline-[var(--f-over)] ${pressed}`;
 const toolbar = 'flex flex-wrap items-center gap-2 border border-[var(--line)] bg-[var(--field)] rounded-md p-2.5';
 
-function Restrictions({ locale, flags }: { locale: Locale; flags: Pick<BossSkillPreset, 'cannotBeEvaded' | 'cannotBeBlocked' | 'cannotBeSuppressed'> }) {
+function Restrictions({ locale, flags }: { locale: Locale; flags: Pick<BossSkillPreset, 'cannotBeEvaded' | 'cannotBeDodged' | 'cannotBeBlocked' | 'cannotBeSuppressed'> }) {
   return <>
     {flags.cannotBeEvaded && <span className={`${chip} text-rose-300`}>{uiText(locale, '无法闪避', 'Cannot Evade', '無法閃避')}</span>}
+    {flags.cannotBeDodged && <span className={`${chip} text-rose-300`}>{uiText(locale, '无法躲避', 'Cannot Dodge', '無法躲避')}</span>}
     {flags.cannotBeBlocked && <span className={`${chip} text-rose-300`}>{uiText(locale, '无法格挡', 'Unblockable', '無法格擋')}</span>}
     {flags.cannotBeSuppressed && <span className={`${chip} text-rose-300`}>{uiText(locale, '无法压制', 'Unsuppressable', '無法壓抑')}</span>}
   </>;
@@ -447,6 +449,8 @@ export function editCustomHitInputs(raw: RawInputs, key: string, value: string, 
     delete rawInputs.enemyHitRollMode;
   }
   delete rawInputs.bossSkillPreset;
+  delete rawInputs.presetBossSkills;
+  delete rawInputs.enemyDamageRollRange;
   if (!value) delete rawInputs[key];
   else if (key === 'enemyDamageType') rawInputs[key] = value;
   else {
@@ -458,9 +462,14 @@ export function editCustomHitInputs(raw: RawInputs, key: string, value: string, 
 
 export function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelProps) {
   const raw = build.config.rawInputs ?? {};
-  const preset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
   const hasNumbers = ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
     key !== 'bossSkillPreset' && key !== 'enemyDamageType' && raw[key] != null && raw[key] !== '');
+  const imported = build.game === 'poe1' && typeof raw.presetBossSkills === 'string' && raw.presetBossSkills !== 'None'
+    ? raw.presetBossSkills : undefined;
+  const preset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''))
+    ?? (!raw.bossSkillPreset && !hasNumbers
+      ? resolveBossSkillPresetFromUpstreamName(imported, String(raw.enemyIsBoss ?? build.config.enemyIsBoss))
+      : undefined);
   const custom = !preset && (hasNumbers || (!pending && !!defence.mitigationBreakdown?.isCustomHit));
   const [expanded, setExpanded] = useState(custom);
   const summary = defence.mitigationBreakdown;
@@ -552,7 +561,7 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
         <button type="button" className={toggle} aria-expanded={showCards} onClick={() => setBrowse(!showCards)}>
           {uiText(locale, '浏览首领技能卡', 'Browse Boss Cards', '瀏覽首領技能卡')}
         </button>
-        {(custom || preset || raw.enemyDamageType != null || SURVIVE_LAB_RAW_INPUT_KEYS.some(key => raw[key] != null)) && (
+        {(custom || preset || imported || raw.enemyDamageType != null || SURVIVE_LAB_RAW_INPUT_KEYS.some(key => raw[key] != null)) && (
           <button type="button" className={`${control} hover:border-[var(--f-over)]`} data-testid="calcs-hit-reset-btn" onClick={() => choosePreset('default')}>
             {uiText(locale, '重置', 'Reset', '重設')}
           </button>

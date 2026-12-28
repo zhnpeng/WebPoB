@@ -84,24 +84,64 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
     });
   });
 
-  it.each(['deleted', 'imported', 'normal', 'uber'])('changes Enemy Type with preset state %s', mode => {
-    const normal = game === 'poe1' ? 'shaper_slam' : 'poe2_pinnacle_slam';
-    const uber = game === 'poe1' ? 'uber_shaper_slam' : 'poe2_uber_xesht_hand_slam';
-    const retained = {
-      unrelated: true,
-      ...(mode === 'normal' ? { bossSkillPreset: normal } : {}),
-      ...(mode === 'uber' ? { bossSkillPreset: uber } : {}),
-    };
-    const raw = { ...retained, enemyIsBoss: 'Uber', ...(mode === 'imported' ? {} : { __enemyIsUber: true }) };
-    state.build.config = { ...state.build.config, enemyIsBoss: 'Pinnacle', rawInputs: raw };
+  function changeEnemyType(tier: BuildConfig['enemyIsBoss']) {
     function Probe() {
-      expect(changeSelect(ConfigTab(), 'config-enemy-type', 'Guardian')).toBe(true);
+      expect(changeSelect(ConfigTab(), 'config-enemy-type', tier)).toBe(true);
       return null;
     }
     renderToStaticMarkup(createElement(Probe));
-    expect(state.build.config.enemyIsBoss).toBe('Guardian');
-    expect(state.build.config.rawInputs).toEqual(mode === 'uber' ? raw : retained);
+    expect(state.build.config.enemyIsBoss).toBe(tier);
+  }
+
+  it.each([
+    [game === 'poe1' ? 'shaper_ball' : 'poe2_pinnacle_slam', 'None'],
+    [game === 'poe1' ? 'uber_shaper_slam' : 'poe2_uber_xesht_hand_slam', 'Guardian'],
+  ] as const)('clears %s and keeps Enemy Type %s after reset', (id, tier) => {
+    const patch = buildEnemyHitConfigPatchFromPreset(
+      { unrelated: true, enemyIsBoss: 'Pinnacle' }, findBossSkillPreset(game, id)!,
+      { enemyIsBoss: 'Pinnacle', enemyLevel: 83 },
+    );
+    expect(patch.rawInputs).toMatchObject({ bossSkillPreset: id, _prePresetEnemyIsBoss: 'Pinnacle' });
+    if (id === 'shaper_ball') expect(patch.rawInputs).toMatchObject({ enemyColdPen: 25, enemyColdDamage: 8686 });
+    state.build.config = { ...state.build.config, ...patch };
+    changeEnemyType(tier);
+    expect(state.build.config.rawInputs).toEqual({ unrelated: true });
+    expect(hitSection()).toContain('value="default" selected');
+    state.updateConfig(buildEnemyHitConfigPatchFromPreset(state.build.config.rawInputs, null, state.build.config));
+    expect(state.build.config.enemyIsBoss).toBe(tier);
+    expect(state.build.config.rawInputs).toEqual({ unrelated: true });
+  });
+
+  it.each(['deleted', 'imported', 'custom', 'manual'])('clears saved tiers and preserves %s hit inputs', mode => {
+    const retained = {
+      unrelated: true,
+      ...(mode === 'custom' ? { bossSkillPreset: 'custom' } : {}),
+      ...(mode === 'custom' || mode === 'manual' ? { enemyFireDamage: 123, enemyFirePen: 15 } : {}),
+    };
+    const raw = {
+      ...retained, enemyIsBoss: 'Uber', ...(mode === 'imported' ? {} : { __enemyIsUber: true }),
+      _prePresetEnemyLevel: 83, _prePresetEnemyIsBoss: 'Pinnacle', _prePresetRawEnemyIsBoss: 'Uber',
+    };
+    state.build.config = { ...state.build.config, enemyIsBoss: 'Pinnacle', rawInputs: raw };
+    changeEnemyType('Guardian');
+    expect(state.build.config.rawInputs).toEqual(retained);
     expect(raw.enemyIsBoss).toBe('Uber');
+  });
+
+  it('recognizes Desktop boss skills only in PoE 1 and treats explicit overrides as custom in Calcs', () => {
+    const raw = { presetBossSkills: 'Shaper Ball', enemyIsBoss: 'Uber', enemyDamageRollRange: 1 };
+    state.build.config.rawInputs = raw;
+    const renderSimulator = () => renderToStaticMarkup(createElement(HitSimulator, { ...state, defence: state.calc.defence }));
+    const selected = game === 'poe1' ? 'uber_shaper_ball' : 'default';
+    expect(hitSection()).toContain(`value="${selected}" selected`);
+    expect(hitSection().includes('config-enemy-hit-reset')).toBe(game === 'poe1');
+    expect(renderSimulator()).toContain(`value="${selected}" selected`);
+    expect(renderSimulator().includes('calcs-hit-reset-btn')).toBe(game === 'poe1');
+    state.build.config.rawInputs = { ...raw, enemyColdPen: 0 };
+    expect(renderSimulator()).toContain('value="custom" selected');
+    state.build.config.rawInputs = { presetBossSkills: 'None' };
+    expect(hitSection()).not.toContain('config-enemy-hit-reset');
+    expect(renderSimulator()).not.toContain('calcs-hit-reset-btn');
   });
 
   it.each([true, false])('switches Hit Category with preset penetration present = %s', hasPen => {

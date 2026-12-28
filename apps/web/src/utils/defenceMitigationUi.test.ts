@@ -82,6 +82,11 @@ describe('custom hit edits', () => {
     expect(editCustomHitInputs({ enemyHitRollMode: 'Max' }, 'enemyColdDamage', '1000'))
       .toEqual({ enemyHitRollMode: 'Max', enemyColdDamage: 1000 });
   });
+
+  it('drops the imported Desktop skill and roll range on a manual hit edit', () => {
+    const raw = { presetBossSkills: 'Shaper Ball', enemyDamageRollRange: 1, enemyColdDamage: 123 };
+    expect(editCustomHitInputs(raw, 'enemyColdPen', '15')).toEqual({ enemyColdDamage: 123, enemyColdPen: 15 });
+  });
 });
 
 describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
@@ -528,6 +533,15 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(flow).toContain('border-rose-500');
     expect(flow).toContain('width:12.5%');
     expect(flow).toContain('width:2%');
+  });
+
+  it.each(locales)('shows the dodge restriction only for undodgeable hits in %s', locale => {
+    const summary = simulation();
+    const label = { en: 'Cannot Dodge', 'zh-CN': '无法躲避', 'zh-TW': '無法躲避' }[locale];
+    summary.avoidanceSummary = { evadePct: 0, dodgePct: 0, blockPct: 0, suppressPct: 0, cannotBeDodged: true };
+    expect(render(locale, summary)).toContain(label);
+    summary.avoidanceSummary.cannotBeDodged = false;
+    expect(render(locale, summary)).not.toContain(label);
   });
 
   it.each(locales)('shows boss cards, avoidance, stress controls and a lethal volley in %s', locale => {
