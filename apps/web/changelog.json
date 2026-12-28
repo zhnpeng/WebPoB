@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.90",
+    "date": "2026-12-29",
+    "notes": {
+      "zh-CN": [
+        "补齐 PoE 2 1.0 装备赋予与触发类主动技能的数据、官方图标与等级需求，并修复 Maxroll 构筑导入时的技能槽空白及主技能识别偏移问题：新增「穿刺之刃」「鲜血新星」「剧毒芽孢」「血肉块」「月华碎影」「埋藏之刃」「飞掠石」「暗光潜行者」与「冰霜碎片」等装备触发主动技能的完整三语名称、描述、分等级需求等级（Lv.1–40）、数值成长、「信念的棱镜」珠宝技能词条映射及高清技能图标；导入含装备触发技能的 Maxroll 多方案构筑时，现可完整还原主动技能与全部辅助宝石连法（不再出现空白主动技能槽或误退回首颗辅助宝石名称），支持按构筑方案标题智能优先匹配同名核心输出技能（如多组满连并列时准确选中「剔骨」），并在技能详情面板准确展示各等级真实需求等级与攻击伤害倍率。",
+        "优化 PoE 2 1.0 已移除旧版「流血 I–IV」辅助宝石的选石器展示与游戏内 .build 规划导出兼容：在宝石镶嵌选石器（快捷添加与经典添加／替换列表）中隐藏 1.0 已移除的旧版「流血 I–IV」辅助宝石，避免新构筑误选失效宝石；检视历史构筑中已插槽的旧版宝石时保留完整属性计算兼容并展示移除说明；导出或复制游戏内 .build 构筑规划时自动跳过已移除及仅限装备内部触发的技能条目，并在规划器面板给出清晰的导出跳过提示，防止游戏客户端导入报错，同时完整保留历史 .build 文件的导入兼容。"
+      ],
+      "zh-TW": [
+        "補齊 PoE 2 1.0 裝備賦予與觸發類主動技能的資料、官方圖示與等級需求，並修正 Maxroll 流派匯入時的技能欄空白及主技能辨識偏移問題：新增「穿刺利刃」「鮮血新星」「劇毒膿包」「血肉塊」「映月光束」「埋藏之刃」「飛掠之石」「黯光懼靈」與「寒冰碎片」等裝備觸發主動技能的完整三語名稱、描述、分等級需求等級（Lv.1–40）、數值成長、「信仰棱鏡」珠寶技能詞綴映射及高解析度技能圖示；匯入含裝備觸發技能的 Maxroll 多方案流派時，現可完整還原主動技能與全部輔助寶石串法（不再出現空白主動技能欄或誤退回首顆輔助寶石名稱），支援依流派方案標題智慧優先比對同名核心輸出技能（如多組滿連並列時準確選中「剔骨」），並於技能詳情面板準確顯示各等級真實需求等級與攻擊傷害倍率。",
+        "最佳化 PoE 2 1.0 已移除舊版「流血 I–IV」輔助寶石的選石器顯示與遊戲內 .build 規劃匯出相容性：於寶石鑲嵌選石器（快速新增與經典新增／替換清單）中隱藏 1.0 已移除的舊版「流血 I–IV」輔助寶石，避免新流派誤選失效寶石；檢視歷史流派中已插槽的舊版寶石時保留完整屬性計算相容並顯示移除說明；匯出或複製遊戲內 .build 流派規劃時自動略過已移除及僅限裝備內部觸發的技能項目，並於規劃器面板給出清楚的匯出略過提示，防止遊戲客戶端匯入報錯，同時完整保留歷史 .build 檔案的匯入相容。"
+      ],
+      "en": [
+        "Added missing PoE 2 1.0 item-granted and triggered active skills with official icons and per-level requirements, and fixed blank skill slots and main-skill selection drift on Maxroll build imports: added full trilingual names, descriptions, Lv.1–40 per-level requirements and scaling, Prism of Belief jewel skill mappings, and high-resolution skill icons for Impaling Blade, Blood Nova, Toxic Pustules, Flesh Chunks, Moonbeams, Buried Blade, Skittering Stone, Lightless Stalker, and Ice Fragments; importing multi-variant Maxroll builds with item-triggered skills now preserves the active skill and all linked support gems instead of leaving an empty active slot or falling back to the first support gem's label, prioritizes active skills mentioned in the variant title when breaking full-link ties (accurately selecting Eviscerate), and displays accurate per-level requirement levels and attack damage multipliers in skill details.",
+        "Improved handling of removed legacy PoE 2 1.0 Bleed I–IV support gems across gem pickers and in-game .build planner exports: hid removed Bleed I–IV support gems from both Quick Add and Classic add/replace gem pickers so new builds cannot accidentally socket obsolete supports, while preserving full historical build compatibility, stat calculations, and a clear removal notice when inspecting already-socketed legacy gems; exporting or copying in-game .build planner files now automatically omits removed and internal item-only skills and surfaces a clear export notice in the planner panel so the game client imports cleanly, while retaining full backward compatibility when importing older .build files."
+      ]
+    }
+  },
+  {
     "version": "0.9.89",
     "date": "2026-12-28",
     "notes": {
