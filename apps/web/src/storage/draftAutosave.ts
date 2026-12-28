@@ -609,7 +609,12 @@ function writeTabDraftStaleSentinel(storage: Storage, savedAt: number): void {
 export function writeTabDraft(
   build: BuildData,
   locale: Locale,
-  opts?: { storageFallback?: boolean; preSerializedBuildJson?: string; savedAt?: number },
+  opts?: {
+    storageFallback?: boolean;
+    preSerializedBuildJson?: string;
+    savedAt?: number;
+    nonDestructiveOnError?: boolean;
+  },
 ): boolean {
   const storage = getSafeSessionStorage();
   if (!storage) return false;
@@ -630,7 +635,9 @@ export function writeTabDraft(
     storage.setItem(TAB_DRAFT_STORAGE_KEY, JSON.stringify(payload));
     return true;
   } catch {
-    writeTabDraftStaleSentinel(storage, savedAt);
+    if (!opts?.nonDestructiveOnError) {
+      writeTabDraftStaleSentinel(storage, savedAt);
+    }
     return false;
   }
 }

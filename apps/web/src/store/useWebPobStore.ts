@@ -672,7 +672,7 @@ function loadInitialBuild(): InitialBuildLoadResult {
         // ignore storage errors
       }
     }
-    if (migrated.upgraded || ws3Migrated.changed || presetReconciled) {
+    if (migrated.upgraded || ws3Migrated.changed) {
       const persisted = persistToBrowserStorage(hydratedBuild, locale);
       const effectiveSavedAt = opts.savedAt ?? (persisted.lsOk || persisted.tabOk ? persisted.savedAt : null);
       return {
@@ -688,6 +688,7 @@ function loadInitialBuild(): InitialBuildLoadResult {
         storageWasFallbackOrStale: Boolean(
           lsStaleAt !== null ||
             tabStaleAt !== null ||
+            opts.storageFallback ||
             persisted.status === 'fallback-idb' ||
             persisted.status === 'error' ||
             lsRead.status === 'error',
@@ -695,6 +696,20 @@ function loadInitialBuild(): InitialBuildLoadResult {
       };
     }
     if (!opts.fromTabDraft) {
+      if (presetReconciled) {
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              build: hydratedBuild,
+              locale: storedLocale,
+              ...(opts.savedAt !== null && opts.savedAt !== undefined ? { savedAt: opts.savedAt } : {}),
+            }),
+          );
+        } catch {
+          // Non-destructive normalization: keep existing localStorage record untouched on quota/access error
+        }
+      }
       const tabOk = writeTabDraft(hydratedBuild, locale, {
         ...(opts.savedAt !== null && opts.savedAt !== undefined ? { savedAt: opts.savedAt } : {}),
         ...(opts.storageFallback ? { storageFallback: true } : {}),
@@ -717,6 +732,13 @@ function loadInitialBuild(): InitialBuildLoadResult {
             lsRead.status === 'error',
         ),
       };
+    }
+    if (presetReconciled) {
+      writeTabDraft(hydratedBuild, storedLocale, {
+        savedAt: tabDraft?.savedAt ?? opts.savedAt ?? 0,
+        ...(tabDraft?.storageFallback ? { storageFallback: true } : {}),
+        nonDestructiveOnError: true,
+      });
     }
     const status: AutosaveStatus =
       opts.storageFallback || lsRead.status === 'error' ? 'fallback-idb' : 'saved';

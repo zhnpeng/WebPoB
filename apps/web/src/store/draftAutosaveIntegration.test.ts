@@ -2436,4 +2436,208 @@ describe('draftAutosave store integration (Issue #41)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('reconciles a legacy boss-preset tab draft in place without overwriting a newer different-ID shared draft in localStorage (R9-P1-1A)', async () => {
+    const fakeIdb = createFakeIndexedDB();
+    vi.stubGlobal('indexedDB', fakeIdb);
+
+    const buildA = {
+      ...createEmptyBuild('poe1'),
+      id: 'buildA',
+      name: 'Older A',
+      level: 100,
+    };
+    buildA.config = {
+      ...buildA.config,
+      enemyLevel: 85,
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: {
+        bossSkillPreset: 'uber_maven_memory_game',
+        enemyIsBoss: 'Uber',
+        __enemyIsUber: true,
+        enemyDamageType: 'Spell',
+        enemyFireDamage: 34000,
+        enemyColdDamage: 34000,
+        enemyLightningDamage: 34000,
+        enemyFirePen: 15,
+        enemyColdPen: 15,
+        enemyLightningPen: 15,
+      },
+    };
+    const buildB = {
+      ...createEmptyBuild('poe1'),
+      id: 'buildB',
+      name: 'Newer B',
+      level: 97,
+      notes: 'Newer edits',
+    };
+
+    const { TAB_DRAFT_STORAGE_KEY } = await import('../storage/draftAutosave');
+    tabSessionStorage.setItem(
+      TAB_DRAFT_STORAGE_KEY,
+      JSON.stringify({ build: buildA, locale: 'en', savedAt: 1_000, storageFallback: false }),
+    );
+    sharedLocalStorage.setItem(
+      'webpob_state_v1',
+      JSON.stringify({ build: buildB, locale: 'en', savedAt: 3_000 }),
+    );
+
+    const { useWebPobStore: storeTab1 } = await loadStore();
+    expect(storeTab1.getState().build.id).toBe('buildA');
+    expect(storeTab1.getState().build.name).toBe('Older A');
+    expect(storeTab1.getState().build.config.rawInputs).not.toHaveProperty('enemyFirePen');
+    expect(storeTab1.getState().build.config.rawInputs).not.toHaveProperty('enemyColdPen');
+    expect(storeTab1.getState().build.config.rawInputs).not.toHaveProperty('enemyLightningPen');
+
+    // Before any user interaction, shared localStorage MUST retain Newer B at savedAt = 3000
+    const sharedAfter = JSON.parse(sharedLocalStorage.getItem('webpob_state_v1')!);
+    expect(sharedAfter.savedAt).toBe(3_000);
+    expect(sharedAfter.build.id).toBe('buildB');
+    expect(sharedAfter.build.name).toBe('Newer B');
+    expect(sharedAfter.build.level).toBe(97);
+    expect(sharedAfter.build.notes).toBe('Newer edits');
+
+    // Session tab draft keeps its original savedAt = 1000 with reconciled rawInputs
+    const tabAfter = JSON.parse(tabSessionStorage.getItem(TAB_DRAFT_STORAGE_KEY)!);
+    expect(tabAfter.savedAt).toBe(1_000);
+    expect(tabAfter.storageFallback).toBeUndefined();
+    expect(tabAfter.build.id).toBe('buildA');
+    expect(tabAfter.build.config.rawInputs).not.toHaveProperty('enemyFirePen');
+
+    // A fresh session without Tab 1's sessionStorage opens Newer B
+    tabSessionStorage.clear();
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', fakeIdb);
+    const { useWebPobStore: storeFreshSession } = await loadStore();
+    expect(storeFreshSession.getState().build.id).toBe('buildB');
+    expect(storeFreshSession.getState().build.name).toBe('Newer B');
+    expect(storeFreshSession.getState().build.level).toBe(97);
+    expect(storeFreshSession.getState().build.notes).toBe('Newer edits');
+  });
+
+  it('preserves empty localStorage, storageFallback, and IndexedDB recovery prompt when reconciling a fallback tab draft (R9-P1-1B absent storage)', async () => {
+    const fakeIdb = createFakeIndexedDB();
+    vi.stubGlobal('indexedDB', fakeIdb);
+
+    const buildA = {
+      ...createEmptyBuild('poe1'),
+      id: 'same-build-r9',
+      name: 'Older A',
+      level: 100,
+    };
+    buildA.config = {
+      ...buildA.config,
+      enemyLevel: 85,
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: {
+        bossSkillPreset: 'uber_maven_memory_game',
+        enemyIsBoss: 'Uber',
+        __enemyIsUber: true,
+        enemyDamageType: 'Spell',
+        enemyFireDamage: 34000,
+        enemyColdDamage: 34000,
+        enemyLightningDamage: 34000,
+        enemyFirePen: 15,
+        enemyColdPen: 15,
+        enemyLightningPen: 15,
+      },
+    };
+    const buildB = {
+      ...structuredClone(buildA),
+      name: 'Newer B',
+      level: 97,
+      notes: 'Newer edits',
+    };
+
+    const { saveDraftSnapshot, TAB_DRAFT_STORAGE_KEY } = await import('../storage/draftAutosave');
+    const savedV2 = await saveDraftSnapshot(buildB, 'autosave', { locale: 'en', now: 3_000 });
+    expect(savedV2?.durable).toBe(true);
+
+    sharedLocalStorage.removeItem('webpob_state_v1');
+    tabSessionStorage.setItem(
+      TAB_DRAFT_STORAGE_KEY,
+      JSON.stringify({ build: buildA, locale: 'en', savedAt: 1_000, storageFallback: true }),
+    );
+
+    const { useWebPobStore: store, checkRecoverableIdbDraft } = await loadStore();
+    expect(store.getState().build.name).toBe('Older A');
+    expect(store.getState().build.config.rawInputs).not.toHaveProperty('enemyFirePen');
+    expect(sharedLocalStorage.getItem('webpob_state_v1')).toBeNull();
+
+    const tabAfter = JSON.parse(tabSessionStorage.getItem(TAB_DRAFT_STORAGE_KEY)!);
+    expect(tabAfter.savedAt).toBe(1_000);
+    expect(tabAfter.storageFallback).toBe(true);
+    expect(tabAfter.build.config.rawInputs).not.toHaveProperty('enemyFirePen');
+
+    await checkRecoverableIdbDraft();
+    expect(store.getState().recoverableDraft?.build.name).toBe('Newer B');
+    expect(store.getState().recoverableDraft?.build.level).toBe(97);
+    expect(store.getState().recoverableDraft?.build.config.rawInputs).not.toHaveProperty('enemyFirePen');
+  });
+
+  it('preserves localStorage __stale sentinel and IndexedDB recovery prompt across two startups when reconciling a fallback tab draft (R9-P1-1B stale marker)', async () => {
+    const fakeIdb = createFakeIndexedDB();
+    vi.stubGlobal('indexedDB', fakeIdb);
+
+    const buildA = {
+      ...createEmptyBuild('poe1'),
+      id: 'same-build-r9-stale',
+      name: 'Older A',
+      level: 100,
+    };
+    buildA.config = {
+      ...buildA.config,
+      enemyLevel: 85,
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: {
+        bossSkillPreset: 'uber_maven_memory_game',
+        enemyIsBoss: 'Uber',
+        __enemyIsUber: true,
+        enemyDamageType: 'Spell',
+        enemyFireDamage: 34000,
+        enemyColdDamage: 34000,
+        enemyLightningDamage: 34000,
+        enemyFirePen: 15,
+        enemyColdPen: 15,
+        enemyLightningPen: 15,
+      },
+    };
+    const buildB = {
+      ...structuredClone(buildA),
+      name: 'Newer B',
+      level: 97,
+      notes: 'Newer edits',
+    };
+
+    const { saveDraftSnapshot, TAB_DRAFT_STORAGE_KEY } = await import('../storage/draftAutosave');
+    const savedV2 = await saveDraftSnapshot(buildB, 'autosave', { locale: 'en', now: 3_000 });
+    expect(savedV2?.durable).toBe(true);
+
+    sharedLocalStorage.setItem('webpob_state_v1', JSON.stringify({ __stale: true, savedAt: 3_000 }));
+    tabSessionStorage.setItem(
+      TAB_DRAFT_STORAGE_KEY,
+      JSON.stringify({ build: buildA, locale: 'en', savedAt: 1_000, storageFallback: true }),
+    );
+
+    // First startup
+    const { useWebPobStore: storeVisit1, checkRecoverableIdbDraft: checkVisit1 } = await loadStore();
+    expect(storeVisit1.getState().build.name).toBe('Older A');
+    expect(storeVisit1.getState().build.config.rawInputs).not.toHaveProperty('enemyFirePen');
+    expect(JSON.parse(sharedLocalStorage.getItem('webpob_state_v1')!)).toEqual({ __stale: true, savedAt: 3_000 });
+    await checkVisit1();
+    expect(storeVisit1.getState().recoverableDraft?.build.name).toBe('Newer B');
+
+    // Navigate away and back in the same tab without accepting or dismissing the recovery prompt
+    vi.resetModules();
+    vi.stubGlobal('indexedDB', fakeIdb);
+    const { useWebPobStore: storeVisit2, checkRecoverableIdbDraft: checkVisit2 } = await loadStore();
+    expect(JSON.parse(sharedLocalStorage.getItem('webpob_state_v1')!)).toEqual({ __stale: true, savedAt: 3_000 });
+    expect(JSON.parse(tabSessionStorage.getItem(TAB_DRAFT_STORAGE_KEY)!)).toMatchObject({
+      savedAt: 1_000,
+      storageFallback: true,
+    });
+    await checkVisit2();
+    expect(storeVisit2.getState().recoverableDraft?.build.name).toBe('Newer B');
+    expect(storeVisit2.getState().recoverableDraft?.build.level).toBe(97);
+  });
 });
