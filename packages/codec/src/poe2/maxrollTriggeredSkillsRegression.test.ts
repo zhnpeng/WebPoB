@@ -53,11 +53,14 @@ const triggeredSkills = [
 ] as const;
 
 type SkillGroups = NonNullable<NonNullable<MaxrollPoe2Profile['skills']>['steps']>[number]['skills'];
+type PlannerNames = { plannerName?: string; profileName?: string; stepName?: string };
 
-function parseSkills(skills: SkillGroups, name?: string, profileName?: string) {
+function parseSkills(skills: SkillGroups, { plannerName, profileName, stepName }: PlannerNames = {}) {
   return parseMaxrollPoe2Planner({
-    name,
-    data: { profiles: [{ name: profileName, class: 'StrDexFour', ascendancy: 'Duelist2', skills: { steps: [{ skills }] } }] },
+    name: plannerName,
+    data: { profiles: [{
+      name: profileName, class: 'StrDexFour', ascendancy: 'Duelist2', skills: { steps: [{ name: stepName, skills }] },
+    }] },
   });
 }
 
@@ -73,7 +76,7 @@ const sixLinkGroups = [sandblastPath, slicingWindsPath, evisceratePath].map(id =
 ] }));
 
 it('imports the five-link Impaling Blade from e8bz1g07 variant 16 as a secondary skill', () => {
-  const build = parseSkills([...sixLinkGroups, impalingBladeGroup], 'cArn Master at Arms Eviscerate');
+  const build = parseSkills([...sixLinkGroups, impalingBladeGroup], { plannerName: 'cArn Master at Arms Eviscerate' });
 
   expect(build.skills.map(group => [group.label, group.gems.length])).toEqual([
     ['Sandblast', 6], ['Slicing Winds', 6], ['Eviscerate', 6], ['Impaling Blade', 5],
@@ -98,17 +101,31 @@ it('imports the five-link Impaling Blade from e8bz1g07 variant 16 as a secondary
 });
 
 it.each([
-  ['Master at Arms (EVISCERATE)', undefined, 'Eviscerate'],
-  ['Master at Arms EviscerateX', undefined, 'Sandblast'],
-  ['Master at Arms', '（凌迟之风{16}）', 'Slicing Winds'],
-  ['Master at Arms', '（風切居合）', 'Slicing Winds'],
-] as const)('uses whole gem names in the planner and profile titles (%s, %s)', (name, profileName, mainSkill) => {
-  const build = parseSkills(sixLinkGroups, name, profileName);
+  [{ plannerName: 'Master at Arms (EVISCERATE)' }, 'Eviscerate'],
+  [{ plannerName: 'Master at Arms EviscerateX' }, 'Sandblast'],
+  [{ plannerName: 'Master at Arms', profileName: '（凌迟之风{16}）' }, 'Slicing Winds'],
+  [{ plannerName: 'Master at Arms', profileName: '（風切居合）' }, 'Slicing Winds'],
+  [{ plannerName: 'Master at Arms', profileName: '剔骨' }, 'Eviscerate'],
+  [{ plannerName: 'Master at Arms', profileName: '终局双持剔骨BD' }, 'Eviscerate'],
+  [{ plannerName: 'Master at Arms', profileName: 'Endgame', stepName: 'Eviscerate' }, 'Eviscerate'],
+  [{ plannerName: 'Master at Arms', profileName: 'Endgame', stepName: '終局剔骨{6}' }, 'Eviscerate'],
+  [{ plannerName: 'Master at Arms Sandblast', profileName: 'Eviscerate' }, 'Eviscerate'],
+  [{ plannerName: 'Master at Arms Eviscerate', profileName: 'Sandblast', stepName: 'Slicing Winds' }, 'Slicing Winds'],
+] as const)('selects the main skill using the planner, profile, and skill step titles (%j)', (names, mainSkill) => {
+  const build = parseSkills(sixLinkGroups, names);
   expect(build.skills.find(group => group.id === build.mainSkillGroupId)?.label).toBe(mainSkill);
 });
 
-it('prioritizes a damage skill over a linked item trigger named in the title', () => {
-  const build = parseSkills([impalingBladeGroup, { gems: [{ id: evisceratePath }] }], 'Master at Arms Impaling Blade');
+it('prefers the longer localized skill name when both match the same title', () => {
+  const build = parseSkills([
+    { gems: [{ id: gemPath('SkillGemVolcano') }] },
+    { gems: [{ id: gemPath('SkillGemVolcanicFissure') }] },
+  ], { profileName: '终局火山裂缝' });
+  expect(build.skills.find(group => group.id === build.mainSkillGroupId)?.label).toBe('Volcanic Fissure');
+});
+
+it('prioritizes a damage skill over a linked item trigger named in the skill step title', () => {
+  const build = parseSkills([impalingBladeGroup, { gems: [{ id: evisceratePath }] }], { stepName: 'Impaling Blade' });
   expect(build.mainSkillGroupId).toBe(build.skills[1]?.id);
 });
 

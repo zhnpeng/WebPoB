@@ -870,9 +870,27 @@ function skillWeaponSets(value: unknown): WeaponSetId[] {
   return all;
 }
 
+function matchSkillNameInTitle(def: GemDefinition | undefined, title: string | undefined): number {
+  if (!def || !title) return 0;
+  let matchedLength = 0;
+  for (const name of [def.name.en, def.name.zh, def.name.zhTw]) {
+    const trimmed = name?.trim();
+    if (!trimmed || trimmed.length < (/\p{Script=Han}/u.test(trimmed) ? 2 : 3)) continue;
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const leading = /^\p{Script=Han}/u.test(trimmed) ? '' : '(?<![\\p{L}\\p{M}\\p{N}_])';
+    const trailing = /\p{Script=Han}$/u.test(trimmed) ? '' : '(?![\\p{L}\\p{M}\\p{N}_])';
+    if (new RegExp(leading + escaped + trailing, 'iu').test(title)) {
+      matchedLength = Math.max(matchedLength, trimmed.length);
+    }
+  }
+  return matchedLength;
+}
+
 function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills']>['steps']>[number],
   prefix: string, lookup: Map<string, GemDefinition>,
-  ascendancyGrants: AscendancyGrantedSkill[], titleHint?: string): { skills: SkillGroup[]; mainSkillGroupId: string } {
+  ascendancyGrants: AscendancyGrantedSkill[],
+  titleHints?: { stepTitle?: string; profileTitle?: string; plannerTitle?: string },
+): { skills: SkillGroup[]; mainSkillGroupId: string } {
   const skills: SkillGroup[] = [];
   const definitionFor = (gem: GemInstance) => lookup.get(gem.gemId.toLowerCase()) ?? getGemById('poe2', gem.gemId);
   for (const [index, raw] of (step.skills ?? []).entries()) {
@@ -975,21 +993,17 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
       || /Aura|Herald|Banner|Warcry|Parry|Companion/i.test([def.name.en, def.gemType, ...def.tags].join(' '));
     return utility ? 1 : 10 + enabledGems.filter(gem => gem?.category === 'support').length;
   };
-  const matchesTitle = (def: GemDefinition | undefined): boolean => {
-    if (!titleHint || !def) return false;
-    return [def.name.en, def.name.zh, def.name.zhTw].some(name => {
-      const trimmed = name?.trim();
-      if (!trimmed || trimmed.length < 3) return false;
-      const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])${escaped}(?![\\p{L}\\p{M}\\p{N}_])`, 'iu').test(titleHint);
-    });
-  };
   const ranked = skills.map(group => {
     const enabledGems = group.gems.filter(gem => gem.enabled).map(definitionFor);
     const primary = enabledGems.find(gem => gem?.category === 'active');
-    return { group, score: score(group, enabledGems, primary), matchesTitle: matchesTitle(primary) };
+    const stepMatch = matchSkillNameInTitle(primary, titleHints?.stepTitle);
+    const profileMatch = matchSkillNameInTitle(primary, titleHints?.profileTitle);
+    const plannerMatch = matchSkillNameInTitle(primary, titleHints?.plannerTitle);
+    const titleRank = (stepMatch > 0 ? 4 : 0) + (profileMatch > 0 ? 2 : 0) + (plannerMatch > 0 ? 1 : 0);
+    const matchedLength = stepMatch || profileMatch || plannerMatch;
+    return { group, score: score(group, enabledGems, primary), titleRank, matchedLength };
   });
-  const best = ranked.sort((a, b) => b.score - a.score || Number(b.matchesTitle) - Number(a.matchesTitle))[0]?.group;
+  const best = ranked.sort((a, b) => b.score - a.score || b.titleRank - a.titleRank || b.matchedLength - a.matchedLength)[0]?.group;
   return { skills, mainSkillGroupId: best?.id ?? '' };
 }
 
@@ -1067,7 +1081,6 @@ function convertMaxrollPlanner(
   for (const [index, entry] of profiles.entries()) {
     const profileTitle = cleanMaxrollLabel(entry.name);
     const title = profileTitle || `Profile ${index + 1}`;
-    const titleHint = [plannerTitle, profileTitle].join(' ').trim();
     const character = characterClass(entry, response?.class);
     const variants = entry.passives?.variants?.length ? entry.passives.variants : [{}];
     const equipment = entry.equipment?.variants?.length ? entry.equipment.variants : [{}];
@@ -1103,7 +1116,9 @@ function convertMaxrollPlanner(
     for (const step of steps) {
       const stepLabel = cleanMaxrollLabel(step.name);
       skillSets.push({ id: String(skillSets.length + 1), title: stepLabel ? `${title} — ${stepLabel}` : title,
-        ...convertSkills(step, `maxroll_skills_${skillSets.length}`, lookup, ascendancyGrants, titleHint) });
+        ...convertSkills(step, `maxroll_skills_${skillSets.length}`, lookup, ascendancyGrants, {
+          stepTitle: stepLabel, profileTitle, plannerTitle,
+        }) });
     }
   }
   const level = Math.max(1, Math.min(100, Math.round(Number(profile.level) || 1)));
