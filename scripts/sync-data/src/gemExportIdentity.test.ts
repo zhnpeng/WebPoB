@@ -106,108 +106,152 @@ describe('Lua export skill identity', () => {
     expect(mergeExportedLuaGems(existing, raw, 'poe1')).toHaveLength(3);
   });
 
-  it('refreshes evaluated Blood Nova parts from Lua while dropping removed upstream stats and preserving metadata/overrides', () => {
+  it('authoritatively refreshes Lua-owned Blood Nova parts while leaving curated multi-part gems untouched', () => {
     const gid = 'Metadata/Items/Gems/SkillGemTriggeredBloodNovaFromLifeFlask';
     const nova = {
-      idx: 1, name: 'Nova', am: 312, bd: { Physical: [10, 20] as [number, number] },
-      sdata: { BaseMultiplier: 3.12, radius: 25, fromItem: true },
+      idx: 1, name: 'Nova', nameZh: '新星', attack: true, area: true,
+      am: 312, bd: { Physical: [10, 20] as [number, number] },
+      cmods: [{ n: 'PhysicalMin', t: 'BASE', v: 0.25 }],
+      sdata: { radius: 25, fromItem: true },
     };
     const bloodGround = {
-      idx: 2, name: 'Blood Ground', nameZhTw: '鮮血地面', hit: false,
+      idx: 2, name: 'Blood Ground', nameZhTw: '鮮血地面', attack: true, area: true, hit: false,
       sdata: {
         PhysicalDot: 10.08, cannotBeEvaded: true, cooldown: 4, duration: 8,
-        fromItem: true, radius: 16, showAverage: true, storedUses: 1, fakeHit: true,
+        fromItem: true, radius: 16, showAverage: true, storedUses: 1,
       },
-      ls: { 17: { sdata: { PhysicalDot: 7, duration: 8, fakeHit: true }, stZhTw: ['鮮血地面'] } },
+      ls: {
+        17: {
+          am: 110, de: 120, bd: { Physical: [1, 2] as [number, number] },
+          sdata: { PhysicalDot: 7, duration: 8 },
+          st: ['Keep stat'], stZh: ['保留词条'], stZhTw: ['保留詞條'],
+        },
+        18: { sdata: { PhysicalDot: 8 } },
+      },
       st: ['Old stat'],
       stZhTw: ['舊詞條'],
     };
-    const existing = [{
-      id: 'poe2_triggeredbloodnovafromlifeflask', en: 'Blood Nova', gid,
-      cat: 'active' as const, color: 'white' as const, tags: ['attack'],
-      parts: [nova, bloodGround],
-    }];
+    const curatedSnipe = {
+      id: 'poe2_snipe', en: 'Snipe', gid: 'Metadata/Items/Gems/SkillGemSnipe',
+      cat: 'active' as const, color: 'green' as const, tags: ['attack'],
+      parts: [{
+        idx: 1, name: 'Arrow', attack: true, projectile: true, am: 400,
+        cmods: [{ n: 'CanCreateHazards', t: 'FLAG', v: true }],
+        sdata: { BaseMultiplier: 4, minChannelTime: 0.3, extraBaseProjectiles: 3, fixedProjectileCount: true },
+        ls: { 17: { sdata: { consumeFreezeDamage: 330 } } },
+      }],
+    };
+    const existing = [
+      {
+        id: 'poe2_triggeredbloodnovafromlifeflask', en: 'Blood Nova', gid,
+        cat: 'active' as const, color: 'white' as const, tags: ['attack'],
+        parts: [nova, bloodGround],
+      },
+      curatedSnipe,
+    ];
 
-    // 1. Value update replaces Lua-evaluated stats while keeping display metadata & curated overrides.
+    // 1. Value update replaces Lua-owned parts while preserving display localization and skipping curated parts.
     const updated = {
       sdata: {
         PhysicalDot: 23, cannotBeEvaded: true, cooldown: 4, duration: 8,
         fromItem: true, radius: 16, showAverage: true, storedUses: 1,
       },
-      ls: { 17: { sdata: { PhysicalDot: 16, duration: 8 } } },
+      ls: {
+        17: { sdata: { PhysicalDot: 16, duration: 8 }, st: ['Keep stat'] },
+      },
       st: ['New stat'],
     };
-    const [mergedUpdated] = mergeExportedLuaGems(existing, {
+    const [mergedUpdated, mergedCurated] = mergeExportedLuaGems(existing, {
       [gid]: {
         en: 'Blood Nova', sup: 0, gemId: gid,
         statSets: [
-          { label: 'Blood Ground', ...updated },
-          { label: 'Nova', am: 314, bd: { Physical: [12, 24] as [number, number] }, sdata: { radius: 28, fromItem: true } },
+          {
+            label: 'Nova', baseFlags: { attack: true, area: true },
+            am: 314, bd: { Physical: [12, 24] }, cmods: [{ n: 'PhysicalMin', t: 'BASE', v: 0.3 }],
+            sdata: { radius: 28, fromItem: true },
+          },
+          { label: 'Blood Ground', baseFlags: { attack: true, area: true, hit: false }, ...updated },
         ],
+      },
+      [curatedSnipe.gid]: {
+        en: 'Snipe', sup: 0, gemId: curatedSnipe.gid,
+        statSets: [{
+          label: 'Arrow', am: 1, cmods: [{ n: 'ImpaleChance', t: 'BASE', v: 100 }],
+          sdata: { minChannelTime: true, extraBaseProjectiles: 0 },
+        }],
       },
     }, 'poe2');
     expect(mergedUpdated?.parts).toEqual([
-      { ...nova, am: 314, bd: { Physical: [12, 24] }, sdata: { BaseMultiplier: 3.12, radius: 28, fromItem: true } },
       {
-        ...bloodGround,
-        ...updated,
-        sdata: { fakeHit: true, ...updated.sdata },
-        ls: { 17: { stZhTw: ['鮮血地面'], sdata: { fakeHit: true, PhysicalDot: 16, duration: 8 } } },
+        idx: 1, name: 'Nova', nameZh: '新星', attack: true, area: true,
+        am: 314, bd: { Physical: [12, 24] }, cmods: [{ n: 'PhysicalMin', t: 'BASE', v: 0.3 }],
+        sdata: { radius: 28, fromItem: true },
+      },
+      {
+        idx: 2, name: 'Blood Ground', nameZhTw: '鮮血地面', attack: true, area: true, hit: false,
+        sdata: updated.sdata,
+        st: ['New stat'],
+        ls: { 17: { sdata: { PhysicalDot: 16, duration: 8 }, st: ['Keep stat'], stZh: ['保留词条'], stZhTw: ['保留詞條'] } },
       },
     ]);
+    // Level 18 omitted from incoming ls is dropped, and changed top-level st clears stale stZhTw.
+    expect(mergedUpdated?.parts?.[1]?.ls).not.toHaveProperty('18');
+    expect(mergedUpdated?.parts?.[1]).not.toHaveProperty('stZhTw');
+    // Pre-existing curated multi-part gem parts remain completely untouched.
+    expect(mergedCurated?.parts).toEqual(curatedSnipe.parts);
     expect(bloodGround.sdata.PhysicalDot).toBe(10.08);
 
-    // 2. Upstream deletion removes dropped numeric/flag stats from both top-level and per-level sdata,
-    //    and clears removed am/st while keeping curated local overrides and display metadata.
-    const [mergedRemoved] = mergeExportedLuaGems(existing, {
+    // 2. Upstream deletion clears dropped sdata, cmods, am, bd, st, and ls tables/levels authoritatively.
+    const [mergedRemoved] = mergeExportedLuaGems([existing[0]!], {
       [gid]: {
         en: 'Blood Nova', sup: 0, gemId: gid,
         statSets: [
-          { label: 'Nova', sdata: { fromItem: true } },
+          { label: 'Nova', baseFlags: { attack: true, area: true }, sdata: { fromItem: true } },
           {
-            label: 'Blood Ground',
+            label: 'Blood Ground', baseFlags: { attack: true, area: true, hit: false },
             sdata: { cannotBeEvaded: true, cooldown: 4, duration: 8, fromItem: true, radius: 16, storedUses: 1 },
-            ls: { 17: { sdata: { duration: 8 } } },
           },
         ],
       },
     }, 'poe2');
     const removedNova = mergedRemoved?.parts?.find(p => p.name === 'Nova');
     const removedGround = mergedRemoved?.parts?.find(p => p.name === 'Blood Ground');
-    expect(removedNova).toEqual({ idx: 1, name: 'Nova', sdata: { BaseMultiplier: 3.12, fromItem: true } });
+    expect(removedNova).toEqual({
+      idx: 1, name: 'Nova', nameZh: '新星', attack: true, area: true, sdata: { fromItem: true },
+    });
     expect(removedNova).not.toHaveProperty('am');
     expect(removedNova).not.toHaveProperty('bd');
+    expect(removedNova).not.toHaveProperty('cmods');
     expect(removedNova?.sdata).not.toHaveProperty('radius');
     expect(removedGround).toEqual({
-      idx: 2, name: 'Blood Ground', nameZhTw: '鮮血地面', hit: false,
-      sdata: { fakeHit: true, cannotBeEvaded: true, cooldown: 4, duration: 8, fromItem: true, radius: 16, storedUses: 1 },
-      ls: { 17: { stZhTw: ['鮮血地面'], sdata: { fakeHit: true, duration: 8 } } },
+      idx: 2, name: 'Blood Ground', nameZhTw: '鮮血地面', attack: true, area: true, hit: false,
+      sdata: { cannotBeEvaded: true, cooldown: 4, duration: 8, fromItem: true, radius: 16, storedUses: 1 },
     });
     expect(removedGround?.sdata).not.toHaveProperty('PhysicalDot');
     expect(removedGround?.sdata).not.toHaveProperty('showAverage');
-    expect(removedGround?.ls?.['17']?.sdata).not.toHaveProperty('PhysicalDot');
+    expect(removedGround).not.toHaveProperty('ls');
     expect(removedGround).not.toHaveProperty('st');
     expect(removedGround).not.toHaveProperty('stZhTw');
 
-    // 3. Removing all Lua sdata keys from a part without curated overrides clears sdata completely.
-    const plainGround = {
-      idx: 2, name: 'Blood Ground', hit: false,
-      sdata: { PhysicalDot: 10.08, duration: 8, fromItem: true },
-      ls: { 17: { sdata: { PhysicalDot: 7 }, stZhTw: ['鮮血地面'] } },
-    };
-    const [mergedCleared] = mergeExportedLuaGems([{
-      ...existing[0]!,
-      parts: [nova, plainGround],
-    }], {
+    // 3. Removing all level fields or dropping multi-part statSets clears ls / parts completely.
+    const [mergedClearedLs] = mergeExportedLuaGems([existing[0]!], {
       [gid]: {
         en: 'Blood Nova', sup: 0, gemId: gid,
-        statSets: [{ label: 'Nova', am: 312 }, { label: 'Blood Ground', ls: { 17: {} } }],
+        statSets: [
+          { label: 'Nova', sdata: { fromItem: true } },
+          { label: 'Blood Ground', ls: { 17: {} } },
+        ],
       },
     }, 'poe2');
-    const clearedGround = mergedCleared?.parts?.find(p => p.name === 'Blood Ground');
-    expect(clearedGround).toEqual({ idx: 2, name: 'Blood Ground', hit: false, ls: { 17: { stZhTw: ['鮮血地面'] } } });
+    const clearedGround = mergedClearedLs?.parts?.find(p => p.name === 'Blood Ground');
+    expect(clearedGround).toEqual({ idx: 2, name: 'Blood Ground', nameZhTw: '鮮血地面', attack: true, area: true, hit: false });
     expect(clearedGround).not.toHaveProperty('sdata');
-    expect(clearedGround?.ls?.['17']).not.toHaveProperty('sdata');
+    expect(clearedGround).not.toHaveProperty('ls');
+
+    const [mergedSinglePart] = mergeExportedLuaGems([existing[0]!], {
+      [gid]: { en: 'Blood Nova', sup: 0, gemId: gid, am: 312 },
+    }, 'poe2');
+    expect(mergedSinglePart).not.toHaveProperty('parts');
   });
 
   it('preserves explicit unique socket layouts through unique enrichment and instantiation', async () => {

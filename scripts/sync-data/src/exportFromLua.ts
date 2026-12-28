@@ -28,6 +28,7 @@ interface ExportedGemLevel {
 
 interface ExportedStatSet extends ExportedGemLevel {
   label?: string;
+  baseFlags?: Record<string, boolean>;
   ls?: Record<string, ExportedGemLevel>;
   cmods?: unknown[];
 }
@@ -37,6 +38,12 @@ interface GemPartEntry extends ExportedStatSet {
   name: string;
   nameZh?: string;
   nameZhTw?: string;
+  hit?: boolean;
+  attack?: boolean;
+  spell?: boolean;
+  melee?: boolean;
+  area?: boolean;
+  projectile?: boolean;
 }
 
 interface ExportedGemData extends ExportedLuaGemRecord {
@@ -290,106 +297,91 @@ function cleanLuaGemDescription(value: string | undefined): string | undefined {
   return value?.replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, '$1').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
-// Static or level-table skillData keys carried by curated multi-part definitions
-// rather than extractLevelSnapshot's dynamic statMap evaluation.
-const CURATED_PART_SDATA_KEYS = new Set([
-  'BaseMultiplier',
-  'CritChance',
-  'additionalAttackTime',
-  'aftershockDamage',
-  'attackSpeedMultiplier',
-  'attackTime',
-  'averageBurstHits',
-  'bladeDurabilityUseVsNormalAndMagic',
-  'castTimeOverridesAttackTime',
-  'channelRelease',
-  'corpseExplosionDamageType',
-  'corpseExplosionLifePercent',
-  'debuff',
-  'dotIsArea',
-  'doubleHitsWhenDualWielding',
-  'explodeCorpse',
-  'fakeHit',
-  'fixedProjectileCount',
-  'hitTimeOverride',
-  'infoMessage',
-  'maxHitsPerBlade',
-  'minChannelTime',
-  'necroticPoisonCloudMaxStacks',
-  'parryDebuffBaseMagnitude',
-  'poisonsWithoutHit',
-  'statDescriptionScope',
-]);
-
-// extractLevelSnapshot exports cooldown/storedUses/showAverage for fromItem
-// parts; non-item curated parts carry them from level/baseMod metadata instead.
-const NON_ITEM_CURATED_PART_SDATA_KEYS = new Set([
-  'cooldown',
-  'storedUses',
-  'showAverage',
-]);
-
-function mergePartSkillData(
-  previous: Record<string, number | boolean | string> | undefined,
-  incoming: Record<string, number | boolean | string> | undefined,
-  preserveNonItemCurated: boolean,
-): Record<string, number | boolean | string> | undefined {
-  const merged: Record<string, number | boolean | string> = {};
-  if (previous) {
-    for (const [key, value] of Object.entries(previous)) {
-      if (CURATED_PART_SDATA_KEYS.has(key) || (preserveNonItemCurated && NON_ITEM_CURATED_PART_SDATA_KEYS.has(key))) {
-        merged[key] = value;
-      }
-    }
-  }
-  if (incoming) Object.assign(merged, incoming);
-  return Object.keys(merged).length > 0 ? merged : undefined;
+// Only parts exported directly by export_pob_data.lua carry sdata.fromItem on
+// every part; pre-existing curated multi-part gems have a separate schema and
+// must remain untouched during Lua resyncs.
+function hasLuaOwnedParts(entry: GemEntry): boolean {
+  return Boolean(entry.parts?.length && entry.parts.every(part => part.sdata?.fromItem === true));
 }
 
-const FLAT_MIN_SDATA_KEYS = ['PhysicalMin', 'FireMin', 'ColdMin', 'LightningMin', 'ChaosMin'] as const;
+function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((line, index) => line === b[index]);
+}
 
-function refreshGemPart(part: GemPartEntry, statSets: ExportedStatSet[]): GemPartEntry {
-  const indexed = statSets[part.idx - 1];
-  const source = indexed?.label === part.name ? indexed : statSets.find(set => set.label === part.name) ?? indexed;
-  if (!source) return part;
-
-  const refreshed: GemPartEntry = { ...part };
-  const preserveNonItemCurated = !(source.sdata?.fromItem || part.sdata?.fromItem);
-
-  for (const key of ['am', 'de'] as const) {
-    if (source[key] !== undefined) refreshed[key] = source[key];
-    else delete refreshed[key];
+function buildLuaOwnedLevel(snapshot: ExportedGemLevel, previous?: ExportedGemLevel): ExportedGemLevel | undefined {
+  const next: ExportedGemLevel = {};
+  for (const key of ['am', 'de', 'mc', 'rl'] as const) {
+    if (snapshot[key] !== undefined) next[key] = snapshot[key];
   }
-  if (source.bd !== undefined) {
-    refreshed.bd = source.bd;
-  } else if (!FLAT_MIN_SDATA_KEYS.some(key => source.sdata?.[key] !== undefined)) {
-    delete refreshed.bd;
-  }
-  if (source.cmods !== undefined) refreshed.cmods = source.cmods;
-  if (source.st?.length) {
-    refreshed.st = source.st;
-  } else {
-    delete refreshed.st;
-    delete refreshed.stZh;
-    delete refreshed.stZhTw;
-  }
-
-  const mergedSdata = mergePartSkillData(part.sdata, source.sdata, preserveNonItemCurated);
-  if (mergedSdata) refreshed.sdata = mergedSdata;
-  else delete refreshed.sdata;
-
-  if (source.ls) {
-    refreshed.ls = { ...part.ls };
-    for (const [level, snapshot] of Object.entries(source.ls)) {
-      const previous = part.ls?.[level];
-      const nextLevel: ExportedGemLevel = { ...previous, ...snapshot };
-      const mergedLevelSdata = mergePartSkillData(previous?.sdata, snapshot.sdata, preserveNonItemCurated);
-      if (mergedLevelSdata) nextLevel.sdata = mergedLevelSdata;
-      else delete nextLevel.sdata;
-      refreshed.ls[level] = nextLevel;
+  if (snapshot.bd && Object.keys(snapshot.bd).length > 0) next.bd = structuredClone(snapshot.bd);
+  if (snapshot.sdata && Object.keys(snapshot.sdata).length > 0) next.sdata = { ...snapshot.sdata };
+  if (snapshot.st?.length) {
+    next.st = [...snapshot.st];
+    if (sameStringArray(previous?.st, snapshot.st)) {
+      if (previous?.stZh) next.stZh = [...previous.stZh];
+      if (previous?.stZhTw) next.stZhTw = [...previous.stZhTw];
     }
   }
-  return refreshed;
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function buildLuaOwnedPart(source: ExportedStatSet | GemPartEntry, idx: number, previous?: GemPartEntry): GemPartEntry {
+  const isPartEntry = 'idx' in source;
+  const name = ('name' in source && typeof source.name === 'string' ? source.name : source.label) ?? previous?.name ?? `Part ${idx}`;
+  const next: GemPartEntry = { idx, name };
+  if (previous?.nameZh) next.nameZh = previous.nameZh;
+  if (previous?.nameZhTw) next.nameZhTw = previous.nameZhTw;
+
+  if (source.baseFlags) {
+    if (source.baseFlags.attack || source.baseFlags.nonWeaponAttack) next.attack = true;
+    if (source.baseFlags.spell) next.spell = true;
+    if (source.baseFlags.melee) next.melee = true;
+    if (source.baseFlags.area) next.area = true;
+    if (source.baseFlags.projectile) next.projectile = true;
+    if (source.baseFlags.hit !== undefined) next.hit = source.baseFlags.hit;
+  } else {
+    for (const flag of ['attack', 'spell', 'melee', 'area', 'projectile', 'hit'] as const) {
+      const value = isPartEntry
+        ? (source as GemPartEntry)[flag]
+        : (flag in source ? (source as GemPartEntry)[flag] : previous?.[flag]);
+      if (value !== undefined) next[flag] = value;
+    }
+  }
+
+  if (source.am !== undefined) next.am = source.am;
+  if (source.de !== undefined) next.de = source.de;
+  if (source.bd && Object.keys(source.bd).length > 0) next.bd = structuredClone(source.bd);
+  if (source.cmods?.length) next.cmods = structuredClone(source.cmods);
+  if (source.sdata && Object.keys(source.sdata).length > 0) next.sdata = { ...source.sdata };
+  if (source.st?.length) {
+    next.st = [...source.st];
+    if (sameStringArray(previous?.st, source.st)) {
+      if (previous?.stZh) next.stZh = [...previous.stZh];
+      if (previous?.stZhTw) next.stZhTw = [...previous.stZhTw];
+    }
+  }
+  if (source.ls && Object.keys(source.ls).length > 0) {
+    const nextLs: Record<string, ExportedGemLevel> = {};
+    for (const [level, snapshot] of Object.entries(source.ls)) {
+      const built = buildLuaOwnedLevel(snapshot, previous?.ls?.[level]);
+      if (built) nextLs[level] = built;
+    }
+    if (Object.keys(nextLs).length > 0) next.ls = nextLs;
+  }
+  return next;
+}
+
+function refreshLuaOwnedParts(
+  existingParts: readonly GemPartEntry[],
+  incomingSets: readonly (ExportedStatSet | GemPartEntry)[],
+): GemPartEntry[] {
+  return incomingSets.map((source, index) => {
+    const idx = index + 1;
+    const label = 'name' in source && typeof source.name === 'string' ? source.name : source.label;
+    const previous = (label ? existingParts.find(part => part.name === label) : undefined)
+      ?? existingParts.find(part => part.idx === idx);
+    return buildLuaOwnedPart(source, idx, previous);
+  });
 }
 
 function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2'): GemEntry {
@@ -401,14 +393,17 @@ function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2
     'additionalGrantedEffectIds', 'zhTw', 'descZh', 'descZhTw', 'cls', 'tier', 'attr', 'gid']) {
     if (lua[key] !== undefined) enriched[key] = lua[key];
   }
-  if (lua.parts && !entry.parts) enriched.parts = lua.parts;
-  if (lua.statSets) {
-    if (entry.parts) {
-      const statSets = lua.statSets;
-      enriched.parts = entry.parts.map(part => refreshGemPart(part, statSets));
-    } else if (!enriched.parts) {
-      enriched.statSets = lua.statSets;
+  if (lua.parts && !entry.parts) {
+    enriched.parts = structuredClone(lua.parts);
+  } else if (entry.parts && hasLuaOwnedParts(entry)) {
+    const incomingParts = lua.statSets ?? lua.parts;
+    if (incomingParts?.length) {
+      enriched.parts = refreshLuaOwnedParts(entry.parts, incomingParts);
+    } else {
+      delete enriched.parts;
     }
+  } else if (lua.statSets && !enriched.parts) {
+    enriched.statSets = lua.statSets;
   }
   if (lua.st?.length) enriched.st = lua.st;
   else if (lua.st) {
