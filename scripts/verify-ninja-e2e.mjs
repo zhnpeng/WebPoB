@@ -10207,8 +10207,57 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       nativeStressed.preset === 'uber_maven_memory_game' &&
         nativeStressed.pressed === 'true' &&
         nativeStressed.waterfall.includes('51,025') &&
+        nativeStressed.fireRow === importedStressed.fireRow &&
         nativeStressed.ehp === importedStressed.ehp,
       `Reselecting native uber_maven_memory_game under +100% Phys as Extra Ele drifted from imported (${JSON.stringify(importedStressed)} vs ${JSON.stringify(nativeStressed)})`,
+    );
+
+    // 3a-roll. R11-P2-1: Imported Desktop Uber Sirus Meteor at Min roll + +100% Phys as Extra Ele
+    // matches native `uber_sirus_meteor` across incoming rows (49,249 Fire), final Fire taken, and EHP.
+    await loadDesktopBuild(
+      '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Sirus Meteor"/>',
+      'Desktop Uber Sirus Meteor for Min roll + stress parity',
+    );
+    const minRollBtn = `document.querySelectorAll('[data-testid="calcs-roll-mode"] button')[0]`;
+    await cdpClick(cdp, viewport, minRollBtn, 'Select Min damage roll on imported Desktop Sirus Meteor');
+    await waitForBrowser(
+      cdp,
+      `Boolean((${minRollBtn})?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText.includes('36,937'))`,
+      'Imported Desktop Sirus Meteor Min roll 36,937 Fire settled',
+    );
+    await cdpClick(cdp, viewport, physExtraBtn, 'Enable +100% Phys as Extra Ele on Min Desktop Sirus Meteor');
+    await waitForBrowser(
+      cdp,
+      `Boolean((${physExtraBtn})?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText.includes('49,249'))`,
+      'Imported Desktop Sirus Meteor Min + stress 49,249 Fire settled',
+    );
+    await settledCalcSnapshot(cdp);
+    const meteorImportedMin = await cdp.evaluate(`({
+      rollPressed: (${minRollBtn})?.getAttribute('aria-pressed'),
+      stressPressed: (${physExtraBtn})?.getAttribute('aria-pressed'),
+      waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      ehp: ${state}?.calc?.effectiveHitPool ?? 0,
+    })`);
+    await setSelect('[data-testid="calcs-boss-preset-select"]', 'uber_sirus_meteor');
+    await settledCalcSnapshot(cdp);
+    const meteorNativeMin = await cdp.evaluate(`({
+      preset: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      rollPressed: (${minRollBtn})?.getAttribute('aria-pressed'),
+      stressPressed: (${physExtraBtn})?.getAttribute('aria-pressed'),
+      waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      ehp: ${state}?.calc?.effectiveHitPool ?? 0,
+    })`);
+    assert(
+      meteorNativeMin.preset === 'uber_sirus_meteor' &&
+        meteorNativeMin.rollPressed === 'true' &&
+        meteorNativeMin.stressPressed === 'true' &&
+        meteorNativeMin.fireRow.includes('49,249') &&
+        meteorNativeMin.fireRow === meteorImportedMin.fireRow &&
+        meteorNativeMin.waterfall === meteorImportedMin.waterfall &&
+        meteorNativeMin.ehp === meteorImportedMin.ehp,
+      `Reselecting native uber_sirus_meteor at Min + stress drifted from imported (${JSON.stringify(meteorImportedMin)} vs ${JSON.stringify(meteorNativeMin)})`,
     );
 
     // 3b. Imported Desktop Uber Shaper Ball -> verify evaluated 13,584 Cold & SpellProjectile -> edit Cold Pen = 15 in ConfigTab -> clear override & switch Enemy Type to None -> verify full Desktop preset cleanup

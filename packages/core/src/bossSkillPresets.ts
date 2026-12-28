@@ -1311,6 +1311,71 @@ export function resolveActiveDesktopPoe1BossSkill(
   });
 }
 
+export function resolveDesktopBossSkillRolledIncomingDamage(
+  skill: EvaluatedUpstreamPoe1BossSkill,
+  rawInputs: Record<string, string | number | boolean> | undefined,
+  rollMode: EnemyDamageRollMode = 'Average',
+): Record<DefenceDamageType, number> {
+  if (skill.damageType === 'DamageOverTime') {
+    return { Physical: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
+  }
+  const hasVal = (key: string) =>
+    rawInputs?.[key] !== undefined && rawInputs[key] !== '' && Number.isFinite(Number(rawInputs[key]));
+  const hasExplicitRollRange = hasVal('enemyDamageRollRange');
+  const mappedPreset = skill.presetId ? findBossSkillPreset('poe1', skill.presetId) : undefined;
+  const canonicalPreConv = mappedPreset?.preConversionTotalDamage;
+
+  if (!hasExplicitRollRange && canonicalPreConv) {
+    const dmgTypes: readonly DefenceDamageType[] = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'];
+    const anyDamageOverride = dmgTypes.some((type) => hasVal(`enemy${type}Damage`));
+    if (!anyDamageOverride) {
+      if (skill.placeholderDamage.Physical === canonicalPreConv.Average) {
+        return { Physical: canonicalPreConv[rollMode], Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
+      }
+      const endpointRollRange = rollMode === 'Min' ? 0 : rollMode === 'Max' ? 100 : 70;
+      const endpointSkill = evaluateUpstreamPoe1BossSkill(skill.upstreamName, {
+        enemyLevel: skill.effectiveLevel,
+        enemyIsBoss: skill.isUber ? 'Uber' : 'Boss',
+        rollRange: endpointRollRange,
+        characterLevel: skill.effectiveLevel,
+      });
+      if (endpointSkill) {
+        return {
+          Physical: Math.min(1e12, Math.max(0, endpointSkill.placeholderDamage.Physical)),
+          Fire: 0,
+          Cold: 0,
+          Lightning: 0,
+          Chaos: 0,
+        };
+      }
+    } else {
+      const physMatchesCanonicalAvg =
+        hasVal('enemyPhysicalDamage') &&
+        Number(rawInputs!.enemyPhysicalDamage) === canonicalPreConv.Average &&
+        (['Fire', 'Cold', 'Lightning', 'Chaos'] as const).every(
+          (type) => !hasVal(`enemy${type}Damage`) || Number(rawInputs![`enemy${type}Damage`]) === 0,
+        );
+      if (physMatchesCanonicalAvg) {
+        return { Physical: canonicalPreConv[rollMode], Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
+      }
+    }
+  }
+
+  const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
+  const resolveRaw = (type: DefenceDamageType) => {
+    const key = `enemy${type}Damage`;
+    const base = hasVal(key) ? Number(rawInputs![key]) : skill.placeholderDamage[type];
+    return Math.min(1e12, Math.max(0, base)) * rollScale;
+  };
+  return {
+    Physical: resolveRaw('Physical'),
+    Fire: resolveRaw('Fire'),
+    Cold: resolveRaw('Cold'),
+    Lightning: resolveRaw('Lightning'),
+    Chaos: resolveRaw('Chaos'),
+  };
+}
+
 export function resolveDesktopBossSkillDisplayDamage(
   skill: EvaluatedUpstreamPoe1BossSkill,
   rawInputs: Record<string, string | number | boolean> | undefined,
@@ -1319,20 +1384,7 @@ export function resolveDesktopBossSkillDisplayDamage(
   if (skill.damageType === 'DamageOverTime') {
     return { Physical: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
   }
-  const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
-  const resolveRaw = (type: DefenceDamageType) => {
-    const val = rawInputs?.[`enemy${type}Damage`];
-    const hasOverride = val !== undefined && val !== '' && Number.isFinite(Number(val));
-    const base = hasOverride ? Number(val) : skill.placeholderDamage[type];
-    return Math.min(1e12, Math.max(0, base)) * rollScale;
-  };
-  const incoming = {
-    Physical: resolveRaw('Physical'),
-    Fire: resolveRaw('Fire'),
-    Cold: resolveRaw('Cold'),
-    Lightning: resolveRaw('Lightning'),
-    Chaos: resolveRaw('Chaos'),
-  };
+  const incoming = resolveDesktopBossSkillRolledIncomingDamage(skill, rawInputs, rollMode);
   const dmgMult = 1 + skill.enemyDamageIncPct / 100;
   const conv = skill.skillPhysConversions;
   const totalConvPct = Object.values(conv).reduce((sum, pct) => sum + (pct ?? 0), 0);

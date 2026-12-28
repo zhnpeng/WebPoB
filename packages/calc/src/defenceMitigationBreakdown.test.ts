@@ -2,7 +2,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 import {
-  buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, type BuildConfig, type GameId, type Mod,
+  buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, resolveActiveDesktopPoe1BossSkill,
+  resolveDesktopBossSkillDisplayDamage, resolveNativeBossPresetDisplayDamage,
+  type BuildConfig, type GameId, type Mod,
 } from '@webpob/core';
 import { createEmptyBuild, getRuleset } from '@webpob/data';
 import { calculateBuild } from './index.js';
@@ -1243,10 +1245,42 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
     expect(Math.abs(goldenCalcImpOn.effectiveHitPool - 21143.28) / 21143.28).toBeLessThan(0.005);
 
     const convertedPairs = [
-      { id: 'uber_maven_memory_game', unstressedEhp: 26453, luajitStressedEhp: 21143.28, stressedRaw: [0, 51025, 51025, 51025, 0] },
-      { id: 'maven_memory_game', unstressedEhp: 26453, luajitStressedEhp: 21153.01, stressedRaw: [0, 48205, 48205, 48205, 0] },
-      { id: 'uber_sirus_meteor', unstressedEhp: 18765, luajitStressedEhp: 16292.40, stressedRaw: [12466.5, 66488, 16622, 66488, 12466.5] },
-      { id: 'sirus_meteor', unstressedEhp: 23342, luajitStressedEhp: 19595.37, stressedRaw: [7815.25, 41681.33, 10420.33, 41681.33, 7815.25] },
+      {
+        id: 'uber_maven_memory_game',
+        upstreamName: 'Maven Memory Game',
+        tier: 'Uber',
+        unstressedEhp: 26453,
+        luajitStressedEhp: 21143.28,
+        luajitRollStressedEhp: { Min: 21144.57, Max: 21151.17 },
+        stressedRaw: [0, 51025, 51025, 51025, 0],
+      },
+      {
+        id: 'maven_memory_game',
+        upstreamName: 'Maven Memory Game',
+        tier: 'Pinnacle',
+        unstressedEhp: 26453,
+        luajitStressedEhp: 21153.01,
+        luajitRollStressedEhp: { Min: 21144.50, Max: 21150.56 },
+        stressedRaw: [0, 48205, 48205, 48205, 0],
+      },
+      {
+        id: 'uber_sirus_meteor',
+        upstreamName: 'Sirus Meteor',
+        tier: 'Uber',
+        unstressedEhp: 18765,
+        luajitStressedEhp: 16292.40,
+        luajitRollStressedEhp: { Min: 18265.02, Max: 15791.67 },
+        stressedRaw: [12466.5, 66488, 16622, 66488, 12466.5],
+      },
+      {
+        id: 'sirus_meteor',
+        upstreamName: 'Sirus Meteor',
+        tier: 'Pinnacle',
+        unstressedEhp: 23342,
+        luajitStressedEhp: 19595.37,
+        luajitRollStressedEhp: { Min: 21915.43, Max: 18860.61 },
+        stressedRaw: [7815.25, 41681.33, 10420.33, 41681.33, 7815.25],
+      },
     ] as const;
 
     for (const pair of convertedPairs) {
@@ -1301,21 +1335,116 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
       expect(def72NatOn.effectiveHitPool, `${pair.id} lv72 parity`).toBe(def72ImpOn.effectiveHitPool);
       expect(def72NatOn.effectiveHitPool, `${pair.id} lv72 lower EHP`).toBeLessThan(def72Off.effectiveHitPool);
 
-      // Min and Max rolls on native presets with stress toggle off/on and first export round-trip
+      // R11-P2-1: Min and Max rolls across native, pure imported Desktop XML, single-tag stripped XML (default level & Lv.72),
+      // actual Desktop rollRange 0/100 endpoints, and selector display helpers
+      const pureDesktopBase = xmlToBuild(
+        base.xml.replace(
+          '<Input name="enemyIsBoss" string="Uber"/>',
+          `<Input name="enemyIsBoss" string="${pair.tier}"/>\n    <Input name="presetBossSkills" string="${pair.upstreamName}"/>`,
+        ),
+      );
       for (const rollMode of ['Min', 'Max'] as const) {
+        const endpointRange = rollMode === 'Min' ? 0 : 100;
+
+        // 1. Selector display parity (Calcs & Configuration)
+        const desktopSkillEval = resolveActiveDesktopPoe1BossSkill('poe1', pureDesktopBase.config, pureDesktopBase.level)!;
+        expect(
+          resolveDesktopBossSkillDisplayDamage(desktopSkillEval, pureDesktopBase.config.rawInputs, rollMode),
+          `${pair.id} ${rollMode} display parity`,
+        ).toEqual(resolveNativeBossPresetDisplayDamage(presetDef, nativeOff.config.rawInputs, rollMode, true, presetDef.enemyLevel));
+
+        // 2. Default level: native vs pure imported Desktop vs single-tag stripped XML vs actual Desktop rollRange endpoint (stress off & on)
         const rollOff = structuredClone(nativeOff);
         rollOff.config.rawInputs = { ...rollOff.config.rawInputs, enemyHitRollMode: rollMode };
+        const rollOffXml = buildToPobXml(rollOff);
+        const singleTagOff = xmlToBuild(rollOffXml.replace(/<Input name="bossSkillPreset"[^/]*\/>/g, ''));
+        const pureImportedOff = structuredClone(pureDesktopBase);
+        pureImportedOff.config.rawInputs = { ...pureImportedOff.config.rawInputs, enemyHitRollMode: rollMode };
+        const endpointDesktopOff = structuredClone(pureDesktopBase);
+        endpointDesktopOff.config.rawInputs = { ...endpointDesktopOff.config.rawInputs, enemyDamageRollRange: endpointRange };
+
+        const rollOffDef = calculateBuild(rollOff).defence;
+        for (const [srcLabel, candidate] of [
+          ['reimported native', xmlToBuild(rollOffXml)],
+          ['single-tag stripped', singleTagOff],
+          ['pure imported Desktop', pureImportedOff],
+          ['Desktop rollRange endpoint', endpointDesktopOff],
+        ] as const) {
+          const candDef = calculateBuild(candidate).defence;
+          expect(candDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${pair.id} ${rollMode} off ${srcLabel} raw`).toEqual(
+            rollOffDef.mitigationBreakdown!.byType.map(r => r.incomingRaw),
+          );
+          expect(candDef.effectiveHitPool, `${pair.id} ${rollMode} off ${srcLabel} EHP`).toBe(rollOffDef.effectiveHitPool);
+        }
+
         const rollOn = structuredClone(rollOff);
         rollOn.config.rawInputs = { ...rollOn.config.rawInputs, simMapPhysAsExtraEle: 100 };
-        const rollOffDef = calculateBuild(rollOff).defence;
+        const rollOnXml = buildToPobXml(rollOn);
+        const singleTagOn = xmlToBuild(rollOnXml.replace(/<Input name="bossSkillPreset"[^/]*\/>/g, ''));
+        const pureImportedOn = structuredClone(pureImportedOff);
+        pureImportedOn.config.rawInputs = { ...pureImportedOn.config.rawInputs, simMapPhysAsExtraEle: 100 };
+        const endpointDesktopOn = structuredClone(endpointDesktopOff);
+        endpointDesktopOn.config.rawInputs = { ...endpointDesktopOn.config.rawInputs, simMapPhysAsExtraEle: 100 };
+
         const rollOnDef = calculateBuild(rollOn).defence;
-        const rollReimportedDef = calculateBuild(xmlToBuild(buildToPobXml(rollOn))).defence;
         expect(rollOnDef.effectiveHitPool, `${pair.id} ${rollMode} lower EHP`).toBeLessThan(rollOffDef.effectiveHitPool);
-        expect(rollReimportedDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${pair.id} ${rollMode} export raw`).toEqual(
-          rollOnDef.mitigationBreakdown!.byType.map(r => r.incomingRaw),
-        );
-        expect(rollReimportedDef.effectiveHitPool, `${pair.id} ${rollMode} export EHP`).toBe(rollOnDef.effectiveHitPool);
+        expect(
+          Math.abs(rollOnDef.effectiveHitPool - pair.luajitRollStressedEhp[rollMode]) / pair.luajitRollStressedEhp[rollMode],
+          `${pair.id} ${rollMode} LuaJIT parity (${rollOnDef.effectiveHitPool} vs ${pair.luajitRollStressedEhp[rollMode]})`,
+        ).toBeLessThan(0.006);
+
+        for (const [srcLabel, candidate] of [
+          ['reimported native', xmlToBuild(rollOnXml)],
+          ['single-tag stripped', singleTagOn],
+          ['pure imported Desktop', pureImportedOn],
+          ['Desktop rollRange endpoint', endpointDesktopOn],
+        ] as const) {
+          const candDef = calculateBuild(candidate).defence;
+          expect(candDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${pair.id} ${rollMode} on ${srcLabel} raw`).toEqual(
+            rollOnDef.mitigationBreakdown!.byType.map(r => r.incomingRaw),
+          );
+          expect(candDef.mitigationBreakdown!.byType.map(r => r.finalTaken), `${pair.id} ${rollMode} on ${srcLabel} final`).toEqual(
+            rollOnDef.mitigationBreakdown!.byType.map(r => r.finalTaken),
+          );
+          expect(candDef.effectiveHitPool, `${pair.id} ${rollMode} on ${srcLabel} EHP`).toBe(rollOnDef.effectiveHitPool);
+        }
+
+        // 3. Edited lower enemy level (72): native vs single-tag stripped XML across Min & Max (stress off & on)
+        for (const stressVal of [0, 100] as const) {
+          const lv72Nat = structuredClone(stressVal ? rollOn : rollOff);
+          lv72Nat.config.enemyLevel = 72;
+          const lv72Xml = buildToPobXml(lv72Nat);
+          const lv72Stripped = xmlToBuild(lv72Xml.replace(/<Input name="bossSkillPreset"[^/]*\/>/g, ''));
+          const lv72NatDef = calculateBuild(lv72Nat).defence;
+          const lv72StrippedDef = calculateBuild(lv72Stripped).defence;
+          expect(lv72StrippedDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${pair.id} lv72 ${rollMode} stress=${stressVal} raw`).toEqual(
+            lv72NatDef.mitigationBreakdown!.byType.map(r => r.incomingRaw),
+          );
+          expect(lv72StrippedDef.effectiveHitPool, `${pair.id} lv72 ${rollMode} stress=${stressVal} EHP`).toBe(
+            lv72NatDef.effectiveHitPool,
+          );
+        }
       }
     }
+
+    // Positive controls: explicit Desktop enemyDamageRollRange (50) and genuine Physical damage overrides preserve rollScale / override
+    const explicitRange50 = xmlToBuild(
+      base.xml.replace(
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        `<Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Maven Memory Game"/>\n    <Input name="enemyDamageRollRange" number="50"/>`,
+      ),
+    );
+    const skillRange50 = resolveActiveDesktopPoe1BossSkill('poe1', explicitRange50.config, explicitRange50.level)!;
+    expect(resolveDesktopBossSkillDisplayDamage(skillRange50, explicitRange50.config.rawInputs, 'Min').Fire).toBe(32127);
+    expect(resolveDesktopBossSkillDisplayDamage(skillRange50, explicitRange50.config.rawInputs, 'Max').Fire).toBe(43465);
+
+    const explicitPhysOverride = xmlToBuild(
+      base.xml.replace(
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        `<Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Sirus Meteor"/>\n    <Input name="enemyPhysicalDamage" number="42386.1"/>`,
+      ),
+    );
+    explicitPhysOverride.config.rawInputs = { ...explicitPhysOverride.config.rawInputs, simMapPhysAsExtraEle: 100 };
+    expect(calculateBuild(explicitPhysOverride).defence.mitigationBreakdown!.byType[1]!.incomingRaw).toBe(56514.8);
   });
 });

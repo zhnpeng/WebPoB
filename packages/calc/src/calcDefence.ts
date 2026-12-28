@@ -16,7 +16,7 @@ import {
 import {
   ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, reconcileBossPresetRawInputs, resolvePresetDamageForRollMode,
   UPSTREAM_POB1_BOSS_SKILLS, evaluateUpstreamPoe1BossSkill, poe1MonsterPhysConversionMult,
-  resolveEffectivePoe1DesktopEnemyLevel,
+  resolveDesktopBossSkillRolledIncomingDamage, resolveEffectivePoe1DesktopEnemyLevel,
   resolveNativeConvertedPresetBasePhysical, resolveUpstreamPoe1SkillForPresetId,
   type MultiHitSimulationStep, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
   type DefenceHitSimulationSummary, type DefenceDamageTypeBreakdown, type DefenceMitigationSourceEntry,
@@ -2813,12 +2813,13 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     return !hasInput(key) || Number(rawConfig[key]) === activeBossPreset.damage[type];
   }) ? resolvePresetDamageForRollMode(activeBossPreset, rollMode) : undefined;
   const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
+  const desktopRolledIncoming = upstreamSkill
+    ? resolveDesktopBossSkillRolledIncomingDamage(upstreamSkill, rawConfig, rollMode)
+    : undefined;
   const incoming = types.map((type, i) => {
     if (isDotSkill) return 0;
-    if (upstreamSkill) {
-      const key = 'enemy' + type + 'Damage';
-      const base = hasInput(key) ? inputNumber(key, 0) : upstreamSkill.placeholderDamage[type];
-      return clamp(base, 0, 1e12) * rollScale;
+    if (desktopRolledIncoming) {
+      return desktopRolledIncoming[type];
     }
     if (convertedNativeBasePhys !== undefined) {
       return i === 0 ? clamp(convertedNativeBasePhys, 0, 1e12) : 0;
