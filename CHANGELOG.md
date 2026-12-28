@@ -1,3 +1,7 @@
+## v0.9.88 - 2026-12-28
+
+- Improve passive jewel socket discoverability, one-click shortest-path allocation, workshop parameter re-hydration, session draft memory, and in-place jewel updates across PoE 1 and PoE 2
+
 ## v0.9.87 - 2026-12-27
 
 - Expand Reference Comparison to a six-view suite (Summary with Upgrade Impact ranking, visual Passive Tree diff & spec copy, slot-by-slot Items diff & equip previews, smart-paired Skills diff & copy, dual-column Calcs provenance, and Config Diff) and highlight the top-bar Feedback button.
