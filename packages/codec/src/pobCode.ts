@@ -14,12 +14,16 @@ import { activePoe2Allocations, exportablePoe2Overrides } from './poe2/timelessC
 import { deflate, Inflate } from 'pako';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import {
+  ENEMY_HIT_RAW_INPUT_KEYS,
   KeywordFlag,
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
   POE2_PLANNER_SLOTS,
+  buildEnemyHitConfigPatchFromPreset,
   isValidPoe2PlannerSlot,
   normalizePoe2PlannerSlotNoteMode,
+  reconcileBossPresetRawInputs,
+  resolveBossSkillPresetFromUpstreamName,
   sanitizePoe2BuildPlannerMetadata,
   sanitizeOrderIdsForSpec,
   getWeaponSetForSlot,
@@ -1471,6 +1475,11 @@ export function buildToPobXml(build: Build): string {
     for (const [key, value] of Object.entries(cfg.rawInputs)) {
       if (!key || key.startsWith('__') || INTERNAL_RAW_INPUT_KEYS.has(key) || CANONICAL_CONFIG_KEYS.has(key)) {
         continue;
+      }
+      // A reset or manually edited hit must not reactivate the old Desktop preset on import.
+      if (!poe2 && key === 'presetBossSkills' && typeof value === 'string') {
+        const preset = resolveBossSkillPresetFromUpstreamName(value, boss);
+        if (preset && preset.id !== cfg.rawInputs.bossSkillPreset) continue;
       }
       // Re-serialize PoB 1 numeric `conditionStationary` cleanly (avoid emitting synthetic `multiplierStationarySeconds` separately).
       if (key === 'multiplierStationarySeconds' && hasNumericStationary) {
@@ -3012,7 +3021,7 @@ export function xmlToBuild(xml: string): Build {
     ? activeTreeSpec.allocatedNodeIds : []);
   const explicitRewards = rewardKeys.some(([id]) => rewards.has(id));
   const questCustomModLines: string[] = [...activeSpecPhreciaModLines];
-  const rawInputs: Record<string, boolean | number | string> = {};
+  let rawInputs: Record<string, boolean | number | string> = {};
   const spectreIdSet = new Set<string>();
   const beastIdSet = new Set<string>();
   const buildSectionMatch = findFirstXmlElement(trimmedXml, 'Build', { pairedOnly: true });
@@ -3359,11 +3368,39 @@ export function xmlToBuild(xml: string): Build {
       ? stripPoe2NodeOverrideMods(customModParts.join('\n'), activeTreeSpec.nodeOverrides)
       : customModParts.join('\n');
   }
-  const isUber = Boolean(rawInputs.__enemyIsUber);
   // Resolve default enemyLevel per official PoB 1 (`CalcSetup.lua:523`) & PoB 2 (`ConfigOptions.lua:1987-2123`)
   if (!explicitEnemyLevel) {
-    config.enemyLevel = resolveDefaultEnemyLevel(game, config.enemyIsBoss, level, { isUber });
+    config.enemyLevel = resolveDefaultEnemyLevel(game, config.enemyIsBoss, level, {
+      isUber: Boolean(rawInputs.__enemyIsUber),
+    });
   }
+  // WebPoB shares already materialize the hit. Only named presets own their penetration values.
+  if (rawInputs.bossSkillPreset !== undefined) {
+    rawInputs = reconcileBossPresetRawInputs(game, rawInputs) ?? rawInputs;
+  } else if (game === 'poe1' && typeof rawInputs.presetBossSkills === 'string') {
+    const preset = resolveBossSkillPresetFromUpstreamName(
+      rawInputs.presetBossSkills, String(rawInputs.enemyIsBoss ?? config.enemyIsBoss),
+    );
+    if (preset) {
+      const patch = buildEnemyHitConfigPatchFromPreset(rawInputs, preset, config);
+      const hit = patch.rawInputs!;
+      // Desktop saves overrides as Inputs and leaves default hints in Placeholders.
+      // Missing penetration means zero, including when comparing explicit zeroes.
+      for (const key of ENEMY_HIT_RAW_INPUT_KEYS) {
+        if (key === 'bossSkillPreset' || key === 'enemyDamageType') continue;
+        const input = rawInputs[key];
+        const value = typeof input === 'string' && input.trim() ? Number(input) : input;
+        if (typeof value === 'number' && Number.isFinite(value) && value !== (hit[key] ?? 0)) {
+          hit[key] = value;
+          hit.bossSkillPreset = 'custom';
+        }
+      }
+      rawInputs = hit;
+      if (!explicitEnemyLevel) config.enemyLevel = preset.enemyLevel;
+      config.enemyIsBoss = preset.enemyIsBoss;
+    }
+  }
+  const isUber = Boolean(rawInputs.__enemyIsUber);
   // Apply official PoB 1 & PoB 2 default enemy resists, armour & evasion for any non-explicit field
   const defaultEnemy = resolveDefaultEnemyDefences(
     game,

@@ -1197,7 +1197,7 @@ const poe1GemColours = [
   ['Red', '红色', '紅色'], ['Green', '绿色', '綠色'], ['Blue', '蓝色', '藍色'], ['White', '白色', '白色'],
 ] as const;
 
-const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [string, string, string]> = [
+const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [en: string, cn: string, tw: string, ...importAliases: string[]]> = [
   ...poe1Resistances.map(([en, cn, tw]) => [
     `{0}% reduced ${en} Resistance`, `${cn}抗性降低 {0}%`, `${tw}抗性減少 {0}%`,
   ] as const),
@@ -1673,6 +1673,18 @@ const POE1_STAT_TEMPLATES: ReadonlyArray<readonly [string, string, string]> = [
   ["Counts as Dual Wielding", "视为双持", "視為雙持"],
   ["+{0}% to all Elemental Resistances while you have at least {1} Strength", "至少拥有 {1} 点力量时，所有元素抗性 +{0}%", "至少擁有 {1} 點力量時，所有元素抗性 +{0}%"],
   ["Chaos Damage taken does not bypass Energy Shield", "受到的混沌伤害不会穿透能量护盾", "受到的混沌傷害不會穿透能量護盾"],
+  ["Gain additional Elemental Damage Reduction equal to half your Chaos Resistance",
+    "获得等同于你混沌抗性一半的额外元素伤害减免", "獲得等同於你一半混沌抗性的額外元素傷害減免"],
+  ["Maximum Endurance, Frenzy and Power Charges is 0",
+    "耐力球、狂怒球和暴击球上限为 0", "耐力球、狂怒球和暴擊球上限為 0",
+    "最大耐力球、狂怒球和暴击球数量为 0", "最大耐力球、狂怒球與暴擊球為 0"],
+  ["Maximum Damage Reduction for any Damage Type is {0}%",
+    "任何伤害类型的伤害减免上限为 {0}%", "任何傷害類型的傷害減免上限為 {0}%"],
+  ["Damage taken from Unblocked hits always bypasses Energy Shield",
+    "未格挡的击中伤害总是穿透能量护盾", "未格擋的擊中傷害總是穿透能量護盾"],
+  ["Damage taken from Blocked Hits cannot bypass Energy Shield",
+    "被格挡的击中伤害无法穿透能量护盾", "被格擋的擊中傷害無法穿透能量護盾"],
+  ["Strength provides no bonus to Maximum Life", "力量不对最大生命提供加成", "力量不再提供最大生命加成"],
   ["+{0} metres to Melee Strike Range with Unarmed Attacks", "空手攻击的近战打击距离 +{0} 米", "空手攻擊的近戰打擊距離 +{0} 米"],
   ["{0}% chance to be inflicted with Bleeding when Hit by an Attack", "被攻击击中时有 {0}% 的几率流血", "被攻擊擊中時有 {0}% 的機率流血"],
   ["When you Kill an Ignited Enemy, inflict an equivalent Ignite on each Enemy within {0} metres", "击败被点燃的敌人时，对 {0} 米内的每个敌人施加等效的点燃", "擊殺被點燃的敵人時，對 {0} 米內的每個敵人施加等效的點燃"],

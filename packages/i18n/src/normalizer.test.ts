@@ -11,6 +11,50 @@ import {
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import { UI_MESSAGES } from './messages.js';
 
+describe('PoE 1 defensive item modifiers', () => {
+  const modifiers = [
+    ['Gain additional Elemental Damage Reduction equal to half your Chaos Resistance',
+      '获得等同于你混沌抗性一半的额外元素伤害减免', '獲得等同於你一半混沌抗性的額外元素傷害減免'],
+    ['Maximum Endurance, Frenzy and Power Charges is 0',
+      '耐力球、狂怒球和暴击球上限为 0', '耐力球、狂怒球和暴擊球上限為 0'],
+    ['Maximum Damage Reduction for any Damage Type is 75%',
+      '任何伤害类型的伤害减免上限为 75%', '任何傷害類型的傷害減免上限為 75%'],
+    ['Maximum Damage Reduction for any Damage Type is 90%',
+      '任何伤害类型的伤害减免上限为 90%', '任何傷害類型的傷害減免上限為 90%'],
+    ['Damage taken from Unblocked hits always bypasses Energy Shield',
+      '未格挡的击中伤害总是穿透能量护盾', '未格擋的擊中傷害總是穿透能量護盾'],
+    ['Damage taken from Blocked Hits cannot bypass Energy Shield',
+      '被格挡的击中伤害无法穿透能量护盾', '被格擋的擊中傷害無法穿透能量護盾'],
+    ['Strength provides no bonus to Maximum Life', '力量不对最大生命提供加成', '力量不再提供最大生命加成'],
+  ] as const;
+
+  it.each([
+    ['獲得等同於你混沌抗性一半的額外元素傷害減免', 'Gain additional Elemental Damage Reduction equal to half your Chaos Resistance'],
+    ['最大耐力球、狂怒球和暴击球数量为 0', 'Maximum Endurance, Frenzy and Power Charges is 0'],
+    ['最大耐力球、狂怒球與暴擊球為 0', 'Maximum Endurance, Frenzy and Power Charges is 0'],
+  ])('accepts pasted Eternal Damnation wording %s', (text, en) => {
+    expect(normalizeStatLineToEn(text, 'poe1')).toBe(en);
+  });
+
+  it.each([false, true])('round-trips both locales with the official item catalog loaded=%s', async loaded => {
+    vi.resetModules();
+    if (!loaded) vi.doMock('./officialItemTemplatesSource.js', () => ({ INITIAL_OFFICIAL_ITEM_TEMPLATES: [] }));
+    try {
+      const normalizer = await import('./normalizer.js');
+      expect(normalizer.hasOfficialItemTemplatesLoaded()).toBe(loaded);
+      for (const [en, cn, tw] of modifiers) {
+        expect(normalizer.localizeStatLine(en, 'zh-CN', 'poe1')).toBe(cn);
+        expect(normalizer.localizeStatLine(en, 'zh-TW', 'poe1')).toBe(tw);
+        expect(normalizer.normalizeStatLineToEn(cn, 'poe1')).toBe(en);
+        expect(normalizer.normalizeStatLineToEn(tw, 'poe1')).toBe(en);
+      }
+    } finally {
+      vi.doUnmock('./officialItemTemplatesSource.js');
+      vi.resetModules();
+    }
+  });
+});
+
 describe('Time-Lost jewel clipboard and display', () => {
   it.each([
     ['范围内的小型天赋效果提高 24 (16-24)% — 数值不可调整', '24% increased Effect of Small Passive Skills in Radius'],

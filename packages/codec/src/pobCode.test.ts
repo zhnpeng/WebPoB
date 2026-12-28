@@ -161,6 +161,112 @@ describe('Ally counts and party buffs', () => {
 });
 
 describe('Incoming hit simulation config', () => {
+  function importHit(inputs: string) {
+    return xmlToBuild(`<PathOfBuilding><Build className="Witch"/>
+      <Config activeConfigSet="2">
+        <ConfigSet id="1"><Input name="enemyFirePen" number="99"/></ConfigSet>
+        <ConfigSet id="2">${inputs}</ConfigSet>
+      </Config></PathOfBuilding>`);
+  }
+
+  it('removes v0.9.87 Uber Maven penetration while preserving all three damage components', () => {
+    const build = importHit(`
+      <Input name="bossSkillPreset" string="uber_maven_memory_game"/>
+      <Input name="enemyIsBoss" string="Uber"/>
+      <Input name="enemyFireDamage" number="34000"/>
+      <Input name="enemyColdDamage" number="34000"/>
+      <Input name="enemyLightningDamage" number="34000"/>
+      <Input name="enemyFirePen" number="15"/>
+      <Input name="enemyColdPen" number="15"/>
+      <Input name="enemyLightningPen" number="15"/>`);
+    expect(build.config.rawInputs).toMatchObject({
+      bossSkillPreset: 'uber_maven_memory_game',
+      enemyFireDamage: 34000, enemyColdDamage: 34000, enemyLightningDamage: 34000,
+    });
+    const xml = buildToPobXml(build);
+    for (const key of ['enemyFirePen', 'enemyColdPen', 'enemyLightningPen']) {
+      expect(build.config.rawInputs).not.toHaveProperty(key);
+      expect(xml).not.toContain(key);
+    }
+  });
+
+  it('imports Desktop Uber Maven with zero penetration and ignores placeholder values', () => {
+    const build = importHit(`
+      <Input name="presetBossSkills" string="Maven Memory Game"/>
+      <Placeholder name="enemyFirePen" number="15"/>
+      <Placeholder name="enemyColdDamage" number="200"/>
+      <Input name="enemyIsBoss" string="Uber"/>`);
+    expect(build.config).toMatchObject({
+      enemyLevel: 85, enemyIsBoss: 'Pinnacle',
+      rawInputs: {
+        bossSkillPreset: 'uber_maven_memory_game', enemyDamageType: 'Spell',
+        enemyFireDamage: 34000, enemyColdDamage: 34000, enemyLightningDamage: 34000,
+        enemyIsBoss: 'Uber', __enemyIsUber: true,
+      },
+    });
+    for (const key of ['enemyFirePen', 'enemyColdPen', 'enemyLightningPen']) {
+      expect(build.config.rawInputs).not.toHaveProperty(key);
+    }
+  });
+
+  it.each([
+    ['Pinnacle', 'shaper_ball', 25],
+    ['Uber', 'uber_shaper_ball', 40],
+  ] as const)('imports Desktop %s Shaper Ball with its correct penetration', (tier, id, pen) => {
+    const build = importHit(`
+      <Input name="enemyIsBoss" string="${tier}"/>
+      <Input name="presetBossSkills" string="Shaper Ball"/>
+      <Input name="enemyFirePen" number="0"/>`);
+    expect(build.config.rawInputs).toMatchObject({
+      bossSkillPreset: id, enemyColdPen: pen, enemyDamageType: 'SpellProjectile',
+    });
+    expect(buildToPobXml(build)).toContain('name="presetBossSkills" string="Shaper Ball"');
+  });
+
+  it.each([
+    ['enemyColdDamage', 12345],
+    ['enemyColdPen', 0],
+    ['enemyFirePen', 15],
+    ['enemyPhysicalOverwhelm', 7],
+  ] as const)('keeps Desktop %s edits as custom hits through share codes', (key, value) => {
+    const build = importHit(`
+      <Input name="${key}" number="${value}"/>
+      <Input name="presetBossSkills" string="Shaper Ball"/>`);
+    const expected = { bossSkillPreset: 'custom', enemyColdDamage: 8686, enemyColdPen: 25, [key]: value };
+    expect(build.config.rawInputs).toMatchObject(expected);
+    expect(buildToPobXml(build)).not.toContain('presetBossSkills');
+    expect(importBuildFromCode(encodeBuildToPobCode(build)).build.config.rawInputs).toMatchObject(expected);
+  });
+
+  it('keeps numeric text overrides and explicit levels when importing Desktop hits', () => {
+    const build = importHit(`
+      <Input name="presetBossSkills" string="Maven Memory Game"/>
+      <Input name="enemyIsBoss" string="Uber"/>
+      <Input name="enemyLevel" number="82"/>
+      <Input name="enemyFirePen" string="15"/>`);
+    expect(build.config).toMatchObject({
+      enemyLevel: 82, rawInputs: { bossSkillPreset: 'custom', enemyFirePen: 15, enemyFireDamage: 34000 },
+    });
+  });
+
+  it('does not reactivate a reset Desktop preset through a share code', () => {
+    const build = importHit('<Input name="presetBossSkills" string="Shaper Ball"/>');
+    Object.assign(build.config, buildEnemyHitConfigPatchFromPreset(build.config.rawInputs, null));
+    const restored = importBuildFromCode(encodeBuildToPobCode(build)).build;
+    expect(restored.config.rawInputs?.bossSkillPreset).toBeUndefined();
+    expect(restored.config.rawInputs?.enemyColdPen).toBeUndefined();
+  });
+
+  it('keeps manual penetration with no preset or a custom WebPoB hit overriding a Desktop preset', () => {
+    for (const inputs of ['', '<Input name="bossSkillPreset" string="custom"/><Input name="presetBossSkills" string="Shaper Ball"/>']) {
+      const build = importHit(`${inputs}<Input name="enemyFirePen" number="15"/>`);
+      const restored = importBuildFromCode(encodeBuildToPobCode(build)).build;
+      expect(restored.config.rawInputs?.enemyFirePen).toBe(15);
+      expect(restored.config.rawInputs?.bossSkillPreset).toBe(inputs ? 'custom' : undefined);
+      expect(restored.config.rawInputs).not.toHaveProperty('enemyColdDamage');
+    }
+  });
+
   it.each(['poe1', 'poe2'] as const)('round-trips all 12 %s inputs through XML and share codes', game => {
     const build = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();
     const hit = {
