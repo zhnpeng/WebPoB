@@ -776,21 +776,36 @@ function watcherTemplate(line: string): string {
 const watcherModByTemplate = new Map(WATCHERS_EYE_MOD_CATALOG.flatMap(mod =>
   [mod.modLine, mod.labelEn, mod.labelZhCn, mod.labelZhTw].map(line => [watcherTemplate(line), mod.id] as const)));
 
-export function detectEquippedWatchersEyeState(item: Item | undefined | null): { modIds: string[] } | null {
-  if (!item || endgameJewelKind(item) !== 'watchers') return null;
-  const ids = new Set<string>();
-  for (const line of explicitLines(item)) {
-    const id = watcherModByTemplate.get(watcherTemplate(line));
-    if (id) ids.add(id);
-    if (ids.size === 3) break;
+function classifyWatchersEyeLines(item: Item) {
+  const lines = item.explicits.length || !item.rawText
+    ? item.explicits
+    : parseItemText(item.rawText, item.id, 'poe1')?.explicits ?? [];
+  const rolled = new Map<string, string>();
+  const base: string[] = [];
+  const unrecognizedLines: string[] = [];
+  for (const line of lines.flatMap(text => text.split(/\r?\n/))) {
+    if (!line.trim()) continue;
+    // Match the catalog first because Clarity also mentions maximum Mana and Energy Shield.
+    const modId = watcherModByTemplate.get(watcherTemplate(line));
+    if (modId) rolled.set(modId, line);
+    else if (/\bmaximum (?:Energy Shield|Life|Mana)\b|最大(?:能量[护護]盾|生命|魔力)/i.test(line)
+      && !/while (?:affected by|using) |受到.+影[响響][时時]|使用.+[时時]/i.test(line)) base.push(line);
+    else unrecognizedLines.push(line);
   }
-  return ids.size ? { modIds: [...ids] } : null;
+  return { rolled, base, unrecognizedLines };
+}
+
+export function detectEquippedWatchersEyeState(item: Item | undefined | null) {
+  if (!item || endgameJewelKind(item) !== 'watchers') return null;
+  const { rolled, unrecognizedLines } = classifyWatchersEyeLines(item);
+  return { modIds: [...rolled.keys()].slice(0, 3), unrecognizedLines };
 }
 
 export function createWatchersEyeItem(
   modIds: readonly string[],
   itemId?: string,
   sourceItem?: Item | null,
+  replaceUnrecognized = false,
 ): Item {
   const selectedMods = [...new Set(modIds)]
     .map((id) => WE_MOD_BY_ID.get(id))
@@ -798,26 +813,15 @@ export function createWatchersEyeItem(
     .slice(0, 3);
   if (sourceItem && endgameJewelKind(sourceItem) === 'watchers') {
     const id = itemId ?? sourceItem.id;
-    const lines = sourceItem.explicits.length || !sourceItem.rawText
-      ? sourceItem.explicits
-      : parseItemText(sourceItem.rawText, id, 'poe1')?.explicits ?? [];
-    const rolled = new Map<string, string>();
-    const base: string[] = [];
-    const unknownAuras: string[] = [];
-    for (const line of lines.flatMap(text => text.split(/\r?\n/))) {
-      const modId = watcherModByTemplate.get(watcherTemplate(line));
-      if (modId) rolled.set(modId, line);
-      else if (/while (?:affected by|using) |受到.+影[响響][时時]|使用.+[时時]/i.test(line)) unknownAuras.push(line);
-      else base.push(line);
-    }
-    // Retain uncatalogued aura rolls whenever the requested selection leaves room.
-    const remaining = 3 - selectedMods.length;
+    const { rolled, base, unrecognizedLines } = classifyWatchersEyeLines(sourceItem);
+    // Standalone item edits retain custom rolls where possible. Builder replacements are catalog-only.
+    const remaining = replaceUnrecognized ? 0 : 3 - selectedMods.length;
     if (rolled.size === selectedMods.length && selectedMods.every(mod => rolled.has(mod.id))
-      && unknownAuras.length <= remaining) {
+      && unrecognizedLines.length <= remaining) {
       return id === sourceItem.id ? sourceItem : { ...sourceItem, id };
     }
     const explicits = [...base, ...selectedMods.map(mod => rolled.get(mod.id) ?? mod.modLine),
-      ...unknownAuras.slice(0, remaining)];
+      ...unrecognizedLines.slice(0, remaining)];
     const edited = { ...sourceItem, id, explicits };
     if (sourceItem.modLines) {
       const prior = sourceItem.modLines;
@@ -827,7 +831,7 @@ export function createWatchersEyeItem(
           ?? { bucket: 'explicit' as const, line }),
       ];
     }
-    edited.rawText = formatItemToPobText(edited, 'poe1');
+    edited.rawText = formatItemToPobText(edited, 'poe1').replace(/^Implicits:/m, 'Limited to: 1\nImplicits:');
     return edited;
   }
 
@@ -1293,7 +1297,8 @@ export function listEndgameBuilderCandidateSockets(
   });
   let unallocated = 0;
   return options.filter(s => {
-    if (s.depth > 0 || s.nodeId >= 65536) return (s.allocated || s.occupied) && !isClusterJewelItem(s.item);
+    if (isClusterJewelItem(s.item)) return false;
+    if (s.depth > 0 || s.nodeId >= 65536) return s.allocated || s.occupied;
     if (s.pointsToAllocate === null || tree.nodes[s.nodeId]?.kind !== 'jewel') return false;
     return s.allocated || s.occupied || ++unallocated <= 8 || s.nodeId === preferredSocketId;
   }).map(s => ({
@@ -1301,7 +1306,7 @@ export function listEndgameBuilderCandidateSockets(
     label: locale === 'zh-TW' ? toTraditionalZh(s.optionLabel) : s.optionLabel,
     allocated: s.allocated,
     occupiedItemName: s.item?.name,
-    isClusterHost: isClusterJewelItem(s.item),
+    isClusterHost: false,
   }));
 }
 
@@ -1316,7 +1321,7 @@ export function listAllocatedJewelSockets(
 function isValidPoe1EndgameSocket(build: Build, tree: PassiveTreeData, id: number): boolean {
   if (build.game !== 'poe1' || !Number.isInteger(id) || id <= 0) return false;
   const nested = POE1_NESTED_EXPANSION_SOCKET_IDS.has(id);
-  if ((nested || id >= 65536) && isClusterJewelItem(itemAtSocket(build, id))) return false;
+  if (isClusterJewelItem(itemAtSocket(build, id))) return false;
   return tree.nodes[id]?.kind === 'jewel' || nested || (build.tree.clusterNodeIds ?? []).includes(id)
     || Boolean(build.tree.socketedJewels?.[id]);
 }
@@ -1348,9 +1353,19 @@ export function applyWatchersEyeToBuild(
     const tree = getTreeForGame(build.game, build.tree.treeVersion);
     if (!isValidPoe1EndgameSocket(build, tree, socketNodeId)) return { build, socketed: false };
     const existing = watchersEyeAtSocket(build, socketNodeId);
-    const selection = existing && detectEquippedWatchersEyeState(item);
-    const eye = selection ? createWatchersEyeItem(selection.modIds, item.id, existing) : item;
-    const next = socketEndgameItem(build, tree, socketNodeId, prepareEndgameItem(build, eye, socketNodeId));
+    // The modal passes the equipped item itself on an untouched save, even for a shared spec.
+    let eye = item;
+    if (existing !== item) {
+      const selection = existing && detectEquippedWatchersEyeState(item);
+      if (selection && detectEquippedWatchersEyeState(existing)?.unrecognizedLines.length) {
+        // Custom lines cannot be edited losslessly. Keep the original ID and item in the stash.
+        eye = createWatchersEyeItem(selection.modIds, `watchers-eye-${crypto.randomUUID()}`, existing, true);
+      } else {
+        const edited = selection ? createWatchersEyeItem(selection.modIds, item.id, existing) : item;
+        eye = prepareEndgameItem(build, edited, socketNodeId);
+      }
+    }
+    const next = socketEndgameItem(build, tree, socketNodeId, eye);
     return next === build ? { build, socketed: false } : { build: normalizeActiveBuildSets(next), socketed: true };
   }
   const stash = prepareEndgameItem(build, item);
@@ -1359,16 +1374,16 @@ export function applyWatchersEyeToBuild(
 
 /**
  * Picks up to two distinct reachable jewel sockets for a Forbidden Flesh + Flame pair,
- * preferring empty sockets first and avoiding overwriting Cluster Jewel hosts unless explicitly requested.
+ * preferring empty sockets first and excluding Cluster Jewel hosts.
  */
 export function chooseForbiddenPairSockets(
   sockets: readonly JewelSocketSlotInfo[],
   requested1?: number | null,
   requested2?: number | null,
 ): [number, number] | null {
-  if (sockets.length < 2) return null;
-  const nonCluster = sockets.filter((s) => !s.isClusterHost);
-  const pool = nonCluster.length >= 2 ? nonCluster : sockets;
+  const pool = sockets.filter(s => !s.isClusterHost);
+  if (pool.length < 2) return null;
+  if ([requested1, requested2].some(id => id && id > 0 && !pool.some(s => s.nodeId === id))) return null;
   // Prefer already-allocated sockets (empty first, then occupied) before spending passive points on unallocated sockets.
   const allocatedEmpty = pool.filter((s) => s.allocated && !s.occupiedItemName);
   const allocatedPool = pool.filter((s) => s.allocated);
@@ -1382,8 +1397,8 @@ export function chooseForbiddenPairSockets(
     /Forbidden Flesh|禁断之肉|禁斷之肉/i.test(s.occupiedItemName ?? ''),
   );
 
-  const requestedFlame = sockets.find(s => s.nodeId === requested1)?.nodeId;
-  const requestedFlesh = sockets.find(s => s.nodeId === requested2)?.nodeId;
+  const requestedFlame = pool.find(s => s.nodeId === requested1)?.nodeId;
+  const requestedFlesh = pool.find(s => s.nodeId === requested2)?.nodeId;
   const s1 = requestedFlame ?? existingFlame?.nodeId ??
     prioritizedPool.find(s => s.nodeId !== requestedFlesh)?.nodeId ?? pool[0]!.nodeId;
   const s2 = (requestedFlesh !== s1 ? requestedFlesh : undefined) ??
@@ -1448,12 +1463,14 @@ export function resolveEndgameBuilderState(
   preferredSocketId?: number,
   initialTab?: 'watchers' | 'forbidden',
 ) {
-  const target = sockets.find(s => s.nodeId === preferredSocketId);
-  const existingEye = sockets.find(s => endgameJewelKind(itemAtSocket(build, s.nodeId)) === 'watchers');
+  const target = sockets.find(s => !s.isClusterHost && s.nodeId === preferredSocketId);
+  const rejectedSocketId = preferredSocketId && preferredSocketId > 0 && !target ? preferredSocketId : undefined;
+  const candidates = rejectedSocketId ? [] : sockets.filter(s => !s.isClusterHost);
+  const existingEye = candidates.find(s => endgameJewelKind(itemAtSocket(build, s.nodeId)) === 'watchers');
   const weSocketId = target?.nodeId ?? existingEye?.nodeId ??
-    sockets.find(s => s.allocated && !s.occupiedItemName)?.nodeId ??
-    sockets.find(s => s.allocated)?.nodeId ??
-    sockets[0]?.nodeId ?? 0;
+    candidates.find(s => s.allocated && !s.occupiedItemName)?.nodeId ??
+    candidates.find(s => s.allocated)?.nodeId ??
+    candidates[0]?.nodeId ?? 0;
   const equipped = itemAtSocket(build, weSocketId);
   const eye = detectEquippedWatchersEyeState(equipped);
   const draft = getPoe1EndgameSessionDraft(target?.nodeId ?? preferredSocketId, build.id);
@@ -1465,17 +1482,17 @@ export function resolveEndgameBuilderState(
   const kind = target && endgameJewelKind(equipped);
   const isForbidden = kind === 'flame' || kind === 'flesh';
   const pair = !target || isForbidden
-    ? detectEquippedForbiddenPairState(build, sockets, forbiddenOptions.map(({ nodeId, name }) =>
+    ? detectEquippedForbiddenPairState(build, candidates, forbiddenOptions.map(({ nodeId, name }) =>
         ({ nodeId, nameEn: name.en, nameZh: name.zh, nameZhTw: name.zhTw })), target?.nodeId)
     : null;
   const equippedTab = isForbidden ? 'forbidden' : kind === 'watchers' ? 'watchers' : undefined;
   const activeTab = initialTab ?? equippedTab ?? draft?.activeTab ?? 'watchers';
-  const fallback = chooseForbiddenPairSockets(sockets, kind === 'flesh' ? undefined : target?.nodeId,
+  const fallback = chooseForbiddenPairSockets(candidates, kind === 'flesh' ? undefined : target?.nodeId,
     kind === 'flesh' ? target?.nodeId : undefined);
   const selectedNotableId = pair?.notableNodeId ??
     forbiddenOptions.find(opt => opt.nodeId === draft?.selectedNotableId)?.nodeId ?? forbiddenOptions[0]?.nodeId ?? null;
   return {
-    activeTab, isForbidden, weSocketId, selectedModIds, matchActiveOnly, selectedNotableId,
+    activeTab, isForbidden, rejectedSocketId, weSocketId, selectedModIds, matchActiveOnly, selectedNotableId,
     ffSocket1: pair?.socket1 ?? fallback?.[0] ?? 0,
     ffSocket2: pair?.socket2 ?? fallback?.[1] ?? 0,
   };

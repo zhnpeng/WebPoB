@@ -114,6 +114,49 @@ describe('PoE 1 Timeless Finder hydration and direct edits', () => {
     }
   });
 
+  it('preserves imported Lethal Pride exactly on reapply and retains corruption and implicits on a new seed', () => {
+    const imported = parseItemText([
+      'Rarity: UNIQUE', 'Lethal Pride', 'Timeless Jewel', 'Limited to: 1 Historic', 'Radius: Large',
+      'Item Level: 86', 'Quality: 12', 'Implicits: 1', 'Corrupted Blood cannot be inflicted on you',
+      'Commanded leadership over 15000 warriors under Kaom', 'Passives in radius are Conquered by the Karui', 'Corrupted',
+    ].join('\n'), 'imp_item_1', 'poe1')!;
+    const source = { ...imported, league: 'Standard', corruptedImplicits: [...imported.implicits] };
+    const build = createEmptyBuild('poe1');
+    build.tree.treeVersion = '3_30';
+    build.tree.allocatedNodeIds = [36634];
+    const equipped = equipTimelessFinderItem(build, 36634, source);
+    const saved = equipTimelessFinderItem(equipped, 36634, pride(15000));
+    expect(saved.items).toEqual({ imp_item_1: source });
+    expect(saved.tree.socketedJewels).toEqual({ 36634: source.id });
+
+    const replacement = pride(12345);
+    const edited = equipTimelessFinderItem(saved, 36634, replacement);
+    const item = edited.items[source.id]!;
+    expect(edited.tree.socketedJewels).toEqual({ 36634: source.id });
+    const expected = { implicits: ['Corrupted Blood cannot be inflicted on you'], corrupted: true,
+      quality: 12, itemLevel: 86, explicits: replacement.explicits };
+    expect(item).toMatchObject({ ...expected, league: 'Standard', corruptedImplicits: source.implicits });
+    expect(item.modLines).toEqual([...source.modLines!.filter(mod => mod.bucket !== 'explicit'),
+      ...replacement.modLines!.filter(mod => mod.bucket === 'explicit')]);
+    expect(item.rawText).toContain('Limited to: 1 Historic');
+    expect(item.rawText).toContain('Implicits: 1\nCorrupted Blood cannot be inflicted on you');
+    expect(item.rawText).not.toContain('15000');
+    expect(parseItemText(item.rawText!, 'roundtrip', 'poe1')).toMatchObject(expected);
+    expect(equipTimelessFinderItem(edited, 36634, pride(12345)).items).toEqual(edited.items);
+  });
+
+  it('applies changed devotion variants at the same seed while retaining double corruption', () => {
+    const faith = (variant: number) => parseItemText(buildTimelessJewelItemText({
+      jewelKey: 'militantFaith', seed: 4100, conqueror: 'Dominus', devotionVariant1: variant, devotionVariant2: 3,
+    }), 'faith', 'poe1')!;
+    const initial = equipTimelessFinderItem(buildWithSeed(12345), 26725,
+      { ...faith(6), corrupted: true, doubleCorrupted: true });
+    const next = equipTimelessFinderItem(initial, 26725, faith(5));
+    const id = initial.tree.socketedJewels![26725]!;
+    expect(next.items[id]).toMatchObject({ explicits: faith(5).explicits, doubleCorrupted: true, corrupted: true });
+    expect(next.items[id]!.rawText).toContain('Twice Corrupted');
+  });
+
   it('keeps Lethal Pride in the stash when switching to Militant Faith', () => {
     const build = buildWithSeed(12345);
     const id = build.tree.socketedJewels![26725]!;
@@ -262,9 +305,27 @@ describe('Timeless Finder unsent drafts', () => {
     expect(draft()).toMatchObject({ jewelKey: 'reclaimedMalevolence', requiredAscendancy: notable.id, desired: [] });
   });
 
+  it('requires an explicit new target after a nested socket launch, even with an allocated Pride elsewhere', () => {
+    activeBuild = buildWithSeed(15000);
+    activeBuild.tree.allocatedNodeIds.push(33753);
+    const finder = openFinder(33753);
+    expect(finder.field('unsupported-socket-notice').children).toContain('#33753');
+    expect(finder.field('socket-select').value).toBe(0);
+    finder.change('exact-seed-input', '12345');
+    expect(finder.field('socket-select').value).toBe(0);
+    expect(finder.field('search-btn').disabled).toBe(true);
+    expect(finder.field('apply-exact-seed').disabled).toBe(true);
+    finder.change('socket-select', '26725');
+    expect(finder.field('unsupported-socket-notice')).toBeUndefined();
+    expect(finder.field('search-btn').disabled).toBe(false);
+    expect(finder.field('apply-exact-seed').disabled).toBe(false);
+    expect(openFinder(0).field('socket-select').value).toBe(26725);
+    expect(openFinder().field('socket-select').value).toBe(26725);
+  });
+
   it('excludes nested sockets and labels reachable sockets with the shared point cost', () => {
     activeBuild.tree.allocatedNodeIds.push(33753);
-    const options = openFinder(36634).field('socket-select').children as ReactElement<{ value: number; children: string }>[];
+    const options = openFinder(36634).field('socket-select').children.flat().filter(Boolean) as ReactElement<{ value: number; children: string }>[];
     expect(options.some(option => option.props.value === 33753)).toBe(false);
     const { points } = computeJewelSocketPointCost(activeBuild, 26725, tree);
     expect(points).toBeGreaterThan(0);

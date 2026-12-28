@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createElement } from 'react';
+import { createElement, isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseItemText } from '@webpob/codec';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,11 +40,36 @@ import {
 } from './endgameJewelBuilder';
 import { clearJewelWorkshopSession, savePoe1EndgameSessionDraft } from './jewelWorkshopSession';
 
-let modalState: { build: Build; locale: Locale };
+let modalState: { build: Build; locale: Locale; transformBuild?: (fn: (build: Build) => Build) => void };
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => modalState }));
 function renderBuilder(build: Build, socketNodeId: number, locale: Locale = 'en') {
   modalState = { build, locale };
   return renderToStaticMarkup(createElement(EndgameJewelBuilderModal, { socketNodeId, onClose: vi.fn() }));
+}
+
+// Exercise the actual modal handlers in sequence, letting React rerender after each selection.
+function interactWithBuilder(build: Build, socketNodeId: number, actions: [string, number?][], locale: Locale = 'en') {
+  modalState = { build, locale, transformBuild: fn => { modalState.build = fn(modalState.build); } };
+  function Builder() {
+    const modal = EndgameJewelBuilderModal({ socketNodeId, onClose: vi.fn() });
+    const action = actions.shift();
+    if (!action) return modal;
+    const [testId, value] = action;
+    function dispatch(node: unknown): boolean {
+      if (Array.isArray(node)) return node.some(dispatch);
+      if (!isValidElement<Record<string, any>>(node)) return false;
+      if (node.props['data-testid'] !== testId) return dispatch(node.props.children);
+      expect(node.props.disabled).toBeFalsy();
+      if (value === undefined) node.props.onClick();
+      else node.props.onChange({ target: { value: String(value) } });
+      return true;
+    }
+    expect(dispatch(modal), testId).toBe(true);
+    return modal;
+  }
+  const html = renderToStaticMarkup(createElement(Builder));
+  expect(actions).toHaveLength(0);
+  return { html, build: modalState.build };
 }
 
 const DATA_DIR = path.resolve(__dirname, '../../public/data');
@@ -391,7 +416,7 @@ describe('PoE 1 endgame jewel editing', () => {
     const eye = createWatchersEyeItem([]);
     for (const mod of WATCHERS_EYE_MOD_CATALOG) {
       for (const line of [mod.modLine, mod.labelZhCn, mod.labelZhTw]) {
-        expect(detectEquippedWatchersEyeState({ ...eye, explicits: [line] }), line).toEqual({ modIds: [mod.id] });
+        expect(detectEquippedWatchersEyeState({ ...eye, explicits: [line] }), line).toEqual({ modIds: [mod.id], unrecognizedLines: [] });
       }
     }
     const imported = {
@@ -470,6 +495,61 @@ describe('PoE 1 endgame jewel editing', () => {
     ]);
   });
 
+  it('saves an entirely uncatalogued Eye verbatim and stashes the original when the player edits it', () => {
+    const { build, tree } = emptyTree();
+    const unrecognizedLines = ['Gain 25 Energy Shield per Enemy Hit while affected by Discipline',
+      'Gain 25 Life per Enemy Hit while affected by Vitality'];
+    const source = parseItemText([
+      'Rarity: UNIQUE', "Watcher's Eye", 'Prismatic Jewel', 'Limited to: 1',
+      'Implicits: 1', 'Corrupted Blood cannot be inflicted on you',
+      '4% increased maximum Energy Shield', '6% increased maximum Life', '6% increased maximum Mana',
+      ...unrecognizedLines, 'Corrupted',
+    ].join('\n'), 'imp_item_1', 'poe1')!;
+    const original = structuredClone(source);
+    const equipped = applyWatchersEyeToBuild(build, source, 36634).build;
+    expect(detectEquippedWatchersEyeState(source)).toEqual({ modIds: [], unrecognizedLines });
+    const sockets = listEndgameBuilderCandidateSockets(equipped, 'en', tree, 36634);
+    expect(resolveEndgameBuilderState(equipped, sockets, [], ['Hatred'], 36634).selectedModIds).toEqual([]);
+    for (const [locale, stash] of [['en', 'Build Stash'], ['zh-CN', '装备库'], ['zh-TW', '裝備庫']] as const) {
+      const html = renderBuilder(equipped, 36634, locale);
+      const notice = html.match(/data-testid="endgame-watchers-uncatalogued-notice"[^]*?<\/ul>/)?.[0];
+      expect(notice).toContain(stash);
+      if (locale === 'en') for (const line of unrecognizedLines) expect(notice).toContain(line);
+      if (locale !== 'en') expect(notice).not.toMatch(/per Enemy Hit|while affected by/);
+      if (locale === 'zh-TW') expect(notice).not.toMatch(/[宝库词缀护纪击获]/);
+      expect(html).not.toMatch(/data-testid="watchers-mod-option" aria-pressed="true"/);
+    }
+    const saved = interactWithBuilder(equipped, 36634, [['watchers-equip-btn']]).build;
+    expect(saved.items).toEqual({ imp_item_1: original });
+    expect(saved.tree.socketedJewels).toEqual({ 36634: 'imp_item_1' });
+    const edited = interactWithBuilder(saved, 36634, [['watchers-mod-option'], ['watchers-equip-btn']]).build;
+    const id = edited.tree.socketedJewels![36634]!;
+    expect(id).toMatch(/^watchers-eye-/);
+    expect(edited.items.imp_item_1).toEqual(original);
+    expect(edited.items[id]).toMatchObject({ corrupted: true, implicits: original.implicits,
+      explicits: [...original.explicits.slice(0, 3), WATCHERS_EYE_MOD_CATALOG[0]!.modLine] });
+    expect(edited.items[id]!.rawText).toContain('Limited to: 1');
+    expect(edited.items[id]!.rawText).not.toContain('per Enemy Hit');
+  });
+
+  it('keeps mixed and extra lines safe even when a replacement reuses the imported ID', () => {
+    const { build } = emptyTree();
+    const source = importedEye();
+    source.explicits.push('Custom roll');
+    const equipped = applyWatchersEyeToBuild(build, source, 36634).build;
+    expect(detectEquippedWatchersEyeState(source)).toEqual({
+      modIds: ['hatred_base_crit', 'hatred_cold_pen'], unrecognizedLines: ['Custom roll'],
+    });
+    const edited = applyWatchersEyeToBuild(equipped, createWatchersEyeItem(['hatred_base_crit'], source.id), 36634).build;
+    expect(edited.items[source.id]).toEqual(source);
+    expect(edited.tree.socketedJewels![36634]).toMatch(/^watchers-eye-/);
+    const other = listEndgameBuilderCandidateSockets(equipped).find(s => s.nodeId !== 36634)!;
+    const reset = interactWithBuilder(equipped, 36634, [
+      ['watchers-mod-option'], ['watchers-socket-select', other.nodeId], ['watchers-socket-select', 36634], ['watchers-equip-btn'],
+    ]);
+    expect(reset.build.items).toEqual({ imported: source });
+  });
+
   it('warns in all three locales before evicting a different Eye and keeps its original item intact', () => {
     const { build } = emptyTree();
     const source = importedEye();
@@ -523,6 +603,76 @@ describe('PoE 1 endgame jewel editing', () => {
     equipped.items.soul = { ...cobalt, baseName: 'Medium Cluster Jewel' };
     expect(listEndgameBuilderCandidateSockets(equipped, 'en', tree, 33753).some(s => s.nodeId === 33753)).toBe(false);
     expect(applyWatchersEyeToBuild(equipped, eye, 33753).socketed).toBe(false);
+  });
+
+  it('rejects an explicit Cluster Jewel host on both tabs until valid targets are selected', () => {
+    const { build, tree } = emptyTree();
+    const host: Item = { id: 'host', name: 'Focus Core', baseName: 'Medium Cluster Jewel', rarity: 'RARE',
+      slotType: 'Any', quality: 0, implicits: ['Adds 4 Passive Skills'], explicits: [] };
+    const equipped = applyWatchersEyeToBuild(build, importedEye(), 26725).build;
+    equipped.items.host = host;
+    equipped.tree.allocatedNodeIds.push(6910, 36634);
+    equipped.tree.socketedJewels![6910] = host.id;
+    const sockets = listEndgameBuilderCandidateSockets(equipped, 'en', tree, 6910);
+    expect(sockets.some(s => s.nodeId === 6910)).toBe(false);
+    expect(resolveEndgameBuilderState(equipped, sockets, [], [], 6910)).toMatchObject({
+      rejectedSocketId: 6910, weSocketId: 0, ffSocket1: 0, ffSocket2: 0,
+    });
+    for (const id of [0, undefined]) expect(resolveEndgameBuilderState(equipped, sockets, [], [], id).weSocketId).toBe(26725);
+    const warning = 'data-testid="endgame-unsupported-socket-notice"';
+    const html = renderBuilder(equipped, 6910);
+    expect(html).toContain(warning);
+    expect(html).toContain('Select a target jewel socket');
+    expect(html).toMatch(/data-testid="watchers-equip-btn"[^>]* disabled=""/);
+    const chosen = interactWithBuilder(equipped, 6910, [['watchers-socket-select', 26725]]).html;
+    expect(chosen).not.toContain(warning);
+    expect(chosen).not.toMatch(/data-testid="watchers-equip-btn"[^>]* disabled=""/);
+    const switched = interactWithBuilder(equipped, 6910, [
+      ['watchers-socket-select', 26725], ['endgame-tab-forbidden'],
+    ]).html;
+    expect(switched).toContain(warning);
+    expect(switched).toMatch(/data-testid="forbidden-equip-pair-btn"[^>]* disabled=""/);
+    const partial = interactWithBuilder(equipped, 6910, [['endgame-tab-forbidden'], ['forbidden-socket-1', 36634]]).html;
+    expect(partial).toContain(warning);
+    expect(partial).toMatch(/data-testid="forbidden-equip-pair-btn"[^>]* disabled=""/);
+    const ready = interactWithBuilder(equipped, 6910, [
+      ['endgame-tab-forbidden'], ['forbidden-socket-1', 36634], ['forbidden-socket-2', 26725],
+    ]).html;
+    expect(ready).not.toContain(warning);
+    expect(ready).not.toMatch(/data-testid="forbidden-equip-pair-btn"[^>]* disabled=""/);
+    expect(equipped.tree.socketedJewels).toEqual({ 26725: 'imported', 6910: 'host' });
+  });
+
+  it('warns about both evicted Forbidden jewels, excluding either order of the selected sockets', () => {
+    const { build, tree } = emptyTree();
+    build.tree.allocatedNodeIds = [36634, 61419, 41263, 61834];
+    const pair = createForbiddenJewelPair(listForbiddenClassNotables(build, tree)[0]!.name.en);
+    const equipped = applyForbiddenPairToBuild(build, pair, { socket1: 36634, socket2: 61419, tree }).build;
+    const warning = 'data-testid="endgame-forbidden-limit-conflict"';
+    expect(renderBuilder(equipped, 36634)).not.toContain(warning);
+    const swapped = interactWithBuilder(equipped, 36634, [['forbidden-socket-1', 61419]]).html;
+    expect(swapped).not.toContain(warning);
+    expect(swapped).toMatch(/data-testid="forbidden-socket-1"[^]*?value="61419" selected=""/);
+    expect(swapped).toMatch(/data-testid="forbidden-socket-2"[^]*?value="36634" selected=""/);
+    const one = interactWithBuilder(equipped, 36634, [['forbidden-socket-1', 41263]]).html;
+    expect(one).toContain(warning);
+    expect(one.match(/data-testid="endgame-forbidden-limit-conflict"[^]*?<\/p>/)?.[0]).not.toContain('#61419');
+    for (const [locale, stash] of [['en', 'Build Stash'], ['zh-CN', '装备库'], ['zh-TW', '裝備庫']] as const) {
+      const { html } = interactWithBuilder(equipped, 36634,
+        [['forbidden-socket-1', 41263], ['forbidden-socket-2', 61834]], locale);
+      const message = html.match(/role="status" data-testid="endgame-forbidden-limit-conflict"[^]*?<\/p>/)?.[0];
+      expect(message).toContain('#36634');
+      expect(message).toContain('#61419');
+      expect(message).toContain(stash);
+      expect(html.indexOf(warning)).toBeLessThan(html.indexOf('data-testid="forbidden-equip-pair-btn"'));
+    }
+    const moved = interactWithBuilder(equipped, 36634, [
+      ['forbidden-socket-1', 41263], ['forbidden-socket-2', 61834], ['forbidden-equip-pair-btn'],
+    ]);
+    expect(moved.html).not.toContain(warning);
+    expect(Object.keys(moved.build.tree.socketedJewels!)).toEqual(['41263', '61834']);
+    expect(moved.build.items[pair.flame.id]).toEqual(pair.flame);
+    expect(moved.build.items[pair.flesh.id]).toEqual(pair.flesh);
   });
 
   it('allows allocated or occupied virtual sub-sockets for both builders and rejects arbitrary IDs', () => {

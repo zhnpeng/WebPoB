@@ -68,7 +68,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const [error, setError] = useState<boolean | "timeout">(false);
   const [busy, setBusy] = useState(false);
   const [jewelKey, setJewelKey] = useState<TimelessFinderJewelId>('lethalPride');
-  const [socket, setSocket] = useState(socketNodeId ?? 0);
+  const [socket, setSocket] = useState(0);
   const [conqueror, setConqueror] = useState('');
   const [devotionVariant1, setDevotionVariant1] = useState(1);
   const [devotionVariant2, setDevotionVariant2] = useState(1);
@@ -174,10 +174,17 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   useEffect(() => {
     if (!ready || !tree) return;
     const firstSync = lastSyncedSocketRef.current === null;
+    if (firstSync && socketNodeId && socketNodeId > 0 && !sockets.some(entry => entry.nodeId === socketNodeId)) {
+      lastSyncedSocketRef.current = 0;
+      setSocket(0);
+      setInitialSynced(true);
+      return;
+    }
+    if (lastSyncedSocketRef.current === 0 && !socket) return;
     const equipped = firstSync
       ? detectEquippedTimelessJewel(build, allSockets, socketNodeId, jewels)
       : null;
-    const selected = chooseTimelessFinderSocket(sockets, equipped?.socketNodeId ?? socket);
+    const selected = chooseTimelessFinderSocket(sockets, equipped?.socketNodeId ?? (firstSync ? socketNodeId : socket));
     const targetId = equipped?.socketNodeId ?? selected?.socketNodeId;
     setInitialSynced(true);
     if (!targetId || lastSyncedSocketRef.current === targetId) return;
@@ -361,6 +368,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const itemParams = (seed: number) => ({ jewelKey, seed, conqueror: selectedConqueror!.id,
     ...(jewelKey === 'militantFaith' ? { devotionVariant1, devotionVariant2 } : {}) });
   async function equip(seed: number) {
+    if (!sockets.some(entry => entry.nodeId === socket)) return;
     const ticket = ++generation.current;
     searchController.current?.abort();
     setBusy(false); setNotice(''); setError(false);
@@ -399,6 +407,9 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     } catch { setError(true); }
   }
   const inputClass = 'pob-input min-w-0 max-w-full rounded px-2 py-1.5 text-xs';
+  const unsupportedSocket = initialSynced && !socket && Boolean(socketNodeId && socketNodeId > 0);
+  const socketPrompt = uiText(locale, '请选择支持永恒珠宝的主天赋树插槽',
+    'Select a supported main-tree jewel socket', '請選擇支援永恆珠寶的主天賦樹插槽');
   const buttonClass = 'min-w-0 max-w-full break-words rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-200 disabled:opacity-50';
   const actions = (seed: number) => <div className="flex min-w-0 flex-wrap gap-2">
     <button type="button" data-testid="timeless-equip-btn" className={buttonClass} disabled={!socket} onClick={() => void equip(seed)}>{t(locale, 'timeless.equip')}</button>
@@ -416,8 +427,15 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       {error && <p role="alert" className="break-words text-rose-300">{t(locale, error === "timeout" ? 'timeless.timeout' : 'timeless.loadError')}</p>}
       {notice && <p role="status" className="mb-2 text-emerald-300">{notice}</p>}
       {ready && jewel && <div className="min-w-0 space-y-3">
+        {unsupportedSocket && <p role="status" data-testid="timeless-unsupported-socket-notice"
+          className="min-w-0 break-words rounded border border-amber-500/40 p-2 text-xs text-amber-200">
+          {uiText(locale, `插槽 #${socketNodeId} 不支持永恒珠宝。请手动选择主天赋树上的珠宝插槽。`,
+            `Socket #${socketNodeId} does not support Timeless Jewels. Select a main-tree jewel socket to continue.`,
+            `插槽 #${socketNodeId} 不支援永恆珠寶。請手動選擇主天賦樹上的珠寶插槽。`)}
+        </p>}
         <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
           <label className="col-span-2 grid min-w-0 gap-1 text-xs sm:col-span-1">{t(locale, 'timeless.socket')}<select data-testid="timeless-socket-select" className={inputClass} value={socket} onChange={event => { invalidate(); setSocket(Number(event.target.value)); }}>
+            {!socket && <option value={0} disabled>{socketPrompt}</option>}
             {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}</select></label>
           <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { editDraft(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setLegacyConqueror(''); setRequiredAscendancy(''); setFilter(''); setModDropdownOpen(false); }}>
             <optgroup label={uiText(locale, '经典军团 / 卡尔古', 'Classic Legion / Kalguur', '經典軍團 / 卡爾古')}>{jewels.filter(entry => ['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup>

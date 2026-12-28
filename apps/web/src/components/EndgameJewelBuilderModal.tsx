@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Filter, Plus, Search, Sparkles, X } from 'lucide-react';
 import { getClassesForGame, getTreeForGame } from '@webpob/data';
-import { localizeText, uiText } from '@webpob/i18n';
+import { localizeStatLine, localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { calculateBatchInWorker } from '../workers/calcWorkerClient';
 import type { TradeLeague, TradeRealm } from '../utils/itemDisplayName';
@@ -15,6 +15,7 @@ import {
   createWatchersEyeItem,
   watchersEyeAtSocket,
   detectActiveWatchersEyeAuras,
+  detectEquippedWatchersEyeState,
   filterForbiddenNotables,
   filterWatchersEyeMods,
   getAuraLabel,
@@ -66,6 +67,8 @@ export function EndgameJewelBuilderModal({
   const [weSearch, setWeSearch] = useState('');
   const [selectedModIds, setSelectedModIds] = useState(initial.selectedModIds);
   const [weSocketId, setWeSocketId] = useState(initial.weSocketId);
+  const [weEdited, setWeEdited] = useState(false);
+  const [needsWeSocket, setNeedsWeSocket] = useState(Boolean(initial.rejectedSocketId));
   const [wePreview, setWePreview] = useState<{ dpsPct: number; ehpPct: number } | null>(null);
   const [weBusy, setWeBusy] = useState(false);
 
@@ -99,14 +102,19 @@ export function EndgameJewelBuilderModal({
   }, [saveDraft]);
 
   function selectWatchersSocket(id: number) {
+    if (id && !candidateSockets.some(s => s.nodeId === id)) return;
+    if (id) setNeedsWeSocket(false);
     setNotice(null);
     setWeSocketId(id);
+    setWeEdited(false);
     if (!id) return;
     const next = resolveEndgameBuilderState(build, candidateSockets, forbiddenOptions, activeAuras, id, initialTab);
     setSelectedModIds(next.selectedModIds);
     setMatchActiveOnly(next.matchActiveOnly);
     setAuraFilter('ALL');
     setWeSearch('');
+    // After a rejected launch, choosing an Eye target must not silently select pair targets.
+    if (initial.rejectedSocketId) return;
     setSelectedNotableId(next.selectedNotableId);
     setFfSocket1(next.ffSocket1);
     setFfSocket2(next.ffSocket2);
@@ -170,9 +178,16 @@ export function EndgameJewelBuilderModal({
   );
 
   const sourceEye = watchersEyeAtSocket(build, weSocketId);
+  const customLines = useMemo(() => detectEquippedWatchersEyeState(sourceEye)?.unrecognizedLines ?? [], [sourceEye]);
+  const unchangedEye = weEdited ? undefined : sourceEye;
+  const needsPairSockets = Boolean(initial.rejectedSocketId && (
+    ffSocket1 === ffSocket2 || ![ffSocket1, ffSocket2].every(id => candidateSockets.some(s => s.nodeId === id))
+  ));
+  const socketPrompt = uiText(locale, '请选择目标珠宝插槽', 'Select a target jewel socket', '請選擇目標珠寶插槽');
+  const canSaveEye = !needsWeSocket && (Boolean(unchangedEye) || selectedModIds.length > 0);
   const wePreviewItem = useMemo(
-    () => createWatchersEyeItem(selectedModIds, '__we_preview_item', sourceEye),
-    [selectedModIds, sourceEye],
+    () => unchangedEye ?? createWatchersEyeItem(selectedModIds, '__we_preview_item'),
+    [selectedModIds, unchangedEye],
   );
   const weConflict = weSocketId > 0
     ? describeJewelEvictionConflict(build, tree, weSocketId, wePreviewItem, locale)
@@ -180,7 +195,7 @@ export function EndgameJewelBuilderModal({
 
   // Live Worker ΔDPS / ΔEHP for Watcher's Eye
   useEffect(() => {
-    if (activeTab !== 'watchers' || selectedModIds.length === 0) {
+    if (activeTab !== 'watchers' || !canSaveEye) {
       setWePreview(null);
       setWeBusy(false);
       return;
@@ -229,7 +244,7 @@ export function EndgameJewelBuilderModal({
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [activeTab, build, locale, selectedModIds, candidateSockets, wePreviewItem, weSocketId]);
+  }, [activeTab, build, locale, canSaveEye, candidateSockets, wePreviewItem, weSocketId]);
 
   const filteredForbidden = useMemo(
     () =>
@@ -245,9 +260,25 @@ export function EndgameJewelBuilderModal({
     [forbiddenOptions, selectedNotableId],
   );
 
+  const ffPreviewPair = useMemo(() => activeTab === 'forbidden' && selectedForbiddenOption && !needsPairSockets
+    ? createForbiddenJewelPair(selectedForbiddenOption.name.en, {
+        flameId: '__ff_preview_flame', fleshId: '__ff_preview_flesh',
+      })
+    : null, [activeTab, selectedForbiddenOption, needsPairSockets]);
+  const conflictingSockets = useMemo(() => {
+    if (!ffPreviewPair || !ffSocket1 || !ffSocket2) return '';
+    const opts = { excludeSocketNodeIds: [ffSocket1, ffSocket2] };
+    const conflicts = [
+      describeJewelEvictionConflict(build, tree, ffSocket1, ffPreviewPair.flame, locale, opts),
+      describeJewelEvictionConflict(build, tree, ffSocket2, ffPreviewPair.flesh, locale, opts),
+    ];
+    return [...new Set(conflicts.flatMap(conflict => conflict?.conflictingSocketIds ?? []))]
+      .map(id => `#${id}`).join(locale === 'en' ? ', ' : '、');
+  }, [build, tree, ffSocket1, ffSocket2, ffPreviewPair, locale]);
+
   // Live Worker ΔDPS / ΔEHP for Forbidden Flesh + Flame Pair
   useEffect(() => {
-    if (activeTab !== 'forbidden' || !selectedForbiddenOption) {
+    if (!ffPreviewPair) {
       setFfPreview(null);
       setFfBusy(false);
       return;
@@ -256,11 +287,7 @@ export function EndgameJewelBuilderModal({
     setFfPreview(null);
     setFfBusy(true);
     const timer = window.setTimeout(() => {
-      const pair = createForbiddenJewelPair(selectedForbiddenOption.name.en, {
-        flameId: '__ff_preview_flame',
-        fleshId: '__ff_preview_flesh',
-      });
-      const applied = applyForbiddenPairToBuild(build, pair, {
+      const applied = applyForbiddenPairToBuild(build, ffPreviewPair, {
         socket1: ffSocket1 || undefined,
         socket2: ffSocket2 || undefined,
         tree,
@@ -296,10 +323,11 @@ export function EndgameJewelBuilderModal({
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [activeTab, build, ffSocket1, ffSocket2, locale, selectedForbiddenOption, tree]);
+  }, [build, ffSocket1, ffSocket2, locale, ffPreviewPair, tree]);
 
   const toggleWeMod = (modId: string) => {
     setNotice(null);
+    setWeEdited(true);
     setSelectedModIds((prev) => {
       if (prev.includes(modId)) {
         return prev.filter((id) => id !== modId);
@@ -321,11 +349,8 @@ export function EndgameJewelBuilderModal({
   };
 
   const handleEquipWatchersEye = (socketTarget: number | null) => {
-    const item = createWatchersEyeItem(
-      selectedModIds,
-      `watchers-eye-${crypto.randomUUID()}`,
-      sourceEye,
-    );
+    if (!canSaveEye) return;
+    const item = unchangedEye ?? createWatchersEyeItem(selectedModIds, `watchers-eye-${crypto.randomUUID()}`);
     saveDraft();
     let applied = false;
     transformBuild((cur) => {
@@ -355,7 +380,7 @@ export function EndgameJewelBuilderModal({
   };
 
   const handleEquipForbiddenPair = (itemsOnly: boolean) => {
-    if (!selectedForbiddenOption) return;
+    if (!selectedForbiddenOption || (!itemsOnly && needsPairSockets)) return;
     const pair = createForbiddenJewelPair(selectedForbiddenOption.name.en, {
       flameId: `forbidden-flame-${crypto.randomUUID()}`,
       fleshId: `forbidden-flesh-${crypto.randomUUID()}`,
@@ -564,6 +589,16 @@ export function EndgameJewelBuilderModal({
             </div>
           )}
 
+          {(activeTab === 'watchers' ? needsWeSocket : needsPairSockets) && (
+            <p role="status" data-testid="endgame-unsupported-socket-notice"
+              className="min-w-0 break-words rounded border border-amber-500/40 p-2 text-xs text-amber-200">
+              {uiText(locale,
+                `插槽 #${initial.rejectedSocketId} 不支持这些珠宝。请手动选择目标插槽后再镶嵌。`,
+                `Socket #${initial.rejectedSocketId} does not support these jewels. Choose the target sockets before equipping.`,
+                `插槽 #${initial.rejectedSocketId} 不支援這些珠寶。請手動選擇目標插槽後再鑲嵌。`)}
+            </p>
+          )}
+
           {activeTab === 'watchers' ? (
             <div className="min-w-0 space-y-3">
               {/* Active Auras Smart Filter Bar */}
@@ -674,7 +709,22 @@ export function EndgameJewelBuilderModal({
                   </div>
                 </div>
 
-                {selectedModIds.length === 0 ? (
+                {customLines.length > 0 && (
+                  <div role="status" data-testid="endgame-watchers-uncatalogued-notice"
+                    className="min-w-0 break-words rounded border border-sky-500/40 p-2 text-sky-200">
+                    {uiText(locale,
+                      '下列词缀未收录。直接保存会原样保留这颗珠宝。更改词缀后保存会镶嵌新珠宝，原珠宝将保留在装备库中。',
+                      'These modifiers are outside the catalog. Saving without edits keeps this jewel intact. Changing modifiers equips a new jewel and keeps the original in Build Stash.',
+                      '下列詞綴未收錄。直接儲存會原樣保留這顆珠寶。變更詞綴後儲存會鑲嵌新珠寶，原珠寶將保留在裝備庫中。')}
+                    <ul className="mt-1 list-disc pl-4">
+                      {customLines.map((line, index) => {
+                        const label = localizeStatLine(line, locale, 'poe1');
+                        return <li key={index}>{locale === 'zh-TW' ? toTraditionalZh(label) : label}</li>;
+                      })}
+                    </ul>
+                  </div>
+                )}
+                {selectedModIds.length === 0 && !unchangedEye ? (
                   <p className="text-zinc-500">
                     {uiText(
                       locale,
@@ -808,8 +858,8 @@ export function EndgameJewelBuilderModal({
                     onChange={(e) => selectWatchersSocket(Number(e.target.value))}
                     className="pob-input min-w-0 flex-1 max-w-full rounded px-2 py-1.5 text-xs"
                   >
-                    <option value={0}>
-                      {uiText(
+                    <option value={0} disabled={needsWeSocket}>
+                      {needsWeSocket ? socketPrompt : uiText(
                         locale,
                         '仅加入装备库 (不覆盖插槽)',
                         'Add to Build Items Only',
@@ -828,11 +878,11 @@ export function EndgameJewelBuilderModal({
                   <button
                     type="button"
                     data-testid="watchers-equip-btn"
-                    disabled={selectedModIds.length === 0}
+                    disabled={!canSaveEye}
                     onClick={() => handleEquipWatchersEye(weSocketId > 0 ? weSocketId : null)}
                     className="rounded border border-amber-400/60 bg-amber-500/25 hover:bg-amber-500/35 px-3 py-1.5 font-semibold text-amber-100 disabled:opacity-40 cursor-pointer"
                   >
-                    {weSocketId > 0
+                    {weSocketId > 0 || needsWeSocket
                       ? uiText(locale, '生成并镶嵌', 'Create & Socket', '產生並鑲嵌')
                       : uiText(locale, '加入装备库', 'Add to Items', '加入裝備庫')}
                   </button>
@@ -1055,6 +1105,7 @@ export function EndgameJewelBuilderModal({
                         }}
                         className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs text-zinc-200"
                       >
+                        {!ffSocket1 && <option value={0} disabled>{socketPrompt}</option>}
                         {candidateSockets.map((s) => (
                           <option key={s.nodeId} value={s.nodeId}>
                             {s.label}
@@ -1077,6 +1128,7 @@ export function EndgameJewelBuilderModal({
                         onChange={(e) => setFfSocket2(Number(e.target.value))}
                         className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs text-zinc-200"
                       >
+                        {!ffSocket2 && <option value={0} disabled>{socketPrompt}</option>}
                         {candidateSockets
                           .filter((s) => s.nodeId !== ffSocket1)
                           .map((s) => (
@@ -1098,12 +1150,22 @@ export function EndgameJewelBuilderModal({
                   </p>
                 )}
 
+                {conflictingSockets && (
+                  <p role="status" data-testid="endgame-forbidden-limit-conflict"
+                    className="min-w-0 break-words rounded border border-amber-500/40 p-2 text-xs text-amber-200">
+                    {uiText(locale,
+                      `镶嵌后将自动取下插槽 ${conflictingSockets} 中的禁断珠宝，并将其放入装备库。`,
+                      `Equipping this pair will automatically unsocket the Forbidden jewels in ${conflictingSockets} and move them to Build Stash.`,
+                      `鑲嵌後將自動取下插槽 ${conflictingSockets} 中的禁斷珠寶，並將其放入裝備庫。`)}
+                  </p>
+                )}
+
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <button
                       type="button"
                       data-testid="forbidden-equip-pair-btn"
-                      disabled={!selectedForbiddenOption}
+                      disabled={!selectedForbiddenOption || needsPairSockets}
                       onClick={() => handleEquipForbiddenPair(false)}
                       className="rounded border border-rose-400/60 bg-rose-500/25 hover:bg-rose-500/35 px-3 py-1.5 font-semibold text-rose-100 disabled:opacity-40 cursor-pointer"
                     >
