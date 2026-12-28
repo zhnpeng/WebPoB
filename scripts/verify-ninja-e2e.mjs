@@ -9091,7 +9091,7 @@ async function verifyPoe2DirtyImportTreeParity(port, viewport) {
         wegameAfterDirty.mastery52395 === '664',
         `Expected 1.0 Chayula masteryEffect 52395=664 after dirty 0_5 reload, got ${JSON.stringify(wegameAfterDirty)}`,
       );
-      for (const sockId of ['22613', '28544', '47055']) {
+      for (const sockId of (wegameV1Entry.expected?.requireSocketedJewelNodes ?? [25970, 28544, 47055]).map(String)) {
         assert(
           Boolean(wegameAfterDirty.socketedJewels[sockId]),
           `Expected 1.0 jewel socket ${sockId} bound after dirty 0_5 reload, got ${JSON.stringify(wegameAfterDirty.socketedJewels)}`,

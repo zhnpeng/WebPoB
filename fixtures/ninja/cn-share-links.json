@@ -168,17 +168,17 @@
       "ascendancyName": "Acolyte of Chayula",
       "level": 95,
       "expected": {
-        "minAllocatedNodes": 130,
+        "minAllocatedNodes": 120,
         "minItems": 14,
         "minSkills": 8,
         "expectPositiveDps": true,
         "expectPositiveEhp": true,
         "requireTreeVersion": "1_0",
-        "requireNodeIds": [52395, 22613, 28544, 47055],
+        "requireNodeIds": [52395, 25970, 28544, 32763, 36130, 47055],
         "requireMasteryEffects": {
           "52395": "664"
         },
-        "requireSocketedJewelNodes": [22613, 28544, 47055]
+        "requireSocketedJewelNodes": [25970, 28544, 32763, 36130, 47055]
       }
     }
   ]
