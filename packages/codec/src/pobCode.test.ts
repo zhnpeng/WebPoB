@@ -365,6 +365,67 @@ describe('Incoming hit simulation config', () => {
       enemyFireDamage: 24430,
       enemyFirePen: 10,
     });
+
+    // Editing enemyLevel below Lv.80 (e.g. 72 -> 3.6x convMult) keeps canonical pre-conversion Physical on export & reimport
+    for (const [id, expectedBasePhys] of [
+      ['uber_sirus_meteor', 49866],
+      ['sirus_meteor', 31261],
+      ['uber_maven_memory_game', 30615],
+      ['maven_memory_game', 28923],
+    ] as const) {
+      const b = createSamplePoe1Build();
+      Object.assign(b.config, buildEnemyHitConfigPatchFromPreset(undefined, findBossSkillPreset('poe1', id)!, b.config));
+      b.config.enemyLevel = 72;
+      const xml72 = buildToPobXml(b);
+      expect(xml72).toContain(`<Input name="enemyLevel" number="72" />`);
+      expect(xml72).toContain(`<Input name="enemyPhysicalDamage" number="${expectedBasePhys}" />`);
+      const presetDef = findBossSkillPreset('poe1', id)!;
+      const reimported72 = xmlToBuild(xml72);
+      expect(reimported72.config.enemyLevel).toBe(72);
+      expect(reimported72.config.rawInputs).toMatchObject({
+        bossSkillPreset: id,
+        enemyPhysicalDamage: presetDef.damage.Physical,
+        enemyFireDamage: presetDef.damage.Fire,
+        enemyColdDamage: presetDef.damage.Cold,
+        enemyLightningDamage: presetDef.damage.Lightning,
+        enemyChaosDamage: presetDef.damage.Chaos,
+      });
+      expect(reimported72.config.rawInputs).not.toHaveProperty('presetBossSkills');
+    }
+
+    // Incompatible historical 5-component Sirus shares omit presetBossSkills and emit explicit 0 elemental pen
+    for (const [id, tier, lv, val] of [
+      ['uber_sirus_meteor', 'Uber', 85, 11647],
+      ['sirus_meteor', 'Pinnacle', 84, 6851],
+    ] as const) {
+      const legacySirus = importHit(`
+        <Input name="enemyIsBoss" string="${tier}"/>
+        <Input name="enemyLevel" number="${lv}"/>
+        <Input name="bossSkillPreset" string="${id}"/>
+        <Input name="enemyDamageType" string="Spell"/>
+        <Input name="enemyPhysicalDamage" number="${val}"/>
+        <Input name="enemyFireDamage" number="${val}"/>
+        <Input name="enemyColdDamage" number="${val}"/>
+        <Input name="enemyLightningDamage" number="${val}"/>
+        <Input name="enemyChaosDamage" number="${val}"/>`);
+      const legacyXml = buildToPobXml(legacySirus);
+      expect(legacyXml).not.toContain('presetBossSkills');
+      for (const ele of ['Fire', 'Cold', 'Lightning']) {
+        expect(legacyXml).toContain(`<Input name="enemy${ele}Pen" number="0" />`);
+      }
+      for (const type of ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos']) {
+        expect(legacyXml).toContain(`<Input name="enemy${type}Damage" number="${val}" />`);
+      }
+      const restoredLegacySirus = xmlToBuild(legacyXml);
+      expect(restoredLegacySirus.config.rawInputs).toMatchObject({
+        bossSkillPreset: id,
+        enemyPhysicalDamage: val,
+        enemyFireDamage: val,
+        enemyColdDamage: val,
+        enemyLightningDamage: val,
+        enemyChaosDamage: val,
+      });
+    }
   });
 
   it.each(['poe1', 'poe2'] as const)('round-trips all 12 %s inputs through XML and share codes', game => {

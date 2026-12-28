@@ -7,7 +7,9 @@ import {
   isSolverCeilingReached,
   resolveActiveDesktopPoe1BossSkill,
   resolveDesktopBossSkillDisplayDamage,
+  resolveEffectivePoe1DesktopEnemyLevel,
   resolveNativeBossPresetDisplayDamage,
+  resolveNativeConvertedPresetBasePhysical,
   SURVIVE_LAB_RAW_INPUT_KEYS,
   getBossPresetGroupsForGame,
   resolvePresetDamageForRollMode,
@@ -489,7 +491,25 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
   const summary = defence.mitigationBreakdown;
   const roll = raw.enemyHitRollMode ?? summary?.rollMode;
   const mode = roll === 'Min' || roll === 'Max' ? roll : 'Average';
-  const rolledDamage = nativePreset && mode !== 'Average' ? resolvePresetDamageForRollMode(nativePreset, mode) : undefined;
+  const effectiveEnemyLevel = build.game === 'poe1'
+    ? resolveEffectivePoe1DesktopEnemyLevel(
+        build.config.enemyLevel,
+        nativePreset?.isUber || ((raw.enemyIsBoss === 'Uber' || raw.__enemyIsUber === true) && build.config.enemyIsBoss === 'Pinnacle')
+          ? 'Uber'
+          : nativePreset?.enemyIsBoss ?? build.config.enemyIsBoss,
+        build.level,
+      )
+    : build.config.enemyLevel;
+  const needsLevelMaterialize = Boolean(
+    nativePreset &&
+    resolveNativeConvertedPresetBasePhysical(nativePreset, raw, mode) !== undefined &&
+    effectiveEnemyLevel !== nativePreset.enemyLevel,
+  );
+  const rolledDamage = nativePreset && (mode !== 'Average' || needsLevelMaterialize)
+    ? (needsLevelMaterialize
+      ? resolveNativeBossPresetDisplayDamage(nativePreset, raw, mode, true, effectiveEnemyLevel)
+      : resolvePresetDamageForRollMode(nativePreset, mode))
+    : undefined;
   const desktopDamage = desktopSkill ? resolveDesktopBossSkillDisplayDamage(desktopSkill, raw, mode) : undefined;
   const [browse, setBrowse] = useState<boolean>();
   const showCards = browse ?? (!!summary && !!cardPreset);
@@ -571,7 +591,13 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
             );
           })()}
           {getBossSkillPresetsForGame(build.game).map(skill => {
-            const damage = resolveNativeBossPresetDisplayDamage(skill, raw, mode, skill.id === nativePreset?.id);
+            const damage = resolveNativeBossPresetDisplayDamage(
+              skill,
+              raw,
+              mode,
+              skill.id === nativePreset?.id,
+              effectiveEnemyLevel,
+            );
             return <option key={skill.id} value={skill.id}>
               {presetLabel(skill.name, locale)} · {types.filter(type => damage[type] > 0)
                 .map(type => `${typeName(locale, type)} ${amount(damage[type])}`).join(' + ')}

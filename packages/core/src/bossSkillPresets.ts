@@ -1420,7 +1420,6 @@ export function resolveBossSkillPresetFromUpstreamName(
 export function reconcileBossPresetRawInputs(
   game: GameId,
   rawInputs: Record<string, string | number | boolean> | undefined,
-  enemyLevel = 85,
 ): Record<string, string | number | boolean> | undefined {
   if (!rawInputs || typeof rawInputs.bossSkillPreset !== 'string') return rawInputs;
   const tag = rawInputs.bossSkillPreset.trim();
@@ -1442,6 +1441,7 @@ export function reconcileBossPresetRawInputs(
   const rawCold = Number(nextRaw.enemyColdDamage ?? 0);
   const rawLight = Number(nextRaw.enemyLightningDamage ?? 0);
   const rawChaos = Number(nextRaw.enemyChaosDamage ?? 0);
+  const presetMult = poe1MonsterPhysConversionMult(preset.enemyLevel);
   if (
     game === 'poe1' &&
     importedDesktopSkill === 'Maven Memory Game' &&
@@ -1451,7 +1451,7 @@ export function reconcileBossPresetRawInputs(
     rawCold === 0 &&
     rawLight === 0
   ) {
-    const perEle = Math.round((rawPhys * poe1MonsterPhysConversionMult(enemyLevel)) / 3);
+    const perEle = Math.round((rawPhys * presetMult) / 3);
     nextRaw.enemyPhysicalDamage = 0;
     nextRaw.enemyFireDamage = perEle;
     nextRaw.enemyColdDamage = perEle;
@@ -1466,9 +1466,8 @@ export function reconcileBossPresetRawInputs(
     rawLight === 0 &&
     rawChaos === 0
   ) {
-    const mult = poe1MonsterPhysConversionMult(enemyLevel);
     const quarter = Math.round(rawPhys * 0.25);
-    const convEle = Math.round(rawPhys * 0.25 * mult);
+    const convEle = Math.round(rawPhys * 0.25 * presetMult);
     nextRaw.enemyPhysicalDamage = quarter;
     nextRaw.enemyFireDamage = convEle;
     nextRaw.enemyColdDamage = 0;
@@ -1513,12 +1512,101 @@ export function resolvePresetDamageForRollMode(
   };
 }
 
+export function resolveNativeConvertedPresetBasePhysical(
+  preset: BossSkillPreset,
+  rawInputs?: Record<string, string | number | boolean>,
+  rollMode: EnemyDamageRollMode = 'Average',
+): number | undefined {
+  if (preset.game !== 'poe1' || !preset.preConversionTotalDamage) return undefined;
+  const dmgTypes: readonly DefenceDamageType[] = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'];
+  const matchesCanonical =
+    !rawInputs ||
+    dmgTypes.every((type) => {
+      const val = rawInputs[`enemy${type}Damage`];
+      return val === undefined || val === '' || Number(val) === preset.damage[type];
+    });
+  if (matchesCanonical) {
+    return preset.preConversionTotalDamage[rollMode];
+  }
+  const readType = (type: DefenceDamageType) => {
+    const val = rawInputs[`enemy${type}Damage`];
+    return val !== undefined && val !== '' && Number.isFinite(Number(val)) ? Number(val) : preset.damage[type];
+  };
+  const rawPhys = readType('Physical');
+  const rawFire = readType('Fire');
+  const rawCold = readType('Cold');
+  const rawLight = readType('Lightning');
+  const rawChaos = readType('Chaos');
+  const presetMult = poe1MonsterPhysConversionMult(preset.enemyLevel);
+  const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
+  if (
+    (preset.id === 'maven_memory_game' || preset.id === 'uber_maven_memory_game') &&
+    rawPhys === 0 &&
+    rawChaos === 0 &&
+    rawFire > 0 &&
+    rawFire === rawCold &&
+    rawCold === rawLight
+  ) {
+    return Math.round((rawFire * 3) / presetMult) * rollScale;
+  }
+  if (
+    (preset.id === 'sirus_meteor' || preset.id === 'uber_sirus_meteor') &&
+    rawCold === 0 &&
+    rawPhys > 0 &&
+    Math.abs(rawPhys - rawChaos) <= 1 &&
+    Math.abs(rawFire - rawLight) <= 1 &&
+    Math.abs(rawFire - rawPhys * presetMult) <= 4
+  ) {
+    return Math.round((rawPhys + rawFire + rawLight + rawChaos) / (0.5 + 0.5 * presetMult)) * rollScale;
+  }
+  return undefined;
+}
+
+export function evaluateNativeConvertedPresetDamageAtLevel(
+  preset: BossSkillPreset,
+  basePhysical: number,
+  effectiveEnemyLevel: number,
+): Record<DefenceDamageType, number> {
+  const mult = poe1MonsterPhysConversionMult(effectiveEnemyLevel);
+  if (preset.id === 'maven_memory_game' || preset.id === 'uber_maven_memory_game') {
+    const ele = (basePhysical * mult) / 3;
+    return { Physical: 0, Fire: ele, Cold: ele, Lightning: ele, Chaos: 0 };
+  }
+  if (preset.id === 'sirus_meteor' || preset.id === 'uber_sirus_meteor') {
+    return {
+      Physical: basePhysical * 0.25,
+      Fire: basePhysical * 0.25 * mult,
+      Cold: 0,
+      Lightning: basePhysical * 0.25 * mult,
+      Chaos: basePhysical * 0.25,
+    };
+  }
+  return { ...preset.damage };
+}
+
 export function resolveNativeBossPresetDisplayDamage(
   preset: BossSkillPreset,
   rawInputs?: Record<string, string | number | boolean>,
   rollMode: EnemyDamageRollMode = 'Average',
   isSelected = false,
+  effectiveEnemyLevel?: number,
 ): Record<DefenceDamageType, number> {
+  const convertedBasePhys = resolveNativeConvertedPresetBasePhysical(
+    preset,
+    isSelected ? rawInputs : undefined,
+    rollMode,
+  );
+  if (convertedBasePhys !== undefined) {
+    const targetLevel = isSelected && effectiveEnemyLevel !== undefined ? effectiveEnemyLevel : preset.enemyLevel;
+    const converted = evaluateNativeConvertedPresetDamageAtLevel(preset, convertedBasePhys, targetLevel);
+    return {
+      Physical: Math.round(converted.Physical),
+      Fire: Math.round(converted.Fire),
+      Cold: Math.round(converted.Cold),
+      Lightning: Math.round(converted.Lightning),
+      Chaos: Math.round(converted.Chaos),
+    };
+  }
   const dmgTypes: readonly DefenceDamageType[] = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'];
   const hasStoredDiff =
     isSelected &&

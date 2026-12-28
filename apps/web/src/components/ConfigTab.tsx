@@ -8,7 +8,9 @@ import {
   getBossSkillPresetsForGame,
   resolveActiveDesktopPoe1BossSkill,
   resolveDesktopBossSkillDisplayDamage,
+  resolveEffectivePoe1DesktopEnemyLevel,
   resolveNativeBossPresetDisplayDamage,
+  resolveNativeConvertedPresetBasePhysical,
   UPSTREAM_POB1_BOSS_SKILLS,
   type Build,
   type BuildConfig,
@@ -99,6 +101,15 @@ function EnemyHitSection({ build, locale, updateConfig }: {
   const nativePreset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
   const desktopSkill = resolveActiveDesktopPoe1BossSkill(build.game, build.config, build.level);
   const mode = raw.enemyHitRollMode === 'Min' || raw.enemyHitRollMode === 'Max' ? raw.enemyHitRollMode : 'Average';
+  const effectiveEnemyLevel = build.game === 'poe1'
+    ? resolveEffectivePoe1DesktopEnemyLevel(
+        build.config.enemyLevel,
+        nativePreset?.isUber || ((raw.enemyIsBoss === 'Uber' || raw.__enemyIsUber === true) && build.config.enemyIsBoss === 'Pinnacle')
+          ? 'Uber'
+          : nativePreset?.enemyIsBoss ?? build.config.enemyIsBoss,
+        build.level,
+      )
+    : build.config.enemyLevel;
   const desktopDamage = desktopSkill ? resolveDesktopBossSkillDisplayDamage(desktopSkill, raw, mode) : undefined;
   const activeCategory = desktopSkill?.damageType ?? String(raw.enemyDamageType ?? 'Average');
   const active = !!imported || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
@@ -125,6 +136,15 @@ function EnemyHitSection({ build, locale, updateConfig }: {
       rawInputs.presetBossSkills.trim() !== 'None' &&
       Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, rawInputs.presetBossSkills.trim());
     delete rawInputs.bossSkillPreset;
+    if (
+      nativePreset &&
+      resolveNativeConvertedPresetBasePhysical(nativePreset, raw, mode) !== undefined &&
+      effectiveEnemyLevel !== nativePreset.enemyLevel
+    ) {
+      const materialized = resolveNativeBossPresetDisplayDamage(nativePreset, raw, mode, true, effectiveEnemyLevel);
+      for (const [type] of hitTypes) rawInputs[`enemy${type}Damage`] = materialized[type];
+      delete rawInputs.enemyHitRollMode;
+    }
     if (!hasDesktopPreset || key === 'enemyDamageType') {
       delete rawInputs.presetBossSkills;
       delete rawInputs.enemyDamageRollRange;
@@ -191,7 +211,13 @@ function EnemyHitSection({ build, locale, updateConfig }: {
               );
             })()}
             {getBossSkillPresetsForGame(build.game).map(skill => {
-              const scaled = resolveNativeBossPresetDisplayDamage(skill, raw, mode, skill.id === nativePreset?.id);
+              const scaled = resolveNativeBossPresetDisplayDamage(
+                skill,
+                raw,
+                mode,
+                skill.id === nativePreset?.id,
+                effectiveEnemyLevel,
+              );
               const damage = hitTypes.filter(([type]) => scaled[type] > 0);
               const total = damage.reduce((sum, [type]) => sum + scaled[type], 0);
               const hint = damage.length === 1 && damage[0]

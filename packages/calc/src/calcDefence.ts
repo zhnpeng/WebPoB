@@ -17,6 +17,7 @@ import {
   ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, reconcileBossPresetRawInputs, resolvePresetDamageForRollMode,
   UPSTREAM_POB1_BOSS_SKILLS, evaluateUpstreamPoe1BossSkill, poe1MonsterPhysConversionMult,
   resolveEffectivePoe1DesktopEnemyLevel,
+  resolveNativeConvertedPresetBasePhysical, evaluateNativeConvertedPresetDamageAtLevel,
   type MultiHitSimulationStep, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
   type DefenceHitSimulationSummary, type DefenceDamageTypeBreakdown, type DefenceMitigationSourceEntry,
   type DefenceMultiplicativeFactor, type DefenceDamageType, type EnemyDamageCategory,
@@ -2795,6 +2796,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? rawConfig.enemyHitRollMode : 'Average';
   const critMode = rawConfig.enemyHitCritMode === 'Never' || rawConfig.enemyHitCritMode === 'Always'
     ? rawConfig.enemyHitCritMode : 'Average';
+  const convertedNativeBasePhys = activeBossPreset && isPoe1
+    ? resolveNativeConvertedPresetBasePhysical(activeBossPreset, rawConfig, rollMode)
+    : undefined;
+  const convertedNativeAtLevel = activeBossPreset && convertedNativeBasePhys !== undefined
+    ? evaluateNativeConvertedPresetDamageAtLevel(activeBossPreset, convertedNativeBasePhys, level)
+    : undefined;
   const rolled = activeBossPreset && types.every(type => {
     const key = 'enemy' + type + 'Damage';
     return !hasInput(key) || Number(rawConfig[key]) === activeBossPreset.damage[type];
@@ -2807,44 +2814,18 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const base = hasInput(key) ? inputNumber(key, 0) : upstreamSkill.placeholderDamage[type];
       return clamp(base, 0, 1e12) * rollScale;
     }
+    if (convertedNativeAtLevel) {
+      return clamp(convertedNativeAtLevel[type], 0, 1e12);
+    }
     const fallback = normal && isPoe1 && i > 0 ? 0 : i === 4 ? Math.round(defaultDamage / (uber ? 4 : 2.5)) : defaultDamage;
     return rolled?.[type] ?? clamp(inputNumber('enemy' + type + 'Damage',
       activeBossPreset?.damage[type] ?? fallback) * rollScale, 0, 1e12);
   });
-  const baseIncoming = incoming.slice();
   const extraElemental = incoming[0]! * clamp(inputNumber('simMapPhysAsExtraEle', 0), 0, 1e6) / 300;
   for (let i = 1; i <= 3; i++) incoming[i]! += extraElemental;
   // CalcDefence.lua totalEnemyDamageIn precedes conversion, damage modifiers and crit.
-  // Native presets store converted components unless a player asymmetrically edited an individual element.
-  let preConversionNativeTotal: number | undefined;
-  if (rolled && activeBossPreset?.preConversionTotalDamage) {
-    preConversionNativeTotal = activeBossPreset.preConversionTotalDamage[rollMode];
-  } else if (activeBossPreset?.preConversionTotalDamage && isPoe1) {
-    const convMult = poe1MonsterPhysConversionMult(level);
-    if (
-      (activeBossPreset.id === 'maven_memory_game' || activeBossPreset.id === 'uber_maven_memory_game') &&
-      baseIncoming[0] === 0 &&
-      baseIncoming[4] === 0 &&
-      baseIncoming[1]! > 0 &&
-      baseIncoming[1] === baseIncoming[2] &&
-      baseIncoming[2] === baseIncoming[3]
-    ) {
-      preConversionNativeTotal = Math.round((baseIncoming[1]! * 3) / convMult);
-    } else if (
-      (activeBossPreset.id === 'sirus_meteor' || activeBossPreset.id === 'uber_sirus_meteor') &&
-      baseIncoming[2] === 0 &&
-      baseIncoming[0]! > 0 &&
-      Math.abs(baseIncoming[0]! - baseIncoming[4]!) <= 1 &&
-      Math.abs(baseIncoming[1]! - baseIncoming[3]!) <= 1 &&
-      Math.abs(baseIncoming[1]! - baseIncoming[0]! * convMult) <= 4
-    ) {
-      preConversionNativeTotal = Math.round(
-        (baseIncoming[0]! + baseIncoming[1]! + baseIncoming[3]! + baseIncoming[4]!) / (0.5 + 0.5 * convMult),
-      );
-    }
-  }
-  const enemyTotal = preConversionNativeTotal !== undefined
-    ? preConversionNativeTotal + extraElemental * 3
+  const enemyTotal = convertedNativeBasePhys !== undefined
+    ? convertedNativeBasePhys + extraElemental * 3
     : incoming.reduce((sum, hit) => sum + hit, 0);
   const categoryIndex = categories.findIndex(value => value === category);
   const projectileShare = category === 'Average' ? 0.5 : category === 'Projectile' || category === 'SpellProjectile' ? 1 : 0;

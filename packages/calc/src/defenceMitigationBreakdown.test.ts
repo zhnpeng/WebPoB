@@ -1149,5 +1149,51 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
       const desktopEvaluated = calculateBuild(xmlToBuild(desktopOnlyXml));
       expect(desktopEvaluated.defence.effectiveHitPool).toBe(expectedEhp);
     }
+
+    // Editing Enemy Level below Lv.80 (72 -> 3.6x monsterPhysConversionMult) scales converted components consistently
+    // across initial calc, display helper, Desktop-only XML evaluation, and WebPoB reimport.
+    for (const presetId of ['uber_sirus_meteor', 'sirus_meteor', 'uber_maven_memory_game', 'maven_memory_game'] as const) {
+      const b72 = xmlToBuild(base.xml);
+      Object.assign(
+        b72.config,
+        buildEnemyHitConfigPatchFromPreset(b72.config.rawInputs, findBossSkillPreset('poe1', presetId)!, b72.config),
+      );
+      b72.config.enemyLevel = 72;
+      const beforeCalc = calculateBuild(b72);
+      const beforeComponents = beforeCalc.defence.mitigationBreakdown!.byType.map(r => r.incomingRaw);
+      const exported72 = buildToPobXml(b72);
+      const afterCalc = calculateBuild(xmlToBuild(exported72));
+      const desktop72Calc = calculateBuild(xmlToBuild(exported72.replace(/<Input name="bossSkillPreset"[^/]*\/>/g, '')));
+      expect(afterCalc.defence.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual(beforeComponents);
+      expect(afterCalc.defence.effectiveHitPool).toBe(beforeCalc.defence.effectiveHitPool);
+      expect(desktop72Calc.defence.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual(beforeComponents);
+      expect(desktop72Calc.defence.effectiveHitPool).toBe(beforeCalc.defence.effectiveHitPool);
+    }
+
+    // Historical 5-component Sirus Meteor shares keep 5 equal components and 0% pen without double-conversion
+    for (const [id, tier, lv, val, expectedEhp] of [
+      ['uber_sirus_meteor', 'Uber', 85, 11647, 29438],
+      ['sirus_meteor', 'Pinnacle', 84, 6851, 41234],
+    ] as const) {
+      const hist = xmlToBuild(base.xml.replace(
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        `<Input name="enemyLevel" number="${lv}"/>
+    <Input name="enemyIsBoss" string="${tier}"/>
+    <Input name="bossSkillPreset" string="${id}"/>
+    <Input name="enemyDamageType" string="Spell"/>
+    <Input name="enemyPhysicalDamage" number="${val}"/>
+    <Input name="enemyFireDamage" number="${val}"/>
+    <Input name="enemyColdDamage" number="${val}"/>
+    <Input name="enemyLightningDamage" number="${val}"/>
+    <Input name="enemyChaosDamage" number="${val}"/>`,
+      ));
+      const histXml = buildToPobXml(hist);
+      for (const candidate of [hist, xmlToBuild(histXml), xmlToBuild(histXml.replace(/<Input name="bossSkillPreset"[^/]*\/>/g, ''))]) {
+        const { defence } = calculateBuild(candidate);
+        expect(defence.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual([val, val, val, val, val]);
+        expect(defence.mitigationBreakdown!.byType.map(r => r.enemyPenPct)).toEqual([0, 0, 0, 0, 0]);
+        expect(defence.effectiveHitPool).toBe(expectedEhp);
+      }
+    }
   });
 });

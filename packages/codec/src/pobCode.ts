@@ -21,9 +21,9 @@ import {
   isValidPoe2PlannerSlot,
   normalizePoe2PlannerSlotNoteMode,
   findBossSkillPreset,
-  poe1MonsterPhysConversionMult,
   reconcileBossPresetRawInputs,
   resolveBossSkillPresetFromUpstreamName,
+  resolveNativeConvertedPresetBasePhysical,
   resolveUpstreamPoe1SkillForPresetId,
   sanitizePoe2BuildPlannerMetadata,
   sanitizeOrderIdsForSpec,
@@ -1518,35 +1518,15 @@ export function buildToPobXml(build: Build): string {
   // so exported XML preserves Desktop skill restrictions, conversion, Alluring Abyss, and 0% tier-pen suppression.
   if (!poe2 && activeNativePreset) {
     const raw = cfg.rawInputs ?? {};
-    if (mappedUpstream) {
+    const isConvertingDesktopSkill =
+      mappedUpstream?.upstreamName === 'Maven Memory Game' || mappedUpstream?.upstreamName === 'Sirus Meteor';
+    const convertedBasePhys = isConvertingDesktopSkill
+      ? resolveNativeConvertedPresetBasePhysical(activeNativePreset, raw, 'Average')
+      : undefined;
+    if (mappedUpstream && (!isConvertingDesktopSkill || convertedBasePhys !== undefined)) {
       setStr('presetBossSkills', mappedUpstream.upstreamName);
-      const rawPhys = Number(raw.enemyPhysicalDamage ?? activeNativePreset.damage.Physical);
-      const rawFire = Number(raw.enemyFireDamage ?? activeNativePreset.damage.Fire);
-      const rawCold = Number(raw.enemyColdDamage ?? activeNativePreset.damage.Cold);
-      const rawLight = Number(raw.enemyLightningDamage ?? activeNativePreset.damage.Lightning);
-      const rawChaos = Number(raw.enemyChaosDamage ?? activeNativePreset.damage.Chaos);
-      const convMult = poe1MonsterPhysConversionMult(effectiveExportEnemyLevel);
-      if (
-        mappedUpstream.upstreamName === 'Maven Memory Game' &&
-        rawPhys === 0 &&
-        rawChaos === 0 &&
-        rawFire > 0 &&
-        rawFire === rawCold &&
-        rawCold === rawLight
-      ) {
-        setNum('enemyPhysicalDamage', Math.round((rawFire * 3) / convMult));
-        setNum('enemyFireDamage', 0);
-        setNum('enemyColdDamage', 0);
-        setNum('enemyLightningDamage', 0);
-        setNum('enemyChaosDamage', 0);
-      } else if (
-        mappedUpstream.upstreamName === 'Sirus Meteor' &&
-        rawCold === 0 &&
-        rawPhys > 0 &&
-        Math.abs(rawPhys - rawChaos) <= 1 &&
-        Math.abs(rawFire - rawLight) <= 1
-      ) {
-        setNum('enemyPhysicalDamage', Math.round((rawPhys + rawFire + rawLight + rawChaos) / (0.5 + 0.5 * convMult)));
+      if (convertedBasePhys !== undefined) {
+        setNum('enemyPhysicalDamage', Math.round(convertedBasePhys));
         setNum('enemyFireDamage', 0);
         setNum('enemyColdDamage', 0);
         setNum('enemyLightningDamage', 0);
@@ -3445,7 +3425,7 @@ export function xmlToBuild(xml: string): Build {
   // level, tier and roll range and must never be saved as explicit overrides.
   let reconciledNativePreset: ReturnType<typeof findBossSkillPreset>;
   if (rawInputs.bossSkillPreset !== undefined) {
-    rawInputs = reconcileBossPresetRawInputs(game, rawInputs, config.enemyLevel) ?? rawInputs;
+    rawInputs = reconcileBossPresetRawInputs(game, rawInputs) ?? rawInputs;
     reconciledNativePreset = findBossSkillPreset(game, typeof rawInputs.bossSkillPreset === 'string' ? rawInputs.bossSkillPreset : undefined);
   }
   const isUber = Boolean(rawInputs.__enemyIsUber);
