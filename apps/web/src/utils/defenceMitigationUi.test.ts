@@ -149,6 +149,33 @@ describe('custom hit edits', () => {
       expect(dotHtml).not.toContain('data-testid="calcs-ehp-telemetry"');
       expect(dotHtml).not.toContain('9,999');
     }
+
+    // Legacy 34,000×3 native share displays 34,000 on the selected option, and Uber Atziri displays 39,088 (24,430 × 1.6)
+    const legacyBuild = createEmptyBuild('poe1');
+    legacyBuild.level = 100;
+    legacyBuild.config = {
+      ...legacyBuild.config,
+      enemyLevel: 85,
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: {
+        bossSkillPreset: 'uber_maven_memory_game',
+        enemyIsBoss: 'Uber',
+        __enemyIsUber: true,
+        enemyDamageType: 'Spell',
+        enemyPhysicalDamage: 0,
+        enemyFireDamage: 34000,
+        enemyColdDamage: 34000,
+        enemyLightningDamage: 34000,
+        enemyChaosDamage: 0,
+      },
+    };
+    const legacyCalc = calculateBuild(legacyBuild);
+    const legacyHtml = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
+      build: legacyBuild, locale, defence: legacyCalc.defence, updateConfig: () => {},
+    }));
+    checkLocale(legacyHtml, locale);
+    expect(legacyHtml).toContain('34,000');
+    expect(legacyHtml).toContain('39,088');
   });
 });
 

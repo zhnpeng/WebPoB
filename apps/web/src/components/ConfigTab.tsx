@@ -8,7 +8,7 @@ import {
   getBossSkillPresetsForGame,
   resolveActiveDesktopPoe1BossSkill,
   resolveDesktopBossSkillDisplayDamage,
-  resolvePresetDamageForRollMode,
+  resolveNativeBossPresetDisplayDamage,
   UPSTREAM_POB1_BOSS_SKILLS,
   type Build,
   type BuildConfig,
@@ -191,7 +191,7 @@ function EnemyHitSection({ build, locale, updateConfig }: {
               );
             })()}
             {getBossSkillPresetsForGame(build.game).map(skill => {
-              const scaled = resolvePresetDamageForRollMode(skill, mode);
+              const scaled = resolveNativeBossPresetDisplayDamage(skill, raw, mode, skill.id === nativePreset?.id);
               const damage = hitTypes.filter(([type]) => scaled[type] > 0);
               const total = damage.reduce((sum, [type]) => sum + scaled[type], 0);
               const hint = damage.length === 1 && damage[0]

@@ -325,6 +325,48 @@ describe('Incoming hit simulation config', () => {
     expect(xml).not.toContain('string="Guardian"');
   });
 
+  it('encodes mapped native PoE 1 presets with Desktop presetBossSkills and pre-conversion Physical inputs while preserving lossless WebPoB round-trips', () => {
+    const mavenBuild = createSamplePoe1Build();
+    Object.assign(
+      mavenBuild.config,
+      buildEnemyHitConfigPatchFromPreset(undefined, findBossSkillPreset('poe1', 'uber_maven_memory_game')!, mavenBuild.config),
+    );
+    const mavenXml = buildToPobXml(mavenBuild);
+    expect(mavenXml).toContain('<Input name="presetBossSkills" string="Maven Memory Game" />');
+    expect(mavenXml).toContain('<Input name="enemyIsBoss" string="Uber" />');
+    expect(mavenXml).toContain('<Input name="enemyPhysicalDamage" number="30615" />');
+    expect(mavenXml).toContain('<Input name="enemyFireDamage" number="0" />');
+    const restoredMaven = xmlToBuild(mavenXml);
+    expect(restoredMaven.config.rawInputs).toMatchObject({
+      bossSkillPreset: 'uber_maven_memory_game',
+      enemyPhysicalDamage: 0,
+      enemyFireDamage: 40820,
+      enemyColdDamage: 40820,
+      enemyLightningDamage: 40820,
+      enemyChaosDamage: 0,
+    });
+    expect(restoredMaven.config.rawInputs).not.toHaveProperty('presetBossSkills');
+
+    const atziriBuild = createSamplePoe1Build();
+    Object.assign(
+      atziriBuild.config,
+      buildEnemyHitConfigPatchFromPreset(undefined, findBossSkillPreset('poe1', 'uber_atziri_flameblast')!, atziriBuild.config),
+    );
+    const atziriXml = buildToPobXml(atziriBuild);
+    expect(atziriXml).toContain('<Input name="presetBossSkills" string="Atziri Flameblast" />');
+    expect(atziriXml).toContain('<Input name="enemyIsBoss" string="Uber" />');
+    expect(atziriXml).toContain('<Input name="enemyFireDamage" number="24430" />');
+    const restoredAtziri = xmlToBuild(atziriXml);
+    expect(restoredAtziri.config.enemyIsBoss).toBe('Guardian');
+    expect(restoredAtziri.config.rawInputs).toMatchObject({
+      bossSkillPreset: 'uber_atziri_flameblast',
+      enemyIsBoss: 'Uber',
+      __enemyIsUber: true,
+      enemyFireDamage: 24430,
+      enemyFirePen: 10,
+    });
+  });
+
   it.each(['poe1', 'poe2'] as const)('round-trips all 12 %s inputs through XML and share codes', game => {
     const build = game === 'poe1' ? createSamplePoe1Build() : createSamplePoe2Build();
     const hit = {

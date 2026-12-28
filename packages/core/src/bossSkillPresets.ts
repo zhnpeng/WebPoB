@@ -1383,6 +1383,21 @@ export function clearEnemyHitPresetOnEnemyTypeChange(
   return nextRaw;
 }
 
+export function resolveUpstreamPoe1SkillForPresetId(
+  presetId: string | undefined,
+): { upstreamName: string; isUber: boolean; earlierUber?: boolean } | undefined {
+  if (!presetId) return undefined;
+  for (const [upstreamName, entry] of Object.entries(UPSTREAM_POB1_BOSS_SKILL_PRESET_MAP)) {
+    if (entry.normal === presetId) {
+      return { upstreamName, isUber: false, ...(entry.earlierUber ? { earlierUber: true } : {}) };
+    }
+    if (entry.uber === presetId) {
+      return { upstreamName, isUber: true, ...(entry.earlierUber ? { earlierUber: true } : {}) };
+    }
+  }
+  return undefined;
+}
+
 export function resolveBossSkillPresetFromUpstreamName(
   upstreamName: string | undefined,
   isUberOrPinnacle?: 'None' | 'Boss' | 'Guardian' | 'Pinnacle' | 'Uber' | string,
@@ -1405,6 +1420,7 @@ export function resolveBossSkillPresetFromUpstreamName(
 export function reconcileBossPresetRawInputs(
   game: GameId,
   rawInputs: Record<string, string | number | boolean> | undefined,
+  enemyLevel = 85,
 ): Record<string, string | number | boolean> | undefined {
   if (!rawInputs || typeof rawInputs.bossSkillPreset !== 'string') return rawInputs;
   const tag = rawInputs.bossSkillPreset.trim();
@@ -1420,6 +1436,45 @@ export function reconcileBossPresetRawInputs(
   const preset = findBossSkillPreset(game, tag);
   if (!preset) return rawInputs;
   const nextRaw: Record<string, string | number | boolean> = { ...rawInputs };
+  const importedDesktopSkill = typeof rawInputs.presetBossSkills === 'string' ? rawInputs.presetBossSkills.trim() : '';
+  const rawPhys = Number(nextRaw.enemyPhysicalDamage ?? 0);
+  const rawFire = Number(nextRaw.enemyFireDamage ?? 0);
+  const rawCold = Number(nextRaw.enemyColdDamage ?? 0);
+  const rawLight = Number(nextRaw.enemyLightningDamage ?? 0);
+  const rawChaos = Number(nextRaw.enemyChaosDamage ?? 0);
+  if (
+    game === 'poe1' &&
+    importedDesktopSkill === 'Maven Memory Game' &&
+    (preset.id === 'maven_memory_game' || preset.id === 'uber_maven_memory_game') &&
+    rawPhys > 0 &&
+    rawFire === 0 &&
+    rawCold === 0 &&
+    rawLight === 0
+  ) {
+    const perEle = Math.round((rawPhys * poe1MonsterPhysConversionMult(enemyLevel)) / 3);
+    nextRaw.enemyPhysicalDamage = 0;
+    nextRaw.enemyFireDamage = perEle;
+    nextRaw.enemyColdDamage = perEle;
+    nextRaw.enemyLightningDamage = perEle;
+    nextRaw.enemyChaosDamage = 0;
+  } else if (
+    game === 'poe1' &&
+    importedDesktopSkill === 'Sirus Meteor' &&
+    (preset.id === 'sirus_meteor' || preset.id === 'uber_sirus_meteor') &&
+    rawPhys > 0 &&
+    rawFire === 0 &&
+    rawLight === 0 &&
+    rawChaos === 0
+  ) {
+    const mult = poe1MonsterPhysConversionMult(enemyLevel);
+    const quarter = Math.round(rawPhys * 0.25);
+    const convEle = Math.round(rawPhys * 0.25 * mult);
+    nextRaw.enemyPhysicalDamage = quarter;
+    nextRaw.enemyFireDamage = convEle;
+    nextRaw.enemyColdDamage = 0;
+    nextRaw.enemyLightningDamage = convEle;
+    nextRaw.enemyChaosDamage = quarter;
+  }
   delete nextRaw.presetBossSkills;
   delete nextRaw.enemyDamageRollRange;
   const penPairs = [
@@ -1455,6 +1510,40 @@ export function resolvePresetDamageForRollMode(
     Cold: preset.damageRange.Cold?.[idx] ?? preset.damage.Cold,
     Lightning: preset.damageRange.Lightning?.[idx] ?? preset.damage.Lightning,
     Chaos: preset.damageRange.Chaos?.[idx] ?? preset.damage.Chaos,
+  };
+}
+
+export function resolveNativeBossPresetDisplayDamage(
+  preset: BossSkillPreset,
+  rawInputs?: Record<string, string | number | boolean>,
+  rollMode: EnemyDamageRollMode = 'Average',
+  isSelected = false,
+): Record<DefenceDamageType, number> {
+  const dmgTypes: readonly DefenceDamageType[] = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'];
+  const hasStoredDiff =
+    isSelected &&
+    Boolean(rawInputs) &&
+    dmgTypes.some((type) => {
+      const val = rawInputs?.[`enemy${type}Damage`];
+      return val !== undefined && val !== '' && Number.isFinite(Number(val)) && Number(val) !== preset.damage[type];
+    });
+  const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
+  const base = hasStoredDiff
+    ? {
+        Physical: Number(rawInputs?.enemyPhysicalDamage ?? preset.damage.Physical) * rollScale,
+        Fire: Number(rawInputs?.enemyFireDamage ?? preset.damage.Fire) * rollScale,
+        Cold: Number(rawInputs?.enemyColdDamage ?? preset.damage.Cold) * rollScale,
+        Lightning: Number(rawInputs?.enemyLightningDamage ?? preset.damage.Lightning) * rollScale,
+        Chaos: Number(rawInputs?.enemyChaosDamage ?? preset.damage.Chaos) * rollScale,
+      }
+    : resolvePresetDamageForRollMode(preset, rollMode);
+  const dmgMult = 1 + (preset.enemyDamageIncPct ?? 0) / 100;
+  return {
+    Physical: Math.round(base.Physical * dmgMult),
+    Fire: Math.round(base.Fire * dmgMult),
+    Cold: Math.round(base.Cold * dmgMult),
+    Lightning: Math.round(base.Lightning * dmgMult),
+    Chaos: Math.round(base.Chaos * dmgMult),
   };
 }
 

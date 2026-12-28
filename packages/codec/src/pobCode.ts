@@ -20,12 +20,16 @@ import {
   POE2_PLANNER_SLOTS,
   isValidPoe2PlannerSlot,
   normalizePoe2PlannerSlotNoteMode,
+  findBossSkillPreset,
+  poe1MonsterPhysConversionMult,
   reconcileBossPresetRawInputs,
   resolveBossSkillPresetFromUpstreamName,
+  resolveUpstreamPoe1SkillForPresetId,
   sanitizePoe2BuildPlannerMetadata,
   sanitizeOrderIdsForSpec,
   getWeaponSetForSlot,
   type Build,
+  type BuildConfig,
   type EquipmentSlotId,
   type GameId,
   type GemInstance,
@@ -1252,10 +1256,16 @@ export function buildToPobXml(build: Build): string {
   // <Config>
   const cfg = build.config;
   const poe2 = build.game === 'poe2';
-  const isUber = Boolean(cfg.rawInputs?.__enemyIsUber) || cfg.rawInputs?.enemyIsBoss === 'Uber';
-  const boss = cfg.enemyIsBoss === 'Guardian' ? 'Boss'
-    : cfg.enemyIsBoss === 'Pinnacle' && isUber ? 'Uber' : cfg.enemyIsBoss;
-  const defaultEnemyLevel = resolveDefaultEnemyLevel(build.game, cfg.enemyIsBoss, build.level, { isUber });
+  const activeNativePreset = !poe2
+    ? findBossSkillPreset('poe1', typeof cfg.rawInputs?.bossSkillPreset === 'string' ? cfg.rawInputs.bossSkillPreset : undefined)
+    : undefined;
+  const mappedUpstream = resolveUpstreamPoe1SkillForPresetId(activeNativePreset?.id);
+  const isUber = Boolean(cfg.rawInputs?.__enemyIsUber) || cfg.rawInputs?.enemyIsBoss === 'Uber' || Boolean(activeNativePreset?.isUber);
+  const boss = isUber ? 'Uber'
+    : cfg.enemyIsBoss === 'Guardian' ? 'Boss'
+    : cfg.enemyIsBoss;
+  const exportEnemyTier: BuildConfig['enemyIsBoss'] = boss === 'Uber' ? 'Pinnacle' : cfg.enemyIsBoss;
+  const defaultEnemyLevel = resolveDefaultEnemyLevel(build.game, exportEnemyTier, build.level, { isUber: boss === 'Uber' });
   const effectiveExportEnemyLevel = !poe2
     ? (typeof cfg.enemyLevel === 'number' && Number.isFinite(cfg.enemyLevel) && cfg.enemyLevel > 0
       ? Math.min(85, Math.round(cfg.enemyLevel))
@@ -1263,9 +1273,9 @@ export function buildToPobXml(build: Build): string {
     : cfg.enemyLevel;
   const defaultEnemyDefences = resolveDefaultEnemyDefences(
     build.game,
-    cfg.enemyIsBoss,
+    exportEnemyTier,
     effectiveExportEnemyLevel,
-    { isUber },
+    { isUber: boss === 'Uber' },
   );
   lines.push(`  <Config activeConfigSet="1">`);
   lines.push(`    <ConfigSet id="1">`);
@@ -1500,6 +1510,54 @@ export function buildToPobXml(build: Build): string {
         setNum(key, value);
       } else if (typeof value === 'string') {
         setStr(key, value);
+      }
+    }
+  }
+
+  // Synthesize Desktop PoB 1 `presetBossSkills` and pre-conversion Physical inputs for active native WebPoB presets
+  // so exported XML preserves Desktop skill restrictions, conversion, Alluring Abyss, and 0% tier-pen suppression.
+  if (!poe2 && activeNativePreset) {
+    const raw = cfg.rawInputs ?? {};
+    if (mappedUpstream) {
+      setStr('presetBossSkills', mappedUpstream.upstreamName);
+      const rawPhys = Number(raw.enemyPhysicalDamage ?? activeNativePreset.damage.Physical);
+      const rawFire = Number(raw.enemyFireDamage ?? activeNativePreset.damage.Fire);
+      const rawCold = Number(raw.enemyColdDamage ?? activeNativePreset.damage.Cold);
+      const rawLight = Number(raw.enemyLightningDamage ?? activeNativePreset.damage.Lightning);
+      const rawChaos = Number(raw.enemyChaosDamage ?? activeNativePreset.damage.Chaos);
+      const convMult = poe1MonsterPhysConversionMult(effectiveExportEnemyLevel);
+      if (
+        mappedUpstream.upstreamName === 'Maven Memory Game' &&
+        rawPhys === 0 &&
+        rawChaos === 0 &&
+        rawFire > 0 &&
+        rawFire === rawCold &&
+        rawCold === rawLight
+      ) {
+        setNum('enemyPhysicalDamage', Math.round((rawFire * 3) / convMult));
+        setNum('enemyFireDamage', 0);
+        setNum('enemyColdDamage', 0);
+        setNum('enemyLightningDamage', 0);
+        setNum('enemyChaosDamage', 0);
+      } else if (
+        mappedUpstream.upstreamName === 'Sirus Meteor' &&
+        rawCold === 0 &&
+        rawPhys > 0 &&
+        Math.abs(rawPhys - rawChaos) <= 1 &&
+        Math.abs(rawFire - rawLight) <= 1
+      ) {
+        setNum('enemyPhysicalDamage', Math.round((rawPhys + rawFire + rawLight + rawChaos) / (0.5 + 0.5 * convMult)));
+        setNum('enemyFireDamage', 0);
+        setNum('enemyColdDamage', 0);
+        setNum('enemyLightningDamage', 0);
+        setNum('enemyChaosDamage', 0);
+      }
+    } else if (boss === 'Pinnacle' || boss === 'Uber') {
+      for (const ele of ['Fire', 'Cold', 'Lightning'] as const) {
+        const penKey = `enemy${ele}Pen`;
+        if (!configInputs.has(penKey)) {
+          setNum(penKey, activeNativePreset.penetration?.[ele] ?? 0);
+        }
       }
     }
   }
@@ -3385,8 +3443,10 @@ export function xmlToBuild(xml: string): Build {
   }
   // Only WebPoB shares materialize the hit. Desktop skill placeholders depend on
   // level, tier and roll range and must never be saved as explicit overrides.
+  let reconciledNativePreset: ReturnType<typeof findBossSkillPreset>;
   if (rawInputs.bossSkillPreset !== undefined) {
-    rawInputs = reconcileBossPresetRawInputs(game, rawInputs) ?? rawInputs;
+    rawInputs = reconcileBossPresetRawInputs(game, rawInputs, config.enemyLevel) ?? rawInputs;
+    reconciledNativePreset = findBossSkillPreset(game, typeof rawInputs.bossSkillPreset === 'string' ? rawInputs.bossSkillPreset : undefined);
   }
   const isUber = Boolean(rawInputs.__enemyIsUber);
   // Apply official PoB 1 & PoB 2 default enemy resists, armour & evasion for any non-explicit field
@@ -3402,6 +3462,9 @@ export function xmlToBuild(xml: string): Build {
   if (!explicitEnemyChaosRes) config.enemyChaosResist = defaultEnemy.enemyChaosResist;
   if (!explicitEnemyArmour) config.enemyArmour = defaultEnemy.enemyArmour;
   if (!explicitEnemyEvasion) config.enemyEvasion = defaultEnemy.enemyEvasion;
+  if (reconciledNativePreset?.isUber && reconciledNativePreset.enemyIsBoss === 'Guardian') {
+    config.enemyIsBoss = 'Guardian';
+  }
 
   // Parse optional PoB <Party><ImportedBuffs> aurabot / party buffs
   const partyMatch = findFirstXmlElement(xml, 'Party', { pairedOnly: true });

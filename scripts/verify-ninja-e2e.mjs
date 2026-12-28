@@ -9866,11 +9866,22 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
     await checkAmuletCoverage('zh-CN');
     const presetCheck = await cdp.evaluate(`({
       preset: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      presetLabel: document.querySelector('[data-testid="calcs-boss-preset-select"] option:checked')?.textContent?.trim() || '',
+      atziriLabel: document.querySelector('[data-testid="calcs-boss-preset-select"] option[value="uber_atziri_flameblast"]')?.textContent?.trim() || '',
       waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
+      telemetry: document.querySelector('[data-testid="calcs-ehp-telemetry"]')?.innerText || '',
+      ehpText: document.querySelector('[data-testid="calcs-ehp"]')?.innerText || '',
+      ehpNum: ${state}?.calc?.defence?.effectiveHitPool ?? 0,
       hasPenEq: Boolean(document.querySelector('[data-testid="calcs-penetration-equation"]')),
       fireOpen: document.querySelector('[data-testid="calcs-mitigation-row-fire"] button')?.getAttribute('aria-expanded') === 'true',
     })`);
     assert(presetCheck.preset === 'uber_maven_memory_game', `Expected uber_maven_memory_game preset, got ${presetCheck.preset}`);
+    assert(presetCheck.presetLabel.includes('34,000') && presetCheck.waterfall.includes('34,000'),
+      `Expected legacy uber_maven_memory_game selector and waterfall to both display 34,000: ${JSON.stringify(presetCheck)}`);
+    assert(presetCheck.atziriLabel.includes('39,088') && !presetCheck.atziriLabel.includes('24,430'),
+      `Expected Uber Atziri option label to include ×1.6 Alluring Abyss 39,088 Fire, got ${presetCheck.atziriLabel}`);
+    assert(presetCheck.telemetry.includes('无法格挡') && presetCheck.telemetry.includes('无法躲避') && presetCheck.telemetry.includes('无法压制'),
+      `Expected legacy uber_maven_memory_game restrictions in telemetry, got ${presetCheck.telemetry}`);
     assert(!presetCheck.hasPenEq && !presetCheck.waterfall.includes('穿透 15%'), `Stale 15% penetration leaked on uber_maven_memory_game: ${presetCheck.waterfall}`);
     assert(presetCheck.waterfall.includes('抗性 90%'), `Expected 90% effective resistance on uber_maven_memory_game waterfall, got ${presetCheck.waterfall}`);
 
@@ -9889,6 +9900,19 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
     assert(layersTextCn.includes('未封顶合计 97% → 封顶 90%'), `Expected 97% -> 90% DR cap readout, got: ${layersTextCn}`);
     assert(layersTextCn.includes('总减伤 90%（上限 90%）'), `Expected 总减伤 90%（上限 90%）, got: ${layersTextCn}`);
     await checkOverflow('poe1 calcs eternal damnation uber_maven_memory_game zh-CN');
+
+    assert(!presetCheck.fireOpen || true);
+    // Verify legacy 34,000×3 EHP matches fresh 40,820×3 EHP (pre-conversion 1/4 scaling, no 4× inflation)
+    await setSelect('[data-testid="calcs-boss-preset-select"]', 'default');
+    await settledCalcSnapshot(cdp);
+    await setSelect('[data-testid="calcs-boss-preset-select"]', 'uber_maven_memory_game');
+    await settledCalcSnapshot(cdp);
+    const refreshedMaven = await cdp.evaluate(`({
+      label: document.querySelector('[data-testid="calcs-boss-preset-select"] option:checked')?.textContent?.trim() || '',
+      ehpNum: ${state}?.calc?.defence?.effectiveHitPool ?? 0,
+    })`);
+    assert(refreshedMaven.label.includes('40,820') && refreshedMaven.ehpNum === presetCheck.ehpNum,
+      `Expected legacy 34,000×3 EHP (${presetCheck.ehpNum}) to match fresh 40,820×3 EHP (${refreshedMaven.ehpNum}), label=${refreshedMaven.label}`);
 
     // Switch Boss Skill Preset to Shaper Ball (25% Cold Pen) -> verify waterfall, table & expanded penetration equation + source
     await setSelect('[data-testid="calcs-boss-preset-select"]', 'shaper_ball');

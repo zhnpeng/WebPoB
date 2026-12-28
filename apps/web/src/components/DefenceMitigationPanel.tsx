@@ -7,6 +7,7 @@ import {
   isSolverCeilingReached,
   resolveActiveDesktopPoe1BossSkill,
   resolveDesktopBossSkillDisplayDamage,
+  resolveNativeBossPresetDisplayDamage,
   SURVIVE_LAB_RAW_INPUT_KEYS,
   getBossPresetGroupsForGame,
   resolvePresetDamageForRollMode,
@@ -315,8 +316,8 @@ function BossCards({ locale, game, preset, choose }: {
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 @max-md:!grid-cols-1">
         {skills.map(skill => {
-          const min = resolvePresetDamageForRollMode(skill, 'Min');
-          const max = resolvePresetDamageForRollMode(skill, 'Max');
+          const min = resolveNativeBossPresetDisplayDamage(skill, undefined, 'Min');
+          const max = resolveNativeBossPresetDisplayDamage(skill, undefined, 'Max');
           const dominant = types.reduce((a, b) => max[b] > max[a] ? b : a);
           const count = skill.defaultHitCount ?? 1;
           return (
@@ -570,7 +571,7 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
             );
           })()}
           {getBossSkillPresetsForGame(build.game).map(skill => {
-            const damage = resolvePresetDamageForRollMode(skill, mode);
+            const damage = resolveNativeBossPresetDisplayDamage(skill, raw, mode, skill.id === nativePreset?.id);
             return <option key={skill.id} value={skill.id}>
               {presetLabel(skill.name, locale)} · {types.filter(type => damage[type] > 0)
                 .map(type => `${typeName(locale, type)} ${amount(damage[type])}`).join(' + ')}

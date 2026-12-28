@@ -1100,4 +1100,54 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
       expect(defence.effectiveHitPool).toBe(52964);
     }
   });
+
+  it('computes 26,453 EHP on legacy v0.9.87 34,000×3 Uber Maven shares and preserves native preset mechanics across Desktop XML export and reimport', () => {
+    const legacyMaven = xmlToBuild(base.xml.replace(
+      '<Input name="enemyIsBoss" string="Uber"/>',
+      `<Input name="enemyIsBoss" string="Uber"/>
+      <Input name="bossSkillPreset" string="uber_maven_memory_game"/>
+      <Input name="enemyDamageType" string="Spell"/>
+      <Input name="enemyPhysicalDamage" number="0"/>
+      <Input name="enemyFireDamage" number="34000"/>
+      <Input name="enemyColdDamage" number="34000"/>
+      <Input name="enemyLightningDamage" number="34000"/>
+      <Input name="enemyChaosDamage" number="0"/>
+      <Input name="enemyFirePen" number="15"/>
+      <Input name="enemyColdPen" number="15"/>
+      <Input name="enemyLightningPen" number="15"/>`,
+    ));
+    for (const candidate of [legacyMaven, xmlToBuild(buildToPobXml(legacyMaven))]) {
+      const { defence } = calculateBuild(candidate);
+      expect(defence.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual([0, 34000, 34000, 34000, 0]);
+      expect(defence.mitigationBreakdown!.byType.map(r => r.enemyPenPct)).toEqual([0, 0, 0, 0, 0]);
+      expect(defence.mitigationBreakdown!.avoidanceSummary).toMatchObject({
+        cannotBeBlocked: true, cannotBeDodged: true, cannotBeSuppressed: true, blockPct: 0,
+      });
+      expect(defence.effectiveHitPool).toBe(26453);
+    }
+
+    const expectedByPreset = [
+      ['uber_maven_memory_game', 26453, 'Maven Memory Game'],
+      ['uber_exarch_ball', 124564, 'Exarch Ball'],
+      ['uber_shaper_slam', 6988, 'Shaper Slam'],
+      ['uber_atziri_flameblast', 46012, 'Atziri Flameblast'],
+    ] as const;
+    for (const [presetId, expectedEhp, expectedDesktopName] of expectedByPreset) {
+      const selected = xmlToBuild(base.xml);
+      Object.assign(
+        selected.config,
+        buildEnemyHitConfigPatchFromPreset(selected.config.rawInputs, findBossSkillPreset('poe1', presetId)!, selected.config),
+      );
+      expect(calculateBuild(selected).defence.effectiveHitPool).toBe(expectedEhp);
+      const exportedXml = buildToPobXml(selected);
+      expect(exportedXml).toContain(`<Input name="presetBossSkills" string="${expectedDesktopName}" />`);
+      expect(exportedXml).toContain('<Input name="enemyIsBoss" string="Uber" />');
+      const reimported = xmlToBuild(exportedXml);
+      expect(calculateBuild(reimported).defence.effectiveHitPool).toBe(expectedEhp);
+      // Also strip WebPoB `bossSkillPreset` to simulate pure Desktop PoB 1 evaluating only `presetBossSkills` + exported inputs!
+      const desktopOnlyXml = exportedXml.replace(/<Input name="bossSkillPreset"[^/]*\/>/g, '');
+      const desktopEvaluated = calculateBuild(xmlToBuild(desktopOnlyXml));
+      expect(desktopEvaluated.defence.effectiveHitPool).toBe(expectedEhp);
+    }
+  });
 });
