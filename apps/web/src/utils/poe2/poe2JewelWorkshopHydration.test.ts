@@ -1,0 +1,356 @@
+import { readFileSync } from 'node:fs';
+import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Build, Item, Locale } from '@webpob/core';
+import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerGemsData, registerTreeData } from '@webpob/data';
+import { parseItemText } from '@webpob/codec';
+import { localizeStatLine, localizeText } from '@webpob/i18n';
+import { Poe2JewelWorkshopModal } from '../../components/poe2/Poe2JewelWorkshopModal';
+import { allocateAndSocketJewelInBuild, resolveReusableSocketJewelId } from '../itemBuildTransition';
+import { listDiscoverableJewelSockets } from '../jewelSocketDiscovery';
+import { clearJewelWorkshopSession, getPoe2WorkshopSessionDraft, savePoe2WorkshopSessionDraft } from '../jewelWorkshopSession';
+import {
+  buildPoe2WorkshopItem, buildTimeLostExplicitLines, buildTimeLostItem, defaultWorkshopParameters,
+  parsePoe2WorkshopJewelItem, POE2_DARKNESS_MODS, POE2_HEART_PREFIXES, POE2_HEART_SUFFIXES,
+  POE2_TIME_LOST_MOD_CATALOG, POE2_WORKSHOP_JEWEL_BASE_NAMES, POE2_WORKSHOP_JEWEL_NAMES,
+  rings, workshopGems, workshopKeystones, workshopNotables, type WorkshopParameters,
+} from './poe2JewelWorkshopHydration';
+
+const read = (file: string) => JSON.parse(readFileSync(new URL('../../../public/data/' + file, import.meta.url), 'utf8'));
+const tree = hydrateCompactTree(read('poe2-tree-1_0.json'));
+registerTreeData(tree);
+registerGemsData('poe2', read('poe2-gems.json'));
+const defaults = defaultWorkshopParameters(tree);
+const keystone = workshopKeystones(tree).find(node => node.name.en === 'Chaos Inoculation')!;
+const notables = ['Pure Power', 'Heavy Frost', 'Heart of Ice'].map((name, index) =>
+  workshopNotables(tree).find(node => node.name.en === name) ?? workshopNotables(tree)[index]!);
+const gem = workshopGems().find(entry => entry.name.en === 'Spark')!;
+const roll = (id: string, value: string) => ({ mod: POE2_TIME_LOST_MOD_CATALOG.find(entry => entry.id === id)!, value });
+type Parameters = Partial<WorkshopParameters> & Pick<WorkshopParameters, 'kind'>;
+const cases: Parameters[] = [
+  { kind: 'Against the Darkness', bonus1: POE2_DARKNESS_MODS[8]!, bonus2: POE2_DARKNESS_MODS[21]! },
+  { kind: 'Controlled Metamorphosis', ring: 'Medium-Large', resists: [-17] },
+  { kind: 'Heroic Tragedy', seed: 7999, conqueror: 'Medved' },
+  { kind: 'Undying Hate', seed: 30977, conqueror: 'Ulaman' },
+  { kind: 'From Nothing', keystone: keystone.id },
+  { kind: 'Time-Lost', base: 'Sapphire', radius: 'Large', rolls: [
+    roll('JewelRadiusEnergyShieldDelay', '7'), roll('JewelRadiusNotableEffectNew', '23'),
+    roll('AbyssModRadiusJewelPrefixRegeneratePercentLifePerSecond', '0.14'),
+  ] },
+  { kind: 'The Adorned', adornedMode: 'cultivated', adornedEffect: 27 },
+  { kind: 'Prism of Belief', gemId: gem.id, level: 2 },
+  { kind: 'Grand Spectrum', base: 'Emerald' },
+  { kind: 'Voices', voicesCount: 3 },
+  { kind: 'Megalomaniac', notableCount: 3, notableIds: notables.map(node => node.id) },
+  { kind: 'Flesh Crucible', keystone: keystone.id, downside: 'Movement Speed', price: 19 },
+  { kind: 'Heart of the Well', heart: [POE2_HEART_PREFIXES[3]!, POE2_HEART_PREFIXES[5]!, POE2_HEART_SUFFIXES[7]!, POE2_HEART_SUFFIXES[12]!] },
+  { kind: 'Split Personality', splitClass: 'Shadow' },
+];
+const craft = (params: Parameters) => buildPoe2WorkshopItem(tree, { ...defaults, ...params });
+const parse = (item: Item | null) => parsePoe2WorkshopJewelItem(item, tree);
+const rawOnly = (rawText: string): Item => ({
+  id: 'paste', name: '', baseName: '', rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits: [], rawText,
+});
+
+describe('PoE 2 workshop item hydration', () => {
+  it('covers the complete workshop catalog', () => {
+    expect(cases.map(entry => entry.kind).sort()).toEqual(POE2_WORKSHOP_JEWEL_NAMES.map(entry => entry[0]).sort());
+  });
+  it.each(cases)('round-trips $kind from structured, clipboard and PoB data', params => {
+    const item = craft(params);
+    expect(parse(item)).toEqual(params);
+    expect(parse(rawOnly(item.rawText!))).toEqual(params);
+    expect(parse(parseItemText(item.rawText!, 'imported', 'poe2'))).toEqual(params);
+    expect(parse({ ...item, rawText: undefined, implicits: item.explicits, explicits: [] })).toEqual(params);
+  });
+  it.each(['zh-CN', 'zh-TW'] as const)('recognizes localized pasted names and stats in %s', locale => {
+    const tw = locale === 'zh-TW';
+    for (const params of cases) {
+      const item = craft(params);
+      const localized = item.explicits.map(line => {
+        if (line === keystone.name.en) return localizeText(keystone.name, locale);
+        const notable = notables.find(node => line === 'Allocates ' + node.name.en);
+        if (notable) return '配置 [Passive|' + localizeText(notable.name, locale) + ']';
+        if (line.includes('Radius of Chaos Inoculation')) return localizeText(keystone.name, locale)
+          + (tw ? '範圍內的天賦無需連結天賦樹即可配置' : '范围内的天赋无需连接天赋树即可配置');
+        if (line.includes('Level of all Spark')) return '所有【' + localizeText(gem.name, locale) + (tw ? '】技能等級 +2' : '】技能等级 +2');
+        return localizeStatLine(line.replace('{desecrated}', ''), locale, 'poe2');
+      });
+      const label = tw ? item.nameZhTw! : item.nameZh!;
+      const base = tw ? item.baseNameZhTw! : item.baseNameZh!;
+      const paste = rawOnly([label, base, '--------', ...localized].join('\n'));
+      expect.soft(parse(paste), paste.rawText).toEqual(params);
+      expect.soft(parse({ ...paste, rawText: '', baseName: base, [tw ? 'nameZhTw' : 'nameZh']: label, explicits: localized }), label).toEqual(params);
+    }
+  });
+  it('restores all Time-Lost templates and decimal rolls in each language', () => {
+    for (const mod of POE2_TIME_LOST_MOD_CATALOG) {
+      const rolls = [{ mod, value: String(mod.max) }];
+      const base = mod.bases[0]!;
+      for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+        const explicits = buildTimeLostExplicitLines('Medium', rolls, locale);
+        const item = { ...buildTimeLostItem(base, 'Medium', rolls), name: 'Rare Jewel', nameZh: '', nameZhTw: '', rawText: '', explicits };
+        expect.soft(parse(item), explicits.join(' ')).toEqual({ kind: 'Time-Lost', base, radius: 'Medium', rolls });
+      }
+    }
+  });
+  it('round-trips each selectable Darkness and Heart modifier in Chinese', () => {
+    for (const language of ['zh-CN', 'zh-TW'] as const) {
+      for (const pool of [POE2_HEART_PREFIXES, POE2_HEART_SUFFIXES, POE2_DARKNESS_MODS]) {
+        for (const [index, line] of pool.entries()) {
+          const other = pool[(index + 1) % pool.length]!;
+          const params: Parameters = pool === POE2_DARKNESS_MODS
+            ? { kind: 'Against the Darkness', bonus1: line, bonus2: other }
+            : { kind: 'Heart of the Well', heart: pool === POE2_HEART_PREFIXES
+              ? [line, other, ...POE2_HEART_SUFFIXES.slice(0, 2)]
+              : [...POE2_HEART_PREFIXES.slice(0, 2), line, other] };
+          const item = craft(params);
+          const explicits = item.explicits.map(mod => localizeStatLine(mod.replace('{desecrated}', ''), language, 'poe2'));
+          expect.soft(parse({ ...item, explicits, rawText: '' }), explicits.join(' ')).toEqual(params);
+        }
+      }
+    }
+  });
+  it('preserves variants, bounds, and non-midpoint imports', () => {
+    for (const ring of rings) for (const resist of [-20, -5]) {
+      const params: Parameters = { kind: 'Controlled Metamorphosis', ring, resists: [resist] };
+      expect(parse(craft(params))).toEqual(params);
+    }
+    for (const conqueror of ['Vorana', 'Medved', 'Olroth', 'Amanamu', 'Ulaman', 'Kurgal', 'Tecrod', 'Kulemak', 'Zorath']) {
+      const heroic = ['Vorana', 'Medved', 'Olroth'].includes(conqueror);
+      const params: Parameters = { kind: heroic ? 'Heroic Tragedy' : 'Undying Hate', conqueror, seed: heroic ? 100 : 79 };
+      expect(parse(craft(params))).toEqual(params);
+    }
+    for (const [base] of POE2_WORKSHOP_JEWEL_BASE_NAMES) {
+      if (base !== 'Diamond') expect(parse(craft({ kind: 'Grand Spectrum', base }))).toEqual({ kind: 'Grand Spectrum', base });
+      const params: Parameters = { kind: 'Time-Lost', base, radius: 'Small', rolls: [roll('JewelRadiusSmallNodeEffect', '24')] };
+      expect(parse(craft(params))).toEqual(params);
+    }
+    expect(parse(rawOnly('嗓音\nSelected Variant: 2\n{variant:1}Allocates 2 Sinister Jewel sockets\n{variant:2}Allocates 4 Sinister Jewel sockets')))
+      .toEqual({ kind: 'Voices', voicesCount: 4 });
+    expect(parse(rawOnly('朝氣之靈\n{range:1}(13-127)% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels')))
+      .toEqual({ kind: 'The Adorned', adornedMode: 'uncultivated', adornedEffect: 127 });
+    const bonus1 = 'Small Passive Skills in Radius also grant +4% to Chaos Resistance';
+    const bonus2 = 'Notable Passive Skills in Radius also grant Gain 4% of Damage as Extra Cold Damage';
+    expect(parse(rawOnly(['力抗黑暗', 'Time-Lost Diamond', bonus1, bonus2].join('\n'))))
+      .toEqual({ kind: 'Against the Darkness', bonus1, bonus2 });
+  });
+  it('rejects unsupported or incomplete configurations', () => {
+    expect(parse(null)).toBeNull();
+    expect(parsePoe2WorkshopJewelItem(undefined, tree)).toBeNull();
+    for (const raw of ['Diamond', 'Voices\nAllocates 5 Sinister Jewel sockets', 'From Nothing', 'Undying Hate\nGlorifying the defilement of 78 souls in tribute to Ulaman',
+      'Megalomaniac\nAllocates Pure Power', 'Time-Lost Ruby\nUpgrades Radius to Medium', 'The Adorned\n130% increased Effect of Jewel Socket Passive Skills containing Corrupted Magic Jewels']) {
+      expect(parse(rawOnly(raw))).toBeNull();
+    }
+  });
+});
+
+function starter() {
+  const build = createEmptyBuild('poe2');
+  build.tree.treeVersion = tree.version;
+  build.classId = 'Sorceress';
+  build.level = 1;
+  build.tree.allocatedNodeIds = [];
+  return build;
+}
+
+// Exercise actual modal handlers without a browser or a real calculation worker.
+const hooks = vi.hoisted(() => ({
+  cursor: 0, slots: [] as unknown[], effects: [] as Array<{ run: () => void; deps: unknown[] }>,
+}));
+vi.mock('react', async original => ({
+  ...await original<typeof import('react')>(),
+  useState(initial: unknown) {
+    const i = hooks.cursor++;
+    if (!(i in hooks.slots)) hooks.slots[i] = typeof initial === 'function' ? initial() : initial;
+    return [hooks.slots[i], (next: unknown) => {
+      hooks.slots[i] = typeof next === 'function' ? next(hooks.slots[i]) : next;
+    }];
+  },
+  useMemo: (factory: () => unknown) => factory(),
+  useRef: (current: unknown) => ({ current }),
+  useEffect: (run: () => void, deps: unknown[]) => hooks.effects.push({ run, deps }),
+}));
+let build: Build;
+let locale: Locale;
+let previewBuild: Build;
+vi.mock('../../store/useWebPobStore', () => ({
+  useWebPobStore: () => ({ build, locale, transformBuild: (update: (value: Build) => Build) => { build = update(build); } }),
+}));
+vi.mock('../../workers/calcWorkerClient', () => ({
+  calculateBatchInWorker: async (batch: Array<{ key: string; build: Build }>) => {
+    previewBuild = batch.find(entry => entry.key === 'after')!.build;
+    const output = { offence: { totalDps: 1 }, defence: { effectiveHitPool: 1 } };
+    return { before: output, after: output };
+  },
+}));
+vi.mock('@webpob/data', async original => ({
+  ...await original<typeof import('@webpob/data')>(),
+  loadOfficialTimelessJewels: async () => read('poe2-timeless-jewels.json'),
+}));
+
+type Element = ReactElement<Record<string, any>>;
+function elements(value: unknown): Element[] {
+  if (Array.isArray(value)) return value.flatMap(elements);
+  if (!value || typeof value !== 'object' || !('props' in value)) return [];
+  const el = value as Element;
+  return [el, ...elements(el.props.children)];
+}
+function render(socketNodeId?: number) {
+  hooks.cursor = 0;
+  hooks.effects = [];
+  const modal = Poe2JewelWorkshopModal({ socketNodeId, onClose: vi.fn() });
+  const fields = elements(modal);
+  const byId = (id: string) => fields.find(el => el.props['data-testid'] === 'poe2-workshop-' + id)!;
+  return { fields, byId, change: (id: string, value: string | number) => byId(id).props.onChange({ target: { value: String(value) } }) };
+}
+const options = listDiscoverableJewelSockets(starter(), tree, 'en', { includeUnallocated: true });
+const first = options[0]!;
+const second = options[1]!;
+
+describe('PoE 2 workshop socket selection and updates', () => {
+  beforeEach(() => {
+    hooks.slots = [];
+    clearJewelWorkshopSession();
+    build = starter();
+    locale = 'en';
+  });
+
+  it('previews the shortest path at level one, equips, updates three times, and preserves a shared tree spec', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', { setTimeout, clearTimeout });
+    try {
+      const path = findShortestPathToNode(tree, new Set([tree.classStartNodeIds.Sorceress!]), first.nodeId);
+      expect(first.allocated).toBe(false);
+      expect(first.pointsToAllocate).toBeGreaterThan(0);
+      expect(first.allocationPath).toEqual(path);
+      const initial = render();
+      expect(initial.byId('socket').props.value).toBe(first.nodeId);
+      expect(renderToStaticMarkup(initial.byId('socket'))).toContain('+' + path.length + ' pts');
+      expect(initial.byId('equip').props.children).toBe('Allocate (+' + path.length + ' pts) & socket jewel');
+      initial.change('kind', 'The Adorned');
+
+      async function equip() {
+        render(first.nodeId);
+        hooks.effects.find(effect => effect.deps[0] === build)!.run();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(previewBuild.tree.allocatedNodeIds).toEqual(path);
+        const button = render(first.nodeId).byId('equip');
+        expect(button.props.disabled).toBe(false);
+        button.props.onClick();
+        hooks.slots = [];
+      }
+      await equip();
+      const id = build.tree.socketedJewels![first.nodeId]!;
+      expect(id).toMatch(/^poe2-workshop-/);
+      expect(build.tree.allocatedNodeIds).toEqual(path);
+      for (const effect of [75, 90, 126]) {
+        const ui = render(first.nodeId);
+        expect(ui.byId('equip').props.children).toBe('Update socketed jewel');
+        ui.change('adorned-effect', effect);
+        await equip();
+        expect(build.tree.socketedJewels![first.nodeId]).toBe(id);
+        expect(Object.keys(build.items)).toEqual([id]);
+        expect(parse(build.items[id]!)).toMatchObject({ adornedEffect: effect });
+      }
+      build = { ...build, activeTreeSpecIndex: 0, treeSpecs: [build.tree, structuredClone(build.tree)] };
+      expect(resolveReusableSocketJewelId(build, first.nodeId, 'poe2-workshop')).not.toBe(id);
+      render(first.nodeId).change('adorned-effect', 117);
+      await equip();
+      expect(build.tree.socketedJewels![first.nodeId]).not.toBe(id);
+      expect(build.treeSpecs![1]!.socketedJewels![first.nodeId]).toBe(id);
+      expect(parse(build.items[id]!)).toMatchObject({ adornedEffect: 126 });
+      expect(Object.keys(build.items)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('prioritizes equipped parameters over drafts on open and socket switch in %s', async language => {
+    locale = language;
+    const tw = language === 'zh-TW';
+    const en = language === 'en';
+    const equipped = craft({ kind: 'Heroic Tragedy', seed: 2849, conqueror: 'Olroth' });
+    const draft = craft({ kind: 'The Adorned', adornedMode: 'cultivated', adornedEffect: 25 });
+    build = allocateAndSocketJewelInBuild(build, first.nodeId, { ...equipped, id: 'owned' }, tree);
+    savePoe2WorkshopSessionDraft(first.nodeId, draft);
+    savePoe2WorkshopSessionDraft(second.nodeId, draft);
+    const initial = render(first.nodeId);
+    expect(initial.byId('kind').props.value).toBe('Heroic Tragedy');
+    expect(initial.byId('hydration-badge').props.children).toBe(en ? 'Editing currently socketed jewel' : tw ? '正在編輯目前插槽已鑲嵌珠寶' : '正在编辑当前插槽已镶嵌珠宝');
+    expect(initial.byId('equip').props.children).toBe(en ? 'Update socketed jewel' : tw ? '更新並鑲嵌珠寶' : '更新并镶嵌珠宝');
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+    const ready = render();
+    expect(ready.fields.some(el => el.type === 'select' && el.props.value === 'Olroth')).toBe(true);
+    expect(ready.fields.some(el => el.type === 'input' && el.props.value === '2849')).toBe(true);
+    ready.change('socket', second.nodeId);
+    const restored = render();
+    expect(restored.byId('hydration-badge').props.children).toBe(en ? 'Restored last edited parameters' : tw ? '已恢復上次編輯參數' : '已恢复上次编辑参数');
+    expect(restored.byId('adorned-mode').props.value).toBe('cultivated');
+    expect(restored.byId('adorned-effect').props.value).toBe(25);
+    if (tw) {
+      const controls = ['socket', 'kind', 'equip', 'hydration-badge', 'item-preview'].map(id => renderToStaticMarkup(restored.byId(id))).join('');
+      expect(controls).toContain('點可點亮');
+      expect(controls).not.toMatch(/[点镶宝编参复数华]|制作/u);
+    }
+    restored.change('adorned-effect', 24);
+    render();
+    const save = () => hooks.effects.find(effect => effect.deps[0] === true)!.run();
+    save();
+    expect(parse(getPoe2WorkshopSessionDraft(second.nodeId)!.item)).toMatchObject({ adornedEffect: 24 });
+    render().change('kind', 'Megalomaniac');
+    render();
+    save();
+    expect(parse(getPoe2WorkshopSessionDraft(second.nodeId)!.item)).toMatchObject({ adornedEffect: 24 });
+    render().change('socket', first.nodeId);
+    expect(render().byId('kind').props.value).toBe('Heroic Tragedy');
+  });
+
+  it.each(cases)('renders Traditional Chinese previews and controls for $kind', async params => {
+    locale = 'zh-TW';
+    const jewel = { ...craft(params), id: 'current' };
+    build = allocateAndSocketJewelInBuild(starter(), first.nodeId, jewel, tree);
+    render(first.nodeId);
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+    const ui = render(first.nodeId);
+    expect(ui.byId('kind').props.value).toBe(params.kind);
+    const content = ui.fields.flatMap(el => [el.props.children].flat().filter(value => typeof value === 'string'));
+    expect.soft(content.filter(line => /制作|[点镶宝编参复数华别词缀赋级属选额伤减开标范围护击败蓝红绿过镰转换]|\[[^\]]+\|/.test(line)), params.kind).toEqual([]);
+    expect.soft(ui.byId('item-preview').props.children, params.kind).not.toMatch(/[A-Za-z]{4}/);
+  });
+
+  it('keeps an imported Zorath visible when metadata lacks that leader', async () => {
+    locale = 'zh-TW';
+    const jewel = craft({ kind: 'Undying Hate', seed: 9800, conqueror: 'Zorath' });
+    build = allocateAndSocketJewelInBuild(build, first.nodeId, jewel, tree);
+    render(first.nodeId);
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+    const ui = render(first.nodeId);
+    expect(ui.fields.some(el => el.type === 'select' && el.props.value === 'Zorath')).toBe(true);
+    expect(ui.byId('item-preview').props.children).toContain('佐拉斯');
+    expect(ui.fields.some(el => el.props.role === 'alert')).toBe(true);
+    expect(ui.byId('equip').props.disabled).toBe(true);
+  });
+
+  it('includes a requested remote socket but excludes Sinister and basic sockets', () => {
+    const remote = options.at(-1)!;
+    expect(options.length).toBeGreaterThan(12);
+    expect(render(remote.nodeId).byId('socket').props.value).toBe(remote.nodeId);
+    hooks.slots = [];
+    build.tree.allocatedNodeIds = [first.nodeId, second.nodeId, 17788, 62152];
+    build.tree.socketedJewels = { [first.nodeId]: 'voices' };
+    build.items.voices = { ...craft({ kind: 'Voices', voicesCount: 4 }), id: 'voices' };
+    const ui = render(17788);
+    expect(ui.byId('socket').props.value).toBe(second.nodeId);
+    expect(ui.byId('equip').props.children).toBe('Create & socket jewel');
+    const ids = elements(ui.byId('socket')).filter(el => el.type === 'option').map(el => el.props.value);
+    expect(ids.slice(0, 2)).toEqual([second.nodeId, first.nodeId]);
+    expect(ids).not.toContain(17788);
+    expect(ids).not.toContain(62152);
+  });
+});

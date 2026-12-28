@@ -1,0 +1,808 @@
+import { isVariantActiveForItem, stripItemModTags, stripPoe2ClientKeyMarkup } from '@webpob/core';
+import type { Item, Locale, LocalizedText, PassiveTreeData } from '@webpob/core';
+import {
+  createPoe2SplitPersonalityItem, detectPoe2SplitPersonalityClassId,
+  POE2_SPLIT_PERSONALITY_VARIANTS, type Poe2SplitPersonalityClassId,
+} from '@webpob/calc';
+import { interpolateModRanges, parseItemText } from '@webpob/codec';
+import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
+import { localizeStatLine, localizeText, normalizeStatLineToEn, toSimplifiedZh, uiText } from '@webpob/i18n';
+
+export function seedBounds(kind: string) {
+  return kind === 'Undying Hate' ? { min: 79, max: 30977 } : { min: 100, max: 8000 };
+}
+
+export const adornedModes = {
+  uncultivated: { min: 13, max: 127, initial: 70, variant: 1 },
+  cultivated: { min: 3, max: 29, initial: 16, variant: 2 },
+} as const;
+export type AdornedMode = keyof typeof adornedModes;
+
+export function clampAdornedEffect(raw: number, mode: AdornedMode) {
+  const { min, max, initial } = adornedModes[mode];
+  return Number.isFinite(raw) ? Math.max(min, Math.min(max, Math.trunc(raw))) : initial;
+}
+
+export function adornedEffectLine(raw: number, mode: AdornedMode) {
+  const cultivated = mode === 'cultivated';
+  return `${cultivated ? '{mutated}' : ''}${clampAdornedEffect(raw, mode)}% increased Effect of Jewel Socket Passive Skills containing Corrupted ${cultivated ? 'Rare' : 'Magic'} Jewels`;
+}
+
+export function adornedSourceLine(raw: number, mode: AdornedMode) {
+  const cultivated = mode === 'cultivated';
+  const { min, max } = adornedModes[mode];
+  const clamped = clampAdornedEffect(raw, mode);
+  const ratio = max > min ? Number(((clamped - min) / (max - min)).toFixed(4)) : 0.5;
+  return `{range:${ratio}}${cultivated ? '{mutated}' : ''}(${min}-${max})% increased Effect of Jewel Socket Passive Skills containing Corrupted ${cultivated ? 'Rare' : 'Magic'} Jewels`;
+}
+
+export function buildAdornedWorkshopItem(raw: number, mode: AdornedMode): Item {
+  const corrupted = mode === 'cultivated';
+  const variant = adornedModes[mode].variant;
+  const rawText = [
+    'Rarity: UNIQUE',
+    'The Adorned',
+    'Diamond',
+    'Limited to: 1',
+    'Implicits: 0',
+    adornedSourceLine(raw, mode),
+    ...(corrupted ? ['Corrupted'] : []),
+  ].join('\n');
+  const parsed = parseItemText(rawText, 'poe2-workshop-preview', 'poe2', { variant });
+  return {
+    id: 'poe2-workshop-preview',
+    name: 'The Adorned',
+    nameZh: '浮华',
+    nameZhTw: '浮華',
+    baseName: 'Diamond',
+    baseNameZh: '宝钻',
+    baseNameZhTw: '寶鑽',
+    rarity: 'UNIQUE',
+    slotType: 'Any',
+    quality: 0,
+    corrupted,
+    variant,
+    selectedVariant: variant,
+    implicits: [],
+    explicits: ['Limited to: 1', adornedEffectLine(raw, mode)],
+    modLines: parsed?.modLines,
+    rawText,
+  };
+}
+
+export function clampSeed(raw: number, kind: string) {
+  const { min: minSeed, max: maxSeed } = seedBounds(kind);
+  return Number.isFinite(raw) ? Math.max(minSeed, Math.min(maxSeed, Math.trunc(raw))) : minSeed;
+}
+
+export function workshopSeedInput(value: string, update: (value: string) => void, kind = 'Heroic Tragedy') {
+  return {
+    ...seedBounds(kind), value,
+    onChange: (e: { currentTarget: { value: string } }) => update(e.currentTarget.value),
+    onBlur: (e: { currentTarget: { value: string } }) => update(String(clampSeed(Number(e.currentTarget.value), kind))),
+  };
+}
+
+export const POE2_WORKSHOP_JEWEL_NAMES = [
+  ['Against the Darkness', '抗衡黑暗', '抗衡黑暗'], ['Controlled Metamorphosis', '可控变形', '可控變形'],
+  ['From Nothing', '无根之源', '無根之源'], ['Undying Hate', '不朽之恨', '不朽恨意'],
+  ['Heroic Tragedy', '英雄的悲歌', '英雄悲劇'], ['Prism of Belief', '信念的棱镜', '信念的稜鏡'], ['Time-Lost', '时迭珠宝', '時迭珠寶'],
+  ['Split Personality', '人格分裂', '人格分裂'],
+  ['The Adorned', '浮华', '浮華'], ['Grand Spectrum', '聚光之石', '聚光之石'],
+  ['Voices', '天神之音', '天神之音'], ['Megalomaniac', '妄想症', '妄想症'],
+  ['Flesh Crucible', '血肉玄炉', '血肉熔爐'], ['Heart of the Well', '泉井之心', '深井之心'],
+] as const;
+export const POE2_WORKSHOP_JEWEL_BASE_NAMES = [
+  ['Ruby', '红玉', '紅玉'], ['Emerald', '翡翠', '翠綠'],
+  ['Sapphire', '蓝玉', '藍玉'], ['Diamond', '宝钻', '寶鑽'],
+] as const;
+export const rings = ['Very Small', 'Small', 'Medium-Small', 'Medium', 'Medium-Large', 'Large', 'Very Large', 'Massive'];
+export const ringZh = ['极小型', '小型', '中小型', '中型', '中大型', '大型', '极大型', '巨型'];
+// Official PoB 2 ModItemExclusive.lua, ModJewel.lua and ModVeiled.lua pools; midpoint rolls.
+export const POE2_DARKNESS_MODS = [
+  "Small Passive Skills in Radius also grant 1% increased maximum Mana",
+  "Small Passive Skills in Radius also grant 1% increased maximum Life",
+  "Small Passive Skills in Radius also grant +8 to maximum Life",
+  "Small Passive Skills in Radius also grant +8 to maximum Mana",
+  "Small Passive Skills in Radius also grant 5% reduced Ignite Duration on you",
+  "Small Passive Skills in Radius also grant 5% reduced Freeze Duration on you",
+  "Small Passive Skills in Radius also grant 5% reduced Shock duration on you",
+  "Small Passive Skills in Radius also grant +3% to Fire Resistance",
+  "Small Passive Skills in Radius also grant +3% to Cold Resistance",
+  "Small Passive Skills in Radius also grant +3% to Lightning Resistance",
+  "Small Passive Skills in Radius also grant +2% to Chaos Resistance",
+  "Notable Passive Skills in Radius also grant +1% to Maximum Fire Resistance",
+  "Notable Passive Skills in Radius also grant +1% to Maximum Cold Resistance",
+  "Notable Passive Skills in Radius also grant +1% to Maximum Lightning Resistance",
+  "Notable Passive Skills in Radius also grant +1% to Maximum Chaos Resistance",
+  "Notable Passive Skills in Radius also grant 2% increased Strength",
+  "Notable Passive Skills in Radius also grant 2% increased Intelligence",
+  "Notable Passive Skills in Radius also grant 2% increased Dexterity",
+  "Notable Passive Skills in Radius also grant +10 to Spirit",
+  "Notable Passive Skills in Radius also grant Gain 3% of Damage as Extra Fire Damage",
+  "Notable Passive Skills in Radius also grant Gain 3% of Damage as Extra Cold Damage",
+  "Notable Passive Skills in Radius also grant Gain 3% of Damage as Extra Lightning Damage",
+  "Notable Passive Skills in Radius also grant Gain 3% of Damage as Extra Chaos Damage"
+];
+export type TimeLostBase = typeof POE2_WORKSHOP_JEWEL_BASE_NAMES[number][0];
+export const timeLostRadii = ['Small', 'Medium', 'Large'] as const;
+export type TimeLostRadius = typeof timeLostRadii[number];
+
+function timeLostMod(
+  id: string, side: 'P' | 'S', bases: TimeLostBase[], target: 'small' | 'notable' | 'effect',
+  min: number, max: number, en: string, zh: string, zhTw: string, desecrated = false,
+) {
+  const small = target === 'small';
+  const effect = target === 'effect';
+  const template = effect ? en : `${small ? 'Small' : 'Notable'} Passive Skills in Radius also grant ${en}`;
+  const templateZh = effect ? zh : `范围内的${small ? '小型' : '核心'}天赋还提供：${zh}`;
+  const templateZhTw = effect ? zhTw : `範圍內的${small ? '小型' : '核心'}天賦還提供：${zhTw}`;
+  const source = effect ? 'radius_effect' : desecrated ? 'desecrated' : 'normal';
+  const step = Number.isInteger(min) && Number.isInteger(max) ? 1 : 0.01;
+  const defaultVal = step === 1 ? Math.round((min + max) / 2) : Number(((min + max) / 2).toFixed(2));
+  return { id, side, bases, template, templateZh, templateZhTw, min, max, defaultVal, step, source } as const;
+}
+
+// PoE 2 1.0 ModJewel / ModVeiled positive radius weights and nodeType, with
+// poe2-item-mods.json stat translations. Diamond carries all three base tags.
+export const POE2_TIME_LOST_MOD_CATALOG = [
+  timeLostMod("JewelRadiusSmallNodeEffect", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "effect", 16, 24, "{val}% increased Effect of Small Passive Skills in Radius", "范围内的小型天赋效果提高 {val}%", "增加{val}%範圍內小型天賦的效果"),
+  timeLostMod("JewelRadiusNotableEffectNew", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "effect", 16, 24, "{val}% increased Effect of Notable Passive Skills in Radius", "范围内的核心天赋效果提高 {val}%", "增加{val}%範圍內核心天賦的效果"),
+  timeLostMod("JewelRadiusAccuracy", "P", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Accuracy Rating", "命中值提高 {val}%", "增加{val}%命中值"),
+  timeLostMod("JewelRadiusAilmentChance", "S", ["Emerald", "Sapphire", "Diamond"], "notable", 4, 6, "{val}% increased chance to inflict Ailments", "造成异常状态的几率提高 {val}%", "增加{val}%造成異常狀態的機率"),
+  timeLostMod("JewelRadiusAilmentEffect", "P", ["Emerald", "Sapphire", "Diamond"], "notable", 4, 6, "{val}% increased Magnitude of Ailments you inflict", "你造成的异常状态强度提高 {val}%", "增加{val}%你所施加之異常狀態的幅度"),
+  timeLostMod("JewelRadiusAilmentThreshold", "S", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Elemental Ailment Threshold", "元素异常状态阈值提高 {val}%", "增加{val}%元素異常狀態門檻"),
+  timeLostMod("JewelRadiusAreaofEffect", "P", ["Ruby", "Sapphire", "Diamond"], "notable", 2, 3, "{val}% increased Area of Effect", "效果区域提高 {val}%", "增加{val}%範圍效果"),
+  timeLostMod("JewelRadiusArmour", "P", ["Ruby", "Diamond"], "small", 2, 3, "{val}% increased Armour", "护甲提高 {val}%", "增加{val}%護甲值"),
+  timeLostMod("JewelRadiusArmourBreak", "P", ["Ruby", "Diamond"], "small", 1, 2, "Break {val}% increased Armour", "粉碎的护甲提高 {val}%", "增加{val}%護甲值破壞"),
+  timeLostMod("JewelRadiusArmourBreakDuration", "S", ["Ruby", "Diamond"], "notable", 6, 9, "{val}% increased Armour Break Duration", "护甲破损持续时间延长 {val}%", "增加{val}%護甲破壞持續時間"),
+  timeLostMod("JewelRadiusAttackDamage", "P", ["Ruby", "Emerald", "Diamond"], "small", 1, 2, "{val}% increased Attack Damage", "攻击伤害提高 {val}%", "增加{val}%攻擊傷害"),
+  timeLostMod("JewelRadiusAttackSpeed", "S", ["Emerald", "Diamond"], "notable", 1, 2, "{val}% increased Attack Speed", "攻击速度提高 {val}%", "增加{val}%攻擊速度"),
+  timeLostMod("JewelRadiusBleedingDuration", "S", ["Ruby", "Diamond"], "notable", 4, 6, "{val}% increased Bleeding Duration", "流血持续时间延长 {val}%", "增加{val}%流血持續時間"),
+  timeLostMod("JewelRadiusBlindEffect", "P", ["Emerald", "Diamond"], "notable", 3, 5, "{val}% increased Blind Effect", "致盲效果提高 {val}%", "增加{val}%致盲效果"),
+  timeLostMod("JewelRadiusBlock", "P", ["Ruby", "Diamond"], "notable", 1, 3, "{val}% increased Block chance", "格挡几率提高 {val}%", "增加{val}%格擋率"),
+  timeLostMod("JewelRadiusDamageVsRareOrUnique", "P", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Damage with Hits against Rare and Unique Enemies", "击中稀有和传奇敌人的伤害提高{val}%", "擊中對稀有和傳奇增加{val}%傷害"),
+  timeLostMod("JewelRadiusBowAccuracyRating", "P", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Accuracy Rating with Bows", "弓类攻击的命中值提高 {val}%", "使用弓類武器時增加{val}%命中值"),
+  timeLostMod("JewelRadiusBowDamage", "P", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Damage with Bows", "弓类伤害提高 {val}%", "持弓類武器時增加{val}%傷害"),
+  timeLostMod("JewelRadiusCastSpeed", "S", ["Sapphire", "Diamond"], "notable", 1, 2, "{val}% increased Cast Speed", "施法速度提高 {val}%", "增加{val}%施法速度"),
+  timeLostMod("JewelRadiusChainFromTerrain", "S", ["Emerald", "Diamond"], "notable", 1, 2, "Projectiles have {val}% chance to Chain an additional time from terrain", "投射物击中地形时有 {val}% 的几率额外连锁一次", "投射物有{val}%機率從地形額外連鎖一次"),
+  timeLostMod("JewelRadiusCharmDuration", "S", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Charm Effect Duration", "咒符效果的持续时间延长 {val}%", "增加{val}%護符效果持續時間"),
+  timeLostMod("JewelRadiusCharmChargesGained", "S", ["Emerald", "Diamond"], "notable", 4, 6, "{val}% increased Charm Charges gained", "获得的咒符充能提高 {val}%", "增加{val}%護符充能獲取"),
+  timeLostMod("JewelRadiusCharmDamageWhileUsing", "P", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Damage while you have an active Charm", "激活咒符时，伤害提高 {val}%", "當你有一個作用中的護符，增加{val}%傷害"),
+  timeLostMod("JewelRadiusChaosDamage", "P", ["Sapphire", "Diamond"], "small", 1, 2, "{val}% increased Chaos Damage", "混沌伤害提高 {val}%", "增加{val}%混沌傷害"),
+  timeLostMod("JewelRadiusChillDuration", "S", ["Sapphire", "Diamond"], "notable", 8, 12, "{val}% increased Chill Duration on Enemies", "敌人被冰缓的持续时间延长 {val}%", "增加{val}%敵人冰緩持續時間"),
+  timeLostMod("JewelRadiusColdDamage", "P", ["Sapphire", "Diamond"], "small", 1, 2, "{val}% increased Cold Damage", "冰霜伤害提高 {val}%", "增加{val}%冰冷傷害"),
+  timeLostMod("JewelRadiusColdPenetration", "P", ["Sapphire", "Diamond"], "small", 1, 2, "Damage Penetrates {val}% Cold Resistance", "伤害穿透 {val}% 冰霜抗性", "傷害穿透{val}%冰冷抗性"),
+  timeLostMod("JewelRadiusCooldownSpeed", "S", ["Emerald", "Diamond"], "notable", 1, 3, "{val}% increased Cooldown Recovery Rate", "冷却回复速度提高 {val}%", "增加{val}%冷卻時間恢復率"),
+  timeLostMod("JewelRadiusCorpses", "P", ["Sapphire", "Diamond"], "small", 2, 3, "{val}% increased Damage if you have Consumed a Corpse Recently", "若你近期内有消耗灵柩，则伤害提高 {val}%", "若你近期消耗過屍體，增加{val}%傷害"),
+  timeLostMod("JewelRadiusCriticalAilmentEffect", "P", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 6, 9, "{val}% increased Magnitude of Damaging Ailments you inflict with Critical Hits", "你的暴击造成的伤害性异常状态强度提高 {val}%", "增加{val}%你以暴擊施加之傷害型異常狀態的幅度"),
+  timeLostMod("JewelRadiusCriticalDamage", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 6, 9, "{val}% increased Critical Damage Bonus", "暴击伤害加成提高 {val}%", "增加{val}%暴擊傷害加成"),
+  timeLostMod("JewelRadiusCrossbowDamage", "P", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Damage with Crossbows", "战弩的伤害提高 {val}%", "增加{val}%十字弓傷害"),
+  timeLostMod("JewelRadiusCrossbowReloadSpeed", "S", ["Emerald", "Diamond"], "notable", 5, 7, "{val}% increased Crossbow Reload speed", "战弩装填速度提高 {val}%", "增加{val}%十字弓裝填速度"),
+  timeLostMod("JewelRadiusCurseArea", "P", ["Sapphire", "Diamond"], "notable", 4, 6, "{val}% increased Area of Effect of Curses", "诅咒的效果范围提高 {val}%", "增加{val}%詛咒範圍效果"),
+  timeLostMod("JewelRadiusCurseDuration", "S", ["Sapphire", "Diamond"], "small", 2, 4, "{val}% increased Curse Duration", "诅咒持续时间延长 {val}%", "增加{val}%詛咒持續時間"),
+  timeLostMod("JewelRadiusCurseEffect", "P", ["Sapphire", "Diamond"], "notable", 1, 1, "{val}% increased Curse Magnitudes", "诅咒强度提高 {val}%", "增加{val}%詛咒幅度"),
+  timeLostMod("JewelRadiusDaggerDamage", "P", ["Sapphire", "Diamond"], "small", 1, 2, "{val}% increased Damage with Daggers", "匕首伤害提高 {val}%", "增加{val}%匕首傷害"),
+  timeLostMod("JewelRadiusDamagefromMana", "S", ["Sapphire", "Diamond"], "notable", 1, 1, "{val}% of Damage is taken from Mana before Life", "{val}% 的伤害优先从魔力扣除", "生命值所受的{val}%傷害由魔力扣除"),
+  timeLostMod("JewelRadiusDamagevsArmourBrokenEnemies", "P", ["Ruby", "Diamond"], "small", 3, 4, "{val}% increased Damage against Enemies with Fully Broken Armour", "对护甲完全破损的敌人造成的伤害提高 {val}%", "增加{val}%對完全破甲敵人造成的傷害"),
+  timeLostMod("JewelRadiusDamagingAilmentDuration", "S", ["Emerald", "Sapphire", "Diamond"], "notable", 4, 5, "{val}% increased Duration of Damaging Ailments on Enemies", "敌人受到伤害性异常状态的持续时间延长 {val}%", "增加{val}%敵人身上的傷害型異常狀態持續時間"),
+  timeLostMod("JewelRadiusDebuffExpiry", "S", ["Emerald", "Sapphire", "Diamond"], "notable", 3, 5, "Debuffs on you expire {val}% faster", "你身上的减益消失速度加快 {val}%", "你身上的減益效果加快{val}%失效"),
+  timeLostMod("JewelRadiusElementalAilmentDuration", "S", ["Emerald", "Diamond"], "notable", 3, 5, "{val}% increased Duration of Ignite, Shock and Chill on Enemies", "敌人受到的点燃、感电和冰缓持续时间延长 {val}%", "增加{val}%敵人身上的點燃、感電和冰緩持續時間"),
+  timeLostMod("JewelRadiusElementalDamage", "P", ["Ruby", "Emerald", "Sapphire", "Diamond"], "small", 1, 2, "{val}% increased Elemental Damage", "元素伤害提高 {val}%", "增加{val}%元素傷害"),
+  timeLostMod("JewelRadiusEmpoweredAttackDamage", "P", ["Ruby", "Diamond"], "small", 2, 3, "Empowered Attacks deal {val}% increased Damage", "强化攻击造成的伤害提高 {val}%", "強化攻擊造成的傷害增加{val}%"),
+  timeLostMod("JewelRadiusEnergy", "S", ["Sapphire", "Diamond"], "notable", 2, 4, "Meta Skills gain {val}% increased Energy", "非凡技能获得的能量提高 {val}%", "增加{val}%主要技能獲得能量"),
+  timeLostMod("JewelRadiusEnergyShield", "P", ["Sapphire", "Diamond"], "small", 2, 3, "{val}% increased maximum Energy Shield", "能量护盾上限提高 {val}%", "增加{val}%最大能量護盾"),
+  timeLostMod("JewelRadiusEnergyShieldDelay", "P", ["Sapphire", "Diamond"], "notable", 5, 7, "{val}% faster start of Energy Shield Recharge", "能量护盾充能时间提前 {val}%", "能量護盾開始充能速度加快{val}%"),
+  timeLostMod("JewelRadiusEvasion", "P", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Evasion Rating", "闪避值提高 {val}%", "增加{val}%閃避值"),
+  timeLostMod("JewelRadiusFasterAilments", "S", ["Emerald", "Sapphire", "Diamond"], "notable", 2, 3, "Damaging Ailments deal damage {val}% faster", "伤害型异常状态生效速度加快 {val}%", "傷害型異常狀態造成傷害加速{val}%"),
+  timeLostMod("JewelRadiusFireDamage", "P", ["Ruby", "Diamond"], "small", 1, 2, "{val}% increased Fire Damage", "火焰伤害提高 {val}%", "增加{val}%火焰傷害"),
+  timeLostMod("JewelRadiusFirePenetration", "P", ["Ruby", "Diamond"], "small", 1, 2, "Damage Penetrates {val}% Fire Resistance", "伤害穿透 {val}% 火焰抗性", "傷害穿透{val}%火焰抗性"),
+  timeLostMod("JewelRadiusFlaskChargesGained", "S", ["Emerald", "Diamond"], "notable", 3, 5, "{val}% increased Flask Charges gained", "获得的药剂充能提高 {val}%", "增加{val}%藥劑充能獲取"),
+  timeLostMod("JewelRadiusFlaskDuration", "S", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Flask Effect Duration", "药剂效果的持续时间延长 {val}%", "增加{val}%藥劑效果持續時間"),
+  timeLostMod("JewelRadiusFocusEnergyShield", "P", ["Sapphire", "Diamond"], "notable", 16, 24, "{val}% increased Energy Shield from Equipped Focus", "装备法器的能量护盾提高 {val}%", "增加{val}%來自已裝備法器的能量護盾"),
+  timeLostMod("JewelRadiusForkingProjectiles", "S", ["Emerald", "Diamond"], "notable", 5, 7, "Projectiles have {val}% chance for an additional Projectile when Forking", "投射物分叉时有 {val}% 的几率发射一枚额外投射物", "投射物分裂時，有{val}%機率產生額外1個投射物"),
+  timeLostMod("JewelRadiusFreezeAmount", "S", ["Sapphire", "Diamond"], "notable", 6, 9, "{val}% increased Freeze Buildup", "冻结积蓄值提高 {val}%", "增加{val}%冰凍累積"),
+  timeLostMod("JewelRadiusFreezeThreshold", "S", ["Sapphire", "Diamond"], "small", 2, 4, "{val}% increased Freeze Threshold", "冻结阈值提高 {val}%", "增加{val}%冰凍門檻"),
+  timeLostMod("JewelRadiusHeraldDamage", "P", ["Emerald", "Diamond"], "small", 2, 4, "Herald Skills deal {val}% increased Damage", "捷技能造成的伤害提高 {val}%", "增加{val}%捷光環技能造成的傷害"),
+  timeLostMod("JewelRadiusIgniteChance", "S", ["Ruby", "Sapphire", "Diamond"], "small", 2, 3, "{val}% increased Flammability Magnitude", "易燃强度提高 {val}%", "增加{val}%易燃幅度"),
+  timeLostMod("JewelRadiusIgniteEffect", "P", ["Ruby", "Sapphire", "Diamond"], "notable", 4, 6, "{val}% increased Ignite Magnitude", "点燃强度提高 {val}%", "增加{val}%點燃幅度"),
+  timeLostMod("JewelRadiusIncreasedDuration", "S", ["Ruby", "Sapphire", "Diamond"], "notable", 3, 5, "{val}% increased Skill Effect Duration", "技能效果持续时间延长 {val}%", "增加{val}%技能效果持續時間"),
+  timeLostMod("JewelRadiusKnockback", "S", ["Ruby", "Diamond"], "notable", 4, 6, "{val}% increased Knockback Distance", "击退距离提高 {val}%", "增加{val}%擊退距離"),
+  timeLostMod("JewelRadiusLifeCost", "S", ["Ruby", "Diamond"], "notable", 2, 3, "{val}% of Skill Mana Costs Converted to Life Costs", "技能的魔力消耗的 {val}% 转化为生命消耗", "{val}%技能魔力消耗轉換為生命消耗"),
+  timeLostMod("JewelRadiusLifeFlaskRecovery", "S", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Life Recovery from Flasks", "药剂的生命回复提高 {val}%", "增加{val}%藥劑的生命恢復"),
+  timeLostMod("JewelRadiusLifeFlaskChargeGen", "S", ["Emerald", "Diamond"], "notable", 6, 9, "{val}% increased Life Flask Charges gained", "获得的生命药剂充能提高 {val}%", "增加{val}%生命藥劑充能獲取"),
+  timeLostMod("JewelRadiusLifeLeech", "S", ["Ruby", "Diamond"], "small", 2, 3, "{val}% increased amount of Life Leeched", "生命偷取量提高 {val}%", "增加{val}%生命偷取量"),
+  timeLostMod("JewelRadiusLifeonKill", "S", ["Sapphire", "Diamond"], "notable", 1, 1, "Recover {val}% of maximum Life on Kill", "生命在击败敌人时恢复 {val}%", "擊殺時恢復{val}%生命"),
+  timeLostMod("JewelRadiusLifeRecoup", "S", ["Sapphire", "Diamond"], "notable", 1, 1, "{val}% of Damage taken Recouped as Life", "将所受伤害的{val}%吸纳为生命", "承受的{val}%傷害補償為生命"),
+  timeLostMod("JewelRadiusLifeRegeneration", "S", ["Ruby", "Diamond"], "notable", 3, 5, "{val}% increased Life Regeneration rate", "生命再生率提高 {val}%", "增加{val}%生命回復率"),
+  timeLostMod("JewelRadiusLightningDamage", "P", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Lightning Damage", "闪电伤害提高 {val}%", "增加{val}%閃電傷害"),
+  timeLostMod("JewelRadiusLightningPenetration", "P", ["Emerald", "Diamond"], "small", 1, 2, "Damage Penetrates {val}% Lightning Resistance", "伤害穿透 {val}% 的闪电抗性", "傷害穿透{val}%閃電抗性"),
+  timeLostMod("JewelRadiusMaceDamage", "P", ["Ruby", "Diamond"], "small", 1, 2, "{val}% increased Damage with Maces", "锤类的伤害提高 {val}%", "增加{val}%錘傷害"),
+  timeLostMod("JewelRadiusMaceStun", "S", ["Ruby", "Diamond"], "notable", 8, 12, "{val}% increased Stun Buildup with Maces", "锤类的晕眩积蓄提高 {val}%", "使用錘時，增加{val}%暈眩累積"),
+  timeLostMod("JewelRadiusManaFlaskRecovery", "S", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Mana Recovery from Flasks", "药剂的魔力回复提高 {val}%", "增加{val}%藥劑的魔力恢復"),
+  timeLostMod("JewelRadiusManaFlaskChargeGen", "S", ["Emerald", "Diamond"], "notable", 6, 9, "{val}% increased Mana Flask Charges gained", "获得的魔力药剂充能提高 {val}%", "增加{val}%魔力藥劑充能獲取"),
+  timeLostMod("JewelRadiusManaLeech", "S", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased amount of Mana Leeched", "魔力偷取量提高 {val}%", "增加{val}%魔力偷取量"),
+  timeLostMod("JewelRadiusManaonKill", "S", ["Sapphire", "Diamond"], "notable", 1, 1, "Recover {val}% of maximum Mana on Kill", "魔力在击败敌人时恢复 {val}%", "擊殺時恢復{val}%魔力"),
+  timeLostMod("JewelRadiusManaRegeneration", "S", ["Sapphire", "Diamond"], "small", 1, 2, "{val}% increased Mana Regeneration Rate", "魔力再生率提高 {val}%", "增加{val}%魔力回復率"),
+  timeLostMod("JewelRadiusMarkCastSpeed", "S", ["Emerald", "Diamond"], "small", 2, 3, "Mark Skills have {val}% increased Use Speed", "印记技能的施法速度提高 {val}%", "增加{val}%印記技能的施法速度"),
+  timeLostMod("JewelRadiusMarkDuration", "S", ["Emerald", "Diamond"], "small", 3, 4, "Mark Skills have {val}% increased Skill Effect Duration", "印记技能的技能效果持续时间延长 {val}%", "印記技能增加{val}%技能效果持續時間"),
+  timeLostMod("JewelRadiusMarkEffect", "P", ["Emerald", "Diamond"], "notable", 2, 3, "{val}% increased Effect of your Mark Skills", "你的印记技能效果提高 {val}%", "增加{val}%你的印記技能效果"),
+  timeLostMod("JewelRadiusMaximumRage", "P", ["Ruby", "Diamond"], "notable", 1, 1, "+{val} to Maximum Rage", "+{val} 怒火上限", "+{val}層最大盛怒"),
+  timeLostMod("JewelRadiusMeleeDamage", "P", ["Ruby", "Diamond"], "small", 1, 2, "{val}% increased Melee Damage", "近战伤害提高 {val}%", "增加{val}%近戰傷害"),
+  timeLostMod("JewelRadiusMinionArea", "P", ["Ruby", "Diamond"], "notable", 3, 5, "Minions have {val}% increased Area of Effect", "召唤生物的效果区域提高 {val}%", "召喚物增加{val}%範圍效果"),
+  timeLostMod("JewelRadiusMinionAttackandCastSpeed", "S", ["Sapphire", "Diamond"], "notable", 1, 2, "Minions have {val}% increased Attack and Cast Speed", "召唤生物的攻击和施法速度提高 {val}%", "召喚物增加{val}%攻擊和施法速度"),
+  timeLostMod("JewelRadiusMinionChaosResistance", "S", ["Sapphire", "Diamond"], "small", 1, 2, "Minions have +{val}% to Chaos Resistance", "召唤生物有 +{val}% 混沌抗性", "召喚物+{val}%混沌抗性"),
+  timeLostMod("JewelRadiusMinionCriticalChance", "S", ["Sapphire", "Diamond"], "notable", 6, 9, "Minions have {val}% increased Critical Hit Chance", "召唤生物的暴击率提高 {val}%", "增加{val}%召喚物的暴擊率"),
+  timeLostMod("JewelRadiusMinionCriticalMultiplier", "S", ["Sapphire", "Diamond"], "notable", 8, 12, "Minions have {val}% increased Critical Damage Bonus", "召唤生物的暴击伤害加成提高 {val}%", "召喚物增加{val}%暴擊傷害加成"),
+  timeLostMod("JewelRadiusMinionDamage", "P", ["Sapphire", "Diamond"], "small", 1, 2, "Minions deal {val}% increased Damage", "召唤生物伤害提高 {val}%", "召喚物增加{val}%造成的傷害"),
+  timeLostMod("JewelRadiusMinionLife", "P", ["Ruby", "Diamond"], "small", 1, 2, "Minions have {val}% increased maximum Life", "召唤生物的生命上限提高 {val}%", "增加{val}%召喚物最大生命"),
+  timeLostMod("JewelRadiusMinionPhysicalDamageReduction", "S", ["Ruby", "Diamond"], "small", 1, 2, "Minions have {val}% additional Physical Damage Reduction", "召唤生物有 {val}% 额外物理伤害减免", "召喚物有{val}%額外物理傷害減免"),
+  timeLostMod("JewelRadiusMinionResistances", "S", ["Sapphire", "Diamond"], "small", 1, 2, "Minions have +{val}% to all Elemental Resistances", "召唤生物有 +{val}% 元素抗性", "召喚物+{val}%全部元素抗性"),
+  timeLostMod("JewelRadiusMovementSpeed", "S", ["Emerald", "Diamond"], "notable", 1, 1, "{val}% increased Movement Speed", "移动速度提高 {val}%", "增加{val}%移動速度"),
+  timeLostMod("JewelRadiusOfferingDuration", "S", ["Sapphire", "Diamond"], "notable", 8, 12, "Offering Skills have {val}% increased Duration", "奉献技能的持续时间延长 {val}%", "奉獻技能增加{val}%持續時間"),
+  timeLostMod("JewelRadiusOfferingLife", "P", ["Sapphire", "Diamond"], "small", 2, 3, "Offerings have {val}% increased Maximum Life", "奉献的生命上限提高 {val}%", "奉獻增加{val}%最大生命"),
+  timeLostMod("JewelRadiusPhysicalDamage", "P", ["Ruby", "Diamond"], "small", 1, 2, "{val}% increased Global Physical Damage", "全局物理伤害提高 {val}%", "增加{val}%全域物理傷害"),
+  timeLostMod("JewelRadiusPiercingProjectiles", "S", ["Emerald", "Diamond"], "notable", 6, 9, "+{val}% Surpassing chance to Pierce a target", "穿透目标的溢出几率 +{val}%", "穿透目標的溢出機率 +{val}%"),
+  timeLostMod("JewelRadiusPinBuildup", "S", ["Emerald", "Diamond"], "notable", 6, 9, "{val}% increased Pin Buildup", "定身积蓄值提高 {val}%", "增加{val}%釘身累積"),
+  timeLostMod("JewelRadiusPoisonDamage", "P", ["Emerald", "Diamond"], "notable", 4, 6, "{val}% increased Magnitude of Poison you inflict", "你造成的中毒强度提高 {val}%", "增加{val}%你所施加之中毒的幅度"),
+  timeLostMod("JewelRadiusPoisonDuration", "S", ["Emerald", "Diamond"], "notable", 4, 6, "{val}% increased Poison Duration", "中毒持续时间延长 {val}%", "增加{val}%中毒持續時間"),
+  timeLostMod("JewelRadiusProjectileDamage", "P", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Projectile Damage", "投射物伤害提高 {val}%", "增加{val}%投射物傷害"),
+  timeLostMod("JewelRadiusProjectileSpeed", "P", ["Emerald", "Diamond"], "notable", 2, 3, "{val}% increased Projectile Speed", "投射物速度提高 {val}%", "增加{val}%投射物速度"),
+  timeLostMod("JewelRadiusQuarterstaffDamage", "P", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Damage with Quarterstaves", "节杖的伤害提高 {val}%", "增加{val}%細杖傷害"),
+  timeLostMod("JewelRadiusQuarterstaffFreezeBuildup", "S", ["Emerald", "Sapphire", "Diamond"], "notable", 6, 9, "{val}% increased Freeze Buildup with Quarterstaves", "节杖的冻结积蓄值提高 {val}%", "增加{val}%細杖的冰凍累積"),
+  timeLostMod("JewelRadiusQuiverEffect", "P", ["Emerald", "Diamond"], "notable", 2, 3, "{val}% increased bonuses gained from Equipped Quiver", "装备箭袋获得的加成提高 {val}%", "增加{val}%從已裝備箭袋獲得的加成"),
+  timeLostMod("JewelRadiusRageonHit", "S", ["Ruby", "Diamond"], "notable", 1, 1, "Gain {val} Rage on Melee Hit", "近战击中时获得 {val} 怒火", "近戰擊中時，獲得{val}層盛怒"),
+  timeLostMod("JewelRadiusRagewhenHit", "S", ["Ruby", "Diamond"], "notable", 1, 2, "Gain {val} Rage when Hit by an Enemy", "被敌人击中时获得 {val} 点怒火", "遭敵人擊中時，獲得{val}層盛怒"),
+  timeLostMod("JewelRadiusShieldDefences", "P", ["Ruby", "Diamond"], "notable", 9, 14, "{val}% increased Armour, Evasion and Energy Shield from Equipped Shield", "已装备盾牌获得的护甲，闪避与能量护盾提高 {val}%", "增加{val}%來自裝備盾牌的護甲、閃避與能量護盾"),
+  timeLostMod("JewelRadiusShockChance", "S", ["Emerald", "Sapphire", "Diamond"], "small", 2, 3, "{val}% increased chance to Shock", "感电几率提高 {val}%", "增加{val}%感電機率"),
+  timeLostMod("JewelRadiusShockDuration", "S", ["Emerald", "Sapphire", "Diamond"], "small", 2, 3, "{val}% increased Shock Duration", "感电持续时间延长 {val}%", "增加{val}%感電持續時間"),
+  timeLostMod("JewelRadiusShockEffect", "P", ["Emerald", "Sapphire", "Diamond"], "notable", 5, 7, "{val}% increased Magnitude of Shock you inflict", "你造成的感电强度提高 {val}%", "增加{val}%你所施加之感電的幅度"),
+  timeLostMod("JewelRadiusSlowEffectOnSelf", "S", ["Emerald", "Diamond"], "notable", 2, 5, "{val}% reduced Slowing Potency of Debuffs on You", "你受到的异常状态的减速强度降低 {val}%", "減少{val}%你身上的減益效果緩速程度"),
+  timeLostMod("JewelRadiusSpearDamage", "P", ["Emerald", "Diamond"], "small", 1, 2, "{val}% increased Damage with Spears", "战矛的伤害提高 {val}%", "增加{val}%長矛傷害"),
+  timeLostMod("JewelRadiusSpellDamage", "P", ["Sapphire", "Diamond"], "small", 1, 2, "{val}% increased Spell Damage", "法术伤害提高 {val}%", "增加{val}%法術傷害"),
+  timeLostMod("JewelRadiusStunBuildup", "S", ["Ruby", "Diamond"], "notable", 6, 9, "{val}% increased Stun Buildup", "晕眩积蓄值提高 {val}%", "暈眩累積增加{val}%"),
+  timeLostMod("JewelRadiusStunThreshold", "S", ["Ruby", "Diamond"], "small", 1, 2, "{val}% increased Stun Threshold", "晕眩阈值提高 {val}%", "增加{val}%暈眩門檻"),
+  timeLostMod("JewelRadiusStunThresholdfromEnergyShield", "S", ["Sapphire", "Diamond"], "small", 1, 2, "Add {val}% of maximum Energy Shield to your Stun Threshold", "最大能量护盾的 {val}% 加入你的晕眩阈值", "增加等同於你{val}%最大能量護盾的暈眩門檻"),
+  timeLostMod("JewelRadiusAilmentThresholdfromEnergyShield", "S", ["Sapphire", "Diamond"], "small", 1, 2, "Add {val}% of maximum Energy Shield to your Ailment Threshold", "最大能量护盾的 {val}% 加入你的异常状态阈值", "增加等同於你{val}%最大能量護盾的異常狀態門檻"),
+  timeLostMod("JewelRadiusStunThresholdIfNotStunnedRecently", "S", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Stun Threshold if you haven't been Stunned Recently", "若你近期未被晕眩，晕眩阈值提高 {val}%", "若你近期未遭暈眩，增加{val}%暈眩門檻"),
+  timeLostMod("JewelRadiusBleedingEffect", "P", ["Ruby", "Diamond"], "notable", 4, 6, "{val}% increased Magnitude of Bleeding you inflict", "你造成的流血强度提高 {val}%", "增加{val}%你所施加之流血的幅度"),
+  timeLostMod("JewelRadiusSwordDamage", "P", ["Ruby", "Diamond"], "small", 1, 2, "{val}% increased Damage with Swords", "剑类伤害提高 {val}%", "增加{val}%劍的傷害"),
+  timeLostMod("JewelRadiusThorns", "P", ["Ruby", "Diamond"], "small", 2, 3, "{val}% increased Thorns damage", "荆棘伤害提高 {val}%", "增加{val}%荊棘傷害"),
+  timeLostMod("JewelRadiusTotemDamage", "P", ["Ruby", "Diamond"], "small", 2, 3, "{val}% increased Totem Damage", "图腾伤害提高 {val}%", "增加{val}%圖騰傷害"),
+  timeLostMod("JewelRadiusTotemLife", "P", ["Ruby", "Diamond"], "small", 2, 3, "{val}% increased Totem Life", "图腾的生命提高 {val}%", "增加{val}%圖騰生命"),
+  timeLostMod("JewelRadiusTotemPlacementSpeed", "S", ["Ruby", "Diamond"], "small", 2, 3, "{val}% increased Totem Placement speed", "图腾放置速度提高 {val}%", "增加{val}%圖騰設置速度"),
+  timeLostMod("JewelRadiusTrapDamage", "P", ["Sapphire", "Diamond"], "small", 1, 2, "{val}% increased Trap Damage", "陷阱伤害提高 {val}%", "增加{val}%陷阱傷害"),
+  timeLostMod("JewelRadiusTriggeredSpellDamage", "P", ["Sapphire", "Diamond"], "small", 2, 3, "Triggered Spells deal {val}% increased Spell Damage", "被触发法术的法术伤害提高 {val}%", "觸發法術增加{val}%造成的法術傷害"),
+  timeLostMod("JewelRadiusWarcryCooldown", "S", ["Ruby", "Diamond"], "notable", 4, 6, "{val}% increased Warcry Cooldown Recovery Rate", "战吼冷却回复速度提高 {val}%", "增加{val}%戰吼冷卻時間恢復率"),
+  timeLostMod("JewelRadiusWarcryDamage", "P", ["Ruby", "Diamond"], "small", 2, 3, "{val}% increased Damage with Warcries", "战吼的伤害提高 {val}%", "增加{val}%戰吼傷害"),
+  timeLostMod("JewelRadiusWarcrySpeed", "S", ["Ruby", "Diamond"], "small", 2, 3, "{val}% increased Warcry Speed", "战吼速度提高 {val}%", "增加{val}%戰吼速度"),
+  timeLostMod("JewelRadiusWitheredEffect", "P", ["Sapphire", "Diamond"], "notable", 3, 5, "{val}% increased Withered Magnitude", "死亡凋零强度提高 {val}%", "增加{val}%凋零幅度"),
+  timeLostMod("JewelRadiusProjectileDamageIfMeleeHitRecently", "P", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Projectile Damage if you've dealt a Melee Hit in the past eight seconds", "若你在过去 8 秒内造成过近战击中，投射物伤害提高 {val}%", "若你在過去 8 秒內造成過近戰擊中，投射物傷害提高 {val}%"),
+  timeLostMod("JewelRadiusMeleeDamageIfProjectileHitRecently", "P", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Melee Damage if you've dealt a Projectile Attack Hit in the past eight seconds", "若你在过去 8 秒内造成过投射物攻击击中，近战伤害提高 {val}%", "若你在過去 8 秒內造成過投射物攻擊擊中，近戰傷害提高 {val}%"),
+  timeLostMod("JewelRadiusParryDamage", "P", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Parry Damage", "招架伤害提高 {val}%", "增加{val}%招架傷害"),
+  timeLostMod("JewelRadiusParriedDebuffDuration", "S", ["Emerald", "Diamond"], "notable", 6, 9, "{val}% increased Parried Debuff Duration", "被招架减益状态的持续时间延长 {val}%", "增加{val}%受招架減益效果持續時間"),
+  timeLostMod("JewelRadiusStunThresholdDuringParry", "S", ["Emerald", "Diamond"], "notable", 8, 12, "{val}% increased Stun Threshold while Parrying", "招架时的晕眩阈值提高 {val}%", "招架期間增加{val}%暈眩門檻"),
+  timeLostMod("JewelRadiusCompanionDamage", "P", ["Emerald", "Diamond"], "small", 2, 3, "Companions deal {val}% increased Damage", "伙伴的伤害提高 {val}%", "增加{val}%盟友造成的傷害"),
+  timeLostMod("JewelRadiusCompanionLife", "P", ["Emerald", "Diamond"], "small", 2, 3, "Companions have {val}% increased maximum Life", "伙伴的生命上限提高 {val}%", "增加{val}%盟友的最大生命"),
+  timeLostMod("JewelRadiusHazardDamage", "P", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Hazard Damage", "危害伤害提高 {val}%", "增加{val}%危險的傷害"),
+  timeLostMod("JewelRadiusBannerValourGained", "S", ["Ruby", "Diamond"], "notable", 8, 12, "{val}% increased Glory generation for Banner Skills", "旗帜技能的荣耀产生速度提高 {val}%", "鬥旗技能增加{val}%生成的榮耀"),
+  timeLostMod("JewelRadiusBannerArea", "P", ["Ruby", "Diamond"], "small", 2, 3, "Banner Skills have {val}% increased Area of Effect", "旗帜技能的效果范围提高 {val}%", "鬥旗技能增加{val}%範圍效果"),
+  timeLostMod("JewelRadiusBannerDuration", "S", ["Ruby", "Diamond"], "small", 3, 4, "Banner Skills have {val}% increased Duration", "旗帜技能的持续时间延长 {val}%", "鬥旗技能增加{val}%持續時間"),
+  timeLostMod("JewelRadiusPresenceRadius", "P", ["Ruby", "Sapphire", "Diamond"], "notable", 8, 12, "{val}% increased Presence Area of Effect", "在场范围提高 {val}%", "增加{val}%存在範圍的範圍效果"),
+  timeLostMod("JewelRadiusAmbushDamage", "P", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Damage with Ambushing Skills", "伏击技能的伤害提高 {val}%", "增加{val}%伏擊技能的傷害"),
+  timeLostMod("JewelRadiusTrapCooldownRecovery", "S", ["Emerald", "Sapphire", "Diamond"], "notable", 3, 4, "{val}% increased Cooldown Recovery Rate for throwing Traps", "投掷陷阱冷却回复速度提高 {val}%", "增加{val}%投擲陷阱的 冷卻時間恢復率"),
+  timeLostMod("JewelRadiusImpaleMagnitude", "P", ["Emerald", "Diamond"], "small", 2, 3, "{val}% increased Impale Magnitude", "穿刺强度提高 {val}%", "增加{val}%穿刺幅度"),
+  timeLostMod("JewelRadiusImpaleSurpassingExtract", "S", ["Emerald", "Diamond"], "notable", 3, 4, "{val}% Surpassing chance to extract an additional Impale", "有 {val}% 溢出几率额外提取一层穿刺", "{val}%滿溢機率穿刺可以被額外抽取一次"),
+  timeLostMod("JewelRadiusShadeLife", "S", ["Emerald", "Sapphire", "Diamond"], "small", 2, 3, "Shades have {val}% increased maximum Life", "幽影生命上限提高 {val}%", "增加{val}%幽影最大生命"),
+  timeLostMod("JewelRadiusShadeDuration", "S", ["Emerald", "Sapphire", "Diamond"], "small", 2, 3, "{val}% increased Shade duration", "幽影持续时间提高 {val}%", "增加{val}%幽影持續時間"),
+  timeLostMod("JewelRadiusHazardRearmChance", "S", ["Emerald", "Sapphire", "Diamond"], "notable", 3, 5, "Hazards have {val}% Surpassing Chance to Rearm", "危害有 {val}% 溢出几率重新武装", "危險有{val}%滿溢機率再次武裝"),
+  timeLostMod("JewelRadiusFragmentDamage", "P", ["Emerald", "Sapphire", "Diamond"], "small", 2, 3, "Fragment Skills deal {val}% increased Damage", "碎片技能的伤害提高 {val}%", "增加{val}%碎片技能的傷害"),
+  timeLostMod("JewelRadiusSanddiskArea", "S", ["Ruby", "Emerald", "Diamond"], "notable", 3, 4, "Sand Disks have {val}% increased Area of Effect", "沙盘的效果区域提高 {val}%", "沙盤增加{val}%範圍效果"),
+  timeLostMod("JewelRadiusSanddiskTravelDistance", "S", ["Ruby", "Emerald", "Diamond"], "notable", 3, 4, "{val}% increased Sand Disk Travel Distance", "沙盘移动距离提高 {val}%", "增加{val}%沙盤的移動距離"),
+  timeLostMod("JewelRadiusSurpassingFissure", "S", ["Ruby", "Diamond"], "notable", 3, 4, "{val}% Surpassing Chance to create an additional Fissure", "有 {val}% 溢出几率额外产生一条裂缝", "{val}%滿溢機率創造一個額外裂縫"),
+  timeLostMod("JewelRadiusShapeshiftDamage", "P", ["Ruby", "Sapphire", "Diamond"], "small", 1, 2, "{val}% increased Damage while Shapeshifted", "变形时伤害提高 {val}%", "變形期間增加{val}%傷害"),
+  timeLostMod("JewelRadiusPlantDamage", "P", ["Ruby", "Emerald", "Sapphire", "Diamond"], "small", 1, 2, "{val}% increased Damage with Plant Skills", "植物技能的伤害提高 {val}%", "植物技能增加{val}%傷害"),
+  timeLostMod("AbyssModRadiusJewelPrefixDamageTakenRecoupLife", "P", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 1, 1, "{val}% of Damage taken Recouped as Life", "将所受伤害的{val}%吸纳为生命", "承受的{val}%傷害補償為生命", true),
+  timeLostMod("AbyssModRadiusJewelPrefixDamageTakenRecoupMana", "P", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 1, 1, "{val}% of Damage taken Recouped as Mana", "将所受伤害的{val}%吸纳为魔力", "承受的{val}%傷害補償為魔力", true),
+  timeLostMod("AbyssModRadiusJewelPrefixPercentMaximumMana", "P", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 1, 1, "{val}% increased maximum Mana", "魔力上限提高 {val}%", "增加{val}%最大魔力", true),
+  timeLostMod("AbyssModRadiusJewelPrefixPercentMaximumLife", "P", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 1, 1, "{val}% increased maximum Life", "生命上限提高 {val}%", "增加{val}%最大生命", true),
+  timeLostMod("AbyssModRadiusJewelPrefixGlobalDefences", "P", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 2, 3, "{val}% increased Global Armour, Evasion and Energy Shield", "全局护甲，闪避与能量护盾提高 {val}%", "增加{val}%全域護甲、閃避、和能量護盾", true),
+  timeLostMod("AbyssModRadiusJewelPrefixDamageTakenFromManaBeforeLife", "P", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 1, 1, "{val}% of Damage is taken from Mana before Life", "{val}% 的伤害优先从魔力扣除", "生命值所受的{val}%傷害由魔力扣除", true),
+  timeLostMod("AbyssModRadiusJewelPrefixRegeneratePercentLifePerSecond", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 0.1, 0.15, "Regenerate {val}% of maximum Life per second", "每秒回复 {val}% 生命", "每秒回復{val}%生命", true),
+  timeLostMod("AbyssModRadiusJewelPrefixManaCostEfficiency", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 2, 3, "{val}% increased Mana Cost Efficiency", "魔力消耗效能提高 {val}%", "增加{val}%魔力消耗效用", true),
+  timeLostMod("AbyssModRadiusJewelPrefixReducedCriticalHitChanceAgainstYou", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 3, 5, "Hits have {val}% reduced Critical Hit Chance against you", "击中对你的暴击几率降低 {val}%", "對你的擊中減少{val}%暴擊率", true),
+  timeLostMod("AbyssModRadiusJewelPrefixManaFlaskChargesPerSecond", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 0.1, 0.1, "Mana Flasks gain {val} charges per Second", "魔力药剂每秒获得 {val} 次充能", "魔力藥劑每秒獲得{val}充能", true),
+  timeLostMod("AbyssModRadiusJewelPrefixLifeFlaskChargesPerSecond", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 0.1, 0.1, "Life Flasks gain {val} charges per Second", "生命药剂每秒获得 {val} 次充能", "生命藥劑每秒獲得{val}充能", true),
+  timeLostMod("AbyssModRadiusJewelPrefixCharmChargesPerSecond", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 0.1, 0.1, "Charms gain {val} charges per Second", "咒符每秒获得 {val} 次充能", "護符每秒獲得{val}充能", true),
+];
+type TimeLostMod = typeof POE2_TIME_LOST_MOD_CATALOG[number];
+export type TimeLostRoll = { mod: TimeLostMod; value: string };
+
+export const POE2_TIME_LOST_MODS = POE2_TIME_LOST_MOD_CATALOG.map(mod =>
+  mod.template.replace('{val}', String(mod.defaultVal)));
+
+export function timeLostLabel(mod: TimeLostMod, locale: Locale) {
+  const side = mod.side === 'P' ? uiText(locale, '前缀', 'Prefix', '前綴') : uiText(locale, '后缀', 'Suffix', '後綴');
+  const source = mod.source === 'radius_effect' ? uiText(locale, '锻造/效果', 'Effect', '鍛造/效果')
+    : mod.source === 'desecrated' ? uiText(locale, '渎灵', 'Desecrated', '瀆靈') : '';
+  const range = mod.min === mod.max ? String(mod.min) : `(${mod.min}-${mod.max})`;
+  const line = uiText(locale, mod.templateZh, mod.template, mod.templateZhTw);
+  return `[${source ? source + ' · ' : ''}${side}] ${line.replace('{val}', range)}`;
+}
+
+export function filterTimeLostMods(base: TimeLostBase, filter = '') {
+  const query = filter.trim().toLowerCase();
+  return POE2_TIME_LOST_MOD_CATALOG.filter(mod => {
+    if (!mod.bases.includes(base)) return false;
+    if (!query) return true;
+    const aliases = mod.source === 'radius_effect' ? 'cow forged' : mod.source === 'desecrated' ? '亵渎 褻瀆' : '';
+    return [aliases, mod.id, timeLostLabel(mod, 'en'), timeLostLabel(mod, 'zh-CN'), timeLostLabel(mod, 'zh-TW')]
+      .some(label => label.toLowerCase().includes(query));
+  });
+}
+
+export function defaultRoll(mod: TimeLostMod): TimeLostRoll {
+  return { mod, value: String(mod.defaultVal) };
+}
+
+export function defaultTimeLostRolls(base: TimeLostBase) {
+  const options = filterTimeLostMods(base).filter(mod => mod.source === 'normal');
+  return [defaultRoll(options.find(mod => mod.side === 'P')!), defaultRoll(options.find(mod => mod.side === 'S')!)];
+}
+
+export function clampTimeLostRoll({ mod, value }: TimeLostRoll) {
+  const raw = Number(value);
+  const roll = Number.isFinite(raw) ? Math.max(mod.min, Math.min(mod.max, raw)) : mod.defaultVal;
+  return mod.step === 1 ? Math.trunc(roll) : Number(roll.toFixed(2));
+}
+
+export function timeLostCounts(radius: TimeLostRadius, rolls: TimeLostRoll[]) {
+  const prefixes = rolls.filter(({ mod }) => mod.side === 'P').length;
+  return { P: prefixes + Number(radius !== 'Small'), S: rolls.length - prefixes };
+}
+
+export function canAddTimeLostMod(radius: TimeLostRadius, rolls: TimeLostRoll[], mod: TimeLostMod) {
+  return timeLostCounts(radius, rolls)[mod.side] < 2 && !rolls.some(roll => roll.mod.id === mod.id);
+}
+
+export function buildTimeLostExplicitLines(radius: TimeLostRadius, rolls: TimeLostRoll[], locale: Locale = 'en') {
+  const lines: string[] = [];
+  if (radius === 'Medium') lines.push(uiText(locale, '将范围升级为中型', 'Upgrades Radius to Medium', '升級範圍至中'));
+  if (radius === 'Large') {
+    lines.push(uiText(locale, '将范围升级为大型', 'Upgrades Radius to Large', '升級範圍至大'),
+      uiText(locale, '范围内的小型天赋效果降低 25%', '25% reduced Effect of Small Passive Skills in Radius', '減少25%範圍內小型天賦的效果'));
+  }
+  for (const roll of rolls) {
+    const { mod } = roll;
+    const tag = mod.source === 'desecrated' ? uiText(locale, '【渎灵】', '{desecrated}', '【瀆靈】') : '';
+    const template = uiText(locale, mod.templateZh, mod.template, mod.templateZhTw);
+    lines.push(tag + template.replace('{val}', String(clampTimeLostRoll(roll))));
+  }
+  return lines;
+}
+
+export const workshopBaseZh: Record<string, readonly [string, string]> = {
+  'Timeless Jewel': ['永恒珠宝', '永恆珠寶'],
+  'Time-Lost Diamond': ['失落的宝钻', '失落的寶鑽'],
+  'Time-Lost Ruby': ['失落的红玉', '失落的紅玉'],
+  'Time-Lost Emerald': ['失落的翡翠', '失落的翠綠'],
+  'Time-Lost Sapphire': ['失落的蓝玉', '失落的藍玉'],
+  Ruby: ['红玉', '紅玉'],
+  Emerald: ['翡翠', '翠綠'],
+  Sapphire: ['蓝玉', '藍玉'],
+  Diamond: ['宝钻', '寶鑽'],
+};
+
+export function buildTimeLostItem(base: TimeLostBase, radius: TimeLostRadius, rolls: TimeLostRoll[]): Item {
+  if (!rolls.length || rolls.some(({ mod }, i) => !mod.bases.includes(base) || !canAddTimeLostMod(radius, rolls.slice(0, i), mod))) {
+    throw new RangeError('Invalid Time-Lost jewel affixes');
+  }
+  const baseName = `Time-Lost ${base}`;
+  const [baseNameZh, baseNameZhTw] = workshopBaseZh[baseName]!;
+  const [, nameZh, nameZhTw] = POE2_WORKSHOP_JEWEL_NAMES.find(entry => entry[0] === 'Time-Lost')!;
+  const explicits = buildTimeLostExplicitLines(radius, rolls);
+  return {
+    id: 'poe2-workshop-preview', name: 'Time-Lost', nameZh, nameZhTw, baseName, baseNameZh, baseNameZhTw,
+    rarity: 'RARE', slotType: 'Any', quality: 0, corrupted: false, implicits: [], explicits,
+    rawText: ['Rarity: Rare', 'Time-Lost', baseName, '--------', `Radius: ${radius}`, '--------', ...explicits].join('\n'),
+  };
+}
+
+export const POE2_HEART_PREFIXES = [
+  "Gain 12% of Damage as Extra Fire Damage",
+  "Gain 10% of Damage as Extra Chaos Damage",
+  "Gain 12% of Damage as Extra Cold Damage",
+  "Gain 12% of Damage as Extra Lightning Damage",
+  "Minions Revive 8% faster",
+  "6% increased Skill Speed",
+  "12% increased Mana Cost Efficiency",
+  "14% increased Cooldown Recovery Rate",
+  "40% chance to Pierce an Enemy",
+  "12% increased Skill Effect Duration",
+  "Minions gain 12% of their maximum Life as Extra maximum Energy Shield",
+  "Minions Regenerate 2% of maximum Life per second",
+  "20% increased Damage while your Companion is in your Presence",
+  "8% chance to Aggravate Bleeding on targets you Hit with Attacks",
+  "20% chance for Lightning Damage with Hits to be Lucky",
+  "Recover 3% of maximum Life on Killing a Poisoned Enemy",
+  "12% of Leech is Instant",
+  "50% increased Evasion Rating from Equipped Body Armour",
+  "50% increased Armour from Equipped Body Armour",
+  "50% increased Energy Shield from Equipped Body Armour",
+  "9% chance for Trigger skills to refund half of Energy Spent",
+  "25% increased Mana Regeneration Rate while moving",
+  "20% increased Culling Strike Threshold",
+  "8% of Physical Damage prevented Recouped as Life",
+  "+1% to all Maximum Elemental Resistances",
+  "50% increased Ice Crystal Life",
+  "11% increased speed of Recoup Effects",
+  "Regenerate 1% of maximum Life per Second if you've used a Life Flask in the past 10 seconds",
+  "Recover 8% of maximum Mana when a Charm is used",
+  "12% chance when a Charm is used to use another Charm without consuming Charges",
+  "Charms applied to you have 20% increased Effect",
+  "+3% to Thorns Critical Hit Chance",
+  "Gain Physical Thorns damage equal to 5% of Item Armour on Equipped Body Armour",
+  "6% increased Attack Speed while a Rare or Unique Enemy is in your Presence",
+  "20% increased Exposure Effect"
+];
+export const POE2_HEART_SUFFIXES = [
+  "+1% to Maximum Fire Resistance",
+  "+1% to Maximum Cold Resistance",
+  "+1% to Maximum Lightning Resistance",
+  "6% increased Skill Effect Duration",
+  "9% increased Life Regeneration rate",
+  "9% increased Stun Buildup",
+  "8% increased Stun Threshold",
+  "Gain 1 Rage on Melee Hit",
+  "Gain 2 Rage when Hit by an Enemy",
+  "2% of Skill Mana Costs Converted to Life Costs",
+  "6% increased chance to inflict Ailments",
+  "9% increased Elemental Ailment Threshold",
+  "2% increased Attack Speed",
+  "2% increased Cooldown Recovery Rate",
+  "Debuffs on you expire 6% faster",
+  "Damaging Ailments deal damage 3% faster",
+  "2% increased Movement Speed",
+  "8% reduced Slowing Potency of Debuffs on You",
+  "6% increased Flask Charges gained",
+  "6% increased Flask Effect Duration",
+  "8% chance to Poison on Hit",
+  "8% chance to inflict Bleeding on Hit",
+  "2% increased Cast Speed",
+  "6% increased Critical Hit Chance",
+  "9% increased Critical Damage Bonus",
+  "9% increased Critical Spell Damage Bonus",
+  "6% increased Critical Hit Chance for Spells",
+  "2% of Damage is taken from Mana before Life",
+  "Recover 2% of maximum Life on Kill",
+  "Recover 2% of maximum Mana on Kill",
+  "2% of Damage taken Recouped as Life",
+  "6% increased Mana Regeneration Rate",
+  "Minions have 8% additional Physical Damage Reduction",
+  "Minions have 2% increased Attack and Cast Speed",
+  "Minions have 9% increased Critical Hit Chance",
+  "Minions have +4% to all Elemental Resistances",
+  "Gain additional Stun Threshold equal to 7% of maximum Energy Shield",
+  "Gain additional Ailment Threshold equal to 7% of maximum Energy Shield"
+];
+
+export const fleshDownsides = ['maximum Life', 'maximum Mana', 'Armour, Evasion and Energy Shield', 'Spirit', 'Movement Speed', 'Damage'];
+
+export function workshopGems() {
+  return getGemsForGame('poe2').filter(gem => gem.category === 'active' && !!gem.uncutTier && !['Detonate Minion', 'Rhoa Mount'].includes(gem.name.en));
+}
+
+export function workshopKeystones(tree: PassiveTreeData) {
+  return Object.values(tree.nodes).filter(node => node.kind === 'keystone' && !node.ascendancyId && !['Acrobatics', 'Walker of the Wilds'].includes(node.name.en));
+}
+
+export function workshopNotables(tree: PassiveTreeData) {
+  return Object.values(tree.nodes).filter(node => node.kind === 'notable' && !node.ascendancyId && !node.isClassOptionShadow);
+}
+
+export type WorkshopKind = typeof POE2_WORKSHOP_JEWEL_NAMES[number][0];
+export function defaultWorkshopParameters(tree: PassiveTreeData) {
+  return {
+    kind: 'Against the Darkness' as WorkshopKind,
+    splitClass: 'Warrior' as Poe2SplitPersonalityClassId,
+    radius: 'Small' as TimeLostRadius, ring: 'Large', seed: 100, conqueror: '',
+    keystone: workshopKeystones(tree)[0]?.id ?? 0, gemId: workshopGems()[0]?.id ?? '', level: 3,
+    bonus1: POE2_DARKNESS_MODS[0]!, bonus2: POE2_DARKNESS_MODS[2]!, resists: [-12],
+    base: 'Ruby' as TimeLostBase, rolls: defaultTimeLostRolls('Ruby'),
+    adornedMode: 'uncultivated' as AdornedMode, adornedEffect: Number(adornedModes.uncultivated.initial),
+    voicesCount: 4, notableIds: [] as number[], notableCount: 2, downside: 'Spirit', price: 15,
+    heart: [POE2_HEART_PREFIXES[0]!, POE2_HEART_PREFIXES[1]!, POE2_HEART_SUFFIXES[0]!, POE2_HEART_SUFFIXES[1]!],
+  };
+}
+export type WorkshopParameters = ReturnType<typeof defaultWorkshopParameters>;
+type HydratedJewel = Pick<WorkshopParameters, 'kind'> & Partial<WorkshopParameters>;
+
+export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: WorkshopParameters): Item {
+  const { kind, splitClass, conqueror, seed, ring, resists, radius, rolls, keystone, gemId, level, bonus1, bonus2,
+    base, adornedEffect, adornedMode, voicesCount, notableIds, notableCount, downside, price, heart } = parameters;
+  const timeless = kind === 'Heroic Tragedy' || kind === 'Undying Hate';
+  if (kind === 'Time-Lost') return buildTimeLostItem(base, radius, rolls);
+  if (kind === 'Split Personality') return createPoe2SplitPersonalityItem(splitClass, 'poe2-workshop-preview');
+  if (kind === 'The Adorned') return buildAdornedWorkshopItem(adornedEffect, adornedMode);
+  const explicits: string[] = [];
+  if (timeless) {
+    const safeSeed = clampSeed(seed, kind);
+    explicits.push('Limited to: 1 Historic');
+    explicits.push(kind === 'Undying Hate'
+      ? `Glorifying the defilement of ${safeSeed} souls in tribute to ${conqueror}`
+      : `Remembrancing ${safeSeed} songworthy deeds by the line of ${conqueror}`);
+    explicits.push(`Passives in radius are Conquered by the ${kind === 'Undying Hate' ? 'Abyssals' : 'Kalguur'}`);
+  } else if (kind === 'Controlled Metamorphosis') {
+    explicits.push(`Only affects Passives in ${ring} Ring`, 'Passives in Radius can be Allocated without being connected to your tree',
+      `${resists[0]}% to all Elemental Resistances`);
+  } else if (kind === 'From Nothing') {
+    const target = tree.nodes[keystone];
+    if (target) explicits.push(`Passives in Radius of ${target.name.en} can be Allocated without being connected to your tree`);
+  } else if (kind === 'Prism of Belief') {
+    const gem = workshopGems().find(entry => entry.id === gemId);
+    if (gem) explicits.push(`+${level} to Level of all ${gem.name.en} Skills`);
+  } else if (kind === 'Grand Spectrum') {
+    explicits.push(base === 'Ruby' ? '2% increased Maximum Life per socketed Grand Spectrum' : base === 'Emerald' ? '2% increased Spirit per socketed Grand Spectrum' : '+6% to all Elemental Resistances per socketed Grand Spectrum');
+  } else if (kind === 'Voices') {
+    explicits.push(`Allocates ${voicesCount} Sinister Jewel sockets`);
+  } else if (kind === 'Megalomaniac') {
+    for (const id of notableIds.slice(0, notableCount)) if (tree.nodes[id]) explicits.push(`Allocates ${tree.nodes[id]!.name.en}`);
+  } else if (kind === 'Flesh Crucible') {
+    const target = tree.nodes[keystone];
+    if (target) explicits.push(target.name.en);
+    explicits.push(`${price}% less ${downside}`);
+  } else if (kind === 'Heart of the Well') {
+    explicits.push(...heart.map(line => `{desecrated}${line}`));
+  } else {
+    explicits.push(bonus1, bonus2);
+  }
+  if (!timeless) explicits.unshift(`Limited to: ${kind === 'Grand Spectrum' ? 3 : 1}`);
+  const baseName = timeless
+    ? 'Timeless Jewel'
+    : kind === 'Against the Darkness' ? 'Time-Lost Diamond' : kind === 'Voices' ? 'Sapphire' : kind === 'Grand Spectrum' ? base : 'Diamond';
+  const header = kind === 'Controlled Metamorphosis' ? `${ring} Ring` : timeless ? 'Very Large' : 'Small';
+  const corrupted = ['Against the Darkness', 'From Nothing', 'Prism of Belief', 'Voices', 'Megalomaniac', 'Flesh Crucible'].includes(kind);
+  const jewelEntry = POE2_WORKSHOP_JEWEL_NAMES.find(entry => entry[0] === kind);
+  const basePair = workshopBaseZh[baseName];
+  const baseNameZh = basePair?.[0];
+  const baseNameZhTw = basePair?.[1];
+  return {
+    corrupted,
+    id: 'poe2-workshop-preview',
+    name: kind,
+    nameZh: jewelEntry?.[1],
+    nameZhTw: jewelEntry?.[2],
+    baseName,
+    baseNameZh,
+    baseNameZhTw,
+    rarity: 'UNIQUE', slotType: 'Any', quality: 0, implicits: [], explicits,
+    rawText: ['Rarity: Unique', kind, baseName, '--------',
+      ...(['Controlled Metamorphosis', 'Against the Darkness', 'From Nothing', 'Heroic Tragedy', 'Undying Hate'].includes(kind) ? [`Radius: ${header}`] : []), '--------',
+      ...explicits,
+      ...(corrupted ? ['Corrupted'] : [])].join('\n') };
+}
+
+// The client and the workshop historically used different Traditional Chinese names.
+const clientNames: Partial<Record<WorkshopKind, string>> = {
+  'Against the Darkness': '力抗黑暗', 'Controlled Metamorphosis': '受控的蛻變',
+  'From Nothing': '從無到有', 'The Adorned': '朝氣之靈', 'Grand Spectrum': '巨光譜',
+  'Prism of Belief': '信仰棱鏡', Voices: '嗓音', 'Flesh Crucible': '血肉坩堝', 'Heart of the Well': '水井之心',
+};
+
+function key(value: string) {
+  return stripPoe2ClientKeyMarkup(value).replace(/[\s【】]/g, '').replace(/：/g, ':').toLowerCase();
+}
+
+function hasName(name: LocalizedText, value: string) {
+  const target = key(value);
+  return [name.en, name.zh, name.zhTw].some(label => label && key(label) === target)
+    || (!name.zhTw && /[\u3400-\u9fff]/.test(value) && key(localizeText(name, 'zh-TW')) === target);
+}
+
+function workshopLines(item: Item) {
+  const raw = item.rawText ?? '';
+  const variant = item.selectedVariant ?? item.variant ?? Number(raw.match(/^Selected Variant:\s*(\d+)/im)?.[1]);
+  const active = [variant, ...(item.variantAlts ?? [])];
+  const clean = (line: string) => stripPoe2ClientKeyMarkup(stripItemModTags(interpolateModRanges(line)))
+    .replace(/^【(?:渎灵|瀆靈|亵渎|褻瀆)】/, '').trim();
+  const structured = [...(item.implicits ?? []), ...(item.explicits ?? [])].flatMap(line => line.split(/\r?\n/));
+  const rawLines = raw.split(/\r?\n/);
+  const lines = new Set<string>();
+  for (const line of [...structured, ...rawLines]) {
+    if (!isVariantActiveForItem(line, active)) continue;
+    const text = clean(line);
+    if (!text || lines.has(text)) continue;
+    lines.add(text);
+    if (/[\u3400-\u9fff]/.test(text)) {
+      for (const normalized of normalizeStatLineToEn(text, 'poe2').split('\n')) lines.add(normalized);
+    }
+  }
+  return { lines: [...lines], headers: [item.name, item.nameZh, item.nameZhTw, item.baseName, item.baseNameZh,
+    item.baseNameZhTw, ...rawLines.slice(0, 8)].filter((v): v is string => !!v).map(clean) };
+}
+
+function identifyBase(headers: string[]) {
+  for (const header of headers) {
+    const name = resolveBaseItemName(header, 'poe2') ?? header;
+    for (const [base] of POE2_WORKSHOP_JEWEL_BASE_NAMES) {
+      const lost = 'Time-Lost ' + base;
+      if ([lost, ...workshopBaseZh[lost]!].some(label => key(label) === key(name))) return { base, timeLost: true };
+      if ([base, ...workshopBaseZh[base]!].some(label => key(label) === key(name))) return { base, timeLost: false };
+    }
+  }
+  return null;
+}
+
+// Match both sides of the placeholder so that fixed numbers elsewhere in the
+// description (e.g. "in the past 8 seconds") never become the editable roll.
+function parseTimeLostRoll(line: string, base: TimeLostBase): TimeLostRoll | null {
+  const text = key(line);
+  for (const mod of POE2_TIME_LOST_MOD_CATALOG) {
+    if (!mod.bases.includes(base)) continue;
+    for (const template of [mod.template, mod.templateZh, mod.templateZhTw]) {
+      const [before, after] = key(template).split('{val}');
+      if (!text.startsWith(before!) || !text.endsWith(after!)) continue;
+      const value = text.slice(before!.length, text.length - after!.length);
+      if (!/^\d+(?:\.\d+)?$/.test(value)) continue;
+      const roll = { mod, value: String(Number(value)) };
+      if (clampTimeLostRoll(roll) === Number(value)) return roll;
+    }
+  }
+  return null;
+}
+
+function parseTimeLost(lines: string[], base: TimeLostBase): HydratedJewel | null {
+  const radius: TimeLostRadius = lines.some(line => /Upgrades Radius to Large|Radius:\s*Large|(?:范围|範圍)(?:升级为|至|[：:]\s*)大/i.test(line))
+    ? 'Large' : lines.some(line => /Upgrades Radius to Medium|Radius:\s*Medium|(?:范围|範圍)(?:升级为|至|[：:]\s*)中/i.test(line)) ? 'Medium' : 'Small';
+  const rolls: TimeLostRoll[] = [];
+  for (const line of lines) {
+    const roll = parseTimeLostRoll(line, base);
+    if (!roll || rolls.some(existing => existing.mod.id === roll.mod.id)) continue;
+    if (!canAddTimeLostMod(radius, rolls, roll.mod)) return null;
+    rolls.push(roll);
+  }
+  return rolls.length ? { kind: 'Time-Lost', base, radius, rolls } : null;
+}
+
+// Preserve non-midpoint rolls on imported uniques instead of silently changing
+// them to the catalog examples. The dropdown includes the imported value.
+function matchCatalog(lines: string[], catalog: string[]) {
+  const matches = new Set<string>();
+  const amount = /\d+(?:\.\d+)?/;
+  const shape = (line: string) => key(line).replace(amount, '#');
+  const templates = new Map(catalog.map(entry => [shape(entry), entry]));
+  for (const line of lines) {
+    const value = line.match(amount)?.[0];
+    if (!value) continue;
+    const template = templates.get(shape(line));
+    if (template) {
+      matches.add(template.replace(amount, value));
+    } else if (/[\u3400-\u9fff]/.test(line)) {
+      // Some display translations normalize to a synonym rather than the catalog line.
+      const localized = catalog.find(entry => key(localizeStatLine(entry, 'zh-CN', 'poe2')) === key(line)
+        || key(localizeStatLine(entry, 'zh-TW', 'poe2')) === key(line));
+      if (localized) matches.add(localized);
+    }
+  }
+  return [...matches];
+}
+
+function parseTimeless(kind: 'Heroic Tragedy' | 'Undying Hate', lines: string[]): HydratedJewel | null {
+  const leaders = kind === 'Heroic Tragedy'
+    ? ['Vorana', 'Medved', 'Olroth']
+    : ['Amanamu', 'Ulaman', 'Kurgal', 'Tecrod', 'Kulemak', 'Zorath'];
+  const { min, max } = seedBounds(kind);
+  for (const line of lines) {
+    const lower = line.toLowerCase();
+    const conqueror = leaders.find(name => lower.includes(name.toLowerCase())
+      || (name === 'Zorath' && /佐拉斯/.test(line)));
+    const seed = Number(line.replace(/(\d),(?=\d{3}\b)/g, '$1').match(/\d+/)?.[0]);
+    if (conqueror && seed >= min && seed <= max) return { kind, seed, conqueror };
+  }
+  return null;
+}
+
+export function parsePoe2WorkshopJewelItem(item: Item | undefined | null, tree: PassiveTreeData): HydratedJewel | null {
+  if (!item) return null;
+  const { lines, headers } = workshopLines(item);
+  const named = POE2_WORKSHOP_JEWEL_NAMES.find(([en, cn, tw]) =>
+    [en, cn, tw, clientNames[en]].some(name => name && headers.some(header => key(header) === key(name))))?.[0];
+  const jewelBase = !named || named === 'Grand Spectrum' || named === 'Time-Lost' ? identifyBase(headers) : null;
+  const kind = named ?? (jewelBase?.timeLost ? 'Time-Lost' : null);
+  switch (kind) {
+    case 'Against the Darkness': {
+      const [bonus1, bonus2] = matchCatalog(lines, POE2_DARKNESS_MODS);
+      return bonus1 && bonus2 ? { kind, bonus1, bonus2 } : null;
+    }
+    case 'Controlled Metamorphosis': {
+      const labels = lines.map(line => key(line).replace(/^(?:onlyaffectspassivesin|radius:)/, ''));
+      const ring = labels.map(label => {
+        const zh = toSimplifiedZh(label).replace(/^(?:影响)?范围:/, '').replace(/环$/, '');
+        return rings.find((size, index) => label === key(size + ' Ring') || label === key(size) || zh === ringZh[index]);
+      }).find(Boolean);
+      for (const line of lines) {
+        if (!/all Elemental Resistances|元素抗性/i.test(line)) continue;
+        const resist = Number(line.match(/-\d+(?=\s*%)/)?.[0]);
+        if (ring && resist >= -20 && resist <= -5) return { kind, ring, resists: [resist] };
+      }
+      return null;
+    }
+    case 'Undying Hate':
+    case 'Heroic Tragedy':
+      return parseTimeless(kind, lines);
+    case 'Time-Lost':
+      return jewelBase ? parseTimeLost(lines, jewelBase.base) : null;
+    case 'The Adorned':
+      for (const line of lines) {
+        if (!/Jewel Socket Passive Skills|珠[宝寶]插槽天[赋賦]/i.test(line)) continue;
+        const adornedMode = /Rare|稀有/i.test(line) ? 'cultivated' : 'uncultivated';
+        const adornedEffect = Number(line.match(/(\d+)\s*%/)?.[1]);
+        if (adornedEffect === clampAdornedEffect(adornedEffect, adornedMode)) return { kind, adornedMode, adornedEffect };
+      }
+      return null;
+    case 'Prism of Belief': {
+      const gems = workshopGems();
+      for (const line of lines) {
+        const en = line.match(/^\+([1-3]) to Level of all (.+) Skills$/i);
+        const zh = line.match(/^所有\s*(.+?)\s*技能的?等[级級]\s*\+([1-3])$/);
+        const name = en?.[2] ?? zh?.[1];
+        const gem = name && gems.find(entry => hasName(entry.name, name));
+        if (gem) return { kind, gemId: gem.id, level: Number(en?.[1] ?? zh?.[2]) };
+      }
+      return null;
+    }
+    case 'Grand Spectrum':
+      return jewelBase && jewelBase.base !== 'Diamond' ? { kind, base: jewelBase.base } : null;
+    case 'Voices':
+      for (const line of lines) {
+        const count = line.match(/Allocates ([234]) Sinister Jewel sockets|配置\s*([234])\s*[个個]?(?:恶劣|惡劣|邪惡)珠[宝寶]插槽/i);
+        if (count) return { kind, voicesCount: Number(count[1] ?? count[2]) };
+      }
+      return null;
+    case 'Megalomaniac': {
+      const notables = workshopNotables(tree);
+      const ids = new Set<number>();
+      for (const line of lines) {
+        const name = line.match(/^(?:Allocates\s+|配置|分配)\s*(.+)$/i)?.[1];
+        const node = name && notables.find(n => hasName(n.name, name));
+        if (node) ids.add(node.id);
+      }
+      return ids.size === 2 || ids.size === 3 ? { kind, notableCount: ids.size, notableIds: [...ids] } : null;
+    }
+    case 'From Nothing':
+    case 'Flesh Crucible': {
+      const keystones = workshopKeystones(tree);
+      for (const line of lines) {
+        const name = kind === 'Flesh Crucible' ? line.replace(/^Allocates\s+|^配置\s*/i, '')
+          : line.match(/^Passives in Radius of (.+?) can be Allocated/i)?.[1] ?? line.match(/^在?(.+?)(?:范围|範圍)[內内]?的天[赋賦]/)?.[1];
+        const node = name && keystones.find(entry => hasName(entry.name, name));
+        if (!node) continue;
+        if (kind === 'From Nothing') return { kind, keystone: node.id };
+        for (const stat of lines) {
+          const price = Number(stat.match(/(\d+)\s*%/)?.[1]);
+          if (!(price >= 10 && price <= 20)) continue;
+          const downside = fleshDownsides.find(value => {
+            const en = price + '% less ' + value;
+            return [en, localizeStatLine(en, 'zh-CN', 'poe2'), localizeStatLine(en, 'zh-TW', 'poe2')].some(label => key(label) === key(stat));
+          });
+          if (downside) return { kind, keystone: node.id, downside, price };
+        }
+      }
+      return null;
+    }
+    case 'Heart of the Well': {
+      const heart = matchCatalog(lines, [...POE2_HEART_PREFIXES, ...POE2_HEART_SUFFIXES]);
+      const prefixes = heart.filter(line => POE2_HEART_PREFIXES.includes(line));
+      const suffixes = heart.filter(line => POE2_HEART_SUFFIXES.includes(line));
+      if (prefixes.length === 2 && suffixes.length === 2) return { kind, heart: [...prefixes, ...suffixes] };
+      return heart.length === 4 ? { kind, heart } : null;
+    }
+    case 'Split Personality': {
+      const splitClass = detectPoe2SplitPersonalityClassId({ implicits: [], explicits: lines })
+        ?? POE2_SPLIT_PERSONALITY_VARIANTS.find(v => lines.some(line => /起点|起點/.test(line) && (line.includes(v.zh) || line.includes(v.zhTw))))?.id;
+      return splitClass ? { kind, splitClass } : null;
+    }
+    default:
+      return null;
+  }
+}
