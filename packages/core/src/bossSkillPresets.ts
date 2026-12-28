@@ -1324,55 +1324,46 @@ export function resolveDesktopBossSkillRolledIncomingDamage(
   const hasExplicitRollRange = hasVal('enemyDamageRollRange');
   const mappedPreset = skill.presetId ? findBossSkillPreset('poe1', skill.presetId) : undefined;
   const canonicalPreConv = mappedPreset?.preConversionTotalDamage;
+  const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
 
-  if (!hasExplicitRollRange && canonicalPreConv) {
-    const dmgTypes: readonly DefenceDamageType[] = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'];
-    const anyDamageOverride = dmgTypes.some((type) => hasVal(`enemy${type}Damage`));
-    if (!anyDamageOverride) {
-      if (skill.placeholderDamage.Physical === canonicalPreConv.Average) {
-        return { Physical: canonicalPreConv[rollMode], Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
-      }
-      const endpointRollRange = rollMode === 'Min' ? 0 : rollMode === 'Max' ? 100 : 70;
-      const endpointSkill = evaluateUpstreamPoe1BossSkill(skill.upstreamName, {
-        enemyLevel: skill.effectiveLevel,
-        enemyIsBoss: skill.isUber ? 'Uber' : 'Boss',
-        rollRange: endpointRollRange,
-        characterLevel: skill.effectiveLevel,
-      });
-      if (endpointSkill) {
-        return {
-          Physical: Math.min(1e12, Math.max(0, endpointSkill.placeholderDamage.Physical)),
-          Fire: 0,
-          Cold: 0,
-          Lightning: 0,
-          Chaos: 0,
-        };
-      }
-    } else {
-      const physMatchesCanonicalAvg =
-        hasVal('enemyPhysicalDamage') &&
-        Number(rawInputs!.enemyPhysicalDamage) === canonicalPreConv.Average &&
-        (['Fire', 'Cold', 'Lightning', 'Chaos'] as const).every(
-          (type) => !hasVal(`enemy${type}Damage`) || Number(rawInputs![`enemy${type}Damage`]) === 0,
-        );
-      if (physMatchesCanonicalAvg) {
-        return { Physical: canonicalPreConv[rollMode], Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
+  const resolvePhysical = (): number => {
+    if (!hasExplicitRollRange && canonicalPreConv) {
+      if (!hasVal('enemyPhysicalDamage')) {
+        if (skill.placeholderDamage.Physical === canonicalPreConv.Average) {
+          return canonicalPreConv[rollMode];
+        }
+        const endpointRollRange = rollMode === 'Min' ? 0 : rollMode === 'Max' ? 100 : 70;
+        const endpointSkill = evaluateUpstreamPoe1BossSkill(skill.upstreamName, {
+          enemyLevel: skill.effectiveLevel,
+          enemyIsBoss: skill.isUber ? 'Uber' : 'Boss',
+          rollRange: endpointRollRange,
+          characterLevel: skill.effectiveLevel,
+        });
+        if (endpointSkill) {
+          return Math.min(1e12, Math.max(0, endpointSkill.placeholderDamage.Physical));
+        }
+      } else if (Number(rawInputs!.enemyPhysicalDamage) === canonicalPreConv.Average) {
+        return canonicalPreConv[rollMode];
       }
     }
-  }
+    const base = hasVal('enemyPhysicalDamage')
+      ? Number(rawInputs!.enemyPhysicalDamage)
+      : skill.placeholderDamage.Physical;
+    return Math.min(1e12, Math.max(0, base)) * rollScale;
+  };
 
-  const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
-  const resolveRaw = (type: DefenceDamageType) => {
+  const resolveOther = (type: Exclude<DefenceDamageType, 'Physical'>): number => {
     const key = `enemy${type}Damage`;
     const base = hasVal(key) ? Number(rawInputs![key]) : skill.placeholderDamage[type];
     return Math.min(1e12, Math.max(0, base)) * rollScale;
   };
+
   return {
-    Physical: resolveRaw('Physical'),
-    Fire: resolveRaw('Fire'),
-    Cold: resolveRaw('Cold'),
-    Lightning: resolveRaw('Lightning'),
-    Chaos: resolveRaw('Chaos'),
+    Physical: resolvePhysical(),
+    Fire: resolveOther('Fire'),
+    Cold: resolveOther('Cold'),
+    Lightning: resolveOther('Lightning'),
+    Chaos: resolveOther('Chaos'),
   };
 }
 

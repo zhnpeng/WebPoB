@@ -10233,12 +10233,33 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
     );
     await settledCalcSnapshot(cdp);
     const meteorImportedMin = await cdp.evaluate(`({
+      presetLabel: document.querySelector('[data-testid="calcs-boss-preset-select"] option:checked')?.textContent?.trim() || '',
       rollPressed: (${minRollBtn})?.getAttribute('aria-pressed'),
       stressPressed: (${physExtraBtn})?.getAttribute('aria-pressed'),
       waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
       fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
       ehp: ${state}?.calc?.effectiveHitPool ?? 0,
     })`);
+    // R12-P2-1: Blank -> 0 -> Blank in Cold Damage leaves untouched Min Physical endpoint (36,937 pre-stress / 49,249 stressed) intact
+    if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-testid="calcs-custom-hit-cold"]'))`))) {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="calcs-custom-hit-toggle"]')`, 'Expand Custom Hit drawer on Min Sirus Meteor');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-custom-hit-cold"]'))`, 'Cold hit input visible');
+    }
+    await setNumberInput('[data-testid="calcs-custom-hit-cold"]', '0');
+    await settledCalcSnapshot(cdp);
+    const meteorZeroCold = await cdp.evaluate(`({
+      presetLabel: document.querySelector('[data-testid="calcs-boss-preset-select"] option:checked')?.textContent?.trim() || '',
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      ehp: ${state}?.calc?.effectiveHitPool ?? 0,
+    })`);
+    assert(
+      meteorZeroCold.presetLabel.includes('36,937') &&
+        meteorZeroCold.fireRow === meteorImportedMin.fireRow &&
+        meteorZeroCold.ehp === meteorImportedMin.ehp,
+      `Setting Cold Damage to 0 altered untouched Min Sirus Meteor endpoint (${JSON.stringify(meteorImportedMin)} vs ${JSON.stringify(meteorZeroCold)})`,
+    );
+    await setNumberInput('[data-testid="calcs-custom-hit-cold"]', '');
+    await settledCalcSnapshot(cdp);
     await setSelect('[data-testid="calcs-boss-preset-select"]', 'uber_sirus_meteor');
     await settledCalcSnapshot(cdp);
     const meteorNativeMin = await cdp.evaluate(`({

@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 import {
-  buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, resolveActiveDesktopPoe1BossSkill,
+  applyEnemyHitFieldEdit, buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, resolveActiveDesktopPoe1BossSkill,
   resolveDesktopBossSkillDisplayDamage, resolveNativeBossPresetDisplayDamage,
   type BuildConfig, type GameId, type Mod,
 } from '@webpob/core';
@@ -1424,10 +1424,78 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
             lv72NatDef.effectiveHitPool,
           );
         }
+
+        // 4. R12-P2-1: Blank -> 0 -> Blank on each zero-placeholder non-Physical component (Fire, Cold, Lightning, Chaos)
+        // preserves the untouched Physical endpoint across selector, incoming/final Fire, EHP, and share round-trip
+        const baselineDisplay = resolveDesktopBossSkillDisplayDamage(desktopSkillEval, pureImportedOn.config.rawInputs, rollMode);
+        const baselineImpOnDef = calculateBuild(pureImportedOn).defence;
+        for (const zeroComp of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+          const compKey = `enemy${zeroComp}Damage`;
+          for (const stressVal of [0, 100] as const) {
+            const basePure = structuredClone(stressVal ? pureImportedOn : pureImportedOff);
+            const baseExpectedDef = stressVal ? baselineImpOnDef : rollOffDef;
+            const withZero = structuredClone(basePure);
+            withZero.config.rawInputs = applyEnemyHitFieldEdit(basePure.config.rawInputs ?? {}, compKey, '0', {
+              game: 'poe1',
+              summaryRollMode: rollMode,
+            });
+            expect(
+              resolveDesktopBossSkillDisplayDamage(desktopSkillEval, withZero.config.rawInputs, rollMode),
+              `${pair.id} ${rollMode} ${zeroComp}=0 display`,
+            ).toEqual(baselineDisplay);
+
+            for (const [stepLabel, candidate] of [
+              ['zero edit', withZero],
+              ['zero share round-trip', xmlToBuild(buildToPobXml(withZero))],
+            ] as const) {
+              const candDef = calculateBuild(candidate).defence;
+              expect(candDef.mitigationBreakdown!.isCustomHit, `${pair.id} ${rollMode} ${zeroComp}=0 ${stepLabel} isCustomHit`).toBe(false);
+              expect(candDef.mitigationBreakdown!.byType[1]!.incomingRaw, `${pair.id} ${rollMode} ${zeroComp}=0 stress=${stressVal} ${stepLabel} Fire in`).toBe(
+                baseExpectedDef.mitigationBreakdown!.byType[1]!.incomingRaw,
+              );
+              expect(candDef.mitigationBreakdown!.byType[1]!.finalTaken, `${pair.id} ${rollMode} ${zeroComp}=0 stress=${stressVal} ${stepLabel} final Fire`).toBe(
+                baseExpectedDef.mitigationBreakdown!.byType[1]!.finalTaken,
+              );
+              expect(candDef.effectiveHitPool, `${pair.id} ${rollMode} ${zeroComp}=0 stress=${stressVal} ${stepLabel} EHP`).toBe(
+                baseExpectedDef.effectiveHitPool,
+              );
+            }
+
+            const backToBlank = structuredClone(withZero);
+            backToBlank.config.rawInputs = applyEnemyHitFieldEdit(withZero.config.rawInputs ?? {}, compKey, '', {
+              game: 'poe1',
+              summaryRollMode: rollMode,
+            });
+            const blankDef = calculateBuild(backToBlank).defence;
+            expect(
+              resolveDesktopBossSkillDisplayDamage(desktopSkillEval, backToBlank.config.rawInputs, rollMode),
+              `${pair.id} ${rollMode} ${zeroComp}=blank display`,
+            ).toEqual(baselineDisplay);
+            expect(blankDef.mitigationBreakdown!.byType[1]!.incomingRaw, `${pair.id} ${rollMode} ${zeroComp}=blank stress=${stressVal} Fire in`).toBe(
+              baseExpectedDef.mitigationBreakdown!.byType[1]!.incomingRaw,
+            );
+            expect(blankDef.mitigationBreakdown!.byType[1]!.finalTaken, `${pair.id} ${rollMode} ${zeroComp}=blank stress=${stressVal} final Fire`).toBe(
+              baseExpectedDef.mitigationBreakdown!.byType[1]!.finalTaken,
+            );
+            expect(blankDef.effectiveHitPool, `${pair.id} ${rollMode} ${zeroComp}=blank stress=${stressVal} EHP`).toBe(
+              baseExpectedDef.effectiveHitPool,
+            );
+          }
+        }
       }
     }
 
-    // Positive controls: explicit Desktop enemyDamageRollRange (50) and genuine Physical damage overrides preserve rollScale / override
+    // Positive controls: explicit Desktop enemyDamageRollRange (50), intentional Physical zero, and genuine Physical/Cold overrides
+    const intentionalPhysZero = xmlToBuild(
+      base.xml.replace(
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        `<Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Sirus Meteor"/>\n    <Input name="enemyPhysicalDamage" number="0"/>\n    <Input name="enemyHitRollMode" string="Min"/>\n    <Input name="simMapPhysAsExtraEle" number="100"/>`,
+      ),
+    );
+    const physZeroDef = calculateBuild(intentionalPhysZero).defence;
+    expect(physZeroDef.mitigationBreakdown!.isCustomHit).toBe(true);
+    expect(physZeroDef.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual([0, 0, 0, 0, 0]);
+    expect(physZeroDef.effectiveHitPool).toBe(0);
     const explicitRange50 = xmlToBuild(
       base.xml.replace(
         '<Input name="enemyIsBoss" string="Uber"/>',
