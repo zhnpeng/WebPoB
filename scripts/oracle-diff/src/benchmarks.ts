@@ -11162,7 +11162,18 @@ Implicits: 0
     id: 'poe1_eternal_damnation_juggernaut_defence',
     title: "PoE 1 (#69/#70/#71) — Juggernaut Unbreakable/Unrelenting + Eternal Damnation + Brass Dome + Emperor's Vigilance + Progenesis + Arctic Armour",
     game: 'poe1',
-    xml: `<PathOfBuilding>
+    xml: eternalDamnationXml(),
+  },
+  {
+    id: 'poe1_uber_maven_memory_game_eternal_damnation',
+    title: 'PoE 1 — Uber Maven Memory Game against Eternal Damnation Juggernaut',
+    game: 'poe1',
+    xml: eternalDamnationXml('Maven Memory Game'),
+  },
+);
+
+function eternalDamnationXml(bossSkill?: string): string {
+  return `<PathOfBuilding>
   <Build level="100" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="Juggernaut" mainSocketGroup="1"/>
   <Tree activeSpec="1"><Spec treeVersion="3_30" classId="1" ascendClassId="1" nodes="47175,17765,49153,1734,23972,56789,51998,53816"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
@@ -11243,13 +11254,12 @@ When Hit during effect, 25% of Life loss from Damage taken occurs over 4 seconds
     </ItemSet>
   </Items>
   <Config activeConfigSet="1"><ConfigSet id="1">
-    <Input name="enemyIsBoss" string="Uber"/>
+    <Input name="enemyIsBoss" string="Uber"/>${bossSkill ? `\n    <Input name="presetBossSkills" string="${bossSkill}"/>` : ''}
     <Input name="useEnduranceCharges" boolean="true"/>
     <Input name="conditionStationary" number="1"/>
     <Input name="customMods" string="+15% to all maximum Elemental Resistances
 +4% to maximum Chaos Resistance
 25% increased effect of Non-Curse Auras from your Skills"/>
   </ConfigSet></Config>
-</PathOfBuilding>`,
-  },
-);
+</PathOfBuilding>`;
+}

@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { xmlToBuild } from '@webpob/codec';
+import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 import {
   buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, type BuildConfig, type GameId, type Mod,
 } from '@webpob/core';
@@ -686,9 +688,9 @@ describe('Survive Lab stress inputs', () => {
     expect(run('Always', 0).enemyCritEffect).toBe(1);
   });
 
-  it.each([50, 100])('bypasses block and %i%% suppression for Sirus Meteor', chance => {
-    const baseline = simulate('poe1', preset('sirus_meteor')).summary;
-    const { summary } = simulate('poe1', preset('sirus_meteor'),
+  it.each([50, 100])('bypasses block and %i%% suppression for Exarch Ball', chance => {
+    const baseline = simulate('poe1', preset('exarch_ball')).summary;
+    const { summary } = simulate('poe1', preset('exarch_ball'),
       [mod('SpellBlockChance', 70), mod('SpellSuppressionChance', chance)]);
     expect(summary.avoidanceSummary).toMatchObject({ cannotBeBlocked: true, cannotBeSuppressed: true, blockPct: 0, suppressPct: 0 });
     expect(summary.byType.some(row => row.multiplicativeFactors.some(f => f.id === 'spell_suppression'))).toBe(false);
@@ -873,5 +875,160 @@ describe('Survive Lab stress inputs', () => {
         ceilingNg1t.rows().find(r => r.label === 'Effective Hit Pool')?.formulaSteps?.find(s => s.id === 'capped_status')?.value,
       ).toBe('≥ 1T');
     }
+  });
+});
+
+describe('PoE 1 boss skill hit mechanics', () => {
+  it('applies source and target increases to converted Physical damage only, then scales the whole hit by crit', () => {
+    const { summary } = simulate('poe1', {
+      enemyLevel: 40, rawInputs: {
+        presetBossSkills: 'Sirus Meteor', enemyPhysicalDamage: 400, enemyFireDamage: 100,
+        enemyCritChance: 100, enemyCritDamage: 50, enemyPhysicalOverwhelm: 7,
+      },
+    }, [], undefined, [mod('PhysicalDamage', 50, 'INC'), mod('FireDamage', 20, 'INC')]);
+    // Level 40 doubles the two elemental conversions. Chaos gets no monster bonus.
+    // Fire = (100 × 1.2 + 200 × 1.7) × 1.5.
+    expect(summary.byType.map(row => row.incomingRaw)).toEqual([225, 690, 0, 450, 225]);
+    expect(summary.byType[0]!.enemyOverwhelmPct).toBeCloseTo(7);
+    expect(summary.isCustomHit).toBe(true);
+  });
+
+  it('uses the rolled pre-conversion total only while a native hit remains unedited', () => {
+    const run = (overrides: BuildConfig['rawInputs']) => simulate('poe1', {
+      rawInputs: { ...preset('uber_maven_memory_game').rawInputs, ...overrides },
+    }, [mod('FireResist', 60), mod('ColdResist', 60), mod('LightningResist', 60)]);
+    for (const enemyHitRollMode of ['Min', 'Average', 'Max']) {
+      // 4000 life at zero resistance, with a fourfold monster conversion bonus.
+      expect(run({ enemyHitRollMode }).defence.effectiveHitPool).toBe(1000);
+    }
+    expect(run({ enemyFireDamage: 100 }).defence.effectiveHitPool).toBe(4000);
+  });
+
+  it('honours a Desktop roll of zero and explicit speed, category lock and matching penetration', () => {
+    const rawInputs = {
+      presetBossSkills: 'Shaper Ball', enemyDamageRollRange: 0, enemyDamageType: 'Melee',
+      enemySpeed: 800, enemyColdPen: 25, enemyColdDamage: '',
+    };
+    const run = (overrides: BuildConfig['rawInputs']) => simulate('poe1', {
+      enemyLevel: 84, rawInputs: { ...rawInputs, ...overrides },
+    }).summary;
+    const summary = run({});
+    expect(summary).toMatchObject({ isCustomHit: false, category: 'SpellProjectile', hitIntervalSec: 0.8 });
+    expect(summary.byType[2]).toMatchObject({ incomingRaw: 9588, enemyPenPct: 25, enemyPenSource: 'custom' });
+    expect(run({ enemyColdPen: 0, enemyHitIntervalSec: 0.25 })).toMatchObject({ isCustomHit: true, hitIntervalSec: 0.25 });
+    expect(run({ enemyColdPen: '' }).byType[2]).toMatchObject({ enemyPenSource: 'preset', enemyPenPresetId: 'shaper_ball' });
+  });
+
+  it.each(['Shaper Beam', 'Cortex Ground Degen'])('ignores hit overrides for the %s DoT', presetBossSkills => {
+    const { summary, defence } = simulate('poe1', {
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: { presetBossSkills, enemyFireDamage: 500, enemyFirePen: 12, enemyPhysicalOverwhelm: 10 },
+    });
+    expect(summary.byType.every(row => !row.incomingRaw && !row.enemyPenPct && !row.enemyOverwhelmPct)).toBe(true);
+    expect(defence.effectiveHitPool).toBe(0);
+  });
+
+  it('honours undodgeable attacks from both a native preset and enemy flags', () => {
+    const mods = [mod('AttackDodgeChance', 50)];
+    const slam = simulate('poe1', preset('uber_shaper_slam'), mods);
+    const flagged = simulate('poe1', preset('shaper_slam'), mods, undefined, [mod('CannotBeDodged', true, 'FLAG')]);
+    for (const { summary } of [slam, flagged]) {
+      expect(summary.avoidanceSummary).toMatchObject({ cannotBeDodged: true, dodgePct: 0 });
+      expect(summary.enemyMissChancePct).toBe(0);
+    }
+    expect(simulate('poe1', preset('shaper_slam'), mods).summary.enemyMissChancePct).toBe(50);
+  });
+
+  it('adds Alluring Abyss to existing increased damage without writing to the shared enemy DB', () => {
+    const build = createEmptyBuild('poe1');
+    Object.assign(build.config, preset('uber_atziri_flameblast'));
+    const setup = runCalcSetup(build);
+    setup.auraEnemyDb.addMod(mod('Damage', 20, 'INC'));
+    const { defence } = runCalcDefence(build, setup);
+    expect(defence.mitigationBreakdown!.byType[1]!.maxHitBreakdown!.enemyDamageMult).toBe(1.8);
+    expect(setup.auraEnemyDb.sum('INC', 'Damage')).toBe(20);
+  });
+});
+
+describe('Desktop boss skills on imported PoE 1 builds', () => {
+  beforeAll(registerOracleData);
+  const base = snapshots.find(s => s.id === 'poe1_eternal_damnation_juggernaut_defence')!;
+  function juggernaut(skill: string, extra = '', tier = 'Uber') {
+    const build = xmlToBuild(base.xml.replace('<Input name="enemyIsBoss" string="Uber"/>', `
+      <Input name="enemyIsBoss" string="${tier}"/>
+      <Input name="presetBossSkills" string="${skill}"/>${extra}`));
+    const { defence } = calculateBuild(build);
+    return { defence, summary: defence.mitigationBreakdown! };
+  }
+
+  it('keeps Exarch Ball restrictions and zero penetration after a single damage edit', () => {
+    const { defence, summary } = juggernaut('Exarch Ball', '<Input name="enemyFireDamage" number="15"/>');
+    expect(summary).toMatchObject({
+      presetId: 'uber_exarch_ball', isCustomHit: true, totalIncomingRaw: 15,
+      avoidanceSummary: { cannotBeBlocked: true, cannotBeSuppressed: true, cannotBeDodged: true, blockPct: 0 },
+    });
+    expect(summary.byType.every(row => row.enemyPenPct === 0)).toBe(true);
+    expect(defence.maxFireHitTaken).toBe(124564);
+  });
+
+  it('keeps independent penetration overrides on Memory Game', () => {
+    const { summary } = juggernaut('Maven Memory Game', '<Input name="enemyFirePen" number="15"/>');
+    expect(summary).toMatchObject({ presetId: 'uber_maven_memory_game', isCustomHit: true });
+    expect(summary.byType.map(row => row.enemyPenPct)).toEqual([0, 15, 0, 0, 0]);
+    expect(summary.byType[1]).toMatchObject({ enemyPenSource: 'custom', incomingRaw: 40820 });
+    expect(summary.byType[1]!.enemyPenPresetId).toBeUndefined();
+  });
+
+  it('caps the three Memory Game conversions at 100% and computes EHP from the original 30,615 hit', () => {
+    const { defence, summary } = juggernaut('Maven Memory Game');
+    expect(summary).toMatchObject({ presetId: 'uber_maven_memory_game', isCustomHit: false, hitIntervalSec: 7.5 });
+    expect(summary.byType.map(row => row.incomingRaw)).toEqual([0, 40820, 40820, 40820, 0]);
+    const { oracle } = snapshots.find(s => s.id === 'poe1_uber_maven_memory_game_eternal_damnation')!;
+    expect(Math.abs(defence.effectiveHitPool / oracle.TotalEHP! - 1)).toBeLessThanOrEqual(0.005);
+    for (const row of summary.byType) {
+      if (row.damageType === 'Chaos') continue;
+      expect(row.maxHitTaken).toBe(oracle[row.damageType + 'MaximumHitTaken']);
+    }
+    const native = xmlToBuild(base.xml);
+    Object.assign(native.config, buildEnemyHitConfigPatchFromPreset(
+      native.config.rawInputs, findBossSkillPreset('poe1', 'uber_maven_memory_game')!, native.config,
+    ));
+    expect(calculateBuild(native).defence.effectiveHitPool).toBe(defence.effectiveHitPool);
+  });
+
+  it('resolves Uber Maven Fireball from the level 85 monster damage table', () => {
+    const { summary } = juggernaut('Maven Fireball');
+    expect(summary.byType[1]).toMatchObject({
+      incomingRaw: 35349, enemyPenPct: 30, enemyPenSource: 'preset', enemyPenPresetId: 'uber_maven_fireball',
+    });
+  });
+
+  it('keeps Sirus Meteor blockable and suppressible with no Cold component', () => {
+    const { summary } = juggernaut('Sirus Meteor');
+    expect(summary.byType.map(row => row.incomingRaw)).toEqual([12466.5, 49866, 0, 49866, 12466.5]);
+    expect(summary.avoidanceSummary).toMatchObject({ cannotBeBlocked: false, cannotBeSuppressed: false, blockPct: 44 });
+    const native = simulate('poe1', preset('sirus_meteor'), [mod('SpellSuppressionChance', 50)]);
+    expect(native.summary.avoidanceSummary).toMatchObject({ cannotBeBlocked: false, suppressPct: 50 });
+  });
+
+  it.each(['Pinnacle', 'Uber'])('applies Alluring Abyss to %s Atziri Flameblast', tier => {
+    const { summary, defence } = juggernaut('Atziri Flameblast', '', tier);
+    expect(summary.byType[1]).toMatchObject({
+      enemyPenPct: 10, enemyPenPresetId: 'uber_atziri_flameblast', maxHitBreakdown: { enemyDamageMult: 1.6 },
+    });
+    expect(defence.maxFireHitTaken).toBe(38926);
+  });
+
+  it.each([0, 50])('keeps Exarch Ball EHP unchanged at %i%% spell dodge', chance => {
+    const build = xmlToBuild(`<PathOfBuilding><Build className="Witch" level="90"/>
+      <Config><Input name="enemyIsBoss" string="Uber"/><Input name="presetBossSkills" string="Exarch Ball"/></Config>
+    </PathOfBuilding>`);
+    const setup = runCalcSetup(build);
+    setup.db.addMod(mod('SpellDodgeChance', chance));
+    const { defence } = runCalcDefence(build, setup);
+    expect(defence.effectiveHitPool).toBe(703);
+    expect(defence.mitigationBreakdown).toMatchObject({
+      enemyCritEffect: 1, avoidanceSummary: { cannotBeDodged: true, dodgePct: 0 },
+    });
   });
 });

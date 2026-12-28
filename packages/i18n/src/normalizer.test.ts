@@ -13,6 +13,10 @@ import { UI_MESSAGES } from './messages.js';
 
 describe('PoE 1 defensive item modifiers', () => {
   const modifiers = [
+    ['40% of Life loss from Damage taken occurs over 4 seconds instead',
+      '伤害造成的 40% 生命损失改为在 4 秒内扣除', '傷害造成的 40% 生命損失改為在 4 秒內扣除'],
+    ['15% of Armour also applies to Chaos Damage taken from Hits',
+      '护甲值的 15% 也套用至承受的混沌击中伤害', '護甲值的 15% 也套用至承受的混沌擊中傷害'],
     ['Gain additional Elemental Damage Reduction equal to half your Chaos Resistance',
       '获得等同于你混沌抗性一半的额外元素伤害减免', '獲得等同於你一半混沌抗性的額外元素傷害減免'],
     ['Maximum Endurance, Frenzy and Power Charges is 0',
@@ -43,10 +47,12 @@ describe('PoE 1 defensive item modifiers', () => {
       const normalizer = await import('./normalizer.js');
       expect(normalizer.hasOfficialItemTemplatesLoaded()).toBe(loaded);
       for (const [en, cn, tw] of modifiers) {
-        expect(normalizer.localizeStatLine(en, 'zh-CN', 'poe1')).toBe(cn);
-        expect(normalizer.localizeStatLine(en, 'zh-TW', 'poe1')).toBe(tw);
-        expect(normalizer.normalizeStatLineToEn(cn, 'poe1')).toBe(en);
-        expect(normalizer.normalizeStatLineToEn(tw, 'poe1')).toBe(en);
+        for (const [locale, expected] of [['zh-CN', cn], ['zh-TW', tw]] as const) {
+          const localized = normalizer.localizeStatLine(en, locale, 'poe1');
+          expect(localized).toBe(expected);
+          expect(localized).not.toMatch(/[a-z]/i);
+          expect(normalizer.normalizeStatLineToEn(localized, 'poe1')).toBe(en);
+        }
       }
     } finally {
       vi.doUnmock('./officialItemTemplatesSource.js');

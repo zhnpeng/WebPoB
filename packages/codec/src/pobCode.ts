@@ -14,12 +14,10 @@ import { activePoe2Allocations, exportablePoe2Overrides } from './poe2/timelessC
 import { deflate, Inflate } from 'pako';
 import { normalizeStatLineToEn, normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 import {
-  ENEMY_HIT_RAW_INPUT_KEYS,
   KeywordFlag,
   ModFlag,
   POE1_NESTED_EXPANSION_SOCKET_IDS,
   POE2_PLANNER_SLOTS,
-  buildEnemyHitConfigPatchFromPreset,
   isValidPoe2PlannerSlot,
   normalizePoe2PlannerSlotNoteMode,
   reconcileBossPresetRawInputs,
@@ -1255,7 +1253,7 @@ export function buildToPobXml(build: Build): string {
   const cfg = build.config;
   const poe2 = build.game === 'poe2';
   const isUber = Boolean(cfg.rawInputs?.__enemyIsUber) || cfg.rawInputs?.enemyIsBoss === 'Uber';
-  const boss = poe2 && cfg.enemyIsBoss === 'Guardian' ? 'Boss'
+  const boss = cfg.enemyIsBoss === 'Guardian' && (poe2 || cfg.rawInputs?.enemyIsBoss === 'Boss') ? 'Boss'
     : cfg.enemyIsBoss === 'Pinnacle' && isUber ? 'Uber' : cfg.enemyIsBoss;
   const defaultEnemyDefences = resolveDefaultEnemyDefences(
     build.game,
@@ -1476,10 +1474,10 @@ export function buildToPobXml(build: Build): string {
       if (!key || key.startsWith('__') || INTERNAL_RAW_INPUT_KEYS.has(key) || CANONICAL_CONFIG_KEYS.has(key)) {
         continue;
       }
-      // A reset or manually edited hit must not reactivate the old Desktop preset on import.
+      // A Desktop skill survives individual overrides, but a new WebPoB selection supersedes it.
       if (!poe2 && key === 'presetBossSkills' && typeof value === 'string') {
-        const preset = resolveBossSkillPresetFromUpstreamName(value, boss);
-        if (preset && preset.id !== cfg.rawInputs.bossSkillPreset) continue;
+        const native = cfg.rawInputs.bossSkillPreset;
+        if (value === 'None' || (native !== undefined && resolveBossSkillPresetFromUpstreamName(value, boss)?.id !== native)) continue;
       }
       // Re-serialize PoB 1 numeric `conditionStationary` cleanly (avoid emitting synthetic `multiplierStationarySeconds` separately).
       if (key === 'multiplierStationarySeconds' && hasNumericStationary) {
@@ -3374,31 +3372,10 @@ export function xmlToBuild(xml: string): Build {
       isUber: Boolean(rawInputs.__enemyIsUber),
     });
   }
-  // WebPoB shares already materialize the hit. Only named presets own their penetration values.
+  // Only WebPoB shares materialize the hit. Desktop skill placeholders depend on
+  // level, tier and roll range and must never be saved as explicit overrides.
   if (rawInputs.bossSkillPreset !== undefined) {
     rawInputs = reconcileBossPresetRawInputs(game, rawInputs) ?? rawInputs;
-  } else if (game === 'poe1' && typeof rawInputs.presetBossSkills === 'string') {
-    const preset = resolveBossSkillPresetFromUpstreamName(
-      rawInputs.presetBossSkills, String(rawInputs.enemyIsBoss ?? config.enemyIsBoss),
-    );
-    if (preset) {
-      const patch = buildEnemyHitConfigPatchFromPreset(rawInputs, preset, config);
-      const hit = patch.rawInputs!;
-      // Desktop saves overrides as Inputs and leaves default hints in Placeholders.
-      // Missing penetration means zero, including when comparing explicit zeroes.
-      for (const key of ENEMY_HIT_RAW_INPUT_KEYS) {
-        if (key === 'bossSkillPreset' || key === 'enemyDamageType') continue;
-        const input = rawInputs[key];
-        const value = typeof input === 'string' && input.trim() ? Number(input) : input;
-        if (typeof value === 'number' && Number.isFinite(value) && value !== (hit[key] ?? 0)) {
-          hit[key] = value;
-          hit.bossSkillPreset = 'custom';
-        }
-      }
-      rawInputs = hit;
-      if (!explicitEnemyLevel) config.enemyLevel = preset.enemyLevel;
-      config.enemyIsBoss = preset.enemyIsBoss;
-    }
   }
   const isUber = Boolean(rawInputs.__enemyIsUber);
   // Apply official PoB 1 & PoB 2 default enemy resists, armour & evasion for any non-explicit field

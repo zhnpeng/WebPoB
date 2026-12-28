@@ -15,6 +15,7 @@ import {
  */
 import {
   ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, reconcileBossPresetRawInputs, resolvePresetDamageForRollMode,
+  UPSTREAM_POB1_BOSS_SKILLS, evaluateUpstreamPoe1BossSkill, poe1MonsterPhysConversionMult,
   type MultiHitSimulationStep, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
   type DefenceHitSimulationSummary, type DefenceDamageTypeBreakdown, type DefenceMitigationSourceEntry,
   type DefenceMultiplicativeFactor, type DefenceDamageType, type EnemyDamageCategory,
@@ -2268,8 +2269,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const types = ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos'] as const;
   const resistances = [0, lightningResist, coldResist, fireResist, chaosResist];
   const rawConfig = reconcileBossPresetRawInputs(build.game, cfg.rawInputs) ?? {};
+  const hasInput = (name: string) => rawConfig[name] !== undefined && rawConfig[name] !== '';
   const inputNumber = (name: string, fallback: number) => {
-    const value = Number(rawConfig[name] ?? fallback);
+    if (!hasInput(name)) return fallback;
+    const value = Number(rawConfig[name]);
     return Number.isFinite(value) ? value : fallback;
   };
   const activeBossPreset = findBossSkillPreset(
@@ -2282,14 +2285,26 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     : activeBossPreset?.enemyIsBoss ?? cfg.enemyIsBoss;
   const uber = boss === 'Uber';
   const pinnacle = boss === 'Pinnacle' || uber;
-  const enemyPen = activeBossPreset ? 0 : uber ? 8 : pinnacle ? 3 : 0;
   const isPoe1 = build.game === 'poe1';
+  const desktopName = typeof rawConfig.presetBossSkills === 'string' ? rawConfig.presetBossSkills.trim() : '';
+  const upstreamSkill = isPoe1 && !activeBossPreset && Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, desktopName)
+    ? evaluateUpstreamPoe1BossSkill(desktopName, {
+        enemyLevel: clamp(Math.round(cfg.enemyLevel), 1, 100),
+        enemyIsBoss: boss,
+        rollRange: inputNumber('enemyDamageRollRange', 70),
+      })
+    : undefined;
+  const isDotSkill = upstreamSkill?.damageType === 'DamageOverTime';
+  const presetEnemyDamageInc = activeBossPreset?.enemyDamageIncPct ?? upstreamSkill?.enemyDamageIncPct ?? 0;
+  const enemyPen = activeBossPreset || upstreamSkill ? 0 : uber ? 8 : pinnacle ? 3 : 0;
   const categories = ['Melee', 'Projectile', 'Spell', 'SpellProjectile'] as const;
-  const requestedCategory = rawConfig.enemyDamageType ?? activeBossPreset?.enemyDamageType;
+  const requestedCategory = upstreamSkill?.damageType ?? rawConfig.enemyDamageType ?? activeBossPreset?.enemyDamageType;
   const category: EnemyDamageCategory = categories.find(value => value === requestedCategory) ?? 'Average';
-  const cannotBeEvaded = !!activeBossPreset?.cannotBeEvaded || auraEnemyDb.flag('CannotBeEvaded');
-  const cannotBeBlocked = !!activeBossPreset?.cannotBeBlocked || auraEnemyDb.flag('CannotBeBlocked');
-  const cannotBeSuppressed = !!activeBossPreset?.cannotBeSuppressed || auraEnemyDb.flag('CannotBeSuppressed');
+  const restrictions = activeBossPreset ?? upstreamSkill?.flags;
+  const cannotBeEvaded = !!restrictions?.cannotBeEvaded || auraEnemyDb.flag('CannotBeEvaded');
+  const cannotBeDodged = !!restrictions?.cannotBeDodged || auraEnemyDb.flag('CannotBeDodged');
+  const cannotBeBlocked = !!restrictions?.cannotBeBlocked || auraEnemyDb.flag('CannotBeBlocked');
+  const cannotBeSuppressed = !!restrictions?.cannotBeSuppressed || auraEnemyDb.flag('CannotBeSuppressed');
   const spellShare = category === 'Spell' || category === 'SpellProjectile' ? 1
     : category === 'Average' ? 0.5 : 0;
   const windDancerTaken = windDancer ? 1 + (hitByAttackRecently ? 0.2 : -0.2) * (1 - spellShare) : 1;
@@ -2400,13 +2415,20 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const normal = boss === 'None';
   const bossMultiplier = normal ? (isPoe1 ? 1 : 1 / 4.4) : uber ? 10 / 4.25 : pinnacle ? 8 / 4.4 : 4 / 4.4;
   const defaultDamage = Math.round(monsterDamage[level - 1]! * 1.5 * bossMultiplier);
+  // Desktop clears the tier defaults before applying each independent override.
+  const penetrations = types.map(type => {
+    if (isDotSkill || type === 'Physical') return 0;
+    const key = 'enemy' + type + 'Pen';
+    return hasInput(key) ? inputNumber(key, 0)
+      : upstreamSkill?.placeholderPenetration[type] ?? (type === 'Chaos' ? 0 : enemyPen);
+  });
+  const physicalOverwhelm = isDotSkill ? 0 : inputNumber('enemyPhysicalOverwhelm',
+    activeBossPreset?.penetration?.PhysicalOverwhelm ?? upstreamSkill?.placeholderPenetration.PhysicalOverwhelm ?? 0);
   const hitLayers = (i: number, hit: number, suppression: number, solvingMaxHit = false) => {
     const type = types[i]!;
     const elemental = i > 0 && i < 4;
     const ignoreRes = db.flag('SelfIgnore' + type + 'Resistance') || (i === 1 && db.flag('DoryanisPrototype'));
-    const penKey = 'enemy' + type + 'Pen';
-    const hasPenInput = rawConfig[penKey] !== undefined && rawConfig[penKey] !== '';
-    const penetration = i === 0 || ignoreRes ? 0 : hasPenInput ? inputNumber(penKey, 0) : elemental ? enemyPen : 0;
+    const penetration = ignoreRes ? 0 : penetrations[i]!;
     const rawRes = ignoreRes ? 0 : resistances[i]!;
     const effectiveResist = isPoe1
       ? rawRes - penetration
@@ -2425,7 +2447,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const rawTypeDr = i === 0 ? flatPdr : db.sum('BASE', drStats);
     const baseTypeDr = clamp(rawTypeDr, 0, maxDr);
     const reduction = Math.min(armourReduction + baseTypeDr / 100, maxDr / 100);
-    const overwhelm = i === 0 ? inputNumber('enemyPhysicalOverwhelm', activeBossPreset?.penetration?.PhysicalOverwhelm ?? 0) / 100 : 0;
+    const overwhelm = i === 0 ? physicalOverwhelm / 100 : 0;
     const names = [
       'DamageTaken',
       'DamageTakenWhenHit',
@@ -2441,7 +2463,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       : afterResist * (1 - totalDr) * multiplier * suppression * guardMultiplier * windDancerTaken * nearestAllyTakenMult;
     return {
       damage, elemental, rawRes, penetration, effectiveResist, appliedArmour, armourReduction,
-      drStats, rawTypeDr, baseTypeDr, overwhelm, totalDr, names, additive, guardMultiplier, hasPenInput,
+      drStats, rawTypeDr, baseTypeDr, overwhelm, totalDr, names, additive, guardMultiplier,
     };
   };
   const companionMultiplier = (total: number) => {
@@ -2713,7 +2735,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const names = ['Damage', types[to] + 'Damage'];
     if (from !== to) names.push(types[from] + 'Damage');
     if ((to > 0 && to < 4) || (from > 0 && from < 4)) names.push('ElementalDamage');
-    return Math.max(0, 1 + auraEnemyDb.sum('INC', names) / 100) * auraEnemyDb.more(names) * poe2EnfeebleDamageCorrection;
+    // Alluring Abyss adds increased Damage locally, leaving the shared enemy DB unchanged.
+    const increased = auraEnemyDb.sum('INC', names) + presetEnemyDamageInc;
+    return Math.max(0, 1 + increased / 100) * auraEnemyDb.more(names) * poe2EnfeebleDamageCorrection;
   };
   const enemyDamageMults = types.map((_, i) => enemyDamageMult(i));
   const solveMaxHitWithMeta = (i: number, branchTaken: number, critMult: number) => {
@@ -2757,16 +2781,27 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? rawConfig.enemyHitCritMode : 'Average';
   const rolled = activeBossPreset && types.every(type => {
     const key = 'enemy' + type + 'Damage';
-    return rawConfig[key] === undefined || Number(rawConfig[key]) === activeBossPreset.damage[type];
+    return !hasInput(key) || Number(rawConfig[key]) === activeBossPreset.damage[type];
   }) ? resolvePresetDamageForRollMode(activeBossPreset, rollMode) : undefined;
   const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
   const incoming = types.map((type, i) => {
+    if (isDotSkill) return 0;
+    if (upstreamSkill) {
+      const key = 'enemy' + type + 'Damage';
+      const base = hasInput(key) ? inputNumber(key, 0) : upstreamSkill.placeholderDamage[type];
+      return clamp(base, 0, 1e12) * rollScale;
+    }
     const fallback = normal && isPoe1 && i > 0 ? 0 : i === 4 ? Math.round(defaultDamage / (uber ? 4 : 2.5)) : defaultDamage;
     return rolled?.[type] ?? clamp(inputNumber('enemy' + type + 'Damage',
       activeBossPreset?.damage[type] ?? fallback) * rollScale, 0, 1e12);
   });
   const extraElemental = incoming[0]! * clamp(inputNumber('simMapPhysAsExtraEle', 0), 0, 1e6) / 300;
   for (let i = 1; i <= 3; i++) incoming[i]! += extraElemental;
+  // CalcDefence.lua totalEnemyDamageIn precedes conversion, damage modifiers and crit.
+  // Native presets already store converted components unless a player edited the hit.
+  const enemyTotal = rolled && activeBossPreset?.preConversionTotalDamage
+    ? activeBossPreset.preConversionTotalDamage[rollMode] + extraElemental * 3
+    : incoming.reduce((sum, hit) => sum + hit, 0);
   const categoryIndex = categories.findIndex(value => value === category);
   const projectileShare = category === 'Average' ? 0.5 : category === 'Projectile' || category === 'SpellProjectile' ? 1 : 0;
   const average = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -2812,17 +2847,21 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const dodge = (stat: string) => clamp(db.sum('BASE', stat + 'DodgeChance'), 0, 75) / 100;
   const evasionByCategory = [evadeChance, evadeFor('Projectile'), isPoe1 ? 0 : evadeFor('Spell'), isPoe1 ? 0 : evadeFor('SpellProjectile')]
     .map(chance => cannotBeEvaded ? 0 : chance / 100);
-  defence.attackDodgeChance = dodge('Attack') * 100;
-  defence.spellDodgeChance = dodge('Spell') * 100;
+  const attackDodge = dodge('Attack');
+  const spellDodge = dodge('Spell');
+  defence.attackDodgeChance = attackDodge * 100;
+  defence.spellDodgeChance = spellDodge * 100;
+  const effectiveAttackDodge = cannotBeDodged ? 0 : attackDodge;
+  const effectiveSpellDodge = cannotBeDodged ? 0 : spellDodge;
   defence.blockEffectPct = roundHit((1 - blockDamage) * 100);
   defence.spellSuppressionEffectPct = suppressionEffect * 100;
   const chanceToMiss = evasionByCategory.map((evade, index) => 1 - (1 - evade) *
-    (1 - dodge(index < 2 ? 'Attack' : 'Spell')) * (1 - avoidAll) *
+    (1 - (index < 2 ? effectiveAttackDodge : effectiveSpellDodge)) * (1 - avoidAll) *
     (1 - (!hasTypeAvoidance && index % 2 === 1 ? avoidProjectile : 0)));
   const hitChance = 1 - selected(chanceToMiss, avoidAll) ** unlucky;
   const evadeForCrit = selected(evasionByCategory, 0) ** unlucky;
   const enemyCritChance = auraEnemyDb.flag('NeverCrit') ? 0 : auraEnemyDb.flag('AlwaysCrit') ? 1
-    : clamp((db.override('enemyCritChance') ?? inputNumber('enemyCritChance', activeBossPreset?.critChance ?? 5)) *
+    : clamp((db.override('enemyCritChance') ?? inputNumber('enemyCritChance', activeBossPreset?.critChance ?? upstreamSkill?.critChance ?? 5)) *
       Math.max(0, 1 + inputNumber('simEnemyCritChanceInc', 0) / 100) *
       (1 + (db.sum('INC', 'EnemyCritChance') + auraEnemyDb.sum('INC', 'CritChance')) / 100) * (1 - evadeForCrit), 0, 100) / 100;
   const enemyCritDamage = Math.max(0, (inputNumber('enemyCritDamage', activeBossPreset?.critDamageBonus ?? 30) +
@@ -2841,6 +2880,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const enemyCriticalMultiplier = 1 + enemyCritDamage *
     (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : critExtraTakenIncMult * db.more(['CritExtraDamageTaken', 'EnemyCritExtraDamage']));
   const unmitigatedDamage = incoming.map((hit, i) => hit * (enemyDamageMults[i] ?? 1));
+  if (upstreamSkill && incoming[0]) {
+    // Split the original Physical hit once. Only converted elemental damage gains
+    // the monster conversion bonus, and it inherits both source and target modifiers.
+    const conversions = upstreamSkill.skillPhysConversions;
+    const totalPct = Object.values(conversions).reduce((sum, pct) => sum + pct, 0);
+    const scale = 1 / Math.max(100, totalPct);
+    unmitigatedDamage[0]! *= 1 - Math.min(totalPct, 100) / 100;
+    for (const [i, type] of types.entries()) {
+      if (type === 'Physical' || !conversions[type]) continue;
+      const bonus = type === 'Chaos' ? 1 : poe1MonsterPhysConversionMult(level);
+      unmitigatedDamage[i]! += incoming[0] * conversions[type] * scale * bonus * enemyDamageMult(i, 0);
+    }
+  }
   const enemyCritEffect = 1 + effectiveCritChance * (enemyCriticalMultiplier - 1);
   if (!isPoe1) db.setStat('EnemyCritEffect', enemyCritEffect);
   if (!isPoe1) {
@@ -3008,6 +3060,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       ? singleHit[i]! / shifted[i]!
       : layer.damage * companionTaken * guaranteedSuppress * critBranchMult;
     const more = multiplicativeFactors.reduce((value, factor) => value * factor.multiplier, 1);
+    const hasPenInput = hasInput('enemy' + type + 'Pen');
+    const presetPen = type !== 'Physical' && activeBossPreset?.penetration?.[type] === layer.penetration;
+    const penSource = presetPen || (upstreamSkill && !hasPenInput) ? 'preset' : hasPenInput ? 'custom' : 'boss_tier';
+    const penPresetId = penSource === 'preset' ? activeBossPreset?.id ?? upstreamSkill?.presetId : undefined;
     return {
       formulaSteps: [
         { id: 'raw', label: 'Raw Incoming', labelZh: '原始伤害', labelZhTw: '原始傷害', value: String(roundHit(enemyHit[i]!)) },
@@ -3022,9 +3078,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       ],
       damageType: type, incomingRaw: roundHit(enemyHit[i]!), afterShift: roundHit(shifted[i]!), shiftedOut,
       rawResistPct: layer.rawRes, enemyPenPct: layer.penetration, effectiveResistPct: layer.effectiveResist,
-      ...(layer.penetration > 0 && (activeBossPreset
-        ? { enemyPenSource: 'preset' as const, enemyPenPresetId: activeBossPreset.id }
-        : { enemyPenSource: layer.hasPenInput ? 'custom' as const : 'boss_tier' as const })),
+      ...(layer.penetration > 0 && {
+        enemyPenSource: penSource,
+        ...(penPresetId && { enemyPenPresetId: penPresetId }),
+      }),
       appliedArmour: Math.round(layer.appliedArmour), appliedArmourPct: roundPct(appliedArmourPctByType[i]!),
       armourDrPct: roundPct(layer.armourReduction * 100), uncappedDrPct: roundPct(layer.armourReduction * 100 + layer.rawTypeDr),
       ...(maxDr !== 90 && { drCapPct: roundPct(maxDr) }),
@@ -3052,14 +3109,22 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     defence.physDamageReduction = shifted[0]! > 0 ? byType[0]!.totalDrPct
       : roundPct(hitLayers(0, clampedPhys, 1).totalDr * 100);
   }
-  const isCustomHit = !rolled && (category !== 'Average' || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
-    key !== 'enemyDamageType' && rawConfig[key] !== undefined));
-  const presetId = typeof rawConfig.bossSkillPreset === 'string' && rawConfig.bossSkillPreset
-    ? rawConfig.bossSkillPreset : isCustomHit ? 'custom' : 'default';
+  const differs = (key: string, placeholder: number) => hasInput(key) && inputNumber(key, 0) !== placeholder;
+  const isCustomHit = upstreamSkill
+    ? types.some(type => differs('enemy' + type + 'Damage', upstreamSkill.placeholderDamage[type]) ||
+        (type !== 'Physical' && differs('enemy' + type + 'Pen', upstreamSkill.placeholderPenetration[type]))) ||
+      differs('enemyPhysicalOverwhelm', upstreamSkill.placeholderPenetration.PhysicalOverwhelm)
+    : !rolled && (category !== 'Average' || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
+        key !== 'enemyDamageType' && rawConfig[key] !== undefined));
+  const presetId = upstreamSkill ? upstreamSkill.presetId ?? ''
+    : typeof rawConfig.bossSkillPreset === 'string' && rawConfig.bossSkillPreset
+      ? rawConfig.bossSkillPreset : isCustomHit ? 'custom' : 'default';
   const totalIncomingRaw = roundHit(byType.reduce((sum, row) => sum + row.incomingRaw, 0));
   const totalMitigatedDamage = roundHit(byType.reduce((sum, row) => sum + row.finalTaken, 0));
   const hitCount = clamp(Math.trunc(inputNumber('enemyHitCount', 1)), 1, 20);
-  const hitIntervalSec = clamp(inputNumber('enemyHitIntervalSec', activeBossPreset?.hitIntervalSec ?? 1), 0, 1e6);
+  const defaultInterval = upstreamSkill ? inputNumber('enemySpeed', upstreamSkill.speedMs) / 1000
+    : activeBossPreset?.hitIntervalSec ?? 1;
+  const hitIntervalSec = clamp(inputNumber('enemyHitIntervalSec', defaultInterval), 0, 1e6);
   const includeInterHitRecovery = rawConfig.enemyHitIncludeRecovery === true;
   const multiHitSteps: MultiHitSimulationStep[] = [];
   let state = { ...initialPools };
@@ -3251,9 +3316,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     survivesAllHits: multiHitSteps.every(step => step.survived),
     hitsSurvived: multiHitSteps.filter(step => step.survived).length,
     avoidanceSummary: {
-      cannotBeBlocked, cannotBeEvaded, cannotBeSuppressed,
+      cannotBeBlocked, cannotBeDodged, cannotBeEvaded, cannotBeSuppressed,
       evadePct: roundHit(selected(evasionByCategory, 0) * 100),
-      dodgePct: roundHit((1 - spellShare) * defence.attackDodgeChance + spellShare * defence.spellDodgeChance),
+      dodgePct: roundHit(((1 - spellShare) * effectiveAttackDodge + spellShare * effectiveSpellDodge) * 100),
       blockPct: roundHit(blockChanceForHit * 100), suppressPct: roundHit(suppressionChanceForHit * 100), deflectPct: deflectChance,
     },
     enemyMissChancePct: roundHit((1 - hitChance * (blockDamage === 0 ? 1 - blockChanceForHit : 1)) * 100),
@@ -3296,7 +3361,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
   const damage = unblockedDamage.map((hit, index) => hit * blockMultiplier * suppressionMultiplier * deflectionMultiplier *
     (1 - (hasTypeAvoidance ? Math.min(0.75, avoidByType[index]! + avoidProjectile * projectileShare) ** unlucky : 0)));
-  const enemyTotal = incoming.reduce((sum, hit) => sum + hit, 0);
   const recoverOnHit = !rawConfig.DisableEHPGainOnBlock &&
     (!isPoe1 || survives(singleHit, 1));
   // EHP counts events after evasion and dodge. Include the expected wait
