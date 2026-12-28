@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Build } from '@webpob/core';
 import {
   createEmptyBuild,
@@ -23,12 +23,17 @@ import {
   createForbiddenJewelPair,
   createWatchersEyeItem,
   detectActiveWatchersEyeAuras,
+  detectEquippedForbiddenPairState,
+  detectEquippedWatchersEyeState,
+  listEndgameBuilderCandidateSockets,
+  resolveEndgameBuilderState,
   filterForbiddenNotables,
   filterWatchersEyeMods,
   listForbiddenClassNotables,
   WATCHERS_EYE_AURA_CATALOG,
   WATCHERS_EYE_MOD_CATALOG,
 } from './endgameJewelBuilder';
+import { clearJewelWorkshopSession, savePoe1EndgameSessionDraft } from './jewelWorkshopSession';
 
 const DATA_DIR = path.resolve(__dirname, '../../public/data');
 
@@ -320,12 +325,16 @@ describe('endgameJewelBuilder — Watcher’s Eye & Forbidden Flesh / Flame', ()
       const afterCalc = calculateBuild(equipped.build);
       expect(afterCalc.offence.totalDps).toBeGreaterThan(beforeCalc.offence.totalDps);
 
-      // 5. Fallback to adding both items when < 2 allocated sockets exist
+      // 5. Allocate the second path automatically, retaining an explicit stash-only mode.
       const oneSocketBuild: Build = {
         ...witchBuild,
         tree: { ...witchBuild.tree, allocatedNodeIds: [26725] },
       };
-      const fallback = applyForbiddenPairToBuild(oneSocketBuild, pair, { tree });
+      const allocated = applyForbiddenPairToBuild(oneSocketBuild, pair, { tree });
+      expect(allocated.socketed).toBe(true);
+      expect(allocated.usedSockets![0]).toBe(26725);
+      expect(allocated.build.tree.allocatedNodeIds).toContain(allocated.usedSockets![1]);
+      const fallback = applyForbiddenPairToBuild(oneSocketBuild, pair, { tree, itemsOnly: true });
       expect(fallback.socketed).toBe(false);
       expect(fallback.build.items['test-flame']?.name).toBe('Forbidden Flame');
       expect(fallback.build.items['test-flesh']?.name).toBe('Forbidden Flesh');
@@ -349,5 +358,124 @@ describe('endgameJewelBuilder — Watcher’s Eye & Forbidden Flesh / Flame', ()
     } finally {
       registerTreeData(prevTree);
     }
+  });
+});
+
+describe('PoE 1 endgame jewel editing', () => {
+  beforeEach(clearJewelWorkshopSession);
+
+  function emptyTree() {
+    const tree = loadPoe1OfficialTestData();
+    const build = createEmptyBuild('poe1');
+    build.classId = 'Witch';
+    build.tree.treeVersion = '3_30';
+    build.tree.allocatedNodeIds = [];
+    build.tree.socketedJewels = {};
+    const sockets = listEndgameBuilderCandidateSockets(build, 'en', tree);
+    return { build, tree, sockets, first: sockets[0]!.nodeId, second: sockets[1]!.nodeId };
+  }
+
+  it('recovers every catalog entry in EN, zh-CN, and zh-TW and recognizes variable rolls', () => {
+    const eye = createWatchersEyeItem([]);
+    for (const mod of WATCHERS_EYE_MOD_CATALOG) {
+      for (const line of [mod.modLine, mod.labelZhCn, mod.labelZhTw]) {
+        expect(detectEquippedWatchersEyeState({ ...eye, explicits: [line] }), line).toEqual({ modIds: [mod.id] });
+      }
+    }
+    const imported = {
+      ...eye, name: '看守之眼', nameZh: undefined, nameZhTw: undefined,
+      explicits: ['5% increased maximum Life', '+1.2% to Critical Strike Chance while affected by Hatred',
+        '{range:0.4}+(600-1000) to Armour while affected by Determination',
+        'Damage Penetrates #% Cold Resistance while affected by Hatred'],
+    };
+    expect(detectEquippedWatchersEyeState(imported)?.modIds).toEqual([
+      'hatred_base_crit', 'determination_armour', 'hatred_cold_pen',
+    ]);
+    expect(detectEquippedWatchersEyeState({ ...imported, name: 'Ordinary Jewel' })).toBeNull();
+    expect(detectEquippedWatchersEyeState(undefined)).toBeNull();
+  });
+
+  it('hydrates the actual Flame and Flesh sockets in either order and rejects mismatched notables', () => {
+    const { build, sockets, first, second } = emptyTree();
+    const opts = [{ nodeId: 1, nameEn: 'Nine Lives', nameZh: '九命猫魂', nameZhTw: '九命貓魂' },
+      { nodeId: 2, nameEn: 'Mastermind of Discord' }];
+    const { flame, flesh } = createForbiddenJewelPair('Nine Lives');
+    build.items = { [flame.id]: { ...flame, name: '禁斷之火', explicits: ['若禁斷之肉上有相符的詞綴，則配置「九命貓魂」'] },
+      [flesh.id]: { ...flesh, name: '禁断之肉', explicits: ['若禁断之火上有匹配的词缀，则配置 九命猫魂'] } };
+    build.tree.socketedJewels = { [first]: flesh.id, [second]: flame.id };
+    expect(detectEquippedForbiddenPairState(build, sockets, opts, first)).toEqual({
+      notableNodeId: 1, socket1: second, socket2: first,
+    });
+    build.items[flesh.id] = createForbiddenJewelPair('Mastermind of Discord').flesh;
+    expect(detectEquippedForbiddenPairState(build, sockets, opts)).toBeNull();
+  });
+
+  it('offers reachable sockets with landmarks and localized costs, even with no allocations', () => {
+    const { build, tree, sockets } = emptyTree();
+    expect(sockets).toHaveLength(8);
+    expect(sockets.every(s => !s.allocated && /Near .+.*\+\d+ pts/.test(s.label))).toBe(true);
+    const tw = listEndgameBuilderCandidateSockets(build, 'zh-TW', tree);
+    const cn = listEndgameBuilderCandidateSockets(build, 'zh-CN', tree);
+    expect(tw[0]!.label).toMatch(/近「.+」.*\+\d+ 點/);
+    expect(tw.map(s => s.label).join(' ')).not.toMatch(/[宝点镶团]/);
+    expect(cn[0]!.label).toMatch(/近「.+」.*\+\d+ 点/);
+  });
+
+  it('restores the socket draft on empty targets and exposes equipped mods outside the active aura filter', () => {
+    const { build, tree, sockets, first, second } = emptyTree();
+    const opts = listForbiddenClassNotables(build, tree);
+    const draft = { activeTab: 'forbidden' as const, selectedNotableId: opts[1]!.nodeId, selectedModIds: ['hatred_cold_pen'] };
+    savePoe1EndgameSessionDraft(first, draft);
+    expect(resolveEndgameBuilderState(build, sockets, opts, ['Hatred'], first)).toMatchObject(draft);
+    const mods = ['hatred_base_crit', 'determination_armour'];
+    const equipped = applyWatchersEyeToBuild(build, createWatchersEyeItem(mods), first).build;
+    expect(resolveEndgameBuilderState(equipped, sockets, opts, ['Hatred'], first)).toMatchObject({
+      activeTab: 'watchers', selectedModIds: mods, matchActiveOnly: false,
+    });
+    expect(resolveEndgameBuilderState(equipped, sockets, opts, ['Hatred'], second)).toMatchObject(draft);
+  });
+
+  it('auto-allocates a full path for the Eye and keeps the ID until a second spec shares it', () => {
+    const { build, first, sockets } = emptyTree();
+    const apply = (cur: Build, mod: string, id: string) =>
+      applyWatchersEyeToBuild(cur, createWatchersEyeItem([mod], id), first).build;
+    const next = apply(build, 'hatred_base_crit', 'eye');
+    expect(next.tree.allocatedNodeIds.length).toBe(Number(sockets[0]!.label.match(/\+(\d+) pts/)![1]));
+    expect(next.tree.allocatedNodeIds).toContain(first);
+    expect(build.tree.allocatedNodeIds).toEqual([]);
+    const updated = apply(apply(next, 'hatred_cold_pen', 'eye-2'), 'determination_armour', 'eye-3');
+    expect(Object.keys(updated.items)).toEqual(['eye']);
+    expect(detectEquippedWatchersEyeState(updated.items.eye)?.modIds).toEqual(['determination_armour']);
+    updated.treeSpecs = [updated.tree, { ...updated.tree }];
+    updated.activeTreeSpecIndex = 0;
+    const split = apply(updated, 'hatred_base_crit', 'eye');
+    expect(split.tree.socketedJewels![first]).not.toBe('eye');
+    expect(split.treeSpecs![1]!.socketedJewels![first]).toBe('eye');
+    expect(split.items.eye).toEqual(updated.items.eye);
+  });
+
+  it('auto-allocates both paths, opens from Flesh on the right tab and reuses only exclusive IDs', () => {
+    const { build, tree, sockets, first, second } = emptyTree();
+    const opts = listForbiddenClassNotables(build, tree);
+    const pair = createForbiddenJewelPair(opts[1]!.name.en, { flameId: 'red', fleshId: 'blue' });
+    const initial = applyForbiddenPairToBuild(build, pair, { tree });
+    expect(initial.usedSockets).toEqual([first, second]);
+    expect(initial.build.tree.allocatedNodeIds).toEqual(expect.arrayContaining([first, second]));
+    expect(initial.build.tree.allocatedNodeIds.length).toBeGreaterThan(2);
+    expect(resolveEndgameBuilderState(initial.build, sockets, opts, [], second)).toMatchObject({
+      activeTab: 'forbidden', ffSocket1: first, ffSocket2: second, selectedNotableId: opts[1]!.nodeId,
+    });
+    expect(resolveEndgameBuilderState(initial.build, sockets, opts, [], first, 'watchers').activeTab).toBe('watchers');
+    const edit = (cur: Build) => applyForbiddenPairToBuild(cur, createForbiddenJewelPair(opts[2]!.name.en),
+      { socket1: first, socket2: second, tree }).build;
+    const updated = edit(edit(initial.build));
+    expect(Object.keys(updated.items).sort()).toEqual(['blue', 'red']);
+    expect(updated.items.red!.explicits[0]).toContain(opts[2]!.name.en);
+    updated.treeSpecs = [updated.tree, { ...updated.tree, socketedJewels: { [second]: 'blue' } }];
+    updated.activeTreeSpecIndex = 0;
+    const split = edit(updated);
+    expect(split.tree.socketedJewels![first]).toBe('red');
+    expect(split.tree.socketedJewels![second]).not.toBe('blue');
+    expect(split.treeSpecs![1]!.socketedJewels![second]).toBe('blue');
   });
 });

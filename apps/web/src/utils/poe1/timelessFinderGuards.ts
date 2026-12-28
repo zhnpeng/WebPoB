@@ -1,9 +1,12 @@
 import type { Build, Item } from '@webpob/core';
-import { findShortestPathToNode, getTreeForGame, resolvePassiveUnlockSet } from '@webpob/data';
-import { normalizeActiveBuildSets, socketJewelInBuild } from '../itemBuildTransition';
+import { getTimelessJewelData, getTreeForGame } from '@webpob/data';
+import { allocateAndSocketJewelInBuild, normalizeActiveBuildSets, resolveReusableSocketJewelId } from '../itemBuildTransition';
+import { getPoe1TimelessSessionDraft } from '../jewelWorkshopSession';
 import {
+  isHistoricTimelessJewel,
+  listMilitantFaithDevotionMods,
+  listZorathAscendancyNotables,
   parseTimelessJewel,
-  resolveActiveAlternateClassStartIds,
   type TimelessFinderJewel,
   type TimelessFinderJewelId,
   type TimelessFinderSocket,
@@ -59,6 +62,10 @@ export interface DetectedEquippedTimelessJewel {
   jewelKey: TimelessFinderJewelId;
   conqueror: string;
   legacyConqueror?: string;
+  seed?: number;
+  devotionVariant1?: number;
+  devotionVariant2?: number;
+  requiredAscendancy?: string;
 }
 
 const LEGACY_FINDER_PATTERNS: ReadonlyArray<{
@@ -71,7 +78,7 @@ const LEGACY_FINDER_PATTERNS: ReadonlyArray<{
   { pattern: /Commissioned \d+ coins to commemorate (Chitus)\b/i, jewelKey: 'elegantHubris' },
 ];
 
-function detectLegacyTimelessText(item: Build['items'][string]): { jewelKey: TimelessFinderJewelId; conqueror: string } | null {
+function detectLegacyTimelessText(item: Item) {
   const lines = [
     ...item.implicits,
     ...item.explicits,
@@ -83,7 +90,8 @@ function detectLegacyTimelessText(item: Build['items'][string]): { jewelKey: Tim
         const m = part.match(pattern);
         if (m?.[1]) {
           const cap = m[1][0]!.toUpperCase() + m[1].slice(1).toLowerCase();
-          return { jewelKey, conqueror: cap };
+          const seed = m[0].match(/\b(\d{2,6})\b/)?.[1];
+          return { jewelKey, conqueror: cap, seed: seed ? Number(seed) : undefined };
         }
       }
     }
@@ -106,33 +114,66 @@ export function detectEquippedTimelessJewel(
     const parsed = parseTimelessJewel(item);
     const parsedJewelKey = parsed && jewelKeys[parsed.jewelType];
     const legacy = !parsed || !parsedJewelKey ? detectLegacyTimelessText(item) : null;
-    const detected = parsed && parsedJewelKey
-      ? { jewelKey: parsedJewelKey, conqueror: parsed.conqueror, fromLegacy: false }
-      : legacy
-        ? { ...legacy, fromLegacy: true }
-        : null;
-    if (!detected) continue;
-    const { jewelKey, conqueror, fromLegacy } = detected;
+    const jewelKey = parsedJewelKey ?? legacy?.jewelKey;
+    const conqueror = legacy?.conqueror ?? parsed?.conqueror;
+    if (!jewelKey || !conqueror) continue;
     const jewelMeta = jewels?.find(entry => entry.id === jewelKey);
-    if (jewelMeta) {
-      const matched = jewelMeta.conquerors.find(
-        entry => entry.id.toLowerCase() === conqueror.toLowerCase(),
-      );
-      if (matched) {
-        return { socketNodeId: socket.nodeId, jewelKey, conqueror: matched.id };
-      }
-      return {
-        socketNodeId: socket.nodeId,
-        jewelKey,
-        conqueror: jewelMeta.conquerors.length > 1 ? 'any' : (jewelMeta.conquerors[0]?.id ?? ''),
-        ...(conqueror ? { legacyConqueror: conqueror } : {}),
-      };
+    const matched = jewelMeta?.conquerors.find(entry => entry.id.toLowerCase() === conqueror.toLowerCase());
+    const detected: DetectedEquippedTimelessJewel = {
+      socketNodeId: socket.nodeId, jewelKey, conqueror: matched?.id ?? conqueror,
+      seed: legacy?.seed ?? parsed?.seed,
+    };
+    if (!matched && (legacy || jewelMeta)) {
+      detected.legacyConqueror = conqueror;
+      detected.conqueror = jewelMeta?.conquerors.length === 1 ? jewelMeta.conquerors[0]!.id : 'any';
     }
-    return fromLegacy
-      ? { socketNodeId: socket.nodeId, jewelKey, conqueror: 'any', legacyConqueror: conqueror }
-      : { socketNodeId: socket.nodeId, jewelKey, conqueror };
+    if (getTimelessJewelData('poe1')) {
+      if (jewelKey === 'militantFaith' && parsed?.devotionLines.length) {
+        const variants = listMilitantFaithDevotionMods('en');
+        const ids = parsed.devotionLines.map(line =>
+          variants.find(mod => mod.statLine.toLowerCase() === line.trim().toLowerCase())?.id);
+        [detected.devotionVariant1, detected.devotionVariant2] = ids;
+      }
+      if (conqueror === 'Zorath') {
+        const text = [...item.implicits, ...item.explicits, item.rawText ?? ''].join('\n').toLowerCase();
+        for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+          const notable = listZorathAscendancyNotables(locale).find(mod =>
+            text.includes(mod.name.toLowerCase()) || text.includes(mod.id));
+          if (notable) {
+            detected.requiredAscendancy = notable.id;
+            break;
+          }
+        }
+      }
+    }
+    return detected;
   }
   return null;
+}
+
+export function resolveTimelessFinderState(
+  socketNodeId: number,
+  equipped: DetectedEquippedTimelessJewel | null,
+  jewels: readonly TimelessFinderJewel[],
+) {
+  if (equipped) {
+    return {
+      ...equipped,
+      exactSeed: equipped.seed ? String(equipped.seed) : '',
+      desired: [],
+      minimum: 0,
+    };
+  }
+  const draft = getPoe1TimelessSessionDraft(socketNodeId);
+  const jewel = jewels.find(entry => entry.id === draft?.jewelKey);
+  return draft && jewel ? { ...draft, jewelKey: jewel.id, legacyConqueror: undefined } : null;
+}
+
+export function canApplyExactTimelessSeed(jewel: TimelessFinderJewel | undefined, conqueror: string, exactSeed: string): boolean {
+  const seed = Number(exactSeed.trim());
+  return Boolean(jewel && conqueror !== 'any' && jewel.conquerors.some(entry => entry.id === conqueror)
+    && /^\d+$/.test(exactSeed.trim()) && seed >= jewel.minSeed && seed <= jewel.maxSeed
+    && (seed - jewel.minSeed) % jewel.seedStep === 0);
 }
 
 export function isTimelessSmallNodeMod(mod: { id: number; rawId: string }): boolean {
@@ -150,14 +191,13 @@ export function equipTimelessFinderItem(build: Build, socketNodeId: number, item
   if (build.game !== 'poe1' || socket?.kind !== 'jewel' || socket.ascendancyId || socketNodeId >= 65536) {
     throw new RangeError('Invalid Timeless Jewel socket');
   }
-  const allocated = new Set(build.tree.allocatedNodeIds);
-  if (!allocated.has(socketNodeId)) {
-    const starts = resolveActiveAlternateClassStartIds(build, tree, { mode: 'all' });
-    const unlocked = resolvePassiveUnlockSet(tree, new Set([...allocated, ...starts]), build.tree.masteryEffects, build.ascendancyId);
-    const path = findShortestPathToNode(tree, new Set(unlocked), socketNodeId);
-    if (!path.length) throw new RangeError('Unreachable Timeless Jewel socket');
-    for (const id of path) allocated.add(id);
-  }
-  const candidate = { ...build, tree: { ...build.tree, allocatedNodeIds: [...allocated] } };
-  return normalizeActiveBuildSets(socketJewelInBuild(candidate, socketNodeId, item, tree));
+  const currentId = build.tree.socketedJewels?.[socketNodeId];
+  const current = currentId && build.items[currentId];
+  // Preserve unrelated jewels in the stash when replacing them with a Timeless Jewel.
+  const id = current && isHistoricTimelessJewel(current, 'poe1')
+    ? resolveReusableSocketJewelId(build, socketNodeId, 'timeless')
+    : build.items[item.id] ? `timeless-${crypto.randomUUID()}` : item.id;
+  const next = allocateAndSocketJewelInBuild(build, socketNodeId, { ...item, id }, tree);
+  if (next === build) throw new RangeError('Unreachable Timeless Jewel socket');
+  return normalizeActiveBuildSets(next);
 }

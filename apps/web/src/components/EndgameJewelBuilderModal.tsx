@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Filter, Plus, Search, Sparkles, X } from 'lucide-react';
 import { getClassesForGame, getTreeForGame } from '@webpob/data';
 import { localizeText, uiText } from '@webpob/i18n';
@@ -10,7 +10,7 @@ import {
   applyWatchersEyeToBuild,
   buildForbiddenTradeSearch,
   buildWatchersEyeTradeSearch,
-  chooseForbiddenPairSockets,
+  resolveEndgameBuilderState,
   createForbiddenJewelPair,
   createWatchersEyeItem,
   detectActiveWatchersEyeAuras,
@@ -18,12 +18,13 @@ import {
   filterWatchersEyeMods,
   getAuraLabel,
   getWatchersEyeModLabel,
-  listAllocatedJewelSockets,
+  listEndgameBuilderCandidateSockets,
   listForbiddenClassNotables,
   WATCHERS_EYE_AURA_CATALOG,
   WATCHERS_EYE_MOD_CATALOG,
   type WatchersEyeAuraId,
 } from '../utils/endgameJewelBuilder';
+import { savePoe1EndgameSessionDraft } from '../utils/jewelWorkshopSession';
 
 export interface EndgameJewelBuilderModalProps {
   initialTab?: 'watchers' | 'forbidden';
@@ -32,12 +33,11 @@ export interface EndgameJewelBuilderModalProps {
 }
 
 export function EndgameJewelBuilderModal({
-  initialTab = 'watchers',
+  initialTab,
   socketNodeId,
   onClose,
 }: EndgameJewelBuilderModalProps) {
   const { build, locale, treeRevision, transformBuild } = useWebPobStore();
-  const [activeTab, setActiveTab] = useState<'watchers' | 'forbidden'>(initialTab);
   const [realm, setRealm] = useState<TradeRealm>(locale === 'zh-CN' ? 'tencent' : 'intl');
   const [tradeLeague, setTradeLeague] = useState<TradeLeague>('current');
   const [notice, setNotice] = useState<string | null>(null);
@@ -47,57 +47,71 @@ export function EndgameJewelBuilderModal({
     return getTreeForGame('poe1', build.tree.treeVersion);
   }, [build.tree.treeVersion, treeRevision]);
 
-  const allocatedSockets = useMemo(
-    () => listAllocatedJewelSockets(build, locale, tree),
-    [build, locale, tree],
+  const candidateSockets = useMemo(
+    () => listEndgameBuilderCandidateSockets(build, locale, tree, socketNodeId),
+    [build, locale, tree, socketNodeId],
   );
 
-  // --- Watcher's Eye State ---
   const activeAuras = useMemo(() => detectActiveWatchersEyeAuras(build), [build]);
-  const [matchActiveOnly, setMatchActiveOnly] = useState<boolean>(() => activeAuras.length > 0);
+  const forbiddenOptions = useMemo(() => listForbiddenClassNotables(build, tree), [build, tree]);
+  const [initial] = useState(() =>
+    resolveEndgameBuilderState(build, candidateSockets, forbiddenOptions, activeAuras, socketNodeId, initialTab));
+  const [activeTab, setActiveTab] = useState<'watchers' | 'forbidden'>(initial.activeTab);
+
+  // --- Watcher's Eye State ---
+  const [matchActiveOnly, setMatchActiveOnly] = useState(initial.matchActiveOnly);
   const [auraFilter, setAuraFilter] = useState<WatchersEyeAuraId | 'ALL'>('ALL');
   const [weSearch, setWeSearch] = useState('');
-  const [selectedModIds, setSelectedModIds] = useState<string[]>(() => {
-    const matching = filterWatchersEyeMods({
-      matchActiveOnly: activeAuras.length > 0,
-      activeAuras,
-    });
-    const seedPool = matching.length >= 2 ? matching : WATCHERS_EYE_MOD_CATALOG;
-    return seedPool.slice(0, 2).map((m) => m.id);
-  });
-  const [weSocketId, setWeSocketId] = useState<number>(() => {
-    if (socketNodeId && allocatedSockets.some((s) => s.nodeId === socketNodeId)) {
-      return socketNodeId;
-    }
-    const existingWe = allocatedSockets.find((s) =>
-      /Watcher's Eye|守望之眼|看守之眼/i.test(s.occupiedItemName ?? ''),
-    );
-    return existingWe?.nodeId ?? allocatedSockets[0]?.nodeId ?? 0;
-  });
+  const [selectedModIds, setSelectedModIds] = useState(initial.selectedModIds);
+  const [weSocketId, setWeSocketId] = useState(initial.weSocketId);
   const [wePreview, setWePreview] = useState<{ dpsPct: number; ehpPct: number } | null>(null);
   const [weBusy, setWeBusy] = useState(false);
 
   // --- Forbidden Flesh & Flame State ---
-  const forbiddenOptions = useMemo(
-    () => listForbiddenClassNotables(build, tree),
-    [build, tree],
-  );
   const [forbiddenAscFilter, setForbiddenAscFilter] = useState<string>('ALL');
   const [forbiddenSearch, setForbiddenSearch] = useState('');
-  const [selectedNotableId, setSelectedNotableId] = useState<number | null>(
-    () => forbiddenOptions[0]?.nodeId ?? null,
-  );
-  const defaultPairSockets = useMemo(
-    () => chooseForbiddenPairSockets(allocatedSockets, socketNodeId),
-    [allocatedSockets, socketNodeId],
-  );
-  const [ffSocket1, setFfSocket1] = useState<number>(() => defaultPairSockets?.[0] ?? 0);
-  const [ffSocket2, setFfSocket2] = useState<number>(() => defaultPairSockets?.[1] ?? 0);
+  const [selectedNotableId, setSelectedNotableId] = useState<number | null>(initial.selectedNotableId);
+  const [ffSocket1, setFfSocket1] = useState(initial.ffSocket1);
+  const [ffSocket2, setFfSocket2] = useState(initial.ffSocket2);
   const [ffPreview, setFfPreview] = useState<{ dpsPct: number; ehpPct: number } | null>(null);
   const [ffBusy, setFfBusy] = useState(false);
 
   const dialogRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+
+  const saveDraft = useCallback(() => {
+    const draft = { activeTab, selectedModIds, selectedNotableId };
+    if (activeTab === 'forbidden') {
+      savePoe1EndgameSessionDraft(ffSocket1 || socketNodeId, draft);
+      if (ffSocket2) savePoe1EndgameSessionDraft(ffSocket2, draft);
+    } else {
+      savePoe1EndgameSessionDraft(weSocketId || undefined, draft);
+    }
+  }, [activeTab, selectedModIds, selectedNotableId, weSocketId, ffSocket1, ffSocket2, socketNodeId]);
+
+  // Opening a socket for inspection alone should not overwrite the last edited draft.
+  const previousDraft = useRef(saveDraft);
+  useEffect(() => {
+    if (previousDraft.current !== saveDraft) saveDraft();
+    previousDraft.current = saveDraft;
+  }, [saveDraft]);
+
+  function selectWatchersSocket(id: number) {
+    setNotice(null);
+    setWeSocketId(id);
+    if (!id) return;
+    const next = resolveEndgameBuilderState(build, candidateSockets, forbiddenOptions, activeAuras, id, initialTab);
+    setSelectedModIds(next.selectedModIds);
+    setMatchActiveOnly(next.matchActiveOnly);
+    setAuraFilter('ALL');
+    setWeSearch('');
+    setSelectedNotableId(next.selectedNotableId);
+    setFfSocket1(next.ffSocket1);
+    setFfSocket2(next.ffSocket2);
+    setForbiddenAscFilter('ALL');
+    setForbiddenSearch('');
+    if (next.isForbidden && next.activeTab === 'forbidden') setActiveTab('forbidden');
+  }
 
   // Keep selected notable valid if class changes
   useEffect(() => {
@@ -168,10 +182,7 @@ export function EndgameJewelBuilderModal({
     let alive = true;
     setWePreview(null);
     setWeBusy(true);
-    const fallbackTreeSocket =
-      weSocketId > 0
-        ? weSocketId
-        : Object.values(tree.nodes).find((n) => n.kind === 'jewel')?.id ?? 0;
+    const fallbackTreeSocket = weSocketId || candidateSockets[0]?.nodeId || 0;
     const timer = window.setTimeout(() => {
       if (fallbackTreeSocket <= 0) {
         if (alive) {
@@ -212,7 +223,7 @@ export function EndgameJewelBuilderModal({
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [activeTab, build, locale, selectedModIds, tree, wePreviewItem, weSocketId]);
+  }, [activeTab, build, locale, selectedModIds, candidateSockets, wePreviewItem, weSocketId]);
 
   const filteredForbidden = useMemo(
     () =>
@@ -246,7 +257,6 @@ export function EndgameJewelBuilderModal({
       const applied = applyForbiddenPairToBuild(build, pair, {
         socket1: ffSocket1 || undefined,
         socket2: ffSocket2 || undefined,
-        previewFallbackSockets: true,
         tree,
       });
       void calculateBatchInWorker(
@@ -309,7 +319,17 @@ export function EndgameJewelBuilderModal({
       selectedModIds,
       `watchers-eye-${crypto.randomUUID()}`,
     );
-    transformBuild((cur) => applyWatchersEyeToBuild(cur, item, socketTarget).build);
+    saveDraft();
+    let applied = false;
+    transformBuild((cur) => {
+      const result = applyWatchersEyeToBuild(cur, item, socketTarget);
+      applied = result.build !== cur;
+      return result.build;
+    });
+    if (!applied) {
+      setNotice(uiText(locale, '无法到达所选插槽。', 'The selected socket is unreachable.', '無法到達所選插槽。'));
+      return;
+    }
     setNotice(
       socketTarget && socketTarget > 0
         ? uiText(
@@ -333,7 +353,8 @@ export function EndgameJewelBuilderModal({
       flameId: `forbidden-flame-${crypto.randomUUID()}`,
       fleshId: `forbidden-flesh-${crypto.randomUUID()}`,
     });
-    let outcomeSocketed = false;
+    saveDraft();
+    let applied = false;
     let outcomeSockets: [number, number] | null = null;
     transformBuild((cur) => {
       const res = applyForbiddenPairToBuild(cur, pair, {
@@ -342,13 +363,17 @@ export function EndgameJewelBuilderModal({
         itemsOnly,
         tree,
       });
-      outcomeSocketed = res.socketed;
+      applied = res.build !== cur;
       outcomeSockets = res.usedSockets;
       return res.build;
     });
+    if (!applied) {
+      setNotice(uiText(locale, '无法到达所选插槽。', 'The selected sockets are unreachable.', '無法到達所選插槽。'));
+      return;
+    }
     const notableDisplay = localizeText(selectedForbiddenOption.name, locale);
     setNotice(
-      outcomeSocketed && outcomeSockets
+      outcomeSockets
         ? uiText(
             locale,
             `已镶嵌禁断之火 & 禁断之肉（#${outcomeSockets[0]} / #${outcomeSockets[1]}）· 激活【${notableDisplay}】`,
@@ -766,7 +791,7 @@ export function EndgameJewelBuilderModal({
                   <select
                     data-testid="watchers-socket-select"
                     value={weSocketId}
-                    onChange={(e) => setWeSocketId(Number(e.target.value))}
+                    onChange={(e) => selectWatchersSocket(Number(e.target.value))}
                     className="pob-input min-w-0 flex-1 max-w-full rounded px-2 py-1.5 text-xs"
                   >
                     <option value={0}>
@@ -777,7 +802,7 @@ export function EndgameJewelBuilderModal({
                         '僅加入裝備庫 (不覆蓋插槽)',
                       )}
                     </option>
-                    {allocatedSockets.map((s) => (
+                    {candidateSockets.map((s) => (
                       <option key={s.nodeId} value={s.nodeId}>
                         {s.label}
                       </option>
@@ -995,7 +1020,7 @@ export function EndgameJewelBuilderModal({
 
               {/* Dual Socket Selectors + 1-Click Equip Pair + Official Trade Links */}
               <div className="rounded-lg border border-[#262e45] bg-[#121725] p-3 space-y-2.5">
-                {allocatedSockets.length >= 2 ? (
+                {candidateSockets.length >= 2 ? (
                   <div className="grid min-w-0 grid-cols-1 sm:grid-cols-2 gap-2">
                     <label className="grid min-w-0 gap-1 text-[11px] text-zinc-400">
                       <span>
@@ -1009,10 +1034,14 @@ export function EndgameJewelBuilderModal({
                       <select
                         data-testid="forbidden-socket-1"
                         value={ffSocket1}
-                        onChange={(e) => setFfSocket1(Number(e.target.value))}
+                        onChange={(e) => {
+                          const id = Number(e.target.value);
+                          if (id === ffSocket2) setFfSocket2(ffSocket1);
+                          setFfSocket1(id);
+                        }}
                         className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs text-zinc-200"
                       >
-                        {allocatedSockets.map((s) => (
+                        {candidateSockets.map((s) => (
                           <option key={s.nodeId} value={s.nodeId}>
                             {s.label}
                           </option>
@@ -1034,7 +1063,7 @@ export function EndgameJewelBuilderModal({
                         onChange={(e) => setFfSocket2(Number(e.target.value))}
                         className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs text-zinc-200"
                       >
-                        {allocatedSockets
+                        {candidateSockets
                           .filter((s) => s.nodeId !== ffSocket1)
                           .map((s) => (
                             <option key={s.nodeId} value={s.nodeId}>
@@ -1048,9 +1077,9 @@ export function EndgameJewelBuilderModal({
                   <p className="text-[11px] text-amber-200/90">
                     {uiText(
                       locale,
-                      `当前天赋树已分配 ${allocatedSockets.length} 个珠宝插槽（镶嵌对珠需 2 个已分配珠宝槽，点击下方按钮将自动生成两颗禁断珠宝至装备库）。`,
-                      `Build currently has ${allocatedSockets.length} allocated jewel socket(s) (2 needed to socket both; clicking below adds both jewels to Build Items).`,
-                      `目前天賦樹已配置 ${allocatedSockets.length} 個珠寶插槽（鑲嵌對珠需 2 個已配置珠寶插槽，點擊下方按鈕將自動產生兩顆禁斷珠寶至裝備庫）。`,
+                      '可用珠宝插槽不足两个，两颗禁断珠宝将加入装备库。',
+                      'Fewer than two sockets are reachable. Both jewels will be added to Build Items.',
+                      '可用珠寶插槽不足兩個，兩顆禁斷珠寶將加入裝備庫。',
                     )}
                   </p>
                 )}
@@ -1064,7 +1093,7 @@ export function EndgameJewelBuilderModal({
                       onClick={() => handleEquipForbiddenPair(false)}
                       className="rounded border border-rose-400/60 bg-rose-500/25 hover:bg-rose-500/35 px-3 py-1.5 font-semibold text-rose-100 disabled:opacity-40 cursor-pointer"
                     >
-                      {allocatedSockets.length >= 2
+                      {candidateSockets.length >= 2
                         ? uiText(
                             locale,
                             '一键装备禁断对珠 (双插槽)',
@@ -1078,7 +1107,7 @@ export function EndgameJewelBuilderModal({
                             '一鍵產生禁斷對珠至裝備庫',
                           )}
                     </button>
-                    {allocatedSockets.length >= 2 && (
+                    {candidateSockets.length >= 2 && (
                       <button
                         type="button"
                         data-testid="forbidden-add-items-btn"

@@ -14,10 +14,12 @@ import {
   normalizeAscendancyTreeKey,
   POE1_FORBIDDEN_ASCENDANCY_NOTABLES,
 } from '@webpob/data';
-import { localizeStatLine, localizeText, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
+import { allocateAndSocketJewelInBuild, normalizeActiveBuildSets, resolveReusableSocketJewelId } from './itemBuildTransition';
+import { listDiscoverableJewelSockets } from './jewelSocketDiscovery';
+import { getPoe1EndgameSessionDraft } from './jewelWorkshopSession';
+import { localizeStatLine, toSimplifiedZh, toTraditionalZh } from '@webpob/i18n';
 import {
   buildTradeSearchUrlWithPayload,
-  resolveLocalizedItemDisplay,
   type TradeLeague,
   type TradeRealm,
   type TradeStatusOption,
@@ -731,6 +733,48 @@ export function filterWatchersEyeMods(options: {
   });
 }
 
+function endgameJewelKind(item: Item | undefined | null) {
+  if (!item) return null;
+  for (const name of [item.name, item.nameZh, item.nameZhTw]) {
+    if (!name) continue;
+    if (/^(?:Watcher['’]s Eye|守望之眼|看守之眼)$/i.test(name.trim())) return 'watchers';
+    if (/^(?:Forbidden Flame|禁[断斷]之火)$/i.test(name.trim())) return 'flame';
+    if (/^(?:Forbidden Flesh|禁[断斷]之肉)$/i.test(name.trim())) return 'flesh';
+  }
+  return null;
+}
+
+function itemAtSocket(build: Build, nodeId: number) {
+  const id = build.tree.socketedJewels?.[nodeId];
+  return id ? build.items[id] : undefined;
+}
+
+function explicitLines(item: Item): string[] {
+  const source = item.explicits.length ? item.explicits : [item.rawText ?? ''];
+  return source.flatMap(line => line.split(/\r?\n/)).map(line => line.replace(/\{[^}]*\}/g, '').trim());
+}
+
+function watcherTemplate(line: string): string {
+  return line.toLowerCase()
+    .replace(/while using /g, 'while affected by ')
+    .replace(/[+-]?(?:\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)|\d+(?:\.\d+)?|#)/g, '#')
+    .replace(/[\s，,。]+|\.$/g, '');
+}
+
+const watcherModByTemplate = new Map(WATCHERS_EYE_MOD_CATALOG.flatMap(mod =>
+  [mod.modLine, mod.labelEn, mod.labelZhCn, mod.labelZhTw].map(line => [watcherTemplate(line), mod.id] as const)));
+
+export function detectEquippedWatchersEyeState(item: Item | undefined | null): { modIds: string[] } | null {
+  if (!item || endgameJewelKind(item) !== 'watchers') return null;
+  const ids = new Set<string>();
+  for (const line of explicitLines(item)) {
+    const id = watcherModByTemplate.get(watcherTemplate(line));
+    if (id) ids.add(id);
+    if (ids.size === 3) break;
+  }
+  return ids.size ? { modIds: [...ids] } : null;
+}
+
 export function createWatchersEyeItem(
   modIds: readonly string[],
   itemId = `watchers-eye-${Date.now()}`,
@@ -1026,6 +1070,39 @@ export function filterForbiddenNotables(
   });
 }
 
+export function detectEquippedForbiddenPairState(
+  build: Build,
+  sockets: readonly { nodeId: number }[],
+  forbiddenOptions: readonly { nodeId: number; nameEn: string; nameZh?: string; nameZhTw?: string }[],
+  preferredSocketId?: number,
+): { notableNodeId: number; socket1: number; socket2: number } | null {
+  const byName = new Map<string, number>();
+  for (const opt of forbiddenOptions) {
+    for (const name of [opt.nameEn, opt.nameZh, opt.nameZhTw]) {
+      if (name) byName.set(name.trim().toLowerCase(), opt.nodeId);
+    }
+  }
+  const halves = sockets.flatMap(({ nodeId }) => {
+    const item = itemAtSocket(build, nodeId);
+    const kind = endgameJewelKind(item);
+    if (!item || (kind !== 'flame' && kind !== 'flesh')) return [];
+    for (const line of explicitLines(item)) {
+      const match = line.match(/(?:^Allocates\s+|配置\s*|分配\s*)[「【]?(.+?)[」】]?(?:\s+if you have the matching modifier on Forbidden (?:Flesh|Flame))?[。.]?$/i);
+      const notableNodeId = match && byName.get(match[1]!.trim().toLowerCase());
+      if (notableNodeId != null) return [{ kind, nodeId, notableNodeId }];
+    }
+    return [];
+  });
+  const preferred = halves.find(half => half.nodeId === preferredSocketId);
+  for (const half of preferred ? [preferred] : halves) {
+    const other = halves.find(entry => entry.kind !== half.kind && entry.notableNodeId === half.notableNodeId);
+    if (!other) continue;
+    const [flame, flesh] = half.kind === 'flame' ? [half, other] : [other, half];
+    return { notableNodeId: half.notableNodeId, socket1: flame.nodeId, socket2: flesh.nodeId };
+  }
+  return null;
+}
+
 export function createForbiddenJewelPair(
   notableNameEn: string,
   ids?: { flameId?: string; fleshId?: string },
@@ -1156,58 +1233,46 @@ export interface JewelSocketSlotInfo {
   isClusterHost: boolean;
 }
 
+export function listEndgameBuilderCandidateSockets(
+  build: Build,
+  locale: Locale = 'en',
+  tree = getTreeForGame(build.game, build.tree.treeVersion),
+  preferredSocketId?: number,
+): JewelSocketSlotInfo[] {
+  // Keep a directly opened socket selectable even if it is beyond the nearest eight.
+  const options = listDiscoverableJewelSockets(build, tree, locale, {
+    includeUnallocated: true, maxUnallocated: preferredSocketId ? undefined : 8,
+  });
+  let unallocated = 0;
+  return options.filter(s => {
+    if (s.pointsToAllocate === null || s.depth !== 0 || tree.nodes[s.nodeId]?.kind !== 'jewel') return false;
+    return s.allocated || s.occupied || ++unallocated <= 8 || s.nodeId === preferredSocketId;
+  }).map(s => ({
+    nodeId: s.nodeId,
+    label: locale === 'zh-TW' ? toTraditionalZh(s.optionLabel) : s.optionLabel,
+    allocated: s.allocated,
+    occupiedItemName: s.item?.name,
+    isClusterHost: Boolean(s.item && /cluster jewel/i.test(s.item.baseName)),
+  }));
+}
+
 export function listAllocatedJewelSockets(
   build: Build,
   locale: Locale = 'en',
   explicitTree?: PassiveTreeData,
 ): JewelSocketSlotInfo[] {
-  const tree = explicitTree ?? getTreeForGame(build.game, build.tree.treeVersion);
-  const allocatedSet = new Set(build.tree.allocatedNodeIds);
-  const socketed = build.tree.socketedJewels ?? {};
-  const list: JewelSocketSlotInfo[] = [];
-
-  for (const node of Object.values(tree.nodes)) {
-    if (node.kind !== 'jewel') continue;
-    if (!allocatedSet.has(node.id)) continue;
-    const itemId = socketed[node.id];
-    const item = itemId ? build.items[itemId] : undefined;
-    const isClusterHost = Boolean(item && /cluster jewel/i.test(item.baseName));
-    const nodeTitle = localizeText(node.name, locale);
-    const occupiedLabel = item
-      ? resolveLocalizedItemDisplay(item, locale, build.game).listTitle
-      : undefined;
-    list.push({
-      nodeId: node.id,
-      label: occupiedLabel
-        ? `${nodeTitle} #${node.id} (${occupiedLabel})`
-        : `${nodeTitle} #${node.id}`,
-      allocated: true,
-      occupiedItemName: occupiedLabel,
-      isClusterHost,
-    });
-  }
-
-  // Sort empty sockets first, then non-cluster occupied sockets, then cluster hosts
-  return list.sort(
-    (a, b) =>
-      Number(Boolean(a.occupiedItemName)) - Number(Boolean(b.occupiedItemName)) ||
-      Number(a.isClusterHost) - Number(b.isClusterHost) ||
-      a.nodeId - b.nodeId,
-  );
+  return listEndgameBuilderCandidateSockets(build, locale, explicitTree).filter(s => s.allocated);
 }
 
-function syncTreeSpec(build: Build, nextTree: Build['tree']): Build {
-  return {
-    ...build,
-    tree: nextTree,
-    ...(build.treeSpecs?.length
-      ? {
-          treeSpecs: build.treeSpecs.map((spec, idx) =>
-            idx === (build.activeTreeSpecIndex ?? 0) ? nextTree : spec,
-          ),
-        }
-      : {}),
-  };
+function prepareEndgameItem(build: Build, item: Item, socketId?: number | null): Item {
+  const kind = endgameJewelKind(item);
+  const current = socketId ? endgameJewelKind(itemAtSocket(build, socketId)) : null;
+  // Only replace another roll of the same jewel family. Keep unrelated displaced items in the stash.
+  if (socketId && current && kind && (current === kind || (current !== 'watchers' && kind !== 'watchers'))) {
+    const prefix = kind === 'watchers' ? 'watchers-eye' : `forbidden-${kind}`;
+    return { ...item, id: resolveReusableSocketJewelId(build, socketId, prefix) };
+  }
+  return build.items[item.id] ? { ...item, id: `jewel-${crypto.randomUUID()}` } : item;
 }
 
 export function applyWatchersEyeToBuild(
@@ -1215,29 +1280,18 @@ export function applyWatchersEyeToBuild(
   item: Item,
   socketNodeId?: number | null,
 ): { build: Build; socketed: boolean } {
-  const nextItems = { ...build.items, [item.id]: item };
   if (socketNodeId && socketNodeId > 0) {
-    const nextTree: Build['tree'] = {
-      ...build.tree,
-      allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, socketNodeId])],
-      socketedJewels: {
-        ...build.tree.socketedJewels,
-        [socketNodeId]: item.id,
-      },
-    };
-    return {
-      build: syncTreeSpec({ ...build, items: nextItems }, nextTree),
-      socketed: true,
-    };
+    const tree = getTreeForGame(build.game, build.tree.treeVersion);
+    if (tree.nodes[socketNodeId]?.kind !== 'jewel') return { build, socketed: false };
+    const next = allocateAndSocketJewelInBuild(build, socketNodeId, prepareEndgameItem(build, item, socketNodeId), tree);
+    return next === build ? { build, socketed: false } : { build: normalizeActiveBuildSets(next), socketed: true };
   }
-  return {
-    build: { ...build, items: nextItems },
-    socketed: false,
-  };
+  const stash = prepareEndgameItem(build, item);
+  return { build: { ...build, items: { ...build.items, [stash.id]: stash } }, socketed: false };
 }
 
 /**
- * Picks up to two distinct allocated jewel sockets for a Forbidden Flesh + Flame pair,
+ * Picks up to two distinct reachable jewel sockets for a Forbidden Flesh + Flame pair,
  * preferring empty sockets first and avoiding overwriting Cluster Jewel hosts unless explicitly requested.
  */
 export function chooseForbiddenPairSockets(
@@ -1257,30 +1311,20 @@ export function chooseForbiddenPairSockets(
     /Forbidden Flesh|禁断之肉|禁斷之肉/i.test(s.occupiedItemName ?? ''),
   );
 
-  const s1 =
-    (requested1 && sockets.find((s) => s.nodeId === requested1)?.nodeId) ??
-    existingFlame?.nodeId ??
-    empty[0]?.nodeId ??
-    pool[0]!.nodeId;
-  const s2 =
-    (requested2 &&
-      requested2 !== s1 &&
-      sockets.find((s) => s.nodeId === requested2)?.nodeId) ??
-    (existingFlesh && existingFlesh.nodeId !== s1 ? existingFlesh.nodeId : undefined) ??
-    empty.find((s) => s.nodeId !== s1)?.nodeId ??
-    pool.find((s) => s.nodeId !== s1)?.nodeId ??
-    sockets.find((s) => s.nodeId !== s1)?.nodeId;
+  const requestedFlame = sockets.find(s => s.nodeId === requested1)?.nodeId;
+  const requestedFlesh = sockets.find(s => s.nodeId === requested2)?.nodeId;
+  const s1 = requestedFlame ?? existingFlame?.nodeId ??
+    empty.find(s => s.nodeId !== requestedFlesh)?.nodeId ?? pool[0]!.nodeId;
+  const s2 = (requestedFlesh !== s1 ? requestedFlesh : undefined) ??
+    (existingFlesh?.nodeId !== s1 ? existingFlesh?.nodeId : undefined) ??
+    empty.find(s => s.nodeId !== s1)?.nodeId ??
+    pool.find(s => s.nodeId !== s1)?.nodeId;
 
   if (!s1 || !s2 || s1 === s2) return null;
   return [s1, s2];
 }
 
-/**
- * Equips a `Forbidden Flame` + `Forbidden Flesh` pair into two allocated jewel sockets
- * when available, or adds both items to `build.items` when `mode === 'stash'` or `< 2` sockets exist.
- * For live Worker preview when `< 2` allocated sockets exist on the build, pass `previewFallback = true`
- * to temporarily use two unallocated tree jewel sockets so the preview reflects allocating the notable.
- */
+/** Apply both paths atomically. Stash both jewels when no pair of sockets is reachable. */
 export function applyForbiddenPairToBuild(
   build: Build,
   pair: { flame: Item; flesh: Item },
@@ -1292,57 +1336,74 @@ export function applyForbiddenPairToBuild(
     tree?: PassiveTreeData;
   },
 ): { build: Build; socketed: boolean; usedSockets: [number, number] | null } {
-  const nextItems = {
-    ...build.items,
-    [pair.flame.id]: pair.flame,
-    [pair.flesh.id]: pair.flesh,
-  };
-
-  if (options?.itemsOnly) {
-    return {
-      build: { ...build, items: nextItems },
-      socketed: false,
-      usedSockets: null,
-    };
-  }
-
-  const allocatedSockets = listAllocatedJewelSockets(build, 'en', options?.tree);
-  let chosen = chooseForbiddenPairSockets(allocatedSockets, options?.socket1, options?.socket2);
-
-  if (!chosen && options?.previewFallbackSockets) {
-    const tree = options.tree ?? getTreeForGame(build.game, build.tree.treeVersion);
-    const allTreeSockets = Object.values(tree.nodes)
-      .filter((n) => n.kind === 'jewel')
-      .map((n) => n.id);
-    if (allTreeSockets.length >= 2) {
-      const first = allocatedSockets[0]?.nodeId ?? allTreeSockets[0]!;
-      const second = allTreeSockets.find((id) => id !== first)!;
-      chosen = [first, second];
+  if (!options?.itemsOnly) {
+    const tree = options?.tree ?? getTreeForGame(build.game, build.tree.treeVersion);
+    const { socket1, socket2 } = options ?? {};
+    // Both selectors supply explicit targets. Avoid rediscovering every path on each live preview.
+    const chosen: [number, number] | null = socket1 && socket2 && socket1 !== socket2
+      ? [socket1, socket2]
+      : chooseForbiddenPairSockets(
+          listEndgameBuilderCandidateSockets(build, 'en', tree, socket1 ?? socket2 ?? undefined),
+          socket1, socket2,
+        );
+    if (chosen) {
+      const [first, second] = chosen;
+      if (tree.nodes[first]?.kind !== 'jewel' || tree.nodes[second]?.kind !== 'jewel') {
+        return { build, socketed: false, usedSockets: null };
+      }
+      const flame = prepareEndgameItem(build, pair.flame, first);
+      const flesh = prepareEndgameItem(build, pair.flesh, second);
+      const partial = allocateAndSocketJewelInBuild(build, first, flame, tree);
+      const next = allocateAndSocketJewelInBuild(partial, second, flesh, tree);
+      if (partial === build || next === partial) return { build, socketed: false, usedSockets: null };
+      return { build: normalizeActiveBuildSets(next), socketed: true, usedSockets: chosen };
     }
   }
 
-  if (!chosen) {
-    return {
-      build: { ...build, items: nextItems },
-      socketed: false,
-      usedSockets: null,
-    };
-  }
-
-  const [s1, s2] = chosen;
-  const nextTree: Build['tree'] = {
-    ...build.tree,
-    allocatedNodeIds: [...new Set([...build.tree.allocatedNodeIds, s1, s2])],
-    socketedJewels: {
-      ...build.tree.socketedJewels,
-      [s1]: pair.flame.id,
-      [s2]: pair.flesh.id,
-    },
-  };
-
+  const flame = prepareEndgameItem(build, pair.flame);
+  const flesh = prepareEndgameItem(build, pair.flesh);
   return {
-    build: syncTreeSpec({ ...build, items: nextItems }, nextTree),
-    socketed: true,
-    usedSockets: [s1, s2],
+    build: { ...build, items: { ...build.items, [flame.id]: flame, [flesh.id]: flesh } },
+    socketed: false,
+    usedSockets: null,
+  };
+}
+
+export function resolveEndgameBuilderState(
+  build: Build,
+  sockets: readonly JewelSocketSlotInfo[],
+  forbiddenOptions: readonly ForbiddenNotableOption[],
+  activeAuras: readonly WatchersEyeAuraId[],
+  preferredSocketId?: number,
+  initialTab?: 'watchers' | 'forbidden',
+) {
+  const target = sockets.find(s => s.nodeId === preferredSocketId);
+  const existingEye = sockets.find(s => endgameJewelKind(itemAtSocket(build, s.nodeId)) === 'watchers');
+  const weSocketId = target?.nodeId ?? existingEye?.nodeId ??
+    sockets.find(s => !s.occupiedItemName)?.nodeId ?? sockets[0]?.nodeId ?? 0;
+  const equipped = itemAtSocket(build, weSocketId);
+  const eye = detectEquippedWatchersEyeState(equipped);
+  const draft = getPoe1EndgameSessionDraft(target?.nodeId ?? preferredSocketId);
+  const matching = filterWatchersEyeMods({ matchActiveOnly: activeAuras.length > 0, activeAuras });
+  const seedPool = matching.length >= 2 ? matching : WATCHERS_EYE_MOD_CATALOG;
+  const selectedModIds = eye?.modIds ?? draft?.selectedModIds ?? seedPool.slice(0, 2).map(m => m.id);
+  const matchActiveOnly = activeAuras.length > 0 && selectedModIds.every(id => matching.some(m => m.id === id));
+
+  const kind = target && endgameJewelKind(equipped);
+  const isForbidden = kind === 'flame' || kind === 'flesh';
+  const pair = !target || isForbidden
+    ? detectEquippedForbiddenPairState(build, sockets, forbiddenOptions.map(({ nodeId, name }) =>
+        ({ nodeId, nameEn: name.en, nameZh: name.zh, nameZhTw: name.zhTw })), target?.nodeId)
+    : null;
+  const equippedTab = isForbidden ? 'forbidden' : kind === 'watchers' ? 'watchers' : undefined;
+  const activeTab = initialTab ?? equippedTab ?? draft?.activeTab ?? 'watchers';
+  const fallback = chooseForbiddenPairSockets(sockets, kind === 'flesh' ? undefined : target?.nodeId,
+    kind === 'flesh' ? target?.nodeId : undefined);
+  const selectedNotableId = pair?.notableNodeId ??
+    forbiddenOptions.find(opt => opt.nodeId === draft?.selectedNotableId)?.nodeId ?? forbiddenOptions[0]?.nodeId ?? null;
+  return {
+    activeTab, isForbidden, weSocketId, selectedModIds, matchActiveOnly, selectedNotableId,
+    ffSocket1: pair?.socket1 ?? fallback?.[0] ?? 0,
+    ffSocket2: pair?.socket2 ?? fallback?.[1] ?? 0,
   };
 }

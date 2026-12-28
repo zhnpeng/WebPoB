@@ -10,7 +10,13 @@ import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { getDefaultTradeStatus } from '../../utils/itemDisplayName';
 import { filterTimelessTargetMods, getTimelessModSubtitle } from '../../utils/poe1/timelessModSearch';
-import { equipTimelessFinderItem, detectEquippedTimelessJewel, evaluateTimelessSearchGuard, hasSmallPassiveTimelessChanges, isTimelessSmallNodeMod } from '../../utils/poe1/timelessFinderGuards';
+import { computeJewelSocketAllocationPath } from '../../utils/itemBuildTransition';
+import { findJewelSocketNearestLandmark, formatJewelSocketLandmarkLabel } from '../../utils/jewelSocketDiscovery';
+import { savePoe1TimelessSessionDraft } from '../../utils/jewelWorkshopSession';
+import {
+  canApplyExactTimelessSeed, detectEquippedTimelessJewel, equipTimelessFinderItem,
+  evaluateTimelessSearchGuard, hasSmallPassiveTimelessChanges, isTimelessSmallNodeMod, resolveTimelessFinderState,
+} from '../../utils/poe1/timelessFinderGuards';
 import {
   computeThreadOfHopeOverlapNotables,
   detectEquippedThreadOfHope,
@@ -148,61 +154,59 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const allocatedSet = useMemo(() => new Set(build.tree.allocatedNodeIds), [build.tree.allocatedNodeIds]);
   const allSockets = useMemo(() => {
     if (!ready || !tree) return [];
-    return listTimelessJewelSockets(tree, allocatedSet, build.tree.socketedJewels, locale);
-  }, [ready, tree, allocatedSet, build.tree.socketedJewels, locale]);
+    return listTimelessJewelSockets(tree, allocatedSet, build.tree.socketedJewels, locale).flatMap(entry => {
+      const path = entry.allocated ? [] : computeJewelSocketAllocationPath(build, entry.nodeId, tree);
+      if (!path) return [];
+      const landmark = findJewelSocketNearestLandmark(tree, entry.nodeId, locale) ?? entry.nearbyKeystoneName;
+      const label = formatJewelSocketLandmarkLabel(`#${entry.nodeId}`, landmark, locale);
+      const cost = path.length ? ` · +${path.length} ${uiText(locale, '点', 'pts', '點')}` : '';
+      return [{ ...entry, label: `${label}${cost} (${entry.totalNotableCount} ${t(locale, 'timeless.notables')})` }];
+    });
+  }, [ready, tree, allocatedSet, build, locale]);
   const sockets = useMemo(() => {
     if (!tree) return [];
     return allSockets.filter(entry => resolveTimelessJewelLutFiles({ jewelKey, socketNodeId: entry.nodeId, tree,
         classId: build.classId, allocatedNodeIds: build.tree.allocatedNodeIds }).length > 0);
   }, [allSockets, tree, build.tree.allocatedNodeIds, build.classId, jewelKey]);
   const lastSyncedSocketRef = useRef<number | null>(null);
-  const initialSocketRef = useRef(false);
   useEffect(() => {
-    if (ready && tree && !initialSocketRef.current) {
-      initialSocketRef.current = true;
-      const equipped = detectEquippedTimelessJewel(build, allSockets, socketNodeId, jewels);
-      const equippedSupported =
-        equipped &&
-        resolveTimelessJewelLutFiles({
-          jewelKey: equipped.jewelKey,
-          socketNodeId: equipped.socketNodeId,
-          tree,
-          classId: build.classId,
-          allocatedNodeIds: build.tree.allocatedNodeIds,
-        }).length > 0;
-      if (equipped && equippedSupported) {
-        const selected = chooseTimelessFinderSocket(allSockets, equipped.socketNodeId)!;
-        setJewelKey(equipped.jewelKey);
-        setConqueror(equipped.conqueror);
-        setLegacyConqueror(equipped.legacyConqueror ?? '');
-        setSocket(equipped.socketNodeId);
-        lastSyncedSocketRef.current = equipped.socketNodeId;
-        setScope(selected.scope);
-        setFilterMode(selected.scope);
-        setInitialSynced(true);
-        return;
-      }
-    }
-    if (!sockets.length) {
-      if (ready && tree) setInitialSynced(true);
-      return;
-    }
-    const selected = chooseTimelessFinderSocket(sockets, socket)!;
-    const socketChanged =
-      lastSyncedSocketRef.current === null ||
-      selected.socketNodeId !== socket ||
-      selected.socketNodeId !== lastSyncedSocketRef.current;
-    if (selected.socketNodeId !== socket) {
-      setSocket(selected.socketNodeId);
-    }
-    if (socketChanged) {
-      lastSyncedSocketRef.current = selected.socketNodeId;
-      setScope(selected.scope);
-      setFilterMode(selected.scope);
-      setCustomSelectedNodeIds(null);
-    }
-    if (ready && tree) {
-      setInitialSynced(true);
+    if (!ready || !tree) return;
+    const firstSync = lastSyncedSocketRef.current === null;
+    const equipped = firstSync
+      ? detectEquippedTimelessJewel(build, allSockets, socketNodeId, jewels)
+      : null;
+    const selected = chooseTimelessFinderSocket(sockets, equipped?.socketNodeId ?? socket);
+    const targetId = equipped?.socketNodeId ?? selected?.socketNodeId;
+    setInitialSynced(true);
+    if (!targetId || lastSyncedSocketRef.current === targetId) return;
+
+    const detected = equipped ?? detectEquippedTimelessJewel(build, allSockets, targetId, jewels);
+    // Moving a pending search to an empty socket should keep the current inputs.
+    const state = firstSync || detected ? resolveTimelessFinderState(targetId, detected, jewels) : null;
+    const supported = state && resolveTimelessJewelLutFiles({
+      jewelKey: state.jewelKey, socketNodeId: targetId, tree,
+      classId: build.classId, allocatedNodeIds: build.tree.allocatedNodeIds,
+    }).length > 0;
+    const target = supported ? chooseTimelessFinderSocket(allSockets, targetId) : selected;
+    if (!target) return;
+    lastSyncedSocketRef.current = target.socketNodeId;
+    setSocket(target.socketNodeId);
+    setScope(target.scope);
+    setFilterMode(target.scope);
+    setCustomSelectedNodeIds(null);
+    if (!detected) setLegacyConqueror('');
+    if (state && supported) {
+      setJewelKey(state.jewelKey);
+      setConqueror(state.conqueror);
+      setLegacyConqueror(state.legacyConqueror ?? '');
+      setExactSeed(state.exactSeed);
+      setDevotionVariant1(state.devotionVariant1 ?? 1);
+      setDevotionVariant2(state.devotionVariant2 ?? 1);
+      setRequiredAscendancy(state.requiredAscendancy ?? '');
+      setDesired(state.desired);
+      setMinimum(state.minimum);
+      setFilter('');
+      setModDropdownOpen(false);
     }
   }, [sockets, socket, ready, tree, build, allSockets, socketNodeId, jewels]);
   const radiusNotables = useMemo(
@@ -282,9 +286,17 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     searchController.current = null;
     setBusy(false); setRows([]); setNotice(''); setError(false); setSearchGuidance(''); setMinimumOverrideNotice('');
   };
+  const effectiveConqueror = conqueror || selectedConqueror?.id || '';
+  function rememberDraft(seed: string, targets = desired) {
+    savePoe1TimelessSessionDraft(socket, {
+      jewelKey, conqueror: effectiveConqueror, exactSeed: seed, devotionVariant1, devotionVariant2,
+      requiredAscendancy, desired: targets, minimum,
+    });
+  }
   async function search(nextDesired = desired) {
     if (!jewel?.supportsSeedSearch || !sockets.some(entry => entry.nodeId === socket)) return;
     invalidate();
+    rememberDraft(exactSeed, nextDesired);
     const guard = evaluateTimelessSearchGuard({ desired: nextDesired, minimum, exactSeed, requiredAscendancy });
     if (!guard.allowed) {
       if (guard.reason === 'missing_desired_mods') {
@@ -333,6 +345,9 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const itemParams = (seed: number) => ({ jewelKey, seed, conqueror: selectedConqueror!.id,
     ...(jewelKey === 'militantFaith' ? { devotionVariant1, devotionVariant2 } : {}) });
   async function equip(seed: number) {
+    const ticket = ++generation.current;
+    searchController.current?.abort();
+    setBusy(false); setNotice(''); setError(false);
     try {
       const item = parseItemText(buildTimelessJewelItemText(itemParams(seed)), `timeless-${crypto.randomUUID()}`, 'poe1');
       if (!item) throw new Error('item');
@@ -340,9 +355,13 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       const files = resolveTimelessJewelLutFiles({ jewelKey, socketNodeId: socket, tree: getTreeForGame('poe1', build.tree.treeVersion),
         classId: build.classId, allocatedNodeIds: candidate.tree.allocatedNodeIds });
       if (!files.length || (await Promise.all(files.map(file => loadTimelessLutBuffer(file, '/data')))).some(buffer => !buffer)) throw new Error('LUT');
+      if (generation.current !== ticket) return;
       transformBuild(current => current === build ? candidate : equipTimelessFinderItem(current, socket, item));
+      rememberDraft(String(seed));
       setNotice(t(locale, 'timeless.equipped'));
-    } catch (error) { setError(error instanceof TimelessTimeoutError ? "timeout" : true); }
+    } catch (error) {
+      if (generation.current === ticket) setError(error instanceof TimelessTimeoutError ? "timeout" : true);
+    }
   }
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); setNotice(uiText(locale, '已复制', 'Copied', '已複製')); }
@@ -760,7 +779,13 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
           {desired.length > 0 && <div data-testid="timeless-desired-list" className="min-w-0 space-y-2 break-words rounded border border-zinc-700 p-2">{desired.map((mod, index) => <div key={mod.modId} className="flex min-w-0 flex-wrap items-center gap-2 text-xs"><span className="min-w-0 flex-1 basis-40 break-words">{mods.find(entry => entry.id === mod.modId)?.displayName}</span>
             {(['weight', 'minCount'] as const).map(key => <label key={key} className="grid gap-1">{t(locale, key === 'weight' ? 'timeless.weight' : 'timeless.minCount')}<input className={`${inputClass} w-20`} type="number" min={key === 'minCount' ? 0 : undefined} value={mod[key]} onChange={event => { invalidate(); const parsed = Number(event.target.value); const safeVal = Number.isFinite(parsed) ? parsed : 0; setDesired(current => current.map((entry, i) => i === index ? { ...entry, [key]: key === 'minCount' ? Math.max(0, Math.floor(safeVal)) : safeVal } : entry)); }} /></label>)}
             <button type="button" className={buttonClass} aria-label={uiText(locale, '移除', 'Remove', '移除')} onClick={() => { invalidate(); setDesired(current => current.filter(entry => entry.modId !== mod.modId)); }}>×</button></div>)}</div>}
-          <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input data-testid="timeless-min-score-input" type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { invalidate(); const parsed = Number(event.target.value); setMinimum(Number.isFinite(parsed) ? parsed : 0); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input data-testid="timeless-exact-seed-input" type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { invalidate(); setExactSeed(event.target.value); }} /></label><button type="button" data-testid="timeless-search-btn" className={buttonClass} disabled={busy || !socket} onClick={() => void search()}>{t(locale, busy ? 'timeless.searching' : 'timeless.search')}</button>{busy && <button type="button" data-testid="timeless-cancel" className={buttonClass} onClick={invalidate}>{t(locale, 'timeless.cancel')}</button>}</div>
+          <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input data-testid="timeless-min-score-input" type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { invalidate(); const parsed = Number(event.target.value); setMinimum(Number.isFinite(parsed) ? parsed : 0); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input data-testid="timeless-exact-seed-input" type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { invalidate(); setExactSeed(event.target.value); }} /></label>
+            <button type="button" data-testid="timeless-apply-exact-seed" className={buttonClass}
+              disabled={!socket || !canApplyExactTimelessSeed(jewel, effectiveConqueror, exactSeed)}
+              onClick={() => void equip(Number(exactSeed))}>
+              {uiText(locale, '直接应用此编号', 'Apply Exact Seed', '直接套用此編號')}
+            </button>
+            <button type="button" data-testid="timeless-search-btn" className={buttonClass} disabled={busy || !socket} onClick={() => void search()}>{t(locale, busy ? 'timeless.searching' : 'timeless.search')}</button>{busy && <button type="button" data-testid="timeless-cancel" className={buttonClass} onClick={invalidate}>{t(locale, 'timeless.cancel')}</button>}</div>
           {searchGuidance && <p data-testid="timeless-search-guidance" role="status" className="min-w-0 break-words rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">{searchGuidance}</p>}
           {minimumOverrideNotice && <p data-testid="timeless-minimum-override-notice" role="status" className="min-w-0 break-words rounded border border-sky-500/40 bg-sky-500/10 p-2 text-xs text-sky-200">{minimumOverrideNotice}</p>}
           <div aria-live="polite" className="min-w-0 space-y-3"><div className="flex min-w-0 flex-wrap items-center gap-2"><h3 className="text-sm font-bold">{t(locale, 'timeless.results')} ({rows.length})</h3>{rows.length > 0 && <><button type="button" data-testid="timeless-batch-trade-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), true)}>{t(locale, 'timeless.openBatchTrade')}</button><button type="button" data-testid="timeless-batch-copy-btn" className={buttonClass} onClick={() => trade(rows.slice(0, 10).map(row => row.seed), false)}>{t(locale, 'timeless.copyBatchQuery')}</button></>}</div>{!busy && !rows.length && !searchGuidance && <p className="text-xs text-zinc-400">{t(locale, 'timeless.noResults')}</p>}{rows.map(row => <article key={row.seed} data-testid="timeless-seed-row" className="min-w-0 space-y-2 rounded border border-[#343b54] p-3">
