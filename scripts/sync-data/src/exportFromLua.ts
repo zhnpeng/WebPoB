@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { CompactUniqueEntry, CompactUniquesPayload } from '../../../packages/data/src/uniques.js';
 import { parseTranslationCsv } from './csvParser.js';
 import { runProtectedLuaExport, resolveLuaCacheDir } from './exportGuard.js';
-import { indexExportedLuaGems, resolveExportedLuaGemRecord, type ExportedLuaGemRecord } from './gemExportIdentity.js';
+import { indexExportedLuaGems, normalizeGemMetadata, resolveExportedLuaGemRecord, type ExportedLuaGemRecord } from './gemExportIdentity.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../../..');
@@ -49,6 +49,7 @@ interface GemPartEntry extends ExportedStatSet {
 interface ExportedGemData extends ExportedLuaGemRecord {
   en: string;
   sup: number;
+  snapshotIncomplete?: boolean;
   variantId?: string;
   baseTypeName?: string;
   gid?: string;
@@ -290,10 +291,6 @@ function canonicalPoe2GemId(lua: ExportedGemData): string {
   return 'poe2_' + variant.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
 }
 
-function normalizeGemMetadata(value: string): string {
-  return value.toLowerCase().replace(/^metadata\/items\/gems?\//, '');
-}
-
 function cleanLuaGemDescription(value: string | undefined): string | undefined {
   return value?.replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, '$1').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
@@ -410,7 +407,7 @@ function refreshLuaOwnedParts(
 }
 
 function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2'): GemEntry {
-  if (entry.legacyRemoved) return entry;
+  if (entry.legacyRemoved || lua.snapshotIncomplete) return entry;
   const enriched = { ...entry };
   if (lua.cd === undefined) delete enriched.cd;
   for (const key of ['ct', 'cd', 'dm', 'cc', 'asm', 'mrp', 'mrf', 'sr', 'bd', 'am', 'de', 'mc', 'sdata', 'qs', 'ls',
@@ -465,15 +462,33 @@ export function mergeExportedLuaGems(
 ): GemEntry[] {
   const luaGems = indexExportedLuaGems(luaGemsMap);
   const matched = new Set<ExportedGemData>();
+  const gidOwners = new Map<string, GemEntry | null>();
+  if (game === 'poe2') {
+    for (const entry of existingGems) {
+      if (typeof entry.gid !== 'string') continue;
+      const key = `${entry.cat}:${normalizeGemMetadata(entry.gid)}`;
+      gidOwners.set(key, gidOwners.has(key) ? null : entry);
+    }
+  }
   const merged = existingGems.map(entry => {
-    const byIdentity = resolveExportedLuaGemRecord({ ...entry, en: undefined }, luaGems);
     const supportName = entry.cat === 'support' ? entry.en.replace(/\s+support$/i, '') : undefined;
-    const lua = byIdentity ?? resolveExportedLuaGemRecord({ en: entry.en }, luaGems) ??
-      resolveExportedLuaGemRecord({ en: supportName }, luaGems);
+    const lua = resolveExportedLuaGemRecord(entry, luaGems) ?? resolveExportedLuaGemRecord({ en: supportName }, luaGems);
     if (!lua || Boolean(lua.sup) !== (entry.cat === 'support')) return entry;
     const luaMetadata = lua.gid ?? lua.gemId;
-    if (!byIdentity && game === 'poe2' && typeof entry.gid === 'string' && luaMetadata &&
-        normalizeGemMetadata(entry.gid) !== normalizeGemMetadata(luaMetadata)) return entry;
+    if (!lua.snapshotIncomplete && game === 'poe2' && typeof entry.gid === 'string' && luaMetadata &&
+        normalizeGemMetadata(entry.gid) !== normalizeGemMetadata(luaMetadata)) {
+      const key = `${entry.cat}:${normalizeGemMetadata(luaMetadata)}`;
+      const owner = gidOwners.get(key);
+      const sameEffect = [entry.geid, entry.grantedEffectId].some(effect => {
+        if (typeof effect !== 'string' || !effect.trim()) return false;
+        const id = effect.trim().toLowerCase();
+        return luaGems.byIdentity.get(id) === lua && [lua.geid, lua.grantedEffectId]
+          .some(luaEffect => luaEffect?.trim().toLowerCase() === id);
+      });
+      if (!sameEffect || entry.en.trim().toLowerCase() !== lua.en.trim().toLowerCase() ||
+          (owner !== undefined && owner !== entry)) return entry;
+      if (!entry.legacyRemoved) gidOwners.set(key, entry);
+    }
     matched.add(lua);
     return mergeLuaGem(entry, lua, game);
   });
@@ -485,14 +500,17 @@ export function mergeExportedLuaGems(
       [entry.gid, entry.geid, ...(Array.isArray(entry.altIds) ? entry.altIds : [])]
         .filter((value): value is string => typeof value === 'string').map(normalizeGemMetadata),
     ));
+    const occupiedGids = new Set([...existingGems, ...merged].flatMap(entry =>
+      typeof entry.gid === 'string' ? [normalizeGemMetadata(entry.gid)] : [],
+    ));
     for (const lua of Object.values(luaGemsMap).sort((a, b) => (a.gemId ?? '').localeCompare(b.gemId ?? ''))) {
-      if (matched.has(lua) || lua.sup || !lua.gemId || !POE2_ACTIVE_GEM_PATH.test(lua.gemId) ||
+      if (matched.has(lua) || lua.snapshotIncomplete || lua.sup || !lua.gemId || !POE2_ACTIVE_GEM_PATH.test(lua.gemId) ||
           NON_PLAYABLE_GEM_NAME.test(lua.en) || /\{0\}|Royale|Playtest|DNT|SkillGemTest/i.test(lua.gemId)) continue;
       const id = canonicalPoe2GemId(lua);
       const gid = lua.gid ?? lua.gemId;
       const luaIdentities = [lua.gemId, gid, lua.grantedEffectId]
         .filter((value): value is string => Boolean(value)).map(normalizeGemMetadata);
-      if (ids.has(id) || luaIdentities.some(key => identities.has(key))) continue;
+      if (ids.has(id) || occupiedGids.has(normalizeGemMetadata(gid)) || luaIdentities.some(key => identities.has(key))) continue;
       const altIds = [...new Set([
         lua.gemId, gid, gid.split('/').at(-1), lua.variantId, lua.grantedEffectId,
         lua.baseTypeName !== lua.en ? lua.baseTypeName : undefined, ...(lua.altIds ?? []),
@@ -508,6 +526,7 @@ export function mergeExportedLuaGems(
       if (lua.grantedEffectId) entry.geid = lua.grantedEffectId;
       merged.push(entry);
       ids.add(id);
+      occupiedGids.add(normalizeGemMetadata(gid));
       for (const key of luaIdentities) identities.add(key);
     }
   }

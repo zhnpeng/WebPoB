@@ -21,6 +21,27 @@ const normal = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemLight
 const breach = { en: 'Lightning Bolt', gemId: 'Metadata/Items/Gems/SkillGemUniqueBreachLightningBolt', grantedEffectId: 'UniqueBreachLightningBoltPlayer', ct: 0.85, cd: 0.5 };
 const spark = { en: 'Spark', gemId: 'SkillGemSpark', grantedEffectId: 'SparkPlayer' };
 const gems = { LightningBoltPlayer: normal, UniqueBreachLightningBoltPlayer: breach, SparkPlayer: spark };
+const artilleryIdentity = {
+  en: 'Artillery Ballista', sup: 0, grantedEffectId: 'ArtilleryBallistaPlayer',
+  gemId: 'Metadata/Items/Gems/SkillGemArtilleryBallista', gid: 'Metadata/Items/Gems/SkillGemRipwireBallista',
+  variantId: 'ArtilleryBallista', baseTypeName: 'Artillery Ballista',
+};
+const siegeIdentity = {
+  en: 'Siege Ballista', sup: 0, grantedEffectId: 'SiegeBallistaPlayer',
+  gemId: 'Metadata/Items/Gems/SkillGemSiegeBallista', gid: 'Metadata/Items/Gems/SkillGemArtilleryBallista',
+  variantId: 'SiegeBallista', baseTypeName: 'Siege Ballista',
+};
+
+async function readShippedBallistas() {
+  const { gems } = JSON.parse(await fs.readFile(path.join(ROOT, 'apps/web/public/data/poe2-gems.json'), 'utf8')) as {
+    gems: Parameters<typeof mergeExportedLuaGems>[0];
+  };
+  return ['poe2_artilleryballista', 'poe2_siegeballista'].map(id => {
+    const gem = gems.find(entry => entry.id === id);
+    if (!gem) throw new Error(`Missing shipped gem ${id}`);
+    return gem;
+  });
+}
 
 describe('Lua export skill identity', () => {
   it('indexes both same-name skills by identity and excludes ambiguous name fallback', () => {
@@ -63,6 +84,77 @@ describe('Lua export skill identity', () => {
     };
     expect(indexExportedLuaGems(shared).byIdentity.has('shared')).toBe(false);
     expect(resolveExportedLuaGemRecord({ altIds: ['shared'], en: 'Lightning Bolt' }, shared)).toBeUndefined();
+  });
+
+  it('prioritizes current metadata over secondary aliases and omits stale Lua table keys', () => {
+    const artillery = { ...artilleryIdentity, altIds: ['SkillGemSiegeBallista'] };
+    const raw = { [artillery.gemId]: artillery, SiegeBallistaPlayer: siegeIdentity };
+    const index = indexExportedLuaGems(raw);
+    expect(index.byIdentity.get('skillgemartilleryballista')).toBe(siegeIdentity);
+    expect(index.byIdentity.has('skillgemsiegeballista')).toBe(false);
+    expect(resolveExportedLuaGemRecord({ gid: artillery.gid, altIds: [siegeIdentity.grantedEffectId] }, index)).toBe(artillery);
+    expect(resolveExportedLuaGemRecord({ gid: siegeIdentity.gid, altIds: [artillery.grantedEffectId] }, index)).toBe(siegeIdentity);
+    expect(resolveExportedLuaGemRecord({ gid: siegeIdentity.gid }, { [artillery.gemId]: artillery })).toBeUndefined();
+  });
+
+  it.each([
+    ['ArtilleryBallistaPlayer', false],
+    ['SiegeBallistaPlayer', false],
+    ['ArtilleryBallistaPlayer', true],
+    ['SiegeBallistaPlayer', true],
+  ] as const)('preserves the shipped %s on partial export (identity stub: %s) and recovers on retry', async (failed, withStub) => {
+    const shipped = await readShippedBallistas();
+    const healthy = {
+      ArtilleryBallistaPlayer: { ...artilleryIdentity, am: 53 },
+      SiegeBallistaPlayer: { ...siegeIdentity, am: 88 },
+    };
+    const degraded: Parameters<typeof mergeExportedLuaGems>[1] = failed === 'ArtilleryBallistaPlayer'
+      ? { SiegeBallistaPlayer: healthy.SiegeBallistaPlayer }
+      : { ArtilleryBallistaPlayer: healthy.ArtilleryBallistaPlayer };
+    if (withStub) {
+      const identity = failed === 'ArtilleryBallistaPlayer' ? artilleryIdentity : siegeIdentity;
+      const stub = { [failed]: { ...identity, snapshotIncomplete: true } };
+      Object.assign(degraded, stub);
+      expect(mergeExportedLuaGems([], stub, 'poe2')).toEqual([]);
+    }
+    const merged = mergeExportedLuaGems(shipped, degraded, 'poe2');
+    const failedIndex = failed === 'ArtilleryBallistaPlayer' ? 0 : 1;
+    expect(merged).toHaveLength(2);
+    expect(merged[failedIndex]).toBe(shipped[failedIndex]);
+    expect(merged[1 - failedIndex]?.am).toBe(failedIndex === 0 ? 88 : 53);
+
+    const recovered = mergeExportedLuaGems(merged, healthy, 'poe2');
+    expect(recovered).toMatchObject([
+      { id: shipped[0]?.id, gid: artilleryIdentity.gid, am: 53 },
+      { id: shipped[1]?.id, gid: siegeIdentity.gid, am: 88 },
+    ]);
+    expect(mergeExportedLuaGems(recovered, healthy, 'poe2')).toEqual(recovered);
+  });
+
+  it('allows metadata changes only for the same effect and name with an unowned destination', () => {
+    const lua = { ...artilleryIdentity, am: 53 };
+    const raw = { ArtilleryBallistaPlayer: lua };
+    const entry = {
+      id: 'poe2_artilleryballista', en: ' ARTILLERY BALLISTA ', cat: 'active' as const,
+      color: 'red' as const, tags: [], gid: lua.gemId, am: 52,
+    };
+    for (const effectField of ['geid', 'grantedEffectId']) {
+      const exact = { ...entry, [effectField]: lua.grantedEffectId.toLowerCase() };
+      expect(mergeExportedLuaGems([exact], raw, 'poe2')).toEqual([{ ...exact, gid: lua.gid, am: 53 }]);
+
+      const otherName = { ...exact, en: 'Other Skill' };
+      expect(mergeExportedLuaGems([otherName], raw, 'poe2')).toEqual([otherName]);
+
+      const owner = { ...entry, id: 'poe2_other', gid: lua.gid.replace('/Gems/', '/Gem/'), en: 'Other Skill' };
+      const merged = mergeExportedLuaGems([exact, owner], raw, 'poe2');
+      expect(merged).toHaveLength(2);
+      expect(merged[0]).toBe(exact);
+    }
+    const alias = { ...entry, altIds: [lua.grantedEffectId] };
+    expect(mergeExportedLuaGems([alias], raw, 'poe2')).toEqual([alias]);
+
+    const support = { ...entry, id: 'poe2_other', cat: 'support' as const, gid: lua.gid.replace('/Gems/', '/Gem/') };
+    expect(mergeExportedLuaGems([support], raw, 'poe2')).toEqual([support]);
   });
 
   it('preserves removed and internal gems while appending distinct playable active identities', () => {
@@ -461,6 +553,63 @@ async function archivePoe2(dir: string, commit: string) {
 
 // Bare CI may omit the optional upstream/tool cache; a partial cache must fail.
 describe.skipIf(!existsSync(CACHE))('real LuaJIT deterministic skill identity', () => {
+  it('exports a Siege Ballista identity stub when its primary level 20 snapshot fails and recovers on retry', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-ballista-snapshot-'));
+    try {
+      await archivePoe2(dir, POE2_UNIQUES_1_0);
+      const upstreamSrc = path.join(dir, 'src');
+      const headlessPath = path.join(upstreamSrc, 'HeadlessWrapper.lua');
+      const originalHeadless = await fs.readFile(headlessPath, 'utf8');
+      const targetPaths = luaExportTargets('poe2', path.join(dir, 'cache'), path.join(dir, 'public'));
+      const options = {
+        game: 'poe2' as const, luajitBin: path.join(CACHE, 'luajit-src/src/luajit'),
+        luaScript: path.join(ROOT, 'scripts/sync-data/lua/export_pob_data.lua'),
+        upstreamSrc, clibsDir: path.join(CACHE, 'clibs'), targetPaths,
+        validation: { requireExactGemKeyCount: true },
+      };
+      await fs.writeFile(headlessPath, originalHeadless + `
+local originalBuild = calcLib.buildSkillInstanceStats
+calcLib.buildSkillInstanceStats = function(config, effect, statSet, ...)
+  if config.level == 20 and effect.name == "Siege Ballista" then
+    error("simulated primary snapshot failure")
+  end
+  return originalBuild(config, effect, statSet, ...)
+end
+`);
+      const degradedResult = await runProtectedLuaExport(options);
+      const { gems: degradedGems } = JSON.parse(await fs.readFile(targetPaths.gems, 'utf8'));
+      expect(degradedGems.ArtilleryBallistaPlayer).toMatchObject(artilleryIdentity);
+      expect(degradedGems.SiegeBallistaPlayer).toEqual({ ...siegeIdentity, snapshotIncomplete: true });
+      const shipped = await readShippedBallistas();
+      const degraded = mergeExportedLuaGems(shipped, {
+        ArtilleryBallistaPlayer: degradedGems.ArtilleryBallistaPlayer,
+        SiegeBallistaPlayer: degradedGems.SiegeBallistaPlayer,
+      }, 'poe2');
+      expect(degraded).toHaveLength(2);
+      expect(degraded[0]).toMatchObject({ gid: artilleryIdentity.gid, mc: degradedGems.ArtilleryBallistaPlayer.mc });
+      expect(degraded[1]).toBe(shipped[1]);
+
+      await fs.writeFile(headlessPath, originalHeadless);
+      const healthyResult = await runProtectedLuaExport(options);
+      const { gems: healthyGems } = JSON.parse(await fs.readFile(targetPaths.gems, 'utf8'));
+      expect(healthyResult.counts.gems).toBe(degradedResult.counts.gems);
+      const { ArtilleryBallistaPlayer, SiegeBallistaPlayer } = healthyGems;
+      expect(ArtilleryBallistaPlayer).toMatchObject({ ...artilleryIdentity, mc: expect.any(Number) });
+      expect(SiegeBallistaPlayer).toMatchObject({ ...siegeIdentity, mc: expect.any(Number) });
+      expect(SiegeBallistaPlayer).not.toHaveProperty('snapshotIncomplete');
+      const healthy = { ArtilleryBallistaPlayer, SiegeBallistaPlayer };
+      const recovered = mergeExportedLuaGems(degraded, healthy, 'poe2');
+      expect(recovered).toEqual(mergeExportedLuaGems(shipped, healthy, 'poe2'));
+      expect(recovered).toMatchObject([
+        { gid: artilleryIdentity.gid, am: shipped[0]?.am, mc: ArtilleryBallistaPlayer.mc },
+        { gid: siegeIdentity.gid, am: shipped[1]?.am, mc: SiegeBallistaPlayer.mc,
+          additionalGrantedEffectIds: ['SiegeBallistaProjectilePlayer'] },
+      ]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it('reproduces the shipped 1.0 unique catalog after a fresh Lua export', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'webpob-unique-identity-'));
     try {

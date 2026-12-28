@@ -872,13 +872,26 @@ for _, gemKey in ipairs(gemKeys) do
     if (not isPoe2) or ss then
       local targetLv = (ge.levels and ge.levels[20]) and 20 or (ge.levels and ge.levels[1] and 1) or 20
       local lv20, stats20, lvl20, ssLvl20 = extractLevelSnapshot(ge, ss, targetLv)
-      if lv20 then
-        local rec = {
-          gemId = gemKey,
-          grantedEffectId = g.grantedEffectId,
-          en = g.name,
-          sup = ge.support and 1 or 0,
-        }
+      local rec = {
+        gemId = gemKey,
+        grantedEffectId = g.grantedEffectId,
+        en = g.name,
+        sup = ge.support and 1 or 0,
+      }
+      if isPoe2 then
+        if g.uniqueTriggered then
+          rec.ut = 1
+          rec.geid = g.grantedEffectId
+        end
+        if not ge.support then
+          rec.gid = g.gameId
+          rec.variantId = g.variantId
+          rec.baseTypeName = g.baseTypeName
+        end
+      end
+      if not lv20 then
+        rec.snapshotIncomplete = true
+      else
         -- Preserve structured PoE2 metadata needed by the web contract.
         if ge.supportContext then rec.supportContext = ge.supportContext end
         local additional = {}
@@ -889,14 +902,7 @@ for _, gemKey in ipairs(gemKeys) do
         table.sort(additional)
         if #additional > 0 then rec.additionalGrantedEffectIds = additional end
         if isPoe2 then
-          if g.uniqueTriggered then
-            rec.ut = 1
-            rec.geid = g.grantedEffectId
-          end
           if not ge.support then
-            rec.gid = g.gameId
-            rec.variantId = g.variantId
-            rec.baseTypeName = g.baseTypeName
             rec.tags = {}
             for tag, enabled in pairs(g.tags or {}) do
               if enabled then table.insert(rec.tags, tag) end
@@ -1061,12 +1067,11 @@ for _, gemKey in ipairs(gemKeys) do
           end
         end
         if lsCount > 0 then rec.ls = ls end
-
-        -- Metadata identity is stable across display-name translations and
-        -- allows distinct skills with the same name to coexist.
-        local exportKey = g.grantedEffectId or gemKey
-        gemsOut[exportKey] = rec
       end
+      -- Keep failed identities indexed and prefer a complete snapshot when
+      -- multiple variants share an effect.
+      local exportKey = g.grantedEffectId or gemKey
+      if lv20 or not gemsOut[exportKey] then gemsOut[exportKey] = rec end
     end
   end
 end
