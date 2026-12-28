@@ -1302,8 +1302,12 @@ export function chooseForbiddenPairSockets(
   if (sockets.length < 2) return null;
   const nonCluster = sockets.filter((s) => !s.isClusterHost);
   const pool = nonCluster.length >= 2 ? nonCluster : sockets;
+  // Prefer already-allocated sockets (empty first, then occupied) before spending passive points on unallocated sockets.
+  const allocatedEmpty = pool.filter((s) => s.allocated && !s.occupiedItemName);
+  const allocatedPool = pool.filter((s) => s.allocated);
+  const unallocatedPool = pool.filter((s) => !s.allocated);
+  const prioritizedPool = [...allocatedEmpty, ...allocatedPool.filter((s) => Boolean(s.occupiedItemName)), ...unallocatedPool];
 
-  const empty = pool.filter((s) => !s.occupiedItemName);
   const existingFlame = pool.find((s) =>
     /Forbidden Flame|禁断之火|禁斷之火/i.test(s.occupiedItemName ?? ''),
   );
@@ -1314,10 +1318,10 @@ export function chooseForbiddenPairSockets(
   const requestedFlame = sockets.find(s => s.nodeId === requested1)?.nodeId;
   const requestedFlesh = sockets.find(s => s.nodeId === requested2)?.nodeId;
   const s1 = requestedFlame ?? existingFlame?.nodeId ??
-    empty.find(s => s.nodeId !== requestedFlesh)?.nodeId ?? pool[0]!.nodeId;
+    prioritizedPool.find(s => s.nodeId !== requestedFlesh)?.nodeId ?? pool[0]!.nodeId;
   const s2 = (requestedFlesh !== s1 ? requestedFlesh : undefined) ??
     (existingFlesh?.nodeId !== s1 ? existingFlesh?.nodeId : undefined) ??
-    empty.find(s => s.nodeId !== s1)?.nodeId ??
+    prioritizedPool.find(s => s.nodeId !== s1)?.nodeId ??
     pool.find(s => s.nodeId !== s1)?.nodeId;
 
   if (!s1 || !s2 || s1 === s2) return null;
@@ -1380,10 +1384,12 @@ export function resolveEndgameBuilderState(
   const target = sockets.find(s => s.nodeId === preferredSocketId);
   const existingEye = sockets.find(s => endgameJewelKind(itemAtSocket(build, s.nodeId)) === 'watchers');
   const weSocketId = target?.nodeId ?? existingEye?.nodeId ??
-    sockets.find(s => !s.occupiedItemName)?.nodeId ?? sockets[0]?.nodeId ?? 0;
+    sockets.find(s => s.allocated && !s.occupiedItemName)?.nodeId ??
+    sockets.find(s => s.allocated)?.nodeId ??
+    sockets[0]?.nodeId ?? 0;
   const equipped = itemAtSocket(build, weSocketId);
   const eye = detectEquippedWatchersEyeState(equipped);
-  const draft = getPoe1EndgameSessionDraft(target?.nodeId ?? preferredSocketId);
+  const draft = getPoe1EndgameSessionDraft(target?.nodeId ?? preferredSocketId, build.id);
   const matching = filterWatchersEyeMods({ matchActiveOnly: activeAuras.length > 0, activeAuras });
   const seedPool = matching.length >= 2 ? matching : WATCHERS_EYE_MOD_CATALOG;
   const selectedModIds = eye?.modIds ?? draft?.selectedModIds ?? seedPool.slice(0, 2).map(m => m.id);

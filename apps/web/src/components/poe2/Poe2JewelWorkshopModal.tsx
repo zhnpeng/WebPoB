@@ -63,7 +63,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   function openSocket(socket: number) {
     const current = build.items[build.tree.socketedJewels?.[socket] ?? ''];
     const equipped = parsePoe2WorkshopJewelItem(current, tree);
-    const hydrated = equipped ?? parsePoe2WorkshopJewelItem(getPoe2WorkshopSessionDraft(socket)?.item, tree);
+    const hydrated = equipped ?? parsePoe2WorkshopJewelItem(getPoe2WorkshopSessionDraft(socket, build.id)?.item, tree);
     const { seed, ...parameters } = { ...defaultWorkshopParameters(tree), ...hydrated };
     return {
       socket, source: equipped ? 'equipped' : hydrated ? 'draft' : null, edited: false,
@@ -140,8 +140,8 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     && (kind !== 'Time-Lost' || rolls.every(roll => roll.value !== '' && Number(roll.value) === clampTimeLostRoll(roll)))
     && (!timeless || (!!selected && seedValid && parseTimelessJewel(item, 'poe2') !== null));
   useEffect(() => {
-    if (editor.edited && valid) savePoe2WorkshopSessionDraft(socket, item);
-  }, [editor.edited, valid, socket, item]);
+    if (editor.edited && valid) savePoe2WorkshopSessionDraft(socket, item, build.id);
+  }, [editor.edited, valid, socket, item, build.id]);
   const conflictingHistoricSockets = useMemo(() => {
     if (!timeless && !poe2LimitedJewelKey(item)) return [] as Array<{ nodeId: number; item: Item }>;
     const entries: Array<{ nodeId: number; item: Item }> = [];
@@ -298,10 +298,10 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
           </p>}
         </>}
         {timeless && <>
-          <label>{text('征服者 / 替换基石', 'Conqueror / replacement keystone', '征服者 / 替換關鍵天賦')}<select className={control} value={leader} onChange={e => edit({ conqueror: e.target.value })}>
+          <label>{text('征服者 / 替换基石', 'Conqueror / replacement keystone', '征服者 / 替換關鍵天賦')}<select data-testid="poe2-workshop-conqueror" className={control} value={leader} onChange={e => edit({ conqueror: e.target.value })}>
             {leader && !selected && <option value={leader}>{text(leader === 'Zorath' ? '佐拉斯' : conquerorZh[leader]!, leader)}</option>}
             {choices.map(entry => <option key={entry.conqueror} value={entry.conqueror}>{text(`${conquerorZh[entry.conqueror]} — ${POE2_WORKSHOP_KEYSTONE_NAMES[entry.keystoneId]?.zh}`, `${entry.conqueror} — ${entry.name}`, `${toTraditionalZh(conquerorZh[entry.conqueror]!)} — ${entry.nameZhTw ?? POE2_WORKSHOP_KEYSTONE_NAMES[entry.keystoneId]?.zhTw}`)}</option>)}</select></label>
-          <label>{text('种子', 'Seed')}<input type="number" step={1} className={control} {...workshopSeedInput(seedText, seedText => edit({ seedText }), kind)} /></label>
+          <label>{text('种子', 'Seed')}<input type="number" data-testid="poe2-workshop-seed" step={1} className={control} {...workshopSeedInput(seedText, seedText => edit({ seedText }), kind)} /></label>
           {selected && <div data-testid="poe2-workshop-keystone-preview" className="rounded bg-purple-950/30 p-2 text-sm">{selected.stats.map(line => <p key={line}>{localizeStatLine(line, locale, 'poe2')}</p>)}
             <p>{text('范围内已分配基石替换数量', 'Allocated keystones replaced in radius', '範圍內已配置的關鍵天賦替換數量')}: {affected.filter(node => node.kind === 'keystone' && allocated.has(node.id)).length}</p>
             {affected.filter(node => node.kind === 'keystone').map(node => <p key={node.id}>{localizeText(node.name, locale)} → {text(POE2_WORKSHOP_KEYSTONE_NAMES[selected.keystoneId]!.zh, selected.name, selected.nameZhTw ?? POE2_WORKSHOP_KEYSTONE_NAMES[selected.keystoneId]!.zhTw)}</p>)}
@@ -393,9 +393,14 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         </div>
         <button type="button" data-testid="poe2-workshop-equip" disabled={!valid || !preview} onClick={() => {
           if (!valid || !preview) return;
-          const finalItem = { ...item, id: resolveReusableSocketJewelId(build, socket, 'poe2-workshop') };
+          const existingAtSocket = build.items[build.tree.socketedJewels?.[socket] ?? ''];
+          // Preserve unrelated non-workshop jewels in Build Stash; reuse ID only when re-editing a workshop jewel.
+          const finalId = existingAtSocket && parsePoe2WorkshopJewelItem(existingAtSocket, tree)
+            ? resolveReusableSocketJewelId(build, socket, 'poe2-workshop')
+            : `poe2-workshop-${crypto.randomUUID()}`;
+          const finalItem = { ...item, id: finalId };
           transformBuild(cur => allocateAndSocketJewelInBuild(cur, socket, finalItem, tree));
-          savePoe2WorkshopSessionDraft(socket, finalItem);
+          savePoe2WorkshopSessionDraft(socket, finalItem, build.id);
           onClose();
         }}
           className="w-full rounded border border-purple-400/50 bg-purple-500/20 p-3 font-semibold text-purple-100 disabled:opacity-40">

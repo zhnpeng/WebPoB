@@ -91,8 +91,8 @@ describe('Timeless finder search readiness', () => {
     build.items.lp = { ...item, id: 'lp', explicits: ['Commanded leadership over 10000 warriors under Kaom'] };
     build.items.ordinary = item;
     build.tree.socketedJewels = { 1: 'lp', 2: 'gv', 3: 'lp', 4: 'ordinary' };
-    expect(detectEquippedTimelessJewel(build, sockets)).toEqual({ socketNodeId: 2, jewelKey: 'gloriousVanity', conqueror: 'Doryani' });
-    expect(detectEquippedTimelessJewel(build, sockets, 3)).toEqual({ socketNodeId: 3, jewelKey: 'lethalPride', conqueror: 'Kaom' });
+    expect(detectEquippedTimelessJewel(build, sockets)).toEqual({ socketNodeId: 2, jewelKey: 'gloriousVanity', conqueror: 'Doryani', seed: 104 });
+    expect(detectEquippedTimelessJewel(build, sockets, 3)).toEqual({ socketNodeId: 3, jewelKey: 'lethalPride', conqueror: 'Kaom', seed: 10000 });
     expect(detectEquippedTimelessJewel(build, sockets, 1)?.socketNodeId).toBe(1);
     expect(detectEquippedTimelessJewel(build, sockets, 99)?.socketNodeId).toBe(2);
     expect(detectEquippedTimelessJewel(build, sockets, 4)).toBeNull();
@@ -119,7 +119,7 @@ describe('Timeless finder search readiness', () => {
       const parsed = parseItemText(buildTimelessJewelItemText({ jewelKey: jewel.id, seed: jewel.minSeed, conqueror }), 'seed', 'poe1')!;
       build.items.seed = parsed;
       build.tree.socketedJewels = { 1: 'seed' };
-      expect(detectEquippedTimelessJewel(build, [socket], undefined, jewels)).toEqual({ socketNodeId: 1, jewelKey: jewel.id, conqueror });
+      expect(detectEquippedTimelessJewel(build, [socket], undefined, jewels)).toEqual({ socketNodeId: 1, jewelKey: jewel.id, conqueror, seed: jewel.minSeed });
     }
   });
   it.each([
@@ -137,11 +137,13 @@ describe('Timeless finder search readiness', () => {
     build.items.legacy = { ...item, id: 'legacy', name, explicits: [line] };
     build.tree.socketedJewels = { 1: 'legacy' };
     expect(Boolean(parseTimelessJewel(build.items.legacy))).toBe(parsedByRuntime);
+    const expectedSeed = Number(line.match(/\b(\d{2,6})\b/)?.[1]);
     expect(detectEquippedTimelessJewel(build, [socket], undefined, jewels)).toEqual({
       socketNodeId: 1,
       jewelKey,
       conqueror: 'any',
       legacyConqueror,
+      seed: expectedSeed,
     });
   });
 });

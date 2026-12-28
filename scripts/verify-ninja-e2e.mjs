@@ -9450,6 +9450,236 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
   });
 }
 
+async function verifyIssue67And68JewelSocketsAndHydration(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const state = 'window.__WEBPOB_STATE__?.()';
+    const assert = (cond, msg) => {
+      if (!cond) throw new Error(msg);
+    };
+    const checkOverflow = async (label) => {
+      await inspectFunctionalTab(cdp, `Issue67_68 ${label} ${viewport.name}`, issues);
+      const ov = await cdp.evaluate(`({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })`);
+      assert(ov.sw <= ov.cw, `Horizontal overflow in ${label} (${viewport.name}): ${ov.sw} > ${ov.cw}`);
+    };
+    const setSelect = async (selector, value) => {
+      await cdp.evaluate(`(async () => {
+        const sel = document.querySelector(${JSON.stringify(selector)});
+        if (!sel) throw new Error('Missing select: ' + ${JSON.stringify(selector)});
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        setter.call(sel, ${JSON.stringify(String(value))});
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
+    };
+    const setNumberInput = async (selector, value) => {
+      await cdp.evaluate(`(async () => {
+        const inp = document.querySelector(${JSON.stringify(selector)});
+        if (!inp) throw new Error('Missing input: ' + ${JSON.stringify(selector)});
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(inp, ${JSON.stringify(String(value))});
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
+    };
+
+    // Part 1: PoE 2 Lv.1 0-allocated-socket build with 1 unequipped Rare Sapphire in Build Stash (zh-CN)
+    const poe2Xml = [
+      '<PathOfBuilding2>',
+      '  <Build level="1" targetVersion="1_0" className="Sorceress" ascendClassName="None"/>',
+      '  <Tree activeSpec="1"><Spec title="1.0" treeVersion="1_0" classId="2" ascendClassId="0" nodes=""/></Tree>',
+      '  <Items activeItemSet="1">',
+      '    <Item id="1">',
+      'Rarity: RARE',
+      'Stash Spark',
+      'Sapphire',
+      'Implicits: 0',
+      '10% increased Spell Damage',
+      '3% increased Cast Speed',
+      '    </Item>',
+      '    <ItemSet id="1"/>',
+      '  </Items>',
+      '  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>',
+      '</PathOfBuilding2>',
+    ].join('\n');
+    const poe2Code = deflateSync(Buffer.from(poe2Xml)).toString('base64url');
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe2Code}` });
+    await waitForBrowser(
+      cdp,
+      `Boolean(${state} && ${state}.build?.game === 'poe2' && !${state}.dataLoading && ${state}.calcReady)`,
+      'PoE 2 0-socket build ready',
+    );
+    await cdpClick(cdp, viewport, navButton('装备'), 'Open PoE 2 Items tab (0 sockets)');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="jump-to-jewels-btn"]') && document.querySelector('[data-testid="paperdoll-jewel-empty-cta"]') && document.querySelector('[data-testid="items-jewel-empty-onboarding"]') && document.querySelector('[data-testid^="stash-jewel-target-select-"]') && document.querySelector('[data-testid^="stash-socket-jewel-btn-"]:not([disabled])'))`,
+      'PoE 2 0-socket entrypoints, onboarding & stash target picker visible',
+    );
+    await checkOverflow('poe2 items 0-socket onboarding');
+
+    // Open PoE 2 Jewel Workshop directly from 0-socket onboarding -> allocate + socket Heroic Tragedy seed 250
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="items-empty-open-poe2-workshop"]')`, 'Open PoE 2 workshop from 0-socket setup');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-jewel-workshop-modal"]'))`, 'PoE 2 workshop modal open');
+    const targetSocket = await cdp.evaluate(`Number(document.querySelector('[data-testid="poe2-workshop-socket"]')?.value || 0)`);
+    assert(targetSocket > 0, `Expected non-zero reachable unallocated target socket, got ${targetSocket}`);
+    await setSelect('[data-testid="poe2-workshop-kind"]', 'Heroic Tragedy');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-workshop-seed"]'))`, 'Heroic Tragedy seed input ready');
+    await setNumberInput('[data-testid="poe2-workshop-seed"]', '250');
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="poe2-workshop-worker-preview"]')?.dataset.ready === 'true' && !document.querySelector('[data-testid="poe2-workshop-equip"]')?.disabled`,
+      'Heroic Tragedy +N pts preview ready',
+      60_000,
+    );
+    const allocBtnText = await cdp.evaluate(`document.querySelector('[data-testid="poe2-workshop-equip"]')?.textContent || ''`);
+    assert(allocBtnText.includes('(+'), `Expected +N pts equip CTA on unallocated socket, got: ${allocBtnText}`);
+    await checkOverflow('poe2 workshop unallocated preview');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-equip"]')`, 'Allocate path & socket Heroic Tragedy 250');
+    await waitForBrowser(
+      cdp,
+      `!document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && Boolean(${state}?.build?.socketedJewels?.[${targetSocket}]) && ${state}?.calcReady`,
+      'Heroic Tragedy 250 allocated & socketed',
+    );
+    const firstEquipState = await cdp.evaluate(`(() => {
+      const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build;
+      const itemId = b?.tree?.socketedJewels?.[${targetSocket}];
+      return {
+        allocated: b?.tree?.allocatedNodeIds?.includes(${targetSocket}),
+        allocatedCount: b?.tree?.allocatedNodeIds?.length || 0,
+        itemId,
+        itemCount: Object.keys(b?.items || {}).length,
+        explicits: b?.items?.[itemId]?.explicits || [],
+      };
+    })()`);
+    assert(firstEquipState.allocated && firstEquipState.allocatedCount > 1, `Expected shortest path allocated to ${targetSocket}`);
+    assert(firstEquipState.explicits.some((l) => l.includes('250')), `Expected seed 250 on equipped jewel, got ${JSON.stringify(firstEquipState.explicits)}`);
+
+    // Switch to Tree tab -> verify HUD jewel sockets pill -> open jump drawer -> reopen socket -> verify Issue #68 hydration & in-place update to seed 300
+    await cdpClick(cdp, viewport, navButton('天赋树'), 'Switch to PoE 2 Tree tab');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-hud-jewel-sockets-btn"]'))`, 'Tree HUD jewel sockets button visible');
+    await checkOverflow('poe2 tree hud jewel pill');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-hud-jewel-sockets-btn"]')`, 'Open Tree jewel sockets jump drawer');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-jump-jewel-action-${targetSocket}"]'))`, 'Jump drawer jewel action visible');
+    await checkOverflow('poe2 tree jewel jump drawer');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-jump-jewel-action-${targetSocket}"]')`, 'Reopen equipped Heroic Tragedy from jump drawer');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && document.querySelector('[data-testid="poe2-workshop-hydration-badge"]') && document.querySelector('[data-testid="poe2-workshop-seed"]'))`,
+      'Reopened workshop hydrated equipped Heroic Tragedy',
+    );
+    const hydrated = await cdp.evaluate(`({
+      kind: document.querySelector('[data-testid="poe2-workshop-kind"]')?.value,
+      seed: document.querySelector('[data-testid="poe2-workshop-seed"]')?.value,
+      badge: document.querySelector('[data-testid="poe2-workshop-hydration-badge"]')?.textContent || '',
+    })`);
+    assert(hydrated.kind === 'Heroic Tragedy' && hydrated.seed === '250', `Expected hydrated Heroic Tragedy seed 250, got ${JSON.stringify(hydrated)}`);
+    assert(hydrated.badge.includes('正在编辑当前插槽已镶嵌珠宝'), `Expected equipped hydration badge, got ${hydrated.badge}`);
+    await setNumberInput('[data-testid="poe2-workshop-seed"]', '300');
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="poe2-workshop-worker-preview"]')?.dataset.ready === 'true' && !document.querySelector('[data-testid="poe2-workshop-equip"]')?.disabled`,
+      'Updated seed 300 preview ready',
+      60_000,
+    );
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-equip"]')`, 'Update Heroic Tragedy to seed 300 in place');
+    await waitForBrowser(
+      cdp,
+      `!document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items?.[${JSON.stringify(firstEquipState.itemId)}]?.explicits?.some((l) => l.includes('300'))`,
+      'Heroic Tragedy updated to seed 300 in place',
+    );
+    const afterUpdateState = await cdp.evaluate(`(() => {
+      const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build;
+      return {
+        itemId: b?.tree?.socketedJewels?.[${targetSocket}],
+        itemCount: Object.keys(b?.items || {}).length,
+      };
+    })()`);
+    assert(afterUpdateState.itemId === firstEquipState.itemId, `Expected in-place ID reuse (${firstEquipState.itemId}), got ${afterUpdateState.itemId}`);
+    assert(afterUpdateState.itemCount === firstEquipState.itemCount, `Expected zero orphaned stash duplicates (${firstEquipState.itemCount}), got ${afterUpdateState.itemCount}`);
+
+    // Part 2: PoE 1 3.30 zh-TW — 0-socket allocation, Timeless seed 12345 -> reopen hydration -> 1-click exact seed update to 15000 in place
+    const poe1Xml = [
+      '<PathOfBuilding>',
+      '  <Build level="90" className="Witch" ascendClassName="None"/>',
+      '  <Tree activeSpec="1"><Spec title="3.30" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>',
+      '  <Items activeItemSet="1"><ItemSet id="1"/></Items>',
+      '  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>',
+      '</PathOfBuilding>',
+    ].join('\n');
+    const poe1Code = deflateSync(Buffer.from(poe1Xml)).toString('base64url');
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${poe1Code}` });
+    await waitForBrowser(
+      cdp,
+      `Boolean(${state} && ${state}.build?.game === 'poe1' && !${state}.dataLoading && ${state}.calcReady)`,
+      'PoE 1 zh-TW 0-socket build ready',
+    );
+    await cdpClick(cdp, viewport, navButton('裝備'), 'Open PoE 1 Items tab (zh-TW)');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="items-jewel-empty-onboarding"] [data-testid^="items-allocate-jewel-socket-"]'))`,
+      'PoE 1 zh-TW 0-socket onboarding ready',
+    );
+    const onboardingTextTw = await cdp.evaluate(`document.querySelector('[data-testid="items-jewel-sockets-section"]')?.innerText || ''`);
+    assert(!/[宝点镶选开]/.test(onboardingTextTw), `Simplified Chinese leaked in PoE 1 zh-TW jewel onboarding: ${onboardingTextTw}`);
+    await checkOverflow('poe1 items zh-TW 0-socket onboarding');
+    const poe1SocketId = await cdp.evaluate(`(() => {
+      const btn = document.querySelector('[data-testid^="items-allocate-jewel-socket-"]');
+      return Number((btn?.getAttribute('data-testid') || '').replace('items-allocate-jewel-socket-', ''));
+    })()`);
+    assert(poe1SocketId > 0, `Expected reachable PoE 1 jewel socket, got ${poe1SocketId}`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="items-allocate-jewel-socket-${poe1SocketId}"]')`, 'Allocate nearest PoE 1 jewel socket');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]'))`, 'PoE 1 jewel row Timeless button visible');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]')`, 'Open PoE 1 Timeless Finder');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="timeless-finder-modal"][data-initial-synced="true"]') && document.querySelector('[data-testid="timeless-jewel-select"]'))`,
+      'PoE 1 Timeless Finder synced',
+    );
+    await setSelect('[data-testid="timeless-jewel-select"]', 'lethalPride');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conqueror-select"] option[value="Kaom"]'))`, 'Kaom conqueror loaded');
+    await setSelect('[data-testid="timeless-conqueror-select"]', 'Kaom');
+    await setNumberInput('[data-testid="timeless-exact-seed-input"]', '12345');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-apply-exact-seed"]:not([disabled])'))`, '1-click Apply Exact Seed 12345 enabled');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Apply exact seed 12345');
+    await waitForBrowser(
+      cdp,
+      `Boolean(${state}?.build?.socketedJewels?.[${poe1SocketId}]) && ${state}?.calcReady`,
+      'PoE 1 Lethal Pride 12345 socketed',
+    );
+    const poe1FirstId = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.tree?.socketedJewels?.[${poe1SocketId}]`);
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-finder-modal"] button[aria-label="關閉"]')`, 'Close PoE 1 Timeless Finder');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="timeless-finder-modal"]')`, 'PoE 1 Timeless Finder closed');
+
+    // Reopen equipped PoE 1 Timeless Jewel -> verify seed 12345 & Kaom hydrated -> update directly to 15000 in place
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]')`, 'Reopen equipped PoE 1 Lethal Pride');
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="timeless-finder-modal"]')?.dataset.initialSynced === 'true' && document.querySelector('[data-testid="timeless-exact-seed-input"]')?.value === '12345'`,
+      'PoE 1 Timeless Finder re-hydrated seed 12345',
+    );
+    const poe1Hydrated = await cdp.evaluate(`({
+      jewel: document.querySelector('[data-testid="timeless-jewel-select"]')?.value,
+      conq: document.querySelector('[data-testid="timeless-conqueror-select"]')?.value,
+      seed: document.querySelector('[data-testid="timeless-exact-seed-input"]')?.value,
+    })`);
+    assert(poe1Hydrated.jewel === 'lethalPride' && poe1Hydrated.conq === 'Kaom' && poe1Hydrated.seed === '12345', `Unexpected PoE 1 Timeless hydration: ${JSON.stringify(poe1Hydrated)}`);
+    await setNumberInput('[data-testid="timeless-exact-seed-input"]', '15000');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Update PoE 1 Lethal Pride to seed 15000 in place');
+    await waitForBrowser(
+      cdp,
+      `JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items?.[${JSON.stringify(poe1FirstId)}]?.explicits?.some((l) => l.includes('15000'))`,
+      'PoE 1 Lethal Pride updated to 15000 in place',
+    );
+    const poe1FinalCount = await cdp.evaluate(`Object.keys(JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items || {}).length`);
+    assert(poe1FinalCount === 1, `Expected 1 PoE 1 item (zero orphaned stash duplicates), got ${poe1FinalCount}`);
+    await checkOverflow('poe1 timeless finder zh-TW hydrated');
+
+    return { targetSocket, poe1SocketId };
+  });
+}
+
 function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
   const parityBuilds = () => ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -9514,6 +9744,7 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
     ['poe2', 'fn-poe2-crafting-simulator', 'PoE 2 1.0 Crafting Simulator: Forgemarks, Reforge, Confidence Badges, 1.0 Guide & MDP Route Planner (Desktop/Mobile 0 overflow)', verifyPoe2CraftingSimulator],
     ['poe2', 'fn-poe2-dirty-import-tree-parity', 'PoE 2 1.0 dirty import recovery: Shadow/Assassin class+ascendancy, multi-choice Override, 1.0 jewel sockets 32671/53779 & tree render (Desktop/Mobile 0 overflow)', verifyPoe2DirtyImportTreeParity],
     ['both', 'fn-dual-game-craft-workbench-audit', 'Dual-game Crafting & Unique Workbenches: PoE 1 Unique/Eldritch/Synth/Flask (zh-TW) & PoE 2 Abyss/Fractured/Desecrated/Double-Corrupt/Simulator (zh-CN) (Desktop/Mobile 0 overflow)', verifyDualGameCraftWorkbenchAudit],
+    ['both', 'fn-issue67-68-jewel-socket-discovery-and-hydration', 'Issues #67/#68 Jewel Socket Discoverability, 0-Socket Auto-Allocation, Workshop/Timeless Re-Hydration & In-Place Seed Updates (PoE 2 & PoE 1, zh-CN/zh-TW, Desktop/Mobile 0 overflow)', verifyIssue67And68JewelSocketsAndHydration],
   ];
   return definitions.map(([game, id, title, verify, desktopOnly]) => ({
     game, id, title, verify, desktopOnly,

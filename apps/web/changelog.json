@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.88",
+    "date": "2026-12-28",
+    "notes": {
+      "zh-CN": [
+        "全面强化天赋树与装备页的珠宝孔位入口引导及一键点亮体验：天赋树顶栏新增「珠宝孔（已镶 / 已点）」快捷按钮，点击即可展开按「已点亮空槽 → 已镶嵌 → 最近可点亮（+N 点）」排序的珠宝孔清单，并标注每个孔位邻近的核心／基石天赋地标；画布上为已点亮但尚未镶嵌的空珠宝孔绘制醒目双色光环，补齐手机端点击珠宝孔卡片时的「镶嵌／管理／点亮并配置」操作按钮；装备页顶栏「珠宝」跳转按钮与角色纸娃娃底部珠宝栏现常驻显示，即使当前尚未点亮任何珠宝孔也会列出最近可达孔位、所需点数与一键点亮／跳转天赋树／打开特殊珠宝工坊入口，并在构筑暂存物品栏为每颗未装备珠宝提供目标孔位下拉选择（支持一键补齐过路点并镶嵌，以及同名限装／史实珠宝替换预警）。",
+        "支持再次点开珠宝孔位时完整回显当前已镶嵌特殊珠宝或上次调参草稿，并原位更新避免暂存栏堆积旧副本：PoE 2「特殊珠宝工坊」现支持全部 14 类工坊珠宝（含「英雄的悲歌」「不朽之恨」「力抗黑暗」「受控的蜕变」「从无到有」「失落珠宝」「庄严」「信仰棱镜」「巨光谱」「嗓音」「妄想症」「血肉坩埚」「深井之心」「人格分裂」）的参数自动识别与回显；PoE 1「永恒珠宝查找器」支持自动带出当前镶嵌的军团／深渊永恒珠宝类型、征服者、奉献词条与精确编号，新增「直接应用此编号」一键改号功能（无需先跑全表搜索即可连续调参），「毕业珠宝工坊」亦支持自动识别已装备的「守望之眼」词缀组合及「禁断之肉／禁断之火」核心天赋对与所在孔位；打开空白孔位时自动恢复本次会话上次编辑的草稿参数，且重复修改同一孔位珠宝时直接原位更新，不再在暂存物品栏产生多余旧珠宝副本。"
+      ],
+      "zh-TW": [
+        "全面強化天賦樹與裝備頁的珠寶孔位入口引導及一鍵點亮體驗：天賦樹頂欄新增「珠寶孔（已鑲 / 已點）」快捷按鈕，點擊即可展開依「已點亮空槽 → 已鑲嵌 → 最近可點亮（+N 點）」排序的珠寶孔清單，並標註每個孔位鄰近的核心／關鍵天賦地標；畫布上為已點亮但尚未鑲嵌的空珠寶孔繪製醒目雙色光環，補齊手機版點擊珠寶孔卡片時的「鑲嵌／管理／點亮並配置」操作按鈕；裝備頁頂欄「珠寶」跳轉按鈕與角色紙娃娃底部珠寶列現常駐顯示，即使目前尚未點亮任何珠寶孔也會列出最近可達孔位、所需點數與一鍵點亮／跳轉天賦樹／開啟特殊珠寶工坊入口，並於流派暫存物品欄為每顆未裝備珠寶提供目標孔位下拉選單（支援一鍵補齊過路點並鑲嵌，以及同名限裝／史實珠寶替換預警）。",
+        "支援再次點開珠寶孔位時完整回顯目前鑲嵌的特殊珠寶或上次調參草稿，並原位更新避免暫存欄堆積舊副本：PoE 2「特殊珠寶工坊」現支援全部 14 類工坊珠寶（含「英雄悲劇」「不朽之恨」「力抗黑暗」「受控的蛻變」「無中生有」「時迭珠寶」「莊嚴」「信仰稜鏡」「巨光譜」「嗓音」「妄想症」「血肉坩堝」「深井之心」「人格分裂」）的參數自動辨識與回顯；PoE 1「永恆珠寶搜尋器」支援自動帶出目前鑲嵌的軍團／深淵永恆珠寶類型、征服者、奉獻詞綴與精確編號，新增「直接套用此編號」一鍵改號功能（無需先執行全表搜尋即可連續調參），「畢業珠寶工坊」亦支援自動辨識已裝備的「看守之眼」詞綴組合及「禁斷之肉／禁斷之火」核心天賦對與所在孔位；開啟空白孔位時自動恢復本次工作階段上次編輯的草稿參數，且重複修改同一孔位珠寶時直接原位更新，不再於暫存物品欄產生多餘舊珠寶副本。"
+      ],
+      "en": [
+        "Improved passive jewel socket discoverability and one-click shortest-path allocation across the Passive Tree and Items tabs: added a dedicated Jewel Sockets HUD pill on the Passive Tree that opens the jump drawer sorted by Allocated Empty → Occupied → Nearest Reachable (+N pts) with nearest Keystone/Notable landmarks; drew a high-visibility outer halo ring around allocated empty jewel sockets on the canvas and added direct Manage / Allocate & Socket actions to the mobile node detail card; made the Items tab Jewels jump button and Equipment Paperdoll jewel bar always visible even at 0 allocated sockets with a nearby-socket setup card (+N pts one-click allocate, view on tree, or launch workshop); and added a target-socket selector with +N pts auto-allocation and Limited / Historic replacement warnings to stashed jewels.",
+        "Added full parameter re-hydration, session draft memory, and in-place jewel updates when reopening jewel sockets: the PoE 2 Jewel Workshop now recognizes and restores all 14 workshop jewel types (including Heroic Tragedy, Undying Hate, Against the Darkness, Controlled Metamorphosis, From Nothing, Time-Lost Jewels, The Adorned, Prism of Belief, Grand Spectrum, Voices, Megalomaniac, Flesh Crucible, Heart of the Well, and Split Personality); the PoE 1 Timeless Jewel Finder restores equipped jewel type, conqueror, Militant Faith devotion mods, and exact seed with a new one-click “Apply Exact Seed” button for rapid seed tweaking without running a full table search, while the Endgame Jewel Builder restores equipped Watcher’s Eye modifiers and Forbidden Flesh/Flame pairs; empty sockets remember your last session draft, and re-editing an exclusively socketed jewel updates it in place without cluttering Build Stash with duplicate copies."
+      ]
+    }
+  },
+  {
     "version": "0.9.87",
     "date": "2026-12-27",
     "notes": {

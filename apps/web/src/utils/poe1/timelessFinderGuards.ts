@@ -155,16 +155,18 @@ export function resolveTimelessFinderState(
   socketNodeId: number,
   equipped: DetectedEquippedTimelessJewel | null,
   jewels: readonly TimelessFinderJewel[],
+  opts?: { hydrateExactSeed?: boolean; buildId?: string },
 ) {
   if (equipped) {
+    const hydrateExactSeed = opts?.hydrateExactSeed ?? true;
     return {
       ...equipped,
-      exactSeed: equipped.seed ? String(equipped.seed) : '',
+      exactSeed: hydrateExactSeed && equipped.seed ? String(equipped.seed) : '',
       desired: [],
       minimum: 0,
     };
   }
-  const draft = getPoe1TimelessSessionDraft(socketNodeId);
+  const draft = getPoe1TimelessSessionDraft(socketNodeId, opts?.buildId);
   const jewel = jewels.find(entry => entry.id === draft?.jewelKey);
   return draft && jewel ? { ...draft, jewelKey: jewel.id, legacyConqueror: undefined } : null;
 }

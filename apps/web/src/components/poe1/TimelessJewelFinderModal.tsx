@@ -181,8 +181,13 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     if (!targetId || lastSyncedSocketRef.current === targetId) return;
 
     const detected = equipped ?? detectEquippedTimelessJewel(build, allSockets, targetId, jewels);
+    // Pre-fill exactSeed when opened on a specific socket or switching sockets, while keeping the
+    // general toolbar finder's search filter clear so multi-seed table searches run unrestricted.
+    const hydrateExactSeed = !firstSync || Boolean(socketNodeId && socketNodeId > 0);
     // Moving a pending search to an empty socket should keep the current inputs.
-    const state = firstSync || detected ? resolveTimelessFinderState(targetId, detected, jewels) : null;
+    const state = firstSync || detected
+      ? resolveTimelessFinderState(targetId, detected, jewels, { hydrateExactSeed, buildId: build.id })
+      : null;
     const supported = state && resolveTimelessJewelLutFiles({
       jewelKey: state.jewelKey, socketNodeId: targetId, tree,
       classId: build.classId, allocatedNodeIds: build.tree.allocatedNodeIds,
@@ -291,7 +296,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     savePoe1TimelessSessionDraft(socket, {
       jewelKey, conqueror: effectiveConqueror, exactSeed: seed, devotionVariant1, devotionVariant2,
       requiredAscendancy, desired: targets, minimum,
-    });
+    }, build.id);
   }
   async function search(nextDesired = desired) {
     if (!jewel?.supportsSeedSearch || !sockets.some(entry => entry.nodeId === socket)) return;

@@ -774,11 +774,16 @@ export function ItemsTab() {
     selectJewelSocket(nodeId);
   };
 
+  const workshopSetupSocket = useMemo(
+    () => setupSockets.find(s => !s.sinisterOnlyNonUnique && !s.basicJewelOnly) ?? setupSockets[0],
+    [setupSockets],
+  );
   const toolSocketId = activeJewelEntry && !restrictedSocket(activeJewelEntry)
     ? activeJewelEntry.nodeId
-    : setupSockets[0]?.nodeId;
+    : workshopSetupSocket?.nodeId;
   const jewelTools = (entry?: BuildJewelSocketEntry) => {
-    const open = (tool: NonNullable<typeof jewelTool>) => {
+    const open = (tool: NonNullable<typeof jewelTool>, event?: React.MouseEvent) => {
+      event?.stopPropagation();
       if (entry) selectJewelSocket(entry.nodeId);
       setJewelTool(tool);
     };
@@ -790,19 +795,19 @@ export function ItemsTab() {
       return <button type="button"
         data-testid={entry ? `jewel-socket-workshop-btn-${entry.nodeId}` : 'items-open-poe2-workshop-btn'}
         className={`${buttonClass} border-purple-500/50 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25`}
-        onClick={() => open('workshop')}>
+        onClick={(e) => open('workshop', e)}>
         {entry ? uiText(locale, '工坊调参', 'Workshop', '工坊調參') : uiText(locale, '特殊珠宝工坊', 'Jewel Workshop', '特殊珠寶工坊')}
       </button>;
     }
     return <>
       <button type="button" data-testid={entry ? `jewel-socket-timeless-btn-${entry.nodeId}` : 'items-open-poe1-timeless-btn'}
         className={`${buttonClass} border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20`}
-        onClick={() => open('timeless')}>
+        onClick={(e) => open('timeless', e)}>
         {entry ? uiText(locale, '永恒珠宝', 'Timeless', '永恆珠寶') : uiText(locale, '永恒珠宝查找器', 'Timeless Jewel Finder', '永恆珠寶搜尋器')}
       </button>
       <button type="button" data-testid={entry ? `jewel-socket-endgame-btn-${entry.nodeId}` : 'items-open-poe1-endgame-btn'}
         className={`${buttonClass} border-rose-500/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20`}
-        onClick={() => open('endgame')}>
+        onClick={(e) => open('endgame', e)}>
         {entry ? uiText(locale, '珠宝工坊', 'Builder', '珠寶工坊') : uiText(locale, '毕业珠宝工坊', 'Endgame Jewel Builder', '畢業珠寶工坊')}
       </button>
     </>;
@@ -1691,12 +1696,12 @@ export function ItemsTab() {
               {setupSockets.length === 0 && <p className="mt-1 text-zinc-400">
                 {uiText(locale, '当前没有可到达的珠宝插槽。', 'No jewel sockets are reachable yet.', '目前沒有可到達的珠寶插槽。')}
               </p>}
-              {build.game === 'poe2' && setupSockets[0] && (
+              {build.game === 'poe2' && workshopSetupSocket && (
                 <button type="button" data-testid="items-empty-open-poe2-workshop"
                   onClick={() => setJewelTool('workshop')}
                   className="mt-2 w-full rounded bg-purple-500/15 px-2 py-1.5 font-medium text-purple-200 hover:bg-purple-500/25">
                   {uiText(locale, '打开特殊珠宝工坊并点亮镶嵌', 'Open Jewel Workshop to allocate & socket', '開啟特殊珠寶工坊並點亮鑲嵌')}
-                  {' '}#{setupSockets[0].nodeId}
+                  {' '}#{workshopSetupSocket.nodeId}
                 </button>
               )}
             </div>

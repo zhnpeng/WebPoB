@@ -82,12 +82,12 @@ export function EndgameJewelBuilderModal({
   const saveDraft = useCallback(() => {
     const draft = { activeTab, selectedModIds, selectedNotableId };
     if (activeTab === 'forbidden') {
-      savePoe1EndgameSessionDraft(ffSocket1 || socketNodeId, draft);
-      if (ffSocket2) savePoe1EndgameSessionDraft(ffSocket2, draft);
+      savePoe1EndgameSessionDraft(ffSocket1 || socketNodeId, draft, build.id);
+      if (ffSocket2) savePoe1EndgameSessionDraft(ffSocket2, draft, build.id);
     } else {
-      savePoe1EndgameSessionDraft(weSocketId || undefined, draft);
+      savePoe1EndgameSessionDraft(weSocketId || undefined, draft, build.id);
     }
-  }, [activeTab, selectedModIds, selectedNotableId, weSocketId, ffSocket1, ffSocket2, socketNodeId]);
+  }, [activeTab, selectedModIds, selectedNotableId, weSocketId, ffSocket1, ffSocket2, socketNodeId, build.id]);
 
   // Opening a socket for inspection alone should not overwrite the last edited draft.
   const previousDraft = useRef(saveDraft);
