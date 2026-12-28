@@ -13,6 +13,7 @@ import {
   resolveEndgameBuilderState,
   createForbiddenJewelPair,
   createWatchersEyeItem,
+  watchersEyeAtSocket,
   detectActiveWatchersEyeAuras,
   filterForbiddenNotables,
   filterWatchersEyeMods,
@@ -24,6 +25,7 @@ import {
   WATCHERS_EYE_MOD_CATALOG,
   type WatchersEyeAuraId,
 } from '../utils/endgameJewelBuilder';
+import { describeJewelEvictionConflict } from '../utils/jewelSocketDiscovery';
 import { savePoe1EndgameSessionDraft } from '../utils/jewelWorkshopSession';
 
 export interface EndgameJewelBuilderModalProps {
@@ -167,10 +169,14 @@ export function EndgameJewelBuilderModal({
     [auraFilter, matchActiveOnly, activeAuras, weSearch],
   );
 
+  const sourceEye = watchersEyeAtSocket(build, weSocketId);
   const wePreviewItem = useMemo(
-    () => createWatchersEyeItem(selectedModIds, '__we_preview_item'),
-    [selectedModIds],
+    () => createWatchersEyeItem(selectedModIds, '__we_preview_item', sourceEye),
+    [selectedModIds, sourceEye],
   );
+  const weConflict = weSocketId > 0
+    ? describeJewelEvictionConflict(build, tree, weSocketId, wePreviewItem, locale)
+    : null;
 
   // Live Worker ΔDPS / ΔEHP for Watcher's Eye
   useEffect(() => {
@@ -318,6 +324,7 @@ export function EndgameJewelBuilderModal({
     const item = createWatchersEyeItem(
       selectedModIds,
       `watchers-eye-${crypto.randomUUID()}`,
+      sourceEye,
     );
     saveDraft();
     let applied = false;
@@ -781,6 +788,13 @@ export function EndgameJewelBuilderModal({
                   })
                 )}
               </div>
+
+              {weConflict && (
+                <p role="status" data-testid="endgame-watchers-limit-conflict"
+                  className="min-w-0 break-words rounded border border-amber-500/40 p-2 text-xs text-amber-200">
+                  {weConflict.message}
+                </p>
+              )}
 
               {/* Socket & Trade Actions */}
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-[#262e45] bg-[#121725] p-3">

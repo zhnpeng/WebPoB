@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it } from 'vitest';
+import type { ReactElement } from 'react';
+import type { Build } from '@webpob/core';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTimelessJewelItemText, listTimelessFinderJewels, listZorathAscendancyNotables } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
 import { createEmptyBuild, hydrateCompactTree, registerTimelessJewelData, registerTreeData } from '@webpob/data';
-import { clearJewelWorkshopSession, savePoe1TimelessSessionDraft } from '../jewelWorkshopSession';
+import { TimelessJewelFinderModal } from '../../components/poe1/TimelessJewelFinderModal';
+import { computeJewelSocketPointCost } from '../itemBuildTransition';
+import { clearJewelWorkshopSession, getPoe1TimelessSessionDraft, savePoe1TimelessSessionDraft } from '../jewelWorkshopSession';
 import {
   canApplyExactTimelessSeed,
   detectEquippedTimelessJewel,
@@ -13,7 +17,8 @@ import {
 
 const loadData = (file: string) => JSON.parse(readFileSync(new URL(`../../../public/data/${file}`, import.meta.url), 'utf8'));
 registerTimelessJewelData('poe1', loadData('poe1-timeless-jewels.json'));
-registerTreeData(hydrateCompactTree(loadData('poe1-tree-3_30.json')));
+const tree = hydrateCompactTree(loadData('poe1-tree-3_30.json'));
+registerTreeData(tree);
 const jewels = listTimelessFinderJewels('en');
 const sockets = [26725, 61834].map(nodeId =>
   ({ nodeId, label: '', allocated: true, allocatedNotableCount: 0, totalNotableCount: 1 }));
@@ -109,6 +114,27 @@ describe('PoE 1 Timeless Finder hydration and direct edits', () => {
     }
   });
 
+  it('keeps Lethal Pride in the stash when switching to Militant Faith', () => {
+    const build = buildWithSeed(12345);
+    const id = build.tree.socketedJewels![26725]!;
+    const faith = parseItemText(buildTimelessJewelItemText({
+      jewelKey: 'militantFaith', seed: 4100, conqueror: 'Dominus',
+    }), 'replacement', 'poe1')!;
+    const next = equipTimelessFinderItem(build, 26725, faith);
+    expect(next.tree.socketedJewels![26725]).toMatch(/^timeless-/);
+    expect(next.tree.socketedJewels![26725]).not.toBe(id);
+    expect(next.items[id]).toEqual(pride(12345));
+    expect(detectEquippedTimelessJewel(next, sockets, 26725, jewels)).toMatchObject({
+      jewelKey: 'militantFaith', conqueror: 'Dominus', seed: 4100,
+    });
+  });
+
+  it.each([33753, 65536])('rejects Historic jewels at allocated nested socket #%i', id => {
+    const build = buildWithSeed(12345);
+    build.tree.allocatedNodeIds.push(id);
+    expect(() => equipTimelessFinderItem(build, id, pride(15000))).toThrow(new RangeError('Invalid Timeless Jewel socket'));
+  });
+
   it('mints a new ID when an inactive spec shares the original seed', () => {
     const build = buildWithSeed(10000);
     build.treeSpecs = [build.tree, { ...build.tree }];
@@ -118,5 +144,130 @@ describe('PoE 1 Timeless Finder hydration and direct edits', () => {
     expect(next.treeSpecs![1]).toEqual(build.tree);
     expect(next.items['timeless-10000']).toEqual(build.items['timeless-10000']);
     expect(next.treeSpecs![0]).toEqual(next.tree);
+  });
+});
+
+// Run the loaded modal's actual field handlers and synchronization effects across reopens.
+const hooks = vi.hoisted(() => ({
+  cursor: 0, slots: [] as unknown[], effects: [] as Array<() => void>,
+}));
+vi.mock('react', async original => ({
+  ...await original<typeof import('react')>(),
+  useState(initial: unknown) {
+    const i = hooks.cursor++;
+    if (!(i in hooks.slots)) hooks.slots[i] = i === 0 ? true : initial; // metadata already registered
+    return [hooks.slots[i], (value: unknown) => {
+      hooks.slots[i] = typeof value === 'function' ? value(hooks.slots[i]) : value;
+    }];
+  },
+  useRef(current: unknown) {
+    return hooks.slots[hooks.cursor++] ??= { current };
+  },
+  useMemo: (factory: () => unknown) => factory(),
+  useEffect(run: () => void, deps: unknown[]) {
+    if (deps.length > 1) hooks.effects.push(run); // skip browser focus and metadata setup
+  },
+}));
+let activeBuild: Build;
+vi.mock('../../store/useWebPobStore', () => ({
+  useWebPobStore: () => ({ build: activeBuild, locale: 'en', transformBuild: vi.fn() }),
+}));
+
+function openFinder(socketNodeId?: number) {
+  hooks.slots = [];
+  const onClose = vi.fn();
+  function render() {
+    hooks.cursor = 0;
+    hooks.effects = [];
+    const modal = TimelessJewelFinderModal({ socketNodeId, onClose });
+    const fields = new Map<string, Record<string, any>>();
+    function collect(node: unknown) {
+      if (Array.isArray(node)) return node.forEach(collect);
+      if (!node || typeof node !== 'object' || !('props' in node)) return;
+      const { props } = node as ReactElement<Record<string, any>>;
+      if (props['data-testid']) fields.set(props['data-testid'], props);
+      if (props['aria-label'] === 'Close') fields.set('close', props);
+      collect(props.children);
+    }
+    collect(modal);
+    for (const effect of hooks.effects) effect();
+    return fields;
+  }
+  render(); // hydrate the selected socket
+  let fields = render();
+  const field = (name: string) => fields.get('timeless-' + name)!;
+  return {
+    field,
+    click(name: string) {
+      field(name).onClick();
+      fields = render();
+    },
+    change(name: string, value: string) {
+      field(name).onChange({ target: { value } });
+      fields = render();
+    },
+    close() {
+      fields.get('close')!.onClick();
+      expect(onClose).toHaveBeenCalledOnce();
+    },
+  };
+}
+
+describe('Timeless Finder unsent drafts', () => {
+  beforeEach(() => {
+    clearJewelWorkshopSession();
+    activeBuild = createEmptyBuild('poe1');
+    activeBuild.classId = 'Witch';
+    activeBuild.tree.treeVersion = '3_30';
+    activeBuild.tree.allocatedNodeIds = [36634];
+  });
+
+  it('persists unsent fields, restores empty toolbar opens, and keeps live inspection read-only', () => {
+    const finder = openFinder(36634);
+    finder.change('jewel-select', 'militantFaith');
+    finder.change('jewel-select', 'lethalPride');
+    finder.change('conqueror-select', 'Kaom');
+    finder.change('min-score-input', '4');
+    finder.change('exact-seed-input', '12345');
+    finder.close();
+    for (const socket of [36634, undefined]) {
+      const restored = openFinder(socket);
+      expect(restored.field('jewel-select').value).toBe('lethalPride');
+      expect(restored.field('conqueror-select').value).toBe('Kaom');
+      expect(restored.field('exact-seed-input').value).toBe('12345');
+      expect(restored.field('min-score-input').value).toBe(4);
+    }
+    const draft = getPoe1TimelessSessionDraft(undefined, activeBuild.id);
+    activeBuild = equipTimelessFinderItem(activeBuild, 36634, pride(15000));
+    expect(openFinder(36634).field('exact-seed-input').value).toBe('15000');
+    expect(openFinder().field('exact-seed-input').value).toBe('');
+    expect(getPoe1TimelessSessionDraft(undefined, activeBuild.id)).toEqual(draft);
+  });
+
+  it('saves devotion variants, desired modifiers and the Zorath requirement as each field changes', () => {
+    const finder = openFinder(36634);
+    const draft = () => getPoe1TimelessSessionDraft(36634, activeBuild.id);
+    finder.change('jewel-select', 'militantFaith');
+    finder.change('conqueror-select', 'Dominus');
+    finder.change('devotion-1', '6');
+    expect(draft()).toMatchObject({ jewelKey: 'militantFaith', conqueror: 'Dominus', devotionVariant1: 6 });
+    finder.change('devotion-2', '3');
+    expect(draft()?.devotionVariant2).toBe(3);
+    finder.click('mod-dropdown-toggle');
+    finder.click('mod-option');
+    expect(draft()?.desired).toHaveLength(1);
+    finder.change('jewel-select', 'reclaimedMalevolence');
+    const notable = listZorathAscendancyNotables('en')[1]!;
+    finder.change('zorath-ascendancy', notable.id);
+    expect(draft()).toMatchObject({ jewelKey: 'reclaimedMalevolence', requiredAscendancy: notable.id, desired: [] });
+  });
+
+  it('excludes nested sockets and labels reachable sockets with the shared point cost', () => {
+    activeBuild.tree.allocatedNodeIds.push(33753);
+    const options = openFinder(36634).field('socket-select').children as ReactElement<{ value: number; children: string }>[];
+    expect(options.some(option => option.props.value === 33753)).toBe(false);
+    const { points } = computeJewelSocketPointCost(activeBuild, 26725, tree);
+    expect(points).toBeGreaterThan(0);
+    expect(options.find(option => option.props.value === 26725)?.props.children).toContain('+' + points + ' pts');
   });
 });

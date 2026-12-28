@@ -217,6 +217,53 @@ describe('PoE 2 workshop socket selection and updates', () => {
     locale = 'en';
   });
 
+  it.each([
+    { original: { kind: 'Heroic Tragedy', seed: 2849, conqueror: 'Olroth' }, field: 'kind', value: 'Voices' },
+    { original: { kind: 'Time-Lost', base: 'Ruby' }, field: 'base', value: 'Sapphire' },
+    { original: { kind: 'Grand Spectrum', base: 'Ruby' }, field: 'base', value: 'Sapphire' },
+  ] as const)('preserves $original.kind in the stash when changing $field to $value', async ({ original, field, value }) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', { setTimeout, clearTimeout });
+    try {
+      const source = { ...craft(original), id: 'original' };
+      build = allocateAndSocketJewelInBuild(build, first.nodeId, source, tree);
+      const open = () => render(first.nodeId);
+      open();
+      hooks.effects.find(effect => effect.deps.length === 0)!.run();
+      await Promise.resolve();
+      async function equip() {
+        open();
+        hooks.effects.find(effect => effect.deps[0] === build)!.run();
+        await vi.advanceTimersByTimeAsync(200);
+        const button = open().byId('equip');
+        expect(button.props.disabled).toBe(false);
+        button.props.onClick();
+      }
+      if (original.kind === 'Heroic Tragedy') {
+        open().byId('seed').props.onChange({ currentTarget: { value: '3750' } });
+        open().change('conqueror', 'Medved');
+        await equip();
+        expect(parse(build.items.original!)).toMatchObject({ seed: 3750, conqueror: 'Medved' });
+      } else if (original.kind === 'Time-Lost') {
+        open().change('radius', 'Medium');
+        await equip();
+        expect(parse(build.items.original!)).toMatchObject({ radius: 'Medium' });
+      }
+      const displaced = structuredClone(build.items.original);
+      expect(build.tree.socketedJewels![first.nodeId]).toBe('original');
+      open().change(field, value);
+      await equip();
+      const replacement = build.tree.socketedJewels![first.nodeId]!;
+      expect(replacement).toMatch(/^poe2-workshop-/);
+      expect(parse(build.items[replacement]!)).toMatchObject({ [field]: value });
+      expect(build.items.original).toEqual(displaced);
+      expect(Object.keys(build.items)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('previews the shortest path at level one, equips, updates three times, and preserves a shared tree spec', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('window', { setTimeout, clearTimeout });

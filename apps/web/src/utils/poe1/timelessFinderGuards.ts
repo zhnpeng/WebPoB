@@ -1,9 +1,8 @@
 import type { Build, Item } from '@webpob/core';
 import { getTimelessJewelData, getTreeForGame } from '@webpob/data';
-import { allocateAndSocketJewelInBuild, normalizeActiveBuildSets, resolveReusableSocketJewelId } from '../itemBuildTransition';
+import { allocateAndSocketJewelInBuild, isPoe1InvalidHistoricJewelSocket, normalizeActiveBuildSets, resolveReusableSocketJewelId } from '../itemBuildTransition';
 import { getPoe1TimelessSessionDraft } from '../jewelWorkshopSession';
 import {
-  isHistoricTimelessJewel,
   listMilitantFaithDevotionMods,
   listZorathAscendancyNotables,
   parseTimelessJewel,
@@ -99,6 +98,13 @@ function detectLegacyTimelessText(item: Item) {
   return null;
 }
 
+function parseFinderJewel(item: Item) {
+  const parsed = parseTimelessJewel(item);
+  const parsedKey = parsed && jewelKeys[parsed.jewelType];
+  const legacy = parsedKey ? null : detectLegacyTimelessText(item);
+  return { parsed, legacy, jewelKey: parsedKey ?? legacy?.jewelKey };
+}
+
 export function detectEquippedTimelessJewel(
   build: Build,
   sockets: readonly TimelessFinderSocket[],
@@ -111,10 +117,7 @@ export function detectEquippedTimelessJewel(
     const itemId = build.tree.socketedJewels?.[socket.nodeId];
     const item = itemId && build.items[itemId];
     if (!item) continue;
-    const parsed = parseTimelessJewel(item);
-    const parsedJewelKey = parsed && jewelKeys[parsed.jewelType];
-    const legacy = !parsed || !parsedJewelKey ? detectLegacyTimelessText(item) : null;
-    const jewelKey = parsedJewelKey ?? legacy?.jewelKey;
+    const { parsed, legacy, jewelKey } = parseFinderJewel(item);
     const conqueror = legacy?.conqueror ?? parsed?.conqueror;
     if (!jewelKey || !conqueror) continue;
     const jewelMeta = jewels?.find(entry => entry.id === jewelKey);
@@ -190,15 +193,16 @@ export function hasSmallPassiveTimelessChanges(jewelKey: TimelessFinderJewelId):
 export function equipTimelessFinderItem(build: Build, socketNodeId: number, item: Item): Build {
   const tree = getTreeForGame(build.game, build.tree.treeVersion);
   const socket = tree.nodes[socketNodeId];
-  if (build.game !== 'poe1' || socket?.kind !== 'jewel' || socket.ascendancyId || socketNodeId >= 65536) {
+  if (build.game !== 'poe1' || socket?.kind !== 'jewel' || socket.ascendancyId || isPoe1InvalidHistoricJewelSocket(socketNodeId)) {
     throw new RangeError('Invalid Timeless Jewel socket');
   }
   const currentId = build.tree.socketedJewels?.[socketNodeId];
   const current = currentId && build.items[currentId];
-  // Preserve unrelated jewels in the stash when replacing them with a Timeless Jewel.
-  const id = current && isHistoricTimelessJewel(current, 'poe1')
+  const currentJewelKey = current && parseFinderJewel(current).jewelKey;
+  const nextJewelKey = parseFinderJewel(item).jewelKey;
+  const id = currentJewelKey && currentJewelKey === nextJewelKey
     ? resolveReusableSocketJewelId(build, socketNodeId, 'timeless')
-    : build.items[item.id] ? `timeless-${crypto.randomUUID()}` : item.id;
+    : current || build.items[item.id] ? `timeless-${crypto.randomUUID()}` : item.id;
   const next = allocateAndSocketJewelInBuild(build, socketNodeId, { ...item, id }, tree);
   if (next === build) throw new RangeError('Unreachable Timeless Jewel socket');
   return normalizeActiveBuildSets(next);

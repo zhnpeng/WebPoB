@@ -394,8 +394,10 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         <button type="button" data-testid="poe2-workshop-equip" disabled={!valid || !preview} onClick={() => {
           if (!valid || !preview) return;
           const existingAtSocket = build.items[build.tree.socketedJewels?.[socket] ?? ''];
-          // Preserve unrelated non-workshop jewels in Build Stash; reuse ID only when re-editing a workshop jewel.
-          const finalId = existingAtSocket && parsePoe2WorkshopJewelItem(existingAtSocket, tree)
+          const existingParsed = parsePoe2WorkshopJewelItem(existingAtSocket, tree);
+          const sameJewel = existingParsed?.kind === kind &&
+            ((kind !== 'Time-Lost' && kind !== 'Grand Spectrum') || existingParsed.base === base);
+          const finalId = sameJewel
             ? resolveReusableSocketJewelId(build, socket, 'poe2-workshop')
             : `poe2-workshop-${crypto.randomUUID()}`;
           const finalItem = { ...item, id: finalId };

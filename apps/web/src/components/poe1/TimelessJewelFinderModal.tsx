@@ -10,7 +10,7 @@ import { t, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { getDefaultTradeStatus } from '../../utils/itemDisplayName';
 import { filterTimelessTargetMods, getTimelessModSubtitle } from '../../utils/poe1/timelessModSearch';
-import { computeJewelSocketAllocationPath } from '../../utils/itemBuildTransition';
+import { computeJewelSocketPointCost, isPoe1InvalidHistoricJewelSocket } from '../../utils/itemBuildTransition';
 import { findJewelSocketNearestLandmark, formatJewelSocketLandmarkLabel } from '../../utils/jewelSocketDiscovery';
 import { savePoe1TimelessSessionDraft } from '../../utils/jewelWorkshopSession';
 import {
@@ -97,6 +97,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const [minimumOverrideNotice, setMinimumOverrideNotice] = useState('');
   const [legacyConqueror, setLegacyConqueror] = useState('');
   const [initialSynced, setInitialSynced] = useState(false);
+  const userEditedRef = useRef(false);
   const generation = useRef(0);
   const searchController = useRef<AbortController | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -155,11 +156,12 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   const allSockets = useMemo(() => {
     if (!ready || !tree) return [];
     return listTimelessJewelSockets(tree, allocatedSet, build.tree.socketedJewels, locale).flatMap(entry => {
-      const path = entry.allocated ? [] : computeJewelSocketAllocationPath(build, entry.nodeId, tree);
-      if (!path) return [];
+      if (isPoe1InvalidHistoricJewelSocket(entry.nodeId)) return [];
+      const { points } = computeJewelSocketPointCost(build, entry.nodeId, tree);
+      if (points === null) return [];
       const landmark = findJewelSocketNearestLandmark(tree, entry.nodeId, locale) ?? entry.nearbyKeystoneName;
       const label = formatJewelSocketLandmarkLabel(`#${entry.nodeId}`, landmark, locale);
-      const cost = path.length ? ` · +${path.length} ${uiText(locale, '点', 'pts', '點')}` : '';
+      const cost = points ? ` · +${points} ${uiText(locale, '点', 'pts', '點')}` : '';
       return [{ ...entry, label: `${label}${cost} (${entry.totalNotableCount} ${t(locale, 'timeless.notables')})` }];
     });
   }, [ready, tree, allocatedSet, build, locale]);
@@ -183,7 +185,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     const detected = equipped ?? detectEquippedTimelessJewel(build, allSockets, targetId, jewels);
     // Pre-fill exactSeed when opened on a specific socket or switching sockets, while keeping the
     // general toolbar finder's search filter clear so multi-seed table searches run unrestricted.
-    const hydrateExactSeed = !firstSync || Boolean(socketNodeId && socketNodeId > 0);
+    const hydrateExactSeed = !detected || !firstSync || Boolean(socketNodeId && socketNodeId > 0);
     // Moving a pending search to an empty socket should keep the current inputs.
     const state = firstSync || detected
       ? resolveTimelessFinderState(targetId, detected, jewels, { hydrateExactSeed, buildId: build.id })
@@ -194,6 +196,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     }).length > 0;
     const target = supported ? chooseTimelessFinderSocket(allSockets, targetId) : selected;
     if (!target) return;
+    userEditedRef.current = false;
     lastSyncedSocketRef.current = target.socketNodeId;
     setSocket(target.socketNodeId);
     setScope(target.scope);
@@ -292,16 +295,24 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
     setBusy(false); setRows([]); setNotice(''); setError(false); setSearchGuidance(''); setMinimumOverrideNotice('');
   };
   const effectiveConqueror = conqueror || selectedConqueror?.id || '';
-  function rememberDraft(seed: string, targets = desired) {
-    savePoe1TimelessSessionDraft(socket, {
-      jewelKey, conqueror: effectiveConqueror, exactSeed: seed, devotionVariant1, devotionVariant2,
-      requiredAscendancy, desired: targets, minimum,
-    }, build.id);
+  const draft = useMemo(() => ({
+    jewelKey, conqueror: effectiveConqueror, exactSeed, devotionVariant1, devotionVariant2,
+    requiredAscendancy, desired, minimum,
+  }), [jewelKey, effectiveConqueror, exactSeed, devotionVariant1, devotionVariant2, requiredAscendancy, desired, minimum]);
+  function editDraft() {
+    userEditedRef.current = true;
+    invalidate();
   }
+  useEffect(() => {
+    if (!initialSynced || !userEditedRef.current || !socket) return;
+    savePoe1TimelessSessionDraft(socket, draft, build.id);
+    userEditedRef.current = false;
+  }, [initialSynced, socket, draft, build.id]);
+
   async function search(nextDesired = desired) {
     if (!jewel?.supportsSeedSearch || !sockets.some(entry => entry.nodeId === socket)) return;
     invalidate();
-    rememberDraft(exactSeed, nextDesired);
+    savePoe1TimelessSessionDraft(socket, { ...draft, desired: nextDesired }, build.id);
     const guard = evaluateTimelessSearchGuard({ desired: nextDesired, minimum, exactSeed, requiredAscendancy });
     if (!guard.allowed) {
       if (guard.reason === 'missing_desired_mods') {
@@ -344,7 +355,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
   }
   function addMod(modId: number, run = false) {
     const next = desired.some(mod => mod.modId === modId) ? desired : [...desired, { modId, weight: 1, minCount: 1 }];
-    invalidate(); setDesired(next);
+    editDraft(); setDesired(next);
     if (run) void search(next);
   }
   const itemParams = (seed: number) => ({ jewelKey, seed, conqueror: selectedConqueror!.id,
@@ -362,7 +373,7 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
       if (!files.length || (await Promise.all(files.map(file => loadTimelessLutBuffer(file, '/data')))).some(buffer => !buffer)) throw new Error('LUT');
       if (generation.current !== ticket) return;
       transformBuild(current => current === build ? candidate : equipTimelessFinderItem(current, socket, item));
-      rememberDraft(String(seed));
+      savePoe1TimelessSessionDraft(socket, { ...draft, exactSeed: String(seed) }, build.id);
       setNotice(t(locale, 'timeless.equipped'));
     } catch (error) {
       if (generation.current === ticket) setError(error instanceof TimelessTimeoutError ? "timeout" : true);
@@ -408,10 +419,10 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
         <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
           <label className="col-span-2 grid min-w-0 gap-1 text-xs sm:col-span-1">{t(locale, 'timeless.socket')}<select data-testid="timeless-socket-select" className={inputClass} value={socket} onChange={event => { invalidate(); setSocket(Number(event.target.value)); }}>
             {sockets.map(entry => <option key={entry.nodeId} value={entry.nodeId}>{entry.label}</option>)}</select></label>
-          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { invalidate(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setLegacyConqueror(''); setRequiredAscendancy(''); setFilter(''); setModDropdownOpen(false); }}>
+          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.jewel')}<select data-testid="timeless-jewel-select" className={inputClass} value={jewelKey} onChange={event => { editDraft(); setJewelKey(event.target.value as TimelessFinderJewelId); setDesired([]); setExactSeed(''); setConqueror(''); setLegacyConqueror(''); setRequiredAscendancy(''); setFilter(''); setModDropdownOpen(false); }}>
             <optgroup label={uiText(locale, '经典军团 / 卡尔古', 'Classic Legion / Kalguur', '經典軍團 / 卡爾古')}>{jewels.filter(entry => ['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup>
             <optgroup label={uiText(locale, '深渊永恒珠宝', 'Abyssal Timeless Jewels', '深淵永恆珠寶')}>{jewels.filter(entry => !['gloriousVanity', 'lethalPride', 'brutalRestraint', 'militantFaith', 'elegantHubris', 'heroicTragedy'].includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</optgroup></select></label>
-          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.conqueror')}<select data-testid="timeless-conqueror-select" className={inputClass} value={conqueror === 'any' ? 'any' : selectedConqueror?.id ?? ''} onChange={event => { invalidate(); setConqueror(event.target.value); setLegacyConqueror(''); }}>
+          <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.conqueror')}<select data-testid="timeless-conqueror-select" className={inputClass} value={conqueror === 'any' ? 'any' : selectedConqueror?.id ?? ''} onChange={event => { editDraft(); setConqueror(event.target.value); setLegacyConqueror(''); }}>
             {jewel.conquerors.length > 1 && <option value="any">{t(locale, 'timeless.anyConqueror')}</option>}
             {jewel.conquerors.map(entry => <option key={entry.id} value={entry.id}>{entry.name}{jewelKey !== 'reclaimedMalevolence' ? ` · ${entry.keystoneName}` : ''}</option>)}</select></label>
           <div className="col-span-2 grid min-w-0 grid-cols-3 gap-1.5 sm:col-span-3 sm:gap-2">
@@ -444,10 +455,10 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
               `"Any conqueror" is selected: search and trade cover all current conquerors. Keystone and DPS/EHP previews, equip and copy use ${selectedConqueror.name} (${selectedConqueror.keystoneName}). Select a specific conqueror before buying or equipping.`,
               `目前已選「任意征服者」：交易與搜尋將涵蓋全部現役征服者；關鍵天賦、傷害及裝備/複製預覽使用 ${selectedConqueror.name}（${selectedConqueror.keystoneName}）。購買或裝備前可鎖定特定征服者。`)}</div>
           : <div className="min-w-0 break-words rounded border border-amber-500/20 p-3 text-xs"><strong>{t(locale, 'timeless.keystone')}: {selectedConqueror.keystoneName}</strong>{selectedConqueror.stats.map((line, index) => <p key={index}>{line}</p>)}</div>)}
-        {jewelKey === 'militantFaith' && <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">{([1, 2] as const).map(index => <label key={index} className="grid min-w-0 gap-1 text-xs">{t(locale, index === 1 ? 'timeless.devotionMod1' : 'timeless.devotionMod2')}<select data-testid={`timeless-devotion-${index}`} className={inputClass} value={index === 1 ? devotionVariant1 : devotionVariant2} onChange={event => { invalidate(); (index === 1 ? setDevotionVariant1 : setDevotionVariant2)(Number(event.target.value)); }}><option value={1}>{t(locale, 'timeless.anyDevotion')}</option>{devotionMods.filter(mod => mod.id !== 1).map(mod => <option key={mod.id} value={mod.id}>{mod.label}</option>)}</select></label>)}</div>}
-        {jewelKey === 'reclaimedMalevolence' && <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.requiredAscendancy')}<select data-testid="timeless-zorath-ascendancy" className={inputClass} value={requiredAscendancy} onChange={event => { invalidate(); setRequiredAscendancy(event.target.value); }}><option value="">{t(locale, 'timeless.anyConqueror')}</option>{ascendancyNotables.map(mod => <option key={mod.id} value={mod.id}>{mod.name}</option>)}</select></label>}
+        {jewelKey === 'militantFaith' && <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">{([1, 2] as const).map(index => <label key={index} className="grid min-w-0 gap-1 text-xs">{t(locale, index === 1 ? 'timeless.devotionMod1' : 'timeless.devotionMod2')}<select data-testid={`timeless-devotion-${index}`} className={inputClass} value={index === 1 ? devotionVariant1 : devotionVariant2} onChange={event => { editDraft(); (index === 1 ? setDevotionVariant1 : setDevotionVariant2)(Number(event.target.value)); }}><option value={1}>{t(locale, 'timeless.anyDevotion')}</option>{devotionMods.filter(mod => mod.id !== 1).map(mod => <option key={mod.id} value={mod.id}>{mod.label}</option>)}</select></label>)}</div>}
+        {jewelKey === 'reclaimedMalevolence' && <label className="grid min-w-0 gap-1 text-xs">{t(locale, 'timeless.requiredAscendancy')}<select data-testid="timeless-zorath-ascendancy" className={inputClass} value={requiredAscendancy} onChange={event => { editDraft(); setRequiredAscendancy(event.target.value); }}><option value="">{t(locale, 'timeless.anyConqueror')}</option>{ascendancyNotables.map(mod => <option key={mod.id} value={mod.id}>{mod.name}</option>)}</select></label>}
         <p className="text-xs">{t(locale, 'timeless.seedRange')}: {jewel.minSeed}–{jewel.maxSeed}</p>
-        {!jewel.supportsSeedSearch ? <><p className="break-words text-sm text-amber-200">{jewel.unsupportedReason}</p><label className="grid gap-1 text-xs">{t(locale, 'timeless.seed')}<input className={inputClass} type="number" min={100} max={8000} value={exactSeed || 100} onChange={event => setExactSeed(event.target.value)} /></label>{actions(Number(exactSeed || 100))}</> : <>
+        {!jewel.supportsSeedSearch ? <><p className="break-words text-sm text-amber-200">{jewel.unsupportedReason}</p><label className="grid gap-1 text-xs">{t(locale, 'timeless.seed')}<input className={inputClass} type="number" min={100} max={8000} value={exactSeed || 100} onChange={event => { editDraft(); setExactSeed(event.target.value); }} /></label>{actions(Number(exactSeed || 100))}</> : <>
           {/* Thread of Hope Ring Linkage + Quick Scope & Per-Node Filter (circular jewels only; Zorath uses path nodes) */}
           {supportsCircularNodeFilter ? (
           <div data-testid="timeless-toh-panel" className="min-w-0 space-y-2 rounded-lg border border-[#2b344c] bg-[#0a0e17] p-2.5 text-xs">
@@ -782,9 +793,9 @@ export function TimelessJewelFinderModal({ socketNodeId, onClose }: { socketNode
             )}
           </div>
           {desired.length > 0 && <div data-testid="timeless-desired-list" className="min-w-0 space-y-2 break-words rounded border border-zinc-700 p-2">{desired.map((mod, index) => <div key={mod.modId} className="flex min-w-0 flex-wrap items-center gap-2 text-xs"><span className="min-w-0 flex-1 basis-40 break-words">{mods.find(entry => entry.id === mod.modId)?.displayName}</span>
-            {(['weight', 'minCount'] as const).map(key => <label key={key} className="grid gap-1">{t(locale, key === 'weight' ? 'timeless.weight' : 'timeless.minCount')}<input className={`${inputClass} w-20`} type="number" min={key === 'minCount' ? 0 : undefined} value={mod[key]} onChange={event => { invalidate(); const parsed = Number(event.target.value); const safeVal = Number.isFinite(parsed) ? parsed : 0; setDesired(current => current.map((entry, i) => i === index ? { ...entry, [key]: key === 'minCount' ? Math.max(0, Math.floor(safeVal)) : safeVal } : entry)); }} /></label>)}
-            <button type="button" className={buttonClass} aria-label={uiText(locale, '移除', 'Remove', '移除')} onClick={() => { invalidate(); setDesired(current => current.filter(entry => entry.modId !== mod.modId)); }}>×</button></div>)}</div>}
-          <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input data-testid="timeless-min-score-input" type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { invalidate(); const parsed = Number(event.target.value); setMinimum(Number.isFinite(parsed) ? parsed : 0); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input data-testid="timeless-exact-seed-input" type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { invalidate(); setExactSeed(event.target.value); }} /></label>
+            {(['weight', 'minCount'] as const).map(key => <label key={key} className="grid gap-1">{t(locale, key === 'weight' ? 'timeless.weight' : 'timeless.minCount')}<input className={`${inputClass} w-20`} type="number" min={key === 'minCount' ? 0 : undefined} value={mod[key]} onChange={event => { editDraft(); const parsed = Number(event.target.value); const safeVal = Number.isFinite(parsed) ? parsed : 0; setDesired(current => current.map((entry, i) => i === index ? { ...entry, [key]: key === 'minCount' ? Math.max(0, Math.floor(safeVal)) : safeVal } : entry)); }} /></label>)}
+            <button type="button" className={buttonClass} aria-label={uiText(locale, '移除', 'Remove', '移除')} onClick={() => { editDraft(); setDesired(current => current.filter(entry => entry.modId !== mod.modId)); }}>×</button></div>)}</div>}
+          <div className="flex min-w-0 flex-wrap items-end gap-3"><label className="grid gap-1 text-xs">{t(locale, 'timeless.minTotalWeight')}<input data-testid="timeless-min-score-input" type="number" className={`${inputClass} w-24`} value={minimum} onChange={event => { editDraft(); const parsed = Number(event.target.value); setMinimum(Number.isFinite(parsed) ? parsed : 0); }} /></label><label className="grid gap-1 text-xs">{t(locale, 'timeless.exactSeed')}<input data-testid="timeless-exact-seed-input" type="number" min={jewel.minSeed} max={jewel.maxSeed} step={jewel.seedStep} className={`${inputClass} w-28`} value={exactSeed} onChange={event => { editDraft(); setExactSeed(event.target.value); }} /></label>
             <button type="button" data-testid="timeless-apply-exact-seed" className={buttonClass}
               disabled={!socket || !canApplyExactTimelessSeed(jewel, effectiveConqueror, exactSeed)}
               onClick={() => void equip(Number(exactSeed))}>

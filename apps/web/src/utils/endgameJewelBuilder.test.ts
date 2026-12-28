@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
-import type { Build } from '@webpob/core';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { parseItemText } from '@webpob/codec';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Build, Item, Locale } from '@webpob/core';
+import { EndgameJewelBuilderModal } from '../components/EndgameJewelBuilderModal';
+import { allocateAndSocketJewelInBuild } from './itemBuildTransition';
 import {
   createEmptyBuild,
   getTreeForGame,
@@ -34,6 +39,13 @@ import {
   WATCHERS_EYE_MOD_CATALOG,
 } from './endgameJewelBuilder';
 import { clearJewelWorkshopSession, savePoe1EndgameSessionDraft } from './jewelWorkshopSession';
+
+let modalState: { build: Build; locale: Locale };
+vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => modalState }));
+function renderBuilder(build: Build, socketNodeId: number, locale: Locale = 'en') {
+  modalState = { build, locale };
+  return renderToStaticMarkup(createElement(EndgameJewelBuilderModal, { socketNodeId, onClose: vi.fn() }));
+}
 
 const DATA_DIR = path.resolve(__dirname, '../../public/data');
 
@@ -393,6 +405,141 @@ describe('PoE 1 endgame jewel editing', () => {
     ]);
     expect(detectEquippedWatchersEyeState({ ...imported, name: 'Ordinary Jewel' })).toBeNull();
     expect(detectEquippedWatchersEyeState(undefined)).toBeNull();
+  });
+
+  function importedEye() {
+    const rawText = [
+      'Rarity: Unique', "Watcher's Eye", 'Prismatic Jewel', 'Limited to: 1', 'Item Level: 86', 'Quality: 12',
+      'Implicits: 1', 'Corrupted Blood cannot be inflicted on you',
+      '4% increased maximum Energy Shield', '6% increased maximum Life', '6% increased maximum Mana',
+      '+1.4% to Critical Strike Chance while affected by Hatred',
+      'Damage Penetrates 15% Cold Resistance while affected by Hatred', 'Corrupted',
+    ].join('\n');
+    return parseItemText(rawText, 'imported', 'poe1')!;
+  }
+
+  it('keeps the entire imported Eye when reordering or deduplicating the same aura selection', () => {
+    const { build } = emptyTree();
+    const source = importedEye();
+    expect(source).toMatchObject({ quality: 12, itemLevel: 86, corrupted: true,
+      implicits: ['Corrupted Blood cannot be inflicted on you'] });
+    const ids = ['hatred_cold_pen', 'hatred_cold_pen', 'hatred_base_crit'];
+    expect(createWatchersEyeItem(ids, undefined, source)).toEqual(source);
+    expect(createWatchersEyeItem(ids, 'preview', source)).toEqual({ ...source, id: 'preview' });
+    const equipped = applyWatchersEyeToBuild(build, source, 36634).build;
+    const saved = applyWatchersEyeToBuild(equipped, createWatchersEyeItem(ids, 'save'), 36634).build;
+    expect(saved.tree.socketedJewels![36634]).toBe(source.id);
+    expect(saved.items).toEqual({ imported: source });
+  });
+
+  it('swaps only the removed aura, keeping the exact Hatred roll, implicits, base rolls and corruption on export', () => {
+    const { build } = emptyTree();
+    const source = importedEye();
+    const ids = ['hatred_base_crit', 'zealotry_cast_speed'];
+    const preview = createWatchersEyeItem(ids, 'preview', source);
+    const equipped = applyWatchersEyeToBuild(build, source, 36634).build;
+    const edited = applyWatchersEyeToBuild(equipped, createWatchersEyeItem(ids), 36634).build.items.imported!;
+    expect(edited).toEqual({ ...preview, id: 'imported' });
+    const explicits = [
+      '4% increased maximum Energy Shield', '6% increased maximum Life', '6% increased maximum Mana',
+      '+1.4% to Critical Strike Chance while affected by Hatred', '15% increased Cast Speed while affected by Zealotry',
+    ];
+    const expected = { explicits, implicits: source.implicits, corrupted: true, quality: 12, itemLevel: 86 };
+    expect(edited).toMatchObject(expected);
+    expect(edited.modLines?.map(mod => mod.line)).toEqual([...source.implicits, ...explicits]);
+    expect(edited.rawText).toContain(['Implicits: 1', ...source.implicits, ...explicits, 'Corrupted'].join('\n'));
+    expect(edited.rawText).not.toContain('Penetrates');
+    expect(parseItemText(edited.rawText!, 'roundtrip', 'poe1')).toMatchObject(expected);
+    const twice = createWatchersEyeItem(ids, 'twice', { ...source, doubleCorrupted: true });
+    expect(twice.doubleCorrupted).toBe(true);
+    expect(twice.rawText).toContain('Twice Corrupted');
+  });
+
+  it('keeps uncatalogued aura rolls when space permits and caps the selection at three distinct mods', () => {
+    const unknown = 'Gain 5 Mana per Enemy Hit while affected by Clarity';
+    const source = createWatchersEyeItem(['hatred_base_crit']);
+    source.explicits.push(unknown);
+    const two = createWatchersEyeItem(['hatred_base_crit', 'hatred_cold_pen'], 'two', source);
+    expect(two.explicits).toContain(unknown);
+    const three = createWatchersEyeItem([
+      'hatred_base_crit', 'hatred_base_crit', 'hatred_cold_pen', 'zealotry_cast_speed', 'determination_armour',
+    ], 'three', source);
+    expect(three.explicits).not.toContain(unknown);
+    expect(detectEquippedWatchersEyeState(three)?.modIds).toEqual([
+      'hatred_base_crit', 'hatred_cold_pen', 'zealotry_cast_speed',
+    ]);
+  });
+
+  it('warns in all three locales before evicting a different Eye and keeps its original item intact', () => {
+    const { build } = emptyTree();
+    const source = importedEye();
+    const equipped = applyWatchersEyeToBuild(build, source, 36634).build;
+    const warning = 'data-testid="endgame-watchers-limit-conflict"';
+    expect(renderBuilder(equipped, 36634)).not.toContain(warning);
+    for (const [locale, message] of [
+      ['en', 'Limited to 1: socketing will automatically unsocket #36634.'],
+      ['zh-CN', '此传奇珠宝仅限镶嵌 1 颗：镶嵌后将自动取下插槽 #36634 中的同名珠宝。'],
+      ['zh-TW', '此傳奇珠寶僅限鑲嵌 1 顆：鑲嵌後將自動取下插槽 #36634 中的同名珠寶。'],
+    ] as const) {
+      const html = renderBuilder(equipped, 61419, locale);
+      expect(html).toContain(warning);
+      expect(html).toContain(message);
+    }
+    const incoming = createWatchersEyeItem(['zealotry_cast_speed'], source.id);
+    const saved = applyWatchersEyeToBuild(equipped, incoming, 61419).build;
+    const id = saved.tree.socketedJewels![61419]!;
+    expect(id).not.toBe(source.id);
+    expect(saved.tree.socketedJewels).toEqual({ 61419: id });
+    expect(saved.items.imported).toEqual(source);
+    expect(saved.items[id]).toEqual({ ...incoming, id });
+  });
+
+  it('opens the requested medium sub-socket, preserves displaced gear, and skips nested cluster hosts', () => {
+    const { build, tree } = emptyTree();
+    const cobalt: Item = { id: 'soul', name: 'Soul Glimmer', baseName: 'Cobalt Jewel', rarity: 'RARE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: ['7% increased maximum Life'] };
+    const cluster: Item = { ...cobalt, id: 'host', name: 'Cluster', baseName: 'Large Cluster Jewel',
+      implicits: ['Adds 8 Passive Skills', '2 Added Passive Skills are Jewel Sockets',
+        'Added Small Passive Skills grant: 12% increased Cold Damage'], explicits: [] };
+    const mind = { ...cobalt, id: 'mind', name: 'Mind Spark' };
+    let equipped = allocateAndSocketJewelInBuild(build, 32763, cluster, tree);
+    equipped = allocateAndSocketJewelInBuild(equipped, 26725, mind, tree);
+    equipped = allocateAndSocketJewelInBuild(equipped, 33753, cobalt, tree);
+    expect(equipped.tree.allocatedNodeIds).toContain(33753);
+    const sockets = listEndgameBuilderCandidateSockets(equipped, 'en', tree, 33753);
+    expect(resolveEndgameBuilderState(equipped, sockets, [], [], 33753).weSocketId).toBe(33753);
+    expect(renderBuilder(equipped, 33753)).toMatch(/data-testid="watchers-socket-select"[^]*?value="33753" selected=""/);
+    const eye = createWatchersEyeItem(['hatred_base_crit'], 'eye');
+    const next = applyWatchersEyeToBuild(equipped, eye, 33753).build;
+    expect(next.tree.socketedJewels).toMatchObject({ 33753: 'eye', 26725: 'mind', 32763: 'host' });
+    expect(next.items.soul).toEqual(cobalt);
+    expect(next.items.mind).toEqual(mind);
+    expect(next.tree.allocatedNodeIds).toContain(33753);
+    const pair = createForbiddenJewelPair('Nine Lives');
+    const result = applyForbiddenPairToBuild(equipped, pair, { socket1: 6910, socket2: 33753, tree });
+    expect(result.usedSockets).toEqual([6910, 33753]);
+    expect(result.build.tree.socketedJewels).toMatchObject({ 6910: pair.flame.id, 33753: pair.flesh.id, 26725: 'mind' });
+    expect(result.build.items.soul).toEqual(cobalt);
+    equipped.items.soul = { ...cobalt, baseName: 'Medium Cluster Jewel' };
+    expect(listEndgameBuilderCandidateSockets(equipped, 'en', tree, 33753).some(s => s.nodeId === 33753)).toBe(false);
+    expect(applyWatchersEyeToBuild(equipped, eye, 33753).socketed).toBe(false);
+  });
+
+  it('allows allocated or occupied virtual sub-sockets for both builders and rejects arbitrary IDs', () => {
+    const { build, tree } = emptyTree();
+    const virtual = 65540;
+    const eye = createWatchersEyeItem(['hatred_base_crit'], 'eye');
+    const pair = createForbiddenJewelPair('Nine Lives');
+    expect(applyWatchersEyeToBuild(build, eye, virtual).socketed).toBe(false);
+    expect(applyForbiddenPairToBuild(build, pair, { socket1: virtual, socket2: 26725, tree }).socketed).toBe(false);
+    build.tree.clusterNodeIds = [virtual];
+    const equipped = applyWatchersEyeToBuild(build, eye, virtual).build;
+    expect(equipped.tree.socketedJewels![virtual]).toBe('eye');
+    expect(listEndgameBuilderCandidateSockets(equipped, 'en', tree, virtual).some(s => s.nodeId === virtual)).toBe(true);
+    const result = applyForbiddenPairToBuild(equipped, pair, { socket1: virtual, socket2: 26725, tree });
+    expect(result.usedSockets).toEqual([virtual, 26725]);
+    expect(result.build.tree.socketedJewels).toMatchObject({ [virtual]: pair.flame.id, 26725: pair.flesh.id });
+    expect(result.build.items.eye).toEqual(eye);
   });
 
   it('hydrates the actual Flame and Flesh sockets in either order and rejects mismatched notables', () => {
