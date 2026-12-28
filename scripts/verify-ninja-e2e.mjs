@@ -9641,6 +9641,15 @@ async function verifyIssue67And68JewelSocketsAndHydration(port, viewport) {
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conqueror-select"] option[value="Kaom"]'))`, 'Kaom conqueror loaded');
     await setSelect('[data-testid="timeless-conqueror-select"]', 'Kaom');
     await setNumberInput('[data-testid="timeless-exact-seed-input"]', '12345');
+    // P2-8 browser regression: close without searching/applying -> reopen empty socket -> draft restored
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-finder-modal"] button[aria-label="關閉"]')`, 'Close Timeless Finder without submitting');
+    await waitForBrowser(cdp, `!document.querySelector('[data-testid="timeless-finder-modal"]')`, 'Timeless Finder closed with unsent draft');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]')`, 'Reopen empty PoE 1 socket to verify unsent draft');
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="timeless-finder-modal"]')?.dataset.initialSynced === 'true' && document.querySelector('[data-testid="timeless-exact-seed-input"]')?.value === '12345' && document.querySelector('[data-testid="timeless-conqueror-select"]')?.value === 'Kaom'`,
+      'PoE 1 Timeless Finder restored unsent draft 12345 on empty socket',
+    );
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-apply-exact-seed"]:not([disabled])'))`, '1-click Apply Exact Seed 12345 enabled');
     await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Apply exact seed 12345');
     await waitForBrowser(
@@ -9674,6 +9683,17 @@ async function verifyIssue67And68JewelSocketsAndHydration(port, viewport) {
     );
     const poe1FinalCount = await cdp.evaluate(`Object.keys(JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items || {}).length`);
     assert(poe1FinalCount === 1, `Expected 1 PoE 1 item (zero orphaned stash duplicates), got ${poe1FinalCount}`);
+    // P1-2 browser regression: switching jewel family to Militant Faith preserves Lethal Pride in Build Stash
+    await setSelect('[data-testid="timeless-jewel-select"]', 'militantFaith');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conqueror-select"] option[value="Dominus"]'))`, 'Dominus conqueror loaded');
+    await setSelect('[data-testid="timeless-conqueror-select"]', 'Dominus');
+    await setNumberInput('[data-testid="timeless-exact-seed-input"]', '4100');
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Replace Lethal Pride with Militant Faith 4100');
+    await waitForBrowser(
+      cdp,
+      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build; const id = b?.tree?.socketedJewels?.[${poe1SocketId}]; return id && id !== ${JSON.stringify(poe1FirstId)} && b?.items?.[${JSON.stringify(poe1FirstId)}]?.name === 'Lethal Pride'; })()`,
+      'Militant Faith minted new ID while preserving displaced Lethal Pride in stash',
+    );
     await checkOverflow('poe1 timeless finder zh-TW hydrated');
 
     return { targetSocket, poe1SocketId };
