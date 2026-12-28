@@ -333,6 +333,157 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
         expect(calcAfter.defence.effectiveHitPool, c.label).toBe(calcBefore.defence.effectiveHitPool);
       }
     });
+
+    it('preserves Guardian Boss tier, 0% unset penetration, max hits, and EHP when editing Uber Atziri presets in either tab', () => {
+      const atziriEditCases = [
+        {
+          label: 'Double Flameblast clear Fire Pen',
+          presetId: 'uber_atziri_flameblast',
+          configTestId: 'config-enemy-pen-fire',
+          calcsTestId: 'calcs-custom-pen-fire',
+          value: '',
+          clearedPenKey: 'enemyFirePen',
+          expectedIncoming: [0, 39088, 0, 0, 0],
+          expectedEffectivePen: [0, 0, 0, 0, 0],
+        },
+        {
+          label: 'Storm Call clear Lightning Pen',
+          presetId: 'uber_atziri_storm_call',
+          configTestId: 'config-enemy-pen-lightning',
+          calcsTestId: 'calcs-custom-pen-lightning',
+          value: '',
+          clearedPenKey: 'enemyLightningPen',
+          expectedIncoming: [0, 0, 0, 11800, 0],
+          expectedEffectivePen: [0, 0, 0, 0, 0],
+        },
+        {
+          label: 'Double Flameblast Cold Damage 40000',
+          presetId: 'uber_atziri_flameblast',
+          configTestId: 'config-enemy-hit-cold',
+          calcsTestId: 'calcs-custom-hit-cold',
+          value: '40000',
+          clearedPenKey: undefined,
+          expectedIncoming: [0, 39088, 40000, 0, 0],
+          expectedEffectivePen: [0, 10, 0, 0, 0],
+        },
+        {
+          label: 'Storm Call Cold Damage 40000',
+          presetId: 'uber_atziri_storm_call',
+          configTestId: 'config-enemy-hit-cold',
+          calcsTestId: 'calcs-custom-hit-cold',
+          value: '40000',
+          clearedPenKey: undefined,
+          expectedIncoming: [0, 0, 40000, 11800, 0],
+          expectedEffectivePen: [0, 0, 0, 10, 0],
+        },
+        {
+          label: 'Double Flameblast Fire Pen 15 keeps Cold/Lightning max hits unpenalized',
+          presetId: 'uber_atziri_flameblast',
+          configTestId: 'config-enemy-pen-fire',
+          calcsTestId: 'calcs-custom-pen-fire',
+          value: '15',
+          clearedPenKey: undefined,
+          expectedIncoming: [0, 39088, 0, 0, 0],
+          expectedEffectivePen: [0, 15, 0, 0, 0],
+        },
+      ] as const;
+
+      const seedUberAtziriBuild = (presetId: string) => {
+        const b = createEmptyBuild('poe1');
+        b.level = 100;
+        b.config = {
+          ...b.config,
+          enemyLevel: 85,
+          enemyIsBoss: 'Pinnacle',
+          rawInputs: { presetBossSkills: 'None', enemyIsBoss: 'Uber', __enemyIsUber: true, enemyCritChance: 0 },
+        };
+        const patch = buildEnemyHitConfigPatchFromPreset(
+          b.config.rawInputs,
+          findBossSkillPreset('poe1', presetId)!,
+          { enemyLevel: b.config.enemyLevel, enemyIsBoss: b.config.enemyIsBoss },
+        );
+        b.config = { ...b.config, ...patch };
+        return b;
+      };
+
+      for (const c of atziriEditCases) {
+        // 1. Edit in Configuration tab
+        state.build = seedUberAtziriBuild(c.presetId);
+        function ConfigAtziriProbe() {
+          const tree = ConfigTab();
+          if (state.build.config.rawInputs?.bossSkillPreset) {
+            expect(changeInput(tree, c.configTestId, c.value), c.label + ' config input').toBe(true);
+          }
+          return tree;
+        }
+        renderToStaticMarkup(createElement(ConfigAtziriProbe));
+        const fromConfig = structuredClone(state.build);
+
+        // 2. Edit in Calcs HitSimulator tab
+        state.build = seedUberAtziriBuild(c.presetId);
+        function CalcsAtziriProbe() {
+          const tree = HitSimulator({ ...state, defence: state.calc.defence });
+          if (state.build.config.rawInputs?.bossSkillPreset) {
+            const opened = changeInput(tree, c.calcsTestId, c.value);
+            if (!opened) {
+              const toggleBtn = (n: ReactNode): boolean => Children.toArray(n).some(ch => {
+                if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string; onClick?: () => void }>(ch)) return false;
+                if (ch.props['data-testid'] === 'calcs-custom-hit-toggle') {
+                  ch.props.onClick!();
+                  return true;
+                }
+                return toggleBtn(ch.props.children);
+              });
+              expect(toggleBtn(tree), c.label + ' expand custom drawer').toBe(true);
+            }
+          }
+          return tree;
+        }
+        renderToStaticMarkup(createElement(CalcsAtziriProbe));
+        const fromCalcs = structuredClone(state.build);
+
+        expect(fromConfig.config.enemyIsBoss, c.label).toBe('Guardian');
+        expect(fromCalcs.config.enemyIsBoss, c.label).toBe('Guardian');
+        expect(fromConfig.config.rawInputs, c.label).toEqual(fromCalcs.config.rawInputs);
+        expect(fromConfig.config.rawInputs, c.label).not.toHaveProperty('bossSkillPreset');
+        expect(fromConfig.config.rawInputs, c.label).not.toHaveProperty('enemyIsBoss');
+        expect(fromConfig.config.rawInputs, c.label).not.toHaveProperty('__enemyIsUber');
+        if (c.clearedPenKey) {
+          expect(fromConfig.config.rawInputs, c.label).not.toHaveProperty(c.clearedPenKey);
+        }
+
+        const xmlConfig = buildToPobXml(fromConfig);
+        const xmlCalcs = buildToPobXml(fromCalcs);
+        expect(xmlConfig, c.label).toBe(xmlCalcs);
+        expect(xmlConfig, c.label).toContain('<Input name="enemyIsBoss" string="Boss" />');
+        expect(xmlConfig, c.label).not.toContain('string="Uber"');
+        expect(xmlConfig, c.label).not.toContain('presetBossSkills');
+        expect(xmlConfig, c.label).not.toContain('bossSkillPreset');
+
+        const reimported = xmlToBuild(xmlConfig);
+        expect(reimported.config.enemyIsBoss, c.label).toBe('Guardian');
+        expect(reimported.config.rawInputs?.__enemyIsUber, c.label).toBeUndefined();
+
+        const calcBefore = calculateBuild(fromConfig);
+        const calcAfter = calculateBuild(reimported);
+        expect(calcBefore.defence.mitigationBreakdown!.byType.map(r => r.incomingRaw), c.label).toEqual([...c.expectedIncoming]);
+        expect(calcAfter.defence.mitigationBreakdown!.byType.map(r => r.incomingRaw), c.label).toEqual([...c.expectedIncoming]);
+        expect(calcBefore.defence.mitigationBreakdown!.byType.map(r => r.enemyPenPct), c.label).toEqual([...c.expectedEffectivePen]);
+        expect(calcAfter.defence.mitigationBreakdown!.byType.map(r => r.enemyPenPct), c.label).toEqual([...c.expectedEffectivePen]);
+        expect(calcAfter.defence.maxFireHitTaken, c.label).toBe(calcBefore.defence.maxFireHitTaken);
+        expect(calcAfter.defence.maxColdHitTaken, c.label).toBe(calcBefore.defence.maxColdHitTaken);
+        expect(calcAfter.defence.maxLightningHitTaken, c.label).toBe(calcBefore.defence.maxLightningHitTaken);
+        expect(calcAfter.defence.effectiveHitPool, c.label).toBe(calcBefore.defence.effectiveHitPool);
+
+        // Stored pre-preset Uber Pinnacle snapshot remains intact for Reset
+        const resetPatch = buildEnemyHitConfigPatchFromPreset(fromConfig.config.rawInputs, null);
+        expect(resetPatch, c.label + ' reset').toEqual({
+          enemyLevel: 85,
+          enemyIsBoss: 'Pinnacle',
+          rawInputs: { enemyCritChance: 0, enemyIsBoss: 'Uber', __enemyIsUber: true },
+        });
+      }
+    });
   }
 
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('prefers the calculated weakest hit in %s', locale => {

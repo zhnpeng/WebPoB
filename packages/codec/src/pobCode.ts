@@ -1256,15 +1256,22 @@ export function buildToPobXml(build: Build): string {
   // <Config>
   const cfg = build.config;
   const poe2 = build.game === 'poe2';
-  const activeNativePreset = !poe2
-    ? findBossSkillPreset('poe1', typeof cfg.rawInputs?.bossSkillPreset === 'string' ? cfg.rawInputs.bossSkillPreset : undefined)
-    : undefined;
-  const mappedUpstream = resolveUpstreamPoe1SkillForPresetId(activeNativePreset?.id);
-  const isUber = Boolean(cfg.rawInputs?.__enemyIsUber) || cfg.rawInputs?.enemyIsBoss === 'Uber' || Boolean(activeNativePreset?.isUber);
-  const boss = isUber ? 'Uber'
-    : cfg.enemyIsBoss === 'Guardian' ? 'Boss'
-    : cfg.enemyIsBoss;
-  const exportEnemyTier: BuildConfig['enemyIsBoss'] = boss === 'Uber' ? 'Pinnacle' : cfg.enemyIsBoss;
+  const activeNativePreset = findBossSkillPreset(
+    build.game,
+    typeof cfg.rawInputs?.bossSkillPreset === 'string' ? cfg.rawInputs.bossSkillPreset : undefined,
+  );
+  const mappedUpstream = !poe2 ? resolveUpstreamPoe1SkillForPresetId(activeNativePreset?.id) : undefined;
+  const effectiveEnemyTier: BuildConfig['enemyIsBoss'] = activeNativePreset?.enemyIsBoss ?? cfg.enemyIsBoss;
+  const isUber =
+    Boolean(activeNativePreset?.isUber) ||
+    (effectiveEnemyTier === 'Pinnacle' &&
+      (Boolean(cfg.rawInputs?.__enemyIsUber) || cfg.rawInputs?.enemyIsBoss === 'Uber'));
+  const boss = isUber
+    ? 'Uber'
+    : effectiveEnemyTier === 'Guardian'
+      ? 'Boss'
+      : effectiveEnemyTier;
+  const exportEnemyTier: BuildConfig['enemyIsBoss'] = boss === 'Uber' ? 'Pinnacle' : effectiveEnemyTier;
   const defaultEnemyLevel = resolveDefaultEnemyLevel(build.game, exportEnemyTier, build.level, { isUber: boss === 'Uber' });
   const effectiveExportEnemyLevel = !poe2
     ? (typeof cfg.enemyLevel === 'number' && Number.isFinite(cfg.enemyLevel) && cfg.enemyLevel > 0

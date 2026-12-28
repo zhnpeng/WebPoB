@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  applyEnemyHitFieldEdit,
   buildEnemyHitConfigPatchFromPreset,
   clearEnemyHitPresetOnEnemyTypeChange,
   ENEMY_HIT_RAW_INPUT_KEYS,
@@ -365,6 +366,68 @@ describe('Incoming hit simulation config', () => {
       enemyFireDamage: 24430,
       enemyFirePen: 10,
     });
+
+    const stormCallBuild = createSamplePoe1Build();
+    Object.assign(
+      stormCallBuild.config,
+      buildEnemyHitConfigPatchFromPreset(undefined, findBossSkillPreset('poe1', 'uber_atziri_storm_call')!, stormCallBuild.config),
+    );
+    const stormCallXml = buildToPobXml(stormCallBuild);
+    expect(stormCallXml).toContain('<Input name="enemyIsBoss" string="Uber" />');
+    expect(stormCallXml).toContain('<Input name="enemyFirePen" number="0" />');
+    expect(stormCallXml).toContain('<Input name="enemyColdPen" number="0" />');
+    expect(stormCallXml).toContain('<Input name="enemyLightningPen" number="10" />');
+    const restoredStormCall = xmlToBuild(stormCallXml);
+    expect(restoredStormCall.config.enemyIsBoss).toBe('Guardian');
+    expect(restoredStormCall.config.rawInputs).toMatchObject({
+      bossSkillPreset: 'uber_atziri_storm_call',
+      enemyIsBoss: 'Uber',
+      __enemyIsUber: true,
+      enemyLightningDamage: 11800,
+      enemyLightningPen: 10,
+    });
+
+    // R7-P2-1: Editing any hit/penetration field on either Guardian-tier Uber Atziri preset exports Desktop "Boss"
+    // (never "Uber"), keeping 0% unset penetration while preserving _prePreset* state for Reset.
+    for (const [presetId, clearKey] of [
+      ['uber_atziri_flameblast', 'enemyFirePen'],
+      ['uber_atziri_storm_call', 'enemyLightningPen'],
+    ] as const) {
+      const customAtziri = createSamplePoe1Build();
+      customAtziri.config.enemyLevel = 85;
+      customAtziri.config.enemyIsBoss = 'Pinnacle';
+      customAtziri.config.rawInputs = { enemyIsBoss: 'Uber', __enemyIsUber: true };
+      Object.assign(
+        customAtziri.config,
+        buildEnemyHitConfigPatchFromPreset(
+          customAtziri.config.rawInputs,
+          findBossSkillPreset('poe1', presetId)!,
+          { enemyLevel: customAtziri.config.enemyLevel, enemyIsBoss: customAtziri.config.enemyIsBoss },
+        ),
+      );
+      customAtziri.config.rawInputs = applyEnemyHitFieldEdit(customAtziri.config.rawInputs ?? {}, clearKey, '', {
+        game: 'poe1',
+        effectiveEnemyLevel: customAtziri.config.enemyLevel,
+      });
+      expect(customAtziri.config.enemyIsBoss).toBe('Guardian');
+      expect(customAtziri.config.rawInputs).not.toHaveProperty('bossSkillPreset');
+      expect(customAtziri.config.rawInputs).not.toHaveProperty(clearKey);
+      const customXml = buildToPobXml(customAtziri);
+      expect(customXml).toContain('<Input name="enemyIsBoss" string="Boss" />');
+      expect(customXml).not.toContain('string="Uber"');
+      expect(customXml).not.toContain('presetBossSkills');
+      expect(customXml).not.toContain('bossSkillPreset');
+      const restoredCustom = xmlToBuild(customXml);
+      expect(restoredCustom.config.enemyIsBoss).toBe('Guardian');
+      expect(restoredCustom.config.rawInputs?.__enemyIsUber).toBeUndefined();
+      expect(restoredCustom.config.rawInputs).not.toHaveProperty(clearKey);
+      const resetAfterEdit = buildEnemyHitConfigPatchFromPreset(customAtziri.config.rawInputs, null);
+      expect(resetAfterEdit).toEqual({
+        enemyLevel: 85,
+        enemyIsBoss: 'Pinnacle',
+        rawInputs: { enemyIsBoss: 'Uber', __enemyIsUber: true },
+      });
+    }
 
     // Editing enemyLevel below Lv.80 (e.g. 72 -> 3.6x convMult) keeps canonical pre-conversion Physical on export & reimport
     for (const [id, expectedBasePhys] of [

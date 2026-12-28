@@ -1290,8 +1290,8 @@ export function resolveActiveDesktopPoe1BossSkill(
     return undefined;
   }
   const effectiveBoss =
-    ((raw.enemyIsBoss === 'Uber' || raw.__enemyIsUber === true) && config.enemyIsBoss === 'Pinnacle')
-      ? 'Uber'
+    raw.enemyIsBoss === 'Uber' || raw.__enemyIsUber === true
+      ? (config.enemyIsBoss === 'Pinnacle' ? 'Uber' : config.enemyIsBoss)
       : typeof raw.enemyIsBoss === 'string' && raw.enemyIsBoss.trim() !== ''
         ? raw.enemyIsBoss.trim()
         : config.enemyIsBoss;
@@ -1679,6 +1679,10 @@ export function applyEnemyHitFieldEdit(
     delete rawInputs.enemyHitRollMode;
   }
   delete rawInputs.bossSkillPreset;
+  if (nativePreset && nativePreset.enemyIsBoss !== 'Pinnacle') {
+    delete rawInputs.enemyIsBoss;
+    delete rawInputs.__enemyIsUber;
+  }
   if (!hasDesktopPreset || key === 'enemyDamageType') {
     delete rawInputs.presetBossSkills;
     delete rawInputs.enemyDamageRollRange;

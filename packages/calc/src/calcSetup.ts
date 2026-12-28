@@ -10,6 +10,7 @@ import { collectSetupTree } from './setupTreeCollection.js';
  */
 import {
   DAMAGE_TYPES,
+  findBossSkillPreset,
   getBaseWeaponSlotName,
   isSlotActiveForWeaponSet,
   KeywordFlag,
@@ -279,7 +280,15 @@ export function runCalcSetup(build: Build): CalcSetupResult {
         source: isPinnacleOrUber ? 'Pinnacle Boss' : 'Map Boss',
       });
     }
-    if (cfg.rawInputs?.__enemyIsUber) {
+    const activeNativeForSetup = findBossSkillPreset(
+      build.game,
+      typeof cfg.rawInputs?.bossSkillPreset === 'string' ? cfg.rawInputs.bossSkillPreset : undefined,
+    );
+    if (
+      Boolean(activeNativeForSetup?.isUber) ||
+      (cfg.enemyIsBoss === 'Pinnacle' &&
+        (Boolean(cfg.rawInputs?.__enemyIsUber) || cfg.rawInputs?.enemyIsBoss === 'Uber'))
+    ) {
       auraEnemyDb.addMod({
         name: 'DamageTaken',
         type: 'MORE',
