@@ -10165,6 +10165,52 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-boss-preset-select"]'))`, 'Calcs ready after reimport');
     await verifyMavenEdited('PoB code reimport');
 
+    // 3a-stress. R10-P2-1: +100% Phys as Extra Ele stress toggle on imported Desktop Maven Memory Game
+    // lowers EHP with 51,025 waterfall, and reselecting native `uber_maven_memory_game` preserves both waterfall and EHP.
+    await loadDesktopBuild(
+      '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Maven Memory Game"/>',
+      'Desktop Uber Maven Memory Game for +100% Phys as Extra Ele stress parity',
+    );
+    const mavenStressOffEhp = await cdp.evaluate(`${state}?.calc?.effectiveHitPool ?? 0`);
+    const physExtraBtn = `Array.from(document.querySelectorAll('[data-testid="calcs-stress-toggles"] button')).find(b => (b.textContent || '').includes('+100%'))`;
+    await cdpClick(cdp, viewport, physExtraBtn, 'Enable +100% Phys as Extra Ele stress toggle on imported Maven');
+    await waitForBrowser(
+      cdp,
+      `Boolean((${physExtraBtn})?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText.includes('51,025'))`,
+      'Imported Maven +100% Phys as Extra Ele waterfall 51,025 settled',
+    );
+    await settledCalcSnapshot(cdp);
+    const importedStressed = await cdp.evaluate(`({
+      pressed: (${physExtraBtn})?.getAttribute('aria-pressed'),
+      waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      ehp: ${state}?.calc?.effectiveHitPool ?? 0,
+    })`);
+    assert(
+      importedStressed.pressed === 'true' &&
+        importedStressed.waterfall.includes('51,025') &&
+        Number.isFinite(importedStressed.ehp) &&
+        importedStressed.ehp > 0 &&
+        importedStressed.ehp < mavenStressOffEhp,
+      `Expected stressed imported Maven EHP < ${mavenStressOffEhp} with 51,025 waterfall, got ${JSON.stringify(importedStressed)}`,
+    );
+    await setSelect('[data-testid="calcs-boss-preset-select"]', 'uber_maven_memory_game');
+    await settledCalcSnapshot(cdp);
+    const nativeStressed = await cdp.evaluate(`({
+      preset: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      pressed: (${physExtraBtn})?.getAttribute('aria-pressed'),
+      waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      ehp: ${state}?.calc?.effectiveHitPool ?? 0,
+    })`);
+    assert(
+      nativeStressed.preset === 'uber_maven_memory_game' &&
+        nativeStressed.pressed === 'true' &&
+        nativeStressed.waterfall.includes('51,025') &&
+        nativeStressed.ehp === importedStressed.ehp,
+      `Reselecting native uber_maven_memory_game under +100% Phys as Extra Ele drifted from imported (${JSON.stringify(importedStressed)} vs ${JSON.stringify(nativeStressed)})`,
+    );
+
     // 3b. Imported Desktop Uber Shaper Ball -> verify evaluated 13,584 Cold & SpellProjectile -> edit Cold Pen = 15 in ConfigTab -> clear override & switch Enemy Type to None -> verify full Desktop preset cleanup
     await loadDesktopBuild(
       '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Shaper Ball"/>',

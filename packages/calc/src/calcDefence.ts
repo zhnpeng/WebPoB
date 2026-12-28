@@ -17,7 +17,7 @@ import {
   ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, reconcileBossPresetRawInputs, resolvePresetDamageForRollMode,
   UPSTREAM_POB1_BOSS_SKILLS, evaluateUpstreamPoe1BossSkill, poe1MonsterPhysConversionMult,
   resolveEffectivePoe1DesktopEnemyLevel,
-  resolveNativeConvertedPresetBasePhysical, evaluateNativeConvertedPresetDamageAtLevel,
+  resolveNativeConvertedPresetBasePhysical, resolveUpstreamPoe1SkillForPresetId,
   type MultiHitSimulationStep, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
   type DefenceHitSimulationSummary, type DefenceDamageTypeBreakdown, type DefenceMitigationSourceEntry,
   type DefenceMultiplicativeFactor, type DefenceDamageType, type EnemyDamageCategory,
@@ -2799,9 +2799,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const convertedNativeBasePhys = activeBossPreset && isPoe1
     ? resolveNativeConvertedPresetBasePhysical(activeBossPreset, rawConfig, rollMode)
     : undefined;
-  const convertedNativeAtLevel = activeBossPreset && convertedNativeBasePhys !== undefined
-    ? evaluateNativeConvertedPresetDamageAtLevel(activeBossPreset, convertedNativeBasePhys, level)
+  const convertedNativeUpstream = convertedNativeBasePhys !== undefined
+    ? resolveUpstreamPoe1SkillForPresetId(activeBossPreset?.id)
     : undefined;
+  const nativeSkillPhysConversions = convertedNativeUpstream
+    ? (convertedNativeUpstream.isUber
+        ? UPSTREAM_POB1_BOSS_SKILLS[convertedNativeUpstream.upstreamName]?.additionalStats?.uber?.skillPhysConversions
+        : UPSTREAM_POB1_BOSS_SKILLS[convertedNativeUpstream.upstreamName]?.additionalStats?.base?.skillPhysConversions)
+    : undefined;
+  const activePhysConversions = upstreamSkill?.skillPhysConversions ?? nativeSkillPhysConversions;
   const rolled = activeBossPreset && types.every(type => {
     const key = 'enemy' + type + 'Damage';
     return !hasInput(key) || Number(rawConfig[key]) === activeBossPreset.damage[type];
@@ -2814,19 +2820,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       const base = hasInput(key) ? inputNumber(key, 0) : upstreamSkill.placeholderDamage[type];
       return clamp(base, 0, 1e12) * rollScale;
     }
-    if (convertedNativeAtLevel) {
-      return clamp(convertedNativeAtLevel[type], 0, 1e12);
+    if (convertedNativeBasePhys !== undefined) {
+      return i === 0 ? clamp(convertedNativeBasePhys, 0, 1e12) : 0;
     }
     const fallback = normal && isPoe1 && i > 0 ? 0 : i === 4 ? Math.round(defaultDamage / (uber ? 4 : 2.5)) : defaultDamage;
     return rolled?.[type] ?? clamp(inputNumber('enemy' + type + 'Damage',
       activeBossPreset?.damage[type] ?? fallback) * rollScale, 0, 1e12);
   });
+  // CalcDefence.lua totalEnemyDamageIn precedes PhysicalDamageGainAs*, conversion, damage modifiers and crit.
+  const enemyTotal = incoming.reduce((sum, hit) => sum + hit, 0);
   const extraElemental = incoming[0]! * clamp(inputNumber('simMapPhysAsExtraEle', 0), 0, 1e6) / 300;
-  for (let i = 1; i <= 3; i++) incoming[i]! += extraElemental;
-  // CalcDefence.lua totalEnemyDamageIn precedes conversion, damage modifiers and crit.
-  const enemyTotal = convertedNativeBasePhys !== undefined
-    ? convertedNativeBasePhys + extraElemental * 3
-    : incoming.reduce((sum, hit) => sum + hit, 0);
   const categoryIndex = categories.findIndex(value => value === category);
   const projectileShare = category === 'Average' ? 0.5 : category === 'Projectile' || category === 'SpellProjectile' ? 1 : 0;
   const average = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -2905,17 +2908,21 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const enemyCriticalMultiplier = 1 + enemyCritDamage *
     (db.flag(['NoCritExtraDamage', 'CritImmune']) ? 0 : critExtraTakenIncMult * db.more(['CritExtraDamageTaken', 'EnemyCritExtraDamage']));
   const unmitigatedDamage = incoming.map((hit, i) => hit * (enemyDamageMults[i] ?? 1));
-  if (upstreamSkill && incoming[0]) {
+  if (activePhysConversions && incoming[0]) {
     // Split the original Physical hit once. Only converted elemental damage gains
     // the monster conversion bonus, and it inherits both source and target modifiers.
-    const conversions = upstreamSkill.skillPhysConversions;
-    const totalPct = Object.values(conversions).reduce((sum, pct) => sum + pct, 0);
+    const totalPct = Object.values(activePhysConversions).reduce((sum, pct) => sum + (pct ?? 0), 0);
     const scale = 1 / Math.max(100, totalPct);
     unmitigatedDamage[0]! *= 1 - Math.min(totalPct, 100) / 100;
     for (const [i, type] of types.entries()) {
-      if (type === 'Physical' || !conversions[type]) continue;
+      if (type === 'Physical' || !activePhysConversions[type]) continue;
       const bonus = type === 'Chaos' ? 1 : poe1MonsterPhysConversionMult(level);
-      unmitigatedDamage[i]! += incoming[0] * conversions[type] * scale * bonus * enemyDamageMult(i, 0);
+      unmitigatedDamage[i]! += incoming[0]! * activePhysConversions[type]! * scale * bonus * enemyDamageMult(i, 0);
+    }
+  }
+  if (extraElemental > 0) {
+    for (let i = 1; i <= 3; i++) {
+      unmitigatedDamage[i]! += extraElemental * enemyDamageMult(i, 0);
     }
   }
   const enemyCritEffect = 1 + effectiveCritChance * (enemyCriticalMultiplier - 1);

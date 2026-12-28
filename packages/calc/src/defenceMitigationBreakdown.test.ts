@@ -660,13 +660,15 @@ describe('Survive Lab stress inputs', () => {
     }
   });
 
-  it('applies capped map penalties and splits extra damage before shifting', () => {
+  it('applies capped map penalties and splits extra damage before shifting without inflating EHP numerator', () => {
+    const unstressed = simulate('poe1', { rawInputs: { ...physical(900), simMapMinusMaxRes: 60 } }, [mod('PhysicalDamageTakenAsFire', 50)]);
     const { defence, summary } = simulate('poe1', { rawInputs: { ...physical(900),
       simMapMinusMaxRes: 60, simMapPhysAsExtraEle: 100 } }, [mod('PhysicalDamageTakenAsFire', 50)]);
     expect([defence.fireMaxResist, defence.coldMaxResist, defence.lightningMaxResist, defence.chaosMaxResist])
       .toEqual([35, 35, 35, 35]);
     expect(summary.byType.map(row => row.incomingRaw)).toEqual([900, 300, 300, 300, 0]);
     expect(summary.byType[1]!.afterShift).toBe(750);
+    expect(defence.effectiveHitPool).toBeLessThan(unstressed.defence.effectiveHitPool);
   });
 
   it.each([['Min', 7817, 850], ['Average', 8686, 1000], ['Max', 9555, 1150]] as const)(
@@ -1193,6 +1195,126 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
         expect(defence.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual([val, val, val, val, val]);
         expect(defence.mitigationBreakdown!.byType.map(r => r.enemyPenPct)).toEqual([0, 0, 0, 0, 0]);
         expect(defence.effectiveHitPool).toBe(expectedEhp);
+      }
+      // Unconverted historical 5-component Meteor control with +100% Phys as Extra Ele derives gain from its Physical fifth
+      // and lowers EHP instead of inflating the raw EHP base.
+      const histStressed = structuredClone(hist);
+      histStressed.config.rawInputs = { ...histStressed.config.rawInputs, simMapPhysAsExtraEle: 100 };
+      const histStressedCalc = calculateBuild(histStressed).defence;
+      const expectedWithExtra = Math.round((val + val / 3) * 100) / 100;
+      expect(histStressedCalc.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual([
+        val,
+        expectedWithExtra,
+        expectedWithExtra,
+        expectedWithExtra,
+        val,
+      ]);
+      expect(histStressedCalc.effectiveHitPool).toBeLessThan(expectedEhp);
+      expect(calculateBuild(xmlToBuild(buildToPobXml(histStressed))).defence.effectiveHitPool).toBe(histStressedCalc.effectiveHitPool);
+    }
+
+    // R10-P2-1: +100% Phys as Extra Ele stress simulation on converted PoE 1 boss skills uses the pre-conversion Physical base
+    // on both imported Desktop and native WebPoB paths while preserving the pre-gain EHP numerator.
+    const mavenGolden = snapshots.find(s => s.id === 'poe1_uber_maven_memory_game_eternal_damnation')!;
+    const goldenImportedOff = xmlToBuild(mavenGolden.xml);
+    const goldenImportedOn = structuredClone(goldenImportedOff);
+    goldenImportedOn.config.rawInputs = { ...goldenImportedOn.config.rawInputs, simMapPhysAsExtraEle: 100 };
+    const goldenNativeOn = xmlToBuild(mavenGolden.xml);
+    Object.assign(
+      goldenNativeOn.config,
+      buildEnemyHitConfigPatchFromPreset(
+        goldenNativeOn.config.rawInputs,
+        findBossSkillPreset('poe1', 'uber_maven_memory_game')!,
+        goldenNativeOn.config,
+      ),
+    );
+    goldenNativeOn.config.rawInputs = { ...goldenNativeOn.config.rawInputs, simMapPhysAsExtraEle: 100 };
+    const goldenCalcOff = calculateBuild(goldenImportedOff).defence;
+    const goldenCalcImpOn = calculateBuild(goldenImportedOn).defence;
+    const goldenCalcNatOn = calculateBuild(goldenNativeOn).defence;
+    expect(goldenCalcOff.effectiveHitPool).toBe(26453);
+    expect(goldenCalcImpOn.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual([0, 51025, 51025, 51025, 0]);
+    expect(goldenCalcNatOn.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual([0, 51025, 51025, 51025, 0]);
+    expect(goldenCalcNatOn.mitigationBreakdown!.byType.map(r => r.finalTaken)).toEqual(
+      goldenCalcImpOn.mitigationBreakdown!.byType.map(r => r.finalTaken),
+    );
+    expect(goldenCalcImpOn.effectiveHitPool).toBe(goldenCalcNatOn.effectiveHitPool);
+    expect(goldenCalcImpOn.effectiveHitPool).toBeLessThan(goldenCalcOff.effectiveHitPool);
+    expect(Math.abs(goldenCalcImpOn.effectiveHitPool - 21143.28) / 21143.28).toBeLessThan(0.005);
+
+    const convertedPairs = [
+      { id: 'uber_maven_memory_game', unstressedEhp: 26453, luajitStressedEhp: 21143.28, stressedRaw: [0, 51025, 51025, 51025, 0] },
+      { id: 'maven_memory_game', unstressedEhp: 26453, luajitStressedEhp: 21153.01, stressedRaw: [0, 48205, 48205, 48205, 0] },
+      { id: 'uber_sirus_meteor', unstressedEhp: 18765, luajitStressedEhp: 16292.40, stressedRaw: [12466.5, 66488, 16622, 66488, 12466.5] },
+      { id: 'sirus_meteor', unstressedEhp: 23342, luajitStressedEhp: 19595.37, stressedRaw: [7815.25, 41681.33, 10420.33, 41681.33, 7815.25] },
+    ] as const;
+
+    for (const pair of convertedPairs) {
+      const presetDef = findBossSkillPreset('poe1', pair.id)!;
+      const nativeOff = xmlToBuild(base.xml);
+      Object.assign(
+        nativeOff.config,
+        buildEnemyHitConfigPatchFromPreset(nativeOff.config.rawInputs, presetDef, nativeOff.config),
+      );
+      const nativeOffXml = buildToPobXml(nativeOff);
+      const importedOff = xmlToBuild(nativeOffXml.replace(/<Input name="bossSkillPreset"[^/]*\/>/g, ''));
+
+      const nativeOffDef = calculateBuild(nativeOff).defence;
+      const importedOffDef = calculateBuild(importedOff).defence;
+      expect(nativeOffDef.effectiveHitPool, `${pair.id} off`).toBe(pair.unstressedEhp);
+      expect(importedOffDef.effectiveHitPool, `${pair.id} imported off`).toBe(pair.unstressedEhp);
+
+      const nativeOn = structuredClone(nativeOff);
+      nativeOn.config.rawInputs = { ...nativeOn.config.rawInputs, simMapPhysAsExtraEle: 100 };
+      const nativeOnXml = buildToPobXml(nativeOn);
+      const importedOn = xmlToBuild(nativeOnXml.replace(/<Input name="bossSkillPreset"[^/]*\/>/g, ''));
+      const reimportedNativeOn = xmlToBuild(nativeOnXml);
+
+      const nativeOnDef = calculateBuild(nativeOn).defence;
+      const importedOnDef = calculateBuild(importedOn).defence;
+      const reimportedOnDef = calculateBuild(reimportedNativeOn).defence;
+
+      expect(nativeOnDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${pair.id} native stressed raw`).toEqual([...pair.stressedRaw]);
+      expect(importedOnDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${pair.id} imported stressed raw`).toEqual([...pair.stressedRaw]);
+      expect(reimportedOnDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${pair.id} reimported stressed raw`).toEqual([...pair.stressedRaw]);
+      expect(nativeOnDef.effectiveHitPool, `${pair.id} native vs imported EHP`).toBe(importedOnDef.effectiveHitPool);
+      expect(reimportedOnDef.effectiveHitPool, `${pair.id} first export EHP`).toBe(nativeOnDef.effectiveHitPool);
+      expect(nativeOnDef.effectiveHitPool, `${pair.id} stressed < unstressed`).toBeLessThan(pair.unstressedEhp);
+      expect(
+        Math.abs(nativeOnDef.effectiveHitPool - pair.luajitStressedEhp) / pair.luajitStressedEhp,
+        `${pair.id} LuaJIT parity (${nativeOnDef.effectiveHitPool} vs ${pair.luajitStressedEhp})`,
+      ).toBeLessThan(0.005);
+
+      // Lower enemy level (72 -> 3.6x monsterPhysConversionMult) with stress toggle off and on
+      const native72Off = structuredClone(nativeOff);
+      native72Off.config.enemyLevel = 72;
+      const native72On = structuredClone(nativeOn);
+      native72On.config.enemyLevel = 72;
+      const native72OnXml = buildToPobXml(native72On);
+      const imported72On = xmlToBuild(native72OnXml.replace(/<Input name="bossSkillPreset"[^/]*\/>/g, ''));
+      const def72Off = calculateBuild(native72Off).defence;
+      const def72NatOn = calculateBuild(native72On).defence;
+      const def72ImpOn = calculateBuild(imported72On).defence;
+      expect(def72NatOn.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${pair.id} lv72 raw`).toEqual(
+        def72ImpOn.mitigationBreakdown!.byType.map(r => r.incomingRaw),
+      );
+      expect(def72NatOn.effectiveHitPool, `${pair.id} lv72 parity`).toBe(def72ImpOn.effectiveHitPool);
+      expect(def72NatOn.effectiveHitPool, `${pair.id} lv72 lower EHP`).toBeLessThan(def72Off.effectiveHitPool);
+
+      // Min and Max rolls on native presets with stress toggle off/on and first export round-trip
+      for (const rollMode of ['Min', 'Max'] as const) {
+        const rollOff = structuredClone(nativeOff);
+        rollOff.config.rawInputs = { ...rollOff.config.rawInputs, enemyHitRollMode: rollMode };
+        const rollOn = structuredClone(rollOff);
+        rollOn.config.rawInputs = { ...rollOn.config.rawInputs, simMapPhysAsExtraEle: 100 };
+        const rollOffDef = calculateBuild(rollOff).defence;
+        const rollOnDef = calculateBuild(rollOn).defence;
+        const rollReimportedDef = calculateBuild(xmlToBuild(buildToPobXml(rollOn))).defence;
+        expect(rollOnDef.effectiveHitPool, `${pair.id} ${rollMode} lower EHP`).toBeLessThan(rollOffDef.effectiveHitPool);
+        expect(rollReimportedDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${pair.id} ${rollMode} export raw`).toEqual(
+          rollOnDef.mitigationBreakdown!.byType.map(r => r.incomingRaw),
+        );
+        expect(rollReimportedDef.effectiveHitPool, `${pair.id} ${rollMode} export EHP`).toBe(rollOnDef.effectiveHitPool);
       }
     }
   });
