@@ -495,13 +495,18 @@ export function describeJewelEvictionConflict(
     if (conflicts.length >= limitedRule.limit) {
       const evicted = conflicts.slice(0, conflicts.length - limitedRule.limit + 1);
       const list = evicted.map(id => `#${id}`).join(locale === 'en' ? ', ' : '、');
+      const isSharedGroup = limitedRule.groupKey !== limitedRule.identityKey;
       return {
         conflictingSocketIds: evicted,
         message: uiText(
           locale,
-          `此传奇珠宝仅限镶嵌 ${limitedRule.limit} 颗：镶嵌后将自动取下插槽 ${list} 中的同名珠宝。`,
+          isSharedGroup
+            ? `此类传奇珠宝仅限镶嵌 ${limitedRule.limit} 颗：镶嵌后将自动取下插槽 ${list} 中的冲突珠宝。`
+            : `此传奇珠宝仅限镶嵌 ${limitedRule.limit} 颗：镶嵌后将自动取下插槽 ${list} 中的同名珠宝。`,
           `Limited to ${limitedRule.limit}: socketing will automatically unsocket ${list}.`,
-          `此傳奇珠寶僅限鑲嵌 ${limitedRule.limit} 顆：鑲嵌後將自動取下插槽 ${list} 中的同名珠寶。`,
+          isSharedGroup
+            ? `此類傳奇珠寶僅限鑲嵌 ${limitedRule.limit} 顆：鑲嵌後將自動取下插槽 ${list} 中的衝突珠寶。`
+            : `此傳奇珠寶僅限鑲嵌 ${limitedRule.limit} 顆：鑲嵌後將自動取下插槽 ${list} 中的同名珠寶。`,
         ),
       };
     }

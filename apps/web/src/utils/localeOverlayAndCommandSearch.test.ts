@@ -60,7 +60,7 @@ describe('command palette Chinese script normalization', () => {
 
 describe('async locale overlay memo invalidation', () => {
   it.each([
-    ['PassiveTreeCanvas', 'visibleNodes'], ['PassiveTreeCanvas', 'searchIndex'], ['PassiveTreeCanvas', 'matchedSearchList'], ['PassiveTreeCanvas', 'jumpDrawerNodes'],
+    ['PassiveTreeCanvas', 'visibleNodes'], ['PassiveTreeCanvas', 'searchIndex'], ['PassiveTreeCanvas', 'matchedSearchList'], ['PassiveTreeCanvas', 'jewelRows'], ['PassiveTreeCanvas', 'jumpDrawerNodes'],
     ['ItemsTab', 'officialUniques'], ['ItemsTab', 'filteredUniques'],
     ['GemEngravingPanel', 'view'], ['SkillsTab', 'classOptions'], ['SkillsTab', 'result'], ['SkillsTab', 'displayItems'],
     ['AnointSelectorModal', 'candidates'], ['AnointSelectorModal', 'matchingCandidates'],
@@ -105,6 +105,7 @@ describe('async locale overlay memo invalidation', () => {
     const drawerVisibleNodes = [keystoneA, keystoneB];
     const emptyAllocated = new Set<number>();
     const emptySearchMap = new Map();
+    const emptyJewelRows = new Map();
     let treeRevision = 0;
     const render = () => {
       const common = { treeRevision, locale: 'zh-TW', build };
@@ -113,7 +114,7 @@ describe('async locale overlay memo invalidation', () => {
       const searchIndex = treeSearchIndex({ ...common, visibleNodes, activeNodeOverrides: build.tree.nodeOverrides, buildPassiveSearchIndex, overrideLabel: () => '' });
       return {
         nodes: treeSearch({ ...common, searchIndex, searchQuery: '高效獵殺', filterPassiveSearchIndex }),
-        drawerIds: jumpDrawer({ ...common, visibleNodes: drawerVisibleNodes, jumpFilter: 'keystone', jumpQuery: '', allocatedTreeSet: emptyAllocated, searchEntryById: emptySearchMap, compilePassiveSearchQuery, matchesCompiledPassiveSearch, localizeText }).map(n => n.id),
+        drawerIds: jumpDrawer({ ...common, jewelRows: emptyJewelRows, visibleNodes: drawerVisibleNodes, jumpFilter: 'keystone', jumpQuery: '', allocatedTreeSet: emptyAllocated, searchEntryById: emptySearchMap, compilePassiveSearchQuery, matchesCompiledPassiveSearch, localizeText }).map(n => n.id),
         uniques: uniqueSearch({
           ...common,
           officialUniques,
