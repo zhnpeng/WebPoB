@@ -1369,6 +1369,10 @@ export interface DefenceDamageTypeBreakdown {
   rawResistPct: number;
   /** Enemy penetration % applied to this type. */
   enemyPenPct: number;
+  /** Origin of active `enemyPenPct` when `enemyPenPct > 0`: active boss skill preset, custom Config input, or generic Pinnacle/Uber boss-tier default. */
+  enemyPenSource?: 'preset' | 'custom' | 'boss_tier';
+  /** Active boss skill preset ID supplying `enemyPenPct` when `enemyPenSource === 'preset'`. */
+  enemyPenPresetId?: string;
   /** Effective Armour rating applied to this type. */
   appliedArmour: number;
   /** Percentage of character Armour applied to hits of this type (`100` on Physical normally; `0` on Physical and `100` on Fire/Cold/Lightning with Transcendence). */

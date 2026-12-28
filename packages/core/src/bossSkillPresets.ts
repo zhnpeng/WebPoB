@@ -132,12 +132,14 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'Melee',
     damage: { Physical: 27404, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 },
     damageRange: { Physical: [22837, 31971] },
-    critChance: 5,
+    critChance: 0,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 1.8,
     cannotBeEvaded: true,
-    summary: { en: 'Uber Melee Slam · Cannot be Evaded', zh: '终极近战重击 · 必中无法闪避', zhTw: '終極近戰重擊 · 必中無法閃避' },
+    cannotBeBlocked: true,
+    cannotBeSuppressed: true,
+    summary: { en: 'Uber Melee Slam · Unblockable & Cannot be Evaded', zh: '终极近战重击 · 必中且无法格挡压制', zhTw: '終極近戰重擊 · 必中且無法格擋壓抑' },
   },
   {
     id: 'shaper_ball',
@@ -189,13 +191,12 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 13572, Cold: 0, Lightning: 0, Chaos: 0 },
     damageRange: { Fire: [11536, 15608] },
-    penetration: { Fire: 10 },
+    penetration: { Fire: 8 },
     critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 2.0,
-    cannotBeBlocked: true,
-    summary: { en: '10% Fire Pen · Unblockable Spell', zh: '10% 火焰穿透 · 无法格挡', zhTw: '10% 火焰穿透 · 無法格擋' },
+    summary: { en: '8% Fire Pen · Charged Fire Spell', zh: '8% 火焰穿透 · 高伤蓄力法术', zhTw: '8% 火焰穿透 · 高傷蓄力法術' },
   },
   {
     id: 'uber_atziri_flameblast',
@@ -209,13 +210,12 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 24430, Cold: 0, Lightning: 0, Chaos: 0 },
     damageRange: { Fire: [20766, 28094] },
-    penetration: { Fire: 20 },
+    penetration: { Fire: 10 },
     critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 2,
     hitIntervalSec: 0.2,
-    cannotBeBlocked: true,
-    summary: { en: '20% Fire Pen · Twin Unblockable Blast', zh: '20% 火焰穿透 · 双重叠爆无法格挡', zhTw: '20% 火焰穿透 · 雙重疊爆無法格擋' },
+    summary: { en: '10% Fire Pen · Twin Charged Blast', zh: '10% 火焰穿透 · 双重叠爆高伤法术', zhTw: '10% 火焰穿透 · 雙重疊爆高傷法術' },
   },
   {
     id: 'uber_atziri_storm_call',
@@ -348,11 +348,13 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 10800, Cold: 0, Lightning: 0, Chaos: 0 },
     damageRange: { Fire: [9180, 12420] },
-    critChance: 5,
+    critChance: 0,
     critDamageBonus: 30,
     defaultHitCount: 2,
     hitIntervalSec: 0.35,
-    summary: { en: 'Rolling Magma Orb Phase · Pure Fire Spell', zh: '火球阵碰撞 · 纯火焰法术', zhTw: '火球陣碰撞 · 純火焰法術' },
+    cannotBeBlocked: true,
+    cannotBeSuppressed: true,
+    summary: { en: 'Rolling Magma Orb Phase · Unblockable & Unsuppressable', zh: '火球阵碰撞 · 无法格挡与压制', zhTw: '火球陣碰撞 · 無法格擋與壓抑' },
   },
   {
     id: 'uber_exarch_ball',
@@ -366,12 +368,13 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 17280, Cold: 0, Lightning: 0, Chaos: 0 },
     damageRange: { Fire: [14688, 19872] },
-    penetration: { Fire: 10 },
-    critChance: 5,
+    critChance: 0,
     critDamageBonus: 30,
     defaultHitCount: 3,
     hitIntervalSec: 0.3,
-    summary: { en: '10% Fire Pen · Uber Magma Orb Barrage', zh: '10% 火焰穿透 · 终极火球阵连撞', zhTw: '10% 火焰穿透 · 終極火球陣連撞' },
+    cannotBeBlocked: true,
+    cannotBeSuppressed: true,
+    summary: { en: 'Uber Magma Orb Barrage · Unblockable & Unsuppressable', zh: '终极火球阵连撞 · 无法格挡与压制', zhTw: '終極火球陣連撞 · 無法格擋與壓抑' },
   },
   {
     id: 'exarch_incineration',
@@ -425,12 +428,11 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 0, Cold: 0, Lightning: 14200, Chaos: 0 },
     damageRange: { Lightning: [11360, 17040] },
-    penetration: { Lightning: 20 },
     critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 1.5,
-    summary: { en: '20% Lightning Pen · High-Variance Beam', zh: '20% 闪电穿透 · 高浮动射线', zhTw: '20% 閃電穿透 · 高浮動射線' },
+    summary: { en: 'High-Variance Lightning Beam', zh: '高浮动闪电射线', zhTw: '高浮動閃電射線' },
   },
   {
     id: 'uber_eater_beam',
@@ -444,12 +446,11 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 0, Cold: 0, Lightning: 22720, Chaos: 0 },
     damageRange: { Lightning: [18176, 27264] },
-    penetration: { Lightning: 30 },
     critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 1.5,
-    summary: { en: '30% Lightning Pen · Uber Lightning Beam', zh: '30% 闪电穿透 · 终极闪电射线', zhTw: '30% 閃電穿透 · 終極閃電射線' },
+    summary: { en: 'Uber High-Variance Lightning Beam', zh: '终极高浮动闪电射线', zhTw: '終極高浮動閃電射線' },
   },
   {
     id: 'eater_hunger_slam',
@@ -537,12 +538,30 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'SpellProjectile',
     damage: { Physical: 0, Fire: 11400, Cold: 0, Lightning: 0, Chaos: 0 },
     damageRange: { Fire: [9690, 13110] },
-    penetration: { Fire: 15 },
-    critChance: 6,
+    critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 1.4,
-    summary: { en: '15% Fire Pen · Heavy Fire Projectile', zh: '15% 火焰穿透 · 高伤火焰投射物', zhTw: '15% 火焰穿透 · 高傷火焰投射物' },
+    summary: { en: 'Heavy Fire Projectile', zh: '高伤火焰投射物', zhTw: '高傷火焰投射物' },
+  },
+  {
+    id: 'uber_maven_fireball',
+    bossId: 'maven',
+    game: 'poe1',
+    name: { en: 'Uber Maven Stand Still Fireball', zh: '终极释界炽焰火球', zhTw: '終極釋界熾焰火球' },
+    bossName: { en: 'Uber Maven', zh: '终极释界', zhTw: '終極釋界' },
+    isUber: true,
+    enemyLevel: 85,
+    enemyIsBoss: 'Pinnacle',
+    enemyDamageType: 'SpellProjectile',
+    damage: { Physical: 0, Fire: 23112, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [19645, 26579] },
+    penetration: { Fire: 30 },
+    critChance: 5,
+    critDamageBonus: 30,
+    defaultHitCount: 1,
+    hitIntervalSec: 1.4,
+    summary: { en: '30% Fire Pen · Uber Fire Projectile', zh: '30% 火焰穿透 · 终极炽焰火球', zhTw: '30% 火焰穿透 · 終極熾焰火球' },
   },
   {
     id: 'maven_memory_game',
@@ -575,14 +594,13 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'Spell',
     damage: { Physical: 0, Fire: 34000, Cold: 34000, Lightning: 34000, Chaos: 0 },
     damageRange: { Fire: [30600, 37400], Cold: [30600, 37400], Lightning: [30600, 37400] },
-    penetration: { Fire: 15, Cold: 15, Lightning: 15 },
     critChance: 0,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 3.0,
     cannotBeBlocked: true,
     cannotBeSuppressed: true,
-    summary: { en: '15% Ele Pen · Uber Tri-Elemental Wipe', zh: '15% 元素穿透 · 终极记忆大爆炸', zhTw: '15% 元素穿透 · 終極記憶大爆炸' },
+    summary: { en: 'Uber Tri-Elemental Wipe · Unblockable & Unsuppressable', zh: '终极记忆三元素大爆炸 · 无法格挡与压制', zhTw: '終極記憶三元素大爆炸 · 無法格擋與壓抑' },
   },
 
   // 7. The Elder & Cortex
@@ -937,6 +955,58 @@ export function getBossPresetGroupsForGame(game: GameId): BossPresetGroup[] {
     group.allPresets.push(preset);
   }
   return [...groups.values()];
+}
+
+export const UPSTREAM_POB1_BOSS_SKILL_PRESET_MAP: Readonly<Record<string, { normal: string; uber: string; earlierUber?: boolean }>> = {
+  'Atziri Flameblast': { normal: 'atziri_flameblast', uber: 'uber_atziri_flameblast', earlierUber: true },
+  'Shaper Ball': { normal: 'shaper_ball', uber: 'uber_shaper_ball' },
+  'Shaper Slam': { normal: 'shaper_slam', uber: 'uber_shaper_slam' },
+  'Sirus Meteor': { normal: 'sirus_meteor', uber: 'uber_sirus_meteor' },
+  'Exarch Ball': { normal: 'exarch_ball', uber: 'uber_exarch_ball' },
+  'Eater Beam': { normal: 'eater_beam', uber: 'uber_eater_beam' },
+  'Maven Fireball': { normal: 'maven_fireball', uber: 'uber_maven_fireball' },
+  'Maven Memory Game': { normal: 'maven_memory_game', uber: 'uber_maven_memory_game' },
+};
+
+export function resolveBossSkillPresetFromUpstreamName(
+  upstreamName: string | undefined,
+  isUberOrPinnacle?: 'None' | 'Boss' | 'Guardian' | 'Pinnacle' | 'Uber' | string,
+): BossSkillPreset | undefined {
+  if (!upstreamName || upstreamName === 'None') return undefined;
+  const entry = UPSTREAM_POB1_BOSS_SKILL_PRESET_MAP[upstreamName.trim()];
+  if (!entry) return undefined;
+  const useUber =
+    isUberOrPinnacle === 'Uber' ||
+    (entry.earlierUber === true && isUberOrPinnacle === 'Pinnacle');
+  return findBossSkillPreset('poe1', useUber ? entry.uber : entry.normal);
+}
+
+/**
+ * When `rawInputs.bossSkillPreset` names a valid known preset (i.e. the user has not converted
+ * the hit into a Custom Hit, which deletes `bossSkillPreset`), ensures materialized penetration
+ * and overwhelm rawInputs match `preset.penetration` so legacy share codes (e.g. v0.9.87
+ * `uber_maven_memory_game` with fabricated 15% tri-ele pen) never retain stale penetration.
+ */
+export function reconcileBossPresetRawInputs(
+  game: GameId,
+  rawInputs: Record<string, string | number | boolean> | undefined,
+): Record<string, string | number | boolean> | undefined {
+  if (!rawInputs || typeof rawInputs.bossSkillPreset !== 'string') return rawInputs;
+  const preset = findBossSkillPreset(game, rawInputs.bossSkillPreset);
+  if (!preset) return rawInputs;
+  const nextRaw: Record<string, string | number | boolean> = { ...rawInputs };
+  const penPairs = [
+    ['enemyPhysicalOverwhelm', preset.penetration?.PhysicalOverwhelm],
+    ['enemyFirePen', preset.penetration?.Fire],
+    ['enemyColdPen', preset.penetration?.Cold],
+    ['enemyLightningPen', preset.penetration?.Lightning],
+    ['enemyChaosPen', preset.penetration?.Chaos],
+  ] as const;
+  for (const [rawKey, penVal] of penPairs) {
+    if (penVal && penVal > 0) nextRaw[rawKey] = penVal;
+    else delete nextRaw[rawKey];
+  }
+  return nextRaw;
 }
 
 export function findBossSkillPreset(game: GameId, id?: string): BossSkillPreset | undefined {

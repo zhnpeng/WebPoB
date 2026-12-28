@@ -5,6 +5,8 @@ import {
   findBossSkillPreset,
   getBossPresetGroupsForGame,
   getBossSkillPresetsForGame,
+  reconcileBossPresetRawInputs,
+  resolveBossSkillPresetFromUpstreamName,
   resolvePresetDamageForRollMode,
   SURVIVE_LAB_RAW_INPUT_KEYS,
 } from './bossSkillPresets.js';
@@ -82,5 +84,47 @@ describe('bossSkillPresets & Survive Lab contract', () => {
         __enemyIsUber: true,
       },
     });
+  });
+
+  it('aligns PoE 1 boss skill penetrations strictly with upstream PoB BossSkills.lua and strips legacy fabricated preset penetration', () => {
+    // Issue #69: Maven Memory Game (both Normal and Uber) has 0% elemental penetration in PoB1
+    expect(findBossSkillPreset('poe1', 'maven_memory_game')?.penetration).toBeUndefined();
+    expect(findBossSkillPreset('poe1', 'uber_maven_memory_game')?.penetration).toBeUndefined();
+    expect(findBossSkillPreset('poe1', 'maven_fireball')?.penetration).toBeUndefined();
+    expect(findBossSkillPreset('poe1', 'uber_maven_fireball')?.penetration).toEqual({ Fire: 30 });
+    expect(findBossSkillPreset('poe1', 'atziri_flameblast')?.penetration).toEqual({ Fire: 8 });
+    expect(findBossSkillPreset('poe1', 'uber_atziri_flameblast')?.penetration).toEqual({ Fire: 10 });
+    expect(findBossSkillPreset('poe1', 'shaper_ball')?.penetration).toEqual({ Cold: 25 });
+    expect(findBossSkillPreset('poe1', 'uber_shaper_ball')?.penetration).toEqual({ Cold: 40 });
+    expect(findBossSkillPreset('poe1', 'uber_exarch_ball')?.penetration).toBeUndefined();
+    expect(findBossSkillPreset('poe1', 'eater_beam')?.penetration).toBeUndefined();
+    expect(findBossSkillPreset('poe1', 'uber_eater_beam')?.penetration).toBeUndefined();
+
+    // Reconciling legacy v0.9.87 uber_maven_memory_game rawInputs clears fabricated 15% pen while leaving custom hits intact
+    const legacyRaw = {
+      bossSkillPreset: 'uber_maven_memory_game',
+      enemyDamageType: 'Spell',
+      enemyFireDamage: 34000,
+      enemyColdDamage: 34000,
+      enemyLightningDamage: 34000,
+      enemyFirePen: 15,
+      enemyColdPen: 15,
+      enemyLightningPen: 15,
+    };
+    expect(reconcileBossPresetRawInputs('poe1', legacyRaw)).toEqual({
+      bossSkillPreset: 'uber_maven_memory_game',
+      enemyDamageType: 'Spell',
+      enemyFireDamage: 34000,
+      enemyColdDamage: 34000,
+      enemyLightningDamage: 34000,
+    });
+    const customRaw = { bossSkillPreset: 'custom', enemyFireDamage: 34000, enemyFirePen: 15 };
+    expect(reconcileBossPresetRawInputs('poe1', customRaw)).toEqual(customRaw);
+
+    // Upstream Desktop PoB presetBossSkills mapping
+    expect(resolveBossSkillPresetFromUpstreamName('Maven Memory Game', 'Uber')?.id).toBe('uber_maven_memory_game');
+    expect(resolveBossSkillPresetFromUpstreamName('Maven Memory Game', 'Pinnacle')?.id).toBe('maven_memory_game');
+    expect(resolveBossSkillPresetFromUpstreamName('Atziri Flameblast', 'Pinnacle')?.id).toBe('uber_atziri_flameblast');
+    expect(resolveBossSkillPresetFromUpstreamName('Atziri Flameblast', 'Boss')?.id).toBe('atziri_flameblast');
   });
 });
