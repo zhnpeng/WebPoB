@@ -212,8 +212,10 @@ function mergeTimelessItemWithSource(current: Item, item: Item, id: string): Ite
         ?? item.explicits.map(line => ({ bucket: 'explicit' as const, line }))),
     ],
   };
-  // The codec emits the radius and implicit count but omits the Historic limit.
-  merged.rawText = formatItemToPobText(merged, 'poe1').replace(/^Implicits:/m, 'Limited to: 1 Historic\nImplicits:');
+  const formattedRaw = formatItemToPobText(merged, 'poe1');
+  merged.rawText = /^(?:Limited to|仅限|僅限)\s*[:：]/im.test(formattedRaw)
+    ? formattedRaw
+    : formattedRaw.replace(/^Implicits:/m, 'Limited to: 1 Historic\nImplicits:');
   return merged;
 }
 

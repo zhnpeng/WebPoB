@@ -2561,13 +2561,17 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   // preserve unique jewel equip limits and radius connectivity in WebPoB and Desktop PoB.
   const allItemLines = [...rawImplicits, ...rawExplicits, ...canonicalImplicits, ...canonicalExplicits];
   const explicitLimit =
-    allItemLines.find((line) => /^(?:Limited to|仅限|僅限)\s*:/i.test(line.trim())) ??
-    item.rawText?.split(/\r?\n/).find((line) => /^(?:Limited to|仅限|僅限)\s*:/i.test(line.trim()));
+    allItemLines.find((line) => /^(?:Limited to|仅限|僅限)\s*[:：]\s*\d+/i.test(line.trim())) ??
+    item.rawText?.split(/\r?\n/).find((line) => /^(?:Limited to|仅限|僅限)\s*[:：]\s*\d+/i.test(line.trim()));
   if (
     explicitLimit &&
-    !canonicalExplicits.some((line) => /^(?:Limited to|仅限|僅限)\s*:/i.test(line.trim()))
+    !canonicalExplicits.some((line) => /^(?:Limited to|仅限|僅限)\s*[:：]\s*\d+/i.test(line.trim()))
   ) {
-    lines.push(explicitLimit.trim().replace(/^(?:仅限|僅限)\s*[:：]\s*/i, 'Limited to: '));
+    lines.push(
+      explicitLimit
+        .trim()
+        .replace(/^(?:Limited to|仅限|僅限)\s*[:：]\s*/i, 'Limited to: '),
+    );
   }
   const explicitRadius = allItemLines.find(line => /^Radius\s*:/i.test(line)) ?? item.rawText?.split(/\r?\n/).find(line => /^Radius\s*:/i.test(line));
   if (explicitRadius) {

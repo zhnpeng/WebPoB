@@ -15,7 +15,8 @@ import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../u
 import {
   adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect,
   clampSeed, clampTimeLostRoll, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters, filterTimeLostMods,
-  fleshDownsides, mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, rings, ringZh, seedBounds,
+  fleshDownsides, identifyUnsupportedPoe2WorkshopJewel, isSamePoe2WorkshopTargetIdentity,
+  mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, rings, ringZh, seedBounds,
   timeLostCounts, timeLostLabel, timeLostRadii,
   workshopBaseZh, workshopGems, workshopKeystones, workshopNotables, workshopSeedInput,
   POE2_DARKNESS_MODS, POE2_HEART_PREFIXES, POE2_HEART_SUFFIXES, POE2_WORKSHOP_JEWEL_BASE_NAMES, POE2_WORKSHOP_JEWEL_NAMES,
@@ -64,10 +65,30 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   function openSocket(socket: number) {
     const current = build.items[build.tree.socketedJewels?.[socket] ?? ''];
     const equipped = parsePoe2WorkshopJewelItem(current, tree);
-    const hydrated = equipped ?? parsePoe2WorkshopJewelItem(getPoe2WorkshopSessionDraft(socket, build.id)?.item, tree);
-    const { seed, ...parameters } = { ...defaultWorkshopParameters(tree), ...hydrated };
+    const unsupported = !equipped ? identifyUnsupportedPoe2WorkshopJewel(current, tree) : null;
+    const hydrated =
+      equipped ??
+      (!unsupported ? parsePoe2WorkshopJewelItem(getPoe2WorkshopSessionDraft(socket, build.id)?.item, tree) : null);
+    const unsupportedPatch = unsupported
+      ? {
+          kind: unsupported.kind,
+          ...(unsupported.base ? { base: unsupported.base } : {}),
+          ...(unsupported.radius ? { radius: unsupported.radius } : {}),
+          ...(unsupported.kind === 'Time-Lost' && unsupported.base
+            ? { rolls: defaultTimeLostRolls(unsupported.base) }
+            : {}),
+        }
+      : undefined;
+    const { seed, ...parameters } = {
+      ...defaultWorkshopParameters(tree),
+      ...unsupportedPatch,
+      ...hydrated,
+    };
     return {
-      socket, source: equipped ? 'equipped' : hydrated ? 'draft' : null, edited: false,
+      socket,
+      source: equipped ? 'equipped' : hydrated ? 'draft' : null,
+      unsupported: Boolean(unsupported),
+      edited: false,
       parameters: { ...parameters, seedText: String(seed) },
     };
   }
@@ -130,11 +151,10 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     [item, currentAtSocket, editor.edited, tree, rolls],
   );
   const willPreserveEditedSourceInStash = Boolean(
-    editor.edited &&
+    (editor.edited || editor.unsupported) &&
     currentAtSocket &&
     effectiveItem === item &&
-    parsePoe2WorkshopJewelItem(currentAtSocket, tree)?.kind === kind &&
-    (kind !== 'Time-Lost' && kind !== 'Grand Spectrum' || parsePoe2WorkshopJewelItem(currentAtSocket, tree)?.base === base),
+    isSamePoe2WorkshopTargetIdentity(currentAtSocket, kind, base, tree),
   );
   const geometry = useMemo(() => resolveJewelRadiusSpec(effectiveItem, 'poe2', tree, tree.nodes[socket], allocated), [effectiveItem, tree, socket, allocated]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);

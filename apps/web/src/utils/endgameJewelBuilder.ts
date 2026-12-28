@@ -831,7 +831,10 @@ export function createWatchersEyeItem(
           ?? { bucket: 'explicit' as const, line }),
       ];
     }
-    edited.rawText = formatItemToPobText(edited, 'poe1').replace(/^Implicits:/m, 'Limited to: 1\nImplicits:');
+    const formattedRaw = formatItemToPobText(edited, 'poe1');
+    edited.rawText = /^(?:Limited to|仅限|僅限)\s*[:：]/im.test(formattedRaw)
+      ? formattedRaw
+      : formattedRaw.replace(/^Implicits:/m, 'Limited to: 1\nImplicits:');
     return edited;
   }
 

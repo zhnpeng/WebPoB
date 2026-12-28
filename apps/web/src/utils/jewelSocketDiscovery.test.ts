@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
+import { encodeBuildToPobCode, importBuildFromCode, parseItemText } from '@webpob/codec';
 import type { Item } from '@webpob/core';
 import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerTreeData } from '@webpob/data';
 import {
@@ -385,5 +385,179 @@ describe('jewelSocketDiscovery & itemBuildTransition shared contracts', () => {
     expect(poe2Tw.find(o => o.nodeId === 28544)?.optionLabel).toContain('英雄悲劇');
     expect(poe2Cn.find(o => o.nodeId === 61834)?.optionLabel).toContain('Storm Scar');
     expect(poe2Tw.find(o => o.nodeId === 61834)?.optionLabel).toContain('Storm Scar');
+  });
+
+  it('enforces cold Traditional Chinese limited jewels (碎鏃雨) and mixed-language pairs without TW overlay loaded (R4-2)', () => {
+    const tree = getTreeForGame('poe1', '3_30');
+    const build = createEmptyBuild('poe1');
+    build.tree.treeVersion = '3_30';
+    build.classId = 'Witch';
+    build.tree.allocatedNodeIds = [54447, 36634, 61419];
+
+    const twRain1 = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        '碎鏃雨',
+        'Crimson Jewel',
+        'Implicits: 0',
+        '35% reduced Totem Damage',
+        'Totems fire 2 additional Projectiles',
+        'Corrupted',
+      ].join('\n'),
+      'imp_item_1',
+      'poe1',
+    )!;
+    const twRain2 = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        '碎鏃雨',
+        'Crimson Jewel',
+        'Implicits: 0',
+        '37% reduced Totem Damage',
+        'Totems fire 2 additional Projectiles',
+        'Corrupted',
+      ].join('\n'),
+      'imp_item_2',
+      'poe1',
+    )!;
+    const enRainWithHeader = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        'Rain of Splinters',
+        'Crimson Jewel',
+        'Limited to: 1',
+        'Implicits: 0',
+        '37% reduced Totem Damage',
+        'Totems fire 2 additional Projectiles',
+        'Corrupted',
+      ].join('\n'),
+      'imp_item_en',
+      'poe1',
+    )!;
+
+    // 1. Both copies named 碎鏃雨 in cold EN / zh-CN session
+    build.items = { imp_item_1: twRain1, imp_item_2: twRain2 };
+    build.tree.socketedJewels = { 36634: 'imp_item_1' };
+    expect(describeJewelEvictionConflict(build, tree, 61419, twRain2, 'en')?.conflictingSocketIds).toEqual([36634]);
+    expect(describeJewelEvictionConflict(build, tree, 61419, twRain2, 'zh-CN')?.conflictingSocketIds).toEqual([36634]);
+    const afterTwPair = allocateAndSocketJewelInBuild(build, 61419, twRain2, tree);
+    expect(afterTwPair.tree.socketedJewels).toEqual({ 61419: 'imp_item_2' });
+    expect(afterTwPair.items.imp_item_1).toEqual(twRain1);
+
+    // 2. Mixed 碎鏃雨 + Rain of Splinters (even with Limited to: 1 header on both)
+    const twRainWithHeader = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        '碎鏃雨',
+        'Crimson Jewel',
+        'Limited to: 1',
+        'Implicits: 0',
+        '35% reduced Totem Damage',
+        'Totems fire 2 additional Projectiles',
+        'Corrupted',
+      ].join('\n'),
+      'imp_item_tw_hdr',
+      'poe1',
+    )!;
+    build.items = { imp_item_tw_hdr: twRainWithHeader, imp_item_en: enRainWithHeader };
+    build.tree.socketedJewels = { 36634: 'imp_item_tw_hdr' };
+    expect(describeJewelEvictionConflict(build, tree, 61419, enRainWithHeader, 'en')?.conflictingSocketIds).toEqual([36634]);
+    const afterMixedPair = allocateAndSocketJewelInBuild(build, 61419, enRainWithHeader, tree);
+    expect(afterMixedPair.tree.socketedJewels).toEqual({ 61419: 'imp_item_en' });
+  });
+
+  it('preserves Chinese full-width limit headers (仅限：1 / 僅限：1) across direct edits and PoB share export/reimport (R4-4)', () => {
+    const tree = getTreeForGame('poe1', '3_30');
+    for (const limitLine of ['仅限：1', '僅限：1']) {
+      const build = createEmptyBuild('poe1');
+      build.tree.treeVersion = '3_30';
+      build.classId = 'Witch';
+      build.tree.allocatedNodeIds = [54447, 36634, 61419];
+      const testJewel1 = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          'Test Jewel',
+          'Crimson Jewel',
+          limitLine,
+          'Implicits: 0',
+          '35% reduced Totem Damage',
+          'Corrupted',
+        ].join('\n'),
+        'imp_item_1',
+        'poe1',
+      )!;
+      const testJewel2 = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          'Test Jewel',
+          'Crimson Jewel',
+          limitLine,
+          'Implicits: 0',
+          '37% reduced Totem Damage',
+          'Corrupted',
+        ].join('\n'),
+        'imp_item_2',
+        'poe1',
+      )!;
+      build.items = { imp_item_1: testJewel1, imp_item_2: testJewel2 };
+      build.tree.socketedJewels = { 36634: 'imp_item_1' };
+
+      const draft = candidateDraft(testJewel1, 'imp_item_1');
+      draft.explicits = '33% reduced Totem Damage';
+      const edited1 = materializeCandidate(draft, undefined, 'Weapon 1', true);
+      build.items.imp_item_1 = edited1;
+
+      const { build: reimported, xml } = importBuildFromCode(encodeBuildToPobCode(build));
+      expect((xml.match(/Limited to: 1\b/g) ?? []).length).toBe(2);
+      const reimpTree = getTreeForGame('poe1', reimported.tree.treeVersion);
+      const stashCopy = Object.values(reimported.items).find(it =>
+        it.explicits.some(l => l.includes('37%')),
+      )!;
+      expect(describeJewelEvictionConflict(reimported, reimpTree, 61419, stashCopy, 'en')?.conflictingSocketIds).toEqual([36634]);
+      const afterSocket = allocateAndSocketJewelInBuild(reimported, 61419, stashCopy, reimpTree);
+      expect(Object.keys(afterSocket.tree.socketedJewels ?? {})).toEqual(['61419']);
+    }
+  });
+
+  it('allows multiple copies of unrestricted PoE 1 unique jewels (Stormshroud, Rational Doctrine, Firesong) without false eviction (R4-5)', () => {
+    const tree = getTreeForGame('poe1', '3_30');
+    const unrestrictedSpecs = [
+      {
+        name: 'Stormshroud',
+        base: 'Viridian Jewel',
+        explicits: ['+12% to Lightning Resistance', 'Modifiers to Chance to Avoid being Shocked apply to all Elemental Ailments'],
+      },
+      {
+        name: 'Rational Doctrine',
+        base: 'Cobalt Jewel',
+        explicits: ['You have Consecrated Ground around you while stationary if Strength is highest'],
+      },
+      {
+        name: 'Firesong',
+        base: 'Crimson Jewel',
+        explicits: ['Modifiers to Ignite Duration on you apply to all Elemental Ailments'],
+      },
+    ];
+    for (const spec of unrestrictedSpecs) {
+      const build = createEmptyBuild('poe1');
+      build.tree.treeVersion = '3_30';
+      build.classId = 'Witch';
+      build.tree.allocatedNodeIds = [54447, 36634, 61419];
+      const copy1 = parseItemText(
+        ['Rarity: UNIQUE', spec.name, spec.base, 'Implicits: 0', ...spec.explicits].join('\n'),
+        'copy_1',
+        'poe1',
+      )!;
+      const copy2 = parseItemText(
+        ['Rarity: UNIQUE', spec.name, spec.base, 'Implicits: 0', ...spec.explicits].join('\n'),
+        'copy_2',
+        'poe1',
+      )!;
+      build.items = { copy_1: copy1, copy_2: copy2 };
+      build.tree.socketedJewels = { 36634: 'copy_1' };
+      expect(describeJewelEvictionConflict(build, tree, 61419, copy2, 'en')).toBeNull();
+      const next = allocateAndSocketJewelInBuild(build, 61419, copy2, tree);
+      expect(next.tree.socketedJewels).toEqual({ 36634: 'copy_1', 61419: 'copy_2' });
+    }
   });
 });

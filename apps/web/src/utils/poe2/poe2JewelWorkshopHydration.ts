@@ -438,15 +438,19 @@ export function buildTimeLostItem(base: TimeLostBase, radius: TimeLostRadius, ro
       });
     }
   }
+  const hasPreservedSource = rolls.some(r => Boolean(r.preservedSource));
   const item: Item = {
     id: 'poe2-workshop-preview', name: 'Time-Lost', nameZh, nameZhTw, baseName, baseNameZh, baseNameZhTw,
-    rarity: 'RARE', slotType: 'Any', quality: 0, corrupted: false, implicits: [], explicits, modLines,
-    rawText: '',
+    rarity: 'RARE', slotType: 'Any', quality: 0, corrupted: false, implicits: [], explicits,
+    ...(hasPreservedSource ? { modLines } : {}),
+    rawText: ['Rarity: Rare', 'Time-Lost', baseName, '--------', `Radius: ${radius}`, '--------', ...explicits].join('\n'),
   };
-  item.rawText = formatItemToPobText({
-    ...item,
-    rawText: `Radius: ${radius}`,
-  }, 'poe2');
+  if (hasPreservedSource) {
+    item.rawText = formatItemToPobText({
+      ...item,
+      rawText: `Radius: ${radius}`,
+    }, 'poe2');
+  }
   return item;
 }
 
@@ -557,8 +561,13 @@ export function defaultWorkshopParameters(tree: PassiveTreeData) {
   };
 }
 export type WorkshopParameters = ReturnType<typeof defaultWorkshopParameters>;
+type PreservedRadiusSourceEntry = {
+  explicitLine: string;
+  modLine?: ItemModLine;
+};
 type HydratedJewel = Pick<WorkshopParameters, 'kind'> & Partial<WorkshopParameters> & {
   hasUnmatchedExplicits?: boolean;
+  preservedRadiusSource?: PreservedRadiusSourceEntry[];
 };
 
 export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: WorkshopParameters): Item {
@@ -669,12 +678,49 @@ export function mergePoe2WorkshopItemWithSource(
     merged.selectedVariant = builtItem.selectedVariant;
     merged.corrupted = builtItem.corrupted;
   }
-  merged.explicits = [...builtItem.explicits];
+  let builtExplicits = [...builtItem.explicits];
+  let builtExplicitModLines = builtItem.modLines?.filter(mod => mod.bucket === 'explicit');
+  if (
+    source.kind === 'Time-Lost' &&
+    built.kind === 'Time-Lost' &&
+    source.radius === built.radius &&
+    source.preservedRadiusSource?.length
+  ) {
+    const builtRadiusCount = built.radius === 'Large' ? 2 : built.radius === 'Medium' ? 1 : 0;
+    if (builtRadiusCount === source.preservedRadiusSource.length) {
+      const nonRadiusExplicits = builtExplicits.slice(builtRadiusCount);
+      builtExplicits = [
+        ...source.preservedRadiusSource.map(r => r.explicitLine),
+        ...nonRadiusExplicits,
+      ];
+      const baseNonRadiusModLines = builtExplicitModLines
+        ? builtExplicitModLines.slice(builtRadiusCount)
+        : nonRadiusExplicits.map(line => ({
+            bucket: 'explicit' as const,
+            line: stripItemModTags(line),
+            ...(line.includes('{desecrated}') ? { desecrated: true } : {}),
+            ...(line.includes('{unscalable}') ? { unscalable: true } : {}),
+          }));
+      builtExplicitModLines = [
+        ...source.preservedRadiusSource.map(r =>
+          r.modLine
+            ? structuredClone(r.modLine)
+            : {
+                bucket: 'explicit' as const,
+                line: stripItemModTags(r.explicitLine),
+                ...(r.explicitLine.includes('{unscalable}') ? { unscalable: true } : {}),
+              },
+        ),
+        ...baseNonRadiusModLines,
+      ];
+    }
+  }
+  merged.explicits = builtExplicits;
   const limitHeader = /^(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+/i;
   const mods = merged.explicits.filter(line => !limitHeader.test(line));
   merged.modLines = [
     ...(merged.modLines ?? []).filter(mod => mod.bucket !== 'explicit'),
-    ...(builtItem.modLines?.filter(mod => mod.bucket === 'explicit') ?? mods.map(line => ({
+    ...(builtExplicitModLines ?? mods.map(line => ({
       bucket: 'explicit' as const, line: stripItemModTags(line),
       ...(line.includes('{desecrated}') ? { desecrated: true } : {}),
       ...(line.includes('{unscalable}') ? { unscalable: true } : {}),
@@ -850,12 +896,26 @@ function parseTimeLost(item: Item, lines: string[], base: TimeLostBase): Hydrate
   if (structuredExplicits.length > 0) {
     const modLinePool = [...(item.modLines ?? []).filter(m => m.bucket === 'explicit')];
     const rolls: TimeLostRoll[] = [];
+    const radiusSourceCandidates: PreservedRadiusSourceEntry[] = [];
+    let hasSpecialRadiusMeta = false;
     let hasUnmatchedExplicits = false;
     for (const expLine of structuredExplicits) {
       const cleanExp = stripItemModTags(expLine).trim();
       const mlIdx = modLinePool.findIndex(m => stripItemModTags(m.line).trim() === cleanExp);
       const matchedModLine = mlIdx >= 0 ? modLinePool.splice(mlIdx, 1)[0] : undefined;
-      if (isTimeLostRadiusMetaLine(cleanExp)) continue;
+      if (isTimeLostRadiusMetaLine(cleanExp)) {
+        const canonicalRadiusExp = /[\u3400-\u9fff]/.test(cleanExp)
+          ? (expLine.match(/\{[^}]+\}/g)?.join('') ?? '') + normalizeStatLineToEn(cleanExp, 'poe2')
+          : expLine;
+        radiusSourceCandidates.push({
+          explicitLine: canonicalRadiusExp,
+          modLine: matchedModLine ? structuredClone(matchedModLine) : undefined,
+        });
+        if (hasSpecialTimeLostSourceMetadata(expLine, matchedModLine, true)) {
+          hasSpecialRadiusMeta = true;
+        }
+        continue;
+      }
       const roll = parseTimeLostRoll(expLine, base, {
         allowOutOfRange: true,
         explicitLine: expLine,
@@ -868,7 +928,16 @@ function parseTimeLost(item: Item, lines: string[], base: TimeLostBase): Hydrate
       rolls.push(roll);
     }
     if (rolls.length > 0) {
-      return { kind: 'Time-Lost', base, radius, rolls, ...(hasUnmatchedExplicits ? { hasUnmatchedExplicits: true } : {}) };
+      return {
+        kind: 'Time-Lost',
+        base,
+        radius,
+        rolls,
+        ...(hasUnmatchedExplicits ? { hasUnmatchedExplicits: true } : {}),
+        ...(hasSpecialRadiusMeta && radiusSourceCandidates.length > 0
+          ? { preservedRadiusSource: radiusSourceCandidates }
+          : {}),
+      };
     }
   }
 
@@ -918,6 +987,62 @@ function parseTimeless(kind: 'Heroic Tragedy' | 'Undying Hate', lines: string[])
     if (conqueror && seed >= min && seed <= max) return { kind, seed, conqueror };
   }
   return null;
+}
+
+export interface UnsupportedPoe2WorkshopJewel {
+  kind: WorkshopKind;
+  base?: TimeLostBase;
+  radius?: TimeLostRadius;
+  unsupported: true;
+}
+
+export function identifyUnsupportedPoe2WorkshopJewel(
+  item: Item | undefined | null,
+  tree: PassiveTreeData,
+): UnsupportedPoe2WorkshopJewel | null {
+  if (!item || parsePoe2WorkshopJewelItem(item, tree)) return null;
+  const { lines, headers } = workshopLines(item);
+  const named = POE2_WORKSHOP_JEWEL_NAMES.find(([en, cn, tw]) =>
+    [en, cn, tw, clientNames[en]].some(name => name && headers.some(header => key(header) === key(name))),
+  )?.[0];
+  const jewelBase = !named || named === 'Grand Spectrum' || named === 'Time-Lost' ? identifyBase(headers) : null;
+  const kind = named ?? (jewelBase?.timeLost ? 'Time-Lost' : null);
+  if (!kind) return null;
+  if (kind === 'Time-Lost') {
+    if (!jewelBase) return null;
+    const radiusProbe = [...(item.explicits ?? []), ...lines];
+    const radius: TimeLostRadius = radiusProbe.some(line =>
+      /Upgrades Radius to Large|Radius:\s*Large|(?:范围|範圍)(?:升级为|至|[：:]\s*)大/i.test(line),
+    )
+      ? 'Large'
+      : radiusProbe.some(line =>
+            /Upgrades Radius to Medium|Radius:\s*Medium|(?:范围|範圍)(?:升级为|至|[：:]\s*)中/i.test(line),
+          )
+        ? 'Medium'
+        : 'Small';
+    return { kind, base: jewelBase.base, radius, unsupported: true };
+  }
+  if (kind === 'Grand Spectrum') {
+    if (!jewelBase || jewelBase.base === 'Diamond') return null;
+    return { kind, base: jewelBase.base, unsupported: true };
+  }
+  return { kind, unsupported: true };
+}
+
+export function isSamePoe2WorkshopTargetIdentity(
+  item: Item | undefined | null,
+  kind: WorkshopKind,
+  base: TimeLostBase,
+  tree: PassiveTreeData,
+): boolean {
+  if (!item) return false;
+  const parsed = parsePoe2WorkshopJewelItem(item, tree);
+  if (parsed) {
+    return parsed.kind === kind && (kind !== 'Time-Lost' && kind !== 'Grand Spectrum' || parsed.base === base);
+  }
+  const unsupported = identifyUnsupportedPoe2WorkshopJewel(item, tree);
+  if (!unsupported) return false;
+  return unsupported.kind === kind && (kind !== 'Time-Lost' && kind !== 'Grand Spectrum' || unsupported.base === base);
 }
 
 export function parsePoe2WorkshopJewelItem(item: Item | undefined | null, tree: PassiveTreeData): HydratedJewel | null {

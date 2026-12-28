@@ -595,4 +595,126 @@ describe('PoE 2 workshop socket selection and updates', () => {
     const rollEdited = mergePoe2WorkshopItemWithSource(builtBackUncultivated, vaalCorruptedUncultivated, { edited: true, tree });
     expect(rollEdited.corrupted).toBe(true);
   });
+
+  it('preserves all Issue #45 {unscalable} radius upgrade and penalty flags across sibling roll edits and XML round-trips for Medium and Large Sapphires (R4-3)', () => {
+    // 1. Medium Issue #45 Time-Lost Sapphire (2 {unscalable} flags)
+    const mediumRaw = [
+      'Rarity: RARE',
+      'Storm Scar',
+      'Time-Lost Sapphire',
+      'Radius: Medium',
+      'Implicits: 0',
+      '{unscalable}Upgrades Radius to Medium',
+      'Notable Passive Skills in Radius also grant 6% faster start of Energy Shield Recharge',
+      '{unscalable}24% increased Effect of Small Passive Skills in Radius',
+      'Small Passive Skills in Radius also grant Add 1% of maximum Energy Shield to your Stun Threshold',
+    ].join('\n');
+    const mediumImported = parseItemText(mediumRaw, 'imp_sapphire_med', 'poe2')!;
+    expect(mediumImported.modLines?.filter(m => m.unscalable)).toHaveLength(2);
+
+    const hydratedMed = parse(mediumImported)!;
+    expect(hydratedMed.kind).toBe('Time-Lost');
+    expect(hydratedMed.radius).toBe('Medium');
+    const editedMedRolls = [
+      { mod: hydratedMed.rolls![0]!.mod, value: '7' },
+      hydratedMed.rolls![1]!,
+      hydratedMed.rolls![2]!,
+    ];
+    const mergedMed = mergePoe2WorkshopItemWithSource(
+      buildTimeLostItem('Sapphire', 'Medium', editedMedRolls),
+      mediumImported,
+      { edited: true, tree, rolls: editedMedRolls },
+    );
+    expect(mergedMed.modLines?.filter(m => m.unscalable)).toHaveLength(2);
+    const bMed = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedMed, id: 'imp_sapphire_med' }, tree);
+    const { build: reimpMed, xml: xmlMed } = importBuildFromCode(encodeBuildToPobCode(bMed));
+    expect(xmlMed).toContain('{unscalable}Upgrades Radius to Medium');
+    expect(xmlMed).toContain('{unscalable}24% increased Effect of Small Passive Skills in Radius');
+    expect(Object.values(reimpMed.items)[0]!.modLines?.filter(m => m.unscalable)).toHaveLength(2);
+
+    // 2. Large Issue #45 Time-Lost Sapphire (3 {unscalable} flags including 25% reduced Effect penalty)
+    const largeRaw = [
+      'Rarity: RARE',
+      'Storm Scar',
+      'Time-Lost Sapphire',
+      'Radius: Large',
+      'Implicits: 0',
+      '{unscalable}Upgrades Radius to Large',
+      '{unscalable}25% reduced Effect of Small Passive Skills in Radius',
+      'Notable Passive Skills in Radius also grant 6% faster start of Energy Shield Recharge',
+      '{unscalable}24% increased Effect of Small Passive Skills in Radius',
+      'Small Passive Skills in Radius also grant Add 1% of maximum Energy Shield to your Stun Threshold',
+    ].join('\n');
+    const largeImported = parseItemText(largeRaw, 'imp_sapphire_lrg', 'poe2')!;
+    expect(largeImported.modLines?.filter(m => m.unscalable)).toHaveLength(3);
+
+    const hydratedLrg = parse(largeImported)!;
+    expect(hydratedLrg.radius).toBe('Large');
+    const editedLrgRolls = [
+      { mod: hydratedLrg.rolls![0]!.mod, value: '7' },
+      hydratedLrg.rolls![1]!,
+      hydratedLrg.rolls![2]!,
+    ];
+    const mergedLrg = mergePoe2WorkshopItemWithSource(
+      buildTimeLostItem('Sapphire', 'Large', editedLrgRolls),
+      largeImported,
+      { edited: true, tree, rolls: editedLrgRolls },
+    );
+    expect(mergedLrg.modLines?.filter(m => m.unscalable)).toHaveLength(3);
+    const bLrg = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedLrg, id: 'imp_sapphire_lrg' }, tree);
+    const { build: reimpLrg, xml: xmlLrg } = importBuildFromCode(encodeBuildToPobCode(bLrg));
+    expect(xmlLrg).toContain('{unscalable}Upgrades Radius to Large');
+    expect(xmlLrg).toContain('{unscalable}25% reduced Effect of Small Passive Skills in Radius');
+    expect(xmlLrg).toContain('{unscalable}24% increased Effect of Small Passive Skills in Radius');
+    expect(Object.values(reimpLrg.items)[0]!.modLines?.filter(m => m.unscalable)).toHaveLength(3);
+  });
+
+  it('hydrates base/radius, renders stash-preservation warning, and keeps original in stash when replacing a 0-recognized-roll Time-Lost jewel (R4-6)', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', { setTimeout, clearTimeout });
+    try {
+      const customRuby = parseItemText(
+        [
+          'Rarity: RARE',
+          'Storm Scar',
+          'Time-Lost Ruby',
+          'Radius: Small',
+          'Implicits: 1',
+          '10% increased Damage',
+          'Grants 13% increased Damage while stationary',
+          'Corrupted',
+        ].join('\n'),
+        'imp_custom_ruby',
+        'poe2',
+      )!;
+      const original = structuredClone(customRuby);
+      expect(parse(customRuby)).toBeNull();
+      build = allocateAndSocketJewelInBuild(build, first.nodeId, customRuby, tree);
+
+      // Opening Workshop immediately identifies Time-Lost Ruby and renders the stash-preservation notice
+      const opened = render(first.nodeId);
+      expect(opened.byId('kind').props.value).toBe('Time-Lost');
+      expect(opened.byId('base').props.value).toBe('Ruby');
+      expect(opened.byId('radius').props.value).toBe('Small');
+      expect(opened.byId('stash-preserve-notice')).toBeDefined();
+
+      // Re-selecting Time-Lost keeps the notice visible and saving mints a fresh ID while preserving original in stash
+      opened.change('kind', 'Time-Lost');
+      const afterSelect = render(first.nodeId);
+      expect(afterSelect.byId('stash-preserve-notice')).toBeDefined();
+
+      hooks.effects.find(effect => effect.deps[0] === build)!.run();
+      await vi.advanceTimersByTimeAsync(200);
+      const equipBtn = render(first.nodeId).byId('equip');
+      expect(equipBtn.props.disabled).toBe(false);
+      equipBtn.props.onClick();
+
+      const newId = build.tree.socketedJewels![first.nodeId]!;
+      expect(newId).toMatch(/^poe2-workshop-/);
+      expect(build.items.imp_custom_ruby).toEqual(original);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });

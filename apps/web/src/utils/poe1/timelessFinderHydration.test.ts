@@ -188,6 +188,37 @@ describe('PoE 1 Timeless Finder hydration and direct edits', () => {
     expect(next.items['timeless-10000']).toEqual(build.items['timeless-10000']);
     expect(next.treeSpecs![0]).toEqual(next.tree);
   });
+
+  it('emits Limited to: 1 Historic exactly once in saved item rawText when updating an imported Lethal Pride seed (R4-7)', () => {
+    const importedPride = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        'Lethal Pride',
+        'Timeless Jewel',
+        'Limited to: 1 Historic',
+        'Radius: Large',
+        'Implicits: 1',
+        'Corrupted Blood cannot be inflicted on you',
+        'Commanded leadership over 15000 warriors under Kaom',
+        'Passives in radius are Conquered by the Karui',
+        'Corrupted',
+      ].join('\n'),
+      'imp_pride_1',
+      'poe1',
+    )!;
+    const build = createEmptyBuild('poe1');
+    build.classId = 'Witch';
+    build.tree.treeVersion = '3_30';
+    build.tree.allocatedNodeIds = [26725];
+    build.items = { imp_pride_1: importedPride };
+    build.tree.socketedJewels = { 26725: 'imp_pride_1' };
+
+    const next = equipTimelessFinderItem(build, 26725, pride(12345));
+    const saved = next.items.imp_pride_1!;
+    expect(saved.implicits).toEqual(['Corrupted Blood cannot be inflicted on you']);
+    expect(saved.corrupted).toBe(true);
+    expect((saved.rawText?.match(/Limited to:\s*1(?:\s+Historic)?/gi) ?? []).length).toBe(1);
+  });
 });
 
 // Run the loaded modal's actual field handlers and synchronization effects across reopens.

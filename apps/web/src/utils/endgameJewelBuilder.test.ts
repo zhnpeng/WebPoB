@@ -473,6 +473,7 @@ describe('PoE 1 endgame jewel editing', () => {
     expect(edited).toMatchObject(expected);
     expect(edited.modLines?.map(mod => mod.line)).toEqual([...source.implicits, ...explicits]);
     expect(edited.rawText).toContain(['Implicits: 1', ...source.implicits, ...explicits, 'Corrupted'].join('\n'));
+    expect((edited.rawText?.match(/Limited to:\s*1\b/gi) ?? []).length).toBe(1);
     expect(edited.rawText).not.toContain('Penetrates');
     expect(parseItemText(edited.rawText!, 'roundtrip', 'poe1')).toMatchObject(expected);
     const twice = createWatchersEyeItem(ids, 'twice', { ...source, doubleCorrupted: true });
