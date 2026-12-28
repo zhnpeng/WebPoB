@@ -551,6 +551,41 @@ describe('Incoming hit simulation config', () => {
     expect(desktopOverrideXml).toContain('<Input name="presetBossSkills" string="Maven Memory Game" />');
     expect(desktopOverrideXml).toContain('<Input name="enemyFirePen" number="15" />');
 
+    // R13-P2-1: Returned Desktop PoB 1 saves that retain WebPoB's `bossSkillPreset` tag drop the stale native tag
+    // whenever Desktop edited damage, penetration, roll range, tier, or skill, while preserving native handling when untouched.
+    for (const extra of [
+      '<Input name="enemyColdDamage" number="40000"/>',
+      '<Input name="enemyFirePen" number="15"/>',
+      '<Input name="enemyPhysicalDamage" number="0"/>',
+    ] as const) {
+      const tagged = importHit(`
+        <Input name="enemyIsBoss" string="Uber"/>
+        <Input name="presetBossSkills" string="Maven Memory Game"/>
+        <Input name="bossSkillPreset" string="uber_maven_memory_game"/>
+        ${extra}`);
+      const untagged = importHit(`
+        <Input name="enemyIsBoss" string="Uber"/>
+        <Input name="presetBossSkills" string="Maven Memory Game"/>
+        ${extra}`);
+      expect(tagged.config.rawInputs).not.toHaveProperty('bossSkillPreset');
+      expect(tagged.config.rawInputs).toEqual(untagged.config.rawInputs);
+      expect(buildToPobXml(tagged)).toBe(buildToPobXml(untagged));
+    }
+
+    const untouchedDesktopSave = importHit(`
+      <Input name="enemyIsBoss" string="Uber"/>
+      <Input name="presetBossSkills" string="Maven Memory Game"/>
+      <Input name="bossSkillPreset" string="uber_maven_memory_game"/>`);
+    expect(untouchedDesktopSave.config.rawInputs).toMatchObject({
+      bossSkillPreset: 'uber_maven_memory_game',
+      enemyPhysicalDamage: 0,
+      enemyFireDamage: 40820,
+      enemyColdDamage: 40820,
+      enemyLightningDamage: 40820,
+      enemyChaosDamage: 0,
+    });
+    expect(untouchedDesktopSave.config.rawInputs).not.toHaveProperty('presetBossSkills');
+
     // Editing enemyLevel below Lv.80 (e.g. 72 -> 3.6x convMult) keeps canonical pre-conversion Physical on export & reimport
     for (const [id, expectedBasePhys] of [
       ['uber_sirus_meteor', 49866],

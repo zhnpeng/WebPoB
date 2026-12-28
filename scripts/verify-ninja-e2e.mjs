@@ -10281,6 +10281,26 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       `Reselecting native uber_sirus_meteor at Min + stress drifted from imported (${JSON.stringify(meteorImportedMin)} vs ${JSON.stringify(meteorNativeMin)})`,
     );
 
+    // 3a-desktop-return. R13-P2-1: Native WebPoB export edited & saved by Desktop PoB 1 (retaining `bossSkillPreset`
+    // while omitting default `Physical` and saving `enemyColdDamage=40000`) drops the stale native tag and sums 40,820 + 40,000 = 80,820 Cold.
+    await loadDesktopBuild(
+      '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Maven Memory Game"/>\n    <Input name="bossSkillPreset" string="uber_maven_memory_game"/>\n    <Input name="enemyColdDamage" number="40000"/>',
+      'Desktop-saved Uber Maven Memory Game with retained native tag and Cold=40000 override',
+    );
+    const returnedDesktopSnap = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      coldRow: document.querySelector('[data-testid="calcs-mitigation-row-cold"]')?.innerText || '',
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      rawBossPreset: ${state}?.build?.config?.rawInputs?.bossSkillPreset ?? null,
+    })`);
+    assert(
+      returnedDesktopSnap.presetVal === 'desktop:Maven Memory Game' &&
+        returnedDesktopSnap.rawBossPreset === null &&
+        returnedDesktopSnap.coldRow.includes('80,820') &&
+        returnedDesktopSnap.fireRow.includes('40,820'),
+      `Expected Desktop-saved Cold=40000 override to drop stale bossSkillPreset and produce 80,820 Cold, got ${JSON.stringify(returnedDesktopSnap)}`,
+    );
+
     // 3b. Imported Desktop Uber Shaper Ball -> verify evaluated 13,584 Cold & SpellProjectile -> edit Cold Pen = 15 in ConfigTab -> clear override & switch Enemy Type to None -> verify full Desktop preset cleanup
     await loadDesktopBuild(
       '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Shaper Ball"/>',

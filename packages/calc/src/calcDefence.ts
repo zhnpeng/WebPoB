@@ -2279,7 +2279,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
 
   const types = ['Physical', 'Lightning', 'Cold', 'Fire', 'Chaos'] as const;
   const resistances = [0, lightningResist, coldResist, fireResist, chaosResist];
-  const rawConfig = reconcileBossPresetRawInputs(build.game, cfg.rawInputs) ?? {};
+  const rawConfig = reconcileBossPresetRawInputs(build.game, cfg.rawInputs, { enemyLevel: cfg.enemyLevel }) ?? {};
   const hasInput = (name: string) => rawConfig[name] !== undefined && rawConfig[name] !== '';
   const inputNumber = (name: string, fallback: number) => {
     if (!hasInput(name)) return fallback;

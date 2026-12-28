@@ -93,7 +93,9 @@ function EnemyHitSection({ build, locale, updateConfig }: {
   locale: Locale;
   updateConfig: (patch: Partial<BuildConfig>) => void;
 }) {
-  const raw = reconcileBossPresetRawInputs(build.game, build.config.rawInputs) ?? {};
+  const raw = reconcileBossPresetRawInputs(build.game, build.config.rawInputs, {
+    enemyLevel: build.config.enemyLevel,
+  }) ?? {};
   const hasNumbers = ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
     key !== 'bossSkillPreset' && key !== 'enemyDamageType' && raw[key] != null && raw[key] !== '');
   const imported = build.game === 'poe1' && typeof raw.presetBossSkills === 'string' && raw.presetBossSkills !== 'None'

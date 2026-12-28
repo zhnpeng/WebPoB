@@ -3433,7 +3433,7 @@ export function xmlToBuild(xml: string): Build {
   // level, tier and roll range and must never be saved as explicit overrides.
   let reconciledNativePreset: ReturnType<typeof findBossSkillPreset>;
   if (rawInputs.bossSkillPreset !== undefined) {
-    rawInputs = reconcileBossPresetRawInputs(game, rawInputs) ?? rawInputs;
+    rawInputs = reconcileBossPresetRawInputs(game, rawInputs, { enemyLevel: config.enemyLevel }) ?? rawInputs;
     reconciledNativePreset = findBossSkillPreset(game, typeof rawInputs.bossSkillPreset === 'string' ? rawInputs.bossSkillPreset : undefined);
   }
   const isUber = Boolean(rawInputs.__enemyIsUber);

@@ -1496,6 +1496,83 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
     expect(physZeroDef.mitigationBreakdown!.isCustomHit).toBe(true);
     expect(physZeroDef.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual([0, 0, 0, 0, 0]);
     expect(physZeroDef.effectiveHitPool).toBe(0);
+
+    // R13-P2-1: When a native WebPoB export is edited and saved in Desktop PoB 1 (retaining `bossSkillPreset`
+    // while omitting the default `enemyPhysicalDamage` placeholder and saving a single override), WebPoB strips
+    // the stale native tag and matches the single-tag Desktop control across calc, subsequent export, and reimport,
+    // while preserving native handling for untouched and explicit Cold=0 Desktop saves.
+    const desktopReturnProfiles = [
+      { id: 'uber_maven_memory_game', skill: 'Maven Memory Game', tier: 'Uber', cold40kEhp: 45156, luajitCold40k: 45137.56, firePen15Ehp: 18567 },
+      { id: 'maven_memory_game', skill: 'Maven Memory Game', tier: 'Pinnacle', cold40kEhp: 45953, luajitCold40k: 45939.54, firePen15Ehp: 18567 },
+      { id: 'uber_sirus_meteor', skill: 'Sirus Meteor', tier: 'Uber', cold40kEhp: 29943, luajitCold40k: 29896.85, firePen15Ehp: 15753 },
+      { id: 'sirus_meteor', skill: 'Sirus Meteor', tier: 'Pinnacle', cold40kEhp: 42339, luajitCold40k: 42175.03, firePen15Ehp: 18858 },
+    ] as const;
+
+    for (const prof of desktopReturnProfiles) {
+      const presetDef = findBossSkillPreset('poe1', prof.id)!;
+      const makeDesktopSaveXml = (extraInput: string, includeNativeTag: boolean) =>
+        base.xml.replace(
+          '<Input name="enemyIsBoss" string="Uber"/>',
+          `<Input name="enemyIsBoss" string="${prof.tier}"/>
+    <Input name="presetBossSkills" string="${prof.skill}"/>
+    ${includeNativeTag ? `<Input name="bossSkillPreset" string="${prof.id}"/>` : ''}
+    ${extraInput}`,
+        );
+
+      // Untouched and explicit Cold=0 Desktop saves (default Physical omitted) retain native preset handling
+      for (const untouchedExtra of ['', '<Input name="enemyColdDamage" number="0"/>'] as const) {
+        const savedNative = xmlToBuild(makeDesktopSaveXml(untouchedExtra, true));
+        const untaggedControl = xmlToBuild(makeDesktopSaveXml(untouchedExtra, false));
+        expect(savedNative.config.rawInputs?.bossSkillPreset, `${prof.id} untouched keeps native tag`).toBe(prof.id);
+        expect(savedNative.config.rawInputs).not.toHaveProperty('presetBossSkills');
+        expect(savedNative.config.rawInputs?.enemyPhysicalDamage).toBe(presetDef.damage.Physical);
+        expect(savedNative.config.rawInputs?.enemyFireDamage).toBe(presetDef.damage.Fire);
+        const savedDef = calculateBuild(savedNative).defence;
+        const controlDef = calculateBuild(untaggedControl).defence;
+        expect(savedDef.mitigationBreakdown!.byType.map(r => r.incomingRaw)).toEqual(
+          controlDef.mitigationBreakdown!.byType.map(r => r.incomingRaw),
+        );
+        expect(savedDef.effectiveHitPool).toBe(controlDef.effectiveHitPool);
+      }
+
+      // Three genuine Desktop edits: Cold=40,000, Fire Pen=15, and Physical=0
+      const editCases = [
+        { label: 'Cold 40000', input: '<Input name="enemyColdDamage" number="40000"/>', expectedEhp: prof.cold40kEhp, luajitEhp: prof.luajitCold40k },
+        { label: 'Fire Pen 15', input: '<Input name="enemyFirePen" number="15"/>', expectedEhp: prof.firePen15Ehp, luajitEhp: undefined },
+        { label: 'Physical 0', input: '<Input name="enemyPhysicalDamage" number="0"/>', expectedEhp: 0, luajitEhp: undefined },
+      ] as const;
+
+      for (const ed of editCases) {
+        const taggedBuild = xmlToBuild(makeDesktopSaveXml(ed.input, true));
+        const untaggedBuild = xmlToBuild(makeDesktopSaveXml(ed.input, false));
+        expect(taggedBuild.config.rawInputs, `${prof.id} ${ed.label} strips stale native tag`).not.toHaveProperty('bossSkillPreset');
+        expect(taggedBuild.config.rawInputs, `${prof.id} ${ed.label} rawInputs parity`).toEqual(untaggedBuild.config.rawInputs);
+
+        const taggedExportXml = buildToPobXml(taggedBuild);
+        const untaggedExportXml = buildToPobXml(untaggedBuild);
+        expect(taggedExportXml, `${prof.id} ${ed.label} export xml parity`).toBe(untaggedExportXml);
+
+        for (const [stepLabel, candidate] of [
+          ['initial import', taggedBuild],
+          ['reimported export', xmlToBuild(taggedExportXml)],
+        ] as const) {
+          const candDef = calculateBuild(candidate).defence;
+          const ctrlDef = calculateBuild(untaggedBuild).defence;
+          expect(candDef.mitigationBreakdown!.isCustomHit, `${prof.id} ${ed.label} ${stepLabel} isCustomHit`).toBe(true);
+          expect(candDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${prof.id} ${ed.label} ${stepLabel} raw`).toEqual(
+            ctrlDef.mitigationBreakdown!.byType.map(r => r.incomingRaw),
+          );
+          expect(candDef.mitigationBreakdown!.byType.map(r => r.enemyPenPct), `${prof.id} ${ed.label} ${stepLabel} pen`).toEqual(
+            ctrlDef.mitigationBreakdown!.byType.map(r => r.enemyPenPct),
+          );
+          expect(candDef.effectiveHitPool, `${prof.id} ${ed.label} ${stepLabel} EHP`).toBe(ed.expectedEhp);
+          expect(candDef.effectiveHitPool, `${prof.id} ${ed.label} ${stepLabel} vs untagged`).toBe(ctrlDef.effectiveHitPool);
+          if (ed.luajitEhp !== undefined) {
+            expect(Math.abs(candDef.effectiveHitPool - ed.luajitEhp) / ed.luajitEhp).toBeLessThan(0.005);
+          }
+        }
+      }
+    }
     const explicitRange50 = xmlToBuild(
       base.xml.replace(
         '<Input name="enemyIsBoss" string="Uber"/>',
