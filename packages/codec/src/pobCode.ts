@@ -3123,6 +3123,7 @@ export function xmlToBuild(xml: string): Build {
       .replace(/\r\n/g, '\n');
   const collectedCustomModInputs: string[] = [];
   let selfCurseCount = 0;
+  let hasDesktopConfigPlaceholders = false;
   const activeConfigXml = extractActiveConfigSetXml(xml);
   let inputCount = 0;
   for (const inputEl of iterateXmlElements(activeConfigXml, ['Input', 'Placeholder'], { headerOnly: true })) {
@@ -3136,6 +3137,9 @@ export function xmlToBuild(xml: string): Build {
     // Official PoB <Placeholder> only stores UI placeholder hints (except WebPoB's legacy customMods
     // serialization and PoB 2's enemyDistance fallback used by CalcActiveSkill.lua:688).
     if (elemTag === 'placeholder') {
+      if (key && key !== 'customMods') {
+        hasDesktopConfigPlaceholders = true;
+      }
       if (key === 'customMods' && attrs.string) {
         const decoded = decodeCustomModString(attrs.string).trim();
         if (decoded && !collectedCustomModInputs.includes(decoded)) {
@@ -3433,7 +3437,11 @@ export function xmlToBuild(xml: string): Build {
   // level, tier and roll range and must never be saved as explicit overrides.
   let reconciledNativePreset: ReturnType<typeof findBossSkillPreset>;
   if (rawInputs.bossSkillPreset !== undefined) {
-    rawInputs = reconcileBossPresetRawInputs(game, rawInputs, { enemyLevel: config.enemyLevel }) ?? rawInputs;
+    rawInputs =
+      reconcileBossPresetRawInputs(game, rawInputs, {
+        enemyLevel: config.enemyLevel,
+        desktopConfigSave: game === 'poe1' && hasDesktopConfigPlaceholders,
+      }) ?? rawInputs;
     reconciledNativePreset = findBossSkillPreset(game, typeof rawInputs.bossSkillPreset === 'string' ? rawInputs.bossSkillPreset : undefined);
   }
   const isUber = Boolean(rawInputs.__enemyIsUber);

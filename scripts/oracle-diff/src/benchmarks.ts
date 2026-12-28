@@ -11170,9 +11170,34 @@ Implicits: 0
     game: 'poe1',
     xml: eternalDamnationXml('Maven Memory Game'),
   },
+  {
+    id: 'poe1_desktop_saved_cold_override_eternal_damnation',
+    title: 'PoE 1 (#69) — Desktop-saved Cold=40,000 override retaining stale WebPoB Uber Maven Memory Game tag',
+    game: 'poe1',
+    xml: eternalDamnationXml('Maven Memory Game', `
+    <Input name="bossSkillPreset" string="uber_maven_memory_game"/>
+    <Input name="enemyDamageType" string="Spell"/>
+    <Input name="enemyColdDamage" number="40000"/>
+    <Placeholder name="enemyPhysicalDamage" number="30615"/>
+    <Placeholder name="enemyDamageRollRange" number="70"/>`),
+  },
+  {
+    id: 'poe1_desktop_saved_cleared_maven_eternal_damnation',
+    title: 'PoE 1 (#69) — Desktop-saved cleared Pinnacle Maven Memory Game (Boss Skill Preset -> None) retaining stale WebPoB tag',
+    game: 'poe1',
+    xml: eternalDamnationXml(undefined, `
+    <Input name="bossSkillPreset" string="maven_memory_game"/>
+    <Input name="enemyPhysicalDamage" number="28923"/>
+    <Input name="enemyFireDamage" number="0"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Placeholder name="enemyPhysicalDamage" number="2221"/>
+    <Placeholder name="enemyDamageRollRange" number="70"/>`, 'Pinnacle'),
+  },
 );
 
-function eternalDamnationXml(bossSkill?: string): string {
+function eternalDamnationXml(bossSkill?: string, extraConfigXml = '', enemyIsBoss = 'Uber'): string {
   return `<PathOfBuilding>
   <Build level="100" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="Juggernaut" mainSocketGroup="1"/>
   <Tree activeSpec="1"><Spec treeVersion="3_30" classId="1" ascendClassId="1" nodes="47175,17765,49153,1734,23972,56789,51998,53816"/></Tree>
@@ -11254,7 +11279,7 @@ When Hit during effect, 25% of Life loss from Damage taken occurs over 4 seconds
     </ItemSet>
   </Items>
   <Config activeConfigSet="1"><ConfigSet id="1">
-    <Input name="enemyIsBoss" string="Uber"/>${bossSkill ? `\n    <Input name="presetBossSkills" string="${bossSkill}"/>` : ''}
+    ${enemyIsBoss !== 'Pinnacle' ? `<Input name="enemyIsBoss" string="${enemyIsBoss}"/>` : ''}${bossSkill ? `\n    <Input name="presetBossSkills" string="${bossSkill}"/>` : ''}${extraConfigXml}
     <Input name="useEnduranceCharges" boolean="true"/>
     <Input name="conditionStationary" number="1"/>
     <Input name="customMods" string="+15% to all maximum Elemental Resistances

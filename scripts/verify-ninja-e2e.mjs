@@ -10301,6 +10301,48 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       `Expected Desktop-saved Cold=40000 override to drop stale bossSkillPreset and produce 80,820 Cold, got ${JSON.stringify(returnedDesktopSnap)}`,
     );
 
+    // 3a-desktop-cleared. R14-P2-1: Native WebPoB export whose Boss Skill Preset was cleared to None in Desktop PoB 1
+    // (`presetBossSkills` and `enemyDamageType` omitted by SaveDB while `<Placeholder>` and `bossSkillPreset` remain)
+    // drops the stale WebPoB tag, restores Custom Hit + 8% Uber elemental penetration, and matches the single-line control.
+    const clearedInputsCommon =
+      '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="enemyPhysicalDamage" number="30615"/>\n    <Input name="enemyFireDamage" number="0"/>\n    <Input name="enemyColdDamage" number="0"/>\n    <Input name="enemyLightningDamage" number="0"/>\n    <Input name="enemyChaosDamage" number="0"/>\n    <Placeholder name="enemyPhysicalDamage" number="3044"/>\n    <Placeholder name="enemyDamageRollRange" number="70"/>';
+    await loadDesktopBuild(
+      `    <Input name="bossSkillPreset" string="uber_maven_memory_game"/>\n${clearedInputsCommon}`,
+      'Desktop-saved cleared Uber Maven Memory Game (Boss Skill Preset -> None)',
+    );
+    const clearedDesktopSnap = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      physRow: document.querySelector('[data-testid="calcs-mitigation-row-physical"]')?.innerText || '',
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      rawBossPreset: ${state}?.build?.config?.rawInputs?.bossSkillPreset ?? null,
+      ehp: ${state}?.calc?.effectiveHitPool ?? 0,
+      maxEle: ${state}?.calc?.maxEleHitTaken ?? 0,
+    })`);
+    await loadDesktopBuild(
+      clearedInputsCommon,
+      'Single-line control for cleared Uber Maven Memory Game (no bossSkillPreset tag)',
+    );
+    const clearedControlSnap = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      physRow: document.querySelector('[data-testid="calcs-mitigation-row-physical"]')?.innerText || '',
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      ehp: ${state}?.calc?.effectiveHitPool ?? 0,
+      maxEle: ${state}?.calc?.maxEleHitTaken ?? 0,
+    })`);
+    assert(
+      clearedDesktopSnap.presetVal === 'custom' &&
+        clearedDesktopSnap.rawBossPreset === null &&
+        clearedDesktopSnap.physRow.includes('30,615') &&
+        clearedDesktopSnap.fireRow.includes('穿透 8%') &&
+        clearedDesktopSnap.ehp > 0 &&
+        clearedDesktopSnap.presetVal === clearedControlSnap.presetVal &&
+        clearedDesktopSnap.physRow === clearedControlSnap.physRow &&
+        clearedDesktopSnap.fireRow === clearedControlSnap.fireRow &&
+        clearedDesktopSnap.ehp === clearedControlSnap.ehp &&
+        clearedDesktopSnap.maxEle === clearedControlSnap.maxEle,
+      `Expected cleared Desktop save to drop stale bossSkillPreset and match single-line control, got tagged=${JSON.stringify(clearedDesktopSnap)} vs ctrl=${JSON.stringify(clearedControlSnap)}`,
+    );
+
     // 3b. Imported Desktop Uber Shaper Ball -> verify evaluated 13,584 Cold & SpellProjectile -> edit Cold Pen = 15 in ConfigTab -> clear override & switch Enemy Type to None -> verify full Desktop preset cleanup
     await loadDesktopBuild(
       '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Shaper Ball"/>',

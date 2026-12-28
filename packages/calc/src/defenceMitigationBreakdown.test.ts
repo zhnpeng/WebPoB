@@ -1573,6 +1573,57 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
         }
       }
     }
+
+    // R14-P2-1: When Boss Skill Preset is cleared to None in Desktop PoB 1 and saved via SaveDB
+    // (`presetBossSkills` and `enemyDamageType` omitted as defaults while `<Placeholder>` tags and `bossSkillPreset`
+    // remain), WebPoB strips the stale native tag and matches the single-line control across incoming damage,
+    // penetration (8% Uber / 3% Pinnacle), maximum Fire hit, EHP, subsequent export, and reimport.
+    const clearedDesktopProfiles = [
+      { id: 'uber_maven_memory_game', tierInput: '<Input name="enemyIsBoss" string="Uber"/>', phys: 30615, elePen: 8, maxFire: 69202, expectedEhp: 8075, luajitEhp: 8005.97 },
+      { id: 'maven_memory_game', tierInput: '', phys: 28923, elePen: 3, maxFire: 95819, expectedEhp: 8235, luajitEhp: 8195.44 },
+      { id: 'uber_sirus_meteor', tierInput: '<Input name="enemyIsBoss" string="Uber"/>', phys: 49866, elePen: 8, maxFire: 69202, expectedEhp: 7088, luajitEhp: 7024.01 },
+      { id: 'sirus_meteor', tierInput: '', phys: 31261, elePen: 3, maxFire: 95819, expectedEhp: 8019, luajitEhp: 8004.48 },
+    ] as const;
+
+    for (const cp of clearedDesktopProfiles) {
+      const makeClearedSaveXml = (includeNativeTag: boolean) =>
+        base.xml.replace(
+          '<Input name="enemyIsBoss" string="Uber"/>',
+          `${includeNativeTag ? `<Input name="bossSkillPreset" string="${cp.id}"/>` : ''}
+    ${cp.tierInput}
+    <Input name="enemyPhysicalDamage" number="${cp.phys}"/>
+    <Input name="enemyFireDamage" number="0"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Placeholder name="enemyPhysicalDamage" number="3044"/>
+    <Placeholder name="enemyDamageRollRange" number="70"/>`,
+        );
+
+      const taggedCleared = xmlToBuild(makeClearedSaveXml(true));
+      const controlCleared = xmlToBuild(makeClearedSaveXml(false));
+      expect(taggedCleared.config.rawInputs, `${cp.id} cleared drops bossSkillPreset`).not.toHaveProperty('bossSkillPreset');
+      expect(taggedCleared.config.rawInputs, `${cp.id} cleared rawInputs`).toEqual(controlCleared.config.rawInputs);
+
+      const taggedClearedExport = buildToPobXml(taggedCleared);
+      const controlClearedExport = buildToPobXml(controlCleared);
+      expect(taggedClearedExport, `${cp.id} cleared export parity`).toBe(controlClearedExport);
+
+      for (const [stepLabel, candidate] of [
+        ['initial import', taggedCleared],
+        ['reimported export', xmlToBuild(taggedClearedExport)],
+      ] as const) {
+        const candDef = calculateBuild(candidate).defence;
+        const ctrlDef = calculateBuild(controlCleared).defence;
+        expect(candDef.mitigationBreakdown!.isCustomHit, `${cp.id} ${stepLabel} isCustomHit`).toBe(true);
+        expect(candDef.mitigationBreakdown!.byType.map(r => r.incomingRaw), `${cp.id} ${stepLabel} raw`).toEqual([cp.phys, 0, 0, 0, 0]);
+        expect(candDef.mitigationBreakdown!.byType.map(r => r.enemyPenPct), `${cp.id} ${stepLabel} pen`).toEqual([0, cp.elePen, cp.elePen, cp.elePen, 0]);
+        expect(candDef.maxFireHitTaken, `${cp.id} ${stepLabel} maxFire`).toBe(cp.maxFire);
+        expect(candDef.effectiveHitPool, `${cp.id} ${stepLabel} EHP`).toBe(cp.expectedEhp);
+        expect(candDef.effectiveHitPool, `${cp.id} ${stepLabel} vs control`).toBe(ctrlDef.effectiveHitPool);
+        expect(Math.abs(candDef.effectiveHitPool - cp.luajitEhp) / cp.luajitEhp).toBeLessThan(0.01);
+      }
+    }
     const explicitRange50 = xmlToBuild(
       base.xml.replace(
         '<Input name="enemyIsBoss" string="Uber"/>',

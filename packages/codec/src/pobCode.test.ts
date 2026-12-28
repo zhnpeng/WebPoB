@@ -586,6 +586,56 @@ describe('Incoming hit simulation config', () => {
     });
     expect(untouchedDesktopSave.config.rawInputs).not.toHaveProperty('presetBossSkills');
 
+    // R14-P2-1: Clearing `presetBossSkills` to `None` in Desktop PoB 1 (`ConfigTab:Save` elides default `"None"`
+    // and `"Average"` while writing `<Placeholder>` tags and retaining `<Input name="bossSkillPreset" .../>`)
+    // strips the stale WebPoB tag and matches the single-line control across import and re-export.
+    for (const [id, tierAttr, inputs] of [
+      [
+        'uber_maven_memory_game',
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        '<Input name="enemyPhysicalDamage" number="30615"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/>',
+      ],
+      [
+        'maven_memory_game',
+        '',
+        '<Input name="enemyPhysicalDamage" number="28923"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/>',
+      ],
+      [
+        'uber_sirus_meteor',
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        '<Input name="enemyPhysicalDamage" number="49866"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/>',
+      ],
+      [
+        'sirus_meteor',
+        '',
+        '<Input name="enemyPhysicalDamage" number="31261"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/>',
+      ],
+      [
+        'uber_shaper_slam',
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        '<Input name="enemyPhysicalDamage" number="27404"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/>',
+      ],
+      [
+        'uber_atziri_flameblast',
+        '<Input name="enemyIsBoss" string="Uber"/><Input name="enemyLevel" number="83"/>',
+        '<Input name="enemyPhysicalDamage" number="0"/><Input name="enemyFireDamage" number="24430"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/><Input name="enemyFirePen" number="10"/>',
+      ],
+    ] as const) {
+      const placeholders = '<Placeholder name="enemyPhysicalDamage" number="3044"/><Placeholder name="enemyDamageRollRange" number="70"/>';
+      const clearedTagged = importHit(`
+        <Input name="bossSkillPreset" string="${id}"/>
+        ${tierAttr}
+        ${inputs}
+        ${placeholders}`);
+      const clearedControl = importHit(`
+        ${tierAttr}
+        ${inputs}
+        ${placeholders}`);
+      expect(clearedTagged.config.rawInputs, `${id} cleared drops bossSkillPreset`).not.toHaveProperty('bossSkillPreset');
+      expect(clearedTagged.config.rawInputs, `${id} cleared rawInputs parity`).toEqual(clearedControl.config.rawInputs);
+      expect(buildToPobXml(clearedTagged), `${id} cleared export parity`).toBe(buildToPobXml(clearedControl));
+    }
+
     // Editing enemyLevel below Lv.80 (e.g. 72 -> 3.6x convMult) keeps canonical pre-conversion Physical on export & reimport
     for (const [id, expectedBasePhys] of [
       ['uber_sirus_meteor', 49866],

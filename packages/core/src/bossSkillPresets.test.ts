@@ -217,5 +217,76 @@ describe('bossSkillPresets & Survive Lab contract', () => {
         Physical: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0,
       });
     }
+
+    // R14-P2-1: Real cleared Desktop PoB 1 SaveDB configs (where ConfigTab:Save omits default `presetBossSkills="None"`
+    // and `enemyDamageType="Average"`) drop stale `bossSkillPreset` tags across both converting and non-converting
+    // mapped presets, as well as Uber->Pinnacle tier switches where Desktop omits default `enemyIsBoss="Pinnacle"`,
+    // while keeping untouched Desktop saves and historical v0.9.88 native presets intact.
+    for (const [id, phys] of [
+      ['uber_maven_memory_game', 30615],
+      ['maven_memory_game', 28923],
+      ['uber_sirus_meteor', 49866],
+      ['sirus_meteor', 31261],
+    ] as const) {
+      const clearedRaw = {
+        bossSkillPreset: id,
+        enemyIsBoss: id.startsWith('uber_') ? 'Uber' : 'Pinnacle',
+        enemyPhysicalDamage: phys,
+        enemyFireDamage: 0,
+        enemyColdDamage: 0,
+        enemyLightningDamage: 0,
+        enemyChaosDamage: 0,
+      };
+      expect(reconcileBossPresetRawInputs('poe1', clearedRaw, { desktopConfigSave: true })).not.toHaveProperty('bossSkillPreset');
+      expect(reconcileBossPresetRawInputs('poe1', clearedRaw)).not.toHaveProperty('bossSkillPreset');
+    }
+    for (const [id, dmgKey, dmgVal] of [
+      ['uber_shaper_slam', 'enemyPhysicalDamage', 27404],
+      ['uber_exarch_ball', 'enemyFireDamage', 17280],
+      ['uber_atziri_flameblast', 'enemyFireDamage', 24430],
+      ['uber_maven_fireball', 'enemyFireDamage', 35349],
+    ] as const) {
+      const clearedNonConv = {
+        bossSkillPreset: id,
+        enemyIsBoss: 'Uber',
+        enemyPhysicalDamage: 0,
+        enemyFireDamage: 0,
+        enemyColdDamage: 0,
+        enemyLightningDamage: 0,
+        enemyChaosDamage: 0,
+        [dmgKey]: dmgVal,
+      };
+      expect(reconcileBossPresetRawInputs('poe1', clearedNonConv, { desktopConfigSave: true })).not.toHaveProperty('bossSkillPreset');
+      expect(reconcileBossPresetRawInputs('poe1', { ...clearedNonConv, enemyDamageType: 'Average' })).not.toHaveProperty('bossSkillPreset');
+    }
+    // Uber -> Pinnacle tier edit in Desktop SaveDB omits default `enemyIsBoss="Pinnacle"`
+    expect(
+      reconcileBossPresetRawInputs(
+        'poe1',
+        {
+          bossSkillPreset: 'uber_maven_memory_game',
+          presetBossSkills: 'Maven Memory Game',
+          enemyDamageType: 'Spell',
+          enemyPhysicalDamage: 30615,
+          enemyFireDamage: 0,
+          enemyColdDamage: 0,
+          enemyLightningDamage: 0,
+          enemyChaosDamage: 0,
+        },
+        { desktopConfigSave: true },
+      ),
+    ).toMatchObject({ presetBossSkills: 'Maven Memory Game' });
+    expect(
+      reconcileBossPresetRawInputs(
+        'poe1',
+        {
+          bossSkillPreset: 'uber_maven_memory_game',
+          presetBossSkills: 'Maven Memory Game',
+          enemyDamageType: 'Spell',
+          enemyPhysicalDamage: 30615,
+        },
+        { desktopConfigSave: true },
+      ),
+    ).not.toHaveProperty('bossSkillPreset');
   });
 });
