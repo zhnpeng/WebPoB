@@ -12,11 +12,13 @@ import {
 import { ItemStatusBadges, ModBadges } from './poe2/UniqueWorkbenchPanel';
 import { itemDisplayRows } from '../utils/poe2/uniqueWorkbench';
 import { type EquipmentSlotId, type GameId, type Item, type ItemRarity, type Locale } from '@webpob/core';
-import { baseMatchesEquipmentSlot, getLocalizedBaseName, listBaseItemsForGame, resolveBaseItemName } from '@webpob/data';
+import { baseMatchesEquipmentSlot, getLocalizedBaseName, getTreeForGame, listBaseItemsForGame, resolveBaseItemName } from '@webpob/data';
 import { parseItemText } from '@webpob/codec';
 import { resolveItemEffectiveStats } from '@webpob/calc/localItem';
 import { getSlotLabel, localizeStatLine, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
+import { resolveReusableSocketJewelId } from '../utils/itemBuildTransition';
+import { describeJewelEvictionConflict } from '../utils/jewelSocketDiscovery';
 import { resolveLocalizedBaseName, resolveLocalizedItemDisplay } from '../utils/itemDisplayName';
 import { candidateDraft, candidateFitsSlot, materializeCandidate, startCandidateComparison, type CandidateDraft, type CandidateComparisonState, type CandidateComparisonContextGuard } from '../utils/tradeCandidate';
 import { handleTradeDialogKey, useTradeDialogFocus } from '../utils/tradeDialog';
@@ -400,6 +402,10 @@ export function ItemCompareModal({
 
   if (!open) return null;
 
+  const eviction = isJewelMode && editable && candidateValid
+    ? describeJewelEvictionConflict(build, getTreeForGame(build.game, build.tree.treeVersion), jewelSocketNodeId, candidate, locale)
+    : null;
+
   const handlePasteImport = () => {
     const parsed = parseItemText(pasteText, undefined, build.game);
     if (!parsed) {
@@ -756,6 +762,11 @@ export function ItemCompareModal({
         </div>
 
         {/* Footer Actions */}
+        {eviction && (
+          <p role="status" data-testid="compare-jewel-eviction-hint" className="bg-amber-500/10 px-4 py-2 text-xs text-amber-200 [overflow-wrap:anywhere]">
+            {eviction.message}
+          </p>
+        )}
         <div className="px-4 py-3 border-t border-[#252b3d] bg-[#121622] flex items-center justify-end gap-2">
           <button
             type="button"
@@ -771,7 +782,10 @@ export function ItemCompareModal({
             onClick={() => {
               if (!candidateValid || !editable) return;
               if (isJewelMode) {
-                socketJewel(jewelSocketNodeId, candidate);
+                // A separate stash source is a copy. Never overwrite either original in that case.
+                const copying = initialItem && initialItem.id !== equippedItem?.id && build.items[initialItem.id];
+                const id = copying ? candidate.id : resolveReusableSocketJewelId(build, jewelSocketNodeId, 'crafted');
+                socketJewel(jewelSocketNodeId, { ...candidate, id });
               } else {
                 addItem(candidate, effectiveSlot);
               }

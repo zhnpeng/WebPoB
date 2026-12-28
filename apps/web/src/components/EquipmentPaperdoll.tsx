@@ -157,7 +157,8 @@ function HoverPreview({ hover, game, locale, playerLevel }: { playerLevel: numbe
 }
 
 export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot, selectedJewelSocketId, selectedSubSocketKey, disabledSlots, jewelEntries,
-  onSelectSlot, onSelectJewelSocket, onToggleFlaskActive, onSwitchWeaponSet }: EquipmentPaperdollProps) {
+  onSelectSlot, onSelectJewelSocket, onOpenJewelSection, onToggleFlaskActive, onSwitchWeaponSet
+}: EquipmentPaperdollProps & { onOpenJewelSection?: () => void }) {
   const [expanded, setExpanded] = useState(true);
   const [hover, setHover] = useState<HoverItem | null>(null);
   useEffect(() => { setHover(null); }, [build, locale, expanded]);
@@ -272,8 +273,8 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
         </div>
       </section>}
       {supplies.length > 0 && <div className="grid w-full grid-cols-5 gap-1 border-t border-[#1e2538] pt-1.5">{supplies.map(slot => slotCell(slot, 38, 52))}</div>}
-      {Boolean(jewelEntries?.length) && <div className="flex flex-wrap items-center gap-1 border-t border-[#1e2538] pt-1.5" aria-label={uiText(locale, '珠宝', 'Jewels', '珠寶')}>
-        {jewelEntries!.map(entry => {
+      {jewelEntries?.length ? <div className="flex flex-wrap items-center gap-1 border-t border-[#1e2538] pt-1.5" aria-label={uiText(locale, '珠宝', 'Jewels', '珠寶')}>
+        {jewelEntries.map(entry => {
           const label = localizedText(entry.label, locale, uiText(locale, '珠宝插槽', 'Jewel socket', '珠寶插槽'));
           return <button key={entry.nodeId} type="button" data-testid={`paperdoll-jewel-${entry.nodeId}`} aria-label={label} title={label} aria-pressed={selectedJewelSocketId === entry.nodeId}
             onClick={() => onSelectJewelSocket?.(entry.nodeId)} onMouseEnter={event => enter(event, entry.item)} onMouseLeave={() => setHover(null)}
@@ -281,7 +282,12 @@ export function EquipmentPaperdoll({ build, locale, equipmentSlots, selectedSlot
             <ItemIcon game={build.game} item={entry.item} slotHint="Jewel" size="sm" decorative />
           </button>;
         })}
-      </div>}
+      </div> : (
+        <button type="button" data-testid="paperdoll-jewel-empty-cta" onClick={onOpenJewelSection}
+          className="w-full rounded border border-dashed border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/20">
+          {uiText(locale, '天赋珠宝槽 (0 已点亮 · 点击选配)', 'Passive Jewel Sockets (0 allocated · Set up)', '天賦珠寶槽 (0 已點亮 · 點擊選配)')}
+        </button>
+      )}
     </div>}
     {hover && expanded && typeof document !== 'undefined' && <HoverPreview hover={hover} game={build.game} locale={locale} playerLevel={build.level} />}
   </section>;

@@ -14,6 +14,7 @@ import {
   hasProsperosCoinsUiState,
   hasProsperosBladeUnlock,
   isProsperoCoinSlot,
+  stripPoe2ClientKeyMarkup,
   POE2_EXTRA_RING_SLOT,
   hasExtraRingSlotUiState,
   hasPoe2ExtraRingSlotUnlock,
@@ -91,7 +92,16 @@ import {
   isClusterJewelItem,
   parseClusterJewelVisualMeta,
 } from '../utils/poe1/clusterSubgraphLayout';
-import { canSocketPoe2JewelInNode, isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
+import { isJewelItem, listBuildJewelSocketEntries, type BuildJewelSocketEntry } from '../utils/jewelSockets';
+import { allocateAndSocketJewelInBuild, computeJewelSocketAllocationPath } from '../utils/itemBuildTransition';
+import {
+  canFitJewelInDiscoverableSocket,
+  describeJewelEvictionConflict,
+  findJewelSocketNearestLandmark,
+  formatJewelSocketLandmarkLabel,
+  listDiscoverableJewelSockets,
+  type DiscoverableJewelSocketOption,
+} from '../utils/jewelSocketDiscovery';
 import { buildCraftedRareItem, formatCatalystBadgeText, formatItemCatalystQualityLine } from '../utils/rareWorkbench';
 import {
   applyBaseImplicitVariantToItem,
@@ -131,6 +141,9 @@ const RareItemTradeModal = lazyWithRetry(() =>
 );
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
 const Poe2JewelWorkshopModal = lazyWithRetry(() => import('./poe2/Poe2JewelWorkshopModal').then(m => ({ default: m.Poe2JewelWorkshopModal })));
+const TimelessJewelFinderModal = lazyWithRetry(() =>
+  import('./poe1/TimelessJewelFinderModal').then(m => ({ default: m.TimelessJewelFinderModal })),
+);
 const EndgameJewelBuilderModal = lazyWithRetry(() =>
   import('./EndgameJewelBuilderModal').then(m => ({ default: m.EndgameJewelBuilderModal })),
 );
@@ -485,6 +498,64 @@ function MultiSlotAnointModal({ slot, onClose }: { slot: EquipmentSlotId; onClos
   );
 }
 
+function restrictedSocket(entry: BuildJewelSocketEntry) {
+  return ('sinisterOnlyNonUnique' in entry && Boolean(entry.sinisterOnlyNonUnique)) ||
+    ('basicJewelOnly' in entry && Boolean(entry.basicJewelOnly));
+}
+
+function pointCost(points: number, locale: Locale) {
+  return uiText(locale, `+${points} 点`, `+${points} pts`, `+${points} 點`);
+}
+
+function StashJewelPicker({ build, tree, locale, item, sockets, selectedNodeId, onSocket }: {
+  build: Build;
+  tree: PassiveTreeData;
+  locale: Locale;
+  item: Item;
+  sockets: DiscoverableJewelSocketOption[];
+  selectedNodeId: number | null;
+  onSocket: (nodeId: number) => void;
+}) {
+  const [chosenId, setChosenId] = useState(selectedNodeId);
+  // Discovery orders compatible targets by empty, occupied, then shortest path.
+  const target = sockets.find(socket => socket.nodeId === chosenId) ?? sockets[0];
+  const conflict = target && describeJewelEvictionConflict(build, tree, target.nodeId, item, locale);
+  const cost = target?.pointsToAllocate ? pointCost(target.pointsToAllocate, locale) : null;
+  return <>
+    {target && (
+      <select data-testid={`stash-jewel-target-select-${item.id}`}
+        aria-label={uiText(locale, '目标珠宝插槽', 'Target jewel socket', '目標珠寶插槽')}
+        className="pob-input min-w-0 max-w-full flex-1 basis-48 rounded px-1 py-1 text-[11px]"
+        value={target.nodeId} onChange={event => setChosenId(Number(event.target.value))}>
+        {sockets.map(socket => {
+          const occupant = socket.item && resolveLocalizedItemDisplay(socket.item, locale, build.game).listTitle;
+          const name = occupant && (locale === 'en' || /[\u3400-\u9fff]/.test(occupant)) ? ` · ${occupant}` : '';
+          const label = socket.allocated && socket.occupied
+            ? `${socket.label} · ${uiText(locale, '已镶嵌', 'Occupied', '已鑲嵌')}${name}`
+            : socket.optionLabel;
+          return <option key={socket.nodeId} value={socket.nodeId}>{stripPoe2ClientKeyMarkup(label)}</option>;
+        })}
+      </select>
+    )}
+    <button type="button" data-testid={`stash-socket-jewel-btn-${item.id}`} disabled={!target}
+      className="rounded bg-sky-500/15 px-2 py-1 text-sky-200 disabled:opacity-40"
+      onClick={() => target && onSocket(target.nodeId)}>
+      {cost
+        ? uiText(locale, `点亮并插入 (${cost})`, `Allocate & Socket (${cost})`, `點亮並插入 (${cost})`)
+        : target?.occupied
+          ? uiText(locale, '替换到插槽', 'Replace Jewel', '替換到插槽')
+          : uiText(locale, '插入珠宝', 'Socket Jewel', '插入珠寶')}
+    </button>
+    {(target?.occupied || conflict) && (
+      <p role="status" data-testid={`stash-jewel-eviction-hint-${item.id}`}
+        className="order-last w-full text-[11px] text-amber-300 [overflow-wrap:anywhere]">
+        {target?.occupied && uiText(locale, `将替换插槽 #${target.nodeId} 中的珠宝。`, `Replaces the jewel in #${target.nodeId}. `, `將替換插槽 #${target.nodeId} 中的珠寶。`)}
+        {conflict?.message}
+      </p>
+    )}
+  </>;
+}
+
 export function ItemsTab() {
   const [anointOpen, setAnointOpen] = useState(false);
   const [anointSlot, setAnointSlot] = useState<EquipmentSlotId>('Amulet');
@@ -519,6 +590,7 @@ export function ItemsTab() {
     equipItem,
     unequipSlot,
     socketJewel,
+    focusPassiveNode,
     toggleFlaskActive,
     setBuildMeta,
     switchItemSet,
@@ -544,14 +616,17 @@ export function ItemsTab() {
   const [tradeWeightedOpen, setTradeWeightedOpen] = useState(false);
   const closeTradeWeighted = useCallback(() => setTradeWeightedOpen(false), []);
   const [selectedSubSocketKey, setSelectedSubSocketKey] = useState<string | null>(null);
-  const [poe2WorkshopOpen, setPoe2WorkshopOpen] = useState(false);
-  const closePoe2Workshop = useCallback(() => setPoe2WorkshopOpen(false), []);
-  const [endgameJewelOpen, setEndgameJewelOpen] = useState(false);
-  const closeEndgameJewel = useCallback(() => setEndgameJewelOpen(false), []);
+  const [jewelTool, setJewelTool] = useState<'workshop' | 'timeless' | 'endgame' | null>(null);
+  const closeJewelTool = useCallback(() => setJewelTool(null), []);
   const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
   const [compareJewelSocket, setCompareJewelSocket] = useState<{ nodeId: number; label: string } | null>(null);
   const [gearSummaryOpen, setGearSummaryOpen] = useState(false);
   const jewelSectionRef = useRef<HTMLDivElement | null>(null);
+  const openJewelSection = () => jewelSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const selectJewelSocket = (nodeId: number) => {
+    setSelectedJewelSocketId(nodeId);
+    setSelectedSubSocketKey(null);
+  };
   const [uniqueSearch, setUniqueSearch] = useState('');
   const [uniqueSlotFilter, setUniqueSlotFilter] = useState<(typeof UNIQUE_SLOT_FILTERS)[number]>('ALL');
   const [advisorOpen, setAdvisorOpen] = useState(false);
@@ -674,31 +749,64 @@ export function ItemsTab() {
 
   const findCompatibleTargetJewelSocket = useCallback(
     (jewel: Item): BuildJewelSocketEntry | undefined => {
-      const isCluster = isClusterJewelItem(jewel);
-      const reqSizeIdx = isCluster ? parseClusterJewelVisualMeta(jewel).sizeIndex : -1;
-      const canFit = (entry: BuildJewelSocketEntry): boolean => {
-        if (build.game === 'poe2' && !canSocketPoe2JewelInNode(entry.nodeId, jewel, tree)) return false;
-        if ('sinisterOnlyNonUnique' in entry && entry.sinisterOnlyNonUnique && jewel.rarity === 'UNIQUE') return false;
-        if (reqSizeIdx < 0) return true;
-        if (build.game !== 'poe1') return false;
-        const maxIdx =
-          entry.maxClusterSize === 'Large'
-            ? 2
-            : entry.maxClusterSize === 'Medium'
-              ? 1
-              : entry.maxClusterSize === 'Small'
-                ? 0
-                : -1;
-        return maxIdx >= reqSizeIdx;
-      };
+      const canFit = (entry: BuildJewelSocketEntry) =>
+        canFitJewelInDiscoverableSocket(build, tree, entry.nodeId, jewel, entry.maxClusterSize);
       if (activeJewelEntry && canFit(activeJewelEntry)) {
         return activeJewelEntry;
       }
       return jewelSocketEntries.find((e) => e.allocated && !e.item && canFit(e));
     },
-    [activeJewelEntry, jewelSocketEntries, build.game, tree],
+    [activeJewelEntry, jewelSocketEntries, build, tree],
   );
 
+  const setupSockets = useMemo(
+    () => jewelSocketEntries.length ? [] :
+      listDiscoverableJewelSockets(build, tree, locale, { includeUnallocated: true, maxUnallocated: 5 }),
+    [build, tree, locale, jewelSocketEntries],
+  );
+
+  const allocateSocket = (nodeId: number) => {
+    transformBuild(cur => {
+      const path = computeJewelSocketAllocationPath(cur, nodeId, tree);
+      if (!path?.length) return cur;
+      return { ...cur, tree: { ...cur.tree, allocatedNodeIds: [...cur.tree.allocatedNodeIds, ...path] } };
+    });
+    selectJewelSocket(nodeId);
+  };
+
+  const toolSocketId = activeJewelEntry && !restrictedSocket(activeJewelEntry)
+    ? activeJewelEntry.nodeId
+    : setupSockets[0]?.nodeId;
+  const jewelTools = (entry?: BuildJewelSocketEntry) => {
+    const open = (tool: NonNullable<typeof jewelTool>) => {
+      if (entry) selectJewelSocket(entry.nodeId);
+      setJewelTool(tool);
+    };
+    const buttonClass = entry
+      ? 'rounded border px-1.5 py-0.5 text-[10px] font-medium'
+      : 'flex-1 rounded border px-2 py-1.5 text-xs font-semibold';
+    if (build.game === 'poe2') {
+      if (entry && restrictedSocket(entry)) return null;
+      return <button type="button"
+        data-testid={entry ? `jewel-socket-workshop-btn-${entry.nodeId}` : 'items-open-poe2-workshop-btn'}
+        className={`${buttonClass} border-purple-500/50 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25`}
+        onClick={() => open('workshop')}>
+        {entry ? uiText(locale, '工坊调参', 'Workshop', '工坊調參') : uiText(locale, '特殊珠宝工坊', 'Jewel Workshop', '特殊珠寶工坊')}
+      </button>;
+    }
+    return <>
+      <button type="button" data-testid={entry ? `jewel-socket-timeless-btn-${entry.nodeId}` : 'items-open-poe1-timeless-btn'}
+        className={`${buttonClass} border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20`}
+        onClick={() => open('timeless')}>
+        {entry ? uiText(locale, '永恒珠宝', 'Timeless', '永恆珠寶') : uiText(locale, '永恒珠宝查找器', 'Timeless Jewel Finder', '永恆珠寶搜尋器')}
+      </button>
+      <button type="button" data-testid={entry ? `jewel-socket-endgame-btn-${entry.nodeId}` : 'items-open-poe1-endgame-btn'}
+        className={`${buttonClass} border-rose-500/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20`}
+        onClick={() => open('endgame')}>
+        {entry ? uiText(locale, '珠宝工坊', 'Builder', '珠寶工坊') : uiText(locale, '毕业珠宝工坊', 'Endgame Jewel Builder', '畢業珠寶工坊')}
+      </button>
+    </>;
+  };
   const resolveTargetEquipSlot = (
     item: Item,
     preferredSlot: EquipmentSlotId,
@@ -758,7 +866,25 @@ export function ItemsTab() {
     return true;
   };
 
-  const stash = useMemo(() => getBuildStashItems(build), [build]);
+  const stash = useMemo(() => {
+    // Pathfinding is shared by jewels with the same socket requirements.
+    const byType = new Map<string, DiscoverableJewelSocketOption[]>();
+    return getBuildStashItems(build).map(row => {
+      const { item } = row;
+      if (!isJewelItem(item, build.game)) return { ...row, sockets: undefined };
+      const key = build.game === 'poe2' ? `${item.rarity}:${item.baseName}`
+        : isClusterJewelItem(item) ? `cluster:${parseClusterJewelVisualMeta(item).sizeIndex}` : 'normal';
+      let sockets = byType.get(key);
+      if (!sockets) {
+        sockets = listDiscoverableJewelSockets(build, tree, locale, {
+          forItem: item, includeUnallocated: true, maxUnallocated: 6,
+        }).filter(socket => socket.allocated || socket.pointsToAllocate !== null);
+        byType.set(key, sockets);
+      }
+      return { ...row, sockets };
+    });
+  }, [build, tree, locale, treeRevision]);
+  const highlightJewels = occupiedJewelCount === 0 && stash.some(row => row.sockets);
   const equipFromStash = (item: Item, slot: EquipmentSlotId) => {
     if (rejectInvalidOffHand(item, slot)) return;
     equipItem(slot, item.id);
@@ -895,11 +1021,7 @@ export function ItemsTab() {
       });
   };
 
-  const sinisterSelected =
-    build.game === 'poe2' &&
-    !!activeJewelEntry &&
-    (('sinisterOnlyNonUnique' in activeJewelEntry && Boolean(activeJewelEntry.sinisterOnlyNonUnique)) ||
-      ('basicJewelOnly' in activeJewelEntry && Boolean(activeJewelEntry.basicJewelOnly)));
+  const sinisterSelected = build.game === 'poe2' && !!activeJewelEntry && restrictedSocket(activeJewelEntry);
   const handleEquipUnique = (entry: CompactUniqueEntry, explicitSlot?: EquipmentSlotId, variantId?: string) => {
     const item = build.game === 'poe2' && entry.en === 'Split Personality' && !entry.variants?.length
       ? createPoe2SplitPersonalityItem((variantId ?? 'Warrior') as Poe2SplitPersonalityClassId)
@@ -1163,21 +1285,19 @@ export function ItemsTab() {
                 {equippedCount}/{trackedSlots.length}
               </span>
             </button>
-            {jewelSocketEntries.length > 0 && (
-              <button
-                type="button"
-                data-testid="jump-to-jewels-btn"
-                onClick={() => jewelSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                title={uiText(locale, '跳转到天赋盘珠宝槽位', 'Jump to passive tree jewel sockets', '跳轉到天賦盤珠寶槽位')}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Diamond className="w-3 h-3 shrink-0" />
-                {uiText(locale, '珠宝', 'Jewels', '珠寶')}
-                <span className="font-mono text-[10px] text-emerald-300">
-                  {occupiedJewelCount}/{jewelSocketEntries.length}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid="jump-to-jewels-btn"
+              onClick={openJewelSection}
+              title={uiText(locale, '跳转到天赋盘珠宝槽位', 'Jump to passive tree jewel sockets', '跳轉到天賦盤珠寶槽位')}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] border cursor-pointer whitespace-nowrap shrink-0 ${highlightJewels
+                ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400 text-amber-200 ring-1 ring-amber-400/40'
+                : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-200'}`}
+            >
+              <Diamond className="w-3 h-3 shrink-0" />
+              {uiText(locale, '珠宝', 'Jewels', '珠寶')}
+              <span className="font-mono text-[10px]">{occupiedJewelCount}/{jewelSocketEntries.length}</span>
+            </button>
             <select
               value={activeItemSetIdx}
               onChange={(e) => switchItemSet(Number(e.target.value))}
@@ -1283,10 +1403,8 @@ export function ItemsTab() {
             setSelectedSubSocketKey(null);
             setSelectedJewelSocketId(null);
           }}
-          onSelectJewelSocket={(nodeId) => {
-            setSelectedJewelSocketId(nodeId);
-            setSelectedSubSocketKey(null);
-          }}
+          onSelectJewelSocket={selectJewelSocket}
+          onOpenJewelSection={openJewelSection}
           onToggleFlaskActive={toggleFlaskActive}
           onSwitchWeaponSet={(activeWeaponSet) => setBuildMeta({ activeWeaponSet })}
         />}
@@ -1547,13 +1665,39 @@ export function ItemsTab() {
             </span>
           </div>
 
+          <div className="flex flex-wrap gap-1.5">{jewelTools()}</div>
           {jewelSocketEntries.length === 0 ? (
-            <div className="rounded-md border border-dashed border-[#242c40] bg-[#0d111a] px-3 py-2 text-[11px] text-zinc-500">
-              {uiText(
-                locale,
-                '尚未在天赋树点亮或镶嵌任何珠宝插槽',
-                'No allocated or occupied passive jewel sockets yet.',
-                '尚未在天賦樹點亮或鑲嵌任何珠寶插槽',
+            <div data-testid="items-jewel-empty-onboarding" className="rounded-md border border-emerald-500/25 bg-[#0d111a] px-2 py-2 text-[11px]">
+              <h4 className="font-semibold text-emerald-200">
+                {uiText(locale, '选择附近的珠宝插槽', 'Choose a nearby jewel socket', '選擇附近的珠寶插槽')}
+              </h4>
+              {setupSockets.map(({ nodeId, label, allocationPath }) => (
+                <div key={nodeId} className="mt-2 space-y-1 border-t border-[#242c40] pt-1.5">
+                  <div className="text-zinc-200 [overflow-wrap:anywhere]">{label}</div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button type="button" data-testid={`items-allocate-jewel-socket-${nodeId}`}
+                      onClick={() => allocateSocket(nodeId)}
+                      className="rounded bg-emerald-500/15 px-2 py-1 text-emerald-200 hover:bg-emerald-500/25">
+                      {uiText(locale, '点亮此插槽', 'Allocate socket', '點亮此插槽')} ({pointCost(allocationPath.length, locale)})
+                    </button>
+                    <button type="button" data-testid={`items-focus-jewel-socket-${nodeId}`}
+                      onClick={() => focusPassiveNode(nodeId)}
+                      className="rounded px-2 py-1 text-sky-300 hover:bg-sky-500/15">
+                      {uiText(locale, '前往天赋树查看', 'View on passive tree', '前往天賦樹查看')}
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {setupSockets.length === 0 && <p className="mt-1 text-zinc-400">
+                {uiText(locale, '当前没有可到达的珠宝插槽。', 'No jewel sockets are reachable yet.', '目前沒有可到達的珠寶插槽。')}
+              </p>}
+              {build.game === 'poe2' && setupSockets[0] && (
+                <button type="button" data-testid="items-empty-open-poe2-workshop"
+                  onClick={() => setJewelTool('workshop')}
+                  className="mt-2 w-full rounded bg-purple-500/15 px-2 py-1.5 font-medium text-purple-200 hover:bg-purple-500/25">
+                  {uiText(locale, '打开特殊珠宝工坊并点亮镶嵌', 'Open Jewel Workshop to allocate & socket', '開啟特殊珠寶工坊並點亮鑲嵌')}
+                  {' '}#{setupSockets[0].nodeId}
+                </button>
               )}
             </div>
           ) : (
@@ -1573,11 +1717,8 @@ export function ItemsTab() {
                   <div key={entry.nodeId} className={indentClass}>
                     <div
                       data-testid={`jewel-socket-row-${entry.nodeId}`}
-                      onClick={() => {
-                        setSelectedJewelSocketId(entry.nodeId);
-                        setSelectedSubSocketKey(null);
-                      }}
-                      className={`pob-panel rounded-md px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer transition ${
+                      onClick={() => selectJewelSocket(entry.nodeId)}
+                      className={`pob-panel rounded-md px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 cursor-pointer transition ${
                         isJewelSelected
                           ? 'ring-1 ring-emerald-400/75 bg-[#152126]'
                           : 'hover:bg-[#161b27]'
@@ -1591,7 +1732,9 @@ export function ItemsTab() {
                               isCluster ? 'text-amber-300' : 'text-emerald-300'
                             }`}
                           />
-                          <span className="truncate">{entry.label}</span>
+                          <span className="[overflow-wrap:anywhere]">
+                            {formatJewelSocketLandmarkLabel(entry.label, findJewelSocketNearestLandmark(tree, entry.nodeId, locale), locale)}
+                          </span>
                           {!entry.allocated && (
                             <span className="px-1 rounded text-[9px] bg-amber-500/15 border border-amber-500/40 text-amber-200">
                               {uiText(locale, '未点亮', 'Unallocated', '未點亮')}
@@ -1638,14 +1781,14 @@ export function ItemsTab() {
                           </div>
                         )}
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex w-full flex-wrap items-center justify-end gap-1">
+                        {jewelTools(entry)}
                         <button
                           type="button"
                           data-testid={`jewel-socket-compare-btn-${entry.nodeId}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedJewelSocketId(entry.nodeId);
-                            setSelectedSubSocketKey(null);
+                            selectJewelSocket(entry.nodeId);
                             setCompareJewelSocket({ nodeId: entry.nodeId, label: entry.label });
                           }}
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-500/40 cursor-pointer"
@@ -1701,9 +1844,7 @@ export function ItemsTab() {
               {uiText(locale, '构筑暂存箱（未装备物品）', 'Build Stash (Unequipped Items)', '流派暫存箱（未裝備物品）')} · {stash.length}
             </h3>
             <div className="max-h-64 space-y-2 overflow-y-auto">
-              {stash.map(({ item, target }) => {
-                const jewel = isJewelItem(item, build.game);
-                const socket = jewel ? findCompatibleTargetJewelSocket(item) : undefined;
+              {stash.map(({ item, target, sockets }) => {
                 const pair = selectedWeaponPair(build, selectedSlot);
                 const preferredSlot = isPoe2SquireSlot(selectedSlot) ? pair.main : selectedSlot;
                 const playerSlot = resolveTargetEquipSlot(item, preferredSlot);
@@ -1724,13 +1865,15 @@ export function ItemsTab() {
                       title={getSlotLabel(locale, target)} onClick={() => equipFromStash(item, target)}>
                       {uiText(locale, '装备给侍从', 'Equip to Squire', '裝備給侍從')}
                     </button>}
-                    {jewel ? <button type="button" disabled={!socket} className="rounded bg-sky-500/15 px-2 py-1 text-sky-200 disabled:opacity-40"
-                      onClick={() => {
-                        if (!socket) return;
-                        socketJewel(socket.nodeId, item);
-                        setSelectedJewelSocketId(socket.nodeId);
-                        setSelectedSubSocketKey(null);
-                      }}>{uiText(locale, '插入珠宝', 'Socket Jewel', '插入珠寶')}</button>
+                    {sockets ? <StashJewelPicker
+                      key={`${buildSessionEpoch}:${selectedJewelSocketId}`}
+                      build={build} tree={tree} locale={locale} item={item}
+                      sockets={sockets} selectedNodeId={selectedJewelSocketId}
+                      onSocket={nodeId => {
+                        transformBuild(cur => allocateAndSocketJewelInBuild(cur, nodeId, item, tree));
+                        selectJewelSocket(nodeId);
+                      }}
+                    />
                     : isPoe2Sceptre(build.game, item.baseName) ? (['main', 'off'] as const).map(hand => (
                       <button type="button" key={hand} className="rounded px-2 py-1 bg-amber-500/15 text-amber-200"
                         onClick={() => equipFromStash(item, pair[hand])}>
@@ -1781,13 +1924,14 @@ export function ItemsTab() {
               />
             </Suspense>
           )}
-          {poe2WorkshopOpen && build.game === 'poe2' && <Suspense fallback={null}><Poe2JewelWorkshopModal socketNodeId={selectedJewelSocketId ?? undefined} onClose={closePoe2Workshop} /></Suspense>}
-          {endgameJewelOpen && build.game === 'poe1' && (
+          {jewelTool && (
             <Suspense fallback={null}>
-              <EndgameJewelBuilderModal
-                socketNodeId={selectedJewelSocketId ?? undefined}
-                onClose={closeEndgameJewel}
-              />
+              {jewelTool === 'workshop' && build.game === 'poe2' &&
+                <Poe2JewelWorkshopModal socketNodeId={toolSocketId} onClose={closeJewelTool} />}
+              {jewelTool === 'timeless' && build.game === 'poe1' &&
+                <TimelessJewelFinderModal socketNodeId={toolSocketId} onClose={closeJewelTool} />}
+              {jewelTool === 'endgame' && build.game === 'poe1' &&
+                <EndgameJewelBuilderModal socketNodeId={toolSocketId} onClose={closeJewelTool} />}
             </Suspense>
           )}
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -1799,7 +1943,7 @@ export function ItemsTab() {
             >
               {locale === 'zh-TW' ? '智慧淘裝 (加權)' : uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)')}
             </button>
-            {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setPoe2WorkshopOpen(true)} className="rounded border border-purple-500/50 px-3 py-2 text-xs text-purple-200">{uiText(locale, '特殊珠宝工坊', 'Jewel Workshop', '特殊珠寶工坊')}</button>}
+            {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setJewelTool('workshop')} className="rounded border border-purple-500/50 px-3 py-2 text-xs text-purple-200">{uiText(locale, '特殊珠宝工坊', 'Jewel Workshop', '特殊珠寶工坊')}</button>}
             {build.game === 'poe2' && !squireSlot && (
               <button
                 type="button"
@@ -1816,7 +1960,7 @@ export function ItemsTab() {
                 type="button"
                 data-testid="open-endgame-jewel-builder-btn"
                 className="inline-flex items-center gap-1.5 rounded border border-rose-500/50 bg-rose-500/10 hover:bg-rose-500/20 px-3 py-2 text-xs text-rose-200 cursor-pointer"
-                onClick={() => setEndgameJewelOpen(true)}
+                onClick={() => setJewelTool('endgame')}
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 {uiText(
