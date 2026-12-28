@@ -14,10 +14,11 @@ import { zstdDecompressSync } from 'node:zlib';
 import { parseLuaTable } from './luaParser';
 import { extractBc1Icon } from './gemIconDds';
 import { POE1_GEMS, POE2_GEMS } from '../../../packages/data/src/gems';
+import { POE2_ITEM_TRIGGERED_SKILLS } from '../../../packages/data/src/poe2/poe2ItemTriggeredSkills';
 
 type Game = 'poe1' | 'poe2';
 type Category = 'active' | 'support';
-interface Gem { id: string; en: string; cat: Category; altIds?: string[] }
+interface Gem { id: string; en: string; cat: Category; altIds?: string[]; geid?: string }
 export interface SourceIcon { name: string; category: Category; url: string; page: string }
 export interface IconCatalog {
   schemaVersion: 1;
@@ -223,10 +224,15 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
     const bundled = (game === 'poe1' ? POE1_GEMS : POE2_GEMS)
       .filter((gem) => !primaryGems.some((primary) => primary.id === gem.id))
       .map((gem): Gem => ({ id: gem.id, en: gem.name.en, cat: gem.category, altIds: gem.altIds }));
-    const gems = [...primaryGems, ...bundled];
+    const itemTriggered = game === 'poe2'
+      ? POE2_ITEM_TRIGGERED_SKILLS.map((gem): Gem => ({
+        id: gem.id, en: gem.name.en, cat: gem.category, altIds: gem.altIds, geid: gem.grantedEffectId,
+      }))
+      : [];
+    const gems = [...primaryGems, ...bundled, ...itemTriggered];
     const primaryIds = new Set(primaryGems.map((gem) => gem.id));
     const coverageFor = (gem: Gem) => (primaryIds.has(gem.id) ? catalog.coverage : catalog.bundledCompatibility)[gem.cat];
-    const mappings = matchGemIcons(gems, sources);
+    const mappings = matchGemIcons([...primaryGems, ...bundled], sources);
     // Keep already-published atlas artwork instead of downloading equivalent
     // mirror images. It is regenerated and verified below from the upstream PoB
     // revision, not copied from the previous output or resolved by runtime name.
@@ -318,12 +324,14 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
         const mirrorFallbackTargets: Array<{ gem: Gem; candidate: { id: string; artPath: string; file: string }; url: string }> = [];
         for (const gem of gems) {
           if (catalog.icons[gem.id]) continue;
-          const candidates = (gem.altIds ?? []).flatMap((id) => {
+          const candidates = [gem.geid, gem.id, ...(gem.altIds ?? [])].flatMap((id) => {
+            if (!id) return [];
             const icon = skillIcons.get(id);
             return icon ? [{ id, ...icon }] : [];
           });
-          if (new Set(candidates.map((entry) => entry.artPath)).size !== 1) continue;
-          const candidate = candidates[0]!;
+          const candidate = candidates.find(({ id }) => id === gem.geid || id === gem.id) ??
+            (new Set(candidates.map((entry) => entry.artPath)).size === 1 ? candidates[0] : undefined);
+          if (!candidate) continue;
           if (candidate.slice !== undefined) {
             const slice = candidate.slice;
             const png = extractBc1Icon(dds, slice);
@@ -331,7 +339,7 @@ export async function exportGemIcons(options: { sourceDir: string; dataDir: stri
             const src = `/data/gem-icons/art/${name}`;
             await fs.writeFile(path.join(options.output, 'art', name), png);
             catalog.icons[gem.id] = src;
-            catalog.assets[src] = { sha256: hash, url: base + atlasName, pages: [base + assetFile, base + candidate.file], artPath: candidate.artPath, slice, skillId: candidate.id };
+            catalog.assets[src] ??= { sha256: hash, url: base + atlasName, pages: [base + assetFile, base + candidate.file], artPath: candidate.artPath, slice, skillId: candidate.id };
             const coverage = coverageFor(gem);
             coverage.mapped++;
             coverage.unmapped = coverage.unmapped.filter((id) => id !== gem.id);

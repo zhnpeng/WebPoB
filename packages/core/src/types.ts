@@ -368,6 +368,8 @@ export interface Poe2RunesDataset {
 
 export interface GemDefinition {
   id: string;
+  /** Removed in PoE 2 1.0 and retained for historical build imports and calculations. Excluded from public 1.0 gem pickers and 1.0 `.build` exports. */
+  legacyRemoved?: boolean;
   /** Official GGG gem metadata path (`Metadata/Items/Gem(s)/...`) used by PoE 2 `.build` files. */
   gameId?: string;
   /** Alternative PoB identifiers (`grantedEffect.id` / `gemData.id` / `variantId`, e.g., `HeavyStrikeTrarthus`, `BlightAltY`). */

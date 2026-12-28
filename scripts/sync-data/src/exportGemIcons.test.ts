@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { isWebP, matchGemIcons, parseGemIconPage, sha256, type IconCatalog } from './exportGemIcons';
 import { extractBc1Icon } from './gemIconDds';
 import { POE1_GEMS, POE2_GEMS } from '../../../packages/data/src/gems';
+import { POE2_ITEM_TRIGGERED_SKILLS } from '../../../packages/data/src/poe2/poe2ItemTriggeredSkills';
 
 describe('verified gem artwork export', () => {
   const page = 'https://poedb.tw/us/Support_Gems';
@@ -76,6 +77,7 @@ describe('verified gem artwork export', () => {
     const publicDir = path.resolve('apps/web/public');
     const catalog = JSON.parse(fs.readFileSync(path.join(publicDir, `data/gem-icons/${game}.json`), 'utf8')) as IconCatalog;
     const { gems } = JSON.parse(fs.readFileSync(path.join(publicDir, `data/${game}-gems.json`), 'utf8')) as { gems: Array<{ id: string; cat: 'active' | 'support' }> };
+    const compatibilityGems = game === 'poe1' ? POE1_GEMS : [...POE2_GEMS, ...POE2_ITEM_TRIGGERED_SKILLS];
     expect(catalog.game).toBe(game);
     expect(catalog.attribution).toContain('Grinding Gear Games');
     expect(catalog.sources.length).toBeGreaterThanOrEqual(2);
@@ -91,7 +93,7 @@ describe('verified gem artwork export', () => {
       expect(asset.url).toMatch(/^https:\/\/(cdn\.poe(?:2)?db\.tw|github\.com)\//);
     }
     for (const [id, src] of Object.entries(catalog.icons)) {
-      expect([...gems, ...(game === 'poe1' ? POE1_GEMS : POE2_GEMS)].some((gem) => gem.id === id)).toBe(true);
+      expect([...gems, ...compatibilityGems].some((gem) => gem.id === id)).toBe(true);
       expect(catalog.assets[src]).toBeDefined();
     }
     for (const category of ['active', 'support'] as const) {
@@ -101,7 +103,7 @@ describe('verified gem artwork export', () => {
       expect(coverage.mapped).toBe(ids.filter((id) => catalog.icons[id]).length);
       expect(coverage.unmapped.sort()).toEqual(ids.filter((id) => !catalog.icons[id]).sort());
     }
-    const bundled = (game === 'poe1' ? POE1_GEMS : POE2_GEMS).filter((gem) => !gems.some((primary) => primary.id === gem.id));
+    const bundled = compatibilityGems.filter((gem) => !gems.some((primary) => primary.id === gem.id));
     for (const [id, primaryId] of Object.entries(catalog.compatibilityIds)) expect(catalog.icons[id]).toBe(catalog.icons[primaryId]);
     for (const category of ['active', 'support'] as const) {
       const ids = bundled.filter((gem) => gem.category === category).map((gem) => gem.id);
@@ -165,6 +167,10 @@ describe('verified gem artwork export', () => {
       'poe2_ferventcry', 'poe2_ancestralaidsupport', 'poe2_morrigansinsightsupport',
       'poe2_oisinsoathsupport', 'poe2_adhesivegrenadesiiisupport', 'poe2_leveragesupport',
       'poe2_hindersupport', 'poe2_ahuanasaidsupport',
+      'poe2_triggeredimpalingbladeonstun', 'poe2_triggeredbloodnovafromlifeflask', 'poe2_triggeredtoxicpustuleonpoison',
+      'poe2_triggeredfleshchunksonkill', 'poe2_triggeredmoonbeamfrompowercharge', 'poe2_triggeredburiedbladefromfrenzycharge',
+      'poe2_triggeredskitteringstoneonslam', 'poe2_lightlessstalker',
+      ...POE2_ITEM_TRIGGERED_SKILLS.map(gem => gem.id),
     ]) {
       expect(catalog.icons[id]).toBeDefined();
     }

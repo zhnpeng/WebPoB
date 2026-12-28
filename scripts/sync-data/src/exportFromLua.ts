@@ -17,6 +17,14 @@ const EXPORT_LUA = path.join(__dirname, '../lua/export_pob_data.lua');
 interface ExportedGemData extends ExportedLuaGemRecord {
   en: string;
   sup: number;
+  variantId?: string;
+  baseTypeName?: string;
+  gid?: string;
+  tags?: string[];
+  color?: GemEntry["color"];
+  attr?: [number, number, number];
+  reqLv?: [number, number];
+  desc?: string;
   ct?: number;
   cd?: number;
   dm?: number;
@@ -29,7 +37,7 @@ interface ExportedGemData extends ExportedLuaGemRecord {
   am?: number;
   de?: number;
   mc?: number;
-  sdata?: Record<string, number>;
+  sdata?: Record<string, number | boolean | string>;
   st?: string[];
   qs?: Array<{ t: string; q: number }>;
   ls?: Record<
@@ -45,18 +53,20 @@ interface ExportedGemData extends ExportedLuaGemRecord {
   [k: string]: unknown;
 }
 
+interface GemEntry {
+  id: string;
+  en: string;
+  zh?: string;
+  cat: 'active' | 'support';
+  color: 'red' | 'green' | 'blue' | 'white';
+  tags: string[];
+  [k: string]: unknown;
+}
+
 interface ExistingGemsFile {
   game: 'poe1' | 'poe2';
   count: number;
-  gems: Array<{
-    id: string;
-    en: string;
-    zh?: string;
-    cat: 'active' | 'support';
-    color: 'red' | 'green' | 'blue' | 'white';
-    tags: string[];
-    [k: string]: unknown;
-  }>;
+  gems: GemEntry[];
 }
 
 async function fetchUniqueZhDict(game: 'poe1' | 'poe2'): Promise<Map<string, string>> {
@@ -245,6 +255,105 @@ export function luaExportTargets(game: 'poe1' | 'poe2', cacheDir: string, public
   };
 }
 
+const POE2_ACTIVE_GEM_PATH = /^Metadata\/Items\/Gems?\/SkillGem/i;
+const NON_PLAYABLE_GEM_NAME = /\{0\}|\b(?:Royale|Test|Playtest|DNT|WIP|Unused)\b|Coming Soon/i;
+
+function canonicalPoe2GemId(lua: ExportedGemData): string {
+  const variant = lua.variantId ?? lua.gemId?.split('/').at(-1)?.replace(/^SkillGem/i, '') ?? '';
+  return 'poe2_' + variant.replace(/[^a-z0-9_]/gi, '_').toLowerCase();
+}
+
+function normalizeGemMetadata(value: string): string {
+  return value.toLowerCase().replace(/^metadata\/items\/gems?\//, '');
+}
+
+function cleanLuaGemDescription(value: string | undefined): string | undefined {
+  return value?.replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, '$1').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2'): GemEntry {
+  if (entry.legacyRemoved) return entry;
+  const enriched = { ...entry };
+  if (lua.cd === undefined) delete enriched.cd;
+  for (const key of ['ct', 'cd', 'dm', 'cc', 'asm', 'mrp', 'mrf', 'sr', 'bd', 'am', 'de', 'mc', 'sdata', 'qs', 'ls',
+    'cmods', 'qmods', 'stypes', 'reqTypes', 'addTypes', 'excTypes', 'altIds', 'supportContext',
+    'additionalGrantedEffectIds', 'zhTw', 'descZh', 'descZhTw', 'cls', 'tier', 'attr', 'gid']) {
+    if (lua[key] !== undefined) enriched[key] = lua[key];
+  }
+  if (lua.parts && !entry.parts) enriched.parts = lua.parts;
+  if (lua.statSets && !enriched.parts) enriched.statSets = lua.statSets;
+  if (lua.st?.length) enriched.st = lua.st;
+  if (game === 'poe2') {
+    const desc = cleanLuaGemDescription(lua.desc);
+    if (desc && !entry.desc) enriched.desc = desc;
+    if (lua.reqLv && !entry.reqLv) enriched.reqLv = lua.reqLv;
+    if (enriched.qs && Object.keys(enriched.qs).length === 0) delete enriched.qs;
+    // These sparse fields disappear when the upstream effect no longer qualifies.
+    for (const key of ['astypes', 'imt', 'sgo', 'cbs', 'ut', 'geid']) {
+      if (lua[key] !== undefined) enriched[key] = lua[key];
+      else if (key !== 'geid' || entry.ut) delete enriched[key];
+    }
+    if (lua.mstypes !== undefined) enriched.mstypes = lua.mstypes;
+  }
+  return enriched;
+}
+
+export function mergeExportedLuaGems(
+  existingGems: readonly GemEntry[],
+  luaGemsMap: Record<string, ExportedGemData>,
+  game: 'poe1' | 'poe2',
+): GemEntry[] {
+  const luaGems = indexExportedLuaGems(luaGemsMap);
+  const matched = new Set<ExportedGemData>();
+  const merged = existingGems.map(entry => {
+    const byIdentity = resolveExportedLuaGemRecord({ ...entry, en: undefined }, luaGems);
+    const supportName = entry.cat === 'support' ? entry.en.replace(/\s+support$/i, '') : undefined;
+    const lua = byIdentity ?? resolveExportedLuaGemRecord({ en: entry.en }, luaGems) ??
+      resolveExportedLuaGemRecord({ en: supportName }, luaGems);
+    if (!lua || Boolean(lua.sup) !== (entry.cat === 'support')) return entry;
+    const luaMetadata = lua.gid ?? lua.gemId;
+    if (!byIdentity && game === 'poe2' && typeof entry.gid === 'string' && luaMetadata &&
+        normalizeGemMetadata(entry.gid) !== normalizeGemMetadata(luaMetadata)) return entry;
+    matched.add(lua);
+    return mergeLuaGem(entry, lua, game);
+  });
+
+  if (game === 'poe2') {
+    const ids = new Set(merged.map(entry => entry.id));
+    // Several main skills already carry weapon and item variants as aliases.
+    const identities = new Set(merged.filter(entry => entry.cat === 'active').flatMap(entry =>
+      [entry.gid, entry.geid, ...(Array.isArray(entry.altIds) ? entry.altIds : [])]
+        .filter((value): value is string => typeof value === 'string').map(normalizeGemMetadata),
+    ));
+    for (const lua of Object.values(luaGemsMap).sort((a, b) => (a.gemId ?? '').localeCompare(b.gemId ?? ''))) {
+      if (matched.has(lua) || lua.sup || !lua.gemId || !POE2_ACTIVE_GEM_PATH.test(lua.gemId) ||
+          NON_PLAYABLE_GEM_NAME.test(lua.en) || /\{0\}|Royale|Playtest|DNT|SkillGemTest/i.test(lua.gemId)) continue;
+      const id = canonicalPoe2GemId(lua);
+      const gid = lua.gid ?? lua.gemId;
+      const luaIdentities = [lua.gemId, gid, lua.grantedEffectId]
+        .filter((value): value is string => Boolean(value)).map(normalizeGemMetadata);
+      if (ids.has(id) || luaIdentities.some(key => identities.has(key))) continue;
+      const altIds = [...new Set([
+        lua.gemId, gid, gid.split('/').at(-1), lua.variantId, lua.grantedEffectId,
+        lua.baseTypeName !== lua.en ? lua.baseTypeName : undefined, ...(lua.altIds ?? []),
+      ].filter((value): value is string => Boolean(value)))].sort();
+      const entry = mergeLuaGem({
+        id, gid, en: lua.en.trim(), cat: 'active', color: lua.color ?? 'white',
+        tags: lua.tags ?? ['grants_active_skill'], altIds, attr: lua.attr ?? [0, 0, 0], cls: [],
+        ...(lua.gtype ? { gtype: lua.gtype } : {}),
+        ...(lua.wreq ? { wreq: lua.wreq } : {}),
+        ...(lua.internalOnly ? { internalOnly: true } : {}),
+      }, lua, game);
+      entry.altIds = altIds;
+      if (lua.grantedEffectId) entry.geid = lua.grantedEffectId;
+      merged.push(entry);
+      ids.add(id);
+      for (const key of luaIdentities) identities.add(key);
+    }
+  }
+  return merged;
+}
+
 async function runGameExport(game: 'poe1' | 'poe2') {
   const upstreamSrc = path.join(
     CACHE_DIR,
@@ -332,55 +441,7 @@ async function runGameExport(game: 'poe1' | 'poe2') {
   const luaPayload = JSON.parse(await fs.readFile(tmpGems, 'utf-8')) as {
     gems: Record<string, ExportedGemData>;
   };
-  const luaGems = indexExportedLuaGems(luaPayload.gems);
-
-  let enrichedCount = 0;
-  const mergedGems = existing.gems.map((entry) => {
-    const lua = resolveExportedLuaGemRecord(entry, luaGems) ??
-      (entry.cat === 'support'
-        ? resolveExportedLuaGemRecord({ ...entry, en: entry.en.replace(/\s+support$/i, '') }, luaGems)
-        : undefined);
-    if (!lua) return entry;
-    enrichedCount++;
-    const enriched: Record<string, unknown> = {
-      ...entry,
-      id: entry.id,
-      en: entry.en,
-      ...(entry.zh ? { zh: entry.zh } : {}),
-      cat: entry.cat,
-      color: entry.color,
-      tags: entry.tags,
-    };
-    if (lua.ct !== undefined) enriched.ct = lua.ct;
-    if (lua.cd !== undefined) enriched.cd = lua.cd;
-    else delete enriched.cd;
-    if (lua.dm !== undefined) enriched.dm = lua.dm;
-    if (lua.cc !== undefined) enriched.cc = lua.cc;
-    if (lua.asm !== undefined) enriched.asm = lua.asm;
-    if (lua.mrp !== undefined) enriched.mrp = lua.mrp;
-    if (lua.mrf !== undefined) enriched.mrf = lua.mrf;
-    if (lua.sr !== undefined) enriched.sr = lua.sr;
-    if (lua.bd !== undefined) enriched.bd = lua.bd;
-    if (lua.am !== undefined) enriched.am = lua.am;
-    if (lua.de !== undefined) enriched.de = lua.de;
-    if (lua.mc !== undefined) enriched.mc = lua.mc;
-    if (lua.sdata !== undefined) enriched.sdata = lua.sdata;
-    if (lua.st !== undefined && lua.st.length > 0) enriched.st = lua.st;
-    if (lua.qs !== undefined) enriched.qs = lua.qs;
-    if (lua.ls !== undefined) enriched.ls = lua.ls;
-    if (game === 'poe2') {
-      // These sparse fields disappear when the upstream effect no longer qualifies.
-      for (const key of ['astypes', 'imt', 'sgo', 'cbs', 'ut', 'geid']) {
-        if (lua[key] !== undefined) enriched[key] = lua[key];
-        else delete enriched[key];
-      }
-      if (lua.mstypes !== undefined) enriched.mstypes = lua.mstypes;
-    }
-    for (const key of ['cmods', 'qmods', 'stypes', 'reqTypes', 'addTypes', 'excTypes', 'parts', 'altIds', 'supportContext', 'additionalGrantedEffectIds', 'zhTw', 'desc', 'descZh', 'descZhTw', 'cls', 'tier', 'attr', 'statSets', 'gid']) {
-      if (lua[key] !== undefined) enriched[key] = lua[key];
-    }
-    return enriched;
-  });
+  const mergedGems = mergeExportedLuaGems(existing.gems, luaPayload.gems, game);
 
   const outPayload = {
     ...existing,
@@ -392,7 +453,7 @@ async function runGameExport(game: 'poe1' | 'poe2') {
   const sizeKb = Math.round((Buffer.byteLength(JSON.stringify(outPayload)) / 1024) * 10) / 10;
   const baseSizeKb = Math.round(((await fs.stat(outBases)).size / 1024) * 10) / 10;
   console.log(
-    `  ✓ Enriched ${enrichedCount}/${mergedGems.length} ${game.toUpperCase()} gems with official Lv.1-40 stats (${sizeKb} KB); bases (${baseSizeKb} KB)`,
+    `  ✓ Enriched ${mergedGems.length} ${game.toUpperCase()} gems with official Lv.1-40 stats (${sizeKb} KB); bases (${baseSizeKb} KB)`,
   );
 }
 

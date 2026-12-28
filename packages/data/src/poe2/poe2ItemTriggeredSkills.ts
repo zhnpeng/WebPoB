@@ -150,16 +150,28 @@ const ELEMENTAL_DISCHARGE_MODS: CompiledGemMod[] = [
   { name: 'DealNoChaos', type: 'FLAG', value: true, flags: 0, keywordFlags: 0 },
 ];
 
+const ICE_FRAGMENTS_ON_HIT_MULTIPLIERS = [
+  60, 66, 73, 79, 85, 92, 98, 104, 109, 115,
+  121, 127, 133, 140, 147, 154, 162, 170, 178, 187,
+  196, 206, 217, 227, 239, 251, 263, 276, 290, 305,
+  320, 336, 353, 371, 389, 408, 429, 450, 473, 497,
+];
+
+const ICE_FRAGMENTS_ON_HIT_ID = 'TriggeredIceFragmentsOnHitPlayer';
+
 /**
- * Hidden `fromItem = true` PoE 2 active skills from `Data/Skills/other.lua` that share a display
- * name with a support gem and have no standalone skill-gem entry in `poe2-gems.json`.
+ * Hidden `fromItem = true` PoE 2 active skills from `Data/Skills/other.lua` with no standalone
+ * skill-gem entry in `poe2-gems.json`.
  * Kept separate from `getGemsForGame('poe2')` so public gem pickers and catalog counts stay intact,
  * while `getGemById('poe2', skillId)`, Skills UI, and `calculateBuild` resolve them natively.
  */
 export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
   {
     id: 'TriggeredCraterFromEnduranceChargePlayer',
+    gameId: 'Metadata/Items/Gems/SkillGemTriggeredCraterFromEnduranceCharge',
     altIds: [
+      'Metadata/Items/Gems/SkillGemTriggeredCraterFromEnduranceCharge',
+      'SkillGemTriggeredCraterFromEnduranceCharge',
       'TriggeredCraterFromEnduranceCharge',
       'poe2_triggeredcraterfromendurancecharge',
       'poe2_triggeredcraterfromendurancechargeplayer',
@@ -203,7 +215,10 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
   },
   {
     id: 'TriggeredBoneShrapnelOnPinPlayer',
+    gameId: 'Metadata/Items/Gems/SkillGemTriggeredBoneShrapnelOnPin',
     altIds: [
+      'Metadata/Items/Gems/SkillGemTriggeredBoneShrapnelOnPin',
+      'SkillGemTriggeredBoneShrapnelOnPin',
       'TriggeredBoneShrapnelOnPin',
       'poe2_triggeredboneshrapnelonpin',
       'poe2_triggeredboneshrapnelonpinplayer',
@@ -244,7 +259,10 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
   },
   {
     id: 'TriggeredAcceleratedGrowthOnDrenchPlayer',
+    gameId: 'Metadata/Items/Gems/SkillGemTriggeredAcceleratedGrowthOnDrench',
     altIds: [
+      'Metadata/Items/Gems/SkillGemTriggeredAcceleratedGrowthOnDrench',
+      'SkillGemTriggeredAcceleratedGrowthOnDrench',
       'TriggeredAcceleratedGrowthOnDrench',
       'poe2_triggeredacceleratedgrowthondrench',
       'poe2_triggeredacceleratedgrowthondrenchplayer',
@@ -292,7 +310,10 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
   },
   {
     id: 'TriggeredElementalDischargeOnConsumeIgnitePlayer',
+    gameId: 'Metadata/Items/Gems/SkillGemTriggeredElementalDischargeOnConsumeIgnite',
     altIds: [
+      'Metadata/Items/Gems/SkillGemTriggeredElementalDischargeOnConsumeIgnite',
+      'SkillGemTriggeredElementalDischargeOnConsumeIgnite',
       'TriggeredElementalDischargeOnConsumeIgnite',
       'poe2_triggeredelementaldischargeonconsumeignite',
       'poe2_triggeredelementaldischargeonconsumeigniteplayer',
@@ -358,12 +379,65 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     gemType: 'Skill',
     gemClasses: [],
   },
+  {
+    id: ICE_FRAGMENTS_ON_HIT_ID,
+    gameId: 'Metadata/Items/Gems/SkillGemTriggeredIceFragmentsOnHit',
+    altIds: [
+      'Metadata/Items/Gems/SkillGemTriggeredIceFragmentsOnHit',
+      'SkillGemTriggeredIceFragmentsOnHit',
+      'TriggeredIceFragmentsOnHit',
+      'poe2_triggeredicefragmentsonhit',
+      'poe2_triggeredicefragmentsonhitplayer',
+    ],
+    grantedEffectId: ICE_FRAGMENTS_ON_HIT_ID,
+    internalOnly: true,
+    uniqueTriggered: true,
+    name: { en: 'Ice Fragments', zh: '冰霜碎片', zhTw: '寒冰碎片' },
+    description: {
+      en: 'Trigger Ice Fragments when you hit a Frozen target. Ice Fragments are Projectiles which explode to deal Attack Cold Damage in an area after a short delay.',
+      zh: '击中冰冻目标时触发冰霜碎片。冰霜碎片是投射物，会在短暂延迟后爆炸，在范围内造成冰霜攻击伤害。',
+      zhTw: '擊中冰凍目標時觸發寒冰碎片。寒冰碎片是投射物，會在短暫延遲後爆炸，在範圍內造成冰冷攻擊傷害。',
+    },
+    category: 'active',
+    game: 'poe2',
+    color: 'white',
+    tags: ['area', 'attack', 'cold', 'fragment', 'grants_active_skill', 'projectile', 'trigger'],
+    skillTypes: [
+      'Area', 'Attack', 'AttackInPlace', 'Cold', 'Cooldown', 'DetonatesAfterTime', 'Fragment',
+      'Hit', 'IceFragment', 'InbuiltTrigger', 'Projectile', 'ProjectileNoCollision', 'RangedAttack',
+      'Triggerable', 'Triggered',
+    ],
+    modFlags: ModFlag.Attack | ModFlag.Hit | ModFlag.Projectile | ModFlag.Area,
+    keywordFlags: KeywordFlag.Attack | KeywordFlag.Hit | KeywordFlag.Cold,
+    isAuraOrBuff: false,
+    attackDamageMultiplierPct: 187,
+    damageEffectivenessPct: 187,
+    cooldown: 0.3,
+    stats: ['100% of Physical Damage Converted to Cold Damage'],
+    statsZh: ['100% 的物理伤害转化为冰霜伤害'],
+    statsZhTw: ['100% 物理傷害轉換為冰冷傷害'],
+    compiledMods: [
+      { name: 'SkillPhysicalDamageConvertToCold', type: 'BASE', value: 100, flags: 0, keywordFlags: 0 },
+      { name: 'ProjectileSpeed', type: 'MORE', value: 50, flags: 0, keywordFlags: 0 },
+      { name: 'ProjectileCount', type: 'BASE', value: 4, flags: 0, keywordFlags: 0 },
+      { name: 'DetonationTime', type: 'BASE', value: 2.5, flags: 0, keywordFlags: 0 },
+    ],
+    skillData: { BaseMultiplier: 1.87, radius: 18, cooldown: 0.3, storedUses: 4, fromItem: 1 },
+    levelScaling: buildMultiplierLevels(ICE_FRAGMENTS_ON_HIT_MULTIPLIERS),
+    gemType: 'Attack',
+    gemClasses: [],
+  },
 ];
 
 const POE2_ITEM_TRIGGERED_BY_KEY: ReadonlyMap<string, GemDefinition> = (() => {
   const map = new Map<string, GemDefinition>();
   for (const skill of POE2_ITEM_TRIGGERED_SKILLS) {
     map.set(skill.id.toLowerCase(), skill);
+    if (skill.gameId) {
+      const gameId = skill.gameId.toLowerCase();
+      map.set(gameId, skill);
+      map.set(gameId.slice(gameId.lastIndexOf('/') + 1), skill);
+    }
     for (const alt of skill.altIds ?? []) {
       map.set(alt.toLowerCase(), skill);
     }
@@ -374,6 +448,7 @@ const POE2_ITEM_TRIGGERED_BY_KEY: ReadonlyMap<string, GemDefinition> = (() => {
 const POE2_ITEM_TRIGGERED_BY_NAME_OR_KEY: ReadonlyMap<string, GemDefinition> = (() => {
   const map = new Map<string, GemDefinition>(POE2_ITEM_TRIGGERED_BY_KEY);
   for (const skill of POE2_ITEM_TRIGGERED_SKILLS) {
+    if (skill.id === ICE_FRAGMENTS_ON_HIT_ID) continue;
     for (const label of [skill.name.en, skill.name.zh, skill.name.zhTw]) {
       const key = label?.trim().toLowerCase();
       if (key && !map.has(key)) map.set(key, skill);

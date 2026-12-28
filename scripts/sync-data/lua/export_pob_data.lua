@@ -609,6 +609,10 @@ local function extractLevelSnapshot(ge, ss, level)
 
   -- Attack multiplier & damage effectiveness
   local baseMult = ssLvl.baseMultiplier or lvl.baseMultiplier
+  if isPoe2 and ge.fromItem and ge.skillTypes[SkillType.Attack] and not baseMult
+      and ge.levels[20] and ge.levels[20].baseMultiplier then
+    baseMult = 1
+  end
   local dmgEff = ssLvl.damageEffectiveness or lvl.damageEffectiveness
   if baseMult and baseMult > 0 then
     out.am = math.floor(baseMult * 1000 + 0.5) / 10
@@ -654,6 +658,36 @@ local function extractLevelSnapshot(ge, ss, level)
   if stats["deal_no_elemental_damage"] and stats["deal_no_elemental_damage"] ~= 0 then addLine("Deal no Elemental Damage") end
   if stats["base_deal_no_chaos_damage"] and stats["base_deal_no_chaos_damage"] ~= 0 then addLine("Deal no Chaos Damage") end
   if stats["global_always_hit"] and stats["global_always_hit"] ~= 0 then addLine("Your Hits can't be Evaded") end
+  if isPoe2 and ge.fromItem then
+    local function addMod(mod)
+      out.cmods = out.cmods or {}
+      table.insert(out.cmods, mod)
+    end
+    out.sdata = out.sdata or {}
+    out.sdata.fromItem = true
+    out.sdata.storedUses = lvl.storedUses
+    out.sdata.cooldown = lvl.cooldown
+    local impales = stats.inflict_impale_X_times_on_hit
+    if impales and impales > 0 then
+      addLine(impales == 1 and "Impales on Hit" or ("Inflicts " .. impales .. " Impales on Hit"))
+      addMod({ n = "ImpaleChance", t = "BASE", v = 100 })
+    end
+    local poison = stats["base_chance_to_poison_on_hit_%"]
+    if poison and poison > 0 then
+      addLine(poison .. "% chance to Poison on Hit")
+      addMod({ n = "PoisonChance", t = "BASE", v = poison })
+    end
+    local lifeDamage = stats["support_blood_nova_%_of_current_life_consumed"]
+    if lifeDamage and lifeDamage > 0 then
+      local tags = { { type = "PercentStat", stat = "LifeUnreserved", percentVar = "CurrentLifePercentage" } }
+      addMod({ n = "PhysicalMin", t = "BASE", v = lifeDamage / 100, tags = tags })
+      addMod({ n = "PhysicalMax", t = "BASE", v = lifeDamage / 100, tags = tags })
+    end
+    local projectiles = stats.base_number_of_projectiles
+    if projectiles and projectiles > 0 then
+      addLine("Fires " .. projectiles .. " additional Projectile" .. (projectiles == 1 and "" or "s"))
+    end
+  end
 
   -- Extract maxStages from baseMods if present (e.g. Vaal Flameblast)
   local maxStages = nil
@@ -853,6 +887,23 @@ for _, gemKey in ipairs(gemKeys) do
             rec.ut = 1
             rec.geid = g.grantedEffectId
           end
+          if not ge.support then
+            rec.gid = g.gameId
+            rec.variantId = g.variantId
+            rec.baseTypeName = g.baseTypeName
+            rec.tags = {}
+            for tag, enabled in pairs(g.tags or {}) do
+              if enabled then table.insert(rec.tags, tag) end
+            end
+            table.sort(rec.tags)
+            rec.attr = { g.reqStr or 0, g.reqDex or 0, g.reqInt or 0 }
+            rec.color = ({ "red", "green", "blue", "white" })[ge.color]
+            rec.gtype = g.gemType
+            rec.wreq = g.weaponRequirements
+            rec.tier = g.Tier and g.Tier > 0 and g.Tier or nil
+            rec.reqLv = { (ge.levels and ge.levels[1] and ge.levels[1].levelRequirement) or 0, lvl20.levelRequirement or 0 }
+            rec.desc = ge.description
+          end
           exportPoe2Compatibility(rec, ge, additional)
         else
           rec.stypes = ge.skillTypes
@@ -879,6 +930,7 @@ for _, gemKey in ipairs(gemKeys) do
           -- Retain evaluated part data alongside the raw stat sets. In particular,
           -- a secondary projectile count must never be inherited by the primary.
           rec.statSets = {}
+          if isPoe2 and ge.fromItem then rec.parts = {} end
           for i, part in ipairs(partEffect.statSets) do
             local exported = {}
             for k, v in pairs(part) do exported[k] = v end
@@ -894,6 +946,16 @@ for _, gemKey in ipairs(gemKeys) do
               end
             end
             rec.statSets[i] = exported
+            if rec.parts and snapshot then
+              local flags = part.baseFlags or {}
+              table.insert(rec.parts, {
+                idx = i, name = part.label, bd = snapshot.bd,
+                attack = flags.attack or flags.nonWeaponAttack, spell = flags.spell,
+                melee = flags.melee, area = flags.area, projectile = flags.projectile, cmods = snapshot.cmods,
+                hit = flags.hit, am = flags.hit ~= false and snapshot.am or nil,
+                sdata = snapshot.sdata,
+              })
+            end
           end
         end
         if ge.castTime and ge.castTime > 0 then rec.ct = ge.castTime end
@@ -950,13 +1012,18 @@ for _, gemKey in ipairs(gemKeys) do
         local ls = {}
         local lsCount = 0
         local levels = SAMPLE_LEVELS
-        if rec.sdata and rec.sdata.jaggedEdgeShardsLimit then
+        if (rec.sdata and rec.sdata.jaggedEdgeShardsLimit) or (isPoe2 and g.uniqueTriggered) then
           levels = {}
           for L in ipairs(ge.levels) do table.insert(levels, L) end
         end
         for _, L in ipairs(levels) do
           if ge.levels and ge.levels[L] and L ~= targetLv then
             local snap = extractLevelSnapshot(ge, ss, L)
+            if snap and isPoe2 and ge.fromItem then
+              for _, key in ipairs({ "st", "sdata", "cmods" }) do
+                if snap[key] and toJson(snap[key]) == toJson(lv20[key]) then snap[key] = nil end
+              end
+            end
             if snap and (snap.bd or snap.am or snap.st or snap.sdata) then
               ls[tostring(L)] = snap
               lsCount = lsCount + 1

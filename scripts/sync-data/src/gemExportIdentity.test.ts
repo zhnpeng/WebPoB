@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { instantiateUniqueItem, type CompactUniquesPayload } from '@webpob/data';
-import { enrichExportedUniques, indexPreviousUniques, luaExportTargets, type RawLuaUniqueEntry } from './exportFromLua.js';
+import { enrichExportedUniques, indexPreviousUniques, luaExportTargets, mergeExportedLuaGems, type RawLuaUniqueEntry } from './exportFromLua.js';
 import { readBases } from './exportCraftMods.js';
 import { indexExportedLuaGems, resolveExportedLuaGemRecord } from './gemExportIdentity.js';
 import { POE2_TARGET_UPSTREAM_COMMIT, resolveLuaCacheDir, runProtectedLuaExport } from './exportGuard.js';
@@ -63,6 +63,47 @@ describe('Lua export skill identity', () => {
     };
     expect(indexExportedLuaGems(shared).byIdentity.has('shared')).toBe(false);
     expect(resolveExportedLuaGemRecord({ altIds: ['shared'], en: 'Lightning Bolt' }, shared)).toBeUndefined();
+  });
+
+  it('preserves removed and internal gems while appending distinct playable active identities', () => {
+    const legacy = {
+      id: 'poe2_bleedsupport', en: 'Bleed I', cat: 'support', color: 'red', tags: ['support'],
+      gid: 'Metadata/Items/Gems/SupportGemLacerate', legacyRemoved: true, sdata: { manaMultiplier: 20 },
+    } as const;
+    const support = { id: 'poe2_impalingsupport', en: 'Impaling Blade', cat: 'support', color: 'white', tags: ['support'] } as const;
+    const internal = {
+      id: 'poe2_original', en: 'Existing', cat: 'active', color: 'white', tags: ['attack'],
+      gid: 'Metadata/Items/Gem/SkillGemOriginal', altIds: ['SkillGemOriginalVariant'], internalOnly: true, zhTw: '舊技能',
+    } as const;
+    const trigger = {
+      sup: 0, en: 'Impaling Blade', gemId: 'Metadata/Items/Gems/SkillGemTriggeredImpalingBladeOnStun',
+      grantedEffectId: 'TriggeredImpalingBladeOnStunPlayer', variantId: 'TriggeredImpalingBladeOnStun',
+      desc: ' [HeavyStun|Heavy Stun]   the enemy.', tags: ['attack', 'trigger'],
+      ut: 1, geid: 'TriggeredImpalingBladeOnStunPlayer', stypes: ['Attack', 'Hit', 'InbuiltTrigger'],
+      sdata: { radius: 40 }, ls: { '17': { am: 296 } },
+    };
+    const raw = {
+      bleed: { sup: 1, en: legacy.en, gemId: legacy.gid, tier: 1, sdata: { manaMultiplier: 50 } },
+      trigger,
+      internal: { sup: 0, en: internal.en, gemId: 'Metadata/Items/Gems/SkillGemOriginal', am: 125 },
+      variant: { sup: 0, en: internal.en, gemId: 'Metadata/Items/Gems/SkillGemOriginalVariant', am: 130 },
+      template: { sup: 0, en: '{0} Strike', gemId: 'Metadata/Items/Gems/SkillGemTemplate{0}' },
+      royale: { sup: 0, en: 'Royale Strike', gemId: 'Metadata/Items/Gems/SkillGemRoyaleStrike' },
+      dnt: { sup: 0, en: 'DNT Strike', gemId: 'Metadata/Items/Gems/SkillGemDNTStrike' },
+    };
+    const existing = [{ ...legacy, tags: [...legacy.tags] }, { ...support, tags: [...support.tags] }, {
+      ...internal, tags: [...internal.tags], altIds: [...internal.altIds],
+    }];
+    const merged = mergeExportedLuaGems(existing, raw, 'poe2');
+    expect(merged).toHaveLength(4);
+    expect(merged.slice(0, 3)).toEqual([legacy, support, { ...internal, am: 125 }]);
+    expect(merged[3]).toMatchObject({
+      id: 'poe2_triggeredimpalingbladeonstun', gid: trigger.gemId, geid: trigger.grantedEffectId,
+      altIds: [trigger.gemId, 'SkillGemTriggeredImpalingBladeOnStun', trigger.variantId, trigger.grantedEffectId],
+      desc: 'Heavy Stun the enemy.', ut: 1, cat: 'active', stypes: trigger.stypes, sdata: trigger.sdata, ls: trigger.ls,
+    });
+    expect(mergeExportedLuaGems(merged, raw, 'poe2')).toEqual(merged);
+    expect(mergeExportedLuaGems(existing, raw, 'poe1')).toHaveLength(3);
   });
 
   it('preserves explicit unique socket layouts through unique enrichment and instantiation', async () => {

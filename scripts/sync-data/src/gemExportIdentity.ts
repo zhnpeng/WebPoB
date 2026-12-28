@@ -31,7 +31,7 @@ function normalize(value: unknown): string | undefined {
 }
 
 function identityValues(record: ExportedLuaGemRecord | ExistingGemIdentity): string[] {
-  const values: unknown[] = [record.grantedEffectId, record.gemId, record.id, ...(record.altIds ?? [])];
+  const values: unknown[] = [record.grantedEffectId, record.geid, record.gemId, record.gid, record.id, ...(record.altIds ?? [])];
   return values.flatMap((value) => {
     const normalized = normalize(value);
     return normalized ? [normalized, normalized.replace(/^metadata\/items\/gems?\//, '')] : [];

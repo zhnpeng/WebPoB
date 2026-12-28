@@ -138,6 +138,7 @@ export interface CompactSkillPartEntry {
 export interface CompactGemEntry {
   /** Item-granted/internal skills are resolvable but hidden from gem pickers. */
   internalOnly?: boolean;
+  legacyRemoved?: boolean;
   id: string;
   /** Exact upstream GGG metadata path (`Metadata/Items/Gem(s)/...`) for PoE 2 BuildPlanner `.build` import/export. */
   gid?: string;
@@ -2120,6 +2121,7 @@ function synthesizeGemDefinition(
 
   const structuredFields = {
     ...(entry.gid ? { gameId: entry.gid } : {}),
+    ...(entry.legacyRemoved ? { legacyRemoved: true } : {}),
     ...(entry.internalOnly || (game === 'poe2' && tagSet.has('support') && !entry.zh?.trim() &&
       (/^Support[A-Z].*Player$/.test(entry.en) || entry.en === 'SpiritVesselSupport'))
       ? { internalOnly: true } : {}),

@@ -33,11 +33,11 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
 
   it('includes playable PoE 2 1.0 active & support gems with clean trilingual names and zero DNT/WIP leaks', () => {
     const hydrated = registerGemsData('poe2', gemsPayload);
-    expect(hydrated.length).toBe(1368);
+    expect(hydrated.length).toBe(1376);
 
     expect(hydrated.some(gem => gem.id === 'poe2_removedskill')).toBe(false);
     const added = gemsPayload.gems.slice(986);
-    expect(added).toHaveLength(382);
+    expect(added).toHaveLength(390);
     expect(new Set(added.map(gem => gem.color))).toEqual(new Set(['red', 'green', 'blue', 'white']));
     for (const gem of added) {
       expect(Array.isArray(gem.cls), gem.id).toBe(true);
@@ -105,6 +105,57 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
         if (lv === 20) continue;
         expect(compact.ls[lv]?.am, `${compact.id} lv=${lv} missing explicit am`).toBeTypeOf('number');
       }
+    }
+  });
+
+  it('hydrates the eight item-granted skills with localized names, descriptions and upstream scaling', () => {
+    const hydrated = registerGemsData('poe2', gemsPayload);
+    const expected = [
+      ['triggeredimpalingbladeonstun', 'Impaling Blade', '穿刺之刃', '穿刺利刃'],
+      ['triggeredbloodnovafromlifeflask', 'Blood Nova', '鲜血新星', '鮮血新星'],
+      ['triggeredtoxicpustuleonpoison', 'Toxic Pustules', '剧毒芽孢', '劇毒膿包'],
+      ['triggeredfleshchunksonkill', 'Flesh Chunks', '血肉块', '血肉塊'],
+      ['triggeredmoonbeamfrompowercharge', 'Moonbeams', '月华碎影', '映月光束'],
+      ['triggeredburiedbladefromfrenzycharge', 'Buried Blade', '埋藏之刃', '埋藏之刃'],
+      ['triggeredskitteringstoneonslam', 'Skittering Stone', '飞掠石', '飛掠之石'],
+      ['lightlessstalker', 'Lightless Stalker', '暗光潜行者', '黯光懼靈'],
+    ];
+    expect(gemsPayload.count).toBe(1376);
+    expect(gemsPayload.gems.slice(-8).map(gem => gem.id)).toEqual(expected.map(([id]) => `poe2_${id}`));
+    for (const [suffix, en, zh, zhTw] of expected) {
+      const id = `poe2_${suffix}`;
+      const gem = hydrated.find(gem => gem.id === id)!;
+      expect(gem.name, id).toEqual({ en, zh, zhTw });
+      expect(gem.reqLevels, id).toEqual([0, 90]);
+      expect(gem.description?.en, id).toMatch(/[A-Za-z]/);
+      expect(gem.description?.zh, id).toMatch(/^\P{Script=Latin}+$/u);
+      expect(gem.description?.zhTw, id).toMatch(/^\P{Script=Latin}+$/u);
+      expect(twOverlay.gems[id], id).toBe(zhTw);
+      if (gem.attackDamageMultiplierPct !== undefined) {
+        expect(Object.keys(gem.levelScaling ?? {}), id).toHaveLength(39);
+      }
+    }
+    const impalingBlade = hydrated.find(gem => gem.id === 'poe2_triggeredimpalingbladeonstun')!;
+    expect(impalingBlade.attackDamageMultiplierPct).toBe(343);
+    expect(impalingBlade.levelScaling?.[17]?.attackDamageMultiplierPct).toBe(296);
+    const bloodNova = hydrated.find(gem => gem.id === 'poe2_triggeredbloodnovafromlifeflask')!;
+    expect(bloodNova.levelScaling?.[1]?.attackDamageMultiplierPct).toBe(100);
+    expect(bloodNova.parts?.map(part => part.name)).toEqual(['Nova', 'Blood Ground']);
+    expect(bloodNova.parts?.[1]).toMatchObject({ hit: false, skillData: { duration: 8, PhysicalDot: 10.08 } });
+  });
+
+  it('retains Bleed I–IV as tierless legacy supports with their base modifiers', () => {
+    const hydrated = registerGemsData('poe2', gemsPayload);
+    for (const suffix of ['', 'two', 'three', 'four']) {
+      const id = `poe2_bleedsupport${suffix}`;
+      const compact = gemsPayload.gems.find(gem => gem.id === id)!;
+      const gem = hydrated.find(gem => gem.id === id)!;
+      expect(compact.legacyRemoved, id).toBe(true);
+      expect(compact.tier, id).toBeUndefined();
+      expect(gem.legacyRemoved, id).toBe(true);
+      expect(gem.uncutTier, id).toBeUndefined();
+      expect(gem.compiledMods?.map(mod => [mod.name, mod.type, mod.value]), id)
+        .toEqual(compact.cmods?.map(mod => [mod.n, mod.t, mod.v]));
     }
   });
 

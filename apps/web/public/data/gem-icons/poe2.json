@@ -58,6 +58,18 @@
     {
       "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/9087cf97454cd9350e1fe35bfba326c6db6aca54/src/Data/Skills/sup_str.lua",
       "sha256": "469c8ca2d356a49a26ce5ffb24b39a01337e34047ab49bd374e7225055eb8331"
+    },
+    {
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+      "sha256": "58e79627a34efaf062bc7bdebb86367d4a921d926e9b90f6ba367badd76a8192"
+    },
+    {
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "sha256": "bb45ffa961f97131d3822d69b2ca86746fa5f0da7dfc4c9e5193daf834693e79"
+    },
+    {
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua",
+      "sha256": "0aef132cd0e2ac6a95dc200b002ab55d7f67f8a9110eb91da2ef654ffacf8500"
     }
   ],
   "icons": {
@@ -1422,7 +1434,20 @@
     "poe2_hisgravecommand": "/data/gem-icons/art/f5a7c6ef1e8e11f6382a3f95.webp",
     "poe2_stormcaster": "/data/gem-icons/art/5d93117888b3df9e70f97383.png",
     "poe2_ice_strike": "/data/gem-icons/art/a7151f13f89a2479576da363.png",
-    "poe2_herald_of_ice": "/data/gem-icons/art/d92bed6f55240f3390246a4d.png"
+    "poe2_herald_of_ice": "/data/gem-icons/art/d92bed6f55240f3390246a4d.png",
+    "poe2_lightlessstalker": "/data/gem-icons/art/75a8a738424c7d5e57b23537.webp",
+    "poe2_triggeredimpalingbladeonstun": "/data/gem-icons/art/8e5e87832693465f5004a039.png",
+    "poe2_triggeredbloodnovafromlifeflask": "/data/gem-icons/art/ea2a2acca03c8aacb75923d2.png",
+    "poe2_triggeredtoxicpustuleonpoison": "/data/gem-icons/art/cd8b058748238442c884ca2e.png",
+    "poe2_triggeredfleshchunksonkill": "/data/gem-icons/art/67d72e72222d5974f3042020.png",
+    "poe2_triggeredmoonbeamfrompowercharge": "/data/gem-icons/art/1dba88af1f55553192fd017d.png",
+    "poe2_triggeredburiedbladefromfrenzycharge": "/data/gem-icons/art/3a87dca1c70fa883c97ff40f.png",
+    "poe2_triggeredskitteringstoneonslam": "/data/gem-icons/art/dee69513a5bc567981bbc07a.png",
+    "TriggeredCraterFromEnduranceChargePlayer": "/data/gem-icons/art/c83afcc80a3d16ebc0d064b6.png",
+    "TriggeredBoneShrapnelOnPinPlayer": "/data/gem-icons/art/b90f8e5edde8cf90ff79d106.png",
+    "TriggeredAcceleratedGrowthOnDrenchPlayer": "/data/gem-icons/art/2f0490fe82d5a7ecdc76f3cd.png",
+    "TriggeredElementalDischargeOnConsumeIgnitePlayer": "/data/gem-icons/art/27c8dfd582b3b9f3fedaf954.png",
+    "TriggeredIceFragmentsOnHitPlayer": "/data/gem-icons/art/b46a5d516e102b16793978d6.png"
   },
   "assets": {
     "/data/gem-icons/art/18cf2536c31664ad09228986.webp": {
@@ -10311,12 +10336,140 @@
       "artPath": "Art/2DArt/SkillIcons/StormCasterCold.dds",
       "slice": 689,
       "skillId": "ByrnabasTornadoColdPlayer"
+    },
+    "/data/gem-icons/art/75a8a738424c7d5e57b23537.webp": {
+      "sha256": "75a8a738424c7d5e57b235374367c3431bd56ec32074d3aedd2ca2b9ad45384d",
+      "url": "https://cdn.poe2db.tw/image/Art/2DArt/SkillIcons/WatcherintheDark1.webp",
+      "pages": [
+        "https://poe2db.tw/us/Skill_Gems"
+      ]
+    },
+    "/data/gem-icons/art/8e5e87832693465f5004a039.png": {
+      "sha256": "8e5e87832693465f5004a03943982c73f249f821bf2a503d97798f021259047c",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/ImpalingBlade.dds",
+      "slice": 374,
+      "skillId": "TriggeredImpalingBladeOnStunPlayer"
+    },
+    "/data/gem-icons/art/ea2a2acca03c8aacb75923d2.png": {
+      "sha256": "ea2a2acca03c8aacb75923d2a9f71fcaa522a5bc511711703d5688d6add41da0",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/BloodNovaSkillIcon.dds",
+      "slice": 60,
+      "skillId": "TriggeredBloodNovaFromLifeFlaskPlayer"
+    },
+    "/data/gem-icons/art/cd8b058748238442c884ca2e.png": {
+      "sha256": "cd8b058748238442c884ca2e82511752a7905b3e6aa1ddbc762098ad00054f0d",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/RangerToxicDomain.dds",
+      "slice": 538,
+      "skillId": "TriggeredToxicPustuleOnPoisonPlayer"
+    },
+    "/data/gem-icons/art/67d72e72222d5974f3042020.png": {
+      "sha256": "67d72e72222d5974f304202024f9b5cea89556a220017634f451ab0ee2b6e6df",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/FleshChunksSkillicon.dds",
+      "slice": 284,
+      "skillId": "TriggeredFleshChunksOnKillPlayer"
+    },
+    "/data/gem-icons/art/1dba88af1f55553192fd017d.png": {
+      "sha256": "1dba88af1f55553192fd017ddac7897322d287d6e5709e838a18946a83d531cc",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/MoonbeamSkillIcon.dds",
+      "slice": 466,
+      "skillId": "TriggeredMoonbeamFromPowerChargePlayer"
+    },
+    "/data/gem-icons/art/3a87dca1c70fa883c97ff40f.png": {
+      "sha256": "3a87dca1c70fa883c97ff40fd111503ac06fa37ead7b68999488baedc84e2169",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/BuriedBladeSkillIcon.dds",
+      "slice": 97,
+      "skillId": "TriggeredBuriedBladeFromFrenzyChargePlayer"
+    },
+    "/data/gem-icons/art/dee69513a5bc567981bbc07a.png": {
+      "sha256": "dee69513a5bc567981bbc07a316bc68c477484c092ba10e69a400123f3214746",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/SkitteringStoneSkillIcon.dds",
+      "slice": 623,
+      "skillId": "TriggeredSkitteringStoneOnSlamPlayer"
+    },
+    "/data/gem-icons/art/c83afcc80a3d16ebc0d064b6.png": {
+      "sha256": "c83afcc80a3d16ebc0d064b607d6af22b89e9bb715cd2cfaa2a2cfefbe511002",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/CraterSkillIcon.dds",
+      "slice": 145,
+      "skillId": "TriggeredCraterFromEnduranceChargePlayer"
+    },
+    "/data/gem-icons/art/b90f8e5edde8cf90ff79d106.png": {
+      "sha256": "b90f8e5edde8cf90ff79d10650dc34426470d138381f44457015d3abed66827e",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/BoneShrapnelSkillIcon.dds",
+      "slice": 69,
+      "skillId": "TriggeredBoneShrapnelOnPinPlayer"
+    },
+    "/data/gem-icons/art/2f0490fe82d5a7ecdc76f3cd.png": {
+      "sha256": "2f0490fe82d5a7ecdc76f3cde71061a8c4e3a047f04d27c2a7ecbe14836ded60",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/ExplosiveGrowthSkillIcon.dds",
+      "slice": 265,
+      "skillId": "TriggeredAcceleratedGrowthOnDrenchPlayer"
+    },
+    "/data/gem-icons/art/27c8dfd582b3b9f3fedaf954.png": {
+      "sha256": "27c8dfd582b3b9f3fedaf9546fdc60b7561b9cc605d0051a288a3bc0bf99d35b",
+      "url": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/gem-icons_64_64_BC1.dds.zst",
+      "pages": [
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/SkillAssets.lua",
+        "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/cce19dded62c037ef570ebbcb7080dc18adb83cb/src/Data/Skills/other.lua"
+      ],
+      "artPath": "Art/2DArt/SkillIcons/ElementalDischargeSkillIcon.dds",
+      "slice": 228,
+      "skillId": "TriggeredElementalDischargeOnConsumeIgnitePlayer"
     }
   },
   "coverage": {
     "active": {
-      "mapped": 608,
-      "total": 610,
+      "mapped": 616,
+      "total": 618,
       "unmapped": [
         "poe2_bloodbarrierplayer",
         "poe2_thornsplayer"
@@ -10344,8 +10497,8 @@
   "failures": [],
   "bundledCompatibility": {
     "active": {
-      "mapped": 6,
-      "total": 6,
+      "mapped": 11,
+      "total": 11,
       "unmapped": []
     },
     "support": {

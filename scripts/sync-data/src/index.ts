@@ -99,6 +99,14 @@ const POE2_POE2DB_NODE_OVERRIDES: Record<string, string> = {
 };
 
 const POE2_SKILL_OVERRIDES: Record<string, string> = {
+  'Impaling Blade': '穿刺之刃',
+  'Blood Nova': '鲜血新星',
+  'Toxic Pustules': '剧毒芽孢',
+  'Flesh Chunks': '血肉块',
+  Moonbeams: '月华碎影',
+  'Buried Blade': '埋藏之刃',
+  'Skittering Stone': '飞掠石',
+  'Lightless Stalker': '暗光潜行者',
   "Queen's Procession": '女王仪仗',
   'Hollow Form': '空灵形态',
   'Hollow Resonance': '空灵共鸣',
@@ -511,38 +519,56 @@ async function syncGems(
   console.log(`\n${stepLabel} Syncing official ${game.toUpperCase()} Gems catalog...`);
   const outPath = path.join(PUBLIC_DATA_DIR, `${game}-gems.json`);
 
-  // Preserve any Lua-exported Lv.1-30 skill scaling fields already present in poeX-gems.json
-  const existingByKey = new Map<string, Record<string, unknown>>();
+  let existing: { gems?: Array<Record<string, unknown>> } = {};
   try {
-    const existingRaw = JSON.parse(await fs.readFile(outPath, 'utf-8')) as {
-      gems?: Array<Record<string, unknown>>;
-    };
-    for (const g of existingRaw.gems ?? []) {
-      if (typeof g.en === 'string') {
-        existingByKey.set(normalizeLookupKey(g.en), g);
-      }
+    existing = JSON.parse(await fs.readFile(outPath, 'utf-8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const nameKey = (cat: string, name: string) => `${cat}:${normalizeLookupKey(name)}`;
+  const existingByKey = new Map<string, Record<string, unknown> | undefined>();
+  for (const gem of existing.gems ?? []) {
+    const keys = [
+      typeof gem.id === 'string' ? `id:${gem.id.toLowerCase()}` : undefined,
+      typeof gem.gid === 'string' ? `gid:${gem.gid.toLowerCase()}` : undefined,
+      typeof gem.en === 'string' ? nameKey(String(gem.cat), gem.en) : undefined,
+    ];
+    for (const key of keys) {
+      if (key) existingByKey.set(key, existingByKey.has(key) ? undefined : gem);
     }
-  } catch {
-    // fresh generation
   }
 
   const luaText = await fetchText(gemsUrl);
   const raw = parseLuaTable(luaText) as Record<string, Record<string, unknown>>;
 
-  const seenNames = new Set<string>();
-  const gems: Array<Record<string, unknown>> = [];
+  const syncedById = new Map<string, Record<string, unknown>>();
 
   for (const [gameId, entry] of Object.entries(raw)) {
     if (!entry || typeof entry !== 'object') continue;
     const en = String(entry.name ?? '').trim();
-    if (!en || seenNames.has(en)) continue;
+    if (!en) continue;
     // Skip Vaal/Trarthus/Royale internal duplicates where name is empty or test
     if (/^\[|Royale|Test/i.test(en)) continue;
-    seenNames.add(en);
 
     const tagsObj = (entry.tags ?? {}) as Record<string, boolean>;
     const tags = Object.keys(tagsObj).filter((k) => tagsObj[k]);
-    const isSupport = Boolean(tagsObj.support || /support/i.test(en));
+    const isSupport = Boolean(tagsObj.support || entry.gemType === 'Support' || (!tagsObj.grants_active_skill && /support/i.test(en)));
+    const cat = isSupport ? 'support' : 'active';
+    const id = `${game}_${String(entry.variantId ?? gameId).replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()}`;
+    const realGameId =
+      game === 'poe2' && typeof entry.gameId === 'string' && /^Metadata\/Items\//i.test(entry.gameId.trim())
+        ? entry.gameId.trim()
+        : undefined;
+    const byName = existingByKey.get(nameKey(cat, en));
+    const prev = existingByKey.get(`id:${id}`) ??
+      (realGameId ? existingByKey.get(`gid:${realGameId.toLowerCase()}`) : undefined) ??
+      (realGameId && byName?.gid ? undefined : byName);
+    const publicId = typeof prev?.id === 'string' ? prev.id : id;
+    if (syncedById.has(publicId)) continue;
+    if (prev?.legacyRemoved) {
+      syncedById.set(publicId, prev);
+      continue;
+    }
 
     let color: CompactGemEntry['color'] = 'white';
     const reqStr = Number(entry.reqStr ?? 0);
@@ -557,7 +583,6 @@ async function syncGems(
       zhDict.get(`${en} Support`) ??
       zhDict.get(en.replace(/\s+Support$/i, ''));
 
-    const prev = existingByKey.get(normalizeLookupKey(en));
     const attr: [number, number, number] | undefined =
       reqStr > 0 || reqDex > 0 || reqInt > 0 ? [reqStr, reqDex, reqInt] : undefined;
     const tier = game === 'poe2' && Number(entry.Tier ?? 0) > 0 ? Number(entry.Tier) : undefined;
@@ -569,18 +594,13 @@ async function syncGems(
       game === 'poe2' && typeof entry.weaponRequirements === 'string' && entry.weaponRequirements.trim()
         ? entry.weaponRequirements.trim()
         : undefined;
-    const cat = isSupport ? 'support' : 'active';
     const cls =
-      Array.isArray(prev?.cls) && (prev.cls as string[]).length > 0
+      Array.isArray(prev?.cls)
         ? (prev.cls as string[])
         : classifyGemClasses({ game, en, cat, color, tags, attr, tier, gtype, wreq });
-    const realGameId =
-      game === 'poe2' && typeof entry.gameId === 'string' && /^Metadata\/Items\//i.test(entry.gameId.trim())
-        ? entry.gameId.trim()
-        : undefined;
     const merged: Record<string, unknown> = {
       ...(prev ?? {}),
-      id: `${game}_${String(entry.variantId ?? gameId).replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase()}`,
+      id: publicId,
       ...(realGameId ? { gid: realGameId } : {}),
       en,
       ...(zh ? { zh } : {}),
@@ -596,11 +616,19 @@ async function syncGems(
     if (!zh && 'zh' in merged && typeof merged.zh === 'string' && !/[\u4e00-\u9fff]/.test(merged.zh)) {
       delete merged.zh;
     }
-    gems.push(merged);
+    syncedById.set(publicId, merged);
   }
 
-  gems.sort((a, b) => String(a.en).localeCompare(String(b.en)));
-  await fs.writeFile(outPath, JSON.stringify({ game, count: gems.length, gems }), 'utf-8');
+  const gems: Array<Record<string, unknown>> = [];
+  for (const previous of existing.gems ?? []) {
+    const id = String(previous.id);
+    const synced = syncedById.get(id);
+    if (synced) gems.push(synced);
+    else if (previous.legacyRemoved || previous.internalOnly) gems.push(previous);
+    syncedById.delete(id);
+  }
+  gems.push(...[...syncedById.values()].sort((a, b) => String(a.en).localeCompare(String(b.en))));
+  await fs.writeFile(outPath, JSON.stringify({ ...existing, game, count: gems.length, gems }), 'utf-8');
   const translated = gems.filter((g) => typeof g.zh === 'string' && /[\u4e00-\u9fff]/.test(g.zh)).length;
   console.log(`  ✓ Wrote ${outPath}: ${gems.length} gems (${translated} ZH names)`);
 }

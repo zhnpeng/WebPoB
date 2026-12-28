@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, expect, it } from 'vitest';
 import { findGemByName, getGemById, getGemsForGame, setRegisteredGems } from './gems.js';
+import { findPoe2ItemTriggeredSkill, POE2_ITEM_TRIGGERED_SKILLS } from './poe2/poe2ItemTriggeredSkills.js';
 import { registerGemsData, type CompactGemsPayload } from './treeLoader.js';
 
 beforeAll(() => {
@@ -16,10 +17,40 @@ it('hydrates item-granted InbuiltTrigger skills from the PoE 2 catalog', () => {
 
 it('hydrates canonical effect IDs for every item-triggered skill', () => {
   const triggered = getGemsForGame('poe2').filter(gem => gem.uniqueTriggered);
-  expect(triggered).toHaveLength(24);
+  expect(triggered).toHaveLength(31);
   for (const gem of triggered) expect(gem.grantedEffectId, gem.id).toMatch(/\S/);
+  for (const id of [
+    'ImpalingBladeOnStun', 'BloodNovaFromLifeFlask', 'ToxicPustuleOnPoison', 'FleshChunksOnKill',
+    'MoonbeamFromPowerCharge', 'BuriedBladeFromFrenzyCharge', 'SkitteringStoneOnSlam',
+  ]) {
+    expect(getGemById('poe2', `poe2_triggered${id.toLowerCase()}`)).toMatchObject({
+      uniqueTriggered: true, grantedEffectId: `Triggered${id}Player`,
+    });
+  }
   expect(getGemById('poe2', 'poe2_engulfindarkness')?.grantedEffectId)
     .toBe('EngulfedInDarknessFromHitWithChaosSkillsPlayer');
+});
+
+it('resolves the five hidden triggers by metadata without taking over the ordinary Ice Fragments names', () => {
+  expect(POE2_ITEM_TRIGGERED_SKILLS).toHaveLength(5);
+  for (const skill of POE2_ITEM_TRIGGERED_SKILLS) {
+    expect(skill.gameId).toMatch(/^Metadata\/Items\/Gems\/SkillGemTriggered/);
+    for (const id of [skill.id, skill.gameId!, ...skill.altIds!]) {
+      expect(getGemById('poe2', id), id).toBe(skill);
+      expect(findPoe2ItemTriggeredSkill(id), id).toBe(skill);
+    }
+  }
+  const hidden = getGemById('poe2', 'TriggeredIceFragmentsOnHitPlayer')!;
+  expect(hidden).toMatchObject({ internalOnly: true, uniqueTriggered: true, cooldown: 0.3, skillData: { storedUses: 4 } });
+  expect(Object.keys(hidden.levelScaling ?? {})).toHaveLength(40);
+  expect([1, 17, 20, 40].map(level => hidden.levelScaling?.[level]?.attackDamageMultiplierPct))
+    .toEqual([60, 162, 187, 497]);
+  for (const [name, currentId] of [
+    ['Ice Fragments', 'poe2_icefragments'], ['冰霜碎片', 'poe2_icefragments'], ['寒冰碎片', 'poe2_iceshards'],
+  ] as const) {
+    expect(findPoe2ItemTriggeredSkill(name)).toBeUndefined();
+    expect(findGemByName('poe2', name)?.id).toBe(currentId);
+  }
 });
 
 it('leaves ordinary gems and ascendancy triggers unflagged', () => {
