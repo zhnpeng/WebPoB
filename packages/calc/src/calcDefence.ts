@@ -16,6 +16,7 @@ import {
 import {
   ENEMY_HIT_RAW_INPUT_KEYS, findBossSkillPreset, reconcileBossPresetRawInputs, resolvePresetDamageForRollMode,
   UPSTREAM_POB1_BOSS_SKILLS, evaluateUpstreamPoe1BossSkill, poe1MonsterPhysConversionMult,
+  resolveEffectivePoe1DesktopEnemyLevel,
   type MultiHitSimulationStep, KeywordFlag, ModFlag, type Build, type CalcDefenceOutput, type StatBreakdownRow,
   type DefenceHitSimulationSummary, type DefenceDamageTypeBreakdown, type DefenceMitigationSourceEntry,
   type DefenceMultiplicativeFactor, type DefenceDamageType, type EnemyDamageCategory,
@@ -1642,7 +1643,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const dotCannotBypassEs = db.flag('DotCannotBypassES');
 
   const enemyAccuracyOverride = auraEnemyDb.override('Accuracy');
-  const baseEnemyAccuracy = getMonsterAccuracy(build.game, cfg.enemyLevel) + auraEnemyDb.sum('BASE', 'Accuracy');
+  const accuracyEnemyLevel = build.game === 'poe1'
+    ? resolveEffectivePoe1DesktopEnemyLevel(
+        cfg.enemyLevel,
+        (cfg.rawInputs?.enemyIsBoss === 'Uber' || cfg.rawInputs?.__enemyIsUber === true) && cfg.enemyIsBoss === 'Pinnacle'
+          ? 'Uber'
+          : cfg.enemyIsBoss,
+        build.level,
+      )
+    : cfg.enemyLevel;
+  const baseEnemyAccuracy = getMonsterAccuracy(build.game, accuracyEnemyLevel) + auraEnemyDb.sum('BASE', 'Accuracy');
   const blindEffectMod =
     1 + (auraEnemyDb.sum('INC', ['BlindEffect', 'BuffEffectOnSelf']) + db.sum('INC', 'EnemyBlindEffect')) / 100;
   const blindOverride = auraEnemyDb.override('BlindEffect');
@@ -2286,12 +2296,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const uber = boss === 'Uber';
   const pinnacle = boss === 'Pinnacle' || uber;
   const isPoe1 = build.game === 'poe1';
+  const effectiveEnemyLevel = isPoe1
+    ? resolveEffectivePoe1DesktopEnemyLevel(cfg.enemyLevel, boss, build.level)
+    : clamp(Math.round(cfg.enemyLevel), 1, 100);
   const desktopName = typeof rawConfig.presetBossSkills === 'string' ? rawConfig.presetBossSkills.trim() : '';
   const upstreamSkill = isPoe1 && !activeBossPreset && Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, desktopName)
     ? evaluateUpstreamPoe1BossSkill(desktopName, {
-        enemyLevel: clamp(Math.round(cfg.enemyLevel), 1, 100),
+        enemyLevel: effectiveEnemyLevel,
         enemyIsBoss: boss,
         rollRange: inputNumber('enemyDamageRollRange', 70),
+        characterLevel: build.level,
       })
     : undefined;
   const isDotSkill = upstreamSkill?.damageType === 'DamageOverTime';
@@ -2411,7 +2425,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const shiftDamage = (incoming: readonly number[]) =>
     types.map((_, j) => incoming.reduce((sum, hit, i) => sum + hit * conversion[i]![j]!, 0));
   const monsterDamage = isPoe1 ? POE1_MONSTER_DAMAGE : POE2_MONSTER_DAMAGE;
-  const level = clamp(Math.round(cfg.enemyLevel), 1, monsterDamage.length);
+  const level = isPoe1 ? effectiveEnemyLevel : clamp(Math.round(cfg.enemyLevel), 1, monsterDamage.length);
   const normal = boss === 'None';
   const bossMultiplier = normal ? (isPoe1 ? 1 : 1 / 4.4) : uber ? 10 / 4.25 : pinnacle ? 8 / 4.4 : 4 / 4.4;
   const defaultDamage = Math.round(monsterDamage[level - 1]! * 1.5 * bossMultiplier);

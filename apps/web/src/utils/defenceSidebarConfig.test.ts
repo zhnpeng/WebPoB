@@ -112,33 +112,58 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
     expect(state.build.config.rawInputs).toEqual({ unrelated: true });
   });
 
-  it.each(['deleted', 'imported', 'custom', 'manual'])('clears saved tiers and preserves %s hit inputs', mode => {
+  it.each(['deleted', 'imported', 'desktop', 'desktop-override', 'custom', 'manual'])('clears saved tiers and preserves %s hit inputs', mode => {
     const retained = {
       unrelated: true,
       ...(mode === 'custom' ? { bossSkillPreset: 'custom' } : {}),
-      ...(mode === 'custom' || mode === 'manual' ? { enemyFireDamage: 123, enemyFirePen: 15 } : {}),
+      ...(mode === 'custom' || mode === 'manual' || (mode === 'desktop-override' && game === 'poe1')
+        ? { enemyFireDamage: 123, enemyFirePen: 15 }
+        : {}),
     };
+    const desktopFields: Record<string, string | number | boolean> = (mode === 'desktop' || mode === 'desktop-override') && game === 'poe1'
+      ? { presetBossSkills: 'Shaper Ball', enemyDamageRollRange: 70, enemyDamageType: 'SpellProjectile' }
+      : {};
     const raw = {
-      ...retained, enemyIsBoss: 'Uber', ...(mode === 'imported' ? {} : { __enemyIsUber: true }),
+      ...retained, ...desktopFields, enemyIsBoss: 'Uber', ...(mode === 'imported' ? {} : { __enemyIsUber: true }),
       _prePresetEnemyLevel: 83, _prePresetEnemyIsBoss: 'Pinnacle', _prePresetRawEnemyIsBoss: 'Uber',
     };
     state.build.config = { ...state.build.config, enemyIsBoss: 'Pinnacle', rawInputs: raw };
-    changeEnemyType('Guardian');
+    changeEnemyType(mode === 'desktop' ? 'None' : 'Guardian');
     expect(state.build.config.rawInputs).toEqual(retained);
     expect(raw.enemyIsBoss).toBe('Uber');
   });
 
-  it('recognizes Desktop boss skills only in PoE 1 and treats explicit overrides as custom in Calcs', () => {
+  it('recognizes Desktop boss skills only in PoE 1, displays evaluated damage & category, and preserves Desktop source on numeric overrides', () => {
     const raw = { presetBossSkills: 'Shaper Ball', enemyIsBoss: 'Uber', enemyDamageRollRange: 1 };
-    state.build.config.rawInputs = raw;
+    state.build.config = { ...state.build.config, enemyLevel: 85, rawInputs: raw };
     const renderSimulator = () => renderToStaticMarkup(createElement(HitSimulator, { ...state, defence: state.calc.defence }));
-    const selected = game === 'poe1' ? 'uber_shaper_ball' : 'default';
+    const selected = game === 'poe1' ? 'desktop:Shaper Ball' : 'default';
     expect(hitSection()).toContain(`value="${selected}" selected`);
     expect(hitSection().includes('config-enemy-hit-reset')).toBe(game === 'poe1');
     expect(renderSimulator()).toContain(`value="${selected}" selected`);
     expect(renderSimulator().includes('calcs-hit-reset-btn')).toBe(game === 'poe1');
-    state.build.config.rawInputs = { ...raw, enemyColdPen: 0 };
-    expect(renderSimulator()).toContain('value="custom" selected');
+    if (game === 'poe1') {
+      expect(hitSection()).toContain('10,112');
+      expect(renderSimulator()).toContain('10,112');
+      expect(hitSection()).toContain('value="SpellProjectile" selected');
+      expect(renderSimulator()).toContain('value="SpellProjectile" selected');
+    }
+    state.build.config.rawInputs = { ...raw, enemyColdPen: 15 };
+    if (game === 'poe1') {
+      expect(hitSection()).toContain('value="desktop:Shaper Ball" selected');
+      expect(renderSimulator()).toContain('value="desktop:Shaper Ball" selected');
+      expect(renderSimulator()).toContain('Custom Override');
+      expect(renderSimulator()).toContain('10,112');
+    } else {
+      expect(renderSimulator()).toContain('value="custom" selected');
+    }
+    if (game === 'poe1') {
+      state.build.config.rawInputs = { presetBossSkills: 'Shaper Beam', enemyIsBoss: 'Uber' };
+      expect(hitSection()).toContain('value="desktop:Shaper Beam" selected');
+      expect(hitSection()).toContain('value="DamageOverTime" selected');
+      expect(renderSimulator()).toContain('value="desktop:Shaper Beam" selected');
+      expect(renderSimulator()).toContain('value="DamageOverTime" selected');
+    }
     state.build.config.rawInputs = { presetBossSkills: 'None' };
     expect(hitSection()).not.toContain('config-enemy-hit-reset');
     expect(renderSimulator()).not.toContain('calcs-hit-reset-btn');

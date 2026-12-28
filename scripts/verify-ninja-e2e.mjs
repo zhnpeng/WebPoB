@@ -9804,6 +9804,7 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       '380% increased Armour',
       '+5% to all maximum Elemental Resistances',
       'Strength provides no bonus to Maximum Life',
+      'Take no Extra Damage from Critical Strikes',
       '    </Item>',
       '    <Item id="3">',
       'Rarity: RARE',
@@ -9962,7 +9963,248 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
     assert(/永恆的?詛咒/.test(layersTextTw) && layersTextTw.includes('總減傷 90%（上限 90%）'), `Unexpected zh-TW Calcs mitigation text: ${layersTextTw}`);
     await checkOverflow('poe1 calcs eternal damnation zh-TW');
 
-    return { preset: presetCheck.preset, shaperSrc: shaperPen.src };
+    // Part 3: Desktop PoB `presetBossSkills` interactive overrides (Calcs & Config), evaluated labels/categories, reimport parity, Enemy Type cleanup & DoT preset state
+    const setNumberInput = async (selector, value) => {
+      await cdp.evaluate(`(async () => {
+        const input = document.querySelector(${JSON.stringify(selector)});
+        if (!input) throw new Error('Missing input: ' + ${JSON.stringify(selector)});
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, ${JSON.stringify(String(value))});
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
+    };
+    const makeDesktopXml = (configInner) => [
+      '<PathOfBuilding>',
+      '  <Build level="100" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="Juggernaut" mainSocketGroup="1"/>',
+      '  <Tree activeSpec="1"><Spec title="Jugg" treeVersion="3_30" classId="1" ascendClassId="1" nodes="47175,17765,49153,1734,23972,56789,51998,53816"/></Tree>',
+      '  <Skills activeSkillSet="1"><SkillSet id="1">',
+      '    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour">',
+      '      <Gem gemId="Metadata/Items/Gems/SkillGemShieldCrush" skillId="ShieldCrush" nameSpec="Shield Crush" level="20" quality="0" enabled="true"/>',
+      '    </Skill>',
+      '  </SkillSet></Skills>',
+      '  <Items activeItemSet="1">',
+      '    <Item id="1">',
+      'Rarity: UNIQUE',
+      'Eternal Damnation',
+      'Agate Amulet',
+      'Implicits: 1',
+      '+20 to Strength and Intelligence',
+      '+59 to maximum Mana',
+      '+13% to Chaos Resistance',
+      '-5% to all maximum Resistances',
+      'Gain additional Elemental Damage Reduction equal to half your Chaos Resistance',
+      '    </Item>',
+      '    <Item id="2">',
+      'Rarity: UNIQUE',
+      'The Brass Dome',
+      'Gladiator Plate',
+      'Quality: 20',
+      'Implicits: 0',
+      '380% increased Armour',
+      '+5% to all maximum Elemental Resistances',
+      'Strength provides no bonus to Maximum Life',
+      'Take no Extra Damage from Critical Strikes',
+      '    </Item>',
+      '    <Item id="3">',
+      'Rarity: RARE',
+      'Bastion Crown',
+      'Eternal Burgonet',
+      'Quality: 20',
+      'Implicits: 0',
+      '+120 to maximum Life',
+      '+180% to all Elemental Resistances',
+      '+121% to Chaos Resistance',
+      '+8 to Maximum Endurance Charges',
+      '    </Item>',
+      '    <Item id="4">',
+      'Rarity: RARE',
+      'Aegis Ward',
+      'Pinnacle Tower Shield',
+      'Quality: 20',
+      'Implicits: 0',
+      '+20% Chance to Block',
+      '+24% Chance to Block Spell Damage',
+      '    </Item>',
+      '    <ItemSet id="1">',
+      '      <Slot name="Amulet" itemId="1"/>',
+      '      <Slot name="Body Armour" itemId="2"/>',
+      '      <Slot name="Helmet" itemId="3"/>',
+      '      <Slot name="Weapon 2" itemId="4"/>',
+      '    </ItemSet>',
+      '  </Items>',
+      '  <Config activeConfigSet="1"><ConfigSet id="1">',
+      '    <Input name="useEnduranceCharges" boolean="true"/>',
+      configInner,
+      '    <Input name="customMods" string="+15% to all maximum Elemental Resistances',
+      '+4% to maximum Chaos Resistance"/>',
+      '  </ConfigSet></Config>',
+      '</PathOfBuilding>',
+    ].join('\n');
+    const loadDesktopBuild = async (configInner, label) => {
+      const code = deflateSync(Buffer.from(makeDesktopXml(configInner))).toString('base64url');
+      await cdp.send('Page.navigate', { url: 'about:blank' });
+      await waitForBrowser(cdp, `location.href === 'about:blank'`, `Unload before ${label}`);
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${code}` });
+      await waitForBrowser(
+        cdp,
+        `Boolean(${state} && ${state}.build?.game === 'poe1' && !${state}.dataLoading && ${state}.calcReady)`,
+        `${label} ready`,
+      );
+      await settledCalcSnapshot(cdp);
+      await cdpClick(cdp, viewport, navButton('计算明细'), `Open Calcs (${label})`);
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="calcs-boss-preset-select"]'))`,
+        `Calcs simulator ready (${label})`,
+      );
+    };
+
+    // 3a. Imported Desktop Uber Maven Memory Game -> edit ONLY Fire Pen = 15 in Calcs -> preserves 40,820×3, 0% Cold/Light pen, Spell, 0% block & restrictions, and round-trips through Export/Reimport
+    await loadDesktopBuild(
+      '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Maven Memory Game"/>',
+      'Desktop Uber Maven Memory Game',
+    );
+    const mavenInitial = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      presetLabel: document.querySelector('[data-testid="calcs-boss-preset-select"] option:checked')?.textContent?.trim() || '',
+      categoryVal: document.querySelector('[data-testid="calcs-hit-category-select"]')?.value,
+      categoryDisabled: Boolean(document.querySelector('[data-testid="calcs-hit-category-select"]')?.disabled),
+      waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
+      telemetry: document.querySelector('[data-testid="calcs-ehp-telemetry"]')?.innerText || '',
+      ehp: document.querySelector('[data-testid="calcs-ehp"]')?.innerText || '',
+    })`);
+    assert(mavenInitial.presetVal === 'desktop:Maven Memory Game' && mavenInitial.presetLabel.includes('40,820'),
+      `Expected Desktop Maven Memory Game 40,820 label, got ${JSON.stringify(mavenInitial)}`);
+    assert(mavenInitial.categoryVal === 'Spell' && mavenInitial.categoryDisabled,
+      `Expected locked Spell category on Desktop Maven Memory Game, got ${JSON.stringify(mavenInitial)}`);
+    assert(mavenInitial.telemetry.includes('格挡 0%') && mavenInitial.telemetry.includes('无法格挡') && mavenInitial.telemetry.includes('无法躲避') && mavenInitial.telemetry.includes('无法压制'),
+      `Expected Maven Memory Game restrictions & 0% block, got ${mavenInitial.telemetry}`);
+
+    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="calcs-custom-hit-toggle"]')`, 'Open Custom Hit Values');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-custom-pen-fire"]'))`, 'Custom Fire Pen input visible');
+    await setNumberInput('[data-testid="calcs-custom-pen-fire"]', '15');
+    await settledCalcSnapshot(cdp);
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText.includes('有效抗性 75%（面板 90% − 穿透 15%）')`,
+      'Maven Memory Game + 15% Fire Pen updated waterfall',
+    );
+    const verifyMavenEdited = async (stage) => {
+      const snap = await cdp.evaluate(`({
+        presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+        presetLabel: document.querySelector('[data-testid="calcs-boss-preset-select"] option:checked')?.textContent?.trim() || '',
+        categoryVal: document.querySelector('[data-testid="calcs-hit-category-select"]')?.value,
+        fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+        coldRow: document.querySelector('[data-testid="calcs-mitigation-row-cold"]')?.innerText || '',
+        lightRow: document.querySelector('[data-testid="calcs-mitigation-row-lightning"]')?.innerText || '',
+        telemetry: document.querySelector('[data-testid="calcs-ehp-telemetry"]')?.innerText || '',
+        rawInputs: ${state}?.build?.config?.rawInputs,
+      })`);
+      assert(snap.presetVal === 'desktop:Maven Memory Game' && snap.presetLabel.includes('40,820') && snap.categoryVal === 'Spell',
+        `Expected Desktop Maven Memory Game 40,820 / Spell after ${stage}, got ${JSON.stringify(snap)}`);
+      assert(snap.fireRow.includes('40,820') && snap.fireRow.includes('穿透 15%') && snap.fireRow.includes('有效 75%'),
+        `Expected Fire 40,820 with 15% pen after ${stage}, got ${snap.fireRow}`);
+      assert(snap.coldRow.includes('40,820') && !snap.coldRow.includes('穿透') && snap.lightRow.includes('40,820') && !snap.lightRow.includes('穿透'),
+        `Untouched Cold/Lightning lost 40,820 or gained tier pen after ${stage}: cold=${snap.coldRow} light=${snap.lightRow}`);
+      assert(snap.telemetry.includes('格挡 0%') && snap.telemetry.includes('无法格挡') && snap.telemetry.includes('无法躲避') && snap.telemetry.includes('无法压制'),
+        `Maven restrictions or 0% block lost after ${stage}: ${snap.telemetry}`);
+    };
+    await verifyMavenEdited('Calcs Fire Pen edit');
+    await checkOverflow('poe1 calcs desktop maven fire pen override zh-CN');
+
+    // Generate share code via Import/Export tab and reimport to confirm exported PoB code preserves Desktop skill + single override
+    await cdpClick(cdp, viewport, navButton('导入 / 导出'), 'Open Import/Export tab');
+    const generateBtn = `Array.from(document.querySelectorAll('button')).find(b => b.getClientRects().length && /生成.*分享码|Generate.*Code/i.test(b.textContent || ''))`;
+    if (await cdp.evaluate(`Boolean(${generateBtn})`)) {
+      await cdpClick(cdp, viewport, generateBtn, 'Generate PoB share code');
+    }
+    const exportedCode = await waitForBrowser(
+      cdp,
+      `Array.from(document.querySelectorAll('textarea, input[readonly]')).map(el => el.value?.trim() || '').find(v => v.length > 100 && /^eJ/.test(v)) || null`,
+      'Exported PoB code populated',
+    );
+    await cdp.send('Page.navigate', { url: 'about:blank' });
+    await waitForBrowser(cdp, `location.href === 'about:blank'`, 'Unload before reimporting edited Desktop Maven');
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${exportedCode}` });
+    await waitForBrowser(
+      cdp,
+      `Boolean(${state} && ${state}.build?.game === 'poe1' && !${state}.dataLoading && ${state}.calcReady)`,
+      'Reimported Desktop Maven build ready',
+    );
+    await settledCalcSnapshot(cdp);
+    await cdpClick(cdp, viewport, navButton('计算明细'), 'Open Calcs after reimport');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-boss-preset-select"]'))`, 'Calcs ready after reimport');
+    await verifyMavenEdited('PoB code reimport');
+
+    // 3b. Imported Desktop Uber Shaper Ball -> verify evaluated 13,584 Cold & SpellProjectile -> edit Cold Pen = 15 in ConfigTab -> clear override & switch Enemy Type to None -> verify full Desktop preset cleanup
+    await loadDesktopBuild(
+      '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Shaper Ball"/>',
+      'Desktop Uber Shaper Ball',
+    );
+    const shaperDesktop = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      presetLabel: document.querySelector('[data-testid="calcs-boss-preset-select"] option:checked')?.textContent?.trim() || '',
+      categoryVal: document.querySelector('[data-testid="calcs-hit-category-select"]')?.value,
+      coldRow: document.querySelector('[data-testid="calcs-mitigation-row-cold"]')?.innerText || '',
+    })`);
+    assert(shaperDesktop.presetVal === 'desktop:Shaper Ball' && shaperDesktop.presetLabel.includes('13,584') && !shaperDesktop.presetLabel.includes('14,766'),
+      `Expected evaluated 13,584 Cold on Desktop Uber Shaper Ball label, got ${JSON.stringify(shaperDesktop)}`);
+    assert(shaperDesktop.categoryVal === 'SpellProjectile' && shaperDesktop.coldRow.includes('13,584') && shaperDesktop.coldRow.includes('穿透 40%'),
+      `Expected SpellProjectile & 13,584 Cold / 40% pen in waterfall, got ${JSON.stringify(shaperDesktop)}`);
+
+    await cdpClick(cdp, viewport, navButton('配置'), 'Open Configuration for Desktop Shaper Ball edit');
+    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-enemy-pen-cold"]'))`, 'Config Cold Pen input visible');
+    await setNumberInput('[data-testid="config-enemy-pen-cold"]', '15');
+    await settledCalcSnapshot(cdp);
+    await cdpClick(cdp, viewport, navButton('计算明细'), 'Return to Calcs after Config Cold Pen edit');
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="calcs-mitigation-row-cold"]')?.innerText.includes('穿透 15%')`,
+      'Config Cold Pen = 15 reflected in Calcs',
+    );
+    const shaperConfigEdited = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      categoryVal: document.querySelector('[data-testid="calcs-hit-category-select"]')?.value,
+      coldRow: document.querySelector('[data-testid="calcs-mitigation-row-cold"]')?.innerText || '',
+    })`);
+    assert(shaperConfigEdited.presetVal === 'desktop:Shaper Ball' && shaperConfigEdited.categoryVal === 'SpellProjectile' && shaperConfigEdited.coldRow.includes('13,584'),
+      `Config Cold Pen edit discarded Desktop Shaper Ball 13,584 hit: ${JSON.stringify(shaperConfigEdited)}`);
+
+    await cdpClick(cdp, viewport, navButton('配置'), 'Open Configuration to clear Cold Pen & change Enemy Type to None');
+    await setNumberInput('[data-testid="config-enemy-pen-cold"]', '');
+    await setSelect('[data-testid="config-enemy-type"]', 'None');
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="config-enemy-type"]')?.value === 'None'`, 'Enemy Type set to None');
+    await settledCalcSnapshot(cdp);
+    await cdpClick(cdp, viewport, navButton('计算明细'), 'Return to Calcs after Enemy Type None on Desktop Shaper Ball');
+    const shaperDesktopCleared = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      categoryVal: document.querySelector('[data-testid="calcs-hit-category-select"]')?.value,
+      coldRow: document.querySelector('[data-testid="calcs-mitigation-row-cold"]')?.innerText || '',
+      hasPenEq: Boolean(document.querySelector('[data-testid="calcs-penetration-equation"]')),
+    })`);
+    assert(shaperDesktopCleared.presetVal === 'default' && shaperDesktopCleared.categoryVal === 'Average' && !shaperDesktopCleared.coldRow.includes('穿透') && !shaperDesktopCleared.hasPenEq,
+      `Enemy Type None failed to clear imported Desktop Shaper Ball: ${JSON.stringify(shaperDesktopCleared)}`);
+
+    // 3c. Imported Desktop DoT preset (`Shaper Beam`) -> identifiable localized option, `DamageOverTime` category & DoT notice
+    await loadDesktopBuild(
+      '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Shaper Beam"/>',
+      'Desktop Shaper Beam DoT',
+    );
+    const beamSnap = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      presetLabel: document.querySelector('[data-testid="calcs-boss-preset-select"] option:checked')?.textContent?.trim() || '',
+      categoryVal: document.querySelector('[data-testid="calcs-hit-category-select"]')?.value,
+      hasDotNotice: Boolean(document.querySelector('[data-testid="calcs-dot-preset-notice"]')),
+    })`);
+    assert(beamSnap.presetVal === 'desktop:Shaper Beam' && beamSnap.presetLabel.includes('塑界者光束') && beamSnap.presetLabel.includes('持续伤害') && beamSnap.categoryVal === 'DamageOverTime' && beamSnap.hasDotNotice,
+      `Expected localized DoT state for Shaper Beam, got ${JSON.stringify(beamSnap)}`);
+    await checkOverflow('poe1 calcs desktop shaper beam dot zh-CN');
+
+    return { preset: presetCheck.preset, shaperSrc: shaperPen.src, beam: beamSnap.presetVal };
   });
 }
 

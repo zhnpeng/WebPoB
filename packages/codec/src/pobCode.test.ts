@@ -256,6 +256,38 @@ describe('Incoming hit simulation config', () => {
     });
   });
 
+  it('aligns PoE 1 Desktop enemyLevel defaults, 0-input fallback, and 85 cap across import and export', () => {
+    const importLv100 = (inputs: string) => xmlToBuild(`
+      <PathOfBuilding>
+        <Build level="100" targetVersion="3_0" className="Marauder" ascendClassName="Juggernaut" mainSocketGroup="1"/>
+        <Tree activeSpec="1"><Spec treeVersion="3_30" classId="1" ascendClassId="1" nodes="47175"/></Tree>
+        <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>
+        <Items activeItemSet="1"><ItemSet id="1"/></Items>
+        <Config activeConfigSet="1"><ConfigSet id="1">${inputs}</ConfigSet></Config>
+      </PathOfBuilding>`);
+
+    for (const tier of ['Boss', 'None'] as const) {
+      const build = importLv100(`<Input name="enemyIsBoss" string="${tier}"/><Input name="presetBossSkills" string="Shaper Ball"/>`);
+      expect(build.config.enemyLevel).toBe(85);
+      const exported = buildToPobXml(build);
+      expect(exported).toContain('<Input name="enemyLevel" number="85" />');
+      expect(xmlToBuild(exported).config.enemyLevel).toBe(85);
+    }
+
+    const pinnacle = importLv100(`<Input name="enemyIsBoss" string="Pinnacle"/><Input name="presetBossSkills" string="Shaper Ball"/>`);
+    expect(pinnacle.config.enemyLevel).toBe(84);
+    expect(buildToPobXml(pinnacle)).toContain('<Input name="enemyLevel" number="84" />');
+
+    const overMax = importLv100(`<Input name="enemyIsBoss" string="Uber"/><Input name="enemyLevel" number="100"/><Input name="presetBossSkills" string="Shaper Ball"/>`);
+    expect(overMax.config.enemyLevel).toBe(85);
+    expect(buildToPobXml(overMax)).toContain('<Input name="enemyLevel" number="85" />');
+
+    const zeroInput = importLv100(`<Input name="enemyIsBoss" string="Uber"/><Input name="enemyLevel" number="0"/><Input name="presetBossSkills" string="Shaper Ball"/>`);
+    expect(zeroInput.config.enemyLevel).toBe(85);
+    expect(zeroInput.config.rawInputs).not.toHaveProperty('enemyLevel');
+    expect(buildToPobXml(zeroInput)).toContain('<Input name="enemyLevel" number="85" />');
+  });
+
   it('omits the Desktop None sentinel on export', () => {
     expect(buildToPobXml(importHit('<Input name="presetBossSkills" string="None"/>'))).not.toContain('presetBossSkills');
   });
@@ -616,8 +648,8 @@ describe('pobCode enemy defense config round-trip & upstream defaults', () => {
     expect(decoded.config.enemyColdResist).toBe(0);
     expect(decoded.config.enemyLightningResist).toBe(0);
     expect(decoded.config.enemyChaosResist).toBe(0);
-    expect(decoded.config.enemyArmour).toBe(41326);
-    expect(decoded.config.enemyEvasion).toBe(8120);
+    expect(decoded.config.enemyArmour).toBe(44591);
+    expect(decoded.config.enemyEvasion).toBe(8388);
   });
 
   it('exports PoE 1 desktop-compatible Pantheon major god (TheBrineKing), ascendClassId, shock config keys, and Timeless Jewel Radius: Large', () => {

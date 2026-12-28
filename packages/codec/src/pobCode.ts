@@ -1255,10 +1255,16 @@ export function buildToPobXml(build: Build): string {
   const isUber = Boolean(cfg.rawInputs?.__enemyIsUber) || cfg.rawInputs?.enemyIsBoss === 'Uber';
   const boss = cfg.enemyIsBoss === 'Guardian' && (poe2 || cfg.rawInputs?.enemyIsBoss === 'Boss') ? 'Boss'
     : cfg.enemyIsBoss === 'Pinnacle' && isUber ? 'Uber' : cfg.enemyIsBoss;
+  const defaultEnemyLevel = resolveDefaultEnemyLevel(build.game, cfg.enemyIsBoss, build.level, { isUber });
+  const effectiveExportEnemyLevel = !poe2
+    ? (typeof cfg.enemyLevel === 'number' && Number.isFinite(cfg.enemyLevel) && cfg.enemyLevel > 0
+      ? Math.min(85, Math.round(cfg.enemyLevel))
+      : defaultEnemyLevel)
+    : cfg.enemyLevel;
   const defaultEnemyDefences = resolveDefaultEnemyDefences(
     build.game,
     cfg.enemyIsBoss,
-    cfg.enemyLevel,
+    effectiveExportEnemyLevel,
     { isUber },
   );
   lines.push(`  <Config activeConfigSet="1">`);
@@ -1344,7 +1350,7 @@ export function buildToPobXml(build: Build): string {
     '__enemyIsUber',
   ]);
 
-  setNum('enemyLevel', cfg.enemyLevel);
+  setNum('enemyLevel', effectiveExportEnemyLevel);
   setStr('enemyIsBoss', boss);
   for (const field of [
     'enemyFireResist',
@@ -3202,8 +3208,13 @@ export function xmlToBuild(xml: string): Build {
       config.guardAmount = Number(attrs.number);
     }
     if (key === 'enemyLevel' && attrs.number !== undefined) {
-      config.enemyLevel = Number(attrs.number);
-      explicitEnemyLevel = true;
+      const parsedEnemyLevel = Number(attrs.number);
+      if (Number.isFinite(parsedEnemyLevel) && parsedEnemyLevel > 0) {
+        config.enemyLevel = game === 'poe1' ? Math.min(85, Math.round(parsedEnemyLevel)) : parsedEnemyLevel;
+        explicitEnemyLevel = true;
+      } else {
+        delete rawInputs.enemyLevel;
+      }
     }
     if (key === 'enemyFireResist' && attrs.number !== undefined) {
       config.enemyFireResist = Number(attrs.number);

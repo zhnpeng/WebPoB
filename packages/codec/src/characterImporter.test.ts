@@ -527,7 +527,7 @@ describe('GGG catalyst quality properties', () => {
       }),
     });
     expect(endgame.config.enemyIsBoss).toBe('Guardian');
-    expect(endgame.config.enemyLevel).toBe(game === 'poe2' ? 85 : 84);
+    expect(endgame.config.enemyLevel).toBe(85);
     expect(endgame.config.enemyFireResist).toBe(game === 'poe2' ? 30 : 40);
   });
 

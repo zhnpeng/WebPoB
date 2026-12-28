@@ -1130,12 +1130,29 @@ export const UPSTREAM_POB1_BOSS_SKILLS: Readonly<Record<string, UpstreamPoe1Boss
   },
 };
 
+export const UPSTREAM_POB1_BOSS_SKILL_NAMES: Readonly<Record<string, LocalizedText>> = {
+  'Atziri Flameblast': { en: 'Atziri Flameblast', zh: '阿兹里烈焰爆破', zhTw: '阿茲里烈焰爆破' },
+  'Shaper Ball': { en: 'Shaper Ball', zh: '塑界者冰球', zhTw: '塑界者冰球' },
+  'Shaper Slam': { en: 'Shaper Slam', zh: '塑界者猛击', zhTw: '塑界者猛擊' },
+  'Shaper Beam': { en: 'Shaper Beam', zh: '塑界者光束', zhTw: '塑界者光束' },
+  'Sirus Meteor': { en: 'Sirus Meteor', zh: '希鲁斯陨石', zhTw: '希魯斯隕石' },
+  'Cortex Ground Degen': { en: 'Cortex Ground Degen', zh: '虚空忆境地面持续伤害', zhTw: '虛空憶境地面持續傷害' },
+  'Exarch Ball': { en: 'Searing Exarch Ball', zh: '炽灼圣王火球', zhTw: '熾灼聖王火球' },
+  'Eater Beam': { en: 'Eater of Worlds Beam', zh: '灭界者射线', zhTw: '滅界者射線' },
+  'Maven Fireball': { en: 'Maven Stand Still Fireball', zh: '释界炽焰火球', zhTw: '釋界熾焰火球' },
+  'Maven Memory Game': { en: 'Maven Memory Game', zh: '释界记忆游戏', zhTw: '釋界記憶遊戲' },
+};
+
 export interface EvaluatedUpstreamPoe1BossSkill {
   upstreamName: string;
+  displayName: LocalizedText;
   presetId?: string;
   isUber: boolean;
+  effectiveLevel: number;
   damageType: EnemyDamageCategory | 'DamageOverTime';
   placeholderDamage: Record<DefenceDamageType, number>;
+  /** Post-skill-conversion & post-Alluring-Abyss hit damage per type (matches uncrit `incomingRaw` before custom overrides). */
+  convertedDamage: Record<DefenceDamageType, number>;
   placeholderPenetration: {
     PhysicalOverwhelm: number;
     Fire: number;
@@ -1155,12 +1172,26 @@ export interface EvaluatedUpstreamPoe1BossSkill {
   skillPhysConversions: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', number>>;
 }
 
+export function resolveEffectivePoe1DesktopEnemyLevel(
+  enemyLevel: number | undefined,
+  enemyIsBoss?: string,
+  characterLevel = 84,
+): number {
+  if (typeof enemyLevel === 'number' && Number.isFinite(enemyLevel) && enemyLevel > 0) {
+    return Math.max(1, Math.min(85, Math.round(enemyLevel)));
+  }
+  if (enemyIsBoss === 'Uber') return 85;
+  if (enemyIsBoss === 'Pinnacle') return 84;
+  return Math.max(1, Math.min(85, Math.round(characterLevel || 84)));
+}
+
 export function evaluateUpstreamPoe1BossSkill(
   upstreamName: string | undefined,
   opts: {
     enemyLevel: number;
     enemyIsBoss?: string;
     rollRange?: number;
+    characterLevel?: number;
   },
 ): EvaluatedUpstreamPoe1BossSkill | undefined {
   if (!upstreamName) return undefined;
@@ -1172,7 +1203,7 @@ export function evaluateUpstreamPoe1BossSkill(
     opts.enemyIsBoss === 'Uber' ||
     (def.earlierUber === true && opts.enemyIsBoss === 'Pinnacle');
   const rollRange = Math.max(0, Math.min(100, Number.isFinite(opts.rollRange) ? Number(opts.rollRange) : 70));
-  const level = Math.max(1, Math.min(100, Math.round(opts.enemyLevel)));
+  const level = resolveEffectivePoe1DesktopEnemyLevel(opts.enemyLevel, opts.enemyIsBoss, opts.characterLevel);
   const baseMonster = UPSTREAM_POB1_MONSTER_DAMAGE_TABLE[level - 1]!;
   const isDot = def.damageType === 'DamageOverTime';
   const uberMult = isUber && def.uberDamageMultiplier ? def.uberDamageMultiplier : 1;
@@ -1190,18 +1221,39 @@ export function evaluateUpstreamPoe1BossSkill(
     return def.damagePenetrations?.[dt] ?? 0;
   };
   const tierStats = isUber ? def.additionalStats?.uber : def.additionalStats?.base;
+  const placeholderDamage: Record<DefenceDamageType, number> = {
+    Physical: calcType('Physical'),
+    Fire: calcType('Fire'),
+    Cold: calcType('Cold'),
+    Lightning: calcType('Lightning'),
+    Chaos: calcType('Chaos'),
+  };
+  const enemyDamageIncPct = trimmed === 'Atziri Flameblast' && isUber ? 60 : 0;
+  const dmgMult = 1 + enemyDamageIncPct / 100;
+  const skillPhysConversions = { ...(tierStats?.skillPhysConversions ?? {}) };
+  const totalConvPct = Object.values(skillPhysConversions).reduce((sum, pct) => sum + (pct ?? 0), 0);
+  const convScale = 1 / Math.max(100, totalConvPct);
+  const physMult = poe1MonsterPhysConversionMult(level);
+  const convertedDamage: Record<DefenceDamageType, number> = {
+    Physical: Math.round(placeholderDamage.Physical * (1 - Math.min(100, totalConvPct) / 100) * dmgMult),
+    Fire: Math.round((placeholderDamage.Fire + placeholderDamage.Physical * (skillPhysConversions.Fire ?? 0) * convScale * physMult) * dmgMult),
+    Cold: Math.round((placeholderDamage.Cold + placeholderDamage.Physical * (skillPhysConversions.Cold ?? 0) * convScale * physMult) * dmgMult),
+    Lightning: Math.round((placeholderDamage.Lightning + placeholderDamage.Physical * (skillPhysConversions.Lightning ?? 0) * convScale * physMult) * dmgMult),
+    Chaos: Math.round((placeholderDamage.Chaos + placeholderDamage.Physical * (skillPhysConversions.Chaos ?? 0) * convScale) * dmgMult),
+  };
+  const mappedPreset = resolveBossSkillPresetFromUpstreamName(trimmed, opts.enemyIsBoss);
+  const displayName = mappedPreset?.name ?? UPSTREAM_POB1_BOSS_SKILL_NAMES[trimmed] ?? {
+    en: trimmed, zh: trimmed, zhTw: trimmed,
+  };
   return {
     upstreamName: trimmed,
-    presetId: resolveBossSkillPresetFromUpstreamName(trimmed, opts.enemyIsBoss)?.id,
+    displayName,
+    presetId: mappedPreset?.id,
     isUber,
+    effectiveLevel: level,
     damageType: def.damageType,
-    placeholderDamage: {
-      Physical: calcType('Physical'),
-      Fire: calcType('Fire'),
-      Cold: calcType('Cold'),
-      Lightning: calcType('Lightning'),
-      Chaos: calcType('Chaos'),
-    },
+    placeholderDamage,
+    convertedDamage,
     placeholderPenetration: {
       PhysicalOverwhelm: 0,
       Fire: penFor('Fire'),
@@ -1211,14 +1263,85 @@ export function evaluateUpstreamPoe1BossSkill(
     },
     critChance: def.critChance,
     speedMs: (isUber && def.uberSpeed) || def.speed,
-    enemyDamageIncPct: trimmed === 'Atziri Flameblast' && isUber ? 60 : 0,
+    enemyDamageIncPct,
     flags: {
       cannotBeBlocked: Boolean(tierStats?.cannotBeBlocked),
       cannotBeDodged: Boolean(tierStats?.cannotBeDodged),
       cannotBeEvaded: Boolean(tierStats?.cannotBeEvaded),
       cannotBeSuppressed: Boolean(tierStats?.cannotBeSuppressed),
     },
-    skillPhysConversions: { ...(tierStats?.skillPhysConversions ?? {}) },
+    skillPhysConversions,
+  };
+}
+
+export function resolveActiveDesktopPoe1BossSkill(
+  game: GameId,
+  config: Pick<BuildConfig, 'enemyLevel' | 'enemyIsBoss' | 'rawInputs'>,
+  characterLevel = 84,
+): EvaluatedUpstreamPoe1BossSkill | undefined {
+  if (game !== 'poe1') return undefined;
+  const raw = config.rawInputs ?? {};
+  if (findBossSkillPreset('poe1', String(raw.bossSkillPreset ?? '')) || raw.bossSkillPreset === 'custom') {
+    return undefined;
+  }
+  const desktopName = typeof raw.presetBossSkills === 'string' ? raw.presetBossSkills.trim() : '';
+  if (!desktopName || desktopName === 'None' || !Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, desktopName)) {
+    return undefined;
+  }
+  const effectiveBoss =
+    ((raw.enemyIsBoss === 'Uber' || raw.__enemyIsUber === true) && config.enemyIsBoss === 'Pinnacle')
+      ? 'Uber'
+      : typeof raw.enemyIsBoss === 'string' && raw.enemyIsBoss.trim() !== ''
+        ? raw.enemyIsBoss.trim()
+        : config.enemyIsBoss;
+  const rawRoll = raw.enemyDamageRollRange;
+  const parsedRoll =
+    typeof rawRoll === 'number'
+      ? rawRoll
+      : typeof rawRoll === 'string' && rawRoll.trim() !== ''
+        ? Number(rawRoll)
+        : NaN;
+  return evaluateUpstreamPoe1BossSkill(desktopName, {
+    enemyLevel: config.enemyLevel,
+    enemyIsBoss: effectiveBoss,
+    rollRange: Number.isFinite(parsedRoll) ? parsedRoll : 70,
+    characterLevel,
+  });
+}
+
+export function resolveDesktopBossSkillDisplayDamage(
+  skill: EvaluatedUpstreamPoe1BossSkill,
+  rawInputs: Record<string, string | number | boolean> | undefined,
+  rollMode: EnemyDamageRollMode = 'Average',
+): Record<DefenceDamageType, number> {
+  if (skill.damageType === 'DamageOverTime') {
+    return { Physical: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
+  }
+  const rollScale = rollMode === 'Min' ? 0.85 : rollMode === 'Max' ? 1.15 : 1;
+  const resolveRaw = (type: DefenceDamageType) => {
+    const val = rawInputs?.[`enemy${type}Damage`];
+    const hasOverride = val !== undefined && val !== '' && Number.isFinite(Number(val));
+    const base = hasOverride ? Number(val) : skill.placeholderDamage[type];
+    return Math.min(1e12, Math.max(0, base)) * rollScale;
+  };
+  const incoming = {
+    Physical: resolveRaw('Physical'),
+    Fire: resolveRaw('Fire'),
+    Cold: resolveRaw('Cold'),
+    Lightning: resolveRaw('Lightning'),
+    Chaos: resolveRaw('Chaos'),
+  };
+  const dmgMult = 1 + skill.enemyDamageIncPct / 100;
+  const conv = skill.skillPhysConversions;
+  const totalConvPct = Object.values(conv).reduce((sum, pct) => sum + (pct ?? 0), 0);
+  const convScale = 1 / Math.max(100, totalConvPct);
+  const physMult = poe1MonsterPhysConversionMult(skill.effectiveLevel);
+  return {
+    Physical: Math.round(incoming.Physical * (1 - Math.min(100, totalConvPct) / 100) * dmgMult),
+    Fire: Math.round((incoming.Fire + incoming.Physical * (conv.Fire ?? 0) * convScale * physMult) * dmgMult),
+    Cold: Math.round((incoming.Cold + incoming.Physical * (conv.Cold ?? 0) * convScale * physMult) * dmgMult),
+    Lightning: Math.round((incoming.Lightning + incoming.Physical * (conv.Lightning ?? 0) * convScale * physMult) * dmgMult),
+    Chaos: Math.round((incoming.Chaos + incoming.Physical * (conv.Chaos ?? 0) * convScale) * dmgMult),
   };
 }
 
@@ -1239,12 +1362,22 @@ export function clearEnemyHitPresetOnEnemyTypeChange(
     delete nextRaw[key];
   }
   const activePreset = findBossSkillPreset(game, String(rawInputs.bossSkillPreset ?? ''));
+  const hasDesktopPreset =
+    game === 'poe1' &&
+    typeof rawInputs.presetBossSkills === 'string' &&
+    rawInputs.presetBossSkills.trim() !== '' &&
+    rawInputs.presetBossSkills.trim() !== 'None';
   if (activePreset) {
     for (const key of ENEMY_HIT_RAW_INPUT_KEYS) {
       delete nextRaw[key];
     }
     delete nextRaw.presetBossSkills;
     delete nextRaw.enemyDamageRollRange;
+  } else if (hasDesktopPreset) {
+    delete nextRaw.presetBossSkills;
+    delete nextRaw.enemyDamageRollRange;
+    delete nextRaw.bossSkillPreset;
+    delete nextRaw.enemyDamageType;
   }
   return nextRaw;
 }

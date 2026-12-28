@@ -5,11 +5,13 @@ import {
   ENEMY_HIT_RAW_INPUT_KEYS,
   formatCompactHitBound,
   isSolverCeilingReached,
+  resolveActiveDesktopPoe1BossSkill,
+  resolveDesktopBossSkillDisplayDamage,
   SURVIVE_LAB_RAW_INPUT_KEYS,
   getBossPresetGroupsForGame,
-  resolveBossSkillPresetFromUpstreamName,
   resolvePresetDamageForRollMode,
   stripPoe2ClientKeyMarkup,
+  UPSTREAM_POB1_BOSS_SKILLS,
   type BossSkillPreset,
   type EnemyCritMode,
   type EnemyDamageRollMode,
@@ -443,14 +445,26 @@ function SurviveControls({ locale, summary, raw, updateConfig }: SummaryProps & 
 
 export function editCustomHitInputs(raw: RawInputs, key: string, value: string, rolledDamage?: BossSkillPreset['damage']) {
   const rawInputs = { ...raw };
-  if (rolledDamage) {
+  const hasNativeOrCustomTag =
+    Boolean(findBossSkillPreset('poe1', String(rawInputs.bossSkillPreset ?? ''))) ||
+    Boolean(findBossSkillPreset('poe2', String(rawInputs.bossSkillPreset ?? ''))) ||
+    rawInputs.bossSkillPreset === 'custom';
+  const hasDesktopPreset =
+    !hasNativeOrCustomTag &&
+    typeof rawInputs.presetBossSkills === 'string' &&
+    rawInputs.presetBossSkills.trim() !== '' &&
+    rawInputs.presetBossSkills.trim() !== 'None' &&
+    Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, rawInputs.presetBossSkills.trim());
+  if (rolledDamage && !hasDesktopPreset) {
     // Custom rolls scale the input itself, so a materialized preset roll must use 1×.
     for (const type of types) rawInputs[`enemy${type}Damage`] = rolledDamage[type];
     delete rawInputs.enemyHitRollMode;
   }
   delete rawInputs.bossSkillPreset;
-  delete rawInputs.presetBossSkills;
-  delete rawInputs.enemyDamageRollRange;
+  if (!hasDesktopPreset || key === 'enemyDamageType') {
+    delete rawInputs.presetBossSkills;
+    delete rawInputs.enemyDamageRollRange;
+  }
   if (!value) delete rawInputs[key];
   else if (key === 'enemyDamageType') rawInputs[key] = value;
   else {
@@ -466,18 +480,18 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
     key !== 'bossSkillPreset' && key !== 'enemyDamageType' && raw[key] != null && raw[key] !== '');
   const imported = build.game === 'poe1' && typeof raw.presetBossSkills === 'string' && raw.presetBossSkills !== 'None'
     ? raw.presetBossSkills : undefined;
-  const preset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''))
-    ?? (!raw.bossSkillPreset && !hasNumbers
-      ? resolveBossSkillPresetFromUpstreamName(imported, String(raw.enemyIsBoss ?? build.config.enemyIsBoss))
-      : undefined);
-  const custom = !preset && (hasNumbers || (!pending && !!defence.mitigationBreakdown?.isCustomHit));
-  const [expanded, setExpanded] = useState(custom);
+  const nativePreset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
+  const desktopSkill = resolveActiveDesktopPoe1BossSkill(build.game, build.config, build.level);
+  const cardPreset = nativePreset ?? (desktopSkill?.presetId ? findBossSkillPreset(build.game, desktopSkill.presetId) : undefined);
+  const custom = !nativePreset && !desktopSkill && (hasNumbers || (!pending && !!defence.mitigationBreakdown?.isCustomHit));
+  const [expanded, setExpanded] = useState(custom || (Boolean(desktopSkill) && hasNumbers));
   const summary = defence.mitigationBreakdown;
   const roll = raw.enemyHitRollMode ?? summary?.rollMode;
   const mode = roll === 'Min' || roll === 'Max' ? roll : 'Average';
-  const rolledDamage = preset && mode !== 'Average' ? resolvePresetDamageForRollMode(preset, mode) : undefined;
+  const rolledDamage = nativePreset && mode !== 'Average' ? resolvePresetDamageForRollMode(nativePreset, mode) : undefined;
+  const desktopDamage = desktopSkill ? resolveDesktopBossSkillDisplayDamage(desktopSkill, raw, mode) : undefined;
   const [browse, setBrowse] = useState<boolean>();
-  const showCards = browse ?? (!!summary && !!preset);
+  const showCards = browse ?? (!!summary && !!cardPreset);
   const categories: Record<EnemyDamageCategory, string> = {
     Average: uiText(locale, '平均', 'Average', '平均'),
     Melee: uiText(locale, '近战', 'Melee', '近戰'),
@@ -485,8 +499,11 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
     Spell: uiText(locale, '法术', 'Spell', '法術'),
     SpellProjectile: uiText(locale, '法术投射物', 'Spell Projectile', '法術投射物'),
   };
+  const activeCategory = desktopSkill?.damageType ?? String(raw.enemyDamageType ?? 'Average');
+  const isDotSimulation = activeCategory === 'DamageOverTime';
 
   function choosePreset(id: string, count?: number) {
+    if (id.startsWith('desktop:')) return;
     const next = findBossSkillPreset(build.game, id);
     const patch = buildEnemyHitConfigPatchFromPreset(raw, next ?? null, build.config);
     if (count != null && patch.rawInputs) patch.rawInputs.enemyHitCount = count;
@@ -496,7 +513,7 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
   }
 
   function edit(key: string, value: string) {
-    if (key === 'enemyDamageType' && preset && types.some(type => type !== 'Physical' && Number(raw[`enemy${type}Pen`]) > 0)) {
+    if (key === 'enemyDamageType' && (nativePreset || desktopSkill) && types.some(type => type !== 'Physical' && Number(raw[`enemy${type}Pen`]) > 0)) {
       setExpanded(true);
     }
     updateConfig({ rawInputs: editCustomHitInputs(raw, key, value, rolledDamage) });
@@ -532,10 +549,26 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
           className={`${control} flex-[1_1_14rem] truncate`}
           data-testid="calcs-boss-preset-select"
           aria-label={uiText(locale, '首领技能预设', 'Boss Skill Preset', '首領技能預設')}
-          value={preset?.id ?? (custom ? 'custom' : 'default')}
+          value={desktopSkill ? `desktop:${desktopSkill.upstreamName}` : (nativePreset?.id ?? (custom ? 'custom' : 'default'))}
           onChange={event => choosePreset(event.currentTarget.value)}
         >
           <option value="default">{uiText(locale, '默认敌人', 'Default Enemy', '預設敵人')}</option>
+          {desktopSkill && desktopDamage && (() => {
+            const activeTypes = types.filter(type => desktopDamage[type] > 0);
+            const detail = desktopSkill.damageType === 'DamageOverTime'
+              ? uiText(locale, '持续伤害', 'Damage Over Time', '持續傷害')
+              : activeTypes.length > 0
+                ? activeTypes.map(type => `${typeName(locale, type)} ${amount(desktopDamage[type])}`).join(' + ')
+                : uiText(locale, '0 伤害', '0 Damage', '0 傷害');
+            const overrideSuffix = hasNumbers
+              ? uiText(locale, '（自定义覆盖）', ' (Custom Override)', '（自訂覆寫）')
+              : '';
+            return (
+              <option value={`desktop:${desktopSkill.upstreamName}`}>
+                {presetLabel(desktopSkill.displayName, locale)}{overrideSuffix} · {detail}
+              </option>
+            );
+          })()}
           {getBossSkillPresetsForGame(build.game).map(skill => {
             const damage = resolvePresetDamageForRollMode(skill, mode);
             return <option key={skill.id} value={skill.id}>
@@ -546,12 +579,16 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
           {custom && <option value="custom">{uiText(locale, '自定义来伤', 'Custom Hit', '自訂來傷')}</option>}
         </select>
         <select
-          className={control} data-testid="calcs-hit-category-select"
+          className={`${control} disabled:opacity-70`} data-testid="calcs-hit-category-select"
           aria-label={uiText(locale, '击中类别', 'Hit Category', '擊中類別')}
-          value={String(raw.enemyDamageType ?? 'Average')}
+          value={activeCategory}
+          disabled={Boolean(desktopSkill)}
           onChange={event => edit('enemyDamageType', event.currentTarget.value)}
         >
           {Object.entries(categories).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {isDotSimulation && (
+            <option value="DamageOverTime">{uiText(locale, '持续伤害', 'Damage Over Time', '持續傷害')}</option>
+          )}
         </select>
         <button type="button" data-testid="calcs-custom-hit-toggle" aria-expanded={expanded}
           className={`${toggle} inline-flex items-center gap-1`} onClick={() => setExpanded(!expanded)}>
@@ -561,13 +598,23 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
         <button type="button" className={toggle} aria-expanded={showCards} onClick={() => setBrowse(!showCards)}>
           {uiText(locale, '浏览首领技能卡', 'Browse Boss Cards', '瀏覽首領技能卡')}
         </button>
-        {(custom || preset || imported || raw.enemyDamageType != null || SURVIVE_LAB_RAW_INPUT_KEYS.some(key => raw[key] != null)) && (
+        {(custom || nativePreset || desktopSkill || imported || raw.enemyDamageType != null || SURVIVE_LAB_RAW_INPUT_KEYS.some(key => raw[key] != null)) && (
           <button type="button" className={`${control} hover:border-[var(--f-over)]`} data-testid="calcs-hit-reset-btn" onClick={() => choosePreset('default')}>
             {uiText(locale, '重置', 'Reset', '重設')}
           </button>
         )}
       </div>
-      {showCards && <BossCards key={preset?.id ?? build.game} game={build.game} locale={locale} preset={preset} choose={choosePreset} />}
+      {isDotSimulation && (
+        <p data-testid="calcs-dot-preset-notice" className="rounded border border-amber-400/20 bg-amber-400/5 px-2.5 py-1.5 text-amber-200">
+          {uiText(
+            locale,
+            '当前为持续伤害首领预设，单次击中来伤与击中有效生命池均按 0 计算；请在下方各伤害类型的「持续伤害有效生命池」查看抗性与额外减伤效果。',
+            'Active Boss preset deals Damage Over Time: incoming hit damage and hit Effective Hit Pool are 0. Inspect Effective DoT Pool per damage type below.',
+            '目前為持續傷害頭目預設，單次擊中來傷與擊中有效生命池均按 0 計算；請於下方各傷害類型的「持續傷害有效生命池」查看抗性與額外減傷效果。',
+          )}
+        </p>
+      )}
+      {showCards && <BossCards key={cardPreset?.id ?? build.game} game={build.game} locale={locale} preset={cardPreset} choose={choosePreset} />}
       {summary && <SurviveControls locale={locale} summary={summary} raw={raw} updateConfig={updateConfig} />}
       {expanded && (
         <div className="space-y-2 rounded border border-[var(--line)] bg-[var(--field)] p-2">

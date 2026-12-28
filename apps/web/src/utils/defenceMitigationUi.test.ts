@@ -83,9 +83,70 @@ describe('custom hit edits', () => {
       .toEqual({ enemyHitRollMode: 'Max', enemyColdDamage: 1000 });
   });
 
-  it('drops the imported Desktop skill and roll range on a manual hit edit', () => {
-    const raw = { presetBossSkills: 'Shaper Ball', enemyDamageRollRange: 1, enemyColdDamage: 123 };
-    expect(editCustomHitInputs(raw, 'enemyColdPen', '15')).toEqual({ enemyColdDamage: 123, enemyColdPen: 15 });
+  it('preserves imported Desktop skill and roll range on individual numeric edits while clearing on category replacement', () => {
+    const raw = { presetBossSkills: 'Maven Memory Game', enemyDamageRollRange: 70, enemyIsBoss: 'Uber', __enemyIsUber: true };
+    const editedPen = editCustomHitInputs(raw, 'enemyFirePen', '15');
+    expect(editedPen).toEqual({ ...raw, enemyFirePen: 15 });
+
+    const build = createEmptyBuild('poe1');
+    build.level = 100;
+    build.config = {
+      ...build.config,
+      enemyLevel: 85,
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: editedPen,
+    };
+    const summary = calculateBuild(build).defence.mitigationBreakdown!;
+    expect(summary.category).toBe('Spell');
+    expect(summary.avoidanceSummary).toMatchObject({
+      cannotBeBlocked: true, cannotBeDodged: true, cannotBeSuppressed: true, blockPct: 0,
+    });
+    expect(summary.byType.map(r => r.enemyPenPct)).toEqual([0, 15, 0, 0, 0]);
+    expect(summary.byType.slice(1, 4).every(r => r.incomingRaw >= 40820)).toBe(true);
+
+    // Explicit category change replaces the Desktop simulation cleanly.
+    expect(editCustomHitInputs(editedPen, 'enemyDamageType', 'Melee')).toEqual({
+      enemyIsBoss: 'Uber', __enemyIsUber: true, enemyFirePen: 15, enemyDamageType: 'Melee',
+    });
+  });
+
+  it.each(locales)('displays evaluated Desktop boss damage, locked category and DoT preset state in %s', locale => {
+    const shaperBuild = createEmptyBuild('poe1');
+    shaperBuild.level = 100;
+    shaperBuild.config = {
+      ...shaperBuild.config,
+      enemyLevel: 85,
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: { presetBossSkills: 'Shaper Ball', enemyIsBoss: 'Uber', __enemyIsUber: true },
+    };
+    const shaperCalc = calculateBuild(shaperBuild);
+    const shaperHtml = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
+      build: shaperBuild, locale, defence: shaperCalc.defence, updateConfig: () => {},
+    }));
+    checkLocale(shaperHtml, locale);
+    expect(shaperHtml).toContain('value="desktop:Shaper Ball" selected');
+    expect(shaperHtml).toContain('13,584');
+    expect(shaperHtml).not.toContain('value="uber_shaper_ball" selected');
+    expect(shaperHtml).toContain('value="SpellProjectile" selected');
+
+    for (const dotSkill of ['Shaper Beam', 'Cortex Ground Degen'] as const) {
+      const dotBuild = createEmptyBuild('poe1');
+      dotBuild.level = 100;
+      dotBuild.config = {
+        ...dotBuild.config,
+        enemyLevel: 85,
+        enemyIsBoss: 'Pinnacle',
+        rawInputs: { presetBossSkills: dotSkill, enemyIsBoss: 'Uber', __enemyIsUber: true },
+      };
+      const dotCalc = calculateBuild(dotBuild);
+      const dotHtml = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
+        build: dotBuild, locale, defence: dotCalc.defence, updateConfig: () => {},
+      }));
+      checkLocale(dotHtml, locale);
+      expect(dotHtml).toContain(`value="desktop:${dotSkill}" selected`);
+      expect(dotHtml).toContain('value="DamageOverTime" selected');
+      expect(dotHtml).toContain('data-testid="calcs-dot-preset-notice"');
+    }
   });
 });
 

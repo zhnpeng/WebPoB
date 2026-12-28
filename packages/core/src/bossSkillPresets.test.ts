@@ -9,7 +9,10 @@ import {
   getBossSkillPresetsForGame,
   poe1MonsterPhysConversionMult,
   reconcileBossPresetRawInputs,
+  resolveActiveDesktopPoe1BossSkill,
   resolveBossSkillPresetFromUpstreamName,
+  resolveDesktopBossSkillDisplayDamage,
+  resolveEffectivePoe1DesktopEnemyLevel,
   resolvePresetDamageForRollMode,
   SURVIVE_LAB_RAW_INPUT_KEYS,
 } from './bossSkillPresets.js';
@@ -167,5 +170,52 @@ describe('bossSkillPresets & Survive Lab contract', () => {
     })).toEqual({
       bossSkillPreset: 'custom', enemyFireDamage: 12000, enemyFirePen: 15,
     });
+    expect(clearEnemyHitPresetOnEnemyTypeChange('poe1', {
+      presetBossSkills: 'Shaper Ball', enemyDamageRollRange: 70, enemyDamageType: 'SpellProjectile',
+      enemyIsBoss: 'Uber', __enemyIsUber: true, unrelated: 1,
+    })).toEqual({ unrelated: 1 });
+    expect(clearEnemyHitPresetOnEnemyTypeChange('poe1', {
+      presetBossSkills: 'Shaper Ball', enemyDamageRollRange: 70,
+      enemyFireDamage: 12000, enemyFirePen: 15, enemyIsBoss: 'Uber', __enemyIsUber: true,
+    })).toEqual({ enemyFireDamage: 12000, enemyFirePen: 15 });
+
+    // Effective PoE 1 Desktop enemyLevel resolution (MaxEnemyLevel = 85, positive input > tier placeholder > charLevel)
+    expect(resolveEffectivePoe1DesktopEnemyLevel(undefined, 'Boss', 100)).toBe(85);
+    expect(resolveEffectivePoe1DesktopEnemyLevel(undefined, 'None', 100)).toBe(85);
+    expect(resolveEffectivePoe1DesktopEnemyLevel(undefined, 'Pinnacle', 100)).toBe(84);
+    expect(resolveEffectivePoe1DesktopEnemyLevel(undefined, 'Uber', 100)).toBe(85);
+    expect(resolveEffectivePoe1DesktopEnemyLevel(100, 'Uber', 100)).toBe(85);
+    expect(resolveEffectivePoe1DesktopEnemyLevel(0, 'Uber', 100)).toBe(85);
+    expect(resolveEffectivePoe1DesktopEnemyLevel(0, 'Pinnacle', 100)).toBe(84);
+    expect(resolveEffectivePoe1DesktopEnemyLevel(-5, 'Guardian', 78)).toBe(78);
+
+    const uberShaper = resolveActiveDesktopPoe1BossSkill('poe1', {
+      enemyLevel: 85, enemyIsBoss: 'Pinnacle', rawInputs: { presetBossSkills: 'Shaper Ball', enemyIsBoss: 'Uber' },
+    }, 100)!;
+    expect(uberShaper.damageType).toBe('SpellProjectile');
+    expect(resolveDesktopBossSkillDisplayDamage(uberShaper, undefined)).toEqual({
+      Physical: 0, Fire: 0, Cold: 13584, Lightning: 0, Chaos: 0,
+    });
+    const bossShaperLv100 = resolveActiveDesktopPoe1BossSkill('poe1', {
+      enemyLevel: 0, enemyIsBoss: 'Guardian', rawInputs: { presetBossSkills: 'Shaper Ball', enemyIsBoss: 'Boss' },
+    }, 100)!;
+    expect(bossShaperLv100.effectiveLevel).toBe(85);
+    expect(bossShaperLv100.convertedDamage.Cold).toBe(13584);
+
+    const uberExarchEdited = resolveActiveDesktopPoe1BossSkill('poe1', {
+      enemyLevel: 85, enemyIsBoss: 'Pinnacle',
+      rawInputs: { presetBossSkills: 'Exarch Ball', enemyIsBoss: 'Uber', enemyFireDamage: 15 },
+    }, 100)!;
+    expect(resolveDesktopBossSkillDisplayDamage(uberExarchEdited, { enemyFireDamage: 15 }).Fire).toBe(15);
+
+    for (const dotName of ['Shaper Beam', 'Cortex Ground Degen'] as const) {
+      const dotSkill = resolveActiveDesktopPoe1BossSkill('poe1', {
+        enemyLevel: 85, enemyIsBoss: 'Pinnacle', rawInputs: { presetBossSkills: dotName, enemyIsBoss: 'Uber' },
+      }, 100)!;
+      expect(dotSkill.damageType).toBe('DamageOverTime');
+      expect(resolveDesktopBossSkillDisplayDamage(dotSkill, { enemyFireDamage: 999 })).toEqual({
+        Physical: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0,
+      });
+    }
   });
 });

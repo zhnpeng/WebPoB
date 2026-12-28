@@ -77,7 +77,7 @@ export interface EnemyDefensePreset {
 /**
  * Resolves upstream PoB default `enemyLevel` when no explicit `<Input name="enemyLevel">` is set:
  * - PoE 2: Pinnacle/Uber -> 82; Normal/Standard Boss -> min(85, charLevel)
- * - PoE 1: Pinnacle/Uber -> 84 (85 for Uber); Normal/Standard Boss -> min(84, charLevel)
+ * - PoE 1: Pinnacle/Uber -> 84 (85 for Uber); Normal/Standard Boss -> min(85, charLevel)
  */
 export function resolveDefaultEnemyLevel(
   game: GameId,
@@ -92,7 +92,7 @@ export function resolveDefaultEnemyLevel(
   if (enemyIsBoss === 'Pinnacle') {
     return opts.isUber ? 85 : 84;
   }
-  return Math.min(84, clampedChar);
+  return Math.min(85, clampedChar);
 }
 
 /**

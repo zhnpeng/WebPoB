@@ -1031,4 +1031,40 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
       enemyCritEffect: 1, avoidanceSummary: { cannotBeDodged: true, dodgePct: 0 },
     });
   });
+
+  it('matches Desktop PoB 1 enemyLevel cap (85), 0-level fallback, and Boss/None/Pinnacle Shaper Ball hits on import and untouched export', () => {
+    const withoutExplicitLevel = base.xml.replace('<Input name="enemyLevel" number="85"/>', '');
+    for (const tier of ['Boss', 'None'] as const) {
+      const build = xmlToBuild(withoutExplicitLevel.replace(
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        `<Input name="enemyIsBoss" string="${tier}"/><Input name="presetBossSkills" string="Shaper Ball"/>`,
+      ));
+      expect(build.config.enemyLevel).toBe(85);
+      const calc = calculateBuild(build).defence.mitigationBreakdown!;
+      expect(calc.byType[2]).toMatchObject({ incomingRaw: 13584, enemyPenPct: 25 });
+    }
+    const pinnacleBuild = xmlToBuild(withoutExplicitLevel.replace(
+      '<Input name="enemyIsBoss" string="Uber"/>',
+      `<Input name="enemyIsBoss" string="Pinnacle"/><Input name="presetBossSkills" string="Shaper Ball"/>`,
+    ));
+    expect(pinnacleBuild.config.enemyLevel).toBe(84);
+    expect(calculateBuild(pinnacleBuild).defence.mitigationBreakdown!.byType[2]).toMatchObject({
+      incomingRaw: 12944, enemyPenPct: 25,
+    });
+
+    for (const rawLevel of [0, 100] as const) {
+      const imported = xmlToBuild(withoutExplicitLevel.replace(
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        `<Input name="enemyIsBoss" string="Uber"/><Input name="enemyLevel" number="${rawLevel}"/><Input name="presetBossSkills" string="Shaper Ball"/>`,
+      ));
+      expect(calculateBuild(imported).defence.mitigationBreakdown!.byType[2]).toMatchObject({
+        incomingRaw: 13584, enemyPenPct: 40,
+      });
+      // Direct config mutation without going through codec also clamps/resolves identically
+      imported.config.enemyLevel = rawLevel;
+      expect(calculateBuild(imported).defence.mitigationBreakdown!.byType[2]).toMatchObject({
+        incomingRaw: 13584, enemyPenPct: 40,
+      });
+    }
+  });
 });

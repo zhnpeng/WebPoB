@@ -6,7 +6,9 @@ import {
   ENEMY_HIT_RAW_INPUT_KEYS,
   findBossSkillPreset,
   getBossSkillPresetsForGame,
-  resolveBossSkillPresetFromUpstreamName,
+  resolveActiveDesktopPoe1BossSkill,
+  resolveDesktopBossSkillDisplayDamage,
+  UPSTREAM_POB1_BOSS_SKILLS,
   type Build,
   type BuildConfig,
   type Locale,
@@ -89,10 +91,14 @@ function EnemyHitSection({ build, locale, updateConfig }: {
   updateConfig: (patch: Partial<BuildConfig>) => void;
 }) {
   const raw = build.config.rawInputs ?? {};
+  const hasNumbers = ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
+    key !== 'bossSkillPreset' && key !== 'enemyDamageType' && raw[key] != null && raw[key] !== '');
   const imported = build.game === 'poe1' && typeof raw.presetBossSkills === 'string' && raw.presetBossSkills !== 'None'
     ? raw.presetBossSkills : undefined;
-  const preset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''))
-    ?? resolveBossSkillPresetFromUpstreamName(imported, String(raw.enemyIsBoss ?? build.config.enemyIsBoss));
+  const nativePreset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
+  const desktopSkill = resolveActiveDesktopPoe1BossSkill(build.game, build.config, build.level);
+  const desktopDamage = desktopSkill ? resolveDesktopBossSkillDisplayDamage(desktopSkill, raw, 'Average') : undefined;
+  const activeCategory = desktopSkill?.damageType ?? String(raw.enemyDamageType ?? 'Average');
   const active = !!imported || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
     raw[key] != null && raw[key] !== '' && raw[key] !== 'default',
   );
@@ -106,9 +112,21 @@ function EnemyHitSection({ build, locale, updateConfig }: {
     );
   const edit = (key: typeof ENEMY_HIT_RAW_INPUT_KEYS[number], value: string | number) => {
     const rawInputs = { ...raw };
+    const hasNativeOrCustomTag =
+      Boolean(findBossSkillPreset(build.game, String(rawInputs.bossSkillPreset ?? ''))) ||
+      rawInputs.bossSkillPreset === 'custom';
+    const hasDesktopPreset =
+      build.game === 'poe1' &&
+      !hasNativeOrCustomTag &&
+      typeof rawInputs.presetBossSkills === 'string' &&
+      rawInputs.presetBossSkills.trim() !== '' &&
+      rawInputs.presetBossSkills.trim() !== 'None' &&
+      Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, rawInputs.presetBossSkills.trim());
     delete rawInputs.bossSkillPreset;
-    delete rawInputs.presetBossSkills;
-    delete rawInputs.enemyDamageRollRange;
+    if (!hasDesktopPreset || key === 'enemyDamageType') {
+      delete rawInputs.presetBossSkills;
+      delete rawInputs.enemyDamageRollRange;
+    }
     if (value === '') delete rawInputs[key];
     else if (typeof value === 'number') {
       if (Number.isFinite(value)) rawInputs[key] = Math.min(1e12, Math.max(0, value));
@@ -137,8 +155,9 @@ function EnemyHitSection({ build, locale, updateConfig }: {
           <select
             data-testid="config-boss-skill-preset"
             className="pob-input mt-1 block w-full min-w-0 rounded px-1 py-1"
-            value={preset?.id ?? (active ? 'custom' : 'default')}
+            value={desktopSkill ? `desktop:${desktopSkill.upstreamName}` : (nativePreset?.id ?? (active ? 'custom' : 'default'))}
             onChange={event => {
+              if (event.target.value.startsWith('desktop:')) return;
               const next = findBossSkillPreset(build.game, event.target.value);
               updateConfig(
                 buildEnemyHitConfigPatchFromPreset(raw, next ?? null, {
@@ -151,6 +170,24 @@ function EnemyHitSection({ build, locale, updateConfig }: {
             <option value="default">
               {uiText(locale, '默认敌人 (按等级与首领阶层)', 'Default Enemy (by level & boss tier)', '預設敵人 (按等級與首領階層)')}
             </option>
+            {desktopSkill && desktopDamage && (() => {
+              const activeHits = hitTypes.filter(([type]) => desktopDamage[type] > 0);
+              const detail = desktopSkill.damageType === 'DamageOverTime'
+                ? uiText(locale, '持续伤害', 'Damage Over Time', '持續傷害')
+                : activeHits.length > 0
+                  ? activeHits
+                      .map(([type, cn, tw]) => `${uiText(locale, cn, type, tw)} ${desktopDamage[type].toLocaleString('en-US', { maximumFractionDigits: 0 })}`)
+                      .join(' + ')
+                  : uiText(locale, '0 伤害', '0 Damage', '0 傷害');
+              const overrideSuffix = hasNumbers
+                ? uiText(locale, '（自定义覆盖）', ' (Custom Override)', '（自訂覆寫）')
+                : '';
+              return (
+                <option value={`desktop:${desktopSkill.upstreamName}`}>
+                  {localizeText(desktopSkill.displayName, locale)}{overrideSuffix} · {detail}
+                </option>
+              );
+            })()}
             {getBossSkillPresetsForGame(build.game).map(skill => {
               const damage = hitTypes.filter(([type]) => skill.damage[type] > 0);
               const total = damage.reduce((sum, [type]) => sum + skill.damage[type], 0);
@@ -163,7 +200,7 @@ function EnemyHitSection({ build, locale, updateConfig }: {
                 </option>
               );
             })}
-            {active && !preset && (
+            {active && !nativePreset && !desktopSkill && (
               <option value="custom">{uiText(locale, '自定义来伤', 'Custom Hit', '自訂來傷')}</option>
             )}
           </select>
@@ -172,13 +209,17 @@ function EnemyHitSection({ build, locale, updateConfig }: {
           {uiText(locale, '受击类型', 'Hit Category', '受擊類型')}
           <select
             data-testid="config-enemy-damage-type"
-            className="pob-input min-w-0 max-w-full rounded px-1 py-1"
-            value={String(raw.enemyDamageType ?? 'Average')}
+            className="pob-input min-w-0 max-w-full rounded px-1 py-1 disabled:opacity-70"
+            value={activeCategory}
+            disabled={Boolean(desktopSkill)}
             onChange={event => edit('enemyDamageType', event.target.value)}
           >
             {hitCategories.map(([value, cn, en, tw]) => (
               <option key={value} value={value}>{uiText(locale, cn, en, tw)}</option>
             ))}
+            {activeCategory === 'DamageOverTime' && (
+              <option value="DamageOverTime">{uiText(locale, '持续伤害', 'Damage Over Time', '持續傷害')}</option>
+            )}
           </select>
         </label>
         {(['hit', 'pen'] as const).map(group => (
@@ -1366,12 +1407,12 @@ export function ConfigTab() {
                   <input
                     type="number"
                     min={1}
-                    max={100}
+                    max={build.game === 'poe1' ? 85 : 100}
                     value={cfg.enemyLevel}
                     onChange={(e) => {
                       const nextLevel = Math.max(
                         1,
-                        Math.min(100, Number(e.target.value) || (build.game === 'poe2' ? 82 : 84)),
+                        Math.min(build.game === 'poe1' ? 85 : 100, Number(e.target.value) || (build.game === 'poe2' ? 82 : 84)),
                       );
                       const isUber = Boolean(cfg.rawInputs?.__enemyIsUber);
                       const prevDefaults = resolveDefaultEnemyDefences(
