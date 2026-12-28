@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.88",
+      "tag": "v0.9.88",
+      "commit": "7c8df615",
+      "deploymentId": "83761e5b-dece-47a8-ba04-3df67c4c6c42",
+      "previewUrl": "https://83761e5b.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Improve passive jewel socket discoverability, one-click shortest-path allocation, workshop parameter re-hydration, session draft memory, and in-place jewel updates across PoE 1 and PoE 2",
+      "status": "active",
+      "deployedAt": "2026-12-28T03:33:57.739Z"
+    },
+    {
       "version": "0.9.87",
       "tag": "v0.9.87",
       "commit": "e829d456",
@@ -11,7 +22,7 @@
       "previewUrl": "https://5883cf17.webpob.pages.dev",
       "branch": "main",
       "notes": "Expand Reference Comparison to a six-view suite (Summary with Upgrade Impact ranking, visual Passive Tree diff & spec copy, slot-by-slot Items diff & equip previews, smart-paired Skills diff & copy, dual-column Calcs provenance, and Config Diff) and highlight the top-bar Feedback button.",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-27T23:48:47.731Z"
     },
     {
@@ -1576,5 +1587,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-27T23:48:47.731Z"
+  "updatedAt": "2026-12-28T03:33:57.739Z"
 }
