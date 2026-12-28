@@ -12,6 +12,7 @@ import {
 import {
   createDefaultConfig,
   getGemById,
+  getGemsForGame,
   getTreeForGame,
   hydrateCompactTree,
   registerBaseItems,
@@ -21,6 +22,7 @@ import {
   registerTreeData,
   registerUniques,
   setLatestTreeVersion,
+  setRegisteredGems,
   type CompactGemsPayload,
   type CompactTreePayload,
   type LocaleOverlayPack,
@@ -47,6 +49,12 @@ let gemGidSet = new Set<string>();
 const validAscendancyInternalIds = new Set<string>(
   Object.values(POE2_ALL_ASCENDANCY_META).map((meta) => meta.internalId),
 );
+const legacyBleedSupports = [
+  ['poe2_bleedsupport', 'Metadata/Items/Gems/SupportGemLacerate'],
+  ['poe2_bleedsupporttwo', 'Metadata/Items/Gems/SupportGemLacerateTwo'],
+  ['poe2_bleedsupportthree', 'Metadata/Items/Gems/SupportGemLacerateThree'],
+  ['poe2_bleedsupportfour', 'Metadata/Items/Gems/SupportGemLacerateFour'],
+] as const;
 
 function readFixture(name: string): string {
   return fs.readFileSync(path.join(FIXTURE_DIR, name), 'utf8');
@@ -463,7 +471,29 @@ describe('Real fixture imports (all 6 fixtures)', () => {
   });
 });
 
+it('still imports all four historical Bleed support metadata paths', () => {
+  const { build, diagnostics } = importBuildFromPoe2BuildPlanner(JSON.stringify({
+    name: 'Historical Bleed supports',
+    ascendancy: 'Duelist2',
+    skills: [{
+      id: 'Metadata/Items/Gems/SkillGemEviscerate',
+      support_skills: legacyBleedSupports.map(([, id]) => id),
+    }],
+  }));
+
+  expect(diagnostics.skippedGems).toEqual([]);
+  expect(diagnostics.matchedSupports).toBe(4);
+  expect(build.skills[0]?.gems.slice(1).map(gem => gem.gemId)).toEqual(legacyBleedSupports.map(([id]) => id));
+});
+
 describe('Export whitelist, edge cases, and lossless round-trip', () => {
+  function skillGroup(id: string, gemIds: readonly string[], mainActiveSkillIndex?: number): Build['skills'][number] {
+    return {
+      id, label: id, enabled: true, mainActiveSkillIndex,
+      gems: gemIds.map((gemId, index) => ({ instanceId: `${id}_${index}`, gemId, level: 1, quality: 0, enabled: true })),
+    };
+  }
+
   function createSyntheticPoe2Build(): Build {
     const tree = getTreeForGame('poe2', '1_0');
     const startId = tree.classStartNodeIds.Duelist!;
@@ -822,6 +852,93 @@ describe('Export whitelist, edge cases, and lossless round-trip', () => {
     // Unique body has unique_name
     const bodySlot = slots.find((s) => s.inventory_id === 'BodyArmour1');
     expect(bodySlot?.unique_name).toBe('The Fallen Formation');
+  });
+
+  it('skips removed Bleed supports while retaining valid supports and reporting localized names', () => {
+    const build = createSyntheticPoe2Build();
+    build.skills = [skillGroup('eviscerate', [
+      'poe2_eviscerate',
+      ...legacyBleedSupports.map(([id]) => id),
+      'poe2_meleephysicaldamagesupport',
+      'poe2_heftsupport',
+    ])];
+
+    const exported = exportBuildToPoe2BuildPlanner(build, { includeItemHints: false });
+    expect(exported.file.skills).toMatchObject([{
+      id: 'Metadata/Items/Gems/SkillGemEviscerate',
+      support_skills: ['Metadata/Items/Gems/SupportGemHeavySwing', 'Metadata/Items/Gem/SupportGemHeft'],
+    }]);
+    expect(exported.stats.skippedGems).toBe(4);
+    expect(exported.warnings.filter(warning => warning.code === 'removed_v1_gem')).toEqual([{
+      code: 'removed_v1_gem',
+      message: {
+        en: 'Skipped gem(s) removed in PoE 2 1.0 from .build export: Bleed I, Bleed II, Bleed III, Bleed IV.',
+        zh: '导出 .build 时已跳过 PoE 2 1.0 已移除的宝石：流血 I、流血 II、流血 III、流血 IV。',
+        zhTw: '匯出 .build 時已略過 PoE 2 1.0 已移除的寶石：流血 I、流血 II、流血 III、流血 IV。',
+      },
+    }]);
+  });
+
+  it('skips removed active gems in primary and meta groups and preserves the active selection', () => {
+    const catalog = getGemsForGame('poe2', '1_0');
+    const removedActive = {
+      ...getGemById('poe2', 'poe2_spark', '1_0')!,
+      id: 'test_removed_active',
+      gameId: 'Metadata/Items/Gems/SkillGemTestRemoved',
+      name: { en: 'Removed Active', zh: '已移除技能' },
+      legacyRemoved: true,
+    };
+    const build = createSyntheticPoe2Build();
+    const actives = [removedActive.id, 'poe2_comet', 'poe2_spark'];
+    build.skills = [
+      skillGroup('removed-primary', actives, 1),
+      skillGroup('preserved-primary', actives, 3),
+      skillGroup('removed-secondary', ['SkillGemCastOnCritical', removedActive.id, 'poe2_comet']),
+      skillGroup('removed-only', [removedActive.id, 'poe2_heftsupport']),
+    ];
+
+    setRegisteredGems('poe2', [...catalog, removedActive]);
+    try {
+      const exported = exportBuildToPoe2BuildPlanner(build, { includeItemHints: false });
+      expect(exported.file.skills).toMatchObject([
+        { id: 'Metadata/Items/Gems/SkillGemComet' },
+        { id: 'Metadata/Items/Gems/SkillGemSpark' },
+        { id: 'Metadata/Items/Gems/SkillGemCastOnCritical', support_skills: [{ id: 'Metadata/Items/Gems/SkillGemComet' }] },
+      ]);
+      expect(exported.stats.skippedGems).toBe(4);
+      expect(exported.warnings.filter(warning => warning.code === 'removed_v1_gem')).toEqual([{
+        code: 'removed_v1_gem',
+        message: {
+          en: 'Skipped gem(s) removed in PoE 2 1.0 from .build export: Removed Active.',
+          zh: '导出 .build 时已跳过 PoE 2 1.0 已移除的宝石：已移除技能。',
+          zhTw: '匯出 .build 時已略過 PoE 2 1.0 已移除的寶石：已移除技能。',
+        },
+      }]);
+    } finally {
+      setRegisteredGems('poe2', catalog);
+    }
+  });
+
+  it('round-trips Impaling Blade and both Ice Fragments identities through .build', () => {
+    const cases = [
+      ['poe2_triggeredimpalingbladeonstun', 'Metadata/Items/Gems/SkillGemTriggeredImpalingBladeOnStun', 17],
+      ['TriggeredIceFragmentsOnHitPlayer', 'Metadata/Items/Gems/SkillGemTriggeredIceFragmentsOnHit', 18],
+      ['poe2_icefragments', 'Metadata/Items/Gem/SkillGemIceFragments', 19],
+    ] as const;
+    const build = createSyntheticPoe2Build();
+    build.skills = cases.map(([gemId, , level]) => {
+      const group = skillGroup(gemId, [gemId]);
+      group.gems[0]!.level = level;
+      return group;
+    });
+
+    const exported = exportBuildToPoe2BuildPlanner(build, { includeItemHints: false });
+    expect(exported.stats.skippedGems).toBe(0);
+    expect(exported.file.skills).toEqual(cases.map(([, id, level]) => ({ id, additional_text: `Level ${level}` })));
+
+    const restored = importBuildFromPoe2BuildPlanner(exported.json);
+    expect(restored.diagnostics.skippedGems).toEqual([]);
+    expect(restored.build.skills).toMatchObject(cases.map(([gemId, , level]) => ({ gems: [{ gemId, level }] })));
   });
 
   it('supports includeItemHints: false, swap/set-3 weapon & Ring 3 slots, mainActiveSkillIndex, and disabled groups/gems', () => {

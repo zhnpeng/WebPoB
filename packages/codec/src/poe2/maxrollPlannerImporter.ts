@@ -4,9 +4,9 @@ import type {
 } from '@webpob/core';
 import {
   createDefaultConfig, findSpectreCompanionEntry, formatPoe2StatMapToModLines, getAscendancyStartNodeId, getBaseItemStats,
-  getGemsForGame, getPoe2MetadataIndex, getSelectedPassiveVariantEffect, getTreeForGame,
+  getGemById, getGemsForGame, getPoe2MetadataIndex, getSelectedPassiveVariantEffect, getTreeForGame,
   getUniquesForGame, lookupUniqueNameByStableId, normalizeAscendancyTreeKey, resolveCanonicalPassiveNodeId,
-  resolveCharacterDefaultEnemyConfig, resolveGemFromPobRef,
+  POE2_ITEM_TRIGGERED_SKILLS, resolveCharacterDefaultEnemyConfig, resolveGemFromPobRef,
   resolvePassiveNodeForClass, resolvePoe2MetadataBaseName,
 } from '@webpob/data';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
@@ -725,10 +725,13 @@ function convertTree(variant: MaxrollPoe2PassiveVariant, title: string, tree: Pa
 
 function gemLookup(): Map<string, GemDefinition> {
   const lookup = new Map<string, GemDefinition>();
-  for (const gem of getGemsForGame('poe2')) {
-    for (const id of [gem.id, ...(gem.altIds ?? [])]) {
-      lookup.set(id.toLowerCase(), gem);
-      lookup.set(id.split('/').pop()!.toLowerCase(), gem);
+  for (const gem of [...getGemsForGame('poe2'), ...POE2_ITEM_TRIGGERED_SKILLS]) {
+    for (const id of [gem.id, gem.gameId, gem.grantedEffectId, ...(gem.altIds ?? [])]) {
+      if (!id) continue;
+      const key = id.toLowerCase();
+      for (const alias of [key, key.slice(key.lastIndexOf('/') + 1)]) {
+        if (!gem.internalOnly || !lookup.has(alias)) lookup.set(alias, gem);
+      }
     }
   }
   const parry = lookup.get('poe2_parry');
@@ -871,6 +874,7 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
   prefix: string, lookup: Map<string, GemDefinition>,
   ascendancyGrants: AscendancyGrantedSkill[] = []): { skills: SkillGroup[]; mainSkillGroupId: string } {
   const skills: SkillGroup[] = [];
+  const definitionFor = (gem: GemInstance) => lookup.get(gem.gemId.toLowerCase()) ?? getGemById('poe2', gem.gemId);
   for (const [index, raw] of (step.skills ?? []).entries()) {
     const gems: GemInstance[] = [];
     for (const [gemIndex, gem] of (raw.gems ?? []).entries()) {
@@ -878,7 +882,7 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
       const prefixedFromId = extractMaxrollPrefixedMonster(gem.id);
       const prefixedFromName = extractMaxrollPrefixedMonster(gem.name);
       const prefixed = prefixedFromId ?? prefixedFromName;
-      let def = key ? (lookup.get(key) ?? lookup.get(key.split('/').pop()!)) : undefined;
+      let def = key ? lookup.get(key) ?? lookup.get(key.split('/').pop()!) ?? getGemById('poe2', key) : undefined;
       if (!def && prefixed) {
         def = lookup.get(prefixed.kind === 'companion' ? 'poe2_summonbeast' : 'poe2_summonspectre');
       }
@@ -934,8 +938,10 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
       });
     }
     if (!gems.length) continue;
+    const definitions = gems.map(definitionFor);
+    const titleGem = definitions.find(def => def?.category === 'active') ?? definitions[0];
     skills.push({
-      id: `${prefix}_${index}`, label: raw.name || lookup.get(gems[0]!.gemId.toLowerCase())?.name.en || 'Skill',
+      id: `${prefix}_${index}`, label: raw.name || titleGem?.name.en || 'Skill',
       enabled: raw.enabled !== false, weaponSets: skillWeaponSets(raw.weaponSets ?? raw.weaponSet), gems,
     });
   }
@@ -961,12 +967,15 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
   }
   const score = (group: SkillGroup): number => {
     if (!group.enabled) return -1;
-    const active = group.gems.find(gem => gem.enabled && lookup.get(gem.gemId.toLowerCase())?.category === 'active');
-    if (!active) return 0;
-    const def = lookup.get(active.gemId.toLowerCase())!;
+    const enabledGems = group.gems.filter(gem => gem.enabled).map(definitionFor);
+    const def = enabledGems.find(gem => gem?.category === 'active');
+    if (!def) return 0;
+    const itemTriggered = def.uniqueTriggered || def.internalOnly || Boolean(def.skillData?.fromItem)
+      || (def.color === 'white' && def.uncutTier == null && def.tags.some(tag => tag.toLowerCase() === 'trigger'));
     const utility = def.isAuraOrBuff || group.id.startsWith('sg_grant_')
+      || itemTriggered
       || /Aura|Herald|Banner|Warcry|Parry|Companion/i.test([def.name.en, def.gemType, ...def.tags].join(' '));
-    return utility ? 1 : 10 + group.gems.filter(gem => gem.enabled && lookup.get(gem.gemId.toLowerCase())?.category === 'support').length;
+    return utility ? 1 : 10 + enabledGems.filter(gem => gem?.category === 'support').length;
   };
   const best = [...skills].sort((a, b) => score(b) - score(a))[0];
   return { skills, mainSkillGroupId: best?.id ?? '' };

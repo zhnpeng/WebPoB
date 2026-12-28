@@ -140,7 +140,8 @@ export type Poe2BuildPlannerWarningCode =
   | 'ascendancy_defaulted'
   | 'unknown_unique_jewel'
   | 'unknown_inventory_slot'
-  | 'unknown_unique_item';
+  | 'unknown_unique_item'
+  | 'removed_v1_gem';
 
 export interface Poe2BuildPlannerWarning {
   code: Poe2BuildPlannerWarningCode;
@@ -1021,12 +1022,15 @@ export function exportBuildToPoe2BuildPlanner(
   let skillCount = 0;
   let supportCount = 0;
   let skippedGems = 0;
+  const removedGemsById = new Map<string, GemDefinition>();
 
   for (const group of build.skills) {
     if (group.enabled === false) continue;
 
     const resolvedActives: Array<{ gem: GemInstance; def: GemDefinition }> = [];
     const resolvedSupports: Array<{ gem: GemInstance; def: GemDefinition }> = [];
+    let preferredActive: { gem: GemInstance; def: GemDefinition } | undefined;
+    let activeIndex = 0;
 
     for (const gem of group.gems) {
       if (gem.enabled === false) continue;
@@ -1037,8 +1041,17 @@ export function exportBuildToPoe2BuildPlanner(
         skippedGems += 1;
         continue;
       }
+      // The selected active index refers to the original resolved active order.
+      if (def.category === 'active') activeIndex += 1;
+      if (def.legacyRemoved === true) {
+        skippedGems += 1;
+        removedGemsById.set(def.id, def);
+        continue;
+      }
       if (def.category === 'active') {
-        resolvedActives.push({ gem, def });
+        const entry = { gem, def };
+        resolvedActives.push(entry);
+        if (activeIndex === group.mainActiveSkillIndex) preferredActive = entry;
       } else {
         resolvedSupports.push({ gem, def });
       }
@@ -1056,16 +1069,8 @@ export function exportBuildToPoe2BuildPlanner(
       primaryEntry = resolvedActives[metaIdx];
       secondaryActives.push(...resolvedActives.filter((_, i) => i !== metaIdx));
     } else {
-      const idx =
-        group.mainActiveSkillIndex !== undefined &&
-        Number.isInteger(group.mainActiveSkillIndex) &&
-        group.mainActiveSkillIndex >= 1 &&
-        group.mainActiveSkillIndex <= resolvedActives.length
-          ? group.mainActiveSkillIndex - 1
-          : 0;
-      const preferred = resolvedActives[idx];
-      primaryEntry = preferred?.def.gameId
-        ? preferred
+      primaryEntry = preferredActive?.def.gameId
+        ? preferredActive
         : resolvedActives.find((entry) => Boolean(entry.def.gameId));
     }
 
@@ -1113,6 +1118,21 @@ export function exportBuildToPoe2BuildPlanner(
       ...(supportSkills.length > 0 ? { support_skills: supportSkills } : {}),
     });
     skillCount += 1;
+  }
+
+  const removedGems = [...removedGemsById.values()];
+  if (removedGems.length > 0) {
+    const namesEn = removedGems.map(gem => gem.name.en).join(', ');
+    const namesZh = removedGems.map(gem => gem.name.zh || gem.name.en).join('、');
+    const namesZhTw = removedGems.map(gem => gem.name.zhTw || toTraditionalZh(gem.name.zh) || gem.name.en).join('、');
+    warnings.push({
+      code: 'removed_v1_gem',
+      message: {
+        en: `Skipped gem(s) removed in PoE 2 1.0 from .build export: ${namesEn}.`,
+        zh: `导出 .build 时已跳过 PoE 2 1.0 已移除的宝石：${namesZh}。`,
+        zhTw: `匯出 .build 時已略過 PoE 2 1.0 已移除的寶石：${namesZhTw}。`,
+      },
+    });
   }
 
   const inventorySlots: Poe2BuildPlannerInventorySlot[] = [];
