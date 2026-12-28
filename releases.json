@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.89",
+      "tag": "v0.9.89",
+      "commit": "6bd51835",
+      "deploymentId": "2371cdab-79b2-4a85-abf0-87b307cbfca3",
+      "previewUrl": "https://2371cdab.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Calibrate PoE 1 boss skill preset penetrations with explicit Panel vs Effective Resistance breakdowns in Calcs, add Eternal Damnation additive Elemental Damage Reduction parsing and localization, and align PoE 1 defensive mechanics (Arctic Armour/Tempest Shield/Petrified Blood, Unbreakable/Fourth Vow, Brass Dome, Progenesis, Emperor's Vigilance, and hit armour DR rounding)",
+      "status": "active",
+      "deployedAt": "2026-12-28T16:28:57.065Z"
+    },
+    {
       "version": "0.9.88",
       "tag": "v0.9.88",
       "commit": "7c8df615",
@@ -11,7 +22,7 @@
       "previewUrl": "https://83761e5b.webpob.pages.dev",
       "branch": "main",
       "notes": "Improve passive jewel socket discoverability, one-click shortest-path allocation, workshop parameter re-hydration, session draft memory, and in-place jewel updates across PoE 1 and PoE 2",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-28T03:33:57.739Z"
     },
     {
@@ -1587,5 +1598,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-28T03:33:57.739Z"
+  "updatedAt": "2026-12-28T16:28:57.065Z"
 }
