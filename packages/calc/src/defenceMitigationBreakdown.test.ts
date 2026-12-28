@@ -448,7 +448,7 @@ describe('Incoming hit and per-type mitigation', () => {
     expect(summary.byType[1]).toMatchObject({ additionalDrPct: 60, totalDrPct: 60, dotTakenMult: 0.4, maxHitTaken: 10000 });
   });
 
-  it("uses unblocked hits for Emperor's Vigilance max hit and block-weighted bypass for average EHP", () => {
+  it("matches upstream PoB CalcDefence for Emperor's Vigilance 100% hit ES bypass while scaling partial ES bypass on block", () => {
     const mods = [
       mod('EnergyShield', 8000, 'OVERRIDE'), mod('BlockChance', 50), mod('DamageTakenFromBlockedHits', 50),
       ...parseModLines([
@@ -460,9 +460,13 @@ describe('Incoming hit and per-type mitigation', () => {
     const { defence, summary } = simulate('poe1', config, mods);
     expect(summary.byType[0]).toMatchObject({ maxHitTaken: 4000, dotEhp: 12000 });
     expect(summary.pools).toMatchObject({ lifeRemaining: 3000, esRemaining: 8000 });
-    expect(defence.effectiveHitPool).toBe(Math.round(4000 / 0.5 / 0.75));
-    const divineFlesh = simulate('poe1', config, [...mods, mod('AllDamageBypassEs', true, 'FLAG')]);
-    expect(divineFlesh.defence.effectiveHitPool).toBe(Math.round(4000 / 0.75));
+    expect(defence.effectiveHitPool).toBe(Math.round(4000 / 0.75));
+    const partialBypass = simulate('poe1', config, [
+      mod('EnergyShield', 8000, 'OVERRIDE'), mod('BlockChance', 50), mod('DamageTakenFromBlockedHits', 50),
+      mod('CorruptedSoul', true, 'FLAG'),
+      ...parseModLines(['Damage taken from Blocked Hits cannot bypass Energy Shield'], 'Shield', { game: 'poe1' }),
+    ]);
+    expect(partialBypass.defence.effectiveHitPool).toBe(Math.round(12000 / 0.75));
   });
 
   it('applies DotDamageTaken (Heartstopper) and models usable partial-bypass ES and MoM buffers for DoT EHP', () => {

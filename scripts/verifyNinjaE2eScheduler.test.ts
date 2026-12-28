@@ -131,11 +131,11 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     ...cnFixtures.builds,
   ];
 
-  it('retains all real build fixtures and appends Issue #67/#68 Jewel UX check at the tail: 195 viewport tasks', () => {
+  it('retains all real build fixtures and appends Issues #69/#70/#71 defence & penetration check at the tail: 197 viewport tasks', () => {
     const rows = buildE2eRows(builds, parse([]));
     const buildCount = builds.length;
     expect(buildCount).toBe(46);
-    expect(rows).toHaveLength(buildCount + 52);
+    expect(rows).toHaveLength(buildCount + 53);
     expect(rows.slice(0, buildCount).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
     expect(rows.slice(buildCount, buildCount + 27).map(entry => entry.id)).toEqual([
       'fn-poe1-nested-cluster-walkthrough',
@@ -186,7 +186,9 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     expect(rows[buildCount + 50].game).toBe('both');
     expect(rows[buildCount + 51].id).toBe('fn-issue67-68-jewel-socket-discovery-and-hydration');
     expect(rows[buildCount + 51].game).toBe('both');
-    expect(rows.filter(entry => entry.id.startsWith('fn-'))).toHaveLength(52);
+    expect(rows[buildCount + 52].id).toBe('fn-issue69-70-71-eternal-damnation-and-penetration-ui');
+    expect(rows[buildCount + 52].game).toBe('poe1');
+    expect(rows.filter(entry => entry.id.startsWith('fn-'))).toHaveLength(53);
     const schedule = buildViewportSchedule(rows);
     expect(schedule).toHaveLength(rows.length * 2 - 1);
     expect(new Set(schedule.map(task => `${task.row.id}:${task.viewport.name}`)).size).toBe(rows.length * 2 - 1);
@@ -196,7 +198,7 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
 
   it('filters both row kinds without changing report order or the fixture inputs', () => {
     expect(buildE2eRows(builds, parse(['--builds-only'])).map(entry => entry.id)).toEqual(builds.map(entry => entry.id));
-    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(52);
+    expect(buildE2eRows(builds, parse(['--fn-only']))).toHaveLength(53);
     expect(buildE2eRows(builds, parse([`--only=${fnId},${buildId}`])).map(entry => entry.id)).toEqual([buildId, fnId]);
     expect(buildE2eRows(builds, parse(['--game=poe2', '--builds-only', '--only=poe2-1_0-master-at-arms'])).map(entry => entry.id))
       .toEqual(['poe2-1_0-master-at-arms']);

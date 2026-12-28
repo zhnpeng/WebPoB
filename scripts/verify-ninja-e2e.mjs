@@ -9700,6 +9700,230 @@ async function verifyIssue67And68JewelSocketsAndHydration(port, viewport) {
   });
 }
 
+async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const assert = (cond, msg) => {
+      if (!cond) issues.push(msg);
+    };
+    const checkOverflow = async (label) => {
+      const ov = await cdp.evaluate(`({
+        sw: document.documentElement.scrollWidth,
+        cw: document.documentElement.clientWidth,
+      })`);
+      if (ov.sw > ov.cw + 1) {
+        issues.push(`${label}: horizontal overflow scrollWidth=${ov.sw} > clientWidth=${ov.cw}`);
+      }
+    };
+    const setSelect = async (selector, value) => {
+      await cdp.evaluate(`(async () => {
+        const sel = document.querySelector(${JSON.stringify(selector)});
+        if (!sel) throw new Error('Missing select: ' + ${JSON.stringify(selector)});
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        setter.call(sel, ${JSON.stringify(String(value))});
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
+    };
+    const state = `window.__WEBPOB_STATE__?.()`;
+
+    // Reproduces Issues #69, #70 & #71: PoE 1 3_30 Juggernaut with Eternal Damnation (74% Chaos Res -> +37% Ele DR),
+    // 12 Endurance Charges (+48% Ele DR) + Unrelenting (+12% Ele DR) -> 97% uncapped -> 90% capped,
+    // 90% Fire/Cold/Lightning Res, and legacy uber_maven_memory_game share carrying stale 15% tri-ele pen.
+    const xml = [
+      '<PathOfBuilding>',
+      '  <Build level="100" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="Juggernaut" mainSocketGroup="1"/>',
+      '  <Tree activeSpec="1"><Spec title="Jugg" treeVersion="3_30" classId="1" ascendClassId="1" nodes="47175,17765,49153,1734,23972,56789,51998,53816"/></Tree>',
+      '  <Skills activeSkillSet="1"><SkillSet id="1">',
+      '    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour">',
+      '      <Gem gemId="Metadata/Items/Gems/SkillGemShieldCrush" skillId="ShieldCrush" nameSpec="Shield Crush" level="20" quality="0" enabled="true"/>',
+      '    </Skill>',
+      '  </SkillSet></Skills>',
+      '  <Items activeItemSet="1">',
+      '    <Item id="1">',
+      'Rarity: UNIQUE',
+      'Eternal Damnation',
+      'Agate Amulet',
+      'Implicits: 1',
+      '+20 to Strength and Intelligence',
+      '+59 to maximum Mana',
+      '+13% to Chaos Resistance',
+      '-5% to all maximum Resistances',
+      'Gain additional Elemental Damage Reduction equal to half your Chaos Resistance',
+      '    </Item>',
+      '    <Item id="2">',
+      'Rarity: UNIQUE',
+      'The Brass Dome',
+      'Gladiator Plate',
+      'Quality: 20',
+      'Implicits: 0',
+      '380% increased Armour',
+      '+5% to all maximum Elemental Resistances',
+      'Strength provides no bonus to Maximum Life',
+      '    </Item>',
+      '    <Item id="3">',
+      'Rarity: RARE',
+      'Bastion Crown',
+      'Eternal Burgonet',
+      'Quality: 20',
+      'Implicits: 0',
+      '+120 to maximum Life',
+      '+180% to all Elemental Resistances',
+      '+121% to Chaos Resistance',
+      '+8 to Maximum Endurance Charges',
+      '    </Item>',
+      '    <ItemSet id="1">',
+      '      <Slot name="Amulet" itemId="1"/>',
+      '      <Slot name="Body Armour" itemId="2"/>',
+      '      <Slot name="Helmet" itemId="3"/>',
+      '    </ItemSet>',
+      '  </Items>',
+      '  <Config activeConfigSet="1"><ConfigSet id="1">',
+      '    <Input name="enemyLevel" number="85"/>',
+      '    <Input name="enemyIsBoss" string="Uber"/>',
+      '    <Input name="useEnduranceCharges" boolean="true"/>',
+      '    <Input name="bossSkillPreset" string="uber_maven_memory_game"/>',
+      '    <Input name="enemyDamageType" string="Spell"/>',
+      '    <Input name="enemyPhysicalDamage" number="0"/>',
+      '    <Input name="enemyFireDamage" number="34000"/>',
+      '    <Input name="enemyColdDamage" number="34000"/>',
+      '    <Input name="enemyLightningDamage" number="34000"/>',
+      '    <Input name="enemyChaosDamage" number="0"/>',
+      '    <Input name="enemyFirePen" number="15"/>',
+      '    <Input name="enemyColdPen" number="15"/>',
+      '    <Input name="enemyLightningPen" number="15"/>',
+      '    <Input name="customMods" string="+15% to all maximum Elemental Resistances',
+      '+4% to maximum Chaos Resistance"/>',
+      '  </ConfigSet></Config>',
+      '</PathOfBuilding>',
+    ].join('\n');
+    const pobCode = deflateSync(Buffer.from(xml)).toString('base64url');
+
+    // Part 1: zh-CN — ItemsTab Eternal Damnation stat localization + CalcsTab 0%-pen reconciliation, Eternal Damnation +37% DR & Shaper Ball 25% pen provenance
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${pobCode}` });
+    await waitForBrowser(
+      cdp,
+      `Boolean(${state} && ${state}.build?.game === 'poe1' && !${state}.dataLoading && ${state}.calcReady)`,
+      'PoE 1 Juggernaut Eternal Damnation build ready (zh-CN)',
+    );
+    await settledCalcSnapshot(cdp);
+
+    await cdpClick(cdp, viewport, navButton('装备'), 'Open PoE 1 Items tab (zh-CN)');
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('main')?.innerText.includes('永恒诅咒')`,
+      'ItemsTab rendered Eternal Damnation card (zh-CN)',
+    );
+    const itemsTextCn = await cdp.evaluate(`document.querySelector('main')?.innerText || ''`);
+    assert(
+      itemsTextCn.includes('获得等同于你混沌抗性一半的额外元素伤害减免'),
+      'Expected localized Eternal Damnation chaos-to-ele-DR line on ItemsTab (zh-CN)',
+    );
+    assert(
+      !itemsTextCn.includes('Gain additional Elemental Damage Reduction'),
+      'Raw English Eternal Damnation line leaked on ItemsTab (zh-CN)',
+    );
+    await checkOverflow('poe1 items eternal damnation zh-CN');
+
+    await cdpClick(cdp, viewport, navButton('计算明细'), 'Open PoE 1 Calcs tab (zh-CN)');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="calcs-boss-preset-select"]') && document.querySelector('[data-testid="calcs-mitigation-layers"]'))`,
+      'Calcs DefenceMitigationPanel ready (zh-CN)',
+    );
+    const presetCheck = await cdp.evaluate(`({
+      preset: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      waterfall: document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText || '',
+      hasPenEq: Boolean(document.querySelector('[data-testid="calcs-penetration-equation"]')),
+      fireOpen: document.querySelector('[data-testid="calcs-mitigation-row-fire"] button')?.getAttribute('aria-expanded') === 'true',
+    })`);
+    assert(presetCheck.preset === 'uber_maven_memory_game', `Expected uber_maven_memory_game preset, got ${presetCheck.preset}`);
+    assert(!presetCheck.hasPenEq && !presetCheck.waterfall.includes('穿透 15%'), `Stale 15% penetration leaked on uber_maven_memory_game: ${presetCheck.waterfall}`);
+    assert(presetCheck.waterfall.includes('抗性 90%'), `Expected 90% effective resistance on uber_maven_memory_game waterfall, got ${presetCheck.waterfall}`);
+
+    if (!presetCheck.fireOpen) {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="calcs-mitigation-row-fire"]')`, 'Expand Fire mitigation row');
+    }
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="calcs-mitigation-layers"]')?.innerText.includes('永恒诅咒')`,
+      'Fire mitigation details show Eternal Damnation provenance',
+    );
+    const layersTextCn = await cdp.evaluate(`document.querySelector('[data-testid="calcs-mitigation-layers"]')?.innerText || ''`);
+    assert(layersTextCn.includes('永恒诅咒') && layersTextCn.includes('+37%'), `Expected 永恒诅咒 +37% in Additional DR breakdown, got: ${layersTextCn}`);
+    assert(layersTextCn.includes('灭无赦') && layersTextCn.includes('+12%'), `Expected 灭无赦 +12% in Additional DR breakdown, got: ${layersTextCn}`);
+    assert(layersTextCn.includes('耐力球 (12)') && layersTextCn.includes('+48%'), `Expected 耐力球 (12) +48% in Additional DR breakdown, got: ${layersTextCn}`);
+    assert(layersTextCn.includes('未封顶合计 97% → 封顶 90%'), `Expected 97% -> 90% DR cap readout, got: ${layersTextCn}`);
+    assert(layersTextCn.includes('总减伤 90%（上限 90%）'), `Expected 总减伤 90%（上限 90%）, got: ${layersTextCn}`);
+    await checkOverflow('poe1 calcs eternal damnation uber_maven_memory_game zh-CN');
+
+    // Switch Boss Skill Preset to Shaper Ball (25% Cold Pen) -> verify waterfall, table & expanded penetration equation + source
+    await setSelect('[data-testid="calcs-boss-preset-select"]', 'shaper_ball');
+    await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="calcs-mitigation-waterfall"]')?.innerText.includes('有效抗性 65%（面板 90% − 穿透 25%）')`,
+      'Shaper Ball 25% Cold Penetration reflected in waterfall',
+    );
+    const coldOpen = await cdp.evaluate(`document.querySelector('[data-testid="calcs-mitigation-row-cold"] button')?.getAttribute('aria-expanded') === 'true'`);
+    if (!coldOpen) {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="calcs-mitigation-row-cold"]')`, 'Expand Cold mitigation row');
+    }
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="calcs-penetration-equation"]') && document.querySelector('[data-testid="calcs-penetration-source"]'))`,
+      'Cold penetration equation & source rendered',
+    );
+    const shaperPen = await cdp.evaluate(`({
+      coldRow: document.querySelector('[data-testid="calcs-mitigation-row-cold"]')?.innerText || '',
+      eq: document.querySelector('[data-testid="calcs-penetration-equation"]')?.innerText || '',
+      src: document.querySelector('[data-testid="calcs-penetration-source"]')?.innerText || '',
+    })`);
+    assert(shaperPen.coldRow.includes('90%') && shaperPen.coldRow.includes('穿透 25%') && shaperPen.coldRow.includes('有效 65%'), `Unexpected Cold row resist text: ${shaperPen.coldRow}`);
+    assert(shaperPen.eq.includes('面板抗性 90% − 穿透 25% = 有效抗性 65%（抗性倍率 ×0.35）'), `Unexpected penetration equation: ${shaperPen.eq}`);
+    assert(shaperPen.src.includes('穿透来源：首领技能预设「塑界者冰球」'), `Unexpected penetration source: ${shaperPen.src}`);
+    await checkOverflow('poe1 calcs shaper_ball penetration zh-CN');
+
+    // Part 2: zh-TW — ItemsTab & CalcsTab Traditional Chinese localization parity
+    await cdp.send('Page.navigate', { url: 'about:blank' });
+    await waitForBrowser(cdp, `location.href === 'about:blank'`, 'Unload before zh-TW load');
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${pobCode}` });
+    await waitForBrowser(
+      cdp,
+      `Boolean(${state} && ${state}.locale === 'zh-TW' && !${state}.dataLoading && ${state}.calcReady)`,
+      'PoE 1 Juggernaut Eternal Damnation build ready (zh-TW)',
+    );
+    await cdpClick(cdp, viewport, navButton('裝備'), 'Open PoE 1 Items tab (zh-TW)');
+    await waitForBrowser(
+      cdp,
+      `/永恆的?詛咒/.test(document.querySelector('main')?.innerText || '')`,
+      'ItemsTab rendered Eternal Damnation card (zh-TW)',
+    );
+    const itemsTextTw = await cdp.evaluate(`document.querySelector('main')?.innerText || ''`);
+    assert(
+      itemsTextTw.includes('獲得等同於你一半混沌抗性的額外元素傷害減免'),
+      `Expected zh-TW Eternal Damnation stat line, got: ${itemsTextTw.slice(0, 400)}`,
+    );
+    await cdpClick(cdp, viewport, navButton('計算明細'), 'Open PoE 1 Calcs tab (zh-TW)');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="calcs-boss-preset-select"]') && document.querySelector('[data-testid="calcs-mitigation-layers"]'))`,
+      'Calcs DefenceMitigationPanel ready (zh-TW)',
+    );
+    await setSelect('[data-testid="calcs-boss-preset-select"]', 'shaper_ball');
+    await waitForBrowser(
+      cdp,
+      `Boolean(document.querySelector('[data-testid="calcs-penetration-source"]')?.innerText.includes('穿透來源：頭目技能預設'))`,
+      'zh-TW penetration source rendered',
+    );
+    const layersTextTw = await cdp.evaluate(`document.querySelector('[data-testid="calcs-mitigation-layers"]')?.innerText || ''`);
+    assert(/永恆的?詛咒/.test(layersTextTw) && layersTextTw.includes('總減傷 90%（上限 90%）'), `Unexpected zh-TW Calcs mitigation text: ${layersTextTw}`);
+    await checkOverflow('poe1 calcs eternal damnation zh-TW');
+
+    return { preset: presetCheck.preset, shaperSrc: shaperPen.src };
+  });
+}
+
 function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
   const parityBuilds = () => ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
     const entry = builds.find(entry => entry.id === id);
@@ -9765,6 +9989,7 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
     ['poe2', 'fn-poe2-dirty-import-tree-parity', 'PoE 2 1.0 dirty import recovery: Shadow/Assassin class+ascendancy, multi-choice Override, 1.0 jewel sockets 32671/53779 & tree render (Desktop/Mobile 0 overflow)', verifyPoe2DirtyImportTreeParity],
     ['both', 'fn-dual-game-craft-workbench-audit', 'Dual-game Crafting & Unique Workbenches: PoE 1 Unique/Eldritch/Synth/Flask (zh-TW) & PoE 2 Abyss/Fractured/Desecrated/Double-Corrupt/Simulator (zh-CN) (Desktop/Mobile 0 overflow)', verifyDualGameCraftWorkbenchAudit],
     ['both', 'fn-issue67-68-jewel-socket-discovery-and-hydration', 'Issues #67/#68 Jewel Socket Discoverability, 0-Socket Auto-Allocation, Workshop/Timeless Re-Hydration & In-Place Seed Updates (PoE 2 & PoE 1, zh-CN/zh-TW, Desktop/Mobile 0 overflow)', verifyIssue67And68JewelSocketsAndHydration],
+    ['poe1', 'fn-issue69-70-71-eternal-damnation-and-penetration-ui', 'Issues #69/#70/#71 PoE 1 Eternal Damnation DR & localization, 0%-pen Boss Presets & Calcs penetration provenance (zh-CN/zh-TW, Desktop/Mobile 0 overflow)', verifyIssue69To71EternalDamnationAndPenetration],
   ];
   return definitions.map(([game, id, title, verify, desktopOnly]) => ({
     game, id, title, verify, desktopOnly,

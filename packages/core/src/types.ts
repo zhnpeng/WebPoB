@@ -1381,8 +1381,10 @@ export interface DefenceDamageTypeBreakdown {
   armourDrPct: number;
   /** Additive additional DR % (e.g. Endurance Charges, flat PDR, Ele DR). */
   additionalDrPct: number;
-  /** Uncapped sum `armourDrPct + additionalDrPct` before the 90% DR hard cap and Overwhelm (shows overcap cushion). */
+  /** Uncapped sum `armourDrPct + additionalDrPct` before the DR hard cap and Overwhelm (shows overcap cushion). */
   uncappedDrPct?: number;
+  /** Effective DR cap % (`90` by default; overridden by `Maximum Damage Reduction for any Damage Type is X%`). */
+  drCapPct?: number;
   /** Sources contributing to additive additional DR %. */
   additionalDrSources: DefenceMitigationSourceEntry[];
   /** Enemy Physical Overwhelm % subtracted from Phys DR. */

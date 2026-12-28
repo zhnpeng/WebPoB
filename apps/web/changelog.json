@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.89",
+    "date": "2026-12-28",
+    "notes": {
+      "zh-CN": [
+        "校准 PoE 1 首领技能预设的抗性穿透数值，并在「计算明细」页补齐面板抗性与敌方穿透的逐层拆解展示：修正「终极释界记忆游戏」「释界者火球」「终极焚界者滚球」「吞界者光束」「终极吞界者光束」等技能预设此前误带元素抗性穿透的问题（现已对齐真实首领技能设定为 0% 穿透，并新增 30% 火焰穿透的「终极释界者火球」预设及修正「阿兹里烈焰爆破」穿透值）；选定具体无穿透首领技能时不再回退套用巅峰／终极首领的通用默认穿透，切换敌人类型或重置模拟时亦会自动清理残留穿透输入；当存在敌方穿透时，瀑布漏斗、减伤分层表与展开的承伤公式均会明确列出「面板抗性 − 穿透 = 有效抗性」及具体穿透来源（首领技能预设、配置页自定义输入或巅峰／终极首领默认穿透）。",
+        "修复 PoE 1 传奇项链「永恒诅咒」的核心减伤词缀解析、加法减伤池汇总与装备卡片汉化：完整支持新旧版本「永恒诅咒」的「获得等同于你混沌抗性一半的额外元素伤害减免」及新版三球上限归零词缀，现已按受上限约束后的有效混沌抗性折算额外元素伤害减免，与耐力球、勇士升华「灭无赦」等加算并共享减伤上限（同时作用于元素击中与元素持续伤害），在装备卡片中正常高亮汉化并在「计算明细 → 额外减伤（加法）」中逐项展示来源与封顶前合计。",
+        "修复多项 PoE 1 防御属性与减伤机制的计算偏差：「极地装甲」「暴风之盾」「赤血凝结」等非光环保留增益不再被非诅咒光环效果加成误放大减伤；修复勇士升华「坚不可破」与「第四誓言」的护甲套用至混沌击中伤害词缀联动与去重；修复「巨铜之顶」的「力量不提供最大生命加成」未扣除力量基础生命的问题；支持「茁育助长」的延后生命损失比例按药剂效果加成动态缩放，并补齐「皇帝的警戒」在未格挡击中绕过能量护盾与格挡击中不绕过能量护盾下的最大单次承伤及有效生命池结算。"
+      ],
+      "zh-TW": [
+        "校準 PoE 1 頭目技能預設的抗性穿透數值，並於「計算明細」頁補齊面板抗性與敵方穿透的逐層拆解展示：修正「終極釋界記憶遊戲」「釋界者火球」「終極焚界者滾球」「吞界者光束」「終極吞界者光束」等技能預設先前誤帶元素抗性穿透的問題（現已對齊真實頭目技能設定為 0% 穿透，並新增 30% 火焰穿透的「終極釋界者火球」預設及修正「阿茲里烈焰爆破」穿透值）；選定具體無穿透頭目技能時不再回退套用巔峰／終極頭目的通用預設穿透，切換敵人類型或重設模擬時亦會自動清除殘留穿透輸入；當存在敵方穿透時，瀑布漏斗、減傷分層表與展開的承傷公式皆會明確列出「面板抗性 − 穿透 = 有效抗性」及具體穿透來源（頭目技能預設、設定頁自訂輸入或巔峰／終極頭目預設穿透）。",
+        "修正 PoE 1 傳奇項鍊「永恆的詛咒」的核心減傷詞綴解析、加法減傷池彙總與裝備卡片中文化：完整支援新舊版本「永恆的詛咒」的「獲得等同於你一半混沌抗性的額外元素傷害減免」及新版三球上限歸零詞綴，現已依受上限約束後的有效混沌抗性換算額外元素傷害減免，與耐力球、勇士昇華「殺無赦」等加算並共享減傷上限（同時套用至元素擊中與元素持續傷害），於裝備卡片中正常醒目顯示中文並於「計算明細 → 額外減傷（加法）」中逐項展示來源與未封頂合計。",
+        "修正多項 PoE 1 防禦屬性與減傷機制的計算偏差：「極地裝甲」「暴風之盾」「赤血凝結」等非光環保留增益不再被非詛咒光環效果加成誤放大減傷；修正勇士昇華「堅不可破」與「第四誓願」的護甲套用至混沌擊中傷害詞綴聯動與去重；修正「堅銅戰罩」的「力量不提供最大生命加成」未扣除力量基礎生命的問題；支援「生育」的延後生命損失比例依藥劑效果加成動態縮放，並補齊「皇帝的警戒」於未格擋擊中穿透能量護盾與格擋擊中不穿透能量護盾下的最大單次承傷及有效生命池結算。"
+      ],
+      "en": [
+        "Calibrated PoE 1 Boss Skill Preset resistance penetrations and added explicit Panel vs. Effective Resistance penetration breakdowns in Calcs: removed erroneous elemental penetration from Uber Maven Memory Game, Maven Fireball, Uber Exarch Rolling Ball, Eater Beam, and Uber Eater Beam (now 0% penetration matching actual boss skills, alongside a new 30% Fire Pen Uber Maven Fireball preset and updated Atziri Flameblast values); selecting a 0%-penetration boss skill preset no longer falls back to generic Pinnacle/Uber boss penetration, and switching Enemy Type or resetting clears stale penetration inputs; whenever enemy penetration is active, the waterfall bar, mitigation layer table, and expanded damage equation now show “Panel Resist − Pen = Effective Resist” together with the exact penetration source (boss preset, custom Configuration input, or default Pinnacle/Uber boss penetration).",
+        "Fixed PoE 1 Eternal Damnation elemental damage reduction parsing, additive DR pooling, and bilingual stat localization: both legacy and current variants of “Gain additional Elemental Damage Reduction equal to half your Chaos Resistance” (plus the current 0-maximum-charge modifier) now convert capped Chaos Resistance into additive Elemental Damage Reduction shared with Endurance Charges and Juggernaut's Unrelenting up to the Damage Reduction cap across both Elemental Hits and Elemental DoTs, render highlighted localized stat lines on item cards, and display itemized provenance and uncapped subtotals under Additional DR in Calcs.",
+        "Fixed several PoE 1 defensive calculation inaccuracies: non-aura reservation buffs such as Arctic Armour, Tempest Shield, and Petrified Blood are no longer scaled by non-curse Aura Effect; unified and deduplicated Juggernaut's Unbreakable and The Fourth Vow “Armour also applies to Chaos Damage taken from Hits”; fixed The Brass Dome's “Strength provides no bonus to Maximum Life” not removing inherent Strength life; scaled Progenesis's prevented life loss percentage with increased Flask Effect; and modeled Emperor's Vigilance's unblocked-hit ES bypass vs. blocked-hit ES protection across Maximum Hit Taken and Effective Hit Pool."
+      ]
+    }
+  },
+  {
     "version": "0.9.88",
     "date": "2026-12-28",
     "notes": {

@@ -2793,9 +2793,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     blockRoll(cannotBlockSpells ? 0 : spellProjectileBlock, 'SpellProjectileBlockChance'),
   ];
   const blockChanceForHit = selected(effectiveBlock, effectiveBlock[0]!);
-  // Only average EHP includes blocked hits. Chaos and unconditional full bypass (Divine Flesh) take precedence.
+  // Match upstream CalcDefence.lua:2356 & 2880: UnblockedDamageDoesBypassES sets ES bypass to 100%,
+  // so BlockedDamageDoesntBypassES only scales partial (< 100%) non-Chaos ES bypass by (1 - BlockChance).
   const averageEsBypass = db.flag('BlockedDamageDoesntBypassES')
-    ? esBypass.map((pct, i) => i !== 4 && baseEsBypass[i]! < 1 ? pct * (1 - blockChanceForHit) : pct)
+    ? esBypass.map((pct, i) => i !== 4 && esBypass[i]! < 1 ? pct * (1 - blockChanceForHit) : pct)
     : esBypass;
   const blockDamage = clamp(db.override('DamageTakenFromBlockedHits') ?? db.sum('BASE', ['DamageTakenFromBlockedHits', 'BlockEffect']), 0, 100) / 100;
   const blockMultiplier = 1 - blockChanceForHit * (1 - blockDamage);
@@ -3026,6 +3027,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         : { enemyPenSource: layer.hasPenInput ? 'custom' as const : 'boss_tier' as const })),
       appliedArmour: Math.round(layer.appliedArmour), appliedArmourPct: roundPct(appliedArmourPctByType[i]!),
       armourDrPct: roundPct(layer.armourReduction * 100), uncappedDrPct: roundPct(layer.armourReduction * 100 + layer.rawTypeDr),
+      ...(maxDr !== 90 && { drCapPct: roundPct(maxDr) }),
       additionalDrPct: roundPct(layer.baseTypeDr), additionalDrSources: mitigationSources(db, layer.drStats, 'BASE'),
       enemyOverwhelmPct: layer.overwhelm * 100, totalDrPct: roundPct(layer.totalDr * 100),
       additiveTakenIncPct: roundPct(layer.additive), additiveTakenSources: mitigationSources(db, layer.names, 'INC'),

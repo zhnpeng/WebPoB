@@ -11158,4 +11158,98 @@ Implicits: 0
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe1_eternal_damnation_juggernaut_defence',
+    title: "PoE 1 (#69/#70/#71) — Juggernaut Unbreakable/Unrelenting + Eternal Damnation + Brass Dome + Emperor's Vigilance + Progenesis + Arctic Armour",
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="100" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="Juggernaut" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="1" ascendClassId="1" nodes="47175,17765,49153,1734,23972,56789,51998,53816"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" slot="Helmet">
+      <Gem gemId="Metadata/Items/Gems/SkillGemDetermination" skillId="Determination" nameSpec="Determination" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemArcticArmour" skillId="ArcticArmour" nameSpec="Arctic Armour" level="21" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Eternal Damnation
+Agate Amulet
+Implicits: 1
++20 to Strength and Intelligence
++59 to maximum Mana
++13% to Chaos Resistance
+-5% to all maximum Resistances
+Gain additional Elemental Damage Reduction equal to half your Chaos Resistance
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+The Brass Dome
+Gladiator Plate
+ArmourBasePercentile: 1
+Quality: 20
+Implicits: 0
+380% increased Armour
++5% to all maximum Elemental Resistances
+Strength provides no bonus to Maximum Life
+Take no Extra Damage from Critical Strikes
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Emperor's Vigilance
+Steel Kite Shield
+ArmourBasePercentile: 1
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 0
+22% Chance to Block Spell Damage
+1000% increased Armour and Energy Shield
+Damage taken from Blocked Hits cannot bypass Energy Shield
+Damage taken from Unblocked hits always bypasses Energy Shield
+Glancing Blows
+    </Item>
+    <Item id="4">
+Rarity: RARE
+Bastion Crown
+Eternal Burgonet
+ArmourBasePercentile: 1
+Quality: 20
+Implicits: 0
++120 to maximum Life
++180% to all Elemental Resistances
++86% to Chaos Resistance
++4 to Maximum Endurance Charges
+    </Item>
+    <Item id="5">
+Rarity: UNIQUE
+Progenesis
+Amethyst Flask
+Quality: 20
+Implicits: 2
+{enchant}{crafted}63% increased effect
+{enchant}{crafted}Gains no Charges during Effect
+When Hit during effect, 25% of Life loss from Damage taken occurs over 4 seconds instead
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Amulet" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+      <Slot name="Weapon 2" itemId="3"/>
+      <Slot name="Helmet" itemId="4"/>
+      <Slot name="Flask 1" itemId="5" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Uber"/>
+    <Input name="useEnduranceCharges" boolean="true"/>
+    <Input name="conditionStationary" number="1"/>
+    <Input name="customMods" string="+15% to all maximum Elemental Resistances
++4% to maximum Chaos Resistance
+25% increased effect of Non-Curse Auras from your Skills"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+  },
 );

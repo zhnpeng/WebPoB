@@ -199,6 +199,26 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     }[locale]);
     expect(html).toContain('97% → ');
     expect(html).toContain({ en: 'Total DR 90% (90% cap)', 'zh-CN': '总减伤 90%（上限 90%）', 'zh-TW': '總減傷 90%（上限 90%）' }[locale]);
+
+    lightning.uncappedDrPct = 80;
+    lightning.drCapPct = 60;
+    lightning.totalDrPct = 60;
+    const customCapHtml = render(locale, summary);
+    expect(customCapHtml).toContain({
+      en: 'Armour + Add. DR Additive · Cap 60%',
+      'zh-CN': '护甲+额外减伤同池加法 · 上限 60%',
+      'zh-TW': '護甲+額外減傷同池加法 · 上限 60%',
+    }[locale]);
+    expect(customCapHtml).toContain({
+      en: 'Uncapped 80% → Capped 60%',
+      'zh-CN': '未封顶合计 80% → 封顶 60%',
+      'zh-TW': '未封頂合計 80% → 封頂 60%',
+    }[locale]);
+    expect(customCapHtml).toContain({
+      en: 'Total DR 60% (60% cap)',
+      'zh-CN': '总减伤 60%（上限 60%）',
+      'zh-TW': '總減傷 60%（上限 60%）',
+    }[locale]);
   });
 
   it.each(locales)('shows both recovery phases and the game-specific recharge delay in %s', locale => {

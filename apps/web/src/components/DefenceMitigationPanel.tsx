@@ -989,6 +989,7 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
   const preventedByRes = chaosImmune ? row.afterShift : row.afterShift * Math.min(100, row.effectiveResistPct) / 100;
   const preventedByDr = chaosImmune ? 0 : (row.afterShift - preventedByRes) * row.totalDrPct / 100;
   const uncappedDrPct = row.uncappedDrPct ?? row.armourDrPct + row.additionalDrPct;
+  const drCapPct = row.drCapPct ?? 90;
   const hitChange = (prevented: number) => `${prevented < 0 ? '+' : '−'}${amount(Math.abs(prevented))}`;
   const card = 'min-w-0 space-y-1 rounded border border-[var(--line)] bg-[var(--field)] p-2';
 
@@ -1023,7 +1024,7 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
       </section>
       <section className={card}>
         <h5 className="font-semibold text-zinc-200">{uiText(locale, '抗性与护甲 + 额外减伤', 'Resistance & Armour + Additional DR', '抗性與護甲 + 額外減傷')}</h5>
-        <span className={stackingBadge}>{uiText(locale, '护甲+额外减伤同池加法 · 上限 90%', 'Armour + Add. DR Additive · Cap 90%', '護甲+額外減傷同池加法 · 上限 90%')}</span>
+        <span className={stackingBadge}>{uiText(locale, `护甲+额外减伤同池加法 · 上限 ${pct(drCapPct)}`, `Armour + Add. DR Additive · Cap ${pct(drCapPct)}`, `護甲+額外減傷同池加法 · 上限 ${pct(drCapPct)}`)}</span>
         {row.damageType !== 'Physical' && <div>{uiText(locale, '有效抗性', 'Effective Resist')} {pct(row.effectiveResistPct)}</div>}
         {row.appliedArmourPct != null && row.appliedArmourPct !== (row.damageType === 'Physical' ? 100 : 0) && (
           <div className="text-zinc-100">{uiText(locale, `护甲套用比例 ${pct(row.appliedArmourPct)}`, `${pct(row.appliedArmourPct)} Armour applies`, `護甲套用比例 ${pct(row.appliedArmourPct)}`)}</div>
@@ -1031,13 +1032,13 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
         <div>{uiText(locale, '生效护甲', 'Applied armour', '生效護甲')} {amount(row.appliedArmour)} · {uiText(locale, '来伤', 'Hit', '來傷')} {amount(row.afterShift)} → {pct(row.armourDrPct)}</div>
         <div>{uiText(locale, '额外减伤（加法）', 'Additional DR (additive)', '額外減傷（加法）')} {signed(row.additionalDrPct)}</div>
         {sources(row.additionalDrSources)}
-        {uncappedDrPct > 90 && (
-          <div className="text-zinc-100">{uiText(locale, '未封顶合计', 'Uncapped', '未封頂合計')} {pct(uncappedDrPct)} → {uiText(locale, '封顶', 'Capped', '封頂')} 90%</div>
+        {uncappedDrPct > drCapPct && (
+          <div className="text-zinc-100">{uiText(locale, '未封顶合计', 'Uncapped', '未封頂合計')} {pct(uncappedDrPct)} → {uiText(locale, '封顶', 'Capped', '封頂')} {pct(drCapPct)}</div>
         )}
         <div>
           {row.damageType === 'Physical' && <>{uiText(locale, '物理碾压', 'Overwhelm', '物理壓制')} {pct(row.enemyOverwhelmPct)} · </>}
           {uiText(locale, '总减伤', 'Total DR', '總減傷')} {pct(row.totalDrPct)}
-          {uncappedDrPct > 90 && row.totalDrPct === 90 && uiText(locale, '（上限 90%）', ' (90% cap)')}
+          {uncappedDrPct > drCapPct && row.totalDrPct === drCapPct && uiText(locale, `（上限 ${pct(drCapPct)}）`, ` (${pct(drCapPct)} cap)`)}
         </div>
         {row.afterShift > 0 && (
           <div className="flex flex-wrap gap-x-2">

@@ -733,7 +733,6 @@ export function localizeItemNameIfKnown(
 
   if (trimmed === 'New Item') return uiText(locale, '自定义物品', trimmed, '自訂物品');
   if (trimmed === 'Militant Faith') return uiText(locale, '军团的信仰', trimmed, '軍團的信仰');
-  if (trimmed === 'Eternal Damnation') return uiText(locale, '永恒诅咒', trimmed, '永恆詛咒');
 
   if (/^FourUnique\w+$/i.test(trimmed)) return plannerUniqueLabel(trimmed, locale, context);
 
@@ -804,6 +803,7 @@ export function localizeItemNameIfKnown(
   }
   const uniqueHit = lookupUniqueWithTwFallback(trimmed, locale, effectiveGame);
   if (uniqueHit !== trimmed) return uniqueHit;
+  if (trimmed === 'Eternal Damnation') return uiText(locale, '永恒诅咒', trimmed, '永恆詛咒');
   const timeless = timelessNames.get(trimmed);
   if (timeless?.startsWith('timeless.jewel.')) return UI_MESSAGES[locale][timeless];
   const baseHit = lookupBaseWithTwFallback(trimmed, locale, effectiveGame);
