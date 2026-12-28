@@ -35,6 +35,13 @@ const ELEMENTAL_AVOID_STATS = ['AvoidAilments', 'AvoidElementalAilments', 'Avoid
 export const SHOCK_AVOID_STATS = ['AvoidShock', ...ELEMENTAL_AVOID_STATS] as const;
 export const SHOCK_AVOID_TRANSFER = 'ShockAvoidAppliesToElementalAilments';
 
+// Charge resolution takes a delta from the default three. An override replaces all bonuses.
+export function extraMaxCharges(db: ModDB, charge: 'Power' | 'Frenzy' | 'Endurance'): number {
+  const stat = 'Max' + charge + 'Charges';
+  const override = db.override([stat, charge + 'ChargesMax']);
+  return override === null ? db.sum('BASE', stat) : override - 3;
+}
+
 export function elementalAvoidStats(build: Build, db: ModDB): readonly string[] {
   return build.game === 'poe1' && db.flag(SHOCK_AVOID_TRANSFER)
     ? [...SHOCK_AVOID_STATS, SHOCK_AVOID_TRANSFER]
@@ -1741,13 +1748,16 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       source: 'Maximum Life increases and reductions applied to Maximum Rage',
     });
   }
+  const extraMaxPowerVal = extraMaxCharges(db, 'Power');
+  const extraMaxFrenzyVal = extraMaxCharges(db, 'Frenzy');
+  const extraMaxEnduranceVal = extraMaxCharges(db, 'Endurance');
   const chargesAndRage = resolveEffectiveChargesAndRage({
     baseMaxPower: 3,
-    extraMaxPower: db.sum('BASE', 'MaxPowerCharges'),
+    extraMaxPower: extraMaxPowerVal,
     baseMaxFrenzy: 3,
-    extraMaxFrenzy: db.sum('BASE', 'MaxFrenzyCharges'),
+    extraMaxFrenzy: extraMaxFrenzyVal,
     baseMaxEndurance: 3,
-    extraMaxEndurance: db.sum('BASE', 'MaxEnduranceCharges'),
+    extraMaxEndurance: extraMaxEnduranceVal,
     masterfulForm: hasMasterfulForm,
     badgeOfTheBrotherhood: hasBadgeOfBrotherhood,
     usePowerCharges: cfg.usePowerCharges,
@@ -1773,9 +1783,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
           : cfg.rage,
   });
 
-  const extraMaxPowerVal = db.sum('BASE', 'MaxPowerCharges');
-  const extraMaxFrenzyVal = db.sum('BASE', 'MaxFrenzyCharges');
-  const extraMaxEnduranceVal = db.sum('BASE', 'MaxEnduranceCharges');
   const maxPower =
     cfg.usePowerCharges && cfg.powerCharges > 3 && extraMaxPowerVal === 0
       ? Math.round(cfg.powerCharges)

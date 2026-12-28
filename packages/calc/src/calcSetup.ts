@@ -1,5 +1,5 @@
 import { collectSetupEquipment } from './setupCollectionRuntime.js';
-import { primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
+import { extraMaxCharges, primeCombatStancesAndResources, primeSetupConfig } from './setupConfigAndCharges.js';
 import { collectSetupTree } from './setupTreeCollection.js';
 /**
  * Stage 1 — CalcSetup:
@@ -1197,9 +1197,9 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       source: 'Triggered Offerings affect you' });
   }
   if (build.game === 'poe1') {
-    const preMaxPower = Math.max(0, Math.round(3 + db.sum('BASE', 'MaxPowerCharges')));
-    const preMaxFrenzy = Math.max(0, Math.round(3 + db.sum('BASE', 'MaxFrenzyCharges')));
-    const preMaxEndurance = Math.max(0, Math.round(3 + db.sum('BASE', 'MaxEnduranceCharges')));
+    const preMaxPower = Math.max(0, Math.round(3 + extraMaxCharges(db, 'Power')));
+    const preMaxFrenzy = Math.max(0, Math.round(3 + extraMaxCharges(db, 'Frenzy')));
+    const preMaxEndurance = Math.max(0, Math.round(3 + extraMaxCharges(db, 'Endurance')));
     db.setStat('PowerChargesMax', preMaxPower);
     db.setStat('FrenzyChargesMax', preMaxFrenzy);
     db.setStat('EnduranceChargesMax', preMaxEndurance);

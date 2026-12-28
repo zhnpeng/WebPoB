@@ -365,7 +365,7 @@ describe('Incoming hit and per-type mitigation', () => {
       { enemyLevel: baseCfg.enemyLevel, enemyIsBoss: baseCfg.enemyIsBoss },
     );
     const shaperRes = simulate('poe1', { ...baseCfg, ...shaperPatch }, []);
-    expect(shaperRes.summary.byType[1]!.enemyPenPct).toBe(3);
+    expect(shaperRes.summary.byType.every(row => row.enemyPenPct === 0)).toBe(true);
 
     const atziriPatch = buildEnemyHitConfigPatchFromPreset(
       shaperPatch.rawInputs,
@@ -373,7 +373,9 @@ describe('Incoming hit and per-type mitigation', () => {
       { enemyLevel: shaperPatch.enemyLevel, enemyIsBoss: shaperPatch.enemyIsBoss },
     );
     const atziriRes = simulate('poe1', { ...baseCfg, ...shaperPatch, ...atziriPatch }, []);
-    expect(atziriRes.summary.byType[1]!.enemyPenPct).toBe(10);
+    expect(atziriRes.summary.byType[1]).toMatchObject({
+      enemyPenPct: 8, enemyPenSource: 'preset', enemyPenPresetId: 'atziri_flameblast',
+    });
     expect(atziriRes.summary.byType[2]!.enemyPenPct).toBe(0);
     expect(atziriRes.summary.byType[3]!.enemyPenPct).toBe(0);
 
@@ -382,6 +384,85 @@ describe('Incoming hit and per-type mitigation', () => {
     expect(resetPatch.enemyIsBoss).toBe('Pinnacle');
     expect(resetPatch.rawInputs?._prePresetEnemyLevel).toBeUndefined();
     expect(resetPatch.rawInputs?.bossSkillPreset).toBeUndefined();
+  });
+
+  it.each([
+    ['uber_maven_memory_game', 0], ['maven_fireball', 0], ['uber_exarch_ball', 0],
+    ['eater_beam', 0], ['uber_eater_beam', 0], ['uber_maven_fireball', 30], ['uber_atziri_flameblast', 10],
+  ] as const)('uses only the current %s penetration, including for stale shared builds', (id, firePen) => {
+    const patch = preset(id);
+    const rawInputs = { ...patch.rawInputs, enemyFirePen: 15, enemyColdPen: 15 };
+    const { summary } = simulate('poe1', { ...patch, rawInputs });
+    expect(summary.byType.map(row => row.enemyPenPct)).toEqual([0, firePen, 0, 0, 0]);
+    for (const row of summary.byType) {
+      expect(row.enemyPenSource).toBe(row.enemyPenPct ? 'preset' : undefined);
+      expect(row.enemyPenPresetId).toBe(row.enemyPenPct ? id : undefined);
+    }
+    expect(rawInputs.enemyFirePen).toBe(15);
+  });
+
+  it.each([undefined, 'custom'])('distinguishes custom penetration from tier defaults with preset %s', presetId => {
+    const { summary } = simulate('poe1', {
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: {
+        ...(presetId && { bossSkillPreset: presetId }), enemyFirePen: 15, enemyColdPen: 0, enemyLightningPen: '',
+      },
+    });
+    expect(summary.byType[1]).toMatchObject({ enemyPenPct: 15, enemyPenSource: 'custom' });
+    expect(summary.byType[1]!.enemyPenPresetId).toBeUndefined();
+    expect(summary.byType[2]!.enemyPenPct).toBe(0);
+    expect(summary.byType[2]!.enemyPenSource).toBeUndefined();
+    expect(summary.byType[3]).toMatchObject({ enemyPenPct: 3, enemyPenSource: 'boss_tier' });
+    const uber = simulate('poe1', { enemyIsBoss: 'Pinnacle', rawInputs: { enemyIsBoss: 'Uber' } });
+    expect(uber.summary.byType[1]).toMatchObject({ enemyPenPct: 8, enemyPenSource: 'boss_tier' });
+  });
+
+  it.each([
+    [74, 0, 37], [75, 0, 37], [125, 0, 37], [0, 0, 0], [-20, 0, 0], [-20, 3, 2],
+  ])('uses capped Chaos Resistance %i and %i charges for elemental hits and DoTs', (res, charges, dr) => {
+    const { summary } = simulate('poe1', {
+      rawInputs: { ...physical(0), enemyFireDamage: 1000 }, useEnduranceCharges: charges > 0, enduranceCharges: charges,
+    }, [
+      mod('ChaosResist', res, 'OVERRIDE'), mod('FireResist', 0, 'OVERRIDE'),
+      ...parseModLines(['Gain additional Elemental Damage Reduction equal to half your Chaos Resistance'],
+        'Item: Eternal Damnation', { game: 'poe1' }),
+    ]);
+    const fire = summary.byType[1]!;
+    const mult = 1 - dr / 100;
+    expect(fire).toMatchObject({
+      additionalDrPct: dr, totalDrPct: dr, finalTaken: Math.round(1000 * mult),
+      dotTakenMult: mult, dotEhp: Math.round(4000 / mult), maxHitTaken: Math.round(4000 / mult),
+    });
+    if (res !== 0) expect(fire.additionalDrSources).toContainEqual({
+      source: 'Item: Eternal Damnation', stat: 'ElementalDamageReduction', type: 'BASE', value: res < 0 ? -10 : 37,
+    });
+    expect(summary.byType.map(row => row.additionalDrPct)).toEqual([charges * 4, dr, dr, dr, 0]);
+  });
+
+  it('caps armour and additional reduction before overwhelm and leaves armour out of DoT', () => {
+    const { summary } = simulate('poe1', { rawInputs: { ...physical(100), enemyPhysicalOverwhelm: 10 } }, [
+      ...parseModLines(['Maximum Damage Reduction for any Damage Type is 60%'], 'Cap', { game: 'poe1' }),
+      mod('Armour', 100000), mod('ElementalDamageReduction', 80), mod('FireResist', 0, 'OVERRIDE'),
+    ]);
+    expect(summary.byType[0]).toMatchObject({ totalDrPct: 50, dotTakenMult: 1 });
+    expect(summary.byType[1]).toMatchObject({ additionalDrPct: 60, totalDrPct: 60, dotTakenMult: 0.4, maxHitTaken: 10000 });
+  });
+
+  it("uses unblocked hits for Emperor's Vigilance max hit and block-weighted bypass for average EHP", () => {
+    const mods = [
+      mod('EnergyShield', 8000, 'OVERRIDE'), mod('BlockChance', 50), mod('DamageTakenFromBlockedHits', 50),
+      ...parseModLines([
+        'Damage taken from Unblocked hits always bypasses Energy Shield',
+        'Damage taken from Blocked Hits cannot bypass Energy Shield',
+      ], 'Shield', { game: 'poe1' }),
+    ];
+    const config = { rawInputs: { ...physical(1000), enemyDamageType: 'Melee' } };
+    const { defence, summary } = simulate('poe1', config, mods);
+    expect(summary.byType[0]).toMatchObject({ maxHitTaken: 4000, dotEhp: 12000 });
+    expect(summary.pools).toMatchObject({ lifeRemaining: 3000, esRemaining: 8000 });
+    expect(defence.effectiveHitPool).toBe(Math.round(4000 / 0.5 / 0.75));
+    const divineFlesh = simulate('poe1', config, [...mods, mod('AllDamageBypassEs', true, 'FLAG')]);
+    expect(divineFlesh.defence.effectiveHitPool).toBe(Math.round(4000 / 0.75));
   });
 
   it('applies DotDamageTaken (Heartstopper) and models usable partial-bypass ES and MoM buffers for DoT EHP', () => {

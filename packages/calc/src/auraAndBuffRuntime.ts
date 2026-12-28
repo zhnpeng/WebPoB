@@ -1961,10 +1961,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
                   (lowerGemName === 'pain offering' || lowerGemName === "covenant of k'tash"),
               ),
           );
+        const skillTypes = new Set(def.skillTypes?.map(type => type.toLowerCase()));
         const isNonAuraReservationBuff =
           build.game === 'poe1' &&
-          tags.has('buff') &&
-          !tags.has('aura') &&
+          (tags.has('buff') || skillTypes.has('buff')) &&
+          !tags.has('aura') && !skillTypes.has('aura') &&
           !/^aspect of the\b/i.test(lowerGemName) &&
           canonicalAuraName === null &&
           !isSmiteBuff;

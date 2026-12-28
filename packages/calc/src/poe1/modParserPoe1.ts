@@ -3147,6 +3147,30 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('StrengthOfBlood', 'FLAG', true, src)],
   },
   {
+    pattern: /^Gain additional Elemental Damage Reduction equal to half your Chaos Resistance$/i,
+    build: (_, src) => [{
+      ...mkMod('ElementalDamageReduction', 'BASE', 1, src),
+      tags: [{ type: 'PerStat', stat: 'ChaosResist', div: 2 }],
+    }],
+  },
+  {
+    pattern: /^(?:\{variant:2\}\s*)?Maximum Endurance, Frenzy and Power Charges is 0$/i,
+    build: (_, src) => ['EnduranceChargesMax', 'FrenzyChargesMax', 'PowerChargesMax']
+      .map(stat => mkMod(stat, 'OVERRIDE', 0, src)),
+  },
+  {
+    pattern: /^Maximum Damage Reduction for any Damage Type is (\d+)%$/i,
+    build: (m, src) => [mkMod('DamageReductionMax', 'OVERRIDE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Damage taken from Unblocked Hits always bypasses Energy Shield$/i,
+    build: (_, src) => [mkMod('UnblockedDamageDoesBypassES', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Damage taken from Blocked Hits cannot bypass Energy Shield$/i,
+    build: (_, src) => [mkMod('BlockedDamageDoesntBypassES', 'FLAG', true, src)],
+  },
+  {
     pattern: /^Strength provides no bonus to Maximum Life$/i,
     build: (_, src) => [mkMod('NoStrengthBonusToLife', 'FLAG', true, src)],
   },
@@ -3159,8 +3183,8 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod(`NoReservationAsAura:${m[1]!.trim()}`, 'FLAG', true, src)],
   },
   {
-    pattern: /^(\d+)% of Armour also applies to Chaos Damage taken from Hits$/i,
-    build: (m, src) => [mkMod('ArmourAppliesToChaos', 'BASE', Number(m[1]), src)],
+    pattern: /^(?:(\d+)% of )?Armour also applies to Chaos Damage taken from Hits$/i,
+    build: (m, src) => [mkMod('ArmourAppliesToChaos', 'BASE', Number(m[1] ?? 100), src)],
   },
   {
     pattern: /^All Damage can Shock$/i,
@@ -3676,7 +3700,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('EternalYouth', 'FLAG', true, src)],
   },
   {
-    pattern: /^When Hit during effect, (\d+)% of Life loss from Damage taken occurs over \d+ seconds instead$/i,
+    pattern: /^(?:When Hit during effect, )?(\d+)% of Life loss from Damage taken occurs over \d+ seconds instead$/i,
     build: (m, src) => [
       {
         ...mkMod('ProgenesisDamagePreventedPct', 'BASE', Number(m[1]), src),

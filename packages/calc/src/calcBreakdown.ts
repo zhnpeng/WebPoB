@@ -578,6 +578,7 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       } else {
         mechStats.push('ArmourDefendPct', 'ArmourAppliesTo' + type + 'DamageTaken');
         if (elemental) mechStats.push('ArmourAppliesToEle', 'ArmourAppliesToElementalPct');
+        if (type === 'Chaos' && build.game === 'poe1') mechStats.push('ArmourAppliesToChaos');
         if (type === 'Chaos' && build.game === 'poe2') {
           mechStats.push('ArmourAppliesToChaosDamage', 'EvasionAppliesToChaosDamageTaken');
         }

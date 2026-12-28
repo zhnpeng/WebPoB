@@ -11,6 +11,43 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../../..');
 
 describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
+  it('preserves signed PerStat scaling and zero charge overrides on Eternal Damnation', () => {
+    const source = 'Item: Eternal Damnation';
+    const db = new ModDB();
+    const mods = parseModLine('Gain additional Elemental Damage Reduction equal to half your Chaos Resistance',
+      source, { game: 'poe1' });
+    expect(mods).toMatchObject([{
+      name: 'ElementalDamageReduction', type: 'BASE', value: 1, source,
+      tags: [{ type: 'PerStat', stat: 'ChaosResist', div: 2 }],
+    }]);
+    db.addMods(mods);
+    for (const [res, dr] of [[74, 37], [75, 37], [0, 0], [-20, -10], [-21, -11]] as const) {
+      db.setStat('ChaosResist', res);
+      expect(db.sum('BASE', 'ElementalDamageReduction')).toBe(dr);
+    }
+    expect(parseModLine('{variant:2}Maximum Endurance, Frenzy and Power Charges is 0', source, { game: 'poe1' }))
+      .toMatchObject(['MaxEnduranceCharges', 'MaxFrenzyCharges', 'MaxPowerCharges']
+        .map(name => ({ name, type: 'OVERRIDE', value: 0, source })));
+  });
+
+  it('parses hit bypass, full chaos armour, damage reduction cap and scaled flask text', () => {
+    const db = new ModDB();
+    db.addMods(parseModLines([
+      'Damage taken from Unblocked hits always bypasses Energy Shield',
+      'Damage taken from Blocked Hits cannot bypass Energy Shield',
+      'Armour also applies to Chaos Damage taken from Hits',
+      'Maximum Damage Reduction for any Damage Type is 80%',
+      '40% of Life loss from Damage taken occurs over 4 seconds instead',
+    ], 'Equipment', { game: 'poe1' }));
+    expect(db.flag('UnblockedDamageDoesBypassES')).toBe(true);
+    expect(db.flag('BlockedDamageDoesntBypassES')).toBe(true);
+    expect(db.sum('BASE', 'ArmourAppliesToChaos')).toBe(100);
+    expect(db.override('DamageReductionMax')).toBe(80);
+    expect(db.sum('BASE', 'ProgenesisDamagePreventedPct')).toBe(0);
+    db.setCondition('UsingFlask', true);
+    expect(db.sum('BASE', 'ProgenesisDamagePreventedPct')).toBe(40);
+  });
+
   it('exports at least 150 PoE 1 extended modifier rules', () => {
     expect(POE1_EXTRA_MOD_RULES.length).toBeGreaterThanOrEqual(150);
   });

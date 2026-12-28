@@ -70,6 +70,133 @@ import { snapshots } from './oracleTestFixtures.js';
 import { estimatePoe2EnergySource } from './poe2/poe2MetaTriggers.js';
 import { countAffinityTags } from './poe2/poe2Sync2854Affinity.js';
 
+describe('PoE 1 Juggernaut defensive layers (#69–71)', () => {
+  beforeAll(() => {
+    const data = (name: string) => JSON.parse(fs.readFileSync(new URL(`../../../apps/web/public/data/poe1-${name}.json`, import.meta.url), 'utf8'));
+    registerTreeData(hydrateCompactTree(data('tree-3_30')));
+    registerGemsData('poe1', data('gems'));
+  });
+
+  function juggernaut(...nodes: number[]) {
+    const build = createEmptyBuild('poe1');
+    build.classId = 'Marauder';
+    build.ascendancyId = 'Juggernaut';
+    build.tree.treeVersion = '3_30';
+    build.tree.allocatedNodeIds = nodes;
+    build.config.rawInputs = { enemyCritChance: 0 };
+    return build;
+  }
+
+  const reduction = 'Gain additional Elemental Damage Reduction equal to half your Chaos Resistance';
+  function equipAmulet(build: Build, ...lines: string[]) {
+    build.items.amulet = {
+      id: 'amulet', name: 'Eternal Damnation', baseName: 'Agate Amulet', slotType: 'Amulet',
+      quality: 0, rarity: 'UNIQUE', implicits: [], explicits: [reduction, ...lines],
+    };
+    build.equipped.Amulet = 'amulet';
+  }
+
+  it('caps the combined Endurance, Unrelenting and Eternal Damnation pool while retaining each source', () => {
+    const build = juggernaut(56789);
+    equipAmulet(build, '+135% to Chaos Resistance');
+    build.config.useEnduranceCharges = true;
+    build.config.enduranceCharges = 12;
+    build.config.customMods = '+9 to Maximum Endurance Charges\n+60% to Fire Resistance';
+    const out = calculateBuild(build);
+    expect(out.coverage!.unparsedMods.map(mod => mod.text)).not.toContain(reduction);
+    const fire = out.defence.mitigationBreakdown!.byType[1]!;
+    expect(fire).toMatchObject({ additionalDrPct: 90, uncappedDrPct: 97, totalDrPct: 90, dotTakenMult: 0.1 });
+    expect(fire.additionalDrSources).toHaveLength(3);
+    expect(fire.additionalDrSources).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'Item (Amulet): Eternal Damnation', value: 37 }),
+      expect.objectContaining({ source: 'Tree: Unrelenting', value: 12 }),
+      expect.objectContaining({ source: 'Endurance Charges (12)', value: 48 }),
+    ]));
+  });
+
+  it('uses actual Chaos Resistance under Chaos Inoculation and still ignores chaos damage', () => {
+    const build = juggernaut(11455);
+    equipAmulet(build, '+80% to Chaos Resistance');
+    const rows = calculateBuild(build).defence.mitigationBreakdown!.byType;
+    expect(rows[1]!.additionalDrPct).toBe(10);
+    expect(rows[4]).toMatchObject({ totalTakenMult: 0, dotTakenMult: 0 });
+  });
+
+  it('applies the amulet maximum resistance penalty before halving Chaos Resistance', () => {
+    const build = juggernaut();
+    equipAmulet(build, '+150% to Chaos Resistance', '-5% to all maximum Resistances');
+    const { defence } = calculateBuild(build);
+    expect(defence.chaosResist).toBe(70);
+    expect(defence.mitigationBreakdown!.byType[1]!.additionalDrPct).toBe(35);
+  });
+
+  it('overrides all three charge maxima even with explicit counts and extra charges', () => {
+    const build = juggernaut(56789);
+    equipAmulet(build, '+60% to Chaos Resistance', '{variant:2}Maximum Endurance, Frenzy and Power Charges is 0');
+    Object.assign(build.config, {
+      usePowerCharges: true, useFrenzyCharges: true, useEnduranceCharges: true,
+      powerCharges: 5, frenzyCharges: 5, enduranceCharges: 5, customMods: '+2 to Maximum Endurance Charges',
+    });
+    const setup = runCalcSetup(build);
+    expect(setup).toMatchObject({ maxPower: 0, maxFrenzy: 0, maxEndurance: 0 });
+    for (const name of ['Power', 'Frenzy', 'Endurance']) {
+      expect(setup.db.getEvalContext().multipliers[name + 'Charge']).toBe(0);
+    }
+    expect(runCalcDefence(build, setup).defence.mitigationBreakdown!.byType[1]!.additionalDrPct).toBe(0);
+  });
+
+  it('applies Unbreakable once on node 53816 and all armour with The Fourth Vow', () => {
+    const build = juggernaut(53816);
+    build.config.customMods = '+10000 to Armour';
+    const chaos = () => calculateBuild(build).defence.mitigationBreakdown!.byType[4]!;
+    expect(chaos()).toMatchObject({ appliedArmourPct: 15, appliedArmour: 1500 });
+    build.tree.allocatedNodeIds = [];
+    build.config.customMods += '\nArmour also applies to Chaos Damage taken from Hits';
+    expect(chaos()).toMatchObject({ appliedArmourPct: 100, appliedArmour: 10000 });
+  });
+
+  it('removes the full Strength life bonus with The Brass Dome', () => {
+    const build = juggernaut();
+    build.config.customMods = '+200 to Strength';
+    const base = calculateBuild(build).defence;
+    build.config.customMods += '\nStrength provides no bonus to Maximum Life';
+    expect(calculateBuild(build).defence.life).toBe(base.life - Math.floor(base.str / 2));
+  });
+
+  it('excludes Arctic Armour, Tempest Shield and Petrified Blood from increased Aura Effect', () => {
+    const build = juggernaut();
+    build.config.rawInputs = { conditionStationary: true };
+    build.config.customMods = '22% increased effect of Non-Curse Auras from your Skills';
+    build.skills = [{ id: 'buff', label: 'Buff', enabled: true, gems: [
+      { instanceId: 'arctic', gemId: 'poe1_arcticarmour', level: 21, quality: 0, enabled: true },
+      { instanceId: 'tempest', gemId: 'poe1_tempestshield', level: 20, quality: 0, enabled: true },
+      { instanceId: 'blood', gemId: 'poe1_petrifiedblood', level: 20, quality: 0, enabled: true },
+    ] }];
+    const { db } = runCalcSetup(build);
+    expect(db.sum('INC', 'AuraEffect')).toBe(22);
+    expect(db.more('PhysicalDamageTakenWhenHit')).toBeCloseTo(0.79);
+    expect(db.more('FireDamageTakenWhenHit')).toBeCloseTo(0.79);
+    expect(db.sum('BASE', 'SpellBlockChance')).toBe(25);
+    expect(db.sum('BASE', 'LifeLossBelowHalfPrevented')).toBe(40);
+  });
+
+  it('delays 40% of hit life loss once with 63% increased Progenesis effect', () => {
+    const build = juggernaut();
+    build.items.flask = {
+      id: 'flask', name: 'Progenesis', baseName: 'Amethyst Flask', slotType: 'Flask 1', quality: 0,
+      rarity: 'UNIQUE', implicits: [], explicits: [
+        '63% increased effect', 'When Hit during effect, 25% of Life loss from Damage taken occurs over 4 seconds instead',
+      ],
+    };
+    build.equipped['Flask 1'] = 'flask';
+    build.activeFlaskSlots = { 'Flask 1': true };
+    const out = calculateBuild(build).defence;
+    expect(out.mitigationBreakdown!.activeBuffers?.find(buffer => buffer.id === 'prevented_life_loss'))
+      .toMatchObject({ value: '40%', sources: [{ source: 'Flask (Flask 1): Progenesis', value: 40 }] });
+    expect(out.maxPhysHitTaken).toBe(Math.round(out.lifeUnreserved / 0.6));
+  });
+});
+
 describe('PoE 2 Cultivation and Alloy mechanism checks (#64, #65)', () => {
   it('uses complete hundreds of Life for Decay and only grants Damage to DoTs', () => {
     const db = new ModDB();

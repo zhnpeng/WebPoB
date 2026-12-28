@@ -66,10 +66,7 @@ export const FULL_UTILITY_FLASK_BUFFS: Record<string, readonly string[]> = {
   'Corundum Flask': ['30% increased Stun Threshold'],
   'Gold Flask': ['+30% to Item Rarity'],
   'Iron Flask': ['+200 to Ward'],
-  Progenesis: [
-    '+35% to Chaos Resistance',
-    '25% of Life loss from Damage taken occurs over 4 seconds instead',
-  ],
+  Progenesis: ['+35% to Chaos Resistance'],
 };
 
 const CANONICAL_UTILITY_FLASK_BASES: readonly string[] = [
@@ -621,11 +618,9 @@ export function evaluateActiveFlasks(
       );
       if (mProg) {
         foundProgenesisLine = true;
-        progenesisDelayPct = Math.max(
-          progenesisDelayPct,
-          Math.trunc(Number(mProg[1]) * effectMult),
-        );
-        const scaledProg = `${Math.trunc(Number(mProg[1]) * effectMult)}% of Life loss from Damage taken occurs over 4 seconds instead`;
+        const delayPct = truncPoB(Number(mProg[1]) * effectMult);
+        progenesisDelayPct = Math.max(progenesisDelayPct, delayPct);
+        const scaledProg = line.replace(mProg[1]! + '%', delayPct + '%');
         explicitLines.push(scaledProg);
         modLines.push(scaledProg);
         sources.push(src);
@@ -760,8 +755,13 @@ export function evaluateActiveFlasks(
       }
     }
 
-    if (isProgenesis && !foundProgenesisLine && baseName !== 'Progenesis') {
-      progenesisDelayPct = Math.max(progenesisDelayPct, Math.trunc(25 * effectMult));
+    if (isProgenesis && !foundProgenesisLine) {
+      const delayPct = truncPoB(25 * effectMult);
+      progenesisDelayPct = Math.max(progenesisDelayPct, delayPct);
+      const line = delayPct + '% of Life loss from Damage taken occurs over 4 seconds instead';
+      baseBuffLines.push(line);
+      modLines.push(line);
+      sources.push(src);
     }
 
     perFlask.push({

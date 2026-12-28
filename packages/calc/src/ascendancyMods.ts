@@ -356,7 +356,10 @@ function applyPoe1PreStatAscendancies(
     if (!db.flag('BodyArmourDoubled')) {
       addMod(db, 'BodyArmourDoubled', 'FLAG', true, src);
     }
-    addMod(db, 'ArmourAppliesToChaos', 'BASE', 15, src);
+    if (!hasSourceMod(db, 'ArmourAppliesToChaos', 'unbreakable') &&
+        !hasSourceMod(db, 'ArmourAppliesToChaosDamageTaken', 'unbreakable')) {
+      addMod(db, 'ArmourAppliesToChaos', 'BASE', 15, src);
+    }
   }
 
   if (nodes.has('untiring')) {
