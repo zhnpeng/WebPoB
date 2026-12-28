@@ -109,6 +109,7 @@ export interface CompactGemLevelEntry {
   asm?: number;
   cc?: number;
   mc?: number;
+  rl?: number;
   st?: string[];
   stZh?: string[];
   stZhTw?: string[];
@@ -1319,6 +1320,7 @@ function hydrateLevelScaling(
       ...(snap.am !== undefined ? { attackDamageMultiplierPct: snap.am } : {}),
       ...(snap.de !== undefined ? { damageEffectivenessPct: snap.de } : {}),
       ...(snap.mc !== undefined ? { manaCost: snap.mc } : {}),
+      ...(snap.rl !== undefined ? { reqLevel: snap.rl } : {}),
       ...(snap.st && snap.st.length > 0 ? { stats: snap.st } : {}),
       ...(compiledMods ? { compiledMods } : {}),
       ...(skillData ? { skillData } : {}),

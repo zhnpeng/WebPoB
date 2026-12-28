@@ -450,6 +450,7 @@ export interface GemDefinition {
       attackDamageMultiplierPct?: number;
       damageEffectivenessPct?: number;
       manaCost?: number;
+      reqLevel?: number;
       stats?: string[];
       compiledMods?: CompiledGemMod[];
       skillData?: Record<string, number>;
