@@ -39,7 +39,7 @@ function renderedModifierText(text: string): string {
 const POE1_INFLUENCE_HEADER_RE =
   /^\s*(Shaper Item|Elder Item|Crusader Item|Hunter Item|Redeemer Item|Warlord Item|Searing Exarch Item|Eater of Worlds Item|Synthesised Item)\s*$/gim;
 const JEWEL_METADATA_HEADER_RE =
-  /^\s*(?:(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+(?:\s+Historic)?|Radius\s*[:：]\s*[^\r\n]+)\s*$/gim;
+  /^\s*(?:(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+(?:[ \t]+[A-Za-z][A-Za-z0-9_-]*)?|Radius\s*[:：]\s*[^\r\n]+)\s*$/gim;
 
 function extractPreservedInfluenceHeaders(rawText?: string, preserveJewelHeaders = false): string[] {
   if (!rawText) return [];

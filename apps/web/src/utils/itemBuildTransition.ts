@@ -97,8 +97,13 @@ export function poe2LimitedJewelKey(item: Item): string | undefined {
   )?.[0];
 }
 
-function resolveCanonicalUniqueJewelEnName(item: Item, game: GameId): string | null {
+function resolveCanonicalUniqueJewelEnName(
+  item: Item,
+  game: GameId,
+  opts?: { allowCrossGameAliasFallback?: boolean },
+): string | null {
   const coldMap = game === 'poe1' ? POE1_UNIQUE_JEWEL_ZH_TO_EN : POE2_UNIQUE_JEWEL_ZH_TO_EN;
+  const fallbackColdMap = game === 'poe1' ? POE2_UNIQUE_JEWEL_ZH_TO_EN : POE1_UNIQUE_JEWEL_ZH_TO_EN;
   for (const raw of [item.name, item.nameZh, item.nameZhTw]) {
     const trimmed = raw?.trim();
     if (!trimmed) continue;
@@ -112,6 +117,10 @@ function resolveCanonicalUniqueJewelEnName(item: Item, game: GameId): string | n
       lookupUniqueNameEnFromZh(trimmed, game) ??
       lookupUniqueNameEnFromZh(simp, game);
     if (dictEn) return dictEn.trim().toLowerCase();
+    if (opts?.allowCrossGameAliasFallback) {
+      const crossCold = fallbackColdMap[trimmed] ?? fallbackColdMap[simp];
+      if (crossCold) return crossCold;
+    }
   }
   return null;
 }
@@ -125,6 +134,28 @@ function resolveCanonicalPoe1LimitedJewelKey(item: Item): string | null {
 }
 
 const POE1_VERIFIED_LIMITED_JEWEL_MAP = POE1_VERIFIED_LIMITED_JEWELS;
+
+/**
+ * Upstream PoB `Limited to: 1 Survival` shared equip-limit group across the three legacy quest
+ * Survival jewels (`Survival Instincts`, `Survival Secrets`, `Survival Skills`).
+ * Note: `Fight for Survival` (`Limited to: 2`) is unrelated and keeps its own independent limit key.
+ */
+const POE1_SHARED_JEWEL_LIMIT_GROUPS: Readonly<Record<string, string>> = {
+  'survival instincts': 'poe1:group:survival',
+  'survival secrets': 'poe1:group:survival',
+  'survival skills': 'poe1:group:survival',
+};
+
+function extractExplicitJewelLimitHeader(item: Item): { limit: number; groupTag?: string } | null {
+  const text = [item.rawText ?? '', ...item.implicits, ...item.explicits].join('\n');
+  const limitMatch = text.match(/^(?:Limited to|仅限|僅限)\s*[:：]\s*(\d+)(?:[ \t]+([A-Za-z][A-Za-z0-9_-]*))?\s*$/im);
+  if (!limitMatch) return null;
+  const limit = Number(limitMatch[1]);
+  if (!Number.isInteger(limit) || limit <= 0) return null;
+  const rawTag = limitMatch[2]?.trim().toLowerCase();
+  const groupTag = rawTag && rawTag !== 'historic' ? rawTag : undefined;
+  return { limit, ...(groupTag ? { groupTag } : {}) };
+}
 
 export function isPoe1InvalidHistoricJewelSocket(nodeId: number): boolean {
   return POE1_NESTED_EXPANSION_SOCKET_IDS.has(nodeId) || nodeId >= 65536;
@@ -140,32 +171,54 @@ export function uniqueJewelIdentityKey(item: Item | undefined | null, game: Game
     const canonical = resolveCanonicalPoe1LimitedJewelKey(item);
     if (canonical) return `poe1:${canonical}`;
   }
-  const enName = resolveCanonicalUniqueJewelEnName(item, game);
+  const enName = resolveCanonicalUniqueJewelEnName(item, game, { allowCrossGameAliasFallback: true });
   const fallbackRaw = (item.name || item.nameZh || item.nameZhTw || '').trim();
   const primary = (enName || toSimplifiedZh(fallbackRaw)).trim().toLowerCase();
   return primary ? `unique:${game}:${primary}` : null;
 }
 
+export function uniqueJewelLimitGroupKey(item: Item | undefined | null, game: GameId): string | null {
+  if (!item || item.rarity !== 'UNIQUE') return null;
+  if (isHistoricTimelessJewel(item, game)) return null;
+  if (game === 'poe1') {
+    const canonical = resolveCanonicalPoe1LimitedJewelKey(item);
+    if (canonical && POE1_SHARED_JEWEL_LIMIT_GROUPS[canonical]) {
+      return POE1_SHARED_JEWEL_LIMIT_GROUPS[canonical]!;
+    }
+  }
+  const explicitHeader = extractExplicitJewelLimitHeader(item);
+  if (explicitHeader?.groupTag) {
+    return `${game}:group:${explicitHeader.groupTag}`;
+  }
+  return uniqueJewelIdentityKey(item, game);
+}
+
 export function resolveLimitedUniqueJewelRule(
   item: Item | undefined | null,
   game: GameId,
-): { key: string; limit: number } | null {
+): { key: string; groupKey: string; limit: number } | null {
   if (!item || item.rarity !== 'UNIQUE') return null;
   if (isHistoricTimelessJewel(item, game)) return null;
   if (game === 'poe2') {
     const key = poe2LimitedJewelKey(item);
-    if (key) return { key: `poe2:${key}`, limit: key === 'Grand Spectrum' ? 3 : 1 };
+    if (key) {
+      const idKey = `poe2:${key}`;
+      return { key: idKey, groupKey: idKey, limit: key === 'Grand Spectrum' ? 3 : 1 };
+    }
   } else {
     const canonical = resolveCanonicalPoe1LimitedJewelKey(item);
-    if (canonical) return { key: `poe1:${canonical}`, limit: POE1_VERIFIED_LIMITED_JEWEL_MAP[canonical]! };
+    if (canonical) {
+      const idKey = `poe1:${canonical}`;
+      const groupKey = POE1_SHARED_JEWEL_LIMIT_GROUPS[canonical] ?? idKey;
+      return { key: idKey, groupKey, limit: POE1_VERIFIED_LIMITED_JEWEL_MAP[canonical]! };
+    }
   }
-  const text = [item.rawText ?? '', ...item.implicits, ...item.explicits].join('\n');
-  const limitMatch = text.match(/^(?:Limited to|仅限|僅限)\s*[:：]\s*(\d+)\b/im);
-  if (limitMatch) {
-    const limit = Number(limitMatch[1]);
+  const explicitHeader = extractExplicitJewelLimitHeader(item);
+  if (explicitHeader) {
     const idKey = uniqueJewelIdentityKey(item, game);
-    if (Number.isInteger(limit) && limit > 0 && idKey) {
-      return { key: idKey, limit };
+    if (idKey) {
+      const groupKey = explicitHeader.groupTag ? `${game}:group:${explicitHeader.groupTag}` : idKey;
+      return { key: idKey, groupKey, limit: explicitHeader.limit };
     }
   }
   return null;
@@ -180,19 +233,21 @@ export function resolveEffectiveUniqueJewelLimit(
   item: Item | undefined | null,
   peers: ReadonlyArray<Item | undefined | null>,
   game: GameId,
-): { identityKey: string; limit: number } | null {
+): { identityKey: string; groupKey: string; limit: number } | null {
   const identityKey = uniqueJewelIdentityKey(item, game);
   if (!identityKey) return null;
   const direct = resolveLimitedUniqueJewelRule(item, game);
   let minLimit = direct ? direct.limit : Infinity;
+  let resolvedGroupKey = direct?.groupKey ?? uniqueJewelLimitGroupKey(item, game) ?? identityKey;
   for (const peer of peers) {
     if (!peer || uniqueJewelIdentityKey(peer, game) !== identityKey) continue;
     const peerRule = resolveLimitedUniqueJewelRule(peer, game);
     if (peerRule && peerRule.limit < minLimit) {
       minLimit = peerRule.limit;
+      resolvedGroupKey = peerRule.groupKey;
     }
   }
-  return Number.isFinite(minLimit) ? { identityKey, limit: minLimit } : null;
+  return Number.isFinite(minLimit) ? { identityKey, groupKey: resolvedGroupKey, limit: minLimit } : null;
 }
 
 /** Existing socket policy using the caller-resolved requested tree, without mutation. */
@@ -228,11 +283,14 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
     const limitedRule = resolveEffectiveUniqueJewelLimit(item, peerItems, cur.game);
     if (limitedRule) {
       const conflicts = Object.entries(nextSockets)
-        .filter(([id, itemId]) =>
-          Number(id) !== nodeId &&
-          nextItems[itemId] &&
-          uniqueJewelIdentityKey(nextItems[itemId], cur.game) === limitedRule.identityKey,
-        )
+        .filter(([id, itemId]) => {
+          if (Number(id) === nodeId || !nextItems[itemId]) return false;
+          const other = nextItems[itemId]!;
+          return (
+            uniqueJewelLimitGroupKey(other, cur.game) === limitedRule.groupKey ||
+            uniqueJewelIdentityKey(other, cur.game) === limitedRule.identityKey
+          );
+        })
         .sort((a, b) => Number(b[0]) - Number(a[0]));
       for (const [id] of conflicts.slice(0, Math.max(0, conflicts.length - limitedRule.limit + 1))) {
         delete nextSockets[Number(id)];

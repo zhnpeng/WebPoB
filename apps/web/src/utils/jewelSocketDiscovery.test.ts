@@ -560,4 +560,153 @@ describe('jewelSocketDiscovery & itemBuildTransition shared contracts', () => {
       expect(next.tree.socketedJewels).toEqual({ 36634: 'copy_1', 61419: 'copy_2' });
     }
   });
+
+  it('enforces the shared Limited to: 1 Survival group across Survival Instincts, Survival Secrets, and Survival Skills while keeping Fight for Survival independent (R5-1)', () => {
+    const tree = getTreeForGame('poe1', '3_30');
+    const build = createEmptyBuild('poe1');
+    build.tree.treeVersion = '3_30';
+    build.classId = 'Witch';
+    build.tree.allocatedNodeIds = [54447, 36634, 61419, 26725];
+
+    const instincts = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        'Survival Instincts',
+        'Viridian Jewel',
+        'Limited to: 1 Survival',
+        'Implicits: 0',
+        '+20 to Dexterity',
+      ].join('\n'),
+      'imp_item_1',
+      'poe1',
+    )!;
+    const secrets = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        'Survival Secrets',
+        'Cobalt Jewel',
+        'Limited to: 1 Survival',
+        'Implicits: 0',
+        '3% Regenerate Mana per second',
+      ].join('\n'),
+      'imp_item_2',
+      'poe1',
+    )!;
+    const skillsZh = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        '生存技巧',
+        'Crimson Jewel',
+        'Implicits: 0',
+        '+50 to Armour',
+      ].join('\n'),
+      'imp_item_3',
+      'poe1',
+    )!;
+    const fightForSurvival1 = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        'Fight for Survival',
+        'Viridian Jewel',
+        'Limited to: 2',
+        'Implicits: 0',
+        '12% increased Cold Damage',
+      ].join('\n'),
+      'fight_1',
+      'poe1',
+    )!;
+    const fightForSurvival2 = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        'Fight for Survival',
+        'Viridian Jewel',
+        'Limited to: 2',
+        'Implicits: 0',
+        '14% increased Cold Damage',
+      ].join('\n'),
+      'fight_2',
+      'poe1',
+    )!;
+
+    // 1. Survival Instincts at #36634 -> Survival Secrets warns about #36634 and evicts it while keeping Instincts in stash
+    build.items = { imp_item_1: instincts, imp_item_2: secrets, imp_item_3: skillsZh };
+    build.tree.socketedJewels = { 36634: 'imp_item_1' };
+    expect(describeJewelEvictionConflict(build, tree, 61419, secrets, 'en')?.conflictingSocketIds).toEqual([36634]);
+    const afterSecrets = allocateAndSocketJewelInBuild(build, 61419, secrets, tree);
+    expect(afterSecrets.tree.socketedJewels).toEqual({ 61419: 'imp_item_2' });
+    expect(afterSecrets.items.imp_item_1).toEqual(instincts);
+
+    // 2. Chinese headerless Survival Skills (生存技巧) also shares the Survival limit group and evicts #61419
+    expect(describeJewelEvictionConflict(afterSecrets, tree, 26725, skillsZh, 'zh-CN')?.conflictingSocketIds).toEqual([61419]);
+    const afterSkills = allocateAndSocketJewelInBuild(afterSecrets, 26725, skillsZh, tree);
+    expect(afterSkills.tree.socketedJewels).toEqual({ 26725: 'imp_item_3' });
+
+    // 3. Unrelated Fight for Survival (Limited to: 2) coexists cleanly alongside a socketed Survival jewel
+    expect(describeJewelEvictionConflict(afterSkills, tree, 36634, fightForSurvival1, 'en')).toBeNull();
+    const withFight1 = allocateAndSocketJewelInBuild(afterSkills, 36634, fightForSurvival1, tree);
+    expect(describeJewelEvictionConflict(withFight1, tree, 61419, fightForSurvival2, 'en')).toBeNull();
+    const withFight2 = allocateAndSocketJewelInBuild(withFight1, 61419, fightForSurvival2, tree);
+    expect(withFight2.tree.socketedJewels).toEqual({
+      26725: 'imp_item_3',
+      36634: 'fight_1',
+      61419: 'fight_2',
+    });
+  });
+
+  it('canonicalizes mixed-language explicit-limit unique jewels in PoE 2 without importing PoE 1 catalog limits onto headerless PoE 2 jewels (R5-2)', () => {
+    const poe2Tree = getTreeForGame('poe2', '1_0');
+    const enRainWithLimit = parseItemText(
+      [
+        'Rarity: UNIQUE',
+        'Rain of Splinters',
+        'Ruby',
+        'Limited to: 1',
+        'Implicits: 0',
+        '10% increased Damage',
+      ].join('\n'),
+      'imp_en_rain',
+      'poe2',
+    )!;
+
+    for (const zhAlias of ['碎鏃雨', '碎镞雨', '碎雨']) {
+      const build = createEmptyBuild('poe2');
+      build.tree.treeVersion = '1_0';
+      build.classId = 'Sorceress';
+      build.tree.allocatedNodeIds = [54447, 28544, 25970];
+      const zhRainWithLimit = parseItemText(
+        [
+          'Rarity: UNIQUE',
+          zhAlias,
+          'Ruby',
+          'Limited to: 1',
+          'Implicits: 0',
+          '10% increased Damage',
+        ].join('\n'),
+        'imp_zh_rain',
+        'poe2',
+      )!;
+      build.items = { imp_zh_rain: zhRainWithLimit, imp_en_rain: enRainWithLimit };
+      build.tree.socketedJewels = { 28544: 'imp_zh_rain' };
+
+      expect(describeJewelEvictionConflict(build, poe2Tree, 25970, enRainWithLimit, 'en')?.conflictingSocketIds).toEqual([
+        28544,
+      ]);
+      const afterSocket = allocateAndSocketJewelInBuild(build, 25970, enRainWithLimit, poe2Tree);
+      expect(afterSocket.tree.socketedJewels).toEqual({ 25970: 'imp_en_rain' });
+      expect(afterSocket.items.imp_zh_rain).toEqual(zhRainWithLimit);
+    }
+
+    // Headerless synthetic PoE 2 Rain of Splinters must NOT inherit PoE 1 catalog limits
+    const headerlessBuild = createEmptyBuild('poe2');
+    headerlessBuild.tree.treeVersion = '1_0';
+    headerlessBuild.classId = 'Sorceress';
+    headerlessBuild.tree.allocatedNodeIds = [54447, 28544, 25970];
+    const headerless1 = parseItemText(['Rarity: UNIQUE', '碎鏃雨', 'Ruby', 'Implicits: 0', '10% increased Damage'].join('\n'), 'h1', 'poe2')!;
+    const headerless2 = parseItemText(['Rarity: UNIQUE', 'Rain of Splinters', 'Ruby', 'Implicits: 0', '10% increased Damage'].join('\n'), 'h2', 'poe2')!;
+    headerlessBuild.items = { h1: headerless1, h2: headerless2 };
+    headerlessBuild.tree.socketedJewels = { 28544: 'h1' };
+    expect(describeJewelEvictionConflict(headerlessBuild, poe2Tree, 25970, headerless2, 'en')).toBeNull();
+    const bothHeaderless = allocateAndSocketJewelInBuild(headerlessBuild, 25970, headerless2, poe2Tree);
+    expect(bothHeaderless.tree.socketedJewels).toEqual({ 28544: 'h1', 25970: 'h2' });
+  });
 });

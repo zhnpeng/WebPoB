@@ -17,6 +17,7 @@ import {
   isPoe1InvalidHistoricJewelSocket,
   resolveEffectiveUniqueJewelLimit,
   uniqueJewelIdentityKey,
+  uniqueJewelLimitGroupKey,
 } from './itemBuildTransition';
 import { canSocketPoe2JewelInNode, listBuildJewelSocketEntries } from './jewelSockets';
 import {
@@ -483,7 +484,12 @@ export function describeJewelEvictionConflict(
   );
   if (limitedRule) {
     const conflicts = otherEntries
-      .filter(e => e.item && uniqueJewelIdentityKey(e.item, build.game) === limitedRule.identityKey)
+      .filter(
+        e =>
+          e.item &&
+          (uniqueJewelLimitGroupKey(e.item, build.game) === limitedRule.groupKey ||
+            uniqueJewelIdentityKey(e.item, build.game) === limitedRule.identityKey),
+      )
       .map(e => e.nodeId)
       .sort((a, b) => b - a);
     if (conflicts.length >= limitedRule.limit) {
