@@ -11159,6 +11159,35 @@ Implicits: 0
 </PathOfBuilding2>`,
   },
   {
+    id: 'poe2-triggered-impaling-blade-lv17',
+    title: 'PoE 2 1.0 — Level 17 Impaling Blade with Heft, Heavy Swing, Magnified Area II and Brutality II',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="3" classInternalId="3" ascendClassId="1" ascendancyInternalId="Duelist1" nodes="50986,62386,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" mainActiveSkillCalcs="1" label="Impaling Blade">
+      <Gem gemId="Metadata/Items/Gems/SkillGemTriggeredImpalingBladeOnStun" skillId="TriggeredImpalingBladeOnStunPlayer" nameSpec="Impaling Blade" level="17" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemHeftSupport" skillId="SupportHeftPlayer" nameSpec="Heft" level="1" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemMeleePhysicalDamageSupport" skillId="SupportMeleePhysicalDamagePlayer" nameSpec="Heavy Swing" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemMagnifiedAreaSupportTwo" skillId="SupportMagnifiedAreaPlayerTwo" nameSpec="Magnified Area II" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemBrutalitySupportTwo" skillId="SupportBrutalityPlayerTwo" nameSpec="Brutality II" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: RARE
+Test Blade
+Broadsword
+Implicits: 0
+150% increased Physical Damage
+  </Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyEvasion" number="0"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
     id: 'poe1_eternal_damnation_juggernaut_defence',
     title: "PoE 1 (#69/#70/#71) — Juggernaut Unbreakable/Unrelenting + Eternal Damnation + Brass Dome + Emperor's Vigilance + Progenesis + Arctic Armour",
     game: 'poe1',

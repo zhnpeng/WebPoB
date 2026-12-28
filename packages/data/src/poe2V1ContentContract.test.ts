@@ -122,6 +122,7 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     ];
     expect(gemsPayload.count).toBe(1376);
     expect(gemsPayload.gems.slice(-8).map(gem => gem.id)).toEqual(expected.map(([id]) => `poe2_${id}`));
+    const levelRequirements = [0, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84];
     for (const [suffix, en, zh, zhTw] of expected) {
       const id = `poe2_${suffix}`;
       const gem = hydrated.find(gem => gem.id === id)!;
@@ -131,8 +132,9 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
       expect(gem.description?.zh, id).toMatch(/^\P{Script=Latin}+$/u);
       expect(gem.description?.zhTw, id).toMatch(/^\P{Script=Latin}+$/u);
       expect(twOverlay.gems[id], id).toBe(zhTw);
-      if (gem.attackDamageMultiplierPct !== undefined) {
-        expect(Object.keys(gem.levelScaling ?? {}), id).toHaveLength(39);
+      expect(Object.keys(gem.levelScaling ?? {}), id).toHaveLength(40);
+      for (let level = 1; level <= 40; level++) {
+        expect(gem.levelScaling?.[level]?.reqLevel, `${id} Lv.${level}`).toBe(levelRequirements[level - 1] ?? 90);
       }
     }
     const impalingBlade = hydrated.find(gem => gem.id === 'poe2_triggeredimpalingbladeonstun')!;
@@ -142,6 +144,13 @@ describe('PoE 2 1.0.0.1 official content contract (gems, bases, runes, i18n)', (
     expect(bloodNova.levelScaling?.[1]?.attackDamageMultiplierPct).toBe(100);
     expect(bloodNova.parts?.map(part => part.name)).toEqual(['Nova', 'Blood Ground']);
     expect(bloodNova.parts?.[1]).toMatchObject({ hit: false, skillData: { duration: 8, PhysicalDot: 10.08 } });
+    const fleshChunks = gemsPayload.gems.find(gem => gem.id === 'poe2_triggeredfleshchunksonkill')!;
+    expect(fleshChunks.sdata?.extraBaseProjectiles).toBe(0);
+    for (const entry of [fleshChunks, ...Object.values(fleshChunks.ls ?? {})]) {
+      expect(entry.st ?? []).not.toContain('Fires 1 additional Projectile');
+      expect(entry.stZh ?? []).not.toContain('额外发射 1 个投射物');
+      expect(entry.stZhTw ?? []).not.toContain('額外發射 1 個投射物');
+    }
   });
 
   it('retains Bleed I–IV as tierless legacy supports with their base modifiers', () => {

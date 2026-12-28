@@ -351,15 +351,31 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
 
       // Offence parity (<= 0.5% tolerance on Speed, Crit, HitChance, AverageDamage, HitDPS)
       const oracleCritMultiPct = (o.CritMultiplier ?? 0) > 10 ? o.CritMultiplier! : (o.CritMultiplier ?? 0) * 100;
-      expectWithinPct(out.offence.speed, o.Speed!, 0.5, 0.02);
       expectWithinPct(out.offence.critChance, o.CritChance!, 0.5, 0.05);
       expect(out.offence.critMultiplier).toBe(Math.round(oracleCritMultiPct));
       expect(out.offence.hitChance).toBe(Math.round(o.HitChance!));
 
       const webAvgDamage = out.offence.averageHit * (out.offence.hitChance / 100);
-      expectWithinPct(webAvgDamage, o.AverageDamage || o.AverageHit || 0, 0.5, 1);
-      expectWithinPct(out.offence.hitDps, o.TotalDPS!, 0.5, 1);
-      expectWithinPct(out.offence.totalDps, o.CombinedDPS!, combinedDPSCeilings[snap.id] ?? 0.5);
+      if (snap.id === 'poe2-triggered-impaling-blade-lv17') {
+        // PoB2 reports damage per hit in CombinedDPS for Impaling Blade and leaves Speed and TotalDPS at zero.
+        // The LuaJIT replay at cce19dde reports 5.016 seconds in mainOutput.Cooldown after server tick rounding.
+        const cooldown = 5.016;
+        const cooldownDps = o.AverageDamage! / cooldown;
+        expect(o.Speed).toBe(0);
+        expect(o.TotalDPS).toBe(0);
+        expect(o.CombinedDPS).toBe(o.AverageDamage);
+        expectWithinPct(out.offence.speed * cooldown, 1, 0.5, 0);
+        expectWithinPct(webAvgDamage, o.AverageDamage!, 0.5, 0);
+        expectWithinPct(out.offence.hitDps, cooldownDps, 0.5, 0);
+        expectWithinPct(out.offence.totalDps, cooldownDps, 0.5, 0);
+        expect(out.offence.damageByType.Physical.min).toBe(o.PhysicalMin);
+        expect(out.offence.damageByType.Physical.max).toBe(o.PhysicalMax);
+      } else {
+        expectWithinPct(out.offence.speed, o.Speed!, 0.5, 0.02);
+        expectWithinPct(webAvgDamage, o.AverageDamage || o.AverageHit || 0, 0.5, 1);
+        expectWithinPct(out.offence.hitDps, o.TotalDPS!, 0.5, 1);
+        expectWithinPct(out.offence.totalDps, o.CombinedDPS!, combinedDPSCeilings[snap.id] ?? 0.5);
+      }
       expectWithinPct(out.offence.igniteDps, o.IgniteDPS!, igniteDPSCeilings[snap.id] ?? 0.5);
       expectWithinPct(out.offence.bleedDps, o.BleedDPS!, 0.5, 1);
       expectWithinPct(out.offence.poisonDps, o.TotalPoisonDPS!, 0.5, 1);

@@ -14,6 +14,27 @@ const LUAJIT_BIN = path.join(CACHE_DIR, 'luajit-src/src/luajit');
 const CLIBS_DIR = path.join(CACHE_DIR, 'clibs');
 const EXPORT_LUA = path.join(__dirname, '../lua/export_pob_data.lua');
 
+interface ExportedGemLevel {
+  bd?: Record<string, [number, number]>;
+  am?: number;
+  de?: number;
+  mc?: number;
+  rl?: number;
+  st?: string[];
+  sdata?: Record<string, number | boolean | string>;
+}
+
+interface ExportedStatSet extends ExportedGemLevel {
+  label?: string;
+  ls?: Record<string, ExportedGemLevel>;
+  cmods?: unknown[];
+}
+
+interface GemPartEntry extends ExportedStatSet {
+  idx: number;
+  name: string;
+}
+
 interface ExportedGemData extends ExportedLuaGemRecord {
   en: string;
   sup: number;
@@ -40,16 +61,9 @@ interface ExportedGemData extends ExportedLuaGemRecord {
   sdata?: Record<string, number | boolean | string>;
   st?: string[];
   qs?: Array<{ t: string; q: number }>;
-  ls?: Record<
-    string,
-    {
-      bd?: Record<string, [number, number]>;
-      am?: number;
-      de?: number;
-      mc?: number;
-      st?: string[];
-    }
-  >;
+  ls?: Record<string, ExportedGemLevel>;
+  parts?: GemPartEntry[];
+  statSets?: ExportedStatSet[];
   [k: string]: unknown;
 }
 
@@ -60,6 +74,7 @@ interface GemEntry {
   cat: 'active' | 'support';
   color: 'red' | 'green' | 'blue' | 'white';
   tags: string[];
+  parts?: GemPartEntry[];
   [k: string]: unknown;
 }
 
@@ -271,6 +286,27 @@ function cleanLuaGemDescription(value: string | undefined): string | undefined {
   return value?.replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, '$1').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
+function refreshGemPart(part: GemPartEntry, statSets: ExportedStatSet[]): GemPartEntry {
+  const indexed = statSets[part.idx - 1];
+  const source = indexed?.label === part.name ? indexed : statSets.find(set => set.label === part.name) ?? indexed;
+  if (!source) return part;
+
+  const refreshed = { ...part };
+  for (const key of ['am', 'de', 'bd', 'cmods', 'st'] as const) {
+    if (source[key] !== undefined) Object.assign(refreshed, { [key]: source[key] });
+  }
+  if (source.sdata) refreshed.sdata = { ...part.sdata, ...source.sdata };
+  if (source.ls) {
+    refreshed.ls = { ...part.ls };
+    for (const [level, snapshot] of Object.entries(source.ls)) {
+      const previous = part.ls?.[level];
+      refreshed.ls[level] = { ...previous, ...snapshot };
+      if (snapshot.sdata) refreshed.ls[level].sdata = { ...previous?.sdata, ...snapshot.sdata };
+    }
+  }
+  return refreshed;
+}
+
 function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2'): GemEntry {
   if (entry.legacyRemoved) return entry;
   const enriched = { ...entry };
@@ -281,8 +317,20 @@ function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2
     if (lua[key] !== undefined) enriched[key] = lua[key];
   }
   if (lua.parts && !entry.parts) enriched.parts = lua.parts;
-  if (lua.statSets && !enriched.parts) enriched.statSets = lua.statSets;
+  if (lua.statSets) {
+    if (entry.parts) {
+      const statSets = lua.statSets;
+      enriched.parts = entry.parts.map(part => refreshGemPart(part, statSets));
+    } else if (!enriched.parts) {
+      enriched.statSets = lua.statSets;
+    }
+  }
   if (lua.st?.length) enriched.st = lua.st;
+  else if (lua.st) {
+    delete enriched.st;
+    delete enriched.stZh;
+    delete enriched.stZhTw;
+  }
   if (game === 'poe2') {
     const desc = cleanLuaGemDescription(lua.desc);
     if (desc && !entry.desc) enriched.desc = desc;

@@ -560,6 +560,9 @@ local function extractLevelSnapshot(ge, ss, level)
   local lvl = (ge.levels and ge.levels[level]) or (ss and ss.levels and ss.levels[level]) or {}
   local ssLvl = (ss and ss.levels and ss.levels[level]) or lvl
   local out = {}
+  if isPoe2 and type(lvl.levelRequirement) == "number" and lvl.levelRequirement >= 0 then
+    out.rl = lvl.levelRequirement
+  end
   if isPoe2 and ge.support and type(lvl.manaMultiplier) == "number" then
     out.sdata = { manaMultiplier = lvl.manaMultiplier }
   end
@@ -683,10 +686,6 @@ local function extractLevelSnapshot(ge, ss, level)
       addMod({ n = "PhysicalMin", t = "BASE", v = lifeDamage / 100, tags = tags })
       addMod({ n = "PhysicalMax", t = "BASE", v = lifeDamage / 100, tags = tags })
     end
-    local projectiles = stats.base_number_of_projectiles
-    if projectiles and projectiles > 0 then
-      addLine("Fires " .. projectiles .. " additional Projectile" .. (projectiles == 1 and "" or "s"))
-    end
   end
 
   -- Extract maxStages from baseMods if present (e.g. Vaal Flameblast)
@@ -764,7 +763,11 @@ local function extractLevelSnapshot(ge, ss, level)
               end
             end
           end
-          local line = modToStatLine(m, sv, modCtx)
+          local value = sv
+          if isPoe2 and sk == "base_number_of_projectiles" and type(m) == "table" and m.name == "ProjectileCount" then
+            value = value + (mapEntry.base or 0)
+          end
+          local line = modToStatLine(m, value, modCtx)
           addLine(line)
         end
       end
@@ -794,6 +797,9 @@ local function extractLevelSnapshot(ge, ss, level)
   end
 
   if #lines > 0 then out.st = lines end
+  if not out.st and isPoe2 and ge.fromItem and stats.base_number_of_projectiles then
+    out.st = emptyArray
+  end
   return out, stats, lvl, ssLvl
 end
 
@@ -935,9 +941,14 @@ for _, gemKey in ipairs(gemKeys) do
             local exported = {}
             for k, v in pairs(part) do exported[k] = v end
             local snapshot = partEffect == ge and i == 1 and lv20 or extractLevelSnapshot(partEffect, part, targetLv)
-            if snapshot and snapshot.sdata then
-              exported.sdata = snapshot.sdata
-              if snapshot.sdata.consumeFreezeDamage then
+            if snapshot then
+              for _, key in ipairs({ "sdata", "bd", "de", "cmods", "st" }) do
+                exported[key] = snapshot[key]
+              end
+              if not part.baseFlags or part.baseFlags.hit ~= false then
+                exported.am = snapshot.am
+              end
+              if snapshot.sdata and snapshot.sdata.consumeFreezeDamage then
                 exported.ls = {}
                 for L in ipairs(part.levels) do
                   local snap = extractLevelSnapshot(partEffect, part, L)
@@ -949,11 +960,11 @@ for _, gemKey in ipairs(gemKeys) do
             if rec.parts and snapshot then
               local flags = part.baseFlags or {}
               table.insert(rec.parts, {
-                idx = i, name = part.label, bd = snapshot.bd,
+                idx = i, name = part.label, bd = exported.bd, de = exported.de, st = exported.st,
                 attack = flags.attack or flags.nonWeaponAttack, spell = flags.spell,
                 melee = flags.melee, area = flags.area, projectile = flags.projectile, cmods = snapshot.cmods,
-                hit = flags.hit, am = flags.hit ~= false and snapshot.am or nil,
-                sdata = snapshot.sdata,
+                hit = flags.hit, am = exported.am,
+                sdata = exported.sdata, ls = exported.ls,
               })
             end
           end
@@ -1012,19 +1023,23 @@ for _, gemKey in ipairs(gemKeys) do
         local ls = {}
         local lsCount = 0
         local levels = SAMPLE_LEVELS
-        if (rec.sdata and rec.sdata.jaggedEdgeShardsLimit) or (isPoe2 and g.uniqueTriggered) then
+        local exportAllItemLevels = isPoe2 and (ge.fromItem or g.uniqueTriggered)
+        if (rec.sdata and rec.sdata.jaggedEdgeShardsLimit) or exportAllItemLevels then
           levels = {}
           for L in ipairs(ge.levels) do table.insert(levels, L) end
         end
         for _, L in ipairs(levels) do
-          if ge.levels and ge.levels[L] and L ~= targetLv then
+          if L == targetLv and exportAllItemLevels and lv20.rl then
+            ls[tostring(L)] = { rl = lv20.rl }
+            lsCount = lsCount + 1
+          elseif ge.levels and ge.levels[L] and L ~= targetLv then
             local snap = extractLevelSnapshot(ge, ss, L)
             if snap and isPoe2 and ge.fromItem then
               for _, key in ipairs({ "st", "sdata", "cmods" }) do
                 if snap[key] and toJson(snap[key]) == toJson(lv20[key]) then snap[key] = nil end
               end
             end
-            if snap and (snap.bd or snap.am or snap.st or snap.sdata) then
+            if snap and (snap.bd or snap.am or snap.st or snap.sdata or snap.rl) then
               ls[tostring(L)] = snap
               lsCount = lsCount + 1
             end

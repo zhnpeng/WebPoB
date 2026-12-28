@@ -250,7 +250,76 @@ describe('PoE 2 conditions inflicted on hit', () => {
   });
 });
 
-describe('PoE 2 item-only triggered active skills sharing support names (#3039)', () => {
+describe('PoE 2 item-granted triggered active skills', () => {
+  it('scales level 17 Impaling Blade with its four linked supports', () => {
+    const build = attack('poe2_triggeredimpalingbladeonstun', 'Broadsword');
+    build.level = 90;
+    build.classId = 'Duelist';
+    build.ascendancyId = 'Master at Arms';
+    build.tree.treeVersion = '1_0';
+    build.config.customMods = '';
+    build.config.enemyShocked = false;
+    build.config.usePowerCharges = false;
+    build.items.weapon = parseItemText(
+      'Rarity: RARE\nTest Blade\nBroadsword\nImplicits: 0\n150% increased Physical Damage', 'poe2',
+    )!;
+    const gems = build.skills[0]!.gems;
+    gems[0]!.level = 17;
+    for (const [gemId, level] of [
+      ['poe2_heftsupport', 1], ['poe2_meleephysicaldamagesupport', 20],
+      ['poe2_magnifiedareasupporttwo', 20], ['poe2_brutalitysupporttwo', 20],
+    ] as const) {
+      gems.push({ instanceId: gemId, gemId, level, quality: 0, enabled: true });
+    }
+    const { offence } = calculateBuild(build);
+    expect(offence.averageHit).toBe(169.09);
+    expect(offence.speed).toBe(0.2);
+    expect(offence.hitDps).toBe(33.82);
+    expect(offence.totalDps).toBe(33.82);
+  });
+
+  it('uses the upstream Accelerated Growth base damage at levels 17 and 20', () => {
+    const id = 'TriggeredAcceleratedGrowthOnDrenchPlayer';
+    const def = getGemById('poe2', id)!;
+    expect(def).toMatchObject({
+      baseDamage: { Physical: [150, 225] },
+      castTime: 0,
+      skillData: { PhysicalMin: 150, PhysicalMax: 225, radius: 18, radiusSecondary: 10 },
+      description: {
+        en: 'Spawn a verdant flower that grows and explodes.',
+        zh: '召唤一株翠绿的花朵，其将持续生长并爆炸。',
+        zhTw: '生成一朵翠綠的花朵，使其生長並爆炸。',
+      },
+    });
+    const build = attack(id);
+    build.config.enemyShocked = false;
+    for (const [level, min, max] of [[17, 96, 144], [20, 150, 225]] as const) {
+      expect(def.levelScaling?.[level]?.baseDamage?.Physical).toEqual([min, max]);
+      build.skills[0]!.gems[0]!.level = level;
+      const { offence } = calculateBuild(build);
+      expect(offence.damageByType.Physical).toMatchObject({ min, max });
+      expect(offence.averageHit).toBe((min + max) / 2);
+    }
+  });
+
+  it('resolves the hidden Ice Fragments aliases and evaluates its cooldown', () => {
+    const id = 'TriggeredIceFragmentsOnHitPlayer';
+    const metadataId = 'Metadata/Items/Gems/SkillGemTriggeredIceFragmentsOnHit';
+    const def = getGemById('poe2', id)!;
+    expect(def.gameId).toBeUndefined();
+    expect(def.altIds).toContain(metadataId);
+    expect(getGemById('poe2', metadataId)).toBe(def);
+    expect(getGemById('poe2', 'SkillGemTriggeredIceFragmentsOnHit')).toBe(def);
+    expect(def).toMatchObject({ castTime: 0, cooldown: 0.3, skillData: { radius: 18, storedUses: 4 } });
+    const build = attack(id, 'Shortbow');
+    build.config.customMods += '\n300% increased Attack Speed';
+    const { offence } = calculateBuild(build);
+    expect(offence.mainSkillName).toEqual(def.name);
+    expect(offence.speed).toBeCloseTo(1 / 0.3, 2);
+    expect(offence.damageByType.Cold.average).toBeGreaterThan(0);
+    expect(offence.hitDps).toBeGreaterThan(0);
+  });
+
   it.each([
     ['TriggeredCraterFromEnduranceChargePlayer', 'Crater', '陨坑', '隕石坑'],
     ['TriggeredBoneShrapnelOnPinPlayer', 'Bone Shrapnel Explosion', '钙质碎片爆破', '骨片爆炸'],
@@ -278,6 +347,12 @@ describe('PoE 2 item-only triggered active skills sharing support names (#3039)'
     const def = getGemById('poe2', skillId)!;
     expect(def.category).toBe('active');
     expect(def.internalOnly).toBe(true);
+    expect(def.castTime).toBe(0);
+    expect(def.gameId).toBeUndefined();
+    const legacyIds = def.altIds!.filter(id => id.startsWith('Metadata/Items/Gems/SkillGemTriggered'));
+    expect(legacyIds).toHaveLength(1);
+    expect(getGemById('poe2', legacyIds[0]!)).toBe(def);
+    expect(getGemById('poe2', legacyIds[0]!.split('/').at(-1)!)).toBe(def);
     expect(def.name).toEqual({ en, zh, zhTw });
 
     const out = calculateBuild(build).offence;

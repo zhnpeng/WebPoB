@@ -34,8 +34,12 @@ it('hydrates canonical effect IDs for every item-triggered skill', () => {
 it('resolves the five hidden triggers by metadata without taking over the ordinary Ice Fragments names', () => {
   expect(POE2_ITEM_TRIGGERED_SKILLS).toHaveLength(5);
   for (const skill of POE2_ITEM_TRIGGERED_SKILLS) {
-    expect(skill.gameId).toMatch(/^Metadata\/Items\/Gems\/SkillGemTriggered/);
-    for (const id of [skill.id, skill.gameId!, ...skill.altIds!]) {
+    expect(skill.internalOnly).toBe(true);
+    expect(skill.gameId).toBeUndefined();
+    const metadataId = skill.altIds?.find(id => id.startsWith('Metadata/Items/Gems/SkillGemTriggered'));
+    expect(metadataId).toBeDefined();
+    expect(skill.altIds).toContain(metadataId!.split('/').at(-1));
+    for (const id of [skill.id, ...skill.altIds!]) {
       expect(getGemById('poe2', id), id).toBe(skill);
       expect(findPoe2ItemTriggeredSkill(id), id).toBe(skill);
     }

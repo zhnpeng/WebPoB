@@ -8,6 +8,10 @@ import {
 
 type HydratedLevelScaling = NonNullable<GemDefinition['levelScaling']>;
 
+const ITEM_TRIGGERED_LEVEL_REQUIREMENTS = [
+  0, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84,
+];
+
 const CRATER_MULTIPLIERS = [
   35, 38, 42, 46, 50, 54, 57, 61, 64, 67,
   70, 74, 78, 81, 86, 90, 94, 99, 104, 109,
@@ -27,14 +31,14 @@ const BONE_SHRAPNEL_EXPLOSION_PHYSICAL: ReadonlyArray<readonly [number, number]>
 ];
 
 const ACCELERATED_GROWTH_PHYSICAL: ReadonlyArray<readonly [number, number]> = [
-  [5, 7], [7, 10], [10, 15], [13, 20], [17, 26],
-  [22, 33], [27, 40], [33, 49], [40, 59], [47, 71],
-  [56, 84], [66, 100], [78, 117], [91, 137], [107, 160],
-  [124, 186], [144, 216], [168, 251], [194, 292], [225, 338],
-  [261, 392], [303, 454], [351, 526], [406, 609], [471, 706],
-  [546, 819], [633, 950], [735, 1103], [855, 1282], [994, 1491],
-  [1157, 1736], [1349, 2023], [1574, 2361], [1838, 2758], [2150, 3226],
-  [2519, 3778], [2954, 4431], [3469, 5204], [4080, 6120], [4806, 7209],
+  [3, 5], [5, 7], [7, 10], [9, 13], [11, 17],
+  [15, 22], [18, 27], [22, 33], [26, 40], [32, 47],
+  [37, 56], [44, 66], [52, 78], [61, 91], [71, 107],
+  [83, 124], [96, 144], [112, 168], [130, 194], [150, 225],
+  [174, 261], [202, 303], [234, 351], [271, 406], [314, 471],
+  [364, 546], [422, 633], [490, 735], [570, 855], [663, 994],
+  [772, 1157], [899, 1349], [1049, 1574], [1226, 1838], [1434, 2150],
+  [1679, 2519], [1969, 2954], [2313, 3469], [2720, 4080], [3204, 4806],
 ];
 
 const ELEMENTAL_DISCHARGE_DAMAGE: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
@@ -84,6 +88,7 @@ function buildMultiplierLevels(multipliers: readonly number[]): HydratedLevelSca
   const levels: HydratedLevelScaling = {};
   multipliers.forEach((pct, index) => {
     levels[index + 1] = {
+      reqLevel: ITEM_TRIGGERED_LEVEL_REQUIREMENTS[index] ?? 90,
       attackDamageMultiplierPct: pct,
       damageEffectivenessPct: pct,
       skillData: { BaseMultiplier: pct / 100, showAverage: 1 },
@@ -100,6 +105,7 @@ function buildSingleDamageLevels(
   const levels: HydratedLevelScaling = {};
   rows.forEach(([min, max], index) => {
     levels[index + 1] = {
+      reqLevel: ITEM_TRIGGERED_LEVEL_REQUIREMENTS[index] ?? 90,
       baseDamage: { [damageType]: [min, max] },
       skillData: { [`${damageType}Min`]: min, [`${damageType}Max`]: max, CritChance: critChance, showAverage: 1 },
     };
@@ -111,6 +117,7 @@ function buildElementalDischargeLevels(): HydratedLevelScaling {
   const levels: HydratedLevelScaling = {};
   ELEMENTAL_DISCHARGE_DAMAGE.forEach(([fMin, fMax, lMin, lMax, cMin, cMax], index) => {
     levels[index + 1] = {
+      reqLevel: ITEM_TRIGGERED_LEVEL_REQUIREMENTS[index] ?? 90,
       baseDamage: { Fire: [fMin, fMax], Lightning: [lMin, lMax], Cold: [cMin, cMax] },
       skillData: {
         FireMin: fMin,
@@ -168,7 +175,6 @@ const ICE_FRAGMENTS_ON_HIT_ID = 'TriggeredIceFragmentsOnHitPlayer';
 export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
   {
     id: 'TriggeredCraterFromEnduranceChargePlayer',
-    gameId: 'Metadata/Items/Gems/SkillGemTriggeredCraterFromEnduranceCharge',
     altIds: [
       'Metadata/Items/Gems/SkillGemTriggeredCraterFromEnduranceCharge',
       'SkillGemTriggeredCraterFromEnduranceCharge',
@@ -180,6 +186,11 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     internalOnly: true,
     uniqueTriggered: true,
     name: { en: 'Crater', zh: '陨坑', zhTw: '隕石坑' },
+    description: {
+      en: 'Spends an Endurance Charge to create multiple Fissures when you Slam.',
+      zh: '当你施展猛击时，消耗 1 个耐力球以创造多道裂缝。',
+      zhTw: '當你使用重擊時，消耗一顆耐力球以製造數道裂縫。',
+    },
     category: 'active',
     game: 'poe2',
     color: 'white',
@@ -203,6 +214,7 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     isAuraOrBuff: false,
     attackDamageMultiplierPct: 109,
     damageEffectivenessPct: 109,
+    castTime: 0,
     attackSpeedMultiplier: 1,
     stats: ['80% of Physical Damage Converted to Fire Damage'],
     statsZh: ['80% 的物理伤害转化为火焰伤害'],
@@ -215,7 +227,6 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
   },
   {
     id: 'TriggeredBoneShrapnelOnPinPlayer',
-    gameId: 'Metadata/Items/Gems/SkillGemTriggeredBoneShrapnelOnPin',
     altIds: [
       'Metadata/Items/Gems/SkillGemTriggeredBoneShrapnelOnPin',
       'SkillGemTriggeredBoneShrapnelOnPin',
@@ -227,6 +238,11 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     internalOnly: true,
     uniqueTriggered: true,
     name: { en: 'Bone Shrapnel Explosion', zh: '钙质碎片爆破', zhTw: '骨片爆炸' },
+    description: {
+      en: 'Deal Physical Spell Area Damage when you Pin an enemy.',
+      zh: '对敌人施加定身时，造成物理法术范围伤害。',
+      zhTw: '當你使敵人陷入釘身狀態時，造成物理法術範圍傷害。',
+    },
     category: 'active',
     game: 'poe2',
     color: 'white',
@@ -246,7 +262,7 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     isAuraOrBuff: false,
     baseDamage: { Physical: [376, 563] },
     damageEffectivenessPct: 100,
-    castTime: 1,
+    castTime: 0,
     baseCritChance: 13,
     stats: ['Deals 376 to 563 Physical Damage', '100% more Damage against Unique Enemies', 'Cannot Pin'],
     statsZh: ['造成 376 - 563 物理伤害', '对传奇敌人造成的伤害总增 100%', '无法钉身'],
@@ -259,7 +275,6 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
   },
   {
     id: 'TriggeredAcceleratedGrowthOnDrenchPlayer',
-    gameId: 'Metadata/Items/Gems/SkillGemTriggeredAcceleratedGrowthOnDrench',
     altIds: [
       'Metadata/Items/Gems/SkillGemTriggeredAcceleratedGrowthOnDrench',
       'SkillGemTriggeredAcceleratedGrowthOnDrench',
@@ -271,6 +286,11 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     internalOnly: true,
     uniqueTriggered: true,
     name: { en: 'Accelerated Growth', zh: '迅猛绽放', zhTw: '飛速生長' },
+    description: {
+      en: 'Spawn a verdant flower that grows and explodes.',
+      zh: '召唤一株翠绿的花朵，其将持续生长并爆炸。',
+      zhTw: '生成一朵翠綠的花朵，使其生長並爆炸。',
+    },
     category: 'active',
     game: 'poe2',
     color: 'white',
@@ -288,19 +308,19 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     modFlags: ModFlag.Spell | ModFlag.Hit | ModFlag.Area,
     keywordFlags: KeywordFlag.Spell | KeywordFlag.Hit | KeywordFlag.Physical,
     isAuraOrBuff: false,
-    baseDamage: { Physical: [225, 338] },
+    baseDamage: { Physical: [150, 225] },
     damageEffectivenessPct: 100,
-    castTime: 1,
+    castTime: 0,
     baseCritChance: 10,
-    stats: ['Deals 225 to 338 Physical Damage'],
-    statsZh: ['造成 225 - 338 物理伤害'],
-    statsZhTw: ['造成 225 至 338 物理傷害'],
+    stats: ['Deals 150 to 225 Physical Damage'],
+    statsZh: ['造成 150 - 225 物理伤害'],
+    statsZhTw: ['造成 150 至 225 物理傷害'],
     skillData: {
-      PhysicalMin: 225,
-      PhysicalMax: 338,
+      PhysicalMin: 150,
+      PhysicalMax: 225,
       CritChance: 10,
-      radius: 25,
-      radiusSecondary: 20,
+      radius: 18,
+      radiusSecondary: 10,
       fromItem: 1,
       showAverage: 1,
     },
@@ -310,7 +330,6 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
   },
   {
     id: 'TriggeredElementalDischargeOnConsumeIgnitePlayer',
-    gameId: 'Metadata/Items/Gems/SkillGemTriggeredElementalDischargeOnConsumeIgnite',
     altIds: [
       'Metadata/Items/Gems/SkillGemTriggeredElementalDischargeOnConsumeIgnite',
       'SkillGemTriggeredElementalDischargeOnConsumeIgnite',
@@ -322,6 +341,11 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     internalOnly: true,
     uniqueTriggered: true,
     name: { en: 'Elemental Discharge', zh: '元素解放', zhTw: '元素解放' },
+    description: {
+      en: 'Triggered when supported skill Consumes Ignite, to deal Fire Damage.',
+      zh: '被辅助技能消耗点燃效果时触发，造成火焰伤害。',
+      zhTw: '當受輔助技能消耗點燃時觸發，造成火焰傷害。',
+    },
     category: 'active',
     game: 'poe2',
     color: 'white',
@@ -342,7 +366,7 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     isAuraOrBuff: false,
     baseDamage: { Fire: [301, 451], Lightning: [38, 714], Cold: [751, 1127] },
     damageEffectivenessPct: 100,
-    castTime: 1,
+    castTime: 0,
     cooldown: 1,
     baseCritChance: 10,
     stats: [
@@ -381,7 +405,6 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
   },
   {
     id: ICE_FRAGMENTS_ON_HIT_ID,
-    gameId: 'Metadata/Items/Gems/SkillGemTriggeredIceFragmentsOnHit',
     altIds: [
       'Metadata/Items/Gems/SkillGemTriggeredIceFragmentsOnHit',
       'SkillGemTriggeredIceFragmentsOnHit',
@@ -412,6 +435,7 @@ export const POE2_ITEM_TRIGGERED_SKILLS: readonly GemDefinition[] = [
     isAuraOrBuff: false,
     attackDamageMultiplierPct: 187,
     damageEffectivenessPct: 187,
+    castTime: 0,
     cooldown: 0.3,
     stats: ['100% of Physical Damage Converted to Cold Damage'],
     statsZh: ['100% 的物理伤害转化为冰霜伤害'],
@@ -433,13 +457,10 @@ const POE2_ITEM_TRIGGERED_BY_KEY: ReadonlyMap<string, GemDefinition> = (() => {
   const map = new Map<string, GemDefinition>();
   for (const skill of POE2_ITEM_TRIGGERED_SKILLS) {
     map.set(skill.id.toLowerCase(), skill);
-    if (skill.gameId) {
-      const gameId = skill.gameId.toLowerCase();
-      map.set(gameId, skill);
-      map.set(gameId.slice(gameId.lastIndexOf('/') + 1), skill);
-    }
     for (const alt of skill.altIds ?? []) {
-      map.set(alt.toLowerCase(), skill);
+      const key = alt.toLowerCase();
+      map.set(key, skill);
+      map.set(key.slice(key.lastIndexOf('/') + 1), skill);
     }
   }
   return map;

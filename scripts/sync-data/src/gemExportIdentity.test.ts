@@ -106,6 +106,42 @@ describe('Lua export skill identity', () => {
     expect(mergeExportedLuaGems(existing, raw, 'poe1')).toHaveLength(3);
   });
 
+  it('refreshes evaluated Blood Nova parts from Lua while preserving their display metadata', () => {
+    const gid = 'Metadata/Items/Gems/SkillGemTriggeredBloodNovaFromLifeFlask';
+    const nova = { idx: 1, name: 'Nova', am: 312 };
+    const bloodGround = {
+      idx: 2, name: 'Blood Ground', nameZhTw: '鮮血地面', hit: false,
+      sdata: { PhysicalDot: 10.08, duration: 8 },
+      ls: { 17: { sdata: { PhysicalDot: 7 }, stZhTw: ['鮮血地面'] } },
+      st: ['Old stat'],
+    };
+    const existing = [{
+      id: 'poe2_triggeredbloodnovafromlifeflask', en: 'Blood Nova', gid,
+      cat: 'active' as const, color: 'white' as const, tags: ['attack'],
+      parts: [nova, bloodGround],
+    }];
+    const updated = {
+      sdata: { PhysicalDot: 23 },
+      ls: { 17: { sdata: { PhysicalDot: 16 } } },
+      st: ['New stat'],
+    };
+    const [merged] = mergeExportedLuaGems(existing, {
+      [gid]: {
+        en: 'Blood Nova', sup: 0, gemId: gid,
+        statSets: [{ label: 'Blood Ground', ...updated }, { label: 'Nova', am: 314 }],
+      },
+    }, 'poe2');
+    expect(merged?.parts).toEqual([
+      { ...nova, am: 314 },
+      {
+        ...bloodGround, ...updated,
+        sdata: { ...bloodGround.sdata, ...updated.sdata },
+        ls: { 17: { ...bloodGround.ls[17], ...updated.ls[17] } },
+      },
+    ]);
+    expect(bloodGround.sdata.PhysicalDot).toBe(10.08);
+  });
+
   it('preserves explicit unique socket layouts through unique enrichment and instantiation', async () => {
     const rawUniques = JSON.parse(await fs.readFile(path.join(ROOT, 'apps/web/public/data/poe2-uniques.json'), 'utf8')) as {
       uniques: RawLuaUniqueEntry[];
@@ -269,7 +305,7 @@ describe.skipIf(!existsSync(CACHE))('real LuaJIT deterministic skill identity', 
           expect(pair[offset].bd).toEqual(committed.bd);
           expect(pair[offset].cd).toBe(committed.cd);
           for (const [level, snapshot] of Object.entries(pair[offset].ls) as Array<[string, { bd: unknown }]>) {
-            expect(snapshot.bd, `${id} level ${level}`).toEqual(committed.ls[level].bd);
+            expect(snapshot.bd, `${id} level ${level}`).toEqual(committed.ls[level]?.bd);
           }
         }
         if (expectedKeys) {
