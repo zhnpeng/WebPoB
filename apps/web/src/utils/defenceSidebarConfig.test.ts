@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { Children, createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -7,6 +7,7 @@ import {
   findBossSkillPreset,
   getBossSkillPresetsForGame,
   type Build,
+  type BuildConfig,
   type CalcOutput,
   type Locale,
 } from '@webpob/core';
@@ -14,6 +15,7 @@ import { calculateBuild } from '@webpob/calc';
 import { createEmptyBuild } from '@webpob/data';
 import { localizeText } from '@webpob/i18n';
 import { ConfigTab } from '../components/ConfigTab';
+import { HitSimulator } from '../components/DefenceMitigationPanel';
 import { SidebarStats } from '../components/SidebarStats';
 
 const state = vi.hoisted(() => ({
@@ -22,6 +24,7 @@ const state = vi.hoisted(() => ({
   calc: undefined as unknown as CalcOutput,
   calcReady: true,
   dataLoading: false,
+  updateConfig: vi.fn<(patch: Partial<BuildConfig>) => void>(),
 }));
 vi.mock('../store/useWebPobStore', () => ({ useWebPobStore: () => state }));
 vi.mock('@webpob/calc/diagnostics', () => ({ analyzeBuildDiagnostics: () => [] }));
@@ -38,6 +41,19 @@ function maxHits() {
 function hitSection() {
   const html = renderToStaticMarkup(createElement(ConfigTab));
   return html.match(/<details data-testid="config-enemy-hit-section"[\s\S]*?<\/details>/)![0];
+}
+
+function changeSelect(node: ReactNode, id: string, value: string): boolean {
+  return Children.toArray(node).some(child => {
+    if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string; onChange?: (event: {
+      target: { value: string }; currentTarget: { value: string };
+    }) => void }>(child)) return false;
+    if (child.type !== 'select' || child.props['data-testid'] !== id) {
+      return changeSelect(child.props.children, id, value);
+    }
+    child.props.onChange!({ target: { value }, currentTarget: { value } });
+    return true;
+  });
 }
 
 const copy = {
@@ -63,6 +79,54 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
     state.locale = 'en';
     state.build = createEmptyBuild(game);
     state.calc = calculateBuild(state.build);
+    state.updateConfig.mockReset().mockImplementation(patch => {
+      state.build.config = { ...state.build.config, ...patch };
+    });
+  });
+
+  it.each(['deleted', 'imported', 'normal', 'uber'])('changes Enemy Type with preset state %s', mode => {
+    const normal = game === 'poe1' ? 'shaper_slam' : 'poe2_pinnacle_slam';
+    const uber = game === 'poe1' ? 'uber_shaper_slam' : 'poe2_uber_xesht_hand_slam';
+    const retained = {
+      unrelated: true,
+      ...(mode === 'normal' ? { bossSkillPreset: normal } : {}),
+      ...(mode === 'uber' ? { bossSkillPreset: uber } : {}),
+    };
+    const raw = { ...retained, enemyIsBoss: 'Uber', ...(mode === 'imported' ? {} : { __enemyIsUber: true }) };
+    state.build.config = { ...state.build.config, enemyIsBoss: 'Pinnacle', rawInputs: raw };
+    function Probe() {
+      expect(changeSelect(ConfigTab(), 'config-enemy-type', 'Guardian')).toBe(true);
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    expect(state.build.config.enemyIsBoss).toBe('Guardian');
+    expect(state.build.config.rawInputs).toEqual(mode === 'uber' ? raw : retained);
+    expect(raw.enemyIsBoss).toBe('Uber');
+  });
+
+  it.each([true, false])('switches Hit Category with preset penetration present = %s', hasPen => {
+    const id = hasPen
+      ? game === 'poe1' ? 'exarch_incineration' : 'poe2_arbiter_flame_corridor'
+      : game === 'poe1' ? 'shaper_slam' : 'poe2_pinnacle_slam';
+    const patch = buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset(game, id)!);
+    state.build.config = { ...state.build.config, ...patch };
+    const props = { ...state, defence: state.calc.defence };
+    expect(renderToStaticMarkup(createElement(HitSimulator, props))).toContain('calcs-custom-hit-toggle" aria-expanded="false"');
+    // Change the select during the first render so React re-renders the same
+    // simulator with its existing drawer state, as it would after a user edit.
+    function Probe() {
+      const controls = HitSimulator(props);
+      if (state.build.config.rawInputs?.bossSkillPreset) {
+        expect(changeSelect(controls, 'calcs-hit-category-select', 'Projectile')).toBe(true);
+      }
+      return controls;
+    }
+    const html = renderToStaticMarkup(createElement(Probe));
+    expect(state.build.config.rawInputs).not.toHaveProperty('bossSkillPreset');
+    expect(state.build.config.rawInputs?.enemyDamageType).toBe('Projectile');
+    expect(html).toContain(`calcs-custom-hit-toggle" aria-expanded="${hasPen}"`);
+    if (hasPen) expect(html).toMatch(/calcs-custom-pen-fire"[^>]*value="15"/);
+    else expect(html).not.toContain('calcs-custom-pen-fire');
   });
 
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('prefers the calculated weakest hit in %s', locale => {

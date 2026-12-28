@@ -733,6 +733,7 @@ export function localizeItemNameIfKnown(
 
   if (trimmed === 'New Item') return uiText(locale, '自定义物品', trimmed, '自訂物品');
   if (trimmed === 'Militant Faith') return uiText(locale, '军团的信仰', trimmed, '軍團的信仰');
+  if (trimmed === 'Eternal Damnation') return uiText(locale, '永恒诅咒', trimmed, '永恆詛咒');
 
   if (/^FourUnique\w+$/i.test(trimmed)) return plannerUniqueLabel(trimmed, locale, context);
 
@@ -1503,6 +1504,12 @@ function localizeCoreSource(
     const [, kind, slot, item] = mGearSource as [string, string, string, string];
     const prefix = kind === 'Unique' ? uiText(locale, '传奇机制', 'Unique', '傳奇機制') : uiText(locale, '符文', 'PoE 2 Rune', '符文');
     return `${prefix} (${localizeSlotName(slot, locale)}): ${localizeItemNameIfKnown(item, locale, game, slot, context)}`;
+  }
+
+  const unslottedItem = core.match(/^Item:\s*(.+)$/);
+  if (unslottedItem) {
+    const name = localizeItemNameIfKnown(unslottedItem[1]!, locale, game, undefined, context);
+    return uiText(locale, '装备：', 'Item: ', '裝備：') + name;
   }
 
   const mItem = core.match(/^Item \(([^)]+)\):\s*(.+)$/);

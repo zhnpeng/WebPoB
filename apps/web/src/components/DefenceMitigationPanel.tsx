@@ -122,7 +122,7 @@ function MaxHitGrid({ locale, defence, onInspectMetric }: Pick<PanelProps, 'loca
 }
 
 type SummaryProps = { locale: Locale; summary: DefenceHitSimulationSummary };
-const chip = 'rounded border border-current/20 bg-current/5 px-1.5 py-0.5 text-[10px]';
+const chip = 'min-w-0 break-words rounded border border-current/20 bg-current/5 px-1.5 py-0.5 text-[10px]';
 const toggle = `${control} hover:border-[var(--f-over)] aria-expanded:border-[var(--hair)] aria-expanded:bg-[var(--fade)] aria-expanded:text-[var(--lit)]`;
 const segmented = 'flex min-w-0 flex-wrap items-center gap-0.5 bg-[var(--field)] p-0.5 rounded border border-[var(--line)]';
 const pressed = 'aria-pressed:border-[var(--hair)] aria-pressed:bg-[var(--fade)] aria-pressed:text-[var(--lit)]';
@@ -456,7 +456,7 @@ export function editCustomHitInputs(raw: RawInputs, key: string, value: string, 
   return rawInputs;
 }
 
-function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelProps) {
+export function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelProps) {
   const raw = build.config.rawInputs ?? {};
   const preset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
   const hasNumbers = ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
@@ -487,6 +487,9 @@ function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelPr
   }
 
   function edit(key: string, value: string) {
+    if (key === 'enemyDamageType' && preset && types.some(type => type !== 'Physical' && Number(raw[`enemy${type}Pen`]) > 0)) {
+      setExpanded(true);
+    }
     updateConfig({ rawInputs: editCustomHitInputs(raw, key, value, rolledDamage) });
   }
 
@@ -785,7 +788,13 @@ function MitigationWaterfall({ locale, summary, selectedType, onSelect }: Summar
                 <span className="absolute inset-y-0 left-0" style={{ backgroundColor, width: `${finalTaken > 0 ? Math.max(2, 100 * finalTaken / peak) : 0}%` }} />
               </span>
               <span className="flex flex-wrap items-center gap-1 text-zinc-300">
-                {damageType !== 'Physical' && <span className={chip}>{uiText(locale, '抗性', 'Resist')} {pct(row.effectiveResistPct)}</span>}
+                {damageType !== 'Physical' && <span className={chip}>
+                  {row.enemyPenPct > 0
+                    ? uiText(locale,
+                      `有效抗性 ${pct(row.effectiveResistPct)}（面板 ${pct(row.rawResistPct)} − 穿透 ${pct(row.enemyPenPct)}）`,
+                      `Eff. Resist ${pct(row.effectiveResistPct)} (${pct(row.rawResistPct)} − ${pct(row.enemyPenPct)} Pen)`)
+                    : `${uiText(locale, '抗性', 'Resist')} ${pct(row.effectiveResistPct)}`}
+                </span>}
                 {row.totalDrPct !== 0 && <span className={chip}>{uiText(locale, '减伤', 'DR', '減傷')} {pct(row.totalDrPct)}</span>}
                 {row.additiveTakenIncPct !== 0 && <span className={chip}>{uiText(locale, '加法', 'Add')} {signed(row.additiveTakenIncPct)}</span>}
                 {product !== 1 && <span className={chip}>{mult(product)}</span>}
@@ -915,14 +924,62 @@ function MaxHitReverseTable({ row, locale }: { row: DefenceDamageTypeBreakdown; 
   );
 }
 
-export function MitigationDetails({ locale, build, sourceContext, row, rows = [row] }: LayerProps & {
+function PenetrationDetails({ locale, build, row, summary }: Pick<PanelProps, 'locale' | 'build'> & {
+  row: DefenceDamageTypeBreakdown;
+  summary?: DefenceHitSimulationSummary;
+}) {
+  const { damageType, rawResistPct, enemyPenPct, effectiveResistPct } = row;
+  if (damageType === 'Physical' || enemyPenPct <= 0) return null;
+
+  const preset = findBossSkillPreset(build.game, row.enemyPenPresetId || summary?.presetId);
+  const source = row.enemyPenSource ?? (
+    preset?.penetration?.[damageType] === enemyPenPct ? 'preset'
+      : build.config.rawInputs?.[`enemy${damageType}Pen`] !== undefined ? 'custom'
+      : summary && !summary.isCustomHit ? 'boss_tier' : 'custom'
+  );
+  let origin: string;
+  if (source === 'preset') {
+    const name = preset && presetLabel(preset.name, locale);
+    origin = uiText(locale,
+      '穿透来源：首领技能预设' + (name ? `「${name}」` : ''),
+      'Penetration source: Boss preset' + (name ? ` "${name}"` : ''),
+      '穿透來源：頭目技能預設' + (name ? `「${name}」` : ''));
+  } else if (source === 'boss_tier') {
+    origin = uiText(locale,
+      '穿透来源：巅峰或终极首领默认穿透（未选定具体技能预设）',
+      'Penetration source: Default Pinnacle / Uber boss penetration',
+      '穿透來源：巔峰或終極頭目預設穿透（未選定具體技能預設）');
+  } else {
+    origin = uiText(locale,
+      '穿透来源：配置页「敌方抗性穿透」自定义输入',
+      'Penetration source: Custom Enemy Penetration in Configuration',
+      '穿透來源：設定頁「敵方抗性穿透」自訂輸入');
+  }
+
+  const floored = build.game === 'poe2' && rawResistPct > 0 && rawResistPct < enemyPenPct && effectiveResistPct === 0;
+  const multiplier = mult(1 - effectiveResistPct / 100);
+  return (
+    <div className="min-w-0 break-words rounded border border-amber-400/20 bg-amber-400/5 px-2 py-1.5">
+      <div data-testid="calcs-penetration-equation" className="font-semibold text-amber-200">
+        {uiText(locale,
+          `面板抗性 ${pct(rawResistPct)} − 穿透 ${pct(enemyPenPct)} = 有效抗性 ${pct(effectiveResistPct)}（抗性倍率 ${multiplier}）`,
+          `Panel Resist ${pct(rawResistPct)} − Pen ${pct(enemyPenPct)} = Effective Resist ${pct(effectiveResistPct)} (${multiplier})`)}
+        {floored && uiText(locale, '（下限 0%）', ' (0% floor)')}
+      </div>
+      <div data-testid="calcs-penetration-source" className="text-zinc-300">{origin}</div>
+    </div>
+  );
+}
+
+export function MitigationDetails({ locale, build, sourceContext, row, rows = [row], summary }: LayerProps & {
   row: DefenceDamageTypeBreakdown;
   rows?: DefenceDamageTypeBreakdown[];
+  summary?: DefenceHitSimulationSummary;
 }) {
   const source = (raw: string) => formatBreakdownSourceLabel(raw, locale, build.game, sourceContext ?? { build });
   const sources = (entries: DefenceMitigationSourceEntry[]) => entries.map((entry, index) => (
-    <div key={index} className="flex justify-between gap-2 pl-2 text-zinc-400">
-      <span>{source(entry.source)}</span><span className="shrink-0 whitespace-nowrap font-mono">{signed(entry.value)}</span>
+    <div key={index} className="flex flex-wrap justify-between gap-x-2 pl-2 text-zinc-400">
+      <span className="min-w-0 break-words">{source(entry.source)}</span><span className="shrink-0 whitespace-nowrap font-mono">{signed(entry.value)}</span>
     </div>
   ));
 
@@ -931,6 +988,7 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
   const chaosImmune = row.damageType === 'Chaos' && row.afterShift > 0 && row.finalTaken === 0 && row.totalTakenMult === 0;
   const preventedByRes = chaosImmune ? row.afterShift : row.afterShift * Math.min(100, row.effectiveResistPct) / 100;
   const preventedByDr = chaosImmune ? 0 : (row.afterShift - preventedByRes) * row.totalDrPct / 100;
+  const uncappedDrPct = row.uncappedDrPct ?? row.armourDrPct + row.additionalDrPct;
   const hitChange = (prevented: number) => `${prevented < 0 ? '+' : '−'}${amount(Math.abs(prevented))}`;
   const card = 'min-w-0 space-y-1 rounded border border-[var(--line)] bg-[var(--field)] p-2';
 
@@ -939,6 +997,7 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
       <section className="col-span-full space-y-2" data-testid="calcs-mitigation-formula">
         <h5 className={tones[row.damageType]}>{typeName(locale, row.damageType)} · {uiText(locale, '承伤公式', 'Damage equation', '承傷公式')}</h5>
         <FormulaSteps locale={locale} steps={mitigationSteps(row)} />
+        <PenetrationDetails locale={locale} build={build} row={row} summary={summary} />
         <h5 className="font-semibold text-zinc-200">{uiText(locale, '持续伤害有效生命池', 'Effective DoT Pool', '持續傷害有效生命池')}</h5>
         <div data-testid="calcs-dot-pools" className="grid grid-cols-2 gap-2 @lg:grid-cols-5">
           {rows.map(r => (
@@ -965,19 +1024,20 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
       <section className={card}>
         <h5 className="font-semibold text-zinc-200">{uiText(locale, '抗性与护甲 + 额外减伤', 'Resistance & Armour + Additional DR', '抗性與護甲 + 額外減傷')}</h5>
         <span className={stackingBadge}>{uiText(locale, '护甲+额外减伤同池加法 · 上限 90%', 'Armour + Add. DR Additive · Cap 90%', '護甲+額外減傷同池加法 · 上限 90%')}</span>
-        <div>{uiText(locale, '原始抗性', 'Base resistance', '原始抗性')} {pct(row.rawResistPct)} − {uiText(locale, '穿透', 'Pen', '穿透')} {pct(row.enemyPenPct)} → {pct(row.effectiveResistPct)}</div>
+        {row.damageType !== 'Physical' && <div>{uiText(locale, '有效抗性', 'Effective Resist')} {pct(row.effectiveResistPct)}</div>}
         {row.appliedArmourPct != null && row.appliedArmourPct !== (row.damageType === 'Physical' ? 100 : 0) && (
           <div className="text-zinc-100">{uiText(locale, `护甲套用比例 ${pct(row.appliedArmourPct)}`, `${pct(row.appliedArmourPct)} Armour applies`, `護甲套用比例 ${pct(row.appliedArmourPct)}`)}</div>
         )}
         <div>{uiText(locale, '生效护甲', 'Applied armour', '生效護甲')} {amount(row.appliedArmour)} · {uiText(locale, '来伤', 'Hit', '來傷')} {amount(row.afterShift)} → {pct(row.armourDrPct)}</div>
         <div>{uiText(locale, '额外减伤（加法）', 'Additional DR (additive)', '額外減傷（加法）')} {signed(row.additionalDrPct)}</div>
         {sources(row.additionalDrSources)}
-        {row.uncappedDrPct != null && row.uncappedDrPct > 90 && (
-          <div className="text-zinc-100">{uiText(locale, '未封顶合计', 'Uncapped', '未封頂合計')} {pct(row.uncappedDrPct)} → {uiText(locale, '封顶', 'Capped', '封頂')} 90%</div>
+        {uncappedDrPct > 90 && (
+          <div className="text-zinc-100">{uiText(locale, '未封顶合计', 'Uncapped', '未封頂合計')} {pct(uncappedDrPct)} → {uiText(locale, '封顶', 'Capped', '封頂')} 90%</div>
         )}
         <div>
           {row.damageType === 'Physical' && <>{uiText(locale, '物理碾压', 'Overwhelm', '物理壓制')} {pct(row.enemyOverwhelmPct)} · </>}
           {uiText(locale, '总减伤', 'Total DR', '總減傷')} {pct(row.totalDrPct)}
+          {uncappedDrPct > 90 && row.totalDrPct === 90 && uiText(locale, '（上限 90%）', ' (90% cap)')}
         </div>
         {row.afterShift > 0 && (
           <div className="flex flex-wrap gap-x-2">
@@ -1012,8 +1072,9 @@ export function MitigationDetails({ locale, build, sourceContext, row, rows = [r
   );
 }
 
-function LayerTable({ rows, selectedType, onSelect, ...context }: LayerProps & TypeSelection & { rows: DefenceDamageTypeBreakdown[] }) {
+function LayerTable({ summary, selectedType, onSelect, ...context }: LayerProps & TypeSelection & { summary: DefenceHitSimulationSummary }) {
   const { locale } = context;
+  const rows = summary.byType;
   const headings = [
     uiText(locale, '伤害类型', 'Type', '傷害類型'),
     uiText(locale, '来伤 → 转伤后', 'Incoming → Shifted', '來傷 → 轉傷後'),
@@ -1036,11 +1097,11 @@ function LayerTable({ rows, selectedType, onSelect, ...context }: LayerProps & T
         </p>
       </div>
       <div className="@container min-w-0 overflow-x-auto rounded border border-[var(--line)]">
-        <table className="w-full min-w-[42rem] text-left tabular-nums">
-          <thead className="bg-[var(--field)] text-zinc-400">
+        <table className="w-full text-left tabular-nums [overflow-wrap:anywhere] @max-2xl:block">
+          <thead className="bg-[var(--field)] text-zinc-400 @max-2xl:sr-only">
             <tr>{headings.map(title => <th key={title} scope="col" className="px-2 py-2 font-medium">{title}</th>)}</tr>
           </thead>
-          <tbody>
+          <tbody className="@max-2xl:block">
             {rows.map(row => {
               const { damageType, multiplicativeFactors } = row;
               const open = selectedType === damageType;
@@ -1048,7 +1109,7 @@ function LayerTable({ rows, selectedType, onSelect, ...context }: LayerProps & T
               return (
                 <Fragment key={damageType}>
                   <tr data-testid={`calcs-mitigation-row-${damageType.toLowerCase()}`}
-                    className={`cursor-pointer border-t border-zinc-800/90 hover:bg-white/5 [&>td]:p-2 ${open ? 'bg-white/5' : ''}`}
+                    className={`cursor-pointer border-t border-zinc-800/90 hover:bg-white/5 [&>td]:p-2 @max-2xl:grid @max-2xl:grid-cols-2 @max-2xl:items-center ${open ? 'bg-white/5' : ''}`}
                     onClick={() => onSelect(open ? null : damageType)}>
                     <th scope="row" className="px-2">
                       <button type="button" aria-expanded={open} className={`flex items-center gap-1 py-2 ${tones[damageType]}`}>
@@ -1057,6 +1118,7 @@ function LayerTable({ rows, selectedType, onSelect, ...context }: LayerProps & T
                       </button>
                     </th>
                     <td>
+                      <span className="block text-zinc-400 @2xl:hidden">{headings[1]}</span>
                       {amount(row.incomingRaw)} → {amount(row.afterShift)}
                       {row.shiftedOut.length > 0 && (
                         <div className="mt-1 flex flex-wrap gap-1">
@@ -1068,29 +1130,35 @@ function LayerTable({ rows, selectedType, onSelect, ...context }: LayerProps & T
                         </div>
                       )}
                     </td>
-                    <td>
+                    <td className="min-w-0 break-words @max-2xl:col-span-full">
                       {damageType !== 'Physical' && (
-                        <div>{pct(row.effectiveResistPct)} {row.enemyPenPct > 0 && <span className="text-rose-300">{uiText(locale, '穿透', 'Pen', '穿透')} {pct(row.enemyPenPct)}</span>}</div>
+                        <div>{row.enemyPenPct > 0 ? <>
+                          {pct(row.rawResistPct)} − <span className="text-rose-300">{uiText(locale, '穿透', 'Pen')} {pct(row.enemyPenPct)}</span>
+                          {' → '}{uiText(locale, '有效', 'Eff.')} {pct(row.effectiveResistPct)}
+                        </> : <><span className="@2xl:hidden">{uiText(locale, '抗性', 'Resist')} </span>{pct(row.effectiveResistPct)}</>}</div>
                       )}
                       {(damageType === 'Physical' || row.appliedArmour > 0 || row.additionalDrPct !== 0) && (
                         <div>
                           {uiText(locale, '减伤', 'DR', '減傷')} {pct(row.totalDrPct)}
                           <div className="text-zinc-400">
-                            {pct(row.armourDrPct)} {signed(row.additionalDrPct)} {row.enemyOverwhelmPct > 0 && `−${pct(row.enemyOverwhelmPct)}`}
+                            {uiText(locale, '护甲', 'Armour', '護甲')} {pct(row.armourDrPct)}
+                            {' · '}{uiText(locale, '额外', 'Add.', '額外')} {signed(row.additionalDrPct)}
+                            {row.enemyOverwhelmPct > 0 && ` · ${uiText(locale, '碾压', 'Overwhelm', '壓制')} −${pct(row.enemyOverwhelmPct)}`}
                           </div>
                         </div>
                       )}
                     </td>
                     <td className="text-sky-200">{uiText(locale, '加法', 'Add', '加法')} {signed(row.additiveTakenIncPct)}</td>
-                    <td className="text-violet-300">{mult(product)} <span className="text-zinc-400">({multiplicativeFactors.length})</span></td>
-                    <td>
+                    <td className="text-violet-300"><span className="@2xl:hidden">{headings[4]} </span>{mult(product)} <span className="text-zinc-400">({multiplicativeFactors.length})</span></td>
+                    <td className="@max-2xl:col-span-full">
+                      <span className="block text-zinc-400 @2xl:hidden">{headings[5]}</span>
                       <strong>{mult(row.totalTakenMult)} · {amount(row.finalTaken)}</strong>
                       <div className="text-zinc-400">{uiText(locale, '持续', 'DoT', '持續')} {mult(row.dotTakenMult)}</div>
                     </td>
                   </tr>
                   {open && (
-                    <tr className="bg-[var(--plate)]">
-                      <td colSpan={headings.length} className="p-0"><MitigationDetails row={row} rows={rows} {...context} /></td>
+                    <tr className="bg-[var(--plate)] @max-2xl:block">
+                      <td colSpan={headings.length} className="p-0 @max-2xl:block"><MitigationDetails row={row} rows={rows} summary={summary} {...context} /></td>
                     </tr>
                   )}
                 </Fragment>
@@ -1146,7 +1214,7 @@ export function DefenceMitigationPanel({ locale, build, defence, updateConfig, s
           {summary.totalIncomingRaw > 0 && <SurvivalBanner locale={locale} summary={summary} />}
           {!!summary.activeBuffers?.length && <ActiveBuffers locale={locale} build={build} sourceContext={sourceContext} items={summary.activeBuffers} />}
           {summary.totalIncomingRaw > 0 && <MitigationWaterfall locale={locale} summary={summary} selectedType={selectedType} onSelect={setSelection} />}
-          <LayerTable locale={locale} build={build} sourceContext={sourceContext} rows={summary.byType} selectedType={selectedType} onSelect={setSelection} />
+          <LayerTable locale={locale} build={build} sourceContext={sourceContext} summary={summary} selectedType={selectedType} onSelect={setSelection} />
         </div>
       )}
     </div>

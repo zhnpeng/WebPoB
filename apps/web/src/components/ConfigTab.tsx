@@ -1330,6 +1330,7 @@ export function ConfigTab() {
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                   <span className="text-zinc-300">{t(locale, 'config.enemyType')}</span>
                   <select
+                    data-testid="config-enemy-type"
                     value={cfg.enemyIsBoss}
                     onChange={(e) => {
                       const nextBoss = e.target.value as BuildConfig['enemyIsBoss'];
@@ -1338,13 +1339,17 @@ export function ConfigTab() {
                         nextBoss,
                         cfg.enemyLevel,
                       );
-                      const nextRawInputs = cfg.rawInputs?.__enemyIsUber
-                        ? { ...cfg.rawInputs, __enemyIsUber: false }
-                        : undefined;
+                      const skill = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
+                      const nextRawInputs = { ...raw };
+                      if (!skill?.isUber) {
+                        // Imported builds can retain either marker after the preset is removed.
+                        delete nextRawInputs.enemyIsBoss;
+                        delete nextRawInputs.__enemyIsUber;
+                      }
                       updateConfig({
                         enemyIsBoss: nextBoss,
                         ...preset,
-                        ...(nextRawInputs ? { rawInputs: nextRawInputs } : {}),
+                        ...(cfg.rawInputs ? { rawInputs: nextRawInputs } : {}),
                       });
                     }}
                     className="pob-input min-w-0 max-w-full rounded px-2 py-1 text-xs"

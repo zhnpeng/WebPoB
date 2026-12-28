@@ -6,6 +6,7 @@ import { calculateBuild } from '@webpob/calc';
 import { buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, resolvePresetDamageForRollMode, SURVIVE_LAB_RAW_INPUT_KEYS } from '@webpob/core';
 import { classifyBreakdownSourceCategory, localizeBreakdownSource, resolveBreakdownSourceTarget } from './breakdownSourceLabel';
 import { createEmptyBuild, getTreeForGame } from '@webpob/data';
+import { localizeText } from '@webpob/i18n';
 import { DefenceMitigationPanel, editCustomHitInputs, MitigationDetails } from '../components/DefenceMitigationPanel';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 
@@ -93,6 +94,112 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(html).not.toMatch(/#(?:0b0e14|111622|0d111a|0c0e15|080b12|252b3d)|(?:aria-pressed|aria-expanded|focus-visible):[\w-]*sky-/i);
     return html;
   }
+
+  it.each(locales)('explains penetration in the waterfall, layer table and expanded equation in %s', locale => {
+    const summary = simulation();
+    const fire = summary.byType[1]!;
+    Object.assign(fire, {
+      afterShift: 6000, enemyPenPct: 15, effectiveResistPct: 75, additionalDrPct: 60, totalDrPct: 60,
+      enemyPenSource: 'custom', totalTakenMult: 0.1,
+    } satisfies Partial<DefenceDamageTypeBreakdown>);
+    const html = render(locale, summary);
+    const flow = html.split('calcs-mitigation-waterfall')[1]!.split('</section>')[0]!;
+    expect(flow).toContain(locale === 'en' ? 'Eff. Resist 75% (90% − 15% Pen)' : '有效抗性 75%（面板 90% − 穿透 15%）');
+    expect(flow).toContain(locale === 'en' ? 'Resist 90%' : '抗性 90%');
+    const cell = html.split('calcs-mitigation-row-fire')[1]!.split('</tr>')[0]!.replace(/<[^>]*>/g, '');
+    expect(cell).toContain(locale === 'en' ? '90% − Pen 15% → Eff. 75%' : '90% − 穿透 15% → 有效 75%');
+    expect(cell).toContain({
+      en: 'Armour 0% · Add. +60%', 'zh-CN': '护甲 0% · 额外 +60%', 'zh-TW': '護甲 0% · 額外 +60%',
+    }[locale]);
+    expect(html).toContain({
+      en: 'Armour 50% · Add. +12% · Overwhelm −2%',
+      'zh-CN': '护甲 50% · 额外 +12% · 碾压 −2%',
+      'zh-TW': '護甲 50% · 額外 +12% · 壓制 −2%',
+    }[locale]);
+    const equation = html.split('calcs-penetration-equation')[1]!.split('</div>')[0]!;
+    expect(equation).toContain(locale === 'en'
+      ? 'Panel Resist 90% − Pen 15% = Effective Resist 75% (×0.25)'
+      : '面板抗性 90% − 穿透 15% = 有效抗性 75%（抗性倍率 ×0.25）');
+    fire.rawResistPct = 10;
+    fire.effectiveResistPct = game === 'poe2' ? 0 : -5;
+    const low = render(locale, summary).split('calcs-penetration-equation')[1]!.split('</div>')[0]!;
+    if (game === 'poe2') {
+      expect(low).toContain(locale === 'en' ? 'Effective Resist 0% (×1.00) (0% floor)' : '有效抗性 0%（抗性倍率 ×1.00）（下限 0%）');
+    } else {
+      expect(low).toContain('-5%');
+      expect(low).not.toMatch(/floor|下限/);
+    }
+    expect(render(locale, simulation())).not.toMatch(/calcs-penetration-(equation|source)/);
+  });
+
+  it.each(locales)('prioritizes calculated penetration provenance and resolves legacy sources in %s', locale => {
+    const summary = simulation();
+    const fire = summary.byType[1]!;
+    const preset = findBossSkillPreset(game, game === 'poe1' ? 'exarch_incineration' : 'poe2_arbiter_flame_corridor')!;
+    const name = localizeText(preset.name, locale);
+    const labels = {
+      en: [
+        `Penetration source: Boss preset "${name}"`,
+        'Penetration source: Custom Enemy Penetration in Configuration',
+        'Penetration source: Default Pinnacle / Uber boss penetration',
+      ],
+      'zh-CN': [
+        `穿透来源：首领技能预设「${name}」`,
+        '穿透来源：配置页「敌方抗性穿透」自定义输入',
+        '穿透来源：巅峰或终极首领默认穿透（未选定具体技能预设）',
+      ],
+      'zh-TW': [
+        `穿透來源：頭目技能預設「${name}」`,
+        '穿透來源：設定頁「敵方抗性穿透」自訂輸入',
+        '穿透來源：巔峰或終極頭目預設穿透（未選定具體技能預設）',
+      ],
+    }[locale];
+    function source(raw = {}) {
+      return render(locale, summary, raw).split('calcs-penetration-source')[1]!.split('</div>')[0]!.split('>')[1]!.replaceAll('&quot;', '"');
+    }
+    summary.isCustomHit = false;
+    fire.afterShift = 6000;
+    fire.enemyPenPct = 15;
+    fire.effectiveResistPct = 75;
+    fire.enemyPenPresetId = preset.id;
+    fire.enemyPenSource = 'preset';
+    expect(source()).toBe(labels[0]);
+    fire.enemyPenSource = 'custom';
+    expect(source()).toBe(labels[1]);
+    fire.enemyPenSource = 'boss_tier';
+    expect(source({ enemyFirePen: 15 })).toBe(labels[2]);
+
+    delete fire.enemyPenSource;
+    delete fire.enemyPenPresetId;
+    summary.presetId = preset.id;
+    expect(source({ enemyFirePen: 15 })).toBe(labels[0]);
+    fire.enemyPenPct = 10;
+    fire.effectiveResistPct = 80;
+    expect(source({ enemyFirePen: 10 })).toBe(labels[1]);
+    summary.presetId = '';
+    expect(source()).toBe(labels[2]);
+    summary.isCustomHit = true;
+    expect(source()).toBe(labels[1]);
+  });
+
+  it.each(locales)('localizes Eternal Damnation and shows the 90% cap without an uncapped subtotal in %s', locale => {
+    const summary = simulation();
+    const lightning = summary.byType[3]!;
+    lightning.armourDrPct = 37;
+    lightning.additionalDrPct = 60;
+    lightning.totalDrPct = 90;
+    lightning.additionalDrSources = [
+      { source: 'Endurance Charges (3)', type: 'BASE', value: 12 },
+      { source: 'Item: Eternal Damnation', type: 'BASE', value: 48 },
+    ];
+    const html = render(locale, summary);
+    expect(html).toContain({ en: 'Item: Eternal Damnation', 'zh-CN': '装备：永恒诅咒', 'zh-TW': '裝備：永恆詛咒' }[locale]);
+    expect(localizeBreakdownSource('Eternal Damnation', locale, game)).toBe({
+      en: 'Eternal Damnation', 'zh-CN': '永恒诅咒', 'zh-TW': '永恆詛咒',
+    }[locale]);
+    expect(html).toContain('97% → ');
+    expect(html).toContain({ en: 'Total DR 90% (90% cap)', 'zh-CN': '总减伤 90%（上限 90%）', 'zh-TW': '總減傷 90%（上限 90%）' }[locale]);
+  });
 
   it.each(locales)('shows both recovery phases and the game-specific recharge delay in %s', locale => {
     const pools = {
