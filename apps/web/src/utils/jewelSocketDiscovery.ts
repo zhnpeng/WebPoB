@@ -11,8 +11,9 @@ import {
 import { isHistoricTimelessJewel, isPoe2SplitPersonalityJewel } from '@webpob/calc';
 import { localizeText, uiText } from '@webpob/i18n';
 import {
-  computeJewelSocketAllocationPath,
-  poe2LimitedJewelKey,
+  computeJewelSocketPointCost,
+  isPoe1InvalidHistoricJewelSocket,
+  resolveLimitedUniqueJewelRule,
 } from './itemBuildTransition';
 import { canSocketPoe2JewelInNode, listBuildJewelSocketEntries } from './jewelSockets';
 import {
@@ -170,6 +171,9 @@ export function canFitJewelInDiscoverableSocket(
   if (build.game === 'poe2') {
     return canSocketPoe2JewelInNode(socketNodeId, item, tree);
   }
+  if (isHistoricTimelessJewel(item, 'poe1') && isPoe1InvalidHistoricJewelSocket(socketNodeId)) {
+    return false;
+  }
   if (sinisterOnlyNonUnique && item.rarity === 'UNIQUE') return false;
   if (isClusterJewelItem(item)) {
     const reqIdx = parseClusterJewelVisualMeta(item).sizeIndex;
@@ -251,8 +255,11 @@ export function listDiscoverableJewelSockets(
     ) {
       continue;
     }
-    const allocPath = entry.allocated ? [] : computeJewelSocketAllocationPath(build, entry.nodeId, tree);
-    const points = entry.allocated ? 0 : allocPath ? allocPath.length : null;
+    const cost = entry.allocated
+      ? { points: 0, path: [] as number[] }
+      : computeJewelSocketPointCost(build, entry.nodeId, tree);
+    const points = entry.allocated ? 0 : cost.points;
+    const allocPath = cost.path;
     const landmark = sinisterOnly ? undefined : findJewelSocketNearestLandmark(tree, entry.nodeId, locale);
     const label = formatJewelSocketLandmarkLabel(entry.label, landmark, locale);
     options.push({
@@ -299,8 +306,8 @@ export function listDiscoverableJewelSockets(
       ) {
         continue;
       }
-      const allocPath = computeJewelSocketAllocationPath(build, node.id, tree);
-      if (!allocPath || allocPath.length === 0) continue;
+      const cost = computeJewelSocketPointCost(build, node.id, tree);
+      if (cost.points === null || cost.path.length === 0) continue;
       const baseName = stripPoe2ClientKeyMarkup(localizeText(node.name, locale)).trim() ||
         uiText(locale, '珠宝插槽', 'Jewel Socket', '珠寶插槽');
       const baseLabel = `${baseName} #${node.id}`;
@@ -310,11 +317,11 @@ export function listDiscoverableJewelSockets(
         nodeId: node.id,
         allocated: false,
         occupied: false,
-        pointsToAllocate: allocPath.length,
-        allocationPath: allocPath,
+        pointsToAllocate: cost.points,
+        allocationPath: cost.path,
         ...(landmark ? { nearestLandmarkName: landmark } : {}),
         label,
-        optionLabel: formatOptionLabel(label, false, undefined, allocPath.length, locale),
+        optionLabel: formatOptionLabel(label, false, undefined, cost.points, locale),
         maxClusterSize,
         depth: 0,
       });
@@ -397,27 +404,24 @@ export function describeJewelEvictionConflict(
     }
   }
 
-  if (build.game === 'poe2') {
-    const key = poe2LimitedJewelKey(item);
-    if (key) {
-      const limit = key === 'Grand Spectrum' ? 3 : 1;
-      const conflicts = otherEntries
-        .filter(e => e.item && poe2LimitedJewelKey(e.item) === key)
-        .map(e => e.nodeId)
-        .sort((a, b) => b - a);
-      if (conflicts.length >= limit) {
-        const evicted = conflicts.slice(0, conflicts.length - limit + 1);
-        const list = evicted.map(id => `#${id}`).join(locale === 'en' ? ', ' : '、');
-        return {
-          conflictingSocketIds: evicted,
-          message: uiText(
-            locale,
-            `此传奇珠宝仅限镶嵌 ${limit} 颗：镶嵌后将自动取下插槽 ${list} 中的同名珠宝。`,
-            `Limited to ${limit}: socketing will automatically unsocket ${list}.`,
-            `此傳奇珠寶僅限鑲嵌 ${limit} 顆：鑲嵌後將自動取下插槽 ${list} 中的同名珠寶。`,
-          ),
-        };
-      }
+  const limitedRule = resolveLimitedUniqueJewelRule(item, build.game);
+  if (limitedRule) {
+    const conflicts = otherEntries
+      .filter(e => e.item && resolveLimitedUniqueJewelRule(e.item, build.game)?.key === limitedRule.key)
+      .map(e => e.nodeId)
+      .sort((a, b) => b - a);
+    if (conflicts.length >= limitedRule.limit) {
+      const evicted = conflicts.slice(0, conflicts.length - limitedRule.limit + 1);
+      const list = evicted.map(id => `#${id}`).join(locale === 'en' ? ', ' : '、');
+      return {
+        conflictingSocketIds: evicted,
+        message: uiText(
+          locale,
+          `此传奇珠宝仅限镶嵌 ${limitedRule.limit} 颗：镶嵌后将自动取下插槽 ${list} 中的同名珠宝。`,
+          `Limited to ${limitedRule.limit}: socketing will automatically unsocket ${list}.`,
+          `此傳奇珠寶僅限鑲嵌 ${limitedRule.limit} 顆：鑲嵌後將自動取下插槽 ${list} 中的同名珠寶。`,
+        ),
+      };
     }
   }
 

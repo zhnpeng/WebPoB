@@ -4,11 +4,15 @@ import type { Item } from '@webpob/core';
 import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerTreeData } from '@webpob/data';
 import {
   allocateAndSocketJewelInBuild,
+  allocateJewelSocketInBuild,
+  computeJewelSocketPointCost,
   isItemExclusivelyAtJewelSocket,
+  isPoe1InvalidHistoricJewelSocket,
   resolveReusableSocketJewelId,
   socketJewelInBuild,
 } from './itemBuildTransition';
 import {
+  canFitJewelInDiscoverableSocket,
   describeJewelEvictionConflict,
   findJewelSocketNearestLandmark,
   listDiscoverableJewelSockets,
@@ -147,5 +151,76 @@ describe('jewelSocketDiscovery & itemBuildTransition shared contracts', () => {
     const draft = getPoe2WorkshopSessionDraft(s1!.nodeId);
     expect(draft?.item.name).toBe('Controlled Metamorphosis');
     expect(getPoe2WorkshopSessionDraft(999999)?.item.name).toBe('Controlled Metamorphosis');
+  });
+
+  it('promotes PoE 2 weapon-set-only travel nodes into shared allocatedNodeIds and strips duplicates from both WS1 and WS2 (P1-1)', () => {
+    const tree = getTreeForGame('poe2', '1_0');
+    const wsTravel = [44871, 56216, 9485, 60685, 1826, 39037, 11672, 40783, 15358, 10320, 14548, 3443, 55180];
+
+    // Case A: 13 travel nodes in WeaponSet1 (activeWeaponSet = 1) -> promotes all 13 + #28544 to shared, empties WS1, net cost +1
+    const buildWs1 = createEmptyBuild('poe2');
+    buildWs1.tree.treeVersion = '1_0';
+    buildWs1.classId = 'Sorceress';
+    buildWs1.activeWeaponSet = 1;
+    buildWs1.tree.allocatedNodeIds = [54447];
+    buildWs1.tree.weaponSet1NodeIds = [...wsTravel];
+    buildWs1.tree.weaponSet2NodeIds = [];
+
+    const costWs1 = computeJewelSocketPointCost(buildWs1, 28544, tree);
+    expect(costWs1.points).toBe(1);
+    expect(costWs1.path).toContain(28544);
+    expect(costWs1.path.length).toBe(14);
+
+    const afterWs1 = allocateJewelSocketInBuild(buildWs1, 28544, tree);
+    expect(afterWs1.tree.allocatedNodeIds).toEqual(expect.arrayContaining([54447, ...wsTravel, 28544]));
+    expect(afterWs1.tree.weaponSet1NodeIds).toEqual([]);
+    expect(afterWs1.tree.weaponSet2NodeIds).toEqual([]);
+
+    // Case B: 13 travel nodes in WeaponSet2 while activeWeaponSet = 1 -> promotes all 13 + #28544 to shared, strips duplicates from WS2, net cost +1
+    const buildWs2 = createEmptyBuild('poe2');
+    buildWs2.tree.treeVersion = '1_0';
+    buildWs2.classId = 'Sorceress';
+    buildWs2.activeWeaponSet = 1;
+    buildWs2.tree.allocatedNodeIds = [54447];
+    buildWs2.tree.weaponSet1NodeIds = [];
+    buildWs2.tree.weaponSet2NodeIds = [...wsTravel];
+
+    const costWs2 = computeJewelSocketPointCost(buildWs2, 28544, tree);
+    expect(costWs2.points).toBe(1);
+    const jewel = makeJewel('j-ws2', 'Test Ruby', 'Ruby');
+    const afterWs2 = allocateAndSocketJewelInBuild(buildWs2, 28544, jewel, tree);
+    expect(afterWs2.tree.allocatedNodeIds).toEqual(expect.arrayContaining([54447, ...wsTravel, 28544]));
+    expect(afterWs2.tree.weaponSet2NodeIds).toEqual([]);
+    expect(afterWs2.tree.socketedJewels?.[28544]).toBe('j-ws2');
+  });
+
+  it('rejects PoE 1 Historic Timeless jewels in nested cluster sub-sockets and enforces PoE 1 Watcher’s Eye Limited-to-1 (P1-5, P1-6)', () => {
+    const tree = getTreeForGame('poe1', '3_30');
+    let build = createEmptyBuild('poe1');
+    build.tree.treeVersion = '3_30';
+    build.classId = 'Witch';
+    build.tree.allocatedNodeIds = [54447, 26725, 33753];
+
+    const timeless = makeJewel('lp1', 'Lethal Pride', 'Timeless Jewel', [
+      'Limited to: 1 Historic',
+      'Commanded leadership over 12345 warriors under Kaom',
+    ]);
+    expect(isPoe1InvalidHistoricJewelSocket(33753)).toBe(true);
+    expect(isPoe1InvalidHistoricJewelSocket(65536)).toBe(true);
+    expect(canFitJewelInDiscoverableSocket(build, tree, 33753, timeless)).toBe(false);
+    expect(socketJewelInBuild(build, 33753, timeless, tree)).toBe(build);
+
+    const we1 = makeJewel('we1', "Watcher's Eye", 'Prismatic Jewel', ['Limited to: 1']);
+    const we2 = makeJewel('we2', "Watcher's Eye", 'Prismatic Jewel', ['Limited to: 1']);
+    build = allocateAndSocketJewelInBuild(build, 26725, we1, tree);
+    expect(build.tree.socketedJewels?.[26725]).toBe('we1');
+
+    const conflict = describeJewelEvictionConflict(build, tree, 61419, we2, 'en');
+    expect(conflict?.conflictingSocketIds).toEqual([26725]);
+    const afterSecondWe = allocateAndSocketJewelInBuild(build, 61419, we2, tree);
+    expect(afterSecondWe.tree.socketedJewels?.[26725]).toBeUndefined();
+    expect(afterSecondWe.tree.socketedJewels?.[61419]).toBe('we2');
+    // Original Watcher's Eye remains preserved in build.items (Build Stash)
+    expect(afterSecondWe.items.we1).toEqual(we1);
   });
 });

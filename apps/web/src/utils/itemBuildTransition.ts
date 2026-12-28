@@ -1,9 +1,20 @@
-import { getAllWeaponSetNodeIds, getWeaponSetNodeIds } from '@webpob/core';
-import type { Build, EquipmentSlotId, Item, PassiveTreeData } from '@webpob/core';
-import { findShortestPathToNode, getAscendancyStartNodeId, resolvePassiveUnlockSet } from '@webpob/data';
-import { pruneInvalidJumpNodes } from './passiveJumpAlloc';
+import { getAllWeaponSetNodeIds, POE1_NESTED_EXPANSION_SOCKET_IDS } from '@webpob/core';
+import type { Build, EquipmentSlotId, GameId, Item, PassiveTreeData } from '@webpob/core';
+import {
+  areNodeUnlockConstraintsMet,
+  findMutuallyExclusiveMultipleChoiceOptionIds,
+  findShortestPathToNode,
+  getAscendancyStartNodeId,
+  isBloodlineAscendancyId,
+  normalizeAscendancyTreeKey,
+  removePassiveNodeWithWeaponSets,
+  resolveCanonicalPassiveNodeId,
+  resolvePassiveUnlockSet,
+} from '@webpob/data';
+import { canAllocateDisconnectedNode, pruneInvalidJumpNodes } from './passiveJumpAlloc';
 import { isHistoricTimelessJewel, isPoe2SplitPersonalityJewel, resolveActiveAlternateClassStartIds } from '@webpob/calc';
 import { canSocketPoe2JewelInNode } from './poe2/poe2JewelSockets';
+import { computePoe2PassivePoints } from './poe2/poe2PassivePoints';
 import { autoAllocateSocketedClusterSubgraph, isClusterJewelItem, pruneDisconnectedClusterSubgraphNodes } from './poe1/clusterSubgraphLayout';
 import { reconcilePoe2MainHandOffHand } from './itemSlotRules';
 
@@ -64,9 +75,56 @@ export function poe2LimitedJewelKey(item: Item): string | undefined {
     name.toLowerCase() === item.name.trim().toLowerCase() || name === item.nameZh))?.[0];
 }
 
+const POE1_LIMITED_JEWEL_RULES: ReadonlyArray<{ names: readonly string[]; key: string; limit: number }> = [
+  { names: ["Watcher's Eye", 'Watchers Eye', '守望之眼', '看守之眼'], key: "Watcher's Eye", limit: 1 },
+  { names: ['Forbidden Flame', '禁断之火', '禁斷之火', '禁断烈焰', '禁斷烈焰'], key: 'Forbidden Flame', limit: 1 },
+  { names: ['Forbidden Flesh', '禁断之肉', '禁斷之肉', '禁断血肉', '禁斷血肉'], key: 'Forbidden Flesh', limit: 1 },
+  { names: ['The Anima Stone', '聚魂石', '靈魂之石'], key: 'The Anima Stone', limit: 1 },
+  { names: ['Split Personality', '人格分裂'], key: 'Split Personality', limit: 2 },
+  { names: ['Grand Spectrum', '巨光谱', '巨光譜', '聚光之石'], key: 'Grand Spectrum', limit: 3 },
+  { names: ['The Adorned', '庄严', '莊嚴', '浮华', '浮華'], key: 'The Adorned', limit: 1 },
+  { names: ['Apex Mode', '巅峰状态', '巔峰狀態'], key: 'Apex Mode', limit: 1 },
+  { names: ['Nadir Mode', '低谷状态', '低谷狀態'], key: 'Nadir Mode', limit: 1 },
+];
+
+export function isPoe1InvalidHistoricJewelSocket(nodeId: number): boolean {
+  return POE1_NESTED_EXPANSION_SOCKET_IDS.has(nodeId) || nodeId >= 65536;
+}
+
+export function resolveLimitedUniqueJewelRule(
+  item: Item | undefined | null,
+  game: GameId,
+): { key: string; limit: number } | null {
+  if (!item || item.rarity !== 'UNIQUE') return null;
+  if (isHistoricTimelessJewel(item, game)) return null;
+  if (game === 'poe2') {
+    const key = poe2LimitedJewelKey(item);
+    if (key) return { key, limit: key === 'Grand Spectrum' ? 3 : 1 };
+  } else {
+    const candidates = [item.name, item.nameZh, item.nameZhTw].filter(Boolean).map(s => s!.trim().toLowerCase());
+    const matched = POE1_LIMITED_JEWEL_RULES.find(rule =>
+      rule.names.some(n => candidates.includes(n.toLowerCase())),
+    );
+    if (matched) return { key: matched.key, limit: matched.limit };
+  }
+  const text = [item.rawText ?? '', ...item.implicits, ...item.explicits].join('\n');
+  const limitMatch = text.match(/^(?:Limited to|仅限|僅限)\s*[:：]?\s*(\d+)\b/im);
+  if (limitMatch) {
+    const limit = Number(limitMatch[1]);
+    const key = (item.name || item.nameZh || item.nameZhTw || item.baseName).trim().toLowerCase();
+    if (Number.isInteger(limit) && limit > 0 && key) {
+      return { key: `limited:${game}:${key}`, limit };
+    }
+  }
+  return null;
+}
+
 /** Existing socket policy using the caller-resolved requested tree, without mutation. */
 export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null, tree: PassiveTreeData): Build {
   if (cur.game === 'poe2' && item && !canSocketPoe2JewelInNode(nodeId, item, tree)) return cur;
+  if (cur.game === 'poe1' && item && isHistoricTimelessJewel(item, 'poe1') && isPoe1InvalidHistoricJewelSocket(nodeId)) {
+    return cur;
+  }
   const nextSockets = { ...(cur.tree.socketedJewels ?? {}) };
   const nextItems = { ...cur.items };
   if (!item) {
@@ -90,14 +148,17 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
         }
       }
     }
-    if (cur.game === 'poe2') {
-      const key = poe2LimitedJewelKey(item);
-      if (key) {
-        const limit = key === 'Grand Spectrum' ? 3 : 1;
-        const conflicts = Object.entries(nextSockets).filter(([id, itemId]) =>
-          Number(id) !== nodeId && nextItems[itemId] && poe2LimitedJewelKey(nextItems[itemId]) === key)
-          .sort((a, b) => Number(b[0]) - Number(a[0]));
-        for (const [id] of conflicts.slice(0, Math.max(0, conflicts.length - limit + 1))) delete nextSockets[Number(id)];
+    const limitedRule = resolveLimitedUniqueJewelRule(item, cur.game);
+    if (limitedRule) {
+      const conflicts = Object.entries(nextSockets)
+        .filter(([id, itemId]) =>
+          Number(id) !== nodeId &&
+          nextItems[itemId] &&
+          resolveLimitedUniqueJewelRule(nextItems[itemId], cur.game)?.key === limitedRule.key,
+        )
+        .sort((a, b) => Number(b[0]) - Number(a[0]));
+      for (const [id] of conflicts.slice(0, Math.max(0, conflicts.length - limitedRule.limit + 1))) {
+        delete nextSockets[Number(id)];
       }
     }
     nextItems[item.id] = item;
@@ -226,56 +287,170 @@ export function resolveReusableSocketJewelId(
 }
 
 /**
- * Computes the shortest unallocated passive path to `socketNodeId` (`[]` if already allocated,
- * `null` if unreachable or invalid for the active build/tree).
+ * Computes the shortest unallocated shared passive path to `socketNodeId` (`[]` if already
+ * shared-allocated, `null` if unreachable or invalid for the active build/tree).
+ *
+ * In PoE 2, jewel sockets are global/shared nodes (`allocMode = 0`), so connectivity MUST be
+ * rooted strictly in shared `allocatedNodeIds` + shared alternate starts (`mode: 0`), promoting
+ * any weapon-set-only intermediate travel nodes into shared `allocatedNodeIds`.
  */
 export function computeJewelSocketAllocationPath(
   build: Build,
   socketNodeId: number,
   tree: PassiveTreeData,
 ): number[] | null {
-  const activeAllocated = new Set<number>(
+  const canonical = (id: number) => resolveCanonicalPassiveNodeId(tree, id);
+  const targetId = canonical(socketNodeId);
+  const sharedAllocated = new Set<number>(
     build.game === 'poe2'
-      ? [...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]
-      : [...build.tree.allocatedNodeIds, ...(build.tree.clusterNodeIds ?? [])],
+      ? build.tree.allocatedNodeIds.map(canonical)
+      : [...build.tree.allocatedNodeIds.map(canonical), ...(build.tree.clusterNodeIds ?? [])],
   );
-  if (activeAllocated.has(socketNodeId)) return [];
+  if (sharedAllocated.has(targetId) || sharedAllocated.has(socketNodeId)) return [];
 
-  const socketNode = tree.nodes[socketNodeId];
+  const socketNode = tree.nodes[targetId];
   if (!socketNode) return null;
-  const isJewelNode = socketNode.kind === 'jewel' || (build.game === 'poe2' && socketNodeId === 17788);
+  const isJewelNode = socketNode.kind === 'jewel' || (build.game === 'poe2' && targetId === 17788);
   if (!isJewelNode) return null;
-  if (build.game === 'poe1' && socketNodeId >= 65536) return null;
-  if (
-    socketNode.ascendancyId &&
-    socketNode.ascendancyId !== build.ascendancyId &&
-    socketNode.ascendancyId !== build.secondaryAscendancyId
-  ) {
-    return null;
-  }
+  if (build.game === 'poe1' && isPoe1InvalidHistoricJewelSocket(socketNodeId)) return null;
+
+  const activeAsc = normalizeAscendancyTreeKey(build.ascendancyId);
+  const secondaryAsc = normalizeAscendancyTreeKey(build.tree.secondaryAscendancyId ?? build.secondaryAscendancyId);
+  const isNodeEligible = (pid: number): boolean => {
+    const node = tree.nodes[pid];
+    if (!node || node.isOnlyWeaponSet) return false;
+    if (node.classStartId && node.classStartId !== build.classId) return false;
+    if (!node.ascendancyId) return true;
+    if (build.game === 'poe1' && isBloodlineAscendancyId(node.ascendancyId)) {
+      return Boolean(secondaryAsc) && normalizeAscendancyTreeKey(node.ascendancyId) === secondaryAsc;
+    }
+    return Boolean(activeAsc) && normalizeAscendancyTreeKey(node.ascendancyId) === activeAsc;
+  };
+  if (!isNodeEligible(targetId)) return null;
 
   const classStart = tree.classStartNodeIds[build.classId];
   const altStarts = resolveActiveAlternateClassStartIds(build, tree, {
-    mode: build.game === 'poe2' ? build.activeWeaponSet : 'all',
+    mode: build.game === 'poe2' ? 0 : 'all',
   });
   const ascStart = getAscendancyStartNodeId(tree, build.ascendancyId);
   const secondaryAscStart =
     build.game === 'poe1' ? getAscendancyStartNodeId(tree, build.secondaryAscendancyId) : undefined;
   const seed = new Set<number>([
-    ...activeAllocated,
+    ...sharedAllocated,
     ...(classStart !== undefined ? [classStart] : []),
     ...altStarts,
     ...(ascStart !== undefined ? [ascStart] : []),
     ...(secondaryAscStart !== undefined ? [secondaryAscStart] : []),
   ]);
-  const unlocked = resolvePassiveUnlockSet(tree, seed, build.tree.masteryEffects, build.ascendancyId);
-  const path = findShortestPathToNode(tree, new Set(unlocked), socketNodeId);
-  if (!path.length) return null;
-  return path.filter(id => !activeAllocated.has(id) && tree.nodes[id]?.kind !== 'start');
+  const unlocked = new Set<number>(resolvePassiveUnlockSet(tree, seed, build.tree.masteryEffects, build.ascendancyId));
+  const effectiveAllocSet =
+    build.game === 'poe2'
+      ? new Set<number>([...sharedAllocated, ...getAllWeaponSetNodeIds(build.tree).map(canonical)])
+      : sharedAllocated;
+
+  let rawPath: number[];
+  if (canAllocateDisconnectedNode(build, tree, targetId, effectiveAllocSet)) {
+    rawPath = [targetId];
+  } else {
+    rawPath = findShortestPathToNode(tree, unlocked, targetId).map(canonical);
+    if (!rawPath.length && canAllocateDisconnectedNode(build, tree, targetId, effectiveAllocSet, { graphUnreachable: true })) {
+      rawPath = [targetId];
+    }
+  }
+  if (!rawPath.length) return null;
+
+  const addPath: number[] = [];
+  const seen = new Set<number>();
+  for (const pid of rawPath) {
+    if (sharedAllocated.has(pid) || tree.nodes[pid]?.kind === 'start' || seen.has(pid)) continue;
+    if (!isNodeEligible(pid) || !areNodeUnlockConstraintsMet(tree.nodes[pid], unlocked, build.ascendancyId)) {
+      return null;
+    }
+    seen.add(pid);
+    addPath.push(pid);
+  }
+  return addPath;
 }
 
 /**
- * Allocates the shortest passive path to `nodeId` (if not yet allocated and reachable)
+ * Promotes `addPath` to shared `allocatedNodeIds`, cleans up duplicate weapon-set lanes and
+ * mutually-exclusive multiple-choice options in PoE 2, and leaves `socketedJewels` untouched.
+ */
+export function allocateJewelSocketInBuild(
+  cur: Build,
+  nodeId: number,
+  tree: PassiveTreeData,
+): Build {
+  if (cur.game === 'poe2' && [62152, 26178, 23960, 39087, 11184, 3367].includes(nodeId)) {
+    return cur;
+  }
+  const addPath = computeJewelSocketAllocationPath(cur, nodeId, tree);
+  if (!addPath || addPath.length === 0) return cur;
+
+  const canonical = (id: number) => resolveCanonicalPassiveNodeId(tree, id);
+  const baseAlloc = cur.tree.allocatedNodeIds.map(canonical);
+  const mergedAllocated = [...new Set<number>([...baseAlloc, ...addPath])];
+  if (cur.game !== 'poe2') {
+    return {
+      ...cur,
+      tree: {
+        ...cur.tree,
+        allocatedNodeIds: mergedAllocated,
+      },
+    };
+  }
+
+  const mergedSet = new Set<number>(mergedAllocated);
+  const stripLane = (ids?: number[]) =>
+    ids ? [...new Set(ids.map(canonical))].filter(id => !mergedSet.has(id)) : [];
+  let nextTreeSpec: Build['tree'] = {
+    ...cur.tree,
+    allocatedNodeIds: mergedAllocated,
+    weaponSet1NodeIds: stripLane(cur.tree.weaponSet1NodeIds),
+    weaponSet2NodeIds: stripLane(cur.tree.weaponSet2NodeIds),
+    ...(cur.tree.weaponSet3NodeIds ? { weaponSet3NodeIds: stripLane(cur.tree.weaponSet3NodeIds) } : {}),
+  };
+  const excludedOptions = findMutuallyExclusiveMultipleChoiceOptionIds(tree, mergedAllocated, addPath);
+  if (excludedOptions.length > 0) {
+    const startId = tree.classStartNodeIds[cur.classId] ?? mergedAllocated[0] ?? 0;
+    const ascStartId = getAscendancyStartNodeId(tree, cur.ascendancyId);
+    const rootIds = [
+      startId,
+      ...(ascStartId !== undefined ? [ascStartId] : []),
+      ...resolveActiveAlternateClassStartIds(cur, tree),
+    ];
+    for (const excludedId of excludedOptions) {
+      nextTreeSpec = {
+        ...nextTreeSpec,
+        ...removePassiveNodeWithWeaponSets(tree, nextTreeSpec, rootIds, excludedId, 'shared'),
+      };
+    }
+  }
+  return { ...cur, tree: nextTreeSpec };
+}
+
+/**
+ * Returns both the shared allocation path (`[]` if already shared-allocated) and the exact net
+ * normal passive point delta committed by `allocateJewelSocketInBuild` (`null` if unreachable).
+ */
+export function computeJewelSocketPointCost(
+  build: Build,
+  socketNodeId: number,
+  tree: PassiveTreeData,
+): { points: number | null; path: number[] } {
+  const path = computeJewelSocketAllocationPath(build, socketNodeId, tree);
+  if (path === null) return { points: null, path: [] };
+  if (path.length === 0) return { points: 0, path: [] };
+  if (build.game === 'poe2' && tree.isOfficialFull) {
+    const beforeNormal = computePoe2PassivePoints(build, tree).normalUsed;
+    const afterNormal = computePoe2PassivePoints(allocateJewelSocketInBuild(build, socketNodeId, tree), tree).normalUsed;
+    return { points: Math.max(1, afterNormal - beforeNormal), path };
+  }
+  return { points: path.length, path };
+}
+
+/**
+ * Allocates the shortest shared passive path to `nodeId` (if not yet allocated and reachable)
  * and sockets `item` into `nodeId` in a single atomic transition (1-step `Ctrl+Z` undo).
  */
 export function allocateAndSocketJewelInBuild(
@@ -290,35 +465,24 @@ export function allocateAndSocketJewelInBuild(
   if (cur.game === 'poe2' && !canSocketPoe2JewelInNode(nodeId, item, tree)) {
     return cur;
   }
-  const activeAllocated = new Set<number>(
-    cur.game === 'poe2'
-      ? [...cur.tree.allocatedNodeIds, ...getWeaponSetNodeIds(cur.tree, cur.activeWeaponSet)]
-      : [...cur.tree.allocatedNodeIds, ...(cur.tree.clusterNodeIds ?? [])],
-  );
+  if (cur.game === 'poe1' && isHistoricTimelessJewel(item, 'poe1') && isPoe1InvalidHistoricJewelSocket(nodeId)) {
+    return cur;
+  }
+  const canonicalTarget = resolveCanonicalPassiveNodeId(tree, nodeId);
+  const isVirtualSocket =
+    (cur.game === 'poe2' && [62152, 26178, 23960, 39087, 11184, 3367].includes(nodeId)) ||
+    (cur.game === 'poe1' && ((cur.tree.clusterNodeIds ?? []).includes(nodeId) || POE1_NESTED_EXPANSION_SOCKET_IDS.has(nodeId)));
+  const alreadyShared =
+    cur.tree.allocatedNodeIds.some(id => resolveCanonicalPassiveNodeId(tree, id) === canonicalTarget) ||
+    isVirtualSocket;
   let baseBuild = cur;
-  if (!activeAllocated.has(nodeId)) {
-    const existingEntriesSupported =
-      cur.game === 'poe2' && [62152, 26178, 23960, 39087, 11184, 3367].includes(nodeId);
-    if (!existingEntriesSupported) {
-      const addPath = computeJewelSocketAllocationPath(cur, nodeId, tree);
-      if (!addPath) return cur;
-      if (addPath.length > 0) {
-        const merged = [...cur.tree.allocatedNodeIds];
-        const seen = new Set(merged);
-        for (const pid of addPath) {
-          if (!seen.has(pid)) {
-            seen.add(pid);
-            merged.push(pid);
-          }
-        }
-        baseBuild = {
-          ...cur,
-          tree: {
-            ...cur.tree,
-            allocatedNodeIds: merged,
-          },
-        };
-      }
+  if (!alreadyShared) {
+    baseBuild = allocateJewelSocketInBuild(cur, nodeId, tree);
+    if (
+      baseBuild === cur ||
+      !baseBuild.tree.allocatedNodeIds.some(id => resolveCanonicalPassiveNodeId(tree, id) === canonicalTarget)
+    ) {
+      return cur;
     }
   }
   return socketJewelInBuild(baseBuild, nodeId, item, tree);
