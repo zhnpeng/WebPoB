@@ -1,3 +1,7 @@
+## v0.9.89 - 2026-12-28
+
+- Calibrate PoE 1 boss skill preset penetrations with explicit Panel vs Effective Resistance breakdowns in Calcs, add Eternal Damnation additive Elemental Damage Reduction parsing and localization, and align PoE 1 defensive mechanics (Arctic Armour/Tempest Shield/Petrified Blood, Unbreakable/Fourth Vow, Brass Dome, Progenesis, Emperor's Vigilance, and hit armour DR rounding)
+
 ## v0.9.88 - 2026-12-28
 
 - Improve passive jewel socket discoverability, one-click shortest-path allocation, workshop parameter re-hydration, session draft memory, and in-place jewel updates across PoE 1 and PoE 2
