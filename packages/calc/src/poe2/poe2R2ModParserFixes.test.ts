@@ -113,10 +113,10 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       mods: parseModLines(node.st ?? [], 'PoE 1 baseline', { game: 'poe1' }),
       lines: (node.st ?? []).map(line => parseModLine(line, 'PoE 1 baseline', { game: 'poe1' })),
     }));
-    // Updated after Round 3 PoE 1 craft parser addition: node 24720 (Imbalanced Guard)
-    // line 1 ("100% chance to Defend with 200% of Armour") now emits DefendWithDoubleArmourChance.
+    // Updated after PoE 1 3.30 Unbreakable parser addition: node 47175
+    // ("Armour also applies to Chaos Damage taken from Hits") now emits ArmourAppliesToChaos=100.
     expect(createHash('sha256').update(JSON.stringify(output)).digest('hex'))
-      .toBe('832a17fc208c7a208067c3000ea37ed34cfd9e0fc04d0fa4452c3f2bd4a1357e');
+      .toBe('cf4710d9e288180941cecf96662361312d95ab7dfd5dcfabd65776a0acd161b1');
   });
   describe('F01 — Cadigan Forge canonical Ward', () => {
     it('emits canonical Ward with separate integer rounding and scales into defence.ward', () => {
