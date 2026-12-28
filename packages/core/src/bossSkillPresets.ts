@@ -46,10 +46,20 @@ export interface BossSkillPreset {
   hitIntervalSec?: number;
   /** True when this boss skill cannot be evaded (e.g. slams and spells). */
   cannotBeEvaded?: boolean;
-  /** True when this boss skill cannot be blocked (e.g. Atziri Flameblast, Sirus Meteor, Maven Memory Game). */
+  /** True when this boss skill cannot be dodged (e.g. Exarch Ball, Maven Memory Game, Uber Shaper Slam). */
+  cannotBeDodged?: boolean;
+  /** True when this boss skill cannot be blocked (e.g. Exarch Ball, Maven Memory Game, Uber Shaper Slam). */
   cannotBeBlocked?: boolean;
   /** True when this boss skill cannot be spell-suppressed. */
   cannotBeSuppressed?: boolean;
+  /** Pre-conversion total incoming hit damage per roll mode when monster Physical-to-Elemental skill conversion inflates post-conversion hit totals (PoB1 `totalEnemyDamageIn`). */
+  preConversionTotalDamage?: {
+    Min: number;
+    Average: number;
+    Max: number;
+  };
+  /** Boss-specific enemy `Damage` INC % modifier (e.g. `+60%` Alluring Abyss Map Mod on Uber/Pinnacle Atziri Flameblast). */
+  enemyDamageIncPct?: number;
   /** Concise player-facing mechanics tag/summary (Note: `zh` / `zhTw` must avoid multi-letter ASCII words). */
   summary?: LocalizedText;
 }
@@ -113,7 +123,7 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyDamageType: 'Melee',
     damage: { Physical: 16120, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 },
     damageRange: { Physical: [13433, 18807] },
-    critChance: 5,
+    critChance: 0,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 2.0,
@@ -137,6 +147,7 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     defaultHitCount: 1,
     hitIntervalSec: 1.8,
     cannotBeEvaded: true,
+    cannotBeDodged: true,
     cannotBeBlocked: true,
     cannotBeSuppressed: true,
     summary: { en: 'Uber Melee Slam · Unblockable & Cannot be Evaded', zh: '终极近战重击 · 必中且无法格挡压制', zhTw: '終極近戰重擊 · 必中且無法格擋壓抑' },
@@ -211,6 +222,7 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     damage: { Physical: 0, Fire: 24430, Cold: 0, Lightning: 0, Chaos: 0 },
     damageRange: { Fire: [20766, 28094] },
     penetration: { Fire: 10 },
+    enemyDamageIncPct: 60,
     critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 2,
@@ -247,21 +259,19 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyLevel: 84,
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
-    damage: { Physical: 6851, Fire: 6851, Cold: 6851, Lightning: 6851, Chaos: 6851 },
+    damage: { Physical: 7815, Fire: 31261, Cold: 0, Lightning: 31261, Chaos: 7815 },
     damageRange: {
-      Physical: [5823, 7879],
-      Fire: [5823, 7879],
-      Cold: [5823, 7879],
-      Lightning: [5823, 7879],
-      Chaos: [5823, 7879],
+      Physical: [5789, 8684],
+      Fire: [23156, 34734],
+      Lightning: [23156, 34734],
+      Chaos: [5789, 8684],
     },
-    critChance: 0,
+    preConversionTotalDamage: { Min: 23156, Average: 31261, Max: 34734 },
+    critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 2.5,
-    cannotBeBlocked: true,
-    cannotBeSuppressed: true,
-    summary: { en: '5-Type Mixed Hit · Unblockable & Unsuppressable', zh: '五系混合巨额来伤 · 无法格挡与压制', zhTw: '五系混合巨額來傷 · 無法格擋與壓抑' },
+    summary: { en: 'Phys / Fire / Lightning / Chaos Corridor Meteor', zh: '物理·火电·混沌迷宫巨型陨石', zhTw: '物理·火電·混沌迷宮巨型隕石' },
   },
   {
     id: 'uber_sirus_meteor',
@@ -273,21 +283,19 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyLevel: 85,
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
-    damage: { Physical: 11647, Fire: 11647, Cold: 11647, Lightning: 11647, Chaos: 11647 },
+    damage: { Physical: 12467, Fire: 49866, Cold: 0, Lightning: 49866, Chaos: 12467 },
     damageRange: {
-      Physical: [9900, 13394],
-      Fire: [9900, 13394],
-      Cold: [9900, 13394],
-      Lightning: [9900, 13394],
-      Chaos: [9900, 13394],
+      Physical: [9234, 13852],
+      Fire: [36937, 55407],
+      Lightning: [36937, 55407],
+      Chaos: [9234, 13852],
     },
-    critChance: 0,
+    preConversionTotalDamage: { Min: 36937, Average: 49866, Max: 55407 },
+    critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 2.5,
-    cannotBeBlocked: true,
-    cannotBeSuppressed: true,
-    summary: { en: 'Uber 5-Type Meteor · Unblockable & Unsuppressable', zh: '终极五系陨石 · 无法格挡与压制', zhTw: '終極五系隕石 · 無法格擋與壓抑' },
+    summary: { en: 'Uber Phys / Fire / Lightning / Chaos Corridor Meteor', zh: '终极物理·火电·混沌巨型陨石', zhTw: '終極物理·火電·混沌巨型隕石' },
   },
   {
     id: 'sirus_die_beam',
@@ -352,6 +360,7 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     critDamageBonus: 30,
     defaultHitCount: 2,
     hitIntervalSec: 0.35,
+    cannotBeDodged: true,
     cannotBeBlocked: true,
     cannotBeSuppressed: true,
     summary: { en: 'Rolling Magma Orb Phase · Unblockable & Unsuppressable', zh: '火球阵碰撞 · 无法格挡与压制', zhTw: '火球陣碰撞 · 無法格擋與壓抑' },
@@ -372,6 +381,7 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     critDamageBonus: 30,
     defaultHitCount: 3,
     hitIntervalSec: 0.3,
+    cannotBeDodged: true,
     cannotBeBlocked: true,
     cannotBeSuppressed: true,
     summary: { en: 'Uber Magma Orb Barrage · Unblockable & Unsuppressable', zh: '终极火球阵连撞 · 无法格挡与压制', zhTw: '終極火球陣連撞 · 無法格擋與壓抑' },
@@ -536,8 +546,8 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyLevel: 84,
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'SpellProjectile',
-    damage: { Physical: 0, Fire: 11400, Cold: 0, Lightning: 0, Chaos: 0 },
-    damageRange: { Fire: [9690, 13110] },
+    damage: { Physical: 0, Fire: 16615, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [12307, 18461] },
     critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 1,
@@ -554,8 +564,8 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyLevel: 85,
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'SpellProjectile',
-    damage: { Physical: 0, Fire: 23112, Cold: 0, Lightning: 0, Chaos: 0 },
-    damageRange: { Fire: [19645, 26579] },
+    damage: { Physical: 0, Fire: 35349, Cold: 0, Lightning: 0, Chaos: 0 },
+    damageRange: { Fire: [26185, 39277] },
     penetration: { Fire: 30 },
     critChance: 5,
     critDamageBonus: 30,
@@ -569,18 +579,20 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     game: 'poe1',
     name: { en: 'Maven Memory Game', zh: '释界记忆游戏', zhTw: '釋界記憶遊戲' },
     bossName: { en: 'The Maven', zh: '释界', zhTw: '釋界' },
-    enemyLevel: 85,
+    enemyLevel: 84,
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
-    damage: { Physical: 0, Fire: 20000, Cold: 20000, Lightning: 20000, Chaos: 0 },
-    damageRange: { Fire: [18000, 22000], Cold: [18000, 22000], Lightning: [18000, 22000] },
-    critChance: 0,
+    damage: { Physical: 0, Fire: 38564, Cold: 38564, Lightning: 38564, Chaos: 0 },
+    damageRange: { Fire: [28567, 42849], Cold: [28567, 42849], Lightning: [28567, 42849] },
+    preConversionTotalDamage: { Min: 21425, Average: 28923, Max: 32137 },
+    critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 3.0,
+    cannotBeDodged: true,
     cannotBeBlocked: true,
     cannotBeSuppressed: true,
-    summary: { en: '60k Tri-Elemental Blast · Unblockable & Unsuppressable', zh: '三元素巨额引爆 · 无法格挡与压制', zhTw: '三元素巨額引爆 · 無法格擋與壓抑' },
+    summary: { en: 'Tri-Elemental Memory Blast · Unblockable & Unsuppressable', zh: '三元素巨额引爆 · 无法格挡与压制', zhTw: '三元素巨額引爆 · 無法格擋與壓抑' },
   },
   {
     id: 'uber_maven_memory_game',
@@ -592,12 +604,14 @@ export const BOSS_SKILL_PRESETS: readonly BossSkillPreset[] = [
     enemyLevel: 85,
     enemyIsBoss: 'Pinnacle',
     enemyDamageType: 'Spell',
-    damage: { Physical: 0, Fire: 34000, Cold: 34000, Lightning: 34000, Chaos: 0 },
-    damageRange: { Fire: [30600, 37400], Cold: [30600, 37400], Lightning: [30600, 37400] },
-    critChance: 0,
+    damage: { Physical: 0, Fire: 40820, Cold: 40820, Lightning: 40820, Chaos: 0 },
+    damageRange: { Fire: [30237, 45356], Cold: [30237, 45356], Lightning: [30237, 45356] },
+    preConversionTotalDamage: { Min: 22678, Average: 30615, Max: 34017 },
+    critChance: 5,
     critDamageBonus: 30,
     defaultHitCount: 1,
     hitIntervalSec: 3.0,
+    cannotBeDodged: true,
     cannotBeBlocked: true,
     cannotBeSuppressed: true,
     summary: { en: 'Uber Tri-Elemental Wipe · Unblockable & Unsuppressable', zh: '终极记忆三元素大爆炸 · 无法格挡与压制', zhTw: '終極記憶三元素大爆炸 · 無法格擋與壓抑' },
@@ -968,6 +982,273 @@ export const UPSTREAM_POB1_BOSS_SKILL_PRESET_MAP: Readonly<Record<string, { norm
   'Maven Memory Game': { normal: 'maven_memory_game', uber: 'uber_maven_memory_game' },
 };
 
+/** Exact `data.monsterDamageTable` (levels 1..100) from PoB 1 `Data/Misc.lua`. */
+export const UPSTREAM_POB1_MONSTER_DAMAGE_TABLE: readonly number[] = [
+  4.9899997711182, 5.5599999427795, 6.1599998474121, 6.8099999427795, 7.5, 8.2299995422363, 9, 9.8199996948242, 10.699999809265, 11.619999885559,
+  12.60000038147, 13.640000343323, 14.739999771118, 15.909999847412, 17.139999389648, 18.450000762939, 19.829999923706, 21.290000915527, 22.840000152588, 24.469999313354,
+  26.190000534058, 28.010000228882, 29.940000534058, 31.959999084473, 34.110000610352, 36.360000610352, 38.75, 41.259998321533, 43.909999847412, 46.700000762939,
+  49.650001525879, 52.75, 56.009998321533, 59.450000762939, 63.080001831055, 66.889999389648, 70.910003662109, 75.129997253418, 79.580001831055, 84.26000213623,
+  89.180000305176, 94.349998474121, 99.800003051758, 105.51999664307, 111.5299987793, 117.86000061035, 124.5, 131.49000549316, 138.83000183105, 146.5299987793,
+  154.63000488281, 163.13999938965, 172.07000732422, 181.44999694824, 191.30000305176, 201.63000488281, 212.47999572754, 223.86999511719, 235.83000183105, 248.36999511719,
+  261.5299987793, 275.32998657227, 289.82000732422, 305.01000976562, 320.94000244141, 337.64999389648, 355.17999267578, 373.54998779297, 392.80999755859, 413.01000976562,
+  434.17999267578, 456.36999511719, 479.61999511719, 504, 529.53997802734, 556.29998779297, 584.34997558594, 613.72998046875, 644.5, 676.75,
+  710.52001953125, 745.89001464844, 782.94000244141, 821.72998046875, 862.35998535156, 904.90002441406, 949.44000244141, 996.07000732422, 1044.8900146484, 1096,
+  1149.5, 1205.5, 1264.1099853516, 1325.4499511719, 1389.6400146484, 1456.8199462891, 1527.1199951172, 1600.6800537109, 1677.6400146484, 1758.1700439453,
+];
+
+/** Exact `1 + data.monsterPhysConversionMultiTable[level] / 100` from PoB 1 `Data/Misc.lua` (`1.0` at Lv.1..20, `+0.05/lvl` up to `4.0` at Lv.80+). */
+export function poe1MonsterPhysConversionMult(level: number): number {
+  const clamped = Math.max(1, Math.min(100, Math.round(level)));
+  return clamped <= 20 ? 1 : 1 + Math.min(300, (clamped - 20) * 5) / 100;
+}
+
+export type UpstreamPoe1BossSkillAdditionalTier = {
+  cannotBeBlocked?: boolean;
+  cannotBeDodged?: boolean;
+  cannotBeEvaded?: boolean;
+  cannotBeSuppressed?: boolean;
+  skillPhysConversions?: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', number>>;
+};
+
+export interface UpstreamPoe1BossSkillDef {
+  damageType: EnemyDamageCategory | 'DamageOverTime';
+  damageMultipliers: Partial<Record<DefenceDamageType, readonly [number, number]>>;
+  uberDamageMultiplier?: number;
+  damagePenetrations?: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', number>>;
+  uberDamagePenetrations?: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', number>>;
+  speed: number;
+  uberSpeed?: number;
+  critChance?: number;
+  earlierUber?: boolean;
+  additionalStats?: {
+    base?: UpstreamPoe1BossSkillAdditionalTier;
+    uber?: UpstreamPoe1BossSkillAdditionalTier;
+  };
+}
+
+/** Exact 10-skill Desktop PoB 1 `Data/BossSkills.lua` table. */
+export const UPSTREAM_POB1_BOSS_SKILLS: Readonly<Record<string, UpstreamPoe1BossSkillDef>> = {
+  'Atziri Flameblast': {
+    damageType: 'Spell',
+    damageMultipliers: { Fire: [69.748225526961, 0.34874112763481] },
+    damagePenetrations: { Fire: 8 },
+    uberDamagePenetrations: { Fire: 10 },
+    speed: 25000,
+    earlierUber: true,
+  },
+  'Shaper Ball': {
+    damageType: 'SpellProjectile',
+    damageMultipliers: { Cold: [11.668066430448, 0.058340332152239] },
+    damagePenetrations: { Cold: 25 },
+    uberDamagePenetrations: { Cold: 40 },
+    speed: 1400,
+  },
+  'Shaper Slam': {
+    damageType: 'Melee',
+    damageMultipliers: { Physical: [12.358683281257, 0.061793416406285] },
+    uberDamageMultiplier: 1.6666666666667,
+    speed: 3510,
+    uberSpeed: 1755,
+    critChance: 0,
+    additionalStats: {
+      uber: {
+        cannotBeBlocked: true,
+        cannotBeDodged: true,
+        cannotBeEvaded: true,
+        cannotBeSuppressed: true,
+      },
+    },
+  },
+  'Shaper Beam': {
+    damageType: 'DamageOverTime',
+    damageMultipliers: {
+      Lightning: [12.58958162968, 0],
+      Cold: [9.1363649598343, 0],
+      Fire: [11.141451836499, 0],
+    },
+    speed: 1000,
+    critChance: 0,
+  },
+  'Sirus Meteor': {
+    damageType: 'Spell',
+    damageMultipliers: { Physical: [28.179207951973, 0.14090638379039] },
+    uberDamageMultiplier: 1.52,
+    speed: 1500,
+    additionalStats: {
+      base: { skillPhysConversions: { Chaos: 25, Fire: 25, Lightning: 25 } },
+      uber: { skillPhysConversions: { Chaos: 25, Fire: 25, Lightning: 25 } },
+    },
+  },
+  'Cortex Ground Degen': {
+    damageType: 'DamageOverTime',
+    damageMultipliers: { Physical: [5.3012106087214, 0] },
+    speed: 1630,
+    critChance: 0,
+  },
+  'Exarch Ball': {
+    damageType: 'Spell',
+    damageMultipliers: { Fire: [14.924946784635, 0.074624733923175] },
+    speed: 1000,
+    critChance: 0,
+    additionalStats: {
+      base: { cannotBeBlocked: true, cannotBeDodged: true, cannotBeSuppressed: true },
+      uber: { cannotBeBlocked: true, cannotBeDodged: true, cannotBeSuppressed: true },
+    },
+  },
+  'Eater Beam': {
+    damageType: 'Spell',
+    damageMultipliers: { Lightning: [12.164923902598, 0.24329847805197] },
+    speed: 2500,
+  },
+  'Maven Fireball': {
+    damageType: 'SpellProjectile',
+    damageMultipliers: { Fire: [14.977416270256, 0.074887081351278] },
+    uberDamageMultiplier: 2.0273275862069,
+    damagePenetrations: { Fire: 0 },
+    uberDamagePenetrations: { Fire: 30 },
+    speed: 3000,
+  },
+  'Maven Memory Game': {
+    damageType: 'Spell',
+    damageMultipliers: { Physical: [26.072726362104, 0.13036363181052] },
+    uberDamageMultiplier: 1.0086206896552,
+    speed: 7500,
+    additionalStats: {
+      base: {
+        cannotBeBlocked: true,
+        cannotBeDodged: true,
+        cannotBeSuppressed: true,
+        skillPhysConversions: { Cold: 100, Fire: 100, Lightning: 100 },
+      },
+      uber: {
+        cannotBeBlocked: true,
+        cannotBeDodged: true,
+        cannotBeSuppressed: true,
+        skillPhysConversions: { Cold: 100, Fire: 100, Lightning: 100 },
+      },
+    },
+  },
+};
+
+export interface EvaluatedUpstreamPoe1BossSkill {
+  upstreamName: string;
+  presetId?: string;
+  isUber: boolean;
+  damageType: EnemyDamageCategory | 'DamageOverTime';
+  placeholderDamage: Record<DefenceDamageType, number>;
+  placeholderPenetration: {
+    PhysicalOverwhelm: number;
+    Fire: number;
+    Cold: number;
+    Lightning: number;
+    Chaos: number;
+  };
+  critChance?: number;
+  speedMs: number;
+  enemyDamageIncPct: number;
+  flags: {
+    cannotBeBlocked: boolean;
+    cannotBeDodged: boolean;
+    cannotBeEvaded: boolean;
+    cannotBeSuppressed: boolean;
+  };
+  skillPhysConversions: Partial<Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', number>>;
+}
+
+export function evaluateUpstreamPoe1BossSkill(
+  upstreamName: string | undefined,
+  opts: {
+    enemyLevel: number;
+    enemyIsBoss?: string;
+    rollRange?: number;
+  },
+): EvaluatedUpstreamPoe1BossSkill | undefined {
+  if (!upstreamName) return undefined;
+  const trimmed = upstreamName.trim();
+  if (!trimmed || trimmed === 'None') return undefined;
+  const def = UPSTREAM_POB1_BOSS_SKILLS[trimmed];
+  if (!def) return undefined;
+  const isUber =
+    opts.enemyIsBoss === 'Uber' ||
+    (def.earlierUber === true && opts.enemyIsBoss === 'Pinnacle');
+  const rollRange = Math.max(0, Math.min(100, Number.isFinite(opts.rollRange) ? Number(opts.rollRange) : 70));
+  const level = Math.max(1, Math.min(100, Math.round(opts.enemyLevel)));
+  const baseMonster = UPSTREAM_POB1_MONSTER_DAMAGE_TABLE[level - 1]!;
+  const isDot = def.damageType === 'DamageOverTime';
+  const uberMult = isUber && def.uberDamageMultiplier ? def.uberDamageMultiplier : 1;
+  const calcType = (dt: DefenceDamageType) => {
+    if (isDot) return 0;
+    const mult = def.damageMultipliers[dt];
+    if (!mult) return 0;
+    return Math.floor(baseMonster * (mult[0] + rollRange * mult[1]) * uberMult + 0.5);
+  };
+  const penFor = (dt: 'Fire' | 'Cold' | 'Lightning' | 'Chaos') => {
+    if (isDot) return 0;
+    if (isUber && def.uberDamagePenetrations && def.uberDamagePenetrations[dt] !== undefined) {
+      return def.uberDamagePenetrations[dt]!;
+    }
+    return def.damagePenetrations?.[dt] ?? 0;
+  };
+  const tierStats = isUber ? def.additionalStats?.uber : def.additionalStats?.base;
+  return {
+    upstreamName: trimmed,
+    presetId: resolveBossSkillPresetFromUpstreamName(trimmed, opts.enemyIsBoss)?.id,
+    isUber,
+    damageType: def.damageType,
+    placeholderDamage: {
+      Physical: calcType('Physical'),
+      Fire: calcType('Fire'),
+      Cold: calcType('Cold'),
+      Lightning: calcType('Lightning'),
+      Chaos: calcType('Chaos'),
+    },
+    placeholderPenetration: {
+      PhysicalOverwhelm: 0,
+      Fire: penFor('Fire'),
+      Cold: penFor('Cold'),
+      Lightning: penFor('Lightning'),
+      Chaos: penFor('Chaos'),
+    },
+    critChance: def.critChance,
+    speedMs: (isUber && def.uberSpeed) || def.speed,
+    enemyDamageIncPct: trimmed === 'Atziri Flameblast' && isUber ? 60 : 0,
+    flags: {
+      cannotBeBlocked: Boolean(tierStats?.cannotBeBlocked),
+      cannotBeDodged: Boolean(tierStats?.cannotBeDodged),
+      cannotBeEvaded: Boolean(tierStats?.cannotBeEvaded),
+      cannotBeSuppressed: Boolean(tierStats?.cannotBeSuppressed),
+    },
+    skillPhysConversions: { ...(tierStats?.skillPhysConversions ?? {}) },
+  };
+}
+
+/**
+ * Clears active WebPoB `bossSkillPreset`-owned inputs and saved `_prePreset*` tier snapshots
+ * when the user explicitly changes `Enemy Type` in Configuration, while preserving explicit
+ * custom hit/penetration values.
+ */
+export function clearEnemyHitPresetOnEnemyTypeChange(
+  game: GameId,
+  rawInputs: Record<string, string | number | boolean> | undefined,
+): Record<string, string | number | boolean> | undefined {
+  if (!rawInputs) return undefined;
+  const nextRaw: Record<string, string | number | boolean> = { ...rawInputs };
+  delete nextRaw.enemyIsBoss;
+  delete nextRaw.__enemyIsUber;
+  for (const key of INTERNAL_PRESET_SAVED_KEYS) {
+    delete nextRaw[key];
+  }
+  const activePreset = findBossSkillPreset(game, String(rawInputs.bossSkillPreset ?? ''));
+  if (activePreset) {
+    for (const key of ENEMY_HIT_RAW_INPUT_KEYS) {
+      delete nextRaw[key];
+    }
+    delete nextRaw.presetBossSkills;
+    delete nextRaw.enemyDamageRollRange;
+  }
+  return nextRaw;
+}
+
 export function resolveBossSkillPresetFromUpstreamName(
   upstreamName: string | undefined,
   isUberOrPinnacle?: 'None' | 'Boss' | 'Guardian' | 'Pinnacle' | 'Uber' | string,
@@ -1041,6 +1322,8 @@ export function buildEnemyHitConfigPatchFromPreset(
   for (const key of ENEMY_HIT_RAW_INPUT_KEYS) {
     delete nextRaw[key];
   }
+  delete nextRaw.presetBossSkills;
+  delete nextRaw.enemyDamageRollRange;
   const hasSnapshot =
     prevRaw._prePresetEnemyLevel !== undefined ||
     prevRaw._prePresetEnemyIsBoss !== undefined ||

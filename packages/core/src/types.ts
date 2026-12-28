@@ -1455,6 +1455,7 @@ export interface DefenceHitSimulationSummary {
     suppressPct: number;
     deflectPct?: number;
     cannotBeEvaded?: boolean;
+    cannotBeDodged?: boolean;
     cannotBeBlocked?: boolean;
     cannotBeSuppressed?: boolean;
   };

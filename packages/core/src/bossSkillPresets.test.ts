@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   BOSS_SKILL_PRESETS,
   buildEnemyHitConfigPatchFromPreset,
+  clearEnemyHitPresetOnEnemyTypeChange,
+  evaluateUpstreamPoe1BossSkill,
   findBossSkillPreset,
   getBossPresetGroupsForGame,
   getBossSkillPresetsForGame,
+  poe1MonsterPhysConversionMult,
   reconcileBossPresetRawInputs,
   resolveBossSkillPresetFromUpstreamName,
   resolvePresetDamageForRollMode,
@@ -121,10 +124,48 @@ describe('bossSkillPresets & Survive Lab contract', () => {
     const customRaw = { bossSkillPreset: 'custom', enemyFireDamage: 34000, enemyFirePen: 15 };
     expect(reconcileBossPresetRawInputs('poe1', customRaw)).toEqual(customRaw);
 
-    // Upstream Desktop PoB presetBossSkills mapping
+    // Upstream Desktop PoB presetBossSkills mapping & exact placeholder math
     expect(resolveBossSkillPresetFromUpstreamName('Maven Memory Game', 'Uber')?.id).toBe('uber_maven_memory_game');
     expect(resolveBossSkillPresetFromUpstreamName('Maven Memory Game', 'Pinnacle')?.id).toBe('maven_memory_game');
     expect(resolveBossSkillPresetFromUpstreamName('Atziri Flameblast', 'Pinnacle')?.id).toBe('uber_atziri_flameblast');
     expect(resolveBossSkillPresetFromUpstreamName('Atziri Flameblast', 'Boss')?.id).toBe('atziri_flameblast');
+
+    const uberMemory = evaluateUpstreamPoe1BossSkill('Maven Memory Game', { enemyLevel: 85, enemyIsBoss: 'Uber' })!;
+    expect(uberMemory.placeholderDamage.Physical).toBe(30615);
+    expect(uberMemory.placeholderPenetration).toEqual({ PhysicalOverwhelm: 0, Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 });
+    expect(uberMemory.flags).toEqual({
+      cannotBeBlocked: true, cannotBeDodged: true, cannotBeEvaded: false, cannotBeSuppressed: true,
+    });
+    expect(uberMemory.skillPhysConversions).toEqual({ Cold: 100, Fire: 100, Lightning: 100 });
+    expect(poe1MonsterPhysConversionMult(85)).toBe(4);
+
+    const uberFireball = evaluateUpstreamPoe1BossSkill('Maven Fireball', { enemyLevel: 85, enemyIsBoss: 'Uber' })!;
+    expect(uberFireball.placeholderDamage.Fire).toBe(35349);
+    expect(uberFireball.placeholderPenetration.Fire).toBe(30);
+
+    const pinnacleAtziri = evaluateUpstreamPoe1BossSkill('Atziri Flameblast', { enemyLevel: 83, enemyIsBoss: 'Pinnacle' })!;
+    expect(pinnacleAtziri.isUber).toBe(true);
+    expect(pinnacleAtziri.placeholderPenetration.Fire).toBe(10);
+    expect(pinnacleAtziri.enemyDamageIncPct).toBe(60);
+
+    const sirus = evaluateUpstreamPoe1BossSkill('Sirus Meteor', { enemyLevel: 85, enemyIsBoss: 'Uber' })!;
+    expect(sirus.placeholderDamage.Physical).toBe(49866);
+    expect(sirus.placeholderDamage.Cold).toBe(0);
+    expect(sirus.flags).toEqual({
+      cannotBeBlocked: false, cannotBeDodged: false, cannotBeEvaded: false, cannotBeSuppressed: false,
+    });
+    expect(findBossSkillPreset('poe1', 'shaper_slam')?.critChance).toBe(0);
+
+    // Changing Enemy Type clears preset-owned inputs & saved tier while preserving explicit custom values
+    const shaperPatch = buildEnemyHitConfigPatchFromPreset({ unrelated: 1 }, findBossSkillPreset('poe1', 'shaper_ball')!, {
+      enemyLevel: 84, enemyIsBoss: 'Pinnacle',
+    });
+    expect(clearEnemyHitPresetOnEnemyTypeChange('poe1', shaperPatch.rawInputs)).toEqual({ unrelated: 1 });
+    expect(clearEnemyHitPresetOnEnemyTypeChange('poe1', {
+      bossSkillPreset: 'custom', enemyFireDamage: 12000, enemyFirePen: 15,
+      enemyIsBoss: 'Uber', __enemyIsUber: true, _prePresetEnemyIsBoss: 'Pinnacle',
+    })).toEqual({
+      bossSkillPreset: 'custom', enemyFireDamage: 12000, enemyFirePen: 15,
+    });
   });
 });
