@@ -1,12 +1,16 @@
+import { readFileSync } from 'node:fs';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GemDefinition, Locale } from '@webpob/core';
-import { createEmptyBuild } from '@webpob/data';
+import { createEmptyBuild, registerGemsData, type CompactGemsPayload } from '@webpob/data';
 import { GemIcon } from '../../components/GemIcon';
 import { GemSearchPicker, SkillsTab } from '../../components/SkillsTab';
+import { poe2SocketName } from '../../components/poe2/Poe2SkillsPanel';
 import { Poe2GemTooltipPortal } from '../../components/poe2/Poe2GemTooltip';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
-import { POE2_SKILLS_VIEW_STORAGE_KEY } from './poe2SkillsUiModel';
+import { formatSkillGroupLabel } from '../buildDisplayLabels';
+import { resolveGemIcon, type GemIconCatalog } from '../gemIcons';
+import { partitionPoe2SkillGroupGems, POE2_SKILLS_VIEW_STORAGE_KEY } from './poe2SkillsUiModel';
 
 // Exercise the shallow tree used by the other SkillsTab action tests. Retain
 // hook state across clicks, without starting the background calculation worker.
@@ -42,7 +46,7 @@ vi.mock('../../workers/calcWorkerClient', () => ({
 }));
 vi.mock('@webpob/data', async original => ({
   ...await original<typeof import('@webpob/data')>(),
-  getGemsForGame: () => catalog,
+  getGemsForGame: () => gemsForGame,
 }));
 
 const active: GemDefinition = {
@@ -77,6 +81,7 @@ const castOnCrit: GemDefinition = {
   name: { en: 'Cast on Critical', zh: '暴击时施放', zhTw: '暴擊時施放' },
 };
 const catalog = [active, support, supportTwo, bonestorm, fireball, spark, castOnCrit];
+let gemsForGame = catalog;
 const store = {
   build: createEmptyBuild('poe2'), calc: createEmptyCalcOutput(createEmptyBuild('poe2')),
   locale: 'zh-CN' as Locale, updateGem: vi.fn(), toggleSkillGroup: vi.fn(),
@@ -89,6 +94,7 @@ beforeEach(() => {
   vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   hooks.values = [];
   hooks.effects = [];
+  gemsForGame = catalog;
   store.locale = 'zh-CN';
   store.build = createEmptyBuild('poe2');
   store.build.skills = [{
@@ -486,5 +492,42 @@ describe('PoE 2 Skills game view', () => {
         expect(restored.skills[0]!.label).toBe(`${customLabel} + 2`);
       }
     }
+  });
+});
+
+describe('PoE 2 item-granted skill groups', () => {
+  it.each([
+    ['en', 'Impaling Blade'],
+    ['zh-CN', '穿刺之刃'],
+    ['zh-TW', '穿刺利刃'],
+  ] as const)('renders the imported level-17 Impaling Blade group in %s', (locale, title) => {
+    const activeId = 'poe2_triggeredimpalingbladeonstun';
+    const supportIds = ['poe2_heftsupport', 'poe2_heavyswingsupport', 'poe2_magnifiedareasupporttwo', 'poe2_brutalitysupporttwo'];
+    const ids = [activeId, ...supportIds];
+    const catalogIds = [activeId, supportIds[0], 'poe2_meleephysicaldamagesupport', ...supportIds.slice(2)];
+    const payload = JSON.parse(readFileSync(new URL('../../../public/data/poe2-gems.json', import.meta.url), 'utf8')) as CompactGemsPayload;
+    gemsForGame = registerGemsData('poe2', payload).filter(entry => catalogIds.includes(entry.id));
+    store.build.tree.treeVersion = '1_0';
+    store.locale = locale;
+    const group = {
+      id: 'fourth', label: 'Impaling Blade', enabled: true,
+      gems: ids.map((gemId, index) => ({ gemId, instanceId: String(index), level: index === 0 ? 17 : 1, quality: 0, enabled: true })),
+    };
+    store.build.skills = [group];
+    const { primary, supports } = partitionPoe2SkillGroupGems(group, gemsForGame);
+    expect(primary?.instance).toMatchObject({ gemId: activeId, level: 17 });
+    expect(supports.map(entry => entry.instance.gemId)).toEqual(supportIds);
+    expect(supports[1]?.def.name.en).toBe('Heavy Swing');
+    expect(formatSkillGroupLabel(group.label, 4, locale, { game: 'poe2', group })).toBe(title);
+    expect(poe2SocketName(primary!.def, locale)).toBe(title);
+
+    const view = render();
+    const card = elements(view.get('skill-group-card'));
+    expect(card.find(el => el.type === 'input' && el.props.onBlur)?.props.value).toBe(title);
+    expect(view.find('poe2-empty-primary-socket')).toHaveLength(0);
+    const socketIcon = elements(view.get('poe2-socket-track')).find(el => el.type === GemIcon);
+    expect(socketIcon?.props.gemId).toBe(activeId);
+    const icons = JSON.parse(readFileSync(new URL('../../../public/data/gem-icons/poe2.json', import.meta.url), 'utf8')) as GemIconCatalog;
+    expect(resolveGemIcon(icons, 'poe2', socketIcon!.props.gemId!)).toBe('/data/gem-icons/art/8e5e87832693465f5004a039.png');
   });
 });

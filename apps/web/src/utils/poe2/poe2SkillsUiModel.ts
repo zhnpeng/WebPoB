@@ -35,6 +35,9 @@ function gemIndex(catalog: readonly GemDefinition[]): ReadonlyMap<string, GemDef
       if (!index.has(alias)) index.set(alias, def);
     }
   }
+  // Some imported groups use the renamed support's slug.
+  const heavySwing = index.get('poe2_meleephysicaldamagesupport');
+  if (heavySwing && !index.has('poe2_heavyswingsupport')) index.set('poe2_heavyswingsupport', heavySwing);
   indexes.set(catalog, index);
   return index;
 }

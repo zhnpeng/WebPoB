@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { Children, createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -13,6 +13,33 @@ import { getSlotLabel } from '@webpob/i18n';
 import { formatPoe2BuildPlannerItemHint } from '@webpob/codec';
 import { createEmptyCalcOutput } from '../emptyCalcOutput';
 import { useWebPobStore } from '../../store/useWebPobStore';
+
+const panelHooks = vi.hoisted(() => ({ active: false, cursor: 0, slots: [] as unknown[] }));
+vi.mock('react', async original => {
+  const react = await original<typeof import('react')>();
+  return {
+    ...react,
+    useState(initial: unknown) {
+      if (!panelHooks.active) return react.useState(initial);
+      const index = panelHooks.cursor++;
+      if (!(index in panelHooks.slots)) {
+        panelHooks.slots[index] = typeof initial === 'function' ? initial() : initial;
+      }
+      return [panelHooks.slots[index], (value: unknown) => {
+        panelHooks.slots[index] = typeof value === 'function' ? value(panelHooks.slots[index]) : value;
+      }];
+    },
+    useRef(initial: unknown) {
+      if (!panelHooks.active) return react.useRef(initial);
+      const index = panelHooks.cursor++;
+      if (!(index in panelHooks.slots)) panelHooks.slots[index] = { current: initial };
+      return panelHooks.slots[index];
+    },
+    useEffect(...args: Parameters<typeof react.useEffect>) {
+      if (!panelHooks.active) react.useEffect(...args);
+    },
+  };
+});
 
 vi.mock('../../workers/calcWorkerClient', () => ({
   calculateBuildInWorker: vi.fn(async (build: Build) => createEmptyCalcOutput(build)),
@@ -548,6 +575,73 @@ describe('PoE 2 In-Game Build Planner (.build) UI helpers & panel', () => {
         for (const term of FORBIDDEN_ZH_ENGLISH_UI_TERMS) {
           expect(html).not.toContain(term);
         }
+      }
+    });
+
+    it.each([
+      ['en', 'Export notices:', 'Unknown unique item. The hint shows its base type.'],
+      ['zh-CN', '导出提示：', '未识别的传奇物品，提示中显示其底材名称。'],
+      ['zh-TW', '匯出提示：', '未識別的傳奇物品，提示中顯示其基底名稱。'],
+    ] as const)('shows localized warnings after downloading and copying an export in %s', async (locale, heading, message) => {
+      const build = createEmptyBuild('poe2');
+      build.items.boots = {
+        id: 'boots', name: 'FourUniqueBoots999999', baseName: 'Rawhide Boots', rarity: 'UNIQUE',
+        baseNameZh: '生皮短靴', baseNameZhTw: '生皮短靴', slotType: 'Boots', quality: 0, implicits: [], explicits: [],
+      };
+      build.equipped.Boots = 'boots';
+      const click = vi.fn();
+      const writeText = vi.fn(async () => {});
+      class DownloadAnchor {
+        click = click;
+        remove = vi.fn();
+        style = {};
+      }
+      const find = (node: ReactNode, id: string): ReactNode => {
+        if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string }>(node)) return undefined;
+        if (node.props['data-testid'] === id) return node;
+        for (const child of Children.toArray(node.props.children)) {
+          const match = find(child, id);
+          if (match) return match;
+        }
+        return undefined;
+      };
+      const render = () => {
+        panelHooks.cursor = 0;
+        return Poe2BuildPlannerPanel({ locale, build, onImportBuild: async () => {}, ensurePoe2DataReady: async () => {} });
+      };
+      const warningId = 'poe2-build-planner-warnings';
+
+      panelHooks.active = true;
+      panelHooks.slots = [];
+      vi.useFakeTimers();
+      vi.stubGlobal('Node', DownloadAnchor);
+      vi.stubGlobal('document', { createElement: () => new DownloadAnchor(), body: { appendChild: vi.fn() } });
+      vi.stubGlobal('navigator', { clipboard: { writeText } });
+      try {
+        expect(find(render(), warningId)).toBeUndefined();
+        for (const action of ['export', 'copy']) {
+          const button = find(render(), `poe2-build-planner-${action}-btn`);
+          if (!isValidElement<{ onClick: () => void }>(button)) throw new Error(`Missing ${action} button`);
+          button.props.onClick();
+          expect(find(render(), warningId)).toBeUndefined();
+          await vi.waitFor(() => {
+            const panel = render();
+            const warning = find(panel, warningId);
+            expect(warning, renderToStaticMarkup(find(panel, 'poe2-build-planner-status'))).toBeDefined();
+            const html = renderToStaticMarkup(warning);
+            expect(html).toContain(heading);
+            expect(html).toContain(message);
+            expect(html).not.toMatch(RAW_POE2_MARKUP_RE);
+          });
+        }
+        expect(click).toHaveBeenCalledOnce();
+        expect(writeText).toHaveBeenCalledOnce();
+      } finally {
+        vi.runOnlyPendingTimers();
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        panelHooks.active = false;
+        panelHooks.slots = [];
       }
     });
 

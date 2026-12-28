@@ -5,10 +5,10 @@ import type { Build, CompiledGemMod, GemDefinition, Locale } from '@webpob/core'
 import { ModFlag } from '@webpob/core';
 import { createEmptyBuild, registerGemsData, type CompactGemsPayload } from '@webpob/data';
 import { GemEngravingPanel } from '../components/GemEngravingPanel';
-import { SkillsTab } from '../components/SkillsTab';
+import { GemSearchPicker, SkillsTab } from '../components/SkillsTab';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { GEM_ENGRAVING_NEW_GROUP_ID, GEM_ENGRAVING_TEST_IDS as ids, type GemEngravingPanelProps } from './gemEngravingContract';
-import { buildGemDetailViewModel, groupGemsByOfficialTier, localizeWeaponRequirement, matchesEngravingSubCategory, resolveEngravingCatalogView, resolveGemPresetTarget, toRomanNumeral } from './gemEngravingModel';
+import { buildGemDetailViewModel, gemDisplayName, groupGemsByOfficialTier, isPublicGem, localizeWeaponRequirement, matchesEngravingSubCategory, resolveEngravingCatalogView, resolveGemPresetTarget, toRomanNumeral } from './gemEngravingModel';
 
 // Follow the existing SkillsTab lifecycle harness: execute component handlers and
 // dependency-aware effects in Node without replacing the real search/model code.
@@ -740,6 +740,111 @@ describe('GemEngravingPanel interactions', () => {
       expect(byId(ids.equipBtn)).toBeUndefined();
       expect(tiles().some(tile => tile.props['data-gem-id'] === skillId)).toBe(false);
       expect(tiles().length).toBeGreaterThanOrEqual(publicTileCount);
+    }
+  });
+});
+
+describe('PoE 2 1.0 gem data', () => {
+  const legacyIds = ['poe2_bleedsupport', 'poe2_bleedsupporttwo', 'poe2_bleedsupportthree', 'poe2_bleedsupportfour'];
+  const triggeredIds = [
+    'poe2_triggeredimpalingbladeonstun', 'poe2_triggeredbloodnovafromlifeflask',
+    'poe2_triggeredtoxicpustuleonpoison', 'poe2_triggeredfleshchunksonkill', 'poe2_triggeredmoonbeamfrompowercharge',
+    'poe2_triggeredburiedbladefromfrenzycharge', 'poe2_triggeredskitteringstoneonslam', 'poe2_lightlessstalker',
+  ];
+  let definitions: Map<string, GemDefinition>;
+  const loadGem = (id: string) => {
+    if (!definitions) {
+      const payload = JSON.parse(readFileSync(new URL('../../public/data/poe2-gems.json', import.meta.url), 'utf8')) as CompactGemsPayload;
+      const catalog = registerGemsData('poe2', payload);
+      definitions = new Map(catalog.map(entry => [entry.id, entry]));
+    }
+    const entry = definitions.get(id);
+    expect(entry, id).toBeDefined();
+    return entry!;
+  };
+
+  it('hides Bleed I–IV in engraving, Quick Add and support replacement', () => {
+    const retired = legacyIds.map(loadGem);
+    for (const entry of retired) {
+      expect(entry.legacyRemoved).toBe(true);
+      expect(isPublicGem(entry)).toBe(false);
+    }
+    const available = gem('Bleeding Control', { category: 'support', name: { en: 'Bleeding Control', zh: '流血控制' } });
+    const gems = [ice, available, ...retired];
+    expect(search({ gems, query: 'Bleed' }).items).toEqual([available]);
+
+    const group = props.build.skills[0]!;
+    const socketed = { gemId: retired[0]!.id, instanceId: 'historical', level: 1, quality: 0, enabled: true };
+    group.gems = [socketed, { gemId: ice.id, instanceId: 'active', level: 20, quality: 0, enabled: true }];
+    const renderPicker = () => {
+      let tree: ReactElement;
+      do {
+        hooks.cursor = 0;
+        hooks.dirty = false;
+        tree = GemSearchPicker({
+          build: props.build, groupId: group.id, gemsCatalog: gems,
+          locale: 'en', globalQuery: 'Bleed', hasActiveGem: true,
+          socketedSupports: [{ instance: socketed, def: retired[0]! }],
+          onAddOrReplaceGem: vi.fn(),
+        });
+        for (const effect of hooks.effects.splice(0)) effect();
+      } while (hooks.dirty);
+      return elements(tree);
+    };
+    const find = (tree: ReturnType<typeof renderPicker>, id: string) =>
+      tree.find(node => node.props['data-testid'] === id);
+    const optionIds = (tree: ReturnType<typeof renderPicker>) =>
+      tree.filter(node => node.props['data-testid'] === 'gem-picker-option').map(node => node.key);
+    find(renderPicker(), 'gem-picker-toggle-btn').props.onClick();
+    expect(optionIds(renderPicker())).toEqual([available.id]);
+    find(renderPicker(), 'gem-picker-sort-dps-toggle').props.onClick();
+    find(renderPicker(), 'gem-picker-target-select').props.onChange({ target: { value: socketed.instanceId } });
+    const replacementPicker = renderPicker();
+    expect(find(replacementPicker, 'gem-picker-target-select').props.value).toBe(socketed.instanceId);
+    expect(optionIds(replacementPicker)).toEqual([available.id]);
+  });
+
+  it.each([
+    ['en', 'Bleed I', 'Removed in PoE 2 1.0. Kept for historical build compatibility and calculations, and omitted from in-game .build exports.'],
+    ['zh-CN', '流血 I', '该宝石已在 PoE 2 1.0 中移除，仅保留用于历史构筑兼容与数值计算，导出游戏内 .build 时将自动跳过。'],
+    ['zh-TW', '流血 I', '該寶石已在 PoE 2 1.0 中移除，僅保留用於歷史流派相容與數值計算，匯出遊戲內 .build 時將自動略過。'],
+  ] as const)('inspects an equipped historical Bleed support in %s', (locale, name, notice) => {
+    const legacy = loadGem(legacyIds[0]!);
+    const group = props.build.skills[0]!;
+    props.build.tree.treeVersion = '0_5';
+    group.gems = [{ gemId: legacy.id, instanceId: 'historical', enabled: true, level: 1, quality: 0 }];
+    props.locale = locale;
+    props.gemsCatalog = [...catalog, legacy];
+    props.inspectTarget = { gemId: legacy.id, targetGroupId: group.id, nonce: 1, level: 1 };
+    render();
+
+    expect(byId(ids.detailCard).props['data-gem-id']).toBe(legacy.id);
+    expect(byId(ids.detailLevelInput).props.value).toBe(1);
+    expect(text(byId(ids.detailCard))).toContain(name);
+    expect(text(byId('gem-engraving-legacy-removed-note'))).toBe(notice);
+    expect(byId(ids.equipBtn)).toBeUndefined();
+    expect(byId('gem-engraving-item-only-note')).toBeUndefined();
+    expect(tiles().map(tile => tile.props['data-gem-id'])).not.toContain(legacy.id);
+    if (locale !== 'en') expect(text(byId(ids.detailCard))).not.toMatch(/Bleed|Add Support|Preview Level/);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('localizes the eight 1.0 granted skill detail models at level 17 in %s', locale => {
+    for (const id of triggeredIds) {
+      const entry = loadGem(id);
+      const detail = buildGemDetailViewModel(entry, 17, 0, locale);
+      const expectedName = entry.name[locale === 'en' ? 'en' : locale === 'zh-CN' ? 'zh' : 'zhTw'];
+      expect(expectedName, id).toBeTruthy();
+      expect(gemDisplayName(entry, locale)).toBe(expectedName);
+      expect(detail.name).toBe(expectedName);
+      expect(detail.description, id).toBeTruthy();
+      expect(detail.tags.length, id).toBeGreaterThan(0);
+      const copy = [detail.name, detail.description, ...detail.tags, ...detail.scalingLines, ...detail.statLines, detail.requirementLine].join(' ');
+      expect(copy, id).not.toMatch(/[\[\]|]/);
+      if (locale !== 'en') expect(copy, id).not.toMatch(/[A-Za-z]{2,}/);
+      if (id === triggeredIds[0]) {
+        expect(detail.scalingLines.join(' ')).toContain('296%');
+        expect(detail.statLines).toContain({ en: 'Impales on Hit', 'zh-CN': '击中时施加穿刺', 'zh-TW': '擊中時施加穿刺' }[locale]);
+      }
     }
   });
 });

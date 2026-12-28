@@ -106,15 +106,16 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
     // requests on close or user input, so remounting preserves a fresh query.
     if (query.trim()) onQueryChange('');
   }, [build.game, inspectTarget?.nonce, inspectTarget?.gemId, catalogById, equippedOnly, equippedGemLevels]);
-  const internalSelected = isPoe2 && state.selection && !catalogById.has(state.selection.id) && !query.trim()
-    ? getPoe2ItemTriggeredSkillById(state.selection.id)
+  const inspectedGem = isPoe2 && state.selection && !query.trim()
+    ? catalogById.get(state.selection.id) ?? getPoe2ItemTriggeredSkillById(state.selection.id)
     : undefined;
-  const selectedGem = view.items.find(gem => gem.id === state.selection?.id) ?? internalSelected ?? view.groups[0]?.gems[0];
+  const hiddenSelection = inspectedGem?.legacyRemoved || inspectedGem?.internalOnly ? inspectedGem : undefined;
+  const selectedGem = view.items.find(gem => gem.id === state.selection?.id) ?? hiddenSelection ?? view.groups[0]?.gems[0];
   const selection = selectedGem ? state.selection?.id === selectedGem.id ? state.selection : { id: selectedGem.id, level: 20, quality: 0, targetGroupId: defaultTarget(selectedGem) } : null;
   const targetGroupId = selection && validTarget(selection.targetGroupId) ? selection.targetGroupId : selectedGem ? defaultTarget(selectedGem) : GEM_ENGRAVING_NEW_GROUP_ID;
   const detail = selectedGem && selection ? buildGemDetailViewModel(selectedGem, selection.level, selection.quality, locale) : null;
   const groupSupportStatusById = useMemo(() => {
-    if (!selectedGem || selectedGem.category !== 'support') return null;
+    if (!selectedGem || selectedGem.category !== 'support' || selectedGem.legacyRemoved) return null;
     const map = new Map<string, ReturnType<ReturnType<typeof analyzeSkillGroupSupportStatus>['evaluateCandidate']>>();
     for (const group of build.skills) {
       map.set(group.id, analyzeSkillGroupSupportStatus(build, group, gemsCatalog, locale).evaluateCandidate(selectedGem));
@@ -208,7 +209,8 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
                 <GemIcon game={selectedGem.game} gemId={selectedGem.id} color={selectedGem.color} name={detail.name} decorative size={40} />
                 <div className="min-w-0">
                   <h4 className={`text-base font-bold break-words ${isPoe2 ? 'text-[#ebd29f]' : 'text-amber-100'}`}>{detail.name}</h4>
-                  {locale !== 'en' && <p className="text-[11px] text-zinc-500 break-words">{cleanGemText(selectedGem.name.en)}</p>}
+                  {locale !== 'en' && !selectedGem.legacyRemoved && !selectedGem.tags.includes('grants_active_skill')
+                    && <p className="text-[11px] text-zinc-500 break-words">{cleanGemText(selectedGem.name.en)}</p>}
                   <span className="inline-block mt-1 text-[10px] text-amber-300/75 border border-amber-600/25 rounded px-1.5">{resolveGemArchetypeBadge(selectedGem, locale) ?? categories.find(category => category.id === selectedGem.category)?.label}</span>
                   <p className={`text-[11px] mt-1 break-words ${isPoe2 ? 'text-[#b2a99d]' : 'text-zinc-400'}`}>{detail.tags.join(' · ')}</p>
                 </div>
@@ -242,13 +244,18 @@ export function GemEngravingPanel({ build, gemsCatalog, locale, query, onQueryCh
                 {detail.qualityLines.length > 0 && <div className={`border-t mt-3 pt-2 space-y-1 ${isPoe2 ? 'border-[#52432c] text-emerald-300' : 'border-[#293044]'}`}><p className="text-zinc-400">{uiText(locale, '品质加成', 'Quality Bonus', '品質加成')}</p>{detail.qualityLines.map((line, i) => <p key={`${i}:${line}`}>{line}</p>)}</div>}
               </div>
             </div>
-            {selectedGem.internalOnly ? (
+            {selectedGem.legacyRemoved || selectedGem.internalOnly ? (
               <div className="pt-3 border-t border-amber-600/25 min-w-0">
                 <p
-                  data-testid="gem-engraving-item-only-note"
+                  data-testid={selectedGem.legacyRemoved ? 'gem-engraving-legacy-removed-note' : 'gem-engraving-item-only-note'}
                   className="rounded border border-amber-500/35 bg-amber-950/25 px-3 py-2 text-[11px] leading-snug text-amber-200 break-words"
                 >
-                  {uiText(
+                  {selectedGem.legacyRemoved ? uiText(
+                    locale,
+                    '该宝石已在 PoE 2 1.0 中移除，仅保留用于历史构筑兼容与数值计算，导出游戏内 .build 时将自动跳过。',
+                    'Removed in PoE 2 1.0. Kept for historical build compatibility and calculations, and omitted from in-game .build exports.',
+                    '該寶石已在 PoE 2 1.0 中移除，僅保留用於歷史流派相容與數值計算，匯出遊戲內 .build 時將自動略過。',
+                  ) : uiText(
                     locale,
                     '此技能由已穿戴装备自动赋予，无法通过宝石切割直接装备。',
                     'Granted automatically by equipped gear; cannot be engraved directly.',

@@ -786,6 +786,7 @@ export function Poe2BuildPlannerPanel({
   } | null>(null);
   const [skippedGems, setSkippedGems] = useState<SkippedGemDiagnostic[]>([]);
   const [rawWarnings, setRawWarnings] = useState<unknown[]>([]);
+  const [warningsSource, setWarningsSource] = useState<'import' | 'export'>('import');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef<'export' | 'copy' | 'import' | null>(null);
@@ -847,6 +848,8 @@ export function Poe2BuildPlannerPanel({
       await ensurePoe2DataReady(build.tree.treeVersion || 'latest');
       const result = exportPlanner();
       const { filename } = downloadPoe2BuildPlannerFile(result.json, result.filename);
+      setRawWarnings(result.warnings);
+      setWarningsSource('export');
       setStatus({
         ok: true,
         text: formatPoe2BuildPlannerExportStatus(result.stats, locale, 'download', filename),
@@ -873,6 +876,8 @@ export function Poe2BuildPlannerPanel({
       await ensurePoe2DataReady(build.tree.treeVersion || 'latest');
       const result = exportPlanner();
       await navigator.clipboard.writeText(result.json);
+      setRawWarnings(result.warnings);
+      setWarningsSource('export');
       setCopiedJson(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => setCopiedJson(false), 1800);
@@ -963,6 +968,7 @@ export function Poe2BuildPlannerPanel({
         Array.isArray(result.diagnostics.skippedGems) ? result.diagnostics.skippedGems : [],
       );
       setRawWarnings(result.diagnostics.warnings);
+      setWarningsSource('import');
       setStatus({
         ok: true,
         text: formatPoe2BuildPlannerImportStatus(result.build.name, result.diagnostics, locale),
@@ -1216,11 +1222,14 @@ export function Poe2BuildPlannerPanel({
       {/* Warnings & skipped gems */}
       {status?.ok && rawWarnings.length > 0 && (
         <div
+          data-testid="poe2-build-planner-warnings"
           role="status"
           className="min-w-0 max-w-full rounded border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-200 break-words [overflow-wrap:anywhere]"
         >
           <p className="font-semibold">
-            {uiText(locale, '导入提示：', 'Import notices:', '匯入提示：')}
+            {warningsSource === 'export'
+              ? uiText(locale, '导出提示：', 'Export notices:', '匯出提示：')
+              : uiText(locale, '导入提示：', 'Import notices:', '匯入提示：')}
           </p>
           <ul className="mt-1 list-disc ps-4 space-y-1">
             {formatPoe2BuildPlannerWarnings(rawWarnings, locale).map((warning, idx) => (

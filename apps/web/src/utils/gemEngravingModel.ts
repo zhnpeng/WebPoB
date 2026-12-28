@@ -82,7 +82,8 @@ export interface EngravingCatalogOptions {
 
 /** Engine records stay in the registry for imported builds, outside public pickers. */
 export function isPublicGem(gem: GemDefinition): boolean {
-  return gem.internalOnly !== true && !(/^(?:Support[A-Z].*Player|SpiritVesselSupport)$/.test(gem.name.en) && !hasCjk(gem.name.zh));
+  return gem.internalOnly !== true && gem.legacyRemoved !== true
+    && !(/^(?:Support[A-Z].*Player|SpiritVesselSupport)$/.test(gem.name.en) && !hasCjk(gem.name.zh));
 }
 
 export function resolveEngravingCatalogView({ gems, game, locale, query, buildClassId, pinnedClassFilter, pinnedSubCategory }: EngravingCatalogOptions) {
