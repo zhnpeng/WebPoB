@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   buildEnemyHitConfigPatchFromPreset,
+  clearEnemyHitPresetOnEnemyTypeChange,
   ENEMY_HIT_RAW_INPUT_KEYS,
   findBossSkillPreset,
   POE2_PLANNER_MAX_META_LENGTH,
@@ -303,12 +304,25 @@ describe('Incoming hit simulation config', () => {
   it('keeps manual penetration with no preset or a custom WebPoB hit overriding a Desktop preset', () => {
     for (const inputs of ['', '<Input name="bossSkillPreset" string="custom"/><Input name="presetBossSkills" string="Shaper Ball"/>']) {
       const build = importHit(`${inputs}<Input name="enemyFirePen" number="15"/>`);
+      expect(build.config.rawInputs).not.toHaveProperty('presetBossSkills');
       const restored = importBuildFromCode(encodeBuildToPobCode(build)).build;
       expect(restored.config.rawInputs?.enemyFirePen).toBe(15);
       expect(restored.config.rawInputs?.bossSkillPreset).toBe(inputs ? 'custom' : undefined);
       expect(restored.config.rawInputs).not.toHaveProperty('enemyColdDamage');
       expect(restored.config.rawInputs).not.toHaveProperty('presetBossSkills');
     }
+  });
+
+  it('serializes PoE 1 Guardian enemyIsBoss as Desktop-compatible Boss after UI tier changes', () => {
+    const build = importHit('<Input name="enemyIsBoss" string="Uber"/><Input name="presetBossSkills" string="Shaper Ball"/>');
+    build.config = {
+      ...build.config,
+      enemyIsBoss: 'Guardian',
+      rawInputs: clearEnemyHitPresetOnEnemyTypeChange('poe1', build.config.rawInputs),
+    };
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('<Input name="enemyIsBoss" string="Boss" />');
+    expect(xml).not.toContain('string="Guardian"');
   });
 
   it.each(['poe1', 'poe2'] as const)('round-trips all 12 %s inputs through XML and share codes', game => {

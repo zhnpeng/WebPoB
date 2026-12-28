@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { xmlToBuild } from '@webpob/codec';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 import {
   buildEnemyHitConfigPatchFromPreset, findBossSkillPreset, type BuildConfig, type GameId, type Mod,
@@ -919,13 +919,18 @@ describe('PoE 1 boss skill hit mechanics', () => {
     expect(run({ enemyColdPen: '' }).byType[2]).toMatchObject({ enemyPenSource: 'preset', enemyPenPresetId: 'shaper_ball' });
   });
 
-  it.each(['Shaper Beam', 'Cortex Ground Degen'])('ignores hit overrides for the %s DoT', presetBossSkills => {
+  it.each(['Shaper Beam', 'Cortex Ground Degen'])('ignores hit overrides and suppresses hit-only survival telemetry for the %s DoT', presetBossSkills => {
     const { summary, defence } = simulate('poe1', {
       enemyIsBoss: 'Pinnacle',
       rawInputs: { presetBossSkills, enemyFireDamage: 500, enemyFirePen: 12, enemyPhysicalOverwhelm: 10 },
     });
     expect(summary.byType.every(row => !row.incomingRaw && !row.enemyPenPct && !row.enemyOverwhelmPct)).toBe(true);
     expect(defence.effectiveHitPool).toBe(0);
+    expect(summary.expectedHitsBeforeDeath).toBeUndefined();
+    expect(summary.timeBeforeDeathSec).toBeUndefined();
+    expect(summary.unmitigatedDamagePct).toBeUndefined();
+    expect(summary.enemyMissChancePct).toBeUndefined();
+    expect(summary.avoidanceSummary).toBeUndefined();
   });
 
   it('honours undodgeable attacks from both a native preset and enemy flags', () => {
@@ -1065,6 +1070,34 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
       expect(calculateBuild(imported).defence.mitigationBreakdown!.byType[2]).toMatchObject({
         incomingRaw: 13584, enemyPenPct: 40,
       });
+    }
+  });
+
+  it('keeps identical hit, penetration, block, and EHP before and after untouched round-trip when bossSkillPreset=custom supersedes a stale Desktop skill', () => {
+    const mixedXml = base.xml.replace(
+      '<Input name="enemyIsBoss" string="Uber"/>',
+      `<Input name="enemyIsBoss" string="Uber"/>
+      <Input name="bossSkillPreset" string="custom"/>
+      <Input name="presetBossSkills" string="Shaper Ball"/>
+      <Input name="enemyFirePen" number="15"/>`,
+    );
+    const initial = xmlToBuild(mixedXml);
+    const reimported = xmlToBuild(buildToPobXml(initial));
+    // Also verify direct in-memory conflicting rawInputs without codec preprocessing
+    const inMemory = xmlToBuild(base.xml);
+    inMemory.config.rawInputs = {
+      ...inMemory.config.rawInputs,
+      bossSkillPreset: 'custom',
+      presetBossSkills: 'Shaper Ball',
+      enemyFirePen: 15,
+    };
+    for (const candidate of [initial, reimported, inMemory]) {
+      const { defence } = calculateBuild(candidate);
+      const summary = defence.mitigationBreakdown!;
+      expect(summary.byType.map(r => r.incomingRaw)).toEqual([3044, 3044, 3044, 3044, 761]);
+      expect(summary.byType.map(r => r.enemyPenPct)).toEqual([0, 15, 8, 8, 0]);
+      expect(summary.avoidanceSummary?.blockPct).toBe(48);
+      expect(defence.effectiveHitPool).toBe(52964);
     }
   });
 });

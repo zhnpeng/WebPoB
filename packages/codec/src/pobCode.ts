@@ -1253,7 +1253,7 @@ export function buildToPobXml(build: Build): string {
   const cfg = build.config;
   const poe2 = build.game === 'poe2';
   const isUber = Boolean(cfg.rawInputs?.__enemyIsUber) || cfg.rawInputs?.enemyIsBoss === 'Uber';
-  const boss = cfg.enemyIsBoss === 'Guardian' && (poe2 || cfg.rawInputs?.enemyIsBoss === 'Boss') ? 'Boss'
+  const boss = cfg.enemyIsBoss === 'Guardian' ? 'Boss'
     : cfg.enemyIsBoss === 'Pinnacle' && isUber ? 'Uber' : cfg.enemyIsBoss;
   const defaultEnemyLevel = resolveDefaultEnemyLevel(build.game, cfg.enemyIsBoss, build.level, { isUber });
   const effectiveExportEnemyLevel = !poe2

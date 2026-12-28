@@ -1281,7 +1281,8 @@ export function resolveActiveDesktopPoe1BossSkill(
 ): EvaluatedUpstreamPoe1BossSkill | undefined {
   if (game !== 'poe1') return undefined;
   const raw = config.rawInputs ?? {};
-  if (findBossSkillPreset('poe1', String(raw.bossSkillPreset ?? '')) || raw.bossSkillPreset === 'custom') {
+  const nativeTag = typeof raw.bossSkillPreset === 'string' ? raw.bossSkillPreset.trim() : '';
+  if (findBossSkillPreset('poe1', nativeTag) || nativeTag === 'custom' || nativeTag === 'default') {
     return undefined;
   }
   const desktopName = typeof raw.presetBossSkills === 'string' ? raw.presetBossSkills.trim() : '';
@@ -1406,9 +1407,21 @@ export function reconcileBossPresetRawInputs(
   rawInputs: Record<string, string | number | boolean> | undefined,
 ): Record<string, string | number | boolean> | undefined {
   if (!rawInputs || typeof rawInputs.bossSkillPreset !== 'string') return rawInputs;
-  const preset = findBossSkillPreset(game, rawInputs.bossSkillPreset);
+  const tag = rawInputs.bossSkillPreset.trim();
+  if (tag === 'custom' || tag === 'default') {
+    if (rawInputs.presetBossSkills === undefined && rawInputs.enemyDamageRollRange === undefined) {
+      return rawInputs;
+    }
+    const nextRaw: Record<string, string | number | boolean> = { ...rawInputs };
+    delete nextRaw.presetBossSkills;
+    delete nextRaw.enemyDamageRollRange;
+    return nextRaw;
+  }
+  const preset = findBossSkillPreset(game, tag);
   if (!preset) return rawInputs;
   const nextRaw: Record<string, string | number | boolean> = { ...rawInputs };
+  delete nextRaw.presetBossSkills;
+  delete nextRaw.enemyDamageRollRange;
   const penPairs = [
     ['enemyPhysicalOverwhelm', preset.penetration?.PhysicalOverwhelm],
     ['enemyFirePen', preset.penetration?.Fire],

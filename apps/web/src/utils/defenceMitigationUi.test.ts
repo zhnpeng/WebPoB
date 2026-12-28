@@ -146,6 +146,8 @@ describe('custom hit edits', () => {
       expect(dotHtml).toContain(`value="desktop:${dotSkill}" selected`);
       expect(dotHtml).toContain('value="DamageOverTime" selected');
       expect(dotHtml).toContain('data-testid="calcs-dot-preset-notice"');
+      expect(dotHtml).not.toContain('data-testid="calcs-ehp-telemetry"');
+      expect(dotHtml).not.toContain('9,999');
     }
   });
 });

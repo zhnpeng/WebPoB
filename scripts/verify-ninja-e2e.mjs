@@ -10174,8 +10174,25 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
     assert(shaperConfigEdited.presetVal === 'desktop:Shaper Ball' && shaperConfigEdited.categoryVal === 'SpellProjectile' && shaperConfigEdited.coldRow.includes('13,584'),
       `Config Cold Pen edit discarded Desktop Shaper Ball 13,584 hit: ${JSON.stringify(shaperConfigEdited)}`);
 
-    await cdpClick(cdp, viewport, navButton('配置'), 'Open Configuration to clear Cold Pen & change Enemy Type to None');
+    await cdpClick(cdp, viewport, navButton('配置'), 'Open Configuration to clear Cold Pen & change Enemy Type to Guardian then None');
     await setNumberInput('[data-testid="config-enemy-pen-cold"]', '');
+    await setSelect('[data-testid="config-enemy-type"]', 'Guardian');
+    await waitForBrowser(cdp, `document.querySelector('[data-testid="config-enemy-type"]')?.value === 'Guardian'`, 'Enemy Type set to Guardian');
+    await settledCalcSnapshot(cdp);
+    await cdpClick(cdp, viewport, navButton('导入 / 导出'), 'Open Import/Export after switching to Guardian');
+    if (await cdp.evaluate(`Boolean(${generateBtn})`)) {
+      await cdpClick(cdp, viewport, generateBtn, 'Generate Guardian PoB share code');
+    }
+    const guardianExportedCode = await waitForBrowser(
+      cdp,
+      `Array.from(document.querySelectorAll('textarea, input[readonly]')).map(el => el.value?.trim() || '').find(v => v.length > 100 && /^eJ/.test(v)) || null`,
+      'Exported Guardian PoB code populated',
+    );
+    const guardianXml = inflateSync(Buffer.from(guardianExportedCode, 'base64url')).toString('utf8');
+    assert(guardianXml.includes('<Input name="enemyIsBoss" string="Boss"') && !guardianXml.includes('string="Guardian"'),
+      `Expected Guardian tier change to export Desktop-compatible string="Boss", got: ${guardianXml}`);
+
+    await cdpClick(cdp, viewport, navButton('配置'), 'Return to Configuration to set Enemy Type to None');
     await setSelect('[data-testid="config-enemy-type"]', 'None');
     await waitForBrowser(cdp, `document.querySelector('[data-testid="config-enemy-type"]')?.value === 'None'`, 'Enemy Type set to None');
     await settledCalcSnapshot(cdp);
@@ -10189,7 +10206,7 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
     assert(shaperDesktopCleared.presetVal === 'default' && shaperDesktopCleared.categoryVal === 'Average' && !shaperDesktopCleared.coldRow.includes('穿透') && !shaperDesktopCleared.hasPenEq,
       `Enemy Type None failed to clear imported Desktop Shaper Ball: ${JSON.stringify(shaperDesktopCleared)}`);
 
-    // 3c. Imported Desktop DoT preset (`Shaper Beam`) -> identifiable localized option, `DamageOverTime` category & DoT notice
+    // 3c. Imported Desktop DoT preset (`Shaper Beam`) -> identifiable localized option, `DamageOverTime` category, DoT notice, and NO synthetic 9,999 hit survival telemetry
     await loadDesktopBuild(
       '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Shaper Beam"/>',
       'Desktop Shaper Beam DoT',
@@ -10199,9 +10216,13 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       presetLabel: document.querySelector('[data-testid="calcs-boss-preset-select"] option:checked')?.textContent?.trim() || '',
       categoryVal: document.querySelector('[data-testid="calcs-hit-category-select"]')?.value,
       hasDotNotice: Boolean(document.querySelector('[data-testid="calcs-dot-preset-notice"]')),
+      hasHitTelemetry: Boolean(document.querySelector('[data-testid="calcs-ehp-telemetry"]')),
+      panelText: document.querySelector('[data-testid="calcs-hit-simulator"]')?.parentElement?.innerText || '',
     })`);
     assert(beamSnap.presetVal === 'desktop:Shaper Beam' && beamSnap.presetLabel.includes('塑界者光束') && beamSnap.presetLabel.includes('持续伤害') && beamSnap.categoryVal === 'DamageOverTime' && beamSnap.hasDotNotice,
       `Expected localized DoT state for Shaper Beam, got ${JSON.stringify(beamSnap)}`);
+    assert(!beamSnap.hasHitTelemetry && !beamSnap.panelText.includes('9,999'),
+      `DoT preset rendered synthetic hit survival telemetry: ${JSON.stringify(beamSnap)}`);
     await checkOverflow('poe1 calcs desktop shaper beam dot zh-CN');
 
     return { preset: presetCheck.preset, shaperSrc: shaperPen.src, beam: beamSnap.presetVal };

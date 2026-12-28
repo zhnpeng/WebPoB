@@ -8,6 +8,7 @@ import {
   getBossSkillPresetsForGame,
   resolveActiveDesktopPoe1BossSkill,
   resolveDesktopBossSkillDisplayDamage,
+  resolvePresetDamageForRollMode,
   UPSTREAM_POB1_BOSS_SKILLS,
   type Build,
   type BuildConfig,
@@ -97,7 +98,8 @@ function EnemyHitSection({ build, locale, updateConfig }: {
     ? raw.presetBossSkills : undefined;
   const nativePreset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
   const desktopSkill = resolveActiveDesktopPoe1BossSkill(build.game, build.config, build.level);
-  const desktopDamage = desktopSkill ? resolveDesktopBossSkillDisplayDamage(desktopSkill, raw, 'Average') : undefined;
+  const mode = raw.enemyHitRollMode === 'Min' || raw.enemyHitRollMode === 'Max' ? raw.enemyHitRollMode : 'Average';
+  const desktopDamage = desktopSkill ? resolveDesktopBossSkillDisplayDamage(desktopSkill, raw, mode) : undefined;
   const activeCategory = desktopSkill?.damageType ?? String(raw.enemyDamageType ?? 'Average');
   const active = !!imported || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
     raw[key] != null && raw[key] !== '' && raw[key] !== 'default',
@@ -189,8 +191,9 @@ function EnemyHitSection({ build, locale, updateConfig }: {
               );
             })()}
             {getBossSkillPresetsForGame(build.game).map(skill => {
-              const damage = hitTypes.filter(([type]) => skill.damage[type] > 0);
-              const total = damage.reduce((sum, [type]) => sum + skill.damage[type], 0);
+              const scaled = resolvePresetDamageForRollMode(skill, mode);
+              const damage = hitTypes.filter(([type]) => scaled[type] > 0);
+              const total = damage.reduce((sum, [type]) => sum + scaled[type], 0);
               const hint = damage.length === 1 && damage[0]
                 ? uiText(locale, damage[0][1], damage[0][0], damage[0][2])
                 : uiText(locale, '混合', 'Mixed', '混合');

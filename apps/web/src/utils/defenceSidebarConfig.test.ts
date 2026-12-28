@@ -158,6 +158,12 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
       expect(renderSimulator()).toContain('value="custom" selected');
     }
     if (game === 'poe1') {
+      state.build.config.rawInputs = { presetBossSkills: 'Shaper Ball', enemyIsBoss: 'Uber', enemyHitRollMode: 'Max' };
+      expect(hitSection()).toContain('15,622');
+      expect(renderSimulator()).toContain('15,622');
+      state.build.config.rawInputs = { presetBossSkills: 'Shaper Ball', enemyIsBoss: 'Uber', enemyHitRollMode: 'Min' };
+      expect(hitSection()).toContain('11,546');
+      expect(renderSimulator()).toContain('11,546');
       state.build.config.rawInputs = { presetBossSkills: 'Shaper Beam', enemyIsBoss: 'Uber' };
       expect(hitSection()).toContain('value="desktop:Shaper Beam" selected');
       expect(hitSection()).toContain('value="DamageOverTime" selected');

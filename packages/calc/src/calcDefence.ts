@@ -2300,7 +2300,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? resolveEffectivePoe1DesktopEnemyLevel(cfg.enemyLevel, boss, build.level)
     : clamp(Math.round(cfg.enemyLevel), 1, 100);
   const desktopName = typeof rawConfig.presetBossSkills === 'string' ? rawConfig.presetBossSkills.trim() : '';
-  const upstreamSkill = isPoe1 && !activeBossPreset && Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, desktopName)
+  const nativePresetTag = typeof rawConfig.bossSkillPreset === 'string' ? rawConfig.bossSkillPreset.trim() : '';
+  const supersededByWebPreset = Boolean(activeBossPreset) || nativePresetTag === 'custom' || nativePresetTag === 'default';
+  const upstreamSkill = isPoe1 && !supersededByWebPreset && Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, desktopName)
     ? evaluateUpstreamPoe1BossSkill(desktopName, {
         enemyLevel: effectiveEnemyLevel,
         enemyIsBoss: boss,
@@ -2308,7 +2310,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         characterLevel: build.level,
       })
     : undefined;
-  const isDotSkill = upstreamSkill?.damageType === 'DamageOverTime';
+  const isDotSkill = (upstreamSkill?.damageType ?? rawConfig.enemyDamageType) === 'DamageOverTime';
   const presetEnemyDamageInc = activeBossPreset?.enemyDamageIncPct ?? upstreamSkill?.enemyDamageIncPct ?? 0;
   const enemyPen = activeBossPreset || upstreamSkill ? 0 : uber ? 8 : pinnacle ? 3 : 0;
   const categories = ['Melee', 'Projectile', 'Spell', 'SpellProjectile'] as const;
@@ -3329,13 +3331,15 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     pools, survivesSingleHit: multiHitSteps[0]!.survived,
     survivesAllHits: multiHitSteps.every(step => step.survived),
     hitsSurvived: multiHitSteps.filter(step => step.survived).length,
-    avoidanceSummary: {
-      cannotBeBlocked, cannotBeDodged, cannotBeEvaded, cannotBeSuppressed,
-      evadePct: roundHit(selected(evasionByCategory, 0) * 100),
-      dodgePct: roundHit(((1 - spellShare) * effectiveAttackDodge + spellShare * effectiveSpellDodge) * 100),
-      blockPct: roundHit(blockChanceForHit * 100), suppressPct: roundHit(suppressionChanceForHit * 100), deflectPct: deflectChance,
-    },
-    enemyMissChancePct: roundHit((1 - hitChance * (blockDamage === 0 ? 1 - blockChanceForHit : 1)) * 100),
+    ...(!isDotSkill && {
+      avoidanceSummary: {
+        cannotBeBlocked, cannotBeDodged, cannotBeEvaded, cannotBeSuppressed,
+        evadePct: roundHit(selected(evasionByCategory, 0) * 100),
+        dodgePct: roundHit(((1 - spellShare) * effectiveAttackDodge + spellShare * effectiveSpellDodge) * 100),
+        blockPct: roundHit(blockChanceForHit * 100), suppressPct: roundHit(suppressionChanceForHit * 100), deflectPct: deflectChance,
+      },
+      enemyMissChancePct: roundHit((1 - hitChance * (blockDamage === 0 ? 1 - blockChanceForHit : 1)) * 100),
+    }),
     weakestMaxHitType: byType.reduce((a, b) => a.maxHitTaken <= b.maxHitTaken ? a : b).damageType,
   };
 
@@ -3750,10 +3754,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     : useDiscreteHitLoop ? recoveryHits() : solve(hits => survives(damage, hits, true, averageEsBypass));
   const expectedDamage = damage.reduce((sum, hit) => sum + hit, 0) * hitChance;
   const expectedHits = expectedDamage > 0 ? Math.min(9999, mitigatedHits / hitChance) : 9999;
-  defence.mitigationBreakdown.expectedHitsBeforeDeath = roundHit(expectedHits);
-  defence.mitigationBreakdown.timeBeforeDeathSec = roundHit(expectedHits * hitIntervalSec);
-  defence.mitigationBreakdown.unmitigatedDamagePct = totalIncomingRaw > 0 ? roundHit(100 * expectedDamage / totalIncomingRaw) : 0;
-  defence.effectiveHitPool = enemyTotal === 0 ? 0
+  if (!isDotSkill) {
+    defence.mitigationBreakdown.expectedHitsBeforeDeath = roundHit(expectedHits);
+    defence.mitigationBreakdown.timeBeforeDeathSec = roundHit(expectedHits * hitIntervalSec);
+    defence.mitigationBreakdown.unmitigatedDamagePct = totalIncomingRaw > 0 ? roundHit(100 * expectedDamage / totalIncomingRaw) : 0;
+  }
+  defence.effectiveHitPool = isDotSkill || enemyTotal === 0 ? 0
     : Math.round(Math.min(1e12, enemyTotal * mitigatedHits / Math.max(1e-12, hitChance)));
 
   return {
