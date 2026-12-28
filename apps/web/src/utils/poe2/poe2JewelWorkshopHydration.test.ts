@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Build, Item, Locale } from '@webpob/core';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerGemsData, registerTreeData } from '@webpob/data';
-import { parseItemText } from '@webpob/codec';
+import { encodeBuildToPobCode, importBuildFromCode, parseItemText } from '@webpob/codec';
 import { localizeStatLine, localizeText } from '@webpob/i18n';
 import { Poe2JewelWorkshopModal } from '../../components/poe2/Poe2JewelWorkshopModal';
 import { allocateAndSocketJewelInBuild, resolveReusableSocketJewelId } from '../itemBuildTransition';
@@ -485,5 +485,114 @@ describe('PoE 2 workshop socket selection and updates', () => {
     expect(ids.slice(0, 2)).toEqual([second.nodeId, first.nodeId]);
     expect(ids).not.toContain(17788);
     expect(ids).not.toContain(62152);
+  });
+
+  it('preserves untouched corruptedRange and unscalable Time-Lost rolls across sibling edits and share round-trips, and keeps originals in stash when an out-of-range roll is replaced (R3-1)', () => {
+    // Case 1: {corruptedRange:1.2}{range:1} (6-9)% -> 11% Critical Damage Bonus
+    const corruptRaw = [
+      'Rarity: RARE',
+      'Storm Scar',
+      'Time-Lost Ruby',
+      'Radius: Small',
+      'Implicits: 1',
+      '10% increased Damage',
+      'Notable Passive Skills in Radius also grant 3% increased Area of Effect',
+      '{corruptedRange:1.2}{range:1}Notable Passive Skills in Radius also grant (6-9)% increased Critical Damage Bonus',
+      'Corrupted',
+    ].join('\n');
+    const importedCorrupt = parseItemText(corruptRaw, 'imp_item_1', 'poe2')!;
+    expect(importedCorrupt.explicits).toContain('Notable Passive Skills in Radius also grant 11% increased Critical Damage Bonus');
+
+    const hydrated1 = parse(importedCorrupt)!;
+    expect(hydrated1.kind).toBe('Time-Lost');
+    expect(hydrated1.rolls?.map(r => r.value)).toEqual(['3', '11']);
+
+    // Edit ONLY Area of Effect 3% -> 2%, leaving 11% Critical Damage Bonus untouched
+    const editedRolls1 = [
+      { mod: hydrated1.rolls![0]!.mod, value: '2' },
+      hydrated1.rolls![1]!,
+    ];
+    const built1 = buildTimeLostItem('Ruby', 'Small', editedRolls1);
+    const merged1 = mergePoe2WorkshopItemWithSource(built1, importedCorrupt, {
+      edited: true,
+      tree,
+      rolls: editedRolls1,
+    });
+    expect(merged1).not.toBe(built1);
+    expect(merged1.name).toBe('Storm Scar');
+    expect(merged1.implicits).toEqual(['10% increased Damage']);
+    expect(merged1.corrupted).toBe(true);
+    expect(merged1.explicits).toEqual([
+      'Notable Passive Skills in Radius also grant 2% increased Area of Effect',
+      'Notable Passive Skills in Radius also grant 11% increased Critical Damage Bonus',
+    ]);
+    // Share-code XML export + reimport still resolves to 11% (NOT 9%!)
+    const b1 = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...merged1, id: 'imp_item_1' }, tree);
+    const { build: reimp1, xml: xml1 } = importBuildFromCode(encodeBuildToPobCode(b1));
+    expect(xml1).toContain('{corruptedRange:1.2}{range:1}Notable Passive Skills in Radius also grant (6-9)% increased Critical Damage Bonus');
+    const reimpJewel1 = Object.values(reimp1.items)[0]!;
+    expect(reimpJewel1.explicits).toContain('Notable Passive Skills in Radius also grant 11% increased Critical Damage Bonus');
+
+    // Case 2: {unscalable} flat 11% Critical Damage Bonus AND Issue #45 {unscalable} in-range Sapphire lines
+    const unscalableRaw = [
+      'Rarity: RARE',
+      'Storm Scar',
+      'Time-Lost Ruby',
+      'Radius: Small',
+      'Implicits: 1',
+      '10% increased Damage',
+      'Notable Passive Skills in Radius also grant 3% increased Area of Effect',
+      '{unscalable}Notable Passive Skills in Radius also grant 11% increased Critical Damage Bonus',
+      'Corrupted',
+    ].join('\n');
+    const importedUnscalable = parseItemText(unscalableRaw, 'imp_item_2', 'poe2')!;
+    const hydrated2 = parse(importedUnscalable)!;
+    expect(hydrated2.rolls?.map(r => r.value)).toEqual(['3', '11']);
+    const editedRolls2 = [{ mod: hydrated2.rolls![0]!.mod, value: '2' }, hydrated2.rolls![1]!];
+    const merged2 = mergePoe2WorkshopItemWithSource(
+      buildTimeLostItem('Ruby', 'Small', editedRolls2),
+      importedUnscalable,
+      { edited: true, tree, rolls: editedRolls2 },
+    );
+    expect(merged2.explicits).toContain('Notable Passive Skills in Radius also grant 11% increased Critical Damage Bonus');
+    expect(merged2.modLines?.some(m => m.unscalable && m.line.includes('11% increased Critical Damage Bonus'))).toBe(true);
+    expect(merged2.rawText).toContain('{unscalable}Notable Passive Skills in Radius also grant 11% increased Critical Damage Bonus');
+
+    // Case 3: Editing/removing the out-of-range 11% roll itself returns builtItem so caller mints a fresh ID and preserves original in Build Stash
+    const clampedRolls = [
+      hydrated1.rolls![0]!,
+      { mod: hydrated1.rolls![1]!.mod, value: '9' },
+    ];
+    const builtClamped = buildTimeLostItem('Ruby', 'Small', clampedRolls);
+    const notMerged = mergePoe2WorkshopItemWithSource(builtClamped, importedCorrupt, {
+      edited: true,
+      tree,
+      rolls: clampedRolls,
+    });
+    expect(notMerged).toBe(builtClamped);
+  });
+
+  it('synchronizes The Adorned corruption flag on Vaal Cultivation mode switches while preserving independent corruption on roll-only edits (R3-3)', () => {
+    const uncultivated = { ...craft({ kind: 'The Adorned', adornedMode: 'uncultivated', adornedEffect: 70 }), id: 'adorned-1' };
+    expect(uncultivated.corrupted).toBe(false);
+
+    // Switch Uncultivated -> Cultivated: must set corrupted = true and emit terminal Corrupted in rawText & XML
+    const builtCultivated = craft({ kind: 'The Adorned', adornedMode: 'cultivated', adornedEffect: 16 });
+    const mergedCultivated = mergePoe2WorkshopItemWithSource(builtCultivated, uncultivated, { edited: true, tree });
+    expect(mergedCultivated.corrupted).toBe(true);
+    expect(mergedCultivated.variant).toBe(2);
+    expect(mergedCultivated.rawText).toMatch(/\bCorrupted\s*$/);
+
+    // Switch Cultivated -> Uncultivated: must set corrupted = false and remove terminal Corrupted
+    const builtBackUncultivated = craft({ kind: 'The Adorned', adornedMode: 'uncultivated', adornedEffect: 85 });
+    const mergedUncultivated = mergePoe2WorkshopItemWithSource(builtBackUncultivated, mergedCultivated, { edited: true, tree });
+    expect(mergedUncultivated.corrupted).toBe(false);
+    expect(mergedUncultivated.variant).toBe(1);
+    expect(mergedUncultivated.rawText).not.toMatch(/\bCorrupted\s*$/);
+
+    // Ordinary roll-only edit on an independently corrupted Uncultivated Adorned preserves its source corruption
+    const vaalCorruptedUncultivated = { ...uncultivated, corrupted: true };
+    const rollEdited = mergePoe2WorkshopItemWithSource(builtBackUncultivated, vaalCorruptedUncultivated, { edited: true, tree });
+    expect(rollEdited.corrupted).toBe(true);
   });
 });

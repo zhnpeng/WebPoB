@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
 import type { Item } from '@webpob/core';
 import { createEmptyBuild, getTreeForGame, hydrateCompactTree, registerTreeData } from '@webpob/data';
 import {
@@ -281,5 +282,108 @@ describe('jewelSocketDiscovery & itemBuildTransition shared contracts', () => {
     expect(afterStashSocket.tree.socketedJewels?.[61419]).toBe('imp_item_2');
     expect(afterStashSocket.items.imp_item_1).toBeDefined();
     expect(afterStashSocket.items.imp_item_2).toBeDefined();
+  });
+
+  it('preserves Limited-to-1 through PoB share-code XML export/reimport and enforces limits on headerless imports (R3-2) plus localized Chinese occupied labels (R3-4)', () => {
+    const tree = getTreeForGame('poe1', '3_30');
+    let build = createEmptyBuild('poe1');
+    build.tree.treeVersion = '3_30';
+    build.classId = 'Witch';
+    build.tree.allocatedNodeIds = [54447, 36634, 61419];
+
+    const rain1: Item = {
+      id: 'imp_item_1',
+      name: 'Rain of Splinters',
+      baseName: 'Crimson Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      corrupted: true,
+      implicits: [],
+      explicits: ['35% reduced Totem Damage', 'Totems fire 2 additional Projectiles'],
+      rawText: [
+        'Rarity: UNIQUE',
+        'Rain of Splinters',
+        'Crimson Jewel',
+        'Limited to: 1',
+        'Implicits: 0',
+        '35% reduced Totem Damage',
+        'Totems fire 2 additional Projectiles',
+        'Corrupted',
+      ].join('\n'),
+    };
+    const rain2: Item = {
+      ...rain1,
+      id: 'imp_item_2',
+      explicits: ['37% reduced Totem Damage', 'Totems fire 2 additional Projectiles'],
+      rawText: rain1.rawText!.replace('35%', '37%'),
+    };
+    const draft = candidateDraft(rain1, 'imp_item_1');
+    draft.explicits = '33% reduced Totem Damage\nTotems fire 2 additional Projectiles';
+    const editedRain1 = materializeCandidate(draft, undefined, 'Weapon 1', true);
+    build.items = { imp_item_1: editedRain1, imp_item_2: rain2 };
+    build.tree.socketedJewels = { 36634: 'imp_item_1' };
+
+    const { build: reimported, xml } = importBuildFromCode(encodeBuildToPobCode(build));
+    expect(xml.match(/Limited to: 1/g)?.length).toBeGreaterThanOrEqual(2);
+    const socketedId = reimported.tree.socketedJewels?.[36634];
+    expect(socketedId).toBeTruthy();
+    const stashedCopy = Object.values(reimported.items).find(it => it.id !== socketedId)!;
+    expect(describeJewelEvictionConflict(reimported, tree, 61419, stashedCopy, 'en')?.conflictingSocketIds).toEqual([36634]);
+    const afterReimportSocket = socketJewelInBuild(reimported, 61419, stashedCopy, tree);
+    expect(afterReimportSocket.tree.socketedJewels?.[36634]).toBeUndefined();
+    expect(afterReimportSocket.tree.socketedJewels?.[61419]).toBe(stashedCopy.id);
+
+    // R3-4: English-imported unique jewels without nameZh/nameZhTw still localize in zh-CN & zh-TW occupied socket labels, while Rare custom names remain intact
+    const weBuild = structuredClone(reimported);
+    weBuild.items[socketedId!] = {
+      id: socketedId!,
+      name: "Watcher's Eye",
+      baseName: 'Prismatic Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: ['6% increased maximum Life'],
+    };
+    const cnOpts = listDiscoverableJewelSockets(weBuild, tree, 'zh-CN', { includeUnallocated: false });
+    const twOpts = listDiscoverableJewelSockets(weBuild, tree, 'zh-TW', { includeUnallocated: false });
+    expect(cnOpts.find(o => o.nodeId === 36634)?.optionLabel).toContain('守望之眼');
+    expect(twOpts.find(o => o.nodeId === 36634)?.optionLabel).toContain('看守之眼');
+
+    const poe2Tree = getTreeForGame('poe2', '1_0');
+    const poe2Build = createEmptyBuild('poe2');
+    poe2Build.tree.treeVersion = '1_0';
+    poe2Build.classId = 'Sorceress';
+    poe2Build.tree.allocatedNodeIds = [54447, 28544, 61834];
+    poe2Build.items = {
+      hero: {
+        id: 'hero',
+        name: 'Heroic Tragedy',
+        baseName: 'Timeless Jewel',
+        rarity: 'UNIQUE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: ['Remembrancing 500 songworthy deeds by the line of Vorana'],
+      },
+      rare: {
+        id: 'rare',
+        name: 'Storm Scar',
+        baseName: 'Time-Lost Ruby',
+        rarity: 'RARE',
+        slotType: 'Any',
+        quality: 0,
+        implicits: [],
+        explicits: ['Notable Passive Skills in Radius also grant 3% increased Area of Effect'],
+      },
+    };
+    poe2Build.tree.socketedJewels = { 28544: 'hero', 61834: 'rare' };
+    const poe2Cn = listDiscoverableJewelSockets(poe2Build, poe2Tree, 'zh-CN', { includeUnallocated: false });
+    const poe2Tw = listDiscoverableJewelSockets(poe2Build, poe2Tree, 'zh-TW', { includeUnallocated: false });
+    expect(poe2Cn.find(o => o.nodeId === 28544)?.optionLabel).toContain('英雄的悲歌');
+    expect(poe2Tw.find(o => o.nodeId === 28544)?.optionLabel).toContain('英雄悲劇');
+    expect(poe2Cn.find(o => o.nodeId === 61834)?.optionLabel).toContain('Storm Scar');
+    expect(poe2Tw.find(o => o.nodeId === 61834)?.optionLabel).toContain('Storm Scar');
   });
 });

@@ -3,13 +3,15 @@ import {
   stripPoe2ClientKeyMarkup,
   type Build,
   type ClusterJewelSize,
+  type GameId,
   type Item,
   type Locale,
   type PassiveNode,
   type PassiveTreeData,
 } from '@webpob/core';
 import { isHistoricTimelessJewel, isPoe2SplitPersonalityJewel } from '@webpob/calc';
-import { localizeText, uiText } from '@webpob/i18n';
+import { localizeText, toTraditionalZh, uiText } from '@webpob/i18n';
+import { resolveLocalizedItemDisplay } from './itemDisplayName';
 import {
   computeJewelSocketPointCost,
   isPoe1InvalidHistoricJewelSocket,
@@ -187,22 +189,89 @@ export function canFitJewelInDiscoverableSocket(
   return true;
 }
 
+const KNOWN_UNIQUE_JEWEL_ZH: Record<string, readonly [string, string]> = {
+  "against the darkness": ['抗衡黑暗', '抗衡黑暗'],
+  "controlled metamorphosis": ['可控变形', '可控變形'],
+  "from nothing": ['无根之源', '無根之源'],
+  "undying hate": ['不朽之恨', '不朽恨意'],
+  "heroic tragedy": ['英雄的悲歌', '英雄悲劇'],
+  "prism of belief": ['信念的棱镜', '信念的稜鏡'],
+  "split personality": ['人格分裂', '人格分裂'],
+  "the adorned": ['浮华', '浮華'],
+  "grand spectrum": ['聚光之石', '聚光之石'],
+  "voices": ['天神之音', '天神之音'],
+  "megalomaniac": ['妄想症', '妄想症'],
+  "flesh crucible": ['血肉玄炉', '血肉熔爐'],
+  "heart of the well": ['泉井之心', '深井之心'],
+  "pale sovereign's demand": ['苍白君王的苛求', '蒼白君王的苛求'],
+  "watcher's eye": ['守望之眼', '看守之眼'],
+  "watchers eye": ['守望之眼', '看守之眼'],
+  "forbidden flame": ['禁断之火', '禁斷之火'],
+  "forbidden flesh": ['禁断之肉', '禁斷之肉'],
+  "lethal pride": ['致命的骄傲', '致命的驕傲'],
+  "brutal restraint": ['残酷的约束', '殘酷的約束'],
+  "glorious vanity": ['光彩夺目', '光彩奪目'],
+  "militant faith": ['好战的信仰', '好戰的信仰'],
+  "elegant hubris": ['优雅的狂妄', '優雅的狂妄'],
+  "festering vengeance": ['溃烂复仇', '潰爛復仇'],
+  "extinguishing grasp": ['湮灭之握', '湮滅之握'],
+  "baleful dominion": ['恶毒统御', '惡毒統御'],
+  "destructive aspiration": ['毁灭渴求', '毀滅渴求'],
+  "reclaimed malevolence": ['重铸恶意', '重鑄惡意'],
+  "rain of splinters": ['碎雨', '碎雨'],
+  "thread of hope": ['希望之线', '希望之線'],
+  "unnatural instinct": ['超自然本能', '超自然本能'],
+  "impossible escape": ['绝境逃生', '絕境逃生'],
+  "melding of the flesh": ['血肉融合', '血肉融合'],
+  "stormshroud": ['风暴笼罩', '風暴籠罩'],
+  "ancestral vision": ['先祖远见', '先祖遠見'],
+  "bloodnotch": ['血痕', '血痕'],
+  "immutable force": ['不屈之力', '不屈之力'],
+  "sublime vision": ['崇高愿景', '崇高願景'],
+  "the light of meaning": ['意义之光', '意義之光'],
+  "the perandus pact": ['卡迪罗的契约', '卡迪羅的契約'],
+};
+
+export function resolveLocalizedJewelOccupantName(
+  occupiedItem: Item,
+  locale: Locale,
+  game: GameId,
+): string {
+  const display = resolveLocalizedItemDisplay(occupiedItem, locale, game);
+  if (locale === 'en') {
+    return stripPoe2ClientKeyMarkup(display.displayName || display.displayBase || occupiedItem.name || occupiedItem.baseName).trim();
+  }
+  if (occupiedItem.rarity === 'UNIQUE') {
+    if (/[\u3400-\u9fff]/.test(display.displayName)) {
+      const clean = stripPoe2ClientKeyMarkup(display.displayName).trim();
+      return locale === 'zh-TW' ? toTraditionalZh(clean) : clean;
+    }
+    const fallback = KNOWN_UNIQUE_JEWEL_ZH[occupiedItem.name.trim().toLowerCase()];
+    if (fallback) return locale === 'zh-TW' ? fallback[1] : fallback[0];
+  }
+  if (occupiedItem.rarity === 'RARE') {
+    const customName = stripPoe2ClientKeyMarkup(occupiedItem.nameZhTw && locale === 'zh-TW'
+      ? occupiedItem.nameZhTw
+      : occupiedItem.nameZh && locale === 'zh-CN'
+        ? occupiedItem.nameZh
+        : occupiedItem.name || display.displayBase).trim();
+    return customName || stripPoe2ClientKeyMarkup(display.displayBase).trim();
+  }
+  const normalOrMagic = stripPoe2ClientKeyMarkup(display.displayName || display.displayBase || occupiedItem.baseName).trim();
+  return locale === 'zh-TW' && /[\u3400-\u9fff]/.test(normalOrMagic) ? toTraditionalZh(normalOrMagic) : normalOrMagic;
+}
+
 function formatOptionLabel(
   label: string,
   allocated: boolean,
   occupiedItem: Item | undefined,
   pointsToAllocate: number | null,
   locale: Locale,
+  game: GameId,
 ): string {
   if (allocated) {
     if (occupiedItem) {
-      const occName = stripPoe2ClientKeyMarkup(
-        (locale === 'zh-TW'
-          ? occupiedItem.nameZhTw || occupiedItem.nameZh || occupiedItem.name
-          : locale === 'zh-CN'
-            ? occupiedItem.nameZh || occupiedItem.name
-            : occupiedItem.name) || occupiedItem.baseName,
-      ).trim();
+      const occName = resolveLocalizedJewelOccupantName(occupiedItem, locale, game);
       return uiText(
         locale,
         `${label}（已镶嵌：${occName}）`,
@@ -272,7 +341,7 @@ export function listDiscoverableJewelSockets(
       allocationPath: allocPath ?? [],
       ...(landmark ? { nearestLandmarkName: landmark } : {}),
       label,
-      optionLabel: formatOptionLabel(label, entry.allocated, entry.item, points, locale),
+      optionLabel: formatOptionLabel(label, entry.allocated, entry.item, points, locale, build.game),
       ...(sinisterOnly ? { sinisterOnlyNonUnique: true } : {}),
       ...(basicOnly ? { basicJewelOnly: true } : {}),
       maxClusterSize: entry.maxClusterSize,
@@ -322,7 +391,7 @@ export function listDiscoverableJewelSockets(
         allocationPath: cost.path,
         ...(landmark ? { nearestLandmarkName: landmark } : {}),
         label,
-        optionLabel: formatOptionLabel(label, false, undefined, cost.points, locale),
+        optionLabel: formatOptionLabel(label, false, undefined, cost.points, locale, build.game),
         maxClusterSize,
         depth: 0,
       });

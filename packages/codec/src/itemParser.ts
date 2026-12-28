@@ -2557,9 +2557,18 @@ export function formatItemToPobText(item: Item, game: GameId = 'poe1'): string {
   if (item.itemLevel) {
     lines.push(`ItemLevel: ${item.itemLevel}`);
   }
-  // Emit PoB2 jewel Radius header so From Nothing, Controlled Metamorphosis, Against the Darkness,
-  // Heroic Tragedy, and Time-Lost Jewels retain full radius & connectivity in Desktop PoB2 / LuaJIT.
+  // Emit PoB1/PoB2 jewel `Limited to:` and `Radius:` headers so share-code XML round-trips
+  // preserve unique jewel equip limits and radius connectivity in WebPoB and Desktop PoB.
   const allItemLines = [...rawImplicits, ...rawExplicits, ...canonicalImplicits, ...canonicalExplicits];
+  const explicitLimit =
+    allItemLines.find((line) => /^(?:Limited to|仅限|僅限)\s*:/i.test(line.trim())) ??
+    item.rawText?.split(/\r?\n/).find((line) => /^(?:Limited to|仅限|僅限)\s*:/i.test(line.trim()));
+  if (
+    explicitLimit &&
+    !canonicalExplicits.some((line) => /^(?:Limited to|仅限|僅限)\s*:/i.test(line.trim()))
+  ) {
+    lines.push(explicitLimit.trim().replace(/^(?:仅限|僅限)\s*[:：]\s*/i, 'Limited to: '));
+  }
   const explicitRadius = allItemLines.find(line => /^Radius\s*:/i.test(line)) ?? item.rawText?.split(/\r?\n/).find(line => /^Radius\s*:/i.test(line));
   if (explicitRadius) {
     lines.push(explicitRadius);

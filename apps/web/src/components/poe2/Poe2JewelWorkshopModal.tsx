@@ -125,8 +125,17 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const item = useMemo(() => buildPoe2WorkshopItem(tree, { ...parameters, seed, conqueror: leader }),
     [tree, parameters, seed, leader]);
   const currentAtSocket = build.items[build.tree.socketedJewels?.[socket] ?? ''];
-  const effectiveItem = useMemo(() => mergePoe2WorkshopItemWithSource(item, currentAtSocket, { edited: editor.edited, tree }),
-    [item, currentAtSocket, editor.edited, tree]);
+  const effectiveItem = useMemo(
+    () => mergePoe2WorkshopItemWithSource(item, currentAtSocket, { edited: editor.edited, tree, rolls }),
+    [item, currentAtSocket, editor.edited, tree, rolls],
+  );
+  const willPreserveEditedSourceInStash = Boolean(
+    editor.edited &&
+    currentAtSocket &&
+    effectiveItem === item &&
+    parsePoe2WorkshopJewelItem(currentAtSocket, tree)?.kind === kind &&
+    (kind !== 'Time-Lost' && kind !== 'Grand Spectrum' || parsePoe2WorkshopJewelItem(currentAtSocket, tree)?.base === base),
+  );
   const geometry = useMemo(() => resolveJewelRadiusSpec(effectiveItem, 'poe2', tree, tree.nodes[socket], allocated), [effectiveItem, tree, socket, allocated]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
   const notableCountInRadius = affected.filter(node => node.kind === 'notable').length;
@@ -141,7 +150,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     && (kind !== 'Megalomaniac' || selectedNotables.every(id => tree.nodes[id]?.kind === 'notable')
       && new Set(selectedNotables).size === notableCount)
     && (kind !== 'Heart of the Well' || new Set(heart).size === 4)
-    && (kind !== 'Time-Lost' || rolls.every(roll => roll.value !== '' && Number(roll.value) === clampTimeLostRoll(roll)))
+    && (kind !== 'Time-Lost' || rolls.every(roll => roll.value !== '' && (Boolean(roll.preservedSource) || Number(roll.value) === clampTimeLostRoll(roll))))
     && (!timeless || (!!selected && seedValid && parseTimelessJewel(item, 'poe2') !== null));
   useEffect(() => {
     if (editor.edited && valid) savePoe2WorkshopSessionDraft(socket, item, build.id);
@@ -372,9 +381,13 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
                 {mod.min < mod.max && <label className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
                   {text('数值', 'Roll', '數值')} ({mod.min}–{mod.max})
                   <input data-testid={`poe2-workshop-roll-${index}`} className="w-20 rounded border border-slate-600 bg-slate-950 p-1 text-sm"
-                    type="number" min={mod.min} max={mod.max} step={mod.step} value={value}
+                    type="number" min={Math.min(mod.min, Number(value) || mod.min)} max={Math.max(mod.max, Number(value) || mod.max)} step={mod.step} value={value}
                     onChange={e => replace({ mod, value: e.currentTarget.value })}
-                    onBlur={e => replace({ mod, value: String(clampTimeLostRoll({ mod, value: e.currentTarget.value })) })} />
+                    onBlur={e => {
+                      if (!roll.preservedSource) {
+                        replace({ mod, value: String(clampTimeLostRoll({ mod, value: e.currentTarget.value })) });
+                      }
+                    }} />
                 </label>}
                 <button type="button" className="ml-auto px-2 py-1 text-xs text-rose-200 disabled:opacity-40"
                   disabled={rolls.length === 1} onClick={() => edit({ rolls: others })}>{text('移除', 'Remove')}</button>
@@ -392,6 +405,15 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
           {text('范围内天赋', 'Passives in radius')}: {affected.length} · {text('核心天赋', 'Notables')}: {notableCountInRadius}<br />
           {text('已分配核心 / 小天赋', 'Allocated notables / small passives')}: {affected.filter(node => node.kind === 'notable' && allocated.has(node.id)).length} / {affected.filter(node => node.kind === 'small' && allocated.has(node.id)).length}
         </div>}
+        {willPreserveEditedSourceInStash && (
+          <p role="status" data-testid="poe2-workshop-stash-preserve-notice" className="rounded border border-amber-500/40 bg-amber-950/30 p-2 text-xs text-amber-200">
+            {text(
+              '原导入珠宝包含工坊范围外的腐化或自定义词缀：保存后将创建新珠宝，并将原珠宝保留在构筑暂存箱中。',
+              'The imported jewel has out-of-range corrupted or custom modifiers: saving will create a replacement jewel and keep the original in Build Stash.',
+              '原匯入珠寶包含工坊範圍外的腐化或自訂詞綴：儲存後將建立新珠寶，並將原珠寶保留在流派暫存箱中。',
+            )}
+          </p>
+        )}
         <div data-testid="poe2-workshop-worker-preview" data-ready={preview !== null} role="status" className="text-sm text-emerald-300">
           {!valid ? text('请检查珠宝参数和插槽', 'Check jewel parameters and socket', '請檢查珠寶參數和插槽') : preview ? `DPS ${preview.dps >= 0 ? '+' : ''}${preview.dps.toFixed(2)}% · EHP ${preview.ehp >= 0 ? '+' : ''}${preview.ehp.toFixed(2)}%` : error ? text('计算失败，请重试', 'Calculation failed; try again') : text('正在计算影响…', 'Calculating impact…')}
         </div>

@@ -1,5 +1,5 @@
 import { isVariantActiveForItem, stripItemModTags, stripPoe2ClientKeyMarkup } from '@webpob/core';
-import type { Item, Locale, LocalizedText, PassiveTreeData } from '@webpob/core';
+import type { Item, ItemModLine, Locale, LocalizedText, PassiveTreeData } from '@webpob/core';
 import {
   createPoe2SplitPersonalityItem, detectPoe2SplitPersonalityClassId,
   POE2_SPLIT_PERSONALITY_VARIANTS, type Poe2SplitPersonalityClassId,
@@ -316,7 +316,16 @@ export const POE2_TIME_LOST_MOD_CATALOG = [
   timeLostMod("AbyssModRadiusJewelPrefixCharmChargesPerSecond", "S", ["Ruby", "Emerald", "Sapphire", "Diamond"], "notable", 0.1, 0.1, "Charms gain {val} charges per Second", "咒符每秒获得 {val} 次充能", "護符每秒獲得{val}充能", true),
 ];
 type TimeLostMod = typeof POE2_TIME_LOST_MOD_CATALOG[number];
-export type TimeLostRoll = { mod: TimeLostMod; value: string };
+export type PreservedTimeLostRollSource = {
+  explicitLine: string;
+  modLine?: ItemModLine;
+  inCatalogRange: boolean;
+};
+export type TimeLostRoll = {
+  mod: TimeLostMod;
+  value: string;
+  preservedSource?: PreservedTimeLostRollSource;
+};
 
 export const POE2_TIME_LOST_MODS = POE2_TIME_LOST_MOD_CATALOG.map(mod =>
   mod.template.replace('{val}', String(mod.defaultVal)));
@@ -373,10 +382,15 @@ export function buildTimeLostExplicitLines(radius: TimeLostRadius, rolls: TimeLo
       uiText(locale, '范围内的小型天赋效果降低 25%', '25% reduced Effect of Small Passive Skills in Radius', '減少25%範圍內小型天賦的效果'));
   }
   for (const roll of rolls) {
+    if (locale === 'en' && roll.preservedSource) {
+      lines.push(roll.preservedSource.explicitLine);
+      continue;
+    }
     const { mod } = roll;
     const tag = mod.source === 'desecrated' ? uiText(locale, '【渎灵】', '{desecrated}', '【瀆靈】') : '';
     const template = uiText(locale, mod.templateZh, mod.template, mod.templateZhTw);
-    lines.push(tag + template.replace('{val}', String(clampTimeLostRoll(roll))));
+    const displayValue = roll.preservedSource ? roll.value : String(clampTimeLostRoll(roll));
+    lines.push(tag + template.replace('{val}', displayValue));
   }
   return lines;
 }
@@ -401,11 +415,39 @@ export function buildTimeLostItem(base: TimeLostBase, radius: TimeLostRadius, ro
   const [baseNameZh, baseNameZhTw] = workshopBaseZh[baseName]!;
   const [, nameZh, nameZhTw] = POE2_WORKSHOP_JEWEL_NAMES.find(entry => entry[0] === 'Time-Lost')!;
   const explicits = buildTimeLostExplicitLines(radius, rolls);
-  return {
+  const modLines: ItemModLine[] = [];
+  if (radius === 'Medium') {
+    modLines.push({ bucket: 'explicit', line: 'Upgrades Radius to Medium' });
+  } else if (radius === 'Large') {
+    modLines.push(
+      { bucket: 'explicit', line: 'Upgrades Radius to Large' },
+      { bucket: 'explicit', line: '25% reduced Effect of Small Passive Skills in Radius' },
+    );
+  }
+  for (const roll of rolls) {
+    if (roll.preservedSource?.modLine) {
+      modLines.push(structuredClone(roll.preservedSource.modLine));
+    } else {
+      const rawLine = roll.preservedSource?.explicitLine
+        ?? ((roll.mod.source === 'desecrated' ? '{desecrated}' : '') + roll.mod.template.replace('{val}', String(clampTimeLostRoll(roll))));
+      modLines.push({
+        bucket: 'explicit',
+        line: stripItemModTags(rawLine),
+        ...(rawLine.includes('{desecrated}') ? { desecrated: true } : {}),
+        ...(rawLine.includes('{unscalable}') ? { unscalable: true } : {}),
+      });
+    }
+  }
+  const item: Item = {
     id: 'poe2-workshop-preview', name: 'Time-Lost', nameZh, nameZhTw, baseName, baseNameZh, baseNameZhTw,
-    rarity: 'RARE', slotType: 'Any', quality: 0, corrupted: false, implicits: [], explicits,
-    rawText: ['Rarity: Rare', 'Time-Lost', baseName, '--------', `Radius: ${radius}`, '--------', ...explicits].join('\n'),
+    rarity: 'RARE', slotType: 'Any', quality: 0, corrupted: false, implicits: [], explicits, modLines,
+    rawText: '',
   };
+  item.rawText = formatItemToPobText({
+    ...item,
+    rawText: `Radius: ${radius}`,
+  }, 'poe2');
+  return item;
 }
 
 export const POE2_HEART_PREFIXES = [
@@ -515,7 +557,9 @@ export function defaultWorkshopParameters(tree: PassiveTreeData) {
   };
 }
 export type WorkshopParameters = ReturnType<typeof defaultWorkshopParameters>;
-type HydratedJewel = Pick<WorkshopParameters, 'kind'> & Partial<WorkshopParameters>;
+type HydratedJewel = Pick<WorkshopParameters, 'kind'> & Partial<WorkshopParameters> & {
+  hasUnmatchedExplicits?: boolean;
+};
 
 export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: WorkshopParameters): Item {
   const { kind, splitClass, conqueror, seed, ring, resists, radius, rolls, keystone, gemId, level, bonus1, bonus2,
@@ -583,7 +627,9 @@ export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: Worksho
 }
 
 export function mergePoe2WorkshopItemWithSource(
-  builtItem: Item, sourceItem: Item | undefined | null, opts: { edited: boolean; tree: PassiveTreeData },
+  builtItem: Item,
+  sourceItem: Item | undefined | null,
+  opts: { edited: boolean; tree: PassiveTreeData; rolls?: readonly TimeLostRoll[] },
 ): Item {
   const source = parsePoe2WorkshopJewelItem(sourceItem, opts.tree);
   if (!sourceItem || !source) return builtItem;
@@ -596,6 +642,23 @@ export function mergePoe2WorkshopItemWithSource(
   const merged = structuredClone(sourceItem);
   if (!opts.edited) return merged;
 
+  if (source.kind === 'Time-Lost') {
+    const activeRolls = opts.rolls ?? built.rolls ?? [];
+    const lostOutOfRange = (source.rolls ?? []).some(
+      sr =>
+        sr.preservedSource &&
+        !sr.preservedSource.inCatalogRange &&
+        !activeRolls.some(
+          cr => cr.mod.id === sr.mod.id && cr.preservedSource?.explicitLine === sr.preservedSource?.explicitLine,
+        ),
+    );
+    if (source.hasUnmatchedExplicits || lostOutOfRange) {
+      // Cannot faithfully represent the edited jewel over uncatalogued/out-of-range source lines:
+      // return builtItem so caller mints a fresh ID and keeps sourceItem intact in Build Stash.
+      return builtItem;
+    }
+  }
+
   if (built.kind === 'Time-Lost' && built.radius && built.rolls && merged.rarity === 'MAGIC' && builtItem.rarity === 'RARE') {
     // A radius upgrade consumes one prefix, even when Large adds two lines.
     const counts = timeLostCounts(built.radius, built.rolls);
@@ -604,6 +667,7 @@ export function mergePoe2WorkshopItemWithSource(
   if (built.kind === 'The Adorned' && source.adornedMode !== built.adornedMode) {
     merged.variant = builtItem.variant;
     merged.selectedVariant = builtItem.selectedVariant;
+    merged.corrupted = builtItem.corrupted;
   }
   merged.explicits = [...builtItem.explicits];
   const limitHeader = /^(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+/i;
@@ -613,18 +677,26 @@ export function mergePoe2WorkshopItemWithSource(
     ...(builtItem.modLines?.filter(mod => mod.bucket === 'explicit') ?? mods.map(line => ({
       bucket: 'explicit' as const, line: stripItemModTags(line),
       ...(line.includes('{desecrated}') ? { desecrated: true } : {}),
+      ...(line.includes('{unscalable}') ? { unscalable: true } : {}),
     }))),
   ];
 
   // The codec reads Radius from raw text. Workshop templates can carry the limit
   // in either raw text or explicits, but PoB needs a single header before Implicits.
-  const headers = [...builtItem.explicits, ...(builtItem.rawText ?? '').split(/\r?\n/),
-    ...(sourceItem.rawText ?? '').split(/\r?\n/), ...sourceItem.explicits];
+  const builtHeaders = [...builtItem.explicits, ...(builtItem.rawText ?? '').split(/\r?\n/)];
+  const sourceHeaders = [...(sourceItem.rawText ?? '').split(/\r?\n/), ...sourceItem.explicits];
+  const headers = [...builtHeaders, ...sourceHeaders];
   const limit = headers.find(line => limitHeader.test(line));
-  const radius = headers.find(line => /^Radius\s*:/i.test(line));
-  const rawText = [radius, sourceItem.rawText].filter(Boolean).join('\n');
+  const radius = builtHeaders.find(line => /^Radius\s*:/i.test(line)) ?? sourceHeaders.find(line => /^Radius\s*:/i.test(line));
+  const cleanedSourceRaw = (sourceItem.rawText ?? '')
+    .split(/\r?\n/)
+    .filter(line => !/^Radius\s*:/i.test(line.trim()))
+    .join('\n');
+  const rawText = [radius, cleanedSourceRaw].filter(Boolean).join('\n');
   const raw = formatItemToPobText({ ...merged, explicits: mods, rawText }, 'poe2');
-  merged.rawText = limit ? raw.replace(/^Implicits:/m, `${limit}\nImplicits:`) : raw;
+  merged.rawText = limit && !/^(?:Limited to|仅限|僅限)\s*:/im.test(raw)
+    ? raw.replace(/^Implicits:/m, `${limit}\nImplicits:`)
+    : raw;
   return merged;
 }
 
@@ -679,27 +751,127 @@ function identifyBase(headers: string[]) {
   return null;
 }
 
+const TIME_LOST_RADIUS_META_LINE_RE =
+  /Upgrades Radius to (?:Medium|Large)|25%\s+reduced Effect of Small Passive Skills in Radius|将范围升级为(?:中型|大型)|升级范围至(?:中|大)|范围内的小型天赋效果降低\s*25%|减少\s*25%\s*范围内小型天赋的效果/i;
+
+function isTimeLostRadiusMetaLine(cleanExp: string): boolean {
+  if (TIME_LOST_RADIUS_META_LINE_RE.test(cleanExp)) return true;
+  if (/[\u3400-\u9fff]/.test(cleanExp)) {
+    const simp = toSimplifiedZh(cleanExp);
+    if (TIME_LOST_RADIUS_META_LINE_RE.test(simp)) return true;
+    if (TIME_LOST_RADIUS_META_LINE_RE.test(normalizeStatLineToEn(cleanExp, 'poe2'))) return true;
+  }
+  return false;
+}
+
+function hasSpecialTimeLostSourceMetadata(explicitLine: string, modLine: ItemModLine | undefined, inCatalogRange: boolean): boolean {
+  if (!inCatalogRange) return true;
+  if (/\{(?!(?:desecrated)\b)[^}]+\}/i.test(explicitLine)) return true;
+  if (!modLine) return false;
+  return Boolean(
+    modLine.unscalable ||
+    modLine.corruptedRange !== undefined ||
+    modLine.fractured ||
+    modLine.crafted ||
+    modLine.mutated ||
+    modLine.veiled ||
+    (modLine.modTags && modLine.modTags.length > 0) ||
+    ('corruptionSource' in modLine && Boolean((modLine as ItemModLine & { corruptionSource?: unknown }).corruptionSource)),
+  );
+}
+
 // Match both sides of the placeholder so that fixed numbers elsewhere in the
 // description (e.g. "in the past 8 seconds") never become the editable roll.
-function parseTimeLostRoll(line: string, base: TimeLostBase): TimeLostRoll | null {
-  const text = key(line);
-  for (const mod of POE2_TIME_LOST_MOD_CATALOG) {
-    if (!mod.bases.includes(base)) continue;
-    for (const template of [mod.template, mod.templateZh, mod.templateZhTw]) {
-      const [before, after] = key(template).split('{val}');
-      if (!text.startsWith(before!) || !text.endsWith(after!)) continue;
-      const value = text.slice(before!.length, text.length - after!.length);
-      if (!/^\d+(?:\.\d+)?$/.test(value)) continue;
-      const roll = { mod, value: String(Number(value)) };
-      if (clampTimeLostRoll(roll) === Number(value)) return roll;
+function parseTimeLostRoll(
+  line: string,
+  base: TimeLostBase,
+  opts?: { allowOutOfRange?: boolean; explicitLine?: string; modLine?: ItemModLine },
+): TimeLostRoll | null {
+  const cleaned = stripPoe2ClientKeyMarkup(stripItemModTags(line))
+    .replace(/^【(?:渎灵|瀆靈|亵渎|褻瀆)】/, '')
+    .trim();
+  const candidates = [cleaned];
+  if (/[\u3400-\u9fff]/.test(cleaned)) {
+    for (const norm of normalizeStatLineToEn(cleaned, 'poe2').split('\n')) {
+      if (norm.trim()) candidates.push(norm.trim());
+    }
+  }
+  for (const candidate of candidates) {
+    const text = key(candidate);
+    for (const mod of POE2_TIME_LOST_MOD_CATALOG) {
+      if (!mod.bases.includes(base)) continue;
+      for (const template of [mod.template, mod.templateZh, mod.templateZhTw]) {
+        const [before, after] = key(template).split('{val}');
+        if (!text.startsWith(before!) || !text.endsWith(after!)) continue;
+        const value = text.slice(before!.length, text.length - after!.length);
+        if (!/^\d+(?:\.\d+)?$/.test(value)) continue;
+        const numeric = Number(value);
+        if (!(numeric > 0)) continue;
+        const inCatalogRange = clampTimeLostRoll({ mod, value: String(numeric) }) === numeric;
+        if (!inCatalogRange && !opts?.allowOutOfRange) continue;
+        const keepSource =
+          Boolean(opts?.explicitLine) &&
+          hasSpecialTimeLostSourceMetadata(opts!.explicitLine!, opts?.modLine, inCatalogRange);
+        const canonicalExplicit = keepSource && /[\u3400-\u9fff]/.test(stripItemModTags(opts!.explicitLine!))
+          ? (opts!.explicitLine!.match(/\{[^}]+\}/g)?.join('') ?? (mod.source === 'desecrated' ? '{desecrated}' : '')) +
+            mod.template.replace('{val}', String(numeric))
+          : opts?.explicitLine;
+        return {
+          mod,
+          value: String(numeric),
+          ...(keepSource && canonicalExplicit
+            ? {
+                preservedSource: {
+                  explicitLine: canonicalExplicit,
+                  modLine: opts?.modLine ? structuredClone(opts.modLine) : undefined,
+                  inCatalogRange,
+                },
+              }
+            : {}),
+        };
+      }
     }
   }
   return null;
 }
 
-function parseTimeLost(lines: string[], base: TimeLostBase): HydratedJewel | null {
-  const radius: TimeLostRadius = lines.some(line => /Upgrades Radius to Large|Radius:\s*Large|(?:范围|範圍)(?:升级为|至|[：:]\s*)大/i.test(line))
-    ? 'Large' : lines.some(line => /Upgrades Radius to Medium|Radius:\s*Medium|(?:范围|範圍)(?:升级为|至|[：:]\s*)中/i.test(line)) ? 'Medium' : 'Small';
+function parseTimeLost(item: Item, lines: string[], base: TimeLostBase): HydratedJewel | null {
+  const structuredExplicits = (item.explicits ?? [])
+    .flatMap(l => l.split(/\r?\n/))
+    .map(l => l.trim())
+    .filter(l => l.length > 0 && !/^(?:Limited to|仅限|僅限)\s*:/i.test(l));
+  const radiusProbe = [...structuredExplicits, ...lines];
+  const radius: TimeLostRadius = radiusProbe.some(line => /Upgrades Radius to Large|Radius:\s*Large|(?:范围|範圍)(?:升级为|至|[：:]\s*)大/i.test(line))
+    ? 'Large'
+    : radiusProbe.some(line => /Upgrades Radius to Medium|Radius:\s*Medium|(?:范围|範圍)(?:升级为|至|[：:]\s*)中/i.test(line))
+      ? 'Medium'
+      : 'Small';
+
+  if (structuredExplicits.length > 0) {
+    const modLinePool = [...(item.modLines ?? []).filter(m => m.bucket === 'explicit')];
+    const rolls: TimeLostRoll[] = [];
+    let hasUnmatchedExplicits = false;
+    for (const expLine of structuredExplicits) {
+      const cleanExp = stripItemModTags(expLine).trim();
+      const mlIdx = modLinePool.findIndex(m => stripItemModTags(m.line).trim() === cleanExp);
+      const matchedModLine = mlIdx >= 0 ? modLinePool.splice(mlIdx, 1)[0] : undefined;
+      if (isTimeLostRadiusMetaLine(cleanExp)) continue;
+      const roll = parseTimeLostRoll(expLine, base, {
+        allowOutOfRange: true,
+        explicitLine: expLine,
+        modLine: matchedModLine,
+      });
+      if (!roll || rolls.some(existing => existing.mod.id === roll.mod.id) || !canAddTimeLostMod(radius, rolls, roll.mod)) {
+        hasUnmatchedExplicits = true;
+        continue;
+      }
+      rolls.push(roll);
+    }
+    if (rolls.length > 0) {
+      return { kind: 'Time-Lost', base, radius, rolls, ...(hasUnmatchedExplicits ? { hasUnmatchedExplicits: true } : {}) };
+    }
+  }
+
   const rolls: TimeLostRoll[] = [];
   for (const line of lines) {
     const roll = parseTimeLostRoll(line, base);
@@ -777,7 +949,7 @@ export function parsePoe2WorkshopJewelItem(item: Item | undefined | null, tree: 
     case 'Heroic Tragedy':
       return parseTimeless(kind, lines);
     case 'Time-Lost':
-      return jewelBase ? parseTimeLost(lines, jewelBase.base) : null;
+      return jewelBase ? parseTimeLost(item, lines, jewelBase.base) : null;
     case 'The Adorned':
       for (const line of lines) {
         if (!/Jewel Socket Passive Skills|珠[宝寶]插槽天[赋賦]/i.test(line)) continue;

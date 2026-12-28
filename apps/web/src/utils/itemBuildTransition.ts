@@ -6,6 +6,7 @@ import {
   findShortestPathToNode,
   getAscendancyStartNodeId,
   isBloodlineAscendancyId,
+  lookupUniqueNameEnFromZh,
   normalizeAscendancyTreeKey,
   removePassiveNodeWithWeaponSets,
   resolveCanonicalPassiveNodeId,
@@ -63,29 +64,86 @@ export function addItemToBuild(cur: Build, item: Item, autoEquipSlot?: Equipment
 }
 
 const POE2_LIMITED_JEWEL_NAMES = [
-  ['The Adorned', '浮华', '浮華'], ['Controlled Metamorphosis', '可控变形', '可控變形'],
-  ['Split Personality', '人格分裂'], ['Voices', '天神之音'], ['Against the Darkness', '抗衡黑暗'],
-  ['From Nothing', '无根之源', '無根之源'], ['Prism of Belief', '信念的棱镜', '信念的稜鏡'],
-  ['Megalomaniac', '妄想症'], ['Flesh Crucible', '血肉玄炉', '血肉熔炉', '血肉熔爐'],
-  ['Heart of the Well', '泉井之心', '深井之心'], ['Grand Spectrum', '聚光之石'],
+  ['The Adorned', '浮华', '浮華', '庄严', '莊嚴'], ['Controlled Metamorphosis', '可控变形', '可控變形', '受控的蜕变', '受控的蛻變'],
+  ['Split Personality', '人格分裂'], ['Voices', '天神之音', '嗓音'], ['Against the Darkness', '抗衡黑暗', '力抗黑暗'],
+  ['From Nothing', '无根之源', '無根之源', '从无到有', '從無到有', '无中生有', '無中生有'],
+  ['Prism of Belief', '信念的棱镜', '信念的稜鏡', '信仰棱镜', '信仰稜鏡'],
+  ['Megalomaniac', '妄想症'], ['Flesh Crucible', '血肉玄炉', '血肉熔炉', '血肉熔爐', '血肉坩埚', '血肉坩堝'],
+  ['Heart of the Well', '泉井之心', '深井之心', '水井之心'], ['Grand Spectrum', '聚光之石', '巨光谱', '巨光譜'],
+  ["Pale Sovereign's Demand", '苍白君王的苛求', '蒼白君王的苛求'],
 ];
 export function poe2LimitedJewelKey(item: Item): string | undefined {
   if (item.rarity !== 'UNIQUE') return undefined;
-  return POE2_LIMITED_JEWEL_NAMES.find(names => names.some(name =>
-    name.toLowerCase() === item.name.trim().toLowerCase() || name === item.nameZh))?.[0];
+  const enResolved = lookupUniqueNameEnFromZh(item.name.trim(), 'poe2');
+  const candidates = [item.name, item.nameZh, item.nameZhTw, enResolved]
+    .filter((v): v is string => Boolean(v?.trim()))
+    .map(v => v.trim().toLowerCase());
+  return POE2_LIMITED_JEWEL_NAMES.find(names =>
+    names.some(name => candidates.includes(name.toLowerCase())),
+  )?.[0];
 }
 
-const POE1_LIMITED_JEWEL_RULES: ReadonlyArray<{ names: readonly string[]; key: string; limit: number }> = [
-  { names: ["Watcher's Eye", 'Watchers Eye', '守望之眼', '看守之眼'], key: "Watcher's Eye", limit: 1 },
-  { names: ['Forbidden Flame', '禁断之火', '禁斷之火', '禁断烈焰', '禁斷烈焰'], key: 'Forbidden Flame', limit: 1 },
-  { names: ['Forbidden Flesh', '禁断之肉', '禁斷之肉', '禁断血肉', '禁斷血肉'], key: 'Forbidden Flesh', limit: 1 },
-  { names: ['The Anima Stone', '聚魂石', '靈魂之石'], key: 'The Anima Stone', limit: 1 },
-  { names: ['Split Personality', '人格分裂'], key: 'Split Personality', limit: 2 },
-  { names: ['Grand Spectrum', '巨光谱', '巨光譜', '聚光之石'], key: 'Grand Spectrum', limit: 3 },
-  { names: ['The Adorned', '庄严', '莊嚴', '浮华', '浮華'], key: 'The Adorned', limit: 1 },
-  { names: ['Apex Mode', '巅峰状态', '巔峰狀態'], key: 'Apex Mode', limit: 1 },
-  { names: ['Nadir Mode', '低谷状态', '低谷狀態'], key: 'Nadir Mode', limit: 1 },
-];
+/**
+ * Complete official PoE 1 Limited Unique Jewel table (extracted from upstream PoB `Uniques/jewel.lua`
+ * & `Special/Generated.lua` plus generated endgame unique jewels) so even headerless imports enforce limits.
+ */
+const POE1_LIMITED_UNIQUE_JEWEL_LIMITS: Record<string, number> = {
+  'ancestral vision': 1, 'ancient waystones': 1, 'apex mode': 1, "assassin's haste": 1,
+  "atziri's reign": 1, 'bloodnotch': 1, 'bound by destiny': 1, 'chill of corruption': 1,
+  'clear mind': 1, 'collateral damage': 2, 'combat focus': 2, "conqueror's efficiency": 1,
+  "conqueror's longevity": 1, "conqueror's potency": 1, 'dead reckoning': 1,
+  'dissolution of the flesh': 1, 'divine inferno': 1, "emperor's cunning": 1,
+  "emperor's mastery": 1, "emperor's might": 1, "emperor's wit": 1, 'endless misery': 1,
+  'fevered mind': 1, 'fight for survival': 2, 'first snow': 2, 'forbidden flame': 1,
+  'forbidden flesh': 1, 'fortified legion': 1, 'fortress covenant': 1, 'fragile bloom': 1,
+  'from dust': 1, 'frozen trail': 2, 'grand spectrum': 3, 'growing agony': 1,
+  'hazardous research': 1, 'healthy mind': 1, 'hidden potential': 1, 'hotheaded': 1,
+  'hungry abyss': 1, 'immutable force': 1, 'impossible escape': 1, 'inevitability': 1,
+  'lord of steel': 1, 'mantra of flames': 1, 'martial artistry': 1, 'melding of the flesh': 1,
+  'might and influence': 1, 'mutated growth': 1, 'nadir mode': 1, 'omen on the winds': 2,
+  'overwhelming odds': 1, "poacher's aim": 1, 'pure talent': 1, 'putrid seed': 1,
+  'quickening covenant': 1, 'rain of splinters': 1, 'rapid expansion': 2, 'rational doctrine': 1,
+  "replica conqueror's efficiency": 1, 'replica fragile bloom': 1, 'replica hotheaded': 1,
+  'replica pure talent': 1, 'ring of blades': 1, 'rolling flames': 1, 'sacrificial harvest': 1,
+  'seething fury': 1, 'self-flagellation': 1, "soul's wick": 1, 'spire of stone': 1,
+  'spirit guards': 1, 'spirited response': 1, 'split personality': 2, 'spreading rot': 1,
+  'stormshroud': 1, 'sublime vision': 1, 'sudden ignition': 1, 'survival instincts': 1,
+  'survival secrets': 1, 'survival skills': 1, 'that which was taken': 1, 'the adorned': 1,
+  'the anima stone': 1, 'the balance of terror': 1, 'the blue nightmare': 1,
+  'the firesong': 1, 'the green nightmare': 1, 'the light of meaning': 1,
+  'the long winter': 2, 'the perandus pact': 1, 'the red nightmare': 1, 'the vigil': 1,
+  'unending hunger': 2, 'unnatural instinct': 1, 'violent dead': 2, 'volley fire': 1,
+  "warlord's reach": 1, "warrior's tale": 1, "watcher's eye": 1, 'watchers eye': 1,
+  'weight of the empire': 2, 'wildfire': 1, 'winter burial': 2, "winter's bounty": 1,
+};
+
+const POE1_LIMITED_JEWEL_ZH_ALIASES: Record<string, string> = {
+  '守望之眼': "watcher's eye", '看守之眼': "watcher's eye",
+  '禁断之火': 'forbidden flame', '禁斷之火': 'forbidden flame', '禁断烈焰': 'forbidden flame', '禁斷烈焰': 'forbidden flame',
+  '禁断之肉': 'forbidden flesh', '禁斷之肉': 'forbidden flesh', '禁断血肉': 'forbidden flesh', '禁斷血肉': 'forbidden flesh',
+  '碎雨': 'rain of splinters', '聚魂石': 'the anima stone', '靈魂之石': 'the anima stone',
+  '人格分裂': 'split personality', '巨光谱': 'grand spectrum', '巨光譜': 'grand spectrum', '聚光之石': 'grand spectrum',
+  '庄严': 'the adorned', '莊嚴': 'the adorned', '浮华': 'the adorned', '浮華': 'the adorned',
+  '巅峰状态': 'apex mode', '巔峰狀態': 'apex mode', '低谷状态': 'nadir mode', '低谷狀態': 'nadir mode',
+};
+
+function resolveCanonicalPoe1LimitedJewelKey(item: Item): string | null {
+  for (const raw of [item.name, item.nameZh, item.nameZhTw]) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    if (POE1_LIMITED_UNIQUE_JEWEL_LIMITS[lower] !== undefined) {
+      return lower === 'watchers eye' ? "watcher's eye" : lower;
+    }
+    const alias = POE1_LIMITED_JEWEL_ZH_ALIASES[trimmed];
+    if (alias) return alias;
+    const enFromDict = lookupUniqueNameEnFromZh(trimmed, 'poe1')?.trim().toLowerCase();
+    if (enFromDict && POE1_LIMITED_UNIQUE_JEWEL_LIMITS[enFromDict] !== undefined) {
+      return enFromDict;
+    }
+  }
+  return null;
+}
 
 export function isPoe1InvalidHistoricJewelSocket(nodeId: number): boolean {
   return POE1_NESTED_EXPANSION_SOCKET_IDS.has(nodeId) || nodeId >= 65536;
@@ -98,13 +156,11 @@ export function uniqueJewelIdentityKey(item: Item | undefined | null, game: Game
     const key = poe2LimitedJewelKey(item);
     if (key) return `poe2:${key}`;
   } else {
-    const candidates = [item.name, item.nameZh, item.nameZhTw].filter(Boolean).map(s => s!.trim().toLowerCase());
-    const matched = POE1_LIMITED_JEWEL_RULES.find(rule =>
-      rule.names.some(n => candidates.includes(n.toLowerCase())),
-    );
-    if (matched) return `poe1:${matched.key}`;
+    const canonical = resolveCanonicalPoe1LimitedJewelKey(item);
+    if (canonical) return `poe1:${canonical}`;
   }
-  const primary = (item.name || item.nameZh || item.nameZhTw || '').trim().toLowerCase();
+  const enFromZh = lookupUniqueNameEnFromZh((item.name || item.nameZh || item.nameZhTw || '').trim(), game);
+  const primary = (enFromZh || item.name || item.nameZh || item.nameZhTw || '').trim().toLowerCase();
   return primary ? `unique:${game}:${primary}` : null;
 }
 
@@ -118,11 +174,8 @@ export function resolveLimitedUniqueJewelRule(
     const key = poe2LimitedJewelKey(item);
     if (key) return { key: `poe2:${key}`, limit: key === 'Grand Spectrum' ? 3 : 1 };
   } else {
-    const candidates = [item.name, item.nameZh, item.nameZhTw].filter(Boolean).map(s => s!.trim().toLowerCase());
-    const matched = POE1_LIMITED_JEWEL_RULES.find(rule =>
-      rule.names.some(n => candidates.includes(n.toLowerCase())),
-    );
-    if (matched) return { key: `poe1:${matched.key}`, limit: matched.limit };
+    const canonical = resolveCanonicalPoe1LimitedJewelKey(item);
+    if (canonical) return { key: `poe1:${canonical}`, limit: POE1_LIMITED_UNIQUE_JEWEL_LIMITS[canonical]! };
   }
   const text = [item.rawText ?? '', ...item.implicits, ...item.explicits].join('\n');
   const limitMatch = text.match(/^(?:Limited to|仅限|僅限)\s*[:：]?\s*(\d+)\b/im);
