@@ -6,6 +6,7 @@ import {
   ENEMY_HIT_RAW_INPUT_KEYS,
   formatCompactHitBound,
   isSolverCeilingReached,
+  reconcileBossPresetRawInputs,
   resolveActiveDesktopPoe1BossSkill,
   resolveDesktopBossSkillDisplayDamage,
   resolveEffectivePoe1DesktopEnemyLevel,
@@ -460,7 +461,7 @@ export function editCustomHitInputs(
 }
 
 export function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelProps) {
-  const raw = build.config.rawInputs ?? {};
+  const raw = reconcileBossPresetRawInputs(build.game, build.config.rawInputs) ?? {};
   const hasNumbers = ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
     key !== 'bossSkillPreset' && key !== 'enemyDamageType' && raw[key] != null && raw[key] !== '');
   const imported = build.game === 'poe1' && typeof raw.presetBossSkills === 'string' && raw.presetBossSkills !== 'None'

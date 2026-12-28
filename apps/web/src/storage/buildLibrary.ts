@@ -1,4 +1,4 @@
-import type { Build, GameId } from '@webpob/core';
+import { reconcileBuildBossPresetConfig, type Build, type GameId } from '@webpob/core';
 
 export interface SavedBuildRecord {
   id: string;
@@ -245,7 +245,7 @@ export function validateAndNormalizeSavedBuildRecord(
     life,
     energyShield,
     updatedAt,
-    build: build as Build,
+    build: reconcileBuildBossPresetConfig(build as Build),
   };
 }
 

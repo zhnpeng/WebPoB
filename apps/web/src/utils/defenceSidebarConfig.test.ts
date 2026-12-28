@@ -484,6 +484,228 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
         });
       }
     });
+
+    it('reconciles all 7 legacy v0.9.88 saved presets before display, first export, and first edit across both tabs against XML-import controls', () => {
+      const legacySavedCases = [
+        {
+          id: 'atziri_flameblast',
+          tier: 'Guardian' as const,
+          level: 80,
+          raw: { bossSkillPreset: 'atziri_flameblast', enemyDamageType: 'Spell', enemyFireDamage: 13572, enemyFirePen: 10 },
+          expectedPenValues: { fire: '8', cold: '', lightning: '' },
+        },
+        {
+          id: 'uber_atziri_flameblast',
+          tier: 'Guardian' as const,
+          level: 83,
+          raw: {
+            bossSkillPreset: 'uber_atziri_flameblast',
+            enemyIsBoss: 'Uber',
+            __enemyIsUber: true,
+            enemyDamageType: 'Spell',
+            enemyFireDamage: 24430,
+            enemyFirePen: 20,
+          },
+          expectedPenValues: { fire: '10', cold: '', lightning: '' },
+        },
+        {
+          id: 'uber_exarch_ball',
+          tier: 'Pinnacle' as const,
+          level: 85,
+          raw: {
+            bossSkillPreset: 'uber_exarch_ball',
+            enemyIsBoss: 'Uber',
+            __enemyIsUber: true,
+            enemyDamageType: 'Spell',
+            enemyFireDamage: 17280,
+            enemyFirePen: 10,
+          },
+          expectedPenValues: { fire: '', cold: '', lightning: '' },
+        },
+        {
+          id: 'eater_beam',
+          tier: 'Pinnacle' as const,
+          level: 84,
+          raw: { bossSkillPreset: 'eater_beam', enemyDamageType: 'Spell', enemyLightningDamage: 14200, enemyLightningPen: 20 },
+          expectedPenValues: { fire: '', cold: '', lightning: '' },
+        },
+        {
+          id: 'uber_eater_beam',
+          tier: 'Pinnacle' as const,
+          level: 85,
+          raw: {
+            bossSkillPreset: 'uber_eater_beam',
+            enemyIsBoss: 'Uber',
+            __enemyIsUber: true,
+            enemyDamageType: 'Spell',
+            enemyLightningDamage: 22720,
+            enemyLightningPen: 30,
+          },
+          expectedPenValues: { fire: '', cold: '', lightning: '' },
+        },
+        {
+          id: 'maven_fireball',
+          tier: 'Pinnacle' as const,
+          level: 84,
+          raw: { bossSkillPreset: 'maven_fireball', enemyDamageType: 'SpellProjectile', enemyFireDamage: 11400, enemyFirePen: 15 },
+          expectedPenValues: { fire: '', cold: '', lightning: '' },
+        },
+        {
+          id: 'uber_maven_memory_game',
+          tier: 'Pinnacle' as const,
+          level: 85,
+          raw: {
+            bossSkillPreset: 'uber_maven_memory_game',
+            enemyIsBoss: 'Uber',
+            __enemyIsUber: true,
+            enemyDamageType: 'Spell',
+            enemyFireDamage: 34000,
+            enemyColdDamage: 34000,
+            enemyLightningDamage: 34000,
+            enemyFirePen: 15,
+            enemyColdPen: 15,
+            enemyLightningPen: 15,
+          },
+          expectedPenValues: { fire: '', cold: '', lightning: '' },
+        },
+      ] as const;
+
+      const makeSavedDraft = (c: (typeof legacySavedCases)[number]): Build => {
+        const b = createEmptyBuild('poe1');
+        b.level = 100;
+        b.config = {
+          ...b.config,
+          enemyIsBoss: c.tier,
+          enemyLevel: c.level,
+          rawInputs: {
+            enemyPhysicalDamage: 0,
+            enemyFireDamage: 0,
+            enemyColdDamage: 0,
+            enemyLightningDamage: 0,
+            enemyChaosDamage: 0,
+            _prePresetEnemyLevel: 85,
+            _prePresetEnemyIsBoss: 'Pinnacle',
+            _prePresetRawEnemyIsBoss: 'Uber',
+            enemyCritChance: 0,
+            ...c.raw,
+          },
+        };
+        return b;
+      };
+
+      const readInputVal = (html: string, testId: string): string => {
+        const tag = html.match(new RegExp(`<input[^>]*data-testid="${testId}"[^>]*>`))?.[0] ?? '';
+        return tag.match(/\bvalue="([^"]*)"/)?.[1] ?? '';
+      };
+
+      const editCold40kInConfig = (initialBuild: Build): Build => {
+        state.build = structuredClone(initialBuild);
+        function ConfigColdProbe() {
+          const tree = ConfigTab();
+          if (state.build.config.rawInputs?.bossSkillPreset) {
+            expect(changeInput(tree, 'config-enemy-hit-cold', '40000')).toBe(true);
+          }
+          return tree;
+        }
+        renderToStaticMarkup(createElement(ConfigColdProbe));
+        return structuredClone(state.build);
+      };
+
+      const editCold40kInCalcs = (initialBuild: Build): Build => {
+        state.build = structuredClone(initialBuild);
+        function CalcsColdProbe() {
+          const tree = HitSimulator({ ...state, defence: state.calc.defence });
+          if (state.build.config.rawInputs?.bossSkillPreset) {
+            const opened = changeInput(tree, 'calcs-custom-hit-cold', '40000');
+            if (!opened) {
+              const toggleBtn = (n: ReactNode): boolean => Children.toArray(n).some(ch => {
+                if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string; onClick?: () => void }>(ch)) return false;
+                if (ch.props['data-testid'] === 'calcs-custom-hit-toggle') {
+                  ch.props.onClick!();
+                  return true;
+                }
+                return toggleBtn(ch.props.children);
+              });
+              expect(toggleBtn(tree)).toBe(true);
+            }
+          }
+          return tree;
+        }
+        renderToStaticMarkup(createElement(CalcsColdProbe));
+        return structuredClone(state.build);
+      };
+
+      for (const c of legacySavedCases) {
+        const savedDraft = makeSavedDraft(c);
+
+        // 1. Display check on unhydrated persisted Build in both ConfigTab and Calcs HitSimulator
+        state.build = structuredClone(savedDraft);
+        const configHtml = renderToStaticMarkup(createElement(ConfigTab));
+        for (const ele of ['fire', 'cold', 'lightning'] as const) {
+          expect(readInputVal(configHtml, `config-enemy-pen-${ele}`), `${c.id} config ${ele} pen`).toBe(c.expectedPenValues[ele]);
+        }
+
+        const hasTestId = (n: ReactNode, testId: string): boolean =>
+          Children.toArray(n).some(ch => {
+            if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string }>(ch)) return false;
+            if (typeof ch.type === 'function') {
+              return hasTestId((ch.type as (p: unknown) => ReactNode)(ch.props), testId);
+            }
+            return ch.props['data-testid'] === testId || hasTestId(ch.props.children, testId);
+          });
+
+        function ExpandedCalcsDisplayProbe() {
+          const tree = HitSimulator({ ...state, defence: state.calc.defence });
+          if (!hasTestId(tree, 'calcs-custom-pen-fire')) {
+            const toggleBtn = (n: ReactNode): boolean => Children.toArray(n).some(ch => {
+              if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string; onClick?: () => void }>(ch)) return false;
+              if (ch.props['data-testid'] === 'calcs-custom-hit-toggle') {
+                ch.props.onClick!();
+                return true;
+              }
+              return toggleBtn(ch.props.children);
+            });
+            expect(toggleBtn(tree)).toBe(true);
+          }
+          return tree;
+        }
+        const calcsHtml = renderToStaticMarkup(createElement(ExpandedCalcsDisplayProbe));
+        expect(calcsHtml, `${c.id} calcs drawer expanded`).toContain('calcs-custom-pen-fire');
+        for (const ele of ['fire', 'cold', 'lightning'] as const) {
+          expect(readInputVal(calcsHtml, `calcs-custom-pen-${ele}`), `${c.id} calcs ${ele} pen`).toBe(c.expectedPenValues[ele]);
+        }
+
+        // 2. First export vs XML-import control
+        const firstExportXml = buildToPobXml(savedDraft);
+        const xmlImportControl = xmlToBuild(firstExportXml);
+        expect(firstExportXml, `${c.id} first export`).toBe(buildToPobXml(xmlImportControl));
+
+        // 3. First unrelated edit (Cold Damage = 40,000) from unhydrated draft vs XML-import control across both tabs
+        const draftEditedConfig = editCold40kInConfig(savedDraft);
+        const draftEditedCalcs = editCold40kInCalcs(savedDraft);
+        const controlEditedConfig = editCold40kInConfig(xmlImportControl);
+        const controlEditedCalcs = editCold40kInCalcs(xmlImportControl);
+
+        expect(draftEditedConfig.config.rawInputs, `${c.id} rawInputs parity`).toEqual(draftEditedCalcs.config.rawInputs);
+        expect(buildToPobXml(draftEditedConfig), `${c.id} config vs calcs xml`).toBe(buildToPobXml(draftEditedCalcs));
+        expect(buildToPobXml(draftEditedConfig), `${c.id} draft vs control config xml`).toBe(buildToPobXml(controlEditedConfig));
+        expect(buildToPobXml(draftEditedCalcs), `${c.id} draft vs control calcs xml`).toBe(buildToPobXml(controlEditedCalcs));
+
+        const draftCalc = calculateBuild(draftEditedConfig);
+        const controlCalc = calculateBuild(controlEditedConfig);
+        expect(draftCalc.defence.effectiveHitPool, `${c.id} EHP`).toBe(controlCalc.defence.effectiveHitPool);
+        expect(draftCalc.defence.maxFireHitTaken, `${c.id} maxFire`).toBe(controlCalc.defence.maxFireHitTaken);
+        expect(draftCalc.defence.maxColdHitTaken, `${c.id} maxCold`).toBe(controlCalc.defence.maxColdHitTaken);
+        expect(draftCalc.defence.maxLightningHitTaken, `${c.id} maxLight`).toBe(controlCalc.defence.maxLightningHitTaken);
+
+        // Pre-preset reset snapshot remains intact after editing the saved draft
+        expect(buildEnemyHitConfigPatchFromPreset(draftEditedConfig.config.rawInputs, null), `${c.id} reset`).toEqual({
+          enemyLevel: 85,
+          enemyIsBoss: 'Pinnacle',
+          rawInputs: { enemyCritChance: 0, enemyIsBoss: 'Uber', __enemyIsUber: true },
+        });
+      }
+    });
   }
 
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('prefers the calculated weakest hit in %s', locale => {

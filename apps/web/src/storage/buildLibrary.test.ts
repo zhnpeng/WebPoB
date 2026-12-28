@@ -919,4 +919,82 @@ describe('buildLibrary hardening (M3, M5, M6)', () => {
     await expect(importLibraryJsonDetailed('"hello"')).rejects.toThrow('Invalid library backup format');
     await expect(importLibraryJsonDetailed('123')).rejects.toThrow('Invalid library backup format');
   });
+
+  it('reconciles legacy v0.9.88 native boss preset penetrations when restoring from localStorage startup or Build Library snapshots while preserving custom/Desktop overrides', async () => {
+    const legacyMaven = makeRecord('v0988_maven_saved', 'poe1', 'Saved v0.9.88 Maven', 1_700_000_001_000);
+    legacyMaven.build.config = {
+      ...legacyMaven.build.config,
+      enemyLevel: 85,
+      enemyIsBoss: 'Pinnacle',
+      rawInputs: {
+        bossSkillPreset: 'uber_maven_memory_game',
+        enemyIsBoss: 'Uber',
+        __enemyIsUber: true,
+        enemyDamageType: 'Spell',
+        enemyHitRollMode: 'Max',
+        _prePresetEnemyLevel: 84,
+        _prePresetEnemyIsBoss: 'None',
+        _prePresetRawEnemyIsBoss: '',
+        enemyPhysicalDamage: 0,
+        enemyFireDamage: 34000,
+        enemyColdDamage: 34000,
+        enemyLightningDamage: 34000,
+        enemyChaosDamage: 0,
+        enemyFirePen: 15,
+        enemyColdPen: 15,
+        enemyLightningPen: 15,
+      },
+    };
+    const normalizedMaven = validateAndNormalizeSavedBuildRecord(legacyMaven)!;
+    expect(normalizedMaven.build.config.rawInputs).toEqual({
+      bossSkillPreset: 'uber_maven_memory_game',
+      enemyIsBoss: 'Uber',
+      __enemyIsUber: true,
+      enemyDamageType: 'Spell',
+      enemyHitRollMode: 'Max',
+      _prePresetEnemyLevel: 84,
+      _prePresetEnemyIsBoss: 'None',
+      _prePresetRawEnemyIsBoss: '',
+      enemyPhysicalDamage: 0,
+      enemyFireDamage: 34000,
+      enemyColdDamage: 34000,
+      enemyLightningDamage: 34000,
+      enemyChaosDamage: 0,
+    });
+
+    // Positive controls: genuine custom hits and Desktop skill overrides survive library normalization untouched
+    const customRec = makeRecord('custom_pen_saved', 'poe1', 'Custom Pen', 1_700_000_002_000);
+    customRec.build.config = {
+      ...customRec.build.config,
+      rawInputs: { bossSkillPreset: 'custom', enemyFireDamage: 34000, enemyFirePen: 15 },
+    };
+    expect(validateAndNormalizeSavedBuildRecord(customRec)!.build.config.rawInputs).toEqual({
+      bossSkillPreset: 'custom',
+      enemyFireDamage: 34000,
+      enemyFirePen: 15,
+    });
+
+    const desktopRec = makeRecord('desktop_pen_saved', 'poe1', 'Desktop Override', 1_700_000_003_000);
+    desktopRec.build.config = {
+      ...desktopRec.build.config,
+      rawInputs: { presetBossSkills: 'Maven Memory Game', enemyIsBoss: 'Uber', __enemyIsUber: true, enemyFirePen: 15 },
+    };
+    expect(validateAndNormalizeSavedBuildRecord(desktopRec)!.build.config.rawInputs).toEqual({
+      presetBossSkills: 'Maven Memory Game',
+      enemyIsBoss: 'Uber',
+      __enemyIsUber: true,
+      enemyFirePen: 15,
+    });
+
+    // Cold startup from localStorage `webpob_state_v1` reconciles persisted Build before first render/export/edit
+    vi.resetModules();
+    localMem.setItem(
+      'webpob_state_v1',
+      JSON.stringify({ build: legacyMaven.build, locale: 'en', savedAt: 1_700_000_001_000 }),
+    );
+    const { useWebPobStore: coldStore } = await import('../store/useWebPobStore');
+    expect(coldStore.getState().build.config.rawInputs).toEqual(normalizedMaven.build.config.rawInputs);
+    const rewrittenState = JSON.parse(localMem.getItem('webpob_state_v1')!);
+    expect(rewrittenState.build.config.rawInputs).toEqual(normalizedMaven.build.config.rawInputs);
+  });
 });

@@ -22,6 +22,7 @@ import {
   normalizePoe2PlannerSlotNoteMode,
   findBossSkillPreset,
   reconcileBossPresetRawInputs,
+  reconcileBuildBossPresetConfig,
   resolveBossSkillPresetFromUpstreamName,
   resolveNativeConvertedPresetBasePhysical,
   resolveUpstreamPoe1SkillForPresetId,
@@ -1254,7 +1255,7 @@ export function buildToPobXml(build: Build): string {
   lines.push(`  </Items>`);
 
   // <Config>
-  const cfg = build.config;
+  const cfg = reconcileBuildBossPresetConfig(build).config;
   const poe2 = build.game === 'poe2';
   const activeNativePreset = findBossSkillPreset(
     build.game,

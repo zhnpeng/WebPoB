@@ -1,4 +1,5 @@
 import type {
+  Build,
   BuildConfig,
   DefenceDamageType,
   EnemyDamageCategory,
@@ -1417,6 +1418,19 @@ export function resolveBossSkillPresetFromUpstreamName(
  * and overwhelm rawInputs match `preset.penetration` so legacy share codes (e.g. v0.9.87
  * `uber_maven_memory_game` with fabricated 15% tri-ele pen) never retain stale penetration.
  */
+function shallowEqualRawInputs(
+  a: Record<string, string | number | boolean>,
+  b: Record<string, string | number | boolean>,
+): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.hasOwn(b, key) || !Object.is(a[key], b[key])) return false;
+  }
+  return true;
+}
+
 export function reconcileBossPresetRawInputs(
   game: GameId,
   rawInputs: Record<string, string | number | boolean> | undefined,
@@ -1487,7 +1501,25 @@ export function reconcileBossPresetRawInputs(
     if (penVal && penVal > 0) nextRaw[rawKey] = penVal;
     else delete nextRaw[rawKey];
   }
-  return nextRaw;
+  return shallowEqualRawInputs(rawInputs, nextRaw) ? rawInputs : nextRaw;
+}
+
+/**
+ * Reconciles persisted `build.config.rawInputs` for active native boss presets while returning
+ * the exact `build` reference unchanged when no reconciliation is required.
+ */
+export function reconcileBuildBossPresetConfig(build: Build): Build {
+  const currentRaw = build.config?.rawInputs;
+  if (!currentRaw || currentRaw.bossSkillPreset === undefined) return build;
+  const reconciledRaw = reconcileBossPresetRawInputs(build.game, currentRaw);
+  if (reconciledRaw === currentRaw) return build;
+  return {
+    ...build,
+    config: {
+      ...build.config,
+      ...(reconciledRaw !== undefined ? { rawInputs: reconciledRaw } : {}),
+    },
+  };
 }
 
 export function findBossSkillPreset(game: GameId, id?: string): BossSkillPreset | undefined {
@@ -1646,11 +1678,13 @@ export function applyEnemyHitFieldEdit(
     summaryRollMode?: EnemyDamageRollMode;
   },
 ): Record<string, string | number | boolean> {
-  const rawInputs: Record<string, string | number | boolean> = { ...raw };
-  const rawPresetId = typeof rawInputs.bossSkillPreset === 'string' ? rawInputs.bossSkillPreset : undefined;
+  const rawPresetId = typeof raw.bossSkillPreset === 'string' ? raw.bossSkillPreset : undefined;
   const nativePreset = opts?.game
     ? findBossSkillPreset(opts.game, rawPresetId)
     : findBossSkillPreset('poe1', rawPresetId) ?? findBossSkillPreset('poe2', rawPresetId);
+  const reconciledGame = opts?.game ?? nativePreset?.game;
+  const reconciledBase = reconciledGame ? reconcileBossPresetRawInputs(reconciledGame, raw) : raw;
+  const rawInputs: Record<string, string | number | boolean> = { ...(reconciledBase ?? raw) };
   const hasNativeOrCustomTag = Boolean(nativePreset) || rawInputs.bossSkillPreset === 'custom';
   const hasDesktopPreset =
     opts?.game !== 'poe2' &&

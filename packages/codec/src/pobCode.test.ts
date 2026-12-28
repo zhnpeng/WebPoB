@@ -429,6 +429,128 @@ describe('Incoming hit simulation config', () => {
       });
     }
 
+    // R8-P2-1: Direct Build serialization of all 7 saved v0.9.88 presets (without prior xmlToBuild)
+    // reconciles obsolete preset penetrations identically to the XML-import control while preserving
+    // legacy hit values, damage rolls, reset snapshots, and genuine custom/Desktop overrides.
+    const legacySavedV0988Presets = [
+      {
+        id: 'atziri_flameblast',
+        tier: 'Guardian' as const,
+        level: 80,
+        raw: { bossSkillPreset: 'atziri_flameblast', enemyDamageType: 'Spell', enemyFireDamage: 13572, enemyFirePen: 10 },
+      },
+      {
+        id: 'uber_atziri_flameblast',
+        tier: 'Guardian' as const,
+        level: 83,
+        raw: {
+          bossSkillPreset: 'uber_atziri_flameblast',
+          enemyIsBoss: 'Uber',
+          __enemyIsUber: true,
+          enemyDamageType: 'Spell',
+          enemyFireDamage: 24430,
+          enemyFirePen: 20,
+        },
+      },
+      {
+        id: 'uber_exarch_ball',
+        tier: 'Pinnacle' as const,
+        level: 85,
+        raw: {
+          bossSkillPreset: 'uber_exarch_ball',
+          enemyIsBoss: 'Uber',
+          __enemyIsUber: true,
+          enemyDamageType: 'Spell',
+          enemyFireDamage: 17280,
+          enemyFirePen: 10,
+        },
+      },
+      {
+        id: 'eater_beam',
+        tier: 'Pinnacle' as const,
+        level: 84,
+        raw: { bossSkillPreset: 'eater_beam', enemyDamageType: 'Spell', enemyLightningDamage: 14200, enemyLightningPen: 20 },
+      },
+      {
+        id: 'uber_eater_beam',
+        tier: 'Pinnacle' as const,
+        level: 85,
+        raw: {
+          bossSkillPreset: 'uber_eater_beam',
+          enemyIsBoss: 'Uber',
+          __enemyIsUber: true,
+          enemyDamageType: 'Spell',
+          enemyLightningDamage: 22720,
+          enemyLightningPen: 30,
+        },
+      },
+      {
+        id: 'maven_fireball',
+        tier: 'Pinnacle' as const,
+        level: 84,
+        raw: { bossSkillPreset: 'maven_fireball', enemyDamageType: 'SpellProjectile', enemyFireDamage: 11400, enemyFirePen: 15 },
+      },
+      {
+        id: 'uber_maven_memory_game',
+        tier: 'Pinnacle' as const,
+        level: 85,
+        raw: {
+          bossSkillPreset: 'uber_maven_memory_game',
+          enemyIsBoss: 'Uber',
+          __enemyIsUber: true,
+          enemyDamageType: 'Spell',
+          enemyHitRollMode: 'Max',
+          _prePresetEnemyLevel: 85,
+          _prePresetEnemyIsBoss: 'Pinnacle',
+          _prePresetRawEnemyIsBoss: 'Uber',
+          enemyPhysicalDamage: 0,
+          enemyFireDamage: 34000,
+          enemyColdDamage: 34000,
+          enemyLightningDamage: 34000,
+          enemyChaosDamage: 0,
+          enemyFirePen: 15,
+          enemyColdPen: 15,
+          enemyLightningPen: 15,
+        },
+      },
+    ] as const;
+
+    for (const saved of legacySavedV0988Presets) {
+      const savedDraft = createSamplePoe1Build();
+      savedDraft.config.enemyIsBoss = saved.tier;
+      savedDraft.config.enemyLevel = saved.level;
+      savedDraft.config.rawInputs = {
+        enemyPhysicalDamage: 0,
+        enemyFireDamage: 0,
+        enemyColdDamage: 0,
+        enemyLightningDamage: 0,
+        enemyChaosDamage: 0,
+        ...saved.raw,
+      };
+      const firstExportXml = buildToPobXml(savedDraft);
+      const xmlImportControl = xmlToBuild(firstExportXml);
+      const secondExportXml = buildToPobXml(xmlImportControl);
+      expect(firstExportXml, saved.id).toBe(secondExportXml);
+    }
+
+    // Positive controls: genuine custom hits and Desktop skill overrides retain their explicit penetration
+    const customSaved = createSamplePoe1Build();
+    customSaved.config.enemyIsBoss = 'Pinnacle';
+    customSaved.config.rawInputs = { bossSkillPreset: 'custom', enemyFireDamage: 34000, enemyFirePen: 15 };
+    expect(buildToPobXml(customSaved)).toContain('<Input name="enemyFirePen" number="15" />');
+
+    const desktopOverrideSaved = createSamplePoe1Build();
+    desktopOverrideSaved.config.enemyIsBoss = 'Pinnacle';
+    desktopOverrideSaved.config.rawInputs = {
+      presetBossSkills: 'Maven Memory Game',
+      enemyIsBoss: 'Uber',
+      __enemyIsUber: true,
+      enemyFirePen: 15,
+    };
+    const desktopOverrideXml = buildToPobXml(desktopOverrideSaved);
+    expect(desktopOverrideXml).toContain('<Input name="presetBossSkills" string="Maven Memory Game" />');
+    expect(desktopOverrideXml).toContain('<Input name="enemyFirePen" number="15" />');
+
     // Editing enemyLevel below Lv.80 (e.g. 72 -> 3.6x convMult) keeps canonical pre-conversion Physical on export & reimport
     for (const [id, expectedBasePhys] of [
       ['uber_sirus_meteor', 49866],

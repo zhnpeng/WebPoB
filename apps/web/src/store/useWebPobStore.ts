@@ -11,6 +11,7 @@ import {
   isOffHandWeaponSlot,
   isValidPoe2PlannerSlot,
   normalizePoe2PlannerSlotNoteMode,
+  reconcileBuildBossPresetConfig,
   reconcileSpecAllocationOrder,
   sliceUtf16Safe,
 } from '@webpob/core';
@@ -658,9 +659,11 @@ function loadInitialBuild(): InitialBuildLoadResult {
       createStarterCandidates: () => buildPoe2StarterCandidates(getSampleBuild('poe2')),
     });
     const ws3Migrated = migrateLegacyWeaponSet3Build(migrated.build);
+    const hydratedBuild = reconcileBuildBossPresetConfig(ws3Migrated.build);
+    const presetReconciled = hydratedBuild !== ws3Migrated.build;
     if (preserveReload && typeof window !== 'undefined') {
       const currentSig = computeUrlImportSignature(window.location.search, window.location.hash);
-      if (currentSig) markUrlImported(currentSig, ws3Migrated.build.id);
+      if (currentSig) markUrlImported(currentSig, hydratedBuild.id);
     }
     if (migrated.writeEpoch) {
       try {
@@ -669,11 +672,11 @@ function loadInitialBuild(): InitialBuildLoadResult {
         // ignore storage errors
       }
     }
-    if (migrated.upgraded || ws3Migrated.changed) {
-      const persisted = persistToBrowserStorage(ws3Migrated.build, locale);
+    if (migrated.upgraded || ws3Migrated.changed || presetReconciled) {
+      const persisted = persistToBrowserStorage(hydratedBuild, locale);
       const effectiveSavedAt = opts.savedAt ?? (persisted.lsOk || persisted.tabOk ? persisted.savedAt : null);
       return {
-        build: ws3Migrated.build,
+        build: hydratedBuild,
         locale,
         autosaveStatus: persisted.status,
         lastAutosavedAt: persisted.lsOk || persisted.tabOk ? persisted.savedAt : null,
@@ -692,13 +695,13 @@ function loadInitialBuild(): InitialBuildLoadResult {
       };
     }
     if (!opts.fromTabDraft) {
-      const tabOk = writeTabDraft(ws3Migrated.build, locale, {
+      const tabOk = writeTabDraft(hydratedBuild, locale, {
         ...(opts.savedAt !== null && opts.savedAt !== undefined ? { savedAt: opts.savedAt } : {}),
         ...(opts.storageFallback ? { storageFallback: true } : {}),
       });
       const status: AutosaveStatus = opts.storageFallback ? 'fallback-idb' : 'saved';
       return {
-        build: ws3Migrated.build,
+        build: hydratedBuild,
         locale,
         autosaveStatus: status,
         lastAutosavedAt: opts.savedAt ?? null,
@@ -718,7 +721,7 @@ function loadInitialBuild(): InitialBuildLoadResult {
     const status: AutosaveStatus =
       opts.storageFallback || lsRead.status === 'error' ? 'fallback-idb' : 'saved';
     return {
-      build: ws3Migrated.build,
+      build: hydratedBuild,
       locale,
       autosaveStatus: status,
       lastAutosavedAt: opts.savedAt ?? null,
@@ -1305,7 +1308,11 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     );
     const withCharms = ordered.game === 'poe2' && !/^0[_.]/.test(ordered.tree.treeVersion)
       ? reconcilePoe2CharmSlots(prevBuild, ordered, getTreeForGame('poe2', ordered.tree.treeVersion)) : ordered;
-    const nextBuild = reconcileGrantedSkillGroups(normalizeActiveBuildSets(migrateLegacyWeaponSet3Build(withCharms).build));
+    const nextBuild = reconcileGrantedSkillGroups(
+      normalizeActiveBuildSets(
+        reconcileBuildBossPresetConfig(migrateLegacyWeaponSet3Build(withCharms).build),
+      ),
+    );
     const isStarterBackgroundHydration =
       Boolean(opts?.backgroundHydration) &&
       get().past.length === 0 &&
@@ -3604,9 +3611,13 @@ export function checkRecoverableIdbDraft(): Promise<void> {
     ) {
       return;
     }
+    const recReconciledBuild = reconcileBuildBossPresetConfig(rec.build);
+    const normalizedRec =
+      recReconciledBuild !== rec.build ? { ...rec, build: recReconciledBuild } : rec;
     const latestState = useWebPobStore.getState();
     if (!initial.hydratedFromDefault) {
-      if (rec.fingerprint === computeBuildFingerprint(latestState.build)) {
+      const currentFp = computeBuildFingerprint(latestState.build);
+      if (rec.fingerprint === currentFp || computeBuildFingerprint(recReconciledBuild) === currentFp) {
         return;
       }
       if (initial.persistedSavedAt !== null && rec.savedAt <= initial.persistedSavedAt) {
@@ -3616,7 +3627,7 @@ export function checkRecoverableIdbDraft(): Promise<void> {
     if (initial.preserveReloadActive) {
       const seqBefore = latestState.getBuildMutationSeq();
       const epochBefore = latestState.buildSessionEpoch;
-      const replaced = await latestState.replaceBuild(rec.build, {
+      const replaced = await latestState.replaceBuild(normalizedRec.build, {
         skipBeforeReplaceBackup: true,
         fromColdStartRecovery: true,
         expectedMutationSeq: seqBefore,
@@ -3624,18 +3635,18 @@ export function checkRecoverableIdbDraft(): Promise<void> {
       });
       if (!replaced) return;
       const after = useWebPobStore.getState();
-      if (computeBuildFingerprint(after.build) === rec.fingerprint) {
-        recordDurableSnapshotFingerprint(rec, after.build);
+      if (computeBuildFingerprint(after.build) === rec.fingerprint || computeBuildFingerprint(after.build) === computeBuildFingerprint(recReconciledBuild)) {
+        recordDurableSnapshotFingerprint(normalizedRec, after.build);
         useWebPobStore.setState({
           autosaveStatus: after.autosaveStatus === 'saved' ? 'saved' : 'fallback-idb',
           autosaveIdbConfirmed: true,
           lastAutosavedAt: rec.savedAt,
         });
       } else {
-        recordDurableSnapshotFingerprint(rec);
+        recordDurableSnapshotFingerprint(normalizedRec);
       }
     } else {
-      useWebPobStore.setState({ recoverableDraft: rec });
+      useWebPobStore.setState({ recoverableDraft: normalizedRec });
     }
   })().catch(() => {
     // ignore IDB startup recovery errors
