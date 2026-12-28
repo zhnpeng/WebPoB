@@ -1,11 +1,11 @@
 import { isHistoricTimelessJewel } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
 import {
-  POE1_NESTED_EXPANSION_SOCKET_IDS, stripPoe2ClientKeyMarkup,
+  stripPoe2ClientKeyMarkup,
   type Build, type GameId, type Item, type Locale, type PassiveNode, type PassiveTreeData,
 } from '@webpob/core';
 import { toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
-import { computeJewelSocketAllocationPath, poe2LimitedJewelKey, resolveReusableSocketJewelId } from './itemBuildTransition';
+import { computeJewelSocketPointCost, poe2LimitedJewelKey, resolveReusableSocketJewelId } from './itemBuildTransition';
 import { resolveLocalizedItemDisplay } from './itemDisplayName';
 import {
   canFitJewelInDiscoverableSocket, findJewelSocketNearestLandmark, formatJewelSocketLandmarkLabel,
@@ -70,8 +70,6 @@ function fitsTreeSocket(build: Build, tree: PassiveTreeData, nodeId: number, ite
   if (!isJewelItem(item, build.game)) return false;
   // The generic PoE 2 classifier also accepts explicit "Jewel" bases from pasted PoE 1 items.
   if (build.game === 'poe2' && /(?:Crimson|Cobalt|Viridian|Prismatic|Cluster|Eye) Jewel$/i.test(item.baseName.trim())) return false;
-  if (build.game === 'poe1' && POE1_NESTED_EXPANSION_SOCKET_IDS.has(nodeId)
-    && isHistoricTimelessJewel(item, 'poe1')) return false;
   return canFitJewelInDiscoverableSocket(build, tree, nodeId, item);
 }
 
@@ -81,8 +79,14 @@ export function treeStashJewels(build: Build, tree: PassiveTreeData, nodeId: num
 }
 
 export function parseTreeJewelEdit(build: Build, tree: PassiveTreeData, nodeId: number, raw: string): Item | null {
-  const item = parseItemText(raw, resolveReusableSocketJewelId(build, nodeId, 'tree-jewel'), build.game);
+  const item = parseItemText(raw, `tree-jewel-${crypto.randomUUID()}`, build.game);
   if (!item || !['RARE', 'MAGIC', 'NORMAL'].includes(item.rarity) || !fitsTreeSocket(build, tree, nodeId, item)) return null;
+  const current = socketItem(build, nodeId);
+  if (current && current.rarity === item.rarity
+    && current.baseName.trim().toLowerCase() === item.baseName.trim().toLowerCase()
+    && current.name.trim().toLowerCase() === item.name.trim().toLowerCase()) {
+    return { ...item, id: resolveReusableSocketJewelId(build, nodeId, 'tree-jewel') };
+  }
   return item;
 }
 
@@ -107,7 +111,7 @@ export function treeJewelEditor(build: Build, tree: PassiveTreeData, nodeId: num
 
 export function treeJewelRow(build: Build, tree: PassiveTreeData, node: PassiveNode, allocated: boolean, locale: Locale) {
   const item = socketItem(build, node.id);
-  const points = allocated ? 0 : computeJewelSocketAllocationPath(build, node.id, tree)?.length ?? null;
+  const points = allocated ? 0 : computeJewelSocketPointCost(build, node.id, tree).points;
   const landmark = findJewelSocketNearestLandmark(tree, node.id, locale);
   const label = formatJewelSocketLandmarkLabel(
     uiText(locale, '珠宝插槽', 'Jewel Socket', '珠寶插槽') + ' #' + node.id, landmark, locale);

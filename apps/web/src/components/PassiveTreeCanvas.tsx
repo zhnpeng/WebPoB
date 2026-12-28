@@ -50,7 +50,7 @@ import {
   type Locale,
 } from '@webpob/core';
 import { formatItemToPobText } from '@webpob/codec';
-import { computeJewelSocketAllocationPath } from '../utils/itemBuildTransition';
+import { allocateJewelSocketInBuild, computeJewelSocketPointCost } from '../utils/itemBuildTransition';
 import { describeJewelEvictionConflict } from '../utils/jewelSocketDiscovery';
 import {
   allowsUniqueJewels, compareTreeJewelRows, jewelTitle, matchesTreeJewelRow,
@@ -3562,11 +3562,14 @@ export function PassiveTreeCanvas() {
     else openJewelPicker(nodeId);
   };
 
+  const allocateJewelSocket = (nodeId: number) => {
+    transformBuild(cur => allocateJewelSocketInBuild(cur, nodeId, tree));
+  };
+
   const allocateAndManageJewel = (nodeId: number) => {
-    togglePassiveNode(nodeId);
+    allocateJewelSocket(nodeId);
     const next = useWebPobStore.getState().build.tree;
-    if (![next.allocatedNodeIds, next.weaponSet1NodeIds, next.weaponSet2NodeIds, next.weaponSet3NodeIds,
-      next.clusterNodeIds].some(ids => ids?.includes(nodeId))) return;
+    if (!next.allocatedNodeIds.includes(resolveCanonicalPassiveNodeId(tree, nodeId))) return;
     setHoveredNodeId(null);
     setMobileInspectedNodeId(null);
     if (build.game === 'poe2' && allowsUniqueJewels(build, tree, nodeId)) setWorkshopSocket(nodeId);
@@ -3838,7 +3841,10 @@ export function PassiveTreeCanvas() {
           if (isMobileViewport && window.innerWidth < 768 &&
               (e.pointerType === 'touch' || clickedId === poe2Context?.socketNodeId || !isAllocated)) return;
           if (isAllocated || socketItem(build, clickedId)) openJewelSocketModal(clickedId);
-          else togglePassiveNode(clickedId);
+          // Direct clicks respect weapon-set paint mode. Explicit Allocate & Socket uses shared points.
+          else if (build.game !== 'poe2' || treePaintMode === 'shared' || clickedNode.ascendancyId) {
+            allocateJewelSocket(clickedId);
+          }
         } else if (isPoe2VariantChoice) {
           if (!isAllocated) togglePassiveNode(clickedId);
           const afterTree = useWebPobStore.getState().build.tree;
@@ -3938,7 +3944,7 @@ export function PassiveTreeCanvas() {
   const inspectedJewel = useMemo(() => {
     const node = mobileInspectedNode?.kind === 'jewel' ? mobileInspectedNode : hoveredNode;
     if (node?.kind !== 'jewel') return null;
-    const points = isNodeAllocated(node) ? 0 : computeJewelSocketAllocationPath(build, node.id, tree)?.length ?? null;
+    const points = isNodeAllocated(node) ? 0 : computeJewelSocketPointCost(build, node.id, tree).points;
     return { id: node.id, points, occupied: Boolean(socketItem(build, node.id)) };
   }, [mobileInspectedNode, hoveredNode, build, tree, allocatedTreeSet, clusterNodeById]);
   const activeChoiceModalNode =

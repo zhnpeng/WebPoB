@@ -295,6 +295,7 @@ export function ItemCompareModal({
     explicits: '',
   }));
   const [pasteOpen, setPasteOpen] = useState(false);
+  const [pastedReplacement, setPastedReplacement] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [pasteError, setPasteError] = useState<string | null>(null);
 
@@ -348,6 +349,7 @@ export function ItemCompareModal({
       });
     }
     setInitializedContext(draftContext);
+    setPastedReplacement(false);
     setPasteOpen(pasteFirst);
     setPasteText('');
     setPasteError(null);
@@ -413,6 +415,7 @@ export function ItemCompareModal({
       return;
     }
     const nextDraft = candidateDraft(parsed, newId());
+    setPastedReplacement(true);
     setDraft({
       ...nextDraft,
       baseName: resolveLocalizedBaseName(nextDraft.baseName, locale, build.game, parsed.baseNameZh, parsed.baseNameZhTw),
@@ -784,7 +787,13 @@ export function ItemCompareModal({
               if (isJewelMode) {
                 // A separate stash source is a copy. Never overwrite either original in that case.
                 const copying = initialItem && initialItem.id !== equippedItem?.id && build.items[initialItem.id];
-                const id = copying ? candidate.id : resolveReusableSocketJewelId(build, jewelSocketNodeId, 'crafted');
+                const differentIdentity = equippedItem && (
+                  equippedItem.rarity !== candidate.rarity ||
+                  (equippedItem.rarity === 'UNIQUE' && equippedItem.name.trim().toLowerCase() !== candidate.name.trim().toLowerCase())
+                );
+                const id = copying || pastedReplacement || differentIdentity
+                  ? candidate.id
+                  : resolveReusableSocketJewelId(build, jewelSocketNodeId, 'crafted');
                 socketJewel(jewelSocketNodeId, { ...candidate, id });
               } else {
                 addItem(candidate, effectiveSlot);

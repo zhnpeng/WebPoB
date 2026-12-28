@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { formatItemToPobText } from '@webpob/codec';
 import type { GameId, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
+import { socketJewelInBuild } from './itemBuildTransition';
 import { compilePassiveSearchQuery } from './passiveTreeSearch';
 import {
   compareTreeJewelRows, matchesTreeJewelRow, parseTreeJewelEdit, TREE_JEWEL_PRESETS,
@@ -90,12 +91,49 @@ describe.each(['poe1', 'poe2'] as const)('%s socket discovery', game => {
     expect(TREE_JEWEL_PRESETS[game].map(p => p.baseName)).toEqual(game === 'poe1'
       ? ['Cobalt Jewel', 'Crimson Jewel', 'Viridian Jewel'] : ['Ruby', 'Emerald', 'Sapphire', 'Diamond']);
     for (const preset of TREE_JEWEL_PRESETS[game]) {
-      const raw = formatItemToPobText({ ...build.items.active!, ...preset }, game);
+      const current = build.items.active!;
+      const raw = formatItemToPobText({ ...current, ...preset }, game);
+      const sameIdentity = preset.name === current.name && preset.baseName === current.baseName && preset.rarity === current.rarity;
       expect(parseTreeJewelEdit(build, tree, 2, raw)).toMatchObject({
-        id: 'active', baseName: preset.baseName, rarity: preset.rarity, explicits: preset.explicits,
+        id: sameIdentity ? 'active' : expect.stringMatching(/^tree-jewel-/),
+        baseName: preset.baseName, rarity: preset.rarity, explicits: preset.explicits,
       });
     }
   });
+});
+
+function socketedRuby() {
+  const { build, tree } = fixture('poe2');
+  tree.nodes[28544] = { ...tree.nodes[2]!, id: 28544 };
+  tree.nodes[1]!.adjacent.push(28544);
+  build.tree.allocatedNodeIds = [1, 28544];
+  const spark = { ...jewel('orig', 'Ruby'), name: 'Spark' };
+  build.items = { orig: spark };
+  build.tree.socketedJewels = { 28544: 'orig' };
+  return { build, tree, spark };
+}
+
+it.each([
+  ['Tempest', 'Sapphire'],
+  ['Spark', 'Sapphire'],
+  ['Tempest', 'Ruby'],
+])('keeps Spark in the stash when the tree editor replaces it with %s on %s', (name, baseName) => {
+  const { build, tree, spark } = socketedRuby();
+  const raw = formatItemToPobText({ ...spark, name, baseName }, 'poe2');
+  const replacement = parseTreeJewelEdit(build, tree, 28544, raw);
+  expect(replacement).toMatchObject({ id: expect.stringMatching(/^tree-jewel-/), name, baseName });
+  const next = socketJewelInBuild(build, 28544, replacement, tree);
+  expect(next.tree.socketedJewels?.[28544]).toBe(replacement!.id);
+  expect(treeStashJewels(next, tree, 28544)).toEqual([spark]);
+});
+
+it('updates Spark in place when only its modifier changes', () => {
+  const { build, tree, spark } = socketedRuby();
+  const edit = formatItemToPobText(spark, 'poe2').replace('10%', '15%');
+  const edited = socketJewelInBuild(build, 28544, parseTreeJewelEdit(build, tree, 28544, edit), tree);
+  expect(edited.tree.socketedJewels?.[28544]).toBe('orig');
+  expect(edited.items.orig?.explicits).toEqual(['15% increased Spell Damage']);
+  expect(treeStashJewels(edited, tree, 28544)).toEqual([]);
 });
 
 it('routes empty PoE 2 sockets by stash availability and respects non-unique restrictions', () => {

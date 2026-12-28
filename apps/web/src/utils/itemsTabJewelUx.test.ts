@@ -9,6 +9,7 @@ import { ItemCompareModal } from '../components/ItemCompareModal';
 import { createEmptyCalcOutput } from './emptyCalcOutput';
 import { computeJewelSocketAllocationPath, normalizeActiveBuildSets, socketJewelInBuild } from './itemBuildTransition';
 import { findJewelSocketNearestLandmark } from './jewelSocketDiscovery';
+import { treeJewelHint, treeJewelRow } from './passiveTreeJewelRouting';
 
 const state = {
   build: createEmptyBuild('poe2'),
@@ -92,7 +93,7 @@ function render(component: () => ReactNode, interact?: (controls: Element[]) => 
       interact(controls);
     }
     // Inspect the lazy modal's input before resolving the other workshop bundles.
-    return controls.some(el => el.props.socketNodeId && el.props.onClose) ? null : result;
+    return controls.some(el => 'socketNodeId' in el.props && el.props.onClose) ? null : result;
   }
   const html = renderToStaticMarkup(createElement(Probe));
   return { html, controls, byId: (id: string) => byId(controls, id) };
@@ -111,7 +112,7 @@ function picker(tab: ReturnType<typeof render>, targetId?: number) {
   });
 }
 
-function compare(nodeId: number, initialItem?: Item) {
+function compare(nodeId: number, initialItem?: Item, pasteText?: string) {
   modal.active = true;
   try {
     let edited = false;
@@ -119,8 +120,18 @@ function compare(nodeId: number, initialItem?: Item) {
       const result = ItemCompareModal({ open: true, onClose: vi.fn(), jewelSocketNodeId: nodeId, initialItem });
       const controls = elements(result);
       if (!edited && !initialItem && !byId(controls, 'candidate-save').disabled) {
-        edited = true;
-        controls.find(el => el.type === 'textarea' && el.props.rows === 6)!.props.onChange({ target: { value: '+20 to maximum Life' } });
+        if (pasteText) {
+          const input = controls.find(el => el.type === 'textarea' && el.props.rows === 4);
+          if (!input) byId(controls, 'candidate-paste-toggle').onClick();
+          else if (!input.props.value) input.props.onChange({ target: { value: pasteText } });
+          else {
+            edited = true;
+            byId(controls, 'candidate-parse').onClick();
+          }
+        } else {
+          edited = true;
+          controls.find(el => el.type === 'textarea' && el.props.rows === 6)!.props.onChange({ target: { value: '+20 to maximum Life' } });
+        }
       }
       return result;
     });
@@ -130,6 +141,91 @@ function compare(nodeId: number, initialItem?: Item) {
 }
 
 beforeEach(() => vi.clearAllMocks());
+
+it.each(['weaponSet1NodeIds', 'weaponSet2NodeIds'] as const)('shows +1 in Items and Tree and promotes the full Sorceress path from %s', lane => {
+  setup('poe2');
+  const travel = [44871, 56216, 9485, 60685, 1826, 39037, 11672, 40783, 15358, 10320, 14548, 3443, 55180];
+  state.build.activeWeaponSet = 1;
+  state.build.tree.allocatedNodeIds = [54447];
+  state.build.tree[lane] = travel;
+  const row = treeJewelRow(state.build, tree(), tree().nodes[28544]!, false, 'en');
+  expect(row).toMatchObject({ points: 1, status: '+1 pts' });
+  expect(treeJewelHint('en', row.occupied, row.points)).toContain('(+1 pts)');
+  render(ItemsTab, controls => {
+    const button = byId(controls, 'items-allocate-jewel-socket-28544');
+    expect(button.children).toContain('+1 pts');
+    button.onClick();
+  });
+  expect(state.transformBuild).toHaveBeenCalledTimes(1);
+  expect(state.build.tree.allocatedNodeIds).toEqual([54447, ...travel, 28544]);
+  expect(state.build.tree.weaponSet1NodeIds).toEqual([]);
+  expect(state.build.tree.weaponSet2NodeIds).toEqual([]);
+});
+
+function watchersEye(id: string): Item {
+  return { ...jewel(id), name: "Watcher's Eye", baseName: 'Prismatic Jewel', rarity: 'UNIQUE', explicits: ['Limited to: 1'] };
+}
+
+it.each(['UNIQUE', 'RARE'] as const)('keeps the socketed %s in the stash after Parse & Replace with a rare Cobalt Jewel', rarity => {
+  setup('poe1');
+  const original = rarity === 'UNIQUE' ? watchersEye('imp_item_1') : jewel('imp_item_1');
+  state.build.tree.allocatedNodeIds = [36634];
+  state.build.tree.socketedJewels = { 36634: original.id };
+  state.build.items[original.id] = original;
+  const editor = compare(36634, undefined, 'Rarity: Rare\nStorm Spark\nCobalt Jewel\n--------\n7% increased maximum Life');
+  const save = editor.byId('candidate-save');
+  expect(save.disabled).toBe(false);
+  save.onClick();
+  const savedId = state.build.tree.socketedJewels![36634]!;
+  expect(savedId).not.toBe(original.id);
+  expect(state.build.items[savedId]).toMatchObject({ name: 'Storm Spark', baseName: 'Cobalt Jewel', rarity: 'RARE' });
+  expect(getBuildStashItems(state.build).map(row => row.item)).toEqual([original]);
+});
+
+it.each([
+  ['en', 'Limited to 1: socketing will automatically unsocket #36634.'],
+  ['zh-CN', '此传奇珠宝仅限镶嵌 1 颗：镶嵌后将自动取下插槽 #36634 中的同名珠宝。'],
+  ['zh-TW', '此傳奇珠寶僅限鑲嵌 1 顆：鑲嵌後將自動取下插槽 #36634 中的同名珠寶。'],
+] as const)('warns about the other Watcher’s Eye before socketing in %s', (locale, warning) => {
+  setup('poe1', locale);
+  state.build.tree.allocatedNodeIds = [36634, 41263];
+  state.build.tree.socketedJewels = { 36634: 'old' };
+  state.build.items.old = watchersEye('old');
+  state.build.items.stash = watchersEye('stash');
+  const choice = picker(render(ItemsTab));
+  expect(choice.byId('stash-jewel-eviction-hint-stash').children).toContain(warning);
+  choice.byId('stash-socket-jewel-btn-stash').onClick();
+  expect(state.build.tree.socketedJewels).toEqual({ 41263: 'stash' });
+  expect(state.build.items.old).toBeDefined();
+});
+
+it('targets a nested Medium socket with the Builder and excludes it from Timeless actions and stash targets', () => {
+  setup('poe1');
+  state.build.tree.allocatedNodeIds = [32763];
+  state.build = socketJewelInBuild(state.build, 32763, {
+    ...jewel('host'), baseName: 'Large Cluster Jewel',
+    implicits: ['Adds 8 Passive Skills', '2 Added Passive Skills are Jewel Sockets',
+      'Added Small Passive Skills grant: 12% increased Fire Damage'],
+  }, tree());
+  state.build.items.normal = jewel('normal');
+  state.build.items.stash = jewel('stash', true);
+  const tab = render(ItemsTab);
+  tab.byId('jewel-socket-row-32763');
+  tab.byId('jewel-socket-row-33753');
+  expect(tab.html).not.toContain('jewel-socket-endgame-btn-32763');
+  expect(tab.html).not.toContain('jewel-socket-timeless-btn-33753');
+  const normal = tab.controls.find(el => el.props.item?.id === 'normal' && el.props.sockets)!;
+  expect(normal.props.sockets).toContainEqual(expect.objectContaining({ nodeId: 33753, depth: 1 }));
+  expect(picker(tab).html).not.toContain('value="33753"');
+  const builder = render(ItemsTab, controls => byId(controls, 'jewel-socket-endgame-btn-33753').onClick());
+  expect(builder.controls.find(el => el.props.onClose && el.props.socketNodeId)?.props.socketNodeId).toBe(33753);
+  const finder = render(ItemsTab, controls => {
+    byId(controls, 'jewel-socket-row-33753').onClick();
+    byId(controls, 'items-open-poe1-timeless-btn').onClick();
+  });
+  const finderModal = finder.controls.find(el => el.props.onClose && 'socketNodeId' in el.props);
+  expect(finderModal!.props.socketNodeId).toBeUndefined();
+});
 
 for (const game of ['poe1', 'poe2'] as const) describe(`${game} jewel entrypoints`, () => {
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('offers reachable paths and setup at 0/0 in %s', locale => {
