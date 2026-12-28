@@ -12,6 +12,7 @@ import {
   type Locale,
 } from '@webpob/core';
 import { calculateBuild } from '@webpob/calc';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { createEmptyBuild } from '@webpob/data';
 import { localizeText } from '@webpob/i18n';
 import { ConfigTab } from '../components/ConfigTab';
@@ -52,6 +53,23 @@ function changeSelect(node: ReactNode, id: string, value: string): boolean {
       return changeSelect(child.props.children, id, value);
     }
     child.props.onChange!({ target: { value }, currentTarget: { value } });
+    return true;
+  });
+}
+
+function changeInput(node: ReactNode, id: string, value: string): boolean {
+  return Children.toArray(node).some(child => {
+    if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string; onChange?: (event: {
+      target: { value: string; valueAsNumber: number }; currentTarget: { value: string; valueAsNumber: number };
+    }) => void }>(child)) return false;
+    if (typeof child.type === 'function') {
+      return changeInput((child.type as (props: unknown) => ReactNode)(child.props), id, value);
+    }
+    if (child.type !== 'input' || child.props['data-testid'] !== id) {
+      return changeInput(child.props.children, id, value);
+    }
+    const payload = { value, valueAsNumber: value === '' ? NaN : Number(value) };
+    child.props.onChange!({ target: payload, currentTarget: payload });
     return true;
   });
 }
@@ -199,6 +217,123 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
     if (hasPen) expect(html).toMatch(/calcs-custom-pen-fire"[^>]*value="15"/);
     else expect(html).not.toContain('calcs-custom-pen-fire');
   });
+
+  if (game === 'poe1') {
+    it('displays active converted damage inputs at edited levels and produces identical exported custom hits across Calcs and Configuration on Min/Max', () => {
+      // R6-P3-1: Configuration damage inputs reflect active converted components at Enemy Level = 72 before any edit
+      const lv72Patch = buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset('poe1', 'uber_maven_memory_game')!);
+      state.build.config = { ...state.build.config, ...lv72Patch, enemyLevel: 72 };
+      const section72 = hitSection();
+      expect(section72).toContain('110,214');
+      expect(section72).toMatch(/config-enemy-hit-fire"[^>]*value="36738"/);
+      expect(section72).toMatch(/config-enemy-hit-cold"[^>]*value="36738"/);
+      expect(section72).toMatch(/config-enemy-hit-lightning"[^>]*value="36738"/);
+
+      // R6-P2-1 & R6-P2-2: Compare Calcs vs Configuration Fire Pen = 15 edits across Min & Max for native & historical profiles
+      const cases = [
+        {
+          label: 'native uber_sirus_meteor Min',
+          level: 85,
+          raw: { ...buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset('poe1', 'uber_sirus_meteor')!).rawInputs, enemyHitRollMode: 'Min' },
+          expected: [9234, 36937, 0, 36937, 9234],
+        },
+        {
+          label: 'native uber_maven_memory_game Min',
+          level: 85,
+          raw: { ...buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset('poe1', 'uber_maven_memory_game')!).rawInputs, enemyHitRollMode: 'Min' },
+          expected: [0, 30237, 30237, 30237, 0],
+        },
+        {
+          label: 'historical uber_sirus_meteor 11647x5 Max',
+          level: 85,
+          raw: {
+            bossSkillPreset: 'uber_sirus_meteor', enemyIsBoss: 'Uber', __enemyIsUber: true, enemyDamageType: 'Spell',
+            enemyHitRollMode: 'Max',
+            enemyPhysicalDamage: 11647, enemyFireDamage: 11647, enemyColdDamage: 11647, enemyLightningDamage: 11647, enemyChaosDamage: 11647,
+          },
+          expected: [13394, 13394, 13394, 13394, 13394],
+        },
+        {
+          label: 'historical sirus_meteor 6851x5 Max',
+          level: 84,
+          raw: {
+            bossSkillPreset: 'sirus_meteor', enemyDamageType: 'Spell', enemyHitRollMode: 'Max',
+            enemyPhysicalDamage: 6851, enemyFireDamage: 6851, enemyColdDamage: 6851, enemyLightningDamage: 6851, enemyChaosDamage: 6851,
+          },
+          expected: [7879, 7879, 7879, 7879, 7879],
+        },
+        {
+          label: 'historical uber_maven_memory_game 34000x3 Max',
+          level: 85,
+          raw: {
+            bossSkillPreset: 'uber_maven_memory_game', enemyIsBoss: 'Uber', __enemyIsUber: true, enemyDamageType: 'Spell',
+            enemyHitRollMode: 'Max',
+            enemyPhysicalDamage: 0, enemyFireDamage: 34000, enemyColdDamage: 34000, enemyLightningDamage: 34000, enemyChaosDamage: 0,
+          },
+          expected: [0, 39100, 39100, 39100, 0],
+        },
+      ] as const;
+
+      for (const c of cases) {
+        // 1. Edit Fire Pen = 15 in Configuration
+        state.build = createEmptyBuild('poe1');
+        state.build.level = 100;
+        state.build.config = { ...state.build.config, enemyIsBoss: 'Pinnacle', enemyLevel: c.level, rawInputs: { ...c.raw, enemyCritChance: 0 } };
+        function ConfigProbe() {
+          const tree = ConfigTab();
+          if (state.build.config.rawInputs?.bossSkillPreset) {
+            expect(changeInput(tree, 'config-enemy-pen-fire', '15'), c.label + ' config input').toBe(true);
+          }
+          return tree;
+        }
+        renderToStaticMarkup(createElement(ConfigProbe));
+        const fromConfig = structuredClone(state.build);
+
+        // 2. Edit Fire Pen = 15 in Calcs HitSimulator
+        state.build = createEmptyBuild('poe1');
+        state.build.level = 100;
+        state.build.config = { ...state.build.config, enemyIsBoss: 'Pinnacle', enemyLevel: c.level, rawInputs: { ...c.raw, enemyCritChance: 0 } };
+        function CalcsProbe() {
+          const tree = HitSimulator({ ...state, defence: state.calc.defence });
+          // Expand drawer by passing custom raw on second pass or calling editCustomHitInputs directly if collapsed
+          if (state.build.config.rawInputs?.bossSkillPreset) {
+            const opened = changeInput(tree, 'calcs-custom-pen-fire', '15');
+            if (!opened) {
+              // Toggle drawer open and fire input on the expanded tree
+              const toggleBtn = (n: ReactNode): boolean => Children.toArray(n).some(ch => {
+                if (!isValidElement<{ children?: ReactNode; 'data-testid'?: string; onClick?: () => void }>(ch)) return false;
+                if (ch.props['data-testid'] === 'calcs-custom-hit-toggle') {
+                  ch.props.onClick!();
+                  return true;
+                }
+                return toggleBtn(ch.props.children);
+              });
+              expect(toggleBtn(tree)).toBe(true);
+            }
+          }
+          return tree;
+        }
+        renderToStaticMarkup(createElement(CalcsProbe));
+        const fromCalcs = structuredClone(state.build);
+
+        expect(fromConfig.config.rawInputs, c.label).toEqual(fromCalcs.config.rawInputs);
+        expect(fromConfig.config.rawInputs).not.toHaveProperty('bossSkillPreset');
+        expect(fromConfig.config.rawInputs).not.toHaveProperty('enemyHitRollMode');
+
+        const xml = buildToPobXml(fromConfig);
+        const dmgKeys = ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const;
+        dmgKeys.forEach((k, idx) => {
+          expect(xml, `${c.label} ${k}`).toContain(`<Input name="enemy${k}Damage" number="${c.expected[idx]}" />`);
+        });
+        const reimported = xmlToBuild(xml);
+        const calcBefore = calculateBuild(fromConfig);
+        const calcAfter = calculateBuild(reimported);
+        expect(calcBefore.defence.mitigationBreakdown!.byType.map(r => r.incomingRaw), c.label).toEqual([...c.expected]);
+        expect(calcAfter.defence.mitigationBreakdown!.byType.map(r => r.incomingRaw), c.label).toEqual([...c.expected]);
+        expect(calcAfter.defence.effectiveHitPool, c.label).toBe(calcBefore.defence.effectiveHitPool);
+      }
+    });
+  }
 
   it.each(['en', 'zh-CN', 'zh-TW'] as const)('prefers the calculated weakest hit in %s', locale => {
     state.locale = locale;

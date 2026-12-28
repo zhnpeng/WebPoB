@@ -1635,6 +1635,67 @@ export function resolveNativeBossPresetDisplayDamage(
   };
 }
 
+export function applyEnemyHitFieldEdit(
+  raw: Record<string, string | number | boolean>,
+  key: string,
+  value: string | number,
+  opts?: {
+    game?: GameId;
+    rolledDamage?: BossSkillPreset['damage'];
+    effectiveEnemyLevel?: number;
+    summaryRollMode?: EnemyDamageRollMode;
+  },
+): Record<string, string | number | boolean> {
+  const rawInputs: Record<string, string | number | boolean> = { ...raw };
+  const rawPresetId = typeof rawInputs.bossSkillPreset === 'string' ? rawInputs.bossSkillPreset : undefined;
+  const nativePreset = opts?.game
+    ? findBossSkillPreset(opts.game, rawPresetId)
+    : findBossSkillPreset('poe1', rawPresetId) ?? findBossSkillPreset('poe2', rawPresetId);
+  const hasNativeOrCustomTag = Boolean(nativePreset) || rawInputs.bossSkillPreset === 'custom';
+  const hasDesktopPreset =
+    opts?.game !== 'poe2' &&
+    !hasNativeOrCustomTag &&
+    typeof rawInputs.presetBossSkills === 'string' &&
+    rawInputs.presetBossSkills.trim() !== '' &&
+    rawInputs.presetBossSkills.trim() !== 'None' &&
+    Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, rawInputs.presetBossSkills.trim());
+  const rawRoll = rawInputs.enemyHitRollMode ?? opts?.summaryRollMode;
+  const mode: EnemyDamageRollMode = rawRoll === 'Min' || rawRoll === 'Max' ? rawRoll : 'Average';
+  const materialized =
+    opts?.rolledDamage ??
+    (nativePreset
+      ? resolveNativeBossPresetDisplayDamage(
+          nativePreset,
+          rawInputs,
+          mode,
+          true,
+          opts?.effectiveEnemyLevel ?? nativePreset.enemyLevel,
+        )
+      : undefined);
+  if (materialized && !hasDesktopPreset) {
+    for (const type of ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+      rawInputs[`enemy${type}Damage`] = materialized[type];
+    }
+    delete rawInputs.enemyHitRollMode;
+  }
+  delete rawInputs.bossSkillPreset;
+  if (!hasDesktopPreset || key === 'enemyDamageType') {
+    delete rawInputs.presetBossSkills;
+    delete rawInputs.enemyDamageRollRange;
+  }
+  if (value === '') {
+    delete rawInputs[key];
+  } else if (key === 'enemyDamageType') {
+    rawInputs[key] = String(value);
+  } else {
+    const parsed = typeof value === 'number' ? value : Number(value);
+    if (Number.isFinite(parsed)) {
+      rawInputs[key] = Math.min(1e12, Math.max(0, parsed));
+    }
+  }
+  return rawInputs;
+}
+
 export function buildEnemyHitConfigPatchFromPreset(
   currentRawInputs: Record<string, string | number | boolean> | undefined,
   preset: BossSkillPreset | null,

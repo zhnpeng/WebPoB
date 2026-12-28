@@ -70,12 +70,68 @@ describe('custom hit edits', () => {
     const patch = buildEnemyHitConfigPatchFromPreset({}, preset, build.config);
     const raw = { ...patch.rawInputs, enemyHitRollMode: mode, enemyHitCritMode: 'Never' };
     expect(raw).toMatchObject({ bossSkillPreset: 'shaper_ball', enemyColdPen: 25 });
-    const rawInputs = editCustomHitInputs(raw, 'enemyColdPen', '26', resolvePresetDamageForRollMode(preset, mode));
+    const rawInputs = editCustomHitInputs(raw, 'enemyColdPen', '26');
     expect(rawInputs).toMatchObject({ enemyColdPen: 26, enemyColdDamage: expected, enemyHitCritMode: 'Never' });
     expect(rawInputs).not.toHaveProperty('bossSkillPreset');
     expect(rawInputs).not.toHaveProperty('enemyHitRollMode');
     build.config = { ...build.config, ...patch, rawInputs };
     expect(calculateBuild(build).defence.mitigationBreakdown?.totalIncomingRaw).toBe(expected);
+  });
+
+  it('materializes historical and converted native preset components accurately on Min/Max penetration edits', () => {
+    // Historical 5-component Uber Sirus Meteor (11,647×5) at Max -> 13,394×5; at Min -> 9,900×5
+    for (const [mode, expected] of [['Max', 13394], ['Min', 9900]] as const) {
+      const histSirus = {
+        bossSkillPreset: 'uber_sirus_meteor',
+        enemyIsBoss: 'Uber',
+        __enemyIsUber: true,
+        enemyDamageType: 'Spell',
+        enemyHitRollMode: mode,
+        enemyPhysicalDamage: 11647,
+        enemyFireDamage: 11647,
+        enemyColdDamage: 11647,
+        enemyLightningDamage: 11647,
+        enemyChaosDamage: 11647,
+      };
+      const edited = editCustomHitInputs(histSirus, 'enemyFirePen', '15', undefined, 85);
+      expect(edited).toMatchObject({
+        enemyPhysicalDamage: expected,
+        enemyFireDamage: expected,
+        enemyColdDamage: expected,
+        enemyLightningDamage: expected,
+        enemyChaosDamage: expected,
+        enemyFirePen: 15,
+      });
+      expect(edited).not.toHaveProperty('bossSkillPreset');
+      expect(edited).not.toHaveProperty('enemyHitRollMode');
+    }
+
+    // Historical 34,000×3 Uber Maven Memory Game at Max -> 39,100×3; at Min -> 28,900×3
+    for (const [mode, expected] of [['Max', 39100], ['Min', 28900]] as const) {
+      const histMaven = {
+        bossSkillPreset: 'uber_maven_memory_game',
+        enemyIsBoss: 'Uber',
+        __enemyIsUber: true,
+        enemyDamageType: 'Spell',
+        enemyHitRollMode: mode,
+        enemyPhysicalDamage: 0,
+        enemyFireDamage: 34000,
+        enemyColdDamage: 34000,
+        enemyLightningDamage: 34000,
+        enemyChaosDamage: 0,
+      };
+      const edited = editCustomHitInputs(histMaven, 'enemyFirePen', '15', undefined, 85);
+      expect(edited).toMatchObject({
+        enemyPhysicalDamage: 0,
+        enemyFireDamage: expected,
+        enemyColdDamage: expected,
+        enemyLightningDamage: expected,
+        enemyChaosDamage: 0,
+        enemyFirePen: 15,
+      });
+      expect(edited).not.toHaveProperty('bossSkillPreset');
+      expect(edited).not.toHaveProperty('enemyHitRollMode');
+    }
   });
 
   it('keeps a deliberate roll mode on an already custom hit', () => {

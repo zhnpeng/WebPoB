@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Filter, Search, X } from 'lucide-react';
 import {
+  applyEnemyHitFieldEdit,
   buildEnemyHitConfigPatchFromPreset,
   clearEnemyHitPresetOnEnemyTypeChange,
   ENEMY_HIT_RAW_INPUT_KEYS,
@@ -10,8 +11,6 @@ import {
   resolveDesktopBossSkillDisplayDamage,
   resolveEffectivePoe1DesktopEnemyLevel,
   resolveNativeBossPresetDisplayDamage,
-  resolveNativeConvertedPresetBasePhysical,
-  UPSTREAM_POB1_BOSS_SKILLS,
   type Build,
   type BuildConfig,
   type Locale,
@@ -110,6 +109,9 @@ function EnemyHitSection({ build, locale, updateConfig }: {
         build.level,
       )
     : build.config.enemyLevel;
+  const activeNativeDamage = nativePreset
+    ? resolveNativeBossPresetDisplayDamage(nativePreset, raw, mode, true, effectiveEnemyLevel)
+    : undefined;
   const desktopDamage = desktopSkill ? resolveDesktopBossSkillDisplayDamage(desktopSkill, raw, mode) : undefined;
   const activeCategory = desktopSkill?.damageType ?? String(raw.enemyDamageType ?? 'Average');
   const active = !!imported || ENEMY_HIT_RAW_INPUT_KEYS.some(key =>
@@ -124,36 +126,13 @@ function EnemyHitSection({ build, locale, updateConfig }: {
       }),
     );
   const edit = (key: typeof ENEMY_HIT_RAW_INPUT_KEYS[number], value: string | number) => {
-    const rawInputs = { ...raw };
-    const hasNativeOrCustomTag =
-      Boolean(findBossSkillPreset(build.game, String(rawInputs.bossSkillPreset ?? ''))) ||
-      rawInputs.bossSkillPreset === 'custom';
-    const hasDesktopPreset =
-      build.game === 'poe1' &&
-      !hasNativeOrCustomTag &&
-      typeof rawInputs.presetBossSkills === 'string' &&
-      rawInputs.presetBossSkills.trim() !== '' &&
-      rawInputs.presetBossSkills.trim() !== 'None' &&
-      Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, rawInputs.presetBossSkills.trim());
-    delete rawInputs.bossSkillPreset;
-    if (
-      nativePreset &&
-      resolveNativeConvertedPresetBasePhysical(nativePreset, raw, mode) !== undefined &&
-      effectiveEnemyLevel !== nativePreset.enemyLevel
-    ) {
-      const materialized = resolveNativeBossPresetDisplayDamage(nativePreset, raw, mode, true, effectiveEnemyLevel);
-      for (const [type] of hitTypes) rawInputs[`enemy${type}Damage`] = materialized[type];
-      delete rawInputs.enemyHitRollMode;
-    }
-    if (!hasDesktopPreset || key === 'enemyDamageType') {
-      delete rawInputs.presetBossSkills;
-      delete rawInputs.enemyDamageRollRange;
-    }
-    if (value === '') delete rawInputs[key];
-    else if (typeof value === 'number') {
-      if (Number.isFinite(value)) rawInputs[key] = Math.min(1e12, Math.max(0, value));
-    } else rawInputs[key] = value;
-    updateConfig({ rawInputs });
+    updateConfig({
+      rawInputs: applyEnemyHitFieldEdit(raw, key, value, {
+        game: build.game,
+        rolledDamage: activeNativeDamage,
+        effectiveEnemyLevel,
+      }),
+    });
   };
 
   return (
@@ -272,7 +251,7 @@ function EnemyHitSection({ build, locale, updateConfig }: {
                       min={0}
                       step="any"
                       placeholder={uiText(locale, '默认', 'Auto', '預設')}
-                      value={String(raw[key] ?? '')}
+                      value={String(group === 'hit' && activeNativeDamage ? activeNativeDamage[type] : raw[key] ?? '')}
                       onChange={event => edit(key, event.target.value === '' ? '' : Math.max(0, event.target.valueAsNumber))}
                       className="pob-input block w-full min-w-0 rounded py-1 text-center font-mono text-xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                     />

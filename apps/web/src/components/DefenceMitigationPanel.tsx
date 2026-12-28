@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import {
+  applyEnemyHitFieldEdit,
   buildEnemyHitConfigPatchFromPreset,
   ENEMY_HIT_RAW_INPUT_KEYS,
   formatCompactHitBound,
@@ -9,12 +10,9 @@ import {
   resolveDesktopBossSkillDisplayDamage,
   resolveEffectivePoe1DesktopEnemyLevel,
   resolveNativeBossPresetDisplayDamage,
-  resolveNativeConvertedPresetBasePhysical,
   SURVIVE_LAB_RAW_INPUT_KEYS,
   getBossPresetGroupsForGame,
-  resolvePresetDamageForRollMode,
   stripPoe2ClientKeyMarkup,
-  UPSTREAM_POB1_BOSS_SKILLS,
   type BossSkillPreset,
   type EnemyCritMode,
   type EnemyDamageRollMode,
@@ -446,35 +444,19 @@ function SurviveControls({ locale, summary, raw, updateConfig }: SummaryProps & 
   );
 }
 
-export function editCustomHitInputs(raw: RawInputs, key: string, value: string, rolledDamage?: BossSkillPreset['damage']) {
-  const rawInputs = { ...raw };
-  const hasNativeOrCustomTag =
-    Boolean(findBossSkillPreset('poe1', String(rawInputs.bossSkillPreset ?? ''))) ||
-    Boolean(findBossSkillPreset('poe2', String(rawInputs.bossSkillPreset ?? ''))) ||
-    rawInputs.bossSkillPreset === 'custom';
-  const hasDesktopPreset =
-    !hasNativeOrCustomTag &&
-    typeof rawInputs.presetBossSkills === 'string' &&
-    rawInputs.presetBossSkills.trim() !== '' &&
-    rawInputs.presetBossSkills.trim() !== 'None' &&
-    Object.hasOwn(UPSTREAM_POB1_BOSS_SKILLS, rawInputs.presetBossSkills.trim());
-  if (rolledDamage && !hasDesktopPreset) {
-    // Custom rolls scale the input itself, so a materialized preset roll must use 1×.
-    for (const type of types) rawInputs[`enemy${type}Damage`] = rolledDamage[type];
-    delete rawInputs.enemyHitRollMode;
-  }
-  delete rawInputs.bossSkillPreset;
-  if (!hasDesktopPreset || key === 'enemyDamageType') {
-    delete rawInputs.presetBossSkills;
-    delete rawInputs.enemyDamageRollRange;
-  }
-  if (!value) delete rawInputs[key];
-  else if (key === 'enemyDamageType') rawInputs[key] = value;
-  else {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) rawInputs[key] = Math.min(1e12, Math.max(0, parsed));
-  }
-  return rawInputs;
+export function editCustomHitInputs(
+  raw: RawInputs,
+  key: string,
+  value: string,
+  rolledDamage?: BossSkillPreset['damage'],
+  effectiveEnemyLevel?: number,
+  summaryRollMode?: EnemyDamageRollMode,
+) {
+  return applyEnemyHitFieldEdit(raw, key, value, {
+    rolledDamage,
+    effectiveEnemyLevel,
+    summaryRollMode,
+  });
 }
 
 export function HitSimulator({ locale, build, updateConfig, defence, pending }: PanelProps) {
@@ -500,15 +482,8 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
         build.level,
       )
     : build.config.enemyLevel;
-  const needsLevelMaterialize = Boolean(
-    nativePreset &&
-    resolveNativeConvertedPresetBasePhysical(nativePreset, raw, mode) !== undefined &&
-    effectiveEnemyLevel !== nativePreset.enemyLevel,
-  );
-  const rolledDamage = nativePreset && (mode !== 'Average' || needsLevelMaterialize)
-    ? (needsLevelMaterialize
-      ? resolveNativeBossPresetDisplayDamage(nativePreset, raw, mode, true, effectiveEnemyLevel)
-      : resolvePresetDamageForRollMode(nativePreset, mode))
+  const activeNativeDamage = nativePreset
+    ? resolveNativeBossPresetDisplayDamage(nativePreset, raw, mode, true, effectiveEnemyLevel)
     : undefined;
   const desktopDamage = desktopSkill ? resolveDesktopBossSkillDisplayDamage(desktopSkill, raw, mode) : undefined;
   const [browse, setBrowse] = useState<boolean>();
@@ -537,7 +512,7 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
     if (key === 'enemyDamageType' && (nativePreset || desktopSkill) && types.some(type => type !== 'Physical' && Number(raw[`enemy${type}Pen`]) > 0)) {
       setExpanded(true);
     }
-    updateConfig({ rawInputs: editCustomHitInputs(raw, key, value, rolledDamage) });
+    updateConfig({ rawInputs: editCustomHitInputs(raw, key, value, activeNativeDamage, effectiveEnemyLevel, mode) });
   }
 
   function field(type: DefenceDamageType, penetration: boolean) {
@@ -553,7 +528,7 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
           data-testid={`calcs-custom-${penetration ? 'pen' : 'hit'}-${overwhelm ? 'overwhelm' : type.toLowerCase()}`}
           className={`${control} block w-full font-mono`}
           placeholder={uiText(locale, '默认', 'Auto', '預設')}
-          value={String(!penetration && rolledDamage ? rolledDamage[type] : raw[key] ?? '')}
+          value={String(!penetration && activeNativeDamage ? activeNativeDamage[type] : raw[key] ?? '')}
           onChange={event => edit(key, event.currentTarget.value)}
         />
       </label>
