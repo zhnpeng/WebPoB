@@ -999,11 +999,15 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
     const stepMatch = matchSkillNameInTitle(primary, titleHints?.stepTitle);
     const profileMatch = matchSkillNameInTitle(primary, titleHints?.profileTitle);
     const plannerMatch = matchSkillNameInTitle(primary, titleHints?.plannerTitle);
-    const titleRank = (stepMatch > 0 ? 4 : 0) + (profileMatch > 0 ? 2 : 0) + (plannerMatch > 0 ? 1 : 0);
-    const matchedLength = stepMatch || profileMatch || plannerMatch;
-    return { group, score: score(group, enabledGems, primary), titleRank, matchedLength };
+    return { group, score: score(group, enabledGems, primary), stepMatch, profileMatch, plannerMatch };
   });
-  const best = ranked.sort((a, b) => b.score - a.score || b.titleRank - a.titleRank || b.matchedLength - a.matchedLength)[0]?.group;
+  const best = ranked.sort(
+    (a, b) =>
+      b.score - a.score
+      || b.stepMatch - a.stepMatch
+      || b.profileMatch - a.profileMatch
+      || b.plannerMatch - a.plannerMatch,
+  )[0]?.group;
   return { skills, mainSkillGroupId: best?.id ?? '' };
 }
 

@@ -116,12 +116,19 @@ it.each([
   expect(build.skills.find(group => group.id === build.mainSkillGroupId)?.label).toBe(mainSkill);
 });
 
-it('prefers the longer localized skill name when both match the same title', () => {
-  const build = parseSkills([
-    { gems: [{ id: gemPath('SkillGemVolcano') }] },
-    { gems: [{ id: gemPath('SkillGemVolcanicFissure') }] },
-  ], { profileName: '终局火山裂缝' });
-  expect(build.skills.find(group => group.id === build.mainSkillGroupId)?.label).toBe('Volcanic Fissure');
+it('prefers the longer localized skill name inside step or profile titles even when planner names the shorter prefix skill', () => {
+  const volcanoSixLinks = [gemPath('SkillGemVolcano'), gemPath('SkillGemVolcanicFissure')].map(id => ({
+    gems: [{ id, level: 20 }, ...impalingBladeGroup.gems.slice(1), { id: gemPath('SupportGemArcaneTempo'), level: 1 }],
+  }));
+  for (const names of [
+    { profileName: '终局火山裂缝' },
+    { plannerName: 'Volcano', profileName: '终局火山裂缝' },
+    { plannerName: 'Volcano', profileName: 'Endgame', stepName: '终局火山裂缝' },
+    { plannerName: '火山', profileName: 'Volcano', stepName: '终局火山裂缝' },
+  ]) {
+    const build = parseSkills(volcanoSixLinks, names);
+    expect(build.skills.find(group => group.id === build.mainSkillGroupId)?.label).toBe('Volcanic Fissure');
+  }
 });
 
 it('prioritizes a damage skill over a linked item trigger named in the skill step title', () => {

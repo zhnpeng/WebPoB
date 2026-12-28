@@ -879,12 +879,12 @@ for _, gemKey in ipairs(gemKeys) do
         sup = ge.support and 1 or 0,
       }
       if isPoe2 then
+        rec.gid = g.gameId
         if g.uniqueTriggered then
           rec.ut = 1
           rec.geid = g.grantedEffectId
         end
         if not ge.support then
-          rec.gid = g.gameId
           rec.variantId = g.variantId
           rec.baseTypeName = g.baseTypeName
         end

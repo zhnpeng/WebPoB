@@ -474,7 +474,7 @@ export function mergeExportedLuaGems(
     const supportName = entry.cat === 'support' ? entry.en.replace(/\s+support$/i, '') : undefined;
     const lua = resolveExportedLuaGemRecord(entry, luaGems) ?? resolveExportedLuaGemRecord({ en: supportName }, luaGems);
     if (!lua || Boolean(lua.sup) !== (entry.cat === 'support')) return entry;
-    const luaMetadata = lua.gid ?? lua.gemId;
+    const luaMetadata = lua.gid ?? (lua.sup ? undefined : lua.gemId);
     if (!lua.snapshotIncomplete && game === 'poe2' && typeof entry.gid === 'string' && luaMetadata &&
         normalizeGemMetadata(entry.gid) !== normalizeGemMetadata(luaMetadata)) {
       const key = `${entry.cat}:${normalizeGemMetadata(luaMetadata)}`;

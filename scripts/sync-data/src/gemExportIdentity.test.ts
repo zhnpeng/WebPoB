@@ -155,6 +155,31 @@ describe('Lua export skill identity', () => {
 
     const support = { ...entry, id: 'poe2_other', cat: 'support' as const, gid: lua.gid.replace('/Gems/', '/Gem/') };
     expect(mergeExportedLuaGems([support], raw, 'poe2')).toEqual([support]);
+
+    // Support gems whose PoB2 Gems.lua table key (`SkillGem...Support`) differs from their
+    // client `g.gameId` (`SupportGem...`) must merge cleanly whether `gid` is exported or omitted.
+    const shippedHeft = {
+      id: 'poe2_heftsupport', en: 'Heft', cat: 'support' as const, color: 'red' as const,
+      tags: ['physical', 'support'], gid: 'Metadata/Items/Gem/SupportGemHeft',
+      altIds: ['HeftSupport', 'SkillGemHeftSupport', 'SupportGemHeft', 'SupportHeftPlayer'],
+    };
+    const freshHeft = {
+      en: 'Heft', sup: 1, gemId: 'Metadata/Items/Gems/SkillGemHeftSupport',
+      gid: 'Metadata/Items/Gem/SupportGemHeft', grantedEffectId: 'SupportHeftPlayer',
+      st: ['30% more Maximum Physical Damage'], reqTypes: ['Hit'],
+    };
+    const legacyNoGidHeft = {
+      en: 'Heft', sup: 1, gemId: 'Metadata/Items/Gems/SkillGemHeftSupport',
+      grantedEffectId: 'SupportHeftPlayer', st: ['30% more Maximum Physical Damage'], reqTypes: ['Hit'],
+    };
+    expect(mergeExportedLuaGems([shippedHeft], { SupportHeftPlayer: freshHeft }, 'poe2')[0]).toMatchObject({
+      id: 'poe2_heftsupport', gid: 'Metadata/Items/Gem/SupportGemHeft',
+      st: ['30% more Maximum Physical Damage'], reqTypes: ['Hit'],
+    });
+    expect(mergeExportedLuaGems([shippedHeft], { SupportHeftPlayer: legacyNoGidHeft }, 'poe2')[0]).toMatchObject({
+      id: 'poe2_heftsupport', gid: 'Metadata/Items/Gem/SupportGemHeft',
+      st: ['30% more Maximum Physical Damage'], reqTypes: ['Hit'],
+    });
   });
 
   it('preserves removed and internal gems while appending distinct playable active identities', () => {
@@ -642,6 +667,23 @@ end
       expect(enrichedUniques).toEqual(catalog.uniques);
       const exported = JSON.stringify({ game: 'poe2', count: enrichedUniques.length, uniques: enrichedUniques });
       expect(exported === shipped, 'repeat sync must preserve the manifest hash').toBe(true);
+
+      const rawGems = JSON.parse(await fs.readFile(targetPaths.gems, 'utf8')) as {
+        gems: Parameters<typeof mergeExportedLuaGems>[1];
+      };
+      expect(rawGems.gems.SupportHeftPlayer).toMatchObject({
+        en: 'Heft', sup: 1, gid: 'Metadata/Items/Gem/SupportGemHeft',
+      });
+      const shippedGems = JSON.parse(await fs.readFile(path.join(ROOT, 'apps/web/public/data/poe2-gems.json'), 'utf8')).gems;
+      const clearedSupports = shippedGems.map((gem: { id: string; cat: string; reqTypes?: string[] }) =>
+        gem.id === 'poe2_heftsupport' ? { ...gem, reqTypes: [] } : gem,
+      );
+      const mergedCatalog = mergeExportedLuaGems(clearedSupports, rawGems.gems, 'poe2');
+      expect(mergedCatalog).toHaveLength(shippedGems.length);
+      expect(mergedCatalog.find(g => g.id === 'poe2_heftsupport')?.reqTypes).toEqual(['Hit']);
+      expect(mergedCatalog.map(g => [g.id, g.gid])).toEqual(
+        shippedGems.map((g: { id: string; gid?: string }) => [g.id, g.gid]),
+      );
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
