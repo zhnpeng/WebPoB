@@ -5,13 +5,16 @@ import {
   type Build, type GameId, type Item, type Locale, type PassiveNode, type PassiveTreeData,
 } from '@webpob/core';
 import { toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
-import { computeJewelSocketPointCost, poe2LimitedJewelKey, resolveReusableSocketJewelId } from './itemBuildTransition';
+import {
+  computeJewelSocketPointCost, isPoe1InvalidHistoricJewelSocket, poe2LimitedJewelKey, resolveReusableSocketJewelId,
+} from './itemBuildTransition';
 import { resolveLocalizedItemDisplay } from './itemDisplayName';
 import {
   canFitJewelInDiscoverableSocket, findJewelSocketNearestLandmark, formatJewelSocketLandmarkLabel,
 } from './jewelSocketDiscovery';
 import { isJewelItem } from './jewelSockets';
 import { matchesCompiledPassiveSearch, type CompiledPassiveSearch } from './passiveTreeSearch';
+import { isClusterJewelItem } from './poe1/clusterSubgraphLayout';
 import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from './poe2/poe2JewelSockets';
 
 type JewelPreset = Pick<Item, 'name' | 'baseName' | 'explicits'> & {
@@ -60,6 +63,14 @@ export function socketItem(build: Build, nodeId: number) {
   return id ? build.items[id] : undefined;
 }
 
+export function canOpenPoe1TimelessForSocket(nodeId: number): boolean {
+  return !isPoe1InvalidHistoricJewelSocket(nodeId);
+}
+
+export function canOpenPoe1EndgameForSocket(build: Build, nodeId: number): boolean {
+  return !isClusterJewelItem(socketItem(build, nodeId));
+}
+
 export function jewelTitle(item: Item, game: GameId, locale: Locale) {
   const display = resolveLocalizedItemDisplay(item, locale, game);
   const title = stripPoe2ClientKeyMarkup(display.listTitle || display.displayBase);
@@ -97,8 +108,8 @@ export function allowsUniqueJewels(build: Build, tree: PassiveTreeData, nodeId: 
 export function treeJewelEditor(build: Build, tree: PassiveTreeData, nodeId: number) {
   const item = socketItem(build, nodeId);
   if (build.game === 'poe1') {
-    if (item && isHistoricTimelessJewel(item, build.game)) return 'timeless';
-    if (item?.rarity === 'UNIQUE' && [item.name, item.nameZh, item.nameZhTw].some(name =>
+    if (item && canOpenPoe1TimelessForSocket(nodeId) && isHistoricTimelessJewel(item, build.game)) return 'timeless';
+    if (item?.rarity === 'UNIQUE' && canOpenPoe1EndgameForSocket(build, nodeId) && [item.name, item.nameZh, item.nameZhTw].some(name =>
       /^(?:Watcher['’]s Eye|Forbidden (?:Flesh|Flame)|守望之眼|看守之眼|禁[断斷](?:之)?(?:火|肉|血肉|烈焰|火焰))$/i.test(name?.trim() ?? ''))) return 'endgame';
     return 'picker';
   }

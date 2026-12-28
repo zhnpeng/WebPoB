@@ -5,7 +5,8 @@ import { createEmptyBuild } from '@webpob/data';
 import { socketJewelInBuild } from './itemBuildTransition';
 import { compilePassiveSearchQuery } from './passiveTreeSearch';
 import {
-  compareTreeJewelRows, matchesTreeJewelRow, parseTreeJewelEdit, TREE_JEWEL_PRESETS,
+  canOpenPoe1EndgameForSocket, canOpenPoe1TimelessForSocket, compareTreeJewelRows, matchesTreeJewelRow,
+  parseTreeJewelEdit, TREE_JEWEL_PRESETS,
   treeJewelEditor, treeJewelHint, treeJewelRow, treeStashJewels,
 } from './passiveTreeJewelRouting';
 
@@ -152,6 +153,26 @@ it('routes empty PoE 2 sockets by stash availability and respects non-unique res
     build.items.active = item;
     expect(treeJewelEditor(build, tree, 2)).toBe('workshop');
   }
+});
+
+it('excludes nested PoE 1 sockets from Timeless actions and direct editing', () => {
+  const { build, tree } = fixture('poe1');
+  expect(canOpenPoe1TimelessForSocket(33753)).toBe(false);
+  expect(canOpenPoe1TimelessForSocket(65536)).toBe(false);
+  expect(canOpenPoe1TimelessForSocket(26725)).toBe(true);
+  build.tree.socketedJewels = { 33753: 'active' };
+  build.items.active = jewel('active', 'Timeless Jewel', 'Lethal Pride');
+  expect(treeJewelEditor(build, tree, 33753)).toBe('picker');
+});
+
+it('blocks the PoE 1 endgame builder on a cluster host but allows its nested Cobalt Jewel', () => {
+  const { build } = fixture('poe1');
+  build.items.host = { ...jewel('host', 'Medium Cluster Jewel'), name: 'Focus Core' };
+  build.items.nested = { ...jewel('nested', 'Cobalt Jewel'), name: 'Soul Glimmer' };
+  build.tree.socketedJewels = { 6910: 'host', 33753: 'nested' };
+  expect(canOpenPoe1EndgameForSocket(build, 6910)).toBe(false);
+  expect(canOpenPoe1EndgameForSocket(build, 33753)).toBe(true);
+  expect(canOpenPoe1EndgameForSocket(build, 26725)).toBe(true);
 });
 
 it('identifies the socket-specific PoE 1 editor without redirecting empty sockets', () => {

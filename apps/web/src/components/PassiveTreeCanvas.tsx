@@ -53,7 +53,7 @@ import { formatItemToPobText } from '@webpob/codec';
 import { allocateJewelSocketInBuild, computeJewelSocketPointCost } from '../utils/itemBuildTransition';
 import { describeJewelEvictionConflict } from '../utils/jewelSocketDiscovery';
 import {
-  allowsUniqueJewels, compareTreeJewelRows, jewelTitle, matchesTreeJewelRow,
+  allowsUniqueJewels, canOpenPoe1EndgameForSocket, canOpenPoe1TimelessForSocket, compareTreeJewelRows, jewelTitle, matchesTreeJewelRow,
   parseTreeJewelEdit, socketItem, TREE_JEWEL_PRESETS, treeJewelEditor, treeJewelHint,
   treeJewelRow, treeStashJewels,
 } from '../utils/passiveTreeJewelRouting';
@@ -3536,6 +3536,8 @@ export function PassiveTreeCanvas() {
   };
 
   const pickerItem = jewelModalNodeId === null ? undefined : socketItem(build, jewelModalNodeId);
+  const allowTimeless = build.game === 'poe1' && jewelModalNodeId !== null && canOpenPoe1TimelessForSocket(jewelModalNodeId);
+  const allowEndgame = build.game === 'poe1' && jewelModalNodeId !== null && canOpenPoe1EndgameForSocket(build, jewelModalNodeId);
   const pickerDisplay = pickerItem && resolveLocalizedItemDisplay(pickerItem, locale, build.game);
   const stashJewels = useMemo(() => jewelModalNodeId === null ? [] : treeStashJewels(build, tree, jewelModalNodeId),
     [jewelModalNodeId, build, tree]);
@@ -5348,7 +5350,7 @@ export function PassiveTreeCanvas() {
                 >
                   {uiText(locale, '星团珠宝工坊 (308)', 'Cluster Jewel (308)')}
                 </button>
-                <button
+                {allowTimeless && <button
                   type="button"
                   data-testid="jewel-modal-timeless-tab"
                   onClick={() => setJewelModalTab('timeless')}
@@ -5359,26 +5361,26 @@ export function PassiveTreeCanvas() {
                   }`}
                 >
                   {uiText(locale, '永恒珠宝 (军团基石)', 'Timeless Jewels', '永恆珠寶 (軍團關鍵天賦)')}
-                </button>
+                </button>}
               </div>
             )}
 
-            {build.game === 'poe1' && (
+            {(allowTimeless || allowEndgame) && (
               <div className="flex flex-wrap gap-2 text-xs font-medium">
-                {jewelModalTab !== 'timeless' && (
+                {allowTimeless && jewelModalTab !== 'timeless' && (
                   <button type="button" data-testid="tree-socket-open-timeless-finder"
                     onClick={() => { setFinderSocket(jewelModalNodeId); setJewelModalNodeId(null); }}
                     className="flex-1 rounded border border-amber-500/50 bg-amber-500/10 p-2 text-amber-200">
                     {uiText(locale, '编辑永恒珠宝编号 / 词缀', 'Edit Timeless seed / modifiers', '編輯永恆珠寶編號 / 詞綴')}
                   </button>
                 )}
-                <button type="button" data-testid="tree-socket-open-endgame-builder"
+                {allowEndgame && <button type="button" data-testid="tree-socket-open-endgame-builder"
                   onClick={() => { setEndgameBuilderSocket(jewelModalNodeId); setJewelModalNodeId(null); }}
                   className="flex-1 rounded border border-rose-500/50 bg-rose-500/10 p-2 text-rose-200">
                   <span data-testid="jewel-modal-open-endgame-builder-btn" className="block">
                     {uiText(locale, '打开守望之眼 / 禁断珠宝工坊', "Open Watcher's Eye / Forbidden builder", '開啟看守之眼 / 禁斷珠寶工坊')}
                   </span>
-                </button>
+                </button>}
               </div>
             )}
 
@@ -5428,7 +5430,7 @@ export function PassiveTreeCanvas() {
                 </div>
             )}
 
-            {jewelModalTab === 'timeless' && build.game === 'poe1' ? (
+            {jewelModalTab === 'timeless' && allowTimeless ? (
               <div className="space-y-2 text-xs">
                 <button type="button" data-testid="jewel-modal-open-timeless-btn" onClick={() => { setFinderSocket(jewelModalNodeId); setJewelModalNodeId(null); }} className="max-w-full rounded border border-amber-500/40 px-3 py-2 text-amber-200">{t(locale, 'timeless.open')}</button>
                 <div className="text-[11px] text-zinc-400">

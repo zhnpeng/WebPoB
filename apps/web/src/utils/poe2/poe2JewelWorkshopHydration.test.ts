@@ -12,7 +12,7 @@ import { listDiscoverableJewelSockets } from '../jewelSocketDiscovery';
 import { clearJewelWorkshopSession, getPoe2WorkshopSessionDraft, savePoe2WorkshopSessionDraft } from '../jewelWorkshopSession';
 import {
   buildPoe2WorkshopItem, buildTimeLostExplicitLines, buildTimeLostItem, defaultWorkshopParameters,
-  parsePoe2WorkshopJewelItem, POE2_DARKNESS_MODS, POE2_HEART_PREFIXES, POE2_HEART_SUFFIXES,
+  mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, POE2_DARKNESS_MODS, POE2_HEART_PREFIXES, POE2_HEART_SUFFIXES,
   POE2_TIME_LOST_MOD_CATALOG, POE2_WORKSHOP_JEWEL_BASE_NAMES, POE2_WORKSHOP_JEWEL_NAMES,
   rings, workshopGems, workshopKeystones, workshopNotables, type WorkshopParameters,
 } from './poe2JewelWorkshopHydration';
@@ -136,6 +136,22 @@ describe('PoE 2 workshop item hydration', () => {
     expect(parse(rawOnly(['力抗黑暗', 'Time-Lost Diamond', bonus1, bonus2].join('\n'))))
       .toEqual({ kind: 'Against the Darkness', bonus1, bonus2 });
   });
+  it('promotes Magic Time-Lost jewels only above two affixes and retains non-explicit provenance', () => {
+    const rolls = [roll('JewelRadiusAreaofEffect', '3')];
+    const source: Item = {
+      ...buildTimeLostItem('Ruby', 'Small', rolls), rarity: 'MAGIC', doubleCorrupted: true, sanctified: true,
+      implicits: ['+5 to Strength', '+8 to Dexterity'],
+      modLines: [{ bucket: 'enchant', line: '+5 to Strength' }, { bucket: 'rune', line: '+8 to Dexterity' }],
+    };
+    const merge = (extra: typeof rolls) => mergePoe2WorkshopItemWithSource(
+      buildTimeLostItem('Ruby', 'Large', [...rolls, ...extra]), source, { tree, edited: true });
+    expect(merge([]).rarity).toBe('MAGIC');
+    const upgraded = merge([roll('JewelRadiusSmallNodeEffect', '20')]);
+    expect(upgraded.rarity).toBe('RARE');
+    expect(upgraded.modLines?.slice(0, 2)).toEqual(source.modLines);
+    expect(upgraded.rawText).toContain('Sanctified\nTwice Corrupted');
+    expect(source.rarity).toBe('MAGIC');
+  });
   it('rejects unsupported or incomplete configurations', () => {
     expect(parse(null)).toBeNull();
     expect(parsePoe2WorkshopJewelItem(undefined, tree)).toBeNull();
@@ -215,6 +231,76 @@ describe('PoE 2 workshop socket selection and updates', () => {
     clearJewelWorkshopSession();
     build = starter();
     locale = 'en';
+  });
+
+  it.each([
+    {
+      name: 'Storm Scar', rarity: 'RARE', base: 'Time-Lost Ruby', header: 'Radius: Small',
+      implicit: '10% increased Damage', original: 'Notable Passive Skills in Radius also grant 3% increased Area of Effect',
+      updated: 'Notable Passive Skills in Radius also grant 2% increased Area of Effect',
+    },
+    {
+      name: 'Heroic Tragedy', rarity: 'UNIQUE', base: 'Timeless Jewel', header: 'Limited to: 1 Historic',
+      implicit: 'Corrupted Blood cannot be inflicted on you',
+      original: 'Remembrancing 500 songworthy deeds by the line of Vorana\nPassives in radius are Conquered by the Kalguur',
+      updated: 'Remembrancing 600 songworthy deeds by the line of Vorana',
+    },
+  ])('preserves imported $name in both preview and equip before and after editing', async fixture => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', { setTimeout, clearTimeout });
+    try {
+      const node = 28544;
+      const ruby = fixture.name === 'Storm Scar';
+      const raw = ['Rarity: ' + fixture.rarity, fixture.name, fixture.base, fixture.header, 'Implicits: 1',
+        fixture.implicit, fixture.original, 'Corrupted'].join('\n');
+      const source = parseItemText(raw, 'imported', 'poe2')!;
+      if (ruby) Object.assign(source, { nameZh: '风暴之痕', nameZhTw: '風暴之痕' });
+      Object.assign(source, { itemLevel: 82, quality: 12, league: 'Standard' });
+      expect(source).toMatchObject({ name: fixture.name, rarity: fixture.rarity, implicits: [fixture.implicit], corrupted: true });
+      const original = structuredClone(source);
+      build = allocateAndSocketJewelInBuild(build, node, source, tree);
+      const open = () => render(node);
+      open();
+      hooks.effects.find(effect => effect.deps.length === 0)!.run();
+      await Promise.resolve();
+      async function update() {
+        open();
+        hooks.effects.find(effect => effect.deps[0] === build)!.run();
+        await vi.advanceTimersByTimeAsync(200);
+        const button = open().byId('equip');
+        expect(button.props.disabled).toBe(false);
+        button.props.onClick();
+        expect(build.tree.socketedJewels?.[node]).toBe('imported');
+        expect(previewBuild.tree.socketedJewels?.[node]).toBe('imported');
+        expect(build.items.imported).toStrictEqual(previewBuild.items.imported);
+        return build.items.imported!;
+      }
+      const unchanged = await update();
+      expect(unchanged).toStrictEqual(original);
+      expect(unchanged).not.toBe(source);
+      expect(unchanged.implicits).not.toBe(source.implicits);
+
+      if (ruby) open().change('radius', 'Medium');
+      open().byId(ruby ? 'roll-0' : 'seed').props.onChange({ currentTarget: { value: ruby ? '2' : '600' } });
+      const edited = await update();
+      const { explicits, rawText, modLines, ...metadata } = original;
+      expect(edited).toMatchObject(metadata);
+      expect(edited.explicits).toContain(fixture.updated);
+      expect(edited.modLines?.filter(mod => mod.bucket !== 'explicit')).toEqual(modLines?.filter(mod => mod.bucket !== 'explicit'));
+      expect(edited.modLines).toContainEqual({ bucket: 'explicit', line: fixture.updated });
+      expect(edited.rawText).toContain('Rarity: ' + fixture.rarity + '\n' + fixture.name + '\n' + fixture.base);
+      expect(edited.rawText).toContain('Implicits: 1\n' + fixture.implicit);
+      expect(edited.rawText).toContain(fixture.updated);
+      expect(edited.rawText).not.toContain(fixture.original.split('\n')[0]!);
+      expect(edited.rawText).toMatch(/\nCorrupted$/);
+      expect(edited.rawText).toContain(ruby ? 'Radius: Medium' : 'Limited to: 1 Historic');
+      expect(parse(parseItemText(edited.rawText!, 'reimported', 'poe2'))).toMatchObject(
+        ruby ? { radius: 'Medium', rolls: [roll('JewelRadiusAreaofEffect', '2')] } : { seed: 600, conqueror: 'Vorana' });
+      expect(source).toStrictEqual(original);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each([

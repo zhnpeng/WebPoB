@@ -15,7 +15,8 @@ import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../u
 import {
   adornedModes, buildPoe2WorkshopItem, buildTimeLostExplicitLines, canAddTimeLostMod, clampAdornedEffect,
   clampSeed, clampTimeLostRoll, defaultRoll, defaultTimeLostRolls, defaultWorkshopParameters, filterTimeLostMods,
-  fleshDownsides, parsePoe2WorkshopJewelItem, rings, ringZh, seedBounds, timeLostCounts, timeLostLabel, timeLostRadii,
+  fleshDownsides, mergePoe2WorkshopItemWithSource, parsePoe2WorkshopJewelItem, rings, ringZh, seedBounds,
+  timeLostCounts, timeLostLabel, timeLostRadii,
   workshopBaseZh, workshopGems, workshopKeystones, workshopNotables, workshopSeedInput,
   POE2_DARKNESS_MODS, POE2_HEART_PREFIXES, POE2_HEART_SUFFIXES, POE2_WORKSHOP_JEWEL_BASE_NAMES, POE2_WORKSHOP_JEWEL_NAMES,
   type AdornedMode, type TimeLostBase, type TimeLostRadius, type TimeLostRoll, type WorkshopKind,
@@ -123,7 +124,10 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const leader = selected?.conqueror ?? conqueror;
   const item = useMemo(() => buildPoe2WorkshopItem(tree, { ...parameters, seed, conqueror: leader }),
     [tree, parameters, seed, leader]);
-  const geometry = useMemo(() => resolveJewelRadiusSpec(item, 'poe2', tree, tree.nodes[socket], allocated), [item, tree, socket, allocated]);
+  const currentAtSocket = build.items[build.tree.socketedJewels?.[socket] ?? ''];
+  const effectiveItem = useMemo(() => mergePoe2WorkshopItemWithSource(item, currentAtSocket, { edited: editor.edited, tree }),
+    [item, currentAtSocket, editor.edited, tree]);
+  const geometry = useMemo(() => resolveJewelRadiusSpec(effectiveItem, 'poe2', tree, tree.nodes[socket], allocated), [effectiveItem, tree, socket, allocated]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
   const notableCountInRadius = affected.filter(node => node.kind === 'notable').length;
   const seedValid = Number.isInteger(seed) && seed >= minSeed && seed <= maxSeed;
@@ -161,7 +165,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     setPreview(null); setError(false);
     if (!valid) return;
     const timer = window.setTimeout(() => {
-      const next = allocateAndSocketJewelInBuild(build, socket, item, tree);
+      const next = allocateAndSocketJewelInBuild(build, socket, effectiveItem, tree);
       void calculateBatchInWorker([{ key: 'before', build }, { key: 'after', build: next }], locale).then(results => {
         if (!alive) return;
         const before = results.before!, after = results.after!;
@@ -170,7 +174,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       }).catch(() => { if (alive) setError(true); });
     }, 200);
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [build, item, socket, locale, valid, tree]);
+  }, [build, effectiveItem, socket, locale, valid, tree]);
   const control = 'w-full min-w-0 max-w-full rounded border border-slate-600 bg-slate-950 p-2 text-sm';
   const counts = timeLostCounts(radius, rolls);
   const options = kind === 'Time-Lost' ? filterTimeLostMods(base, filter) : [];
@@ -393,14 +397,11 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         </div>
         <button type="button" data-testid="poe2-workshop-equip" disabled={!valid || !preview} onClick={() => {
           if (!valid || !preview) return;
-          const existingAtSocket = build.items[build.tree.socketedJewels?.[socket] ?? ''];
-          const existingParsed = parsePoe2WorkshopJewelItem(existingAtSocket, tree);
-          const sameJewel = existingParsed?.kind === kind &&
-            ((kind !== 'Time-Lost' && kind !== 'Grand Spectrum') || existingParsed.base === base);
-          const finalId = sameJewel
+          // Only compatible edits return a clone of the socketed jewel.
+          const finalId = effectiveItem !== item
             ? resolveReusableSocketJewelId(build, socket, 'poe2-workshop')
             : `poe2-workshop-${crypto.randomUUID()}`;
-          const finalItem = { ...item, id: finalId };
+          const finalItem = { ...effectiveItem, id: finalId };
           transformBuild(cur => allocateAndSocketJewelInBuild(cur, socket, finalItem, tree));
           savePoe2WorkshopSessionDraft(socket, finalItem, build.id);
           onClose();

@@ -4,7 +4,7 @@ import {
   createPoe2SplitPersonalityItem, detectPoe2SplitPersonalityClassId,
   POE2_SPLIT_PERSONALITY_VARIANTS, type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
-import { interpolateModRanges, parseItemText } from '@webpob/codec';
+import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
 import { localizeStatLine, localizeText, normalizeStatLineToEn, toSimplifiedZh, uiText } from '@webpob/i18n';
 
@@ -580,6 +580,52 @@ export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: Worksho
       ...(['Controlled Metamorphosis', 'Against the Darkness', 'From Nothing', 'Heroic Tragedy', 'Undying Hate'].includes(kind) ? [`Radius: ${header}`] : []), '--------',
       ...explicits,
       ...(corrupted ? ['Corrupted'] : [])].join('\n') };
+}
+
+export function mergePoe2WorkshopItemWithSource(
+  builtItem: Item, sourceItem: Item | undefined | null, opts: { edited: boolean; tree: PassiveTreeData },
+): Item {
+  const source = parsePoe2WorkshopJewelItem(sourceItem, opts.tree);
+  if (!sourceItem || !source) return builtItem;
+  const built = parsePoe2WorkshopJewelItem(builtItem, opts.tree);
+  if (!built || source.kind !== built.kind ||
+    ((source.kind === 'Time-Lost' || source.kind === 'Grand Spectrum') && source.base !== built.base)) {
+    return builtItem;
+  }
+
+  const merged = structuredClone(sourceItem);
+  if (!opts.edited) return merged;
+
+  if (built.kind === 'Time-Lost' && built.radius && built.rolls && merged.rarity === 'MAGIC' && builtItem.rarity === 'RARE') {
+    // A radius upgrade consumes one prefix, even when Large adds two lines.
+    const counts = timeLostCounts(built.radius, built.rolls);
+    if (counts.P + counts.S > 2) merged.rarity = 'RARE';
+  }
+  if (built.kind === 'The Adorned' && source.adornedMode !== built.adornedMode) {
+    merged.variant = builtItem.variant;
+    merged.selectedVariant = builtItem.selectedVariant;
+  }
+  merged.explicits = [...builtItem.explicits];
+  const limitHeader = /^(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+/i;
+  const mods = merged.explicits.filter(line => !limitHeader.test(line));
+  merged.modLines = [
+    ...(merged.modLines ?? []).filter(mod => mod.bucket !== 'explicit'),
+    ...(builtItem.modLines?.filter(mod => mod.bucket === 'explicit') ?? mods.map(line => ({
+      bucket: 'explicit' as const, line: stripItemModTags(line),
+      ...(line.includes('{desecrated}') ? { desecrated: true } : {}),
+    }))),
+  ];
+
+  // The codec reads Radius from raw text. Workshop templates can carry the limit
+  // in either raw text or explicits, but PoB needs a single header before Implicits.
+  const headers = [...builtItem.explicits, ...(builtItem.rawText ?? '').split(/\r?\n/),
+    ...(sourceItem.rawText ?? '').split(/\r?\n/), ...sourceItem.explicits];
+  const limit = headers.find(line => limitHeader.test(line));
+  const radius = headers.find(line => /^Radius\s*:/i.test(line));
+  const rawText = [radius, sourceItem.rawText].filter(Boolean).join('\n');
+  const raw = formatItemToPobText({ ...merged, explicits: mods, rawText }, 'poe2');
+  merged.rawText = limit ? raw.replace(/^Implicits:/m, `${limit}\nImplicits:`) : raw;
+  return merged;
 }
 
 // The client and the workshop historically used different Traditional Chinese names.
