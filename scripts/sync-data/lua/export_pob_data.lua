@@ -959,9 +959,11 @@ for _, gemKey in ipairs(gemKeys) do
             rec.statSets[i] = exported
             if rec.parts and snapshot then
               local flags = part.baseFlags or {}
+              local attackFlag = (flags.attack or flags.nonWeaponAttack) and true
+                or ((flags.attack == false or flags.nonWeaponAttack == false) and false or nil)
               table.insert(rec.parts, {
                 idx = i, name = part.label, bd = exported.bd, de = exported.de, st = exported.st,
-                attack = flags.attack or flags.nonWeaponAttack, spell = flags.spell,
+                attack = attackFlag, spell = flags.spell,
                 melee = flags.melee, area = flags.area, projectile = flags.projectile, cmods = snapshot.cmods,
                 hit = flags.hit, am = exported.am,
                 sdata = exported.sdata, ls = exported.ls,

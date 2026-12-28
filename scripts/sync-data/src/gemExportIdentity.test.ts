@@ -233,21 +233,64 @@ describe('Lua export skill identity', () => {
     expect(removedGround).not.toHaveProperty('st');
     expect(removedGround).not.toHaveProperty('stZhTw');
 
-    // 3. Removing all level fields or dropping multi-part statSets clears ls / parts completely.
+    // 3. Omitting baseFlags clears flags, explicit false flags survive, and empty ls clears cleanly.
     const [mergedClearedLs] = mergeExportedLuaGems([existing[0]!], {
       [gid]: {
         en: 'Blood Nova', sup: 0, gemId: gid,
         statSets: [
-          { label: 'Nova', sdata: { fromItem: true } },
+          { label: 'Nova', baseFlags: { attack: false, area: false, hit: false }, sdata: { fromItem: true } },
           { label: 'Blood Ground', ls: { 17: {} } },
         ],
       },
     }, 'poe2');
+    const flaggedNova = mergedClearedLs?.parts?.find(p => p.name === 'Nova');
     const clearedGround = mergedClearedLs?.parts?.find(p => p.name === 'Blood Ground');
-    expect(clearedGround).toEqual({ idx: 2, name: 'Blood Ground', nameZhTw: '鮮血地面', attack: true, area: true, hit: false });
+    expect(flaggedNova).toEqual({
+      idx: 1, name: 'Nova', nameZh: '新星', attack: false, area: false, hit: false, sdata: { fromItem: true },
+    });
+    expect(clearedGround).toEqual({ idx: 2, name: 'Blood Ground', nameZhTw: '鮮血地面' });
+    expect(clearedGround).not.toHaveProperty('attack');
+    expect(clearedGround).not.toHaveProperty('area');
+    expect(clearedGround).not.toHaveProperty('hit');
     expect(clearedGround).not.toHaveProperty('sdata');
     expect(clearedGround).not.toHaveProperty('ls');
 
+    // 4. Inserting a new named part before an existing part never copies the displaced part's translations.
+    const [mergedInserted] = mergeExportedLuaGems([existing[0]!], {
+      [gid]: {
+        en: 'Blood Nova', sup: 0, gemId: gid,
+        statSets: [
+          { label: 'Nova', baseFlags: { attack: true, area: true }, sdata: { fromItem: true } },
+          { label: 'New Ground', baseFlags: { area: true }, st: ['Old stat'], sdata: { fromItem: true } },
+          { label: 'Blood Ground', baseFlags: { attack: true, area: true, hit: false }, st: ['Old stat'], sdata: { fromItem: true } },
+        ],
+      },
+    }, 'poe2');
+    expect(mergedInserted?.parts).toEqual([
+      { idx: 1, name: 'Nova', nameZh: '新星', attack: true, area: true, sdata: { fromItem: true } },
+      { idx: 2, name: 'New Ground', area: true, st: ['Old stat'], sdata: { fromItem: true } },
+      { idx: 3, name: 'Blood Ground', nameZhTw: '鮮血地面', attack: true, area: true, hit: false, st: ['Old stat'], stZhTw: ['舊詞條'], sdata: { fromItem: true } },
+    ]);
+
+    // 5. Seeding a new Lua-owned multi-part gem uses the exact same statSet normalization on pass 1 and pass 2.
+    const seedRaw = {
+      [gid]: {
+        en: 'Blood Nova', sup: 0, gemId: gid,
+        parts: [
+          { idx: 1, name: 'Nova', attack: true, area: false, st: [], sdata: { fromItem: true, radius: 16 } },
+        ],
+        statSets: [
+          { label: 'Nova', baseFlags: { attack: true, area: false }, st: [], sdata: { fromItem: true, radius: 42 } },
+        ],
+      },
+    };
+    const [seededPass1] = mergeExportedLuaGems([], seedRaw, 'poe2');
+    const [seededPass2] = mergeExportedLuaGems([seededPass1!], seedRaw, 'poe2');
+    expect(seededPass1?.parts).toEqual([{ idx: 1, name: 'Nova', attack: true, area: false, sdata: { fromItem: true, radius: 42 } }]);
+    expect(seededPass1?.parts?.[0]).not.toHaveProperty('st');
+    expect(seededPass2).toEqual(seededPass1);
+
+    // 6. Dropping multi-part statSets/parts clears parts completely.
     const [mergedSinglePart] = mergeExportedLuaGems([existing[0]!], {
       [gid]: { en: 'Blood Nova', sup: 0, gemId: gid, am: 312 },
     }, 'poe2');

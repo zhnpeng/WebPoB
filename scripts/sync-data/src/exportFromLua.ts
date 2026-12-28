@@ -326,25 +326,22 @@ function buildLuaOwnedLevel(snapshot: ExportedGemLevel, previous?: ExportedGemLe
 }
 
 function buildLuaOwnedPart(source: ExportedStatSet | GemPartEntry, idx: number, previous?: GemPartEntry): GemPartEntry {
-  const isPartEntry = 'idx' in source;
   const name = ('name' in source && typeof source.name === 'string' ? source.name : source.label) ?? previous?.name ?? `Part ${idx}`;
   const next: GemPartEntry = { idx, name };
   if (previous?.nameZh) next.nameZh = previous.nameZh;
   if (previous?.nameZhTw) next.nameZhTw = previous.nameZhTw;
 
   if (source.baseFlags) {
-    if (source.baseFlags.attack || source.baseFlags.nonWeaponAttack) next.attack = true;
-    if (source.baseFlags.spell) next.spell = true;
-    if (source.baseFlags.melee) next.melee = true;
-    if (source.baseFlags.area) next.area = true;
-    if (source.baseFlags.projectile) next.projectile = true;
-    if (source.baseFlags.hit !== undefined) next.hit = source.baseFlags.hit;
+    const flags = source.baseFlags;
+    if (flags.attack || flags.nonWeaponAttack) next.attack = true;
+    else if (flags.attack === false || flags.nonWeaponAttack === false) next.attack = false;
+    for (const flag of ['spell', 'melee', 'area', 'projectile', 'hit'] as const) {
+      if (typeof flags[flag] === 'boolean') next[flag] = flags[flag];
+    }
   } else {
     for (const flag of ['attack', 'spell', 'melee', 'area', 'projectile', 'hit'] as const) {
-      const value = isPartEntry
-        ? (source as GemPartEntry)[flag]
-        : (flag in source ? (source as GemPartEntry)[flag] : previous?.[flag]);
-      if (value !== undefined) next[flag] = value;
+      const value = (source as GemPartEntry)[flag];
+      if (typeof value === 'boolean') next[flag] = value;
     }
   }
 
@@ -375,11 +372,19 @@ function refreshLuaOwnedParts(
   existingParts: readonly GemPartEntry[],
   incomingSets: readonly (ExportedStatSet | GemPartEntry)[],
 ): GemPartEntry[] {
+  const incomingNames = new Set(
+    incomingSets
+      .map(source => ('name' in source && typeof source.name === 'string' ? source.name : source.label))
+      .filter((name): name is string => Boolean(name)),
+  );
+  const used = new Set<GemPartEntry>();
   return incomingSets.map((source, index) => {
     const idx = index + 1;
     const label = 'name' in source && typeof source.name === 'string' ? source.name : source.label;
-    const previous = (label ? existingParts.find(part => part.name === label) : undefined)
-      ?? existingParts.find(part => part.idx === idx);
+    const previous = label
+      ? existingParts.find(part => !used.has(part) && part.name === label)
+      : existingParts.find(part => !used.has(part) && part.idx === idx && !incomingNames.has(part.name));
+    if (previous) used.add(previous);
     return buildLuaOwnedPart(source, idx, previous);
   });
 }
@@ -394,7 +399,10 @@ function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2
     if (lua[key] !== undefined) enriched[key] = lua[key];
   }
   if (lua.parts && !entry.parts) {
-    enriched.parts = structuredClone(lua.parts);
+    const incomingParts = lua.statSets ?? lua.parts;
+    if (incomingParts.length) {
+      enriched.parts = refreshLuaOwnedParts([], incomingParts);
+    }
   } else if (entry.parts && hasLuaOwnedParts(entry)) {
     const incomingParts = lua.statSets ?? lua.parts;
     if (incomingParts?.length) {
