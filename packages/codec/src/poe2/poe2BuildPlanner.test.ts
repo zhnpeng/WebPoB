@@ -55,6 +55,13 @@ const legacyBleedSupports = [
   ['poe2_bleedsupportthree', 'Metadata/Items/Gems/SupportGemLacerateThree'],
   ['poe2_bleedsupportfour', 'Metadata/Items/Gems/SupportGemLacerateFour'],
 ] as const;
+const hiddenItemSkills = [
+  ['SkillGemTriggeredCraterFromEnduranceCharge', 'TriggeredCraterFromEnduranceChargePlayer'],
+  ['SkillGemTriggeredBoneShrapnelOnPin', 'TriggeredBoneShrapnelOnPinPlayer'],
+  ['SkillGemTriggeredAcceleratedGrowthOnDrench', 'TriggeredAcceleratedGrowthOnDrenchPlayer'],
+  ['SkillGemTriggeredElementalDischargeOnConsumeIgnite', 'TriggeredElementalDischargeOnConsumeIgnitePlayer'],
+  ['SkillGemTriggeredIceFragmentsOnHit', 'TriggeredIceFragmentsOnHitPlayer'],
+] as const;
 
 function readFixture(name: string): string {
   return fs.readFileSync(path.join(FIXTURE_DIR, name), 'utf8');
@@ -919,10 +926,54 @@ describe('Export whitelist, edge cases, and lossless round-trip', () => {
     }
   });
 
-  it('round-trips Impaling Blade and both Ice Fragments identities through .build', () => {
+  it.each(hiddenItemSkills)('imports the hidden .build alias %s', (id, gemId) => {
+    const { build, diagnostics } = importBuildFromPoe2BuildPlanner(JSON.stringify({
+      name: 'Item-triggered skill',
+      ascendancy: 'Duelist2',
+      skills: [{ id, additional_text: 'Level 18' }],
+    }));
+
+    expect(diagnostics.skippedGems).toEqual([]);
+    expect(build.skills).toMatchObject([{ gems: [{ gemId, level: 18 }] }]);
+    expect(getGemById('poe2', gemId, '1_0')).toMatchObject({ category: 'active', internalOnly: true });
+  });
+
+  it('skips hidden primary gems, extra active gems and supports in .build exports', () => {
+    const catalog = getGemsForGame('poe2', '1_0');
+    const hiddenSupport = {
+      ...getGemById('poe2', 'poe2_heftsupport', '1_0')!,
+      id: 'test_hidden_support',
+      gameId: 'Metadata/Items/Gems/SupportGemTestHidden',
+      internalOnly: true,
+    };
+    const build = createSyntheticPoe2Build();
+    const [hiddenPrimary, hiddenSecondary] = hiddenItemSkills;
+    build.skills = [
+      ...hiddenItemSkills.map(([, gemId]) => skillGroup(gemId, [gemId])),
+      skillGroup('hidden-primary', [hiddenPrimary[1], 'poe2_spark', hiddenSupport.id], 1),
+      skillGroup('hidden-secondary', ['SkillGemCastOnCritical', hiddenSecondary[1], 'poe2_comet']),
+    ];
+
+    setRegisteredGems('poe2', [...catalog, hiddenSupport]);
+    try {
+      const exported = exportBuildToPoe2BuildPlanner(build, { includeItemHints: false });
+      expect(exported.stats).toMatchObject({ skillCount: 2, supportCount: 1, skippedGems: 8 });
+      assertExportWhitelist(exported.file, tree10SidSet);
+      expect(exported.file.skills).toEqual([
+        { id: 'Metadata/Items/Gems/SkillGemSpark', additional_text: 'Level 1' },
+        {
+          id: 'Metadata/Items/Gems/SkillGemCastOnCritical', additional_text: 'Level 1',
+          support_skills: [{ id: 'Metadata/Items/Gems/SkillGemComet', additional_text: 'Level 1' }],
+        },
+      ]);
+    } finally {
+      setRegisteredGems('poe2', catalog);
+    }
+  });
+
+  it('round-trips the official Impaling Blade and Ice Fragments gems through .build', () => {
     const cases = [
       ['poe2_triggeredimpalingbladeonstun', 'Metadata/Items/Gems/SkillGemTriggeredImpalingBladeOnStun', 17],
-      ['TriggeredIceFragmentsOnHitPlayer', 'Metadata/Items/Gems/SkillGemTriggeredIceFragmentsOnHit', 18],
       ['poe2_icefragments', 'Metadata/Items/Gem/SkillGemIceFragments', 19],
     ] as const;
     const build = createSyntheticPoe2Build();
@@ -934,6 +985,7 @@ describe('Export whitelist, edge cases, and lossless round-trip', () => {
 
     const exported = exportBuildToPoe2BuildPlanner(build, { includeItemHints: false });
     expect(exported.stats.skippedGems).toBe(0);
+    assertExportWhitelist(exported.file, tree10SidSet);
     expect(exported.file.skills).toEqual(cases.map(([, id, level]) => ({ id, additional_text: `Level ${level}` })));
 
     const restored = importBuildFromPoe2BuildPlanner(exported.json);

@@ -32,6 +32,8 @@ beforeAll(() => {
 const gemPath = (id: string) => `Metadata/Items/Gems/${id}`;
 const impalingBladePath = gemPath('SkillGemTriggeredImpalingBladeOnStun');
 const evisceratePath = gemPath('SkillGemEviscerate');
+const sandblastPath = gemPath('SkillGemSandblast');
+const slicingWindsPath = gemPath('SkillGemSlicingWinds');
 const heftPath = 'Metadata/Items/Gem/SupportGemHeft';
 
 const triggeredSkills = [
@@ -52,29 +54,32 @@ const triggeredSkills = [
 
 type SkillGroups = NonNullable<NonNullable<MaxrollPoe2Profile['skills']>['steps']>[number]['skills'];
 
-function parseSkills(skills: SkillGroups) {
+function parseSkills(skills: SkillGroups, name?: string, profileName?: string) {
   return parseMaxrollPoe2Planner({
-    profiles: [{ class: 'StrDexFour', ascendancy: 'Duelist2', skills: { steps: [{ skills }] } }],
+    name,
+    data: { profiles: [{ name: profileName, class: 'StrDexFour', ascendancy: 'Duelist2', skills: { steps: [{ skills }] } }] },
   });
 }
 
-it('imports the five-link Impaling Blade from e8bz1g07 variant 16 as a secondary skill', () => {
-  const build = parseSkills([
-    { gems: [{ id: evisceratePath, level: 20 }] },
-    {},
-    {},
-    { name: undefined, gems: [
-      { id: impalingBladePath, level: 17 },
-      { id: heftPath, level: 1 },
-      { id: gemPath('SupportGemHeavySwing'), level: 20 },
-      { id: gemPath('SupportGemMagnifiedEffectTwo'), level: 20 },
-      { id: gemPath('SupportGemBrutalityTwo'), level: 20 },
-    ] },
-  ]);
+const impalingBladeGroup = { gems: [
+  { id: impalingBladePath, level: 17 },
+  { id: heftPath, level: 1 },
+  { id: gemPath('SupportGemHeavySwing'), level: 20 },
+  { id: gemPath('SupportGemMagnifiedEffectTwo'), level: 20 },
+  { id: gemPath('SupportGemBrutalityTwo'), level: 20 },
+] };
+const sixLinkGroups = [sandblastPath, slicingWindsPath, evisceratePath].map(id => ({ gems: [
+  { id, level: 20 }, ...impalingBladeGroup.gems.slice(1), { id: gemPath('SupportGemArcaneTempo'), level: 1 },
+] }));
 
-  expect(build.skills).toHaveLength(2);
-  const [eviscerate, impalingBlade] = build.skills;
-  expect(eviscerate).toMatchObject({ label: 'Eviscerate', gems: [{ gemId: 'poe2_eviscerate' }] });
+it('imports the five-link Impaling Blade from e8bz1g07 variant 16 as a secondary skill', () => {
+  const build = parseSkills([...sixLinkGroups, impalingBladeGroup], 'cArn Master at Arms Eviscerate');
+
+  expect(build.skills.map(group => [group.label, group.gems.length])).toEqual([
+    ['Sandblast', 6], ['Slicing Winds', 6], ['Eviscerate', 6], ['Impaling Blade', 5],
+  ]);
+  const [, , eviscerate, impalingBlade] = build.skills;
+  expect(eviscerate?.gems[0]?.gemId).toBe('poe2_eviscerate');
   expect(impalingBlade).toMatchObject({
     label: 'Impaling Blade',
     gems: [
@@ -90,6 +95,21 @@ it('imports the five-link Impaling Blade from e8bz1g07 variant 16 as a secondary
     en: 'Impaling Blade', zh: '穿刺之刃', zhTw: '穿刺利刃',
   });
   expect(gemIcons.poe2_triggeredimpalingbladeonstun).toMatch(/^\/data\/gem-icons\/art\//);
+});
+
+it.each([
+  ['Master at Arms (EVISCERATE)', undefined, 'Eviscerate'],
+  ['Master at Arms EviscerateX', undefined, 'Sandblast'],
+  ['Master at Arms', '（凌迟之风{16}）', 'Slicing Winds'],
+  ['Master at Arms', '（風切居合）', 'Slicing Winds'],
+] as const)('uses whole gem names in the planner and profile titles (%s, %s)', (name, profileName, mainSkill) => {
+  const build = parseSkills(sixLinkGroups, name, profileName);
+  expect(build.skills.find(group => group.id === build.mainSkillGroupId)?.label).toBe(mainSkill);
+});
+
+it('prioritizes a damage skill over a linked item trigger named in the title', () => {
+  const build = parseSkills([impalingBladeGroup, { gems: [{ id: evisceratePath }] }], 'Master at Arms Impaling Blade');
+  expect(build.mainSkillGroupId).toBe(build.skills[1]?.id);
 });
 
 it.each(triggeredSkills)('imports %s from Maxroll with localized names and artwork', (metadataId, gemId) => {

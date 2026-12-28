@@ -175,6 +175,16 @@ describe('localized official skill detail', () => {
     expect(buildGemDetailViewModel(rich, 30, 0, 'en').requirementLine).toContain('Level 70');
     expect(buildGemDetailViewModel(gem('unknown'), 20, 0, 'en').requirementLine).toBeNull();
   });
+  it('prefers an explicit requirement over the fallback and honors an exact level with no requirement', () => {
+    const scaling = gem('exact requirement', { reqLevels: [30, 90], levelScaling: { 1: { reqLevel: 0 }, 17: { reqLevel: 72 } } });
+    expect(buildGemDetailViewModel(scaling, 17, 0, 'en').requirementLine).toBe('Requires Level 72');
+    expect(buildGemDetailViewModel(scaling, 1, 0, 'en').requirementLine).toBeNull();
+  });
+  it('uses the PoE 2 requirement curve for a 1–90 range and preserves the level 1 endpoint', () => {
+    const standard = gem('standard requirement', { reqLevels: [1, 90] });
+    expect(buildGemDetailViewModel(standard, 17, 0, 'en').requirementLine).toBe('Requires Level 72');
+    expect(buildGemDetailViewModel(standard, 1, 0, 'en').requirementLine).toBe('Requires Level 1');
+  });
   it('prefers localized descriptions, converts traditional/simplified fallback, and hides English-only descriptions', () => {
     const fallback = gem('fallback', { description: { en: '[Key|Damage]', zh: 'English only', zhTw: '[Key|造成傷害]' } });
     expect(buildGemDetailViewModel(fallback, 1, 0, 'zh-CN').description).toBe('造成伤害');
@@ -762,6 +772,20 @@ describe('PoE 2 1.0 gem data', () => {
     expect(entry, id).toBeDefined();
     return entry!;
   };
+
+  it.each([
+    ['en', 'Requires Level 72', 'Attack Damage: 296% of base', 'Damage Effectiveness'],
+    ['zh-CN', '需求等级 72', '攻击伤害: 基础的 296%', '伤害效用'],
+    ['zh-TW', '需求等級 72', '攻擊傷害: 基礎的 296%', '傷害效用'],
+  ] as const)('shows level 17 Impaling Blade requirements and attack damage in %s', (locale, requirement, attack, effectiveness) => {
+    const definition = loadGem('poe2_triggeredimpalingbladeonstun');
+    const legacyDefinition = { ...definition, levelScaling: { ...definition.levelScaling, 17: { ...definition.levelScaling?.[17], reqLevel: undefined } } };
+    const detail = buildGemDetailViewModel(legacyDefinition, 17, 0, locale);
+    expect(detail.requirementLine).toContain(requirement);
+    expect(detail.requirementLine).not.toContain('76');
+    expect(detail.scalingLines).toContain(attack);
+    expect(detail.scalingLines.join(' ')).not.toMatch(new RegExp(`${effectiveness}|343%`));
+  });
 
   it('hides Bleed I–IV in engraving, Quick Add and support replacement', () => {
     const retired = legacyIds.map(loadGem);

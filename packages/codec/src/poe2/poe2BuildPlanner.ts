@@ -1048,6 +1048,10 @@ export function exportBuildToPoe2BuildPlanner(
         removedGemsById.set(def.id, def);
         continue;
       }
+      if (def.internalOnly === true) {
+        skippedGems += 1;
+        continue;
+      }
       if (def.category === 'active') {
         const entry = { gem, def };
         resolvedActives.push(entry);

@@ -212,6 +212,8 @@ export interface GemDetailViewModel {
   statLines: string[]; qualityLines: string[];
 }
 
+const POE2_LEVEL_REQUIREMENTS = [0, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90];
+
 export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number, previewQuality: number, locale: Locale): GemDetailViewModel {
   const level = Math.max(1, Math.min(40, Math.trunc(previewLevel) || 1));
   const lvStats = gem.levelScaling?.[level];
@@ -234,16 +236,24 @@ export function buildGemDetailViewModel(gem: GemDefinition, previewLevel: number
   const cooldown = data.cooldown ?? gem.cooldown;
   if (cooldown !== undefined) timingLines.push(`${uiText(locale, '冷却时间', 'Cooldown Time', '冷卻時間')}: ${time(cooldown)}`);
   const attack = lvStats?.attackDamageMultiplierPct ?? gem.attackDamageMultiplierPct;
-  const effectiveness = lvStats?.damageEffectivenessPct ?? gem.damageEffectivenessPct;
+  const effectiveness = lvStats?.damageEffectivenessPct
+    ?? (gem.damageEffectivenessPct !== undefined && gem.damageEffectivenessPct === gem.attackDamageMultiplierPct
+      ? attack : gem.damageEffectivenessPct);
   if (attack !== undefined) scalingLines.push(`${uiText(locale, '攻击伤害', 'Attack Damage', '攻擊傷害')}: ${basePct(attack)}`);
-  if (effectiveness !== undefined) scalingLines.push(`${uiText(locale, '伤害效用', 'Damage Effectiveness', '傷害效用')}: ${numberText(effectiveness)}%`);
+  if (effectiveness !== undefined && (gem.game !== 'poe2' || effectiveness !== attack)) {
+    scalingLines.push(`${uiText(locale, '伤害效用', 'Damage Effectiveness', '傷害效用')}: ${numberText(effectiveness)}%`);
+  }
   if (gem.baseCritChance !== undefined) scalingLines.push(`${uiText(locale, '暴击率', 'Critical Hit Chance', '暴擊率')}: ${gem.baseCritChance.toFixed(2)}%`);
   const requirements: string[] = [];
-  if (gem.reqLevels) {
+  let required = lvStats?.reqLevel;
+  if (required === undefined && gem.reqLevels) {
     const [first, last] = gem.reqLevels;
-    const required = Math.round(first + (last - first) * (Math.min(level, 20) - 1) / 19);
-    if (required > 0) requirements.push(uiText(locale, `需求等级 ${required}`, `Requires Level ${required}`, `需求等級 ${required}`));
+    const levelIndex = Math.min(level, 20) - 1;
+    required = gem.game === 'poe2' && (first === 0 || first === 1) && last === 90
+      ? Math.max(first, POE2_LEVEL_REQUIREMENTS[levelIndex]!)
+      : Math.round(first + (last - first) * levelIndex / 19);
   }
+  if (typeof required === 'number' && required > 0) requirements.push(uiText(locale, `需求等级 ${required}`, `Requires Level ${required}`, `需求等級 ${required}`));
   const attrs: Labels[] = [['力量', 'Strength', '力量'], ['敏捷', 'Dexterity', '敏捷'], ['智慧', 'Intelligence', '智慧']];
   gem.attrWeights?.forEach((weight, i) => { if (weight > 0) requirements.push(labelFor(attrs[i]!, locale)); });
   if (gem.weaponRequirements) requirements.push(localizeWeaponRequirement(gem.weaponRequirements, locale));

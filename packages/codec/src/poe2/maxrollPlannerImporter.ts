@@ -872,7 +872,7 @@ function skillWeaponSets(value: unknown): WeaponSetId[] {
 
 function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills']>['steps']>[number],
   prefix: string, lookup: Map<string, GemDefinition>,
-  ascendancyGrants: AscendancyGrantedSkill[] = []): { skills: SkillGroup[]; mainSkillGroupId: string } {
+  ascendancyGrants: AscendancyGrantedSkill[], titleHint?: string): { skills: SkillGroup[]; mainSkillGroupId: string } {
   const skills: SkillGroup[] = [];
   const definitionFor = (gem: GemInstance) => lookup.get(gem.gemId.toLowerCase()) ?? getGemById('poe2', gem.gemId);
   for (const [index, raw] of (step.skills ?? []).entries()) {
@@ -965,10 +965,8 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
       }],
     });
   }
-  const score = (group: SkillGroup): number => {
+  const score = (group: SkillGroup, enabledGems: Array<GemDefinition | undefined>, def: GemDefinition | undefined): number => {
     if (!group.enabled) return -1;
-    const enabledGems = group.gems.filter(gem => gem.enabled).map(definitionFor);
-    const def = enabledGems.find(gem => gem?.category === 'active');
     if (!def) return 0;
     const itemTriggered = def.uniqueTriggered || def.internalOnly || Boolean(def.skillData?.fromItem)
       || (def.color === 'white' && def.uncutTier == null && def.tags.some(tag => tag.toLowerCase() === 'trigger'));
@@ -977,7 +975,21 @@ function convertSkills(step: NonNullable<NonNullable<MaxrollPoe2Profile['skills'
       || /Aura|Herald|Banner|Warcry|Parry|Companion/i.test([def.name.en, def.gemType, ...def.tags].join(' '));
     return utility ? 1 : 10 + enabledGems.filter(gem => gem?.category === 'support').length;
   };
-  const best = [...skills].sort((a, b) => score(b) - score(a))[0];
+  const matchesTitle = (def: GemDefinition | undefined): boolean => {
+    if (!titleHint || !def) return false;
+    return [def.name.en, def.name.zh, def.name.zhTw].some(name => {
+      const trimmed = name?.trim();
+      if (!trimmed || trimmed.length < 3) return false;
+      const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])${escaped}(?![\\p{L}\\p{M}\\p{N}_])`, 'iu').test(titleHint);
+    });
+  };
+  const ranked = skills.map(group => {
+    const enabledGems = group.gems.filter(gem => gem.enabled).map(definitionFor);
+    const primary = enabledGems.find(gem => gem?.category === 'active');
+    return { group, score: score(group, enabledGems, primary), matchesTitle: matchesTitle(primary) };
+  });
+  const best = ranked.sort((a, b) => b.score - a.score || Number(b.matchesTitle) - Number(a.matchesTitle))[0]?.group;
   return { skills, mainSkillGroupId: best?.id ?? '' };
 }
 
@@ -1051,8 +1063,11 @@ function convertMaxrollPlanner(
   let activeTreeSpecIndex = 0;
   let activeItemSetIndex = 0;
   let activeSkillSetIndex = 0;
+  const plannerTitle = cleanMaxrollLabel(response?.name);
   for (const [index, entry] of profiles.entries()) {
-    const title = cleanMaxrollLabel(entry.name) || `Profile ${index + 1}`;
+    const profileTitle = cleanMaxrollLabel(entry.name);
+    const title = profileTitle || `Profile ${index + 1}`;
+    const titleHint = [plannerTitle, profileTitle].join(' ').trim();
     const character = characterClass(entry, response?.class);
     const variants = entry.passives?.variants?.length ? entry.passives.variants : [{}];
     const equipment = entry.equipment?.variants?.length ? entry.equipment.variants : [{}];
@@ -1088,12 +1103,12 @@ function convertMaxrollPlanner(
     for (const step of steps) {
       const stepLabel = cleanMaxrollLabel(step.name);
       skillSets.push({ id: String(skillSets.length + 1), title: stepLabel ? `${title} — ${stepLabel}` : title,
-        ...convertSkills(step, `maxroll_skills_${skillSets.length}`, lookup, ascendancyGrants) });
+        ...convertSkills(step, `maxroll_skills_${skillSets.length}`, lookup, ascendancyGrants, titleHint) });
     }
   }
   const level = Math.max(1, Math.min(100, Math.round(Number(profile.level) || 1)));
   const plannerId = options?.plannerId ?? response?.id;
-  const name = cleanMaxrollLabel(response?.name) || cleanMaxrollLabel(profile.name) || 'Maxroll PoE 2 Planner';
+  const name = plannerTitle || cleanMaxrollLabel(profile.name) || 'Maxroll PoE 2 Planner';
   const activeSkills = skillSets[activeSkillSetIndex]!;
   return {
     id: `maxroll_${plannerId ?? 'planner'}`, name, game: 'poe2', level, classId, ascendancyId,
