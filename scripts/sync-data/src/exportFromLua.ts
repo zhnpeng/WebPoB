@@ -21,6 +21,8 @@ interface ExportedGemLevel {
   mc?: number;
   rl?: number;
   st?: string[];
+  stZh?: string[];
+  stZhTw?: string[];
   sdata?: Record<string, number | boolean | string>;
 }
 
@@ -33,6 +35,8 @@ interface ExportedStatSet extends ExportedGemLevel {
 interface GemPartEntry extends ExportedStatSet {
   idx: number;
   name: string;
+  nameZh?: string;
+  nameZhTw?: string;
 }
 
 interface ExportedGemData extends ExportedLuaGemRecord {
@@ -286,22 +290,103 @@ function cleanLuaGemDescription(value: string | undefined): string | undefined {
   return value?.replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, '$1').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
+// Static or level-table skillData keys carried by curated multi-part definitions
+// rather than extractLevelSnapshot's dynamic statMap evaluation.
+const CURATED_PART_SDATA_KEYS = new Set([
+  'BaseMultiplier',
+  'CritChance',
+  'additionalAttackTime',
+  'aftershockDamage',
+  'attackSpeedMultiplier',
+  'attackTime',
+  'averageBurstHits',
+  'bladeDurabilityUseVsNormalAndMagic',
+  'castTimeOverridesAttackTime',
+  'channelRelease',
+  'corpseExplosionDamageType',
+  'corpseExplosionLifePercent',
+  'debuff',
+  'dotIsArea',
+  'doubleHitsWhenDualWielding',
+  'explodeCorpse',
+  'fakeHit',
+  'fixedProjectileCount',
+  'hitTimeOverride',
+  'infoMessage',
+  'maxHitsPerBlade',
+  'minChannelTime',
+  'necroticPoisonCloudMaxStacks',
+  'parryDebuffBaseMagnitude',
+  'poisonsWithoutHit',
+  'statDescriptionScope',
+]);
+
+// extractLevelSnapshot exports cooldown/storedUses/showAverage for fromItem
+// parts; non-item curated parts carry them from level/baseMod metadata instead.
+const NON_ITEM_CURATED_PART_SDATA_KEYS = new Set([
+  'cooldown',
+  'storedUses',
+  'showAverage',
+]);
+
+function mergePartSkillData(
+  previous: Record<string, number | boolean | string> | undefined,
+  incoming: Record<string, number | boolean | string> | undefined,
+  preserveNonItemCurated: boolean,
+): Record<string, number | boolean | string> | undefined {
+  const merged: Record<string, number | boolean | string> = {};
+  if (previous) {
+    for (const [key, value] of Object.entries(previous)) {
+      if (CURATED_PART_SDATA_KEYS.has(key) || (preserveNonItemCurated && NON_ITEM_CURATED_PART_SDATA_KEYS.has(key))) {
+        merged[key] = value;
+      }
+    }
+  }
+  if (incoming) Object.assign(merged, incoming);
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+const FLAT_MIN_SDATA_KEYS = ['PhysicalMin', 'FireMin', 'ColdMin', 'LightningMin', 'ChaosMin'] as const;
+
 function refreshGemPart(part: GemPartEntry, statSets: ExportedStatSet[]): GemPartEntry {
   const indexed = statSets[part.idx - 1];
   const source = indexed?.label === part.name ? indexed : statSets.find(set => set.label === part.name) ?? indexed;
   if (!source) return part;
 
-  const refreshed = { ...part };
-  for (const key of ['am', 'de', 'bd', 'cmods', 'st'] as const) {
-    if (source[key] !== undefined) Object.assign(refreshed, { [key]: source[key] });
+  const refreshed: GemPartEntry = { ...part };
+  const preserveNonItemCurated = !(source.sdata?.fromItem || part.sdata?.fromItem);
+
+  for (const key of ['am', 'de'] as const) {
+    if (source[key] !== undefined) refreshed[key] = source[key];
+    else delete refreshed[key];
   }
-  if (source.sdata) refreshed.sdata = { ...part.sdata, ...source.sdata };
+  if (source.bd !== undefined) {
+    refreshed.bd = source.bd;
+  } else if (!FLAT_MIN_SDATA_KEYS.some(key => source.sdata?.[key] !== undefined)) {
+    delete refreshed.bd;
+  }
+  if (source.cmods !== undefined) refreshed.cmods = source.cmods;
+  if (source.st?.length) {
+    refreshed.st = source.st;
+  } else {
+    delete refreshed.st;
+    delete refreshed.stZh;
+    delete refreshed.stZhTw;
+  }
+
+  const mergedSdata = mergePartSkillData(part.sdata, source.sdata, preserveNonItemCurated);
+  if (mergedSdata) refreshed.sdata = mergedSdata;
+  else delete refreshed.sdata;
+
   if (source.ls) {
     refreshed.ls = { ...part.ls };
     for (const [level, snapshot] of Object.entries(source.ls)) {
       const previous = part.ls?.[level];
-      refreshed.ls[level] = { ...previous, ...snapshot };
-      if (snapshot.sdata) refreshed.ls[level].sdata = { ...previous?.sdata, ...snapshot.sdata };
+      const nextLevel: ExportedGemLevel = { ...previous, ...snapshot };
+      const mergedLevelSdata = mergePartSkillData(previous?.sdata, snapshot.sdata, preserveNonItemCurated);
+      if (mergedLevelSdata) nextLevel.sdata = mergedLevelSdata;
+      else delete nextLevel.sdata;
+      refreshed.ls[level] = nextLevel;
     }
   }
   return refreshed;
