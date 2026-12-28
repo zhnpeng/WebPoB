@@ -981,6 +981,7 @@ for _, gemKey in ipairs(gemKeys) do
           end
           if rec.parts and not allPartsEvaluated then
             rec.parts = nil
+            rec.partsIncomplete = true
           end
         end
         if ge.castTime and ge.castTime > 0 then rec.ct = ge.castTime end

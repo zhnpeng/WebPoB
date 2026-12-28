@@ -619,11 +619,39 @@ end
       const degradedPayload = JSON.parse(await fs.readFile(targetPaths.gems, 'utf8'));
       const degradedRecord = degradedPayload.gems.TriggeredBloodNovaFromLifeFlaskPlayer;
       expect(degradedRecord.parts).toBeUndefined();
+      expect(degradedRecord.partsIncomplete).toBe(true);
+
+      // 2a. Empty-catalog seeding withholds broken parts/statSets and recovers cleanly on healthy export.
       const [seeded] = mergeExportedLuaGems([], { TriggeredBloodNovaFromLifeFlaskPlayer: degradedRecord }, 'poe2');
       expect(seeded?.parts).toBeUndefined();
-      const [recovered] = mergeExportedLuaGems([seeded!], { TriggeredBloodNovaFromLifeFlaskPlayer: falsePayload.gems.TriggeredBloodNovaFromLifeFlaskPlayer }, 'poe2');
+      expect(seeded).not.toHaveProperty('statSets');
+      expect(seeded).not.toHaveProperty('partsIncomplete');
+      const healthyRecord = falsePayload.gems.TriggeredBloodNovaFromLifeFlaskPlayer;
+      const [recovered] = mergeExportedLuaGems([seeded!], { TriggeredBloodNovaFromLifeFlaskPlayer: healthyRecord }, 'poe2');
       expect(recovered?.parts?.find(p => p.name === 'Blood Ground')?.sdata?.radius).toBe(16);
+      expect(recovered?.parts?.find(p => p.name === 'Blood Ground')?.sdata?.PhysicalDot).toBe(10.08);
       expect(recovered).not.toHaveProperty('statSets');
+
+      // 2b. Existing checked-in Blood Nova + localized stZh/stZhTw fixture retain evaluated parts on degraded export.
+      const shippedCatalog = JSON.parse(await fs.readFile(path.join(ROOT, 'apps/web/public/data/poe2-gems.json'), 'utf8'));
+      const shippedBloodNova = shippedCatalog.gems.find((g: { id: string }) => g.id === 'poe2_triggeredbloodnovafromlifeflask');
+      const [degradedExisting] = mergeExportedLuaGems([shippedBloodNova], { TriggeredBloodNovaFromLifeFlaskPlayer: degradedRecord }, 'poe2');
+      expect(degradedExisting?.parts).toEqual(shippedBloodNova.parts);
+      expect(degradedExisting).not.toHaveProperty('partsIncomplete');
+
+      const localizedBloodNova = structuredClone(shippedBloodNova);
+      const locGround = localizedBloodNova.parts.find((p: { name: string }) => p.name === 'Blood Ground');
+      locGround.st = ["Your Hits can't be Evaded"];
+      locGround.stZh = ['你的击中无法被闪避'];
+      locGround.stZhTw = ['你的擊中無法被閃避'];
+      const [degradedLocalized] = mergeExportedLuaGems([localizedBloodNova], { TriggeredBloodNovaFromLifeFlaskPlayer: degradedRecord }, 'poe2');
+      expect(degradedLocalized?.parts).toEqual(localizedBloodNova.parts);
+      const [recoveredLocalized] = mergeExportedLuaGems([degradedLocalized!], { TriggeredBloodNovaFromLifeFlaskPlayer: healthyRecord }, 'poe2');
+      const recoveredGround = recoveredLocalized?.parts?.find(p => p.name === 'Blood Ground');
+      expect(recoveredGround?.sdata?.PhysicalDot).toBe(10.08);
+      expect(recoveredGround?.sdata?.radius).toBe(16);
+      expect(recoveredGround?.stZh).toEqual(['你的击中无法被闪避']);
+      expect(recoveredGround?.stZhTw).toEqual(['你的擊中無法被閃避']);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

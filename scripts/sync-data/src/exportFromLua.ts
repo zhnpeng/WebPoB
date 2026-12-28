@@ -74,6 +74,7 @@ interface ExportedGemData extends ExportedLuaGemRecord {
   qs?: Array<{ t: string; q: number }>;
   ls?: Record<string, ExportedGemLevel>;
   parts?: GemPartEntry[];
+  partsIncomplete?: boolean;
   statSets?: ExportedStatSet[];
   [k: string]: unknown;
 }
@@ -417,7 +418,9 @@ function mergeLuaGem(entry: GemEntry, lua: ExportedGemData, game: 'poe1' | 'poe2
     'additionalGrantedEffectIds', 'zhTw', 'descZh', 'descZhTw', 'cls', 'tier', 'attr', 'gid']) {
     if (lua[key] !== undefined) enriched[key] = lua[key];
   }
-  if (lua.parts && !entry.parts) {
+  if (lua.partsIncomplete) {
+    // Keep previously evaluated parts and localization intact when Lua failed to evaluate a part snapshot.
+  } else if (lua.parts && !entry.parts) {
     const incomingParts = lua.statSets ?? lua.parts;
     if (incomingParts.length) {
       enriched.parts = refreshLuaOwnedParts([], incomingParts);
