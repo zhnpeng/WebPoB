@@ -288,5 +288,29 @@ describe('bossSkillPresets & Survive Lab contract', () => {
         { desktopConfigSave: true },
       ),
     ).not.toHaveProperty('bossSkillPreset');
+    // R15-P2-1: Uber Atziri (`earlierUber: true`) edited to Pinnacle in Desktop SaveDB also drops `uber_atziri_flameblast`
+    // so player offence keeps Pinnacle tier instead of reapplying Uber's 70% less damage taken on re-export.
+    const atziriPinnacleEdit = reconcileBossPresetRawInputs(
+      'poe1',
+      {
+        bossSkillPreset: 'uber_atziri_flameblast',
+        presetBossSkills: 'Atziri Flameblast',
+        enemyLevel: 83,
+        enemyDamageType: 'Spell',
+        enemyPhysicalDamage: 0,
+        enemyFireDamage: 24430,
+        enemyColdDamage: 0,
+        enemyLightningDamage: 0,
+        enemyChaosDamage: 0,
+        enemyFirePen: 10,
+      },
+      { desktopConfigSave: true },
+    );
+    expect(atziriPinnacleEdit).not.toHaveProperty('bossSkillPreset');
+    expect(atziriPinnacleEdit).toMatchObject({
+      presetBossSkills: 'Atziri Flameblast',
+      enemyFireDamage: 24430,
+      enemyFirePen: 10,
+    });
   });
 });

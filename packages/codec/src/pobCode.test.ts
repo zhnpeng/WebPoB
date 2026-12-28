@@ -636,6 +636,34 @@ describe('Incoming hit simulation config', () => {
       expect(buildToPobXml(clearedTagged), `${id} cleared export parity`).toBe(buildToPobXml(clearedControl));
     }
 
+    // R15-P2-1: Editing native `uber_atziri_flameblast` from Uber to Pinnacle in Desktop PoB 1 (`enemyIsBoss` omitted as default `"Pinnacle"`)
+    // drops `bossSkillPreset="uber_atziri_flameblast"`, preserves `config.enemyIsBoss === 'Pinnacle'` (not Guardian/Uber),
+    // and re-exports `enemyIsBoss="Pinnacle"` identically to the single-line control.
+    const atziriPinnacleInputs = `
+      <Input name="presetBossSkills" string="Atziri Flameblast"/>
+      <Input name="enemyLevel" number="83"/>
+      <Input name="enemyDamageType" string="Spell"/>
+      <Input name="enemyPhysicalDamage" number="0"/>
+      <Input name="enemyFireDamage" number="24430"/>
+      <Input name="enemyColdDamage" number="0"/>
+      <Input name="enemyLightningDamage" number="0"/>
+      <Input name="enemyChaosDamage" number="0"/>
+      <Input name="enemyFirePen" number="10"/>
+      <Placeholder name="enemyFireDamage" number="73722"/>
+      <Placeholder name="enemyDamageRollRange" number="70"/>`;
+    const atziriPinnacleTagged = importHit(`
+      <Input name="bossSkillPreset" string="uber_atziri_flameblast"/>
+      ${atziriPinnacleInputs}`);
+    const atziriPinnacleControl = importHit(atziriPinnacleInputs);
+    expect(atziriPinnacleTagged.config.enemyIsBoss).toBe('Pinnacle');
+    expect(atziriPinnacleTagged.config.rawInputs).not.toHaveProperty('bossSkillPreset');
+    expect(atziriPinnacleTagged.config.rawInputs).not.toHaveProperty('__enemyIsUber');
+    expect(atziriPinnacleTagged.config.rawInputs).toEqual(atziriPinnacleControl.config.rawInputs);
+    const atziriPinnacleXml = buildToPobXml(atziriPinnacleTagged);
+    expect(atziriPinnacleXml).toContain('<Input name="enemyIsBoss" string="Pinnacle" />');
+    expect(atziriPinnacleXml).not.toContain('uber_atziri_flameblast');
+    expect(atziriPinnacleXml).toBe(buildToPobXml(atziriPinnacleControl));
+
     // Editing enemyLevel below Lv.80 (e.g. 72 -> 3.6x convMult) keeps canonical pre-conversion Physical on export & reimport
     for (const [id, expectedBasePhys] of [
       ['uber_sirus_meteor', 49866],

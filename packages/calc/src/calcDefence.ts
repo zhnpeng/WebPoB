@@ -2457,7 +2457,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     // Keep the existing physical and generic elemental armour paths intact.
     const armourHit = hit > 0 ? (useTypedArmour(i) ? hit : afterResist) : defaultDamage;
     const rawReduction = appliedArmour > 0 ? appliedArmour / (appliedArmour + ruleset.armourFormulaFactor * armourHit) : 0;
-    const armourReduction = useTypedArmour(i) && !solvingMaxHit ? Math.round(rawReduction * 100) / 100 : rawReduction;
+    const armourReduction = (isPoe1 || useTypedArmour(i)) && !solvingMaxHit
+      ? Math.floor(rawReduction * 100 + 0.5) / 100
+      : rawReduction;
     const drStats = i === 0 ? ['PhysDamageReduction'] : [
       ...(elemental ? ['ElementalDamageReduction'] : []), type + 'DamageReduction', 'Base' + type + 'DamageReduction',
     ];

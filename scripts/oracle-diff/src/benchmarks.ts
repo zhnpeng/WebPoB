@@ -11195,6 +11195,51 @@ Implicits: 0
     <Placeholder name="enemyPhysicalDamage" number="2221"/>
     <Placeholder name="enemyDamageRollRange" number="70"/>`, 'Pinnacle'),
   },
+  {
+    id: 'poe1_desktop_saved_cleared_uber_maven_eternal_damnation',
+    title: 'PoE 1 (#69) — Desktop-saved cleared Uber Maven Memory Game (Boss Skill Preset -> None) retaining stale WebPoB tag',
+    game: 'poe1',
+    xml: eternalDamnationXml(undefined, `
+    <Input name="bossSkillPreset" string="uber_maven_memory_game"/>
+    <Input name="enemyPhysicalDamage" number="30615"/>
+    <Input name="enemyFireDamage" number="0"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Placeholder name="enemyPhysicalDamage" number="3044"/>
+    <Placeholder name="enemyDamageRollRange" number="70"/>`),
+  },
+  {
+    id: 'poe1_desktop_saved_cleared_uber_meteor_eternal_damnation',
+    title: 'PoE 1 (#69) — Desktop-saved cleared Uber Sirus Meteor (Boss Skill Preset -> None) retaining stale WebPoB tag',
+    game: 'poe1',
+    xml: eternalDamnationXml(undefined, `
+    <Input name="bossSkillPreset" string="uber_sirus_meteor"/>
+    <Input name="enemyPhysicalDamage" number="49866"/>
+    <Input name="enemyFireDamage" number="0"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Placeholder name="enemyPhysicalDamage" number="3044"/>
+    <Placeholder name="enemyDamageRollRange" number="70"/>`),
+  },
+  {
+    id: 'poe1_desktop_saved_pinnacle_atziri_tier_edit_eternal_damnation',
+    title: 'PoE 1 (#69) — Desktop-saved Uber Atziri edited from Uber to Pinnacle retaining stale WebPoB Uber tag',
+    game: 'poe1',
+    xml: eternalDamnationXml('Atziri Flameblast', `
+    <Input name="bossSkillPreset" string="uber_atziri_flameblast"/>
+    <Input name="enemyLevel" number="83"/>
+    <Input name="enemyDamageType" string="Spell"/>
+    <Input name="enemyPhysicalDamage" number="0"/>
+    <Input name="enemyFireDamage" number="24430"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Input name="enemyFirePen" number="10"/>
+    <Placeholder name="enemyFireDamage" number="73722"/>
+    <Placeholder name="enemyDamageRollRange" number="70"/>`, 'Pinnacle'),
+  },
 );
 
 function eternalDamnationXml(bossSkill?: string, extraConfigXml = '', enemyIsBoss = 'Uber'): string {

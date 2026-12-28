@@ -10343,6 +10343,47 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
       `Expected cleared Desktop save to drop stale bossSkillPreset and match single-line control, got tagged=${JSON.stringify(clearedDesktopSnap)} vs ctrl=${JSON.stringify(clearedControlSnap)}`,
     );
 
+    // 3a-atziri-tier-edit. R15-P2-1: Native `uber_atziri_flameblast` edited from Uber to Pinnacle in Desktop PoB 1
+    // (`enemyIsBoss` omitted by SaveDB as default `"Pinnacle"`) drops the stale native Uber tag, preserves Pinnacle
+    // enemy tier in Configuration/offence (no -70% Uber DPS cut), and matches the single-line control.
+    const atziriPinnacleCommon =
+      '    <Input name="presetBossSkills" string="Atziri Flameblast"/>\n    <Input name="enemyLevel" number="83"/>\n    <Input name="enemyDamageType" string="Spell"/>\n    <Input name="enemyPhysicalDamage" number="0"/>\n    <Input name="enemyFireDamage" number="24430"/>\n    <Input name="enemyColdDamage" number="0"/>\n    <Input name="enemyLightningDamage" number="0"/>\n    <Input name="enemyChaosDamage" number="0"/>\n    <Input name="enemyFirePen" number="10"/>\n    <Placeholder name="enemyFireDamage" number="73722"/>\n    <Placeholder name="enemyDamageRollRange" number="70"/>';
+    await loadDesktopBuild(
+      `    <Input name="bossSkillPreset" string="uber_atziri_flameblast"/>\n${atziriPinnacleCommon}`,
+      'Desktop-saved Uber Atziri edited from Uber to Pinnacle',
+    );
+    const atziriPinnacleCalcsSnap = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      totalDps: ${state}?.calc?.totalDps ?? 0,
+      ehp: ${state}?.calc?.effectiveHitPool ?? 0,
+    })`);
+    await cdpClick(cdp, viewport, navButton('配置'), 'Open Configuration to inspect Uber Atziri Pinnacle tier');
+    const atziriConfigTier = await waitForBrowser(
+      cdp,
+      `document.querySelector('[data-testid="config-enemy-type"]')?.value || null`,
+      'Config Enemy Type select visible for Atziri Pinnacle save',
+    );
+    await loadDesktopBuild(
+      atziriPinnacleCommon,
+      'Single-line control for Uber Atziri edited to Pinnacle',
+    );
+    const atziriPinnacleCtrlSnap = await cdp.evaluate(`({
+      presetVal: document.querySelector('[data-testid="calcs-boss-preset-select"]')?.value,
+      fireRow: document.querySelector('[data-testid="calcs-mitigation-row-fire"]')?.innerText || '',
+      totalDps: ${state}?.calc?.totalDps ?? 0,
+      ehp: ${state}?.calc?.effectiveHitPool ?? 0,
+    })`);
+    assert(
+      atziriPinnacleCalcsSnap.presetVal === 'desktop:Atziri Flameblast' &&
+        atziriConfigTier === 'Pinnacle' &&
+        atziriPinnacleCalcsSnap.fireRow.includes('39,088') &&
+        atziriPinnacleCalcsSnap.totalDps > 0 &&
+        atziriPinnacleCalcsSnap.totalDps === atziriPinnacleCtrlSnap.totalDps &&
+        atziriPinnacleCalcsSnap.ehp === atziriPinnacleCtrlSnap.ehp,
+      `Expected Uber Atziri Pinnacle Desktop save to preserve Pinnacle tier and match control DPS/EHP, got tier=${atziriConfigTier} tagged=${JSON.stringify(atziriPinnacleCalcsSnap)} vs ctrl=${JSON.stringify(atziriPinnacleCtrlSnap)}`,
+    );
+
     // 3b. Imported Desktop Uber Shaper Ball -> verify evaluated 13,584 Cold & SpellProjectile -> edit Cold Pen = 15 in ConfigTab -> clear override & switch Enemy Type to None -> verify full Desktop preset cleanup
     await loadDesktopBuild(
       '    <Input name="enemyIsBoss" string="Uber"/>\n    <Input name="presetBossSkills" string="Shaper Ball"/>',

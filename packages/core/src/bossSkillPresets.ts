@@ -1543,7 +1543,7 @@ export function reconcileBossPresetRawInputs(
       if (rawTier !== '') {
         const expectedNonUber = preset.enemyIsBoss === 'Guardian' ? 'Boss' : preset.enemyIsBoss;
         const tierMatches = preset.isUber
-          ? rawTier === 'Uber' || (mappedUpstream?.earlierUber === true && rawTier === 'Pinnacle')
+          ? rawTier === 'Uber'
           : rawTier === expectedNonUber || (preset.enemyIsBoss === 'Guardian' && rawTier === 'Guardian');
         if (!tierMatches) return dropStaleNativeTag();
       }

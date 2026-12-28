@@ -253,8 +253,8 @@ describe('Incoming hit and per-type mitigation', () => {
       category: 'Melee', presetId: 'shaper_slam', totalIncomingRaw: 16120, survivesSingleHit: false,
       pools: { lifeRemaining: 0, lifeRemainingPct: 0 },
     });
-    expect(slam.summary.byType[0]!.armourDrPct).toBe(8.5);
-    expect(slam.defence.physDamageReduction).toBe(8.5);
+    expect(slam.summary.byType[0]!.armourDrPct).toBe(9);
+    expect(slam.defence.physDamageReduction).toBe(9);
     const overwhelm = simulate('poe1', { rawInputs: { ...physical(1500), enemyPhysicalOverwhelm: 20 } }, mods);
     expect(overwhelm.summary.byType[0]).toMatchObject({ enemyOverwhelmPct: 20, totalDrPct: 30 });
     expect(overwhelm.defence.physDamageReduction).toBe(30);
@@ -1101,7 +1101,7 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
       expect(summary.byType.map(r => r.incomingRaw)).toEqual([3044, 3044, 3044, 3044, 761]);
       expect(summary.byType.map(r => r.enemyPenPct)).toEqual([0, 15, 8, 8, 0]);
       expect(summary.avoidanceSummary?.blockPct).toBe(48);
-      expect(defence.effectiveHitPool).toBe(52964);
+      expect(defence.effectiveHitPool).toBe(52968);
     }
   });
 
@@ -1176,8 +1176,8 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
 
     // Historical 5-component Sirus Meteor shares keep 5 equal components and 0% pen without double-conversion
     for (const [id, tier, lv, val, expectedEhp] of [
-      ['uber_sirus_meteor', 'Uber', 85, 11647, 29438],
-      ['sirus_meteor', 'Pinnacle', 84, 6851, 41234],
+      ['uber_sirus_meteor', 'Uber', 85, 11647, 29636],
+      ['sirus_meteor', 'Pinnacle', 84, 6851, 40786],
     ] as const) {
       const hist = xmlToBuild(base.xml.replace(
         '<Input name="enemyIsBoss" string="Uber"/>',
@@ -1276,7 +1276,7 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
         id: 'sirus_meteor',
         upstreamName: 'Sirus Meteor',
         tier: 'Pinnacle',
-        unstressedEhp: 23342,
+        unstressedEhp: 23265,
         luajitStressedEhp: 19595.37,
         luajitRollStressedEhp: { Min: 21915.43, Max: 18860.61 },
         stressedRaw: [7815.25, 41681.33, 10420.33, 41681.33, 7815.25],
@@ -1505,7 +1505,7 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
       { id: 'uber_maven_memory_game', skill: 'Maven Memory Game', tier: 'Uber', cold40kEhp: 45156, luajitCold40k: 45137.56, firePen15Ehp: 18567 },
       { id: 'maven_memory_game', skill: 'Maven Memory Game', tier: 'Pinnacle', cold40kEhp: 45953, luajitCold40k: 45939.54, firePen15Ehp: 18567 },
       { id: 'uber_sirus_meteor', skill: 'Sirus Meteor', tier: 'Uber', cold40kEhp: 29943, luajitCold40k: 29896.85, firePen15Ehp: 15753 },
-      { id: 'sirus_meteor', skill: 'Sirus Meteor', tier: 'Pinnacle', cold40kEhp: 42339, luajitCold40k: 42175.03, firePen15Ehp: 18858 },
+      { id: 'sirus_meteor', skill: 'Sirus Meteor', tier: 'Pinnacle', cold40kEhp: 42227, luajitCold40k: 42175.03, firePen15Ehp: 18807 },
     ] as const;
 
     for (const prof of desktopReturnProfiles) {
@@ -1579,10 +1579,10 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
     // remain), WebPoB strips the stale native tag and matches the single-line control across incoming damage,
     // penetration (8% Uber / 3% Pinnacle), maximum Fire hit, EHP, subsequent export, and reimport.
     const clearedDesktopProfiles = [
-      { id: 'uber_maven_memory_game', tierInput: '<Input name="enemyIsBoss" string="Uber"/>', phys: 30615, elePen: 8, maxFire: 69202, expectedEhp: 8075, luajitEhp: 8005.97 },
-      { id: 'maven_memory_game', tierInput: '', phys: 28923, elePen: 3, maxFire: 95819, expectedEhp: 8235, luajitEhp: 8195.44 },
-      { id: 'uber_sirus_meteor', tierInput: '<Input name="enemyIsBoss" string="Uber"/>', phys: 49866, elePen: 8, maxFire: 69202, expectedEhp: 7088, luajitEhp: 7024.01 },
-      { id: 'sirus_meteor', tierInput: '', phys: 31261, elePen: 3, maxFire: 95819, expectedEhp: 8019, luajitEhp: 8004.48 },
+      { id: 'uber_maven_memory_game', tierInput: '<Input name="enemyIsBoss" string="Uber"/>', phys: 30615, elePen: 8, maxFire: 69202, expectedEhp: 8008, luajitEhp: 8005.97 },
+      { id: 'maven_memory_game', tierInput: '', phys: 28923, elePen: 3, maxFire: 95819, expectedEhp: 8199, luajitEhp: 8195.44 },
+      { id: 'uber_sirus_meteor', tierInput: '<Input name="enemyIsBoss" string="Uber"/>', phys: 49866, elePen: 8, maxFire: 69202, expectedEhp: 7028, luajitEhp: 7024.01 },
+      { id: 'sirus_meteor', tierInput: '', phys: 31261, elePen: 3, maxFire: 95819, expectedEhp: 8008, luajitEhp: 8004.48 },
     ] as const;
 
     for (const cp of clearedDesktopProfiles) {
@@ -1621,8 +1621,43 @@ describe('Desktop boss skills on imported PoE 1 builds', () => {
         expect(candDef.maxFireHitTaken, `${cp.id} ${stepLabel} maxFire`).toBe(cp.maxFire);
         expect(candDef.effectiveHitPool, `${cp.id} ${stepLabel} EHP`).toBe(cp.expectedEhp);
         expect(candDef.effectiveHitPool, `${cp.id} ${stepLabel} vs control`).toBe(ctrlDef.effectiveHitPool);
-        expect(Math.abs(candDef.effectiveHitPool - cp.luajitEhp) / cp.luajitEhp).toBeLessThan(0.01);
+        expect(Math.abs(candDef.effectiveHitPool - cp.luajitEhp) / cp.luajitEhp).toBeLessThan(0.005);
       }
+    }
+
+    // R15-P2-1: Native `uber_atziri_flameblast` edited from Uber to Pinnacle in Desktop PoB 1 (`enemyIsBoss` omitted
+    // by SaveDB as default `"Pinnacle"`) drops the stale native Uber tag, preserves Pinnacle offence (Fireball 1,608.57
+    // hit DPS instead of Uber's -70% 482.57), retains Atziri's `earlierUber` skill defence (39,088 incoming Fire,
+    // 10% Fire pen, 38,926 max Fire hit, 46,012 EHP vs LuaJIT 45,973.22), and re-exports Pinnacle cleanly.
+    const makeAtziriPinnacleSaveXml = (includeNativeTag: boolean) =>
+      base.xml.replace(
+        '<Input name="enemyIsBoss" string="Uber"/>',
+        `${includeNativeTag ? '<Input name="bossSkillPreset" string="uber_atziri_flameblast"/>' : ''}
+    <Input name="presetBossSkills" string="Atziri Flameblast"/>
+    <Input name="enemyLevel" number="83"/>
+    <Input name="enemyDamageType" string="Spell"/>
+    <Input name="enemyPhysicalDamage" number="0"/>
+    <Input name="enemyFireDamage" number="24430"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Input name="enemyFirePen" number="10"/>
+    <Placeholder name="enemyFireDamage" number="73722"/>
+    <Placeholder name="enemyDamageRollRange" number="70"/>`,
+      );
+    const taggedAtziriPinnacle = xmlToBuild(makeAtziriPinnacleSaveXml(true));
+    const controlAtziriPinnacle = xmlToBuild(makeAtziriPinnacleSaveXml(false));
+    expect(taggedAtziriPinnacle.config.enemyIsBoss).toBe('Pinnacle');
+    expect(taggedAtziriPinnacle.config.rawInputs).not.toHaveProperty('bossSkillPreset');
+    const taggedAtziriPinnacleXml = buildToPobXml(taggedAtziriPinnacle);
+    expect(taggedAtziriPinnacleXml).toBe(buildToPobXml(controlAtziriPinnacle));
+    for (const candidate of [taggedAtziriPinnacle, xmlToBuild(taggedAtziriPinnacleXml), controlAtziriPinnacle]) {
+      const out = calculateBuild(candidate);
+      expect(out.offence.hitDps).toBeCloseTo(1608.57, 1);
+      expect(out.defence.mitigationBreakdown!.byType[1]).toMatchObject({ incomingRaw: 39088, enemyPenPct: 10 });
+      expect(out.defence.maxFireHitTaken).toBe(38926);
+      expect(out.defence.effectiveHitPool).toBe(46012);
+      expect(Math.abs(out.defence.effectiveHitPool - 45973.22) / 45973.22).toBeLessThan(0.005);
     }
     const explicitRange50 = xmlToBuild(
       base.xml.replace(
