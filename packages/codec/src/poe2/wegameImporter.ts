@@ -1807,7 +1807,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     if (itemGrants?.length && !skillMinion && !nameSpec) {
       const bareCount = bareRowsByGrants.get(itemGrants) ?? 0;
       const linkedCount = linkedRowsByGrants.get(itemGrants) ?? 0;
-      if (bareCount >= Math.max(1, itemGrants.length - linkedCount)) return false;
+      if (bareCount >= itemGrants.length - linkedCount) return false;
       bareRowsByGrants.set(itemGrants, bareCount + 1);
       return true;
     }

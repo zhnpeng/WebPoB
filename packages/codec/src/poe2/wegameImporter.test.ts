@@ -1895,6 +1895,28 @@ describe('Weapon Set III character import', () => {
     }
   });
 
+  it('drops a redundant bare item-grant row when a linked row already claims a single equipped grant', () => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Offhand', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3,
+          implicitMods: ['Grants Skill: Level 19 Transience'] },
+      ] },
+      skills: { skills: [
+        { baseType: 'Transience', properties: [levelProperty(19)], socketedItems: [] },
+        { baseType: 'Transience', properties: [levelProperty(19)],
+          socketedItems: [{ baseType: 'Vitality', support: true }] },
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+      ] },
+    });
+    const groups = build.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({
+      slot: 'Weapon 2', weaponSets: [1],
+      gems: [{ gemId: 'poe2_transience', level: 19, fromItem: true }, { gemId: 'poe2_vitalitysupport' }],
+    });
+    expect(calculateBuild(build).defence.spiritReserved).toBe(20);
+  });
+
   it.each([
     { secondEntry: false, support: false, weaponLevel: 19, set2Resist: 28 },
     { secondEntry: true, support: false, weaponLevel: 19, set2Resist: 28 },
