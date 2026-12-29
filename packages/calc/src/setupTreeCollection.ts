@@ -218,6 +218,13 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   const db = new ModDB();
   const warnings: CalcOutput['warnings'] = [];
   let cfg = build.config;
+  if (build.game === 'poe1' && cfg.rawInputs &&
+      ('multiplierManaBurnStacks' in cfg.rawInputs || 'multiplierManaBurn' in cfg.rawInputs)) {
+    // Equipment setup reads these from the build and registers the capped multipliers.
+    // Keep the generic config pass from replacing them with the raw inputs.
+    const { multiplierManaBurnStacks, multiplierManaBurn, ...rawInputs } = cfg.rawInputs;
+    cfg = { ...cfg, rawInputs };
+  }
   const poe2RunesDataset = build.game === 'poe2' ? getPoe2RunesData() : null;
   const expandPoe2LocalRunes = (slot: string, rawInItem: Item): Item => {
     if (build.game !== 'poe2') return rawInItem;
@@ -376,7 +383,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
 
   // 2. Passive Skill Tree (Shared + PoE 1 cluster subgraph IDs + PoE 2 active weapon set nodes + Anoints + Jewels + Radius/Tattoos)
   const socketedJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
-  const activeSocketedJewels = filterActiveHistoricJewels(socketedJewels, build.game);
+  const ignoreJewelLimits = build.game === 'poe1' && Boolean(build.config.rawInputs?.ignoreJewelLimits);
+  const activeSocketedJewels = filterActiveHistoricJewels(socketedJewels, build.game, ignoreJewelLimits);
   const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes,
     build.game === 'poe1' ? activeSocketedJewels : socketedJewels);
   const allJewelItems = activeSocketedJewels.map((j) => j.jewel);
@@ -466,6 +474,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     useOfficialSmallNodeRules: Boolean(timelessDataset),
     classId: build.classId,
     ascendancyId: build.ascendancyId,
+    ignoreJewelLimits,
     grantedNodeIds,
   });
   const radiusJewelEval = evaluateRadiusAndDistanceJewels(
@@ -476,7 +485,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     clusterAdjacency.size > 0 ? clusterAdjacency : undefined,
     hydratedNodeOverrides,
     build.game === 'poe1' ? timelessEval.conqueredNodeIds : undefined,
-    { classId: build.classId, ascendancyId: build.ascendancyId },
+    { classId: build.classId, ascendancyId: build.ascendancyId, ignoreJewelLimits },
   );
   const suppressedPassiveNodeIds = new Set([...radiusJewelEval.suppressedNodeIds, ...timelessEval.suppressedNodeIds]);
   const tattooEval = evaluateTattoosAndRunegrafts(build, tree, activeTreeNodes, {

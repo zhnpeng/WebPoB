@@ -271,6 +271,40 @@ describe('PoE 1 jewel collection', () => {
     expect(setup.db.sum('BASE', 'Str') - fixture([]).setup().db.sum('BASE', 'Str')).toBe(10);
   });
 
+  it.each([undefined, false, true])('honours ignoreJewelLimits=%s for ordinary and radius jewel mods', (ignoreJewelLimits) => {
+    const jewels = [
+      ...[3, 7].map(value => jewel("Watcher's Eye", [`+${value} to Strength`], { id: `watcher-${value}` })),
+      ...[5, 9].map(value => jewel('The Light of Meaning', [`Passive Skills in Radius also grant: +${value} to Dexterity`], {
+        id: `light-${value}`, rawText: 'Limited to: 1',
+      })),
+    ];
+    const f = fixture(jewels, [node(20, 100)]);
+    if (ignoreJewelLimits !== undefined) f.build.config.rawInputs = { ignoreJewelLimits };
+    const { db, activeSocketedJewels } = f.setup();
+    const base = fixture([]).setup().db;
+    expect(activeSocketedJewels.map(entry => entry.nodeId)).toEqual(ignoreJewelLimits ? [10, 11, 12, 13] : [10, 12]);
+    expect(db.sum('BASE', 'Str') - base.sum('BASE', 'Str')).toBe(ignoreJewelLimits ? 10 : 3);
+    expect(db.sum('BASE', 'Dex') - base.sum('BASE', 'Dex')).toBe(ignoreJewelLimits ? 14 : 5);
+  });
+
+  it('applies a second Timeless jewel in an allocated outer socket when jewel limits are ignored', () => {
+    const f = fixture([14954, 14955].map(seed => jewel('Lethal Pride', [
+      `Commanded leadership over ${seed} warriors under Kaom`,
+    ], { id: `lethal-pride-${seed}`, baseName: 'Timeless Jewel' })), [
+      node(20, 100, 'small', ['+10 to Strength']),
+      node(21, 5100, 'small', ['+10 to Strength']),
+    ]);
+    f.tree.nodes[11]!.x = 5000;
+    const capped = f.setup().timelessEval;
+    expect(capped.details.map(entry => entry.nodeId)).toEqual([10]);
+    expect([...capped.conqueredNodeIds]).toEqual([20]);
+
+    f.build.config.rawInputs = { ignoreJewelLimits: true };
+    const uncapped = f.setup().timelessEval;
+    expect(uncapped.details.map(entry => entry.nodeId)).toEqual([10, 11]);
+    expect([...uncapped.conqueredNodeIds]).toEqual([20, 21]);
+  });
+
   it.each([[false, false, 20], [false, true, 40], [true, false, 0], [true, true, 0]] as const)(
     'uses the mastery flags for inherent dual-wield block with NoInherentBlock=%s and DoubledInherentDualWieldingBlock=%s',
     (noBlock, doubled, block) => {

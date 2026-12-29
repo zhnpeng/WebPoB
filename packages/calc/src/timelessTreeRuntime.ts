@@ -832,6 +832,7 @@ for (const [limit, names] of [
 export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: Item; isVoicesOrVirtual?: boolean }>(
   jewels: ReadonlyArray<T>,
   game: GameId,
+  ignoreJewelLimits = false,
 ): T[] {
   let historicActive = false;
   const countsByLimitGroup = new Map<string, number>();
@@ -839,9 +840,9 @@ export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: It
   return ordered.filter((entry) => {
     const { jewel } = entry;
     const historic = isHistoricTimelessJewel(jewel, game);
-    // Virtual sockets cannot consume the one Historic slot.
-    if (historic && (entry.isVoicesOrVirtual || historicActive)) return false;
-    if (game === 'poe1' && !historic) {
+    // Historic jewels still require a real outer socket when limits are ignored.
+    if (historic && (entry.isVoicesOrVirtual || (!ignoreJewelLimits && historicActive))) return false;
+    if (game === 'poe1' && !historic && !ignoreJewelLimits) {
       const explicit = /^\s*Limited to\s*:\s*(\d+)\b([^\r\n]*)/im.exec(jewel.rawText ?? '');
       const name = jewel.name.trim().replace(/^Foulborn\s+/i, '');
       const canonicalName = (lookupUniqueNameEnFromZh(name, game, jewel.baseName) ?? name).toLowerCase();
@@ -896,7 +897,7 @@ export function evaluateTimelessJewels(
   jewels: ReadonlyArray<{ nodeId: number; jewel: Item }>,
   tree: PassiveTreeData,
   activeTreeNodes: Set<number>,
-  options?: EvaluateTimelessJewelsOptions,
+  options?: EvaluateTimelessJewelsOptions & { ignoreJewelLimits?: boolean },
 ): TimelessJewelResult {
   const game = options?.game ?? tree.game;
   const lutLookup = options?.lutLookup;
@@ -931,6 +932,7 @@ export function evaluateTimelessJewels(
         !(game === 'poe1' && (nodeId >= 65536 || POE1_EXPANSION_SOCKETS[nodeId]?.parentSocketId !== undefined)),
     ),
     game,
+    options?.ignoreJewelLimits,
   );
   for (const { nodeId, jewel } of activeJewels) {
     const parsed = parseEquippedTimelessJewel(jewel, game, true);

@@ -1734,7 +1734,7 @@ function buildTimelessSmallAttrMap(
   tree: PassiveTreeData,
   activeTreeNodes: Set<number>,
   nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
-  options?: { classId?: string; ascendancyId?: string },
+  options?: { classId?: string; ascendancyId?: string; ignoreJewelLimits?: boolean },
 ): Map<number, TimelessSmallAttrAdjustment> {
   const map = new Map<number, TimelessSmallAttrAdjustment>();
   if (tree.game !== 'poe1') return map;
@@ -1762,6 +1762,7 @@ function buildTimelessSmallAttrMap(
         !(nodeId >= 65536 || POE1_EXPANSION_SOCKETS[nodeId]?.parentSocketId !== undefined),
     ),
     'poe1',
+    options?.ignoreJewelLimits,
   );
 
   for (const { nodeId, jewel } of activeJewels) {
@@ -1955,14 +1956,16 @@ export function evaluateRadiusAndDistanceJewels(
   extraAdjacency?: ReadonlyMap<number, readonly number[]>,
   nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
   conqueredNodeIds?: ReadonlySet<number>,
-  options?: { classId?: string; ascendancyId?: string },
+  options?: { classId?: string; ascendancyId?: string; ignoreJewelLimits?: boolean },
 ): RadiusAndDistanceJewelResult {
   const addedStatLines: RadiusJewelStatLines[] = [];
   const addedMods: Mod[] = [];
   const suppressedNodeIds = new Set<number>();
   const replacedNativeNodeStats = new Map<number, string[]>();
   const details: RadiusAndDistanceJewelDetail[] = [];
-  const radiusJewels = tree.game === 'poe2' ? filterPoe2LimitedJewels(jewels) : filterActiveHistoricJewels(jewels, 'poe1');
+  const radiusJewels = tree.game === 'poe2'
+    ? filterPoe2LimitedJewels(jewels)
+    : filterActiveHistoricJewels(jewels, 'poe1', options?.ignoreJewelLimits);
   const allJewelItems = radiusJewels.map((entry) => entry.jewel);
   const timelessSmallAttrs = buildTimelessSmallAttrMap(
     radiusJewels.filter(({ nodeId, jewel }) => !isPoe2NoRadiusSocket(nodeId, jewel, tree.game)),

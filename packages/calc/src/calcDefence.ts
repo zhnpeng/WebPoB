@@ -1981,13 +1981,17 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     db.setStat('LifeRecharge', recharge.lifeRecharge);
     db.setStat('EnergyShieldRecharge', recharge.esRecharge);
   }
-  const degen = (stat: string, pool: number) => Math.max(0,
-    (db.sum('BASE', stat) + pool * db.sum('BASE', stat + 'Percent') / 100) *
-    Math.max(0, 1 + db.sum('INC', stat) / 100) * db.more(stat));
+  const degen = (stat: string, pool: number) => {
+    const tincturePct = build.game === 'poe1' ? db.sum('BASE', `${stat}PercentTincture`) : 0;
+    const baseDegen = db.sum('BASE', stat) + pool * db.sum('BASE', `${stat}Percent`) / 100 +
+      Math.max(pool * tincturePct / 100, tincturePct);
+    return Math.max(0, baseDegen) * Math.max(0, 1 + db.sum('INC', stat) / 100) * db.more(stat);
+  };
   const lifeDegen = degen('LifeDegen', life);
   const esDegen = degen('EnergyShieldDegen', energyShield);
   const manaDegen = degen('ManaDegen', mana);
-  const netManaRegen = manaRegen - manaDegen;
+  const manaRecovery = build.game === 'poe1' ? db.sum('BASE', 'ManaRecovery') * manaRecoveryRateMod : 0;
+  const netManaRegen = manaRegen - manaDegen + manaRecovery;
   db.setStat('ManaDegen', manaDegen);
   db.setStat('NetManaRegen', netManaRegen);
   const freezeImmune = db.flag('FreezeImmune');
@@ -2045,7 +2049,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ...(poe2Guard && poe2Guard.guardPool > 0 ? { guard: poe2Guard.guardPool, maxGuard: poe2Guard.maxGuardCap } : {}),
     mana,
     manaUnreserved,
-    manaRegen,
+    manaRegen: build.game === 'poe1' && manaDegen > 0 ? netManaRegen : manaRegen,
     spirit,
     ...(hasNightguard ? { nightguard: nightguardPool, nightguardReserved, nightguardUnreserved } : {}),
     ...(darknessDisplay !== undefined ? { darkness: darknessDisplay } : {}),

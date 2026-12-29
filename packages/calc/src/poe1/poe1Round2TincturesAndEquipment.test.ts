@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ModFlag, type Build, type EquipmentSlotId, type Item } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
+import { runCalcDefence } from '../calcDefence.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
 import { evaluateActiveFlasks } from '../equipmentAndFlasks.js';
@@ -142,7 +143,7 @@ describe('PoE 1 Tincture and Flask equipment', () => {
     expect(db.sum('INC', 'ElementalDamage', ModFlag.Attack)).toBe(150);
   });
 
-  it.each([false, true])('moves Mana Burn drain to life with Weeping Wounds enabled (%s)', (weepingWounds) => {
+  it.each([false, true])('applies stack drain whether the Tincture is active, with Weeping Wounds enabled (%s)', (weepingWounds) => {
     const build = emptyBuild();
     equipTincture(build);
     if (weepingWounds) {
@@ -150,23 +151,76 @@ describe('PoE 1 Tincture and Flask equipment', () => {
     }
     const baseline = calculateBuild(build).defence;
     build.config.rawInputs = { manaBurnStacks: 3 };
-    const manaDrain = () => runCalcSetup(build).db.sum('BASE', 'ManaDegenPercent');
-    expect(manaDrain()).toBe(weepingWounds ? 0 : 3);
+    const manaDrain = () => runCalcSetup(build).db.sum('BASE', 'ManaDegenPercentTincture');
+    const expectedLifeDrain = weepingWounds ? Math.max(3, baseline.life * 0.03) : 0;
     const burning = calculateBuild(build).defence;
-    expect(burning.manaRegen).toBe(baseline.manaRegen);
-    expect(burning.lifeDegen).toBeCloseTo(weepingWounds ? baseline.life * 0.03 : 0);
-    expect(burning.netLifeRegen).toBeCloseTo(baseline.netLifeRegen! - (weepingWounds ? baseline.life * 0.03 : 0));
+    expect(manaDrain()).toBe(weepingWounds ? 0 : 3);
+    expect(burning.manaRegen).toBeCloseTo(baseline.manaRegen - (weepingWounds ? 0 : Math.max(3, baseline.mana * 0.03)));
+    expect(burning.lifeDegen).toBeCloseTo(expectedLifeDrain);
+    expect(burning.netLifeRegen).toBeCloseTo(baseline.netLifeRegen! - expectedLifeDrain);
 
     build.activeFlaskSlots['Flask 1'] = false;
-    expect(manaDrain()).toBe(0);
+    expect(manaDrain()).toBe(weepingWounds ? 0 : 3);
     expect(calculateBuild(build).defence).toMatchObject({
-      manaRegen: baseline.manaRegen, netLifeRegen: baseline.netLifeRegen,
+      manaRegen: burning.manaRegen, netLifeRegen: burning.netLifeRegen,
     });
     build.config.rawInputs = { multiplierManaBurn: 3 };
     expect(manaDrain()).toBe(weepingWounds ? 0 : 3);
     expect(calculateBuild(build).defence).toMatchObject({
       manaRegen: burning.manaRegen, netLifeRegen: burning.netLifeRegen,
     });
+  });
+
+  it.each([false, true])('caps configured Mana Burn before subtracting ignored stacks, with Weeping Wounds enabled (%s)', (weepingWounds) => {
+    const build = emptyBuild();
+    equipTincture(build);
+    const beltMods = [
+      'Tinctures deactivate when you have 12 or more Mana Burn',
+      'The first 6 Mana Burn applied to you have no effect',
+      '5% increased Tincture Effect for each Mana Burn on you',
+      'Tinctures have 20% increased Effect while at or above 16 stacks of Mana Burn',
+    ];
+    if (weepingWounds) beltMods.push('Tinctures inflict Weeping Wounds instead of Mana Burn');
+    equip(build, 'Belt', 'Leather Belt', { explicits: beltMods });
+    build.config.rawInputs = { multiplierManaBurnStacks: 30, multiplierManaBurn: 1 };
+    const { db } = runCalcSetup(build);
+    const effectiveMultiplier = weepingWounds ? 'WeepingWoundsStacks' : 'EffectiveManaBurnStacks';
+    const degenStat = weepingWounds ? 'LifeDegenPercentTincture' : 'ManaDegenPercentTincture';
+    expect(db.getEvalContext().multipliers).toMatchObject({ ManaBurn: 12, ManaBurnStacks: 12, [effectiveMultiplier]: 6 });
+    expect(db.sum('BASE', degenStat)).toBe(6);
+    expect(db.sum('INC', 'ElementalDamage', ModFlag.Attack)).toBe(weepingWounds ? 180 : 160);
+    expect(build.config.rawInputs.multiplierManaBurnStacks).toBe(30);
+
+    build.config.rawInputs = { multiplierManaBurnStacks: 4 };
+    const fullyIgnored = runCalcSetup(build).db;
+    expect(fullyIgnored.getEvalContext().multipliers[effectiveMultiplier]).toBe(0);
+    expect(fullyIgnored.sum('BASE', degenStat)).toBe(0);
+    expect(fullyIgnored.sum('INC', 'ElementalDamage', ModFlag.Attack)).toBe(120);
+  });
+
+  it.each([[581, 10.2, -47.9], [80, 1.4, -8.6]])('uses the net mana rate with %i maximum Mana and 10 Mana Burn stacks', (mana, regen, netRegen) => {
+    const build = emptyBuild();
+    const baseline = calculateBuild(build).defence;
+    equip(build, 'Belt', 'Leather Belt', { explicits: [`+${mana - baseline.mana} to maximum Mana`] });
+    expect(calculateBuild(build).defence).toMatchObject({ mana, manaRegen: regen });
+    build.config.rawInputs = { multiplierManaBurnStacks: 10 };
+    expect(calculateBuild(build).defence.manaRegen).toBeCloseTo(netRegen);
+  });
+
+  it('combines flat, percentage and Tincture mana degen with mana recovery', () => {
+    const build = emptyBuild();
+    build.config.rawInputs = { multiplierManaBurnStacks: 10 };
+    const setup = runCalcSetup(build);
+    for (const [name, type, value] of [
+      ['ManaDegen', 'BASE', 2], ['ManaDegenPercent', 'BASE', 5], ['ManaDegen', 'INC', 50],
+      ['ManaDegen', 'MORE', 20], ['ManaRecovery', 'BASE', 4], ['ManaRecoveryRate', 'INC', 25],
+    ] as const) {
+      setup.db.addMod({ name, type, value, flags: 0, keywordFlags: 0, source: 'Synthetic' });
+    }
+    const { defence } = runCalcDefence(build, setup);
+    expect(defence.manaRegen).toBeCloseTo(
+      Math.round(defence.mana * 0.0175 * 1.25 * 10) / 10 - (2 + defence.mana * 0.05 + 10) * 1.5 * 1.2 + 5,
+    );
   });
 
   it("scales both Alchemist's Genius bonuses by Buff Effect on Self", () => {
@@ -176,10 +230,19 @@ describe('PoE 1 Tincture and Flask equipment', () => {
     build.activeFlaskSlots['Flask 1'] = true;
     const plain = runCalcSetup(build).db.sum('BASE', 'Armour');
     build.config.rawInputs = { buffAlchemistsGenius: true };
+    const ineligible = runCalcSetup(build).db;
+    expect(ineligible.sum('INC', 'FlaskEffect')).toBe(0);
+    expect(ineligible.sum('INC', 'FlaskChargesGained')).toBe(0);
+    expect(ineligible.sum('BASE', 'Armour')).toBe(plain);
+
+    build.items.Belt!.explicits.push("Gain Alchemist's Genius when you use a Flask");
     const { db } = runCalcSetup(build);
     expect(db.sum('INC', 'FlaskEffect')).toBe(15);
     expect(db.sum('INC', 'FlaskChargesGained')).toBe(31);
     expect(db.sum('BASE', 'Armour') - plain).toBe(225);
+
+    build.config.rawInputs = { buffAlchemistsGenius: false };
+    expect(runCalcSetup(build).db.sum('INC', 'FlaskEffect')).toBe(0);
   });
 });
 
@@ -228,7 +291,9 @@ describe('PoE 1 equipment and Tincture rules', () => {
   it.each([
     ["Can't use Flask in Fifth Slot", 'CannotUseFlaskInFifthSlot'],
     ['Tinctures apply Weeping Wounds instead of Mana Burn', 'WeepingWoundsInsteadOfManaBurn'],
-    ["Gain Alchemist's Genius when you use a Flask", 'AlchemistsGeniusOnFlaskUse'],
+    ["Gain Alchemist's Genius when you use a Flask", 'CanHaveAlchemistGenius'],
+    ["25% chance to gain Alchemist's Genius when you use a Flask", 'CanHaveAlchemistGenius'],
+    ["Grant Alchemist's Genius when Flasks are used", 'CanHaveAlchemistGenius'],
   ])('parses %s as a semantic flag', (line, name) => {
     expect(parse(line)).toMatchObject([{ name, type: 'FLAG', value: true }]);
   });

@@ -1486,12 +1486,27 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   {
+    pattern: /^The first (\d+) Mana Burn applied to you have no effect$/i,
+    build: (m, src) => [mkMod('EffectiveManaBurnStacks', 'BASE', -Number(m[1]), src)],
+  },
+  {
+    pattern: /^Tinctures deactivate when you have (\d+) or more Mana Burn$/i,
+    build: (m, src) => [mkMod('MaxManaBurnStacks', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Tinctures have (\d+)% increased Effect while at or above (\d+) stacks of Mana Burn$/i,
+    build: (m, src) => [{
+      ...mkMod('TinctureEffect', 'INC', Number(m[1]), src),
+      tags: [{ type: 'MultiplierThreshold', var: 'ManaBurnAndWeepingWoundsStacks', threshold: Number(m[2]) }],
+    }],
+  },
+  {
     pattern: /^Can['’]t use Flask in Fifth Slot$/i,
     build: (_, src) => [mkMod('CannotUseFlaskInFifthSlot', 'FLAG', true, src)],
   },
   {
-    pattern: /^Gain Alchemist['’]s Genius when you use a Flask$/i,
-    build: (_, src) => [mkMod('AlchemistsGeniusOnFlaskUse', 'FLAG', true, src)],
+    pattern: /^(?:(?:\d+% chance to )?Gain Alchemist['’]s Genius when you use a Flask|Grant Alchemist['’]s Genius when Flasks are used)$/i,
+    build: (_, src) => [mkMod('CanHaveAlchemistGenius', 'FLAG', true, src)],
   },
   {
     pattern: /^Socketed (?:Skill )?Gems get a (\d+)% (?:Cost & Reservation|Mana) Multiplier$/i,

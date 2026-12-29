@@ -1394,28 +1394,33 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     if (activeTincture) db.setCondition('ActiveTincture', true);
     db.setMultiplier('EmptyFlaskSlot', flaskActivation.emptyFlaskSlotCount);
 
-    const configuredManaBurn = Number(rawInputs?.multiplierManaBurn ?? 0);
-    const manaBurnStacks = Number(
-      rawInputs?.multiplierManaBurn ?? rawInputs?.multiplierManaBurnStacks ??
-      rawInputs?.manaBurnStacks ?? rawInputs?.tinctureManaBurn ?? 0,
+    const manaBurnInputs = build.config.rawInputs;
+    const configuredStacks = Number(
+      manaBurnInputs?.multiplierManaBurnStacks ?? manaBurnInputs?.multiplierManaBurn ??
+      manaBurnInputs?.manaBurnStacks ?? manaBurnInputs?.tinctureManaBurn ?? 0,
     );
-    if (Number.isFinite(manaBurnStacks) && manaBurnStacks > 0) {
-      db.setMultiplier('ManaBurn', manaBurnStacks);
-      db.setMultiplier('ManaBurnStacks', manaBurnStacks);
-      if (activeTincture || configuredManaBurn > 0) {
-        const weepingWounds = db.flag('WeepingWoundsInsteadOfManaBurn');
-        db.addMod({
-          name: weepingWounds ? 'LifeDegenPercent' : 'ManaDegenPercent',
-          type: 'BASE',
-          value: manaBurnStacks,
-          flags: 0,
-          keywordFlags: 0,
-          source: weepingWounds ? 'Weeping Wounds' : 'Mana Burn',
-        });
-      }
+    if (Number.isFinite(configuredStacks) && configuredStacks > 0) {
+      const maxStacks = db.sum('BASE', 'MaxManaBurnStacks');
+      const cappedStacks = Math.min(configuredStacks, maxStacks > 0 ? maxStacks : 9999);
+      db.setMultiplier('ManaBurn', cappedStacks);
+      db.setMultiplier('ManaBurnStacks', cappedStacks);
+      const effectiveStacks = Math.max(0, cappedStacks + db.sum('BASE', 'EffectiveManaBurnStacks'));
+      const weepingWounds = db.flag('WeepingWoundsInsteadOfManaBurn');
+      db.setMultiplier(weepingWounds ? 'WeepingWoundsStacks' : 'EffectiveManaBurnStacks', effectiveStacks);
+      db.setMultiplier('ManaBurnAndWeepingWoundsStacks', cappedStacks + (weepingWounds ? effectiveStacks : 0));
+      db.addMod({
+        name: weepingWounds ? 'LifeDegenPercentTincture' : 'ManaDegenPercentTincture',
+        type: 'BASE',
+        value: effectiveStacks,
+        flags: 0,
+        keywordFlags: 0,
+        source: weepingWounds ? 'Weeping Wounds' : 'Mana Burn',
+      });
     }
 
-    if (rawInputs?.buffAlchemistsGenius === true || db.flag('AlchemistsGenius')) {
+    const canHaveAlchemistsGenius = db.flag('CanHaveAlchemistGenius') ||
+      db.getEvalContext().conditions.CanHaveAlchemistGenius;
+    if (db.flag('AlchemistsGenius') || (rawInputs?.buffAlchemistsGenius === true && canHaveAlchemistsGenius)) {
       const buffMult = Math.max(0, 1 + db.sum('INC', 'BuffEffectOnSelf') / 100);
       for (const [name, base] of [['FlaskEffect', 10], ['FlaskChargesGained', 20]] as const) {
         db.addMod({
