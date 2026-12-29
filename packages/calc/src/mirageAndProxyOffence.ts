@@ -1,9 +1,6 @@
-import type { SkillGroup } from '@webpob/core';
 import type { ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 /** Projectile sequences, proxy hit frequency and mirage contribution calculations. */
-import { KeywordFlag, type Build, type GemDefinition, type GemInstance } from '@webpob/core';
-import { getGemById } from '@webpob/data';
-import { resolveGemLevelEntry } from './calcSharedHelpers.js';
+import { type Build, type GemDefinition } from '@webpob/core';
 import { ModDB } from './modDb.js';
 
 export interface ProxySequenceInput {
@@ -392,10 +389,9 @@ export interface MirageContributionsInput {
   flags: number;
   kwFlags: number;
   activeSkillData: Record<string, string | number | boolean> | undefined;
-  linkedGeneralsCryGem: GemInstance | undefined;
+  generalsCry: { cooldown: number; warriorCount: number } | undefined;
   avgHitWithCrit: number;
   activeNameLower: string;
-  mainGroup: SkillGroup;
   hitRateForDps: number;
   speedExact: number;
   dpsMult: number;
@@ -412,8 +408,8 @@ export function computeMirageContributions(input: MirageContributionsInput): Mir
   const {
     build, hitDps, impaleDps, poisonDps,
     skillDb, compatibleSupportNames, flags, kwFlags,
-    activeSkillData, linkedGeneralsCryGem, avgHitWithCrit, activeNameLower,
-    mainGroup, hitRateForDps, speedExact, dpsMult,
+    activeSkillData, generalsCry, avgHitWithCrit, activeNameLower,
+    hitRateForDps, speedExact, dpsMult,
     hitChance,
   } = input;
   let generalsCryHitDps: number | undefined;
@@ -448,39 +444,11 @@ export function computeMirageContributions(input: MirageContributionsInput): Mir
       mirageAndWispsHitDps += mirageableHitDps * swMult;
       mirageAndWispsPoisonDps += poisonDps * swMult;
     }
-    if (linkedGeneralsCryGem && avgHitWithCrit > 0) {
-      const gcDef = getGemById('poe1', linkedGeneralsCryGem.gemId)!;
-      const gcQualBonus = Math.floor(Math.max(0, linkedGeneralsCryGem.quality ?? 0) * 0.05);
-      const maxWarriors = Math.max(
-        1,
-        Math.round(5 + gcQualBonus + skillDb.sum('BASE', 'GeneralsCryDoubleMaxCount', flags, kwFlags)),
-      );
-      const gcBaseCd = typeof gcDef.skillData?.cooldown === 'number' ? gcDef.skillData.cooldown : 3;
-      const gcKeywords = KeywordFlag.Warcry;
-      let gcCdr = skillDb.sum('INC', ['CooldownRecovery', 'WarcryCooldownRecoveryRate'], 0, gcKeywords);
-      if (activeNameLower === 'blade flurry') {
-        for (const gem of mainGroup.gems) {
-          if (!gem.enabled || !['poe1_autoexertion', 'poe1_supportautoexertion'].includes(gem.gemId)) continue;
-          const support = getGemById('poe1', 'poe1_supportautoexertion');
-          if (!support) continue;
-          for (const mod of resolveGemLevelEntry(support, gem.level)?.compiledMods ?? support.compiledMods ?? []) {
-            if (mod.name === 'CooldownRecovery' && mod.type === 'INC' && typeof mod.value === 'number') gcCdr += mod.value;
-          }
-          for (const mod of support.qualityCompiledMods ?? []) {
-            if (mod.name === 'CooldownRecovery' && mod.type === 'INC' && typeof mod.value === 'number') gcCdr += mod.value * gem.quality;
-          }
-        }
-      }
-      const gcCooldown = skillDb.override('CooldownRecovery', 0, gcKeywords) ??
-        (gcBaseCd + skillDb.sum('BASE', 'CooldownRecovery', 0, gcKeywords)) /
-        Math.max(0.001, (1 + gcCdr / 100) * skillDb.more('CooldownRecovery', 0, gcKeywords));
-      const gcStoredUses = Number(gcDef.skillData?.storedUses ?? 1) +
-        skillDb.sum('BASE', 'AdditionalCooldownUses', 0, gcKeywords);
-      const roundedCooldown = gcStoredUses > 1 ? gcCooldown : Math.ceil(gcCooldown / 0.033) * 0.033;
+    if (generalsCry && avgHitWithCrit > 0) {
       // CalcMirages caps the cry rate by attack time. ModDB rounds its DPS MORE
       // factor to two decimals before multiplying by the warrior count.
-      const effGcCd = Math.max(roundedCooldown, 1 / Math.max(0.001, hitRateForDps));
-      const warriorRate = maxWarriors * Math.round(100 / effGcCd) / 100;
+      const effGcCd = Math.max(generalsCry.cooldown, 1 / Math.max(0.001, hitRateForDps));
+      const warriorRate = generalsCry.warriorCount * Math.round(100 / effGcCd) / 100;
       // General's Cry LESS damage is already baked into `skillDb` (and therefore `avgHitWithCrit` & `hitDps`).
       const channelHits = activeNameLower === 'blade flurry' ? speedExact : 1;
       const gcHitDps = avgHitWithCrit * warriorRate * dpsMult * channelHits * (hitChance / 100);

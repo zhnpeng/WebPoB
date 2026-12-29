@@ -2,6 +2,7 @@
 import {
   type DamageRange,
   type DamageType,
+  type Build,
   type GameId,
   type GemDefinition,
   type GemInstance,
@@ -9,12 +10,14 @@ import {
   DAMAGE_TYPES,
   KeywordFlag,
   ModFlag,
+  getWeaponSlotsForSet,
 } from '@webpob/core';
 import {
   getGameRuntimeConstants,
   getGemById,
   getRuleset,
   POE1_MINION_PROFILES,
+  POE1_MONSTER_ARMOUR,
 } from '@webpob/data';
 import {
   type MinionBaseProfile,
@@ -33,8 +36,11 @@ import {
   computeAuthenticAilmentAndSkillDots,
 } from './ailmentAndDotEngine.js';
 import { convertDamage, addDamagePacket } from './damageConversion.js';
+import { weaponTypeToModFlags } from './calcSharedHelpers.js';
+import { resolveItemEffectiveStats } from './localItem.js';
 import { poe1SpiderWeapon } from './poe1/poe1MinionRuntime.js';
 import { ModDB } from './modDb.js';
+import { parseModLines } from './modParser.js';
 import { grantedMinionDefault } from './poe2/spiritReservation.js';
 import { poe2MinionLife } from './poe2/minionLife.js';
 import { computePoe2CritMultiplier } from './offenceUpgrade.js';
@@ -69,6 +75,102 @@ export {
   resolvePoe2PersistentUndeadMinionTypes,
   resolvePoe2ActiveUndeadMinionCount,
 };
+
+export function resolvePoe1GuardianOffence(
+  build: Build,
+  gem: GemInstance,
+  definition: GemDefinition,
+  level: number,
+  minionDb: ModDB,
+): MinionBaseProfile {
+  const set = build.itemSets?.find(set => set.id === gem.skillMinionItemSet) ?? build.itemSets?.[0];
+  const equipped = set?.equipped ?? build.equipped;
+  const { main, off } = getWeaponSlotsForSet(set ? set.weaponSet ?? 1 : build.activeWeaponSet);
+  const slots = [main, off, 'Helmet', 'Body Armour', 'Gloves', 'Boots'] as const;
+  const equippedStats = slots.map(slot => {
+    const item = build.items[equipped[slot] ?? ''];
+    return item && resolveItemEffectiveStats(item, 'poe1');
+  });
+  const weapon1 = equippedStats[0]?.weaponStats;
+  const weapon2 = equippedStats[1]?.weaponStats;
+  const dualWield = Boolean(weapon1 && weapon2 && !weapon1.twoHanded && !weapon2.twoHanded);
+  const weapons = weapon1 ? [weapon1] : [];
+  if (dualWield && weapon2) weapons.push(weapon2);
+  const smite = definition.id === 'poe1_animateguardianaltx' || gem.skillMinionSkill === 2;
+  // AnimateGuardianSmite uses the weapon's normal attack time and has no
+  // flat added Lightning buff in its stat table.
+  const effectiveness = smite ? 3.25 : 1;
+  const skillTypes = smite ? ['Attack', 'Melee', 'Area', 'Lightning', 'Aura', 'Buff', 'Duration', 'MeleeSingleTarget']
+    : ['Attack', 'Melee', 'MeleeSingleTarget'];
+  minionDb.setEvalContext({
+    ...minionDb.getEvalContext(), skillName: smite ? 'Smite' : 'Default Attack',
+    skillTypes: Object.fromEntries(skillTypes.flatMap(type => [[type, true], [type.toLowerCase(), true]])),
+  });
+  minionDb.setCondition('DualWielding', dualWield);
+  minionDb.setCondition('UsingShield', Boolean(equippedStats[1]?.armourStats && !weapon1?.twoHanded));
+  minionDb.setCondition('UsingUnarmed', !weapon1);
+
+  // AnimatedArmour's level tracks the summoning gem's actor level (act_str.lua).
+  const earlyLevels = [28, 31, 34, 37];
+  const actorLevel = earlyLevels[level - 1] ?? (level <= 30 ? 30 + 2 * level : 60 + level);
+  let baseArmour = Math.round(POE1_MONSTER_ARMOUR[actorLevel - 1]! * 0.5);
+  let canEatSouls = false;
+  let extraSouls = 0;
+  for (const [index, item] of equippedStats.entries()) {
+    if (!item || (index === 1 && weapon1?.twoHanded)) continue;
+    const source = `Minion equipment: ${slots[index]}`;
+    const lines = [...item.globalImplicits, ...item.globalExplicits];
+    minionDb.addMods(parseModLines(lines, source, { game: 'poe1' })
+      .filter(mod => !mod.name.startsWith('Minion') && !mod.name.startsWith('Enemy')));
+    baseArmour += item.armourStats?.armour ?? 0;
+    for (const line of lines) {
+      canEatSouls ||= /^Eat a Soul when you Hit a (?:Rare or )?Unique Enemy,/i.test(line);
+      extraSouls += Number(line.match(/^([+-]\d+) to maximum number of Eaten Souls$/i)?.[1] ?? 0);
+    }
+  }
+  const add = (name: string, type: 'BASE' | 'INC' | 'MORE', value: number, flags = 0) =>
+    minionDb.addMod({ name, type, value, flags, keywordFlags: 0, source: 'Animated Guardian' });
+  add('Armour', 'BASE', baseArmour);
+  add('FireResist', 'BASE', 40);
+  const fireResist = minionDb.calcStat('FireResist').total;
+  const fireResistMax = Math.min(90, minionDb.override('AllResistMaxOverride') ??
+    (75 + minionDb.sum('BASE', 'FireResistMax')));
+  const fireOvercap = Math.max(0, fireResist - fireResistMax);
+  minionDb.setStat('OvercappedFireResist', fireOvercap);
+  if (minionDb.flag('ArmourIncPerOvercappedFireRes')) add('Armour', 'INC', fireOvercap);
+  if (minionDb.flag('ArmourIncPerUncappedFireRes')) add('Armour', 'INC', Math.max(0, fireResist));
+  minionDb.setStat('Armour', Math.round(minionDb.calcStat('Armour').total));
+  if (dualWield) add('Speed', 'MORE', 10, ModFlag.Attack);
+  const soulStacks = Number(build.config.rawInputs?.multiplierMinionSoulEater ?? 0);
+  if (canEatSouls && soulStacks > 0) {
+    add('Speed', 'INC', 5 * Math.max(0, Math.min(45 + extraSouls, Math.floor(soulStacks))), ModFlag.Attack);
+  }
+
+  const average = (value: (weapon: WeaponBaseStats) => number, fallback: number) =>
+    weapons.length ? weapons.reduce((sum, weapon) => sum + value(weapon), 0) / weapons.length : fallback;
+  const elementalDamage = Object.fromEntries(DAMAGE_TYPES.filter(type => type !== 'Physical').map(type => [
+    type,
+    [average(weapon => weapon.elementalDamage?.[type]?.[0] ?? 0, 0) * effectiveness,
+      average(weapon => weapon.elementalDamage?.[type]?.[1] ?? 0, 0) * effectiveness],
+  ]));
+  const weaponFlags = weapons.length
+    ? weapons.map(weapon => weaponTypeToModFlags(weapon.weaponType, weapon.twoHanded, 'poe1'))
+      .reduce((common, flags) => common & flags)
+    : 0;
+  return {
+    physicalMin: average(weapon => weapon.physicalMin, 2) * effectiveness,
+    physicalMax: average(weapon => weapon.physicalMax, 6) * effectiveness,
+    elementalDamage,
+    attacksPerSecond: 1 / average(weapon => 1 / weapon.attacksPerSecond, 1),
+    critChance: average(weapon => weapon.critChance, 5),
+    critMultiplier: 130,
+    modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit | weaponFlags | (smite ? ModFlag.Area : 0),
+    keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Hit | (smite ? KeywordFlag.Lightning : 0),
+    conversions: smite ? { PhysicalToLightning: 50 } : undefined,
+    damageEffectivenessPct: effectiveness * 100,
+    baseLevel: level,
+  };
+}
 
 export interface MinionOffenceInput {
   game: GameId;
@@ -620,8 +722,9 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
       return (typeof names === 'string' ? [names] : names).reduce((total, name) => {
         const match = name.match(/^Skill(Physical|Lightning|Cold|Fire|Chaos)DamageConvertTo(Physical|Lightning|Cold|Fire|Chaos)$/);
         const innate = match ? minionBase.conversions?.[`${match[1]}To${match[2]}` as `${DamageType}To${DamageType}`] : undefined;
-        const inherent = innate !== undefined && innate > 0 ? innate
-          : isPoe1RagingSpirit && match?.[1] === 'Physical' && match[2] === 'Fire' ? 100 : 0;
+        // The spirit's monster modifier is global conversion, so it shares
+        // the remaining physical damage with effects such as Unholy Might.
+        const inherent = isPoe1RagingSpirit && name === 'PhysicalDamageConvertToFire' ? 100 : innate ?? 0;
         // PoE 1 has only source-specific skill queries; minion skills also
         // accept the generic compiled skill conversion bucket.
         const generic = match && game === 'poe1' ? minionDb.sum('BASE', `SkillDamageConvertTo${match[2]}`, flags, kwFlags) : 0;

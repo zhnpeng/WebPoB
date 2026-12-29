@@ -1964,7 +1964,8 @@ function synthesizeGemDefinition(
 ): GemDefinition {
   const tagSet = new Set(entry.tags.map((t) => t.toLowerCase()));
   const stypeSet = new Set((entry.stypes ?? []).map((t) => t.toLowerCase()));
-  const secondaryHerald = game === 'poe1' && ['poe1_heraldofthunder', 'poe1_heraldofice'].includes(entry.id);
+  const heraldStorm = game === 'poe1' && entry.id === 'poe1_heraldofthunder';
+  const secondaryHerald = heraldStorm || (game === 'poe1' && entry.id === 'poe1_heraldofice');
   const isSpell = tagSet.has('spell') && !secondaryHerald;
   const isAttack = tagSet.has('attack') || (entry.cat !== 'support' && stypeSet.has('attack'));
   const hasMinionProfile = Boolean(entry.mb);
@@ -1983,13 +1984,17 @@ function synthesizeGemDefinition(
     kwFlags |= KeywordFlag.Attack | KeywordFlag.Hit;
   }
   if (secondaryHerald) modFlags |= ModFlag.Hit;
+  if (heraldStorm) {
+    modFlags |= ModFlag.Cast;
+    kwFlags |= KeywordFlag.Hit;
+  }
   if (isSpell) {
     modFlags |= ModFlag.Spell | ModFlag.Hit;
     kwFlags |= KeywordFlag.Spell | KeywordFlag.Hit;
   }
   if (tagSet.has('projectile') || stypeSet.has('projectile')) modFlags |= ModFlag.Projectile;
   if (tagSet.has('melee') || stypeSet.has('melee')) modFlags |= ModFlag.Melee;
-  if (tagSet.has('area') || stypeSet.has('area') || stypeSet.has('areaspell')) modFlags |= ModFlag.Area;
+  if (!heraldStorm && (tagSet.has('area') || stypeSet.has('area') || stypeSet.has('areaspell'))) modFlags |= ModFlag.Area;
   if (tagSet.has('bow') || stypeSet.has('bow')) modFlags |= ModFlag.Bow;
   if (tagSet.has('wand') || stypeSet.has('wandattack')) modFlags |= ModFlag.Wand;
   if (

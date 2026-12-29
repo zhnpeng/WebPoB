@@ -81,7 +81,7 @@ import { getPoe2MonsterLife } from './offenceUpgrade.js';
 import { baseFlammabilityDuration } from './poe2/flammability.js';
 import { resolvePoe1SelectedMinion } from './poe1/poe1MinionRuntime.js';
 import { WEAPON_MOD_FLAGS } from './actorBusRuntime.js';
-import { computePoe2MinionRevivalTime, type MinionGroupOffenceResult } from './minionOffenceEngine.js';
+import { computePoe2MinionRevivalTime, resolvePoe1GuardianOffence, type MinionGroupOffenceResult } from './minionOffenceEngine.js';
 import {
   computeAuthenticAilmentAndSkillDots,
   computeMinionGroupOffence,
@@ -506,45 +506,26 @@ export function computeGroupOffence(
           };
         })()
       : undefined);
-  if (build.game === 'poe1' && chosenActiveInst?.skillMinion === 'AnimatedArmour') {
-    const equipped = (build.itemSets?.find((set) => set.id === chosenActiveInst.skillMinionItemSet) ?? build.itemSets?.[0])?.equipped ?? build.equipped;
-    const main = build.items[equipped['Weapon 1'] ?? ''];
-    const weapon = main ? resolveItemEffectiveStats(main, 'poe1').weaponStats : undefined;
-    if (weapon) {
-      const smite = chosenActiveInst.skillMinionSkill === 2 || activeDef.id === 'poe1_animateguardianaltx';
-      const mult = smite ? 3.25 : 1;
-      resolvedMinionBase = { physicalMin: weapon.physicalMin * mult, physicalMax: weapon.physicalMax * mult,
-        elementalDamage: Object.fromEntries(Object.entries(weapon.elementalDamage ?? {}).map(([type, range]) =>
-          [type, range?.map((value) => value * mult)])),
-        attacksPerSecond: weapon.attacksPerSecond, critChance: weapon.critChance, critMultiplier: 130,
-        modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit | (smite ? ModFlag.Area : 0) |
-          weaponTypeToModFlags(weapon.weaponType, weapon.twoHanded),
-        conversions: smite ? { PhysicalToLightning: 50 } : {}, damageEffectivenessPct: mult * 100, baseLevel: activeLevel };
-      for (const slot of ['Weapon 1', 'Weapon 2', 'Helmet', 'Body Armour', 'Gloves', 'Boots'] as const) {
-        const item = build.items[equipped[slot] ?? ''];
-        if (!item) continue;
-        const resolved = resolveItemEffectiveStats(item, 'poe1');
-        groupMinionDb.addMods(parseModLines([...resolved.globalImplicits, ...resolved.globalExplicits], `Minion equipment: ${slot}`, { game: 'poe1' })
-          .filter((mod) => !mod.name.startsWith('Minion') && !mod.name.startsWith('Enemy') &&
-            /^(?:Damage|PhysicalDamage|FireDamage|ColdDamage|LightningDamage|ChaosDamage|ElementalDamage|Speed|CritChance|CritMultiplier|.*Penetration|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max))$/.test(mod.name)));
-      }
-    }
-  }
   const isMinion = Boolean(resolvedMinionBase) && (activeDef.modFlags & ModFlag.Attack) === 0;
 
   // Full PoE 1 & PoE 2 Minion Offence Delegation (`minionDb` + `enemyDb` + `Data/Minions.lua`)
   if (isMinion && resolvedMinionBase) {
     if (build.game === 'poe1') {
+      const raw = build.config.rawInputs ?? {};
+      groupMinionDb.setCondition('MinionFullLife',
+        raw.minionsConditionFullLife === true || raw.minionConditionFullLife === true);
+      const isGuardian = chosenActiveInst?.skillMinion === 'AnimatedArmour' ||
+        activeDef.id === 'poe1_animateguardian' || activeDef.id === 'poe1_animateguardianaltx';
+      groupMinionDb.setCondition('MinionConstruct', isGuardian || Boolean(chosenActiveInst?.skillMinion &&
+        /^(?:AnimatedWeapon|HolyLivingRelic|GuardianRelic)/.test(chosenActiveInst.skillMinion)));
+      if (isGuardian && chosenActiveInst) {
+        resolvedMinionBase = resolvePoe1GuardianOffence(build, chosenActiveInst, activeDef, activeLevel, groupMinionDb);
+      }
       if (groupMinionDb.flag('AttackCritIsEqualToParentMainHand') && !resolvedMinionBase.isSpell) {
         const mainWeapon = getActiveWeapons(build).main;
         const critChance = mainWeapon ? resolveItemEffectiveStats(mainWeapon, 'poe1').weaponStats?.critChance : undefined;
         if (critChance !== undefined) resolvedMinionBase = { ...resolvedMinionBase, critChance };
       }
-      const raw = build.config.rawInputs ?? {};
-      groupMinionDb.setCondition('MinionFullLife',
-        raw.minionsConditionFullLife === true || raw.minionConditionFullLife === true);
-      groupMinionDb.setCondition('MinionConstruct', Boolean(chosenActiveInst?.skillMinion &&
-        /^(?:AnimatedWeapon|AnimatedArmour|HolyLivingRelic|GuardianRelic)/.test(chosenActiveInst.skillMinion)));
       groupMinionDb.setMultiplier('ParentPowerChargeMax', 3 + skillDb.sum('BASE', ['MaxPowerCharges', 'PowerChargesMax']));
       groupMinionDb.setCondition('EnemyHasDeathmark', Boolean(raw.deathmarkDeathmarkActive));
       if (Number(raw.multiplierNearbyCorpse ?? 0) > 0) groupMinionDb.setCondition('CorpseNearby', true);
@@ -2081,7 +2062,7 @@ export function computeGroupOffence(
     repeatCountVal,
     repeatQueryFlags,
     poe1FistOfWarHitEffect,
-    linkedGeneralsCryGem,
+    generalsCry,
     isExertableMelee,
     manaCost: resolvedManaCost,
     manaPerSecond: resolvedManaPerSecond,
@@ -3253,8 +3234,8 @@ export function computeGroupOffence(
   let { generalsCryHitDps, generalsCryImpaleDps, mirageAndWispsHitDps, mirageAndWispsPoisonDps } = computeMirageContributions({
     build, hitDps, impaleDps, poisonDps,
     skillDb, compatibleSupportNames, flags, kwFlags,
-    activeSkillData, linkedGeneralsCryGem, avgHitWithCrit, activeNameLower,
-    mainGroup, hitRateForDps, speedExact, dpsMult,
+    activeSkillData, generalsCry, avgHitWithCrit, activeNameLower,
+    hitRateForDps, speedExact, dpsMult,
     hitChance,
   });
 
@@ -3388,13 +3369,16 @@ export function computeGroupOffence(
           cullMult * reservationDpsMult *
           100,
       ) / 100;
+  const heraldStormSpeed = activeDef.id === 'poe1_heraldofthunder' && hitRateForDps > 0
+    ? Math.round(hitRateForDps * 100) / 100 : undefined;
   const isPoe1InstantBuffDisplayZeroSpeed =
     build.game === 'poe1' &&
+    heraldStormSpeed === undefined &&
     !isAttack &&
     effectiveSkillTypeSet.has('instant') &&
     effectiveSkillTypeSet.has('buff') &&
     triggerRate === undefined;
-  const displaySpeed = isPoe1InstantBuffDisplayZeroSpeed ? 0 : speed;
+  const displaySpeed = heraldStormSpeed ?? (isPoe1InstantBuffDisplayZeroSpeed ? 0 : speed);
   const manaCost = resolvedManaCost;
   const manaPerSecond =
     resolvedManaPerSecond !== undefined

@@ -11,6 +11,7 @@ import {
   type GemInstance,
 } from '@webpob/core';
 import { getGemById, getRuleset, resolvePoe1ActiveBaseLifeCost } from '@webpob/data';
+import { findPoe1GeneralsCry, resolveActiveSkill } from './activeSkillResolver.js';
 import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
@@ -658,7 +659,7 @@ export interface OffenceCostAndExertionResult {
   repeatCountVal: number;
   repeatQueryFlags: number;
   poe1FistOfWarHitEffect: number;
-  linkedGeneralsCryGem: GemInstance | undefined;
+  generalsCry: { cooldown: number; warriorCount: number } | undefined;
   isExertableMelee: boolean;
   manaCost: number;
   /** Defined for continuous `ManaPerMinute` skills whose cost is per-second rather than per-use. */
@@ -1002,14 +1003,15 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
   const excludedFromGeneralsCry =
     generalsCryExcludedTypes.some((t) => effectiveSkillTypeSet.has(t)) ||
     (typeof activeSkillData?.cooldown === 'number' && activeSkillData.cooldown > 0);
-  const linkedGeneralsCryGem =
+  const linkedGeneralsCry =
     build.game === 'poe1' && isAttack && (flags & ModFlag.Melee) !== 0 &&
     !excludedFromGeneralsCry &&
     (activeNameLower === 'blade flurry' || (!effectiveSkillTypeSet.has('channel') &&
       !activeDef.tags.some((t) => t.toLowerCase() === 'channelling')))
-      ? mainGroup.gems.find((g) => g.enabled && getGemById('poe1', g.gemId)?.name.en === "General's Cry")
+      ? findPoe1GeneralsCry(build, mainGroup)
       : undefined;
-  if (linkedGeneralsCryGem) {
+  let generalsCry: OffenceCostAndExertionResult['generalsCry'];
+  if (linkedGeneralsCry) {
     skillDb.addMod({ name: 'HasNoCost', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: "General's Cry" });
   }
   const {
@@ -1057,8 +1059,7 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
   const ruthlessHitMult = skillDb.sum('BASE', 'RuthlessBlowHitMultiplier', flags, kwFlags);
   const ruthlessBlowPeriod = Math.max(1, skillDb.sum('BASE', 'RuthlessBlowMaxCount', flags, kwFlags) || 3);
   const usedByMirage = build.game === 'poe1' && Boolean(skillDb.getEvalContext().conditions.usedByMirage ||
-    activeSkillData?.triggeredByGeneralsCry || (linkedGeneralsCryGem &&
-      !effectiveSkillTypeSet.has('channel') && !effectiveSkillTypeSet.has('channelling')));
+    activeSkillData?.triggeredByGeneralsCry || linkedGeneralsCry);
   if (usedByMirage) skillDb.setCondition('usedByMirage', true);
   const mirageCanReachRuthless = !usedByMirage || Number(activeSkillData?.mirageUses ?? 0) > ruthlessBlowPeriod;
   if (ruthlessHitMult > 0 && mirageCanReachRuthless) {
@@ -1115,7 +1116,7 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     !compatibleSupportNames.has('multistrike') &&
     !compatibleSupportNames.has('awakened multistrike');
   let poe1FistOfWarHitEffect = 1;
-  if (isExertableMelee) {
+  if (isExertableMelee && !linkedGeneralsCry) {
     const exertingWarcries = new Map<string, number>();
     const warcryModeMax = Boolean(
       skillDb.getEvalContext().conditions.WarcryMaxHit ||
@@ -1322,13 +1323,32 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
   // PoE 1 General's Cry linked Mirage Warrior damage penalty (GeneralsCrySupport in act_str.lua).
   // Must be applied to `skillDb` BEFORE Hit & Bleed calculations so AverageDamage and Ailments match Mirage Warrior damage.
   // Blade Flurry is supported and channels for one second per Mirage Warrior.
-  if (linkedGeneralsCryGem) {
+  if (linkedGeneralsCry) {
     skillDb.addMod({ name: 'ForceMainHand', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: "General's Cry" });
-    const gcDef = getGemById('poe1', linkedGeneralsCryGem.gemId)!;
-    const gcLv = Math.min(40, Math.max(1, linkedGeneralsCryGem.level));
-    const gcSupportDef = getGemById('poe1', 'poe1_generalscrysupport') ?? gcDef;
-    const gcEntry = resolveGemLevelEntry(gcSupportDef, gcLv);
-    const gcCmods = gcEntry?.compiledMods ?? gcSupportDef.compiledMods ?? [];
+    // Resolve the warcry as its own skill so socket bonuses, Enhance and
+    // cooldown modifiers use the warcry's gem, links and SkillType context.
+    const { skillDb: gcDb, activeDef: gcDef, activeLevel: gcLv, resolvedPartStats: gcPart } =
+      resolveActiveSkill({
+        build, baseBuses, _defence, mainGroup: linkedGeneralsCry.group,
+        targetActiveInstanceId: linkedGeneralsCry.gem.instanceId,
+        squireBridgedSupports: [], uniqueGearResult: undefined,
+      });
+    const gcFlags = gcDef?.modFlags ?? 0;
+    const gcKeywords = KeywordFlag.Warcry;
+    const gcData = gcPart?.skillData ?? gcDef?.skillData;
+    const recovery = (1 + gcDb.sum('INC', ['CooldownRecovery', 'WarcryCooldownRecoveryRate'], gcFlags, gcKeywords) / 100) *
+      gcDb.more('CooldownRecovery', gcFlags, gcKeywords);
+    const cooldown = gcDb.override('CooldownRecovery', gcFlags, gcKeywords) ??
+      (Number(gcData?.cooldown ?? 3) + gcDb.sum('BASE', 'CooldownRecovery', gcFlags, gcKeywords)) /
+        Math.max(0.001, recovery);
+    const storedUses = Number(gcData?.storedUses ?? 1) + gcDb.sum('BASE', 'AdditionalCooldownUses', gcFlags, gcKeywords);
+    generalsCry = {
+      cooldown: storedUses > 1 ? cooldown : Math.ceil(cooldown / 0.033) * 0.033,
+      warriorCount: Math.max(1, gcDb.sum('BASE', 'GeneralsCryDoubleMaxCount', gcFlags, gcKeywords)),
+    };
+    const gcSupportDef = getGemById('poe1', 'poe1_generalscrysupport');
+    const gcEntry = gcSupportDef && resolveGemLevelEntry(gcSupportDef, gcLv);
+    const gcCmods = gcEntry?.compiledMods ?? gcSupportDef?.compiledMods ?? [];
     const gcLessDmg =
       (gcCmods.find((m) => m.name === 'Damage' && m.type === 'MORE' && typeof m.value === 'number')?.value as number | undefined) ??
       -51;
@@ -1341,6 +1361,18 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
         keywordFlags: 0,
         source: `General's Cry (Lv.${gcLv})`,
       });
+    }
+    // Mirage warriors exert their own attack. Keep the scope of each modifier
+    // when moving it onto damage, including conditional and ailment modifiers.
+    for (const [stat, type, target] of [
+      ['ExertIncrease', 'INC', 'Damage'],
+      ['ExertIncrease', 'MORE', 'Damage'],
+      ['ExertAttackIncrease', 'MORE', 'Damage'],
+      ['OverexertionExertAverageIncrease', 'MORE', 'Damage'],
+      ['ExertDoubleDamageChance', 'BASE', 'DoubleDamageChance'],
+    ] as const) {
+      const mods = skillDb.entriesByPrefix(stat).find(([name]) => name === stat)?.[1] ?? [];
+      skillDb.addMods(mods.filter(mod => mod.type === type).map(mod => ({ ...mod, name: target })));
     }
   }
 
@@ -1607,7 +1639,7 @@ export function computeOffenceCostAndExertion(input: OffenceCostAndExertionInput
     repeatCountVal,
     repeatQueryFlags,
     poe1FistOfWarHitEffect,
-    linkedGeneralsCryGem,
+    generalsCry,
     isExertableMelee,
     manaCost: estManaCost,
     energyShieldCost, energyShieldPercentCost, energyShieldPercentPerSecond,

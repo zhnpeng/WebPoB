@@ -239,6 +239,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const shieldArmEva =
         (skillDb.getEvalContext().stats['ArmourOnWeapon 2'] ?? 0) +
         (skillDb.getEvalContext().stats['EvasionOnWeapon 2'] ?? 0);
+      const noShieldPhysicalScaling = skillDb.flag('Condition:ShieldThrowCrushNoArmourEvasion', flags, kwFlags);
+      skillDb.setStat('ShieldArmourAndEvasion', noShieldPhysicalScaling ? 0 : shieldArmEva);
       const chunks15 = Math.floor(shieldArmEva / 15);
       const cmodsList = activeLevelEntry?.compiledMods ?? activeDef.compiledMods ?? [];
       // All damaging ShieldSkill entries carry authoritative off-hand base data.
@@ -248,7 +250,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
         const chunks = Math.floor(shieldArmEva / 5);
         baseMin.Physical += Math.round(3 * chunks * atkMult);
         baseMax.Physical += Math.round(4 * chunks * atkMult);
-      } else if (chunks15 > 1) {
+      } else if (!noShieldPhysicalScaling && chunks15 > 1) {
         const per15Min = cmodsList.find(
           (m) =>
             m.name === 'PhysicalMin' &&

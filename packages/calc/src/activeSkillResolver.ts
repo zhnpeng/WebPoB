@@ -135,6 +135,29 @@ export interface ActiveSkillResolutionInput {
 }
 type ActiveCandidate = GroupActiveSkill & { fromVaalGem?: boolean };
 
+const poe1SupportGrantedActives: Readonly<Record<string, string>> = {
+  poe1_supportshockwave: 'poe1_supportbluntweaponshockwave',
+  poe1_supportvoidshockwave: 'poe1_triggeredsupportvoidshockwave',
+  poe1_supportwindburst: 'poe1_triggeredsupportwindburst',
+  poe1_supportsummonphantasm: 'poe1_triggeredsummonghostonkill',
+  poe1_supportprismaticburst: 'poe1_prismaticburst',
+  poe1_supportimpendingdoom: 'poe1_doomblast',
+};
+
+export function findPoe1GeneralsCry(build: Build, mainGroup: SkillGroup) {
+  const findGem = (group: SkillGroup) => group.gems.find(gem =>
+    gem.enabled && getGemById('poe1', gem.gemId)?.id === 'poe1_generalscry');
+  const linkedGem = findGem(mainGroup);
+  if (linkedGem) return { gem: linkedGem, group: mainGroup };
+  if (!mainGroup.slot) return;
+  for (const group of build.skills) {
+    if (group === mainGroup || !group.enabled || group.slot !== mainGroup.slot ||
+      (group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet))) continue;
+    const gem = findGem(group);
+    if (gem) return { gem, group };
+  }
+}
+
 export interface ActiveSkillResolutionResult {
   activeCount: number;
   activeDef: GemDefinition | undefined;
@@ -224,19 +247,25 @@ export function resolveGroupActiveCandidates(
         const baseDef =
           getGemById('poe1', slug) ?? resolveGemFromPobRef('poe1', { nameSpec: baseName });
         if (baseDef && baseDef.id !== def.id) {
-          if (gemInst.enableGlobal1 !== false) {
+          // Only effects with global buffs are removed by the enableGlobal toggles.
+          const hasGlobalBuff = (effect: GemDefinition) => effect.tags.some(tag => /^(aura|buff)$/i.test(tag)) ||
+            effect.skillTypes?.some(type => /^(aura|buff|guard)$/i.test(type));
+          const enableVaal = gemInst.enableGlobal1 !== false || !hasGlobalBuff(def);
+          const enableBase = gemInst.enableGlobal2 !== false || !hasGlobalBuff(baseDef);
+          if (enableVaal) {
             socketedActives.push({ inst: gemInst, def, fromVaalGem: true });
           }
-          if (gemInst.enableGlobal2 !== false) {
-            socketedActives.push({ inst: gemInst, def: baseDef, fromVaalGem: true });
-          }
-          if (gemInst.enableGlobal1 === false && gemInst.enableGlobal2 === false) {
+          if (enableBase || !enableVaal) {
             socketedActives.push({ inst: gemInst, def: baseDef, fromVaalGem: true });
           }
           continue;
         }
       }
       socketedActives.push({ inst: gemInst, def });
+      if (build.game === 'poe1' && def.id === 'poe1_autoexertion') {
+        const support = getGemById('poe1', 'poe1_supportautoexertion');
+        if (support) supportCandidates.push({ gem: support, instance: gemInst, enabled: true });
+      }
       if (build.game === 'poe1' && def.id === 'poe1_spellslinger') {
         const ssSupport = getGemById('poe1', 'poe1_supportspellslinger');
         if (ssSupport) {
@@ -254,16 +283,9 @@ export function resolveGroupActiveCandidates(
       }
     } else if (def.category === 'support') {
       supportCandidates.push({ gem: def, instance: gemInst, enabled: true });
-      // PoE 1 support gems that also grant a triggered active skill (e.g. Shockwave Support, Void Shockwave Support)
-      if (build.game === 'poe1' && def.tags.includes('grants_active_skill')) {
-        const grantedActiveId =
-          def.id === 'poe1_supportshockwave'
-            ? 'poe1_supportbluntweaponshockwave'
-            : def.id === 'poe1_supportvoidshockwave'
-              ? 'poe1_triggeredsupportvoidshockwave'
-              : def.id === 'poe1_supportwindburst'
-                ? 'poe1_triggeredsupportwindburst'
-              : undefined;
+      // Secondary effects occupy their own active-skill index.
+      if (build.game === 'poe1') {
+        const grantedActiveId = poe1SupportGrantedActives[def.id];
         const grantedDef = grantedActiveId ? getGemById('poe1', grantedActiveId) : undefined;
         if (grantedDef) {
           socketedActives.push({ inst: gemInst, def: grantedDef, supportInstanceId: gemInst.instanceId });
@@ -416,10 +438,10 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const golemBase = Math.max(1, ...golems.map(def => Math.max(0,
       ...(def.compiledMods ?? []).filter(mod => mod.name === 'ActiveGolemLimit' &&
         mod.type === 'BASE' && typeof mod.value === 'number').map(mod => Number(mod.value)))));
-    const golemLimit = Math.max(0, Math.floor((golemBase + skillDb.sum('BASE', 'ActiveGolemLimit')) *
-      skillDb.more('ActiveGolemLimit')));
+    const golemLimit = golems.length ? Math.max(0, Math.floor((golemBase + skillDb.sum('BASE', 'ActiveGolemLimit')) *
+      skillDb.more('ActiveGolemLimit'))) : 0;
     skillDb.setStat('ActiveGolemLimit', golemLimit);
-    if (golems.length) skillDb.setMultiplier('ActiveGolem', golemLimit);
+    skillDb.setMultiplier('ActiveGolem', golemLimit);
     const haveMinionSkill = enabledDefinitions.some(def => def &&
       (def.minionBase || def.skillTypes?.some(type => /^(CreatesMinion|Minion)$/i.test(type))));
     if (haveMinionSkill && build.config.rawInputs?.conditionUsedMinionSkillRecently !== false) {
@@ -856,7 +878,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       !activeHasCooldown &&
       (activeDef.name.en === 'Blade Flurry' || (!activeDef.tags.some((tag) => tag.toLowerCase() === 'channelling') &&
       !activeSkillTypesLower.includes('channel'))) &&
-      mainGroup.gems.some((gem) => gem.enabled && getGemById('poe1', gem.gemId)?.name.en === "General's Cry");
+      !!findPoe1GeneralsCry(build, mainGroup);
     const activeDefForSupportCompat =
       poe2MetaResolution?.addedSkillTypes && poe2MetaResolution.addedSkillTypes.length > 0
         ? {

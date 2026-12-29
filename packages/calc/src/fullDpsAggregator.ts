@@ -250,12 +250,12 @@ export function aggregateFullDps(
 
   const valid = (group: Build['skills'][number]) =>
     isSkillGroupValidForActiveWeaponSet(build, group, undefined, globalDb);
-  // PoB allows inspecting a disabled main skill, including implicit item effects
-  // without a grant line. Never select a stale summon as the main damage source.
+  // PoB 1 includes the selected socket group even when the group or slot is disabled.
+  // PoE 2 inactive weapon-set summons must yield to an enabled skill.
   const selected = build.skills.find(g => g.id === build.mainSkillGroupId);
   const summon = selected?.gems.some(gem => gem.enabled &&
     isAllySummonGem(build.game, getGemById(build.game, gem.gemId), gem));
-  let mainGroup = selected && (!summon || valid(selected)) ? selected : build.skills.find(valid);
+  let mainGroup = selected && (build.game === 'poe1' || !summon || valid(selected)) ? selected : build.skills.find(valid);
 
   if (build.game === 'poe2') {
     chargePlagueBearer(build, baseBuses.playerDb, group => computeGroupOffence(

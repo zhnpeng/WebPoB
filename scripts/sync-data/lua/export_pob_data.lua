@@ -1038,6 +1038,14 @@ for _, gemKey in ipairs(gemKeys) do
             end
           end
           rec.qs = qout
+          -- Quality adds projectiles to the level's base count. The stat map's
+          -- -1 offset accounts for the implicit projectile at the base level only.
+          if not isPoe2 and #ge.qualityStats == 1 and ge.qualityStats[1][1] == "base_number_of_projectiles" then
+            local value = ge.qualityStats[1][2]
+            if type(value) == "number" and value ~= 0 then
+              rec.qmods = { { n = "ProjectileCount", t = "BASE", v = value } }
+            end
+          end
         end
 
         -- Multi-level scaling snapshots
