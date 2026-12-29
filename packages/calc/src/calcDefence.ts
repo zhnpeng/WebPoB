@@ -38,9 +38,12 @@ import {
   type PostPoolUniqueResult,
 } from './uniqueMechanicsRuntime.js';
 import type { CalcSetupResult } from './calcSetup.js';
-import { computeReservationAmounts } from './auraAndBuffRuntime.js';
+import { computeReservationAmounts, resolveConfiguredSigilOfPowerStages } from './auraAndBuffRuntime.js';
 import { calcActionSpeedMod, injectAttributeScaling, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { applyPoe1VersatileCombatantCaps } from './reservationAndPoolKeystones.js';
+import { resolveEffectiveBuffGemLevel } from './multiPartAndMetaRuntime.js';
+import { hasStatSource } from './reservationHelpers.js';
+import { isEquippedSlotValidForActiveSet } from './skillGroupEligibility.js';
 
 type BreakdownCore = Omit<StatBreakdownRow, 'label' | 'labelZh'>;
 
@@ -2412,28 +2415,41 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const appliedArmourByType = appliedArmourPctByType.map((pct, i) =>
     i === 0 && physWardBased ? ward * physWardMult
       : effectiveDefendArmour * pct / 100 + (i === 4 ? evasionAsChaosArmour : 0));
-  const guardGems = isPoe1 && cfg.activeGuardSkill === undefined ? build.skills
-    .filter(group => group.enabled)
-    .flatMap(group => group.gems)
-    .filter(gem => gem.enabled) : [];
-  const vaalShell = guardGems.find(gem => gem.gemId === 'poe1_vaalmoltenshell' && gem.enableGlobal2);
-  const guardGem = vaalShell ?? guardGems.find(gem => gem.enableGlobal1 !== false && [
-    'poe1_moltenshell', 'poe1_vaalmoltenshell', 'poe1_quickguard', 'poe1_arcanecloak', 'poe1_immortalcall',
-  ].includes(gem.gemId));
-  const guardDefinition = guardGem && getGemById(build.game, guardGem.gemId === 'poe1_vaalmoltenshell' && !vaalShell
-    ? 'poe1_moltenshell' : guardGem.gemId);
-  const guardMods = guardDefinition && guardGem
-    ? resolveGemLevelEntry(guardDefinition, guardGem.level)?.compiledMods ?? guardDefinition.compiledMods : undefined;
+  const poe1DefensiveGems = isPoe1 ? build.skills
+    .filter(group => group.enabled &&
+      (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
+      isEquippedSlotValidForActiveSet(build, group.slot, allAllocatedNodeDefs, db))
+    .flatMap(group => group.gems.filter(gem => gem.enabled).map(gem => ({ group, gem }))) : [];
+  const guardGems = cfg.activeGuardSkill === undefined ? poe1DefensiveGems : [];
+  // Desktop XML lists Vaal Molten Shell first and regular Molten Shell second.
+  const vaalShell = guardGems.find(({ gem }) => gem.gemId === 'poe1_vaalmoltenshell' && gem.enableGlobal1 !== false);
+  const guard = vaalShell ?? guardGems.find(({ gem }) => gem.gemId === 'poe1_vaalmoltenshell'
+    ? gem.enableGlobal2 === true
+    : gem.enableGlobal1 !== false && ['poe1_moltenshell', 'poe1_quickguard', 'poe1_arcanecloak', 'poe1_immortalcall'].includes(gem.gemId));
+  const guardDefinition = guard && getGemById('poe1', guard.gem.gemId === 'poe1_vaalmoltenshell' && !vaalShell
+    ? 'poe1_moltenshell' : guard.gem.gemId);
+  const skillMods = ({ group, gem }: typeof poe1DefensiveGems[number], def = getGemById('poe1', gem.gemId)) => {
+    if (!def) return [];
+    const item = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
+    const skillLevel = resolveEffectiveBuffGemLevel(def, gem, group, db, id => getGemById('poe1', id), item);
+    return resolveGemLevelEntry(def, skillLevel)?.compiledMods ?? def.compiledMods ?? [];
+  };
+  const guardMods = guard && guardDefinition ? skillMods(guard, guardDefinition) : [];
   const guardMod = (name: string) => guardMods?.find(mod => mod.name === name && typeof mod.value === 'number');
   const guardValue = (name: string) => Number(guardMod(name)?.value ?? 0);
   let guardRate = isPoe1 ? (cfg.activeGuardSkill === 'Steelskin' ? 0.7 : 0.75) : 1;
-  if (guardMods) {
-    guardRate = guardValue('GuardAbsorbRate') / 100;
+  if (guardDefinition && guardMods.length > 0) {
+    const name = guardDefinition.name.en;
+    guardRate = (hasStatSource(db, 'GuardAbsorbRate', 'BASE', name)
+      ? db.sum('BASE', 'GuardAbsorbRate') : guardValue('GuardAbsorbRate')) / 100;
     const guardLimit = guardValue('GuardAbsorbLimit');
-    if (guardGem?.gemId === 'poe1_arcanecloak') {
-      guardPool = defence.manaUnreserved * guardValue('Multiplier:ArcaneCloakConsumedMana');
+    if (guardDefinition.id === 'poe1_arcanecloak') {
+      // Reservation evaluates this buff before the final unreserved mana pool is available.
+      guardPool = Math.ceil(defence.manaUnreserved * guardValue('Multiplier:ArcaneCloakConsumedMana'));
+    } else if (hasStatSource(db, 'GuardAbsorbLimit', 'BASE', name)) {
+      guardPool = db.sum('BASE', 'GuardAbsorbLimit');
     } else if (guardMod('GuardAbsorbLimit')?.tags?.some(tag => tag.type === 'PerStat' && tag.stat === 'Armour')) {
-      guardPool = Math.min(guardValue('Multiplier:GuardAbsorbMax'), (armour + guardValue('Armour')) * guardLimit);
+      guardPool = Math.min(guardValue('Multiplier:GuardAbsorbMax'), armour * guardLimit);
     } else {
       guardPool = guardLimit;
     }
@@ -2442,8 +2458,57 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     defence.poe1GuardPool = guardPool;
     defence.poe1GuardAbsorbPct = guardRate * 100;
   }
-  const immortalCallPhysical = guardGem?.gemId === 'poe1_immortalcall' ? 1 + guardValue('PhysicalDamageTaken') / 100 : 1;
-  const immortalCallElemental = guardGem?.gemId === 'poe1_immortalcall' ? 1 + guardValue('ElementalDamageTaken') / 100 : 1;
+  const immortalCallMultiplier = (stat: 'PhysicalDamageTaken' | 'ElementalDamageTaken') => {
+    if (guardDefinition?.id !== 'poe1_immortalcall' || hasStatSource(db, stat, 'MORE', guardDefinition.name.en)) return 1;
+    const effect = Math.max(0, 1 + db.sum('INC', ['BuffEffect', 'BuffEffectOnSelf', 'BuffEffectOnPlayer']) / 100) *
+      db.more(['BuffEffect', 'BuffEffectOnSelf']);
+    const removable = db.getEvalContext().multipliers.RemovableEnduranceCharge ?? 0;
+    const multiplier = guardMods.reduce((mult, mod) => {
+      if (mod.name !== stat || mod.type !== 'MORE' || typeof mod.value !== 'number') return mult;
+      const perCharge = mod.tags?.find(tag => tag.type === 'Multiplier' && tag.var === 'RemovableEnduranceCharge');
+      const count = perCharge?.type === 'Multiplier' ? Math.min(removable, perCharge.limit ?? removable) : 1;
+      return mult * Math.max(0, 1 + Math.trunc(mod.value * effect) * count / 100);
+    }, 1);
+    // PoB rounds the combined MORE multiplier for each damage taken stat.
+    return Math.round(multiplier * 100) / 100;
+  };
+  const immortalCallPhysical = immortalCallMultiplier('PhysicalDamageTaken');
+  const immortalCallElemental = immortalCallMultiplier('ElementalDamageTaken');
+
+  const frostShield = poe1DefensiveGems.find(({ gem }) => gem.gemId === 'poe1_frostshield' && gem.enableGlobal1 !== false);
+  let frostShieldPool = isPoe1 ? db.sum('BASE', 'FrostGlobeHealth') : 0;
+  let frostShieldRate = isPoe1 ? db.sum('BASE', 'FrostGlobeDamageMitigation') / 100 : 0;
+  if (frostShield && !hasStatSource(db, 'FrostGlobeHealth', 'BASE', 'Frost Shield')) {
+    const mods = skillMods(frostShield);
+    const maxStages = Number(mods.find(mod => mod.name === 'Multiplier:FrostShieldMaxStages')?.value ?? 0);
+    const stages = clamp(db.getEvalContext().multipliers.FrostShieldStage ?? inputNumber('frostShieldStages', 0), 0, maxStages);
+    const enemyInside = db.getEvalContext().conditions.EnemyInFrostGlobe || auraEnemyDb.getEvalContext().conditions.InFrostGlobe;
+    frostShieldPool += Number(mods.find(mod => mod.name === 'FrostGlobeHealth')?.value ?? 0) * stages;
+    frostShieldRate += Number(mods.find(mod => mod.name === 'FrostGlobeDamageMitigation' && mod.tags?.some(tag =>
+      tag.type === 'Condition' && tag.var === 'EnemyInFrostGlobe' && Boolean(tag.neg) !== Boolean(enemyInside)))?.value ?? 0) / 100;
+  }
+  frostShieldRate = clamp(frostShieldRate, 0, 1);
+
+  const sigil = poe1DefensiveGems.find(({ gem }) => gem.gemId === 'poe1_sigilofpower' && gem.enableGlobal1 !== false);
+  const sigilDamageSources = isPoe1 ? auraEnemyDb.calcStat('Damage').sources.filter(
+    mod => mod.type === 'MORE' && mod.source.includes('Sigil of Power') && typeof mod.value === 'number',
+  ) : [];
+  // Older exported gem data encodes the stage threshold as zero. Undo any
+  // early debuff in the incoming-hit calculation until the Sigil is at max stages.
+  const appliedSigilMultiplier = sigilDamageSources.reduce((mult, mod) => mult * (1 + Number(mod.value) / 100), 1);
+  let sigilDamageCorrection = 1 / appliedSigilMultiplier;
+  if (sigil) {
+    const def = getGemById('poe1', sigil.gem.gemId);
+    const mods = skillMods(sigil, def);
+    const maxStages = Number(mods.find(mod => mod.name === 'Multiplier:SigilOfPowerMaxStages')?.value ?? 0);
+    const stages = resolveConfiguredSigilOfPowerStages(cfg.rawInputs) ?? 1;
+    const lessDamage = mods.find(mod => mod.name === 'Damage' && mod.type === 'MORE' && mod.target === 'enemy');
+    if (maxStages > 0 && stages >= maxStages && typeof lessDamage?.value === 'number') {
+      const perQuality = def?.qualityCompiledMods?.find(mod => mod.name === 'Damage' && mod.type === 'MORE')?.value;
+      const qualityDamage = typeof perQuality === 'number' ? Math.trunc(sigil.gem.quality * perQuality) : 0;
+      sigilDamageCorrection = sigilDamageSources.length > 0 ? 1 : 1 + (lessDamage.value + qualityDamage) / 100;
+    }
+  }
   const explicitShadeFlag =
     cfg.rawInputs?.conditionHasActiveShade ??
     cfg.rawInputs?.conditionHaveShade ??
@@ -2646,7 +2711,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const initialPools = {
     wardRemaining: wardPool, guardRemaining: guardPool, manaRemaining: defence.manaUnreserved,
     lifeRemaining: lifePool, esRemaining: esRecoveryCap, nightguardRemaining: nightguardUnreserved,
-    darknessRemaining: legacyDarknessAbsorbPool,
+    darknessRemaining: legacyDarknessAbsorbPool, frostShieldRemaining: frostShieldPool,
   };
   const depletePools = (damage: readonly number[], hits: number, allowNightguard = true, state = initialPools,
     bypass = esBypass) => {
@@ -2655,9 +2720,11 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const esProtectingLife = eldritchBattery ? 0 : state.esRemaining;
     const esProtectingMana = eldritchBattery ? state.esRemaining : 0;
     const perHit = damage.reduce((sum, value) => sum + value, 0);
+    const frostShieldAbsorbed = Math.min(state.frostShieldRemaining, perHit * hits * frostShieldRate);
+    const afterFrostShield = Math.max(0, perHit * hits - frostShieldAbsorbed);
     let wardAbsorbed = 0;
     if (isPoe1 && hits > 0 && wardPool > 0 && perHit > 0) {
-      const singleWard = Math.min(perHit * (1 - wardBypass), wardPool);
+      const singleWard = Math.min(afterFrostShield / hits * (1 - wardBypass), wardPool);
       if (wardAvoidBreakChance >= 1) {
         wardAbsorbed = singleWard * Math.max(1, hits);
       } else if (wardAvoidBreakChance <= 0 || hits <= 1) {
@@ -2668,9 +2735,9 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         const geomWhole = (1 - Math.pow(wardAvoidBreakChance, wholeHits)) / (1 - wardAvoidBreakChance);
         wardAbsorbed = singleWard * (geomWhole + fracHit * Math.pow(wardAvoidBreakChance, wholeHits));
       }
-      wardAbsorbed = Math.min(perHit * hits, wardAbsorbed);
+      wardAbsorbed = Math.min(afterFrostShield, wardAbsorbed);
     }
-    const afterWard = Math.max(0, perHit * hits - wardAbsorbed);
+    const afterWard = Math.max(0, afterFrostShield - wardAbsorbed);
     const afterGuard = afterWard - Math.min(guardPool, afterWard * guardRate);
     // Legacy PoE 2 Darkness (0.4/0.5 Embrace the Darkness) partially reserves post-mitigation damage.
     const afterLegacyDarkness = Math.max(0, afterGuard - legacyDarknessAbsorbPool);
@@ -2712,6 +2779,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         : nightguardUnreserved,
       wardRemaining: isPoe1 && wardAbsorbed > 0 && !persistentWard ? 0 : wardPool - runicWardLoss,
       guardRemaining: guardPool - (afterWard - afterGuard),
+      frostShieldRemaining: state.frostShieldRemaining - frostShieldAbsorbed,
       esRemaining: nightguard ? state.esRemaining : remainingEs + manaEs,
       manaRemaining: state.manaRemaining - manaSpent,
       lifeRemaining: nightguard ? lifePool : Math.max(0, lifePool - (lifeLoss - runicWardLoss)),
@@ -2839,7 +2907,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     if ((to > 0 && to < 4) || (from > 0 && from < 4)) names.push('ElementalDamage');
     // Alluring Abyss adds increased Damage locally, leaving the shared enemy DB unchanged.
     const increased = auraEnemyDb.sum('INC', names) + presetEnemyDamageInc;
-    return Math.max(0, 1 + increased / 100) * auraEnemyDb.more(names) * poe2EnfeebleDamageCorrection;
+    return Math.max(0, 1 + increased / 100) * auraEnemyDb.more(names) * poe2EnfeebleDamageCorrection * sigilDamageCorrection;
   };
   const enemyDamageMults = types.map((_, i) => enemyDamageMult(i));
   const solveMaxHitWithMeta = (i: number, branchTaken: number, critMult: number) => {
@@ -3308,6 +3376,14 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       ...absorbedImpact(guardPool - firstHit.guardRemaining),
     });
   }
+  if (frostShieldPool > 0 && frostShieldRate > 0) {
+    activeBuffers.push({
+      id: 'frost_shield', kind: 'ally_transfer', stacking: 'buffer',
+      labelEn: 'Frost Shield', labelZh: '冰霜护盾', labelZhTw: '寒霜護盾',
+      value: roundPct(frostShieldRate * 100) + '% · ' + formatPool(frostShieldPool),
+      ...absorbedImpact(Math.min(frostShieldPool, singleHit.reduce((sum, hit) => sum + hit, 0) * frostShieldRate)),
+    });
+  }
   if (maxMomPct > 0) {
     const spent = defence.manaUnreserved - firstHit.manaRemaining +
       (eldritchBattery ? esProtectingMana - firstHit.esRemaining : 0);
@@ -3497,14 +3573,24 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   // EHP counts events after evasion and dodge. Include the expected wait
   // through misses in the amount regenerated between events.
   const regenWindow = includeInterHitRecovery && hitChance > 0 ? hitIntervalSec / hitChance : 0;
+  const recoveryOn = (stat: string, maximumPool: number) => {
+    const flat = db.sum('BASE', stat);
+    if (!isPoe1) return flat;
+    // PoB's PercentStat rounds each modifier up before CalcDefence sums them.
+    return db.calcStat(stat + 'Percent').sources.reduce((sum, mod) =>
+      mod.type === 'BASE' && typeof mod.value === 'number' ? sum + Math.ceil(maximumPool * mod.value / 100) : sum, flat);
+  };
   const lifeGain = Math.max(0, defence.netLifeRegen!) * regenWindow + (recoverOnHit && !db.flag(['CannotRecoverLifeOutsideLeech', 'CannotGainLife'])
-    ? db.sum('BASE', 'LifeOnBlock') * blockChanceForHit + db.sum('BASE', 'LifeOnSuppress') * suppressionChanceForHit : 0);
-  const manaGain = Math.max(0, netManaRegen) * regenWindow + (recoverOnHit ? db.sum('BASE', 'ManaOnBlock') * blockChanceForHit : 0);
+    ? recoveryOn('LifeOnBlock', defence.life) * blockChanceForHit +
+      recoveryOn('LifeOnSuppress', defence.life) * suppressionChanceForHit : 0);
+  const manaGain = Math.max(0, netManaRegen) * regenWindow + (recoverOnHit
+    ? recoveryOn('ManaOnBlock', defence.mana) * blockChanceForHit +
+      (isPoe1 ? recoveryOn('ManaOnSuppress', defence.mana) * suppressionChanceForHit : 0) : 0);
   const esFromArmour = armour * db.sum('BASE', 'EsRecoverOnBlockPctArmour') / 100;
-  const shieldGain = Math.max(0, defence.netEsRegen!) * regenWindow + (recoverOnHit ? (db.sum('BASE', 'EnergyShieldOnBlock') +
+  const shieldGain = Math.max(0, defence.netEsRegen!) * regenWindow + (recoverOnHit ? (recoveryOn('EnergyShieldOnBlock', defence.energyShield) +
     (isPoe1 ? Math.ceil(esFromArmour) : esFromArmour) +
     db.sum('BASE', ['EnergyShieldOnSpellBlock', 'EsRecoverOnSpellBlock']) * spellShare) * blockChanceForHit +
-    db.sum('BASE', 'EnergyShieldOnSuppress') * suppressionChanceForHit : 0);
+    recoveryOn('EnergyShieldOnSuppress', defence.energyShield) * suppressionChanceForHit : 0);
   const missingLifeGain = recoverOnHit ? db.sum('BASE', 'MissingLifeBeforeEnemyHit') / 100 : 0;
   const missingManaGain = recoverOnHit ? db.sum('BASE', 'MissingManaBeforeEnemyHit') / 100 : 0;
   const hasHitRecovery = Boolean(lifeGain || manaGain || shieldGain || missingLifeGain || missingManaGain);
@@ -3564,6 +3650,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         pools = {
           ...pools,
           guardRemaining: result.guardRemaining,
+          frostShieldRemaining: Math.floor(result.frostShieldRemaining),
           lifeRemaining: Math.min(lifePool, Math.floor(result.lifeRemaining) + lifeGain),
           manaRemaining: Math.min(defence.manaUnreserved, Math.floor(result.manaRemaining) + manaGain),
           esRemaining: Math.min(esRecoveryCap, Math.floor(result.esRemaining) + shieldGain),
@@ -3938,7 +4025,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     (wardPool > 0 && wardAvoidBreakChance > 0 && wardAvoidBreakChance < 1);
   const mitigatedHits = damage.every(hit => hit === 0) ? Infinity
     : nightguardAbsorbsDamage && nightguardUnreserved > 0 ? nightguardHits()
-    : isPoe1 && hasHitRecovery ? poe1RecoveryHits()
+    : isPoe1 && (hasHitRecovery || frostShieldPool > 0 && frostShieldRate > 0) ? poe1RecoveryHits()
     : useDiscreteHitLoop ? recoveryHits() : solve(hits => survives(damage, hits, true, averageEsBypass));
   const expectedDamage = damage.reduce((sum, hit) => sum + hit, 0) * hitChance;
   const expectedHits = expectedDamage > 0 ? Math.min(9999, mitigatedHits / hitChance) : 9999;
