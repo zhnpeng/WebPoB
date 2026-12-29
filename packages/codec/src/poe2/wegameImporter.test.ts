@@ -1853,6 +1853,49 @@ describe('Weapon Set III character import', () => {
   });
 
   it.each([
+    { levels: [20, 18, 19], omittedBareRow: false, reservations: [0, 0, 20] },
+    { levels: [19, 19, 19], omittedBareRow: false, reservations: [0, 0, 20] },
+    { levels: [20, 18, 19], omittedBareRow: true, reservations: [10, 20, 0] },
+  ])('keeps three Transience grants at levels $levels (omitted bare row: $omittedBareRow)', ({
+    levels, omittedBareRow, reservations,
+  }) => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: ['Offhand', 'Offhand2', 'Offhand3'].map((inventoryId, index) => ({
+        inventoryId, name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3,
+        implicitMods: [`Grants Skill: Level ${levels[index]} Transience`],
+      })) },
+      skills: { skills: [
+        { baseType: 'Transience', properties: [levelProperty(levels[0]!)],
+          socketedItems: omittedBareRow ? [{ baseType: 'Clarity', support: true }] : [] },
+        { baseType: 'Transience', properties: [levelProperty(levels[1]!)],
+          socketedItems: omittedBareRow ? [{ baseType: 'Vitality', support: true }] : [] },
+        ...(omittedBareRow ? [] : [{ baseType: 'Transience', socketedItems: [{ baseType: 'Vitality', support: true }] }]),
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+      ] },
+    });
+    const supports = omittedBareRow
+      ? ['poe2_claritysupport', 'poe2_vitalitysupport', undefined]
+      : [undefined, undefined, 'poe2_vitalitysupport'];
+    for (const version of [build, xmlToBuild(buildToPobXml(build))]) {
+      const groups = version.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
+      expect(groups).toHaveLength(3);
+      for (const [set, slot] of [[1, 'Weapon 2'], [2, 'Weapon 2 Swap'], [3, 'Weapon 2 Set 3']] as const) {
+        const support = supports[set - 1];
+        const group = groups.find(group => group.slot === slot);
+        expect(group).toMatchObject({
+          source: expect.stringContaining('The Sands of Time'), sourceItemId: version.equipped[slot], weaponSets: [set],
+          gems: [{ level: levels[set - 1], quality: 0, enabled: true, fromItem: true },
+            ...(support ? [{ gemId: support, enabled: true }] : [])],
+        });
+        const { defence } = calculateBuild({ ...version, activeWeaponSet: set });
+        expect(defence.spiritReservations?.find(entry => entry.groupId === group?.id))
+          .toMatchObject({ activeInWeaponSet: true, reserved: reservations[set - 1] });
+        expect(defence.spiritReserved).toBe(reservations[set - 1]);
+      }
+    }
+  });
+
+  it.each([
     { secondEntry: false, support: false, weaponLevel: 19, set2Resist: 28 },
     { secondEntry: true, support: false, weaponLevel: 19, set2Resist: 28 },
     { secondEntry: false, support: true, weaponLevel: 19, set2Resist: 28 },
@@ -1903,6 +1946,67 @@ describe('Weapon Set III character import', () => {
         expect(defence.spiritReservations?.filter(entry => entry.gemId === 'poe2_impurity' && entry.activeInWeaponSet))
           .toMatchObject(Array.from({ length: activeGroups }, () => ({ baseFlat: support ? 20 : 0, reserved: 0 })));
       }
+    }
+  });
+
+  it.each([
+    ['Reservation', '20 Spirit'], ['保留', '20 精魂'],
+  ])('ignores the reported Impurity reservation %s: %s', (name, reservation) => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Boots', name: 'Duskblight', baseType: 'Bold Sabatons', frameType: 3,
+          implicitMods: ['Grants Skill: Level 14 Impurity'] },
+        { inventoryId: 'Offhand2', baseType: 'Shrine Sceptre', explicitMods: ['+100 to Spirit'] },
+      ] },
+      skills: { skills: [
+        { baseType: 'Impurity', properties: [{ name, values: [[reservation, 0]] }],
+          socketedItems: [{ baseType: 'Vitality', support: true }] },
+        { inventoryId: 'SkillSlots', baseType: 'Archmage' },
+      ] },
+    });
+    for (const version of [build, xmlToBuild(buildToPobXml(build))]) {
+      expect(version.activeWeaponSet).toBe(1);
+      const group = version.skills.find(group => group.gems[0]?.gemId === 'poe2_impurity');
+      expect(group).toMatchObject({ slot: 'Boots', sourceItemId: version.equipped.Boots,
+        gems: [{ level: 14, fromItem: true }, { gemId: 'poe2_vitalitysupport' }] });
+      expect(group?.gems[0]?.spiritReservationOverride).toBeUndefined();
+      expect(group?.gems[0]?.noReservation).toBeUndefined();
+      const { defence } = calculateBuild(version);
+      expect(defence.spiritReservations?.find(entry => entry.groupId === group?.id))
+        .toMatchObject({ baseFlat: 20, reserved: 0 });
+      expect(defence.spiritReserved).toBe(100);
+    }
+  });
+
+  it.each([0, 80])('counts Vitality once when Transience echoes its cost and other skills reserve %i Spirit', otherSpirit => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Offhand', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3,
+          implicitMods: ['Grants Skill: Level 19 Transience'] },
+        { inventoryId: 'Offhand2', baseType: 'Shrine Sceptre', explicitMods: ['+100 to Spirit'] },
+      ] },
+      skills: { skills: [
+        { baseType: 'Transience', properties: [{ name: 'Reservation', values: [['20 Spirit', 0]] }],
+          socketedItems: [{ baseType: 'Vitality', support: true,
+            properties: [{ name: 'Additional Reservation', values: [['20 Spirit', 0]] }] }] },
+        ...(otherSpirit ? [{ inventoryId: 'SkillSlots', baseType: 'Arctic Armour', socketedItems: [
+          { baseType: 'Clarity', support: true }, { baseType: 'Thornskin II', support: true },
+        ] }] : []),
+      ] },
+    });
+    expect(build.skills[0]?.gems[1]?.spiritReservationOverride).toBe(20);
+    for (const version of [build, xmlToBuild(buildToPobXml(build))]) {
+      expect(version.activeWeaponSet).toBe(1);
+      const group = version.skills.find(group => group.gems[0]?.gemId === 'poe2_transience');
+      expect(group?.gems).toMatchObject([
+        { level: 19, fromItem: true }, { gemId: 'poe2_vitalitysupport' },
+      ]);
+      expect(group?.gems[0]?.spiritReservationOverride).toBeUndefined();
+      expect(group?.gems[0]?.noReservation).toBeUndefined();
+      const { defence } = calculateBuild(version);
+      expect(defence.spiritReservations?.find(entry => entry.groupId === group?.id))
+        .toMatchObject({ baseFlat: 20, reserved: 20 });
+      expect(defence.spiritReserved).toBe(20 + otherSpirit);
     }
   });
 

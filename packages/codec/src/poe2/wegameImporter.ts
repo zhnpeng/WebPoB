@@ -1788,22 +1788,37 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     return { activeDef: matched };
   };
 
-  const keptSkills = (bundle.skills?.skills ?? []).flatMap(rawSk => {
+  const linkedRowsByGrants = new Map<ItemGrantMatch[], number>();
+  const skillRows = (bundle.skills?.skills ?? []).map(rawSk => {
     const supportList = rawSk.socketedItems ?? [];
     const { activeDef, skillMinion, nameSpec } = resolveWeGameMinionGem(rawSk);
     const itemGrants = activeDef && !rawSk.inventoryId ? grantsByGemId.get(activeDef.id) : undefined;
-
-    // Deduplicate bare weapon-granted skills (e.g. duplicate Spear Throw with 0 supports)
-    // while keeping distinct Spectres/Companions even when the catalog is not yet loaded.
-    if (activeDef && supportList.length === 0) {
-      const discriminator = skillMinion || nameSpec?.trim().toLowerCase() || (itemGrants ? 'item' : undefined);
-      const bareDedupKey = discriminator ? `${activeDef.id}:${discriminator}` : activeDef.id;
-      if (seenBareActiveIds.has(bareDedupKey)) return [];
-      seenBareActiveIds.add(bareDedupKey);
+    if (itemGrants?.length && supportList.length > 0) {
+      linkedRowsByGrants.set(itemGrants, (linkedRowsByGrants.get(itemGrants) ?? 0) + 1);
     }
-    return [{ rawSk, activeDef, skillMinion, nameSpec, supportList, itemGrants,
-      ...extractGemLevelAndQuality(rawSk.properties) }];
+    return { rawSk, activeDef, skillMinion, nameSpec, supportList, itemGrants };
   });
+
+  const bareRowsByGrants = new Map<ItemGrantMatch[], number>();
+  const keptSkills = skillRows.filter(({ activeDef, skillMinion, nameSpec, supportList, itemGrants }) => {
+    if (!activeDef || supportList.length > 0) return true;
+
+    // Keep enough bare rows to claim equipment grants not represented by linked rows.
+    if (itemGrants?.length && !skillMinion && !nameSpec) {
+      const bareCount = bareRowsByGrants.get(itemGrants) ?? 0;
+      const linkedCount = linkedRowsByGrants.get(itemGrants) ?? 0;
+      if (bareCount >= Math.max(1, itemGrants.length - linkedCount)) return false;
+      bareRowsByGrants.set(itemGrants, bareCount + 1);
+      return true;
+    }
+
+    // Keep distinct Spectres/Companions even when the catalog is not yet loaded.
+    const discriminator = skillMinion || nameSpec?.trim().toLowerCase();
+    const bareDedupKey = discriminator ? `${activeDef.id}:${discriminator}` : activeDef.id;
+    if (seenBareActiveIds.has(bareDedupKey)) return false;
+    seenBareActiveIds.add(bareDedupKey);
+    return true;
+  }).map(entry => ({ ...entry, ...extractGemLevelAndQuality(entry.rawSk.properties) }));
 
   // Each gem ID has a single item-grant list. Only a single surviving row
   // for that list can supply links to multiple equipment scopes.
@@ -1818,6 +1833,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   }
 
   const assignedGrants = new Map<KeptSkill, ItemGrantMatch>();
+  const missingGrantsByEntry = new Map<KeptSkill, ItemGrantMatch[]>();
   for (const [itemGrants, entries] of entriesByItemGrants) {
     if (entries.length < 2) continue;
     const remaining = [...itemGrants];
@@ -1833,6 +1849,18 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       const { level, hasExplicitLevel } = entry;
       const grant = remaining.shift() ?? itemGrants.find(grant => hasExplicitLevel && grant.level === level) ?? itemGrants[0]!;
       assignedGrants.set(entry, grant);
+    }
+
+    // Profiles can omit a row for an equipped grant. Keep the strongest remaining grant in each omitted scope.
+    const assignedScopes = new Set(entries.map(entry => assignedGrants.get(entry)!.weaponSet));
+    const missingGrantsByScope = new Map<WeaponSetId | null, ItemGrantMatch>();
+    for (const grant of remaining) {
+      if (assignedScopes.has(grant.weaponSet)) continue;
+      const existing = missingGrantsByScope.get(grant.weaponSet);
+      if (!existing || grant.level > existing.level) missingGrantsByScope.set(grant.weaponSet, grant);
+    }
+    if (missingGrantsByScope.size > 0) {
+      missingGrantsByEntry.set(entries[entries.length - 1]!, [...missingGrantsByScope.values()]);
     }
   }
 
@@ -1852,28 +1880,12 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     // Meta skills and granted persistent minions calculate reservation from their sockets or minion data.
     const usesCalculatedReservation = isEnduringLegacy || activeDef.id === 'poe2_blasphemy' ||
       isSpectreOrCompanionGem || (itemGrants && activeDef.skillTypes?.includes('Minion') && activeDef.skillTypes.includes('Persistent'));
-    const reportedSpirit = usesCalculatedReservation && spiritReservation === 0 ? undefined : spiritReservation;
-    const isImplicitFreeAura = !usesCalculatedReservation && !itemGrants && activeDef.isAuraOrBuff &&
-      (!rawSk.inventoryId || rawSk.inventoryId === 'AscendancySkills');
-    const spiritReservationOverride = reportedSpirit ?? (isImplicitFreeAura ? 0 : undefined);
-    let baseSpirit = spiritReservationOverride ?? (itemGrants && !isSpectreOrCompanionGem ? 0 : activeDef.spiritReservation ?? 0);
-
-    const activeGem: Omit<GemInstance, 'instanceId'> = {
-      gemId: activeDef.id,
-      level,
-      quality,
-      enabled: true,
-      ...(itemGrants ? {
-        fromItem: true,
-        ...(isSpectreOrCompanionGem || (spiritReservationOverride ?? 0) > 0 ? { noReservation: false } : {}),
-      } : {}),
-      ...(skillMinion ? { skillMinion } : {}),
-      ...(nameSpec ? { nameSpec } : {}),
-      ...(spiritReservationOverride !== undefined ? { spiritReservationOverride } : {}),
-    };
-    const groupGems = [activeGem];
-    const freeGroupGems = [activeGem];
-
+    const defaultBaseSpirit = itemGrants && !isSpectreOrCompanionGem ? 0 : activeDef.spiritReservation ?? 0;
+    const isSpiritReservingActive = activeDef.isAuraOrBuff || defaultBaseSpirit > 0 || (spiritReservation ?? 0) > 0 ||
+      activeDef.tags.some(t => /^(?:persistent|aura|herald|companion)$/i.test(t));
+    type GroupGem = Omit<GemInstance, 'instanceId'>;
+    const supportGems: GroupGem[] = [];
+    const freeSupportGems: GroupGem[] = [];
     let supportSpirit = 0;
     supportList.forEach(rawSup => {
       const supDef = matchGem(rawSup.baseType || rawSup.typeLine, rawSup.support === false ? 'active' : 'support');
@@ -1890,16 +1902,41 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         enabled: true,
         ...(supMeta.spiritReservation !== undefined ? { spiritReservationOverride: supMeta.spiritReservation } : {}),
       };
-      groupGems.push(supportGem);
-      if (supDef.category === 'support' && supSpirit > 0 && (activeDef.isAuraOrBuff || baseSpirit > 0 || activeDef.tags.some((t) => /^(?:persistent|aura|herald|companion)$/i.test(t)))) {
+      supportGems.push(supportGem);
+      if (supDef.category === 'support' && supSpirit > 0 && isSpiritReservingActive) {
         supportSpirit += supSpirit;
       } else {
-        freeGroupGems.push(supportGem);
+        freeSupportGems.push(supportGem);
       }
     });
 
+    const hasZeroReservationMultiplier = ZERO_RESERVATION_MULTIPLIER_SKILLS.has(activeDef.id);
+    const echoesSupportReservation = itemGrants && !isSpectreOrCompanionGem && !usesCalculatedReservation &&
+      supportSpirit > 0 && spiritReservation === supportSpirit;
+    const reportedSpirit = hasZeroReservationMultiplier || echoesSupportReservation ||
+      (usesCalculatedReservation && spiritReservation === 0) ? undefined : spiritReservation;
+    const isImplicitFreeAura = !usesCalculatedReservation && !itemGrants && activeDef.isAuraOrBuff &&
+      (!rawSk.inventoryId || rawSk.inventoryId === 'AscendancySkills');
+    const spiritReservationOverride = reportedSpirit ?? (isImplicitFreeAura ? 0 : undefined);
+    let baseSpirit = spiritReservationOverride ?? defaultBaseSpirit;
+
+    const activeGem: GroupGem = {
+      gemId: activeDef.id,
+      level,
+      quality,
+      enabled: true,
+      ...(itemGrants ? {
+        fromItem: true,
+        ...(isSpectreOrCompanionGem || (spiritReservationOverride ?? 0) > 0 ? { noReservation: false } : {}),
+      } : {}),
+      ...(skillMinion ? { skillMinion } : {}),
+      ...(nameSpec ? { nameSpec } : {}),
+      ...(spiritReservationOverride !== undefined ? { spiritReservationOverride } : {}),
+    };
+    const groupGems = [activeGem, ...supportGems];
+
     if (isEnduringLegacy) {
-      const bannerCount = groupGems.slice(1).filter(gem => {
+      const bannerCount = supportGems.filter(gem => {
         const def = gemById.get(gem.gemId);
         const types = def?.skillTypes ?? [];
         return gem.enabled && def?.category === 'active' &&
@@ -1909,13 +1946,12 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       baseSpirit = Number(activeDef.skillData?.enduringLegacyReservationFlatSpirit ?? 60) * bannerCount;
     }
 
-    const reservedSpirit = (spiritReservationOverride ?? 0) <= 0 && ZERO_RESERVATION_MULTIPLIER_SKILLS.has(activeDef.id)
-      ? 0 : baseSpirit + supportSpirit;
+    const reservedSpirit = hasZeroReservationMultiplier ? 0 : baseSpirit + supportSpirit;
     const grantsByScope = new Map<WeaponSetId | null, ItemGrantMatch>();
     let grantsForGroups: (ItemGrantMatch | undefined)[] = [undefined];
     const assignedGrant = assignedGrants.get(entry);
     if (assignedGrant) {
-      grantsForGroups = [assignedGrant];
+      grantsForGroups = [assignedGrant, ...(missingGrantsByEntry.get(entry) ?? [])];
     } else if (itemGrants?.length) {
       for (const grant of itemGrants) {
         const existing = grantsByScope.get(grant.weaponSet);
@@ -1935,13 +1971,16 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     // the owning group pays Spirit for the imported configuration in each set.
     const unreservedGems = baseSpirit > 0
       ? [{ ...activeGem, noReservation: true, spiritReservationOverride: 0 }]
-      : linksMatchWeaponGrant ? [activeGem] : freeGroupGems;
+      : linksMatchWeaponGrant ? [activeGem] : [activeGem, ...freeSupportGems];
     for (const grant of grantsForGroups) {
       const weaponSets: WeaponSetId[] = grant?.weaponSet != null ? [grant.weaponSet] : [...ALL_WEAPON_SETS];
-      const usesFullGroup = !splitReservation || (linksMatchWeaponGrant
+      const isMissingRow = grant !== undefined && assignedGrant !== undefined && grant !== assignedGrant;
+      const usesFullGroup = !isMissingRow && (!splitReservation || (linksMatchWeaponGrant
         ? grant?.weaponSet != null && grant.level === level
-        : grant === sharedGrant);
-      const gemsForGroup = usesFullGroup ? groupGems : unreservedGems;
+        : grant === sharedGrant));
+      const gemsForGroup = isMissingRow
+        ? [{ gemId: activeDef.id, level: grant.level, quality: 0, enabled: true, fromItem: true }]
+        : usesFullGroup ? groupGems : unreservedGems;
       if (usesFullGroup && weaponSets.includes(1)) ws1ReservedSpirit += reservedSpirit;
       groupIdx++;
       skills.push({
