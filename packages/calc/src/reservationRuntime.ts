@@ -41,9 +41,12 @@ import { enduringLegacy, supportsBanner } from './poe2/bannerSupports.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
-import { poe1MonsterSpellDamage, reconcilePoe1StrongestScorch } from './poe1/poe1MinionRuntime.js';
+import { applyPoe1PlayerResistancesToMinions, poe1GolemType, poe1MonsterSpellDamage, reconcilePoe1StrongestScorch } from './poe1/poe1MinionRuntime.js';
 import { collectCleanItemLines, hasStatSource, mkMod, scaleNumericMods } from './reservationHelpers.js';
 import { evaluateSpiritReservations } from './poe2/spiritReservation.js';
+import { primePoe1GolemCounts } from './setupConfigAndCharges.js';
+
+const RECEIVED_BUFF_EFFECT = ['BuffEffect', 'BuffEffectOnSelf'];
 
 function truncateReservationMultiplier(multiplier: number): number {
   return Math.floor(multiplier * 10000 + 1e-9) / 10000;
@@ -63,12 +66,12 @@ function enemyCurseMods(mods: readonly CompiledGemMod[], enemyDb: ModDB): Compil
  * `The Hand of Phrecia`, `Eternal/Divine/Guardian's Blessing`, `Arrogance`, `Prism Guardian`,
  * `Blood Magic` life reservations, and `Watcher's Eye` conditional lines.
  *
- * - Non-curse auras affected by `Generosity` or `The Hand of Phrecia` STILL reserve Mana/Life,
- *   do NOT grant stats to `playerDb`, DO grant scaled aura stats (`1 + (auraEffectPct + generosityAuraEffectPct) / 100`)
- *   to `minionDb`, and do NOT count as affecting the player for `Watcher's Eye`.
+ * - Generosity-supported non-curse auras reserve normally and grant scaled stats to eligible allies.
+ * - The Hand of Phrecia's link restriction treats a linked minion as an eligible recipient.
  * - `Watcher's Eye` lines activate ONLY when their required aura is active AND affecting the player.
  */
 export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): AuraAndWatchersEyeResult {
+  if (ctx.build.game === 'poe1') primePoe1GolemCounts(ctx.build, ctx.playerDb);
   const prepared = prepareAuraAndBuffs(ctx);
   const {
     build,
@@ -108,8 +111,10 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     allCandidates,
     maxMana,
     maxLife,
-    poe1GolemBuffEffectPct,
   } = prepared;
+  const linkedToMinion = build.game === 'poe1' && build.config.rawInputs?.linkedToMinion === true;
+  const aurasOnlyAffectYouAndLinked = auraRestrict.onlyYouAndLinked ||
+    (build.game === 'poe1' && playerDb.flag('SelfAurasAffectYouAndLinkedTarget'));
   let { skitterbotAppliedBonechill } = prepared;
   const activeAurasAffectingPlayer = new Set<string>();
   const activeAurasAffectingMinions = new Set<string>();
@@ -209,6 +214,9 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       isEnemyOnlyAura,
     } = cand;
     const lowerAuraName = def.name.en.trim().toLowerCase();
+    const golemType = isGolemBuff ? poe1GolemType(lowerAuraName) : undefined;
+    const grantsGolemBuff = Boolean(golemType) &&
+      (!lowerAuraName.includes(' of ') || lowerAuraName === 'summon stone golem of safeguarding');
     const isBannerAura = lowerAuraName === 'war banner' || lowerAuraName === 'dread banner' ||
       lowerAuraName === 'defiance banner' || Boolean(def.skillTypes?.includes('Banner'));
     // PoE 2 War Banner is also collected as a global buff because its mods target the player.
@@ -529,8 +537,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           .map((mod) => ({ ...mod, target: 'minion' as const })), `${sourceLabel} (Nearby allies)`, { game: build.game });
       }
     }
-    const parsedBaseMods =
-      compiledMods && compiledMods.length > 0 ? [] : parseModLines(rawStats, sourceLabel);
+    const parsedBaseMods = (compiledMods && compiledMods.length > 0) || (isGolemBuff && !grantsGolemBuff)
+      ? [] : parseModLines(rawStats, sourceLabel);
 
     // PoE 1 Flame Surge (3.25+): creates Burning Ground dealing 30% of Ignite DPS (unscalable global buff)
     if (build.game === 'poe1' && lowerAuraName === 'flame surge') {
@@ -677,7 +685,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       : true;
     const appliesToMinions =
       (isOfferingBuff && build.game === 'poe1') || (isAura && !inactiveBanner && !isEnemyOnlyAura && !supremeEgo &&
-        (!auraRestrict.onlyYouAndLinked || (build.game === 'poe1' && build.config.rawInputs?.linkedToMinion === true)));
+        (!aurasOnlyAffectYouAndLinked || linkedToMinion));
     const offeringEffectKeys = ['OfferingEffect'];
     if (isOfferingBuff && def.name.en) {
       const trimmedName = def.name.en.trim();
@@ -924,22 +932,39 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
 
     let playerMods: Mod[] = [];
     let minionMods: Mod[] = [];
+    const golemBuffInc = grantsGolemBuff
+      ? qualGolemBuffEffInc + skillSpecificEffectPct + playerDb.sum('INC',
+        ['GolemBuffEffect', `GolemBuffEffect:${golemType}`, `${golemType}GolemBuffEffect`])
+      : 0;
+    const playerGolemBuffMult = grantsGolemBuff
+      ? Math.max(0, 1 + (golemBuffInc + playerDb.sum('INC', [...RECEIVED_BUFF_EFFECT, 'BuffEffectOnPlayer'])) / 100) *
+        playerDb.more(RECEIVED_BUFF_EFFECT)
+      : 1;
 
     if (compiledMods && compiledMods.length > 0) {
-      if (build.game === 'poe1' && lowerAuraName === 'summon carrion golem') {
+      if (grantsGolemBuff && golemType === 'Carrion') {
         const buff = compiledMods.filter((m) => m.target === 'minion' && /^Physical(?:Min|Max)$/.test(m.name));
         injectCompiledGemMods(playerDb, enemyDb, minionDb, buff, sourceLabel, {
           game: build.game,
-          effectMultiplier: Math.max(0, 1 + (poe1GolemBuffEffectPct + qualGolemBuffEffInc + skillSpecificEffectPct) / 100),
+          effectMultiplier: Math.max(0, 1 + (golemBuffInc + playerDb.sum('INC', 'BuffEffect') +
+            minionDb.sum('INC', RECEIVED_BUFF_EFFECT)) / 100) * playerDb.more('BuffEffect') * minionDb.more(RECEIVED_BUFF_EFFECT),
         });
       }
       const enemyCmods = enemyCurseMods(compiledMods, enemyDb);
       const minionBuffCmods = compiledMods.filter((m) => m.target === 'minion');
       // Only `target === 'player'` modifiers are global aura/buff grants; `target === undefined` or `'skill'`
       // on Heralds / Tempest Shield are local to that skill's own secondary hit/orb.
-      const allyCmods = compiledMods.filter((m) => m.target === 'player');
+      const allyCmods = compiledMods.filter((m) => m.target === 'player' &&
+        (!isGolemBuff || grantsGolemBuff || (m.type === 'FLAG' && m.name.startsWith('Condition:Have'))));
+      if (isGolemBuff) {
+        for (const mod of allyCmods) {
+          if (mod.type === 'FLAG' && mod.value === true && mod.name.startsWith('Condition:Have')) {
+            playerDb.setCondition(mod.name.slice('Condition:'.length), true);
+          }
+        }
+      }
 
-      if (enemyCmods.length > 0 && !(isEnemyOnlyAura && auraRestrict.onlyYouAndLinked)) {
+      if (enemyCmods.length > 0 && !(isEnemyOnlyAura && aurasOnlyAffectYouAndLinked)) {
         const poe2BossHexMult =
           build.game === 'poe2' && isCurseOrMark && !isMark && build.config.enemyIsBoss !== 'None'
             ? 0.5
@@ -1052,17 +1077,6 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
                   100,
             )
           : 1;
-        const golemEffectMult = isGolemBuff
-          ? Math.max(
-              0,
-              1 +
-                (poe1GolemBuffEffectPct +
-                  qualGolemBuffEffInc +
-                  playerDb.sum('INC', 'BuffEffectOnSelf') +
-                  skillSpecificEffectPct) /
-                  100,
-            )
-          : 1;
         let bannerValourMult = 1;
         if (isBannerAura && build.game === 'poe1') {
           const isPlanted = Boolean(
@@ -1102,7 +1116,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
           : isHerald
             ? heraldEffectMult
             : isGolemBuff
-              ? golemEffectMult
+              ? playerGolemBuffMult
               : isCurseOrMark
                 ? Math.max(0, 1 + totalCurseInc / 100) * poe2BossHexMult
                 : 1;
@@ -1219,6 +1233,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         if (isAura && (auraEffectPctForPlayer > 0 || legacy || supremeEgoMoreMult !== 1)) {
           const totalMult = (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult;
           playerMods = scaleNumericMods(parsedBaseMods, totalMult, true);
+        } else if (grantsGolemBuff) {
+          playerMods = scaleNumericMods(parsedBaseMods, playerGolemBuffMult, false);
         } else if (isCurseOrMark && baseCurseEffectPct + skillSpecificCurseEffectPct > 0) {
           playerMods = scaleNumericMods(
             parsedBaseMods,
@@ -1438,13 +1454,12 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     if (build.config.rawInputs?.feedingFrenzyFeedingFrenzyActive && playerDb.flag('SpiritualCommand')) {
       playerDb.addMod(mkMod('Speed', 'INC', 10, 'Feeding Frenzy (Spiritual Command)', ModFlag.Attack));
     }
-    for (const group of build.skills) {
-      if (!group.enabled) continue;
-      const golem = group.gems.find((gem) => gem.enabled && gem.gemId === 'poe1_summonlightninggolem' && gem.enableGlobal1 !== false);
-      if (golem) {
-        const def = lookupGem('poe1', golem.gemId)!;
-        const level = Math.min(40, golem.level + resolveGemBonuses(def, playerDb, []).levelBonus);
-        const monsterLevel = Number(def.levelScaling?.[level]?.skillData?.minionLevel ?? def.skillData?.minionLevel ?? 70);
+    if (build.config.rawInputs?.summonLightningGolemEnableWrath === true) {
+      const lightningGolems = allCandidates.filter(({ def }) =>
+        def.id === 'poe1_summonlightninggolem' || def.id === 'poe1_summonlightninggolemaltx');
+      const monsterLevel = Math.max(0, ...lightningGolems.map(({ def, effLevel }) =>
+        Number(resolveGemLevelEntry(def, effLevel)?.skillData?.minionLevel ?? def.skillData?.minionLevel ?? 70)));
+      if (monsterLevel > 0) {
         const damage = poe1MonsterSpellDamage(monsterLevel, 0.16249999403954, 0.019999999552965);
         for (const db of [playerDb, minionDb]) {
           db.addMods([mkMod('LightningMin', 'BASE', Math.round(damage * 0.2), 'Minion aura: Lightning Golem', ModFlag.Attack),
@@ -1452,7 +1467,6 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             mkMod('LightningMin', 'BASE', Math.round(damage * 0.12), 'Minion aura: Lightning Golem', ModFlag.Spell),
             mkMod('LightningMax', 'BASE', Math.round(damage * 1.08), 'Minion aura: Lightning Golem', ModFlag.Spell)]);
         }
-        break;
       }
     }
   }
@@ -2494,13 +2508,14 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
 
   if (build.game === 'poe1') {
     reconcilePoe1StrongestScorch(build, playerDb, enemyDb);
+    applyPoe1PlayerResistancesToMinions(playerDb, minionDb);
   }
 
   return {
     playerDb,
     minionDb,
     enemyDb,
-    hasHandOfPhrecia: auraRestrict.onlyAllies || auraRestrict.onlyYouAndLinked,
+    hasHandOfPhrecia: auraRestrict.onlyAllies || aurasOnlyAffectYouAndLinked,
     activeAurasAffectingPlayer,
     activeAurasAffectingMinions,
     activeAurasAll,

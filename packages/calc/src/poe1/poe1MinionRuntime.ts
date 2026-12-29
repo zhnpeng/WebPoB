@@ -8,6 +8,54 @@ import { type MinionBaseProfile } from '../skillActorRuntime.js';
 import { getPoe1SpellTotemLevel, getPoe1TotemBaseLife } from '../multiPartAndMetaRuntime.js';
 import { ModDB } from '../modDb.js';
 
+const GOLEM_TYPES = {
+  stone: 'Stone', physical: 'Stone', flame: 'Flame', fire: 'Flame',
+  ice: 'Ice', cold: 'Ice', lightning: 'Lightning', chaos: 'Chaos', carrion: 'Carrion',
+} as const;
+
+export function poe1GolemType(name: string): (typeof GOLEM_TYPES)[keyof typeof GOLEM_TYPES] | undefined {
+  const kind = /^summon (stone|physical|flame|fire|ice|cold|lightning|chaos|carrion) golem\b/i.exec(name.trim())?.[1];
+  return kind ? GOLEM_TYPES[kind.toLowerCase() as keyof typeof GOLEM_TYPES] : undefined;
+}
+
+const RESISTANCE_ELEMENTS = ['Fire', 'Cold', 'Lightning', 'Chaos'] as const;
+const INHERITED_RESISTANCE_SOURCE = 'Minions gain added Resistances from player';
+
+export function applyPoe1PlayerResistancesToMinions(
+  playerDb: ModDB,
+  minionDb: ModDB,
+  playerResists?: { fire: number; cold: number; lightning: number; chaos: number },
+): void {
+  const pct = Math.max(0, playerDb.sum('BASE', ['MinionResFromPlayerPct', 'ResistanceAddedToMinions']));
+  if (pct === 0 && !RESISTANCE_ELEMENTS.some((element) => minionDb.calcStat(`${element}Resist`).sources
+    .some((mod) => mod.source === INHERITED_RESISTANCE_SOURCE))) return;
+  const allMaxOverride = playerDb.override('AllResistMaxOverride');
+  const maxResist = (element: (typeof RESISTANCE_ELEMENTS)[number]) => {
+    const stat = `${element}ResistMax`;
+    return Math.min(90, Math.round(allMaxOverride ?? playerDb.override(stat) ?? (playerDb.sum('BASE', stat) || 75)));
+  };
+  const highestElementalMax = playerDb.flag('ElementalResistMaxIsHighestResistMax')
+    ? Math.max(maxResist('Fire'), maxResist('Cold'), maxResist('Lightning')) : undefined;
+  const zeroElementalResist = playerDb.flag('ZeroElementalResistances');
+  const chaosImmune = playerDb.flag(['ChaosImmune', 'ChaosInoculation']);
+  for (const element of RESISTANCE_ELEMENTS) {
+    const stat = `${element}Resist`;
+    const chaos = element === 'Chaos';
+    const supplied = playerResists?.[element.toLowerCase() as keyof NonNullable<typeof playerResists>];
+    const cap = (chaos ? undefined : highestElementalMax) ?? maxResist(element);
+    const names = chaos ? [stat] : [stat, 'ElementalResist'];
+    const raw = playerDb.override(names) ?? playerDb.sum('BASE', names) *
+      Math.max(0, 1 + playerDb.sum('INC', names) / 100) * playerDb.more(names);
+    const resist = supplied ?? (chaos && chaosImmune ? 100 : !chaos && zeroElementalResist ? 0
+      : Math.min(cap, Math.round(raw)));
+    const inherited = Math.floor(resist * pct / 100);
+    const previous = minionDb.calcStat(stat).sources.reduce((sum, mod) =>
+      sum + (mod.type === 'BASE' && mod.source === INHERITED_RESISTANCE_SOURCE && typeof mod.value === 'number' ? mod.value : 0), 0);
+    if (inherited !== previous) minionDb.addMod({ name: stat, type: 'BASE', value: inherited - previous,
+      flags: 0, keywordFlags: 0, source: INHERITED_RESISTANCE_SOURCE });
+  }
+}
+
 /** PoB1 CalcTools effectiveness interpolation, evaluated at the monster's level. */
 export function poe1MonsterSpellDamage(level: number, baseEffectiveness: number, incrementalEffectiveness: number): number {
   return (3.885209 + 0.360246 * (level - 1)) * baseEffectiveness *
@@ -225,7 +273,9 @@ export function resolvePoe1SelectedMinion(
   db: ModDB,
   playerLevel = 85,
 ): Poe1SelectedMinion | undefined {
-  const monster = gem?.skillMinion;
+  if (!gem) return undefined;
+  const monster = gem.skillMinion ?? (gem.skillMinionSkill === 2 && /^poe1_summonragingspirit(?:altx)?$/.test(gem.gemId)
+    ? 'SummonedRagingSpirit' : undefined);
   if (!monster) return undefined;
   const minionLevel = skillData?.minionLevelIsPlayerLevel
     ? Math.min(playerLevel, typeof skillData.minionLevelIsPlayerLevel === 'number' ? skillData.minionLevelIsPlayerLevel : 85)
@@ -269,8 +319,10 @@ export function resolvePoe1SelectedMinion(
     return { profile: { ...base, physicalMin: Math.round(damage * 0.8), physicalMax: Math.round(damage * 1.2),
       attacksPerSecond: 1 / 0.83, limitStat: 'ActiveSentinelOfDominanceLimit' } };
   }
+  const isRagingSpirit = monster === 'SummonedRagingSpirit';
   if (((monster === 'SummonedStoneGolem' && (gem.skillMinionSkill ?? 1) > 3) ||
-    (monster === 'GuardianRelicAll' && (gem.skillMinionSkill ?? 1) > 4)) && db.flag('Instability')) {
+    (monster === 'GuardianRelicAll' && (gem.skillMinionSkill ?? 1) > 4) ||
+    (isRagingSpirit && gem.skillMinionSkill === 2)) && db.flag('Instability')) {
     if (db.flag('LifeIncreasedByOvercappedFireResistance')) {
       const cap = Math.min(90, 75 + db.sum('BASE', ['FireResistMax', 'ElementalResistMax'], 0, KeywordFlag.Minion));
       const uncapped = 40 + db.sum('BASE', ['FireResist', 'ElementalResist'], 0, KeywordFlag.Minion);
@@ -280,14 +332,14 @@ export function resolvePoe1SelectedMinion(
       mod.type === 'MORE' && /Blood Magic/i.test(mod.source))) {
       db.addMod({ name: 'Life', type: 'MORE', value: 10, flags: 0, keywordFlags: 0, source: 'Minion keystone: Blood Magic' });
     }
-    const lifeMult = monster === 'GuardianRelicAll' ? 4 : 7.25;
+    const lifeMult = isRagingSpirit ? 2.16 : monster === 'GuardianRelicAll' ? 4 : 7.25;
     const life = Math.floor(getPoe1TotemBaseLife(minionLevel) * lifeMult) + db.sum('BASE', 'Life', 0, KeywordFlag.Minion);
     const maxLife = Math.round(life * Math.max(0, 1 + db.sum('INC', 'Life', 0, KeywordFlag.Minion) / 100) * db.more('Life', 0, KeywordFlag.Minion));
     const damage = Math.floor(maxLife * 0.33);
     return { profile: { ...base, elementalDamage: { Fire: [damage, damage] }, critChance: 0,
       modFlags: ModFlag.Area | ModFlag.Hit, keywordFlags: KeywordFlag.Minion | KeywordFlag.Fire | KeywordFlag.Hit,
-      limitStat: monster === 'GuardianRelicAll' ? undefined : 'ActiveGolemLimit' },
-      cooldown: monster === 'GuardianRelicAll' ? undefined : 6, showAverage: true };
+      limitStat: isRagingSpirit ? 'ActiveRagingSpiritLimit' : monster === 'SummonedStoneGolem' ? 'ActiveGolemLimit' : undefined },
+      cooldown: monster === 'SummonedStoneGolem' ? 6 : undefined, showAverage: true };
   }
   const catalogSpectre = findSpectreCompanionEntry('poe1', monster, gem?.nameSpec);
   if (catalogSpectre) {

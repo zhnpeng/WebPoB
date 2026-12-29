@@ -322,6 +322,7 @@ export function applyPreStatAscendancyMechanics(input: AscendancyPreContext): vo
       input.activeAuraCount ?? 0,
       input.masteryCount ?? 0,
       input.activeGolemCount ?? 0,
+      input.treeVersion,
     );
   }
 }
@@ -333,6 +334,7 @@ function applyPoe1PreStatAscendancies(
   activeAuraCount: number,
   masteryCount: number,
   activeGolemCount: number,
+  treeVersion: string | undefined,
 ): void {
   // --- PoE 1 Chieftain ---
   if (nodes.has('perfect crime')) {
@@ -535,37 +537,46 @@ function applyPoe1PreStatAscendancies(
   }
 
   const liegeNode = nodes.get('liege of the primordial');
-  if (liegeNode) {
+  const elemancer = nodes.get('elemancer');
+  for (const node of [liegeNode, elemancer]) {
+    if (!node) continue;
+    const name = node.name.en.trim();
+    const src = `Ascendancy: ${name}`;
+    if (!hasRawSourceMod(db, 'ActiveGolemLimit', name)) addMod(db, 'ActiveGolemLimit', 'BASE', 2, src);
+    // Retain the legacy Liege stat for callers that still read it directly.
+    if (node === liegeNode && !hasRawSourceMod(db, 'MaxGolems', name)) addMod(db, 'MaxGolems', 'BASE', 2, src);
+  }
+  if (liegeNode && !hasRawSourceMod(db, 'GolemBuffEffect', 'liege of the primordial')) {
     const src = 'Ascendancy: Liege of the Primordial';
-    if (!hasRawSourceMod(db, 'MaxGolems', 'liege of the primordial')) {
-      addMod(db, 'MaxGolems', 'BASE', 2, src);
-    }
     const liegeStats = liegeNode.stats ?? [];
-    // PoE 1 3.28+ removed GolemBuffEffect from Liege of the Primordial (0%);
-    // 3.27 had 50% flat; <=3.26 had 100% flat + 25% per active golem.
-    const hasFlatGolemBuff =
-      liegeStats.length === 0 ||
-      liegeStats.some((s) => /increased effect of buffs granted by your golems/i.test(s));
-    if (hasFlatGolemBuff && !hasRawSourceMod(db, 'GolemBuffEffect', 'liege of the primordial')) {
-      const flatPct = extractNumberFromStats(
-        liegeStats,
-        /(\d+)% increased effect of buffs granted by your golems(?:\s|$)/i,
-        100,
-      );
-      if (flatPct > 0) {
-        addMod(db, 'GolemBuffEffect', 'INC', flatPct, src);
-      }
-      const hasPerGolemBuff =
+    const version = treeVersion?.match(/^(\d+)[_.](\d+)/);
+    const [major, minor] = version ? [Number(version[1]), Number(version[2])] : [0, 0];
+    const modern = major > 3 || (major === 3 && minor >= 26);
+    if (modern) {
+      const flatPct = major === 3 && minor <= 27 ? (minor === 26 ? 100 : 50) : 0;
+      if (flatPct > 0) addMod(db, 'GolemBuffEffect', 'INC', flatPct, src);
+    } else {
+      // Historical and unversioned nodes can include the original per-golem bonus.
+      const hasFlatGolemBuff =
         liegeStats.length === 0 ||
-        liegeStats.some((s) => /effect of buffs granted by your golems for each summoned golem/i.test(s));
-      if (hasPerGolemBuff && activeGolemCount > 0) {
-        const perGolemPct = extractNumberFromStats(
+        liegeStats.some((s) => /increased effect of buffs granted by your golems/i.test(s));
+      if (hasFlatGolemBuff) {
+        const flatPct = extractNumberFromStats(
           liegeStats,
-          /(\d+)% increased effect of buffs granted by your golems for each summoned golem/i,
-          25,
+          /(\d+)% increased effect of buffs granted by your golems(?:\s|$)/i,
+          100,
         );
-        if (perGolemPct > 0) {
-          addMod(db, 'GolemBuffEffect', 'INC', activeGolemCount * perGolemPct, src);
+        if (flatPct > 0) addMod(db, 'GolemBuffEffect', 'INC', flatPct, src);
+        const hasPerGolemBuff =
+          liegeStats.length === 0 ||
+          liegeStats.some((s) => /effect of buffs granted by your golems for each summoned golem/i.test(s));
+        if (hasPerGolemBuff && activeGolemCount > 0) {
+          const perGolemPct = extractNumberFromStats(
+            liegeStats,
+            /(\d+)% increased effect of buffs granted by your golems for each summoned golem/i,
+            25,
+          );
+          if (perGolemPct > 0) addMod(db, 'GolemBuffEffect', 'INC', activeGolemCount * perGolemPct, src);
         }
       }
     }

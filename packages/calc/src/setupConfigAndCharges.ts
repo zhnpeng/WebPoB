@@ -1,7 +1,7 @@
 import { applySelfCurses } from './poe2/itemCurses.js';
 import { collectPoe2ExposureEffects } from './poe2/exposure.js';
 /** Combat configuration, charge limits, Rage and late actor aliases. */
-import type { BuildConfig, SkillGroup, WeaponBaseStats } from '@webpob/core';
+import type { BuildConfig, GemDefinition, GemInstance, SkillGroup, WeaponBaseStats } from '@webpob/core';
 import type { AuraAndWatchersEyeResult } from './clusterAndReservation.js';
 import { collectEquippedPoe2Charms, type ActiveCharmEvaluation, type ActiveFlaskEvaluation } from './equipmentAndFlasks.js';
 import {
@@ -28,12 +28,82 @@ import { ModDB } from './modDb.js';
 import { resolveItemEffectiveStats } from './localItem.js';
 import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPartAndMetaRuntime.js';
 import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
+import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
+import { applyPoe1PlayerResistancesToMinions, poe1GolemType } from './poe1/poe1MinionRuntime.js';
 
 // Combined ailment lines already emit SelfShockEffect alongside SelfAilmentEffect.
 export const SELF_SHOCK_EFFECT_STATS = ['SelfShockEffect', 'ShockEffectOnSelf', 'AilmentEffectOnSelf'] as const;
 const ELEMENTAL_AVOID_STATS = ['AvoidAilments', 'AvoidElementalAilments', 'AvoidAllElementalAilments'] as const;
 export const SHOCK_AVOID_STATS = ['AvoidShock', ...ELEMENTAL_AVOID_STATS] as const;
 export const SHOCK_AVOID_TRANSFER = 'ShockAvoidAppliesToElementalAilments';
+
+export function primePoe1GolemCounts(build: Build, db: ModDB, onlyMinionType?: string | null): number {
+  const types = new Set<string>();
+  let baseLimit = 0;
+  if (!onlyMinionType || onlyMinionType.includes('golem')) {
+    for (const group of build.skills) {
+      if (!poe1SkillGroupIsActive(build, group)) continue;
+      for (const gem of group.gems) {
+        if (!gem.enabled || gem.enableGlobal1 === false) continue;
+        const def = getGemById('poe1', gem.gemId, build.tree.treeVersion);
+        if (def?.category !== 'active') continue;
+        const type = poe1GolemType(def.name.en);
+        if (!type) continue;
+        types.add(type);
+        baseLimit = Math.max(baseLimit, / of Hordes$/i.test(def.name.en) ? 3 : 1);
+      }
+    }
+  }
+  let count = 0;
+  if (baseLimit > 0) {
+    const current = db.calcStat('ActiveGolemLimit');
+    const sourceKey = (source: string) => source.toLowerCase().includes('liege of the primordial')
+      ? 'liege of the primordial' : source;
+    const sources = new Set(current.sources.filter((mod) => mod.type === 'BASE').map((mod) => sourceKey(mod.source)));
+    const legacyBonus = db.calcStat('MaxGolems').sources.reduce((sum, mod) =>
+      sum + (mod.type === 'BASE' && typeof mod.value === 'number' && !sources.has(sourceKey(mod.source)) ? mod.value : 0), 0);
+    const cap = db.override('ActiveGolemLimit') ?? (baseLimit + current.base + legacyBonus) * current.moreMultiplier;
+    const configured = build.config.rawInputs?.multiplierActiveGolem;
+    count = Math.max(0, Math.floor(typeof configured === 'number' && Number.isFinite(configured) ? configured : cap));
+  }
+  db.setMultiplier('ActiveGolem', count);
+  db.setStat('ActiveGolemLimit', count);
+  db.setMultiplier('SummonedGolemTypes', types.size);
+  return count;
+}
+
+function poe1SkillGroupIsActive(build: Build, group: SkillGroup): boolean {
+  return group.enabled && (!group.weaponSets?.length || group.weaponSets.includes(build.activeWeaponSet)) &&
+    isSlotActiveForWeaponSet(group.slot, build.activeWeaponSet, build.game);
+}
+
+function poe1MinionBaseLimit(def: GemDefinition, level: number, stat: string, fallback: number): number {
+  const mods = def.levelScaling?.[level]?.compiledMods ?? def.compiledMods;
+  const limit = mods?.find((mod) => mod.name === stat && mod.type === 'BASE' && typeof mod.value === 'number');
+  return typeof limit?.value === 'number' ? limit.value : def.minionBase?.baseLimit ?? fallback;
+}
+
+const POE1_NON_VAAL_MINION_LIMITS: Record<string, { kind: string; base: number | ((level: number) => number); stat?: string }> = {
+  'raise spectre': { kind: 'spectre', base: (level) => level < 13 ? 1 : level < 25 ? 2 : 3, stat: 'ActiveSpectreLimit' },
+  'raise zombie': { kind: 'zombie', base: (level) => level < 4 ? 3 : level < 8 ? 4 : level < 12 ? 5 :
+    level < 16 ? 6 : level < 21 ? 7 : level < 26 ? 8 : level < 31 ? 9 : 10, stat: 'ActiveZombieLimit' },
+  'summon skeletons': { kind: 'skeleton', base: (level) => level < 6 ? 5 : level < 11 ? 6 :
+    level < 21 ? 7 : level < 31 ? 8 : 9, stat: 'ActiveSkeletonLimit' },
+  'summon raging spirit': { kind: 'raging spirit', base: 20, stat: 'ActiveRagingSpiritLimit' },
+  'summon raging spirit of enormity': { kind: 'raging spirit', base: 6, stat: 'ActiveRagingSpiritLimit' },
+  'animate guardian': { kind: 'animated guardian', base: 1 },
+  'summon holy relic': { kind: 'holy relic', base: 1, stat: 'ActiveHolyRelicLimit' },
+  'summon skitterbots': { kind: 'skitterbot', base: 2 },
+  'herald of purity': { kind: 'sentinel of purity', base: 4, stat: 'ActiveSentinelOfPurityLimit' },
+  'dominating blow': { kind: 'sentinel of dominance', base: 9, stat: 'ActiveSentinelOfDominanceLimit' },
+  absolution: { kind: 'sentinel of absolution', base: 3, stat: 'ActiveSentinelOfAbsolutionLimit' },
+  'summon sentinel of radiance': { kind: 'sentinel of radiance', base: 1 },
+  'summon elemental relic': { kind: 'elemental relic', base: 3 },
+  'herald of agony': { kind: 'agony crawler', base: 1 },
+  'summon reaper': { kind: 'reaper', base: 1, stat: 'ActiveReaperLimit' },
+  'raise spiders': { kind: 'spider', base: 20, stat: 'ActiveSpiderLimit' },
+  'manifest dancing dervishes': { kind: 'dervish', base: 2 },
+};
 
 // Charge resolution takes a delta from the default three. An override replaces all bonuses.
 export function extraMaxCharges(db: ModDB, charge: 'Power' | 'Frenzy' | 'Endurance'): number {
@@ -377,6 +447,141 @@ function primeEquipmentRequirements({ build, db, slotAttrReqs, nonFlaskEquippedF
         source: 'Tree: Heavy Armour (Strength Requirements)',
       });
     }
+  }
+}
+
+function primePoe1SummonedMinionCounts(
+  build: Build,
+  db: ModDB,
+  equipped: SetupConfigPrimingInput['nonFlaskEquippedForUniques'],
+): void {
+  let darkMonarchOnlyType: string | null = null;
+  let hasDarkMonarchPhantasmDouble = false;
+  let soulwrestTrigLv = 0;
+  for (const { item } of equipped) {
+    for (const rawLine of [...item.implicits, ...item.explicits]) {
+      const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
+      const mOnly = clean.match(/^Cannot have Minions other than (.+)$/i);
+      if (mOnly) {
+        darkMonarchOnlyType = mOnly[1]!.trim().toLowerCase();
+      }
+      if (/Maximum number of Summoned Phantasms.*is Doubled/i.test(clean)) {
+        hasDarkMonarchPhantasmDouble = true;
+      }
+      const mSw = clean.match(/Trigger Level (\d+) Summon Phantasm Skill/i);
+      if (mSw) {
+        soulwrestTrigLv = Math.max(soulwrestTrigLv, Number(mSw[1]) || 25);
+      }
+    }
+  }
+  const allowsType = (kind: string): boolean => {
+    if (!darkMonarchOnlyType) return true;
+    return darkMonarchOnlyType.includes(kind);
+  };
+  const evalLim = (base: number, statName: string): number => {
+    const ov = db.override(statName);
+    if (ov !== null) return Math.max(0, Math.floor(ov));
+    return Math.max(0, Math.floor((base + db.sum('BASE', statName)) * db.more(statName) + 1e-9));
+  };
+  const phantasmLimByLv = (lv: number): number =>
+    lv <= 3 ? 5 : lv <= 6 ? 6 : lv <= 9 ? 7 : lv <= 12 ? 8 : lv <= 16 ? 9 : lv <= 20 ? 10 : lv <= 25 ? 11 : lv <= 31 ? 12 : 13;
+  const CONG_MORES = [30, 34, 38, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64];
+  let totalNonVaalMinions = primePoe1GolemCounts(build, db, darkMonarchOnlyType);
+  let basePhantasmSum = 0;
+  let hasTriggeredPhantasm = false;
+  let bestPhantasmCong = 0;
+  const countsByMinion = new Map<string, number>();
+  // Item-granted skills (e.g. Soulwrest `Triggered Summon Phantasm` in Weapon 1) are automatically
+  // supported by all support gems socketed in the same item slot, even in separate unlinked groups.
+  const slotCongMore = new Map<string, number>();
+  for (const grp of build.skills) {
+    if (!grp.slot || !poe1SkillGroupIsActive(build, grp)) continue;
+    for (const gm of grp.gems) {
+      if (!gm.enabled) continue;
+      const gd = getGemById('poe1', gm.gemId);
+      const nm = (gd?.name.en ?? gm.gemId).toLowerCase();
+      if (nm === 'congregation' || /congregation/i.test(gm.gemId)) {
+        const cLv = Math.max(1, Math.min(CONG_MORES.length, gm.level || 1));
+        const val = CONG_MORES[cLv - 1] ?? 30;
+        slotCongMore.set(grp.slot, Math.max(slotCongMore.get(grp.slot) ?? 0, val));
+      }
+    }
+  }
+  for (const grp of build.skills) {
+    if (!poe1SkillGroupIsActive(build, grp)) continue;
+    const slotItem = equipped.find(({ slot }) => grp.slot &&
+      getBaseWeaponSlotName(slot) === getBaseWeaponSlotName(grp.slot))?.item;
+    const socketedRules = slotItem ? parseSocketedGemBonuses([...slotItem.implicits, ...slotItem.explicits]) : [];
+    const gemLevel = (gem: GemInstance, def: GemDefinition) => Math.max(1, Math.min(40, gem.level +
+      (gem.fromItem && isSingleLevelSkill(def) ? 0 : resolveGemBonuses(def, db, socketedRules, { isCorrupted: gem.corrupted }).levelBonus)));
+    let grpCongMore = 0;
+    let empowerLevel = 0;
+    let empower: GemDefinition | undefined;
+    for (const gm of grp.gems) {
+      if (!gm.enabled || gm.enableGlobal1 === false) continue;
+      const gd = getGemById('poe1', gm.gemId);
+      const nm = (gd?.name.en ?? gm.gemId).toLowerCase();
+      if (nm === 'congregation' || /congregation/i.test(gm.gemId)) {
+        const cLv = Math.max(1, Math.min(CONG_MORES.length, gm.level || 1));
+        grpCongMore = Math.max(grpCongMore, CONG_MORES[cLv - 1] ?? 30);
+      }
+      if (gd?.category === 'support' && /^(?:awakened )?empower(?: support)?$/i.test(nm)) {
+        const level = gemLevel(gm, gd);
+        if (level > empowerLevel) {
+          empowerLevel = level;
+          empower = gd;
+        }
+      }
+    }
+    for (const gm of grp.gems) {
+      if (!gm.enabled || gm.enableGlobal1 === false) continue;
+      let gd = getGemById('poe1', gm.gemId);
+      if (gd?.name.en.startsWith('Vaal ')) {
+        const vaalDomination = gd.id === 'poe1_vaaldomination';
+        const baseId = vaalDomination ? 'poe1_dominatingblowaltx' : gd.id.replace(/^poe1_vaal/, 'poe1_');
+        gd = getGemById('poe1', baseId) ?? (vaalDomination ? getGemById('poe1', 'poe1_dominatingblow') : undefined);
+        if (!gd) continue;
+      }
+      const nm = (gd?.name.en ?? gm.gemId).toLowerCase().trim();
+      const isTrigPhant = nm === 'triggered summon phantasm' || /triggered.*(?:phantasm|ghost)/i.test(gm.gemId);
+      const isSupPhant = !isTrigPhant && (nm === 'summon phantasm' || nm === 'summon phantasm support' || /summon(?:phantasm|ghostonkill)/i.test(gm.gemId));
+      if (isTrigPhant || isSupPhant) {
+        if (isTrigPhant) hasTriggeredPhantasm = true;
+        const level = gd && !isTrigPhant ? gemLevel(gm, gd) : gm.level;
+        basePhantasmSum += gd && !isTrigPhant
+          ? poe1MinionBaseLimit(gd, level, 'ActivePhantasmLimit', phantasmLimByLv(level))
+          : phantasmLimByLv(level);
+        const effectiveCong = isTrigPhant && grp.slot
+          ? Math.max(grpCongMore, slotCongMore.get(grp.slot) ?? 0)
+          : grpCongMore;
+        bestPhantasmCong = Math.max(bestPhantasmCong, effectiveCong);
+        continue;
+      }
+      if (!gd || gd.category !== 'active') continue;
+      const limit = POE1_NON_VAAL_MINION_LIMITS[nm] ?? POE1_NON_VAAL_MINION_LIMITS[nm.split(' of ')[0]!];
+      if (!limit || !allowsType(limit.kind)) continue;
+      const effLv = Math.min(40, gemLevel(gm, gd) + (empower && !gm.fromItem
+        ? resolveSupportGemLevelBonus(empower, gd, empowerLevel).levelBonus : 0));
+      const base = typeof limit.base === 'function' ? limit.base(effLv) : limit.base;
+      const count = limit.stat ? evalLim(poe1MinionBaseLimit(gd, effLv, limit.stat, base), limit.stat) :
+        base + (limit.kind === 'skitterbot' && db.flag('ScorchingSkitterbot') ? 1 : 0);
+      countsByMinion.set(limit.kind, Math.max(count, countsByMinion.get(limit.kind) ?? 0));
+    }
+  }
+  for (const count of countsByMinion.values()) totalNonVaalMinions += count;
+  if (!hasTriggeredPhantasm && soulwrestTrigLv > 0) {
+    basePhantasmSum += phantasmLimByLv(soulwrestTrigLv);
+  }
+  if (basePhantasmSum > 0 && allowsType('phantasm')) {
+    let phMore = db.more('ActivePhantasmLimit');
+    if (hasDarkMonarchPhantasmDouble && phMore < 1.99) phMore *= 2;
+    if (bestPhantasmCong > 0) phMore *= 1 + bestPhantasmCong / 100;
+    totalNonVaalMinions += Math.floor((basePhantasmSum + db.sum('BASE', 'ActivePhantasmLimit')) * phMore + 1e-9);
+  }
+  for (const stat of ['NonVaalSummonedMinion', 'SummonedMinion'] as const) {
+    const count = db.getEvalContext().multipliers[stat] ?? totalNonVaalMinions;
+    db.setMultiplier(stat, count);
+    db.setStat(stat, count);
   }
 }
 
@@ -1535,174 +1740,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       db.setMultiplier('WarcryPower', effWcPower);
     }
 
-    if (
-      db.getEvalContext().multipliers.NonVaalSummonedMinion === undefined ||
-      db.getEvalContext().multipliers.SummonedMinion === undefined
-    ) {
-      let darkMonarchOnlyType: string | null = null;
-      let hasDarkMonarchPhantasmDouble = false;
-      let soulwrestTrigLv = 0;
-      for (const { item } of nonFlaskEquippedForUniques) {
-        for (const rawLine of [...item.implicits, ...item.explicits]) {
-          const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
-          const mOnly = clean.match(/^Cannot have Minions other than (.+)$/i);
-          if (mOnly) {
-            darkMonarchOnlyType = mOnly[1]!.trim().toLowerCase();
-          }
-          if (/Maximum number of Summoned Phantasms.*is Doubled/i.test(clean)) {
-            hasDarkMonarchPhantasmDouble = true;
-          }
-          const mSw = clean.match(/Trigger Level (\d+) Summon Phantasm Skill/i);
-          if (mSw) {
-            soulwrestTrigLv = Math.max(soulwrestTrigLv, Number(mSw[1]) || 25);
-          }
-        }
-      }
-      const allowsType = (kind: string): boolean => {
-        if (!darkMonarchOnlyType) return true;
-        return darkMonarchOnlyType.includes(kind);
-      };
-      const evalLim = (base: number, statName: string): number => {
-        const ov = db.override(statName);
-        if (ov !== null) return Math.max(0, Math.floor(ov));
-        return Math.max(0, Math.floor((base + db.sum('BASE', statName)) * db.more(statName) + 1e-9));
-      };
-      const phantasmLimByLv = (lv: number): number =>
-        lv <= 3 ? 5 : lv <= 6 ? 6 : lv <= 9 ? 7 : lv <= 12 ? 8 : lv <= 16 ? 9 : lv <= 20 ? 10 : lv <= 25 ? 11 : lv <= 31 ? 12 : 13;
-      const CONG_MORES = [30, 34, 38, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64];
-      let totalNonVaalMinions = 0;
-      let basePhantasmSum = 0;
-      let hasTriggeredPhantasm = false;
-      let bestPhantasmCong = 0;
-      let distinctGolems = 0;
-      const seenMinionSkills = new Set<string>();
-      // Item-granted skills (e.g. Soulwrest `Triggered Summon Phantasm` in Weapon 1) are automatically
-      // supported by all support gems socketed in the same item slot, even in separate unlinked groups.
-      const slotCongMore = new Map<string, number>();
-      for (const grp of build.skills) {
-        if (!grp.enabled || !grp.slot) continue;
-        if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
-        for (const gm of grp.gems) {
-          if (!gm.enabled) continue;
-          const gd = getGemById('poe1', gm.gemId);
-          const nm = (gd?.name.en ?? gm.gemId).toLowerCase();
-          if (nm === 'congregation' || /congregation/i.test(gm.gemId)) {
-            const cLv = Math.max(1, Math.min(CONG_MORES.length, gm.level || 1));
-            const val = CONG_MORES[cLv - 1] ?? 30;
-            slotCongMore.set(grp.slot, Math.max(slotCongMore.get(grp.slot) ?? 0, val));
-          }
-        }
-      }
-      for (const grp of build.skills) {
-        if (!grp.enabled) continue;
-        if (grp.slot) {
-          if (!isSlotActiveForWeaponSet(grp.slot, build.activeWeaponSet, build.game)) continue;
-        }
-        let grpCongMore = 0;
-        for (const gm of grp.gems) {
-          if (!gm.enabled) continue;
-          const gd = getGemById('poe1', gm.gemId);
-          const nm = (gd?.name.en ?? gm.gemId).toLowerCase();
-          if (nm === 'congregation' || /congregation/i.test(gm.gemId)) {
-            const cLv = Math.max(1, Math.min(CONG_MORES.length, gm.level || 1));
-            grpCongMore = Math.max(grpCongMore, CONG_MORES[cLv - 1] ?? 30);
-          }
-        }
-        for (const gm of grp.gems) {
-          if (!gm.enabled) continue;
-          const gd = getGemById('poe1', gm.gemId);
-          const nm = (gd?.name.en ?? gm.gemId).toLowerCase().trim();
-          if (/^vaal\s+/.test(nm)) continue;
-          const effLv = Math.max(1, (gm.level || 20) + Math.floor(db.sum('BASE', ['GemLevel:all', 'GemLevel:minion']) + 1e-9));
-          const isTrigPhant = nm === 'triggered summon phantasm' || /triggered.*(?:phantasm|ghost)/i.test(gm.gemId);
-          const isSupPhant = !isTrigPhant && (nm === 'summon phantasm' || nm === 'summon phantasm support' || /summon(?:phantasm|ghostonkill)/i.test(gm.gemId));
-          if (isTrigPhant || isSupPhant) {
-            if (isTrigPhant) hasTriggeredPhantasm = true;
-            basePhantasmSum += phantasmLimByLv(gm.level || 20);
-            const effectiveCong = isTrigPhant && grp.slot
-              ? Math.max(grpCongMore, slotCongMore.get(grp.slot) ?? 0)
-              : grpCongMore;
-            bestPhantasmCong = Math.max(bestPhantasmCong, effectiveCong);
-            continue;
-          }
-          if (!gd || gd.category !== 'active') continue;
-          if (/^summon .*golem/.test(nm)) {
-            if (allowsType('golem') && !seenMinionSkills.has(nm)) {
-              seenMinionSkills.add(nm);
-              distinctGolems++;
-            }
-          } else if (/^raise spectre/.test(nm) && allowsType('spectre') && !seenMinionSkills.has('spectre')) {
-            seenMinionSkills.add('spectre');
-            const baseSpec = effLv < 13 ? 1 : effLv < 25 ? 2 : 3;
-            totalNonVaalMinions += evalLim(baseSpec, 'ActiveSpectreLimit');
-          } else if (/^raise zombie/.test(nm) && allowsType('zombie') && !seenMinionSkills.has('zombie')) {
-            seenMinionSkills.add('zombie');
-            const baseZom = effLv < 4 ? 3 : effLv < 8 ? 4 : effLv < 12 ? 5 : effLv < 16 ? 6 : effLv < 21 ? 7 : effLv < 26 ? 8 : effLv < 31 ? 9 : 10;
-            totalNonVaalMinions += evalLim(baseZom, 'ActiveZombieLimit');
-          } else if (/^summon skeletons/.test(nm) && allowsType('skeleton') && !seenMinionSkills.has('skeleton')) {
-            seenMinionSkills.add('skeleton');
-            const baseSkel = effLv < 6 ? 5 : effLv < 11 ? 6 : effLv < 21 ? 7 : effLv < 31 ? 8 : 9;
-            totalNonVaalMinions += evalLim(baseSkel, 'ActiveSkeletonLimit');
-          } else if (/^summon raging spirit/.test(nm) && allowsType('raging spirit') && !seenMinionSkills.has('srs')) {
-            seenMinionSkills.add('srs');
-            totalNonVaalMinions += evalLim(20, 'ActiveRagingSpiritLimit');
-          } else if (/^animate guardian/.test(nm) && allowsType('animated guardian') && !seenMinionSkills.has('ag')) {
-            seenMinionSkills.add('ag');
-            totalNonVaalMinions += 1;
-          } else if (/^summon holy relic/.test(nm) && allowsType('holy relic') && !seenMinionSkills.has('holy_relic')) {
-            seenMinionSkills.add('holy_relic');
-            totalNonVaalMinions += evalLim(1, 'ActiveHolyRelicLimit');
-          } else if (/^summon skitterbots/.test(nm) && gm.enableGlobal1 !== false && allowsType('skitterbot') && !seenMinionSkills.has('skitterbots')) {
-            seenMinionSkills.add('skitterbots');
-            totalNonVaalMinions += 2;
-          } else if (/^herald of purity/.test(nm) && gm.enableGlobal1 !== false && allowsType('sentinel of purity') && !seenMinionSkills.has('hop')) {
-            seenMinionSkills.add('hop');
-            totalNonVaalMinions += evalLim(4, 'ActiveSentinelOfPurityLimit');
-          } else if (/^dominating blow/.test(nm) && allowsType('sentinel of dominance') && !seenMinionSkills.has('dom_blow')) {
-            seenMinionSkills.add('dom_blow');
-            // Normal (9) + Magic (3) + Rare (1) Sentinels of Dominance in PoB1 act_str.lua
-            totalNonVaalMinions += gm.count ?? evalLim(9, 'ActiveSentinelOfDominanceLimit') + 4;
-          } else if (/^absolution/.test(nm) && allowsType('sentinel of absolution') && !seenMinionSkills.has('absolution')) {
-            seenMinionSkills.add('absolution');
-            totalNonVaalMinions += gm.count ?? 3;
-          }
-        }
-      }
-      if (!hasTriggeredPhantasm && soulwrestTrigLv > 0) {
-        basePhantasmSum += phantasmLimByLv(soulwrestTrigLv);
-      }
-      if (basePhantasmSum > 0 && allowsType('phantasm')) {
-        let phMore = db.more('ActivePhantasmLimit');
-        if (hasDarkMonarchPhantasmDouble && phMore < 1.99) phMore *= 2;
-        if (bestPhantasmCong > 0) phMore *= 1 + bestPhantasmCong / 100;
-        totalNonVaalMinions += Math.floor((basePhantasmSum + db.sum('BASE', 'ActivePhantasmLimit')) * phMore + 1e-9);
-      }
-      if (distinctGolems > 0) {
-        const golemCap = evalLim(1, 'ActiveGolemLimit');
-        let explicitGolemCount = 0;
-        for (const grp of build.skills) {
-          if (!grp.enabled) continue;
-          for (const gm of grp.gems) {
-            if (!gm.enabled || !gm.count) continue;
-            const gd = getGemById('poe1', gm.gemId);
-            if (gd && /^summon .*golem/i.test(gd.name.en)) {
-              explicitGolemCount += gm.count;
-            }
-          }
-        }
-        totalNonVaalMinions += Math.min(golemCap, Math.max(distinctGolems, explicitGolemCount));
-      }
-      if (totalNonVaalMinions > 0) {
-        if (db.getEvalContext().multipliers.NonVaalSummonedMinion === undefined) {
-          db.setMultiplier('NonVaalSummonedMinion', totalNonVaalMinions);
-          db.setStat('NonVaalSummonedMinion', totalNonVaalMinions);
-        }
-        if (db.getEvalContext().multipliers.SummonedMinion === undefined) {
-          db.setMultiplier('SummonedMinion', totalNonVaalMinions);
-          db.setStat('SummonedMinion', totalNonVaalMinions);
-        }
-      }
-    }
+    primePoe1SummonedMinionCounts(build, db, nonFlaskEquippedForUniques);
   }
 
   // Necromancer Commander of Darkness per-aura speed bonus (now that activeAuraCount is resolved)
@@ -2213,5 +2251,6 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       });
     }
   }
+  if (build.game === 'poe1') applyPoe1PlayerResistancesToMinions(db, auraEval.minionDb);
   return { attackShrines, usingTwoHanded, maxPower, maxFrenzy, maxEndurance, activePower, effEnemyDist };
 }
