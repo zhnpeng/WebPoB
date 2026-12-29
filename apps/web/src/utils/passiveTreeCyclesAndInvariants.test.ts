@@ -1050,13 +1050,35 @@ describe('Section 2: Deterministic Seeded Property / Invariant Fuzz Suite', () =
       { game: 'poe2', tree: treePoe2, classId: 'Warrior' },
     ];
 
-    const assertNoOrderMetadata = (stage: string) => {
+    const assertNoOrderMetadataAndCleanXml = (stage: string) => {
       const b = useWebPobStore.getState().build;
       expect(b.tree.allocationOrder, `${stage}: active tree.allocationOrder`).toBeUndefined();
       expect(b.tree.ascendancyAllocationOrder, `${stage}: active tree.ascendancyAllocationOrder`).toBeUndefined();
       for (const [idx, spec] of (b.treeSpecs ?? []).entries()) {
         expect(spec.allocationOrder, `${stage}: treeSpecs[${idx}].allocationOrder`).toBeUndefined();
         expect(spec.ascendancyAllocationOrder, `${stage}: treeSpecs[${idx}].ascendancyAllocationOrder`).toBeUndefined();
+      }
+
+      const directXml = buildToPobXml(b);
+      const shareCode = encodeBuildToPobCode(b);
+      const decodedXml = decodePobCodeToXml(shareCode);
+      expect(directXml, `${stage}: direct XML webpobAllocationOrder`).not.toContain('webpobAllocationOrder');
+      expect(directXml, `${stage}: direct XML webpobAscendancyOrder`).not.toContain('webpobAscendancyOrder');
+      expect(decodedXml, `${stage}: decoded XML webpobAllocationOrder`).not.toContain('webpobAllocationOrder');
+      expect(decodedXml, `${stage}: decoded XML webpobAscendancyOrder`).not.toContain('webpobAscendancyOrder');
+
+      const roundTripped = importBuildFromCode(shareCode).build;
+      expect(roundTripped.tree.allocationOrder, `${stage}: round-trip tree.allocationOrder`).toBeUndefined();
+      expect(
+        roundTripped.tree.ascendancyAllocationOrder,
+        `${stage}: round-trip tree.ascendancyAllocationOrder`,
+      ).toBeUndefined();
+      for (const [idx, spec] of (roundTripped.treeSpecs ?? []).entries()) {
+        expect(spec.allocationOrder, `${stage}: round-trip treeSpecs[${idx}].allocationOrder`).toBeUndefined();
+        expect(
+          spec.ascendancyAllocationOrder,
+          `${stage}: round-trip treeSpecs[${idx}].ascendancyAllocationOrder`,
+        ).toBeUndefined();
       }
     };
 
@@ -1070,50 +1092,50 @@ describe('Section 2: Deterministic Seeded Property / Invariant Fuzz Suite', () =
       const [nodeA, nodeB] = neighbors as [number, number];
 
       resetStore(makeBuild(game, tree, classId, [startId]), { treePaintMode: 'shared' });
-      assertNoOrderMetadata(`${game}:initial`);
+      assertNoOrderMetadataAndCleanXml(`${game}:initial`);
 
       useWebPobStore.getState().togglePassiveNode(nodeA);
       expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(nodeA);
-      assertNoOrderMetadata(`${game}:allocate`);
+      assertNoOrderMetadataAndCleanXml(`${game}:allocate`);
 
       useWebPobStore.getState().unallocatePassiveNode(nodeA);
       expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(nodeA);
-      assertNoOrderMetadata(`${game}:unallocate`);
+      assertNoOrderMetadataAndCleanXml(`${game}:unallocate`);
 
       useWebPobStore.getState().undo();
       expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(nodeA);
-      assertNoOrderMetadata(`${game}:undo`);
+      assertNoOrderMetadataAndCleanXml(`${game}:undo`);
 
       useWebPobStore.getState().redo();
       expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(nodeA);
-      assertNoOrderMetadata(`${game}:redo`);
+      assertNoOrderMetadataAndCleanXml(`${game}:redo`);
 
-      useWebPobStore.getState().addTreeSpec('Spec B');
+      // Allocate nodeA on Spec 0, add a clean Spec B with distinct nodeB, and verify real spec transitions.
+      useWebPobStore.getState().togglePassiveNode(nodeA);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(nodeA);
+      assertNoOrderMetadataAndCleanXml(`${game}:spec0-allocate`);
+
+      useWebPobStore.getState().addTreeSpec('Spec B', false);
+      expect(useWebPobStore.getState().build.activeTreeSpecIndex).toBe(1);
+      expect(useWebPobStore.getState().build.treeSpecs).toHaveLength(2);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(nodeA);
+
       useWebPobStore.getState().togglePassiveNode(nodeB);
       expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(nodeB);
-      assertNoOrderMetadata(`${game}:specB-allocate`);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(nodeA);
+      assertNoOrderMetadataAndCleanXml(`${game}:specB-allocate`);
 
       useWebPobStore.getState().switchTreeSpec(0);
-      assertNoOrderMetadata(`${game}:switch-spec0`);
+      expect(useWebPobStore.getState().build.activeTreeSpecIndex).toBe(0);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(nodeA);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(nodeB);
+      assertNoOrderMetadataAndCleanXml(`${game}:switch-spec0`);
+
       useWebPobStore.getState().switchTreeSpec(1);
-      assertNoOrderMetadata(`${game}:switch-spec1`);
-
-      const currentBuild = useWebPobStore.getState().build;
-      const directXml = buildToPobXml(currentBuild);
-      const shareCode = encodeBuildToPobCode(currentBuild);
-      const decodedXml = decodePobCodeToXml(shareCode);
-      expect(directXml).not.toContain('webpobAllocationOrder');
-      expect(directXml).not.toContain('webpobAscendancyOrder');
-      expect(decodedXml).not.toContain('webpobAllocationOrder');
-      expect(decodedXml).not.toContain('webpobAscendancyOrder');
-
-      const roundTripped = importBuildFromCode(shareCode).build;
-      expect(roundTripped.tree.allocationOrder).toBeUndefined();
-      expect(roundTripped.tree.ascendancyAllocationOrder).toBeUndefined();
-      for (const spec of roundTripped.treeSpecs ?? []) {
-        expect(spec.allocationOrder).toBeUndefined();
-        expect(spec.ascendancyAllocationOrder).toBeUndefined();
-      }
+      expect(useWebPobStore.getState().build.activeTreeSpecIndex).toBe(1);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(nodeB);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(nodeA);
+      assertNoOrderMetadataAndCleanXml(`${game}:switch-spec1`);
     }
   });
 });

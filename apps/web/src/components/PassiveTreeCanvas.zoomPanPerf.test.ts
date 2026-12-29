@@ -122,7 +122,7 @@ function mount({ search = '', jump = '', extraHits = 0, oracle = false, allocati
     searchRing: vi.fn(),
     createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
     stroke: vi.fn(), clip: vi.fn(), drawImage: vi.fn(), setTransform: vi.fn(), strokeText: vi.fn(),
-    roundRect: vi.fn(),
+    fillText: vi.fn(), roundRect: vi.fn(),
   };
   const ctx = new Proxy<Record<string, unknown>>({ ...calls }, {
     get: (obj, key: string) => obj[key] ?? (() => {}),
@@ -346,20 +346,25 @@ describe('passive tree camera and render loop', () => {
   });
 
   it('omits allocation-order controls, tooltip/card pills, mobile drawer button, and step capsules even when internal allocationOrder exists', () => {
-    const { view, calls, metrics, render } = mount({ allocationOrder: [2], stateful: true });
-    const findByTestId = (node: unknown, target: string): ReactElement<Record<string, any>> | null => {
+    const { view, calls, frame, metrics, render } = mount({ allocationOrder: [2], stateful: true });
+    const findNode = (
+      node: unknown,
+      predicate: (el: ReactElement<Record<string, any>>) => boolean,
+    ): ReactElement<Record<string, any>> | null => {
       if (!node || typeof node !== 'object') return null;
       if (Array.isArray(node)) {
         for (const item of node) {
-          const hit = findByTestId(item, target);
+          const hit = findNode(item, predicate);
           if (hit) return hit;
         }
         return null;
       }
       const el = node as ReactElement<Record<string, any>>;
-      if (el.props?.['data-testid'] === target) return el;
-      return findByTestId(el.props?.children, target);
+      if (predicate(el)) return el;
+      return findNode(el.props?.children, predicate);
     };
+    const findByTestId = (node: unknown, target: string) =>
+      findNode(node, (el) => el.props?.['data-testid'] === target);
     const collectTreeInfo = (
       node: unknown,
       out: { testIds: Set<string>; text: string[] } = { testIds: new Set(), text: [] },
@@ -383,6 +388,9 @@ describe('passive tree camera and render loop', () => {
       return out;
     };
 
+    // Before clicking mobile Tools, the mobile drawer grid is closed and Fit ('框选') is absent.
+    expect(collectTreeInfo(view).text).not.toContain('框选');
+
     // Exercise interactive hover/mobile inspection and open the mobile tools drawer so every conditional branch renders.
     metrics.inspectNode(2);
     const mobileToolsBtn = findByTestId(view, 'mobile-tree-tools-btn');
@@ -393,10 +401,32 @@ describe('passive tree camera and render loop', () => {
     const { testIds, text } = collectTreeInfo(activeView);
     const joinedText = text.join('\n');
 
-    expect(testIds.has('tree-node-tooltip')).toBe(true);
-    expect(testIds.has('mobile-node-detail-card')).toBe(true);
+    // Verify the desktop tooltip, mobile detail card, and open mobile tools drawer body actually mounted.
+    const tooltipEl = findByTestId(activeView, 'tree-node-tooltip');
+    const mobileCardEl = findByTestId(activeView, 'mobile-node-detail-card');
+    expect(tooltipEl).not.toBeNull();
+    expect(mobileCardEl).not.toBeNull();
+    expect(collectTreeInfo(tooltipEl).text.join('\n')).toContain('测试');
+    expect(collectTreeInfo(mobileCardEl).text.join('\n')).toContain('测试');
     expect(findByTestId(activeView, 'mobile-tree-tools-btn')?.props['aria-expanded']).toBe(true);
-    expect(joinedText).toContain('已点总览');
+    const mobileDrawerGrid = findNode(
+      activeView,
+      (el) =>
+        typeof el.props?.className === 'string' &&
+        el.props.className.includes('grid-cols-3') &&
+        collectTreeInfo(el).text.includes('框选'),
+    );
+    expect(mobileDrawerGrid).not.toBeNull();
+    const drawerInfo = collectTreeInfo(mobileDrawerGrid);
+    expect(drawerInfo.text).toContain('框选');
+    expect(drawerInfo.text).toContain('定位BD');
+    expect(drawerInfo.testIds.has('mobile-tree-allocation-order-btn')).toBe(false);
+
+    // Execute the refreshed canvas draw effect & animation frame AFTER inspection (hoveredNodeId === 2).
+    const paintsBeforeHoverDraw = calls.setTransform.mock.calls.length;
+    hooks.effects.find(run => run.toString().replaceAll('"', "'").includes('drawCanvasRef.current = drawCanvas'))!();
+    frame();
+    expect(calls.setTransform.mock.calls.length).toBeGreaterThan(paintsBeforeHoverDraw);
 
     expect(testIds.has('tree-allocation-order-btn')).toBe(false);
     expect(testIds.has('mobile-tree-allocation-order-btn')).toBe(false);
@@ -404,5 +434,6 @@ describe('passive tree camera and render loop', () => {
     expect(joinedText).not.toMatch(/加点顺序|點法順序|点法顺序|Order #|Allocation Order/i);
     expect(metrics).not.toHaveProperty('getAllocationOrderMap');
     expect(calls.roundRect).not.toHaveBeenCalled();
+    expect(calls.fillText.mock.calls.some(([label]) => /^(?:[AB]?\d+)$/.test(String(label)))).toBe(false);
   });
 });
