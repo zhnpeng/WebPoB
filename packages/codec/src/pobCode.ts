@@ -3138,7 +3138,7 @@ export function xmlToBuild(xml: string): Build {
     // Official PoB <Placeholder> only stores UI placeholder hints (except WebPoB's legacy customMods
     // serialization and PoB 2's enemyDistance fallback used by CalcActiveSkill.lua:688).
     if (elemTag === 'placeholder') {
-      if (key && key !== 'customMods') {
+      if (key && key !== 'customMods' && key !== 'enemyDistance') {
         hasDesktopConfigPlaceholders = true;
       }
       if (key === 'customMods' && attrs.string) {

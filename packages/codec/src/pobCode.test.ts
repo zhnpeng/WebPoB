@@ -616,6 +616,48 @@ describe('Incoming hit simulation config', () => {
     expect(importedPoe2DesktopUntouched.config.rawInputs?.bossSkillPreset).toBe('poe2_arbiter_flame_corridor');
     expect(importedPoe2DesktopUntouched.config.rawInputs).not.toHaveProperty('enemyFirePen');
 
+    // Desktop PoB 2 clear of Fire penetration (omitted enemyFirePen with Desktop tier Placeholder) drops stale tag
+    const poe2DesktopClearedFirePenXml = poe2DesktopSavedXml
+      .replace('<Input name="enemyFirePen" number="15"/>', '<Input name="enemyColdPen" number="0"/>\n    <Input name="enemyLightningPen" number="0"/>')
+      .replace('<Placeholder name="enemyColdPen" number="3"/>', '<Placeholder name="enemyFirePen" number="3"/>\n    <Placeholder name="enemyColdPen" number="3"/>');
+    const importedPoe2DesktopCleared = xmlToBuild(poe2DesktopClearedFirePenXml);
+    expect(importedPoe2DesktopCleared.config.rawInputs).not.toHaveProperty('bossSkillPreset');
+    expect(importedPoe2DesktopCleared.config.rawInputs).not.toHaveProperty('enemyFirePen');
+    expect(importedPoe2DesktopCleared.config.rawInputs?.enemyColdPen).toBe(0);
+    expect(importedPoe2DesktopCleared.config.rawInputs?.enemyLightningPen).toBe(0);
+
+    // Distance-only legacy PoE 2 XML (<Placeholder name="enemyDistance"/>) preserves distance fallback without misclassifying as Desktop SaveDB
+    for (const [label, extraInput] of [
+      ['stale Fire pen', '<Input name="enemyFirePen" number="15"/>'],
+      ['stale Phys overwhelm', '<Input name="enemyPhysicalOverwhelm" number="15"/>'],
+      ['no stale input', ''],
+    ] as const) {
+      const legacyDistXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" ascendClassId="0" nodes=""/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="bossSkillPreset" string="poe2_arbiter_flame_corridor"/>
+    <Input name="enemyDamageType" string="Spell"/>
+    <Input name="enemyPhysicalDamage" number="0"/>
+    <Input name="enemyFireDamage" number="8200"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    ${extraInput}
+    <Placeholder name="enemyDistance" number="30"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`;
+      const importedLegacyDist = xmlToBuild(legacyDistXml);
+      expect(importedLegacyDist.config.rawInputs?.bossSkillPreset, label).toBe('poe2_arbiter_flame_corridor');
+      expect(importedLegacyDist.config.rawInputs?.enemyDistancePlaceholder, label).toBe(30);
+      for (const key of ['enemyPhysicalOverwhelm', 'enemyFirePen', 'enemyColdPen', 'enemyLightningPen', 'enemyChaosPen'] as const) {
+        expect(importedLegacyDist.config.rawInputs, `${label} ${key}`).not.toHaveProperty(key);
+      }
+    }
+
     // Positive controls: genuine custom hits and Desktop skill overrides retain their explicit penetration
     const customSaved = createSamplePoe1Build();
     customSaved.config.enemyIsBoss = 'Pinnacle';
