@@ -12643,3 +12643,118 @@ When Hit during effect, 25% of Life loss from Damage taken occurs over 4 seconds
   </ConfigSet></Config>
 </PathOfBuilding>`;
 }
+
+function uhtredSupportOrderXml(first: 'Exodus' | 'Omen', second: 'Exodus' | 'Omen'): string {
+  const support = (name: 'Exodus' | 'Omen') =>
+    `<Gem gemId="Metadata/Items/Gem/SupportGemUhtreds${name}" skillId="SupportUhtred${name}Player" nameSpec="Uhtred's ${name}" level="1" quality="0" enabled="true"/>`;
+  const orderedSupports = `${support(first)}\n      ${support(second)}`;
+  return `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gem/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="19" quality="0" enabled="true"/>
+      ${orderedSupports}
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemArcticArmour" skillId="ArcticArmourPlayer" nameSpec="Arctic Armour" level="19" quality="0" enabled="true"/>
+      ${orderedSupports}
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+100 to Spirit"/></ConfigSet></Config>
+</PathOfBuilding2>`;
+}
+
+ORACLE_BENCHMARKS.push(
+  {
+    id: 'poe1_r4_animate_guardian_smiting_kris_facebreaker',
+    title: 'PoE 1 (R4) — Animate Guardian of Smiting Platinum Kris + 600% Facebreaker unarmed main-hand fallback',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Boots">
+      <Gem gemId="Metadata/Items/Gems/SkillGemAnimateArmour" variantId="AnimateGuardianAltX" skillId="AnimateGuardianAltX" nameSpec="Animate Guardian of Smiting" level="20" quality="0" enabled="true" skillMinion="AnimatedArmour" skillMinionItemSet="2" skillMinionItemSetCalcs="2" skillMinionSkill="2" skillMinionSkillCalcs="2"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+Platinum Kris
+Quality: 0
+Implicits: 1
+50% increased Global Critical Strike Chance
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Facebreaker
+Strapped Mitts
+Quality: 0
+Implicits: 0
++30% to Global Critical Strike Multiplier
+600% more Physical Damage with Unarmed Melee Attacks
+    </Item>
+    <ItemSet id="1"/>
+    <ItemSet id="2">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Gloves" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r4_micro_distillery_blocks_flask5_saved_curse',
+    title: 'PoE 1 (R4) — Micro-Distillery Belt suppresses Flask 5 Witchfire Brew item mods and saved Flask 5 Despair skill group',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour">
+      <Gem gemId="Metadata/Items/Gems/SkillGemForbiddenRite" skillId="ForbiddenRite" nameSpec="Forbidden Rite" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" slot="Flask 5" source="Item:2:Witchfire Brew, Stibnite Flask">
+      <Gem skillId="Despair" nameSpec="Despair" level="21" quality="0" enabled="true" fromItem="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Alchemist Cord
+Micro-Distillery Belt
+Implicits: 2
+Flasks applied to you have 30% increased Effect
+Can't use Flask in Fifth Slot
++50 to maximum Life
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Witchfire Brew
+Stibnite Flask
+Implicits: 0
+Grants Level 21 Despair Curse Aura during Effect
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Belt" itemId="1"/>
+      <Slot name="Flask 5" itemId="2" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe2_r4_uhtred_exodus_then_omen_order',
+    title: 'PoE 2 (R4) — Equal-tier Uhtred supports (Exodus then Omen): last-socket Omen wins at Lv19',
+    game: 'poe2',
+    xml: uhtredSupportOrderXml('Exodus', 'Omen'),
+  },
+  {
+    id: 'poe2_r4_uhtred_omen_then_exodus_order',
+    title: 'PoE 2 (R4) — Equal-tier Uhtred supports (Omen then Exodus): last-socket Exodus wins and grants +3 levels (Lv22)',
+    game: 'poe2',
+    xml: uhtredSupportOrderXml('Omen', 'Exodus'),
+  },
+);
