@@ -80,6 +80,9 @@ type MinionOffenceProfile = MinionBaseProfile & { guardianOffHand?: MinionBasePr
 
 // PoE 1 weapon stats normalize sceptres to Mace and thrusting swords to Sword.
 const guardianSmiteWeaponTypes = new Set<WeaponBaseStats['weaponType']>(['Axe', 'Mace', 'Staff', 'Sword']);
+// WebPoB's shared ModFlag has no Unarmed bit. Reserve one here for Guardian attack profiles and gear.
+const guardianUnarmedFlag = 1 << 27;
+const unarmedMeleeAttackSuffix = /\s+with Unarmed Melee Attacks?$/i;
 
 export function resolvePoe1GuardianOffence(
   build: Build,
@@ -111,7 +114,7 @@ export function resolvePoe1GuardianOffence(
   });
   minionDb.setCondition('DualWielding', dualWield);
   minionDb.setCondition('UsingShield', Boolean(equippedStats[1]?.armourStats && !weapon1?.twoHanded));
-  minionDb.setCondition('UsingUnarmed', !weapon1);
+  minionDb.setCondition('Unarmed', !weapon1);
 
   // AnimatedArmour's level tracks the summoning gem's actor level (act_str.lua).
   const earlyLevels = [28, 31, 34, 37];
@@ -123,7 +126,12 @@ export function resolvePoe1GuardianOffence(
     if (!item || (index === 1 && weapon1?.twoHanded)) continue;
     const source = `Minion equipment: ${slots[index]}`;
     const lines = [...item.globalImplicits, ...item.globalExplicits];
-    minionDb.addMods(parseModLines(lines, source, { game: 'poe1' })
+    const unarmedMeleeLines = lines.filter(line => unarmedMeleeAttackSuffix.test(line))
+      .map(line => line.replace(unarmedMeleeAttackSuffix, ''));
+    const mods = parseModLines(lines.filter(line => !unarmedMeleeAttackSuffix.test(line)), source, { game: 'poe1' });
+    const unarmedMeleeMods = parseModLines(unarmedMeleeLines, source, { game: 'poe1' })
+      .map(mod => ({ ...mod, flags: mod.flags | ModFlag.Melee | guardianUnarmedFlag }));
+    minionDb.addMods([...mods, ...unarmedMeleeMods]
       .filter(mod => !mod.name.startsWith('Minion') && !mod.name.startsWith('Enemy')));
     baseArmour += item.armourStats?.armour ?? 0;
     for (const line of lines) {
@@ -150,11 +158,12 @@ export function resolvePoe1GuardianOffence(
   }
 
   const attackProfile = (weapon?: WeaponBaseStats, unarmedFallback = false): MinionBaseProfile => {
-    const weaponFlags = unarmedFallback ? 0 : weaponTypeToModFlags(weapon?.weaponType, weapon?.twoHanded, 'poe1');
+    const usesWeapon = weapon !== undefined && !unarmedFallback;
+    const weaponFlags = usesWeapon ? weaponTypeToModFlags(weapon.weaponType, weapon.twoHanded, 'poe1') : guardianUnarmedFlag;
     return {
-      // An incompatible main hand keeps its weapon damage but loses the weapon-scoped 2–6 bonus.
-      physicalMin: ((weapon?.physicalMin ?? 0) + (unarmedFallback ? 0 : 2)) * effectiveness,
-      physicalMax: ((weapon?.physicalMax ?? 0) + (unarmedFallback ? 0 : 6)) * effectiveness,
+      // The Guardian's flat 2–6 physical damage requires a compatible weapon.
+      physicalMin: ((weapon?.physicalMin ?? 0) + (usesWeapon ? 2 : 0)) * effectiveness,
+      physicalMax: ((weapon?.physicalMax ?? 0) + (usesWeapon ? 6 : 0)) * effectiveness,
       elementalDamage: weapon?.elementalDamage && Object.fromEntries(
         Object.entries(weapon.elementalDamage).map(([type, [min, max]]) => [type, [min * effectiveness, max * effectiveness]]),
       ),

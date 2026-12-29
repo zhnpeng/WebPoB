@@ -165,12 +165,22 @@ function sword(id: string, overrides: Partial<Item> = {}): Item {
   });
 }
 
-function guardianWithWeapons(guardian: GemInstance, offHand: Item): Build {
+function guardianBuild(guardian: GemInstance, ...equipment: Item[]): Build {
   const build = fixture(group('guardian', [guardian]));
   Object.assign(build.config, {
     enemyIsBoss: 'Pinnacle', enemyLevel: 84, ...resolveDefaultEnemyDefences('poe1', 'Pinnacle', 84),
   });
-  const foil = sword('foil', {
+  build.items = Object.fromEntries(equipment.map(gear => [gear.id, gear]));
+  build.itemSets = [
+    { id: '1', title: 'Player', equipped: {} },
+    { id: '2', title: 'Guardian', equipped: Object.fromEntries(equipment.map(gear => [gear.slotType, gear.id])) },
+  ];
+  return build;
+}
+
+function guardianFoil(slotType: 'Weapon 1' | 'Weapon 2' = 'Weapon 1'): Item {
+  return sword('foil', {
+    slotType,
     baseName: 'Jewelled Foil',
     localStatsPrecomputed: false,
     weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 32, physicalMax: 60,
@@ -178,12 +188,15 @@ function guardianWithWeapons(guardian: GemInstance, offHand: Item): Build {
     explicits: ['300% increased Physical Damage', 'Adds 25 to 45 Physical Damage',
       '30% increased Attack Speed', '50% increased Critical Strike Chance'],
   });
-  build.items = { [foil.id]: foil, [offHand.id]: offHand };
-  build.itemSets = [
-    { id: '1', title: 'Player', equipped: {} },
-    { id: '2', title: 'Guardian', equipped: { 'Weapon 1': foil.id, 'Weapon 2': offHand.id } },
-  ];
-  return build;
+}
+
+function guardianKris(slotType: 'Weapon 1' | 'Weapon 2', implicit = 0): Item {
+  return item('kris', slotType, {
+    baseName: 'Platinum Kris', rarity: 'NORMAL',
+    implicits: implicit ? [`${implicit}% increased Global Critical Strike Chance`] : [],
+    weaponStats: { weaponType: 'Dagger', twoHanded: false, physicalMin: 24, physicalMax: 95,
+      attacksPerSecond: 1.2, critChance: 9 },
+  });
 }
 
 describe('PoE 1 selected skills and minion offence', () => {
@@ -296,7 +309,7 @@ describe('PoE 1 selected skills and minion offence', () => {
       weaponStats: { weaponType: 'Mace', twoHanded: false, physicalMin: 6, physicalMax: 8,
         attacksPerSecond: 1.45, critChance: 5 },
     });
-    const build = guardianWithWeapons(guardian, club);
+    const build = guardianBuild(guardian, guardianFoil(), club);
     const offence = calculateBuild(build).offence;
     const smite = id === 'poe1_animateguardianaltx' && skillMinionSkill === 2;
     expect(offence.damageByType.Lightning.average > 0).toBe(smite);
@@ -321,14 +334,9 @@ describe('PoE 1 selected skills and minion offence', () => {
     main, off, skillMinionSkill, implicit, offHandSpeed, speed, dps,
   }) => {
     const guardian = gem('poe1_animateguardianaltx', { skillMinionSkill, skillMinionItemSet: '2' });
-    const kris = item('kris', 'Weapon 2', {
-      baseName: 'Platinum Kris', rarity: 'NORMAL',
-      implicits: implicit ? [`${implicit}% increased Global Critical Strike Chance`] : [],
-      weaponStats: { weaponType: 'Dagger', twoHanded: false, physicalMin: 24, physicalMax: 95,
-        attacksPerSecond: 1.2, critChance: 9 },
-    });
-    const build = guardianWithWeapons(guardian, kris);
-    build.itemSets![1]!.equipped = { 'Weapon 1': main, 'Weapon 2': off };
+    const build = guardianBuild(guardian,
+      main === 'foil' ? guardianFoil() : guardianKris('Weapon 1', implicit),
+      off === 'foil' ? guardianFoil('Weapon 2') : guardianKris('Weapon 2', implicit));
     const minionDb = new ModDB();
     const profile = resolvePoe1GuardianOffence(build, guardian, getGemById('poe1', guardian.gemId)!, 20, minionDb);
     expect(profile.attacksPerSecond).toBeCloseTo(main === 'foil' ? 2.08 : 1.2);
@@ -341,6 +349,42 @@ describe('PoE 1 selected skills and minion offence', () => {
     const offence = calculateBuild(build).offence;
     expect(offence.speed).toBeCloseTo(speed, 2);
     expect(Math.abs(offence.totalDps / dps - 1),
+      `Combined DPS ${offence.totalDps} vs PoB 1 LuaJIT 55021d3 ${dps}`).toBeLessThan(0.005);
+  });
+
+  it.each([
+    { name: 'Platinum Kris with Smite', skill: 2, weapons: [guardianKris('Weapon 1')], more: 7, dps: 1100.918325 },
+    { name: 'Platinum Kris with Melee', skill: 1, weapons: [guardianKris('Weapon 1')], more: 1, dps: 34.5072 },
+    { name: 'Platinum Kris and Jewelled Foil with Smite', skill: 2,
+      weapons: [guardianKris('Weapon 1', 50), guardianFoil('Weapon 2')], more: 7, dps: 1388.858803 },
+    { name: 'unarmed Melee', skill: 1, weapons: [], more: 7, dps: 0 },
+    { name: 'unarmed Smite', skill: 2, weapons: [], more: 7, dps: 0 },
+    { name: 'unarmed Melee with added physical damage', skill: 1, weapons: [], addedPhysical: true,
+      more: 7, dps: 46.816875 },
+    { name: 'unarmed Smite with added physical damage', skill: 2, weapons: [], addedPhysical: true,
+      more: 7, dps: 228.4384375 },
+  ])('matches Facebreaker on Guardian $name', ({ skill, weapons, addedPhysical, more, dps }) => {
+    const guardian = gem('poe1_animateguardianaltx', { skillMinionSkill: skill, skillMinionItemSet: '2' });
+    const gloves = item('facebreaker', 'Gloves', {
+      name: 'Facebreaker', baseName: 'Strapped Mitts', rarity: 'UNIQUE',
+      explicits: ['600% more Physical Damage with Unarmed Melee Attacks',
+        ...(addedPhysical ? ['Adds 10 to 20 Physical Damage to Attacks'] : [])],
+    });
+    const build = guardianBuild(guardian, ...weapons, gloves);
+    const minionDb = new ModDB();
+    const profile = resolvePoe1GuardianOffence(build, guardian, getGemById('poe1', guardian.gemId)!, 20, minionDb);
+    const unarmed = weapons.length === 0;
+    expect(minionDb.getEvalContext().conditions.Unarmed).toBe(unarmed);
+    expect(profile.attacksPerSecond).toBe(unarmed ? 1 : 1.2);
+    expect(profile.critChance).toBe(unarmed ? 5 : 9);
+    expect(minionDb.more('PhysicalDamage', profile.modFlags)).toBe(more);
+    if (profile.guardianOffHand) {
+      expect(minionDb.more('PhysicalDamage', profile.guardianOffHand.modFlags)).toBe(1);
+    }
+
+    const offence = calculateBuild(build).offence;
+    if (dps === 0) expect(offence.totalDps).toBe(0);
+    else expect(Math.abs(offence.totalDps / dps - 1),
       `Combined DPS ${offence.totalDps} vs PoB 1 LuaJIT 55021d3 ${dps}`).toBeLessThan(0.005);
   });
 
