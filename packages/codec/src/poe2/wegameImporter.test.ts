@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build } from '@webpob/core';
+import { isSlotActiveForWeaponSet } from '@webpob/core';
 import { getBaseItemStats, getClassesForGame, getGemById, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
 import { normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
 import {
@@ -1605,9 +1606,9 @@ describe('WeGame Enduring Legacy item grants', () => {
   ];
 
   it.each([
-    { spiritOnFirstSet: 0, activeSet: 2, grantLine: 'Grants Skill: Level 19 Enduring Legacy' },
+    { spiritOnFirstSet: 79, activeSet: 2, grantLine: 'Grants Skill: Level 19 Enduring Legacy' },
     { spiritOnFirstSet: 80, activeSet: 1, grantLine: '赋予技能：19 级 [EnduringLegacy|不灭传承]', reportedReservation: '0 Spirit' },
-  ])('attributes supported Banners and selects weapon set $activeSet based on their reservation', ({ spiritOnFirstSet, activeSet, grantLine, reportedReservation }) => {
+  ])('attributes legacy Banners and selects set $activeSet with a 180 Spirit reservation', ({ spiritOnFirstSet, activeSet, grantLine, reportedReservation }) => {
     const legacyProperties: WeGameProperty[] = [{ name: '等级', values: [['19', 0]] }];
     if (reportedReservation) legacyProperties.push({ name: 'Reservation', values: [[reportedReservation, 0]] });
     const build = parseWeGamePoe2Build({
@@ -1625,12 +1626,13 @@ describe('WeGame Enduring Legacy item grants', () => {
           properties: legacyProperties,
           socketedItems: [...banners, ...bannerSupports] },
         { baseType: '刹那', inventoryId: null, properties: [{ name: '等级', values: [['19', 0]] }] },
+        { baseType: '抗争战旗', inventoryId: 'SkillSlots', properties: [{ name: 'Reservation', values: [['0 Spirit', 0]] }] },
       ] },
     });
 
     const bodyId = build.equipped['Body Armour']!;
     const sceptreId = build.equipped['Weapon 2 Swap']!;
-    const [legacy, transience] = build.skills;
+    const [legacy, transience, standalone] = build.skills;
     const body = build.items[bodyId]!;
     expect(body.name).toBe('The Fallen Formation');
     expect(body.grantedSkills).toContainEqual({ name: 'Enduring Legacy', level: 19 });
@@ -1645,20 +1647,22 @@ describe('WeGame Enduring Legacy item grants', () => {
     expect(transience?.gems[0]).toMatchObject({ gemId: 'poe2_transience', fromItem: true });
     expect(transience?.gems[0]?.spiritReservationOverride).toBeUndefined();
     expect(getGemById('poe2', 'poe2_transience')?.spiritReservation).toBeGreaterThan(0);
+    expect(standalone?.gems[0]?.gemId).toBe('poe2_defiancebanner');
     expect(build.activeWeaponSet).toBe(activeSet);
-    expect(build.config.rawInputs?.bannerPlanted).toBe(true);
+    expect(build.config.rawInputs?.bannerPlanted).toBeUndefined();
 
     const xml = buildToPobXml(build);
-    expect(xml).toMatch(/<Input name="bannerPlanted" boolean="true"\s*\/>/);
+    expect(xml).not.toContain('name="bannerPlanted"');
     expect(xml).toMatch(/source="Item:\d+:The Fallen Formation, Lamellar Mail"/);
     const restored = xmlToBuild(xml);
-    const [restoredLegacy, restoredTransience] = restored.skills;
+    const [restoredLegacy, restoredTransience, restoredStandalone] = restored.skills;
     expect(restoredLegacy).toMatchObject({ slot: 'Body Armour', sourceItemId: restored.equipped['Body Armour'],
       source: `Item:Body Armour:${body.name}` });
     expect(restoredLegacy?.gems[0]).toMatchObject({ gemId: 'poe2_enduringlegacy', fromItem: true });
     expect(restoredTransience).toMatchObject({ slot: 'Weapon 2 Swap', sourceItemId: restored.equipped['Weapon 2 Swap'],
       source: expect.stringMatching(/^Item:Weapon 2 Swap:/), gems: [{ fromItem: true }] });
-    expect(restored.config.rawInputs?.bannerPlanted).toBe(true);
+    expect(restoredStandalone?.gems[0]?.gemId).toBe('poe2_defiancebanner');
+    expect(restored.config.rawInputs?.bannerPlanted).toBeUndefined();
   });
 
   it.each([
@@ -1747,11 +1751,71 @@ describe('Weapon Set III character import', () => {
         { inventoryId: 'SkillSlots', baseType: 'Spark' },
       ] },
     });
-    const granted = build.skills.find(group => group.gems[0]?.gemId === 'poe2_sigilofpower');
-    expect(granted?.weaponSets).toEqual(sets);
-    expect(granted?.gems[0]?.fromItem).toBe(true);
-    expect(granted?.slot).toBe(sets.includes(1) ? 'Weapon 1' : sets.length === 1 ? 'Weapon 1 Set 3' : undefined);
+    const grants = build.skills.filter(group => group.gems[0]?.gemId === 'poe2_sigilofpower');
+    const mainSlots = ['Weapon 1', 'Weapon 1 Swap', 'Weapon 1 Set 3'];
+    expect(grants).toMatchObject(sets.map(set => ({
+      weaponSets: [set], slot: mainSlots[set - 1], gems: [{ fromItem: true, level: 18 }],
+    })));
     expect(build.skills.find(group => group.gems[0]?.gemId === 'poe2_spark')?.weaponSets).toEqual([1, 2, 3]);
+  });
+
+  it.each([[90, 1], [91, 2]])('keeps Transience and Clarity in both sets with %i other Spirit reserved', (otherSpirit, activeSet) => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { id: 'sands-1', inventoryId: 'Offhand', name: 'The Sands of Time', baseType: 'Hourglass Focus',
+          frameType: 3, implicitMods: ['Grants Skill: Level 19 Transience'] },
+        { id: 'sands-2', inventoryId: 'Offhand2', name: 'The Sands of Time', baseType: 'Hourglass Focus',
+          frameType: 3, implicitMods: ['Grants Skill: Level 18 Transience'], explicitMods: ['+25 to Spirit'] },
+      ] },
+      skills: { skills: [
+        { inventoryId: null, baseType: '刹那', properties: [{ name: '等级', values: [['19', 0]] }],
+          socketedItems: [{ baseType: '清晰', support: true }] },
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+        { inventoryId: 'SkillSlots', baseType: 'Archmage',
+          properties: [{ name: 'Reservation', values: [[`${otherSpirit} Spirit`, 0]] }] },
+      ] },
+    });
+    const xml = buildToPobXml(build);
+    const restored = xmlToBuild(xml);
+    const slots = ['Weapon 2', 'Weapon 2 Swap'] as const;
+    for (const version of [build, restored]) {
+      expect(version.activeWeaponSet).toBe(activeSet);
+      expect(version.skills.find(group => group.id === version.mainSkillGroupId)?.gems[0]?.gemId).toBe('poe2_fireball');
+      const groups = version.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
+      expect(groups).toHaveLength(2);
+      expect(new Set(groups.map(group => group.id)).size).toBe(2);
+      expect(new Set(groups.flatMap(group => group.gems.map(gem => gem.instanceId))).size).toBe(4);
+      for (const [set, slot] of [[1, slots[0]], [2, slots[1]]] as const) {
+        const activeGroups = groups.filter(group => group.enabled && group.weaponSets?.includes(set) &&
+          isSlotActiveForWeaponSet(group.slot, set));
+        const itemId = version.equipped[slot];
+        expect(activeGroups).toMatchObject([{
+          slot, weaponSets: [set], sourceItemId: itemId,
+          gems: [
+            { gemId: 'poe2_transience', fromItem: true, level: set === 1 ? 19 : 18 },
+            { gemId: 'poe2_claritysupport', enabled: true },
+          ],
+        }]);
+        if (version === build) expect(activeGroups[0]?.source).toBe(`Item:${itemId}:The Sands of Time, ${slot}`);
+      }
+    }
+    for (const slot of slots) expect(xml).toMatch(new RegExp(`<Skill\\b[^>]*slot="${slot}"`));
+  });
+
+  it.each([
+    { inventoryIds: ['Ring', 'Ring2'], weaponSets: [1, 2, 3], slot: 'Ring 1' },
+    { inventoryIds: ['Weapon', 'Offhand', 'Offhand2'], weaponSets: [1, 2], slot: undefined },
+  ])('handles ambiguous item grants from $inventoryIds', ({ inventoryIds, weaponSets, slot }) => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: inventoryIds.map(inventoryId => ({
+        inventoryId, baseType: inventoryId.startsWith('Ring') ? 'Iron Ring' : 'Shrine Sceptre',
+        implicitMods: ['Grants Skill: Level 19 Transience'],
+      })) },
+      skills: { skills: [{ inventoryId: null, baseType: 'Transience' }, { baseType: 'Fireball' }] },
+    });
+    const groups = build.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
+    expect(groups).toMatchObject([{ weaponSets, gems: [{ fromItem: true }] }]);
+    expect(groups[0]?.slot).toBe(slot);
   });
 
   it('defaults fallback skills to all three sets', () => {
