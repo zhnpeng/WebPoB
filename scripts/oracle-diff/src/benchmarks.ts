@@ -12282,6 +12282,274 @@ Implicits: 0
   </ConfigSet></Config>
 </PathOfBuilding2>`,
   },
+  {
+    id: 'poe1_r2_micro_distillery_witchfire_blocked_fifth_slot',
+    title: 'PoE 1 (R2) — Micro-Distillery Belt blocks Replica Witchfire Brew curse in Flask 5 while standalone Mana Burn stacks apply degen',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Reave">
+        <Gem gemId="Metadata/Items/Gems/SkillGemReave" skillId="Reave" nameSpec="Reave" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Alchemist Cord
+Micro-Distillery Belt
+Implicits: 2
+Flasks applied to you have 30% increased Effect
+Can't use Flask in Fifth Slot
++90 to maximum Life
++35% to Fire Resistance
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Brutal Foil
+Jewelled Foil
+Quality: 20
+Implicits: 1
++25% to Global Critical Strike Multiplier
+150% increased Physical Damage
+18% increased Attack Speed
+    </Item>
+    <Item id="3">
+Rarity: MAGIC
+Bismuth Flask
+Quality: 20
+Implicits: 0
+    </Item>
+    <Item id="4">
+Rarity: UNIQUE
+Replica Witchfire Brew
+Stibnite Flask
+Quality: 20
+Implicits: 1
+Creates a Smoke Cloud on Use
+Grants Level 21 Vulnerability Curse Aura during Effect
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Belt" itemId="1"/>
+      <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Flask 1" itemId="3" active="true"/>
+      <Slot name="Flask 5" itemId="4" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="multiplierManaBurnStacks" number="10"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r2_micro_distillery_witchfire_allowed_fourth_slot',
+    title: 'PoE 1 (R2) — Micro-Distillery Belt allows Replica Witchfire Brew curse in Flask 4 and caps/reduces Mana Burn stacks',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Reave">
+        <Gem gemId="Metadata/Items/Gems/SkillGemReave" skillId="Reave" nameSpec="Reave" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Alchemist Cord
+Micro-Distillery Belt
+Implicits: 2
+Flasks applied to you have 30% increased Effect
+Can't use Flask in Fifth Slot
++90 to maximum Life
++35% to Fire Resistance
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Brutal Foil
+Jewelled Foil
+Quality: 20
+Implicits: 1
++25% to Global Critical Strike Multiplier
+150% increased Physical Damage
+18% increased Attack Speed
+    </Item>
+    <Item id="3">
+Rarity: MAGIC
+Bismuth Flask
+Quality: 20
+Implicits: 0
+    </Item>
+    <Item id="4">
+Rarity: UNIQUE
+Replica Witchfire Brew
+Stibnite Flask
+Quality: 20
+Implicits: 1
+Creates a Smoke Cloud on Use
+Grants Level 21 Vulnerability Curse Aura during Effect
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Belt" itemId="1"/>
+      <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Flask 1" itemId="3" active="true"/>
+      <Slot name="Flask 4" itemId="4" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Pinnacle"/>
+    <Input name="multiplierManaBurnStacks" number="15"/>
+    <Input name="customMods" string="The first 6 Mana Burn applied to you have no effect
+Tinctures deactivate when you have 12 or more Mana Burn"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r3_animate_guardian_smiting_melee_idx1',
+    title: 'PoE 1 (R3) — Animate Guardian of Smiting asymmetric dual-wield ItemSet 2 selects Melee at skillMinionSkill=1',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Boots">
+    <Gem gemId="Metadata/Items/Gems/SkillGemAnimateGuardianAltX" skillId="AnimateGuardianAltX" nameSpec="Animate Guardian of Smiting" level="20" quality="0" enabled="true" skillMinion="AnimatedArmour" skillMinionItemSet="2" skillMinionItemSetCalcs="2" skillMinionSkill="1" skillMinionSkillCalcs="1"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Oracle Foil
+Jewelled Foil
+Quality: 0
+Implicits: 0
+300% increased Physical Damage
+Adds 25 to 45 Physical Damage
+30% increased Attack Speed
+50% increased Critical Strike Chance
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Driftwood Club
+Quality: 0
+Implicits: 0
+    </Item>
+    <ItemSet id="1"/>
+    <ItemSet id="2"><Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 2" itemId="2"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r3_animate_guardian_smiting_smite_idx2',
+    title: 'PoE 1 (R3) — Animate Guardian of Smiting asymmetric dual-wield ItemSet 2 selects Smite at skillMinionSkill=2',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Boots">
+    <Gem gemId="Metadata/Items/Gems/SkillGemAnimateGuardianAltX" skillId="AnimateGuardianAltX" nameSpec="Animate Guardian of Smiting" level="20" quality="0" enabled="true" skillMinion="AnimatedArmour" skillMinionItemSet="2" skillMinionItemSetCalcs="2" skillMinionSkill="2" skillMinionSkillCalcs="2"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Oracle Foil
+Jewelled Foil
+Quality: 0
+Implicits: 0
+300% increased Physical Damage
+Adds 25 to 45 Physical Damage
+30% increased Attack Speed
+50% increased Critical Strike Chance
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Driftwood Club
+Quality: 0
+Implicits: 0
+    </Item>
+    <ItemSet id="1"/>
+    <ItemSet id="2"><Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 2" itemId="2"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe2_issue73_fallen_formation_enduring_legacy_banners',
+    title: 'PoE 2 (Issue #73) — The Fallen Formation Enduring Legacy Lv19 + 3 Banners + Expanse + Uhtred Omen + standalone War Banner',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrowPlayer" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>
+    </Skill>
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour" source="Item:1:The Fallen Formation, Lamellar Mail" set1="true" set2="true">
+      <Gem skillId="EnduringLegacyReservationPlayer" nameSpec="Enduring Legacy" level="19" quality="0" enabled="true" fromItem="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemDefianceBanner" skillId="DefianceBannerPlayer" nameSpec="Defiance Banner" level="19" quality="20" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemWarBanner" skillId="WarBannerPlayer" nameSpec="War Banner" level="19" quality="20" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemDreadBanner" skillId="DreadBannerPlayer" nameSpec="Dread Banner" level="19" quality="20" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SupportGemExpanse" skillId="SupportExpansePlayer" nameSpec="Expanse" level="1" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SupportGemUhtredsOmen" skillId="SupportUhtredsOmenPlayer" nameSpec="Uhtred's Omen" level="1" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+The Fallen Formation
+Lamellar Mail
+Quality: 20
+Implicits: 2
+Grants Skill: Level 19 Enduring Legacy
+17% increased Cooldown Recovery Rate
+107% increased Armour and Evasion
++60 to Spirit
++15 to Strength and Dexterity
+10 Life Regeneration per second
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Test Bow
+Dualstring Bow
+Quality: 0
+Implicits: 0
+Adds 20 to 40 Physical Damage
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Spirit Amulet
+Solar Amulet
+Implicits: 1
++15 to Spirit
++50 to Spirit
++30% to all Elemental Resistances
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Amulet" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="bannerPlanted" boolean="true"/>
+    <Input name="customMods" string="+200 to Spirit
+Banners also grant +20% to all Elemental Resistances"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );
 
 function eternalDamnationXml(bossSkill?: string, extraConfigXml = '', enemyIsBoss = 'Uber'): string {

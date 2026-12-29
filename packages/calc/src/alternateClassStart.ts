@@ -325,7 +325,8 @@ export function resolveEntwinedRealitiesRadiusPx(
     const jewel = build.items[id];
     if (jewel) sockets.push({ nodeId, jewel });
   }
-  for (const { jewel } of allowedSockets ? sockets : filterPoe2LimitedJewels(sockets)) {
+  const ignoreJewelLimits = Boolean(build.config?.rawInputs?.ignoreJewelLimits);
+  for (const { jewel } of (allowedSockets || ignoreJewelLimits) ? sockets : filterPoe2LimitedJewels(sockets)) {
     if (!isPoe2SplitPersonalityJewel(jewel, build.game)) includeGrantLines(linesFor(jewel, build.game));
   }
   return radius;
@@ -470,9 +471,12 @@ export function resolveActiveTreeReachability(
   const allocatedSocketItems = sortedSockets
     .filter(entry => traversable.has(entry.socketNodeId) && build.items[entry.itemId])
     .map(entry => ({ nodeId: entry.socketNodeId, jewel: build.items[entry.itemId]! }));
-  const limitAllowed = new Set((build.game === 'poe2'
-    ? filterPoe2LimitedJewels(allocatedSocketItems)
-    : filterActiveHistoricJewels(allocatedSocketItems, 'poe1')).map(entry => entry.nodeId));
+  const ignoreJewelLimits = Boolean(build.config?.rawInputs?.ignoreJewelLimits);
+  const limitAllowed = new Set((ignoreJewelLimits
+    ? allocatedSocketItems
+    : build.game === 'poe2'
+      ? filterPoe2LimitedJewels(allocatedSocketItems)
+      : filterActiveHistoricJewels(allocatedSocketItems, 'poe1')).map(entry => entry.nodeId));
 
   const isAllocatableByName = (id: number, targetNameLower: string): boolean => {
     const baseNode = tree.nodes[id];

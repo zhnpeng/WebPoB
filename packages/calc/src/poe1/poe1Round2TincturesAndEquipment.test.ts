@@ -155,19 +155,22 @@ describe('PoE 1 Tincture and Flask equipment', () => {
     const expectedLifeDrain = weepingWounds ? Math.max(3, baseline.life * 0.03) : 0;
     const burning = calculateBuild(build).defence;
     expect(manaDrain()).toBe(weepingWounds ? 0 : 3);
-    expect(burning.manaRegen).toBeCloseTo(baseline.manaRegen - (weepingWounds ? 0 : Math.max(3, baseline.mana * 0.03)));
+    const expectedManaDrain = weepingWounds ? 0 : Math.max(3, baseline.mana * 0.03);
+    expect(burning.manaRegen).toBeCloseTo(baseline.manaRegen);
+    expect(burning.manaDegen).toBeCloseTo(expectedManaDrain);
+    expect(burning.netManaRegen).toBeCloseTo(baseline.manaRegen - expectedManaDrain);
     expect(burning.lifeDegen).toBeCloseTo(expectedLifeDrain);
     expect(burning.netLifeRegen).toBeCloseTo(baseline.netLifeRegen! - expectedLifeDrain);
 
     build.activeFlaskSlots['Flask 1'] = false;
     expect(manaDrain()).toBe(weepingWounds ? 0 : 3);
     expect(calculateBuild(build).defence).toMatchObject({
-      manaRegen: burning.manaRegen, netLifeRegen: burning.netLifeRegen,
+      manaRegen: burning.manaRegen, netManaRegen: burning.netManaRegen, netLifeRegen: burning.netLifeRegen,
     });
     build.config.rawInputs = { multiplierManaBurn: 3 };
     expect(manaDrain()).toBe(weepingWounds ? 0 : 3);
     expect(calculateBuild(build).defence).toMatchObject({
-      manaRegen: burning.manaRegen, netLifeRegen: burning.netLifeRegen,
+      manaRegen: burning.manaRegen, netManaRegen: burning.netManaRegen, netLifeRegen: burning.netLifeRegen,
     });
   });
 
@@ -202,9 +205,11 @@ describe('PoE 1 Tincture and Flask equipment', () => {
     const build = emptyBuild();
     const baseline = calculateBuild(build).defence;
     equip(build, 'Belt', 'Leather Belt', { explicits: [`+${mana - baseline.mana} to maximum Mana`] });
-    expect(calculateBuild(build).defence).toMatchObject({ mana, manaRegen: regen });
+    expect(calculateBuild(build).defence).toMatchObject({ mana, manaRegen: regen, netManaRegen: regen });
     build.config.rawInputs = { multiplierManaBurnStacks: 10 };
-    expect(calculateBuild(build).defence.manaRegen).toBeCloseTo(netRegen);
+    const burned = calculateBuild(build).defence;
+    expect(burned.manaRegen).toBeCloseTo(regen);
+    expect(burned.netManaRegen).toBeCloseTo(netRegen);
   });
 
   it('combines flat, percentage and Tincture mana degen with mana recovery', () => {
@@ -218,7 +223,7 @@ describe('PoE 1 Tincture and Flask equipment', () => {
       setup.db.addMod({ name, type, value, flags: 0, keywordFlags: 0, source: 'Synthetic' });
     }
     const { defence } = runCalcDefence(build, setup);
-    expect(defence.manaRegen).toBeCloseTo(
+    expect(defence.netManaRegen).toBeCloseTo(
       Math.round(defence.mana * 0.0175 * 1.25 * 10) / 10 - (2 + defence.mana * 0.05 + 10) * 1.5 * 1.2 + 5,
     );
   });

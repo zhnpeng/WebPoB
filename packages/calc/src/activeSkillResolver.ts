@@ -247,11 +247,19 @@ export function resolveGroupActiveCandidates(
         const baseDef =
           getGemById('poe1', slug) ?? resolveGemFromPobRef('poe1', { nameSpec: baseName });
         if (baseDef && baseDef.id !== def.id) {
-          // Only effects with global buffs are removed by the enableGlobal toggles.
+          // Upstream PoB 1 CalcSetup.lua:1846 & Data.lua:76: `enableGlobal1` only filters out Vaal
+          // effects whose grantedEffect carries a `GlobalEffect` modifier (the 18 Vaal skills below,
+          // including Vaal Arc's Lucky Lightning Damage buff), while non-GlobalEffect Vaal damage
+          // skills (e.g. Vaal Volcanic Fissure, Vaal Lightning Strike, Vaal Ice Shot) retain their
+          // socket-order slot even when `enableGlobal1="false"`. Explicit `enableGlobal2 === false`
+          // disables the base entry when the Vaal entry remains active, falling back to `baseDef`
+          // when both are disabled.
           const hasGlobalBuff = (effect: GemDefinition) => effect.tags.some(tag => /^(aura|buff)$/i.test(tag)) ||
             effect.skillTypes?.some(type => /^(aura|buff|guard)$/i.test(type));
-          const enableVaal = gemInst.enableGlobal1 !== false || !hasGlobalBuff(def);
-          const enableBase = gemInst.enableGlobal2 !== false || !hasGlobalBuff(baseDef);
+          const hasVaalGlobalEffect = hasGlobalBuff(def) ||
+            /^poe1_vaal(?:arc|arcticarmour|bladeflurry|blight|clarity|cleave|discipline|grace|haste|immortalcall|impurityoffire|impurityofice|impurityoflightning|moltenshell|reap|rejuvenationtotem|righteousfire|smite)(?:alt[xyz])?$/i.test(def.id);
+          const enableVaal = gemInst.enableGlobal1 !== false || !hasVaalGlobalEffect;
+          const enableBase = gemInst.enableGlobal2 !== false;
           if (enableVaal) {
             socketedActives.push({ inst: gemInst, def, fromVaalGem: true });
           }

@@ -554,7 +554,7 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
       });
     }
   }
-  // PoE 1 Sap of the Seasons `ManaBurn` multiplier
+  // PoE 1 Sap of the Seasons `ManaBurn` multiplier (capped by `MaxManaBurnStacks` per CalcPerform.lua:951-957)
   if (build.game === 'poe1' && (skillDb.getEvalContext().multipliers.ManaBurn === undefined || (isAttack && build.config.rawInputs?.multiplierManaBurnStacks !== undefined))) {
     const rawManaBurn = Number(
       (isAttack ? build.config.rawInputs?.multiplierManaBurnStacks : undefined) ??
@@ -565,7 +565,10 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
         0,
     );
     if (Number.isFinite(rawManaBurn) && rawManaBurn > 0) {
-      skillDb.setMultiplier('ManaBurn', rawManaBurn);
+      const maxManaBurn = skillDb.sum('BASE', 'MaxManaBurnStacks');
+      const cappedManaBurn = maxManaBurn > 0 ? Math.min(rawManaBurn, maxManaBurn) : rawManaBurn;
+      skillDb.setMultiplier('ManaBurn', cappedManaBurn);
+      skillDb.setMultiplier('ManaBurnStacks', cappedManaBurn);
     }
   }
   if (activePowerCharges > 0) {

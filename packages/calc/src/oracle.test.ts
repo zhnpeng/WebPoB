@@ -243,6 +243,11 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
       if (snap.id === 'poe1_v054_allies_res_purity_hatred_res') {
         expect(out.defence.manaUnreserved).toBe(Math.round(o.ManaUnreserved!));
       }
+      if ((snap.id === 'poe1_r2_micro_distillery_witchfire_blocked_fifth_slot' ||
+          snap.id === 'poe1_r2_micro_distillery_witchfire_allowed_fourth_slot') &&
+          typeof o.ManaRegenRecovery === 'number') {
+        expectWithinPct(out.defence.netManaRegen ?? out.defence.manaRegen, o.ManaRegenRecovery, 0.5, 0.2);
+      }
       if (snap.id === 'poe1_kernel_f6_undeniable_iron_fortress') {
         const setup = runCalcSetup(build);
         runCalcDefence(build, setup);

@@ -1991,7 +1991,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const esDegen = degen('EnergyShieldDegen', energyShield);
   const manaDegen = degen('ManaDegen', mana);
   const manaRecovery = build.game === 'poe1' ? db.sum('BASE', 'ManaRecovery') * manaRecoveryRateMod : 0;
-  const netManaRegen = manaRegen - manaDegen + manaRecovery;
+  const netManaRegen = (db.flag('UnaffectedByManaRegen') ? 0 : manaRegen) - manaDegen + manaRecovery;
   db.setStat('ManaDegen', manaDegen);
   db.setStat('NetManaRegen', netManaRegen);
   const freezeImmune = db.flag('FreezeImmune');
@@ -2001,8 +2001,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const defence: CalcDefenceResult['defence'] = {
     lifeReservedPct: life ? roundHit(100 * (life - lifeUnreserved) / life) : 0,
     manaReserved: mana - manaUnreserved, manaReservedPct: mana ? roundHit(100 * (mana - manaUnreserved) / mana) : 0,
-    lifeDegen, esDegen, netLifeRegen: (db.flag('UnaffectedByLifeRegen') ? 0 : lifeRegen) - lifeDegen,
+    lifeDegen, esDegen, manaDegen,
+    netLifeRegen: (db.flag('UnaffectedByLifeRegen') ? 0 : lifeRegen) - lifeDegen,
     netEsRegen: esRegen - esDegen,
+    netManaRegen,
     enemyAccuracy: enemyAcc, deflectEffectPct: deflectEffect,
     maxBlockChance: maxAttackBlock, maxSpellBlockChance: maxSpellBlock,
     freezeImmune, freezeAvoidChance: ailmentAvoid('AvoidFreeze', freezeImmune),
@@ -2049,7 +2051,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ...(poe2Guard && poe2Guard.guardPool > 0 ? { guard: poe2Guard.guardPool, maxGuard: poe2Guard.maxGuardCap } : {}),
     mana,
     manaUnreserved,
-    manaRegen: build.game === 'poe1' && manaDegen > 0 ? netManaRegen : manaRegen,
+    manaRegen,
     spirit,
     ...(hasNightguard ? { nightguard: nightguardPool, nightguardReserved, nightguardUnreserved } : {}),
     ...(darknessDisplay !== undefined ? { darkness: darknessDisplay } : {}),

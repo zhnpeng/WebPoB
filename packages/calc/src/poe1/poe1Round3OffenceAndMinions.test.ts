@@ -194,10 +194,14 @@ describe('PoE 1 selected skills and minion offence', () => {
     expect(calculateBuild(build).offence.mainSkillName.en).toBe('Summon Raging Spirit');
   });
 
-  it('keeps the Vaal and base entries of a damage skill in socket order', () => {
-    const main = group('main', [gem('poe1_vaalarc', { enableGlobal1: false }), gem('poe1_flamedash')],
+  it('keeps non-GlobalEffect Vaal damage skills in socket order while filtering GlobalEffect Vaal Arc when enableGlobal1 is false', () => {
+    const fissureGroup = group('main', [gem('poe1_vaalvolcanicfissure', { enableGlobal1: false }), gem('poe1_flamedash')],
       { mainActiveSkillIndex: 2 });
-    expect(calculateBuild(fixture(main)).offence.mainSkillName.en).toBe('Arc');
+    expect(calculateBuild(fixture(fissureGroup)).offence.mainSkillName.en).toBe('Volcanic Fissure');
+
+    const arcGroup = group('main', [gem('poe1_vaalarc', { enableGlobal1: false }), gem('poe1_flamedash')],
+      { mainActiveSkillIndex: 2 });
+    expect(calculateBuild(fixture(arcGroup)).offence.mainSkillName.en).toBe('Flame Dash');
   });
 
   it('gives no per-golem damage bonus to a build without an active golem', () => {

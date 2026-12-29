@@ -14,11 +14,11 @@ export function damageRestrictionFlags(all: boolean): string[] {
 
 export const POE2_V027_TRACK3_RULES: Poe2ParserRule[] = [
   {
-    pattern: /^Banners also grant \+(\d+)% to all Elemental Resistances for affected targets$/i,
+    pattern: /^Banners also grant \+(\d+)% to all Elemental Resistances(?: for affected targets)?$/i,
     build: (m, src) => [modifier('BannerBonusAllEleResist', src, Number(m[1]))],
   },
   {
-    pattern: /^Banners also grant (\d+(?:\.\d+)?)% of Life Regenerated per second to affected targets$/i,
+    pattern: /^Banners also grant (\d+(?:\.\d+)?)% of Life Regenerated per second(?: to affected targets)?$/i,
     build: (m, src) => [modifier('BannerBonusLifeRegenPercent', src, Number(m[1]))],
   },
   {

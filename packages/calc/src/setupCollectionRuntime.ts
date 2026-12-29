@@ -1408,14 +1408,6 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       const weepingWounds = db.flag('WeepingWoundsInsteadOfManaBurn');
       db.setMultiplier(weepingWounds ? 'WeepingWoundsStacks' : 'EffectiveManaBurnStacks', effectiveStacks);
       db.setMultiplier('ManaBurnAndWeepingWoundsStacks', cappedStacks + (weepingWounds ? effectiveStacks : 0));
-      db.addMod({
-        name: weepingWounds ? 'LifeDegenPercentTincture' : 'ManaDegenPercentTincture',
-        type: 'BASE',
-        value: effectiveStacks,
-        flags: 0,
-        keywordFlags: 0,
-        source: weepingWounds ? 'Weeping Wounds' : 'Mana Burn',
-      });
     }
 
     const canHaveAlchemistsGenius = db.flag('CanHaveAlchemistGenius') ||
@@ -1508,6 +1500,32 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     db.addMods(parsedCustomAffixMods);
     if (build.game === 'poe1') {
       applyEquippedGlovesBootsBonusEffect(db, nonFlaskEquippedForUniques, uniqueGearResult.appliedSources);
+    }
+  }
+  if (build.game === 'poe1') {
+    const manaBurnInputs = build.config.rawInputs;
+    const configuredStacks = Number(
+      manaBurnInputs?.multiplierManaBurnStacks ?? manaBurnInputs?.multiplierManaBurn ??
+      manaBurnInputs?.manaBurnStacks ?? manaBurnInputs?.tinctureManaBurn ?? 0,
+    );
+    if (Number.isFinite(configuredStacks) && configuredStacks > 0) {
+      const maxStacks = db.sum('BASE', 'MaxManaBurnStacks');
+      const cappedStacks = Math.min(configuredStacks, maxStacks > 0 ? maxStacks : 9999);
+      db.setMultiplier('ManaBurn', cappedStacks);
+      db.setMultiplier('ManaBurnStacks', cappedStacks);
+      const effectiveStacks = Math.max(0, cappedStacks + db.sum('BASE', 'EffectiveManaBurnStacks'));
+      const weepingWounds = db.flag('WeepingWoundsInsteadOfManaBurn');
+      db.setMultiplier(weepingWounds ? 'WeepingWoundsStacks' : 'EffectiveManaBurnStacks', effectiveStacks);
+      db.setMultiplier(!weepingWounds ? 'WeepingWoundsStacks' : 'EffectiveManaBurnStacks', 0);
+      db.setMultiplier('ManaBurnAndWeepingWoundsStacks', cappedStacks + (weepingWounds ? effectiveStacks : 0));
+      db.addMod({
+        name: weepingWounds ? 'LifeDegenPercentTincture' : 'ManaDegenPercentTincture',
+        type: 'BASE',
+        value: effectiveStacks,
+        flags: 0,
+        keywordFlags: 0,
+        source: weepingWounds ? 'Weeping Wounds' : 'Mana Burn',
+      });
     }
   }
   // PoE 1 Oath of the Maji: "Defences from Equipped Body Armour are doubled if it has no Socketed Gems"

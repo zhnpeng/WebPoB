@@ -1533,6 +1533,8 @@ export interface CalcDefenceOutput {
   manaReservedPct?: number;
   manaUnreserved: number;
   manaRegen: number;
+  manaDegen?: number;
+  netManaRegen?: number;
   spirit: number;
   spiritReserved: number;
   spiritUnreserved: number;
