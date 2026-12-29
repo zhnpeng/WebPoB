@@ -1,3 +1,7 @@
+## v0.9.91 - 2026-12-29
+
+- Calibrate PoE 1 jewel, equipment, defence, and minion calculations; fix PoE 2 WeGame Fallen Formation Banner auras and item grants; audit Boss Skill Presets; remove passive allocation-order badges
+
 ## v0.9.90 - 2026-12-29
 
 - Add missing PoE 2 1.0 item-granted and triggered active skills with official icons, per-level requirements, and Prism of Belief mappings, fix Maxroll multi-variant skill slot restoration and localized title tie-breaking, and omit removed legacy Bleed I-IV supports from gem pickers and .build planner exports with trilingual notices
