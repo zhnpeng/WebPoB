@@ -53,6 +53,14 @@ function weaponFlags(raw: string): number {
   return ModFlag.Attack;
 }
 
+function weaponAilmentDamage(weapon: string, amount: string, includesHits: boolean, source: string): Mod {
+  const weaponMask = weaponFlags(weapon) & ~ModFlag.Attack;
+  const flags = weaponMask | (includesHits ? 0 : ModFlag.Ailment);
+  const attackKeyword = weaponMask ? 0 : KeywordFlag.Attack;
+  const keywordFlags = attackKeyword | (includesHits ? KeywordFlag.Hit | KeywordFlag.Ailment : 0);
+  return mkMod('Damage', 'INC', Number(amount), source, flags, keywordFlags);
+}
+
 function elementKeywordFlag(raw?: string): number {
   if (!raw) return 0;
   switch (raw.toLowerCase()) {
@@ -838,43 +846,34 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     pattern: /^(\d+)% increased (Physical |Elemental |Fire |Cold |Lightning |Chaos )?Damage with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Maces or Sceptres|Maces, Sceptres or Staves|Axes?|Swords?|Claws?|Daggers?|Bows?|Wands?|Staves|Staff|Melee Weapons|Weapons)$/i,
     build: (m, src) => [mkMod(dmgModName(m[2]), 'INC', Number(m[1]), src,
-      weaponFlags(m[3]!) | (/^Bows?$/i.test(m[3]!) ? ModFlag.Hit : 0))],
+      ModFlag.Hit | (weaponFlags(m[3]!) & ~ModFlag.Attack))],
   },
   {
-    pattern: /^(Mace or Sceptre|Axe|Sword|Claw|Dagger|Bow|Staff|Wand) Attacks deal (\d+)% increased Damage with Hits and Ailments$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!) | ModFlag.Hit | ModFlag.Ailment)],
-  },
-  {
-    pattern: /^(Mace or Sceptre|Axe|Sword|Claw|Dagger|Bow|Staff|Wand) Attacks deal (\d+)% increased Damage with Ailments$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!) | ModFlag.Ailment)],
+    pattern: /^(Mace or Sceptre|Mace|Sceptre|Axe|Sword|Claw|Dagger|Rune Dagger|Bow|Staff|Warstaff|Wand) Attacks deal (\d+)% increased Damage with (Hits and )?Ailments$/i,
+    build: (m, src) => [weaponAilmentDamage(m[1]!, m[2]!, Boolean(m[3]), src)],
   },
   {
     pattern: /^(Mace or Sceptre|Axe|Sword|Claw|Dagger|Bow|Staff|Wand) Attacks deal (\d+)% increased Damage$/i,
     build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!))],
   },
   {
-    pattern: /^Attacks with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Melee Weapons) deal (\d+)% increased Damage with Ailments$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!) | ModFlag.Ailment)],
+    pattern: /^Attacks with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Melee Weapons|Weapons|Maces or Sceptres|Maces, Sceptres or Staves|Maces?|Sceptres?|Axes?|Swords?|Claws?|(?:Rune )?Daggers?|Bows?|Wands?|Staves|Staff|Warstaves|Warstaff) deal (\d+)% increased Damage with (Hits and )?Ailments$/i,
+    build: (m, src) => [weaponAilmentDamage(m[1]!, m[2]!, Boolean(m[3]), src)],
   },
   {
-    pattern: /^Attacks with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Melee Weapons) deal (\d+)% increased Damage(?: with Hits and Ailments)?$/i,
-    build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!) |
-      (/with Hits and Ailments$/i.test(m[0]) ? ModFlag.Hit | ModFlag.Ailment : 0))],
+    pattern: /^Attacks with (Two Handed Melee Weapons|Two Handed Weapons|One Handed Melee Weapons|One Handed Weapons|Melee Weapons) deal (\d+)% increased Damage$/i,
+    build: (m, src) => [mkMod('Damage', 'INC', Number(m[2]), src, weaponFlags(m[1]!))],
   },
   {
-    pattern: /^Attack Skills deal (\d+)% increased Damage with Ailments while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
+    pattern: /^Attack Skills deal (\d+)% increased Damage(?: with (Hits and )?(Ailments)|(?= while))(?: while (Dual Wielding|holding a Shield|wielding a Staff))?$/i,
     build: (m, src) => {
-      const cond = m[2]!.toLowerCase();
+      const flags = m[3] && !m[2] ? ModFlag.Ailment : 0;
+      const keywords = KeywordFlag.Attack | (m[2] ? KeywordFlag.Hit | KeywordFlag.Ailment : 0);
+      const mod = mkMod('Damage', 'INC', Number(m[1]), src, flags, keywords);
+      if (!m[4]) return [mod];
+      const cond = m[4].toLowerCase();
       const varName = cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff';
-      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src, ModFlag.Attack | ModFlag.Ailment), tags: [{ type: 'Condition', var: varName }] }];
-    },
-  },
-  {
-    pattern: /^Attack Skills deal (\d+)% increased Damage(?: with Hits and Ailments)? while (Dual Wielding|holding a Shield|wielding a Staff)$/i,
-    build: (m, src) => {
-      const cond = m[2]!.toLowerCase();
-      const varName = cond.includes('dual') ? 'DualWielding' : cond.includes('shield') ? 'UsingShield' : 'UsingStaff';
-      return [{ ...mkMod('Damage', 'INC', Number(m[1]), src, 0, KeywordFlag.Attack), tags: [{ type: 'Condition', var: varName }] }];
+      return [{ ...mod, tags: [{ type: 'Condition', var: varName }] }];
     },
   },
   {
@@ -1203,7 +1202,28 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   // 5. Defences, Block, Suppression, Reservation, Flasks & Recovery
   // =========================================================================
   {
-    pattern: /^\+?(\d+)% Chance to Block (Attack|Spell) Damage while (holding a Shield|Dual Wielding|wielding a Staff|Dual Wielding or holding a Shield|holding a Staff or Shield)$/i,
+    pattern: /^Dual Wielding does not inherently grant chance to Block Attack Damage$/i,
+    build: (_, src) => [mkMod('NoInherentBlock', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Inherent Block bonus from Dual Wielding is Doubled\b([\s\S]*)$/i,
+    build: (m, src) => {
+      const remainder = m[1]!.replace(/^[\s.,;]*(?:and\s+)?/i, '').trim();
+      const doubled = mkMod('DoubledInherentDualWieldingBlock', 'FLAG', true, src);
+      if (!remainder) return [doubled];
+      const clauseMods = parsePoe1ExtraModLine(remainder, src);
+      return [doubled, ...(clauseMods.length ? clauseMods : parseModCompositional(remainder, src, { game: 'poe1' }))];
+    },
+  },
+  {
+    pattern: /^([+-]\d+)% to maximum Chance to Block Attack(?: Damage)? and Spell Damage$/i,
+    build: (m, src) => [
+      mkMod('BlockChanceMax', 'BASE', Number(m[1]), src),
+      mkMod('SpellBlockChanceMax', 'BASE', Number(m[1]), src),
+    ],
+  },
+  {
+    pattern: /^\+?(\d+)% Chance to Block (Attack|Spell) Damage while (holding a Shield|Dual Wielding|wielding a Staff|Dual Wielding or holding a Shield|holding a Shield or Dual Wielding|holding a Staff or Shield)$/i,
     build: (m, src) => {
       const cond = m[3]!.toLowerCase();
       const varName =
@@ -1299,8 +1319,24 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased (?:Mana )?Reservation Efficiency of (?:Skills|Mana|Aura Skills|Herald Skills|Curse Aura Skills|Skills that throw Mines)$/i,
-    build: (m, src) => [mkMod('ManaReservationEfficiency', 'INC', Number(m[1]), src)],
+    pattern: /^(\d+)% (increased|reduced) (?:(Mana|Life|Spirit) )?Reservation Efficiency(?: of (Skills|Mana|Aura Skills|Herald Skills|Curse Aura Skills|Skills that throw Mines|Mine Skills))?$/i,
+    build: (m, src) => {
+      const scope = m[4]?.toLowerCase();
+      const resource = m[3] ?? (scope === 'mana' ? 'Mana' : '');
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const keywords = scope === 'mine skills' || scope === 'skills that throw mines' ? KeywordFlag.Mine : 0;
+      const mod = mkMod(`${capFirst(resource)}ReservationEfficiency`, type, value, src, 0, keywords);
+      switch (scope) {
+        case 'aura skills':
+          return [{ ...mod, tags: [{ type: 'SkillType', skillType: 'Aura' }] }];
+        case 'herald skills':
+          return [{ ...mod, tags: [{ type: 'SkillType', skillType: 'Herald' }] }];
+        case 'curse aura skills':
+          return [{ ...mod, tags: [{ type: 'SkillType', skillType: 'Aura' }, { type: 'SkillType', skillType: 'Hex' }] }];
+        default:
+          return [mod];
+      }
+    },
   },
   {
     pattern: /^(\d+)% of Physical Damage from Hits taken as (Fire|Cold|Lightning|Chaos)(?: Damage)?$/i,
@@ -1378,16 +1414,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     },
   },
   {
-    pattern: /^(\d+)% increased (Mana |Life )?Cost Efficiency(?: of (?:Attacks|Spells|Skills|Curse Skills|Link Skills))?$/i,
+    pattern: /^(\d+)% (increased|reduced) (?:(Mana|Life) )?Cost Efficiency(?: of (Attacks|Spells|Skills|Curse Skills|Link Skills))?$/i,
     build: (m, src) => {
-      const scope = (m[2] ?? '').trim().toLowerCase();
-      const name =
-        scope === 'mana'
-          ? 'ManaCostEfficiency'
-          : scope === 'life'
-            ? 'LifeCostEfficiency'
-            : 'CostEfficiency';
-      return [mkMod(name, 'INC', Number(m[1]), src)];
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      const scope = m[4]?.toLowerCase();
+      const flags = scope === 'attacks' ? ModFlag.Attack : scope === 'spells' ? ModFlag.Spell : 0;
+      const keywords = scope === 'curse skills' ? KeywordFlag.Curse : 0;
+      const mod = mkMod(`${capFirst(m[3] ?? '')}CostEfficiency`, type, value, src, flags, keywords);
+      return scope === 'link skills' ? [{ ...mod, tags: [{ type: 'SkillType', skillType: 'Link' }] }] : [mod];
     },
   },
   {
@@ -2614,12 +2648,22 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^(\d+)% less Physical and Chaos Damage taken while Sane$/i,
     build: (m, src) => {
       const val = -Number(m[1]);
-      const tags = [{ type: 'Condition' as const, var: 'Sane' }];
+      const tags = [{ type: 'Condition' as const, var: 'Insane', neg: true }];
       return [
         { ...mkMod('PhysicalDamageTaken', 'MORE', val, src), tags },
         { ...mkMod('ChaosDamageTaken', 'MORE', val, src), tags },
       ];
     },
+  },
+  {
+    pattern: /^Regenerate (\d+(?:\.\d+)?)% (?:of )?Life over one second when Hit while Sane$/i,
+    build: (m, src) => [{
+      ...mkMod('LifeRegenPercent', 'BASE', Number(m[1]), src),
+      tags: [
+        { type: 'Condition', var: 'Insane', neg: true },
+        { type: 'Condition', var: 'BeenHitRecently' },
+      ],
+    }],
   },
   {
     pattern: /^(\d+)% increased Attack and Cast Speed while Insane$/i,
@@ -2959,6 +3003,27 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('CritExtraDamageTaken', 'MORE', -100, src)],
   },
   {
+    pattern: /^Take no Extra Damage from Critical Strikes if you have a Magic Ring in left slot$/i,
+    build: (_, src) => [{
+      ...mkMod('ReduceCritExtraDamage', 'BASE', 100, src),
+      tags: [{ type: 'Condition', var: 'MagicItemInRing 1' }],
+    }],
+  },
+  {
+    pattern: /^You are Hexproof if you have a Magic Ring in right slot$/i,
+    build: (_, src) => {
+      const tags: ModTag[] = [{ type: 'Condition', var: 'MagicItemInRing 2' }];
+      return [
+        { ...mkMod('CurseEffectOnSelf', 'MORE', -100, src), tags },
+        { ...mkMod('Hexproof', 'FLAG', true, src), tags },
+      ];
+    },
+  },
+  {
+    pattern: /^Targets are Unaffected by your Hexes$/i,
+    build: (_, src) => [mkMod('HexCurseEffect', 'MORE', -100, src)],
+  },
+  {
     pattern: /^Gain no inherent bonuses from Strength$/i,
     build: (_, src) => [mkMod('NoStrengthBonus', 'FLAG', true, src)],
   },
@@ -2994,11 +3059,9 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   // Wave 6B: Svalinn Block Lucky, ES Overleech, Buff Effect & Per-Skill Mana Reservation Efficiency
   {
-    pattern: /^Chance to Block is Lucky$/i,
-    build: (_, src) => [
-      mkMod('BlockChanceIsLucky', 'FLAG', true, src),
-      mkMod('SpellBlockChanceIsLucky', 'FLAG', true, src),
-    ],
+    pattern: /^Chance to Block(?: Attack or Spell Damage)? is Lucky$/i,
+    build: (_, src) => ['BlockChance', 'SpellBlockChance', 'ProjectileBlockChance', 'SpellProjectileBlockChance']
+      .map(name => mkMod(`${name}IsLucky`, 'FLAG', true, src)),
   },
   {
     pattern: /^Energy Shield Leech Effects from Attacks are not removed at Full Energy Shield$/i,
@@ -3018,15 +3081,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   // Wave 6C: Block Unlucky, DoT Taken, Whispers of Infinity, Warcry/Echoes, Alchemist's Mark, Ailment Can-Inflict & Luminary Mercenary
   {
-    pattern: /^Chance to Block (Attack |Spell )?Damage is Unlucky$/i,
+    pattern: /^Chance to Block(?: (?:(Attack|Spell) )?Damage)? is Unlucky$/i,
     build: (m, src) => {
-      const scope = (m[1] ?? '').trim().toLowerCase();
-      if (scope === 'attack') return [mkMod('BlockChanceIsUnlucky', 'FLAG', true, src)];
-      if (scope === 'spell') return [mkMod('SpellBlockChanceIsUnlucky', 'FLAG', true, src)];
-      return [
-        mkMod('BlockChanceIsUnlucky', 'FLAG', true, src),
-        mkMod('SpellBlockChanceIsUnlucky', 'FLAG', true, src),
-      ];
+      const scope = m[1]?.toLowerCase();
+      const prefixes = scope === 'attack' ? [''] : scope === 'spell' ? ['Spell'] : ['', 'Spell'];
+      return prefixes.flatMap(prefix => [
+        mkMod(`${prefix}BlockChanceIsUnlucky`, 'FLAG', true, src),
+        mkMod(`${prefix}ProjectileBlockChanceIsUnlucky`, 'FLAG', true, src),
+      ]);
     },
   },
   {
@@ -3255,7 +3317,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('EnemyLightningResEqualsYours', 'FLAG', true, src)],
   },
   {
-    pattern: /^Recover Energy Shield equal to (\d+)% of Armour when you Block$/i,
+    pattern: /^(?:Recover Energy Shield equal to|Replenishes Energy Shield by) (\d+)% of Armour when you Block$/i,
     build: (m, src) => [mkMod('EsRecoverOnBlockPctArmour', 'BASE', Number(m[1]), src)],
   },
   {
@@ -3676,7 +3738,55 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod('EsRecoverOnSpellBlock', 'BASE', Number(m[1]), src)],
   },
   {
-    pattern: /^(\d+(?:\.\d+)?)% of Physical Damage prevented from Hits Recently is Regenerated as Energy Shield per second$/i,
+    pattern: /^Chaos Damage is taken from Mana before Life$/i,
+    build: (_, src) => [mkMod('ChaosDamageTakenFromManaBeforeLife', 'BASE', 100, src)],
+  },
+  {
+    pattern: /^Gain (\d+(?:\.\d+)?)% of Missing Unreserved (Life|Mana) before being Hit by an Enemy$/i,
+    build: (m, src) => [mkMod(`Missing${capFirst(m[2]!)}BeforeEnemyHit`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+)% of Damage taken from Stunning Hits is Recovered as (Life|Energy Shield)$/i,
+    build: (m, src) => [
+      mkMod(m[2]!.toLowerCase() === 'life' ? 'StunningHitDamageRecoveredAsLifePct' : 'StunningHitDamageRecoveredAsEsPct',
+        'BASE', Number(m[1]), src),
+    ],
+  },
+  {
+    pattern: /^Gain (\d+)% of (?:(Weapon|Bow) )?Physical Damage as Extra Damage of (each|an?(?: random)?) Element$/i,
+    build: (m, src) => {
+      const scope = m[2]?.toLowerCase();
+      const flags = scope === 'bow' ? ModFlag.Bow : scope === 'weapon' ? ModFlag.Attack : 0;
+      const value = Number(m[1]) / (m[3]!.toLowerCase() === 'each' ? 1 : 3);
+      return ['Fire', 'Cold', 'Lightning'].map(element => {
+        const mod = mkMod(`PhysicalDamageGainAs${element}`, 'BASE', value, src, flags);
+        return scope === 'weapon' ? { ...mod, tags: [{ type: 'Condition', var: 'Unarmed', neg: true }] } : mod;
+      });
+    },
+  },
+  {
+    pattern: /^Enemies Blinded by you( while you are Blinded)? have Malediction$/i,
+    build: (m, src) => {
+      const mod = mkMod('MaledictionOnBlind', 'FLAG', true, src);
+      return m[1] ? [{
+        ...mod,
+        tags: [
+          { type: 'Condition', var: 'Blinded' },
+          { type: 'Condition', var: 'CannotBeBlinded', neg: true },
+        ],
+      }] : [mod];
+    },
+  },
+  {
+    pattern: /^(?:Nearby Enemies|Enemies within [\d.]+ metres) have Malediction$/i,
+    build: (_, src) => [mkMod('NearbyEnemiesHaveMalediction', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^\+(\d+) to Level of all non-Exceptional Support Gems$/i,
+    build: (m, src) => [mkMod('GemLevelSup:non-exceptional', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(\d+(?:\.\d+)?)% of Physical Damage prevented(?: from Hits)? Recently is Regenerated as Energy Shield per second$/i,
     build: (m, src) => [mkMod('DivineShieldRegenPct', 'BASE', Number(m[1]), src)],
   },
   {
@@ -3709,12 +3819,25 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     ],
   },
   {
-    pattern: /^Gain (\d+) Endurance Charges? every second if you've been Hit Recently$/i,
+    pattern: /^Gain \d+ Endurance Charges? every second if you've been Hit Recently and (\d+) (Crusader|Hunter|Warlord|Redeemer|Shaper|Elder) Items are Equipped$/i,
+    build: (m, src) => [{
+      ...mkMod('EnduranceChargeOnHit', 'FLAG', true, src),
+      tags: [
+        { type: 'Condition', var: 'BeenHitRecently' },
+        { type: 'Condition', var: `MultiplierThreshold:${capFirst(m[2]!)}Item:${Number(m[1])}` },
+      ],
+    }],
+  },
+  {
+    pattern: /^Gain \d+ Endurance Charges? every second if you've been Hit Recently$/i,
     build: (_, src) => [mkMod('EnduranceChargeOnHit', 'FLAG', true, src)],
   },
   {
-    pattern: /^\+(\d+)% Chance to Block Spell Damage for each 1% Overcapped Chance to Block Attack Damage$/i,
-    build: (_, src) => [mkMod('VersatileCombatant', 'FLAG', true, src)],
+    pattern: /^\+(\d+)% Chance to Block Spell Damage for each (\d+)% Overcapped Chance to Block Attack Damage$/i,
+    build: (m, src) => [
+      mkMod('VersatileCombatant', 'FLAG', true, src),
+      mkMod('VersatileCombatantRatio', 'MAX', Number(m[1]) / Math.max(1, Number(m[2])), src),
+    ],
   },
   {
     pattern: /^(\d+(?:\.\d+)?)% of Damage Dealt by your Minions is Leeched to you as Life$/i,
@@ -4095,7 +4218,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     ],
   },
   {
-    pattern: /^You have Consecrated Ground around you while stationary$/i,
+    pattern: /^(?:You have )?Consecrated Ground around you while stationary$/i,
     build: (_, src) => [mkMod('ConsecratedGroundWhileStationary', 'FLAG', true, src)],
   },
   {
@@ -4191,9 +4314,32 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     pattern: /^Non-Damaging Elemental Ailments you inflict have (\d+(?:\.\d+)?)% more Effect$/i,
     build: (m, src) => [mkMod('NonDamagingAilmentEffect', 'MORE', Number(m[1]), src)],
   },
-  // Shared generic wording rules retained in PoE 1 table for full PoE 1 / PoE 2 parser isolation
   {
-    pattern: /^(?:Acrobatics|You can Evade all Hits)$/i,
+    pattern: /^Acrobatics$/i,
+    build: (_, src) => [
+      mkMod('Acrobatics', 'FLAG', true, src),
+      mkMod('ConvertSpellSuppressionToSpellDodge', 'FLAG', true, src),
+      mkMod('SpellSuppressionChance', 'OVERRIDE', 0, src),
+    ],
+  },
+  {
+    pattern: /^Modifiers to Chance to Suppress Spell Damage instead apply to Chance to Dodge Spell Hits at (\d+)% of their value$/i,
+    build: (m, src) => [
+      mkMod('ConvertSpellSuppressionToSpellDodge', 'FLAG', true, src),
+      mkMod('ConvertSpellSuppressionToSpellDodgePct', 'MAX', Number(m[1]), src),
+      mkMod('SpellSuppressionChance', 'OVERRIDE', 0, src),
+    ],
+  },
+  {
+    pattern: /^Maximum Chance to Dodge Spell Hits is (\d+)%$/i,
+    build: (m, src) => [mkMod('SpellDodgeChanceMax', 'OVERRIDE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^([+-]\d+)% to maximum Chance to Dodge (Attack|Spell) Hits$/i,
+    build: (m, src) => [mkMod(`${capFirst(m[2]!)}DodgeChanceMax`, 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^You can Evade all Hits$/i,
     build: (_, src) => [mkMod('Acrobatics', 'FLAG', true, src)],
   },
   {

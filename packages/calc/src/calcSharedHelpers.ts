@@ -518,8 +518,14 @@ export function weaponTypeToModFlags(weaponType: string | undefined, twoHanded?:
     case 'Mace':
       wf |= ModFlag.Mace | ModFlag.WeaponMelee;
       break;
+    case 'Sceptre':
+      if (game !== 'poe2') wf |= ModFlag.Mace | ModFlag.WeaponMelee;
+      break;
     case 'Staff':
       wf |= ModFlag.Staff | (game === 'poe2' ? ModFlag.Quarterstaff : 0) | ModFlag.WeaponMelee;
+      break;
+    case 'Warstaff':
+      if (game !== 'poe2') wf |= ModFlag.Staff | ModFlag.WeaponMelee;
       break;
     case 'Quarterstaff':
       wf |= ModFlag.Quarterstaff | (game === 'poe2' ? ModFlag.Staff : 0) | ModFlag.WeaponMelee;
@@ -528,6 +534,7 @@ export function weaponTypeToModFlags(weaponType: string | undefined, twoHanded?:
       wf |= ModFlag.Talisman | ModFlag.WeaponMelee;
       break;
     case 'Dagger':
+    case 'Rune Dagger':
       wf |= ModFlag.Dagger | ModFlag.WeaponMelee;
       break;
     case 'Claw':

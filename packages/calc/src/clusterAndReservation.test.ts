@@ -1094,7 +1094,7 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
       baseName: 'Small Cluster Jewel',
       implicits: [
         '{crafted}Adds 3 Passive Skills',
-        '{crafted}Added Small Passive Skills grant: 6% increased Mana Reservation Efficiency of Skills',
+        '{crafted}Added Small Passive Skills grant: 6% increased Reservation Efficiency of Skills',
       ],
       explicits: [
         'Added Small Passive Skills also grant: +3% to Chaos Resistance',
@@ -1113,7 +1113,8 @@ describe('clusterAndReservation — Auras, Generosity, The Hand of Phrecia & Wat
     // floor(6 * 1.25) = 7, floor(3 * 1.25) = 3, floor(5 * 1.25) = 6
     const db = new ModDB();
     db.addMods(res.mods);
-    expect(db.sum('INC', 'ManaReservationEfficiency')).toBe(21);
+    expect(db.sum('INC', 'ReservationEfficiency')).toBe(21);
+    expect(db.sum('INC', 'ManaReservationEfficiency')).toBe(0);
     expect(db.sum('BASE', 'ChaosResist')).toBe(9);
     expect(db.sum('BASE', 'EnergyShield')).toBe(18);
   });

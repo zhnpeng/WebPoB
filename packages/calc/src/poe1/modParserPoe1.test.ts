@@ -6,9 +6,263 @@ import { KeywordFlag, ModFlag } from '@webpob/core';
 import { parseModLine, parseModLines } from '../modParser.js';
 import { POE1_EXTRA_MOD_RULES, parsePoe1ExtraModLine } from './modParserPoe1.js';
 import { ModDB } from '../modDb.js';
+import { weaponTypeToModFlags } from '../calcSharedHelpers.js';
+import { parseModCompositional } from '../compositionalModParser.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../../..');
+
+describe('PoE 1 defensive, reservation, and damage modifier contracts', () => {
+  const source = 'Synthetic';
+  const parse = (line: string) => parseModLine(line, source, { game: 'poe1' });
+
+  it('parses both forms of Acrobatics and separate maximum dodge modifiers', () => {
+    const conversion = { name: 'ConvertSpellSuppressionToSpellDodge', type: 'FLAG', value: true };
+    const suppressionOverride = { name: 'SpellSuppressionChance', type: 'OVERRIDE', value: 0 };
+    expect(parse('Acrobatics')).toMatchObject([
+      { name: 'Acrobatics', type: 'FLAG', value: true }, conversion, suppressionOverride,
+    ]);
+    expect(parseModLines([
+      'Modifiers to Chance to Suppress Spell Damage instead apply to Chance to Dodge Spell Hits at 50% of their value\nMaximum Chance to Dodge Spell Hits is 75%',
+    ], source, { game: 'poe1' })).toMatchObject([
+      conversion, { name: 'ConvertSpellSuppressionToSpellDodgePct', type: 'MAX', value: 50 },
+      suppressionOverride, { name: 'SpellDodgeChanceMax', type: 'OVERRIDE', value: 75 },
+    ]);
+    expect(parse('+3% to maximum Chance to Dodge Attack Hits')).toMatchObject([
+      { name: 'AttackDodgeChanceMax', type: 'BASE', value: 3 },
+    ]);
+    expect(parse('-4% to maximum Chance to Dodge Spell Hits')).toMatchObject([
+      { name: 'SpellDodgeChanceMax', type: 'BASE', value: -4 },
+    ]);
+  });
+
+  it('parses block cap adjustments and actual overcap ratios', () => {
+    for (const attack of ['Attack', 'Attack Damage']) {
+      expect(parse(`-10% to maximum Chance to Block ${attack} and Spell Damage`)).toMatchObject([
+        { name: 'BlockChanceMax', type: 'BASE', value: -10 },
+        { name: 'SpellBlockChanceMax', type: 'BASE', value: -10 },
+      ]);
+    }
+    expect(parse('+3% Chance to Block Spell Damage for each 2% Overcapped Chance to Block Attack Damage')).toMatchObject([
+      { name: 'VersatileCombatant', type: 'FLAG', value: true },
+      { name: 'VersatileCombatantRatio', type: 'MAX', value: 1.5 },
+    ]);
+    expect(parse('+3% Chance to Block Spell Damage for each 0% Overcapped Chance to Block Attack Damage')[1])
+      .toMatchObject({ name: 'VersatileCombatantRatio', value: 3 });
+  });
+
+  it('retains shield and dual-wield block effects on combined and separate lines', () => {
+    expect(parse('Dual Wielding does not inherently grant chance to Block Attack Damage'))
+      .toMatchObject([{ name: 'NoInherentBlock', type: 'FLAG', value: true }]);
+    const doubled = 'Inherent Block bonus from Dual Wielding is Doubled';
+    const shield = "Gain 50% Chance to Block from Equipped Shield instead of the Shield's value";
+    expect(parse(`${doubled}, and ${shield}`)).toMatchObject([
+      { name: 'DoubledInherentDualWieldingBlock', type: 'FLAG', value: true },
+      { name: 'ShieldBlockOverride', type: 'OVERRIDE', value: 50 },
+    ]);
+    expect(parseModLines([`${doubled}\n${shield}`], source, { game: 'poe1' })).toEqual(parse(`${doubled}, and ${shield}`));
+    expect(parse('+4% Chance to Block Attack Damage while holding a Shield or Dual Wielding'))
+      .toEqual(parse('+4% Chance to Block Attack Damage while Dual Wielding or holding a Shield'));
+    expect(parse('+4% Chance to Block Attack Damage while holding a Shield or Dual Wielding')).toMatchObject([
+      { name: 'BlockChance', tags: [{ type: 'Condition', var: 'DualWielding|UsingShield' }] },
+    ]);
+  });
+
+  it('applies block luck to attacks, spells, and their projectile forms', () => {
+    expect(parse('Chance to Block Attack or Spell Damage is Lucky'))
+      .toEqual(parse('Chance to Block is Lucky'));
+    expect(parse('Chance to Block Attack Damage is Unlucky')).toMatchObject([
+      { name: 'BlockChanceIsUnlucky', type: 'FLAG', value: true },
+      { name: 'ProjectileBlockChanceIsUnlucky', type: 'FLAG', value: true },
+    ]);
+  });
+
+  it.each([
+    ['8% increased Reservation Efficiency', 'ReservationEfficiency', 8],
+    ['8% reduced Reservation Efficiency of Skills', 'ReservationEfficiency', -8],
+    ['8% increased Mana Reservation Efficiency of Skills', 'ManaReservationEfficiency', 8],
+    ['8% reduced Life Reservation Efficiency', 'LifeReservationEfficiency', -8],
+    ['8% increased Spirit Reservation Efficiency', 'SpiritReservationEfficiency', 8],
+  ])('parses signed reservation efficiency for %s', (line, name, value) => {
+    const expected = [{ name, type: 'INC', value, flags: 0, keywordFlags: 0 }];
+    expect(parse(line)).toMatchObject(expected);
+    expect(parseModCompositional(line, source)).toMatchObject(expected);
+  });
+
+  it('scopes reservation efficiency to the specified skill categories', () => {
+    for (const [category, skillTypes] of [
+      ['Aura Skills', ['Aura']],
+      ['Herald Skills', ['Herald']],
+      ['Curse Aura Skills', ['Aura', 'Hex']],
+    ] as const) {
+      expect(parse(`8% increased Reservation Efficiency of ${category}`)).toMatchObject([{
+        name: 'ReservationEfficiency', type: 'INC', value: 8,
+        tags: skillTypes.map(skillType => ({ type: 'SkillType', skillType })),
+      }]);
+    }
+    for (const category of ['Skills that throw Mines', 'Mine Skills']) {
+      const mods = parse(`8% increased Mana Reservation Efficiency of ${category}`);
+      expect(mods).toMatchObject([{
+        name: 'ManaReservationEfficiency', type: 'INC', value: 8, keywordFlags: KeywordFlag.Mine,
+      }]);
+      const db = new ModDB();
+      db.addMods(mods);
+      expect(db.sum('INC', 'ManaReservationEfficiency', 0, KeywordFlag.Mine)).toBe(8);
+      expect(db.sum('INC', 'ManaReservationEfficiency')).toBe(0);
+    }
+  });
+
+  it.each([
+    ['8% increased Cost Efficiency of Skills', 'CostEfficiency', 8, 0, 0],
+    ['8% increased Cost Efficiency of Attacks', 'CostEfficiency', 8, ModFlag.Attack, 0],
+    ['8% reduced Mana Cost Efficiency of Spells', 'ManaCostEfficiency', -8, ModFlag.Spell, 0],
+    ['8% increased Life Cost Efficiency of Curse Skills', 'LifeCostEfficiency', 8, 0, KeywordFlag.Curse],
+  ])('parses scoped cost efficiency for %s', (line, name, value, flags, keywordFlags) => {
+    expect(parse(line)).toMatchObject([{ name, type: 'INC', value, flags, keywordFlags }]);
+  });
+
+  it('uses the Link skill type for link cost efficiency', () => {
+    expect(parse('8% increased Cost Efficiency of Link Skills')).toMatchObject([{
+      name: 'CostEfficiency', type: 'INC', value: 8, tags: [{ type: 'SkillType', skillType: 'Link' }],
+    }]);
+  });
+
+  it.each([
+    ['Axe Attacks deal 12% increased Damage with Ailments', ModFlag.Axe | ModFlag.Ailment, 0],
+    ['Attacks with Two Handed Melee Weapons deal 12% increased Damage with Ailments',
+      ModFlag.Weapon2H | ModFlag.WeaponMelee | ModFlag.Ailment, 0],
+    ['Bow Attacks deal 12% increased Damage with Hits and Ailments', ModFlag.Bow, KeywordFlag.Hit | KeywordFlag.Ailment],
+    ['Attacks with Swords deal 12% increased Damage with Hits and Ailments', ModFlag.Sword, KeywordFlag.Hit | KeywordFlag.Ailment],
+    ['Attack Skills deal 12% increased Damage with Ailments', ModFlag.Ailment, KeywordFlag.Attack],
+    ['Attack Skills deal 12% increased Damage with Hits and Ailments', 0, KeywordFlag.Attack | KeywordFlag.Hit | KeywordFlag.Ailment],
+  ])('parses ailment applicability for %s', (line, flags, keywordFlags) => {
+    expect(parse(line)).toMatchObject([{ name: 'Damage', type: 'INC', value: 12, flags, keywordFlags }]);
+  });
+
+  it('applies attack ailment damage while a shield is equipped', () => {
+    expect(parse('Attack Skills deal 12% increased Damage with Ailments while holding a Shield')).toMatchObject([{
+      name: 'Damage', type: 'INC', value: 12, flags: ModFlag.Ailment, keywordFlags: KeywordFlag.Attack,
+      tags: [{ type: 'Condition', var: 'UsingShield' }],
+    }]);
+  });
+
+  it.each([
+    ['Sceptre', 'Maces or Sceptres', ModFlag.Mace, false],
+    ['Rune Dagger', 'Daggers', ModFlag.Dagger, false],
+    ['Warstaff', 'Staves', ModFlag.Staff, true],
+  ])('matches PoE 1 %s against the respective weapon hit modifiers', (baseType, weapons, mask, twoHanded) => {
+    const weaponMask = weaponTypeToModFlags(baseType, twoHanded, 'poe1');
+    expect(weaponMask & (mask | ModFlag.WeaponMelee)).toBe(mask | ModFlag.WeaponMelee);
+    const mods = parse(`12% increased Physical Damage with ${weapons}`);
+    expect(mods).toMatchObject([{ name: 'PhysicalDamage', flags: mask | ModFlag.Hit }]);
+    const db = new ModDB();
+    db.addMods(mods);
+    expect(db.sum('INC', 'PhysicalDamage', weaponMask | ModFlag.Hit)).toBe(12);
+    expect(db.sum('INC', 'PhysicalDamage', weaponMask | ModFlag.Dot)).toBe(0);
+  });
+
+  it.each([
+    ['Chaos Damage is taken from Mana before Life', 'ChaosDamageTakenFromManaBeforeLife', 100],
+    ['Gain 12.5% of Missing Unreserved Life before being Hit by an Enemy', 'MissingLifeBeforeEnemyHit', 12.5],
+    ['Gain 20% of Missing Unreserved Mana before being Hit by an Enemy', 'MissingManaBeforeEnemyHit', 20],
+    ['Replenishes Energy Shield by 4% of Armour when you Block', 'EsRecoverOnBlockPctArmour', 4],
+    ['60% of Damage taken from Stunning Hits is Recovered as Life', 'StunningHitDamageRecoveredAsLifePct', 60],
+    ['40% of Damage taken from Stunning Hits is Recovered as Energy Shield', 'StunningHitDamageRecoveredAsEsPct', 40],
+  ])('parses special recovery for %s', (line, name, value) => {
+    expect(parse(line)).toMatchObject([{ name, type: 'BASE', value }]);
+  });
+
+  it('scopes Viridi’s Veil effects to the respective ring slots', () => {
+    const tags = [{ type: 'Condition', var: 'MagicItemInRing 2' }];
+    expect(parse('You are Hexproof if you have a Magic Ring in right slot')).toMatchObject([
+      { name: 'CurseEffectOnSelf', type: 'MORE', value: -100, tags },
+      { name: 'Hexproof', type: 'FLAG', value: true, tags },
+    ]);
+    expect(parse('Take no Extra Damage from Critical Strikes if you have a Magic Ring in left slot')).toMatchObject([
+      { name: 'ReduceCritExtraDamage', type: 'BASE', value: 100, tags: [{ type: 'Condition', var: 'MagicItemInRing 1' }] },
+    ]);
+  });
+
+  it('parses Coiling Whisper and blind- or proximity-based Malediction', () => {
+    expect(parse('Targets are Unaffected by your Hexes')).toMatchObject([
+      { name: 'HexCurseEffect', type: 'MORE', value: -100 },
+    ]);
+    expect(parse('Enemies Blinded by you have Malediction')).toMatchObject([
+      { name: 'MaledictionOnBlind', type: 'FLAG', value: true },
+    ]);
+    expect(parse('Enemies Blinded by you while you are Blinded have Malediction')).toMatchObject([{
+      name: 'MaledictionOnBlind', type: 'FLAG', value: true,
+      tags: [{ type: 'Condition', var: 'Blinded' }, { type: 'Condition', var: 'CannotBeBlinded', neg: true }],
+    }]);
+    for (const target of ['Nearby Enemies', 'Enemies within 2.5 metres']) {
+      expect(parse(`${target} have Malediction`)).toMatchObject([
+        { name: 'NearbyEnemiesHaveMalediction', type: 'FLAG', value: true },
+      ]);
+    }
+  });
+
+  it.each([
+    ['Weapon Physical Damage as Extra Damage of each Element', 90, ModFlag.Attack],
+    ['Bow Physical Damage as Extra Damage of each Element', 90, ModFlag.Bow],
+    ['Weapon Physical Damage as Extra Damage of a random Element', 30, ModFlag.Attack],
+    ['Bow Physical Damage as Extra Damage of an Element', 30, ModFlag.Bow],
+    ['Physical Damage as Extra Damage of a random Element', 30, 0],
+  ])('parses physical damage gained as extra elemental damage for %s', (line, value, flags) => {
+    const mods = parse(`Gain 90% of ${line}`);
+    expect(mods).toMatchObject(['Fire', 'Cold', 'Lightning'].map(element => ({
+      name: `PhysicalDamageGainAs${element}`, type: 'BASE', value, flags,
+    })));
+    for (const mod of mods) {
+      expect(mod.tags).toEqual(flags === ModFlag.Attack ? [{ type: 'Condition', var: 'Unarmed', neg: true }] : undefined);
+    }
+  });
+
+  it.each([
+    ['Consecrated Ground around you while stationary', 'if 2 Crusader Items are Equipped',
+      ['ConsecratedGroundWhileStationary'], 'FLAG', true, 'CrusaderItem:2'],
+    ["Gain 1 Endurance Charge every second if you've been Hit Recently", 'and 3 Hunter Items are Equipped',
+      ['EnduranceChargeOnHit'], 'FLAG', true, 'HunterItem:3'],
+    ['Gain 20% of Physical Damage as Extra Damage of each Element', 'if 4 Warlord Items are Equipped',
+      ['PhysicalDamageGainAsFire', 'PhysicalDamageGainAsCold', 'PhysicalDamageGainAsLightning'], 'BASE', 20, 'WarlordItem:4'],
+    ['+2 to Level of all non-Exceptional Support Gems', 'if 3 Redeemer Items are Equipped',
+      ['GemLevelSup:non-exceptional'], 'BASE', 2, 'RedeemerItem:3'],
+    ['3.5% of Physical Damage Prevented Recently is Regenerated as Energy Shield Per Second', 'if 5 Elder Items are Equipped',
+      ['DivineShieldRegenPct'], 'BASE', 3.5, 'ElderItem:5'],
+  ])('applies the influence threshold to %s', (effect, condition, names, type, value, threshold) => {
+    const mods = parse(`${effect} ${condition}`);
+    expect(mods).toMatchObject(names.map(name => ({ name, type, value })));
+    for (const mod of mods) {
+      expect(mod.tags).toContainEqual({ type: 'Condition', var: `MultiplierThreshold:${threshold}` });
+      if (mod.name === 'EnduranceChargeOnHit') {
+        expect(mod.tags).toContainEqual({ type: 'Condition', var: 'BeenHitRecently' });
+      }
+    }
+  });
+
+  it.each(['poe1', 'poe2'] as const)('maps hit damage taken in %s', game => {
+    for (const [word, suffix, stat] of [
+      ['', 'from hits', 'DamageTakenWhenHit'],
+      ['', 'when hit', 'DamageTakenWhenHit'],
+      ...['Fire', 'Cold', 'Lightning', 'Chaos', 'Physical', 'Elemental'].flatMap(type => [
+        [type, 'from hits', `${type}DamageTakenWhenHit`],
+        [type, 'from attack hits', `${type}DamageTakenFromAttacks`],
+        [type, 'from attacks', `${type}DamageTakenFromAttacks`],
+        [type, 'from spell hits', `${type}DamageTakenFromSpells`],
+        [type, 'from spells', `${type}DamageTakenFromSpells`],
+      ]),
+    ]) {
+      const phrase = [word, 'Damage taken', suffix].filter(Boolean).join(' ');
+      expect(parseModLine(`12% reduced ${phrase}`, source, { game }), phrase).toMatchObject([
+        { name: stat, type: 'INC', value: -12 },
+      ]);
+      if (game === 'poe1') {
+        expect(parseModLine(`-12 ${phrase}`, source, { game }), phrase).toMatchObject([
+          { name: stat, type: 'BASE', value: -12 },
+        ]);
+      }
+    }
+  });
+});
 
 describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
   it('preserves signed PerStat scaling and zero charge overrides on Eternal Damnation', () => {
@@ -138,7 +392,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         name: 'PhysicalDamage',
         type: 'INC',
         value: 12,
-        flags: ModFlag.Attack | ModFlag.Weapon2H | ModFlag.WeaponMelee,
+        flags: ModFlag.Hit | ModFlag.Weapon2H | ModFlag.WeaponMelee,
       }),
     ]);
     expect(parseModLine('Axe Attacks deal 30% increased Damage with Ailments', 'tree')).toEqual([
@@ -146,7 +400,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
         name: 'Damage',
         type: 'INC',
         value: 30,
-        flags: ModFlag.Attack | ModFlag.Axe | ModFlag.Ailment,
+        flags: ModFlag.Axe | ModFlag.Ailment,
       }),
     ]);
     expect(parseModLine('Attack Skills deal 10% increased Damage while Dual Wielding', 'tree')).toEqual([
@@ -189,7 +443,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
       expect.objectContaining({ name: 'ShieldEnergyShieldInc', type: 'INC', value: 60 }),
     ]);
     expect(parseModLine('8% increased Reservation Efficiency of Skills', 'tree')).toEqual([
-      expect.objectContaining({ name: 'ManaReservationEfficiency', type: 'INC', value: 8 }),
+      expect.objectContaining({ name: 'ReservationEfficiency', type: 'INC', value: 8 }),
     ]);
     expect(parseModLine('10% of Physical Damage from Hits taken as Fire Damage', 'item')).toEqual([
       expect.objectContaining({ name: 'PhysicalDamageTakenAsFire', type: 'BASE', value: 10 }),
@@ -1401,9 +1655,14 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
     ]);
     expect(
       parseModLine('40% less Physical and Chaos Damage taken while Sane', 'Item: Doppelganger Guise'),
-    ).toEqual([
-      expect.objectContaining({ name: 'PhysicalDamageTaken', type: 'MORE', value: -40 }),
-      expect.objectContaining({ name: 'ChaosDamageTaken', type: 'MORE', value: -40 }),
+    ).toMatchObject(['PhysicalDamageTaken', 'ChaosDamageTaken'].map(name => ({
+      name, type: 'MORE', value: -40, tags: [{ type: 'Condition', var: 'Insane', neg: true }],
+    })));
+    expect(parseModLine('Regenerate 2.5% of Life over one second when Hit while Sane', 'item')).toMatchObject([
+      {
+        name: 'LifeRegenPercent', type: 'BASE', value: 2.5,
+        tags: [{ type: 'Condition', var: 'Insane', neg: true }, { type: 'Condition', var: 'BeenHitRecently' }],
+      },
     ]);
     expect(parseModLine('40% more Damage while Insane', 'Item: Doppelganger Guise')).toEqual([
       expect.objectContaining({
@@ -1596,6 +1855,8 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
     expect(parseModLine('Chance to Block is Lucky', 'Item: Svalinn')).toEqual([
       expect.objectContaining({ name: 'BlockChanceIsLucky', type: 'FLAG', value: true }),
       expect.objectContaining({ name: 'SpellBlockChanceIsLucky', type: 'FLAG', value: true }),
+      expect.objectContaining({ name: 'ProjectileBlockChanceIsLucky', type: 'FLAG', value: true }),
+      expect.objectContaining({ name: 'SpellProjectileBlockChanceIsLucky', type: 'FLAG', value: true }),
     ]);
     expect(parseModLine('Tempest Shield has 20% increased Buff Effect', 'Item: Body Armour')).toEqual([
       expect.objectContaining({ name: 'BuffEffect:Tempest Shield', type: 'INC', value: 20 }),
@@ -1608,6 +1869,7 @@ describe('modParserPoe1 — PoE 1 High-Coverage ModParser Expansion', () => {
   it('Wave 6C: Block Unlucky, DoT Taken, Whispers of Infinity, Warcry/Echoes, Alchemist Mark & Luminary', () => {
     expect(parseModLine('Chance to Block Spell Damage is Unlucky', 'Item: The Iron Fortress')).toEqual([
       expect.objectContaining({ name: 'SpellBlockChanceIsUnlucky', type: 'FLAG', value: true }),
+      expect.objectContaining({ name: 'SpellProjectileBlockChanceIsUnlucky', type: 'FLAG', value: true }),
     ]);
     expect(parseModLine('7% reduced Chaos Damage taken over time', 'Tree')).toEqual([
       expect.objectContaining({ name: 'ChaosDamageTakenOverTime', type: 'INC', value: -7 }),
