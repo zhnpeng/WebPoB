@@ -28,7 +28,7 @@ import { isPoe2SpectreOrCompanionGemId, resolveBoundPoe2SummonGemId } from './po
 import { ModDB } from './modDb.js';
 import { isMinionSupportCombatStat } from './actorBusRuntime.js';
 import { parseModLines } from './modParser.js';
-import { primePoe2ArmourBreakConditions } from './setupConfigAndCharges.js';
+import { primePoe1GolemCounts, primePoe2ArmourBreakConditions } from './setupConfigAndCharges.js';
 import {
   computeSkillInstanceCountMultiplier,
   evaluatePoe2AlternateQualityBuffs,
@@ -433,15 +433,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     const enabledDefinitions = build.skills.filter(group => group.enabled).flatMap(group =>
       group.gems.filter(gem => gem.enabled).map(gem => getGemById('poe1', gem.gemId)));
     if (enabledDefinitions.some(def => def?.name.en === 'Pride')) skillDb.setCondition('AffectedByPride', true);
-    const golems = enabledDefinitions.filter((def): def is GemDefinition =>
-      Boolean(def && def.category === 'active' && def.tags.some(tag => /^golem$/i.test(tag))));
-    const golemBase = Math.max(1, ...golems.map(def => Math.max(0,
-      ...(def.compiledMods ?? []).filter(mod => mod.name === 'ActiveGolemLimit' &&
-        mod.type === 'BASE' && typeof mod.value === 'number').map(mod => Number(mod.value)))));
-    const golemLimit = golems.length ? Math.max(0, Math.floor((golemBase + skillDb.sum('BASE', 'ActiveGolemLimit')) *
-      skillDb.more('ActiveGolemLimit'))) : 0;
-    skillDb.setStat('ActiveGolemLimit', golemLimit);
-    skillDb.setMultiplier('ActiveGolem', golemLimit);
+    primePoe1GolemCounts(build, skillDb);
     const haveMinionSkill = enabledDefinitions.some(def => def &&
       (def.minionBase || def.skillTypes?.some(type => /^(CreatesMinion|Minion)$/i.test(type))));
     if (haveMinionSkill && build.config.rawInputs?.conditionUsedMinionSkillRecently !== false) {

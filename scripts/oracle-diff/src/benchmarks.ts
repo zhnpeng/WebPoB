@@ -11892,6 +11892,253 @@ Nearby Enemies have Malediction
   <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
 </PathOfBuilding>`,
   },
+  // ─── PoE 1 Parity Campaign Round 3 Golden Benchmarks (Golems, Viscera/Phrecia Auras, SRS, HoT Frequency & % Block/Molten Shell EHP) ───
+  {
+    id: 'poe1_r3_elementalist_326_golem_buff_scaling',
+    title: 'PoE 1 (R3) — 3.26+ Chaos/Stone Golem BuffEffect quality + Dialla Green Socket +30% Quality + LightningGolemWrath default-off',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Helmet" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Golems">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonChaosGolem" skillId="SummonChaosGolem" nameSpec="Summon Chaos Golem" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonRockGolem" skillId="SummonRockGolem" nameSpec="Summon Stone Golem" level="20" quality="20" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonLightningGolem" skillId="SummonLightningGolem" nameSpec="Summon Lightning Golem" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Dialla's Malefaction
+Simple Robe
+Sockets: G-G-B
+Implicits: 0
+Gems can be Socketed in this Item ignoring Socket Colour
+Gems Socketed in Red Sockets have +2 to Level
+Gems Socketed in Green Sockets have +20% to Quality
+Gems Socketed in Blue Sockets gain 100% increased Experience
+Gems Socketed always have the Quality bonus from Socket Colour
+Has no Attribute Requirements
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Primordial Band
+Coral Ring
+Implicits: 1
++25 to maximum Life
++2 to maximum number of Summoned Golems
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Ring 1" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r3_viscera_item_aura_hand_of_phrecia_linked',
+    title: 'PoE 1 (R3) — 3_30 Arm Viscera unmounted Purity of Ice + The Hand of Phrecia linked-target +40% Aura Effect on Spell build',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="Spark" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Solar Shield
+Solar Shield
+Implicits: 0
+Grants Level 20 Purity of Ice
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+The Hand of Phrecia
+Mesh Gloves
+Quality: 20
+Implicits: 0
+60% increased Armour and Energy Shield
++20% to Fire and Cold Resistances
+40% increased Effect of Non-Curse Auras from your Skills while you have a Linked Target
+Linked Targets always Count as in Range of Non-Curse Auras from your Skills
+Non-Curse Auras from your Skills only apply to you and Linked Targets
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Aura Amulet
+Onyx Amulet
+Implicits: 1
++16 to all Attributes
+60% increased effect of Non-Curse Auras from your Skills
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Arm" itemId="1"/>
+      <Slot name="Gloves" itemId="2"/>
+      <Slot name="Amulet" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyIsBoss" string="Pinnacle"/>
+      <Input name="multiplierLinkedTargets" number="1"/>
+    </ConfigSet>
+  </Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r3_summon_raging_spirit_melee_phys_hatred',
+    title: 'PoE 1 (R3) — Summon Raging Spirit physical base damage before 100% Fire conversion + Melee Physical Damage + Hatred',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="SRS">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonRagingSpirit" skillId="SummonRagingSpirit" nameSpec="Summon Raging Spirit" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemMeleePhysicalDamage" skillId="SupportMeleePhysicalDamage" nameSpec="Melee Physical Damage" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemMinionDamage" skillId="SupportMinionDamage" nameSpec="Minion Damage" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Helmet" label="Hatred">
+        <Gem gemId="Metadata/Items/Gems/SkillGemHatred" skillId="Hatred" nameSpec="Hatred" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r3_herald_of_thunder_storm_secret_frequency',
+    title: 'PoE 1 (R3) — Herald of Thunder base 4.0/s storm bolt frequency scaled by dual 50% Storm Secret rings to 8.0/s',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Herald of Thunder">
+        <Gem gemId="Metadata/Items/Gems/SkillGemHeraldOfThunder" skillId="HeraldOfThunder" nameSpec="Herald of Thunder" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SupportGemElementalFocus" skillId="SupportElementalFocus" nameSpec="Elemental Focus" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Storm Secret
+Topaz Ring
+Implicits: 1
++30% to Lightning Resistance
++20 to Intelligence
+30% increased Lightning Damage
+15% chance to Shock
+Herald of Thunder also creates a Storm when you Shock an Enemy
+Herald of Thunder's Storms hit Enemies with 50% increased Frequency
+Take 250 Lightning Damage when Herald of Thunder hits an Enemy
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Storm Secret
+Topaz Ring
+Implicits: 1
++30% to Lightning Resistance
++20 to Intelligence
+30% increased Lightning Damage
+15% chance to Shock
+Herald of Thunder also creates a Storm when you Shock an Enemy
+Herald of Thunder's Storms hit Enemies with 50% increased Frequency
+Take 250 Lightning Damage when Herald of Thunder hits an Enemy
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Ring 1" itemId="1"/>
+      <Slot name="Ring 2" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r3_percent_life_es_on_block_molten_shell_ehp',
+    title: 'PoE 1 (R3) — 5% Life & 5% ES on Block per-modifier ceiling rounding + socketed Molten Shell default Guard TotalEHP',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Templar" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="5" ascendClassId="0" nodes="61834"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Helmet" label="Guard">
+        <Gem gemId="Metadata/Items/Gems/SkillGemMoltenShell" skillId="MoltenShell" nameSpec="Molten Shell" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemDetermination" skillId="Determination" nameSpec="Determination" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Aegis Bulwark
+Titanium Spirit Shield
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 0
++25% Chance to Block
++30% Chance to Block Spell Damage
++120 to maximum Energy Shield
+Recover 5% of Life when you Block
+Recover 5% of Energy Shield when you Block
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Sanctum Plate
+Saintly Chainmail
+ArmourBasePercentile: 1
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 0
+120% increased Armour and Energy Shield
++120 to maximum Life
++150% to all Elemental Resistances
++75% to Chaos Resistance
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 2" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
 );
 
 function eternalDamnationXml(bossSkill?: string, extraConfigXml = '', enemyIsBoss = 'Uber'): string {

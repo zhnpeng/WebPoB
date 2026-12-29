@@ -40,8 +40,16 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
   const ring3Enabled = build.game === 'poe2' ? hasPoe2ExtraRingSlotUnlock(build) : true;
   const slots = [...ruleset.equipmentSlots];
   if (build.game === 'poe1') {
-    for (const slot of ['Graft 1', 'Graft 2', 'Head', 'Body', 'Arm', 'Leg'] as const) {
-      if (!slots.includes(slot)) slots.push(slot);
+    const treeVer = build.tree.treeVersion || '';
+    if (/3_27/.test(treeVer)) {
+      for (const slot of ['Graft 1', 'Graft 2'] as const) {
+        if (!slots.includes(slot)) slots.push(slot);
+      }
+    }
+    if (/3_30/.test(treeVer)) {
+      for (const slot of ['Head', 'Body', 'Arm', 'Leg'] as const) {
+        if (!slots.includes(slot)) slots.push(slot);
+      }
     }
   }
   if (coinsEnabled) {

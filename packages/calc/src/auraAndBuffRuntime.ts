@@ -281,6 +281,11 @@ export function getActiveEquippedItemsSimple(build: Build): Array<{ slot: Equipm
     if (!itemId) continue;
     const slot = slotKey as EquipmentSlotId;
     if (isPoe2SquireSlot(slot)) continue;
+    if (build.game === 'poe1') {
+      const treeVer = build.tree.treeVersion || '';
+      if ((slot === 'Graft 1' || slot === 'Graft 2') && !/3_27/.test(treeVer)) continue;
+      if ((slot === 'Head' || slot === 'Body' || slot === 'Arm' || slot === 'Leg') && !/3_30/.test(treeVer)) continue;
+    }
     if (build.game === 'poe2' && isProsperoCoinSlot(slot) && !hasPoe2ProsperosCoins(build)) continue;
     if (build.game === 'poe2' && slot === POE2_EXTRA_RING_SLOT && !hasPoe2ExtraRingSlotUnlock(build)) continue;
     if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, build.game)) continue;
@@ -1429,13 +1434,15 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     const socketColorByGem = group.slot ? poe1SocketColors.get(group.slot) : undefined;
     let diallaRedLevels = 0;
     let diallaGreenQuality = 0;
+    let alwaysSocketColorQuality = false;
     if (build.game === 'poe1' && group.slot === 'Body Armour' && slotItem) {
       const lines = collectCleanItemLines(slotItem);
       const red = lines.find(line => /^Gems Socketed in Red Sockets have \+\d+ to Level$/i.test(line));
-      const green = lines.find(line => /^Gems Socketed in Green Sockets have \+\d+% Quality$/i.test(line));
+      const green = lines.find(line => /^Gems Socketed in Green Sockets have \+\d+% (?:to )?Quality$/i.test(line));
+      alwaysSocketColorQuality = lines.some(line => /^Gems Socketed always have the Quality bonus from Socket Colour$/i.test(line));
       const isDiallas = normalizeName(normalizeApostrophes(slotItem.name)) === "dialla's malefaction";
       diallaRedLevels = Number(red?.match(/\d+/)?.[0] ?? (isDiallas ? 2 : 0));
-      diallaGreenQuality = Number(green?.match(/\d+/)?.[0] ?? (isDiallas ? 30 : 0));
+      diallaGreenQuality = Number(green?.match(/\d+/)?.[0] ?? (isDiallas ? (alwaysSocketColorQuality ? 20 : 30) : 0));
     }
     const slotAuraInfo = inspectSlotItemAuraModifiers(slotItem);
     const zeroSocketedReservation = build.game === 'poe1' &&
@@ -1604,8 +1611,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     if (itemAuraDef && group.slot) {
       for (const entry of poe1SlotSupports.get(group.slot) ?? []) {
         const { familyKey, isAwakened } = parseSupportFamily(entry.def);
-        if (familyKey === 'empower' || familyKey === 'enhance') continue;
-        if (!canSupportActiveSkill(entry.def, itemAuraDef, { activeIsFromItem: familyKey !== 'enlighten' })) continue;
+        if (!canSupportActiveSkill(entry.def, itemAuraDef, { activeIsFromItem: true })) continue;
         const bonus = resolveGemBonuses(entry.def, groupGemBonusDb, groupSocketedRules);
         const level = entry.instance.level + bonus.levelBonus + (entry.color === 'R' ? diallaRedLevels : 0);
         const quality = entry.instance.quality + bonus.qualityBonus + (entry.color === 'G' ? diallaGreenQuality : 0);
@@ -2191,7 +2197,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           build.game === 'poe1' &&
           (isBloodRageBuff || isOfferingBuff || isArcaneCloakBuff || isGolemBuff || isAura) &&
           buffColor &&
-          socketColor === buffColor
+          ((Boolean(socketColor) && alwaysSocketColorQuality) || socketColor === buffColor)
             ? 10
             : 0;
         const effQuality = gemInst.fromItem

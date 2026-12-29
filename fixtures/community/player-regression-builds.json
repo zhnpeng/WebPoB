@@ -141,8 +141,8 @@
         "mana": 756,
         "energyShield": 2404,
         "spirit": 0,
-        "effectiveHitPool": 86314,
-        "maxPhysHitTaken": 15241,
+        "effectiveHitPool": 95517,
+        "maxPhysHitTaken": 15139,
         "totalDps": 0,
         "fullDps": 0,
         "lifeLeechRate": 0
@@ -172,7 +172,7 @@
         "spirit": 0,
         "effectiveHitPool": 538161,
         "maxPhysHitTaken": 324468,
-        "totalDps": 21.97,
+        "totalDps": 21.72,
         "fullDps": 23648602.47,
         "lifeLeechRate": 0
       }

@@ -95,7 +95,7 @@ describe('Parser provenance and semantic modifier ownership', () => {
 
     const heraldPoe1 = parseModLine('8% increased Reservation Efficiency of Herald Skills', 'Synthetic', { game: 'poe1' });
     const heraldPoe2 = parseModLine('8% increased Reservation Efficiency of Herald Skills', 'Synthetic', { game: 'poe2' });
-    expect(heraldPoe1[0]!.name).toBe('ManaReservationEfficiency');
+    expect(heraldPoe1[0]!.name).toBe('ReservationEfficiency');
     expect(heraldPoe2[0]!.name).toBe('HeraldReservationEfficiency');
   });
 

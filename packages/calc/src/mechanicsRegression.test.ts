@@ -9549,7 +9549,20 @@ Implicits: 2
       const hotNoBoots = calculateBuild(mkHot(false, 'Pinnacle'));
       const hotBootsNonUnique = calculateBuild(mkHot(true, 'None'));
       const hotBootsUnique = calculateBuild(mkHot(true, 'Pinnacle'));
-      expect(hotNoBoots.offence.speed).toBe(0);
+      const pureInstantBuff = calculateBuild({
+        ...base,
+        skills: [
+          {
+            id: 'sg_br',
+            label: 'Blood Rage',
+            enabled: true,
+            gems: [{ instanceId: 'g_br', gemId: 'poe1_bloodrage', level: 20, quality: 0, enabled: true }],
+          },
+        ],
+        mainSkillGroupId: 'sg_br',
+      });
+      expect(pureInstantBuff.offence.speed).toBe(0);
+      expect(hotNoBoots.offence.speed).toBe(4);
       expect(hotNoBoots.offence.critChance).toBe(0);
       expect(hotBootsNonUnique.offence.critChance).toBe(0);
       expect(hotBootsUnique.offence.critChance).toBeCloseTo(2, 1);

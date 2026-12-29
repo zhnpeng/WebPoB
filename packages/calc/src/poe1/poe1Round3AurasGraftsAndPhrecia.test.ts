@@ -36,6 +36,7 @@ const support = (id: string, name: string, overrides: Partial<GemDefinition> = {
   gemDef(id, name, { category: 'support', tags: ['support'], ...overrides });
 const enlighten = support('poe1_supportenlighten', 'Enlighten', { supportGemsOnly: true });
 const enhance = support('poe1_supportenhance', 'Enhance', { supportGemsOnly: true });
+const arrogance = support('poe1_supportarrogance', 'Arrogance', { requireSkillTypes: ['HasReservation'] });
 const awakenedGenerosity = support('poe1_supportgenerosityplus', 'Awakened Generosity', { requireSkillTypes: ['Aura'] });
 const gem = (def: GemDefinition, level = 20) => ({
   gemId: def.id, instanceId: def.id, level, quality: 0, enabled: true,
@@ -48,9 +49,9 @@ function equip(build: Build, slot: NonNullable<SkillGroup['slot']>, name: string
   return item;
 }
 
-function emptyBuild(): Build {
+function emptyBuild(treeVersion = '3_30'): Build {
   const build = createEmptyBuild('poe1');
-  build.tree.treeVersion = '3_28';
+  build.tree.treeVersion = treeVersion;
   build.tree.allocatedNodeIds = [];
   build.skills = [{ id: 'main', label: 'Spark', enabled: true, gems: [gem(spark)] }];
   build.mainSkillGroupId = 'main';
@@ -61,28 +62,36 @@ describe('PoE 1 equipped grants and socketed aura supports', () => {
   let previous: GemDefinition[];
   beforeEach(() => {
     previous = getGemsForGame('poe1');
-    setRegisteredGems('poe1', [purity, golem, spark, moltenShell, enlighten, enhance, awakenedGenerosity]);
+    setRegisteredGems('poe1', [purity, golem, spark, moltenShell, enlighten, enhance, arrogance, awakenedGenerosity]);
   });
   afterEach(() => setRegisteredGems('poe1', previous));
 
-  it('includes both grafts and older-tree viscera and scales an unmounted aura on a spell build', () => {
-    const build = emptyBuild();
-    const graft = equip(build, 'Graft 1', 'Synthetic Graft 1', ['+21% to Fire Resistance']);
-    equip(build, 'Graft 2', 'Synthetic Graft 2', ['+27% to Lightning Resistance']);
-    equip(build, 'Arm', 'Solar Shield', ['Grants Level 20 Purity of Ice']);
+  it('gates Graft 1/2 to 3_27 without double-counting, gates Viscera to 3_30, and scales an unmounted aura on a spell build', () => {
+    const graftBuild = emptyBuild('3_27');
+    equip(graftBuild, 'Graft 1', 'Synthetic Graft 1', ['+21% to Fire Resistance']);
+    equip(graftBuild, 'Graft 2', 'Synthetic Graft 2', ['+27% to Lightning Resistance']);
+    equip(graftBuild, 'Arm', 'Solar Shield', ['Grants Level 20 Purity of Ice']);
+    expect(getActiveEquippedItems(graftBuild).map(({ slot }) => slot)).toEqual(['Graft 1', 'Graft 2']);
+    const { db: graftDb, auraEval: graftAuraEval } = runCalcSetup(graftBuild);
+    expect(graftDb.sum('BASE', 'FireResist')).toBe(-39);
+    expect(graftDb.sum('BASE', 'LightningResist')).toBe(-33);
+    expect(graftAuraEval.auras.find(aura => aura.gemId === purity.id)).toBeUndefined();
+
+    const build = emptyBuild('3_30');
+    equip(build, 'Graft 1', 'Stale Graft 1', ['+21% to Fire Resistance']);
+    const viscera = equip(build, 'Arm', 'Solar Shield', ['Grants Level 20 Purity of Ice']);
     equip(build, 'Gloves', 'The Hand of Phrecia', [
       '40% increased Effect of Non-Curse Auras from your Skills while you have a Linked Target',
       'Non-Curse Auras from your Skills only apply to you and Linked Targets',
     ]);
     const { db: unlinked, auraEval } = runCalcSetup(build);
-    expect(getActiveEquippedItems(build).filter(({ slot }) => slot.startsWith('Graft'))).toHaveLength(2);
+    expect(getActiveEquippedItems(build).filter(({ slot }) => slot.startsWith('Graft'))).toHaveLength(0);
+    expect(unlinked.sum('BASE', 'FireResist')).toBe(-60);
     expect(auraEval.auras.find(aura => aura.gemId === purity.id)).toMatchObject({
       level: 20, auraEffectPctForPlayer: 0,
       playerMods: expect.arrayContaining([expect.objectContaining({ name: 'ColdResistMax', value: 4 })]),
     });
-    expect(unlinked.calcStat('FireResist').sources.filter(mod => mod.source.includes('Graft'))).toMatchObject([{ value: 21 }]);
-    expect(unlinked.calcStat('LightningResist').sources.filter(mod => mod.source.includes('Graft'))).toMatchObject([{ value: 27 }]);
-    graft.explicits.push('60% increased effect of Non-Curse Auras from your Skills');
+    viscera.explicits.push('60% increased effect of Non-Curse Auras from your Skills');
     expect(runCalcSetup(build).db.sum('BASE', 'ColdResist')).toBe(5);
     build.config.rawInputs = { multiplierLinkedTargets: 1 };
     const { auraEval: linked, db } = runCalcSetup(build);
@@ -130,13 +139,19 @@ Grants Level 20 Purity of Ice</Item>
     }
     build.skills.push(
       { id: 'support', label: 'Supports', enabled: true, slot: 'Boots', gems: [
-        gem(awakenedGenerosity, 5), gem(enlighten, 4), gem(enhance, 4),
+        gem(awakenedGenerosity, 5), gem(arrogance, 20), gem(enlighten, 4), gem(enhance, 4),
       ] },
-      { id: 'other', label: 'Other slot', enabled: true, slot: 'Helmet', gems: [gem(enlighten, 6)] },
-      { id: 'disabled', label: 'Disabled', enabled: false, slot: 'Boots', gems: [gem(enlighten, 6)] },
+      { id: 'other', label: 'Other slot', enabled: true, slot: 'Helmet', gems: [gem(arrogance, 21)] },
+      { id: 'disabled', label: 'Disabled', enabled: false, slot: 'Boots', gems: [gem(arrogance, 21)] },
     );
     const result = evaluateAurasAndWatchersEye({ build, playerDb: new ModDB() });
-    expect(result.auras).toMatchObject([{ level: 20, generosityEffectPct: 44, reservationMult: 0.88 }]);
+    expect(result.auras).toMatchObject([{
+      level: 20,
+      generosityEffectPct: 44,
+      arroganceEffectPct: 19,
+      reservesPool: 'Life',
+      reservationMult: 2.01,
+    }]);
   });
 
   it('applies Dialla socket colors to active gems and their linked supports', () => {

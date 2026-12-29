@@ -47,10 +47,16 @@ export function primePoe1GolemCounts(build: Build, db: ModDB, onlyMinionType?: s
         if (!gem.enabled || gem.enableGlobal1 === false) continue;
         const def = getGemById('poe1', gem.gemId, build.tree.treeVersion);
         if (def?.category !== 'active') continue;
-        const type = poe1GolemType(def.name.en);
+        const type = poe1GolemType(def.name.en) ?? (def.tags.some((tag) => /^golem$/i.test(tag)) ? def.id : null);
         if (!type) continue;
         types.add(type);
-        baseLimit = Math.max(baseLimit, / of Hordes$/i.test(def.name.en) ? 3 : 1);
+        const compiledBase = Math.max(
+          0,
+          ...(def.compiledMods ?? [])
+            .filter((mod) => mod.name === 'ActiveGolemLimit' && mod.type === 'BASE' && typeof mod.value === 'number')
+            .map((mod) => Number(mod.value)),
+        );
+        baseLimit = Math.max(baseLimit, compiledBase, / of Hordes$/i.test(def.name.en) ? 3 : 1);
       }
     }
   }

@@ -370,6 +370,15 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
         expectWithinPct(out.offence.totalDps, cooldownDps, 0.5, 0);
         expect(out.offence.damageByType.Physical.min).toBe(o.PhysicalMin);
         expect(out.offence.damageByType.Physical.max).toBe(o.PhysicalMax);
+      } else if (snap.id === 'poe1_r3_herald_of_thunder_storm_secret_frequency') {
+        // Upstream PoB1 stores Herald of Thunder storm bolt cadence in mainOutput.HitSpeed (leaving Speed=0)
+        // and multiplies TotalDPS = AverageDamage * HitSpeed. WebPoB surfaces HitSpeed on offence.speed.
+        const oracleHitSpeed = o.TotalDPS! / o.AverageDamage!;
+        expect(o.Speed).toBe(0);
+        expectWithinPct(out.offence.speed, oracleHitSpeed, 0.5, 0.02);
+        expectWithinPct(webAvgDamage, o.AverageDamage!, 0.5, 1);
+        expectWithinPct(out.offence.hitDps, o.TotalDPS!, 0.5, 1);
+        expectWithinPct(out.offence.totalDps, o.CombinedDPS!, 0.5);
       } else {
         expectWithinPct(out.offence.speed, o.Speed!, 0.5, 0.02);
         expectWithinPct(webAvgDamage, o.AverageDamage || o.AverageHit || 0, 0.5, 1);

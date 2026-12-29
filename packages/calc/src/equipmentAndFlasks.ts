@@ -1269,7 +1269,7 @@ export function evaluatePoe2MagebloodLegacies(item: Item): string[] {
 
 const ABYSSAL_SOCKET_RE =
   /^(Belt|Body Armour|Boots|Gloves|Helmet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Abyssal Socket (\d+)$/i;
-const GRAFTED_LIMB_RE = /^(Arm|Leg|Graft) (\d+)$/i;
+const GRAFTED_LIMB_RE = /^(Arm|Leg) (\d+)$/i;
 const EQUIP_JEWEL_SOCKET_RE =
   /^(Gloves|Helmet|Boots|Body Armour|Belt|Ring [123]|Amulet|Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3) Jewel Socket (\d+)$/i;
 
@@ -1363,7 +1363,7 @@ export function collectExtraSocketedEquipment(build: Build): ExtraSocketedEquipm
     }
 
     // 2. PoE 2 0.5 Grafted Limbs (Arm 1/2, Leg 1/2)
-    if (GRAFTED_LIMB_RE.test(slot)) {
+    if (build.game === 'poe2' && GRAFTED_LIMB_RE.test(slot)) {
       result.push({ slot, item, effectMult: 1 });
       continue;
     }
