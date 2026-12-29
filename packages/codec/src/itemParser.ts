@@ -54,7 +54,7 @@ export function normalizePoe2MinionLife(line: string, target: 'import' | 'export
 }
 
 const GRANTED_SKILL_LINE = /^(?:Grants\s+Skill|授予技能|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]/i;
-export const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Bloodforged|Veiled|Vaal|Runic|Rune|Master)\b|(?:瓦[尔爾][传傳]奇|培育|栽培|[变變][异異]|血[锻鍛铸鑄]|加密|[隐隱]匿|[前后後][缀綴]|[传傳]奇)[词詞][缀綴]|[^}]*\bEnhancement\b)[^}]*\}$/i;
+export const ADVANCED_MOD_HEADER_LINE = /^\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Desecrated|Corrupted|Enchant|Mutated|Bloodforged|Veiled|Unveiled|Vaal|Runic|Rune|Master)\b|(?:瓦[尔爾][传傳]奇|培育|栽培|[变變][异異]|血[锻鍛铸鑄]|加密|[隐隱]匿|[前后後][缀綴]|[传傳]奇)[词詞][缀綴]|[^}]*\bEnhancement\b)[^}]*\}$/i;
 const MODIFIER_LINE_SIGNAL = /[\d%+]|\b(?:You|Your|Grants?|Gain|Cannot|Can|Skills?|Hits?|Damage|Converts?|Socketed|Allocates|Has|Have|Counts|Always|Never|Immune|Unaffected|Enemies|Allies|Minions?|Companions?|Nearby|While|When|Adds?|Deals?|Inflict|Trigger|Spells?|Attacks?|Projectiles?|Critical|Armour|Evasion|Energy Shield|Life|Mana|Spirit|Resistances?|Ailments?|Curses?|Flasks?|Charms?|Charges?|Block|Dodge|Stun|Freeze|Chill|Shock|Ignite|Bleed|Poison|Wither|Lucky|Unlucky)\b|技能|伤害|傷害|获得|獲得|无法|無法|不能|可以|抗性|生命|魔力|精魂|护盾|護盾|护甲|護甲|闪避|閃避|暴击|暴擊/i;
 const FLAVOUR_SENTENCE_PUNCTUATION = /[.!?…—"”「」『』。！？]/;
 const EXPLICIT_FLAVOUR_PLACEHOLDER = /\bflavou?r\s+text\b/i;
@@ -103,7 +103,7 @@ function parseAdvancedModHeader(line: string): AdvancedModHeaderMeta | undefined
     else if (w === 'desecrated') meta.desecrated = true;
     else if (w === 'mutated') meta.mutated = true;
     else if (w === 'bloodforged') meta.bloodforged = true;
-    else if (w === 'veiled') meta.veiled = true;
+    else if (w === 'veiled' || w === 'unveiled') meta.veiled = true;
     else if (w === 'enchant') meta.enchant = true;
     else if (w === 'implicit') meta.implicit = true;
     else if (w === 'rune' || w === 'runic') meta.rune = true;
@@ -1548,7 +1548,7 @@ export function parseItemText(
     const eldritchTier = eldritchTierRaw ? Number(eldritchTierRaw) : undefined;
     const eldritchModId = rawLine.match(/\{eldritch_mod:([^}\s]+)\}/i)?.[1];
     const isVeiled =
-      /\{veiled\}|[（(](?:veiled|加密|隐匿|隱匿)[）)]/i.test(rawLine) ||
+      /\{(?:veiled|unveiled)\}|[（(](?:veiled|unveiled|加密|隐匿|隱匿)[）)]/i.test(rawLine) ||
       Boolean(headerMeta?.veiled);
 
     if (isRune) {
@@ -1569,7 +1569,20 @@ export function parseItemText(
           .map((t) => t.trim())
           .filter(Boolean)
       : [];
-    const mergedModTags = [...new Set([...inlineModTags, ...(headerMeta?.modTags ?? [])])];
+    const catalystLineTags = [...inlineModTags];
+    if (/\{prefix\}/i.test(rawLine)) catalystLineTags.push('prefix');
+    if (/\{suffix\}/i.test(rawLine)) catalystLineTags.push('suffix');
+    const mergedModTags = new Set([
+      ...(game === 'poe1' ? catalystLineTags : inlineModTags),
+      ...(headerMeta?.modTags ?? []),
+    ]);
+    if (game === 'poe1') {
+      if (headerMeta?.prefix || /^\s*\{\s*Prefix\b/i.test(rawLine)) mergedModTags.add('prefix');
+      if (headerMeta?.suffix || /^\s*\{\s*Suffix\b/i.test(rawLine)) mergedModTags.add('suffix');
+      if (isVeiled || /\bunveiled\b/i.test(rawLine) || mergedModTags.has('veiled')) {
+        mergedModTags.add('unveiled');
+      }
+    }
 
     // PoE 2 `{corruptedRange:X}` (upstream PoB2 ItemTools.lua baseValueScalar) and
     // PoE 1/2 Catalyst scaling (upstream PoB Item.lua:1198 `itemLib.applyRange`):
@@ -1586,15 +1599,9 @@ export function parseItemText(
       Number.isFinite(corruptedRangeScalar) &&
       corruptedRangeScalar > 0 &&
       corruptedRangeScalar !== 1;
-    let catMult = 1;
-    if (!isUnscalable && activeCatalystTags && catalystQuality) {
-      const lineTags = [...inlineModTags];
-      if (/\{prefix\}/i.test(rawLine)) lineTags.push('prefix');
-      if (/\{suffix\}/i.test(rawLine)) lineTags.push('suffix');
-      if (lineTags.length > 0 && activeCatalystTags.some((ct) => lineTags.includes(ct))) {
-        catMult = 1 + catalystQuality / 100;
-      }
-    }
+    const appliedCatalystQuality = !isUnscalable && catalystQuality &&
+      activeCatalystTags?.some(tag => catalystLineTags.includes(tag)) ? catalystQuality : 0;
+    const catMult = 1 + appliedCatalystQuality / 100;
     let interpolated: string;
     if (applyCorruptedScale || catMult !== 1) {
       // Scale both unrolled `(min-max)` ranges and fixed/explicitly-rolled endpoints in a single pass
@@ -1732,14 +1739,15 @@ export function parseItemText(
       if (eldritchModId) prefixTags += `{eldritch_mod:${eldritchModId}}`;
       if (isVeiled) prefixTags += '{veiled}';
     }
-    interpolated = interpolated
+    const stripModAnnotations = (line: string): string => line
       .replace(/<[a-z_]+>\{([^}]+)\}/gi, '$1')
       .replace(/\{[^}]+\}/g, '')
       .replace(
-        /\s*[（(]\s*(?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵|mutated|变异|變異|bloodforged|血锻|血鍛|血铸|血鑄|veiled|加密|隐匿|隱匿|implicit|enchant|rune|基底|固有|固定|附魔|符文)\s*[）)](?!辅助|輔助)/gi,
+        /\s*[（(]\s*(?:fractured|分裂|破溃|破潰|已锁定|已鎖定|锁定|鎖定|crafted|工艺|工藝|desecrated|渎灵|瀆靈|亵渎|褻瀆|褻渎|深渊|深淵|mutated|变异|變異|bloodforged|血锻|血鍛|血铸|血鑄|veiled|unveiled|加密|隐匿|隱匿|implicit|enchant|rune|基底|固有|固定|附魔|符文)\s*[）)](?!辅助|輔助)/gi,
         '',
       )
       .trim();
+    interpolated = stripModAnnotations(interpolated);
 
     const normalized =
       game === 'poe2'
@@ -1748,12 +1756,16 @@ export function parseItemText(
     if (!normalized) return null;
 
     const cleanParts = normalized.split(/\r?\n/).filter(Boolean);
+    const unscaledCatalystParts = game === 'poe1' && appliedCatalystQuality > 0 && !applyCorruptedScale
+      ? normalizeStatLineToEn(stripModAnnotations(interpolateModRanges(rawLine, modRangeOverride)), game)
+          .split(/\r?\n/).filter(Boolean)
+      : undefined;
     // Keep the original roll before interpolation and scaling. Rolled clipboard
     // annotations were stripped above and must never become editable ranges.
     const keepSource = game === 'poe2' && !isUnscalable && cleanParts.length === 1 &&
       !/[\u3400-\u9fff]/.test(rawLine) && (modRangeOverride !== undefined ||
         ROLL_RANGE.test(normalizedRangeLine) || Number.isFinite(corruptedRangeScalar) || catMult !== 1);
-    const resolvedModLines: ItemModLine[] = cleanParts.map((cleanLine) => {
+    const resolvedModLines: ItemModLine[] = cleanParts.map((cleanLine, index) => {
       const isClassReq = /^Requires Class\b/i.test(cleanLine);
       const isBonded = /^Bonded:\s*/i.test(cleanLine);
       const bucket: ItemModBucket = isBuffFlag
@@ -1783,7 +1795,13 @@ export function parseItemText(
         ...(isVeiled ? { veiled: true } : {}),
         ...(isBonded ? { bonded: true } : {}),
         ...(isUnscalable ? { unscalable: true } : {}),
-        ...(mergedModTags.length > 0 ? { modTags: mergedModTags } : {}),
+        ...(mergedModTags.size > 0 ? { modTags: [...mergedModTags] } : {}),
+        ...(game === 'poe1' && appliedCatalystQuality > 0 ? {
+          appliedCatalystQuality,
+          ...(unscaledCatalystParts?.length === cleanParts.length
+            ? { unscaledCatalystLine: unscaledCatalystParts[index] }
+            : {}),
+        } : {}),
         ...(corruptedRangeScalar !== undefined && Number.isFinite(corruptedRangeScalar)
           ? { corruptedRange: corruptedRangeScalar }
           : {}),

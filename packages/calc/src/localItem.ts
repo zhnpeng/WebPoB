@@ -1,7 +1,7 @@
 import { isShieldItemType } from '@webpob/core';
 import type { ArmourBaseStats, GameId, Item, ItemModLine, WeaponBaseStats } from '@webpob/core';
 import { getBaseItemStats, getPoe2RunesData, resolvePoe2RuneNameToEn } from '@webpob/data';
-import { normalizeStatLineToEn } from '@webpob/i18n';
+import { normalizeNumericRangeSeparators, normalizeStatLineToEn, stripRolledValueRanges } from '@webpob/i18n';
 import { genericShieldRuneKey, resolveShieldRuneKey } from './poe2/poe2RuneSlots.js';
 import { normalizeWeaponType } from './offenceUpgrade.js';
 import {
@@ -506,7 +506,7 @@ function extractNumericSignature(line: string): number[] {
   return nums;
 }
 
-function scaleRuneLineByEffect(line: string, mult: number, bakedCatalyst = 0): string {
+function scaleRuneLineByEffect(line: string, mult: number, bakedCatalyst = 0, roundMagnitude = false): string {
   if ((mult === 1 && !bakedCatalyst) || !Number.isFinite(mult)) return line;
   return line.replace(/([+-]?)(\d+(?:\.\d+)?)/g, (full, sign: string, numStr: string, offset: number) => {
     const before = line.slice(0, offset);
@@ -523,7 +523,8 @@ function scaleRuneLineByEffect(line: string, mult: number, bakedCatalyst = 0): s
     // The codec truncates the Catalyst-adjusted integer units. Since the
     // scalar is >= 1, rounding up after division recovers the unique roll.
     const roll = bakedCatalyst ? Math.ceil(units / (1 + bakedCatalyst) - 1e-9) : units;
-    return `${sign}${Math.trunc(roll * mult + 1e-9) / factor}`;
+    const scaled = roll * mult + 1e-9;
+    return `${sign}${(roundMagnitude ? Math.round(scaled) : Math.trunc(scaled)) / factor}`;
   });
 }
 
@@ -1072,6 +1073,19 @@ function unlockSocketedIdolBondedLines(
 const ARMOUR_BASE_NAME_RE =
   /\b(?:shield|buckler|focus|targe|cuirass|plate|robe|garb|vestment|vestments|jacket|doublet|brigandine|coat|tunic|mail|regalia|raiment|mantle|garment|helmet|helm|crown|tiara|circlet|cap|hood|mask|burgonet|bascinet|greathelm|gloves|gauntlets|mitts|bracers|wraps|cuffs|boots|greaves|sandals|shoes|slippers|sabatons|leggings)\b/i;
 
+const ZERO_BASE_DEFENCE_UNIQUES = new Set([
+  'tabula rasa',
+  'skin of the loyal',
+  'skin of the lords',
+  'the apostate',
+  'foulborn the apostate',
+]);
+
+const CRAFTED_ITEM_RE = /^[^\S\r\n]*Crafted\s*:\s*true\b/im;
+const ADVANCED_MAGNITUDE_HEADER_RE =
+  /^[^\S\r\n]*\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Enchant|Mutated|Veiled|Unveiled|Master)\s+Modifier\b|(?:[前后後][缀綴]|[传傳]奇|加密|[隐隱]匿)[词詞][缀綴])/im;
+const UNROLLED_ITEM_RANGE_RE = /\{range:|<ModRange\b|\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/i;
+
 interface ModMagnitudeRule {
   poe2Resistance?: Poe2ResistanceSources;
   modType?: 'implicit' | 'explicit' | 'enchant';
@@ -1087,6 +1101,7 @@ const MOD_MAGNITUDE_LINE_RE =
 const MOD_MAGNITUDE_TAG_MAP: Record<string, string> = {
   defence: 'defences',
   enchantment: 'enchant',
+  veiled: 'unveiled',
 };
 
 const HEURISTIC_SUFFIX_LINE_RE: readonly RegExp[] = [
@@ -1182,7 +1197,7 @@ function extractModMagnitudeRules(lines: readonly string[], allowGeneral: boolea
         tags.push(word);
       }
     }
-    if (!modType && (tags.includes('prefix') || tags.includes('suffix'))) {
+    if (!modType && tags.some(tag => tag === 'prefix' || tag === 'suffix' || tag === 'unveiled')) {
       modType = 'explicit';
     }
     rules.push({ modType, tags, quality, multiplier });
@@ -1195,6 +1210,7 @@ function inferLineMagnitudeTags(
   clean: string,
   bucket: 'implicit' | 'explicit',
   item: Item,
+  game: GameId,
   poe2Resistance: boolean,
   atIndex?: ItemModLine,
 ) {
@@ -1207,6 +1223,9 @@ function inferLineMagnitudeTags(
   let isRune = /\{rune\}/i.test(rawLine);
 
   if (/\{desecrated\}|\(desecrated\)/i.test(rawLine)) tagSet.add('desecrated');
+  if (/\{(?:veiled|unveiled)\}|\((?:veiled|unveiled)\)/i.test(rawLine)) tagSet.add('unveiled');
+  if (/\{prefix\}/i.test(rawLine)) tagSet.add('prefix');
+  if (/\{suffix\}/i.test(rawLine)) tagSet.add('suffix');
   const mTags = rawLine.match(/\{tags:([^}]+)\}/i);
   if (mTags?.[1]) {
     for (const t of mTags[1].split(/[,\s]+/)) {
@@ -1229,6 +1248,7 @@ function inferLineMagnitudeTags(
     if (matched) {
       if (matched.unscalable) unscalable = true;
       if (matched.desecrated) tagSet.add('desecrated');
+      if (matched.veiled) tagSet.add('unveiled');
       if (matched.bucket === 'enchant') isEnchant = true;
       if (matched.bucket === 'rune') isRune = true;
       for (const t of matched.modTags ?? []) {
@@ -1238,7 +1258,15 @@ function inferLineMagnitudeTags(
     }
   }
 
-  // Heuristic tags when explicit `{tags:...}` / `item.modLines` metadata is absent
+  // Affix side and domain are independent. Clipboard headers may supply one or both.
+  if (bucket === 'explicit' && !tagSet.has('prefix') && !tagSet.has('suffix')) {
+    if (HEURISTIC_SUFFIX_LINE_RE.some((re) => re.test(clean))) tagSet.add('suffix');
+    else if (HEURISTIC_PREFIX_LINE_RE.some((re) => re.test(clean))) tagSet.add('prefix');
+  }
+  const affixTags = ['prefix', 'suffix', 'desecrated', 'unveiled'];
+  const hasDomainTags = [...tagSet].some(tag => !affixTags.includes(tag));
+  if (game === 'poe1' && hasDomainTags) return { tagSet, unscalable, isEnchant, isRune, matched };
+
   if (/\b(?:Armour|Evasion|Energy Shield|Ward|Defences)\b/i.test(clean)) tagSet.add('defences');
   if (/\bPhysical\b/i.test(clean)) tagSet.add('physical');
   if (/\bFire\b/i.test(clean)) {
@@ -1266,11 +1294,6 @@ function inferLineMagnitudeTags(
   if (/\bMana\b/i.test(clean)) tagSet.add('mana');
   if (poe2Resistance ? RESISTANCE_BONUS.test(clean) : /\bResistance/i.test(clean)) tagSet.add('resistance');
   if (/\b(?:Strength|Dexterity|Intelligence|Attributes)\b/i.test(clean)) tagSet.add('attribute');
-  if (bucket === 'explicit') {
-    if (HEURISTIC_SUFFIX_LINE_RE.some((re) => re.test(clean))) tagSet.add('suffix');
-    else if (HEURISTIC_PREFIX_LINE_RE.some((re) => re.test(clean))) tagSet.add('prefix');
-  }
-
   return { tagSet, unscalable, isEnchant, isRune, matched };
 }
 
@@ -1279,7 +1302,9 @@ function applyModMagnitudeRulesToLine(
   bucket: 'implicit' | 'explicit',
   rules: readonly ModMagnitudeRule[],
   item: Item,
+  game: GameId,
   index: number,
+  modLine?: ItemModLine,
 ): string {
   if (rules.length === 0) return rawLine;
   const resistance = bucket === 'explicit' ? rules.find(rule => rule.poe2Resistance)?.poe2Resistance : undefined;
@@ -1289,11 +1314,16 @@ function applyModMagnitudeRulesToLine(
   if (/^Grants (?:Skill:|Level \d+ |[^\d]+$)/i.test(clean)) return rawLine;
 
   const { tagSet, unscalable, isEnchant, isRune, matched } = inferLineMagnitudeTags(
-    rawLine, clean, bucket, item, Boolean(resistance), resistance?.modLines?.[index],
+    rawLine, clean, bucket, item, game, Boolean(resistance), resistance?.modLines?.[index] ?? modLine,
   );
   if (unscalable || isRune) return rawLine;
 
-  let scalar = 1;
+  const catalystRoll = game === 'poe1'
+    ? matched as (ItemModLine & { appliedCatalystQuality?: number; unscaledCatalystLine?: string }) | undefined
+    : undefined;
+  const poe1Catalyst = (catalystRoll?.appliedCatalystQuality ?? 0) / 100;
+  const initialScalar = 1 + poe1Catalyst;
+  let scalar = initialScalar;
   for (const rule of rules) {
     if (rule.modType === 'explicit' && bucket !== 'explicit') continue;
     if (rule.modType === 'implicit' && (bucket !== 'implicit' || isEnchant)) continue;
@@ -1319,12 +1349,15 @@ function applyModMagnitudeRulesToLine(
     }
   }
 
-  if (Math.abs(scalar - 1) < 1e-9) return rawLine;
-  const bakedCatalyst = resistance && tagSet.has('resistance') ? poe2ResistanceCatalyst(item, matched) : 0;
-  const clamped = Math.max(0, scalar + bakedCatalyst);
+  if (Math.abs(scalar - initialScalar) < 1e-9) return rawLine;
+  const poe2Catalyst = resistance && tagSet.has('resistance') ? poe2ResistanceCatalyst(item, matched) : 0;
+  const clamped = Math.max(0, scalar + poe2Catalyst);
   const isBonded = /^Bonded\s*:/i.test(clean);
   const body = isBonded ? clean.replace(/^Bonded\s*:\s*/i, '').trim() : clean;
-  const scaled = scaleRuneLineByEffect(body, clamped, bakedCatalyst);
+  const unscaledBody = catalystRoll?.unscaledCatalystLine?.replace(/^Bonded\s*:\s*/i, '').trim();
+  const bakedCatalyst = unscaledBody ? 0 : poe1Catalyst + poe2Catalyst;
+  const scaled = scaleRuneLineByEffect(unscaledBody ?? body, clamped, bakedCatalyst, poe1Catalyst > 0);
+  if (scaled === body) return rawLine;
   return isBonded ? `Bonded: ${scaled}` : scaled;
 }
 
@@ -1401,28 +1434,31 @@ export function resolveItemEffectiveStats(
   const rawEffectiveImplicits = unlockSocketedIdolBondedLines(item, game, augResolved.implicits, opts?.allowBonded);
   const rawEffectiveExplicits = unlockSocketedIdolBondedLines(item, game, augResolved.explicits, opts?.allowBonded);
 
-  // PoB `Classes/Item.lua:968,1413,1723` (`if self.advancedCopy or self.crafted`):
-  // Apply modMagnitudeMods on PoB-crafted items (`Crafted: true`), unrolled range templates,
-  // or synthetic programmatic items without `rawText`. Never double-scale already-baked trade items.
-  const hasUnrolledRangeMarker = [...rawEffectiveImplicits, ...rawEffectiveExplicits].some((l) =>
-    /\{range:|\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/.test(l),
-  ) || Boolean(item.rawText && /\{range:|\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)/.test(item.rawText));
-  const canApplyModMagnitude =
-    !treatAsPrecomputed &&
-    (!item.rawText ||
-      /^\s*Crafted\s*:\s*true/im.test(item.rawText) ||
-      hasUnrolledRangeMarker);
-  const modMagnitudeRules = hasModMagnitudeLine && !treatAsPrecomputed
+  const rawText = item.rawText ?? '';
+  const isPobCrafted = CRAFTED_ITEM_RE.test(rawText);
+  const isAdvancedCopy = game === 'poe1' && ADVANCED_MAGNITUDE_HEADER_RE.test(rawText);
+  const hasUnrolledRangeMarker = hasModMagnitudeLine && [rawText, ...rawEffectiveImplicits, ...rawEffectiveExplicits].some(line =>
+    UNROLLED_ITEM_RANGE_RE.test(normalizeNumericRangeSeparators(stripRolledValueRanges(line))),
+  );
+  const isUnbakedPoe1MagnitudeItem = game === 'poe1' &&
+    (isPobCrafted || hasUnrolledRangeMarker || isAdvancedCopy || (!rawText && !item.localStatsPrecomputed));
+  const canApplyModMagnitude = isUnbakedPoe1MagnitudeItem ||
+    (game === 'poe2' && !treatAsPrecomputed && (!rawText || isPobCrafted || hasUnrolledRangeMarker));
+  const modMagnitudeRules = hasModMagnitudeLine && (!treatAsPrecomputed || isUnbakedPoe1MagnitudeItem)
     ? extractModMagnitudeRules([...rawEffectiveImplicits, ...rawEffectiveExplicits], canApplyModMagnitude, game === 'poe2' ? item : undefined)
     : [];
-  const effectiveImplicits =
-    modMagnitudeRules.length > 0
-      ? rawEffectiveImplicits.map((l, i) => applyModMagnitudeRulesToLine(l, 'implicit', modMagnitudeRules, item, i))
-      : rawEffectiveImplicits;
-  const effectiveExplicits =
-    modMagnitudeRules.length > 0
-      ? rawEffectiveExplicits.map((l, i) => applyModMagnitudeRulesToLine(l, 'explicit', modMagnitudeRules, item, i))
-      : rawEffectiveExplicits;
+  const applyMagnitude = (lines: string[], bucket: 'implicit' | 'explicit'): string[] => {
+    if (modMagnitudeRules.length === 0) return lines;
+    const modLines = game === 'poe1' ? item.modLines?.filter(mod => bucket === 'explicit'
+      ? mod.bucket === 'explicit'
+      : mod.bucket === 'implicit' || mod.bucket === 'enchant' || mod.bucket === 'rune') : undefined;
+    return lines.map((line, index) =>
+      applyModMagnitudeRulesToLine(line, bucket, modMagnitudeRules, item, game, index, modLines?.[index]),
+    );
+  };
+  const effectiveImplicits = applyMagnitude(rawEffectiveImplicits, 'implicit');
+  const effectiveExplicits = applyMagnitude(rawEffectiveExplicits, 'explicit');
+  const canRecomputeMagnitudeStats = isUnbakedPoe1MagnitudeItem && (isPobCrafted || isAdvancedCopy);
 
   const hasPrecomputedSpiritHeader = Boolean(
     item.rawText && /^(?:Spirit|精魂)\s*[:：]\s*\+?\d+/im.test(item.rawText),
@@ -1519,18 +1555,30 @@ export function resolveItemEffectiveStats(
   // "1% increased Elemental Damage per 2% Quality", "1% increased Area of Effect per 4% Quality").
   // Local weapon enchants (Attack Speed / Crit Chance / Weapon Range per Quality) are already
   // consumed by `tryConsumeLocalWeaponMod` before `expandQualityGrant` runs.
+  // PoB loads the effective quality from its header, including on Crafted items.
+  const qualityIncludesLocalBonus = /^\s*(?:Quality|品质|品質)\s*[:：]\s*\+?\d+/im.test(rawText);
+  const localBonusQuality = game === 'poe1' && !qualityIncludesLocalBonus
+    ? [...effectiveImplicits, ...effectiveExplicits].reduce((total, line) => {
+        const clean = normalizeStatLineToEn(line.replace(/\{[^}]*\}/g, '').trim());
+        return total + Number(clean.match(/^\+(\d+)%\s+to\s+Quality$/i)?.[1] ?? 0);
+      }, 0)
+    : 0;
+  const effectiveQuality = item.quality + localBonusQuality;
   const expandQualityGrant = (rawLine: string): string => {
     const clean = normalizeStatLineToEn(rawLine.replace(/\{[^}]*\}/g, '').trim());
     const mGrant = clean.match(/^(?:Grants\s+)?(.+?)\s+per\s+(\d+)%\s+Quality$/i);
     if (!mGrant) return rawLine;
     const step = Number(mGrant[2]);
-    const steps = step > 0 && item.quality > 0 ? Math.floor(item.quality / step) : 0;
+    const steps = step > 0 ? Math.floor(effectiveQuality / step) : 0;
     if (steps <= 0) return '';
-    return scaleRuneLineByEffect(mGrant[1]!.trim(), steps);
+    const stat = mGrant[1]!.trim();
+    const accuracy = game === 'poe1' && stat.match(/^(\d+)% increased Accuracy(?: Rating)?$/i);
+    return accuracy ? `${Number(accuracy[1]) * steps}% increased Global Accuracy Rating` : scaleRuneLineByEffect(stat, steps);
   };
 
   if (isArmour) {
-    const baseBlockFromDb = getBaseItemStats(item.baseName, 0, game, item)?.armour?.blockChance;
+    const baseArmourFromDb = getBaseItemStats(item.baseName, 0, game, item)?.armour;
+    const baseBlockFromDb = baseArmourFromDb?.blockChance;
     const isShield =
       /\b(?:shield|buckler|targe)\b/i.test(item.baseName) ||
       Boolean(baseBlockFromDb || item.armourStats?.blockChance);
@@ -1549,20 +1597,26 @@ export function resolveItemEffectiveStats(
       noQualityDefences: false,
       noEnergyShield: item.name.trim().toLowerCase() === "geofri's sanctuary",
     };
-    for (const line of effectiveImplicits) {
+    let scaledLocalDefences = false;
+    for (const [index, line] of effectiveImplicits.entries()) {
       if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
         const expanded = expandQualityGrant(line);
         if (expanded) globalImplicits.push(expanded);
+      } else if (line !== rawEffectiveImplicits[index]) {
+        scaledLocalDefences = true;
       }
     }
-    for (const line of effectiveExplicits) {
+    for (const [index, line] of effectiveExplicits.entries()) {
       if (!tryConsumeLocalArmourMod(line, acc, opts?.allowBonded, isShield, game === 'poe2' ? opts?.playerLevel ?? 0 : undefined, game === 'poe1')) {
         const expanded = expandQualityGrant(line);
         if (expanded) globalExplicits.push(expanded);
+      } else if (line !== rawEffectiveExplicits[index]) {
+        scaledLocalDefences = true;
       }
     }
 
-    if (treatAsPrecomputed) {
+    const zeroBaseDefences = ZERO_BASE_DEFENCE_UNIQUES.has(item.name.trim().toLowerCase());
+    if (treatAsPrecomputed && !zeroBaseDefences && !(canRecomputeMagnitudeStats && scaledLocalDefences && baseArmourFromDb)) {
       let preArmour = item.armourStats;
       if (game === 'poe2' && preArmour?.ward === undefined && acc.flatWard > 0) {
         const baseWard = getBaseItemStats(item.baseName, 0, game, item)?.armour?.ward ?? 0;
@@ -1572,7 +1626,6 @@ export function resolveItemEffectiveStats(
       }
       if (acc.noEnergyShield) preArmour = { ...preArmour, energyShield: 0 };
       if (game === 'poe1' && preArmour && item.quality > 0 && !acc.noQualityDefences) {
-        const base = getBaseItemStats(item.baseName, 0, game, item)?.armour;
         const rebase = (
           key: 'armour' | 'evasion' | 'energyShield' | 'ward',
           localInc: number, flat: number, percentileName: string,
@@ -1585,9 +1638,9 @@ export function resolveItemEffectiveStats(
           // PoB's explicit base percentile takes precedence over a saved panel
           // value. Maximum rolls can be reconstructed exactly from base data,
           // including bases whose defences changed since the item was saved.
-          if (Number(percentile?.[1]) === 1 && base?.[key]) {
+          if (Number(percentile?.[1]) === 1 && baseArmourFromDb?.[key]) {
             preArmour = { ...preArmour,
-              [key]: Math.round((base[key]! + flat) * (1 + inc) * (1 + quality)) };
+              [key]: Math.round((baseArmourFromDb[key]! + flat) * (1 + inc) * (1 + quality)) };
             return;
           }
           if (!opts?.legacyAdditiveQuality || localInc === 0) return;
@@ -1624,17 +1677,8 @@ export function resolveItemEffectiveStats(
       };
     }
 
-    // Official PoB Item.lua: Tabula Rasa, Skin of the Loyal/Lords & The Apostate have zero base defences
-    const ZERO_BASE_DEFENCE_UNIQUES = new Set([
-      'Tabula Rasa',
-      'Skin of the Loyal',
-      'Skin of the Lords',
-      'The Apostate',
-    ]);
     // Compute exact PoB 3.30 / PoE 2 0.5 local Armour/Evasion/ES/Ward with multiplicative Quality
-    const rawBase = ZERO_BASE_DEFENCE_UNIQUES.has(item.name)
-      ? {}
-      : (getBaseItemStats(item.baseName, 0, game, item)?.armour ?? item.armourStats ?? {});
+    const rawBase = zeroBaseDefences ? {} : (baseArmourFromDb ?? item.armourStats ?? {});
     const qMult = acc.noQualityDefences ? 1 : 1 + Math.max(0, item.quality) / 100;
     const baseArm = (rawBase.armour ?? 0) + acc.flatArmour;
     const baseEva = (rawBase.evasion ?? 0) + acc.flatEvasion;
@@ -1666,7 +1710,8 @@ export function resolveItemEffectiveStats(
   }
 
   // Weapon local computation
-  const rawBaseWeapon = getBaseItemStats(item.baseName, 0, game, item)?.weapon ?? item.weaponStats;
+  const baseWeaponFromDb = getBaseItemStats(item.baseName, 0, game, item)?.weapon;
+  const rawBaseWeapon = baseWeaponFromDb ?? item.weaponStats;
   const resolvedWeaponType = normalizeWeaponType(
     item.baseName,
     rawBaseWeapon?.weaponType ?? item.weaponStats?.weaponType ?? '',
@@ -1689,18 +1734,23 @@ export function resolveItemEffectiveStats(
     noQualityPhys: false,
     eleDamage: {},
   };
-  for (const line of effectiveImplicits) {
+  let scaledLocalWeapon = false;
+  for (const [index, line] of effectiveImplicits.entries()) {
     if (isNoPhysicalDamage(line)) continue;
     if (!tryConsumeLocalWeaponMod(line, acc, opts?.allowBonded, item.quality, isCrossbow)) {
       const expanded = expandQualityGrant(line);
       if (expanded) globalImplicits.push(expanded);
+    } else if (line !== rawEffectiveImplicits[index]) {
+      scaledLocalWeapon = true;
     }
   }
-  for (const line of effectiveExplicits) {
+  for (const [index, line] of effectiveExplicits.entries()) {
     if (isNoPhysicalDamage(line)) continue;
     if (!tryConsumeLocalWeaponMod(line, acc, opts?.allowBonded, item.quality, isCrossbow)) {
       const expanded = expandQualityGrant(line);
       if (expanded) globalExplicits.push(expanded);
+    } else if (line !== rawEffectiveExplicits[index]) {
+      scaledLocalWeapon = true;
     }
   }
 
@@ -1709,7 +1759,7 @@ export function resolveItemEffectiveStats(
       ? (rawBaseWeapon?.reloadTime ?? CROSSBOW_BASE_RELOAD_TABLE[item.baseName.trim().toLowerCase()])
       : undefined;
 
-  if (treatAsPrecomputed) {
+  if (treatAsPrecomputed && !(canRecomputeMagnitudeStats && scaledLocalWeapon && baseWeaponFromDb)) {
     let preReloadTime = item.weaponStats?.reloadTime;
     if (isCrossbow && preReloadTime === undefined && baseReloadTime) {
       let localAsInc = acc.incAttackSpeed;
