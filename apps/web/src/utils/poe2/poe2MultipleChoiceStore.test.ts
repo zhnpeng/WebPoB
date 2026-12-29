@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { buildAllocationOrderBadgeMap, type Build, type Locale, type PassiveTreeData } from '@webpob/core';
+import type { Build, Locale, PassiveTreeData } from '@webpob/core';
 import {
   getAscendancyStartNodeId,
   hydrateCompactTree,
@@ -195,13 +195,9 @@ describe('PoE 2 free ascendancy & multiple-choice option store + tooltip behavio
       ascendancyUsed: 2, normalUsed: 0, weaponSet1Used: 0, weaponSet2Used: 0, weaponSet3Used: 0,
     });
 
-    // Allocation-order badges keep ascendancy A-numbering while tagging explicit weapon-set membership
-    const orderBadges = buildAllocationOrderBadgeMap(tree10, after.tree, [50986], [62386]);
-    expect(orderBadges.get(34463)).toEqual({ step: 1, label: 'A1', kind: 'asc' });
-    expect(orderBadges.get(50042)).toEqual({ step: 2, label: 'A2', kind: 'asc' });
-    expect(orderBadges.get(8478)).toEqual({ step: 3, label: 'A3', kind: 'asc', weaponSet: 1 });
-    expect(orderBadges.get(13437)).toEqual({ step: 4, label: 'A4', kind: 'asc', weaponSet: 2 });
-    expect(orderBadges.get(18262)).toEqual({ step: 5, label: 'A5', kind: 'asc', weaponSet: 3 });
+    // Plain store builds never synthesize passive allocation-order metadata
+    expect(after.tree.allocationOrder).toBeUndefined();
+    expect(after.tree.ascendancyAllocationOrder).toBeUndefined();
 
     // Build card passive preview prioritizes explicit weapon-set membership over generic ascendancy color
     const card = buildCardViewModel(after, createEmptyCalcOutput(after), 'zh-CN');

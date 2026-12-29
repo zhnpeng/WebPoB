@@ -16,7 +16,7 @@ import {
   resolvePassiveUnlockSet,
   type CompactTreePayload,
 } from '@webpob/data';
-import { encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
+import { buildToPobXml, decodePobCodeToXml, encodeBuildToPobCode, importBuildFromCode } from '@webpob/codec';
 import { resolveActiveTreeReachability } from '@webpob/calc';
 import { reconcilePoe2Unlocks } from './poe2/poe2UnlockTransition';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -1042,5 +1042,78 @@ describe('Section 2: Deterministic Seeded Property / Invariant Fuzz Suite', () =
     expect(mutations).toBeGreaterThan(20);
     expect(undoCount).toBeGreaterThanOrEqual(3);
     expect(redoCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it('never synthesizes allocationOrder metadata on plain PoE 1 or PoE 2 builds across edits, history, spec switches, and share XML export', () => {
+    const cases: Array<{ game: GameId; tree: PassiveTreeData; classId: string }> = [
+      { game: 'poe1', tree: treePoe1, classId: 'Witch' },
+      { game: 'poe2', tree: treePoe2, classId: 'Warrior' },
+    ];
+
+    const assertNoOrderMetadata = (stage: string) => {
+      const b = useWebPobStore.getState().build;
+      expect(b.tree.allocationOrder, `${stage}: active tree.allocationOrder`).toBeUndefined();
+      expect(b.tree.ascendancyAllocationOrder, `${stage}: active tree.ascendancyAllocationOrder`).toBeUndefined();
+      for (const [idx, spec] of (b.treeSpecs ?? []).entries()) {
+        expect(spec.allocationOrder, `${stage}: treeSpecs[${idx}].allocationOrder`).toBeUndefined();
+        expect(spec.ascendancyAllocationOrder, `${stage}: treeSpecs[${idx}].ascendancyAllocationOrder`).toBeUndefined();
+      }
+    };
+
+    for (const { game, tree, classId } of cases) {
+      const startId = tree.classStartNodeIds[classId]!;
+      const neighbors = tree.nodes[startId]!.adjacent.filter((id) => {
+        const node = tree.nodes[id];
+        return Boolean(node && node.kind !== 'start' && !node.ascendancyId && !node.unlockConstraint);
+      });
+      expect(neighbors.length).toBeGreaterThanOrEqual(2);
+      const [nodeA, nodeB] = neighbors as [number, number];
+
+      resetStore(makeBuild(game, tree, classId, [startId]), { treePaintMode: 'shared' });
+      assertNoOrderMetadata(`${game}:initial`);
+
+      useWebPobStore.getState().togglePassiveNode(nodeA);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(nodeA);
+      assertNoOrderMetadata(`${game}:allocate`);
+
+      useWebPobStore.getState().unallocatePassiveNode(nodeA);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(nodeA);
+      assertNoOrderMetadata(`${game}:unallocate`);
+
+      useWebPobStore.getState().undo();
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(nodeA);
+      assertNoOrderMetadata(`${game}:undo`);
+
+      useWebPobStore.getState().redo();
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(nodeA);
+      assertNoOrderMetadata(`${game}:redo`);
+
+      useWebPobStore.getState().addTreeSpec('Spec B');
+      useWebPobStore.getState().togglePassiveNode(nodeB);
+      expect(useWebPobStore.getState().build.tree.allocatedNodeIds).toContain(nodeB);
+      assertNoOrderMetadata(`${game}:specB-allocate`);
+
+      useWebPobStore.getState().switchTreeSpec(0);
+      assertNoOrderMetadata(`${game}:switch-spec0`);
+      useWebPobStore.getState().switchTreeSpec(1);
+      assertNoOrderMetadata(`${game}:switch-spec1`);
+
+      const currentBuild = useWebPobStore.getState().build;
+      const directXml = buildToPobXml(currentBuild);
+      const shareCode = encodeBuildToPobCode(currentBuild);
+      const decodedXml = decodePobCodeToXml(shareCode);
+      expect(directXml).not.toContain('webpobAllocationOrder');
+      expect(directXml).not.toContain('webpobAscendancyOrder');
+      expect(decodedXml).not.toContain('webpobAllocationOrder');
+      expect(decodedXml).not.toContain('webpobAscendancyOrder');
+
+      const roundTripped = importBuildFromCode(shareCode).build;
+      expect(roundTripped.tree.allocationOrder).toBeUndefined();
+      expect(roundTripped.tree.ascendancyAllocationOrder).toBeUndefined();
+      for (const spec of roundTripped.treeSpecs ?? []) {
+        expect(spec.allocationOrder).toBeUndefined();
+        expect(spec.ascendancyAllocationOrder).toBeUndefined();
+      }
+    }
   });
 });

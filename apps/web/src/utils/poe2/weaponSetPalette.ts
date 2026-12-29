@@ -15,9 +15,6 @@ export interface Poe2WeaponSetColorTokens {
   readonly vectorFill: string;
   /** Inactive vector-mode node fill rgba color. */
   readonly inactiveVectorFill: string;
-  /** Allocation-order badge border & text hex colors. */
-  readonly badgeBorder: string;
-  readonly badgeText: string;
   /** Build-card minimap edge rgba, notable/start fill, and small node fill. */
   readonly cardEdge: string;
   readonly cardNode: string;
@@ -51,8 +48,6 @@ export const POE2_WEAPON_SET_PALETTE: Readonly<Record<Poe2WeaponSetPaletteKey, P
     inactiveVectorStroke: 'rgba(248, 113, 113, 0.35)',
     vectorFill: '#4c1414',
     inactiveVectorFill: 'rgba(76, 20, 20, 0.42)',
-    badgeBorder: '#f87171',
-    badgeText: '#fee2e2',
     cardEdge: 'rgba(248, 113, 113, 0.80)',
     cardNode: '#f87171',
     cardSmallNode: '#fca5a5',
@@ -71,8 +66,6 @@ export const POE2_WEAPON_SET_PALETTE: Readonly<Record<Poe2WeaponSetPaletteKey, P
     inactiveVectorStroke: 'rgba(74, 222, 128, 0.35)',
     vectorFill: '#123d22',
     inactiveVectorFill: 'rgba(18, 61, 34, 0.42)',
-    badgeBorder: '#4ade80',
-    badgeText: '#dcfce7',
     cardEdge: 'rgba(74, 222, 128, 0.80)',
     cardNode: '#4ade80',
     cardSmallNode: '#86efac',
@@ -91,8 +84,6 @@ export const POE2_WEAPON_SET_PALETTE: Readonly<Record<Poe2WeaponSetPaletteKey, P
     inactiveVectorStroke: 'rgba(96, 165, 250, 0.35)',
     vectorFill: '#122b52',
     inactiveVectorFill: 'rgba(18, 43, 82, 0.42)',
-    badgeBorder: '#60a5fa',
-    badgeText: '#dbeafe',
     cardEdge: 'rgba(96, 165, 250, 0.80)',
     cardNode: '#60a5fa',
     cardSmallNode: '#93c5fd',

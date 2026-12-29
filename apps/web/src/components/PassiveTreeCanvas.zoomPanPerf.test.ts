@@ -18,14 +18,32 @@ const hooks = vi.hoisted(() => ({
   memos: [] as { deps: unknown[]; value: unknown }[],
   refIndex: 0,
   memoIndex: 0,
+  stateful: false,
+  states: [] as unknown[],
+  stateIndex: 0,
 }));
 vi.mock('../utils/passiveTreeSearch', { spy: true });
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
-  useState: (initial: unknown) => [
-    initial === '' ? hooks.queries.shift() ?? '' : typeof initial === 'function' ? initial() : initial,
-    hooks.setState,
-  ],
+  useState: (initial: unknown) => {
+    if (hooks.stateful) {
+      const index = hooks.stateIndex++;
+      if (!(index in hooks.states)) {
+        hooks.states[index] = initial === '' ? hooks.queries.shift() ?? '' : typeof initial === 'function' ? initial() : initial;
+      }
+      return [
+        hooks.states[index],
+        (next: unknown) => {
+          hooks.setState(next);
+          hooks.states[index] = typeof next === 'function' ? (next as (prev: unknown) => unknown)(hooks.states[index]) : next;
+        },
+      ];
+    }
+    return [
+      initial === '' ? hooks.queries.shift() ?? '' : typeof initial === 'function' ? initial() : initial,
+      hooks.setState,
+    ];
+  },
   useRef: (current: unknown) => hooks.refs[hooks.refIndex++] ??= { current },
   useMemo: (factory: () => unknown, deps: unknown[]) => {
     const index = hooks.memoIndex++;
@@ -59,8 +77,8 @@ class TestPath {
   arc = vi.fn();
 }
 
-function mount({ search = '', jump = '', extraHits = 0, oracle = false, allocationOrder }:
-  { search?: string; jump?: string; extraHits?: number; oracle?: boolean; allocationOrder?: number[] } = {}) {
+function mount({ search = '', jump = '', extraHits = 0, oracle = false, allocationOrder, stateful = false }:
+  { search?: string; jump?: string; extraHits?: number; oracle?: boolean; allocationOrder?: number[]; stateful?: boolean } = {}) {
   const build = createEmptyBuild('poe2');
   build.tree.treeVersion = 'canvas-motion';
   build.tree.allocatedNodeIds = [1, 2];
@@ -126,12 +144,15 @@ function mount({ search = '', jump = '', extraHits = 0, oracle = false, allocati
   });
   hooks.memos = [];
   hooks.refs = [];
+  hooks.stateful = stateful;
+  hooks.states = [];
+  hooks.stateIndex = 0;
   hooks.setState.mockClear();
   hooks.baked = true;
   vi.mocked(buildPassiveSearchIndex).mockClear();
   const render = () => {
     hooks.effects = [];
-    hooks.refIndex = hooks.memoIndex = 0;
+    hooks.refIndex = hooks.memoIndex = hooks.stateIndex = 0;
     // Empty-string state fields in render order: search, jewel, cluster, jump.
     hooks.queries = [search, '', '', jump];
     return PassiveTreeCanvas();
@@ -324,23 +345,63 @@ describe('passive tree camera and render loop', () => {
     expect(store.getState().build.tree.allocatedNodeIds).toEqual([1, 2]);
   });
 
-  it('omits allocation-order numbering controls and canvas step capsules even when internal allocationOrder exists', () => {
-    const { view, calls, metrics } = mount({ allocationOrder: [2] });
-    const collectTestIds = (node: unknown, out = new Set<string>()): Set<string> => {
-      if (!node || typeof node !== 'object') return out;
+  it('omits allocation-order controls, tooltip/card pills, mobile drawer button, and step capsules even when internal allocationOrder exists', () => {
+    const { view, calls, metrics, render } = mount({ allocationOrder: [2], stateful: true });
+    const findByTestId = (node: unknown, target: string): ReactElement<Record<string, any>> | null => {
+      if (!node || typeof node !== 'object') return null;
       if (Array.isArray(node)) {
-        for (const item of node) collectTestIds(item, out);
+        for (const item of node) {
+          const hit = findByTestId(item, target);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      const el = node as ReactElement<Record<string, any>>;
+      if (el.props?.['data-testid'] === target) return el;
+      return findByTestId(el.props?.children, target);
+    };
+    const collectTreeInfo = (
+      node: unknown,
+      out: { testIds: Set<string>; text: string[] } = { testIds: new Set(), text: [] },
+    ) => {
+      if (node === null || node === undefined || typeof node === 'boolean') return out;
+      if (typeof node === 'string' || typeof node === 'number') {
+        out.text.push(String(node));
         return out;
       }
-      const el = node as { props?: { 'data-testid'?: string; children?: unknown } };
-      if (typeof el.props?.['data-testid'] === 'string') out.add(el.props['data-testid']);
-      collectTestIds(el.props?.children, out);
+      if (Array.isArray(node)) {
+        for (const item of node) collectTreeInfo(item, out);
+        return out;
+      }
+      if (typeof node === 'object') {
+        const el = node as { props?: { 'data-testid'?: string; title?: string; 'aria-label'?: string; children?: unknown } };
+        if (typeof el.props?.['data-testid'] === 'string') out.testIds.add(el.props['data-testid']);
+        if (typeof el.props?.title === 'string') out.text.push(el.props.title);
+        if (typeof el.props?.['aria-label'] === 'string') out.text.push(el.props['aria-label']);
+        collectTreeInfo(el.props?.children, out);
+      }
       return out;
     };
-    const testIds = collectTestIds(view);
+
+    // Exercise interactive hover/mobile inspection and open the mobile tools drawer so every conditional branch renders.
+    metrics.inspectNode(2);
+    const mobileToolsBtn = findByTestId(view, 'mobile-tree-tools-btn');
+    expect(mobileToolsBtn).not.toBeNull();
+    mobileToolsBtn!.props.onClick();
+
+    const activeView = render();
+    const { testIds, text } = collectTreeInfo(activeView);
+    const joinedText = text.join('\n');
+
+    expect(testIds.has('tree-node-tooltip')).toBe(true);
+    expect(testIds.has('mobile-node-detail-card')).toBe(true);
+    expect(findByTestId(activeView, 'mobile-tree-tools-btn')?.props['aria-expanded']).toBe(true);
+    expect(joinedText).toContain('已点总览');
+
     expect(testIds.has('tree-allocation-order-btn')).toBe(false);
     expect(testIds.has('mobile-tree-allocation-order-btn')).toBe(false);
     expect(testIds.has('tree-node-order-badge')).toBe(false);
+    expect(joinedText).not.toMatch(/加点顺序|點法順序|点法顺序|Order #|Allocation Order/i);
     expect(metrics).not.toHaveProperty('getAllocationOrderMap');
     expect(calls.roundRect).not.toHaveBeenCalled();
   });
