@@ -11372,8 +11372,8 @@ Implicits: 0
   </Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0">
     <SkillSet id="1">
-      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Double Strike">
-        <Gem gemId="Metadata/Items/Gems/SkillGemDoubleStrike" skillId="DoubleStrike" nameSpec="Double Strike" level="20" quality="0" enabled="true"/>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Reave">
+        <Gem gemId="Metadata/Items/Gems/SkillGemReave" skillId="Reave" nameSpec="Reave" level="20" quality="0" enabled="true"/>
       </Skill>
     </SkillSet>
   </Skills>
@@ -11590,6 +11590,306 @@ Implicits: 0
     </ItemSet>
   </Items>
   <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+  },
+  // ─── PoE 1 Parity Campaign Round 2 Golden Snapshots (Item Magnitudes, Tinctures, Socketed Reservation, Coiling Whisper & Ephemeral Edge) ───
+  {
+    id: 'poe1_r2_helical_catalyst_tailoring_magnitude',
+    title: 'PoE 1 (R2) — Helical Ring (+50% Suffix Magnitudes + 20% Intrinsic Catalyst = 1.70x) + Tailoring Orb (+8% Defence Magnitudes)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Spiral Band
+Helical Ring
+Crafted: true
+Catalyst: Intrinsic
+CatalystQuality: 20
+Implicits: 2
+50% increased Suffix Modifier magnitudes
+50% reduced Prefix Modifier magnitudes
+{tags:resource,life}{prefix}+80 to maximum Life
+{tags:attribute}{suffix}+60 to Intelligence
+{tags:elemental,fire,resistance}{suffix}+40% to Fire Resistance
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Tailored Shroud
+Vaal Regalia
+Crafted: true
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 1
+{enchant}8% increased Explicit Defence Modifier magnitudes
+{tags:defences,energy_shield}{prefix}+100 to maximum Energy Shield
+{tags:defences,energy_shield}{prefix}100% increased Energy Shield
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Ring 1" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r2_micro_distillery_tincture_fifth_slot',
+    title: 'PoE 1 (R2) — Micro-Distillery Belt blocks Flask 5 when Flask equipped while allowing Tincture in Fifth Slot',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Reave">
+        <Gem gemId="Metadata/Items/Gems/SkillGemReave" skillId="Reave" nameSpec="Reave" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Alchemist Cord
+Micro-Distillery Belt
+Implicits: 2
+Flasks applied to you have 30% increased Effect
+Can't use Flask in Fifth Slot
++90 to maximum Life
++35% to Fire Resistance
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Storm Foil
+Jewelled Foil
+Quality: 20
+Implicits: 1
++25% to Global Critical Strike Multiplier
+Adds 25 to 50 Fire Damage
+Adds 10 to 80 Lightning Damage
+18% increased Attack Speed
+    </Item>
+    <Item id="3">
+Rarity: MAGIC
+Bismuth Flask
+Quality: 20
+Implicits: 0
+    </Item>
+    <Item id="4">
+Rarity: MAGIC
+Prismatic Tincture
+Quality: 20
+Implicits: 1
+100% increased Elemental Damage with Melee Weapons
+Inflicts Mana Burn every 0.7 Seconds
+8 Second Cooldown when Deactivated
+35% increased effect
+32% increased Cooldown Recovery Rate
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Belt" itemId="1"/>
+      <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Flask 1" itemId="3" active="true"/>
+      <Slot name="Flask 5" itemId="4" active="true"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r2_socketed_90_cost_res_essence_worm',
+    title: 'PoE 1 (R2) — Helmet 90% Socketed Cost & Reservation Multiplier + Essence Worm zero-reservation Aura',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Helmet" label="Discipline">
+        <Gem gemId="Metadata/Items/Gems/SkillGemDiscipline" skillId="Discipline" nameSpec="Discipline" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Ring 1" label="Wrath">
+        <Gem gemId="Metadata/Items/Gems/SkillGemWrath" skillId="Wrath" nameSpec="Wrath" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Mind Crown
+Hubris Circlet
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 1
+Socketed Skill Gems get a 90% Cost &amp; Reservation Multiplier
++250 to maximum Mana
++90 to maximum Life
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Essence Worm
+Unset Ring
+Implicits: 1
+Has 1 Socket
++2 to Level of Socketed Aura Gems
+Socketed Gems have no Reservation
+Your Blessing Skills are Disabled
+80% reduced Reservation Efficiency of Skills
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Helmet" itemId="1"/>
+      <Slot name="Ring 1" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r2_coiling_whisper_hex_zero_mark_intact',
+    title: 'PoE 1 (R2) — Coiling Whisper zeroes Hex Curse Effect while keeping EnemyCursed active and Sniper Mark at 100%',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Shadow" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="6" ascendClassId="0" nodes="44683"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Lightning Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrow" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Helmet" label="Mark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemProjectileWeakness" skillId="SnipersMark" nameSpec="Sniper's Mark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Storm Bow
+Imperial Bow
+Quality: 20
+Implicits: 1
+20% increased Elemental Damage with Attack Skills
+Adds 30 to 90 Lightning Damage
+16% increased Attack Speed
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Coiling Whisper
+Amethyst Ring
+Implicits: 1
++17% to Chaos Resistance
+35% reduced Area of Effect of Hex Skills
+Targets are Unaffected by your Hexes
+When 90% of your Hex's Duration Expires on an Enemy, Eat 1 Soul per Enemy Power
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Hex Band
+Coral Ring
+Implicits: 1
++25 to maximum Life
+Curse Enemies with Elemental Weakness on Hit
++1 to Maximum Curses
+40% increased Damage with Hits against Cursed Enemies
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Ring 1" itemId="2"/>
+      <Slot name="Ring 2" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyIsBoss" string="Pinnacle"/>
+      <Input name="customMods" string="You can apply an additional Curse"/>
+    </ConfigSet>
+  </Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r2_ephemeral_edge_dual_wield_malediction',
+    title: 'PoE 1 (R2) — Dual-wield single Ephemeral Edge (Main Hand only ES Lightning Max) + binary Malediction',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Shadow" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="6" ascendClassId="0" nodes="44683"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Reave">
+        <Gem gemId="Metadata/Items/Gems/SkillGemReave" skillId="Reave" nameSpec="Reave" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Ephemeral Edge
+Dusk Blade
+Quality: 20
+Implicits: 1
+40% increased Global Accuracy Rating
++10 to Intelligence
+Adds 1 to 75 Lightning Damage
+50% increased Global Critical Strike Chance
+50% increased maximum Energy Shield
+25% reduced maximum Life
+Attacks with this Weapon have Added Maximum Lightning Damage equal to 15% of Player's Maximum Energy Shield
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Offhand Foil
+Jewelled Foil
+Quality: 20
+Implicits: 1
++25% to Global Critical Strike Multiplier
+140% increased Physical Damage
+16% increased Attack Speed
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Arcane Garb
+Vaal Regalia
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 0
++350 to maximum Energy Shield
+100% increased Energy Shield
+Nearby Enemies have Malediction
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+      <Slot name="Body Armour" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
 </PathOfBuilding>`,
   },
 );

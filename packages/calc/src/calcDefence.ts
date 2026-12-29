@@ -1983,6 +1983,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     Math.max(0, 1 + db.sum('INC', stat) / 100) * db.more(stat));
   const lifeDegen = degen('LifeDegen', life);
   const esDegen = degen('EnergyShieldDegen', energyShield);
+  const manaDegen = degen('ManaDegen', mana);
+  const netManaRegen = manaRegen - manaDegen;
+  db.setStat('ManaDegen', manaDegen);
+  db.setStat('NetManaRegen', netManaRegen);
   const freezeImmune = db.flag('FreezeImmune');
   const bleedImmune = db.flag(['BleedImmune', 'BleedingImmune']);
   const poisonImmune = db.flag('PoisonImmune');
@@ -3260,7 +3264,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         Math.min(maximum, remaining + Math.max(0, regen) * hitIntervalSec);
       state.lifeRemaining = recover(state.lifeRemaining, initialPools.lifeRemaining, defence.netLifeRegen!);
       state.esRemaining = recover(state.esRemaining, initialPools.esRemaining, defence.netEsRegen!);
-      state.manaRemaining = recover(state.manaRemaining, initialPools.manaRemaining, manaRegen);
+      state.manaRemaining = recover(state.manaRemaining, initialPools.manaRemaining, netManaRegen);
     }
     if (lastWardBreak && (hitIndex - lastWardBreak) * hitIntervalSec >= (isPoe1 ? 4 : 2)) {
       state.wardRemaining = wardPool;
@@ -3495,7 +3499,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const regenWindow = includeInterHitRecovery && hitChance > 0 ? hitIntervalSec / hitChance : 0;
   const lifeGain = Math.max(0, defence.netLifeRegen!) * regenWindow + (recoverOnHit && !db.flag(['CannotRecoverLifeOutsideLeech', 'CannotGainLife'])
     ? db.sum('BASE', 'LifeOnBlock') * blockChanceForHit + db.sum('BASE', 'LifeOnSuppress') * suppressionChanceForHit : 0);
-  const manaGain = Math.max(0, manaRegen) * regenWindow + (recoverOnHit ? db.sum('BASE', 'ManaOnBlock') * blockChanceForHit : 0);
+  const manaGain = Math.max(0, netManaRegen) * regenWindow + (recoverOnHit ? db.sum('BASE', 'ManaOnBlock') * blockChanceForHit : 0);
   const esFromArmour = armour * db.sum('BASE', 'EsRecoverOnBlockPctArmour') / 100;
   const shieldGain = Math.max(0, defence.netEsRegen!) * regenWindow + (recoverOnHit ? (db.sum('BASE', 'EnergyShieldOnBlock') +
     (isPoe1 ? Math.ceil(esFromArmour) : esFromArmour) +

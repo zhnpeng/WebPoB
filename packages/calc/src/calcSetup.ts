@@ -175,11 +175,6 @@ export function runCalcSetup(build: Build): CalcSetupResult {
           const value = Number(legacyReservation[2]) * (legacyReservation[3]!.toLowerCase() === 'reduced' ? -1 : 1);
           db.addMod({ name: legacyReservation[1] ? 'Reserved' : 'LifeReserved', type: 'INC', value, flags: 0, keywordFlags: 0, source });
         }
-        const reducedEfficiency = line.match(/^(\d+)% reduced Reservation Efficiency(?: of Skills)?$/i);
-        if (reducedEfficiency) {
-          db.addMod({ name: 'LifeReservationEfficiency', type: 'INC', value: -Number(reducedEfficiency[1]),
-            flags: 0, keywordFlags: 0, source });
-        }
       }
     }
   }

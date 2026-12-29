@@ -441,7 +441,7 @@ describe('localItem — resolveItemEffectiveStats', () => {
     const res = resolveItemEffectiveStats(weapon, 'poe1');
     expect(res.globalImplicits).toEqual([
       '10% increased Elemental Damage',
-      '10% increased Accuracy',
+      '10% increased Global Accuracy Rating',
       '5% increased Area of Effect',
     ]);
   });

@@ -670,7 +670,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         }
         if (
           SEMI_LOCAL_HAND_STATS.has(mod.name) &&
-          !(build.game === 'poe1' && mod.name === 'Accuracy' && mod.tags?.length) &&
+          !(build.game === 'poe1' && mod.name === 'Accuracy' && (mod.type === 'INC' || mod.tags?.length)) &&
           (mod.flags === 0 || (mod.flags & ModFlag.Attack) !== 0) &&
           (mod.keywordFlags === 0 || (mod.keywordFlags & KeywordFlag.Attack) !== 0)
         ) {

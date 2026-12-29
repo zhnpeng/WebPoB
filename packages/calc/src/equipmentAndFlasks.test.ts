@@ -802,7 +802,7 @@ describe('equipmentAndFlasks — Special Meta Unique Gear Mechanics', () => {
     });
 
     // Global 71% + Local 35% = 106% -> floor((1 + 1.06) * 1.20 * 100) / 100 = 2.47 (exact PoB1 CalcPerform.lua:1938)
-    const evalRes = evaluateActiveFlasks(build, 0, { tinctureEffectPct: 71 });
+    const evalRes = evaluateActiveFlasks(build, 0, { tinctureEffectPct: 71, tinctureLimit: 2 });
     expect(evalRes.perFlask[0]?.effectMult).toBe(2.47);
     expect(evalRes.perFlask[1]?.effectMult).toBe(2.47);
     // Exact PoB1 integer outputs: floor(162*2.47)=400, floor(30*2.47)=74, floor(243*2.47)=600, floor(46*2.47)=113

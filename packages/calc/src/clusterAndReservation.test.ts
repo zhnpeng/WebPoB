@@ -732,10 +732,10 @@ describe('clusterAndReservation — Pool-Zeroing & Keystone/Unique Rules', () =>
     expect(res.supremeEgo).toBe(true);
     expect(db.flag('SelfAurasOnlyAffectYou')).toBe(true);
 
-    // 2. The Apostate (converts Armour ES -> Base Life)
+    // 2. The Apostate (zero base ES on itself; converts equipped Armour ES -> Base Life)
     const dbApostate = new ModDB();
     dbApostate.addMod({ name: 'Life', type: 'BASE', value: 1000, flags: 0, keywordFlags: 0, source: 'Base' });
-    dbApostate.addMod({ name: 'EnergyShield', type: 'BASE', value: 600, flags: 0, keywordFlags: 0, source: 'Item (Body Armour)' });
+    dbApostate.addMod({ name: 'EnergyShield', type: 'BASE', value: 600, flags: 0, keywordFlags: 0, source: 'Item (Helmet)' });
     const resApostate = applyPoolZeroingAndKeystoneRules({
       game: 'poe1',
       db: dbApostate,
@@ -747,9 +747,20 @@ describe('clusterAndReservation — Pool-Zeroing & Keystone/Unique Rules', () =>
             name: 'The Apostate',
             baseName: 'Cabalist Regalia',
             rarity: 'UNIQUE',
-            armourStats: { energyShield: 600 },
+            armourStats: { energyShield: 0 },
             localStatsPrecomputed: true,
             explicits: ['Gain Maximum Life instead of Maximum Energy Shield from Equipped Armour Items'],
+          }),
+        },
+        {
+          slot: 'Helmet',
+          item: mkItem({
+            id: 'hubris',
+            name: 'Sanctum Crown',
+            baseName: 'Hubris Circlet',
+            rarity: 'RARE',
+            armourStats: { energyShield: 600 },
+            localStatsPrecomputed: true,
           }),
         },
       ],
