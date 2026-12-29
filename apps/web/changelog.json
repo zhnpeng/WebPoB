@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.9.92",
+    "date": "2026-12-30",
+    "notes": {
+      "zh-CN": [
+        "PoE 2「配置」面板新增「敌人溃烂伤口层数（0–20）」选填项并接入中毒伤害结算：模拟从中毒目标身上提取穿刺时施加的溃烂伤口（每层使目标身上的中毒效果总增 2%，最多 20 层即总增 40%），对中毒相关构筑智能展开显示并支持按「溃烂伤口」「穿刺」关键词搜索，同时完整接入玩家与友方中毒每秒伤害、「计算明细 → 中毒每秒伤害」来源拆解、跨构筑对比配置差异以及构筑分享码导入导出。"
+      ],
+      "zh-TW": [
+        "PoE 2「設定」面板新增「敵人潰爛傷口層數（0–20）」選填項並接入中毒傷害結算：模擬從中毒目標身上提取穿刺時施加的潰爛傷口（每層使目標身上的中毒效果更多 2%，最多 20 層即更多 40%），對中毒相關流派智慧展開顯示並支援依「潰爛傷口」「穿刺」關鍵字搜尋，同時完整接入玩家與友方中毒每秒傷害、「計算明細 → 中毒每秒傷害」來源拆解、跨流派對比設定差異以及流派分享碼匯入匯出。"
+      ],
+      "en": [
+        "Added an “Enemy Festering Wounds stacks (0–20)” option to the PoE 2 Configuration tab and wired it into Poison damage calculations: models Festering Wounds inflicted when extracting Impale from a Poisoned target (2% more Poison Effect on targets per stack, up to 20 stacks for 40% more), automatically surfaces for Poison builds and matches “Festering Wounds” / “Impale” search queries, and integrates across player and ally Poison DPS, Calcs Poison DPS provenance breakdowns, cross-build Compare configuration diffs, and build share-code import/export."
+      ]
+    }
+  },
+  {
     "version": "0.9.91",
     "date": "2026-12-30",
     "notes": {
