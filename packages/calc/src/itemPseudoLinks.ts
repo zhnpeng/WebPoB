@@ -89,10 +89,9 @@ export function activeMatchesItemSupportScope(
 
 /**
  * Shared upstream-PoB `addBestSupport` deduplication & winner selector:
- * - Same gem id: highest effective level, tie-breaking by effective quality.
+ * - Same gem id: highest effective level, then highest effective quality, then first socket.
  * - PoE 1: Awakened variants supersede normal variants of the same support family.
- * - PoE 2: Tiered variants of the same support family (`I`–`V` or untiered vs `II`) cannot stack
- *   in the same skill group; higher tier wins, tie-breaking by effective level then quality.
+ * - PoE 2: Distinct gems within a support family use the highest tier, then the last socket.
  */
 export function selectBestSupportChoices<
   T extends { def: GemDefinition; lower: string; effSupLevel: number; effSupQuality: number },
@@ -120,13 +119,7 @@ export function selectBestSupportChoices<
         candFamily.familyKey === otherFamily.familyKey
       ) {
         replacedOrSuperseded = true;
-        if (
-          candFamily.tier > otherFamily.tier ||
-          (candFamily.tier === otherFamily.tier &&
-            (candidate.effSupLevel > other.effSupLevel ||
-              (candidate.effSupLevel === other.effSupLevel &&
-                candidate.effSupQuality > other.effSupQuality)))
-        ) {
+        if (candFamily.tier >= otherFamily.tier) {
           bestSupports[idx] = candidate;
         }
         break;

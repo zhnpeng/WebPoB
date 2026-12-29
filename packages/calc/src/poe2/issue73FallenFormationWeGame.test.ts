@@ -229,22 +229,47 @@ describe('PoE 2 Uhtred support families', () => {
   });
 
   it.each([
-    ['uhtredexodussupport', 'uhtredomensupport', 3],
-    ['uhtredomensupport', 'uhtredexodussupport', 0],
-    ['uhtredexodussupport', 'uhtredaugurysupport', 3],
-  ] as const)('uses socket order when %s and %s share a family', (first, second, levelBonus) => {
+    ['uhtredexodussupport', 'uhtredomensupport', 19],
+    ['uhtredomensupport', 'uhtredexodussupport', 22],
+    ['uhtredexodussupport', 'uhtredaugurysupport', 19],
+  ] as const)('resolves Arctic Armour with %s followed by %s at level %i', (first, second, level) => {
+    const build = createEmptyBuild('poe2');
+    build.level = 90;
+    build.config.customMods = '+100 to Spirit';
     const armour = group('armour', 'arcticarmour', first, second);
+    build.skills = [armour];
+    build.mainSkillGroupId = armour.id;
     const { active, def, supports } = socketedLinks(armour);
-    expect(resolvePoe2LinkedSupports(def, active, armour, supports)).toEqual(levelBonus ? [supports[0]] : []);
-    expect(resolvePoe2LinkedGemBonuses(def, active, armour, supports, new ModDB(), []).levelBonus).toBe(levelBonus);
+    expect(resolvePoe2LinkedSupports(def, active, armour, supports)).toEqual(level === 22 ? [supports[1]] : []);
+    expect(runCalcSetup(build).auraEval.auras.find(aura => aura.gemId === def.id)?.level).toBe(level);
+    expect(calculateBuild(build).defence.spiritReservations).toContainEqual(expect.objectContaining({
+      gemId: def.id, baseFlat: 30, reserved: 30,
+    }));
   });
 
-  it('counts Constellation and Second Wind as one other support family', () => {
-    const cry = group('cry', 'seismiccry', 'uhtredomensupport', 'uhtredsconstellationsupport', 'secondwindsupport');
+  it.each([
+    ['uhtredsconstellationsupport', 'secondwindsupport', 2],
+    ['uhtredsconstellationsupport', 'secondwindsupporttwo', 2],
+    ['secondwindsupporttwo', 'uhtredsconstellationsupport', 1],
+  ] as const)('counts %s and %s as one other support family', (first, second, winnerIndex) => {
+    const cry = group('cry', 'seismiccry', 'uhtredomensupport', first, second);
     const { active, def, supports } = socketedLinks(cry);
     expect(supports.every(({ gem }) => canSupportActiveSkill(gem, def))).toBe(true);
-    expect(resolvePoe2LinkedSupports(def, active, cry, supports)).toEqual(supports.slice(0, 2));
+    expect(resolvePoe2LinkedSupports(def, active, cry, supports)).toEqual([supports[0], supports[winnerIndex]]);
     expect(resolvePoe2LinkedGemBonuses(def, active, cry, supports, new ModDB(), []).levelBonus).toBe(2);
+  });
+
+  it.each([
+    [3, 0, 1],
+    [2, 20, 1],
+    [2, 10, 0],
+    [1, 23, 0],
+  ])('selects between Exodus copies when the later socket has level %i and quality %i', (level, quality, winner) => {
+    const armour = group('armour', 'arcticarmour', 'uhtredexodussupport', 'uhtredexodussupport');
+    Object.assign(armour.gems[1]!, { level: 2, quality: 10 });
+    Object.assign(armour.gems[2]!, { level, quality });
+    const { active, def, supports } = socketedLinks(armour);
+    expect(resolvePoe2LinkedSupports(def, active, armour, supports)).toEqual([supports[winner]]);
   });
 
   it('excludes Uhtred’s gem level supports from single-level skills', () => {

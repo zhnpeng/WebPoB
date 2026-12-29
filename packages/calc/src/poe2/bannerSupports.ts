@@ -34,8 +34,18 @@ export function resolvePoe2LinkedSupports(
   });
   const byFamily = new Map<string, LinkedSupport>();
   for (const support of compatible) {
-    const { familyKey: family } = parseSupportFamily(support.gem);
-    if (!byFamily.has(family)) byFamily.set(family, support);
+    const { familyKey, tier } = parseSupportFamily(support.gem);
+    const existing = byFamily.get(familyKey);
+    if (existing?.gem.id === support.gem.id) {
+      const { level, quality } = support.instance;
+      const isStronger = level > existing.instance.level
+        || (level === existing.instance.level && quality > existing.instance.quality);
+      if (!isStronger) continue;
+    } else if (existing && tier < parseSupportFamily(existing.gem).tier) {
+      continue;
+    }
+    // Distinct gems of the same tier replace the earlier socket in their family.
+    byFamily.set(familyKey, support);
   }
   const otherSupports = byFamily.size - 1;
   return [...byFamily.values()].filter(({ gem }) => {
