@@ -1789,25 +1789,46 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   };
 
   const linkedRowsByGrants = new Map<ItemGrantMatch[], number>();
+  const rawBareRowsByGrants = new Map<ItemGrantMatch[], number>();
+  const linkedLevelsByGrants = new Map<ItemGrantMatch[], Map<number, number>>();
   const skillRows = (bundle.skills?.skills ?? []).map(rawSk => {
     const supportList = rawSk.socketedItems ?? [];
     const { activeDef, skillMinion, nameSpec } = resolveWeGameMinionGem(rawSk);
     const itemGrants = activeDef && !rawSk.inventoryId ? grantsByGemId.get(activeDef.id) : undefined;
-    if (itemGrants?.length && supportList.length > 0) {
-      linkedRowsByGrants.set(itemGrants, (linkedRowsByGrants.get(itemGrants) ?? 0) + 1);
+    const gemMeta = extractGemLevelAndQuality(rawSk.properties);
+    if (itemGrants?.length) {
+      if (supportList.length > 0) {
+        linkedRowsByGrants.set(itemGrants, (linkedRowsByGrants.get(itemGrants) ?? 0) + 1);
+        if (gemMeta.hasExplicitLevel) {
+          const byLevel = linkedLevelsByGrants.get(itemGrants) ?? new Map<number, number>();
+          byLevel.set(gemMeta.level, (byLevel.get(gemMeta.level) ?? 0) + 1);
+          linkedLevelsByGrants.set(itemGrants, byLevel);
+        }
+      } else if (!skillMinion && !nameSpec) {
+        rawBareRowsByGrants.set(itemGrants, (rawBareRowsByGrants.get(itemGrants) ?? 0) + 1);
+      }
     }
-    return { rawSk, activeDef, skillMinion, nameSpec, supportList, itemGrants };
+    return { rawSk, activeDef, skillMinion, nameSpec, supportList, itemGrants, ...gemMeta };
   });
 
   const bareRowsByGrants = new Map<ItemGrantMatch[], number>();
-  const keptSkills = skillRows.filter(({ activeDef, skillMinion, nameSpec, supportList, itemGrants }) => {
+  const keptSkills = skillRows.filter(({ activeDef, skillMinion, nameSpec, supportList, itemGrants, level, hasExplicitLevel }) => {
     if (!activeDef || supportList.length > 0) return true;
 
-    // Keep enough bare rows to claim equipment grants not represented by linked rows.
+    // Keep enough bare rows to claim equipment grants not represented by linked rows,
+    // skipping redundant bare copies of an already-linked grant level when other bare rows remain.
     if (itemGrants?.length && !skillMinion && !nameSpec) {
+      const remainingRawBare = (rawBareRowsByGrants.get(itemGrants) ?? 1) - 1;
+      rawBareRowsByGrants.set(itemGrants, remainingRawBare);
       const bareCount = bareRowsByGrants.get(itemGrants) ?? 0;
       const linkedCount = linkedRowsByGrants.get(itemGrants) ?? 0;
-      if (bareCount >= itemGrants.length - linkedCount) return false;
+      const maxBare = itemGrants.length - linkedCount;
+      if (bareCount >= maxBare) return false;
+      if (hasExplicitLevel && remainingRawBare >= maxBare - bareCount) {
+        const grantsAtLevel = itemGrants.filter(grant => grant.level === level).length;
+        const linkedAtLevel = linkedLevelsByGrants.get(itemGrants)?.get(level) ?? 0;
+        if (grantsAtLevel > 0 && linkedAtLevel >= grantsAtLevel) return false;
+      }
       bareRowsByGrants.set(itemGrants, bareCount + 1);
       return true;
     }
@@ -1818,7 +1839,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     if (seenBareActiveIds.has(bareDedupKey)) return false;
     seenBareActiveIds.add(bareDedupKey);
     return true;
-  }).map(entry => ({ ...entry, ...extractGemLevelAndQuality(entry.rawSk.properties) }));
+  });
 
   // Each gem ID has a single item-grant list. Only a single surviving row
   // for that list can supply links to multiple equipment scopes.
@@ -1837,12 +1858,27 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   for (const [itemGrants, entries] of entriesByItemGrants) {
     if (entries.length < 2) continue;
     const remaining = [...itemGrants];
-    // Claim every explicit level match before giving out leftover grants in row order.
+    const grantsByLevel = new Map<number, number>();
+    for (const grant of itemGrants) {
+      grantsByLevel.set(grant.level, (grantsByLevel.get(grant.level) ?? 0) + 1);
+    }
+    const explicitByLevel = new Map<number, number>();
     for (const entry of entries) {
-      const { level, hasExplicitLevel } = entry;
-      if (!hasExplicitLevel) continue;
-      const match = remaining.findIndex(grant => grant.level === level);
-      if (match >= 0) assignedGrants.set(entry, remaining.splice(match, 1)[0]!);
+      if (entry.hasExplicitLevel) {
+        explicitByLevel.set(entry.level, (explicitByLevel.get(entry.level) ?? 0) + 1);
+      }
+    }
+    // Claim every explicit level match before giving out leftover grants in row order.
+    // When more explicit rows share a level than items grant that level, linked rows
+    // claim that level ahead of redundant bare copies.
+    for (const deferContestedBare of [true, false]) {
+      for (const entry of entries) {
+        if (assignedGrants.has(entry) || !entry.hasExplicitLevel) continue;
+        const contested = (explicitByLevel.get(entry.level) ?? 0) > (grantsByLevel.get(entry.level) ?? 0);
+        if (deferContestedBare && contested && entry.supportList.length === 0) continue;
+        const match = remaining.findIndex(grant => grant.level === entry.level);
+        if (match >= 0) assignedGrants.set(entry, remaining.splice(match, 1)[0]!);
+      }
     }
     for (const entry of entries) {
       if (assignedGrants.has(entry)) continue;

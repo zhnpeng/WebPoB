@@ -1918,6 +1918,42 @@ describe('Weapon Set III character import', () => {
   });
 
   it.each([
+    { label: 'bare-first', indices: [0, 2] },
+    { label: 'linked-first', indices: [2, 0] },
+    { label: 'surplus-bare-20-before-bare-18', indices: [0, 1, 2] },
+    { label: 'bare-18-before-surplus-bare-20', indices: [1, 0, 2] },
+  ])('prioritizes explicit linked Level 20 Transience over redundant bare Level 20 ($label)', ({ indices }) => {
+    const candidates = [
+      { baseType: 'Transience', properties: [levelProperty(20)], socketedItems: [] },
+      { baseType: 'Transience', properties: [levelProperty(18)], socketedItems: [] },
+      { baseType: 'Transience', properties: [levelProperty(20)], socketedItems: [{ baseType: 'Vitality', support: true }] },
+    ];
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Offhand', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3,
+          implicitMods: ['Grants Skill: Level 20 Transience'] },
+        { inventoryId: 'Offhand2', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3,
+          implicitMods: ['Grants Skill: Level 18 Transience'] },
+      ] },
+      skills: { skills: [...indices.map(i => candidates[i]!), { inventoryId: 'SkillSlots', baseType: 'Fireball' }] },
+    });
+    for (const version of [build, xmlToBuild(buildToPobXml(build))]) {
+      const groups = version.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
+      expect(groups).toHaveLength(2);
+      expect(groups.find(group => group.slot === 'Weapon 2')).toMatchObject({
+        weaponSets: [1],
+        gems: [{ gemId: 'poe2_transience', level: 20, fromItem: true }, { gemId: 'poe2_vitalitysupport' }],
+      });
+      expect(groups.find(group => group.slot === 'Weapon 2 Swap')).toMatchObject({
+        weaponSets: [2],
+        gems: [{ gemId: 'poe2_transience', level: 18, fromItem: true }],
+      });
+      expect(calculateBuild({ ...version, activeWeaponSet: 1 }).defence.spiritReserved).toBe(20);
+      expect(calculateBuild({ ...version, activeWeaponSet: 2 }).defence.spiritReserved).toBe(0);
+    }
+  });
+
+  it.each([
     { secondEntry: false, support: false, weaponLevel: 19, set2Resist: 28 },
     { secondEntry: true, support: false, weaponLevel: 19, set2Resist: 28 },
     { secondEntry: false, support: true, weaponLevel: 19, set2Resist: 28 },
