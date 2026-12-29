@@ -105,22 +105,17 @@ function makeBuild(
 
 function resetStore(
   build: Build,
-  opts: { treePaintMode?: PaintMode; showAllocationOrder?: boolean } = {},
+  opts: { treePaintMode?: PaintMode } = {},
 ) {
   useWebPobStore.setState({
     build,
     treePaintMode: opts.treePaintMode ?? 'shared',
-    showAllocationOrder: false,
     past: [],
     future: [],
     canUndo: false,
     canRedo: false,
     ensureOfficialDataLoaded: vi.fn(async () => {}),
   });
-  if (opts.showAllocationOrder) {
-    useWebPobStore.getState().setShowAllocationOrder(true);
-    useWebPobStore.setState({ past: [], future: [], canUndo: false, canRedo: false });
-  }
   return useWebPobStore.getState();
 }
 
@@ -393,7 +388,7 @@ describe('Section 1: Deterministic Multi-Node Selection & Cycle Scenarios', () =
   it('1. Locked hidden notable bypass on multi-node click (48549 Aspect of the Sisters) + outward bridged extension', () => {
     const witchStart = treePoe2.classStartNodeIds.Witch!;
     const build = makeBuild('poe2', treePoe2, 'Witch', [witchStart]);
-    resetStore(build, { treePaintMode: 'shared', showAllocationOrder: true });
+    resetStore(build, { treePaintMode: 'shared' });
 
     // Allocate class start -> 23209 -> 53835 (Lunaris' Despair only; 48549 is still locked)
     useWebPobStore.getState().togglePassiveNode(23209);
@@ -535,7 +530,7 @@ describe('Section 1: Deterministic Multi-Node Selection & Cycle Scenarios', () =
       49326,
       43370,
     ]);
-    resetStore(unlockedBuild, { treePaintMode: 'shared', showAllocationOrder: true });
+    resetStore(unlockedBuild, { treePaintMode: 'shared' });
     expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(55483);
     expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(40318);
     expect(useWebPobStore.getState().build.tree.allocatedNodeIds).not.toContain(38971);
@@ -557,7 +552,7 @@ describe('Section 1: Deterministic Multi-Node Selection & Cycle Scenarios', () =
   it('3. Two-tier chained hidden cluster (20677 Oath -> 10451 Teachings -> 49819 Commandments of Silence)', () => {
     const shadowStart = treePoe2.classStartNodeIds.Shadow!;
     const build = makeBuild('poe2', treePoe2, 'Shadow', [shadowStart]);
-    resetStore(build, { treePaintMode: 'shared', showAllocationOrder: true });
+    resetStore(build, { treePaintMode: 'shared' });
 
     // Before 20677 is allocated, both Tier 1 (10451) and Tier 2 (49819) are rejected
     useWebPobStore.getState().togglePassiveNode(10451);
@@ -655,7 +650,7 @@ describe('Section 1: Deterministic Multi-Node Selection & Cycle Scenarios', () =
     const ring = findSimpleRingFromClassStart(tree, classId, 2);
     const startId = tree.classStartNodeIds[classId]!;
     const build = makeBuild(game, tree, classId, [startId]);
-    resetStore(build, { treePaintMode: 'shared', showAllocationOrder: true });
+    resetStore(build, { treePaintMode: 'shared' });
 
     // One-click allocate trunk -> sideA -> sideB to close the ring
     useWebPobStore.getState().togglePassiveNode(ring.lca);
@@ -716,7 +711,7 @@ describe('Section 1: Deterministic Multi-Node Selection & Cycle Scenarios', () =
     const ring = findSimpleRingFromClassStart(treePoe2, 'Witch', 2);
     const startId = treePoe2.classStartNodeIds.Witch!;
     const build = makeBuild('poe2', treePoe2, 'Witch', [startId]);
-    resetStore(build, { treePaintMode: 'shared', showAllocationOrder: true });
+    resetStore(build, { treePaintMode: 'shared' });
 
     // Build trunk + sideA in shared mode (top node = sideA[sideA.length - 1])
     useWebPobStore.getState().togglePassiveNode(ring.lca);
@@ -820,7 +815,7 @@ describe('Section 2: Deterministic Seeded Property / Invariant Fuzz Suite', () =
     ];
 
     const build = makeBuild('poe2', treePoe2, 'Shadow', [shadowStart]);
-    resetStore(build, { treePaintMode: 'shared', showAllocationOrder: true });
+    resetStore(build, { treePaintMode: 'shared' });
 
     const rand = createMulberry32(0x5eed2026);
     const paintModes: PaintMode[] = ['shared', 'set1', 'set2'];
@@ -977,7 +972,7 @@ describe('Section 2: Deterministic Seeded Property / Invariant Fuzz Suite', () =
     expect(subgraph.length).toBeGreaterThanOrEqual(45);
 
     const build = makeBuild('poe1', treePoe1, 'Witch', [witchStart]);
-    resetStore(build, { treePaintMode: 'shared', showAllocationOrder: true });
+    resetStore(build, { treePaintMode: 'shared' });
 
     const rand = createMulberry32(0x5eed1030);
     const expectedPast: TreeLaneSnapshot[] = [];

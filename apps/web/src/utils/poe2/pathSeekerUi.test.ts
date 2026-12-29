@@ -131,7 +131,6 @@ function seedPathfinder(locale: Locale = 'en'): void {
     activeTab: 'tree',
     treeFocusMode: false,
     treePaintMode: 'shared',
-    showAllocationOrder: false,
     calc: createEmptyCalcOutput(build),
     calcReady: true,
     dataLoading: false,

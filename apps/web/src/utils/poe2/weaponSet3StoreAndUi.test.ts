@@ -61,7 +61,7 @@ beforeAll(() => registerTreeData(tree));
 beforeEach(() => {
   const build = fixture();
   store.setState({ build, calc: createEmptyCalcOutput(build), calcReady: false, dataLoading: false,
-    past: [], future: [], treePaintMode: 'set3', showAllocationOrder: true });
+    past: [], future: [], treePaintMode: 'set3' });
 });
 
 describe('native Set III store transitions', () => {
@@ -69,6 +69,7 @@ describe('native Set III store transitions', () => {
     const build = fixture();
     build.tree.weaponSet1NodeIds = [3];
     build.tree.weaponSet2NodeIds = [103];
+    build.tree.allocationOrder = [2, 3];
     store.setState({ build });
     store.getState().togglePassiveNode(5);
     const next = store.getState().build;

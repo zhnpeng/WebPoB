@@ -59,11 +59,12 @@ class TestPath {
   arc = vi.fn();
 }
 
-function mount({ search = '', jump = '', extraHits = 0, oracle = false }:
-  { search?: string; jump?: string; extraHits?: number; oracle?: boolean } = {}) {
+function mount({ search = '', jump = '', extraHits = 0, oracle = false, allocationOrder }:
+  { search?: string; jump?: string; extraHits?: number; oracle?: boolean; allocationOrder?: number[] } = {}) {
   const build = createEmptyBuild('poe2');
   build.tree.treeVersion = 'canvas-motion';
   build.tree.allocatedNodeIds = [1, 2];
+  if (allocationOrder) build.tree.allocationOrder = allocationOrder;
   const nodes: Record<number, PassiveNode> = {
     1: { id: 1, name: { en: 'Start', zh: '起点' }, kind: 'start', x: 0, y: 0, stats: [], adjacent: [2] },
     2: { id: 2, name: { en: 'Test', zh: '测试' }, kind: 'keystone', x: 500, y: 0, stats: [], adjacent: [1, 3] },
@@ -103,6 +104,7 @@ function mount({ search = '', jump = '', extraHits = 0, oracle = false }:
     searchRing: vi.fn(),
     createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
     stroke: vi.fn(), clip: vi.fn(), drawImage: vi.fn(), setTransform: vi.fn(), strokeText: vi.fn(),
+    roundRect: vi.fn(),
   };
   const ctx = new Proxy<Record<string, unknown>>({ ...calls }, {
     get: (obj, key: string) => obj[key] ?? (() => {}),
@@ -140,7 +142,7 @@ function mount({ search = '', jump = '', extraHits = 0, oracle = false }:
   const controls = children.find(el => el?.props?.['data-testid'] === 'tree-camera-controls')!.props.children;
   view.props.ref.current = surface;
   canvas.ref.current = surface;
-  for (const key of ['__WEBPOB_TREE_METRICS__', 'pendingOrderBadges', 'new ResizeObserver', "addEventListener('wheel'"]) {
+  for (const key of ['__WEBPOB_TREE_METRICS__', 'drawCanvasRef.current = drawCanvas', 'new ResizeObserver', "addEventListener('wheel'"]) {
     hooks.effects.find(run => run.toString().replaceAll('"', "'").includes(key))!();
   }
   const metrics = (window as any).__WEBPOB_TREE_METRICS__;
@@ -154,7 +156,7 @@ function mount({ search = '', jump = '', extraHits = 0, oracle = false }:
     currentTarget: surface, clientX, clientY: 200, pointerId, pointerType, button: 0,
   });
   const wheel = surface.addEventListener.mock.calls.find(([name]) => name === 'wheel')![1];
-  return { canvas, surface, calls, frame, frames, resizes, resize, metrics, pointer, controls, wheel, rect, render };
+  return { view, canvas, surface, calls, frame, frames, resizes, resize, metrics, pointer, controls, wheel, rect, render };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -204,7 +206,7 @@ describe('passive tree camera and render loop', () => {
     expect(buildPassiveSearchIndex).not.toHaveBeenCalled();
     expect(surface).toMatchObject({ width: 1352, height: 902 });
     expect(metrics.duplicateVisibleCoordCount).toBe(0);
-    expect(metrics.getAllocationOrderMap()).toEqual({});
+    expect(metrics).not.toHaveProperty('getAllocationOrderMap');
     const paths = calls.stroke.mock.calls.map(([path]) => path).filter(path => path instanceof TestPath);
     expect(paths).toHaveLength(2);
     expect(calls.drawImage.mock.calls.some(([image]) => image === 'atlas')).toBe(true);
@@ -320,5 +322,26 @@ describe('passive tree camera and render loop', () => {
     canvas.onPointerCancel(pointer(325, 1, 'touch'));
     expect(hooks.setState).toHaveBeenCalledTimes(1);
     expect(store.getState().build.tree.allocatedNodeIds).toEqual([1, 2]);
+  });
+
+  it('omits allocation-order numbering controls and canvas step capsules even when internal allocationOrder exists', () => {
+    const { view, calls, metrics } = mount({ allocationOrder: [2] });
+    const collectTestIds = (node: unknown, out = new Set<string>()): Set<string> => {
+      if (!node || typeof node !== 'object') return out;
+      if (Array.isArray(node)) {
+        for (const item of node) collectTestIds(item, out);
+        return out;
+      }
+      const el = node as { props?: { 'data-testid'?: string; children?: unknown } };
+      if (typeof el.props?.['data-testid'] === 'string') out.add(el.props['data-testid']);
+      collectTestIds(el.props?.children, out);
+      return out;
+    };
+    const testIds = collectTestIds(view);
+    expect(testIds.has('tree-allocation-order-btn')).toBe(false);
+    expect(testIds.has('mobile-tree-allocation-order-btn')).toBe(false);
+    expect(testIds.has('tree-node-order-badge')).toBe(false);
+    expect(metrics).not.toHaveProperty('getAllocationOrderMap');
+    expect(calls.roundRect).not.toHaveBeenCalled();
   });
 });

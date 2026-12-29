@@ -193,9 +193,6 @@ interface WebPobState {
   craftHandoff: CraftBenchHandoff | null;
   treePaintMode: TreePaintMode;
   treeFocusMode: boolean;
-  showAllocationOrder: boolean;
-  setShowAllocationOrder: (enabled: boolean) => void;
-  toggleAllocationOrder: () => void;
   corsProxyUrl: string;
   dataLoading: boolean;
   calcReady: boolean;
@@ -879,9 +876,9 @@ export function clearPendingAutosaveForTest(): void {
 function reconcileBuildAllocationOrder(
   build: Build,
   tree: PassiveTreeData,
-  opts?: { force?: boolean; appendedPath?: readonly number[] },
+  opts?: { appendedPath?: readonly number[] },
 ): Build {
-  if (!opts?.force && !hasSpecAllocationOrder(build.tree)) return build;
+  if (!hasSpecAllocationOrder(build.tree)) return build;
   const startId = tree.classStartNodeIds[build.classId];
   const primaryRootIds = [startId, ...resolveActiveAlternateClassStartIds(build, tree)]
     .filter((id): id is number => id !== undefined);
@@ -1062,8 +1059,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       opts.autoPickTarget.outputPublished = false;
       pendingAutoPickTarget = opts.autoPickTarget;
     } else if (pendingAutoPickTarget) {
-      // Any replacement calculation (including non-history mutations such as setShowAllocationOrder)
-      // supersedes the pending auto-pick and takes independent ownership of calcReady.
+      // Any replacement calculation supersedes the pending auto-pick and takes independent ownership of calcReady.
       pendingAutoPickTarget = null;
     }
     set({ calcReady: false, calcError: null });
@@ -1326,7 +1322,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     // Imports keep their exact metadata until their versioned tree has loaded.
     const ordered = opts?.clearHistory ? reconciled : reconcileBuildAllocationOrder(
       reconciled, getTreeForGame(reconciled.game, reconciled.tree.treeVersion),
-      { force: get().showAllocationOrder },
     );
     const withCharms = ordered.game === 'poe2' && !/^0[_.]/.test(ordered.tree.treeVersion)
       ? reconcilePoe2CharmSlots(prevBuild, ordered, getTreeForGame('poe2', ordered.tree.treeVersion)) : ordered;
@@ -1485,16 +1480,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     craftHandoff: null,
     treePaintMode: 'shared',
     treeFocusMode: false,
-    showAllocationOrder: hasSpecAllocationOrder(initial.build.tree),
-    setShowAllocationOrder: (enabled) => {
-      set({ showAllocationOrder: enabled });
-      if (enabled) {
-        const cur = get().build;
-        void commitBuild(reconcileBuildAllocationOrder(cur, getTreeForGame(cur.game, cur.tree.treeVersion),
-          { force: true }), { recordHistory: false });
-      }
-    },
-    toggleAllocationOrder: () => get().setShowAllocationOrder(!get().showAllocationOrder),
     corsProxyUrl: DEFAULT_CORS_PROXY,
     dataLoading: !hasOfficialTreeLoaded(initial.build.game, initial.build.tree.treeVersion),
     calcReady: false,
@@ -1849,22 +1834,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     undo: () => {
-      const { past, future, build, showAllocationOrder } = get();
+      const { past, future, build } = get();
       if (past.length === 0) return;
       userHasInteractedWithBuild = true;
       ++buildMutationSeq;
       const rawPrevious = past[past.length - 1]!;
-      const previous = migrateLegacyWeaponSet3Build(
-        showAllocationOrder && !hasSpecAllocationOrder(rawPrevious.tree)
-          ? normalizeActiveBuildSets(
-              reconcileBuildAllocationOrder(
-                rawPrevious,
-                getTreeForGame(rawPrevious.game, rawPrevious.tree.treeVersion),
-                { force: true },
-              ),
-            )
-          : rawPrevious,
-      ).build;
+      const previous = migrateLegacyWeaponSet3Build(rawPrevious).build;
       const nextPast = past.slice(0, -1);
       const nextFuture = [build, ...future].slice(0, MAX_HISTORY);
       persistState(previous, get().locale);
@@ -1882,22 +1857,12 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
     },
 
     redo: () => {
-      const { past, future, build, showAllocationOrder } = get();
+      const { past, future, build } = get();
       if (future.length === 0) return;
       userHasInteractedWithBuild = true;
       ++buildMutationSeq;
       const rawNext = future[0]!;
-      const next = migrateLegacyWeaponSet3Build(
-        showAllocationOrder && !hasSpecAllocationOrder(rawNext.tree)
-          ? normalizeActiveBuildSets(
-              reconcileBuildAllocationOrder(
-                rawNext,
-                getTreeForGame(rawNext.game, rawNext.tree.treeVersion),
-                { force: true },
-              ),
-            )
-          : rawNext,
-      ).build;
+      const next = migrateLegacyWeaponSet3Build(rawNext).build;
       const nextFuture = future.slice(1);
       const nextPast = [...past, build].slice(-MAX_HISTORY);
       persistState(next, get().locale);
@@ -2276,7 +2241,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       applyProtectedDestructiveAction(cur, sample, () => {
         set((state) => ({
           treePaintMode: 'shared',
-          showAllocationOrder: false,
           craftHandoff: null,
           recoverableDraft: null,
           ...(game === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab } : {}),
@@ -2293,7 +2257,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       return applyProtectedDestructiveAction(cur, sample, () => {
         set((state) => ({
           treePaintMode: 'shared',
-          showAllocationOrder: false,
           recoverableDraft: null,
           ...(targetGame === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab, craftHandoff: null } : {}),
         }));
@@ -2308,7 +2271,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       applyProtectedDestructiveAction(cur, blank, () => {
         set((state) => ({
           treePaintMode: 'shared',
-          showAllocationOrder: false,
           recoverableDraft: null,
           ...(targetGame === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab, craftHandoff: null } : {}),
         }));
@@ -2369,7 +2331,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       }
       set((state) => ({
         treePaintMode: 'shared',
-        showAllocationOrder: hasSpecAllocationOrder(effectiveBuild.tree),
         recoverableDraft: null,
         craftHandoff: null,
         ...(effectiveBuild.game === 'poe1' && state.activeTab === 'craft' ? { activeTab: 'items' as ActiveTab } : {}),
@@ -2766,7 +2727,6 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
       ) {
         const nextBuild = toggleClusterSubgraphNode(cur, tree, rawNodeId);
         if (nextBuild !== cur) commitBuild(reconcileBuildAllocationOrder(nextBuild, tree, {
-          force: get().showAllocationOrder,
           appendedPath: [...nextBuild.tree.allocatedNodeIds, ...(nextBuild.tree.clusterNodeIds ?? [])]
             .filter(id => !cur.tree.allocatedNodeIds.includes(id) && !cur.tree.clusterNodeIds?.includes(id)),
         }), { coalesceCalc: true });
@@ -2921,7 +2881,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
               weaponSet2NodeIds: [...set2Set],
               weaponSet3NodeIds: [...set3Set],
             },
-          }, tree, { force: get().showAllocationOrder, appendedPath: path }), { coalesceCalc: true });
+          }, tree, { appendedPath: path }), { coalesceCalc: true });
           return;
         }
         return;
@@ -2981,7 +2941,7 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         commitBuild(reconcileBuildAllocationOrder({
           ...canonicalCur,
           tree: nextTreeSpec,
-        }, tree, { force: get().showAllocationOrder, appendedPath: path }), { coalesceCalc: true });
+        }, tree, { appendedPath: path }), { coalesceCalc: true });
       }
     },
 

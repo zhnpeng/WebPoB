@@ -857,7 +857,7 @@ describe('URL imports and worker calculation settlement', () => {
     }
   });
 
-  it('gives setShowAllocationOrder replacement calculations independent readiness ownership in both completion orders', async () => {
+  it('gives replacement calculations independent readiness ownership in both completion orders', async () => {
     const { useWebPobStore: store } = await import('../store/useWebPobStore');
     const makeImported = (id: string): Build => ({
       ...createEmptyBuild('poe2'),
@@ -888,7 +888,7 @@ describe('URL imports and worker calculation settlement', () => {
     initCalcA.resolve(createEmptyCalcOutput(importedA));
     await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
 
-    store.getState().setShowAllocationOrder(true);
+    store.getState().setBuildMeta({ name: 'Edited A' });
     expect(store.getState().calcReady).toBe(false);
 
     const allocOutA = createEmptyCalcOutput(store.getState().build);
@@ -913,7 +913,6 @@ describe('URL imports and worker calculation settlement', () => {
     expect(store.getState().build.mainSkillGroupId).toBe('sg1');
 
     // Order B: stale picker resolves BEFORE replacement calc resolves
-    store.getState().setShowAllocationOrder(false);
     const importedB = makeImported('alloc-order-b');
     const initCalcB = deferred<CalcOutput>();
     const allocCalcB = deferred<CalcOutput>();
@@ -933,7 +932,7 @@ describe('URL imports and worker calculation settlement', () => {
     initCalcB.resolve(createEmptyCalcOutput(importedB));
     await vi.waitFor(() => expect(mocks.pickBest).toHaveBeenCalledTimes(1));
 
-    store.getState().setShowAllocationOrder(true);
+    store.getState().setBuildMeta({ name: 'Edited B' });
     pickB.resolve({
       mainSkillGroupId: 'sg2',
       activeWeaponSet: 1,

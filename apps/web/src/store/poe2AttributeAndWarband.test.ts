@@ -31,7 +31,7 @@ function empty(): Build {
 
 describe('PoE 2 attribute path allocation and override history', () => {
   beforeAll(() => registerTreeData(tree));
-  beforeEach(() => useWebPobStore.setState({ build: empty(), treePaintMode: 'shared', showAllocationOrder: false,
+  beforeEach(() => useWebPobStore.setState({ build: empty(), treePaintMode: 'shared',
     past: [], future: [], canUndo: false, canRedo: false }));
 
   it.each(['shared', 'set1', 'set2', 'set3'] as const)('preserves a multi-hop attribute path and its %s assignment through selection and undo', mode => {
@@ -100,7 +100,7 @@ describe('Master at Arms 1.0 tree editing', () => {
       ...base.tree, treeVersion: official.version, allocatedNodeIds: roots.slice(),
       weaponSet1NodeIds: [], weaponSet2NodeIds: [], weaponSet3NodeIds: [], masteryEffects: {},
     } };
-    useWebPobStore.setState({ build, treePaintMode: 'shared', showAllocationOrder: false,
+    useWebPobStore.setState({ build, treePaintMode: 'shared',
       past: [], future: [], canUndo: false, canRedo: false });
   });
 
