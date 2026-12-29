@@ -3372,7 +3372,10 @@ export function xmlToBuild(xml: string): Build {
     if (game === 'poe2' && key === 'witheredStacksFromYou' && attrs.number?.trim() && Number.isFinite(Number(attrs.number))) {
       config.witheredStacksFromYou = Math.max(0, Math.min(10, Math.trunc(Number(attrs.number))));
     }
-    if (game === 'poe2' && (key === 'multiplierFesteringWounds' || key === 'multiplierFesteringWoundStackCount') && attrs.number !== undefined) {
+    if (
+      game === 'poe2' && (key === 'multiplierFesteringWounds' || key === 'multiplierFesteringWoundStackCount') &&
+      attrs.number?.trim() && Number.isFinite(Number(attrs.number))
+    ) {
       config.festeringWoundsStacks = Math.max(0, Math.min(20, Math.trunc(Number(attrs.number))));
     }
     if (key === 'conditionEnemyFireExposure' && attrs.boolean) config.enemyFireExposure = attrs.boolean === 'true';

@@ -1098,7 +1098,10 @@ describe('PoE 2 Festering Wounds config', () => {
   });
 
   it.each(['multiplierFesteringWounds', 'multiplierFesteringWoundStackCount'])('normalizes numeric %s inputs', key => {
-    for (const [value, expected] of [['15.9', 15], ['25', 20], ['-2', 0], ['0', 0], ['NaN', undefined], ['Infinity', undefined], ['', undefined]] as const) {
+    for (const [value, expected] of [
+      ['15.9', 15], ['25', 20], ['-2', 0], ['0', 0],
+      ['abc', undefined], ['', undefined], [' ', undefined], ['NaN', undefined], ['Infinity', undefined],
+    ] as const) {
       const build = xmlToBuild(`<PathOfBuilding2><Build className="Witch" /><Config><Input name="${key}" number="${value}" /></Config></PathOfBuilding2>`);
       expect(build.config.festeringWoundsStacks).toBe(expected);
     }
