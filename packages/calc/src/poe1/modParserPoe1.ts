@@ -1,12 +1,20 @@
-import { KeywordFlag, ModFlag, type GameId, type Mod, type ModTag, type ModType } from '@webpob/core';
+import { KeywordFlag, ModFlag, type Mod, type ModTag, type ModType } from '@webpob/core';
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { parseModCompositional } from '../compositionalModParser.js';
+import type { ParseModOptions } from '../modParser.js';
 import { parseConditionalSuffix } from '../modTagEval.js';
+
+declare module '../modParser.js' {
+  interface ParseModOptions {
+    /** Equipment slot for PoE 1 item-local socket modifiers. */
+    slotName?: string;
+  }
+}
 
 export interface ModRule {
   poe1Only?: boolean;
   pattern: RegExp;
-  build: (match: RegExpMatchArray, source: string, opts?: { game?: GameId }) => Mod[];
+  build: (match: RegExpMatchArray, source: string, opts?: ParseModOptions) => Mod[];
 }
 
 function mkMod(
@@ -113,10 +121,14 @@ function resourceModName(raw: string): string {
   return raw;
 }
 
-function makeSocketedInTag(src: string): { type: 'SocketedIn'; slotName?: string } {
-  const m = src.match(/^Item \(([^)]+)\)/i);
-  return m?.[1] ? { type: 'SocketedIn', slotName: m[1] } : { type: 'SocketedIn' };
+function makeSocketedInTag(src: string, slotName?: string): { type: 'SocketedIn'; slotName?: string } {
+  const slot = slotName ?? src.match(/^Item \(([^)]+)\)/i)?.[1];
+  return slot ? { type: 'SocketedIn', slotName: slot } : { type: 'SocketedIn' };
 }
+
+const shieldCrushOrThrow: ModTag = {
+  type: 'SkillName', skillNameList: ['Shield Crush', 'Spectral Shield Throw'], includeTransfigured: true,
+};
 
 const POE1_AURA_EFFECT_CANONICAL_NAMES: Readonly<Record<string, string>> = {
   anger: 'Anger',
@@ -163,6 +175,74 @@ function dmgModName(raw?: string): string {
  * combat, defences, block, reservation, flasks, ailments, and endgame tree/cluster/unique mods.
  */
 export const POE1_EXTRA_MOD_RULES: ModRule[] = [
+  {
+    pattern: /^Primordial$/i,
+    build: (m, src) => parseModCompositional(m[0], src, { game: 'poe1' }),
+  },
+  {
+    pattern: /^(?:\+(\d+) to maximum number of Summoned Golems if you have (\d+) Primordial Items Socketed or Equipped|If you have (\d+) Primordial Jewels, can summon up to (\d+) additional Golems? at a time)$/i,
+    build: (m, src) => [{
+      ...mkMod('ActiveGolemLimit', 'BASE', Number(m[1] ?? m[4]), src),
+      tags: [{ type: 'MultiplierThreshold', var: 'PrimordialItem', threshold: Number(m[2] ?? m[3]) }],
+    }],
+  },
+  {
+    pattern: /^(\d+)% (increased|reduced) Golem Damage for each Type of Golem you have Summoned$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [{
+        ...mkMod('Damage', type, value, src, 0, KeywordFlag.Minion),
+        target: 'minion',
+        tags: [{ type: 'SkillType', skillType: 'Golem' }, { type: 'Multiplier', var: 'SummonedGolemTypes' }],
+      }];
+    },
+  },
+  {
+    pattern: /^Can summon up to (\d+) additional Golems? at a time$/i,
+    build: (m, src) => [mkMod('ActiveGolemLimit', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Shield Crush and Spectral Shield Throw do not gain Added Physical Damage based on Armour or Evasion on Shield$/i,
+    build: (_, src) => [{
+      ...mkMod('Condition:ShieldThrowCrushNoArmourEvasion', 'FLAG', true, src),
+      tags: [shieldCrushOrThrow],
+    }],
+  },
+  {
+    pattern: /^Shield Crush and Spectral Shield Throw gains? (\d+) to (\d+) Added (Lightning|Fire|Cold|Chaos) Damage per (\d+) Energy Shield on Shield$/i,
+    build: (m, src) => {
+      const element = capFirst(m[3]!);
+      const tags: ModTag[] = [
+        { type: 'Condition', var: 'OffHandAttack' },
+        { type: 'PerStat', stat: 'EnergyShieldOnWeapon 2', div: Number(m[4]) },
+        shieldCrushOrThrow,
+      ];
+      return ['Min', 'Max'].map((bound, index) => ({
+        ...mkMod(`${element}${bound}`, 'BASE', Number(m[index + 1]), src, ModFlag.Attack), tags,
+      }));
+    },
+  },
+  {
+    pattern: /^(\d+)% of Shield Crush and Spectral Shield Throw Physical Damage Converted to (Lightning|Fire|Cold|Chaos) Damage$/i,
+    build: (m, src) => [{
+      ...mkMod(`SkillPhysicalDamageConvertTo${capFirst(m[2]!)}`, 'BASE', Number(m[1]), src),
+      tags: [shieldCrushOrThrow],
+    }],
+  },
+  {
+    pattern: /^Projectiles gain (\d+)% of Non-Chaos Damage as extra Chaos Damage per Chain$/i,
+    build: (m, src) => [{
+      ...mkMod('NonChaosDamageGainAsChaos', 'BASE', Number(m[1]), src, ModFlag.Projectile),
+      tags: [{ type: 'PerStat', stat: 'Chain', div: 1 }],
+    }],
+  },
+  {
+    pattern: /^(?:(Skills|Projectiles) deal )?(\d+)% more Damage for each remaining Chain$/i,
+    build: (m, src) => [{
+      ...mkMod('Damage', 'MORE', Number(m[2]), src, /^Projectiles$/i.test(m[1] ?? '') ? ModFlag.Projectile : 0),
+      tags: [{ type: 'PerStat', stat: 'ChainRemaining', div: 1 }],
+    }],
+  },
   {
     pattern: /^Minions convert (\d+)% of (Physical|Lightning|Cold|Fire) Damage to (Lightning|Cold|Fire|Chaos) Damage$/i,
     build: (m, src) => [mkMod('Minion' + capFirst(m[2]!) + 'DamageConvertTo' + capFirst(m[3]!), 'BASE', Number(m[1]), src)],
@@ -1155,20 +1235,20 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^Socketed (?:Gems|Skills) deal Double Damage$/i,
-    build: (_, src) => [{ ...mkMod('DoubleDamageChance', 'BASE', 100, src), tags: [makeSocketedInTag(src)] }],
+    build: (_, src, opts) => [{ ...mkMod('DoubleDamageChance', 'BASE', 100, src), tags: [makeSocketedInTag(src, opts?.slotName)] }],
   },
   {
     pattern: /^Socketed Vaal (?:Gems|Skills) (?:deal|have) (\d+)% (more|less) Damage$/i,
-    build: (m, src) => [
+    build: (m, src, opts) => [
       {
         ...mkMod('Damage', 'MORE', (m[2]!.toLowerCase() === 'less' ? -1 : 1) * Number(m[1]), src),
-        tags: [makeSocketedInTag(src), { type: 'SkillType' as const, skillType: 'Vaal' }],
+        tags: [makeSocketedInTag(src, opts?.slotName), { type: 'SkillType' as const, skillType: 'Vaal' }],
       },
     ],
   },
   {
     pattern: /^Socketed (?:Gems|Skills) deal (\d+)% (more|less) (Elemental |Attack |Spell |Physical |Fire |Cold |Lightning |Chaos |Melee |Projectile |Area )?Damage( over Time)?$/i,
-    build: (m, src) => {
+    build: (m, src, opts) => {
       const val = (m[2]!.toLowerCase() === 'less' ? -1 : 1) * Number(m[1]);
       const kind = (m[3] ?? '').trim().toLowerCase();
       const isDot = Boolean(m[4]);
@@ -1194,7 +1274,7 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
       } else if (kind === 'area') {
         flag |= ModFlag.Area;
       }
-      return [{ ...mkMod(statName, 'MORE', val, src, flag), tags: [makeSocketedInTag(src)] }];
+      return [{ ...mkMod(statName, 'MORE', val, src, flag), tags: [makeSocketedInTag(src, opts?.slotName)] }];
     },
   },
 
@@ -1415,14 +1495,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^Socketed (?:Skill )?Gems get a (\d+)% (?:Cost & Reservation|Mana) Multiplier$/i,
-    build: (m, src) => [
-      { ...mkMod('SocketedCostAndReservationMultiplier', 'BASE', Number(m[1]), src), tags: [makeSocketedInTag(src)] },
+    build: (m, src, opts) => [
+      { ...mkMod('SocketedCostAndReservationMultiplier', 'BASE', Number(m[1]), src), tags: [makeSocketedInTag(src, opts?.slotName)] },
     ],
   },
   {
     pattern: /^Socketed (?:Skill )?Gems (?:Reserve No Mana|have no Reservation)$/i,
-    build: (_, src) => [
-      { ...mkMod('SocketedNoReservation', 'FLAG', true, src), tags: [makeSocketedInTag(src)] },
+    build: (_, src, opts) => [
+      { ...mkMod('SocketedNoReservation', 'FLAG', true, src), tags: [makeSocketedInTag(src, opts?.slotName)] },
     ],
   },
   {
@@ -3533,14 +3613,14 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   },
   {
     pattern: /^Socketed Spells have \+(\d+)% to Critical Strike Multiplier$/i,
-    build: (m, src) => [
-      { ...mkMod('CritMultiplier', 'BASE', Number(m[1]), src, ModFlag.Spell), tags: [makeSocketedInTag(src)] },
+    build: (m, src, opts) => [
+      { ...mkMod('CritMultiplier', 'BASE', Number(m[1]), src, ModFlag.Spell), tags: [makeSocketedInTag(src, opts?.slotName)] },
     ],
   },
   {
     pattern: /^Socketed Attacks have \+(\d+)% to Critical Strike Multiplier$/i,
-    build: (m, src) => [
-      { ...mkMod('CritMultiplier', 'BASE', Number(m[1]), src, ModFlag.Attack), tags: [makeSocketedInTag(src)] },
+    build: (m, src, opts) => [
+      { ...mkMod('CritMultiplier', 'BASE', Number(m[1]), src, ModFlag.Attack), tags: [makeSocketedInTag(src, opts?.slotName)] },
     ],
   },
   {
@@ -4126,6 +4206,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
         },
       ];
     },
+  },
+  {
+    pattern: /^.+ per (?:Red|Green|Blue|White) Socket$/i,
+    build: (m, src, opts) => parseModCompositional(m[0], src, { ...opts, game: 'poe1' }),
   },
   // Round 3 Crafting & Equipment Audit: High-impact PoE 1 Eldritch / Influence / Synthesis / Incursion / Veiled / Corrupted rules
   {

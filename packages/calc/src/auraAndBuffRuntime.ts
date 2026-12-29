@@ -27,7 +27,7 @@ import {
 } from '@webpob/core';
 import { getGemById, getPoe2RunesData, getTreeForGame, resolveGemFromPobRef } from '@webpob/data';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
-import { canWieldTwoHandedMartialInOneHand, resolveItemWeaponHandedness } from './calcSharedHelpers.js';
+import { canWieldTwoHandedMartialInOneHand, getActiveEquippedItems, normalizeApostrophes, resolveItemWeaponHandedness } from './calcSharedHelpers.js';
 import {
   collectExtraSocketedEquipment,
   evaluatePoe2MagebloodLegacies,
@@ -49,7 +49,7 @@ import {
 } from './reservationHelpers.js';
 import { resolvePoe2ActiveUndeadMinionCount, resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
-import { canSupportActiveSkill } from './supportCompatibility.js';
+import { canSupportActiveSkill, parseSupportFamily } from './supportCompatibility.js';
 import { meetsPoe2SkillWeaponRequirement, spiritSkillAvailability } from './poe2/spiritReservation.js';
 
 export const WATCHERS_EYE_AURAS: readonly string[] = [
@@ -252,6 +252,27 @@ export function extractAuraEffectFromStats(lines: readonly string[]): number {
 
 export function stripSupportSuffix(name: string): string {
   return name.trim().toLowerCase().replace(/\s+support$/i, '').replace(/’/g, "'");
+}
+
+function getPoe1SocketColors(gems: readonly GemInstance[], item?: Item): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!item) return result;
+  const sockets = item.sockets || item.rawText?.match(/^Sockets:\s*([^\r\n]+)/mi)?.[1];
+  let colors: string[] = sockets?.toUpperCase().match(/[RGBWA]/g) ?? [];
+  if (!sockets) {
+    const armour = item.armourStats;
+    const weapon = item.weaponStats?.weaponType;
+    const dominant = armour
+      ? (armour.armour ?? 0) >= Math.max(armour.evasion ?? 0, armour.energyShield ?? 0) && (armour.armour ?? 0) > 0
+        ? 'R' : (armour.evasion ?? 0) >= (armour.energyShield ?? 0) && (armour.evasion ?? 0) > 0 ? 'G' : (armour.energyShield ?? 0) > 0 ? 'B' : undefined
+      : weapon ? /^(Wand|Staff)$/.test(weapon) ? 'B' : /^(Bow|Claw|Dagger)$/.test(weapon) ? 'G' : 'R' : undefined;
+    if (dominant) colors = Array<string>(6).fill(dominant);
+  }
+  gems.filter(gem => !gem.fromItem).forEach((gem, index) => {
+    const color = colors[index];
+    if (color) result.set(gem.instanceId, color);
+  });
+  return result;
 }
 
 export function getActiveEquippedItemsSimple(build: Build): Array<{ slot: EquipmentSlotId; item: Item }> {
@@ -978,11 +999,15 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         }
       }
       const mGolemEff = line.match(
-        /^(\d+)% increased Effect of the Buff granted by your (Flame|Ice|Lightning|Chaos|Stone|Carrion) Golems$/i,
+        /^(\d+)% increased Effect of (?:the )?Buffs? granted by your (Flame|Ice|Lightning|Chaos|Stone|Carrion) Golems$/i,
       );
       if (mGolemEff) {
         const key = `summon ${mGolemEff[2]!.toLowerCase()} golem`;
         perSkillEffectPct.set(key, (perSkillEffectPct.get(key) ?? 0) + Number(mGolemEff[1]));
+        if (key === 'summon stone golem') {
+          const safeguarding = 'summon stone golem of safeguarding';
+          perSkillEffectPct.set(safeguarding, (perSkillEffectPct.get(safeguarding) ?? 0) + Number(mGolemEff[1]));
+        }
         continue;
       }
       const mSkillRes = line.match(
@@ -1231,6 +1256,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   };
 
   const auraSkillGroups = [...build.skills];
+  const equippedBySlot = new Map(equipped.map(({ slot, item }) => [slot, item]));
+  const poe1SocketColors = new Map<EquipmentSlotId, Map<string, string>>();
+  const poe1SlotSupports = new Map<EquipmentSlotId, Array<{ instance: GemInstance; def: GemDefinition; color?: string }>>();
+  const poe1ItemAuraDefs = new Map<SkillGroup, GemDefinition>();
   // PoB activates innate Sceptre auras even before the player links supports.
   // A saved group owns its toggle and level, including when disabled.
   if (build.game === 'poe2') {
@@ -1254,6 +1283,66 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     }
   }
   if (build.game === 'poe1') {
+    for (const { slot, item } of getActiveEquippedItems(build)) {
+      if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, 'poe1')) continue;
+      if (slot.startsWith('Flask ') && !build.activeFlaskSlots?.[slot]) continue;
+      for (const line of collectCleanItemLines(item)) {
+        const grant = line.match(/^Grants Level\s+(\d+)\s+(.+?)(?:\s+Skill)?$/i);
+        if (!grant) continue;
+        const def = resolveGemFromPobRef('poe1', { nameSpec: grant[2]! });
+        if (def?.category !== 'active' || !(def.isAuraOrBuff ||
+            [...def.tags, ...(def.skillTypes ?? [])].some(tag => /^(Aura|Herald|Aspect|Guard|Golem|Buff|AuraAffectsEnemies)$/i.test(tag)) ||
+            /^(Summon Skitterbots|Aspect of the )/i.test(def.name.en))) continue;
+        // Saved groups own their toggles, including disabled groups.
+        if (auraSkillGroups.some(group => group.slot === slot &&
+            (!group.sourceItemId || group.sourceItemId === item.id) &&
+            group.gems.some(gem => gem.gemId === def.id))) continue;
+        const id = `item-aura-${slot}-${def.id}`;
+        auraSkillGroups.push({
+          id, label: def.name.en, enabled: true, slot, source: `Item:${slot}:${item.name}`,
+          sourceItemId: item.id,
+          gems: [{ instanceId: id, gemId: def.id, level: Number(grant[1]), quality: 0, enabled: true, fromItem: true }],
+        });
+      }
+    }
+
+    const itemGroups: SkillGroup[] = [];
+    for (const [index, group] of auraSkillGroups.entries()) {
+      if (!group.enabled || !group.slot) continue;
+      const slotItem = equippedBySlot.get(group.slot);
+      if (group.sourceItemId && group.sourceItemId !== slotItem?.id) {
+        auraSkillGroups[index] = { ...group, enabled: false };
+        continue;
+      }
+      let colors = poe1SocketColors.get(group.slot);
+      if (!colors) {
+        const slotGems = build.skills.filter(socketGroup => socketGroup.slot === group.slot).flatMap(socketGroup => socketGroup.gems);
+        colors = getPoe1SocketColors(slotGems, slotItem);
+        poe1SocketColors.set(group.slot, colors);
+      }
+      const socketedGems: GemInstance[] = [];
+      let hasItemAura = false;
+      const supports = poe1SlotSupports.get(group.slot) ?? [];
+      for (const gem of group.gems) {
+        const def = lookupGem('poe1', gem.gemId);
+        if (def?.category === 'active' && (gem.fromItem || /^Item:/i.test(group.source ?? ''))) {
+          hasItemAura = true;
+          const itemGroup = { ...group, gems: [{ ...gem, fromItem: true }] };
+          poe1ItemAuraDefs.set(itemGroup, def);
+          itemGroups.push(itemGroup);
+        } else {
+          socketedGems.push(gem);
+          if (def?.category === 'support' && gem.enabled && gem.enableGlobal1 !== false &&
+              (!gem.fromItem || /^Item:/i.test(group.source ?? ''))) {
+            supports.push({ instance: gem, def, color: colors.get(gem.instanceId) });
+          }
+        }
+      }
+      poe1SlotSupports.set(group.slot, supports);
+      if (hasItemAura) auraSkillGroups[index] = { ...group, gems: socketedGems };
+    }
+    auraSkillGroups.push(...itemGroups);
+
     for (const { slot, item } of equipped) {
       if (!slot.startsWith('Flask ') || !build.activeFlaskSlots?.[slot]) continue;
       for (const line of collectCleanItemLines(item)) {
@@ -1337,21 +1426,16 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     const groupSocketedRules = slotItem
       ? parseSocketedGemBonuses([...slotItem.implicits, ...slotItem.explicits])
       : [];
-    const socketColorByGem = new Map<string, string>();
-    if (build.game === 'poe1' && slotItem) {
-      let colors: string[] = slotItem.sockets?.toUpperCase().match(/[RGBWA]/g) ?? [];
-      if (!slotItem.sockets) {
-        const armour = slotItem.armourStats;
-        const weapon = slotItem.weaponStats?.weaponType;
-        const dominant = armour
-          ? (armour.armour ?? 0) >= Math.max(armour.evasion ?? 0, armour.energyShield ?? 0) && (armour.armour ?? 0) > 0
-            ? 'R' : (armour.evasion ?? 0) >= (armour.energyShield ?? 0) && (armour.evasion ?? 0) > 0 ? 'G' : (armour.energyShield ?? 0) > 0 ? 'B' : undefined
-          : weapon ? /^(Wand|Staff)$/.test(weapon) ? 'B' : /^(Bow|Claw|Dagger)$/.test(weapon) ? 'G' : 'R' : undefined;
-        if (dominant) colors = Array<string>(6).fill(dominant);
-      }
-      group.gems.filter((gem) => !gem.fromItem).forEach((gem, index) => {
-        if (colors[index]) socketColorByGem.set(gem.instanceId, colors[index]!);
-      });
+    const socketColorByGem = group.slot ? poe1SocketColors.get(group.slot) : undefined;
+    let diallaRedLevels = 0;
+    let diallaGreenQuality = 0;
+    if (build.game === 'poe1' && group.slot === 'Body Armour' && slotItem) {
+      const lines = collectCleanItemLines(slotItem);
+      const red = lines.find(line => /^Gems Socketed in Red Sockets have \+\d+ to Level$/i.test(line));
+      const green = lines.find(line => /^Gems Socketed in Green Sockets have \+\d+% Quality$/i.test(line));
+      const isDiallas = normalizeName(normalizeApostrophes(slotItem.name)) === "dialla's malefaction";
+      diallaRedLevels = Number(red?.match(/\d+/)?.[0] ?? (isDiallas ? 2 : 0));
+      diallaGreenQuality = Number(green?.match(/\d+/)?.[0] ?? (isDiallas ? 30 : 0));
     }
     const slotAuraInfo = inspectSlotItemAuraModifiers(slotItem);
     const zeroSocketedReservation = build.game === 'poe1' &&
@@ -1446,9 +1530,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
             : 45 + Math.floor((effLevel - 6) / 2)
           : 19 + effLevel;
         generosityEffectPct += fromStats > 0 ? fromStats : fallback;
-        if (isAwakened && effLevel >= 5) {
-          groupAwakenedGenAuraLevelBonus += effLevel >= 10 ? 2 : 1;
-        }
+        if (isAwakened) groupAwakenedGenAuraLevelBonus += Math.floor(Math.min(20, effLevel) / 5);
       } else if (lower === 'arrogance') {
         groupHasArrogance = true;
         // Official PoB1 sup_str.lua: Lv.1 = +120% (2.20x), Lv.20 = +101% (2.01x), Lv.21 = +100% (2.00x)
@@ -1515,10 +1597,32 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     // Linked support gems in this skill group
     const poe2PersistentPlayerSupportMods: Array<{ def: GemDefinition; effLevel: number; effQuality: number }> = [];
     const poe2GroupSpiritSupportByFamily = new Map<string, { def: GemDefinition; spiritCost: number }>();
-    for (const supInst of group.gems) {
-      if (!supInst.enabled) continue;
-      const supDef = lookupGem(build.game, supInst.gemId);
-      if (!supDef || supDef.category !== 'support') continue;
+    const itemAuraDef = poe1ItemAuraDefs.get(group);
+    const inheritedSupports = new Map<string, {
+      instance: GemInstance; def: GemDefinition; color?: string; level: number; quality: number; awakened: boolean;
+    }>();
+    if (itemAuraDef && group.slot) {
+      for (const entry of poe1SlotSupports.get(group.slot) ?? []) {
+        const { familyKey, isAwakened } = parseSupportFamily(entry.def);
+        if (familyKey === 'empower' || familyKey === 'enhance') continue;
+        if (!canSupportActiveSkill(entry.def, itemAuraDef, { activeIsFromItem: familyKey !== 'enlighten' })) continue;
+        const bonus = resolveGemBonuses(entry.def, groupGemBonusDb, groupSocketedRules);
+        const level = entry.instance.level + bonus.levelBonus + (entry.color === 'R' ? diallaRedLevels : 0);
+        const quality = entry.instance.quality + bonus.qualityBonus + (entry.color === 'G' ? diallaGreenQuality : 0);
+        const prev = inheritedSupports.get(familyKey);
+        if (!prev || (isAwakened && !prev.awakened) || (isAwakened === prev.awakened &&
+            (level > prev.level || (level === prev.level && quality > prev.quality)))) {
+          inheritedSupports.set(familyKey, { ...entry, level, quality, awakened: isAwakened });
+        }
+      }
+    }
+    const supportGems = itemAuraDef
+      ? [...inheritedSupports.values()]
+      : group.gems.flatMap(instance => {
+        const def = instance.enabled ? lookupGem(build.game, instance.gemId) : undefined;
+        return def?.category === 'support' ? [{ instance, def, level: undefined, quality: undefined }] : [];
+      });
+    for (const { instance: supInst, def: supDef, level, quality } of supportGems) {
       if (inactiveSigilOnlyMode) {
         // Inactive weapon-set Sigil of Power only inherits direct supported gem level/quality
         // scaling (e.g. Dialla's Desire / Mastery), never global exposure/on-hit/spirit effects.
@@ -1554,9 +1658,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           }
         }
       }
-      const supBon = resolveGemBonuses(supDef, playerDb, groupSocketedRules);
-      const effSupLevel = Math.min(40, Math.max(1, supInst.level + supBon.levelBonus));
-      const effSupQuality = supInst.quality + supBon.qualityBonus;
+      const supBon = resolveGemBonuses(supDef, groupGemBonusDb, groupSocketedRules);
+      const color = socketColorByGem?.get(supInst.instanceId);
+      const effSupLevel = Math.min(40, Math.max(1, level ??
+        (supInst.level + supBon.levelBonus + (color === 'R' ? diallaRedLevels : 0))));
+      const effSupQuality = quality ?? (supInst.quality + supBon.qualityBonus +
+        (color === 'G' ? diallaGreenQuality : 0));
       const supStats = resolveAuraLevelStats(supDef, effSupLevel);
       applySupportByName(supDef.name.en, effSupLevel, effSupQuality, supStats);
       if (build.game === 'poe2') {
@@ -1842,15 +1949,18 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       for (const { def, fromVaalGem } of subGems) {
         const tags = new Set(def.tags.map((t) => t.toLowerCase()));
         const lowerGemName = def.name.en.trim().toLowerCase();
+        const socketColor = socketColorByGem?.get(gemInst.instanceId);
+        const diallaLevelBonus = socketColor === 'R' ? diallaRedLevels : 0;
+        const diallaQualityBonus = socketColor === 'G' ? diallaGreenQuality : 0;
         if (inactiveSigilOnlyMode && lowerGemName !== 'sigil of power') {
           continue;
         }
 
         // PoE 1 Exposure utility skills & Pacts (even when not isGlobalBuff)
         if (build.game === 'poe1' && def.category === 'active') {
-          const gemBonUtil = resolveGemBonuses(def, playerDb, groupSocketedRules);
-          const utilLevel = Math.min(40, Math.max(1, gemInst.level + gemBonUtil.levelBonus + groupEmpowerBonus));
-          const utilQual = Math.max(0, (gemInst.quality ?? 0) + gemBonUtil.qualityBonus + groupEnhanceQualityBonus);
+          const gemBonUtil = resolveGemBonuses(def, groupGemBonusDb, groupSocketedRules);
+          const utilLevel = Math.min(40, Math.max(1, gemInst.level + gemBonUtil.levelBonus + groupEmpowerBonus + diallaLevelBonus));
+          const utilQual = Math.max(0, (gemInst.quality ?? 0) + gemBonUtil.qualityBonus + groupEnhanceQualityBonus + diallaQualityBonus);
           if (lowerGemName === 'wave of conviction') {
             const rawWoc = build.config.rawInputs?.waveOfConvictionExposureType;
             const wocEl: 'Fire' | 'Cold' | 'Lightning' =
@@ -1996,6 +2106,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
               ),
           );
         const skillTypes = new Set(def.skillTypes?.map(type => type.toLowerCase()));
+        const isPoe1ItemSkill = build.game === 'poe1' && gemInst.fromItem;
+        const isItemGuard = isPoe1ItemSkill && (tags.has('guard') || skillTypes.has('guard')) &&
+          (lowerGemName !== 'arcane cloak' || isArcaneCloakBuff);
+        if (isItemGuard && !lowerGemName.startsWith('vaal ')) {
+          playerDb.setCondition('AffectedByNonVaalGuardSkill', true);
+        }
         const isNonAuraReservationBuff =
           build.game === 'poe1' &&
           (tags.has('buff') || skillTypes.has('buff')) &&
@@ -2018,10 +2134,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           !isElementalConfluxBuff &&
           !isNonAuraReservationBuff &&
           !hasGlobalEffectCmod &&
-          (isSmiteBuff || tags.has('aura') || (def.manaReservationPct ?? 0) > 0 || canonicalAuraName !== null);
+          (isSmiteBuff || tags.has('aura') || (isPoe1ItemSkill && skillTypes.has('aura')) ||
+            (def.manaReservationPct ?? 0) > 0 || canonicalAuraName !== null);
         const isGlobalBuff =
           (build.game === 'poe1' && lowerGemName === 'vaal blight') ||
-          (build.game === 'poe1' && tags.has('buff') &&
+          isItemGuard ||
+          (build.game === 'poe1' && (tags.has('buff') || (isPoe1ItemSkill && skillTypes.has('buff'))) &&
             Boolean(def.compiledMods?.some(mod => mod.target === 'player'))) ||
           Boolean(def.isAuraOrBuff) ||
           isOfferingBuff ||
@@ -2045,13 +2163,14 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         if (!isGlobalBuff) continue;
 
         const isEnemyOnlyAura = canonicalAuraName === 'Pride' ||
-          (build.game === 'poe1' && lowerGemName === 'stormblast mine');
+          (build.game === 'poe1' && lowerGemName === 'stormblast mine') ||
+          Boolean(isPoe1ItemSkill && skillTypes.has('auraaffectsenemies'));
         const defForBonus =
           fromVaalGem && !tags.has('vaal')
             ? { ...def, tags: [...def.tags, 'vaal'] }
             : def;
         const gemBon = resolveGemBonuses(defForBonus, groupGemBonusDb, groupSocketedRules);
-        const awakenedBonus = isAura && !isEnemyOnlyAura ? groupAwakenedGenAuraLevelBonus : 0;
+        const awakenedBonus = isAura && !isEnemyOnlyAura && !gemInst.fromItem ? groupAwakenedGenAuraLevelBonus : 0;
         let groupTaggedLevelBonus = 0;
         for (const [reqTag, bonus] of groupSupportedGemLevelByTag.entries()) {
           if (tags.has(reqTag)) groupTaggedLevelBonus += bonus;
@@ -2060,7 +2179,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           ? gemInst.level
           : Math.min(
               40,
-              Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
+              Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus + diallaLevelBonus),
             );
         if (socketedHexOnHit && isCurseOrMark && !isMark && !gemInst.fromItem) {
           curseOnHitEntries.push({ curseName: def.name.en, level: effLevel, effectPct: 0,
@@ -2072,12 +2191,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           build.game === 'poe1' &&
           (isBloodRageBuff || isOfferingBuff || isArcaneCloakBuff || isGolemBuff || isAura) &&
           buffColor &&
-          socketColorByGem.get(gemInst.instanceId) === buffColor
+          socketColor === buffColor
             ? 10
             : 0;
         const effQuality = gemInst.fromItem
           ? (gemInst.quality ?? 0)
-          : Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingSocketQuality);
+          : Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingSocketQuality + diallaQualityBonus);
 
         let extraSpiritReservation = 0;
         if (build.game === 'poe2' && poe2GroupSpiritSupportByFamily.size > 0 && def.category === 'active') {
@@ -2169,6 +2288,13 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   // GolemBuffEffect (with PoE 3.28+ Liege of the Primordial stale-source guard),
   // Aspect of the Cat, Summon Spectral Tiger, Approaching Flames, and RF Arcane Devotion thresholds.
   const allCandidates = [...deduped.values()];
+  if (build.game === 'poe1') {
+    const golemTypes = new Set(allCandidates.filter(candidate => candidate.isGolemBuff)
+      .map(candidate => normalizeName(candidate.def.name.en).replace(/ of .+$/, '')));
+    const summoned = Math.min(golemTypes.size, Math.max(0, 1 + playerDb.sum('BASE', 'ActiveGolemLimit')));
+    playerDb.setMultiplier('SummonedGolemTypes', summoned);
+    minionDb.setMultiplier('SummonedGolemTypes', summoned);
+  }
   const activeHeraldCountPre = allCandidates.filter((c) => c.isHerald).length;
   if (activeHeraldCountPre > 0) {
     playerDb.setMultiplier('Herald', activeHeraldCountPre);

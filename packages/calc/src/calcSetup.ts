@@ -159,6 +159,15 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   });
 
   if (build.game === 'poe1') {
+    if (build.equipped['Graft 1'] || build.equipped['Graft 2']) {
+      // Grafts now have normal equipment sources. The legacy extra-socket
+      // collector also emits their raw affixes under Socketed sources.
+      for (const [, mods] of db.entriesByPrefix('')) {
+        for (let i = mods.length - 1; i >= 0; i--) {
+          if (/^Socketed \(Graft [12]\): /.test(mods[i]!.source)) mods.splice(i, 1);
+        }
+      }
+    }
     db.setCondition('Poe1', true);
     for (const { slot, item } of nonFlaskEquippedForUniques) {
       const { costAndReservationMultiplier, zeroReservation } = inspectSlotItemAuraModifiers(item);
@@ -360,10 +369,12 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       db.setMultiplier('MissingBarkskinStacks', 10 - bs);
     }
   }
-  if (build.game === 'poe1' && Number(cfg.rawInputs?.multiplierLinkedTargets ?? 0) > 0 &&
-      initialMainGroup?.gems.some((gem) => gem.enabled &&
-        ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack))) {
-    db.setCondition('HaveLinkedTarget', true);
+  if (build.game === 'poe1') {
+    const linkedTargets = Math.max(0, Number(
+      cfg.rawInputs?.multiplierLinkedTargets ?? (cfg.rawInputs?.linkedToMinion === true ? 1 : 0),
+    ));
+    db.setMultiplier('LinkedTargets', linkedTargets);
+    if (linkedTargets > 0) db.setCondition('HaveLinkedTarget', true);
   }
   const allyPresence = resolveAllyPresenceState(build, db, allAllocatedNodeDefs);
   if (build.game === 'poe1' && allyPresence.effectiveNearbyAllies > 0 &&
@@ -934,6 +945,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       } else if (
         build.game === 'poe1' &&
         (gn === 'molten shell' || gn === 'vaal molten shell') &&
+        !gm.fromItem && !/^Item:/i.test(grp.source ?? '') &&
         (gm.enableGlobal1 !== false || (gn === 'vaal molten shell' && gm.enableGlobal2 !== false))
       ) {
         // The base Molten Shell buff is the second global effect of the Vaal

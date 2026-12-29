@@ -774,7 +774,7 @@ export function buildToPobXml(build: Build): string {
       const clean = rawLine.replace(/\{[^}]*\}/g, '').trim();
       const mLeveled =
         clean.match(/^Grants Skill:\s*Level\s+(\d+)\s+(.+)$/i) ??
-        clean.match(/^Grants Level\s+(\d+)\s+(.+?)\s+Skill$/i) ??
+        clean.match(/^Grants Level\s+(\d+)\s+(.+?)(?:\s+Skill)?$/i) ??
         clean.match(/^Trigger Level\s+(\d+)\s+([A-Za-z ':-]+?)\s+(?:on|when|from)\b/i);
       if (mLeveled) {
         entries.push({ nameLower: mLeveled[2]!.trim().toLowerCase(), level: Number(mLeveled[1]) });
@@ -2742,7 +2742,7 @@ export function xmlToBuild(xml: string): Build {
               grantedName = mGrant[2]!.trim();
               break;
             }
-            mGrant = cleanLine.match(/^Grants Level\s+(\d+)\s+(.+?)\s+Skill$/i);
+            mGrant = cleanLine.match(/^Grants Level\s+(\d+)\s+(.+?)(?:\s+Skill)?$/i);
             if (mGrant) {
               grantedLevel = Number(mGrant[1]);
               grantedName = mGrant[2]!.trim();

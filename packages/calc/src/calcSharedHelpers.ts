@@ -39,6 +39,11 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
   const coinsEnabled = build.game === 'poe2' && hasPoe2ProsperosCoins(build);
   const ring3Enabled = build.game === 'poe2' ? hasPoe2ExtraRingSlotUnlock(build) : true;
   const slots = [...ruleset.equipmentSlots];
+  if (build.game === 'poe1') {
+    for (const slot of ['Graft 1', 'Graft 2', 'Head', 'Body', 'Arm', 'Leg'] as const) {
+      if (!slots.includes(slot)) slots.push(slot);
+    }
+  }
   if (coinsEnabled) {
     for (const slot of POE2_PROSPERO_COIN_SLOTS) {
       if (!slots.includes(slot)) slots.push(slot);
@@ -79,18 +84,6 @@ export function getActiveEquippedItems(build: Build): Array<{ slot: EquipmentSlo
       const originalBase = r3.rawText?.trim().split(/\r?\n/)[2]?.trim();
       if (!(build.game === 'poe2' && originalBase && /^(?:Expert|Advanced)\s/.test(originalBase))) {
         result.push({ slot: POE2_EXTRA_RING_SLOT, item: r3 });
-      }
-    }
-  }
-  // Support PoE 1 3_30 Wickerman Viscera slots (`Head`, `Body`, `Arm`, `Leg`, CalcSetup.lua:821)
-  if (build.game === 'poe1' && /3_30/.test(build.tree.treeVersion || '')) {
-    const eqRec = build.equipped as Record<string, string | undefined>;
-    for (const viscSlot of ['Head', 'Body', 'Arm', 'Leg'] as const) {
-      const viscId = eqRec[viscSlot];
-      if (!viscId) continue;
-      const viscItem = build.items[viscId];
-      if (viscItem) {
-        result.push({ slot: viscSlot as EquipmentSlotId, item: viscItem });
       }
     }
   }

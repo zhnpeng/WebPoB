@@ -28,6 +28,7 @@ import {
 export interface CompositionalParseOptions {
   game?: GameId;
   allowBonded?: boolean;
+  slotName?: string;
 }
 
 interface PeelState {
@@ -648,7 +649,9 @@ function matchPrePeelStructural(line: string, source: string, game?: GameId): Mo
   if (ksFlags) {
     const mods = ksFlags.map((f) => makeMod(f, 'FLAG', true, source, 0, 0, []));
     const lowerKs = line.toLowerCase();
-    if (lowerKs === 'chaos inoculation') {
+    if (lowerKs === 'primordial' && game === 'poe1') {
+      mods.unshift(makeMod('Multiplier:PrimordialItem', 'BASE', 1, source, 0, 0, []));
+    } else if (lowerKs === 'chaos inoculation') {
       mods.unshift(makeMod('Life', 'OVERRIDE', 1, source, 0, 0, []));
     } else if (lowerKs === 'corrupted soul') {
       mods.unshift(makeMod('LifeAsExtraES', 'BASE', 15, source, 0, 0, []));
@@ -1950,6 +1953,19 @@ function parseSingleNormalizedLine(
     if (!options?.allowBonded) return [];
     line = bondedMatch[1]!.trim();
     if (!line) return [];
+  }
+
+  if (options?.game === 'poe1') {
+    const socket = line.match(/^(.+) per (Red|Green|Blue|White) Socket$/i);
+    if (socket) {
+      const color = socket[2]![0]!.toUpperCase() + socket[2]!.slice(1).toLowerCase();
+      const slot = options.slotName ?? source.match(/^Item \(([^)]+)\)/i)?.[1];
+      const variable = slot ? `${color}SocketIn${slot}` : `${color}Socket`;
+      return parseSingleNormalizedLine(socket[1]!, source, options).map(mod => ({
+        ...mod,
+        tags: [...(mod.tags ?? []), { type: 'Multiplier', var: variable }],
+      }));
+    }
   }
 
   // Fast check for exact pre-peel Keystones & pool zeroing overrides
