@@ -153,6 +153,37 @@ describe('PoE 1 item modifier magnitudes', () => {
     expect(bow.weaponStats).toMatchObject({ physicalMin: 93, physicalMax: 225 });
     expect(bow.globalExplicits).toEqual(['Adds 55 to 110 Physical Damage to Spells']);
   });
+
+  it('does not double-scale pre-baked character Simplex/Helical XML items that carry <ModRange/> children', () => {
+    const build = xmlToBuild(
+      '<PathOfBuilding><Build className="Witch" level="100"/><Items>' +
+      '<Item id="1">\nRarity: RARE\nEntropy Torc\nSimplex Amulet\nUnique ID: 00000000000000000000000000000001\n' +
+      'Catalyst: Intrinsic\nCatalystQuality: 20\nLevelReq: 67\nImplicits: 3\n' +
+      '-2 to Maximum Prefixes\n-1 to Maximum Suffixes\n100% increased Explicit Modifier magnitudes\n' +
+      '+110 to all Attributes\n26% increased Attributes\n' +
+      '<ModRange range="0.5" id="1"/>\n<ModRange range="0.5" id="2"/>\n<ModRange range="0.5" id="3"/>\n' +
+      '<ModRange range="0.5" id="4"/>\n<ModRange range="0.5" id="5"/>\n' +
+      '</Item></Items></PathOfBuilding>',
+    );
+    const simplex = resolveItemEffectiveStats(build.items.imp_item_1!, 'poe1');
+    expect(simplex.globalExplicits).toEqual(['+110 to all Attributes', '26% increased Attributes']);
+  });
+
+  it('marks all non-magnitude explicit lines on advancedCopy Cane of Kulemak as unveiled', () => {
+    const item = parseItem(
+      'Rarity: Unique\nCane of Kulemak\nSerpentine Staff\nImplicits: 1\n' +
+      '18% Chance to Block Spell Damage while wielding a Staff\n' +
+      '{range:0.5}(60-90)% increased Unveiled Modifier magnitudes\n' +
+      '{range:1}(120-140)% increased Chaos Damage\n' +
+      '{range:1}+(30-40)% to Chaos Damage over Time Multiplier',
+    );
+    const result = resolveItemEffectiveStats(item, 'poe1');
+    expect(result.globalExplicits).toEqual([
+      '75% increased Unveiled Modifier magnitudes',
+      '245% increased Chaos Damage',
+      '+70% to Chaos Damage over Time Multiplier',
+    ]);
+  });
 });
 
 describe('PoE 1 zero-base defence uniques', () => {

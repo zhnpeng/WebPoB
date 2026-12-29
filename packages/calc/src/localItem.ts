@@ -1084,7 +1084,7 @@ const ZERO_BASE_DEFENCE_UNIQUES = new Set([
 const CRAFTED_ITEM_RE = /^[^\S\r\n]*Crafted\s*:\s*true\b/im;
 const ADVANCED_MAGNITUDE_HEADER_RE =
   /^[^\S\r\n]*\{\s*(?:(?:Prefix|Suffix|Unique|Implicit|Explicit|Crafted|Fractured|Enchant|Mutated|Veiled|Unveiled|Master)\s+Modifier\b|(?:[前后後][缀綴]|[传傳]奇|加密|[隐隱]匿)[词詞][缀綴])/im;
-const UNROLLED_ITEM_RANGE_RE = /\{range:|<ModRange\b|\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/i;
+const UNROLLED_ITEM_RANGE_RE = /\{range:|\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/i;
 
 interface ModMagnitudeRule {
   poe2Resistance?: Poe2ResistanceSources;
@@ -1224,6 +1224,21 @@ function inferLineMagnitudeTags(
 
   if (/\{desecrated\}|\(desecrated\)/i.test(rawLine)) tagSet.add('desecrated');
   if (/\{(?:veiled|unveiled)\}|\((?:veiled|unveiled)\)/i.test(rawLine)) tagSet.add('unveiled');
+  if (
+    game === 'poe1' &&
+    bucket === 'explicit' &&
+    item.rarity === 'UNIQUE' &&
+    item.name.trim().toLowerCase() === 'cane of kulemak' &&
+    !/magnitude/i.test(clean)
+  ) {
+    const rawText = item.rawText ?? '';
+    const isPoe1AdvancedCopy =
+      ADVANCED_MAGNITUDE_HEADER_RE.test(rawText) ||
+      UNROLLED_ITEM_RANGE_RE.test(normalizeNumericRangeSeparators(stripRolledValueRanges(rawText)));
+    if (isPoe1AdvancedCopy) {
+      tagSet.add('unveiled');
+    }
+  }
   if (/\{prefix\}/i.test(rawLine)) tagSet.add('prefix');
   if (/\{suffix\}/i.test(rawLine)) tagSet.add('suffix');
   const mTags = rawLine.match(/\{tags:([^}]+)\}/i);
