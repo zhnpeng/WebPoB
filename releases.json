@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.91",
+      "tag": "v0.9.91",
+      "commit": "729c2246",
+      "deploymentId": "c4657ad0-d893-4a4d-97aa-a0bf63348268",
+      "previewUrl": "https://c4657ad0.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Calibrate PoE 1 jewel, equipment, defence, and minion calculations; fix PoE 2 WeGame Fallen Formation Banner auras and item grants; audit Boss Skill Presets; remove passive allocation-order badges",
+      "status": "active",
+      "deployedAt": "2026-12-29T23:54:50.882Z"
+    },
+    {
       "version": "0.9.90",
       "tag": "v0.9.90",
       "commit": "228c0494",
@@ -11,7 +22,7 @@
       "previewUrl": "https://9e9eef84.webpob.pages.dev",
       "branch": "main",
       "notes": "Add missing PoE 2 1.0 item-granted and triggered active skills with official icons, per-level requirements, and Prism of Belief mappings, fix Maxroll multi-variant skill slot restoration and localized title tie-breaking, and omit removed legacy Bleed I-IV supports from gem pickers and .build planner exports with trilingual notices",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-29T00:19:32.000Z"
     },
     {
@@ -1609,5 +1620,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-29T00:19:32.000Z"
+  "updatedAt": "2026-12-29T23:54:50.882Z"
 }
