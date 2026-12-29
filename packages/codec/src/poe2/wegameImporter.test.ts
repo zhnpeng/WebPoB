@@ -1954,16 +1954,19 @@ describe('Weapon Set III character import', () => {
   });
 
   it.each([
-    ['Offhand', 'Offhand2'],
-    ['Offhand2', 'Offhand'],
-  ] as const)('orders equal-level item grants by canonical weapon-set slot order even when equipments list %s before %s', (firstInv, secondInv) => {
+    { firstInv: 'Offhand', secondInv: 'Offhand2', explicitBare: true },
+    { firstInv: 'Offhand2', secondInv: 'Offhand', explicitBare: true },
+    { firstInv: 'Offhand2', secondInv: 'Offhand', explicitBare: false },
+  ] as const)('orders equal-level item grants by canonical weapon-set slot order ($firstInv before $secondInv, explicit bare: $explicitBare)', ({
+    firstInv, secondInv, explicitBare,
+  }) => {
     const build = parseWeGamePoe2Build({
       equipments: { equipments: [firstInv, secondInv].map(inventoryId => ({
         inventoryId, name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3,
         implicitMods: ['Grants Skill: Level 19 Transience'],
       })) },
       skills: { skills: [
-        { baseType: 'Transience', properties: [levelProperty(19)], socketedItems: [] },
+        { baseType: 'Transience', ...(explicitBare ? { properties: [levelProperty(19)] } : {}), socketedItems: [] },
         { baseType: 'Transience', properties: [levelProperty(19)],
           socketedItems: [{ baseType: 'Vitality', support: true }] },
         { inventoryId: 'SkillSlots', baseType: 'Fireball' },
@@ -1982,6 +1985,65 @@ describe('Weapon Set III character import', () => {
       });
       expect(calculateBuild({ ...version, activeWeaponSet: 1 }).defence.spiritReserved).toBe(0);
       expect(calculateBuild({ ...version, activeWeaponSet: 2 }).defence.spiritReserved).toBe(20);
+      expect(calculateBuild({ ...version, activeWeaponSet: 3 }).defence.spiritReserved).toBe(0);
+    }
+  });
+
+  it('preserves canonical slot order across three sets, shared/swap, and rings when unlevelled bare rows precede explicit equal-level linked rows', () => {
+    // 1. Three reversed sceptre sets [Offhand3 (18), Offhand2 (19), Offhand (19)] -> [0, 20, 0] Spirit
+    const threeSetBuild = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Offhand3', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3, implicitMods: ['Grants Skill: Level 18 Transience'] },
+        { inventoryId: 'Offhand2', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3, implicitMods: ['Grants Skill: Level 19 Transience'] },
+        { inventoryId: 'Offhand', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3, implicitMods: ['Grants Skill: Level 19 Transience'] },
+      ] },
+      skills: { skills: [
+        { baseType: 'Transience', socketedItems: [] },
+        { baseType: 'Transience', properties: [levelProperty(19)], socketedItems: [{ baseType: 'Vitality', support: true }] },
+        { baseType: 'Transience', properties: [levelProperty(18)], socketedItems: [] },
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+      ] },
+    });
+    for (const version of [threeSetBuild, xmlToBuild(buildToPobXml(threeSetBuild))]) {
+      expect([1, 2, 3].map(set => calculateBuild({ ...version, activeWeaponSet: set as 1 | 2 | 3 }).defence.spiritReserved))
+        .toEqual([0, 20, 0]);
+    }
+
+    // 2. Shared Helmet + Swap Offhand2 listed in reverse [Offhand2, Helm] -> [0, 20, 0] Spirit
+    const sharedSwapBuild = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Offhand2', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3, implicitMods: ['Grants Skill: Level 19 Transience'] },
+        { inventoryId: 'Helm', baseType: 'Iron Hat', implicitMods: ['Grants Skill: Level 19 Transience'] },
+      ] },
+      skills: { skills: [
+        { baseType: 'Transience', socketedItems: [] },
+        { baseType: 'Transience', properties: [levelProperty(19)], socketedItems: [{ baseType: 'Vitality', support: true }] },
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+      ] },
+    });
+    for (const version of [sharedSwapBuild, xmlToBuild(buildToPobXml(sharedSwapBuild))]) {
+      expect([1, 2, 3].map(set => calculateBuild({ ...version, activeWeaponSet: set as 1 | 2 | 3 }).defence.spiritReserved))
+        .toEqual([0, 20, 0]);
+    }
+
+    // 3. Reversed Rings [Ring2, Ring] -> Ring 1 bare, Ring 2 Vitality
+    const ringBuild = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Ring2', baseType: 'Iron Ring', implicitMods: ['Grants Skill: Level 19 Transience'] },
+        { inventoryId: 'Ring', baseType: 'Iron Ring', implicitMods: ['Grants Skill: Level 19 Transience'] },
+      ] },
+      skills: { skills: [
+        { baseType: 'Transience', socketedItems: [] },
+        { baseType: 'Transience', properties: [levelProperty(19)], socketedItems: [{ baseType: 'Vitality', support: true }] },
+      ] },
+    });
+    for (const version of [ringBuild, xmlToBuild(buildToPobXml(ringBuild))]) {
+      const groups = version.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
+      expect(groups.find(group => group.slot === 'Ring 1')?.gems).toHaveLength(1);
+      expect(groups.find(group => group.slot === 'Ring 2')?.gems).toMatchObject([
+        { gemId: 'poe2_transience', level: 19, fromItem: true },
+        { gemId: 'poe2_vitalitysupport' },
+      ]);
     }
   });
 

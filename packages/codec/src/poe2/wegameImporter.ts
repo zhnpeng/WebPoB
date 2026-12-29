@@ -1906,35 +1906,131 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   const missingGrantsByEntry = new Map<KeptSkill, ItemGrantMatch[]>();
   for (const [itemGrants, entries] of entriesByItemGrants) {
     if (entries.length < 2) continue;
-    const remaining = [...itemGrants];
-    const grantsByLevel = new Map<number, number>();
-    for (const grant of itemGrants) {
-      grantsByLevel.set(grant.level, (grantsByLevel.get(grant.level) ?? 0) + 1);
-    }
-    const explicitByLevel = new Map<number, number>();
-    for (const entry of entries) {
-      if (entry.hasExplicitLevel) {
-        explicitByLevel.set(entry.level, (explicitByLevel.get(entry.level) ?? 0) + 1);
+    const usedGrantIndices = new Set<number>();
+    if (itemGrants.length <= 8) {
+      // Globally maximize (1) linked explicit-level matches, (2) total explicit-level
+      // matches, then (3) preserve canonical slot order (minimum inversions & displacement).
+      const m = entries.length;
+      const n = itemGrants.length;
+      const nullQuota = Math.max(0, m - n);
+      const remLinkedPossible = new Array<number>(m + 1).fill(0);
+      const remTotalPossible = new Array<number>(m + 1).fill(0);
+      for (let i = m - 1; i >= 0; i--) {
+        const e = entries[i]!;
+        remLinkedPossible[i] = remLinkedPossible[i + 1]! + (e.hasExplicitLevel && e.supportList.length > 0 ? 1 : 0);
+        remTotalPossible[i] = remTotalPossible[i + 1]! + (e.hasExplicitLevel ? 1 : 0);
       }
-    }
-    // Claim every explicit level match before giving out leftover grants in row order.
-    // When more explicit rows share a level than items grant that level, linked rows
-    // claim that level ahead of redundant bare copies.
-    for (const deferContestedBare of [true, false]) {
+      const current = new Array<number>(m).fill(-1);
+      let bestPick: number[] | undefined;
+      let bestLinked = -1;
+      let bestTotal = -1;
+      let bestNegInv = -Infinity;
+      let bestNegDisp = -Infinity;
+      const used = new Array<boolean>(n).fill(false);
+
+      const search = (idx: number, nullsLeft: number, linked: number, total: number, inv: number, disp: number) => {
+        if (bestPick !== undefined) {
+          const maxLinked = linked + remLinkedPossible[idx]!;
+          const maxTotal = total + remTotalPossible[idx]!;
+          if (maxLinked < bestLinked || (maxLinked === bestLinked && maxTotal < bestTotal)) return;
+        }
+        if (idx === m) {
+          const negInv = -inv;
+          const negDisp = -disp;
+          if (
+            bestPick === undefined ||
+            linked > bestLinked ||
+            (linked === bestLinked &&
+              (total > bestTotal ||
+                (total === bestTotal &&
+                  (negInv > bestNegInv || (negInv === bestNegInv && negDisp > bestNegDisp)))))
+          ) {
+            bestPick = [...current];
+            bestLinked = linked;
+            bestTotal = total;
+            bestNegInv = negInv;
+            bestNegDisp = negDisp;
+          }
+          return;
+        }
+        const entry = entries[idx]!;
+        const slotsLeft = m - idx;
+        let unusedGrantsLeft = 0;
+        for (let g = 0; g < n; g++) if (!used[g]) unusedGrantsLeft++;
+        if (unusedGrantsLeft > 0 && slotsLeft - nullsLeft > 0) {
+          for (let g = 0; g < n; g++) {
+            if (used[g]) continue;
+            const exact = entry.hasExplicitLevel && itemGrants[g]!.level === entry.level;
+            const addLinked = exact && entry.supportList.length > 0 ? 1 : 0;
+            const addTotal = exact ? 1 : 0;
+            let addInv = 0;
+            for (let p = 0; p < idx; p++) {
+              if (current[p]! > g) addInv++;
+            }
+            used[g] = true;
+            current[idx] = g;
+            search(idx + 1, nullsLeft, linked + addLinked, total + addTotal, inv + addInv, disp + Math.abs(g - idx));
+            used[g] = false;
+            current[idx] = -1;
+          }
+        }
+        if (nullsLeft > 0) {
+          current[idx] = -1;
+          search(idx + 1, nullsLeft - 1, linked, total, inv, disp);
+        }
+      };
+
+      search(0, nullQuota, 0, 0, 0, 0);
+      for (let i = 0; i < m; i++) {
+        const entry = entries[i]!;
+        const gIdx = bestPick?.[i] ?? -1;
+        if (gIdx >= 0) {
+          usedGrantIndices.add(gIdx);
+          assignedGrants.set(entry, itemGrants[gIdx]!);
+        } else {
+          const fallback = itemGrants.find(grant => entry.hasExplicitLevel && grant.level === entry.level) ?? itemGrants[0]!;
+          assignedGrants.set(entry, fallback);
+        }
+      }
+    } else {
+      const remainingIndices = itemGrants.map((_, idx) => idx);
+      const grantsByLevel = new Map<number, number>();
+      for (const grant of itemGrants) {
+        grantsByLevel.set(grant.level, (grantsByLevel.get(grant.level) ?? 0) + 1);
+      }
+      const explicitByLevel = new Map<number, number>();
       for (const entry of entries) {
-        if (assignedGrants.has(entry) || !entry.hasExplicitLevel) continue;
-        const contested = (explicitByLevel.get(entry.level) ?? 0) > (grantsByLevel.get(entry.level) ?? 0);
-        if (deferContestedBare && contested && entry.supportList.length === 0) continue;
-        const match = remaining.findIndex(grant => grant.level === entry.level);
-        if (match >= 0) assignedGrants.set(entry, remaining.splice(match, 1)[0]!);
+        if (entry.hasExplicitLevel) {
+          explicitByLevel.set(entry.level, (explicitByLevel.get(entry.level) ?? 0) + 1);
+        }
+      }
+      if (grantsByLevel.size > 1) {
+        for (const deferContestedBare of [true, false]) {
+          for (const entry of entries) {
+            if (assignedGrants.has(entry) || !entry.hasExplicitLevel) continue;
+            const contested = (explicitByLevel.get(entry.level) ?? 0) > (grantsByLevel.get(entry.level) ?? 0);
+            if (deferContestedBare && contested && entry.supportList.length === 0) continue;
+            const pos = remainingIndices.findIndex(gIdx => itemGrants[gIdx]!.level === entry.level);
+            if (pos >= 0) {
+              const [gIdx] = remainingIndices.splice(pos, 1);
+              usedGrantIndices.add(gIdx!);
+              assignedGrants.set(entry, itemGrants[gIdx!]!);
+            }
+          }
+        }
+      }
+      for (const entry of entries) {
+        if (assignedGrants.has(entry)) continue;
+        const gIdx = remainingIndices.shift();
+        if (gIdx !== undefined) {
+          usedGrantIndices.add(gIdx);
+          assignedGrants.set(entry, itemGrants[gIdx]!);
+        } else {
+          assignedGrants.set(entry, itemGrants.find(grant => entry.hasExplicitLevel && grant.level === entry.level) ?? itemGrants[0]!);
+        }
       }
     }
-    for (const entry of entries) {
-      if (assignedGrants.has(entry)) continue;
-      const { level, hasExplicitLevel } = entry;
-      const grant = remaining.shift() ?? itemGrants.find(grant => hasExplicitLevel && grant.level === level) ?? itemGrants[0]!;
-      assignedGrants.set(entry, grant);
-    }
+    const remaining = itemGrants.filter((_, idx) => !usedGrantIndices.has(idx));
 
     // Profiles can omit a row for an equipped grant. Keep the strongest remaining grant in each omitted scope.
     const assignedScopes = new Set(entries.map(entry => assignedGrants.get(entry)!.weaponSet));
