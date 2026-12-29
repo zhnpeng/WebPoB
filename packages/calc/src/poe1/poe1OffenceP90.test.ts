@@ -143,6 +143,8 @@ describe('PoE 1 branch reconciliation mechanisms', () => {
     build.activeFlaskSlots = { 'Flask 1': true };
     expect(calculateBuild(build).defence.ward).toBe(250);
     build.config.rawInputs = { buffAlchemistsGenius: true };
+    expect(calculateBuild(build).defence.ward).toBe(250);
+    build.items.effect.explicits.push("Gain Alchemist's Genius when you use a Flask");
     expect(calculateBuild(build).defence.ward).toBe(270);
   });
 

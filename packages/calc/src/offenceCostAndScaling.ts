@@ -16,6 +16,7 @@ import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
+import { resolvePoe2LinkedGemBonuses } from './poe2/bannerSupports.js';
 import { type ActorModBuses } from './skillActorRuntime.js';
 import type { PostPoolUniqueResult } from './uniqueMechanicsRuntime.js';
 
@@ -196,26 +197,15 @@ export function primeOffenceScaling(input: OffenceScalingInput): OffenceScalingR
       (gm) => gm.enabled && getGemById('poe2', gm.gemId)?.id === 'poe2_berserk',
     );
     if (berserkGem && (skillDb.getEvalContext().multipliers.Rage ?? 0) > 0) {
-      let extraSupportLv = 0;
-      const otherNonUhtredSups = berserkGroup!.gems.filter((sup) => {
-        if (!sup.enabled || sup === berserkGem) return false;
+      const bDef = getGemById('poe2', berserkGem.gemId)!;
+      const bSupports = berserkGroup!.gems.flatMap((sup) => {
+        if (!sup.enabled || sup === berserkGem) return [];
         const sd = getGemById('poe2', sup.gemId);
-        if (!sd || sd.category !== 'support') return false;
-        const sn = sd.name.en.trim().toLowerCase();
-        return sn !== "uhtred's exodus" && sn !== "uhtred's omen" && sn !== "uhtred's augury";
-      }).length;
-      for (const sup of berserkGroup!.gems) {
-        if (!sup.enabled || sup === berserkGem) continue;
-        const sd = getGemById('poe2', sup.gemId);
-        if (!sd) continue;
-        const sn = sd.name.en.trim().toLowerCase();
-        if (sn === "uhtred's exodus" && otherNonUhtredSups === 0) extraSupportLv += 3;
-        else if (sn === "uhtred's omen" && otherNonUhtredSups <= 1) extraSupportLv += 2;
-        else if (sn === "uhtred's augury" && otherNonUhtredSups <= 2) extraSupportLv += 1;
-      }
+        return sd && sd.category === 'support' ? [{ gem: sd, instance: sup }] : [];
+      });
+      const extraSupportLv = resolvePoe2LinkedGemBonuses(bDef, berserkGem, berserkGroup!, bSupports, skillDb, []).levelBonus;
       const bLv = Math.min(40, Math.max(1, berserkGem.level + extraSupportLv));
       const bQual = Math.max(0, (berserkGem.quality ?? 0) + Math.floor(skillDb.sum('BASE', 'GemQuality:all') + 1e-9));
-      const bDef = getGemById('poe2', berserkGem.gemId)!;
       const bCmods = resolveGemLevelEntry(bDef, bLv)?.compiledMods ?? bDef.compiledMods ?? [];
       const rawBerserkRageEff =
         (bCmods.find((m) => m.name === 'RageEffect' && typeof m.value === 'number')?.value as number | undefined) ??

@@ -178,9 +178,12 @@ describe('PoE 1 minion and trigger mechanism regressions', () => {
   it('uses the minion weapon loadout instead of the summoner weapon', () => {
     const build = buildXml('<Gem nameSpec="Animate Guardian" level="20" quality="0" enabled="true" skillMinion="AnimatedArmour" skillMinionItemSet="2"/>',
       '<Item id="1">Rarity: NORMAL\nRusted Sword\nPhysical Damage: 10-10\nAttacks per Second: 1.00\nCritical Strike Chance: 0%</Item><Item id="2">Rarity: NORMAL\nRusted Sword\nPhysical Damage: 100-100\nAttacks per Second: 1.00\nCritical Strike Chance: 0%</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet><ItemSet id="2"><Slot name="Weapon 1" itemId="2"/></ItemSet>');
+    build.config.enemyArmour = 0;
     const equipped = calculateBuild(build).offence.damageByType.Physical!.average;
     build.skills[0]!.gems[0]!.skillMinionItemSet = '1';
-    expect(equipped / calculateBuild(build).offence.damageByType.Physical!.average).toBeCloseTo(10, 1);
+    // AnimatedArmour adds inherent 2-6 base physical damage before Lv20 (+38%) roll rounding: (141+146)/2 vs (17+22)/2.
+    expect(equipped).toBe(143.5);
+    expect(calculateBuild(build).offence.damageByType.Physical!.average).toBe(19.5);
   });
 
   it('shares the Carrion Golem physical buff with another minion', () => {

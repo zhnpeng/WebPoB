@@ -12488,7 +12488,7 @@ Implicits: 0
   },
   {
     id: 'poe2_issue73_fallen_formation_enduring_legacy_banners',
-    title: 'PoE 2 (Issue #73) — The Fallen Formation Enduring Legacy Lv19 + 3 Banners + Expanse + Uhtred Omen + standalone War Banner',
+    title: 'PoE 2 (Issue #73) — The Fallen Formation Enduring Legacy Lv19 + 3 Banners + Expanse + Uhtred Omen',
     game: 'poe2',
     xml: `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>

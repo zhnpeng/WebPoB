@@ -1378,8 +1378,18 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
         if (build.game === 'poe1') effectiveSkillTypeSet.add('totem');
       }
 
-      // Eclipse and PoE 2 mastery supports grant level and quality via the same compiled stats.
-      if (build.game === 'poe2' || def.id === 'poe1_supporteclipse') {
+      // Eclipse and PoE 2 mastery / Uhtred lineage supports grant level and quality via the same compiled stats.
+      const uhtredRequiredOtherSupports =
+        def.id === 'poe2_uhtredexodussupport'
+          ? 0
+          : def.id === 'poe2_uhtredomensupport'
+            ? 1
+            : def.id === 'poe2_uhtredaugurysupport'
+              ? 2
+              : undefined;
+      const uhtredCountSatisfied =
+        uhtredRequiredOtherSupports === undefined || bestSupports.length - 1 === uhtredRequiredOtherSupports;
+      if ((build.game === 'poe2' || def.id === 'poe1_supporteclipse') && uhtredCountSatisfied) {
         const supLvCmods = resolveGemLevelEntry(def, effSupLevel)?.compiledMods ?? def.compiledMods ?? [];
         const activeTagsLowerForSup = new Set(chosen.def.tags.map((t) => t.toLowerCase()));
         for (const cm of supLvCmods) {

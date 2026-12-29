@@ -30,6 +30,7 @@ import { isPoe2MetaGemDefinition, resolveEffectiveBuffGemLevel } from './multiPa
 import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
 import { applyPoe1PlayerResistancesToMinions, poe1GolemType } from './poe1/poe1MinionRuntime.js';
+import { resolvePoe2LinkedGemBonuses } from './poe2/bannerSupports.js';
 
 // Combined ailment lines already emit SelfShockEffect alongside SelfAilmentEffect.
 export const SELF_SHOCK_EFFECT_STATS = ['SelfShockEffect', 'ShockEffectOnSelf', 'AilmentEffectOnSelf'] as const;
@@ -1939,18 +1940,12 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       if (!bGem) continue;
       const bDef = getGemById('poe2', bGem.gemId)!;
       const globalGemLv = Math.floor(db.sum('BASE', 'GemLevel:all') + 1e-9);
-      let extraSupLv = 0;
-      const bSupportNames = grp.gems
-        .filter((gm) => gm.enabled && gm !== bGem)
-        .map((gm) => getGemById('poe2', gm.gemId))
-        .filter((d): d is NonNullable<typeof d> => Boolean(d && d.category === 'support'))
-        .map((d) => d.name.en.trim().toLowerCase());
-      const otherNonUhtred = bSupportNames.filter((n) => !/^uhtred's\b/.test(n)).length;
-      for (const sn of bSupportNames) {
-        if (sn === "uhtred's exodus" && otherNonUhtred === 0) extraSupLv += 3;
-        else if (sn === "uhtred's omen" && otherNonUhtred <= 1) extraSupLv += 2;
-        else if (sn === "uhtred's augury" && otherNonUhtred <= 2) extraSupLv += 1;
-      }
+      const bSupports = grp.gems.flatMap((gm) => {
+        if (!gm.enabled || gm === bGem) return [];
+        const d = getGemById('poe2', gm.gemId);
+        return d && d.category === 'support' ? [{ gem: d, instance: gm }] : [];
+      });
+      const extraSupLv = resolvePoe2LinkedGemBonuses(bDef, bGem, grp, bSupports, db, []).levelBonus;
       const bLv = Math.min(40, Math.max(1, bGem.level + globalGemLv + extraSupLv));
       const bQual = Math.max(0, (bGem.quality ?? 0) + Math.floor(db.sum('BASE', 'GemQuality:all') + 1e-9));
       const bCmods = resolveGemLevelEntry(bDef, bLv)?.compiledMods ?? bDef.compiledMods ?? [];
