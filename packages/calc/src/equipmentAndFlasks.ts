@@ -233,7 +233,22 @@ export function extractLocalFlaskEffectPct(item: Item): number {
 }
 
 const FLASK_META_LINE_RE =
-  /^(?:(?:\d+)% (?:increased|reduced) (?:effect(?: of Flask)?|Duration|Charge Recovery|Charges per use|Charges used)|Used when Charges reach full|Gains no Charges during Effect|Reused at the end of this Flask's effect|Use when you (?:become|take|hit|start|use)|Gain \d+ Charges? when you are Hit|\d+% chance to gain a Flask Charge|Creates (?:Consecrated|Chilled) Ground on Use|Creates a Smoke Cloud on Use|Taunts Enemies|Restores Ward on use|Consecrated Ground created by this Flask|Inflicts Mana Burn every \d+(?:\.\d+)? Seconds?|\d+(?:\.\d+)? Second Cooldown when Deactivated)/i;
+  /^(?:\d+% (?:increased|reduced) (?:effect(?: of Flask)?$|Duration|Charge Recovery|Charges per use|Charges used)|Used when Charges reach full|Gains no Charges during Effect|Reused at the end of this Flask's effect|Use when you (?:become|take|hit|start|use)|Gain \d+ Charges? when you are Hit|\d+% chance to gain a Flask Charge|Creates (?:Consecrated|Chilled) Ground on Use|Creates a Smoke Cloud on Use|Taunts Enemies|Restores Ward on use|Consecrated Ground created by this Flask|Inflicts Mana Burn every \d+(?:\.\d+)? Seconds?|\d+(?:\.\d+)? Second Cooldown when Deactivated)/i;
+
+const TINCTURE_LOCAL_META_LINE_RE = /^\d+% (?:increased|reduced) (?:Cooldown Recovery Rate|Mana Burn rate)$/i;
+
+// Legacy imports may store the entire magic item name as the base name.
+const POE1_TINCTURE_BASE_RE =
+  /\b(?:Prismatic|Rosethorn|Ironwood|Ashbark|Borealwood|Fulgurite|Poisonberry|Blood Sap|Oakbranch|Sporebloom) Tincture\b/i;
+
+function resolveTinctureBaseName(item: Item, game: GameId): string | undefined {
+  const resolved = game === 'poe1' ? resolveBaseItemName(item.baseName, game) : undefined;
+  const baseName = resolved ?? item.baseName;
+  return baseName.match(POE1_TINCTURE_BASE_RE)?.[0] ??
+    item.name.match(POE1_TINCTURE_BASE_RE)?.[0] ??
+    (/\btincture\b/i.test(baseName) ? baseName : undefined) ??
+    (/\btincture\b/i.test(item.name) ? item.name : undefined);
+}
 
 const RANGED_OR_OFFHAND_BASE_RE =
   /\b(?:bow|wand|horn|crossbow|quiver|shield|buckler|targe|bundle|focus)\b/i;
@@ -316,11 +331,25 @@ function normalizeTinctureWeaponLine(line: string, tinctureWeaponEquipped: boole
   if (mAtkSpd) {
     return `${mAtkSpd[1]}% increased Attack Speed`;
   }
+  const mCritMulti = line.match(/^\+(\d+(?:\.\d+)?)% to Melee Weapon Critical Strike Multiplier$/i);
+  if (mCritMulti) {
+    return `+${mCritMulti[1]}% to Critical Strike Multiplier with Attacks`;
+  }
+  const mAilmentEffect = line.match(
+    /^(\d+(?:\.\d+)?)% increased Effect of (Chill|Shock|Blind|Non-Damaging Ailments) from Melee Weapons$/i,
+  );
+  if (mAilmentEffect) {
+    return `${mAilmentEffect[1]}% increased Effect of ${mAilmentEffect[2]}`;
+  }
   const mWithMeleeWeap = line.match(/^(.+)\s+with Melee Weapons$/i);
   if (mWithMeleeWeap) {
     return `${mWithMeleeWeap[1]} with Attacks`;
   }
-  return line;
+  return line
+    .replace(/^(\d+(?:\.\d+)?% increased) Melee Weapon Damage( against Enemies that are on Low Life)$/i, '$1 Attack Damage$2')
+    .replace(/^Melee Weapon Hits ignore Enemy Physical Damage Reduction$/i, 'Attack Hits ignore Enemy Physical Damage Reduction')
+    .replace(/^(Gain \d+ Rage on) Melee Weapon Hit$/i, '$1 Attack Hit')
+    .replace(/^Melee Weapon Attacks /i, 'Attacks ');
 }
 
 /**
@@ -364,9 +393,10 @@ export interface ActiveFlaskEvaluation {
  * Detects PoE 1 Mageblood leftmost/rightmost Magic Utility Flask auto-activation counts
  * from equipped items (typically `Belt`).
  */
-function detectPoe1MagebloodCounts(build: Build): { left: number; right: number } {
+function detectEquippedFlaskRules(build: Build) {
   let left = 0;
   let right = 0;
+  let blocksFifthFlask = false;
   const equippedMap = build.equipped as Record<string, string | undefined>;
   for (const itemId of Object.values(equippedMap)) {
     if (!itemId) continue;
@@ -386,9 +416,71 @@ function detectPoe1MagebloodCounts(build: Build): { left: number; right: number 
       if (mRight) {
         right = Math.max(right, Number(mRight[1]));
       }
+      if (build.game === 'poe1' && /^Can['’]t use Flask in Fifth Slot$/i.test(line)) {
+        blocksFifthFlask = true;
+      }
     }
   }
-  return { left, right };
+  return { left, right, blocksFifthFlask };
+}
+
+interface FlaskActivationOptions {
+  disableUtilityFlasks?: boolean;
+  cannotUseLifeFlasks?: boolean;
+  nonUniqueLifeFlasksConstant?: boolean;
+  cannotUseFlaskInFifthSlot?: boolean;
+  tinctureLimit?: number;
+}
+
+export function resolveActiveFlaskSlots(build: Build, options?: FlaskActivationOptions) {
+  const { left, right, blocksFifthFlask } = detectEquippedFlaskRules(build);
+  const utilityFlasksDisabled = options?.disableUtilityFlasks ||
+    (build.game === 'poe1' && build.tree?.allocatedNodeIds?.includes(44903));
+  const cannotUseFlaskInFifthSlot = build.game === 'poe1' &&
+    (blocksFifthFlask || options?.cannotUseFlaskInFifthSlot);
+  const equippedFlasks = FLASK_SLOTS.flatMap((slot) => {
+    const itemId = build.equipped[slot];
+    const item = itemId ? build.items[itemId] : undefined;
+    if (!item) return [];
+    const tinctureBase = resolveTinctureBaseName(item, build.game);
+    const baseName = tinctureBase ? null : resolveUtilityFlaskBaseName(item);
+    return [{ slot, item, baseName, tinctureBase }];
+  });
+  const usableFlasks = equippedFlasks.filter(({ slot, baseName, tinctureBase }) =>
+    !(cannotUseFlaskInFifthSlot && slot === 'Flask 5' && !tinctureBase) &&
+    !(utilityFlasksDisabled && baseName !== null),
+  );
+  const magicUtilitySlots = usableFlasks
+    .filter(({ item, baseName }) => item.rarity === 'MAGIC' && baseName !== null)
+    .map(({ slot }) => slot);
+  const magebloodActive = new Set([
+    ...magicUtilitySlots.slice(0, left),
+    ...magicUtilitySlots.slice(Math.max(0, magicUtilitySlots.length - right)),
+  ]);
+
+  const activeTinctureBases = new Set<string>();
+  const tinctureLimit = Math.max(1, options?.tinctureLimit ?? 1);
+  const activeFlasks = usableFlasks.flatMap((entry) => {
+    const { slot, item, tinctureBase } = entry;
+    const autoActivatedByMageblood = magebloodActive.has(slot);
+    let isActive = autoActivatedByMageblood || Boolean(build.activeFlaskSlots?.[slot]);
+    if (build.game === 'poe2') {
+      if (!poe2FlaskFitsSlot(build, slot, item)) return [];
+      if (options?.cannotUseLifeFlasks && poe2FlaskResource(item) === 'Life') {
+        if (item.rarity === 'UNIQUE' || !options.nonUniqueLifeFlasksConstant) return [];
+        isActive = true;
+      }
+    }
+    if (!isActive) return [];
+    if (build.game === 'poe1' && tinctureBase) {
+      const key = tinctureBase.trim().toLowerCase();
+      if (activeTinctureBases.size >= tinctureLimit || activeTinctureBases.has(key)) return [];
+      activeTinctureBases.add(key);
+    }
+    return [{ ...entry, autoActivatedByMageblood }];
+  });
+
+  return { activeFlasks, emptyFlaskSlotCount: FLASK_SLOTS.length - equippedFlasks.length };
 }
 
 /**
@@ -404,26 +496,15 @@ function detectPoe1MagebloodCounts(build: Build): { left: number; right: number 
 export function evaluateActiveFlasks(
   build: Build,
   globalFlaskEffectPct = 0,
-  extraOptions?: {
+  extraOptions?: FlaskActivationOptions & {
     ironFlaskEffectPct?: number;
     magicUtilityFlaskEffectPct?: number;
     tinctureEffectPct?: number;
     magicTinctureEffectPct?: number;
     tinctureAppliesToRangedWeapons?: boolean;
-    /** Semantic flag from `DisableUtilityFlasks` / `UtilityFlasksDoNotApplyToPlayer` (e.g. PoE 1 Bloodline `Toad's Price`). */
-    disableUtilityFlasks?: boolean;
-    /** Semantic flag from `CannotUseLifeFlasks` (e.g. PoE 2 `Reverie`). */
-    cannotUseLifeFlasks?: boolean;
-    /** Semantic flag from `NonUniqueLifeFlasksConstant` (e.g. PoE 2 `Reverie`). */
-    nonUniqueLifeFlasksConstant?: boolean;
   },
+  { activeFlasks } = resolveActiveFlaskSlots(build, extraOptions),
 ): ActiveFlaskEvaluation {
-  // PoE 1 King in the Mists Bloodline `Toad's Price` (node 44903: "Utility Flasks are Disabled")
-  const utilityFlasksDisabled = Boolean(
-    extraOptions?.disableUtilityFlasks ||
-      (build.game === 'poe1' && build.tree?.allocatedNodeIds?.includes(44903)),
-  );
-  const { left: magebloodLeft, right: magebloodRight } = detectPoe1MagebloodCounts(build);
   const meleeWeaponEquipped =
     hasEquippedMeleeWeapon(build) ||
     Boolean(extraOptions?.tinctureAppliesToRangedWeapons && hasEquippedRangedWeapon(build));
@@ -440,32 +521,6 @@ export function evaluateActiveFlasks(
   );
   let grantedFlaskMalediction = false;
 
-  // Identify magic utility flasks in slot order 1..5 for Mageblood auto-activation
-  const magicUtilitySlots: EquipmentSlotId[] = [];
-  for (const slot of FLASK_SLOTS) {
-    const itemId = build.equipped[slot];
-    if (!itemId) continue;
-    const item = build.items[itemId];
-    if (!item) continue;
-    if (item.rarity === 'MAGIC' && resolveUtilityFlaskBaseName(item) !== null) {
-      magicUtilitySlots.push(slot);
-    }
-  }
-
-  const magebloodActiveSet = new Set<EquipmentSlotId>();
-  if (!utilityFlasksDisabled && magebloodLeft > 0) {
-    const count = Math.min(magebloodLeft, magicUtilitySlots.length);
-    for (let i = 0; i < count; i++) {
-      magebloodActiveSet.add(magicUtilitySlots[i]!);
-    }
-  }
-  if (!utilityFlasksDisabled && magebloodRight > 0) {
-    const count = Math.min(magebloodRight, magicUtilitySlots.length);
-    for (let i = 0; i < count; i++) {
-      magebloodActiveSet.add(magicUtilitySlots[magicUtilitySlots.length - 1 - i]!);
-    }
-  }
-
   const modLines: string[] = [];
   const sources: string[] = [];
   const nonUniqueFlaskExplicitCands: Array<{ tpl: string; mag: number; line: string; src: string }> = [];
@@ -476,25 +531,8 @@ export function evaluateActiveFlasks(
   let bottledFaithBaseCrit = 0;
   let progenesisDelayPct = 0;
 
-  for (const slot of FLASK_SLOTS) {
-    const itemId = build.equipped[slot];
-    if (!itemId) continue;
-    const item = build.items[itemId];
-    if (!item) continue;
-
-    if (build.game === 'poe2' && !poe2FlaskFitsSlot(build, slot, item)) continue;
-    const autoActivatedByMageblood = magebloodActiveSet.has(slot);
-    let isActive = autoActivatedByMageblood || Boolean(build.activeFlaskSlots?.[slot]);
-    if (build.game === 'poe2' && extraOptions?.cannotUseLifeFlasks && poe2FlaskResource(item) === 'Life') {
-      if (item.rarity === 'UNIQUE' || !extraOptions.nonUniqueLifeFlasksConstant) continue;
-      isActive = true;
-    }
-    if (!isActive) continue;
-
-    const isTincture = /\btincture\b/i.test(item.baseName) || /\btincture\b/i.test(item.name);
-    const baseName = isTincture ? null : resolveUtilityFlaskBaseName(item);
-    if (utilityFlasksDisabled && baseName !== null) continue;
-
+  for (const { slot, item, tinctureBase, baseName, autoActivatedByMageblood } of activeFlasks) {
+    const isTincture = Boolean(tinctureBase);
     activeSlots.push(slot);
     const localEffectPct = extractLocalFlaskEffectPct(item);
     const magicUtilityEffectPct = build.game === 'poe1' && baseName !== null && item.rarity === 'MAGIC'
@@ -578,7 +616,8 @@ export function evaluateActiveFlasks(
         grantsConsecratedGround = true;
         continue;
       }
-      if (FLASK_META_LINE_RE.test(line) || (build.game === 'poe2' && isPoe2LocalFlaskRecovery(line)) ||
+      if (FLASK_META_LINE_RE.test(line) || (isTincture && TINCTURE_LOCAL_META_LINE_RE.test(line)) ||
+        (build.game === 'poe2' && isPoe2LocalFlaskRecovery(line)) ||
         (build.game === 'poe1' && /^\d+% (?:more|less) Duration$/i.test(line))) continue;
       const normalizedBase = normalizeFlaskBuffLine(line);
       const normalized = isTincture
@@ -609,7 +648,8 @@ export function evaluateActiveFlasks(
         });
         continue;
       }
-      if (FLASK_META_LINE_RE.test(line) || (build.game === 'poe2' && isPoe2LocalFlaskRecovery(line)) ||
+      if (FLASK_META_LINE_RE.test(line) || (isTincture && TINCTURE_LOCAL_META_LINE_RE.test(line)) ||
+        (build.game === 'poe2' && isPoe2LocalFlaskRecovery(line)) ||
         (build.game === 'poe1' && /^\d+% (?:more|less) Duration$/i.test(line))) continue;
 
       // Progenesis delayed life loss

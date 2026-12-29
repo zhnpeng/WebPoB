@@ -1399,8 +1399,51 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (m, src) => [mkMod('TinctureEffect', 'INC', Number(m[1]), src)],
   },
   {
-    pattern: /^Tinctures applied to you have (\d+)% reduced Mana Burn rate$/i,
-    build: (m, src) => [mkMod('TinctureManaBurnRate', 'INC', -Number(m[1]), src)],
+    pattern: /^(?:Tinctures applied to you have )?(\d+)% (less|more|reduced|increased) Mana Burn rate$/i,
+    build: (m, src) => {
+      const { type, value } = signedVal(m[1]!, m[2]!);
+      return [mkMod('ManaBurnRate', type, value, src)];
+    },
+  },
+  {
+    pattern: /^Can['’]t use Flask in Fifth Slot$/i,
+    build: (_, src) => [mkMod('CannotUseFlaskInFifthSlot', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Gain Alchemist['’]s Genius when you use a Flask$/i,
+    build: (_, src) => [mkMod('AlchemistsGeniusOnFlaskUse', 'FLAG', true, src)],
+  },
+  {
+    pattern: /^Socketed (?:Skill )?Gems get a (\d+)% (?:Cost & Reservation|Mana) Multiplier$/i,
+    build: (m, src) => [
+      { ...mkMod('SocketedCostAndReservationMultiplier', 'BASE', Number(m[1]), src), tags: [makeSocketedInTag(src)] },
+    ],
+  },
+  {
+    pattern: /^Socketed (?:Skill )?Gems (?:Reserve No Mana|have no Reservation)$/i,
+    build: (_, src) => [
+      { ...mkMod('SocketedNoReservation', 'FLAG', true, src), tags: [makeSocketedInTag(src)] },
+    ],
+  },
+  {
+    pattern: /^Gain an? (Endurance|Frenzy|Power) Charge every (\d+(?:\.\d+)?) seconds?$/i,
+    build: (m, src) => {
+      const seconds = Number(m[2]);
+      if (seconds <= 0) return [];
+      const charge = capFirst(m[1]!);
+      return [
+        mkMod(`${charge}ChargeGenerationPerSec`, 'BASE', 1 / seconds, src),
+        mkMod(`Condition:CanGain${charge}Charges`, 'FLAG', true, src),
+      ];
+    },
+  },
+  {
+    // Keep item curse metadata together for the Hit or Block trigger.
+    pattern: /^(?:Curse Enemies with|Inflict) ((?:Level \d+ )?(?:Vulnerability|Temporal Chains|Flammability|Frostbite|Conductivity|Elemental Weakness|Despair|Enfeeble|Punishment|Silence|(?:Alchemist|Poacher|Assassin|Sniper|Warlord)['’]s Mark)) on (Hit|Block)(?:,? with (\d+)% (increased|reduced) Effect)?$/i,
+    build: (m, src) => {
+      const effect = m[3] ? `, with ${m[3]}% ${m[4]!.toLowerCase()} Effect` : '';
+      return [mkMod(`CurseOn${capFirst(m[2]!)}`, 'LIST', m[1]! + effect, src)];
+    },
   },
   {
     pattern: /^(\d+)% additional Elemental Resistances during Effect$/i,
@@ -1592,6 +1635,16 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     pattern: /^Hits have (\d+)% chance to ignore Enemy Physical Damage Reduction$/i,
     build: (m, src) => [mkMod('EnemyPhysicalDamageReductionIgnoreChance', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^(Attack )?Hits ignore Enemy Physical Damage Reduction$/i,
+    build: (m, src) => [
+      mkMod('EnemyPhysicalDamageReductionIgnoreChance', 'BASE', 100, src, m[1] ? ModFlag.Attack : 0),
+    ],
+  },
+  {
+    pattern: /^Attacks crush Enemies(?: on Hit)?$/i,
+    build: (_, src) => [mkMod('CrushesEnemiesOnHit', 'FLAG', true, src, ModFlag.Attack)],
   },
   {
     pattern: /^Damaging Ailments deal damage (\d+)% Faster$/i,
@@ -2497,11 +2550,20 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('OathOfTheMajiBodyArmour', 'FLAG', true, src)],
   },
   {
-    pattern: /^Tinctures applied to you have (\d+)% increased Effect per empty Flask Slot$/i,
+    pattern: /^(?:Tinctures applied to you have (\d+)% (increased|reduced) Effect|(\d+)% (increased|reduced) Tincture Effect) (?:per|for each) (Mana Burn on you|Empty Flask Slot)$/i,
     build: (m, src) => [
       {
-        ...mkMod('TinctureEffect', 'INC', Number(m[1]), src),
-        tags: [{ type: 'Multiplier' as const, var: 'EmptyFlaskSlot' }],
+        ...mkMod('TinctureEffect', 'INC', signedVal((m[1] ?? m[3])!, (m[2] ?? m[4])!).value, src),
+        tags: [{ type: 'Multiplier', var: m[5]!.toLowerCase() === 'empty flask slot' ? 'EmptyFlaskSlot' : 'ManaBurn' }],
+      },
+    ],
+  },
+  {
+    pattern: /^(?:Tinctures applied to you have (\d+)% (increased|reduced) Effect|(\d+)% (increased|reduced) Tincture Effect) while affected by (a Flask|no Flasks)$/i,
+    build: (m, src) => [
+      {
+        ...mkMod('TinctureEffect', 'INC', signedVal((m[1] ?? m[3])!, (m[2] ?? m[4])!).value, src),
+        tags: [{ type: 'Condition', var: 'UsingFlask', neg: m[5]!.toLowerCase() === 'no flasks' }],
       },
     ],
   },
@@ -3712,6 +3774,22 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
     build: (_, src) => [mkMod('MaxActiveTinctures', 'BASE', 1, src)],
   },
   {
+    pattern: /^\+?(\d+)%? to maximum active Tinctures$/i,
+    build: (m, src) => [mkMod('TinctureLimit', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^You can have up to (\d+) active Tinctures$/i,
+    build: (m, src) => [mkMod('TinctureLimit', 'BASE', Number(m[1]) - 1, src)],
+  },
+  {
+    pattern: /^(?:Can have an additional active Tincture|You can have (\d+) additional Tinctures active)$/i,
+    build: (m, src) => [mkMod('TinctureLimit', 'BASE', Number(m[1] ?? 1), src)],
+  },
+  {
+    pattern: /^Tinctures (?:apply|inflict) Weeping Wounds instead of Mana Burn$/i,
+    build: (_, src) => [mkMod('WeepingWoundsInsteadOfManaBurn', 'FLAG', true, src)],
+  },
+  {
     pattern: /^(\d+)% increased Projectile Speed while you have an active Tincture$/i,
     build: (m, src) => [
       {
@@ -4742,6 +4820,10 @@ export const POE1_EXTRA_MOD_RULES: ModRule[] = [
   {
     pattern: /^Gain (\d+) Rage (?:on Melee(?: Axe)? Hit|when Hit by an Enemy)$/i,
     build: (m, src) => [mkMod('RageOnHit', 'BASE', Number(m[1]), src)],
+  },
+  {
+    pattern: /^Gain (\d+) Rage on Attack Hit$/i,
+    build: (m, src) => [mkMod('RageOnHit', 'BASE', Number(m[1]), src, ModFlag.Attack | ModFlag.Hit)],
   },
   {
     pattern: /^Inherent Rage loss starts (\d+(?:\.\d+)?) seconds? later$/i,

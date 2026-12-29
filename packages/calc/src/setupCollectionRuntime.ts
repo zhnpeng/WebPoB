@@ -48,6 +48,7 @@ import {
   evaluateActiveFlasks,
   evaluatePoe2MagebloodLegacies,
   evaluateSpecialUniqueGearMechanics,
+  resolveActiveFlaskSlots,
   scaleModLineByMultiplier,
   scaleModNumericValue,
   type SpecialUniqueGearResult,
@@ -669,6 +670,7 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
         }
         if (
           SEMI_LOCAL_HAND_STATS.has(mod.name) &&
+          !(build.game === 'poe1' && mod.name === 'Accuracy' && mod.tags?.length) &&
           (mod.flags === 0 || (mod.flags & ModFlag.Attack) !== 0) &&
           (mod.keywordFlags === 0 || (mod.keywordFlags & KeywordFlag.Attack) !== 0)
         ) {
@@ -1247,29 +1249,31 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       source: "Unique: Ynda's Stand",
     });
     if (yndasStandReplacesBodyDef) {
-      const removedArm = Math.floor((bodyLocalArmour * clampedYndaPct) / 100);
-      const removedEva = Math.floor((bodyLocalEvasion * clampedYndaPct) / 100);
-      if (removedArm > 0) {
+      const removedArm = (bodyLocalArmour * clampedYndaPct) / 100;
+      const removedEva = (bodyLocalEvasion * clampedYndaPct) / 100;
+      const armourToWard = build.game === 'poe1' ? removedArm : Math.floor(removedArm);
+      const evasionToWard = build.game === 'poe1' ? removedEva : Math.floor(removedEva);
+      if (armourToWard > 0) {
         db.addMod({
           name: 'Armour',
           type: 'BASE',
-          value: -removedArm,
+          value: -armourToWard,
           flags: 0,
           keywordFlags: 0,
           source: "Unique: Ynda's Stand (Body Armour -> Ward)",
         });
-        bodyLocalArmour = Math.max(0, bodyLocalArmour - removedArm);
+        bodyLocalArmour = Math.max(0, bodyLocalArmour - armourToWard);
       }
-      if (removedEva > 0) {
+      if (evasionToWard > 0) {
         db.addMod({
           name: 'Evasion',
           type: 'BASE',
-          value: -removedEva,
+          value: -evasionToWard,
           flags: 0,
           keywordFlags: 0,
           source: "Unique: Ynda's Stand (Body Armour -> Ward)",
         });
-        bodyLocalEvasion = Math.max(0, bodyLocalEvasion - removedEva);
+        bodyLocalEvasion = Math.max(0, bodyLocalEvasion - evasionToWard);
       }
     }
   }
@@ -1371,32 +1375,68 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
 
   evaluateAttributesTwoPass(db);
 
-  // Evaluate Active Flasks & Tinctures (PoE 1 Mageblood auto-activation, magic utility flask base buffs, Enkindling/Alchemist + global FlaskEffect scaling)
-  const alchemistsGeniusEffect = build.game === 'poe1' && cfg.rawInputs?.buffAlchemistsGenius === true ? 10 : 0;
-  const flaskEval = evaluateActiveFlasks(build, db.sum('INC', 'FlaskEffect') + alchemistsGeniusEffect, {
+  const flaskActivationOptions = {
+    disableUtilityFlasks: db.flag('DisableUtilityFlasks') || db.flag('UtilityFlasksDoNotApplyToPlayer'),
+    cannotUseLifeFlasks: db.flag('CannotUseLifeFlasks'),
+    nonUniqueLifeFlasksConstant: db.flag('NonUniqueLifeFlasksConstant'),
+    cannotUseFlaskInFifthSlot: db.flag('CannotUseFlaskInFifthSlot'),
+    tinctureLimit: 1 + Math.max(0, Math.round(db.sum('BASE', ['TinctureLimit', 'MaxActiveTinctures']))),
+  };
+  const flaskActivation = resolveActiveFlaskSlots(build, flaskActivationOptions);
+  const activeTincture = flaskActivation.activeFlasks.some(({ tinctureBase }) => Boolean(tinctureBase));
+  if (build.game === 'poe1') {
+    const rawInputs = cfg.rawInputs;
+    const activeFlask = flaskActivation.activeFlasks.some(({ tinctureBase }) => !tinctureBase);
+    if (activeFlask || rawInputs?.conditionUsingFlask === true) {
+      db.setCondition('UsingFlask', true);
+      db.setCondition('FlaskActive', true);
+    }
+    if (activeTincture) db.setCondition('ActiveTincture', true);
+    db.setMultiplier('EmptyFlaskSlot', flaskActivation.emptyFlaskSlotCount);
+
+    const configuredManaBurn = Number(rawInputs?.multiplierManaBurn ?? 0);
+    const manaBurnStacks = Number(
+      rawInputs?.multiplierManaBurn ?? rawInputs?.multiplierManaBurnStacks ??
+      rawInputs?.manaBurnStacks ?? rawInputs?.tinctureManaBurn ?? 0,
+    );
+    if (Number.isFinite(manaBurnStacks) && manaBurnStacks > 0) {
+      db.setMultiplier('ManaBurn', manaBurnStacks);
+      db.setMultiplier('ManaBurnStacks', manaBurnStacks);
+      if (activeTincture || configuredManaBurn > 0) {
+        const weepingWounds = db.flag('WeepingWoundsInsteadOfManaBurn');
+        db.addMod({
+          name: weepingWounds ? 'LifeDegenPercent' : 'ManaDegenPercent',
+          type: 'BASE',
+          value: manaBurnStacks,
+          flags: 0,
+          keywordFlags: 0,
+          source: weepingWounds ? 'Weeping Wounds' : 'Mana Burn',
+        });
+      }
+    }
+
+    if (rawInputs?.buffAlchemistsGenius === true || db.flag('AlchemistsGenius')) {
+      const buffMult = Math.max(0, 1 + db.sum('INC', 'BuffEffectOnSelf') / 100);
+      for (const [name, base] of [['FlaskEffect', 10], ['FlaskChargesGained', 20]] as const) {
+        db.addMod({
+          name, type: 'INC', value: Math.floor(base * buffMult + 1e-9),
+          flags: 0, keywordFlags: 0, source: "Alchemist's Genius",
+        });
+      }
+    }
+  }
+  const flaskEval = evaluateActiveFlasks(build, db.sum('INC', 'FlaskEffect'), {
+    ...flaskActivationOptions,
     magicUtilityFlaskEffectPct: db.sum('INC', 'MagicUtilityFlaskEffect'),
     ironFlaskEffectPct: db.sum('INC', 'IronFlaskEffect'),
     tinctureEffectPct: db.sum('INC', 'TinctureEffect'),
     magicTinctureEffectPct: db.sum('INC', 'MagicTinctureEffect'),
     tinctureAppliesToRangedWeapons: db.flag('TinctureAppliesToRangedWeapons'),
-    disableUtilityFlasks:
-      db.flag('DisableUtilityFlasks') || db.flag('UtilityFlasksDoNotApplyToPlayer'),
-    cannotUseLifeFlasks: db.flag('CannotUseLifeFlasks'),
-    nonUniqueLifeFlasksConstant: db.flag('NonUniqueLifeFlasksConstant'),
-  });
-  if (
+  }, flaskActivation);
+  if (build.game === 'poe2') {
     // PoE 2 distinguishes recent use from an ongoing recovery effect after custom modifiers.
-    (build.game === 'poe1' && flaskEval.activeSlots.some((slot) => {
-      const itemId = build.equipped[slot];
-      const item = itemId ? build.items[itemId] : undefined;
-      return Boolean(item && !/\btincture\b/i.test(item.baseName) && !/\btincture\b/i.test(item.name));
-    })) ||
-    cfg.rawInputs?.conditionUsingFlask === true
-  ) {
-    db.setCondition('UsingFlask', true);
-  }
-  if (flaskEval.perFlask.some((f) => /\btincture\b/i.test(f.itemName))) {
-    db.setCondition('ActiveTincture', true);
+    if (cfg.rawInputs?.conditionUsingFlask === true) db.setCondition('UsingFlask', true);
+    if (activeTincture) db.setCondition('ActiveTincture', true);
   }
   if (flaskEval.modLines.length > 0) {
     for (let index = 0; index < flaskEval.modLines.length; index++) {
