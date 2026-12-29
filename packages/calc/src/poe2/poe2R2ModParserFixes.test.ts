@@ -113,10 +113,11 @@ describe('PoE 2 1.0 R2 ModParser, Conditions & Ascendancy Fixes', () => {
       mods: parseModLines(node.st ?? [], 'PoE 1 baseline', { game: 'poe1' }),
       lines: (node.st ?? []).map(line => parseModLine(line, 'PoE 1 baseline', { game: 'poe1' })),
     }));
-    // Updated after PoE 1 3.30 Unbreakable parser addition: node 47175
-    // ("Armour also applies to Chaos Damage taken from Hits") now emits ArmourAppliesToChaos=100.
+    // The PoE 1 Rounds 1–3 audit updated 204 nodes across mitigation, tinctures,
+    // reservation and cost scope, attack rage, and weapon hit and ailment flags.
+    // See poe1Round3OffenceAndMinions.test.ts for the corresponding node assertions.
     expect(createHash('sha256').update(JSON.stringify(output)).digest('hex'))
-      .toBe('cf4710d9e288180941cecf96662361312d95ab7dfd5dcfabd65776a0acd161b1');
+      .toBe('88a322fe4d505fbf1b08c25f486c9477023053947955c4352aa16c4c3bfae2b9');
   });
   describe('F01 — Cadigan Forge canonical Ward', () => {
     it('emits canonical Ward with separate integer rounding and scales into defence.ward', () => {

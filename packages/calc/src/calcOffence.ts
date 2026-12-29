@@ -21,7 +21,7 @@ import {
   primeOffenceScaling,
 } from './offenceCostAndScaling.js';
 import { computeOffenceCriticalHit } from './offenceCritAndMitigation.js';
-import { buildOffenceBreakdowns } from './offenceBreakdown.js';
+import { buildOffenceBreakdowns, scalingSteps } from './offenceBreakdown.js';
 import { poe2FlaskFitsSlot, poe2FlaskMaxCharges, poe2FlaskResource } from './poe2/poe2GuardAndFlasks.js';
 import { applyPoe2HitConditions } from './poe2/hitConditions.js';
 import { computeOffenceBaseDamage } from './offenceWeaponAndBaseDamage.js';
@@ -3369,7 +3369,9 @@ export function computeGroupOffence(
           cullMult * reservationDpsMult *
           100,
       ) / 100;
-  const heraldStormSpeed = activeDef.id === 'poe1_heraldofthunder' && hitRateForDps > 0
+  const heraldStormInterval = activeSkillData?.repeatFrequency;
+  const heraldStormSpeed = activeDef.id === 'poe1_heraldofthunder' && hitRateForDps > 0 &&
+    typeof heraldStormInterval === 'number' && heraldStormInterval > 0
     ? Math.round(hitRateForDps * 100) / 100 : undefined;
   const isPoe1InstantBuffDisplayZeroSpeed =
     build.game === 'poe1' &&
@@ -3480,6 +3482,28 @@ export function computeGroupOffence(
       })
     : undefined;
 
+  if (heraldStormSpeed !== undefined && typeof heraldStormInterval === 'number' && breakdownBundle) {
+    const row = breakdownBundle.offenceBreakdowns.find(row => row.section === 'offence_speed');
+    if (row) {
+      // Query the same frequency modifiers used by computeProxySequence.
+      const frequency = skillDb.calcStat(['HeraldStormFrequency', 'HeraldOfThunderHitFrequency', 'HitRate'], flags, kwFlags);
+      row.label = 'Storm Hit Frequency';
+      row.labelZh = '风暴击中频率';
+      row.labelZhTw = '風暴擊中頻率';
+      delete row.note;
+      delete row.noteZh;
+      delete row.noteZhTw;
+      row.base = 1 / heraldStormInterval;
+      row.incPct = frequency.incPct;
+      row.moreMultiplier = frequency.moreMultiplier;
+      row.total = heraldStormSpeed;
+      row.sources = [
+        { source: activeDef.name.en, type: 'BASE', value: row.base },
+        ...frequency.sources.filter(source => source.type === 'INC' || source.type === 'MORE'),
+      ];
+      row.formulaSteps = scalingSteps(row);
+    }
+  }
   if (build.game === 'poe2' && activeSkillData?.singleSandDisk && breakdownBundle) {
     const row = breakdownBundle.offenceBreakdowns.find(r => r.section === 'offence_speed');
     if (row) {

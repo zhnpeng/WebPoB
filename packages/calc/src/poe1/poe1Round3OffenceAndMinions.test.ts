@@ -1,12 +1,139 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ModFlag, type Build, type GemInstance, type Item, type SkillGroup } from '@webpob/core';
-import { createEmptyBuild, getGemById, registerGemsData } from '@webpob/data';
+import { KeywordFlag, ModFlag, type Build, type GemInstance, type Item, type Mod, type SkillGroup } from '@webpob/core';
+import { createEmptyBuild, getGemById, registerGemsData, resolveDefaultEnemyDefences,
+  type CompactTreePayload } from '@webpob/data';
 import { resolveGroupActiveCandidates } from '../activeSkillResolver.js';
 import { computeOffence } from '../calcOffence.js';
+import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
 import { resolvePoe1GuardianOffence } from '../minionOffenceEngine.js';
 import { ModDB } from '../modDb.js';
+import { parseModLine, parseModLines } from '../modParser.js';
+
+const treePath = new URL('../../../../apps/web/public/data/poe1-tree-3_30.json', import.meta.url);
+const tree = JSON.parse(readFileSync(treePath, 'utf8')) as CompactTreePayload;
+
+function expectNodeMod(id: number, line: string, expected: Partial<Mod>): void {
+  const stats = tree.nodes.find(node => node.id === id)?.st ?? [];
+  const options = { game: 'poe1' } as const;
+  expect(stats).toContain(line);
+  expect(parseModLines(stats, 'Tree', options)).toContainEqual(expect.objectContaining(expected));
+  if (!line.includes('\n')) {
+    expect(parseModLine(line, 'Tree', options)).toContainEqual(expect.objectContaining(expected));
+  }
+}
+
+describe('PoE 1 3.30 passive modifier parsing', () => {
+  it.each([
+    [930, '12% increased Damage with Bows', 'Damage', 12, ModFlag.Bow],
+    [8566, '10% increased Physical Damage with Bows', 'PhysicalDamage', 10, ModFlag.Bow],
+    [3651, '10% increased Damage with One Handed Weapons', 'Damage', 10, ModFlag.Weapon1H],
+    [1909, '12% increased Physical Damage with Two Handed Melee Weapons', 'PhysicalDamage', 12, ModFlag.Weapon2H | ModFlag.WeaponMelee],
+    [2411, '16% increased Physical Damage with Maces or Sceptres', 'PhysicalDamage', 16, ModFlag.Mace],
+    [4336, '16% increased Physical Damage with Swords', 'PhysicalDamage', 16, ModFlag.Sword],
+    [4940, '30% increased Physical Damage with Axes', 'PhysicalDamage', 30, ModFlag.Axe],
+    [22407, '12% increased Physical Damage with Wands', 'PhysicalDamage', 12, ModFlag.Wand],
+    [22728, '10% increased Elemental Damage with Staves', 'ElementalDamage', 10, ModFlag.Staff],
+    [24677, '12% increased Elemental Damage with Maces or Sceptres', 'ElementalDamage', 12, ModFlag.Mace],
+    [30926, '10% increased Elemental Damage with Wands', 'ElementalDamage', 10, ModFlag.Wand],
+  ] as const)('parses weapon hit damage at node %s', (id, line, name, value, weaponFlags) => {
+    expectNodeMod(id, line, { name, type: 'INC', value, flags: weaponFlags | ModFlag.Hit, keywordFlags: 0 });
+  });
+
+  it.each([
+    [529, 'Claw Attacks deal 25% increased Damage with Ailments', 25, ModFlag.Claw],
+    [1909, 'Attacks with Two Handed Melee Weapons deal 12% increased Damage with Ailments', 12, ModFlag.Weapon2H | ModFlag.WeaponMelee],
+    [2411, 'Mace or Sceptre Attacks deal 16% increased Damage with Ailments', 16, ModFlag.Mace],
+    [4336, 'Sword Attacks deal 16% increased Damage with Ailments', 16, ModFlag.Sword],
+    [4940, 'Axe Attacks deal 30% increased Damage with Ailments', 30, ModFlag.Axe],
+    [18901, 'Attacks with Melee Weapons deal 4% increased Damage with Ailments', 4, ModFlag.WeaponMelee],
+    [20167, 'Dagger Attacks deal 20% increased Damage with Ailments', 20, ModFlag.Dagger],
+    [22407, 'Wand Attacks deal 12% increased Damage with Ailments', 12, ModFlag.Wand],
+    [42623, 'Attacks with One Handed Weapons deal 20% increased Damage with Ailments', 20, ModFlag.Weapon1H],
+  ] as const)('parses weapon ailment damage at node %s', (id, line, value, weaponFlags) => {
+    expectNodeMod(id, line, { name: 'Damage', type: 'INC', value, flags: weaponFlags | ModFlag.Ailment, keywordFlags: 0 });
+  });
+
+  it.each([
+    [1761, 'Staff Attacks deal 15% increased Damage with Hits and Ailments', 15, ModFlag.Staff],
+    [3424, 'Dagger Attacks deal 10% increased Damage with Hits and Ailments', 10, ModFlag.Dagger],
+    [5629, 'Claw Attacks deal 12% increased Damage with Hits and Ailments', 12, ModFlag.Claw],
+    [6633, 'Mace or Sceptre Attacks deal 10% increased Damage with Hits and Ailments', 10, ModFlag.Mace],
+    [9262, 'Sword Attacks deal 10% increased Damage with Hits and Ailments', 10, ModFlag.Sword],
+    [19388, 'Axe Attacks deal 10% increased Damage with Hits and Ailments', 10, ModFlag.Axe],
+    [29552, 'Wand Attacks deal 16% increased Damage with Hits and Ailments', 16, ModFlag.Wand],
+    [49318, 'Attacks with Two Handed Melee Weapons deal 25% increased Damage with Hits and Ailments', 25, ModFlag.Weapon2H | ModFlag.WeaponMelee],
+  ] as const)('parses damage with both weapon hits and ailments at node %s', (id, line, value, flags) => {
+    expectNodeMod(id, line, { name: 'Damage', type: 'INC', value, flags, keywordFlags: KeywordFlag.Hit | KeywordFlag.Ailment });
+  });
+
+  it('scopes reservation and cost to the specified skills', () => {
+    expectNodeMod(258, '66% increased Mana Reservation Efficiency of Herald Skills', {
+      name: 'ManaReservationEfficiency', type: 'INC', value: 66, tags: [{ type: 'SkillType', skillType: 'Herald' }],
+    });
+    expectNodeMod(2081, '10% increased Mana Reservation Efficiency of Curse Aura Skills', {
+      name: 'ManaReservationEfficiency', type: 'INC', value: 10,
+      tags: [{ type: 'SkillType', skillType: 'Aura' }, { type: 'SkillType', skillType: 'Hex' }],
+    });
+    expectNodeMod(18661, '10% increased Mana Reservation Efficiency of Skills that throw Mines', {
+      name: 'ManaReservationEfficiency', type: 'INC', value: 10, keywordFlags: KeywordFlag.Mine,
+    });
+    expectNodeMod(19196, '8% increased Reservation Efficiency of Skills', { name: 'ReservationEfficiency', type: 'INC', value: 8 });
+    expectNodeMod(7285, '15% increased Cost Efficiency of Attacks', { name: 'CostEfficiency', type: 'INC', value: 15, flags: ModFlag.Attack });
+    expectNodeMod(12032, '10% increased Mana Cost Efficiency of Spells', {
+      name: 'ManaCostEfficiency', type: 'INC', value: 10, flags: ModFlag.Spell,
+    });
+    expectNodeMod(2348, '20% increased Mana Cost Efficiency of Link Skills', {
+      name: 'ManaCostEfficiency', type: 'INC', value: 20, tags: [{ type: 'SkillType', skillType: 'Link' }],
+    });
+    expectNodeMod(15400, '20% increased Mana Cost Efficiency of Curse Skills', {
+      name: 'ManaCostEfficiency', type: 'INC', value: 20, keywordFlags: KeywordFlag.Curse,
+    });
+  });
+
+  it('parses conditioned attack ailments, rage, tinctures, and gain as extra', () => {
+    expectNodeMod(861, 'Attack Skills deal 30% increased Damage with Ailments while holding a Shield', {
+      name: 'Damage', type: 'INC', value: 30, flags: ModFlag.Ailment, keywordFlags: KeywordFlag.Attack,
+      tags: [{ type: 'Condition', var: 'UsingShield' }],
+    });
+    expectNodeMod(13807, 'Attack Skills deal 10% increased Damage with Ailments while Dual Wielding', {
+      name: 'Damage', type: 'INC', value: 10, flags: ModFlag.Ailment, keywordFlags: KeywordFlag.Attack,
+      tags: [{ type: 'Condition', var: 'DualWielding' }],
+    });
+    expectNodeMod(42861, 'Gain 1 Rage on Attack Hit', { name: 'RageOnHit', type: 'BASE', value: 1, flags: ModFlag.Attack | ModFlag.Hit });
+    expectNodeMod(25795, 'You can have 2 additional Tinctures active', { name: 'TinctureLimit', type: 'BASE', value: 2 });
+    expectNodeMod(655, 'Tinctures applied to you have 5% reduced Mana Burn rate', { name: 'ManaBurnRate', type: 'INC', value: -5 });
+    expectNodeMod(40104, 'Tinctures applied to you have 50% less Mana Burn rate', { name: 'ManaBurnRate', type: 'MORE', value: -50 });
+    expectNodeMod(13019, 'Tinctures inflict Weeping Wounds instead of Mana Burn\nEffects that interact with Mana Burn interact with Weeping Wounds instead', {
+      name: 'WeepingWoundsInsteadOfManaBurn', type: 'FLAG', value: true,
+    });
+    for (const type of ['Fire', 'Cold', 'Lightning']) {
+      expectNodeMod(54928, 'Gain 25% of Weapon Physical Damage as Extra Damage of a random Element', {
+        name: `PhysicalDamageGainAs${type}`, type: 'BASE', value: 25 / 3, flags: ModFlag.Attack,
+        tags: [{ type: 'Condition', var: 'Unarmed', neg: true }],
+      });
+    }
+  });
+
+  it('parses the new mitigation modifiers on the shipped tree', () => {
+    expectNodeMod(14001, '10% of Damage taken from Stunning Hits is Recovered as Life', {
+      name: 'StunningHitDamageRecoveredAsLifePct', type: 'BASE', value: 10,
+    });
+    expectNodeMod(50679, '-10% to maximum Chance to Block Attack Damage\n-10% to maximum Chance to Block Spell Damage\n+2% Chance to Block Spell Damage for each 1% Overcapped Chance to Block Attack Damage', {
+      name: 'VersatileCombatantRatio', type: 'MAX', value: 2,
+    });
+    const acrobatics = 'Modifiers to Chance to Suppress Spell Damage instead apply to Chance to Dodge Spell Hits at 50% of their value\nMaximum Chance to Dodge Spell Hits is 75%';
+    expectNodeMod(54307, acrobatics, { name: 'ConvertSpellSuppressionToSpellDodge', type: 'FLAG', value: true });
+    expectNodeMod(54307, acrobatics, { name: 'ConvertSpellSuppressionToSpellDodgePct', type: 'MAX', value: 50 });
+    expectNodeMod(54307, acrobatics, { name: 'SpellSuppressionChance', type: 'OVERRIDE', value: 0 });
+    expectNodeMod(54307, acrobatics, { name: 'SpellDodgeChanceMax', type: 'OVERRIDE', value: 75 });
+    const mastery = tree.nodes.find(node => node.id === 8872)?.me?.find(effect => effect.id === 14796);
+    expect(parseModLines(mastery?.st ?? [], 'Tree', { game: 'poe1' })).toContainEqual(
+      expect.objectContaining({ name: 'NoInherentBlock', type: 'FLAG', value: true }),
+    );
+  });
+});
 
 const gem = (gemId: string, overrides: Partial<GemInstance> = {}): GemInstance =>
   ({ instanceId: gemId, gemId, enabled: true, level: 20, quality: 0, ...overrides });
@@ -103,7 +230,7 @@ describe('PoE 1 selected skills and minion offence', () => {
   });
 
   it('uses the guardian ItemSet for both weapons, armour and overcapped resistance', () => {
-    const guardian = gem('poe1_animateguardianaltx', { skillMinionItemSet: '2' });
+    const guardian = gem('poe1_animateguardianaltx', { skillMinionItemSet: '2', skillMinionSkill: 2 });
     const build = fixture(group('guardian', [guardian]));
     const weapon = sword('replica', { name: 'Replica Dreamfeather', rarity: 'UNIQUE',
       explicits: ['+200 to Armour', '1% increased Attack Damage per 450 Armour'] });
@@ -130,6 +257,44 @@ describe('PoE 1 selected skills and minion offence', () => {
     const single = calculateBuild(build).offence;
     expect(single.speed).toBe(2);
     expect(dual.averageHit).toBeGreaterThan(single.averageHit);
+  });
+
+  it.each([
+    ['poe1_animateguardianaltx', 1, 143.696634],
+    ['poe1_animateguardianaltx', 2, 700.131123],
+    ['poe1_animateguardianaltx', undefined, 143.696634],
+    ['poe1_animateguardian', 2, 112.526877],
+  ] as const)('uses %s skill index %s with asymmetric dual wielding', (id, skillMinionSkill, expected) => {
+    const guardian = gem(id, { skillMinionSkill, skillMinionItemSet: '2' });
+    const build = fixture(group('guardian', [guardian]));
+    Object.assign(build.config, {
+      enemyIsBoss: 'Pinnacle', enemyLevel: 84, ...resolveDefaultEnemyDefences('poe1', 'Pinnacle', 84),
+    });
+    const foil = sword('foil', {
+      baseName: 'Jewelled Foil',
+      localStatsPrecomputed: false,
+      weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 32, physicalMax: 60,
+        attacksPerSecond: 1.6, critChance: 5.5 },
+      explicits: ['300% increased Physical Damage', 'Adds 25 to 45 Physical Damage',
+        '30% increased Attack Speed', '50% increased Critical Strike Chance'],
+    });
+    const club = item('club', 'Weapon 2', {
+      baseName: 'Driftwood Club', rarity: 'NORMAL',
+      weaponStats: { weaponType: 'Mace', twoHanded: false, physicalMin: 6, physicalMax: 8,
+        attacksPerSecond: 1.45, critChance: 5 },
+    });
+    build.items = { foil, club };
+    build.itemSets = [
+      { id: '1', title: 'Player', equipped: {} },
+      { id: '2', title: 'Guardian', equipped: { 'Weapon 1': foil.id, 'Weapon 2': club.id } },
+    ];
+    const offence = calculateBuild(build).offence;
+    const smite = id === 'poe1_animateguardianaltx' && skillMinionSkill === 2;
+    expect(offence.damageByType.Lightning.average > 0).toBe(smite);
+    expect(offence.speed).toBe(1.88);
+    expect(offence.hitChance).toBe(100);
+    expect(Math.abs(offence.totalDps / expected - 1),
+      `Combined DPS ${offence.totalDps} vs PoB 1 LuaJIT 55021d3 ${expected}`).toBeLessThan(0.005);
   });
 
   it('uses the effective cooldown, quality and level of a same-slot General’s Cry', () => {
@@ -175,8 +340,20 @@ describe('PoE 1 selected skills and minion offence', () => {
     build.equipped = { Helmet: helmet.id, 'Ring 1': ring.id, 'Ring 2': ring.id };
     const storm = calculateBuild(build).offence;
     expect(storm.speed).toBe(10.8);
-    build.config.customMods = '100% increased Area Damage\n100% increased Spell Damage';
-    expect(calculateBuild(build).offence.hitDps).toBe(storm.hitDps);
+    build.config.customMods = '100% increased Area Damage\n100% increased Spell Damage\n100% increased Cast Speed';
+    const modifiedStorm = calculateBuild(build);
+    expect(modifiedStorm.offence.hitDps).toBe(storm.hitDps);
+    expect(modifiedStorm.breakdowns.find(row => row.section === 'offence_speed')).toMatchObject({
+      label: 'Storm Hit Frequency', base: 4, incPct: 170, moreMultiplier: 1, total: storm.speed,
+    });
+    const { db } = runCalcSetup(build);
+    db.addMod({ name: 'HeraldOfThunderHitFrequency', type: 'MORE', value: 25,
+      flags: 0, keywordFlags: 0, source: 'Frequency fixture' });
+    const fasterStorm = computeOffence(build, db, modifiedStorm.defence);
+    expect(fasterStorm.speed).toBe(13.5);
+    expect(fasterStorm.offenceBreakdowns?.find(row => row.section === 'offence_speed')).toMatchObject({
+      base: 4, incPct: 170, moreMultiplier: 1.25, total: 13.5,
+    });
   });
 
   it('adds two Volcanic Fissure projectiles at 20% quality', () => {

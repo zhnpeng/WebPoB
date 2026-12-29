@@ -76,13 +76,15 @@ export {
   resolvePoe2ActiveUndeadMinionCount,
 };
 
+type MinionOffenceProfile = MinionBaseProfile & { guardianOffHand?: MinionBaseProfile };
+
 export function resolvePoe1GuardianOffence(
   build: Build,
   gem: GemInstance,
   definition: GemDefinition,
   level: number,
   minionDb: ModDB,
-): MinionBaseProfile {
+): MinionOffenceProfile {
   const set = build.itemSets?.find(set => set.id === gem.skillMinionItemSet) ?? build.itemSets?.[0];
   const equipped = set?.equipped ?? build.equipped;
   const { main, off } = getWeaponSlotsForSet(set ? set.weaponSet ?? 1 : build.activeWeaponSet);
@@ -94,9 +96,7 @@ export function resolvePoe1GuardianOffence(
   const weapon1 = equippedStats[0]?.weaponStats;
   const weapon2 = equippedStats[1]?.weaponStats;
   const dualWield = Boolean(weapon1 && weapon2 && !weapon1.twoHanded && !weapon2.twoHanded);
-  const weapons = weapon1 ? [weapon1] : [];
-  if (dualWield && weapon2) weapons.push(weapon2);
-  const smite = definition.id === 'poe1_animateguardianaltx' || gem.skillMinionSkill === 2;
+  const smite = definition.id === 'poe1_animateguardianaltx' && gem.skillMinionSkill === 2;
   // AnimateGuardianSmite uses the weapon's normal attack time and has no
   // flat added Lightning buff in its stat table.
   const effectiveness = smite ? 3.25 : 1;
@@ -146,35 +146,31 @@ export function resolvePoe1GuardianOffence(
     add('Speed', 'INC', 5 * Math.max(0, Math.min(45 + extraSouls, Math.floor(soulStacks))), ModFlag.Attack);
   }
 
-  const average = (value: (weapon: WeaponBaseStats) => number, fallback: number) =>
-    weapons.length ? weapons.reduce((sum, weapon) => sum + value(weapon), 0) / weapons.length : fallback;
-  const elementalDamage = Object.fromEntries(DAMAGE_TYPES.filter(type => type !== 'Physical').map(type => [
-    type,
-    [average(weapon => weapon.elementalDamage?.[type]?.[0] ?? 0, 0) * effectiveness,
-      average(weapon => weapon.elementalDamage?.[type]?.[1] ?? 0, 0) * effectiveness],
-  ]));
-  const weaponFlags = weapons.length
-    ? weapons.map(weapon => weaponTypeToModFlags(weapon.weaponType, weapon.twoHanded, 'poe1'))
-      .reduce((common, flags) => common & flags)
-    : 0;
-  return {
-    physicalMin: average(weapon => weapon.physicalMin, 2) * effectiveness,
-    physicalMax: average(weapon => weapon.physicalMax, 6) * effectiveness,
-    elementalDamage,
-    attacksPerSecond: 1 / average(weapon => 1 / weapon.attacksPerSecond, 1),
-    critChance: average(weapon => weapon.critChance, 5),
-    critMultiplier: 130,
-    modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit | weaponFlags | (smite ? ModFlag.Area : 0),
-    keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Hit | (smite ? KeywordFlag.Lightning : 0),
-    conversions: smite ? { PhysicalToLightning: 50 } : undefined,
-    damageEffectivenessPct: effectiveness * 100,
-    baseLevel: level,
+  const attackProfile = (weapon?: WeaponBaseStats): MinionBaseProfile => {
+    const weaponFlags = weaponTypeToModFlags(weapon?.weaponType, weapon?.twoHanded, 'poe1');
+    return {
+      // AnimatedArmour carries 2–6 base physical damage on either hand.
+      physicalMin: ((weapon?.physicalMin ?? 0) + 2) * effectiveness,
+      physicalMax: ((weapon?.physicalMax ?? 0) + 6) * effectiveness,
+      elementalDamage: weapon?.elementalDamage && Object.fromEntries(
+        Object.entries(weapon.elementalDamage).map(([type, [min, max]]) => [type, [min * effectiveness, max * effectiveness]]),
+      ),
+      attacksPerSecond: weapon?.attacksPerSecond ?? 1,
+      critChance: weapon?.critChance ?? 5,
+      critMultiplier: 130,
+      modFlags: ModFlag.Attack | ModFlag.Melee | ModFlag.Hit | weaponFlags | (smite ? ModFlag.Area : 0),
+      keywordFlags: KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Hit | (smite ? KeywordFlag.Lightning : 0),
+      conversions: smite ? { PhysicalToLightning: 50 } : undefined,
+      damageEffectivenessPct: effectiveness * 100,
+      baseLevel: level,
+    };
   };
+  return { ...attackProfile(weapon1), guardianOffHand: dualWield ? attackProfile(weapon2) : undefined };
 }
 
 export interface MinionOffenceInput {
   game: GameId;
-  minionBase: MinionBaseProfile;
+  minionBase: MinionOffenceProfile;
   /** Minion actor ModDB (with normalized `Damage`, `Speed`, `CritChance`, `CritMultiplier`, etc.). */
   minionDb: ModDB;
   /** Enemy actor ModDB (with curses, exposure, wither, shock, etc.). */
@@ -415,6 +411,19 @@ export function resolveActiveMinionCount(input: Pick<
   return 1;
 }
 
+function minionSpeedMultiplier(db: ModDB, flags: number, kwFlags: number, round: boolean): number {
+  const inc = db.sum('INC', 'Speed', flags, kwFlags);
+  const more = db.more('Speed', flags, kwFlags);
+  const speed = Math.max(0.1, 1 + inc / 100) * more;
+  const actionSpeed = Math.max(0.1, 1 + db.sum('INC', 'ActionSpeed', flags, kwFlags) / 100) *
+    db.more('ActionSpeed', flags, kwFlags);
+  return (round ? round2(speed) : speed) * actionSpeed;
+}
+
+function harmonicMean(main: number, off: number): number {
+  return 2 / (1 / main + 1 / off);
+}
+
 /**
  * Full PoE 1 & PoE 2 Minion Offence Calculator:
  * - Scales Lv.20 minion physical + elemental base damages to `effLevel` via `1.095^(effLevel - 20)`.
@@ -427,6 +436,95 @@ export function resolveActiveMinionCount(input: Pick<
  * - Resolves active minion count and returns both per-minion DPS and total group DPS!
  */
 export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGroupOffenceResult {
+  const { guardianOffHand } = input.minionBase;
+  if (!guardianOffHand) return computeMinionOffence(input);
+
+  const prepareHand = (profile: MinionBaseProfile, mainHand: boolean) => {
+    const db = input.minionDb.clone();
+    db.setCondition('MainHandAttack', mainHand);
+    db.setCondition('OffHandAttack', !mainHand);
+    const minionBase = db.flag('AttackCritIsEqualToParentMainHand') && input.mainWeaponStats
+      ? { ...profile, critChance: input.mainWeaponStats.critChance } : profile;
+    const flags = input.flags ?? minionBase.modFlags ?? 0;
+    const kwFlags = input.keywordFlags ?? minionBase.keywordFlags ?? 0;
+    const speed = Math.max(0.01, minionBase.attacksPerSecond * minionSpeedMultiplier(db, flags, kwFlags, false));
+    return { minionDb: db, minionBase, speed };
+  };
+  const main = prepareHand(input.minionBase, true);
+  const off = prepareHand(guardianOffHand, false);
+  // CalcOffence.lua calculates each hand's hit, crit and mitigation separately.
+  // Both hands use the same alternating attack cadence when their DPS is averaged.
+  const speed = harmonicMean(main.speed, off.speed);
+  const first = computeMinionOffence({ ...input, minionDb: main.minionDb, minionBase: main.minionBase }, speed);
+  const second = computeMinionOffence({ ...input, minionDb: off.minionDb, minionBase: off.minionBase }, speed);
+  const a = first.perMinion;
+  const b = second.perMinion;
+  const average = (x: number, y: number) => (x + y) / 2;
+  const damageByType = emptyDamageRanges();
+  for (const type of DAMAGE_TYPES) {
+    const left = a.damageByType[type];
+    const right = b.damageByType[type];
+    damageByType[type] = { min: average(left.min, right.min), max: average(left.max, right.max),
+      average: round2(average(left.average, right.average)) };
+  }
+  const hitDps = round2(average(a.hitDps, b.hitDps));
+  const impaleDps = round2(average(a.impaleDps, b.impaleDps));
+  const poisonDps = round2(average(a.poisonDps, b.poisonDps));
+  const bleedDps = Math.max(a.bleedDps, b.bleedDps);
+  const igniteDps = Math.max(a.igniteDps, b.igniteDps);
+  const skillDotDps = average(a.skillDotDps, b.skillDotDps);
+  const cullMultiplier = Math.max(first.cullMultiplier, second.cullMultiplier);
+  const total = {
+    hitDps: round2(average(first.total.hitDps, second.total.hitDps)),
+    impaleDps: round2(average(first.total.impaleDps, second.total.impaleDps)),
+    poisonDps: round2(average(first.total.poisonDps, second.total.poisonDps)),
+    bleedDps: Math.max(first.total.bleedDps, second.total.bleedDps),
+    igniteDps: Math.max(first.total.igniteDps, second.total.igniteDps),
+    skillDotDps: average(first.total.skillDotDps, second.total.skillDotDps),
+  };
+  const firstContext = first.breakdownContext!;
+  const secondContext = second.breakdownContext!;
+  return {
+    ...first,
+    cullMultiplier,
+    breakdownContext: {
+      ...firstContext,
+      minionDb: input.minionDb,
+      flags: firstContext.flags & secondContext.flags,
+      baseSpeed: harmonicMean(firstContext.baseSpeed, secondContext.baseSpeed),
+      baseCritChance: average(firstContext.baseCritChance, secondContext.baseCritChance),
+      critInc: average(firstContext.critInc, secondContext.critInc),
+      critMore: average(firstContext.critMore, secondContext.critMore),
+      cannotBeEvaded: firstContext.cannotBeEvaded && secondContext.cannotBeEvaded,
+      accuracyRating: firstContext.accuracyRating !== undefined && secondContext.accuracyRating !== undefined
+        ? average(firstContext.accuracyRating, secondContext.accuracyRating)
+        : firstContext.accuracyRating ?? secondContext.accuracyRating,
+    },
+    perMinion: {
+      ...a, damageByType, hitDps, impaleDps, poisonDps, bleedDps, igniteDps, skillDotDps,
+      averageHit: round2(average(a.averageHit, b.averageHit)),
+      hitChance: average(a.hitChance, b.hitChance),
+      critChance: round2(average(a.critChance, b.critChance)),
+      critMultiplier: average(a.critMultiplier, b.critMultiplier),
+      effectiveCritMultiplier: round4(average(a.effectiveCritMultiplier, b.effectiveCritMultiplier)),
+      totalDps: round2((hitDps + impaleDps + poisonDps + bleedDps + igniteDps + skillDotDps) * cullMultiplier),
+    },
+    total: {
+      ...total,
+      totalDps: round2((total.hitDps + total.impaleDps + total.poisonDps + total.bleedDps + total.igniteDps +
+        total.skillDotDps) * cullMultiplier),
+    },
+    ailments: {
+      poison: { ...first.ailments.poison, totalDps: poisonDps },
+      bleed: bleedDps === a.bleedDps ? first.ailments.bleed : second.ailments.bleed,
+      ignite: igniteDps === a.igniteDps ? first.ailments.ignite : second.ailments.ignite,
+      skillDot: { ...first.ailments.skillDot, totalDps: skillDotDps },
+      totalDotDps: poisonDps + bleedDps + igniteDps + skillDotDps,
+    },
+  };
+}
+
+function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: number): MinionGroupOffenceResult {
   const { game, enemyDb, enemyConfig } = input;
   const effLevel = clamp(Math.floor(input.effLevel ?? input.gemInst?.level ?? 20), 1, 40);
   const definition = game === 'poe1' && input.gemInst?.gemId ? getGemById(game, input.gemInst.gemId) : undefined;
@@ -461,6 +559,8 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
   }
   // Upstream PoB1 `Data/Minions.lua` + `Data/Skills/minion.lua` profile overrides for core summoned minions
   const gemIdLower = (input.gemInst?.gemId ?? '').toLowerCase();
+  const isPoe1Guardian = game === 'poe1' && (input.gemInst?.skillMinion === 'AnimatedArmour' ||
+    gemIdLower === 'poe1_animateguardian' || gemIdLower === 'poe1_animateguardianaltx');
   const hiddenMonster = game === 'poe2' && (minionDb.flag('HiddenMonster') ||
     /artillerysquad|tacticianminion|summonartillerydaemon|supportingfire/i.test(gemIdLower) ||
     /^(TacticianMinion|Artillery Squad|Supporting Fire)$/i.test(input.gemInst?.skillMinion ?? input.gemInst?.nameSpec ?? ''));
@@ -931,8 +1031,9 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
     const maxMore = minionDb.more(['MaxDamage', `Max${dt}Damage`, `${dt}MaxDamage`], flags, kwFlags);
     rawMin *= minMore;
     rawMax *= maxMore;
-    if (spider || (game === 'poe2' && (minionBase.poe2MonsterDamage || minionBase.limitStat === SKITTERING_STONE.limit))) {
-      // Upstream PoB2 `CalcOffence.lua:calcDamage` rounds min/max hit rolls per type before mitigation.
+    if (isPoe1Guardian || spider ||
+      (game === 'poe2' && (minionBase.poe2MonsterDamage || minionBase.limitStat === SKITTERING_STONE.limit))) {
+      // CalcOffence.lua rounds final min/max hit rolls per type before mitigation.
       rawMin = Math.round(rawMin);
       rawMax = Math.round(rawMax);
     }
@@ -1041,16 +1142,8 @@ export function computeMinionGroupOffence(input: MinionOffenceInput): MinionGrou
         ? 1 / minionBase.castTime
         : Math.max(0.01, profileAttackRate ?? minionBase.attacksPerSecond) *
           (1 + (minionBase.moreAttackSpeedPct ?? 0) / 100);
-    const speedInc = minionDb.sum('INC', 'Speed', flags, kwFlags);
-    const speedMore = minionDb.more('Speed', flags, kwFlags);
-    const speedMod =
-      game === 'poe2' || spider
-        ? Math.round(Math.max(0.1, 1 + speedInc / 100) * speedMore * 100) / 100
-        : Math.max(0.1, 1 + speedInc / 100) * speedMore;
-    const actionSpeedMult =
-      Math.max(0.1, 1 + minionDb.sum('INC', 'ActionSpeed', flags, kwFlags) / 100) *
-      minionDb.more('ActionSpeed', flags, kwFlags);
-    uncappedSpeed = Math.max(0.01, baseSpeed * speedMod * actionSpeedMult);
+    uncappedSpeed = alternatingSpeed ??
+      Math.max(0.01, baseSpeed * minionSpeedMultiplier(minionDb, flags, kwFlags, game === 'poe2' || spider));
     speedExact = uncappedSpeed;
     if (game === 'poe2' && !minionBase.minionSkillTypes?.includes('Channel')) {
       speedExact = Math.min(speedExact, 1 / POB_SERVER_TICK_SEC);
