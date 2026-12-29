@@ -1326,6 +1326,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     const itemGroups: SkillGroup[] = [];
     for (const [index, group] of auraSkillGroups.entries()) {
       if (!group.enabled || !group.slot) continue;
+      if (group.slot.startsWith('Flask ') && !activeFlaskSlots.has(group.slot)) {
+        auraSkillGroups[index] = { ...group, enabled: false };
+        continue;
+      }
       const slotItem = equippedBySlot.get(group.slot);
       if (group.sourceItemId && group.sourceItemId !== slotItem?.id) {
         auraSkillGroups[index] = { ...group, enabled: false };
@@ -1387,6 +1391,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   for (let groupIdx = 0; groupIdx < auraSkillGroups.length; groupIdx++) {
     const group = auraSkillGroups[groupIdx]!;
     if (!group.enabled) continue;
+    if (build.game === 'poe1' && group.slot?.startsWith('Flask ') && !activeFlaskSlots.has(group.slot)) continue;
     const isInactiveWeaponSetGroup =
       build.game === 'poe2' &&
       Boolean(

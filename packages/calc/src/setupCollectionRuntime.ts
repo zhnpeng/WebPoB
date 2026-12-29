@@ -1375,6 +1375,24 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
 
   evaluateAttributesTwoPass(db);
 
+  // Custom modifiers can affect flask and tincture activation and effect.
+  const customModLines = normalizeApostrophes(cfg.customMods)
+    .split(/\r?\n/)
+    .flatMap((line) => (build.game === 'poe2' ? normalizeStatLineToPoe2En(line, { target: 'import' }) : line).split(/\r?\n/))
+    .map((l) => l.trim())
+    .filter((l) => Boolean(l) && !l.startsWith('#') && !l.startsWith('//') && !l.startsWith('--'));
+  // The tree supplies the full keystone effect. Parsing its name as an affix can also emit a partial flag.
+  const customAffixLines = customModLines.filter(line => !findBarePoe2Keystone(tree, line));
+  const parsedCustomAffixMods = parseModLines(customAffixLines, 'Custom Modifiers', { game: build.game }).map((m) => {
+    const mGainCase = m.name.match(/^((?:Physical|Fire|Cold|Lightning|Elemental|NonChaos)?DamageGainAs)(physical|fire|cold|lightning|chaos)$/);
+    if (mGainCase) {
+      const dstCap = mGainCase[2]!.charAt(0).toUpperCase() + mGainCase[2]!.slice(1);
+      return { ...m, name: `${mGainCase[1]}${dstCap}` };
+    }
+    return m;
+  });
+  db.addMods(parsedCustomAffixMods);
+
   const flaskActivationOptions = {
     disableUtilityFlasks: db.flag('DisableUtilityFlasks') || db.flag('UtilityFlasksDoNotApplyToPlayer'),
     cannotUseLifeFlasks: db.flag('CannotUseLifeFlasks'),
@@ -1453,6 +1471,9 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       deferPostAuraResistSync: true,
     },
   );
+  if (parsedCustomAffixMods.length > 0 && build.game === 'poe1') {
+    applyEquippedGlovesBootsBonusEffect(db, nonFlaskEquippedForUniques, uniqueGearResult.appliedSources);
+  }
   if (build.game === 'poe1' && db.flag('EnemyCoveredInAshOnHitYou') &&
       !cfg.rawInputs?.conditionEnemyCoveredInAsh) {
     // Being able to cover an attacker does not establish that the configured enemy hit us.
@@ -1480,28 +1501,6 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     }
   }
 
-  // Parse & apply Custom Modifiers BEFORE keystone pool conversions, auras, and Pain Attunement (62dfba0)
-  const customModLines = normalizeApostrophes(cfg.customMods)
-    .split(/\r?\n/)
-    .flatMap((line) => (build.game === 'poe2' ? normalizeStatLineToPoe2En(line, { target: 'import' }) : line).split(/\r?\n/))
-    .map((l) => l.trim())
-    .filter((l) => Boolean(l) && !l.startsWith('#') && !l.startsWith('//') && !l.startsWith('--'));
-  // The tree supplies the full keystone effect. Parsing its name as an affix can also emit a partial flag.
-  const customAffixLines = customModLines.filter(line => !findBarePoe2Keystone(tree, line));
-  const parsedCustomAffixMods = parseModLines(customAffixLines, 'Custom Modifiers', { game: build.game }).map((m) => {
-    const mGainCase = m.name.match(/^((?:Physical|Fire|Cold|Lightning|Elemental|NonChaos)?DamageGainAs)(physical|fire|cold|lightning|chaos)$/);
-    if (mGainCase) {
-      const dstCap = mGainCase[2]!.charAt(0).toUpperCase() + mGainCase[2]!.slice(1);
-      return { ...m, name: `${mGainCase[1]}${dstCap}` };
-    }
-    return m;
-  });
-  if (parsedCustomAffixMods.length > 0) {
-    db.addMods(parsedCustomAffixMods);
-    if (build.game === 'poe1') {
-      applyEquippedGlovesBootsBonusEffect(db, nonFlaskEquippedForUniques, uniqueGearResult.appliedSources);
-    }
-  }
   if (build.game === 'poe1') {
     const manaBurnInputs = build.config.rawInputs;
     const configuredStacks = Number(

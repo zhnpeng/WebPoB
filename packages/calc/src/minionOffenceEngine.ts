@@ -78,6 +78,9 @@ export {
 
 type MinionOffenceProfile = MinionBaseProfile & { guardianOffHand?: MinionBaseProfile };
 
+// PoE 1 weapon stats normalize sceptres to Mace and thrusting swords to Sword.
+const guardianSmiteWeaponTypes = new Set<WeaponBaseStats['weaponType']>(['Axe', 'Mace', 'Staff', 'Sword']);
+
 export function resolvePoe1GuardianOffence(
   build: Build,
   gem: GemInstance,
@@ -146,12 +149,12 @@ export function resolvePoe1GuardianOffence(
     add('Speed', 'INC', 5 * Math.max(0, Math.min(45 + extraSouls, Math.floor(soulStacks))), ModFlag.Attack);
   }
 
-  const attackProfile = (weapon?: WeaponBaseStats): MinionBaseProfile => {
-    const weaponFlags = weaponTypeToModFlags(weapon?.weaponType, weapon?.twoHanded, 'poe1');
+  const attackProfile = (weapon?: WeaponBaseStats, unarmedFallback = false): MinionBaseProfile => {
+    const weaponFlags = unarmedFallback ? 0 : weaponTypeToModFlags(weapon?.weaponType, weapon?.twoHanded, 'poe1');
     return {
-      // AnimatedArmour carries 2–6 base physical damage on either hand.
-      physicalMin: ((weapon?.physicalMin ?? 0) + 2) * effectiveness,
-      physicalMax: ((weapon?.physicalMax ?? 0) + 6) * effectiveness,
+      // An incompatible main hand keeps its weapon damage but loses the weapon-scoped 2–6 bonus.
+      physicalMin: ((weapon?.physicalMin ?? 0) + (unarmedFallback ? 0 : 2)) * effectiveness,
+      physicalMax: ((weapon?.physicalMax ?? 0) + (unarmedFallback ? 0 : 6)) * effectiveness,
       elementalDamage: weapon?.elementalDamage && Object.fromEntries(
         Object.entries(weapon.elementalDamage).map(([type, [min, max]]) => [type, [min * effectiveness, max * effectiveness]]),
       ),
@@ -165,7 +168,10 @@ export function resolvePoe1GuardianOffence(
       baseLevel: level,
     };
   };
-  return { ...attackProfile(weapon1), guardianOffHand: dualWield ? attackProfile(weapon2) : undefined };
+  // PoB uses unarmed flags for a minion's incompatible main-hand weapon.
+  const mainHandFallback = smite && weapon1 !== undefined && !guardianSmiteWeaponTypes.has(weapon1.weaponType);
+  const offHandCanAttack = dualWield && weapon2 && (!smite || guardianSmiteWeaponTypes.has(weapon2.weaponType));
+  return { ...attackProfile(weapon1, mainHandFallback), guardianOffHand: offHandCanAttack ? attackProfile(weapon2) : undefined };
 }
 
 export interface MinionOffenceInput {

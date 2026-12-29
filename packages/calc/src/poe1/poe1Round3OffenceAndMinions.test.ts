@@ -165,6 +165,27 @@ function sword(id: string, overrides: Partial<Item> = {}): Item {
   });
 }
 
+function guardianWithWeapons(guardian: GemInstance, offHand: Item): Build {
+  const build = fixture(group('guardian', [guardian]));
+  Object.assign(build.config, {
+    enemyIsBoss: 'Pinnacle', enemyLevel: 84, ...resolveDefaultEnemyDefences('poe1', 'Pinnacle', 84),
+  });
+  const foil = sword('foil', {
+    baseName: 'Jewelled Foil',
+    localStatsPrecomputed: false,
+    weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 32, physicalMax: 60,
+      attacksPerSecond: 1.6, critChance: 5.5 },
+    explicits: ['300% increased Physical Damage', 'Adds 25 to 45 Physical Damage',
+      '30% increased Attack Speed', '50% increased Critical Strike Chance'],
+  });
+  build.items = { [foil.id]: foil, [offHand.id]: offHand };
+  build.itemSets = [
+    { id: '1', title: 'Player', equipped: {} },
+    { id: '2', title: 'Guardian', equipped: { 'Weapon 1': foil.id, 'Weapon 2': offHand.id } },
+  ];
+  return build;
+}
+
 describe('PoE 1 selected skills and minion offence', () => {
   beforeAll(() => {
     const path = new URL('../../../../apps/web/public/data/poe1-gems.json', import.meta.url);
@@ -270,28 +291,12 @@ describe('PoE 1 selected skills and minion offence', () => {
     ['poe1_animateguardian', 2, 112.526877],
   ] as const)('uses %s skill index %s with asymmetric dual wielding', (id, skillMinionSkill, expected) => {
     const guardian = gem(id, { skillMinionSkill, skillMinionItemSet: '2' });
-    const build = fixture(group('guardian', [guardian]));
-    Object.assign(build.config, {
-      enemyIsBoss: 'Pinnacle', enemyLevel: 84, ...resolveDefaultEnemyDefences('poe1', 'Pinnacle', 84),
-    });
-    const foil = sword('foil', {
-      baseName: 'Jewelled Foil',
-      localStatsPrecomputed: false,
-      weaponStats: { weaponType: 'Sword', twoHanded: false, physicalMin: 32, physicalMax: 60,
-        attacksPerSecond: 1.6, critChance: 5.5 },
-      explicits: ['300% increased Physical Damage', 'Adds 25 to 45 Physical Damage',
-        '30% increased Attack Speed', '50% increased Critical Strike Chance'],
-    });
     const club = item('club', 'Weapon 2', {
       baseName: 'Driftwood Club', rarity: 'NORMAL',
       weaponStats: { weaponType: 'Mace', twoHanded: false, physicalMin: 6, physicalMax: 8,
         attacksPerSecond: 1.45, critChance: 5 },
     });
-    build.items = { foil, club };
-    build.itemSets = [
-      { id: '1', title: 'Player', equipped: {} },
-      { id: '2', title: 'Guardian', equipped: { 'Weapon 1': foil.id, 'Weapon 2': club.id } },
-    ];
+    const build = guardianWithWeapons(guardian, club);
     const offence = calculateBuild(build).offence;
     const smite = id === 'poe1_animateguardianaltx' && skillMinionSkill === 2;
     expect(offence.damageByType.Lightning.average > 0).toBe(smite);
@@ -299,6 +304,44 @@ describe('PoE 1 selected skills and minion offence', () => {
     expect(offence.hitChance).toBe(100);
     expect(Math.abs(offence.totalDps / expected - 1),
       `Combined DPS ${offence.totalDps} vs PoB 1 LuaJIT 55021d3 ${expected}`).toBeLessThan(0.005);
+  });
+
+  it.each([
+    { main: 'foil', off: 'kris', skillMinionSkill: 1, implicit: 50, offHandSpeed: 1.2,
+      speed: 1.674146, dps: 149.728188 },
+    { main: 'foil', off: 'kris', skillMinionSkill: 2, implicit: 50, offHandSpeed: undefined,
+      speed: 2.288, dps: 1669.537152 },
+    { main: 'foil', off: 'kris', skillMinionSkill: 2, implicit: 0, offHandSpeed: undefined,
+      speed: 2.288, dps: 1649.592337 },
+    { main: 'kris', off: 'foil', skillMinionSkill: 2, implicit: 50, offHandSpeed: 2.08,
+      speed: 1.674146, dps: 722.073285 },
+    { main: 'kris', off: 'kris', skillMinionSkill: 2, implicit: 50, offHandSpeed: undefined,
+      speed: 1.32, dps: 177.736020 },
+  ])('matches Guardian main $main and off $off for skill $skillMinionSkill with $implicit% dagger crit implicit', ({
+    main, off, skillMinionSkill, implicit, offHandSpeed, speed, dps,
+  }) => {
+    const guardian = gem('poe1_animateguardianaltx', { skillMinionSkill, skillMinionItemSet: '2' });
+    const kris = item('kris', 'Weapon 2', {
+      baseName: 'Platinum Kris', rarity: 'NORMAL',
+      implicits: implicit ? [`${implicit}% increased Global Critical Strike Chance`] : [],
+      weaponStats: { weaponType: 'Dagger', twoHanded: false, physicalMin: 24, physicalMax: 95,
+        attacksPerSecond: 1.2, critChance: 9 },
+    });
+    const build = guardianWithWeapons(guardian, kris);
+    build.itemSets![1]!.equipped = { 'Weapon 1': main, 'Weapon 2': off };
+    const minionDb = new ModDB();
+    const profile = resolvePoe1GuardianOffence(build, guardian, getGemById('poe1', guardian.gemId)!, 20, minionDb);
+    expect(profile.attacksPerSecond).toBeCloseTo(main === 'foil' ? 2.08 : 1.2);
+    if (offHandSpeed === undefined) expect(profile.guardianOffHand).toBeUndefined();
+    else expect(profile.guardianOffHand?.attacksPerSecond).toBeCloseTo(offHandSpeed);
+    expect(minionDb.getEvalContext().conditions.DualWielding).toBe(true);
+    expect(minionDb.more('Speed', ModFlag.Attack)).toBeCloseTo(1.1);
+    expect(minionDb.sum('INC', 'CritChance')).toBe((main === off ? 2 : 1) * implicit);
+
+    const offence = calculateBuild(build).offence;
+    expect(offence.speed).toBeCloseTo(speed, 2);
+    expect(Math.abs(offence.totalDps / dps - 1),
+      `Combined DPS ${offence.totalDps} vs PoB 1 LuaJIT 55021d3 ${dps}`).toBeLessThan(0.005);
   });
 
   it('uses the effective cooldown, quality and level of a same-slot General’s Cry', () => {

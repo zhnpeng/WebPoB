@@ -21,6 +21,8 @@ function compiled(name: string, type: Mod['type'], value: Mod['value'], target: 
 
 const grace = gem('poe1_grace', 'Grace', { tags: ['aura'], manaReservationPct: 50,
   compiledMods: [compiled('Evasion', 'BASE', 100, 'player')] });
+const haste = gem('poe1_haste', 'Haste', { tags: ['aura'],
+  compiledMods: [compiled('Speed', 'INC', 16, 'player')] });
 const vitality = gem('poe1_vitality', 'Vitality', { tags: ['aura'], manaReservationFlat: 60,
   compiledMods: [compiled('LifeRegen', 'BASE', 15, 'player')] });
 const herald = gem('poe1_heraldofash', 'Herald of Ash', { tags: ['herald'], manaReservationPct: 25 });
@@ -76,7 +78,7 @@ function buildWith(...skills: SkillGroup[]): Build {
 let previousGems: GemDefinition[];
 beforeEach(() => {
   previousGems = getGemsForGame('poe1');
-  setRegisteredGems('poe1', [grace, vitality, herald, enlighten, slinger, spell, despair,
+  setRegisteredGems('poe1', [grace, haste, vitality, herald, enlighten, slinger, spell, despair,
     enfeeble, punishment, mark, attack, doubleAttack, energyBlade]);
 });
 afterEach(() => setRegisteredGems('poe1', previousGems));
@@ -221,6 +223,26 @@ describe('PoE 1 equipment hexes and marks', () => {
     expect(runCalcSetup(build).auraEnemyDb.sum('BASE', 'ChaosResist')).toBe(0);
     build.activeFlaskSlots = { 'Flask 1': true };
     expect(runCalcSetup(build).auraEnemyDb.sum('BASE', 'ChaosResist')).toBe(-30);
+  });
+
+  it.each(['Flask 4', 'Flask 5'] as const)('evaluates saved flask grants in %s with Micro-Distillery Belt', (flaskSlot) => {
+    const curse = group('Saved Despair', [despair], flaskSlot, 21);
+    const aura = group('Saved Haste', [haste], flaskSlot);
+    const build = buildWith(curse, aura);
+    slot(build, 'Belt', 'Micro-Distillery Belt', ["Can't use Flask in Fifth Slot"]);
+    const flask = slot(build, flaskSlot, 'Replica Witchfire Brew', ['Grants Level 21 Despair Curse Aura during Effect'],
+      { baseName: 'Stibnite Flask', rarity: 'UNIQUE' });
+    for (const saved of build.skills) {
+      saved.source = `Item:${flask.id}:${flask.name}`;
+      saved.sourceItemId = flask.id;
+      saved.gems[0]!.fromItem = true;
+    }
+    build.activeFlaskSlots = { [flaskSlot]: true };
+
+    const { auraEnemyDb, db } = runCalcSetup(build);
+    expect(auraEnemyDb.sum('BASE', 'ChaosResist')).toBe(flaskSlot === 'Flask 4' ? -30 : 0);
+    expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(flaskSlot === 'Flask 4' ? 16 : 0);
+    expect(build.skills.every(saved => saved.enabled)).toBe(true);
   });
 
   it.each(['gem', 'equipment'])('keeps a %s Hex applied at zero effect with Coiling Whisper', (source) => {

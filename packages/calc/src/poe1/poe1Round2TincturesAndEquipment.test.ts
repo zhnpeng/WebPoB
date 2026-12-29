@@ -249,6 +249,19 @@ describe('PoE 1 Tincture and Flask equipment', () => {
     build.config.rawInputs = { buffAlchemistsGenius: false };
     expect(runCalcSetup(build).db.sum('INC', 'FlaskEffect')).toBe(0);
   });
+
+  it.each([[true, 1650], [false, 1500]] as const)(
+    "uses custom modifiers to enable Alchemist's Genius (%s)", (buffAlchemistsGenius, armour) => {
+      const build = emptyBuild();
+      build.level = 90;
+      equip(build, 'Flask 1', 'Granite Flask', { rarity: 'NORMAL' });
+      build.activeFlaskSlots['Flask 1'] = true;
+      build.config.customMods = "Gain Alchemist's Genius when you use a Flask";
+      build.config.rawInputs = { buffAlchemistsGenius };
+
+      expect(calculateBuild(build).defence.armour).toBe(armour);
+    },
+  );
 });
 
 describe('PoE 1 equipment scoping and precision', () => {
