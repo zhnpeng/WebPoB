@@ -37,7 +37,7 @@ import {
   type WatchersEyeEvaluatedLine,
 } from './auraAndBuffRuntime.js';
 import { calcActionSpeedMod, resolveGemLevelEntry } from './calcSharedHelpers.js';
-import { enduringLegacy, supportsBanner } from './poe2/bannerSupports.js';
+import { isPoe2BannerActive } from './poe2/bannerSupports.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
@@ -221,11 +221,10 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       lowerAuraName === 'defiance banner' || Boolean(def.skillTypes?.includes('Banner'));
     // PoE 2 War Banner is also collected as a global buff because its mods target the player.
     const isAura = candidateIsAura || isBannerAura;
-    if (build.game === 'poe2' && isBannerAura) {
-      const planted = Boolean(playerDb.getEvalContext().conditions.BannerPlanted || build.config.rawInputs?.bannerPlanted);
-      playerDb.setCondition('BannerPlanted', planted);
-      // Planting is a condition on the owner. Receivers need no BannerPlanted state.
-    }
+    const isPoe2Banner = build.game === 'poe2' && isBannerAura;
+    const bannerActive = isPoe2Banner && isPoe2BannerActive(
+      cand.enduringLegacyAuraMore, build.config.rawInputs?.bannerPlanted, playerDb.getEvalContext().conditions.BannerPlanted,
+    );
     const isStormblastMine = build.game === 'poe1' && lowerAuraName === 'stormblast mine';
     const mineCount = isStormblastMine ? Math.max(0, gemInst.mineCount ?? 0) : 1;
 
@@ -472,11 +471,19 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
             );
           })
         : rawCombinedMods;
-    if (build.game === 'poe2' && isBannerAura) {
+    if (bannerActive) {
       // Older exports carry the planting condition on individual modifiers and omit
       // the new stat mappings. Prefer compiled values when the catalog supplies them.
-      const planted = playerDb.getEvalContext().conditions.BannerPlanted;
-      const effects: CompiledGemMod[] = (compiledMods ?? []).filter(m => m.target === 'player')
+      // Resolve the planting condition on the source aura, before passing its mods to receivers.
+      const bannerDb = playerDb.createChild();
+      const bannerCtx = bannerDb.getEvalContext();
+      bannerDb.setEvalContext({
+        ...bannerCtx,
+        conditions: { ...bannerCtx.conditions, BannerPlanted: true },
+        skillTypes: { ...bannerCtx.skillTypes, Banner: true },
+      });
+      const effects: CompiledGemMod[] = (compiledMods ?? [])
+        .filter(m => m.target === 'player' && !m.tags?.some(t => t.type === 'Condition' && t.var === 'BannerPlanted' && t.neg))
         .map(m => ({ ...m, tags: m.tags?.filter(t => t.type !== 'Condition' || t.var !== 'BannerPlanted') }));
       const addEffect = (name: string, type: 'BASE' | 'INC' | 'MORE', value: number, flags = 0) => {
         if (value && !effects.some(m => m.name === name)) {
@@ -491,11 +498,13 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         addEffect('AilmentThreshold', 'MORE', 60);
         addEffect('ElementalResistMax', 'BASE', 4);
       }
-      addEffect('ElementalResist', 'BASE', playerDb.sum('BASE', 'BannerBonusAllEleResist'));
-      addEffect('LifeRegenPercent', 'BASE', playerDb.sum('BASE', 'BannerBonusLifeRegenPercent'));
-      compiledMods = planted ? effects.flatMap(m => /^ElementalResist(Max)?$/.test(m.name)
+      addEffect('ElementalResist', 'BASE', bannerDb.sum('BASE', 'BannerBonusAllEleResist'));
+      addEffect('LifeRegenPercent', 'BASE', bannerDb.sum('BASE', 'BannerBonusLifeRegenPercent'));
+      compiledMods = effects.flatMap(m => /^ElementalResist(Max)?$/.test(m.name)
         ? ['Fire', 'Cold', 'Lightning'].map(element => ({ ...m, name: m.name.replace('Elemental', element) }))
-        : [m]) : [];
+        : [m]);
+    } else if (isPoe2Banner) {
+      compiledMods = [];
     }
     if (build.game === 'poe2' && lowerAuraName === 'charged staff' && compiledMods) {
       const group = build.skills.find((group) => group.gems.includes(gemInst));
@@ -679,7 +688,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
     if (affectedByPhrecia) blockedFromPlayerBy.push('The Hand of Phrecia');
     if (isEnemyOnlyAura) blockedFromPlayerBy.push('EnemyOnlyAura');
 
-    const inactiveBanner = build.game === 'poe2' && isBannerAura && !playerDb.getEvalContext().conditions.BannerPlanted;
+    const inactiveBanner = isPoe2Banner && !bannerActive;
     const appliesToPlayer = inactiveBanner ? false : isOfferingBuff && build.game === 'poe1' ? playerDb.flag('OfferingsAffectPlayer') : isAura
       ? !affectedByGenerosity && !affectedByPhrecia && !isEnemyOnlyAura
       : true;
@@ -806,10 +815,8 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         ? playerDb.sum('INC', `SkillReservationInc:${baseAuraNameLower}`)
         : 0);
 
-    const bannerGroup = build.game === 'poe2' && supportsBanner(def)
-      ? build.skills.find(group => group.enabled && group.gems.includes(gemInst)) : undefined;
-    const legacy = bannerGroup && enduringLegacy(bannerGroup, playerDb);
-    const auraEffect = (inc: number) => legacy ? (100 + inc) * (100 + legacy.auraMore) / 100 - 100 : inc;
+    const legacyAuraMore = cand.enduringLegacyAuraMore;
+    const auraEffect = (inc: number) => legacyAuraMore === undefined ? inc : (100 + inc) * (100 + legacyAuraMore) / 100 - 100;
     const auraEffectPctForPlayer = isAura
       ? auraEffect(baseAuraEffectPct +
         selfOnlyAuraEffectPct +
@@ -1230,7 +1237,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
       }
     } else {
       if (appliesToPlayer) {
-        if (isAura && (auraEffectPctForPlayer > 0 || legacy || supremeEgoMoreMult !== 1)) {
+        if (isAura && (auraEffectPctForPlayer > 0 || legacyAuraMore !== undefined || supremeEgoMoreMult !== 1)) {
           const totalMult = (1 + auraEffectPctForPlayer / 100) * supremeEgoMoreMult;
           playerMods = scaleNumericMods(parsedBaseMods, totalMult, true);
         } else if (grantsGolemBuff) {
@@ -1251,7 +1258,7 @@ export function evaluateAurasAndWatchersEye(ctx: AuraAndWatchersEyeContext): Aur
         const minionSource = `${sourceLabel} [Minion Aura]`;
         const baseMinionMods = parsedBaseMods.map((m) => ({ ...m, source: minionSource }));
         minionMods =
-          auraEffectPctForMinions > 0 || legacy
+          auraEffectPctForMinions > 0 || legacyAuraMore !== undefined
             ? scaleNumericMods(baseMinionMods, 1 + auraEffectPctForMinions / 100, true)
             : baseMinionMods;
         minionDb.addMods(minionMods);

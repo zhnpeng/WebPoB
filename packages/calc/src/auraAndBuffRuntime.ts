@@ -1,5 +1,7 @@
 import { parseItemCurse, type ItemCurse } from './poe2/itemCurses.js';
-import { ezomyteCurseMultiplier } from './poe2/bannerSupports.js';
+import {
+  enduringLegacy, ezomyteCurseMultiplier, isPoe2BannerActive, resolvePoe2LinkedGemBonuses, supportsBanner,
+} from './poe2/bannerSupports.js';
 import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { refreshPoe2ItemRunesFromDataset } from './poe2/poe2RuneRuntime.js';
 /** Aura candidate discovery, equipped-item hooks and pre-pass buff activation. */
@@ -31,6 +33,7 @@ import { canWieldTwoHandedMartialInOneHand, getActiveEquippedItems, normalizeApo
 import {
   collectExtraSocketedEquipment,
   evaluatePoe2MagebloodLegacies,
+  resolveActiveFlaskSlots,
   scaleModLineByMultiplier,
 } from './equipmentAndFlasks.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
@@ -626,6 +629,7 @@ export interface CandidateAura {
   isEnemyOnlyAura: boolean;
   isMark: boolean;
   effQuality: number;
+  enduringLegacyAuraMore?: number;
   groupCurseEffectInc: number;
   groupMarkEffectInc: number;
   groupCurseEffectMoreMult: number;
@@ -908,6 +912,14 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   const minionDb = ctx.minionDb ?? new ModDB();
   const enemyDb = ctx.enemyDb ?? new ModDB();
   const lookupGem = ctx.getGemByIdFn ?? getGemById;
+  const activeFlaskSlots = new Set(ctx.activeFlaskSlots ?? (build.game === 'poe1'
+    ? resolveActiveFlaskSlots(build, {
+      cannotUseLifeFlasks: playerDb.flag('CannotUseLifeFlasks'),
+      nonUniqueLifeFlasksConstant: playerDb.flag('NonUniqueLifeFlasksConstant'),
+      cannotUseFlaskInFifthSlot: playerDb.flag('CannotUseFlaskInFifthSlot'),
+      tinctureLimit: 1 + Math.max(0, Math.round(playerDb.sum('BASE', ['TinctureLimit', 'MaxActiveTinctures']))),
+    }).activeFlasks.map(({ slot }) => slot)
+    : []));
 
   const equipped = getActiveEquippedItemsSimple(build);
   const auraRestrict = detectAuraApplicationRestrictions(equipped);
@@ -949,7 +961,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   ];
   for (const { label, item, slot } of scanItemsForAuraHooks) {
     if (build.game === 'poe1' && slot?.startsWith('Flask ') &&
-        !(ctx.activeFlaskSlots?.includes(slot) ?? build.activeFlaskSlots?.[slot])) continue;
+        !activeFlaskSlots.has(slot)) continue;
     for (const line of collectCleanItemLines(item)) {
       const mSkillEff = line.match(
         /^([A-Za-z' ]+?) has (\d+)% increased (?:Aura|Buff) Effect$/i,
@@ -1290,7 +1302,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   if (build.game === 'poe1') {
     for (const { slot, item } of getActiveEquippedItems(build)) {
       if (!isSlotActiveForWeaponSet(slot, build.activeWeaponSet, 'poe1')) continue;
-      if (slot.startsWith('Flask ') && !build.activeFlaskSlots?.[slot]) continue;
+      if (slot.startsWith('Flask ') && !activeFlaskSlots.has(slot)) continue;
       for (const line of collectCleanItemLines(item)) {
         const grant = line.match(/^Grants Level\s+(\d+)\s+(.+?)(?:\s+Skill)?$/i);
         if (!grant) continue;
@@ -1349,7 +1361,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     auraSkillGroups.push(...itemGroups);
 
     for (const { slot, item } of equipped) {
-      if (!slot.startsWith('Flask ') || !build.activeFlaskSlots?.[slot]) continue;
+      if (!slot.startsWith('Flask ') || !activeFlaskSlots.has(slot)) continue;
       for (const line of collectCleanItemLines(item)) {
         const grant = line.match(/^Grants Level (\d+) (.+?) Curse Aura during Effect$/i);
         if (!grant) continue;
@@ -1452,7 +1464,6 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
 
     let groupEmpowerBonus = 0;
     let groupEnhanceQualityBonus = 0;
-    const groupSupportedGemLevelByTag = new Map<string, number>();
     let groupAwakenedGenAuraLevelBonus = 0;
     let groupEnlightenMult = 1;
     let groupHasGenerosity = false;
@@ -1628,30 +1639,14 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const def = instance.enabled ? lookupGem(build.game, instance.gemId) : undefined;
         return def?.category === 'support' ? [{ instance, def, level: undefined, quality: undefined }] : [];
       });
+    const poe2LinkedSupports = build.game === 'poe2'
+      ? supportGems.map(({ instance, def }) => ({ instance, gem: def }))
+      : [];
+    const poe2LinkedBonuses = (def: GemDefinition, gem: GemInstance) =>
+      resolvePoe2LinkedGemBonuses(def, gem, group, poe2LinkedSupports, groupGemBonusDb, groupSocketedRules);
     for (const { instance: supInst, def: supDef, level, quality } of supportGems) {
-      if (inactiveSigilOnlyMode) {
-        // Inactive weapon-set Sigil of Power only inherits direct supported gem level/quality
-        // scaling (e.g. Dialla's Desire / Mastery), never global exposure/on-hit/spirit effects.
-        if (supDef.compiledMods) {
-          for (const cm of supDef.compiledMods) {
-            if (cm.type !== 'BASE' || typeof cm.value !== 'number') continue;
-            if (cm.name === 'SupportedGemLevel') {
-              groupEmpowerBonus += cm.value;
-            } else if (cm.name === 'SupportedGemQuality') {
-              groupEnhanceQualityBonus += cm.value;
-            } else if (cm.name.startsWith('SupportedGemLevel:')) {
-              const reqTag = cm.name.slice('SupportedGemLevel:'.length).trim().toLowerCase();
-              if (reqTag) {
-                groupSupportedGemLevelByTag.set(
-                  reqTag,
-                  (groupSupportedGemLevelByTag.get(reqTag) ?? 0) + cm.value,
-                );
-              }
-            }
-          }
-        }
-        continue;
-      }
+      // Inactive Sigil of Power only inherits the direct gem bonuses calculated below.
+      if (inactiveSigilOnlyMode) continue;
       if (build.game === 'poe2') {
         const supSpirit = supInst.spiritReservationOverride ?? supDef.spiritReservation ?? 0;
         if (supSpirit > 0) {
@@ -1673,25 +1668,6 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       const supStats = resolveAuraLevelStats(supDef, effSupLevel);
       applySupportByName(supDef.name.en, effSupLevel, effSupQuality, supStats);
       if (build.game === 'poe2') {
-        // Apply PoE 2 support-granted SupportedGemLevel / SupportedGemQuality (e.g. Dialla's Desire, Uhtred's Augury/Omen/Exodus, Elemental Mastery)
-        if (supDef.compiledMods) {
-          for (const cm of supDef.compiledMods) {
-            if (cm.type !== 'BASE' || typeof cm.value !== 'number') continue;
-            if (cm.name === 'SupportedGemLevel') {
-              groupEmpowerBonus += cm.value;
-            } else if (cm.name === 'SupportedGemQuality') {
-              groupEnhanceQualityBonus += cm.value;
-            } else if (cm.name.startsWith('SupportedGemLevel:')) {
-              const reqTag = cm.name.slice('SupportedGemLevel:'.length).trim().toLowerCase();
-              if (reqTag) {
-                groupSupportedGemLevelByTag.set(
-                  reqTag,
-                  (groupSupportedGemLevelByTag.get(reqTag) ?? 0) + cm.value,
-                );
-              }
-            }
-          }
-        }
         if (supDef.compiledMods?.some((mod) => mod.name === 'CursesIgnoreCurseLimit' && mod.value === true)) {
           groupCursesIgnoreLimit = true;
           for (const mod of supDef.compiledMods) {
@@ -1872,6 +1848,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     }
 
     // Evaluate active auras / buffs / curses in this skill group
+    const legacy = build.game === 'poe2' && !inactiveSigilOnlyMode
+      ? enduringLegacy(group, playerDb, groupSocketedRules, lookupGem) : undefined;
     const chayulaInstance =
       build.game === 'poe2' && !inactiveSigilOnlyMode
         ? group.gems.find(
@@ -1882,8 +1860,9 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     let chayulaMarkEffect = 0;
     if (chayulaInstance && chayulaDefinition) {
       const bonus = resolveGemBonuses(chayulaDefinition, playerDb, groupSocketedRules);
-      const level = Math.max(1, Math.min(40, chayulaInstance.level + bonus.levelBonus + groupEmpowerBonus));
-      const quality = Math.max(0, chayulaInstance.quality + bonus.qualityBonus + groupEnhanceQualityBonus);
+      const linked = poe2LinkedBonuses(chayulaDefinition, chayulaInstance);
+      const level = Math.max(1, Math.min(40, chayulaInstance.level + bonus.levelBonus + linked.levelBonus));
+      const quality = Math.max(0, chayulaInstance.quality + bonus.qualityBonus + linked.qualityBonus);
       // SupportHandOfChayulaPlayer: 20..39% MarkEffect, plus 0.5% per quality.
       chayulaMarkEffect = 20 + Math.floor((level - 1) / 2) + Math.trunc(quality * 0.5);
     }
@@ -1891,6 +1870,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       ? group.gems.find(gem => gem.enabled && gem.gemId === 'poe2_ezomytestandard') : undefined;
     const standardDef = standard && lookupGem('poe2', standard.gemId);
     const standardBonus = standardDef && resolveGemBonuses(standardDef, playerDb, groupSocketedRules);
+    const standardLinked = standard && standardDef && poe2LinkedBonuses(standardDef, standard);
     const groupHasBlasphemy =
       !inactiveSigilOnlyMode &&
       group.gems.some((gm) => {
@@ -1904,10 +1884,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       const definition = instance && lookupGem('poe2', instance.gemId);
       if (instance && definition) {
         const bonus = resolveGemBonuses(definition, playerDb, groupSocketedRules);
-        const level = Math.max(1, Math.min(40, instance.level + bonus.levelBonus + groupEmpowerBonus));
+        const linked = poe2LinkedBonuses(definition, instance);
+        const level = Math.max(1, Math.min(40, instance.level + bonus.levelBonus + linked.levelBonus));
         // HiddenSupportBlasphemyPlayer applies MORE CurseEffect, not reduced effect.
         groupCurseEffectMoreMult *= 1 - (50 - Math.floor((level - 1) / 2)) / 100;
-        groupCurseEffectInc += Math.max(0, instance.quality + bonus.qualityBonus + groupEnhanceQualityBonus);
+        groupCurseEffectInc += Math.max(0, instance.quality + bonus.qualityBonus + linked.qualityBonus);
       }
     }
     for (let gemIdx = 0; gemIdx < group.gems.length; gemIdx++) {
@@ -2177,15 +2158,12 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
             : def;
         const gemBon = resolveGemBonuses(defForBonus, groupGemBonusDb, groupSocketedRules);
         const awakenedBonus = isAura && !isEnemyOnlyAura && !gemInst.fromItem ? groupAwakenedGenAuraLevelBonus : 0;
-        let groupTaggedLevelBonus = 0;
-        for (const [reqTag, bonus] of groupSupportedGemLevelByTag.entries()) {
-          if (tags.has(reqTag)) groupTaggedLevelBonus += bonus;
-        }
+        const linked = poe2LinkedSupports.length > 0 ? poe2LinkedBonuses(defForBonus, gemInst) : undefined;
         const effLevel = gemInst.fromItem && (build.game === 'poe1' || isSingleLevelSkill(def))
           ? gemInst.level
           : Math.min(
               40,
-              Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus + diallaLevelBonus),
+              Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + (linked?.levelBonus ?? 0) + awakenedBonus + diallaLevelBonus),
             );
         if (socketedHexOnHit && isCurseOrMark && !isMark && !gemInst.fromItem) {
           curseOnHitEntries.push({ curseName: def.name.en, level: effLevel, effectPct: 0,
@@ -2202,7 +2180,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
             : 0;
         const effQuality = gemInst.fromItem
           ? (gemInst.quality ?? 0)
-          : Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + matchingSocketQuality + diallaQualityBonus);
+          : Math.max(0, (gemInst.quality ?? 0) + gemBon.qualityBonus + groupEnhanceQualityBonus + (linked?.qualityBonus ?? 0) + matchingSocketQuality + diallaQualityBonus);
 
         let extraSpiritReservation = 0;
         if (build.game === 'poe2' && poe2GroupSpiritSupportByFamily.size > 0 && def.category === 'active') {
@@ -2228,6 +2206,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           gemInst,
           effLevel,
           effQuality,
+          enduringLegacyAuraMore: supportsBanner(def) ? legacy?.auraMore : undefined,
           canonicalAuraName,
           isAura,
           isCurseOrMark,
@@ -2240,9 +2219,9 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           isEnemyOnlyAura,
           groupCurseEffectInc,
           groupMarkEffectInc: isMark ? chayulaMarkEffect : 0,
-          groupCurseEffectMoreMult: groupCurseEffectMoreMult * (standard && standardBonus
-            ? ezomyteCurseMultiplier(def, standard.level + standardBonus.levelBonus + groupEmpowerBonus,
-              standard.quality + standardBonus.qualityBonus + groupEnhanceQualityBonus) ?? 1 : 1),
+          groupCurseEffectMoreMult: groupCurseEffectMoreMult * (standard && standardBonus && standardLinked
+            ? ezomyteCurseMultiplier(def, standard.level + standardBonus.levelBonus + standardLinked.levelBonus,
+              standard.quality + standardBonus.qualityBonus + standardLinked.qualityBonus) ?? 1 : 1),
           groupHasBonechill,
           groupBonechillColdTakenInc,
           groupSkitterbotAilmentEffectInc,
@@ -2270,9 +2249,16 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const prev = deduped.get(def.id);
         const multiplier = candidate.zeroSocketedReservation ? 0 : candidate.enlightenMult;
         const previousMultiplier = prev?.zeroSocketedReservation ? 0 : prev?.enlightenMult ?? 1;
-        if (!prev || candidate.effLevel > prev.effLevel || (candidate.effLevel === prev.effLevel &&
-            (multiplier < previousMultiplier || (multiplier === previousMultiplier &&
-              candidate.extraSpiritReservation > prev.extraSpiritReservation)))) {
+        let bannerStrengthDifference = 0;
+        if (prev && build.game === 'poe2' && supportsBanner(def)) {
+          const bannerPlanted = build.config.rawInputs?.bannerPlanted;
+          const globalBannerPlanted = playerDb.getEvalContext().conditions.BannerPlanted;
+          const strength = (aura: CandidateAura) => isPoe2BannerActive(aura.enduringLegacyAuraMore, bannerPlanted, globalBannerPlanted)
+            ? 100 + (aura.enduringLegacyAuraMore ?? 0) : 0;
+          bannerStrengthDifference = strength(candidate) - strength(prev);
+        }
+        if (!prev || (bannerStrengthDifference || candidate.effLevel - prev.effLevel ||
+            previousMultiplier - multiplier || candidate.extraSpiritReservation - prev.extraSpiritReservation) > 0) {
           deduped.set(def.id, candidate);
         }
       }

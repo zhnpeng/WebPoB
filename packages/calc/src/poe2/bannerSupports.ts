@@ -1,7 +1,8 @@
-import type { GemDefinition, SkillGroup } from '@webpob/core';
+import type { GemDefinition, GemInstance, SkillGroup } from '@webpob/core';
 import { getGemById } from '@webpob/data';
-import { resolveGemBonuses } from '../gemBonus.js';
+import { resolveGemBonuses, resolveSupportGemLevelBonus } from '../gemBonus.js';
 import type { ModDB } from '../modDb.js';
+import { resolveCompatibleSupports } from '../supportCompatibility.js';
 
 export const POE2_GEM_LEVEL_REQS = [0, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90];
 
@@ -15,14 +16,80 @@ export function supportsBanner(def: GemDefinition): boolean {
     !types.includes('UsedByProxy') && !types.includes('Triggered');
 }
 
-export function enduringLegacy(group: SkillGroup, db: ModDB) {
+const uhtredOtherSupports: Readonly<Partial<Record<string, number>>> = {
+  poe2_uhtredexodussupport: 0,
+  poe2_uhtredomensupport: 1,
+  poe2_uhtredaugurysupport: 2,
+};
+
+type LinkedSupport = { gem: GemDefinition; instance: GemInstance };
+type SocketedBonuses = Parameters<typeof resolveGemBonuses>[2];
+
+export function resolvePoe2LinkedSupports(
+  def: GemDefinition, gem: GemInstance, group: SkillGroup, supports: readonly LinkedSupport[],
+): LinkedSupport[] {
+  const { compatible } = resolveCompatibleSupports(def, supports, {
+    activeInstance: gem,
+    activeIsFromItem: Boolean(gem.fromItem || group.source?.startsWith('Item:')),
+  });
+  const byFamily = new Map<string, LinkedSupport>();
+  for (const support of compatible) {
+    const family = support.gem.name.en.replace(/\s+(?:I|II|III|IV|V)$/, '');
+    if (!byFamily.has(family)) byFamily.set(family, support);
+  }
+  const otherSupports = [...byFamily.values()].filter(({ gem }) => !/^Uhtred['’]s /i.test(gem.name.en)).length;
+  return [...byFamily.values()].filter(({ gem }) => {
+    const required = uhtredOtherSupports[gem.id];
+    return required === undefined || required === otherSupports;
+  });
+}
+
+export function resolvePoe2SupportGemBonuses(
+  def: GemDefinition, supportDef: GemDefinition, level: number,
+) {
+  const levelMods = level === 20 ? undefined : supportDef.levelScaling?.[level]?.compiledMods;
+  return resolveSupportGemLevelBonus(levelMods ? { ...supportDef, compiledMods: levelMods } : supportDef, def, level);
+}
+
+export function resolvePoe2LinkedGemBonuses(
+  def: GemDefinition, gem: GemInstance, group: SkillGroup, supports: readonly LinkedSupport[],
+  db: ModDB, rules: SocketedBonuses,
+) {
+  let levelBonus = 0;
+  let qualityBonus = 0;
+  for (const { gem: supportDef, instance } of resolvePoe2LinkedSupports(def, gem, group, supports)) {
+    const level = Math.min(40, Math.max(1, instance.level + resolveGemBonuses(supportDef, db, rules).levelBonus));
+    const bonus = resolvePoe2SupportGemBonuses(def, supportDef, level);
+    levelBonus += bonus.levelBonus;
+    qualityBonus += bonus.qualityBonus;
+  }
+  return { levelBonus, qualityBonus };
+}
+
+export function enduringLegacy(
+  group: SkillGroup, db: ModDB, rules: SocketedBonuses = [], lookupGem = getGemById,
+) {
   for (const gem of group.gems) {
-    if (!gem.enabled) continue;
-    const def = getGemById('poe2', gem.gemId);
+    if (!gem.enabled || gem.enableGlobal1 === false) continue;
+    const def = lookupGem('poe2', gem.gemId);
     if (!def || !isEnduringLegacy(def)) continue;
-    const level = Math.max(1, Math.min(40, gem.level + resolveGemBonuses(def, db, []).levelBonus));
+    const supports = group.gems.flatMap(instance => {
+      const support = instance.enabled && lookupGem('poe2', instance.gemId);
+      return support && support.category === 'support' ? [{ gem: support, instance }] : [];
+    });
+    const bonus = resolveGemBonuses(def, db, rules);
+    const linked = resolvePoe2LinkedGemBonuses(def, gem, group, supports, db, rules);
+    const level = Math.max(1, Math.min(40, gem.level + bonus.levelBonus + linked.levelBonus));
     return { areaMore: level - 61, auraMore: level - 70 };
   }
+}
+
+export function isPoe2BannerActive(
+  enduringLegacyAuraMore: number | undefined, bannerPlanted: unknown, globalBannerPlanted: boolean | undefined,
+): boolean {
+  return enduringLegacyAuraMore !== undefined
+    ? bannerPlanted !== false
+    : Boolean(globalBannerPlanted || bannerPlanted === true);
 }
 
 export function ezomyteCurseMultiplier(def: GemDefinition, level: number, quality: number): number | undefined {

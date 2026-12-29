@@ -1,0 +1,182 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { ModFlag, type Build, type EquipmentSlotId, type Item, type SkillGroup } from '@webpob/core';
+import { createEmptyBuild } from '@webpob/data';
+import { runCalcSetup } from '../calcSetup.js';
+import { calculateBuild } from '../engine.js';
+import { ModDB } from '../modDb.js';
+import { registerOracleData } from '../oracleTestFixtures.js';
+import { evaluateAurasAndWatchersEye } from '../reservationRuntime.js';
+import { enduringLegacy } from './bannerSupports.js';
+
+beforeAll(registerOracleData);
+
+function equip(build: Build, slot: EquipmentSlotId, item: Partial<Item> & Pick<Item, 'name' | 'baseName'>) {
+  build.items[slot] = {
+    id: slot, rarity: 'RARE', slotType: slot, quality: 0, implicits: [], explicits: [], ...item,
+  };
+  build.equipped[slot] = slot;
+}
+
+function group(id: string, ...gemIds: string[]): SkillGroup {
+  return {
+    id, label: id, enabled: true,
+    gems: gemIds.map((gemId, index) => ({
+      gemId: 'poe2_' + gemId, instanceId: `${id}-${index}`, level: gemId.endsWith('support') ? 1 : 19,
+      quality: 0, enabled: true,
+    })),
+  };
+}
+
+function fallenFormationBuild(withStandaloneFirst = false) {
+  const build = createEmptyBuild('poe2');
+  build.level = 90;
+  build.classId = 'Duelist';
+  build.ascendancyId = 'Knight';
+  build.tree = { ...build.tree, treeVersion: '1_0', allocatedNodeIds: [] };
+  build.config.enemyIsBoss = 'None';
+  build.config.rawInputs = {};
+  build.config.customMods = [
+    '+9 to Spirit',
+    'Banners also grant +25% to all Elemental Resistances for affected targets',
+    "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds",
+  ].join('\n');
+  equip(build, 'Body Armour', {
+    rarity: 'UNIQUE', name: 'The Fallen Formation', baseName: 'Lamellar Mail',
+    implicits: ['Grants Skill: Level 19 Enduring Legacy'],
+    explicits: ['+60 to Spirit'],
+  });
+  equip(build, 'Weapon 2', {
+    rarity: 'UNIQUE', name: 'The Sands of Time', baseName: 'Chronal Sceptre',
+    implicits: ['Grants Skill: Level 19 Transience'],
+    explicits: ['70% reduced Spirit'],
+  });
+  const main = group('main', 'fireball');
+  const legacy = {
+    ...group('legacy', 'enduringlegacy', 'defiancebanner', 'warbanner', 'dreadbanner', 'uhtredexodussupport'),
+    slot: 'Body Armour' as const,
+  };
+  legacy.gems[0]!.fromItem = true;
+  const standalone = group('standalone', 'warbanner');
+  const transience = group('transience', 'transience');
+  build.skills = [main, ...(withStandaloneFirst ? [standalone, legacy] : [legacy, standalone]), transience];
+  build.mainSkillGroupId = main.id;
+  return { build, legacy, standalone, transience };
+}
+
+describe('PoE 1 fifth flask aura grants', () => {
+  it.each(['Flask 5', 'Flask 4'] as const)('uses evaluated activation for a flask in %s', slot => {
+    const build = createEmptyBuild('poe1');
+    build.config.enemyIsBoss = 'None';
+    equip(build, 'Belt', {
+      name: 'Micro-Distillery Belt', baseName: 'Micro-Distillery Belt',
+      implicits: ["Can't use Flask in Fifth Slot"],
+    });
+    equip(build, slot, {
+      rarity: 'UNIQUE', name: 'Replica Witchfire Brew', baseName: 'Stibnite Flask',
+      explicits: ['Grants Level 21 Despair Curse Aura during Effect', 'Grants Level 20 Haste Skill'],
+    });
+    build.activeFlaskSlots = { [slot]: true };
+    const enabled = slot === 'Flask 4';
+    const { db, auraEnemyDb, auraEval } = runCalcSetup(build);
+    expect(Boolean(db.getEvalContext().conditions.EnemyCursed)).toBe(enabled);
+    expect(Boolean(auraEnemyDb.getEvalContext().conditions.Cursed)).toBe(enabled);
+    expect(auraEnemyDb.sum('BASE', 'ChaosResist')).toBe(enabled ? -30 : 0);
+    expect(auraEval.activeAurasAffectingPlayer.has('Haste')).toBe(enabled);
+
+    const directPlayer = new ModDB();
+    const directEnemy = new ModDB();
+    const direct = evaluateAurasAndWatchersEye({ build, playerDb: directPlayer, enemyDb: directEnemy, maxMana: 1000 });
+    expect(Boolean(directEnemy.getEvalContext().conditions.Cursed)).toBe(enabled);
+    expect(directEnemy.sum('BASE', 'ChaosResist')).toBe(enabled ? -30 : 0);
+    expect(direct.activeAurasAffectingPlayer.has('Haste')).toBe(enabled);
+  });
+});
+
+describe('PoE 2 legacy Fallen Formation imports', () => {
+  it.each([false, true])('selects exactly one War Banner with standalone first = %s', standaloneFirst => {
+    const { build, standalone } = fallenFormationBuild(standaloneFirst);
+    // A higher-level but inactive standalone Banner cannot replace the linked aura.
+    standalone.gems[0]!.level = 25;
+    const unplanted = runCalcSetup(build);
+    const defence = calculateBuild(build).defence;
+    expect(defence).toMatchObject({ spirit: 199, spiritUnreserved: -11 });
+    expect(defence.spiritReservations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ gemId: 'poe2_enduringlegacy', baseFlat: 180, reserved: 180 }),
+      expect.objectContaining({ gemId: 'poe2_transience', baseFlat: 0, reserved: 0 }),
+    ]));
+    expect(unplanted.auraEval.auras.find(aura => aura.gemId === 'poe2_warbanner')).toMatchObject({
+      level: 22, auraEffectPctForPlayer: -48, appliesToPlayer: true,
+    });
+    expect(unplanted.db.sum('INC', 'Accuracy')).toBe(26);
+    expect(unplanted.db.more('Damage', ModFlag.Attack)).toBeCloseTo(1.13);
+    expect(unplanted.db.more('Armour')).toBeCloseTo(1.15);
+    expect(unplanted.db.more('Evasion')).toBeCloseTo(1.15);
+    for (const element of ['Fire', 'Cold', 'Lightning']) {
+      expect(unplanted.db.sum('BASE', `${element}Resist`)).toBe(-11);
+    }
+    expect(unplanted.db.getEvalContext().conditions.BannerPlanted).toBeUndefined();
+    expect(unplanted.db.getEvalContext().conditions.UsedGlorySkillInPast20Sec).toBe(false);
+
+    // A stronger planted aura wins even at a lower gem level.
+    standalone.gems[0]!.level = 19;
+    build.config.rawInputs = { bannerPlanted: true };
+    const planted = runCalcSetup(build);
+    expect(planted.auraEval.auras.find(aura => aura.gemId === 'poe2_warbanner')?.level).toBe(19);
+    expect(planted.db.sum('INC', 'Accuracy')).toBe(50);
+    expect(planted.db.more('Damage', ModFlag.Attack)).toBeCloseTo(1.25);
+    expect(planted.db.sum('BASE', 'FireResist')).toBe(1);
+
+    build.config.rawInputs = { bannerPlanted: false };
+    const disabled = runCalcSetup(build);
+    expect(disabled.db.sum('INC', 'Accuracy')).toBe(0);
+    expect(disabled.db.more('Armour')).toBe(1);
+    expect(disabled.db.sum('BASE', 'FireResist')).toBe(-50);
+  });
+
+  it('evaluates planting conditions only on the linked Banner aura', () => {
+    const { build } = fallenFormationBuild();
+    const playerDb = new ModDB();
+    const plantedCondition = { type: 'Condition', var: 'BannerPlanted' } as const;
+    playerDb.addMod({
+      name: 'BannerBonusAllEleResist', type: 'BASE', value: 25, flags: 0, keywordFlags: 0, source: 'Synthetic',
+      tags: [plantedCondition, { type: 'SkillType', skillType: 'Banner' }],
+    });
+    playerDb.addMod({
+      name: 'MaximumRage', type: 'BASE', value: 15, flags: 0, keywordFlags: 0, source: 'Synthetic',
+      tags: [plantedCondition],
+    });
+    build.skills.push(group('standalone-defiance', 'defiancebanner'), group('standalone-dread', 'dreadbanner'));
+    build.skills.find(skill => skill.id === 'legacy')!.gems[1]!.enabled = false;
+    const { auras, minionDb } = evaluateAurasAndWatchersEye({ build, playerDb });
+    expect(auras.find(aura => aura.gemId === 'poe2_defiancebanner')?.appliesToPlayer).toBe(false);
+    expect(playerDb.sum('BASE', 'FireResist')).toBe(26);
+    expect(minionDb.sum('BASE', 'FireResist')).toBe(26);
+    expect(playerDb.sum('BASE', 'MaximumRage')).toBe(0);
+    expect(playerDb.getEvalContext().conditions.BannerPlanted).toBeUndefined();
+  });
+
+  it.each([
+    [['expansesupport', 'uhtredomensupport'], 19, 21],
+    [['expansesupport', 'uhtredexodussupport'], 22, 19],
+    [['expansesupport', 'uhtredomensupport', 'diallasdesiresupport'], 22, 20],
+    [['uhtredomensupport', 'diallasdesiresupport', 'claritysupport'], 20, 20],
+    [['uhtredaugurysupport', 'diallasdesiresupport', 'claritysupport'], 22, 22],
+    [['uhtredexodussupport', 'diallasdesiresupport'], 20, 20],
+  ] as const)('counts only compatible supports in %j', (supports, legacyLevel, bannerLevel) => {
+    const { build, legacy } = fallenFormationBuild();
+    legacy.gems.splice(4, legacy.gems.length, ...group('supports', ...supports).gems);
+    expect(enduringLegacy(legacy, new ModDB())?.auraMore).toBe(legacyLevel - 70);
+    const { auraEval } = runCalcSetup(build);
+    expect(auraEval.auras.find(aura => aura.gemId === 'poe2_warbanner')?.level).toBe(bannerLevel);
+  });
+
+  it('charges linked support Spirit and infers the base grant only from the active weapon set', () => {
+    const { build, transience } = fallenFormationBuild();
+    transience.gems.push(...group('transience-supports', 'claritysupport', 'diallasdesiresupport').gems);
+    const reserved = () => calculateBuild(build).defence.spiritReservations?.find(entry => entry.gemId === 'poe2_transience');
+    expect(reserved()).toMatchObject({ baseFlat: 10, reserved: 9 });
+    build.equipped['Weapon 2 Swap'] = build.equipped['Weapon 2'];
+    delete build.equipped['Weapon 2'];
+    expect(reserved()).toMatchObject({ baseFlat: 40, reserved: 36 });
+  });
+});

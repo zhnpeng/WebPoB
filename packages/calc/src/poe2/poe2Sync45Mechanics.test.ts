@@ -311,14 +311,22 @@ describe('Banner supports', () => {
     g.gems[0]!.enabled = false;
     expect(reserved()).toBe(30);
   });
-  it.each([1, 20, 40])('applies level %i multipliers only to linked, planted Banners', level => {
+  it.each([1, 19, 22, 40])('applies level %i multipliers to linked Banners unless explicitly disabled', level => {
     const b = build('enduringlegacy', 'warbanner');
     b.skills[0]!.gems[0]!.level = level;
     expect(enduringLegacy(b.skills[0]!, new ModDB())).toEqual({ areaMore: level - 61, auraMore: level - 70 });
+    for (const bannerPlanted of [undefined, true, false]) {
+      b.config.rawInputs = bannerPlanted === undefined ? {} : { bannerPlanted };
+      const { db, auraMinionDb } = runCalcSetup(b);
+      const accuracy = bannerPlanted === false ? 0 : Math.floor((30 + level) / 2);
+      for (const actor of [db, auraMinionDb]) expect(actor.sum('INC', 'Accuracy')).toBe(accuracy);
+    }
+  });
+  it('requires planting for a standalone Banner', () => {
+    const b = build('warbanner');
     expect(runCalcSetup(b).db.sum('INC', 'Accuracy')).toBe(0);
     b.config.rawInputs = { bannerPlanted: true };
-    const { db, auraMinionDb } = runCalcSetup(b);
-    for (const actor of [db, auraMinionDb]) expect(actor.sum('INC', 'Accuracy')).toBe(Math.floor((30 + level) / 2));
+    expect(runCalcSetup(b).db.sum('INC', 'Accuracy')).toBe(50);
   });
   it.each([[1, 0], [20, 0], [40, 0], [20, 19], [20, 20]])('makes an aura of Elemental Weakness at %i/%i', (level, quality) => {
     const b = build('ezomytestandard', 'elementalweakness');

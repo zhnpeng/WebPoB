@@ -6,14 +6,15 @@ import {
   type Build, type GemDefinition, type GemInstance, type SkillGroup,
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
-import { enduringLegacy, isEnduringLegacy, supportsBanner } from './bannerSupports.js';
+import { enduringLegacy, isEnduringLegacy, resolvePoe2LinkedSupports, resolvePoe2SupportGemBonuses, supportsBanner } from './bannerSupports.js';
 import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getSelectedPassiveVariantEffect, getTreeForGame } from '@webpob/data';
 import { CHOSEN_SKILL_WARD_RULE } from './modParserPoe2.js';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { ModDB } from '../modDb.js';
 import { resolveGemBonuses, parseSocketedGemBonuses } from '../gemBonus.js';
-import { resolveCompatibleSupports, injectCompiledGemMods } from '../skillActorRuntime.js';
+import { injectCompiledGemMods } from '../skillActorRuntime.js';
 import { matchesEquippedItemSourceRef } from '../grantedSkills.js';
+import { collectCleanItemLines } from '../reservationHelpers.js';
 // Skill level tables and alternate quality stats: PoB2 v0.26.0 (3d6df1a6).
 import monsterReservations from './poe2MonsterReservations.json';
 import reservationLevels from './poe2ReservationLevels.json';
@@ -249,7 +250,15 @@ function chosenWardSkill(build: Build): string | undefined {
 /** PoB2 CalcDefence.doActorLifeManaSpiritReservation, evaluated after the final pool is known. */
 export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: number) {
   const chosenSkill = chosenWardSkill(build);
-  const augments = countPoe2EquipmentAugments(getActiveEquippedItems(build).map(({ item }) => item));
+  const equipped = getActiveEquippedItems(build).map(({ item }) => item);
+  const equippedSkillGrants = new Set<string>();
+  for (const item of equipped) {
+    for (const line of collectCleanItemLines(item)) {
+      const grant = /^Grants Skill:\s*Level \d+ (.+)$/i.exec(normalizeStatLineToPoe2En(line));
+      if (grant) equippedSkillGrants.add(grant[1]!.trim().toLowerCase());
+    }
+  }
+  const augments = countPoe2EquipmentAugments(equipped);
   db.setMultiplier('IdolsInEquipment', augments.idols);
   db.setMultiplier('NonIdolAugmentsInEquipment', augments.nonIdols);
   const entries: SpiritReservationEntry[] = [];
@@ -258,7 +267,9 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
   let lifePercent = 0;
   for (const group of build.skills) {
     if (!group.enabled) continue;
-    const legacy = enduringLegacy(group, db);
+    const item = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
+    const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
+    const legacy = enduringLegacy(group, db, rules);
     const supports = group.gems.flatMap(instance => {
       const gem = instance.enabled && getGemById('poe2', instance.gemId);
       return gem && gem.category === 'support' ? [{ gem, instance }] : [];
@@ -292,11 +303,20 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       const skillDb = db.clone();
       skillDb.setEvalContext({ ...db.getEvalContext(), skillTypes: Object.fromEntries([...types].map(type => [type, true])) });
       if (chosenSkill) skillDb.setCondition('ChosenSkill', def.name.en.toLowerCase() === chosenSkill);
-      const item = group.slot ? build.items[build.equipped[group.slot] ?? ''] : undefined;
-      const rules = item ? parseSocketedGemBonuses([...item.implicits, ...item.explicits]) : [];
       const bonus = resolveGemBonuses(def, db, rules);
-      let level = Math.min(40, Math.max(1, gem.level + bonus.levelBonus));
+      const compatible = resolvePoe2LinkedSupports(def, gem, group, supports).map(({ gem: supportDef, instance }) => {
+        const bonus = resolveGemBonuses(supportDef, db, rules);
+        const level = Math.min(40, Math.max(1, instance.level + bonus.levelBonus));
+        return { supportDef, instance, level, quality: instance.quality + bonus.qualityBonus };
+      });
+      let levelBonus = bonus.levelBonus;
       let quality = Math.max(0, gem.quality + bonus.qualityBonus);
+      for (const support of compatible) {
+        const bonus = resolvePoe2SupportGemBonuses(def, support.supportDef, support.level);
+        levelBonus += bonus.levelBonus;
+        quality += bonus.qualityBonus;
+      }
+      const level = Math.min(40, Math.max(1, gem.level + levelBonus));
       const levelData = levelEntry(def, level);
       const skillData = { ...def.skillData, ...levelData?.skillData };
       const reservationMods = (mods: typeof def.compiledMods) => (mods ?? []).filter(m =>
@@ -306,42 +326,26 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       inject(baseMods?.filter(m => m.name !== 'MinionFreeSpiritCount'));
       let supportSpirit = 0;
       let supportMultiplier = 1;
-      let supportLevelBonus = 0;
-      const supportFamilies = new Set<string>();
-      // Reservation and supported gem levels apply once per gem, even when several effects qualify.
-      const { compatible } = resolveCompatibleSupports(def, supports, {
-        activeInstance: gem, activeIsFromItem: Boolean(gem.fromItem || group.source?.startsWith('Item:')),
-      });
-      for (const { gem: supportDef, instance: support } of compatible) {
-        const family = supportDef.name.en.replace(/\s+(?:I|II|III|IV|V)$/, '');
-        if (supportFamilies.has(family)) continue;
-        supportFamilies.add(family);
-        const supBonus = resolveGemBonuses(supportDef, db, rules);
-        const supLevel = Math.min(40, Math.max(1, support.level + supBonus.levelBonus));
+      for (const { supportDef, instance: support, level: supLevel, quality: supQuality } of compatible) {
         const supData = levelEntry(supportDef, supLevel);
         supportSpirit += support.spiritReservationOverride ?? supportDef.spiritReservation ?? 0;
         supportMultiplier *= 1 + (reservationLevel(supportDef, supLevel).reservationMultiplier ?? 0) / 100;
-        quality += (supData?.compiledMods ?? supportDef.compiledMods ?? [])
-          .filter(m => m.name === 'SupportedGemQuality' && typeof m.value === 'number')
-          .reduce((sum, m) => sum + Number(m.value), 0);
-        for (const mod of supData?.compiledMods ?? supportDef.compiledMods ?? []) {
-          if (mod.type !== 'BASE' || typeof mod.value !== 'number') continue;
-          if (mod.name === 'SupportedGemLevel' || mod.name.startsWith('SupportedGemLevel:') &&
-            def.tags.some(tag => tag.toLowerCase() === mod.name.slice('SupportedGemLevel:'.length).toLowerCase())) supportLevelBonus += mod.value;
-        }
         inject(supData?.compiledMods ?? supportDef.compiledMods);
-        inject(supportDef.qualityCompiledMods?.map(m => typeof m.value === 'number' ? { ...m, value: Math.trunc(m.value * (support.quality + supBonus.qualityBonus) + 1e-9) } : m));
+        inject(supportDef.qualityCompiledMods?.map(m => typeof m.value === 'number' ? { ...m, value: Math.trunc(m.value * supQuality + 1e-9) } : m));
       }
-      level = Math.min(40, Math.max(1, level + supportLevelBonus));
       inject(def.qualityCompiledMods?.map(m => typeof m.value === 'number' ? { ...m, value: Math.trunc(m.value * quality + 1e-9) } : m));
       const reservationData = reservationLevel(def, level);
       // Level tables and compiled modifiers describe the same free minions.
       if (reservationData.minionFreeSpiritCount === undefined) inject(baseMods?.filter(m => m.name === 'MinionFreeSpiritCount'));
-      const defaultCount = gem.fromItem || group.source?.startsWith('Item:') || skillData.requiresItemSource
+      const fromItem = gem.fromItem || group.source?.startsWith('Item:');
+      const defaultCount = fromItem || skillData.requiresItemSource
         ? grantedMinionDefault(def, level) : undefined;
+      // Older imports omitted both item-source fields for some grants.
+      const inferredFreeGrant = !gem.fromItem && !group.slot && !group.source && !isEnduringLegacy(def) &&
+        equippedSkillGrants.has(def.name.en.trim().toLowerCase()) && grantedMinionDefault(def, level) === undefined;
       const chosenNoBaseReservation = skillDb.flag('SkillHasNoBaseReservation');
       const freeBase = chosenNoBaseReservation || gem.noReservation === true || gem.spiritReservationOverride === 0 ||
-        gem.noReservation === undefined && defaultCount === undefined && Boolean(gem.fromItem || group.source?.startsWith('Item:'));
+        gem.noReservation === undefined && defaultCount === undefined && (fromItem || inferredFreeGrant);
       let baseFlat = freeBase ? 0 : (gem.spiritReservationOverride ?? Number(reservationData.spiritReservationFlat ?? skillData.spiritReservationFlat ?? def.spiritReservation ?? 0));
       let basePercent = freeBase ? 0 : Number(skillData.spiritReservationPercent ?? 0);
       if (companion && !freeBase) { baseFlat = 0; basePercent = monster!.companion!; }
