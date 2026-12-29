@@ -132,6 +132,17 @@ function buildIssue40Poe2Build(): Build {
   return build;
 }
 
+describe('Festering Wounds breakdown source', () => {
+  it.each([
+    ['en', 'Festering Wounds (20)'],
+    ['zh-CN', '溃烂伤口（20 层）'],
+    ['zh-TW', '潰爛傷口（20 層）'],
+  ] as const)('localizes the source in %s', (locale, expected) => {
+    expect(localizeBreakdownSource('Festering Wounds (20)', locale, 'poe2')).toBe(expected);
+    expect(localizeBreakdownSource('[FesteringWounds|Festering Wounds] (20)', locale, 'poe2')).toBe(expected);
+  });
+});
+
 describe('breakdownSourceLabel Issue #40 localization', () => {
   beforeAll(() => {
     poe2TreeV1 = hydrateCompactTree(

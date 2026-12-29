@@ -38,6 +38,31 @@ describe("reference combat configuration audit", () => {
     expect(reversed.find(row => row.id === "enemyIsBoss")?.inflationWarning).toBe(false);
   });
 
+  it.each([
+    ["en", "Enemy Festering Wounds stacks"],
+    ["zh-CN", "敌人溃烂伤口层数"],
+    ["zh-TW", "敵人潰爛傷口層數"],
+  ] as const)("compares and localizes Festering Wounds stacks in %s", (locale, label) => {
+    const current = { ...createDefaultConfig(), festeringWoundsStacks: 0 };
+    const reference = { ...current, festeringWoundsStacks: 12 };
+    const id = "festeringWoundsStacks";
+    const row = diffBuildConfigs(current, reference, "poe2", locale).find(row => row.id === id);
+    expect(row).toMatchObject({ label, category: "debuffs", changed: true, inflationWarning: true, currentText: "0", referenceText: "12" });
+    const reversed = diffBuildConfigs(reference, current, "poe2", locale).find(row => row.id === id);
+    expect(reversed).toMatchObject({ changed: true, inflationWarning: false, currentText: "12", referenceText: "0" });
+    expect(buildSafeReferenceConfigPatch(current, reference, "poe2")).toMatchObject({ ok: true, patch: { festeringWoundsStacks: 12 } });
+
+    for (const key of ["multiplierFesteringWounds", "multiplierFesteringWoundStackCount"]) {
+      const imported = { ...reference, rawInputs: { [key]: 12 } };
+      const rawId = `rawInputs.${key}`;
+      const rawRow = diffBuildConfigs(current, imported, "poe2", locale).find(row => row.id === rawId);
+      expect(rawRow).toMatchObject({ category: "debuffs", changed: true, inflationWarning: true, referenceText: "12" });
+      expect(rawRow?.label).toContain(label);
+      expect(diffBuildConfigs(current, imported, "poe1", locale).map(row => row.id)).not.toContain(rawId);
+    }
+    expect(diffBuildConfigs(current, reference, "poe1", locale).map(row => row.id)).not.toContain(id);
+  });
+
   it.each(["en", "zh-CN", "zh-TW"] as const)("filters by game and formats raw settings in %s", locale => {
     const current = { ...createDefaultConfig(), rawInputs: { unchanged: 1, onlyCurrent: 5 } };
     const reference = {

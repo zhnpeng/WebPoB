@@ -2160,6 +2160,26 @@ export function ConfigTab() {
               </label>
             )}
 
+            {build.game === 'poe2' && isVisible('festeringWoundsStacks') && (
+              <label className="flex min-w-0 items-center justify-between gap-2" title={uiText(
+                locale,
+                '从中毒目标提取穿刺时施加溃烂伤口；目标每层溃烂伤口使其中毒效果总增 2%，最多 20 层（最高总增 40%）。',
+                'Extracting Impale from a Poisoned target inflicts Festering Wounds; Poison has 2% more Effect on targets per Festering Wound, up to 20 stacks (40% more).',
+                '從中毒目標提取穿刺時施加潰爛傷口；目標每層潰爛傷口使其中毒效果更多 2%，最多 20 層（最高更多 40%）。',
+              )}>
+                <span className="min-w-0 break-words text-purple-200">
+                  {controlLabel('festeringWoundsStacks')}
+                </span>
+                <input type="number" min={0} max={20} step={1}
+                  data-testid="config-festeringWoundsStacks"
+                  value={cfg.festeringWoundsStacks ?? 0}
+                  onChange={e => updateConfig({
+                    festeringWoundsStacks: Math.max(0, Math.min(20, Math.trunc(Number(e.target.value) || 0))),
+                  })}
+                  className="pob-input rounded w-16 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
+              </label>
+            )}
+
             {isVisible('enemyFireExposure') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input

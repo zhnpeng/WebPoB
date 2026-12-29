@@ -33,6 +33,7 @@ const fields: Record<Field, Descriptor> = {
   enemyChilled: ["debuffs", "敌人冰缓", "Chilled", "敵人冰緩"],
   witheredStacks: ["debuffs", "凋零层数", "Withered stacks", "凋零層數"],
   witheredStacksFromYou: ["debuffs", "你施加的凋零层数", "Withered stacks from you", "你施加的凋零層數", "poe2"],
+  festeringWoundsStacks: ["debuffs", "敌人溃烂伤口层数", "Enemy Festering Wounds stacks", "敵人潰爛傷口層數", "poe2"],
   enemyIntimidated: ["debuffs", "敌人被恐吓", "Intimidated", "敵人被威嚇"],
   enemyUnnerved: ["debuffs", "敌人被胆怯", "Unnerved", "敵人被膽怯"],
   enemyFireExposure: ["debuffs", "火焰曝露", "Fire exposure", "火焰曝曬"],
@@ -90,6 +91,8 @@ const rawAliases = new Map<string, Field>([
   ["overrideEnduranceCharges", "enduranceCharges"], ["reservedDarkness", "reservedNightguard"],
   ["conditionEnemyShocked", "enemyShocked"], ["conditionEnemyChilled", "enemyChilled"],
   ["multiplierWitheredStackCount", "witheredStacks"], ["conditionFortified", "fortified"],
+  ["multiplierFesteringWounds", "festeringWoundsStacks"],
+  ["multiplierFesteringWoundStackCount", "festeringWoundsStacks"],
   ["buffOnslaught", "onslaught"], ["conditionEnemyIntimidated", "enemyIntimidated"],
   ["conditionEnemyUnnerved", "enemyUnnerved"], ["conditionEnemyBlinded", "enemyBlinded"],
   ["conditionEnemyTaunted", "enemyTaunted"], ["multiplierRage", "rage"],
@@ -133,7 +136,7 @@ const rawLabels = new Map<string, [string, string, string]>([
 
 const required = createDefaultConfig();
 const numericOptions = new Set<Field>([
-  "witheredStacks", "witheredStacksFromYou", "rage", "fortificationStacks", "valour", "glory", "darkness",
+  "witheredStacks", "witheredStacksFromYou", "festeringWoundsStacks", "rage", "fortificationStacks", "valour", "glory", "darkness",
   "guardAmount", "reservedNightguard", "decayInflictedPerSecond", "adhesiveGrenadesStationary", "configBossFaceBroken",
 ]);
 

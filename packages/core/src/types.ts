@@ -746,6 +746,8 @@ export interface BuildConfig {
   witheredStacks?: number;
   /** PoE 2 `Withering Disintegration`: Withered stacks inflicted by the player (caps Chaos hit scaling independently of total enemy Withered stacks). */
   witheredStacksFromYou?: number;
+  /** PoE 2 1.0 Festering Wounds stacks on enemy (0–20; inflicted when extracting Impale from a Poisoned target; Poison has 2% more Effect per stack). */
+  festeringWoundsStacks?: number;
   enemyFireExposure?: boolean;
   enemyColdExposure?: boolean;
   enemyLightningExposure?: boolean;

@@ -1717,6 +1717,11 @@ function localizeCoreSource(
     return uiText(locale, `凋零（${witherStacks[1]} 层）`, core, `凋零（${witherStacks[1]} 層）`);
   }
 
+  const festeringWounds = core.match(/^Festering Wounds \((\d+)\)$/);
+  if (festeringWounds) {
+    return uiText(locale, `溃烂伤口（${festeringWounds[1]} 层）`, core, `潰爛傷口（${festeringWounds[1]} 層）`);
+  }
+
   const mMineThrow = core.match(/^Mine Throw Count \((\d+) Mines\)$/i);
   if (mMineThrow) {
     return uiText(

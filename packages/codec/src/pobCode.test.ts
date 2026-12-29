@@ -1083,6 +1083,51 @@ describe('PoE 2 Withered and Hazard config round-trips', () => {
   });
 });
 
+describe('PoE 2 Festering Wounds config', () => {
+  it.each([[0, undefined], [12, 12], [25, 20], [8.9, 8]])('exports %i stacks as %s in XML and share codes', (stacks, expected) => {
+    const build = createSamplePoe2Build();
+    build.config.festeringWoundsStacks = stacks;
+    build.config.rawInputs = { multiplierFesteringWounds: 99, multiplierFesteringWoundStackCount: 99 };
+    const xml = buildToPobXml(build);
+    expect(xml.match(/name="multiplierFesteringWounds"/g) ?? []).toHaveLength(expected === undefined ? 0 : 1);
+    if (expected !== undefined) expect(xml).toContain(`<Input name="multiplierFesteringWounds" number="${expected}" />`);
+    expect(xml).not.toContain('name="multiplierFesteringWoundStackCount"');
+    for (const restored of [xmlToBuild(xml), importBuildFromCode(encodeBuildToPobCode(build)).build]) {
+      expect(restored.config.festeringWoundsStacks).toBe(expected);
+    }
+  });
+
+  it.each(['multiplierFesteringWounds', 'multiplierFesteringWoundStackCount'])('normalizes numeric %s inputs', key => {
+    for (const [value, expected] of [['15.9', 15], ['25', 20], ['-2', 0], ['0', 0], ['NaN', undefined], ['Infinity', undefined], ['', undefined]] as const) {
+      const build = xmlToBuild(`<PathOfBuilding2><Build className="Witch" /><Config><Input name="${key}" number="${value}" /></Config></PathOfBuilding2>`);
+      expect(build.config.festeringWoundsStacks).toBe(expected);
+    }
+  });
+
+  it.each(['multiplierFesteringWounds', 'multiplierFesteringWoundStackCount'])('clears previously imported %s stacks', key => {
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Witch" /><Config><Input name="${key}" number="15" /></Config></PathOfBuilding2>`);
+    expect(build.config.festeringWoundsStacks).toBe(15);
+    expect(buildToPobXml(build)).toContain('<Input name="multiplierFesteringWounds" number="15" />');
+    for (const cleared of [0, undefined]) {
+      build.config.festeringWoundsStacks = cleared;
+      const xml = buildToPobXml(build);
+      expect(xml).not.toContain('name="multiplierFesteringWound');
+      expect(xmlToBuild(xml).config.festeringWoundsStacks).toBeUndefined();
+    }
+  });
+
+  it('isolates both input names and the typed field from PoE 1', () => {
+    const build = xmlToBuild(`<PathOfBuilding><Build className="Witch" /><Config>
+      <Input name="multiplierFesteringWounds" number="15" />
+      <Input name="multiplierFesteringWoundStackCount" number="15" />
+    </Config></PathOfBuilding>`);
+    expect(build.game).toBe('poe1');
+    expect(build.config.festeringWoundsStacks).toBeUndefined();
+    build.config.festeringWoundsStacks = 15;
+    expect(buildToPobXml(build)).not.toContain('name="multiplierFesteringWound');
+  });
+});
+
 describe('pobCode enemy defense config round-trip & upstream defaults', () => {
   it.each([true, false])('preserves PoE 2 Armour Broken=%s and custom break amounts in XML and codes', enabled => {
     for (const amount of [undefined, 0, 5000]) {

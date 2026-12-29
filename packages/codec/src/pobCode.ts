@@ -1342,6 +1342,8 @@ export function buildToPobXml(build: Build): string {
     'conditionEnemyTaunted',
     'multiplierWitheredStackCount',
     'witheredStacksFromYou',
+    'multiplierFesteringWounds',
+    'multiplierFesteringWoundStackCount',
     'conditionEnemyFireExposure',
     'conditionEnemyColdExposure',
     'conditionEnemyLightningExposure',
@@ -1449,6 +1451,10 @@ export function buildToPobXml(build: Build): string {
   }
   if (cfg.witheredStacks) setNum('multiplierWitheredStackCount', cfg.witheredStacks);
   if (typeof cfg.witheredStacksFromYou === 'number') setNum('witheredStacksFromYou', cfg.witheredStacksFromYou);
+  const festeringWoundsStacks = cfg.festeringWoundsStacks ?? 0;
+  if (poe2 && festeringWoundsStacks > 0) {
+    setNum('multiplierFesteringWounds', Math.min(20, Math.trunc(festeringWoundsStacks)));
+  }
   if (cfg.enemyFireExposure) setBool('conditionEnemyFireExposure', true);
   if (cfg.enemyColdExposure) setBool('conditionEnemyColdExposure', true);
   if (cfg.enemyLightningExposure) setBool('conditionEnemyLightningExposure', true);
@@ -3365,6 +3371,9 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'multiplierWitheredStackCount' && attrs.number) config.witheredStacks = Number(attrs.number);
     if (game === 'poe2' && key === 'witheredStacksFromYou' && attrs.number?.trim() && Number.isFinite(Number(attrs.number))) {
       config.witheredStacksFromYou = Math.max(0, Math.min(10, Math.trunc(Number(attrs.number))));
+    }
+    if (game === 'poe2' && (key === 'multiplierFesteringWounds' || key === 'multiplierFesteringWoundStackCount') && attrs.number !== undefined) {
+      config.festeringWoundsStacks = Math.max(0, Math.min(20, Math.trunc(Number(attrs.number))));
     }
     if (key === 'conditionEnemyFireExposure' && attrs.boolean) config.enemyFireExposure = attrs.boolean === 'true';
     if (key === 'conditionEnemyColdExposure' && attrs.boolean) config.enemyColdExposure = attrs.boolean === 'true';

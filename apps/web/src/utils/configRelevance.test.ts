@@ -694,6 +694,85 @@ describe('PoE 2 Withering Disintegration and Hazard inputs', () => {
   });
 });
 
+describe('PoE 2 Festering Wounds control', () => {
+  const key = 'festeringWoundsStacks';
+  const testId = `config-${key}`;
+
+  it('shows the control for Poison DPS without an Impale source, including Gas Grenade', () => {
+    const build = createEmptyBuild('poe2');
+    expect(analyzeConfigRelevance(build).byId[key]).toMatchObject({ visible: false, isCustomized: false });
+    expect(analyzeConfigRelevance(build, null, { relevantOnly: false }).byId[key]?.visible).toBe(true);
+
+    const calc = calculateBuild(build);
+    build.skills[0]!.gems[0] = { ...build.skills[0]!.gems[0]!, gemId: 'poe2_toxicgrenade', statSetIndex: 2 };
+    const poisonCalc = { ...calc, offence: { ...calc.offence, poisonDps: 100, impaleDps: 0 } };
+    expect(analyzeConfigRelevance(build, poisonCalc).byId[key]).toMatchObject({ relevant: true, visible: true });
+  });
+
+  it.each(['Festering Wounds', '溃烂伤口', '潰爛傷口', 'Extract Impale', '提取穿刺'])('recognizes the mechanic text %s', text => {
+    const build = createEmptyBuild('poe2');
+    build.config.customMods = text;
+    expect(analyzeConfigRelevance(build).byId[key]).toMatchObject({ relevant: true, visible: true });
+  });
+
+  it.each(['溃烂伤口', '潰爛傷口', '穿刺', 'Festering'])('finds the control via %s on a non-Poison build', searchQuery => {
+    const build = createEmptyBuild('poe2');
+    expect(analyzeConfigRelevance(build, null, { searchQuery }).byId[key])
+      .toMatchObject({ matchesSearch: true, visible: true });
+    expect(analyzeConfigRelevance(createEmptyBuild('poe1'), null, { relevantOnly: false, searchQuery }).byId[key])
+      .toBeUndefined();
+  });
+
+  it('treats positive stacks as customized and hides the control entirely in PoE 1', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.festeringWoundsStacks = 12;
+    expect(analyzeConfigRelevance(build).byId[key]).toMatchObject({ visible: true, isCustomized: true });
+    build.config.festeringWoundsStacks = 0;
+    expect(analyzeConfigRelevance(build).byId[key]).toMatchObject({ visible: false, isCustomized: false });
+
+    mockStore.build = createEmptyBuild('poe1');
+    mockStore.build.config.festeringWoundsStacks = 12;
+    mockStore.calc = calculateBuild(mockStore.build);
+    expect(renderToStaticMarkup(createElement(ConfigTab))).not.toContain(testId);
+  });
+
+  it.each([
+    ['en', 'Festering Wounds on enemy (0–20, 2% more Poison Effect per stack)', 'Extracting Impale from a Poisoned target'],
+    ['zh-CN', '敌人溃烂伤口层数（0–20，每层中毒效果总增 2%）', '从中毒目标提取穿刺时施加溃烂伤口'],
+    ['zh-TW', '敵人潰爛傷口層數（0–20，每層中毒效果更多 2%）', '從中毒目標提取穿刺時施加潰爛傷口'],
+  ] as const)('renders the localized label and tooltip in %s', (locale, label, tooltip) => {
+    const build = createEmptyBuild('poe2');
+    build.config.customMods = 'Festering Wounds';
+    mockStore.build = build;
+    mockStore.locale = locale;
+    mockStore.calc = calculateBuild(build);
+    const html = renderToStaticMarkup(createElement(ConfigTab));
+    const field = html.match(/<label[^>]*>[^<]*<span[^>]*>[^<]*<\/span><input[^>]*data-testid="config-festeringWoundsStacks"[^>]*\/><\/label>/)?.[0];
+    expect(field).toContain(label);
+    expect(field).toContain(`title="${tooltip}`);
+    expect(field).toContain(`type="number" min="0" max="20" step="1" data-testid="${testId}"`);
+    expect(field).toContain('value="0"');
+    if (locale !== 'en') expect(field).not.toMatch(/Festering Wounds|\[[^\]]+\|[^\]]+\]/);
+  });
+
+  it('writes integers from 0 to 20 when the number input changes', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.festeringWoundsStacks = 12;
+    mockStore.build = build;
+    mockStore.calc = calculateBuild(build);
+    let rendered: ReactNode;
+    function Probe() { rendered = ConfigTab(); return rendered; }
+    renderToStaticMarkup(createElement(Probe));
+    const input = findInputByTestId(rendered, testId)!;
+    expect(input.value).toBe(12);
+    const onChange = input.onChange as (event: { target: { value: string } }) => void;
+    for (const [value, expected] of [['25', 20], ['-3', 0], ['7.9', 7], ['', 0]] as const) {
+      onChange({ target: { value } });
+      expect(mockStore.updateConfig).toHaveBeenLastCalledWith({ festeringWoundsStacks: expected });
+    }
+  });
+});
+
 describe('configRelevance smart filter & trilingual search', () => {
   it('filters PoE 1 controls to relevant mechanics while hiding unrelated melee/ailment toggles', () => {
     const base = createEmptyBuild('poe1');

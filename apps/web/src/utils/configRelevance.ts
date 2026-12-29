@@ -1321,6 +1321,19 @@ export function analyzeConfigRelevance(
   });
 
   pushControl({
+    id: 'festeringWoundsStacks',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Festering Wounds on enemy (0–20, 2% more Poison Effect per stack)',
+    labelZhCn: '敌人溃烂伤口层数（0–20，每层中毒效果总增 2%）',
+    labelZhTw: '敵人潰爛傷口層數（0–20，每層中毒效果更多 2%）',
+    keywords: ['festering', 'festering wounds', 'poison', 'impale', 'extract', '溃烂伤口', '潰爛傷口', '穿刺', '中毒'],
+    showOnSearch: true,
+    mechanicallyRelevant: sig.hasPoison || /\bfestering\s*wounds?\b|溃烂伤口|潰爛傷口|extract.*impale|提取.*穿刺/i.test(sig.corpus),
+    isCustomized: (cfg.festeringWoundsStacks ?? 0) > 0,
+  });
+
+  pushControl({
     id: 'enemyFireExposure',
     section: 'buffsAndAilments',
     labelEn: build.game === 'poe2' ? 'Fire Exposure (-20%)' : 'Fire Exposure (base -10%, -35% with Mastermind of Discord)',
