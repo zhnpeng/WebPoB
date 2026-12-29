@@ -1954,6 +1954,38 @@ describe('Weapon Set III character import', () => {
   });
 
   it.each([
+    ['Offhand', 'Offhand2'],
+    ['Offhand2', 'Offhand'],
+  ] as const)('orders equal-level item grants by canonical weapon-set slot order even when equipments list %s before %s', (firstInv, secondInv) => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [firstInv, secondInv].map(inventoryId => ({
+        inventoryId, name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3,
+        implicitMods: ['Grants Skill: Level 19 Transience'],
+      })) },
+      skills: { skills: [
+        { baseType: 'Transience', properties: [levelProperty(19)], socketedItems: [] },
+        { baseType: 'Transience', properties: [levelProperty(19)],
+          socketedItems: [{ baseType: 'Vitality', support: true }] },
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+      ] },
+    });
+    for (const version of [build, xmlToBuild(buildToPobXml(build))]) {
+      const groups = version.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
+      expect(groups).toHaveLength(2);
+      expect(groups.find(group => group.slot === 'Weapon 2')).toMatchObject({
+        weaponSets: [1],
+        gems: [{ gemId: 'poe2_transience', level: 19, fromItem: true }],
+      });
+      expect(groups.find(group => group.slot === 'Weapon 2 Swap')).toMatchObject({
+        weaponSets: [2],
+        gems: [{ gemId: 'poe2_transience', level: 19, fromItem: true }, { gemId: 'poe2_vitalitysupport' }],
+      });
+      expect(calculateBuild({ ...version, activeWeaponSet: 1 }).defence.spiritReserved).toBe(0);
+      expect(calculateBuild({ ...version, activeWeaponSet: 2 }).defence.spiritReserved).toBe(20);
+    }
+  });
+
+  it.each([
     { secondEntry: false, support: false, weaponLevel: 19, set2Resist: 28 },
     { secondEntry: true, support: false, weaponLevel: 19, set2Resist: 28 },
     { secondEntry: false, support: true, weaponLevel: 19, set2Resist: 28 },

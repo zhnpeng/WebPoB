@@ -1676,9 +1676,58 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   }
 
   // Skills & Support Gems
+  // Order equipment grants canonically (shared slots, then Weapon Sets I -> II -> III)
+  // rather than raw WeGame JSON array order, which often lists Offhand2 before Offhand.
+  const CANONICAL_GRANT_SLOT_ORDER: readonly EquipmentSlotId[] = [
+    'Helmet',
+    'Body Armour',
+    'Gloves',
+    'Boots',
+    'Amulet',
+    'Ring 1',
+    'Ring 2',
+    'Ring 3',
+    "Prospero's Coin 1",
+    "Prospero's Coin 2",
+    'Belt',
+    'Graft 1',
+    'Graft 2',
+    'Head',
+    'Body',
+    'Arm',
+    'Leg',
+    'Chakra' as EquipmentSlotId,
+    'Flask 1',
+    'Flask 2',
+    'Flask 3',
+    'Flask 4',
+    'Flask 5',
+    'Charm 1',
+    'Charm 2',
+    'Charm 3',
+    'Charm 4',
+    'Charm 5',
+    'Charm 6',
+    'Weapon 1',
+    'Weapon 2',
+    'Weapon 1 Swap',
+    'Weapon 2 Swap',
+    'Weapon 1 Set 3',
+    'Weapon 2 Set 3',
+    'Squire Helmet',
+    'Squire Body Armour',
+    'Squire Gloves',
+    'Squire Boots',
+    'Squire Weapon 1',
+    'Squire Weapon 2',
+  ];
+  const grantSlotRank = new Map(CANONICAL_GRANT_SLOT_ORDER.map((s, idx) => [s, idx]));
+  const orderedEquippedSlots = (Object.keys(equipped) as EquipmentSlotId[]).sort(
+    (a, b) => (grantSlotRank.get(a) ?? CANONICAL_GRANT_SLOT_ORDER.length) - (grantSlotRank.get(b) ?? CANONICAL_GRANT_SLOT_ORDER.length),
+  );
   type ItemGrantMatch = { slot: EquipmentSlotId; item: Item; weaponSet: WeaponSetId | null; level: number };
   const grantsByGemId = new Map<string, ItemGrantMatch[]>();
-  for (const slot of Object.keys(equipped) as EquipmentSlotId[]) {
+  for (const slot of orderedEquippedSlots) {
     const item = items[equipped[slot]!];
     if (!item) continue;
     for (const grant of item.grantedSkills ?? []) {
