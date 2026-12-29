@@ -78,6 +78,7 @@ const normalizeStatLineToEn = (line: string): string => {
 const WEGAME_POE2_API_BASE = 'https://www.wegame.com.cn/api/v1/wegame.pallas.poe2.Profile';
 const WEGAME_SHARE_REGEX =
   /(?:https?:\/\/)?(?:www\.)?wegame\.com\.cn\/helper\/poe2\/?#\/share\/([A-Za-z0-9_%~.=+-]+)/i;
+const POE2_BANNER_GEM_IDS = new Set(['poe2_defiancebanner', 'poe2_warbanner', 'poe2_dreadbanner']);
 
 export interface WeGameModEntry {
   description?: string;
@@ -849,6 +850,18 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   const classes = getClassesForGame(game);
   const gemsCatalog = getGemsForGame(game);
   const matchGem = buildGemLookup(gemsCatalog);
+  const gemById = new Map(gemsCatalog.map(gem => [gem.id, gem]));
+
+  const resolveEquipmentGrant = (value: string): ItemGrantedSkillRef | undefined => {
+    const clean = cleanWeGameMarkup(value);
+    const match = clean.match(/^(?:(?:Level|等[级級])\s*(\d+)\s*|(\d+)\s*[级級]\s*)/i);
+    const name = clean.slice(match?.[0].length ?? 0).replace(/\s*(?:技能|Skill)$/i, '').trim();
+    if (!name) return undefined;
+    return {
+      name: matchGem(name, 'active')?.name.en ?? name,
+      level: Math.max(1, Math.min(40, Number(match?.[1] ?? match?.[2] ?? 20))),
+    };
+  };
 
   const role = bundle.roleInfo?.role;
   const rawClassName = cleanWeGameMarkup(role?.class_name);
@@ -1101,6 +1114,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     { zh: '指引之掌', bucket: 'Weapon', nameEn: 'Guiding Palm', baseEn: 'Shrine Sceptre' },
     { zh: '引导之掌', bucket: 'Weapon', nameEn: 'Guiding Palm', baseEn: 'Shrine Sceptre' },
     { zh: '无生之辱', bucket: 'Body Armour', nameEn: 'Morior Invictus', baseEn: 'Grand Regalia' },
+    { zh: '不落阵型', bucket: 'Body Armour', nameEn: 'The Fallen Formation', baseEn: 'Lamellar Mail' },
     { zh: '卡兰德之触', bucket: 'Ring', nameEn: "Kalandra's Touch", baseEn: 'Ring' },
     { zh: '埃斯特拉的道路', bucket: 'Ring', nameEn: "Eshtera's Path", baseEn: 'Ring' },
     { zh: '元素之章', bucket: 'Ring', nameEn: 'The Taming', baseEn: 'Prismatic Ring' },
@@ -1158,9 +1172,6 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   let ws2SpiritBonus = 0;
   let ws3SpiritBonus = 0;
   let sharedSpiritBonus = 0;
-  const ws1GrantedGemIds = new Set<string>();
-  const ws2GrantedGemIds = new Set<string>();
-  const ws3GrantedGemIds = new Set<string>();
 
   let itemIdx = 0;
   for (const rawEq of bundle.equipments?.equipments ?? []) {
@@ -1294,14 +1305,19 @@ export function parseWeGamePoe2BuildWithDiagnostics(
           : nonSkillSocketedCount
         : undefined;
 
-    const enchantMods = mods.enchantMods.filter(filterLocalSpiritLine);
-    const runeMods = mods.runeMods.filter(filterLocalSpiritLine);
-    const implicitMods = mods.implicitMods.filter(filterLocalSpiritLine);
-    const fracturedMods = mods.fracturedMods.filter(filterLocalSpiritLine);
-    const desecratedMods = mods.desecratedMods.filter(filterLocalSpiritLine);
-    const mutatedMods = mods.mutatedMods.filter(filterLocalSpiritLine);
-    const explicitMods = mods.explicitMods.filter(filterLocalSpiritLine);
-    const craftedMods = mods.craftedMods.filter(filterLocalSpiritLine);
+    const prepareEquipmentMods = (lines: string[]) => lines.filter(filterLocalSpiritLine).map(line => {
+      const match = line.match(/^((?:\{[^}]*\})*)(?:Grants\s+Skill|授予技能|获得技能|獲得技能|赋予技能|賦予技能)\s*[:：]\s*(.+)$/i);
+      const grant = match && resolveEquipmentGrant(match[2]!);
+      return grant ? `${match[1]}Grants Skill: Level ${grant.level} ${grant.name}` : line;
+    });
+    const enchantMods = prepareEquipmentMods(mods.enchantMods);
+    const runeMods = prepareEquipmentMods(mods.runeMods);
+    const implicitMods = prepareEquipmentMods(mods.implicitMods);
+    const fracturedMods = prepareEquipmentMods(mods.fracturedMods);
+    const desecratedMods = prepareEquipmentMods(mods.desecratedMods);
+    const mutatedMods = prepareEquipmentMods(mods.mutatedMods);
+    const explicitMods = prepareEquipmentMods(mods.explicitMods);
+    const craftedMods = prepareEquipmentMods(mods.craftedMods);
 
     // Estimate flat Spirit contribution per weapon set so activeWeaponSet picks the Sceptre set when needed
     let itemFlatSpirit = parsedProps.spirit ?? 0;
@@ -1316,28 +1332,17 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     else if (weaponSet === 3) ws3SpiritBonus += itemFlatSpirit;
     else if (slot && !isPoe2SquireSlot(slot)) sharedSpiritBonus += itemFlatSpirit;
 
-    // Extract item-granted skills (both for weapon-set scoping AND preserving `Grants Skill:` on item/XML)
+    // The item builder combines structured grants with grants from all modifier buckets.
     const itemGrantedSkills: ItemGrantedSkillRef[] = [];
     const seenGrantKeys = new Set<string>();
-    const targetGrantedSet =
-      weaponSet === 3 ? ws3GrantedGemIds : weaponSet === 2 ? ws2GrantedGemIds : weaponSet === 1 ? ws1GrantedGemIds : undefined;
     for (const gs of Array.isArray(rawEq.grantedSkills) ? rawEq.grantedSkills : []) {
       for (const [rawVal] of gs.values ?? []) {
-        const cleanedRaw = cleanWeGameMarkup(rawVal);
-        const mLevel = cleanedRaw.match(/^(?:等级|等級|Level)\s*(\d+)\s*/i);
-        const level = mLevel?.[1] ? Math.max(1, Math.min(40, Math.trunc(Number(mLevel[1])))) : 20;
-        const cleaned = cleanedRaw
-          .replace(/^(?:等级|等級|Level)\s*\d+\s*/i, '')
-          .replace(/\s*(?:技能|Skill)$/i, '')
-          .trim();
-        if (!cleaned) continue;
-        const matched = matchGem(cleaned, 'active');
-        if (matched && targetGrantedSet) targetGrantedSet.add(matched.id);
-        const skillName = matched?.name.en ?? cleaned;
-        const key = skillName.toLowerCase();
+        const grant = resolveEquipmentGrant(rawVal);
+        if (!grant) continue;
+        const key = grant.name.toLowerCase();
         if (!seenGrantKeys.has(key)) {
           seenGrantKeys.add(key);
-          itemGrantedSkills.push({ name: skillName, level });
+          itemGrantedSkills.push(grant);
         }
       }
     }
@@ -1662,11 +1667,25 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   }
 
   // Skills & Support Gems
+  const grantsByGemId = new Map<string, Array<{ slot: EquipmentSlotId; item: Item; weaponSet: WeaponSetId | null }>>();
+  for (const slot of Object.keys(equipped) as EquipmentSlotId[]) {
+    const item = items[equipped[slot]!];
+    if (!item) continue;
+    for (const grant of item.grantedSkills ?? []) {
+      const def = matchGem(grant.name, 'active');
+      if (def?.category !== 'active') continue;
+      const grants = grantsByGemId.get(def.id) ?? [];
+      if (grants.some(grant => grant.slot === slot)) continue;
+      grants.push({ slot, item, weaponSet: getWeaponSetForSlot(slot) });
+      grantsByGemId.set(def.id, grants);
+    }
+  }
   const skills: SkillGroup[] = [];
   const skippedGems: SkippedGemDiagnostic[] = [];
   const seenBareActiveIds = new Set<string>();
   let groupIdx = 0;
   let totalReservedSpirit = 0;
+  let hasEnduringLegacyBanners = false;
 
   const WEGAME_SPECTRE_PREFIX_RE = /^(?:spectre|灵体|靈體|幽魂)\s*[：:]\s*(.+)$/i;
   const WEGAME_COMPANION_PREFIX_RE = /^(?:companion|伙伴|夥伴|伴侣|伴侶|盟友)\s*[：:]\s*(.+)$/i;
@@ -1768,10 +1787,11 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       skippedGems.push({ name: parentSkillName, kind: 'active', skippedSupportCount: supportList.length });
       continue;
     }
+    const itemGrants = rawSk.inventoryId ? undefined : grantsByGemId.get(activeDef.id);
 
     // Deduplicate bare weapon-granted skills (e.g. duplicate Spear Throw with 0 supports)
     // while keeping distinct Spectres/Companions even when the catalog is not yet loaded.
-    const bareDedupDiscriminator = skillMinion || nameSpec?.trim().toLowerCase();
+    const bareDedupDiscriminator = skillMinion || nameSpec?.trim().toLowerCase() || (itemGrants ? 'item' : undefined);
     const bareDedupKey = bareDedupDiscriminator
       ? `${activeDef.id}:${bareDedupDiscriminator}`
       : activeDef.id;
@@ -1784,22 +1804,20 @@ export function parseWeGamePoe2BuildWithDiagnostics(
 
     groupIdx++;
     const { level, quality, spiritReservation } = extractGemLevelAndQuality(rawSk.properties);
-    // Item/Ascendancy-granted skills without an explicit reservation property reserve 0 Spirit (e.g. Sceptre Purity of Fire).
-    // Spectre and Companion gems resolve their true Spirit cost from `skillMinion` in `spiritReservation.ts`,
-    // so never force a 0 override on them when `inventoryId` is omitted.
+    const isEnduringLegacy = activeDef.id === 'poe2_enduringlegacy';
     const isSpectreOrCompanionGem =
       activeDef.id === 'poe2_summonspectre' ||
       activeDef.id === 'poe2_bindspectre' ||
       activeDef.id === 'poe2_summonbeast' ||
       activeDef.id === 'poe2_tamebeast';
-    const isItemOrAscGranted = !rawSk.inventoryId || rawSk.inventoryId === 'AscendancySkills';
-    const spiritReservationOverride =
-      spiritReservation !== undefined
-        ? spiritReservation
-        : isItemOrAscGranted && activeDef.isAuraOrBuff && !isSpectreOrCompanionGem
-          ? 0
-          : undefined;
-    totalReservedSpirit += spiritReservationOverride ?? activeDef.spiritReservation ?? 0;
+    // Meta skills and granted persistent minions calculate reservation from their sockets or minion data.
+    const usesCalculatedReservation = isEnduringLegacy || activeDef.id === 'poe2_blasphemy' ||
+      isSpectreOrCompanionGem || (itemGrants && activeDef.skillTypes?.includes('Minion') && activeDef.skillTypes.includes('Persistent'));
+    const reportedSpirit = usesCalculatedReservation && spiritReservation === 0 ? undefined : spiritReservation;
+    const isImplicitFreeAura = !usesCalculatedReservation && !itemGrants && activeDef.isAuraOrBuff &&
+      (!rawSk.inventoryId || rawSk.inventoryId === 'AscendancySkills');
+    const spiritReservationOverride = reportedSpirit ?? (isImplicitFreeAura ? 0 : undefined);
+    let baseSpirit = spiritReservationOverride ?? (itemGrants && !isSpectreOrCompanionGem ? 0 : activeDef.spiritReservation ?? 0);
 
     const groupGems: GemInstance[] = [
       {
@@ -1808,6 +1826,10 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         level,
         quality,
         enabled: true,
+        ...(itemGrants ? {
+          fromItem: true,
+          ...(isSpectreOrCompanionGem || (spiritReservationOverride ?? 0) > 0 ? { noReservation: false } : {}),
+        } : {}),
         ...(skillMinion ? { skillMinion } : {}),
         ...(nameSpec ? { nameSpec } : {}),
         ...(spiritReservationOverride !== undefined ? { spiritReservationOverride } : {}),
@@ -1822,7 +1844,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       }
       const supMeta = extractGemLevelAndQuality(rawSup.properties);
       const supSpirit = supMeta.spiritReservation ?? supDef.spiritReservation ?? 0;
-      if (supSpirit > 0 && (activeDef.isAuraOrBuff || (spiritReservationOverride ?? activeDef.spiritReservation ?? 0) > 0 || activeDef.tags.some((t) => /^(?:persistent|aura|herald|companion)$/i.test(t)))) {
+      if (supDef.category === 'support' && supSpirit > 0 && (activeDef.isAuraOrBuff || baseSpirit > 0 || activeDef.tags.some((t) => /^(?:persistent|aura|herald|companion)$/i.test(t)))) {
         totalReservedSpirit += supSpirit;
       }
       groupGems.push({
@@ -1835,19 +1857,23 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       });
     });
 
-    let skillWeaponSets: WeaponSetId[] = [1, 2, 3];
-    if (!rawSk.inventoryId) {
-      const onWs1 = ws1GrantedGemIds.has(activeDef.id);
-      const onWs2 = ws2GrantedGemIds.has(activeDef.id);
-      const onWs3 = ws3GrantedGemIds.has(activeDef.id);
-      if (onWs1 || onWs2 || onWs3) {
-        skillWeaponSets = [];
-        if (onWs1) skillWeaponSets.push(1);
-        if (onWs2) skillWeaponSets.push(2);
-        if (onWs3) skillWeaponSets.push(3);
-      }
+    if (isEnduringLegacy) {
+      const bannerCount = groupGems.slice(1).filter(gem => {
+        const def = gemById.get(gem.gemId);
+        const types = def?.skillTypes ?? [];
+        return gem.enabled && def?.category === 'active' &&
+          (POE2_BANNER_GEM_IDS.has(def.id) || def.gemType === 'Banner' || types.includes('Banner')) &&
+          !types.includes('UsedByProxy') && !types.includes('Triggered');
+      }).length;
+      baseSpirit = Number(activeDef.skillData?.enduringLegacyReservationFlatSpirit ?? 60) * bannerCount;
+      hasEnduringLegacyBanners ||= bannerCount > 0;
     }
+    totalReservedSpirit += baseSpirit;
 
+    const allWeaponSets: WeaponSetId[] = [1, 2, 3];
+    const skillWeaponSets = itemGrants && !itemGrants.some(grant => grant.weaponSet === null)
+      ? allWeaponSets.filter(set => itemGrants.some(grant => grant.weaponSet === set))
+      : allWeaponSets;
     skills.push({
       id: `wg_sg_${groupIdx}`,
       label: cleanWeGameMarkup(rawSk.baseType || activeDef.name.zh || activeDef.name.en),
@@ -1890,21 +1916,32 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   let bestPriority = -1;
   let bestScore = -Infinity;
   for (const sg of skills) {
+    const primaryGem = sg.gems[0];
+    const grants = primaryGem?.fromItem ? grantsByGemId.get(primaryGem.gemId) : undefined;
+    if (grants) {
+      const activeGrants = grants.filter(grant => grant.weaponSet === null || grant.weaponSet === activeWeaponSet);
+      const match = grants.length === 1 ? grants[0] : activeGrants.length === 1 ? activeGrants[0] : undefined;
+      if (match) {
+        sg.slot = match.slot;
+        sg.source = `Item:${match.item.id}:${match.item.name || match.item.baseName}, ${match.slot}`;
+        sg.sourceItemId = match.item.id;
+      }
+    }
     const activeEntries = sg.gems.flatMap((gemInst) => {
       if (gemInst.enabled === false) return [];
-      const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
+      const def = gemById.get(gemInst.gemId);
       return def?.category === 'active' ? [{ gemInst, def }] : [];
     });
     const damageEntry = activeEntries.find(({ def }) => isImportedDamageSkill(def));
     const primaryEntry = damageEntry ?? activeEntries[0];
-    const primaryDef = primaryEntry?.def ?? gemsCatalog.find((g) => g.id === sg.gems[0]?.gemId);
+    const primaryDef = primaryEntry?.def ?? (primaryGem && gemById.get(primaryGem.gemId));
     const hasDamageSkill = Boolean(damageEntry);
     const active = sg.weaponSets?.includes(activeWeaponSet) ?? true;
     const priority = (hasDamageSkill ? 2 : 0) + Number(active);
     if (priority < bestPriority) continue;
     let profileBonus = 0;
     for (const gemInst of sg.gems) {
-      const def = gemsCatalog.find((g) => g.id === gemInst.gemId);
+      const def = gemById.get(gemInst.gemId);
       if (!def) continue;
       const candidateNorms = [
         def.name.en,
@@ -2060,12 +2097,15 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     }
   }
   const allCustomMods = [...applicableQuestStats, ...extraJewelMods];
-  const config = {
+  const config: Build['config'] = {
     ...createDefaultConfig(),
     ...resolveCharacterDefaultEnemyConfig(game, level),
     ...(configBossFaceBroken !== undefined ? { configBossFaceBroken } : {}),
     ...(allCustomMods.length > 0 ? { customMods: allCustomMods.join('\n') } : {}),
   };
+  if (hasEnduringLegacyBanners && config.rawInputs?.bannerPlanted === undefined) {
+    config.rawInputs = { ...config.rawInputs, bannerPlanted: true };
+  }
 
   const build: Build = {
     id: `wegame_${Date.now()}`,

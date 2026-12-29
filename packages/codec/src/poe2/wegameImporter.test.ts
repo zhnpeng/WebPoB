@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Build } from '@webpob/core';
-import { getBaseItemStats, getClassesForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
+import { getBaseItemStats, getClassesForGame, getGemById, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
 import { normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
 import {
   cleanWeGameMarkup,
@@ -14,6 +14,7 @@ import {
   parseWeGamePoe2Build,
   parseWeGamePoe2BuildWithDiagnostics,
   type WeGamePoe2Bundle,
+  type WeGameProperty,
   type WeGameSkillOverride,
 } from './wegameImporter.js';
 import { buildToPobXml, RemoteBuildFetchError, xmlToBuild } from '../pobCode.js';
@@ -1592,6 +1593,120 @@ describe('main skill selection on character import (#42)', () => {
   });
 });
 
+describe('WeGame Enduring Legacy item grants', () => {
+  const banners = [
+    { baseType: '抗争战旗', support: false },
+    { baseType: '战旗', support: false },
+    { baseType: '恐怖战旗', support: false },
+  ];
+  const bannerSupports = [
+    { baseType: 'Expanse', support: true },
+    { baseType: "Uhtred's Omen", support: true },
+  ];
+
+  it.each([
+    { spiritOnFirstSet: 0, activeSet: 2, grantLine: 'Grants Skill: Level 19 Enduring Legacy' },
+    { spiritOnFirstSet: 80, activeSet: 1, grantLine: '赋予技能：19 级 [EnduringLegacy|不灭传承]', reportedReservation: '0 Spirit' },
+  ])('attributes supported Banners and selects weapon set $activeSet based on their reservation', ({ spiritOnFirstSet, activeSet, grantLine, reportedReservation }) => {
+    const legacyProperties: WeGameProperty[] = [{ name: '等级', values: [['19', 0]] }];
+    if (reportedReservation) legacyProperties.push({ name: 'Reservation', values: [[reportedReservation, 0]] });
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { id: 'formation', inventoryId: 'BodyArmour', name: '不落阵型', baseType: 'Lamellar Mail',
+          frameType: 3, implicitMods: [grantLine] },
+        { id: 'first-sceptre', inventoryId: 'Offhand', baseType: 'Stoic Sceptre',
+          properties: [{ name: 'Spirit', values: [[String(spiritOnFirstSet), 0]] }] },
+        { id: 'aura-sceptre', inventoryId: 'Offhand2', baseType: 'Shrine Sceptre',
+          properties: [{ name: 'Spirit', values: [['120', 0]] }],
+          explicitMods: [{ description: '赋予技能: 19 级 刹那' }] },
+      ] },
+      skills: { skills: [
+        { baseType: '不灭传承', inventoryId: null,
+          properties: legacyProperties,
+          socketedItems: [...banners, ...bannerSupports] },
+        { baseType: '刹那', inventoryId: null, properties: [{ name: '等级', values: [['19', 0]] }] },
+      ] },
+    });
+
+    const bodyId = build.equipped['Body Armour']!;
+    const sceptreId = build.equipped['Weapon 2 Swap']!;
+    const [legacy, transience] = build.skills;
+    const body = build.items[bodyId]!;
+    expect(body.name).toBe('The Fallen Formation');
+    expect(body.grantedSkills).toContainEqual({ name: 'Enduring Legacy', level: 19 });
+    expect(legacy).toMatchObject({ slot: 'Body Armour', sourceItemId: bodyId,
+      source: `Item:${bodyId}:${body.name}, Body Armour`, weaponSets: [1, 2, 3] });
+    expect(legacy?.gems[0]).toMatchObject({ gemId: 'poe2_enduringlegacy', level: 19, fromItem: true });
+    expect(legacy?.gems[0]?.spiritReservationOverride).toBeUndefined();
+    expect(legacy?.gems.slice(1).map(gem => gem.gemId)).toEqual([
+      'poe2_defiancebanner', 'poe2_warbanner', 'poe2_dreadbanner', 'poe2_expansesupport', 'poe2_uhtredomensupport',
+    ]);
+    expect(transience).toMatchObject({ slot: 'Weapon 2 Swap', sourceItemId: sceptreId, weaponSets: [2] });
+    expect(transience?.gems[0]).toMatchObject({ gemId: 'poe2_transience', fromItem: true });
+    expect(transience?.gems[0]?.spiritReservationOverride).toBeUndefined();
+    expect(getGemById('poe2', 'poe2_transience')?.spiritReservation).toBeGreaterThan(0);
+    expect(build.activeWeaponSet).toBe(activeSet);
+    expect(build.config.rawInputs?.bannerPlanted).toBe(true);
+
+    const xml = buildToPobXml(build);
+    expect(xml).toMatch(/<Input name="bannerPlanted" boolean="true"\s*\/>/);
+    expect(xml).toMatch(/source="Item:\d+:The Fallen Formation, Lamellar Mail"/);
+    const restored = xmlToBuild(xml);
+    const [restoredLegacy, restoredTransience] = restored.skills;
+    expect(restoredLegacy).toMatchObject({ slot: 'Body Armour', sourceItemId: restored.equipped['Body Armour'],
+      source: `Item:Body Armour:${body.name}` });
+    expect(restoredLegacy?.gems[0]).toMatchObject({ gemId: 'poe2_enduringlegacy', fromItem: true });
+    expect(restoredTransience).toMatchObject({ slot: 'Weapon 2 Swap', sourceItemId: restored.equipped['Weapon 2 Swap'],
+      source: expect.stringMatching(/^Item:Weapon 2 Swap:/), gems: [{ fromItem: true }] });
+    expect(restored.config.rawInputs?.bannerPlanted).toBe(true);
+  });
+
+  it.each([
+    [banners[0]!],
+    [{ baseType: 'Enduring Legacy', socketedItems: bannerSupports }, banners[0]!],
+  ])('does not plant Banners outside an Enduring Legacy group', (...rawSkills) => {
+    const build = parseWeGamePoe2Build({ skills: { skills: rawSkills } });
+    expect(build.config.rawInputs?.bannerPlanted).toBeUndefined();
+    expect(buildToPobXml(build)).not.toContain('name="bannerPlanted"');
+  });
+
+  it('keeps source attribution unset for simultaneous grants and preserves a separately socketed copy', () => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Helm', baseType: 'Iron Hat', implicitMods: ['Grants Skill: Level 12 Transience'] },
+        { inventoryId: 'Offhand', baseType: 'Shrine Sceptre', implicitMods: ['Grants Skill: Level 12 Transience'] },
+      ] },
+      skills: { skills: [
+        { baseType: 'Transience', inventoryId: 'SkillSlots' },
+        { baseType: 'Transience', inventoryId: null },
+      ] },
+    });
+    const [socketed, granted] = build.skills;
+    expect(socketed?.gems[0]?.fromItem).toBeUndefined();
+    expect(granted?.gems[0]?.fromItem).toBe(true);
+    expect(granted?.slot).toBeUndefined();
+    expect(granted?.source).toBeUndefined();
+    expect(granted?.weaponSets).toEqual([1, 2, 3]);
+  });
+
+  it.each([
+    ['Blasphemy', 'poe2_blasphemy'],
+    ['Skeletal Warrior', 'poe2_skeletalwarrior'],
+    ['Summon Spectre', 'poe2_summonspectre'],
+    ['Tamed Companion', 'poe2_summonbeast'],
+  ])('lets %s calculate its own Spirit reservation when granted by an item', (skill, gemId) => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Offhand', baseType: 'Stoic Sceptre', implicitMods: [`Grants Skill: Level 19 ${skill}`] },
+      ] },
+      skills: { skills: [{ baseType: skill, properties: [{ name: 'Reservation', values: [['0 Spirit', 0]] }] }] },
+    });
+    const gem = build.skills[0]?.gems[0];
+    expect(gem).toMatchObject({ gemId, fromItem: true });
+    expect(gem?.spiritReservationOverride).toBeUndefined();
+  });
+});
+
 describe('Weapon Set III character import', () => {
   it.each([
     { spirit1: 0, spirit2: 0, spirit3: 115, reservation: 150, active: 3 },
@@ -1625,14 +1740,17 @@ describe('Weapon Set III character import', () => {
     const build = parseWeGamePoe2Build({
       equipments: { equipments: sets.map(set => ({
         id: `staff-${set}`, inventoryId: set === 1 ? 'Weapon' : `Weapon${set}`, baseType: '鸣谐长杖',
-        grantedSkills: [{ name: '获得技能', values: [['等级 18 威能法印', 25]] }],
+        grantedSkills: [{ name: '获得技能', values: [[set === 3 ? '等级18威能法印' : '等级 18 威能法印', 25]] }],
       })) },
       skills: { skills: [
         { inventoryId: null, baseType: '威能法印' },
         { inventoryId: 'SkillSlots', baseType: 'Spark' },
       ] },
     });
-    expect(build.skills.find(group => group.gems[0]?.gemId === 'poe2_sigilofpower')?.weaponSets).toEqual(sets);
+    const granted = build.skills.find(group => group.gems[0]?.gemId === 'poe2_sigilofpower');
+    expect(granted?.weaponSets).toEqual(sets);
+    expect(granted?.gems[0]?.fromItem).toBe(true);
+    expect(granted?.slot).toBe(sets.includes(1) ? 'Weapon 1' : sets.length === 1 ? 'Weapon 1 Set 3' : undefined);
     expect(build.skills.find(group => group.gems[0]?.gemId === 'poe2_spark')?.weaponSets).toEqual([1, 2, 3]);
   });
 
