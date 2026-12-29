@@ -12139,6 +12139,149 @@ Implicits: 0
   <Config activeConfigSet="1"><ConfigSet id="1"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
 </PathOfBuilding>`,
   },
+  {
+    id: 'poe1_ref_boss_explicit_zero_pen_uber',
+    title: 'PoE 1 — Exported Uber reference boss preset with explicit 0% elemental penetration inputs',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Ring
+Iron Ring
+Implicits: 0
++135% to all Elemental Resistances
+    </Item>
+    <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Uber"/>
+    <Input name="bossSkillPreset" string="uber_sirus_die_beam"/>
+    <Input name="enemyDamageType" string="SpellProjectile"/>
+    <Input name="enemyPhysicalDamage" number="2880"/>
+    <Input name="enemyFireDamage" number="2880"/>
+    <Input name="enemyColdDamage" number="2880"/>
+    <Input name="enemyLightningDamage" number="2880"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Input name="enemyFirePen" number="0"/>
+    <Input name="enemyColdPen" number="0"/>
+    <Input name="enemyLightningPen" number="0"/>
+    <Input name="enemyCritChance" number="0"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_uber_tier_default_pen_control',
+    title: 'PoE 1 — Uber boss hit omitting elemental penetration inputs applies generic 8% Uber penetration',
+    game: 'poe1',
+    xml: `<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" slot="Body Armour">
+      <Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="Fireball" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Ring
+Iron Ring
+Implicits: 0
++135% to all Elemental Resistances
+    </Item>
+    <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Uber"/>
+    <Input name="enemyDamageType" string="SpellProjectile"/>
+    <Input name="enemyPhysicalDamage" number="2880"/>
+    <Input name="enemyFireDamage" number="2880"/>
+    <Input name="enemyColdDamage" number="2880"/>
+    <Input name="enemyLightningDamage" number="2880"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Input name="enemyCritChance" number="0"/>
+  </ConfigSet></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe2_ref_boss_explicit_zero_pen_uber_arbiter',
+    title: 'PoE 2 — Exported Uber Arbiter reference preset with explicit 0% elemental penetration inputs',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="1" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Ring
+Ruby Ring
+Implicits: 0
++150% to all Elemental Resistances
+    </Item>
+    <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Uber"/>
+    <Input name="bossSkillPreset" string="poe2_uber_arbiter_flame_corridor"/>
+    <Input name="enemyDamageType" string="Spell"/>
+    <Input name="enemyPhysicalDamage" number="0"/>
+    <Input name="enemyFireDamage" number="13200"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Input name="enemyFirePen" number="0"/>
+    <Input name="enemyColdPen" number="0"/>
+    <Input name="enemyLightningPen" number="0"/>
+    <Input name="enemyCritChance" number="0"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_desktop_saved_arbiter_pen_override',
+    title: 'PoE 2 — Desktop PoB 2 SaveDB with explicit 15% Fire Pen override drops stale bossSkillPreset tag',
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="1" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Ring
+Ruby Ring
+Implicits: 0
++150% to all Elemental Resistances
+    </Item>
+    <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="bossSkillPreset" string="poe2_arbiter_flame_corridor"/>
+    <Input name="enemyDamageType" string="Spell"/>
+    <Input name="enemyPhysicalDamage" number="0"/>
+    <Input name="enemyFireDamage" number="8200"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Input name="enemyFirePen" number="15"/>
+    <Input name="enemyCritChance" number="0"/>
+    <Placeholder name="enemyColdPen" number="3"/>
+    <Placeholder name="enemyLightningPen" number="3"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );
 
 function eternalDamnationXml(bossSkill?: string, extraConfigXml = '', enemyIsBoss = 'Uber'): string {

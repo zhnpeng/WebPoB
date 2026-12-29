@@ -402,5 +402,26 @@ describe('bossSkillPresets & Survive Lab contract', () => {
     }
     const customPoe2 = { bossSkillPreset: 'custom', enemyFireDamage: 8200, enemyFirePen: 15 };
     expect(reconcileBossPresetRawInputs('poe2', customPoe2)).toEqual(customPoe2);
+
+    // PoE 2 Desktop SaveDB reconciliation: untouched Desktop save retains native tag; explicit pen/damage/tier edits drop stale native tag
+    const arbiterPatch = buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset('poe2', 'poe2_arbiter_flame_corridor')!);
+    const untouchedDesktopPoe2 = {
+      ...arbiterPatch.rawInputs,
+      enemyFirePen: 0,
+      enemyColdPen: 0,
+      enemyLightningPen: 0,
+    };
+    expect(reconcileBossPresetRawInputs('poe2', untouchedDesktopPoe2, { desktopConfigSave: true })).toEqual(arbiterPatch.rawInputs);
+
+    const editedPenDesktopPoe2 = {
+      ...arbiterPatch.rawInputs,
+      enemyFirePen: 15,
+    };
+    const reconciledEditedPen = reconcileBossPresetRawInputs('poe2', editedPenDesktopPoe2, { desktopConfigSave: true })!;
+    expect(reconciledEditedPen).not.toHaveProperty('bossSkillPreset');
+    expect(reconciledEditedPen.enemyFirePen).toBe(15);
+
+    const clearedPenDesktopPoe2 = { ...arbiterPatch.rawInputs };
+    expect(reconcileBossPresetRawInputs('poe2', clearedPenDesktopPoe2, { desktopConfigSave: true })).not.toHaveProperty('bossSkillPreset');
   });
 });

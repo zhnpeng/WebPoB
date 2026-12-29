@@ -558,6 +558,7 @@ describe('Incoming hit simulation config', () => {
 
     for (const [presetId, stalePen] of [
       ['poe2_arbiter_flame_corridor', { enemyFirePen: 15 }],
+      ['poe2_uber_arbiter_flame_corridor', { enemyFirePen: 25 }],
       ['poe2_uber_xesht_hand_slam', { enemyPhysicalOverwhelm: 15 }],
       ['poe2_zarokh_temporal_burst', { enemyLightningPen: 15 }],
       ['poe2_olroth_runic_cleave', { enemyColdPen: 15 }],
@@ -569,12 +570,51 @@ describe('Incoming hit simulation config', () => {
       Object.assign(legacyPoe2.config, buildEnemyHitConfigPatchFromPreset(undefined, preset, legacyPoe2.config));
       legacyPoe2.config.rawInputs = { ...legacyPoe2.config.rawInputs, ...stalePen };
       const exportedXml = buildToPobXml(legacyPoe2);
+      // Desktop PoB 2 applies 3% Pinnacle / 8% Uber default penetration unless explicit 0 inputs are emitted
+      expect(exportedXml, presetId).not.toContain('enemyPhysicalOverwhelm');
+      expect(exportedXml, presetId).toContain('<Input name="enemyFirePen" number="0" />');
+      expect(exportedXml, presetId).toContain('<Input name="enemyColdPen" number="0" />');
+      expect(exportedXml, presetId).toContain('<Input name="enemyLightningPen" number="0" />');
       const reimported = xmlToBuild(exportedXml);
       expect(reimported.config.rawInputs?.bossSkillPreset, presetId).toBe(presetId);
       for (const key of ['enemyPhysicalOverwhelm', 'enemyFirePen', 'enemyColdPen', 'enemyLightningPen', 'enemyChaosPen'] as const) {
         expect(reimported.config.rawInputs, `${presetId} ${key}`).not.toHaveProperty(key);
       }
     }
+
+    // Desktop PoB 2 SaveDB reimport: explicit Desktop edits (detected via <Placeholder>) drop stale bossSkillPreset and preserve user pen
+    const poe2DesktopSavedXml = `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" ascendClassId="0" nodes=""/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="bossSkillPreset" string="poe2_arbiter_flame_corridor"/>
+    <Input name="enemyDamageType" string="Spell"/>
+    <Input name="enemyPhysicalDamage" number="0"/>
+    <Input name="enemyFireDamage" number="8200"/>
+    <Input name="enemyColdDamage" number="0"/>
+    <Input name="enemyLightningDamage" number="0"/>
+    <Input name="enemyChaosDamage" number="0"/>
+    <Input name="enemyFirePen" number="15"/>
+    <Placeholder name="enemyColdPen" number="3"/>
+    <Placeholder name="enemyLightningPen" number="3"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`;
+    const importedPoe2DesktopEdit = xmlToBuild(poe2DesktopSavedXml);
+    expect(importedPoe2DesktopEdit.config.rawInputs).not.toHaveProperty('bossSkillPreset');
+    expect(importedPoe2DesktopEdit.config.rawInputs?.enemyFirePen).toBe(15);
+    expect(buildToPobXml(importedPoe2DesktopEdit)).toContain('<Input name="enemyFirePen" number="15" />');
+
+    // Untouched Desktop PoB 2 SaveDB (with explicit 0% elemental pens matching exported XML) retains native preset
+    const poe2DesktopUntouchedXml = poe2DesktopSavedXml.replace(
+      '<Input name="enemyFirePen" number="15"/>',
+      '<Input name="enemyFirePen" number="0"/>\n    <Input name="enemyColdPen" number="0"/>\n    <Input name="enemyLightningPen" number="0"/>',
+    );
+    const importedPoe2DesktopUntouched = xmlToBuild(poe2DesktopUntouchedXml);
+    expect(importedPoe2DesktopUntouched.config.rawInputs?.bossSkillPreset).toBe('poe2_arbiter_flame_corridor');
+    expect(importedPoe2DesktopUntouched.config.rawInputs).not.toHaveProperty('enemyFirePen');
 
     // Positive controls: genuine custom hits and Desktop skill overrides retain their explicit penetration
     const customSaved = createSamplePoe1Build();

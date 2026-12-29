@@ -424,9 +424,24 @@ describe('Incoming hit and per-type mitigation', () => {
 
     for (const [game, id, stalePen] of cleanedCases) {
       const patch = buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset(game, id)!);
-      const { summary } = simulate(game, { ...patch, rawInputs: { ...patch.rawInputs, ...stalePen } });
+      const staleRaw = { ...patch.rawInputs, ...stalePen };
+      const { summary } = simulate(game, { ...patch, rawInputs: staleRaw });
       expect(summary.byType.every((row) => row.enemyPenPct === 0 && row.enemyOverwhelmPct === 0), id).toBe(true);
       expect(summary.byType.every((row) => row.enemyPenSource === undefined), id).toBe(true);
+
+      // Unrelated single-field edits (Hit Category or another damage component) preserve 0% penetration instead of injecting 3%/8% tier defaults
+      for (const [editKey, editVal] of [
+        ['enemyDamageType', 'Projectile'],
+        ['enemyColdDamage', '40000'],
+      ] as const) {
+        const editedRaw = applyEnemyHitFieldEdit(staleRaw, editKey, editVal, { game });
+        expect(editedRaw, `${id} ${editKey}`).not.toHaveProperty('bossSkillPreset');
+        const editedSim = simulate(game, { ...patch, rawInputs: editedRaw });
+        expect(
+          editedSim.summary.byType.every((row) => row.enemyPenPct === 0 && row.enemyOverwhelmPct === 0),
+          `${id} after editing ${editKey}`,
+        ).toBe(true);
+      }
     }
 
     for (const id of ['exarch_incineration', 'uber_exarch_incineration'] as const) {

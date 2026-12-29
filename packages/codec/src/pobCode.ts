@@ -1523,15 +1523,16 @@ export function buildToPobXml(build: Build): string {
   }
 
   // Synthesize Desktop PoB 1 `presetBossSkills` and pre-conversion Physical inputs for active native WebPoB presets
-  // so exported XML preserves Desktop skill restrictions, conversion, Alluring Abyss, and 0% tier-pen suppression.
-  if (!poe2 && activeNativePreset) {
+  // and emit explicit 0% elemental penetrations for non-upstream PoE 1 & PoE 2 Pinnacle/Uber presets so Desktop PoB
+  // preserves 0% penetration instead of falling back to generic 3% Pinnacle / 8% Uber tier penetration.
+  if (activeNativePreset) {
     const raw = cfg.rawInputs ?? {};
     const isConvertingDesktopSkill =
-      mappedUpstream?.upstreamName === 'Maven Memory Game' || mappedUpstream?.upstreamName === 'Sirus Meteor';
+      !poe2 && (mappedUpstream?.upstreamName === 'Maven Memory Game' || mappedUpstream?.upstreamName === 'Sirus Meteor');
     const convertedBasePhys = isConvertingDesktopSkill
       ? resolveNativeConvertedPresetBasePhysical(activeNativePreset, raw, 'Average')
       : undefined;
-    if (mappedUpstream && (!isConvertingDesktopSkill || convertedBasePhys !== undefined)) {
+    if (!poe2 && mappedUpstream && (!isConvertingDesktopSkill || convertedBasePhys !== undefined)) {
       setStr('presetBossSkills', mappedUpstream.upstreamName);
       if (convertedBasePhys !== undefined) {
         setNum('enemyPhysicalDamage', Math.round(convertedBasePhys));
@@ -3440,7 +3441,7 @@ export function xmlToBuild(xml: string): Build {
     rawInputs =
       reconcileBossPresetRawInputs(game, rawInputs, {
         enemyLevel: config.enemyLevel,
-        desktopConfigSave: game === 'poe1' && hasDesktopConfigPlaceholders,
+        desktopConfigSave: hasDesktopConfigPlaceholders,
       }) ?? rawInputs;
     reconciledNativePreset = findBossSkillPreset(game, typeof rawInputs.bossSkillPreset === 'string' ? rawInputs.bossSkillPreset : undefined);
   }

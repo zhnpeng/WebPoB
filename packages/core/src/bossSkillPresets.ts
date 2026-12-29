@@ -1540,147 +1540,145 @@ export function reconcileBossPresetRawInputs(
   const hasVal = (key: string) =>
     rawInputs[key] !== undefined && rawInputs[key] !== '' && Number.isFinite(Number(rawInputs[key]));
 
-  if (game === 'poe1') {
-    const mappedUpstream = resolveUpstreamPoe1SkillForPresetId(preset.id);
-    const isConvertingSkill =
-      mappedUpstream?.upstreamName === 'Maven Memory Game' || mappedUpstream?.upstreamName === 'Sirus Meteor';
-    const dropStaleNativeTag = () => {
-      delete nextRaw.bossSkillPreset;
-      if (!importedDesktopSkill || importedDesktopSkill === 'None') {
-        delete nextRaw.presetBossSkills;
-        delete nextRaw.enemyDamageRollRange;
-      }
-      return shallowEqualRawInputs(rawInputs, nextRaw) ? rawInputs : nextRaw;
-    };
+  const mappedUpstream = game === 'poe1' ? resolveUpstreamPoe1SkillForPresetId(preset.id) : undefined;
+  const isConvertingSkill =
+    mappedUpstream?.upstreamName === 'Maven Memory Game' || mappedUpstream?.upstreamName === 'Sirus Meteor';
+  const dropStaleNativeTag = () => {
+    delete nextRaw.bossSkillPreset;
+    if (!importedDesktopSkill || importedDesktopSkill === 'None') {
+      delete nextRaw.presetBossSkills;
+      delete nextRaw.enemyDamageRollRange;
+    }
+    return shallowEqualRawInputs(rawInputs, nextRaw) ? rawInputs : nextRaw;
+  };
 
-    const rawDamageType = typeof rawInputs.enemyDamageType === 'string' ? rawInputs.enemyDamageType.trim() : '';
-    if (rawDamageType === 'Average') {
+  const rawDamageType = typeof rawInputs.enemyDamageType === 'string' ? rawInputs.enemyDamageType.trim() : '';
+  if (rawDamageType === 'Average') {
+    return dropStaleNativeTag();
+  }
+  if (game === 'poe1' && !hasDesktopField && isConvertingSkill) {
+    const nonPhysZeroOrAbsent = (['Fire', 'Cold', 'Lightning', 'Chaos'] as const).every(
+      (type) => !hasVal(`enemy${type}Damage`) || Number(rawInputs[`enemy${type}Damage`]) === 0,
+    );
+    if (hasVal('enemyPhysicalDamage') && Number(rawInputs.enemyPhysicalDamage) > 0 && nonPhysZeroOrAbsent) {
       return dropStaleNativeTag();
     }
-    if (!hasDesktopField && isConvertingSkill) {
+  }
+
+  if (hasDesktopField || isDesktopSave) {
+    if (mappedUpstream) {
+      if (importedDesktopSkill !== mappedUpstream.upstreamName) {
+        return dropStaleNativeTag();
+      }
+    } else if (importedDesktopSkill && importedDesktopSkill !== 'None') {
+      return dropStaleNativeTag();
+    }
+
+    const rawTier =
+      typeof rawInputs.enemyIsBoss === 'string' && rawInputs.enemyIsBoss.trim() !== ''
+        ? rawInputs.enemyIsBoss.trim()
+        : isDesktopSave
+          ? 'Pinnacle'
+          : '';
+    if (rawTier !== '') {
+      const expectedNonUber = preset.enemyIsBoss === 'Guardian' ? 'Boss' : preset.enemyIsBoss;
+      const tierMatches = preset.isUber
+        ? rawTier === 'Uber'
+        : rawTier === expectedNonUber || (preset.enemyIsBoss === 'Guardian' && rawTier === 'Guardian');
+      if (!tierMatches) return dropStaleNativeTag();
+    }
+    if (hasVal('enemyDamageRollRange')) {
+      return dropStaleNativeTag();
+    }
+    if (isDesktopSave ? rawDamageType !== preset.enemyDamageType : rawDamageType !== '' && rawDamageType !== preset.enemyDamageType) {
+      return dropStaleNativeTag();
+    }
+
+    const tierDefaultElePen =
+      !mappedUpstream && isDesktopSave ? (rawTier === 'Uber' ? 8 : rawTier === 'Pinnacle' ? 3 : 0) : undefined;
+    const penExpected = [
+      ['enemyPhysicalOverwhelm', preset.penetration?.PhysicalOverwhelm ?? 0, false],
+      ['enemyFirePen', preset.penetration?.Fire ?? 0, true],
+      ['enemyColdPen', preset.penetration?.Cold ?? 0, true],
+      ['enemyLightningPen', preset.penetration?.Lightning ?? 0, true],
+      ['enemyChaosPen', preset.penetration?.Chaos ?? 0, false],
+    ] as const;
+    for (const [penKey, expectedPen, isEle] of penExpected) {
+      if (hasVal(penKey)) {
+        if (Number(rawInputs[penKey]) !== expectedPen) {
+          return dropStaleNativeTag();
+        }
+      } else if (!mappedUpstream && isDesktopSave) {
+        const omittedPen = isEle ? (tierDefaultElePen ?? 0) : 0;
+        if (expectedPen !== omittedPen) {
+          return dropStaleNativeTag();
+        }
+      }
+    }
+
+    const rawLevelNum = hasVal('enemyLevel') ? Number(rawInputs.enemyLevel) : opts?.enemyLevel;
+    const effectiveLevel =
+      typeof rawLevelNum === 'number' && Number.isFinite(rawLevelNum) && rawLevelNum > 0
+        ? Math.max(1, Math.min(85, Math.round(rawLevelNum)))
+        : preset.enemyLevel;
+
+    if (isConvertingSkill) {
       const nonPhysZeroOrAbsent = (['Fire', 'Cold', 'Lightning', 'Chaos'] as const).every(
         (type) => !hasVal(`enemy${type}Damage`) || Number(rawInputs[`enemy${type}Damage`]) === 0,
       );
-      if (hasVal('enemyPhysicalDamage') && Number(rawInputs.enemyPhysicalDamage) > 0 && nonPhysZeroOrAbsent) {
+      if (!nonPhysZeroOrAbsent) {
         return dropStaleNativeTag();
       }
-    }
-
-    if (hasDesktopField || isDesktopSave) {
-      if (mappedUpstream) {
-        if (importedDesktopSkill !== mappedUpstream.upstreamName) {
+      if (hasVal('enemyPhysicalDamage')) {
+        const physNum = Number(rawInputs.enemyPhysicalDamage);
+        const canonicalAvg = preset.preConversionTotalDamage?.Average;
+        const legacyMavenBase =
+          preset.id === 'uber_maven_memory_game' ? 25500 : preset.id === 'maven_memory_game' ? 15000 : undefined;
+        if (physNum !== canonicalAvg && physNum !== legacyMavenBase) {
           return dropStaleNativeTag();
         }
-      } else if (importedDesktopSkill && importedDesktopSkill !== 'None') {
-        return dropStaleNativeTag();
+      } else {
+        if (effectiveLevel !== preset.enemyLevel) {
+          return dropStaleNativeTag();
+        }
+        nextRaw.enemyPhysicalDamage = preset.damage.Physical;
+        nextRaw.enemyFireDamage = preset.damage.Fire;
+        nextRaw.enemyColdDamage = preset.damage.Cold;
+        nextRaw.enemyLightningDamage = preset.damage.Lightning;
+        nextRaw.enemyChaosDamage = preset.damage.Chaos;
       }
-
-      const rawTier =
-        typeof rawInputs.enemyIsBoss === 'string' && rawInputs.enemyIsBoss.trim() !== ''
-          ? rawInputs.enemyIsBoss.trim()
-          : isDesktopSave
-            ? 'Pinnacle'
-            : '';
-      if (rawTier !== '') {
-        const expectedNonUber = preset.enemyIsBoss === 'Guardian' ? 'Boss' : preset.enemyIsBoss;
-        const tierMatches = preset.isUber
-          ? rawTier === 'Uber'
-          : rawTier === expectedNonUber || (preset.enemyIsBoss === 'Guardian' && rawTier === 'Guardian');
-        if (!tierMatches) return dropStaleNativeTag();
-      }
-      if (hasVal('enemyDamageRollRange')) {
-        return dropStaleNativeTag();
-      }
-      if (isDesktopSave ? rawDamageType !== preset.enemyDamageType : rawDamageType !== '' && rawDamageType !== preset.enemyDamageType) {
-        return dropStaleNativeTag();
-      }
-
-      const tierDefaultElePen =
-        !mappedUpstream && isDesktopSave ? (rawTier === 'Uber' ? 8 : rawTier === 'Pinnacle' ? 3 : 0) : undefined;
-      const penExpected = [
-        ['enemyPhysicalOverwhelm', preset.penetration?.PhysicalOverwhelm ?? 0, false],
-        ['enemyFirePen', preset.penetration?.Fire ?? 0, true],
-        ['enemyColdPen', preset.penetration?.Cold ?? 0, true],
-        ['enemyLightningPen', preset.penetration?.Lightning ?? 0, true],
-        ['enemyChaosPen', preset.penetration?.Chaos ?? 0, false],
-      ] as const;
-      for (const [penKey, expectedPen, isEle] of penExpected) {
-        if (hasVal(penKey)) {
-          if (Number(rawInputs[penKey]) !== expectedPen) {
+    } else {
+      const upstreamEval = mappedUpstream
+        ? evaluateUpstreamPoe1BossSkill(mappedUpstream.upstreamName, {
+            enemyLevel: effectiveLevel,
+            enemyIsBoss: preset.isUber ? 'Uber' : preset.enemyIsBoss === 'Guardian' ? 'Boss' : 'Pinnacle',
+            rollRange: 70,
+            characterLevel: effectiveLevel,
+          })
+        : undefined;
+      for (const type of ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+        const dmgKey = `enemy${type}Damage`;
+        const expectedDmg = preset.damage[type];
+        const legacyFireball = game === 'poe1' && preset.id === 'maven_fireball' && type === 'Fire' ? 11400 : undefined;
+        if (hasVal(dmgKey)) {
+          const dmgNum = Number(rawInputs[dmgKey]);
+          if (dmgNum !== expectedDmg && dmgNum !== legacyFireball) {
             return dropStaleNativeTag();
           }
         } else if (!mappedUpstream && isDesktopSave) {
-          const omittedPen = isEle ? (tierDefaultElePen ?? 0) : 0;
-          if (expectedPen !== omittedPen) {
-            return dropStaleNativeTag();
-          }
-        }
-      }
-
-      const rawLevelNum = hasVal('enemyLevel') ? Number(rawInputs.enemyLevel) : opts?.enemyLevel;
-      const effectiveLevel =
-        typeof rawLevelNum === 'number' && Number.isFinite(rawLevelNum) && rawLevelNum > 0
-          ? Math.max(1, Math.min(85, Math.round(rawLevelNum)))
-          : preset.enemyLevel;
-
-      if (isConvertingSkill) {
-        const nonPhysZeroOrAbsent = (['Fire', 'Cold', 'Lightning', 'Chaos'] as const).every(
-          (type) => !hasVal(`enemy${type}Damage`) || Number(rawInputs[`enemy${type}Damage`]) === 0,
-        );
-        if (!nonPhysZeroOrAbsent) {
           return dropStaleNativeTag();
-        }
-        if (hasVal('enemyPhysicalDamage')) {
-          const physNum = Number(rawInputs.enemyPhysicalDamage);
-          const canonicalAvg = preset.preConversionTotalDamage?.Average;
-          const legacyMavenBase =
-            preset.id === 'uber_maven_memory_game' ? 25500 : preset.id === 'maven_memory_game' ? 15000 : undefined;
-          if (physNum !== canonicalAvg && physNum !== legacyMavenBase) {
+        } else if (expectedDmg > 0) {
+          if (upstreamEval?.placeholderDamage[type] !== expectedDmg) {
             return dropStaleNativeTag();
           }
+          nextRaw[dmgKey] = expectedDmg;
         } else {
-          if (effectiveLevel !== preset.enemyLevel) {
-            return dropStaleNativeTag();
-          }
-          nextRaw.enemyPhysicalDamage = preset.damage.Physical;
-          nextRaw.enemyFireDamage = preset.damage.Fire;
-          nextRaw.enemyColdDamage = preset.damage.Cold;
-          nextRaw.enemyLightningDamage = preset.damage.Lightning;
-          nextRaw.enemyChaosDamage = preset.damage.Chaos;
-        }
-      } else {
-        const upstreamEval = mappedUpstream
-          ? evaluateUpstreamPoe1BossSkill(mappedUpstream.upstreamName, {
-              enemyLevel: effectiveLevel,
-              enemyIsBoss: preset.isUber ? 'Uber' : preset.enemyIsBoss === 'Guardian' ? 'Boss' : 'Pinnacle',
-              rollRange: 70,
-              characterLevel: effectiveLevel,
-            })
-          : undefined;
-        for (const type of ['Physical', 'Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
-          const dmgKey = `enemy${type}Damage`;
-          const expectedDmg = preset.damage[type];
-          const legacyFireball = preset.id === 'maven_fireball' && type === 'Fire' ? 11400 : undefined;
-          if (hasVal(dmgKey)) {
-            const dmgNum = Number(rawInputs[dmgKey]);
-            if (dmgNum !== expectedDmg && dmgNum !== legacyFireball) {
-              return dropStaleNativeTag();
-            }
-          } else if (!mappedUpstream && isDesktopSave) {
-            return dropStaleNativeTag();
-          } else if (expectedDmg > 0) {
-            if (upstreamEval?.placeholderDamage[type] !== expectedDmg) {
-              return dropStaleNativeTag();
-            }
-            nextRaw[dmgKey] = expectedDmg;
-          } else {
-            nextRaw[dmgKey] = 0;
-          }
+          nextRaw[dmgKey] = 0;
         }
       }
-      if (!nextRaw.enemyDamageType) {
-        nextRaw.enemyDamageType = preset.enemyDamageType;
-      }
+    }
+    if (!nextRaw.enemyDamageType) {
+      nextRaw.enemyDamageType = preset.enemyDamageType;
     }
   }
 
@@ -1949,6 +1947,14 @@ export function applyEnemyHitFieldEdit(
       rawInputs[`enemy${type}Damage`] = materialized[type];
     }
     delete rawInputs.enemyHitRollMode;
+  }
+  if (nativePreset && !hasDesktopPreset && nativePreset.enemyIsBoss === 'Pinnacle') {
+    for (const ele of ['Fire', 'Cold', 'Lightning'] as const) {
+      const penKey = `enemy${ele}Pen`;
+      if (penKey !== key && (rawInputs[penKey] === undefined || rawInputs[penKey] === '')) {
+        rawInputs[penKey] = nativePreset.penetration?.[ele] ?? 0;
+      }
+    }
   }
   delete rawInputs.bossSkillPreset;
   if (nativePreset && nativePreset.enemyIsBoss !== 'Pinnacle') {
