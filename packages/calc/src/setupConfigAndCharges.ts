@@ -1957,10 +1957,18 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
   if (build.game === 'poe2' && effRageEffect !== chargesAndRage.rage) {
     db.setStat('Rage', effRageEffect);
   }
+  // Explicit `BeenHitRecently` initialization for both PoE 1 & PoE 2 so `modTagEval` never
+  // conflates player `HitRecently` (dealing a hit) with `BeenHitRecently` (taking a hit).
+  db.setCondition(
+    'BeenHitRecently',
+    Boolean(
+      cfg.rawInputs?.conditionBeenHitRecently ||
+        Number(cfg.rawInputs?.multiplierBeenHitRecently ?? 0) > 0,
+    ),
+  );
   // PoE 2 Pre-Defence Combat & Totem Conditions (`CalcSetup.lua:717-735`):
   // Auto-populate `HitRecently`, `HitWithMeleeAttackRecently`, and `SummonedTotem` when main skill matches.
   if (build.game === 'poe2') {
-    db.setCondition('BeenHitRecently', Boolean(cfg.rawInputs?.conditionBeenHitRecently));
     // Triggered windows persist independently of current Life and the four-second
     // Recently window. Generic ailments must never imply a damaging ailment.
     for (const name of ['HitByEnemyOnLowLifeInPast8Seconds',

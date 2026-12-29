@@ -1464,6 +1464,8 @@ const GENERIC_GEM_TAG_NAMES = new Set([
 export interface SpecialUniqueGearOptions {
   /** Let the engine evaluate equipment shrine flags together with other shrine buffs. */
   deferShrineBuffs?: boolean;
+  /** Defer Melding of the Flesh max-resist synchronization until post-aura defence evaluation. */
+  deferPostAuraResistSync?: boolean;
   /** Reserved life amount (for `The Ivory Tower` +30 ES per 100 Reserved Life). */
   reservedLife?: number;
   /** Optional socketed passive tree jewels (so `Melding of the Flesh` & `Prism of Belief` can also be passed here). */
@@ -1709,14 +1711,25 @@ export function evaluateSpecialUniqueGearMechanics(
       if (mAegis) {
         const pct = Number(mAegis[1]);
         aegisAuroraEsOnBlockArmourPct += pct;
-        db.addMod({
-          name: 'EsRecoverOnBlockPctArmour',
-          type: 'BASE',
-          value: pct,
-          flags: 0,
-          keywordFlags: 0,
-          source: src,
-        });
+        const alreadyParsedAegis = db
+          .calcStat('EsRecoverOnBlockPctArmour')
+          .sources.some(
+            (s) =>
+              s.type === 'BASE' &&
+              typeof s.value === 'number' &&
+              Math.abs(s.value - pct) < 1e-6 &&
+              s.source.includes(item.name),
+          );
+        if (!alreadyParsedAegis) {
+          db.addMod({
+            name: 'EsRecoverOnBlockPctArmour',
+            type: 'BASE',
+            value: pct,
+            flags: 0,
+            keywordFlags: 0,
+            source: src,
+          });
+        }
         appliedSources.push(src);
         continue;
       }
@@ -1966,30 +1979,32 @@ export function evaluateSpecialUniqueGearMechanics(
     const highestMax = Math.max(fireMax, coldMax, lightMax);
     meldingHighestMaxResist = highestMax;
 
-    const elems: Array<{ name: 'FireResistMax' | 'ColdResistMax' | 'LightningResistMax'; cur: number }> = [
-      { name: 'FireResistMax', cur: fireMax },
-      { name: 'ColdResistMax', cur: coldMax },
-      { name: 'LightningResistMax', cur: lightMax },
-    ];
-    for (const el of elems) {
-      if (el.cur < highestMax) {
+    if (!opts?.deferPostAuraResistSync) {
+      const elems: Array<{ name: 'FireResistMax' | 'ColdResistMax' | 'LightningResistMax'; cur: number }> = [
+        { name: 'FireResistMax', cur: fireMax },
+        { name: 'ColdResistMax', cur: coldMax },
+        { name: 'LightningResistMax', cur: lightMax },
+      ];
+      for (const el of elems) {
+        if (el.cur < highestMax) {
+          db.addMod({
+            name: el.name,
+            type: 'BASE',
+            value: highestMax - el.cur,
+            flags: 0,
+            keywordFlags: 0,
+            source: 'Melding of the Flesh',
+          });
+        }
         db.addMod({
           name: el.name,
-          type: 'BASE',
-          value: highestMax - el.cur,
+          type: 'OVERRIDE',
+          value: highestMax,
           flags: 0,
           keywordFlags: 0,
           source: 'Melding of the Flesh',
         });
       }
-      db.addMod({
-        name: el.name,
-        type: 'OVERRIDE',
-        value: highestMax,
-        flags: 0,
-        keywordFlags: 0,
-        source: 'Melding of the Flesh',
-      });
     }
   }
 

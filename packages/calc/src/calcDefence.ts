@@ -771,7 +771,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     let pFireMax = prelimMaxOv !== null ? Math.min(90, Math.round(prelimMaxOv)) : Math.min(90, Math.round(db.sum('BASE', 'FireResistMax')));
     let pColdMax = prelimMaxOv !== null ? Math.min(90, Math.round(prelimMaxOv)) : Math.min(90, Math.round(db.sum('BASE', 'ColdResistMax')));
     let pLightMax = prelimMaxOv !== null ? Math.min(90, Math.round(prelimMaxOv)) : Math.min(90, Math.round(db.sum('BASE', 'LightningResistMax')));
-    if (uniqueGearResult.meldingOfTheFleshActive) {
+    if (uniqueGearResult.meldingOfTheFleshActive || db.flag('ElementalResistMaxIsHighestResistMax')) {
       const pHi = Math.max(pFireMax, pColdMax, pLightMax);
       pFireMax = pHi;
       pColdMax = pHi;
@@ -1074,8 +1074,27 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     allResMaxOverride !== null
       ? Math.min(90, Math.round(allResMaxOverride))
       : Math.min(90, Math.round(db.sum('BASE', 'LightningResistMax')));
-  if (uniqueGearResult.meldingOfTheFleshActive) {
+  if (uniqueGearResult.meldingOfTheFleshActive || db.flag('ElementalResistMaxIsHighestResistMax')) {
     const highestEleMax = Math.max(fireMaxResist, coldMaxResist, lightningMaxResist);
+    for (const [statName, curMax] of [
+      ['FireResistMax', fireMaxResist],
+      ['ColdResistMax', coldMaxResist],
+      ['LightningResistMax', lightningMaxResist],
+    ] as const) {
+      if (
+        curMax < highestEleMax &&
+        !db.calcStat(statName).sources.some((s) => s.source === 'Melding of the Flesh')
+      ) {
+        db.addMod({
+          name: statName,
+          type: 'BASE',
+          value: highestEleMax - curMax,
+          flags: 0,
+          keywordFlags: 0,
+          source: 'Melding of the Flesh',
+        });
+      }
+    }
     fireMaxResist = highestEleMax;
     coldMaxResist = highestEleMax;
     lightningMaxResist = highestEleMax;
@@ -3489,7 +3508,8 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const poe1RecoveryHits = (): number => {
     const maxIterations = 50;
     const maxDamage = 100_000_000;
-    const speedUp = lifeLossMult < 1 || lowLifeLossMult < 1 ? 4 : 8;
+    const hasAnyRecoup = lifeRecoup > 0 || manaRecoup > 0 || (defence.esRecoupPct ?? 0) > 0;
+    const speedUp = hasHitRecovery || hasAnyRecoup || lifeLossMult < 1 || lowLifeLossMult < 1 ? 4 : 8;
     const damagePerHit = damage.reduce((sum, hit) => sum + hit, 0);
     let iterations = 0;
 

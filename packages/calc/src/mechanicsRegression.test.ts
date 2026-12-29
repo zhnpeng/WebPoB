@@ -1084,7 +1084,7 @@ describe('Upstream keystone and mitigation parity', () => {
     expect(out.blockChance).toBe(70);
     expect(out.spellBlockChance).toBe(game === 'poe2' ? 85 : 15);
     const scaled = defence(game, [mod('BlockChance', 10), mod('SpellBlockChance', 5), mod('BlockChance', 100, 'INC')]);
-    expect(scaled.spellBlockChance).toBe(game === 'poe2' ? 30 : 5);
+    expect(scaled.spellBlockChance).toBe(game === 'poe2' ? 30 : 10);
     const overridden = defence(game, [mod('BlockChance', 90), mod('BlockChanceMax', 60, 'OVERRIDE')]);
     expect(overridden.spellBlockChance).toBe(game === 'poe2' ? 60 : 0);
   });
@@ -2597,7 +2597,18 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
         },
       };
       const outNormalLit = calculateBuild(wideLit);
-      const outLuckyLit = calculateBuild(withLuckyJewel);
+      const outLuckyLitUnblocked = calculateBuild(withLuckyJewel);
+      expect(outLuckyLitUnblocked.offence.damageByType.Lightning.average).toBeCloseTo(
+        outNormalLit.offence.damageByType.Lightning.average,
+        2,
+      );
+      const outLuckyLit = calculateBuild({
+        ...withLuckyJewel,
+        config: {
+          ...withLuckyJewel.config,
+          rawInputs: { ...(withLuckyJewel.config.rawInputs ?? {}), conditionBlockedSpellRecently: true },
+        },
+      });
       expect(outLuckyLit.offence.damageByType.Lightning.average).toBeGreaterThan(
         outNormalLit.offence.damageByType.Lightning.average * 1.18,
       );
@@ -5958,7 +5969,7 @@ describe('Mechanism-Layer Regression Suite (PoE 1 & PoE 2)', () => {
           name: 'PhysicalDamage',
           type: 'INC',
           value: 24,
-          flags: ModFlag.Attack | ModFlag.Weapon2H | ModFlag.WeaponMelee,
+          flags: ModFlag.Hit | ModFlag.Weapon2H | ModFlag.WeaponMelee,
         }),
       ]);
       expect((parsed[0]!.flags & ModFlag.Melee) === 0).toBe(true);

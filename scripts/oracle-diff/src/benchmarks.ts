@@ -11269,6 +11269,329 @@ Implicits: 0
     <Placeholder name="enemyFireDamage" number="73722"/>
     <Placeholder name="enemyDamageRollRange" number="70"/>`, 'Pinnacle'),
   },
+  // ─── PoE 1 Parity Campaign Round 1 Golden Snapshots (Jewels, Keystones, Reservation & Defence/EHP) ───
+  {
+    id: 'poe1_r1_thread_of_hope_large_ring',
+    title: 'PoE 1 (R1) — Thread of Hope Large Ring [1680,2040] jump-allocates Anointed Flesh, Forethought & Lightning Walker',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57264,37569,36542,4397,31875,60398,7388,36634,11820,26960,30225">
+      <Sockets>
+        <Socket nodeId="36634" itemId="1"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Arc">
+        <Gem gemId="Metadata/Items/Gems/SkillGemArc" skillId="Arc" nameSpec="Arc" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Thread of Hope
+Crimson Jewel
+Radius: Variable
+Implicits: 0
+Only affects Passives in Large Ring
+Passive Skills in Radius can be Allocated without being connected to your tree
+-12% to all Elemental Resistances
+    </Item>
+    <ItemSet id="1"/>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r1_acrobatics_suppression_to_spell_dodge',
+    title: 'PoE 1 (R1) — Acrobatics converts 80% Spell Suppression to 40% Spell Dodge (0% Suppression)',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="2" ascendClassId="0" nodes="50459,39821,52904,444,61306,60942,32555,12412,20807,36287,54307"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Lightning Arrow">
+        <Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrow" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Gale Bow
+Imperial Bow
+Quality: 20
+Implicits: 1
+20% increased Elemental Damage with Attack Skills
+140% increased Physical Damage
+16% increased Attack Speed
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Mirage Garb
+Zodiac Leather
+EvasionBasePercentile: 1
+Quality: 20
+Implicits: 0
++110 to maximum Life
++80% chance to Suppress Spell Damage
++45% to Fire Resistance
++45% to Cold Resistance
++45% to Lightning Resistance
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyDamageType" string="Spell"/>
+    </ConfigSet>
+  </Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r1_versatile_combatant_iron_fortress_no_inherent_block',
+    title: 'PoE 1 (R1) — Versatile Combatant + The Iron Fortress + Dual Wield NoInherentBlock',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Duelist" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="4" ascendClassId="0" nodes="50986,47389,42911,40867,476,24865,34031,29933,1325,31471,24083,50679"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Double Strike">
+        <Gem gemId="Metadata/Items/Gems/SkillGemDoubleStrike" skillId="DoubleStrike" nameSpec="Double Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+The Iron Fortress
+Crusader Plate
+ArmourBasePercentile: 1
+Quality: 20
+Implicits: 0
++1% Chance to Block Attack Damage per 50 Strength
+Chance to Block Spell Damage is Unlucky
++120 to Strength
+100% increased Armour
+Strength's Damage Bonus instead grants 3% increased Melee Physical Damage per 10 Strength
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Edge One
+Jewelled Foil
+Quality: 20
+Implicits: 1
++25% to Global Critical Strike Multiplier
+140% increased Physical Damage
++55 to Strength
++32% Chance to Block Attack Damage while Dual Wielding
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Edge Two
+Jewelled Foil
+Quality: 20
+Implicits: 1
++25% to Global Critical Strike Multiplier
+140% increased Physical Damage
++55 to Strength
++30% Chance to Block Attack Damage while Dual Wielding
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Weapon 1" itemId="2"/>
+      <Slot name="Weapon 2" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="Dual Wielding does not inherently grant chance to Block Attack Damage"/>
+    </ConfigSet>
+  </Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r1_ivory_tower_reservation_aegis_melding',
+    title: 'PoE 1 (R1) — The Ivory Tower + generic Reservation Efficiency + Aegis Aurora + post-aura Melding of the Flesh',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447,57226,21678,32210,8948,27659,37671,31703,57264,37569,36542,4397,31875,60398,7388,36634">
+      <Sockets>
+        <Socket nodeId="36634" itemId="4"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Spark">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="Spark" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Helmet" label="Life Aura">
+        <Gem gemId="Metadata/Items/Gems/SkillGemDetermination" skillId="Determination" nameSpec="Determination" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemSupportBloodMagic" skillId="SupportBloodMagic" nameSpec="Arrogance" level="20" quality="0" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Gloves" label="Mana Auras">
+        <Gem gemId="Metadata/Items/Gems/SkillGemPurityOfIce" skillId="PurityOfIce" nameSpec="Purity of Ice" level="20" quality="0" enabled="true"/>
+        <Gem gemId="Metadata/Items/Gems/SkillGemDiscipline" skillId="Discipline" nameSpec="Discipline" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+The Ivory Tower
+Saint's Hauberk
+ArmourBasePercentile: 1
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 0
++60 to Intelligence
++30 to maximum Energy Shield per 100 Reserved Life
++90 to maximum Mana
+Regenerate 2% of Energy Shield per second
+Chaos Damage is taken from Mana before Life
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Aegis Aurora
+Champion Kite Shield
+ArmourBasePercentile: 1
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 0
+350% increased Armour and Energy Shield
++10% to all Elemental Resistances
++5% to maximum Cold Resistance
++6% Chance to Block
+Recover Energy Shield equal to 2% of Armour when you Block
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Sanctum Circlet
+Hubris Circlet
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 0
++300 to maximum Life
++200 to maximum Mana
++140% to all Elemental Resistances
+20% increased Reservation Efficiency of Skills
+    </Item>
+    <Item id="4">
+Rarity: UNIQUE
+Melding of the Flesh
+Cobalt Jewel
+Implicits: 0
+-70% to all Elemental Resistances
+-4% to all maximum Elemental Resistances
+Elemental Resistances are capped by your highest Maximum Elemental Resistance instead
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Body Armour" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+      <Slot name="Helmet" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="enemyIsBoss" string="None"/>
+    </ConfigSet>
+  </Config>
+</PathOfBuilding>`,
+  },
+  {
+    id: 'poe1_r1_defiance_of_destiny_doppelganger_sane',
+    title: 'PoE 1 (R1) — Defiance of Destiny missing unreserved life recovery + Doppelgänger Guise while Sane + flat hit reduction',
+    game: 'poe1',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding>
+  <Build level="90" targetVersion="3_0" bandit="None" className="Marauder" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="3_30" classId="1" ascendClassId="0" nodes="47175"/>
+  </Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" slot="Body Armour" label="Heavy Strike">
+        <Gem gemId="Metadata/Items/Gems/SkillGemHeavyStrike" skillId="HeavyStrike" nameSpec="Heavy Strike" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Defiance of Destiny
+Jade Amulet
+Implicits: 1
++30 to Dexterity
++80 to maximum Life
++35% to Fire Resistance
++35% to Cold Resistance
++35% to Lightning Resistance
+Gain 24% of Missing Unreserved Life before being Hit by an Enemy
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Doppelgänger Guise
+Sadist Garb
+EvasionBasePercentile: 1
+EnergyShieldBasePercentile: 1
+Quality: 20
+Implicits: 0
+Grants Level 20 Unhinge Skill
+60% more Critical Strike Chance while Insane
+Enemies Killed by your Hits are destroyed while Insane
+35% less Physical and Chaos Damage Taken while Sane
+Regenerate 10% Life over one second when Hit while Sane
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Titan Greaves
+Titan Greaves
+ArmourBasePercentile: 1
+Quality: 20
+Implicits: 0
++240 to maximum Life
++60% to all Elemental Resistances
+-80 Physical Damage taken from Attack Hits
+    </Item>
+    <Item id="4">
+Rarity: RARE
+Iron Chopper
+Vaal Axe
+Quality: 20
+Implicits: 0
+140% increased Physical Damage
+15% increased Attack Speed
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Amulet" itemId="1"/>
+      <Slot name="Body Armour" itemId="2"/>
+      <Slot name="Boots" itemId="3"/>
+      <Slot name="Weapon 1" itemId="4"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
+</PathOfBuilding>`,
+  },
 );
 
 function eternalDamnationXml(bossSkill?: string, extraConfigXml = '', enemyIsBoss = 'Uber'): string {

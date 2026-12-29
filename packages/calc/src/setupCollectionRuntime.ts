@@ -1409,7 +1409,12 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     nonFlaskEquippedForUniques,
     db,
     build.game,
-    { socketedJewels: allJewelItems, skipHeistBaseMagnitudes: true, deferShrineBuffs: true },
+    {
+      socketedJewels: allJewelItems,
+      skipHeistBaseMagnitudes: true,
+      deferShrineBuffs: true,
+      deferPostAuraResistSync: true,
+    },
   );
   if (build.game === 'poe1' && db.flag('EnemyCoveredInAshOnHitYou') &&
       !cfg.rawInputs?.conditionEnemyCoveredInAsh) {

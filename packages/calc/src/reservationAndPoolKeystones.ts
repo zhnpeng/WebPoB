@@ -580,6 +580,25 @@ export function applyPoolZeroingAndKeystoneRules(
     }
   }
 
+  // Cancel pre-seeded inherent Dual Wielding block if `NoInherentBlock` came from gear/cluster/config after tree collection.
+  if (game === 'poe1' && db.flag('NoInherentBlock')) {
+    const dwInherentBlock = db
+      .calcStat('BlockChance')
+      .sources.filter(
+        (s) =>
+          s.type === 'BASE' &&
+          typeof s.value === 'number' &&
+          (s.source === 'Dual Wielding' || s.source === 'Dual Wielding (Doubled)'),
+      )
+      .reduce((sum, s) => sum + Number(s.value), 0);
+    const alreadyCancelled = db
+      .calcStat('BlockChance')
+      .sources.some((s) => s.source === 'Dual Wielding (NoInherentBlock)');
+    if (dwInherentBlock > 0 && !alreadyCancelled) {
+      db.addMod(mkMod('BlockChance', 'BASE', -dwInherentBlock, 'Dual Wielding (NoInherentBlock)'));
+    }
+  }
+
   // --- 15. Versatile Combatant (-10% max Attack/Spell block; +2% Spell Block per 1% Overcapped Attack Block) ---
   const versatileCombatant =
     hasNode('versatile combatant') ||

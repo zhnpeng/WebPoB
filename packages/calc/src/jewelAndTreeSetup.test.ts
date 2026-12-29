@@ -543,12 +543,12 @@ describe('evaluateRadiusAndDistanceJewels', () => {
     const motmLines = res.addedStatLines.filter((s) => s.source.includes('Might of the Meek')).flatMap(s => s.lines);
     expect(motmLines).toEqual(['+5 to Strength', '+5 to Strength']);
 
-    // Fluid Motion: converts 10 + 10 + 20 = 40 Strength to 40 Dexterity
+    // Fluid Motion: converts 15 + 15 = 30 Strength to 30 Dexterity (notable 203 is suppressed by Might of the Meek while smalls 201 & 202 scale by +50%)
     expect(res.addedMods).toContainEqual(
-      expect.objectContaining({ name: 'Str', type: 'BASE', value: -40 }),
+      expect.objectContaining({ name: 'Str', type: 'BASE', value: -30 }),
     );
     expect(res.addedMods).toContainEqual(
-      expect.objectContaining({ name: 'Dex', type: 'BASE', value: 40 }),
+      expect.objectContaining({ name: 'Dex', type: 'BASE', value: 30 }),
     );
   });
 
