@@ -27,6 +27,7 @@ import { normalizeStatLineToEn } from '@webpob/i18n';
 import { POE1_EXPANSION_SOCKETS, isClusterJewelItem, decodeClusterNodeId, parseClusterJewelMeta, getClusterTemplateLayout, reachableClusterPositions, LARGE_SOCKET_NODE_INDEX_TO_MED_INDEX } from './poe1/clusterJewelGraph.js';
 import { createBinaryDatasetTimelessLutLookup } from './poe1/timelessLutCodec.js';
 import { parseModLines } from './modParser.js';
+import { scaleModNumericValue } from './equipmentAndFlasks.js';
 import { filterActiveHistoricJewels, isHistoricTimelessJewel, parseTimelessJewel } from './timelessTreeRuntime.js';
 import {
   POE2_OFF_TREE_NOTABLES,
@@ -85,6 +86,7 @@ export interface RadiusAndDistanceJewelDetail {
     | 'lioneyes-fall'
     | 'stat-transform'
     | 'grand-spectrum'
+    | 'notable-replacement'
     | 'extra-jewel-func';
   radiusLabel?: JewelRadiusLabel;
   radiusPx?: number;
@@ -262,19 +264,21 @@ export function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusL
   }
 
   // 2. Explicit "Radius: <Label>" header in rawText
-  if (jewel.rawText) {
-    const m = jewel.rawText.match(
-      /^\s*Radius\s*:\s*(Small|Medium|Large|Very Large|Massive)\b/im,
-    );
-    if (m) {
-      return normalizeRadiusLabel(m[1]!);
-    }
+  const radiusHeader = /^\s*Radius\s*:\s*(Small|Medium|Large|Very Large|Massive)\b/im.exec(
+    [jewel.rawText ?? '', ...allLines].join('\n'),
+  );
+  if (radiusHeader) {
+    return normalizeRadiusLabel(radiusHeader[1]!);
   }
 
   // 3. Sensible defaults by jewel type
-  const lowerName = jewel.name.toLowerCase();
+  const lowerName = jewel.name.trim().toLowerCase();
   const lowerBase = jewel.baseName.toLowerCase();
-  if (lowerName === 'unnatural instinct' || lowerName === 'from nothing' || lowerName === '从无到有' || lowerName === '无中生有' || lowerName === '无根之源') {
+  if ([
+    'unnatural instinct', 'foulborn unnatural instinct', 'impossible escape', 'intuitive leap', 'fevered mind',
+    'coated shrapnel', 'inspired learning', 'martial artistry', 'thread of hope', 'foulborn thread of hope',
+    'from nothing', '从无到有', '无中生有', '无根之源',
+  ].includes(lowerName)) {
     return 'Small';
   }
   if (lowerName === 'undying hate') {
@@ -294,6 +298,12 @@ export function resolveJewelRadiusLabel(jewel: Item, game: GameId): JewelRadiusL
     lowerName === 'careful planning' ||
     lowerName === 'fertile mind' ||
     lowerName === 'inertia' ||
+    lowerName === 'efficient training' ||
+    lowerName === 'healthy mind' ||
+    lowerName === 'energy from within' ||
+    lowerName === 'energised armour' ||
+    lowerName === 'cold steel' ||
+    lowerName === 'the perandus pact' ||
     lowerName === 'lethal pride' ||
     lowerName === 'brutal restraint' ||
     lowerName === 'militant faith' ||
@@ -1119,11 +1129,12 @@ function resolveStatLineMinDecimals(line: string): number {
     /\+\d+(?:\.\d+)?%\s+to\s+Critical\s+(?:Hit|Strike)\s+Chance/i.test(line) ||
     /%\s+of\s+(?:maximum\s+)?(?:Life|Mana|Energy\s+Shield)\s+Regenerated\s+per\s+second/i.test(line) ||
     /Regenerate\s+\d+(?:\.\d+)?%\s+of\s+(?:maximum\s+)?(?:Life|Mana|Energy\s+Shield)\s+per\s+second/i.test(line) ||
+    /\bLose\s+\d+(?:\.\d+)?%\s+.+\bper second|\d+(?:\.\d+)?%\s+.+\blost per second/i.test(line) ||
     /\d+(?:\.\d+)?%\s+of\s+.*Damage\s+Leeched\s+as\s+(?:Life|Mana|Energy\s+Shield)/i.test(line)
   ) {
     return 2;
   }
-  if (/Regenerate\s+\d+(?:\.\d+)?\s+(?:Life|Mana|Energy\s+Shield)\s+per\s+second/i.test(line)) {
+  if (/Regenerate\s+\d+(?:\.\d+)?\s+(?:Life|Mana|Energy\s+Shield|Rage)\s+per\s+second|\d+(?:\.\d+)?\s+Rage\s+Regenerat(?:ed|ion)\s+per\s+second/i.test(line)) {
     return 1;
   }
   return 0;
@@ -1215,6 +1226,25 @@ function joinWrappedJewelLines(rawLines: readonly string[], game?: GameId): stri
     }
   }
   return out.map((l) => stripPobTags(l, game));
+}
+
+function getNotableReplacementMods(lines: readonly string[], source: string): Mod[] {
+  const mods: Mod[] = [];
+  for (const line of lines) {
+    const effect = /^Notable Passive Skills in Radius are Transformed to instead grant:\s*(.+)$/i.exec(line)?.[1];
+    if (!effect) continue;
+    const damageTaken = /^Minions take (\d+)% increased Damage$/i.exec(effect);
+    const movementSpeed = /^Minions have (\d+)% reduced Movement Speed$/i.exec(effect);
+    const feveredMind = /^(\d+% increased Mana Cost of Skills) and (\d+% increased Spell Damage)$/i.exec(effect);
+    if (damageTaken) {
+      mods.push({ name: 'MinionDamageTaken', type: 'INC', value: Number(damageTaken[1]), flags: 0, keywordFlags: 0, source });
+    } else if (movementSpeed) {
+      mods.push({ name: 'MinionMovementSpeed', type: 'INC', value: -Number(movementSpeed[1]), flags: 0, keywordFlags: 0, source });
+    } else if (feveredMind) {
+      mods.push(...parseModLines([feveredMind[1]!, feveredMind[2]!], source, { game: 'poe1' }));
+    }
+  }
+  return mods;
 }
 
 /**
@@ -1358,7 +1388,7 @@ export function scaleJewelModLines(
   allJewels: readonly Item[],
   game: GameId,
   socketEffectPct = 0,
-): { implicits: string[]; explicits: string[]; scale: JewelEffectScale } {
+): { implicits: string[]; explicits: string[]; scale: JewelEffectScale; mergeBeforeScaling?: boolean } {
   if (game === 'poe2') socketEffectPct = getPoe2SocketJewelEffect(jewel) ?? socketEffectPct;
   // Split Personality's socket and distance bonuses are combined in the radius pass.
   if (game === 'poe1' && /^split personality$/i.test(jewel.name)) socketEffectPct = 0;
@@ -1410,7 +1440,38 @@ export function scaleJewelModLines(
 
   preScaledJewelLineArrays.add(implicits);
   preScaledJewelLineArrays.add(explicits);
-  return { implicits, explicits, scale };
+  const mergeBeforeScaling = game === 'poe1' && jewel.rarity === 'MAGIC' && baseScale.globalScale !== 1 &&
+    prefixScale === 1 && suffixScale === 1;
+  return { implicits, explicits, scale, mergeBeforeScaling };
+}
+
+type NumericMod = Mod & { value: number };
+
+function mergeNumericMod(mods: Map<string, NumericMod>, mod: NumericMod): void {
+  const key = JSON.stringify([
+    mod.name, mod.type, mod.flags, mod.keywordFlags, mod.tags ?? [], mod.condition, mod.target, mod.omniDiv,
+  ]);
+  const existing = mods.get(key);
+  if (existing) existing.value += mod.value;
+  else mods.set(key, { ...mod });
+}
+
+export function scaleMergedPoe1JewelMods(mods: readonly Mod[], scale: number): Mod[] {
+  const merged = new Map<string, NumericMod>();
+  const unscaled: Mod[] = [];
+  for (const mod of mods) {
+    if (typeof mod.value !== 'number') {
+      unscaled.push(mod);
+    } else if (mod.type === 'BASE' || mod.type === 'INC' || mod.type === 'MORE') {
+      mergeNumericMod(merged, { ...mod, value: mod.value });
+    } else {
+      unscaled.push({ ...mod, value: scaleModNumericValue(mod.name, mod.type, mod.value, scale) });
+    }
+  }
+  return [...unscaled, ...[...merged.values()].map(mod => ({
+    ...mod,
+    value: scaleModNumericValue(mod.name, mod.type, mod.value, scale),
+  }))];
 }
 
 // ---------------------------------------------------------------------------
@@ -1492,6 +1553,10 @@ function getAllocatedNodesInRadius(
   }
 
   return out;
+}
+
+function isPoe1ExpansionSubsocket(node: PassiveNode): boolean {
+  return /^(?:Medium|Small) Jewel Socket$/i.test(node.name.en.trim());
 }
 
 const ATTR_NAME_TO_MOD: Record<string, 'Str' | 'Dex' | 'Int'> = {
@@ -1661,7 +1726,7 @@ function isPoe1AttributeSmallPassive(node: PassiveNode): boolean {
 /**
  * Computes PoE 1 Timeless Jewel post-conquest passive attribute changes (`PassiveSpec.lua:1388-1433`)
  * across BOTH allocated and unallocated passives so overlapping `Self` / `SelfUnalloc` radius jewels
- * (`Tempered` / `Transcendent` Flesh, Mind, Spirit, `Fluid Motion`, etc.) observe exact conquered
+ * (`Tempered` / `Transcendent` Flesh, Mind, Spirit) observe exact conquered
  * node attributes — including `Glorious Vanity` and PoE 1 Abyssal replacement LUT passives.
  */
 function buildTimelessSmallAttrMap(
@@ -1678,7 +1743,7 @@ function buildTimelessSmallAttrMap(
   const lutLookup = createBinaryDatasetTimelessLutLookup(tlDataset, getTimelessLutBuffer);
   const addAttrModsFromStats = (stats: readonly string[], adj: TimelessSmallAttrAdjustment) => {
     if (stats.length === 0) return;
-    const mods = parseModLines([...stats], 'Timeless LUT');
+    const mods = parseModLines([...stats], 'Timeless LUT', { game: 'poe1' });
     for (const mod of mods) {
       if (mod.type !== 'BASE' || typeof mod.value !== 'number' || (mod.tags && mod.tags.length > 0)) continue;
       if (mod.name === 'Str') adj.addStr = (adj.addStr ?? 0) + mod.value;
@@ -1842,6 +1907,7 @@ function scaleStatLinePerDiv(line: string, attrSum: number, div: number): string
 function sumBaseAttributeOnNodes(
   nodes: readonly PassiveNode[],
   attr: 'Str' | 'Dex' | 'Int',
+  game: GameId,
   nodeOverrides?: Readonly<Record<number, { name?: string; stats?: string[] }>>,
   timelessSmallAttrs?: ReadonlyMap<number, TimelessSmallAttrAdjustment>,
 ): number {
@@ -1851,7 +1917,7 @@ function sumBaseAttributeOnNodes(
     if (!timelessAdj?.replaceBaseAttrs) {
       const ovStats = nodeOverrides?.[n.id]?.stats;
       const stats = ovStats && ovStats.length > 0 ? ovStats : n.stats;
-      const mods = parseModLines(stats, `Tree: ${n.name.en}`);
+      const mods = parseModLines(stats, `Tree: ${n.name.en}`, { game });
       for (const mod of mods) {
         if (mod.name === attr && mod.type === 'BASE' && typeof mod.value === 'number') {
           total += mod.value;
@@ -1896,7 +1962,7 @@ export function evaluateRadiusAndDistanceJewels(
   const suppressedNodeIds = new Set<number>();
   const replacedNativeNodeStats = new Map<number, string[]>();
   const details: RadiusAndDistanceJewelDetail[] = [];
-  const radiusJewels = tree.game === 'poe2' ? filterPoe2LimitedJewels(jewels) : jewels;
+  const radiusJewels = tree.game === 'poe2' ? filterPoe2LimitedJewels(jewels) : filterActiveHistoricJewels(jewels, 'poe1');
   const allJewelItems = radiusJewels.map((entry) => entry.jewel);
   const timelessSmallAttrs = buildTimelessSmallAttrMap(
     radiusJewels.filter(({ nodeId, jewel }) => !isPoe2NoRadiusSocket(nodeId, jewel, tree.game)),
@@ -1926,7 +1992,10 @@ export function evaluateRadiusAndDistanceJewels(
       effectiveExplicits = scaled.explicits;
     }
     const allLines = joinWrappedJewelLines([...effectiveImplicits, ...effectiveExplicits], tree.game);
-    return { nodeId, jewel, socketNode, lowerName, allLines, ...radiusPassiveEffects(allLines, tree.game) };
+    const notableReplacementMods = tree.game === 'poe1'
+      ? getNotableReplacementMods(allLines, `Jewel (${nodeId}): ${jewel.name}`)
+      : [];
+    return { nodeId, jewel, socketNode, lowerName, allLines, notableReplacementMods, ...radiusPassiveEffects(allLines, tree.game) };
   });
 
   // Grand Spectrum (PoE 1 & PoE 2): count active socketed Grand Spectrum jewels (capped at 3)
@@ -1998,58 +2067,45 @@ export function evaluateRadiusAndDistanceJewels(
     }
   }
 
-  // Pre-pass 2 (PoB 1 CalcSetup.lua): collect small passives suppressed or granted by Unnatural Instinct
-  // so overlapping radius jewels (notably `The Light of Meaning` in the Scion center sockets) exclude
-  // suppressed allocated smalls and include unallocated smalls granted by Unnatural Instinct.
+  // Overlapping radius jewels operate on the passives whose modifiers are granted by Unnatural Instinct.
   const unnaturalSuppressedIds = new Set<number>();
   const unnaturalGrantedUnallocNodes = new Map<number, PassiveNode>();
   if (tree.game === 'poe1') {
     for (const { jewel, socketNode, allLines } of preparedJewels) {
-      if (!socketNode) continue;
-      let preDisablesSmalls = false;
-      let preGrantsUnalloc = false;
-      for (const line of allLines) {
-        if (/^Allocated Small Passive Skills in Radius grant nothing$/i.test(line)) {
-          preDisablesSmalls = true;
-        } else if (/^Grants all (?:bonuses|Effects) of Unallocated Small Passive Skills in Radius$/i.test(line)) {
-          preGrantsUnalloc = true;
-        }
-      }
-      if (!preDisablesSmalls && !preGrantsUnalloc) continue;
+      if (!socketNode || isPoe1ExpansionSubsocket(socketNode)) continue;
+      const suppressedKinds = allLines.flatMap(line =>
+        /^Allocated (Small|Notable) Passive Skills in Radius grant nothing$/i.exec(line)?.[1]?.toLowerCase() ?? []);
+      const grantedKinds = allLines.flatMap(line =>
+        /^Grants all (?:bonuses|Effects) of Unallocated (Small|Notable) Passive Skills in Radius$/i.exec(line)?.[1]?.toLowerCase() ?? []);
+      if (!suppressedKinds.length && !grantedKinds.length) continue;
       const rLabel = resolveJewelRadiusLabel(jewel, tree.game);
       const rPx = getJewelRadiusPx(rLabel, tree.game, tree.version);
-      if (preDisablesSmalls) {
-        for (const n of getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, rPx)) {
-          if (n.kind === 'small' && !n.ascendancyId && !conqueredNodeIds?.has(n.id)) {
-            unnaturalSuppressedIds.add(n.id);
-          }
-        }
-      }
-      if (preGrantsUnalloc) {
-        const rSq = rPx * rPx;
-        for (const n of Object.values(tree.nodes)) {
-          if (n.id === socketNode.id || activeTreeNodes.has(n.id)) continue;
-          if (n.kind !== 'small' || n.ascendancyId) continue;
-          const dx = n.x - socketNode.x;
-          const dy = n.y - socketNode.y;
-          if (dx * dx + dy * dy <= rSq) {
-            unnaturalGrantedUnallocNodes.set(n.id, n);
-          }
+      for (const n of getAllNodesInRadius(socketNode, tree, rPx)) {
+        if (activeTreeNodes.has(n.id)) {
+          if (suppressedKinds.includes(n.kind) && !conqueredNodeIds?.has(n.id)) unnaturalSuppressedIds.add(n.id);
+        } else if (grantedKinds.includes(n.kind) && (n.kind !== 'notable' || !conqueredNodeIds?.has(n.id))) {
+          unnaturalGrantedUnallocNodes.set(n.id, n);
         }
       }
     }
+    for (const id of unnaturalSuppressedIds) suppressedNodeIds.add(id);
   }
 
   // PoB1 applies radius additions before PassiveSkillHasNoEffect and PassiveSkillEffect.
   const poe1PassiveEffectByNode = new Map<number, number>();
+  const poe1TattooEffectByNode = new Map<number, number>();
   const poe1DisabledNotables = new Set<number>();
+  const poe1ReplacedNotables = new Set<number>();
   if (tree.game === 'poe1') {
-    for (const { jewel, socketNode, allLines } of preparedJewels) {
-      if (!socketNode) continue;
+    for (const { jewel, socketNode, allLines, notableReplacementMods } of preparedJewels) {
+      if (!socketNode || isPoe1ExpansionSubsocket(socketNode)) continue;
       const effect = allLines.reduce((sum, line) =>
         sum + Number(line.match(/^(\d+)% increased Effect of non-Keystone Passive Skills in Radius$/i)?.[1] ?? 0), 0);
       const disables = allLines.some(line => /^Notable Passive Skills in Radius grant nothing$/i.test(line));
-      if (!effect && !disables) continue;
+      const tattooEffect = allLines.reduce((sum, line) =>
+        sum + Number(line.match(/^(\d+)% increased Effect of Tattoo(?: Passive Skill)?s in Radius$/i)?.[1] ?? 0), 0) ||
+        (jewel.name.trim().toLowerCase() === "warrior's tale" ? 100 : 0);
+      if (!effect && !disables && !tattooEffect && !notableReplacementMods.length) continue;
       const radius = getJewelRadiusPx(resolveJewelRadiusLabel(jewel, tree.game), tree.game, tree.version);
       const nodes = [...getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, radius),
         ...unnaturalGrantedUnallocNodes.values()].filter(node =>
@@ -2057,14 +2113,32 @@ export function evaluateRadiusAndDistanceJewels(
       for (const node of nodes) {
         if (conqueredNodeIds?.has(node.id)) continue;
         if (node.kind === 'notable' && disables) poe1DisabledNotables.add(node.id);
-        if (node.kind === 'small' || node.kind === 'notable') {
+        if (node.kind === 'notable' && notableReplacementMods.length && activeTreeNodes.has(node.id)) {
+          poe1ReplacedNotables.add(node.id);
+        }
+        if (effect && (node.kind === 'small' || node.kind === 'notable')) {
           poe1PassiveEffectByNode.set(node.id, (poe1PassiveEffectByNode.get(node.id) ?? 0) + effect);
+        }
+        if (tattooEffect && /\btattoo\b/i.test(nodeOverrides?.[node.id]?.name ?? '')) {
+          poe1TattooEffectByNode.set(node.id, (poe1TattooEffectByNode.get(node.id) ?? 0) + tattooEffect);
         }
       }
     }
+    for (const id of poe1DisabledNotables) if (activeTreeNodes.has(id)) suppressedNodeIds.add(id);
+    for (const id of poe1ReplacedNotables) suppressedNodeIds.add(id);
   }
 
-  for (const { nodeId, jewel, socketNode, lowerName, allLines, notableEffectPct, smallEffectPct } of preparedJewels) {
+  const poe1PassiveMultiplier = (nodeId: number) => 1 + (poe1PassiveEffectByNode.get(nodeId) ?? 0) / 100;
+  const poe1TattooMultiplier = (nodeId: number) => 1 + (poe1TattooEffectByNode.get(nodeId) ?? 0) / 100;
+  const passiveMultiplier = (nodeId: number) => 1 +
+    ((poe1PassiveEffectByNode.get(nodeId) ?? 0) + (poe1TattooEffectByNode.get(nodeId) ?? 0)) / 100;
+  const passiveStats = (node: PassiveNode) => {
+    const override = nodeOverrides?.[node.id]?.stats;
+    return override?.length ? override : node.stats;
+  };
+  const appliedMeekEffect = new Set<number>();
+
+  for (const { nodeId, jewel, socketNode, lowerName, allLines, notableEffectPct, smallEffectPct, notableReplacementMods } of preparedJewels) {
 
     // --- A. Split Personality (BFS shortest-path distance scaling) ---
     let splitPctPerNode = 0;
@@ -2127,12 +2201,7 @@ export function evaluateRadiusAndDistanceJewels(
     // In PoE 1 (`Classes/PassiveTree.lua`), Cluster Jewel expansion sub-sockets (`Medium Jewel Socket`
     // and `Small Jewel Socket`) have no passive tree radius (`nodesInRadius == nil`).
     if (!socketNode || isPoe2NoRadiusSocket(nodeId, jewel, tree.game)) continue;
-    if (tree.game === 'poe1') {
-      const sockName = socketNode.name?.en?.trim().toLowerCase();
-      if (sockName === 'medium jewel socket' || sockName === 'small jewel socket') {
-        continue;
-      }
-    }
+    if (tree.game === 'poe1' && isPoe1ExpansionSubsocket(socketNode)) continue;
 
     // Detect whether this jewel has any radius mechanics
     const notableAlsoGrants: string[] = [];
@@ -2143,6 +2212,7 @@ export function evaluateRadiusAndDistanceJewels(
     let disablesNotables = false;
     let disablesAllocatedSmalls = false;
     let grantsUnallocatedSmalls = false;
+    let grantsUnallocatedNotables = false;
     let eternalHubrisConquered = false;
     let fromNothingKeystone: string | null = null;
     let lioneyesFall = false;
@@ -2188,7 +2258,7 @@ export function evaluateRadiusAndDistanceJewels(
         attrAlsoGrants.push(grant);
         continue;
       }
-      m = line.match(/^Passive Skills in Radius also grant\s+(.+)$/i);
+      m = line.match(/^Passive Skills in Radius also grant:?\s+(.+)$/i);
       if (m) {
         allAlsoGrants.push(normalizeStatLineToEn(m[1]!.trim()));
         continue;
@@ -2210,6 +2280,10 @@ export function evaluateRadiusAndDistanceJewels(
       }
       if (/^Grants all (?:bonuses|Effects) of Unallocated Small Passive Skills in Radius$/i.test(line)) {
         grantsUnallocatedSmalls = true;
+        continue;
+      }
+      if (tree.game === 'poe1' && /^Grants all (?:bonuses|Effects) of Unallocated Notable Passive Skills in Radius$/i.test(line)) {
+        grantsUnallocatedNotables = true;
         continue;
       }
       if (/^Passives in radius are Conquered by the Eternal Empire$/i.test(line)) {
@@ -2320,6 +2394,8 @@ export function evaluateRadiusAndDistanceJewels(
       disablesNotables ||
       disablesAllocatedSmalls ||
       grantsUnallocatedSmalls ||
+      grantsUnallocatedNotables ||
+      notableReplacementMods.length > 0 ||
       eternalHubrisConquered ||
       fromNothingKeystone !== null ||
       lioneyesFall ||
@@ -2352,6 +2428,21 @@ export function evaluateRadiusAndDistanceJewels(
         ? allSmalls.filter((n) => isPoe2AttributeTravelSmall(n))
         : [];
     const nonJewelPassives = inRadius.filter((n) => n.kind !== 'jewel');
+    const effectivePassives = tree.game === 'poe1' ? [
+      ...nonJewelPassives,
+      ...[...unnaturalGrantedUnallocNodes.values()].filter(node =>
+        (node.x - socketNode.x) ** 2 + (node.y - socketNode.y) ** 2 <= radiusPx ** 2),
+    ].filter(node => !conqueredNodeIds?.has(node.id) && !poe1DisabledNotables.has(node.id) &&
+      !poe1ReplacedNotables.has(node.id) && !unnaturalSuppressedIds.has(node.id)) : nonJewelPassives;
+
+    if (notableReplacementMods.length) {
+      const replaced = notables.filter(node => !conqueredNodeIds?.has(node.id) &&
+        !poe1DisabledNotables.has(node.id) && !unnaturalSuppressedIds.has(node.id));
+      for (const node of replaced) {
+        addedMods.push(...notableReplacementMods.map(mod => ({ ...mod, sourceNodeId: node.id })));
+      }
+      details.push({ nodeId, jewelName: jewel.name, kind: 'notable-replacement', radiusLabel, radiusPx, notablesInRadius: replaced.length });
+    }
 
     // --- B. PoE 2 Time-Lost & Against the Darkness (delegated to poe2/jewelAndTreePoe2.ts) ---
     if (
@@ -2409,9 +2500,8 @@ export function evaluateRadiusAndDistanceJewels(
         'UsingSword',
         'UsingMeleeWeapon',
       ]);
-      for (const node of nonJewelPassives) {
-        if (node.stats.length === 0) continue;
-        const parsedNodeMods = parseModLines(node.stats, `Tree:${node.id}`);
+      for (const node of effectivePassives) {
+        const parsedNodeMods = parseModLines(passiveStats(node), `Tree:${node.id}`, { game: tree.game });
         for (const mod of parsedNodeMods) {
           if (typeof mod.value !== 'number' || mod.value === 0) continue;
           if ((mod.flags & MELEE_WEAPON_FLAGS) !== 0) {
@@ -2462,19 +2552,22 @@ export function evaluateRadiusAndDistanceJewels(
 
     // --- B5. PoE 1 Radius Stat-Transform Jewels (Healthy Mind, Energy From Within, Cold Steel, Fireborn) ---
     if (statTransforms.length > 0) {
-      for (const node of nonJewelPassives) {
-        if (node.stats.length === 0) continue;
-        const parsedNodeMods = parseModLines(node.stats, `Tree:${node.id}`);
+      for (const node of effectivePassives) {
+        const parsedNodeMods = parseModLines(passiveStats(node), `Tree:${node.id}`, { game: tree.game });
         for (const mod of parsedNodeMods) {
           if (mod.type !== 'INC' || typeof mod.value !== 'number' || mod.value === 0) continue;
           for (const spec of statTransforms) {
             if (!spec.fromNames.includes(mod.name)) continue;
+            const mult = passiveMultiplier(node.id);
             addedMods.push({
               ...mod,
-              value: -mod.value,
+              value: mult === 1 ? -mod.value : -scaleModNumericValue(mod.name, mod.type, mod.value, mult),
               source: `${jewel.name} (${nodeId}) negate ${mod.name} (${node.name.en})`,
             });
-            const transformedVal = Math.trunc((mod.value * spec.pct) / 100);
+            const rawValue = mod.value * spec.pct / 100;
+            const transformedVal = tree.game === 'poe1'
+              ? scaleModNumericValue(spec.toName, mod.type, Math.floor(rawValue), mult)
+              : Math.trunc(rawValue);
             if (transformedVal !== 0) {
               addedMods.push({
                 ...mod,
@@ -2522,7 +2615,7 @@ export function evaluateRadiusAndDistanceJewels(
 
       for (const entry of transcendentLines) {
         const pool = entry.allocated ? allocRadiusNodes : unallocRadiusNodes;
-        const attrSum = sumBaseAttributeOnNodes(pool, entry.attr, nodeOverrides, timelessSmallAttrs);
+        const attrSum = sumBaseAttributeOnNodes(pool, entry.attr, tree.game, nodeOverrides, timelessSmallAttrs);
         if (attrSum <= 0) continue;
         if (entry.negativeSelfAttr) {
           const scaledAmt = Math.floor((entry.negativeSelfAttr.amt * attrSum) / entry.div + 1e-9);
@@ -2567,21 +2660,10 @@ export function evaluateRadiusAndDistanceJewels(
     // excluding allocated smalls disabled by Unnatural Instinct and including unallocated
     // smalls granted by an overlapping Unnatural Instinct.
     if (allAlsoGrants.length > 0) {
-      const effectiveNodes = nonJewelPassives.filter(n =>
-        n.kind !== 'keystone' &&
-        !(tree.game === 'poe1' && conqueredNodeIds?.has(n.id)) &&
-        !unnaturalSuppressedIds.has(n.id) &&
-        !poe1DisabledNotables.has(n.id));
-      const rSq = radiusPx * radiusPx;
-      for (const n of unnaturalGrantedUnallocNodes.values()) {
-        if (n.id === socketNode.id || (tree.game === 'poe1' && conqueredNodeIds?.has(n.id))) continue;
-        const dx = n.x - socketNode.x;
-        const dy = n.y - socketNode.y;
-        if (dx * dx + dy * dy <= rSq) effectiveNodes.push(n);
-      }
+      const effectiveNodes = effectivePassives.filter(n => n.kind !== 'keystone');
       const effectiveCount = effectiveNodes.length;
       const lines = allAlsoGrants.flatMap(grantLine => effectiveNodes.map(node =>
-        scaleStatLineNumeric(grantLine, 1 + (poe1PassiveEffectByNode.get(node.id) ?? 0) / 100)));
+        scaleStatLineNumeric(grantLine, passiveMultiplier(node.id))));
       if (lines.length > 0) {
         addedStatLines.push({
           source: `The Light of Meaning (${nodeId}): ${jewel.name}`,
@@ -2609,32 +2691,13 @@ export function evaluateRadiusAndDistanceJewels(
         }
       }
       if (nonKeystoneEffectPct > 0) {
-        const mult = 1 + nonKeystoneEffectPct / 100;
-        // Non-keystone passives whose stats are not disabled or conquered (upstream PoB 1 `ModParser.lua:6689-6697`)
-        const affected = (disablesNotables ? [...smalls] : [...smalls, ...notables]).filter(
-          (n) => !(tree.game === 'poe1' && conqueredNodeIds?.has(n.id)),
-        );
-        if (tree.game === 'poe1') {
-          // Unnatural Instinct grants the modified passive's bonuses. Meek's
-          // effect therefore also scales unconquered unallocated smalls it grants.
-          for (let index = affected.length - 1; index >= 0; index--) {
-            if (unnaturalSuppressedIds.has(affected[index]!.id)) affected.splice(index, 1);
-          }
-          const rSq = radiusPx * radiusPx;
-          for (const node of unnaturalGrantedUnallocNodes.values()) {
-            if (conqueredNodeIds?.has(node.id)) continue;
-            const dx = node.x - socketNode.x;
-            const dy = node.y - socketNode.y;
-            if (dx * dx + dy * dy <= rSq && !affected.some(existing => existing.id === node.id)) affected.push(node);
-          }
-        }
+        const affected = tree.game === 'poe1'
+          ? effectivePassives.filter(node => (node.kind === 'small' || node.kind === 'notable') && !appliedMeekEffect.has(node.id))
+          : disablesNotables ? smalls : [...smalls, ...notables];
         for (const n of affected) {
-          const lines: string[] = [];
-          const effStats = nodeOverrides?.[n.id]?.stats?.length ? nodeOverrides[n.id]!.stats! : n.stats;
-          for (const st of effStats) {
-            const delta = scaleStatLineDelta(st, mult);
-            if (delta) lines.push(delta);
-          }
+          appliedMeekEffect.add(n.id);
+          const mult = tree.game === 'poe1' ? poe1PassiveMultiplier(n.id) : 1 + nonKeystoneEffectPct / 100;
+          const lines = passiveStats(n).flatMap(stat => scaleStatLineDelta(stat, mult) ?? []);
           if (lines.length > 0) {
             addedStatLines.push({
               source: `Might of the Meek (${nodeId}): ${jewel.name}`,
@@ -2658,7 +2721,7 @@ export function evaluateRadiusAndDistanceJewels(
     }
 
     // --- D2. PoE 1 Unnatural Instinct & Elegant Hubris (Small passive suppression / unallocated grants) ---
-    if (disablesAllocatedSmalls || eternalHubrisConquered) {
+    if ((tree.game !== 'poe1' && disablesAllocatedSmalls) || eternalHubrisConquered) {
       const effRadius: JewelRadiusLabel = eternalHubrisConquered ? 'Large' : radiusLabel;
       const effPx = getJewelRadiusPx(effRadius, tree.game, tree.version);
       const effAllocated = getAllocatedNodesInRadius(socketNode, tree, activeTreeNodes, effPx);
@@ -2669,44 +2732,27 @@ export function evaluateRadiusAndDistanceJewels(
         }
       }
     }
-    if (grantsUnallocatedSmalls) {
-      const rSq = radiusPx * radiusPx;
+    if (grantsUnallocatedSmalls || grantsUnallocatedNotables) {
       const unallocLines: string[] = [];
       const src = `Unnatural Instinct (${nodeId}): ${jewel.name}`;
-      for (const n of Object.values(tree.nodes)) {
-        if (n.id === socketNode.id || activeTreeNodes.has(n.id)) continue;
-        if (n.kind !== 'small' || n.ascendancyId) continue;
-        const dx = n.x - socketNode.x;
-        const dy = n.y - socketNode.y;
-        if (dx * dx + dy * dy <= rSq) {
-          const timelessAdj = timelessSmallAttrs.get(n.id);
-          // Do not grant base small stats when replaced by Elegant Hubris or Militant Faith (attribute small).
-          // Honor PoE 1 Tattoo/Runegraft `nodeOverrides` on unallocated small passives in radius!
-          if (!timelessAdj?.replaceBaseAttrs) {
-            const ovStats = nodeOverrides?.[n.id]?.stats;
-            unallocLines.push(...(ovStats && ovStats.length > 0 ? ovStats : n.stats));
-          }
-          // Grant deterministic Lethal Pride (+2/+4 Str) or Brutal Restraint (+2/+4 Dex) on conquered unallocated smalls
-          if (timelessAdj?.addStr) {
-            addedMods.push({
-              name: 'Str',
-              type: 'BASE',
-              value: timelessAdj.addStr,
-              flags: 0,
-              keywordFlags: 0,
-              source: src,
-            });
-          }
-          if (timelessAdj?.addDex) {
-            addedMods.push({
-              name: 'Dex',
-              type: 'BASE',
-              value: timelessAdj.addDex,
-              flags: 0,
-              keywordFlags: 0,
-              source: src,
-            });
-          }
+      for (const n of getAllNodesInRadius(socketNode, tree, radiusPx)) {
+        if (activeTreeNodes.has(n.id) || poe1DisabledNotables.has(n.id)) continue;
+        if (n.kind === 'notable' && grantsUnallocatedNotables && !conqueredNodeIds?.has(n.id)) {
+          unallocLines.push(...passiveStats(n));
+        }
+        if (n.kind !== 'small' || !grantsUnallocatedSmalls) continue;
+        const timelessAdj = timelessSmallAttrs.get(n.id);
+        if (!timelessAdj?.replaceBaseAttrs) unallocLines.push(...passiveStats(n));
+        // SelfUnalloc grants retain the bonuses of Timeless-conquered smalls.
+        if (timelessAdj?.addStr) {
+          addedMods.push({ name: 'Str', type: 'BASE', value: timelessAdj.addStr, flags: 0, keywordFlags: 0, source: src });
+        }
+        if (timelessAdj?.addDex) {
+          addedMods.push({ name: 'Dex', type: 'BASE', value: timelessAdj.addDex, flags: 0, keywordFlags: 0, source: src });
+        }
+        if (poe1TattooEffectByNode.has(n.id)) {
+          const lines = passiveStats(n).flatMap(stat => scaleStatLineDelta(stat, poe1TattooMultiplier(n.id)) ?? []);
+          if (lines.length) addedStatLines.push({ source: `Warrior's Tale: ${n.name.en}`, lines, nodeId: n.id });
         }
       }
       if (unallocLines.length > 0) {
@@ -2719,43 +2765,31 @@ export function evaluateRadiusAndDistanceJewels(
 
     // --- E. PoE 1 Attribute Conversion Jewels (Fluid Motion, Brute Force Solution, etc.) ---
     if (attrConversions.length > 0) {
-      for (const { from, to } of attrConversions) {
-        let totalFrom = 0;
-        for (const n of nonJewelPassives) {
-          // PoB1 ModParser.lua:25: do not convert attribute stats from tattooed nodes
-          const ov = nodeOverrides?.[n.id];
-          if (ov && ov.stats && ov.stats.length > 0) continue;
-          totalFrom += sumBaseAttributeOnNodes([n], from, undefined, timelessSmallAttrs);
-        }
-        if (totalFrom > 0) {
-          const src = `Jewel Conversion (${nodeId}): ${jewel.name}`;
-          addedMods.push(
-            {
-              name: from,
-              type: 'BASE',
-              value: -totalFrom,
-              flags: 0,
-              keywordFlags: 0,
-              source: src,
-            },
-            {
-              name: to,
-              type: 'BASE',
-              value: totalFrom,
-              flags: 0,
-              keywordFlags: 0,
-              source: src,
-            },
-          );
+      const src = `Jewel Conversion (${nodeId}): ${jewel.name}`;
+      const conversions = new Map<string, NumericMod>();
+      for (const n of effectivePassives) {
+        // PoB 1 does not transform attribute modifiers on tattooed nodes.
+        if (nodeOverrides?.[n.id]?.stats?.length) continue;
+        const mods = parseModLines(n.stats, `Tree: ${n.name.en}`, { game: tree.game });
+        for (const mod of mods) {
+          if (mod.type !== 'BASE' || typeof mod.value !== "number") continue;
+          for (const { from, to } of attrConversions) {
+            if (mod.name !== from) continue;
+            const mult = poe1PassiveMultiplier(n.id);
+            const value = mult === 1 ? mod.value : scaleModNumericValue(mod.name, mod.type, mod.value, mult);
+            mergeNumericMod(conversions, { ...mod, value: -value, source: src });
+            mergeNumericMod(conversions, { ...mod, name: to, value, source: src });
+          }
         }
       }
+      addedMods.push(...conversions.values());
       details.push({
         nodeId,
         jewelName: jewel.name,
         kind: 'attr-conversion',
         radiusLabel,
         radiusPx,
-        nodesInRadius: nonJewelPassives.length,
+        nodesInRadius: effectivePassives.length,
       });
     }
 
@@ -2765,41 +2799,27 @@ export function evaluateRadiusAndDistanceJewels(
     // (including Tattoo overrides such as `Tattoo of the Ngamahu Firewalker` `+6% to Fire Resistance`!).
     if (resistConversions.length > 0) {
       const src = `Jewel Resist Conversion (${nodeId}): ${jewel.name}`;
-      for (const conv of resistConversions) {
-        let totalConverted = 0;
-        for (const n of nonJewelPassives) {
-          const ovStats = nodeOverrides?.[n.id]?.stats;
-          const stats = ovStats && ovStats.length > 0 ? ovStats : n.stats;
-          const mods = parseModLines(stats, `Tree: ${n.name.en}`);
-          for (const mod of mods) {
-            if (
-              (mod.name === conv.srcResistMod || mod.name === 'ElementalResist') &&
-              mod.type === 'BASE' &&
-              typeof mod.value === 'number' &&
-              mod.value > 0
-            ) {
-              totalConverted += Math.floor(mod.value * conv.factor);
-            }
+      const conversions = new Map<string, NumericMod>();
+      for (const n of effectivePassives) {
+        const mods = parseModLines(passiveStats(n), `Tree: ${n.name.en}`, { game: tree.game });
+        for (const mod of mods) {
+          if (mod.type !== 'BASE' || typeof mod.value !== "number") continue;
+          for (const conv of resistConversions) {
+            if (mod.name !== conv.srcResistMod && mod.name !== 'ElementalResist') continue;
+            const converted = Math.floor(mod.value * conv.factor);
+            const value = scaleModNumericValue(conv.dstName, conv.dstType, converted, passiveMultiplier(n.id));
+            if (value) mergeNumericMod(conversions, { ...mod, name: conv.dstName, type: conv.dstType, value, source: src });
           }
         }
-        if (totalConverted > 0) {
-          addedMods.push({
-            name: conv.dstName,
-            type: conv.dstType,
-            value: totalConverted,
-            flags: 0,
-            keywordFlags: 0,
-            source: src,
-          });
-        }
       }
+      addedMods.push(...conversions.values());
       details.push({
         nodeId,
         jewelName: jewel.name,
         kind: 'resist-conversion',
         radiusLabel,
         radiusPx,
-        nodesInRadius: nonJewelPassives.length,
+        nodesInRadius: effectivePassives.length,
       });
     }
   }
@@ -2955,7 +2975,7 @@ export function evaluateRadiusAndDistanceJewels(
             if (Math.hypot(n.x - socketNode.x, n.y - socketNode.y) > radPx) continue;
             seenSet.add(id);
             const stats = nodeOverrides?.[n.id]?.stats ?? n.stats;
-            const mods = parseModLines(stats, `Tree: ${n.name.en}`);
+            const mods = parseModLines(stats, `Tree: ${n.name.en}`, { game: 'poe1' });
             for (const mod of mods) {
               if (
                 mod.type === 'INC' &&

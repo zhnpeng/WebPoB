@@ -879,7 +879,7 @@ export function evaluateAllocatedClusterJewels(
             });
             continue;
           }
-          jewelMods.push(...parseModLines([jLine], notableSrc));
+          jewelMods.push(...parseModLines([jLine], notableSrc, { game: 'poe1' }));
         }
       } else if (notableName.trim().toLowerCase() === 'rapid infusion') {
         const notableSrc = `Cluster Notable (${nodeId}): Rapid Infusion`;
@@ -892,7 +892,7 @@ export function evaluateAllocatedClusterJewels(
     if (grantedSmallCount > 0 && scaledSmallGrants.length > 0) {
       for (let s = 0; s < grantedSmallCount; s++) {
         jewelMods.push(
-          ...parseModLines(scaledSmallGrants, `Cluster Small (${nodeId}): ${jewel.name}`)
+          ...parseModLines(scaledSmallGrants, `Cluster Small (${nodeId}): ${jewel.name}`, { game: 'poe1' })
             .map(mod => ({ ...mod, sourceNodeId: smallIds[s] ?? nodeId })),
         );
       }

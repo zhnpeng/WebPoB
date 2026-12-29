@@ -63,6 +63,7 @@ import {
   resolveActiveSocketedJewels,
   getJewelRadiusPx,
   resolveJewelRadiusLabel,
+  scaleMergedPoe1JewelMods,
   scaleJewelModLines,
 } from './jewelAndTreeSetup.js';
 import { resolveItemEffectiveStats } from './localItem.js';
@@ -80,6 +81,13 @@ import {
 import { filterActiveHistoricJewels, filterActivePoe2NodeOverrides, parseTimelessJewel } from './timelessTreeRuntime.js';
 import { stripPobTags } from './timelessRuntimeHelpers.js';
 export { filterActiveHistoricJewels };
+
+const POE1_JEWEL_LUCKY_HIT_CONDITIONS = [
+  [/^you(?:'ve| have) blocked (?:an attack|attack damage) recently$/i, 'BlockedAttackRecently'],
+  [/^you(?:'ve| have) suppressed spell damage recently$/i, 'SuppressedRecently'],
+  [/^you(?:'ve| have) blocked (?:a spell|spell damage) recently$/i, 'BlockedSpellRecently'],
+  [/^you(?:'ve| have) blocked recently$/i, 'BlockedRecently'],
+] as const;
 
 export interface SetupTreeCollectionInput {
   build: Build;
@@ -358,18 +366,19 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   // PoE 1 Bandit bonuses
   if (build.game === 'poe1' && build.bandit) {
     if (build.bandit === 'Alira') {
-      db.addMods(parseModLines(['+15% to all Elemental Resistances'], 'Bandit: Alira'));
+      db.addMods(parseModLines(['+15% to all Elemental Resistances'], 'Bandit: Alira', { game: build.game }));
     } else if (build.bandit === 'Oak') {
-      db.addMods(parseModLines(['+40 to maximum Life'], 'Bandit: Oak'));
+      db.addMods(parseModLines(['+40 to maximum Life'], 'Bandit: Oak', { game: build.game }));
     } else if (build.bandit === 'Kraityn') {
-      db.addMods(parseModLines(['8% increased Movement Speed'], 'Bandit: Kraityn'));
+      db.addMods(parseModLines(['8% increased Movement Speed'], 'Bandit: Kraityn', { game: build.game }));
     }
   }
 
   // 2. Passive Skill Tree (Shared + PoE 1 cluster subgraph IDs + PoE 2 active weapon set nodes + Anoints + Jewels + Radius/Tattoos)
   const socketedJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
-  const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes, socketedJewels);
   const activeSocketedJewels = filterActiveHistoricJewels(socketedJewels, build.game);
+  const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes,
+    build.game === 'poe1' ? activeSocketedJewels : socketedJewels);
   const allJewelItems = activeSocketedJewels.map((j) => j.jewel);
   const clusterEval =
     build.game === 'poe1'
@@ -939,7 +948,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       passthroughMasteryLines.push(ml);
     }
     if (passthroughMasteryLines.length > 0) {
-      db.addMods(parseModLines(passthroughMasteryLines, masterySrc).map(mod => ({ ...mod, sourceNodeId })));
+      db.addMods(parseModLines(passthroughMasteryLines, masterySrc, { game: build.game }).map(mod => ({ ...mod, sourceNodeId })));
     }
   }
 
@@ -962,16 +971,17 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       build.game === 'poe2'
         ? lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
         : [...lines];
-    const jewelImpsForParse = normalizeJewelLines(scaled.implicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l)));
-    const jewelExpsForParse = normalizeJewelLines(scaled.explicits.filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l)));
+    const jewelImpsForParse = normalizeJewelLines((scaled.mergeBeforeScaling ? jewel.implicits : scaled.implicits)
+      .filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l)));
+    const jewelExpsForParse = normalizeJewelLines((scaled.mergeBeforeScaling ? jewel.explicits : scaled.explicits)
+      .filter((l) => !isGrandSpectrumLine(l) && !bareKeystone(l)));
     const parsedJewelImps = parseModLines(jewelImpsForParse, `${src} [Implicit]`, { game: build.game });
     const parsedJewelExps = !evaluatedClusterSocketIds.has(nodeId) ? parseModLines(jewelExpsForParse, src, { game: build.game }) : [];
-    db.addMods(parsedJewelImps);
-    if (parsedJewelExps.length > 0) {
-      db.addMods(parsedJewelExps);
-    }
+    const parsedJewelAll = [...parsedJewelImps, ...parsedJewelExps];
+    db.addMods(scaled.mergeBeforeScaling
+      ? scaleMergedPoe1JewelMods(parsedJewelAll, scaled.scale.globalScale)
+      : parsedJewelAll);
     if (build.game === 'poe1' && !evaluatedClusterSocketIds.has(nodeId)) {
-      const parsedJewelAll = [...parsedJewelImps, ...parsedJewelExps];
       for (const rawLine of [...jewel.implicits, ...jewel.explicits]) {
         const cleanLine = rawLine.replace(/\{[^}]*\}/g, '').trim();
         const mLuckyJewel = cleanLine.match(
@@ -979,17 +989,14 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
         );
         if (mLuckyJewel && !parsedJewelAll.some((m) => /LuckyHits/i.test(m.name))) {
           const condText = mLuckyJewel[2]?.trim() ?? '';
-          const condActive =
-            !condText ||
-            /\{mutated\}/i.test(rawLine) ||
-            (/blocked.*recently/i.test(condText) && Boolean(cfg.rawInputs?.conditionBlockedSpellRecently || cfg.rawInputs?.conditionBlockedRecently));
-          if (condActive) {
-            if (mLuckyJewel[1]) {
-              const elCap = mLuckyJewel[1].charAt(0).toUpperCase() + mLuckyJewel[1].slice(1).toLowerCase();
-              db.addMod({ name: `${elCap}LuckyHitsChance`, type: 'BASE', value: 100, flags: 0, keywordFlags: 0, source: src });
-            } else {
-              db.addMod({ name: 'LuckyHits', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: src });
-            }
+          const conditionName = POE1_JEWEL_LUCKY_HIT_CONDITIONS.find(([pattern]) => pattern.test(condText))?.[1];
+          if (condText && !conditionName) continue;
+          const tags = conditionName ? [{ type: 'Condition' as const, var: conditionName }] : undefined;
+          if (mLuckyJewel[1]) {
+            const element = mLuckyJewel[1][0]!.toUpperCase() + mLuckyJewel[1].slice(1).toLowerCase();
+            db.addMod({ name: `${element}LuckyHitsChance`, type: 'BASE', value: 100, flags: 0, keywordFlags: 0, source: src, tags });
+          } else {
+            db.addMod({ name: 'LuckyHits', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: src, tags });
           }
         }
       }
@@ -1001,7 +1008,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     if (timelessEval.suppressedNodeIds.has(id)) continue;
     const override = hydratedNodeOverrides[id]?.stats;
     const lines = override?.length ? override : tree.nodes[id]!.stats;
-    db.addMods(parseModLines(lines, 'Unnatural Instinct').map(mod => ({ ...mod, sourceNodeId: id })));
+    db.addMods(parseModLines(lines, 'Unnatural Instinct', { game: build.game }).map(mod => ({ ...mod, sourceNodeId: id })));
   }
   for (const entry of radiusJewelEval.addedStatLines) {
     if (instinctSources.has(entry.source)) continue;
@@ -1015,7 +1022,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const radiusLines = build.game === 'poe2'
       ? entry.lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
       : entry.lines;
-    db.addMods(parseModLines(radiusLines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined)
+    db.addMods(parseModLines(radiusLines, entry.source, { game: build.game })
       .map(mod => ({ ...mod, sourceNodeId: entry.nodeId })));
   }
   if (radiusJewelEval.addedMods.length > 0) {
@@ -1026,7 +1033,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     const radiusLines = build.game === 'poe2'
       ? entry.lines.flatMap((l) => normalizeStatLineToPoe2En(l, { target: 'import' }).split(/\r?\n/))
       : entry.lines;
-    db.addMods(parseModLines(radiusLines, entry.source, build.game === 'poe2' ? { game: 'poe2' } : undefined));
+    db.addMods(parseModLines(radiusLines, entry.source, { game: build.game }));
   }
   if (timelessEval.addedMods.length > 0) {
     db.addMods(timelessEval.addedMods);
@@ -1038,7 +1045,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     db.setStat('Tribute', Math.floor(db.calcStat('Tribute').total));
   }
   for (const entry of tattooEval.addedStatLines) {
-    db.addMods(parseModLines(entry.lines, entry.source));
+    db.addMods(parseModLines(entry.lines, entry.source, { game: build.game }));
   }
   if (tattooEval.addedMods.length > 0) {
     db.addMods(tattooEval.addedMods);
@@ -1103,14 +1110,17 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
       keywordFlags: 0,
       source: hasDoubledDwSpeed ? 'Dual Wielding (Doubled)' : 'Dual Wielding',
     });
-    db.addMod({
-      name: 'BlockChance',
-      type: 'BASE',
-      value: hasDoubledDwBonuses ? 40 : 20,
-      flags: 0,
-      keywordFlags: 0,
-      source: hasDoubledDwBonuses ? 'Dual Wielding (Doubled)' : 'Dual Wielding',
-    });
+    if (!db.flag('NoInherentBlock')) {
+      const hasDoubledDwBlock = hasDoubledDwBonuses || db.flag('DoubledInherentDualWieldingBlock');
+      db.addMod({
+        name: 'BlockChance',
+        type: 'BASE',
+        value: hasDoubledDwBlock ? 40 : 20,
+        flags: 0,
+        keywordFlags: 0,
+        source: hasDoubledDwBlock ? 'Dual Wielding (Doubled)' : 'Dual Wielding',
+      });
+    }
   }
   return {
     allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, offWeaponSlot, mainWeaponResolved,

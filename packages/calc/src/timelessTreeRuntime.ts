@@ -13,7 +13,7 @@ import {
 } from '@webpob/core';
 import { filterPoe2LimitedJewels, getPoe2TimeLostRadiusScale } from './poe2/jewelAndTreePoe2.js';
 import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
-import { getTimelessJewelData } from '@webpob/data';
+import { getTimelessJewelData, lookupUniqueNameEnFromZh } from '@webpob/data';
 import { matchPoe2TimelessNotable, normalizeStatLineToEn } from '@webpob/i18n';
 import { getJewelRadiusPx, resolveJewelRadiusLabel, scaleStatLineNumeric, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 import { parseModLines } from './modParser.js';
@@ -767,15 +767,7 @@ function evaluateDevotionLine(
     return;
   }
 
-  // Standard parseable lines: "+X% to all Elemental Resistances", "X% increased Area/Elemental/Minion Damage",
-  // "X% reduced Mana Cost of Skills", "X% increased Global Defences", etc.
-  const testParsed = parseModLines([scaledLine], source);
-  if (testParsed.length > 0) {
-    outStatLines.push(scaledLine);
-    return;
-  }
-
-  // Fallback: push scaled line anyway so diagnostics/future parser rules pick it up
+  // Tree collection parses these lines with the build's game rules.
   outStatLines.push(scaledLine);
 }
 
@@ -808,19 +800,60 @@ export function isHistoricTimelessJewel(jewel: Item, game: GameId): boolean {
   );
 }
 
+const POE1_UNIQUE_JEWEL_LIMITS = new Map<string, number>();
+for (const [limit, names] of [
+  [1, [
+    'Ancestral Vision', 'Ancient Waystones', 'Apex Mode', "Assassin's Haste", "Atziri's Reign", 'Bloodnotch',
+    'Bound By Destiny', 'Chill of Corruption', 'Clear Mind', "Conqueror's Efficiency", "Conqueror's Longevity",
+    "Conqueror's Potency", 'Dead Reckoning', 'Dissolution of the Flesh', 'Divine Inferno', "Emperor's Cunning",
+    "Emperor's Mastery", "Emperor's Might", "Emperor's Wit", 'Endless Misery', 'Energy From Within', 'Fevered Mind',
+    'Forbidden Flame', 'Forbidden Flesh', 'Fortified Legion', 'Fortress Covenant', 'Fragile Bloom', 'From Dust',
+    'Growing Agony', 'Hazardous Research', 'Healthy Mind', 'Hidden Potential', 'Hotheaded', 'Hungry Abyss',
+    'Immutable Force', 'Impossible Escape', 'Inevitability', 'Lord of Steel', 'Mantra of Flames', 'Martial Artistry',
+    'Melding of the Flesh', 'Might and Influence', 'Mutated Growth', 'Nadir Mode', 'Overwhelming Odds',
+    "Poacher's Aim", 'Pure Talent', 'Putrid Seed', 'Quickening Covenant', 'Rain of Splinters',
+    "Replica Conqueror's Efficiency", 'Replica Fragile Bloom', 'Replica Hotheaded', 'Replica Pure Talent',
+    'Ring of Blades', 'Rolling Flames', 'Sacrificial Harvest', 'Seething Fury', 'Self-Flagellation', "Soul's Wick",
+    'Spire of Stone', 'Spirit Guards', 'Spirited Response', 'Spreading Rot', 'Sudden Ignition', 'The Adorned',
+    'The Anima Stone', 'The Blue Nightmare', 'The Green Nightmare', 'The Light of Meaning', 'The Perandus Pact',
+    'The Red Nightmare', 'The Vigil', 'Unnatural Instinct', 'Volley Fire', "Warlord's Reach", "Warrior's Tale",
+    "Watcher's Eye", 'Wildfire', "Winter's Bounty",
+  ]],
+  [2, [
+    'Collateral Damage', 'Combat Focus', 'Fight for Survival', 'First Snow', 'Frozen Trail', 'Omen on the Winds',
+    'Rapid Expansion', 'Split Personality', 'The Long Winter', 'Unending Hunger', 'Violent Dead',
+    'Weight of the Empire', 'Winter Burial',
+  ]],
+  [3, ['Grand Spectrum']],
+] as const) {
+  for (const name of names) POE1_UNIQUE_JEWEL_LIMITS.set(name.toLowerCase(), limit);
+}
+
 export function filterActiveHistoricJewels<T extends { nodeId: number; jewel: Item; isVoicesOrVirtual?: boolean }>(
   jewels: ReadonlyArray<T>,
   game: GameId,
 ): T[] {
   let historicActive = false;
-  const ordered = game === 'poe2' ? [...jewels].sort((a, b) => a.nodeId - b.nodeId) : jewels;
+  const countsByLimitGroup = new Map<string, number>();
+  const ordered = [...jewels].sort((a, b) => a.nodeId - b.nodeId);
   return ordered.filter((entry) => {
-    const historic = isHistoricTimelessJewel(entry.jewel, game);
-    if (!historic) return true;
-    // Virtual / non-tree sockets cannot equip Unique/Historic Timeless Jewels and must never steal the 1-Historic slot.
-    if (entry.isVoicesOrVirtual) return false;
-    if (historicActive) return false;
-    historicActive = true;
+    const { jewel } = entry;
+    const historic = isHistoricTimelessJewel(jewel, game);
+    // Virtual sockets cannot consume the one Historic slot.
+    if (historic && (entry.isVoicesOrVirtual || historicActive)) return false;
+    if (game === 'poe1' && !historic) {
+      const explicit = /^\s*Limited to\s*:\s*(\d+)\b([^\r\n]*)/im.exec(jewel.rawText ?? '');
+      const name = jewel.name.trim().replace(/^Foulborn\s+/i, '');
+      const canonicalName = (lookupUniqueNameEnFromZh(name, game, jewel.baseName) ?? name).toLowerCase();
+      const limit = explicit ? Number(explicit[1]) : POE1_UNIQUE_JEWEL_LIMITS.get(canonicalName);
+      if (limit !== undefined) {
+        const group = explicit?.[2]?.trim().toLowerCase() || canonicalName;
+        const count = countsByLimitGroup.get(group) ?? 0;
+        if (count >= limit) return false;
+        countsByLimitGroup.set(group, count + 1);
+      }
+    }
+    if (historic) historicActive = true;
     return true;
   });
 }

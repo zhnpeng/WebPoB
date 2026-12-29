@@ -1,4 +1,5 @@
 import {
+  getCleanItemModLines,
   hasPoe2ExtraRingSlotUnlock,
   isPoe2SquireSlot,
   isProsperoCoinSlot,
@@ -17,7 +18,8 @@ import {
 import { normalizeStatLineToEn } from '@webpob/i18n';
 import { filterPoe2LimitedJewels, getPoe2JewelRadiusBounds, getPoe2JewelRadiusPx } from './poe2/jewelAndTreePoe2.js';
 import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
-import { getJewelRadiusPx, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
+import { getJewelRadiusPx, resolveJewelRadiusLabel, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
+import { filterActiveHistoricJewels } from './timelessTreeRuntime.js';
 
 export const POE2_SPLIT_PERSONALITY_VARIANTS = [
   {
@@ -218,6 +220,29 @@ const linesFor = (item: Item, game?: GameId) => {
 
 const ENTWINED_RADIUS = /Non-Keystone Passive Skills in (Small|Medium|Large|Very Large|Massive) Radius of allocated Keystone Passive Skills can be Allocated/i;
 const ENTWINED_LABELS: readonly JewelRadiusLabel[] = ['Small', 'Medium', 'Large', 'Very Large', 'Massive'];
+
+const THREAD_OF_HOPE_RING = /^(?:Only )?affects Passives in (Small|Medium|Large|Very Large|Massive) Ring$/i;
+// PoB 1 Data.lua defines separate annuli for trees before and after 3.16.
+const THREAD_OF_HOPE_RINGS = [[960, 1320], [1320, 1680], [1680, 2040], [2040, 2400], [2400, 2880]] as const;
+const LEGACY_THREAD_OF_HOPE_RINGS = [[850, 1100], [1150, 1400], [1450, 1700], [1750, 2000], [1750, 2000]] as const;
+
+function getPoe1JumpRadiusBounds(item: Item, lines: readonly string[], treeVersion: string) {
+  const rawText = item.rawText ?? '';
+  const selectedVariant = item.variant ?? item.selectedVariant ?? Number(/^Selected Variant:\s*(\d+)$/im.exec(rawText)?.[1]);
+  const rawRingLines = rawText.split(/\r?\n/).filter(line => {
+    const variants = /\{variant:([\d,\s]+)\}/i.exec(line);
+    return !variants || variants[1]!.split(',').some(variant => Number(variant) === selectedVariant);
+  }).map(line => normalizeStatLineToEn(line.replace(/\{[^}]+\}/g, '').trim(), 'poe1'));
+  const ring = [...lines, ...rawRingLines].map(line => THREAD_OF_HOPE_RING.exec(line)?.[1]).find(Boolean);
+  if (ring) {
+    const [major = 3, minor = 16] = treeVersion.split(/[_.]/).map(Number);
+    const rings = major < 3 || (major === 3 && minor <= 15) ? LEGACY_THREAD_OF_HOPE_RINGS : THREAD_OF_HOPE_RINGS;
+    const index = ENTWINED_LABELS.findIndex(label => label.toLowerCase() === ring.toLowerCase());
+    const [inner, outer] = rings[index]!;
+    return { inner, outer };
+  }
+  return { inner: 0, outer: getJewelRadiusPx(resolveJewelRadiusLabel(item, 'poe1'), 'poe1', treeVersion) };
+}
 
 function isActiveEquippedSlotForTreeGrants(
   build: Build,
@@ -447,7 +472,7 @@ export function resolveActiveTreeReachability(
     .map(entry => ({ nodeId: entry.socketNodeId, jewel: build.items[entry.itemId]! }));
   const limitAllowed = new Set((build.game === 'poe2'
     ? filterPoe2LimitedJewels(allocatedSocketItems)
-    : allocatedSocketItems).map(entry => entry.nodeId));
+    : filterActiveHistoricJewels(allocatedSocketItems, 'poe1')).map(entry => entry.nodeId));
 
   const isAllocatableByName = (id: number, targetNameLower: string): boolean => {
     const baseNode = tree.nodes[id];
@@ -514,7 +539,7 @@ export function resolveActiveTreeReachability(
       return true;
     };
 
-    const radius = (centerId: number, inner: number, outer: number, allowKeystones: boolean) => {
+    const radius = (centerId: number, inner: number, outer: number, allowKeystones: boolean, keystonesOnly = false) => {
       const center = tree.nodes[centerId];
       if (!center) return;
       for (const id of traversable) {
@@ -530,7 +555,7 @@ export function resolveActiveTreeReachability(
         ) {
           continue;
         }
-        if (!allowKeystones && node.kind === 'keystone') continue;
+        if (node.kind === 'keystone' ? !allowKeystones : keystonesOnly) continue;
         const distance = Math.hypot(node.x - center.x, node.y - center.y);
         if (distance >= inner && distance <= outer) add(id);
       }
@@ -578,33 +603,30 @@ export function resolveActiveTreeReachability(
         if (!item) continue;
         const split = isPoe2SplitPersonalityJewel(item, build.game);
         if (split) continue;
-        const lines = linesFor(item);
+        const lines = build.game === 'poe1' && (item.implicits.length || item.explicits.length)
+          ? getCleanItemModLines(item).map(line => normalizeStatLineToEn(line, 'poe1'))
+          : linesFor(item);
         const bounds =
           build.game === 'poe2'
             ? getPoe2JewelRadiusBounds(item, tree.version)
-            : {
-                inner: 0,
-                outer: getJewelRadiusPx(
-                  (/Radius:\s*(Very Large|Massive|Small|Medium|Large)/i.exec(
-                    [...lines, item.rawText ?? ''].join('\n'),
-                  )?.[1] ?? 'Small') as JewelRadiusLabel,
-                  'poe1',
-                  tree.version,
-                ),
-              };
+            : getPoe1JumpRadiusBounds(item, lines, tree.version);
+        const keystonesOnly = build.game === 'poe1' && lines.some(line =>
+          /^Keystone Passive Skills in Radius can be Allocated without/i.test(line));
         for (const line of lines) {
           const remote = /^(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i.exec(line);
           if (remote) {
             const center = Object.values(tree.nodes).find(
               (node) => node.kind === 'keystone' && [node.name.en, node.name.zh, node.name.zhTw].some(name => name?.toLowerCase() === remote[1]!.toLowerCase()),
             );
-            if (center) radius(center.id, bounds.inner, bounds.outer, build.game === 'poe2');
-          } else if (/^(?:Non-Keystone )?(?:Passive Skills|Passives) in Radius can be Allocated without/i.test(line)) {
+            if (center) radius(center.id, bounds.inner, bounds.outer, true);
+          } else if (/^(?:Non-Keystone )?(?:Passive Skills|Passives) in Radius can be Allocated without/i.test(line) ||
+            (keystonesOnly && /^Keystone Passive Skills in Radius can be Allocated without/i.test(line))) {
             radius(
               socketNodeId,
               bounds.inner,
               bounds.outer,
-              /^(?:Thread of Hope|Controlled Metamorphosis|可控变形|可控變形)$/i.test(item.name) && !/Non-Keystone/i.test(line),
+              !/^Non-Keystone /i.test(line) && (build.game === 'poe1' || /^(?:Thread of Hope|Controlled Metamorphosis|可控变形|可控變形)$/i.test(item.name)),
+              keystonesOnly,
             );
           }
           const allocates = /^Allocates (.+)$/i.exec(line);
