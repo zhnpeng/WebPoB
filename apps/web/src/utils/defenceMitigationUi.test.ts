@@ -286,7 +286,8 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
   it.each(locales)('prioritizes calculated penetration provenance and resolves legacy sources in %s', locale => {
     const summary = simulation();
     const fire = summary.byType[1]!;
-    const preset = findBossSkillPreset(game, game === 'poe1' ? 'exarch_incineration' : 'poe2_arbiter_flame_corridor')!;
+    const preset = findBossSkillPreset(game, game === 'poe1' ? 'atziri_flameblast' : 'poe2_arbiter_flame_corridor')!;
+    const presetPen = preset.penetration?.Fire ?? 15;
     const name = localizeText(preset.name, locale);
     const labels = {
       en: [
@@ -310,20 +311,20 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     }
     summary.isCustomHit = false;
     fire.afterShift = 6000;
-    fire.enemyPenPct = 15;
-    fire.effectiveResistPct = 75;
+    fire.enemyPenPct = presetPen;
+    fire.effectiveResistPct = 90 - presetPen;
     fire.enemyPenPresetId = preset.id;
     fire.enemyPenSource = 'preset';
     expect(source()).toBe(labels[0]);
     fire.enemyPenSource = 'custom';
     expect(source()).toBe(labels[1]);
     fire.enemyPenSource = 'boss_tier';
-    expect(source({ enemyFirePen: 15 })).toBe(labels[2]);
+    expect(source({ enemyFirePen: presetPen })).toBe(labels[2]);
 
     delete fire.enemyPenSource;
     delete fire.enemyPenPresetId;
     summary.presetId = preset.id;
-    expect(source({ enemyFirePen: 15 })).toBe(labels[0]);
+    expect(source({ enemyFirePen: presetPen })).toBe(game === 'poe1' ? labels[0] : labels[1]);
     fire.enemyPenPct = 10;
     fire.effectiveResistPct = 80;
     expect(source({ enemyFirePen: 10 })).toBe(labels[1]);
@@ -331,6 +332,21 @@ describe.each(['poe1', 'poe2'] as const)('Calcs hit simulator · %s', game => {
     expect(source()).toBe(labels[2]);
     summary.isCustomHit = true;
     expect(source()).toBe(labels[1]);
+  });
+
+  it.each(locales)('shows localized provenance badges on boss cards and reference-profile notice only for reference presets in %s', locale => {
+    const refId = game === 'poe1' ? 'exarch_incineration' : 'poe2_arbiter_flame_corridor';
+    const refHtml = render(locale, simulation(), { bossSkillPreset: refId });
+    expect(refHtml).toContain(`data-testid="calcs-boss-card-source-${refId}"`);
+    expect(refHtml).toContain('data-testid="calcs-reference-preset-notice"');
+    expect(refHtml).toContain({ en: 'Reference', 'zh-CN': '参考压测', 'zh-TW': '參考壓測' }[locale]);
+
+    if (game === 'poe1') {
+      const upstreamHtml = render(locale, simulation(), { bossSkillPreset: 'shaper_ball' });
+      expect(upstreamHtml).toContain('data-testid="calcs-boss-card-source-shaper_ball"');
+      expect(upstreamHtml).toContain({ en: 'Verified', 'zh-CN': '上游校准', 'zh-TW': '上游校準' }[locale]);
+      expect(upstreamHtml).not.toContain('data-testid="calcs-reference-preset-notice"');
+    }
   });
 
   it.each(locales)('localizes Eternal Damnation and shows the 90% cap without an uncapped subtotal in %s', locale => {

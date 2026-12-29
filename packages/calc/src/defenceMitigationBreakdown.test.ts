@@ -405,6 +405,45 @@ describe('Incoming hit and per-type mitigation', () => {
     expect(rawInputs.enemyFirePen).toBe(15);
   });
 
+  it('evaluates all 13 cleaned PoE 1 & PoE 2 reference presets with 0% penetration/overwhelm (even from legacy drafts) and applies Exarch Incineration flags', () => {
+    const cleanedCases = [
+      ['poe1', 'uber_atziri_storm_call', { enemyLightningPen: 10 }],
+      ['poe1', 'uber_sirus_die_beam', { enemyFirePen: 10, enemyColdPen: 10, enemyLightningPen: 10 }],
+      ['poe1', 'exarch_incineration', { enemyFirePen: 15 }],
+      ['poe1', 'uber_exarch_incineration', { enemyFirePen: 25 }],
+      ['poe1', 'uber_eater_hunger_slam', { enemyPhysicalOverwhelm: 15 }],
+      ['poe1', 'elder_ice_spear', { enemyColdPen: 15 }],
+      ['poe1', 'uber_elder_slam', { enemyPhysicalOverwhelm: 15 }],
+      ['poe2', 'poe2_arbiter_flame_corridor', { enemyFirePen: 15 }],
+      ['poe2', 'poe2_uber_arbiter_flame_corridor', { enemyFirePen: 25 }],
+      ['poe2', 'poe2_arbiter_orb_barrage', { enemyFirePen: 10 }],
+      ['poe2', 'poe2_uber_xesht_hand_slam', { enemyPhysicalOverwhelm: 15 }],
+      ['poe2', 'poe2_zarokh_temporal_burst', { enemyLightningPen: 15 }],
+      ['poe2', 'poe2_olroth_runic_cleave', { enemyColdPen: 15 }],
+    ] as const;
+
+    for (const [game, id, stalePen] of cleanedCases) {
+      const patch = buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset(game, id)!);
+      const { summary } = simulate(game, { ...patch, rawInputs: { ...patch.rawInputs, ...stalePen } });
+      expect(summary.byType.every((row) => row.enemyPenPct === 0 && row.enemyOverwhelmPct === 0), id).toBe(true);
+      expect(summary.byType.every((row) => row.enemyPenSource === undefined), id).toBe(true);
+    }
+
+    for (const id of ['exarch_incineration', 'uber_exarch_incineration'] as const) {
+      const patch = preset(id);
+      const { summary } = simulate('poe1', patch, [
+        mod('SpellSuppressionChance', 100),
+        mod('SpellBlockChance', 75),
+        mod('SpellDodgeChance', 75),
+      ]);
+      expect(summary.avoidanceSummary, id).toMatchObject({
+        cannotBeBlocked: true,
+        cannotBeDodged: true,
+        cannotBeSuppressed: true,
+      });
+    }
+  });
+
   it.each([undefined, 'custom'])('distinguishes custom penetration from tier defaults with preset %s', presetId => {
     const { summary } = simulate('poe1', {
       enemyIsBoss: 'Pinnacle',

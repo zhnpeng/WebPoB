@@ -14,7 +14,9 @@ import {
   resolveDesktopBossSkillDisplayDamage,
   resolveEffectivePoe1DesktopEnemyLevel,
   resolvePresetDamageForRollMode,
+  resolveUpstreamPoe1SkillForPresetId,
   SURVIVE_LAB_RAW_INPUT_KEYS,
+  UPSTREAM_POB1_BOSS_SKILLS,
 } from './bossSkillPresets.js';
 
 describe('bossSkillPresets & Survive Lab contract', () => {
@@ -312,5 +314,93 @@ describe('bossSkillPresets & Survive Lab contract', () => {
       enemyFireDamage: 24430,
       enemyFirePen: 10,
     });
+  });
+
+  it('enforces zero unverified penetration/overwhelm on all reference-profile presets and exact upstream parity on pob-upstream presets', () => {
+    const upstreamPresets = BOSS_SKILL_PRESETS.filter((preset) => preset.dataSource === 'pob-upstream');
+    const referencePresets = BOSS_SKILL_PRESETS.filter((preset) => preset.dataSource === 'reference-profile');
+    expect(upstreamPresets.length).toBe(16);
+    expect(referencePresets.length).toBe(26);
+    expect(upstreamPresets.length + referencePresets.length).toBe(BOSS_SKILL_PRESETS.length);
+
+    const penetratingIds: string[] = [];
+    for (const preset of upstreamPresets) {
+      expect(preset.game, preset.id).toBe('poe1');
+      const mapped = resolveUpstreamPoe1SkillForPresetId(preset.id);
+      expect(mapped, `${preset.id} must map to UPSTREAM_POB1_BOSS_SKILL_PRESET_MAP`).toBeDefined();
+      const def = UPSTREAM_POB1_BOSS_SKILLS[mapped!.upstreamName];
+      expect(def, `${preset.id} upstream def`).toBeDefined();
+      const expectedPen: Record<string, number> = {};
+      for (const dt of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
+        const val =
+          mapped!.isUber && def!.uberDamagePenetrations?.[dt] !== undefined
+            ? def!.uberDamagePenetrations[dt]!
+            : (def!.damagePenetrations?.[dt] ?? 0);
+        if (val > 0) expectedPen[dt] = val;
+      }
+      if (Object.keys(expectedPen).length > 0) {
+        expect(preset.penetration, `${preset.id} upstream penetration`).toEqual(expectedPen);
+        penetratingIds.push(preset.id);
+      } else {
+        expect(preset.penetration, `${preset.id} must not add non-upstream penetration`).toBeUndefined();
+      }
+    }
+    expect(penetratingIds.sort()).toEqual([
+      'atziri_flameblast',
+      'shaper_ball',
+      'uber_atziri_flameblast',
+      'uber_maven_fireball',
+      'uber_shaper_ball',
+    ]);
+
+    for (const preset of referencePresets) {
+      expect(resolveUpstreamPoe1SkillForPresetId(preset.id), `${preset.id} is not upstream`).toBeUndefined();
+      expect(preset.penetration, `${preset.id} must not fabricate penetration or overwhelm`).toBeUndefined();
+      for (const text of [preset.summary?.en, preset.summary?.zh, preset.summary?.zhTw]) {
+        if (!text) continue;
+        expect(text, `${preset.id} summary must not advertise penetration/overwhelm`).not.toMatch(
+          /\bpen\b|penetration|overwhelm|穿透|碾压|碾壓|物理压制|物理壓制/i,
+        );
+      }
+    }
+
+    // PoEDB GSCleansingBossLanternExplosion / Uber cannot be blocked, dodged, or suppressed
+    for (const id of ['exarch_incineration', 'uber_exarch_incineration'] as const) {
+      expect(findBossSkillPreset('poe1', id)).toMatchObject({
+        dataSource: 'reference-profile',
+        cannotBeBlocked: true,
+        cannotBeDodged: true,
+        cannotBeSuppressed: true,
+      });
+    }
+
+    // Legacy reconciliation strips formerly fabricated penetration/overwhelm across all 13 cleaned presets
+    const legacyFabricatedCases = [
+      ['poe1', 'uber_atziri_storm_call', { enemyLightningPen: 10 }],
+      ['poe1', 'uber_sirus_die_beam', { enemyFirePen: 10, enemyColdPen: 10, enemyLightningPen: 10 }],
+      ['poe1', 'exarch_incineration', { enemyFirePen: 15 }],
+      ['poe1', 'uber_exarch_incineration', { enemyFirePen: 25 }],
+      ['poe1', 'uber_eater_hunger_slam', { enemyPhysicalOverwhelm: 15 }],
+      ['poe1', 'elder_ice_spear', { enemyColdPen: 15 }],
+      ['poe1', 'uber_elder_slam', { enemyPhysicalOverwhelm: 15 }],
+      ['poe2', 'poe2_arbiter_flame_corridor', { enemyFirePen: 15 }],
+      ['poe2', 'poe2_uber_arbiter_flame_corridor', { enemyFirePen: 25 }],
+      ['poe2', 'poe2_arbiter_orb_barrage', { enemyFirePen: 10 }],
+      ['poe2', 'poe2_uber_xesht_hand_slam', { enemyPhysicalOverwhelm: 15 }],
+      ['poe2', 'poe2_zarokh_temporal_burst', { enemyLightningPen: 15 }],
+      ['poe2', 'poe2_olroth_runic_cleave', { enemyColdPen: 15 }],
+    ] as const;
+    for (const [game, id, stalePen] of legacyFabricatedCases) {
+      const preset = findBossSkillPreset(game, id)!;
+      const basePatch = buildEnemyHitConfigPatchFromPreset({}, preset);
+      const legacyRaw = { ...basePatch.rawInputs, ...stalePen };
+      const reconciled = reconcileBossPresetRawInputs(game, legacyRaw)!;
+      expect(reconciled.bossSkillPreset, id).toBe(id);
+      for (const key of ['enemyPhysicalOverwhelm', 'enemyFirePen', 'enemyColdPen', 'enemyLightningPen', 'enemyChaosPen'] as const) {
+        expect(reconciled, `${id} strips ${key}`).not.toHaveProperty(key);
+      }
+    }
+    const customPoe2 = { bossSkillPreset: 'custom', enemyFireDamage: 8200, enemyFirePen: 15 };
+    expect(reconcileBossPresetRawInputs('poe2', customPoe2)).toEqual(customPoe2);
   });
 });

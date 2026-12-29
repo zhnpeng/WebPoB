@@ -12,6 +12,7 @@ import {
   resolveDesktopBossSkillDisplayDamage,
   resolveEffectivePoe1DesktopEnemyLevel,
   resolveNativeBossPresetDisplayDamage,
+  type BossSkillPresetDataSource,
   type Build,
   type BuildConfig,
   type Locale,
@@ -102,6 +103,7 @@ function EnemyHitSection({ build, locale, updateConfig }: {
     ? raw.presetBossSkills : undefined;
   const nativePreset = findBossSkillPreset(build.game, String(raw.bossSkillPreset ?? ''));
   const desktopSkill = resolveActiveDesktopPoe1BossSkill(build.game, build.config, build.level);
+  const activeSource: BossSkillPresetDataSource | undefined = nativePreset?.dataSource ?? (desktopSkill ? 'pob-upstream' : undefined);
   const mode = raw.enemyHitRollMode === 'Min' || raw.enemyHitRollMode === 'Max' ? raw.enemyHitRollMode : 'Average';
   const effectiveEnemyLevel = build.game === 'poe1'
     ? resolveEffectivePoe1DesktopEnemyLevel(
@@ -155,7 +157,23 @@ function EnemyHitSection({ build, locale, updateConfig }: {
       </summary>
       <div className="mt-2 space-y-2 text-zinc-300">
         <label className="block">
-          {uiText(locale, '首领技能预设', 'Boss Skill Preset', '首領技能預設')}
+          <span className="flex flex-wrap items-center justify-between gap-1">
+            <span>{uiText(locale, '首领技能预设', 'Boss Skill Preset', '首領技能預設')}</span>
+            {activeSource && (
+              <span
+                data-testid="config-boss-preset-source"
+                className={`inline-block rounded border px-1 py-0.5 text-[10px] leading-none ${
+                  activeSource === 'pob-upstream'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-zinc-600/80 bg-zinc-800/80 text-zinc-300'
+                }`}
+              >
+                {activeSource === 'pob-upstream'
+                  ? uiText(locale, '上游校准', 'Verified', '上游校準')
+                  : uiText(locale, '参考压测', 'Reference', '參考壓測')}
+              </span>
+            )}
+          </span>
           <select
             data-testid="config-boss-skill-preset"
             className="pob-input mt-1 block w-full min-w-0 rounded px-1 py-1"
@@ -216,6 +234,19 @@ function EnemyHitSection({ build, locale, updateConfig }: {
             )}
           </select>
         </label>
+        {nativePreset?.dataSource === 'reference-profile' && (
+          <p
+            data-testid="config-reference-preset-notice"
+            className="rounded border border-[#303852] bg-[#161c2c] px-2 py-1 text-[11px] leading-relaxed text-zinc-300"
+          >
+            {uiText(
+              locale,
+              '参考压测模板（非上游数据表内置技能），默认不附加抗性穿透或物理碾压；可在下方手动输入自定义穿透。',
+              'Reference stress-test profile (outside the upstream boss skill table). Default penetration and overwhelm are 0%; enter custom values below if needed.',
+              '參考壓測範本（非上游資料表內建技能），預設不附加抗性穿透或物理壓制；可在下方手動輸入自訂穿透。',
+            )}
+          </p>
+        )}
         <label className="flex min-w-0 flex-wrap items-center justify-between gap-1">
           {uiText(locale, '受击类型', 'Hit Category', '受擊類型')}
           <select

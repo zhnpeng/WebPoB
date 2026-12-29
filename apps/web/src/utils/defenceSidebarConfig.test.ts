@@ -195,9 +195,11 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
 
   it.each([true, false])('switches Hit Category with preset penetration present = %s', hasPen => {
     const id = hasPen
-      ? game === 'poe1' ? 'exarch_incineration' : 'poe2_arbiter_flame_corridor'
-      : game === 'poe1' ? 'shaper_slam' : 'poe2_pinnacle_slam';
-    const patch = buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset(game, id)!);
+      ? game === 'poe1' ? 'atziri_flameblast' : 'poe2_arbiter_flame_corridor'
+      : game === 'poe1' ? 'exarch_incineration' : 'poe2_pinnacle_slam';
+    const preset = findBossSkillPreset(game, id)!;
+    const expectsPen = Boolean(preset.penetration?.Fire);
+    const patch = buildEnemyHitConfigPatchFromPreset({}, preset);
     state.build.config = { ...state.build.config, ...patch };
     const props = { ...state, defence: state.calc.defence };
     expect(renderToStaticMarkup(createElement(HitSimulator, props))).toContain('calcs-custom-hit-toggle" aria-expanded="false"');
@@ -213,9 +215,34 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
     const html = renderToStaticMarkup(createElement(Probe));
     expect(state.build.config.rawInputs).not.toHaveProperty('bossSkillPreset');
     expect(state.build.config.rawInputs?.enemyDamageType).toBe('Projectile');
-    expect(html).toContain(`calcs-custom-hit-toggle" aria-expanded="${hasPen}"`);
-    if (hasPen) expect(html).toMatch(/calcs-custom-pen-fire"[^>]*value="15"/);
+    expect(html).toContain(`calcs-custom-hit-toggle" aria-expanded="${expectsPen}"`);
+    if (expectsPen) expect(html).toMatch(/calcs-custom-pen-fire"[^>]*value="8"/);
     else expect(html).not.toContain('calcs-custom-pen-fire');
+  });
+
+  it.each(['zh-CN', 'zh-TW', 'en'] as const)('renders localized preset source badge and reference notice cleanly in Configuration (%s)', locale => {
+    state.locale = locale;
+    const refId = game === 'poe1' ? 'exarch_incineration' : 'poe2_arbiter_flame_corridor';
+    const refPatch = buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset(game, refId)!);
+    state.build.config = { ...state.build.config, ...refPatch, rawInputs: { ...refPatch.rawInputs, enemyFirePen: 15 } };
+    const refSection = hitSection();
+    expect(refSection).toContain('data-testid="config-boss-preset-source"');
+    expect(refSection).toContain('data-testid="config-reference-preset-notice"');
+    expect(refSection).toContain({ en: 'Reference', 'zh-CN': '参考压测', 'zh-TW': '參考壓測' }[locale]);
+    // Legacy fabricated 15% Fire Pen is stripped in Configuration input value
+    expect(refSection).toMatch(/config-enemy-pen-fire"[^>]*value=""/);
+    const visible = refSection.replace(/<[^>]*>|&(?:#\d+|\w+);/g, ' ');
+    if (locale === 'en') expect(visible).not.toMatch(/[\u4e00-\u9fff]/);
+    else expect(visible).not.toMatch(/[a-z]{2,}/i);
+
+    if (game === 'poe1') {
+      const upPatch = buildEnemyHitConfigPatchFromPreset({}, findBossSkillPreset('poe1', 'shaper_ball')!);
+      state.build.config = { ...state.build.config, ...upPatch };
+      const upSection = hitSection();
+      expect(upSection).toContain('data-testid="config-boss-preset-source"');
+      expect(upSection).toContain({ en: 'Verified', 'zh-CN': '上游校准', 'zh-TW': '上游校準' }[locale]);
+      expect(upSection).not.toContain('data-testid="config-reference-preset-notice"');
+    }
   });
 
   if (game === 'poe1') {
@@ -374,7 +401,7 @@ describe.each(['poe1', 'poe2'] as const)('%s defence controls', game => {
           value: '40000',
           clearedPenKey: undefined,
           expectedIncoming: [0, 0, 40000, 11800, 0],
-          expectedEffectivePen: [0, 0, 0, 10, 0],
+          expectedEffectivePen: [0, 0, 0, 0, 0],
         },
         {
           label: 'Double Flameblast Fire Pen 15 keeps Cold/Lightning max hits unpenalized',

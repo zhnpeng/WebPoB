@@ -15,6 +15,7 @@ import {
   getBossPresetGroupsForGame,
   stripPoe2ClientKeyMarkup,
   type BossSkillPreset,
+  type BossSkillPresetDataSource,
   type EnemyCritMode,
   type EnemyDamageRollMode,
   type PlayerSelfCurseId,
@@ -260,6 +261,12 @@ function presetLabel(name: BossSkillPreset['name'], locale: Locale) {
   return locale === 'en' ? label : label.replace(/^T(\d+) /, locale === 'zh-CN' ? '$1 阶' : '$1 階');
 }
 
+function presetSourceLabel(dataSource: BossSkillPresetDataSource, locale: Locale) {
+  return dataSource === 'pob-upstream'
+    ? uiText(locale, '上游校准', 'Verified', '上游校準')
+    : uiText(locale, '参考压测', 'Reference', '參考壓測');
+}
+
 function SkillEmblem({ id, type }: { id: string; type: DefenceDamageType }) {
   return (
     <span className={`grid size-9 shrink-0 place-items-center rounded-md border border-zinc-700/80 bg-[#0c0c0f] ${tones[type]}`}>
@@ -327,8 +334,20 @@ function BossCards({ locale, game, preset, choose }: {
                 data-testid={`calcs-boss-card-${skill.id}`} aria-pressed={preset?.id === skill.id}
                 onClick={() => choose(skill.id, 1)}>
                 <SkillEmblem id={skill.id} type={dominant} />
-                <span className="min-w-0 space-y-1.5 [overflow-wrap:anywhere]">
-                  <strong className="block text-xs text-white">{presetLabel(skill.name, locale)}</strong>
+                <span className="min-w-0 flex-1 space-y-1.5 [overflow-wrap:anywhere]">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <strong className="text-xs text-white">{presetLabel(skill.name, locale)}</strong>
+                    <span
+                      data-testid={`calcs-boss-card-source-${skill.id}`}
+                      className={`${chip} ${
+                        skill.dataSource === 'pob-upstream'
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                          : 'border-zinc-700/80 bg-zinc-800/70 text-zinc-400'
+                      }`}
+                    >
+                      {presetSourceLabel(skill.dataSource, locale)}
+                    </span>
+                  </span>
                   <span className="flex flex-wrap gap-1">
                     {types.map(type => max[type] > 0 && (
                       <span className={`${chip} ${tones[type]}`} key={type}>
@@ -616,6 +635,16 @@ export function HitSimulator({ locale, build, updateConfig, defence, pending }: 
             '当前为持续伤害首领预设，单次击中来伤与击中有效生命池均按 0 计算；请在下方各伤害类型的「持续伤害有效生命池」查看抗性与额外减伤效果。',
             'Active Boss preset deals Damage Over Time: incoming hit damage and hit Effective Hit Pool are 0. Inspect Effective DoT Pool per damage type below.',
             '目前為持續傷害頭目預設，單次擊中來傷與擊中有效生命池均按 0 計算；請於下方各傷害類型的「持續傷害有效生命池」查看抗性與額外減傷效果。',
+          )}
+        </p>
+      )}
+      {nativePreset?.dataSource === 'reference-profile' && (
+        <p data-testid="calcs-reference-preset-notice" className="rounded border border-zinc-700/70 bg-zinc-900/70 px-2.5 py-1.5 text-zinc-300">
+          {uiText(
+            locale,
+            '当前为参考压测模板（非上游数据表内置技能），默认不附加未证实的抗性穿透或物理碾压；如需模拟地图词缀穿透，可展开下方自定义来伤手动填入。',
+            'Reference stress-test profile (outside the upstream boss skill table). Default penetration and physical overwhelm are 0%; expand Custom Hit Values to test custom or map penetration.',
+            '目前為參考壓測範本（非上游資料表內建技能），預設不附加未證實的抗性穿透或物理壓制；如需模擬地圖詞綴穿透，可展開下方自訂來傷手動填入。',
           )}
         </p>
       )}

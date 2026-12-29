@@ -376,7 +376,7 @@ describe('Incoming hit simulation config', () => {
     expect(stormCallXml).toContain('<Input name="enemyIsBoss" string="Uber" />');
     expect(stormCallXml).toContain('<Input name="enemyFirePen" number="0" />');
     expect(stormCallXml).toContain('<Input name="enemyColdPen" number="0" />');
-    expect(stormCallXml).toContain('<Input name="enemyLightningPen" number="10" />');
+    expect(stormCallXml).toContain('<Input name="enemyLightningPen" number="0" />');
     const restoredStormCall = xmlToBuild(stormCallXml);
     expect(restoredStormCall.config.enemyIsBoss).toBe('Guardian');
     expect(restoredStormCall.config.rawInputs).toMatchObject({
@@ -384,8 +384,8 @@ describe('Incoming hit simulation config', () => {
       enemyIsBoss: 'Uber',
       __enemyIsUber: true,
       enemyLightningDamage: 11800,
-      enemyLightningPen: 10,
     });
+    expect(restoredStormCall.config.rawInputs).not.toHaveProperty('enemyLightningPen');
 
     // R7-P2-1: Editing any hit/penetration field on either Guardian-tier Uber Atziri preset exports Desktop "Boss"
     // (never "Uber"), keeping 0% unset penetration while preserving _prePreset* state for Reset.
@@ -531,6 +531,49 @@ describe('Incoming hit simulation config', () => {
       const xmlImportControl = xmlToBuild(firstExportXml);
       const secondExportXml = buildToPobXml(xmlImportControl);
       expect(firstExportXml, saved.id).toBe(secondExportXml);
+    }
+
+    // Legacy v0.9.90 reference-profile presets with formerly fabricated penetration/overwhelm reconcile cleanly on export & reimport
+    for (const [presetId, stalePen] of [
+      ['exarch_incineration', { enemyFirePen: 15 }],
+      ['uber_sirus_die_beam', { enemyFirePen: 10, enemyColdPen: 10, enemyLightningPen: 10 }],
+      ['uber_eater_hunger_slam', { enemyPhysicalOverwhelm: 15 }],
+      ['uber_elder_slam', { enemyPhysicalOverwhelm: 15 }],
+    ] as const) {
+      const legacyRef = createSamplePoe1Build();
+      const preset = findBossSkillPreset('poe1', presetId)!;
+      Object.assign(legacyRef.config, buildEnemyHitConfigPatchFromPreset(undefined, preset, legacyRef.config));
+      legacyRef.config.rawInputs = { ...legacyRef.config.rawInputs, ...stalePen };
+      const exportedXml = buildToPobXml(legacyRef);
+      expect(exportedXml, presetId).not.toContain('enemyPhysicalOverwhelm');
+      expect(exportedXml, presetId).toContain('<Input name="enemyFirePen" number="0" />');
+      expect(exportedXml, presetId).toContain('<Input name="enemyColdPen" number="0" />');
+      expect(exportedXml, presetId).toContain('<Input name="enemyLightningPen" number="0" />');
+      const reimported = xmlToBuild(exportedXml);
+      expect(reimported.config.rawInputs?.bossSkillPreset, presetId).toBe(presetId);
+      for (const key of ['enemyPhysicalOverwhelm', 'enemyFirePen', 'enemyColdPen', 'enemyLightningPen', 'enemyChaosPen'] as const) {
+        expect(reimported.config.rawInputs, `${presetId} ${key}`).not.toHaveProperty(key);
+      }
+    }
+
+    for (const [presetId, stalePen] of [
+      ['poe2_arbiter_flame_corridor', { enemyFirePen: 15 }],
+      ['poe2_uber_xesht_hand_slam', { enemyPhysicalOverwhelm: 15 }],
+      ['poe2_zarokh_temporal_burst', { enemyLightningPen: 15 }],
+      ['poe2_olroth_runic_cleave', { enemyColdPen: 15 }],
+    ] as const) {
+      const legacyPoe2 = createSamplePoe1Build();
+      legacyPoe2.game = 'poe2';
+      legacyPoe2.tree.treeVersion = '1_0';
+      const preset = findBossSkillPreset('poe2', presetId)!;
+      Object.assign(legacyPoe2.config, buildEnemyHitConfigPatchFromPreset(undefined, preset, legacyPoe2.config));
+      legacyPoe2.config.rawInputs = { ...legacyPoe2.config.rawInputs, ...stalePen };
+      const exportedXml = buildToPobXml(legacyPoe2);
+      const reimported = xmlToBuild(exportedXml);
+      expect(reimported.config.rawInputs?.bossSkillPreset, presetId).toBe(presetId);
+      for (const key of ['enemyPhysicalOverwhelm', 'enemyFirePen', 'enemyColdPen', 'enemyLightningPen', 'enemyChaosPen'] as const) {
+        expect(reimported.config.rawInputs, `${presetId} ${key}`).not.toHaveProperty(key);
+      }
     }
 
     // Positive controls: genuine custom hits and Desktop skill overrides retain their explicit penetration
