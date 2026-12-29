@@ -1667,7 +1667,8 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   }
 
   // Skills & Support Gems
-  const grantsByGemId = new Map<string, Array<{ slot: EquipmentSlotId; item: Item; weaponSet: WeaponSetId | null; level: number }>>();
+  type ItemGrantMatch = { slot: EquipmentSlotId; item: Item; weaponSet: WeaponSetId | null; level: number };
+  const grantsByGemId = new Map<string, ItemGrantMatch[]>();
   for (const slot of Object.keys(equipped) as EquipmentSlotId[]) {
     const item = items[equipped[slot]!];
     if (!item) continue;
@@ -1778,29 +1779,36 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     return { activeDef: matched };
   };
 
-  for (const rawSk of bundle.skills?.skills ?? []) {
+  const keptUnattributedEntriesByGemId = new Map<string, number>();
+  const remainingGrantsByGemId = new Map<string, ItemGrantMatch[]>();
+  // Count the entries that survive bare-skill deduplication. Only a single
+  // merged row supplies links to multiple equipment scopes.
+  const keptSkills = (bundle.skills?.skills ?? []).flatMap(rawSk => {
     const supportList = rawSk.socketedItems ?? [];
-    const parentSkillName = cleanWeGameMarkup(rawSk.baseType || rawSk.typeLine);
     const { activeDef, skillMinion, nameSpec } = resolveWeGameMinionGem(rawSk);
+    const itemGrants = activeDef && !rawSk.inventoryId ? grantsByGemId.get(activeDef.id) : undefined;
+
+    // Deduplicate bare weapon-granted skills (e.g. duplicate Spear Throw with 0 supports)
+    // while keeping distinct Spectres/Companions even when the catalog is not yet loaded.
+    if (activeDef && supportList.length === 0) {
+      const discriminator = skillMinion || nameSpec?.trim().toLowerCase() || (itemGrants ? 'item' : undefined);
+      const bareDedupKey = discriminator ? `${activeDef.id}:${discriminator}` : activeDef.id;
+      if (seenBareActiveIds.has(bareDedupKey)) return [];
+      seenBareActiveIds.add(bareDedupKey);
+    }
+    if (activeDef && !rawSk.inventoryId) {
+      const kept = keptUnattributedEntriesByGemId.get(activeDef.id) ?? 0;
+      keptUnattributedEntriesByGemId.set(activeDef.id, kept + 1);
+    }
+    return [{ rawSk, activeDef, skillMinion, nameSpec, supportList, itemGrants }];
+  });
+
+  for (const { rawSk, activeDef, skillMinion, nameSpec, supportList, itemGrants } of keptSkills) {
+    const parentSkillName = cleanWeGameMarkup(rawSk.baseType || rawSk.typeLine);
     if (!activeDef) {
       skippedGems.push({ name: parentSkillName, kind: 'active', skippedSupportCount: supportList.length });
       continue;
     }
-    const itemGrants = rawSk.inventoryId ? undefined : grantsByGemId.get(activeDef.id);
-
-    // Deduplicate bare weapon-granted skills (e.g. duplicate Spear Throw with 0 supports)
-    // while keeping distinct Spectres/Companions even when the catalog is not yet loaded.
-    const bareDedupDiscriminator = skillMinion || nameSpec?.trim().toLowerCase() || (itemGrants ? 'item' : undefined);
-    const bareDedupKey = bareDedupDiscriminator
-      ? `${activeDef.id}:${bareDedupDiscriminator}`
-      : activeDef.id;
-    if (supportList.length === 0 && seenBareActiveIds.has(bareDedupKey)) {
-      continue;
-    }
-    if (supportList.length === 0) {
-      seenBareActiveIds.add(bareDedupKey);
-    }
-
     const { level, quality, spiritReservation } = extractGemLevelAndQuality(rawSk.properties);
     const isEnduringLegacy = activeDef.id === 'poe2_enduringlegacy';
     const isSpectreOrCompanionGem =
@@ -1865,25 +1873,49 @@ export function parseWeGamePoe2BuildWithDiagnostics(
       baseSpirit = Number(activeDef.skillData?.enduringLegacyReservationFlatSpirit ?? 60) * bannerCount;
     }
 
-    const weaponGrants = itemGrants?.every(grant => grant.weaponSet !== null) ? itemGrants : undefined;
-    const skillWeaponSets = weaponGrants
-      ? ALL_WEAPON_SETS.filter(set => weaponGrants.some(grant => grant.weaponSet === set))
-      : [...ALL_WEAPON_SETS];
-    if (skillWeaponSets.includes(1)) ws1ReservedSpirit += baseSpirit + supportSpirit;
+    const reservedSpirit = baseSpirit + supportSpirit;
+    const grantsByScope = new Map<WeaponSetId | null, ItemGrantMatch>();
+    let grantsForGroups: (ItemGrantMatch | undefined)[] = [undefined];
+    if (itemGrants?.length) {
+      if ((keptUnattributedEntriesByGemId.get(activeDef.id) ?? 0) > 1) {
+        const remaining = remainingGrantsByGemId.get(activeDef.id) ?? [...itemGrants];
+        const match = remaining.findIndex(grant => grant.level === level);
+        const [grant] = remaining.splice(Math.max(0, match), 1);
+        remainingGrantsByGemId.set(activeDef.id, remaining);
+        grantsForGroups = [grant ?? itemGrants.find(grant => grant.level === level)];
+      } else {
+        for (const grant of itemGrants) {
+          const existing = grantsByScope.get(grant.weaponSet);
+          if (!existing || (existing.level !== level && grant.level === level)) {
+            grantsByScope.set(grant.weaponSet, grant);
+          }
+        }
+        grantsForGroups = [...grantsByScope.values()];
+      }
+    }
 
-    // A unique grant in each weapon set owns a separate socket group. Ambiguous
-    // grants retain a single group, with shared-only grants using the first slot.
-    const grantsForGroups = weaponGrants && weaponGrants.length === skillWeaponSets.length
-      ? weaponGrants
-      : [itemGrants?.every(grant => grant.weaponSet === null) ? itemGrants[0] : undefined];
     const label = cleanWeGameMarkup(rawSk.baseType || activeDef.name.zh || activeDef.name.en);
+    const sharedGrant = grantsByScope.get(null);
     for (const grant of grantsForGroups) {
+      let weaponSets: WeaponSetId[] = grant?.weaponSet != null ? [grant.weaponSet] : [...ALL_WEAPON_SETS];
+      // A merged row carries the same reservation into every copy. In sets with
+      // overlapping grants, assign those sockets to the highest-level source.
+      // Free copies can remain active together and let aura evaluation pick the stronger one.
+      if (grant && sharedGrant && reservedSpirit > 0) {
+        if (grant.weaponSet === null) {
+          weaponSets = ALL_WEAPON_SETS.filter(set => (grantsByScope.get(set)?.level ?? 0) < grant.level);
+        } else if (grant.level < sharedGrant.level) {
+          continue;
+        }
+        if (!weaponSets.length) continue;
+      }
+      if (weaponSets.includes(1)) ws1ReservedSpirit += reservedSpirit;
       groupIdx++;
       skills.push({
         id: `wg_sg_${groupIdx}`,
         label,
         enabled: true,
-        weaponSets: grant?.weaponSet != null ? [grant.weaponSet] : skillWeaponSets,
+        weaponSets,
         ...(grant ? {
           slot: grant.slot,
           source: `Item:${grant.item.id}:${grant.item.name || grant.item.baseName}, ${grant.slot}`,

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
-import type { Build } from '@webpob/core';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Build, CalcOutput } from '@webpob/core';
 import { isSlotActiveForWeaponSet } from '@webpob/core';
 import { getBaseItemStats, getClassesForGame, getGemById, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData, registerTreeData, setLatestTreeVersion } from '@webpob/data';
 import { normalizeStatLineToEn, toTraditionalZh } from '@webpob/i18n';
@@ -1674,7 +1674,7 @@ describe('WeGame Enduring Legacy item grants', () => {
     expect(buildToPobXml(build)).not.toContain('name="bannerPlanted"');
   });
 
-  it('keeps source attribution unset for simultaneous grants and preserves a separately socketed copy', () => {
+  it('keeps both item sources alongside a separately socketed copy', () => {
     const build = parseWeGamePoe2Build({
       equipments: { equipments: [
         { inventoryId: 'Helm', baseType: 'Iron Hat', implicitMods: ['Grants Skill: Level 12 Transience'] },
@@ -1685,12 +1685,12 @@ describe('WeGame Enduring Legacy item grants', () => {
         { baseType: 'Transience', inventoryId: null },
       ] },
     });
-    const [socketed, granted] = build.skills;
+    const [socketed, ...granted] = build.skills;
     expect(socketed?.gems[0]?.fromItem).toBeUndefined();
-    expect(granted?.gems[0]?.fromItem).toBe(true);
-    expect(granted?.slot).toBeUndefined();
-    expect(granted?.source).toBeUndefined();
-    expect(granted?.weaponSets).toEqual([1, 2, 3]);
+    expect(granted).toMatchObject([
+      { slot: 'Helmet', weaponSets: [1, 2, 3], gems: [{ fromItem: true }] },
+      { slot: 'Weapon 2', weaponSets: [1], gems: [{ fromItem: true }] },
+    ]);
   });
 
   it.each([
@@ -1712,6 +1712,13 @@ describe('WeGame Enduring Legacy item grants', () => {
 });
 
 describe('Weapon Set III character import', () => {
+  let calculateBuild: (build: Build) => CalcOutput;
+  beforeAll(async () => {
+    // Exercise the reservation and aura calculations without a codec dependency on calc.
+    ({ calculateBuild } = await vi.importActual<{ calculateBuild: typeof calculateBuild }>('@webpob/calc'));
+  });
+  const levelProperty = (level: number): WeGameProperty => ({ name: 'Level', values: [[String(level), 0]] });
+
   it.each([
     { spirit1: 0, spirit2: 0, spirit3: 115, reservation: 150, active: 3 },
     { spirit1: 0, spirit2: 130, spirit3: 115, reservation: 150, active: 2 },
@@ -1797,25 +1804,120 @@ describe('Weapon Set III character import', () => {
           ],
         }]);
         if (version === build) expect(activeGroups[0]?.source).toBe(`Item:${itemId}:The Sands of Time, ${slot}`);
+        const { defence } = calculateBuild({ ...version, activeWeaponSet: set });
+        expect(defence.spiritReservations?.filter(entry => entry.gemId === 'poe2_transience' && entry.activeInWeaponSet))
+          .toMatchObject([{ reserved: 10 }]);
       }
     }
     for (const slot of slots) expect(xml).toMatch(new RegExp(`<Skill\\b[^>]*slot="${slot}"`));
   });
 
-  it.each([
-    { inventoryIds: ['Ring', 'Ring2'], weaponSets: [1, 2, 3], slot: 'Ring 1' },
-    { inventoryIds: ['Weapon', 'Offhand', 'Offhand2'], weaponSets: [1, 2], slot: undefined },
-  ])('handles ambiguous item grants from $inventoryIds', ({ inventoryIds, weaponSets, slot }) => {
+  it.each([false, true])('assigns separately reported Transience links to their own items (different grant levels: %s)', differentLevels => {
+    const swapLevel = differentLevels ? 18 : 19;
+    const clarity = { baseType: 'Transience', properties: differentLevels ? [levelProperty(19)] : undefined,
+      socketedItems: [{ baseType: 'Clarity', support: true }] };
+    const vitality = { baseType: 'Transience', properties: differentLevels ? [levelProperty(swapLevel)] : undefined,
+      socketedItems: [{ baseType: 'Vitality', support: true }] };
     const build = parseWeGamePoe2Build({
-      equipments: { equipments: inventoryIds.map(inventoryId => ({
+      equipments: { equipments: [
+        { inventoryId: 'Offhand', name: 'The Sands of Time', baseType: 'Chronal Sceptre', frameType: 3,
+          implicitMods: ['Grants Skill: Level 19 Transience'] },
+        { inventoryId: 'Offhand2', name: 'The Sands of Time', baseType: 'Chronal Sceptre', frameType: 3,
+          implicitMods: [`Grants Skill: Level ${swapLevel} Transience`] },
+      ] },
+      skills: { skills: [
+        ...(differentLevels ? [vitality, clarity] : [clarity, vitality]),
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+      ] },
+    });
+    for (const version of [build, xmlToBuild(buildToPobXml(build))]) {
+      const groups = version.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
+      expect(groups).toHaveLength(2);
+      for (const [set, slot, support, reserved] of [
+        [1, 'Weapon 2', 'poe2_claritysupport', 10], [2, 'Weapon 2 Swap', 'poe2_vitalitysupport', 20],
+      ] as const) {
+        expect(groups.find(group => group.slot === slot)).toMatchObject({
+          weaponSets: [set], sourceItemId: version.equipped[slot],
+          gems: [{ fromItem: true, level: set === 1 ? 19 : swapLevel }, { gemId: support }],
+        });
+        const { defence } = calculateBuild({ ...version, activeWeaponSet: set });
+        expect(defence.spiritReserved).toBe(reserved);
+      }
+    }
+  });
+
+  it.each([
+    { secondEntry: false, support: false, weaponLevel: 19, sharedSets: [1, 2, 3], set2Resist: 28 },
+    { secondEntry: true, support: false, weaponLevel: 19, sharedSets: [1, 2, 3], set2Resist: 28 },
+    { secondEntry: false, support: true, weaponLevel: 19, sharedSets: [1, 3], set2Resist: 28 },
+    { secondEntry: false, support: true, weaponLevel: 10, sharedSets: [1, 2, 3], set2Resist: 23 },
+  ])('keeps shared Impurity with a level $weaponLevel weapon grant (second entry: $secondEntry, Vitality: $support)', ({
+    secondEntry, support, weaponLevel, sharedSets, set2Resist,
+  }) => {
+    const rawImpurity = (level: number) => ({ baseType: 'Impurity', properties: [levelProperty(level)] });
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Boots', name: 'Duskblight', baseType: 'Bold Sabatons', frameType: 3,
+          implicitMods: ['Grants Skill: Level 14 Impurity'] },
+        { inventoryId: 'Offhand2', name: 'Palm of the Dreamer', baseType: 'Shrine Sceptre', frameType: 3,
+          implicitMods: [`Grants Skill: Level ${weaponLevel} Impurity`] },
+      ] },
+      skills: { skills: [
+        { ...rawImpurity(14), ...(support ? { socketedItems: [{ baseType: 'Vitality', support: true }] } : {}) },
+        ...(secondEntry ? [rawImpurity(weaponLevel)] : []),
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+      ] },
+    });
+    for (const version of [build, xmlToBuild(buildToPobXml(build))]) {
+      const groups = version.skills.filter(group => group.gems[0]?.gemId === 'poe2_impurity');
+      expect(groups.find(group => group.slot === 'Boots')).toMatchObject({
+        source: expect.stringContaining('Duskblight'), sourceItemId: version.equipped.Boots, weaponSets: sharedSets,
+        gems: [expect.objectContaining({ level: 14, fromItem: true }),
+          ...(support ? [expect.objectContaining({ gemId: 'poe2_vitalitysupport' })] : [])],
+      });
+      const weaponGroup = groups.find(group => group.slot === 'Weapon 2 Swap');
+      if (weaponLevel >= 14) {
+        expect(weaponGroup).toMatchObject({
+          source: expect.stringContaining('Palm of the Dreamer'), sourceItemId: version.equipped['Weapon 2 Swap'], weaponSets: [2],
+          gems: [expect.objectContaining({ level: weaponLevel, fromItem: true }),
+            ...(support ? [expect.objectContaining({ gemId: 'poe2_vitalitysupport' })] : [])],
+        });
+      } else {
+        expect(weaponGroup).toBeUndefined();
+      }
+      for (const [activeWeaponSet, bonusResist] of [[1, 23], [2, set2Resist]] as const) {
+        const { defence } = calculateBuild({ ...version, activeWeaponSet });
+        const withoutImpurity = calculateBuild({
+          ...version, activeWeaponSet, equipped: {},
+          skills: version.skills.filter(group => group.gems[0]?.gemId !== 'poe2_impurity'),
+        }).defence;
+        expect(defence.chaosResist - withoutImpurity.chaosResist).toBe(bonusResist);
+        // Impurity's -100% reservation multiplier makes even the linked copy free.
+        expect(defence.spiritReserved).toBe(0);
+        if (support) {
+          expect(defence.spiritReservations?.filter(entry => entry.gemId === 'poe2_impurity' && entry.activeInWeaponSet))
+            .toMatchObject([{ baseFlat: 20, reserved: 0 }]);
+        }
+      }
+    }
+  });
+
+  it.each([
+    { inventoryIds: ['Ring', 'Ring2'], expected: [{ weaponSets: [1, 2, 3], slot: 'Ring 2' }] },
+    { inventoryIds: ['Weapon', 'Offhand', 'Offhand2'], expected: [
+      { weaponSets: [1], slot: 'Weapon 2' }, { weaponSets: [2], slot: 'Weapon 2 Swap' },
+    ] },
+  ])('chooses a matching-level grant within each scope from $inventoryIds', ({ inventoryIds, expected }) => {
+    const build = parseWeGamePoe2Build({
+      equipments: { equipments: inventoryIds.map((inventoryId, index) => ({
         inventoryId, baseType: inventoryId.startsWith('Ring') ? 'Iron Ring' : 'Shrine Sceptre',
-        implicitMods: ['Grants Skill: Level 19 Transience'],
+        implicitMods: [`Grants Skill: Level ${index === 1 ? 19 : 18} Transience`],
       })) },
-      skills: { skills: [{ inventoryId: null, baseType: 'Transience' }, { baseType: 'Fireball' }] },
+      skills: { skills: [{ inventoryId: null, baseType: 'Transience', properties: [levelProperty(19)] },
+        { baseType: 'Fireball' }] },
     });
     const groups = build.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
-    expect(groups).toMatchObject([{ weaponSets, gems: [{ fromItem: true }] }]);
-    expect(groups[0]?.slot).toBe(slot);
+    expect(groups).toMatchObject(expected.map(group => ({ ...group, gems: [{ fromItem: true }] })));
   });
 
   it('defaults fallback skills to all three sets', () => {
