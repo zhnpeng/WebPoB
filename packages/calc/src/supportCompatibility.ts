@@ -23,10 +23,19 @@ const POE2_ROMAN_TIER: Record<string, number> = {
   v: 5,
 };
 
+const POE2_SUPPORT_FAMILY_ALIASES = new Map([
+  ["uhtred's augury", 'uhtredlineage'],
+  ["uhtred's exodus", 'uhtredlineage'],
+  ["uhtred's omen", 'uhtredlineage'],
+  ["uhtred's rite", 'uhtredchalice'],
+  ["uhtred's constellation", 'second wind'],
+]);
+
 /**
  * Parses a support gem's canonical mutual-exclusion family key and tier/Awakened precedence.
  * - PoE 2: strips trailing Roman tier (`I`–`V`) so tiered variants (e.g. `Rapid Attacks I` vs `II`,
  *   or untiered `Open Wound` vs `Open Wound II`) share one family key with higher Roman tier winning.
+ *   Also resolves named lineage variants that share a family with another support.
  * - PoE 1: strips `Awakened ` prefix and ` Support` suffix so Awakened supersedes its base support.
  */
 export function parseSupportFamily(
@@ -34,15 +43,13 @@ export function parseSupportFamily(
 ): SupportFamilyInfo {
   const base = gem.name.en.trim().toLowerCase().replace(/\s+support$/i, '');
   if (gem.game === 'poe2') {
-    const match = base.match(/^(.*)\s+(i|ii|iii|iv|v)$/i);
-    if (match) {
-      return {
-        familyKey: match[1]!.trim(),
-        tier: POE2_ROMAN_TIER[match[2]!.toLowerCase()] ?? 1,
-        isAwakened: false,
-      };
-    }
-    return { familyKey: base, tier: 1, isAwakened: false };
+    const match = base.match(/^(.*)\s+(i|ii|iii|iv|v)$/);
+    const name = (match?.[1] ?? base).trim();
+    return {
+      familyKey: POE2_SUPPORT_FAMILY_ALIASES.get(name.replace(/’/g, "'")) ?? name,
+      tier: POE2_ROMAN_TIER[match?.[2] ?? 'i'] ?? 1,
+      isAwakened: false,
+    };
   }
   const isAwakened = base.startsWith('awakened ');
   return {

@@ -2,7 +2,7 @@ import type { GemDefinition, GemInstance, SkillGroup } from '@webpob/core';
 import { getGemById } from '@webpob/data';
 import { resolveGemBonuses, resolveSupportGemLevelBonus } from '../gemBonus.js';
 import type { ModDB } from '../modDb.js';
-import { resolveCompatibleSupports } from '../supportCompatibility.js';
+import { parseSupportFamily, resolveCompatibleSupports } from '../supportCompatibility.js';
 
 export const POE2_GEM_LEVEL_REQS = [0, 3, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 66, 72, 78, 84, 90];
 
@@ -34,21 +34,29 @@ export function resolvePoe2LinkedSupports(
   });
   const byFamily = new Map<string, LinkedSupport>();
   for (const support of compatible) {
-    const family = support.gem.name.en.replace(/\s+(?:I|II|III|IV|V)$/, '');
+    const { familyKey: family } = parseSupportFamily(support.gem);
     if (!byFamily.has(family)) byFamily.set(family, support);
   }
-  const otherSupports = [...byFamily.values()].filter(({ gem }) => !/^Uhtred['’]s /i.test(gem.name.en)).length;
+  const otherSupports = byFamily.size - 1;
   return [...byFamily.values()].filter(({ gem }) => {
     const required = uhtredOtherSupports[gem.id];
     return required === undefined || required === otherSupports;
   });
 }
 
-export function resolvePoe2SupportGemBonuses(
-  def: GemDefinition, supportDef: GemDefinition, level: number,
+export function resolvePoe2LinkedSupportEffects(
+  def: GemDefinition, gem: GemInstance, group: SkillGroup, supports: readonly LinkedSupport[],
+  db: ModDB, rules: SocketedBonuses,
 ) {
-  const levelMods = level === 20 ? undefined : supportDef.levelScaling?.[level]?.compiledMods;
-  return resolveSupportGemLevelBonus(levelMods ? { ...supportDef, compiledMods: levelMods } : supportDef, def, level);
+  return resolvePoe2LinkedSupports(def, gem, group, supports).map(support => {
+    const { gem: supportDef, instance } = support;
+    const supportBonus = resolveGemBonuses(supportDef, db, rules);
+    const level = Math.min(40, Math.max(1, instance.level + supportBonus.levelBonus));
+    const quality = instance.quality + supportBonus.qualityBonus;
+    const levelMods = level === 20 ? undefined : supportDef.levelScaling?.[level]?.compiledMods;
+    const bonus = resolveSupportGemLevelBonus(levelMods ? { ...supportDef, compiledMods: levelMods } : supportDef, def, level);
+    return { ...support, level, quality, ...bonus };
+  });
 }
 
 export function resolvePoe2LinkedGemBonuses(
@@ -57,9 +65,7 @@ export function resolvePoe2LinkedGemBonuses(
 ) {
   let levelBonus = 0;
   let qualityBonus = 0;
-  for (const { gem: supportDef, instance } of resolvePoe2LinkedSupports(def, gem, group, supports)) {
-    const level = Math.min(40, Math.max(1, instance.level + resolveGemBonuses(supportDef, db, rules).levelBonus));
-    const bonus = resolvePoe2SupportGemBonuses(def, supportDef, level);
+  for (const bonus of resolvePoe2LinkedSupportEffects(def, gem, group, supports, db, rules)) {
     levelBonus += bonus.levelBonus;
     qualityBonus += bonus.qualityBonus;
   }

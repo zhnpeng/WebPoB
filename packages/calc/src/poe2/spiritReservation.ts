@@ -6,7 +6,7 @@ import {
   type Build, type GemDefinition, type GemInstance, type SkillGroup,
   type SpiritReservationEntry, type WeaponSetId,
 } from '@webpob/core';
-import { enduringLegacy, isEnduringLegacy, resolvePoe2LinkedSupports, resolvePoe2SupportGemBonuses, supportsBanner } from './bannerSupports.js';
+import { enduringLegacy, isEnduringLegacy, resolvePoe2LinkedSupportEffects, supportsBanner } from './bannerSupports.js';
 import { findSpectreCompanionEntry, getBaseItemStats, getGemById, getPoe2SpectreMonsterData, getSelectedPassiveVariantEffect, getTreeForGame } from '@webpob/data';
 import { CHOSEN_SKILL_WARD_RULE } from './modParserPoe2.js';
 import { normalizeStatLineToPoe2En } from '@webpob/i18n';
@@ -304,17 +304,12 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       skillDb.setEvalContext({ ...db.getEvalContext(), skillTypes: Object.fromEntries([...types].map(type => [type, true])) });
       if (chosenSkill) skillDb.setCondition('ChosenSkill', def.name.en.toLowerCase() === chosenSkill);
       const bonus = resolveGemBonuses(def, db, rules);
-      const compatible = resolvePoe2LinkedSupports(def, gem, group, supports).map(({ gem: supportDef, instance }) => {
-        const bonus = resolveGemBonuses(supportDef, db, rules);
-        const level = Math.min(40, Math.max(1, instance.level + bonus.levelBonus));
-        return { supportDef, instance, level, quality: instance.quality + bonus.qualityBonus };
-      });
+      const compatible = resolvePoe2LinkedSupportEffects(def, gem, group, supports, db, rules);
       let levelBonus = bonus.levelBonus;
       let quality = Math.max(0, gem.quality + bonus.qualityBonus);
       for (const support of compatible) {
-        const bonus = resolvePoe2SupportGemBonuses(def, support.supportDef, support.level);
-        levelBonus += bonus.levelBonus;
-        quality += bonus.qualityBonus;
+        levelBonus += support.levelBonus;
+        quality += support.qualityBonus;
       }
       const level = Math.min(40, Math.max(1, gem.level + levelBonus));
       const levelData = levelEntry(def, level);
@@ -326,7 +321,7 @@ export function evaluateSpiritReservations(build: Build, db: ModDB, spirit: numb
       inject(baseMods?.filter(m => m.name !== 'MinionFreeSpiritCount'));
       let supportSpirit = 0;
       let supportMultiplier = 1;
-      for (const { supportDef, instance: support, level: supLevel, quality: supQuality } of compatible) {
+      for (const { gem: supportDef, instance: support, level: supLevel, quality: supQuality } of compatible) {
         const supData = levelEntry(supportDef, supLevel);
         supportSpirit += support.spiritReservationOverride ?? supportDef.spiritReservation ?? 0;
         supportMultiplier *= 1 + (reservationLevel(supportDef, supLevel).reservationMultiplier ?? 0) / 100;
