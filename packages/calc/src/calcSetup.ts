@@ -31,6 +31,7 @@ import { resolveAllyPresenceState } from './allySummary.js';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
 import {
   buildInactiveWeaponSetGemBonusDb,
+  inspectSlotItemAuraModifiers,
   resolveConfiguredSigilOfPowerStages,
   resolvePoe2SkillGroupSourceWeaponSet,
 } from './auraAndBuffRuntime.js';
@@ -39,6 +40,7 @@ import { collectEquippedPoe2Charms, type SpecialUniqueGearResult } from './equip
 import { parseSocketedGemBonuses, resolveGemBonuses } from './gemBonus.js';
 import { countPoe2EquipmentAugments } from './localItem.js';
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
+import { collectCleanItemLines } from './reservationHelpers.js';
 import {
   evaluatePersistentBuffAndStanceSkills,
   resolveEffectiveBuffGemLevel,
@@ -156,6 +158,32 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     classDef,
   });
 
+  if (build.game === 'poe1') {
+    db.setCondition('Poe1', true);
+    for (const { slot, item } of nonFlaskEquippedForUniques) {
+      const { costAndReservationMultiplier, zeroReservation } = inspectSlotItemAuraModifiers(item);
+      const source = `Item (${slot}): ${item.name}`;
+      if (costAndReservationMultiplier !== 1) {
+        db.addMod({ name: 'SupportManaMultiplier', type: 'MORE', value: (costAndReservationMultiplier - 1) * 100,
+          flags: 0, keywordFlags: 0, source, tags: [{ type: 'SocketedIn', slotName: slot }] });
+      }
+      if (!zeroReservation) continue;
+      for (const line of collectCleanItemLines(item)) {
+        // The item parser already supplies the Mana half for unprefixed modifiers.
+        const legacyReservation = line.match(/^(Your Skills have )?(\d+)% (increased|reduced) Reservation(?: of Skills)?$/i);
+        if (legacyReservation) {
+          const value = Number(legacyReservation[2]) * (legacyReservation[3]!.toLowerCase() === 'reduced' ? -1 : 1);
+          db.addMod({ name: legacyReservation[1] ? 'Reserved' : 'LifeReserved', type: 'INC', value, flags: 0, keywordFlags: 0, source });
+        }
+        const reducedEfficiency = line.match(/^(\d+)% reduced Reservation Efficiency(?: of Skills)?$/i);
+        if (reducedEfficiency) {
+          db.addMod({ name: 'LifeReservationEfficiency', type: 'INC', value: -Number(reducedEfficiency[1]),
+            flags: 0, keywordFlags: 0, source });
+        }
+      }
+    }
+  }
+
   // 4. Pool-Zeroing Keystones/Uniques + Global Auras, Curses/Marks, Persistent Buffs & Watcher's Eye
   const keystonePoolResult = applyPoolZeroingAndKeystoneRules({
     game: build.game,
@@ -179,6 +207,8 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     skillId: mainHitDef?.altIds?.find(id => id.endsWith('Player')) ?? mainHitDef?.altIds?.find(id => !/^(?:Metadata\/|SkillGem|SupportGem)/.test(id)) ?? mainHitDef?.id,
     skillPart: initialMainGroup?.gems.find(g => g.enabled)?.skillPart,
     slotName: initialMainGroup?.slot ? getBaseWeaponSlotName(initialMainGroup.slot) : undefined,
+    // The active skill resolver supplies the socket group separately from the item-context slot.
+    ...(build.game === 'poe1' ? { socketedIn: '' } : {}),
     items: Object.fromEntries(nonFlaskEquippedForUniques.map(({ slot, item }) => {
       const normalizedSlot = getBaseWeaponSlotName(slot);
       const baseMeta = getBaseItemStats(item.baseName, 0, build.game);
@@ -1263,6 +1293,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   }
   const auraEval = evaluateAurasAndWatchersEye({
     build: { ...build, skills: attackAuraSkills.filter((g) => g.source !== 'Mercenary') },
+    activeFlaskSlots: flaskEval.activeSlots,
     companionPresenceGroups: build.game === 'poe2' ? build.skills : undefined,
     playerDb: db,
     minionDb: auraMinionDb,
@@ -1272,6 +1303,38 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     extraCurseEffectPct: customCurseEffect,
     mainWeaponType: mainWeaponResolved?.weaponType,
   });
+  if (build.game === 'poe1') {
+    const enemyConditions = auraEnemyDb.getEvalContext().conditions;
+    const equipmentLines = nonFlaskEquippedForUniques.flatMap(({ item }) => collectCleanItemLines(item));
+    const hasEquipmentLine = (pattern: RegExp) => equipmentLines.some((line) => pattern.test(line));
+    const blinded = enemyConditions.Blinded || cfg.enemyBlinded || cfg.rawInputs?.conditionEnemyBlinded ||
+      db.flag(['BlindOnHit', 'BlindsOnHit', 'NearbyEnemiesBlinded'], ModFlag.Hit) ||
+      db.sum('BASE', 'BlindChance', ModFlag.Hit) > 0 || hasEquipmentLine(/^[1-9]\d*% Global chance to Blind Enemies on Hit$/i);
+    const onProfaneGround = enemyConditions.OnProfaneGround || db.getEvalContext().conditions.OnProfaneGround;
+    const ignited = enemyConditions.Ignited || (cfg as { enemyIgnited?: boolean }).enemyIgnited;
+    const flaskSources = new Set(flaskEval.sources.filter((source) => /\(Malediction\)$/i.test(source)));
+    const hasMalediction = enemyConditions.Malediction || auraEnemyDb.flag('HasMalediction') || flaskSources.size > 0 ||
+      db.flag('NearbyEnemiesHaveMalediction') || hasEquipmentLine(/^Nearby Enemies have Malediction$/i) ||
+      (blinded && (db.flag('MaledictionOnBlind') || hasEquipmentLine(/^Enemies Blinded by you have Malediction$/i))) ||
+      (onProfaneGround && db.flag('ProfaneGroundInflictsMalediction')) ||
+      (ignited && db.flag('MaledictionOnIgnite'));
+    if (hasMalediction) {
+      auraEnemyDb.setCondition('Malediction', true);
+      // The flask collector emits the damage-taken half in the player DB.
+      for (const [name, mods] of db.entriesByPrefix('EnemyDamageTaken')) {
+        if (name !== 'EnemyDamageTaken') continue;
+        for (let i = mods.length - 1; i >= 0; i--) {
+          if (flaskSources.has(mods[i]!.source)) mods.splice(i, 1);
+        }
+      }
+      for (const [name, value] of [['DamageTaken', 10], ['Damage', -10]] as const) {
+        if (!auraEnemyDb.calcStat(name).sources.some((mod) => mod.type === 'INC' &&
+            (mod.source === 'Malediction' || flaskSources.has(mod.source)))) {
+          auraEnemyDb.addMod({ name, type: 'INC', value, flags: 0, keywordFlags: 0, source: 'Malediction' });
+        }
+      }
+    }
+  }
   const totalSpiritReserved = auraEval.totalSpiritReserved;
   // Re-sync PoE 2 equipment augment counters from filtered active equipment so
   // reservation helpers cannot overwrite them with disabled slots (e.g. Bringer of Rain).

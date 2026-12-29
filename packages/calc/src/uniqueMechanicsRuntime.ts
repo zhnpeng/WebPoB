@@ -1325,6 +1325,12 @@ export function evaluatePostPoolBuildEnablingUniques(
   ctx: PostPoolUniqueContext,
 ): PostPoolUniqueResult {
   const { db, str, dex, int, life, mana, energyShield, armour, evasion } = ctx;
+  const isPoe1 = Boolean(db.getEvalContext().conditions.Poe1);
+  const detectedEnergyBladeSkill = (ctx.activeSkills ?? []).find(
+    (s) => s.enabled !== false && normalizeName(s.name) === 'energy blade',
+  );
+  const energyBladeActive = Boolean(ctx.energyBlade?.active || detectedEnergyBladeSkill ||
+    db.flag('EnergyBladeActive') || db.getEvalContext().conditions.EnergyBladeActive);
   const allEntries: EquippedItemEntry[] = [
     ...ctx.equippedItems,
     ...(ctx.socketedJewels ?? []).map((item, i) => ({ slot: `Jewel ${i + 1}`, item })),
@@ -1738,14 +1744,18 @@ export function evaluatePostPoolBuildEnablingUniques(
 
       // 9. Ephemeral Edge
       const mEphemeral = line.match(
-        /^Attacks with this Weapon have Added Maximum Lightning Damage equal to (\d+(?:\.\d+)?)% of Player'?s Maximum Energy Shield$/i,
+        /^Attacks with this Weapon have Added Maximum Lightning Damage equal to (\d+(?:\.\d+)?)% of (?:Player'?s|your) Maximum Energy Shield$/i,
       );
       if (mEphemeral) {
+        if (energyBladeActive) continue;
         const pct = Number(mEphemeral[1]);
-        const addedMax = Math.round((Math.max(0, energyShield) * pct) / 100);
+        const scaledMax = (Math.max(0, energyShield) * pct) / 100;
+        const addedMax = isPoe1 ? Math.ceil(scaledMax - 1e-9) : Math.round(scaledMax);
         ephemeralEdgeLightningMax += addedMax;
-        if (addedMax > 0 && !hasStatSource(db, 'LightningMax', 'BASE', item.name, addedMax)) {
-          db.addMod(mkMod('LightningMax', 'BASE', addedMax, src, ModFlag.Attack));
+        if (addedMax > 0 && !hasStatSource(db, 'LightningMax', 'BASE', isPoe1 ? src : item.name, addedMax)) {
+          const mod = mkMod('LightningMax', 'BASE', addedMax, src, ModFlag.Attack);
+          if (isPoe1) mod.tags = [{ type: 'Condition', var: /^Weapon 2/i.test(slot) ? 'OffHandAttack' : 'MainHandAttack' }];
+          db.addMod(mod);
         }
         appliedSources.push(src);
         continue;
@@ -2028,11 +2038,6 @@ export function evaluatePostPoolBuildEnablingUniques(
   }
 
   // 11. Energy Blade buff transformation (PoE 3.23+ exact PoB1 act_int.lua / CalcOffence.lua)
-  const detectedEnergyBladeSkill = (ctx.activeSkills ?? []).find(
-    (s) => s.enabled !== false && normalizeName(s.name) === 'energy blade',
-  );
-  const energyBladeActive = Boolean(ctx.energyBlade?.active || detectedEnergyBladeSkill);
-
   if (energyBladeActive) {
     const gemLevel = Math.max(
       1,

@@ -145,6 +145,7 @@ export interface WatchersEyeEvaluatedLine {
 
 export interface AuraAndWatchersEyeContext {
   build: Build;
+  activeFlaskSlots?: readonly EquipmentSlotId[];
   companionPresenceGroups?: Build['skills'];
   playerDb: ModDB;
   /** Optional separate Minion ModDB (a fresh ModDB is created if omitted). */
@@ -295,20 +296,17 @@ export function detectAuraApplicationRestrictions(equipped: ReadonlyArray<{ slot
 export function inspectSlotItemAuraModifiers(slotItem: Item | undefined): {
   reservesLifeInsteadOfMana: boolean;
   localReservationEfficiencyPct: number;
+  costAndReservationMultiplier: number;
+  zeroReservation: boolean;
   itemGrantedSupports: Array<{ name: string; level: number }>;
 } {
-  if (!slotItem) {
-    return {
-      reservesLifeInsteadOfMana: false,
-      localReservationEfficiencyPct: 0,
-      itemGrantedSupports: [],
-    };
-  }
-  let reservesLifeInsteadOfMana = normalizeName(slotItem.name) === 'prism guardian';
+  let reservesLifeInsteadOfMana = normalizeName(slotItem?.name ?? '') === 'prism guardian';
   let localReservationEfficiencyPct = 0;
+  let costAndReservationMultiplier = 1;
+  let zeroReservation = false;
   const itemGrantedSupports: Array<{ name: string; level: number }> = [];
 
-  for (const line of collectCleanItemLines(slotItem)) {
+  for (const line of slotItem ? collectCleanItemLines(slotItem) : []) {
     if (
       /Socketed Gems (?:Cost and )?Reserve Life instead of Mana/i.test(line) ||
       /Socketed Gems have Blood Magic/i.test(line)
@@ -321,6 +319,9 @@ export function inspectSlotItemAuraModifiers(slotItem: Item | undefined): {
     if (mEff) {
       localReservationEfficiencyPct += Number(mEff[1]);
     }
+    const multiplier = line.match(/^Socketed (?:Skill )?Gems get a (\d+)% (?:Cost & Reservation|Mana) Multiplier$/i);
+    if (multiplier) costAndReservationMultiplier *= Number(multiplier[1]) / 100;
+    if (/^Socketed Gems (?:have no Reservation|Reserve No Mana)$/i.test(line)) zeroReservation = true;
     const mSup = line.match(
       /^Socketed Gems are Supported by Level (\d+) (Generosity|Awakened Generosity|Arrogance|Eternal Blessing|Divine Blessing|Guardian'?s Blessing|Enlighten|Empower)(?:\s+Support)?$/i,
     );
@@ -332,8 +333,32 @@ export function inspectSlotItemAuraModifiers(slotItem: Item | undefined): {
   return {
     reservesLifeInsteadOfMana,
     localReservationEfficiencyPct,
+    costAndReservationMultiplier,
+    zeroReservation,
     itemGrantedSupports,
   };
+}
+
+export function hasSocketedNoReservation(playerDb: ModDB, slot: string | undefined): boolean {
+  if (!slot) return false;
+  const slotDb = playerDb.createChild();
+  slotDb.setEvalContext({ ...playerDb.getEvalContext(), slotName: slot, socketedIn: slot });
+  return slotDb.flag('SocketedNoReservation');
+}
+
+export function enlightenReservationMultiplier(level: number): number {
+  return Math.max(0.5, 1 - Math.max(0, level - 1) * 0.04);
+}
+
+const ITEM_CURSE_NAMES = /^(?:Vulnerability|Temporal Chains|Flammability|Frostbite|Conductivity|Elemental Weakness|Despair|Enfeeble|Punishment|Poacher's Mark|Assassin's Mark|Sniper's Mark|Warlord's Mark)$/i;
+
+function parsePoe1ItemCurse(line: string, source: string, slot?: EquipmentSlotId): (ItemCurse & { slot?: EquipmentSlotId }) | undefined {
+  const match = line.match(/^(?:(?:\d+% chance to )?Curse (?:Non-Cursed )?Enemies with|Inflict) (?:Level (\d+) )?(.+?) on (?:Hit|Block)(?:,? with (\d+)% increased Effect)?$/i) ??
+    line.match(/^Trigger Level (\d+) (.+?) when you Hit(?: (?:an Enemy|a Rare or Unique Enemy)(?: and have no Mark)?)?$/i) ??
+    line.match(/^Grants Level (\d+) (.+?) Curse Aura during Effect$/i);
+  const curseName = match?.[2]?.replace(/’/g, "'");
+  if (!match || !curseName || !ITEM_CURSE_NAMES.test(curseName)) return;
+  return { curseName, level: Number(match[1] ?? 1), effectPct: Number(match[3] ?? 0), source, slot };
 }
 
 /**
@@ -593,6 +618,7 @@ export interface CandidateAura {
   groupHasAtziriCommunion: boolean;
   localResEffPct: number;
   enlightenMult: number;
+  zeroSocketedReservation: boolean;
   extraSpiritReservation: number;
   slotName?: string;
   socketIndex: number;
@@ -882,7 +908,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   const perSkillResEffPct = new Map<string, number>();
   const perSkillResEffScannedSources = new Set<string>();
   let sublimeOnlyAuraLower: string | null = null;
-  const curseOnHitEntries: ItemCurse[] = [];
+  const curseOnHitEntries: Array<ItemCurse & { slot?: EquipmentSlotId }> = [];
   let hasReplicaFarrulOnslaught = false;
   let hasAnnihilationsApproachAdrenaline = false;
   const itemExposureBase: Record<'Fire' | 'Cold' | 'Lightning', number> = {
@@ -891,11 +917,13 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
     Lightning: 0,
   };
 
-  const scanItemsForAuraHooks: Array<{ label: string; item: Item }> = [
-    ...equipped.map(({ slot, item }) => ({ label: `Item (${slot}): ${item.name}`, item })),
+  const scanItemsForAuraHooks: Array<{ label: string; item: Item; slot?: EquipmentSlotId }> = [
+    ...equipped.map(({ slot, item }) => ({ label: `Item (${slot}): ${item.name}`, item, slot })),
     ...jewelsToScan.map((item) => ({ label: `Jewel: ${item.name}`, item })),
   ];
-  for (const { label, item } of scanItemsForAuraHooks) {
+  for (const { label, item, slot } of scanItemsForAuraHooks) {
+    if (build.game === 'poe1' && slot?.startsWith('Flask ') &&
+        !(ctx.activeFlaskSlots?.includes(slot) ?? build.activeFlaskSlots?.[slot])) continue;
     for (const line of collectCleanItemLines(item)) {
       const mSkillEff = line.match(
         /^([A-Za-z' ]+?) has (\d+)% increased (?:Aura|Buff) Effect$/i,
@@ -971,22 +999,24 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         sublimeOnlyAuraLower = mSublime[1]!.trim().toLowerCase();
         continue;
       }
+      const itemCurse = build.game === 'poe1'
+        ? parsePoe1ItemCurse(line, label, slot)
+        : parseItemCurse(line, label);
+      if (itemCurse) {
+        curseOnHitEntries.push(itemCurse);
+        continue;
+      }
       if (build.game === 'poe2') {
-        const itemCurse = parseItemCurse(line, label);
-        if (itemCurse) {
-          curseOnHitEntries.push(itemCurse);
+        const legacyCurse = line.match(/^Curse Enemies with (.+?) on Hit(?:, with (\d+)% increased Effect)?$/i);
+        if (legacyCurse && ITEM_CURSE_NAMES.test(legacyCurse[1]!)) {
+          curseOnHitEntries.push({ curseName: legacyCurse[1]!, effectPct: Number(legacyCurse[2] ?? 0), source: label });
           continue;
         }
       }
-      const mCurseHit = line.match(
-        /^Curse Enemies with (Vulnerability|Temporal Chains|Flammability|Frostbite|Conductivity|Elemental Weakness|Despair|Enfeeble|Punishment|Poacher's Mark|Assassin's Mark|Sniper's Mark|Warlord's Mark) on Hit(?:, with (\d+)% increased Effect)?$/i,
-      );
-      if (mCurseHit) {
-        curseOnHitEntries.push({
-          curseName: mCurseHit[1]!,
-          effectPct: mCurseHit[2] ? Number(mCurseHit[2]) : 0,
-          source: label,
-        });
+      if (build.game === 'poe1' && /^(?:Targets are Unaffected by your Hexes|Hexes you inflict have (?:-100% more|100% less) Curse Effect)$/i.test(line)) {
+        if (playerDb.more('HexCurseEffect') !== 0) {
+          playerDb.addMod(mkMod('HexCurseEffect', 'MORE', -100, label));
+        }
         continue;
       }
       if (/^You have Onslaught while you have Cat's Agility$/i.test(line)) {
@@ -1324,6 +1354,10 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
       });
     }
     const slotAuraInfo = inspectSlotItemAuraModifiers(slotItem);
+    const zeroSocketedReservation = build.game === 'poe1' &&
+      (slotAuraInfo.zeroReservation || hasSocketedNoReservation(playerDb, group.slot));
+    const socketedHexOnHit = build.game === 'poe1' && slotItem && collectCleanItemLines(slotItem)
+      .some((line) => /^Curse Enemies with Socketed Hex Curse Gem on Hit$/i.test(line));
 
     let groupEmpowerBonus = 0;
     let groupEnhanceQualityBonus = 0;
@@ -1401,7 +1435,7 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         const effect = unboundMods?.find((mod) => mod.name === 'EnemyShockEffect' && mod.type === 'INC');
         groupSkitterbotAilmentEffectInc += typeof effect?.value === 'number' ? effect.value : 0;
       } else if (lower === 'enlighten' || lower === 'awakened enlighten') {
-        groupEnlightenMult *= Math.max(0.5, 1 - Math.max(0, effLevel - 1) * 0.04);
+        groupEnlightenMult *= enlightenReservationMultiplier(effLevel);
       } else if (lower === 'generosity' || lower === 'awakened generosity') {
         groupHasGenerosity = true;
         const fromStats = resolvedStats ? extractAuraEffectFromStats(resolvedStats) : 0;
@@ -2028,6 +2062,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
               40,
               Math.max(1, gemInst.level + gemBon.levelBonus + groupEmpowerBonus + groupTaggedLevelBonus + awakenedBonus),
             );
+        if (socketedHexOnHit && isCurseOrMark && !isMark && !gemInst.fromItem) {
+          curseOnHitEntries.push({ curseName: def.name.en, level: effLevel, effectPct: 0,
+            source: `Item (${group.slot}): ${slotItem.name}`, slot: group.slot });
+          continue;
+        }
         const buffColor = def.color === 'green' ? 'G' : def.color === 'red' ? 'R' : def.color === 'blue' ? 'B' : undefined;
         const matchingSocketQuality =
           build.game === 'poe1' &&
@@ -2093,7 +2132,8 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
           groupHasPrismGuardian: slotAuraInfo.reservesLifeInsteadOfMana,
           groupHasAtziriCommunion,
           localResEffPct: slotAuraInfo.localReservationEfficiencyPct,
-          enlightenMult: groupEnlightenMult,
+          enlightenMult: groupEnlightenMult * (build.game === 'poe1' ? slotAuraInfo.costAndReservationMultiplier : 1),
+          zeroSocketedReservation,
           extraSpiritReservation,
           slotName: group.slot,
           socketIndex: Math.min(gemIdx + 1, 8),
@@ -2103,14 +2143,11 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
         };
 
         const prev = deduped.get(def.id);
-        if (
-          !prev ||
-          candidate.effLevel > prev.effLevel ||
-          (candidate.effLevel === prev.effLevel &&
-            (candidate.enlightenMult < prev.enlightenMult ||
-              (candidate.enlightenMult === prev.enlightenMult &&
-                candidate.extraSpiritReservation > prev.extraSpiritReservation)))
-        ) {
+        const multiplier = candidate.zeroSocketedReservation ? 0 : candidate.enlightenMult;
+        const previousMultiplier = prev?.zeroSocketedReservation ? 0 : prev?.enlightenMult ?? 1;
+        if (!prev || candidate.effLevel > prev.effLevel || (candidate.effLevel === prev.effLevel &&
+            (multiplier < previousMultiplier || (multiplier === previousMultiplier &&
+              candidate.extraSpiritReservation > prev.extraSpiritReservation)))) {
           deduped.set(def.id, candidate);
         }
       }

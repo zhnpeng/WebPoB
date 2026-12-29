@@ -609,9 +609,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     }
   }
 
-  const hasEphemeralEdge = Boolean(
-    activeWeapons.main && activeWeapons.main.name.trim().toLowerCase() === 'ephemeral edge',
-  );
+  const hasEphemeralEdge = build.game === 'poe2' &&
+    activeWeapons.main?.name.trim().toLowerCase() === 'ephemeral edge';
   const ephemeralAlreadyApplied = (postUniqueRes?.ephemeralEdgeLightningMax ?? 0) > 0;
   const isDetonateDeadHandledByPart = Boolean(resolvedPartStats?.corpseExplosionDamageType);
   const hasCompiledSkillMods = Boolean(
@@ -644,12 +643,7 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       maxLife: _defence.life,
       maxMana: _defence.mana,
       maxEs: _defence.energyShield,
-      ephemeralEdge: isAttack && hasEphemeralEdge && !ephemeralAlreadyApplied,
-      ...(build.game === 'poe1' && hasEphemeralEdge ? {
-        ephemeralEdgePct: Number(activeWeapons.main?.explicits.map((line) =>
-          line.match(/Added Maximum Lightning Damage equal to ([\d.]+)% of (?:your|player'?s?) Maximum Energy Shield/i)?.[1]
-        ).find((value) => value !== undefined) ?? 20),
-      } : {}),
+      ephemeralEdge: isAttack && hasEphemeralEdge && !ephemeralAlreadyApplied && !postUniqueRes?.energyBlade?.active,
       powerCharges: activePowerCharges > 0 ? activePowerCharges + flickExtraPowerCharge : 0,
       stages:
         xmlExplicitStages ??
@@ -662,10 +656,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
   for (const dt of DAMAGE_TYPES) {
     const extraRange = specialSkillDmg.flatAddedDamage[dt];
     if (extraRange) {
-      const addedEffectiveness = build.game === 'poe1' && isAttack && hasEphemeralEdge &&
-        !ephemeralAlreadyApplied && dt === 'Lightning' ? effectiveness : 1;
-      baseMin[dt] += extraRange.min * addedEffectiveness;
-      baseMax[dt] += extraRange.max * addedEffectiveness;
+      baseMin[dt] += extraRange.min;
+      baseMax[dt] += extraRange.max;
     }
   }
   if (specialSkillDmg.hitMoreMult !== 1) {
@@ -862,44 +854,54 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
     (kwFlags & (KeywordFlag.Totem | KeywordFlag.Trap | KeywordFlag.Mine | KeywordFlag.Minion)) === 0
     ? Math.ceil(_defence.ward! * skillDb.sum('BASE', 'UnbrokenWardAsColdPct', flags, kwFlags) / 100)
     : 0;
-  // Keep weapon-hit flat damage with its hand through conversion. Shared
-  // additions appear on both hands and are averaged back exactly once.
-  if (build.game === 'poe2' && dwHandWeaponBase) {
-    const prevMain = Boolean(evalConds.MainHandAttack);
-    const prevOff = Boolean(evalConds.OffHandAttack);
-    try {
+  // Evaluate flat additions for each participating hand, averaging alternating attacks.
+  const poe1Attack = build.game === 'poe1' && isAttack;
+  const separateHands = dwHandWeaponBase ||
+    (poe1Attack && !isShieldOffHandAttack && (doubleHitsDualWield || alternatingDualWield));
+  const prevMain = Boolean(evalConds.MainHandAttack);
+  const prevOff = Boolean(evalConds.OffHandAttack);
+  try {
+    if (separateHands) {
+      const divisor = dwHandWeaponBase?.dwDiv ?? (doubleHitsDualWield ? 1 : 2);
+      if (poe1Attack) for (const dt of DAMAGE_TYPES) flatScaleByType[dt] = 0;
       for (const hand of ['main', 'off'] as const) {
         skillDb.setCondition('MainHandAttack', hand === 'main');
         skillDb.setCondition('OffHandAttack', hand === 'off');
         for (const dt of DAMAGE_TYPES) {
-          const min = skillDb.sum('BASE', `${dt}Min`, flags, kwFlags) * flatEffectiveness;
-          const max = skillDb.sum('BASE', `${dt}Max`, flags, kwFlags) * flatEffectiveness;
-          dwHandWeaponBase[`${hand}Min`][dt] += min;
-          dwHandWeaponBase[`${hand}Max`][dt] += max;
-          baseMin[dt] += min / dwHandWeaponBase.dwDiv;
-          baseMax[dt] += max / dwHandWeaponBase.dwDiv;
+          const handEffectiveness = effectiveness * handDamageScale(dt, hand);
+          const innateFlat = dt === 'Cold' ? wardAsCold : 0;
+          const min = (innateFlat + skillDb.sum('BASE', `${dt}Min`, flags, kwFlags)) * handEffectiveness;
+          const max = (innateFlat + skillDb.sum('BASE', `${dt}Max`, flags, kwFlags)) * handEffectiveness;
+          if (dwHandWeaponBase) {
+            dwHandWeaponBase[`${hand}Min`][dt] += min;
+            dwHandWeaponBase[`${hand}Max`][dt] += max;
+          }
+          if (poe1Attack) flatScaleByType[dt] += handEffectiveness / divisor;
+          baseMin[redirectAddedDamage ?? dt] += min / divisor;
+          baseMax[redirectAddedDamage ?? dt] += max / divisor;
         }
       }
-    } finally {
-      skillDb.setCondition('MainHandAttack', prevMain);
-      skillDb.setCondition('OffHandAttack', prevOff);
+    } else {
+      const offHandOnly = isShieldOffHandAttack || (!forceMainHand && prevOff && !prevMain);
+      if (poe1Attack) {
+        skillDb.setCondition('MainHandAttack', !offHandOnly && !isNonWeaponAttack && !isUnarmedConcoction);
+        skillDb.setCondition('OffHandAttack', offHandOnly);
+      }
+      for (const dt of DAMAGE_TYPES) {
+        const innateFlat = dt === 'Cold' ? wardAsCold : 0;
+        const addMin = innateFlat + skillDb.sum('BASE', `${dt}Min`, flags, kwFlags);
+        const addMax = innateFlat + skillDb.sum('BASE', `${dt}Max`, flags, kwFlags);
+        const handEffectiveness = forceMainHand
+          ? effectiveness * handDamageScale(dt, offHandOnly ? 'off' : 'main')
+          : flatEffectiveness;
+        flatScaleByType[dt] = handEffectiveness;
+        baseMin[redirectAddedDamage ?? dt] += addMin * handEffectiveness;
+        baseMax[redirectAddedDamage ?? dt] += addMax * handEffectiveness;
+      }
     }
-  } else {
-    for (const dt of DAMAGE_TYPES) {
-      const innateFlat = dt === 'Cold' ? wardAsCold : 0;
-      const addMin = innateFlat + skillDb.sum('BASE', `${dt}Min`, flags, kwFlags);
-      const addMax = innateFlat + skillDb.sum('BASE', `${dt}Max`, flags, kwFlags);
-      const handEffectiveness = forceMainHand
-        ? effectiveness * handDamageScale(dt, 'main')
-        : doubleHitsDualWield
-          ? effectiveness * (handDamageScale(dt, 'main') + handDamageScale(dt, 'off'))
-          : alternatingDualWield
-            ? effectiveness * ((handDamageScale(dt, 'main') + handDamageScale(dt, 'off')) / 2)
-            : flatEffectiveness;
-      flatScaleByType[dt] = handEffectiveness;
-      baseMin[redirectAddedDamage ?? dt] += addMin * handEffectiveness;
-      baseMax[redirectAddedDamage ?? dt] += addMax * handEffectiveness;
-    }
+  } finally {
+    skillDb.setCondition('MainHandAttack', prevMain);
+    skillDb.setCondition('OffHandAttack', prevOff);
   }
   if (build.game === 'poe1' && isAttack && !isShieldOffHandAttack && mainWeaponStats) {
     const lifeFire = Math.ceil(skillDb.sum('BASE', 'WeaponAddedFireFromLifePct', flags, kwFlags) * _defence.life / 100);
