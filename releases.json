@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.90",
+      "tag": "v0.9.90",
+      "commit": "228c0494",
+      "deploymentId": "9e9eef84-4804-488c-b948-236f384bde42",
+      "previewUrl": "https://9e9eef84.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add missing PoE 2 1.0 item-granted and triggered active skills with official icons, per-level requirements, and Prism of Belief mappings, fix Maxroll multi-variant skill slot restoration and localized title tie-breaking, and omit removed legacy Bleed I-IV supports from gem pickers and .build planner exports with trilingual notices",
+      "status": "active",
+      "deployedAt": "2026-12-29T00:19:32.000Z"
+    },
+    {
       "version": "0.9.89",
       "tag": "v0.9.89",
       "commit": "6bd51835",
@@ -11,7 +22,7 @@
       "previewUrl": "https://2371cdab.webpob.pages.dev",
       "branch": "main",
       "notes": "Calibrate PoE 1 boss skill preset penetrations with explicit Panel vs Effective Resistance breakdowns in Calcs, add Eternal Damnation additive Elemental Damage Reduction parsing and localization, and align PoE 1 defensive mechanics (Arctic Armour/Tempest Shield/Petrified Blood, Unbreakable/Fourth Vow, Brass Dome, Progenesis, Emperor's Vigilance, and hit armour DR rounding)",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-28T16:28:57.065Z"
     },
     {
@@ -1598,5 +1609,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-28T16:28:57.065Z"
+  "updatedAt": "2026-12-29T00:19:32.000Z"
 }
