@@ -22,6 +22,8 @@ export interface PoolZeroingAndKeystoneContext {
   minionChaosResist?: number;
   /** Optional base max Attack Block chance before modifiers (default 75). */
   baseMaxBlockChance?: number;
+  /** Optional passive tree version for the PoE 1 Versatile Combatant fallback. */
+  treeVersion?: string;
   /** Optional raw Attack Block chance before cap (for Versatile Combatant overcap conversion). */
   rawAttackBlockChance?: number;
 }
@@ -62,6 +64,23 @@ export const ARMOUR_SLOTS_FOR_APOSTATE = new Set([
   'weapon 2',
   'weapon 2 swap',
 ]);
+
+export function applyPoe1VersatileCombatantCaps(db: ModDB, treeVersion?: string): void {
+  const [major, minor] = (treeVersion ?? '').split(/[_.]/).map(Number);
+  const legacyTree = major !== undefined && major > 0 && (major < 3 || (major === 3 && minor !== undefined && minor < 25));
+  const penalty = legacyTree ? -25 : -10;
+  const source = 'Keystone: Versatile Combatant (Maximum Block)';
+  for (const name of ['BlockChanceMax', 'SpellBlockChanceMax']) {
+    const fallback = db.entriesByPrefix(name).find(([key]) => key === name)?.[1]
+      .find(mod => mod.type === 'BASE' && mod.source === source);
+    if (fallback) {
+      // Setup can run without the build's tree version.
+      fallback.value = penalty;
+    } else if (!hasStatSource(db, name, 'BASE', 'versatile combatant')) {
+      db.addMod(mkMod(name, 'BASE', penalty, source));
+    }
+  }
+}
 
 /**
  * Applies pool-zeroing (`Mana = 0`, `EnergyShield = 0`), Life/ES conversions, and endgame
@@ -114,6 +133,11 @@ export function applyPoolZeroingAndKeystoneRules(
   const hasLine = (re: RegExp): boolean => allLines.some((l) => re.test(l));
 
   const appliedRules: string[] = [];
+
+  if (game === 'poe1' && (hasNode('acrobatics') || db.flag('Acrobatics')) &&
+      !db.flag('ConvertSpellSuppressionToSpellDodge')) {
+    db.addMod(mkMod('ConvertSpellSuppressionToSpellDodge', 'FLAG', true, 'Keystone: Acrobatics'));
+  }
 
   // PoB 2 #2681: Life recharge and disabling ES recharge are independent effects.
   // Keep the legacy EternalYouth parser flag as an alias for the replacement variant.
@@ -568,11 +592,15 @@ export function applyPoolZeroingAndKeystoneRules(
     if (!db.flag('VersatileCombatant')) {
       db.addMod(mkMod('VersatileCombatant', 'FLAG', true, src));
     }
-    if (!hasStatSource(db, 'BlockChanceMax', 'BASE', 'versatile combatant')) {
-      db.addMod(mkMod('BlockChanceMax', 'BASE', -10, src));
-    }
-    if (!hasStatSource(db, 'SpellBlockChanceMax', 'BASE', 'versatile combatant')) {
-      db.addMod(mkMod('SpellBlockChanceMax', 'BASE', -10, src));
+    if (game === 'poe1') {
+      applyPoe1VersatileCombatantCaps(db, ctx.treeVersion);
+    } else {
+      if (!hasStatSource(db, 'BlockChanceMax', 'BASE', 'versatile combatant')) {
+        db.addMod(mkMod('BlockChanceMax', 'BASE', -10, src));
+      }
+      if (!hasStatSource(db, 'SpellBlockChanceMax', 'BASE', 'versatile combatant')) {
+        db.addMod(mkMod('SpellBlockChanceMax', 'BASE', -10, src));
+      }
     }
     const maxAttackBlock = Math.min(
       90,
@@ -581,9 +609,12 @@ export function applyPoolZeroingAndKeystoneRules(
     const rawAttackBlock = ctx.rawAttackBlockChance ?? db.calcStat('BlockChance').total;
     const overcap = Math.max(0, Math.floor(rawAttackBlock + 1e-6) - maxAttackBlock);
     if (overcap > 0) {
-      versatileCombatantSpellBlockBonus = overcap * 2;
+      const bonus = overcap * (game === 'poe1' ? db.max('VersatileCombatantRatio') || 2 : 2);
       if (!hasStatSource(db, 'SpellBlockChance', 'BASE', 'versatile combatant')) {
+        versatileCombatantSpellBlockBonus = bonus;
         db.addMod(mkMod('SpellBlockChance', 'BASE', versatileCombatantSpellBlockBonus, src));
+      } else if (game === 'poe2') {
+        versatileCombatantSpellBlockBonus = bonus;
       }
     }
     appliedRules.push('VersatileCombatant');
