@@ -544,6 +544,7 @@ export interface EnemyDebuffConfig {
   scorchValue?: number;
   brittleValue?: number;
   witheredStacks?: number;
+  festeringWoundsStacks?: number;
   enemyIntimidated?: boolean;
   enemyUnnerved?: boolean;
   enemyFireExposure?: boolean;
@@ -558,7 +559,28 @@ export interface EnemyDebuffConfig {
   enemyCrushed?: boolean;
 }
 
-/** Injects standardized combat debuffs (Shock, Scorch, Brittle, Wither, Exposure, Intimidated, Unnerved) into `enemyDb`. */
+/** Apply the PoE 2 debuff once to a shared enemy and return its effective stack count. */
+export function applyFesteringWoundsToEnemyDb(enemyDb: ModDB, rawStacks: number): number {
+  const alreadyApplied = enemyDb.getEvalContext().multipliers.FesteringWounds ?? 0;
+  const stacks = clamp(Math.trunc(alreadyApplied > 0 ? alreadyApplied : rawStacks), 0, 20);
+  if (!(stacks > 0)) return 0;
+
+  if (!(alreadyApplied > 0)) {
+    enemyDb.addMod({
+      name: 'PoisonDamageTaken',
+      type: 'MORE',
+      value: 2 * stacks,
+      flags: 0,
+      keywordFlags: 0,
+      source: `Festering Wounds (${stacks})`,
+    });
+  }
+  enemyDb.setMultiplier('FesteringWounds', stacks);
+  enemyDb.setCondition('EnemyHasFesteringWounds', true);
+  return stacks;
+}
+
+/** Injects standardized combat debuffs into `enemyDb`. */
 export function applyEnemyDebuffsToEnemyDb(enemyDb: ModDB, cfg: EnemyDebuffConfig): void {
   const game = cfg.game ?? 'poe1';
   if (cfg.enemyShocked && (cfg.shockValue ?? 0) > 0) {
@@ -599,6 +621,9 @@ export function applyEnemyDebuffsToEnemyDb(enemyDb: ModDB, cfg: EnemyDebuffConfi
       keywordFlags: 0,
       source: `Withered (${stacks})`,
     });
+  }
+  if (game === 'poe2' && cfg.festeringWoundsStacks !== undefined) {
+    applyFesteringWoundsToEnemyDb(enemyDb, cfg.festeringWoundsStacks);
   }
   if (cfg.enemyIntimidated) {
     enemyDb.setCondition('Intimidated', true);

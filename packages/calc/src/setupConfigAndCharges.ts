@@ -31,6 +31,7 @@ import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
 import { applyPoe1PlayerResistancesToMinions, poe1GolemType } from './poe1/poe1MinionRuntime.js';
 import { resolvePoe2LinkedGemBonuses } from './poe2/bannerSupports.js';
+import { applyFesteringWoundsToEnemyDb } from './actorBusRuntime.js';
 
 // Combined ailment lines already emit SelfShockEffect alongside SelfAilmentEffect.
 export const SELF_SHOCK_EFFECT_STATS = ['SelfShockEffect', 'ShockEffectOnSelf', 'AilmentEffectOnSelf'] as const;
@@ -979,8 +980,18 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       auraEnemyDb.setMultiplier('WitheredStack', stacks);
     }
   }
-  // Upstream PoB 2 CalcPerform.lua:718-721: Incision stacks grant +10% * (1 + IncisionEffect/100) SelfBleedChance per stack (up to 10)
   if (build.game === 'poe2') {
+    const rawFesteringWounds = Number(
+      cfg.festeringWoundsStacks ??
+        cfg.rawInputs?.multiplierFesteringWounds ??
+        cfg.rawInputs?.multiplierFesteringWoundStackCount ??
+        auraEnemyDb.getEvalContext().multipliers.FesteringWounds ??
+        db.getEvalContext().multipliers.FesteringWounds ??
+        0,
+    );
+    db.setMultiplier('FesteringWounds', applyFesteringWoundsToEnemyDb(auraEnemyDb, rawFesteringWounds));
+
+    // Upstream PoB 2 CalcPerform.lua:718-721: Incision stacks grant SelfBleedChance (up to 10 stacks).
     const rawIncisionStacks = Number(
       auraEnemyDb.getEvalContext().multipliers.IncisionStack ??
         db.getEvalContext().multipliers.IncisionStack ??

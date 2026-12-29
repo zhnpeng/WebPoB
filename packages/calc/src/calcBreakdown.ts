@@ -181,7 +181,7 @@ function thresholdRows(t: NonNullable<CalcDefenceResult['thresholds']>): StatBre
 
 function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefenceResult,
   offence: CalcOffenceOutput, offenceRows: StatBreakdownRow[], defenceRows: StatBreakdownRow[]) {
-  const { db, ruleset } = setup;
+  const { db, auraEnemyDb, ruleset } = setup;
   const { defence: d } = def;
   const ctx = db.getEvalContext();
   const sim = d.mitigationBreakdown;
@@ -310,6 +310,19 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       }
     } else {
       mods = db.calcStat(names, skillFlags);
+      if (build.game === 'poe2' && name === 'Poison') {
+        const ailmentFlags = ModFlag.Dot | ModFlag.Ailment;
+        const poisonKw = KeywordFlag.Ailment | KeywordFlag.Poison | KeywordFlag.Chaos | KeywordFlag.ChaosDot |
+          (skillFlags === ModFlag.Attack ? KeywordFlag.Attack : skillFlags === ModFlag.Spell ? KeywordFlag.Spell : 0);
+        const magnitude = db.calcStat(['AilmentEffect', 'AilmentMagnitude', 'DamagingAilmentMagnitude', 'PoisonMagnitude'],
+          ailmentFlags, poisonKw);
+        const poisonRate = db.calcStat(['AilmentFaster', 'PoisonFaster', 'AilmentDealDamageFaster', 'DamageFaster',
+          'AilmentSlower', 'PoisonSlower'], skillFlags | ailmentFlags, poisonKw);
+        const taken = auraEnemyDb.calcStat(['DamageTaken', 'DotDamageTaken', 'DamageTakenOverTime',
+          'ChaosDamageTaken', 'ChaosDamageTakenOverTime', 'PoisonDamageTaken', 'ChaosResist'], ailmentFlags, poisonKw);
+        extraSources = [...stagedSources(magnitude), ...stagedSources(poisonRate), ...stagedSources(taken),
+          ...stagedSources(auraEnemyDb.calcStat('SelfPoisonFaster'))];
+      }
     }
     add('offence_ailment', name + ' DPS', zh + '每秒伤害', tw + '每秒傷害', rate, '/s', [...stagedSources(mods), ...extraSources], [
       step('inc', 'Increased Damage', '伤害提高', '傷害增加', mods.incPct + '%'),
