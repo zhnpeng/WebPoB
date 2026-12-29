@@ -2047,6 +2047,57 @@ describe('Weapon Set III character import', () => {
     }
   });
 
+  it('drops duplicate Lv19 bare rows instead of valid Lv17 bare rows across 19/18/17 grants and does not match implicit Lv20 default to Ring 2', () => {
+    // 1. Offhand/Offhand2/Offhand3 grants at 19/18/17 with [bare Lv19, bare Lv19, unlevelled Vitality, bare Lv17] -> [0, 20, 0]
+    const threeGrantDupBare = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Offhand', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3, implicitMods: ['Grants Skill: Level 19 Transience'] },
+        { inventoryId: 'Offhand2', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3, implicitMods: ['Grants Skill: Level 18 Transience'] },
+        { inventoryId: 'Offhand3', name: 'The Sands of Time', baseType: 'Hourglass Focus', frameType: 3, implicitMods: ['Grants Skill: Level 17 Transience'] },
+      ] },
+      skills: { skills: [
+        { baseType: 'Transience', properties: [levelProperty(19)], socketedItems: [] },
+        { baseType: 'Transience', properties: [levelProperty(19)], socketedItems: [] },
+        { baseType: 'Transience', socketedItems: [{ baseType: 'Vitality', support: true }] },
+        { baseType: 'Transience', properties: [levelProperty(17)], socketedItems: [] },
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+      ] },
+    });
+    for (const version of [threeGrantDupBare, xmlToBuild(buildToPobXml(threeGrantDupBare))]) {
+      const groups = version.skills.filter(group => group.gems[0]?.gemId === 'poe2_transience');
+      expect(groups).toHaveLength(3);
+      expect(groups.find(group => group.slot === 'Weapon 2')?.gems).toMatchObject([{ level: 19, fromItem: true }]);
+      expect(groups.find(group => group.slot === 'Weapon 2 Swap')?.gems).toMatchObject([
+        { level: 18, fromItem: true }, { gemId: 'poe2_vitalitysupport' },
+      ]);
+      expect(groups.find(group => group.slot === 'Weapon 2 Set 3')?.gems).toMatchObject([{ level: 17, fromItem: true }]);
+      expect([1, 2, 3].map(set => calculateBuild({ ...version, activeWeaponSet: set as 1 | 2 | 3 }).defence.spiritReserved))
+        .toEqual([0, 20, 0]);
+    }
+
+    // 2. Single unlevelled Transience + Vitality row with Ring Lv19 and Ring2 Lv20 grants attaches to Ring 1 (clearing Ring 2 keeps 20 Spirit)
+    const ringUnlevelled = parseWeGamePoe2Build({
+      equipments: { equipments: [
+        { inventoryId: 'Ring', baseType: 'Iron Ring', implicitMods: ['Grants Skill: Level 19 Transience'] },
+        { inventoryId: 'Ring2', baseType: 'Iron Ring', implicitMods: ['Grants Skill: Level 20 Transience'] },
+      ] },
+      skills: { skills: [
+        { baseType: 'Transience', socketedItems: [{ baseType: 'Vitality', support: true }] },
+        { inventoryId: 'SkillSlots', baseType: 'Fireball' },
+      ] },
+    });
+    for (const version of [ringUnlevelled, xmlToBuild(buildToPobXml(ringUnlevelled))]) {
+      const group = version.skills.find(g => g.gems[0]?.gemId === 'poe2_transience');
+      expect(group).toMatchObject({
+        slot: 'Ring 1',
+        gems: [{ gemId: 'poe2_transience', level: 19, fromItem: true }, { gemId: 'poe2_vitalitysupport' }],
+      });
+      const withoutRing2 = { ...version, equipped: { ...version.equipped } };
+      delete withoutRing2.equipped['Ring 2'];
+      expect(calculateBuild(withoutRing2).defence.spiritReserved).toBe(20);
+    }
+  });
+
   it.each([
     { secondEntry: false, support: false, weaponLevel: 19, set2Resist: 28 },
     { secondEntry: true, support: false, weaponLevel: 19, set2Resist: 28 },

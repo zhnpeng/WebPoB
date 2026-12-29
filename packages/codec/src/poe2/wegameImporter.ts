@@ -1837,48 +1837,22 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     return { activeDef: matched };
   };
 
-  const linkedRowsByGrants = new Map<ItemGrantMatch[], number>();
-  const rawBareRowsByGrants = new Map<ItemGrantMatch[], number>();
-  const linkedLevelsByGrants = new Map<ItemGrantMatch[], Map<number, number>>();
-  const skillRows = (bundle.skills?.skills ?? []).map(rawSk => {
+  const bareBucketCounts = new Map<string, number>();
+  const keptSkills = (bundle.skills?.skills ?? []).map(rawSk => {
     const supportList = rawSk.socketedItems ?? [];
     const { activeDef, skillMinion, nameSpec } = resolveWeGameMinionGem(rawSk);
     const itemGrants = activeDef && !rawSk.inventoryId ? grantsByGemId.get(activeDef.id) : undefined;
-    const gemMeta = extractGemLevelAndQuality(rawSk.properties);
-    if (itemGrants?.length) {
-      if (supportList.length > 0) {
-        linkedRowsByGrants.set(itemGrants, (linkedRowsByGrants.get(itemGrants) ?? 0) + 1);
-        if (gemMeta.hasExplicitLevel) {
-          const byLevel = linkedLevelsByGrants.get(itemGrants) ?? new Map<number, number>();
-          byLevel.set(gemMeta.level, (byLevel.get(gemMeta.level) ?? 0) + 1);
-          linkedLevelsByGrants.set(itemGrants, byLevel);
-        }
-      } else if (!skillMinion && !nameSpec) {
-        rawBareRowsByGrants.set(itemGrants, (rawBareRowsByGrants.get(itemGrants) ?? 0) + 1);
-      }
-    }
-    return { rawSk, activeDef, skillMinion, nameSpec, supportList, itemGrants, ...gemMeta };
-  });
-
-  const bareRowsByGrants = new Map<ItemGrantMatch[], number>();
-  const keptSkills = skillRows.filter(({ activeDef, skillMinion, nameSpec, supportList, itemGrants, level, hasExplicitLevel }) => {
+    return { rawSk, activeDef, skillMinion, nameSpec, supportList, itemGrants, ...extractGemLevelAndQuality(rawSk.properties) };
+  }).filter(({ activeDef, skillMinion, nameSpec, supportList, itemGrants, level, hasExplicitLevel }) => {
     if (!activeDef || supportList.length > 0) return true;
 
-    // Keep enough bare rows to claim equipment grants not represented by linked rows,
-    // skipping redundant bare copies of an already-linked grant level when other bare rows remain.
+    // Cap identical bare item-grant rows per level bucket while letting the global
+    // grant solver choose which bare rows best match the equipped grants.
     if (itemGrants?.length && !skillMinion && !nameSpec) {
-      const remainingRawBare = (rawBareRowsByGrants.get(itemGrants) ?? 1) - 1;
-      rawBareRowsByGrants.set(itemGrants, remainingRawBare);
-      const bareCount = bareRowsByGrants.get(itemGrants) ?? 0;
-      const linkedCount = linkedRowsByGrants.get(itemGrants) ?? 0;
-      const maxBare = itemGrants.length - linkedCount;
-      if (bareCount >= maxBare) return false;
-      if (hasExplicitLevel && remainingRawBare >= maxBare - bareCount) {
-        const grantsAtLevel = itemGrants.filter(grant => grant.level === level).length;
-        const linkedAtLevel = linkedLevelsByGrants.get(itemGrants)?.get(level) ?? 0;
-        if (grantsAtLevel > 0 && linkedAtLevel >= grantsAtLevel) return false;
-      }
-      bareRowsByGrants.set(itemGrants, bareCount + 1);
+      const bucketKey = `${activeDef.id}:${hasExplicitLevel ? level : 'u'}`;
+      const seen = bareBucketCounts.get(bucketKey) ?? 0;
+      if (seen >= Math.max(2, itemGrants.length)) return false;
+      bareBucketCounts.set(bucketKey, seen + 1);
       return true;
     }
 
@@ -1903,16 +1877,19 @@ export function parseWeGamePoe2BuildWithDiagnostics(
   }
 
   const assignedGrants = new Map<KeptSkill, ItemGrantMatch>();
+  const droppedBareEntries = new Set<KeptSkill>();
   const missingGrantsByEntry = new Map<KeptSkill, ItemGrantMatch[]>();
   for (const [itemGrants, entries] of entriesByItemGrants) {
     if (entries.length < 2) continue;
     const usedGrantIndices = new Set<number>();
     if (itemGrants.length <= 8) {
-      // Globally maximize (1) linked explicit-level matches, (2) total explicit-level
-      // matches, then (3) preserve canonical slot order (minimum inversions & displacement).
+      // Globally maximize (1) distinct grants covered, (2) linked explicit-level matches,
+      // (3) total explicit-level matches, then (4) preserve canonical slot order
+      // (minimum inversions & displacement), dropping redundant surplus bare rows.
       const m = entries.length;
       const n = itemGrants.length;
-      const nullQuota = Math.max(0, m - n);
+      const linkedCount = entries.filter(e => e.supportList.length > 0).length;
+      const excessLinkedQuota = Math.max(0, linkedCount - n);
       const remLinkedPossible = new Array<number>(m + 1).fill(0);
       const remTotalPossible = new Array<number>(m + 1).fill(0);
       for (let i = m - 1; i >= 0; i--) {
@@ -1920,32 +1897,52 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         remLinkedPossible[i] = remLinkedPossible[i + 1]! + (e.hasExplicitLevel && e.supportList.length > 0 ? 1 : 0);
         remTotalPossible[i] = remTotalPossible[i + 1]! + (e.hasExplicitLevel ? 1 : 0);
       }
-      const current = new Array<number>(m).fill(-1);
+      // -2 = dropped bare row, -1 = excess linked row (only when linkedCount > n), 0..n-1 = grant index
+      const current = new Array<number>(m).fill(-2);
+      const keptGrants: number[] = [];
       let bestPick: number[] | undefined;
+      let bestAssigned = -1;
       let bestLinked = -1;
       let bestTotal = -1;
       let bestNegInv = -Infinity;
       let bestNegDisp = -Infinity;
       const used = new Array<boolean>(n).fill(false);
 
-      const search = (idx: number, nullsLeft: number, linked: number, total: number, inv: number, disp: number) => {
+      const search = (
+        idx: number,
+        excessLinkedLeft: number,
+        assigned: number,
+        linked: number,
+        total: number,
+        inv: number,
+        disp: number,
+      ) => {
         if (bestPick !== undefined) {
-          const maxLinked = linked + remLinkedPossible[idx]!;
-          const maxTotal = total + remTotalPossible[idx]!;
-          if (maxLinked < bestLinked || (maxLinked === bestLinked && maxTotal < bestTotal)) return;
+          let unusedLeft = 0;
+          for (let g = 0; g < n; g++) if (!used[g]) unusedLeft++;
+          const maxAssigned = assigned + Math.min(unusedLeft, m - idx);
+          if (maxAssigned < bestAssigned) return;
+          if (maxAssigned === bestAssigned) {
+            const maxLinked = linked + remLinkedPossible[idx]!;
+            const maxTotal = total + remTotalPossible[idx]!;
+            if (maxLinked < bestLinked || (maxLinked === bestLinked && maxTotal < bestTotal)) return;
+          }
         }
         if (idx === m) {
           const negInv = -inv;
           const negDisp = -disp;
           if (
             bestPick === undefined ||
-            linked > bestLinked ||
-            (linked === bestLinked &&
-              (total > bestTotal ||
-                (total === bestTotal &&
-                  (negInv > bestNegInv || (negInv === bestNegInv && negDisp > bestNegDisp)))))
+            assigned > bestAssigned ||
+            (assigned === bestAssigned &&
+              (linked > bestLinked ||
+                (linked === bestLinked &&
+                  (total > bestTotal ||
+                    (total === bestTotal &&
+                      (negInv > bestNegInv || (negInv === bestNegInv && negDisp > bestNegDisp)))))))
           ) {
             bestPick = [...current];
+            bestAssigned = assigned;
             bestLinked = linked;
             bestTotal = total;
             bestNegInv = negInv;
@@ -1954,42 +1951,53 @@ export function parseWeGamePoe2BuildWithDiagnostics(
           return;
         }
         const entry = entries[idx]!;
-        const slotsLeft = m - idx;
-        let unusedGrantsLeft = 0;
-        for (let g = 0; g < n; g++) if (!used[g]) unusedGrantsLeft++;
-        if (unusedGrantsLeft > 0 && slotsLeft - nullsLeft > 0) {
-          for (let g = 0; g < n; g++) {
-            if (used[g]) continue;
-            const exact = entry.hasExplicitLevel && itemGrants[g]!.level === entry.level;
-            const addLinked = exact && entry.supportList.length > 0 ? 1 : 0;
-            const addTotal = exact ? 1 : 0;
-            let addInv = 0;
-            for (let p = 0; p < idx; p++) {
-              if (current[p]! > g) addInv++;
-            }
-            used[g] = true;
-            current[idx] = g;
-            search(idx + 1, nullsLeft, linked + addLinked, total + addTotal, inv + addInv, disp + Math.abs(g - idx));
-            used[g] = false;
-            current[idx] = -1;
+        const isLinked = entry.supportList.length > 0;
+        const keptPos = keptGrants.length;
+        for (let g = 0; g < n; g++) {
+          if (used[g]) continue;
+          const exact = entry.hasExplicitLevel && itemGrants[g]!.level === entry.level;
+          const addLinked = exact && isLinked ? 1 : 0;
+          const addTotal = exact ? 1 : 0;
+          let addInv = 0;
+          for (let p = 0; p < keptPos; p++) {
+            if (keptGrants[p]! > g) addInv++;
           }
+          used[g] = true;
+          current[idx] = g;
+          keptGrants.push(g);
+          search(
+            idx + 1,
+            excessLinkedLeft,
+            assigned + 1,
+            linked + addLinked,
+            total + addTotal,
+            inv + addInv,
+            disp + Math.abs(g - keptPos),
+          );
+          keptGrants.pop();
+          used[g] = false;
         }
-        if (nullsLeft > 0) {
+        if (!isLinked) {
+          current[idx] = -2;
+          search(idx + 1, excessLinkedLeft, assigned, linked, total, inv, disp);
+        } else if (excessLinkedLeft > 0) {
           current[idx] = -1;
-          search(idx + 1, nullsLeft - 1, linked, total, inv, disp);
+          search(idx + 1, excessLinkedLeft - 1, assigned, linked, total, inv, disp);
         }
       };
 
-      search(0, nullQuota, 0, 0, 0, 0);
+      search(0, excessLinkedQuota, 0, 0, 0, 0, 0);
       for (let i = 0; i < m; i++) {
         const entry = entries[i]!;
-        const gIdx = bestPick?.[i] ?? -1;
+        const gIdx = bestPick?.[i] ?? -2;
         if (gIdx >= 0) {
           usedGrantIndices.add(gIdx);
           assignedGrants.set(entry, itemGrants[gIdx]!);
-        } else {
+        } else if (gIdx === -1) {
           const fallback = itemGrants.find(grant => entry.hasExplicitLevel && grant.level === entry.level) ?? itemGrants[0]!;
           assignedGrants.set(entry, fallback);
+        } else {
+          droppedBareEntries.add(entry);
         }
       }
     } else {
@@ -2025,27 +2033,31 @@ export function parseWeGamePoe2BuildWithDiagnostics(
         if (gIdx !== undefined) {
           usedGrantIndices.add(gIdx);
           assignedGrants.set(entry, itemGrants[gIdx]!);
-        } else {
+        } else if (entry.supportList.length > 0) {
           assignedGrants.set(entry, itemGrants.find(grant => entry.hasExplicitLevel && grant.level === entry.level) ?? itemGrants[0]!);
+        } else {
+          droppedBareEntries.add(entry);
         }
       }
     }
     const remaining = itemGrants.filter((_, idx) => !usedGrantIndices.has(idx));
 
     // Profiles can omit a row for an equipped grant. Keep the strongest remaining grant in each omitted scope.
-    const assignedScopes = new Set(entries.map(entry => assignedGrants.get(entry)!.weaponSet));
+    const survivingEntries = entries.filter(entry => !droppedBareEntries.has(entry));
+    const assignedScopes = new Set(survivingEntries.map(entry => assignedGrants.get(entry)!.weaponSet));
     const missingGrantsByScope = new Map<WeaponSetId | null, ItemGrantMatch>();
     for (const grant of remaining) {
       if (assignedScopes.has(grant.weaponSet)) continue;
       const existing = missingGrantsByScope.get(grant.weaponSet);
       if (!existing || grant.level > existing.level) missingGrantsByScope.set(grant.weaponSet, grant);
     }
-    if (missingGrantsByScope.size > 0) {
-      missingGrantsByEntry.set(entries[entries.length - 1]!, [...missingGrantsByScope.values()]);
+    if (missingGrantsByScope.size > 0 && survivingEntries.length > 0) {
+      missingGrantsByEntry.set(survivingEntries[survivingEntries.length - 1]!, [...missingGrantsByScope.values()]);
     }
   }
 
   for (const entry of keptSkills) {
+    if (droppedBareEntries.has(entry)) continue;
     const { rawSk, activeDef, skillMinion, nameSpec, supportList, itemGrants, level, hasExplicitLevel, quality, spiritReservation } = entry;
     const parentSkillName = cleanWeGameMarkup(rawSk.baseType || rawSk.typeLine);
     if (!activeDef) {
@@ -2136,7 +2148,7 @@ export function parseWeGamePoe2BuildWithDiagnostics(
     } else if (itemGrants?.length) {
       for (const grant of itemGrants) {
         const existing = grantsByScope.get(grant.weaponSet);
-        if (!existing || (existing.level !== level && grant.level === level)) {
+        if (!existing || (hasExplicitLevel && existing.level !== level && grant.level === level)) {
           grantsByScope.set(grant.weaponSet, grant);
         }
       }
