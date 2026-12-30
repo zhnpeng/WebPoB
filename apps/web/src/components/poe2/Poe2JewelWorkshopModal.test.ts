@@ -3,9 +3,9 @@ import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { parseTimelessJewel, resolveActiveSocketedJewels } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
-import type { Build } from '@webpob/core';
+import type { Build, Locale } from '@webpob/core';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTreeData } from '@webpob/data';
-import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, POE2_TIMELESS_DESECRATED_OVERRIDES, toTraditionalZh } from '@webpob/i18n';
 import { resolveCraftingItem } from '../ItemsTab';
 import {
   adornedEffectLine, adornedModes, adornedSourceLine, buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
@@ -31,9 +31,10 @@ vi.mock('react', async original => ({
 }));
 
 let build: Build;
+let locale: Locale = 'en';
 vi.mock('../../store/useWebPobStore', () => ({
   useWebPobStore: () => ({
-    build, locale: 'en', transformBuild: (update: (current: Build) => Build) => { build = update(build); },
+    build, locale, transformBuild: (update: (current: Build) => Build) => { build = update(build); },
   }),
 }));
 vi.mock('../../workers/calcWorkerClient', () => ({
@@ -55,6 +56,92 @@ function workshopElements(value: unknown): WorkshopElement[] {
   const element = value as WorkshopElement;
   return [element, ...workshopElements(element.props.children)];
 }
+
+async function openTimelessWorkshop(treeVersion: '1_0' | '0_5', socketNodeId: number) {
+  const tree = hydrateCompactTree(readData(`poe2-tree-${treeVersion}.json`));
+  registerTreeData(tree);
+  build = createEmptyBuild('poe2');
+  build.classId = 'Witch';
+  const allocated = new Set([tree.classStartNodeIds.Witch!]);
+  for (const nodeId of findShortestPathToNode(tree, allocated, socketNodeId)) allocated.add(nodeId);
+  build.tree = { ...build.tree, treeVersion, allocatedNodeIds: [...allocated] };
+
+  hooks.slots = [];
+  const onOpenTimelessFinder = vi.fn();
+  const render = () => {
+    hooks.cursor = 0;
+    hooks.effects = [];
+    const elements = workshopElements(Poe2JewelWorkshopModal({ socketNodeId, onClose: vi.fn(), onOpenTimelessFinder }));
+    return (id: string) => elements.find(element => element.props['data-testid'] === `poe2-workshop-${id}`);
+  };
+  render();
+  hooks.effects.find(effect => effect.deps.length === 0)!.run();
+  await Promise.resolve();
+  return { render, onOpenTimelessFinder };
+}
+
+it.each([
+  ['zh-CN', 'https://poe.game.qq.com', '查找理想种子', '市集直查此种子'],
+  ['en', 'https://www.pathofexile.com', 'Find Ideal Seeds', 'Search This Seed on Trade'],
+  ['zh-TW', 'https://www.pathofexile.com', '搜尋理想種子', '市集直查此種子'],
+] as const)('opens the Finder with the workshop parameters and links to exact Trade2 seeds in %s', async (language, origin, finderText, tradeText) => {
+  locale = language;
+  try {
+    const socketNodeId = 38615;
+    const { render, onOpenTimelessFinder } = await openTimelessWorkshop('1_0', socketNodeId);
+    const jewels = [
+      { name: 'Heroic Tragedy', jewelKey: 'heroicTragedy', conquerors: [['Vorana', 21], ['Medved', 22], ['Olroth', 23]] },
+      { name: 'Undying Hate', jewelKey: 'undyingHate', conquerors: [['Amanamu', 24], ['Kulemak', 25], ['Kurgal', 26], ['Tecrod', 27], ['Ulaman', 28]] },
+    ] as const;
+    let field = render();
+    const change = (id: string, value: string) => {
+      field(id)!.props.onChange({ target: { value }, currentTarget: { value } });
+      field = render();
+    };
+
+    for (const { name, jewelKey, conquerors } of jewels) {
+      change('kind', name);
+      change('seed', '123');
+      const overrides = jewelKey === 'undyingHate' ? [POE2_TIMELESS_DESECRATED_OVERRIDES[0]!.en] : [];
+      if (overrides.length) change('desecrated-override-1', overrides[0]!);
+      for (const [conqueror, statId] of conquerors) {
+        change('conqueror', conqueror);
+        const finder = field('open-timeless-finder')!;
+        expect(finder.props.children).toBe(finderText);
+        finder.props.onClick();
+        expect(onOpenTimelessFinder).toHaveBeenLastCalledWith({
+          socketNodeId, jewelKey, conqueror, seed: 123, desecratedOverrides: overrides,
+        });
+
+        const trade = field('trade-seed-link')!;
+        expect(trade.type).toBe('a');
+        expect(trade.props).toMatchObject({ children: tradeText, target: '_blank', rel: 'noopener noreferrer' });
+        const url = new URL(trade.props.href);
+        expect(url.origin).toBe(origin);
+        expect(url.pathname).toBe('/trade2/search/poe2');
+        expect(JSON.parse(url.searchParams.get('q')!).query.stats[0].filters).toEqual([
+          { id: `explicit.stat_3418580811|${statId}`, value: { min: 123, max: 123 }, disabled: false },
+        ]);
+      }
+    }
+
+    change('seed', '');
+    expect(field('trade-seed-link')).toBeUndefined();
+    field('open-timeless-finder')!.props.onClick();
+    expect(onOpenTimelessFinder).toHaveBeenLastCalledWith(expect.objectContaining({ seed: undefined }));
+  } finally {
+    locale = 'en';
+  }
+});
+
+it('offers exact seed trade on historical trees without opening an unsupported Finder', async () => {
+  const { render } = await openTimelessWorkshop('0_5', 38615);
+  render()('kind')!.props.onChange({ target: { value: 'Heroic Tragedy' } });
+  render()('conqueror')!.props.onChange({ target: { value: 'Medved' } });
+  const field = render();
+  expect(field('open-timeless-finder')).toBeUndefined();
+  expect(field('trade-seed-link')?.props.href).toMatch(/^https:\/\/www\.pathofexile\.com\/trade2\/search\/poe2\?q=/);
+});
 
 it.each([true, false])('edits the Historic jewel and reports socket conflicts with ignoreJewelLimits = %s', async ignoreJewelLimits => {
   const tree = hydrateCompactTree(readData('poe2-tree-1_0.json'));

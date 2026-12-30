@@ -18,6 +18,8 @@ import type {
   NodePowerHeatItem,
   TimelessSearchOptions,
   TimelessLiveMatch,
+  Poe2TimelessSearchOptions,
+  Poe2TimelessLiveMatch,
 } from './calc.worker';
 
 /** A dedicated worker lets cancellation discard all pending asset loads and CPU work. */
@@ -57,6 +59,62 @@ export function searchTimelessJewelsInWorker(
         worker.postMessage({ type: "CONFIG_DATA_CDN", requestId: 0, forceDisable: true } satisfies CalcWorkerRequest);
       }
       worker.postMessage({ type: "SEARCH_TIMELESS_JEWEL", requestId, build, options, locale } satisfies CalcWorkerRequest);
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
+/** Dedicated cancellable worker search + live Top-5 DPS/EHP impact preview for PoE 2 Timeless Jewels. */
+export function searchPoe2TimelessJewelsInWorker(
+  build: Build,
+  options: Poe2TimelessSearchOptions,
+  locale?: Locale,
+  signal?: AbortSignal,
+  timeoutMs = 30_000,
+): Promise<Poe2TimelessLiveMatch[]> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    if (typeof Worker === 'undefined') {
+      reject(new Error('Web Worker is unavailable in this environment'));
+      return;
+    }
+    const worker = new Worker(new URL('./calc.worker.ts', import.meta.url), { type: 'module' });
+    const requestId = ++seq;
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      worker.terminate();
+    };
+    const fail = (error: unknown) => {
+      cleanup();
+      reject(error);
+    };
+    const cancel = () => fail(signal?.reason);
+    const timer = setTimeout(() => fail(new TimelessTimeoutError()), timeoutMs);
+    signal?.addEventListener('abort', cancel, { once: true });
+    worker.onmessage = (event: MessageEvent<CalcWorkerResponse>) => {
+      const msg = event.data;
+      if (msg.requestId !== requestId) return;
+      if (msg.type === 'ERROR') {
+        fail(msg.name === 'TimelessTimeoutError' ? new TimelessTimeoutError() : new Error(msg.message));
+      } else if (msg.type === 'SEARCH_POE2_TIMELESS_JEWEL_RESULT') {
+        cleanup();
+        resolve(msg.items);
+      }
+    };
+    worker.onerror = event => fail(new Error(event.message || 'Calc worker error'));
+    try {
+      if (isDataCdnDisabledBySearch()) {
+        worker.postMessage({ type: 'CONFIG_DATA_CDN', requestId: 0, forceDisable: true } satisfies CalcWorkerRequest);
+      }
+      worker.postMessage({
+        type: 'SEARCH_POE2_TIMELESS_JEWEL',
+        requestId,
+        build,
+        options,
+        locale,
+      } satisfies CalcWorkerRequest);
     } catch (error) {
       fail(error);
     }
