@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.9.94",
+    "date": "2026-12-30",
+    "notes": {
+      "zh-CN": [
+        "新增 PoE 2 1.0 永恒珠宝「英雄的悲歌」与「不朽之恨」的种子编号实时自动解算及完整数值结算：镶嵌或导入「英雄的悲歌」「不朽之恨」后，无需手动逐个指定转化节点，即可根据珠宝孔位、种子编号、阵营（卡古兰／深渊）及亵渎词缀实时解算作用半径内全部被抑制的小天赋（卡古兰属性转化／深渊 +5 贡品）、基石天赋与转化核心天赋，并完整支持全部 25 项深渊亵渎覆盖核心天赋（「一个被抑制的核心天赋变为 …」）及其 100／200 贡品阈值加成结算。",
+        "升级天赋树画布、搜索与「特殊珠宝工坊」的实时转化预览体验：在天赋树画布悬停提示与节点详情中自动展示转化后的核心天赋名称、三语词缀及亵渎覆盖标识，并支持按转化后核心天赋名称在天赋树中直接搜索定位；「特殊珠宝工坊」新增当前孔位与种子下的全部转化核心天赋实时预览列表，并为「不朽之恨」提供 0–2 项亵渎覆盖核心天赋下拉选择，同时保留 0.5 旧版天赋树构筑的手动指定兼容与构筑分享码无损往返。"
+      ],
+      "zh-TW": [
+        "新增 PoE 2 1.0 時迭珠寶「英雄悲劇」與「不朽之恨」的種子編號即時自動解算及完整數值結算：鑲嵌或匯入「英雄悲劇」「不朽之恨」後，無需手動逐一指定轉化節點，即可依珠寶孔位、種子編號、陣營（卡古爾／深淵）及褻瀆詞綴即時解算作用半徑內全部被征服的小天賦（卡古爾屬性轉化／深淵 +5 奉獻）、關鍵天賦與轉化核心天賦，並完整支援全部 25 項深淵褻瀆覆蓋核心天賦（「一個被征服的核心天賦技能變為 …」）及其 100／200 奉獻門檻加成結算。",
+        "升級天賦樹畫布、搜尋與「特殊珠寶工坊」的即時轉化預覽體驗：於天賦樹畫布懸停提示與節點詳情中自動顯示轉化後的核心天賦名稱、三語詞綴及褻瀆覆蓋標示，並支援依轉化後核心天賦名稱於天賦樹中直接搜尋定位；「特殊珠寶工坊」新增目前孔位與種子下的全部轉化核心天賦即時預覽清單，並為「不朽之恨」提供 0–2 項褻瀆覆蓋核心天賦下拉選單，同時保留 0.5 舊版天賦樹流派的手動指定相容與流派分享碼無損往返。"
+      ],
+      "en": [
+        "Added real-time seed solving and full stat calculation for PoE 2 1.0 Timeless Jewels (Heroic Tragedy and Undying Hate): socketing or importing Heroic Tragedy or Undying Hate now automatically resolves all conquered small passives (Kalguur attribute replacements and Abyssal +5 Tribute), keystones, and transformed notable passives in radius from the jewel socket, seed number, faction, and Desecrated modifiers without manual per-node configuration, including all 25 Abyssal Desecrated notable overrides (“One Conquered Notable Passive Skill becomes …”) and their 100 / 200 Tribute threshold bonuses.",
+        "Upgraded Passive Tree tooltips, tree search, and the PoE 2 Jewel Workshop with live conquered-notable previews: Passive Tree node tooltips and mobile detail cards now display transformed notable names, localized stats, and Desecrated Override badges automatically and match transformed notable names in tree search; the PoE 2 Jewel Workshop now previews all transformed notables in radius live as you change sockets or seeds and adds 0–2 Desecrated Override notable selectors for Undying Hate, while preserving manual override compatibility on legacy 0.5 trees and lossless build share-code round-trips."
+      ]
+    }
+  },
+  {
     "version": "0.9.93",
     "date": "2026-12-30",
     "notes": {
