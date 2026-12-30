@@ -1416,51 +1416,78 @@ describe('PoE 2 workshop socket selection and updates', () => {
       expect(reimpMod?.desecrated, label).toBeUndefined();
     }
 
-    // Case 11: Two active same-selector grants with mixed provenance (first normalized crafted,
-    // second exact-tagged unscalable) preserve independent flags without swapping through save & XML import
-    const mixedActiveProv: Item = {
-      id: 'uh-mixed-active-prov', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
-      slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2,
-      explicits: [
-        'Glorifying the defilement of 100 souls in tribute to Amanamu',
-        'Passives in radius are Conquered by the Abyssals',
-        '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
-        '{variant:2}{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+    // Case 11: Two active same-text grants with mixed provenance — both tagged-second AND
+    // normalized-second variants (plus sparse conflicting single record) preserve independent
+    // crafted vs unscalable flags without swapping through Workshop save & XML import
+    for (const [label, secondExplicit, secondModLine, secondRaw, includeFirstMod] of [
+      [
+        'tagged-second',
         '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
-      ],
-      modLines: [
-        { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
-        { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
-        { line: '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', desecrated: true },
-        { line: 'Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', crafted: true },
-        { line: '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', unscalable: true },
-      ],
-      rawText: [
-        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Selected Variant: 2',
-        'Glorifying the defilement of 100 souls in tribute to Amanamu',
-        'Passives in radius are Conquered by the Abyssals',
-        '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
-        '{variant:2}{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
         '{variant:2}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
-      ].join('\n'),
-    };
-    const mergedMixedActive = mergePoe2WorkshopItemWithSource(built101Plain, mixedActiveProv, { edited: true, tree });
-    const savedMixedMods = mergedMixedActive.modLines?.filter(m => m.line.includes('+13 to Intelligence')) ?? [];
-    expect(savedMixedMods).toHaveLength(2);
-    expect(savedMixedMods[0]).toMatchObject({ bucket: 'explicit', crafted: true });
-    expect(savedMixedMods[0]?.unscalable).toBeUndefined();
-    expect(savedMixedMods[0]?.desecrated).toBeUndefined();
-    expect(savedMixedMods[1]).toMatchObject({ bucket: 'explicit', unscalable: true });
-    expect(savedMixedMods[1]?.crafted).toBeUndefined();
-    expect(savedMixedMods[1]?.desecrated).toBeUndefined();
-    const reimpMixedActive = Object.values(importBuildFromCode(encodeBuildToPobCode(
-      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedMixedActive, id: 'uh-mixed-active-prov' }, tree),
-    )).build.items)[0]!;
-    const reimpMixedMods = reimpMixedActive.modLines?.filter(m => m.line.includes('+13 to Intelligence')) ?? [];
-    expect(reimpMixedMods).toHaveLength(2);
-    expect(reimpMixedMods[0]).toMatchObject({ bucket: 'explicit', crafted: true });
-    expect(reimpMixedMods[0]?.unscalable).toBeUndefined();
-    expect(reimpMixedMods[1]).toMatchObject({ bucket: 'explicit', unscalable: true });
-    expect(reimpMixedMods[1]?.crafted).toBeUndefined();
+        true,
+      ],
+      [
+        'normalized-second',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        true,
+      ],
+      [
+        'sparse-normalized-second',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        false,
+      ],
+    ] as const) {
+      const mixedActiveProv: Item = {
+        id: 'uh-mixed-active-prov', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+        slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2,
+        explicits: [
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{variant:2}{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          secondExplicit,
+        ],
+        modLines: [
+          { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+          { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+          { line: '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', desecrated: true },
+          ...(includeFirstMod
+            ? [{ line: 'Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit' as const, crafted: true }]
+            : []),
+          { line: secondModLine, bucket: 'explicit', unscalable: true },
+        ],
+        rawText: [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Selected Variant: 2',
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{variant:3}{desecrated}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{variant:2}{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          secondRaw,
+        ].join('\n'),
+      };
+      const mergedMixedActive = mergePoe2WorkshopItemWithSource(built101Plain, mixedActiveProv, { edited: true, tree });
+      const savedMixedMods = mergedMixedActive.modLines?.filter(m => m.line.includes('+13 to Intelligence')) ?? [];
+      expect(savedMixedMods, label).toHaveLength(2);
+      expect(savedMixedMods[0], label).toMatchObject({ bucket: 'explicit', crafted: true });
+      expect(savedMixedMods[0]?.unscalable, label).toBeUndefined();
+      expect(savedMixedMods[0]?.desecrated, label).toBeUndefined();
+      expect(savedMixedMods[1], label).toMatchObject({ bucket: 'explicit', unscalable: true });
+      expect(savedMixedMods[1]?.crafted, label).toBeUndefined();
+      expect(savedMixedMods[1]?.desecrated, label).toBeUndefined();
+      const reimpMixedActive = Object.values(importBuildFromCode(encodeBuildToPobCode(
+        allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedMixedActive, id: 'uh-mixed-active-prov' }, tree),
+      )).build.items)[0]!;
+      const reimpMixedMods = reimpMixedActive.modLines?.filter(m => m.line.includes('+13 to Intelligence')) ?? [];
+      expect(reimpMixedMods, label).toHaveLength(2);
+      expect(reimpMixedMods[0], label).toMatchObject({ bucket: 'explicit', crafted: true });
+      expect(reimpMixedMods[0]?.unscalable, label).toBeUndefined();
+      expect(reimpMixedMods[1], label).toMatchObject({ bucket: 'explicit', unscalable: true });
+      expect(reimpMixedMods[1]?.crafted, label).toBeUndefined();
+    }
   });
 });

@@ -801,7 +801,7 @@ export function mergePoe2WorkshopItemWithSource(
       !structuredSelection || shouldIncludeRawVariantLine(entry.mod.line, structuredSelection);
     const matchesBucketPref = (mod: ItemModLine, section: 'implicit' | 'explicit') =>
       section === 'implicit' ? mod.bucket === 'implicit' : mod.bucket !== 'implicit';
-    const hasMatchingInlineProv = (line: string, mod: ItemModLine) => {
+    const parseInlineProv = (line: string) => {
       const desecrated = /\{desecrated\}/i.test(line);
       const crafted = /\{crafted\}/i.test(line);
       const fractured = /\{fractured\}/i.test(line);
@@ -809,15 +809,33 @@ export function mergePoe2WorkshopItemWithSource(
       const veiled = /\{veiled\}/i.test(line);
       const unscalable = /\{unscalable\}/i.test(line);
       const enchant = /\{enchant\}/i.test(line);
-      if (!desecrated && !crafted && !fractured && !mutated && !veiled && !unscalable && !enchant) return false;
+      const any = desecrated || crafted || fractured || mutated || veiled || unscalable || enchant;
+      return { desecrated, crafted, fractured, mutated, veiled, unscalable, enchant, any };
+    };
+    const hasMatchingInlineProv = (line: string, mod: ItemModLine) => {
+      const p = parseInlineProv(line);
+      if (!p.any) return false;
       return (
-        Boolean(mod.desecrated) === desecrated &&
-        Boolean(mod.crafted) === crafted &&
-        Boolean(mod.fractured) === fractured &&
-        Boolean(mod.mutated) === mutated &&
-        Boolean(mod.veiled) === veiled &&
-        Boolean(mod.unscalable) === unscalable &&
-        (mod.bucket === 'enchant') === enchant
+        Boolean(mod.desecrated) === p.desecrated &&
+        Boolean(mod.crafted) === p.crafted &&
+        Boolean(mod.fractured) === p.fractured &&
+        Boolean(mod.mutated) === p.mutated &&
+        Boolean(mod.veiled) === p.veiled &&
+        Boolean(mod.unscalable) === p.unscalable &&
+        (mod.bucket === 'enchant') === p.enchant
+      );
+    };
+    const isInlineProvSubset = (line: string, mod: ItemModLine) => {
+      const p = parseInlineProv(line);
+      if (!p.any) return false;
+      return (
+        (!p.desecrated || Boolean(mod.desecrated)) &&
+        (!p.crafted || Boolean(mod.crafted)) &&
+        (!p.fractured || Boolean(mod.fractured)) &&
+        (!p.mutated || Boolean(mod.mutated)) &&
+        (!p.veiled || Boolean(mod.veiled)) &&
+        (!p.unscalable || Boolean(mod.unscalable)) &&
+        (!p.enchant || mod.bucket === 'enchant')
       );
     };
 
@@ -829,6 +847,7 @@ export function mergePoe2WorkshopItemWithSource(
       cKey: string;
       rKey: string;
       sKey: string;
+      hasInlineProv: boolean;
       matchedMod?: ItemModLine;
     };
     const buildRows = (rawEntries: readonly string[], section: 'implicit' | 'explicit'): EvaluatedRow[] =>
@@ -838,7 +857,11 @@ export function mergePoe2WorkshopItemWithSource(
         .map(line => {
           const active = structuredSelection ? shouldIncludeRawVariantLine(line, structuredSelection) : true;
           const repeatCount = active && structuredSelection ? getRawVariantRepeatCount(line, structuredSelection) : 1;
-          return { section, line, active, repeatCount, cKey: cleanKey(line), rKey: rawKey(line), sKey: selectorKey(line) };
+          return {
+            section, line, active, repeatCount,
+            cKey: cleanKey(line), rKey: rawKey(line), sKey: selectorKey(line),
+            hasInlineProv: parseInlineProv(line).any,
+          };
         });
 
     const implicitRows = buildRows(merged.implicits, 'implicit');
@@ -857,27 +880,39 @@ export function mergePoe2WorkshopItemWithSource(
       }
     };
 
-    // Pass 1: Exact raw physical-line matches across all rows before selector or normalized fallbacks.
+    // Pass 1: Exact raw matches for tagged modLines records (keeps plain normalized records
+    // available for corroborating inline-provenance matching in Pass 2).
     for (const row of allRows) {
-      assignMatch(row, e => canMatchActivity(row, e) && rawKey(e.mod.line) === row.rKey);
+      assignMatch(row, e => canMatchActivity(row, e) && /\{[^}]+\}/.test(e.mod.line) && rawKey(e.mod.line) === row.rKey);
     }
-    // Pass 2: Provenance-agreeing matches (tagged selector-key first, then normalized active text).
+    // Pass 2: Corroborating inline-provenance matches (exact flag match on tagged then normalized,
+    // followed by subset flag match so extra structured flags such as unscalable are preserved).
     for (const row of allRows) {
       assignMatch(row, e => canMatchActivity(row, e) && Boolean(selectorTagList(e.mod.line)) && selectorKey(e.mod.line) === row.sKey && hasMatchingInlineProv(row.line, e.mod));
     }
     for (const row of allRows) {
       if (!row.active) continue;
-      assignMatch(row, e => isModEntryActive(e) && cleanKey(e.mod.line) === row.cKey && hasMatchingInlineProv(row.line, e.mod));
-    }
-    // Pass 3: Remaining tagged selector-key matches, then general normalized active matches.
-    for (const row of allRows) {
-      assignMatch(row, e => canMatchActivity(row, e) && Boolean(selectorTagList(e.mod.line)) && selectorKey(e.mod.line) === row.sKey);
+      assignMatch(row, e => isModEntryActive(e) && !selectorTagList(e.mod.line) && cleanKey(e.mod.line) === row.cKey && hasMatchingInlineProv(row.line, e.mod));
     }
     for (const row of allRows) {
       if (!row.active) continue;
+      assignMatch(row, e => isModEntryActive(e) && Boolean(selectorTagList(e.mod.line)) && selectorKey(e.mod.line) === row.sKey && isInlineProvSubset(row.line, e.mod));
+    }
+    for (const row of allRows) {
+      if (!row.active) continue;
+      assignMatch(row, e => isModEntryActive(e) && !selectorTagList(e.mod.line) && cleanKey(e.mod.line) === row.cKey && isInlineProvSubset(row.line, e.mod));
+    }
+    // Pass 3: Remaining tagged selector-key matches for rows without conflicting inline provenance.
+    for (const row of allRows) {
+      if (row.active && row.hasInlineProv) continue;
+      assignMatch(row, e => canMatchActivity(row, e) && Boolean(selectorTagList(e.mod.line)) && selectorKey(e.mod.line) === row.sKey);
+    }
+    // Pass 4: Remaining normalized active matches for rows without inline provenance tags.
+    for (const row of allRows) {
+      if (!row.active || row.hasInlineProv) continue;
       assignMatch(row, e => isModEntryActive(e) && cleanKey(e.mod.line) === row.cKey);
     }
-    // Pass 4: Remaining inactive rows consume any matching known-inactive or surplus records.
+    // Pass 5: Remaining inactive rows consume any matching known-inactive or surplus records.
     for (const row of allRows) {
       if (row.active) continue;
       assignMatch(row, e => !isModEntryActive(e) && cleanKey(e.mod.line) === row.cKey);
