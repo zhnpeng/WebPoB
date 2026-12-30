@@ -50,6 +50,7 @@ export {
   isHistoricTimelessJewel,
   getConquerorKeystoneSpec,
 } from './timelessTreeRuntime.js';
+export * from './poe2/poe2TimelessSolver.js';
 export * from './poe1/timelessJewelFinder.js';
 export {
   resolveDefaultEnemyDefences,
