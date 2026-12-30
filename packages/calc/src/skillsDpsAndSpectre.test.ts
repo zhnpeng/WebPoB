@@ -158,7 +158,8 @@ describe('Support Gem DPS Ranking (PoE 1 & PoE 2) + Replace Mode + Cost Deltas',
     const hulking = spectreRanked.find((r) => /hulking minions/i.test(r.gem.name.en));
     expect(hulking).toBeDefined();
     expect(hulking!.dpsDelta).toBeGreaterThan(0);
-    expect(hulking!.spiritCostDelta).toBe(15);
+    // PoB2 #3133: Vaal Guard Bind Spectre base cost is 32 Spirit -> +30% Hulking Minions adds +10 Spirit (42 - 32).
+    expect(hulking!.spiritCostDelta).toBe(10);
 
     // Also verify PoE 2 Persistent Spirit Buff group (Ghost Dance) with Direstrike I/II (+20 / +40 flat Spirit)
     const ghostDance = getGemsForGame('poe2').find((g) => g.id === 'poe2_ghostdance')!;
@@ -372,8 +373,8 @@ describe('PoE 1 Raise Spectre & PoE 2 Spectre / Companion Catalog, Calc & XML Ro
     expect(frozenMandibles.offence.totalDps).toBeGreaterThan(0);
     expect(frozenMandibles.offence.damageByType.Cold.average).toBeGreaterThan(0);
     expect(vaalGuard.offence.totalDps).not.toBe(frozenMandibles.offence.totalDps);
-    expect(vaalGuard.defence.spiritReserved).toBe(50);
-    expect(frozenMandibles.defence.spiritReserved).toBe(38);
+    expect(vaalGuard.defence.spiritReserved).toBe(32);
+    expect(frozenMandibles.defence.spiritReserved).toBe(24);
 
     // 2. PoE 2 Tame Beast / Tamed Companion (`poe2_tamebeast` & `poe2_summonbeast`):
     // Switching between Bramble Rhoa (Haste Aura, 34.2% Spirit) and Terracotta Guardian (Resist Aura, 31.2% Spirit)

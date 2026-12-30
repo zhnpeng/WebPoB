@@ -682,7 +682,12 @@ export function ItemsTab() {
   const blockedOffhand = showSquire && isSquireOffhandDisabled(build.equipped, build.items);
   const equipmentSlots = useMemo(() => {
     // These imported slots are optional and are absent from the default rulesets.
-    const optionalSlots: EquipmentSlotId[] = ['Ring 3', 'Graft 1', 'Graft 2'];
+    const optionalSlots: EquipmentSlotId[] = [
+      'Ring 3',
+      'Graft 1',
+      'Graft 2',
+      ...(build.game === 'poe2' ? (['Arm 1', 'Arm 2', 'Leg 1', 'Leg 2', 'Arm', 'Leg'] as const) : []),
+    ];
     return [...new Set([
       ...ruleset.equipmentSlots.filter(slot => !POE2_WEAPON_SET_3_SLOTS.includes(slot) || hasThirdWeaponSetState(build)),
       ...(hasThirdWeaponSetState(build) ? POE2_WEAPON_SET_3_SLOTS : []),
@@ -696,10 +701,16 @@ export function ItemsTab() {
   useEffect(() => {
     setSelectedSlot((slot) => equipmentSlots.includes(slot) ? slot : 'Weapon 1');
   }, [equipmentSlots]);
-  const slotGroups = useMemo(() => [
-    ...groupEquipmentSlots(equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot)), build),
-    ...(isPoe1WickermanActive(build) ? [{ id: 'wickerman' as const, slots: [...POE1_WICKERMAN_SLOTS] }] : []),
-  ], [equipmentSlots, build]);
+  const slotGroups = useMemo(() => {
+    const wickermanActive = isPoe1WickermanActive(build);
+    return [
+      ...groupEquipmentSlots(
+        wickermanActive ? equipmentSlots.filter(slot => !POE1_WICKERMAN_SLOTS.includes(slot)) : equipmentSlots,
+        build,
+      ),
+      ...(wickermanActive ? [{ id: 'wickerman' as const, slots: [...POE1_WICKERMAN_SLOTS] }] : []),
+    ];
+  }, [equipmentSlots, build]);
 
   const officialUniques = useMemo(() => {
     void treeRevision;

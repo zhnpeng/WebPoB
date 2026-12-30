@@ -53,6 +53,7 @@ import {
   getAscendancyStartNodeId,
   getClassesForGame,
   getGemsForGame,
+  getItemModsForGame,
   getLatestTreeVersion,
   getSampleBuild,
   getTreeForGame,
@@ -70,6 +71,7 @@ import {
   loadOfficialCraftMods,
   loadOfficialGems,
   loadOfficialGameConstants,
+  loadOfficialItemMods,
   loadOfficialPassiveMods,
   loadOfficialPoe2Runes,
   loadOfficialPoe2Spectres,
@@ -1930,9 +1932,10 @@ export const useWebPobStore = create<WebPobState>((set, get) => {
         loadOfficialGameConstants(game, '/data'),
         game === 'poe1' ? loadOfficialClusterNotables('/data') : Promise.resolve(0),
         game === 'poe2' ? loadOfficialPoe2Runes('/data') : Promise.resolve(null),
+        game === 'poe2' ? loadOfficialItemMods('poe2', '/data').catch(() => 0) : Promise.resolve(0),
       ])
         .then(async () => {
-          if (game === 'poe2' && !hasOfficialPoe2SpectresLoaded()) {
+          if (game === 'poe2' && (!hasOfficialPoe2SpectresLoaded() || getItemModsForGame('poe2').length === 0)) {
             delete secondaryLoaded[game];
           }
           const cur = get().build;

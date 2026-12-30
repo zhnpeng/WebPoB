@@ -124,6 +124,11 @@ function slotOrder(a: Build, b: Build): EquipmentSlotId[] {
     slots.push(...POE2_PROSPERO_COIN_SLOTS);
   }
   for (const slot of ['Graft 1', 'Graft 2'] as const) if (inRules(slot) || occupied(slot)) slots.push(slot);
+  if (builds.some(build => build.game === 'poe2')) {
+    for (const slot of ['Arm 1', 'Arm 2', 'Leg 1', 'Leg 2', 'Arm', 'Leg'] as const) {
+      if (occupied(slot)) slots.push(slot);
+    }
+  }
   if (builds.some(isPoe1WickermanActive)) slots.push(...POE1_WICKERMAN_SLOTS);
   if (builds.some(build => hasPoe2SquireUiState(build))) slots.push(...POE2_SQUIRE_SLOTS);
   for (const slot of ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] as const) if (inRules(slot)) slots.push(slot);

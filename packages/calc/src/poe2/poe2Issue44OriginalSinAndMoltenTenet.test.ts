@@ -78,7 +78,7 @@ function ringBuild(gemId: string, enemyDistance?: number, enemyChaosResist = 50)
   if (gemId === 'poe2_summonspectre') {
     b.config.customMods = '+200 to Spirit';
     group.gems[0]!.skillMinion = 'Metadata/Monsters/GiantStarfish/GiantStarfish_';
-    group.gems[0]!.skillMinionSkill = 2; // Pure Chaos spell
+    group.gems[0]!.skillMinionSkill = 4; // GSStarFishSpitImpact (Pure Chaos damaging spell; index 2 has base_deal_no_damage)
   }
   return b;
 }

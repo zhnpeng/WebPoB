@@ -371,7 +371,7 @@ describe('PoE 2 Infernalist pools and equipment affinities (#59)', () => {
     expect(countAffinityTags([{ ...added, baseName: 'Vampiric Longsword', slotType: 'Weapon 1' }]).has('attack')).toBe(true);
   });
 
-  it('honours existing metadata and ignores excluded buckets, bonded lines and inactive variants', () => {
+  it('honours existing metadata, counts corruption enchants and reflected slot entries (#3104), and ignores runes, bonded lines and inactive variants', () => {
     const item: Item = {
       id: 'ring', name: 'Ring', baseName: 'Gold Ring', quality: 0, rarity: 'RARE', slotType: 'Ring 1', variant: 1,
       implicits: ['+10 to maximum Mana'], explicits: [
@@ -389,7 +389,12 @@ describe('PoE 2 Infernalist pools and equipment affinities (#59)', () => {
         { line: '{tags:caster}+10% to Fire Resistance', bucket: 'explicit' },
       ],
     };
-    expect(countAffinityTags([item, item])).toEqual(new Map([['critical', 1], ['caster', 1]]));
+    expect(countAffinityTags([item])).toEqual(new Map([
+      ['critical', 1], ['caster', 1], ['chaos', 1], ['resistance', 1],
+    ]));
+    expect(countAffinityTags([item, item])).toEqual(new Map([
+      ['critical', 2], ['caster', 2], ['chaos', 2], ['resistance', 2],
+    ]));
     expect(countAffinityTags([
       { ...item, id: 'flask', slotType: 'Flask 1' }, { ...item, id: 'charm', slotType: 'Charm 1' },
       { ...item, id: 'jewel', baseName: 'Diamond', slotType: 'Any' },

@@ -1269,7 +1269,9 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       cfg.rawInputs?.bannerPlanted || db.getEvalContext().conditions.BannerPlanted ||
       cfg.conditionUsedGlorySkillInPast20Sec || cfg.rawInputs?.conditionUsedGlorySkillInPast20Sec);
     db.setCondition('UsedGlorySkillInPast20Sec', combat && usedGlory);
-    const souls = Number(cfg.rawInputs?.multiplierSoulEater ?? cfg.rawInputs?.SoulEater ?? 0);
+    const canHaveSoulEater = db.flag('Condition:CanHaveSoulEater') || db.flag('CanHaveSoulEater') ||
+      Boolean(db.getEvalContext().conditions.CanHaveSoulEater);
+    const souls = canHaveSoulEater ? Number(cfg.rawInputs?.multiplierSoulEater ?? cfg.rawInputs?.SoulEater ?? 0) : 0;
     const maxSouls = db.override('SoulEaterMax') ?? (50 + db.sum('BASE', 'SoulEaterMax'));
     db.setMultiplier('SoulEater', combat && Number.isFinite(souls) ? Math.max(0, Math.min(maxSouls, Math.floor(souls))) : 0);
     db.addMod({ name: 'MaximumSatiated', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Base' });

@@ -22,15 +22,15 @@ const removed = [
   'Metadata/Monsters/Quadrilla/IcyQuadrillaBossMinion1',
 ] as const;
 const updated = [
-  ['Metadata/Monsters/FallenGods/FallenHooksFoundry', 55, 32.1],
-  ['Metadata/Monsters/LeagueExpeditionNew/Expedition2/Fodder/TumourStatueSnakeExpedition', 71, 37.8],
-  ['Metadata/Monsters/LeagueRitual/DemonFaction/PrimordialMonster3_', 62, 34.8],
-  ['Metadata/Monsters/LeagueRitual/DryadFaction/HooksMonster/HooksMonster', 55, 32.1],
-  ['Metadata/Monsters/ParasiteMonsters/OctopusParasite', 66, 36],
+  ['Metadata/Monsters/FallenGods/FallenHooksFoundry', 39, 32.1],
+  ['Metadata/Monsters/LeagueExpeditionNew/Expedition2/Fodder/TumourStatueSnakeExpedition', 65, 37.8],
+  ['Metadata/Monsters/LeagueRitual/DemonFaction/PrimordialMonster3_', 50, 34.8],
+  ['Metadata/Monsters/LeagueRitual/DryadFaction/HooksMonster/HooksMonster', 39, 32.1],
+  ['Metadata/Monsters/ParasiteMonsters/OctopusParasite', 56, 36],
   ['Metadata/Monsters/TheCountsEliteGuardCorrupted/MeleeVariantB/CorruptedEliteBloater', 77, 40.2],
-  ['Metadata/Monsters/TwilightOrderCleric/TwilightOrderCleric', 67, 36.6],
-  ['Metadata/Monsters/TwilightOrderStigmata/TwilightOrderStigmataAxe_', 55, 32.1],
-  ['Metadata/Monsters/TwilightOrderStigmata/TwilightOrderStigmataMace_', 55, 32.1],
+  ['Metadata/Monsters/TwilightOrderCleric/TwilightOrderCleric', 58, 36.6],
+  ['Metadata/Monsters/TwilightOrderStigmata/TwilightOrderStigmataAxe_', 39, 32.1],
+  ['Metadata/Monsters/TwilightOrderStigmata/TwilightOrderStigmataMace_', 39, 32.1],
 ] as const;
 const octopus = 'Metadata/Monsters/ParasiteMonsters/OctopusParasite';
 const yeti = 'Metadata/Monsters/Quadrilla/IcyQuadrillaBossMinion1';
@@ -78,8 +78,8 @@ describe('PoB2 #2725 monster availability and reservations', () => {
   });
 
   it.each([
-    ['poe2_summonspectre', 200, 66], ['poe2_summonbeast', 200, 72],
-    ['poe2_summonspectre', 100, 66], ['poe2_summonbeast', 100, 36],
+    ['poe2_summonspectre', 200, 56], ['poe2_summonbeast', 200, 72],
+    ['poe2_summonspectre', 100, 56], ['poe2_summonbeast', 100, 36],
   ] as const)('reserves %s on a %s Spirit pool at cost %s, including XML round-trip', (gemId, pool, cost) => {
     const build = summonBuild(gemId, octopus);
     const xml = buildToPobXml(build);

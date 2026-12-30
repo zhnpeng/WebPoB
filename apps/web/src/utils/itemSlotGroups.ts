@@ -14,7 +14,7 @@ const SLOT_GROUPS: readonly EquipmentSlotGroup[] = [
   { id: 'accessories', slots: ['Amulet', 'Ring 1', 'Ring 2', 'Ring 3', 'Belt', "Prospero's Coin 1", "Prospero's Coin 2"] },
   { id: 'flasks', slots: ['Flask 1', 'Flask 2', 'Flask 3', 'Flask 4', 'Flask 5'] },
   { id: 'charms', slots: ['Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'] },
-  { id: 'grafts', slots: ['Graft 1', 'Graft 2'] },
+  { id: 'grafts', slots: ['Graft 1', 'Graft 2', 'Arm 1', 'Arm 2', 'Leg 1', 'Leg 2', 'Arm', 'Leg'] },
   { id: 'squire', slots: [...POE2_SQUIRE_SLOTS] },
 ];
 

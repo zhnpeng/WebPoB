@@ -512,7 +512,7 @@ describe('Waistgate and unique modifiers', () => {
   });
   it('evaluates Soul Eater and caps The Sentry at 200% faster', () => {
     const b = build('fireball');
-    b.config.customMods = 'Lose 1% of maximum Life per second while you have a Soul\n3% increased Life Regeneration rate per Soul\nIgnites you inflict deal Damage 10% faster per Ignite you have inflicted Recently, up to a maximum of 200%';
+    b.config.customMods = 'Soul Eater\nLose 1% of maximum Life per second while you have a Soul\n3% increased Life Regeneration rate per Soul\nIgnites you inflict deal Damage 10% faster per Ignite you have inflicted Recently, up to a maximum of 200%';
     const empty = runCalcSetup(b).db;
     expect(empty.sum('BASE', 'LifeDegenPercent')).toBe(0);
     expect(empty.sum('INC', 'LifeRegen')).toBe(0);

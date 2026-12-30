@@ -2366,9 +2366,15 @@ export function prepareAuraAndBuffs(ctx: AuraAndWatchersEyeContext) {
   // PoE 1: +5% Attack & Cast Speed per stack, max 45;
   // PoE 2: +1% Attack, Cast, Warcry & Totem Placement Speed per stack, max 50.)
   const soulEaterInput = build.config.rawInputs?.multiplierSoulEater;
-  const rawSoulEater = build.game === 'poe2'
-    ? Number(soulEaterInput ?? build.config.rawInputs?.SoulEater ?? 0)
-    : typeof soulEaterInput === 'number' ? soulEaterInput : 0;
+  const canHavePoe2SoulEater = build.game !== 'poe2' ||
+    playerDb.flag('Condition:CanHaveSoulEater') ||
+    playerDb.flag('CanHaveSoulEater') ||
+    Boolean(playerDb.getEvalContext().conditions.CanHaveSoulEater);
+  const rawSoulEater = !canHavePoe2SoulEater
+    ? 0
+    : build.game === 'poe2'
+      ? Number(soulEaterInput ?? build.config.rawInputs?.SoulEater ?? 0)
+      : typeof soulEaterInput === 'number' ? soulEaterInput : 0;
   if (
     rawSoulEater > 0 &&
     (build.game === 'poe1' || (Number.isFinite(rawSoulEater) && playerDb.getEvalContext().conditions.Combat !== false)) &&

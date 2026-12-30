@@ -534,6 +534,8 @@ const FALLBACK_WORLD_AREAS: Readonly<Record<string, { zh: string; zhTw: string }
   trail: { zh: '古道小径', zhTw: '古道小徑' },
   'urban park': { zh: '城中公园', zhTw: '城中公園' },
   academy: { zh: '学院', zhTw: '學院' },
+  cloister: { zh: '修道院', zhTw: '修道院' },
+  mezzanine: { zh: '楼中楼', zhTw: '樓中樓' },
 };
 
 export function translateLocationSuffix(suffix: string): { zh: string; zhTw: string } {
@@ -1745,11 +1747,18 @@ export async function buildPoe2SpectresPayload(
     locs.forEach((loc, idx) => {
       if (!opts.gggDecodedDir) {
         const previousIndex = prior?.locs?.indexOf(loc) ?? -1;
-        locsZh[idx] = prior?.locsZh?.[previousIndex] ?? locsZh[idx]!;
-        locsZhTw[idx] = prior?.locsZhTw?.[previousIndex] ?? locsZhTw[idx]!;
+        const priorZh = prior?.locsZh?.[previousIndex];
+        const priorTw = prior?.locsZhTw?.[previousIndex];
+        if (priorZh && !/[A-Za-z]{2,}/.test(priorZh)) locsZh[idx] = priorZh;
+        if (priorTw && !/[A-Za-z]{2,}/.test(priorTw)) locsZhTw[idx] = priorTw;
       }
       uniqueLocSet.add(loc);
-      if (isChineseLocalization(locsZh[idx]) && isChineseLocalization(locsZhTw[idx])) {
+      if (
+        isChineseLocalization(locsZh[idx]) &&
+        !/[A-Za-z]{2,}/.test(locsZh[idx]!) &&
+        isChineseLocalization(locsZhTw[idx]) &&
+        !/[A-Za-z]{2,}/.test(locsZhTw[idx]!)
+      ) {
         localizedLocSet.add(loc);
       }
     });
@@ -1813,7 +1822,10 @@ export async function buildPoe2SpectresPayload(
       skillZhMatched < referencedSkillIds.size ||
       skillZhTwMatched < referencedSkillIds.size ||
       monsters.some((m) => m.locs?.some((_, idx) =>
-        !isChineseLocalization(m.locsZh?.[idx]) || !isChineseLocalization(m.locsZhTw?.[idx]),
+        !isChineseLocalization(m.locsZh?.[idx]) ||
+        /[A-Za-z]{2,}/.test(m.locsZh?.[idx] ?? '') ||
+        !isChineseLocalization(m.locsZhTw?.[idx]) ||
+        /[A-Za-z]{2,}/.test(m.locsZhTw?.[idx] ?? ''),
       )))
   ) {
     throw new Error(

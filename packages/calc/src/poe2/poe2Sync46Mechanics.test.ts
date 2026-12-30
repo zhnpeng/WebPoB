@@ -175,8 +175,9 @@ const makeGemInst = (gemId: string, extra: Partial<GemInstance> = {}): GemInstan
 
 describe('PoB2 Sync #46 runtime mechanics (3d6df1a6..bad4982d)', () => {
   describe('1. Soul Eater (#2851)', () => {
-    it('grants 1% Attack, Cast, Warcry, and Totem Placement Speed per stack, capped at 50', () => {
+    it('grants 1% Attack, Cast, Warcry, and Totem Placement Speed per stack when CanHaveSoulEater is active, capped at 50', () => {
       const db10 = new ModDB();
+      db10.addMod({ name: 'Condition:CanHaveSoulEater', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Test' });
       const build10 = makePoe2Build({
         config: {
           ...makePoe2Build().config,
@@ -194,6 +195,7 @@ describe('PoB2 Sync #46 runtime mechanics (3d6df1a6..bad4982d)', () => {
       expect(db10.sum('INC', 'TotemPlacementSpeed')).toBe(10);
 
       const db60 = new ModDB();
+      db60.addMod({ name: 'Condition:CanHaveSoulEater', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Test' });
       const build60 = makePoe2Build({
         config: {
           ...makePoe2Build().config,
@@ -210,17 +212,23 @@ describe('PoB2 Sync #46 runtime mechanics (3d6df1a6..bad4982d)', () => {
       expect(db60.sum('INC', 'WarcrySpeed', 0, KeywordFlag.Warcry)).toBe(50);
       expect(db60.sum('INC', 'TotemPlacementSpeed')).toBe(50);
 
-      // Verify end-to-end spell cast speed scales by exactly +10% with 10 stacks
+      // Verify end-to-end spell cast speed scales by exactly +10% with 10 stacks only when a Soul Eater source is active
       const spellBase = makePoe2Build({
         mainSkillGroupId: 'main',
         skills: [{ id: 'main', label: 'Main', enabled: true, gems: [makeGemInst('sync46_spell_payload')] }],
       });
-      const spellWithSe = makePoe2Build({
+      const spellWithoutSource = makePoe2Build({
         mainSkillGroupId: 'main',
         skills: [{ id: 'main', label: 'Main', enabled: true, gems: [makeGemInst('sync46_spell_payload')] }],
         config: { ...spellBase.config, rawInputs: { multiplierSoulEater: 10 } },
       });
+      const spellWithSe = makePoe2Build({
+        mainSkillGroupId: 'main',
+        skills: [{ id: 'main', label: 'Main', enabled: true, gems: [makeGemInst('sync46_spell_payload')] }],
+        config: { ...spellBase.config, customMods: 'Soul Eater', rawInputs: { multiplierSoulEater: 10 } },
+      });
       const baseSpeed = calculateBuild(spellBase).offence.speed;
+      expect(calculateBuild(spellWithoutSource).offence.speed).toBeCloseTo(baseSpeed, 4);
       const seSpeed = calculateBuild(spellWithSe).offence.speed;
       expect(seSpeed).toBeCloseTo(baseSpeed * 1.1, 4);
     });

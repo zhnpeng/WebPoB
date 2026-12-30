@@ -34,13 +34,15 @@ describe('groupEquipmentSlots', () => {
     expect(groups.flatMap((group) => group.slots)).toEqual(slots);
   });
 
-  it('includes optional Ritualist rings and grafts without mutating the input', () => {
-    const slots: readonly EquipmentSlotId[] = Object.freeze(['Graft 2', 'Belt', 'Ring 3', 'Graft 1', 'Ring 2']);
+  it('includes optional Ritualist rings, grafts, and PoE 2 Transcendent Limbs without mutating the input', () => {
+    const slots: readonly EquipmentSlotId[] = Object.freeze([
+      'Graft 2', 'Leg 2', 'Belt', 'Arm 2', 'Ring 3', 'Graft 1', 'Arm 1', 'Ring 2', 'Leg 1',
+    ]);
     expect(groupEquipmentSlots(slots)).toEqual([
       { id: 'accessories', slots: ['Ring 2', 'Ring 3', 'Belt'] },
-      { id: 'grafts', slots: ['Graft 1', 'Graft 2'] },
+      { id: 'grafts', slots: ['Graft 1', 'Graft 2', 'Arm 1', 'Arm 2', 'Leg 1', 'Leg 2'] },
     ]);
-    expect(slots).toEqual(['Graft 2', 'Belt', 'Ring 3', 'Graft 1', 'Ring 2']);
+    expect(slots).toEqual(['Graft 2', 'Leg 2', 'Belt', 'Arm 2', 'Ring 3', 'Graft 1', 'Arm 1', 'Ring 2', 'Leg 1']);
   });
 
   it('omits empty groups and returns fresh slot arrays', () => {
@@ -91,7 +93,7 @@ describe('isCraftableEquipmentSlot', () => {
   ];
   const other: EquipmentSlotId[] = [
     'Graft 1', 'Graft 2',
-    'Head', 'Body', 'Arm', 'Leg',
+    'Head', 'Body', 'Arm', 'Leg', 'Arm 1', 'Arm 2', 'Leg 1', 'Leg 2',
   ];
 
   it.each(craftable)('enables the rare workbench for %s', (slot) => {

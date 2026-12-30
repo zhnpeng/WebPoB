@@ -159,6 +159,14 @@ describe('PoB2 1c42e596 combat sync', () => {
       expect(parseModLine(line, 'test', { game: 'poe2' })).toMatchObject([{ name: 'Condition:CanHaveSoulEater', type: 'FLAG' }]);
     }
     expect(soulBonuses()).toEqual([50, 50, 50, 50, 50]);
+    const stalePoe2 = buildWith('', { multiplierSoulEater: 50 }, 'poe2');
+    stalePoe2.skills = [{
+      id: 'fb', label: 'Fireball', enabled: true, weaponSets: [1, 2],
+      gems: [{ instanceId: 'fb', gemId: 'poe2_fireball', level: 20, quality: 0, enabled: true }],
+    }];
+    stalePoe2.mainSkillGroupId = 'fb';
+    expect(runCalcSetup(stalePoe2).db.getEvalContext().multipliers.SoulEater).toBe(0);
+    expect(calculateBuild(stalePoe2).offence.speed).toBeCloseTo(1 / 1.2, 2);
     const { db } = runCalcSetup(buildWith('', { multiplierSoulEater: 60 }, 'poe1'));
     expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(225);
     expect(db.sum('INC', 'TotemPlacementSpeed')).toBe(0);

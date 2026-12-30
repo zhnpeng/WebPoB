@@ -119,8 +119,8 @@ export function inferItemSilhouetteCategory(
   if (slot === 'Jewel') return 'jewel';
   if (slot === 'Helmet' || slot === 'Head') return 'helmet';
   if (slot === 'Body Armour' || slot === 'Body') return 'body';
-  if (slot === 'Gloves' || slot === 'Arm') return 'gloves';
-  if (slot === 'Boots' || slot === 'Leg') return 'boots';
+  if (slot === 'Gloves' || slot === 'Arm' || slot === 'Arm 1' || slot === 'Arm 2') return 'gloves';
+  if (slot === 'Boots' || slot === 'Leg' || slot === 'Leg 1' || slot === 'Leg 2') return 'boots';
   if (slot === 'Amulet') return 'amulet';
   if (slot === 'Belt') return 'belt';
   if (typeof slot === 'string' && slot.startsWith("Prospero's Coin")) return 'ring';

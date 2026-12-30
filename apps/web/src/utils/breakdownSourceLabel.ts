@@ -168,7 +168,7 @@ export function extractBreakdownSortValue(src: { type: ModType; value: number | 
 }
 
 const KNOWN_SLOTS: readonly EquipmentSlotId[] = [
-  'Head', 'Body', 'Arm', 'Leg',
+  'Head', 'Body', 'Arm', 'Leg', 'Arm 1', 'Arm 2', 'Leg 1', 'Leg 2',
   'Weapon 1',
   'Weapon 2',
   'Weapon 1 Swap',
