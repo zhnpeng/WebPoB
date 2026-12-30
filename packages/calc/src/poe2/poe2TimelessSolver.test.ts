@@ -630,5 +630,46 @@ describe('PoE 2 calculateBuild Timeless conquest', () => {
     bDup.items[dupAllowed.id] = dupAllowed;
     bDup.tree.socketedJewels![38615] = dupAllowed.id;
     expect(calculateBuild(bDup).defence.int).toBe(baselineInt + 52);
+
+    // Structured {base:...} without headers still defaults to base 1 (matches codec), never activating {base:2} Certain Hand
+    const structuredBaseImplicit = {
+      id: 'uh-struct-base-implicit', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{base:1}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{base:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{base:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ],
+    };
+    expect(solvePoe2TimelessSocket({
+      jewelType: 'Undying Hate', seed: 100, socketNodeId: 38615, treeVersion: '1_0', jewel: structuredBaseImplicit,
+    })?.desecratedOverrides).toEqual([]);
+    const bBaseImp = structuredClone(base);
+    bBaseImp.items[structuredBaseImplicit.id] = structuredBaseImplicit;
+    bBaseImp.tree.socketedJewels![38615] = structuredBaseImplicit.id;
+    expect(calculateBuild(bBaseImp).defence.int).toBe(baselineInt + 26);
+
+    // Structured {group:...} without rawText still gates by group selection
+    const structuredGroupOnly = {
+      id: 'uh-struct-group', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [],
+      selectedVariant: 2, variantAlts: [3],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{group:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{group:2}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{group:2}{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ],
+    };
+    expect(solvePoe2TimelessSocket({
+      jewelType: 'Undying Hate', seed: 100, socketNodeId: 38615, treeVersion: '1_0', jewel: structuredGroupOnly,
+    })?.desecratedOverrides).toEqual([]);
+    const bStructGroup = structuredClone(base);
+    bStructGroup.items[structuredGroupOnly.id] = structuredGroupOnly;
+    bStructGroup.tree.socketedJewels![38615] = structuredGroupOnly.id;
+    expect(calculateBuild(bStructGroup).defence.int).toBe(baselineInt + 224);
   });
 });

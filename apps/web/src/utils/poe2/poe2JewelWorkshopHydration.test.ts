@@ -1174,5 +1174,118 @@ describe('PoE 2 workshop socket selection and updates', () => {
     const bDup = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedDupAllowed, id: 'uh-dup-allowed' }, tree);
     const reimpDup = Object.values(importBuildFromCode(encodeBuildToPobCode(bDup)).build.items)[0]!;
     expect(reimpDup.explicits.filter(line => line.includes('+13 to Intelligence'))).toHaveLength(2);
+
+    // Case 8: Tagged structured modifiers (selected base, implicit base 1, selected version, group overlap,
+    // and Allow Duplicate Variants: true) materialize active modifiers cleanly through Workshop save & XML import
+    const structBaseSelected: Item = {
+      id: 'uh-s-base2', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{base:1}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{base:1}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        '{base:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+        'Base Variant: One', 'Base Variant: Two', 'Selected Base Variant: 2',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{base:1}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{base:1}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        '{base:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    expect(parse(structBaseSelected)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+    const mergedSBase2 = mergePoe2WorkshopItemWithSource(built101Plain, structBaseSelected, { edited: true, tree });
+    expect(mergedSBase2.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedSBase2.explicits.join('\n')).not.toContain('+99 to Intelligence');
+    expect(mergedSBase2.explicits.join('\n')).not.toContain('Certain Hand');
+    const reimpSBase2 = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSBase2, id: 'uh-s-base2' }, tree),
+    )).build.items)[0]!;
+    expect(reimpSBase2.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(reimpSBase2.explicits.join('\n')).not.toContain('+99 to Intelligence');
+    expect(reimpSBase2.explicits.join('\n')).not.toContain('Certain Hand');
+
+    const structBaseImplicit: Item = {
+      id: 'uh-s-base1', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{base:1}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{base:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{base:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ],
+    };
+    expect(parse(structBaseImplicit)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+    const mergedSBase1 = mergePoe2WorkshopItemWithSource(built101Plain, structBaseImplicit, { edited: true, tree });
+    expect(mergedSBase1.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedSBase1.explicits.join('\n')).not.toContain('+99 to Intelligence');
+    expect(mergedSBase1.explicits.join('\n')).not.toContain('Certain Hand');
+    const reimpSBase1 = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSBase1, id: 'uh-s-base1' }, tree),
+    )).build.items)[0]!;
+    expect(reimpSBase1.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(reimpSBase1.explicits.join('\n')).not.toContain('+99 to Intelligence');
+    expect(reimpSBase1.explicits.join('\n')).not.toContain('Certain Hand');
+
+    const structVersion: Item = {
+      id: 'uh-s-ver2', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{version:1}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{version:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{version:2}{variant:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+        'Version: First', 'Version: Second', 'Selected Version: 2', 'Selected Variant: 2',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{version:1}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{version:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{version:2}{variant:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ].join('\n'),
+    };
+    expect(parse(structVersion)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+    const mergedSVer2 = mergePoe2WorkshopItemWithSource(built101Plain, structVersion, { edited: true, tree });
+    expect(mergedSVer2.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(mergedSVer2.explicits.join('\n')).not.toContain('+13 to Intelligence');
+    expect(mergedSVer2.explicits.join('\n')).not.toContain('Certain Hand');
+    const reimpSVer2 = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSVer2, id: 'uh-s-ver2' }, tree),
+    )).build.items)[0]!;
+    expect(reimpSVer2.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(reimpSVer2.explicits.join('\n')).not.toContain('+13 to Intelligence');
+    expect(reimpSVer2.explicits.join('\n')).not.toContain('Certain Hand');
+
+    const taggedStructDup: Item = {
+      id: 'uh-s-dup', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2, variantAlts: [2],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic',
+        'Allow Duplicate Variants: true',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedSDup = mergePoe2WorkshopItemWithSource(built101Plain, taggedStructDup, { edited: true, tree });
+    expect(mergedSDup.explicits.filter(line => line === 'Conquered Notable Passive Skills also grant +13 to Intelligence')).toHaveLength(2);
+    expect(mergedSDup.modLines?.filter(mod => mod.bucket === 'explicit' && mod.line.includes('+13 to Intelligence'))).toHaveLength(2);
+    const reimpSDup = Object.values(importBuildFromCode(encodeBuildToPobCode(
+      allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedSDup, id: 'uh-s-dup' }, tree),
+    )).build.items)[0]!;
+    expect(reimpSDup.explicits.filter(line => line.includes('+13 to Intelligence'))).toHaveLength(2);
   });
 });

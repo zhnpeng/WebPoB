@@ -362,6 +362,37 @@ export function resolveRawItemVariantSelection(item: Item & { variantAlt?: numbe
     }
   }
 
+  // Also scan structured modifier arrays for `{group:...}` declarations so tagged structured
+  // items without raw text still apply per-group selection semantics.
+  for (const entry of [...item.implicits, ...item.explicits]) {
+    if (typeof entry !== 'string') continue;
+    for (const rawLine of entry.split(/\r?\n/)) {
+      const line = toSimplifiedZh(rawLine).trim();
+      if (!line) continue;
+      const gIds = parseTaggedNumbers(line, /\{group:([\d,\s]+)\}/i);
+      if (!gIds) continue;
+      usesVariantGroups = true;
+      const vIds = parseVariantTagNumbers(line);
+      if (!vIds) continue;
+      const verIds = parseTaggedNumbers(line, /\{version:([\d,\s]+)\}/i) ?? [0];
+      for (const gid of gIds) {
+        let groupMap = variantGroups.get(gid);
+        if (!groupMap) {
+          groupMap = new Map<number, Set<number>>();
+          variantGroups.set(gid, groupMap);
+        }
+        for (const vid of vIds) {
+          let versions = groupMap.get(vid);
+          if (!versions) {
+            versions = new Set<number>();
+            groupMap.set(vid, versions);
+          }
+          for (const verId of verIds) versions.add(verId);
+        }
+      }
+    }
+  }
+
   const optPrimary = item.variant ?? item.selectedVariant;
   const hasStructuredAlts = Boolean(item.variantAlts?.length);
   const mergedRawAlts = [...selectedAltVariantsFromText];
@@ -462,6 +493,17 @@ export function resolveRawItemVariantSelection(item: Item & { variantAlt?: numbe
   };
 }
 
+const ITEM_SELECTOR_TAG_RE = /\{(?:variant|group|version|base):[^}]+\}/gi;
+
+/**
+ * Remove selector-only PoB tags (`{variant:...}`, `{group:...}`, `{version:...}`, `{base:...}`)
+ * after a modifier line has been resolved, while preserving provenance and range tags such as
+ * `{desecrated}`, `{crafted}`, `{fractured}`, `{mutated}`, `{enchant}`, and `{range:...}`.
+ */
+export function stripItemSelectorTags(line: string): string {
+  return line.replace(ITEM_SELECTOR_TAG_RE, '').trim();
+}
+
 /**
  * Evaluate whether a PoB item line is active under `selection` (mirroring
  * `packages/codec/src/pobXmlHelpers.ts:shouldIncludeVariantLine` and `{disabled}` filtering).
@@ -519,6 +561,30 @@ export function getRawVariantRepeatCount(line: string, selection: Poe2RawVariant
 }
 
 /**
+ * Filter, duplicate-expand, and optionally strip selector tags from a list of physical or
+ * multiline PoB modifier entries under `selection`.
+ */
+export function filterActiveItemSectionLines(
+  lines: readonly string[],
+  selection: Poe2RawVariantSelection,
+  opts?: { stripSelectorTags?: boolean },
+): string[] {
+  const out: string[] = [];
+  for (const entry of lines) {
+    if (typeof entry !== 'string') continue;
+    for (const line of entry.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      if (!shouldIncludeRawVariantLine(line, selection)) continue;
+      const resolved = opts?.stripSelectorTags ? stripItemSelectorTags(line) : line;
+      if (!resolved.trim()) continue;
+      const repeatCount = getRawVariantRepeatCount(line, selection);
+      for (let i = 0; i < repeatCount; i++) out.push(resolved);
+    }
+  }
+  return out;
+}
+
+/**
  * Resolve active item variant numbers once from structured fields (`variant`, `selectedVariant`,
  * `variantAlts`, legacy `variantAlt`) and raw-text PoB variant headers (`Selected Variant`,
  * `Selected Alt Variant*`, `Variant:`, `Version:`, `Selected Variant Group:`) using the exact
@@ -537,25 +603,8 @@ export function resolveActiveItemVariants(item: Item & { variantAlt?: number }):
 export function extractActiveItemRawLines(item: Item & { variantAlt?: number }): string[] {
   const selection = resolveRawItemVariantSelection(item);
   const hasStructuredLines = item.implicits.length > 0 || item.explicits.length > 0;
-  const enforceSelection =
-    !hasStructuredLines ||
-    selection.usesVariantGroups ||
-    selection.hasBaseVariants ||
-    selection.activeVariants.size > 0;
   const sourceEntries = hasStructuredLines ? [...item.implicits, ...item.explicits] : [item.rawText ?? ''];
-  const out: string[] = [];
-  for (const entry of sourceEntries) {
-    if (typeof entry !== 'string') continue;
-    for (const line of entry.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      if (enforceSelection ? !shouldIncludeRawVariantLine(line, selection) : /\{disabled\}/i.test(line) || /^\s*\/\//.test(line)) {
-        continue;
-      }
-      const repeatCount = getRawVariantRepeatCount(line, selection);
-      for (let i = 0; i < repeatCount; i++) out.push(line);
-    }
-  }
-  return out;
+  return filterActiveItemSectionLines(sourceEntries, selection);
 }
 
 /**

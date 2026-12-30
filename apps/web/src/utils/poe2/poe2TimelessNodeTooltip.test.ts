@@ -771,5 +771,23 @@ describe('PoE 2 1_0 conquered passives around 38615', () => {
     };
     const dupAnn = buildPoe2TimelessNodeAnnotations(dupBuild, tree).get(28267);
     expect(dupAnn?.stats.filter(line => line === '+13 to Intelligence')).toHaveLength(2);
+
+    // Structured {base:...} without headers defaults to base 1 and rejects {base:2}
+    const baseImpBuild = timelessBuild(true);
+    baseImpBuild.items.timeless = {
+      id: 'struct-base-implicit', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [],
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{base:1}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{base:2}One Conquered Notable Passive Skill becomes Certain Hand',
+        '{base:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+      ],
+    };
+    const baseImpAnns = buildPoe2TimelessNodeAnnotations(baseImpBuild, tree);
+    expect(baseImpAnns.get(28267)?.stats).toContain('+13 to Intelligence');
+    expect(baseImpAnns.get(28267)?.stats).not.toContain('+99 to Intelligence');
+    expect([...baseImpAnns.values()].some(ann => ann.newNameEn === 'Certain Hand')).toBe(false);
   });
 });

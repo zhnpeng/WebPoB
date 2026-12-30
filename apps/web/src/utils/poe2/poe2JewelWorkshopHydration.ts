@@ -2,8 +2,8 @@ import { isVariantActiveForItem, stripItemModTags, stripPoe2ClientKeyMarkup } fr
 import type { Item, ItemModLine, Locale, LocalizedText, PassiveTreeData } from '@webpob/core';
 import {
   createPoe2SplitPersonalityItem, detectPoe2SplitPersonalityClassId,
-  extractActiveItemRawLines, POE2_SPLIT_PERSONALITY_VARIANTS, resolveActiveItemVariants,
-  resolveRawItemVariantSelection, type Poe2SplitPersonalityClassId,
+  extractActiveItemRawLines, filterActiveItemSectionLines, POE2_SPLIT_PERSONALITY_VARIANTS,
+  resolveActiveItemVariants, resolveRawItemVariantSelection, type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
@@ -742,9 +742,9 @@ export function mergePoe2WorkshopItemWithSource(
   });
   const timeless = source.kind === 'Heroic Tragedy' || source.kind === 'Undying Hate';
   if (timeless) {
+    const legacySource = sourceItem as Item & { variantAlt?: number };
     let parsedRaw: Item | null | undefined;
     if (!sourceItem.implicits.length && !sourceItem.explicits.length && sourceItem.rawText) {
-      const legacySource = sourceItem as Item & { variantAlt?: number };
       const hasStructuredVariant =
         legacySource.variant !== undefined ||
         legacySource.selectedVariant !== undefined ||
@@ -767,19 +767,48 @@ export function mergePoe2WorkshopItemWithSource(
       merged.selectedVariant = parsedRaw.selectedVariant;
       merged.variantAlts = parsedRaw.variantAlts;
       delete (merged as Item & { variantAlt?: number }).variantAlt;
+    } else {
+      const selection = resolveRawItemVariantSelection(legacySource);
+      const filterOpts = { stripSelectorTags: true };
+      merged.implicits = filterActiveItemSectionLines(merged.implicits, selection, filterOpts);
+      merged.explicits = filterActiveItemSectionLines(merged.explicits, selection, filterOpts);
+      if (merged.modLines) {
+        merged.modLines = merged.modLines.flatMap(mod => {
+          const expanded = filterActiveItemSectionLines([mod.line], selection, filterOpts);
+          return expanded.map(line => (line === mod.line ? mod : { ...mod, line }));
+        });
+      }
+      if (legacySource.variantAlt !== undefined && !merged.variantAlts?.length) {
+        if (selection.resolvedPrimary !== undefined) {
+          merged.variant = selection.resolvedPrimary;
+          merged.selectedVariant = selection.resolvedPrimary;
+        }
+        if (selection.resolvedAlts.length > 0) merged.variantAlts = selection.resolvedAlts;
+        delete (merged as Item & { variantAlt?: number }).variantAlt;
+      }
     }
     const stripParameters = (lines: string[]) => lines.map(stripTimelessWorkshopParameters).filter(line => line !== null);
     merged.implicits = stripParameters(merged.implicits);
-    merged.modLines = merged.modLines?.flatMap(mod => {
-      const line = stripTimelessWorkshopParameters(mod.line);
-      if (line === null) return [];
-      return [line === mod.line ? mod : { ...mod, line }];
-    });
-    builtExplicitModLines = [
-      ...builtExplicits.filter(line => !limitHeader.test(line)).map(explicitModLine),
-      ...(merged.modLines ?? []).filter(mod => mod.bucket === 'explicit'),
-    ];
-    builtExplicits.push(...stripParameters(parsedRaw?.explicits ?? merged.explicits));
+    const preservedSourceExplicits = stripParameters(parsedRaw?.explicits ?? merged.explicits);
+    if (merged.modLines) {
+      merged.modLines = merged.modLines.flatMap(mod => {
+        const line = stripTimelessWorkshopParameters(mod.line);
+        if (line === null) return [];
+        return [line === mod.line ? mod : { ...mod, line }];
+      });
+      const preservedExplicitModLines = merged.modLines.filter(mod => mod.bucket === 'explicit');
+      const expectedPreservedCount = preservedSourceExplicits.filter(line => !limitHeader.test(line)).length;
+      builtExplicitModLines =
+        preservedExplicitModLines.length === expectedPreservedCount
+          ? [
+              ...builtExplicits.filter(line => !limitHeader.test(line)).map(explicitModLine),
+              ...preservedExplicitModLines,
+            ]
+          : undefined;
+    } else {
+      builtExplicitModLines = undefined;
+    }
+    builtExplicits.push(...preservedSourceExplicits);
   }
   if (
     source.kind === 'Time-Lost' &&
