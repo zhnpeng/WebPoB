@@ -1,0 +1,199 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { PassiveTreeData, TimelessJewelDataset } from '@webpob/core';
+import {
+  listPoe2SearchableTimelessMods,
+  listPoe2TimelessFinderJewels,
+  parseTimelessJewel,
+} from '@webpob/calc';
+import {
+  createEmptyBuild,
+  hydrateCompactTree,
+  registerTimelessJewelData,
+  registerTreeData,
+  type CompactTreePayload,
+} from '@webpob/data';
+import {
+  canApplyExactPoe2TimelessSeed,
+  choosePoe2TimelessFinderSocket,
+  createPoe2TimelessJewelItem,
+  detectEquippedPoe2TimelessJewel,
+  equipPoe2TimelessFinderItem,
+  evaluatePoe2TimelessSearchGuard,
+  filterPoe2TimelessMods,
+  getPoe2ActiveAllocatedNodeSet,
+  listPoe2FinderSocketOptions,
+  listPoe2TimelessRadiusNotables,
+} from './poe2TimelessFinderHelpers';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const dataDir = path.resolve(__dirname, '../../../public/data');
+const readData = <T,>(file: string): T => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8')) as T;
+
+let tree10: PassiveTreeData;
+let dataset: TimelessJewelDataset;
+
+beforeAll(() => {
+  tree10 = hydrateCompactTree(readData<CompactTreePayload>('poe2-tree-1_0.json'));
+  registerTreeData(tree10);
+  dataset = readData<TimelessJewelDataset>('poe2-timeless-jewels.json');
+});
+
+beforeEach(() => {
+  registerTimelessJewelData('poe2', dataset);
+});
+
+afterEach(() => {
+  registerTimelessJewelData('poe2', null);
+});
+
+describe('PoE 2 Timeless Jewel Finder Helpers', () => {
+  it('discovers reachable sockets with landmarks, point costs, and weapon-set notable counts', () => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Ranger';
+    build.tree.treeVersion = '1_0';
+    const startId = tree10.classStartNodeIds[build.classId]!;
+    build.tree.allocatedNodeIds = [startId];
+    // Add one candidate notable of socket 344 into weapon set 1
+    const sampleCandidate = dataset.poe2SolverByTree!['1_0']!.sockets['344']!.candidates[0]!;
+    build.activeWeaponSet = 1;
+    build.tree.weaponSet1NodeIds = [sampleCandidate];
+
+    const activeSet = getPoe2ActiveAllocatedNodeSet(build);
+    expect(activeSet.has(sampleCandidate)).toBe(true);
+
+    const sockets = listPoe2FinderSocketOptions(build, tree10, 'zh-CN', dataset);
+    expect(sockets.length).toBeGreaterThan(0);
+    // Sinister sockets and basic-only sockets must not be returned
+    expect(sockets.some(s => s.nodeId === 62152 || s.nodeId === 17788)).toBe(false);
+    const s344 = sockets.find(s => s.nodeId === 344)!;
+    expect(s344.allocatedNotableCount).toBe(1);
+    expect(s344.pointsToAllocate).toBeGreaterThan(0);
+    expect(s344.label).toContain('#344');
+
+    const chosen = choosePoe2TimelessFinderSocket(sockets, 344);
+    expect(chosen).toEqual({ socketNodeId: 344, scope: 'allocated' });
+  });
+
+  it('detects equipped PoE 2 Timeless Jewels including Undying Hate desecrated overrides', () => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Ranger';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [tree10.classStartNodeIds[build.classId]!, 344];
+
+    const jewel = createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate',
+      seed: 12345,
+      conqueror: 'Kurgal',
+      desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
+      dataset,
+    });
+    build.items[jewel.id] = jewel;
+    build.tree.socketedJewels = { 344: jewel.id };
+
+    const sockets = listPoe2FinderSocketOptions(build, tree10, 'en', dataset);
+    const detected = detectEquippedPoe2TimelessJewel(build, sockets, 344);
+    expect(detected).toEqual({
+      socketNodeId: 344,
+      jewelKey: 'undyingHate',
+      conqueror: 'Kurgal',
+      seed: 12345,
+      desecratedOverrideNames: ['Spiritkeeper', 'Kingslayer'],
+    });
+
+    const notables = listPoe2TimelessRadiusNotables(tree10, 344, new Set([dataset.poe2SolverByTree!['1_0']!.sockets['344']!.candidates[0]!]), 'zh-CN', dataset);
+    expect(notables.length).toBe(dataset.poe2SolverByTree!['1_0']!.sockets['344']!.candidates.length);
+    expect(notables[0]!.allocated).toBe(true);
+  });
+
+  it('evaluates search guards, exact seed validation, and trilingual mod filtering cleanly', () => {
+    expect(
+      evaluatePoe2TimelessSearchGuard({
+        jewelKey: 'heroicTragedy',
+        desired: [],
+        minimum: 0,
+        exactSeed: '',
+      }),
+    ).toEqual({ allowed: false, reason: 'missing_desired_mods' });
+
+    // Undying Hate override-target search allowed even without desired mods
+    expect(
+      evaluatePoe2TimelessSearchGuard({
+        jewelKey: 'undyingHate',
+        desired: [],
+        minimum: 0,
+        exactSeed: '',
+        desecratedOverrideNames: ['Spiritkeeper'],
+        requireDesecratedOverrideOnTarget: true,
+      }),
+    ).toEqual({ allowed: true, effectiveMinTotalWeight: 0 });
+
+    // Exact seed bypasses positive minimum when desired is empty
+    expect(
+      evaluatePoe2TimelessSearchGuard({
+        jewelKey: 'heroicTragedy',
+        desired: [],
+        minimum: 3,
+        exactSeed: '1234',
+      }),
+    ).toEqual({ allowed: true, effectiveMinTotalWeight: 0, overriddenMinimum: 3 });
+
+    const [ht, uh] = listPoe2TimelessFinderJewels('en', dataset);
+    expect(canApplyExactPoe2TimelessSeed(ht, 'Vorana', '100')).toBe(true);
+    expect(canApplyExactPoe2TimelessSeed(ht, 'any', '100')).toBe(false);
+    expect(canApplyExactPoe2TimelessSeed(ht, 'Vorana', '99')).toBe(false);
+    expect(canApplyExactPoe2TimelessSeed(uh, 'Amanamu', '30977')).toBe(true);
+    expect(canApplyExactPoe2TimelessSeed(uh, 'Amanamu', '30978')).toBe(false);
+
+    const mods = listPoe2SearchableTimelessMods('heroicTragedy', 'zh-CN', '1_0', dataset);
+    expect(filterPoe2TimelessMods(mods, '能量护盾').some(m => m.id === 'kalguur_notable35')).toBe(true);
+    expect(filterPoe2TimelessMods(mods, '焦土').some(m => m.id === 'kalguur_notable1')).toBe(true);
+    expect(filterPoe2TimelessMods(mods, 'scorched fire').some(m => m.id === 'kalguur_notable1')).toBe(true);
+  });
+
+  it('equips found PoE 2 Timeless Jewels with path allocation, historic limit enforcement, and in-place ID reuse', () => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Ranger';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [tree10.classStartNodeIds[build.classId]!];
+
+    const first = createPoe2TimelessJewelItem({
+      jewelKey: 'heroicTragedy',
+      seed: 1234,
+      conqueror: 'Vorana',
+      dataset,
+    });
+    const afterFirst = equipPoe2TimelessFinderItem(build, 344, first, dataset);
+    expect(afterFirst.tree.allocatedNodeIds).toContain(344);
+    const firstId = afterFirst.tree.socketedJewels![344]!;
+    expect(parseTimelessJewel(afterFirst.items[firstId]!, 'poe2')?.seed).toBe(1234);
+
+    // Updating same jewel type in same socket reuses ID cleanly
+    const updatedSame = createPoe2TimelessJewelItem({
+      jewelKey: 'heroicTragedy',
+      seed: 4321,
+      conqueror: 'Olroth',
+      dataset,
+    });
+    const afterUpdate = equipPoe2TimelessFinderItem(afterFirst, 344, updatedSame, dataset);
+    expect(afterUpdate.tree.socketedJewels![344]).toBe(firstId);
+    expect(parseTimelessJewel(afterUpdate.items[firstId]!, 'poe2')?.seed).toBe(4321);
+
+    // Equipping a Timeless Jewel in another socket evicts socket 344 (Limited to: 1 Historic)
+    const otherSocketId = Number(Object.keys(dataset.poe2SolverByTree!['1_0']!.sockets).find(id => Number(id) !== 344)!);
+    const second = createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate',
+      seed: 5555,
+      conqueror: 'Amanamu',
+      dataset,
+    });
+    const afterEvict = equipPoe2TimelessFinderItem(afterUpdate, otherSocketId, second, dataset);
+    expect(afterEvict.tree.socketedJewels![otherSocketId]).toBeDefined();
+    expect(afterEvict.tree.socketedJewels![344]).toBeUndefined();
+
+    // Sinister socket is rejected cleanly
+    expect(() => equipPoe2TimelessFinderItem(build, 62152, first, dataset)).toThrow(RangeError);
+  });
+});

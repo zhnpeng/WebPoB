@@ -1,0 +1,302 @@
+import {
+  getWeaponSetNodeIds,
+  type Build,
+  type Item,
+  type Locale,
+  type PassiveTreeData,
+  type TimelessJewelDataset,
+} from '@webpob/core';
+import {
+  buildPoe2TimelessJewelItemText,
+  extractPoe2DesecratedOverrideNames,
+  getPoe2TimelessTreeSolverData,
+  listPoe2TimelessJewelSockets,
+  parseTimelessJewel,
+  poe2TimelessJewelKeyFromType,
+  type Poe2SearchableTimelessMod,
+  type Poe2TimelessFinderJewel,
+  type Poe2TimelessFinderJewelId,
+  type Poe2TimelessFinderSocket,
+} from '@webpob/calc';
+import { parseItemText } from '@webpob/codec';
+import { getTimelessJewelData, getTreeForGame } from '@webpob/data';
+import { localizeText, toSimplifiedZh, uiText } from '@webpob/i18n';
+import {
+  allocateAndSocketJewelInBuild,
+  computeJewelSocketPointCost,
+  normalizeActiveBuildSets,
+  resolveReusableSocketJewelId,
+} from '../itemBuildTransition';
+import { findJewelSocketNearestLandmark, formatJewelSocketLandmarkLabel } from '../jewelSocketDiscovery';
+import { canSocketPoe2JewelInNode } from './poe2JewelSockets';
+
+export interface Poe2TimelessFinderSocketOption extends Poe2TimelessFinderSocket {
+  pointsToAllocate: number;
+  nearestLandmarkName?: string;
+}
+
+export interface DetectedEquippedPoe2TimelessJewel {
+  socketNodeId: number;
+  jewelKey: Poe2TimelessFinderJewelId;
+  conqueror: string;
+  seed: number;
+  desecratedOverrideNames: string[];
+}
+
+export interface Poe2TimelessRadiusNotable {
+  nodeId: number;
+  name: string;
+  allocated: boolean;
+}
+
+export type Poe2TimelessSearchGuardResult =
+  | { allowed: true; effectiveMinTotalWeight: number; overriddenMinimum?: number }
+  | { allowed: false; reason: 'missing_desired_mods' | 'no_positive_weight_for_minimum' };
+
+export function getPoe2ActiveAllocatedNodeSet(build: Build): Set<number> {
+  return new Set<number>([
+    ...build.tree.allocatedNodeIds,
+    ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet),
+  ]);
+}
+
+export function listPoe2FinderSocketOptions(
+  build: Build,
+  tree: PassiveTreeData,
+  locale: Locale,
+  dataset?: TimelessJewelDataset | null,
+): Poe2TimelessFinderSocketOption[] {
+  if (build.game !== 'poe2' || tree.game !== 'poe2') return [];
+  const allocated = getPoe2ActiveAllocatedNodeSet(build);
+  const rawSockets = listPoe2TimelessJewelSockets(tree, allocated, build.tree.socketedJewels, locale, dataset);
+  const ptsWord = uiText(locale, '点', 'pts', '點');
+  const notablesWord = uiText(locale, '核心天赋', 'notables', '核心天賦');
+  const allocWord = uiText(locale, '已点亮', 'Allocated', '已點亮');
+
+  return rawSockets.flatMap(entry => {
+    const cost = computeJewelSocketPointCost(build, entry.nodeId, tree);
+    if (cost.points === null) return [];
+    const landmark = findJewelSocketNearestLandmark(tree, entry.nodeId, locale) ?? entry.nearbyKeystoneName;
+    const baseLabel = formatJewelSocketLandmarkLabel(`#${entry.nodeId}`, landmark, locale);
+    const statusPart =
+      cost.points > 0
+        ? ` · +${cost.points} ${ptsWord}`
+        : entry.allocated
+          ? ` · ${allocWord}`
+          : '';
+    return [
+      {
+        ...entry,
+        pointsToAllocate: cost.points,
+        ...(landmark ? { nearestLandmarkName: landmark } : {}),
+        label: `${baseLabel}${statusPart} (${entry.allocatedNotableCount}/${entry.totalNotableCount} ${notablesWord})`,
+      },
+    ];
+  });
+}
+
+export function choosePoe2TimelessFinderSocket(
+  sockets: readonly Poe2TimelessFinderSocketOption[],
+  requestedSocketId?: number,
+): { socketNodeId: number; scope: 'allocated' | 'all_in_radius' } | null {
+  const selected =
+    sockets.find(entry => entry.nodeId === requestedSocketId) ??
+    [...sockets].sort(
+      (a, b) =>
+        Number(b.allocated) - Number(a.allocated) ||
+        b.allocatedNotableCount - a.allocatedNotableCount ||
+        a.pointsToAllocate - b.pointsToAllocate ||
+        a.nodeId - b.nodeId,
+    )[0];
+  if (!selected) return null;
+  return {
+    socketNodeId: selected.nodeId,
+    scope: selected.allocatedNotableCount > 0 ? 'allocated' : 'all_in_radius',
+  };
+}
+
+export function detectEquippedPoe2TimelessJewel(
+  build: Build,
+  sockets: readonly Pick<Poe2TimelessFinderSocket, 'nodeId' | 'allocated'>[],
+  requestedSocketId?: number,
+): DetectedEquippedPoe2TimelessJewel | null {
+  if (build.game !== 'poe2') return null;
+  const requested = sockets.find(s => s.nodeId === requestedSocketId);
+  const candidates = requested
+    ? [requested]
+    : [...sockets].sort((a, b) => Number(b.allocated) - Number(a.allocated) || a.nodeId - b.nodeId);
+
+  for (const socket of candidates) {
+    const itemId = build.tree.socketedJewels?.[socket.nodeId];
+    const item = itemId ? build.items[itemId] : undefined;
+    if (!item) continue;
+    const parsed = parseTimelessJewel(item, 'poe2');
+    if (!parsed) continue;
+    const jewelKey = poe2TimelessJewelKeyFromType(parsed.jewelType);
+    if (!jewelKey) continue;
+    const desecratedOverrideNames =
+      jewelKey === 'undyingHate' ? extractPoe2DesecratedOverrideNames(item) : [];
+    return {
+      socketNodeId: socket.nodeId,
+      jewelKey,
+      conqueror: parsed.conqueror,
+      seed: parsed.seed,
+      desecratedOverrideNames,
+    };
+  }
+  return null;
+}
+
+export function listPoe2TimelessRadiusNotables(
+  tree: PassiveTreeData,
+  socketNodeId: number,
+  allocatedNodeIds: ReadonlySet<number>,
+  locale: Locale,
+  dataset?: TimelessJewelDataset | null,
+): Poe2TimelessRadiusNotable[] {
+  const data = dataset !== undefined ? dataset : getTimelessJewelData('poe2');
+  const solverData = getPoe2TimelessTreeSolverData(tree.version, data);
+  const meta = solverData?.sockets[String(socketNodeId)];
+  if (!meta) return [];
+
+  return meta.candidates
+    .flatMap(nodeId => {
+      const node = tree.nodes[nodeId];
+      if (!node) return [];
+      return [
+        {
+          nodeId,
+          name: localizeText(node.name, locale),
+          allocated: allocatedNodeIds.has(nodeId),
+        },
+      ];
+    })
+    .sort((a, b) => Number(b.allocated) - Number(a.allocated) || a.name.localeCompare(b.name, locale) || a.nodeId - b.nodeId);
+}
+
+export function evaluatePoe2TimelessSearchGuard(params: {
+  jewelKey: Poe2TimelessFinderJewelId;
+  desired: ReadonlyArray<{ passiveId: string; weight: number; minCount: number }>;
+  minimum: number;
+  exactSeed: string;
+  desecratedOverrideNames?: readonly string[];
+  requireDesecratedOverrideOnTarget?: boolean;
+}): Poe2TimelessSearchGuardResult {
+  const safeMin = Number.isFinite(params.minimum) ? params.minimum : 0;
+  if (params.exactSeed.trim()) {
+    if (!params.desired.length && safeMin > 0) {
+      return { allowed: true, effectiveMinTotalWeight: 0, overriddenMinimum: safeMin };
+    }
+    return { allowed: true, effectiveMinTotalWeight: safeMin };
+  }
+  const hasOverrideTargetFilter =
+    params.jewelKey === 'undyingHate' &&
+    Boolean(params.requireDesecratedOverrideOnTarget) &&
+    Boolean(params.desecratedOverrideNames?.some(name => name.trim().length > 0));
+
+  if (!params.desired.length) {
+    if (hasOverrideTargetFilter) {
+      return safeMin > 0
+        ? { allowed: false, reason: 'no_positive_weight_for_minimum' }
+        : { allowed: true, effectiveMinTotalWeight: safeMin };
+    }
+    return { allowed: false, reason: 'missing_desired_mods' };
+  }
+  if (safeMin > 0 && !params.desired.some(mod => Number.isFinite(mod.weight) && mod.weight > 0)) {
+    return { allowed: false, reason: 'no_positive_weight_for_minimum' };
+  }
+  return { allowed: true, effectiveMinTotalWeight: safeMin };
+}
+
+export function canApplyExactPoe2TimelessSeed(
+  jewel: Poe2TimelessFinderJewel | undefined,
+  conqueror: string,
+  exactSeed: string,
+): boolean {
+  const trimmed = exactSeed.trim();
+  if (!jewel || !/^\d+$/.test(trimmed)) return false;
+  if (!conqueror || conqueror === 'any') return false;
+  if (!jewel.conquerors.some(c => c.id === conqueror)) return false;
+  const seed = Number(trimmed);
+  return Number.isInteger(seed) && seed >= jewel.minSeed && seed <= jewel.maxSeed;
+}
+
+export function filterPoe2TimelessMods(
+  mods: readonly Poe2SearchableTimelessMod[],
+  rawQuery: string,
+): Poe2SearchableTimelessMod[] {
+  const tokens = toSimplifiedZh(rawQuery.trim())
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!tokens.length) return [...mods];
+  return mods.filter(mod => tokens.every(token => mod.searchText.includes(token)));
+}
+
+export function createPoe2TimelessJewelItem(params: {
+  jewelKey: Poe2TimelessFinderJewelId;
+  seed: number;
+  conqueror: string;
+  desecratedOverrideNames?: readonly string[];
+  id?: string;
+  dataset?: TimelessJewelDataset | null;
+}): Item {
+  const itemId = params.id ?? `poe2-timeless-${params.jewelKey}-${params.seed}`;
+  const rawText = buildPoe2TimelessJewelItemText({
+    jewelKey: params.jewelKey,
+    seed: params.seed,
+    conqueror: params.conqueror,
+    desecratedOverrideNames: params.desecratedOverrideNames,
+    dataset: params.dataset,
+  });
+  const parsed = parseItemText(rawText, itemId, 'poe2');
+  if (!parsed) {
+    throw new Error('Unable to build PoE 2 Timeless Jewel item');
+  }
+  const isUndying = params.jewelKey === 'undyingHate';
+  return {
+    ...parsed,
+    id: itemId,
+    name: isUndying ? 'Undying Hate' : 'Heroic Tragedy',
+    nameZh: isUndying ? '不朽之恨' : '英雄的悲歌',
+    nameZhTw: isUndying ? '不朽恨意' : '英雄悲劇',
+    baseName: 'Timeless Jewel',
+    baseNameZh: '永恒珠宝',
+    baseNameZhTw: '永恆珠寶',
+  };
+}
+
+export function equipPoe2TimelessFinderItem(
+  build: Build,
+  socketNodeId: number,
+  item: Item,
+  dataset?: TimelessJewelDataset | null,
+): Build {
+  if (build.game !== 'poe2') {
+    throw new RangeError('PoE 2 Timeless Jewel equip requires a PoE 2 build');
+  }
+  const tree = getTreeForGame('poe2', build.tree.treeVersion);
+  const socket = tree.nodes[socketNodeId];
+  if (!socket || socket.kind !== 'jewel' || socket.ascendancyId || !canSocketPoe2JewelInNode(socketNodeId, item, tree)) {
+    throw new RangeError('Invalid PoE 2 Timeless Jewel socket');
+  }
+  const data = dataset !== undefined ? dataset : getTimelessJewelData('poe2');
+  const currentId = build.tree.socketedJewels?.[socketNodeId];
+  const current = currentId ? build.items[currentId] : undefined;
+  const currentParsed = current ? parseTimelessJewel(current, 'poe2') : null;
+  const incomingParsed = parseTimelessJewel(item, 'poe2');
+
+  let replacement = item;
+  if (current && currentParsed && incomingParsed && currentParsed.jewelType === incomingParsed.jewelType) {
+    const id = resolveReusableSocketJewelId(build, socketNodeId, 'poe2-timeless');
+    replacement = { ...item, id };
+  } else if (current || build.items[item.id]) {
+    replacement = { ...item, id: `poe2-timeless-${crypto.randomUUID()}` };
+  }
+
+  const next = allocateAndSocketJewelInBuild(build, socketNodeId, replacement, tree, data);
+  if (next === build) {
+    throw new RangeError('Unreachable PoE 2 Timeless Jewel socket');
+  }
+  return normalizeActiveBuildSets(next);
+}
