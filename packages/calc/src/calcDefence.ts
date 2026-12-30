@@ -3788,10 +3788,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     (isPoe1 ? Math.ceil(esFromArmour) : esFromArmour) +
     db.sum('BASE', ['EnergyShieldOnSpellBlock', 'EsRecoverOnSpellBlock']) * spellShare) * blockChanceForHit +
     recoveryOn('EnergyShieldOnSuppress', defence.energyShield) * suppressionChanceForHit : 0);
-  const wardGain = !isPoe1 && wardBypass === 0 ? Math.max(0, defence.netWardRegen ?? 0) * regenWindow : 0;
+  const wardDelta = !isPoe1 && wardBypass === 0 && wardPool > 0 ? (defence.netWardRegen ?? 0) * regenWindow : 0;
   const missingLifeGain = recoverOnHit ? db.sum('BASE', 'MissingLifeBeforeEnemyHit') / 100 : 0;
   const missingManaGain = recoverOnHit ? db.sum('BASE', 'MissingManaBeforeEnemyHit') / 100 : 0;
-  const hasHitRecovery = Boolean(lifeGain || manaGain || shieldGain || wardGain || missingLifeGain || missingManaGain);
+  const hasHitRecovery = Boolean(lifeGain || manaGain || shieldGain || wardDelta || missingLifeGain || missingManaGain);
   const averagedDamage = damage;
   const poe1RecoveryHits = (): number => {
     const maxIterations = 50;
@@ -4070,7 +4070,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         remainingMana = Math.min(maxMana, remainingMana - expectedManaLoss + manaGain * incomingHitsPerStep);
         remainingEs = Math.min(maxEs, remainingEs - expectedEsLoss + shieldGain * incomingHitsPerStep);
         remainingGuard -= expectedGuardLoss;
-        remainingRunicWard = Math.min(wardPool, remainingRunicWard - expectedRunicWardLoss + wardGain * incomingHitsPerStep);
+        remainingRunicWard = clamp(remainingRunicWard - expectedRunicWardLoss + wardDelta * incomingHitsPerStep, 0, wardPool);
         remainingDarkness -= expectedDarknessLoss;
         wardActiveChance = expectedWardChance;
         hits++;
@@ -4167,7 +4167,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           const nextMana = Math.min(maxMana, trialMana + manaGain * incomingHitsPerStep);
           const nextLife = Math.min(lifePool, remainingLife + lifeGain * incomingHitsPerStep);
           const nextEs = Math.min(maxEs, remainingEs + shieldGain * incomingHitsPerStep);
-          const nextWard = Math.min(wardPool, remainingRunicWard + wardGain * incomingHitsPerStep);
+          const nextWard = clamp(remainingRunicWard + wardDelta * incomingHitsPerStep, 0, wardPool);
           const steadyPools =
             Math.abs(nextMana - remainingMana) <= 1e-9 &&
             Math.abs(nextLife - remainingLife) <= 1e-9 &&
@@ -4198,7 +4198,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           remainingLife = Math.min(lifePool, remainingLife - appliedLifeLoss + lifeGain * incomingHitsPerStep);
           remainingMana = Math.min(maxMana, remainingMana + manaGain * incomingHitsPerStep);
           remainingEs = Math.min(maxEs, remainingEs + shieldGain * incomingHitsPerStep);
-          remainingRunicWard = Math.min(wardPool, remainingRunicWard + wardGain * incomingHitsPerStep);
+          remainingRunicWard = clamp(remainingRunicWard + wardDelta * incomingHitsPerStep, 0, wardPool);
           hits++;
         }
       }

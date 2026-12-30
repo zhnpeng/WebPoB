@@ -845,6 +845,56 @@ describe('Survive Lab stress inputs', () => {
       .toEqual([[1, 0, true], [0, 0, false]]);
   });
 
+  it.each([
+    { wardDegen: 150, wardAfterHits: [964, 0], hitsSurvived: 1, expectedEhp: 101 },
+    { wardDegen: 80, wardAfterHits: [964, 564, 164], hitsSurvived: 3, expectedEhp: 301 },
+  ])('counts $wardDegen Runic Ward loss per second in the timeline and EHP',
+    ({ wardDegen, wardAfterHits, hitsSurvived, expectedEhp }) => {
+      const rawInputs = { ...physical(100), enemyHitCount: 3, enemyHitIntervalSec: 10 };
+      const pools = [mod('Life', 65, 'OVERRIDE'), mod('Ward', 1000, 'OVERRIDE'), mod('NoLifeRegen', true, 'FLAG')];
+      const drain = parseModLines([`Lose ${wardDegen} Runic Ward per second`], 'Test', { game: 'poe2' });
+      const mods = [...pools, ...drain];
+      const baseline = simulate('poe2', { rawInputs }, mods);
+      const recovery = simulate('poe2', { rawInputs: { ...rawInputs, enemyHitIncludeRecovery: true } }, mods);
+
+      expect(baseline.defence.effectiveHitPool).toBe(1065);
+      expect(recovery.defence).toMatchObject({ life: 65, wardRegen: 50, wardDegen, netWardRegen: 50 - wardDegen });
+      expect(recovery.summary.multiHitSteps?.map(step => step.wardRemaining)).toEqual(wardAfterHits);
+      expect(recovery.summary.hitsSurvived).toBe(hitsSurvived);
+      expect(recovery.summary.multiHitSteps?.[1]?.survived).toBe(hitsSurvived > 1);
+      expect(recovery.defence.effectiveHitPool).toBe(expectedEhp);
+    });
+
+  it.each([{ blockChance: 0, expectedEhp: 165 }, { blockChance: 20, expectedEhp: 168 }])(
+    'drains Runic Ward after Nightguard reservations with $blockChance% block', ({ blockChance, expectedEhp }) => {
+      // Partial blocks keep both damaging outcomes in the Nightguard EHP simulation.
+      const rawInputs = { ...physical(100), enemyDamageType: 'Melee', enemyHitCount: 3,
+        enemyHitIntervalSec: 10, enemyHitIncludeRecovery: true };
+      const { defence, summary } = simulate('poe2', { rawInputs }, [
+        mod('Life', 65, 'OVERRIDE'), mod('Ward', 1000, 'OVERRIDE'), mod('NoLifeRegen', true, 'FLAG'),
+        mod('WardDegen', 150), mod('Nightguard', 64), mod('NightguardAbsorbsDamage', true, 'FLAG'),
+        mod('BlockChance', blockChance), mod('DamageTakenFromBlockedHits', 75, 'OVERRIDE'),
+      ]);
+      expect(summary.avoidanceSummary?.blockPct).toBe(blockChance);
+      expect(summary.multiHitSteps).toMatchObject([
+        { nightguardReservedOnHit: 64, wardRemaining: 964, survived: true },
+        { nightguardReservedOnHit: 0, wardRemaining: 0, survived: false },
+      ]);
+      expect(defence.effectiveHitPool).toBe(expectedEhp);
+    });
+
+  it.each([
+    { life: 65, wardAfterHits: [964, 0], expectedEhp: 165 },
+    { life: 101, wardAfterHits: [1000, 0, 0], expectedEhp: 1e12 },
+  ])('checks EHP after Ward depletion when $life Life recovers between hits', ({ life, wardAfterHits, expectedEhp }) => {
+      const rawInputs = { ...physical(100), enemyHitCount: 3, enemyHitIntervalSec: 10, enemyHitIncludeRecovery: true };
+      const { defence, summary } = simulate('poe2', { rawInputs }, [
+        mod('Life', life, 'OVERRIDE'), mod('Ward', 1000, 'OVERRIDE'), mod('WardDegen', 150), mod('LifeRegen', 100),
+      ]);
+      expect(summary.multiHitSteps?.map(step => step.wardRemaining)).toEqual(wardAfterHits);
+      expect(defence.effectiveHitPool).toBe(expectedEhp);
+    });
+
   it('counts Runic Ward recovery in finite EHP and formats the steady-state ceiling', () => {
     const pools = [mod('Life', 65, 'OVERRIDE'), mod('Ward', 1000, 'OVERRIDE'), mod('NoLifeRegen', true, 'FLAG')];
     const rawInputs = { ...physical(100), enemyHitIntervalSec: 1, enemyHitIncludeRecovery: true };
