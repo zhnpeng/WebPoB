@@ -68,7 +68,7 @@ function group(names: string[], id = 'main'): SkillGroup {
     ...inst(definition(name).id), instanceId: `${id}-${i}`,
   })) };
 }
-function build(names: string[], index = 1): Build {
+function build(names: string[], index = 1, staff = 'Wrapped Quarterstaff'): Build {
   const b = createEmptyBuild('poe2');
   b.level = 90;
   b.skills = [group(names)];
@@ -78,9 +78,9 @@ function build(names: string[], index = 1): Build {
   b.config.enemyIsBoss = 'None';
   b.config.enemyArmour = 0;
   b.config.enemyEvasion = 0;
-  const weapon = getBaseItemStats('Wrapped Quarterstaff', 0, 'poe2')?.weapon;
+  const weapon = getBaseItemStats(staff, 0, 'poe2')?.weapon;
   if (weapon) {
-    b.items.staff = { id: 'staff', name: 'Wrapped Quarterstaff', baseName: 'Wrapped Quarterstaff',
+    b.items.staff = { id: 'staff', name: staff, baseName: staff,
       rarity: 'NORMAL', slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [], sockets: '', weaponStats: weapon };
     b.equipped['Weapon 1'] = 'staff';
   }
@@ -166,6 +166,101 @@ describe('XML item source annotations', () => {
     const xml = buildToPobXml(b);
     expect(xml).toContain('{desecrated}10% increased Damage');
     expect(xml).not.toContain('{crafted}');
+  });
+});
+
+describe('PoB2 cce19dde player Energy sources', () => {
+  function castOnCritical(source: string[]) {
+    const b = build(['Cast on Critical', 'Comet'], 1, 'Lunar Quarterstaff');
+    b.tree.allocatedNodeIds = [];
+    b.config.enemyLevel = 82;
+    b.config.usePowerCharges = false;
+    b.config.enemyShocked = false;
+    b.config.customMods = '+400 to Spirit';
+    if (!source.includes('Hand of Chayula')) delete b.equipped['Weapon 1'];
+    b.skills.push(group(source, 'source'));
+    return b;
+  }
+
+  function addSpellslingerWand(b: Build, skillGroup: SkillGroup) {
+    b.items.wand = {
+      id: 'wand', rarity: 'NORMAL', name: 'Dueling Wand', baseName: 'Dueling Wand', slotType: 'Weapon 1',
+      quality: 0, implicits: ['Grants Skill: Level 18 Spellslinger'], explicits: [],
+    };
+    b.equipped['Weapon 1'] = 'wand';
+    skillGroup.source = 'Item:wand:Dueling Wand';
+    skillGroup.slot = 'Weapon 1';
+    Object.assign(skillGroup.gems[0]!, { fromItem: true, level: 18 });
+  }
+
+  // LuaJIT probes disable Quarterstaff Strike to isolate Hand of Chayula.
+  // Skyfall uses a level 78 enemy with Monster Power 18.
+  it.each([
+    { source: ['Hand of Chayula'], enemyLevel: 73, monsterPower: 20, rate: 0.000137254902 },
+    { source: ['Hand of Chayula', 'Despair'], enemyLevel: 73, monsterPower: 20, rate: 0.000137254902 },
+    { source: ['Skyfall'], enemyLevel: 78, monsterPower: 18, rate: 0.000459317585 },
+  ])('uses the player hit from $source to trigger Comet', ({ source, enemyLevel, monsterPower, rate }) => {
+    const b = castOnCritical(source);
+    b.config.enemyLevel = enemyLevel;
+    b.config.rawInputs = { monsterPower };
+    const out = calculateBuild(b).offence;
+    expect(out.mainSkillName.en).toBe('Comet');
+    expect(out.triggerSource).toBe(source[0]);
+    expect(out.triggerRate).toBeCloseTo(rate, 8);
+    expect(out.totalDps).toBeGreaterThan(0);
+  });
+
+  it('keeps attack supports when selecting Hand of Chayula with a socketed Curse', () => {
+    const b = castOnCritical(['Hand of Chayula', 'Despair']);
+    const baseline = calculateBuild(b).offence.triggerRate!;
+    b.skills[1]!.gems.push(inst(definition('Rapid Attacks I').id));
+    expect(calculateBuild(b).offence.triggerRate).toBeGreaterThan(baseline);
+  });
+
+  it('uses the player hit from Pounce to trigger Comet', () => {
+    const b = castOnCritical(['Pounce']);
+    b.items.talisman = {
+      id: 'talisman', name: 'Changeling Talisman', baseName: 'Changeling Talisman', rarity: 'NORMAL',
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+    };
+    b.equipped['Weapon 1'] = 'talisman';
+    const out = calculateBuild(b).offence;
+    expect(out.triggerSource).toBe('Pounce');
+    expect(out.triggerRate).toBeGreaterThan(0);
+  });
+
+  it.each([
+    { source: ['Skeletal Warrior'] },
+    { source: ['Wardbound Minions'] },
+    { source: ['Dead Ringer'] },
+    { source: ['Cast on Dodge', 'Skyfall'] },
+    { source: ['Spellslinger', 'Skyfall'] },
+    { source: ['Spell Totem', 'Spark'] },
+  ])('excludes minion hits and wrapped payloads from $source', ({ source }) => {
+    const b = castOnCritical(source);
+    if (source[0] === 'Spellslinger') addSpellslingerWand(b, b.skills[1]!);
+    const out = calculateBuild(b).offence;
+    expect(out.mainSkillName.en).toBe('Comet');
+    expect(out.triggerRate).toBe(0);
+    expect(out.totalDps).toBe(0);
+  });
+
+  it('uses Spark as a source when grouped alongside Dead Ringer', () => {
+    const solo = calculateBuild(castOnCritical(['Spark'])).offence;
+    const grouped = calculateBuild(castOnCritical(['Dead Ringer', 'Spark'])).offence;
+    expect(grouped.triggerSource).toBe('Spark');
+    expect(grouped.triggerRate).toBeGreaterThan(0);
+    expect(grouped.triggerRate).toBe(solo.triggerRate);
+  });
+
+  it.each(['Skyfall', 'Wardbound Minions'])('uses the player spell cast of %s for Spellslinger', source => {
+    const b = build(['Spellslinger', 'Comet']);
+    addSpellslingerWand(b, b.skills[0]!);
+    b.skills.push(group([source], 'source'));
+    const out = calculateBuild(b).offence;
+    expect(out.triggerSource).toBe(source);
+    expect(out.triggerRate).toBeGreaterThan(0);
+    expect(out.energyPerSecond).toBeCloseTo(20 * 1.51, 8);
   });
 });
 

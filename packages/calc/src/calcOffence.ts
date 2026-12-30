@@ -7,11 +7,11 @@ import { resolvePoe2PersistentUndeadMinionTypes } from './minionOffenceEngine.js
 import { curseTiming, curseTriggerRate, migratePoe2SkillLimits, slamAftershock, type CurseTiming } from './poe2/poe2Sync2535AftershockAndTriggers.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { computePoe2EvisceratePreDamage, computePoe2SacrificialFlameHit } from './poe2/poe2Sync2822Skills.js';
-import { isPoe2MetaGemDefinition, resolvePoe2MetaGemGroup, type Poe2MetaGemResolution } from './multiPartAndMetaRuntime.js';
+import { isPoe2EnergyMetaDefinition, isPoe2MetaGemDefinition, type Poe2MetaGemResolution } from './multiPartAndMetaRuntime.js';
 import { calcSocketedSkillEnergy, estimatePoe2EnergySource, poe2EnergyRefundOutcomes, roundPoe2Cooldown, type Poe2EnergySource, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
 export { resolveDynamicSupportModFlags } from './activeSkillResolver.js';
-import { resolveActiveSkill } from './activeSkillResolver.js';
+import { resolveActiveSkill, resolveGroupActiveCandidates } from './activeSkillResolver.js';
 import { aggregateFullDps } from './fullDpsAggregator.js';
 import type { FullDpsGroupComponents } from './offenceRuntimeTypes.js';
 import { computeMirageContributions, computeProxySequence } from './mirageAndProxyOffence.js';
@@ -291,6 +291,9 @@ export function spellslingerPayloadCosts(meta: Poe2MetaGemResolution): number[] 
     .map(({ def }) => calcSocketedSkillEnergy(def));
 }
 
+const nonPlayerEnergySourceTypes = new Set(['Triggered', 'InbuiltTrigger', 'OtherThingUsesSkill', 'UsedByProxy',
+  'Aura', 'Herald', 'IsBlasphemy', 'SummonsTotem', 'Totem', 'ThrowsTrap', 'Trap', 'RemoteMined', 'Mine']);
+
 export function* poe2EnergySourceCandidates(
   build: Build,
   metaGroup: Build['skills'][number],
@@ -298,17 +301,40 @@ export function* poe2EnergySourceCandidates(
   db?: ModDB,
 ) {
   const lookup = (id: string) => getGemById('poe2', id);
-  // Only ordinary active skills can supply Energy. Excluding nested Meta groups
-  // prevents a payload from generating Energy for itself or another Meta skill.
   for (const group of build.skills) {
-    if (group.id === metaGroup.id || !isSkillGroupValidForActiveWeaponSet(build, group, undefined, db) ||
-        resolvePoe2MetaGemGroup(group, lookup).isMetaGroup) continue;
-    for (const [index, candidate] of enumerateGroupActiveSkills('poe2', group, lookup).entries()) {
-      const { def } = candidate;
-      if (candidate.supportInstanceId || def.skillData?.fromSupport ||
-          def.skillTypes?.some(type => ['Triggered', 'UsedByProxy', 'Minion', 'Aura', 'Herald'].includes(type))) continue;
-      if (spellslinger && (def.isAuraOrBuff || !def.skillTypes?.includes('Spell') || !(def.castTime && def.castTime > 0))) continue;
-      yield { ...candidate, group: { ...group, mainActiveSkillIndex: index + 1 } };
+    if (group.id === metaGroup.id || !isSkillGroupValidForActiveWeaponSet(build, group, undefined, db)) continue;
+    const { poe2MetaResolution: groupMeta, activeCandidates, effectiveActiveCandidates } =
+      resolveGroupActiveCandidates(build, group);
+    if (isPoe2EnergyMetaDefinition(groupMeta?.metaDef) || groupMeta?.isSpellTotemMeta ||
+        groupMeta?.isSquireMeta || groupMeta?.addedSkillTypes?.includes('UsedByProxy') ||
+        groupMeta?.metaDef?.skillTypes?.includes('IsBlasphemy')) continue;
+
+    // Attack Meta gems apply their socketed Marks/Curses on hit. Select the
+    // attack itself with its linked supports when the resolver selects a payload.
+    const attackMeta = ((groupMeta?.metaDef?.modFlags ?? 0) & ModFlag.Attack) !== 0;
+    const selectMetaAttack = attackMeta && Boolean(groupMeta?.payloadActives.length);
+    const candidates = selectMetaAttack
+      ? activeCandidates.filter(({ inst, def }) => inst === groupMeta?.metaGem && def.id === groupMeta.metaDef?.id)
+      : effectiveActiveCandidates;
+    for (const [index, candidate] of candidates.entries()) {
+      const { def, inst } = candidate;
+      const types = def.skillTypes;
+      if ((attackMeta && inst !== groupMeta?.metaGem) || candidate.supportInstanceId || def.skillData?.fromSupport ||
+          types?.some(type => nonPlayerEnergySourceTypes.has(type))) continue;
+      if (spellslinger) {
+        if (def.isAuraOrBuff || !types?.includes('Spell') || types.includes('HasReservation') || !(def.castTime && def.castTime > 0)) continue;
+      } else {
+        const hits = types?.includes('Hit') || (!types?.length && (def.modFlags & (ModFlag.Attack | ModFlag.Spell)) !== 0);
+        if (!hits || def.hit === false || def.skillData?.fakeHit) continue;
+        if ((types?.includes('Minion') || resolvePoe2MinionProfile(inst, def.minionBase, inst.level)) &&
+            (def.modFlags & ModFlag.Attack) === 0) {
+          const damage = resolveGemLevelEntry(def, inst.level)?.baseDamage ?? def.baseDamage;
+          if (def.skillData?.noDirectHit || !DAMAGE_TYPES.some(type => (damage?.[type]?.[1] ?? 0) > 0)) continue;
+        }
+      }
+      yield { ...candidate, group: selectMetaAttack
+        ? { ...group, mainActiveSkillIndex: 1, gems: group.gems.filter(g => g === inst || lookup(g.gemId)?.category === 'support') }
+        : { ...group, mainActiveSkillIndex: index + 1 } };
     }
   }
 }
@@ -329,7 +355,7 @@ export function computeGroupOffence(
   evaluatingRelicTrigger = false,
   decaySummary?: Poe2DecaySummary,
   options?: { preferMinionActor?: boolean },
-): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates; curseTiming?: CurseTiming } {
+): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates; curseTiming?: CurseTiming; criticalHitSource?: { damage: number; hitRate: number } } {
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
     Lightning: { min: 0, max: 0, average: 0 },
@@ -368,6 +394,7 @@ export function computeGroupOffence(
     ? mainGroup.gems.map(inst => inst.enabled ? getGemById('poe2', inst.gemId) : undefined).find(isPoe2MetaGemDefinition)
     : undefined;
   const spellslinger = isSpellslingerMeta(metaDef);
+  const energyPerPowerOnCrit = Number(metaDef?.skillData?.energyPerPowerOnCrit ?? 0);
   let spellEnergySource: { name: string; energyPerSecond: number } | undefined;
   if (metaDef && (spellslinger || ['energyPerPowerOnCrit', 'energyPerPowerOnShock',
       'energyPerPowerOnMeleeHit'].some(key => metaDef.skillData?.[key] !== undefined))) {
@@ -384,9 +411,10 @@ export function computeGroupOffence(
         }
         continue;
       }
+      if (!source.triggerSourceRates) continue;
       const sourceDb = resolveActiveSkill({ baseBuses, build, mainGroup: group,
         squireBridgedSupports, uniqueGearResult, _defence }).skillDb;
-      energySources.push(estimatePoe2EnergySource({
+      const energySource = estimatePoe2EnergySource({
         def, offence: source.offence, db: sourceDb,
         enemyDb: baseBuses.enemyDb,
         enemyLevel: build.config.enemyLevel,
@@ -394,7 +422,16 @@ export function computeGroupOffence(
           ? build.config.rawInputs.enemyAilmentThreshold : undefined,
         attackHitRate: source.attackHitRate,
         rates: source.triggerSourceRates,
-      }));
+      });
+      if (energyPerPowerOnCrit > 0 && source.criticalHitSource) {
+        // CalcTriggers.lua scales base Energy with unmitigated crit damage,
+        // capped at Monster Power before Energy generation modifiers apply.
+        const { damage, hitRate } = source.criticalHitSource;
+        energySource.hitRate = hitRate; // The effective crit chance already includes accuracy.
+        energySource.energyMultiplier = Math.min(1 / energyPerPowerOnCrit, damage / (energySource.ailmentThreshold ?? 1)) *
+          sourceDb.more('EnergyGeneratedFromSkill', def.modFlags | ModFlag.Hit, def.keywordFlags);
+      }
+      energySources.push(energySource);
     }
   }
 
@@ -851,15 +888,11 @@ export function computeGroupOffence(
       effectiveSkillTypeSet,
       _defence,
     });
-    const castSpeed =
-      activeDef.castTime && activeDef.castTime > 0
-        ? Math.round(
-            (1 / activeDef.castTime) *
-              (1 + skillDb.sum('INC', 'Speed', ModFlag.Spell | ModFlag.Cast) / 100) *
-              skillDb.more('Speed', ModFlag.Spell | ModFlag.Cast) *
-              100,
-          ) / 100
-        : pm.speed;
+    const playerCastRate = activeDef.castTime && activeDef.castTime > 0
+      ? (1 / activeDef.castTime) * (1 + skillDb.sum('INC', 'Speed', ModFlag.Spell | ModFlag.Cast) / 100) *
+        skillDb.more('Speed', ModFlag.Spell | ModFlag.Cast)
+      : undefined;
+    const castSpeed = playerCastRate !== undefined ? Math.round(playerCastRate * 100) / 100 : pm.speed;
     const minionRevivalTime = computePoe2MinionRevivalTime(build.game, activeDef, skillDb, minionCostFlags, minionCostKw);
     const minionAreaOfEffectMod = Math.round(Math.max(0,
       (1 + skillDb.sum('INC', 'AreaOfEffect', minionCostFlags, minionCostKw) / 100) *
@@ -942,6 +975,8 @@ export function computeGroupOffence(
         alreadyCountScaled: true,
       },
       offence,
+      ...(build.game === 'poe2' && playerCastRate !== undefined && !effectiveSkillTypeSet.has('hasreservation')
+        ? { triggerSourceRates: { hitRate: 0, useRate: playerCastRate, critChance: 0 } } : {}),
     };
   }
 
@@ -3875,6 +3910,11 @@ export function computeGroupOffence(
         (activeDef.modFlags & ModFlag.Hit) !== 0)) &&
     !isFakeHitPoe2;
   const triggerHitRate = canTriggerOnHit ? (hitRateForDps * hitChance) / 100 : 0;
+  const criticalHitSource = build.game === 'poe2' && canTriggerOnHit
+    ? { damage: DAMAGE_TYPES.reduce((total, type) => total + preMitigationHitByType[type], 0) *
+        (noCritExtra ? 1 : Math.max(1, critMultiplier / 100)) / effectiveCritMultiplier,
+      hitRate: hitRateForDps * dpsMult }
+    : undefined;
 
   return {
     activeCount,
@@ -3899,6 +3939,7 @@ export function computeGroupOffence(
     triggerSourceRates: { hitRate: triggerHitRate,
       useRate: build.game === 'poe2' && activeSkillData?.channelPercentOfAttackTime ? hitRateForDps : speedExact, critChance },
     attackHitRate: isAttack ? triggerHitRate : 0,
+    criticalHitSource,
     attackUseRate: isAttack && !isTrapSkill && !isMineSkill && !effectiveSkillTypeSet.has('totem') &&
       triggerRate === undefined ? hitRateForDps : 0,
     attackCritRate: isAttack ? (triggerHitRate * critChance) / 100 : 0,
