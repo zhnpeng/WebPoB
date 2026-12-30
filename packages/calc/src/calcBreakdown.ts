@@ -39,8 +39,9 @@ import { calculateBuild, prepareBuildOffenceRunner, arePreparedNodeModsSafe, can
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
 import { formulaStep as step, scalingSteps } from './offenceBreakdown.js';
 import { round2 } from './actorRuntimeTypes.js';
-import type { EvaluatedStat } from './modDb.js';
-import { getMainSkillLeechMeta, getMainSkillMinionBreakdownMeta } from './calcOffence.js';
+import type { EvaluatedStat, ModDB } from './modDb.js';
+import { getMainSkillAilmentBreakdownMeta, getMainSkillLeechMeta, getMainSkillMinionBreakdownMeta } from './calcOffence.js';
+import { WEAPON_MOD_FLAGS } from './actorBusRuntime.js';
 import { parseModLines } from './modParser.js';
 import { resolveActiveAlternateClassStartIds } from './alternateClassStart.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
@@ -131,6 +132,17 @@ function stagedSources(stat: EvaluatedStat, qualifierTag?: string): Sources {
       ? { ...s, type: 'FLAG', value: (Number(s.value) > 0 ? '+' : '') + +Number(s.value).toFixed(4) + '%' }
       : s.source === 'Campaign Penalty' ? { ...s, source: 'Base' } : s)
     .map(s => qualifierTag ? { ...s, source: `${s.source} [${qualifierTag}]` } : s);
+}
+
+function poisonTakenSources(taken: EvaluatedStat, activeEnemyDb: ModDB, qualifyEnemyTaken = false): Sources {
+  const sources = taken.sources.map(s => {
+    if (s.source !== 'Festering Wounds') return s;
+    const festeringStacks = activeEnemyDb.getEvalContext().multipliers.FesteringWounds ?? Math.round(Number(s.value) / 2);
+    return { ...s, source: `Festering Wounds (${festeringStacks})` };
+  });
+  const staged = stagedSources({ ...taken, sources });
+  return qualifyEnemyTaken ? staged.map(s => /^(?:Festering Wounds|Withered) \(\d+\)$/.test(s.source)
+    ? s : { ...s, source: `${s.source} [Enemy Taken]` }) : staged;
 }
 
 function thresholdRows(t: NonNullable<CalcDefenceResult['thresholds']>): StatBreakdownRow[] {
@@ -307,28 +319,33 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
           type + 'DamageTaken', type + 'DamageOverTimeTaken', type + 'DamageTakenOverTime', name + 'DamageTaken',
           type + 'Resist', ...(name === 'Ignite' ? ['ElementalDamageTaken', 'ElementalDamageTakenOverTime', 'ElementalResist'] : [])],
           ailmentFlags, kw);
-        extraSources = [...stagedSources(multipliers), ...stagedSources(faster), ...stagedSources(taken)];
+        extraSources = [...stagedSources(multipliers), ...stagedSources(faster),
+          ...(name === 'Poison' ? poisonTakenSources(taken, enemyDb) : stagedSources(taken))];
       }
+    } else if (build.game === 'poe2' && name === 'Poison') {
+      const ailmentMeta = getMainSkillAilmentBreakdownMeta(offence);
+      const skillDb = ailmentMeta?.skillDb ?? db;
+      const activeEnemyDb = ailmentMeta?.enemyDb ?? auraEnemyDb;
+      const flags = ailmentMeta?.flags ?? skillFlags;
+      const ailmentFlags = ModFlag.Dot | ModFlag.Ailment | (flags & WEAPON_MOD_FLAGS);
+      const poisonKw = ((ailmentMeta?.keywordFlags ?? 0) & ~KeywordFlag.Hit) |
+        KeywordFlag.Ailment | KeywordFlag.Poison | KeywordFlag.Chaos | KeywordFlag.ChaosDot |
+        (flags & ModFlag.Attack ? KeywordFlag.Attack : 0) | (flags & ModFlag.Spell ? KeywordFlag.Spell : 0);
+      mods = skillDb.calcStat(names, ailmentFlags, poisonKw);
+      const magnitude = skillDb.calcStat(['AilmentEffect', 'AilmentMagnitude', 'DamagingAilmentMagnitude', 'PoisonMagnitude'],
+        ailmentFlags, poisonKw);
+      const poisonRate = skillDb.calcStat(['AilmentFaster', 'PoisonFaster', 'AilmentDealDamageFaster', 'DamageFaster',
+        'AilmentSlower', 'PoisonSlower'], flags | ailmentFlags, poisonKw);
+      const taken = activeEnemyDb.calcStat(['DamageTaken', 'DotDamageTaken', 'DamageTakenOverTime',
+        'ChaosDamageTaken', 'ChaosDamageTakenOverTime', 'PoisonDamageTaken', 'ChaosResist'], ailmentFlags, poisonKw);
+      extraSources = [
+        ...stagedSources(magnitude, 'Poison Magnitude'),
+        ...stagedSources(poisonRate, 'Faster Poison'),
+        ...poisonTakenSources(taken, activeEnemyDb, true),
+        ...stagedSources(activeEnemyDb.calcStat('SelfPoisonFaster'), 'Faster Poison'),
+      ];
     } else {
       mods = db.calcStat(names, skillFlags);
-      if (build.game === 'poe2' && name === 'Poison') {
-        const ailmentFlags = ModFlag.Dot | ModFlag.Ailment;
-        const poisonKw = KeywordFlag.Ailment | KeywordFlag.Poison | KeywordFlag.Chaos | KeywordFlag.ChaosDot |
-          (skillFlags === ModFlag.Attack ? KeywordFlag.Attack : skillFlags === ModFlag.Spell ? KeywordFlag.Spell : 0);
-        const magnitude = db.calcStat(['AilmentEffect', 'AilmentMagnitude', 'DamagingAilmentMagnitude', 'PoisonMagnitude'],
-          ailmentFlags, poisonKw);
-        const poisonRate = db.calcStat(['AilmentFaster', 'PoisonFaster', 'AilmentDealDamageFaster', 'DamageFaster',
-          'AilmentSlower', 'PoisonSlower'], skillFlags | ailmentFlags, poisonKw);
-        const taken = auraEnemyDb.calcStat(['DamageTaken', 'DotDamageTaken', 'DamageTakenOverTime',
-          'ChaosDamageTaken', 'ChaosDamageTakenOverTime', 'PoisonDamageTaken', 'ChaosResist'], ailmentFlags, poisonKw);
-        extraSources = [
-          ...stagedSources(magnitude, 'Poison Magnitude'),
-          ...stagedSources(poisonRate, 'Faster Poison'),
-          ...stagedSources(taken).map(s => /^(?:Festering Wounds|Withered) \(\d+\)$/.test(s.source)
-            ? s : { ...s, source: `${s.source} [Enemy Taken]` }),
-          ...stagedSources(auraEnemyDb.calcStat('SelfPoisonFaster'), 'Faster Poison'),
-        ];
-      }
     }
     add('offence_ailment', name + ' DPS', zh + '每秒伤害', tw + '每秒傷害', rate, '/s', [...stagedSources(mods), ...extraSources], [
       step('inc', 'Increased Damage', '伤害提高', '傷害增加', mods.incPct + '%'),

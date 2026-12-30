@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { xmlToBuild } from '@webpob/codec';
 import type { Build, EquipmentSlotId, GameId, Item } from '@webpob/core';
 import { createEmptyBuild, getBaseItemStats } from '@webpob/data';
 import { applyEnemyDebuffsToEnemyDb } from '../actorBusRuntime.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
 import { ModDB } from '../modDb.js';
-import { registerOracleData } from '../oracleTestFixtures.js';
+import { registerOracleData, snapshots } from '../oracleTestFixtures.js';
 
 type FesteringConfig = Build['config'] & { festeringWoundsStacks?: number };
 
@@ -42,11 +43,12 @@ function gasGrenade(config: Partial<FesteringConfig> = {}): Build {
     { instanceId: 'deadly-poison', gemId: 'poe2_deadlypoisonsupporttwo', enabled: true, level: 1, quality: 0 },
     { instanceId: 'tacatis-ire', gemId: 'poe2_tacatisiresupport', enabled: true, level: 1, quality: 0 },
   );
+  const weapon = getBaseItemStats('Trarthan Cannon', 0, 'poe2')!.weapon!;
   equip(build, {
     id: 'crossbow', name: 'Test Crossbow', baseName: 'Trarthan Cannon', rarity: 'RARE', slotType: 'Weapon 1',
     quality: 0, implicits: [], explicits: [],
     weaponStats: {
-      ...getBaseItemStats('Trarthan Cannon', 0, 'poe2')!.weapon!, physicalMin: 350, physicalMax: 730,
+      ...weapon, physicalMin: weapon.physicalMin + 100, physicalMax: weapon.physicalMax + 100,
       elementalDamage: { Lightning: [20, 350], Cold: [120, 210] },
     },
   });
@@ -96,8 +98,34 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
     const explicitZero = gasGrenade({ festeringWoundsStacks: 0, rawInputs: { multiplierFesteringWounds: 20 } });
     expect(calculateBuild(explicitZero).offence.poisonDps).toBe(calculateBuild(gasGrenade()).offence.poisonDps);
     expect(runCalcSetup(explicitZero).db.getEvalContext().multipliers.FesteringWounds).toBe(0);
-    const rawZero = gasGrenade({ rawInputs: { multiplierFesteringWounds: 0, multiplierFesteringWoundStackCount: 20 } });
+    const rawZero = gasGrenade({ rawInputs: { multiplierFesteringWoundStackCount: 20, multiplierFesteringWounds: '0' } });
     expect(runCalcSetup(rawZero).db.getEvalContext().multipliers.FesteringWounds).toBe(0);
+  });
+
+  it.each([
+    ['multiplierFesteringWounds', '15', 15],
+    ['multiplierFesteringWoundStackCount', '12', 12],
+    ['multiplierFesteringWoundStack', '10', 10],
+    ['multiplierFesteringWounds', '25.9', 20],
+  ])('accepts the numeric-string input %s=%s only on supported PoE 2 trees', (key, rawStacks, stacks) => {
+    const rawInputs = { [key]: rawStacks };
+    const build = gasGrenade({ rawInputs });
+    const baseline = calculateBuild(gasGrenade()).offence.poisonDps;
+    expect(calculateBuild(build).offence.poisonDps / baseline).toBeCloseTo(1 + 0.02 * stacks, 4);
+    expect(runCalcSetup(build).db.getEvalContext().multipliers.FesteringWounds).toBe(stacks);
+
+    build.tree.treeVersion = '0-5';
+    const legacyBaseline = gasGrenade();
+    legacyBaseline.tree.treeVersion = '0-5';
+    expect(calculateBuild(build).offence.poisonDps).toBe(calculateBuild(legacyBaseline).offence.poisonDps);
+    const poe1 = poisonBuild('poe1', 'poe1_viperstrike', { rawInputs });
+    const varName = key.slice('multiplier'.length);
+    for (const unsupported of [build, poe1]) {
+      const { multipliers, stats } = runCalcSetup(unsupported).db.getEvalContext();
+      expect(multipliers.FesteringWounds).toBeUndefined();
+      expect(multipliers[varName]).toBeUndefined();
+      expect(stats[varName]).toBeUndefined();
+    }
   });
 
   it('adds one Poison-only MORE modifier and marks the shared enemy and player contexts', () => {
@@ -107,7 +135,7 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
     expect(auraEnemyDb.getEvalContext().conditions.EnemyHasFesteringWounds).toBe(true);
     applyEnemyDebuffsToEnemyDb(auraEnemyDb, { game: 'poe2', festeringWoundsStacks: 20 });
     expect(auraEnemyDb.calcStat('PoisonDamageTaken')).toMatchObject({
-      incPct: 0, moreMultiplier: 1.4, sources: [{ source: 'Festering Wounds (20)', type: 'MORE', value: 40 }],
+      incPct: 0, moreMultiplier: 1.4, sources: [{ source: 'Festering Wounds', type: 'MORE', value: 40 }],
     });
     const enemyDb = new ModDB();
     applyEnemyDebuffsToEnemyDb(enemyDb, { game: 'poe2', festeringWoundsStacks: 12.9 });
@@ -115,30 +143,37 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
     expect(enemyDb.more(['DamageTaken', 'DamageTakenOverTime', 'ChaosDamageTaken'])).toBe(1);
   });
 
-  it('installs a modifier for preseeded stacks, replaces it, and removes it at zero', () => {
+  it('uses preseeded stacks and omits the contribution at zero', () => {
     const enemyDb = new ModDB();
-    enemyDb.setMultiplier('FesteringWounds', 15);
-    const debuff = { game: 'poe2', festeringWoundsStacks: 20 } as const;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      applyEnemyDebuffsToEnemyDb(enemyDb, debuff);
-      expect(enemyDb.calcStat('PoisonDamageTaken')).toMatchObject({
-        moreMultiplier: 1.4, sources: [{ source: 'Festering Wounds (20)', type: 'MORE', value: 40 }],
-      });
-    }
-    applyEnemyDebuffsToEnemyDb(enemyDb, { ...debuff, festeringWoundsStacks: 15 });
-    expect(enemyDb.more('PoisonDamageTaken')).toBe(1.3);
-    applyEnemyDebuffsToEnemyDb(enemyDb, { ...debuff, festeringWoundsStacks: 0 });
-    expect(enemyDb.calcStat('PoisonDamageTaken')).toMatchObject({ moreMultiplier: 1, sources: [] });
-    expect(enemyDb.getEvalContext().multipliers.FesteringWounds).toBe(0);
-    expect(enemyDb.getEvalContext().conditions.EnemyHasFesteringWounds).toBe(false);
     enemyDb.setMultiplier('FesteringWounds', 15);
     applyEnemyDebuffsToEnemyDb(enemyDb, { game: 'poe2' });
     expect(enemyDb.more('PoisonDamageTaken')).toBe(1.3);
+    applyEnemyDebuffsToEnemyDb(enemyDb, { game: 'poe2', festeringWoundsStacks: 0 });
+    expect(enemyDb.calcStat('PoisonDamageTaken')).toMatchObject({ moreMultiplier: 1, sources: [] });
+    expect(enemyDb.getEvalContext().multipliers.FesteringWounds).toBe(0);
+    expect(enemyDb.getEvalContext().conditions.EnemyHasFesteringWounds).toBe(false);
+  });
+
+  it.each([[0, 1], [15, 1.3]])('updates a child ModDB with %s parent stacks', (parentStacks, parentMultiplier) => {
+    const parent = new ModDB();
+    applyEnemyDebuffsToEnemyDb(parent, { game: 'poe2', festeringWoundsStacks: parentStacks });
+    const child = new ModDB(parent);
+    for (const stacks of [20, 20, 0]) {
+      applyEnemyDebuffsToEnemyDb(child, { game: 'poe2', festeringWoundsStacks: stacks });
+      expect(child.calcStat('PoisonDamageTaken')).toMatchObject({
+        moreMultiplier: stacks > 0 ? 1.4 : 1,
+        sources: stacks > 0 ? [{ source: 'Festering Wounds', type: 'MORE', value: 40 }] : [],
+      });
+      expect(child.getEvalContext().multipliers.FesteringWounds).toBe(stacks);
+      expect(child.getEvalContext().conditions.EnemyHasFesteringWounds).toBe(stacks > 0);
+      expect(parent.more('PoisonDamageTaken')).toBe(parentMultiplier);
+      expect(parent.getEvalContext().multipliers.FesteringWounds).toBe(parentStacks);
+    }
   });
 
   it('keeps damage, magnitude, and enemy debuff sources distinct in the player Poison DPS breakdown', () => {
     const output = calculateBuild(gasGrenade({
-      customMods: '20% increased Chaos Damage\n20% increased Magnitude of Poison you inflict',
+      customMods: '+18 to Maximum Rage\n20% increased Chaos Damage\n20% increased Magnitude of Poison you inflict',
       festeringWoundsStacks: 20,
     }));
     const row = output.breakdowns.find(entry => entry.section === 'offence_ailment' && entry.label === 'Poison DPS');
@@ -146,6 +181,8 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
     expect(row?.sources).toEqual(expect.arrayContaining([
       expect.objectContaining({ source: 'Custom Modifiers', type: 'FLAG', value: '+20%' }),
       expect.objectContaining({ source: 'Custom Modifiers [Poison Magnitude]', type: 'FLAG', value: '+20%' }),
+      expect.objectContaining({ source: 'Support: Deadly Poison II [Poison Magnitude]', type: 'FLAG', value: '+100%' }),
+      expect.objectContaining({ source: "Support: Tacati's Ire [Faster Poison]", type: 'FLAG', value: '+96%' }),
       expect.objectContaining({ source: 'Festering Wounds (20)', type: 'FLAG', value: '+40%' }),
       expect.objectContaining({ source: 'Withered (10)', type: 'FLAG', value: '+50%' }),
     ]));
@@ -162,6 +199,22 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
     expect(wounded.offence.hitDps).toBe(baseline.offence.hitDps);
     expect(wounded.offence.poisonDps - baseline.offence.poisonDps * 1.4).toBeCloseTo(0, 1);
     expect(wounded.allies?.[0]?.poisonDps).toBe(wounded.offence.poisonDps);
+    const row = wounded.breakdowns.find(entry => entry.section === 'offence_ailment' && entry.label === 'Poison DPS');
+    expect(row?.sources).toContainEqual({ source: 'Festering Wounds (20)', type: 'FLAG', value: '+40%' });
+  });
+
+  it('matches upstream PoB 2 LuaJIT Poison DPS at 20 stacks through config and XML', () => {
+    const baseline = snapshots.find(snapshot => snapshot.id === 'poe2_1_0_issue74_gas_grenade_poison_cloud')!;
+    const golden = snapshots.find(snapshot => snapshot.id === `${baseline.id}_20stack_festering_equiv`)!;
+    const expected = golden.oracle.TotalPoisonDPS!;
+    const xmlBuild = xmlToBuild(baseline.xml.replace('<Input name="multiplierRage"',
+      '<Input name="multiplierFesteringWounds" number="20"/>\n    <Input name="multiplierRage"'));
+    expect(expected).toBe(7506.10224);
+    expect(xmlBuild.config.festeringWoundsStacks).toBe(20);
+    const configuredDps = calculateBuild(gasGrenade({ festeringWoundsStacks: 20 })).offence.poisonDps;
+    const importedDps = calculateBuild(xmlBuild).offence.poisonDps;
+    expect(Math.abs(configuredDps / expected - 1), `configured Poison DPS ${configuredDps}`).toBeLessThanOrEqual(0.005);
+    expect(Math.abs(importedDps / expected - 1), `imported Poison DPS ${importedDps}`).toBeLessThanOrEqual(0.005);
   });
 
   it('ignores Festering Wounds on PoE 1 builds and actor buses', () => {
@@ -187,9 +240,9 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
     expect(enemyDb.more('PoisonDamageTaken')).toBe(1);
   });
 
-  it('ignores explicit and raw Festering Wounds inputs on PoE 2 legacy trees', () => {
+  it.each(['0_5', '0-5', 'v0_5', 'V0.5', ' 0_5 '])('ignores explicit and raw Festering Wounds inputs on PoE 2 tree %s', treeVersion => {
     const build = gasGrenade();
-    build.tree.treeVersion = '0_5';
+    build.tree.treeVersion = treeVersion;
     const baseline = calculateBuild(build).offence.poisonDps;
     expect(baseline).toBeGreaterThan(0);
     Object.assign(build.config, {
@@ -203,8 +256,12 @@ describe('PoE 2 1.0 Festering Wounds (#74)', () => {
       expect(multipliers[name]).toBeUndefined();
       expect(stats[name]).toBeUndefined();
     }
-    applyEnemyDebuffsToEnemyDb(auraEnemyDb, { game: 'poe2', treeVersion: '0_5', festeringWoundsStacks: 20 });
-    expect(auraEnemyDb.getEvalContext().multipliers.FesteringWounds).toBeUndefined();
+    expect(auraEnemyDb.getEvalContext().multipliers.FesteringWounds).toBe(0);
+    applyEnemyDebuffsToEnemyDb(auraEnemyDb, { game: 'poe2', festeringWoundsStacks: 15 });
+    expect(auraEnemyDb.more('PoisonDamageTaken')).toBe(1.3);
+    applyEnemyDebuffsToEnemyDb(auraEnemyDb, { game: 'poe2', treeVersion, festeringWoundsStacks: 20 });
+    expect(auraEnemyDb.getEvalContext().multipliers.FesteringWounds).toBe(0);
+    expect(auraEnemyDb.getEvalContext().conditions.EnemyHasFesteringWounds).toBe(false);
     expect(auraEnemyDb.more('PoisonDamageTaken')).toBe(1);
   });
 });

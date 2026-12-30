@@ -103,6 +103,19 @@ export interface MainSkillLeechMeta {
 
 const mainSkillLeechMetaByOffence = new WeakMap<CalcOffenceOutput, MainSkillLeechMeta>();
 
+interface MainSkillAilmentBreakdownMeta {
+  skillDb: ModDB;
+  enemyDb: ModDB;
+  flags: number;
+  keywordFlags: number;
+}
+
+const mainSkillAilmentMetaByOffence = new WeakMap<CalcOffenceOutput, MainSkillAilmentBreakdownMeta>();
+
+export function getMainSkillAilmentBreakdownMeta(offence: CalcOffenceOutput): MainSkillAilmentBreakdownMeta | undefined {
+  return mainSkillAilmentMetaByOffence.get(offence);
+}
+
 type MinionBreakdownMeta = NonNullable<MinionGroupOffenceResult['breakdownContext']> & {
   skillDb: ModDB;
   aoeFlags: number;
@@ -3693,6 +3706,9 @@ export function computeGroupOffence(
     rawEsLeechPerSec,
     instantLifeLeechPct,
   });
+  if (build.game === 'poe2' && includeBreakdowns) {
+    mainSkillAilmentMetaByOffence.set(offenceOutput, { skillDb, enemyDb: groupEnemyDb, flags, keywordFlags: kwFlags });
+  }
 
   const canTriggerOnHit =
     (effectiveCanHit ||

@@ -12762,7 +12762,19 @@ Grants Level 21 Despair Curse Aura during Effect
     id: 'poe2_1_0_issue74_gas_grenade_poison_cloud',
     title: "PoE 2 1.0 — Gas Grenade Poison Cloud with Deadly Poison II, Tacati's Ire and Withered",
     game: 'poe2',
-    xml: `<PathOfBuilding2>
+    xml: issue74GasGrenadePoisonCloudXml(),
+  },
+  {
+    id: 'poe2_1_0_issue74_gas_grenade_poison_cloud_20stack_festering_equiv',
+    title: 'PoE 2 1.0 — Gas Grenade Poison Cloud with 20-stack Festering Wounds equivalent',
+    game: 'poe2',
+    // PoB2 exposes the equivalent multiplier through Poison Magnitude.
+    xml: issue74GasGrenadePoisonCloudXml('\n40% more Magnitude of Poison you inflict'),
+  },
+);
+
+function issue74GasGrenadePoisonCloudXml(extraCustomMods = ''): string {
+  return `<PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1"/>
   <Tree activeSpec="1"><Spec treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="50986,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
@@ -12805,8 +12817,7 @@ Chaos Resistance of Enemies in your Presence is 0
     <Input name="multiplierRage" number="48"/>
     <Input name="customMods" string="+18 to Maximum Rage
 Gain 1 Rage on Hit
-25% chance to inflict Withered for 4 seconds on Hit"/>
+25% chance to inflict Withered for 4 seconds on Hit${extraCustomMods}"/>
   </ConfigSet></Config>
-</PathOfBuilding2>`,
-  },
-);
+</PathOfBuilding2>`;
+}

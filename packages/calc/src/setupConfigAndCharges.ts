@@ -31,7 +31,9 @@ import { resolveEffectiveChargesAndRage } from './offenceUpgrade.js';
 import { isSingleLevelSkill, parseSocketedGemBonuses, resolveGemBonuses, resolveSupportGemLevelBonus } from './gemBonus.js';
 import { applyPoe1PlayerResistancesToMinions, poe1GolemType } from './poe1/poe1MinionRuntime.js';
 import { resolvePoe2LinkedGemBonuses } from './poe2/bannerSupports.js';
-import { applyPoe2FesteringWoundsToEnemyDb, isPoe2FesteringWoundsTreeSupported } from './poe2/festeringWoundsPoe2.js';
+import {
+  applyPoe2FesteringWoundsToEnemyDb, getRawFesteringWoundsStacks, isPoe2FesteringWoundsTreeSupported,
+} from './poe2/festeringWoundsPoe2.js';
 
 // Combined ailment lines already emit SelfShockEffect alongside SelfAilmentEffect.
 export const SELF_SHOCK_EFFECT_STATS = ['SelfShockEffect', 'ShockEffectOnSelf', 'AilmentEffectOnSelf'] as const;
@@ -980,19 +982,15 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       auraEnemyDb.setMultiplier('WitheredStack', stacks);
     }
   }
-  if (build.game === 'poe2' && isPoe2FesteringWoundsTreeSupported(build.tree?.treeVersion)) {
-    const rawCandidate = cfg.festeringWoundsStacks !== undefined
-      ? cfg.festeringWoundsStacks
-      : cfg.rawInputs?.multiplierFesteringWounds !== undefined
-        ? cfg.rawInputs.multiplierFesteringWounds
-        : cfg.rawInputs?.multiplierFesteringWoundStackCount !== undefined
-          ? cfg.rawInputs.multiplierFesteringWoundStackCount
-          : auraEnemyDb.getEvalContext().multipliers.FesteringWounds ??
-            db.getEvalContext().multipliers.FesteringWounds ??
-            0;
-    const appliedStacks = applyPoe2FesteringWoundsToEnemyDb(auraEnemyDb, Number(rawCandidate), build.tree?.treeVersion);
-    if (appliedStacks > 0 || cfg.festeringWoundsStacks !== undefined) {
-      db.setMultiplier('FesteringWounds', appliedStacks);
+  if (build.game === 'poe2') {
+    const treeVersion = build.tree?.treeVersion;
+    if (isPoe2FesteringWoundsTreeSupported(treeVersion)) {
+      const rawCandidate = cfg.festeringWoundsStacks ?? getRawFesteringWoundsStacks(cfg.rawInputs) ??
+        auraEnemyDb.getEvalContext().multipliers.FesteringWounds ?? db.getEvalContext().multipliers.FesteringWounds;
+      const appliedStacks = applyPoe2FesteringWoundsToEnemyDb(auraEnemyDb, rawCandidate, treeVersion);
+      if (rawCandidate !== undefined) db.setMultiplier('FesteringWounds', appliedStacks);
+    } else {
+      applyPoe2FesteringWoundsToEnemyDb(auraEnemyDb, 0, treeVersion);
     }
   }
 

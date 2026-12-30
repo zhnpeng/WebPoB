@@ -48,7 +48,9 @@ import {
 } from './multiPartAndMetaRuntime.js';
 import { computePoe2BlasphemyCurseMultiplier } from './offenceUpgrade.js';
 import { injectCompiledGemMods } from './skillActorRuntime.js';
-import { isPoe2FesteringWoundsTreeSupported, normalizeFesteringWoundsStacks } from './poe2/festeringWoundsPoe2.js';
+import {
+  FESTERING_WOUNDS_RAW_KEYS, getRawFesteringWoundsStacks, isPoe2FesteringWoundsTreeSupported, normalizeFesteringWoundsStacks,
+} from './poe2/festeringWoundsPoe2.js';
 import { spiritSkillAvailability } from './poe2/spiritReservation.js';
 import { evaluateTimelessJewels, resolvePoe2ItemLocalRuneLines } from './timelessAndTattooRuntime.js';
 import {
@@ -445,7 +447,12 @@ export function runCalcSetup(build: Build): CalcSetupResult {
   }
   if (cfg.rawInputs) {
     let risingTempestCount = 0;
+    if (build.game === 'poe2' && isPoe2FesteringWoundsTreeSupported(build.tree?.treeVersion)) {
+      const rawStacks = getRawFesteringWoundsStacks(cfg.rawInputs);
+      if (rawStacks !== undefined) db.setMultiplier('FesteringWounds', normalizeFesteringWoundsStacks(rawStacks));
+    }
     for (const [rawKey, rawVal] of Object.entries(cfg.rawInputs)) {
+      if (FESTERING_WOUNDS_RAW_KEYS.some(key => key === rawKey)) continue;
       if (typeof rawVal === 'boolean') {
         if (rawKey.startsWith('conditionEnemy') && rawKey.length > 'conditionEnemy'.length) {
           const enemyVar = rawKey.slice('conditionEnemy'.length);
@@ -683,14 +690,6 @@ export function runCalcSetup(build: Build): CalcSetupResult {
       } else if (typeof rawVal === 'number') {
         if (rawKey.startsWith('multiplier') && rawKey.length > 'multiplier'.length) {
           const multVar = rawKey.slice('multiplier'.length);
-          if (multVar === 'FesteringWounds' || multVar === 'FesteringWoundStackCount' || multVar === 'FesteringWoundStack') {
-            if (build.game !== 'poe2' || !isPoe2FesteringWoundsTreeSupported(build.tree?.treeVersion)) continue;
-            const stacks = normalizeFesteringWoundsStacks(
-              cfg.rawInputs.multiplierFesteringWounds ?? cfg.rawInputs.multiplierFesteringWoundStackCount ?? rawVal,
-            );
-            db.setMultiplier('FesteringWounds', stacks);
-            continue;
-          }
           db.setMultiplier(multVar, rawVal);
           if (build.game === 'poe2' && rawVal > 0 && /^(Frozen|Chilled)ByYouSeconds$/.test(multVar)) {
             auraEnemyDb.setMultiplier(multVar, rawVal);
