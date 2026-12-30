@@ -10427,8 +10427,6 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
       (port, viewport) => verifyTradeWeightedSum(port, viewport, builds)],
     ['poe2', 'fn-jewel-radius-poe2-workshop', 'PoE 2 jewel workshop, Split Personality alternate starts and cascade pruning in three locales',
       (port, viewport) => verifyPoe2JewelWorkshop(port, viewport, builds)],
-    ['poe2', 'fn-poe2-timeless-jewel-finder', 'PoE 2 1.0 Timeless Jewel live seed finder, Trade2 direct search & live equip',
-      (port, viewport) => verifyPoe2TimelessJewelFinder(port, viewport, builds)],
     ['both', 'fn-anoint-and-tattoo', 'Dual-game anoint recipes, worker ranking, tattoo and Undo',
       (port, viewport) => verifyAnointAndTattoo(port, viewport, builds)],
     ['poe2', 'fn-poe-ninja-char-url-reject', 'Reject character URLs without game fallback', verifyCharacterUrlRejection],
@@ -10475,6 +10473,8 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
     ['both', 'fn-dual-game-craft-workbench-audit', 'Dual-game Crafting & Unique Workbenches: PoE 1 Unique/Eldritch/Synth/Flask (zh-TW) & PoE 2 Abyss/Fractured/Desecrated/Double-Corrupt/Simulator (zh-CN) (Desktop/Mobile 0 overflow)', verifyDualGameCraftWorkbenchAudit],
     ['both', 'fn-issue67-68-jewel-socket-discovery-and-hydration', 'Issues #67/#68 Jewel Socket Discoverability, 0-Socket Auto-Allocation, Workshop/Timeless Re-Hydration & In-Place Seed Updates (PoE 2 & PoE 1, zh-CN/zh-TW, Desktop/Mobile 0 overflow)', verifyIssue67And68JewelSocketsAndHydration],
     ['poe1', 'fn-issue69-70-71-eternal-damnation-and-penetration-ui', 'Issues #69/#70/#71 PoE 1 Eternal Damnation DR & localization, 0%-pen Boss Presets & Calcs penetration provenance (zh-CN/zh-TW, Desktop/Mobile 0 overflow)', verifyIssue69To71EternalDamnationAndPenetration],
+    ['poe2', 'fn-poe2-timeless-jewel-finder', 'PoE 2 1.0 Timeless Jewel live seed finder, Trade2 direct search & live equip',
+      (port, viewport) => verifyPoe2TimelessJewelFinder(port, viewport, builds)],
   ];
   return definitions.map(([game, id, title, verify, desktopOnly]) => ({
     game, id, title, verify, desktopOnly,
