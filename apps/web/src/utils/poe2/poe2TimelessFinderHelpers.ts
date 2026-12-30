@@ -1,5 +1,6 @@
 import {
   getWeaponSetNodeIds,
+  stripItemModTags,
   type Build,
   type Item,
   type Locale,
@@ -266,6 +267,35 @@ export function createPoe2TimelessJewelItem(params: {
   };
 }
 
+const STANDARD_POE2_TIMELESS_LINE_PATTERNS: readonly RegExp[] = [
+  /^Limited to\s*[:：]\s*1\s+Historic$/i,
+  /^Remembrancing \d+ songworthy deeds by the line of (?:Vorana|Medved|Olroth)$/i,
+  /^Glorifying the defilement of \d+ souls in tribute to (?:Amanamu|Kulemak|Kurgal|Tecrod|Ulaman)$/i,
+  /^Honouring \d+ souls desecrated in the name of (?:Amanamu|Kulemak|Kurgal|Tecrod|Ulaman)$/i,
+  /^Passives in radius are Conquered by the (?:Kalguur|Abyss(?:als)?)$/i,
+  /^One Conquered Notable Passive Skill becomes .+$/i,
+  /^Historic$/i,
+];
+
+function hasCustomPoe2TimelessMetadata(item: Item): boolean {
+  if (item.corrupted || item.implicits.length > 0) return true;
+  for (const raw of item.explicits) {
+    for (const part of raw.split(/\r?\n/)) {
+      const clean = stripItemModTags(part).trim();
+      if (!clean) continue;
+      if (!STANDARD_POE2_TIMELESS_LINE_PATTERNS.some(pattern => pattern.test(clean))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function sameOverrideList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((name, index) => name.trim().toLowerCase() === b[index]!.trim().toLowerCase());
+}
+
 export function equipPoe2TimelessFinderItem(
   build: Build,
   socketNodeId: number,
@@ -288,8 +318,20 @@ export function equipPoe2TimelessFinderItem(
 
   let replacement = item;
   if (current && currentParsed && incomingParsed && currentParsed.jewelType === incomingParsed.jewelType) {
-    const id = resolveReusableSocketJewelId(build, socketNodeId, 'poe2-timeless');
-    replacement = { ...item, id };
+    const unchanged =
+      currentParsed.conqueror.toLowerCase() === incomingParsed.conqueror.toLowerCase() &&
+      currentParsed.seed === incomingParsed.seed &&
+      sameOverrideList(extractPoe2DesecratedOverrideNames(current), extractPoe2DesecratedOverrideNames(item));
+    if (unchanged) {
+      const id = resolveReusableSocketJewelId(build, socketNodeId, 'poe2-timeless');
+      replacement = { ...current, id };
+    } else if (hasCustomPoe2TimelessMetadata(current)) {
+      // Preserve imported corrupted/implicit/custom jewels safely in Build Stash by giving the trial jewel a fresh ID.
+      replacement = { ...item, id: `poe2-timeless-${crypto.randomUUID()}` };
+    } else {
+      const id = resolveReusableSocketJewelId(build, socketNodeId, 'poe2-timeless');
+      replacement = { ...item, id };
+    }
   } else if (current || build.items[item.id]) {
     replacement = { ...item, id: `poe2-timeless-${crypto.randomUUID()}` };
   }

@@ -580,11 +580,17 @@ export function Poe2TimelessJewelFinderModal(props: Poe2TimelessJewelFinderModal
             </select>
           </label>
           <label className="min-w-0 text-sm">{text('卖家状态', 'Seller Status', '賣家狀態')}
-            <select className={control} data-testid="poe2-timeless-trade-status" value={tradeStatus}
-              onChange={event => setTradeStatus(event.target.value as Poe2TimelessTradeStatus)}>
-              <option value="securable">{text('立即购买', 'Instant Buyout', '立即購買')}</option>
-              <option value="online">{text('在线', 'Online', '線上')}</option>
-              <option value="any">{text('全部', 'Any', '全部')}</option>
+            <select className={control} data-testid="poe2-timeless-trade-status" value={tradeRealm === 'tencent' ? 'securable' : tradeStatus}
+              onChange={event => setTradeStatus(tradeRealm === 'tencent' ? 'securable' : (event.target.value as Poe2TimelessTradeStatus))}>
+              {tradeRealm === 'tencent' ? (
+                <option value="securable">{text('立即购买（国服仅支持）', 'Instant Buyout (CN only)', '立即購買（國服僅支援）')}</option>
+              ) : (
+                <>
+                  <option value="securable">{text('立即购买', 'Instant Buyout', '立即購買')}</option>
+                  <option value="online">{text('在线', 'Online', '線上')}</option>
+                  <option value="any">{text('全部', 'Any', '全部')}</option>
+                </>
+              )}
             </select>
           </label>
         </div>

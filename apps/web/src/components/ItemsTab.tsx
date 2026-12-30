@@ -1953,18 +1953,21 @@ export function ItemsTab() {
             <Suspense fallback={null}>
               {jewelTool === 'workshop' && build.game === 'poe2' &&
                 <Poe2JewelWorkshopModal socketNodeId={toolSocketId} onClose={closeJewelTool}
+                  hidden={Boolean(poe2FinderInit)}
                   onOpenTimelessFinder={opts => {
                     setPoe2FinderInit(opts);
-                    setJewelTool('timeless');
                   }} />}
-              {jewelTool === 'timeless' && build.game === 'poe2' && (
+              {(jewelTool === 'timeless' || Boolean(poe2FinderInit)) && build.game === 'poe2' && (
                 <Poe2TimelessJewelFinderModal
                   socketNodeId={poe2FinderInit?.socketNodeId ?? toolSocketId}
                   initialJewelKey={poe2FinderInit?.jewelKey}
                   initialConqueror={poe2FinderInit?.conqueror}
                   initialExactSeed={poe2FinderInit?.seed}
                   initialDesecratedOverrides={poe2FinderInit?.desecratedOverrides}
-                  onClose={closeJewelTool}
+                  onClose={() => {
+                    if (jewelTool === 'workshop') setPoe2FinderInit(null);
+                    else closeJewelTool();
+                  }}
                 />
               )}
               {jewelTool === 'timeless' && build.game === 'poe1' &&

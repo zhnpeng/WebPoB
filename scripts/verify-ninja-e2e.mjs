@@ -3407,6 +3407,10 @@ async function verifyPoe2TimelessJewelFinder(port, viewport, builds) {
       (${byId('poe2-timeless-conqueror-select')})?.value === 'Medved' &&
       (${byId('poe2-timeless-exact-seed')})?.value === '123'`, 'Workshop opens Finder with edited seed');
     await cdpClick(cdp, viewport, byId('poe2-timeless-finder-close'), 'Close Workshop-seeded Finder');
+    await waitForBrowser(cdp, `!(${finder}) && Boolean(${workshop}) &&
+      (${byId('poe2-workshop-kind')})?.value === 'Heroic Tragedy' &&
+      (${byId('poe2-workshop-conqueror')})?.value === 'Medved' &&
+      (${byId('poe2-workshop-seed')})?.value === '123'`, 'Closing Finder returns to Workshop with unsaved edits preserved');
 
     return { build: entry.id, socket, heroicSeed: Number(heroicSeed), abyssSeed: Number(abyssSeed), tencentUrlLength: tencent.href.length };
   });

@@ -196,4 +196,51 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     // Sinister socket is rejected cleanly
     expect(() => equipPoe2TimelessFinderItem(build, 62152, first, dataset)).toThrow(RangeError);
   });
+
+  it('preserves imported corrupted/implicit Timeless Jewels on reapply and keeps them in Build Stash when trying another seed', () => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Ranger';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [tree10.classStartNodeIds[build.classId]!, 344];
+
+    const imported = {
+      ...createPoe2TimelessJewelItem({
+        jewelKey: 'undyingHate',
+        seed: 20173,
+        conqueror: 'Amanamu',
+        id: 'imported-corrupted-uh',
+        dataset,
+      }),
+      corrupted: true,
+      implicits: ['+8% to Fire Resistance'],
+    };
+    build.items[imported.id] = imported;
+    build.tree.socketedJewels = { 344: imported.id };
+
+    // Reapplying the exact same seed/conqueror preserves the imported corrupted implicit item intact
+    const sameSeedItem = createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate',
+      seed: 20173,
+      conqueror: 'Amanamu',
+      dataset,
+    });
+    const afterSame = equipPoe2TimelessFinderItem(build, 344, sameSeedItem, dataset);
+    expect(afterSame.tree.socketedJewels![344]).toBe('imported-corrupted-uh');
+    expect(afterSame.items['imported-corrupted-uh']?.corrupted).toBe(true);
+    expect(afterSame.items['imported-corrupted-uh']?.implicits).toEqual(['+8% to Fire Resistance']);
+
+    // Equipping a different seed mints a fresh ID and preserves the imported corrupted jewel in Build Stash
+    const trialItem = createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate',
+      seed: 12345,
+      conqueror: 'Amanamu',
+      dataset,
+    });
+    const afterTrial = equipPoe2TimelessFinderItem(afterSame, 344, trialItem, dataset);
+    const trialId = afterTrial.tree.socketedJewels![344]!;
+    expect(trialId).not.toBe('imported-corrupted-uh');
+    expect(afterTrial.items['imported-corrupted-uh']?.corrupted).toBe(true);
+    expect(afterTrial.items['imported-corrupted-uh']?.implicits).toEqual(['+8% to Fire Resistance']);
+    expect(parseTimelessJewel(afterTrial.items[trialId]!, 'poe2')?.seed).toBe(12345);
+  });
 });

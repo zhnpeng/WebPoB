@@ -338,13 +338,20 @@ describe('PoE 2 Timeless Jewel Finder modal', () => {
     await render().click('trade-realm-intl');
     const international = render();
     expect(international.field('trade-status').props.value).toBe('any');
+    expect(renderToStaticMarkup(international.field('trade-status'))).toContain('value="online"');
+    expect(renderToStaticMarkup(international.field('trade-status'))).toContain('value="any"');
     international.change('trade-league', 'standard');
     const standard = queryFrom(render().field('trade-single-12340'));
     expect(standard.url.origin + standard.url.pathname).toBe('https://www.pathofexile.com/trade2/search/poe2/Standard');
     expect(standard.query.status.option).toBe('any');
     expect(standard.query.stats[0].filters[0].value).toEqual({ min: 12340, max: 12340 });
     await render().click('trade-realm-tencent');
-    expect(render().field('trade-status').props.value).toBe('securable');
+    const cnStatusSelect = render().field('trade-status');
+    expect(cnStatusSelect.props.value).toBe('securable');
+    const cnStatusHtml = renderToStaticMarkup(cnStatusSelect);
+    expect(cnStatusHtml).toContain('value="securable"');
+    expect(cnStatusHtml).not.toContain('value="online"');
+    expect(cnStatusHtml).not.toContain('value="any"');
   });
 
   it('warns before replacing an equipped Historic jewel and honors the jewel limit setting', async () => {

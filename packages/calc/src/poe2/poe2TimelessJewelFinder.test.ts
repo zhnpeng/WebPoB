@@ -394,6 +394,16 @@ describe('PoE 2 Timeless Jewel Finder Engine & Trade2 Contract', () => {
     expect(packed.includedSeedCount).toBeLessThan(manySeeds.length);
     expect(packed.truncated).toBe(true);
 
+    // Tencent CN always enforces `securable` even if caller passes `any` or `online`
+    const tencentForced = buildPoe2TimelessTradeQueryJson({
+      jewelKey: 'heroicTragedy',
+      seeds: [1234],
+      conqueror: 'Vorana',
+      realm: 'tencent',
+      status: 'any',
+    });
+    expect(JSON.parse(tencentForced.queryJson).query.status.option).toBe('securable');
+
     // Out-of-range seeds throw RangeError
     expect(() =>
       buildPoe2TimelessTradeQueryJson({ jewelKey: 'heroicTragedy', seeds: [99] }),
@@ -401,5 +411,34 @@ describe('PoE 2 Timeless Jewel Finder Engine & Trade2 Contract', () => {
     expect(() =>
       buildPoe2TimelessTradeQueryJson({ jewelKey: 'undyingHate', seeds: [30978] }),
     ).toThrow(RangeError);
+  });
+
+  it('produces identical decimal scores and threshold acceptance on exact-seed and full-scan paths', () => {
+    const desired = [
+      { passiveId: 'kalguur_notable5', weight: 0.1, minCount: 1 },
+      { passiveId: 'kalguur_notable17', weight: 0.2, minCount: 1 },
+      { passiveId: 'kalguur_notable15', weight: 0.7, minCount: 1 },
+    ];
+    const common = {
+      tree: poe2Tree,
+      allocatedNodeIds: new Set([7128, 7777, 9009]),
+      socketNodeId: 344,
+      jewelKey: 'heroicTragedy' as const,
+      conqueror: 'Vorana',
+      scope: 'allocated' as const,
+      selectedNodeIds: [7128, 7777, 9009],
+      desiredMods: desired,
+      minTotalWeight: 1,
+      limit: 50,
+      locale: 'en' as const,
+      dataset,
+    };
+    const exactMatches = searchPoe2TimelessJewelSeeds({ ...common, exactSeed: 100 });
+    const fullMatches = searchPoe2TimelessJewelSeeds(common);
+    expect(exactMatches).toHaveLength(1);
+    expect(exactMatches[0]!.totalScore).toBe(1);
+    const fullSeed100 = fullMatches.find(m => m.seed === 100);
+    expect(fullSeed100).toBeDefined();
+    expect(fullSeed100!.totalScore).toBe(1);
   });
 });

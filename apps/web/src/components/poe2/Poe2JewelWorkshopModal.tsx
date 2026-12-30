@@ -46,7 +46,7 @@ export const POE2_WORKSHOP_KEYSTONE_NAMES: Record<string, { zh: string; zhTw: st
   abyss_keystone_5: { zh: '视觉牺牲', zhTw: '視野獻祭' },
 };
 
-export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, onOpenTimelessFinder }: {
+export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, onOpenTimelessFinder, hidden = false }: {
   socketNodeId?: number;
   onClose: () => void;
   onOpenPicker?: (nodeId: number) => void;
@@ -57,6 +57,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
     seed?: number;
     desecratedOverrides?: string[];
   }) => void;
+  hidden?: boolean;
 }) {
   const { build, locale, transformBuild } = useWebPobStore();
   const ignoreJewelLimits = Boolean(build.config?.rawInputs?.ignoreJewelLimits);
@@ -142,6 +143,10 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
   }, []);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
+    return () => { previous?.focus(); };
+  }, []);
+  useEffect(() => {
+    if (hidden) return;
     close.current?.focus();
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -153,8 +158,8 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
       }
     };
     document.addEventListener('keydown', key);
-    return () => { document.removeEventListener('keydown', key); previous?.focus(); };
-  }, [onClose]);
+    return () => { document.removeEventListener('keydown', key); };
+  }, [onClose, hidden]);
   const timeless = kind === 'Undying Hate' || kind === 'Heroic Tragedy';
   const conquerors = (timelessData?.conquerorKeystones ?? []) as Conqueror[];
   const choices = conquerors.filter(entry => entry.jewel === kind);
@@ -227,7 +232,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
   useEffect(() => {
     let alive = true;
     setPreview(null); setError(false);
-    if (!valid) return;
+    if (!valid || hidden) return;
     const timer = window.setTimeout(() => {
       const next = allocateAndSocketJewelInBuild(build, socket, effectiveItem, tree, timelessData);
       void calculateBatchInWorker([{ key: 'before', build }, { key: 'after', build: next }], locale).then(results => {
@@ -238,7 +243,8 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, on
       }).catch(() => { if (alive) setError(true); });
     }, 200);
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [build, effectiveItem, socket, locale, valid, tree]);
+  }, [build, effectiveItem, socket, locale, valid, tree, hidden]);
+  if (hidden) return null;
   const control = 'w-full min-w-0 max-w-full rounded border border-slate-600 bg-slate-950 p-2 text-sm';
   const counts = timeLostCounts(radius, rolls);
   const options = kind === 'Time-Lost' ? filterTimeLostMods(base, filter) : [];

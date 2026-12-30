@@ -4013,8 +4013,8 @@ export function PassiveTreeCanvas() {
       </Suspense>}
       {workshopSocket !== null && build.game === 'poe2' && <Suspense fallback={null}>
         <Poe2Workshop socketNodeId={workshopSocket || undefined} onClose={closeWorkshop} onOpenPicker={openJewelPicker}
+          hidden={poe2FinderTarget !== null}
           onOpenTimelessFinder={opts => {
-            setWorkshopSocket(null);
             setPoe2FinderTarget({
               socketNodeId: opts.socketNodeId,
               initialJewelKey: opts.jewelKey,

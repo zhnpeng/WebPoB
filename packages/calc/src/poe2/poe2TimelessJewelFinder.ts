@@ -272,6 +272,10 @@ const MAT2 = 0xfc78ff1f;
 const TMAT = 0x3793fdff;
 const MAX_SOCKET_TABLE_CACHE = 4;
 
+function normalizeScore(raw: number): number {
+  return Number.isFinite(raw) ? Math.round(raw * 1e9) / 1e9 : raw;
+}
+
 const socketTableCache = new WeakMap<TimelessJewelDataset, Map<string, SocketSeedTable>>();
 
 function resolveDataset(dataset?: TimelessJewelDataset | null): TimelessJewelDataset {
@@ -1141,7 +1145,6 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
   const requestedMinCounts: number[] = [];
   const requestedIds: string[] = [];
   const seenDesired = new Set<string>();
-  const weightByPoolIdx = new Float64Array(pool.length);
   const isDesiredPoolIdx = new Uint8Array(pool.length);
 
   for (const mod of desiredMods) {
@@ -1163,7 +1166,6 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
     requestedWeights.push(mod.weight);
     requestedMinCounts.push(minCount);
     requestedIds.push(mod.passiveId);
-    weightByPoolIdx[pIdx] = mod.weight;
     isDesiredPoolIdx[pIdx] = 1;
   }
 
@@ -1285,6 +1287,7 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
       score += cnt * requestedWeights[r]!;
       if (cnt < requestedMinCounts[r]!) acceptable = false;
     }
+    score = normalizeScore(score);
     if (acceptable && score >= minTotalWeight) {
       winners.push({
         seed,
@@ -1329,7 +1332,6 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
       }
 
       const rowBase = s * nCandidates;
-      let score = 0;
       let matched = 0;
       let allocatedMatched = 0;
 
@@ -1338,26 +1340,25 @@ export function searchPoe2TimelessJewelSeeds(params: Poe2TimelessSeedSearchParam
         if (c === ovIdx1 || c === ovIdx2) continue;
         const pIdx = poolIndices[rowBase + c]!;
         counts[pIdx]!++;
-        if (hasDesired) {
-          if (isDesiredPoolIdx[pIdx]) {
-            score += weightByPoolIdx[pIdx]!;
-            matched++;
-            if (allocatedCandidateMask[c]) allocatedMatched++;
-          }
-        } else {
+        if (!hasDesired || isDesiredPoolIdx[pIdx]) {
           matched++;
           if (allocatedCandidateMask[c]) allocatedMatched++;
         }
       }
 
-      let acceptable = score >= minTotalWeight;
-      if (acceptable && reqLen > 0) {
-        for (let r = 0; r < reqLen; r++) {
-          if (counts[requestedPoolIndices[r]!]! < requestedMinCounts[r]!) {
-            acceptable = false;
-            break;
-          }
+      let score = 0;
+      let acceptable = true;
+      for (let r = 0; r < reqLen; r++) {
+        const cnt = counts[requestedPoolIndices[r]!]!;
+        if (cnt < requestedMinCounts[r]!) {
+          acceptable = false;
+          break;
         }
+        score += cnt * requestedWeights[r]!;
+      }
+      score = normalizeScore(score);
+      if (acceptable && score < minTotalWeight) {
+        acceptable = false;
       }
 
       // Reset touched counts cleanly
@@ -1626,7 +1627,8 @@ export function buildPoe2TimelessTradeQueryJson(params: {
 
   const tencent = params.realm === 'tencent';
   const league: Poe2TimelessTradeLeague = params.league ?? 'current';
-  const statusOption: Poe2TimelessTradeStatus = params.status ?? (tencent ? 'securable' : 'any');
+  // Tencent CN Trade2 `/api/trade2/data/filters` exclusively accepts `securable` ("立即购买").
+  const statusOption: Poe2TimelessTradeStatus = tencent ? 'securable' : (params.status ?? 'any');
   const rootUrl = tencent
     ? 'https://poe.game.qq.com/trade2/search/poe2'
     : 'https://www.pathofexile.com/trade2/search/poe2';
