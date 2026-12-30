@@ -51,7 +51,6 @@ const VITEST_VALUE_FLAGS = new Set([
   '--project',
   '--exclude',
   '--mode',
-  '--globals',
   '--retry',
 ]);
 

@@ -169,8 +169,8 @@ describe('parseScopedTestArgs and positional filter confinement', () => {
   });
 
   it('splits Vitest flags from positional filters and constrains positional filters to the selected scope', () => {
-    expect(splitVitestArgs(['--reporter=dot', '-t', 'Timeless', 'clusterSubgraphLayout'])).toEqual({
-      vitestFlags: ['--reporter=dot', '-t', 'Timeless'],
+    expect(splitVitestArgs(['--reporter=dot', '-t', 'Timeless', '--globals', 'clusterSubgraphLayout'])).toEqual({
+      vitestFlags: ['--reporter=dot', '-t', 'Timeless', '--globals'],
       positionalFilters: ['clusterSubgraphLayout'],
     });
     const poe1Selected = selectScopedTestFiles(testFiles, { game: 'poe1' });
