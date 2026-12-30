@@ -46,6 +46,54 @@ function findInputByTestId(node: ReactNode, testId: string): Record<string, unkn
     : findInputByTestId(node.props.children as ReactNode, testId);
 }
 
+describe('PoE 2 rotation control relevance', () => {
+  it.each(['Greentusk', '翠绿獠牙', '翠綠獠牙', '招架'])('surfaces Parried with %s gear', name => {
+    const build = createEmptyBuild('poe2');
+    build.items.buckler = {
+      id: 'buckler', name, baseName: 'Shield', slotType: 'Weapon 2',
+      rarity: 'UNIQUE', quality: 0, implicits: [], explicits: [],
+    };
+    expect(analyzeConfigRelevance(build).byId.parryActive).toMatchObject({ visible: false });
+    build.equipped['Weapon 2'] = 'buckler';
+    expect(analyzeConfigRelevance(build, null, { searchQuery: '被招架' }).byId.parryActive)
+      .toMatchObject({ relevant: true, visible: true, isCustomized: false });
+  });
+
+  it.each(['Retreat III', 'dealt a Melee Hit', '近期使用近战攻击击中过敌人', '近期使用近戰攻擊擊中過敵人'])
+  ('surfaces the melee hit condition for %s', line => {
+    const build = createEmptyBuild('poe2');
+    build.config.customMods = line;
+    expect(analyzeConfigRelevance(build, null, { searchQuery: 'hit melee recently' }).byId.conditionHitMeleeRecently)
+      .toMatchObject({ section: 'combat', relevant: true, visible: true, isCustomized: false });
+  });
+
+  it.each(['Spiral Volley', 'poe2_spiralvolley', '螺旋齐射', '螺旋齊射'])
+  ('surfaces Frenzy Charges for enabled %s gems', identity => {
+    const build = createEmptyBuild('poe2');
+    const gem = { instanceId: 'gem', gemId: identity, level: 1, quality: 0, enabled: true };
+    build.skills = [{ id: 'group', label: '', enabled: true, gems: [gem] }];
+    expect(analyzeConfigRelevance(build, null, { searchQuery: 'spiral volley' }).byId.frenzyCharges)
+      .toMatchObject({ relevant: true, visible: true });
+    gem.enabled = false;
+    expect(analyzeConfigRelevance(build).byId.frenzyCharges).toMatchObject({ visible: false });
+  });
+
+  it('detects Frenzy consumption only in PoE 2 and keeps enabled raw rotation settings visible', () => {
+    const build = createEmptyBuild('poe2');
+    build.config.customMods = 'Consumes Frenzy to fire an additional arrow';
+    build.config.rawInputs = { parryActive: true, conditionHitMeleeRecently: true };
+    const { byId } = analyzeConfigRelevance(build);
+    expect(byId.frenzyCharges).toMatchObject({ relevant: true, visible: true });
+    for (const id of ['parryActive', 'conditionHitMeleeRecently']) {
+      expect(byId[id]).toMatchObject({ isCustomized: true, visible: true });
+    }
+    const poe1 = analyzeConfigRelevance({ ...build, game: 'poe1' });
+    expect(poe1.byId.parryActive).toBeUndefined();
+    expect(poe1.byId.conditionHitMeleeRecently).toBeUndefined();
+    expect(poe1.byId.frenzyCharges).toMatchObject({ visible: false });
+  });
+});
+
 describe('PoE 2 ascendancy skill controls (#2983, #3036)', () => {
   it.each([
     ['Unbound', 'poe2_ascendancyunboundavatar', 'Unbound Avatar'],

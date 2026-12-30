@@ -32,6 +32,10 @@ function fmtNum(n: number): string {
   return Math.round(n).toLocaleString();
 }
 
+function signedRegen(rate: number): string | undefined {
+  return rate !== 0 ? `${rate > 0 ? '+' : ''}${rate}/s` : undefined;
+}
+
 function StatHeading({ icon: Icon, children }: { icon: LucideIcon; children: string }) {
   return (
     <h3 className="pob-sidebar-heading">
@@ -163,6 +167,14 @@ export function SidebarStats() {
   const ready = calcReady && !dataLoading;
   const inspect = useBuildInspector();
   const { offence, defence } = calc;
+  const { minionOffence } = offence;
+  const { momPct = 0, recoupDurationSec } = defence;
+  const isPoe2 = build.game === 'poe2';
+  const recoupRows = [
+    ['Life Recoup (%)', uiText(locale, '生命吸纳', 'Life Recoup', '生命吸納'), defence.lifeRecoupPct ?? 0],
+    ['Mana Recoup (%)', uiText(locale, '魔力吸纳', 'Mana Recoup', '魔力吸納'), defence.manaRecoupPct ?? 0],
+    ['Energy Shield Recoup (%)', uiText(locale, '护盾吸纳', 'ES Recoup', '護盾吸納'), defence.esRecoupPct ?? 0],
+  ] as const;
   const inspectTitle = uiText(locale, '点击查看构成明细', 'Click to inspect breakdown', '點擊查看構成明細');
   const [diagOpen, setDiagOpen] = useState(true);
   const [copiedStats, setCopiedStats] = useState(false);
@@ -398,6 +410,22 @@ export function SidebarStats() {
       <section className="pob-panel pob-sidebar-section p-2.5">
         <StatHeading icon={Swords}>{t(locale, 'sidebar.offence')}</StatHeading>
         <StatRow label={t(locale, 'sidebar.hitDps')} value={fmtNum(offence.hitDps)} valueClass="text-amber-200" />
+        {minionOffence && minionOffence.totalDps > 0 && (
+          <StatRow
+            testId="sidebar-minion-dps-row"
+            label={uiText(locale,
+              `召唤生物每秒伤害 (×${minionOffence.activeCount})`,
+              `Minion DPS (×${minionOffence.activeCount})`,
+              `召喚物每秒傷害 (×${minionOffence.activeCount})`)}
+            value={minionOffence.totalDps >= 1 ? fmtNum(minionOffence.totalDps)
+              : minionOffence.totalDps.toLocaleString(locale, { maximumSignificantDigits: 2 })}
+            title={uiText(locale,
+              `单个召唤生物每秒伤害 ${fmtNum(minionOffence.perMinionDps)} · 每秒攻击或施法 ${minionOffence.speed.toFixed(2)} 次`,
+              `${fmtNum(minionOffence.perMinionDps)} DPS per minion · ${minionOffence.speed.toFixed(2)} attacks or casts per second`,
+              `單個召喚物每秒傷害 ${fmtNum(minionOffence.perMinionDps)} · 每秒攻擊或施法 ${minionOffence.speed.toFixed(2)} 次`)}
+            valueClass="text-amber-200"
+          />
+        )}
         {(offence.impaleDps ?? 0) > 0 && (
           <StatRow
             label={uiText(locale, '穿刺 DPS', 'Impale DPS')}
@@ -598,9 +626,13 @@ export function SidebarStats() {
         )}
         {(defence.ward ?? 0) > 0 && (
           <StatRow
-            label={uiText(locale, '结界', 'Ward', '結界')}
+            testId="sidebar-ward-row"
+            label={isPoe2 ? uiText(locale, '符文结界', 'Runic Ward', '符文結界') : uiText(locale, '结界', 'Ward', '結界')}
             value={fmtNum(defence.ward!)}
+            sub={isPoe2 ? signedRegen(defence.netWardRegen ?? 0) : undefined}
             valueClass="text-indigo-300"
+            onInspect={isPoe2 ? () => inspect('Maximum Runic Ward') : undefined}
+            inspectTitle={inspectTitle}
           />
         )}
         {build.game === 'poe2' && (defence.guard ?? 0) > 0 && (
@@ -623,7 +655,7 @@ export function SidebarStats() {
             )}
           </div>
         )}
-        <StatRow label={t(locale, 'sidebar.mana')} value={`${fmtNum(defence.manaUnreserved)} / ${fmtNum(defence.mana)}`} valueClass="text-blue-400" onInspect={() => inspect('mana')} inspectTestId="sidebar-inspect-mana" inspectTitle={inspectTitle} />
+        <StatRow label={t(locale, 'sidebar.mana')} value={`${fmtNum(defence.manaUnreserved)} / ${fmtNum(defence.mana)}`} sub={signedRegen(defence.netManaRegen ?? defence.manaRegen)} valueClass="text-blue-400" onInspect={() => inspect('mana')} inspectTestId="sidebar-inspect-mana" inspectTitle={inspectTitle} />
         <div className="space-y-1 pt-0.5 pb-1">
           <div className={`h-1.5 w-full rounded-full overflow-hidden flex bg-[var(--pob-base)] ${manaOverReserved ? 'ring-1 ring-rose-500/70 animate-pulse' : ''}`}>
             <div className="h-full bg-blue-400" style={{ width: `${100 - manaReservedPct}%` }} />
@@ -641,6 +673,26 @@ export function SidebarStats() {
             </span>
           </div>
         </div>
+        {momPct > 0 && (
+          <StatRow
+            testId="sidebar-mana-before-life-row"
+            label={uiText(locale, '魔力优先承伤', 'Mana before Life', '魔力優先承傷')}
+            value={`${Math.round(momPct)}%`}
+            valueClass="text-blue-400"
+            onInspect={() => inspect('Damage Taken from Mana before Life (%)')}
+            inspectTitle={inspectTitle}
+          />
+        )}
+        {recoupRows.filter(([, , percent]) => percent > 0).map(([metric, label, percent]) => (
+          <StatRow
+            key={metric}
+            label={label}
+            value={`${Math.round(percent)}%`}
+            sub={recoupDurationSec === undefined ? undefined : uiText(locale, `/${recoupDurationSec}秒`, `/${recoupDurationSec}s`, `/${recoupDurationSec}秒`)}
+            onInspect={() => inspect(metric)}
+            inspectTitle={inspectTitle}
+          />
+        ))}
         {build.game === 'poe2' && (
           <>
             <StatRow

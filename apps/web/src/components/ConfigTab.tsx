@@ -369,6 +369,12 @@ export function ConfigTab() {
   const setRawNum = (key: string, value: number) => {
     transformBuild((cur) => applyRawConfigInput(cur, key, value));
   };
+  const setRawFlag = (key: 'parryActive' | 'conditionHitMeleeRecently', checked: boolean) => {
+    const rawInputs = { ...raw };
+    if (checked) rawInputs[key] = true;
+    else delete rawInputs[key];
+    updateConfig({ rawInputs });
+  };
 
   const spiritMax = calc?.defence?.spirit ?? 0;
   const spiritReserved = getDemandedSpirit(calc, spiritRows);
@@ -386,7 +392,7 @@ export function ConfigTab() {
       key: 'configResonanceCount',
       min: 0,
       max: 300,
-      step: 30,
+      step: 1,
       fallback: 0,
       label: ['共鸣总值', 'Resonance', '共鳴總值'],
     },
@@ -744,6 +750,7 @@ export function ConfigTab() {
             const key = row.specialKey;
             const input =
               key && key in spiritInputs ? spiritInputs[key as keyof typeof spiritInputs] : undefined;
+            const inputValue = input && Number(raw[input.key] ?? input.fallback);
             return (
               <div
                 key={`${row.groupId}:${row.instanceId}`}
@@ -787,24 +794,43 @@ export function ConfigTab() {
                   </span>
                 </label>
                 {input && (
-                  <label className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span>{uiText(locale, input.label[0], input.label[1], input.label[2])}</span>
-                    <input
-                      type="number"
-                      className="w-20 min-w-0 max-w-full rounded border border-[#343b54] bg-[#121725] px-2 py-1"
-                      min={input.min}
-                      max={input.max}
-                      step={input.step}
-                      value={Number(cfg.rawInputs?.[input.key] ?? input.fallback)}
-                      onChange={(e) => {
-                        const value = Math.min(
-                          input.max,
-                          Math.max(input.min, Math.round(Number(e.target.value) || input.min)),
-                        );
-                        transformBuild((cur) => applyRawConfigInput(cur, input.key, value));
-                      }}
-                    />
-                  </label>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <label className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span>{uiText(locale, input.label[0], input.label[1], input.label[2])}</span>
+                      <input
+                        type="number"
+                        data-testid={`config-${input.key}`}
+                        className="w-20 min-w-0 max-w-full rounded border border-[#343b54] bg-[#121725] px-2 py-1"
+                        min={input.min}
+                        max={input.max}
+                        step={input.step}
+                        value={inputValue}
+                        onChange={(e) => {
+                          const value = Math.min(
+                            input.max,
+                            Math.max(input.min, Math.round(Number(e.target.value) || input.min)),
+                          );
+                          setRawNum(input.key, value);
+                        }}
+                      />
+                    </label>
+                    {key === 'trinity' && (
+                      <div className="flex flex-wrap gap-1">
+                        {[0, 250, 300].map(value => (
+                          <button key={value} type="button" data-testid={`config-resonance-preset-${value}`}
+                            aria-pressed={inputValue === value} onClick={() => setRawNum(input.key, value)}
+                            className="pob-input rounded px-2 py-1 font-mono tabular-nums hover:text-amber-200 aria-pressed:border-amber-400/60 aria-pressed:text-amber-200">
+                            {value}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {key === 'trinity' && row.active && inputValue === 0 && (
+                  <p className="text-[11px] text-zinc-400">
+                    {uiText(locale, '选择 300 可设为满共鸣。', 'Select 300 for maximum Resonance.', '選擇 300 可設為滿共鳴。')}
+                  </p>
                 )}
                 {key === 'elementalconflux' && (
                   <label className="flex min-w-0 flex-wrap items-center gap-2">
@@ -1043,6 +1069,16 @@ export function ConfigTab() {
               <h3 className="font-bold text-amber-300 border-b border-[#242a3c] pb-1.5">
                 {t(locale, 'config.combat')}
               </h3>
+
+              {isVisible('conditionHitMeleeRecently') && (
+                <label className="flex min-w-0 items-start gap-2 cursor-pointer">
+                  <input type="checkbox" data-testid="config-conditionHitMeleeRecently"
+                    checked={raw.conditionHitMeleeRecently === true}
+                    onChange={e => setRawFlag('conditionHitMeleeRecently', e.target.checked)}
+                    className="mt-0.5 shrink-0 accent-amber-500" />
+                  <span className="min-w-0 break-words">{controlLabel('conditionHitMeleeRecently')}</span>
+                </label>
+              )}
 
               {isVisible('powerCharges') && (
                 <label className="flex min-w-0 items-center justify-between gap-2">
@@ -1649,6 +1685,14 @@ export function ConfigTab() {
             )}
           </h3>
           <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-2.5">
+            {isVisible('parryActive') && (
+              <label className="flex min-w-0 items-start gap-2 cursor-pointer">
+                <input type="checkbox" data-testid="config-parryActive" checked={raw.parryActive === true}
+                  onChange={e => setRawFlag('parryActive', e.target.checked)}
+                  className="mt-0.5 shrink-0 accent-amber-500" />
+                <span className="min-w-0 break-words">{controlLabel('parryActive')}</span>
+              </label>
+            )}
             {build.game === 'poe2' && isVisible('conditionBoosted') && (
               <label className="flex min-w-0 items-center gap-2 cursor-pointer">
                 <input

@@ -181,6 +181,8 @@ function RecoveryPhaseTimeline({ locale, defence, game }: Pick<PanelProps, 'loca
   const delay = Math.max(0, defence.esRechargeDelay ?? (game === 'poe1' ? 2 : 4));
   const lifeRate = (defence.netLifeRegen ?? defence.lifeRegen) + (outOfCombat ? 0 : defence.lifeLeechRate ?? 0);
   const esRate = (defence.netEsRegen ?? defence.esRegen) + (outOfCombat ? 0 : defence.esLeechRate ?? 0);
+  const manaRate = (defence.netManaRegen ?? defence.manaRegen) + (outOfCombat ? 0 : defence.manaLeechRate ?? 0);
+  const showMana = (defence.momPct ?? 0) > 0 || (defence.manaRecoupPct ?? 0) > 0;
   const title = uiText(locale, '随时间恢复', 'Recovery Over Time', '隨時間恢復');
   const seconds = uiText(locale, '秒', 's');
   const checkpoints = [...new Set([delay, 5, 10])].sort((a, b) => a - b);
@@ -191,6 +193,10 @@ function RecoveryPhaseTimeline({ locale, defence, game }: Pick<PanelProps, 'loca
     { name: uiText(locale, '能量护盾', 'Energy Shield', '能量護盾'), size: defence.energyShield, rate: esRate,
       extra: outOfCombat ? Math.max(0, defence.esRecharge ?? 0) : 0,
       tone: 'text-sky-300', bar: 'bg-sky-400' },
+    { name: uiText(locale, '魔力', 'Mana'), size: showMana ? Math.max(0, defence.manaUnreserved) : 0,
+      rate: manaRate, extra: 0, tone: 'text-blue-300', bar: 'bg-blue-400' },
+    { name: uiText(locale, '符文结界', 'Runic Ward', '符文結界'), size: game === 'poe2' ? defence.ward ?? 0 : 0,
+      rate: defence.netWardRegen ?? defence.wardRegen ?? 0, extra: 0, tone: 'text-indigo-300', bar: 'bg-indigo-400' },
   ].filter(pool => pool.size > 0).map(pool => {
     const { rate, extra, size } = pool;
     // An empty pool cannot accumulate a deficit, but degen still offsets recharge.
@@ -202,6 +208,7 @@ function RecoveryPhaseTimeline({ locale, defence, game }: Pick<PanelProps, 'loca
       : postRate > 0 ? delay + (size - atDelay) / postRate : Number.POSITIVE_INFINITY;
     return { ...pool, postRate, full, at, delayFill: fill(atDelay, size), finalFill: fill(at(10), size) };
   });
+  if (pools.length === 0) return null;
 
   return (
     <section data-testid="calcs-recovery-phase-panel" className="rounded-md border border-[var(--line)] bg-[var(--field)] p-2.5 space-y-2.5">
@@ -1264,6 +1271,13 @@ function LayerTable({ summary, selectedType, onSelect, ...context }: LayerProps 
 
 export function DefenceMitigationPanel({ locale, build, defence, updateConfig, sourceContext, pending, onInspectMetric }: PanelProps) {
   const summary = defence.mitigationBreakdown;
+  const { momPct = 0, recoupDurationSec } = defence;
+  const recoveryPills = [
+    [uiText(locale, '生命吸纳', 'Life Recoup', '生命吸納'), defence.lifeRecoupPct ?? 0, 'text-rose-300'],
+    [uiText(locale, '魔力吸纳', 'Mana Recoup', '魔力吸納'), defence.manaRecoupPct ?? 0, 'text-blue-300'],
+    [uiText(locale, '护盾吸纳', 'ES Recoup', '護盾吸納'), defence.esRecoupPct ?? 0, 'text-sky-300'],
+  ] as const;
+  const activeRecoup = recoveryPills.filter(([, percent]) => percent > 0);
   // Follow the largest shifted hit until the player picks a type or explicitly collapses it.
   const [selection, setSelection] = useState<DefenceDamageType | null>();
   const dominant = summary?.byType.reduce<DefenceDamageTypeBreakdown | undefined>(
@@ -1294,10 +1308,25 @@ export function DefenceMitigationPanel({ locale, build, defence, updateConfig, s
           )}
         </header>
       )}
-      <MaxHitGrid locale={locale} defence={defence} onInspectMetric={onInspectMetric} />
-      {summary && (defence.life > 0 || defence.energyShield > 0) && (
-        <RecoveryPhaseTimeline locale={locale} game={build.game} defence={defence} />
+      {(momPct > 0 || activeRecoup.length > 0) && (
+        <div data-testid="calcs-recovery-summary" className="flex flex-wrap gap-1.5 tabular-nums">
+          {momPct > 0 && (
+            <button type="button" disabled={!onInspectMetric}
+              className={`${chip} text-blue-300 enabled:hover:bg-blue-400/15`}
+              onClick={() => onInspectMetric?.('Damage Taken from Mana before Life (%)')}>
+              {uiText(locale, '魔力优先承伤', 'Mana before Life', '魔力優先承傷')} {pct(momPct)}
+            </button>
+          )}
+          {activeRecoup.map(([name, percent, tone]) => (
+            <span key={name} className={`${chip} ${tone}`}>
+              {name} {pct(percent)}
+              {recoupDurationSec !== undefined && uiText(locale, ` / ${recoupDurationSec}秒`, ` over ${recoupDurationSec}s`, ` / ${recoupDurationSec}秒`)}
+            </span>
+          ))}
+        </div>
       )}
+      <MaxHitGrid locale={locale} defence={defence} onInspectMetric={onInspectMetric} />
+      {summary && <RecoveryPhaseTimeline locale={locale} game={build.game} defence={defence} />}
       <HitSimulator locale={locale} build={build} defence={defence} updateConfig={updateConfig} pending={pending} />
       {pending && <div role="status">{uiText(locale, '计算中…', 'Calculating…', '計算中…')}</div>}
       {summary && (

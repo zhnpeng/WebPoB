@@ -314,7 +314,7 @@ function extractBuildSignals(build: Build, calc?: CalcOutput | null): BuildMecha
         hasConsecratedGroundFlask = true;
       }
     }
-    corpusParts.push(item.name, item.nameZh ?? '', item.baseName, ...item.implicits, ...item.explicits);
+    corpusParts.push(item.name, item.nameZh ?? '', item.nameZhTw ?? '', item.baseName, ...item.implicits, ...item.explicits);
     if (game === 'poe2' && item.runes?.length) {
       for (const runeName of item.runes) {
         if (!runeName) continue;
@@ -731,12 +731,26 @@ export function analyzeConfigRelevance(
     labelEn: 'Frenzy Charges',
     labelZhCn: '狂怒球',
     labelZhTw: '狂怒球',
-    keywords: ['charge', 'attack speed', 'cast speed', '充能球', '能量球'],
+    keywords: ['charge', 'attack speed', 'cast speed', '充能球', '能量球',
+      ...(build.game === 'poe2' ? ['spiral volley', 'poe2_spiralvolley', '螺旋齐射', '螺旋齊射', 'consumes frenzy'] : [])],
     mechanicallyRelevant:
+      (build.game === 'poe2' && /spiral volley|poe2_spiralvolley|螺旋齐射|螺旋齊射|consumes frenzy/.test(sig.corpus)) ||
       /\bfrenzy charge|\bblood rage\b|\bice bite\b|\bflicker strike\b|raider|warden|deadeye|trickster|masterful form|ralakesh|combat frenzy|狂怒球/.test(
         sig.corpus,
       ),
     isCustomized: Boolean(cfg.useFrenzyCharges) || (cfg.frenzyCharges !== 3 && cfg.frenzyCharges !== 0),
+  });
+
+  pushControl({
+    id: 'conditionHitMeleeRecently',
+    section: 'combat',
+    game: 'poe2',
+    labelEn: 'Hit with a Melee Attack Recently',
+    labelZhCn: '近期使用近战攻击击中过敌人',
+    labelZhTw: '近期使用近戰攻擊擊中過敵人',
+    keywords: ['melee', 'hit melee recently', 'retreat', '近战', '近戰', '撤退', '近战击中'],
+    mechanicallyRelevant: /\bretreat\b|撤退|hit\s+with\s+a\s+melee\s+attack\s+recently|dealt\s+a\s+melee\s+hit|近战.*击中|近戰.*擊中/i.test(sig.corpus),
+    isCustomized: raw.conditionHitMeleeRecently === true,
   });
 
   pushControl({
@@ -1077,6 +1091,18 @@ export function analyzeConfigRelevance(
   });
 
   // 5. Endgame Buffs, Debuffs, Ailments & Combat Conditions
+  pushControl({
+    id: 'parryActive',
+    section: 'buffsAndAilments',
+    game: 'poe2',
+    labelEn: 'Enemy is Parried (50% more Attack Damage taken, cannot Evade)',
+    labelZhCn: '敌人处于被招架状态（受到的攻击伤害总增 50%，无法闪避攻击）',
+    labelZhTw: '敵人處於被招架狀態（受到的攻擊傷害更多 50%，無法閃避攻擊）',
+    keywords: ['parry', 'parried', 'greentusk', 'engage', 'buckler', '招架', '被招架', '翠绿獠牙', '翠綠獠牙'],
+    mechanicallyRelevant: /\bparr(?:y|ied)\b|greentusk|翠绿獠牙|翠綠獠牙|招架|buckler\b/i.test(sig.corpus),
+    isCustomized: raw.parryActive === true,
+  });
+
   pushControl({
     id: 'conditionBoosted',
     section: 'buffsAndAilments',

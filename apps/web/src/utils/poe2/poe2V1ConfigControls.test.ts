@@ -1,9 +1,14 @@
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Build, BuildConfig, Locale } from '@webpob/core';
+import { calculateBuild } from '@webpob/calc';
+import type { Build, BuildConfig, CalcOutput, Locale, StatBreakdownRow } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
+import { classifyStatBreakdownSection } from '../../components/CalcsSectionWorkbench';
 import { ConfigTab } from '../../components/ConfigTab';
+import { DefenceMitigationPanel } from '../../components/DefenceMitigationPanel';
+import { SidebarStats } from '../../components/SidebarStats';
+import { getDisabledPoe2Flasks, resolvePoe2FlaskSlot } from './poe2FlaskSlots';
 
 const controls = [
   ['conditionOpeningBlow', '先手一击', 'Opening Blow', '先手一擊'],
@@ -18,12 +23,14 @@ const controls = [
 const store = vi.hoisted(() => ({
   build: undefined as unknown as Build,
   locale: 'en' as Locale,
-  calc: null,
+  calc: null as CalcOutput | null,
+  calcReady: true,
   updateConfig: vi.fn(),
   setBuildMeta: vi.fn(),
   transformBuild: vi.fn(),
 }));
 vi.mock('../../store/useWebPobStore', () => ({ useWebPobStore: () => store }));
+vi.mock('@webpob/calc/diagnostics', () => ({ analyzeBuildDiagnostics: () => [] }));
 
 // Retain only ConfigTab's local state across SSR renders, so tests can invoke
 // its actual search and input callbacks without a browser dependency.
@@ -74,12 +81,124 @@ function change(id: string, target: { checked?: boolean; value?: string }) {
 beforeEach(() => {
   hooks.values = [];
   store.locale = 'en';
+  store.calc = null;
   store.build = createEmptyBuild('poe2');
   store.build.tree.treeVersion = '1.0';
   store.build.config.rawInputs = { enemyDistance: 30, unrelatedFlag: true };
   store.updateConfig.mockReset();
   store.updateConfig.mockImplementation((patch: Partial<BuildConfig>) => {
     store.build = { ...store.build, config: { ...store.build.config, ...patch } };
+  });
+  store.transformBuild.mockReset();
+  store.transformBuild.mockImplementation((transform: (build: Build) => Build) => {
+    store.build = transform(store.build);
+  });
+});
+
+describe('Hybrid minion and defence stats', () => {
+  it.each([
+    ['en', 'Minion DPS (×2)', 'Runic Ward', 'Mana before Life', 'Life Recoup', 'Mana Recoup', 'ES Recoup'],
+    ['zh-CN', '召唤生物每秒伤害 (×2)', '符文结界', '魔力优先承伤', '生命吸纳', '魔力吸纳', '护盾吸纳'],
+    ['zh-TW', '召喚物每秒傷害 (×2)', '符文結界', '魔力優先承傷', '生命吸納', '魔力吸納', '護盾吸納'],
+  ] as const)('shows nonzero hybrid DPS, Runic Ward, Mana before Life, and Recoup in %s', (locale, minion, ward, mom, ...recoup) => {
+    store.locale = locale;
+    store.calc = calculateBuild(store.build);
+    const { offence, defence } = store.calc;
+    offence.minionOffence = { activeCount: 2, maxCount: 2, perMinionDps: 350, totalDps: 700, averageHit: 175, speed: 2, critChance: 10 };
+    Object.assign(defence, {
+      life: 850, mana: 320, manaUnreserved: 200, manaRegen: 11, netManaRegen: -4,
+      ward: 400, netWardRegen: 16, momPct: 40, lifeRecoupPct: 20, manaRecoupPct: 10,
+      esRecoupPct: 15, recoupDurationSec: 4,
+    });
+    const sidebar = renderToStaticMarkup(createElement(SidebarStats));
+    for (const text of [minion, ward, mom, ...recoup, '350', '700', '+16/s', '-4/s']) expect(sidebar).toContain(text);
+
+    const calcs = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
+      ...store, defence, pending: false,
+    }));
+    for (const label of [ward, mom, ...recoup, locale === 'en' ? 'Mana 200' : '魔力 200']) expect(calcs).toContain(label);
+    expect(calcs).toContain(locale === 'en' ? 'over 4s' : '4秒');
+    expect(calcs.indexOf('data-testid="calcs-recovery-summary"')).toBeLessThan(calcs.indexOf('data-testid="calcs-max-hit-grid"'));
+  });
+
+  it.each([
+    ['Damage Taken from Mana before Life (%)', 'res_mana'],
+    ['Maximum Runic Ward', 'res_ward_guard'],
+  ] as const)('routes %s to damage taken and EHP', (label, section) => {
+    const row: StatBreakdownRow = { label, labelZh: '', section, base: 30, incPct: 0, moreMultiplier: 1, total: 30, sources: [] };
+    expect(classifyStatBreakdownSection(row)).toBe('def_damage_taken');
+  });
+});
+
+describe('PoE 2 rotation controls', () => {
+  it.each([
+    ['en', 'Enemy is Parried (50% more Attack Damage taken, cannot Evade)', 'Hit with a Melee Attack Recently'],
+    ['zh-CN', '敌人处于被招架状态（受到的攻击伤害总增 50%，无法闪避攻击）', '近期使用近战攻击击中过敌人'],
+    ['zh-TW', '敵人處於被招架狀態（受到的攻擊傷害更多 50%，無法閃避攻擊）', '近期使用近戰攻擊擊中過敵人'],
+  ] as const)('renders localized rotation labels and persists the exact raw keys in %s', (locale, parry, melee) => {
+    store.locale = locale;
+    store.build.config.customMods = 'Greentusk\nRetreat III';
+    const original = Object.freeze({ ...store.build.config.rawInputs });
+    store.build.config.rawInputs = original;
+    render();
+    for (const [key, expected] of [['parryActive', parry], ['conditionHitMeleeRecently', melee]] as const) {
+      const control = byId(`config-${key}`);
+      const label = elements().find(element => element.type === 'label' && elements(element).includes(control))!;
+      const labelText = renderToStaticMarkup(label).replace(/<[^>]*>/g, '');
+      expect(labelText).toBe(expected);
+      if (locale !== 'en') expect(labelText).not.toMatch(/[A-Za-z]|\[[^\]]+\|/);
+      change(`config-${key}`, { checked: true });
+      expect(store.build.config.rawInputs).toEqual({ ...original, [key]: true });
+      expect(byId(`config-${key}`).props.checked).toBe(true);
+      change(`config-${key}`, { checked: false });
+      expect(store.build.config.rawInputs).toEqual(original);
+      expect(store.build.config.rawInputs).not.toHaveProperty(key);
+    }
+  });
+
+  it.each([
+    ['en', 'Select 300 for maximum Resonance.'],
+    ['zh-CN', '选择 300 可设为满共鸣。'],
+    ['zh-TW', '選擇 300 可設為滿共鳴。'],
+  ] as const)('sets Trinity presets and shows its zero-value hint in %s', (locale, hint) => {
+    store.locale = locale;
+    store.build.skills = [{ id: 'trinity', label: '', enabled: true, gems: [
+      { instanceId: 'trinity', gemId: 'poe2_trinity', level: 1, quality: 0, enabled: true },
+    ] }];
+    expect(render()).toContain(hint);
+    for (const value of [250, 300, 0]) {
+      (byId(`config-resonance-preset-${value}`).props.onClick as () => void)();
+      const html = render();
+      expect(store.build.config.rawInputs).toMatchObject({ configResonanceCount: value, unrelatedFlag: true });
+      expect(byId('config-configResonanceCount').props.value).toBe(value);
+      expect(byId(`config-resonance-preset-${value}`).props['aria-pressed']).toBe(true);
+      expect(html.includes(hint)).toBe(value === 0);
+    }
+  });
+});
+
+describe('Waistgate flask slots', () => {
+  it.each([
+    '生命和魔力药剂可装备于任意药剂栏位内',
+    '生命和魔力药剂可以装备在任一药剂栏位',
+    '生命和魔力藥劑可以裝備在任一藥劑欄位',
+    'Life and Mana Flasks can be equipped in either slot',
+  ])('enables a second Life Flask with %s', line => {
+    const build = createEmptyBuild('poe2');
+    build.items.belt = {
+      id: 'belt', name: '腰际之门', baseName: 'Belt', slotType: 'Belt',
+      rarity: 'UNIQUE', quality: 0, implicits: [], explicits: [line],
+    };
+    build.items.flask1 = {
+      id: 'flask1', name: 'Life Flask', baseName: 'Life Flask', slotType: 'Flask 1',
+      rarity: 'NORMAL', quality: 0, implicits: [], explicits: [],
+    };
+    build.items.flask2 = { ...build.items.flask1, id: 'flask2' };
+    build.equipped = { 'Flask 1': 'flask1', 'Flask 2': 'flask2' };
+    expect(getDisabledPoe2Flasks(build, 'zh-CN')).toHaveProperty('Flask 2');
+    build.equipped.Belt = 'belt';
+    expect(getDisabledPoe2Flasks(build, 'zh-CN')).toEqual({});
+    expect(resolvePoe2FlaskSlot(build, 'Flask 1', 'Flask 2')).toBe('Flask 2');
   });
 });
 

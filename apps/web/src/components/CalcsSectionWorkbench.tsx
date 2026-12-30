@@ -84,8 +84,9 @@ interface Props {
 }
 
 export function classifyStatBreakdownSection(row: StatBreakdownRow): StatBreakdownSectionId {
-  if (row.section) return row.section;
   const { label } = row;
+  if (label === 'Damage Taken from Mana before Life (%)' || label === 'Maximum Runic Ward') return 'def_damage_taken';
+  if (row.section) return row.section;
   if (/cost/i.test(label)) return 'offence_cost';
   if (/ignite|bleed|poison|impale|decay/i.test(label) && !/avoid|threshold/i.test(label)) return 'offence_ailment';
   if (/critical|accuracy|hit chance|chance to hit/i.test(label)) return 'offence_crit';

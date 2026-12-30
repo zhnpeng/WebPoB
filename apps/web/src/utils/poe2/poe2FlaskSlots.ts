@@ -1,14 +1,17 @@
-import { getCleanItemModLines, type Build, type EquipmentSlotId, type Item, type Locale } from '@webpob/core';
+import { getCleanItemModLines, stripPoe2ClientKeyMarkup, type Build, type EquipmentSlotId, type Item, type Locale } from '@webpob/core';
 import { getBaseItemStats } from '@webpob/data';
-import { normalizeStatLineToPoe2En, uiText } from '@webpob/i18n';
+import { normalizeStatLineToEn, toSimplifiedZh, uiText } from '@webpob/i18n';
 
 type FlaskSlot = 'Flask 1' | 'Flask 2';
 
 export function hasPoe2LifeManaFlaskAnySlot(build: Build): boolean {
   if (build.game !== 'poe2') return false;
   const belt = build.equipped.Belt && build.items[build.equipped.Belt];
-  return !!belt && getCleanItemModLines(belt).some(line =>
-    /^Life and Mana Flasks can be equipped in either slot$/i.test(normalizeStatLineToPoe2En(line).trim()));
+  return !!belt && getCleanItemModLines(belt).some(line => {
+    if (/^Life and Mana Flasks can be equipped in either slot$/i.test(normalizeStatLineToEn(line, 'poe2').trim())) return true;
+    const text = toSimplifiedZh(stripPoe2ClientKeyMarkup(line)).trim();
+    return /^生命和魔力药剂(?:可装备于任意药剂栏位内|可以装备在任一药剂栏位)$/.test(text);
+  });
 }
 
 export function naturalPoe2FlaskSlot(item: Pick<Item, 'baseName' | 'baseNameZh' | 'baseNameZhTw' | 'name'>): FlaskSlot | undefined {
