@@ -24,7 +24,7 @@ import {
 } from '@webpob/core';
 import { getBaseItemStats, getGemById, getTreeForGame } from '@webpob/data';
 import { isAllySummonGem, needsActiveGrant } from './skillGroupEligibility.js';
-import { computeAllySummariesAndAggregates } from './allySummary.js';
+import { applyAllyPresenceOverrides, computeAllySummariesAndAggregates, summarizeAllyPresence } from './allySummary.js';
 import { assembleCalcOutput, computeNodePowerWithRunner, isSkillRecoveryRow } from './calcBreakdown.js';
 import { runCalcDefence, type CalcDefenceResult } from './calcDefence.js';
 import { computeOffence } from './calcOffence.js';
@@ -276,21 +276,21 @@ function calculateBuildSingleWeaponSet(build: Build, defaultWeaponSet = build.ac
 }
 
 function finishPreparedCalculation(build: Build, setup: CalcSetupResult, def: CalcDefenceResult, coverage?: CalcOutput['coverage']): CalcOutput {
-  // Summaries evaluate each summon independently. Resolve their exact counts before
-  // player offence so NearbyAlly modifiers need only one evaluation of the main skill.
   let allyBundle = computeAllySummariesAndAggregates(build, setup, def);
-  const presence = setup.allyPresence;
-  const party = build.config.importedPartyMods?.length ? 1 : 0;
-  if (allyBundle.allies.length || party) {
-    const count = allyBundle.allies.reduce((sum, ally) => sum + ally.activeCount, party);
-    presence.autoDetectedAllyCount = count;
-    if (presence.isAutoDefault && count !== presence.effectiveNearbyAllies) {
-      presence.effectiveNearbyAllies = count;
-      presence.allyInPresence = count > 0;
-      setup.db.setMultiplier('NearbyAlly', count);
-      setup.db.setStat('NearbyAlly', count);
-      allyBundle = computeAllySummariesAndAggregates(build, setup, def);
-    }
+  const reconciledAllies = summarizeAllyPresence(build, allyBundle.allies, allyBundle.hasCompanionActive);
+  const reconciledPresence = applyAllyPresenceOverrides(build, reconciledAllies);
+  const initialPresence = setup.allyPresence;
+  if (reconciledPresence.effectiveNearbyAllies !== initialPresence.effectiveNearbyAllies ||
+      reconciledPresence.allyInPresence !== initialPresence.allyInPresence ||
+      reconciledPresence.hasCompanion !== initialPresence.hasCompanion ||
+      reconciledPresence.companionInPresence !== initialPresence.companionInPresence) {
+    // Defence writes derived mods into setup.db. Rebuild setup before recalculating them.
+    setup = runCalcSetup(build, { reconciledAllies });
+    def = runCalcDefence(build, setup);
+    coverage = undefined;
+    allyBundle = computeAllySummariesAndAggregates(build, setup, def);
+  } else {
+    setup.allyPresence = reconciledPresence;
   }
   const offence = computeOffence(
     build,

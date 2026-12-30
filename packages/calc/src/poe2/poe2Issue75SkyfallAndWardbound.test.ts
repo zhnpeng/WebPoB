@@ -4,6 +4,7 @@ import { xmlToBuild } from '@webpob/codec';
 import { KeywordFlag, ModFlag, type GemInstance } from '@webpob/core';
 import { createEmptyBuild } from '@webpob/data';
 import { detectActiveAllyCandidates } from '../allySummary.js';
+import { runCalcDefence } from '../calcDefence.js';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
 import { computeMinionGroupOffence, resolvePoe2MinionProfile } from '../minionOffenceEngine.js';
@@ -19,6 +20,8 @@ const addedChaos = 'poe2_addedchaosdamagesupport';
 const consideredCasting = 'poe2_sup_considered_casting';
 const controlledDestruction = 'poe2_controlleddestructionsupport';
 const spellslinger = 'poe2_spellslinger';
+const castOnCritical = 'poe2_castoncriticalstrike';
+const castOnElementalAilment = 'poe2_castonelementalailment';
 
 beforeAll(registerOracleData);
 
@@ -47,6 +50,25 @@ function buildWithSpellslingerSkyfall() {
   const group = build.skills[0]!;
   group.source = 'Item:wand:Synthetic Wand';
   group.slot = 'Weapon 1';
+  return build;
+}
+
+function buildWithWindBlastAndTriggeredSkyfall(metaGemId: string) {
+  const build = buildWithGems(gem(metaGemId), gem(skyfall, 33));
+  build.items.staff = {
+    id: 'staff', rarity: 'NORMAL', name: 'Lunar Quarterstaff', baseName: 'Lunar Quarterstaff',
+    slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+  };
+  build.equipped['Weapon 1'] = 'staff';
+  build.tree.allocatedNodeIds = [37872]; // Presence Present
+  build.config.customMods = [
+    'Regenerate 1% of maximum Life per second while an Ally is in your Presence',
+    'Gain 15% of maximum Life as Extra maximum Runic Ward',
+    ...(metaGemId === castOnCritical ? ['Never deal Critical Strikes'] : []),
+  ].join('\n');
+  build.skills.unshift({ id: 'wind-blast', label: 'Wind Blast', enabled: true, includeInFullDps: true,
+    gems: [gem('poe2_windblast')] });
+  build.mainSkillGroupId = 'wind-blast';
   return build;
 }
 
@@ -154,13 +176,89 @@ describe('Skyfall comet and Verisium Octopus', () => {
   });
 
   it('requires a critical-hit source for a summon socketed in Cast on Critical', () => {
-    const build = buildWithGems(gem('poe2_castoncriticalstrike'), gem(skyfall, 33));
+    const build = buildWithGems(gem(castOnCritical), gem(skyfall, 33));
     expectInactiveSkyfall(build);
     expect(detectActiveAllyCandidates(build)).toEqual([]);
     build.skills.push({ id: 'spark', label: 'Spark', enabled: true, gems: [gem('poe2_spark')] });
     const { offence, allies } = calculateBuild(build);
     expect(offence.triggerRate).toBeGreaterThan(0);
     expect(allies).toMatchObject([{ gemId: skyfall, activeCount: 12 }]);
+  });
+
+  it.each([
+    ['Cast on Critical with NeverCrit', castOnCritical, 0],
+    ['Cast on Elemental Ailment with physical-only Wind Blast', castOnElementalAilment, 12],
+  ] as const)('excludes untriggerable octopuses from offence and defence for %s', (_name, metaGemId, setupCount) => {
+    const build = buildWithWindBlastAndTriggeredSkyfall(metaGemId);
+    const setup = runCalcSetup(build);
+    expect(setup.allyPresence.effectiveNearbyAllies).toBe(setupCount);
+    const solo = calculateBuild({ ...build, skills: build.skills.slice(0, 1) });
+    if (setupCount > 0) {
+      expect(runCalcDefence(build, setup).defence.lifeRegen).toBeGreaterThan(solo.defence.lifeRegen);
+    }
+    const out = calculateBuild(build);
+
+    expect(out.allies).toEqual([]);
+    expect(out.allyPresence).toMatchObject({
+      autoDetectedAllyCount: 0, autoSources: [], effectiveNearbyAllies: 0, allyInPresence: false,
+    });
+    expect(out.offence.mainSkillName.en).toBe('Wind Blast');
+    expect(solo.offence.hitDps).toBeGreaterThan(0);
+    expect(out.offence.hitDps).toBe(solo.offence.hitDps);
+    expect(out.offence.fullDps).toBe(solo.offence.fullDps);
+    expect(out.defence.evasion).toBe(solo.defence.evasion);
+    expect(out.defence.lifeRegen).toBe(solo.defence.lifeRegen);
+    expect(solo.defence.ward).toBeGreaterThan(0);
+    expect(out.defence.ward).toBe(solo.defence.ward);
+    expect(out.breakdowns.find(row => row.label === 'Maximum Runic Ward')?.sources
+      .filter(source => source.source === 'Life Gained as Extra Runic Ward')).toHaveLength(1);
+  });
+
+  it.each([
+    [castOnCritical, { multiplierNearbyAlly: 5 }, 5],
+    [castOnCritical, { conditionAllyInPresence: true }, 1],
+    [castOnElementalAilment, { multiplierNearbyAlly: 5 }, 5],
+    [castOnElementalAilment, { conditionAllyInPresence: true }, 1],
+  ] as const)('honors manual NearbyAlly settings with an untriggerable %s payload (%j)', (metaGemId, rawInputs, count) => {
+    const build = buildWithWindBlastAndTriggeredSkyfall(metaGemId);
+    const solo = calculateBuild({ ...build, skills: build.skills.slice(0, 1) });
+    build.config.rawInputs = rawInputs;
+    const soloWithOverride = calculateBuild({ ...build, skills: build.skills.slice(0, 1) });
+    const out = calculateBuild(build);
+
+    expect(out.allies).toEqual([]);
+    expect(out.allyPresence).toMatchObject({
+      autoDetectedAllyCount: 0, autoSources: [], effectiveNearbyAllies: count, allyInPresence: true, isAutoDefault: false,
+    });
+    expect(out.offence.hitDps).toBe(soloWithOverride.offence.hitDps);
+    expect(out.defence.lifeRegen).toBe(soloWithOverride.defence.lifeRegen);
+    expect(out.offence.hitDps).toBeGreaterThan(solo.offence.hitDps);
+    expect(out.defence.lifeRegen).toBeGreaterThan(solo.defence.lifeRegen);
+  });
+
+  it.each(['multiplierSummonedMinion', 'multiplierMinionsInPresence'])(
+    'uses the explicit %s fallback when the only configured summon cannot trigger', key => {
+      const build = buildWithWindBlastAndTriggeredSkyfall(castOnElementalAilment);
+      build.config.rawInputs = { [key]: 3 };
+      const out = calculateBuild(build);
+      expect(out.allies).toEqual([]);
+      expect(out.allyPresence).toMatchObject({
+        autoDetectedAllyCount: 3, effectiveNearbyAllies: 3,
+        autoSources: [{ en: 'Summoned Minions', zh: '召唤生物', zhTw: '召喚物' }],
+      });
+    },
+  );
+
+  it('keeps an imported party member in Presence when Skyfall cannot trigger', () => {
+    const build = buildWithWindBlastAndTriggeredSkyfall(castOnElementalAilment);
+    build.config.importedPartyMods = parseModLine('+10% to Fire Resistance', 'Synthetic party member', { game: 'poe2' });
+    expect(runCalcSetup(build).allyPresence.effectiveNearbyAllies).toBe(13);
+    const out = calculateBuild(build);
+    expect(out.allies).toEqual([]);
+    expect(out.allyPresence).toMatchObject({
+      autoDetectedAllyCount: 1, effectiveNearbyAllies: 1,
+      autoSources: [{ en: 'Party Member', zh: '队伍成员', zhTw: '隊伍成員' }],
+    });
   });
 
   it('triggers item-socketed Skyfall, applies its linked supports and requires the Spellslinger grant', () => {

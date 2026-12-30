@@ -27,7 +27,7 @@ import {
   type WeaponSetId,
 } from '@webpob/core';
 import { getBaseItemStats, getGemById } from '@webpob/data';
-import { resolveAllyPresenceState } from './allySummary.js';
+import { resolveAllyPresenceState, type DetectedAllyPresence } from './allySummary.js';
 import { resolveGemLevelEntry } from './calcSharedHelpers.js';
 import {
   buildInactiveWeaponSetGemBonusDb,
@@ -107,7 +107,7 @@ export interface CalcSetupResult {
   allyPresence: CalcAllyPresenceState;
 }
 
-export function runCalcSetup(build: Build): CalcSetupResult {
+export function runCalcSetup(build: Build, options?: { reconciledAllies?: DetectedAllyPresence }): CalcSetupResult {
   let {
     allAllocatedNodeDefs, cantUseBodyArmour, cantUseHelmet, offWeaponSlot, mainWeaponResolved,
     mainFitsOneHand, db, refreshPoe2ItemRunesFromDataset, expandPoe2LocalRunes,
@@ -379,7 +379,7 @@ export function runCalcSetup(build: Build): CalcSetupResult {
     db.setMultiplier('LinkedTargets', linkedTargets);
     if (linkedTargets > 0) db.setCondition('HaveLinkedTarget', true);
   }
-  const allyPresence = resolveAllyPresenceState(build, db, allAllocatedNodeDefs);
+  const allyPresence = resolveAllyPresenceState(build, db, allAllocatedNodeDefs, options?.reconciledAllies);
   if (build.game === 'poe1' && allyPresence.effectiveNearbyAllies > 0 &&
       initialMainGroup?.gems.some((gem) => gem.enabled &&
         ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack))) {

@@ -451,15 +451,17 @@ function canGenerateEnergyDuringSetup(
   meta: Poe2EnergyMeta,
   db?: ModDB,
 ): boolean {
+  const data = meta.metaDef?.skillData;
+  const needsMelee = data?.energyPerPowerOnMeleeHit !== undefined;
+  const gainsOnCrit = data?.energyPerPowerOnCrit !== undefined;
+  const gainsOnShock = data?.energyPerPowerOnShock !== undefined;
+  if (gainsOnCrit && !gainsOnShock && !needsMelee && db?.flag('NeverCrit')) return false;
   if (meta.estimatedTriggerRate > 0) return true;
   const spellslinger = isSpellslingerMeta(meta.metaDef);
   const cost = spellslinger ? spellslingerPayloadCosts(meta).reduce((total, cost) => total + cost, 0) :
     meta.energy.energyCostTotal;
   if (cost <= 0 || cost > (meta.energy.capacity ?? Infinity)) return false;
-  const data = meta.metaDef?.skillData;
-  const needsMelee = data?.energyPerPowerOnMeleeHit !== undefined;
-  const needsHit = needsMelee || data?.energyPerPowerOnCrit !== undefined || data?.energyPerPowerOnShock !== undefined;
-  if (!spellslinger && !needsHit) return false;
+  if (!spellslinger && !needsMelee && !gainsOnCrit && !gainsOnShock) return false;
   // Setup runs before offence, so use eligible source skills here. The final
   // ally pass checks their calculated hit, ailment, or cast rates.
   for (const { def } of poe2EnergySourceCandidates(build, group, spellslinger, db)) {
@@ -469,18 +471,19 @@ function canGenerateEnergyDuringSetup(
   return false;
 }
 
-/**
- * Resolves `Ally in your Presence` (`Multiplier:NearbyAlly`) and `CompanionInPresence`
- * during Stage 1 (`runCalcSetup`) so both Stage 2 Defence and Stage 3 Offence see them.
- */
-export function resolveAllyPresenceState(
-  build: Build,
-  db: ModDB,
-  allocatedNodes?: readonly PassiveNode[],
-): CalcAllyPresenceState {
-  const cfg = build.config;
-  const candidates = detectActiveAllyCandidates(build, { allocatedNodes, db });
+export interface DetectedAllyPresence {
+  autoDetectedAllyCount: number;
+  autoSources: LocalizedText[];
+  hasCompanionActive: boolean;
+}
 
+export function summarizeAllyPresence(
+  build: Build,
+  allies: readonly Pick<CalcAllySummary, 'activeCount' | 'name'>[],
+  hasCompanionActive: boolean,
+  allowConfiguredMinionFallback = true,
+): DetectedAllyPresence {
+  const cfg = build.config;
   let autoDetectedAllyCount = 0;
   const autoSources: LocalizedText[] = [];
   const seenSourceNames = new Set<string>();
@@ -491,14 +494,10 @@ export function resolveAllyPresenceState(
     autoSources.push(label);
   };
 
-  let hasCompanionActive = false;
-  for (const cand of candidates) {
-    if (!cand.isConfiguredActive) continue;
-    autoDetectedAllyCount += Math.max(1, cand.estimatedCount);
-    pushSource(cand.def.name);
-    if (cand.isCompanion) {
-      hasCompanionActive = true;
-    }
+  for (const ally of allies) {
+    if (ally.activeCount <= 0) continue;
+    autoDetectedAllyCount += ally.activeCount;
+    pushSource(ally.name);
   }
 
   if ((cfg.importedPartyMods?.length ?? 0) > 0) {
@@ -510,11 +509,18 @@ export function resolveAllyPresenceState(
     cfg.rawInputs?.multiplierSummonedMinion ?? cfg.rawInputs?.multiplierMinionsInPresence ?? 0,
   );
   const cfgMinionCount = Number.isFinite(rawCfgMinions) ? Math.max(0, Math.floor(rawCfgMinions)) : 0;
-  if (!candidates.length && autoDetectedAllyCount === 0 && cfgMinionCount > 0) {
+  if (allowConfiguredMinionFallback && autoDetectedAllyCount === 0 && cfgMinionCount > 0) {
     autoDetectedAllyCount = cfgMinionCount;
     pushSource({ en: 'Summoned Minions', zh: '召唤生物', zhTw: '召喚物' });
   }
+  return { autoDetectedAllyCount, autoSources, hasCompanionActive };
+}
 
+export function applyAllyPresenceOverrides(
+  build: Build,
+  { autoDetectedAllyCount, autoSources, hasCompanionActive }: DetectedAllyPresence,
+): CalcAllyPresenceState {
+  const cfg = build.config;
   let effectiveNearbyAllies = 0;
   let isAutoDefault = false;
   const rawNearby = cfg.rawInputs?.multiplierNearbyAlly;
@@ -539,13 +545,6 @@ export function resolveAllyPresenceState(
       : (hasCompanionActive && explicitCompanionFlag !== false) || explicitCompanionFlag === true;
   const isCompanionAutoDefault = hasCompanionActive && explicitCompanionFlag === undefined;
 
-  db.setMultiplier('NearbyAlly', effectiveNearbyAllies);
-  db.setStat('NearbyAlly', effectiveNearbyAllies);
-  if (build.game === 'poe2') {
-    db.setCondition('HaveCompanion', hasCompanionActive);
-  }
-  db.setCondition('CompanionInPresence', effectiveCompanionInPresence);
-
   return {
     allyInPresence: effectiveNearbyAllies >= 1,
     effectiveNearbyAllies,
@@ -556,6 +555,33 @@ export function resolveAllyPresenceState(
     companionInPresence: effectiveCompanionInPresence,
     isCompanionAutoDefault,
   };
+}
+
+/** Resolves and publishes the presence conditions used by defence and offence. */
+export function resolveAllyPresenceState(
+  build: Build,
+  db: ModDB,
+  allocatedNodes?: readonly PassiveNode[],
+  reconciledAllies?: DetectedAllyPresence,
+): CalcAllyPresenceState {
+  let detected = reconciledAllies;
+  if (!detected) {
+    const candidates = detectActiveAllyCandidates(build, { allocatedNodes, db });
+    const configured = candidates.filter(cand => cand.isConfiguredActive);
+    const estimatedAllies = configured.map(cand => ({
+      activeCount: Math.max(1, cand.estimatedCount),
+      name: cand.def.name,
+    }));
+    detected = summarizeAllyPresence(build, estimatedAllies, configured.some(cand => cand.isCompanion), candidates.length === 0);
+  }
+  const presence = applyAllyPresenceOverrides(build, detected);
+  db.setMultiplier('NearbyAlly', presence.effectiveNearbyAllies);
+  db.setStat('NearbyAlly', presence.effectiveNearbyAllies);
+  if (build.game === 'poe2') {
+    db.setCondition('HaveCompanion', presence.hasCompanion);
+  }
+  db.setCondition('CompanionInPresence', presence.companionInPresence);
+  return presence;
 }
 
 function resolveAllyKind(cand: DetectedAllyCandidate): CalcAllyKind {
@@ -876,6 +902,7 @@ export interface AllySummariesResult {
   allies: CalcAllySummary[];
   alliesFullDps: number;
   alliesArmyDps: number;
+  hasCompanionActive: boolean;
 }
 
 export function computeAllySummaries(
@@ -914,13 +941,14 @@ export function computeAllySummariesAndAggregates(
       return (offence.triggerRate ?? 0) > 0;
     },
   });
-  if (candidates.length === 0) return { allies: [], alliesFullDps: 0, alliesArmyDps: 0 };
+  if (candidates.length === 0) return { allies: [], alliesFullDps: 0, alliesArmyDps: 0, hasCompanionActive: false };
 
   const { baseBuses, squireBridge } = getOffenceContext();
 
   const summaries: CalcAllySummary[] = [];
   const armyEntries: Array<{ res: ReturnType<typeof computeGroupOffence>; activeCount: number }> = [];
   const includedEntries: Array<{ res: ReturnType<typeof computeGroupOffence>; activeCount: number }> = [];
+  let hasCompanionActive = false;
 
   for (const cand of candidates) {
     const kind = resolveAllyKind(cand);
@@ -1115,6 +1143,8 @@ export function computeAllySummariesAndAggregates(
       ? Math.max(1, Math.floor(finiteOrZero(groupRes.activeCount) || 1))
       : Math.max(1, cand.estimatedCount);
     const activeCount = Math.min(resolvedCount, fixedMinionLimit(cand.effectiveGemId, skillDb, minionDb) ?? Infinity);
+    // Item-granted companions can have the display kind 'itemMinion'.
+    if (cand.isCompanion && activeCount > 0) hasCompanionActive = true;
     const maxCount = resolveAllyMaxCount(
       build,
       cand,
@@ -1224,5 +1254,6 @@ export function computeAllySummariesAndAggregates(
     allies: summaries,
     alliesFullDps: aggregateGroupCombinedDps(build.game, includedEntries),
     alliesArmyDps: aggregateGroupCombinedDps(build.game, armyEntries),
+    hasCompanionActive,
   };
 }
