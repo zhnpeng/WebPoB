@@ -225,7 +225,7 @@ describe('PoB2 d6633d64 end-to-end triggers', () => {
       expect(out.triggerRate).toBeGreaterThan(0);
       expect(out.energyPerSecond).toBeGreaterThan(0);
       b.skills[1]!.gems.unshift({ ...inst(definition('Cast on Dodge').id), instanceId: 'other-meta' });
-      expect(calculateBuild(b).offence.triggerRate).toBeUndefined();
+      expect(calculateBuild(b).offence.triggerRate).toBe(0);
     });
 
   it('restricts melee-hit energy sources to melee skills', () => {
@@ -251,9 +251,9 @@ describe('PoB2 d6633d64 end-to-end triggers', () => {
       expect(out.maxEnergy).toBe(550);
       expect(out.energyCostTotal).toBe(550);
       if (mode === 'default') {
-        expect(out.triggerRate).toBeUndefined();
+        expect(out.triggerRate).toBe(0);
         expect(out.triggerInfoMessage).toContain('cannot store enough Energy');
-        expect(out.speed).toBe(0.42);
+        expect(out.speed).toBe(0);
       } else {
         expect(out.triggerRate).toBeGreaterThan(0);
         expect(out.energyPerSecond).toBeGreaterThan(0);

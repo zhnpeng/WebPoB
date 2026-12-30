@@ -449,6 +449,7 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
       if (
         (snap.id === 'poe1_winterweave_self_chill' ||
           snap.id === 'poe2_self_chill_move_speed' ||
+          snap.id === 'poe2_1_0_issue77_onslaught_110_movement_and_attack_speed' ||
           snap.id === 'poe1_overcapped_suppression_chill_avoid') &&
         o.EffectiveMovementSpeedMod !== undefined
       ) {
@@ -578,5 +579,38 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
     restoredMainOnly.mainSkillGroupId = 'zero_use_null_trap';
     expect(calculateBuild(restoredMainOnly).offence.totalDps).toBeGreaterThan(0);
     expect(calculateBuild(restoredUseTrap).offence.fullDps!).toBeGreaterThan(hulkingOut.offence.fullDps!);
+  });
+
+  it('strictly verifies PoE 2 1.0 Skyfall Comet + Verisium Octopus hybrid and The Fall of the Axe 110% Onslaught parity against LuaJIT goldens', () => {
+    const skyfallSnap = snapshots.find((s) => s.id === 'poe2_1_0_issue75_skyfall_comet_hit_lv21')!;
+    expect(skyfallSnap).toBeDefined();
+    const skyfallBuild = xmlToBuild(skyfallSnap.xml);
+    const skyfallOut = calculateBuild(skyfallBuild);
+    expectWithinPct(skyfallOut.offence.totalDps, skyfallSnap.oracle.CombinedDPS!, 0.5);
+    expect(skyfallOut.offence.minionOffence?.activeCount).toBe(12);
+    expect(skyfallOut.offence.minionOffence?.totalDps).toBeGreaterThan(0);
+    expect(skyfallOut.allies?.find((a) => a.gemId === 'poe2_skyfall')?.activeCount).toBe(12);
+
+    const onslaughtSnap = snapshots.find((s) => s.id === 'poe2_1_0_issue77_onslaught_110_movement_and_attack_speed')!;
+    expect(onslaughtSnap).toBeDefined();
+    expect(Math.round((onslaughtSnap.oracle.EffectiveMovementSpeedMod ?? 0) * 100)).toBe(110);
+    const charmBuild = xmlToBuild(onslaughtSnap.xml.replace('boolean="true"', 'boolean="false"'));
+    charmBuild.config.onslaught = false;
+    charmBuild.items.charm_fall = {
+      id: 'charm_fall',
+      name: 'The Fall of the Axe',
+      baseName: 'Silver Charm',
+      rarity: 'UNIQUE',
+      slotType: 'Charm 1',
+      quality: 10,
+      implicits: ['Used when you are affected by a Slow'],
+      explicits: ['Grants Onslaught during effect'],
+    };
+    charmBuild.equipped['Charm 1'] = 'charm_fall';
+    charmBuild.activeFlaskSlots = { ...charmBuild.activeFlaskSlots, 'Charm 1': true };
+    const charmOut = calculateBuild(charmBuild);
+    expect(charmOut.defence.movementSpeedPct).toBe(110);
+    expectWithinPct(charmOut.offence.speed, onslaughtSnap.oracle.Speed!, 0.5, 0.02);
+    expectWithinPct(charmOut.offence.totalDps, onslaughtSnap.oracle.CombinedDPS!, 0.5);
   });
 });

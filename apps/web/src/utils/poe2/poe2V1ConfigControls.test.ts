@@ -109,14 +109,18 @@ describe('Hybrid minion and defence stats', () => {
       life: 850, mana: 320, manaUnreserved: 200, manaRegen: 11, netManaRegen: -4,
       ward: 400, netWardRegen: 16, momPct: 40, lifeRecoupPct: 20, manaRecoupPct: 10,
       esRecoupPct: 15, recoupDurationSec: 4,
+      lifeRecoupDurationSec: 3, manaRecoupDurationSec: undefined, esRecoupDurationSec: undefined,
     });
     const sidebar = renderToStaticMarkup(createElement(SidebarStats));
     for (const text of [minion, ward, mom, ...recoup, '350', '700', '+16/s', '-4/s']) expect(sidebar).toContain(text);
+    expect(sidebar).toContain(locale === 'en' ? '/3s' : '/3秒');
+    expect(sidebar).toContain(locale === 'en' ? '/4s' : '/4秒');
 
     const calcs = renderToStaticMarkup(createElement(DefenceMitigationPanel, {
       ...store, defence, pending: false,
     }));
     for (const label of [ward, mom, ...recoup, locale === 'en' ? 'Mana 200' : '魔力 200']) expect(calcs).toContain(label);
+    expect(calcs).toContain(locale === 'en' ? 'over 3s' : '3秒');
     expect(calcs).toContain(locale === 'en' ? 'over 4s' : '4秒');
     expect(calcs.indexOf('data-testid="calcs-recovery-summary"')).toBeLessThan(calcs.indexOf('data-testid="calcs-max-hit-grid"'));
   });

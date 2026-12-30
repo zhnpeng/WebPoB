@@ -12772,24 +12772,82 @@ Grants Level 21 Despair Curse Aura during Effect
     xml: issue74GasGrenadePoisonCloudXml('\n40% more Magnitude of Poison you inflict'),
   },
   {
+    id: 'poe2_1_0_issue75_skyfall_comet_hit_lv21',
+    title: 'PoE 2 1.0 — Skyfall Comet hit + Lich Necromantic Conduit & Blackened Heart + Chaos & Cold Attunement',
+    game: 'poe2',
+    xml: issue75SkyfallCometLichXml(),
+  },
+  {
     id: 'poe2_1_0_issue76_wardbound_lich_unholy_might_runic_ward_mom',
     title: 'PoE 2 1.0 — Wardbound Minions + Lich Necromantic Conduit & Blackened Heart + Runic Ward + MoM + Midnight Braid',
     game: 'poe2',
     xml: issue76WardboundLichRunicWardXml(),
   },
   {
-    id: 'poe2_1_0_issue77_lethal_draw_waistgate_doomfletch_fall_of_axe',
-    title: 'PoE 2 1.0 — Spiral Volley + Doomfletch + The Lethal Draw + Waistgate dual Life Flasks + Leopold\'s Applause',
+    id: 'poe2_1_0_issue77_lethal_draw_waistgate_doomfletch',
+    title: "PoE 2 1.0 — Spiral Volley + Doomfletch + The Lethal Draw + Waistgate dual Life Flasks + Leopold's Applause",
     game: 'poe2',
-    xml: issue77LethalDrawDoomfletchXml(false),
+    xml: issue77LethalDrawDoomfletchXml(false, false),
+  },
+  {
+    id: 'poe2_1_0_issue77_onslaught_110_movement_and_attack_speed',
+    title: 'PoE 2 1.0 — Spiral Volley + Doomfletch + The Lethal Draw + PoE 2 Onslaught (+20% Attack Speed, 110% Movement Speed)',
+    game: 'poe2',
+    xml: issue77LethalDrawDoomfletchXml(false, true),
   },
   {
     id: 'poe2_1_0_issue77_lethal_draw_trinity_300_frenzy_retreat',
     title: 'PoE 2 1.0 — Spiral Volley + Doomfletch + The Lethal Draw + Trinity (300 Resonance) + 4 Frenzy + Retreat III',
     game: 'poe2',
-    xml: issue77LethalDrawDoomfletchXml(true),
+    xml: issue77LethalDrawDoomfletchXml(true, false),
   },
 );
+
+function issue75SkyfallCometLichXml(): string {
+  return `<PathOfBuilding2>
+  <Build level="95" targetVersion="0_1" className="Witch" ascendClassName="Lich" ascendancyName="Lich" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="3" ascendancyInternalId="Witch3" nodes="54447,23710,51142,26085,20772,2877,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemSkyfall" skillId="SkyfallPlayer" nameSpec="Skyfall" level="21" quality="20" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SupportGemChaosInfusion" skillId="SupportAddedChaosDamagePlayer" nameSpec="Chaos Attunement" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Wand
+Dueling Wand
+Quality: 20
+Implicits: 0
++200 to maximum Mana
+42% more Spell Damage
++5 to Level of all Cold Spell Skills
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Test Tiara
+Runeforged Ancestral Tiara
+Quality: 20
+Energy Shield: 200
+Ward: 300
+Implicits: 0
++400 to maximum Mana
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Helmet" itemId="2"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyLevel" number="85"/>
+    <Input name="enemyIsBoss" string="Boss"/>
+    <Input name="conditionEnemyShocked" boolean="true"/>
+    <Input name="conditionShockEffect" number="20"/>
+    <Input name="customMods" string="+2500 to maximum Mana"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`;
+}
 
 function issue76WardboundLichRunicWardXml(): string {
   return `<PathOfBuilding2>
@@ -12868,7 +12926,7 @@ Has 2 Charm Slots
 </PathOfBuilding2>`;
 }
 
-function issue77LethalDrawDoomfletchXml(withRotation: boolean): string {
+function issue77LethalDrawDoomfletchXml(withRotation: boolean, withOnslaught = false): string {
   const trinityGroup = withRotation
     ? `\n    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
       <Gem gemId="Metadata/Items/Gem/SkillGemTrinity" skillId="TrinityPlayer" nameSpec="Trinity" level="17" quality="20" enabled="true"/>
@@ -12975,7 +13033,7 @@ Your Hits can Penetrate Elemental Resistances down to a minimum of -50%
   <Config activeConfigSet="1"><ConfigSet id="1">
     <Input name="enemyLevel" number="85"/>
     <Input name="enemyIsBoss" string="Boss"/>
-    <Input name="buffOnslaught" boolean="false"/>
+    <Input name="buffOnslaught" boolean="${withOnslaught ? 'true' : 'false'}"/>
     <Input name="conditionEnemyShocked" boolean="true"/>
     <Input name="conditionShockEffect" number="20"/>
     <Input name="customMods" string="+120 to Spirit"/>${rotationInputs}
