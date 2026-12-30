@@ -745,31 +745,14 @@ export function mergePoe2WorkshopItemWithSource(
     let parsedRaw: Item | null | undefined;
     if (!sourceItem.implicits.length && !sourceItem.explicits.length && sourceItem.rawText) {
       const activeVariants = resolveActiveItemVariants(sourceItem as Item & { variantAlt?: number });
-      let rawForParse = sourceItem.rawText;
-      if (activeVariants?.length) {
-        const altSuffixes = ['', ' Two', ' Three', ' Four', ' Five'];
-        const variantHeaderLines = [
-          `Selected Variant: ${activeVariants[0]}`,
-          ...activeVariants.slice(1, altSuffixes.length).map((v, i) => `Selected Alt Variant${altSuffixes[i]!}: ${v}`),
-        ];
-        const filteredRawLines = sourceItem.rawText
-          .split(/\r?\n/)
-          .filter(line => !/^Selected\s+(?:Alt\s+)?Variant(?:\s*(?:Two|Three|Four|Five|[2-5]))?\s*[:：]/i.test(line.trim()));
-        const impIdx = filteredRawLines.findIndex(line => /^Implicits\s*[:：]/i.test(line.trim()));
-        const sepIdx = filteredRawLines.findIndex(line => /^-{4,}$/.test(line.trim()));
-        const rarityIdx = filteredRawLines.findIndex(line => /^(?:Rarity|稀\s*有\s*度)\s*[:：]/i.test(line.trim()));
-        const insertAt =
-          impIdx >= 0
-            ? impIdx
-            : sepIdx >= 0
-              ? sepIdx + 1
-              : rarityIdx >= 0
-                ? Math.min(rarityIdx + 3, filteredRawLines.length)
-                : Math.min(3, filteredRawLines.length);
-        filteredRawLines.splice(insertAt, 0, ...variantHeaderLines);
-        rawForParse = filteredRawLines.join('\n');
-      }
-      parsedRaw = parseItemText(rawForParse, sourceItem.id, 'poe2');
+      parsedRaw = parseItemText(
+        sourceItem.rawText,
+        sourceItem.id,
+        'poe2',
+        activeVariants?.length
+          ? { variant: activeVariants[0], variantAlts: activeVariants.slice(1) }
+          : undefined,
+      );
     }
     if (parsedRaw) {
       if (!merged.implicits.length) merged.implicits = parsedRaw.implicits;

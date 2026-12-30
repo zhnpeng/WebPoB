@@ -229,37 +229,167 @@ export function resolvePoe2DesecratedOverrideNodeIds(
   return placed;
 }
 
+const ALT_VARIANT_NAMES = ['', 'Two', 'Three', 'Four', 'Five'] as const;
+
+function parseVariantTagNumbers(line: string): number[] | undefined {
+  const m = line.match(/\{variant:([\d,\s]+)\}/i);
+  if (!m?.[1]) return undefined;
+  const nums = m[1]
+    .split(',')
+    .map(part => Number(part.trim()))
+    .filter(n => Number.isFinite(n) && n > 0);
+  return nums.length > 0 ? nums : undefined;
+}
+
 /**
- * Resolve active item variant numbers once from structured fields (`selectedVariant`, `variant`,
+ * Resolve active item variant numbers once from structured fields (`variant`, `selectedVariant`,
  * `variantAlts`, legacy `variantAlt`) and raw-text PoB variant headers (`Selected Variant`,
- * `Selected Alt Variant`).
+ * `Selected Alt Variant*`, `Variant:`, `Version:`, `Selected Variant Group:`) using the exact
+ * slot and default semantics of `packages/codec/src/itemParser.ts`.
  */
 export function resolveActiveItemVariants(item: Item & { variantAlt?: number }): number[] | undefined {
   const rawLines = (item.rawText ?? '').split(/\r?\n/).map(line => line.trim());
-  let rawSelected: number | undefined;
-  const rawAlts: number[] = [];
+  let variantListCount = 0;
+  let versionListCount = 0;
+  let selectedVersion: number | undefined;
+  let selectedVariantFromText: number | undefined;
+  const selectedAltVariantsFromText: number[] = [];
+  const variantGroupSelections = new Map<number, number>();
+  const variantGroups = new Map<number, Map<number, Set<number>>>();
+
   for (const line of rawLines) {
-    const mSel = line.match(/^Selected Variant\s*[:：]\s*(\d+)$/i);
-    if (mSel) {
-      rawSelected = Number(mSel[1]);
+    if (!line) continue;
+    if (/^Variant\s*[:：]\s*/i.test(line)) {
+      variantListCount++;
       continue;
     }
-    const mAlt = line.match(/^Selected Alt Variant\s*(?:Two|Three|Four|Five|[2-5])?\s*[:：]\s*(\d+)$/i);
-    if (mAlt && Number(mAlt[1]) > 0) {
-      rawAlts.push(Number(mAlt[1]));
+    if (/^Version\s*[:：]\s*/i.test(line)) {
+      versionListCount++;
+      continue;
+    }
+    const mSel = line.match(/^Selected Variant\s*[:：]\s*(\d+)$/i);
+    if (mSel) {
+      selectedVariantFromText = Number(mSel[1]);
+      continue;
+    }
+    const mAlt = line.match(/^(Selected|Has) Alt Variant\s*(Two|Three|Four|Five|[2-5])?\s*[:：]\s*(\d+|true|false)$/i);
+    if (mAlt) {
+      const idxToken = mAlt[2] ?? '';
+      const slot = Number(idxToken)
+        ? Number(idxToken) - 1
+        : ALT_VARIANT_NAMES.findIndex(name => name.toLowerCase() === idxToken.toLowerCase());
+      if (slot >= 0 && mAlt[1]!.toLowerCase() === 'selected' && Number(mAlt[3]) > 0) {
+        selectedAltVariantsFromText[slot] = Number(mAlt[3]);
+      }
+      continue;
+    }
+    const mVer = line.match(/^Selected Version\s*[:：]\s*(\d+)$/i);
+    if (mVer) {
+      selectedVersion = Number(mVer[1]);
+      continue;
+    }
+    const mGroupSel = line.match(/^Selected Variant Group\s*[:：]\s*(\d+)\s*=\s*(\d+)$/i);
+    if (mGroupSel) {
+      variantGroupSelections.set(Number(mGroupSel[1]), Number(mGroupSel[2]));
+      continue;
+    }
+    const mGroup = line.match(/\{group:([\d,\s]+)\}/i);
+    if (mGroup) {
+      const vIds = parseVariantTagNumbers(line);
+      if (vIds) {
+        const gIds = mGroup[1]!
+          .split(',')
+          .map(part => Number(part.trim()))
+          .filter(n => Number.isFinite(n) && n > 0);
+        const mVerTag = line.match(/\{version:([\d,\s]+)\}/i);
+        const verIds = mVerTag
+          ? mVerTag[1]!
+              .split(',')
+              .map(part => Number(part.trim()))
+              .filter(n => Number.isFinite(n) && n > 0)
+          : [0];
+        for (const gid of gIds) {
+          let groupMap = variantGroups.get(gid);
+          if (!groupMap) {
+            groupMap = new Map<number, Set<number>>();
+            variantGroups.set(gid, groupMap);
+          }
+          for (const vid of vIds) {
+            let versions = groupMap.get(vid);
+            if (!versions) {
+              versions = new Set<number>();
+              groupMap.set(vid, versions);
+            }
+            for (const verId of verIds) versions.add(verId);
+          }
+        }
+      }
     }
   }
-  const primary = item.variant ?? item.selectedVariant ?? rawSelected;
-  const alts = item.variantAlts?.length
+
+  const optPrimary = item.variant ?? item.selectedVariant;
+  const optAlts = item.variantAlts?.length
     ? item.variantAlts
-    : [
-        ...(item.variantAlt === undefined ? [] : [item.variantAlt]),
-        ...rawAlts,
-      ];
+    : item.variantAlt !== undefined
+      ? [item.variantAlt]
+      : undefined;
+
+  if (versionListCount > 0) {
+    selectedVersion = Math.max(1, Math.min(versionListCount, selectedVersion ?? versionListCount));
+  }
+  if (variantGroups.size > 0) {
+    const isGroupOptionEligible = (groupId: number, variantId: number): boolean => {
+      const versions = variantGroups.get(groupId)?.get(variantId);
+      if (!versions) return false;
+      return versions.has(0) || (selectedVersion !== undefined && versions.has(selectedVersion));
+    };
+    const usedVariants = new Set<number>();
+    const sortedGroupIds = [...variantGroups.keys()].sort((a, b) => a - b);
+    const saved = [optPrimary ?? selectedVariantFromText, ...(optAlts ?? selectedAltVariantsFromText)];
+    sortedGroupIds.forEach((gid, index) => {
+      const id = saved[index];
+      if (id !== undefined && isGroupOptionEligible(gid, id)) variantGroupSelections.set(gid, id);
+    });
+    const needsSelection: number[] = [];
+    for (const gid of sortedGroupIds) {
+      const existing = variantGroupSelections.get(gid);
+      if (existing !== undefined && isGroupOptionEligible(gid, existing) && !usedVariants.has(existing)) {
+        usedVariants.add(existing);
+      } else {
+        needsSelection.push(gid);
+      }
+    }
+    for (const gid of needsSelection) {
+      const groupMap = variantGroups.get(gid)!;
+      const eligibleIds = [...groupMap.keys()]
+        .filter(vid => isGroupOptionEligible(gid, vid))
+        .sort((a, b) => a - b);
+      const chosen = eligibleIds.find(vid => !usedVariants.has(vid)) ?? eligibleIds[0];
+      if (chosen !== undefined) {
+        variantGroupSelections.set(gid, chosen);
+        usedVariants.add(chosen);
+      }
+    }
+  }
+
+  const groupChoices = [...variantGroupSelections].sort(([a], [b]) => a - b).map(([, value]) => value);
+  const resolvedPrimary =
+    (variantGroups.size ? groupChoices[0] : undefined) ??
+    optPrimary ??
+    selectedVariantFromText ??
+    groupChoices[0] ??
+    (variantListCount > 0 ? variantListCount : undefined);
+  const resolvedAlts = variantGroups.size
+    ? groupChoices.slice(1)
+    : optAlts ??
+      (selectedAltVariantsFromText.length
+        ? selectedAltVariantsFromText.filter(Number.isFinite)
+        : groupChoices.slice(1));
+
   const active: number[] = [];
-  if (typeof primary === 'number' && Number.isFinite(primary)) active.push(primary);
-  for (const v of alts) {
-    if (typeof v === 'number' && Number.isFinite(v) && !active.includes(v)) active.push(v);
+  if (typeof resolvedPrimary === 'number' && Number.isFinite(resolvedPrimary)) active.push(resolvedPrimary);
+  for (const v of resolvedAlts) {
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0 && !active.includes(v)) active.push(v);
   }
   return active.length > 0 ? active : undefined;
 }

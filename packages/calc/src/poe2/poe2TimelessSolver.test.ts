@@ -527,5 +527,26 @@ describe('PoE 2 calculateBuild Timeless conquest', () => {
       b.tree.socketedJewels![38615] = rawItem.id;
       expect(calculateBuild(b).defence.int, label).toBe(baselineInt + 26);
     }
+
+    // Slot overwrite parity (Selected Alt Variant 2 vs Selected Alt VariantTwo), Variant: list default, and Selected Variant Group:
+    for (const [label, header] of [
+      ['duplicate slot 2 alias overwrite', 'Selected Variant: 1\nSelected Alt Variant 2: 2\nSelected Alt VariantTwo: 3\n'],
+      ['Variant list implicit default', 'Variant: A\nVariant: B\nVariant: C\n'],
+      ['Selected Variant Group', 'Selected Variant Group: 1 = 3\n'],
+    ] as const) {
+      const rawItem = {
+        id: 'uh-raw-slot', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: header + rawBody,
+      };
+      const solved = solvePoe2TimelessSocket({
+        jewelType: 'Undying Hate', seed: 100, socketNodeId: 38615, treeVersion: '1_0', jewel: rawItem,
+      });
+      expect(solved?.desecratedOverrides, label).toEqual([]);
+      const b = structuredClone(base);
+      b.items[rawItem.id] = rawItem;
+      b.tree.socketedJewels![38615] = rawItem.id;
+      expect(calculateBuild(b).defence.int, label).toBe(baselineInt + 198);
+    }
   });
 });

@@ -1044,5 +1044,52 @@ describe('PoE 2 workshop socket selection and updates', () => {
     const b2 = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedVar3, id: 'uh-var-3' }, tree);
     const reimp2 = importBuildFromCode(encodeBuildToPobCode(b2)).build;
     expect(Object.values(reimp2.items)[0]!.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+
+    // Case 3: Fifth alternate variant (raw 5-alt headers AND structured variant + 5 variantAlts) survives seed-only save & XML round-trip
+    const fiveAltHeaders = [
+      'Selected Variant: 1',
+      'Selected Alt Variant: 2',
+      'Selected Alt VariantTwo: 4',
+      'Selected Alt VariantThree: 5',
+      'Selected Alt VariantFour: 6',
+      'Selected Alt VariantFive: 3',
+    ].join('\n');
+    for (const [label, fiveAltSource] of [
+      ['raw 5 alts', {
+        id: 'uh-5-raw', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        rawText: rawBody.replace('Limited to: 1 Historic', fiveAltHeaders + '\nLimited to: 1 Historic'),
+      } as Item],
+      ['structured 5 alts', {
+        id: 'uh-5-struct', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+        variant: 1, variantAlts: [2, 4, 5, 6, 3], rawText: rawBody,
+      } as Item],
+    ] as const) {
+      const merged5 = mergePoe2WorkshopItemWithSource(built101WithOv, fiveAltSource, { edited: true, tree });
+      expect(merged5.explicits, label).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+      expect(merged5.explicits, label).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+      expect(merged5.explicits, label).toContain('{desecrated}One Conquered Notable Passive Skill becomes Certain Hand');
+      const b5 = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...merged5, id: fiveAltSource.id }, tree);
+      const reimp5 = importBuildFromCode(encodeBuildToPobCode(b5)).build;
+      const reimpItem = Object.values(reimp5.items)[0]!;
+      expect(reimpItem.explicits, label).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+      expect(reimpItem.explicits, label).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    }
+
+    // Case 4: Duplicate slot 2 alias overwrite (Selected Alt Variant 2: 2 then Selected Alt VariantTwo: 3) keeps only variant 3 (+99, no Certain Hand)
+    const dupAliasSource: Item = {
+      id: 'uh-dup-slot', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      rawText: rawBody.replace(
+        'Limited to: 1 Historic',
+        'Selected Variant: 1\nSelected Alt Variant 2: 2\nSelected Alt VariantTwo: 3\nLimited to: 1 Historic',
+      ),
+    };
+    expect(parse(dupAliasSource)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+    const mergedDup = mergePoe2WorkshopItemWithSource(built101Plain, dupAliasSource, { edited: true, tree });
+    expect(mergedDup.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    expect(mergedDup.explicits).not.toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedDup.explicits.join('\n')).not.toContain('Certain Hand');
   });
 });
