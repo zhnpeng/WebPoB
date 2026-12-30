@@ -243,4 +243,52 @@ describe('PoE 2 Timeless Jewel Finder Helpers', () => {
     expect(afterTrial.items['imported-corrupted-uh']?.implicits).toEqual(['+8% to Fire Resistance']);
     expect(parseTimelessJewel(afterTrial.items[trialId]!, 'poe2')?.seed).toBe(12345);
   });
+
+  it('preserves legacy raw-only custom PoE 2 Timeless Jewels in Build Stash when changing seed', () => {
+    const build = createEmptyBuild('poe2');
+    build.classId = 'Ranger';
+    build.tree.treeVersion = '1_0';
+    build.tree.allocatedNodeIds = [tree10.classStartNodeIds[build.classId]!, 344];
+
+    const rawOnlyText = [
+      'Rarity: UNIQUE',
+      'Undying Hate',
+      'Timeless Jewel',
+      'Variant: Pre 1.0',
+      'Variant: Current',
+      'Selected Variant: 2',
+      'Radius: Very Large',
+      'Limited to: 1 Historic',
+      'Implicits: 0',
+      'Glorifying the defilement of 100 souls in tribute to Amanamu',
+      'Passives in radius are Conquered by the Abyssals',
+      '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      'Historic',
+    ].join('\n');
+    build.items['legacy-raw-uh'] = {
+      id: 'legacy-raw-uh',
+      name: 'Undying Hate',
+      baseName: 'Timeless Jewel',
+      rarity: 'UNIQUE',
+      slotType: 'Any',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+      rawText: rawOnlyText,
+    };
+    build.tree.socketedJewels = { 344: 'legacy-raw-uh' };
+
+    // Applying a new seed must NOT overwrite legacy-raw-uh; original rawText stays intact in Build Stash
+    const nextItem = createPoe2TimelessJewelItem({
+      jewelKey: 'undyingHate',
+      seed: 101,
+      conqueror: 'Amanamu',
+      dataset,
+    });
+    const afterChange = equipPoe2TimelessFinderItem(build, 344, nextItem, dataset);
+    const newId = afterChange.tree.socketedJewels![344]!;
+    expect(newId).not.toBe('legacy-raw-uh');
+    expect(afterChange.items['legacy-raw-uh']?.rawText).toBe(rawOnlyText);
+    expect(parseTimelessJewel(afterChange.items[newId]!, 'poe2')?.seed).toBe(101);
+  });
 });

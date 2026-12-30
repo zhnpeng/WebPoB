@@ -9,6 +9,7 @@ import {
 } from '@webpob/core';
 import {
   buildPoe2TimelessJewelItemText,
+  extractActiveItemLines,
   extractPoe2DesecratedOverrideNames,
   getPoe2TimelessTreeSolverData,
   listPoe2TimelessJewelSockets,
@@ -279,13 +280,20 @@ const STANDARD_POE2_TIMELESS_LINE_PATTERNS: readonly RegExp[] = [
 
 function hasCustomPoe2TimelessMetadata(item: Item): boolean {
   if (item.corrupted || item.implicits.length > 0) return true;
-  for (const raw of item.explicits) {
-    for (const part of raw.split(/\r?\n/)) {
-      const clean = stripItemModTags(part).trim();
-      if (!clean) continue;
-      if (!STANDARD_POE2_TIMELESS_LINE_PATTERNS.some(pattern => pattern.test(clean))) {
-        return true;
-      }
+  // Legacy raw-only imports carry their source text without structured modifier arrays; never overwrite them in-place.
+  if (item.explicits.length === 0 && Boolean(item.rawText?.trim())) return true;
+  if (
+    item.rawText &&
+    (/^(?:Corrupted|已腐化|已汙染)\s*$/im.test(item.rawText) ||
+      /^(?:Variant|Version|Base Variant)\s*[:：]/im.test(item.rawText))
+  ) {
+    return true;
+  }
+  for (const line of extractActiveItemLines(item)) {
+    const clean = stripItemModTags(line).trim();
+    if (!clean) continue;
+    if (!STANDARD_POE2_TIMELESS_LINE_PATTERNS.some(pattern => pattern.test(clean))) {
+      return true;
     }
   }
   return false;
