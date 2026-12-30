@@ -143,6 +143,22 @@ describe('Festering Wounds breakdown source', () => {
   });
 });
 
+describe('Staged Poison breakdown qualifiers', () => {
+  beforeAll(() => {
+    registerGemsData('poe2', JSON.parse(fs.readFileSync(path.join(dataDir, 'poe2-gems.json'), 'utf8')) as CompactGemsPayload);
+  });
+
+  it.each([
+    ['en', 'Custom Modifiers [Poison Magnitude]', "Support: Tacati's Ire [Faster Poison]", 'Custom Modifiers [Enemy Taken]'],
+    ['zh-CN', '自定义词缀 [中毒强度]', '辅助宝石: 塔卡提之怒 [中毒加速]', '自定义词缀 [敌方承伤]'],
+    ['zh-TW', '自訂詞綴 [中毒強度]', '輔助寶石: 特卡蒂的憤怒 [中毒加速]', '自訂詞綴 [敵方承傷]'],
+  ] as const)('localizes staged Poison sources in %s', (locale, magnitude, faster, taken) => {
+    expect(localizeBreakdownSource('Custom Modifiers [Poison Magnitude]', locale, 'poe2')).toBe(magnitude);
+    expect(localizeBreakdownSource("Support: Tacati's Ire [Faster Poison]", locale, 'poe2')).toBe(faster);
+    expect(localizeBreakdownSource('Custom Modifiers [Enemy Taken]', locale, 'poe2')).toBe(taken);
+  });
+});
+
 describe('breakdownSourceLabel Issue #40 localization', () => {
   beforeAll(() => {
     poe2TreeV1 = hydrateCompactTree(

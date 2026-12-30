@@ -51,16 +51,42 @@ describe("reference combat configuration audit", () => {
     const reversed = diffBuildConfigs(reference, current, "poe2", locale).find(row => row.id === id);
     expect(reversed).toMatchObject({ changed: true, inflationWarning: false, currentText: "12", referenceText: "0" });
     expect(buildSafeReferenceConfigPatch(current, reference, "poe2")).toMatchObject({ ok: true, patch: { festeringWoundsStacks: 12 } });
-
-    for (const key of ["multiplierFesteringWounds", "multiplierFesteringWoundStackCount"]) {
-      const imported = { ...reference, rawInputs: { [key]: 12 } };
-      const rawId = `rawInputs.${key}`;
-      const rawRow = diffBuildConfigs(current, imported, "poe2", locale).find(row => row.id === rawId);
-      expect(rawRow).toMatchObject({ category: "debuffs", changed: true, inflationWarning: true, referenceText: "12" });
-      expect(rawRow?.label).toContain(label);
-      expect(diffBuildConfigs(current, imported, "poe1", locale).map(row => row.id)).not.toContain(rawId);
-    }
     expect(diffBuildConfigs(current, reference, "poe1", locale).map(row => row.id)).not.toContain(id);
+  });
+
+  it("treats unset, zero and fractions that truncate to zero as equivalent", () => {
+    const base = createDefaultConfig();
+    for (const stacks of [0, 0.9]) {
+      const rows = diffBuildConfigs({ ...base, festeringWoundsStacks: stacks }, base, "poe2", "en");
+      expect(rows.filter(row => row.changed)).toEqual([]);
+    }
+  });
+
+  it.each(["multiplierFesteringWounds", "multiplierFesteringWoundStackCount"])("compares raw %s through the canonical field", key => {
+    const base = createDefaultConfig();
+    const imported = { ...base, rawInputs: { [key]: 15 } };
+    const matching = { ...base, festeringWoundsStacks: 15 };
+    const different = { ...base, festeringWoundsStacks: 10 };
+    const context = { currentTreeVersion: "1_0", referenceTreeVersion: "1_0" };
+    expect(diffBuildConfigs(matching, imported, "poe2", "en", context).filter(row => row.changed)).toEqual([]);
+    expect(diffBuildConfigs(different, imported, "poe2", "en", context).filter(row => row.changed)).toEqual([
+      expect.objectContaining({ id: "festeringWoundsStacks", currentText: "10", referenceText: "15" }),
+    ]);
+    expect(diffBuildConfigs(different, imported, "poe1", "en").filter(row => row.changed)).toEqual([]);
+  });
+
+  it("uses the game and tree version of each side for Festering Wounds", () => {
+    const base = createDefaultConfig();
+    const configured = { ...base, festeringWoundsStacks: 15 };
+    expect(diffBuildConfigs(configured, base, "poe2", "en", {
+      currentTreeVersion: "0_5", referenceTreeVersion: "1_0",
+    }).filter(row => row.changed)).toEqual([]);
+    expect(diffBuildConfigs(base, configured, "poe2", "en", {
+      currentTreeVersion: "1_0", referenceTreeVersion: " 0.5 ",
+    }).filter(row => row.changed)).toEqual([]);
+    expect(diffBuildConfigs(base, configured, "poe2", "en", {
+      currentTreeVersion: "1_0", referenceGame: "poe1",
+    }).filter(row => row.changed)).toEqual([]);
   });
 
   it.each(["en", "zh-CN", "zh-TW"] as const)("filters by game and formats raw settings in %s", locale => {

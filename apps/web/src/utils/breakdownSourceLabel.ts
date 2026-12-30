@@ -274,6 +274,12 @@ const DAMAGE_TYPE_TAG_LABELS: Record<string, [string, string, string]> = {
   'non-chaos': ['非混沌', 'Non-Chaos', '非混沌'],
 };
 
+const POISON_QUALIFIER_LABELS: Record<string, [string, string, string]> = {
+  'Poison Magnitude': ['中毒强度', 'Poison Magnitude', '中毒強度'],
+  'Faster Poison': ['中毒加速', 'Faster Poison', '中毒加速'],
+  'Enemy Taken': ['敌方承伤', 'Enemy Taken', '敵方承傷'],
+};
+
 function ownLabel<T>(record: Record<string, T>, key: string): T | undefined {
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
@@ -1061,6 +1067,12 @@ function peelTrailingProvenanceSuffixes(
   const localizedSuffixes: string[] = [];
 
   for (let guard = 0; guard < 6; guard++) {
+    const poisonQualifier = core.match(/\s*\[(Poison Magnitude|Faster Poison|Enemy Taken)\]$/);
+    if (poisonQualifier) {
+      localizedSuffixes.unshift(` [${uiText(locale, ...POISON_QUALIFIER_LABELS[poisonQualifier[1]!]!)}]`);
+      core = core.slice(0, poisonQualifier.index).trimEnd();
+      continue;
+    }
     const minionTag = core.match(/\s*\[Minion (Offering|Aura)\]$/);
     if (minionTag) {
       localizedSuffixes.unshift(minionTag[1] === 'Offering'

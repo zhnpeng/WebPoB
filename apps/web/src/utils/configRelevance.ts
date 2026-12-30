@@ -555,6 +555,21 @@ function isEnemyElementalResistCustomized(
   return val !== 0 && val !== 30;
 }
 
+export function supportsFesteringWounds(game: GameId, treeVersion?: string): boolean {
+  return game === 'poe2' && !/^0[_.]/.test((treeVersion ?? '').trim());
+}
+
+export function getEffectiveFesteringWoundsStacks(cfg: {
+  festeringWoundsStacks?: unknown;
+  rawInputs?: Record<string, unknown>;
+}): number {
+  const value = cfg.festeringWoundsStacks ?? cfg.rawInputs?.multiplierFesteringWounds
+    ?? cfg.rawInputs?.multiplierFesteringWoundStackCount ?? 0;
+  if (typeof value !== 'number' && typeof value !== 'string' && typeof value !== 'boolean') return 0;
+  const stacks = Number(value);
+  return Number.isFinite(stacks) ? Math.max(0, Math.min(20, Math.trunc(stacks))) : 0;
+}
+
 /**
  * Pure relevance & search analyzer for `ConfigTab`.
  * Inspects active `build` + `calc` (skills, passives, items, jewels, flasks, charges, ailments,
@@ -1320,18 +1335,20 @@ export function analyzeConfigRelevance(
     isCustomized: cfg.witheredStacksFromYou !== undefined,
   });
 
-  pushControl({
-    id: 'festeringWoundsStacks',
-    section: 'buffsAndAilments',
-    game: 'poe2',
-    labelEn: 'Festering Wounds on enemy (0–20, 2% more Poison Effect per stack)',
-    labelZhCn: '敌人溃烂伤口层数（0–20，每层中毒效果总增 2%）',
-    labelZhTw: '敵人潰爛傷口層數（0–20，每層中毒效果更多 2%）',
-    keywords: ['festering', 'festering wounds', 'poison', 'impale', 'extract', '溃烂伤口', '潰爛傷口', '穿刺', '中毒'],
-    showOnSearch: true,
-    mechanicallyRelevant: sig.hasPoison || /\bfestering\s*wounds?\b|溃烂伤口|潰爛傷口|extract.*impale|提取.*穿刺/i.test(sig.corpus),
-    isCustomized: (cfg.festeringWoundsStacks ?? 0) > 0,
-  });
+  if (supportsFesteringWounds(build.game, build.tree?.treeVersion)) {
+    pushControl({
+      id: 'festeringWoundsStacks',
+      section: 'buffsAndAilments',
+      game: 'poe2',
+      labelEn: 'Festering Wounds on enemy (0–20, 2% more Poison Effect per stack)',
+      labelZhCn: '敌人溃烂伤口层数（0–20，每层中毒效果总增 2%）',
+      labelZhTw: '敵人潰爛傷口層數（0–20，每層中毒效果更多 2%）',
+      keywords: ['festering', 'festering wounds', 'poison', 'impale', 'extract', '溃烂伤口', '潰爛傷口', '穿刺', '中毒'],
+      showOnSearch: true,
+      mechanicallyRelevant: sig.hasPoison || /\bfestering\s*wounds?\b|溃烂伤口|潰爛傷口|extract.*impale|提取.*穿刺/i.test(sig.corpus),
+      isCustomized: getEffectiveFesteringWoundsStacks(cfg) > 0,
+    });
+  }
 
   pushControl({
     id: 'enemyFireExposure',

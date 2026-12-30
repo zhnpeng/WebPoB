@@ -3,7 +3,7 @@ import { createDefaultConfig } from "@webpob/data";
 import { localizeStatLine, uiText } from "@webpob/i18n";
 import { formatPartyModSummary, stripPoEMarkup } from "./alliesWorkspace";
 import { semanticJson } from "./buildExperience";
-import { configOptions } from "./configRelevance";
+import { configOptions, getEffectiveFesteringWoundsStacks, supportsFesteringWounds } from "./configRelevance";
 
 export interface ConfigDiffRow {
   id: string;
@@ -306,6 +306,7 @@ function aggressive(key: string, category: ConfigDiffRow["category"], a: Value, 
 
 export function diffBuildConfigs(
   currentConfig: BuildConfig, referenceConfig: unknown, game: GameId, locale: Locale,
+  context?: { currentTreeVersion?: string; referenceTreeVersion?: string; referenceGame?: GameId },
 ): ConfigDiffRow[] {
   if (!record(referenceConfig)) return [];
   const rows: ConfigDiffRow[] = [];
@@ -324,7 +325,16 @@ export function diffBuildConfigs(
     const label = uiText(locale, cn, en, tw);
     if (key === "importedPartyMods")
       add(key, key, category, label, safePartyMods(currentConfig[key], game), safePartyMods(referenceConfig[key], game));
-    else add(key, key, category, label, currentConfig[key], referenceConfig[key] as Value);
+    else if (key === "festeringWoundsStacks") {
+      const currentStacks = supportsFesteringWounds(game, context?.currentTreeVersion)
+        ? getEffectiveFesteringWoundsStacks(currentConfig) : 0;
+      const referenceStacks = supportsFesteringWounds(context?.referenceGame ?? game, context?.referenceTreeVersion)
+        ? getEffectiveFesteringWoundsStacks({
+          festeringWoundsStacks: referenceConfig.festeringWoundsStacks,
+          rawInputs: record(referenceConfig.rawInputs) ? referenceConfig.rawInputs : undefined,
+        }) : 0;
+      add(key, key, category, label, currentStacks, referenceStacks);
+    } else add(key, key, category, label, currentConfig[key], referenceConfig[key] as Value);
   }
 
   const current = safeRawInputs(currentConfig.rawInputs, game) ?? {};
@@ -336,6 +346,7 @@ export function diffBuildConfigs(
     const b = Object.hasOwn(reference, key) ? reference[key] : undefined;
     if (a === b) continue;
     const canonical = rawAliases.get(key) ?? key;
+    if (canonical === "festeringWoundsStacks") continue;
     const field = Object.hasOwn(fields, canonical) ? fields[canonical as Field] : undefined;
     const known = rawLabels.get(key);
     const title = field ? uiText(locale, field[1], field[2], field[3])

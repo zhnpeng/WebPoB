@@ -736,6 +736,20 @@ describe('PoE 2 Festering Wounds control', () => {
     expect(renderToStaticMarkup(createElement(ConfigTab))).not.toContain(testId);
   });
 
+  it.each(['0_5', ' 0.5 '])('omits the control in all filter modes on historical tree %j', treeVersion => {
+    const build = createEmptyBuild('poe2');
+    build.tree.treeVersion = treeVersion;
+    build.config.customMods = 'Festering Wounds';
+    build.config.festeringWoundsStacks = 15;
+    build.config.rawInputs = { multiplierFesteringWounds: 15, multiplierFesteringWoundStackCount: 15 };
+    for (const options of [{ relevantOnly: true }, { relevantOnly: false }, { searchQuery: 'Festering' }]) {
+      expect(analyzeConfigRelevance(build, null, options).byId[key]).toBeUndefined();
+    }
+    mockStore.build = build;
+    mockStore.calc = calculateBuild(build);
+    expect(renderToStaticMarkup(createElement(ConfigTab))).not.toContain(testId);
+  });
+
   it.each([
     ['en', 'Festering Wounds on enemy (0–20, 2% more Poison Effect per stack)', 'Extracting Impale from a Poisoned target'],
     ['zh-CN', '敌人溃烂伤口层数（0–20，每层中毒效果总增 2%）', '从中毒目标提取穿刺时施加溃烂伤口'],
@@ -755,21 +769,35 @@ describe('PoE 2 Festering Wounds control', () => {
     if (locale !== 'en') expect(field).not.toMatch(/Festering Wounds|\[[^\]]+\|[^\]]+\]/);
   });
 
-  it('writes integers from 0 to 20 when the number input changes', () => {
+  it.each(['multiplierFesteringWounds', 'multiplierFesteringWoundStackCount'])('reads and clears the legacy %s input on edit', rawKey => {
     const build = createEmptyBuild('poe2');
-    build.config.festeringWoundsStacks = 12;
+    build.tree.treeVersion = '1_0';
+    const originalRaw = Object.freeze({
+      ...(rawKey === 'multiplierFesteringWounds' ? { multiplierFesteringWoundStackCount: 19 } : {}),
+      [rawKey]: '15.9',
+      enemyDistance: 20,
+    });
+    build.config.rawInputs = originalRaw;
+    expect(analyzeConfigRelevance(build).byId[key]).toMatchObject({ visible: true, isCustomized: true });
+    build.config.festeringWoundsStacks = 0.9;
+    expect(analyzeConfigRelevance(build).byId[key]).toMatchObject({ visible: false, isCustomized: false });
+    delete build.config.festeringWoundsStacks;
+
     mockStore.build = build;
     mockStore.calc = calculateBuild(build);
     let rendered: ReactNode;
     function Probe() { rendered = ConfigTab(); return rendered; }
     renderToStaticMarkup(createElement(Probe));
     const input = findInputByTestId(rendered, testId)!;
-    expect(input.value).toBe(12);
+    expect(input.value).toBe(15);
     const onChange = input.onChange as (event: { target: { value: string } }) => void;
-    for (const [value, expected] of [['25', 20], ['-3', 0], ['7.9', 7], ['', 0]] as const) {
+    for (const [value, expected] of [['0', undefined], ['25', 20], ['-3', undefined], ['7.9', 7], ['', undefined]] as const) {
       onChange({ target: { value } });
-      expect(mockStore.updateConfig).toHaveBeenLastCalledWith({ festeringWoundsStacks: expected });
+      expect(mockStore.updateConfig).toHaveBeenLastCalledWith({
+        festeringWoundsStacks: expected, rawInputs: { enemyDistance: 20 },
+      });
     }
+    expect(build.config.rawInputs).toBe(originalRaw);
   });
 });
 

@@ -30,7 +30,17 @@ import {
   spiritAndChargeControls,
   spiritSkillStatus,
 } from '../utils/combatControls';
-import { configOptions, configOptionKeywords, analyzeConfigRelevance, clampPoe2ArmourBreakAmount, clampPoe2CriticalWeaknessStacks, isPoe2EnemyArmourBrokenChecked, matchesConfigSearchQuery } from '../utils/configRelevance';
+import {
+  analyzeConfigRelevance,
+  clampPoe2ArmourBreakAmount,
+  clampPoe2CriticalWeaknessStacks,
+  configOptions,
+  configOptionKeywords,
+  getEffectiveFesteringWoundsStacks,
+  isPoe2EnemyArmourBrokenChecked,
+  matchesConfigSearchQuery,
+  supportsFesteringWounds,
+} from '../utils/configRelevance';
 import {
   getEffectivePoe1AnimateGuardianState,
   getEffectivePoe1SpectreBuffStates,
@@ -2160,7 +2170,7 @@ export function ConfigTab() {
               </label>
             )}
 
-            {build.game === 'poe2' && isVisible('festeringWoundsStacks') && (
+            {supportsFesteringWounds(build.game, build.tree?.treeVersion) && isVisible('festeringWoundsStacks') && (
               <label className="flex min-w-0 items-center justify-between gap-2" title={uiText(
                 locale,
                 '从中毒目标提取穿刺时施加溃烂伤口；目标每层溃烂伤口使其中毒效果总增 2%，最多 20 层（最高总增 40%）。',
@@ -2172,10 +2182,18 @@ export function ConfigTab() {
                 </span>
                 <input type="number" min={0} max={20} step={1}
                   data-testid="config-festeringWoundsStacks"
-                  value={cfg.festeringWoundsStacks ?? 0}
-                  onChange={e => updateConfig({
-                    festeringWoundsStacks: Math.max(0, Math.min(20, Math.trunc(Number(e.target.value) || 0))),
-                  })}
+                  value={getEffectiveFesteringWoundsStacks(cfg)}
+                  onChange={e => {
+                    const next = Math.max(0, Math.min(20, Math.trunc(Number(e.target.value) || 0)));
+                    const patch: Partial<BuildConfig> = { festeringWoundsStacks: next > 0 ? next : undefined };
+                    if (cfg.rawInputs && ('multiplierFesteringWounds' in raw || 'multiplierFesteringWoundStackCount' in raw)) {
+                      const rawInputs = { ...raw };
+                      delete rawInputs.multiplierFesteringWounds;
+                      delete rawInputs.multiplierFesteringWoundStackCount;
+                      patch.rawInputs = rawInputs;
+                    }
+                    updateConfig(patch);
+                  }}
                   className="pob-input rounded w-16 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}

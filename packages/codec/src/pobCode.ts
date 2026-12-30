@@ -1451,9 +1451,18 @@ export function buildToPobXml(build: Build): string {
   }
   if (cfg.witheredStacks) setNum('multiplierWitheredStackCount', cfg.witheredStacks);
   if (typeof cfg.witheredStacksFromYou === 'number') setNum('witheredStacksFromYou', cfg.witheredStacksFromYou);
-  const festeringWoundsStacks = cfg.festeringWoundsStacks ?? 0;
-  if (poe2 && festeringWoundsStacks > 0) {
-    setNum('multiplierFesteringWounds', Math.min(20, Math.trunc(festeringWoundsStacks)));
+  const rawFesteringWounds = cfg.rawInputs?.multiplierFesteringWounds;
+  const rawFesteringWoundStackCount = cfg.rawInputs?.multiplierFesteringWoundStackCount;
+  const festeringCandidate = cfg.festeringWoundsStacks !== undefined
+    ? cfg.festeringWoundsStacks
+    : typeof rawFesteringWounds === 'number'
+      ? rawFesteringWounds
+      : typeof rawFesteringWoundStackCount === 'number' ? rawFesteringWoundStackCount : 0;
+  const festeringWoundsStacks = Number.isFinite(festeringCandidate)
+    ? Math.max(0, Math.min(20, Math.trunc(festeringCandidate)))
+    : 0;
+  if (poe2 && !/^0[_.]/.test((build.tree?.treeVersion ?? '').trim()) && festeringWoundsStacks > 0) {
+    setNum('multiplierFesteringWounds', festeringWoundsStacks);
   }
   if (cfg.enemyFireExposure) setBool('conditionEnemyFireExposure', true);
   if (cfg.enemyColdExposure) setBool('conditionEnemyColdExposure', true);
@@ -3132,6 +3141,7 @@ export function xmlToBuild(xml: string): Build {
   let selfCurseCount = 0;
   let hasDesktopConfigPlaceholders = false;
   const activeConfigXml = extractActiveConfigSetXml(xml);
+  const supportsFesteringWounds = game === 'poe2' && !/^0[_.]/.test((activeTreeSpec.treeVersion ?? '').trim());
   let inputCount = 0;
   for (const inputEl of iterateXmlElements(activeConfigXml, ['Input', 'Placeholder'], { headerOnly: true })) {
     inputCount++;
@@ -3162,6 +3172,14 @@ export function xmlToBuild(xml: string): Build {
     }
     // Validate once before either raw or typed assignments (including explicit enemy overrides).
     if (attrs.number !== undefined && (!attrs.number.trim() || !Number.isFinite(Number(attrs.number)))) continue;
+    if (key === 'multiplierFesteringWounds' || key === 'multiplierFesteringWoundStackCount') {
+      if (supportsFesteringWounds && attrs.number !== undefined) {
+        const stacks = Math.min(20, Math.trunc(Number(attrs.number)));
+        if (stacks > 0) config.festeringWoundsStacks = stacks;
+        else delete config.festeringWoundsStacks;
+      }
+      continue;
+    }
     if (key && !/^quest/i.test(key) && key !== 'customMods') {
       if (attrs.boolean !== undefined) {
         const boolVal = attrs.boolean === 'true';
@@ -3371,12 +3389,6 @@ export function xmlToBuild(xml: string): Build {
     if (key === 'multiplierWitheredStackCount' && attrs.number) config.witheredStacks = Number(attrs.number);
     if (game === 'poe2' && key === 'witheredStacksFromYou' && attrs.number?.trim() && Number.isFinite(Number(attrs.number))) {
       config.witheredStacksFromYou = Math.max(0, Math.min(10, Math.trunc(Number(attrs.number))));
-    }
-    if (
-      game === 'poe2' && (key === 'multiplierFesteringWounds' || key === 'multiplierFesteringWoundStackCount') &&
-      attrs.number?.trim() && Number.isFinite(Number(attrs.number))
-    ) {
-      config.festeringWoundsStacks = Math.max(0, Math.min(20, Math.trunc(Number(attrs.number))));
     }
     if (key === 'conditionEnemyFireExposure' && attrs.boolean) config.enemyFireExposure = attrs.boolean === 'true';
     if (key === 'conditionEnemyColdExposure' && attrs.boolean) config.enemyColdExposure = attrs.boolean === 'true';

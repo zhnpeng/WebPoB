@@ -15,6 +15,7 @@ import {
   type TreeSpec,
 } from '@webpob/core';
 import {
+  createDefaultConfig,
   createSamplePoe1Build,
   createSamplePoe2Build,
   resolveDefaultEnemyDefences,
@@ -1084,10 +1085,13 @@ describe('PoE 2 Withered and Hazard config round-trips', () => {
 });
 
 describe('PoE 2 Festering Wounds config', () => {
-  it.each([[0, undefined], [12, 12], [25, 20], [8.9, 8]])('exports %i stacks as %s in XML and share codes', (stacks, expected) => {
+  const inputNames = ['multiplierFesteringWounds', 'multiplierFesteringWoundStackCount'];
+
+  it.each([[0, undefined], [0.9, undefined], [12, 12], [25, 20], [8.9, 8]])('exports %s stacks as %s in XML and share codes', (stacks, expected) => {
     const build = createSamplePoe2Build();
+    build.tree.treeVersion = '1_0';
     build.config.festeringWoundsStacks = stacks;
-    build.config.rawInputs = { multiplierFesteringWounds: 99, multiplierFesteringWoundStackCount: 99 };
+    build.config.rawInputs = { multiplierFesteringWounds: 15, multiplierFesteringWoundStackCount: 15 };
     const xml = buildToPobXml(build);
     expect(xml.match(/name="multiplierFesteringWounds"/g) ?? []).toHaveLength(expected === undefined ? 0 : 1);
     if (expected !== undefined) expect(xml).toContain(`<Input name="multiplierFesteringWounds" number="${expected}" />`);
@@ -1097,17 +1101,30 @@ describe('PoE 2 Festering Wounds config', () => {
     }
   });
 
-  it.each(['multiplierFesteringWounds', 'multiplierFesteringWoundStackCount'])('normalizes numeric %s inputs', key => {
+  it.each(inputNames)('exports raw-only %s as the canonical input', key => {
+    const build = createSamplePoe2Build();
+    build.tree.treeVersion = '1_0';
+    build.config = { ...createDefaultConfig(), rawInputs: { [key]: 15 } };
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('<Input name="multiplierFesteringWounds" number="15" />');
+    expect(xml).not.toContain('name="multiplierFesteringWoundStackCount"');
+    const restored = xmlToBuild(xml);
+    expect(restored.config.festeringWoundsStacks).toBe(15);
+    for (const name of inputNames) expect(restored.config.rawInputs ?? {}).not.toHaveProperty(name);
+  });
+
+  it.each(inputNames)('normalizes numeric %s inputs', key => {
     for (const [value, expected] of [
-      ['15.9', 15], ['25', 20], ['-2', 0], ['0', 0],
+      ['15.9', 15], ['25', 20], ['-3', undefined], ['0', undefined], ['0.5', undefined],
       ['abc', undefined], ['', undefined], [' ', undefined], ['NaN', undefined], ['Infinity', undefined],
     ] as const) {
       const build = xmlToBuild(`<PathOfBuilding2><Build className="Witch" /><Config><Input name="${key}" number="${value}" /></Config></PathOfBuilding2>`);
       expect(build.config.festeringWoundsStacks).toBe(expected);
+      expect(build.config.rawInputs ?? {}).not.toHaveProperty(key);
     }
   });
 
-  it.each(['multiplierFesteringWounds', 'multiplierFesteringWoundStackCount'])('clears previously imported %s stacks', key => {
+  it.each(inputNames)('clears previously imported %s stacks', key => {
     const build = xmlToBuild(`<PathOfBuilding2><Build className="Witch" /><Config><Input name="${key}" number="15" /></Config></PathOfBuilding2>`);
     expect(build.config.festeringWoundsStacks).toBe(15);
     expect(buildToPobXml(build)).toContain('<Input name="multiplierFesteringWounds" number="15" />');
@@ -1126,6 +1143,22 @@ describe('PoE 2 Festering Wounds config', () => {
     </Config></PathOfBuilding>`);
     expect(build.game).toBe('poe1');
     expect(build.config.festeringWoundsStacks).toBeUndefined();
+    for (const name of inputNames) expect(build.config.rawInputs ?? {}).not.toHaveProperty(name);
+    build.config.festeringWoundsStacks = 15;
+    expect(buildToPobXml(build)).not.toContain('name="multiplierFesteringWound');
+  });
+
+  it.each(['Config', 'Tree'])('ignores both input names in PoE 2 0_5 XML with <%s> first', first => {
+    const configXml = `<Config>${inputNames.map(name => `<Input name="${name}" number="15" />`).join('')}</Config>`;
+    const treeXml = '<Tree activeSpec="2"><Spec treeVersion="1_0" nodes="" /><Spec treeVersion="0_5" nodes="" /></Tree>';
+    const sections = first === 'Config' ? configXml + treeXml : treeXml + configXml;
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Witch" />${sections}</PathOfBuilding2>`);
+    expect(build.tree.treeVersion).toBe('0_5');
+    expect(build.config.festeringWoundsStacks).toBeUndefined();
+    for (const name of inputNames) expect(build.config.rawInputs ?? {}).not.toHaveProperty(name);
+
+    build.config.rawInputs = { multiplierFesteringWounds: 15, multiplierFesteringWoundStackCount: 15 };
+    expect(buildToPobXml(build)).not.toContain('name="multiplierFesteringWound');
     build.config.festeringWoundsStacks = 15;
     expect(buildToPobXml(build)).not.toContain('name="multiplierFesteringWound');
   });
