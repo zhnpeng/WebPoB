@@ -62,9 +62,11 @@ describe("reference combat configuration audit", () => {
     }
   });
 
-  it.each(["multiplierFesteringWounds", "multiplierFesteringWoundStackCount"])("compares raw %s through the canonical field", key => {
+  it.each([
+    "multiplierFesteringWounds", "multiplierFesteringWoundStackCount", "multiplierFesteringWoundStack",
+  ])("compares raw %s through the canonical field", key => {
     const base = createDefaultConfig();
-    const imported = { ...base, rawInputs: { [key]: 15 } };
+    const imported = { ...base, rawInputs: { [key]: "15" } };
     const matching = { ...base, festeringWoundsStacks: 15 };
     const different = { ...base, festeringWoundsStacks: 10 };
     const context = { currentTreeVersion: "1_0", referenceTreeVersion: "1_0" };
@@ -75,14 +77,14 @@ describe("reference combat configuration audit", () => {
     expect(diffBuildConfigs(different, imported, "poe1", "en").filter(row => row.changed)).toEqual([]);
   });
 
-  it("uses the game and tree version of each side for Festering Wounds", () => {
+  it.each(["0_5", "0-5", "v0_5"])("uses the game and tree version of each side with legacy version %s", treeVersion => {
     const base = createDefaultConfig();
     const configured = { ...base, festeringWoundsStacks: 15 };
     expect(diffBuildConfigs(configured, base, "poe2", "en", {
-      currentTreeVersion: "0_5", referenceTreeVersion: "1_0",
+      currentTreeVersion: treeVersion, referenceTreeVersion: "1_0",
     }).filter(row => row.changed)).toEqual([]);
     expect(diffBuildConfigs(base, configured, "poe2", "en", {
-      currentTreeVersion: "1_0", referenceTreeVersion: " 0.5 ",
+      currentTreeVersion: "1_0", referenceTreeVersion: treeVersion,
     }).filter(row => row.changed)).toEqual([]);
     expect(diffBuildConfigs(base, configured, "poe2", "en", {
       currentTreeVersion: "1_0", referenceGame: "poe1",
@@ -169,20 +171,26 @@ describe("safe reference configuration", () => {
     expect(read("rawInputs.unknown")).toContain("Second");
   });
 
-  it("canonicalizes Festering Wounds raw aliases and enforces PoE 2 1_0 tree-version gates on copy and diff", () => {
+  it("promotes the numeric-string stack alias and removes all raw aliases on copy", () => {
     const currentWithRaw = { ...base, rawInputs: { multiplierFesteringWounds: 15 } };
-    const referenceWithAlias = { ...base, rawInputs: { multiplierFesteringWoundStackCount: 18 } };
-    const promoted = buildSafeReferenceConfigPatch(currentWithRaw, referenceWithAlias, "poe2", {
-      currentTreeVersion: "1_0",
-      referenceTreeVersion: "1_0",
+    const rawInputs = { multiplierFesteringWoundStack: "15" };
+    const context = { currentTreeVersion: "1_0", referenceTreeVersion: "1_0" };
+    expect(buildSafeReferenceConfigPatch(base, { ...base, rawInputs }, "poe2", context)).toMatchObject({
+      ok: true, patch: { festeringWoundsStacks: 15, rawInputs: {} },
     });
-    expect(promoted.ok).toBe(true);
-    if (promoted.ok) {
-      expect(promoted.patch.festeringWoundsStacks).toBe(18);
-      expect(promoted.patch.rawInputs).toEqual({});
-    }
+    const referenceWithAliases = { ...base, rawInputs: {
+      ...rawInputs, multiplierFesteringWounds: false, multiplierFesteringWoundStackCount: "", enemyDistance: 20,
+    } };
+    const promoted = buildSafeReferenceConfigPatch(currentWithRaw, referenceWithAliases, "poe2", context);
+    if (!promoted.ok) throw new Error("Expected a valid patch");
+    expect(promoted.patch.festeringWoundsStacks).toBe(15);
+    expect(promoted.patch.rawInputs).toEqual({ enemyDistance: 20 });
+  });
+
+  it.each(["0_5", "0-5", "v0_5"])("discards Festering Wounds on copy and diff with legacy version %s", treeVersion => {
+    const currentWithRaw = { ...base, rawInputs: { multiplierFesteringWoundStack: "15" } };
     const clearedOn05 = buildSafeReferenceConfigPatch(currentWithRaw, { ...base, festeringWoundsStacks: 20 }, "poe2", {
-      currentTreeVersion: "0_5",
+      currentTreeVersion: treeVersion,
       referenceTreeVersion: "1_0",
     });
     expect(clearedOn05.ok).toBe(true);
@@ -196,7 +204,7 @@ describe("safe reference configuration", () => {
       { ...base, festeringWoundsStacks: 20 },
       "poe2",
       "en",
-      { currentTreeVersion: "0_5", referenceTreeVersion: "0_5" },
+      { currentTreeVersion: treeVersion, referenceTreeVersion: treeVersion },
     );
     expect(two05Rows.find(row => row.id === "festeringWoundsStacks")).toBeUndefined();
   });

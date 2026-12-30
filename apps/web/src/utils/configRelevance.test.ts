@@ -15,7 +15,13 @@ import {
 } from '@webpob/data';
 import { calculateBuild } from '@webpob/calc';
 import { ConfigTab } from '../components/ConfigTab';
-import { analyzeConfigRelevance, clampPoe2CriticalWeaknessStacks, matchesConfigSearchQuery } from './configRelevance';
+import {
+  analyzeConfigRelevance,
+  clampPoe2CriticalWeaknessStacks,
+  getEffectiveFesteringWoundsStacks,
+  matchesConfigSearchQuery,
+  supportsFesteringWounds,
+} from './configRelevance';
 import { getJewelTransparencyHint } from './jewelHints';
 import { getGemDefaultMaxStages } from './combatControls';
 
@@ -736,12 +742,13 @@ describe('PoE 2 Festering Wounds control', () => {
     expect(renderToStaticMarkup(createElement(ConfigTab))).not.toContain(testId);
   });
 
-  it.each(['0_5', ' 0.5 '])('omits the control in all filter modes on historical tree %j', treeVersion => {
+  it.each(['0_5', '0-5', 'v0_5', 'V0.5', ' 0_5 '])('omits the control in all filter modes on historical tree %j', treeVersion => {
     const build = createEmptyBuild('poe2');
     build.tree.treeVersion = treeVersion;
     build.config.customMods = 'Festering Wounds';
     build.config.festeringWoundsStacks = 15;
     build.config.rawInputs = { multiplierFesteringWounds: 15, multiplierFesteringWoundStackCount: 15 };
+    expect(supportsFesteringWounds('poe2', treeVersion)).toBe(false);
     for (const options of [{ relevantOnly: true }, { relevantOnly: false }, { searchQuery: 'Festering' }]) {
       expect(analyzeConfigRelevance(build, null, options).byId[key]).toBeUndefined();
     }
@@ -769,12 +776,30 @@ describe('PoE 2 Festering Wounds control', () => {
     if (locale !== 'en') expect(field).not.toMatch(/Festering Wounds|\[[^\]]+\|[^\]]+\]/);
   });
 
-  it.each(['multiplierFesteringWounds', 'multiplierFesteringWoundStackCount'])('reads and clears the legacy %s input on edit', rawKey => {
+  it('resolves valid raw values in alias order and gives explicit zero precedence', () => {
+    const rawInputs = {
+      multiplierFesteringWounds: '15', multiplierFesteringWoundStackCount: 18, multiplierFesteringWoundStack: 12,
+    };
+    expect(getEffectiveFesteringWoundsStacks({ rawInputs })).toBe(15);
+    expect(getEffectiveFesteringWoundsStacks({ festeringWoundsStacks: 0, rawInputs })).toBe(0);
+    expect(getEffectiveFesteringWoundsStacks({ rawInputs: { ...rawInputs, multiplierFesteringWounds: true } })).toBe(18);
+    expect(getEffectiveFesteringWoundsStacks({
+      rawInputs: { ...rawInputs, multiplierFesteringWounds: ' ', multiplierFesteringWoundStackCount: Infinity },
+    })).toBe(12);
+    expect(getEffectiveFesteringWoundsStacks({
+      rawInputs: { multiplierFesteringWoundStack: '' },
+    })).toBe(0);
+  });
+
+  it.each<NonNullable<Build['config']['rawInputs']>>([
+    { multiplierFesteringWounds: '15.9', multiplierFesteringWoundStackCount: 19, multiplierFesteringWoundStack: 20 },
+    { multiplierFesteringWoundStackCount: '15.9' },
+    { multiplierFesteringWoundStack: '15.9' },
+  ])('reads and clears Festering Wounds aliases %j on edit', rawInputs => {
     const build = createEmptyBuild('poe2');
     build.tree.treeVersion = '1_0';
     const originalRaw = Object.freeze({
-      ...(rawKey === 'multiplierFesteringWounds' ? { multiplierFesteringWoundStackCount: 19 } : {}),
-      [rawKey]: '15.9',
+      ...rawInputs,
       enemyDistance: 20,
     });
     build.config.rawInputs = originalRaw;

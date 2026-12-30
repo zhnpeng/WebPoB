@@ -13,6 +13,7 @@ import {
   getSelectedPassiveVariantEffect,
   getTreeForGame,
   isPoe2Pre1Tree,
+  normalizeTreeVersion,
   resolveDefaultEnemyDefences,
   resolvePassiveNodeForClass,
 } from '@webpob/data';
@@ -555,19 +556,32 @@ function isEnemyElementalResistCustomized(
   return val !== 0 && val !== 30;
 }
 
+export const FESTERING_WOUNDS_RAW_ALIASES = [
+  'multiplierFesteringWounds',
+  'multiplierFesteringWoundStackCount',
+  'multiplierFesteringWoundStack',
+] as const;
+
 export function supportsFesteringWounds(game: GameId, treeVersion?: string): boolean {
-  return game === 'poe2' && !/^0[_.]/.test((treeVersion ?? '').trim());
+  return game === 'poe2' && !/^0_/.test(normalizeTreeVersion(treeVersion ?? ''));
+}
+
+function normalizeFesteringWoundsStacks(value: unknown): number | undefined {
+  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return undefined;
+  const stacks = Number(value);
+  return Number.isFinite(stacks) ? Math.max(0, Math.min(20, Math.trunc(stacks))) : undefined;
 }
 
 export function getEffectiveFesteringWoundsStacks(cfg: {
   festeringWoundsStacks?: unknown;
   rawInputs?: Record<string, unknown>;
 }): number {
-  const value = cfg.festeringWoundsStacks ?? cfg.rawInputs?.multiplierFesteringWounds
-    ?? cfg.rawInputs?.multiplierFesteringWoundStackCount ?? 0;
-  if (typeof value !== 'number' && typeof value !== 'string' && typeof value !== 'boolean') return 0;
-  const stacks = Number(value);
-  return Number.isFinite(stacks) ? Math.max(0, Math.min(20, Math.trunc(stacks))) : 0;
+  if (cfg.festeringWoundsStacks !== undefined) return normalizeFesteringWoundsStacks(cfg.festeringWoundsStacks) ?? 0;
+  for (const key of FESTERING_WOUNDS_RAW_ALIASES) {
+    const stacks = normalizeFesteringWoundsStacks(cfg.rawInputs?.[key]);
+    if (stacks !== undefined) return stacks;
+  }
+  return 0;
 }
 
 /**

@@ -56,6 +56,7 @@ import {
   getRuleset,
   getTreeForGame,
   hasOfficialPoe2SpectresLoaded,
+  normalizeTreeVersion,
   resolveCanonicalPassiveNodeId,
   getSelectedPassiveVariantEffect,
   inferPassiveVariantEffects,
@@ -565,6 +566,31 @@ function appendPartyMods(lines: string[], mods: readonly Mod[]): void {
     lines.push('      ' + escapeXml(fields.map(field => String(field).replace(/[|\r\n]/g, ' ')).join('|')));
   }
   lines.push('    </ImportedBuffs>', '  </Party>');
+}
+
+const FESTERING_WOUNDS_RAW_ALIASES = [
+  'multiplierFesteringWounds',
+  'multiplierFesteringWoundStackCount',
+  'multiplierFesteringWoundStack',
+] as const;
+
+function supportsFesteringWounds(game: GameId, treeVersion?: string): boolean {
+  return game === 'poe2' && !/^0_/.test(normalizeTreeVersion(treeVersion ?? ''));
+}
+
+function normalizeFesteringWoundsStacks(value: unknown): number | undefined {
+  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return undefined;
+  const stacks = Number(value);
+  return Number.isFinite(stacks) ? Math.max(0, Math.min(20, Math.trunc(stacks))) : undefined;
+}
+
+function getEffectiveFesteringWoundsStacks(cfg: Pick<BuildConfig, 'festeringWoundsStacks' | 'rawInputs'>): number {
+  if (cfg.festeringWoundsStacks !== undefined) return normalizeFesteringWoundsStacks(cfg.festeringWoundsStacks) ?? 0;
+  for (const key of FESTERING_WOUNDS_RAW_ALIASES) {
+    const stacks = normalizeFesteringWoundsStacks(cfg.rawInputs?.[key]);
+    if (stacks !== undefined) return stacks;
+  }
+  return 0;
 }
 
 /** Serializes a build into official Path of Building XML for its game. */
@@ -1342,8 +1368,7 @@ export function buildToPobXml(build: Build): string {
     'conditionEnemyTaunted',
     'multiplierWitheredStackCount',
     'witheredStacksFromYou',
-    'multiplierFesteringWounds',
-    'multiplierFesteringWoundStackCount',
+    ...FESTERING_WOUNDS_RAW_ALIASES,
     'conditionEnemyFireExposure',
     'conditionEnemyColdExposure',
     'conditionEnemyLightningExposure',
@@ -1451,18 +1476,9 @@ export function buildToPobXml(build: Build): string {
   }
   if (cfg.witheredStacks) setNum('multiplierWitheredStackCount', cfg.witheredStacks);
   if (typeof cfg.witheredStacksFromYou === 'number') setNum('witheredStacksFromYou', cfg.witheredStacksFromYou);
-  const rawFesteringWounds = cfg.rawInputs?.multiplierFesteringWounds;
-  const rawFesteringWoundStackCount = cfg.rawInputs?.multiplierFesteringWoundStackCount;
-  const festeringCandidate = cfg.festeringWoundsStacks !== undefined
-    ? cfg.festeringWoundsStacks
-    : typeof rawFesteringWounds === 'number'
-      ? rawFesteringWounds
-      : typeof rawFesteringWoundStackCount === 'number' ? rawFesteringWoundStackCount : 0;
-  const festeringWoundsStacks = Number.isFinite(festeringCandidate)
-    ? Math.max(0, Math.min(20, Math.trunc(festeringCandidate)))
-    : 0;
-  if (poe2 && !/^0[_.]/.test((build.tree?.treeVersion ?? '').trim()) && festeringWoundsStacks > 0) {
-    setNum('multiplierFesteringWounds', festeringWoundsStacks);
+  if (supportsFesteringWounds(build.game, build.tree?.treeVersion)) {
+    const stacks = getEffectiveFesteringWoundsStacks(cfg);
+    if (stacks > 0) setNum(FESTERING_WOUNDS_RAW_ALIASES[0], stacks);
   }
   if (cfg.enemyFireExposure) setBool('conditionEnemyFireExposure', true);
   if (cfg.enemyColdExposure) setBool('conditionEnemyColdExposure', true);
@@ -3141,7 +3157,6 @@ export function xmlToBuild(xml: string): Build {
   let selfCurseCount = 0;
   let hasDesktopConfigPlaceholders = false;
   const activeConfigXml = extractActiveConfigSetXml(xml);
-  const supportsFesteringWounds = game === 'poe2' && !/^0[_.]/.test((activeTreeSpec.treeVersion ?? '').trim());
   let inputCount = 0;
   for (const inputEl of iterateXmlElements(activeConfigXml, ['Input', 'Placeholder'], { headerOnly: true })) {
     inputCount++;
@@ -3172,14 +3187,6 @@ export function xmlToBuild(xml: string): Build {
     }
     // Validate once before either raw or typed assignments (including explicit enemy overrides).
     if (attrs.number !== undefined && (!attrs.number.trim() || !Number.isFinite(Number(attrs.number)))) continue;
-    if (key === 'multiplierFesteringWounds' || key === 'multiplierFesteringWoundStackCount') {
-      if (supportsFesteringWounds && attrs.number !== undefined) {
-        const stacks = Math.min(20, Math.trunc(Number(attrs.number)));
-        if (stacks > 0) config.festeringWoundsStacks = stacks;
-        else delete config.festeringWoundsStacks;
-      }
-      continue;
-    }
     if (key && !/^quest/i.test(key) && key !== 'customMods') {
       if (attrs.boolean !== undefined) {
         const boolVal = attrs.boolean === 'true';
@@ -3432,6 +3439,11 @@ export function xmlToBuild(xml: string): Build {
     }
     if (config.reservedNightguard !== undefined) delete rawInputs.reservedDarkness;
   }
+  if (supportsFesteringWounds(game, activeTreeSpec.treeVersion)) {
+    const stacks = getEffectiveFesteringWoundsStacks({ rawInputs });
+    if (stacks > 0) config.festeringWoundsStacks = stacks;
+  }
+  for (const key of FESTERING_WOUNDS_RAW_ALIASES) delete rawInputs[key];
   const customModifierBlocks = extractCustomModifierBlocks(activeConfigXml);
   const customModParts: string[] = [];
   for (const part of collectedCustomModInputs) {

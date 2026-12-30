@@ -36,6 +36,7 @@ import {
   clampPoe2CriticalWeaknessStacks,
   configOptions,
   configOptionKeywords,
+  FESTERING_WOUNDS_RAW_ALIASES,
   getEffectiveFesteringWoundsStacks,
   isPoe2EnemyArmourBrokenChecked,
   matchesConfigSearchQuery,
@@ -2186,10 +2187,9 @@ export function ConfigTab() {
                   onChange={e => {
                     const next = Math.max(0, Math.min(20, Math.trunc(Number(e.target.value) || 0)));
                     const patch: Partial<BuildConfig> = { festeringWoundsStacks: next > 0 ? next : undefined };
-                    if (cfg.rawInputs && ('multiplierFesteringWounds' in raw || 'multiplierFesteringWoundStackCount' in raw)) {
+                    if (FESTERING_WOUNDS_RAW_ALIASES.some(key => Object.hasOwn(raw, key))) {
                       const rawInputs = { ...raw };
-                      delete rawInputs.multiplierFesteringWounds;
-                      delete rawInputs.multiplierFesteringWoundStackCount;
+                      for (const key of FESTERING_WOUNDS_RAW_ALIASES) delete rawInputs[key];
                       patch.rawInputs = rawInputs;
                     }
                     updateConfig(patch);

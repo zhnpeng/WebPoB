@@ -3,7 +3,9 @@ import { createDefaultConfig } from "@webpob/data";
 import { localizeStatLine, uiText } from "@webpob/i18n";
 import { formatPartyModSummary, stripPoEMarkup } from "./alliesWorkspace";
 import { semanticJson } from "./buildExperience";
-import { configOptions, getEffectiveFesteringWoundsStacks, supportsFesteringWounds } from "./configRelevance";
+import {
+  configOptions, FESTERING_WOUNDS_RAW_ALIASES, getEffectiveFesteringWoundsStacks, supportsFesteringWounds,
+} from "./configRelevance";
 
 export interface ConfigDiffRow {
   id: string;
@@ -91,8 +93,7 @@ const rawAliases = new Map<string, Field>([
   ["overrideEnduranceCharges", "enduranceCharges"], ["reservedDarkness", "reservedNightguard"],
   ["conditionEnemyShocked", "enemyShocked"], ["conditionEnemyChilled", "enemyChilled"],
   ["multiplierWitheredStackCount", "witheredStacks"], ["conditionFortified", "fortified"],
-  ["multiplierFesteringWounds", "festeringWoundsStacks"],
-  ["multiplierFesteringWoundStackCount", "festeringWoundsStacks"],
+  ...FESTERING_WOUNDS_RAW_ALIASES.map(key => [key, "festeringWoundsStacks"] as const),
   ["buffOnslaught", "onslaught"], ["conditionEnemyIntimidated", "enemyIntimidated"],
   ["conditionEnemyUnnerved", "enemyUnnerved"], ["conditionEnemyBlinded", "enemyBlinded"],
   ["conditionEnemyTaunted", "enemyTaunted"], ["multiplierRage", "rage"],
@@ -241,8 +242,8 @@ export function buildSafeReferenceConfigPatch(
     if (!eligible(key, game) || key === "importedPartyMods") continue;
     if (key === "festeringWoundsStacks") {
       const hasFestering = Object.hasOwn(referenceConfig, key) || Object.hasOwn(currentConfig, key) ||
-        Boolean(referenceConfig.rawInputs && ("multiplierFesteringWounds" in referenceConfig.rawInputs || "multiplierFesteringWoundStackCount" in referenceConfig.rawInputs)) ||
-        Boolean(currentConfig.rawInputs && ("multiplierFesteringWounds" in currentConfig.rawInputs || "multiplierFesteringWoundStackCount" in currentConfig.rawInputs));
+        FESTERING_WOUNDS_RAW_ALIASES.some(alias =>
+          Object.hasOwn(referenceConfig.rawInputs ?? {}, alias) || Object.hasOwn(currentConfig.rawInputs ?? {}, alias));
       if (hasFestering) {
         const refStacks = supportsFesteringWounds(game, context?.currentTreeVersion) &&
           supportsFesteringWounds(context?.referenceGame ?? game, context?.referenceTreeVersion)
@@ -258,8 +259,7 @@ export function buildSafeReferenceConfigPatch(
   if (currentConfig.rawInputs || referenceConfig.rawInputs) {
     const cleanedRaw = safeRawInputs(referenceConfig.rawInputs, game);
     if (cleanedRaw) {
-      delete cleanedRaw.multiplierFesteringWounds;
-      delete cleanedRaw.multiplierFesteringWoundStackCount;
+      for (const key of FESTERING_WOUNDS_RAW_ALIASES) delete cleanedRaw[key];
     }
     patch.rawInputs = cleanedRaw;
   }
