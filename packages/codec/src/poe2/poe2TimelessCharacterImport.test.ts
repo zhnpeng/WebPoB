@@ -2,12 +2,13 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Build, CalcOutput } from '@webpob/core';
 import {
-  getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
+  getTimelessJewelData, getTreeForGame, hydrateCompactTree, registerBaseItems, registerClassesData, registerGemsData,
   registerTimelessJewelData, registerTreeData, setLatestTreeVersion,
 } from '@webpob/data';
 import { parseCharacterJsonToBuild } from '../characterImporter.js';
 import { buildToPobXml, xmlToBuild } from '../pobCode.js';
 import { POE2_V1_JEWEL_SLOTS } from './exportMetadata.js';
+import { exportablePoe2Overrides } from './timelessConquest.js';
 
 let calculateBuild: (build: Build) => CalcOutput;
 let runCalcSetup: (build: Build) => { db: { getEvalContext(): { stats: Record<string, number> } } };
@@ -101,7 +102,40 @@ describe('PoE 2 character skill_overrides for conquered notables', () => {
     for (const b of [build, xmlToBuild(buildToPobXml(build))]) {
       expect(b.tree.nodeOverrides).toEqual(build.tree.nodeOverrides);
       // Eight ordinary smalls and two attributes give 46 Tribute, increased to 55.
-      expect(calculateBuild(b).defence.energyShield).toBe(120);
+      expect(runCalcSetup(b).db.getEvalContext().stats.Tribute).toBe(55);
+      // The auto-conquered Arcane Ascension also converts 2% of Life to Energy Shield.
+      expect(calculateBuild(b).defence.energyShield).toBe(148);
+    }
+  });
+
+  it.each([
+    'One Conquered Notable Passive Skill becomes Kingslayer',
+    '一个被抑制的核心天赋变为 弑君者',
+    '一個被征服的核心天賦技能變為 弒君者',
+  ])('round-trips the desecrated item modifier %s from character and XML', modifier => {
+    const canonical = 'One Conquered Notable Passive Skill becomes Kingslayer';
+    const build = character('Undying Hate', [amanamu, modifier], {});
+    const xml = buildToPobXml(build);
+    expect(xml).toContain(canonical);
+    const localizedXml = xml.replace(canonical, `{desecrated}${modifier}`);
+    const restored = xmlToBuild(localizedXml);
+    const reexported = buildToPobXml(restored);
+    expect(reexported).toContain(`{desecrated}${canonical}`);
+    const item = restored.items[restored.tree.socketedJewels![38615]!]!;
+    expect(item.explicits.some(line => line.includes(canonical) || line.includes(modifier))).toBe(true);
+    expect(restored.tree.nodeOverrides).toBeUndefined();
+  });
+
+  it('imports and exports all 25 named desecrated notables with their jewel owner', () => {
+    const rows = getTimelessJewelData('poe2')!.poe2SolverByTree!['1_0']!.desecratedOverrides;
+    const tree = getTreeForGame('poe2', '1_0');
+    expect(rows).toHaveLength(25);
+    for (const { dn, dnZhTw, sd, sdZhTw } of rows) {
+      const build = character('Undying Hate', [amanamu], { 16820: { name: dnZhTw, stats: sdZhTw } });
+      const expected = { 16820: { name: dn, stats: sd, conqueredBy: abyssOwner } };
+      expect(build.tree.nodeOverrides, dn).toEqual(expected);
+      expect(exportablePoe2Overrides(build, tree, new Set(build.tree.allocatedNodeIds)), dn).toEqual(expected);
+      expect(xmlToBuild(buildToPobXml(build)).tree.nodeOverrides, dn).toEqual(expected);
     }
   });
 

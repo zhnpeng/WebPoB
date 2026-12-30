@@ -108,9 +108,11 @@ describe('PoE 2 1.0 Timeless Jewel catalog', () => {
     const restored = xmlToBuild(buildToPobXml(build));
     expect(restored.tree.nodeOverrides).toEqual(expected);
     const setup = runCalcSetup(restored);
-    expect(setup.nodeOverrides).toEqual(expected);
+    expect(setup.nodeOverrides[16820]).toEqual(expected[16820]);
+    expect(setup.nodeOverrides[28267]?.name).toBe(kalguur ? 'Druidic Alliance' : 'Arcane Ascension');
     const source = 'Tree: ' + dn;
-    const mods = setup.db.entriesByPrefix('').flatMap(([, group]) => group).filter(mod => mod.source === source);
+    const mods = setup.db.entriesByPrefix('').flatMap(([, group]) => group)
+      .filter(mod => mod.source === source && mod.sourceNodeId === 16820);
     const parsed = parseModLines(sd, source, { game: 'poe2' });
     expect(parsed.length).toBeGreaterThan(0);
     expect(mods).toHaveLength(parsed.length);
@@ -155,13 +157,15 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
     const first = runCalcSetup(restored);
     expect(first.timelessEval.replacedKeystones).toMatchObject([{ keystoneName: 'Sacrifice of Flesh' }]);
     expect(first.db.flag('CircularTeachings')).toBe(false);
-    expect(first.nodeOverrides).toEqual({});
+    expect(first.nodeOverrides[16820]?.name).toBe('Fast Rot');
+    expect(first.nodeOverrides[28267]).toBeUndefined();
     expect(calculateBuild(restored).defence.int).toBe(15);
     delete restored.tree.socketedJewels![17820];
     const second = runCalcSetup(restored);
     expect(second.timelessEval.replacedKeystones).toMatchObject([{ keystoneName: 'Circular Teachings' }]);
     expect(second.db.flag('SacrificeOfFlesh')).toBe(false);
-    expect(second.nodeOverrides).toEqual(build.tree.nodeOverrides);
+    expect(second.nodeOverrides[16820]).toEqual(build.tree.nodeOverrides[16820]);
+    expect(second.nodeOverrides[28267]?.name).toBe('Druidic Alliance');
     expect(calculateBuild(restored).defence.int).toBe(30);
   });
 
@@ -215,6 +219,7 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
       replacedNodeId: 55048, originalKeystoneName: 'Pain Attunement', keystoneName: 'Circular Teachings',
     }]);
     expect(result.suppressedNodeIds).toEqual(new Set([55048]));
+    expect(result.details[0]?.lutHits).toBe(1);
     expect(result.conqueredNodeIds.has(33722)).toBe(true);
     expect(result.conqueredNodeIds.has(47931)).toBe(false); // outside the 1.0 radius
     build.tree.attributeOverrides = { 33722: 'int', 47931: 'int' };
@@ -225,19 +230,23 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
     const out = calculateBuild(build);
     expect(out.defence.int).toBe(25);
     expect(out.defence.armour).toBe(1530); // 1000 armour, 107 Dexterity
-    expect(out.offence.critMultiplier).toBe(270);
+    expect(out.offence.critMultiplier).toBe(245);
   });
 
-  it('replaces Heart of the Brave and applies Forceful Energies to Spark', () => {
+  it('replaces Heart of the Brave with Natural Energies and honours explicit overrides', () => {
     const build = buildAtSocket('medved');
     build.tree.allocatedNodeIds.push(16820);
+    build.config.customMods += '\n+100 to maximum Energy Shield';
     const base = calculateBuild(build);
     const original = () => runCalcSetup(build).db.entriesByPrefix('').flatMap(([, mods]) => mods)
       .filter(mod => mod.source === 'Tree: Heart of the Brave');
-    expect(original().length).toBeGreaterThan(0);
+    expect(original()).toEqual([]);
+    expect(runCalcSetup(build).nodeOverrides[16820]?.name).toBe('Natural Energies');
+    expect(base.defence.energyShield).toBe(140);
     build.tree.nodeOverrides = { 16820: override('kalguur_notable1') };
     expect(original()).toEqual([]);
     expect(calculateBuild(build).defence.int).toBe(base.defence.int + 15);
+    expect(calculateBuild(build).defence.energyShield).toBe(100);
     build.tree.nodeOverrides[16820] = override('kalguur_notable26');
     const faster = calculateBuild(build);
     expect(faster.defence.int).toBe(base.defence.int);
@@ -270,6 +279,8 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
     const jewel = build.items[build.tree.socketedJewels![38615]!]!;
     const result = evaluateTimelessJewels([{ nodeId: 38615, jewel }], tree, new Set(build.tree.allocatedNodeIds));
     expect(result.suppressedNodeIds).toEqual(new Set([55048, 2672, 45569, 55596]));
+    expect(result.details[0]?.lutHits).toBe(1);
+    expect(result.poe2SolvedNotables.get(16820)?.nameEn).toBe('Cruel Strength');
     expect(result.conqueredNodeIds.has(33722)).toBe(true);
     build.tree.allocatedNodeIds.push(16820, 55450);
     build.tree.attributeOverrides = { 33722: 'int' };

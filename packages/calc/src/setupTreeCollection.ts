@@ -9,7 +9,6 @@ import type {
   WeaponBaseStats,
 } from '@webpob/core';
 import type { ActiveSocketedJewel } from './jewelAndTreeSetup.js';
-import type { TimelessJewelResult } from './timelessAndTattooRuntime.js';
 import { hydratePoe1NodeOverrides } from './poe1/tattooPassivesData.js';
 import {
   type EquipmentSlotId,
@@ -78,8 +77,9 @@ import {
   resolvePoe2ItemLocalRuneLines,
 } from './timelessAndTattooRuntime.js';
 
-import { filterActiveHistoricJewels, filterActivePoe2NodeOverrides, parseTimelessJewel } from './timelessTreeRuntime.js';
+import { filterActiveHistoricJewels, parseTimelessJewel, resolveEffectivePoe2NodeOverrides } from './timelessTreeRuntime.js';
 import { stripPobTags } from './timelessRuntimeHelpers.js';
+import { getPoe2TimelessTreeSolverData } from './poe2/poe2TimelessSolver.js';
 export { filterActiveHistoricJewels };
 
 const POE1_JEWEL_LUCKY_HIT_CONDITIONS = [
@@ -116,7 +116,7 @@ export interface SetupTreeCollectionResult {
   isDualWielding: boolean;
   warnings: { code: string; message: LocalizedText; }[];
   nodeOverrides: Record<number, { name?: string; stats: string[]; }>;
-  timelessEval: TimelessJewelResult;
+  timelessEval: ReturnType<typeof evaluateTimelessJewels>;
 }
 /** Shared existing allocation view for engine setup and worker dependency observation. */
 export function resolveActiveTreeNodes(build: Build, tree: PassiveTreeData): Set<number> {
@@ -383,7 +383,9 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
 
   // 2. Passive Skill Tree (Shared + PoE 1 cluster subgraph IDs + PoE 2 active weapon set nodes + Anoints + Jewels + Radius/Tattoos)
   const socketedJewels = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
-  const ignoreJewelLimits = build.game === 'poe1' && Boolean(build.config.rawInputs?.ignoreJewelLimits);
+  const timelessDataset = getTimelessJewelData(build.game);
+  const ignoreJewelLimits = Boolean(build.config.rawInputs?.ignoreJewelLimits) &&
+    (build.game === 'poe1' || Boolean(getPoe2TimelessTreeSolverData(tree.version, timelessDataset)));
   const activeSocketedJewels = filterActiveHistoricJewels(socketedJewels, build.game, ignoreJewelLimits);
   const anointNodes = collectAllocatedAnointNodes(build, tree, activeTreeNodes,
     build.game === 'poe1' ? activeSocketedJewels : socketedJewels);
@@ -437,11 +439,6 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     anointNodes.length > 0
       ? new Set<number>([...activeTreeNodes, ...anointNodes.map((n) => n.id)])
       : activeTreeNodes;
-  const hydratedNodeOverrides =
-    build.game === 'poe1'
-      ? hydratePoe1NodeOverrides(build.tree.nodeOverrides)
-      : filterActivePoe2NodeOverrides(build.tree.nodeOverrides, activeSocketedJewels, tree);
-  const timelessDataset = getTimelessJewelData(build.game);
   const timelessLutLookup = createBinaryDatasetTimelessLutLookup(
     timelessDataset,
     getTimelessLutBuffer,
@@ -477,13 +474,16 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     ignoreJewelLimits,
     grantedNodeIds,
   });
+  const nodeOverrides = build.game === 'poe1'
+    ? hydratePoe1NodeOverrides(build.tree.nodeOverrides)
+    : resolveEffectivePoe2NodeOverrides(build.tree.nodeOverrides, activeSocketedJewels, tree, timelessEval.poe2SolvedNotables);
   const radiusJewelEval = evaluateRadiusAndDistanceJewels(
     scaledRadiusJewels,
     tree,
     activeTreeNodesForRadius,
     classStartIdForRadius,
     clusterAdjacency.size > 0 ? clusterAdjacency : undefined,
-    hydratedNodeOverrides,
+    nodeOverrides,
     build.game === 'poe1' ? timelessEval.conqueredNodeIds : undefined,
     { classId: build.classId, ascendancyId: build.ascendancyId, ignoreJewelLimits },
   );
@@ -507,7 +507,6 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   const smallPassiveMult = computeSmallPassiveEffectMultiplier(allAllocatedNodeDefs.filter(node => !node.isQuestReward));
 
   const attrOverrides = build.tree.attributeOverrides ?? {};
-  const nodeOverrides = hydratedNodeOverrides;
   const resolvePoe2ClassOption = (node: { classOptions?: Record<string, { name: string; stats: string[] }> }) => {
     if (build.game !== 'poe2' || !node.classOptions) return undefined;
     return (
@@ -1015,7 +1014,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   // Radius & Distance Jewel synthetic grants (Time-Lost, Against the Darkness, Light of Meaning, Might of the Meek, Split Personality, Attr Conversion)
   for (const id of grantedNodeIds) {
     if (timelessEval.suppressedNodeIds.has(id)) continue;
-    const override = hydratedNodeOverrides[id]?.stats;
+    const override = nodeOverrides[id]?.stats;
     const lines = override?.length ? override : tree.nodes[id]!.stats;
     db.addMods(parseModLines(lines, 'Unnatural Instinct', { game: build.game }).map(mod => ({ ...mod, sourceNodeId: id })));
   }

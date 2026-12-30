@@ -1,0 +1,261 @@
+import { readFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { KeywordFlag, type Build, type CalcOutput, type Item, type TimelessJewelDataset } from '@webpob/core';
+import { xmlToBuild } from '@webpob/codec';
+import { getTreeForGame, setLatestTreeVersion } from '@webpob/data';
+import { runCalcSetup } from '../calcSetup.js';
+import { calculateBuild } from '../engine.js';
+import { ModDB } from '../modDb.js';
+import { parseModLines } from '../modParser.js';
+import { createEmptyEvalContext, evaluateModTags } from '../modTagEval.js';
+import { registerOracleData, snapshots } from '../oracleTestFixtures.js';
+import { Poe2TinyMt32, solvePoe2TimelessSocket } from './poe2TimelessSolver.js';
+
+const dataset: TimelessJewelDataset = JSON.parse(readFileSync(new URL(
+  '../../../../apps/web/public/data/poe2-timeless-jewels.json', import.meta.url,
+), 'utf8'));
+const overrideLines = dataset.poe2SolverByTree!['1_0']!.desecratedOverrides
+  .flatMap(({ dn, sd }) => sd.map(stat => ({ name: dn, stat })));
+
+function oracleBuild(id: string): Build {
+  return xmlToBuild(snapshots.find(snapshot => snapshot.id === `poe2-timeless-${id}`)!.xml);
+}
+
+function socketedJewel(build: Build, socket: number): Item {
+  return build.items[build.tree.socketedJewels![socket]!]!;
+}
+
+function overrideLine(name: string): string {
+  return `One Conquered Notable Passive Skill becomes ${name}`;
+}
+
+beforeAll(() => {
+  registerOracleData();
+  setLatestTreeVersion('poe2', '1_0');
+});
+
+describe('PoE 2 1.0 Timeless Jewel seeds', () => {
+  it.each([
+    [26725, 12545], [60735, 32675], [61834, -21986],
+    [7960, -7487], [55190, -32132], [26196, 3179],
+  ])('rolls the Heroic Tragedy 5998 break value at socket %i', (socketNodeId, breakValue) => {
+    expect(solvePoe2TimelessSocket({
+      jewelType: 'Heroic Tragedy', seed: 5998, socketNodeId, treeVersion: '1_0', dataset,
+    })?.breakValue).toBe(breakValue);
+  });
+
+  it('conquers Staggering Wounds as Natural Energies at Heroic Tragedy 5998 socket 60735', () => {
+    expect(solvePoe2TimelessSocket({
+      jewelType: 'Heroic Tragedy', seed: 5998, socketNodeId: 60735, treeVersion: '1_0', dataset,
+    })?.notables.get(61104)).toMatchObject({
+      nameEn: 'Natural Energies', stats: ['40% increased maximum Energy Shield', '+10% to Lightning Resistance'],
+    });
+  });
+
+  it.each([
+    [60735, 9986, 63086, 7449], [26725, 16946, 4331, 5410], [61834, -6322, 27417, 52245],
+    [7960, -24555, 64139, 46384], [55190, -25917, 5580, 4331], [26196, -30562, 20289, 32148],
+  ])('places single and dual desecrated overrides at Undying Hate 15242 socket %i', (socketNodeId, breakValue, first, second) => {
+    const params = { jewelType: 'Undying Hate' as const, seed: 15242, socketNodeId, treeVersion: '1_0', dataset };
+    const single = solvePoe2TimelessSocket({ ...params, desecratedOverrideNames: ['Kingslayer'] })!;
+    const dual = solvePoe2TimelessSocket({ ...params, desecratedOverrideNames: ['Kingslayer', 'Twisted Steel'] })!;
+    expect(single.breakValue).toBe(breakValue);
+    expect(dual.breakValue).toBe(breakValue);
+    expect(single.desecratedOverrides.map(override => override.targetNodeId)).toEqual([first]);
+    expect(dual.desecratedOverrides.map(override => override.targetNodeId)).toEqual([first, second]);
+    expect(new Set(dual.desecratedOverrides.map(override => override.targetNodeId)).size).toBe(2);
+    expect(dual.notables.get(first)).toMatchObject({ nameEn: 'Kingslayer', overrideSlot: 1 });
+    expect(dual.notables.get(second)).toMatchObject({ nameEn: 'Twisted Steel', overrideSlot: 2 });
+  });
+
+  it.each([
+    ['{desecrated}一个被抑制的核心天赋变为 弑君者', '一个被抑制的核心天赋变为 异形钢铁'],
+    ['{desecrated}一個被征服的核心天賦技能變為 弒君者', '一個被征服的核心天賦技能變為 扭曲堅鋼'],
+  ])('recognizes localized desecrated modifiers %s', (first, second) => {
+    const jewel = socketedJewel(oracleBuild('undying-hate-15242-60735-desecrated-override'), 60735);
+    jewel.explicits = [first, second];
+    expect(solvePoe2TimelessSocket({
+      jewelType: 'Undying Hate', seed: 15242, socketNodeId: 60735, treeVersion: '1_0', dataset, jewel,
+    })?.desecratedOverrides.map(({ targetNodeId, override }) => [targetNodeId, override.dn]))
+      .toEqual([[63086, 'Kingslayer'], [7449, 'Twisted Steel']]);
+  });
+
+  it('rejects the upper tail of an uneven roll and accepts the last in-range draw', () => {
+    const rng = new Poe2TinyMt32([5998, 6, 1, 4, 0]);
+    const draw = vi.spyOn(rng, 'nextUint32')
+      .mockReturnValueOnce(0xffffffff).mockReturnValueOnce(0xfffffffc).mockReturnValueOnce(0xfffffffb);
+    expect(rng.roll(1)).toBe(0);
+    expect(draw).not.toHaveBeenCalled();
+    expect(rng.roll(6)).toBe(5);
+    expect(draw).toHaveBeenCalledTimes(3);
+    draw.mockReturnValueOnce(0xffffffff);
+    expect(rng.roll(65536)).toBe(65535);
+  });
+
+  it('rejects seeds outside each jewel domain and unavailable socket or tree metadata', () => {
+    const params = { jewelType: 'Heroic Tragedy' as const, seed: 5998, socketNodeId: 60735, treeVersion: '1_0', dataset };
+    for (const seed of [99, 8001, 5998.5, NaN]) {
+      expect(solvePoe2TimelessSocket({ ...params, seed })).toBeNull();
+    }
+    for (const seed of [78, 30978]) {
+      expect(solvePoe2TimelessSocket({ ...params, jewelType: 'Undying Hate', seed })).toBeNull();
+    }
+    expect(solvePoe2TimelessSocket({ ...params, socketNodeId: 11184 })).toBeNull();
+    expect(solvePoe2TimelessSocket({ ...params, treeVersion: '0_5' })).toBeNull();
+    const nearSinister = solvePoe2TimelessSocket({ ...params, socketNodeId: 33631 })!;
+    expect(nearSinister.candidateNodeIds).not.toContain(11184);
+    expect(nearSinister.notables.has(11184)).toBe(false);
+  });
+});
+
+describe('PoE 2 desecrated notable Tribute thresholds', () => {
+  it('covers all 25 notables and their 27 stat lines', () => {
+    expect(new Set(overrideLines.map(line => line.name)).size).toBe(25);
+    expect(overrideLines).toHaveLength(27);
+  });
+
+  it.each(overrideLines)('gates $name — $stat at its exact Tribute threshold', ({ name, stat }) => {
+    const { 1: clause, 2: thresholdText } = stat.match(/^(.+) (?:if|while) you have at least (\d+) Tribute$/i)!;
+    const threshold = Number(thresholdText);
+    expect([100, 200]).toContain(threshold);
+    const mods = parseModLines([stat], name, { game: 'poe2' });
+    const tag = { type: 'StatThreshold', stat: 'Tribute', threshold };
+    expect(mods).not.toHaveLength(0);
+    expect(mods).toEqual(parseModLines([clause!], name, { game: 'poe2' })
+      .map(mod => ({ ...mod, tags: [...(mod.tags ?? []), tag] })));
+
+    const base = Math.ceil(threshold / 1.2);
+    for (const [baseTribute, active] of [[base - 1, false], [base, true]] as const) {
+      const db = new ModDB();
+      db.addMods(parseModLines([`+${baseTribute} to Tribute`, '20% increased Tribute'], 'Disciple of Darkness', { game: 'poe2' }));
+      const context = createEmptyEvalContext();
+      context.stats.Tribute = Math.floor(db.calcStat('Tribute').total);
+      context.conditions.EnemyRareOrUnique = true;
+      context.skillTypes = { Cooldown: true };
+      expect(context.stats.Tribute).toBe(active ? threshold : threshold - 1);
+      for (const mod of mods) expect(evaluateModTags(mod, context).active).toBe(active);
+    }
+  });
+
+  it('keeps Kingslayer scoped to hits against rare or unique enemies', () => {
+    const mod = parseModLines([overrideLines.find(line => line.name === 'Kingslayer')!.stat], 'Kingslayer', { game: 'poe2' })[0]!;
+    expect(mod).toMatchObject({ name: 'Damage', type: 'INC', value: 50, keywordFlags: KeywordFlag.Hit });
+    const context = createEmptyEvalContext();
+    context.stats.Tribute = 100;
+    context.conditions.EnemyRareOrUnique = false;
+    expect(evaluateModTags(mod, context).active).toBe(false);
+  });
+
+  it('rejects nested Tribute threshold suffixes', () => {
+    expect(parseModLines(['8% increased Spirit if you have at least 100 Tribute if you have at least 200 Tribute'],
+      'Nested Tribute', { game: 'poe2' })).toEqual([]);
+  });
+});
+
+describe('PoE 2 calculateBuild Timeless conquest', () => {
+  it('recalculates DPS, EHP and Intelligence on a seed edit and discards stale owned overrides', () => {
+    const build = oracleBuild('heroic-tragedy-medved-38615');
+    build.tree.allocatedNodeIds.push(16820);
+    build.config.customMods += '\n+100 to maximum Energy Shield\n100% of Lightning Damage Converted to Fire Damage';
+    const original = calculateBuild(build);
+    expect(build.tree.nodeOverrides).toBeUndefined();
+    expect(original.defence.energyShield).toBe(140);
+
+    build.tree.nodeOverrides = { 16820: {
+      name: 'Manual', stats: ['+3 to Intelligence'], conqueredBy: 'Heroic Tragedy:Medved:100:38615',
+    } };
+    expect(calculateBuild(build).defence.int).toBe(original.defence.int + 3);
+    const jewel = socketedJewel(build, 38615);
+    jewel.explicits = ['Remembrancing 101 songworthy deeds by the line of Medved'];
+    const changed = calculateBuild(build);
+    expect(runCalcSetup(build).nodeOverrides[16820]?.name).toBe('Scorched Earth');
+    expect(changed.defence.int).toBe(original.defence.int + 15);
+    expect(changed.offence.totalDps).toBeGreaterThan(original.offence.totalDps);
+    expect(changed.defence.effectiveHitPool).toBeLessThan(original.defence.effectiveHitPool);
+  });
+
+  it.each<[string, number, number[], (out: CalcOutput) => number | undefined]>([
+    ['Kingslayer', 63086, [], out => out.offence.totalDps],
+    ['Twisted Steel', 36630, [21280, 30047, 18882, 29941, 60829, 36630], out => out.defence.maxFireHitTaken],
+    ['Spiritkeeper', 7449, [26068, 37389, 37644, 46874, 7449], out => out.defence.spirit],
+    ['Calloused Marrow', 46182, [], out => out.defence.life],
+    ['Ephemeral Contact', 63585, [21280, 30047, 18882, 26786, 64352, 44345, 48833, 5564, 63585], out => out.defence.fireMaxResist],
+    ['Certain Hand', 19442, [21280, 30047, 18882, 26786, 30820, 25170, 19442], out => out.defence.blockChance],
+  ])('activates %s only when Disciple of Darkness brings Tribute to 100', (name, target, path, metric) => {
+    const build = oracleBuild('undying-hate-15242-60735-desecrated-override');
+    build.tree.allocatedNodeIds.push(...path, 26068, 37389, 28061, 35878, 50884);
+    build.tree.allocatedNodeIds = [...new Set(build.tree.allocatedNodeIds)];
+    build.config.customMods += '\n+1000 to Armour\n+20% Chance to Block';
+    const jewel = socketedJewel(build, 60735);
+    const seed = 'Glorifying the defilement of 15242 souls in tribute to Amanamu';
+    jewel.explicits = [seed, overrideLine(name)];
+    const setup = runCalcSetup(build);
+    expect(setup.nodeOverrides[target]?.name).toBe(name);
+    expect(setup.nodeOverrides[50884]?.name).toBe('Disciple of Darkness');
+    const baseTribute = setup.db.sum('BASE', 'Tribute');
+    jewel.explicits.push(`+${83 - baseTribute} to Tribute`);
+    expect(runCalcSetup(build).db.getEvalContext().stats.Tribute).toBe(99);
+    const low = calculateBuild(build);
+    jewel.explicits[2] = `+${84 - baseTribute} to Tribute`;
+    expect(runCalcSetup(build).db.getEvalContext().stats.Tribute).toBe(100);
+    const high = calculateBuild(build);
+    expect(metric(high)).toBeGreaterThan(metric(low)!);
+    build.tree.allocatedNodeIds = build.tree.allocatedNodeIds.filter(id => id !== 50884);
+    expect(runCalcSetup(build).db.getEvalContext().stats.Tribute).toBe(84);
+    expect(metric(calculateBuild(build))).toBe(metric(low));
+  });
+
+  it('scales auto-conquered Kingslayer with Time-Lost effect and adds Undying Hate grants once', () => {
+    const build = oracleBuild('undying-hate-15242-60735-desecrated-override');
+    build.tree.allocatedNodeIds.push(27500, 42658, 63566, 30871, 12208, 13619, 23685, 48768);
+    const before = calculateBuild(build);
+    socketedJewel(build, 60735).explicits.push('Conquered Notable Passive Skills also grant +2 to Intelligence');
+    build.tree.socketedJewels![48768] = 'time-lost';
+    build.items['time-lost'] = {
+      id: 'time-lost', name: 'Test Sapphire', baseName: 'Time-Lost Sapphire', rarity: 'RARE',
+      slotType: 'Any', quality: 0, implicits: [],
+      explicits: ['Upgrades Radius to Large', '50% increased Effect of Notable Passive Skills in Radius'],
+    };
+    const { db } = runCalcSetup(build);
+    const damageMods = db.entriesByPrefix('Damage').flatMap(([, mods]) => mods)
+      .filter(mod => mod.sourceNodeId === 63086);
+    const tags = expect.arrayContaining([{ type: 'StatThreshold', stat: 'Tribute', threshold: 100 }]);
+    expect(damageMods).toHaveLength(2);
+    expect(damageMods).toEqual(expect.arrayContaining([
+      expect.objectContaining({ value: 50, tags, source: 'Tree: Kingslayer' }),
+      expect.objectContaining({ value: 25, tags, source: 'Radius Jewel (48768): Test Sapphire' }),
+    ]));
+    const after = calculateBuild(build);
+    expect(after.defence.int).toBe(before.defence.int + 6);
+    expect(after.offence.totalDps).toBeGreaterThan(before.offence.totalDps);
+  });
+
+  it('requires allocated connected sockets, applies Historic limits and refreshes on weapon swap', () => {
+    const build = oracleBuild('heroic-tragedy-medved-38615');
+    build.tree.allocatedNodeIds.push(16820, 27980, 270, 56219, 52764);
+    const abyss = oracleBuild('undying-hate-amanamu-38615');
+    build.items.abyss = { ...socketedJewel(abyss, 38615), id: 'abyss' };
+    build.tree.socketedJewels![17820] = 'abyss';
+    const names = () => runCalcSetup(build).timelessEval.details.map(detail => detail.jewelType);
+    expect(names()).toEqual(['Heroic Tragedy']);
+    build.tree.allocatedNodeIds.push(17820);
+    expect(names()).toEqual(['Undying Hate']);
+    expect(runCalcSetup(build).nodeOverrides[16820]?.name).toBe('Fast Rot');
+    build.config.rawInputs = { ignoreJewelLimits: true };
+    expect(names()).toEqual(['Undying Hate', 'Heroic Tragedy']);
+    expect(runCalcSetup(build).nodeOverrides[28267]?.name).toBe('Druidic Alliance');
+    delete build.config.rawInputs.ignoreJewelLimits;
+    build.tree.allocatedNodeIds = build.tree.allocatedNodeIds.filter(id => id !== 17820 && id !== 38615);
+    build.tree.weaponSet1NodeIds = [38615];
+    build.tree.weaponSet2NodeIds = [17820];
+    for (const [set, name] of [[1, 'Natural Energies'], [2, 'Fast Rot'], [1, 'Natural Energies']] as const) {
+      build.activeWeaponSet = set;
+      expect(runCalcSetup(build).nodeOverrides[16820]?.name).toBe(name);
+    }
+    build.tree.allocatedNodeIds = [getTreeForGame('poe2', '1_0').classStartNodeIds.Witch!, 38615, 17820];
+    build.tree.weaponSet1NodeIds = [];
+    build.tree.weaponSet2NodeIds = [];
+    expect(names()).toEqual([]);
+    expect(runCalcSetup(build).nodeOverrides).toEqual({});
+  });
+});

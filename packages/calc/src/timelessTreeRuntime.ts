@@ -18,6 +18,7 @@ import { matchPoe2TimelessNotable, normalizeStatLineToEn } from '@webpob/i18n';
 import { getJewelRadiusPx, resolveJewelRadiusLabel, scaleStatLineNumeric, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 import { parseModLines } from './modParser.js';
 import { POE1_EXPANSION_SOCKETS } from './poe1/clusterJewelGraph.js';
+import { solvePoe2TimelessSocket, type Poe2SolvedTimelessNotable } from './poe2/poe2TimelessSolver.js';
 import {
   getAllocatedNodesInRadius,
   mkMod,
@@ -869,36 +870,53 @@ export function filterActivePoe2NodeOverrides(
   tree: PassiveTreeData,
 ): NonNullable<TreeSpec['nodeOverrides']> {
   if (!nodeOverrides || !Object.keys(nodeOverrides).length) return {};
-  const active = activeSocketedJewels
+  const owners = activeSocketedJewels
     .filter(entry => !entry.isVoicesOrVirtual && tree.nodes[entry.nodeId]?.kind === 'jewel')
-    .sort((a, b) => a.nodeId - b.nodeId)
-    .find(entry => isHistoricTimelessJewel(entry.jewel, 'poe2'));
-  const parsed = active && parseTimelessJewel(active.jewel, 'poe2');
-  const socket = active && tree.nodes[active.nodeId];
-  const owner = parsed && active && [parsed.jewelType, parsed.conqueror, parsed.seed, active.nodeId].join(':').toLowerCase();
-  const radius = parsed ? getJewelRadiusPx(parsed.radiusLabel, 'poe2', tree.version) : 0;
+    .flatMap(({ nodeId, jewel }) => {
+      const parsed = parseTimelessJewel(jewel, 'poe2');
+      if (!parsed) return [];
+      return [{
+        socket: tree.nodes[nodeId]!,
+        family: parsed.jewelType,
+        fingerprint: [parsed.jewelType, parsed.conqueror, parsed.seed, nodeId].join(':').toLowerCase(),
+        radius: getJewelRadiusPx(parsed.radiusLabel, 'poe2', tree.version),
+      }];
+    });
   const dataset = getTimelessJewelData('poe2');
   const result: NonNullable<TreeSpec['nodeOverrides']> = {};
   for (const [id, override] of Object.entries(nodeOverrides)) {
-    const fingerprint = override.conqueredBy?.trim();
+    const fingerprint = override.conqueredBy?.trim().toLowerCase();
     const family = !fingerprint && matchPoe2TimelessNotable(override, dataset)?.jewelType;
     if (fingerprint || family) {
       const node = tree.nodes[Number(id)];
-      if (!socket || !parsed || node?.kind !== 'notable' || node.ascendancyId ||
-          (fingerprint ? fingerprint.toLowerCase() !== owner : family !== parsed.jewelType) ||
-          Math.hypot(node.x - socket.x, node.y - socket.y) > radius) continue;
+      if (node?.kind !== 'notable' || node.ascendancyId || !owners.some(owner =>
+        (fingerprint ? fingerprint === owner.fingerprint : family === owner.family) &&
+        Math.hypot(node.x - owner.socket.x, node.y - owner.socket.y) <= owner.radius)) continue;
     }
     result[Number(id)] = override;
   }
   return result;
 }
 
+export function resolveEffectivePoe2NodeOverrides(
+  nodeOverrides: TreeSpec['nodeOverrides'],
+  activeSocketedJewels: Parameters<typeof filterActivePoe2NodeOverrides>[1],
+  tree: PassiveTreeData,
+  solvedNotables: ReadonlyMap<number, Poe2SolvedTimelessNotable>,
+): NonNullable<TreeSpec['nodeOverrides']> {
+  const effective = filterActivePoe2NodeOverrides(nodeOverrides, activeSocketedJewels, tree);
+  for (const [id, notable] of solvedNotables) {
+    effective[id] ??= { name: notable.nameEn, stats: notable.stats };
+  }
+  return effective;
+}
+
 export function evaluateTimelessJewels(
-  jewels: ReadonlyArray<{ nodeId: number; jewel: Item }>,
+  jewels: ReadonlyArray<{ nodeId: number; jewel: Item; isVoicesOrVirtual?: boolean }>,
   tree: PassiveTreeData,
   activeTreeNodes: Set<number>,
   options?: EvaluateTimelessJewelsOptions & { ignoreJewelLimits?: boolean },
-): TimelessJewelResult {
+): TimelessJewelResult & { poe2SolvedNotables: ReadonlyMap<number, Poe2SolvedTimelessNotable> } {
   const game = options?.game ?? tree.game;
   const lutLookup = options?.lutLookup;
   const officialSmalls = Boolean(options?.useOfficialSmallNodeRules);
@@ -909,6 +927,8 @@ export function evaluateTimelessJewels(
   const conqueredNodeIds = new Set<number>();
   const replacedKeystones: TimelessJewelKeystoneReplacement[] = [];
   const details: TimelessJewelDetail[] = [];
+  const poe2SolvedNotables = new Map<number, Poe2SolvedTimelessNotable>();
+  const poe2Dataset = game === 'poe2' ? getTimelessJewelData('poe2') : null;
 
   let supremeOstentation = false;
   let lifeGainAsEsPct = 0;
@@ -971,6 +991,21 @@ export function evaluateTimelessJewels(
     let keystonesReplaced = 0;
     let jewelDevotion = 0;
     let lutHits = 0;
+    const solved = game === 'poe2' && (parsed.jewelType === 'Heroic Tragedy' || parsed.jewelType === 'Undying Hate')
+      ? solvePoe2TimelessSocket({
+        jewelType: parsed.jewelType, seed: parsed.seed, socketNodeId: nodeId,
+        treeVersion: tree.version, jewel, dataset: poe2Dataset,
+      })
+      : null;
+    if (solved) {
+      for (const [id, notable] of solved.notables) {
+        const node = tree.nodes[id];
+        if (node?.kind !== 'notable' || node.ascendancyId) continue;
+        if (activeTreeNodes.has(id) && effectiveNodes.has(id)) lutHits++;
+        // The first active Historic socket owns overlaps when jewel limits are ignored.
+        if (!poe2SolvedNotables.has(id)) poe2SolvedNotables.set(id, notable);
+      }
+    }
 
     // 1. Replace allocated Keystones in radius with Conqueror's Keystone
     const conquerorSpec = getConquerorKeystoneSpec(
@@ -1191,7 +1226,7 @@ export function evaluateTimelessJewels(
           });
         }
       }
-      if (lutLookup?.lookupNode) {
+      if (!solved && lutLookup?.lookupNode) {
         for (const node of [...smalls, ...notables]) {
           const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
           if (hit) {
@@ -1246,7 +1281,7 @@ export function evaluateTimelessJewels(
       if (jewelTribute > 0) {
         addedMods.push(mkMod('Tribute', 'BASE', jewelTribute, jewelSrc));
       }
-      if (lutLookup?.lookupNode) {
+      if (!solved && lutLookup?.lookupNode) {
         for (const node of [...smalls, ...notables]) {
           const hit = lutLookup.lookupNode(parsed.jewelType, parsed.seed, node.id, nodeId);
           if (hit) {
@@ -1297,5 +1332,6 @@ export function evaluateTimelessJewels(
     totalDevotion,
     replacedKeystones,
     details,
+    poe2SolvedNotables,
   };
 }

@@ -48,7 +48,7 @@ import {
   resolveActiveAlternateClassStartIds,
 } from './index.js';
 import { computeNodePowerBatch } from './calcBreakdown.js';
-import { getWeaponSlotsForSet, ModFlag, type Build, type Item, type GemDefinition, type CompiledGemMod } from '@webpob/core';
+import { getWeaponSlotsForSet, KeywordFlag, ModFlag, type Build, type Item, type GemDefinition, type CompiledGemMod } from '@webpob/core';
 import { buildToPobXml, parseItemText, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, normalizeStatLineToEn, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from './calcSetup.js';
@@ -65,7 +65,7 @@ import { scaleModNumericValue } from './equipmentAndFlasks.js';
 import { resolveActiveTreeNodes } from './setupTreeCollection.js';
 import { prunePoe2OrphanAllocations } from './poe2/jewelAndTreePoe2.js';
 import { computePoe1HitEnemyResistance } from './offenceCritAndMitigation.js';
-import { snapshots } from './oracleTestFixtures.js';
+import { registerOracleData, snapshots } from './oracleTestFixtures.js';
 
 import { estimatePoe2EnergySource } from './poe2/poe2MetaTriggers.js';
 import { countAffinityTags } from './poe2/poe2Sync2854Affinity.js';
@@ -8193,14 +8193,17 @@ Implicits: 2
       expect(countPoe2EquipmentAugments([makeAugItem(['玛萨留斯之雕像', '法利赛之雕像', '谄媚者之雕像'])])).toEqual({
         idols: 3,
         nonIdols: 0,
+        runes: 0,
       });
       expect(countPoe2EquipmentAugments([makeAugItem(['瑪薩留斯之雕像', '法利賽之雕像', '諂媚者之雕像'])])).toEqual({
         idols: 3,
         nonIdols: 0,
+        runes: 0,
       });
       expect(countPoe2EquipmentAugments([makeAugItem(['Idol of Maxarius', 'Idol of the Pharisee', 'Idol of the Sycophant'])])).toEqual({
         idols: 3,
         nonIdols: 0,
+        runes: 0,
       });
     });
 
@@ -14016,5 +14019,34 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
     }).offence.totalDps;
     expect(crossSetValidFocusDps).toBeGreaterThan(crossSetBaselineDps);
     expect(crossSetStillInvalidSceptreDps).toBeCloseTo(crossSetBaselineDps, 4);
+  });
+});
+
+describe('PoE 2 Timeless Jewel notable conquest', () => {
+  beforeAll(registerOracleData);
+
+  it('replaces Staggering Wounds once with the seeded Heroic Tragedy notable', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2-timeless-heroic-tragedy-5998-60735-conquered')!.xml);
+    expect(build.tree.nodeOverrides).toBeUndefined();
+    const setup = runCalcSetup(build);
+    const mods = setup.db.entriesByPrefix('').flatMap(([, group]) => group).filter(mod => mod.sourceNodeId === 61104);
+    expect(mods).toHaveLength(2);
+    expect(mods).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'EnergyShield', value: 40, source: 'Tree: Natural Energies' }),
+      expect.objectContaining({ name: 'LightningResist', value: 10, source: 'Tree: Natural Energies' }),
+    ]));
+  });
+
+  it('places Kingslayer on Strike Fast and applies its hit damage at exactly 100 Tribute', () => {
+    const build = xmlToBuild(snapshots.find(s => s.id === 'poe2-timeless-undying-hate-15242-60735-desecrated-override')!.xml);
+    const jewel = build.items[build.tree.socketedJewels![60735]!]!;
+    const active = runCalcSetup(build);
+    expect(active.nodeOverrides[63086]?.name).toBe('Kingslayer');
+    expect(active.db.getEvalContext().stats.Tribute).toBe(100);
+    const damage = active.db.sum('INC', 'Damage', ModFlag.Hit, KeywordFlag.Hit);
+    jewel.explicits = jewel.explicits.map(line => line === '+75 to Tribute' ? '+74 to Tribute' : line);
+    const inactive = runCalcSetup(build);
+    expect(inactive.db.getEvalContext().stats.Tribute).toBe(99);
+    expect(inactive.db.sum('INC', 'Damage', ModFlag.Hit, KeywordFlag.Hit)).toBe(damage - 50);
   });
 });

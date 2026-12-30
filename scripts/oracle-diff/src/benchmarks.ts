@@ -11080,6 +11080,57 @@ Historic
   });
 }
 
+const witchPathTo60735 = '54447,44871,56216,9485,60685,42736,4203,30555,53960,8975,61196,56045,24647,43691,21746,32701,29517,65009,60505,28050,63888,11882,42460,46182,33838,60735';
+for (const { id, title, jewel, nodes, seed, faction, override } of [
+  {
+    id: 'poe2-timeless-heroic-tragedy-5998-60735-conquered',
+    title: 'PoE 2 — Heroic Tragedy 5998 turns Staggering Wounds into Natural Energies',
+    jewel: 'Heroic Tragedy',
+    nodes: '21280,30047,18882,29941,28268,61104',
+    seed: 'Remembrancing 5998 songworthy deeds by the line of Medved',
+    faction: 'Kalguur',
+    override: '',
+  },
+  {
+    id: 'poe2-timeless-undying-hate-15242-60735-desecrated-override',
+    title: 'PoE 2 — Undying Hate 15242 grants Kingslayer with at least 100 Tribute',
+    jewel: 'Undying Hate',
+    nodes: '63086,24525,56270,57517,65059,35901',
+    seed: 'Glorifying the defilement of 15242 souls in tribute to Amanamu',
+    faction: 'Abyssals',
+    // Five conquered small passives supply the remaining 25 Tribute.
+    override: '\n+75 to Tribute\n{desecrated}One Conquered Notable Passive Skill becomes Kingslayer',
+  },
+]) {
+  ORACLE_BENCHMARKS.push({
+    id, title, game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="${witchPathTo60735},${nodes},${campaignNodes}">
+    <Sockets><Socket nodeId="60735" itemId="1"/></Sockets>
+  </Spec></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1" set1="true" set2="true">
+    <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">
+Rarity: UNIQUE
+${jewel}
+Timeless Jewel
+Limited to: 1 Historic
+Radius: Very Large
+Implicits: 0
+${seed}
+Passives in radius are Conquered by the ${faction}
+Historic${override}
+  </Item><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyIsBoss" string="Boss"/>
+    <Input name="customMods" string="+100 to maximum Energy Shield"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  });
+}
+
 ORACLE_BENCHMARKS.push(
   {
     id: 'poe1_eldritch_pinnacle_gloves',
