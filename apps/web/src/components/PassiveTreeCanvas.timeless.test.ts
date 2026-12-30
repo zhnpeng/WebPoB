@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createEmptyBuild, registerTimelessJewelData, registerTreeData } from '@webpob/data';
+import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTimelessJewelData, registerTreeData } from '@webpob/data';
 import type { Build, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { useWebPobStore as store } from '../store/useWebPobStore';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
@@ -97,7 +97,7 @@ function elements(node: any): any[] {
 }
 const byId = (root: any, id: string) => elements(root).find(n => n.props?.['data-testid'] === id);
 const content = (root: any): string => Array.isArray(root) ? root.map(content).join('')
-  : typeof root === 'string' ? root : root?.props ? content(root.props.children) : '';
+  : typeof root === 'string' || typeof root === 'number' ? String(root) : root?.props ? content(root.props.children) : '';
 
 it.each([false, true])('opens the focused picker from the tree and applies, undoes and resets a selection (mobile = %s)', mobile => {
   const build = createEmptyBuild('poe2');
@@ -282,6 +282,97 @@ function heroic(seed = 100, leader = 'Medved'): Item {
     explicits: [`Remembrancing ${seed} songworthy deeds by the line of ${leader}`],
   };
 }
+
+it('opens each socket summary and the second socket’s conquered notable in the owning picker', () => {
+  const read = (file: string) => JSON.parse(readFileSync(new URL('../../public/data/' + file, import.meta.url), 'utf8'));
+  const tree = hydrateCompactTree(read('poe2-tree-1_0.json'));
+  registerTreeData(tree);
+  registerTimelessJewelData('poe2', read('poe2-timeless-jewels.json'));
+  const build = createEmptyBuild('poe2');
+  build.classId = 'Witch';
+  build.tree.treeVersion = tree.version;
+  const allocated = new Set([tree.classStartNodeIds.Witch!]);
+  for (const id of [38615, 17820, 33722]) {
+    for (const node of findShortestPathToNode(tree, allocated, id)) allocated.add(node);
+  }
+  build.tree.allocatedNodeIds = [...allocated];
+  build.items.historic = heroic();
+  build.items.abyss = {
+    ...heroic(), id: 'abyss', name: 'Undying Hate', explicits: ['Glorifying the defilement of 100 souls in tribute to Amanamu'],
+  };
+  build.tree.socketedJewels = { 38615: 'historic', 17820: 'abyss' };
+  build.config.rawInputs = { ignoreJewelLimits: true };
+  store.setState({ build, locale: 'zh-CN', calc: createEmptyCalcOutput(build), past: [], future: [], canUndo: false, canRedo: false });
+  vi.stubGlobal('window', { innerWidth: 1440, clearTimeout, setTimeout });
+  const surface = {
+    clientWidth: 1440, clientHeight: 1200,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1440, height: 1200 }),
+  };
+  const canvasSlots: any[] = [];
+  const render = () => {
+    const root = renderWithHooks(canvasSlots, PassiveTreeCanvas);
+    root.props.ref.current = surface;
+    const canvas = elements(root).find(n => n.type === 'canvas');
+    canvas.props.ref.current = surface;
+    return { root, canvas };
+  };
+  const eventFor = (id: number, button: number) => ({
+    currentTarget: surface, clientX: surface.clientWidth / 2 + tree.nodes[id]!.x * 0.08,
+    clientY: surface.clientHeight / 2 + tree.nodes[id]!.y * 0.08,
+    pointerType: 'mouse', button, preventDefault: vi.fn(),
+  });
+  const hover = (id: number) => {
+    render().canvas.props.onPointerMove(eventFor(id, 0));
+    return byId(render().root, 'tree-node-tooltip');
+  };
+  const picker = () => elements(render().root).find(el => el.props?.context && el.props?.onClose);
+  const summary = (id: number) => elements(hover(id)).find(el => el.type === TimelessSocketSummary);
+  try {
+    for (const [id, jewelType, text] of [
+      [17820, 'Undying Hate', '属性小点 +3 贡品'],
+      [38615, 'Heroic Tragedy', '保持原效果'],
+    ] as const) {
+      const { props } = summary(id);
+      expect(props.context).toMatchObject({ socketNodeId: id, parsed: { jewelType } });
+      expect(content(TimelessSocketSummary(props))).toContain(text);
+      props.onOpen();
+      expect(picker()?.props.context.socketNodeId).toBe(id);
+      picker().props.onClose();
+    }
+
+    const tooltip = hover(28267);
+    expect(content(tooltip)).toContain('德鲁伊同盟');
+    byId(render().root, 'tree-search-input').props.onChange({ target: { value: '德鲁伊同盟' } });
+    expect(byId(render().root, 'tree-search-next-btn')).toBeDefined();
+    const notice = elements(tooltip).find(el => el.type === ConqueredNotableNotice);
+    notice.props.onOpen();
+    expect(picker()?.props).toMatchObject({ initialNodeId: 28267, context: { socketNodeId: 38615 } });
+    picker().props.onClose();
+
+    const event = eventFor(28267, 2);
+    const { props: canvas } = render().canvas;
+    canvas.onContextMenu(event);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    canvas.onPointerDown(event);
+    canvas.onPointerUp(event);
+    const modal = picker();
+    expect(modal?.props).toMatchObject({ initialNodeId: 28267, context: { socketNodeId: 38615 } });
+    const dialog = renderWithHooks([], () => Poe2ConqueredNotableModal(modal.props));
+    expect(content(dialog)).toContain('插槽 #38615');
+    expect(content(byId(dialog, 'poe2-conquered-active-result'))).toContain('德鲁伊同盟');
+    expect(content(byId(dialog, 'poe2-conquered-node-select'))).not.toContain('勇者之心');
+
+    const limited = { ...build, config: { ...build.config, rawInputs: { ignoreJewelLimits: false } } };
+    store.setState({ build: limited });
+    expect(picker()).toBeUndefined();
+    expect(summary(38615)).toBeUndefined();
+    expect(summary(17820)?.props.context.socketNodeId).toBe(17820);
+    expect(content(hover(28267))).not.toContain('德鲁伊同盟');
+    expect(byId(render().root, 'tree-search-next-btn')).toBeUndefined();
+  } finally {
+    registerTimelessJewelData('poe2', null);
+  }
+});
 
 function mountTree(locale: Locale = 'zh-CN', live = false) {
   const socketId = live ? 60735 : 2;

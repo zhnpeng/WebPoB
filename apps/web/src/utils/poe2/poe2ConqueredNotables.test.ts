@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { createEmptyBuild, hydrateCompactTree, registerTimelessJewelData } from '@webpob/data';
+import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTimelessJewelData } from '@webpob/data';
 import { POE2_TIMELESS_DESECRATED_OVERRIDES } from '@webpob/i18n';
 import { workshopSeedInput } from '../../components/poe2/Poe2JewelWorkshopModal';
 import {
-  formatPoe2ConqueredByKey, isPoe2NodeOverrideActiveForContext,
-  lookupPoe2TimelessPassiveByName, localizePoe2TimelessStat, resolveActivePoe2TimelessContext, resolvePoe2TimelessPassive,
+  findPoe2TimelessContextForNode, formatPoe2ConqueredByKey, isPoe2NodeOverrideActiveForContext,
+  lookupPoe2TimelessPassiveByName, localizePoe2TimelessStat, resolveActivePoe2TimelessContext,
+  resolveActivePoe2TimelessContexts, resolvePoe2TimelessPassive,
 } from './poe2ConqueredNotables';
 
 const tree = hydrateCompactTree(JSON.parse(readFileSync(
@@ -28,6 +29,45 @@ function timelessBuild(abyss = false) {
 const official = JSON.parse(readFileSync(new URL('../../../public/data/poe2-timeless-jewels.json', import.meta.url), 'utf8'));
 type Row = { id: string; dn: string; dnZh: string; dnZhTw: string; dnZhAliases?: string[]; sd: string[] };
 const rows = (Object.values(official.legionPassives) as Row[]).filter(row => /^(kalguur|abyss)_/.test(row.id));
+
+it('gives overlaps to the lowest active Historic socket and honors the limit when enabled', () => {
+  registerTimelessJewelData('poe2', official);
+  try {
+    const build = timelessBuild();
+    build.classId = 'Witch';
+    const allocated = new Set([tree.classStartNodeIds.Witch!]);
+    for (const id of [38615, 17820, 33722]) {
+      for (const node of findShortestPathToNode(tree, allocated, id)) allocated.add(node);
+    }
+    build.tree.allocatedNodeIds = [...allocated];
+    build.items.abyss = { ...timelessBuild(true).items.timeless!, id: 'abyss' };
+    build.tree.socketedJewels![17820] = 'abyss';
+    build.config.rawInputs = { ignoreJewelLimits: true };
+
+    const contexts = resolveActivePoe2TimelessContexts(build, tree);
+    expect(contexts.map(context => context.socketNodeId)).toEqual([17820, 38615]);
+    const [first, second] = contexts;
+    for (const id of [33722, 16820, 55048]) {
+      expect(findPoe2TimelessContextForNode(contexts, id)).toBe(first);
+      expect(second!.nodesInRadius.some(node => node.id === id)).toBe(false);
+    }
+    expect(first!.keystones.map(node => node.id)).toContain(55048);
+    expect(second!.keystones.map(node => node.id)).not.toContain(55048);
+    expect(first!.notables.map(node => node.id)).toContain(16820);
+    expect(second!.notables.map(node => node.id)).not.toContain(16820);
+    expect(findPoe2TimelessContextForNode(contexts, 28267)).toBe(second);
+    const override = { name: 'Scorched Earth', stats: ['40% increased Fire Damage'], conqueredBy: 'Heroic Tragedy:Medved:100:38615' };
+    for (const [id, active] of [[28267, true], [16820, false]] as const) {
+      expect(isPoe2NodeOverrideActiveForContext(id, override, findPoe2TimelessContextForNode(contexts, id))).toBe(active);
+    }
+
+    build.config.rawInputs.ignoreJewelLimits = false;
+    expect(resolveActivePoe2TimelessContexts(build, tree).map(context => context.socketNodeId)).toEqual([17820]);
+    expect(resolveActivePoe2TimelessContext(build, tree)?.socketNodeId).toBe(17820);
+  } finally {
+    registerTimelessJewelData('poe2', null);
+  }
+});
 
 it.each([false, true])('matches official names and stats with metadata registered = %s', loaded => {
   registerTimelessJewelData('poe2', loaded ? official : null);

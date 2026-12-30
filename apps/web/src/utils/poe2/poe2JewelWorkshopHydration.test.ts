@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Build, Item, Locale } from '@webpob/core';
+import { stripItemModTags, type Build, type Item, type Locale } from '@webpob/core';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerGemsData, registerTreeData } from '@webpob/data';
 import { encodeBuildToPobCode, importBuildFromCode, parseItemText } from '@webpob/codec';
-import { localizeStatLine, localizeText } from '@webpob/i18n';
+import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, toSimplifiedZh } from '@webpob/i18n';
 import { Poe2JewelWorkshopModal } from '../../components/poe2/Poe2JewelWorkshopModal';
 import { allocateAndSocketJewelInBuild, resolveReusableSocketJewelId } from '../itemBuildTransition';
 import { listDiscoverableJewelSockets } from '../jewelSocketDiscovery';
@@ -158,6 +158,82 @@ describe('PoE 2 workshop item hydration', () => {
       expect.objectContaining({ line: '+5 to Dexterity', crafted: true }),
     ]));
     expect(source).toEqual(before);
+  });
+  it.each([false, true])('replaces an imported implicit Timeless override and keeps other modifiers (extra implicit = %s)', extraImplicit => {
+    const certainHand = '{desecrated}One Conquered Notable Passive Skill becomes Certain Hand';
+    const unburdenedShadow = '{desecrated}One Conquered Notable Passive Skill becomes Unburdened Shadow';
+    const fireResistance = '{unscalable}{tags:resistance}+8% to Fire Resistance';
+    const grant = '{desecrated}Conquered Attribute Passive Skills also grant +2 to Tribute';
+    const seed = extraImplicit
+      ? 'Subjugating 20173 souls in the thrall of Amanamu'
+      : 'Glorifying the defilement of 20173 souls in tribute to Amanamu';
+    const source = parseItemText([
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Radius: Very Large',
+      `Implicits: ${extraImplicit ? 2 : 1}`, certainHand, ...(extraImplicit ? [fireResistance] : []),
+      seed, 'Passives in radius are Conquered by the Abyssals', grant, '{crafted}+5 to Dexterity', 'Corrupted',
+    ].join('\n'), 'imported', 'poe2')!;
+    expect(source.implicits.map(stripItemModTags)).toContain(stripItemModTags(certainHand));
+    expect(source.modLines).toContainEqual(expect.objectContaining({
+      bucket: 'implicit', line: stripItemModTags(certainHand), desecrated: true,
+    }));
+    expect(parse(source)?.desecratedOverrides).toEqual(['Certain Hand', '']);
+    const before = structuredClone(source);
+    const params: Parameters = { kind: 'Undying Hate', seed: 20174, conqueror: 'Amanamu' };
+    for (const desecratedOverrides of [['Certain Hand', 'Unburdened Shadow'], ['', '']] as [string, string][]) {
+      const expected = desecratedOverrides[0] ? [certainHand, unburdenedShadow] : [];
+      const merged = mergePoe2WorkshopItemWithSource(craft({ ...params, desecratedOverrides }), source, { tree, edited: true });
+      expect(merged.implicits).toEqual(source.implicits.filter(line => stripItemModTags(line) !== stripItemModTags(certainHand)));
+      expect(merged.explicits.filter(line => line.includes('Notable Passive Skill becomes'))).toEqual(expected);
+      const moved = merged.modLines!.filter(mod => mod.line.includes('Notable Passive Skill becomes'));
+      expect(moved).toEqual(expected.map(line => ({ bucket: 'explicit', line: line.replace('{desecrated}', ''), desecrated: true })));
+      expect(merged.modLines).toEqual(expect.arrayContaining(source.modLines!.filter(mod =>
+        /Fire Resistance|also grant|Dexterity/.test(mod.line))));
+      expect(merged.rawText?.split('\n').filter(line => line.includes('Notable Passive Skill becomes'))).toEqual(expected);
+      expect(merged.rawText).toContain(`Implicits: ${Number(extraImplicit)}\n`);
+      expect(merged.rawText).toContain(grant);
+      expect(merged.rawText).toContain('{crafted}+5 to Dexterity');
+      expect(merged.rawText).not.toContain(seed);
+      const roundTrip = parseItemText(merged.rawText!, 'round-trip', 'poe2')!;
+      expect(roundTrip.corrupted).toBe(true);
+      expect(roundTrip.implicits).toEqual(merged.implicits);
+      expect(parse(roundTrip)).toEqual({ ...params, desecratedOverrides });
+    }
+    expect(source).toEqual(before);
+  });
+  it.each([false, true])('hydrates and replaces official Traditional Chinese text (simplified = %s)', simplified => {
+    const params: Parameters = {
+      kind: 'Undying Hate', seed: 20173, conqueror: 'Amanamu', desecratedOverrides: ['Certain Hand', 'Unburdened Shadow'],
+    };
+    const seed = 'Glorifying the defilement of 20173 souls in tribute to Amanamu';
+    const modifiers = [
+      '{desecrated}一個被征服的核心天賦技能變為 無疑之手',
+      '{desecrated}一個被征服的核心天賦技能變為 無拘暗影',
+      localizeStatLine(seed, 'zh-TW', 'poe2'),
+      '範圍內的天賦被深淵征服',
+    ];
+    const raw = [
+      '物品種類: 珠寶', '稀有度: 傳奇', '不朽恨意', '永恆珠寶', '--------', '僅限: 1 歷史', '--------', 'Implicits: 1',
+      ...modifiers.map(line => simplified ? toSimplifiedZh(line) : line),
+    ].join('\n');
+    const source = parseItemText(raw, 'imported', 'poe2')!;
+    expect(parse(source)).toEqual(params);
+    expect(parse({ ...source, rawText: undefined })).toEqual(params);
+    const next = { ...params, seed: 20174 };
+    const merged = mergePoe2WorkshopItemWithSource(craft(next), source, { tree, edited: true });
+    expect(merged.implicits).toEqual([]);
+    expect(merged.explicits).toEqual(craft(next).explicits);
+    expect(merged.rawText?.match(/Limited to: 1 Historic/g)).toHaveLength(1);
+    expect(merged.rawText).not.toMatch(/20173|无疑之手|无拘暗影|無疑之手|無拘暗影/);
+    expect(parse(parseItemText(merged.rawText!, 'round-trip', 'poe2'))).toEqual(next);
+  });
+  it('hydrates all simplified Traditional Chinese override names from structured lines', () => {
+    const item = craft({ kind: 'Undying Hate', seed: 20173, conqueror: 'Amanamu' });
+    for (const { en, zhTw } of POE2_TIMELESS_DESECRATED_OVERRIDES) {
+      const alias = toSimplifiedZh(`一個被征服的核心天賦技能變為 ${zhTw}`);
+      const source = { ...item, rawText: undefined, implicits: [`{desecrated}${alias}`] };
+      expect(parse(source)?.desecratedOverrides, alias).toEqual([en, '']);
+      expect(mergePoe2WorkshopItemWithSource(item, source, { tree, edited: true }).implicits).toEqual([]);
+    }
   });
   it('promotes Magic Time-Lost jewels only above two affixes and retains non-explicit provenance', () => {
     const rolls = [roll('JewelRadiusAreaofEffect', '3')];

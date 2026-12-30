@@ -1,6 +1,6 @@
 import { getWeaponSetNodeIds, type Build, type Locale, type PassiveTreeData, type TimelessJewelDataset } from '@webpob/core';
 import {
-  filterActiveHistoricJewels, getJewelRadiusPx, parseTimelessJewel,
+  filterActiveHistoricJewels, getJewelRadiusPx, getPoe2TimelessTreeSolverData, parseTimelessJewel,
   prunePoe2OrphanAllocations, resolveActiveSocketedJewels, solvePoe2TimelessSocket,
 } from '@webpob/calc';
 import { getTimelessJewelData } from '@webpob/data';
@@ -267,29 +267,36 @@ export function poe2KeystoneTable() {
   return keystoneTable;
 }
 
-export function resolveActivePoe2TimelessContext(build: Build, tree: PassiveTreeData) {
-  if (build.game !== 'poe2') return null;
+export function resolveActivePoe2TimelessContexts(build: Build, tree: PassiveTreeData) {
+  if (build.game !== 'poe2') return [];
   // Skip graph pruning for builds without a Timeless Jewel.
   if (!Object.values(build.tree.socketedJewels ?? {}).some(id => {
     const item = build.items[id];
     return item && parseTimelessJewel(item, 'poe2');
-  })) return null;
+  })) return [];
   const allocated = new Set([...build.tree.allocatedNodeIds, ...getWeaponSetNodeIds(build.tree, build.activeWeaponSet)]);
   prunePoe2OrphanAllocations(build, tree, allocated);
-  const jewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, allocated), 'poe2');
-  for (const { nodeId: socketNodeId, jewel } of jewels) {
+  const ignoreJewelLimits = Boolean(build.config.rawInputs?.ignoreJewelLimits) &&
+    Boolean(getPoe2TimelessTreeSolverData(tree.version));
+  const jewels = filterActiveHistoricJewels(resolveActiveSocketedJewels(build, tree, allocated), 'poe2', ignoreJewelLimits);
+  const ownedNodeIds = new Set<number>();
+  const nodes = Object.values(tree.nodes);
+  return jewels.flatMap(({ nodeId: socketNodeId, jewel }) => {
     const socket = tree.nodes[socketNodeId];
     const parsed = parseTimelessJewel(jewel, 'poe2');
-    if (!socket || !parsed || (parsed.jewelType !== 'Heroic Tragedy' && parsed.jewelType !== 'Undying Hate')) continue;
+    if (!socket || !parsed || (parsed.jewelType !== 'Heroic Tragedy' && parsed.jewelType !== 'Undying Hate')) return [];
     const solved = solvePoe2TimelessSocket({ jewelType: parsed.jewelType, seed: parsed.seed, socketNodeId, treeVersion: tree.version, jewel });
     const candidateIds = solved && new Set(solved.candidateNodeIds);
     const radiusPx = getJewelRadiusPx(parsed.radiusLabel, 'poe2', tree.version);
-    const nodesInRadius = Object.values(tree.nodes).filter(node =>
-      !node.isClassOptionShadow && !node.ascendancyId && !isPoe2SinisterJewelSocketId(node.id) &&
+    const nodesInRadius = nodes.filter(node =>
+      !ownedNodeIds.has(node.id) && !node.isClassOptionShadow && !node.ascendancyId && !isPoe2SinisterJewelSocketId(node.id) &&
       (node.kind === 'keystone' || node.kind === 'notable' || node.kind === 'small') &&
       (node.kind === 'notable' && candidateIds
         ? candidateIds.has(node.id)
         : (node.x - socket.x) ** 2 + (node.y - socket.y) ** 2 <= radiusPx ** 2));
+    // The filter orders active jewels by socket ID. Even an unchanged small
+    // passive in a Heroic Tragedy radius is unavailable to later jewels.
+    for (const node of nodesInRadius) ownedNodeIds.add(node.id);
     const keystone = poe2KeystoneTable()[`${parsed.jewelType}:${parsed.conqueror}`.toLowerCase()];
     const keystones = nodesInRadius.filter(node => node.kind === 'keystone' && keystone);
     const notables = nodesInRadius.filter(node => node.kind === 'notable')
@@ -297,12 +304,19 @@ export function resolveActivePoe2TimelessContext(build: Build, tree: PassiveTree
     const catalog = getCatalog();
     const candidates = parsed.jewelType === 'Heroic Tragedy' ? catalog.kalguur : catalog.abyss;
     const desecratedOverrides = parsed.jewelType === 'Undying Hate' ? catalog.desecrated : [];
-    return { jewel, socketNodeId, parsed, radiusPx, allocated, nodesInRadius, keystones, keystone, notables, candidates, solved, desecratedOverrides };
-  }
-  return null;
+    return [{ jewel, socketNodeId, parsed, radiusPx, allocated, nodesInRadius, keystones, keystone, notables, candidates, solved, desecratedOverrides }];
+  });
 }
 
-export type Poe2TimelessContext = NonNullable<ReturnType<typeof resolveActivePoe2TimelessContext>>;
+export type Poe2TimelessContext = ReturnType<typeof resolveActivePoe2TimelessContexts>[number];
+
+export function resolveActivePoe2TimelessContext(build: Build, tree: PassiveTreeData): Poe2TimelessContext | null {
+  return resolveActivePoe2TimelessContexts(build, tree)[0] ?? null;
+}
+
+export function findPoe2TimelessContextForNode(contexts: readonly Poe2TimelessContext[], nodeId: number) {
+  return contexts.find(context => context.nodesInRadius.some(node => node.id === nodeId)) ?? null;
+}
 
 export function formatPoe2ConqueredByKey(
   parsed: { jewelType: string; conqueror: string; seed: number },

@@ -1,4 +1,4 @@
-import { formatPoe2ConqueredByKey, localizePoe2TimelessStat, resolveActivePoe2TimelessContext } from './poe2ConqueredNotables';
+import { formatPoe2ConqueredByKey, localizePoe2TimelessStat, resolveActivePoe2TimelessContext, resolveActivePoe2TimelessContexts } from './poe2ConqueredNotables';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import type { Item, Locale, PassiveTreeData } from '@webpob/core';
 import { localizeStatLine } from '@webpob/i18n';
 import {
   createEmptyBuild,
+  findShortestPathToNode,
   getTreeForGame,
   hydrateCompactTree,
   registerTimelessJewelData,
@@ -50,6 +51,42 @@ describe('PoE 2 1.0 live Timeless Jewel notables', () => {
   };
   const heroic = 'Remembrancing 5998 songworthy deeds by the line of Medved';
   const abyss = 'Glorifying the defilement of 15242 souls in tribute to Amanamu';
+
+  it('annotates each socket’s own passives and gives its overlaps to the first socket', () => {
+    const build = createSocketed('Heroic Tragedy', ['Remembrancing 100 songworthy deeds by the line of Medved'], 38615);
+    build.classId = 'Witch';
+    build.tree.treeVersion = tree.version;
+    const allocated = new Set([tree.classStartNodeIds.Witch!]);
+    for (const id of [38615, 17820, 33722]) {
+      for (const node of findShortestPathToNode(tree, allocated, id)) allocated.add(node);
+    }
+    build.tree.allocatedNodeIds = [...allocated];
+    build.items.abyss = { ...createSocketed('Undying Hate', [abyss]).items.timeless!, id: 'abyss' };
+    build.tree.socketedJewels![17820] = 'abyss';
+    build.config.rawInputs = { ignoreJewelLimits: true };
+    const contexts = resolveActivePoe2TimelessContexts(build, tree);
+    const annotations = buildPoe2TimelessNodeAnnotations(build, tree);
+    expect(annotations.get(28267)).toMatchObject({
+      jewelNodeId: 38615, resolutionSource: 'solved', newNameEn: 'Druidic Alliance', newNameZh: '德鲁伊同盟',
+    });
+    expect(annotations.get(33722)).toMatchObject({ jewelNodeId: 17820, mode: 'add', stats: ['+3 to Tribute'] });
+    expect(annotations.get(16820)?.jewelNodeId).toBe(17820);
+    expect(annotations.get(55048)).toMatchObject({ jewelNodeId: 17820, isKeystone: true, newNameEn: 'Sacrifice of Flesh' });
+    const [first, second] = contexts;
+    // An explicit list can arrive out of order and contain independently resolved contexts.
+    const independentSecond = resolveActivePoe2TimelessContext({ ...build, tree: { ...build.tree, socketedJewels: { 38615: 'timeless' } } }, tree)!;
+    expect(buildPoe2TimelessNodeAnnotations(build, tree, [independentSecond, first!])).toEqual(annotations);
+    expect(buildPoe2TimelessNodeAnnotations(build, tree, second).get(28267)).toEqual(annotations.get(28267));
+
+    build.config.rawInputs.ignoreJewelLimits = false;
+    const limited = buildPoe2TimelessNodeAnnotations(build, tree);
+    expect(limited.has(28267)).toBe(false);
+    expect(new Set([...limited.values()].map(annotation => annotation.jewelNodeId))).toEqual(new Set([17820]));
+
+    build.config.rawInputs.ignoreJewelLimits = true;
+    build.tree.socketedJewels = { 17820: 'timeless', 38615: 'abyss' };
+    expect(buildPoe2TimelessNodeAnnotations(build, tree).has(33722)).toBe(false);
+  });
 
   it('solves Natural Energies and restores it when the manual replacement is cleared', () => {
     const build = createSocketed('Heroic Tragedy', [heroic]);
