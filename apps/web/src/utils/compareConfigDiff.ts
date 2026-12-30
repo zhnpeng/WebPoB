@@ -232,17 +232,37 @@ export function isValidConfigForCopy(config: unknown): config is BuildConfig {
 
 export function buildSafeReferenceConfigPatch(
   currentConfig: BuildConfig, referenceConfig: unknown, game: GameId,
+  context?: { currentTreeVersion?: string; referenceTreeVersion?: string; referenceGame?: GameId },
 ): { ok: true; patch: BuildConfig } | { ok: false; reason: "invalid_config" } {
   if (!isValidConfigForCopy(referenceConfig)) return { ok: false, reason: "invalid_config" };
   // updateConfig merges this patch. Clear missing eligible settings in that same edit.
   const patch = createDefaultConfig();
   for (const key of Object.keys(fields) as Field[]) {
     if (!eligible(key, game) || key === "importedPartyMods") continue;
+    if (key === "festeringWoundsStacks") {
+      const hasFestering = Object.hasOwn(referenceConfig, key) || Object.hasOwn(currentConfig, key) ||
+        Boolean(referenceConfig.rawInputs && ("multiplierFesteringWounds" in referenceConfig.rawInputs || "multiplierFesteringWoundStackCount" in referenceConfig.rawInputs)) ||
+        Boolean(currentConfig.rawInputs && ("multiplierFesteringWounds" in currentConfig.rawInputs || "multiplierFesteringWoundStackCount" in currentConfig.rawInputs));
+      if (hasFestering) {
+        const refStacks = supportsFesteringWounds(game, context?.currentTreeVersion) &&
+          supportsFesteringWounds(context?.referenceGame ?? game, context?.referenceTreeVersion)
+          ? getEffectiveFesteringWoundsStacks(referenceConfig)
+          : 0;
+        patch.festeringWoundsStacks = refStacks > 0 ? refStacks : undefined;
+      }
+      continue;
+    }
     if (Object.hasOwn(referenceConfig, key) || Object.hasOwn(currentConfig, key))
       Object.assign(patch, { [key]: referenceConfig[key] });
   }
-  if (currentConfig.rawInputs || referenceConfig.rawInputs)
-    patch.rawInputs = safeRawInputs(referenceConfig.rawInputs, game);
+  if (currentConfig.rawInputs || referenceConfig.rawInputs) {
+    const cleanedRaw = safeRawInputs(referenceConfig.rawInputs, game);
+    if (cleanedRaw) {
+      delete cleanedRaw.multiplierFesteringWounds;
+      delete cleanedRaw.multiplierFesteringWoundStackCount;
+    }
+    patch.rawInputs = cleanedRaw;
+  }
   if (currentConfig.importedPartyMods || referenceConfig.importedPartyMods)
     patch.importedPartyMods = structuredClone(safePartyMods(referenceConfig.importedPartyMods, game));
   return { ok: true, patch };
@@ -326,9 +346,11 @@ export function diffBuildConfigs(
     if (key === "importedPartyMods")
       add(key, key, category, label, safePartyMods(currentConfig[key], game), safePartyMods(referenceConfig[key], game));
     else if (key === "festeringWoundsStacks") {
-      const currentStacks = supportsFesteringWounds(game, context?.currentTreeVersion)
-        ? getEffectiveFesteringWoundsStacks(currentConfig) : 0;
-      const referenceStacks = supportsFesteringWounds(context?.referenceGame ?? game, context?.referenceTreeVersion)
+      const currentSupported = supportsFesteringWounds(game, context?.currentTreeVersion);
+      const referenceSupported = supportsFesteringWounds(context?.referenceGame ?? game, context?.referenceTreeVersion);
+      if (!currentSupported && !referenceSupported) continue;
+      const currentStacks = currentSupported ? getEffectiveFesteringWoundsStacks(currentConfig) : 0;
+      const referenceStacks = referenceSupported
         ? getEffectiveFesteringWoundsStacks({
           festeringWoundsStacks: referenceConfig.festeringWoundsStacks,
           rawInputs: record(referenceConfig.rawInputs) ? referenceConfig.rawInputs : undefined,

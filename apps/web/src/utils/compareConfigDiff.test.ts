@@ -168,4 +168,36 @@ describe("safe reference configuration", () => {
     expect(read("rawInputs.spectreIds")).toMatch(/(Raw value|原始值).*Metadata\/Monsters\/B/);
     expect(read("rawInputs.unknown")).toContain("Second");
   });
+
+  it("canonicalizes Festering Wounds raw aliases and enforces PoE 2 1_0 tree-version gates on copy and diff", () => {
+    const currentWithRaw = { ...base, rawInputs: { multiplierFesteringWounds: 15 } };
+    const referenceWithAlias = { ...base, rawInputs: { multiplierFesteringWoundStackCount: 18 } };
+    const promoted = buildSafeReferenceConfigPatch(currentWithRaw, referenceWithAlias, "poe2", {
+      currentTreeVersion: "1_0",
+      referenceTreeVersion: "1_0",
+    });
+    expect(promoted.ok).toBe(true);
+    if (promoted.ok) {
+      expect(promoted.patch.festeringWoundsStacks).toBe(18);
+      expect(promoted.patch.rawInputs).toEqual({});
+    }
+    const clearedOn05 = buildSafeReferenceConfigPatch(currentWithRaw, { ...base, festeringWoundsStacks: 20 }, "poe2", {
+      currentTreeVersion: "0_5",
+      referenceTreeVersion: "1_0",
+    });
+    expect(clearedOn05.ok).toBe(true);
+    if (clearedOn05.ok) {
+      expect(clearedOn05.patch.festeringWoundsStacks).toBeUndefined();
+      expect(Object.hasOwn(clearedOn05.patch, "rawInputs")).toBe(true);
+      expect(clearedOn05.patch.rawInputs).toBeUndefined();
+    }
+    const two05Rows = diffBuildConfigs(
+      { ...base, festeringWoundsStacks: 10 },
+      { ...base, festeringWoundsStacks: 20 },
+      "poe2",
+      "en",
+      { currentTreeVersion: "0_5", referenceTreeVersion: "0_5" },
+    );
+    expect(two05Rows.find(row => row.id === "festeringWoundsStacks")).toBeUndefined();
+  });
 });

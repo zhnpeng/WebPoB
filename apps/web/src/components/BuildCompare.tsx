@@ -248,8 +248,12 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
     (entry && active ? deriveEffectiveReferenceBuild(entry.build, build, entry.overrides) : null),
     [result, entry, active, build]);
   const configRows = useMemo(() => active && reference
-    ? diffBuildConfigs(build.config, reference.config, build.game, locale) : [],
-    [active, build.config, build.game, reference, locale]);
+    ? diffBuildConfigs(build.config, reference.config, build.game, locale, {
+      currentTreeVersion: build.tree.treeVersion,
+      referenceTreeVersion: reference.tree.treeVersion,
+      referenceGame: reference.game,
+    }) : [],
+    [active, build.config, build.game, build.tree.treeVersion, reference, locale]);
   const sameGame = reference?.game === build.game;
   const structuralReference = sameGame ? effective : result?.reference ?? reference;
   const differences = useMemo(() => active && structuralReference ? buildDifferences(build, structuralReference) : [],
@@ -268,7 +272,11 @@ export function BuildCompare({ active = true }: { active?: boolean }) {
   const copyConfig = () => {
     const state = useWebPobStore.getState();
     if (!result || state.build !== build || result.reference.game !== build.game || currentEpoch.current !== epoch) return;
-    const safe = buildSafeReferenceConfigPatch(build.config, result.reference.config, build.game);
+    const safe = buildSafeReferenceConfigPatch(build.config, result.reference.config, build.game, {
+      currentTreeVersion: build.tree.treeVersion,
+      referenceTreeVersion: result.reference.tree.treeVersion,
+      referenceGame: result.reference.game,
+    });
     if (safe.ok) state.updateConfig(safe.patch);
   };
   const capturedRequest = request.current;
