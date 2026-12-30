@@ -827,6 +827,46 @@ describe('Survive Lab stress inputs', () => {
     expect(ward.multiHitSteps!.slice(0, 3).map(s => s.lifeRemaining)).toEqual([4000, 3900, 3900]);
   });
 
+  it('applies signed Runic Ward regeneration between hits and never resets it on a timer', () => {
+    const rawInputs = { ...physical(100), enemyHitCount: 3, enemyHitIntervalSec: 10, enemyHitIncludeRecovery: true };
+    const pools = [mod('Life', 65, 'OVERRIDE'), mod('Ward', 1000, 'OVERRIDE'), mod('NoLifeRegen', true, 'FLAG')];
+    const recovered = simulate('poe2', { rawInputs }, pools);
+    expect(recovered.defence.netWardRegen).toBe(50);
+    expect(recovered.summary.multiHitSteps?.map(s => [s.lifeRemaining, s.wardRemaining]))
+      .toEqual([[1, 964], [1, 900], [1, 900]]);
+
+    const draining = simulate('poe2', { rawInputs }, [...pools, mod('WardDegen', 60)]);
+    expect(draining.defence.netWardRegen).toBe(-10);
+    expect(draining.summary.multiHitSteps?.map(s => s.wardRemaining)).toEqual([964, 764, 564]);
+
+    const depleted = simulate('poe2', { rawInputs: { ...rawInputs, enemyHitIncludeRecovery: false } },
+      [mod('Life', 1, 'OVERRIDE'), mod('Ward', 100, 'OVERRIDE')]);
+    expect(depleted.summary.multiHitSteps?.map(s => [s.lifeRemaining, s.wardRemaining, s.survived]))
+      .toEqual([[1, 0, true], [0, 0, false]]);
+  });
+
+  it('counts Runic Ward recovery in finite EHP and formats the steady-state ceiling', () => {
+    const pools = [mod('Life', 65, 'OVERRIDE'), mod('Ward', 1000, 'OVERRIDE'), mod('NoLifeRegen', true, 'FLAG')];
+    const rawInputs = { ...physical(100), enemyHitIntervalSec: 1, enemyHitIncludeRecovery: true };
+    const finite = simulate('poe2', { rawInputs }, pools);
+    expect(finite.defence.effectiveHitPool).toBe(2051);
+
+    const steady = simulate('poe2', { rawInputs: { ...rawInputs, ...physical(10), enemyHitIntervalSec: 10 } }, pools);
+    expect(steady.summary.expectedHitsBeforeDeath).toBe(9999);
+    expect(steady.rows().find(r => r.label === 'Effective Hit Pool')?.formulaSteps)
+      .toContainEqual(expect.objectContaining({ id: 'capped_status', value: '≥ 1T' }));
+  });
+
+  it.each([0, 25])('counts Runic Ward recovery with Nightguard at %i%% enemy crit chance', enemyCritChance => {
+    const rawInputs = { ...physical(100), enemyCritChance, enemyHitIntervalSec: 1 };
+    const mods = [mod('Life', 65, 'OVERRIDE'), mod('Ward', 1000, 'OVERRIDE'), mod('NoLifeRegen', true, 'FLAG'),
+      mod('Nightguard', 64), mod('NightguardAbsorbsDamage', true, 'FLAG')];
+    const baseline = simulate('poe2', { rawInputs }, mods);
+    const recovery = simulate('poe2', { rawInputs: { ...rawInputs, enemyHitIncludeRecovery: true } }, mods);
+    expect(recovery.defence.effectiveHitPool).toBeGreaterThan(baseline.defence.effectiveHitPool + 500);
+    expect(recovery.defence.effectiveHitPool).toBeLessThan(2500);
+  });
+
   it.each(['poe1', 'poe2'] as const)('marks Chaos Inoculation immunity (including under enemy damage scaling) and Nightguard single-hit caps without exposing raw 1e12 ceilings (%s)', game => {
     for (const enemyInc of [0, 20, -20]) {
       const ciSim = simulate(

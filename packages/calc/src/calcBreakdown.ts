@@ -385,19 +385,29 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
       step('recovery', 'Recovery Rate', '回复速率', '回復速率', manaRecovery, '×'),
     ]);
   const recoupDurationSec = d.recoupDurationSec ?? (build.game === 'poe2' ? 8 : 4);
-  for (const [name, zh, tw, section, pct, stat] of [
-    ['Life', '生命', '生命', 'res_life', d.lifeRecoupPct, 'Life'],
-    ['Mana', '魔力', '魔力', 'res_mana', d.manaRecoupPct, 'Mana'],
-    ['ES', '能量护盾', '能量護盾', 'res_es', d.esRecoupPct, 'EnergyShield'],
+  for (const [name, zh, tw, section, pct, stat, dur = recoupDurationSec] of [
+    ['Life', '生命', '生命', 'res_life', d.lifeRecoupPct, 'Life', d.lifeRecoupDurationSec],
+    ['Mana', '魔力', '魔力', 'res_mana', d.manaRecoupPct, 'Mana', d.manaRecoupDurationSec],
+    ['ES', '能量护盾', '能量護盾', 'res_es', d.esRecoupPct, 'EnergyShield', d.esRecoupDurationSec],
   ] as const) {
     if (pct && pct > 0) {
       const recoveryPct = ctx.stats[stat + 'RecoupRecoveryPct'] ?? pct;
       const recoupStats = [stat + 'Recoup', 'DamageRecoupedAs' + stat, 'RecoupRecoveryAmount', 'RecoupSpeed'];
       if (stat === 'Mana' && db.flag('AddLifeRecoupToManaRecoup')) recoupStats.push('LifeRecoup', 'DamageRecoupedAsLife');
-      add(section, name + ' Recoup (%)', zh + '吸纳 (%)', tw + '吸納 (%)', pct, '%', sources(recoupStats), [
-        step('duration', 'Recoup Duration', '吸纳持续时间', '吸納持續時間', recoupDurationSec + 's'),
-        step('rate', 'Recovery per Second', '每秒恢复', '每秒回復', round2(recoveryPct / recoupDurationSec) + '%/s', '→'),
-      ]);
+      // Duration overrides are flags, which calcStat omits from numeric provenance.
+      const durationSources: Sources = [3, 4].flatMap(seconds =>
+        [`${seconds}SecondRecoup`, `${seconds}Second${stat}Recoup`].flatMap(flag => {
+          if (!db.flag(flag)) return [];
+          const mods = db.entriesByPrefix(flag).find(([name]) => name === flag)?.[1] ?? [];
+          return mods.filter(m => m.type === 'FLAG' && m.value === true &&
+              !m.flags && !m.keywordFlags && evaluateModTags(m, ctx).active)
+            .map(m => ({ source: m.source, nodeId: m.sourceNodeId, type: 'FLAG' as const, value: `${seconds}s` }));
+        }));
+      add(section, name + ' Recoup (%)', zh + '吸纳 (%)', tw + '吸納 (%)', pct, '%',
+        [...sources(recoupStats), ...durationSources], [
+          step('duration', 'Recoup Duration', '吸纳持续时间', '吸納持續時間', dur + 's'),
+          step('rate', 'Recovery per Second', '每秒恢复', '每秒回復', round2(recoveryPct / dur) + '%/s', '→'),
+        ]);
     }
   }
   if (build.game === 'poe2' && def.ward > 0) {

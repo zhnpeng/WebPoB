@@ -60,8 +60,14 @@ function equip(build: Build, slot: EquipmentSlotId, baseName: string, options: P
 }
 
 describe('PoE 2 1.0 Issues #76 and #77', () => {
-  it.each(['Life and Mana Flasks can be equipped in either slot', '生命和魔力药剂可装备于任意药剂栏位内',
-    '生命和魔力药剂可以装备在任一药剂栏位'])('uses the largest local Life Flask amount with Waistgate (%s)', beltLine => {
+  it.each([
+    'Life and Mana Flasks can be equipped in either slot',
+    'Life and Mana Flasks can be equipped in any Flask slot',
+    '生命和魔力药剂可装备于任意药剂栏位内',
+    '生命和魔力药剂可以装备在任一药剂栏位',
+    '生命和魔力藥劑可裝備於任意藥劑欄位內',
+    '生命與魔力藥劑可以裝備在任一藥劑欄位內',
+  ])('uses the largest local Life Flask amount with Waistgate (%s)', beltLine => {
     const build = fixture();
     build.activeFlaskSlots = { 'Flask 1': false, 'Flask 2': false };
     build.config.rawInputs!.conditionUsingLifeFlask = false;
@@ -139,7 +145,7 @@ describe('PoE 2 1.0 Issues #76 and #77', () => {
     expect(db.getEvalContext().conditions.Onslaught).toBe(true);
     expect(db.sum('INC', 'Speed', ModFlag.Attack)).toBe(20);
     expect(db.sum('INC', 'Speed', ModFlag.Spell)).toBe(20);
-    expect(db.sum('INC', 'MovementSpeed')).toBe(20);
+    expect(calculateBuild(build).defence.movementSpeedPct).toBe(110);
     build.activeFlaskSlots['Charm 2'] = false;
     expect(runCalcSetup(build).db.sum('INC', 'Speed', ModFlag.Attack)).toBe(0);
   });
@@ -213,5 +219,51 @@ describe('PoE 2 1.0 Issues #76 and #77', () => {
         expect.objectContaining({ label: 'Mana Pool (MoM)', labelZh: '魔力承伤池', labelZhTw: '魔力承傷池' }),
       ]) }),
     ]));
+  });
+
+  it.each(['', 'Life', 'Mana', 'Energy Shield'])('parses the 3- and 4-second %s Recoup flags', resource => {
+    const prefix = resource ? `${resource} ` : '';
+    const lines = [3, 4].map(sec => `${prefix}Recoup Effects instead occur over ${sec} seconds`);
+    expect(parseModLines(lines, 'Recoup fixture', { game: 'poe2' })).toEqual([3, 4].map(sec =>
+      expect.objectContaining({ name: `${sec}Second${resource.replace(' ', '')}Recoup`, type: 'FLAG', value: true })));
+  });
+
+  it('scales each Recoup duration and reports the overrides in the matching breakdowns', () => {
+    const build = fixture();
+    Object.assign(build.config.rawInputs!, { enemyFireDamage: 0, enemyColdDamage: 0, enemyLightningDamage: 0, enemyChaosDamage: 0 });
+    const mods = [
+      '30% of Damage taken Recouped as Life',
+      '40% of Damage taken Recouped as Mana',
+      '20% of Damage taken Recouped as Energy Shield',
+      '25% increased speed of Recoup Effects',
+      'Life Recoup Effects instead occur over 3 seconds',
+      'Mana Recoup Effects instead occur over 4 seconds',
+    ];
+    build.config.customMods = mods.join('\n');
+    const { defence, breakdowns } = calculateBuild(build);
+    expect(defence).toMatchObject({ recoupDurationSec: 6.4, lifeRecoupDurationSec: 2.4,
+      manaRecoupDurationSec: 3.2, esRecoupDurationSec: 6.4 });
+    for (const [label, duration, rate, override] of [
+      ['Life Recoup (%)', '2.4s', '12.5%/s', '3s'],
+      ['Mana Recoup (%)', '3.2s', '12.5%/s', '4s'],
+      ['ES Recoup (%)', '6.4s', '3.13%/s', undefined],
+    ]) {
+      const row = breakdowns?.find(r => r.label === label);
+      expect(row?.formulaSteps).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'duration', value: duration }),
+        expect.objectContaining({ id: 'rate', value: rate }),
+      ]));
+      expect(row?.sources.filter(s => s.type === 'FLAG' && /s$/.test(String(s.value))).map(s => s.value))
+        .toEqual(override ? [override] : []);
+    }
+    const buffer = defence.mitigationBreakdown?.activeBuffers?.find(row => row.id === 'recoup');
+    expect(buffer?.hitImpactEn).toBe('Recover 30 over 2.4s / 40 over 3.2s / 20 over 6.4s');
+
+    build.config.customMods += '\nRecoup Effects instead occur over 4 seconds';
+    expect(calculateBuild(build).defence).toMatchObject({ recoupDurationSec: 3.2, lifeRecoupDurationSec: 2.4,
+      manaRecoupDurationSec: 3.2, esRecoupDurationSec: 3.2 });
+    build.config.customMods += '\nRecoup Effects instead occur over 3 seconds';
+    expect(calculateBuild(build).defence).toMatchObject({ recoupDurationSec: 2.4, lifeRecoupDurationSec: 2.4,
+      manaRecoupDurationSec: 2.4, esRecoupDurationSec: 2.4 });
   });
 });

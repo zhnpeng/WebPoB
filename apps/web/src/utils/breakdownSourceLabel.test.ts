@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { calculateBuild } from '@webpob/calc';
 import type { Build, PassiveTreeData } from '@webpob/core';
 import {
   createEmptyBuild,
@@ -15,6 +18,7 @@ import {
   type CompactTreePayload,
   type CompactUniquesPayload,
 } from '@webpob/data';
+import { DefenceMitigationPanel } from '../components/DefenceMitigationPanel';
 import {
   buildPassiveNodeNameMap,
   classifyBreakdownSourceCategory,
@@ -25,6 +29,7 @@ import {
   localizeTreeStatLine,
   type BreakdownSourceContext,
 } from './breakdownSourceLabel';
+import { getDisabledPoe2Flasks, hasPoe2LifeManaFlaskAnySlot } from './poe2/poe2FlaskSlots';
 
 const dataDir = fileURLToPath(new URL('../../public/data', import.meta.url));
 
@@ -140,6 +145,75 @@ describe('Festering Wounds breakdown source', () => {
   ] as const)('localizes the source in %s', (locale, expected) => {
     expect(localizeBreakdownSource('Festering Wounds (20)', locale, 'poe2')).toBe(expected);
     expect(localizeBreakdownSource('[FesteringWounds|Festering Wounds] (20)', locale, 'poe2')).toBe(expected);
+  });
+});
+
+describe('Runic Ward breakdown sources', () => {
+  it.each([
+    ['en', 'Life Gained as Extra Runic Ward', 'Base', 'Mana Regeneration Applied to Runic Ward'],
+    ['zh-CN', '生命获得额外最大符文结界', '基础值', '魔力回复同时回复符文结界'],
+    ['zh-TW', '生命獲得額外最大符文結界', '基礎值', '魔力回復同時回復符文結界'],
+  ] as const)('localizes the Ward and regeneration breakdown in %s', (locale, lifeSource, baseSource, manaStep) => {
+    const build = createEmptyBuild('poe2');
+    build.config.customMods = 'Gain 15% of maximum Life as Extra maximum Runic Ward\n' +
+      'Mana Recovery from Regeneration is also applied to Runic Ward';
+    const { breakdowns } = calculateBuild(build);
+    const ward = breakdowns?.find(row => row.label === 'Maximum Runic Ward');
+    const regen = breakdowns?.find(row => row.label === 'Runic Ward Regeneration');
+    const localize = (row: NonNullable<typeof ward>) => row.sources.map(s => localizeBreakdownSource(s.source, locale, 'poe2'));
+    const wardSources = localize(ward!);
+    const regenSources = localize(regen!);
+    expect(wardSources).toContain(lifeSource);
+    expect(regenSources).toContain(baseSource);
+    const mana = regen?.formulaSteps?.find(s => s.id === 'mana');
+    expect(locale === 'en' ? mana?.label : locale === 'zh-CN' ? mana?.labelZh : mana?.labelZhTw).toBe(manaStep);
+    if (locale !== 'en') for (const s of [...wardSources, ...regenSources]) expect(s).not.toMatch(/[A-Za-z]/);
+  });
+});
+
+describe('Recoup duration display', () => {
+  it.each([
+    ['en', 'Life Recoup 30% over 3s', 'Mana Recoup 40% over 4s', 'ES Recoup 20% over 8s'],
+    ['zh-CN', '生命吸纳 30% / 3秒', '魔力吸纳 40% / 4秒', '护盾吸纳 20% / 8秒'],
+    ['zh-TW', '生命吸納 30% / 3秒', '魔力吸納 40% / 4秒', '護盾吸納 20% / 8秒'],
+  ] as const)('shows each resource duration in %s', (locale, ...labels) => {
+    const build = createEmptyBuild('poe2');
+    build.config.customMods = [
+      '30% of Damage taken Recouped as Life', 'Life Recoup Effects instead occur over 3 seconds',
+      '40% of Damage taken Recouped as Mana', 'Mana Recoup Effects instead occur over 4 seconds',
+      '20% of Damage taken Recouped as Energy Shield',
+    ].join('\n');
+    const { defence } = calculateBuild(build);
+    const html = renderToStaticMarkup(createElement(DefenceMitigationPanel, { build, defence, locale, updateConfig: () => {} }));
+    for (const label of labels) expect(html).toContain(label);
+  });
+});
+
+describe('Waistgate flask eligibility', () => {
+  it.each([
+    ['en', 'Life and Mana Flasks can be equipped in either slot'],
+    ['en', 'Life and Mana Flasks can be equipped in any [Flask|Flask] slot'],
+    ['zh-CN', '生命和魔力药剂可装备于任意药剂栏位内'],
+    ['zh-CN', '生命和魔力药剂可以装备在任一药剂栏位'],
+    ['zh-TW', '生命和魔力藥劑可裝備於任意藥劑欄位內'],
+    ['zh-TW', '生命與魔力藥劑可以裝備在任一藥劑欄位內'],
+  ] as const)('allows either flask slot with the %s belt modifier %s', (locale, text) => {
+    const build = createEmptyBuild('poe2');
+    build.items = {
+      belt: { id: 'belt', name: 'Waistgate', baseName: 'Heavy Belt', rarity: 'UNIQUE', slotType: 'Belt',
+        quality: 0, implicits: [], explicits: [text] },
+      life: { id: 'life', name: 'Ultimate Life Flask', baseName: 'Ultimate Life Flask', rarity: 'NORMAL',
+        slotType: 'Flask 2', quality: 0, implicits: [], explicits: [] },
+      mana: { id: 'mana', name: 'Ultimate Mana Flask', baseName: 'Ultimate Mana Flask', rarity: 'NORMAL',
+        slotType: 'Flask 1', quality: 0, implicits: [], explicits: [] },
+    };
+    build.equipped = { Belt: 'belt', 'Flask 1': 'mana', 'Flask 2': 'life' };
+    expect(hasPoe2LifeManaFlaskAnySlot(build)).toBe(true);
+    expect(getDisabledPoe2Flasks(build, locale)).toEqual({});
+
+    delete build.equipped.Belt;
+    expect(hasPoe2LifeManaFlaskAnySlot(build)).toBe(false);
+    expect(getDisabledPoe2Flasks(build, locale)).toEqual({ 'Flask 1': expect.any(String), 'Flask 2': expect.any(String) });
   });
 });
 

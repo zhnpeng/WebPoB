@@ -171,9 +171,12 @@ export function SidebarStats() {
   const { momPct = 0, recoupDurationSec } = defence;
   const isPoe2 = build.game === 'poe2';
   const recoupRows = [
-    ['Life Recoup (%)', uiText(locale, '生命吸纳', 'Life Recoup', '生命吸納'), defence.lifeRecoupPct ?? 0],
-    ['Mana Recoup (%)', uiText(locale, '魔力吸纳', 'Mana Recoup', '魔力吸納'), defence.manaRecoupPct ?? 0],
-    ['Energy Shield Recoup (%)', uiText(locale, '护盾吸纳', 'ES Recoup', '護盾吸納'), defence.esRecoupPct ?? 0],
+    ['Life Recoup (%)', uiText(locale, '生命吸纳', 'Life Recoup', '生命吸納'), defence.lifeRecoupPct ?? 0,
+      defence.lifeRecoupDurationSec ?? recoupDurationSec],
+    ['Mana Recoup (%)', uiText(locale, '魔力吸纳', 'Mana Recoup', '魔力吸納'), defence.manaRecoupPct ?? 0,
+      defence.manaRecoupDurationSec ?? recoupDurationSec],
+    ['ES Recoup (%)', uiText(locale, '护盾吸纳', 'ES Recoup', '護盾吸納'), defence.esRecoupPct ?? 0,
+      defence.esRecoupDurationSec ?? recoupDurationSec],
   ] as const;
   const inspectTitle = uiText(locale, '点击查看构成明细', 'Click to inspect breakdown', '點擊查看構成明細');
   const [diagOpen, setDiagOpen] = useState(true);
@@ -683,12 +686,12 @@ export function SidebarStats() {
             inspectTitle={inspectTitle}
           />
         )}
-        {recoupRows.filter(([, , percent]) => percent > 0).map(([metric, label, percent]) => (
+        {recoupRows.filter(([, , percent]) => percent > 0).map(([metric, label, percent, duration]) => (
           <StatRow
             key={metric}
             label={label}
             value={`${Math.round(percent)}%`}
-            sub={recoupDurationSec === undefined ? undefined : uiText(locale, `/${recoupDurationSec}秒`, `/${recoupDurationSec}s`, `/${recoupDurationSec}秒`)}
+            sub={duration === undefined ? undefined : uiText(locale, `/${duration}秒`, `/${duration}s`, `/${duration}秒`)}
             onInspect={() => inspect(metric)}
             inspectTitle={inspectTitle}
           />

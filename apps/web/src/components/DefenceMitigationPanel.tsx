@@ -1273,9 +1273,12 @@ export function DefenceMitigationPanel({ locale, build, defence, updateConfig, s
   const summary = defence.mitigationBreakdown;
   const { momPct = 0, recoupDurationSec } = defence;
   const recoveryPills = [
-    [uiText(locale, '生命吸纳', 'Life Recoup', '生命吸納'), defence.lifeRecoupPct ?? 0, 'text-rose-300'],
-    [uiText(locale, '魔力吸纳', 'Mana Recoup', '魔力吸納'), defence.manaRecoupPct ?? 0, 'text-blue-300'],
-    [uiText(locale, '护盾吸纳', 'ES Recoup', '護盾吸納'), defence.esRecoupPct ?? 0, 'text-sky-300'],
+    [uiText(locale, '生命吸纳', 'Life Recoup', '生命吸納'), defence.lifeRecoupPct ?? 0, 'text-rose-300',
+      defence.lifeRecoupDurationSec ?? recoupDurationSec],
+    [uiText(locale, '魔力吸纳', 'Mana Recoup', '魔力吸納'), defence.manaRecoupPct ?? 0, 'text-blue-300',
+      defence.manaRecoupDurationSec ?? recoupDurationSec],
+    [uiText(locale, '护盾吸纳', 'ES Recoup', '護盾吸納'), defence.esRecoupPct ?? 0, 'text-sky-300',
+      defence.esRecoupDurationSec ?? recoupDurationSec],
   ] as const;
   const activeRecoup = recoveryPills.filter(([, percent]) => percent > 0);
   // Follow the largest shifted hit until the player picks a type or explicitly collapses it.
@@ -1317,10 +1320,10 @@ export function DefenceMitigationPanel({ locale, build, defence, updateConfig, s
               {uiText(locale, '魔力优先承伤', 'Mana before Life', '魔力優先承傷')} {pct(momPct)}
             </button>
           )}
-          {activeRecoup.map(([name, percent, tone]) => (
+          {activeRecoup.map(([name, percent, tone, duration]) => (
             <span key={name} className={`${chip} ${tone}`}>
               {name} {pct(percent)}
-              {recoupDurationSec !== undefined && uiText(locale, ` / ${recoupDurationSec}秒`, ` over ${recoupDurationSec}s`, ` / ${recoupDurationSec}秒`)}
+              {duration !== undefined && uiText(locale, ` / ${duration}秒`, ` over ${duration}s`, ` / ${duration}秒`)}
             </span>
           ))}
         </div>

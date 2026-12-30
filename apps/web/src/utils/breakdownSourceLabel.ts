@@ -464,6 +464,7 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'body armour evasion': ['胸甲闪避值', 'Body Armour Evasion', '胸甲閃避值'],
   'body armour doubled': ['胸甲防御翻倍', 'Body Armour doubled', '胸甲防禦翻倍'],
   'body armour -> ward': ['胸甲转为结界', 'Body Armour -> Ward', '胸甲轉為結界'],
+  'life gained as extra runic ward': ['生命获得额外最大符文结界', 'Life Gained as Extra Runic Ward', '生命獲得額外最大符文結界'],
   'escape artist': ['逃脱大师', 'Escape Artist', '逃脫大師'],
   'es -> mana': ['能量护盾转为魔力', 'ES -> Mana', '能量護盾轉為魔力'],
   'taunted enemy': ['受嘲讽的敌人', 'Taunted Enemy', '受嘲諷的敵人'],

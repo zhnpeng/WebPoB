@@ -2705,11 +2705,19 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   defence.lifeRecoupPct = lifeRecoup;
   defence.manaRecoupPct = manaRecoup;
   defence.esRecoupPct = db.sum('BASE', ['EnergyShieldRecoup', 'DamageRecoupedAsEnergyShield']);
-  const baseRecoupSec = isPoe1 ? (db.flag('3SecondRecoup') ? 3 : 4)
-    : (db.flag(['4SecondRecoup', '4SecondLifeRecoup']) ? 4 : 8);
-  const recoupDurationSec = isPoe1 ? baseRecoupSec
-    : +(baseRecoupSec / Math.max(0.01, 1 + db.sum('INC', 'RecoupSpeed') / 100)).toFixed(2);
-  defence.recoupDurationSec = recoupDurationSec;
+  const recoupSpeed = Math.max(0.01, 1 + db.sum('INC', 'RecoupSpeed') / 100);
+  const resolveRecoupSec = (resource: '' | 'Life' | 'Mana' | 'EnergyShield' = '') => {
+    const hasOverride = (sec: 3 | 4) => db.flag(resource
+      ? [`${sec}SecondRecoup`, `${sec}Second${resource}Recoup`]
+      : `${sec}SecondRecoup`);
+    if (isPoe1) return hasOverride(3) ? 3 : 4;
+    const seconds = hasOverride(3) ? 3 : hasOverride(4) ? 4 : 8;
+    return +(seconds / recoupSpeed).toFixed(2);
+  };
+  defence.recoupDurationSec = resolveRecoupSec();
+  defence.lifeRecoupDurationSec = resolveRecoupSec('Life');
+  defence.manaRecoupDurationSec = resolveRecoupSec('Mana');
+  defence.esRecoupDurationSec = resolveRecoupSec('EnergyShield');
   db.setStat('LifeRecoupRecoveryPct', lifeRecoup * recoupAmount);
   db.setStat('ManaRecoupRecoveryPct', manaRecoup * recoupAmount);
   db.setStat('EnergyShieldRecoupRecoveryPct', defence.esRecoupPct * recoupAmount);
@@ -3511,13 +3519,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
       state.lifeRemaining = recover(state.lifeRemaining, initialPools.lifeRemaining, defence.netLifeRegen!);
       state.esRemaining = recover(state.esRemaining, initialPools.esRemaining, defence.netEsRegen!);
       state.manaRemaining = recover(state.manaRemaining, initialPools.manaRemaining, netManaRegen);
+      if (!isPoe1 && wardPool > 0) {
+        state.wardRemaining = clamp(state.wardRemaining + (defence.netWardRegen ?? 0) * hitIntervalSec, 0, wardPool);
+      }
     }
-    if (lastWardBreak && (hitIndex - lastWardBreak) * hitIntervalSec >= (isPoe1 ? 4 : 2)) {
+    if (isPoe1 && lastWardBreak && (hitIndex - lastWardBreak) * hitIntervalSec >= 4) {
       state.wardRemaining = wardPool;
       lastWardBreak = 0;
     }
     const next = depletePools(singleHit, 1, true, state);
-    if (state.wardRemaining > 0 && !next.wardRemaining) lastWardBreak = hitIndex;
+    if (isPoe1 && state.wardRemaining > 0 && !next.wardRemaining) lastWardBreak = hitIndex;
     multiHitSteps.push({
       hitIndex, incomingRaw: totalIncomingRaw, damageTaken: totalMitigatedDamage,
       nightguardReservedOnHit: state.nightguardRemaining - next.nightguardRemaining,
@@ -3643,18 +3654,27 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   }
   if (lifeRecoup > 0 || manaRecoup > 0 || defence.esRecoupPct > 0) {
     const resources = ([
-      [lifeRecoup, 'Life', '生命', '生命'], [manaRecoup, 'Mana', '魔力', '魔力'],
-      [defence.esRecoupPct, 'ES', '能量护盾', '能量護盾'],
+      [lifeRecoup, 'Life', '生命', '生命', defence.lifeRecoupDurationSec],
+      [manaRecoup, 'Mana', '魔力', '魔力', defence.manaRecoupDurationSec],
+      [defence.esRecoupPct, 'ES', '能量护盾', '能量護盾', defence.esRecoupDurationSec],
     ] as const).filter(([pct]) => pct > 0);
-    const amounts = resources.map(([pct]) => formatPool(totalMitigatedDamage * pct * recoupAmount / 100)).join(' / ');
+    const amounts = resources.map(([pct]) => formatPool(totalMitigatedDamage * pct * recoupAmount / 100));
+    const sharedDuration = resources[0]![4];
+    const sameDuration = resources.every(resource => resource[4] === sharedDuration);
+    const impactEn = sameDuration
+      ? `${amounts.join(' / ')} over ${sharedDuration}s`
+      : resources.map((resource, i) => `${amounts[i]} over ${resource[4]}s`).join(' / ');
+    const impactZh = (recovery: string) => sameDuration
+      ? `${sharedDuration} ${recovery} ${amounts.join(' / ')}`
+      : resources.map((resource, i) => `${resource[4]} ${recovery} ${amounts[i]}`).join(' / ');
     activeBuffers.push({
       id: 'recoup', kind: 'recoup', stacking: 'additive_signed',
       labelEn: 'Recoup · ' + resources.map(r => r[1]).join(' / '),
       labelZh: '吸纳补偿 · ' + resources.map(r => r[2]).join(' / '),
       labelZhTw: '吸納補償 · ' + resources.map(r => r[3]).join(' / '),
       value: resources.map(([pct]) => roundPct(pct * recoupAmount) + '%').join(' / '),
-      hitImpactEn: 'Recover ' + amounts + ' over ' + recoupDurationSec + 's',
-      hitImpactZh: recoupDurationSec + ' 秒内恢复 ' + amounts, hitImpactZhTw: recoupDurationSec + ' 秒內恢復 ' + amounts,
+      hitImpactEn: 'Recover ' + impactEn,
+      hitImpactZh: impactZh('秒内恢复'), hitImpactZhTw: impactZh('秒內恢復'),
       sources: mitigationSources(db, ['LifeRecoup', 'DamageRecoupedAsLife', 'ManaRecoup', 'DamageRecoupedAsMana',
         'EnergyShieldRecoup', 'DamageRecoupedAsEnergyShield'], 'BASE'),
     });
@@ -3768,9 +3788,10 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     (isPoe1 ? Math.ceil(esFromArmour) : esFromArmour) +
     db.sum('BASE', ['EnergyShieldOnSpellBlock', 'EsRecoverOnSpellBlock']) * spellShare) * blockChanceForHit +
     recoveryOn('EnergyShieldOnSuppress', defence.energyShield) * suppressionChanceForHit : 0);
+  const wardGain = !isPoe1 && wardBypass === 0 ? Math.max(0, defence.netWardRegen ?? 0) * regenWindow : 0;
   const missingLifeGain = recoverOnHit ? db.sum('BASE', 'MissingLifeBeforeEnemyHit') / 100 : 0;
   const missingManaGain = recoverOnHit ? db.sum('BASE', 'MissingManaBeforeEnemyHit') / 100 : 0;
-  const hasHitRecovery = Boolean(lifeGain || manaGain || shieldGain || missingLifeGain || missingManaGain);
+  const hasHitRecovery = Boolean(lifeGain || manaGain || shieldGain || wardGain || missingLifeGain || missingManaGain);
   const averagedDamage = damage;
   const poe1RecoveryHits = (): number => {
     const maxIterations = 50;
@@ -4049,7 +4070,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
         remainingMana = Math.min(maxMana, remainingMana - expectedManaLoss + manaGain * incomingHitsPerStep);
         remainingEs = Math.min(maxEs, remainingEs - expectedEsLoss + shieldGain * incomingHitsPerStep);
         remainingGuard -= expectedGuardLoss;
-        remainingRunicWard -= expectedRunicWardLoss;
+        remainingRunicWard = Math.min(wardPool, remainingRunicWard - expectedRunicWardLoss + wardGain * incomingHitsPerStep);
         remainingDarkness -= expectedDarknessLoss;
         wardActiveChance = expectedWardChance;
         hits++;
@@ -4146,11 +4167,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           const nextMana = Math.min(maxMana, trialMana + manaGain * incomingHitsPerStep);
           const nextLife = Math.min(lifePool, remainingLife + lifeGain * incomingHitsPerStep);
           const nextEs = Math.min(maxEs, remainingEs + shieldGain * incomingHitsPerStep);
+          const nextWard = Math.min(wardPool, remainingRunicWard + wardGain * incomingHitsPerStep);
           const steadyPools =
             Math.abs(nextMana - remainingMana) <= 1e-9 &&
             Math.abs(nextLife - remainingLife) <= 1e-9 &&
             Math.abs(nextEs - remainingEs) <= 1e-9 &&
-            Math.abs(remainingRunicWard - previousRunicWard) <= 1e-9 &&
+            Math.abs(nextWard - previousRunicWard) <= 1e-9 &&
             absorbGuard <= 1e-9 &&
             absorbDarkness <= 1e-9 &&
             wardAbsorbedOnHit <= 1e-9;
@@ -4161,6 +4183,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           remainingMana = nextMana;
           remainingLife = nextLife;
           remainingEs = nextEs;
+          remainingRunicWard = nextWard;
           hits += 1;
           creditedSteps += bulkSteps - 1;
         } else {
@@ -4175,6 +4198,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
           remainingLife = Math.min(lifePool, remainingLife - appliedLifeLoss + lifeGain * incomingHitsPerStep);
           remainingMana = Math.min(maxMana, remainingMana + manaGain * incomingHitsPerStep);
           remainingEs = Math.min(maxEs, remainingEs + shieldGain * incomingHitsPerStep);
+          remainingRunicWard = Math.min(wardPool, remainingRunicWard + wardGain * incomingHitsPerStep);
           hits++;
         }
       }

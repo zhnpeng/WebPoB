@@ -273,7 +273,7 @@ function exposureMods(src: string, element?: string, tags: ModTag[] = [], value 
 const firstPoison = { type: 'ActorCondition', actor: 'enemy', var: 'Poisoned', neg: true } as const;
 
 const rules: readonly Poe2ParserRule[] = [
-  { pattern: /^Life and Mana Flasks can be equipped in (?:either slot|any Flask slot)$/i,
+  { pattern: /^(?:Life and Mana Flasks can be equipped in (?:either slot|any Flask slot)|生命[和与與]魔力[药藥][剂劑](?:可[装裝][备備][于於]任意[药藥][剂劑][栏欄]位[内內]?|可以[装裝][备備]在任一[药藥][剂劑][栏欄]位[内內]?))$/i,
     build: (_, src) => [mkMod('LifeManaFlaskAnySlot', 'FLAG', true, src)] },
   { pattern: /^(.+) if you(?:'ve| have) used a Skill that Requires Glory in the past 20 seconds$/i,
     build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'UsedGlorySkillInPast20Sec' }) },
@@ -3837,6 +3837,10 @@ const rules: readonly Poe2ParserRule[] = [
   },
 
   // Recoup, Leech, On-Kill Recovery, Flasks & Charms
+  {
+    pattern: /^(?:(Life|Mana|Energy Shield)\s+)?Recoup Effects instead occur over ([34]) seconds$/i,
+    build: (m, src) => [mkMod(`${m[2]}Second${m[1] ? resourceModName(m[1]) : ''}Recoup`, 'FLAG', true, src)],
+  },
   {
     pattern: /^(\d+)% of (?:Physical |Elemental )?Damage taken Recouped as (Life|Mana|Energy Shield)(?: while .+)?$/i,
     build: (m, src) => {
