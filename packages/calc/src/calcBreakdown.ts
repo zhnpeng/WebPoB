@@ -124,12 +124,13 @@ const reservedSteps = (max: number, reserved: number, available: number) => [
 
 // Staged results have already applied their individual scaling buckets. Keep their
 // evaluated contributors for inspection without applying INC or MORE a second time.
-function stagedSources(stat: EvaluatedStat): Sources {
+function stagedSources(stat: EvaluatedStat, qualifierTag?: string): Sources {
   return stat.sources
     .filter(s => s.type !== 'MAX' && s.type !== 'LIST' && (s.type === 'OVERRIDE' || Number(s.value) !== 0))
-    .map(s => s.type === 'INC' || s.type === 'MORE'
+    .map<Sources[number]>(s => s.type === 'INC' || s.type === 'MORE'
       ? { ...s, type: 'FLAG', value: (Number(s.value) > 0 ? '+' : '') + +Number(s.value).toFixed(4) + '%' }
-      : s.source === 'Campaign Penalty' ? { ...s, source: 'Base' } : s);
+      : s.source === 'Campaign Penalty' ? { ...s, source: 'Base' } : s)
+    .map(s => qualifierTag ? { ...s, source: `${s.source} [${qualifierTag}]` } : s);
 }
 
 function thresholdRows(t: NonNullable<CalcDefenceResult['thresholds']>): StatBreakdownRow[] {
@@ -320,8 +321,13 @@ function appendWorkbenchRows(build: Build, setup: CalcSetupResult, def: CalcDefe
           'AilmentSlower', 'PoisonSlower'], skillFlags | ailmentFlags, poisonKw);
         const taken = auraEnemyDb.calcStat(['DamageTaken', 'DotDamageTaken', 'DamageTakenOverTime',
           'ChaosDamageTaken', 'ChaosDamageTakenOverTime', 'PoisonDamageTaken', 'ChaosResist'], ailmentFlags, poisonKw);
-        extraSources = [...stagedSources(magnitude), ...stagedSources(poisonRate), ...stagedSources(taken),
-          ...stagedSources(auraEnemyDb.calcStat('SelfPoisonFaster'))];
+        extraSources = [
+          ...stagedSources(magnitude, 'Poison Magnitude'),
+          ...stagedSources(poisonRate, 'Faster Poison'),
+          ...stagedSources(taken).map(s => /^(?:Festering Wounds|Withered) \(\d+\)$/.test(s.source)
+            ? s : { ...s, source: `${s.source} [Enemy Taken]` }),
+          ...stagedSources(auraEnemyDb.calcStat('SelfPoisonFaster'), 'Faster Poison'),
+        ];
       }
     }
     add('offence_ailment', name + ' DPS', zh + '每秒伤害', tw + '每秒傷害', rate, '/s', [...stagedSources(mods), ...extraSources], [

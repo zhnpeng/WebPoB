@@ -2,6 +2,9 @@
 import { KeywordFlag, ModFlag, type GameId, type Mod, type ModTag } from '@webpob/core';
 import { clamp, type ActorTarget, type CompiledGemMod } from './actorRuntimeTypes.js';
 import { ModDB } from './modDb.js';
+import { applyPoe2FesteringWoundsToEnemyDb } from './poe2/festeringWoundsPoe2.js';
+
+export { applyPoe2FesteringWoundsToEnemyDb as applyFesteringWoundsToEnemyDb };
 
 /** Skill-scoped support effects which also belong to a summoned minion's combat bus. */
 export function isMinionSupportCombatStat(name: string, game: GameId): boolean {
@@ -539,6 +542,7 @@ export function splitModDBIntoActorBuses(
 
 export interface EnemyDebuffConfig {
   game?: GameId;
+  treeVersion?: string;
   shockValue?: number;
   enemyShocked?: boolean;
   scorchValue?: number;
@@ -557,27 +561,6 @@ export interface EnemyDebuffConfig {
   enemyCoveredInAsh?: boolean;
   enemyCoveredInFrost?: boolean;
   enemyCrushed?: boolean;
-}
-
-/** Apply the PoE 2 debuff once to a shared enemy and return its effective stack count. */
-export function applyFesteringWoundsToEnemyDb(enemyDb: ModDB, rawStacks: number): number {
-  const alreadyApplied = enemyDb.getEvalContext().multipliers.FesteringWounds ?? 0;
-  const stacks = clamp(Math.trunc(alreadyApplied > 0 ? alreadyApplied : rawStacks), 0, 20);
-  if (!(stacks > 0)) return 0;
-
-  if (!(alreadyApplied > 0)) {
-    enemyDb.addMod({
-      name: 'PoisonDamageTaken',
-      type: 'MORE',
-      value: 2 * stacks,
-      flags: 0,
-      keywordFlags: 0,
-      source: `Festering Wounds (${stacks})`,
-    });
-  }
-  enemyDb.setMultiplier('FesteringWounds', stacks);
-  enemyDb.setCondition('EnemyHasFesteringWounds', true);
-  return stacks;
 }
 
 /** Injects standardized combat debuffs into `enemyDb`. */
@@ -622,8 +605,9 @@ export function applyEnemyDebuffsToEnemyDb(enemyDb: ModDB, cfg: EnemyDebuffConfi
       source: `Withered (${stacks})`,
     });
   }
-  if (game === 'poe2' && cfg.festeringWoundsStacks !== undefined) {
-    applyFesteringWoundsToEnemyDb(enemyDb, cfg.festeringWoundsStacks);
+  if (game === 'poe2' && (cfg.festeringWoundsStacks !== undefined ||
+      (enemyDb.getEvalContext().multipliers.FesteringWounds ?? 0) > 0)) {
+    applyPoe2FesteringWoundsToEnemyDb(enemyDb, cfg.festeringWoundsStacks, cfg.treeVersion);
   }
   if (cfg.enemyIntimidated) {
     enemyDb.setCondition('Intimidated', true);

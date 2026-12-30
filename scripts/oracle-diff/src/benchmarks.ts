@@ -12757,4 +12757,56 @@ Grants Level 21 Despair Curse Aura during Effect
     game: 'poe2',
     xml: uhtredSupportOrderXml('Omen', 'Exodus'),
   },
+  // The Rage and Wither sources activate both configured stack counts in PoB2.
+  {
+    id: 'poe2_1_0_issue74_gas_grenade_poison_cloud',
+    title: "PoE 2 1.0 — Gas Grenade Poison Cloud with Deadly Poison II, Tacati's Ire and Withered",
+    game: 'poe2',
+    xml: `<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Mercenary" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="9" classInternalId="9" ascendClassId="0" nodes="50986,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemToxicGrenade" skillId="ToxicGrenadePlayer" nameSpec="Gas Grenade" level="20" quality="0" enabled="true">
+        <StatSetIndex grantedEffect="ToxicGrenadePlayer" index="2"/>
+        <StatSetCalcsIndex grantedEffect="ToxicGrenadePlayer" index="2"/>
+      </Gem>
+      <Gem gemId="Metadata/Items/Gems/SkillGemDeadlyPoisonSupportTwo" skillId="SupportDeadlyPoisonPlayerTwo" nameSpec="Deadly Poison II" level="1" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SkillGemTacatisIreSupport" skillId="SupportTacatisIrePlayer" nameSpec="Tacati's Ire" level="1" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Crossbow
+Trarthan Cannon
+Implicits: 0
+Adds 100 to 100 Physical Damage
+Adds 20 to 350 Lightning Damage
+Adds 120 to 210 Cold Damage
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Original Sin
+Amethyst Ring
+Implicits: 1
++10% to Chaos Resistance
+100% of Elemental Damage Converted to Chaos Damage
++20% to Chaos Resistance
+Chaos Resistance of Enemies in your Presence is 0
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Ring 1" itemId="2"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyArmour" number="0"/>
+    <Input name="enemyEvasion" number="0"/>
+    <Input name="enemyChaosResist" number="0"/>
+    <Input name="multiplierWitheredStackCount" number="10"/>
+    <Input name="multiplierRage" number="48"/>
+    <Input name="customMods" string="+18 to Maximum Rage
+Gain 1 Rage on Hit
+25% chance to inflict Withered for 4 seconds on Hit"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
 );
