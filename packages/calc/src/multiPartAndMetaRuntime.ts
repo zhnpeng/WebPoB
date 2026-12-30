@@ -830,6 +830,24 @@ export function isPoe2MetaGemDefinition(def: GemDefinition | undefined): boolean
   return hasMetaTag && def.category === 'active';
 }
 
+export function isPoe2EnergyMetaDefinition(def: GemDefinition | undefined): boolean {
+  if (!def || def.game !== 'poe2') return false;
+  const data = def.skillData;
+  return def.skillTypes?.includes('GeneratesEnergy') === true || Boolean(data && (
+    'energyPerMetreDodgeRolling' in data ||
+    'energyPerPowerOnCrit' in data ||
+    'energyPerPowerOnShock' in data ||
+    'energyPerPowerOnIgnite' in data ||
+    'energyPerPowerOnFreeze' in data ||
+    'energyPerPowerOnMeleeHit' in data ||
+    'energyPerCharmCharge' in data ||
+    'energyOnBlock' in data ||
+    'maxEnergy' in data ||
+    'maxEnergyFromSocketedSkills' in data ||
+    'triggersAtMaxEnergy' in data
+  ));
+}
+
 export interface Poe2MetaGemResolution {
   isMetaGroup: boolean;
   /** True when the meta wrapper is PoE 2 `Spell Totem` (`SummonMetaTotemSpellTotemPlayer` / `SupportMetaTotemSpellTotemPlayer`). */
@@ -993,9 +1011,12 @@ export function resolvePoe2MetaGemGroup(
     !isHollowFormMetaDef(def) && !isMirageDeadeyeMetaDef(def) && !isMirageArcherMetaDef(def) &&
     !isAncestralWarriorTotemMetaDef(def));
 
-  const energy = resolvePoe2EnergyTrigger({ ...energyContext, meta: { inst: metaGem, def: metaDef },
-    payloads: payloadActives.map(({ inst, def }) => ({ inst, def })),
-    supports: routedSupports.map(({ inst, def }) => ({ inst, def })) });
+  const energy = isPoe2EnergyMetaDefinition(metaDef) ? resolvePoe2EnergyTrigger({
+    ...energyContext,
+    meta: { inst: metaGem, def: metaDef },
+    payloads: payloadActives,
+    supports: routedSupports,
+  }) : undefined;
 
   if (payloadActives.length === 0) {
     return {
@@ -1005,8 +1026,8 @@ export function resolvePoe2MetaGemGroup(
       metaDef,
       payloadActives: [],
       routedSupports,
-      estimatedTriggerRate: energy.triggerRate,
-      energy,
+      estimatedTriggerRate: energy?.triggerRate ?? 0,
+      ...(energy ? { energy } : {}),
     };
   }
 
@@ -1042,7 +1063,6 @@ export function resolvePoe2MetaGemGroup(
       metaSupportMods,
       addedSkillTypes: ['UsedByTotem', 'UsedByProxy', 'SupportedBySpellTotem', 'Totem'],
       estimatedTriggerRate: 0,
-      energy,
     };
   }
 
@@ -1093,7 +1113,6 @@ export function resolvePoe2MetaGemGroup(
       metaSupportMods,
       addedSkillTypes: ['UsedByTotem', 'UsedByProxy', 'SupportedByMortarTotem', 'Totem'],
       estimatedTriggerRate: 0,
-      energy,
     };
   }
 
@@ -1211,8 +1230,8 @@ export function resolvePoe2MetaGemGroup(
     metaDef,
     payloadActives,
     routedSupports,
-    estimatedTriggerRate: energy.triggered ? energy.triggerRate : 0,
-    energy,
+    estimatedTriggerRate: energy?.triggered ? energy.triggerRate : 0,
+    ...(energy ? { energy } : {}),
   };
 }
 

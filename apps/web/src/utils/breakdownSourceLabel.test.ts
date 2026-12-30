@@ -528,6 +528,19 @@ describe('breakdownSourceLabel Issue #40 localization', () => {
   });
 });
 
+describe('Zero-Energy trigger breakdown sources', () => {
+  it.each([
+    ['No Triggering Skill Found', '未找到触发技能', '未找到觸發技能'],
+    ['Insufficient Maximum Energy', '最大能量不足', '最大能量不足'],
+    ['No Socketed Energy Payload', '插槽内没有消耗能量的技能', '插槽內沒有消耗能量的技能'],
+    ['Zero Energy Generated', '未获得能量', '未獲得能量'],
+  ])('localizes %s in each supported locale', (source, cn, tw) => {
+    expect(localizeBreakdownSource(source, 'en', 'poe2')).toBe(source);
+    expect(localizeBreakdownSource(source, 'zh-CN', 'poe2')).toBe(cn);
+    expect(localizeBreakdownSource(source, 'zh-TW', 'poe2')).toBe(tw);
+  });
+});
+
 describe('Mana before Life breakdown values', () => {
   it.each([
     ['Cold 20% / Fire 30% · 1,200 (+ ES)', '冰霜 20% / 火焰 30% · 1,200 (+ 能量护盾)', '冰冷 20% / 火焰 30% · 1,200 (+ 能量護盾)'],

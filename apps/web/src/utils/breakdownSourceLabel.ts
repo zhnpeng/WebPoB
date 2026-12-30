@@ -519,6 +519,10 @@ const EXACT_PROVENANCE_LABELS: Record<string, [string, string, string]> = {
   'instant skill': ['瞬发技能', 'Instant Skill', '瞬發技能'],
   'zero crossbow bolts': ['战弩弹药为 0', 'Zero Crossbow Bolts', '十字弓彈藥為 0'],
   'no attack / cast time': ['无攻击 / 施法时间', 'No Attack / Cast Time', '無攻擊 / 施放時間'],
+  'no triggering skill found': ['未找到触发技能', 'No Triggering Skill Found', '未找到觸發技能'],
+  'insufficient maximum energy': ['最大能量不足', 'Insufficient Maximum Energy', '最大能量不足'],
+  'no socketed energy payload': ['插槽内没有消耗能量的技能', 'No Socketed Energy Payload', '插槽內沒有消耗能量的技能'],
+  'zero energy generated': ['未获得能量', 'Zero Energy Generated', '未獲得能量'],
   'hollow form channel base': ['虚空魅影引导基础速率', 'Hollow Form Channel Base', '空無型態引導基礎速率'],
   'action speed (tailwind / boots)': [
     '行动速度（顺风 / 鞋履）',

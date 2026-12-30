@@ -598,6 +598,29 @@ export function buildOffenceBreakdowns(input: BuildOffenceBreakdownsInput): {
         ? { actList: speedMeta.hollowFormMeta.actionSources, tcList: speedMeta.hollowFormMeta.tcSources }
         : collectSkillDbActionSpeed(speedMeta.isTotemActionSpeed);
       zeroSources.push(...buildActionSpeedBucket(actList, tcList, 0, speedMeta.isTotemActionSpeed).sources);
+    } else if (speedMeta.triggerKind === 'poe2_meta' || reason === 'no_trigger_source') {
+      const trigEn = speedMeta.triggerLabel ?? 'Meta Trigger';
+      const trigZh = speedMeta.triggerLabelZh ?? trigEn;
+      const trigZhTw = speedMeta.triggerLabelZhTw ?? trigZh;
+      noteEn = reason === 'no_trigger_source' ? `0 /s: No ${trigEn} Triggering Skill Found` : `0 /s: ${reason}`;
+      if (/cannot store enough Energy/i.test(reason)) {
+        overrideSrc = 'Insufficient Maximum Energy';
+        noteZh = `0 /s：「${trigZh}」最大能量上限不足以触发插槽内技能`;
+        noteZhTw = `0 /s：「${trigZhTw}」最大能量上限不足以觸發插槽內技能`;
+      } else if (/no socketed skills that use Energy/i.test(reason)) {
+        overrideSrc = 'No Socketed Energy Payload';
+        noteZh = `0 /s：「${trigZh}」插槽内没有消耗能量的待触发技能`;
+        noteZhTw = `0 /s：「${trigZhTw}」插槽內沒有消耗能量的待觸發技能`;
+      } else if (/gains no Energy/i.test(reason)) {
+        overrideSrc = 'Zero Energy Generated';
+        noteZh = `0 /s：「${trigZh}」当前未获得任何能量`;
+        noteZhTw = `0 /s：「${trigZhTw}」目前未獲得任何能量`;
+      } else {
+        overrideSrc = 'No Triggering Skill Found';
+        noteZh = `0 /s：未找到可为「${trigZh}」提供能量的触发技能`;
+        noteZhTw = `0 /s：未找到可為「${trigZhTw}」提供能量的觸發技能`;
+      }
+      zeroSources.push({ source: overrideSrc, type: 'OVERRIDE', value: '0.00 /s' });
     } else {
       zeroSources.push({ source: overrideSrc, type: 'OVERRIDE', value: '0.00 /s' });
     }

@@ -51,14 +51,46 @@ function buildWithSpellslingerSkyfall() {
 }
 
 function expectInactiveSkyfall(build: ReturnType<typeof buildWithGems>) {
-  const { offence, allies } = calculateBuild(build);
+  const out = calculateBuild(build);
+  const { offence, allies } = out;
   expect(offence).toMatchObject({ triggerRate: 0, speed: 0, hitDps: 0, totalDps: 0, fullDps: 0 });
   expect(offence.minionOffence?.activeCount ?? 0).toBe(0);
   expect(offence.minionOffence?.totalDps ?? 0).toBe(0);
   expect(offence.fullDpsBreakdown?.some(entry => entry.groupId === 'summon:minion')).toBe(false);
   expect(allies).toEqual([]);
-  return offence;
+  return out;
 }
+
+describe('Non-Energy Meta skills', () => {
+  it.each([
+    ['Hand of Chayula', 'poe2_handofchayula', 'Lunar Quarterstaff', 0.90],
+    ['Pounce', 'poe2_wolfpounce', 'Familial Talisman', 0.20],
+  ] as const)('preserves the attack cadence and DPS of %s', (name, gemId, baseName, speed) => {
+    const build = buildWithGems(gem(gemId));
+    build.items.weapon = {
+      id: 'weapon', rarity: 'NORMAL', name: baseName, baseName,
+      slotType: 'Weapon 1', quality: 0, implicits: [], explicits: [],
+    };
+    build.equipped['Weapon 1'] = 'weapon';
+
+    const { offence } = calculateBuild(build);
+    expect(offence.mainSkillName.en).toBe(name);
+    expect(offence.speed).toBe(speed);
+    expect(offence.totalDps).toBeGreaterThan(0);
+    if (gemId === 'poe2_handofchayula') expect(offence.totalDps).toBeCloseTo(40.77, 2);
+    expect(offence.triggerRate).toBeUndefined();
+    expect(offence.triggerInfoMessage).toBeUndefined();
+  });
+
+  it('includes Spark in Full DPS when socketed in Dead Ringer', () => {
+    const build = buildWithGems(gem('poe2_deadringer'), gem('poe2_spark'));
+    const { offence } = calculateBuild(build);
+    expect(offence.mainSkillName.en).toBe('Spark');
+    expect(offence.fullDps).toBeCloseTo(148.46, 2);
+    expect(offence.triggerRate).toBeUndefined();
+    expect(offence.triggerInfoMessage).toBeUndefined();
+  });
+});
 
 describe('Skyfall comet and Verisium Octopus', () => {
   it('uses the level 33 octopus profile alongside the comet and counts both in Full DPS', () => {
@@ -85,7 +117,14 @@ describe('Skyfall comet and Verisium Octopus', () => {
 
   it('requires Spellslinger Energy for both the comet and the octopuses', () => {
     const build = buildWithSpellslingerSkyfall();
-    expect(expectInactiveSkyfall(build).triggerInfoMessage).toBe('No Spellslinger Triggering Skill Found');
+    const inactive = expectInactiveSkyfall(build);
+    expect(inactive.offence.triggerInfoMessage).toBe('No Spellslinger Triggering Skill Found');
+    expect(inactive.breakdowns.find(row => row.label === 'Cast Speed')).toMatchObject({
+      note: '0 /s: No Spellslinger Triggering Skill Found',
+      noteZh: '0 /s：未找到可为「法术节魔」提供能量的触发技能',
+      noteZhTw: '0 /s：未找到可為「拋法者」提供能量的觸發技能',
+      sources: [{ source: 'No Triggering Skill Found', type: 'OVERRIDE', value: '0.00 /s' }],
+    });
     expect(detectActiveAllyCandidates(build)).toEqual([]);
 
     const spark = { id: 'spark', label: 'Spark', enabled: true, gems: [gem('poe2_spark')] };
@@ -103,8 +142,15 @@ describe('Skyfall comet and Verisium Octopus', () => {
     expect(allies).toMatchObject([{ gemId: skyfall, activeCount: 12, totalDps: offence.minionOffence!.totalDps }]);
 
     build.skills[0]!.gems.push(gem('poe2_comet'), gem('poe2_comet', 20, { instanceId: 'second-comet' }));
-    expect(expectInactiveSkyfall(build).triggerInfoMessage)
+    const insufficientCapacity = expectInactiveSkyfall(build);
+    expect(insufficientCapacity.offence.triggerInfoMessage)
       .toBe('Spellslinger cannot store enough Energy to trigger its socketed skills');
+    expect(insufficientCapacity.breakdowns.find(row => row.label === 'Cast Speed')).toMatchObject({
+      note: '0 /s: Spellslinger cannot store enough Energy to trigger its socketed skills',
+      noteZh: '0 /s：「法术节魔」最大能量上限不足以触发插槽内技能',
+      noteZhTw: '0 /s：「拋法者」最大能量上限不足以觸發插槽內技能',
+      sources: [{ source: 'Insufficient Maximum Energy', type: 'OVERRIDE', value: '0.00 /s' }],
+    });
   });
 
   it('requires a critical-hit source for a summon socketed in Cast on Critical', () => {

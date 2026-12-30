@@ -2,7 +2,7 @@ import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { roundPoe2Cooldown, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
 import type { SkillGroup, WeaponBaseStats } from '@webpob/core';
 import type { SocketedGemBonusRule } from './gemBonus.js';
-import type { Poe2MetaGemResolution, ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
+import { isPoe2EnergyMetaDefinition, type Poe2MetaGemResolution, type ResolvedSkillPartStats } from './multiPartAndMetaRuntime.js';
 import type { GroupOffenceCalculator } from './offenceRuntimeTypes.js';
 import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
 /** Attack/cast, trap/mine, cooldown and triggered/proxy skill cadence. */
@@ -45,7 +45,7 @@ const supportTriggerPaths = new WeakMap<Build, Set<string>>();
 export type Poe2EnergyMeta = Poe2MetaGemResolution & Required<Pick<Poe2MetaGemResolution, 'energy'>>;
 
 export function isPoe2EnergyMeta(meta: Poe2MetaGemResolution | null | undefined): meta is Poe2EnergyMeta {
-  return Boolean(meta?.isMetaGroup && meta.energy && !meta.isSpellTotemMeta &&
+  return Boolean(meta?.isMetaGroup && meta.energy && isPoe2EnergyMetaDefinition(meta.metaDef) && !meta.isSpellTotemMeta &&
     !meta.isSquireMeta && !meta.addedSkillTypes?.includes('UsedByProxy'));
 }
 
