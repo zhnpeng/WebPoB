@@ -593,6 +593,13 @@ function getEffectiveFesteringWoundsStacks(cfg: Pick<BuildConfig, 'festeringWoun
   return 0;
 }
 
+const POE2_COUNT_PLACEHOLDERS = ['demonFormStacks', 'multiplierSacrificialFlame'] as const;
+const POE2_RAW_COUNT_INPUTS = new Set<string>([
+  ...POE2_COUNT_PLACEHOLDERS,
+  'multiplierSatiated',
+  'multiplierEnemyFrozenPast8s',
+]);
+
 /** Serializes a build into official Path of Building XML for its game. */
 export function buildToPobXml(build: Build): string {
   const rootTag = build.game === 'poe2' ? 'PathOfBuilding2' : 'PathOfBuilding';
@@ -1543,7 +1550,10 @@ export function buildToPobXml(build: Build): string {
         setNum('conditionStationary', cfg.rawInputs.multiplierStationarySeconds as number);
         continue;
       }
-      if (typeof value === 'boolean') {
+      if (poe2 && POE2_RAW_COUNT_INPUTS.has(key)) {
+        const count = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
+        if (count >= 0) setNum(key, count);
+      } else if (typeof value === 'boolean') {
         setBool(key, value);
       } else if (typeof value === 'number' && Number.isFinite(value)) {
         setNum(key, value);
@@ -1589,6 +1599,14 @@ export function buildToPobXml(build: Build): string {
       lines.push(`      <Input name="${escapeXml(name)}" number="${entry.value}" />`);
     } else {
       lines.push(`      <Input name="${escapeXml(name)}" string="${escapeXml(entry.value)}" />`);
+    }
+  }
+  if (poe2) {
+    for (const name of POE2_COUNT_PLACEHOLDERS) {
+      const value = cfg.rawInputs?.[`__pobPlaceholder:${name}`];
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+        lines.push(`      <Placeholder name="${name}" number="${value}" />`);
+      }
     }
   }
   let customMods = poe2 ? normalizeStatLineToPoe2En(cfg.customMods) : cfg.customMods;
@@ -3166,8 +3184,7 @@ export function xmlToBuild(xml: string): Build {
     const elemTag = inputEl.tagLower;
     const attrs = parseAttributes(inputEl.attrText);
     const key = attrs.name;
-    // Official PoB <Placeholder> only stores UI placeholder hints (except WebPoB's legacy customMods
-    // serialization and PoB 2's enemyDistance fallback used by CalcActiveSkill.lua:688).
+    // Preserve PoB 2 count hints separately from explicit inputs, including when the input is zero.
     if (elemTag === 'placeholder') {
       if (key && key !== 'customMods' && key !== 'enemyDistance') {
         hasDesktopConfigPlaceholders = true;
@@ -3182,6 +3199,9 @@ export function xmlToBuild(xml: string): Build {
         if (Number.isFinite(parsedDist) && parsedDist >= 0) {
           rawInputs.enemyDistancePlaceholder = parsedDist;
         }
+      } else if (game === 'poe2' && POE2_COUNT_PLACEHOLDERS.some(name => name === key) && attrs.number?.trim()) {
+        const count = Number(attrs.number);
+        if (Number.isFinite(count) && count >= 0) rawInputs[`__pobPlaceholder:${key}`] = count;
       }
       continue;
     }

@@ -40,6 +40,8 @@ import {
   getEffectiveFesteringWoundsStacks,
   isPoe2EnemyArmourBrokenChecked,
   matchesConfigSearchQuery,
+  poe2ConfigCounts,
+  readConfigCount,
   supportsFesteringWounds,
 } from '../utils/configRelevance';
 import {
@@ -369,6 +371,17 @@ export function ConfigTab() {
   const setRawNum = (key: string, value: number) => {
     transformBuild((cur) => applyRawConfigInput(cur, key, value));
   };
+  const setRawCount = (key: keyof typeof poe2ConfigCounts, value: number | undefined) => {
+    if (value !== undefined) {
+      setRawNum(key, value);
+      return;
+    }
+    transformBuild((cur) => {
+      const rawInputs = { ...cur.config.rawInputs };
+      delete rawInputs[key];
+      return { ...cur, config: { ...cur.config, rawInputs } };
+    });
+  };
   const setRawFlag = (key: 'parryActive' | 'conditionHitMeleeRecently', checked: boolean) => {
     const rawInputs = { ...raw };
     if (checked) rawInputs[key] = true;
@@ -414,10 +427,10 @@ export function ConfigTab() {
     },
     demonform: {
       key: 'demonFormStacks',
-      min: 1,
+      min: 0,
       max: 99,
       step: 1,
-      fallback: 10,
+      fallback: poe2ConfigCounts.demonFormStacks.fallback,
       label: ['层数', 'Stacks', '層數'],
     },
   } as const;
@@ -750,7 +763,9 @@ export function ConfigTab() {
             const key = row.specialKey;
             const input =
               key && key in spiritInputs ? spiritInputs[key as keyof typeof spiritInputs] : undefined;
-            const inputValue = input && Number(raw[input.key] ?? input.fallback);
+            const inputValue = input?.key === 'demonFormStacks'
+              ? readConfigCount(raw.demonFormStacks) ?? ''
+              : input && Number(raw[input.key] ?? input.fallback);
             return (
               <div
                 key={`${row.groupId}:${row.instanceId}`}
@@ -804,8 +819,13 @@ export function ConfigTab() {
                         min={input.min}
                         max={input.max}
                         step={input.step}
+                        placeholder={input.key === 'demonFormStacks' ? String(input.fallback) : undefined}
                         value={inputValue}
                         onChange={(e) => {
+                          if (input.key === 'demonFormStacks' && e.target.value === '') {
+                            setRawCount(input.key, undefined);
+                            return;
+                          }
                           const value = Math.min(
                             input.max,
                             Math.max(input.min, Math.round(Number(e.target.value) || input.min)),
@@ -2034,22 +2054,23 @@ export function ConfigTab() {
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
             )}
-            {build.game === 'poe2' && isVisible('multiplierSacrificialFlame') && (
-              <label className="flex min-w-0 items-center justify-between gap-2">
-                <span className="min-w-0 break-words">{uiText(locale, '献祭之焰层数', '# of Sacrificial Flames', '獻祭之焰層數')}</span>
-                <input type="number" min={1} max={50} step={1} data-testid="config-multiplierSacrificialFlame"
-                  placeholder="3"
-                  value={raw.multiplierSacrificialFlame !== undefined && Number(raw.multiplierSacrificialFlame) > 0 ? nonNegativeInteger(raw.multiplierSacrificialFlame) : ''}
+            {([
+              ['multiplierSacrificialFlame', 50],
+              ['multiplierSatiated', 10],
+              ['multiplierEnemyFrozenPast8s', 50],
+            ] as const).filter(([key]) => isVisible(key)).map(([key, max]) => (
+              <label key={key} className="flex min-w-0 items-center justify-between gap-2">
+                <span className="min-w-0 break-words">{controlLabel(key)}</span>
+                <input type="number" min={0} max={max} step={1} data-testid={`config-${key}`}
+                  placeholder={String(poe2ConfigCounts[key].fallback)}
+                  value={readConfigCount(raw[key]) ?? ''}
                   onChange={e => {
-                    const next = { ...raw };
-                    const parsed = nonNegativeInteger(e.target.value);
-                    if (e.target.value === '' || parsed <= 0) delete next.multiplierSacrificialFlame;
-                    else next.multiplierSacrificialFlame = parsed;
-                    updateConfig({ rawInputs: next });
+                    const count = readConfigCount(e.target.value);
+                    setRawCount(key, count === undefined ? undefined : Math.min(max, Math.trunc(count)));
                   }}
                   className="pob-input rounded w-20 min-w-0 shrink-0 px-2 py-1 text-center font-mono" />
               </label>
-            )}
+            ))}
             {build.game === 'poe2' && isVisible('multiplierLeviathanScale') && (
               <label className="flex min-w-0 items-center justify-between gap-2">
                 <span className="min-w-0 break-words">{uiText(locale, '利维坦鳞片层数', '# of Leviathan Scales', '利維坦鱗片層數')}</span>
@@ -2525,12 +2546,7 @@ export function ConfigTab() {
                   className="accent-orange-400 shrink-0"
                 />
                 <span className="min-w-0 break-words text-orange-200">
-                  {uiText(
-                    locale,
-                    '敌人被灰烬缠身 (+20% 火焰承伤)',
-                    'Covered in Ash (+20% Fire Dmg Taken)',
-                    '敵人覆蓋灰燼 (+20% 承受火焰傷害)',
-                  )}
+                  {controlLabel('enemyCoveredInAsh')}
                 </span>
               </label>
             )}
@@ -3011,7 +3027,13 @@ export function ConfigTab() {
             )}
 
             {isVisible('enemyDistance') && (
-              <label className="flex min-w-0 items-center justify-between gap-2">
+              <label className="flex min-w-0 items-center justify-between gap-2"
+                title={build.game === 'poe2' ? uiText(
+                  locale,
+                  '攻击命中率在 20–90 单位（2–9 米）的距离内下降，召唤生物的攻击也受此影响。',
+                  'Attack accuracy falls off over 20–90 units (2–9 m). This also applies to minion attacks.',
+                  '攻擊命中率在 20–90 單位（2–9 公尺）的距離內下降，召喚物的攻擊也受此影響。',
+                ) : undefined}>
                 <span className="min-w-0 break-words">
                   {uiText(
                     locale,

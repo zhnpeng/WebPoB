@@ -8,6 +8,8 @@ import { classifyStatBreakdownSection } from '../../components/CalcsSectionWorkb
 import { ConfigTab } from '../../components/ConfigTab';
 import { DefenceMitigationPanel } from '../../components/DefenceMitigationPanel';
 import { SidebarStats } from '../../components/SidebarStats';
+import { diffBuildConfigs } from '../compareConfigDiff';
+import { analyzeConfigRelevance } from '../configRelevance';
 import { getDisabledPoe2Flasks, resolvePoe2FlaskSlot } from './poe2FlaskSlots';
 
 const controls = [
@@ -178,6 +180,101 @@ describe('PoE 2 rotation controls', () => {
       expect(byId(`config-resonance-preset-${value}`).props['aria-pressed']).toBe(true);
       expect(html.includes(hint)).toBe(value === 0);
     }
+  });
+});
+
+describe('PoE 2 count inputs', () => {
+  it.each([
+    ['en', 'Sanguine Rite', "8% increased Skill Effect Duration per Enemy you've Frozen in the past 8 seconds, up to 40%",
+      'Satiated Stacks', '# of Enemies Frozen in past 8s'],
+    ['zh-CN', '饱足达到上限时，你获得猛攻', '过去 8 秒内每冰冻一名敌人，技能效果持续时间延长 8%，最多延长 40%',
+      '饱足层数', '过去 8 秒内冰冻敌人数'],
+    ['zh-TW', '飽足達到上限時，你獲得猛攻', '月之賜福', '飽足層數', '過去 8 秒內冰凍敵人數'],
+  ] as const)('shows relevant Satiated and frozen-enemy controls in %s', (locale, satiated, frozen, satiatedLabel, frozenLabel) => {
+    store.locale = locale;
+    expect(render()).not.toMatch(/config-multiplier(?:Satiated|EnemyFrozenPast8s)/);
+    store.build.config.customMods = `${satiated}\n${frozen}`;
+    render();
+    for (const [key, text, max] of [
+      ['multiplierSatiated', satiatedLabel, 10],
+      ['multiplierEnemyFrozenPast8s', frozenLabel, 50],
+    ] as const) {
+      const id = `config-${key}`;
+      const control = byId(id);
+      const label = elements().find(element => element.type === 'label' && elements(element).includes(control))!;
+      expect(renderToStaticMarkup(label).replace(/<[^>]*>/g, '')).toBe(text);
+      expect(control.props).toMatchObject({ min: 0, max, placeholder: '0' });
+      change(id, { value: '70' });
+      expect(store.build.config.rawInputs).toMatchObject({ [key]: max, unrelatedFlag: true });
+      change(id, { value: '0' });
+      expect(store.build.config.rawInputs?.[key]).toBe(0);
+      expect(byId(id).props.value).toBe(0);
+      change(id, { value: '' });
+      expect(store.build.config.rawInputs).not.toHaveProperty(key);
+    }
+    const text = render();
+    expect(text).toContain(satiatedLabel);
+    expect(text).toContain(frozenLabel);
+    store.build.config.rawInputs = { multiplierSatiated: 2, multiplierEnemyFrozenPast8s: 1 };
+    store.build.game = 'poe1';
+    expect(render()).not.toMatch(/config-multiplier(?:Satiated|EnemyFrozenPast8s)/);
+  });
+
+  it('preserves zero for Demon Form and Sacrificial Flames and restores placeholders on clearing', () => {
+    store.build.skills = [{ id: 'demon', label: '', enabled: true, gems: [
+      { instanceId: 'demon', gemId: 'poe2_demonform', level: 1, quality: 0, enabled: true },
+    ] }];
+    store.build.config.customMods = 'Sacrificial Flame';
+    render();
+    for (const [key, fallback, invalid] of [
+      ['demonFormStacks', '10', []],
+      ['multiplierSacrificialFlame', '3', ['-1', 'invalid']],
+    ] as const) {
+      const id = `config-${key}`;
+      expect(byId(id).props).toMatchObject({ min: 0, value: '', placeholder: fallback });
+      store.build.config.rawInputs = { ...store.build.config.rawInputs, [key]: '0' };
+      render();
+      expect(byId(id).props.value).toBe(0);
+      for (const clear of ['', ...invalid]) {
+        change(id, { value: '0' });
+        expect(store.build.config.rawInputs).toMatchObject({ [key]: 0, unrelatedFlag: true });
+        expect(byId(id).props.value).toBe(0);
+        change(id, { value: clear });
+        expect(store.build.config.rawInputs).not.toHaveProperty(key);
+        expect(byId(id).props).toMatchObject({ value: '', placeholder: fallback });
+      }
+    }
+  });
+
+  it('compares effective defaults, numeric strings, and localized counts', () => {
+    const reference = store.build.config;
+    store.build.config = { ...reference, rawInputs: {
+      ...reference.rawInputs, demonFormStacks: 0, multiplierSacrificialFlame: '0',
+      multiplierSatiated: 2, multiplierEnemyFrozenPast8s: 1,
+      '__pobPlaceholder:demonFormStacks': 10,
+    } };
+    const rows = diffBuildConfigs(store.build.config, reference, 'poe2', 'zh-TW').filter(row => row.id.startsWith('rawInputs.'));
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'rawInputs.demonFormStacks', currentText: '0', referenceText: '10', changed: true }),
+      expect.objectContaining({ id: 'rawInputs.multiplierSacrificialFlame', currentText: '0', referenceText: '3', changed: true }),
+      expect.objectContaining({ label: '飽足層數', currentText: '2', referenceText: '0', changed: true }),
+      expect.objectContaining({ label: '過去 8 秒內冰凍敵人數', currentText: '1', referenceText: '0', changed: true }),
+    ]));
+    expect(rows).toHaveLength(4);
+    const defaults = { ...reference, rawInputs: { ...reference.rawInputs, demonFormStacks: '10', multiplierSacrificialFlame: 3 } };
+    const zeroString = { ...store.build.config, rawInputs: { ...store.build.config.rawInputs, demonFormStacks: '0', multiplierSacrificialFlame: 0 } };
+    expect(diffBuildConfigs(defaults, reference, 'poe2', 'en').some(row => row.changed)).toBe(false);
+    expect(diffBuildConfigs(store.build.config, zeroString, 'poe2', 'en').some(row => row.changed)).toBe(false);
+  });
+
+  it.each([
+    ['poe1', 'Covered in Ash (+20% Fire Dmg Taken)'],
+    ['poe2', 'Covered in Ash (+100% chance to be Ignited)'],
+  ] as const)('describes Covered in Ash for %s', (game, label) => {
+    store.build.game = game;
+    store.build.config.rawInputs = { conditionEnemyCoveredInAsh: true };
+    expect(render()).toContain(label);
+    expect(analyzeConfigRelevance(store.build, null).byId.enemyCoveredInAsh?.labelEn).toBe(label);
   });
 });
 

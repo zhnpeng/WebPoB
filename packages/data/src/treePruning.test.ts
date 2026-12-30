@@ -189,6 +189,24 @@ describe('Passive tree incremental disconnect pruning & foreign-start/weapon-set
     const WARRIOR_TO_28175 = [47175, 38646, 23570, 41031, 54232, 16168, 25374, 53589, 48670, 51299, 35265, 31903, 37258, 28304, 21762, 28175];
     const MONK_TO_58593 = [44683, 10364, 55342, 17248, 53960, 8975, 61196, 56045, 11604, 17088, 16387, 24958, 41877, 33463, 58593];
 
+    it('prunes the imported Aspect of the Sisters bridge when either outer prerequisite is refunded', () => {
+      const start = tree.classStartNodeIds.Ranger!;
+      const [aspect, viridi, solaris, lunaris] = [48549, 24344, 29530, 53835];
+      expect(tree.nodes[aspect]!.unlockConstraint?.nodes).toEqual([viridi, solaris, lunaris]);
+      const path = findShortestPathToNode(tree, new Set([start]), lunaris);
+      expect(path.at(-1)).toBe(lunaris);
+      for (const id of [aspect, viridi, solaris]) expect(path).not.toContain(id);
+      const state = {
+        allocatedNodeIds: [start, ...path, aspect, viridi, solaris],
+        weaponSet1NodeIds: [],
+        weaponSet2NodeIds: [],
+      };
+      for (const removed of [solaris, viridi]) {
+        const result = removePassiveNodeWithWeaponSets(tree, state, [start], removed, 'shared');
+        expect(result.allocatedNodeIds).toEqual([start, ...path]);
+      }
+    });
+
     it('handles Aspect of the Sisters (48549 / 姐妹之相) outer travel refunding, trunk severing, prerequisite cascade, and direct bridge refund', () => {
       const fullAllocated = [
         ...RANGER_TO_23209,

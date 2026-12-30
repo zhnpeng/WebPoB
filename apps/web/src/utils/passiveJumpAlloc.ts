@@ -11,6 +11,23 @@ const REMOTE_KEYSTONE_MOD_RE =
   /(?:Passive Skills|Passives) in Radius of (.+?) can be Allocated without/i;
 
 const jumpJewelInfoCache = new WeakMap<Item, Map<string, { capable: boolean; allowKeystones: boolean; isRemoteKeystone: boolean }>>();
+const mainTreeNodesCache = new WeakMap<PassiveTreeData, ReadonlySet<number>>();
+
+function getMainTreeNodes(tree: PassiveTreeData): ReadonlySet<number> {
+  const cached = mainTreeNodesCache.get(tree);
+  if (cached) return cached;
+  const connected = new Set(Object.values(tree.classStartNodeIds));
+  const queue = [...connected];
+  for (let index = 0; index < queue.length; index++) {
+    for (const id of tree.nodes[queue[index]!]?.adjacent ?? []) {
+      if (connected.has(id)) continue;
+      connected.add(id);
+      queue.push(id);
+    }
+  }
+  if (tree.isOfficialFull) mainTreeNodesCache.set(tree, connected);
+  return connected;
+}
 
 function isJumpCapableJewel(item: Item, game: Build['game']): { capable: boolean; allowKeystones: boolean; isRemoteKeystone: boolean } {
   const cacheKey = `${game}\0${item.name}\0${item.implicits.join('\n')}\0${item.explicits.join('\n')}\0${item.rawText ?? ''}`;
@@ -154,7 +171,7 @@ function* activeJumpJewels(
   }
 }
 
-/** Precompute radius grants for one allocation snapshot. The Unseen Path still requires a failed graph search. */
+/** Precompute radius grants for one allocation snapshot. The Unseen Path checks the main tree graph. */
 export function buildJumpAuthorizedNodeSet(
   build: Build,
   tree: PassiveTreeData,
@@ -189,9 +206,10 @@ function isJumpAuthorizedNode(
   const target = tree.nodes[nodeId];
   if (!target || target.ascendancyId) return false;
   if (target.kind !== 'small' && target.kind !== 'notable' && target.kind !== 'keystone') return false;
+  const canUseUnseenPath = () => options?.graphUnreachable && target.kind !== 'keystone' &&
+    hasTheUnseenPathAllocated(build, tree, effective) && !getMainTreeNodes(tree).has(nodeId);
   if (options?.precomputedJumpSet) {
-    return options.precomputedJumpSet.has(nodeId) ||
-      (!!options.graphUnreachable && target.kind !== 'keystone' && hasTheUnseenPathAllocated(build, tree, effective));
+    return options.precomputedJumpSet.has(nodeId) || Boolean(canUseUnseenPath());
   }
 
   // 1. Socketed jump-capable jewels (PoE 1 & PoE 2)
@@ -213,11 +231,7 @@ function isJumpAuthorizedNode(
   }
 
   // 3. PoE 2 Oracle ascendancy: The Unseen Path (isolated/unseen main-tree nodes with no graph path)
-  if (options?.graphUnreachable && target.kind !== 'keystone' && hasTheUnseenPathAllocated(build, tree, effective)) {
-    return true;
-  }
-
-  return false;
+  return Boolean(canUseUnseenPath());
 }
 
 export function canAllocateDisconnectedNode(
@@ -419,9 +433,8 @@ function computeSupportedByMode(
 }
 
 /**
- * Incrementally prunes disconnected jump-allocated or alternate-start nodes (and any branches
- * hanging exclusively off them) when a jump/alternate-start jewel is unsocketed/replaced or
- * when a jewel socket / Oracle ascendancy / Keystone is unallocated.
+ * Validates new allocations and prunes disconnected jump-allocated or alternate-start nodes
+ * (and branches hanging off them) when their source is removed.
  *
  * Unrelated pre-existing orphans (such as anointed notables or cluster jewel nodes >= 65536) were never in
  * `prevSupported`, so they are strictly preserved.
@@ -438,17 +451,26 @@ export function pruneInvalidJumpNodes(
   weaponSet3NodeIds?: number[];
 } {
   const prev = computeSupportedByMode(prevBuild, tree, rootIds);
+  const prevAllocated = canonicalizeNodeSet(tree, prevBuild.tree.allocatedNodeIds);
+  const prevSet1 = canonicalizeNodeSet(tree, prevBuild.tree.weaponSet1NodeIds);
+  const prevSet2 = canonicalizeNodeSet(tree, prevBuild.tree.weaponSet2NodeIds);
+  const prevSet3 = canonicalizeNodeSet(tree, prevBuild.tree.weaponSet3NodeIds ?? []);
   let curAllocated = nextBuild.tree.allocatedNodeIds;
   let curSet1 = nextBuild.tree.weaponSet1NodeIds;
   let curSet2 = nextBuild.tree.weaponSet2NodeIds;
   let curSet3 = nextBuild.tree.weaponSet3NodeIds ?? [];
   const canonicalId = (rawId: number) => tree.nodes[rawId]?.shadowOfNodeId ?? rawId;
-  const shouldPrune = (rawId: number, prevMode: ReadonlySet<number>, nextMode: ReadonlySet<number>): boolean => {
+  const shouldPrune = (
+    rawId: number,
+    previous: ReadonlySet<number>,
+    prevMode: ReadonlySet<number>,
+    nextMode: ReadonlySet<number>,
+  ): boolean => {
     const id = canonicalId(rawId);
     if (id >= 65536) return false;
     const node = tree.nodes[id];
     if (!node || node.kind === 'start' || node.ascendancyId) return false;
-    return prevMode.has(id) && !nextMode.has(id);
+    return !nextMode.has(id) && (prevMode.has(id) || (nextBuild.game === 'poe2' && !previous.has(id)));
   };
 
   for (let pass = 0; pass < 32; pass++) {
@@ -463,10 +485,10 @@ export function pruneInvalidJumpNodes(
       },
     };
     const next = computeSupportedByMode(candidateBuild, tree, rootIds);
-    const nextAllocated = curAllocated.filter((id) => !shouldPrune(id, prev.shared, next.shared));
-    const nextSet1 = curSet1.filter((id) => !shouldPrune(id, prev.set1, next.set1));
-    const nextSet2 = curSet2.filter((id) => !shouldPrune(id, prev.set2, next.set2));
-    const nextSet3 = curSet3.filter((id) => !shouldPrune(id, prev.set3, next.set3));
+    const nextAllocated = curAllocated.filter((id) => !shouldPrune(id, prevAllocated, prev.shared, next.shared));
+    const nextSet1 = curSet1.filter((id) => !shouldPrune(id, prevSet1, prev.set1, next.set1));
+    const nextSet2 = curSet2.filter((id) => !shouldPrune(id, prevSet2, prev.set2, next.set2));
+    const nextSet3 = curSet3.filter((id) => !shouldPrune(id, prevSet3, prev.set3, next.set3));
     if (
       nextAllocated.length === curAllocated.length &&
       nextSet1.length === curSet1.length &&

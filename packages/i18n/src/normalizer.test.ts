@@ -11,6 +11,32 @@ import {
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import { UI_MESSAGES } from './messages.js';
 
+describe('PoE 2 1.0 passive stat copy', () => {
+  it.each([
+    ['Gain 1 Satiated each second while standing on Blood Ground',
+      '站在鲜血地面上时，每秒获得 1 层饱足', '站在鮮血地面上時，每秒獲得 1 層飽足'],
+    ['You have Onslaught while at maximum Satiated',
+      '饱足达到上限时，你获得猛攻', '飽足達到上限時，你獲得猛攻'],
+    ["8% increased Skill Effect Duration per Enemy you've Frozen in the past 8 seconds, up to 40%",
+      '过去 8 秒内每冰冻一名敌人，技能效果持续时间延长 8%，最多延长 40%', '過去 8 秒內每冰凍一名敵人，技能效果持續時間延長 8%，最多延長 40%'],
+    ['1% increased Chaos Damage over Time per 1% Capped Chaos Resistance',
+      '每有 1% 有效混沌抗性，混沌持续伤害提高 1%', '每有 1% 有效混沌抗性，混沌持續傷害增加 1%'],
+    ['Every five Rage also grants you 2% increased Minion Attack Speed',
+      '每五点怒火还会使召唤生物的攻击速度提高 2%', '每五點盛怒還使你的召喚物增加 2% 攻擊速度'],
+    ['Eat a Soul when you Hit an enemy with an Open Weakness',
+      '击中弱点暴露的敌人时，吞噬一个灵魂', '擊中有暴露破綻的敵人時，吞噬一個靈魂'],
+    ['Eat a Soul when you Hit a Unique Enemy, no more than once every 0.5 seconds',
+      '击中传奇敌人时吞噬一个灵魂，每0.5秒最多触发一次', '當你擊中傳奇敵人吞噬1個靈魂，每0.5秒不超過1次'],
+  ])('round-trips %s in both Chinese locales', (en, cn, tw) => {
+    expect(localizeStatLine(en, 'en', 'poe2')).toBe(en);
+    for (const [locale, text] of [['zh-CN', cn], ['zh-TW', tw]] as const) {
+      expect(localizeStatLine(en, locale, 'poe2')).toBe(text);
+      expect(normalizeStatLineToPoe2En(text, { target: 'import' })).toBe(en);
+      expect(normalizeStatLineToPoe2En(text, { target: 'export' })).toBe(en);
+    }
+  });
+});
+
 describe('PoE 1 defensive item modifiers', () => {
   const modifiers = [
     ['40% of Life loss from Damage taken occurs over 4 seconds instead',

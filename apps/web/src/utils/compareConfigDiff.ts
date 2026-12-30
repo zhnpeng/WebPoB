@@ -4,7 +4,8 @@ import { localizeStatLine, uiText } from "@webpob/i18n";
 import { formatPartyModSummary, stripPoEMarkup } from "./alliesWorkspace";
 import { semanticJson } from "./buildExperience";
 import {
-  configOptions, FESTERING_WOUNDS_RAW_ALIASES, getEffectiveFesteringWoundsStacks, supportsFesteringWounds,
+  configOptions, FESTERING_WOUNDS_RAW_ALIASES, getEffectiveFesteringWoundsStacks, poe2ConfigCounts,
+  readConfigCount, supportsFesteringWounds,
 } from "./configRelevance";
 
 export interface ConfigDiffRow {
@@ -368,7 +369,17 @@ export function diffBuildConfigs(
   for (const key of [...keys].sort()) {
     const a = Object.hasOwn(current, key) ? current[key] : undefined;
     const b = Object.hasOwn(reference, key) ? reference[key] : undefined;
-    if (a === b) continue;
+    if (a === b || key.startsWith("__pobPlaceholder:")) continue;
+    if (Object.hasOwn(poe2ConfigCounts, key)) {
+      if (game !== "poe2") continue;
+      const { fallback, label: [cn, en, tw] } = poe2ConfigCounts[key as keyof typeof poe2ConfigCounts];
+      const currentCount = readConfigCount(a) ?? fallback;
+      const referenceCount = readConfigCount(b) ?? fallback;
+      if (currentCount !== referenceCount) {
+        add(`rawInputs.${key}`, key, "buffs", uiText(locale, cn, en, tw), currentCount, referenceCount);
+      }
+      continue;
+    }
     const canonical = rawAliases.get(key) ?? key;
     if (canonical === "festeringWoundsStacks") continue;
     const field = Object.hasOwn(fields, canonical) ? fields[canonical as Field] : undefined;

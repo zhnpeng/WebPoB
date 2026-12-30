@@ -1,10 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Build, Item, PassiveTreeData } from '@webpob/core';
-import { createEmptyBuild } from '@webpob/data';
+import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, removePassiveNodeWithWeaponSets } from '@webpob/data';
 import { createPoe2SplitPersonalityItem } from '@webpob/calc';
 import {
   canAllocateDisconnectedNode,
   hasEntwinedRealitiesAllocated,
+  hasTheUnseenPathAllocated,
   pruneInvalidJumpNodes,
   resolveEntwinedRealitiesRings,
 } from './passiveJumpAlloc';
@@ -458,5 +460,65 @@ describe('passiveJumpAlloc', () => {
       tree: { ...prevWithJump.tree, allocatedNodeIds: [1, 11, 12] },
     };
     expect(pruneInvalidJumpNodes(prevWithJump, severedJump, bridgeTree, [1]).allocatedNodeIds).toEqual([1]);
+  });
+});
+
+describe('PoE 2 1.0 allocation regressions', () => {
+  const tree = hydrateCompactTree(JSON.parse(readFileSync('apps/web/public/data/poe2-tree-1_0.json', 'utf8')));
+
+  it('validates an imported Aspect of the Sisters bridge from the path to Lunaris alone', () => {
+    const baseline = createEmptyBuild('poe2');
+    baseline.classId = 'Ranger';
+    baseline.ascendancyId = '';
+    baseline.tree.treeVersion = '1_0';
+    const start = tree.classStartNodeIds.Ranger!;
+    const [aspect, viridi, solaris, lunaris] = [48549, 24344, 29530, 53835];
+    const path = [start, ...findShortestPathToNode(tree, new Set([start]), lunaris)];
+    expect(path.at(-1)).toBe(lunaris);
+    for (const id of [aspect, viridi, solaris]) expect(path).not.toContain(id);
+    baseline.tree.allocatedNodeIds = path;
+
+    const imported = { ...baseline, tree: { ...baseline.tree, allocatedNodeIds: [...path, aspect, viridi, solaris] } };
+    expect(pruneInvalidJumpNodes(baseline, imported, tree, [start]).allocatedNodeIds).toEqual(imported.tree.allocatedNodeIds);
+    const missingViridi = { ...baseline, tree: { ...baseline.tree, allocatedNodeIds: [...path, aspect, solaris] } };
+    expect(pruneInvalidJumpNodes(baseline, missingViridi, tree, [start]).allocatedNodeIds).toEqual(path);
+  });
+
+  it('preserves a radius allocation only while the nearby keystone is allocated', () => {
+    const baseline = createEmptyBuild('poe2');
+    baseline.classId = 'Druid';
+    baseline.ascendancyId = 'Oracle';
+    baseline.tree.treeVersion = '1_0';
+    const [entwined, oracleStart, keystone, orphan] = [32905, 42761, 56349, 1022];
+    const classStart = tree.classStartNodeIds.Druid!;
+    const roots = [classStart, oracleStart];
+    const ascendancyPath = findShortestPathToNode(tree, new Set([oracleStart]), entwined);
+    expect(ascendancyPath.at(-1)).toBe(entwined);
+    baseline.tree.allocatedNodeIds = [...roots, ...ascendancyPath];
+    const toKeystone = findShortestPathToNode(tree, new Set([classStart]), keystone);
+    expect(toKeystone.at(-1)).toBe(keystone);
+    const keystoneTree = { ...baseline.tree, allocatedNodeIds: [...baseline.tree.allocatedNodeIds, ...toKeystone] };
+    const withKeystone = { ...baseline, tree: keystoneTree };
+    const center = tree.nodes[keystone]!;
+    const path = new Set(keystoneTree.allocatedNodeIds);
+    const shadeDamage = tree.nodes[orphan]!;
+    expect(shadeDamage.adjacent.some(id => path.has(id))).toBe(false);
+    expect(Math.hypot(shadeDamage.x - center.x, shadeDamage.y - center.y)).toBeLessThan(1000);
+    const withOrphan = (build: Build): Build => ({
+      ...build, tree: { ...build.tree, allocatedNodeIds: [...build.tree.allocatedNodeIds, orphan] },
+    });
+
+    expect(hasEntwinedRealitiesAllocated(baseline, tree)).toBe(true);
+    expect(hasTheUnseenPathAllocated(baseline, tree)).toBe(true);
+    expect(canAllocateDisconnectedNode(baseline, tree, orphan, undefined, { graphUnreachable: true })).toBe(false);
+    expect(pruneInvalidJumpNodes(baseline, withOrphan(baseline), tree, roots).allocatedNodeIds).toEqual(baseline.tree.allocatedNodeIds);
+    expect(canAllocateDisconnectedNode(withKeystone, tree, orphan)).toBe(true);
+    const allocated = withOrphan(withKeystone);
+    expect(pruneInvalidJumpNodes(withKeystone, allocated, tree, roots).allocatedNodeIds).toEqual(allocated.tree.allocatedNodeIds);
+
+    const refunded = removePassiveNodeWithWeaponSets(tree, allocated.tree, roots, keystone, 'shared');
+    expect(refunded.allocatedNodeIds).toContain(orphan);
+    const result = pruneInvalidJumpNodes(allocated, { ...allocated, tree: { ...allocated.tree, ...refunded } }, tree, roots);
+    expect(result.allocatedNodeIds).toEqual(keystoneTree.allocatedNodeIds.filter(id => id !== keystone));
   });
 });
