@@ -548,5 +548,87 @@ describe('PoE 2 calculateBuild Timeless conquest', () => {
       b.tree.socketedJewels![38615] = rawItem.id;
       expect(calculateBuild(b).defence.int, label).toBe(baselineInt + 198);
     }
+
+    // Mixed legacy variantAlt: 2 + raw Selected Alt VariantTwo: 3 preserves BOTH alternates (13 + 99 = 112 per notable = +224)
+    const mixedLegacy = {
+      id: 'uh-mixed-alt', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      selectedVariant: 1, variantAlt: 2,
+      rawText: 'Selected Alt VariantTwo: 3\n' + rawBody,
+    };
+    expect(solvePoe2TimelessSocket({
+      jewelType: 'Undying Hate', seed: 100, socketNodeId: 38615, treeVersion: '1_0', jewel: mixedLegacy,
+    })?.desecratedOverrides.map(o => o.override.dn)).toEqual(['Certain Hand']);
+    const bMixed = structuredClone(base);
+    bMixed.items[mixedLegacy.id] = mixedLegacy;
+    bMixed.tree.socketedJewels![38615] = mixedLegacy.id;
+    expect(calculateBuild(bMixed).defence.int).toBe(baselineInt + 224);
+
+    // Group-scoped, version-gated, and no-selection raw-only items match codec per-line gating (zero inactive Certain Hand!)
+    for (const [label, rawText, expectedDelta] of [
+      [
+        'group-scoped inactive Certain Hand',
+        [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+          'Selected Variant Group: 1 = 2', 'Selected Variant Group: 2 = 3',
+          'Limited to: 1 Historic',
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{group:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{group:2}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+          '{group:2}{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        ].join('\n'),
+        224,
+      ],
+      [
+        'version-gated inactive Certain Hand',
+        [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+          'Version: 1', 'Version: 2', 'Selected Version: 2', 'Selected Variant: 2',
+          'Limited to: 1 Historic',
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{version:1}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+          '{version:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{version:2}{variant:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        ].join('\n'),
+        198,
+      ],
+      [
+        'no-selection raw-only tagged modifiers',
+        rawBody,
+        0,
+      ],
+    ] as const) {
+      const item = {
+        id: 'uh-gate', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], rawText,
+      };
+      expect(solvePoe2TimelessSocket({
+        jewelType: 'Undying Hate', seed: 100, socketNodeId: 38615, treeVersion: '1_0', jewel: item,
+      })?.desecratedOverrides, label).toEqual([]);
+      const bg = structuredClone(base);
+      bg.items[item.id] = item;
+      bg.tree.socketedJewels![38615] = item.id;
+      expect(calculateBuild(bg).defence.int, label).toBe(baselineInt + expectedDelta);
+    }
+
+    // Allow Duplicate Variants: true preserves modifier multiplicity (+26 per notable = +52 across 2 notables)
+    const dupAllowed = {
+      id: 'uh-dup-allowed', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+        'Allow Duplicate Variants: true', 'Selected Variant: 2', 'Selected Alt Variant: 2',
+        'Limited to: 1 Historic',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const bDup = structuredClone(base);
+    bDup.items[dupAllowed.id] = dupAllowed;
+    bDup.tree.socketedJewels![38615] = dupAllowed.id;
+    expect(calculateBuild(bDup).defence.int).toBe(baselineInt + 52);
   });
 });

@@ -28,34 +28,28 @@ function extractDesecratedConqueredGrants(jewel: Item): {
   const notableGrants: string[] = [];
   const allGrants: string[] = [];
 
-  const seen = new Set<string>();
-
   for (const stripped of extractActiveItemLines(jewel)) {
     const normalized = normalizeStatLineToEn(stripped, 'poe2');
     for (const line of normalized.split(/\r?\n/)) {
       const clean = cleanPoe2TimelessText(line);
-      if (!clean || seen.has(clean.toLowerCase())) continue;
+      if (!clean) continue;
       let m = clean.match(/^Conquered\s+Attribute\s+Passive Skills(?:\s+in Radius)?\s+also grant[: ]+(.+)$/i);
       if (m) {
-        seen.add(clean.toLowerCase());
         attrGrants.push(m[1]!.trim());
         continue;
       }
       m = clean.match(/^Conquered\s+Small\s+Passive Skills(?:\s+in Radius)?\s+also grant[: ]+(.+)$/i);
       if (m) {
-        seen.add(clean.toLowerCase());
         smallGrants.push(m[1]!.trim());
         continue;
       }
       m = clean.match(/^Conquered\s+Notable\s+Passive Skills(?:\s+in Radius)?\s+also grant[: ]+(.+)$/i);
       if (m) {
-        seen.add(clean.toLowerCase());
         notableGrants.push(m[1]!.trim());
         continue;
       }
       m = clean.match(/^Conquered\s+Passive Skills(?:\s+in Radius)?\s+also grant[: ]+(.+)$/i);
       if (m) {
-        seen.add(clean.toLowerCase());
         allGrants.push(m[1]!.trim());
       }
     }

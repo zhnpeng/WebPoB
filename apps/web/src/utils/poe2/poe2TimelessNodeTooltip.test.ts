@@ -733,5 +733,43 @@ describe('PoE 2 1_0 conquered passives around 38615', () => {
       expect(ann?.stats).toContain('+13 to Intelligence');
       expect(ann?.stats).not.toContain('+99 to Intelligence');
     }
+
+    // Mixed legacy variantAlt: 2 + raw Selected Alt VariantTwo: 3 preserves BOTH grants on #28267
+    const mixedBuild = timelessBuild(true);
+    mixedBuild.items.timeless = {
+      id: 'mixed-legacy', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: [], selectedVariant: 1, variantAlt: 2,
+      rawText: 'Selected Alt VariantTwo: 3\n' + rawBody,
+    } as Item;
+    const mixedAnn = buildPoe2TimelessNodeAnnotations(mixedBuild, tree).get(28267);
+    expect(mixedAnn?.stats).toContain('+13 to Intelligence');
+    expect(mixedAnn?.stats).toContain('+99 to Intelligence');
+
+    // Group-scoped, version-gated, and no-selection raw-only jewels reject inactive lines
+    const noSelBuild = timelessBuild(true);
+    noSelBuild.items.timeless = {
+      id: 'no-sel', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: [], rawText: rawBody,
+    };
+    const noSelAnn = buildPoe2TimelessNodeAnnotations(noSelBuild, tree).get(28267);
+    expect(noSelAnn?.stats).not.toContain('+13 to Intelligence');
+    expect(noSelAnn?.stats).not.toContain('+99 to Intelligence');
+
+    // Allow Duplicate Variants: true repeats the matching grant twice in tooltip stats
+    const dupBuild = timelessBuild(true);
+    dupBuild.items.timeless = {
+      id: 'dup-allowed', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], explicits: [],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+        'Allow Duplicate Variants: true', 'Selected Variant: 2', 'Selected Alt Variant: 2',
+        'Limited to: 1 Historic',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const dupAnn = buildPoe2TimelessNodeAnnotations(dupBuild, tree).get(28267);
+    expect(dupAnn?.stats.filter(line => line === '+13 to Intelligence')).toHaveLength(2);
   });
 });

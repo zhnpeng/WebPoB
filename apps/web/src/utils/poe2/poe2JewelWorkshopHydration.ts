@@ -3,7 +3,7 @@ import type { Item, ItemModLine, Locale, LocalizedText, PassiveTreeData } from '
 import {
   createPoe2SplitPersonalityItem, detectPoe2SplitPersonalityClassId,
   extractActiveItemRawLines, POE2_SPLIT_PERSONALITY_VARIANTS, resolveActiveItemVariants,
-  type Poe2SplitPersonalityClassId,
+  resolveRawItemVariantSelection, type Poe2SplitPersonalityClassId,
 } from '@webpob/calc';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
@@ -744,15 +744,21 @@ export function mergePoe2WorkshopItemWithSource(
   if (timeless) {
     let parsedRaw: Item | null | undefined;
     if (!sourceItem.implicits.length && !sourceItem.explicits.length && sourceItem.rawText) {
-      const activeVariants = resolveActiveItemVariants(sourceItem as Item & { variantAlt?: number });
-      parsedRaw = parseItemText(
-        sourceItem.rawText,
-        sourceItem.id,
-        'poe2',
-        activeVariants?.length
-          ? { variant: activeVariants[0], variantAlts: activeVariants.slice(1) }
-          : undefined,
-      );
+      const legacySource = sourceItem as Item & { variantAlt?: number };
+      const hasStructuredVariant =
+        legacySource.variant !== undefined ||
+        legacySource.selectedVariant !== undefined ||
+        Boolean(legacySource.variantAlts?.length) ||
+        legacySource.variantAlt !== undefined;
+      const selection = hasStructuredVariant ? resolveRawItemVariantSelection(legacySource) : undefined;
+      const parseOpts =
+        selection && (selection.resolvedPrimary !== undefined || selection.resolvedAlts.length > 0)
+          ? {
+              ...(selection.resolvedPrimary !== undefined ? { variant: selection.resolvedPrimary } : {}),
+              ...(selection.resolvedAlts.length > 0 ? { variantAlts: selection.resolvedAlts } : {}),
+            }
+          : undefined;
+      parsedRaw = parseItemText(sourceItem.rawText, sourceItem.id, 'poe2', parseOpts);
     }
     if (parsedRaw) {
       if (!merged.implicits.length) merged.implicits = parsedRaw.implicits;

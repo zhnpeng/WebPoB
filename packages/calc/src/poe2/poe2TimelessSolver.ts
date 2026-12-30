@@ -1,6 +1,5 @@
 import {
-  getCleanItemModLines,
-  isVariantActiveForItem,
+  stripItemModTags,
   type Item,
   type Poe2TimelessDesecratedOverride,
   type Poe2TimelessPoolEntry,
@@ -231,33 +230,59 @@ export function resolvePoe2DesecratedOverrideNodeIds(
 
 const ALT_VARIANT_NAMES = ['', 'Two', 'Three', 'Four', 'Five'] as const;
 
-function parseVariantTagNumbers(line: string): number[] | undefined {
-  const m = line.match(/\{variant:([\d,\s]+)\}/i);
+export interface Poe2RawVariantSelection {
+  activeVariants: Set<number>;
+  selectedVariantList: number[];
+  resolvedPrimary?: number;
+  resolvedAlts: number[];
+  usesVariantGroups: boolean;
+  selectedVersion?: number;
+  variantGroupSelections: Map<number, number>;
+  hasBaseVariants: boolean;
+  selectedBase?: number;
+  allowDuplicateVariants: boolean;
+}
+
+function parseTaggedNumbers(line: string, pattern: RegExp, allowZero = false): number[] | undefined {
+  const m = line.match(pattern);
   if (!m?.[1]) return undefined;
   const nums = m[1]
     .split(',')
     .map(part => Number(part.trim()))
-    .filter(n => Number.isFinite(n) && n > 0);
+    .filter(n => Number.isFinite(n) && (allowZero ? n >= 0 : n > 0));
   return nums.length > 0 ? nums : undefined;
 }
 
+function parseVariantTagNumbers(line: string): number[] | undefined {
+  return parseTaggedNumbers(line, /\{variant:([\d,\s]+)\}/i);
+}
+
 /**
- * Resolve active item variant numbers once from structured fields (`variant`, `selectedVariant`,
- * `variantAlts`, legacy `variantAlt`) and raw-text PoB variant headers (`Selected Variant`,
- * `Selected Alt Variant*`, `Variant:`, `Version:`, `Selected Variant Group:`) using the exact
- * slot and default semantics of `packages/codec/src/itemParser.ts`.
+ * Resolve full PoB variant/version/group/base/duplicate selection state from structured fields
+ * (`variant`, `selectedVariant`, `variantAlts`, legacy `variantAlt`) and raw-text PoB headers
+ * using the exact semantics of `packages/codec/src/itemParser.ts`.
+ *
+ * Legacy `variantAlt` sets slot 0 while preserving independent raw `Selected Alt VariantTwo..Five`
+ * slot declarations, and `selectedVariantList` / `resolvedAlts` preserve multiplicity when
+ * `Allow Duplicate Variants: true` is declared.
  */
-export function resolveActiveItemVariants(item: Item & { variantAlt?: number }): number[] | undefined {
-  const rawLines = (item.rawText ?? '').split(/\r?\n/).map(line => line.trim());
+export function resolveRawItemVariantSelection(item: Item & { variantAlt?: number }): Poe2RawVariantSelection {
+  const rawLines = (item.rawText ?? '').split(/\r?\n/);
   let variantListCount = 0;
   let versionListCount = 0;
+  let baseVariantCount = 0;
+  let usesVariantGroups = false;
+  let hasBaseVariants = false;
+  let allowDuplicateVariants = false;
   let selectedVersion: number | undefined;
+  let selectedBaseVariant: number | undefined;
   let selectedVariantFromText: number | undefined;
   const selectedAltVariantsFromText: number[] = [];
   const variantGroupSelections = new Map<number, number>();
   const variantGroups = new Map<number, Map<number, Set<number>>>();
 
-  for (const line of rawLines) {
+  for (const rawLine of rawLines) {
+    const line = toSimplifiedZh(rawLine).trim();
     if (!line) continue;
     if (/^Variant\s*[:：]\s*/i.test(line)) {
       variantListCount++;
@@ -265,6 +290,12 @@ export function resolveActiveItemVariants(item: Item & { variantAlt?: number }):
     }
     if (/^Version\s*[:：]\s*/i.test(line)) {
       versionListCount++;
+      usesVariantGroups = true;
+      continue;
+    }
+    if (/^Base Variant\s*[:：]\s*/i.test(line)) {
+      baseVariantCount++;
+      hasBaseVariants = true;
       continue;
     }
     const mSel = line.match(/^Selected Variant\s*[:：]\s*(\d+)$/i);
@@ -286,28 +317,32 @@ export function resolveActiveItemVariants(item: Item & { variantAlt?: number }):
     const mVer = line.match(/^Selected Version\s*[:：]\s*(\d+)$/i);
     if (mVer) {
       selectedVersion = Number(mVer[1]);
+      usesVariantGroups = true;
+      continue;
+    }
+    const mBase = line.match(/^Selected Base Variant\s*[:：]\s*(\d+)$/i);
+    if (mBase) {
+      selectedBaseVariant = Number(mBase[1]);
+      hasBaseVariants = true;
       continue;
     }
     const mGroupSel = line.match(/^Selected Variant Group\s*[:：]\s*(\d+)\s*=\s*(\d+)$/i);
     if (mGroupSel) {
       variantGroupSelections.set(Number(mGroupSel[1]), Number(mGroupSel[2]));
+      usesVariantGroups = true;
       continue;
     }
-    const mGroup = line.match(/\{group:([\d,\s]+)\}/i);
-    if (mGroup) {
+    const mDup = line.match(/^Allow Duplicate Variants\s*[:：]\s*(true|false)$/i);
+    if (mDup) {
+      allowDuplicateVariants = mDup[1]!.toLowerCase() === 'true';
+      continue;
+    }
+    const gIds = parseTaggedNumbers(line, /\{group:([\d,\s]+)\}/i);
+    if (gIds) {
+      usesVariantGroups = true;
       const vIds = parseVariantTagNumbers(line);
       if (vIds) {
-        const gIds = mGroup[1]!
-          .split(',')
-          .map(part => Number(part.trim()))
-          .filter(n => Number.isFinite(n) && n > 0);
-        const mVerTag = line.match(/\{version:([\d,\s]+)\}/i);
-        const verIds = mVerTag
-          ? mVerTag[1]!
-              .split(',')
-              .map(part => Number(part.trim()))
-              .filter(n => Number.isFinite(n) && n > 0)
-          : [0];
+        const verIds = parseTaggedNumbers(line, /\{version:([\d,\s]+)\}/i) ?? [0];
         for (const gid of gIds) {
           let groupMap = variantGroups.get(gid);
           if (!groupMap) {
@@ -328,11 +363,16 @@ export function resolveActiveItemVariants(item: Item & { variantAlt?: number }):
   }
 
   const optPrimary = item.variant ?? item.selectedVariant;
-  const optAlts = item.variantAlts?.length
-    ? item.variantAlts
-    : item.variantAlt !== undefined
-      ? [item.variantAlt]
-      : undefined;
+  const hasStructuredAlts = Boolean(item.variantAlts?.length);
+  const mergedRawAlts = [...selectedAltVariantsFromText];
+  if (
+    !hasStructuredAlts &&
+    typeof item.variantAlt === 'number' &&
+    Number.isFinite(item.variantAlt) &&
+    item.variantAlt > 0
+  ) {
+    mergedRawAlts[0] = item.variantAlt;
+  }
 
   if (versionListCount > 0) {
     selectedVersion = Math.max(1, Math.min(versionListCount, selectedVersion ?? versionListCount));
@@ -345,7 +385,7 @@ export function resolveActiveItemVariants(item: Item & { variantAlt?: number }):
     };
     const usedVariants = new Set<number>();
     const sortedGroupIds = [...variantGroups.keys()].sort((a, b) => a - b);
-    const saved = [optPrimary ?? selectedVariantFromText, ...(optAlts ?? selectedAltVariantsFromText)];
+    const saved = [optPrimary ?? selectedVariantFromText, ...(hasStructuredAlts ? item.variantAlts! : mergedRawAlts)];
     sortedGroupIds.forEach((gid, index) => {
       const id = saved[index];
       if (id !== undefined && isGroupOptionEligible(gid, id)) variantGroupSelections.set(gid, id);
@@ -379,35 +419,140 @@ export function resolveActiveItemVariants(item: Item & { variantAlt?: number }):
     selectedVariantFromText ??
     groupChoices[0] ??
     (variantListCount > 0 ? variantListCount : undefined);
-  const resolvedAlts = variantGroups.size
+  const filteredMergedRawAlts = mergedRawAlts.filter(
+    (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0,
+  );
+  const rawResolvedAlts = variantGroups.size
     ? groupChoices.slice(1)
-    : optAlts ??
-      (selectedAltVariantsFromText.length
-        ? selectedAltVariantsFromText.filter(Number.isFinite)
-        : groupChoices.slice(1));
+    : hasStructuredAlts
+      ? item.variantAlts!
+      : filteredMergedRawAlts.length > 0
+        ? filteredMergedRawAlts
+        : groupChoices.slice(1);
+  const resolvedAlts = rawResolvedAlts.filter(
+    (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0,
+  );
 
-  const active: number[] = [];
-  if (typeof resolvedPrimary === 'number' && Number.isFinite(resolvedPrimary)) active.push(resolvedPrimary);
-  for (const v of resolvedAlts) {
-    if (typeof v === 'number' && Number.isFinite(v) && v > 0 && !active.includes(v)) active.push(v);
+  const selectedVariantList: number[] = [];
+  if (typeof resolvedPrimary === 'number' && Number.isFinite(resolvedPrimary)) {
+    selectedVariantList.push(resolvedPrimary);
   }
-  return active.length > 0 ? active : undefined;
+  for (const alt of resolvedAlts) {
+    selectedVariantList.push(alt);
+  }
+  const activeVariants = new Set<number>(selectedVariantList);
+  const selectedBase =
+    selectedBaseVariant !== undefined
+      ? Math.max(1, baseVariantCount > 0 ? Math.min(baseVariantCount, selectedBaseVariant) : selectedBaseVariant)
+      : hasBaseVariants
+        ? 1
+        : undefined;
+
+  return {
+    activeVariants,
+    selectedVariantList,
+    ...(resolvedPrimary !== undefined ? { resolvedPrimary } : {}),
+    resolvedAlts,
+    usesVariantGroups,
+    ...(selectedVersion !== undefined ? { selectedVersion } : {}),
+    variantGroupSelections,
+    hasBaseVariants,
+    ...(selectedBase !== undefined ? { selectedBase } : {}),
+    allowDuplicateVariants,
+  };
+}
+
+/**
+ * Evaluate whether a PoB item line is active under `selection` (mirroring
+ * `packages/codec/src/pobXmlHelpers.ts:shouldIncludeVariantLine` and `{disabled}` filtering).
+ */
+export function shouldIncludeRawVariantLine(line: string, selection: Poe2RawVariantSelection): boolean {
+  if (/\{disabled\}/i.test(line) || /^\s*\/\//.test(line)) return false;
+  const variantIds = parseVariantTagNumbers(line);
+  const baseIds = parseTaggedNumbers(line, /\{base:([\d,\s]+)\}/i);
+  const versionIds = parseTaggedNumbers(line, /\{version:([\d,\s]+)\}/i, true);
+  const groupIds = parseTaggedNumbers(line, /\{group:([\d,\s]+)\}/i);
+
+  if (baseIds) {
+    const effectiveBase = selection.selectedBase ?? 1;
+    if (!baseIds.includes(effectiveBase)) return false;
+  }
+
+  if (selection.usesVariantGroups) {
+    if (versionIds) {
+      if (selection.selectedVersion === undefined || !versionIds.includes(selection.selectedVersion)) {
+        return false;
+      }
+    }
+    if (groupIds) {
+      if (!variantIds) return false;
+      for (const gid of groupIds) {
+        const selectedForGroup = selection.variantGroupSelections.get(gid);
+        if (selectedForGroup !== undefined && variantIds.includes(selectedForGroup)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (!variantIds) return true;
+    return variantIds.some(id => selection.activeVariants.has(id));
+  }
+
+  if (!variantIds) return true;
+  return variantIds.some(id => selection.activeVariants.has(id));
+}
+
+/**
+ * Mirror `packages/codec/src/itemParser.ts:getDuplicateVariantRepeatCount` when
+ * `Allow Duplicate Variants: true` repeats a `{variant:...}` line across duplicate selections.
+ */
+export function getRawVariantRepeatCount(line: string, selection: Poe2RawVariantSelection): number {
+  if (!selection.allowDuplicateVariants || selection.selectedVariantList.length <= 1) return 1;
+  const variantIds = parseVariantTagNumbers(line);
+  if (!variantIds) return 1;
+  const lineVariants = new Set(variantIds);
+  let matches = 0;
+  for (const v of selection.selectedVariantList) {
+    if (lineVariants.has(v)) matches++;
+  }
+  return Math.max(1, matches);
+}
+
+/**
+ * Resolve active item variant numbers once from structured fields (`variant`, `selectedVariant`,
+ * `variantAlts`, legacy `variantAlt`) and raw-text PoB variant headers (`Selected Variant`,
+ * `Selected Alt Variant*`, `Variant:`, `Version:`, `Selected Variant Group:`) using the exact
+ * slot and default semantics of `packages/codec/src/itemParser.ts`.
+ */
+export function resolveActiveItemVariants(item: Item & { variantAlt?: number }): number[] | undefined {
+  const { activeVariants } = resolveRawItemVariantSelection(item);
+  return activeVariants.size > 0 ? [...activeVariants] : undefined;
 }
 
 /**
  * Read active physical lines (before `{...}` tag stripping) from structured modifiers,
- * falling back to `rawText` only for raw-only imports.
+ * falling back to `rawText` only for raw-only imports while matching codec per-line
+ * `{group:...}`, `{version:...}`, `{base:...}`, empty-selection, and duplicate-variant rules.
  */
 export function extractActiveItemRawLines(item: Item & { variantAlt?: number }): string[] {
-  const activeVariants = resolveActiveItemVariants(item);
+  const selection = resolveRawItemVariantSelection(item);
   const hasStructuredLines = item.implicits.length > 0 || item.explicits.length > 0;
+  const enforceSelection =
+    !hasStructuredLines ||
+    selection.usesVariantGroups ||
+    selection.hasBaseVariants ||
+    selection.activeVariants.size > 0;
   const sourceEntries = hasStructuredLines ? [...item.implicits, ...item.explicits] : [item.rawText ?? ''];
   const out: string[] = [];
   for (const entry of sourceEntries) {
     if (typeof entry !== 'string') continue;
     for (const line of entry.split(/\r?\n/)) {
-      if (!isVariantActiveForItem(line, activeVariants)) continue;
-      if (line.trim()) out.push(line);
+      if (!line.trim()) continue;
+      if (enforceSelection ? !shouldIncludeRawVariantLine(line, selection) : /\{disabled\}/i.test(line) || /^\s*\/\//.test(line)) {
+        continue;
+      }
+      const repeatCount = getRawVariantRepeatCount(line, selection);
+      for (let i = 0; i < repeatCount; i++) out.push(line);
     }
   }
   return out;
@@ -415,17 +560,15 @@ export function extractActiveItemRawLines(item: Item & { variantAlt?: number }):
 
 /**
  * Read active physical lines (with `{...}` tags stripped) from the structured modifiers,
- * falling back to raw-only imports.
+ * falling back to raw-only imports while matching codec per-line variant gating and multiplicity.
  */
 export function extractActiveItemLines(item: Item & { variantAlt?: number }): string[] {
-  const activeVariants = resolveActiveItemVariants(item);
-  const hasStructuredLines = item.implicits.length > 0 || item.explicits.length > 0;
-  return getCleanItemModLines({
-    implicits: item.implicits,
-    explicits: hasStructuredLines ? item.explicits : [item.rawText ?? ''],
-    variant: activeVariants?.[0],
-    variantAlts: activeVariants && activeVariants.length > 1 ? activeVariants.slice(1) : undefined,
-  });
+  const out: string[] = [];
+  for (const line of extractActiveItemRawLines(item)) {
+    const clean = stripItemModTags(line);
+    if (clean) out.push(clean);
+  }
+  return out;
 }
 
 /**

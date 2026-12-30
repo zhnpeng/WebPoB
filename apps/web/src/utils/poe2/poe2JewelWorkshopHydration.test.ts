@@ -1091,5 +1091,88 @@ describe('PoE 2 workshop socket selection and updates', () => {
     expect(mergedDup.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
     expect(mergedDup.explicits).not.toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
     expect(mergedDup.explicits.join('\n')).not.toContain('Certain Hand');
+
+    // Case 5: Mixed legacy variantAlt: 2 + raw Selected Alt VariantTwo: 3 preserves BOTH alternates through save & XML
+    const mixedLegacySource = {
+      id: 'uh-mixed-legacy', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      selectedVariant: 1, variantAlt: 2,
+      rawText: rawBody.replace('Limited to: 1 Historic', 'Selected Alt VariantTwo: 3\nLimited to: 1 Historic'),
+    } as Item;
+    expect(parse(mixedLegacySource)).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['Certain Hand', ''] });
+    const mergedMixed = mergePoe2WorkshopItemWithSource(built101WithOv, mixedLegacySource, { edited: true, tree });
+    expect(mergedMixed.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(mergedMixed.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+    const bMixed = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedMixed, id: 'uh-mixed-legacy' }, tree);
+    const reimpMixed = Object.values(importBuildFromCode(encodeBuildToPobCode(bMixed)).build.items)[0]!;
+    expect(reimpMixed.explicits).toContain('Conquered Notable Passive Skills also grant +13 to Intelligence');
+    expect(reimpMixed.explicits).toContain('Conquered Notable Passive Skills also grant +99 to Intelligence');
+
+    // Case 6: Group-scoped, version-gated, and no-selection raw-only jewels NEVER hydrate or persist inactive Certain Hand
+    for (const [label, rawText, expectedGrant] of [
+      [
+        'group-scoped',
+        [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+          'Selected Variant Group: 1 = 2', 'Selected Variant Group: 2 = 3',
+          'Limited to: 1 Historic',
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{group:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{group:2}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+          '{group:2}{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        ].join('\n'),
+        ['+13 to Intelligence', '+99 to Intelligence'],
+      ],
+      [
+        'version-gated',
+        [
+          'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+          'Version: 1', 'Version: 2', 'Selected Version: 2', 'Selected Variant: 2',
+          'Limited to: 1 Historic',
+          'Glorifying the defilement of 100 souls in tribute to Amanamu',
+          'Passives in radius are Conquered by the Abyssals',
+          '{version:1}{variant:2}One Conquered Notable Passive Skill becomes Certain Hand',
+          '{version:1}{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+          '{version:2}{variant:2}Conquered Notable Passive Skills also grant +99 to Intelligence',
+        ].join('\n'),
+        ['+99 to Intelligence'],
+      ],
+      [
+        'no-selection',
+        rawBody,
+        [],
+      ],
+    ] as const) {
+      const gateSource: Item = {
+        id: 'uh-gate', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+        slotType: 'Any' as const, quality: 0, implicits: [], explicits: [], rawText,
+      };
+      expect(parse(gateSource), label).toMatchObject({ kind: 'Undying Hate', seed: 100, desecratedOverrides: ['', ''] });
+      const mergedGate = mergePoe2WorkshopItemWithSource(built101Plain, gateSource, { edited: true, tree });
+      expect(mergedGate.explicits.join('\n'), label).not.toContain('Certain Hand');
+      for (const expectedLine of expectedGrant) {
+        expect(mergedGate.explicits.join('\n'), label).toContain(expectedLine);
+      }
+    }
+
+    // Case 7: Allow Duplicate Variants: true preserves modifier multiplicity through Workshop save & XML round-trip
+    const dupAllowedSource: Item = {
+      id: 'uh-dup-allowed', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE' as const,
+      slotType: 'Any' as const, quality: 0, implicits: [], explicits: [],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel',
+        'Allow Duplicate Variants: true', 'Selected Variant: 2', 'Selected Alt Variant: 2',
+        'Limited to: 1 Historic',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedDupAllowed = mergePoe2WorkshopItemWithSource(built101Plain, dupAllowedSource, { edited: true, tree });
+    expect(mergedDupAllowed.explicits.filter(line => line.includes('+13 to Intelligence'))).toHaveLength(2);
+    const bDup = allocateAndSocketJewelInBuild(starter(), first.nodeId, { ...mergedDupAllowed, id: 'uh-dup-allowed' }, tree);
+    const reimpDup = Object.values(importBuildFromCode(encodeBuildToPobCode(bDup)).build.items)[0]!;
+    expect(reimpDup.explicits.filter(line => line.includes('+13 to Intelligence'))).toHaveLength(2);
   });
 });
