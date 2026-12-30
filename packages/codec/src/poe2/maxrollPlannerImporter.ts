@@ -10,6 +10,7 @@ import {
   resolvePassiveNodeForClass, resolvePoe2MetadataBaseName,
 } from '@webpob/data';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
+import { POE2_LIMB_INVENTORY_TO_SLOT } from '../characterImporter.js';
 
 export interface MaxrollPoe2PlannerResponse {
   id?: string;
@@ -242,6 +243,7 @@ const SLOTS: Record<string, EquipmentSlotId> = {
   Gloves: 'Gloves', Boots: 'Boots', Amulet: 'Amulet', Ring: 'Ring 1', Ring2: 'Ring 2', Ring3: 'Ring 3', Belt: 'Belt',
   AssassinCoin1: "Prospero's Coin 1", AssassinCoin2: "Prospero's Coin 2",
   IncursionArm: 'Arm', IncursionLeg: 'Leg', Arm: 'Arm', Leg: 'Leg',
+  ...POE2_LIMB_INVENTORY_TO_SLOT,
   Chakra: 'Chakra' as EquipmentSlotId,
   Graft: 'Graft 1', Graft1: 'Graft 1', Graft2: 'Graft 2',
   Flask1: 'Flask 1', Flask2: 'Flask 2',

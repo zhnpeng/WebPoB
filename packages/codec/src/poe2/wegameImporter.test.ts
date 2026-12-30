@@ -2503,6 +2503,10 @@ describe('Weapon Set III character import', () => {
           },
           { id: 'wg_arm', inventoryId: 'IncursionArm', baseType: 'Example Arm' },
           { id: 'wg_leg', inventoryId: 'IncursionLeg', baseType: 'Example Leg' },
+          { id: 'wg_arm_right', inventoryId: 'IncursionArmRight', baseType: 'Example Right Arm' },
+          { id: 'wg_arm_left', inventoryId: 'IncursionArmLeft', baseType: 'Example Left Arm' },
+          { id: 'wg_leg_right', inventoryId: 'IncursionLegRight', baseType: 'Example Right Leg' },
+          { id: 'wg_leg_left', inventoryId: 'IncursionLegLeft', baseType: 'Example Left Leg' },
           { id: 'wg_chakra', inventoryId: 'Chakra', baseType: 'Example Chakra' },
           { id: 'wg_graft', inventoryId: 'Graft', baseType: 'Example Graft' },
         ],
@@ -2583,6 +2587,10 @@ describe('Weapon Set III character import', () => {
 
     expect(build.equipped.Arm).toBe('wg_wg_arm');
     expect(build.equipped.Leg).toBe('wg_wg_leg');
+    expect(build.equipped).toMatchObject({
+      'Arm 1': 'wg_wg_arm_right', 'Arm 2': 'wg_wg_arm_left',
+      'Leg 1': 'wg_wg_leg_right', 'Leg 2': 'wg_wg_leg_left',
+    });
     expect((build.equipped as Record<string, string | undefined>).Chakra).toBe('wg_wg_chakra');
     expect(build.equipped['Graft 1']).toBe('wg_wg_graft');
 

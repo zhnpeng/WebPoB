@@ -57,6 +57,7 @@ import { countPoe2EquipmentAugments, resolveItemEffectiveStats } from './localIt
 import { ModDB, evaluateAttributesTwoPass } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import { resolvePoe2HighestLifeFlaskRecovery } from './poe2/poe2GuardAndFlasks.js';
+import { getActivePoe2ItemAffixes } from './poe2/poe2Sync2854Affinity.js';
 import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
 import {
   evaluateIngenuityAndRingBonuses,
@@ -133,6 +134,15 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     classDef,
   } = input;
   const equippedItems = getActiveEquippedItems(build);
+  if (build.game === 'poe2') {
+    const equipped = build.equipped as Record<string, string | undefined>;
+    for (const slot of ['Arm 1', 'Arm 2', 'Leg 1', 'Leg 2', 'Arm', 'Leg'] as const) {
+      const item = build.items[equipped[slot] ?? ''];
+      if (item && !equippedItems.some(entry => entry.slot === slot)) {
+        equippedItems.push({ slot: slot as EquipmentSlotId, item });
+      }
+    }
+  }
   const armourMovementPenalties: Mod[] = [];
   const earlyCustomModLines = build.game === 'poe2' && cfg.customMods
     ? cfg.customMods.split(/\r?\n/).map(line => normalizeStatLineToPoe2En(line).replace(/\{[^}]*\}/g, '').trim()).filter(Boolean)
@@ -245,12 +255,22 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       // and must never enter `nonFlaskEquippedForUniques` or equipment rarity/resist/socket counters.
       continue;
     }
-    if (rawItem.corrupted) {
-      corruptedEquippedCount++;
-    } else if (!slot.includes('Jewel')) {
-      nonCorruptedEquippedCount++;
+    let item = rawItem;
+    let mirroredLabel = '';
+    if ((slot === 'Ring 1' || slot === 'Ring 2') && isKalandrasTouch(rawItem)) {
+      const oppositeSlot: EquipmentSlotId = slot === 'Ring 1' ? 'Ring 2' : 'Ring 1';
+      const oppositeId = build.equipped[oppositeSlot];
+      const oppositeItem = oppositeId ? build.items[oppositeId] : undefined;
+      if (oppositeItem && !isKalandrasTouch(oppositeItem)) {
+        item = oppositeItem;
+        mirroredLabel = ` → ${oppositeItem.name}`;
+      }
     }
-    if (!slot.includes('Jewel')) {
+    const isJewelSlot = slot.includes('Jewel');
+    const isCorrupted = (build.game === 'poe2' ? item : rawItem).corrupted;
+    if (isCorrupted && (build.game === 'poe1' || !isJewelSlot)) corruptedEquippedCount++;
+    if (!isJewelSlot) {
+      if (!isCorrupted) nonCorruptedEquippedCount++;
       const rarityKey = (rawItem.rarity ?? 'NORMAL').toUpperCase() as keyof typeof rarityCounts;
       if (rarityKey in rarityCounts) {
         rarityCounts[rarityKey]++;
@@ -261,17 +281,6 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
       db.setCondition(`${rarityTitle}ItemIn${slot}`, true);
       if (baseSlotForCond !== slot) {
         db.setCondition(`${rarityTitle}ItemIn${baseSlotForCond}`, true);
-      }
-    }
-    let item = rawItem;
-    let mirroredLabel = '';
-    if ((slot === 'Ring 1' || slot === 'Ring 2') && isKalandrasTouch(rawItem)) {
-      const oppositeSlot: EquipmentSlotId = slot === 'Ring 1' ? 'Ring 2' : 'Ring 1';
-      const oppositeId = build.equipped[oppositeSlot];
-      const oppositeItem = oppositeId ? build.items[oppositeId] : undefined;
-      if (oppositeItem && !isKalandrasTouch(oppositeItem)) {
-        item = oppositeItem;
-        mirroredLabel = ` → ${oppositeItem.name}`;
       }
     }
     const isNecromanticAegisShield =
@@ -1037,10 +1046,11 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     db.setMultiplier('SocketedRune', augments.runes);
   }
 
-  // Extra Socketed Equipment: PoE 1 Abyssal Sockets / Grafts & PoE 2 0.5 Grafted Limbs / Equipment Jewel Sockets
+  // Extra socketed equipment. PoE 2 limbs already enter through the ordinary equipment slots above.
   const activeExtraAbyssItems: Item[] = [];
   const activeParentSlots = new Set(nonFlaskEquippedForUniques.map(({ slot }) => slot));
   for (const { slot, item: extraItem, effectMult, parentSlot } of collectExtraSocketedEquipment(build)) {
+    if (activeParentSlots.has(slot)) continue;
     if (parentSlot && !activeParentSlots.has(parentSlot)) continue;
     if (cantUseBodyArmour && /^Body Armour\s+(?:Abyssal|Jewel)\s+Socket/i.test(slot)) {
       continue;
@@ -1136,29 +1146,26 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
 
   // PoE 2 Morior Invictus / per-Socket / per-Empty-Socket & Ingenuity / Ritualist Mystic Attunement Ring+Amulet scaling
   evaluatePerSocketItemModifiers(nonFlaskEquippedForUniques, db, itemModOpts);
-  // PoE 2 #2640: populate EquippedItemWith<Type>Resist counters consumed by modParserPoe2.ts
-  // (replaces the earlier Estra's Path raw-line workaround so single/dual/all-elemental rules never double-count).
+  // PoE 2 counts each equipped slot once per resistance granted by its active implicit or explicit affixes.
   if (build.game === 'poe2') {
-    const excludeResistModRe = /per Equipped Item|maximum|Minions? have|Enemies|Companion|Allies|penetrates?/i;
-    const resistCountRes: Record<'Fire' | 'Cold' | 'Lightning' | 'Chaos', RegExp> = {
-      Fire: /(?:\bFire\b[^.]*\bResistances?\b|\ball\s+Elemental\s+Resistances?\b)/i,
-      Cold: /(?:\bCold\b[^.]*\bResistances?\b|\ball\s+Elemental\s+Resistances?\b)/i,
-      Lightning: /(?:\bLightning\b[^.]*\bResistances?\b|\ball\s+Elemental\s+Resistances?\b)/i,
-      Chaos: /\bChaos\b[^.]*\bResistances?\b/i,
-    };
     const counts = { Fire: 0, Cold: 0, Lightning: 0, Chaos: 0 };
-    for (const eq of nonFlaskEquippedForUniques) {
-      const lines = [...eq.item.implicits, ...eq.item.explicits];
-      for (const el of ['Fire', 'Cold', 'Lightning', 'Chaos'] as const) {
-        if (lines.some((l) => resistCountRes[el].test(l) && !excludeResistModRe.test(l))) {
-          counts[el]++;
-        }
+    const elements = ['Fire', 'Cold', 'Lightning', 'Chaos'] as const;
+    for (const { slot, item } of nonFlaskEquippedForUniques) {
+      const lines = Array.from(getActivePoe2ItemAffixes(item))
+        .filter(({ line, enchant }) => !enchant && /resistance|抗性/i.test(line))
+        .map(({ line }) => line);
+      const names = new Set(parseModLines(lines, `Item (${slot}): ${item.name}`, itemModOpts)
+        .filter(mod => mod.type === 'BASE' && (mod.target === undefined || mod.target === 'player') &&
+          !mod.tags?.some(tag => tag.type === 'Multiplier' && tag.var.startsWith('EquippedItemWith')))
+        .map(mod => mod.name));
+      for (const element of elements) {
+        if (names.has(`${element}Resist`) || (element !== 'Chaos' && names.has('ElementalResist'))) counts[element]++;
       }
     }
-    db.setMultiplier('EquippedItemWithFireResist', counts.Fire);
-    db.setMultiplier('EquippedItemWithColdResist', counts.Cold);
-    db.setMultiplier('EquippedItemWithLightningResist', counts.Lightning);
-    db.setMultiplier('EquippedItemWithChaosResist', counts.Chaos);
+    for (const element of elements) {
+      db.setMultiplier(`EquippedItemWith${element}Resist`, counts[element]);
+      db.setMultiplier(`${element}ResistModItem`, counts[element]);
+    }
   }
   const hasMysticAttunement =
     build.game === 'poe2' &&
