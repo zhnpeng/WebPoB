@@ -224,9 +224,9 @@ export function primePoe2SkillConfig(input: {
     db.addMod({ ...config, name: 'MonsterPower', type: 'OVERRIDE', value: power });
   }
   // Upstream ConfigOptions.lua:846-854:
-  // - multiplierSacrificialFlame: type="count", defaultPlaceholderState=3 (Combat condition; 0 or omitted -> 3)
+  // Sacrificial Flame defaults to 3 when omitted and preserves an explicit zero.
   // - multiplierLeviathanScale: type="countAllowZero", defaultPlaceholderState=10 (omitted -> 10; explicit 0 -> 0)
-  const flames = combat ? poe2ResolvedCount(cfg, 'multiplierSacrificialFlame', 3, false) : 0;
+  const flames = combat ? poe2ResolvedCount(cfg, 'multiplierSacrificialFlame', 3, true) : 0;
   db.setMultiplier('SacrificialFlame', flames);
   db.addMod({ ...config, name: 'Multiplier:SacrificialFlame', type: 'BASE', value: flames });
 

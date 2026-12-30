@@ -623,7 +623,7 @@ describe('PoE 2 support-granted skills', () => {
   });
 
   it('applies generic elemental armour to Infernal Step self-hit matching LuaJIT (300 / 165 / 132)', () => {
-    const run = (eleArmourPct: number, flames?: number) => {
+    const run = (eleArmourPct: number, flames?: number | string) => {
       const build = createEmptyBuild('poe2');
       build.tree.allocatedNodeIds = [];
       build.items = {
@@ -658,9 +658,11 @@ describe('PoE 2 support-granted skills', () => {
       };
       return calculateBuild(build).offence;
     };
-    // Omitted and explicit-0 flames both fall back to upstream defaultPlaceholderState = 3 (1200 raw Fire)
+    // An omitted value uses the three-stack placeholder. Infernal Step grants one stack on use.
     expect(run(0).selfHitDamageTaken).toBe(300);
-    expect(run(0, 0).selfHitDamageTaken).toBe(300);
+    expect(run(0, 0).selfHitDamageTaken).toBe(100);
+    expect(run(0, '0').selfHitDamageTaken).toBe(100);
+    expect(run(0, 2).selfHitDamageTaken).toBe(200);
     expect(run(0, 3).selfHitDamageTaken).toBe(300);
     expect(run(100, 3).selfHitDamageTaken).toBe(165);
     expect(run(150, 3).selfHitDamageTaken).toBe(132);

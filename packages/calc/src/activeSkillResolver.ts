@@ -1840,7 +1840,7 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
     // from the granting item's `Grants Skill: Level N <SkillName>` line when the XML stores `level="1"`.
     const isPoe2ItemGranted =
       build.game === 'poe2' &&
-      !isSupportGrantedActive &&
+      !chosen.inheritsGemLevel &&
       (Boolean(chosen.inst.fromItem) || Boolean(mainGroup.source?.startsWith('Item:')));
     if (isPoe2ItemGranted) {
       const sourceItemId = mainGroup.source?.match(/^Item:([^:]+)/)?.[1];
@@ -1880,10 +1880,11 @@ export function resolveActiveSkill(input: ActiveSkillResolutionInput): ActiveSki
       isSupportGrantedActive ||
       (build.game === 'poe1' && Boolean(chosen.inst.fromItem)) ||
       (isPoe2ItemGranted && isSingleLevelSkill(activeDef));
-    const effGemLevelBonus = isFixedLevelItemSkill
+    // PoE 2 support grants inherit the parent's uncapped level with gear bonuses already applied.
+    const effGemLevelBonus = isFixedLevelItemSkill || chosen.inheritsGemLevel
       ? 0
       : activeBonus.levelBonus + activeSock.diallaLevelBonus;
-    const effExtraActiveLevels = isFixedLevelItemSkill
+    const effExtraActiveLevels = isFixedLevelItemSkill || chosen.inheritsGemLevel
       ? 0
       : empowerLevelBonus + awakenedSupActiveLevelBonus + prismBonus;
     activeLevel = Math.min(

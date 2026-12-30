@@ -676,7 +676,13 @@ export function resolvePoe2SupportGrantedEffects(support: GemDefinition,
   });
 }
 
-export interface GroupActiveSkill { inst: GemInstance; def: GemDefinition; supportInstanceId?: string; supportedBy?: string[] }
+export interface GroupActiveSkill {
+  inst: GemInstance;
+  def: GemDefinition;
+  supportInstanceId?: string;
+  inheritsGemLevel?: boolean;
+  supportedBy?: string[];
+}
 
 /** Two passes ensure compatibility and inherited levels are independent of gem order.
  * Contexts belong to individual support instances, including the standalone-first fallback. */
@@ -745,7 +751,7 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
       const inheritedLevel = parent
         ? Math.max(resolveLevel(parent.def, parent.inst) - (parent.inst.corruptLevel ?? 0), 1)
         : Math.max(support.inst.level - (support.inst.corruptLevel ?? 0), 1);
-      out.push({ def, supportInstanceId: support.inst.instanceId,
+      out.push({ def, supportInstanceId: support.inst.instanceId, inheritsGemLevel: Boolean(parent),
         inst: { ...support.inst, level: inheritedLevel, corruptLevel: 0, fromItem: true } });
     }
   }
@@ -777,10 +783,13 @@ export function enumerateGroupActiveSkills(game: GameId, group: SkillGroup,
     for (const { def } of effects) {
       const parent = supported.find(({ def: active }) => !def.supportContext ||
         Boolean(active.modFlags & (def.supportContext === 'attack' ? ModFlag.Attack : ModFlag.Spell)))!;
-      const level = Math.max(resolveLevel(parent.def, parent.inst) - (parent.inst.corruptLevel ?? 0), 1);
+      const parentLevel = parent.inheritsGemLevel ? parent.inst.level : resolveLevel(parent.def, parent.inst);
+      const level = Math.max(parentLevel - (parent.inst.corruptLevel ?? 0), 1);
       const existing = out.find(active => active.supportInstanceId === support.inst.instanceId && active.def.id === def.id);
-      if (existing) existing.inst = { ...existing.inst, level };
-      else out.push({ def, supportInstanceId: support.inst.instanceId,
+      if (existing) {
+        existing.inst = { ...existing.inst, level };
+        existing.inheritsGemLevel = true;
+      } else out.push({ def, supportInstanceId: support.inst.instanceId, inheritsGemLevel: true,
         inst: { ...support.inst, level, corruptLevel: 0, fromItem: true } });
     }
   }

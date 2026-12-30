@@ -794,6 +794,12 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     const pLightRaw = pZeroEle ? 0 : pEvalRes('LightningResist');
     const pChaosRaw = (db.flag('ChaosImmune') || poolConvRes.chaosInoculation) && build.game === 'poe1' ? 100 : pEvalRes('ChaosResist');
     prelimCappedChaosResAbove0 = Math.max(0, Math.min(pChaosMax, pChaosRaw));
+    if (build.game === 'poe2') {
+      db.setStat('FireResist', pZeroEle ? 0 : Math.min(pFireMax, pFireRaw));
+      db.setStat('ColdResist', pZeroEle ? 0 : Math.min(pColdMax, pColdRaw));
+      db.setStat('LightningResist', pZeroEle ? 0 : Math.min(pLightMax, pLightRaw));
+      db.setStat('ChaosResist', Math.min(pChaosMax, pChaosRaw));
+    }
     db.setStat('UncappedFireResist', pFireRaw);
     db.setStat('UncappedColdResist', pColdRaw);
     db.setStat('UncappedLightningResist', pLightRaw);
@@ -1135,6 +1141,16 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
   const chaosImmune = db.flag('ChaosImmune') || poolConvRes.chaosInoculation;
   const chaosRaw =
     chaosImmune && build.game === 'poe1' ? 100 : evalSignedResist('ChaosResist');
+  const fireResist = zeroEleRes ? 0 : Math.min(fireMaxResist, fireRaw);
+  const coldResist = zeroEleRes ? 0 : Math.min(coldMaxResist, coldRaw);
+  const lightningResist = zeroEleRes ? 0 : Math.min(lightningMaxResist, lightningRaw);
+  const chaosResist = chaosImmune && build.game === 'poe1' ? 100 : Math.min(chaosMaxResist, chaosRaw);
+  if (build.game === 'poe2') {
+    db.setStat('FireResist', fireResist);
+    db.setStat('ColdResist', coldResist);
+    db.setStat('LightningResist', lightningResist);
+    db.setStat('ChaosResist', chaosResist);
+  }
   db.setStat('UncappedFireResist', fireRaw);
   db.setStat('UncappedColdResist', coldRaw);
   db.setStat('UncappedLightningResist', lightningRaw);
@@ -1621,11 +1637,6 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     });
   }
 
-  const fireResist = zeroEleRes ? 0 : Math.min(fireMaxResist, fireRaw);
-  const coldResist = zeroEleRes ? 0 : Math.min(coldMaxResist, coldRaw);
-  const lightningResist = zeroEleRes ? 0 : Math.min(lightningMaxResist, lightningRaw);
-  const chaosResist =
-    chaosImmune && build.game === 'poe1' ? 100 : Math.min(chaosMaxResist, chaosRaw);
   if (build.game === 'poe1') {
     // PoB CalcDefence truncates and caps the signed resistance for PerStat even under CI.
     const total = chaosOverride ?? db.sum('BASE', 'ChaosResist') *
@@ -1712,7 +1723,7 @@ export function runCalcDefence(build: Build, setup: CalcSetupResult): CalcDefenc
     ? 1 + Math.floor((auraEnemyDb.flag('BlindEffectReversed') ? 20 : -20) * blindEffect) / 100 : 1;
   let enemyAcc = Math.max(0, enemyAccuracyOverride ?? Math.round(baseEnemyAccuracy * (1 + auraEnemyDb.sum('INC', 'Accuracy') / 100) * auraEnemyDb.more('Accuracy') * blindAccuracy));
   if (build.game === 'poe2' && db.flag('EnemyAccuracyDistancePenalty')) {
-    enemyAcc = Math.floor(enemyAcc * (1 - (clamp(effEnemyDist, 20, 120) - 20) / 100 * 0.9));
+    enemyAcc = Math.floor(enemyAcc * (1 - (clamp(effEnemyDist, 20, 90) - 20) / 70 * 0.9));
   }
   const evadeOptions = {
     cannotEvade: db.flag('CannotEvade') || auraEnemyDb.flag('CannotBeEvaded'), alwaysEvade: db.flag('AlwaysEvade'),

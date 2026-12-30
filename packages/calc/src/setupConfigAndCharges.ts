@@ -788,7 +788,7 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       db.addMod({ name: 'Speed', type: 'INC', value: 2 * twStacks, flags: ModFlag.Attack, keywordFlags: 0, source: `Tailwind (${twStacks})` });
       db.addMod({ name: 'Speed', type: 'INC', value: 2 * twStacks, flags: ModFlag.Cast, keywordFlags: 0, source: `Tailwind (${twStacks})` });
       db.addMod({ name: 'MovementSpeed', type: 'INC', value: twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
-      db.addMod({ name: 'DeflectEffect', type: 'INC', value: twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
+      db.addMod({ name: 'DeflectEffect', type: 'BASE', value: twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
       db.addMod({ name: 'Evasion', type: 'INC', value: 10 * twStacks, flags: 0, keywordFlags: 0, source: `Tailwind (${twStacks})` });
     }
   }
@@ -2002,6 +2002,12 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
       ? Math.floor(rageEffOverride + 1e-9)
       : Math.floor(chargesAndRage.rage * rageEffScale + 1e-9);
   db.setMultiplier('RageEffect', effRageEffect);
+  const inherentRageLossDelay = (build.game === 'poe2' ? 4 : 2) + db.sum('BASE', ['InherentRageLossDelay', 'RageLossDelay']);
+  const inherentRageLossInc = db.sum('INC', ['InherentRageLoss', 'RageLossRate']) - db.sum('INC', 'RageLossSlower');
+  const inherentRageLoss = db.flag(['InherentRageLossIsPrevented', 'NoInherentRageLoss'])
+    ? 0 : (build.game === 'poe2' ? 5 : 10) * Math.max(0, 1 + inherentRageLossInc / 100);
+  db.setStat('InherentRageLossDelay', inherentRageLossDelay);
+  db.setStat('InherentRageLoss', inherentRageLoss);
   if (build.game === 'poe2' && effRageEffect !== chargesAndRage.rage) {
     db.setStat('Rage', effRageEffect);
   }

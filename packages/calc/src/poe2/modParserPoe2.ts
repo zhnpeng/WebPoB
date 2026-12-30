@@ -16,6 +16,7 @@ export interface Poe2ParserRule {
 const TRIBUTE_THRESHOLD_PATTERN = /^(.+) (?:while|if) you have at least (\d+) Tribute$/i;
 
 export const CHOSEN_SKILL_WARD_RULE = /^•?\s*Chosen Skill has (\d+)% increased Runic Ward Cost Efficiency and no (?:base )?Reservation$/i;
+export const POE2_NO_OP_STAT = /^(?:Grants Level \d+ Summon Triggerbots|Exposure you inflict does not expire on enemies affected by an Elemental Ailment)$/i;
 
 function mkMod(
   name: string,
@@ -488,6 +489,29 @@ const rules: readonly Poe2ParserRule[] = [
     })) },
   { pattern: /^(.+) per Sacrificial Flame$/i,
     build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Multiplier', var: 'SacrificialFlame' }) },
+  { pattern: /^(.+) per Enemy you['’]ve Frozen in the (?:past|last) 8 seconds, up to (\d+)%$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src,
+      { type: 'Multiplier', var: 'EnemyFrozenPast8s', limit: Number(m[2]), limitTotal: true }) },
+  { pattern: /^(.+) per (\d+)% Capped (Fire|Cold|Lightning|Chaos) Resistance$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src,
+      { type: 'PerStat', stat: `${capFirst(m[3]!)}Resist`, div: Number(m[2]) }) },
+  { pattern: /^Gain \d+ Satiated each second while standing on Blood Ground$/i,
+    build: (_, src) => [mkMod('Condition:CanGainSatiated', 'FLAG', true, src)] },
+  { pattern: /^You have Onslaught$/i,
+    build: (_, src) => [mkMod('Condition:Onslaught', 'FLAG', true, src)] },
+  { pattern: /^(.+) while at maximum Satiated$/i,
+    build: (m, src) => scopedPoe2Clause(m[1]!, src, { type: 'Condition', var: 'HaveMaximumSatiated' }) },
+  { pattern: /^Eat a Soul when you Hit (?:a (?:Rare or )?Unique Enemy, no more than once every (?:\d+(?:\.\d+)? )?seconds?|an enemy with an Open Weakness)$/i,
+    build: (_, src) => [mkMod('Condition:CanHaveSoulEater', 'FLAG', true, src)] },
+  { pattern: /^Every five Rage also grants you (\d+)% increased Minion Attack Speed$/i,
+    build: (m, src) => [{ ...mkMod('Speed', 'INC', Number(m[1]), src, ModFlag.Attack), target: 'minion',
+      tags: [{ type: 'Multiplier', var: 'RageEffect', div: 5 }] }] },
+  { pattern: /^Nearby Enemies are Covered in Ash$/i,
+    build: (_, src) => [{ ...mkMod('Condition:CoveredInAsh', 'FLAG', true, src), target: 'enemy' }] },
+  { pattern: /^Enemies have an Accuracy Penalty against you based on Distance$/i,
+    build: (_, src) => [mkMod('EnemyAccuracyDistancePenalty', 'FLAG', true, src)] },
+  { pattern: /^(\d+)% increased Effect of bonuses gained from Socketed Jewel$/i,
+    build: (m, src) => [mkMod('SocketedJewelEffect', 'INC', Number(m[1]), src)] },
   { pattern: /^(.+) per (\d+)% Chance to Deflect that Hit$/i,
     build: (m, src) => {
       const tag: ModTag = { type: 'PerStat', stat: 'DeflectChance', div: Number(m[2]) };
@@ -1128,16 +1152,12 @@ const rules: readonly Poe2ParserRule[] = [
     build: (_m, src) => [
       { ...mkMod('Condition:LunarisBoosted', 'FLAG', true, src), tags: [{ type: 'SkillType', skillType: 'Strike' }] },
     ] },
-  { pattern: /^Skills that have consumed a (Frenzy|Power|Endurance) Charge Gain (\d+)% of Damage as Extra (Physical|Fire|Cold|Lightning|Chaos) Damage$/i,
-    build: (m, src) => [{
-      ...mkMod(`DamageGainAs${capFirst(m[3]!)}`, 'BASE', Number(m[2]), src),
-      tags: [
-        { type: 'SkillType', skillType: `SkillConsumes${capFirst(m[1]!)}ChargesOnUse` },
-        { type: 'SkillType', skillType: 'CannotConsumeCharges', neg: true },
-        { type: 'Condition', var: 'CannotConsumeCharges', neg: true },
-        { type: 'Condition', var: `Consumed${capFirst(m[1]!)}ChargeRecently` },
-      ],
-    }] },
+  { pattern: /^Skills that have consumed an? (Frenzy|Power|Endurance) Charge (.+)$/i,
+    build: (m, src) => scopedPoe2Clause(m[2]!, src,
+      { type: 'Multiplier', var: `Removable${capFirst(m[1]!)}Charge`, limit: 1 }).map(mod => ({
+      ...mod, tags: [...(mod.tags ?? []), { type: 'SkillType', skillType: 'CannotConsumeCharges', neg: true },
+        { type: 'Condition', var: 'CannotConsumeCharges', neg: true }],
+    })) },
   { pattern: /^Fragment Skills fire (\d+) additional Projectiles$/i,
     build: (m, src) => [{ ...mkMod('ProjectileCount', 'BASE', Number(m[1]), src), tags: [{ type: 'SkillType', skillType: 'Fragment' }] }] },
   { pattern: /^Fissures Branch an additional time$/i,
@@ -2024,8 +2044,8 @@ const rules: readonly Poe2ParserRule[] = [
       mkMod('Condition:CanGainRage', 'FLAG', true, src)],
   },
   {
-    pattern: /^Inherent loss of Rage is (\d+)% slower$/i,
-    build: (m, src) => [mkMod('RageLossSlower', 'INC', Number(m[1]), src)],
+    pattern: /^Inherent loss of Rage is (\d+)% (slower|faster)$/i,
+    build: (m, src) => [mkMod('InherentRageLoss', 'INC', Number(m[1]) * (/slower/i.test(m[2]!) ? -1 : 1), src)],
   },
   {
     pattern: /^(\d+)% increased (Endurance|Frenzy|Power) Charge Duration$/i,
@@ -4204,11 +4224,7 @@ const rules: readonly Poe2ParserRule[] = [
   },
   {
     pattern: /^Inherent Rage loss starts (\d+(?:\.\d+)?) seconds? later$/i,
-    build: (m, src) => [mkMod('RageLossDelay', 'BASE', Number(m[1]), src)],
-  },
-  {
-    pattern: /^Inherent loss of Rage is (\d+)% slower$/i,
-    build: (m, src) => [mkMod('RageLossRate', 'INC', -Number(m[1]), src)],
+    build: (m, src) => [mkMod('InherentRageLossDelay', 'BASE', Number(m[1]), src)],
   },
   {
     pattern: /^(\d+)% increased (Frenzy|Power|Endurance|Endurance, Frenzy and Power) Charge Duration$/i,

@@ -1438,9 +1438,10 @@ export function computeGroupOffence(
   if (effEnduranceCharges > 0) {
     skillDb.setMultiplier('EnduranceCharge', effEnduranceCharges);
     skillDb.setStat('EnduranceCharges', effEnduranceCharges);
-    skillDb.setMultiplier('RemovableEnduranceCharge', build.game === 'poe1'
-      ? Math.max(0, effEnduranceCharges - skillDb.sum('BASE', 'MinEnduranceCharges'))
-      : effEnduranceCharges);
+    if (build.game === 'poe1' || skillDb.getEvalContext().multipliers.RemovableEnduranceCharge === undefined) {
+      skillDb.setMultiplier('RemovableEnduranceCharge',
+        Math.max(0, effEnduranceCharges - skillDb.sum('BASE', 'MinEnduranceCharges')));
+    }
   }
   if (build.game === 'poe2') {
     // TotalCharges is the evaluator fallback for upstream varList charge thresholds.

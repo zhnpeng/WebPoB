@@ -5,7 +5,7 @@ import { normalizeGemFilterTokens } from './gemBonus.js';
 import { parseModCompositional } from './compositionalModParser.js';
 import { matchCompiledStatLine } from './statMatcher.js';
 import { POE1_EXTRA_MOD_RULES } from './poe1/modParserPoe1.js';
-import { POE2_EXTRA_MOD_RULES } from './poe2/modParserPoe2.js';
+import { POE2_EXTRA_MOD_RULES, POE2_NO_OP_STAT } from './poe2/modParserPoe2.js';
 
 function mkMod(
   name: string,
@@ -601,9 +601,9 @@ const COMMON_PRE_RULES: ParserRule[] = [
   },
   {
     pattern: /^Enemies (?:nearby|within \d+(?:\.\d+)? metres) are Covered in Ash if you haven't moved in the past \d+ seconds$/i,
-    build: (_, src) => [
+    build: (_, src, opts) => [
       {
-        ...mkMod('FireDamageTaken', 'INC', 20, src),
+        ...(opts?.game === 'poe2' ? mkMod('CoveredInAsh', 'FLAG', true, src) : mkMod('FireDamageTaken', 'INC', 20, src)),
         target: 'enemy' as const,
         tags: [{ type: 'Condition', var: 'Stationary' }],
       },
@@ -2012,7 +2012,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     pattern: /^(?:Strength's Damage bonus applies to all Spell Damage as well|Iron Will)$/i,
     build: (m, src, opts) => opts?.game === 'poe2' && /^Iron Will$/i.test(m[0]!)
       ? [
-          { ...mkMod('Damage', 'INC', 1, src, ModFlag.Attack | ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'Str', div: 2 }] },
+          { ...mkMod('Damage', 'INC', 1, src, ModFlag.Spell), tags: [{ type: 'PerStat', stat: 'Str', div: 2 }] },
           mkMod('NoStrLifeBonus', 'FLAG', true, src),
         ]
       : [mkMod('IronWill', 'FLAG', true, src)],
@@ -2021,7 +2021,7 @@ const COMMON_PRE_RULES: ParserRule[] = [
     pattern: /^(?:Strength's Damage bonus applies to Projectile Attack Damage as well|Iron Grip)$/i,
     build: (m, src, opts) => opts?.game === 'poe2' && /^Iron Grip$/i.test(m[0]!)
       ? [
-          { ...mkMod('Damage', 'INC', 1, src, ModFlag.Spell), tags: [{ type: 'PerStat', stat: 'Str', div: 2 }] },
+          { ...mkMod('Damage', 'INC', 1, src, ModFlag.Attack | ModFlag.Projectile), tags: [{ type: 'PerStat', stat: 'Str', div: 2 }] },
           mkMod('NoStrLifeBonus', 'FLAG', true, src),
         ]
       : [mkMod('IronGrip', 'FLAG', true, src)],
@@ -2744,7 +2744,7 @@ export function parseModLineWithProvenance(rawLine: string, source: string, opts
     const compiled = matchCompiledStatLine(rawLine, opts.game, 'global', source, { allowBonded: opts.allowBonded });
     if (compiled.length) return result(compiled, 'matched', 'stat-matcher');
   }
-  if (opts?.game === 'poe2' && /^Grants Level \d+ Summon Triggerbots$/i.test(canonical)) return result([], 'ignored');
+  if (opts?.game === 'poe2' && POE2_NO_OP_STAT.test(canonical)) return result([], 'ignored');
   // Keep passive text in parity with PoB 2, which ignores these legacy descriptions.
   if (opts?.game !== 'poe1' && /^(?:Tree|Anoint): /.test(source) &&
       (/^\d+% increased Effect of your Mark Skills$/i.test(canonical) ||

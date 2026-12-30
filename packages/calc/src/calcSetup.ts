@@ -206,6 +206,10 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
 
   const auraMinionDb = new ModDB();
   const auraEnemyDb = new ModDB();
+  if (build.game === 'poe2') {
+    auraEnemyDb.addMod({ name: 'SelfIgniteChance', type: 'INC', value: 100, flags: 0, keywordFlags: 0,
+      source: 'Covered in Ash', tags: [{ type: 'Condition', var: 'CoveredInAsh' }] });
+  }
   const mainActiveDefs = initialMainGroup?.gems.filter((gem) => gem.enabled)
     .map((gem) => getGemById(build.game, gem.gemId))
     .filter((def): def is NonNullable<typeof def> => def?.category === 'active') ?? [];
@@ -495,7 +499,7 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
                 source: 'Critical Weakness',
               });
             }
-          } else if (enemyVar === 'CoveredInAsh' && rawVal && !(build.game === 'poe1' &&
+          } else if (build.game === 'poe1' && enemyVar === 'CoveredInAsh' && rawVal && !(
               initialMainGroup?.gems.some((gem) => gem.enabled &&
                 ((getGemById('poe1', gem.gemId)?.modFlags ?? 0) & ModFlag.Attack)) &&
               auraEnemyDb.calcStat('FireDamageTaken').sources.some((source) => /covered in ash/i.test(source.source)))) {
@@ -866,8 +870,13 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       } else if (gn === 'demon form' && build.game === 'poe2' && cfg.rawInputs?.inDemonForm !== false) {
         db.setCondition('DemonForm', true);
         db.setCondition('Shapeshifted', true);
-        const dfStacks = Number(cfg.rawInputs?.demonFormStacks ?? 10);
-        db.setMultiplier('DemonFlameStacks', Number.isFinite(dfStacks) && dfStacks > 0 ? dfStacks : 10);
+        const rawStacks = cfg.rawInputs?.demonFormStacks;
+        const dfStacks = typeof rawStacks === 'number' || (typeof rawStacks === 'string' && rawStacks.trim())
+          ? Number(rawStacks) : 10;
+        const stacks = Number.isFinite(dfStacks) && dfStacks >= 0 ? dfStacks : 10;
+        db.setMultiplier('DemonFlameStacks', stacks);
+        db.addMod({ name: 'Multiplier:DemonFlameStacks', type: 'BASE', value: stacks,
+          flags: 0, keywordFlags: 0, source: 'Config' });
       } else if (build.game === 'poe1' && gn === 'ambush' && gm.enableGlobal1 !== false) {
         const buffItem = grp.slot && build.equipped[grp.slot] ? build.items[build.equipped[grp.slot]!] : undefined;
         const buffLevel = resolveEffectiveBuffGemLevel(gd, gm, grp, db,
@@ -1261,13 +1270,30 @@ export function runCalcSetup(build: Build, options?: { reconciledAllies?: Detect
       cfg.conditionUsedGlorySkillInPast20Sec || cfg.rawInputs?.conditionUsedGlorySkillInPast20Sec);
     db.setCondition('UsedGlorySkillInPast20Sec', combat && usedGlory);
     const souls = Number(cfg.rawInputs?.multiplierSoulEater ?? cfg.rawInputs?.SoulEater ?? 0);
-    const maxSouls = db.override('SoulEaterMax') ?? (45 + db.sum('BASE', 'SoulEaterMax'));
-    db.setMultiplier('SoulEater', combat ? Math.max(0, Math.min(maxSouls, Math.floor(souls))) : 0);
+    const maxSouls = db.override('SoulEaterMax') ?? (50 + db.sum('BASE', 'SoulEaterMax'));
+    db.setMultiplier('SoulEater', combat && Number.isFinite(souls) ? Math.max(0, Math.min(maxSouls, Math.floor(souls))) : 0);
+    db.addMod({ name: 'MaximumSatiated', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Base' });
+    const maxSatiated = Math.max(0, Math.floor(db.calcStat('MaximumSatiated').total));
+    const rawSatiated = Number(cfg.rawInputs?.multiplierSatiated ?? 0);
+    const canGainSatiated = combat && db.flag('Condition:CanGainSatiated');
+    const satiated = canGainSatiated && Number.isFinite(rawSatiated)
+      ? Math.max(0, Math.min(maxSatiated, Math.floor(rawSatiated))) : 0;
+    db.setMultiplier('SatiatedStack', satiated);
+    db.setCondition('HaveMaximumSatiated', false);
+    if (canGainSatiated && maxSatiated > 0 && satiated >= maxSatiated) {
+      db.addMod({ name: 'Condition:HaveMaximumSatiated', type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: 'Satiated' });
+    }
+    if (satiated > 0) {
+      db.addMod({ name: 'Life', type: 'INC', value: satiated, flags: 0, keywordFlags: 0, source: 'Satiated' });
+      db.addMod({ name: 'DamageGainAsPhysical', type: 'BASE', value: 2 * satiated, flags: 0, keywordFlags: 0, source: 'Satiated' });
+    }
+    const frozen = Number(cfg.rawInputs?.multiplierEnemyFrozenPast8s ?? 0);
+    db.setMultiplier('EnemyFrozenPast8s', combat && Number.isFinite(frozen) ? Math.max(0, Math.floor(frozen)) : 0);
     if (!combat) db.setMultiplier('IgniteAppliedRecently', 0);
     if (cfg.enemyChilled || cfg.rawInputs?.conditionEnemyChilled) auraEnemyDb.setCondition('Chilled', true);
-    // Defence runs before the offence buses split. Keep enemy Blind and allied
-    // thresholds off the player while making them available to their receivers.
-    for (const name of ['Condition:Blinded', 'StunThreshold', 'AilmentThreshold']) {
+    // Defence runs before the offence buses split. Publish enemy conditions
+    // and allied thresholds on their receiving actors.
+    for (const name of ['Condition:Blinded', 'Condition:CoveredInAsh', 'StunThreshold', 'AilmentThreshold']) {
       for (const [stat, mods] of db.entriesByPrefix(name)) {
         if (stat !== name) continue;
         for (let i = mods.length - 1; i >= 0; i--) {

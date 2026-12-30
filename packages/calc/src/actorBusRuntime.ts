@@ -131,6 +131,7 @@ export function normalizeEnemyStat(mod: Mod, game: GameId = 'poe1'): Mod[] {
     return mag > 0 ? [{ ...mod, type: 'BASE', value: -mag }] : [];
   }
   if (name === 'CoveredInAsh' && (mod.value === true || (typeof mod.value === 'number' && mod.value > 0))) {
+    if (game === 'poe2') return [{ ...mod, name: 'Condition:CoveredInAsh', type: 'FLAG', value: true }];
     return [{ ...mod, name: 'FireDamageTaken', type: 'INC', value: typeof mod.value === 'number' ? mod.value : 20 }];
   }
   if (name === 'CoveredInFrost' && (mod.value === true || (typeof mod.value === 'number' && mod.value > 0))) {
@@ -642,7 +643,14 @@ export function applyEnemyDebuffsToEnemyDb(enemyDb: ModDB, cfg: EnemyDebuffConfi
     enemyDb.addMod({ name: 'LightningResist', type: 'BASE', value: exposurePenalty, flags: 0, keywordFlags: 0, source: 'Lightning Exposure' });
   }
   if (cfg.enemyCoveredInAsh) {
-    enemyDb.addMod({ name: 'FireDamageTaken', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Covered in Ash' });
+    if (game === 'poe2') {
+      enemyDb.setCondition('CoveredInAsh', true);
+      if (!enemyDb.calcStat('SelfIgniteChance').sources.some(mod => mod.source === 'Covered in Ash')) {
+        enemyDb.addMod({ name: 'SelfIgniteChance', type: 'INC', value: 100, flags: 0, keywordFlags: 0, source: 'Covered in Ash' });
+      }
+    } else {
+      enemyDb.addMod({ name: 'FireDamageTaken', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Covered in Ash' });
+    }
   }
   if (cfg.enemyCoveredInFrost) {
     enemyDb.addMod({ name: 'ColdDamageTaken', type: 'INC', value: 20, flags: 0, keywordFlags: 0, source: 'Covered in Frost' });
