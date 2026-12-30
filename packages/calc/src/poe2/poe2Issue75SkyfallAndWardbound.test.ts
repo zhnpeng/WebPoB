@@ -18,6 +18,7 @@ const addedCold = 'poe2_addedcolddamagesupport';
 const addedChaos = 'poe2_addedchaosdamagesupport';
 const consideredCasting = 'poe2_sup_considered_casting';
 const controlledDestruction = 'poe2_controlleddestructionsupport';
+const spellslinger = 'poe2_spellslinger';
 
 beforeAll(registerOracleData);
 
@@ -33,6 +34,30 @@ function buildWithGems(...gems: GemInstance[]) {
   build.skills = [{ id: 'summon', label: 'Summon', enabled: true, includeInFullDps: true, gems }];
   build.mainSkillGroupId = 'summon';
   return build;
+}
+
+function buildWithSpellslingerSkyfall() {
+  const build = buildWithGems(gem(spellslinger, 18, { fromItem: true }), gem(skyfall, 33));
+  build.items.wand = {
+    id: 'wand', rarity: 'RARE', name: 'Synthetic Wand', baseName: 'Dueling Wand',
+    slotType: 'Weapon 1', quality: 0,
+    implicits: ['Grants Skill: Level 18 Spellslinger'], explicits: [],
+  };
+  build.equipped['Weapon 1'] = 'wand';
+  const group = build.skills[0]!;
+  group.source = 'Item:wand:Synthetic Wand';
+  group.slot = 'Weapon 1';
+  return build;
+}
+
+function expectInactiveSkyfall(build: ReturnType<typeof buildWithGems>) {
+  const { offence, allies } = calculateBuild(build);
+  expect(offence).toMatchObject({ triggerRate: 0, speed: 0, hitDps: 0, totalDps: 0, fullDps: 0 });
+  expect(offence.minionOffence?.activeCount ?? 0).toBe(0);
+  expect(offence.minionOffence?.totalDps ?? 0).toBe(0);
+  expect(offence.fullDpsBreakdown?.some(entry => entry.groupId === 'summon:minion')).toBe(false);
+  expect(allies).toEqual([]);
+  return offence;
 }
 
 describe('Skyfall comet and Verisium Octopus', () => {
@@ -58,17 +83,43 @@ describe('Skyfall comet and Verisium Octopus', () => {
     expect(offence.fullDps).toBeCloseTo(offence.hitDps + offence.minionOffence!.totalDps, 2);
   });
 
+  it('requires Spellslinger Energy for both the comet and the octopuses', () => {
+    const build = buildWithSpellslingerSkyfall();
+    expect(expectInactiveSkyfall(build).triggerInfoMessage).toBe('No Spellslinger Triggering Skill Found');
+    expect(detectActiveAllyCandidates(build)).toEqual([]);
+
+    const spark = { id: 'spark', label: 'Spark', enabled: true, gems: [gem('poe2_spark')] };
+    build.skills.push({ ...spark, weaponSets: [2] });
+    expectInactiveSkyfall(build);
+    build.skills[1] = spark;
+
+    const { offence, allies } = calculateBuild(build);
+    expect(offence.triggerRate).toBeGreaterThan(0);
+    expect(offence.hitDps).toBeGreaterThan(0);
+    expect(offence.totalDps).toBeGreaterThan(0);
+    expect(offence.minionOffence?.activeCount).toBe(12);
+    expect(offence.minionOffence?.totalDps).toBeGreaterThan(0);
+    expect(offence.fullDps).toBeCloseTo(offence.hitDps + offence.minionOffence!.totalDps, 2);
+    expect(allies).toMatchObject([{ gemId: skyfall, activeCount: 12, totalDps: offence.minionOffence!.totalDps }]);
+
+    build.skills[0]!.gems.push(gem('poe2_comet'), gem('poe2_comet', 20, { instanceId: 'second-comet' }));
+    expect(expectInactiveSkyfall(build).triggerInfoMessage)
+      .toBe('Spellslinger cannot store enough Energy to trigger its socketed skills');
+  });
+
+  it('requires a critical-hit source for a summon socketed in Cast on Critical', () => {
+    const build = buildWithGems(gem('poe2_castoncriticalstrike'), gem(skyfall, 33));
+    expectInactiveSkyfall(build);
+    expect(detectActiveAllyCandidates(build)).toEqual([]);
+    build.skills.push({ id: 'spark', label: 'Spark', enabled: true, gems: [gem('poe2_spark')] });
+    const { offence, allies } = calculateBuild(build);
+    expect(offence.triggerRate).toBeGreaterThan(0);
+    expect(allies).toMatchObject([{ gemId: skyfall, activeCount: 12 }]);
+  });
+
   it('triggers item-socketed Skyfall, applies its linked supports and requires the Spellslinger grant', () => {
-    const build = buildWithGems(gem('poe2_spellslinger', 18, { fromItem: true }), gem(skyfall, 33));
-    build.items.wand = {
-      id: 'wand', rarity: 'RARE', name: 'Synthetic Wand', baseName: 'Dueling Wand',
-      slotType: 'Weapon 1', quality: 0,
-      implicits: ['Grants Skill: Level 18 Spellslinger'], explicits: [],
-    };
-    build.equipped['Weapon 1'] = 'wand';
+    const build = buildWithSpellslingerSkyfall();
     const group = build.skills[0]!;
-    group.source = 'Item:wand:Synthetic Wand';
-    group.slot = 'Weapon 1';
     build.skills.push({ id: 'spark', label: 'Spark', enabled: true, gems: [gem('poe2_spark')] });
     const unsupported = calculateBuild(build).offence;
     expect(unsupported.triggerRate).toBeGreaterThan(0);

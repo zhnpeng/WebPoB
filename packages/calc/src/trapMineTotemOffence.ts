@@ -42,6 +42,13 @@ import type { PostPoolUniqueResult, PreStatUniqueResult } from './uniqueMechanic
 // synchronous evaluation path; independent builds and later calculations reset.
 const supportTriggerPaths = new WeakMap<Build, Set<string>>();
 
+export type Poe2EnergyMeta = Poe2MetaGemResolution & Required<Pick<Poe2MetaGemResolution, 'energy'>>;
+
+export function isPoe2EnergyMeta(meta: Poe2MetaGemResolution | null | undefined): meta is Poe2EnergyMeta {
+  return Boolean(meta?.isMetaGroup && meta.energy && !meta.isSpellTotemMeta &&
+    !meta.isSquireMeta && !meta.addedSkillTypes?.includes('UsedByProxy'));
+}
+
 export interface SkillCadenceInput {
   effectiveSkillTypeSet: Set<string>;
   activeDef: GemDefinition;
@@ -216,7 +223,7 @@ export interface SpeedBreakdownMeta {
   /** Isolated meta-channel breakdown for PoE 2 Hollow Form channel DPS. */
   hollowFormMeta?: HollowFormSpeedBreakdownMeta;
   /** Explicit zero-speed reason so breakdown avoids unrelated modifiers or synthetic floors. */
-  zeroSpeedReason?: 'instant_buff' | 'no_ammo' | 'zero_action_speed' | 'zero_speed_modifier' | 'no_use_time';
+  zeroSpeedReason?: string;
   /** Active skill English display name. */
   activeSkillName: string;
 }
@@ -1235,19 +1242,16 @@ export function computeSkillCadence(input: SkillCadenceInput): SkillCadenceResul
         zeroSpeedReason = undefined;
       }
     }
-  } else if (
-    poe2MetaResolution?.isMetaGroup &&
-    (poe2MetaResolution.estimatedTriggerRate > 0 || Boolean(poe2MetaResolution.energy?.triggerSource &&
-      poe2MetaResolution.energy.energyPerSecond === 0))
-  ) {
-    speedExact = poe2MetaResolution.estimatedTriggerRate;
-    triggerRate = poe2MetaResolution.estimatedTriggerRate;
+  } else if (isPoe2EnergyMeta(poe2MetaResolution)) {
+    triggerRate = Math.max(0, poe2MetaResolution.estimatedTriggerRate);
+    speedExact = triggerRate;
     triggerKind = 'poe2_meta';
     triggerLabel = poe2MetaResolution.metaDef?.name.en ?? 'Meta Trigger';
     triggerLabelZh = poe2MetaResolution.metaDef?.name.zh ?? '元技能触发';
     triggerLabelZhTw =
       poe2MetaResolution.metaDef?.name.zhTw ?? poe2MetaResolution.metaDef?.name.zh ?? '元技能觸發';
-    zeroSpeedReason = undefined;
+    zeroSpeedReason = triggerRate > 0 ? undefined :
+      poe2MetaResolution.energy.triggerInfoMessage ?? 'no_trigger_source';
   }
   // PoE 2 Crossbows: adjust effective firing rate ONLY when skill explicitly defines `reloadTime > 0` (CalcOffence.lua:3020)
   const crossbowBoltCount =

@@ -14047,7 +14047,7 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
       ],
       explicits: ['50% of Damage taken Recouped as Mana'],
     };
-    const skyfallOut = calculateBuild({
+    const skyfallBuild: Build = {
       ...skyfallBase,
       level: 90,
       tree: { ...skyfallBase.tree, treeVersion: '1_0', allocatedNodeIds: [] },
@@ -14069,7 +14069,21 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
         },
       ],
       mainSkillGroupId: 'sg_skyfall',
+    };
+    const noEnergy = calculateBuild(skyfallBuild);
+    expect(noEnergy.offence).toMatchObject({ triggerRate: 0, hitDps: 0, totalDps: 0, fullDps: 0 });
+    expect(noEnergy.offence.minionOffence?.activeCount ?? 0).toBe(0);
+    expect(noEnergy.offence.minionOffence?.totalDps ?? 0).toBe(0);
+    expect(noEnergy.allies).toEqual([]);
+
+    skyfallBuild.skills.push({
+      id: 'sg_spark',
+      label: 'Spark',
+      enabled: true,
+      gems: [{ instanceId: 'g_spark', gemId: 'poe2_spark', level: 20, quality: 0, enabled: true }],
     });
+    const skyfallOut = calculateBuild(skyfallBuild);
+    expect(skyfallOut.offence.triggerRate).toBeGreaterThan(0);
     expect(skyfallOut.offence.hitDps).toBeGreaterThan(0);
     expect(skyfallOut.offence.minionOffence?.activeCount).toBe(12);
     expect(skyfallOut.offence.minionOffence?.totalDps).toBeGreaterThan(0);
@@ -14186,6 +14200,7 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
       activeFlaskSlots: {},
     });
     expect(withWaistgateAndCharm.offence.speed).toBeGreaterThan(withoutWaistgateOrCharm.offence.speed);
+    expect(withWaistgateAndCharm.defence.movementSpeedPct - withoutWaistgateOrCharm.defence.movementSpeedPct).toBe(10);
     expect(withWaistgateAndCharm.offence.damageByType.Fire.average).toBeGreaterThan(0);
     expect(withWaistgateAndCharm.offence.totalDps).toBeGreaterThan(withoutWaistgateOrCharm.offence.totalDps * 2);
   });

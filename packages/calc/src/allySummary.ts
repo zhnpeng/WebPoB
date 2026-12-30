@@ -5,6 +5,7 @@
 import {
   DAMAGE_TYPES,
   isPoe2SquireGem,
+  ModFlag,
   type Build,
   type CalcAllyKind,
   type CalcAllyPresenceState,
@@ -38,9 +39,15 @@ import {
 } from '@webpob/data';
 import { clamp, round2 } from './actorRuntimeTypes.js';
 import type { CalcDefenceResult } from './calcDefence.js';
-import { computeGroupOffence, getMainSkillMinionBreakdownMeta } from './calcOffence.js';
+import {
+  computeGroupOffence,
+  getMainSkillMinionBreakdownMeta,
+  isSpellslingerMeta,
+  poe2EnergySourceCandidates,
+  spellslingerPayloadCosts,
+} from './calcOffence.js';
 import type { CalcSetupResult } from './calcSetup.js';
-import { getActiveEquippedItems } from './calcSharedHelpers.js';
+import { calcActionSpeedMod, getActiveEquippedItems } from './calcSharedHelpers.js';
 import {
   aggregateGroupCombinedDps,
   buildOffenceBaseBuses,
@@ -51,6 +58,7 @@ import type { ModDB } from './modDb.js';
 import {
   collectSquireSupportsForMainHand,
   POE1_MONSTER_ALLY_LIFE_TABLE,
+  resolvePoe2MetaGemGroup,
 } from './multiPartAndMetaRuntime.js';
 import {
   isPoe2CompanionGemId,
@@ -65,6 +73,7 @@ import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { poe2MinionLife } from './poe2/minionLife.js';
 import { grantedMinionDefault } from './poe2/spiritReservation.js';
 import { fixedMinionLimit, resolveMinionLimit } from './minionOffenceEngine.js';
+import { isPoe2EnergyMeta, type Poe2EnergyMeta } from './trapMineTotemOffence.js';
 import {
   activeSkillGrants,
   findActiveGrant,
@@ -271,7 +280,11 @@ function estimateQuickAllyCount(
  */
 export function detectActiveAllyCandidates(
   build: Build,
-  opts?: { allocatedNodes?: readonly PassiveNode[]; db?: ModDB },
+  opts?: {
+    allocatedNodes?: readonly PassiveNode[];
+    db?: ModDB;
+    hasEnergyTrigger?: (group: SkillGroup) => boolean;
+  },
 ): DetectedAllyCandidate[] {
   const allocatedNodes = opts?.allocatedNodes;
   const db = opts?.db;
@@ -287,6 +300,8 @@ export function detectActiveAllyCandidates(
       build.game === 'poe2'
         ? enumerateGroupActiveSkills('poe2', group, (id) => getGemById('poe2', id))
         : undefined;
+    let meta: ReturnType<typeof resolvePoe2MetaGemGroup> | undefined;
+    let hasEnergyTrigger: boolean | undefined;
 
     let poe1ActiveIdx = 0;
     for (const gem of group.gems) {
@@ -299,6 +314,19 @@ export function detectActiveAllyCandidates(
       poe1ActiveIdx++;
 
       if (!isAllySummonGem(build.game, def, gem)) continue;
+
+      if (build.game === 'poe2' && !gem.fromItem) {
+        meta ??= resolvePoe2MetaGemGroup(group, id => getGemById('poe2', id), db ? {
+          db,
+          movementSpeedMod: Math.max(0, db.calcStatTotal('MovementSpeed') / 100),
+          actionSpeedMod: calcActionSpeedMod(db, 'poe2'),
+        } : undefined);
+        if (isPoe2EnergyMeta(meta) && meta.payloadActives.some(({ inst }) => inst === gem)) {
+          hasEnergyTrigger ??= opts?.hasEnergyTrigger?.(group) ??
+            canGenerateEnergyDuringSetup(build, group, meta, db);
+          if (!hasEnergyTrigger) continue;
+        }
+      }
 
       const granted = needsActiveGrant(group, gem);
       const grant = granted
@@ -415,6 +443,30 @@ export function detectActiveAllyCandidates(
   }
 
   return candidates;
+}
+
+function canGenerateEnergyDuringSetup(
+  build: Build,
+  group: SkillGroup,
+  meta: Poe2EnergyMeta,
+  db?: ModDB,
+): boolean {
+  if (meta.estimatedTriggerRate > 0) return true;
+  const spellslinger = isSpellslingerMeta(meta.metaDef);
+  const cost = spellslinger ? spellslingerPayloadCosts(meta).reduce((total, cost) => total + cost, 0) :
+    meta.energy.energyCostTotal;
+  if (cost <= 0 || cost > (meta.energy.capacity ?? Infinity)) return false;
+  const data = meta.metaDef?.skillData;
+  const needsMelee = data?.energyPerPowerOnMeleeHit !== undefined;
+  const needsHit = needsMelee || data?.energyPerPowerOnCrit !== undefined || data?.energyPerPowerOnShock !== undefined;
+  if (!spellslinger && !needsHit) return false;
+  // Setup runs before offence, so use eligible source skills here. The final
+  // ally pass checks their calculated hit, ailment, or cast rates.
+  for (const { def } of poe2EnergySourceCandidates(build, group, spellslinger, db)) {
+    if (spellslinger || (def.hit !== false && (def.modFlags & (ModFlag.Attack | ModFlag.Spell)) !== 0 &&
+        (!needsMelee || def.skillTypes?.includes('Melee') || def.tags.includes('melee')))) return true;
+  }
+  return false;
 }
 
 /**
@@ -841,24 +893,30 @@ export function computeAllySummariesAndAggregates(
   def: CalcDefenceResult,
   _mainOffence?: CalcOffenceOutput,
 ): AllySummariesResult {
+  let offenceContext: {
+    baseBuses: ReturnType<typeof buildOffenceBaseBuses>;
+    squireBridge: ReturnType<typeof collectSquireSupportsForMainHand>;
+  } | undefined;
+  const getOffenceContext = () => offenceContext ??= {
+    baseBuses: buildOffenceBaseBuses(build, setup.db, setup.auraMinionDb, setup.auraEnemyDb),
+    squireBridge: collectSquireSupportsForMainHand(
+      build.skills, getActiveEquippedItems(build), id => getGemById(build.game, id),
+    ),
+  };
   const candidates = detectActiveAllyCandidates(build, {
     allocatedNodes: setup.allAllocatedNodeDefs,
     db: setup.db,
+    hasEnergyTrigger: group => {
+      const { baseBuses, squireBridge } = getOffenceContext();
+      const { offence } = computeGroupOffence(build, baseBuses, def.defence, group,
+        setup.uniqueGearResult, setup.activePower, squireBridge.bridgedSupports,
+        setup.preUniqueRes, def.postUniqueRes, setup.expandPoe2LocalRunes);
+      return (offence.triggerRate ?? 0) > 0;
+    },
   });
   if (candidates.length === 0) return { allies: [], alliesFullDps: 0, alliesArmyDps: 0 };
 
-  const baseBuses = buildOffenceBaseBuses(
-    build,
-    setup.db,
-    setup.auraMinionDb,
-    setup.auraEnemyDb,
-  );
-  const squireEquippedList = getActiveEquippedItems(build);
-  const squireBridge = collectSquireSupportsForMainHand(
-    build.skills,
-    squireEquippedList,
-    (id) => getGemById(build.game, id),
-  );
+  const { baseBuses, squireBridge } = getOffenceContext();
 
   const summaries: CalcAllySummary[] = [];
   const armyEntries: Array<{ res: ReturnType<typeof computeGroupOffence>; activeCount: number }> = [];

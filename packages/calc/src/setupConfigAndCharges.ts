@@ -732,12 +732,17 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     const silverFlask = flaskEval.perFlask.find((f) => f.baseName === 'Silver Flask');
     const flaskEffBonusPct = silverFlask ? Math.round((silverFlask.effectMult - 1) * 100) : 0;
     const onslaughtEffInc = db.sum('INC', ['OnslaughtEffect', 'BuffEffectOnSelf']);
-    const onslaughtVal = Math.floor(20 * Math.max(0, 1 + (flaskEffBonusPct + onslaughtEffInc) / 100) + 1e-9);
+    const effect = Math.max(0, 1 + (flaskEffBonusPct + onslaughtEffInc) / 100);
+    const moveVal = Math.floor((build.game === 'poe2' ? 10 : 20) * effect + 1e-9);
+    const speedVal = build.game === 'poe2' ? 2 * moveVal : moveVal;
     const source = hasNonFlaskOnslaught ? 'Onslaught' : 'Silver Flask (Onslaught)';
-    if (onslaughtVal > 0) {
-      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Attack, keywordFlags: 0, source });
-      db.addMod({ name: 'Speed', type: 'INC', value: onslaughtVal, flags: ModFlag.Spell, keywordFlags: 0, source });
-      db.addMod({ name: 'MovementSpeed', type: 'INC', value: onslaughtVal, flags: 0, keywordFlags: 0, source });
+    if (speedVal > 0) {
+      db.addMod({ name: 'Speed', type: 'INC', value: speedVal, flags: ModFlag.Attack, keywordFlags: 0, source });
+      db.addMod({ name: 'Speed', type: 'INC', value: speedVal, flags: ModFlag.Spell, keywordFlags: 0, source });
+      db.addMod({ name: 'MovementSpeed', type: 'INC', value: moveVal, flags: 0, keywordFlags: 0, source });
+      if (build.game === 'poe2') {
+        db.addMod({ name: 'WarcrySpeed', type: 'INC', value: speedVal, flags: 0, keywordFlags: 0, source });
+      }
     }
   }
   if (build.game === 'poe1' && cfg.conditionLowLife && db.flag('PainAttunement')) {
