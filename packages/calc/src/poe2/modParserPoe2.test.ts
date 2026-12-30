@@ -1521,7 +1521,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
         parseModLine('Bonded: Gain 4% of maximum Life as Extra maximum Runic Ward', 'Rune', {
           allowBonded: true,
         }),
-      ).toEqual([expect.objectContaining({ name: 'LifeGainAsRunicWard', type: 'BASE', value: 4 })]);
+      ).toEqual([expect.objectContaining({ name: 'LifeGainAsWard', type: 'BASE', value: 4 })]);
 
       // Fortified Location: "per Summoned Totem in your Presence"
       expect(
@@ -2351,7 +2351,7 @@ describe('PoE 2 ModParser Expansion (modParserPoe2)', () => {
         }),
       ).toEqual([
         expect.objectContaining({
-          name: 'RunicWardRegen',
+          name: 'WardRegen',
           type: 'INC',
           value: 20,
           tags: [{ type: 'Condition', var: 'CritRecently' }],

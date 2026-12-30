@@ -242,8 +242,8 @@ describe('WeGame socketed augment identity', () => {
 
   it('counts raw PoB Rune headers and structured runes once, including Soul Cores as non-Idols', () => {
     const item: Item = { id: 'test', name: 'Test', baseName: 'Test', rarity: 'RARE', slotType: 'Body Armour', quality: 0, implicits: [], explicits: [], runes: ['Fox Idol', 'Test Rune', 'Test Soul Core'], rawText: 'Rune: Fox Idol' };
-    expect(countPoe2EquipmentAugments([item])).toEqual({ idols: 1, nonIdols: 2 });
-    expect(countPoe2EquipmentAugments([{ ...item, runes: undefined }])).toEqual({ idols: 1, nonIdols: 0 });
+    expect(countPoe2EquipmentAugments([item])).toEqual({ idols: 1, nonIdols: 2, runes: 1 });
+    expect(countPoe2EquipmentAugments([{ ...item, runes: undefined }])).toEqual({ idols: 1, nonIdols: 0, runes: 0 });
   });
 
   it('preserves identified WeGame augments without counting item-granted skills as filled sockets', () => {
@@ -254,7 +254,7 @@ describe('WeGame socketed augment identity', () => {
     const item = Object.values(build.items).find(item => item.baseName === 'Test Armour')!;
     expect(item.runes).toEqual(['Fox Idol']);
     expect(item.filledSocketCount).toBe(1);
-    expect(countPoe2EquipmentAugments([item])).toEqual({ idols: 1, nonIdols: 0 });
+    expect(countPoe2EquipmentAugments([item])).toEqual({ idols: 1, nonIdols: 0, runes: 0 });
   });
 
   it('requires explicit Augment wording when scaling baked rune modifiers', () => {

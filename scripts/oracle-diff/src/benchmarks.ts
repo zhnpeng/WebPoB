@@ -12771,7 +12771,217 @@ Grants Level 21 Despair Curse Aura during Effect
     // PoB2 exposes the equivalent multiplier through Poison Magnitude.
     xml: issue74GasGrenadePoisonCloudXml('\n40% more Magnitude of Poison you inflict'),
   },
+  {
+    id: 'poe2_1_0_issue76_wardbound_lich_unholy_might_runic_ward_mom',
+    title: 'PoE 2 1.0 — Wardbound Minions + Lich Necromantic Conduit & Blackened Heart + Runic Ward + MoM + Midnight Braid',
+    game: 'poe2',
+    xml: issue76WardboundLichRunicWardXml(),
+  },
+  {
+    id: 'poe2_1_0_issue77_lethal_draw_waistgate_doomfletch_fall_of_axe',
+    title: 'PoE 2 1.0 — Spiral Volley + Doomfletch + The Lethal Draw + Waistgate dual Life Flasks + Leopold\'s Applause',
+    game: 'poe2',
+    xml: issue77LethalDrawDoomfletchXml(false),
+  },
+  {
+    id: 'poe2_1_0_issue77_lethal_draw_trinity_300_frenzy_retreat',
+    title: 'PoE 2 1.0 — Spiral Volley + Doomfletch + The Lethal Draw + Trinity (300 Resonance) + 4 Frenzy + Retreat III',
+    game: 'poe2',
+    xml: issue77LethalDrawDoomfletchXml(true),
+  },
 );
+
+function issue76WardboundLichRunicWardXml(): string {
+  return `<PathOfBuilding2>
+  <Build level="95" targetVersion="0_1" className="Witch" ascendClassName="Lich" ascendancyName="Lich" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="3" ascendancyInternalId="Witch3" nodes="54447,23710,51142,26085,20772,2877,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemWardboundMinions" skillId="WardboundMinionsPlayer" nameSpec="Wardbound Minions" level="21" quality="20" count="27" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemConsideredCasting" skillId="SupportConsideredCastingPlayer" nameSpec="Considered Casting" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SupportGemControlledDestruction" skillId="SupportControlledDestructionPlayer" nameSpec="Controlled Destruction" level="20" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Test Wand
+Dueling Wand
+Quality: 20
+Implicits: 0
++200 to maximum Mana
+42% more Spell Damage
+Minions deal 70% increased Damage
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Test Sceptre
+Stoic Sceptre
+Quality: 20
+LevelReq: 64
+Spirit: 100
+Implicits: 4
+{rune}Gain 15% of maximum Life as Extra maximum Runic Ward
+{rune}60% less Mana Regeneration Rate
+{rune}15% less maximum Life
+{rune}Mana Recovery from Regeneration is also applied to Runic Ward
++300 to maximum Mana
+Allies in your Presence have 20% increased Cast Speed
+Allies in your Presence deal 100% increased Damage
++5 to Level of all Minion Skills
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Test Tiara
+Runeforged Ancestral Tiara
+Quality: 20
+Energy Shield: 200
+Ward: 300
+Implicits: 0
++400 to maximum Mana
+60% of Damage is taken from Mana before Life
+    </Item>
+    <Item id="4">
+Rarity: UNIQUE
+Midnight Braid
+Linen Belt
+Implicits: 1
+Has 2 Charm Slots
++46 to maximum Mana
++15% to all Elemental Resistances
+50% of Damage taken Recouped as Mana
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+      <Slot name="Helmet" itemId="3"/>
+      <Slot name="Belt" itemId="4"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyLevel" number="85"/>
+    <Input name="enemyIsBoss" string="Boss"/>
+    <Input name="conditionEnemyShocked" boolean="true"/>
+    <Input name="conditionShockEffect" number="20"/>
+    <Input name="customMods" string="+2500 to maximum Mana"/>
+  </ConfigSet></Config>
+</PathOfBuilding2>`;
+}
+
+function issue77LethalDrawDoomfletchXml(withRotation: boolean): string {
+  const trinityGroup = withRotation
+    ? `\n    <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gem/SkillGemTrinity" skillId="TrinityPlayer" nameSpec="Trinity" level="17" quality="20" enabled="true"/>
+    </Skill>`
+    : '';
+  const rotationInputs = withRotation
+    ? `\n    <Input name="useFrenzyCharges" boolean="true"/>
+    <Input name="overrideFrenzyCharges" number="4"/>
+    <Input name="configResonanceCount" number="300"/>
+    <Input name="conditionHitMeleeRecently" boolean="true"/>`
+    : '';
+  return `<PathOfBuilding2>
+  <Build level="95" targetVersion="0_1" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" classId="2" classInternalId="2" ascendClassId="0" nodes="50459,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+      <Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="21" quality="20" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SupportGemPrimalArmamentTwo" skillId="SupportElementalArmamentPlayerTwo" nameSpec="Elemental Armament II" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SupportGemChaosInfusion" skillId="SupportAddedChaosDamagePlayer" nameSpec="Chaos Attunement" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gem/SupportGemRetreatThree" skillId="SupportRetreatPlayerThree" nameSpec="Retreat III" level="20" quality="0" enabled="true"/>
+      <Gem gemId="Metadata/Items/Gems/SupportGemCloseCombatTwo" skillId="SupportCloseCombatPlayerTwo" nameSpec="Close Combat II" level="20" quality="0" enabled="true"/>
+    </Skill>${trinityGroup}
+  </SkillSet></Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: UNIQUE
+Doomfletch
+Composite Bow
+Quality: 20
+Physical Damage: 31-49
+Critical Strike Chance: 5%
+Attacks per Second: 1.2
+Implicits: 0
+Adds 7 to 10 Physical Damage
++10 to Dexterity
+40% increased Mana Regeneration Rate
+Attacks with this Weapon Gain 100% of Physical damage as extra damage of each Element
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+The Lethal Draw
+Sacral Quiver
+Implicits: 0
+10% increased Attack Speed
+Gain 5 Life per Enemy Hit with Attacks
++23% Surpassing chance to Pierce a target
+Bow Attacks consume 10% of your maximum Life Flask Charges if possible to deal added Physical damage equal to 10% of Flask's Life Recovery amount
+    </Item>
+    <Item id="3">
+Rarity: UNIQUE
+Waistgate
+Heavy Belt
+Implicits: 1
+Has 2 Charm Slots
++72 to maximum Life
++52 to maximum Mana
+28% increased Flask Life Recovery rate
+24% increased Flask Mana Recovery rate
+Life and Mana Flasks can be equipped in either slot
+    </Item>
+    <Item id="4">
+Rarity: MAGIC
+Ultimate Life Flask
+Quality: 20
+Implicits: 0
+71% increased Amount Recovered
+    </Item>
+    <Item id="5">
+Rarity: UNIQUE
+Opportunity
+Ultimate Life Flask
+Quality: 20
+Implicits: 0
+Effect is not removed when Unreserved Life is Filled
+Cannot be Used manually
+Used when you release a skill with Perfect Timing
+Skills have 87% longer Perfect Timing window during effect
+150% increased Amount Recovered
+48% reduced Recovery rate
+52% reduced Charges per use
+    </Item>
+    <Item id="7">
+Rarity: UNIQUE
+Leopold's Applause
+Embroidered Gloves
+Quality: 20
+Energy Shield: 88
+Implicits: 1
+{enchant}+1 to Maximum Frenzy Charges
+88% increased Energy Shield
++86 to maximum Mana
+Damage Penetrates 10% Elemental Resistances
+Your Hits can Penetrate Elemental Resistances down to a minimum of -50%
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Weapon 2" itemId="2"/>
+      <Slot name="Belt" itemId="3"/>
+      <Slot name="Flask 1" itemId="4" active="false"/>
+      <Slot name="Flask 2" itemId="5" active="false"/>
+      <Slot name="Gloves" itemId="7"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1"><ConfigSet id="1">
+    <Input name="enemyLevel" number="85"/>
+    <Input name="enemyIsBoss" string="Boss"/>
+    <Input name="buffOnslaught" boolean="false"/>
+    <Input name="conditionEnemyShocked" boolean="true"/>
+    <Input name="conditionShockEffect" number="20"/>
+    <Input name="customMods" string="+120 to Spirit"/>${rotationInputs}
+  </ConfigSet></Config>
+</PathOfBuilding2>`;
+}
 
 function issue74GasGrenadePoisonCloudXml(extraCustomMods = ''): string {
   return `<PathOfBuilding2>

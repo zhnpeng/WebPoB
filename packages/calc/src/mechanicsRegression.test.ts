@@ -8193,14 +8193,17 @@ Implicits: 2
       expect(countPoe2EquipmentAugments([makeAugItem(['玛萨留斯之雕像', '法利赛之雕像', '谄媚者之雕像'])])).toEqual({
         idols: 3,
         nonIdols: 0,
+        runes: 0,
       });
       expect(countPoe2EquipmentAugments([makeAugItem(['瑪薩留斯之雕像', '法利賽之雕像', '諂媚者之雕像'])])).toEqual({
         idols: 3,
         nonIdols: 0,
+        runes: 0,
       });
       expect(countPoe2EquipmentAugments([makeAugItem(['Idol of Maxarius', 'Idol of the Pharisee', 'Idol of the Sycophant'])])).toEqual({
         idols: 3,
         nonIdols: 0,
+        runes: 0,
       });
     });
 
@@ -14016,5 +14019,174 @@ describe('PoE 2 structured passive version mechanism and historical LuaJIT parit
     }).offence.totalDps;
     expect(crossSetValidFocusDps).toBeGreaterThan(crossSetBaselineDps);
     expect(crossSetStillInvalidSceptreDps).toBeCloseTo(crossSetBaselineDps, 4);
+  });
+
+  it('Issues #75, #76 & #77: Skyfall hybrid minions, Runic Ward + MoM + 8s Recoup, and Lethal Draw + Waistgate + Emergent Possibility + Charm Onslaught', () => {
+    // 1. Skyfall inside item-granted Spellslinger evaluates Comet hit DPS + x12 Verisium Octopus minion DPS
+    const skyfallBase = createEmptyBuild('poe2');
+    const slingWand: Item = {
+      id: 'wand_sling',
+      name: 'Spellslinger Wand',
+      baseName: 'Dueling Wand',
+      rarity: 'RARE',
+      slotType: 'Weapon 1',
+      quality: 0,
+      implicits: ['Grants Skill: Level 18 Spellslinger'],
+      explicits: ['60% of Damage is taken from Mana before Life', '64% increased speed of Recoup Effects'],
+    };
+    const wardSceptre: Item = {
+      id: 'sceptre_ward',
+      name: 'Ward Sceptre',
+      baseName: 'Stoic Sceptre',
+      rarity: 'RARE',
+      slotType: 'Weapon 2',
+      quality: 0,
+      implicits: [
+        'Gain 20% of maximum Life as Extra maximum Runic Ward',
+        'Mana Recovery from Regeneration is also applied to Runic Ward',
+      ],
+      explicits: ['50% of Damage taken Recouped as Mana'],
+    };
+    const skyfallOut = calculateBuild({
+      ...skyfallBase,
+      level: 90,
+      tree: { ...skyfallBase.tree, treeVersion: '1_0', allocatedNodeIds: [] },
+      items: { [slingWand.id]: slingWand, [wardSceptre.id]: wardSceptre },
+      equipped: { 'Weapon 1': slingWand.id, 'Weapon 2': wardSceptre.id },
+      skills: [
+        {
+          id: 'sg_skyfall',
+          label: 'Spellslinger',
+          enabled: true,
+          includeInFullDps: true,
+          slot: 'Weapon 1',
+          source: `Item:${slingWand.id}:Spellslinger Wand`,
+          mainActiveSkillIndex: 2,
+          gems: [
+            { instanceId: 'g_sling', gemId: 'poe2_spellslinger', level: 18, quality: 0, enabled: true, fromItem: true },
+            { instanceId: 'g_sky', gemId: 'poe2_skyfall', level: 21, quality: 0, enabled: true },
+          ],
+        },
+      ],
+      mainSkillGroupId: 'sg_skyfall',
+    });
+    expect(skyfallOut.offence.hitDps).toBeGreaterThan(0);
+    expect(skyfallOut.offence.minionOffence?.activeCount).toBe(12);
+    expect(skyfallOut.offence.minionOffence?.totalDps).toBeGreaterThan(0);
+    expect(skyfallOut.offence.fullDps).toBeCloseTo(
+      skyfallOut.offence.hitDps + skyfallOut.offence.minionOffence!.totalDps,
+      2,
+    );
+    expect(skyfallOut.defence.ward).toBeGreaterThan(0);
+    expect(skyfallOut.defence.netWardRegen).toBeGreaterThan((skyfallOut.defence.ward ?? 0) * 0.05);
+    expect(skyfallOut.defence.momPct).toBe(60);
+    expect(skyfallOut.defence.manaRecoupPct).toBe(50);
+    expect(skyfallOut.defence.recoupDurationSec).toBeCloseTo(8 / 1.64, 2);
+
+    // 2. The Lethal Draw + Waistgate dual Life Flasks + Doomfletch + active Charm Onslaught (CN official wording)
+    const bowBase = createEmptyBuild('poe2');
+    const doomfletch: Item = {
+      id: 'bow_doom',
+      name: 'Doomfletch',
+      baseName: 'Composite Bow',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 1',
+      quality: 20,
+      localStatsPrecomputed: true,
+      weaponStats: { weaponType: 'Bow', twoHanded: true, physicalMin: 40, physicalMax: 60, attacksPerSecond: 1.2, critChance: 5 },
+      implicits: [],
+      explicits: ['使用此武器的攻击获得等同于 100% 物理伤害的额外每种元素伤害'],
+    };
+    const lethalDraw: Item = {
+      id: 'quiver_ld',
+      name: 'The Lethal Draw',
+      baseName: 'Sacral Quiver',
+      rarity: 'UNIQUE',
+      slotType: 'Weapon 2',
+      quality: 0,
+      implicits: [],
+      explicits: ['弓类攻击尽量消耗最大生命药剂充能的 10%，附加相当于药剂生命回复量 10% 的物理伤害'],
+    };
+    const waistgate: Item = {
+      id: 'belt_wg',
+      name: 'Waistgate',
+      baseName: 'Heavy Belt',
+      rarity: 'UNIQUE',
+      slotType: 'Belt',
+      quality: 0,
+      implicits: ['Has 2 Charm Slots'],
+      explicits: ['生命和魔力药剂可装备于任意药剂栏位内'],
+    };
+    const flask1: Item = {
+      id: 'f1',
+      name: 'Small Life Flask',
+      baseName: 'Ultimate Life Flask',
+      rarity: 'MAGIC',
+      slotType: 'Flask 1',
+      quality: 0,
+      implicits: [],
+      explicits: [],
+    };
+    const flask2: Item = {
+      id: 'f2',
+      name: 'Opportunity',
+      baseName: 'Ultimate Life Flask',
+      rarity: 'UNIQUE',
+      slotType: 'Flask 2',
+      quality: 20,
+      implicits: [],
+      explicits: ['150% increased Amount Recovered'],
+    };
+    const fallCharm: Item = {
+      id: 'c1',
+      name: 'The Fall of the Axe',
+      baseName: 'Silver Charm',
+      rarity: 'UNIQUE',
+      slotType: 'Charm 1',
+      quality: 0,
+      implicits: ['Used when you are affected by a Slow'],
+      explicits: ['Gain Onslaught during Effect'],
+    };
+    const bowBuild: Build = {
+      ...bowBase,
+      level: 90,
+      tree: { ...bowBase.tree, treeVersion: '1_0', allocatedNodeIds: [] },
+      items: {
+        [doomfletch.id]: doomfletch,
+        [lethalDraw.id]: lethalDraw,
+        [waistgate.id]: waistgate,
+        [flask1.id]: flask1,
+        [flask2.id]: flask2,
+        [fallCharm.id]: fallCharm,
+      },
+      equipped: {
+        'Weapon 1': doomfletch.id,
+        'Weapon 2': lethalDraw.id,
+        Belt: waistgate.id,
+        'Flask 1': flask1.id,
+        'Flask 2': flask2.id,
+        'Charm 1': fallCharm.id,
+      },
+      activeFlaskSlots: { 'Flask 1': false, 'Flask 2': false, 'Charm 1': true },
+      config: { ...bowBase.config, onslaught: false, rawInputs: { ...(bowBase.config.rawInputs ?? {}), buffOnslaught: false } },
+      skills: [
+        {
+          id: 'sg_sv',
+          label: 'Spiral Volley',
+          enabled: true,
+          gems: [{ instanceId: 'g_sv', gemId: 'poe2_spiralvolley', level: 20, quality: 0, enabled: true }],
+        },
+      ],
+      mainSkillGroupId: 'sg_sv',
+    };
+    const withWaistgateAndCharm = calculateBuild(bowBuild);
+    const withoutWaistgateOrCharm = calculateBuild({
+      ...bowBuild,
+      equipped: { 'Weapon 1': doomfletch.id, 'Weapon 2': lethalDraw.id, 'Flask 1': flask1.id, 'Flask 2': flask2.id },
+      activeFlaskSlots: {},
+    });
+    expect(withWaistgateAndCharm.offence.speed).toBeGreaterThan(withoutWaistgateOrCharm.offence.speed);
+    expect(withWaistgateAndCharm.offence.damageByType.Fire.average).toBeGreaterThan(0);
+    expect(withWaistgateAndCharm.offence.totalDps).toBeGreaterThan(withoutWaistgateOrCharm.offence.totalDps * 2);
   });
 });

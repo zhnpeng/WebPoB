@@ -420,7 +420,14 @@ describe('Official PathOfBuilding Oracle Differential Regression Suite', () => {
       }
       const expectedManaRegen = snap.game === 'poe2' ? (o.ManaRegenRecovery ?? o.ManaRegen) : o.ManaRegen;
       if (typeof expectedManaRegen === 'number') {
-        expectWithinPct(out.defence.manaRegen, expectedManaRegen, 0.5, 0.2);
+        const actualManaRecovery =
+          snap.game === 'poe2' && o.ManaRegenRecovery !== undefined && (out.defence.manaRegen > 0 || (out.defence.manaDegen ?? 0) > 0)
+            ? (out.defence.netManaRegen ?? out.defence.manaRegen)
+            : out.defence.manaRegen;
+        expectWithinPct(actualManaRecovery, expectedManaRegen, 0.5, 0.2);
+        if (snap.game === 'poe2' && (out.defence.manaDegen ?? 0) > 0 && out.defence.manaRegen > 0 && typeof o.ManaRegen === 'number') {
+          expectWithinPct(out.defence.manaRegen, o.ManaRegen, 0.5, 0.2);
+        }
       }
       const expectedEsRegen =
         snap.game === 'poe2' ? (o.EnergyShieldRegenRecovery ?? o.EnergyShieldRegen) : o.EnergyShieldRegen;

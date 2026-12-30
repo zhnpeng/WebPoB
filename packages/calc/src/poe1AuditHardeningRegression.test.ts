@@ -39,7 +39,7 @@ it('counts identified non-idol augments and applies Idolatry before defence eval
   const build = createEmptyBuild('poe2');
   const chest = parseItemText('Rarity: RARE\nTest Chest\nSilk Robe\nSockets: S S S\nImplicits: 0', 'chest', 'poe2')!;
   chest.runes = ['Fox Idol', 'Test Rune', '测试符文'];
-  expect(countPoe2EquipmentAugments([chest])).toEqual({ idols: 1, nonIdols: 2 });
+  expect(countPoe2EquipmentAugments([chest])).toEqual({ idols: 1, nonIdols: 2, runes: 2 });
   build.items = { chest };
   build.equipped = { 'Body Armour': 'chest' };
   build.config.customMods = '-4% to all Elemental Resistances per non-Idol Augment in your Equipment';

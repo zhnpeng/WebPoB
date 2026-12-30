@@ -596,8 +596,15 @@ export class ModDB {
         }
       }
       modResult = Math.max(0, modResult);
-      result *= (Math.floor(modResult * 100 + 0.5) / 100) *
-        (Math.floor(Math.max(0, inheritedResult) * 100 + 0.5) / 100);
+      if (name === 'SupportManaMultiplier' || name === 'ReservationMultiplier') {
+        result = Math.floor(result * modResult * 10000 + 1e-9) / 10000;
+        if (this.getInheritedMoreMods()) {
+          result = Math.floor(result * Math.max(0, inheritedResult) * 10000 + 1e-9) / 10000;
+        }
+      } else {
+        result *= (Math.floor(modResult * 100 + 0.5) / 100) *
+          (Math.floor(Math.max(0, inheritedResult) * 100 + 0.5) / 100);
+      }
     }
     return Math.max(0, result);
   }

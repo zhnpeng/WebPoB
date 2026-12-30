@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.93",
+    "date": "2026-12-30",
+    "notes": {
+      "zh-CN": [
+        "修复 PoE 2「天降杀机」（含镶嵌于「法术节魔」等装备赋予触发容器内时）召唤的临时召唤生物未参与伤害结算与展示的问题，并校准「结界仆从」及巫妖升华召唤伤害联动：现已为「天降杀机」同时计算主技能彗星击中伤害与最多 12 只维金章鱼临时召唤生物伤害，在左侧角色摘要、「友方／召唤物」面板与「计算明细」中直观显示「召唤生物每秒伤害 (×12)」并汇总计入全技能总 DPS；修正「结界仆从」法术基础伤害重复乘算等级倍率及未继承「审慎施法」「精准破坏」等法术辅助宝石的问题，同时修复巫妖升华「通灵导体」与「黑化之心」按最大魔力放大不洁之力增益效果的计算偏差。",
+        "补齐 PoE 2 符文结界、魔力优先承伤（MoM）与伤害吸纳（Recoup）的计算及面板展示：修复「获得最大生命 % 的额外最大符文结界」、基础每秒 5% 符文结界回复、「魔力再生回复同样套用至符文结界」、近期暴击时符文结界回复速率提高以及满符文结界时最大元素抗性等镶嵌词缀；将 PoE 2 吸纳基础持续时间校准为 8 秒（并按吸纳速度动态缩短），同时在左侧角色防御摘要与「计算明细 → 防御与减伤」面板新增「符文结界（含每秒净回复）」「魔力优先承伤比例」「生命／魔力／能量护盾吸纳比例与持续时间」及带正负号的魔力每秒净回复展示。",
+        "修复 PoE 2 传奇箭袋「攫命」搭配「腰际之门」双生命药剂、传奇弓「灭世」、符文「突现可能」、咒符「落刃时刻」及多项国服客户端中文词缀未生效的问题：支持「攫命」自动读取当前合法装备生命药剂（含佩戴「腰际之门」时置于第二栏的传奇药剂「机遇」）的最高面板生命总回复量附加弓类物理点伤；修复「突现可能」按已装备镶嵌符文数量获得额外随机元素伤害、激活的「落刃时刻」咒符在未手动勾选猛攻时独立提供猛攻攻速与移速加成，以及国服导入装备上的多条官方简体中文词缀识别；同时在「配置」面板补齐「三位一体」共鸣（0 / 250 / 300）快捷档位、「螺旋齐射」狂怒球智能关联，以及配合「翠绿獠牙」「撤退 III」的「目标处于招架减益」「近期造成过近战击中」勾选项。"
+      ],
+      "zh-TW": [
+        "修正 PoE 2「天墜」（含鑲嵌於「拋法者」等裝備賦予觸發容器內時）召喚的臨時召喚物未參與傷害結算與顯示的問題，並校準「戰縛召喚物」及巫妖昇華召喚傷害聯動：現已為「天墜」同時計算主技能彗星擊中傷害與最多 12 隻維金章魚臨時召喚物傷害，於左側角色摘要、「友方／召喚物」面板與「計算明細」中直觀顯示「召喚物每秒傷害 (×12)」並彙總計入全技能總 DPS；修正「戰縛召喚物」法術基礎傷害重複乘算等級倍率及未繼承「細思施法」「精準破壞」等法術輔助寶石的問題，同時修正巫妖昇華「通靈導體」與「黑化之心」依最大魔力放大不潔之力增益效果的計算偏差。",
+        "補齊 PoE 2 符文結界、魔力優先承傷（MoM）與傷害吸納（Recoup）的計算及面板顯示：修正「獲得最大生命 % 的額外最大符文結界」、基礎每秒 5% 符文結界回復、「魔力再生回復同樣套用至符文結界」、近期暴擊時符文結界回復速率提高以及滿符文結界時最大元素抗性等鑲嵌詞綴；將 PoE 2 吸納基礎持續時間校準為 8 秒（並依吸納速度動態縮短），同時於左側角色防禦摘要與「計算明細 → 防禦與減傷」面板新增「符文結界（含每秒淨回復）」「魔力優先承傷比例」「生命／魔力／能量護盾吸納比例與持續時間」及帶正負號的魔力每秒淨回復顯示。",
+        "修正 PoE 2 傳奇箭袋「攫命」搭配「腰際之門」雙生命藥劑、傳奇弓「滅世」、符文「突現可能」、護符「落刃時刻」及多項簡體中文客戶端詞綴未生效的問題：支援「攫命」自動讀取當前合法裝備生命藥劑（含佩戴「腰際之門」時置於第二欄的傳奇藥劑「機遇」）的最高面板生命總回復量附加弓類物理點傷；修正「突現可能」依已裝備鑲嵌符文數量獲得額外隨機元素傷害、啟用的「落刃時刻」護符在未手動勾選猛攻時獨立提供猛攻攻速與移速加成，以及簡中匯入裝備上的多條官方詞綴辨識；同時於「設定」面板補齊「三相」共鳴（0 / 250 / 300）快速檔位、「螺旋之弦」狂怒球智慧關聯，以及配合「翠綠獠牙」「撤退 III」的「目標處於招架減益」「近期造成過近戰擊中」勾選項。"
+      ],
+      "en": [
+        "Fixed PoE 2 Skyfall temporary minions dealing and displaying 0 DPS (including when socketed inside item-granted Meta triggers such as Spellslinger), and calibrated Wardbound Minions and Lich minion damage scaling: Skyfall now evaluates both its Comet spell hit DPS and up to 12 Verisium Octopus temporary minions simultaneously, surfacing “Minion DPS (×12)” across the left character summary, Allies/Minions tab, Calcs breakdown, and combined Full DPS; fixed Wardbound Minions double-scaling spell base damage by level and failing to inherit spell supports such as Considered Casting and Controlled Destruction, and fixed Lich's Necromantic Conduit and Blackened Heart scaling Unholy Might magnitude per 100 maximum Mana.",
+        "Added full PoE 2 Runic Ward, Damage Taken from Mana Before Life (MoM), and Recoup calculations and UI surfacing: fixed “Gain % of maximum Life as Extra maximum Runic Ward”, base 5%/s Runic Ward regeneration, “Mana Recovery from Regeneration is also applied to Runic Ward”, conditional Runic Ward regeneration rate on Critical Hit Recently, and maximum Elemental Resistances while on Full Runic Ward; calibrated PoE 2 base Recoup duration to 8 seconds (scaled by Recoup Speed), and surfaced Runic Ward (with net regen/s), Mana Before Life %, Life/Mana/Energy Shield Recoup % and duration, and signed net Mana regeneration across the sidebar summary and Calcs Defence & Mitigation panel.",
+        "Fixed PoE 2 unique quiver The Lethal Draw with Waistgate dual Life Flasks, Doomfletch, Emergent Possibility runes, active The Fall of the Axe Charms, and official Simplified Chinese client modifier lines not applying to damage: The Lethal Draw now automatically reads the highest local Life Recovery across legally equipped Life Flasks (including Opportunity equipped in Flask Slot 2 via Waistgate) to add flat Bow Physical damage; fixed Emergent Possibility counting equipped socketed Runes for extra random Elemental damage, active The Fall of the Axe Charms granting Onslaught speed even when manual Onslaught is unchecked, and normalization of official CN client item modifiers; added 0 / 250 / 300 Trinity Resonance quick presets, Spiral Volley Frenzy Charge relevance, and “Enemy is Parried” / “Dealt a Melee Hit Recently” Configuration toggles for Greentusk and Retreat III."
+      ]
+    }
+  },
+  {
     "version": "0.9.92",
     "date": "2026-12-30",
     "notes": {

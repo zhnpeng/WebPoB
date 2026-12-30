@@ -410,7 +410,7 @@ export function SidebarStats() {
       <section className="pob-panel pob-sidebar-section p-2.5">
         <StatHeading icon={Swords}>{t(locale, 'sidebar.offence')}</StatHeading>
         <StatRow label={t(locale, 'sidebar.hitDps')} value={fmtNum(offence.hitDps)} valueClass="text-amber-200" />
-        {minionOffence && minionOffence.totalDps > 0 && (
+        {(minionOffence?.totalDps ?? 0) > 0 && minionOffence && (
           <StatRow
             testId="sidebar-minion-dps-row"
             label={uiText(locale,
