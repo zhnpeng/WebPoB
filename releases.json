@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.94",
+      "tag": "v0.9.94",
+      "commit": "f3c668dc",
+      "deploymentId": "9337b969-86be-4b21-bf40-bb03c548740f",
+      "previewUrl": "https://9337b969.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Add PoE 2 1.0 Timeless Jewel real-time seed solver, 25 Abyssal Desecrated notable overrides, live Seed Finder with Top-5 DPS/EHP preview, and official International/CN Trade2 direct search",
+      "status": "active",
+      "deployedAt": "2026-12-30T16:43:21.271Z"
+    },
+    {
       "version": "0.9.93",
       "tag": "v0.9.93",
       "commit": "598e670f",
@@ -11,7 +22,7 @@
       "previewUrl": "https://67977990.webpob.pages.dev",
       "branch": "main",
       "notes": "Fix PoE 2 Skyfall temporary minion DPS, Wardbound Minions, and Lich Unholy Might scaling; add Runic Ward, MoM, and 8s Recoup calculations and UI breakdowns; fix The Lethal Draw with Waistgate dual Life Flasks, Doomfletch, Emergent Possibility, Fall of the Axe Onslaught, and CN modifier normalization",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-30T14:29:52.080Z"
     },
     {
@@ -1642,5 +1653,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-30T14:29:52.080Z"
+  "updatedAt": "2026-12-30T16:43:21.271Z"
 }
