@@ -9,7 +9,8 @@ import { ModDB } from '../modDb.js';
 import { parseModLines } from '../modParser.js';
 import { createEmptyEvalContext, evaluateModTags } from '../modTagEval.js';
 import { registerOracleData, snapshots } from '../oracleTestFixtures.js';
-import { Poe2TinyMt32, solvePoe2TimelessSocket } from './poe2TimelessSolver.js';
+import { evaluateTimelessJewels } from '../timelessTreeRuntime.js';
+import { extractPoe2DesecratedOverrideNames, Poe2TinyMt32, solvePoe2TimelessSocket } from './poe2TimelessSolver.js';
 
 const dataset: TimelessJewelDataset = JSON.parse(readFileSync(new URL(
   '../../../../apps/web/public/data/poe2-timeless-jewels.json', import.meta.url,
@@ -29,6 +30,27 @@ function overrideLine(name: string): string {
   return `One Conquered Notable Passive Skill becomes ${name}`;
 }
 
+function allocateConnectedNode(build: Build, target: number) {
+  const tree = getTreeForGame('poe2', '1_0');
+  const allocated = new Set(build.tree.allocatedNodeIds);
+  const queue = [target];
+  const towardTarget = new Map<number, number>();
+  for (const id of queue) {
+    if (allocated.has(id)) {
+      for (let step = towardTarget.get(id); step !== undefined; step = towardTarget.get(step)) {
+        build.tree.allocatedNodeIds.push(step);
+      }
+      return;
+    }
+    for (const neighbor of tree.nodes[id]!.adjacent) {
+      if (neighbor === target || towardTarget.has(neighbor) || !tree.nodes[neighbor] || tree.nodes[neighbor]!.ascendancyId) continue;
+      towardTarget.set(neighbor, id);
+      queue.push(neighbor);
+    }
+  }
+  throw new Error(`No path to node ${target}`);
+}
+
 beforeAll(() => {
   registerOracleData();
   setLatestTreeVersion('poe2', '1_0');
@@ -42,6 +64,21 @@ describe('PoE 2 1.0 Timeless Jewel seeds', () => {
     expect(solvePoe2TimelessSocket({
       jewelType: 'Heroic Tragedy', seed: 5998, socketNodeId, treeVersion: '1_0', dataset,
     })?.breakValue).toBe(breakValue);
+  });
+
+  it.each(['structured', 'raw'] as const)('applies all active variants independently per %s physical line', source => {
+    const jewel = socketedJewel(oracleBuild('undying-hate-15242-60735-desecrated-override'), 60735);
+    jewel.variant = 3;
+    jewel.selectedVariant = 1;
+    jewel.variantAlts = [2];
+    const first = `{variant:1}${overrideLine('Certain Hand')}\r\n{variant:3}${overrideLine('Kingslayer')}`;
+    const second = `{variant:2}${overrideLine('Unburdened Shadow')}`;
+    jewel.implicits = source === 'structured' ? [first] : [];
+    jewel.explicits = source === 'structured' ? [second] : [];
+    jewel.rawText = [first, second].join('\n');
+    expect(extractPoe2DesecratedOverrideNames(jewel)).toEqual(['Certain Hand', 'Unburdened Shadow']);
+    delete jewel.selectedVariant;
+    expect(extractPoe2DesecratedOverrideNames(jewel)).toEqual(['Kingslayer', 'Unburdened Shadow']);
   });
 
   it('conquers Staggering Wounds as Natural Energies at Heroic Tragedy 5998 socket 60735', () => {
@@ -101,7 +138,12 @@ describe('PoE 2 1.0 Timeless Jewel seeds', () => {
       expect(solvePoe2TimelessSocket({ ...params, jewelType: 'Undying Hate', seed })).toBeNull();
     }
     expect(solvePoe2TimelessSocket({ ...params, socketNodeId: 11184 })).toBeNull();
-    expect(solvePoe2TimelessSocket({ ...params, treeVersion: '0_5' })).toBeNull();
+    for (const treeVersion of ['0_5', 'constructor', '__proto__', 'toString', '9_9']) {
+      expect(solvePoe2TimelessSocket({ ...params, treeVersion }), treeVersion).toBeNull();
+    }
+    const sockets = Object.create({ [params.socketNodeId]: dataset.poe2SolverByTree!['1_0']!.sockets[60735] });
+    const inheritedSocketDataset = { ...dataset, poe2SolverByTree: { '1_0': { ...dataset.poe2SolverByTree!['1_0']!, sockets } } };
+    expect(solvePoe2TimelessSocket({ ...params, dataset: inheritedSocketDataset })).toBeNull();
     const nearSinister = solvePoe2TimelessSocket({ ...params, socketNodeId: 33631 })!;
     expect(nearSinister.candidateNodeIds).not.toContain(11184);
     expect(nearSinister.notables.has(11184)).toBe(false);
@@ -150,9 +192,132 @@ describe('PoE 2 desecrated notable Tribute thresholds', () => {
     expect(parseModLines(['8% increased Spirit if you have at least 100 Tribute if you have at least 200 Tribute'],
       'Nested Tribute', { game: 'poe2' })).toEqual([]);
   });
+
+  it.each([
+    ['Toll of Agony', 200, 'unmodeled-non-melee-thorns-retaliation'],
+    ['Grand Tribute', 100, 'unmodeled-remnant-collection-range'],
+    ['Stratified Wards', 200, 'unmodeled-charm-charge-regeneration'],
+  ])('reports the simulation limit of %s at Tribute 99, 100, 199 and 200', (name, threshold, reason) => {
+    const build = oracleBuild('undying-hate-15242-60735-desecrated-override');
+    const jewel = socketedJewel(build, 60735);
+    const modifiers = ['Glorifying the defilement of 15242 souls in tribute to Amanamu', overrideLine(name)];
+    jewel.explicits = modifiers;
+    const solved = solvePoe2TimelessSocket({ jewelType: 'Undying Hate', seed: 15242, socketNodeId: 60735, treeVersion: '1_0', jewel })!;
+    const { targetNodeId } = solved.desecratedOverrides[0]!;
+    allocateConnectedNode(build, targetNodeId);
+    const base = runCalcSetup(build).db.sum('BASE', 'Tribute');
+
+    for (const tribute of [99, 100, 199, 200]) {
+      jewel.explicits = [...modifiers, `+${tribute - base} to Tribute`];
+      const { db } = runCalcSetup(build);
+      expect(db.getEvalContext().stats.Tribute).toBe(tribute);
+      const result = calculateBuild(build);
+      const utility = result.coverage?.details?.entries.find(entry => entry.sourceId === `tree:${targetNodeId}` && entry.reason === reason);
+      expect(utility).toMatchObject({ source: name, status: tribute >= threshold ? 'ignored' : 'inactive', parserStatus: 'matched' });
+      expect(result.coverage?.unparsedMods.some(entry => entry.text === utility!.original)).toBe(false);
+      if (name === 'Stratified Wards') expect(db.getEvalContext().stats.CharmLimit).toBe(tribute >= 100 ? 1 : 0);
+    }
+  });
 });
 
 describe('PoE 2 calculateBuild Timeless conquest', () => {
+  it('removes the empty Charm slot when Hunter’s Talisman becomes Furs and Leather', () => {
+    const build = oracleBuild('heroic-tragedy-medved-38615');
+    const jewel = socketedJewel(build, 38615);
+    build.equipped = {};
+    build.tree.socketedJewels = {};
+    allocateConnectedNode(build, 34483);
+    allocateConnectedNode(build, 33099);
+    const vanilla = runCalcSetup(build).db.getEvalContext();
+    expect(vanilla.stats.CharmLimit).toBe(1);
+    expect(vanilla.multipliers.EmptyCharmSlot).toBe(1);
+
+    build.tree.socketedJewels[34483] = jewel.id;
+    const conquered = runCalcSetup(build);
+    expect(conquered.nodeOverrides[33099]?.name).toBe('Furs and Leather');
+    expect(conquered.db.getEvalContext().stats.CharmLimit).toBe(0);
+    expect(conquered.db.getEvalContext().multipliers.EmptyCharmSlot).toBe(0);
+
+    const belt: Item = { id: 'belt', name: 'Rawhide Belt', baseName: 'Rawhide Belt', rarity: 'NORMAL',
+      slotType: 'Belt', quality: 0, implicits: ['Has 2 Charm Slots'], explicits: [] };
+    build.items[belt.id] = belt;
+    build.equipped.Belt = belt.id;
+    expect(runCalcSetup(build).db.getEvalContext().stats.CharmLimit).toBe(2);
+    belt.implicits = [];
+    expect(runCalcSetup(build).db.getEvalContext().stats.CharmLimit).toBe(1);
+  });
+
+  it('uses the other weapon set’s effective Oaken Form for Infernal Cry uptime', () => {
+    const fixture = snapshots.find(snapshot => snapshot.id === 'poe2_p95_warrior_warcry_cooldown_recovery')!;
+    const build = xmlToBuild(fixture.xml.replace(/treeVersion="[^"]+"/, 'treeVersion="1_0"'));
+    // Connected Warrior paths to Urgent Call and its jewel socket.
+    build.tree.allocatedNodeIds = [47175, 38646, 23570, 41031, 54232, 16168, 25374, 53589, 48670, 51299,
+      35265, 31903, 37258, 28304, 21762, 51561, 17999, 63979, 9750];
+    build.tree.weaponSet1NodeIds = [];
+    build.tree.weaponSet2NodeIds = [1169, 39047];
+    build.activeWeaponSet = 1;
+    build.skills[0]!.weaponSets = [1];
+    build.skills[1]!.weaponSets = [2];
+    const vanilla = calculateBuild(build).offence;
+
+    const jewel = socketedJewel(oracleBuild('heroic-tragedy-medved-38615'), 38615);
+    build.items[jewel.id] = jewel;
+    build.tree.socketedJewels = { 39047: jewel.id };
+    const setTwo = runCalcSetup({ ...build, activeWeaponSet: 2 });
+    const oakenForm = setTwo.nodeOverrides[1169]!;
+    expect(oakenForm.name).toBe('Oaken Form');
+    const automatic = calculateBuild(build).offence;
+    expect(automatic.totalDps).toBeLessThan(vanilla.totalDps);
+
+    build.tree.nodeOverrides = { 1169: { ...oakenForm, conqueredBy: 'Heroic Tragedy:Medved:100:39047' } };
+    const manual = calculateBuild(build).offence;
+    expect(automatic.totalDps).toBe(manual.totalDps);
+    expect(automatic.averageHit).toBe(manual.averageHit);
+  });
+
+  it.each([false, true])('assigns overlapped Tribute, keystones and Desecrated grants once (ignoreJewelLimits=%s)', ignoreJewelLimits => {
+    const build = oracleBuild('heroic-tragedy-medved-38615');
+    build.tree.allocatedNodeIds.push(16820, 27980, 270, 56219, 52764, 17820);
+    const abyss = socketedJewel(oracleBuild('undying-hate-amanamu-38615'), 38615);
+    const first = { ...abyss, id: 'first', explicits: [...abyss.explicits] };
+    const second = { ...abyss, id: 'second', explicits: [...abyss.explicits] };
+    build.items = { ...build.items, first, second };
+    build.tree.socketedJewels = { 38615: second.id, 17820: first.id };
+    build.config.rawInputs = { ignoreJewelLimits };
+    const { db, timelessEval } = runCalcSetup(build);
+    expect(db.sum('BASE', 'Tribute')).toBe(ignoreJewelLimits ? 33 : 18);
+    expect(db.getEvalContext().multipliers.Tribute).toBe(db.getEvalContext().stats.Tribute);
+    for (const id of [33722, 27980, 270, 55048, 16820]) expect(timelessEval.poe2ConquestOwners.get(id)).toBe(17820);
+    expect(timelessEval.poe2ConquestOwners.get(28267)).toBe(ignoreJewelLimits ? 38615 : undefined);
+    expect(timelessEval.replacedKeystones.map(keystone => [keystone.jewelNodeId, keystone.replacedNodeId])).toEqual([[17820, 55048]]);
+
+    first.explicits.push('Conquered Small Passive Skills also grant +1 to Strength',
+      'Conquered Attribute Passive Skills also grant +1 to Strength',
+      'Conquered Notable Passive Skills also grant +1 to maximum Life');
+    second.explicits.push('Conquered Small Passive Skills also grant +1 to Dexterity',
+      'Conquered Attribute Passive Skills also grant +1 to Dexterity',
+      'Conquered Notable Passive Skills also grant +1 to maximum Life');
+    const withGrants = runCalcSetup(build).db;
+    expect(withGrants.sum('BASE', 'Str') - db.sum('BASE', 'Str')).toBe(4);
+    expect(withGrants.sum('BASE', 'Dex') - db.sum('BASE', 'Dex')).toBe(ignoreJewelLimits ? 3 : 0);
+    expect(withGrants.sum('BASE', 'Life') - db.sum('BASE', 'Life')).toBe(ignoreJewelLimits ? 3 : 2);
+  });
+
+  it.each([false, true])('applies conquest in disjoint sockets according to the Historic limit (%s)', ignoreJewelLimits => {
+    const tree = getTreeForGame('poe2', '1_0');
+    const jewels = [
+      { nodeId: 38615, jewel: socketedJewel(oracleBuild('undying-hate-amanamu-38615'), 38615) },
+      { nodeId: 34483, jewel: socketedJewel(oracleBuild('heroic-tragedy-medved-38615'), 38615) },
+    ];
+    const active = new Set([38615, 33722, 28267, 34483, 48462, 33099]);
+    const result = evaluateTimelessJewels(jewels, tree, active, { ignoreJewelLimits });
+    expect(result.poe2ConquestOwners.get(48462)).toBe(34483);
+    expect(result.poe2SolvedNotables.get(33099)?.nameEn).toBe('Furs and Leather');
+    expect(result.poe2ConquestOwners.get(33722)).toBe(ignoreJewelLimits ? 38615 : undefined);
+    expect(result.poe2SolvedNotables.get(28267)?.nameEn).toBe(ignoreJewelLimits ? 'Arcane Ascension' : undefined);
+    expect(result.addedMods.filter(mod => mod.name === 'Tribute').map(mod => mod.value)).toEqual(ignoreJewelLimits ? [3] : []);
+  });
+
   it('recalculates DPS, EHP and Intelligence on a seed edit and discards stale owned overrides', () => {
     const build = oracleBuild('heroic-tragedy-medved-38615');
     build.tree.allocatedNodeIds.push(16820);
@@ -243,7 +408,15 @@ describe('PoE 2 calculateBuild Timeless conquest', () => {
     expect(runCalcSetup(build).nodeOverrides[16820]?.name).toBe('Fast Rot');
     build.config.rawInputs = { ignoreJewelLimits: true };
     expect(names()).toEqual(['Undying Hate', 'Heroic Tragedy']);
-    expect(runCalcSetup(build).nodeOverrides[28267]?.name).toBe('Druidic Alliance');
+    const both = runCalcSetup(build);
+    expect(both.nodeOverrides[28267]?.name).toBe('Druidic Alliance');
+    expect(both.timelessEval.poe2ConquestOwners.get(16820)).toBe(17820);
+    expect(both.timelessEval.poe2ConquestOwners.get(28267)).toBe(38615);
+    build.tree.nodeOverrides = { 16820: {
+      name: 'Scorched Earth', stats: ['40% increased Fire Damage'], conqueredBy: 'Heroic Tragedy:Medved:100:38615',
+    } };
+    expect(runCalcSetup(build).nodeOverrides[16820]?.name).toBe('Fast Rot');
+    delete build.tree.nodeOverrides;
     delete build.config.rawInputs.ignoreJewelLimits;
     build.tree.allocatedNodeIds = build.tree.allocatedNodeIds.filter(id => id !== 17820 && id !== 38615);
     build.tree.weaponSet1NodeIds = [38615];

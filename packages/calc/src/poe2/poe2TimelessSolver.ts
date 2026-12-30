@@ -1,5 +1,5 @@
 import {
-  isVariantActiveForItem,
+  getCleanItemModLines,
   type Item,
   type Poe2TimelessDesecratedOverride,
   type Poe2TimelessPoolEntry,
@@ -8,7 +8,7 @@ import {
   type TimelessJewelDataset,
 } from '@webpob/core';
 import { getTimelessJewelData } from '@webpob/data';
-import { normalizeStatLineToPoe2En } from '@webpob/i18n';
+import { normalizeStatLineToPoe2En, toSimplifiedZh } from '@webpob/i18n';
 
 export type Poe2TimelessJewelType = 'Heroic Tragedy' | 'Undying Hate';
 export type Poe2TimelessAlternateTreeVersion = 6 | 7;
@@ -159,8 +159,9 @@ export function getPoe2TimelessTreeSolverData(
   dataset: TimelessJewelDataset | null | undefined = getTimelessJewelData('poe2'),
 ): Poe2TimelessTreeSolverData | null {
   const key = normalizePoe2SolverTreeVersion(treeVersion);
-  if (!key) return null;
-  return dataset?.poe2SolverByTree?.[key] ?? null;
+  const byTree = dataset?.poe2SolverByTree;
+  if (!key || !byTree || !Object.prototype.hasOwnProperty.call(byTree, key)) return null;
+  return byTree[key] ?? null;
 }
 
 /**
@@ -227,27 +228,17 @@ export function resolvePoe2DesecratedOverrideNodeIds(
   return placed;
 }
 
-function stripModTags(line: string): string {
-  return line.replace(/\{[^}]+\}/g, '').trim();
-}
-
 /**
  * Extract up to 2 `"One Conquered Notable Passive Skill becomes X"` override names (canonical EN
  * or localized) in modifier order from a PoE 2 Undying Hate jewel item.
  */
 export function extractPoe2DesecratedOverrideNames(jewel: Item): string[] {
-  const variant = jewel.variant ?? jewel.selectedVariant;
-  const sourceLines =
-    jewel.implicits.length + jewel.explicits.length > 0
-      ? [...jewel.implicits, ...jewel.explicits]
-      : (jewel.rawText ?? '').split(/\r?\n/);
-
+  const sourceItem = jewel.implicits.length + jewel.explicits.length > 0
+    ? jewel
+    : { ...jewel, explicits: [jewel.rawText ?? ''] };
   const names: string[] = [];
-  for (const raw of sourceLines) {
-    if (variant !== undefined && !isVariantActiveForItem(raw, variant)) continue;
-    const stripped = stripModTags(raw);
-    if (!stripped) continue;
-    const normalized = normalizeStatLineToPoe2En(stripped, { target: 'import' });
+  for (const line of getCleanItemModLines(sourceItem)) {
+    const normalized = normalizeStatLineToPoe2En(line, { target: 'import' });
     for (const part of normalized.split(/\r?\n/)) {
       const m = part.trim().match(/^One Conquered Notable Passive Skill becomes (.+)$/i);
       if (m?.[1]) {
@@ -293,15 +284,10 @@ function matchDesecratedOverride(
   name: string,
   overrides: readonly Poe2TimelessDesecratedOverride[],
 ): Poe2TimelessDesecratedOverride | undefined {
-  const needle = name.trim().toLowerCase();
+  const nameKey = (value: string) => toSimplifiedZh(value.trim().toLowerCase());
+  const needle = nameKey(name);
   if (!needle) return undefined;
-  return overrides.find(
-    entry =>
-      entry.dn.trim().toLowerCase() === needle ||
-      entry.dnZh.trim().toLowerCase() === needle ||
-      entry.dnZhTw.trim().toLowerCase() === needle ||
-      entry.id.trim().toLowerCase() === needle,
-  );
+  return overrides.find(entry => [entry.dn, entry.dnZh, entry.dnZhTw, entry.id].some(value => nameKey(value) === needle));
 }
 
 /**
@@ -329,7 +315,9 @@ export function solvePoe2TimelessSocket(params: {
   const solverData = getPoe2TimelessTreeSolverData(treeKey, dataset);
   if (!dataset || !solverData) return null;
 
-  const socketMeta = solverData.sockets[String(params.socketNodeId)];
+  const socketKey = String(params.socketNodeId);
+  if (!Object.prototype.hasOwnProperty.call(solverData.sockets, socketKey)) return null;
+  const socketMeta = solverData.sockets[socketKey];
   if (!socketMeta) return null;
 
   const poolKey = bounds.version === 6 ? '6' : '7';

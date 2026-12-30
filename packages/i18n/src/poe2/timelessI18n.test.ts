@@ -8,6 +8,7 @@ import {
   normalizeStatLineToPoe2En,
 } from '../normalizer.js';
 import { POE2_TIMELESS_DESECRATED_OVERRIDES } from './statTemplates.js';
+import { toSimplifiedZh } from '../traditional.js';
 
 // Browser tooltips and imports can run before the optional item catalog loads.
 vi.mock('../officialItemTemplatesSource.js', () => ({ INITIAL_OFFICIAL_ITEM_TEMPLATES: [] }));
@@ -145,18 +146,20 @@ describe('PoE 2 Undying Hate desecrated overrides', () => {
         '一個被征服的顯著天賦技能變成 ' + dnZhTw,
         '一個被抑制的核心天賦變為' + dnZhTw,
         '一個被抑制的核心天賦技能變成 ' + dnZhTw,
+        toSimplifiedZh(tw),
       ]) {
         expectCleanChinese(line);
         expectCanonicalEnglish(line, english);
       }
+      expectCanonicalEnglish('One Conquered Notable Passive Skill becomes ' + toSimplifiedZh(dnZhTw), english);
     }
   });
 
   it.each([['offline', null], ['official', data]] as const)('identifies each override in the %s catalog', (_, dataset) => {
     for (const { dn, dnZh, dnZhTw, sd, sdZh, sdZhTw } of overrides) {
-      for (const name of [dn, dnZh, dnZhTw]) {
+      for (const name of [dn, dnZh, dnZhTw, toSimplifiedZh(dnZhTw)]) {
         // Names take precedence even when two overrides share identical stats.
-        expect(matchPoe2TimelessNotable({ name, stats: sd }, dataset), name).toEqual({
+        expect(matchPoe2TimelessNotable({ name, stats: [] }, dataset), name).toEqual({
           en: dn, jewelType: 'Undying Hate',
         });
       }

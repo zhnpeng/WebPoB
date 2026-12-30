@@ -7,7 +7,6 @@ import type { SkillSpecialDamageResult } from './offenceUpgrade.js';
 import {
   type EquipmentSlotId,
   getWeaponSetForSlot,
-  getWeaponSetNodeIds,
   isSlotActiveForWeaponSet,
   ALL_WEAPON_SETS,
   DAMAGE_TYPES,
@@ -19,15 +18,13 @@ import {
   type GemDefinition,
   type GemInstance,
   type Item,
-  type PassiveNode,
 } from '@webpob/core';
-import { getGemById, getPoe2RunesData, getTreeForGame } from '@webpob/data';
-import { computeSmallPassiveEffectMultiplier, scaleSmallPassiveMods } from './ascendancyMods.js';
+import { getGemById, getPoe2RunesData } from '@webpob/data';
 import { getActiveWeapons, resolveGemLevelEntry } from './calcSharedHelpers.js';
 import { addDamagePacket, convertDamage, DMG_BIT } from './damageConversion.js';
 import { resolveGemBonuses } from './gemBonus.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
-import { ModDB } from './modDb.js';
+import type { ModDB } from './modDb.js';
 import { parseModLines } from './modParser.js';
 import {
   getPoe1SpellTotemLevel,
@@ -36,6 +33,7 @@ import {
 } from './multiPartAndMetaRuntime.js';
 import { computeArchmageBonus, computeSkillSpecialDamage } from './offenceUpgrade.js';
 import { type ActorModBuses } from './skillActorRuntime.js';
+import { collectSetupTree } from './setupTreeCollection.js';
 import { evaluatePoe2UnbakedSocketedRunes } from './timelessAndTattooRuntime.js';
 import type { PostPoolUniqueResult } from './uniqueMechanicsRuntime.js';
 
@@ -1192,28 +1190,21 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const warcryKeywords = KeywordFlag.Warcry;
       const speedStats = ['WarcrySpeed', 'Speed'];
       const cdrStats = ['CooldownRecovery', 'WarcryCooldownRecovery', 'WarcryCooldownRecoveryRate'];
-      const cryTree = getTreeForGame(build.game, build.tree.treeVersion);
-      const crySmallPassiveMult = computeSmallPassiveEffectMultiplier(build.tree.allocatedNodeIds
-        .map((id) => cryTree.nodes[id]).filter((node): node is PassiveNode => Boolean(node)));
       const passiveDbCache = new Map<WeaponSetId, ModDB>();
       const passiveDbForSet = (weaponSet: WeaponSetId) => {
         const cached = passiveDbCache.get(weaponSet);
         if (cached) return cached;
-        const passiveDb = new ModDB();
-        const shared = new Set(build.tree.allocatedNodeIds);
-        const ids = getWeaponSetNodeIds(build.tree, weaponSet);
-        for (const id of new Set(ids)) {
-          if (shared.has(id)) continue;
-          const node = cryTree.nodes[id];
-          if (!node) continue;
-          const mods = parseModLines(build.tree.nodeOverrides?.[id]?.stats ?? node.stats, `Warcry passive: ${id}`);
-          passiveDb.addMods(node.kind === 'small' && !node.ascendancyId
-            ? scaleSmallPassiveMods(mods, crySmallPassiveMult) : mods);
-        }
+        // A set-specific socket can also change the stats of shared passives in its radius.
+        const { db: passiveDb } = collectSetupTree({ build: { ...build, activeWeaponSet: weaponSet } });
+        const tribute = passiveDb.getEvalContext().stats.Tribute;
+        const ctx = cryDb.getEvalContext();
+        passiveDb.setEvalContext({ ...ctx, stats: { ...ctx.stats, Tribute: tribute ?? 0 } });
         passiveDbCache.set(weaponSet, passiveDb);
         return passiveDb;
       };
-      const activePassives = passiveDbForSet(build.activeWeaponSet);
+      const passiveDelta = (stats: string[], weaponSet: WeaponSetId) => weaponSet === build.activeWeaponSet ? 0 :
+        passiveDbForSet(weaponSet).sum('INC', stats, 0, warcryKeywords) -
+        passiveDbForSet(build.activeWeaponSet).sum('INC', stats, 0, warcryKeywords);
       const hasWarcryNoCooldown = skillDb.flag('WarcryNoCooldown');
       const warcryPowerOverride = skillDb.override('WarcryPower');
       const baseBossPower = build.config.enemyIsBoss !== 'None' ? 20 : 0;
@@ -1230,11 +1221,8 @@ export function computeOffenceBaseDamage(input: OffenceBaseDamageInput): Offence
       const storedUses = Math.max(1, 1 + skillDb.sum('BASE', 'AdditionalCooldownUses'));
       computeWarcryUptime = (cry: Poe2WarcryEntry, isInfernal: boolean): number => {
         const baseCd = typeof cry.def.skillData?.cooldown === 'number' ? cry.def.skillData.cooldown : 8;
-        const passives = passiveDbForSet(cry.weaponSet);
-        const warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords) -
-          activePassives.sum('INC', speedStats, 0, warcryKeywords) + passives.sum('INC', speedStats, 0, warcryKeywords);
-        const cdrInc = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + cry.extraCdr -
-          activePassives.sum('INC', cdrStats, 0, warcryKeywords) + passives.sum('INC', cdrStats, 0, warcryKeywords);
+        const warcrySpdInc = cryDb.sum('INC', speedStats, 0, warcryKeywords) + passiveDelta(speedStats, cry.weaponSet);
+        const cdrInc = cryDb.sum('INC', cdrStats, 0, warcryKeywords) + cry.extraCdr + passiveDelta(cdrStats, cry.weaponSet);
         const rawCd = baseCd / Math.max(0.1, (1 + cdrInc / 100) * cry.cdrMore);
         const effCd = hasWarcryNoCooldown ? 0 : Math.ceil(rawCd / 0.033 - 1e-9) * 0.033;
         const effCast = (cry.def.castTime ?? 0.8) / Math.max(0.1, 1 + warcrySpdInc / 100);

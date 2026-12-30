@@ -476,7 +476,8 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
   });
   const nodeOverrides = build.game === 'poe1'
     ? hydratePoe1NodeOverrides(build.tree.nodeOverrides)
-    : resolveEffectivePoe2NodeOverrides(build.tree.nodeOverrides, activeSocketedJewels, tree, timelessEval.poe2SolvedNotables);
+    : resolveEffectivePoe2NodeOverrides(build.tree.nodeOverrides, activeSocketedJewels, tree,
+      timelessEval.poe2SolvedNotables, timelessEval.poe2ConquestOwners);
   const radiusJewelEval = evaluateRadiusAndDistanceJewels(
     scaledRadiusJewels,
     tree,
@@ -485,7 +486,7 @@ export function collectSetupTree(input: SetupTreeCollectionInput): SetupTreeColl
     clusterAdjacency.size > 0 ? clusterAdjacency : undefined,
     nodeOverrides,
     build.game === 'poe1' ? timelessEval.conqueredNodeIds : undefined,
-    { classId: build.classId, ascendancyId: build.ascendancyId, ignoreJewelLimits },
+    { classId: build.classId, ascendancyId: build.ascendancyId, ignoreJewelLimits, poe2ConquestOwners: timelessEval.poe2ConquestOwners },
   );
   const suppressedPassiveNodeIds = new Set([...radiusJewelEval.suppressedNodeIds, ...timelessEval.suppressedNodeIds]);
   const tattooEval = evaluateTattoosAndRunegrafts(build, tree, activeTreeNodes, {

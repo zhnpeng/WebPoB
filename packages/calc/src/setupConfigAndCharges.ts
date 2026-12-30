@@ -1671,20 +1671,13 @@ export function primeSetupConfig(input: SetupConfigPrimingInput): SetupConfigPri
     }
   }
   if (build.game === 'poe2') {
-    let passiveCharmSlots = 0;
-    for (const nd of allAllocatedNodeDefs) {
-      for (const st of nd.stats ?? []) {
-        const mCh = st.match(/^\+(\d+) Charm Slots?$/i);
-        if (mCh) passiveCharmSlots += Number(mCh[1]);
-      }
-    }
     const maxCharmCap = /^0[_.]/.test(build.tree.treeVersion || '') ? 3 : 6;
     const explicitCharmOverride = db.override('CharmLimit') ?? db.override('CharmSlots');
     const questCharms = Number(cfg.rawInputs?.__questCharmSlots ?? 0);
     const dbCharmSlots = db.sum('BASE', ['CharmSlots', 'CharmLimit']);
     const beltFallback = beltCharmSlots && !db.calcStat('CharmSlots').sources
       .some(mod => mod.source.startsWith('Item (Belt):')) ? beltCharmSlots : 0;
-    const resolvedCharmSlots = Math.max(beltCharmSlots + passiveCharmSlots, dbCharmSlots + beltFallback) + questCharms;
+    const resolvedCharmSlots = dbCharmSlots + beltFallback + questCharms;
     const totalCharmSlots = Math.min(maxCharmCap, Math.max(0, explicitCharmOverride ?? resolvedCharmSlots));
     const equipped = collectEquippedPoe2Charms(build);
     const activeCharms = charmEval?.activeSlots.length ?? equipped.filter(({ slot }) => build.activeFlaskSlots?.[slot]).length;
