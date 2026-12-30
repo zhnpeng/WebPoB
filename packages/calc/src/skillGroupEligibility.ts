@@ -26,6 +26,7 @@ import {
 } from './calcSharedHelpers.js';
 import { discoverGrantedSkills, matchesEquippedItemSourceRef, type GrantedSkillCandidate } from './grantedSkills.js';
 import type { ModDB } from './modDb.js';
+import { isPoe2MetaGemDefinition } from './multiPartAndMetaRuntime.js';
 import { isPoe2SpectreOrCompanionGemId } from './poe2/poe2SpectreOffence.js';
 import { hasPoe2ProsperosCoins } from './poe2/prosperosCoins.js';
 import { hasPoe2AdditionalWeaponSet } from './poe2/weaponSets.js';
@@ -179,8 +180,16 @@ export function activeSkillGrants(build: Build, nodes?: readonly PassiveNode[], 
 const TREE_SOURCE = /^(?:Ascendancy|Tree|Node):/i;
 const ITEM_SOURCE = /^Item:/i;
 
+export function findGrantedMetaGem(group: SkillGroup): GemInstance | undefined {
+  return group.gems.find(gem => gem.enabled && gem.fromItem &&
+    isPoe2MetaGemDefinition(getGemById('poe2', gem.gemId)));
+}
+
 export function needsActiveGrant(group: SkillGroup, gem: GemInstance): boolean {
-  return Boolean(gem.fromItem || TREE_SOURCE.test(group.source ?? '') || ITEM_SOURCE.test(group.source ?? ''));
+  return Boolean(gem.fromItem || (
+    (TREE_SOURCE.test(group.source ?? '') || ITEM_SOURCE.test(group.source ?? '')) &&
+    !findGrantedMetaGem(group)
+  ));
 }
 
 export function findActiveGrant(
@@ -223,6 +232,10 @@ export function isSkillGroupValidForActiveWeaponSet(
   if (!group.enabled || !isEquippedSlotValidForActiveSet(build, group.slot, allocatedNodes, db)) return false;
   if (build.game === 'poe2' && group.weaponSets?.length && !group.weaponSets.includes(build.activeWeaponSet)) {
     return false;
+  }
+  const metaGem = build.game === 'poe2' ? findGrantedMetaGem(group) : undefined;
+  if (metaGem) {
+    return Boolean(findActiveGrant(build, group, metaGem, grants ?? activeSkillGrants(build, allocatedNodes, db)));
   }
   const sourced = ITEM_SOURCE.test(group.source ?? '') || TREE_SOURCE.test(group.source ?? '');
   if (!sourced && !group.gems.some(gem => gem.fromItem)) return true;

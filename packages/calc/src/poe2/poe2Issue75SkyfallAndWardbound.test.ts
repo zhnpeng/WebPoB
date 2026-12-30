@@ -1,0 +1,203 @@
+import { readFileSync } from 'node:fs';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { xmlToBuild } from '@webpob/codec';
+import { KeywordFlag, ModFlag, type GemInstance } from '@webpob/core';
+import { createEmptyBuild } from '@webpob/data';
+import { detectActiveAllyCandidates } from '../allySummary.js';
+import { runCalcSetup } from '../calcSetup.js';
+import { calculateBuild } from '../engine.js';
+import { computeMinionGroupOffence, resolvePoe2MinionProfile } from '../minionOffenceEngine.js';
+import { ModDB } from '../modDb.js';
+import { parseModLine } from '../modParser.js';
+import { registerOracleData } from '../oracleTestFixtures.js';
+
+const skyfall = 'poe2_skyfall';
+const wardbound = 'poe2_wardboundminions';
+const feedingFrenzy = 'poe2_feedingfrenzysupporttwo';
+const addedCold = 'poe2_addedcolddamagesupport';
+const addedChaos = 'poe2_addedchaosdamagesupport';
+const consideredCasting = 'poe2_sup_considered_casting';
+const controlledDestruction = 'poe2_controlleddestructionsupport';
+
+beforeAll(registerOracleData);
+
+function gem(gemId: string, level = 20, extra: Partial<GemInstance> = {}): GemInstance {
+  return { instanceId: gemId, gemId, level, quality: 0, enabled: true, ...extra };
+}
+
+function buildWithGems(...gems: GemInstance[]) {
+  const build = createEmptyBuild('poe2');
+  build.tree.treeVersion = '1_0';
+  build.tree.allocatedNodeIds = [];
+  build.config.enemyIsBoss = 'None';
+  build.skills = [{ id: 'summon', label: 'Summon', enabled: true, includeInFullDps: true, gems }];
+  build.mainSkillGroupId = 'summon';
+  return build;
+}
+
+describe('Skyfall comet and Verisium Octopus', () => {
+  it('uses the level 33 octopus profile alongside the comet and counts both in Full DPS', () => {
+    const build = buildWithGems(gem(skyfall, 33));
+    const { offence, allies } = calculateBuild(build);
+    expect(offence.mainSkillName.en).toBe('Skyfall');
+    expect(offence.hitDps).toBeGreaterThan(0);
+    expect(offence.minionOffence).toMatchObject({ activeCount: 12, maxCount: 12 });
+    expect(offence.minionOffence!.totalDps).toBeGreaterThan(0);
+    expect(resolvePoe2MinionProfile(gem(skyfall), undefined, 33)?.elementalDamage?.Cold).toEqual([838, 1257]);
+    expect(allies).toMatchObject([{
+      gemId: skyfall, activeCount: 12, maxCount: 12, isTemporary: true, coldResist: 75,
+      averageHit: offence.minionOffence!.averageHit, totalDps: offence.minionOffence!.totalDps,
+    }]);
+    expect(allies![0]!.life).toBeGreaterThan(0);
+    expect(allies![0]!.evasion).toBeGreaterThan(0);
+    expect(offence.fullDpsBreakdown).toMatchObject([
+      { groupId: 'summon', skillName: { en: 'Skyfall' }, count: 1 },
+      { groupId: 'summon:minion', skillName: { en: 'Skyfall (Minions)', zh: '天降杀机（召唤生物）' }, count: 12,
+        dps: offence.minionOffence!.totalDps },
+    ]);
+    expect(offence.fullDps).toBeCloseTo(offence.hitDps + offence.minionOffence!.totalDps, 2);
+  });
+
+  it('triggers item-socketed Skyfall, applies its linked supports and requires the Spellslinger grant', () => {
+    const build = buildWithGems(gem('poe2_spellslinger', 18, { fromItem: true }), gem(skyfall, 33));
+    build.items.wand = {
+      id: 'wand', rarity: 'RARE', name: 'Synthetic Wand', baseName: 'Dueling Wand',
+      slotType: 'Weapon 1', quality: 0,
+      implicits: ['Grants Skill: Level 18 Spellslinger'], explicits: [],
+    };
+    build.equipped['Weapon 1'] = 'wand';
+    const group = build.skills[0]!;
+    group.source = 'Item:wand:Synthetic Wand';
+    group.slot = 'Weapon 1';
+    build.skills.push({ id: 'spark', label: 'Spark', enabled: true, gems: [gem('poe2_spark')] });
+    const unsupported = calculateBuild(build).offence;
+    expect(unsupported.triggerRate).toBeGreaterThan(0);
+    expect(unsupported.hitDps).toBeGreaterThan(0);
+    expect(unsupported.minionOffence?.activeCount).toBe(12);
+    group.gems.push(gem(feedingFrenzy));
+    const withFeedingFrenzy = calculateBuild(build).offence;
+    expect(withFeedingFrenzy.hitDps).toBe(unsupported.hitDps);
+    expect(withFeedingFrenzy.minionOffence!.totalDps / unsupported.minionOffence!.totalDps).toBeCloseTo(1.35, 3);
+    group.gems.push(gem(addedChaos));
+    const withChaos = calculateBuild(build).offence;
+    expect(withChaos.damageByType.Chaos.average).toBeGreaterThan(0);
+    expect(withChaos.minionOffence!.totalDps).toBeGreaterThan(withFeedingFrenzy.minionOffence!.totalDps);
+    group.gems.push(gem(addedCold, 1));
+    const { offence, allies } = calculateBuild(build);
+    expect(offence.hitDps).toBeGreaterThan(unsupported.hitDps);
+    expect(offence.minionOffence!.totalDps).toBeGreaterThan(unsupported.minionOffence!.totalDps);
+    expect(offence.damageByType.Cold.average).toBeGreaterThan(withChaos.damageByType.Cold.average);
+    expect(offence.minionOffence!.totalDps).toBeGreaterThan(withChaos.minionOffence!.totalDps);
+    expect(allies).toMatchObject([{ gemId: skyfall, activeCount: 12 }]);
+    expect(offence.fullDpsBreakdown?.filter(entry => entry.groupId === group.id)).toHaveLength(1);
+    delete build.equipped['Weapon 1'];
+    expect(detectActiveAllyCandidates(build)).toEqual([]);
+    expect(calculateBuild(build).offence.mainSkillGemInstanceId).not.toBe(skyfall);
+  });
+});
+
+describe('Wardbound spell damage', () => {
+  it.each([[20, 326, 489], [21, 370, 556], [32, 1349, 2024]])(
+    'scales base Cold damage once at level %d',
+    (level, min, max) => {
+      const gemInst = gem(wardbound, level);
+      const minionBase = resolvePoe2MinionProfile(gemInst, undefined, level)!;
+      const result = computeMinionGroupOffence({
+        game: 'poe2', gemInst, minionBase, minionDb: new ModDB(), enemyDb: new ModDB(),
+      });
+      expect(minionBase.elementalDamage?.Cold).toEqual([min, max]);
+      expect(result.levelDamageScale).toBe(1);
+      expect(result.perMinion.damageByType.Cold).toMatchObject({ min, max });
+      expect(result.breakdownContext!.flags & (ModFlag.Spell | ModFlag.Cast | ModFlag.Area))
+        .toBe(ModFlag.Spell | ModFlag.Cast | ModFlag.Area);
+      expect(result.breakdownContext!.kwFlags & (KeywordFlag.Spell | KeywordFlag.Cold))
+        .toBe(KeywordFlag.Spell | KeywordFlag.Cold);
+    },
+  );
+
+  it('applies Considered Casting and Controlled Destruction to the minion spell', () => {
+    const build = buildWithGems(gem(wardbound, 32));
+    build.level = 90;
+    build.config.enemyColdResist = 0;
+    const base = calculateBuild(build).offence;
+    // LuaJIT PoB 2 reference for the unsupported level-32 spell against a normal enemy.
+    expect(base.hitDps).toBeCloseTo(2165.466, 2);
+    build.skills[0]!.gems.push(gem(consideredCasting));
+    const considered = calculateBuild(build).offence;
+    expect(considered.damageByType.Cold.average / base.damageByType.Cold.average).toBeCloseTo(1.35, 3);
+    expect(considered.speed).toBeCloseTo(0.85, 3);
+    expect(considered.hitDps / base.hitDps).toBeCloseTo(1.35 * 0.85, 3);
+    build.skills[0]!.gems.push(gem(controlledDestruction));
+    const controlled = calculateBuild(build).offence;
+    // The 1.0 catalog uses 30% more hit damage. Combined more multipliers round to two decimals.
+    expect(controlled.damageByType.Cold.average / base.damageByType.Cold.average).toBeCloseTo(1.76, 3);
+    expect(controlled.critChance).toBe(0);
+    expect(controlled.hitDps / considered.hitDps).toBeCloseTo(1.76 / (1.35 * 1.07), 3);
+    build.config.customMods = 'Allies in your Presence have 20% increased Cast Speed';
+    const withPresence = calculateBuild(build).offence;
+    expect(withPresence.speed).toBeCloseTo(1.2 * 0.85, 3);
+    expect(withPresence.hitDps / controlled.hitDps).toBeCloseTo(1.2, 3);
+  });
+
+  it('uses cast speed granted by an ally in Presence', () => {
+    const gemInst = gem(wardbound);
+    const minionBase = resolvePoe2MinionProfile(gemInst)!;
+    const playerDb = new ModDB();
+    playerDb.addMods(parseModLine('Allies in your Presence have 20% increased Cast Speed', 'Synthetic ally', { game: 'poe2' }));
+    const input = { game: 'poe2' as const, gemInst, minionBase, playerDb, minionDb: new ModDB(), enemyDb: new ModDB() };
+    expect(computeMinionGroupOffence(input).perMinion.speed).toBe(1.2);
+    expect(computeMinionGroupOffence({ ...input, minionInPresence: false }).perMinion.speed).toBe(1);
+  });
+});
+
+it('scales Necromantic Conduit for Lich minions only while in Presence and above Low Mana', () => {
+  const build = buildWithGems(gem(skyfall, 33));
+  build.classId = 'Witch';
+  build.ascendancyId = 'Lich';
+  build.tree.allocatedNodeIds = [26085, 2877];
+  const playerDb = runCalcSetup(build).db;
+  playerDb.setStat('Mana', 7400);
+  expect(playerDb.sum('INC', 'UnholyMightEffect')).toBe(296);
+  const gemInst = build.skills[0]!.gems[0]!;
+  const minionBase = resolvePoe2MinionProfile(gemInst, undefined, 33)!;
+  const input = { game: 'poe2' as const, gemInst, minionBase, playerDb, minionDb: new ModDB(), enemyDb: new ModDB() };
+  const gain = (result: ReturnType<typeof computeMinionGroupOffence>) =>
+    result.breakdownContext!.minionDb.sum('BASE', 'DamageGainAsChaos');
+  expect(gain(computeMinionGroupOffence(input))).toBeCloseTo(118.8, 5);
+  expect(gain(computeMinionGroupOffence({ ...input, minionInPresence: false }))).toBe(0);
+  input.minionDb.addMod({ name: 'BuffEffectOnSelf', type: 'INC', value: 25, flags: 0, keywordFlags: 0, source: 'Synthetic buff' });
+  expect(gain(computeMinionGroupOffence(input))).toBeCloseTo(148.5, 5);
+  playerDb.setCondition('LowMana', true);
+  expect(playerDb.flag('Poe2UnholyMight')).toBe(false);
+  expect(playerDb.flag('MinionUnholyMight')).toBe(false);
+  expect(gain(computeMinionGroupOffence(input))).toBe(0);
+});
+
+it('makes the equipped rune count available to player modifiers granted to minions', () => {
+  const gemInst = gem(skyfall);
+  const playerDb = new ModDB();
+  playerDb.addMod({
+    name: 'AllyDamageGainAsChaos', type: 'BASE', value: 10, flags: 0, keywordFlags: 0, source: 'Synthetic rune',
+    tags: [{ type: 'Multiplier', var: 'SocketedRune' }],
+  });
+  const result = computeMinionGroupOffence({
+    game: 'poe2', gemInst, minionBase: resolvePoe2MinionProfile(gemInst)!, playerDb,
+    minionDb: new ModDB(), enemyDb: new ModDB(), equipmentAugments: { idols: 0, nonIdols: 3, runes: 2 },
+  });
+  expect(result.perMinion.damageByType.Chaos.average).toBeCloseTo(result.perMinion.damageByType.Cold.average * 0.2, 2);
+});
+
+const issue76Xml = process.env.WEBPOB_ISSUE76_XML;
+it.skipIf(!issue76Xml)('calculates both minion armies from the full Issue 76 PoB export', () => {
+  const build = xmlToBuild(readFileSync(issue76Xml!, 'utf8'));
+  build.mainSkillGroupId = build.skills.find(group => group.gems.some(inst => inst.gemId === skyfall))!.id;
+  const { offence, allies } = calculateBuild(build);
+  expect(offence.mainSkillName.en).toBe('Skyfall');
+  expect(offence.triggerRate).toBeGreaterThan(0);
+  expect(offence.hitDps).toBeGreaterThan(0);
+  expect(offence.minionOffence?.activeCount).toBe(12);
+  expect(offence.minionOffence!.totalDps).toBeGreaterThan(0);
+  for (const id of [skyfall, wardbound]) {
+    expect(allies?.find(ally => ally.gemId === id)?.totalDps).toBeGreaterThan(0);
+  }
+});

@@ -201,8 +201,9 @@ export interface MinionOffenceInput {
   mainWeaponStats?: WeaponBaseStats;
   persistentMinionTypes?: number;
   persistentUndeadMinionTypes?: number;
-  equipmentAugments?: { idols: number; nonIdols: number };
+  equipmentAugments?: { idols: number; nonIdols: number; runes?: number };
   minionUnholyMight?: boolean;
+  minionInPresence?: boolean;
   enemyMarked?: boolean;
   offeringSupportEffects?: Readonly<Record<string, number>>;
   /** Optional explicit active minion count override. */
@@ -414,7 +415,10 @@ export function resolveActiveMinionCount(input: Pick<
         const context = limitDb.getEvalContext();
         limitDb.setEvalContext({ ...context, baseFlags: { ...context.baseFlags, duration: true } });
       }
-      combinedLimit += limitDb?.sum('BASE', 'ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 0;
+      // CalcPerform uses the Verisium Octopus-specific limit for the summoned army.
+      if (input.minionBase.limitStat !== 'ActiveVerisiumOctopusLimit') {
+        combinedLimit += limitDb?.sum('BASE', 'ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 0;
+      }
       combinedLimit *= limitDb?.more('ActiveMinionLimit', 0, KeywordFlag.Minion) ?? 1;
       combinedLimit = Math.floor(combinedLimit);
     }
@@ -611,6 +615,7 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
   // - PoE 2 fallback profiles use the exact allied monster table at minionLevelTable[gemLevel].
   // - Default PoE 1 attack minions: POB_MINION_DAMAGE_GROWTH_PER_LEVEL (1.095).
   let levelDamageScale: number;
+  // Special PoE 2 profiles are already scaled to the requested gem level.
   if (effLevel === baseLevel) {
     levelDamageScale = 1;
   } else if (isPoe1HolyRelic && effLevel > baseLevel) {
@@ -637,7 +642,9 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     }
   }
 
-  const isSpell = isPoe1HolyRelic
+  const minionSkillTypes = game === 'poe2' ? minionBase.minionSkillTypes : undefined;
+  const hasSpellType = minionSkillTypes?.includes('Spell') ?? false;
+  const isSpell = isPoe1HolyRelic || hasSpellType
     ? true
     : minionBase.isSpell ??
       Boolean(minionBase.castTime && minionBase.castTime > 0 && minionBase.attacksPerSecond <= 0);
@@ -651,8 +658,12 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     : isPoe1HeraldOfAgony || isPoe1RangedAnimateWeapon
       ? KeywordFlag.Minion | KeywordFlag.Attack | KeywordFlag.Hit
       : KeywordFlag.Minion | KeywordFlag.Hit | (isSpell ? KeywordFlag.Spell : KeywordFlag.Attack);
-  const flags = input.flags ?? minionBase.modFlags ?? defaultMinionFlags;
-  const kwFlags = input.keywordFlags ?? minionBase.keywordFlags ?? defaultMinionKwFlags;
+  const spellFlags = hasSpellType ? ModFlag.Spell | ModFlag.Cast : 0;
+  const areaFlag = minionSkillTypes?.includes('Area') ? ModFlag.Area : 0;
+  const coldKeyword = minionSkillTypes?.includes('Cold') ? KeywordFlag.Cold : 0;
+  const flags = input.flags ?? ((minionBase.modFlags ?? defaultMinionFlags) | spellFlags | areaFlag);
+  const kwFlags = input.keywordFlags ?? ((minionBase.keywordFlags ?? defaultMinionKwFlags) |
+    (hasSpellType ? KeywordFlag.Spell : 0) | coldKeyword);
   if (game === 'poe2') {
     const ctx = minionDb.getEvalContext();
     minionDb.setEvalContext({ ...ctx, actorStats: { ...ctx.actorStats, parent: input.playerDb?.getEvalContext().stats ?? {} } });
@@ -698,10 +709,13 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     if (input.enemyMarked !== undefined) playerDb?.setCondition('EnemyMarked', input.enemyMarked);
     // Necromantic Conduit grants the same scaled Unholy Might buff to allies.
     const commandMight = input.gemInst?.instanceId && minionDb.flag('CommandUnholyMight:' + input.gemInst.instanceId);
-    const conduit = !hiddenMonster && playerDb?.flag('Poe2UnholyMight') && !playerDb.getEvalContext().conditions.LowMana;
+    const minionInPresence = !hiddenMonster && input.minionInPresence !== false;
+    const conduit = minionInPresence && (playerDb?.flag('MinionUnholyMight') ||
+      (playerDb?.flag('Poe2UnholyMight') && !playerDb.getEvalContext().conditions.LowMana));
     if (input.minionUnholyMight || commandMight || conduit) {
       const effect = Math.max(0, 1 + (playerDb?.sum('INC', 'UnholyMightEffect') ?? 0) / 100);
-      minionDb.addMod({ name: 'DamageGainAsChaos', type: 'BASE', value: 30 * effect, flags: 0, keywordFlags: 0, source: 'Parent: Unholy Might' });
+      const selfEffect = Math.max(0, 1 + minionDb.sum('INC', 'BuffEffectOnSelf') / 100);
+      minionDb.addMod({ name: 'DamageGainAsChaos', type: 'BASE', value: 30 * effect * selfEffect, flags: 0, keywordFlags: 0, source: 'Parent: Unholy Might' });
     }
     if (input.persistentMinionTypes !== undefined) {
       minionDb.setMultiplier('PersistentMinionTypes', input.persistentMinionTypes);
@@ -714,11 +728,14 @@ function computeMinionOffence(input: MinionOffenceInput, alternatingSpeed?: numb
     if (input.equipmentAugments) {
       playerDb?.setMultiplier('IdolsInEquipment', input.equipmentAugments.idols);
       playerDb?.setMultiplier('NonIdolAugmentsInEquipment', input.equipmentAugments.nonIdols);
+      if (input.equipmentAugments.runes !== undefined) {
+        playerDb?.setMultiplier('SocketedRune', input.equipmentAugments.runes);
+      }
     }
     const companion = /poe2_(?:summonbeast|tamebeast|wildprotector|wolfpack)/.test(gemIdLower);
     if (playerDb) {
       for (const [stat, mods] of playerDb.entriesByPrefix('Ally')) {
-        if (stat === 'AllyAttackSpeed' && isSpell) continue;
+        if ((stat === 'AllyAttackSpeed' && isSpell) || (stat === 'AllySpeed' && !minionInPresence)) continue;
         const target = stat === 'AllyAttackSpeed' ? 'Speed' : stat.slice('Ally'.length);
         if (!/^(?:Damage|Speed|CritChance|CritMultiplier|(?:Physical|Fire|Cold|Lightning|Chaos)(?:Min|Max)|DamageGainAs(?:Fire|Cold|Lightning|Chaos))$/.test(target)) continue;
         for (const type of ['BASE', 'INC', 'MORE'] as const) {

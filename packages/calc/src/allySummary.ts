@@ -59,6 +59,7 @@ import {
   isPoe2SpectreOrCompanionGemId,
   resolveBoundPoe2SummonGemId,
   resolvePoe2MinionProfile,
+  VERISIUM_OCTOPUS,
 } from './poe2/poe2SpectreOffence.js';
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { poe2MinionLife } from './poe2/minionLife.js';
@@ -256,6 +257,10 @@ function estimateQuickAllyCount(
   if (typeof limit === 'number' && limit > 0) return Math.max(1, Math.floor(limit));
   if (def.minionBase?.baseLimit && def.minionBase.baseLimit > 0) {
     return Math.max(1, Math.floor(def.minionBase.baseLimit));
+  }
+  if (def.id === 'poe2_skyfall') {
+    const profile = resolvePoe2MinionProfile(gem);
+    return Math.max(1, resolveMinionLimit(profile?.baseLimit ?? 0, profile?.limitStat, db));
   }
   return 1;
 }
@@ -519,9 +524,10 @@ function resolveAllyMaxCount(
 ): number | undefined {
   const cap = fixedMinionLimit(cand.effectiveGemId, playerDb, minionDb);
   if (cap !== undefined) return cap;
-  const combined = resolveMinionLimit(
-    cand.def.minionBase?.baseLimit ?? 0, cand.def.minionBase?.limitStat, playerDb, minionDb,
-  );
+  const profile = cand.effectiveGemId === 'poe2_skyfall'
+    ? resolvePoe2MinionProfile({ ...cand.gem, gemId: cand.effectiveGemId }, cand.def.minionBase, effectiveLevel)
+    : cand.def.minionBase;
+  const combined = resolveMinionLimit(profile?.baseLimit ?? 0, profile?.limitStat, playerDb, minionDb);
   if (combined > 0) return Math.max(1, combined);
 
   if (build.game === 'poe2' && (cand.gem.fromItem || cand.def.skillData?.requiresItemSource)) {
@@ -594,6 +600,10 @@ function computeAllyDefenceStats(
         (cand.isCompanion ? catalogEntry.companionResistances : undefined) ??
         catalogEntry.resistances ??
         baseResists;
+    } else if (idLower === 'poe2_skyfall') {
+      const octopus = VERISIUM_OCTOPUS;
+      evasionMult = octopus.evasion;
+      baseResists = [octopus.fireResist, octopus.coldResist, octopus.lightningResist, octopus.chaosResist];
     } else if (idLower === 'poe2_skeletalbrute' || idLower === 'poe2_skeletalwarrior') {
       armourMult = 1.0;
     }
@@ -1028,6 +1038,9 @@ export function computeAllySummariesAndAggregates(
       setup.expandPoe2LocalRunes,
       undefined,
       true,
+      false,
+      undefined,
+      { preferMinionActor: true },
     );
 
     const minionMeta = getMainSkillMinionBreakdownMeta(groupRes.offence);

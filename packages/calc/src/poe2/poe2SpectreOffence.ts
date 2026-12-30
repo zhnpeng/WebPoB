@@ -410,6 +410,13 @@ export const SKITTERING_STONE = {
   skillList: ['MeleeAtAnimationSpeed'], minionSkillTypes: ['Attack', 'Hit', 'Area', 'Physical', 'Strike'],
 } as const;
 
+// OctopusParasiteExpedition in PoB 2 Data/Spectres.lua.
+export const VERISIUM_OCTOPUS = {
+  life: 1.2, evasion: 0.33, fireResist: 0, coldResist: 75, lightningResist: 0, chaosResist: 0,
+  damage: 1.2, damageSpread: 0.2, attackTime: 1.5, attackRange: 14, accuracy: 1, critChance: 5,
+  baseDamageIgnoresAttackSpeed: true, minionSkillTypes: ['Attack', 'Hit', 'Melee', 'Area', 'Cold'],
+} as const;
+
 /** Selected monster identity takes precedence over the summoning gem's default actor. */
 export function resolvePoe2MinionProfile(
   gem: Poe2MinionGemHint | undefined,
@@ -429,6 +436,35 @@ export function resolvePoe2MinionProfile(
   }
 
   const level = clamp(Math.floor(effectiveLevel), 1, 40);
+  if (gem?.gemId === 'poe2_skyfall') {
+    const octopus = VERISIUM_OCTOPUS;
+    const damage = Math.floor(poe2MinionDamageAtLevel(level)) * octopus.damage;
+    return {
+      ...octopus,
+      physicalMin: 0,
+      physicalMax: 0,
+      elementalDamage: {
+        Cold: [Math.floor(damage * (1 - octopus.damageSpread)), Math.floor(damage * (1 + octopus.damageSpread))],
+      },
+      attacksPerSecond: 1 / octopus.attackTime, critMultiplier: 200, baseLevel: level,
+      limitStat: 'ActiveVerisiumOctopusLimit', baseLimit: 12,
+      modFlags: ModFlag.Attack | ModFlag.Hit | ModFlag.Melee | ModFlag.Area,
+      keywordFlags: KeywordFlag.Attack | KeywordFlag.Hit | KeywordFlag.Cold | KeywordFlag.Minion,
+    };
+  }
+  if (gem?.gemId === 'poe2_wardboundminions') {
+    // GSWardboundMinionBlast uses the minion's actor level for spell effectiveness.
+    const levelsAboveOne = 2 * level - 1;
+    const effectiveness = 3.885209 * 2 * (1 + 0.25 * levelsAboveOne) * Math.pow(1.041499998420477, levelsAboveOne);
+    return {
+      physicalMin: 0, physicalMax: 0,
+      elementalDamage: { Cold: [Math.round(0.8 * effectiveness), Math.round(1.2 * effectiveness)] },
+      isSpell: true, castTime: 1, attacksPerSecond: 0, critChance: 7, critMultiplier: 200, baseLevel: level,
+      limitStat: 'WardboundLimit', baseLimit: 24,
+      minionSkillTypes: ['Spell', 'Hit', 'Area', 'Cold'],
+      modFlags: ModFlag.Spell | ModFlag.Cast | ModFlag.Hit | ModFlag.Area,
+    };
+  }
   const stoneId = gem?.gemId ?? '';
   if (/^poe2_(?:skitteringstonesupport(?:two)?|triggeredskitteringstone(?:onslam)?(?:player)?(?:two)?)$/i.test(stoneId)) {
     const stone = SKITTERING_STONE;

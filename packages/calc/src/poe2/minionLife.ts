@@ -25,6 +25,7 @@ const summons: Readonly<Record<string, readonly [life: number, es?: number]>> = 
   poe2_azmerianwolf: [2.7],
   poe2_ascendancycorpsebeetles: [0.4],
   poe2_wildprotector: [1.5],
+  poe2_skyfall: [1.2, 0],
   poe2_wardboundminions: [1, 0.15],
 };
 

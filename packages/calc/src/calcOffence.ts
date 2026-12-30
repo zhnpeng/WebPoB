@@ -8,7 +8,7 @@ import { curseTiming, curseTriggerRate, migratePoe2SkillLimits, slamAftershock, 
 import { enumerateGroupActiveSkills } from './poe2/poe2SupportGrantedSkills.js';
 import { computePoe2EvisceratePreDamage, computePoe2SacrificialFlameHit } from './poe2/poe2Sync2822Skills.js';
 import { isPoe2MetaGemDefinition } from './multiPartAndMetaRuntime.js';
-import { estimatePoe2EnergySource, type Poe2EnergySource, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
+import { calcSocketedSkillEnergy, estimatePoe2EnergySource, poe2EnergyRefundOutcomes, roundPoe2Cooldown, type Poe2EnergySource, type Poe2TriggerSourceRates } from './poe2/poe2MetaTriggers.js';
 import { calcActionSpeedMod } from './calcSharedHelpers.js';
 export { resolveDynamicSupportModFlags } from './activeSkillResolver.js';
 import { resolveActiveSkill } from './activeSkillResolver.js';
@@ -81,7 +81,8 @@ import { getPoe2MonsterLife } from './offenceUpgrade.js';
 import { baseFlammabilityDuration } from './poe2/flammability.js';
 import { resolvePoe1SelectedMinion } from './poe1/poe1MinionRuntime.js';
 import { WEAPON_MOD_FLAGS } from './actorBusRuntime.js';
-import { computePoe2MinionRevivalTime, resolvePoe1GuardianOffence, type MinionGroupOffenceResult } from './minionOffenceEngine.js';
+import { computePoe2MinionRevivalTime, resolveActiveMinionCount, resolvePoe1GuardianOffence, type MinionGroupOffenceResult } from './minionOffenceEngine.js';
+import { findGrantedMetaGem, isSkillGroupValidForActiveWeaponSet } from './skillGroupEligibility.js';
 import {
   computeAuthenticAilmentAndSkillDots,
   computeMinionGroupOffence,
@@ -243,7 +244,40 @@ export function computeOffence(
   postUniqueRes?: PostPoolUniqueResult,
   expandPoe2LocalRunes?: (slot: string, item: Item) => Item,
 ): CalcOffenceOutput & Partial<EnemyChillOutput> {
-  return aggregateFullDps(computeGroupOffence, build, globalDb, defence, uniqueGearResult, activePowerCharges, auraMinionDb, auraEnemyDb, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
+  type FullDpsEntry = NonNullable<CalcOffenceOutput['fullDpsBreakdown']>[number];
+  const minionEntries = new Map<string, FullDpsEntry>();
+  const offence = aggregateFullDps((...args) => {
+    const result = computeGroupOffence(...args);
+    const group = args[3];
+    const minions = result.offence.minionOffence;
+    if (group?.includeInFullDps && minions && minions.totalDps > 0) {
+      const name = result.offence.mainSkillName;
+      minionEntries.set(group.id, {
+        groupId: `${group.id}:minion`,
+        label: group.label,
+        skillName: {
+          en: `${name.en} (Minions)`,
+          zh: `${name.zh}（召唤生物）`,
+          ...(name.zhTw ? { zhTw: `${name.zhTw}（召喚物）` } : {}),
+        },
+        count: minions.activeCount,
+        dps: minions.totalDps,
+      });
+    }
+    return result;
+  }, build, globalDb, defence, uniqueGearResult, activePowerCharges, auraMinionDb, auraEnemyDb, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
+  if (offence.fullDpsBreakdown && minionEntries.size) {
+    let minionDps = 0;
+    offence.fullDpsBreakdown = offence.fullDpsBreakdown.flatMap(entry => {
+      const minions = minionEntries.get(entry.groupId);
+      if (!minions || entry.skillName.en + ' (Minions)' !== minions.skillName.en) return [entry];
+      minionEntries.delete(entry.groupId);
+      minionDps += minions.dps;
+      return [entry, minions];
+    });
+    offence.fullDps = Math.round(((offence.fullDps ?? 0) + minionDps) * 100) / 100;
+  }
+  return offence;
 }
 
 export function computeGroupOffence(
@@ -261,6 +295,7 @@ export function computeGroupOffence(
   includeBreakdowns = false,
   evaluatingRelicTrigger = false,
   decaySummary?: Poe2DecaySummary,
+  options?: { preferMinionActor?: boolean },
 ): { offence: CalcOffenceOutput; activeCount: number; groupStackingDps?: number; fullDpsComponents?: FullDpsGroupComponents; attackHitRate?: number; attackUseRate?: number; attackCritRate?: number; bellTriggerRate?: number; triggerSourceRates?: Poe2TriggerSourceRates; curseTiming?: CurseTiming } {
   const emptyRanges: Record<DamageType, DamageRange> = {
     Physical: { min: 0, max: 0, average: 0 },
@@ -270,7 +305,8 @@ export function computeGroupOffence(
     Chaos: { min: 0, max: 0, average: 0 },
   };
 
-  if (!mainGroup) {
+  if (!mainGroup || (build.game === 'poe2' && findGrantedMetaGem(mainGroup) &&
+      !isSkillGroupValidForActiveWeaponSet(build, mainGroup, undefined, baseBuses.playerDb))) {
     return {
       activeCount: 1,
       offence: {
@@ -295,11 +331,13 @@ export function computeGroupOffence(
   }
 
   const energySources: Poe2EnergySource[] = [];
-  if (build.game === 'poe2' && mainGroup.gems.some(inst => {
-    const def = inst.enabled ? getGemById('poe2', inst.gemId) : undefined;
-    return isPoe2MetaGemDefinition(def) && ['energyPerPowerOnCrit', 'energyPerPowerOnShock',
-      'energyPerPowerOnMeleeHit'].some(key => def?.skillData?.[key] !== undefined);
-  })) {
+  const metaDef = build.game === 'poe2' && !options?.preferMinionActor
+    ? mainGroup.gems.map(inst => inst.enabled ? getGemById('poe2', inst.gemId) : undefined).find(isPoe2MetaGemDefinition)
+    : undefined;
+  const spellslinger = metaDef?.id === 'poe2_spellslinger';
+  let spellEnergySource: { name: string; energyPerSecond: number } | undefined;
+  if (metaDef && (spellslinger || ['energyPerPowerOnCrit', 'energyPerPowerOnShock',
+      'energyPerPowerOnMeleeHit'].some(key => metaDef.skillData?.[key] !== undefined))) {
     // Evaluate only ordinary active skills. This guard prevents trigger cycles and
     // excludes energy generated by the payloads themselves, independently of selection.
     for (const group of build.skills) {
@@ -311,10 +349,20 @@ export function computeGroupOffence(
       for (const [index, candidate] of candidates.entries()) {
         if (candidate.def.skillData?.fromSupport || candidate.def.skillTypes?.some(type =>
             ['Triggered', 'UsedByProxy', 'Minion'].includes(type))) continue;
+        if (spellslinger && (!candidate.def.skillTypes?.includes('Spell') || !candidate.def.castTime)) continue;
         const selected = { ...group, mainActiveSkillIndex: index + 1 };
         const source = computeGroupOffence(build, baseBuses, _defence, selected, uniqueGearResult,
           activePowerCharges, squireBridgedSupports, preUniqueRes, postUniqueRes, expandPoe2LocalRunes);
         if (source.offence.triggerRate !== undefined || source.offence.speed <= 0) continue;
+        if (spellslinger) {
+          // MetaSpellslingerPlayer grants 20 centienergy per 10ms of base spell cast time.
+          const energyPerSecond = 20 * (candidate.def.castTime ?? 0) *
+            (source.triggerSourceRates?.useRate ?? source.offence.speed);
+          if (energyPerSecond > (spellEnergySource?.energyPerSecond ?? 0)) {
+            spellEnergySource = { name: candidate.def.name.en, energyPerSecond };
+          }
+          continue;
+        }
         const sourceDb = resolveActiveSkill({ baseBuses, build, mainGroup: selected,
           squireBridgedSupports, uniqueGearResult, _defence }).skillDb;
         energySources.push(estimatePoe2EnergySource({
@@ -361,6 +409,44 @@ export function computeGroupOffence(
         manaPerSecond: 0,
       },
     };
+  }
+  if (spellEnergySource && poe2MetaResolution?.metaGem && poe2MetaResolution.energy &&
+      activeDef.skillTypes?.includes('Spell') && activeDef.skillTypes.includes('Triggerable')) {
+    const invocation = poe2MetaResolution.metaGem;
+    const payloads = poe2MetaResolution.payloadActives.filter(({ def }) =>
+      !def.supportContext && !def.skillData?.fromSupport &&
+      def.skillTypes?.includes('Spell') && def.skillTypes.includes('Triggerable'));
+    const costs = payloads.map(({ def }) => calcSocketedSkillEnergy(def));
+    const energyCost = costs.reduce((total, cost) => total + cost, 0);
+    const capacity = poe2MetaResolution.energy.capacity ?? 0;
+    if (energyCost > 0 && capacity >= energyCost && metaDef) {
+      const energyDb = baseBuses.playerDb.clone();
+      for (const { inst, def } of [{ inst: invocation, def: metaDef }, ...(poe2MetaResolution.routedSupports ?? [])]) {
+        const mods = resolveGemLevelEntry(def, inst.level)?.compiledMods ?? def.compiledMods ?? [];
+        for (const mod of [...mods, ...(def.qualityCompiledMods ?? []).map(mod => ({
+          ...mod, value: typeof mod.value === 'number' ? mod.value * inst.quality : mod.value,
+        }))]) {
+          if (!['EnergyGenerated', 'EnergyRefundChance', 'EnergyConsumeHalfChance', 'CooldownRecovery'].includes(mod.name)) continue;
+          energyDb.addMod({ ...mod, flags: mod.flags ?? 0, keywordFlags: mod.keywordFlags ?? 0, source: def.name.en });
+        }
+      }
+      const scale = (name: string) => Math.max(0, 1 + energyDb.sum('INC', name) / 100) * energyDb.more(name);
+      const outcomes = poe2EnergyRefundOutcomes(costs, energyDb.sum('BASE', 'EnergyRefundChance') / 100,
+        energyDb.sum('BASE', 'EnergyConsumeHalfChance') / 100);
+      const averageCost = [...outcomes].reduce((total, [refund, chance]) =>
+        total + Math.max(1, energyCost - refund) * chance, 0);
+      const energyPerSecond = spellEnergySource.energyPerSecond * scale('EnergyGenerated');
+      const cooldown = roundPoe2Cooldown((metaDef.cooldown ?? 0.2) / scale('CooldownRecovery'));
+      const triggerRateCap = Math.floor(capacity / averageCost) / cooldown;
+      const triggerRate = Math.min(energyPerSecond / averageCost, triggerRateCap);
+      poe2MetaResolution.estimatedTriggerRate = triggerRate;
+      poe2MetaResolution.energy = {
+        ...poe2MetaResolution.energy,
+        triggered: true, triggerRate, maxEnergy: energyCost, energyCostTotal: energyCost,
+        energyPerSecond, triggerRateCap, triggerSource: spellEnergySource.name,
+        triggerInfoMessage: undefined,
+      };
+    }
   }
   if (build.game === 'poe2' && activeDef.skillData?.manaFlareCurrentManaPct) {
     const currentManaPct = Math.max(0, Math.min(100, Number(build.config.rawInputs?.currentManaPercentage ?? 100)));
@@ -519,10 +605,17 @@ export function computeGroupOffence(
           };
         })()
       : undefined);
-  const isMinion = Boolean(resolvedMinionBase) && (activeDef.modFlags & ModFlag.Attack) === 0;
+  const directDamage = resolvedPartStats?.baseDamage ?? activeLevelEntry?.baseDamage ?? activeDef.baseDamage;
+  const hasDirectDamage = !activeSkillData?.noDirectHit && DAMAGE_TYPES.some(type => (directDamage?.[type]?.[1] ?? 0) > 0);
+  const hybrid = activeDef.id === 'poe2_skyfall' && Boolean(resolvedMinionBase) && hasDirectDamage;
+  const isMinion = Boolean(resolvedMinionBase) && (hybrid
+    ? options?.preferMinionActor === true
+    : (activeDef.modFlags & ModFlag.Attack) === 0);
+  let minionRes: MinionGroupOffenceResult | undefined;
+  let hybridMinionOffence: CalcOffenceOutput['minionOffence'];
 
   // Full PoE 1 & PoE 2 Minion Offence Delegation (`minionDb` + `enemyDb` + `Data/Minions.lua`)
-  if (isMinion && resolvedMinionBase) {
+  if ((isMinion || hybrid) && resolvedMinionBase) {
     if (build.game === 'poe1') {
       const raw = build.config.rawInputs ?? {};
       groupMinionDb.setCondition('MinionFullLife',
@@ -590,7 +683,8 @@ export function computeGroupOffence(
     // A granted army starts with free units. A synthetic one-unit Spirit cost would
     // hide the grant's default count even when the build reserves no Spirit.
     const granted = build.game === 'poe2' && (chosenActiveInst?.fromItem ||
-      mainGroup.source?.startsWith('Item:') || activeDef.skillData?.requiresItemSource);
+      (mainGroup.source?.startsWith('Item:') && !findGrantedMetaGem(mainGroup)) ||
+      activeDef.skillData?.requiresItemSource);
     const unitSpirit = granted || chosenActiveInst?.noReservation ? 0 :
       chosenActiveInst?.spiritReservationOverride ?? activeDef.spiritReservation ?? 0;
     const totalGroupSpirit =
@@ -615,6 +709,12 @@ export function computeGroupOffence(
       groupMinionDb.addMod({ name: 'CannotBeEvaded', type: 'FLAG', value: true,
         flags: 0, keywordFlags: 0, source: 'Minion Attacks always hit' });
     }
+    if (build.game === 'poe2' && resolvedMinionBase.isSpell && !hybrid) {
+      // Controlled Destruction applies its critical strike restriction to the supported spell.
+      for (const [name, mods] of skillDb.entriesByPrefix('NeverCrit')) {
+        if (name === 'NeverCrit') groupMinionDb.addMods(mods.filter(mod => mod.source.startsWith('Support: ')));
+      }
+    }
     let relicTriggerHitRate: number | undefined;
     if (build.game === 'poe1' && /^poe1_summonholyrelic/.test(activeDef.id) && !evaluatingRelicTrigger) {
       let fastestAttack = 0;
@@ -635,7 +735,9 @@ export function computeGroupOffence(
         }
       }
     }
-    const minionRes = computeMinionGroupOffence({
+    const rawPresence = build.config.rawInputs?.minionInPresence ??
+      build.config.rawInputs?.conditionMinionInPresence ?? build.config.rawInputs?.conditionAllyInPresence;
+    const minionInput: Parameters<typeof computeMinionGroupOffence>[0] = {
       game: build.game,
       minionBase: resolvedMinionBase,
       minionDb: groupMinionDb,
@@ -646,6 +748,7 @@ export function computeGroupOffence(
       gemInst: granted && chosenActiveInst && !chosenActiveInst.fromItem
         ? { ...chosenActiveInst, fromItem: true } : chosenActiveInst,
       minionUnholyMight: Boolean(build.config.rawInputs?.minionbuffUnholyMight),
+      minionInPresence: typeof rawPresence === 'boolean' ? rawPresence : undefined,
       offeringSupportEffects: build.game === 'poe2'
         ? resolvePoe2OfferingSupportEffects(build.skills, build.activeWeaponSet, id => getGemById('poe2', id)) : undefined,
       enemyMarked: typeof build.config.rawInputs?.conditionEnemyMarked === 'boolean'
@@ -673,7 +776,7 @@ export function computeGroupOffence(
         minionCooldown: selectedMinion.cooldown ?? 0,
         minionDpsMultiplier: selectedMinion.dpsMultiplier ?? 1,
         minionShowAverage: selectedMinion.showAverage ?? false,
-      } : activeSkillData,
+      } : hybrid ? undefined : activeSkillData,
       enemyConfig: {
         enemyLevel: build.config.enemyLevel,
         enemyFireResist: build.config.enemyFireResist,
@@ -683,7 +786,26 @@ export function computeGroupOffence(
         enemyArmour: build.config.enemyArmour,
         enemyEvasion: build.config.enemyEvasion,
       },
-    });
+    };
+    minionRes = computeMinionGroupOffence(minionInput);
+    if (hybrid && !isMinion) {
+      const { perMinion, total, activeCount } = minionRes;
+      const maxCount = resolveActiveMinionCount({
+        ...minionInput,
+        gemInst: minionInput.gemInst ? { ...minionInput.gemInst, count: undefined } : undefined,
+      });
+      hybridMinionOffence = {
+        activeCount,
+        maxCount,
+        perMinionDps: perMinion.totalDps,
+        totalDps: total.totalDps,
+        averageHit: perMinion.averageHit,
+        speed: perMinion.speed,
+        critChance: perMinion.critChance,
+      };
+    }
+  }
+  if (isMinion && minionRes) {
     const pm = minionRes.perMinion;
     const minionCostFlags = activeDef.modFlags | ModFlag.Spell;
     const minionCostKw = activeDef.keywordFlags | KeywordFlag.Minion;
@@ -3613,6 +3735,7 @@ export function computeGroupOffence(
   );
 
   const offenceOutput: CalcOffenceOutput = {
+      ...(hybridMinionOffence ? { minionOffence: hybridMinionOffence } : {}),
       ...(corruptedBlood !== undefined ? { corruptedBlood } : {}),
       ...(wardCost > 0 ? { wardCost } : {}),
       ...(storedUses !== undefined ? { storedUses } : {}),

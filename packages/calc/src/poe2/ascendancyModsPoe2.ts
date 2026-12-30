@@ -365,8 +365,10 @@ export function applyPoe2PreStatAscendancies(
 
   if (nodes.has('necromantic conduit')) {
     const src = 'Ascendancy: Necromantic Conduit';
-    addMod(db, 'Poe2UnholyMight', 'FLAG', true, src);
-    addMod(db, 'MinionUnholyMight', 'FLAG', true, src);
+    for (const name of ['Poe2UnholyMight', 'MinionUnholyMight']) {
+      db.addMod({ name, type: 'FLAG', value: true, flags: 0, keywordFlags: 0, source: src,
+        tags: [{ type: 'Condition', var: 'LowMana', neg: true }] });
+    }
   }
 
   // --- PoE 2 Gemling Legionnaire ---
