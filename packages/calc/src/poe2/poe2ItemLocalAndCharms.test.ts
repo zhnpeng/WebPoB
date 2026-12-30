@@ -567,7 +567,9 @@ describe('PoE 2 Item Local Stats, Runes/Bonded, Charms, Slot Scaling & ItemCondi
       expect(ctx.multipliers.UniqueItem).toBe(2);
       expect(ctx.multipliers.RareItem).toBe(1);
       expect(ctx.multipliers.MagicItem).toBe(1);
-      expect(ctx.multipliers.NonCorruptedItem).toBe(3);
+      // PoB 2 #3104: Kalandra's Touch inherits corrupted status from reflected ring1, while keeping its own Unique rarity.
+      expect(ctx.multipliers.CorruptedItem).toBe(2);
+      expect(ctx.multipliers.NonCorruptedItem).toBe(2);
       expect(ctx.conditions['UniqueItemInBody Armour']).toBe(true);
       expect(ctx.conditions['MagicItemInWeapon 1']).toBe(true);
 

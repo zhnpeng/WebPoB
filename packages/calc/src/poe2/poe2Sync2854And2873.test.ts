@@ -49,7 +49,7 @@ describe('PoE 2 1.0 unique grants and Bloodmarked modifiers', () => {
     }
   });
 
-  it('counts distinct active equipped affixes, excluding enchants and inactive variants', () => {
+  it('counts distinct active equipped affixes (including corruption enchants #3104), excluding runes and inactive variants', () => {
     const db = new ModDB();
     const jewel = unique("Pale Sovereign's Demand");
     for (const line of jewel.explicits) db.addMods(parse(line));
@@ -59,7 +59,7 @@ describe('PoE 2 1.0 unique grants and Bloodmarked modifiers', () => {
       modLines: [
         { line: 'A', bucket: 'implicit', modTags: tags.split(',') },
         { line: 'B', bucket: 'explicit', modTags: tags.split(',') },
-        { line: 'C', bucket: 'enchant', modTags: ['speed'] },
+        { line: 'C', bucket: 'rune', modTags: ['speed'] },
       ],
     });
     const apply = (items: Item[]) => evaluatePreStatBuildEnablingUniques({

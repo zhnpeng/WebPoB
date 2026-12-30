@@ -6019,6 +6019,7 @@ function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string 
 
 // PoE 2 1.0 descriptions must also work before the optional client template payload loads.
 const POE2_V1_TEMPLATES: OfficialItemRule[] = [
+  ["Extract an additional Impale on Hit", "击中时额外提取一个穿刺", "擊中時額外抽取一個穿刺"],
   ["Gain {0} Satiated each second while standing on Blood Ground", "站在鲜血地面上时，每秒获得 {0} 层饱足", "站在鮮血地面上時，每秒獲得 {0} 層飽足"],
   ["You have Onslaught while at maximum Satiated", "饱足达到上限时，你获得猛攻", "飽足達到上限時，你獲得猛攻"],
   ["{0}% increased Skill Effect Duration per Enemy you've Frozen in the past {1} seconds, up to {2}%", "过去 {1} 秒内每冰冻一名敌人，技能效果持续时间延长 {0}%，最多延长 {2}%", "過去 {1} 秒內每冰凍一名敵人，技能效果持續時間延長 {0}%，最多延長 {2}%"],
@@ -6853,13 +6854,11 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     const grant = localizePoe1GemGrant(body, locale);
     if (grant) return prefix + grant;
   }
-  if (game !== 'poe1') {
-    const runeBody = canonicalPoe2RuneLine(body);
-    for (const rule of poe2V1English.get(clientTemplateKey(runeBody)) ?? []) {
-      const compiled = getRuleEnglish(rule);
-      const match = runeBody.match(compiled.pattern);
-      if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? rule.tw! : rule.cn, compiled, match);
-    }
+  const runeBody = canonicalPoe2RuneLine(body);
+  for (const rule of poe2V1English.get(clientTemplateKey(runeBody)) ?? []) {
+    const compiled = getRuleEnglish(rule);
+    const match = runeBody.match(compiled.pattern);
+    if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? rule.tw! : rule.cn, compiled, match);
   }
   const jewel = /^Allocates a random /i.test(body) ? undefined : localizePoe2Jewel(body, locale, game);
   if (jewel) return prefix + jewel;

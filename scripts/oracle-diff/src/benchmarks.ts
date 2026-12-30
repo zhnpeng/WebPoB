@@ -9254,14 +9254,14 @@ Minions deal 50% increased Damage if you've used a Minion Skill Recently"/>
   },
   {
     id: 'poe2_v1_spectre_frost_wraith_cold_spell',
-    title: 'PoE 2 1.0 — Summon Spectre Frost Wraith Level 20 Cold Spell DPS & 59 Spirit Reservation',
+    title: 'PoE 2 1.0 — Summon Spectre Frost Wraith Level 20 Cold Spell DPS & 44 Spirit Reservation (#3133)',
     game: 'poe2',
     xml: `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1" buildName="Oracle: PoE2 1.0 Summon Spectre Frost Wraith">
     <Spectre id="Metadata/Monsters/Wraith/WraithSpookyColdSpectre"/>
   </Build>
-  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447"/></Tree>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
   <Skills activeSkillSet="1" defaultGemQuality="0">
     <SkillSet id="1">
       <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Frost Wraith">
@@ -12851,6 +12851,143 @@ Grants Level 21 Despair Curse Aura during Effect
     title: 'PoE 2 1.0 — Spiral Volley + Doomfletch + The Lethal Draw + Trinity (300 Resonance) + 4 Frenzy + Retreat III',
     game: 'poe2',
     xml: issue77LethalDrawDoomfletchXml(true, false),
+  },
+  {
+    id: 'poe2_1_0_spectre_surgical_experimentalist_ball_lightning',
+    title: 'PoE 2 1.0 (#3133/#3200) — Bind Spectre Surgical Experimentalist Ball Lightning (84 Spirit, 0.2s hit interval / 5 hits/s)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1">
+    <Spectre id="Metadata/Monsters/VaalMonsters/Living/VaalStormcaller"/>
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Surgical Experimentalist">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonSpectre" skillId="SummonSpectrePlayer" nameSpec="Spectre: Surgical Experimentalist" variantId="SummonSpectre" level="20" quality="0" enabled="true" skillMinion="Metadata/Monsters/VaalMonsters/Living/VaalStormcaller" skillMinionSkill="2"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+200 to Spirit"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_1_0_spectre_faithful_archer_rain_of_arrows',
+    title: 'PoE 2 1.0 (#3133/#3200) — Bind Spectre Faithful Archer Rain of Arrows Explosion (37 Spirit, 12s cooldown)',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1">
+    <Spectre id="Metadata/Monsters/TwilightOrderStigmata/TwilightOrderStigmataArcher_"/>
+  </Build>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true" label="Faithful Archer">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSummonSpectre" skillId="SummonSpectrePlayer" nameSpec="Spectre: Faithful Archer" variantId="SummonSpectre" level="20" quality="0" enabled="true" skillMinion="Metadata/Monsters/TwilightOrderStigmata/TwilightOrderStigmataArcher_" skillMinionSkill="2"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1"><ItemSet id="1"/></Items>
+  <Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+200 to Spirit"/></ConfigSet></Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_1_0_kalandra_affinity_enchant_reflection',
+    title: "PoE 2 1.0 (#3104) — Kalandra's Touch reflects corrupted speed+cold Rare Ring & corruption enchant counts toward Affinity",
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Gale Loop
+Iron Ring
+Implicits: 0
+{tags:speed}10% increased Cast Speed
+{tags:cold}+20% to Cold Resistance
+Corrupted
+    </Item>
+    <Item id="2">
+Rarity: UNIQUE
+Kalandra's Touch
+Ring
+Implicits: 0
+Reflects opposite Ring
+Mirrored
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Ward Girdle
+Rawhide Belt
+Implicits: 1
+{enchant}{tags:defences,energy_shield}20% increased maximum Energy Shield
++100 to maximum Energy Shield
+Corrupted
+    </Item>
+    <ItemSet id="1">
+      <Slot name="Ring 1" itemId="1"/>
+      <Slot name="Ring 2" itemId="2"/>
+      <Slot name="Belt" itemId="3"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="customMods" string="20% increased Spell Damage for each Equipped Corrupted Item
++10% to Cold Resistance per Equipped Item with a Cold Resistance Modifier
+Grants Greater Celerity Affinity"/>
+    </ConfigSet>
+  </Config>
+</PathOfBuilding2>`,
+  },
+  {
+    id: 'poe2_1_0_iron_will_soul_eater_50_covered_in_ash_frenzy_consumed',
+    title: 'PoE 2 1.0 (#3105/#3158/#3168/#3190) — Spark + Iron Will + Soul Eater (60->50) + Covered in Ash (+100% Ignite chance) + Consumed Frenzy Extra Damage',
+    game: 'poe2',
+    xml: `<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" targetVersion="0_1" className="Witch" ascendClassName="None" mainSocketGroup="1" activeWeaponSet="1"/>
+  <Tree activeSpec="1"><Spec title="Default" treeVersion="1_0" classId="1" classInternalId="1" ascendClassId="0" nodes="54447,${campaignNodes}"/></Tree>
+  <Skills activeSkillSet="1" defaultGemQuality="0">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1" mainActiveSkillCalcs="1" set1="true" set2="true">
+        <Gem gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Titan Wand
+Dueling Wand
+Implicits: 0
++200 to Strength
+Adds 40 to 60 Fire Damage to Spells
+    </Item>
+    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="useFrenzyCharges" boolean="true"/>
+      <Input name="multiplierSoulEater" number="60"/>
+      <Input name="conditionEnemyCoveredInAsh" boolean="true"/>
+      <Input name="customMods" string="Iron Will
+Eat a Soul when you Hit an enemy with an Open Weakness
+Skills that have consumed a Frenzy Charge Gain 15% of Damage as Extra Cold Damage"/>
+    </ConfigSet>
+  </Config>
+</PathOfBuilding2>`,
   },
 );
 

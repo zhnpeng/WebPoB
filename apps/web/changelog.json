@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.9.95",
+    "date": "2026-12-31",
+    "notes": {
+      "zh-CN": [
+        "校准 PoE 2 1.0「束缚灵体」全目录共 470 种怪物的精魂保留消耗（按怪物经验倍率自动套用 35% 至 0% 保留折减，不影响「驯服野兽」陪伴兽保留比例），并补齐「忠诚信徒弓手」（基础箭矢、箭雨爆炸）、「教徒弓手」（狙击）与「外科实验体」（弹跳闪电、每 0.2 秒独立命中的闪电球）共 5 项灵体技能的数据、冷却与高频多段每秒伤害结算。",
+        "修复 PoE 2 传奇戒指「卡兰德之触」、装备腐化附魔与超越肢体的装备亲和及件数统计：佩戴「卡兰德之触」复制对侧戒指时，现已同步继承对侧戒指的亲和词缀标签、元素与混沌抗性词缀件数及腐化状态（同时保留各自原有的稀有度与独立词缀来源）；将装备腐化附魔词缀纳入亲和件数统计（镶嵌符文仍不计入），并补齐角色导入时左右上肢／下肢栏位的超越肢体装备落位与全部 13 条超越肢体词缀的亲和标签识别。",
+        "修复并补齐多项 PoE 2 基石天赋、核心天赋与战斗配置结算：修正「钢铁意志」（法术伤害）与「钢铁之握」（投射物攻击伤害）的力量增伤作用类型互换问题；将「食魂者」基础层数上限更新为 50 层并补齐每层 1% 图腾放置速度加成与新吃魂词缀识别；新增「鲜血仪式」「吸血之拥」的「饱足层数（0–10）」配置项（每层提高 1% 最大生命、获得 2% 额外物理伤害，满层触发猛攻）、「月之赐福」的「过去 8 秒内冰冻敌人数」配置项、「危在旦夕」按有效混沌抗性提高混沌持续伤害，以及「掌控怒火」每 5 点怒火提高召唤生物攻击速度；支持「恶魔形态」恶魔烈焰层数与「献祭之焰」层数显式填 0 并在分享码中无损保存，修正辅助赋予技能（如「末日爆破」）重复叠加母技能装备等级加成、防御侧敌人命中距离衰减区间（2–9 米）、「顺风」基础偏转效果以及「灰烬缠身」使敌人被点燃几率提高 100% 的结算，并加固「姐妹之相」与「交织现实」在未点亮基石天赋周边的孤点修剪。"
+      ],
+      "zh-TW": [
+        "校準 PoE 2 1.0「束縛幽魂」全目錄共 470 種怪物的精魂保留消耗（依怪物經驗倍率自動套用 35% 至 0% 保留折減，不影響「馴服野獸」同伴保留比例），並補齊「忠誠信徒弓箭手」（基礎箭矢、箭雨爆炸）、「教徒弓箭手」（狙擊）與「外科實驗體」（彈跳閃電、每 0.2 秒獨立命中的電球）共 5 項幽魂技能的資料、冷卻與高頻多段每秒傷害結算。",
+        "修正 PoE 2 傳奇戒指「卡蘭德之觸」、裝備腐化附魔與超越肢體的裝備親和及件數統計：配戴「卡蘭德之觸」複製對側戒指時，現已同步繼承對側戒指的親和詞綴標籤、元素與混沌抗性詞綴件數及腐化狀態（同時保留各自原有的稀有度與獨立詞綴來源）；將裝備腐化附魔詞綴納入親和件數統計（鑲嵌符文仍不計入），並補齊角色匯入時左右上肢／下肢欄位的超越肢體裝備落位與全部 13 條超越肢體詞綴的親和標籤辨識。",
+        "修正並補齊多項 PoE 2 關鍵天賦、核心天賦與戰鬥設定結算：修正「鋼鐵意志」（法術傷害）與「鋼鐵之握」（投射物攻擊傷害）的力量增傷作用類型互換問題；將「食魂者」基礎層數上限更新為 50 層並補齊每層 1% 圖騰放置速度加成與新吃魂詞綴辨識；新增「鮮血儀式」「吸血之擁」的「飽足層數（0–10）」設定項（每層增加 1% 最大生命、獲得 2% 額外物理傷害，滿層觸發猛攻）、「月之賜福」的「過去 8 秒內冰凍敵人數」設定項、「危在旦夕」依有效混沌抗性增加混沌持續傷害，以及「掌控怒火」每 5 點盛怒增加召喚物攻擊速度；支援「惡魔形態」惡魔烈焰層數與「獻祭之焰」層數明確填 0 並於分享碼中無損保存，修正輔助賦予技能（如「末日爆破」）重複疊加母技能裝備等級加成、防禦側敵人命中距離衰減區間（2–9 公尺）、「順風」基礎偏斜效果以及「灰燼纏身」使敵人被點燃機率增加 100% 的結算，並加固「姊妹之相」與「交織現實」在未配置關鍵天賦周邊的孤點修剪。"
+      ],
+      "en": [
+        "Calibrated PoE 2 1.0 Bind Spectre Spirit reservation costs across 470 monsters in the Spectre catalog (applying the 35% to 0% experience-tier reservation reduction while keeping Tame Beast Companion reservations unchanged), and added 5 missing Spectre skills with accurate cooldown and periodic multi-hit DPS evaluation across Faithful Archer (Basic Arrow and Rain of Arrows Explosion), Cultist Archer (Snipe), and Surgical Experimentalist (Bouncing Lightning and 0.2s hit-interval Ball Lightning).",
+        "Fixed PoE 2 equipment affinity, resistance-item, and corruption counters for Kalandra's Touch, corruption enchantments, and Transcendent Limbs: Kalandra's Touch now inherits affinity tags, elemental/chaos resistance item counts, and corrupted status from the opposite ring while retaining its own Unique rarity and modifier source; corruption enchantments now count toward equipment affinities (while socketed Runes remain excluded), and character imports now map left/right Transcendent Arm and Leg slots with full affinity tag metadata across all 13 Transcendent Limb modifiers.",
+        "Calibrated PoE 2 keystones, passive notables, and combat configuration calculations: fixed swapped Strength damage scaling between Iron Will (Spell Damage) and Iron Grip (Projectile Attack Damage); updated Soul Eater's base cap to 50 stacks with +1% Totem Placement Speed per stack and 1.0 Soul Eater trigger wordings; added “Satiated Stacks (0–10)” for Sanguine Rite and Vampiric Embrace (+1% maximum Life and 2% of Damage as Extra Physical per stack, granting Onslaught at maximum Satiated), “# of Enemies Frozen in past 8s” for Blessing of the Moon, capped Chaos Resistance scaling for Growing Peril, and minion Attack Speed per 5 Rage for Commanding Rage; preserved explicit 0 overrides for Demonflame and Sacrificial Flame stacks across Configuration and build share codes, fixed double gear-level bonuses on support-granted skills such as Doom Blast, aligned defensive enemy distance Accuracy falloff (2–9m), Tailwind flat Deflect Effect, and Covered in Ash (+100% enemy Ignite chance), and hardened orphan passive pruning around Aspect of the Sisters and unallocated Keystones with Entwined Realities."
+      ]
+    }
+  },
+  {
     "version": "0.9.94",
     "date": "2026-12-31",
     "notes": {
