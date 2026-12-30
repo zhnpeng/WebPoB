@@ -61,6 +61,7 @@ const TASK_WEIGHTS = {
   'fn-config-filter-and-endgame-jewels': 35,
   'fn-poe1-timeless-trade-e2e': 25,
   'fn-poe1-timeless-jewel-finder': 22,
+  'fn-poe2-timeless-jewel-finder': 20,
   'fn-issue9-offence-projectiles-gloves': 19,
   'fn-passive-tree-dealloc-undo': 18,
   'fn-rare-trade-and-timeless-tooltip': 18,
@@ -2224,7 +2225,7 @@ async function verifyTimelessFinder(port, viewport, builds) {
       if (entry.game === 'poe2') {
         await setTreeToolsOpen(cdp, viewport, true);
         await waitForBrowser(cdp, `Boolean(${visible('[data-testid="open-poe2-jewel-workshop-btn"]')})`, 'PoE 2 tools mounted for Timeless exclusion');
-        if (await cdp.evaluate(`document.querySelectorAll('[data-testid="open-timeless-finder-btn"]').length`)) issues.push('PoE 2 unexpectedly renders Timeless Jewel finder');
+        if (await cdp.evaluate(`document.querySelectorAll('[data-testid="open-timeless-finder-btn"]').length`)) issues.push('PoE 2 unexpectedly renders the PoE 1 Timeless Jewel Finder');
         await setTreeToolsOpen(cdp, viewport, false);
       }
     }
@@ -3276,6 +3277,138 @@ async function verifyTradeWeightedSum(port, viewport, builds) {
       }
     }
     return { results };
+  });
+}
+
+async function verifyPoe2TimelessJewelFinder(port, viewport, builds) {
+  return functionalViewport(port, viewport, async (cdp, issues) => {
+    const entry = builds.find(build => build.id === 'poe2-1_0-infernalist-minions');
+    if (!entry) throw new Error('Missing PoE 2 1.0 Timeless Finder fixture');
+    const byId = id => visible(`[data-testid="${id}"]`);
+    const byPrefix = prefix => visible(`[data-testid^="${prefix}"]`);
+    const finder = byId('poe2-timeless-finder-modal');
+    const workshop = byId('poe2-jewel-workshop-modal');
+    const select = async (locator, value, label) => {
+      await waitForBrowser(cdp, `Array.from((${locator})?.options ?? []).some(option => !option.disabled && option.value === ${JSON.stringify(value)})`, label);
+      await cdp.evaluate(`(() => {
+        const el = (${locator});
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+    };
+    const checkLayout = async (locator, label) => {
+      const widths = await cdp.evaluate(`(() => {
+        const modal = (${locator});
+        return { scroll: modal.scrollWidth, client: modal.clientWidth };
+      })()`);
+      if (widths.scroll > widths.client) issues.push(`${label} horizontal overflow (${widths.scroll}/${widths.client})`);
+      await inspectFunctionalTab(cdp, `${label} ${viewport.name}`, issues);
+    };
+    const readTrade = async (locator, root, label) => {
+      const href = await waitForBrowser(cdp, `(() => {
+        const href = (${locator})?.href;
+        return href?.startsWith(${JSON.stringify(root)}) ? href : null;
+      })()`, label);
+      const query = new URL(href).searchParams.get('q');
+      if (!query) throw new Error(`${label}: missing Trade2 query`);
+      return { href, query };
+    };
+    const search = async (preset, label) => {
+      const presetButton = byId(`poe2-timeless-preset-${preset}`);
+      await waitForBrowser(cdp, `Boolean(${presetButton})`, `${label} preset available`);
+      await cdpClick(cdp, viewport, presetButton, `${label} preset`);
+      const searchButton = byId('poe2-timeless-search-btn');
+      await waitForBrowser(cdp, `(${searchButton})?.disabled === false`, `${label} search available`);
+      await cdpClick(cdp, viewport, searchButton, `${label} search`);
+      const firstResult = byPrefix('poe2-timeless-result-');
+      const seed = await waitForBrowser(cdp, `(${firstResult})?.dataset.testid.match(/-([0-9]+)$/)?.[1]`, `${label} result`, 60_000);
+      await waitForBrowser(cdp, `Boolean(${byId(`poe2-timeless-impact-${seed}`)})`, `${label} impact`, 60_000);
+      await checkLayout(finder, label);
+      return seed;
+    };
+
+    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${entry.pobCode.trim()}` });
+    await waitForBrowser(cdp, `(() => {
+      const state = window.__WEBPOB_STATE__?.();
+      const saved = JSON.parse(localStorage.getItem('webpob_state_v1'))?.build;
+      return state?.locale === 'zh-CN' && state.build.game === 'poe2' && !state.build.id.startsWith('sample-') &&
+        state.build.level === ${entry.level} && state.calcReady && !state.dataLoading && saved?.tree.treeVersion === '1_0';
+    })()`, 'PoE 2 1.0 Timeless Finder build');
+    await cdpClick(cdp, viewport, navButton('装备'), 'Open Items for Timeless Finder');
+    const finderButton = byId('open-poe2-timeless-finder-btn');
+    await waitForBrowser(cdp, `Boolean(${finderButton})`, 'Items Timeless Finder entrypoint');
+    await cdpClick(cdp, viewport, finderButton, 'Open PoE 2 Timeless Jewel Finder');
+    await waitForBrowser(cdp, `Boolean(${finder})`, 'PoE 2 Timeless Finder visible');
+    await checkLayout(finder, 'PoE 2 Timeless Finder');
+    const allInRadius = byId('poe2-timeless-scope-all');
+    await waitForBrowser(cdp, `Boolean(${allInRadius})`, 'Timeless Finder scope controls');
+    await cdpClick(cdp, viewport, allInRadius, 'Search all Notables in radius');
+    const heroicSeed = await search('kalguur_notable35', 'Heroic Tragedy');
+
+    const batch = byId('poe2-timeless-trade-batch-btn');
+    const tencentRoot = 'https://poe.game.qq.com/trade2/search/poe2';
+    const intlRoot = 'https://www.pathofexile.com/trade2/search/poe2';
+    const tencent = await readTrade(batch, tencentRoot, 'Tencent batch Trade2 link');
+    if (tencent.href.length > 4600 || !['explicit.stat_3418580811|', '永恒珠宝', 'securable'].every(value => tencent.query.includes(value))) {
+      throw new Error('Tencent batch Trade2 query has unexpected filters, localization, status, or length');
+    }
+    await cdpClick(cdp, viewport, byId('poe2-timeless-trade-realm-intl'), 'Switch PoE 2 Trade2 to International');
+    const intl = await readTrade(batch, intlRoot, 'International batch Trade2 link');
+    if (!['Heroic Tragedy', 'Timeless Jewel'].every(value => intl.query.includes(value))) {
+      throw new Error('International batch Trade2 query has unexpected jewel name or base');
+    }
+
+    const jewel = byId('poe2-timeless-jewel-select');
+    await select(jewel, 'undyingHate', 'Select Undying Hate');
+    const override = byId('poe2-timeless-override-0');
+    const tradeNote = byId('poe2-timeless-override-trade-note');
+    await waitForBrowser(cdp, `Boolean(${override} && ${tradeNote})`, 'Undying Hate override and Trade2 note');
+    const overrideValue = await cdp.evaluate(`Array.from((${override}).options).find(option => option.value && !option.disabled)?.value`);
+    if (!overrideValue) throw new Error('Undying Hate has no selectable desecrated override');
+    await select(override, overrideValue, 'Select desecrated override');
+    await cdpClick(cdp, viewport, allInRadius, 'Search all Undying Hate Notables in radius');
+    const abyssSeed = await search('abyss_notable_7', 'Undying Hate');
+    const socket = await cdp.evaluate(`Number((${byId('poe2-timeless-socket-select')}).value)`);
+    if (!socket) throw new Error('No compatible socket selected for Undying Hate');
+    const equip = byId(`poe2-timeless-equip-${abyssSeed}`);
+    await waitForBrowser(cdp, `(${equip})?.disabled === false`, 'Undying Hate equip available');
+    await cdpClick(cdp, viewport, equip, 'Equip Undying Hate from search results');
+    await waitForBrowser(cdp, `(() => {
+      const state = window.__WEBPOB_STATE__?.();
+      const itemId = state?.build.socketedJewels[${socket}];
+      const saved = JSON.parse(localStorage.getItem('webpob_state_v1'))?.build;
+      const item = saved?.items[itemId];
+      return state?.calcReady && item?.name === 'Undying Hate' &&
+        item.rawText?.includes('Glorifying the defilement of ${abyssSeed} souls');
+    })()`, 'Undying Hate equipped and recalculated', 60_000);
+    if (await cdp.evaluate(`Boolean(${finder})`)) {
+      await checkLayout(finder, 'Equipped Undying Hate Finder');
+      await cdpClick(cdp, viewport, byId('poe2-timeless-finder-close'), 'Close PoE 2 Timeless Finder');
+    }
+    await waitForBrowser(cdp, `!(${finder})`, 'PoE 2 Timeless Finder closed');
+    await inspectFunctionalTab(cdp, `Equipped Undying Hate ${viewport.name}`, issues);
+
+    await cdpClick(cdp, viewport, byId('open-poe2-jewel-workshop-btn'), 'Open Items Jewel Workshop');
+    await waitForBrowser(cdp, `Boolean(${workshop})`, 'PoE 2 Jewel Workshop visible');
+    await select(byId('poe2-workshop-kind'), 'Heroic Tragedy', 'Select Heroic Tragedy in Workshop');
+    await select(byId('poe2-workshop-conqueror'), 'Medved', 'Select Medved in Workshop');
+    await fillControl(cdp, byId('poe2-workshop-seed'), '123');
+    const handoff = byId('poe2-workshop-open-timeless-finder');
+    await waitForBrowser(cdp, `Boolean(${handoff})`, 'Workshop Finder action available');
+    const exactTrade = await readTrade(byId('poe2-workshop-trade-seed-link'), tencentRoot, 'Workshop exact seed Trade2 link');
+    const filters = JSON.parse(exactTrade.query).query.stats[0].filters;
+    if (filters.length !== 1 || filters[0].id !== 'explicit.stat_3418580811|22' || filters[0].value.min !== 123 || filters[0].value.max !== 123) {
+      throw new Error('Workshop Trade2 query does not target Medved with exact seed 123');
+    }
+    await checkLayout(workshop, 'Timeless Jewel Workshop');
+    await cdpClick(cdp, viewport, handoff, 'Transfer edited seed from Workshop to Finder');
+    await waitForBrowser(cdp, `!(${workshop}) && (${jewel})?.value === 'heroicTragedy' &&
+      (${byId('poe2-timeless-conqueror-select')})?.value === 'Medved' &&
+      (${byId('poe2-timeless-exact-seed')})?.value === '123'`, 'Workshop opens Finder with edited seed');
+    await cdpClick(cdp, viewport, byId('poe2-timeless-finder-close'), 'Close Workshop-seeded Finder');
+
+    return { build: entry.id, socket, heroicSeed: Number(heroicSeed), abyssSeed: Number(abyssSeed), tencentUrlLength: tencent.href.length };
   });
 }
 
@@ -10294,6 +10427,8 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
       (port, viewport) => verifyTradeWeightedSum(port, viewport, builds)],
     ['poe2', 'fn-jewel-radius-poe2-workshop', 'PoE 2 jewel workshop, Split Personality alternate starts and cascade pruning in three locales',
       (port, viewport) => verifyPoe2JewelWorkshop(port, viewport, builds)],
+    ['poe2', 'fn-poe2-timeless-jewel-finder', 'PoE 2 1.0 Timeless Jewel live seed finder, Trade2 direct search & live equip',
+      (port, viewport) => verifyPoe2TimelessJewelFinder(port, viewport, builds)],
     ['both', 'fn-anoint-and-tattoo', 'Dual-game anoint recipes, worker ranking, tattoo and Undo',
       (port, viewport) => verifyAnointAndTattoo(port, viewport, builds)],
     ['poe2', 'fn-poe-ninja-char-url-reject', 'Reject character URLs without game fallback', verifyCharacterUrlRejection],

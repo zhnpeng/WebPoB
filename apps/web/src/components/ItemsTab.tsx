@@ -46,7 +46,7 @@ import {
   type CompactUniqueEntry,
 } from '@webpob/data';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
-import type { RankedUniqueUpgrade } from '@webpob/calc';
+import type { Poe2TimelessFinderJewelId, RankedUniqueUpgrade } from '@webpob/calc';
 import {
   POE2_SPLIT_PERSONALITY_VARIANTS,
   createPoe2SplitPersonalityItem,
@@ -142,6 +142,9 @@ const RareItemTradeModal = lazyWithRetry(() =>
 );
 const AnointSelectorModal = lazyWithRetry(() => import('./AnointSelectorModal'));
 const Poe2JewelWorkshopModal = lazyWithRetry(() => import('./poe2/Poe2JewelWorkshopModal').then(m => ({ default: m.Poe2JewelWorkshopModal })));
+const Poe2TimelessJewelFinderModal = lazyWithRetry(() =>
+  import('./poe2/Poe2TimelessJewelFinderModal').then(m => ({ default: m.Poe2TimelessJewelFinderModal })),
+);
 const TimelessJewelFinderModal = lazyWithRetry(() =>
   import('./poe1/TimelessJewelFinderModal').then(m => ({ default: m.TimelessJewelFinderModal })),
 );
@@ -622,7 +625,17 @@ export function ItemsTab() {
   const closeTradeWeighted = useCallback(() => setTradeWeightedOpen(false), []);
   const [selectedSubSocketKey, setSelectedSubSocketKey] = useState<string | null>(null);
   const [jewelTool, setJewelTool] = useState<'workshop' | 'timeless' | 'endgame' | null>(null);
-  const closeJewelTool = useCallback(() => setJewelTool(null), []);
+  const [poe2FinderInit, setPoe2FinderInit] = useState<{
+    socketNodeId: number;
+    jewelKey: Poe2TimelessFinderJewelId;
+    conqueror: string;
+    seed?: number;
+    desecratedOverrides?: string[];
+  } | null>(null);
+  const closeJewelTool = useCallback(() => {
+    setPoe2FinderInit(null);
+    setJewelTool(null);
+  }, []);
   const [compareSlot, setCompareSlot] = useState<EquipmentSlotId | null>(null);
   const [compareJewelSocket, setCompareJewelSocket] = useState<{ nodeId: number; label: string } | null>(null);
   const [gearSummaryOpen, setGearSummaryOpen] = useState(false);
@@ -1939,7 +1952,21 @@ export function ItemsTab() {
           {jewelTool && (
             <Suspense fallback={null}>
               {jewelTool === 'workshop' && build.game === 'poe2' &&
-                <Poe2JewelWorkshopModal socketNodeId={toolSocketId} onClose={closeJewelTool} />}
+                <Poe2JewelWorkshopModal socketNodeId={toolSocketId} onClose={closeJewelTool}
+                  onOpenTimelessFinder={opts => {
+                    setPoe2FinderInit(opts);
+                    setJewelTool('timeless');
+                  }} />}
+              {jewelTool === 'timeless' && build.game === 'poe2' && (
+                <Poe2TimelessJewelFinderModal
+                  socketNodeId={poe2FinderInit?.socketNodeId ?? toolSocketId}
+                  initialJewelKey={poe2FinderInit?.jewelKey}
+                  initialConqueror={poe2FinderInit?.conqueror}
+                  initialExactSeed={poe2FinderInit?.seed}
+                  initialDesecratedOverrides={poe2FinderInit?.desecratedOverrides}
+                  onClose={closeJewelTool}
+                />
+              )}
               {jewelTool === 'timeless' && build.game === 'poe1' &&
                 <TimelessJewelFinderModal socketNodeId={toolSocketId} onClose={closeJewelTool} />}
               {jewelTool === 'endgame' && build.game === 'poe1' &&
@@ -1956,6 +1983,13 @@ export function ItemsTab() {
               {locale === 'zh-TW' ? '智慧淘裝 (加權)' : uiText(locale, '智能淘装 (加权)', 'Trade (Weighted)')}
             </button>
             {build.game === 'poe2' && <button type="button" data-testid="open-poe2-jewel-workshop-btn" onClick={() => setJewelTool('workshop')} className="rounded border border-purple-500/50 px-3 py-2 text-xs text-purple-200">{uiText(locale, '特殊珠宝工坊', 'Jewel Workshop', '特殊珠寶工坊')}</button>}
+            {build.game === 'poe2' && (
+              <button type="button" data-testid="open-poe2-timeless-finder-btn"
+                onClick={() => { setPoe2FinderInit(null); setJewelTool('timeless'); }}
+                className="rounded border border-purple-500/50 bg-purple-500/10 hover:bg-purple-500/20 px-3 py-2 text-xs text-purple-200 cursor-pointer">
+                {uiText(locale, '永恒珠宝种子查找', 'Timeless Jewel Finder', '永恆珠寶種子搜尋')}
+              </button>
+            )}
             {build.game === 'poe2' && !squireSlot && (
               <button
                 type="button"

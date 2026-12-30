@@ -98,6 +98,7 @@ import {
   POE2_SPLIT_PERSONALITY_VARIANTS,
   createPoe2SplitPersonalityItem,
   isPoe2SplitPersonalityJewel,
+  type Poe2TimelessFinderJewelId,
 } from '@webpob/calc';
 import { isChineseLocale, localizeStatLine, localizeText, t, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
@@ -488,6 +489,9 @@ export function formatPassiveNodeDisplayStats(
 const TimelessFinder = lazyWithRetry(() => import('./poe1/TimelessJewelFinderModal').then(module => ({ default: module.TimelessJewelFinderModal })));
 const ConqueredNotableModal = lazyWithRetry(() => import('./poe2/Poe2ConqueredNotableModal').then(module => ({ default: module.Poe2ConqueredNotableModal })));
 const Poe2Workshop = lazyWithRetry(() => import('./poe2/Poe2JewelWorkshopModal').then(module => ({ default: module.Poe2JewelWorkshopModal })));
+const Poe2TimelessFinder = lazyWithRetry(() =>
+  import('./poe2/Poe2TimelessJewelFinderModal').then(module => ({ default: module.Poe2TimelessJewelFinderModal })),
+);
 const EndgameJewelBuilder = lazyWithRetry(() => import('./EndgameJewelBuilderModal').then(module => ({ default: module.EndgameJewelBuilderModal })));
 
 function getNodeRadius(kind: PassiveNode['kind'], isFullOfficial: boolean): number {
@@ -706,6 +710,14 @@ export function PassiveTreeCanvas() {
   const [endgameBuilderSocket, setEndgameBuilderSocket] = useState<number | null>(null);
   const closeEndgameBuilder = useCallback(() => setEndgameBuilderSocket(null), []);
   const [workshopSocket, setWorkshopSocket] = useState<number | null>(null);
+  const [poe2FinderTarget, setPoe2FinderTarget] = useState<{
+    socketNodeId?: number;
+    initialJewelKey?: Poe2TimelessFinderJewelId;
+    initialConqueror?: string;
+    initialExactSeed?: number;
+    initialDesecratedOverrides?: string[];
+  } | null>(null);
+  const closePoe2Finder = useCallback(() => setPoe2FinderTarget(null), []);
   const [conqueredFocus, setConqueredFocus] = useState<{ nodeId: number | undefined; socketNodeId: number } | null>(null);
   const closeConquered = useCallback(() => setConqueredFocus(null), []);
   const openConquered = (nodeId: number | undefined, socketNodeId: number) => {
@@ -1026,7 +1038,7 @@ export function PassiveTreeCanvas() {
 
   useEffect(() => {
     setMobileInspectedNodeId(null);
-  }, [build.game, build.id, mobileToolsOpen, specManagerOpen, compareDrawerOpen, anointOpen, tattooOpen, jewelModalNodeId, finderSocket]);
+  }, [build.game, build.id, mobileToolsOpen, specManagerOpen, compareDrawerOpen, anointOpen, tattooOpen, jewelModalNodeId, finderSocket, poe2FinderTarget]);
 
   // Auto-load official Timeless Jewel metadata & required PoE 1 binary LUT shards in background
   // whenever any ACTIVE socketed Timeless Jewel is present on the active tree.
@@ -3979,6 +3991,11 @@ export function PassiveTreeCanvas() {
         {uiText(locale, '永恒珠宝征服核心天赋', 'Timeless Conquered Notables', '永恆珠寶征服核心天賦')}
       </button>}
       {build.game === 'poe2' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-poe2-jewel-workshop-btn" onClick={() => { closeTreeTools(); setWorkshopSocket(0); }} className={toolItemClass + ' text-purple-200'}>{uiText(locale, 'PoE 2 特殊珠宝工坊', 'PoE 2 Jewel Workshop', 'PoE 2 特殊珠寶工坊')}</button>}
+      {build.game === 'poe2' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-poe2-timeless-finder-btn"
+        onClick={() => { closeTreeTools(); setPoe2FinderTarget({ socketNodeId: firstTimelessContext?.socketNodeId ?? 0 }); }}
+        className={toolItemClass + ' text-purple-200'}>
+        {uiText(locale, '永恒珠宝种子查找', 'Timeless Jewel Finder', '永恆珠寶種子搜尋')}
+      </button>}
       {build.game === 'poe1' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-timeless-finder-btn" onClick={() => { closeTreeTools(); setFinderSocket(0); }} className={toolItemClass + ' text-amber-200'}>{t(locale, 'timeless.open')}</button>}
       <button type="button" role={menu ? 'menuitem' : undefined} data-testid="tree-open-anoint-btn" onClick={() => { closeTreeTools(); setAnointOpen(true); }} className={toolItemClass + ' text-amber-200'}>{plannerText(locale, 'Anoint', '涂油', '塗油')}</button>
       {build.game === 'poe1' && <button type="button" role={menu ? 'menuitem' : undefined} data-testid="open-tattoo-modal-btn" onClick={() => { closeTreeTools(); setTattooOpen(true); }} className={toolItemClass + ' text-teal-200'}>{plannerText(locale, 'Tattoo / Runegraft', '纹身 / 符文嫁接', '紋身 / 符文嫁接')}</button>}
@@ -3994,7 +4011,22 @@ export function PassiveTreeCanvas() {
         <ConqueredNotableModal key={`${conqueredFocus.socketNodeId}:${conqueredFocus.nodeId ?? ''}`}
           context={conqueredContext} annotations={timelessAnnotations} initialNodeId={conqueredFocus.nodeId} onClose={closeConquered} />
       </Suspense>}
-      {workshopSocket !== null && build.game === 'poe2' && <Suspense fallback={null}><Poe2Workshop socketNodeId={workshopSocket || undefined} onClose={closeWorkshop} onOpenPicker={openJewelPicker} /></Suspense>}
+      {workshopSocket !== null && build.game === 'poe2' && <Suspense fallback={null}>
+        <Poe2Workshop socketNodeId={workshopSocket || undefined} onClose={closeWorkshop} onOpenPicker={openJewelPicker}
+          onOpenTimelessFinder={opts => {
+            setWorkshopSocket(null);
+            setPoe2FinderTarget({
+              socketNodeId: opts.socketNodeId,
+              initialJewelKey: opts.jewelKey,
+              initialConqueror: opts.conqueror,
+              initialExactSeed: opts.seed,
+              initialDesecratedOverrides: opts.desecratedOverrides,
+            });
+          }} />
+      </Suspense>}
+      {poe2FinderTarget !== null && build.game === 'poe2' && <Suspense fallback={null}>
+        <Poe2TimelessFinder {...poe2FinderTarget} onClose={closePoe2Finder} />
+      </Suspense>}
       {anointOpen && <Suspense fallback={null}><AnointSelectorModal onClose={closeAnoint} /></Suspense>}
       {tattooOpen && build.game === 'poe1' && <Suspense fallback={null}><TattooNodeModal onClose={closeTattoo} /></Suspense>}
       {finderSocket !== null && build.game === 'poe1' && <Suspense fallback={null}><TimelessFinder socketNodeId={finderSocket || undefined} onClose={closeFinder} /></Suspense>}
@@ -5302,12 +5334,19 @@ export function PassiveTreeCanvas() {
             )}
 
             {build.game === 'poe2' && allowsUniqueJewels(build, tree, jewelModalNodeId) && (
-              <button type="button" data-testid="tree-socket-open-poe2-workshop"
-                onClick={() => { setWorkshopSocket(jewelModalNodeId); setJewelModalNodeId(null); }}
-                className="w-full rounded border border-cyan-500/50 bg-cyan-950/50 hover:bg-cyan-900/40 px-3 py-2 text-left text-xs font-semibold text-cyan-200">
-                {uiText(locale, '✦ 打开 PoE 2 特殊珠宝工坊（传奇 / 永恒 / 失落）',
-                  '✦ Open PoE 2 Jewel Workshop (Unique / Timeless / Time-Lost)', '✦ 開啟 PoE 2 特殊珠寶工坊（傳奇 / 永恆 / 失落）')}
-              </button>
+              <div className="flex min-w-0 flex-wrap gap-2 text-xs font-semibold">
+                <button type="button" data-testid="tree-socket-open-poe2-workshop"
+                  onClick={() => { setWorkshopSocket(jewelModalNodeId); setJewelModalNodeId(null); }}
+                  className="min-w-0 max-w-full flex-1 rounded border border-cyan-500/50 bg-cyan-950/50 px-3 py-2 text-left text-cyan-200 hover:bg-cyan-900/40">
+                  {uiText(locale, '✦ 打开 PoE 2 特殊珠宝工坊（传奇 / 永恒 / 失落）',
+                    '✦ Open PoE 2 Jewel Workshop (Unique / Timeless / Time-Lost)', '✦ 開啟 PoE 2 特殊珠寶工坊（傳奇 / 永恆 / 失落）')}
+                </button>
+                <button type="button" data-testid="socket-open-poe2-timeless-finder-btn"
+                  onClick={() => { setPoe2FinderTarget({ socketNodeId: jewelModalNodeId }); setJewelModalNodeId(null); }}
+                  className="min-w-0 max-w-full flex-1 rounded border border-purple-500/50 bg-purple-500/10 px-3 py-2 text-left text-purple-200 hover:bg-purple-500/20">
+                  {uiText(locale, '永恒珠宝种子查找', 'Timeless Jewel Finder', '永恆珠寶種子搜尋')}
+                </button>
+              </div>
             )}
 
             {pickerItem && pickerDisplay && (

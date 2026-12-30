@@ -2,8 +2,9 @@ import { getWeaponSetNodeIds } from '@webpob/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Item, TimelessJewelDataset } from '@webpob/core';
 import {
-  getPoe2TimelessTreeSolverData, isHistoricTimelessJewel, parseTimelessJewel, POE2_SPLIT_PERSONALITY_VARIANTS,
-  solvePoe2TimelessSocket, type Poe2SplitPersonalityClassId,
+  buildPoe2TimelessTradeQueryJson, getPoe2TimelessTreeSolverData, hasPoe2TimelessSolverSupport,
+  isHistoricTimelessJewel, parseTimelessJewel, POE2_SPLIT_PERSONALITY_VARIANTS, POE2_TIMELESS_TRADE_STAT_IDS,
+  solvePoe2TimelessSocket, type Poe2SplitPersonalityClassId, type Poe2TimelessFinderJewelId,
 } from '@webpob/calc';
 import { getTimelessJewelData, getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
 import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, uiText, toTraditionalZh } from '@webpob/i18n';
@@ -45,7 +46,18 @@ export const POE2_WORKSHOP_KEYSTONE_NAMES: Record<string, { zh: string; zhTw: st
   abyss_keystone_5: { zh: '视觉牺牲', zhTw: '視野獻祭' },
 };
 
-export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: { socketNodeId?: number; onClose: () => void; onOpenPicker?: (nodeId: number) => void }) {
+export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker, onOpenTimelessFinder }: {
+  socketNodeId?: number;
+  onClose: () => void;
+  onOpenPicker?: (nodeId: number) => void;
+  onOpenTimelessFinder?: (opts: {
+    socketNodeId: number;
+    jewelKey: Poe2TimelessFinderJewelId;
+    conqueror: string;
+    seed?: number;
+    desecratedOverrides?: string[];
+  }) => void;
+}) {
   const { build, locale, transformBuild } = useWebPobStore();
   const ignoreJewelLimits = Boolean(build.config?.rawInputs?.ignoreJewelLimits);
   const text = (zh: string, en: string, zhTw = toTraditionalZh(zh)) => uiText(locale, zh, en, zhTw);
@@ -134,7 +146,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
       if (event.key === 'Tab') {
-        const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input,select') ?? []);
+        const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input,select') ?? []);
         const first = controls[0], last = controls[controls.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
         if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -164,6 +176,12 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const geometry = useMemo(() => resolveJewelRadiusSpec(effectiveItem, 'poe2', tree, tree.nodes[socket], allocated), [effectiveItem, tree, socket, allocated]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
   const seedValid = Number.isInteger(seed) && seed >= minSeed && seed <= maxSeed;
+  const jewelKey = kind === 'Undying Hate' ? 'undyingHate' : 'heroicTragedy';
+  const openTimelessFinder = timeless && onOpenTimelessFinder && hasPoe2TimelessSolverSupport(tree.version, timelessData)
+    ? onOpenTimelessFinder : undefined;
+  const tradeSeedUrl = timeless && seedValid && Object.hasOwn(POE2_TIMELESS_TRADE_STAT_IDS, leader)
+    ? buildPoe2TimelessTradeQueryJson({ jewelKey, seeds: [seed], conqueror: leader, realm: locale === 'zh-CN' ? 'tencent' : 'intl' }).tradeUrl
+    : null;
   const solved = useMemo(() => timeless && seedValid && selectedSocketOption
     ? solvePoe2TimelessSocket({ jewelType: kind, seed, socketNodeId: socket, treeVersion: tree.version, jewel: effectiveItem, dataset: timelessData })
     : null, [timeless, kind, seedValid, seed, socket, selectedSocketOption, tree.version, effectiveItem, timelessData]);
@@ -368,6 +386,26 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
                 </option>)}
             </select>
           </label>)}
+          {(tradeSeedUrl || openTimelessFinder) && (
+            <div className="flex flex-wrap gap-2">
+              {openTimelessFinder && (
+                <button type="button" data-testid="poe2-workshop-open-timeless-finder"
+                  className="max-w-full rounded border border-purple-500/50 bg-purple-500/10 px-2 py-1.5 text-xs text-purple-200 hover:bg-purple-500/20"
+                  onClick={() => openTimelessFinder({
+                    socketNodeId: socket, jewelKey, conqueror: leader, seed: seedValid ? seed : undefined,
+                    desecratedOverrides: kind === 'Undying Hate' ? desecratedOverrides.filter(Boolean) : [],
+                  })}>
+                  {text('查找理想种子', 'Find Ideal Seeds', '搜尋理想種子')}
+                </button>
+              )}
+              {tradeSeedUrl && (
+                <a data-testid="poe2-workshop-trade-seed-link" target="_blank" rel="noopener noreferrer" href={tradeSeedUrl}
+                  className="max-w-full rounded border border-cyan-500/50 bg-cyan-500/10 px-2 py-1.5 text-xs text-cyan-200 hover:bg-cyan-500/20">
+                  {text('市集直查此种子', 'Search This Seed on Trade', '市集直查此種子')}
+                </a>
+              )}
+            </div>
+          )}
           {selected && <div data-testid="poe2-workshop-keystone-preview" className="min-w-0 break-words [overflow-wrap:anywhere] rounded bg-purple-950/30 p-2 text-sm">{selected.stats.map(line => <p key={line}>{localizeStatLine(line, locale, 'poe2')}</p>)}
             <p>{text('范围内已分配基石替换数量', 'Allocated keystones replaced in radius', '範圍內已配置的關鍵天賦替換數量')}: {affected.filter(node => node.kind === 'keystone' && allocated.has(node.id)).length}</p>
             {affected.filter(node => node.kind === 'keystone').map(node => <p key={node.id}>{localizeText(node.name, locale)} → {text(POE2_WORKSHOP_KEYSTONE_NAMES[selected.keystoneId]!.zh, selected.name, selected.nameZhTw ?? POE2_WORKSHOP_KEYSTONE_NAMES[selected.keystoneId]!.zhTw)}</p>)}
