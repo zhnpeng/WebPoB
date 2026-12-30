@@ -563,7 +563,7 @@ it.each(['zh-CN', 'zh-TW', 'en'] as const)('refreshes an open tree search across
   active();
   ui.search('勇者之心');
   expect(ui.draw().hits).toEqual([]);
-  for (const query of ['焦土', 'Scorched Earth', '火焰伤害', '炽炎之地']) {
+  for (const query of ['焦土', 'Scorched Earth', '火焰伤害', '炽炎之地', '/^#3$\\nScorched Earth\\n炽炎之地$/']) {
     ui.search(query);
     active();
   }

@@ -562,9 +562,11 @@ function usePassiveSearchIndex(
       masteryEffects: build.tree.masteryEffects,
       resolveOverrideNames: (override) => {
         const passive = build.game === 'poe2' && resolvePoe2TimelessPassive(override);
-        return passive
-          ? [passive.en, passive.zhCn, passive.zhTw, ...(passive.aliases ?? [])]
-          : [overrideLabel(override, 'zh-CN'), overrideLabel(override, 'zh-TW')];
+        if (passive) {
+          const sameEn = override.name?.trim().toLowerCase() === passive.en.trim().toLowerCase();
+          return [...(sameEn ? [] : [passive.en]), passive.zhCn, passive.zhTw, ...(passive.aliases ?? [])];
+        }
+        return [overrideLabel(override, 'zh-CN'), overrideLabel(override, 'zh-TW')];
       },
     });
   }, [
