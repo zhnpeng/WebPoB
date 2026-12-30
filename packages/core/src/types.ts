@@ -1620,8 +1620,11 @@ export interface CalcDefenceOutput {
   lifeRecoupPct?: number;
   manaRecoupPct?: number;
   esRecoupPct?: number;
-  /** Effective Recoup duration in seconds (4s/3s in PoE 1; 8s/4s scaled by RecoupSpeed in PoE 2). */
+  /** Effective Recoup duration in seconds (4s/3s in PoE 1; 8s/4s/3s scaled by RecoupSpeed in PoE 2). */
   recoupDurationSec?: number;
+  lifeRecoupDurationSec?: number;
+  manaRecoupDurationSec?: number;
+  esRecoupDurationSec?: number;
   /** Effective % of hit damage taken from Mana before Life (Mind Over Matter / Mana before Life). */
   momPct?: number;
   /** Player elemental, physical, chaos & stun avoidance chances (0–100) and strict immunity flags. */
