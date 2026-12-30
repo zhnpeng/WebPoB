@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { constants } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,14 +10,49 @@ export const MANDATORY_GUARD_TESTS = [
   'apps/web/src/utils/noAutoReloadGuard.test.ts',
 ];
 
-// These legacy suites exercise PoE 1 mechanics outside the game directories.
-// Keep path-specific exceptions so similarly named dual-game suites stay shared.
+// Legacy suites outside game directories that exercise PoE 1 mechanics exclusively.
 const POE1_TEST_FILES = new Set([
   'apps/web/src/utils/endgameJewelBuilder.test.ts',
   'apps/web/src/utils/issue10SpectreAndDamageSources.test.ts',
   'apps/web/src/utils/treeCameraFocus.test.ts',
   'packages/data/src/bloodlineLayout.test.ts',
   'packages/data/src/timelessLutTimeout.test.ts',
+]);
+
+// Dual-game suites stored under `poe2/` that also carry PoE 1 regression coverage.
+const SHARED_TEST_FILES = new Set([
+  'apps/web/src/utils/poe2/poe2TreeInteractions.test.ts',
+  'apps/web/src/utils/poe2/itemVariantSwitch.test.ts',
+]);
+
+// Source files stored under `poe2/` or `packages/craft/` that are consumed by shared/PoE 1 code.
+const SHARED_SOURCE_FILES = new Set([
+  ...SHARED_TEST_FILES,
+  'apps/web/src/utils/poe2/poe2TreeInteractions.ts',
+  'packages/craft/src/itemBridge.ts',
+  'packages/craft/src/index.ts',
+  'packages/craft/src/types.ts',
+]);
+
+// Vitest CLI options that consume the next argv token as their value when written without `=`.
+const VITEST_VALUE_FLAGS = new Set([
+  '-c', '--config',
+  '-r', '--root',
+  '--dir',
+  '-t', '--testNamePattern',
+  '--reporter', '--reporters',
+  '--outputFile',
+  '--environment',
+  '--pool',
+  '--maxWorkers', '--minWorkers', '--maxConcurrency',
+  '--testTimeout', '--hookTimeout', '--teardownTimeout',
+  '--shard',
+  '--bail',
+  '--project',
+  '--exclude',
+  '--mode',
+  '--globals',
+  '--retry',
 ]);
 
 const CHANGELOG = 'apps/web/changelog.json';
@@ -39,7 +75,7 @@ function gameMarker(name) {
 /** @param {string} relPath @returns {'poe1' | 'poe2' | 'shared'} */
 export function classifyTestFile(relPath) {
   const file = normalizePath(relPath);
-  if (MANDATORY_GUARD_TESTS.includes(file)) return 'shared';
+  if (MANDATORY_GUARD_TESTS.includes(file) || SHARED_TEST_FILES.has(file)) return 'shared';
   if (file.includes('/poe2/') || file.startsWith('packages/craft/')) return 'poe2';
   if (file.includes('/poe1/')) return 'poe1';
   if (POE1_TEST_FILES.has(file)) return 'poe1';
@@ -55,6 +91,7 @@ export function classifyChangedFiles(changedPaths) {
   if (!sourcePaths.length) return 'docs';
 
   const games = new Set(sourcePaths.map(file => {
+    if (SHARED_SOURCE_FILES.has(file)) return 'shared';
     if (file.startsWith('packages/craft/')) {
       return file.toLowerCase().includes('poe1') ? 'shared' : 'poe2';
     }
@@ -79,6 +116,56 @@ export function selectScopedTestFiles(allTestFiles, { game, includeShared = fals
   }).sort();
 }
 
+/**
+ * Splits forwarded Vitest arguments into option flags (preserving flag+value pairs)
+ * and positional file filter arguments.
+ * @param {readonly string[]} args
+ * @returns {{ vitestFlags: string[], positionalFilters: string[] }}
+ */
+export function splitVitestArgs(args) {
+  /** @type {string[]} */
+  const vitestFlags = [];
+  /** @type {string[]} */
+  const positionalFilters = [];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (token.startsWith('-')) {
+      vitestFlags.push(token);
+      if (!token.includes('=') && VITEST_VALUE_FLAGS.has(token) && i + 1 < args.length) {
+        vitestFlags.push(args[++i]);
+      }
+    } else {
+      positionalFilters.push(token);
+    }
+  }
+  return { vitestFlags, positionalFilters };
+}
+
+/**
+ * Constrains positional Vitest file filters strictly to `selectedFiles` so passing an
+ * opposite-game test path after `--` can never widen a single-game scope.
+ * @param {readonly string[]} selectedFiles
+ * @param {readonly string[]} positionalFilters
+ * @param {string} scopeLabel
+ * @returns {string[]}
+ */
+export function constrainPositionalFilters(selectedFiles, positionalFilters, scopeLabel) {
+  if (!positionalFilters.length) return [...selectedFiles];
+  const normalizedNeedles = positionalFilters.map(filter =>
+    normalizePath(filter).replace(/^\.\//, '').toLowerCase(),
+  );
+  const matched = selectedFiles.filter(file => {
+    const lower = normalizePath(file).toLowerCase();
+    return normalizedNeedles.some(needle => lower.includes(needle));
+  });
+  if (!matched.length) {
+    throw new Error(
+      `Positional filter(s) ${JSON.stringify(positionalFilters)} matched 0 files within scope "${scopeLabel}".`,
+    );
+  }
+  return matched;
+}
+
 /** @param {readonly string[]} argv */
 export function parseScopedTestArgs(argv) {
   const options = {
@@ -97,7 +184,7 @@ export function parseScopedTestArgs(argv) {
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg === '--') {
-      options.extraArgs = argv.slice(index + 1);
+      options.extraArgs.push(...argv.slice(index + 1));
       break;
     }
 
@@ -118,12 +205,16 @@ export function parseScopedTestArgs(argv) {
       continue;
     }
 
-    switch (arg) {
-      case '--auto': options.auto = true; break;
-      case '--include-shared': options.includeShared = true; break;
-      case '--dry-run': options.dryRun = true; break;
-      case '--json': options.json = true; break;
-      default: throw new Error(`Unknown option "${arg}". Pass Vitest arguments after --.`);
+    if (arg === '--auto') { options.auto = true; continue; }
+    if (arg === '--include-shared') { options.includeShared = true; continue; }
+    if (arg === '--dry-run') { options.dryRun = true; continue; }
+    if (arg === '--json') { options.json = true; continue; }
+
+    // Forward standard Vitest flags (e.g. `pnpm test:poe2 --reporter=dot`, `-t pattern`) and
+    // positional filters cleanly instead of rejecting existing Vitest CLI invocations.
+    options.extraArgs.push(arg);
+    if (arg.startsWith('-') && !arg.includes('=') && VITEST_VALUE_FLAGS.has(arg) && index + 1 < argv.length) {
+      options.extraArgs.push(argv[++index]);
     }
   }
 
@@ -159,17 +250,31 @@ function readChangedFiles(repoRoot, base) {
   ].map(normalizePath));
 }
 
+function resolveVitestEntry() {
+  if (process.env.WEBPOB_VITEST_ENTRY) return process.env.WEBPOB_VITEST_ENTRY;
+  const require = createRequire(import.meta.url);
+  return require.resolve('vitest/vitest.mjs');
+}
+
 function main(argv) {
   const options = parseScopedTestArgs(argv);
   const repoRoot = fileURLToPath(new URL('../', import.meta.url));
   const changedFiles = options.auto ? readChangedFiles(repoRoot, options.base) : new Set();
   const scope = options.auto ? classifyChangedFiles([...changedFiles]) : options.game;
-  const files = scope === 'docs'
+  const selected = scope === 'docs'
     ? (changedFiles.has(CHANGELOG) ? [CHANGELOG_TEST] : [])
     : selectScopedTestFiles(discoverTestFiles(repoRoot), {
       game: scope,
       includeShared: !options.auto && options.includeShared,
     });
+
+  const { vitestFlags, positionalFilters } = splitVitestArgs(options.extraArgs);
+  const files = scope === 'all'
+    ? selected
+    : (selected.length || positionalFilters.length)
+      ? constrainPositionalFilters(selected, positionalFilters, scope)
+      : selected;
+
   const counts = { poe1: 0, poe2: 0, shared: 0 };
   for (const file of files) counts[classifyTestFile(file)]++;
 
@@ -183,8 +288,13 @@ function main(argv) {
   if (options.dryRun || options.json || (scope === 'docs' && !files.length)) return 0;
   if (scope !== 'all' && !files.length) throw new Error(`No tests found for scope ${scope}`);
 
-  const filters = scope === 'all' ? [] : files;
-  const child = spawnSync('pnpm', ['exec', 'vitest', 'run', ...filters, ...options.extraArgs], {
+  const vitestArgs = scope === 'all'
+    ? ['run', ...positionalFilters, ...vitestFlags]
+    : ['run', ...files, ...vitestFlags];
+
+  // Invoke the local Vitest JS entrypoint directly via the current Node binary so
+  // Windows installations exposing pnpm as a `.cmd` shim work reliably without a shell.
+  const child = spawnSync(process.execPath, [resolveVitestEntry(), ...vitestArgs], {
     cwd: repoRoot,
     stdio: 'inherit',
   });

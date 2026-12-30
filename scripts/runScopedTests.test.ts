@@ -7,9 +7,11 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyChangedFiles,
   classifyTestFile,
+  constrainPositionalFilters,
   MANDATORY_GUARD_TESTS,
   parseScopedTestArgs,
   selectScopedTestFiles,
+  splitVitestArgs,
 } from './run-scoped-tests.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -43,6 +45,8 @@ describe('classifyTestFile', () => {
     ['packages/calc/src/clusterAndReservation.test.ts', 'shared'],
     ['packages/calc/src/timelessAndTattooRuntime.test.ts', 'shared'],
     ['apps/web/src/components/PassiveTreeCanvas.edges.test.ts', 'shared'],
+    ['apps/web/src/utils/poe2/poe2TreeInteractions.test.ts', 'shared'],
+    ['apps/web/src/utils/poe2/itemVariantSwitch.test.ts', 'shared'],
     ...MANDATORY_GUARD_TESTS.map((file: string) => [file, 'shared']),
   ])('classifies %s as %s', (file, scope) => {
     expect(testFiles).toContain(file);
@@ -72,14 +76,25 @@ describe('selectScopedTestFiles', () => {
     expect(scoped).toEqual([...gameFiles, ...MANDATORY_GUARD_TESTS].sort());
     expect(full).toEqual(testFiles.filter(file => classifyTestFile(file) !== otherGame).sort());
     expect(full.length).toBeGreaterThan(scoped.length);
-    for (const file of full) {
+    for (const file of scoped) {
       expect(file).not.toContain(`/${otherGame}/`);
       if (game === 'poe1') expect(file).not.toMatch(/^packages\/craft\//);
+    }
+    for (const file of full) {
+      expect(classifyTestFile(file)).not.toBe(otherGame);
     }
     for (const guard of MANDATORY_GUARD_TESTS) {
       expect(scoped).toContain(guard);
       expect(full).toContain(guard);
     }
+  });
+
+  it('retains dual-game poe2TreeInteractions and itemVariantSwitch coverage in test:poe1:full', () => {
+    const poe1Full = selectScopedTestFiles(testFiles, { game: 'poe1', includeShared: true });
+    expect(poe1Full).toContain('apps/web/src/utils/poe2/poe2TreeInteractions.test.ts');
+    expect(poe1Full).toContain('apps/web/src/utils/poe2/itemVariantSwitch.test.ts');
+    expect(poe1Full).not.toContain('packages/codec/src/poe2/wegameImporter.test.ts');
+    expect(poe1Full).not.toContain('packages/craft/src/solver.test.ts');
   });
 
   it('uses only the mandatory guards available in the inventory', () => {
@@ -96,6 +111,10 @@ describe('classifyChangedFiles', () => {
       'packages/data/src/loadPoe2Classes.ts', 'README.md']],
     ['poe1', ['packages/calc/src/poe1/engine.ts', 'apps/web/public/data/poe1-gems.json',
       'fixtures/oracle/poe1Test.xml', 'apps/web/src/components/PoE1Test.tsx', 'apps/web/changelog.json']],
+    ['all', ['apps/web/src/utils/poe2/poe2TreeInteractions.ts']],
+    ['all', ['packages/craft/src/itemBridge.ts']],
+    ['all', ['packages/craft/src/index.ts']],
+    ['all', ['packages/craft/src/types.ts']],
     ['all', ['apps/web/src/utils/poe2/helpers.ts', 'fixtures/oracle/poe1Test.xml']],
     ['all', ['packages/core/src/types.ts', 'packages/calc/src/poe1/mechanics.ts']],
     ['all', ['packages/calc/src/PoE1AndPoE2.ts']],
@@ -111,14 +130,18 @@ describe('classifyChangedFiles', () => {
   });
 });
 
-describe('parseScopedTestArgs', () => {
+describe('parseScopedTestArgs and positional filter confinement', () => {
   it('defaults to the full test suite and main base', () => {
     expect(parseScopedTestArgs([])).toEqual({
       game: 'all', includeShared: false, auto: false, base: 'main', dryRun: false, json: false, extraArgs: [],
     });
   });
 
-  it('parses a scoped run and preserves the arguments after the separator', () => {
+  it('accepts direct Vitest options without requiring -- and preserves args after --', () => {
+    expect(parseScopedTestArgs(['--game=poe2', '--reporter=dot', '-t', 'Timeless'])).toEqual({
+      game: 'poe2', includeShared: false, auto: false, base: 'main', dryRun: false, json: false,
+      extraArgs: ['--reporter=dot', '-t', 'Timeless'],
+    });
     expect(parseScopedTestArgs(['--game=poe1', '--include-shared', '--dry-run', '--json', '--',
       '--reporter=dot', '--testNamePattern', 'radius', '--game', 'invalid'])).toEqual({
       game: 'poe1', includeShared: true, auto: false, base: 'main', dryRun: true, json: true,
@@ -141,9 +164,22 @@ describe('parseScopedTestArgs', () => {
     [['--base', '--auto'], /--base requires a value/],
     [['--game', 'poe2', '--auto'], /--auto cannot be combined/],
     [['--auto', '--game=poe1'], /--auto cannot be combined/],
-    [['--unknown'], /Unknown option/],
   ] as const)('rejects %j', (args, error) => {
     expect(() => parseScopedTestArgs(args)).toThrow(error);
+  });
+
+  it('splits Vitest flags from positional filters and constrains positional filters to the selected scope', () => {
+    expect(splitVitestArgs(['--reporter=dot', '-t', 'Timeless', 'clusterSubgraphLayout'])).toEqual({
+      vitestFlags: ['--reporter=dot', '-t', 'Timeless'],
+      positionalFilters: ['clusterSubgraphLayout'],
+    });
+    const poe1Selected = selectScopedTestFiles(testFiles, { game: 'poe1' });
+    expect(constrainPositionalFilters(poe1Selected, ['clusterSubgraphLayout'], 'poe1')).toEqual([
+      'apps/web/src/utils/poe1/clusterSubgraphLayout.test.ts',
+    ]);
+    expect(() =>
+      constrainPositionalFilters(poe1Selected, ['packages/codec/src/poe2/wegameImporter.test.ts'], 'poe1'),
+    ).toThrow(/matched 0 files within scope "poe1"/);
   });
 });
 
@@ -204,21 +240,44 @@ describe('scoped test CLI', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('passes relative filters and arguments to pnpm and forwards its exit code', () => {
-    const bin = mkdtempSync(path.join(tmpdir(), 'webpob-test-bin-'));
+  it('launches local Vitest directly via Node (cross-platform), forwards flags, and blocks cross-game positional leaks', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'webpob-vitest-stub-'));
     try {
-      writeFileSync(path.join(bin, 'pnpm'), '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)));\nprocess.exitCode = 17;\n', { mode: 0o755 });
-      const result = spawnSync(process.execPath, [runner, '--game', 'poe1', '--', '--reporter=dot'], {
+      const stubEntry = path.join(dir, 'vitest-stub.mjs');
+      writeFileSync(stubEntry, 'console.log(JSON.stringify(process.argv.slice(2)));\nprocess.exitCode = 17;\n');
+
+      // Direct Vitest flag without `--` works cleanly
+      const directFlag = spawnSync(process.execPath, [runner, '--game', 'poe1', '--reporter=dot'], {
         cwd: repoRoot,
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+        env: { ...process.env, WEBPOB_VITEST_ENTRY: stubEntry },
       });
-      expect(result.status).toBe(17);
-      expect(JSON.parse(result.stdout.trim().split('\n').at(-1)!)).toEqual([
-        'exec', 'vitest', 'run', ...selectScopedTestFiles(testFiles, { game: 'poe1' }), '--reporter=dot',
+      expect(directFlag.status).toBe(17);
+      expect(JSON.parse(directFlag.stdout.trim().split('\n').at(-1)!)).toEqual([
+        'run', ...selectScopedTestFiles(testFiles, { game: 'poe1' }), '--reporter=dot',
       ]);
+
+      // In-scope positional filter narrows the selected PoE 1 files cleanly
+      const narrowed = spawnSync(process.execPath, [runner, '--game', 'poe1', '--', 'clusterSubgraphLayout', '--reporter=dot'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        env: { ...process.env, WEBPOB_VITEST_ENTRY: stubEntry },
+      });
+      expect(narrowed.status).toBe(17);
+      expect(JSON.parse(narrowed.stdout.trim().split('\n').at(-1)!)).toEqual([
+        'run', 'apps/web/src/utils/poe1/clusterSubgraphLayout.test.ts', '--reporter=dot',
+      ]);
+
+      // Opposite-game positional filter is rejected instead of widening PoE 1 scope
+      const blocked = spawnSync(process.execPath, [runner, '--game', 'poe1', '--', 'packages/codec/src/poe2/wegameImporter.test.ts'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        env: { ...process.env, WEBPOB_VITEST_ENTRY: stubEntry },
+      });
+      expect(blocked.status).toBe(1);
+      expect(blocked.stderr).toContain('matched 0 files within scope "poe1"');
     } finally {
-      rmSync(bin, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
