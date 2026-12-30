@@ -4,6 +4,17 @@
   "prodUrl": "https://webpob.pages.dev",
   "releases": [
     {
+      "version": "0.9.95",
+      "tag": "v0.9.95",
+      "commit": "6f8d2695",
+      "deploymentId": "a0ed1b27-359b-4a2d-81ae-6d6a1e1d1bab",
+      "previewUrl": "https://a0ed1b27.webpob.pages.dev",
+      "branch": "main",
+      "notes": "Sync PoE 2 1.0 Spectre Spirit reservations and monster skills, Kalandra's Touch and corruption enchant affinities, Transcendent Limb imports, and keystone/passive combat calculations",
+      "status": "active",
+      "deployedAt": "2026-12-30T23:57:13.140Z"
+    },
+    {
       "version": "0.9.94",
       "tag": "v0.9.94",
       "commit": "f3c668dc",
@@ -11,7 +22,7 @@
       "previewUrl": "https://9337b969.webpob.pages.dev",
       "branch": "main",
       "notes": "Add PoE 2 1.0 Timeless Jewel real-time seed solver, 25 Abyssal Desecrated notable overrides, live Seed Finder with Top-5 DPS/EHP preview, and official International/CN Trade2 direct search",
-      "status": "active",
+      "status": "previous",
       "deployedAt": "2026-12-30T16:43:21.271Z"
     },
     {
@@ -1653,5 +1664,5 @@
     }
   ],
   "rollbacks": [],
-  "updatedAt": "2026-12-30T16:43:21.271Z"
+  "updatedAt": "2026-12-30T23:57:13.140Z"
 }
