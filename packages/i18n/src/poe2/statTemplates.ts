@@ -257,8 +257,212 @@ export const POE2_CRAFT_CLIENT_TEMPLATES: readonly StatTemplate[] = [
 ];
 
 // Keep display and clipboard wording together, including the distinct player and enemy gains.
+// Version 1_0 client names and descriptions for the desecrated Undying Hate modifier.
+export const POE2_TIMELESS_DESECRATED_OVERRIDES: readonly Readonly<{
+  id: string;
+  hash: number;
+  en: string;
+  zhCn: string;
+  zhTw: string;
+  stats: readonly string[];
+  statsZh: readonly string[];
+  statsZhTw: readonly string[];
+}>[] = [
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_1", hash: 32578,
+    en: "Ephemeral Contact", zhCn: "短暂接触", zhTw: "短暫接觸",
+    stats: ["+1% to all maximum Resistances if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，所有抗性上限 +1%"],
+    statsZhTw: ["若你有至少100貢禮，+1%全部最大元素抗性"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_2", hash: 50654,
+    en: "Ancient Reserve", zhCn: "远古储备", zhTw: "遠古儲備",
+    stats: ["Non-Instant skills with Cooldowns have +1 Cooldown use if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，具有冷却时间的非瞬发技能有 +1 次冷却使用次数"],
+    statsZhTw: ["若你擁有至少100點貢禮，具有冷卻的非立即技能將獲得+1冷卻使用次數"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_3", hash: 45061,
+    en: "Unburdened Shadow", zhCn: "脱负暗影", zhTw: "無拘暗影",
+    stats: ["Ignore all Movement Penalties from Armour if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，忽略护甲的所有移动惩罚"],
+    statsZhTw: ["若你有至少100貢禮，無視所有護甲上的移動速度懲罰"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_4", hash: 15375,
+    en: "Unbuckling Resilience", zhCn: "坚毅不倒", zhTw: "鬆動韌性",
+    stats: ["+1 to Maximum Endurance Charges if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，耐力球数量上限 +1"],
+    statsZhTw: ["若你有至少100貢禮，+1最大耐力球數量"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_5", hash: 24389,
+    en: "Uncompromising Efficacy", zhCn: "决不妥协效能", zhTw: "堅定效能",
+    stats: ["+1 to Maximum Power Charges if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，暴击球数量上限 +1"],
+    statsZhTw: ["若你有至少100貢禮，+1最大暴擊球數量"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_6", hash: 14833,
+    en: "Unfettered Hysteria", zhCn: "无缚浮夸", zhTw: "自由狂躁",
+    stats: ["+1 to Maximum Frenzy Charges if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，狂怒球数量上限 +1"],
+    statsZhTw: ["若你有至少100貢禮，+1最大狂怒球數量"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_7", hash: 11615,
+    en: "Enduring Threats", zhCn: "持久威胁", zhTw: "恆久威脅",
+    stats: ["Warcries Empower an additional Attack if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，战吼额外被强化 1 次攻击"],
+    statsZhTw: ["若你有至少100貢禮，戰吼賦能額外1次攻擊"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_8", hash: 9390,
+    en: "Calloused Marrow", zhCn: "顽石髓质", zhTw: "硬結骨髓",
+    stats: ["5% increased maximum Life if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，生命上限提高 5%"],
+    statsZhTw: ["若你有至少100貢禮，增加5%最大生命"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_9", hash: 26534,
+    en: "Vainglorious", zhCn: "虚荣之辉", zhTw: "自負",
+    stats: ["40% increased Glory generation if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，荣耀产生速度提高 40%"],
+    statsZhTw: ["若你有至少100貢禮，增加40%生成的榮耀"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_10", hash: 63475,
+    en: "Twisted Steel", zhCn: "异形钢铁", zhTw: "扭曲堅鋼",
+    stats: ["+40% of Armour also applies to Elemental Damage if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，+40% 的护甲同样作用于元素伤害"],
+    statsZhTw: ["若你有至少100貢禮，+40%護甲值也會套用至元素傷害"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_11", hash: 57206,
+    en: "Grand Tribute", zhCn: "宏伟贡品", zhTw: "宏偉貢禮",
+    stats: ["Remnants can be collected from 80% further away if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，收集残片的距离延长 80%"],
+    statsZhTw: ["若你有至少100貢禮，增加80%痕跡獲取距離"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_12", hash: 55477,
+    en: "Toll of Agony", zhCn: "苦痛重负", zhTw: "苦痛代價",
+    stats: ["5% of Thorns Damage Leeched as Life if you have at least 100 Tribute", "25% chance for Thorns to Retaliate against Non-Melee Hits if you have at least 200 Tribute"],
+    statsZh: ["至少有 100 个贡品时，荆棘伤害的 5% 转化为生命偷取", "至少有 200 个贡品时，荆棘有 25% 的几率对非近战击中发起反击"],
+    statsZhTw: ["若你有至少擁有100貢禮，5%的荊棘傷害偷取為生命", "若你至少有200貢禮，有25%機率對所有來自非近戰擊中傷害造成荊棘反擊"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_13", hash: 4617,
+    en: "Deep Venom", zhCn: "深度剧毒", zhTw: "深沉劇毒",
+    stats: ["Targets can be affected by +1 of your Poisons at the same time if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，目标可以同时受到你造成的 +1 个中毒效果影响"],
+    statsZhTw: ["若你有至少100貢禮，目標可同時受到你的+1個中毒影響"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_14", hash: 11642,
+    en: "Unrighteous Rally", zhCn: "邪恶集结", zhTw: "不義集結",
+    stats: ["Minions Revive 20% faster if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，召唤生物复活速度提高 20%"],
+    statsZhTw: ["若你有至少100貢禮，召喚物復甦速度加快20%"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_15", hash: 38544,
+    en: "Terse Curses", zhCn: "凛冽诅咒", zhTw: "扼要詛咒",
+    stats: ["50% increased Curse Duration if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，诅咒持续时间延长 50%"],
+    statsZhTw: ["若你有至少100貢禮，增加50%詛咒持續時間"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_16", hash: 58943,
+    en: "Heightened Shadows", zhCn: "强化暗影", zhTw: "高聳暗影",
+    stats: ["15% increased Aura Magnitudes if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，光环强度提高 15%"],
+    statsZhTw: ["若你有至少100貢禮，增加15%光環幅度"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_17", hash: 55791,
+    en: "Stratified Wards", zhCn: "层护结界", zhTw: "分層守護",
+    stats: ["Charms gain 1 charges per Second if you have at least 200 Tribute", "+1 Charm Slot if you have at least 100 Tribute"],
+    statsZh: ["至少有 200 个贡品时，咒符每秒获得 1 次充能", "至少有 100 个贡品时，咒符栏 +1 个"],
+    statsZhTw: ["若你有至少200貢禮，護符每秒獲得1充能", "若你有至少100貢禮，+1護符欄位"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_18", hash: 58078,
+    en: "Unsavored Feast", zhCn: "弃宴之席", zhTw: "作嘔盛宴",
+    stats: ["Leech Life 35% faster if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，生命偷取速度提高 35%"],
+    statsZhTw: ["若你有至少100貢禮，生命偷取速度加快35%"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_19", hash: 20452,
+    en: "Certain Hand", zhCn: "稳握之手", zhTw: "無疑之手",
+    stats: ["20% increased Block chance if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，格挡几率提高 20%"],
+    statsZhTw: ["若你有至少100貢禮，增加20%格擋機率"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_20", hash: 25341,
+    en: "Diabolical Opportunity", zhCn: "魔机诡遇", zhTw: "惡魔機會",
+    stats: ["5% increased Maximum Mana if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，魔力上限提高 5%"],
+    statsZhTw: ["若你有至少100貢禮，增加5%最大魔力"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_21", hash: 46501,
+    en: "Spiritkeeper", zhCn: "守魂者", zhTw: "魂靈守護者",
+    stats: ["8% increased Spirit if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，精魂提高 8%"],
+    statsZhTw: ["若你有至少100貢禮，增加8%精魂"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_22", hash: 63656,
+    en: "Grim Grit", zhCn: "冷酷坚韧", zhTw: "冷酷毅力",
+    stats: ["5% increased maximum Life if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，生命上限提高 5%"],
+    statsZhTw: ["若你有至少100貢禮，增加5%最大生命"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_23", hash: 34953,
+    en: "Lavish Soul", zhCn: "奢魂华贵", zhTw: "慷慨靈魂",
+    stats: ["5% increased Maximum Mana if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，魔力上限提高 5%"],
+    statsZhTw: ["若你有至少100貢禮，增加5%最大魔力"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_24", hash: 64435,
+    en: "Kingslayer", zhCn: "弑君者", zhTw: "弒君者",
+    stats: ["50% increased Damage with Hits against Rare and Unique Enemies if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，对稀有和传奇敌人的击中伤害提高 50%"],
+    statsZhTw: ["若你有至少100貢禮，增加50%對稀有和傳奇敵人的擊中傷害"],
+  },
+  {
+    id: "AbyssJewelHistoricOverrideNotable_T_T_25", hash: 12628,
+    en: "Twice Bled", zhCn: "重创之血", zhTw: "二度出血",
+    stats: ["20% of Physical Damage prevented Recouped as Life if you have at least 100 Tribute"],
+    statsZh: ["至少有 100 个贡品时，阻挡的物理伤害的 20% 吸纳为生命"],
+    statsZhTw: ["若你有至少100貢禮，抵禦的20%物理傷害補償為生命"],
+  },
+];
+
+const desecratedOverrideTemplates = new Map<string, StatTemplate>();
+for (const { stats, statsZh, statsZhTw } of POE2_TIMELESS_DESECRATED_OVERRIDES) {
+  for (const [index, en] of stats.entries()) {
+    // Some overrides share the same stat. Keep its canonical client wording in one template.
+    if (desecratedOverrideTemplates.has(en)) continue;
+    const cn = statsZh[index]!;
+    const tw = statsZhTw[index]!;
+    const parts = tw.match(/^若你[^，]*?(\d+)(?:點)?貢禮，(.+)$/);
+    const aliases = parts ? ['有至少', '至少有', '擁有至少', '至少擁有'].flatMap(prefix =>
+      ['', '點'].map(unit => '若你' + prefix + parts[1] + unit + '貢禮，' + parts[2]),
+    ).filter(alias => alias !== tw) : [];
+    desecratedOverrideTemplates.set(en, [en, cn, tw, ...aliases]);
+  }
+}
+
 export const POE2_CATALOG_TEMPLATES: readonly StatTemplate[] = [
   // Timeless passives. Both Chinese clients put the Tribute threshold before the roll.
+  ...desecratedOverrideTemplates.values(),
   ["Strength provides no inherent bonus to Maximum Life", "力量不再为生命上限提供固有加成", "力量不再為最大生命提供固有加成"],
   ["{0}% increased maximum Energy Shield per {1} Strength", "每 {1} 点力量使能量护盾上限提高 {0}%", "每{1}點力量增加{0}%最大能量護盾"],
   ["{0}% increased Armour per {1} Dexterity", "每 {1} 点敏捷使护甲提高 {0}%", "每{1}點敏捷增加{0}%護甲值"],

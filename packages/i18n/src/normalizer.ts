@@ -1,6 +1,12 @@
 import type { GameId, Locale, TimelessJewelDataset } from '@webpob/core';
 import { POE1_CLUSTER_NOTABLE_NAMES, POE1_CRAFT_TEMPLATES } from './poe1/craftTemplates.js';
-import { POE2_CATALOG_TEMPLATES, POE2_CRAFT_CLIENT_TEMPLATES, POE2_STAT_TEMPLATES, POE2_TIMELESS_NOTABLES } from './poe2/statTemplates.js';
+import {
+  POE2_CATALOG_TEMPLATES,
+  POE2_CRAFT_CLIENT_TEMPLATES,
+  POE2_STAT_TEMPLATES,
+  POE2_TIMELESS_DESECRATED_OVERRIDES,
+  POE2_TIMELESS_NOTABLES,
+} from './poe2/statTemplates.js';
 import { toSimplifiedZh, toTraditionalZh } from './traditional.js';
 import {
   INITIAL_OFFICIAL_ITEM_TEMPLATES,
@@ -5875,8 +5881,25 @@ function normalizePoe2Jewel(line: string, game?: 'poe1' | 'poe2'): string | unde
   return undefined;
 }
 
+const POE2_DESECRATED_NOTABLE_EN = /^One Conquered Notable Passive Skill becomes (.+)$/i;
+const POE2_DESECRATED_NOTABLE_ZH = /^(?:(?:一[个個])?被抑制的核心天[赋賦]|一[个個]被征服的(?:核心|[显顯]著)天[赋賦])(?:技能)?[变變][为為成]\s*(.+)$/;
+
+function lookupPoe2DesecratedNotable(name: string) {
+  const key = name.trim().toLowerCase();
+  return POE2_TIMELESS_DESECRATED_OVERRIDES.find(({ en, zhCn, zhTw }) =>
+    en.toLowerCase() === key || zhCn === key || zhTw === key,
+  );
+}
+
 function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string | undefined {
   const tw = locale === 'zh-TW';
+  if (game !== 'poe1') {
+    const replacement = line.match(POE2_DESECRATED_NOTABLE_EN);
+    const notable = replacement && lookupPoe2DesecratedNotable(replacement[1]!);
+    if (notable) return tw
+      ? `一個被征服的核心天賦技能變為 ${notable.zhTw}`
+      : `一个被抑制的核心天赋变为 ${notable.zhCn}`;
+  }
   for (const [en, cn, traditional] of POE2_JEWEL_SENTENCES_BY_EN.get(jewelSentenceKey(line)) ?? []) {
     const match = matchJewelSentence(line, en);
     if (match) return (tw ? traditional : cn).replace('#', match[1] ?? '');
@@ -6424,6 +6447,12 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
 
   const wrapBonded = (en: string) => (isBonded ? `Bonded: ${en}` : en);
 
+  if (game !== 'poe1') {
+    const replacement = cleaned.match(POE2_DESECRATED_NOTABLE_EN) ?? cleaned.match(POE2_DESECRATED_NOTABLE_ZH);
+    const notable = replacement && lookupPoe2DesecratedNotable(replacement[1]!);
+    if (notable) return wrapBonded(`One Conquered Notable Passive Skill becomes ${notable.en}`);
+  }
+
   if (game !== 'poe1' && /(?:[亲親]和|Affinity)$/.test(cleaned)) {
     const affinities = normalizePoe2AffinityGrants(cleaned);
     if (affinities) return wrapBonded(affinities);
@@ -6955,6 +6984,17 @@ function indexPoe2TimelessNotables(dataset: TimelessJewelDataset | null) {
     }
     signatures.set(poe2PassiveStatSignature(stats), passive);
     if (row?.sd?.length) signatures.set(poe2PassiveStatSignature(row.sd), passive);
+  }
+  const addDesecratedOverride = (en: string, cn: string, tw: string, stats: readonly string[]) => {
+    const passive: Poe2TimelessNotableName = { en, jewelType: 'Undying Hate' };
+    for (const name of [en, cn, tw]) names.set(name.trim().toLowerCase(), passive);
+    signatures.set(poe2PassiveStatSignature(stats), passive);
+  };
+  for (const { en, zhCn, zhTw, stats } of POE2_TIMELESS_DESECRATED_OVERRIDES) {
+    addDesecratedOverride(en, zhCn, zhTw, stats);
+  }
+  for (const { dn, dnZh, dnZhTw, sd } of dataset?.poe2SolverByTree?.['1_0']?.desecratedOverrides ?? []) {
+    addDesecratedOverride(dn, dnZh, dnZhTw, sd);
   }
   return { dataset, names, signatures };
 }
