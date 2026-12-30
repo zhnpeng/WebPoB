@@ -1,4 +1,5 @@
 import type { Build, Item, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { isVariantActiveForItem, stripItemModTags } from '@webpob/core';
 import { localizeText, normalizeStatLineToEn } from '@webpob/i18n';
 import type { TimelessNodeAnnotation } from '../timelessNodeTooltipTypes';
 import {
@@ -30,11 +31,14 @@ function extractDesecratedConqueredGrants(jewel: Item): {
   const sourceLines =
     jewel.implicits.length + jewel.explicits.length > 0
       ? [...jewel.implicits, ...jewel.explicits]
-      : (jewel.rawText ?? '').split(/\r?\n/);
+      : [jewel.rawText ?? ''];
+  const activeVariants = [jewel.variant ?? jewel.selectedVariant, ...(jewel.variantAlts ?? [])]
+    .filter((variant): variant is number => variant !== undefined);
   const seen = new Set<string>();
 
-  for (const raw of sourceLines) {
-    const stripped = raw.replace(/\{[^}]+\}/g, '').trim();
+  for (const raw of sourceLines.flatMap(line => line.split(/\r?\n/))) {
+    if (!isVariantActiveForItem(raw, activeVariants)) continue;
+    const stripped = stripItemModTags(raw);
     if (!stripped) continue;
     const normalized = normalizeStatLineToEn(stripped, 'poe2');
     for (const line of normalized.split(/\r?\n/)) {

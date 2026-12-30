@@ -258,10 +258,11 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
   }
   const nextSockets = { ...(cur.tree.socketedJewels ?? {}) };
   const nextItems = { ...cur.items };
+  const ignoreJewelLimits = Boolean(cur.config?.rawInputs?.ignoreJewelLimits);
   if (!item) {
     delete nextSockets[nodeId];
   } else {
-    if (isHistoricTimelessJewel(item, cur.game)) {
+    if (!ignoreJewelLimits && isHistoricTimelessJewel(item, cur.game)) {
       for (const [otherNodeIdStr, otherItemId] of Object.entries(nextSockets)) {
         const otherNodeId = Number(otherNodeIdStr);
         if (otherNodeId === nodeId) continue;
@@ -271,7 +272,7 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
         }
       }
     }
-    if (isPoe2SplitPersonalityJewel(item, cur.game)) {
+    if (!ignoreJewelLimits && isPoe2SplitPersonalityJewel(item, cur.game)) {
       for (const [otherNodeId, otherItemId] of Object.entries(nextSockets)) {
         const otherItem = nextItems[otherItemId];
         if (Number(otherNodeId) !== nodeId && otherItem && isPoe2SplitPersonalityJewel(otherItem, cur.game)) {
@@ -279,8 +280,9 @@ export function socketJewelInBuild(cur: Build, nodeId: number, item: Item | null
         }
       }
     }
-    const peerItems = Object.values(nextSockets).map(id => nextItems[id]);
-    const limitedRule = resolveEffectiveUniqueJewelLimit(item, peerItems, cur.game);
+    const limitedRule = ignoreJewelLimits
+      ? null
+      : resolveEffectiveUniqueJewelLimit(item, Object.values(nextSockets).map(id => nextItems[id]), cur.game);
     if (limitedRule) {
       const conflicts = Object.entries(nextSockets)
         .filter(([id, itemId]) => {

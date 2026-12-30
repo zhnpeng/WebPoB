@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import type { Item, PassiveNode, PassiveTreeData } from '@webpob/core';
+import { parseTimelessJewel } from '@webpob/calc';
 import { createEmptyBuild, registerTreeData, resolveBaseItemName } from '@webpob/data';
 import { formatItemToPobText, parseItemText } from '@webpob/codec';
 import { listPoe2JewelSocketEntries, isPoE2JewelItem } from './poe2JewelSockets';
 import { resolveJewelRadiusSpec } from '../jewelRadius';
 import { canAllocateDisconnectedNode } from '../passiveJumpAlloc';
-import { socketJewelInBuild } from '../itemBuildTransition';
+import { allocateAndSocketJewelInBuild, socketJewelInBuild } from '../itemBuildTransition';
 import { buildPoe2TimelessNodeAnnotations } from './poe2TimelessNodeTooltip';
 
 const hooks = vi.hoisted(() => ({ cursor: 0, slots: [] as unknown[] }));
@@ -162,6 +163,38 @@ describe('PoE 2 jewel catalog, workshop contracts and sockets', () => {
     const next = socketJewelInBuild(build, 3, item, tree);
     expect(next.tree.socketedJewels?.[2]).toBeUndefined();
     expect(next.tree.socketedJewels?.[3]).toBe('new'); expect(next.items.old).toBe(old);
+  });
+
+  it.each([true, false])('updates Heroic Tragedy at #38615 with ignoreJewelLimits = %s', ignoreJewelLimits => {
+    const { build, tree } = fixture();
+    for (const id of [17820, 38615]) {
+      tree.nodes[id] = { ...node(id, 'jewel'), adjacent: [1] };
+      tree.nodes[1]!.adjacent.push(id);
+      build.tree.allocatedNodeIds.push(id);
+    }
+    const undying = jewel('Undying Hate', ['Glorifying the defilement of 100 souls in tribute to Amanamu'], 'Timeless Jewel');
+    const heroic = jewel('Heroic Tragedy', ['Remembrancing 100 songworthy deeds by the line of Medved'], 'Timeless Jewel');
+    build.config.rawInputs = { ignoreJewelLimits };
+    build.items = { [undying.id]: undying, [heroic.id]: heroic };
+    build.tree.socketedJewels = { 17820: undying.id, 38615: heroic.id };
+    const updated = { ...heroic, explicits: ['Remembrancing 101 songworthy deeds by the line of Medved'] };
+
+    const next = allocateAndSocketJewelInBuild(build, 38615, updated, tree);
+    expect(next.tree.socketedJewels?.[17820]).toBe(ignoreJewelLimits ? undying.id : undefined);
+    expect(next.tree.socketedJewels?.[38615]).toBe(heroic.id);
+    expect(parseTimelessJewel(next.items[heroic.id]!, 'poe2')?.seed).toBe(101);
+    expect(next.items[undying.id]).toBe(undying);
+    expect(build.tree.socketedJewels[17820]).toBe(undying.id);
+  });
+
+  it('preserves another Limited to: 1 unique jewel when jewel limits are ignored', () => {
+    const { build, tree } = fixture();
+    const first = { ...jewel('The Adorned'), id: 'first' };
+    const second = { ...jewel('The Adorned'), id: 'second' };
+    build.config.rawInputs = { ignoreJewelLimits: true };
+    build.items = { first };
+    build.tree.socketedJewels = { 2: first.id };
+    expect(socketJewelInBuild(build, 3, second, tree).tree.socketedJewels).toEqual({ 2: first.id, 3: second.id });
   });
 
   it('replaces the highest conflicting Grand Spectrum socket across all three bases', () => {

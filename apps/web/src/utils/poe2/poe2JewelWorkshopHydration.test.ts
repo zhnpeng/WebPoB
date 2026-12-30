@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseTimelessJewel, solvePoe2TimelessSocket } from '@webpob/calc';
 import { stripItemModTags, type Build, type Item, type Locale } from '@webpob/core';
 import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerGemsData, registerTreeData } from '@webpob/data';
-import { encodeBuildToPobCode, importBuildFromCode, parseItemText } from '@webpob/codec';
+import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, parseItemText, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, toSimplifiedZh } from '@webpob/i18n';
 import { Poe2JewelWorkshopModal } from '../../components/poe2/Poe2JewelWorkshopModal';
 import { allocateAndSocketJewelInBuild, resolveReusableSocketJewelId } from '../itemBuildTransition';
@@ -159,6 +160,97 @@ describe('PoE 2 workshop item hydration', () => {
     ]));
     expect(source).toEqual(before);
   });
+
+  it.each([
+    'Honouring 15242 souls desecrated in the name of Amanamu',
+    'Honouring 15,242 souls desecrated in the name of Amanamu',
+    'Glorifying the defilement of 15,242 souls in tribute to Amanamu',
+    '赞颂以阿曼娜姆之名亵渎的 15,242 个灵魂',
+    '以15,242個玷污的靈魂榮耀阿姆納姆之名',
+    '以15,242个玷污的灵魂荣耀阿姆纳姆之名',
+  ])('replaces the entire seed line on edit and XML reload (%s)', sourceSeed => {
+    const socket = 60735;
+    const source = parseItemText([
+      'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Radius: Very Large', 'Implicits: 0',
+      sourceSeed, 'Passives in radius are Conquered by the Abyssals',
+    ].join('\n'), 'imported', 'poe2')!;
+    // Exercise the original spelling in structured data even when clipboard import canonicalizes it.
+    source.explicits = [sourceSeed, 'Passives in radius are Conquered by the Abyssals'];
+    expect(parse(source)?.seed).toBe(15242);
+    const next = craft({
+      kind: 'Undying Hate', seed: 20173, conqueror: 'Amanamu', desecratedOverrides: ['Certain Hand', 'Unburdened Shadow'],
+    });
+    const merged = mergePoe2WorkshopItemWithSource(next, source, { tree, edited: true });
+    const seedLine = 'Glorifying the defilement of 20173 souls in tribute to Amanamu';
+    for (const lines of [merged.explicits, merged.rawText!.split('\n')]) {
+      expect(lines.filter(line => /15,?242|20,?173/.test(line))).toEqual([seedLine]);
+    }
+
+    const build = createEmptyBuild('poe2');
+    build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [socket], socketedJewels: { [socket]: merged.id } };
+    build.items[merged.id] = merged;
+    const reloaded = xmlToBuild(buildToPobXml(build));
+    const dataset = read('poe2-timeless-jewels.json');
+    for (const item of [merged, reloaded.items[reloaded.tree.socketedJewels![socket]!]!]) {
+      const parsed = parseTimelessJewel(item, 'poe2');
+      expect(parsed?.seed).toBe(20173);
+      const solved = solvePoe2TimelessSocket({
+        jewelType: 'Undying Hate', seed: parsed!.seed, socketNodeId: socket, treeVersion: tree.version, jewel: item, dataset,
+      });
+      expect(tree.nodes[9472]?.name.en).toBe('Catapult');
+      expect(tree.nodes[51213]?.name.en).toBe('Wasting');
+      expect(solved?.notables.get(9472)?.nameEn).toBe('Certain Hand');
+      expect(solved?.notables.get(51213)?.nameEn).toBe('Unburdened Shadow');
+    }
+  });
+
+  it('hydrates and saves only the overrides still present in the imported structured modifiers', () => {
+    const raw = [
+      '物品種類: 珠寶', '稀有度: 傳奇', '不朽恨意', '永恆珠寶', '--------',
+      '以20173個玷污的靈魂榮耀阿姆納姆之名', '範圍內的天賦被深淵征服',
+      '{desecrated}一個被征服的核心天賦技能變為 無疑之手',
+      '{desecrated}一個被征服的核心天賦技能變為 無拘暗影',
+    ].join('\n');
+    const imported = parseItemText(raw, 'imported', 'poe2')!;
+    expect(parse(imported)?.desecratedOverrides).toEqual(['Certain Hand', 'Unburdened Shadow']);
+    expect(parse(rawOnly(raw))?.desecratedOverrides).toEqual(['Certain Hand', 'Unburdened Shadow']);
+    const source = { ...imported, explicits: imported.explicits.filter(line => !line.includes('Unburdened Shadow')) };
+    const hydrated = parse(source);
+    expect(hydrated).toMatchObject({ kind: 'Undying Hate', seed: 20173, desecratedOverrides: ['Certain Hand', ''] });
+    const merged = mergePoe2WorkshopItemWithSource(craft({
+      ...hydrated!, kind: 'Undying Hate', seed: 20174,
+    }), source, { tree, edited: true });
+    expect(merged.rawText).not.toMatch(/Unburdened Shadow|無拘暗影/);
+    expect(merged.modLines?.filter(mod => mod.line.includes('Notable Passive Skill becomes')).map(mod => mod.line))
+      .toEqual(['One Conquered Notable Passive Skill becomes Certain Hand']);
+
+    const dataset = read('poe2-timeless-jewels.json');
+    for (const [jewel, seed] of [[source, 20173], [merged, 20174]] as const) {
+      const solved = solvePoe2TimelessSocket({
+        jewelType: 'Undying Hate', seed, socketNodeId: 60735, treeVersion: tree.version, jewel, dataset,
+      });
+      expect(parse(jewel)?.desecratedOverrides).toEqual(['Certain Hand', '']);
+      expect(solved?.desecratedOverrides.map(({ override }) => override.dn)).toEqual(['Certain Hand']);
+    }
+  });
+
+  it('uses the active structured seed and ignores inactive overrides and stale raw text during edits', () => {
+    const source = craft({ kind: 'Undying Hate', seed: 15242, conqueror: 'Amanamu', desecratedOverrides: ['Kingslayer', ''] });
+    const item = {
+      ...source, rawText: `${source.rawText}\n+17 to maximum Life`,
+      selectedVariant: 1, variantAlts: [2],
+      implicits: ['{variant:2}Glorifying the defilement of 20173 souls in tribute to Amanamu\r\n'
+        + '{variant:3}One Conquered Notable Passive Skill becomes Unburdened Shadow'],
+      explicits: [],
+    };
+    expect(parse({ ...item, name: '', baseName: '' })).toMatchObject({ seed: 20173, desecratedOverrides: ['', ''] });
+    expect(parse({ ...item, implicits: ['+13 to Intelligence'] })).toBeNull();
+    const edited = craft({ kind: 'Undying Hate', seed: 20174, conqueror: 'Amanamu' });
+    const merged = mergePoe2WorkshopItemWithSource(edited, item, { tree, edited: true });
+    expect(merged.explicits).toEqual(edited.explicits);
+    expect(merged.rawText).not.toMatch(/15242|20173|Kingslayer|Unburdened Shadow|17 to maximum Life/);
+  });
+
   it.each([false, true])('replaces an imported implicit Timeless override and keeps other modifiers (extra implicit = %s)', extraImplicit => {
     const certainHand = '{desecrated}One Conquered Notable Passive Skill becomes Certain Hand';
     const unburdenedShadow = '{desecrated}One Conquered Notable Passive Skill becomes Unburdened Shadow';

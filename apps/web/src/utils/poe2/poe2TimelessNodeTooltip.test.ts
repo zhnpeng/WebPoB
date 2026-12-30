@@ -52,6 +52,19 @@ describe('PoE 2 1.0 live Timeless Jewel notables', () => {
   const heroic = 'Remembrancing 5998 songworthy deeds by the line of Medved';
   const abyss = 'Glorifying the defilement of 15242 souls in tribute to Amanamu';
 
+  it.each([false, true])('filters inactive conquest grants and includes active alternate variants (multiline = %s)', multiline => {
+    const inactive = '{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence';
+    const active = '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence';
+    const build = createSocketed('Undying Hate', multiline ? [abyss, `${inactive}\r\n${active}`] : [abyss, inactive, active]);
+    const jewel = build.items.timeless!;
+    jewel.selectedVariant = 1;
+    jewel.variantAlts = [2];
+
+    const annotations = buildPoe2TimelessNodeAnnotations(build, tree);
+    expect(annotations.get(9472)?.stats).toContain('+13 to Intelligence');
+    expect(annotations.get(9472)?.stats).not.toContain('+99 to Intelligence');
+  });
+
   it('annotates each socket’s own passives and gives its overlaps to the first socket', () => {
     const build = createSocketed('Heroic Tragedy', ['Remembrancing 100 songworthy deeds by the line of Medved'], 38615);
     build.classId = 'Witch';

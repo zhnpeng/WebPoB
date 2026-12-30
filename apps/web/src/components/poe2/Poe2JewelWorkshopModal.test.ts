@@ -1,13 +1,115 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import type { ReactElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { parseTimelessJewel } from '@webpob/calc';
 import { parseItemText } from '@webpob/codec';
+import type { Build } from '@webpob/core';
+import { createEmptyBuild, findShortestPathToNode, hydrateCompactTree, registerTreeData } from '@webpob/data';
 import { localizeStatLine, toTraditionalZh } from '@webpob/i18n';
 import { resolveCraftingItem } from '../ItemsTab';
 import {
   adornedEffectLine, adornedModes, adornedSourceLine, buildTimeLostExplicitLines, buildTimeLostItem, canAddTimeLostMod, filterTimeLostMods,
   POE2_TIME_LOST_MOD_CATALOG, POE2_TIME_LOST_MODS, POE2_WORKSHOP_JEWEL_BASE_NAMES,
-  POE2_WORKSHOP_JEWEL_NAMES, POE2_WORKSHOP_KEYSTONE_NAMES, workshopSeedInput,
+  POE2_WORKSHOP_JEWEL_NAMES, POE2_WORKSHOP_KEYSTONE_NAMES, Poe2JewelWorkshopModal, workshopSeedInput,
 } from './Poe2JewelWorkshopModal';
+
+const hooks = vi.hoisted(() => ({
+  cursor: 0, slots: [] as unknown[], effects: [] as { run: () => void; deps: unknown[] }[],
+}));
+vi.mock('react', async original => ({
+  ...await original<typeof import('react')>(),
+  useState: (initial: unknown) => {
+    const index = hooks.cursor++;
+    if (!(index in hooks.slots)) hooks.slots[index] = typeof initial === 'function' ? initial() : initial;
+    return [hooks.slots[index], (value: unknown) => {
+      hooks.slots[index] = typeof value === 'function' ? value(hooks.slots[index]) : value;
+    }];
+  },
+  useMemo: (factory: () => unknown) => factory(),
+  useRef: (current: unknown) => ({ current }),
+  useEffect: (run: () => void, deps: unknown[]) => hooks.effects.push({ run, deps }),
+}));
+
+let build: Build;
+vi.mock('../../store/useWebPobStore', () => ({
+  useWebPobStore: () => ({
+    build, locale: 'en', transformBuild: (update: (current: Build) => Build) => { build = update(build); },
+  }),
+}));
+vi.mock('../../workers/calcWorkerClient', () => ({
+  calculateBatchInWorker: async () => {
+    const output = { offence: { totalDps: 1 }, defence: { effectiveHitPool: 1 } };
+    return { before: output, after: output };
+  },
+}));
+const readData = (file: string) => JSON.parse(readFileSync(new URL(`../../../public/data/${file}`, import.meta.url), 'utf8'));
+vi.mock('@webpob/data', async original => ({
+  ...await original<typeof import('@webpob/data')>(),
+  loadOfficialTimelessJewels: async () => readData('poe2-timeless-jewels.json'),
+}));
+
+type WorkshopElement = ReactElement<Record<string, any>>;
+function workshopElements(value: unknown): WorkshopElement[] {
+  if (Array.isArray(value)) return value.flatMap(workshopElements);
+  if (!value || typeof value !== 'object' || !('props' in value)) return [];
+  const element = value as WorkshopElement;
+  return [element, ...workshopElements(element.props.children)];
+}
+
+it.each([true, false])('edits the Historic jewel and reports socket conflicts with ignoreJewelLimits = %s', async ignoreJewelLimits => {
+  const tree = hydrateCompactTree(readData('poe2-tree-1_0.json'));
+  registerTreeData(tree);
+  build = createEmptyBuild('poe2');
+  build.classId = 'Witch';
+  build.config.rawInputs = { ignoreJewelLimits };
+  const allocated = new Set([tree.classStartNodeIds.Witch!]);
+  for (const socket of [17820, 38615]) {
+    for (const node of findShortestPathToNode(tree, allocated, socket)) allocated.add(node);
+  }
+  build.tree = { ...build.tree, treeVersion: tree.version, allocatedNodeIds: [...allocated], socketedJewels: { 17820: 'abyss', 38615: 'kalguur' } };
+  build.items = {
+    abyss: parseItemText('Rarity: UNIQUE\nUndying Hate\nTimeless Jewel\nGlorifying the defilement of 100 souls in tribute to Amanamu', 'abyss', 'poe2')!,
+    kalguur: parseItemText('Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nRemembrancing 100 songworthy deeds by the line of Medved', 'kalguur', 'poe2')!,
+  };
+
+  const close = vi.fn();
+  const render = () => {
+    hooks.cursor = 0;
+    hooks.effects = [];
+    const fields = workshopElements(Poe2JewelWorkshopModal({ socketNodeId: 38615, onClose: close }));
+    return (id: string) => fields.find(field => field.props['data-testid'] === `poe2-workshop-${id}`);
+  };
+  hooks.slots = [];
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  try {
+    const initial = render();
+    expect(initial('seed')?.props.value).toBe('100');
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+    initial('seed')!.props.onChange({ currentTarget: { value: '101' } });
+
+    const edited = render();
+    expect(edited('seed')?.props.value).toBe('101');
+    const conflict = edited('historic-conflict');
+    if (ignoreJewelLimits) expect(conflict).toBeUndefined();
+    else expect(conflict?.props.children).toContain('#17820');
+    hooks.effects.find(effect => effect.deps[0] === build)!.run();
+    await vi.advanceTimersByTimeAsync(200);
+
+    const equip = render()('equip')!;
+    expect(equip.props.children).toBe('Update socketed jewel');
+    expect(equip.props.disabled).toBe(false);
+    equip.props.onClick();
+    expect(build.tree.socketedJewels?.[17820]).toBe(ignoreJewelLimits ? 'abyss' : undefined);
+    expect(build.tree.socketedJewels?.[38615]).toBe('kalguur');
+    expect(parseTimelessJewel(build.items.kalguur!, 'poe2')?.seed).toBe(101);
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('uses the official CN Emerald base and keeps the TW base label', () => {
   expect(POE2_WORKSHOP_JEWEL_BASE_NAMES.find(entry => entry[0] === 'Emerald')).toEqual(['Emerald', '翡翠', '翠綠']);

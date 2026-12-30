@@ -6,7 +6,7 @@ import {
 } from '@webpob/calc';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
-import { localizeStatLine, localizeText, normalizeStatLineToEn, POE2_TIMELESS_DESECRATED_OVERRIDES, toSimplifiedZh, uiText } from '@webpob/i18n';
+import { localizeStatLine, localizeText, normalizeStatLineToEn, normalizeStatLineToPoe2En, POE2_TIMELESS_DESECRATED_OVERRIDES, toSimplifiedZh, uiText } from '@webpob/i18n';
 
 export function seedBounds(kind: string) {
   return kind === 'Undying Hate' ? { min: 79, max: 30977 } : { min: 100, max: 8000 };
@@ -651,6 +651,7 @@ const timelessParameterLines = [
   /^Limited to\s*:\s*\d+\s+Historic$/i,
   /^Remembrancing [\d,]+ songworthy deeds by the line of \w+$/i,
   /^Glorifying the defilement of [\d,]+ souls in tribute to \w+$/i,
+  /^Honouring [\d,]+ souls desecrated in the name of \w+$/i,
   /^Subjugating [\d,]+ souls in the thrall of \w+$/i,
   /^Binding [\d,]+ souls to phylacteries to sustain Zorath$/i,
   /^Passives in radius are Conquered by the (?:Abyss(?:als)?|Kalguur)$/i,
@@ -668,12 +669,16 @@ function timelessWorkshopOverrideName(line: string) {
   return name === undefined ? undefined : timelessOverrideNames.get(name.trim().toLowerCase());
 }
 
+function normalizeTimelessWorkshopLine(line: string) {
+  return normalizeStatLineToPoe2En(line.replace(/(\d)[,，](?=\d{3}\b)/g, '$1'), { target: 'import' });
+}
+
 function stripTimelessWorkshopParameters(raw: string): string | null {
   const kept = raw.split(/\r?\n/).flatMap(line => {
     const clean = cleanWorkshopLine(line);
     const simplified = toSimplifiedZh(clean);
     if (timelessLimitLineZh.test(simplified) || timelessFactionLineZh.test(simplified) || timelessWorkshopOverrideName(clean)) return [];
-    const normalized = normalizeStatLineToEn(clean, 'poe2').split('\n');
+    const normalized = normalizeTimelessWorkshopLine(clean).split(/\r?\n/);
     const remaining = normalized.filter(part => !timelessParameterLines.some(pattern => pattern.test(part.trim())));
     if (remaining.length === normalized.length) return [line];
     // Localized clipboard text can combine a seed with conquest and desecration lines.
@@ -736,7 +741,7 @@ export function mergePoe2WorkshopItemWithSource(
   });
   const timeless = source.kind === 'Heroic Tragedy' || source.kind === 'Undying Hate';
   if (timeless) {
-    const parsedRaw = !sourceItem.explicits.length && sourceItem.rawText
+    const parsedRaw = !sourceItem.implicits.length && !sourceItem.explicits.length && sourceItem.rawText
       ? parseItemText(sourceItem.rawText, sourceItem.id, 'poe2') : undefined;
     if (parsedRaw) {
       if (!merged.implicits.length) merged.implicits = parsedRaw.implicits;
@@ -829,25 +834,32 @@ function hasName(name: LocalizedText, value: string) {
     || (!name.zhTw && /[\u3400-\u9fff]/.test(value) && key(localizeText(name, 'zh-TW')) === target);
 }
 
-function workshopLines(item: Item) {
+const cleanWorkshopModLine = (line: string) => cleanWorkshopLine(interpolateModRanges(line));
+
+function workshopHeaders(item: Item) {
+  return [item.name, item.nameZh, item.nameZhTw, item.baseName, item.baseNameZh,
+    item.baseNameZhTw, ...(item.rawText ?? '').split(/\r?\n/, 8)]
+    .filter((v): v is string => !!v).map(cleanWorkshopModLine);
+}
+
+function workshopLines(item: Item, timeless = false) {
   const raw = item.rawText ?? '';
   const variant = item.selectedVariant ?? item.variant ?? Number(raw.match(/^Selected Variant:\s*(\d+)/im)?.[1]);
   const active = [variant, ...(item.variantAlts ?? [])];
-  const clean = (line: string) => cleanWorkshopLine(interpolateModRanges(line));
-  const structured = [...(item.implicits ?? []), ...(item.explicits ?? [])].flatMap(line => line.split(/\r?\n/));
-  const rawLines = raw.split(/\r?\n/);
+  const structured = [...(item.implicits ?? []), ...(item.explicits ?? [])];
+  const sources = timeless && structured.length > 0 ? structured : [...structured, raw];
   const lines = new Set<string>();
-  for (const line of [...structured, ...rawLines]) {
+  for (const line of sources.flatMap(source => source.split(/\r?\n/))) {
     if (!isVariantActiveForItem(line, active)) continue;
-    const text = clean(line);
+    const text = cleanWorkshopModLine(line);
     if (!text || lines.has(text)) continue;
     lines.add(text);
     if (/[\u3400-\u9fff]/.test(text)) {
-      for (const normalized of normalizeStatLineToEn(text, 'poe2').split('\n')) lines.add(normalized);
+      const normalized = timeless ? normalizeTimelessWorkshopLine(text) : normalizeStatLineToEn(text, 'poe2');
+      for (const part of normalized.split(/\r?\n/)) lines.add(part);
     }
   }
-  return { lines: [...lines], headers: [item.name, item.nameZh, item.nameZhTw, item.baseName, item.baseNameZh,
-    item.baseNameZhTw, ...rawLines.slice(0, 8)].filter((v): v is string => !!v).map(clean) };
+  return [...lines];
 }
 
 function identifyBase(headers: string[]) {
@@ -1076,7 +1088,7 @@ export function identifyUnsupportedPoe2WorkshopJewel(
   tree: PassiveTreeData,
 ): UnsupportedPoe2WorkshopJewel | null {
   if (!item || parsePoe2WorkshopJewelItem(item, tree)) return null;
-  const { lines, headers } = workshopLines(item);
+  const headers = workshopHeaders(item);
   const named = POE2_WORKSHOP_JEWEL_NAMES.find(([en, cn, tw]) =>
     [en, cn, tw, clientNames[en]].some(name => name && headers.some(header => key(header) === key(name))),
   )?.[0];
@@ -1085,7 +1097,7 @@ export function identifyUnsupportedPoe2WorkshopJewel(
   if (!kind) return null;
   if (kind === 'Time-Lost') {
     if (!jewelBase) return null;
-    const radiusProbe = [...(item.explicits ?? []), ...lines];
+    const radiusProbe = [...(item.explicits ?? []), ...workshopLines(item)];
     const radius: TimeLostRadius = radiusProbe.some(line =>
       /Upgrades Radius to Large|Radius:\s*Large|(?:范围|範圍)(?:升级为|至|[：:]\s*)大/i.test(line),
     )
@@ -1122,11 +1134,12 @@ export function isSamePoe2WorkshopTargetIdentity(
 
 export function parsePoe2WorkshopJewelItem(item: Item | undefined | null, tree: PassiveTreeData): HydratedJewel | null {
   if (!item) return null;
-  const { lines, headers } = workshopLines(item);
+  const headers = workshopHeaders(item);
   const named = POE2_WORKSHOP_JEWEL_NAMES.find(([en, cn, tw]) =>
     [en, cn, tw, clientNames[en]].some(name => name && headers.some(header => key(header) === key(name))))?.[0];
   const jewelBase = !named || named === 'Grand Spectrum' || named === 'Time-Lost' ? identifyBase(headers) : null;
   const kind = named ?? (jewelBase?.timeLost ? 'Time-Lost' : null);
+  const lines = workshopLines(item, kind === 'Undying Hate' || kind === 'Heroic Tragedy');
   switch (kind) {
     case 'Against the Darkness': {
       const [bonus1, bonus2] = matchCatalog(lines, POE2_DARKNESS_MODS);

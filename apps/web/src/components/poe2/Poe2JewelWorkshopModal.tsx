@@ -47,6 +47,7 @@ export const POE2_WORKSHOP_KEYSTONE_NAMES: Record<string, { zh: string; zhTw: st
 
 export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: { socketNodeId?: number; onClose: () => void; onOpenPicker?: (nodeId: number) => void }) {
   const { build, locale, transformBuild } = useWebPobStore();
+  const ignoreJewelLimits = Boolean(build.config?.rawInputs?.ignoreJewelLimits);
   const text = (zh: string, en: string, zhTw = toTraditionalZh(zh)) => uiText(locale, zh, en, zhTw);
   const tree = getTreeForGame('poe2', build.tree.treeVersion);
   const allocated = useMemo(() => new Set([...build.tree.allocatedNodeIds, ...(getWeaponSetNodeIds(build.tree, build.activeWeaponSet))]), [build.tree, build.activeWeaponSet]);
@@ -190,7 +191,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     if (editor.edited && valid) savePoe2WorkshopSessionDraft(socket, item, build.id);
   }, [editor.edited, valid, socket, item, build.id]);
   const conflictingHistoricSockets = useMemo(() => {
-    if (!timeless && !poe2LimitedJewelKey(item)) return [] as Array<{ nodeId: number; item: Item }>;
+    if (ignoreJewelLimits || (!timeless && !poe2LimitedJewelKey(item))) return [] as Array<{ nodeId: number; item: Item }>;
     const entries: Array<{ nodeId: number; item: Item }> = [];
     for (const [nodeIdStr, itemId] of Object.entries(build.tree.socketedJewels ?? {})) {
       const nodeId = Number(nodeIdStr);
@@ -202,7 +203,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
       }
     }
     return entries;
-  }, [timeless, kind, item, build.tree.socketedJewels, build.items, socket, tree.nodes]);
+  }, [ignoreJewelLimits, timeless, item, build.tree.socketedJewels, build.items, socket, tree.nodes]);
   useEffect(() => {
     let alive = true;
     setPreview(null); setError(false);
