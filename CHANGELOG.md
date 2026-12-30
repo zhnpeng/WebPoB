@@ -1,3 +1,7 @@
+## v0.9.95 - 2026-12-30
+
+- Sync PoE 2 1.0 Spectre Spirit reservations and monster skills, Kalandra's Touch and corruption enchant affinities, Transcendent Limb imports, and keystone/passive combat calculations
+
 ## v0.9.94 - 2026-12-30
 
 - Add PoE 2 1.0 Timeless Jewel real-time seed solver, 25 Abyssal Desecrated notable overrides, live Seed Finder with Top-5 DPS/EHP preview, and official International/CN Trade2 direct search
