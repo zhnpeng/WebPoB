@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { encodeBuildToPobCode, importBuildFromCode, parseWeGamePoe2BuildWithDiagnostics } from "@webpob/codec";
-import { calculateBuild, resolveGroupActiveCandidates } from "@webpob/calc";
+import { calculateBuild, resolveGroupActiveCandidates, runCalcSetup } from "@webpob/calc";
 import { createStore } from "zustand/vanilla";
 import { getSampleBuild, registerTreeData, getTreeForGame, getGemsForGame, registerGemsData, setRegisteredGems } from "@webpob/data";
 import { showGemSkillPart } from "./combatControls";
@@ -234,6 +234,24 @@ describe("reference comparison service lifecycle", () => {
     );
     expect(result).toMatchObject({ compatibility: "game", pair: null });
     expect(api.batch).not.toHaveBeenCalled();
+  });
+  it("recalculates a PoE 2 1_0 reference with an explicit NaN Festering Wounds override", async () => {
+    const build = structuredClone(getSampleBuild("poe2"));
+    build.tree.treeVersion = "1_0";
+    registerTreeData({ ...getTreeForGame("poe2", "1_0"), version: "1_0", isOfficialFull: true });
+    const { controller, api, output } = setup(build);
+    const reference = structuredClone(build);
+    reference.config.festeringWoundsStacks = NaN;
+    reference.config.rawInputs = { multiplierFesteringWounds: 15 };
+    vi.mocked(api.batch).mockImplementation(async entries => Object.fromEntries(entries.map(({ key, build }) => [
+      key, { ...calculateBuild(build), context: output.context },
+    ])));
+
+    const result = await controller.resolve(reference, build, "en", "");
+    expect(api.batch).toHaveBeenCalledOnce();
+    expect(result?.pair).toBeTruthy();
+    const evaluated = vi.mocked(api.batch).mock.calls[0]![0].find(entry => entry.key === "reference")!.build;
+    expect(runCalcSetup(evaluated).auraEnemyDb.getEvalContext().multipliers.FesteringWounds).toBe(0);
   });
   it("does not silently normalize enemy, multipart/stage/stat-set/minion or weapon context", async () => {
     const { build, controller, api } = setup();

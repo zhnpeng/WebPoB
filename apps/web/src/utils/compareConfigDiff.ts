@@ -137,7 +137,7 @@ const rawLabels = new Map<string, [string, string, string]>([
 
 const required = createDefaultConfig();
 const numericOptions = new Set<Field>([
-  "witheredStacks", "witheredStacksFromYou", "festeringWoundsStacks", "rage", "fortificationStacks", "valour", "glory", "darkness",
+  "witheredStacks", "witheredStacksFromYou", "rage", "fortificationStacks", "valour", "glory", "darkness",
   "guardAmount", "reservedNightguard", "decayInflictedPerSecond", "adhesiveGrenadesStationary", "configBossFaceBroken",
 ]);
 
@@ -224,6 +224,8 @@ export function isValidConfigForCopy(config: unknown): config is BuildConfig {
     if (value === undefined) return !Object.hasOwn(required, key);
     if (key === "importedPartyMods") return Array.isArray(value);
     if (key === "customMods") return typeof value === "string";
+    // Stack resolution treats non-finite numeric overrides as zero.
+    if (key === "festeringWoundsStacks") return typeof value === "number";
     // Imported spellings are display aliases only. Typed config must retain canonical IDs.
     if (Object.hasOwn(configOptions, key)) return typeof value === "string" && option(key, value)?.[0] === value;
     return numericOptions.has(key) || typeof required[key] === "number"

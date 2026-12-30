@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultConfig } from "@webpob/data";
-import { buildSafeReferenceConfigPatch, diffBuildConfigs } from "./compareConfigDiff";
+import { buildSafeReferenceConfigPatch, diffBuildConfigs, isValidConfigForCopy } from "./compareConfigDiff";
 
 describe("reference combat configuration audit", () => {
   it.each([
@@ -185,6 +185,21 @@ describe("safe reference configuration", () => {
     if (!promoted.ok) throw new Error("Expected a valid patch");
     expect(promoted.patch.festeringWoundsStacks).toBe(15);
     expect(promoted.patch.rawInputs).toEqual({ enemyDistance: 20 });
+  });
+
+  it("previews and copies an explicit NaN Festering Wounds override as zero", () => {
+    const reference = { ...base, festeringWoundsStacks: NaN, rawInputs: { multiplierFesteringWounds: 15 } };
+    const context = { currentTreeVersion: "1_0", referenceTreeVersion: "1_0" };
+    expect(isValidConfigForCopy(reference)).toBe(true);
+    for (const invalid of [{ festeringWoundsStacks: "4" }, { festeringWoundsStacks: {} }, { enemyLevel: NaN }, { rage: Infinity }]) {
+      expect(isValidConfigForCopy({ ...base, ...invalid })).toBe(false);
+    }
+    const row = diffBuildConfigs(base, reference, "poe2", "en", context)
+      .find(row => row.id === "festeringWoundsStacks");
+    expect(row).toMatchObject({ changed: false, currentText: "0", referenceText: "0" });
+    expect(buildSafeReferenceConfigPatch(base, reference, "poe2", context)).toStrictEqual({
+      ok: true, patch: { ...base, festeringWoundsStacks: undefined, rawInputs: {} },
+    });
   });
 
   it.each(["0_5", "0-5", "v0_5"])("discards Festering Wounds on copy and diff with legacy version %s", treeVersion => {
