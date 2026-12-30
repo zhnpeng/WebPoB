@@ -1891,6 +1891,40 @@ async function functionalViewport(port, viewport, verify) {
   return { passed: issues.length === 0, issues, pageErrors, consoleErrors, evidence };
 }
 
+let poe2Starter;
+
+// The app starts on the PoE 1 sample when browser storage is empty. Seed the
+// real PoE 2 sample before startup for scoped checks that need the sample UI.
+async function navigateToSample(cdp, locale, gameFilter) {
+  const url = `${BASE_URL}/?lang=${locale}`;
+  if (gameFilter !== 'poe2') {
+    await cdp.send('Page.navigate', { url });
+    return;
+  }
+  poe2Starter ??= import('tsx/esm/api')
+    .then(({ tsImport }) => tsImport('../packages/data/src/samples.ts', import.meta.url))
+    .then(({ getSampleBuild }) => getSampleBuild('poe2'));
+  const snapshot = JSON.stringify({ build: await poe2Starter, locale });
+  const stamp = JSON.stringify(Date.now());
+  const { identifier } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      if (window.top !== window) return;
+      if (!localStorage.getItem('webpob_state_v1')) {
+        localStorage.setItem('webpob_state_v1', ${JSON.stringify(snapshot)});
+      }
+      window.__WEBPOB_E2E_SAMPLE__ = ${stamp};
+    })()`,
+  });
+  try {
+    await cdp.send('Page.navigate', { url });
+    await waitForBrowser(cdp, `window.__WEBPOB_E2E_SAMPLE__ === ${stamp} &&
+      window.__WEBPOB_STATE__?.().build.game === 'poe2' &&
+      window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__?.().dataLoading`, `PoE 2 ${locale} sample`);
+  } finally {
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  }
+}
+
 async function inspectFunctionalTab(cdp, context, issues) {
   const snapshot = await waitForBrowser(cdp, `(() => {
     if (!document.documentElement || !document.body) return null;
@@ -2206,15 +2240,17 @@ async function verifyTimelessSocketFinder(cdp, viewport, issues) {
   return { top, lifeBefore: before.life, lifeAfter: after.life, lifeReloaded: reloaded.life };
 }
 
-async function verifyTimelessFinder(port, viewport, builds) {
+async function verifyTimelessFinder(port, viewport, builds, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
-    const fixtureSession = await installLocalTimelessFixtures(cdp, BASE_URL);
+    const fixtureSession = gameFilter === 'poe2' ? null : await installLocalTimelessFixtures(cdp, BASE_URL);
     const localFixtures = Boolean(fixtureSession);
     if (localFixtures) console.log(`Timeless ${viewport.name}: local fixture cells; remote R2 acceptance remains separate.`);
-    const socketFinder = await verifyTimelessSocketFinder(cdp, viewport, issues);
-    const poe2 = builds.find(entry => entry.id === 'poe2-stormweaver-spark');
-    const poe1 = builds.find(entry => entry.id === 'poe1-juggernaut-heavy-strike');
-    for (const entry of [poe2, poe1]) {
+    const socketFinder = gameFilter === 'poe2' ? undefined : await verifyTimelessSocketFinder(cdp, viewport, issues);
+    const buildIds = [['poe2', 'poe2-stormweaver-spark'], ['poe1', 'poe1-juggernaut-heavy-strike']];
+    for (const [game, id] of buildIds) {
+      if (gameFilter !== 'all' && gameFilter !== game) continue;
+      const entry = builds.find(entry => entry.id === id);
+      if (!entry) throw new Error(`Missing Timeless Finder fixture: ${id}`);
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${entry.pobCode.trim()}` });
       await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().build.game === ${JSON.stringify(entry.game)} &&
@@ -2225,8 +2261,10 @@ async function verifyTimelessFinder(port, viewport, builds) {
       if (entry.game === 'poe2') {
         await setTreeToolsOpen(cdp, viewport, true);
         await waitForBrowser(cdp, `Boolean(${visible('[data-testid="open-poe2-jewel-workshop-btn"]')})`, 'PoE 2 tools mounted for Timeless exclusion');
-        if (await cdp.evaluate(`document.querySelectorAll('[data-testid="open-timeless-finder-btn"]').length`)) issues.push('PoE 2 unexpectedly renders the PoE 1 Timeless Jewel Finder');
+        const poe2FinderExcluded = !await cdp.evaluate(`document.querySelectorAll('[data-testid="open-timeless-finder-btn"]').length`);
+        if (!poe2FinderExcluded) issues.push('PoE 2 unexpectedly renders the PoE 1 Timeless Jewel Finder');
         await setTreeToolsOpen(cdp, viewport, false);
+        if (gameFilter === 'poe2') return { poe2FinderExcluded };
       }
     }
     const before = await settledCalcSnapshot(cdp);
@@ -3228,11 +3266,11 @@ async function verifyExperimentalTreeCompare(port, viewport, builds) {
   });
 }
 
-async function verifyTradeWeightedSum(port, viewport, builds) {
+async function verifyTradeWeightedSum(port, viewport, builds, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     await cdp.send('Browser.grantPermissions', { origin: BASE_URL, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
     const results = [];
-    for (const game of ['poe1', 'poe2']) {
+    for (const game of gamesForFilter(gameFilter)) {
       const entry = builds.find(b => b.id === (game === 'poe1' ? 'poe1-hierophant-spark-nova' : 'poe2-stormweaver-spark'));
       for (const locale of ['en', 'zh-CN', 'zh-TW']) {
         await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
@@ -3540,7 +3578,7 @@ async function verifyPoe2JewelWorkshop(port, viewport, builds) {
   });
 }
 
-async function verifyAnointAndTattoo(port, viewport, builds) {
+async function verifyAnointAndTattoo(port, viewport, builds, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const evidence = [];
     const visible = id => `Array.from(document.querySelectorAll('[data-testid="${id}"]')).find(el => el.getClientRects().length)`;
@@ -3550,7 +3588,9 @@ async function verifyAnointAndTattoo(port, viewport, builds) {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
         el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     };
-    for (const buildId of ['poe1-juggernaut-heavy-strike', 'poe2-stormweaver-spark']) {
+    const fixtureIds = { poe1: 'poe1-juggernaut-heavy-strike', poe2: 'poe2-stormweaver-spark' };
+    for (const game of gamesForFilter(gameFilter)) {
+      const buildId = fixtureIds[game];
       const entry = builds.find(build => build.id === buildId);
       if (!entry) throw new Error('Missing anoint fixture: ' + buildId);
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
@@ -3624,121 +3664,129 @@ async function verifyAnointAndTattoo(port, viewport, builds) {
   });
 }
 
-async function verifyItemsRunesAbyssWorkbench(port, viewport) {
+async function verifyItemsRunesAbyssWorkbench(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
-    // Part 1: PoE 2 Runes & Soul Cores Socket Editor
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
-    await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'initial sample build');
-    await setMobileMenu(cdp, viewport, true);
-    await cdpClick(
-      cdp,
-      viewport,
-      `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.trim() === 'PoE 2' && b.getClientRects().length)`,
-      'Switch to PoE 2',
-    );
-    await setMobileMenu(cdp, viewport, false);
-    await waitForBrowser(
-      cdp,
-      `window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
-      'PoE 2 sample build ready',
-    );
-    await cdpClick(cdp, viewport, navButton('装备'), 'PoE 2 Items tab');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-editor"]'))`, 'PoE 2 Rune Editor visible');
-    const beforeRune = await settledCalcSnapshot(cdp);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-rune-add-btn"]')`, 'Open PoE 2 Rune Picker');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-picker"]'))`, 'PoE 2 Rune Picker open');
-    await fillControl(cdp, `document.querySelector('[data-testid="poe2-rune-search"]')`, '钢铁');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-option-Greater Iron Rune"]'))`, 'Greater Iron Rune option');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-rune-option-Greater Iron Rune"]')`, 'Socket Greater Iron Rune');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-slot-0"]'))`, 'Socketed rune rendered');
-    const afterRune = await settledCalcSnapshot(cdp);
-    if (!(afterRune.totalDps > beforeRune.totalDps)) {
-      throw new Error(`PoE 2 Greater Iron Rune on Wand did not increase DPS (${beforeRune.totalDps} -> ${afterRune.totalDps})`);
-    }
-    await inspectFunctionalTab(cdp, `PoE 2 Rune Editor ${viewport.name}`, issues);
 
-    // Part 2: PoE 1 Abyssal Sub-Sockets + Upgraded Prefix/Suffix Rare Crafting Workbench
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
-    await waitForBrowser(
-      cdp,
-      `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
-      'PoE 1 sample build ready',
-    );
-    await cdpClick(cdp, viewport, navButton('装备'), 'PoE 1 Items tab');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="item-sub-sockets"]') && document.querySelector('[data-testid="sub-socket-row-Belt Abyssal Socket 1"]'))`,
-      'Stygian Vise Abyssal Sub-Socket visible',
-    );
-    const beforeAbyss = await settledCalcSnapshot(cdp);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="sub-socket-row-Belt Abyssal Socket 1"]')`, 'Select Belt Abyssal Socket 1');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="sub-socket-preset-abyss_spell_lightning"]'))`, 'Abyssal preset jewel button');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="sub-socket-preset-abyss_spell_lightning"]')`, 'Equip Abyssal Jewel preset');
-    await waitForBrowser(
-      cdp,
-      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; return Boolean(b.equipped['Belt Abyssal Socket 1']); })()`,
-      'Abyssal Jewel equipped in sub-socket',
-    );
-    const afterAbyss = await settledCalcSnapshot(cdp);
-    if (!(afterAbyss.life > beforeAbyss.life && afterAbyss.totalDps > beforeAbyss.totalDps)) {
-      throw new Error(`Abyssal Jewel did not increase Life & DPS (Life ${beforeAbyss.life} -> ${afterAbyss.life}, DPS ${beforeAbyss.totalDps} -> ${afterAbyss.totalDps})`);
+    const evidence = {};
+    if (gameFilter !== 'poe1') {
+      // Part 1: PoE 2 Runes & Soul Cores Socket Editor
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await navigateToSample(cdp, 'zh-CN', gameFilter);
+      if (gameFilter === 'all') {
+        await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'initial sample build');
+        await setMobileMenu(cdp, viewport, true);
+        await cdpClick(
+          cdp,
+          viewport,
+          `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.trim() === 'PoE 2' && b.getClientRects().length)`,
+          'Switch to PoE 2',
+        );
+        await setMobileMenu(cdp, viewport, false);
+      }
+      await waitForBrowser(
+        cdp,
+        `window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
+        'PoE 2 sample build ready',
+      );
+      await cdpClick(cdp, viewport, navButton('装备'), 'PoE 2 Items tab');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-editor"]'))`, 'PoE 2 Rune Editor visible');
+      const beforeRune = await settledCalcSnapshot(cdp);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-rune-add-btn"]')`, 'Open PoE 2 Rune Picker');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-picker"]'))`, 'PoE 2 Rune Picker open');
+      await fillControl(cdp, `document.querySelector('[data-testid="poe2-rune-search"]')`, '钢铁');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-option-Greater Iron Rune"]'))`, 'Greater Iron Rune option');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-rune-option-Greater Iron Rune"]')`, 'Socket Greater Iron Rune');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-rune-slot-0"]'))`, 'Socketed rune rendered');
+      const afterRune = await settledCalcSnapshot(cdp);
+      if (!(afterRune.totalDps > beforeRune.totalDps)) {
+        throw new Error(`PoE 2 Greater Iron Rune on Wand did not increase DPS (${beforeRune.totalDps} -> ${afterRune.totalDps})`);
+      }
+      await inspectFunctionalTab(cdp, `PoE 2 Rune Editor ${viewport.name}`, issues);
+      evidence.poe2RuneDps = { before: beforeRune.totalDps, after: afterRune.totalDps };
     }
 
-    // Rare Crafting Workbench is open by default on craftable slots (Belt)
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="workbench-prefix-list"]') && document.querySelector('[data-testid="workbench-suffix-list"]'))`,
-      'Workbench Prefix/Suffix lists visible by default',
-    );
-    // Add 1 extra Prefix + 1 extra Suffix via the structured searchable affix submenu
-    await cdpClick(
-      cdp,
-      viewport,
-      `Array.from(document.querySelectorAll('[data-testid="workbench-prefix-list"] button[data-testid^="workbench-slot-picker-prefix-"]')).find(b => b.querySelector('svg.lucide-plus'))`,
-      'Open empty Prefix submenu in Workbench',
-    );
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] button'))`,
-      'Prefix affix submenu open',
-    );
-    await cdpClick(
-      cdp,
-      viewport,
-      `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`,
-      'Pick Prefix from submenu',
-    );
-    await waitForBrowser(
-      cdp,
-      `!document.querySelector('[data-testid="workbench-affix-submenu"]')`,
-      'Prefix submenu closed after selection',
-    );
-    await cdpClick(
-      cdp,
-      viewport,
-      `Array.from(document.querySelectorAll('[data-testid="workbench-suffix-list"] button[data-testid^="workbench-slot-picker-suffix-"]')).find(b => b.querySelector('svg.lucide-plus'))`,
-      'Open empty Suffix submenu in Workbench',
-    );
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] button'))`,
-      'Suffix affix submenu open',
-    );
-    await cdpClick(
-      cdp,
-      viewport,
-      `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`,
-      'Pick Suffix from submenu',
-    );
-    await waitForBrowser(
-      cdp,
-      `!document.querySelector('[data-testid="workbench-affix-submenu"]')`,
-      'Suffix submenu closed after selection',
-    );
-    // Drag/adjust first Prefix roll slider to 100
-    const sliderVal = await cdp.evaluate(`(() => {
+    if (gameFilter !== 'poe2') {
+      // Part 2: PoE 1 Abyssal Sub-Sockets + Upgraded Prefix/Suffix Rare Crafting Workbench
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+      await waitForBrowser(
+        cdp,
+        `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
+        'PoE 1 sample build ready',
+      );
+      await cdpClick(cdp, viewport, navButton('装备'), 'PoE 1 Items tab');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="item-sub-sockets"]') && document.querySelector('[data-testid="sub-socket-row-Belt Abyssal Socket 1"]'))`,
+        'Stygian Vise Abyssal Sub-Socket visible',
+      );
+      const beforeAbyss = await settledCalcSnapshot(cdp);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="sub-socket-row-Belt Abyssal Socket 1"]')`, 'Select Belt Abyssal Socket 1');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="sub-socket-preset-abyss_spell_lightning"]'))`, 'Abyssal preset jewel button');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="sub-socket-preset-abyss_spell_lightning"]')`, 'Equip Abyssal Jewel preset');
+      await waitForBrowser(
+        cdp,
+        `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; return Boolean(b.equipped['Belt Abyssal Socket 1']); })()`,
+        'Abyssal Jewel equipped in sub-socket',
+      );
+      const afterAbyss = await settledCalcSnapshot(cdp);
+      if (!(afterAbyss.life > beforeAbyss.life && afterAbyss.totalDps > beforeAbyss.totalDps)) {
+        throw new Error(`Abyssal Jewel did not increase Life & DPS (Life ${beforeAbyss.life} -> ${afterAbyss.life}, DPS ${beforeAbyss.totalDps} -> ${afterAbyss.totalDps})`);
+      }
+
+      // Rare Crafting Workbench is open by default on craftable slots (Belt)
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="workbench-prefix-list"]') && document.querySelector('[data-testid="workbench-suffix-list"]'))`,
+        'Workbench Prefix/Suffix lists visible by default',
+      );
+      // Add 1 extra Prefix + 1 extra Suffix via the structured searchable affix submenu
+      await cdpClick(
+        cdp,
+        viewport,
+        `Array.from(document.querySelectorAll('[data-testid="workbench-prefix-list"] button[data-testid^="workbench-slot-picker-prefix-"]')).find(b => b.querySelector('svg.lucide-plus'))`,
+        'Open empty Prefix submenu in Workbench',
+      );
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] button'))`,
+        'Prefix affix submenu open',
+      );
+      await cdpClick(
+        cdp,
+        viewport,
+        `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`,
+        'Pick Prefix from submenu',
+      );
+      await waitForBrowser(
+        cdp,
+        `!document.querySelector('[data-testid="workbench-affix-submenu"]')`,
+        'Prefix submenu closed after selection',
+      );
+      await cdpClick(
+        cdp,
+        viewport,
+        `Array.from(document.querySelectorAll('[data-testid="workbench-suffix-list"] button[data-testid^="workbench-slot-picker-suffix-"]')).find(b => b.querySelector('svg.lucide-plus'))`,
+        'Open empty Suffix submenu in Workbench',
+      );
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] button'))`,
+        'Suffix affix submenu open',
+      );
+      await cdpClick(
+        cdp,
+        viewport,
+        `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`,
+        'Pick Suffix from submenu',
+      );
+      await waitForBrowser(
+        cdp,
+        `!document.querySelector('[data-testid="workbench-affix-submenu"]')`,
+        'Suffix submenu closed after selection',
+      );
+      // Drag/adjust first Prefix roll slider to 100
+      const sliderVal = await cdp.evaluate(`(() => {
       const slider = document.querySelector('[data-testid="workbench-prefix-list"] input[type="range"]');
       if (!slider) throw new Error('Missing workbench roll slider');
       slider.scrollIntoView({ block: 'center' });
@@ -3748,132 +3796,136 @@ async function verifyItemsRunesAbyssWorkbench(port, viewport) {
       slider.dispatchEvent(new Event('change', { bubbles: true }));
       return slider.value;
     })()`);
-    if (sliderVal !== '100') throw new Error(`Expected workbench roll slider to be 100, got ${sliderVal}`);
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="workbench-prefix-list"]').innerText.includes('100%')`,
-      'Roll slider live preview 100%',
-    );
+      if (sliderVal !== '100') throw new Error(`Expected workbench roll slider to be 100, got ${sliderVal}`);
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="workbench-prefix-list"]').innerText.includes('100%')`,
+        'Roll slider live preview 100%',
+      );
 
-    const beforeCraft = await settledCalcSnapshot(cdp);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip Crafted Rare Item');
-    await waitForBrowser(
-      cdp,
-      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; const belt = b.items[b.equipped['Belt']]; return Boolean(belt && belt.name.startsWith('Crafted ')); })()`,
-      'Crafted rare item equipped',
-    );
-    const afterCraft = await settledCalcSnapshot(cdp);
-    if (
-      afterCraft.life === beforeCraft.life &&
-      afterCraft.totalDps === beforeCraft.totalDps &&
-      afterCraft.effectiveHitPool === beforeCraft.effectiveHitPool
-    ) {
-      throw new Error(`Equipping crafted rare item did not change live stats (${JSON.stringify({ beforeCraft, afterCraft })})`);
+      const beforeCraft = await settledCalcSnapshot(cdp);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip Crafted Rare Item');
+      await waitForBrowser(
+        cdp,
+        `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build; const belt = b.items[b.equipped['Belt']]; return Boolean(belt && belt.name.startsWith('Crafted ')); })()`,
+        'Crafted rare item equipped',
+      );
+      const afterCraft = await settledCalcSnapshot(cdp);
+      if (
+        afterCraft.life === beforeCraft.life &&
+        afterCraft.totalDps === beforeCraft.totalDps &&
+        afterCraft.effectiveHitPool === beforeCraft.effectiveHitPool
+      ) {
+        throw new Error(`Equipping crafted rare item did not change live stats (${JSON.stringify({ beforeCraft, afterCraft })})`);
+      }
+      await inspectFunctionalTab(cdp, `PoE 1 Abyss & Workbench ${viewport.name}`, issues);
+      evidence.poe1Abyss = { beforeLife: beforeAbyss.life, afterLife: afterAbyss.life, beforeDps: beforeAbyss.totalDps, afterDps: afterAbyss.totalDps };
+      evidence.poe1Craft = { beforeLife: beforeCraft.life, afterLife: afterCraft.life, beforeEhp: beforeCraft.effectiveHitPool, afterEhp: afterCraft.effectiveHitPool };
     }
-    await inspectFunctionalTab(cdp, `PoE 1 Abyss & Workbench ${viewport.name}`, issues);
 
-    return {
-      poe2RuneDps: { before: beforeRune.totalDps, after: afterRune.totalDps },
-      poe1Abyss: { beforeLife: beforeAbyss.life, afterLife: afterAbyss.life, beforeDps: beforeAbyss.totalDps, afterDps: afterAbyss.totalDps },
-      poe1Craft: { beforeLife: beforeCraft.life, afterLife: afterCraft.life, beforeEhp: beforeCraft.effectiveHitPool, afterEhp: afterCraft.effectiveHitPool },
-    };
+    return evidence;
   });
 }
 
-async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
+async function verifyItemsGroupingAndStructuredWorkbench(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
-    // 1. PoE 2 zh-TW: Equipment Slot Grouping + Side-by-Side Split + Structured Affix Pools + Tier Picker + Corrupted Implicit
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
-    await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'initial zh-TW build');
-    await setMobileMenu(cdp, viewport, true);
-    await cdpClick(
-      cdp,
-      viewport,
-      `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.trim() === 'PoE 2' && b.getClientRects().length)`,
-      'Switch to PoE 2 (zh-TW)',
-    );
-    await setMobileMenu(cdp, viewport, false);
-    await waitForBrowser(
-      cdp,
-      `window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
-      'PoE 2 zh-TW sample build ready',
-    );
-    await cdpClick(cdp, viewport, navButton('裝備'), 'PoE 2 zh-TW Items tab');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="slot-group-weapons"]') && document.querySelector('[data-testid="slot-group-charms"]') && Number(document.querySelector('[data-testid="workbench-base-picker"]')?.dataset.baseCount) > 0)`,
-      'PoE 2 grouped slots and structured workbench loaded',
-    );
 
-    // Searchable Base & Subtype Picker on Weapon 1: open submenu, verify subtype filter pills, search inside options, select a Wand
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open Weapon 1 base picker');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelector('[data-testid="workbench-base-subtype-wand"]') && document.querySelectorAll('[data-testid="workbench-base-option"]').length > 50)`,
-      'Weapon 1 searchable base submenu and subtype pills visible',
-    );
-    const openBaseOverflow = await cdp.evaluate(`({
+    const evidence = {};
+    if (gameFilter !== 'poe1') {
+      // 1. PoE 2 zh-TW: Equipment Slot Grouping + Side-by-Side Split + Structured Affix Pools + Tier Picker + Corrupted Implicit
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await navigateToSample(cdp, 'zh-TW', gameFilter);
+      if (gameFilter === 'all') {
+        await waitForBrowser(cdp, `window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'initial zh-TW build');
+        await setMobileMenu(cdp, viewport, true);
+        await cdpClick(
+          cdp,
+          viewport,
+          `Array.from(document.querySelectorAll('header button')).find(b => b.textContent.trim() === 'PoE 2' && b.getClientRects().length)`,
+          'Switch to PoE 2 (zh-TW)',
+        );
+        await setMobileMenu(cdp, viewport, false);
+      }
+      await waitForBrowser(
+        cdp,
+        `window.__WEBPOB_STATE__?.().build.game === 'poe2' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
+        'PoE 2 zh-TW sample build ready',
+      );
+      await cdpClick(cdp, viewport, navButton('裝備'), 'PoE 2 zh-TW Items tab');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="slot-group-weapons"]') && document.querySelector('[data-testid="slot-group-charms"]') && Number(document.querySelector('[data-testid="workbench-base-picker"]')?.dataset.baseCount) > 0)`,
+        'PoE 2 grouped slots and structured workbench loaded',
+      );
+
+      // Searchable Base & Subtype Picker on Weapon 1: open submenu, verify subtype filter pills, search inside options, select a Wand
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open Weapon 1 base picker');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelector('[data-testid="workbench-base-subtype-wand"]') && document.querySelectorAll('[data-testid="workbench-base-option"]').length > 50)`,
+        'Weapon 1 searchable base submenu and subtype pills visible',
+      );
+      const openBaseOverflow = await cdp.evaluate(`({
       doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       main: document.querySelector('main') ? document.querySelector('main').scrollWidth - document.querySelector('main').clientWidth : 0,
     })`);
-    if (openBaseOverflow.doc > 1 || openBaseOverflow.main > 1) {
-      issues.push(`PoE 2 Weapon 1 open base submenu ${viewport.name}: horizontal overflow (${JSON.stringify(openBaseOverflow)})`);
-    }
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-subtype-wand"]')`, 'Filter Weapon 1 to Wand subtype');
-    await waitForBrowser(
-      cdp,
-      `(() => {
+      if (openBaseOverflow.doc > 1 || openBaseOverflow.main > 1) {
+        issues.push(`PoE 2 Weapon 1 open base submenu ${viewport.name}: horizontal overflow (${JSON.stringify(openBaseOverflow)})`);
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-subtype-wand"]')`, 'Filter Weapon 1 to Wand subtype');
+      await waitForBrowser(
+        cdp,
+        `(() => {
         const pill = document.querySelector('[data-testid="workbench-base-subtype-wand"]');
         const opts = Array.from(document.querySelectorAll('[data-testid="workbench-base-option"]'));
         return pill?.getAttribute('aria-pressed') === 'true' && opts.length > 0 && opts.length < 40 && opts.some(o => o.dataset.baseName === 'Dueling Wand') && !opts.some(o => /Bow|Sword|Mace|Axe|Spear|Crossbow/i.test(o.dataset.baseName || ''));
       })()`,
-      'Weapon 1 filtered to Wand bases only',
-    );
-    await fillControl(cdp, `document.querySelector('[data-testid="workbench-base-search"]')`, 'Dueling');
-    await waitForBrowser(
-      cdp,
-      `(() => {
+        'Weapon 1 filtered to Wand bases only',
+      );
+      await fillControl(cdp, `document.querySelector('[data-testid="workbench-base-search"]')`, 'Dueling');
+      await waitForBrowser(
+        cdp,
+        `(() => {
         const opts = Array.from(document.querySelectorAll('[data-testid="workbench-base-option"]'));
         return opts.length >= 1 && opts.some(o => o.dataset.baseName === 'Dueling Wand');
       })()`,
-      'In-dropdown base search matched Dueling Wand',
-    );
-    const wandOptionText = await cdp.evaluate(`document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]')?.innerText || ''`);
-    if (!/[\u4e00-\u9fff]/.test(wandOptionText) || /\[[^|\]]+\|[^\]]+\]/.test(wandOptionText)) {
-      throw new Error(`Weapon 1 zh-TW base option localization check failed: ${wandOptionText}`);
-    }
-    // IME composition Enter (keyCode 229) must NOT submit or close the base search submenu
-    await cdp.evaluate(`(() => {
+        'In-dropdown base search matched Dueling Wand',
+      );
+      const wandOptionText = await cdp.evaluate(`document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]')?.innerText || ''`);
+      if (!/[\u4e00-\u9fff]/.test(wandOptionText) || /\[[^|\]]+\|[^\]]+\]/.test(wandOptionText)) {
+        throw new Error(`Weapon 1 zh-TW base option localization check failed: ${wandOptionText}`);
+      }
+      // IME composition Enter (keyCode 229) must NOT submit or close the base search submenu
+      await cdp.evaluate(`(() => {
       const input = document.querySelector('[data-testid="workbench-base-search"]');
       const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
       Object.defineProperty(ev, 'keyCode', { value: 229 });
       input.dispatchEvent(ev);
     })()`);
-    await sleep(100);
-    if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-testid="workbench-base-submenu"]'))`))) {
-      throw new Error('IME composition Enter unexpectedly closed base picker submenu');
-    }
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]')`, 'Select Dueling Wand from searchable base menu');
-    await waitForBrowser(
-      cdp,
-      `!document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelector('[data-testid="workbench-base-picker"]')?.dataset.baseName === 'Dueling Wand'`,
-      'Base picker updated to Dueling Wand and submenu closed',
-    );
-    // Reselecting the already-selected base must preserve expanded P4 slots without resetting draft
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-add-prefix-slot"]')`, 'Expand Dueling Wand to 4 prefix slots');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid^="workbench-prefix-slot-"]').length === 4`, 'Dueling Wand P4 expanded');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Reopen base picker on Dueling Wand');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]'))`, 'Dueling Wand option visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]')`, 'Reselect current Dueling Wand');
-    await waitForBrowser(
-      cdp,
-      `!document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelectorAll('[data-testid^="workbench-prefix-slot-"]').length === 4`,
-      'Reselecting current base preserved 4-prefix draft',
-    );
+      await sleep(100);
+      if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-testid="workbench-base-submenu"]'))`))) {
+        throw new Error('IME composition Enter unexpectedly closed base picker submenu');
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]')`, 'Select Dueling Wand from searchable base menu');
+      await waitForBrowser(
+        cdp,
+        `!document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelector('[data-testid="workbench-base-picker"]')?.dataset.baseName === 'Dueling Wand'`,
+        'Base picker updated to Dueling Wand and submenu closed',
+      );
+      // Reselecting the already-selected base must preserve expanded P4 slots without resetting draft
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-add-prefix-slot"]')`, 'Expand Dueling Wand to 4 prefix slots');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid^="workbench-prefix-slot-"]').length === 4`, 'Dueling Wand P4 expanded');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Reopen base picker on Dueling Wand');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]'))`, 'Dueling Wand option visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-option"][data-base-name="Dueling Wand"]')`, 'Reselect current Dueling Wand');
+      await waitForBrowser(
+        cdp,
+        `!document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelectorAll('[data-testid^="workbench-prefix-slot-"]').length === 4`,
+        'Reselecting current base preserved 4-prefix draft',
+      );
 
-    // Verify all 5 PoE 2 slot groups + Jewels section render, and collapse/expand works
-    const poe2Groups = await cdp.evaluate(`({
+      // Verify all 5 PoE 2 slot groups + Jewels section render, and collapse/expand works
+      const poe2Groups = await cdp.evaluate(`({
       weapons: Boolean(document.querySelector('[data-testid="slot-group-weapons"]')),
       armour: Boolean(document.querySelector('[data-testid="slot-group-armour"]')),
       accessories: Boolean(document.querySelector('[data-testid="slot-group-accessories"]')),
@@ -3881,36 +3933,36 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
       charms: Boolean(document.querySelector('[data-testid="slot-group-charms"]')),
       jewels: Boolean(document.querySelector('[data-testid="items-jewel-sockets-section"]')),
     })`);
-    for (const [k, ok] of Object.entries(poe2Groups)) {
-      if (!ok) throw new Error(`Missing PoE 2 slot group section: ${k}`);
-    }
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="slot-group-toggle-flasks"]')`, 'Collapse flasks group');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="equipment-slot-Flask 1"]')`, 'Flask 1 hidden when group collapsed');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="slot-group-toggle-flasks"]')`, 'Re-expand flasks group');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="equipment-slot-Flask 1"]'))`, 'Flask 1 visible when group re-expanded');
+      for (const [k, ok] of Object.entries(poe2Groups)) {
+        if (!ok) throw new Error(`Missing PoE 2 slot group section: ${k}`);
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="slot-group-toggle-flasks"]')`, 'Collapse flasks group');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="equipment-slot-Flask 1"]')`, 'Flask 1 hidden when group collapsed');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="slot-group-toggle-flasks"]')`, 'Re-expand flasks group');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="equipment-slot-Flask 1"]'))`, 'Flask 1 visible when group re-expanded');
 
-    // Charm 1 now opens Magic-only Charm Crafting Workbench (no Rare toggle, all 13 Charm bases)
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Charm 1"]')`, 'Select Charm 1');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="rare-workbench"]') && !document.querySelector('[data-testid="workbench-rarity-toggle"]') && Number(document.querySelector('[data-testid="workbench-base-picker"]')?.getAttribute('data-base-count') || 0) >= 13)`,
-      'Magic-only Charm Workbench open for Charm slot',
-    );
+      // Charm 1 now opens Magic-only Charm Crafting Workbench (no Rare toggle, all 13 Charm bases)
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Charm 1"]')`, 'Select Charm 1');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="rare-workbench"]') && !document.querySelector('[data-testid="workbench-rarity-toggle"]') && Number(document.querySelector('[data-testid="workbench-base-picker"]')?.getAttribute('data-base-count') || 0) >= 13)`,
+        'Magic-only Charm Workbench open for Charm slot',
+      );
 
-    // Select Body Armour -> test 1-click Load Equipped Item into workbench
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Body Armour"]')`, 'Select Body Armour');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-load-equipped-btn"]'))`, 'Load Equipped button visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-load-equipped-btn"]')`, 'Load Equipped Body Armour');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="rare-workbench"] [role="status"]'))`,
-      'Load equipped feedback displayed',
-    );
+      // Select Body Armour -> test 1-click Load Equipped Item into workbench
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Body Armour"]')`, 'Select Body Armour');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-load-equipped-btn"]'))`, 'Load Equipped button visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-load-equipped-btn"]')`, 'Load Equipped Body Armour');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="rare-workbench"] [role="status"]'))`,
+        'Load equipped feedback displayed',
+      );
 
-    // On Desktop, verify side-by-side split & zero overflow at BOTH 1440x860 AND 1280x800
-    if (viewport.name === 'desktop') {
-      const checkSideBySide = async (label) => {
-        const geo = await cdp.evaluate(`(() => {
+      // On Desktop, verify side-by-side split & zero overflow at BOTH 1440x860 AND 1280x800
+      if (viewport.name === 'desktop') {
+        const checkSideBySide = async (label) => {
+          const geo = await cdp.evaluate(`(() => {
           const split = document.querySelector('[data-testid="items-workspace-split"]');
           const bench = document.querySelector('[data-testid="rare-workbench"]');
           const card = split?.firstElementChild;
@@ -3924,24 +3976,24 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
             benchWidth: bench ? Math.round(bench.getBoundingClientRect().width) : 0,
           };
         })()`);
-        if (!geo.sideBySide) throw new Error(`${label}: workbench is not side-by-side with item card (${JSON.stringify(geo)})`);
-        if (geo.docOverflow > 1 || geo.mainOverflow > 1) {
-          issues.push(`${label}: horizontal overflow detected (${JSON.stringify(geo)})`);
-        }
-      };
-      await checkSideBySide('Desktop 1440x860');
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
-      await new Promise((r) => setTimeout(r, 150));
-      await checkSideBySide('Laptop 1280x800');
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
-      await new Promise((r) => setTimeout(r, 150));
-    }
+          if (!geo.sideBySide) throw new Error(`${label}: workbench is not side-by-side with item card (${JSON.stringify(geo)})`);
+          if (geo.docOverflow > 1 || geo.mainOverflow > 1) {
+            issues.push(`${label}: horizontal overflow detected (${JSON.stringify(geo)})`);
+          }
+        };
+        await checkSideBySide('Desktop 1440x860');
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await new Promise((r) => setTimeout(r, 150));
+        await checkSideBySide('Laptop 1280x800');
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+        await new Promise((r) => setTimeout(r, 150));
+      }
 
-    // Select Ring 1 -> verify slot-level base filtering (only Ring bases in zh-TW) + in-dropdown base search + Abyss + Breach + Base T-tier + Corrupted Implicit
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 1"]')`, 'Select Ring 1');
-    await waitForBrowser(
-      cdp,
-      `(() => {
+      // Select Ring 1 -> verify slot-level base filtering (only Ring bases in zh-TW) + in-dropdown base search + Abyss + Breach + Base T-tier + Corrupted Implicit
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 1"]')`, 'Select Ring 1');
+      await waitForBrowser(
+        cdp,
+        `(() => {
         // Body Armour also has an Abyss pool. The slot-change effect resets the loaded draft and closes the picker.
         const bench = document.querySelector('[data-testid="rare-workbench"]');
         const picker = bench?.querySelector('[data-testid="workbench-base-picker"]');
@@ -3950,16 +4002,16 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
         const pool = bench.querySelector('[data-testid="workbench-slot-pool-prefix-0"]');
         return Boolean(pool && Array.from(pool.options).some(o => o.value === 'abyss' && !o.textContent.includes('(0)')));
       })()`,
-      'Ring 1 official bases and Abyss/Breach pools ready',
-    );
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open Ring 1 searchable base menu');
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="workbench-base-picker"]')?.getAttribute('aria-expanded') === 'true' &&
+        'Ring 1 official bases and Abyss/Breach pools ready',
+      );
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open Ring 1 searchable base menu');
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="workbench-base-picker"]')?.getAttribute('aria-expanded') === 'true' &&
         document.querySelectorAll('[data-testid="workbench-base-option"]').length >= 3`,
-      'Ring 1 base options visible in submenu',
-    );
-    const ringBaseCheck = await cdp.evaluate(`(() => {
+        'Ring 1 base options visible in submenu',
+      );
+      const ringBaseCheck = await cdp.evaluate(`(() => {
       const opts = Array.from(document.querySelectorAll('[data-testid="workbench-base-option"]')).map(o => ({ v: o.dataset.baseName || '', t: o.innerText || '' }));
       return {
         count: opts.length,
@@ -3968,80 +4020,80 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
         hasLocalizedCjk: opts.some(o => /[\\u4e00-\\u9fff]/.test(o.t)),
       };
     })()`);
-    if (ringBaseCheck.hasSubtypesBar || !ringBaseCheck.allRingLike || !ringBaseCheck.hasLocalizedCjk) {
-      throw new Error(`Ring 1 base filter check failed: ${JSON.stringify(ringBaseCheck)}`);
-    }
-    await fillControl(cdp, `document.querySelector('[data-testid="workbench-base-search"]')`, '裂痕');
-    await waitForBrowser(
-      cdp,
-      `(() => {
+      if (ringBaseCheck.hasSubtypesBar || !ringBaseCheck.allRingLike || !ringBaseCheck.hasLocalizedCjk) {
+        throw new Error(`Ring 1 base filter check failed: ${JSON.stringify(ringBaseCheck)}`);
+      }
+      await fillControl(cdp, `document.querySelector('[data-testid="workbench-base-search"]')`, '裂痕');
+      await waitForBrowser(
+        cdp,
+        `(() => {
         const opts = Array.from(document.querySelectorAll('[data-testid="workbench-base-option"]'));
         return opts.length >= 1 && opts.every(o => /Breach Ring/i.test(o.dataset.baseName || '') || /裂痕|裂隙/.test(o.innerText || ''));
       })()`,
-      'Ring 1 in-dropdown CJK search narrowed to Breach Ring',
-    );
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-option"]')`, 'Select searched Breach Ring');
-    await waitForBrowser(
-      cdp,
-      `!document.querySelector('[data-testid="workbench-base-submenu"]') && /Breach Ring/i.test(document.querySelector('[data-testid="workbench-base-picker"]')?.dataset.baseName || '')`,
-      'Breach Ring selected from searchable base picker',
-    );
+        'Ring 1 in-dropdown CJK search narrowed to Breach Ring',
+      );
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-option"]')`, 'Select searched Breach Ring');
+      await waitForBrowser(
+        cdp,
+        `!document.querySelector('[data-testid="workbench-base-submenu"]') && /Breach Ring/i.test(document.querySelector('[data-testid="workbench-base-picker"]')?.dataset.baseName || '')`,
+        'Breach Ring selected from searchable base picker',
+      );
 
-    const selectPool = async (testId, poolVal) => {
-      await cdp.evaluate(`(() => {
+      const selectPool = async (testId, poolVal) => {
+        await cdp.evaluate(`(() => {
         const sel = document.querySelector('[data-testid="${testId}"]');
         if (!sel) throw new Error('Missing pool select ${testId}');
         const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
         setter.call(sel, ${JSON.stringify(poolVal)});
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
-    };
+      };
 
-    // P1: Abyss (Desecrated) pool -> open submenu -> verify zh-TW localized & zero markup -> pick first
-    await selectPool('workbench-slot-pool-prefix-0', 'abyss');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-0"]')`, 'Open P1 Abyss submenu');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'Abyss submenu entries');
-    const abyssText = await cdp.evaluate(`document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto').innerText`);
-    if (!/[\u4e00-\u9fff]/.test(abyssText) || /\[[^|\]]+\|[^\]]+\]/.test(abyssText)) {
-      throw new Error(`PoE 2 Abyss zh-TW localization check failed: ${abyssText.slice(0, 200)}`);
-    }
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P1 Abyss mod');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P1 submenu closed');
+      // P1: Abyss (Desecrated) pool -> open submenu -> verify zh-TW localized & zero markup -> pick first
+      await selectPool('workbench-slot-pool-prefix-0', 'abyss');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-0"]')`, 'Open P1 Abyss submenu');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'Abyss submenu entries');
+      const abyssText = await cdp.evaluate(`document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto').innerText`);
+      if (!/[\u4e00-\u9fff]/.test(abyssText) || /\[[^|\]]+\|[^\]]+\]/.test(abyssText)) {
+        throw new Error(`PoE 2 Abyss zh-TW localization check failed: ${abyssText.slice(0, 200)}`);
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P1 Abyss mod');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P1 submenu closed');
 
-    // P2: Breach pool -> open submenu -> verify zh-TW localized & zero markup -> pick first
-    await selectPool('workbench-slot-pool-prefix-1', 'breach');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-1"]')`, 'Open P2 Breach submenu');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'Breach submenu entries');
-    const breachText = await cdp.evaluate(`document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto').innerText`);
-    if (!/[\u4e00-\u9fff]/.test(breachText) || /\[[^|\]]+\|[^\]]+\]/.test(breachText)) {
-      throw new Error(`PoE 2 Breach zh-TW localization check failed: ${breachText.slice(0, 200)}`);
-    }
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P2 Breach mod');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P2 submenu closed');
+      // P2: Breach pool -> open submenu -> verify zh-TW localized & zero markup -> pick first
+      await selectPool('workbench-slot-pool-prefix-1', 'breach');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-1"]')`, 'Open P2 Breach submenu');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'Breach submenu entries');
+      const breachText = await cdp.evaluate(`document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto').innerText`);
+      if (!/[\u4e00-\u9fff]/.test(breachText) || /\[[^|\]]+\|[^\]]+\]/.test(breachText)) {
+        throw new Error(`PoE 2 Breach zh-TW localization check failed: ${breachText.slice(0, 200)}`);
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P2 Breach mod');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P2 submenu closed');
 
-    // P3 + dynamic P4 slot expansion (PoE 2 extra prefix support): add P4, fill P3 & P4, verify 4 prefixes craft cleanly
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-add-prefix-slot"]')`, 'Expand Prefix slots to P4');
-    await waitForBrowser(
-      cdp,
-      `document.querySelectorAll('[data-testid^="workbench-prefix-slot-"]').length === 4 && Boolean(document.querySelector('[data-testid="workbench-remove-prefix-slot"]'))`,
-      'P4 prefix slot expanded with shrink button',
-    );
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-2"]')`, 'Open P3 submenu');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'P3 submenu entries');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P3 mod');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P3 submenu closed');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-3"]')`, 'Open P4 submenu');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'P4 submenu entries');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P4 mod');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P4 submenu closed');
+      // P3 + dynamic P4 slot expansion (PoE 2 extra prefix support): add P4, fill P3 & P4, verify 4 prefixes craft cleanly
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-add-prefix-slot"]')`, 'Expand Prefix slots to P4');
+      await waitForBrowser(
+        cdp,
+        `document.querySelectorAll('[data-testid^="workbench-prefix-slot-"]').length === 4 && Boolean(document.querySelector('[data-testid="workbench-remove-prefix-slot"]'))`,
+        'P4 prefix slot expanded with shrink button',
+      );
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-2"]')`, 'Open P3 submenu');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'P3 submenu entries');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P3 mod');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P3 submenu closed');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-prefix-3"]')`, 'Open P4 submenu');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'P4 submenu entries');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick P4 mod');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'P4 submenu closed');
 
-    // S1: Switch right-side T-tier dropdown to a lower tier and verify live text updates
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="workbench-slot-tier-suffix-0"]')?.options.length >= 2`,
-      'S1 right-side T-tier selector visible with multiple tiers',
-    );
-    const tierChange = await cdp.evaluate(`(() => {
+      // S1: Switch right-side T-tier dropdown to a lower tier and verify live text updates
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="workbench-slot-tier-suffix-0"]')?.options.length >= 2`,
+        'S1 right-side T-tier selector visible with multiple tiers',
+      );
+      const tierChange = await cdp.evaluate(`(() => {
       const pickerBtn = document.querySelector('[data-testid="workbench-slot-picker-suffix-0"]');
       const beforeText = pickerBtn ? pickerBtn.innerText.trim() : '';
       const sel = document.querySelector('[data-testid="workbench-slot-tier-suffix-0"]');
@@ -4051,28 +4103,28 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
       sel.dispatchEvent(new Event('change', { bubbles: true }));
       return { beforeText, nextVal, tierCount: sel.options.length };
     })()`);
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="workbench-slot-picker-suffix-0"]')?.innerText.trim() !== ${JSON.stringify(tierChange.beforeText)}`,
-      'S1 affix text updated after switching T-tier',
-    );
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="workbench-slot-picker-suffix-0"]')?.innerText.trim() !== ${JSON.stringify(tierChange.beforeText)}`,
+        'S1 affix text updated after switching T-tier',
+      );
 
-    // Corrupted Implicit slot -> pick a localized zh-TW corrupted implicit
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-corrupted-picker"]')`, 'Open Corrupted Implicit submenu');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'Corrupted Implicit entries');
-    const corrText = await cdp.evaluate(`document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto').innerText`);
-    if (!/[\u4e00-\u9fff]/.test(corrText) || /\[[^|\]]+\|[^\]]+\]/.test(corrText)) {
-      throw new Error(`PoE 2 Corrupted zh-TW localization check failed: ${corrText.slice(0, 200)}`);
-    }
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Corrupted Implicit');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-corrupted-clear"]'))`, 'Corrupted Implicit selected');
+      // Corrupted Implicit slot -> pick a localized zh-TW corrupted implicit
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-corrupted-picker"]')`, 'Open Corrupted Implicit submenu');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button').length > 0`, 'Corrupted Implicit entries');
+      const corrText = await cdp.evaluate(`document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto').innerText`);
+      if (!/[\u4e00-\u9fff]/.test(corrText) || /\[[^|\]]+\|[^\]]+\]/.test(corrText)) {
+        throw new Error(`PoE 2 Corrupted zh-TW localization check failed: ${corrText.slice(0, 200)}`);
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Corrupted Implicit');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-corrupted-clear"]'))`, 'Corrupted Implicit selected');
 
-    // The finished delta wraps the equip button onto a new line on mobile. Wait before measuring its click point.
-    await waitForBrowser(cdp, `(() => {
+      // The finished delta wraps the equip button onto a new line on mobile. Wait before measuring its click point.
+      await waitForBrowser(cdp, `(() => {
       const delta = document.querySelector('[data-testid="rare-workbench"] [aria-live="polite"]')?.textContent;
       return delta?.includes('ΔDPS') && (delta.includes('ΔEHP') || delta.includes('Δ有效血池'));
     })()`, 'Corrupted Breach Ring worker preview');
-    const ringDraft = await cdp.evaluate(`(() => {
+      const ringDraft = await cdp.evaluate(`(() => {
       const filled = kind => document.querySelectorAll('[data-testid^="workbench-toggle-crafted-' + kind + '-"]').length;
       document.addEventListener('click', event => {
         window.__ringClickTarget = event.target.closest('[data-testid]')?.dataset.testid || event.target.tagName;
@@ -4080,85 +4132,89 @@ async function verifyItemsGroupingAndStructuredWorkbench(port, viewport) {
       return { prefixes: filled('prefix'), suffixes: filled('suffix'),
         corrupted: Boolean(document.querySelector('[data-testid="workbench-corrupted-clear"]')) };
     })()`);
-    if (ringDraft.prefixes !== 4 || ringDraft.suffixes < 2 || !ringDraft.corrupted) {
-      throw new Error(`Incomplete Breach Ring draft: ${JSON.stringify(ringDraft)}`);
-    }
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip crafted PoE 2 Ring');
-    const ringClickTarget = await cdp.evaluate('window.__ringClickTarget');
-    if (ringClickTarget !== 'workbench-equip-btn') throw new Error(`Ring equip click hit ${ringClickTarget || 'no target'}`);
-    const savedRing = await waitForBrowser(
-      cdp,
-      `(() => {
+      if (ringDraft.prefixes !== 4 || ringDraft.suffixes < 2 || !ringDraft.corrupted) {
+        throw new Error(`Incomplete Breach Ring draft: ${JSON.stringify(ringDraft)}`);
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip crafted PoE 2 Ring');
+      const ringClickTarget = await cdp.evaluate('window.__ringClickTarget');
+      if (ringClickTarget !== 'workbench-equip-btn') throw new Error(`Ring equip click hit ${ringClickTarget || 'no target'}`);
+      const savedRing = await waitForBrowser(
+        cdp,
+        `(() => {
         const b = JSON.parse(localStorage.getItem('webpob_state_v1')).build;
         const r = b.items[b.equipped['Ring 1']];
         return r && r.name.startsWith('Crafted ') && r.corrupted === true && r.implicits.length > 0 && r.explicits.length >= 6 &&
           { corrupted: r.corrupted, implicits: r.implicits.length, explicits: r.explicits.length };
       })()`,
-      'Crafted corrupted Ring with 4+ prefixes equipped',
-    );
-    await inspectFunctionalTab(cdp, `PoE 2 zh-TW Grouped Items & Workbench ${viewport.name}`, issues);
+        'Crafted corrupted Ring with 4+ prefixes equipped',
+      );
+      await inspectFunctionalTab(cdp, `PoE 2 zh-TW Grouped Items & Workbench ${viewport.name}`, issues);
+      Object.assign(evidence, {
+        poe2RingBases: ringBaseCheck.count,
+        poe2TierCount: tierChange.tierCount,
+        ringDraft, ringClickTarget, savedRing,
+      });
+    }
 
-    // 2. PoE 1 zh-CN: verify PoE 1 slot groups (no charms) + crafted & influence pools available
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
-    await waitForBrowser(
-      cdp,
-      `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
-      'PoE 1 zh-CN sample build ready',
-    );
-    await cdpClick(cdp, viewport, navButton('装备'), 'PoE 1 zh-CN Items tab');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="slot-group-weapons"]') && document.querySelector('[data-testid="slot-group-flasks"]') && !document.querySelector('[data-testid="slot-group-charms"]'))`,
-      'PoE 1 slot groups rendered cleanly',
-    );
-    // PoE 1 sample Weapon 1 equips Unique Void Battery -> Unique Workbench opens first; switch to Rare Replacement
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="poe1-unique-workbench"]'))`,
-      'PoE 1 Unique Workbench visible for Void Battery',
-    );
-    await cdpClick(
-      cdp,
-      viewport,
-      `Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === '新建稀有替换')`,
-      'Switch PoE 1 Weapon 1 to New rare replacement workbench',
-    );
-    await waitForBrowser(
-      cdp,
-      `(() => {
+    if (gameFilter !== 'poe2') {
+      // 2. PoE 1 zh-CN: verify PoE 1 slot groups (no charms) + crafted & influence pools available
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+      await waitForBrowser(
+        cdp,
+        `window.__WEBPOB_STATE__?.().build.game === 'poe1' && window.__WEBPOB_STATE__?.().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`,
+        'PoE 1 zh-CN sample build ready',
+      );
+      await cdpClick(cdp, viewport, navButton('装备'), 'PoE 1 zh-CN Items tab');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="slot-group-weapons"]') && document.querySelector('[data-testid="slot-group-flasks"]') && !document.querySelector('[data-testid="slot-group-charms"]'))`,
+        'PoE 1 slot groups rendered cleanly',
+      );
+      // PoE 1 sample Weapon 1 equips Unique Void Battery -> Unique Workbench opens first; switch to Rare Replacement
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="poe1-unique-workbench"]'))`,
+        'PoE 1 Unique Workbench visible for Void Battery',
+      );
+      await cdpClick(
+        cdp,
+        viewport,
+        `Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === '新建稀有替换')`,
+        'Switch PoE 1 Weapon 1 to New rare replacement workbench',
+      );
+      await waitForBrowser(
+        cdp,
+        `(() => {
         const pool = document.querySelector('[data-testid="workbench-slot-pool-prefix-0"]');
         if (!pool) return false;
         const vals = Array.from(pool.options).map(o => o.value);
         return vals.includes('crafted') && vals.includes('influence') && vals.includes('veiled') && vals.includes('delve') && vals.includes('incursion') && !vals.includes('abyss');
       })()`,
-      'PoE 1 crafted, influence, veiled, delve, and incursion pools present',
-    );
-    // Verify PoE 1 zh-CN searchable base picker shows weapon subtype pills and closes cleanly on Escape
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open PoE 1 Weapon 1 base picker');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelector('[data-testid="workbench-base-subtype-wand"]') && document.querySelector('[data-testid="workbench-base-subtype-bow"]'))`,
-      'PoE 1 Weapon 1 subtype pills rendered in zh-CN',
-    );
-    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await waitForBrowser(
-      cdp,
-      `!document.querySelector('[data-testid="workbench-base-submenu"]')`,
-      'PoE 1 base submenu closed via Escape key',
-    );
-    await inspectFunctionalTab(cdp, `PoE 1 zh-CN Grouped Items & Workbench ${viewport.name}`, issues);
+        'PoE 1 crafted, influence, veiled, delve, and incursion pools present',
+      );
+      // Verify PoE 1 zh-CN searchable base picker shows weapon subtype pills and closes cleanly on Escape
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-base-picker"]')`, 'Open PoE 1 Weapon 1 base picker');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="workbench-base-submenu"]') && document.querySelector('[data-testid="workbench-base-subtype-wand"]') && document.querySelector('[data-testid="workbench-base-subtype-bow"]'))`,
+        'PoE 1 Weapon 1 subtype pills rendered in zh-CN',
+      );
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await waitForBrowser(
+        cdp,
+        `!document.querySelector('[data-testid="workbench-base-submenu"]')`,
+        'PoE 1 base submenu closed via Escape key',
+      );
+      await inspectFunctionalTab(cdp, `PoE 1 zh-CN Grouped Items & Workbench ${viewport.name}`, issues);
+    }
 
-    return {
-      poe2RingBases: ringBaseCheck.count,
-      poe2TierCount: tierChange.tierCount,
-      ringDraft, ringClickTarget, savedRing,
-    };
+    return evidence;
   });
 }
 
-async function verifyConfigFilterAndEndgameJewels(port, viewport, builds) {
+async function verifyConfigFilterAndEndgameJewels(port, viewport, builds, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     await cdp.send('Browser.grantPermissions', { origin: BASE_URL, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
     const configNav = { en: 'Configuration', 'zh-CN': '配置', 'zh-TW': '設定' };
@@ -4171,7 +4227,7 @@ async function verifyConfigFilterAndEndgameJewels(port, viewport, builds) {
     ];
     const configEvidence = [];
 
-    for (const [game, buildId, locale, searchQuery] of configRuns) {
+    for (const [game, buildId, locale, searchQuery] of configRuns.filter(([game]) => gameFilter === 'all' || game === gameFilter)) {
       const entry = builds.find(b => b.id === buildId);
       if (!entry) throw new Error(`Missing fixture ${buildId}`);
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
@@ -4246,6 +4302,8 @@ async function verifyConfigFilterAndEndgameJewels(port, viewport, builds) {
         Number(document.querySelector('[data-testid="config-relevant-count"]')?.dataset.visibleCount) === ${initialCounts.relevant}`, `${locale} Config search cleared`);
       configEvidence.push({ game, locale, ...initialCounts, searchQuery, searchVisible });
     }
+
+    if (gameFilter === 'poe2') return { configEvidence };
 
     // Part 2: PoE 1 Watcher's Eye & Forbidden Flesh/Flame Builder (currently loaded: poe1-slayer-elemental-hit in zh-CN)
     // 2A. Open from PassiveTreeCanvas PoE 1 jewel socket modal (#54127)
@@ -4430,7 +4488,7 @@ async function verifyConfigFilterAndEndgameJewels(port, viewport, builds) {
   });
 }
 
-async function verifySkillsDpsSortAndSpectre(port, viewport) {
+async function verifySkillsDpsSortAndSpectre(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const poe1Xml = `<PathOfBuilding><Build level="90" className="Witch" ascendClassName="Necromancer" ascendancyName="Necromancer" mainSocketGroup="1" activeWeaponSet="1"/><Tree activeSpec="1"><Spec title="Default" treeVersion="3_30" classId="3" ascendClassId="3" nodes="54447"/></Tree><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" slot="Body Armour" mainActiveSkill="1" label="Main Arc"><Gem nameSpec="Arc" level="20" quality="0" enabled="true"/><Gem nameSpec="Controlled Destruction" level="20" quality="0" enabled="true"/></Skill><Skill enabled="true" slot="Helmet" mainActiveSkill="1" label="Support Spectres"><Gem nameSpec="Raise Spectre" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills><Items activeItemSet="1"><ItemSet id="1"/></Items><Config activeConfigSet="1"><ConfigSet id="1"/></Config><Notes/></PathOfBuilding>`;
     const poe2Xml = `<PathOfBuilding2><Build level="90" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver" mainSocketGroup="1" activeWeaponSet="1"/><Tree activeSpec="1"><Spec title="Default" treeVersion="0_5" classId="7" classInternalId="7" ascendClassId="1" nodes="54447"/></Tree><Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" label="Main Spark"><Gem nameSpec="Spark" skillId="SparkPlayer" level="20" quality="0" enabled="true"/><Gem nameSpec="Controlled Destruction" level="1" quality="0" enabled="true"/></Skill><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" label="Beast Companion"><Gem gemId="poe2_tamebeast" nameSpec="Tame Beast" level="20" quality="0" enabled="true"/></Skill><Skill enabled="true" set1="true" set2="true" mainActiveSkill="1" label="Bound Spectre"><Gem gemId="poe2_summonspectre" nameSpec="Summon Spectre" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills><Items activeItemSet="1"><ItemSet id="1"/></Items><Config activeConfigSet="1"><ConfigSet id="1"><Input name="customMods" string="+200 to Spirit"/></ConfigSet></Config><Notes/></PathOfBuilding2>`;
@@ -4464,7 +4522,7 @@ async function verifySkillsDpsSortAndSpectre(port, viewport) {
     };
 
     const records = [];
-    for (const fx of fixtures) {
+    for (const fx of fixtures.filter(fx => gameFilter === 'all' || fx.game === gameFilter)) {
       for (const locale of ['en', 'zh-CN', 'zh-TW']) {
         await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
         await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}#pob=${fx.code}` });
@@ -5243,7 +5301,7 @@ Attribute Requirements can be satisfied by 20% of Omniscience
   });
 }
 
-async function verifyIssue21TreeCanvasLayout(port, viewport) {
+async function verifyIssue21TreeCanvasLayout(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const evidence = {};
     const control = id => visible(`[data-testid="${id}"]`);
@@ -5324,10 +5382,12 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
       return required;
     };
 
+    const game = gameFilter === 'poe1' ? 'poe1' : 'poe2';
+    const locale = game === 'poe1' ? 'zh-TW' : 'zh-CN';
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await navigateToSample(cdp, locale, gameFilter);
     await waitForBrowser(cdp, 'window.__WEBPOB_STATE__?.().calcReady && !window.__WEBPOB_STATE__?.().dataLoading', 'Initial layout sample ready');
-    await switchGame('poe2', 'zh-CN');
+    await switchGame(game, locale);
 
     if (viewport.mobile) {
       const m = await measure();
@@ -5335,11 +5395,20 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
       if (!m.overlay || m.overlay.height <= 0 || m.overlay.height > 115) issues.push(`Mobile tree top overlay must stay <=115px: ${JSON.stringify(m.overlay)}`);
       if (m.overflow) issues.push('Mobile tree has horizontal overflow');
       if (!await cdp.evaluate(`Boolean(document.querySelector('[data-testid="mobile-tree-tools-btn"] svg.lucide-sliders-horizontal'))`)) issues.push('Mobile tools trigger is missing its sliders icon');
-      for (const id of ['open-poe2-jewel-workshop-btn', 'tree-open-anoint-btn']) {
+      const hiddenTools = game === 'poe1'
+        ? ['open-timeless-finder-btn', 'open-tattoo-modal-btn', 'tree-open-anoint-btn']
+        : ['open-poe2-jewel-workshop-btn', 'tree-open-anoint-btn'];
+      for (const id of hiddenTools) {
         if (await cdp.evaluate(`Boolean(${control(id)})`)) issues.push(`Closed mobile overlay exposes secondary tool ${id}`);
       }
-      await inspectFunctionalTab(cdp, 'PoE 2 zh-CN compact mobile tree', issues);
-      evidence.mobileTools = await checkTools('poe2', 'zh-CN');
+      await inspectFunctionalTab(cdp, `${game === 'poe1' ? 'PoE 1' : 'PoE 2'} ${locale} compact mobile tree`, issues);
+      evidence.mobileTools = await checkTools(game, locale);
+      return evidence;
+    }
+
+    if (gameFilter === 'poe1') {
+      evidence.poe1 = await checkDesktop('PoE 1 zh-TW 1440x860');
+      evidence.poe1Tools = await checkTools('poe1', 'zh-TW');
       return evidence;
     }
 
@@ -5536,14 +5605,16 @@ async function verifyIssue21TreeCanvasLayout(port, viewport) {
       evidence[locale] = await checkDesktop(`PoE 2 ${locale} 1440x860`);
       await checkTools('poe2', locale);
     }
-    await switchGame('poe1', 'zh-TW');
-    evidence.poe1 = await checkDesktop('PoE 1 zh-TW 1440x860');
-    evidence.poe1Tools = await checkTools('poe1', 'zh-TW');
+    if (gameFilter === 'all') {
+      await switchGame('poe1', 'zh-TW');
+      evidence.poe1 = await checkDesktop('PoE 1 zh-TW 1440x860');
+      evidence.poe1Tools = await checkTools('poe1', 'zh-TW');
+    }
     return evidence;
   });
 }
 
-async function verifyTopbarAndSearchPolish(port, viewport) {
+async function verifyTopbarAndSearchPolish(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
     const checkWidths = viewport.mobile
@@ -5565,14 +5636,14 @@ async function verifyTopbarAndSearchPolish(port, viewport) {
       });
 
       for (const locale of ['zh-CN', 'zh-TW', 'en']) {
-        await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}` });
+        await navigateToSample(cdp, locale, gameFilter);
         await waitForBrowser(
           cdp,
           `Boolean(document.querySelector('canvas')) && !window.__WEBPOB_STATE__?.().dataLoading && window.__WEBPOB_STATE__?.().calcReady === true`,
           `Loaded ${locale} at ${dim.width}x${dim.height}`,
         );
 
-        for (const game of ['poe1', 'poe2']) {
+        for (const game of gamesForFilter(gameFilter)) {
           const currentGame = await cdp.evaluate(`window.__WEBPOB_STATE__?.().build?.game`);
           if (currentGame !== game) {
             if (viewport.mobile) {
@@ -6274,7 +6345,7 @@ async function verifyHeroicTragedyJourney(cdp, viewport, issues) {
 
 async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFilter = 'all') {
   return functionalViewport(port, viewport, async (cdp, issues) => {
-    const gamesToTest = gameFilter === 'all' ? ['poe1', 'poe2'] : [gameFilter];
+    const gamesToTest = gamesForFilter(gameFilter);
     const evidence = {};
 
     if (gamesToTest.includes('poe1')) {
@@ -6887,7 +6958,7 @@ async function verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFil
   });
 }
 
-async function verifyNativeFeedbackModal(port, viewport) {
+async function verifyNativeFeedbackModal(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const openFeedbackModal = async (localeLabel) => {
       if (viewport.mobile) {
@@ -6903,7 +6974,7 @@ async function verifyNativeFeedbackModal(port, viewport) {
 
     // 1. zh-CN flow: open modal, verify 0 overflow, validation fallback, and mocked POST /api/feedback submit -> #FB-88
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await navigateToSample(cdp, 'zh-CN', gameFilter);
     await waitForBrowser(cdp, `typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'Feedback E2E zh-CN load');
     await openFeedbackModal('zh-CN');
 
@@ -7077,7 +7148,7 @@ async function verifyNativeFeedbackModal(port, viewport) {
     if (pinnedCheck.modalOverflow) issues.push('Horizontal overflow on pinned board card');
 
     // 2. zh-TW locale parity + board tab + 0 overflow (keep localStorage #FB-88 persisted across navigation!)
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
+    await navigateToSample(cdp, 'zh-TW', gameFilter);
     await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'Feedback E2E zh-TW load');
     await openFeedbackModal('zh-TW');
     const twCheck = await cdp.evaluate(`(() => {
@@ -7150,7 +7221,7 @@ async function verifyNativeFeedbackModal(port, viewport) {
   });
 }
 
-async function verifyUpdateNotification(port, viewport) {
+async function verifyUpdateNotification(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const versionBtnSelector = viewport.mobile
       ? '[data-testid="mobile-version-btn"]'
@@ -7162,7 +7233,7 @@ async function verifyUpdateNotification(port, viewport) {
     // 0. Fresh visit on latest version: always-visible version badge with unread dot (no auto-popup),
     //    opens What's New changelog modal with PoE 2 1.0 notes & manual "Check for Updates", and clears unread dot after viewing.
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await navigateToSample(cdp, 'zh-CN', gameFilter);
     await waitForBrowser(
       cdp,
       `typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading && Boolean(document.querySelector('${versionBtnSelector}'))`,
@@ -7285,7 +7356,7 @@ async function verifyUpdateNotification(port, viewport) {
 
     // 1. zh-CN: verify ZERO background /version.json requests even after waiting & visibility/online events
     await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN` });
+    await navigateToSample(cdp, 'zh-CN', gameFilter);
     await waitForBrowser(cdp, `typeof window.__WEBPOB_STATE__ === 'function' && window.__WEBPOB_STATE__().calcReady === true && !window.__WEBPOB_STATE__().dataLoading`, 'Update E2E zh-CN load');
     const initialToken = await cdp.evaluate(`window.__WEBPOB_NO_RELOAD_TOKEN__`);
 
@@ -7398,7 +7469,7 @@ async function verifyUpdateNotification(port, viewport) {
     }
 
     // 4. zh-TW locale parity check (strictly manual-only)
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW` });
+    await navigateToSample(cdp, 'zh-TW', gameFilter);
     await waitForBrowser(cdp, `document.documentElement?.lang === 'zh-TW' && Boolean(document.querySelector('${versionBtnSelector}'))`, 'Update E2E zh-TW version btn', 12_000);
     await cdpClick(cdp, viewport, `document.querySelector('${versionBtnSelector}')`, 'Open version modal (zh-TW)');
     await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="update-check-now-btn"]'))`, 'Manual check button (zh-TW)', 10_000);
@@ -7413,9 +7484,12 @@ async function verifyUpdateNotification(port, viewport) {
   });
 }
 
-async function verifyQualityBadgesAndSelfChill(port, viewport) {
+async function verifyQualityBadgesAndSelfChill(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+
+    const evidence = {};
+    if (gameFilter !== 'poe2') {
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding>
   <Build level="90" targetVersion="3_0" bandit="None" className="Witch" ascendClassName="None" mainSocketGroup="1" buildName="E2E: Quality Badges &amp; Self-Chill"/>
   <Tree activeSpec="1">
@@ -7472,70 +7546,73 @@ The Effect of Chill on you is reversed
   </Config>
   <Notes/>
 </PathOfBuilding>`;
-    const code = deflateSync(Buffer.from(xml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+      const code = deflateSync(Buffer.from(xml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
 
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${code}` });
-    await waitForBrowser(cdp, `(() => {
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${code}` });
+      await waitForBrowser(cdp, `(() => {
       const s = window.__WEBPOB_STATE__?.();
       return document.documentElement?.lang === 'zh-CN' && s && !s.dataLoading && s.calcReady === true &&
         s.build.game === 'poe1' && !s.build.id.startsWith('sample-');
     })()`, 'Quality/Self-Chill build import');
-    const beforeSnap = await settledCalcSnapshot(cdp);
+      const beforeSnap = await settledCalcSnapshot(cdp);
 
-    // 1. Skills tab: verify exact per-active-gem quality badges (+15% -> 35% Fireball, +5% -> 25% Cleave, +35% -> 55% non-main Arc) + 0 overflow
-    await cdpClick(cdp, viewport, navButton('技能'), 'Skills tab');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="effective-gem-quality-badge"]').length >= 3`, 'Effective gem quality badges');
-    const badgeTexts = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="effective-gem-quality-badge"]')).map(el => el.textContent?.trim() || '')`);
-    const expectedBadges = ['+15% → 35%', '+5% → 25%', '+35% → 55%'];
-    for (const exp of expectedBadges) {
-      if (!badgeTexts.includes(exp)) {
-        issues.push(`Skills tab missing expected quality badge "${exp}", got: ${JSON.stringify(badgeTexts)}`);
+      // 1. Skills tab: verify exact per-active-gem quality badges (+15% -> 35% Fireball, +5% -> 25% Cleave, +35% -> 55% non-main Arc) + 0 overflow
+      await cdpClick(cdp, viewport, navButton('技能'), 'Skills tab');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="effective-gem-quality-badge"]').length >= 3`, 'Effective gem quality badges');
+      const badgeTexts = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="effective-gem-quality-badge"]')).map(el => el.textContent?.trim() || '')`);
+      const expectedBadges = ['+15% → 35%', '+5% → 25%', '+35% → 55%'];
+      for (const exp of expectedBadges) {
+        if (!badgeTexts.includes(exp)) {
+          issues.push(`Skills tab missing expected quality badge "${exp}", got: ${JSON.stringify(badgeTexts)}`);
+        }
       }
-    }
-    await inspectFunctionalTab(cdp, `Skills quality badges (${viewport.name})`, issues);
+      await inspectFunctionalTab(cdp, `Skills quality badges (${viewport.name})`, issues);
 
-    // 2. Calcs tab: verify Q35% display + 0 horizontal overflow
-    await cdpClick(cdp, viewport, navButton('计算明细'), 'Calcs tab');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('main')?.innerText?.includes('Q35%'))`, 'Calcs Q35% header');
-    await inspectFunctionalTab(cdp, `Calcs quality header (${viewport.name})`, issues);
+      // 2. Calcs tab: verify Q35% display + 0 horizontal overflow
+      await cdpClick(cdp, viewport, navButton('计算明细'), 'Calcs tab');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('main')?.innerText?.includes('Q35%'))`, 'Calcs Q35% header');
+      await inspectFunctionalTab(cdp, `Calcs quality header (${viewport.name})`, issues);
 
-    // 3. Config tab: verify Winterweave makes Player Chilled visible under Relevant Only, toggle ON & set 30% -> +30% DPS & MoveSpeed, 0 overflow
-    await cdpClick(cdp, viewport, navButton('配置'), 'Config tab');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-chilled"]'))`, 'Config Self-Chill toggle');
-    await inspectFunctionalTab(cdp, `Config Self-Chill (${viewport.name})`, issues);
+      // 3. Config tab: verify Winterweave makes Player Chilled visible under Relevant Only, toggle ON & set 30% -> +30% DPS & MoveSpeed, 0 overflow
+      await cdpClick(cdp, viewport, navButton('配置'), 'Config tab');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-chilled"]'))`, 'Config Self-Chill toggle');
+      await inspectFunctionalTab(cdp, `Config Self-Chill (${viewport.name})`, issues);
 
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-player-chilled"]')`, 'Toggle Player Chilled ON');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-chill-effect"]'))`, 'Self-Chill effect input');
-    await cdp.evaluate(`(() => {
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-player-chilled"]')`, 'Toggle Player Chilled ON');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-chill-effect"]'))`, 'Self-Chill effect input');
+      await cdp.evaluate(`(() => {
       const input = document.querySelector('[data-testid="config-player-chill-effect"]');
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
       setter.call(input, '30');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
-    await waitForBrowser(cdp, `(() => {
+      await waitForBrowser(cdp, `(() => {
       const s = window.__WEBPOB_STATE__?.();
       const persisted = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}');
       return s && s.calcReady === true &&
         Number(persisted?.build?.config?.rawInputs?.conditionChilledEffect) === 30;
     })()`, 'Self-Chill 30% committed');
-    const afterSnap = await settledCalcSnapshot(cdp);
-    const hitDpsRatio = (afterSnap.hitDps || 0) / Math.max(1, beforeSnap.hitDps || 1);
-    if (Math.abs(hitDpsRatio - 1.3) > 0.02) {
-      issues.push(`Expected Winterweave 30% Reverse-Chill to boost Hit DPS by ~1.30x, got ${hitDpsRatio.toFixed(3)}x (${beforeSnap.hitDps} -> ${afterSnap.hitDps})`);
-    }
-    const moveSpeedRatio = (afterSnap.movementSpeedPct || 0) / Math.max(1, beforeSnap.movementSpeedPct || 1);
-    if (Math.abs(moveSpeedRatio - 1.3) > 0.02) {
-      issues.push(`Expected Winterweave 30% Reverse-Chill to boost Movement Speed by ~1.30x, got ${moveSpeedRatio.toFixed(3)}x (${beforeSnap.movementSpeedPct}% -> ${afterSnap.movementSpeedPct}%)`);
-    }
-    const pageOverflowAfter = await cdp.evaluate(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
-    if (pageOverflowAfter) {
-      issues.push(`Horizontal overflow after enabling Self-Chill on ${viewport.name}`);
+      const afterSnap = await settledCalcSnapshot(cdp);
+      const hitDpsRatio = (afterSnap.hitDps || 0) / Math.max(1, beforeSnap.hitDps || 1);
+      if (Math.abs(hitDpsRatio - 1.3) > 0.02) {
+        issues.push(`Expected Winterweave 30% Reverse-Chill to boost Hit DPS by ~1.30x, got ${hitDpsRatio.toFixed(3)}x (${beforeSnap.hitDps} -> ${afterSnap.hitDps})`);
+      }
+      const moveSpeedRatio = (afterSnap.movementSpeedPct || 0) / Math.max(1, beforeSnap.movementSpeedPct || 1);
+      if (Math.abs(moveSpeedRatio - 1.3) > 0.02) {
+        issues.push(`Expected Winterweave 30% Reverse-Chill to boost Movement Speed by ~1.30x, got ${moveSpeedRatio.toFixed(3)}x (${beforeSnap.movementSpeedPct}% -> ${afterSnap.movementSpeedPct}%)`);
+      }
+      const pageOverflowAfter = await cdp.evaluate(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
+      if (pageOverflowAfter) {
+        issues.push(`Horizontal overflow after enabling Self-Chill on ${viewport.name}`);
+      }
+      Object.assign(evidence, { badgeTexts, hitDpsRatio, moveSpeedRatio });
     }
 
-    // 4. PoE 2 + zh-TW check: Fox Idol (狐狸神像) quality badge + Sierran Inheritance Self-Chill UI & 0 overflow
-    const poe2Xml = `<?xml version="1.0" encoding="UTF-8"?>
+    if (gameFilter !== 'poe1') {
+      // 4. PoE 2 + zh-TW check: Fox Idol (狐狸神像) quality badge + Sierran Inheritance Self-Chill UI & 0 overflow
+      const poe2Xml = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="90" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" buildName="E2E: PoE2 Fox Idol &amp; Sierran"/>
   <Tree activeSpec="1">
@@ -7570,44 +7647,49 @@ The Effect of Chill on you is reversed
   <Config activeConfigSet="1"><ConfigSet id="1"/></Config>
   <Notes/>
 </PathOfBuilding2>`;
-    const poe2Code = deflateSync(Buffer.from(poe2Xml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${poe2Code}` });
-    await waitForBrowser(cdp, `(() => {
+      const poe2Code = deflateSync(Buffer.from(poe2Xml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${poe2Code}` });
+      await waitForBrowser(cdp, `(() => {
       const s = window.__WEBPOB_STATE__?.();
       return document.documentElement?.lang === 'zh-TW' && s && !s.dataLoading && s.calcReady === true &&
         s.build.game === 'poe2' && !s.build.id.startsWith('sample-');
     })()`, 'PoE 2 Fox Idol / Sierran zh-TW import');
-    const poe2Before = await settledCalcSnapshot(cdp);
+      const poe2Before = await settledCalcSnapshot(cdp);
 
-    await cdpClick(cdp, viewport, navButton('技能'), 'PoE 2 Skills tab (zh-TW)');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="effective-gem-quality-badge"]').length >= 2`, 'PoE 2 Fox Idol + Ghost Dance quality badges');
-    const poe2Badges = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="effective-gem-quality-badge"]')).map(el => el.textContent?.trim() || '')`);
-    if (!poe2Badges.includes('+5% → 25%') || !poe2Badges.includes('+10% → 30%')) {
-      issues.push(`PoE 2 zh-TW Skills tab missing Spark (+5% → 25%) or Ghost Dance (+10% → 30%) badge, got: ${JSON.stringify(poe2Badges)}`);
+      await cdpClick(cdp, viewport, navButton('技能'), 'PoE 2 Skills tab (zh-TW)');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="effective-gem-quality-badge"]').length >= 2`, 'PoE 2 Fox Idol + Ghost Dance quality badges');
+      const poe2Badges = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="effective-gem-quality-badge"]')).map(el => el.textContent?.trim() || '')`);
+      if (!poe2Badges.includes('+5% → 25%') || !poe2Badges.includes('+10% → 30%')) {
+        issues.push(`PoE 2 zh-TW Skills tab missing Spark (+5% → 25%) or Ghost Dance (+10% → 30%) badge, got: ${JSON.stringify(poe2Badges)}`);
+      }
+      await inspectFunctionalTab(cdp, `PoE 2 Skills Fox Idol zh-TW (${viewport.name})`, issues);
+
+      await cdpClick(cdp, viewport, navButton('設定'), 'PoE 2 Config tab (zh-TW)');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-chilled"]'))`, 'PoE 2 Self-Chill toggle');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-player-chilled"]')`, 'Toggle PoE 2 Player Chilled ON');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-self-chill"]'))`, 'PoE 2 ChilledSelf checkbox');
+      const poe2After = await settledCalcSnapshot(cdp);
+      const poe2HitRatio = (poe2After.hitDps || 0) / Math.max(1, poe2Before.hitDps || 1);
+      if (Math.abs(poe2HitRatio - 1.3) > 0.02) {
+        issues.push(`Expected PoE 2 Sierran default 30% Reverse-Chill to boost Hit DPS by ~1.30x, got ${poe2HitRatio.toFixed(3)}x (${poe2Before.hitDps} -> ${poe2After.hitDps})`);
+      }
+      await inspectFunctionalTab(cdp, `PoE 2 Config Self-Chill zh-TW (${viewport.name})`, issues);
+      Object.assign(evidence, { poe2Badges, poe2HitRatio });
     }
-    await inspectFunctionalTab(cdp, `PoE 2 Skills Fox Idol zh-TW (${viewport.name})`, issues);
 
-    await cdpClick(cdp, viewport, navButton('設定'), 'PoE 2 Config tab (zh-TW)');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-chilled"]'))`, 'PoE 2 Self-Chill toggle');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="config-player-chilled"]')`, 'Toggle PoE 2 Player Chilled ON');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="config-player-self-chill"]'))`, 'PoE 2 ChilledSelf checkbox');
-    const poe2After = await settledCalcSnapshot(cdp);
-    const poe2HitRatio = (poe2After.hitDps || 0) / Math.max(1, poe2Before.hitDps || 1);
-    if (Math.abs(poe2HitRatio - 1.3) > 0.02) {
-      issues.push(`Expected PoE 2 Sierran default 30% Reverse-Chill to boost Hit DPS by ~1.30x, got ${poe2HitRatio.toFixed(3)}x (${poe2Before.hitDps} -> ${poe2After.hitDps})`);
-    }
-    await inspectFunctionalTab(cdp, `PoE 2 Config Self-Chill zh-TW (${viewport.name})`, issues);
-
-    return { badgeTexts, hitDpsRatio, moveSpeedRatio, poe2Badges, poe2HitRatio };
+    return evidence;
   });
 }
 
-async function verifyOffenceBreakdownProjectilesAndGloves(port, viewport) {
+async function verifyOffenceBreakdownProjectilesAndGloves(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const navButton = (label) =>
       `Array.from(document.querySelectorAll('nav button')).find((b) => (b.textContent || '').trim() === ${JSON.stringify(label)})`;
-    const tsXml = `<?xml version="1.0" encoding="UTF-8"?>
+
+    const evidence = {};
+    if (gameFilter !== 'poe2') {
+      const tsXml = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding>
   <Build level="100" targetVersion="3_0" bandit="None" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="1" buildName="E2E: Tornado Shot 8L Gloves"/>
   <Tree activeSpec="1">
@@ -7682,42 +7764,42 @@ Socketed Gems have 16% more Attack and Cast Speed
   </Config>
   <Notes/>
 </PathOfBuilding>`;
-    const pobCode = deflateSync(Buffer.from(tsXml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+      const pobCode = deflateSync(Buffer.from(tsXml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
 
-    // 1. Load in zh-CN and verify SidebarStats (Sheet vs Effective Crit, Accuracy, Projectiles + Secondary)
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${pobCode}` });
-    await waitForBrowser(cdp, `(() => {
+      // 1. Load in zh-CN and verify SidebarStats (Sheet vs Effective Crit, Accuracy, Projectiles + Secondary)
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${pobCode}` });
+      await waitForBrowser(cdp, `(() => {
       const s = window.__WEBPOB_STATE__?.();
       return document.documentElement?.lang === 'zh-CN' && s && !s.dataLoading && s.calcReady === true &&
         s.build.game === 'poe1' && !s.build.id.startsWith('sample-');
     })()`, 'Issue #9 PoE 1 TS 8L Gloves import (zh-CN)');
-    const beforeSnap = await settledCalcSnapshot(cdp);
+      const beforeSnap = await settledCalcSnapshot(cdp);
 
-    // On mobile, SidebarStats is rendered inside the Stats tab or drawer; verify sidebar on desktop
-    if (!viewport.mobile) {
-      const sidebarCheck = await cdp.evaluate(`(() => {
+      // On mobile, SidebarStats is rendered inside the Stats tab or drawer; verify sidebar on desktop
+      if (!viewport.mobile) {
+        const sidebarCheck = await cdp.evaluate(`(() => {
         const crit = document.querySelector('[data-testid="sidebar-crit-chance-row"]')?.textContent || '';
         const hit = document.querySelector('[data-testid="sidebar-hit-chance-row"]')?.textContent || '';
         const proj = document.querySelector('[data-testid="sidebar-projectiles-row"]')?.textContent || '';
         const dd = document.querySelector('[data-testid="sidebar-double-damage-row"]')?.textContent || '';
         return { crit, hit, proj, dd };
       })()`);
-      if (!sidebarCheck.crit.includes('面板 100%')) {
-        issues.push(`Sidebar Crit row missing sheet crit sub-label "面板 100%", got: ${JSON.stringify(sidebarCheck.crit)}`);
+        if (!sidebarCheck.crit.includes('面板 100%')) {
+          issues.push(`Sidebar Crit row missing sheet crit sub-label "面板 100%", got: ${JSON.stringify(sidebarCheck.crit)}`);
+        }
+        if (!sidebarCheck.proj.includes('+6 次级')) {
+          issues.push(`Sidebar Projectiles row missing "+6 次级", got: ${JSON.stringify(sidebarCheck.proj)}`);
+        }
+        if (!sidebarCheck.dd.includes('20.0%')) {
+          issues.push(`Sidebar Double Damage row missing "20.0%", got: ${JSON.stringify(sidebarCheck.dd)}`);
+        }
       }
-      if (!sidebarCheck.proj.includes('+6 次级')) {
-        issues.push(`Sidebar Projectiles row missing "+6 次级", got: ${JSON.stringify(sidebarCheck.proj)}`);
-      }
-      if (!sidebarCheck.dd.includes('20.0%')) {
-        issues.push(`Sidebar Double Damage row missing "20.0%", got: ${JSON.stringify(sidebarCheck.dd)}`);
-      }
-    }
 
-    // 2. SkillsTab: verify 8-link Gloves built-in supports & localized socketed bonus chips
-    await cdpClick(cdp, viewport, navButton('技能'), 'Skills tab (zh-CN)');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="skill-group-pseudo-links"]'))`, 'Gloves pseudo-links panel');
-    const skillsCheck = await cdp.evaluate(`(() => {
+      // 2. SkillsTab: verify 8-link Gloves built-in supports & localized socketed bonus chips
+      await cdpClick(cdp, viewport, navButton('技能'), 'Skills tab (zh-CN)');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="skill-group-pseudo-links"]'))`, 'Gloves pseudo-links panel');
+      const skillsCheck = await cdp.evaluate(`(() => {
       const badge = document.querySelector('[data-testid="skill-group-item-supports-badge"]')?.textContent || '';
       const rows = Array.from(document.querySelectorAll('[data-testid="item-granted-support-row"]')).map(el => ({
         text: el.textContent || '',
@@ -7728,118 +7810,125 @@ Socketed Gems have 16% more Attack and Cast Speed
       const partOptions = Array.from(document.querySelectorAll('[data-testid="socketed-gem-row"] select option')).map(el => el.textContent || '');
       return { badge, rows, chips, panelText, partOptions };
     })()`);
-    if (!skillsCheck.badge.includes('+3')) {
-      issues.push(`SkillsTab item supports badge expected +3, got: ${JSON.stringify(skillsCheck.badge)}`);
-    }
-    if (skillsCheck.rows.length !== 3 || !skillsCheck.rows.every((r) => r.applied === 'true')) {
-      issues.push(`SkillsTab expected 3 active item-granted supports on Gloves, got: ${JSON.stringify(skillsCheck.rows)}`);
-    }
-    if (skillsCheck.chips.length < 2 || skillsCheck.panelText.includes('Gripped Gloves') || skillsCheck.panelText.includes('Socketed Gems have')) {
-      issues.push(`SkillsTab Gloves pseudo-links leaked English or missed chips: ${JSON.stringify(skillsCheck)}`);
-    }
-    if (!skillsCheck.partOptions.some((t) => t.includes('单支投射物'))) {
-      issues.push(`SkillsTab Tornado Shot part dropdown missing zh-CN label "单支投射物", got: ${JSON.stringify(skillsCheck.partOptions)}`);
-    }
-    await inspectFunctionalTab(cdp, `Issue #9 Skills Gloves 8L zh-CN (${viewport.name})`, issues);
+      if (!skillsCheck.badge.includes('+3')) {
+        issues.push(`SkillsTab item supports badge expected +3, got: ${JSON.stringify(skillsCheck.badge)}`);
+      }
+      if (skillsCheck.rows.length !== 3 || !skillsCheck.rows.every((r) => r.applied === 'true')) {
+        issues.push(`SkillsTab expected 3 active item-granted supports on Gloves, got: ${JSON.stringify(skillsCheck.rows)}`);
+      }
+      if (skillsCheck.chips.length < 2 || skillsCheck.panelText.includes('Gripped Gloves') || skillsCheck.panelText.includes('Socketed Gems have')) {
+        issues.push(`SkillsTab Gloves pseudo-links leaked English or missed chips: ${JSON.stringify(skillsCheck)}`);
+      }
+      if (!skillsCheck.partOptions.some((t) => t.includes('单支投射物'))) {
+        issues.push(`SkillsTab Tornado Shot part dropdown missing zh-CN label "单支投射物", got: ${JSON.stringify(skillsCheck.partOptions)}`);
+      }
+      await inspectFunctionalTab(cdp, `Issue #9 Skills Gloves 8L zh-CN (${viewport.name})`, issues);
 
-    // On Desktop, also verify zero horizontal overflow at 1280x800 on SkillsTab
-    if (!viewport.mobile) {
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
-      await sleep(150);
-      await inspectFunctionalTab(cdp, 'Issue #9 Skills Gloves 8L zh-CN (1280x800)', issues);
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
-      await sleep(150);
-    }
+      // On Desktop, also verify zero horizontal overflow at 1280x800 on SkillsTab
+      if (!viewport.mobile) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await sleep(150);
+        await inspectFunctionalTab(cdp, 'Issue #9 Skills Gloves 8L zh-CN (1280x800)', issues);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+        await sleep(150);
+      }
 
-    // 3. CalcsTab: verify Offence Multiplier Summary, Projectile card, Gloves banner, and Offence Breakdown inspector
-    await cdpClick(cdp, viewport, navButton('计算明细'), 'Calcs tab (zh-CN)');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, 'Calcs Offence Summary');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, 'Filter Offence breakdowns');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="breakdown-row-offence"]').length >= 6`, 'Offence breakdown rows');
-    // Click Base & Added Damage row first to ensure zero raw `[Physical]`..`[Chaos]` provenance leaks
-    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('基础与附加点伤'))`, 'Select Flat Damage breakdown row');
-    await sleep(120);
-    const flatSourcesText = await cdp.evaluate(`document.querySelector('main')?.textContent || ''`);
-    if (/\[(Physical|Fire|Cold|Lightning|Chaos)\]/i.test(flatSourcesText)) {
-      issues.push('CalcsTab zh-CN Base & Added Damage sources leaked raw English damage-type tag [Physical..Chaos]');
-    }
-    // Click Attack Speed row and verify Issue #12 Skill Base Attack Speed (80%) breakdown note & localized sources
-    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('攻击速度'))`, 'Select Attack Speed breakdown row');
-    await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('技能攻击速度效用 80%')`, 'Attack Speed 80% multiplier note (zh-CN)');
-    const speedSourcesZh = await cdp.evaluate(`document.querySelector('[data-testid="breakdown-source-list"]')?.textContent || ''`);
-    if (!speedSourcesZh.includes('武器基础攻速') || !speedSourcesZh.includes('技能攻击速度效用: 龙卷射击') || /Weapon Base APS|Skill Base Attack Speed/.test(speedSourcesZh)) {
-      issues.push(`CalcsTab zh-CN Attack Speed sources missing localized 80% multiplier or leaked English: ${JSON.stringify(speedSourcesZh.slice(0, 220))}`);
-    }
-    // Click Critical Strike Chance row and verify sheet-vs-effective note
-    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('暴击几率'))`, 'Select Crit breakdown row');
-    await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('面板暴击 100.0%')`, 'Crit sheet-vs-effective note');
-    const calcsCheck = await cdp.evaluate(`(() => {
+      // 3. CalcsTab: verify Offence Multiplier Summary, Projectile card, Gloves banner, and Offence Breakdown inspector
+      await cdpClick(cdp, viewport, navButton('计算明细'), 'Calcs tab (zh-CN)');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, 'Calcs Offence Summary');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, 'Filter Offence breakdowns');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="breakdown-row-offence"]').length >= 6`, 'Offence breakdown rows');
+      // Click Base & Added Damage row first to ensure zero raw `[Physical]`..`[Chaos]` provenance leaks
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('基础与附加点伤'))`, 'Select Flat Damage breakdown row');
+      await sleep(120);
+      const flatSourcesText = await cdp.evaluate(`document.querySelector('main')?.textContent || ''`);
+      if (/\[(Physical|Fire|Cold|Lightning|Chaos)\]/i.test(flatSourcesText)) {
+        issues.push('CalcsTab zh-CN Base & Added Damage sources leaked raw English damage-type tag [Physical..Chaos]');
+      }
+      // Click Attack Speed row and verify Issue #12 Skill Base Attack Speed (80%) breakdown note & localized sources
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('攻击速度'))`, 'Select Attack Speed breakdown row');
+      await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('技能攻击速度效用 80%')`, 'Attack Speed 80% multiplier note (zh-CN)');
+      const speedSourcesZh = await cdp.evaluate(`document.querySelector('[data-testid="breakdown-source-list"]')?.textContent || ''`);
+      if (!speedSourcesZh.includes('武器基础攻速') || !speedSourcesZh.includes('技能攻击速度效用: 龙卷射击') || /Weapon Base APS|Skill Base Attack Speed/.test(speedSourcesZh)) {
+        issues.push(`CalcsTab zh-CN Attack Speed sources missing localized 80% multiplier or leaked English: ${JSON.stringify(speedSourcesZh.slice(0, 220))}`);
+      }
+      // Click Critical Strike Chance row and verify sheet-vs-effective note
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('暴击几率'))`, 'Select Crit breakdown row');
+      await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('面板暴击 100.0%')`, 'Crit sheet-vs-effective note');
+      const calcsCheck = await cdp.evaluate(`(() => {
       const projCard = document.querySelector('[data-testid="calcs-projectile-card"]')?.textContent || '';
       const banner = document.querySelector('[data-testid="calcs-item-supports-banner"]')?.textContent || '';
       const note = document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '';
       const offenceCount = document.querySelectorAll('[data-testid="breakdown-row-offence"]').length;
       return { projCard, banner, note, offenceCount };
     })()`);
-    if (!calcsCheck.projCard.includes('6 次级')) {
-      issues.push(`CalcsTab projectile card missing secondary count, got: ${JSON.stringify(calcsCheck.projCard)}`);
-    }
-    if (!calcsCheck.banner.includes('Lv.25')) {
-      issues.push(`CalcsTab active item-supports banner missing Lv.25, got: ${JSON.stringify(calcsCheck.banner)}`);
-    }
-    await inspectFunctionalTab(cdp, `Issue #9 Calcs Offence Breakdowns zh-CN (${viewport.name})`, issues);
-    if (!viewport.mobile) {
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
-      await sleep(150);
-      await inspectFunctionalTab(cdp, 'Issue #9 Calcs Offence Breakdowns zh-CN (1280x800)', issues);
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
-      await sleep(150);
-    }
+      if (!calcsCheck.projCard.includes('6 次级')) {
+        issues.push(`CalcsTab projectile card missing secondary count, got: ${JSON.stringify(calcsCheck.projCard)}`);
+      }
+      if (!calcsCheck.banner.includes('Lv.25')) {
+        issues.push(`CalcsTab active item-supports banner missing Lv.25, got: ${JSON.stringify(calcsCheck.banner)}`);
+      }
+      await inspectFunctionalTab(cdp, `Issue #9 Calcs Offence Breakdowns zh-CN (${viewport.name})`, issues);
+      if (!viewport.mobile) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        await sleep(150);
+        await inspectFunctionalTab(cdp, 'Issue #9 Calcs Offence Breakdowns zh-CN (1280x800)', issues);
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+        await sleep(150);
+      }
 
-    // 4. ConfigTab: verify Enemy Evasion input + mismatch banner + one-click reset raises Hit Chance & DPS
-    await cdpClick(cdp, viewport, navButton('配置'), 'Config tab (zh-CN)');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="reset-enemy-defences-btn"]'))`, 'Enemy defence mismatch reset button');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="reset-enemy-defences-btn"]')`, 'Reset Enemy Armour/Evasion to Normal Lv.84 preset');
-    await waitForBrowser(cdp, `Number(document.querySelector('[data-testid="config-enemy-evasion-input"]')?.value) === 8120`, 'Enemy evasion updated to 8120');
-    const afterReset = await settledCalcSnapshot(cdp);
-    if (!((afterReset.hitDps || 0) > (beforeSnap.hitDps || 0))) {
-      issues.push(`Expected resetting mismatched Pinnacle evasion (10143 -> 8120) to increase Hit DPS, got ${beforeSnap.hitDps} -> ${afterReset.hitDps}`);
-    }
-    await inspectFunctionalTab(cdp, `Issue #9 Config Enemy Evasion Reset zh-CN (${viewport.name})`, issues);
+      // 4. ConfigTab: verify Enemy Evasion input + mismatch banner + one-click reset raises Hit Chance & DPS
+      await cdpClick(cdp, viewport, navButton('配置'), 'Config tab (zh-CN)');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="reset-enemy-defences-btn"]'))`, 'Enemy defence mismatch reset button');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="reset-enemy-defences-btn"]')`, 'Reset Enemy Armour/Evasion to Normal Lv.84 preset');
+      await waitForBrowser(cdp, `Number(document.querySelector('[data-testid="config-enemy-evasion-input"]')?.value) === 8120`, 'Enemy evasion updated to 8120');
+      const afterReset = await settledCalcSnapshot(cdp);
+      if (!((afterReset.hitDps || 0) > (beforeSnap.hitDps || 0))) {
+        issues.push(`Expected resetting mismatched Pinnacle evasion (10143 -> 8120) to increase Hit DPS, got ${beforeSnap.hitDps} -> ${afterReset.hitDps}`);
+      }
+      await inspectFunctionalTab(cdp, `Issue #9 Config Enemy Evasion Reset zh-CN (${viewport.name})`, issues);
 
-    // 5. Verify zh-TW and en locales on the same Issue #9 build
-    for (const [lang, skillsNav, calcsNav, expectProjSub, expectCritNote, expectSpeedNote] of [
-      ['zh-TW', '技能', '計算明細', '+6 次級', '面板暴擊 100.0%', '技能攻擊速度效用 80%'],
-      ['en', 'Skills', 'Calcs', '+6 sec', 'Sheet Crit 100.0%', 'Skill Attack Speed 80%'],
-    ]) {
-      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${lang}#pob=${pobCode}` });
-      await waitForBrowser(cdp, `(() => {
+      // 5. Verify zh-TW and en locales on the same Issue #9 build
+      for (const [lang, skillsNav, calcsNav, expectProjSub, expectCritNote, expectSpeedNote] of [
+        ['zh-TW', '技能', '計算明細', '+6 次級', '面板暴擊 100.0%', '技能攻擊速度效用 80%'],
+        ['en', 'Skills', 'Calcs', '+6 sec', 'Sheet Crit 100.0%', 'Skill Attack Speed 80%'],
+      ]) {
+        await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+        await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${lang}#pob=${pobCode}` });
+        await waitForBrowser(cdp, `(() => {
         const s = window.__WEBPOB_STATE__?.();
         return document.documentElement?.lang === '${lang}' && s && !s.dataLoading && s.calcReady === true &&
           s.build.game === 'poe1' && !s.build.id.startsWith('sample-');
       })()`, `Issue #9 PoE 1 TS 8L Gloves import (${lang})`);
-      if (!viewport.mobile) {
-        const sbProj = await cdp.evaluate(`document.querySelector('[data-testid="sidebar-projectiles-row"]')?.textContent || ''`);
-        if (!sbProj.includes(expectProjSub)) {
-          issues.push(`Sidebar Projectiles (${lang}) missing "${expectProjSub}", got: ${JSON.stringify(sbProj)}`);
+        if (!viewport.mobile) {
+          const sbProj = await cdp.evaluate(`document.querySelector('[data-testid="sidebar-projectiles-row"]')?.textContent || ''`);
+          if (!sbProj.includes(expectProjSub)) {
+            issues.push(`Sidebar Projectiles (${lang}) missing "${expectProjSub}", got: ${JSON.stringify(sbProj)}`);
+          }
         }
-      }
-      await cdpClick(cdp, viewport, navButton(skillsNav), `Skills tab (${lang})`);
-      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="skill-group-pseudo-links"]'))`, `Gloves pseudo-links (${lang})`);
-      await inspectFunctionalTab(cdp, `Issue #9 Skills (${lang}, ${viewport.name})`, issues);
+        await cdpClick(cdp, viewport, navButton(skillsNav), `Skills tab (${lang})`);
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="skill-group-pseudo-links"]'))`, `Gloves pseudo-links (${lang})`);
+        await inspectFunctionalTab(cdp, `Issue #9 Skills (${lang}, ${viewport.name})`, issues);
 
-      await cdpClick(cdp, viewport, navButton(calcsNav), `Calcs tab (${lang})`);
-      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, `Calcs Offence Summary (${lang})`);
-      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, `Filter Offence breakdowns (${lang})`);
-      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => /(攻擊速度|Attack Speed)/.test(el.textContent || ''))`, `Select Attack Speed breakdown (${lang})`);
-      await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes(${JSON.stringify(expectSpeedNote)})`, `Attack Speed 80% multiplier note (${lang})`);
-      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => /(暴擊機率|Critical Strike Chance)/.test(el.textContent || ''))`, `Select Crit breakdown (${lang})`);
-      await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes(${JSON.stringify(expectCritNote)})`, `Crit sheet-vs-effective note (${lang})`);
-      await inspectFunctionalTab(cdp, `Issue #9 Calcs (${lang}, ${viewport.name})`, issues);
+        await cdpClick(cdp, viewport, navButton(calcsNav), `Calcs tab (${lang})`);
+        await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, `Calcs Offence Summary (${lang})`);
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, `Filter Offence breakdowns (${lang})`);
+        await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => /(攻擊速度|Attack Speed)/.test(el.textContent || ''))`, `Select Attack Speed breakdown (${lang})`);
+        await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes(${JSON.stringify(expectSpeedNote)})`, `Attack Speed 80% multiplier note (${lang})`);
+        await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => /(暴擊機率|Critical Strike Chance)/.test(el.textContent || ''))`, `Select Crit breakdown (${lang})`);
+        await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes(${JSON.stringify(expectCritNote)})`, `Crit sheet-vs-effective note (${lang})`);
+        await inspectFunctionalTab(cdp, `Issue #9 Calcs (${lang}, ${viewport.name})`, issues);
+      }
+      Object.assign(evidence, {
+        beforeHitDps: beforeSnap.hitDps,
+        afterResetHitDps: afterReset.hitDps,
+        offenceRows: calcsCheck.offenceCount,
+      });
     }
 
-    // 6. Verify PoE 2 offence breakdowns & zero false Sheet×Hit crit gap on a PoE 2 Lucky-crit spell
-    const poe2SpellXml = `<?xml version="1.0" encoding="UTF-8"?>
+    if (gameFilter !== 'poe1') {
+      // 6. Verify PoE 2 offence breakdowns & zero false Sheet×Hit crit gap on a PoE 2 Lucky-crit spell
+      const poe2SpellXml = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="90" className="Sorceress" ascendClassName="Stormweaver" mainSocketGroup="1"/>
   <Tree activeSpec="1"><Spec treeVersion="0_5" nodes=""/></Tree>
@@ -7859,33 +7948,30 @@ Socketed Gems have 16% more Attack and Cast Speed
   </Config>
   <Notes/>
 </PathOfBuilding2>`;
-    const poe2Code = deflateSync(Buffer.from(poe2SpellXml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe2Code}` });
-    await waitForBrowser(cdp, `(() => {
+      const poe2Code = deflateSync(Buffer.from(poe2SpellXml, 'utf8')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe2Code}` });
+      await waitForBrowser(cdp, `(() => {
       const s = window.__WEBPOB_STATE__?.();
       return document.documentElement?.lang === 'zh-CN' && s && !s.dataLoading && s.calcReady === true &&
         s.build.game === 'poe2' && !s.build.id.startsWith('sample-');
     })()`, 'Issue #9 PoE 2 Lucky-crit Spell import (zh-CN)');
-    await cdpClick(cdp, viewport, navButton('计算明细'), 'PoE 2 Calcs tab (zh-CN)');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, 'PoE 2 Calcs Offence Summary');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, 'PoE 2 Filter Offence breakdowns');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="breakdown-row-offence"]').length >= 5`, 'PoE 2 Offence breakdown rows');
-    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('暴击几率'))`, 'PoE 2 Select Crit breakdown row');
-    await sleep(120);
-    const poe2CritNote = await cdp.evaluate(`document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || ''`);
-    if (poe2CritNote.includes('面板暴击')) {
-      issues.push(`PoE 2 100%-hit Lucky Spell falsely displayed Sheet×Hit note: ${JSON.stringify(poe2CritNote)}`);
+      await cdpClick(cdp, viewport, navButton('计算明细'), 'PoE 2 Calcs tab (zh-CN)');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="calcs-offence-summary"]'))`, 'PoE 2 Calcs Offence Summary');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="breakdown-filter-offence"]')`, 'PoE 2 Filter Offence breakdowns');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="breakdown-row-offence"]').length >= 5`, 'PoE 2 Offence breakdown rows');
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('暴击几率'))`, 'PoE 2 Select Crit breakdown row');
+      await sleep(120);
+      const poe2CritNote = await cdp.evaluate(`document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || ''`);
+      if (poe2CritNote.includes('面板暴击')) {
+        issues.push(`PoE 2 100%-hit Lucky Spell falsely displayed Sheet×Hit note: ${JSON.stringify(poe2CritNote)}`);
+      }
+      await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('穿透与减抗'))`, 'PoE 2 Select Lightning Pen breakdown row');
+      await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('最终抗性 0%')`, 'PoE 2 pen floor 0% note');
+      await inspectFunctionalTab(cdp, `Issue #9 PoE 2 Calcs Offence Breakdowns (${viewport.name})`, issues);
     }
-    await cdpClick(cdp, viewport, `Array.from(document.querySelectorAll('[data-testid="breakdown-row-offence"]')).find(el => (el.textContent || '').includes('穿透与减抗'))`, 'PoE 2 Select Lightning Pen breakdown row');
-    await waitForBrowser(cdp, `(document.querySelector('[data-testid="breakdown-selected-note"]')?.textContent || '').includes('最终抗性 0%')`, 'PoE 2 pen floor 0% note');
-    await inspectFunctionalTab(cdp, `Issue #9 PoE 2 Calcs Offence Breakdowns (${viewport.name})`, issues);
 
-    return {
-      beforeHitDps: beforeSnap.hitDps,
-      afterResetHitDps: afterReset.hitDps,
-      offenceRows: calcsCheck.offenceCount,
-    };
+    return evidence;
   });
 }
 
@@ -8080,7 +8166,7 @@ Implicits: 0
   });
 }
 
-async function verifyIssue13CharacterImportGuidance(port, viewport) {
+async function verifyIssue13CharacterImportGuidance(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const panel = '[data-testid="character-import-panel"]';
     const json = '[data-testid="character-import-json"]';
@@ -8110,75 +8196,77 @@ async function verifyIssue13CharacterImportGuidance(port, viewport) {
     ];
     for (const [locale, importTab, international, wegame, fetchLabel, focusLabel] of localeChecks) {
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=${locale}` });
+      await navigateToSample(cdp, locale, gameFilter);
       await waitForBrowser(cdp, `document.documentElement?.lang === '${locale}' && Boolean(${navButton(importTab)})`, `${locale} app`);
-      await switchGame('PoE 2', 'poe2');
-      await selectImportTab(importTab);
-
       const context = `Issue #13 ${locale} ${viewport.name}`;
-      const pc = await inspectFunctionalTab(cdp, `${context} PoE 2 International`, issues);
-      for (const phrase of [international, 'OAuth 2.1', '/character-window/*', 'pobb.in', 'Copy PoB code', 'poe_api_response.json']) {
-        if (!pc.text.includes(phrase)) issues.push(`${context}: missing International guidance for ${phrase}`);
-      }
-      await verifyPoe2Controls(context);
-      await cdpClick(cdp, viewport, `document.querySelector('${json} summary')`, 'Open PoE 2 JSON import');
-      const oauthJson = await cdp.evaluate(`(() => {
+      if (gameFilter !== 'poe1') {
+        if (gameFilter === 'all') await switchGame('PoE 2', 'poe2');
+        await selectImportTab(importTab);
+
+        const pc = await inspectFunctionalTab(cdp, `${context} PoE 2 International`, issues);
+        for (const phrase of [international, 'OAuth 2.1', '/character-window/*', 'pobb.in', 'Copy PoB code', 'poe_api_response.json']) {
+          if (!pc.text.includes(phrase)) issues.push(`${context}: missing International guidance for ${phrase}`);
+        }
+        await verifyPoe2Controls(context);
+        await cdpClick(cdp, viewport, `document.querySelector('${json} summary')`, 'Open PoE 2 JSON import');
+        const oauthJson = await cdp.evaluate(`(() => {
         const details = document.querySelector('${json}');
         return details.open &&
           details.querySelectorAll('textarea').length === 1 &&
           details.querySelector('label')?.innerText.includes('api.pathofexile.com/character/poe2/<name>');
       })()`);
-      if (!oauthJson) issues.push(`${context}: missing single PoE 2 OAuth JSON field`);
-      await inspectFunctionalTab(cdp, `${context} PoE 2 OAuth JSON`, issues);
+        if (!oauthJson) issues.push(`${context}: missing single PoE 2 OAuth JSON field`);
+        await inspectFunctionalTab(cdp, `${context} PoE 2 OAuth JSON`, issues);
 
-      await cdpClick(cdp, viewport, `document.querySelector('${panel} button[aria-pressed="false"]')`, 'Switch to Tencent CN');
-      const cn = await inspectFunctionalTab(cdp, `${context} PoE 2 Tencent CN`, issues);
-      if (!cn.text.includes(`WeGame ${wegame}`)) issues.push(`${context}: missing Tencent WeGame guidance`);
-      await verifyPoe2Controls(context);
-      await cdpClick(cdp, viewport, mainButton(focusLabel), 'Focus the main build import box');
-      await waitForBrowser(cdp, `document.activeElement?.dataset.testid === 'main-build-import-input'`, 'focused main build import box');
-
-      await switchGame('PoE 1', 'poe1');
-      await selectImportTab(importTab);
-      await waitForBrowser(cdp, `Boolean(${account}?.getClientRects().length && ${character}?.getClientRects().length &&
-        ${fetchButton}?.getClientRects().length && ${fetchButton}.textContent.trim() === '${fetchLabel}')`, 'PoE 1 character fetch fields and button');
-      await fillControl(cdp, account, 'ExampleAccount#0000');
-      await fillControl(cdp, character, 'ExampleCharacter');
-      await waitForBrowser(cdp, `!${fetchButton}.disabled`, 'enabled PoE 1 character fetch');
-      if (!(await cdp.evaluate(`document.querySelector('${json}').open`))) {
-        await cdpClick(cdp, viewport, `document.querySelector('${json} summary')`, 'Open PoE 1 JSON import');
+        await cdpClick(cdp, viewport, `document.querySelector('${panel} button[aria-pressed="false"]')`, 'Switch to Tencent CN');
+        const cn = await inspectFunctionalTab(cdp, `${context} PoE 2 Tencent CN`, issues);
+        if (!cn.text.includes(`WeGame ${wegame}`)) issues.push(`${context}: missing Tencent WeGame guidance`);
+        await verifyPoe2Controls(context);
+        await cdpClick(cdp, viewport, mainButton(focusLabel), 'Focus the main build import box');
+        await waitForBrowser(cdp, `document.activeElement?.dataset.testid === 'main-build-import-input'`, 'focused main build import box');
       }
-      const hasLegacyJson = await cdp.evaluate(`(() => {
+
+      if (gameFilter !== 'poe2') {
+        if (gameFilter === 'all') await switchGame('PoE 1', 'poe1');
+        await selectImportTab(importTab);
+        await waitForBrowser(cdp, `Boolean(${account}?.getClientRects().length && ${character}?.getClientRects().length &&
+        ${fetchButton}?.getClientRects().length && ${fetchButton}.textContent.trim() === '${fetchLabel}')`, 'PoE 1 character fetch fields and button');
+        await fillControl(cdp, account, 'ExampleAccount#0000');
+        await fillControl(cdp, character, 'ExampleCharacter');
+        await waitForBrowser(cdp, `!${fetchButton}.disabled`, 'enabled PoE 1 character fetch');
+        if (!(await cdp.evaluate(`document.querySelector('${json}').open`))) {
+          await cdpClick(cdp, viewport, `document.querySelector('${json} summary')`, 'Open PoE 1 JSON import');
+        }
+        const hasLegacyJson = await cdp.evaluate(`(() => {
         const details = document.querySelector('${json}');
         return details.open && details.querySelectorAll('textarea').length === 2 &&
           ['get-passive-skills', 'get-items'].every(endpoint =>
             details.querySelector('a[href*="/character-window/' + endpoint + '"]'));
       })()`);
-      if (!hasLegacyJson) issues.push(`${context}: missing PoE 1 JSON fields or official links`);
-      await inspectFunctionalTab(cdp, `${context} PoE 1 online and direct JSON import`, issues);
+        if (!hasLegacyJson) issues.push(`${context}: missing PoE 1 JSON fields or official links`);
+        await inspectFunctionalTab(cdp, `${context} PoE 1 online and direct JSON import`, issues);
+      }
     }
   });
 }
 
-async function verifyIssue15EquipmentPaperdollIcons(port, viewport, builds) {
+async function verifyIssue15EquipmentPaperdollIcons(port, viewport, builds, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
-    const poe2Entry = builds.find((b) => b.id === 'poe2-stormweaver-spark');
-    const poe1Entry = builds.find((b) => b.id === 'poe1-hierophant-spark-nova');
-    if (!poe2Entry || !poe1Entry) {
-      throw new Error('Missing poe2-stormweaver-spark or poe1-hierophant-spark-nova fixture');
-    }
-
+    const buildIds = { poe1: 'poe1-hierophant-spark-nova', poe2: 'poe2-stormweaver-spark' };
     const scenarios = [
-      { game: 'poe2', entry: poe2Entry, locale: 'zh-TW', itemsTab: '裝備', pickSlot: 'Charm 1' },
-      { game: 'poe2', entry: poe2Entry, locale: 'zh-CN', itemsTab: '装备', pickSlot: 'Flask 1' },
-      { game: 'poe1', entry: poe1Entry, locale: 'en', itemsTab: 'Items', pickSlot: 'Belt' },
+      { game: 'poe2', locale: 'zh-TW', itemsTab: '裝備', pickSlot: 'Charm 1' },
+      { game: 'poe2', locale: 'zh-CN', itemsTab: '装备', pickSlot: 'Flask 1' },
+      { game: 'poe1', locale: 'en', itemsTab: 'Items', pickSlot: 'Belt' },
     ];
 
-    for (const sc of scenarios) {
+    for (const sc of scenarios.filter(sc => gameFilter === 'all' || sc.game === gameFilter)) {
+      const buildId = buildIds[sc.game];
+      const entry = builds.find(build => build.id === buildId);
+      if (!entry) throw new Error(`Missing equipment paperdoll fixture: ${buildId}`);
       const ctx = `Issue #15 ${sc.game} ${sc.locale} ${viewport.name}`;
       await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
       await cdp.send('Page.navigate', {
-        url: `${BASE_URL}/?lang=${sc.locale}#pob=${sc.entry.pobCode.trim()}`,
+        url: `${BASE_URL}/?lang=${sc.locale}#pob=${entry.pobCode.trim()}`,
       });
       await waitForBrowser(
         cdp,
@@ -9051,7 +9139,7 @@ async function verifyPoe2DirtyImportTreeParity(port, viewport) {
   });
 }
 
-async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
+async function verifyDualGameCraftWorkbenchAudit(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
     const state = 'window.__WEBPOB_STATE__?.()';
@@ -9074,322 +9162,326 @@ async function verifyDualGameCraftWorkbenchAudit(port, viewport) {
       })()`);
     };
 
-    // Part 1: PoE 1 zh-TW — Unique Workbench (Catalyst, Double Corrupt, Multi-Tier, Influence, Divine) + Rare Workbench (Catalyst Mobile Width, Eldritch, Synth Tier, Sockets, Flask)
-    const poe1Xml = [
-      '<PathOfBuilding>',
-      '  <Build level="90" className="Witch" ascendClassName="Necromancer"/>',
-      '  <Tree activeSpec="1"><Spec title="3.30" treeVersion="3_30" classId="3" ascendClassId="2" nodes="54447"/></Tree>',
-      '  <Items activeItemSet="1">',
-      '    <Item id="1">',
-      'Rarity: UNIQUE',
-      'Astramentis',
-      'Onyx Amulet',
-      'Implicits: 1',
-      '{tags:attribute}+13 to all Attributes',
-      '{tags:attribute}+90 to all Attributes',
-      '-4 Physical Damage taken from Attack Hits',
-      '    </Item>',
-      '    <Item id="2">',
-      'Rarity: RARE',
-      'Audit Chest',
-      'Vaal Regalia',
-      'Sockets: B-B-B-B',
-      'Implicits: 0',
-      '+90 to maximum Life',
-      '    </Item>',
-      '    <Item id="3">',
-      'Rarity: UNIQUE',
-      'Call of the Brotherhood',
-      'Two-Stone Ring',
-      'Implicits: 1',
-      '+14% to Cold and Lightning Resistances',
-      '+20 to Intelligence',
-      '20% increased Lightning Damage',
-      '35% increased Mana Regeneration Rate',
-      '40% of Lightning Damage Converted to Cold Damage',
-      'Your spells have 100% chance to Shock against Frozen Enemies',
-      '    </Item>',
-      '    <ItemSet id="1">',
-      '      <Slot name="Amulet" itemId="1"/>',
-      '      <Slot name="Body Armour" itemId="2"/>',
-      '      <Slot name="Ring 1" itemId="3"/>',
-      '    </ItemSet>',
-      '  </Items>',
-      '  <Skills/><Config/><Notes/>',
-      '</PathOfBuilding>',
-    ].join('\n');
-    const poe1Code = deflateSync(poe1Xml).toString('base64url');
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${poe1Code}` });
-    await waitForBrowser(
-      cdp,
-      `Boolean(${state} && ${state}.build?.game === 'poe1' && ${state}.build?.equippedSlots?.includes('Amulet') && !${state}.dataLoading && ${state}.calcReady)`,
-      'PoE 1 zh-TW craft audit build ready',
-    );
-    await cdpClick(cdp, viewport, navButton('裝備'), 'Open PoE 1 Items tab (zh-TW)');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="equipment-slot-Amulet"]'))`, 'PoE 1 Amulet slot visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Amulet"] span')`, 'Select PoE 1 Unique Amulet');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="poe1-unique-workbench"]') && document.querySelectorAll('[data-testid="poe1-unique-corrupt-implicit-0"] option').length > 10)`,
-      'PoE 1 Unique Workbench mounted with populated Corrupted Implicit choices',
-    );
-    await checkOverflow('poe1 unique workbench zh-TW');
+    const evidence = {};
+    if (gameFilter !== 'poe2') {
+      // Part 1: PoE 1 zh-TW — Unique Workbench (Catalyst, Double Corrupt, Multi-Tier, Influence, Divine) + Rare Workbench (Catalyst Mobile Width, Eldritch, Synth Tier, Sockets, Flask)
+      const poe1Xml = [
+        '<PathOfBuilding>',
+        '  <Build level="90" className="Witch" ascendClassName="Necromancer"/>',
+        '  <Tree activeSpec="1"><Spec title="3.30" treeVersion="3_30" classId="3" ascendClassId="2" nodes="54447"/></Tree>',
+        '  <Items activeItemSet="1">',
+        '    <Item id="1">',
+        'Rarity: UNIQUE',
+        'Astramentis',
+        'Onyx Amulet',
+        'Implicits: 1',
+        '{tags:attribute}+13 to all Attributes',
+        '{tags:attribute}+90 to all Attributes',
+        '-4 Physical Damage taken from Attack Hits',
+        '    </Item>',
+        '    <Item id="2">',
+        'Rarity: RARE',
+        'Audit Chest',
+        'Vaal Regalia',
+        'Sockets: B-B-B-B',
+        'Implicits: 0',
+        '+90 to maximum Life',
+        '    </Item>',
+        '    <Item id="3">',
+        'Rarity: UNIQUE',
+        'Call of the Brotherhood',
+        'Two-Stone Ring',
+        'Implicits: 1',
+        '+14% to Cold and Lightning Resistances',
+        '+20 to Intelligence',
+        '20% increased Lightning Damage',
+        '35% increased Mana Regeneration Rate',
+        '40% of Lightning Damage Converted to Cold Damage',
+        'Your spells have 100% chance to Shock against Frozen Enemies',
+        '    </Item>',
+        '    <ItemSet id="1">',
+        '      <Slot name="Amulet" itemId="1"/>',
+        '      <Slot name="Body Armour" itemId="2"/>',
+        '      <Slot name="Ring 1" itemId="3"/>',
+        '    </ItemSet>',
+        '  </Items>',
+        '  <Skills/><Config/><Notes/>',
+        '</PathOfBuilding>',
+      ].join('\n');
+      const poe1Code = deflateSync(poe1Xml).toString('base64url');
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${poe1Code}` });
+      await waitForBrowser(
+        cdp,
+        `Boolean(${state} && ${state}.build?.game === 'poe1' && ${state}.build?.equippedSlots?.includes('Amulet') && !${state}.dataLoading && ${state}.calcReady)`,
+        'PoE 1 zh-TW craft audit build ready',
+      );
+      await cdpClick(cdp, viewport, navButton('裝備'), 'Open PoE 1 Items tab (zh-TW)');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="equipment-slot-Amulet"]'))`, 'PoE 1 Amulet slot visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Amulet"] span')`, 'Select PoE 1 Unique Amulet');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="poe1-unique-workbench"]') && document.querySelectorAll('[data-testid="poe1-unique-corrupt-implicit-0"] option').length > 10)`,
+        'PoE 1 Unique Workbench mounted with populated Corrupted Implicit choices',
+      );
+      await checkOverflow('poe1 unique workbench zh-TW');
 
-    // Verify Catalyst, Double Corrupt, Influence & Divine on PoE 1 Unique Amulet
-    const beforeCatLife = await cdp.evaluate(`${state}.calc?.life ?? 0`);
-    await setSelect('[data-testid="poe1-unique-catalyst-select"]', 'Intrinsic');
-    await waitForBrowser(
-      cdp,
-      `(${state}.calc?.life ?? 0) > ${beforeCatLife}`,
-      'PoE 1 Intrinsic Catalyst increases Life via Str live',
-    );
-    const corruptOpt1 = await cdp.evaluate(`(() => {
+      // Verify Catalyst, Double Corrupt, Influence & Divine on PoE 1 Unique Amulet
+      const beforeCatLife = await cdp.evaluate(`${state}.calc?.life ?? 0`);
+      await setSelect('[data-testid="poe1-unique-catalyst-select"]', 'Intrinsic');
+      await waitForBrowser(
+        cdp,
+        `(${state}.calc?.life ?? 0) > ${beforeCatLife}`,
+        'PoE 1 Intrinsic Catalyst increases Life via Str live',
+      );
+      const corruptOpt1 = await cdp.evaluate(`(() => {
       const opts = Array.from(document.querySelectorAll('[data-testid="poe1-unique-corrupt-implicit-0"] option')).filter(o => o.value);
       const bad = opts.filter(o => /\\b(?:increased|reduced|to maximum|to all)\\b/i.test(o.textContent || ''));
       return { count: opts.length, badCount: bad.length, firstVal: opts[0]?.value ?? '' };
     })()`);
-    assert(corruptOpt1.count > 10, `Expected >10 PoE 1 corrupted implicits on Amulet, got ${corruptOpt1.count}`);
-    assert(corruptOpt1.badCount === 0, `Found ${corruptOpt1.badCount} untranslated English corrupted implicits in PoE 1 zh-TW`);
-    await setSelect('[data-testid="poe1-unique-corrupt-implicit-0"]', corruptOpt1.firstVal);
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="poe1-unique-corrupt-implicit-1"]'))`,
-      'PoE 1 Unique Double Corrupt 2nd dropdown appeared',
-    );
-    const corruptOpt2 = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="poe1-unique-corrupt-implicit-1"] option')).find(o => o.value)?.value ?? ''`);
-    assert(Boolean(corruptOpt2), 'Expected non-empty 2nd corrupted implicit option');
-    await setSelect('[data-testid="poe1-unique-corrupt-implicit-1"]', corruptOpt2);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe1-unique-influence-shaper"]')`, 'Toggle Shaper influence on PoE 1 Unique');
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="poe1-unique-influence-shaper"]')?.getAttribute('aria-pressed') === 'true'`,
-      'PoE 1 Unique Shaper influence toggled active',
-    );
-    const beforeDivineLife = await cdp.evaluate(`${state}.calc?.life ?? 0`);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe1-unique-divine-max"]')`, 'Max Divine rolls on PoE 1 Unique');
-    await waitForBrowser(
-      cdp,
-      `(${state}.calc?.life ?? 0) > ${beforeDivineLife}`,
-      'PoE 1 Unique Max Divine rolls increased Life live',
-    );
-    await checkOverflow('poe1 unique workbench after edits');
+      assert(corruptOpt1.count > 10, `Expected >10 PoE 1 corrupted implicits on Amulet, got ${corruptOpt1.count}`);
+      assert(corruptOpt1.badCount === 0, `Found ${corruptOpt1.badCount} untranslated English corrupted implicits in PoE 1 zh-TW`);
+      await setSelect('[data-testid="poe1-unique-corrupt-implicit-0"]', corruptOpt1.firstVal);
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="poe1-unique-corrupt-implicit-1"]'))`,
+        'PoE 1 Unique Double Corrupt 2nd dropdown appeared',
+      );
+      const corruptOpt2 = await cdp.evaluate(`Array.from(document.querySelectorAll('[data-testid="poe1-unique-corrupt-implicit-1"] option')).find(o => o.value)?.value ?? ''`);
+      assert(Boolean(corruptOpt2), 'Expected non-empty 2nd corrupted implicit option');
+      await setSelect('[data-testid="poe1-unique-corrupt-implicit-1"]', corruptOpt2);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe1-unique-influence-shaper"]')`, 'Toggle Shaper influence on PoE 1 Unique');
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="poe1-unique-influence-shaper"]')?.getAttribute('aria-pressed') === 'true'`,
+        'PoE 1 Unique Shaper influence toggled active',
+      );
+      const beforeDivineLife = await cdp.evaluate(`${state}.calc?.life ?? 0`);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe1-unique-divine-max"]')`, 'Max Divine rolls on PoE 1 Unique');
+      await waitForBrowser(
+        cdp,
+        `(${state}.calc?.life ?? 0) > ${beforeDivineLife}`,
+        'PoE 1 Unique Max Divine rolls increased Life live',
+      );
+      await checkOverflow('poe1 unique workbench after edits');
 
-    // Select PoE 1 Unique Ring 1 -> exercise multi-tier corrupted implicit tier dropdown (T1 -> T2)
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 1"] span')`, 'Select PoE 1 Unique Ring 1');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="poe1-unique-corrupt-implicit-0"] option[value="corrupted:corrupted:AddedFireDamageSpellsAndAttacks"]'))`,
-      'PoE 1 Unique Ring multi-tier corrupted implicit option visible',
-    );
-    await setSelect('[data-testid="poe1-unique-corrupt-implicit-0"]', 'corrupted:corrupted:AddedFireDamageSpellsAndAttacks');
-    await waitForBrowser(
-      cdp,
-      `document.querySelectorAll('[data-testid="poe1-unique-corrupt-tier-0"] option').length >= 2`,
-      'PoE 1 Unique multi-tier corrupted tier selector visible',
-    );
-    const ringTier2Val = await cdp.evaluate(`document.querySelectorAll('[data-testid="poe1-unique-corrupt-tier-0"] option')[1]?.value ?? ''`);
-    await setSelect('[data-testid="poe1-unique-corrupt-tier-0"]', ringTier2Val);
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="poe1-unique-corrupt-tier-0"]')?.value === ${JSON.stringify(ringTier2Val)}`,
-      'PoE 1 Unique corrupted tier switched to T2 cleanly without snapping back',
-    );
-    await checkOverflow('poe1 unique ring multi-tier corrupt');
+      // Select PoE 1 Unique Ring 1 -> exercise multi-tier corrupted implicit tier dropdown (T1 -> T2)
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 1"] span')`, 'Select PoE 1 Unique Ring 1');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="poe1-unique-corrupt-implicit-0"] option[value="corrupted:corrupted:AddedFireDamageSpellsAndAttacks"]'))`,
+        'PoE 1 Unique Ring multi-tier corrupted implicit option visible',
+      );
+      await setSelect('[data-testid="poe1-unique-corrupt-implicit-0"]', 'corrupted:corrupted:AddedFireDamageSpellsAndAttacks');
+      await waitForBrowser(
+        cdp,
+        `document.querySelectorAll('[data-testid="poe1-unique-corrupt-tier-0"] option').length >= 2`,
+        'PoE 1 Unique multi-tier corrupted tier selector visible',
+      );
+      const ringTier2Val = await cdp.evaluate(`document.querySelectorAll('[data-testid="poe1-unique-corrupt-tier-0"] option')[1]?.value ?? ''`);
+      await setSelect('[data-testid="poe1-unique-corrupt-tier-0"]', ringTier2Val);
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="poe1-unique-corrupt-tier-0"]')?.value === ${JSON.stringify(ringTier2Val)}`,
+        'PoE 1 Unique corrupted tier switched to T2 cleanly without snapping back',
+      );
+      await checkOverflow('poe1 unique ring multi-tier corrupt');
 
-    // Select empty PoE 1 Ring 2 -> verify zh-TW Catalyst section & readable select width on mobile + multi-tier Corrupted picker
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 2"] span')`, 'Select PoE 1 Ring 2');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="rare-workbench"] select[aria-label="選擇催化劑"]'))`,
-      'PoE 1 Ring 2 Rare Workbench with zh-TW Catalyst select rendered',
-    );
-    const ring2WbCheck = await cdp.evaluate(`(() => {
+      // Select empty PoE 1 Ring 2 -> verify zh-TW Catalyst section & readable select width on mobile + multi-tier Corrupted picker
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 2"] span')`, 'Select PoE 1 Ring 2');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="rare-workbench"] select[aria-label="選擇催化劑"]'))`,
+        'PoE 1 Ring 2 Rare Workbench with zh-TW Catalyst select rendered',
+      );
+      const ring2WbCheck = await cdp.evaluate(`(() => {
       const wb = document.querySelector('[data-testid="rare-workbench"]');
       const sel = wb?.querySelector('select[aria-label="選擇催化劑"]');
       const rect = sel?.getBoundingClientRect();
       return { text: wb?.innerText || '', selectWidth: rect ? Math.round(rect.width) : 0 };
     })()`);
-    assert(!/选择前缀词缀|选择后缀词缀|饰品催化剂|催化品质|没有符合条件/.test(ring2WbCheck.text), `Simplified Chinese leaked in zh-TW Ring Rare Workbench: ${ring2WbCheck.text.slice(0, 200)}`);
-    assert(ring2WbCheck.selectWidth >= 140, `Catalyst select too narrow on ${viewport.name}: ${ring2WbCheck.selectWidth}px`);
-    // Exercise workbench-corrupted-tier-0 on PoE 1 Ring 2
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-corrupted-picker"]')`, 'Open PoE 1 Ring 2 corrupted picker');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] input'))`, 'Corrupted search input visible');
-    await fillControl(cdp, `document.querySelector('[data-testid="workbench-affix-submenu"] input')`, 'Spells and Attacks');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'Multi-tier Ring corrupted option filtered');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick multi-tier Ring corrupted implicit');
-    await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-corrupted-tier-0"] option').length >= 2`, 'Rare Workbench corrupted tier selector visible');
-    const rareCorrT2 = await cdp.evaluate(`document.querySelectorAll('[data-testid="workbench-corrupted-tier-0"] option')[1]?.value ?? ''`);
-    await setSelect('[data-testid="workbench-corrupted-tier-0"]', rareCorrT2);
-    await waitForBrowser(cdp, `document.querySelector('[data-testid="workbench-corrupted-tier-0"]')?.value === ${JSON.stringify(rareCorrT2)}`, 'Rare Workbench corrupted tier switched to T2');
-    await checkOverflow('poe1 rare ring catalyst and multi-tier corrupt');
+      assert(!/选择前缀词缀|选择后缀词缀|饰品催化剂|催化品质|没有符合条件/.test(ring2WbCheck.text), `Simplified Chinese leaked in zh-TW Ring Rare Workbench: ${ring2WbCheck.text.slice(0, 200)}`);
+      assert(ring2WbCheck.selectWidth >= 140, `Catalyst select too narrow on ${viewport.name}: ${ring2WbCheck.selectWidth}px`);
+      // Exercise workbench-corrupted-tier-0 on PoE 1 Ring 2
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-corrupted-picker"]')`, 'Open PoE 1 Ring 2 corrupted picker');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] input'))`, 'Corrupted search input visible');
+      await fillControl(cdp, `document.querySelector('[data-testid="workbench-affix-submenu"] input')`, 'Spells and Attacks');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'Multi-tier Ring corrupted option filtered');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick multi-tier Ring corrupted implicit');
+      await waitForBrowser(cdp, `document.querySelectorAll('[data-testid="workbench-corrupted-tier-0"] option').length >= 2`, 'Rare Workbench corrupted tier selector visible');
+      const rareCorrT2 = await cdp.evaluate(`document.querySelectorAll('[data-testid="workbench-corrupted-tier-0"] option')[1]?.value ?? ''`);
+      await setSelect('[data-testid="workbench-corrupted-tier-0"]', rareCorrT2);
+      await waitForBrowser(cdp, `document.querySelector('[data-testid="workbench-corrupted-tier-0"]')?.value === ${JSON.stringify(rareCorrT2)}`, 'Rare Workbench corrupted tier switched to T2');
+      await checkOverflow('poe1 rare ring catalyst and multi-tier corrupt');
 
-    // Switch to Body Armour (Rare) -> verify Eldritch -> Synth mutual exclusion, multi-tier Synth select & 6L Sockets
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Body Armour"] span')`, 'Select PoE 1 Body Armour');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="rare-workbench"]') && document.querySelector('[data-testid="workbench-eldritch-slot"]') && document.querySelector('[data-testid="workbench-synthesised-slot"]'))`,
-      'PoE 1 Rare Workbench with Eldritch & Synthesised slots rendered',
-    );
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-exarch-picker"]')`, 'Open PoE 1 Searing Exarch picker');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'Exarch affix options visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Searing Exarch implicit');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]') && !(document.querySelector('[data-testid="workbench-exarch-picker"]')?.textContent || '').includes('選擇熾陽基底')`, 'Exarch implicit active');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-synth-picker-0"]')`, 'Open PoE 1 Synthesised picker');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'Synthesised affix options visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Synthesised implicit (auto-clears Eldritch)');
-    await waitForBrowser(
-      cdp,
-      `!document.querySelector('[data-testid="workbench-affix-submenu"]') && (document.querySelector('[data-testid="workbench-exarch-picker"]')?.textContent || '').includes('選擇熾陽基底')`,
-      'Synthesised implicit auto-cleared Searing Exarch implicit',
-    );
-    const hasSynthTierSelect = await cdp.evaluate(`document.querySelectorAll('[data-testid="workbench-synth-tier-0"] option').length >= 2`);
-    if (hasSynthTierSelect) {
-      const synthT2 = await cdp.evaluate(`document.querySelectorAll('[data-testid="workbench-synth-tier-0"] option')[1]?.value ?? ''`);
-      await setSelect('[data-testid="workbench-synth-tier-0"]', synthT2);
-      await waitForBrowser(cdp, `document.querySelector('[data-testid="workbench-synth-tier-0"]')?.value === ${JSON.stringify(synthT2)}`, 'Synthesised tier switched to T2');
+      // Switch to Body Armour (Rare) -> verify Eldritch -> Synth mutual exclusion, multi-tier Synth select & 6L Sockets
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Body Armour"] span')`, 'Select PoE 1 Body Armour');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="rare-workbench"]') && document.querySelector('[data-testid="workbench-eldritch-slot"]') && document.querySelector('[data-testid="workbench-synthesised-slot"]'))`,
+        'PoE 1 Rare Workbench with Eldritch & Synthesised slots rendered',
+      );
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-exarch-picker"]')`, 'Open PoE 1 Searing Exarch picker');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'Exarch affix options visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Searing Exarch implicit');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]') && !(document.querySelector('[data-testid="workbench-exarch-picker"]')?.textContent || '').includes('選擇熾陽基底')`, 'Exarch implicit active');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-synth-picker-0"]')`, 'Open PoE 1 Synthesised picker');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'Synthesised affix options visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick Synthesised implicit (auto-clears Eldritch)');
+      await waitForBrowser(
+        cdp,
+        `!document.querySelector('[data-testid="workbench-affix-submenu"]') && (document.querySelector('[data-testid="workbench-exarch-picker"]')?.textContent || '').includes('選擇熾陽基底')`,
+        'Synthesised implicit auto-cleared Searing Exarch implicit',
+      );
+      const hasSynthTierSelect = await cdp.evaluate(`document.querySelectorAll('[data-testid="workbench-synth-tier-0"] option').length >= 2`);
+      if (hasSynthTierSelect) {
+        const synthT2 = await cdp.evaluate(`document.querySelectorAll('[data-testid="workbench-synth-tier-0"] option')[1]?.value ?? ''`);
+        await setSelect('[data-testid="workbench-synth-tier-0"]', synthT2);
+        await waitForBrowser(cdp, `document.querySelector('[data-testid="workbench-synth-tier-0"]')?.value === ${JSON.stringify(synthT2)}`, 'Synthesised tier switched to T2');
+      }
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-socket-maxlink"]')`, 'Set 6L sockets on PoE 1 Rare Body Armour');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="workbench-socket-5"]')) && document.querySelectorAll('[data-testid^="workbench-socket-link-"][aria-pressed="true"]').length === 5`,
+        '6L sockets rendered with 6 sockets and 5 active links',
+      );
+      await checkOverflow('poe1 rare workbench eldritch/synth/sockets');
+
+      // Switch to Flask 1 -> verify PoE 1 Flask Rare Workbench works & hides dead Corrupted Implicits section
+      const flasksCollapsed = await cdp.evaluate(`document.querySelector('[data-testid="slot-group-toggle-flasks"]')?.getAttribute('aria-expanded') === 'false'`);
+      if (flasksCollapsed) {
+        await cdpClick(cdp, viewport, `document.querySelector('[data-testid="slot-group-toggle-flasks"]')`, 'Expand PoE 1 Flasks group');
+      }
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="equipment-slot-Flask 1"]'))`, 'PoE 1 Flask 1 slot visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Flask 1"] span')`, 'Select PoE 1 Flask 1');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="rare-workbench"]') && Number(document.querySelector('[data-testid="workbench-base-picker"]')?.getAttribute('data-base-count') || 0) >= 40)`,
+        'PoE 1 Flask Workbench loaded with 40+ Flask bases',
+      );
+      const flaskCorruptHidden = await cdp.evaluate(`!document.querySelector('[data-testid="workbench-corrupted-slot"]')`);
+      assert(flaskCorruptHidden, 'PoE 1 Flask workbench should hide Corrupted Implicits section when 0 corrupted families exist');
+      await checkOverflow('poe1 flask workbench');
+      evidence.poe1CorruptCount = corruptOpt1.count;
     }
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-socket-maxlink"]')`, 'Set 6L sockets on PoE 1 Rare Body Armour');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="workbench-socket-5"]')) && document.querySelectorAll('[data-testid^="workbench-socket-link-"][aria-pressed="true"]').length === 5`,
-      '6L sockets rendered with 6 sockets and 5 active links',
-    );
-    await checkOverflow('poe1 rare workbench eldritch/synth/sockets');
 
-    // Switch to Flask 1 -> verify PoE 1 Flask Rare Workbench works & hides dead Corrupted Implicits section
-    const flasksCollapsed = await cdp.evaluate(`document.querySelector('[data-testid="slot-group-toggle-flasks"]')?.getAttribute('aria-expanded') === 'false'`);
-    if (flasksCollapsed) {
-      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="slot-group-toggle-flasks"]')`, 'Expand PoE 1 Flasks group');
-    }
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="equipment-slot-Flask 1"]'))`, 'PoE 1 Flask 1 slot visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Flask 1"] span')`, 'Select PoE 1 Flask 1');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="rare-workbench"]') && Number(document.querySelector('[data-testid="workbench-base-picker"]')?.getAttribute('data-base-count') || 0) >= 40)`,
-      'PoE 1 Flask Workbench loaded with 40+ Flask bases',
-    );
-    const flaskCorruptHidden = await cdp.evaluate(`!document.querySelector('[data-testid="workbench-corrupted-slot"]')`);
-    assert(flaskCorruptHidden, 'PoE 1 Flask workbench should hide Corrupted Implicits section when 0 corrupted families exist');
-    await checkOverflow('poe1 flask workbench');
-
-    // Part 2: PoE 2 zh-CN — Abyss Jewellery Suffix + Fractured/Desecrated + Corrupted Implicit + Unique Workbench + Simulator Base Filter
-    const poe2Xml = [
-      '<PathOfBuilding2>',
-      '  <Build level="90" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver"/>',
-      '  <Tree activeSpec="1"><Spec title="1.0" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="1" nodes="54447"/></Tree>',
-      '  <Items activeItemSet="1">',
-      '    <Item id="1">',
-      'Rarity: UNIQUE',
-      'Astramentis',
-      'Stellar Amulet',
-      'Implicits: 1',
-      '{tags:attribute}+6 to all Attributes',
-      '{tags:attribute}+75 to all Attributes',
-      '-4 Physical Damage taken from Attack Hits',
-      '    </Item>',
-      '    <ItemSet id="1">',
-      '      <Slot name="Amulet" itemId="1"/>',
-      '    </ItemSet>',
-      '  </Items>',
-      '  <Skills/><Config/><Notes/>',
-      '</PathOfBuilding2>',
-    ].join('\n');
-    const poe2Code = deflateSync(poe2Xml).toString('base64url');
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe2Code}` });
-    await waitForBrowser(
-      cdp,
-      `Boolean(${state} && ${state}.build?.game === 'poe2' && ${state}.build?.equippedSlots?.includes('Amulet') && !${state}.dataLoading && ${state}.calcReady)`,
-      'PoE 2 zh-CN craft audit build ready',
-    );
-    await cdpClick(cdp, viewport, navButton('装备'), 'Open PoE 2 Items tab (zh-CN)');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="equipment-slot-Ring 1"]'))`, 'PoE 2 Ring 1 slot visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 1"] span')`, 'Select PoE 2 Ring 1');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="workbench-slot-pool-suffix-0"]'))`,
-      'PoE 2 Ring 1 Rare Workbench ready',
-    );
-    // Verify Abyss Jewellery suffixes recovered in Round 1 and auto-enable Desecrated toggle
-    const abyssCount = await cdp.evaluate(`(() => {
+    if (gameFilter !== 'poe1') {
+      // Part 2: PoE 2 zh-CN — Abyss Jewellery Suffix + Fractured/Desecrated + Corrupted Implicit + Unique Workbench + Simulator Base Filter
+      const poe2Xml = [
+        '<PathOfBuilding2>',
+        '  <Build level="90" className="Sorceress" ascendClassName="Stormweaver" ascendancyName="Stormweaver"/>',
+        '  <Tree activeSpec="1"><Spec title="1.0" treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="1" nodes="54447"/></Tree>',
+        '  <Items activeItemSet="1">',
+        '    <Item id="1">',
+        'Rarity: UNIQUE',
+        'Astramentis',
+        'Stellar Amulet',
+        'Implicits: 1',
+        '{tags:attribute}+6 to all Attributes',
+        '{tags:attribute}+75 to all Attributes',
+        '-4 Physical Damage taken from Attack Hits',
+        '    </Item>',
+        '    <ItemSet id="1">',
+        '      <Slot name="Amulet" itemId="1"/>',
+        '    </ItemSet>',
+        '  </Items>',
+        '  <Skills/><Config/><Notes/>',
+        '</PathOfBuilding2>',
+      ].join('\n');
+      const poe2Code = deflateSync(poe2Xml).toString('base64url');
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe2Code}` });
+      await waitForBrowser(
+        cdp,
+        `Boolean(${state} && ${state}.build?.game === 'poe2' && ${state}.build?.equippedSlots?.includes('Amulet') && !${state}.dataLoading && ${state}.calcReady)`,
+        'PoE 2 zh-CN craft audit build ready',
+      );
+      await cdpClick(cdp, viewport, navButton('装备'), 'Open PoE 2 Items tab (zh-CN)');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="equipment-slot-Ring 1"]'))`, 'PoE 2 Ring 1 slot visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Ring 1"] span')`, 'Select PoE 2 Ring 1');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="workbench-slot-pool-suffix-0"]'))`,
+        'PoE 2 Ring 1 Rare Workbench ready',
+      );
+      // Verify Abyss Jewellery suffixes recovered in Round 1 and auto-enable Desecrated toggle
+      const abyssCount = await cdp.evaluate(`(() => {
       const opt = Array.from(document.querySelectorAll('[data-testid="workbench-slot-pool-suffix-0"] option')).find(o => o.value === 'abyss');
       const m = (opt?.textContent || '').match(/\\((\\d+)\\)/);
       return m ? Number(m[1]) : 0;
     })()`);
-    assert(abyssCount > 0, `Expected PoE 2 Ring Abyss suffixes > 0, got ${abyssCount}`);
-    await setSelect('[data-testid="workbench-slot-pool-suffix-0"]', 'abyss');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-suffix-0"]')`, 'Open PoE 2 Ring Abyss suffix picker');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'PoE 2 Ring Abyss suffix options visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick PoE 2 Ring Abyss suffix');
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="workbench-toggle-desecrated-suffix-0"]')?.getAttribute('aria-pressed') === 'true'`,
-      'Desecrated toggle auto-activated on Abyss suffix',
-    );
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-toggle-fractured-suffix-0"]')`, 'Enable Fractured toggle on Ring suffix');
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="workbench-toggle-fractured-suffix-0"]')?.getAttribute('aria-pressed') === 'true'`,
-      'Fractured toggle active on Ring suffix',
-    );
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-corrupted-picker"]')`, 'Open PoE 2 Ring corrupted implicit picker');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'PoE 2 Ring corrupted implicit visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick PoE 2 Ring corrupted implicit');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'PoE 2 Ring corrupted picker closed');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="workbench-equip-btn"]:not([disabled])'))`,
-      'PoE 2 Ring 1 Craft & Equip button enabled',
-    );
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip crafted PoE 2 Ring 1');
-    await waitForBrowser(
-      cdp,
-      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build; const id = b?.equipped?.['Ring 1']; const it = id ? b.items?.[id] : null; return Boolean(it && it.corrupted && it.implicits?.length >= 2 && it.modLines?.some(m => m.desecrated && m.fractured)); })()`,
-      'Equipped PoE 2 Ring 1 preserves base implicit + corrupted enchant + desecrated & fractured flags',
-    );
-    await checkOverflow('poe2 rare workbench ring zh-CN');
+      assert(abyssCount > 0, `Expected PoE 2 Ring Abyss suffixes > 0, got ${abyssCount}`);
+      await setSelect('[data-testid="workbench-slot-pool-suffix-0"]', 'abyss');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-slot-picker-suffix-0"]')`, 'Open PoE 2 Ring Abyss suffix picker');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'PoE 2 Ring Abyss suffix options visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick PoE 2 Ring Abyss suffix');
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="workbench-toggle-desecrated-suffix-0"]')?.getAttribute('aria-pressed') === 'true'`,
+        'Desecrated toggle auto-activated on Abyss suffix',
+      );
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-toggle-fractured-suffix-0"]')`, 'Enable Fractured toggle on Ring suffix');
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="workbench-toggle-fractured-suffix-0"]')?.getAttribute('aria-pressed') === 'true'`,
+        'Fractured toggle active on Ring suffix',
+      );
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-corrupted-picker"]')`, 'Open PoE 2 Ring corrupted implicit picker');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button'))`, 'PoE 2 Ring corrupted implicit visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-affix-submenu"] div.overflow-y-auto button')`, 'Pick PoE 2 Ring corrupted implicit');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="workbench-affix-submenu"]')`, 'PoE 2 Ring corrupted picker closed');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="workbench-equip-btn"]:not([disabled])'))`,
+        'PoE 2 Ring 1 Craft & Equip button enabled',
+      );
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="workbench-equip-btn"]')`, 'Equip crafted PoE 2 Ring 1');
+      await waitForBrowser(
+        cdp,
+        `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build; const id = b?.equipped?.['Ring 1']; const it = id ? b.items?.[id] : null; return Boolean(it && it.corrupted && it.implicits?.length >= 2 && it.modLines?.some(m => m.desecrated && m.fractured)); })()`,
+        'Equipped PoE 2 Ring 1 preserves base implicit + corrupted enchant + desecrated & fractured flags',
+      );
+      await checkOverflow('poe2 rare workbench ring zh-CN');
 
-    // Select PoE 2 Unique Amulet -> verify Unique Workbench Double Corrupt & zero raw markup
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Amulet"] span')`, 'Select PoE 2 Unique Amulet');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="unique-workbench"]') && document.querySelector('[data-testid="unique-corruption-mode-double"]'))`,
-      'PoE 2 Unique Workbench Double Corrupt ready',
-    );
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="unique-corruption-mode-double"]')`, 'Switch PoE 2 Unique to Twice Corrupted');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="unique-enchant-1"]'))`, 'PoE 2 Unique 2nd corrupt enchant dropdown visible');
-    const uniqueText = await cdp.evaluate(`document.querySelector('[data-testid="unique-workbench"]')?.innerText || ''`);
-    assert(!/\[[^|\]]+\|[^\]]+\]/.test(uniqueText), `Raw PoE 2 markup leaked in Unique Workbench: ${uniqueText.slice(0, 200)}`);
-    await checkOverflow('poe2 unique workbench twice corrupted');
+      // Select PoE 2 Unique Amulet -> verify Unique Workbench Double Corrupt & zero raw markup
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="equipment-slot-Amulet"] span')`, 'Select PoE 2 Unique Amulet');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="unique-workbench"]') && document.querySelector('[data-testid="unique-corruption-mode-double"]'))`,
+        'PoE 2 Unique Workbench Double Corrupt ready',
+      );
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="unique-corruption-mode-double"]')`, 'Switch PoE 2 Unique to Twice Corrupted');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="unique-enchant-1"]'))`, 'PoE 2 Unique 2nd corrupt enchant dropdown visible');
+      const uniqueText = await cdp.evaluate(`document.querySelector('[data-testid="unique-workbench"]')?.innerText || ''`);
+      assert(!/\[[^|\]]+\|[^\]]+\]/.test(uniqueText), `Raw PoE 2 markup leaked in Unique Workbench: ${uniqueText.slice(0, 200)}`);
+      await checkOverflow('poe2 unique workbench twice corrupted');
 
-    // Open PoE 2 Crafting Simulator -> verify Ring placeholder & Transcendent Limb filtered out
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="nav-craft"]')`, 'Open PoE 2 Crafting Simulator');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-select"]'))`, 'Crafting Simulator base selector ready');
-    await setSelect('[data-testid="craft-slot-select"]', 'Ring 1');
-    await waitForBrowser(cdp, `document.querySelector('[data-testid="craft-slot-select"]')?.value === 'Ring 1'`, 'Crafting Simulator slot switched to Ring 1');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Open Crafting Simulator Ring base dropdown');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-dropdown"]'))`, 'Crafting Simulator Ring dropdown open');
-    const hasRingPlaceholder = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="craft-base-option-Ring"]'))`);
-    assert(!hasRingPlaceholder, 'Crafting Simulator Ring dropdown must filter out placeholder base "Ring"');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Close Crafting Simulator Ring base dropdown');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="craft-base-dropdown"]')`, 'Crafting Simulator Ring dropdown closed');
-    await setSelect('[data-testid="craft-slot-select"]', 'Weapon 1');
-    await waitForBrowser(cdp, `document.querySelector('[data-testid="craft-slot-select"]')?.value === 'Weapon 1'`, 'Crafting Simulator slot switched to Weapon 1');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Open Crafting Simulator Weapon 1 dropdown');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-dropdown"]'))`, 'Crafting Simulator Weapon 1 dropdown open');
-    const hasTranscendentLimb = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="craft-base-option-Transcendent Limb"]'))`);
-    assert(!hasTranscendentLimb, 'Crafting Simulator Weapon 1 dropdown must filter out hidden base "Transcendent Limb"');
-    await checkOverflow('poe2 crafting simulator base filter');
+      // Open PoE 2 Crafting Simulator -> verify Ring placeholder & Transcendent Limb filtered out
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="nav-craft"]')`, 'Open PoE 2 Crafting Simulator');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-select"]'))`, 'Crafting Simulator base selector ready');
+      await setSelect('[data-testid="craft-slot-select"]', 'Ring 1');
+      await waitForBrowser(cdp, `document.querySelector('[data-testid="craft-slot-select"]')?.value === 'Ring 1'`, 'Crafting Simulator slot switched to Ring 1');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Open Crafting Simulator Ring base dropdown');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-dropdown"]'))`, 'Crafting Simulator Ring dropdown open');
+      const hasRingPlaceholder = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="craft-base-option-Ring"]'))`);
+      assert(!hasRingPlaceholder, 'Crafting Simulator Ring dropdown must filter out placeholder base "Ring"');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Close Crafting Simulator Ring base dropdown');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="craft-base-dropdown"]')`, 'Crafting Simulator Ring dropdown closed');
+      await setSelect('[data-testid="craft-slot-select"]', 'Weapon 1');
+      await waitForBrowser(cdp, `document.querySelector('[data-testid="craft-slot-select"]')?.value === 'Weapon 1'`, 'Crafting Simulator slot switched to Weapon 1');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="craft-base-select"]')`, 'Open Crafting Simulator Weapon 1 dropdown');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="craft-base-dropdown"]'))`, 'Crafting Simulator Weapon 1 dropdown open');
+      const hasTranscendentLimb = await cdp.evaluate(`Boolean(document.querySelector('[data-testid="craft-base-option-Transcendent Limb"]'))`);
+      assert(!hasTranscendentLimb, 'Crafting Simulator Weapon 1 dropdown must filter out hidden base "Transcendent Limb"');
+      await checkOverflow('poe2 crafting simulator base filter');
+      evidence.poe2RingAbyssCount = abyssCount;
+    }
 
-    return {
-      poe1CorruptCount: corruptOpt1.count,
-      poe2RingAbyssCount: abyssCount,
-    };
+    return evidence;
   });
 }
 
-async function verifyIssue67And68JewelSocketsAndHydration(port, viewport) {
+async function verifyIssue67And68JewelSocketsAndHydration(port, viewport, gameFilter) {
   return functionalViewport(port, viewport, async (cdp, issues) => {
     const state = 'window.__WEBPOB_STATE__?.()';
     const assert = (cond, msg) => {
@@ -9422,65 +9514,67 @@ async function verifyIssue67And68JewelSocketsAndHydration(port, viewport) {
       })()`);
     };
 
-    // Part 1: PoE 2 Lv.1 0-allocated-socket build with 1 unequipped Rare Sapphire in Build Stash (zh-CN)
-    const poe2Xml = [
-      '<PathOfBuilding2>',
-      '  <Build level="1" targetVersion="1_0" className="Sorceress" ascendClassName="None"/>',
-      '  <Tree activeSpec="1"><Spec title="1.0" treeVersion="1_0" classId="2" ascendClassId="0" nodes=""/></Tree>',
-      '  <Items activeItemSet="1">',
-      '    <Item id="1">',
-      'Rarity: RARE',
-      'Stash Spark',
-      'Sapphire',
-      'Implicits: 0',
-      '10% increased Spell Damage',
-      '3% increased Cast Speed',
-      '    </Item>',
-      '    <ItemSet id="1"/>',
-      '  </Items>',
-      '  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>',
-      '</PathOfBuilding2>',
-    ].join('\n');
-    const poe2Code = deflateSync(Buffer.from(poe2Xml)).toString('base64url');
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe2Code}` });
-    await waitForBrowser(
-      cdp,
-      `Boolean(${state} && ${state}.build?.game === 'poe2' && !${state}.dataLoading && ${state}.calcReady)`,
-      'PoE 2 0-socket build ready',
-    );
-    await cdpClick(cdp, viewport, navButton('装备'), 'Open PoE 2 Items tab (0 sockets)');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="jump-to-jewels-btn"]') && document.querySelector('[data-testid="paperdoll-jewel-empty-cta"]') && document.querySelector('[data-testid="items-jewel-empty-onboarding"]') && document.querySelector('[data-testid^="stash-jewel-target-select-"]') && document.querySelector('[data-testid^="stash-socket-jewel-btn-"]:not([disabled])'))`,
-      'PoE 2 0-socket entrypoints, onboarding & stash target picker visible',
-    );
-    await checkOverflow('poe2 items 0-socket onboarding');
+    const evidence = {};
+    if (gameFilter !== 'poe1') {
+      // Part 1: PoE 2 Lv.1 0-allocated-socket build with 1 unequipped Rare Sapphire in Build Stash (zh-CN)
+      const poe2Xml = [
+        '<PathOfBuilding2>',
+        '  <Build level="1" targetVersion="1_0" className="Sorceress" ascendClassName="None"/>',
+        '  <Tree activeSpec="1"><Spec title="1.0" treeVersion="1_0" classId="2" ascendClassId="0" nodes=""/></Tree>',
+        '  <Items activeItemSet="1">',
+        '    <Item id="1">',
+        'Rarity: RARE',
+        'Stash Spark',
+        'Sapphire',
+        'Implicits: 0',
+        '10% increased Spell Damage',
+        '3% increased Cast Speed',
+        '    </Item>',
+        '    <ItemSet id="1"/>',
+        '  </Items>',
+        '  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>',
+        '</PathOfBuilding2>',
+      ].join('\n');
+      const poe2Code = deflateSync(Buffer.from(poe2Xml)).toString('base64url');
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-CN#pob=${poe2Code}` });
+      await waitForBrowser(
+        cdp,
+        `Boolean(${state} && ${state}.build?.game === 'poe2' && !${state}.dataLoading && ${state}.calcReady)`,
+        'PoE 2 0-socket build ready',
+      );
+      await cdpClick(cdp, viewport, navButton('装备'), 'Open PoE 2 Items tab (0 sockets)');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="jump-to-jewels-btn"]') && document.querySelector('[data-testid="paperdoll-jewel-empty-cta"]') && document.querySelector('[data-testid="items-jewel-empty-onboarding"]') && document.querySelector('[data-testid^="stash-jewel-target-select-"]') && document.querySelector('[data-testid^="stash-socket-jewel-btn-"]:not([disabled])'))`,
+        'PoE 2 0-socket entrypoints, onboarding & stash target picker visible',
+      );
+      await checkOverflow('poe2 items 0-socket onboarding');
 
-    // Open PoE 2 Jewel Workshop directly from 0-socket onboarding -> allocate + socket Heroic Tragedy seed 250
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="items-empty-open-poe2-workshop"]')`, 'Open PoE 2 workshop from 0-socket setup');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-jewel-workshop-modal"]'))`, 'PoE 2 workshop modal open');
-    const targetSocket = await cdp.evaluate(`Number(document.querySelector('[data-testid="poe2-workshop-socket"]')?.value || 0)`);
-    assert(targetSocket > 0, `Expected non-zero reachable unallocated target socket, got ${targetSocket}`);
-    await setSelect('[data-testid="poe2-workshop-kind"]', 'Heroic Tragedy');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-workshop-seed"]'))`, 'Heroic Tragedy seed input ready');
-    await setNumberInput('[data-testid="poe2-workshop-seed"]', '250');
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="poe2-workshop-worker-preview"]')?.dataset.ready === 'true' && !document.querySelector('[data-testid="poe2-workshop-equip"]')?.disabled`,
-      'Heroic Tragedy +N pts preview ready',
-      60_000,
-    );
-    const allocBtnText = await cdp.evaluate(`document.querySelector('[data-testid="poe2-workshop-equip"]')?.textContent || ''`);
-    assert(allocBtnText.includes('(+'), `Expected +N pts equip CTA on unallocated socket, got: ${allocBtnText}`);
-    await checkOverflow('poe2 workshop unallocated preview');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-equip"]')`, 'Allocate path & socket Heroic Tragedy 250');
-    await waitForBrowser(
-      cdp,
-      `!document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && Boolean(${state}?.build?.socketedJewels?.[${targetSocket}]) && ${state}?.calcReady`,
-      'Heroic Tragedy 250 allocated & socketed',
-    );
-    const firstEquipState = await cdp.evaluate(`(() => {
+      // Open PoE 2 Jewel Workshop directly from 0-socket onboarding -> allocate + socket Heroic Tragedy seed 250
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="items-empty-open-poe2-workshop"]')`, 'Open PoE 2 workshop from 0-socket setup');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-jewel-workshop-modal"]'))`, 'PoE 2 workshop modal open');
+      const targetSocket = await cdp.evaluate(`Number(document.querySelector('[data-testid="poe2-workshop-socket"]')?.value || 0)`);
+      assert(targetSocket > 0, `Expected non-zero reachable unallocated target socket, got ${targetSocket}`);
+      await setSelect('[data-testid="poe2-workshop-kind"]', 'Heroic Tragedy');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="poe2-workshop-seed"]'))`, 'Heroic Tragedy seed input ready');
+      await setNumberInput('[data-testid="poe2-workshop-seed"]', '250');
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="poe2-workshop-worker-preview"]')?.dataset.ready === 'true' && !document.querySelector('[data-testid="poe2-workshop-equip"]')?.disabled`,
+        'Heroic Tragedy +N pts preview ready',
+        60_000,
+      );
+      const allocBtnText = await cdp.evaluate(`document.querySelector('[data-testid="poe2-workshop-equip"]')?.textContent || ''`);
+      assert(allocBtnText.includes('(+'), `Expected +N pts equip CTA on unallocated socket, got: ${allocBtnText}`);
+      await checkOverflow('poe2 workshop unallocated preview');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-equip"]')`, 'Allocate path & socket Heroic Tragedy 250');
+      await waitForBrowser(
+        cdp,
+        `!document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && Boolean(${state}?.build?.socketedJewels?.[${targetSocket}]) && ${state}?.calcReady`,
+        'Heroic Tragedy 250 allocated & socketed',
+      );
+      const firstEquipState = await cdp.evaluate(`(() => {
       const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build;
       const itemId = b?.tree?.socketedJewels?.[${targetSocket}];
       return {
@@ -9491,151 +9585,156 @@ async function verifyIssue67And68JewelSocketsAndHydration(port, viewport) {
         explicits: b?.items?.[itemId]?.explicits || [],
       };
     })()`);
-    assert(firstEquipState.allocated && firstEquipState.allocatedCount > 1, `Expected shortest path allocated to ${targetSocket}`);
-    assert(firstEquipState.explicits.some((l) => l.includes('250')), `Expected seed 250 on equipped jewel, got ${JSON.stringify(firstEquipState.explicits)}`);
+      assert(firstEquipState.allocated && firstEquipState.allocatedCount > 1, `Expected shortest path allocated to ${targetSocket}`);
+      assert(firstEquipState.explicits.some((l) => l.includes('250')), `Expected seed 250 on equipped jewel, got ${JSON.stringify(firstEquipState.explicits)}`);
 
-    // Switch to Tree tab -> verify HUD jewel sockets pill -> open jump drawer -> reopen socket -> verify Issue #68 hydration & in-place update to seed 300
-    await cdpClick(cdp, viewport, navButton('天赋树'), 'Switch to PoE 2 Tree tab');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-hud-jewel-sockets-btn"]'))`, 'Tree HUD jewel sockets button visible');
-    await checkOverflow('poe2 tree hud jewel pill');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-hud-jewel-sockets-btn"]')`, 'Open Tree jewel sockets jump drawer');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-jump-jewel-action-${targetSocket}"]'))`, 'Jump drawer jewel action visible');
-    await checkOverflow('poe2 tree jewel jump drawer');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-jump-jewel-action-${targetSocket}"]')`, 'Reopen equipped Heroic Tragedy from jump drawer');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && document.querySelector('[data-testid="poe2-workshop-hydration-badge"]') && document.querySelector('[data-testid="poe2-workshop-seed"]'))`,
-      'Reopened workshop hydrated equipped Heroic Tragedy',
-    );
-    const hydrated = await cdp.evaluate(`({
+      // Switch to Tree tab -> verify HUD jewel sockets pill -> open jump drawer -> reopen socket -> verify Issue #68 hydration & in-place update to seed 300
+      await cdpClick(cdp, viewport, navButton('天赋树'), 'Switch to PoE 2 Tree tab');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-hud-jewel-sockets-btn"]'))`, 'Tree HUD jewel sockets button visible');
+      await checkOverflow('poe2 tree hud jewel pill');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-hud-jewel-sockets-btn"]')`, 'Open Tree jewel sockets jump drawer');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="tree-jump-jewel-action-${targetSocket}"]'))`, 'Jump drawer jewel action visible');
+      await checkOverflow('poe2 tree jewel jump drawer');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="tree-jump-jewel-action-${targetSocket}"]')`, 'Reopen equipped Heroic Tragedy from jump drawer');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && document.querySelector('[data-testid="poe2-workshop-hydration-badge"]') && document.querySelector('[data-testid="poe2-workshop-seed"]'))`,
+        'Reopened workshop hydrated equipped Heroic Tragedy',
+      );
+      const hydrated = await cdp.evaluate(`({
       kind: document.querySelector('[data-testid="poe2-workshop-kind"]')?.value,
       seed: document.querySelector('[data-testid="poe2-workshop-seed"]')?.value,
       badge: document.querySelector('[data-testid="poe2-workshop-hydration-badge"]')?.textContent || '',
     })`);
-    assert(hydrated.kind === 'Heroic Tragedy' && hydrated.seed === '250', `Expected hydrated Heroic Tragedy seed 250, got ${JSON.stringify(hydrated)}`);
-    assert(hydrated.badge.includes('正在编辑当前插槽已镶嵌珠宝'), `Expected equipped hydration badge, got ${hydrated.badge}`);
-    await setNumberInput('[data-testid="poe2-workshop-seed"]', '300');
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="poe2-workshop-worker-preview"]')?.dataset.ready === 'true' && !document.querySelector('[data-testid="poe2-workshop-equip"]')?.disabled`,
-      'Updated seed 300 preview ready',
-      60_000,
-    );
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-equip"]')`, 'Update Heroic Tragedy to seed 300 in place');
-    await waitForBrowser(
-      cdp,
-      `!document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items?.[${JSON.stringify(firstEquipState.itemId)}]?.explicits?.some((l) => l.includes('300'))`,
-      'Heroic Tragedy updated to seed 300 in place',
-    );
-    const afterUpdateState = await cdp.evaluate(`(() => {
+      assert(hydrated.kind === 'Heroic Tragedy' && hydrated.seed === '250', `Expected hydrated Heroic Tragedy seed 250, got ${JSON.stringify(hydrated)}`);
+      assert(hydrated.badge.includes('正在编辑当前插槽已镶嵌珠宝'), `Expected equipped hydration badge, got ${hydrated.badge}`);
+      await setNumberInput('[data-testid="poe2-workshop-seed"]', '300');
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="poe2-workshop-worker-preview"]')?.dataset.ready === 'true' && !document.querySelector('[data-testid="poe2-workshop-equip"]')?.disabled`,
+        'Updated seed 300 preview ready',
+        60_000,
+      );
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="poe2-workshop-equip"]')`, 'Update Heroic Tragedy to seed 300 in place');
+      await waitForBrowser(
+        cdp,
+        `!document.querySelector('[data-testid="poe2-jewel-workshop-modal"]') && JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items?.[${JSON.stringify(firstEquipState.itemId)}]?.explicits?.some((l) => l.includes('300'))`,
+        'Heroic Tragedy updated to seed 300 in place',
+      );
+      const afterUpdateState = await cdp.evaluate(`(() => {
       const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build;
       return {
         itemId: b?.tree?.socketedJewels?.[${targetSocket}],
         itemCount: Object.keys(b?.items || {}).length,
       };
     })()`);
-    assert(afterUpdateState.itemId === firstEquipState.itemId, `Expected in-place ID reuse (${firstEquipState.itemId}), got ${afterUpdateState.itemId}`);
-    assert(afterUpdateState.itemCount === firstEquipState.itemCount, `Expected zero orphaned stash duplicates (${firstEquipState.itemCount}), got ${afterUpdateState.itemCount}`);
+      assert(afterUpdateState.itemId === firstEquipState.itemId, `Expected in-place ID reuse (${firstEquipState.itemId}), got ${afterUpdateState.itemId}`);
+      assert(afterUpdateState.itemCount === firstEquipState.itemCount, `Expected zero orphaned stash duplicates (${firstEquipState.itemCount}), got ${afterUpdateState.itemCount}`);
+      evidence.targetSocket = targetSocket;
+    }
 
-    // Part 2: PoE 1 3.30 zh-TW — 0-socket allocation, Timeless seed 12345 -> reopen hydration -> 1-click exact seed update to 15000 in place
-    const poe1Xml = [
-      '<PathOfBuilding>',
-      '  <Build level="90" className="Witch" ascendClassName="None"/>',
-      '  <Tree activeSpec="1"><Spec title="3.30" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>',
-      '  <Items activeItemSet="1"><ItemSet id="1"/></Items>',
-      '  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>',
-      '</PathOfBuilding>',
-    ].join('\n');
-    const poe1Code = deflateSync(Buffer.from(poe1Xml)).toString('base64url');
-    await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
-    await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${poe1Code}` });
-    await waitForBrowser(
-      cdp,
-      `Boolean(${state} && ${state}.build?.game === 'poe1' && !${state}.dataLoading && ${state}.calcReady)`,
-      'PoE 1 zh-TW 0-socket build ready',
-    );
-    await cdpClick(cdp, viewport, navButton('裝備'), 'Open PoE 1 Items tab (zh-TW)');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="items-jewel-empty-onboarding"] [data-testid^="items-allocate-jewel-socket-"]'))`,
-      'PoE 1 zh-TW 0-socket onboarding ready',
-    );
-    const onboardingTextTw = await cdp.evaluate(`document.querySelector('[data-testid="items-jewel-sockets-section"]')?.innerText || ''`);
-    assert(!/[宝点镶选开]/.test(onboardingTextTw), `Simplified Chinese leaked in PoE 1 zh-TW jewel onboarding: ${onboardingTextTw}`);
-    await checkOverflow('poe1 items zh-TW 0-socket onboarding');
-    const poe1SocketId = await cdp.evaluate(`(() => {
+    if (gameFilter !== 'poe2') {
+      // Part 2: PoE 1 3.30 zh-TW — 0-socket allocation, Timeless seed 12345 -> reopen hydration -> 1-click exact seed update to 15000 in place
+      const poe1Xml = [
+        '<PathOfBuilding>',
+        '  <Build level="90" className="Witch" ascendClassName="None"/>',
+        '  <Tree activeSpec="1"><Spec title="3.30" treeVersion="3_30" classId="3" ascendClassId="0" nodes="54447"/></Tree>',
+        '  <Items activeItemSet="1"><ItemSet id="1"/></Items>',
+        '  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>',
+        '</PathOfBuilding>',
+      ].join('\n');
+      const poe1Code = deflateSync(Buffer.from(poe1Xml)).toString('base64url');
+      await cdp.send('Storage.clearDataForOrigin', { origin: BASE_URL, storageTypes: 'local_storage' });
+      await cdp.send('Page.navigate', { url: `${BASE_URL}/?lang=zh-TW#pob=${poe1Code}` });
+      await waitForBrowser(
+        cdp,
+        `Boolean(${state} && ${state}.build?.game === 'poe1' && !${state}.dataLoading && ${state}.calcReady)`,
+        'PoE 1 zh-TW 0-socket build ready',
+      );
+      await cdpClick(cdp, viewport, navButton('裝備'), 'Open PoE 1 Items tab (zh-TW)');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="items-jewel-empty-onboarding"] [data-testid^="items-allocate-jewel-socket-"]'))`,
+        'PoE 1 zh-TW 0-socket onboarding ready',
+      );
+      const onboardingTextTw = await cdp.evaluate(`document.querySelector('[data-testid="items-jewel-sockets-section"]')?.innerText || ''`);
+      assert(!/[宝点镶选开]/.test(onboardingTextTw), `Simplified Chinese leaked in PoE 1 zh-TW jewel onboarding: ${onboardingTextTw}`);
+      await checkOverflow('poe1 items zh-TW 0-socket onboarding');
+      const poe1SocketId = await cdp.evaluate(`(() => {
       const btn = document.querySelector('[data-testid^="items-allocate-jewel-socket-"]');
       return Number((btn?.getAttribute('data-testid') || '').replace('items-allocate-jewel-socket-', ''));
     })()`);
-    assert(poe1SocketId > 0, `Expected reachable PoE 1 jewel socket, got ${poe1SocketId}`);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="items-allocate-jewel-socket-${poe1SocketId}"]')`, 'Allocate nearest PoE 1 jewel socket');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]'))`, 'PoE 1 jewel row Timeless button visible');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]')`, 'Open PoE 1 Timeless Finder');
-    await waitForBrowser(
-      cdp,
-      `Boolean(document.querySelector('[data-testid="timeless-finder-modal"][data-initial-synced="true"]') && document.querySelector('[data-testid="timeless-jewel-select"]'))`,
-      'PoE 1 Timeless Finder synced',
-    );
-    await setSelect('[data-testid="timeless-jewel-select"]', 'lethalPride');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conqueror-select"] option[value="Kaom"]'))`, 'Kaom conqueror loaded');
-    await setSelect('[data-testid="timeless-conqueror-select"]', 'Kaom');
-    await setNumberInput('[data-testid="timeless-exact-seed-input"]', '12345');
-    // P2-8 browser regression: close without searching/applying -> reopen empty socket -> draft restored
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-finder-modal"] button[aria-label="關閉"]')`, 'Close Timeless Finder without submitting');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="timeless-finder-modal"]')`, 'Timeless Finder closed with unsent draft');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]')`, 'Reopen empty PoE 1 socket to verify unsent draft');
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="timeless-finder-modal"]')?.dataset.initialSynced === 'true' && document.querySelector('[data-testid="timeless-exact-seed-input"]')?.value === '12345' && document.querySelector('[data-testid="timeless-conqueror-select"]')?.value === 'Kaom'`,
-      'PoE 1 Timeless Finder restored unsent draft 12345 on empty socket',
-    );
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-apply-exact-seed"]:not([disabled])'))`, '1-click Apply Exact Seed 12345 enabled');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Apply exact seed 12345');
-    await waitForBrowser(
-      cdp,
-      `Boolean(${state}?.build?.socketedJewels?.[${poe1SocketId}]) && ${state}?.calcReady`,
-      'PoE 1 Lethal Pride 12345 socketed',
-    );
-    const poe1FirstId = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.tree?.socketedJewels?.[${poe1SocketId}]`);
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-finder-modal"] button[aria-label="關閉"]')`, 'Close PoE 1 Timeless Finder');
-    await waitForBrowser(cdp, `!document.querySelector('[data-testid="timeless-finder-modal"]')`, 'PoE 1 Timeless Finder closed');
+      assert(poe1SocketId > 0, `Expected reachable PoE 1 jewel socket, got ${poe1SocketId}`);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="items-allocate-jewel-socket-${poe1SocketId}"]')`, 'Allocate nearest PoE 1 jewel socket');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]'))`, 'PoE 1 jewel row Timeless button visible');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]')`, 'Open PoE 1 Timeless Finder');
+      await waitForBrowser(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="timeless-finder-modal"][data-initial-synced="true"]') && document.querySelector('[data-testid="timeless-jewel-select"]'))`,
+        'PoE 1 Timeless Finder synced',
+      );
+      await setSelect('[data-testid="timeless-jewel-select"]', 'lethalPride');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conqueror-select"] option[value="Kaom"]'))`, 'Kaom conqueror loaded');
+      await setSelect('[data-testid="timeless-conqueror-select"]', 'Kaom');
+      await setNumberInput('[data-testid="timeless-exact-seed-input"]', '12345');
+      // P2-8 browser regression: close without searching/applying -> reopen empty socket -> draft restored
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-finder-modal"] button[aria-label="關閉"]')`, 'Close Timeless Finder without submitting');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="timeless-finder-modal"]')`, 'Timeless Finder closed with unsent draft');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]')`, 'Reopen empty PoE 1 socket to verify unsent draft');
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="timeless-finder-modal"]')?.dataset.initialSynced === 'true' && document.querySelector('[data-testid="timeless-exact-seed-input"]')?.value === '12345' && document.querySelector('[data-testid="timeless-conqueror-select"]')?.value === 'Kaom'`,
+        'PoE 1 Timeless Finder restored unsent draft 12345 on empty socket',
+      );
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-apply-exact-seed"]:not([disabled])'))`, '1-click Apply Exact Seed 12345 enabled');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Apply exact seed 12345');
+      await waitForBrowser(
+        cdp,
+        `Boolean(${state}?.build?.socketedJewels?.[${poe1SocketId}]) && ${state}?.calcReady`,
+        'PoE 1 Lethal Pride 12345 socketed',
+      );
+      const poe1FirstId = await cdp.evaluate(`JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.tree?.socketedJewels?.[${poe1SocketId}]`);
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-finder-modal"] button[aria-label="關閉"]')`, 'Close PoE 1 Timeless Finder');
+      await waitForBrowser(cdp, `!document.querySelector('[data-testid="timeless-finder-modal"]')`, 'PoE 1 Timeless Finder closed');
 
-    // Reopen equipped PoE 1 Timeless Jewel -> verify seed 12345 & Kaom hydrated -> update directly to 15000 in place
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]')`, 'Reopen equipped PoE 1 Lethal Pride');
-    await waitForBrowser(
-      cdp,
-      `document.querySelector('[data-testid="timeless-finder-modal"]')?.dataset.initialSynced === 'true' && document.querySelector('[data-testid="timeless-exact-seed-input"]')?.value === '12345'`,
-      'PoE 1 Timeless Finder re-hydrated seed 12345',
-    );
-    const poe1Hydrated = await cdp.evaluate(`({
+      // Reopen equipped PoE 1 Timeless Jewel -> verify seed 12345 & Kaom hydrated -> update directly to 15000 in place
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="jewel-socket-timeless-btn-${poe1SocketId}"]')`, 'Reopen equipped PoE 1 Lethal Pride');
+      await waitForBrowser(
+        cdp,
+        `document.querySelector('[data-testid="timeless-finder-modal"]')?.dataset.initialSynced === 'true' && document.querySelector('[data-testid="timeless-exact-seed-input"]')?.value === '12345'`,
+        'PoE 1 Timeless Finder re-hydrated seed 12345',
+      );
+      const poe1Hydrated = await cdp.evaluate(`({
       jewel: document.querySelector('[data-testid="timeless-jewel-select"]')?.value,
       conq: document.querySelector('[data-testid="timeless-conqueror-select"]')?.value,
       seed: document.querySelector('[data-testid="timeless-exact-seed-input"]')?.value,
     })`);
-    assert(poe1Hydrated.jewel === 'lethalPride' && poe1Hydrated.conq === 'Kaom' && poe1Hydrated.seed === '12345', `Unexpected PoE 1 Timeless hydration: ${JSON.stringify(poe1Hydrated)}`);
-    await setNumberInput('[data-testid="timeless-exact-seed-input"]', '15000');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Update PoE 1 Lethal Pride to seed 15000 in place');
-    await waitForBrowser(
-      cdp,
-      `JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items?.[${JSON.stringify(poe1FirstId)}]?.explicits?.some((l) => l.includes('15000'))`,
-      'PoE 1 Lethal Pride updated to 15000 in place',
-    );
-    const poe1FinalCount = await cdp.evaluate(`Object.keys(JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items || {}).length`);
-    assert(poe1FinalCount === 1, `Expected 1 PoE 1 item (zero orphaned stash duplicates), got ${poe1FinalCount}`);
-    // P1-2 browser regression: switching jewel family to Militant Faith preserves Lethal Pride in Build Stash
-    await setSelect('[data-testid="timeless-jewel-select"]', 'militantFaith');
-    await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conqueror-select"] option[value="Dominus"]'))`, 'Dominus conqueror loaded');
-    await setSelect('[data-testid="timeless-conqueror-select"]', 'Dominus');
-    await setNumberInput('[data-testid="timeless-exact-seed-input"]', '4100');
-    await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Replace Lethal Pride with Militant Faith 4100');
-    await waitForBrowser(
-      cdp,
-      `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build; const id = b?.tree?.socketedJewels?.[${poe1SocketId}]; return id && id !== ${JSON.stringify(poe1FirstId)} && b?.items?.[${JSON.stringify(poe1FirstId)}]?.name === 'Lethal Pride'; })()`,
-      'Militant Faith minted new ID while preserving displaced Lethal Pride in stash',
-    );
-    await checkOverflow('poe1 timeless finder zh-TW hydrated');
+      assert(poe1Hydrated.jewel === 'lethalPride' && poe1Hydrated.conq === 'Kaom' && poe1Hydrated.seed === '12345', `Unexpected PoE 1 Timeless hydration: ${JSON.stringify(poe1Hydrated)}`);
+      await setNumberInput('[data-testid="timeless-exact-seed-input"]', '15000');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Update PoE 1 Lethal Pride to seed 15000 in place');
+      await waitForBrowser(
+        cdp,
+        `JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items?.[${JSON.stringify(poe1FirstId)}]?.explicits?.some((l) => l.includes('15000'))`,
+        'PoE 1 Lethal Pride updated to 15000 in place',
+      );
+      const poe1FinalCount = await cdp.evaluate(`Object.keys(JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build?.items || {}).length`);
+      assert(poe1FinalCount === 1, `Expected 1 PoE 1 item (zero orphaned stash duplicates), got ${poe1FinalCount}`);
+      // P1-2 browser regression: switching jewel family to Militant Faith preserves Lethal Pride in Build Stash
+      await setSelect('[data-testid="timeless-jewel-select"]', 'militantFaith');
+      await waitForBrowser(cdp, `Boolean(document.querySelector('[data-testid="timeless-conqueror-select"] option[value="Dominus"]'))`, 'Dominus conqueror loaded');
+      await setSelect('[data-testid="timeless-conqueror-select"]', 'Dominus');
+      await setNumberInput('[data-testid="timeless-exact-seed-input"]', '4100');
+      await cdpClick(cdp, viewport, `document.querySelector('[data-testid="timeless-apply-exact-seed"]')`, 'Replace Lethal Pride with Militant Faith 4100');
+      await waitForBrowser(
+        cdp,
+        `(() => { const b = JSON.parse(localStorage.getItem('webpob_state_v1') || '{}')?.build; const id = b?.tree?.socketedJewels?.[${poe1SocketId}]; return id && id !== ${JSON.stringify(poe1FirstId)} && b?.items?.[${JSON.stringify(poe1FirstId)}]?.name === 'Lethal Pride'; })()`,
+        'Militant Faith minted new ID while preserving displaced Lethal Pride in stash',
+      );
+      await checkOverflow('poe1 timeless finder zh-TW hydrated');
+      evidence.poe1SocketId = poe1SocketId;
+    }
 
-    return { targetSocket, poe1SocketId };
+    return evidence;
   });
 }
 
@@ -10412,8 +10511,14 @@ async function verifyIssue69To71EternalDamnationAndPenetration(port, viewport) {
   });
 }
 
+function gamesForFilter(gameFilter) {
+  return gameFilter === 'all' ? ['poe1', 'poe2'] : [gameFilter];
+}
+
 function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
-  const parityBuilds = () => ['poe1-hierophant-spark-nova', 'poe2-stormweaver-spark'].map(id => {
+  const parityIds = { poe1: 'poe1-hierophant-spark-nova', poe2: 'poe2-stormweaver-spark' };
+  const parityBuilds = () => gamesForFilter(gameFilter).map(game => {
+    const id = parityIds[game];
     const entry = builds.find(entry => entry.id === id);
     if (!entry) throw new Error(`Missing rich trilingual parity fixture: ${id}`);
     return entry;
@@ -10424,15 +10529,15 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
     ['poe1', 'fn-poe1-bloodline-ascendancy', 'PoE 1 Bloodline Secondary Ascendancy selector, canvas panel & focus button',
       (port, viewport) => verifyPoe1BloodlineAscendancy(port, viewport)],
     ['both', 'fn-config-filter-and-endgame-jewels', 'ConfigTab Relevant-Only smart filter & PoE 1 Watcher/Forbidden builder',
-      (port, viewport) => verifyConfigFilterAndEndgameJewels(port, viewport, builds)],
+      (port, viewport) => verifyConfigFilterAndEndgameJewels(port, viewport, builds, gameFilter)],
     ['poe2', 'fn-exp-tree-compare', 'Default-off lazy tree experiment, real comparison and Labs escape hatch',
       (port, viewport) => verifyExperimentalTreeCompare(port, viewport, builds)],
     ['both', 'fn-trade-weighted-sum', 'Both games, three locales, Worker weights and real clipboard',
-      (port, viewport) => verifyTradeWeightedSum(port, viewport, builds)],
+      (port, viewport) => verifyTradeWeightedSum(port, viewport, builds, gameFilter)],
     ['poe2', 'fn-jewel-radius-poe2-workshop', 'PoE 2 jewel workshop, Split Personality alternate starts and cascade pruning in three locales',
       (port, viewport) => verifyPoe2JewelWorkshop(port, viewport, builds)],
     ['both', 'fn-anoint-and-tattoo', 'Dual-game anoint recipes, worker ranking, tattoo and Undo',
-      (port, viewport) => verifyAnointAndTattoo(port, viewport, builds)],
+      (port, viewport) => verifyAnointAndTattoo(port, viewport, builds, gameFilter)],
     ['poe2', 'fn-poe-ninja-char-url-reject', 'Reject character URLs without game fallback', verifyCharacterUrlRejection],
     ['poe1', 'fn-item-paste-stat-effect-zh', 'CN item paste changes live calculation', verifySimplifiedItemPaste],
     ['poe1', 'fn-item-paste-stat-effect-zh-tw', 'TW item paste changes live calculation', verifyTraditionalItemPaste],
@@ -10441,41 +10546,44 @@ function getFunctionalDefinitions(builds = [], gameFilter = 'all') {
     ['poe1', 'fn-edge-win-canvas-clipboard', 'HiDPI 1.25x Desktop Canvas Wheel Zoom + Real Clipboard + CN Guidance', verifyDesktopClipboard, true],
     ['poe2', 'fn-passive-tree-dealloc-undo', 'Foreign-start Gemling real canvas deallocation and Undo', verifyForeignTree],
     ['both', 'fn-poe1-timeless-jewel-finder', 'Timeless seed search and live LUT equip impact',
-      (port, viewport) => verifyTimelessFinder(port, viewport, builds)],
+      (port, viewport) => verifyTimelessFinder(port, viewport, builds, gameFilter)],
     ['poe1', 'fn-poe1-timeless-trade-e2e', 'PoE 1 Legion / Timeless Jewel official Trade E2E (Tencent CN & Intl, single & batch, Devotion, 4600-char packing, EN/ZH-CN/ZH-TW)',
       (port, viewport) => verifyTimelessTradeE2E(port, viewport, builds)],
     ['both', 'fn-items-runes-abyss-workbench', 'PoE 2 Rune Editor + Abyssal Sub-Sockets + Prefix/Suffix Rare Workbench',
-      verifyItemsRunesAbyssWorkbench],
+      (port, viewport) => verifyItemsRunesAbyssWorkbench(port, viewport, gameFilter)],
     ['both', 'fn-skills-dps-sort-and-spectre', 'Dual-game support DPS sort/replace & trilingual Spectre/Companion selector',
-      verifySkillsDpsSortAndSpectre],
+      (port, viewport) => verifySkillsDpsSortAndSpectre(port, viewport, gameFilter)],
     ['both', 'fn-rare-trade-and-timeless-tooltip', 'Dual-game (PoE 1/2, zh-CN/zh-TW) rare affix Trade modal & real pointer Timeless/Tattoo tooltips',
       (port, viewport) => verifyRareTradeAndTimelessTooltip(port, viewport, builds, gameFilter)],
     ['both', 'fn-native-feedback-modal', 'Native Feedback Modal (zh-CN/zh-TW, Desktop/Mobile 0 overflow, sanitization & mocked POST submit)',
-      (port, viewport) => verifyNativeFeedbackModal(port, viewport)],
+      (port, viewport) => verifyNativeFeedbackModal(port, viewport, gameFilter)],
     ['both', 'fn-update-notification', 'Top-Right Update Indicator & Changelog Modal (no auto-reload/popup, zh-CN/zh-TW, Desktop/Mobile 0 overflow)',
-      (port, viewport) => verifyUpdateNotification(port, viewport)],
+      (port, viewport) => verifyUpdateNotification(port, viewport, gameFilter)],
     ['both', 'fn-quality-badges-and-self-chill', 'SkillsTab Per-Active-Gem Quality Badges (F8) + Calcs Q% + ConfigTab Self-Chill Live DPS/RWD (Desktop/Mobile 0 overflow)',
-      (port, viewport) => verifyQualityBadgesAndSelfChill(port, viewport)],
+      (port, viewport) => verifyQualityBadgesAndSelfChill(port, viewport, gameFilter)],
     ['both', 'fn-topbar-search-rwd-polish', 'TopBar Class Dropdown & Tree Search Anti-Clipping + Zero Overflow (1280x800 / 1440x860 / 390x844, EN/ZH-CN/ZH-TW)',
-      (port, viewport) => verifyTopbarAndSearchPolish(port, viewport)],
+      (port, viewport) => verifyTopbarAndSearchPolish(port, viewport, gameFilter)],
     ['both', 'fn-items-grouping-and-structured-workbench', 'Issue #6 Equipment Slot Grouping + Side-by-Side Workspace + Structured Affix Pools & Tier Quick-Picker (PoE 2 zh-TW & PoE 1 zh-CN, 1280/1440/390)',
-      (port, viewport) => verifyItemsGroupingAndStructuredWorkbench(port, viewport)],
+      (port, viewport) => verifyItemsGroupingAndStructuredWorkbench(port, viewport, gameFilter)],
     ['both', 'fn-issue9-offence-projectiles-gloves', 'Issue #9 Offence Breakdowns, Sheet vs Effective Crit, Projectiles + Secondary, 8L Gloves Pseudo-Links & Enemy Evasion Preset Sync (PoE 1 & PoE 2, zh-CN/zh-TW/en, 1440/1280/390)',
-      (port, viewport) => verifyOffenceBreakdownProjectilesAndGloves(port, viewport)],
+      (port, viewport) => verifyOffenceBreakdownProjectilesAndGloves(port, viewport, gameFilter)],
     ['poe1', 'fn-issue10-spectre-buffs-and-damage-sources', 'Issues #10/#11 PoE 1 Multi-Spectre & Animate Guardian Buff Toggles + Localized Damage Source Listing (zh-CN, 1440/1280/390)',
       (port, viewport) => verifyIssue10SpectreBuffsAndDamageSources(port, viewport)],
     ['both', 'fn-issue13-poe2-char-import-guidance', 'Issue #13 PoE 2 OAuth and WeGame guidance, PoE 1 fetch and direct JSON (zh-CN/zh-TW)',
-      verifyIssue13CharacterImportGuidance],
+      (port, viewport) => verifyIssue13CharacterImportGuidance(port, viewport, gameFilter)],
     ['both', 'fn-issue15-equipment-paperdoll-icons', 'Issue #15 poe.ninja-style Equipment Paperdoll & Item Artwork (PoE 2 & PoE 1, zh-TW/zh-CN/en, Unique vs Base vs Fallback, Desktop/Mobile 0 overflow)',
-      (port, viewport) => verifyIssue15EquipmentPaperdollIcons(port, viewport, builds)],
+      (port, viewport) => verifyIssue15EquipmentPaperdollIcons(port, viewport, builds, gameFilter)],
     ...poe2V1Definitions({ functionalViewport, cdpClick, waitForBrowser, inspectFunctionalTab,
       navButton, visible, setMobileMenu, withClipboardLock, baseUrl: BASE_URL }),
-    ['both', 'fn-issue21-tree-canvas-layout', 'Issue #21 Option A Passive Tree Canvas Space, Single-Row Bar, Tools Popover, Camera Controls, Sidebar Collapse & Focus Mode (Desktop 1440x860 / 1280x720 & Mobile 390x844)', verifyIssue21TreeCanvasLayout],
+    ['both', 'fn-issue21-tree-canvas-layout', 'Issue #21 Option A Passive Tree Canvas Space, Single-Row Bar, Tools Popover, Camera Controls, Sidebar Collapse & Focus Mode (Desktop 1440x860 / 1280x720 & Mobile 390x844)',
+      (port, viewport) => verifyIssue21TreeCanvasLayout(port, viewport, gameFilter)],
     ['poe2', 'fn-poe2-weapon-set-3', 'PoE 2 Manifold Master Set III cold import, weapon/passive/skill isolation and lossless share round-trip', verifyPoe2WeaponSet3],
     ['poe2', 'fn-poe2-crafting-simulator', 'PoE 2 1.0 Crafting Simulator: Forgemarks, Reforge, Confidence Badges, 1.0 Guide & MDP Route Planner (Desktop/Mobile 0 overflow)', verifyPoe2CraftingSimulator],
     ['poe2', 'fn-poe2-dirty-import-tree-parity', 'PoE 2 1.0 dirty import recovery: Shadow/Assassin class+ascendancy, multi-choice Override, 1.0 jewel sockets 32671/53779 & tree render (Desktop/Mobile 0 overflow)', verifyPoe2DirtyImportTreeParity],
-    ['both', 'fn-dual-game-craft-workbench-audit', 'Dual-game Crafting & Unique Workbenches: PoE 1 Unique/Eldritch/Synth/Flask (zh-TW) & PoE 2 Abyss/Fractured/Desecrated/Double-Corrupt/Simulator (zh-CN) (Desktop/Mobile 0 overflow)', verifyDualGameCraftWorkbenchAudit],
-    ['both', 'fn-issue67-68-jewel-socket-discovery-and-hydration', 'Issues #67/#68 Jewel Socket Discoverability, 0-Socket Auto-Allocation, Workshop/Timeless Re-Hydration & In-Place Seed Updates (PoE 2 & PoE 1, zh-CN/zh-TW, Desktop/Mobile 0 overflow)', verifyIssue67And68JewelSocketsAndHydration],
+    ['both', 'fn-dual-game-craft-workbench-audit', 'Dual-game Crafting & Unique Workbenches: PoE 1 Unique/Eldritch/Synth/Flask (zh-TW) & PoE 2 Abyss/Fractured/Desecrated/Double-Corrupt/Simulator (zh-CN) (Desktop/Mobile 0 overflow)',
+      (port, viewport) => verifyDualGameCraftWorkbenchAudit(port, viewport, gameFilter)],
+    ['both', 'fn-issue67-68-jewel-socket-discovery-and-hydration', 'Issues #67/#68 Jewel Socket Discoverability, 0-Socket Auto-Allocation, Workshop/Timeless Re-Hydration & In-Place Seed Updates (PoE 2 & PoE 1, zh-CN/zh-TW, Desktop/Mobile 0 overflow)',
+      (port, viewport) => verifyIssue67And68JewelSocketsAndHydration(port, viewport, gameFilter)],
     ['poe1', 'fn-issue69-70-71-eternal-damnation-and-penetration-ui', 'Issues #69/#70/#71 PoE 1 Eternal Damnation DR & localization, 0%-pen Boss Presets & Calcs penetration provenance (zh-CN/zh-TW, Desktop/Mobile 0 overflow)', verifyIssue69To71EternalDamnationAndPenetration],
     ['poe2', 'fn-poe2-timeless-jewel-finder', 'PoE 2 1.0 Timeless Jewel live seed finder, Trade2 direct search & live equip',
       (port, viewport) => verifyPoe2TimelessJewelFinder(port, viewport, builds)],
@@ -10540,7 +10648,7 @@ function printSummaryTable(results) {
   }
 }
 
-function parseGameFilterArg(argv) {
+export function parseGameFilterArg(argv) {
   let value;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -10567,6 +10675,43 @@ function parseGameFilterArg(argv) {
 const BYTES_PER_CHROME_WORKER_BUDGET = 4 * 1024 ** 3;
 const DEFAULT_MAX_TASKS_PER_BROWSER = 45;
 
+export const SMOKE_BUILD_IDS = {
+  poe1: [
+    'poe1-elementalist-chaos-golem',
+    'poe1-hierophant-spark-nova',
+    'poe1-slayer-elemental-hit',
+    'cn-poe1-pobbin-juggernaut-glacial-hammer',
+  ],
+  poe2: [
+    'poe2-stormweaver-spark',
+    'poe2-1_0-master-at-arms',
+    'poe2-1_0-infernalist-minions',
+    'poe2-1_0-infiltrator-traps',
+    'cn-poe2-wegame-spirit-walker',
+  ],
+};
+
+export const SMOKE_FN_IDS = {
+  poe1: [
+    'fn-trilingual-ui-and-calc-parity',
+    'fn-poe1-timeless-jewel-finder',
+    'fn-poe1-timeless-trade-e2e',
+    'fn-config-filter-and-endgame-jewels',
+    'fn-rare-trade-and-timeless-tooltip',
+    'fn-update-notification',
+  ],
+  poe2: [
+    'fn-trilingual-ui-and-calc-parity',
+    'fn-jewel-radius-poe2-workshop',
+    'fn-poe2-timeless-jewel-finder',
+    'fn-poe2-crafting-simulator',
+    'fn-poe2-weapon-set-3',
+    'fn-rare-trade-and-timeless-tooltip',
+    'fn-issue67-68-jewel-socket-discovery-and-hydration',
+    'fn-update-notification',
+  ],
+};
+
 export function parseE2eCliOptions(
   argv,
   env = process.env,
@@ -10574,7 +10719,9 @@ export function parseE2eCliOptions(
   totalMemBytes = os.totalmem(),
 ) {
   const gameFilter = parseGameFilterArg(argv);
+  let tier = 'full';
   let only = [];
+  let include = [];
   let buildsOnly = false;
   let fnOnly = false;
   let concurrencyValue = env.E2E_CONCURRENCY;
@@ -10584,7 +10731,7 @@ export function parseE2eCliOptions(
     const name = arg.split('=')[0];
     if (name === '--builds-only') buildsOnly = true;
     else if (name === '--fn-only') fnOnly = true;
-    else if (['--only', '--concurrency', '--json-out'].includes(name)) {
+    else if (['--only', '--include', '--tier', '--concurrency', '--json-out'].includes(name)) {
       let value;
       if (arg.includes('=')) value = arg.slice(name.length + 1);
       else {
@@ -10592,17 +10739,28 @@ export function parseE2eCliOptions(
         if (value && !value.startsWith('--')) i++;
         else value = '';
       }
-      if (!value) throw new Error(name === '--only' ? '--only requires a functional check ID' : `Missing value for ${name}`);
-      if (name === '--only') {
+      if (name === '--tier') {
+        if (!value) throw new Error('Missing value for --tier. Expected full|smoke.');
+        if (value !== 'full' && value !== 'smoke') throw new Error(`Invalid --tier "${value}". Expected full|smoke.`);
+        tier = value;
+      } else if (name === '--only' || name === '--include') {
+        if (!value) throw new Error(`${name} requires a functional check ID`);
         // Keep the original combined check ID for scheduling and existing callers.
-        only = [...new Set(value.split(',').map(id => id.trim())
+        const ids = [...new Set(value.split(',').map(id => id.trim())
           .map(id => id === 'fn-timeless-jewel-tooltips' ? 'fn-rare-trade-and-timeless-tooltip' : id))];
-        if (only.includes('')) throw new Error('--only requires non-empty check IDs');
-      } else if (name === '--concurrency') concurrencyValue = value;
-      else jsonOutPath = value;
+        if (ids.includes('')) throw new Error(`${name} requires non-empty check IDs`);
+        if (name === '--only') only = ids;
+        else include = [...new Set([...include, ...ids])];
+      } else {
+        if (!value) throw new Error(`Missing value for ${name}`);
+        if (name === '--concurrency') concurrencyValue = value;
+        else jsonOutPath = value;
+      }
     }
   }
   if (buildsOnly && fnOnly) throw new Error('--builds-only and --fn-only are mutually exclusive');
+  if (tier === 'smoke' && only.length) throw new Error('Conflicting flags: --tier smoke cannot be combined with --only');
+  if (tier !== 'smoke' && include.length) throw new Error('--include can only be used with --tier smoke');
   const cpuBudget = Math.min(5, Math.max(1, Math.floor(cpuCount / 2)));
   const memBudget =
     Number.isFinite(totalMemBytes) && totalMemBytes > 0
@@ -10620,27 +10778,34 @@ export function parseE2eCliOptions(
     ...(env.SKIP_LIVE_CN_E2E === '1' ? [] : cnFixtures.builds),
     ...getFunctionalDefinitions(),
   ];
-  for (const id of only) {
+  const selectionFlag = tier === 'smoke' ? '--include' : '--only';
+  for (const id of tier === 'smoke' ? include : only) {
     const match = catalog.find(entry => entry.id === id);
     if (!match) throw new Error((id.startsWith('fn-') ? 'Unknown functional check: ' : 'Unknown build or functional check: ') + id);
     if (gameFilter !== 'all' && match.game !== 'both' && match.game !== gameFilter) {
-      throw new Error(`Conflicting flags: --only ${id} targets "${match.game}", which does not match --game ${gameFilter}`);
+      throw new Error(`Conflicting flags: ${selectionFlag} ${id} targets "${match.game}", which does not match --game ${gameFilter}`);
     }
     if ((buildsOnly && id.startsWith('fn-')) || (fnOnly && !id.startsWith('fn-'))) {
-      throw new Error(`Conflicting flags: --only ${id} does not match ${buildsOnly ? '--builds-only' : '--fn-only'}`);
+      throw new Error(`Conflicting flags: ${selectionFlag} ${id} does not match ${buildsOnly ? '--builds-only' : '--fn-only'}`);
     }
   }
-  return { gameFilter, only, buildsOnly, fnOnly, concurrency, jsonOutPath };
+  return { gameFilter, tier, only, include, buildsOnly, fnOnly, concurrency, jsonOutPath };
 }
 
 export function buildE2eRows(builds, options) {
+  const { gameFilter } = options;
+  const scopedBuilds = gameFilter === 'all' ? builds : builds.filter(build => build.game === gameFilter);
+  const smokeIds = options.tier === 'smoke'
+    ? gamesForFilter(gameFilter).flatMap(game => [...SMOKE_BUILD_IDS[game], ...SMOKE_FN_IDS[game]])
+    : null;
+  const selectedIds = smokeIds ? new Set([...smokeIds, ...options.include]) : new Set(options.only);
   return [
-    ...(options.fnOnly ? [] : builds.map(entry => ({
+    ...(options.fnOnly ? [] : scopedBuilds.map(entry => ({
       ...entry, verify: (port, viewport) => verifyBuildInViewport(port, entry, viewport),
     }))),
-    ...(options.buildsOnly ? [] : getFunctionalDefinitions(builds, options.gameFilter)),
-  ].filter(row => (options.gameFilter === 'all' || row.game === 'both' || row.game === options.gameFilter)
-    && (!options.only.length || options.only.includes(row.id)));
+    ...(options.buildsOnly ? [] : getFunctionalDefinitions(scopedBuilds, gameFilter)),
+  ].filter(row => (gameFilter === 'all' || row.game === 'both' || row.game === gameFilter)
+    && (!selectedIds.size || selectedIds.has(row.id)));
 }
 
 async function main() {

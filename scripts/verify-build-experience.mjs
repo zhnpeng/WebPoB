@@ -8,9 +8,13 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { deflateSync, inflateSync } from "node:zlib";
 import { verifyIntegratedComparison } from './verify-integrated-comparison.mjs';
+import { parseGameFilterArg } from './verify-ninja-e2e.mjs';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const selector = (value) => `document.querySelector(${JSON.stringify(value)})`;
+const GAMES = ["poe1", "poe2"];
+const LOCALES = ["en", "zh-CN", "zh-TW"];
+const MOBILE_VARIANTS = [false, true];
 
 // Guarantee an Allies tab independently of which minions the fixture uses.
 function withPartyBuff(code) {
@@ -36,6 +40,19 @@ export function resolveExperienceConcurrency(
   const fallback = Math.min(4, Math.max(1, Math.floor(cpuCount / 2)));
   const requested = Number.isInteger(value) && value >= 1 ? value : fallback;
   return Math.min(Math.max(1, totalTasks), Math.max(1, requested));
+}
+
+export function parseExperienceCliOptions(
+  argv = process.argv.slice(2),
+  env = process.env,
+  cpuCount,
+  totalTasks,
+) {
+  const gameFilter = parseGameFilterArg(argv);
+  const gameCount = gameFilter === 'all' ? GAMES.length : 1;
+  const taskCount = totalTasks ?? gameCount * LOCALES.length * MOBILE_VARIANTS.length;
+  const concurrency = resolveExperienceConcurrency(argv, env, cpuCount, taskCount);
+  return { gameFilter, concurrency };
 }
 
 // A restored build can finish calculating before a URL import replaces it.
@@ -908,6 +925,7 @@ async function runExperienceWorker({ binary, base, fixtures, nextScenario, resul
 }
 
 async function main() {
+  const { gameFilter, concurrency: workerCount } = parseExperienceCliOptions();
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const base = process.env.BASE_URL || "http://127.0.0.1:4173";
   const binary =
@@ -919,16 +937,16 @@ async function main() {
       "/usr/bin/chromium",
     ].find((file) => fs.existsSync(file));
   assert.ok(binary, "Set CHROME_BIN to an installed Chromium browser");
-  const fixtures = Object.fromEntries(["poe1", "poe2"].map((game) => [
+  const fixtures = Object.fromEntries(GAMES.map((game) => [
     game,
     JSON.parse(fs.readFileSync(path.join(root, `fixtures/ninja/${game}-builds.json`), "utf8")).builds.slice(0, 2),
   ]));
+  const games = gameFilter === 'all' ? GAMES : [gameFilter];
   const scenarios = [];
-  for (const game of ["poe1", "poe2"])
-    for (const locale of ["en", "zh-CN", "zh-TW"])
-      for (const mobile of [false, true])
+  for (const game of games)
+    for (const locale of LOCALES)
+      for (const mobile of MOBILE_VARIANTS)
         scenarios.push({ index: scenarios.length, game, locale, mobile });
-  const workerCount = resolveExperienceConcurrency(process.argv.slice(2), process.env, undefined, scenarios.length);
   const results = new Array(scenarios.length);
   const controller = new AbortController();
   const onSignal = (signal) => {

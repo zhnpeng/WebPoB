@@ -10,6 +10,8 @@ import {
   resolveBrowserSelection,
   runPoolWithConcurrency,
   runScheduledPool,
+  SMOKE_BUILD_IDS,
+  SMOKE_FN_IDS,
 } from './verify-ninja-e2e.mjs';
 import poe1Fixtures from '../fixtures/ninja/poe1-builds.json';
 import poe2Fixtures from '../fixtures/ninja/poe2-builds.json';
@@ -38,7 +40,10 @@ afterEach(() => vi.useRealTimers());
 
 describe('parseE2eCliOptions (importing the runner never starts Chrome)', () => {
   it('defaults to all checks and half the CPUs, capped at five workers and host RAM budget', () => {
-    expect(parse([])).toEqual({ gameFilter: 'all', only: [], buildsOnly: false, fnOnly: false, concurrency: 5, jsonOutPath: '' });
+    expect(parse([])).toEqual({
+      gameFilter: 'all', tier: 'full', only: [], include: [],
+      buildsOnly: false, fnOnly: false, concurrency: 5, jsonOutPath: '',
+    });
     for (const [cpus, expected] of [[1, 1], [2, 1], [3, 1], [4, 2], [9, 4], [10, 5], [32, 5]]) {
       expect(parse([], {}, cpus).concurrency).toBe(expected);
     }
@@ -96,6 +101,41 @@ describe('parseE2eCliOptions (importing the runner never starts Chrome)', () => 
     expect(() => parse(['--game=poe2', '--only=fn-passive-tree-dealloc-undo,poe1-hierophant-spark-nova'])).toThrow('does not match --game poe2');
   });
 
+  it.each(['full', 'smoke'])('accepts both --tier syntaxes for %s', tier => {
+    expect(parse(['--tier', tier]).tier).toBe(tier);
+    expect(parse([`--tier=${tier}`]).tier).toBe(tier);
+  });
+
+  it('rejects invalid and missing tiers and conflicts with --only or --include', () => {
+    expect(() => parse(['--tier', 'quick'])).toThrow('Invalid --tier "quick". Expected full|smoke.');
+    for (const args of [['--tier'], ['--tier='], ['--tier', '--game=poe2']]) {
+      expect(() => parse(args)).toThrow('Missing value for --tier. Expected full|smoke.');
+    }
+    expect(() => parse(['--tier=smoke', `--only=${fnId}`]))
+      .toThrow('Conflicting flags: --tier smoke cannot be combined with --only');
+    expect(() => parse(['--include', fnId])).toThrow('--include can only be used with --tier smoke');
+    expect(() => parse(['--tier=full', `--include=${fnId}`])).toThrow('--include can only be used with --tier smoke');
+  });
+
+  it('trims and deduplicates included IDs across both syntaxes', () => {
+    expect(parse(['--tier=smoke', '--include', `${fnId}, ${buildId},${fnId}`, `--include=${buildId}`]).include)
+      .toEqual([fnId, buildId]);
+  });
+
+  it('validates include IDs against the fixture catalog and other filters', () => {
+    const smoke = (...args: string[]) => parse(['--tier=smoke', ...args]);
+    expect(() => smoke('--include')).toThrow('--include requires a functional check ID');
+    expect(() => smoke('--include=')).toThrow('--include requires a functional check ID');
+    expect(() => smoke(`--include=${fnId}, ,${buildId}`)).toThrow('--include requires non-empty check IDs');
+    expect(() => smoke('--include=fn-missing')).toThrow('Unknown functional check: fn-missing');
+    expect(() => smoke('--include=poe2-missing')).toThrow('Unknown build or functional check: poe2-missing');
+    for (const id of [fnId, buildId]) {
+      expect(() => smoke('--game=poe1', `--include=${id}`))
+        .toThrow(`Conflicting flags: --include ${id} targets "poe2", which does not match --game poe1`);
+    }
+    expect(() => smoke('--fn-only', `--include=${buildId}`)).toThrow('does not match --fn-only');
+  });
+
   it('uses CLI concurrency over env, and explicit env over CPU defaults', () => {
     expect(parse(['--concurrency', '3']).concurrency).toBe(3);
     expect(parse(['--concurrency=8'], { E2E_CONCURRENCY: '2' }).concurrency).toBe(8);
@@ -130,6 +170,57 @@ describe('viewport LPT scheduling and deterministic report assembly', () => {
     ...poe2V1Fixtures.builds.map(entry => ({ ...entry, game: 'poe2' })),
     ...cnFixtures.builds,
   ];
+
+  it.each([
+    { game: 'all', gameBuilds: 9, functionalChecks: 11 },
+    { game: 'poe1', gameBuilds: 4, functionalChecks: 6 },
+    { game: 'poe2', gameBuilds: 5, functionalChecks: 8 },
+  ])('selects $game smoke builds and functional checks from the real catalog', ({ game, gameBuilds, functionalChecks }) => {
+    const rows = buildE2eRows(builds, parse(['--tier=smoke', `--game=${game}`]));
+    const fullRows = buildE2eRows(builds, parse([`--game=${game}`]));
+    const games = game === 'all' ? ['poe1', 'poe2'] as const : [game as 'poe1' | 'poe2'];
+    const buildIds = new Set(games.flatMap(game => SMOKE_BUILD_IDS[game]));
+    const functionalIds = new Set(games.flatMap(game => SMOKE_FN_IDS[game]));
+    expect(rows).toHaveLength(gameBuilds + functionalChecks);
+    expect(buildViewportSchedule(rows)).toHaveLength((gameBuilds + functionalChecks) * 2);
+    expect(new Set(rows.filter(entry => !entry.id.startsWith('fn-')).map(entry => entry.id))).toEqual(buildIds);
+    expect(new Set(rows.filter(entry => entry.id.startsWith('fn-')).map(entry => entry.id))).toEqual(functionalIds);
+    expect(rows.map(entry => entry.id)).toEqual(
+      fullRows.filter(entry => buildIds.has(entry.id) || functionalIds.has(entry.id)).map(entry => entry.id),
+    );
+    if (game !== 'all') expect(rows.every(entry => [game, 'both'].includes(entry.game))).toBe(true);
+  });
+
+  it('includes an extra check in canonical order without repeating curated IDs', () => {
+    const extraId = 'fn-poe2-dirty-import-tree-parity';
+    const curatedId = 'fn-trilingual-ui-and-calc-parity';
+    const rows = buildE2eRows(builds, parse(['--game=poe2', '--tier=smoke', `--include=${extraId},${curatedId}`]));
+    const ids = rows.map(entry => entry.id);
+    expect(ids).toHaveLength(14);
+    expect(ids.filter(id => id === curatedId)).toHaveLength(1);
+    expect(ids).toEqual(buildE2eRows(builds, parse(['--game=poe2'])).map(entry => entry.id).filter(id => ids.includes(id)));
+    expect(ids.indexOf(extraId)).toBeGreaterThan(ids.indexOf('fn-poe2-crafting-simulator'));
+    expect(ids.indexOf(extraId)).toBeLessThan(ids.indexOf('fn-issue67-68-jewel-socket-discovery-and-hydration'));
+  });
+
+  it('honors builds-only and fn-only within the smoke tier', () => {
+    const scoped = ['--tier=smoke', '--game=poe2'];
+    const buildRows = buildE2eRows(builds, parse([...scoped, '--builds-only']));
+    expect(buildRows).toHaveLength(5);
+    expect(buildRows.every(entry => !entry.id.startsWith('fn-'))).toBe(true);
+    const functionalRows = buildE2eRows(builds, parse([...scoped, '--fn-only']));
+    expect(functionalRows).toHaveLength(8);
+    expect(functionalRows.every(entry => entry.id.startsWith('fn-'))).toBe(true);
+  });
+
+  it('omits unavailable live CN smoke fixtures when SKIP_LIVE_CN_E2E is set', () => {
+    const cnIds = new Set(cnFixtures.builds.map(entry => entry.id));
+    const offlineBuilds = builds.filter(entry => !cnIds.has(entry.id));
+    const options = parse(['--tier=smoke'], { SKIP_LIVE_CN_E2E: '1' });
+    const rows = buildE2eRows(offlineBuilds, options);
+    expect(rows).toHaveLength(18);
+    expect(rows.every(entry => !cnIds.has(entry.id))).toBe(true);
+  });
 
   it('retains all real build fixtures and appends PoE 2 Timeless Jewel Finder check at the tail: 197 viewport tasks', () => {
     const rows = buildE2eRows(builds, parse([]));
