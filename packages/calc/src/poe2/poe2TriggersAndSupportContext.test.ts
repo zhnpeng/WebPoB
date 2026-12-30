@@ -233,6 +233,9 @@ describe('PoB2 cce19dde player Energy sources', () => {
     { source: ['Skeletal Warrior'] },
     { source: ['Wardbound Minions'] },
     { source: ['Dead Ringer'] },
+    { source: ['Dead Ringer', 'Spark'] },
+    { source: ['Demon Magus', 'Spark'] },
+    { source: ['Animus Splinters', 'Spark'] },
     { source: ['Cast on Dodge', 'Skyfall'] },
     { source: ['Spellslinger', 'Skyfall'] },
     { source: ['Spell Totem', 'Spark'] },
@@ -245,12 +248,56 @@ describe('PoB2 cce19dde player Energy sources', () => {
     expect(out.totalDps).toBe(0);
   });
 
-  it('uses Spark as a source when grouped alongside Dead Ringer', () => {
-    const solo = calculateBuild(castOnCritical(['Spark'])).offence;
-    const grouped = calculateBuild(castOnCritical(['Dead Ringer', 'Spark'])).offence;
-    expect(grouped.triggerSource).toBe('Spark');
-    expect(grouped.triggerRate).toBeGreaterThan(0);
-    expect(grouped.triggerRate).toBe(solo.triggerRate);
+  it('excludes companion-owned Spark in Dead Ringer from Cast on Critical and Spellslinger while preserving standalone Spark and Full DPS', () => {
+    const soloCoc = calculateBuild(castOnCritical(['Spark'])).offence;
+    expect(soloCoc.triggerSource).toBe('Spark');
+    expect(soloCoc.triggerRate).toBeGreaterThan(0);
+
+    const cocWithDeadRinger = castOnCritical(['Dead Ringer', 'Spark']);
+    cocWithDeadRinger.skills[0]!.includeInFullDps = true;
+    cocWithDeadRinger.skills[1]!.includeInFullDps = true;
+    const cocDeadRingerOut = calculateBuild(cocWithDeadRinger).offence;
+    expect(cocDeadRingerOut.triggerRate).toBe(0);
+    expect(cocDeadRingerOut.totalDps).toBe(0);
+    expect(cocDeadRingerOut.fullDps).toBeGreaterThan(0);
+
+    cocWithDeadRinger.skills.push(group(['Spark'], 'solo-spark'));
+    const cocWithBoth = calculateBuild(cocWithDeadRinger).offence;
+    expect(cocWithBoth.triggerSource).toBe('Spark');
+    expect(cocWithBoth.triggerRate).toBe(soloCoc.triggerRate);
+    expect(cocWithBoth.totalDps).toBeGreaterThan(0);
+
+    const slinger = build(['Spellslinger', 'Skyfall'], 2);
+    slinger.config.customMods = '+400 to Spirit';
+    addSpellslingerWand(slinger, slinger.skills[0]!);
+    slinger.skills.push(group(['Dead Ringer', 'Spark'], 'companion'));
+    const slingerDeadRinger = calculateBuild(slinger);
+    expect(slingerDeadRinger.offence.triggerRate).toBe(0);
+    expect(slingerDeadRinger.offence.totalDps).toBe(0);
+    expect(slingerDeadRinger.offence.minionOffence).toBeUndefined();
+    expect(slingerDeadRinger.allies?.some(a => a.gemId === 'poe2_skyfall')).toBe(false);
+
+    slinger.skills.push(group(['Spark'], 'solo-spark'));
+    const slingerWithSolo = calculateBuild(slinger);
+    expect(slingerWithSolo.offence.triggerSource).toBe('Spark');
+    expect(slingerWithSolo.offence.triggerRate).toBeGreaterThan(0);
+    expect(slingerWithSolo.allies?.some(a => a.gemId === 'poe2_skyfall' && a.activeCount === 12)).toBe(true);
+  });
+
+  it('keeps unwrapped co-grouped skills eligible while excluding Hand of Chayula wrapped Curses from Spellslinger', () => {
+    const soloSkyfall = calculateBuild(castOnCritical(['Skyfall'])).offence;
+    expect(calculateBuild(castOnCritical(['Dead Ringer', 'Skyfall'])).offence.triggerRate).toBe(soloSkyfall.triggerRate);
+    expect(calculateBuild(castOnCritical(['Spell Totem', 'Skyfall'])).offence.triggerRate).toBe(soloSkyfall.triggerRate);
+
+    const soloSpark = calculateBuild(castOnCritical(['Spark'])).offence;
+    const handAndSpark = calculateBuild(castOnCritical(['Hand of Chayula', 'Spark'])).offence;
+    expect(handAndSpark.triggerSource).toBe('Spark');
+    expect(handAndSpark.triggerRate).toBe(soloSpark.triggerRate);
+
+    const slingerWithHandCurse = build(['Spellslinger', 'Comet'], 2, 'Lunar Quarterstaff');
+    addSpellslingerWand(slingerWithHandCurse, slingerWithHandCurse.skills[0]!);
+    slingerWithHandCurse.skills.push(group(['Hand of Chayula', 'Despair'], 'hand-curse'));
+    expect(calculateBuild(slingerWithHandCurse).offence.triggerRate).toBe(0);
   });
 
   it.each(['Skyfall', 'Wardbound Minions'])('uses the player spell cast of %s for Spellslinger', source => {

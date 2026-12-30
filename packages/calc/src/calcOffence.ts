@@ -294,6 +294,85 @@ export function spellslingerPayloadCosts(meta: Poe2MetaGemResolution): number[] 
 const nonPlayerEnergySourceTypes = new Set(['Triggered', 'InbuiltTrigger', 'OtherThingUsesSkill', 'UsedByProxy',
   'Aura', 'Herald', 'IsBlasphemy', 'SummonsTotem', 'Totem', 'ThrowsTrap', 'Trap', 'RemoteMined', 'Mine']);
 
+function isWrappedByPoe2MetaSupport(metaDef: GemDefinition, payloadDef: GemDefinition): boolean {
+  const has = (type: string) => Boolean(payloadDef.skillTypes?.includes(type));
+  const hasAny = (...types: string[]) => types.some(has);
+  const id = metaDef.id.toLowerCase();
+  const name = metaDef.name.en.trim().toLowerCase();
+  const alts = metaDef.altIds ?? [];
+  const metaTypes = metaDef.skillTypes ?? [];
+
+  if (id === 'poe2_spiritvessel' || name === 'spirit vessel' || alts.includes('SpiritVesselPlayer')) {
+    return has('Shapeshift') && hasAny('Bear', 'Wolf', 'Wyvern') && !has('InbuiltTrigger');
+  }
+  if (
+    id === 'poe2_deadringer' || name === 'dead ringer' || alts.includes('DeadRingerPlayer') ||
+    id === 'poe2_demonmagus' || name === 'demon magus' || alts.includes('DemonMagusPlayer')
+  ) {
+    return has('Spell') && !hasAny(
+      'InbuiltTrigger', 'CreatesMinion', 'Meta', 'HasUsageCondition', 'Triggered', 'Persistent', 'UsedByProxy',
+    );
+  }
+  if (
+    id === 'poe2_summoncompanion' || name === 'summon companion' ||
+    id === 'poe2_hydrafamiliar' || name === 'hydra familiar' ||
+    id === 'poe2_keeperoftheflame' || name === 'keeper of the flame'
+  ) {
+    return false;
+  }
+  if (id === 'poe2_metaspelltotem' || name === 'spell totem' || alts.some(a => /metatotemspelltotem/i.test(a))) {
+    return has('Spell') && has('Totemable') && !hasAny(
+      'Meta', 'HasUsageCondition', 'Cooldown', 'Triggered', 'Persistent', 'UsedByProxy',
+    );
+  }
+  if (id === 'poe2_ancestralwarriortotem' || name === 'ancestral warrior totem' || alts.some(a => /ancestralwarriortotem/i.test(a))) {
+    return has('Attack') && has('Totemable') && !hasAny(
+      'Meta', 'HasUsageCondition', 'Cooldown', 'Channel', 'Triggered', 'Persistent', 'UsedByProxy',
+    );
+  }
+  if (id === 'poe2_mortarcannon' || name === 'mortar cannon' || alts.some(a => /mortarcannon/i.test(a))) {
+    return has('Grenade') && !hasAny('Meta', 'HasUsageCondition', 'Triggered', 'Persistent', 'UsedByProxy');
+  }
+  if (id === 'poe2_hollowform' || name === 'hollow form' || alts.some(a => /hollowform/i.test(a))) {
+    return has('Melee') && !hasAny('HasUsageCondition', 'Meta', 'Triggered', 'Persistent', 'Channel', 'UsedByProxy');
+  }
+  if (
+    id === 'poe2_miragedeadeye' || name === 'mirage deadeye' ||
+    id === 'poe2_miragearcher' || name === 'mirage archer' ||
+    id === 'poe2_projectedmirage' || name === 'projected mirage' ||
+    alts.some(a => /miragedeadeye|miragearcher/i.test(a))
+  ) {
+    return has('MirageArcherCanUse') && hasAny('RangedAttack', 'CrossbowAmmoSkill') && !hasAny(
+      'HasUsageCondition', 'Melee', 'Meta', 'Triggered', 'Persistent', 'UsedByProxy',
+    );
+  }
+  if (id === 'poe2_animussplinters' || name === 'animus splinters' || alts.includes('MetaAnimusSplintersPlayer')) {
+    return !hasAny('HasUsageCondition', 'Cooldown', 'Meta', 'Triggered', 'Channel', 'Persistent', 'UsedByProxy');
+  }
+  if (id === 'poe2_handofchayula' || name === 'hand of chayula' || alts.includes('HandOfChayulaPlayer')) {
+    return hasAny('AppliesCurse', 'Mark');
+  }
+  if (id === 'poe2_wolfpounce' || name === 'pounce' || alts.includes('WolfPouncePlayer')) {
+    return has('Mark') && has('Triggerable') && !has('InbuiltTrigger');
+  }
+  if (metaTypes.includes('IsBlasphemy') || id === 'poe2_blasphemy' || id === 'poe2_ezomytestandard') {
+    return has('AppliesCurse') && !has('InbuiltTrigger');
+  }
+  if (id === 'poe2_metadeadeyemarks' || name === 'called shots' || alts.includes('MetaDeadeyeMarksPlayer')) {
+    return has('Mark');
+  }
+  if (id === 'poe2_ferociousroar' || name === 'ferocious roar' || alts.includes('FerociousRoarMetaPlayer')) {
+    return has('Warcry') && !hasAny('Meta', 'InbuiltTrigger', 'Shapeshift');
+  }
+  if (id === 'poe2_enduringlegacy' || name === 'enduring legacy' || alts.includes('EnduringLegacyReservationPlayer')) {
+    return has('Banner') && !hasAny('UsedByProxy', 'Triggered');
+  }
+  if (id === 'poe2_weaverstrap' || name === "weaver's trap" || alts.includes('WeaverTrapThrowPlayer')) {
+    return hasAny('ThrowsTrap', 'TriggeredByTrap');
+  }
+  return true;
+}
+
 export function* poe2EnergySourceCandidates(
   build: Build,
   metaGroup: Build['skills'][number],
@@ -303,23 +382,15 @@ export function* poe2EnergySourceCandidates(
   const lookup = (id: string) => getGemById('poe2', id);
   for (const group of build.skills) {
     if (group.id === metaGroup.id || !isSkillGroupValidForActiveWeaponSet(build, group, undefined, db)) continue;
-    const { poe2MetaResolution: groupMeta, activeCandidates, effectiveActiveCandidates } =
-      resolveGroupActiveCandidates(build, group);
-    if (isPoe2EnergyMetaDefinition(groupMeta?.metaDef) || groupMeta?.isSpellTotemMeta ||
-        groupMeta?.isSquireMeta || groupMeta?.addedSkillTypes?.includes('UsedByProxy') ||
-        groupMeta?.metaDef?.skillTypes?.includes('IsBlasphemy')) continue;
+    const { poe2MetaResolution: groupMeta, activeCandidates } = resolveGroupActiveCandidates(build, group);
+    if (isPoe2EnergyMetaDefinition(groupMeta?.metaDef) || groupMeta?.isSquireMeta) continue;
 
-    // Attack Meta gems apply their socketed Marks/Curses on hit. Select the
-    // attack itself with its linked supports when the resolver selects a payload.
-    const attackMeta = ((groupMeta?.metaDef?.modFlags ?? 0) & ModFlag.Attack) !== 0;
-    const selectMetaAttack = attackMeta && Boolean(groupMeta?.payloadActives.length);
-    const candidates = selectMetaAttack
-      ? activeCandidates.filter(({ inst, def }) => inst === groupMeta?.metaGem && def.id === groupMeta.metaDef?.id)
-      : effectiveActiveCandidates;
-    for (const [index, candidate] of candidates.entries()) {
+    for (const [index, candidate] of activeCandidates.entries()) {
       const { def, inst } = candidate;
       const types = def.skillTypes;
-      if ((attackMeta && inst !== groupMeta?.metaGem) || candidate.supportInstanceId || def.skillData?.fromSupport ||
+      if (groupMeta?.isMetaGroup && groupMeta.metaDef && inst !== groupMeta.metaGem &&
+          isWrappedByPoe2MetaSupport(groupMeta.metaDef, def)) continue;
+      if (candidate.supportInstanceId || def.skillData?.fromSupport ||
           types?.some(type => nonPlayerEnergySourceTypes.has(type))) continue;
       if (spellslinger) {
         if (def.isAuraOrBuff || !types?.includes('Spell') || types.includes('HasReservation') || !(def.castTime && def.castTime > 0)) continue;
@@ -332,8 +403,11 @@ export function* poe2EnergySourceCandidates(
           if (def.skillData?.noDirectHit || !DAMAGE_TYPES.some(type => (damage?.[type]?.[1] ?? 0) > 0)) continue;
         }
       }
-      yield { ...candidate, group: selectMetaAttack
-        ? { ...group, mainActiveSkillIndex: 1, gems: group.gems.filter(g => g === inst || lookup(g.gemId)?.category === 'support') }
+      const instEffectIndex = groupMeta?.isMetaGroup
+        ? activeCandidates.slice(0, index + 1).filter(c => c.inst === inst).length
+        : index + 1;
+      yield { ...candidate, group: groupMeta?.isMetaGroup
+        ? { ...group, mainActiveSkillIndex: instEffectIndex, gems: group.gems.filter(g => g === inst || lookup(g.gemId)?.category === 'support') }
         : { ...group, mainActiveSkillIndex: index + 1 } };
     }
   }
