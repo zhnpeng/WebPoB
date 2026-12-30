@@ -1,3 +1,7 @@
+## v0.9.94 - 2026-12-30
+
+- Add PoE 2 1.0 Timeless Jewel real-time seed solver, 25 Abyssal Desecrated notable overrides, live Seed Finder with Top-5 DPS/EHP preview, and official International/CN Trade2 direct search
+
 ## v0.9.93 - 2026-12-30
 
 - Fix PoE 2 Skyfall temporary minion DPS, Wardbound Minions, and Lich Unholy Might scaling; add Runic Ward, MoM, and 8s Recoup calculations and UI breakdowns; fix The Lethal Draw with Waistgate dual Life Flasks, Doomfletch, Emergent Possibility, Fall of the Axe Onslaught, and CN modifier normalization
