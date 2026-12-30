@@ -229,15 +229,31 @@ export function resolvePoe2DesecratedOverrideNodeIds(
 }
 
 /**
+ * Read active physical lines from the structured modifiers, falling back to raw-only imports.
+ */
+export function extractActiveItemLines(item: Item & { variantAlt?: number }): string[] {
+  const variantAlts = item.variantAlts ?? [
+    ...(item.variantAlt === undefined ? [] : [item.variantAlt]),
+    ...Array.from((item.rawText ?? '').matchAll(
+      /^Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?\s*[:：]\s*(\d+)$/gim,
+    ), match => Number(match[1])),
+  ];
+  const hasStructuredLines = item.implicits.length > 0 || item.explicits.length > 0;
+  return getCleanItemModLines({
+    implicits: item.implicits,
+    explicits: hasStructuredLines ? item.explicits : [item.rawText ?? ''],
+    variant: item.variant ?? item.selectedVariant,
+    variantAlts,
+  });
+}
+
+/**
  * Extract up to 2 `"One Conquered Notable Passive Skill becomes X"` override names (canonical EN
  * or localized) in modifier order from a PoE 2 Undying Hate jewel item.
  */
 export function extractPoe2DesecratedOverrideNames(jewel: Item): string[] {
-  const sourceItem = jewel.implicits.length + jewel.explicits.length > 0
-    ? jewel
-    : { ...jewel, explicits: [jewel.rawText ?? ''] };
   const names: string[] = [];
-  for (const line of getCleanItemModLines(sourceItem)) {
+  for (const line of extractActiveItemLines(jewel)) {
     const normalized = normalizeStatLineToPoe2En(line, { target: 'import' });
     for (const part of normalized.split(/\r?\n/)) {
       const m = part.trim().match(/^One Conquered Notable Passive Skill becomes (.+)$/i);

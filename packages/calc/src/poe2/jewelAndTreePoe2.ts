@@ -4,6 +4,7 @@ import { normalizeStatLineToEn } from '@webpob/i18n';
 import { resolveActiveTreeReachability } from '../alternateClassStart.js';
 import { scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import type { JewelRadiusLabel, RadiusAndDistanceJewelDetail, RadiusJewelStatLines } from '../jewelAndTreeSetup.js';
+import { isHistoricTimelessJewel } from '../timelessTreeRuntime.js';
 
 export function isPoe2NoRadiusSocket(nodeId: number, jewel: Item, game: Build['game']): boolean {
   return game === 'poe2' &&
@@ -598,9 +599,10 @@ export function filterPoe2LimitedJewels<T extends { nodeId: number; jewel: Item 
   const counts = new Map<string, number>();
   return [...entries].sort((a, b) => a.nodeId - b.nodeId).filter(({ jewel }) => {
     const group = groups.findIndex(pattern => pattern.test(jewel.name.trim()));
-    const explicit = [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ""].join("\n").match(/(?:Limited to|仅限|僅限)\s*[:：]\s*(\d+)(?![^\n]*Historic)/i);
+    const explicit = [...jewel.implicits, ...jewel.explicits, jewel.rawText ?? ''].join('\n').match(/(?:Limited to|仅限|僅限)\s*[:：]\s*(\d+)/i);
     const limit = group === 10 ? 3 : group >= 0 ? 1 : explicit ? Number(explicit[1]) : Infinity;
-    if (!Number.isFinite(limit)) return true;
+    // The shared Historic filter applies the global limit and its configuration bypass.
+    if (!Number.isFinite(limit) || isHistoricTimelessJewel(jewel, 'poe2')) return true;
     const key = group >= 0 ? `group:${group}` : jewel.name.trim().toLowerCase();
     const count = counts.get(key) ?? 0;
     counts.set(key, count + 1);

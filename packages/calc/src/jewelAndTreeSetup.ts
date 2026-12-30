@@ -9,6 +9,7 @@ import {
   resolveItemWeaponHandedness,
 } from './calcSharedHelpers.js';
 import { filterPoe2LimitedJewels, getPoe2TimeLostRadiusScale, resolvePoe2JewelRadiusLabel } from './poe2/jewelAndTreePoe2.js';
+import { extractActiveItemLines } from './poe2/poe2TimelessSolver.js';
 import { computeSmallPassiveEffectMultiplier } from './ascendancyMods.js';
 import {
   getWeaponSlotsForSet,
@@ -1069,7 +1070,7 @@ export function resolveActiveSocketedJewels(
     const sinisterIds = new Set<number>([...voicesOrder, ...zarokhIds]);
     const voicesPresent = Object.values(build.items).some(item => /^(?:Voices|天神之音)$/i.test(item.name));
     const isSinister = (nodeId: number) => sinisterIds.has(nodeId) || (!_tree.nodes[nodeId] && voicesPresent);
-    // Invalid placements cannot consume another jewel's Limited slot.
+    // Invalid placements cannot consume another jewel's Limited slot. Callers apply the Historic limit.
     const limited = filterPoe2LimitedJewels(results.filter(entry =>
       !isSinister(entry.nodeId) || (entry.jewel.rarity !== 'UNIQUE' && String(entry.jewel.rarity) !== 'RELIC')));
     const voicesCount = Math.min(
@@ -1161,8 +1162,9 @@ export function scaleStatLineNumeric(line: string, mult: number): string {
   if (mult === 1 || !Number.isFinite(mult)) return line;
   if (/Effect of (?:Small|Notable) Passive Skills in Radius|(?:Small|Notable) Passive Skills in Radius(?: have|:) .*(?:increased|reduced) Effect/i.test(line)) return line;
   return line.replace(
-    /([+-]?)(\d+(?:\.\d+)?)/g,
-    (_full, sign: string, numStr: string, offset: number) => {
+    /\{variant:[^}\r\n]+\}|([+-]?)(\d+(?:\.\d+)?)/gi,
+    (full, sign: string, numStr: string | undefined, offset: number) => {
+      if (numStr === undefined) return full;
       // Per-stat divisors are modifier tags in PoB, not scalable values.
       if (/(?:\bper|\bfor every|\bfor each|\bin the past|\bat least)\s*$/i.test(line.slice(0, offset))) {
         return `${sign}${numStr}`;
@@ -2000,7 +2002,10 @@ export function evaluateRadiusAndDistanceJewels(
       effectiveImplicits = scaled.implicits;
       effectiveExplicits = scaled.explicits;
     }
-    const allLines = joinWrappedJewelLines([...effectiveImplicits, ...effectiveExplicits], tree.game);
+    const effectiveLines = tree.game === 'poe2'
+      ? extractActiveItemLines({ ...jewel, implicits: effectiveImplicits, explicits: effectiveExplicits })
+      : [...effectiveImplicits, ...effectiveExplicits];
+    const allLines = joinWrappedJewelLines(effectiveLines, tree.game);
     const notableReplacementMods = tree.game === 'poe1'
       ? getNotableReplacementMods(allLines, `Jewel (${nodeId}): ${jewel.name}`)
       : [];

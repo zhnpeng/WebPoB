@@ -9,7 +9,7 @@ import { ModDB } from '../modDb.js';
 import { parseModLines } from '../modParser.js';
 import { createEmptyEvalContext, evaluateModTags } from '../modTagEval.js';
 import { registerOracleData, snapshots } from '../oracleTestFixtures.js';
-import { evaluateTimelessJewels } from '../timelessTreeRuntime.js';
+import { evaluateTimelessJewels, parseTimelessJewel } from '../timelessTreeRuntime.js';
 import { extractPoe2DesecratedOverrideNames, Poe2TinyMt32, solvePoe2TimelessSocket } from './poe2TimelessSolver.js';
 
 const dataset: TimelessJewelDataset = JSON.parse(readFileSync(new URL(
@@ -68,7 +68,6 @@ describe('PoE 2 1.0 Timeless Jewel seeds', () => {
 
   it.each(['structured', 'raw'] as const)('applies all active variants independently per %s physical line', source => {
     const jewel = socketedJewel(oracleBuild('undying-hate-15242-60735-desecrated-override'), 60735);
-    jewel.variant = 3;
     jewel.selectedVariant = 1;
     jewel.variantAlts = [2];
     const first = `{variant:1}${overrideLine('Certain Hand')}\r\n{variant:3}${overrideLine('Kingslayer')}`;
@@ -77,8 +76,27 @@ describe('PoE 2 1.0 Timeless Jewel seeds', () => {
     jewel.explicits = source === 'structured' ? [second] : [];
     jewel.rawText = [first, second].join('\n');
     expect(extractPoe2DesecratedOverrideNames(jewel)).toEqual(['Certain Hand', 'Unburdened Shadow']);
-    delete jewel.selectedVariant;
+    jewel.variant = 3;
     expect(extractPoe2DesecratedOverrideNames(jewel)).toEqual(['Kingslayer', 'Unburdened Shadow']);
+  });
+
+  it.each(['structured', 'raw'] as const)('solves a seed on an alternate variant in %s item text', source => {
+    const build = oracleBuild('undying-hate-15242-60735-desecrated-override');
+    const jewel = socketedJewel(build, 60735);
+    const seedLine = '{variant:2}Glorifying the defilement of 20173 souls in tribute to Amanamu';
+    const overrideAndSeed = `{variant:1}${overrideLine('Certain Hand')}\r\n${seedLine}`;
+    const staleSeed = 'Honouring 15242 souls desecrated in the name of Amanamu';
+    jewel.selectedVariant = 1;
+    jewel.variantAlts = [2];
+    jewel.implicits = [];
+    jewel.explicits = source === 'structured' ? [overrideAndSeed] : [];
+    jewel.rawText = source === 'structured' ? staleSeed : overrideAndSeed;
+    allocateConnectedNode(build, 9472);
+
+    expect(parseTimelessJewel(jewel, 'poe2')).toMatchObject({ seed: 20173, conqueror: 'Amanamu' });
+    const { nodeOverrides, timelessEval } = runCalcSetup(build);
+    expect(timelessEval.details).toMatchObject([{ nodeId: 60735, seed: 20173 }]);
+    expect(nodeOverrides[9472]?.name).toBe('Certain Hand');
   });
 
   it('conquers Staggering Wounds as Natural Energies at Heroic Tragedy 5998 socket 60735', () => {

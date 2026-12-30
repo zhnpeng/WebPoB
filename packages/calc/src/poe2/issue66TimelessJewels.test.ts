@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { getTreeForGame, setLatestTreeVersion } from '@webpob/data';
-import { buildToPobXml, parseCharacterJsonToBuild, xmlToBuild } from '@webpob/codec';
+import { buildToPobXml, parseCharacterJsonToBuild, parseItemText, xmlToBuild } from '@webpob/codec';
 import { localizeStatLine, matchPoe2TimelessNotable, normalizeStatLineToPoe2En } from '@webpob/i18n';
 import { runCalcSetup } from '../calcSetup.js';
 import { calculateBuild } from '../engine.js';
+import { resolveActiveSocketedJewels, scaleStatLineNumeric } from '../jewelAndTreeSetup.js';
 import { parseModLines } from '../modParser.js';
 import { registerOracleData, snapshots } from '../oracleTestFixtures.js';
-import { evaluateTimelessJewels, filterActivePoe2NodeOverrides } from '../timelessTreeRuntime.js';
+import { evaluateTimelessJewels, filterActiveHistoricJewels, filterActivePoe2NodeOverrides, isHistoricTimelessJewel } from '../timelessTreeRuntime.js';
 
 const data = JSON.parse(readFileSync(new URL(
   '../../../../apps/web/public/data/poe2-timeless-jewels.json', import.meta.url,
@@ -317,6 +318,67 @@ describe('PoE 2 1.0 Timeless Jewels at socket 38615 (#66)', () => {
     expect(db.flag('SacrificeOfSight')).toBe(true);
     expect(db.flag('SacrificeOfFlesh')).toBe(false);
     expect(db.getEvalContext().stats.Tribute).toBe(18);
+  });
+
+  it.each([
+    'Limited to: 1 Historic', '僅限：1 歷史', '仅限: 1 史实', '仅限：1 历史', '僅限：1 史實', 'Limited to: 1 史实',
+  ])('applies the Historic policy to same-name native imports with %s', header => {
+    const build = buildAtSocket('medved');
+    const tree = getTreeForGame('poe2', '1_0');
+    build.tree.allocatedNodeIds.push(16820, 27980, 270, 56219, 52764, 17820);
+    const nativeItem = (id: string, intelligence: number) => parseItemText([
+      '物品種類: 珠寶', '稀有度: 傳奇', '不朽恨意', '永恆珠寶', '--------', header,
+      localizeStatLine('Glorifying the defilement of 100 souls in tribute to Amanamu', 'zh-TW', 'poe2'),
+      localizeStatLine('Passives in radius are Conquered by the Abyssals', 'zh-TW', 'poe2'),
+      `{desecrated}Conquered Notable Passive Skills also grant +${intelligence} to Intelligence`,
+      '{corrupted}+4% to Fire Resistance', 'Corrupted',
+    ].join('\n'), id, 'poe2')!;
+    const second = nativeItem('second', 17);
+    build.items = { first: nativeItem('first', 13), second };
+    build.tree.socketedJewels = { 17820: 'first', 38615: 'second' };
+    expect(second.name).toBe('不朽恨意');
+    expect(second.rawText).toContain(header);
+    expect(isHistoricTimelessJewel({
+      ...second, name: 'Imported Jewel', baseName: 'Jewel', implicits: [], explicits: [], rawText: header,
+    }, 'poe2')).toBe(true);
+
+    for (const ignoreJewelLimits of [true, false]) {
+      build.config.rawInputs = { ignoreJewelLimits };
+      const { activeTreeNodes, db, nodeOverrides, timelessEval } = runCalcSetup(build);
+      const socketed = resolveActiveSocketedJewels(build, tree, activeTreeNodes);
+      expect(socketed.map(({ nodeId }) => nodeId)).toEqual([17820, 38615]);
+      const expectedSockets = ignoreJewelLimits ? [17820, 38615] : [17820];
+      expect(filterActiveHistoricJewels(socketed, 'poe2', ignoreJewelLimits).map(({ nodeId }) => nodeId))
+        .toEqual(expectedSockets);
+      expect(timelessEval.details.map(detail => detail.nodeId)).toEqual(expectedSockets);
+      expect(timelessEval.poe2ConquestOwners.get(28267)).toBe(ignoreJewelLimits ? 38615 : undefined);
+      expect(nodeOverrides[28267]?.name).toBe(ignoreJewelLimits ? 'Arcane Ascension' : undefined);
+      const grants = db.entriesByPrefix('Int').flatMap(([, mods]) => mods)
+        .filter(mod => mod.name === 'Int' && mod.source === 'Radius Jewel (38615): 不朽恨意');
+      expect(grants.map(mod => mod.value)).toEqual(ignoreJewelLimits ? [17] : []);
+      expect(calculateBuild(build).defence.int).toBe(ignoreJewelLimits ? 58 : 41);
+    }
+  });
+
+  it.each([
+    ['standalone inactive', '{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence', 0],
+    ['multiline inactive', '{variant:1}+1% to Fire Resistance\r\n{variant:3}Conquered Notable Passive Skills also grant +99 to Intelligence', 0],
+    ['alternate active', '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence', 13],
+  ] as const)('evaluates the %s conquered grant by its physical line', (_case, modifier, intelligence) => {
+    const build = buildAtSocket('amanamu');
+    const jewel = build.items[build.tree.socketedJewels![38615]!]!;
+    const baseInt = calculateBuild(build).defence.int;
+    jewel.selectedVariant = 1;
+    jewel.variantAlts = [2];
+    jewel.explicits.push(modifier);
+
+    expect(runCalcSetup(build).timelessEval.poe2ConquestOwners.get(28267)).toBe(38615);
+    expect(calculateBuild(build).defence.int).toBe(baseInt + intelligence);
+  });
+
+  it('preserves variant indices when scaling conquered grants', () => {
+    const line = '{variant:2,3}Conquered Notable Passive Skills also grant +13 to Intelligence';
+    expect(scaleStatLineNumeric(line, 2)).toBe(line.replace('+13', '+26'));
   });
 
   it('treats All Attributes as a normal small passive under Undying Hate', () => {

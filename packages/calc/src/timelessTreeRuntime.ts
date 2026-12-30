@@ -1,7 +1,6 @@
 import { isPoe2NoRadiusSocket } from './poe2/jewelAndTreePoe2.js';
 /** Timeless item parsing, conquests and build-time passive tree transformations. */
 import {
-  isVariantActiveForItem,
   KeywordFlag,
   ModFlag,
   type GameId,
@@ -18,7 +17,7 @@ import { matchPoe2TimelessNotable, normalizeStatLineToEn } from '@webpob/i18n';
 import { getJewelRadiusPx, resolveJewelRadiusLabel, scaleStatLineNumeric, type JewelRadiusLabel } from './jewelAndTreeSetup.js';
 import { parseModLines } from './modParser.js';
 import { POE1_EXPANSION_SOCKETS } from './poe1/clusterJewelGraph.js';
-import { solvePoe2TimelessSocket, type Poe2SolvedTimelessNotable } from './poe2/poe2TimelessSolver.js';
+import { extractActiveItemLines, solvePoe2TimelessSocket, type Poe2SolvedTimelessNotable } from './poe2/poe2TimelessSolver.js';
 import {
   getAllocatedNodesInRadius,
   mkMod,
@@ -554,38 +553,28 @@ export function parseTimelessJewel(
   return parseEquippedTimelessJewel(jewel, game ?? 'poe1', game === 'poe1');
 }
 
-function getTimelessItemLines(
-  jewel: Item & { variantAlt?: number },
-) {
-  const variants = [
-    jewel.variant ?? jewel.selectedVariant,
-    jewel.variantAlt,
-    ...Array.from((jewel.rawText ?? "").matchAll(/^Selected Alt Variant(?:\s+(?:Two|Three|Four|Five))?\s*[:：]\s*(\d+)$/gim),
-      match => Number(match[1])),
-  ].filter((variant): variant is number => Number.isInteger(variant));
-  const cleanLines = (lines: string[]) => lines
-    .flatMap(line => line.split(/\r?\n/))
-    .filter(line => variants.length === 0 || variants.some(variant => isVariantActiveForItem(line, variant)))
+function normalizeTimelessItemLines(lines: string[]): string[] {
+  return lines
     .map(stripPobTags)
     .filter(Boolean)
     .flatMap(line => (/[\u3400-\u9fff]/.test(line) ? normalizeStatLineToEn(line).split(/\r?\n/) : [line]))
     .map(line => line.trim())
     .filter(Boolean);
-  return {
-    structuredLines: cleanLines([...jewel.implicits, ...jewel.explicits]),
-    rawLines: cleanLines([jewel.rawText ?? '']),
-  };
 }
 
 function parseEquippedTimelessJewel(jewel: Item, game: GameId, includeLegacy: boolean): ParsedTimelessJewel | null {
-  const { structuredLines, rawLines } = getTimelessItemLines(jewel);
-  const candidateLines = [...rawLines, ...structuredLines];
+  const activeLines = normalizeTimelessItemLines(extractActiveItemLines(jewel));
+  // Older PoE 1 imports can carry their seed in raw text alongside structured modifiers.
+  const legacyRawLines = game === 'poe1' && jewel.rawText && (jewel.implicits.length || jewel.explicits.length)
+    ? normalizeTimelessItemLines(extractActiveItemLines({ ...jewel, implicits: [], explicits: [] }))
+    : [];
+  const candidateLines = [...legacyRawLines, ...activeLines];
 
   let jewelType: TimelessJewelType | null = null;
   let seed = 0;
   let conqueror = '';
   const devotionLines = [...new Set(
-    (structuredLines.length > 0 ? structuredLines : rawLines).filter(line => /\bper\s+\d+\s+Devotion\b/i.test(line)),
+    (activeLines.length > 0 ? activeLines : legacyRawLines).filter(line => /\bper\s+\d+\s+Devotion\b/i.test(line)),
   )];
 
   for (const line of candidateLines) {
@@ -784,7 +773,7 @@ export function isHistoricTimelessJewel(jewel: Item, game: GameId): boolean {
       if (!stripped) return false;
       const normalized = /[\u3400-\u9fff]/.test(stripped) ? normalizeStatLineToEn(stripped) : stripped;
       return [stripped, ...normalized.split(/\r?\n/)].some(candidate =>
-        /^(?:(?:Limited to\s*[:：]\s*1\s*)?Historic|(?:[仅僅]限\s*[:：]\s*1\s*)?(?:历史|歷史|史实|史實))$/i.test(candidate.trim()),
+        /^(?:(?:Limited to|[仅僅]限)\s*[:：]\s*1\s*)?(?:Historic|历史|歷史|史实|史實)$/i.test(candidate.trim()),
       );
     }),
   );
