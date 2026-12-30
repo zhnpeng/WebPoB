@@ -137,8 +137,7 @@ describe('PoE 2 1.0 config relevance tightening', () => {
     expect(defaultsHtml).not.toContain('config-multiplierLeviathanScale');
     expect(defaultsHtml).not.toContain('config-multiplierDarkWhisper');
 
-    // Explicit 0 for countAllowZero controls (Scales / Whispers) overrides default 10 and stays visible
-    // while explicit 0 for count controls (Monster Power / Flames) resolves to default and stays hidden
+    // CountAllowZero overrides the placeholder and keeps the configured control visible.
     const zeroHtml = renderConfig({
       monsterPower: 0,
       multiplierSacrificialFlame: 0,
@@ -146,7 +145,7 @@ describe('PoE 2 1.0 config relevance tightening', () => {
       multiplierDarkWhisper: 0,
     });
     expect(zeroHtml).not.toContain('config-monsterPower');
-    expect(zeroHtml).not.toContain('config-multiplierSacrificialFlame');
+    expect(zeroHtml).toMatch(/data-testid="config-multiplierSacrificialFlame"[^>]*value="0"/);
     expect(zeroHtml).toContain('config-multiplierLeviathanScale');
     expect(zeroHtml).toContain('config-multiplierDarkWhisper');
 

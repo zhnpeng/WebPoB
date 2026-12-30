@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { buildToPobXml, xmlToBuild } from '@webpob/codec';
 import { KeywordFlag, ModFlag, type Build, type GemDefinition } from '@webpob/core';
 import {
   clearOfficialPoe2SpectresForTest,
@@ -31,6 +32,13 @@ const BOAR_ID = 'Metadata/Monsters/BloodFeverKarui/BloodFeverBoar';
 const PROWLER_ID = 'Metadata/Monsters/Werewolves/WerewolfProwler1';
 const RHOA_ID = 'Metadata/Monsters/StonebackRhoa/BrambleRhoa';
 const TERRACOTTA_ID = 'Metadata/Monsters/TerracottaGuardians/TerracottaGuardianSceptre';
+const MORAY_ID = 'Metadata/Monsters/LeagueAbyss/Lightless/MorayClanCasterSpectre';
+const FAITHFUL_ARCHER_ID = 'Metadata/Monsters/TwilightOrderStigmata/TwilightOrderStigmataArcher_';
+const CULTIST_ARCHER_ID = 'Metadata/Monsters/CrazedCannibalPicts/PictFemaleBow';
+const SURGICAL_EXPERIMENTALIST_ID = 'Metadata/Monsters/VaalMonsters/Living/VaalStormcaller';
+const OFFICIAL_PAYLOAD = JSON.parse(fs.readFileSync(
+  new URL('../../../../apps/web/public/data/poe2-spectres.json', import.meta.url), 'utf8',
+)) as Poe2SpectresPayload;
 
 const SYNTHETIC_PAYLOAD: Poe2SpectresPayload = {
   game: 'poe2',
@@ -150,6 +158,22 @@ function makePoe2MinionBuild(
     },
   ];
   build.mainSkillGroupId = 'sg_minion';
+  return build;
+}
+
+function makeOracleMonsterBuild(gemId: string, monsterId: string, skillIndex?: number): Build {
+  const build = makePoe2MinionBuild(gemId, monsterId, skillIndex);
+  build.level = 90;
+  build.config.enemyLevel = 82;
+  build.config.enemyIsBoss = 'Pinnacle';
+  build.config.enemyArmour = 8063;
+  build.config.enemyEvasion = 1175;
+  build.config.enemyFireResist = 50;
+  build.config.enemyColdResist = 50;
+  build.config.enemyLightningResist = 50;
+  build.config.enemyChaosResist = 0;
+  build.config.enemyShocked = false;
+  build.config.shockValue = 0;
   return build;
 }
 
@@ -413,7 +437,7 @@ describe('PoE 2 full Spectre & Companion calc alignment', () => {
     const fwOutLv90 = calculateBuild(fwBuild);
     expect(fwOutLv90.offence.critChance).toBe(7);
     expect(fwOutLv90.offence.speed).toBe(1);
-    expect(fwOutLv90.defence.spiritReserved).toBe(59);
+    expect(fwOutLv90.defence.spiritReserved).toBe(44);
     expect(Math.abs(fwOutLv90.offence.totalDps - 159.1625) / 159.1625).toBeLessThanOrEqual(0.005);
 
     const fwBuildDefault = makePoe2MinionBuild(
@@ -431,7 +455,7 @@ describe('PoE 2 full Spectre & Companion calc alignment', () => {
     const ribrattleOut = calculateBuild(ribrattleBuild);
     expect(ribrattleOut.offence.totalDps).toBe(0);
     expect(ribrattleOut.offence.hitDps).toBe(0);
-    expect(ribrattleOut.defence.spiritReserved).toBe(42);
+    expect(ribrattleOut.defence.spiritReserved).toBe(27);
   });
 
   it('keeps all PoE 2 Spectre and Companion gems free of fabricated species player auras (H5)', () => {
@@ -532,6 +556,65 @@ describe('PoE 2 full Spectre & Companion calc alignment', () => {
     expect(tier).toEqual({ req: 20, bm: 1.5, cd: 8, aspd: -25 });
   });
 
+  it.each([
+    ['Lightless Moray default', MORAY_ID, undefined, 65, 99.695109],
+    ['Lightless Moray Flamethrower', MORAY_ID, 2, 65, 20.472860],
+    ['Faithful Archer default (Basic Arrow)', FAITHFUL_ARCHER_ID, undefined, 37, 73.093368],
+    ['Faithful Archer Basic Arrow', FAITHFUL_ARCHER_ID, 1, 37, 73.093368],
+    ['Faithful Archer Rain of Arrows Explosion', FAITHFUL_ARCHER_ID, 2, 37, 16.742372],
+    ['Cultist Archer default', CULTIST_ARCHER_ID, undefined, 48, 71.757660],
+    ['Cultist Archer Snipe', CULTIST_ARCHER_ID, 3, 48, 51.006534],
+    ['Surgical Experimentalist default', SURGICAL_EXPERIMENTALIST_ID, undefined, 84, 143.910821],
+    ['Surgical Experimentalist Ball Lightning', SURGICAL_EXPERIMENTALIST_ID, 2, 84, 136.5],
+    ['Surgical Experimentalist Bouncing Lightning', SURGICAL_EXPERIMENTALIST_ID, 3, 84, 1.694577],
+  ] as const)('matches pinned LuaJIT DPS and Spirit for %s', (_name, id, index, spirit, luaDps) => {
+    registerPoe2SpectresData(OFFICIAL_PAYLOAD);
+    const build = makeOracleMonsterBuild('poe2_bindspectre', id, index);
+    const { offence, defence } = calculateBuild(build);
+    expect(defence.spiritReserved).toBe(spirit);
+    expect(Math.abs(offence.totalDps - luaDps) / luaDps, `WebPoB DPS ${offence.totalDps}`)
+      .toBeLessThanOrEqual(0.005);
+  });
+
+  it('matches LuaJIT zero DPS for Lightless Moray Fireball with DealNoDamage', () => {
+    registerPoe2SpectresData(OFFICIAL_PAYLOAD);
+    const build = makeOracleMonsterBuild('poe2_summonspectre', MORAY_ID, 3);
+    build.config.customMods += '\nMinions deal 50 to 100 additional Fire Damage';
+    expect(calculateBuild(build).offence.totalDps).toBe(0);
+  });
+
+  it('keeps Ball Lightning at five hits per second with a cooldown-limited cast rate', () => {
+    registerPoe2SpectresData(OFFICIAL_PAYLOAD);
+    const build = makeOracleMonsterBuild('poe2_summonspectre', SURGICAL_EXPERIMENTALIST_ID, 2);
+    const { offence } = calculateBuild(build);
+    expect(offence.speed).toBe(0.66);
+    expect(offence.hitDps / offence.averageHit).toBeCloseTo(5, 3);
+
+    build.config.customMods += '\nMinions have 50% reduced Cast Speed';
+    const slowed = calculateBuild(build).offence;
+    expect(slowed.speed).toBe(0.5);
+    expect(slowed.hitDps).toBe(offence.hitDps);
+  });
+
+  it('round-trips selected monsters, skill indices, and their flat or percentage Spirit reservations', () => {
+    registerPoe2SpectresData(OFFICIAL_PAYLOAD);
+    const builds = [
+      { gemId: 'poe2_bindspectre', id: FAITHFUL_ARCHER_ID, skillIndex: 2, spirit: 37 },
+      { gemId: 'poe2_tamebeast', id: BOAR_ID, skillIndex: 1, spirit: 60 },
+    ];
+    for (const { gemId, id, skillIndex, spirit } of builds) {
+      const original = makeOracleMonsterBuild(gemId, id, skillIndex);
+      original.config.customMods = '+100 to Spirit';
+      const restored = xmlToBuild(buildToPobXml(original));
+      expect(restored.skills[0]!.gems[0]).toMatchObject({ skillMinion: id, skillMinionSkill: skillIndex });
+      for (const build of [original, restored]) {
+        const { defence } = calculateBuild(build);
+        expect(defence.spirit).toBe(200);
+        expect(defence.spiritReserved).toBe(spirit);
+      }
+    }
+  });
+
   it('matches upstream PoB2 LuaJIT DPS within 0.5% across all H1 Spectre & Companion mechanics', () => {
     const realPayload = JSON.parse(
       fs.readFileSync(new URL('../../../../apps/web/public/data/poe2-spectres.json', import.meta.url), 'utf8'),
@@ -543,19 +626,7 @@ describe('PoE 2 full Spectre & Companion calc alignment', () => {
       monsterId: string,
       skillIdx: number,
     ) => {
-      const build = makePoe2MinionBuild(gemId, monsterId, skillIdx);
-      build.level = 90;
-      build.config.enemyLevel = 82;
-      build.config.enemyIsBoss = 'Pinnacle';
-      build.config.enemyArmour = 8063;
-      build.config.enemyEvasion = 1175;
-      build.config.enemyFireResist = 50;
-      build.config.enemyColdResist = 50;
-      build.config.enemyLightningResist = 50;
-      build.config.enemyChaosResist = 0;
-      build.config.enemyShocked = false;
-      build.config.shockValue = 0;
-      return calculateBuild(build);
+      return calculateBuild(makeOracleMonsterBuild(gemId, monsterId, skillIdx));
     };
 
     const cases: Array<{
@@ -571,8 +642,7 @@ describe('PoE 2 full Spectre & Companion calc alignment', () => {
       // Multi-element spell + linear-only scaling (no expEff fallback)
       { label: 'SkeletonGolemancer #1 linear-only Phys+Fire', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/SkeletonGolemancer/SkeletonGolemancer', skillIdx: 1, luaDps: 12.75, expectedCrit: 0 },
       { label: 'SkeletonGolemancer #2 Skelenado Phys+Fire', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/SkeletonGolemancer/SkeletonGolemancer', skillIdx: 2, luaDps: 125.33, expectedCrit: 5 },
-      // Zero-crit spell never inherits monster attack crit=5
-      { label: 'GiantStarfish #2 zero-crit Chaos spell', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/GiantStarfish/GiantStarfish_', skillIdx: 2, luaDps: 158.5, expectedCrit: 0 },
+      { label: 'GiantStarfish #2 DealNoDamage', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/GiantStarfish/GiantStarfish_', skillIdx: 2, luaDps: 0, expectedCrit: 0 },
       // atkSpdDmg (!baseDamageIgnoresAttackSpeed)
       { label: 'PlagueCorpseWheel atkSpdDmg', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/CorpseWheel/PlagueCorpseWheel', skillIdx: 1, luaDps: 90.16 },
       // attackTime === 0 server tick 30.303 APS
@@ -582,12 +652,12 @@ describe('PoE 2 full Spectre & Companion calc alignment', () => {
       { label: 'DeathKnightNecropolisElite #3 speedMore -20%', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/Knight/DeathKnightNecropolisElite', skillIdx: 3, luaDps: 184.75 },
       { label: 'HellscapeDemonElite2 #1 speedInc -10%', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/LeagueHellscape/DemonFaction/HellscapeDemonElite2_', skillIdx: 1, luaDps: 43.98 },
       { label: 'VaalHumanoidShockRifle damageMore +50% & speedMore -12%', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/LeagueIncursionNew/Transcended/VaalHumanoidCannonLightningIncursion', skillIdx: 1, luaDps: 42.09 },
-      // Monster mMods: DamageGainAsLightning, PhysicalDamage MORE, SkillPhysicalDamageConvertToCold, Attack Speed MORE
+      // Monster mMods: DamageGainAsLightning, PhysicalDamage MORE, SkillPhysicalDamageConvertToCold
       { label: 'ChaosGodOwlBossMinion mMod GainAsLightning 50%', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/ChaosGodOwlBoss/ChaosGodOwlBossMinion', skillIdx: 1, luaDps: 460.58 },
       { label: 'MutantBird2Minion1 mMod Phys MORE 30%', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/Bird2/MutantBird2Minion1', skillIdx: 1, luaDps: 225.77 },
       { label: 'IcyQuadrillaBossMinion2 #2 mMod PhysToCold 50%', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/Quadrilla/IcyQuadrillaBossMinion2', skillIdx: 2, luaDps: 924.33 },
-      { label: 'SlingUrchin1 #1 mMod Speed MORE -10% + aspd -24%', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/Urchins/SlingUrchin1', skillIdx: 1, luaDps: 22.64 },
-      { label: 'SlingUrchin1 #2 mMod Speed MORE -10%', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/Urchins/SlingUrchin1', skillIdx: 2, luaDps: 29.79 },
+      { label: 'SlingUrchin1 #1 aspd -24%', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/Urchins/SlingUrchin1', skillIdx: 1, luaDps: 25.156177 },
+      { label: 'SlingUrchin1 #2 default attack speed', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/Urchins/SlingUrchin1', skillIdx: 2, luaDps: 33.100233 },
       // baseMods skill("cooldown", 12) override + unmapped gainAs ignored + calcDamage rounding
       { label: 'TwilightOrderOfficer #2 cooldown 12 override', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/TwilightOrderSoldiers/TwilightOrderOfficer_', skillIdx: 2, luaDps: 19.15 },
       { label: 'BoneRabbleEagle #2 unmapped gainAs ignored', gemId: 'poe2_summonspectre', monsterId: 'Metadata/Monsters/Skeletons/BoneRabble/BoneRabbleEagle', skillIdx: 2, luaDps: 19.47 },
@@ -599,8 +669,9 @@ describe('PoE 2 full Spectre & Companion calc alignment', () => {
 
     for (const c of cases) {
       const out = runParity(c.gemId, c.monsterId, c.skillIdx);
-      const relDiff = Math.abs(out.offence.totalDps - c.luaDps) / c.luaDps;
-      expect(relDiff, `${c.label}: web=${out.offence.totalDps} vs lua=${c.luaDps}`).toBeLessThanOrEqual(0.005);
+      const error = Math.abs(out.offence.totalDps - c.luaDps);
+      expect(error, `${c.label}: web=${out.offence.totalDps} vs lua=${c.luaDps}`)
+        .toBeLessThanOrEqual(c.luaDps * 0.005);
       if (c.expectedCrit !== undefined) {
         expect(out.offence.critChance, `${c.label} crit`).toBe(c.expectedCrit);
       }
@@ -643,7 +714,7 @@ describe('PoE 2 full Spectre & Companion calc alignment', () => {
     expect(calculateBuild(q20BindFrost).defence.spiritReserved).toBe(
       calculateBuild(q20SummonFrost).defence.spiritReserved,
     );
-    expect(calculateBuild(q20BindFrost).defence.spiritReserved).toBe(59);
+    expect(calculateBuild(q20BindFrost).defence.spiritReserved).toBe(44);
 
     const q20TameProwler = makePoe2MinionBuild('poe2_tamebeast', PROWLER_ID, 1);
     q20TameProwler.skills[0]!.gems[0]!.quality = 20;

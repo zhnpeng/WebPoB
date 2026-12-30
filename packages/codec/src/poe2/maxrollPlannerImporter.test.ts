@@ -853,6 +853,10 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
                 AssassinCoin2: 'coin2',
                 IncursionArm: 'arm',
                 IncursionLeg: 'leg',
+                IncursionArmRight: 'arm_right',
+                IncursionArmLeft: 'arm_left',
+                'Leg 1': 'leg_right',
+                'Leg 2': 'leg_left',
                 Chakra: 'chakra',
               },
             }],
@@ -895,6 +899,10 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
           coin2: { base: "Prospero's Coin", rarity: 'normal' },
           arm: { base: 'Example Arm', rarity: 'rare' },
           leg: { base: 'Example Leg', rarity: 'rare' },
+          arm_right: { base: 'Example Right Arm' },
+          arm_left: { base: 'Example Left Arm' },
+          leg_right: { base: 'Example Right Leg' },
+          leg_left: { base: 'Example Left Leg' },
           chakra: { base: 'Example Chakra', rarity: 'rare' },
         },
       }),
@@ -936,6 +944,10 @@ describe('fetchMaxrollPoe2PlannerBuild', () => {
     expect(build.equipped["Prospero's Coin 2"]).toBe('maxroll_item_coin2');
     expect(build.equipped.Arm).toBe('maxroll_item_arm');
     expect(build.equipped.Leg).toBe('maxroll_item_leg');
+    expect(build.equipped).toMatchObject({
+      'Arm 1': 'maxroll_item_arm_right', 'Arm 2': 'maxroll_item_arm_left',
+      'Leg 1': 'maxroll_item_leg_right', 'Leg 2': 'maxroll_item_leg_left',
+    });
     expect((build.equipped as Record<string, string | undefined>).Chakra).toBe('maxroll_item_chakra');
   });
 

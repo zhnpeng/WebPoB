@@ -668,6 +668,7 @@ export function evaluatePreStatBuildEnablingUniques(
   ];
 
   if (ctx.game === 'poe2') {
+    // Setup supplies one effective item per active equipment slot, including reflected rings.
     for (const [tag, count] of countAffinityTags(ctx.equippedItems.map(({ item }) => item))) {
       db.setMultiplier('AffinityItem' + tag, count);
     }

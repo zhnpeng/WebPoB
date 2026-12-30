@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { getCleanItemModLines, getDisplayItemModEntries } from '@webpob/core';
+import { registerItemMods } from '@webpob/data';
 import {
   buildToPobXml,
   encodeBuildToPobCode,
@@ -8,9 +10,45 @@ import {
   importBuildFromCode,
   parseCharacterJsonToBuild,
   parseCharacterJsonToBuildWithDiagnostics,
+  xmlToBuild,
 } from './index.js';
 
 describe('characterImporter (Tencent CN & GGG PoE 1/2 resilience)', () => {
+  it('imports and round-trips Transcendent Limb implicit tags from official character data', () => {
+    registerItemMods(JSON.parse(readFileSync(new URL('../../../apps/web/public/data/poe2-item-mods.json', import.meta.url), 'utf8')));
+    const build = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { items: [{
+      id: 'limb-test', frameType: 0, name: '', typeLine: 'Decrepifying Arm', baseType: 'Decrepifying Arm',
+      inventoryId: 'IncursionArmLeft', ilvl: 80, implicitMods: ['15% increased Curse Magnitudes'],
+      mods: { implicit: [
+        { id: 'IncursionLimb', stats: { has_incursion_limb: 1 } },
+        { id: 'IncursionArm4', stats: { 'curse_effect_+%': 15 } },
+      ] },
+    }] } });
+    const xml = buildToPobXml(build);
+    expect(xml).toContain('{tags:caster,curse}15% increased Curse Magnitudes');
+    const equipped = build.equipped as Record<string, string>;
+    expect(build.items[equipped['Arm 2']!]?.slotType).toBe('Arm 2');
+    for (const imported of [build, xmlToBuild(xml)]) {
+      const arm = imported.items[(imported.equipped as Record<string, string>)['Arm 2']!];
+      expect(arm).toMatchObject({
+        baseName: 'Decrepifying Arm', itemLevel: 80,
+        modLines: [{ bucket: 'implicit', line: '15% increased Curse Magnitudes', modTags: ['caster', 'curse'] }],
+      });
+    }
+  });
+
+  it.each([
+    ['IncursionArmRight', 'Arm 1'], ['IncursionArmLeft', 'Arm 2'],
+    ['IncursionLegRight', 'Leg 1'], ['IncursionLegLeft', 'Leg 2'],
+    ['Arm 1', 'Arm 1'], ['Arm 2', 'Arm 2'], ['Leg 1', 'Leg 1'], ['Leg 2', 'Leg 2'],
+    ['IncursionArm', 'Arm'], ['IncursionLeg', 'Leg'],
+  ] as const)('maps limb inventory %s to %s', (inventoryId, slot) => {
+    const build = parseCharacterJsonToBuild({ game: 'poe2', itemsJson: { items: [{
+      id: 'limb', inventoryId, baseType: 'Example Limb',
+    }] } });
+    expect(build.items[(build.equipped as Record<string, string>)[slot]!]?.slotType).toBe(slot);
+  });
+
   it('returns skipped-gem diagnostics through the character fetch API', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(
       input.includes('get-passive-skills') ? {} : { items: [

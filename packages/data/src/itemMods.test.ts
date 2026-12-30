@@ -26,6 +26,29 @@ const PUBLIC_DATA_DIR = path.resolve(currentDir, '../../../apps/web/public/data'
 describe('PoE 2 1.0 crafting data contracts', () => {
   const readData = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(PUBLIC_DATA_DIR, file), 'utf8')) as T;
 
+  it('resolves every Transcendent Limb modifier with its trade stat and localized lines', () => {
+    const payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
+    registerItemMods(payload);
+    const ids = ['IncursionMaligarosPerfectionArm'];
+    for (let number = 1; number <= 6; number++) {
+      ids.push(`IncursionArm${number}`, `IncursionLeg${number}`);
+    }
+    expect(payload.counts.limb).toBe(ids.length);
+    expect(filterItemMods({ pool: 'limb' })).toHaveLength(ids.length);
+    expect(getItemModById('IncursionArm4')).toMatchObject({
+      p: 'limb', tags: ['caster', 'curse'], th: ['stat_2353576063'],
+    });
+    for (const id of ids) {
+      const mod = getItemModById(id);
+      expect(mod, id).toMatchObject({ p: 'limb', th: [expect.stringMatching(/^stat_\d+$/)] });
+      expect(mod?.s, id).toEqual([expect.stringMatching(/[a-z]/i)]);
+      for (const lines of [mod?.sz, mod?.stw]) {
+        expect(lines, id).toEqual([expect.stringMatching(/[\u4e00-\u9fff]/)]);
+        expect(lines?.join('\n'), id).not.toMatch(/\[[^\]]+\|[^\]]+\]/);
+      }
+    }
+  });
+
   it('links all Cultivated modifiers to Vaal Uniques without entering natural affix pools', () => {
     const payload = readData<CompactItemModsPayload>('poe2-item-mods.json');
     registerItemMods(payload);
@@ -151,9 +174,9 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     }
   });
 
-  it('keeps every numeric roll and strips client markup in all 4,062 trilingual mods', () => {
+  it('keeps every numeric roll and strips client markup in all 4,075 trilingual mods', () => {
     const { mods, essences } = readData<CompactItemModsPayload>('poe2-item-mods.json');
-    expect(mods).toHaveLength(4062);
+    expect(mods).toHaveLength(4075);
     const modIds = new Set(mods.map(m => m.id));
     for (const ess of essences) {
       for (const [cls, modId] of Object.entries(ess.mods)) {
@@ -423,7 +446,8 @@ describe('PoE 2 1.0 crafting data contracts', () => {
     ) as CompactItemModsPayload;
 
     expect(payload.game).toBe('poe2');
-    expect(payload.mods).toHaveLength(4062);
+    expect(payload.mods).toHaveLength(4075);
+    expect(payload.counts.total).toBe(payload.mods.length);
     expect(payload.counts.item).toBe(2623);
     expect(payload.counts.alloy).toBe(51);
     expect(payload.essences).toHaveLength(84);

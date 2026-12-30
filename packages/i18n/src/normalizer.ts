@@ -6017,9 +6017,13 @@ function localizePoe2Jewel(line: string, locale: Locale, game?: GameId): string 
   return undefined;
 }
 
-// GGG 1.0.0.1 rune descriptions must also work before the optional client
-// template payload loads. Keep native TW wording and reversible numeric slots.
-const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
+// PoE 2 1.0 descriptions must also work before the optional client template payload loads.
+const POE2_V1_TEMPLATES: OfficialItemRule[] = [
+  ["Gain {0} Satiated each second while standing on Blood Ground", "站在鲜血地面上时，每秒获得 {0} 层饱足", "站在鮮血地面上時，每秒獲得 {0} 層飽足"],
+  ["You have Onslaught while at maximum Satiated", "饱足达到上限时，你获得猛攻", "飽足達到上限時，你獲得猛攻"],
+  ["{0}% increased Skill Effect Duration per Enemy you've Frozen in the past {1} seconds, up to {2}%", "过去 {1} 秒内每冰冻一名敌人，技能效果持续时间延长 {0}%，最多延长 {2}%", "過去 {1} 秒內每冰凍一名敵人，技能效果持續時間延長 {0}%，最多延長 {2}%"],
+  ["{0}% increased Chaos Damage over Time per {1}% Capped Chaos Resistance", "每有 {1}% 有效混沌抗性，混沌持续伤害提高 {0}%", "每有 {1}% 有效混沌抗性，混沌持續傷害增加 {0}%"],
+  ["Every five Rage also grants you {0}% increased Minion Attack Speed", "每五点怒火还会使召唤生物的攻击速度提高 {0}%", "每五點盛怒還使你的召喚物增加 {0}% 攻擊速度"],
   ["When you Reload, triggers Gemini Surge to alternately gain {0} Cold Surges or {1} Fire Surges", "装填时触发双子涌流，交替获得 {0} 层冰霜涌动或 {1} 层火焰涌动", "裝填時觸發雙子湧流，交替獲得 {0} 層冰冷湧動或 {1} 層火焰湧動"],
   // PoB2 #2725 bases, uniques and augment descriptions.
   ["You are Immune to Bleeding","你免疫流血","你免疫流血"],
@@ -6325,13 +6329,13 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
   ["additional Elemental Infusion of the same type", "额外获得一个同类型的元素灌注", "額外的同類型元素灌注"],
 ].map(([en, cn, tw]) => ({ en: en!, cn: cn!, tw: tw! }));
 
-const poe2V1RuneEnglish = new Map<string, OfficialItemRule[]>();
+const poe2V1English = new Map<string, OfficialItemRule[]>();
 const poe2V1Chinese = new Map<string, OfficialItemRule[]>();
-for (const rule of POE2_V1_RUNE_TEMPLATES) {
+for (const rule of POE2_V1_TEMPLATES) {
   const enKey = clientTemplateKey(rule.en);
-  const enBucket = poe2V1RuneEnglish.get(enKey);
+  const enBucket = poe2V1English.get(enKey);
   if (enBucket) enBucket.push(rule);
-  else poe2V1RuneEnglish.set(enKey, [rule]);
+  else poe2V1English.set(enKey, [rule]);
 
   const cnKey = clientTemplateKey(toSimplifiedZh(rule.cn));
   const cnBucket = poe2V1Chinese.get(cnKey);
@@ -6849,11 +6853,13 @@ export function localizeStatLine(enLine: string, locale: Locale, game?: GameId):
     const grant = localizePoe1GemGrant(body, locale);
     if (grant) return prefix + grant;
   }
-  const runeBody = canonicalPoe2RuneLine(body);
-  for (const rule of poe2V1RuneEnglish.get(clientTemplateKey(runeBody)) ?? []) {
-    const compiled = getRuleEnglish(rule);
-    const match = runeBody.match(compiled.pattern);
-    if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? rule.tw! : rule.cn, compiled, match);
+  if (game !== 'poe1') {
+    const runeBody = canonicalPoe2RuneLine(body);
+    for (const rule of poe2V1English.get(clientTemplateKey(runeBody)) ?? []) {
+      const compiled = getRuleEnglish(rule);
+      const match = runeBody.match(compiled.pattern);
+      if (match) return prefix + formatClientTemplate(locale === 'zh-TW' ? rule.tw! : rule.cn, compiled, match);
+    }
   }
   const jewel = /^Allocates a random /i.test(body) ? undefined : localizePoe2Jewel(body, locale, game);
   if (jewel) return prefix + jewel;

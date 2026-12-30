@@ -34,7 +34,7 @@ import {
 } from '@webpob/data';
 import { normalizeStatLineToPoe2En, poe2PassiveStatSignature, toSimplifiedZh, UNSCALABLE_VALUE_SUFFIX } from '@webpob/i18n';
 import { buildItemViaCanonicalPipeline } from '../canonicalItemBuilder.js';
-import { isImportedDamageSkill, isUnmappedPoe2Equipment, resolveSquireInventorySlot } from '../characterImporter.js';
+import { POE2_LIMB_INVENTORY_TO_SLOT, isImportedDamageSkill, isUnmappedPoe2Equipment, resolveSquireInventorySlot } from '../characterImporter.js';
 import { parseCatalystQualityProperty } from '../itemParser.js';
 import { RemoteBuildFetchError } from '../pobCode.js';
 import {
@@ -714,6 +714,7 @@ const WEGAME_INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   IncursionLeg: 'Leg',
   Arm: 'Arm',
   Leg: 'Leg',
+  ...POE2_LIMB_INVENTORY_TO_SLOT,
   Chakra: 'Chakra' as EquipmentSlotId,
   Graft: 'Graft 1',
   Graft1: 'Graft 1',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildToPobXml, xmlToBuild } from './pobCode.js';
+import { buildToPobXml, encodeBuildToPobCode, importBuildFromCode, xmlToBuild } from './pobCode.js';
 import { formatItemToPobText, parseItemText } from './itemParser.js';
 
 describe('Round 2 Codec Extensions: multi-part skills, Vaal globals, PoE 2 statSet & runes', () => {
@@ -31,6 +31,50 @@ describe('Round 2 Codec Extensions: multi-part skills, Vaal globals, PoE 2 statS
     const invalidXml = buildToPobXml(build);
     expect(invalidXml).not.toContain('name="configResonanceCount"');
     expect(invalidXml).not.toContain('name="demonFormStacks"');
+  });
+
+  it.each([true, false])('round-trips PoE 2 count hints with explicit zero inputs present=%s', (hasInputs) => {
+    const placeholders = { demonFormStacks: 10, multiplierSacrificialFlame: 3 };
+    const xml = `<PathOfBuilding2><Build className="Witch"/><Config activeConfigSet="2">
+      <ConfigSet id="1"><Input name="demonFormStacks" number="19"/></ConfigSet>
+      <ConfigSet id="2">
+        ${Object.entries(placeholders).map(([key, fallback]) =>
+          `<Placeholder name="${key}" number="${fallback}"/>${hasInputs ? `<Input name="${key}" number="0"/>` : ''}`).join('')}
+      </ConfigSet>
+    </Config></PathOfBuilding2>`;
+    const build = xmlToBuild(xml);
+    const reimport = importBuildFromCode(encodeBuildToPobCode(build));
+    for (const [key, fallback] of Object.entries(placeholders)) {
+      for (const candidate of [build, reimport.build]) {
+        expect(candidate.config.rawInputs?.[key]).toBe(hasInputs ? 0 : undefined);
+      }
+      expect(reimport.xml).toContain(`<Placeholder name="${key}" number="${fallback}" />`);
+      expect(reimport.xml.includes(`<Input name="${key}"`)).toBe(hasInputs);
+      if (hasInputs) expect(reimport.xml).toContain(`<Input name="${key}" number="0" />`);
+    }
+  });
+
+  it.each([[0, 0], [10, 50]])('round-trips Satiated=%d and enemies frozen=%d as numeric inputs', (satiated, frozen) => {
+    const build = xmlToBuild(`<PathOfBuilding2><Build className="Witch"/><Config>
+      <Input name="multiplierSatiated" number="${satiated}"/>
+      <Input name="multiplierEnemyFrozenPast8s" number="${frozen}"/>
+    </Config></PathOfBuilding2>`);
+    const expected = { multiplierSatiated: satiated, multiplierEnemyFrozenPast8s: frozen };
+    expect(build.config.rawInputs).toMatchObject(expected);
+    const { build: reimported, xml } = importBuildFromCode(encodeBuildToPobCode(build));
+    expect(reimported.config.rawInputs).toMatchObject(expected);
+    for (const [key, value] of Object.entries(expected)) {
+      expect(xml).toContain(`<Input name="${key}" number="${value}" />`);
+    }
+  });
+
+  it('exports a legacy string zero in a numeric PoE 2 count input', () => {
+    const build = xmlToBuild('<PathOfBuilding2><Build className="Witch"/><Config/></PathOfBuilding2>');
+    build.config.rawInputs = { demonFormStacks: '0', multiplierSacrificialFlame: '0' };
+    const xml = buildToPobXml(build);
+    expect(xmlToBuild(xml).config.rawInputs).toMatchObject({ demonFormStacks: 0, multiplierSacrificialFlame: 0 });
+    expect(xml).not.toContain('<Placeholder name="demonFormStacks"');
+    expect(xml).not.toContain('<Placeholder name="multiplierSacrificialFlame"');
   });
 
   it('parses skillPartCalcs / skillPart, enableGlobal1 / enableGlobal2, and source on PoE 1 skills and round-trips losslessly', () => {

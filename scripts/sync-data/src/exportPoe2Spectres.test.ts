@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { resolveLuaCacheDir } from './exportGuard.js';
 import {
   clearOfficialPoe2SpectresForTest,
   registerPoe2SpectresData,
@@ -182,7 +182,7 @@ describe('exportPoe2Spectres parser & localization helpers', () => {
     expect(staticSpell.spellMinRoll).toBeUndefined();
     expect(staticSpell.dealsNoDamage).toBeUndefined();
 
-    // 4. base_deal_no_damage is NOT mapped by upstream PoB2 SkillStatMap, so hit spells keep full damage
+    // 4. The DealNoDamage flag applies even when a skill has spell damage rolls.
     const baseDealNoDamageSpell = extractSkillData(
       'TestBaseDealNoDamageHitSpell',
       {
@@ -206,7 +206,7 @@ describe('exportPoe2Spectres parser & localization helpers', () => {
       emptyMap,
       emptyMap,
     );
-    expect(baseDealNoDamageSpell.dealsNoDamage).toBeUndefined();
+    expect(baseDealNoDamageSpell.dealsNoDamage).toBe(true);
     expect(baseDealNoDamageSpell.spellDamages).toEqual({ Fire: { minRoll: 0.8, maxRoll: 1.2 } });
 
     // 5. pure DoT ground skill (baseFlags.hit === false, no spell hit base damage) marks dealsNoDamage: true
@@ -252,19 +252,50 @@ describe('exportPoe2Spectres parser & localization helpers', () => {
     expect(pureCurse.dealsNoDamage).toBe(true);
   });
 
-  it('fails fast when --ggg-decoded is missing or invalid unless allowPartialLocale is explicitly enabled (L2)', async () => {
-    await expect(
-      buildPoe2SpectresPayload({
-        pob2DataDir: path.join(resolveLuaCacheDir(ROOT_DIR), 'upstream-pob2/src/Data'),
-      }),
-    ).rejects.toThrow(/--ggg-decoded.*--allow-partial-locale/i);
+  it('preserves published localizations without decoded tables and uses gem names for new skills', async () => {
+    const pob2DataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'webpob-spectres-'));
+    const id = 'Metadata/Monsters/TwilightOrderStigmata/TwilightOrderStigmataArcher_';
+    const published = JSON.parse(fs.readFileSync(SPECTRES_JSON_PATH, 'utf8')) as Poe2SpectresPayload;
+    const prior = published.monsters.find((m) => m.id === id)!;
+    const locations = [...prior.locs!].reverse();
+    const locationsLua = locations.map((loc) => JSON.stringify(loc)).join(', ');
+    try {
+      fs.mkdirSync(path.join(pob2DataDir, 'Skills'));
+      fs.writeFileSync(path.join(pob2DataDir, 'Spectres.lua'), `
+        minions["${id}"] = {
+          name = "Faithful Archer",
+          spawnLocation = { ${locationsLua} },
+          skillList = { "MPWTwilightStigmataArcherBasicArrow", "NewSnipe" },
+        }
+      `);
+      fs.writeFileSync(path.join(pob2DataDir, 'Skills/spectre.lua'), `
+        skills["MPWTwilightStigmataArcherBasicArrow"] = { name = "Basic Arrow" }
+        skills["NewSnipe"] = { name = "Snipe" }
+      `);
+      fs.writeFileSync(path.join(pob2DataDir, 'Skills/minion.lua'), '');
 
-    await expect(
-      buildPoe2SpectresPayload({
-        pob2DataDir: path.join(resolveLuaCacheDir(ROOT_DIR), 'upstream-pob2/src/Data'),
-        gggDecodedDir: path.join(ROOT_DIR, 'nonexistent-ggg-decoded-dir'),
-      }),
-    ).rejects.toThrow(/MonsterVarieties.*--allow-partial-locale/i);
+      const { payload } = await buildPoe2SpectresPayload({ pob2DataDir });
+      expect(payload.monsters[0]).toMatchObject({
+        zh: prior.zh,
+        zhTw: prior.zhTw,
+        locs: locations,
+        locsZh: [...prior.locsZh!].reverse(),
+        locsZhTw: [...prior.locsZhTw!].reverse(),
+      });
+      expect(payload.skills.MPWTwilightStigmataArcherBasicArrow).toMatchObject({
+        nameZh: published.skills.MPWTwilightStigmataArcherBasicArrow!.nameZh,
+        nameZhTw: published.skills.MPWTwilightStigmataArcherBasicArrow!.nameZhTw,
+      });
+      expect(payload.skills.NewSnipe).toMatchObject({ nameZh: '狙击', nameZhTw: '狙擊' });
+      await expect(
+        buildPoe2SpectresPayload({
+          pob2DataDir,
+          gggDecodedDir: path.join(pob2DataDir, 'nonexistent-decoded-dir'),
+        }),
+      ).rejects.toThrow(/MonsterVarieties.*--allow-partial-locale/i);
+    } finally {
+      fs.rmSync(pob2DataDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -303,8 +334,7 @@ describe('generated PoE 2 spectres catalog & reservation parity', () => {
     expect(beastCount).toBe(188);
     expect(recSCount).toBe(36);
     expect(recBCount).toBe(38);
-    expect(skillCount).toBeGreaterThanOrEqual(250);
-    expect(skillCount).toBe(256);
+    expect(skillCount).toBe(261);
   });
 
   it('has 100% trilingual coverage, zero Metadata/ leaks, and zero unresolved skills', () => {
@@ -386,7 +416,7 @@ describe('generated PoE 2 spectres catalog & reservation parity', () => {
       zh: '瓦尔守卫',
       zhTw: '瓦爾守衛',
       cat: 'Humanoid',
-      sRes: 50,
+      sRes: 32,
       cRes: 30,
       recS: true,
     });
@@ -438,8 +468,7 @@ describe('generated PoE 2 spectres catalog & reservation parity', () => {
     });
     expect(payload.skills['SpookyWraithProjectileExplosionCold']?.dealsNoDamage).toBeUndefined();
 
-    // H2: Canopy Ribrattle curses & pure-DoT / dash skills marked dealsNoDamage: true,
-    // while hit spells with unmapped `base_deal_no_damage` preserve full damage
+    // Curses, dash skills, and spells with the DealNoDamage flag cannot deal hit damage.
     const canopyRibrattle = byId.get(
       'Metadata/Monsters/PitifulFabrications/Canopy/PitifulFabrication02',
     );
@@ -451,8 +480,8 @@ describe('generated PoE 2 spectres catalog & reservation parity', () => {
     expect(payload.skills['CGEStarFishSpitCausticGround']?.dealsNoDamage).toBe(true);
     expect(payload.skills['DTTMantisRatLeap']?.dealsNoDamage).toBe(true);
     expect(payload.skills['DTTParasiteSwarmLeap']?.dealsNoDamage).toBe(true);
-    expect(payload.skills['MPSAbyssPaleEliteFireball']?.dealsNoDamage).toBeFalsy();
-    expect(payload.skills['MPSAbyssCocoon3BallSpit']?.dealsNoDamage).toBeFalsy();
+    expect(payload.skills['MPSAbyssPaleEliteFireball']?.dealsNoDamage).toBe(true);
+    expect(payload.skills['MPSAbyssCocoon3BallSpit']?.dealsNoDamage).toBe(true);
     expect(payload.skills['MPSSkeletonMancerBasicProj']).toMatchObject({
       spellBaseEffectiveness: 1,
       spellLinearEffectiveness: 0.055,

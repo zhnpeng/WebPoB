@@ -160,6 +160,18 @@ export interface GggItemsResponse {
   items?: GggRawItem[];
 }
 
+// PoE XML supports numbered limb slots even though the shared slot union omits them.
+export const POE2_LIMB_INVENTORY_TO_SLOT = {
+  IncursionArmRight: 'Arm 1',
+  IncursionArmLeft: 'Arm 2',
+  IncursionLegRight: 'Leg 1',
+  IncursionLegLeft: 'Leg 2',
+  'Arm 1': 'Arm 1',
+  'Arm 2': 'Arm 2',
+  'Leg 1': 'Leg 1',
+  'Leg 2': 'Leg 2',
+} as unknown as Readonly<Partial<Record<string, EquipmentSlotId>>>;
+
 const INVENTORY_TO_SLOT: Record<string, EquipmentSlotId> = {
   Weapon: 'Weapon 1',
   Offhand: 'Weapon 2',
@@ -593,7 +605,7 @@ export function isUnmappedPoe2Equipment(id: string | null | undefined, item: Pic
     /\b(?:Quarterstaff|Sword|Axe|Mace|Spear|Dagger|Claw|Flail|Bow|Crossbow|Sceptre|Staff|Wand|Helmet|Gloves|Boots|Shield|Buckler|Targe|Body Armour)$/i.test(item.baseName));
 }
 
-function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
+function resolveSlot(raw: GggRawItem, game: GameId): EquipmentSlotId | undefined {
   const inv = typeof raw.inventoryId === 'string' ? raw.inventoryId : '';
   if (!inv) return undefined;
   if (inv === 'Flask' && typeof raw.x === 'number' && raw.x >= 0 && raw.x < 5) {
@@ -602,7 +614,7 @@ function resolveSlot(raw: GggRawItem): EquipmentSlotId | undefined {
   if ((inv === 'Charm' || inv === 'Charms') && typeof raw.x === 'number' && raw.x >= 0 && raw.x < 6) {
     return `Charm ${raw.x + 1}` as EquipmentSlotId;
   }
-  return INVENTORY_TO_SLOT[inv];
+  return (game === 'poe2' ? POE2_LIMB_INVENTORY_TO_SLOT[inv] : undefined) ?? INVENTORY_TO_SLOT[inv];
 }
 
 const AFFIX_RANGE = /\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g;
@@ -745,6 +757,8 @@ function resolvePoe2AffixIds(
     for (const entry of entries) {
       if (!isRecord(entry) || typeof entry.id !== 'string') return;
       const id = entry.id;
+      // This stat identifies the item as a limb and has no displayed modifier.
+      if (id === 'IncursionLimb') continue;
       const mod = getItemModById(id);
       const family = getCraftModsForGame('poe2').find(f => f.tiers.some(t => t.id === id));
       const tier = family?.tiers.find(t => t.id === id);
@@ -1293,7 +1307,7 @@ function resolveOAuthSlot(
     if (typeof x !== 'number') return POE2_FLASK_SLOTS.find((slot) => !equipped[slot]);
     return x < 2 ? POE2_FLASK_SLOTS[x] : POE2_CHARM_SLOTS[x - 2];
   }
-  return resolveSlot(raw);
+  return resolveSlot(raw, 'poe2');
 }
 
 export interface CharacterGemDiagnostic extends SkippedGemDiagnostic {
@@ -1661,7 +1675,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
     if (!hasItemIdentity(rawItem)) continue;
     idx++;
     const slot = (game === 'poe2' ? resolveSquireInventorySlot(rawItem.inventoryId) : undefined) ??
-      (oauthCharacter ? resolveOAuthSlot(rawItem, equipped) : resolveSlot(rawItem));
+      (oauthCharacter ? resolveOAuthSlot(rawItem, equipped) : resolveSlot(rawItem, game));
     if (!slot && game !== 'poe2') continue;
     const item = convertRawItem(rawItem, game, idx, slot);
     if (!slot && !isUnmappedPoe2Equipment(rawItem.inventoryId, item)) continue;
@@ -1776,7 +1790,7 @@ export function parseCharacterJsonToBuildWithDiagnostics(params: {
       const { rawSkill } = entry;
       const variant = matches.get(rawSkill);
       const supports = Array.isArray(rawSkill.socketedItems) ? rawSkill.socketedItems : [];
-      addSkillGroup([rawSkill, ...supports], ++idx, variant?.slot ?? resolveSlot(rawSkill), variant);
+      addSkillGroup([rawSkill, ...supports], ++idx, variant?.slot ?? resolveSlot(rawSkill, game), variant);
       continue;
     }
     const claimed = matchItemGrants(entry, equipped);

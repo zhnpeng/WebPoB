@@ -263,44 +263,58 @@ function inferAffinityTags(text: string, item: Item, tags: Set<string>): void {
 }
 
 const affixText = (line: string) => line.replace(/\{[^}]*\}/g, '').trim();
+const nonAffixMarker = /\{(?:rune|buff|classRequirement|bonded)\}/i;
+const enchantMarker = /\{enchant\}/i;
+
+export function* getActivePoe2ItemAffixes(item: Item): Generator<{
+  line: string;
+  mod?: ItemModLine;
+  enchant: boolean;
+}> {
+  const active = [item.selectedVariant ?? item.variant ?? 0, ...(item.variantAlts ?? [])].filter(Boolean);
+  const isActiveAffix = (line: string) => isVariantActiveForItem(line, active) &&
+    !nonAffixMarker.test(line) && !/^Bonded\s*:/i.test(affixText(line));
+  const isActiveMod = (mod?: ItemModLine) => !mod || (
+    !mod.bonded && ['implicit', 'explicit', 'enchant'].includes(mod.bucket) && isActiveAffix(mod.line)
+  );
+  const toAffix = (line: string, mod?: ItemModLine) => ({
+    line, mod, enchant: mod?.bucket === 'enchant' || enchantMarker.test(line) || enchantMarker.test(mod?.line ?? ''),
+  });
+
+  // Flat arrays retain variant prefixes that can be absent from modLines.
+  // Pair them by text to keep bucket exclusions and metadata on each line.
+  const structured = new Map<string, ItemModLine[]>();
+  for (const mod of item.modLines ?? []) {
+    const text = affixText(mod.line);
+    const lines = structured.get(text) ?? [];
+    lines.push(mod);
+    structured.set(text, lines);
+  }
+  for (const line of [...item.implicits, ...item.explicits]) {
+    const mod = structured.get(affixText(line))?.shift();
+    if (isActiveAffix(line) && isActiveMod(mod)) yield toAffix(line, mod);
+  }
+  for (const lines of structured.values()) {
+    for (const mod of lines) {
+      if (isActiveMod(mod)) yield toAffix(mod.line, mod);
+    }
+  }
+}
 
 export function countAffinityTags(items: readonly Item[]): Map<string, number> {
   const counts = new Map<string, number>();
-  const seen = new Set<string>();
   for (const item of items) {
-    if (seen.has(item.id) || /^(?:Flask|Charm|Jewel)\b/i.test(item.slotType) ||
+    if (/^(?:Flask|Charm|Jewel)\b/i.test(item.slotType) ||
       /\b(?:Jewel|Flask|Charm|Diamond|Ruby|Emerald|Sapphire)$/i.test(item.baseName)) continue;
-    seen.add(item.id);
-    const active = [item.selectedVariant ?? item.variant ?? 0, ...(item.variantAlts ?? [])].filter(Boolean);
     const tags = new Set<string>();
-    const collect = (line: string, mod?: ItemModLine) => {
-      if (mod && (mod.bonded || (mod.bucket !== 'implicit' && mod.bucket !== 'explicit'))) return;
-      if (!isVariantActiveForItem(line, active) || (mod && !isVariantActiveForItem(mod.line, active))) return;
-      if (/\{(?:rune|enchant|buff|classRequirement|bonded)\}/i.test(line)) return;
-      const text = affixText(line);
-      if (/^Bonded\s*:/i.test(text)) return;
+    for (const { line, mod } of getActivePoe2ItemAffixes(item)) {
       const inline = (line.match(/\{tags:([^}]*)\}/i) ?? mod?.line.match(/\{tags:([^}]*)\}/i))?.[1]?.split(',') ?? [];
       const metadata = mod?.modTags ?? [];
-      if (!metadata.length && !inline.length) inferAffinityTags(text, item, tags);
+      if (!metadata.length && !inline.length) inferAffinityTags(affixText(line), item, tags);
       for (const tag of [...metadata, ...inline]) {
         const key = tag.trim().toLowerCase().replace(/\s+/g, '_');
         if (key) tags.add(key);
       }
-    };
-    // Flat arrays retain variant prefixes that can be absent from modLines.
-    // Pair them by text to keep bucket exclusions and metadata on each line.
-    const structured = new Map<string, ItemModLine[]>();
-    for (const mod of item.modLines ?? []) {
-      const text = affixText(mod.line);
-      const lines = structured.get(text) ?? [];
-      lines.push(mod);
-      structured.set(text, lines);
-    }
-    for (const line of [...item.implicits, ...item.explicits]) {
-      collect(line, structured.get(affixText(line))?.shift());
-    }
-    for (const lines of structured.values()) {
-      for (const mod of lines) collect(mod.line, mod);
     }
     for (const tag of tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
   }

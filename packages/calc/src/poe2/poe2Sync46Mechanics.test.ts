@@ -175,7 +175,7 @@ const makeGemInst = (gemId: string, extra: Partial<GemInstance> = {}): GemInstan
 
 describe('PoB2 Sync #46 runtime mechanics (3d6df1a6..bad4982d)', () => {
   describe('1. Soul Eater (#2851)', () => {
-    it('grants +1% Attack, Cast, and Warcry Speed per stack on PoE 2 (10 stacks -> +10%, capped at 45)', () => {
+    it('grants 1% Attack, Cast, Warcry, and Totem Placement Speed per stack, capped at 50', () => {
       const db10 = new ModDB();
       const build10 = makePoe2Build({
         config: {
@@ -191,8 +191,8 @@ describe('PoB2 Sync #46 runtime mechanics (3d6df1a6..bad4982d)', () => {
       expect(db10.sum('INC', 'Speed', ModFlag.Attack)).toBe(10);
       expect(db10.sum('INC', 'Speed', ModFlag.Spell)).toBe(10);
       expect(db10.sum('INC', 'WarcrySpeed', 0, KeywordFlag.Warcry)).toBe(10);
+      expect(db10.sum('INC', 'TotemPlacementSpeed')).toBe(10);
 
-      // Verify cap at 45 stacks (60 -> 45)
       const db60 = new ModDB();
       const build60 = makePoe2Build({
         config: {
@@ -205,9 +205,10 @@ describe('PoB2 Sync #46 runtime mechanics (3d6df1a6..bad4982d)', () => {
         playerDb: db60,
         maxMana: 1000,
       });
-      expect(db60.sum('INC', 'Speed', ModFlag.Attack)).toBe(45);
-      expect(db60.sum('INC', 'Speed', ModFlag.Spell)).toBe(45);
-      expect(db60.sum('INC', 'WarcrySpeed', 0, KeywordFlag.Warcry)).toBe(45);
+      expect(db60.sum('INC', 'Speed', ModFlag.Attack)).toBe(50);
+      expect(db60.sum('INC', 'Speed', ModFlag.Spell)).toBe(50);
+      expect(db60.sum('INC', 'WarcrySpeed', 0, KeywordFlag.Warcry)).toBe(50);
+      expect(db60.sum('INC', 'TotemPlacementSpeed')).toBe(50);
 
       // Verify end-to-end spell cast speed scales by exactly +10% with 10 stacks
       const spellBase = makePoe2Build({

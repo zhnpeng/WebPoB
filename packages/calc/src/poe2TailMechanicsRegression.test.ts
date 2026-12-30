@@ -5,10 +5,10 @@ import { ModFlag } from '@webpob/core';
 import { parseModLine } from './modParser.js';
 
 describe('PoE 2 tail mechanics regressions', () => {
-  it('routes Strength damage from Iron Grip to spells and Iron Will to projectile attacks', () => {
+  it('routes Strength damage from Iron Will to spells and Iron Grip to projectile attacks', () => {
     for (const [line, flags] of [
-      ['Iron Grip', ModFlag.Spell],
-      ['Iron Will', ModFlag.Attack | ModFlag.Projectile],
+      ['Iron Will', ModFlag.Spell],
+      ['Iron Grip', ModFlag.Attack | ModFlag.Projectile],
     ] as const) {
       expect(parseModLine(line, 'Synthetic item', { game: 'poe2' })).toEqual([
         expect.objectContaining({ name: 'Damage', type: 'INC', value: 1, flags,

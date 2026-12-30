@@ -73,6 +73,19 @@ export interface AnalyzeConfigRelevanceOptions {
   spiritRows?: readonly SpiritSkillRow[];
 }
 
+export function readConfigCount(value: unknown): number | undefined {
+  if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return undefined;
+  const count = Number(value);
+  return Number.isFinite(count) && count >= 0 ? count : undefined;
+}
+
+export const poe2ConfigCounts = {
+  demonFormStacks: { fallback: 10, label: ['走火入魔层数', 'Demon Form Stacks', '走火入魔層數'] },
+  multiplierSacrificialFlame: { fallback: 3, label: ['献祭之焰层数', '# of Sacrificial Flames', '獻祭之焰層數'] },
+  multiplierSatiated: { fallback: 0, label: ['饱足层数', 'Satiated Stacks', '飽足層數'] },
+  multiplierEnemyFrozenPast8s: { fallback: 0, label: ['过去 8 秒内冰冻敌人数', '# of Enemies Frozen in past 8s', '過去 8 秒內冰凍敵人數'] },
+} as const;
+
 export const configOptions = {
   elementalconflux: [
     ['1', '平均轮转 (1/3 三元素)', 'Average (1/3 All)', '平均輪轉 (1/3 三元素)'],
@@ -664,7 +677,8 @@ export function analyzeConfigRelevance(
           ...(row.specialKey === 'scavengedplating' || row.specialKey === 'demonform' ? ['层数', '層數', 'Stacks'] : []),
         ],
         mechanicallyRelevant: true,
-        isCustomized: row.active,
+        isCustomized: row.active || (row.specialKey === 'demonform' &&
+          (readConfigCount(raw.demonFormStacks) ?? poe2ConfigCounts.demonFormStacks.fallback) !== poe2ConfigCounts.demonFormStacks.fallback),
       });
     }
   }
@@ -1581,12 +1595,27 @@ export function analyzeConfigRelevance(
   });
   pushControl({
     id: 'multiplierSacrificialFlame', section: 'buffsAndAilments', game: 'poe2',
-    labelEn: '# of Sacrificial Flames', labelZhCn: '献祭之焰层数', labelZhTw: '獻祭之焰層數',
+    labelEn: poe2ConfigCounts.multiplierSacrificialFlame.label[1],
+    labelZhCn: poe2ConfigCounts.multiplierSacrificialFlame.label[0],
+    labelZhTw: poe2ConfigCounts.multiplierSacrificialFlame.label[2],
     keywords: ['sacrificial flame', 'infernal step', 'oro', '献祭之焰', '地狱阔步', '歐羅', '欧罗'],
     mechanicallyRelevant: (calc?.offence.selfHitDamageTaken ?? 0) > 0 ||
       /sacrificial\s*flame|infernal\s*step|oro'?s\s*sacrifice|献祭之焰|地狱阔步|煉獄步伐/.test(sig.corpus),
-    isCustomized: raw.multiplierSacrificialFlame !== undefined && Number(raw.multiplierSacrificialFlame) > 0 && Number(raw.multiplierSacrificialFlame) !== 3,
+    isCustomized: (readConfigCount(raw.multiplierSacrificialFlame) ?? poe2ConfigCounts.multiplierSacrificialFlame.fallback) !== poe2ConfigCounts.multiplierSacrificialFlame.fallback,
   });
+  for (const [id, keywords, source] of [
+    ['multiplierSatiated', ['Satiated', 'Sanguine Rite', 'Vampiric Embrace', '饱足', '飽足', '鲜血仪式', '鮮血儀式', '吸血之拥', '吸血之擁'],
+      /satiated|sanguine\s+rite|vampiric\s+embrace|[饱飽]足|[鲜鮮]血[仪儀]式|吸血之[拥擁]/],
+    ['multiplierEnemyFrozenPast8s', ['EnemyFrozenPast8s', "per Enemy you've Frozen in the past 8 seconds", 'Blessing of the Moon', '月之赐福', '月之賜福'],
+      /enemyfrozenpast8s|frozen\s+in\s+the\s+past\s+8\s+seconds|blessing\s+of\s+the\s+moon|月之[赐賜]福|[过過]去\s*8\s*秒[内內].*冰[冻凍]/],
+  ] as const) {
+    const { label: [labelZhCn, labelEn, labelZhTw], fallback } = poe2ConfigCounts[id];
+    pushControl({
+      id, section: 'buffsAndAilments', game: 'poe2', labelEn, labelZhCn, labelZhTw, keywords,
+      mechanicallyRelevant: source.test(sig.corpus),
+      isCustomized: (readConfigCount(raw[id]) ?? fallback) !== fallback,
+    });
+  }
   pushControl({
     id: 'multiplierLeviathanScale', section: 'buffsAndAilments', game: 'poe2',
     labelEn: '# of Leviathan Scales', labelZhCn: '利维坦鳞片层数', labelZhTw: '利維坦鱗片層數',
@@ -1731,9 +1760,9 @@ export function analyzeConfigRelevance(
   pushControl({
     id: 'enemyCoveredInAsh',
     section: 'buffsAndAilments',
-    labelEn: 'Enemy Covered in Ash (+20% Fire Dmg Taken)',
-    labelZhCn: '敌人被灰烬缠身 (+20% 火焰承伤)',
-    labelZhTw: '敵人覆蓋灰燼 (+20% 承受火焰傷害)',
+    labelEn: build.game === 'poe2' ? 'Covered in Ash (+100% chance to be Ignited)' : 'Covered in Ash (+20% Fire Dmg Taken)',
+    labelZhCn: build.game === 'poe2' ? '敌人被灰烬缠身（被点燃几率 +100%）' : '敌人被灰烬缠身 (+20% 火焰承伤)',
+    labelZhTw: build.game === 'poe2' ? '敵人覆蓋灰燼（被點燃機率 +100%）' : '敵人覆蓋灰燼 (+20% 承受火焰傷害)',
     keywords: ['ash', 'chieftain', 'polaric devastation', 'fire', '灰烬', '灰燼'],
     mechanicallyRelevant: /covered in ash|polaric devastation|灰烬|灰燼/.test(sig.corpus),
     isCustomized: Boolean(raw.conditionEnemyCoveredInAsh),
