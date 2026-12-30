@@ -233,7 +233,36 @@ describe('PoE 2 desecrated notable Tribute thresholds', () => {
       const utility = result.coverage?.details?.entries.find(entry => entry.sourceId === `tree:${targetNodeId}` && entry.reason === reason);
       expect(utility).toMatchObject({ source: name, status: tribute >= threshold ? 'ignored' : 'inactive', parserStatus: 'matched' });
       expect(result.coverage?.unparsedMods.some(entry => entry.text === utility!.original)).toBe(false);
-      if (name === 'Stratified Wards') expect(db.getEvalContext().stats.CharmLimit).toBe(tribute >= 100 ? 1 : 0);
+      if (name === 'Stratified Wards') {
+        expect(db.getEvalContext().stats.CharmLimit).toBe(tribute >= 100 ? 1 : 0);
+        const withBeltlessCharm: Build = {
+          ...build,
+          equipped: { ...build.equipped },
+          items: {
+            ...build.items,
+            fallCharm1: {
+              id: 'fallCharm1',
+              name: 'The Fall of the Axe',
+              baseName: 'Silver Charm',
+              rarity: 'UNIQUE',
+              slotType: 'Charm 1',
+              quality: 0,
+              implicits: ['Used when you are Slowed'],
+              explicits: ['Grants Onslaught during Effect'],
+            },
+          },
+          activeFlaskSlots: { 'Charm 1': true },
+          config: { ...build.config, onslaught: false },
+        };
+        delete withBeltlessCharm.equipped.Belt;
+        withBeltlessCharm.equipped['Charm 1'] = 'fallCharm1';
+        const charmSetup = runCalcSetup(withBeltlessCharm);
+        const charmOut = calculateBuild(withBeltlessCharm);
+        expect(charmSetup.db.getEvalContext().stats.CharmLimit).toBe(tribute >= 100 ? 1 : 0);
+        expect(Boolean(charmSetup.db.getEvalContext().conditions.UsingCharm)).toBe(tribute >= 100);
+        expect(Boolean(charmSetup.db.getEvalContext().conditions.Onslaught)).toBe(tribute >= 100);
+        expect(charmOut.defence.movementSpeedPct).toBe(tribute >= 100 ? 110 : 100);
+      }
     }
   });
 });

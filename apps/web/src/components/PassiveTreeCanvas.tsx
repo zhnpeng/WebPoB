@@ -99,7 +99,7 @@ import {
   createPoe2SplitPersonalityItem,
   isPoe2SplitPersonalityJewel,
 } from '@webpob/calc';
-import { isChineseLocale, localizeStatLine, localizeText, t, toSimplifiedZh, toTraditionalZh, uiText } from '@webpob/i18n';
+import { isChineseLocale, localizeStatLine, localizeText, t, toTraditionalZh, uiText } from '@webpob/i18n';
 import { useWebPobStore } from '../store/useWebPobStore';
 import { getDesktopTreeTopDrawerClass, getTreeCameraControlsRightClass, resolveActiveTreeRightDrawer } from '../utils/passiveTreeLayout';
 import { computeHeatmapInWorker, computeNodePowerInWorker } from '../workers/calcWorkerClient';
@@ -544,19 +544,19 @@ export async function loadTimelessAnnotations(
 
 const EMPTY_SEARCH_INDEX: readonly PassiveSearchEntry[] = [];
 const EMPTY_SEARCH_ENTRY_MAP: ReadonlyMap<number, PassiveSearchEntry> = new Map();
+const EMPTY_TIMELESS_ANNOTATIONS = new Map<number, TimelessNodeAnnotation>();
 
 function usePassiveSearchIndex(
   visibleNodes: readonly PassiveNode[] | null,
   build: Build,
   activeNodeOverrides: Build['tree']['nodeOverrides'],
-  timelessAnnotations: ReadonlyMap<number, TimelessNodeAnnotation>,
   locale: Locale,
   treeRevision: number,
 ) {
   const searchIndex = useMemo(() => {
     if (!visibleNodes) return EMPTY_SEARCH_INDEX;
     void treeRevision;
-    const entries = buildPassiveSearchIndex(visibleNodes, locale, {
+    return buildPassiveSearchIndex(visibleNodes, locale, {
       nodeOverrides: activeNodeOverrides,
       attributeOverrides: build.tree.attributeOverrides,
       masteryEffects: build.tree.masteryEffects,
@@ -567,21 +567,11 @@ function usePassiveSearchIndex(
           : [overrideLabel(override, 'zh-CN'), overrideLabel(override, 'zh-TW')];
       },
     });
-    if (build.game !== 'poe2' || !timelessAnnotations.size) return entries;
-    return entries.map(entry => {
-      const ann = timelessAnnotations.get(entry.node.id);
-      if (!ann?.resolutionSource) return entry;
-      const aliases = resolvePoe2TimelessPassive({ name: ann.newNameEn, stats: ann.stats })?.aliases ?? [];
-      const raw = [`#${entry.node.id}`, ann.newNameEn, ann.newNameZh, ann.newNameZhTw, ...aliases,
-        ...ann.stats, ...(ann.statsZh ?? []), ...(ann.statsZhTw ?? [])].filter(Boolean).join('\n').toLowerCase();
-      return { node: entry.node, raw, simp: toSimplifiedZh(raw) };
-    });
   }, [
     visibleNodes,
     treeRevision,
     locale,
     activeNodeOverrides,
-    timelessAnnotations,
     build.game,
     build.tree.attributeOverrides,
     build.tree.masteryEffects,
@@ -980,9 +970,11 @@ export function PassiveTreeCanvas() {
     void poe2TimelessData;
     if (build.game === 'poe2' && Object.keys(build.tree.socketedJewels ?? {}).length) {
       const poe2Contexts = resolveActivePoe2TimelessContexts(build, tree);
-      return { poe2Contexts, timelessAnnotations: buildPoe2TimelessNodeAnnotations(build, tree, poe2Contexts) };
+      const annotations = buildPoe2TimelessNodeAnnotations(build, tree, poe2Contexts);
+      return { poe2Contexts, timelessAnnotations: annotations.size ? annotations : EMPTY_TIMELESS_ANNOTATIONS };
     }
-    return { poe2Contexts: [], timelessAnnotations: buildTimelessNodeAnnotations(build, tree) };
+    const annotations = buildTimelessNodeAnnotations(build, tree);
+    return { poe2Contexts: [], timelessAnnotations: annotations.size ? annotations : EMPTY_TIMELESS_ANNOTATIONS };
   }, [build, tree, timelessDataTick, poe2TimelessData]);
 
   // Keep dormant assignments in the spec, but omit them from sprites, rings, search and tooltips.
@@ -1004,6 +996,48 @@ export function PassiveTreeCanvas() {
     previousOverrides.current = active;
     return active;
   }, [build.game, build.tree.nodeOverrides, poe2Contexts]);
+
+  const previousSearchOverrides = useRef<Build['tree']['nodeOverrides']>(undefined);
+  const searchNodeOverrides = useMemo(() => {
+    let merged = activeNodeOverrides;
+    if (build.game === 'poe2' && timelessAnnotations.size > 0) {
+      const copy: NonNullable<Build['tree']['nodeOverrides']> = { ...(activeNodeOverrides ?? {}) };
+      let added = false;
+      for (const [nodeId, ann] of timelessAnnotations) {
+        if (!ann.resolutionSource || copy[nodeId]) continue;
+        copy[nodeId] = {
+          name: ann.newNameEn,
+          stats: [
+            ...[ann.newNameZh, ann.newNameZhTw].filter((n): n is string => Boolean(n)),
+            ...ann.stats,
+            ...(ann.statsZh ?? []),
+            ...(ann.statsZhTw ?? []),
+          ],
+        };
+        added = true;
+      }
+      if (added) merged = copy;
+    }
+    const prev = previousSearchOverrides.current;
+    if (merged === prev) return prev;
+    const ids = Object.keys(merged ?? {});
+    if (
+      ids.length === Object.keys(prev ?? {}).length &&
+      ids.every((id) => {
+        const a = merged?.[Number(id)];
+        const b = prev?.[Number(id)];
+        return a === b || (
+          a?.name === b?.name &&
+          a?.stats.length === b?.stats.length &&
+          a?.stats.every((st, idx) => st === b?.stats[idx])
+        );
+      })
+    ) {
+      return prev;
+    }
+    previousSearchOverrides.current = merged;
+    return merged;
+  }, [build.game, activeNodeOverrides, timelessAnnotations]);
 
   const contextForSocket = (id: number | undefined) => poe2Contexts.find(context => context.socketNodeId === id);
   const contextForConqueredNotable = (id: number) => {
@@ -1918,7 +1952,7 @@ export function PassiveTreeCanvas() {
 
   const hasActiveSearch = searchQuery.trim().length > 0 || jumpQuery.trim().length > 0;
   const { searchIndex, searchEntryById } = usePassiveSearchIndex(
-    hasActiveSearch ? visibleNodes : null, build, activeNodeOverrides, timelessAnnotations, locale, treeRevision,
+    hasActiveSearch ? visibleNodes : null, build, searchNodeOverrides, locale, treeRevision,
   );
 
   const compiledSearch = useMemo(

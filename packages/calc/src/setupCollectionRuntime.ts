@@ -1605,9 +1605,15 @@ export function collectSetupEquipment(input: SetupEquipmentCollectionInput): Set
     const dbCharmSlots = db.sum('BASE', ['CharmSlots', 'CharmLimit']);
     const beltFallbackAdd = hasEquippedBelt && !beltEmittedCharmSlotsMod ? beltCharmSlots : 0;
     const resolvedCharmSlots = dbCharmSlots + beltFallbackAdd + questCharms;
-    const hasConqueredCharmPassive = [...activeTreeNodes].some((id) =>
-      (tree.nodes[id]?.stats ?? []).some((st) => /^\+\d+ Charm Slots?$/i.test(st)),
-    );
+    const hasDeclaredCharmMod = db
+      .entriesByPrefix('Charm')
+      .some(([key, mods]) => (key === 'CharmSlots' || key === 'CharmLimit') && mods.length > 0);
+    const hasConqueredCharmPassive =
+      hasDeclaredCharmMod ||
+      allAllocatedNodeDefs.some((nd) => (nd.stats ?? []).some((st) => /\bCharm Slots?\b/i.test(st))) ||
+      [...activeTreeNodes].some((id) =>
+        (tree.nodes[id]?.stats ?? []).some((st) => /^\+\d+ Charm Slots?$/i.test(st)),
+      );
     const hasExplicitSlotConstraint =
       cannotUseCharms ||
       explicitCharmOverride !== null ||
