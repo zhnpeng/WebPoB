@@ -1,9 +1,10 @@
-import { resolveActivePoe2TimelessContext } from './poe2ConqueredNotables';
+import { formatPoe2ConqueredByKey, localizePoe2TimelessStat, resolveActivePoe2TimelessContext } from './poe2ConqueredNotables';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
-import type { Item, PassiveTreeData } from '@webpob/core';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Item, Locale, PassiveTreeData } from '@webpob/core';
+import { localizeStatLine } from '@webpob/i18n';
 import {
   createEmptyBuild,
   getTreeForGame,
@@ -19,6 +20,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(__dirname, '../../../public/data');
+const readData = (file: string) => JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));
 
 let poe2Tree: PassiveTreeData;
 
@@ -28,6 +30,84 @@ beforeAll(() => {
   ) as CompactTreePayload;
   registerTreeData(hydrateCompactTree(raw));
   poe2Tree = getTreeForGame('poe2', '0_5');
+});
+
+describe('PoE 2 1.0 live Timeless Jewel notables', () => {
+  const tree = hydrateCompactTree(readData('poe2-tree-1_0.json'));
+  const dataset = readData('poe2-timeless-jewels.json');
+  beforeEach(() => registerTimelessJewelData('poe2', dataset));
+  afterEach(() => registerTimelessJewelData('poe2', null));
+
+  const createSocketed = (name: string, explicits: string[], socket = 60735) => {
+    const build = createEmptyBuild('poe2');
+    build.tree.allocatedNodeIds = [socket];
+    build.tree.socketedJewels = { [socket]: 'timeless' };
+    build.items.timeless = {
+      id: 'timeless', name, baseName: 'Timeless Jewel', rarity: 'UNIQUE', slotType: 'Any', quality: 0,
+      implicits: [], explicits,
+    };
+    return build;
+  };
+  const heroic = 'Remembrancing 5998 songworthy deeds by the line of Medved';
+  const abyss = 'Glorifying the defilement of 15242 souls in tribute to Amanamu';
+
+  it('solves Natural Energies and restores it when the manual replacement is cleared', () => {
+    const build = createSocketed('Heroic Tragedy', [heroic]);
+    const context = resolveActivePoe2TimelessContext(build, tree)!;
+    const annotation = () => buildPoe2TimelessNodeAnnotations(build, tree, context).get(61104);
+    expect(context.solved?.notables.get(61104)?.nameEn).toBe('Natural Energies');
+    expect(build.tree.nodeOverrides).toBeUndefined();
+    expect(annotation()).toMatchObject({
+      mode: 'replace', resolutionSource: 'solved', newNameEn: 'Natural Energies', newNameZh: '自然精力', newNameZhTw: '自然能量',
+      stats: ['40% increased maximum Energy Shield', '+10% to Lightning Resistance'],
+      statsZh: ['能量护盾上限提高 40%', '+10% 闪电抗性'],
+      statsZhTw: ['增加 40% 最大能量護盾', '+10% 閃電抗性'],
+    });
+    const automatic = annotation();
+    build.tree.nodeOverrides = { 61104: {
+      name: 'Scorched Earth', stats: ['40% increased Fire Damage', '+15 to Intelligence'],
+      conqueredBy: formatPoe2ConqueredByKey(context.parsed, context.socketNodeId),
+    } };
+    expect(annotation()).toMatchObject({ resolutionSource: 'manual_override', newNameEn: 'Scorched Earth' });
+    delete build.tree.nodeOverrides[61104];
+    expect(annotation()).toEqual(automatic);
+  });
+
+  it.each(['en', 'zh-CN', 'zh-TW'] as const)('places one or two Undying Hate overrides and appends their grants from %s item text', (locale: Locale) => {
+    const seed = localizeStatLine(abyss, locale, 'poe2');
+    const mod = (name: string) => '{desecrated}' + localizeStatLine(`One Conquered Notable Passive Skill becomes ${name}`, locale, 'poe2');
+    const bonus = '+8 to Strength';
+    const build = createSocketed('Undying Hate', [seed, mod('Kingslayer'), `{desecrated}Conquered Notable Passive Skills also grant ${bonus}`]);
+    const annotation = (nodeId: number) => buildPoe2TimelessNodeAnnotations(build, tree).get(nodeId);
+    expect(annotation(61104)).toMatchObject({
+      mode: 'replace', resolutionSource: 'solved', newNameEn: 'Barbed Allegiance', newNameZh: '带刺忠诚', newNameZhTw: '帶刺忠誠',
+    });
+    const single = annotation(63086);
+    expect(single).toMatchObject({
+      mode: 'replace', resolutionSource: 'desecrated_override', newNameEn: 'Kingslayer', newNameZh: '弑君者', newNameZhTw: '弒君者',
+      stats: ['50% increased Damage with Hits against Rare and Unique Enemies if you have at least 100 Tribute', bonus],
+      statsZh: ['至少有 100 个贡品时，对稀有和传奇敌人的击中伤害提高 50%', localizePoe2TimelessStat(bonus, 'zh-CN')],
+      statsZhTw: ['若你有至少100貢禮，增加50%對稀有和傳奇敵人的擊中傷害', localizePoe2TimelessStat(bonus, 'zh-TW')],
+    });
+    expect(annotation(11578)?.resolutionSource).toBe('solved');
+    build.items.timeless!.explicits.push(mod('Ephemeral Contact'));
+    expect(annotation(63086)).toEqual(single);
+    expect(annotation(11578)).toMatchObject({
+      resolutionSource: 'desecrated_override', newNameEn: 'Ephemeral Contact', newNameZh: '短暂接触', newNameZhTw: '短暫接觸',
+    });
+  });
+
+  it('omits Sinister Jewel Socket passives when solved and keeps historical trees pending', () => {
+    const modern = createSocketed('Heroic Tragedy', [heroic], 33631);
+    expect(buildPoe2TimelessNodeAnnotations(modern, tree).has(11184)).toBe(false);
+    const { socketId, notableId } = findPoe2SocketNearKeystoneAndSmalls(poe2Tree);
+    const historical = createSocketed('Heroic Tragedy', [heroic], socketId);
+    const context = resolveActivePoe2TimelessContext(historical, poe2Tree);
+    expect(context?.solved).toBeNull();
+    expect(buildPoe2TimelessNodeAnnotations(historical, poe2Tree, context).get(notableId)?.mode).toBe('conquered_pending');
+    registerTimelessJewelData('poe2', null);
+    expect(buildPoe2TimelessNodeAnnotations(modern, tree).has(11184)).toBe(false);
+  });
 });
 
 function findPoe2SocketNearKeystoneAndSmalls(tree: PassiveTreeData): {

@@ -1,14 +1,17 @@
 import { getWeaponSetNodeIds } from '@webpob/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Item } from '@webpob/core';
-import { isHistoricTimelessJewel, parseTimelessJewel, POE2_SPLIT_PERSONALITY_VARIANTS, type Poe2SplitPersonalityClassId } from '@webpob/calc';
+import type { Item, TimelessJewelDataset } from '@webpob/core';
+import {
+  isHistoricTimelessJewel, parseTimelessJewel, POE2_SPLIT_PERSONALITY_VARIANTS,
+  solvePoe2TimelessSocket, type Poe2SplitPersonalityClassId,
+} from '@webpob/calc';
 import { getTreeForGame, loadOfficialTimelessJewels } from '@webpob/data';
-import { localizeStatLine, localizeText, uiText, toTraditionalZh } from '@webpob/i18n';
+import { localizeStatLine, localizeText, POE2_TIMELESS_DESECRATED_OVERRIDES, uiText, toTraditionalZh } from '@webpob/i18n';
 import { useWebPobStore } from '../../store/useWebPobStore';
 import { calculateBatchInWorker } from '../../workers/calcWorkerClient';
 import { resolveJewelRadiusSpec } from '../../utils/jewelRadius';
 import { allocateAndSocketJewelInBuild, poe2LimitedJewelKey, resolveReusableSocketJewelId } from '../../utils/itemBuildTransition';
-import { conquerorZh } from '../../utils/poe2/poe2ConqueredNotables';
+import { conquerorZh, formatPoe2TimelessPassiveStats } from '../../utils/poe2/poe2ConqueredNotables';
 import { listDiscoverableJewelSockets } from '../../utils/jewelSocketDiscovery';
 import { getPoe2WorkshopSessionDraft, savePoe2WorkshopSessionDraft } from '../../utils/jewelWorkshopSession';
 import { isPoe2BasicOnlyJewelSocket, isPoe2SinisterJewelSocketId } from '../../utils/poe2/poe2JewelSockets';
@@ -96,7 +99,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     sockets.find(option => option.nodeId === socketNodeId)?.nodeId ?? sockets[0]?.nodeId ?? 0,
   ));
   const { socket, parameters } = editor;
-  const { kind, splitClass, radius, ring, seedText, conqueror, keystone, gemId, level, bonus1, bonus2, resists,
+  const { kind, splitClass, radius, ring, seedText, conqueror, desecratedOverrides, keystone, gemId, level, bonus1, bonus2, resists,
     base, rolls, adornedMode, adornedEffect, voicesCount, notableIds, notableCount, downside, price, heart } = parameters;
   const edit = (patch: Partial<typeof parameters>) => setEditor(prev => ({
     ...prev, edited: true, parameters: { ...prev.parameters, ...patch },
@@ -105,7 +108,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   const points = selectedSocketOption?.pointsToAllocate ?? 0;
   const { min: minSeed, max: maxSeed } = seedBounds(kind);
   const seed = Number(seedText);
-  const [conquerors, setConquerors] = useState<Conqueror[]>([]);
+  const [timelessData, setTimelessData] = useState<TimelessJewelDataset | null>(null);
   const [filter, setFilter] = useState('');
   const keystones = useMemo(() => workshopKeystones(tree), [tree]);
   const notables = useMemo(() => workshopNotables(tree), [tree]);
@@ -120,7 +123,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     void loadOfficialTimelessJewels('poe2').then(data => {
       if (!alive) return;
       if (!Array.isArray(data?.conquerorKeystones)) { setMetadataError(true); return; }
-      setConquerors(data.conquerorKeystones as Conqueror[]);
+      setTimelessData(data);
     }).catch(() => { if (alive) setMetadataError(true); });
     return () => { alive = false; };
   }, []);
@@ -140,6 +143,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
     return () => { document.removeEventListener('keydown', key); previous?.focus(); };
   }, [onClose]);
   const timeless = kind === 'Undying Hate' || kind === 'Heroic Tragedy';
+  const conquerors = (timelessData?.conquerorKeystones ?? []) as Conqueror[];
   const choices = conquerors.filter(entry => entry.jewel === kind);
   const selected = conqueror ? choices.find(entry => entry.conqueror === conqueror) : choices[0];
   const leader = selected?.conqueror ?? conqueror;
@@ -158,8 +162,18 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
   );
   const geometry = useMemo(() => resolveJewelRadiusSpec(effectiveItem, 'poe2', tree, tree.nodes[socket], allocated), [effectiveItem, tree, socket, allocated]);
   const affected = (geometry?.affectedNodeIds ?? []).map(id => tree.nodes[id]!);
-  const notableCountInRadius = affected.filter(node => node.kind === 'notable').length;
   const seedValid = Number.isInteger(seed) && seed >= minSeed && seed <= maxSeed;
+  const solved = useMemo(() => timeless && seedValid && selectedSocketOption
+    ? solvePoe2TimelessSocket({ jewelType: kind, seed, socketNodeId: socket, treeVersion: tree.version, jewel: effectiveItem, dataset: timelessData })
+    : null, [timeless, kind, seedValid, seed, socket, selectedSocketOption, tree.version, effectiveItem, timelessData]);
+  const solvedNotables = useMemo(() => solved && [...solved.notables.values()].sort((a, b) =>
+    Number(allocated.has(b.nodeId)) - Number(allocated.has(a.nodeId)) ||
+    Number(b.source === 'desecrated_override') - Number(a.source === 'desecrated_override') ||
+    a.nodeId - b.nodeId), [solved, allocated]);
+  const notableCountInRadius = solved?.candidateNodeIds.length ?? affected.filter(node => node.kind === 'notable').length;
+  const allocatedNotableCount = solvedNotables
+    ? solvedNotables.filter(notable => allocated.has(notable.nodeId)).length
+    : affected.filter(node => node.kind === 'notable' && allocated.has(node.id)).length;
   const selectedNotables = Array.from(notableIds.slice(0, notableCount));
   const valid = !!selectedSocketOption
     && (kind !== 'Against the Darkness' || bonus1 !== bonus2)
@@ -222,6 +236,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
             kind: nextKind,
             ...(nextKind === 'Heroic Tragedy' || nextKind === 'Undying Hate'
               ? { conqueror: '', seedText: String(clampSeed(seed, nextKind)) } : {}),
+            ...(nextKind !== 'Undying Hate' ? { desecratedOverrides: ['', ''] } : {}),
             ...(nextKind === 'Grand Spectrum' && base === 'Diamond' ? { base: 'Ruby' } : {}),
             ...(nextKind === 'Time-Lost' ? { rolls: defaultTimeLostRolls(base) } : {}),
           });
@@ -284,7 +299,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
           {Array.from({ length: notableCount }, (_, i) => <label key={i}>{text('核心天赋', 'Notable')} #{i + 1}<select className={control} value={notableIds[i] ?? 0} onChange={e => { const next = [...notableIds]; next[i] = Number(e.target.value); edit({ notableIds: next }); }}><option value={0}>{text('选择核心天赋', 'Select a notable')}</option>{notables.filter(n => (matches(`${n.name.en} ${localizeText(n.name, locale)}`) || n.id === notableIds[i]) && (!notableIds.includes(n.id) || n.id === notableIds[i])).map(n => <option key={n.id} value={n.id}>{localizeText(n.name, locale)}</option>)}</select></label>)}
         </>}
         {kind === 'Heart of the Well' && heart.map((value, i) => <label key={i}>{i < 2 ? text('前缀', 'Prefix') : text('后缀', 'Suffix')} #{i % 2 + 1}<select className={control} value={value} onChange={e => edit({ heart: heart.map((old, j) => i === j ? e.target.value : old) })}>{[...new Set([...(i < 2 ? POE2_HEART_PREFIXES : POE2_HEART_SUFFIXES), value])].filter(line => (matches(`${line} ${localizeStatLine(line, locale, 'poe2')}`) || line === value) && (!heart.includes(line) || line === value)).map(line => <option key={line} value={line}>{localizeStatLine(line, locale, 'poe2')}</option>)}</select></label>)}
-        <pre data-testid="poe2-workshop-item-preview" className="min-w-0 whitespace-pre-wrap break-words rounded bg-slate-950 p-2 text-xs">{kind === 'Time-Lost'
+        <pre data-testid="poe2-workshop-item-preview" className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded bg-slate-950 p-2 text-xs">{kind === 'Time-Lost'
           ? buildTimeLostExplicitLines(radius, rolls, locale).join('\n')
           : item.explicits.map(line => {
           const clean = line.replace(/\{[^}]*\}/g, '');
@@ -335,14 +350,48 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
             {leader && !selected && <option value={leader}>{text(leader === 'Zorath' ? '佐拉斯' : conquerorZh[leader]!, leader)}</option>}
             {choices.map(entry => <option key={entry.conqueror} value={entry.conqueror}>{text(`${conquerorZh[entry.conqueror]} — ${POE2_WORKSHOP_KEYSTONE_NAMES[entry.keystoneId]?.zh}`, `${entry.conqueror} — ${entry.name}`, `${toTraditionalZh(conquerorZh[entry.conqueror]!)} — ${entry.nameZhTw ?? POE2_WORKSHOP_KEYSTONE_NAMES[entry.keystoneId]?.zhTw}`)}</option>)}</select></label>
           <label>{text('种子', 'Seed')}<input type="number" data-testid="poe2-workshop-seed" step={1} className={control} {...workshopSeedInput(seedText, seedText => edit({ seedText }), kind)} /></label>
-          {selected && <div data-testid="poe2-workshop-keystone-preview" className="rounded bg-purple-950/30 p-2 text-sm">{selected.stats.map(line => <p key={line}>{localizeStatLine(line, locale, 'poe2')}</p>)}
+          {kind === 'Undying Hate' && ([0, 1] as const).map(index => <label className="min-w-0" key={index}>
+            {text('渎灵覆盖', 'Desecrated override', '褻瀆覆蓋')} {index + 1}
+            <select data-testid={`poe2-workshop-desecrated-override-${index}`} className={control}
+              value={desecratedOverrides[index]} onChange={event => {
+                const next: [string, string] = [...desecratedOverrides];
+                next[index] = event.target.value;
+                edit({ desecratedOverrides: next });
+              }}>
+              <option value="">{text('无（不覆盖）', 'None', '無（不覆蓋）')}</option>
+              {POE2_TIMELESS_DESECRATED_OVERRIDES.map(option =>
+                <option key={option.id} value={option.en} disabled={desecratedOverrides[1 - index] === option.en}>
+                  {text(option.zhCn, option.en, option.zhTw)}
+                </option>)}
+            </select>
+          </label>)}
+          {selected && <div data-testid="poe2-workshop-keystone-preview" className="min-w-0 break-words [overflow-wrap:anywhere] rounded bg-purple-950/30 p-2 text-sm">{selected.stats.map(line => <p key={line}>{localizeStatLine(line, locale, 'poe2')}</p>)}
             <p>{text('范围内已分配基石替换数量', 'Allocated keystones replaced in radius', '範圍內已配置的關鍵天賦替換數量')}: {affected.filter(node => node.kind === 'keystone' && allocated.has(node.id)).length}</p>
             {affected.filter(node => node.kind === 'keystone').map(node => <p key={node.id}>{localizeText(node.name, locale)} → {text(POE2_WORKSHOP_KEYSTONE_NAMES[selected.keystoneId]!.zh, selected.name, selected.nameZhTw ?? POE2_WORKSHOP_KEYSTONE_NAMES[selected.keystoneId]!.zhTw)}</p>)}
-            <p className="mt-2 text-purple-200">{text(
+            {solvedNotables ? <div data-testid="poe2-workshop-solved-notables" className="mt-2 min-w-0 space-y-1 text-xs">
+              <p className="font-semibold text-purple-200">{text(
+                `已实时推算 ${solvedNotables.length} 个核心天赋，其中 ${allocatedNotableCount} 个已分配`,
+                `Auto-solved ${solvedNotables.length} Notables (${allocatedNotableCount} allocated)`,
+                `已即時推算 ${solvedNotables.length} 個核心天賦，其中 ${allocatedNotableCount} 個已配置`,
+              )}</p>
+              <ul className="max-h-48 min-w-0 divide-y divide-slate-700/70 overflow-y-auto overscroll-contain">
+                {solvedNotables.map(notable => {
+                  const original = tree.nodes[notable.nodeId];
+                  return <li key={notable.nodeId} className="min-w-0 py-1.5">
+                    <p className="font-medium text-slate-100">
+                      {original ? localizeText(original.name, locale) : `#${notable.nodeId}`} → {text(notable.nameZh ?? '', notable.nameEn, notable.nameZhTw)}
+                      {allocated.has(notable.nodeId) && <span className="ml-1 text-emerald-300">{text('[已分配]', '[Allocated]', '[已配置]')}</span>}
+                      {notable.source === 'desecrated_override' && <span className="ml-1 text-purple-300">{text('[渎灵覆盖]', '[Desecrated override]', '[褻瀆覆蓋]')}</span>}
+                    </p>
+                    {formatPoe2TimelessPassiveStats(notable, locale).map((line, index) => <p key={index} className="text-slate-300">{line}</p>)}
+                  </li>;
+                })}
+              </ul>
+            </div> : <p className="mt-2 text-purple-200">{text(
               `范围内受征服核心天赋：${notableCountInRadius} 个（可在天赋树右键核心天赋指定转化词条）`,
               `Conquered Notables in radius: ${notableCountInRadius}. Right-click a Notable on the tree to select its transformation.`,
               `範圍內受征服核心天賦：${notableCountInRadius} 個（可在天賦樹右鍵核心天賦指定轉化詞綴）`,
-            )}</p></div>}
+            )}</p>}</div>}
           {conflictingHistoricSockets.length > 0 && <p role="status" data-testid="poe2-workshop-historic-conflict" className="rounded border border-amber-500/40 bg-amber-950/30 p-2 text-xs text-amber-200">
             {text(
               `仅限 1 颗史实珠宝：插槽 ${conflictingHistoricSockets.map(c => `#${c.nodeId}`).join('、')} 已装备史实珠宝，制作并镶嵌将自动替换原有史实珠宝。`,
@@ -423,7 +472,7 @@ export function Poe2JewelWorkshopModal({ socketNodeId, onClose, onOpenPicker }: 
         {kind === 'Against the Darkness' && [bonus1, bonus2].map((value, index) => <label key={index}>{text('范围词缀', 'Radius modifier')} #{index + 1}<select className={control} value={value} onChange={e => edit(index ? { bonus2: e.target.value } : { bonus1: e.target.value })}>{[...new Set([...bonuses, value])].map(line => <option key={line} value={line}>{localizeStatLine(line, locale, 'poe2')}</option>)}</select></label>)}
         {kind !== 'Split Personality' && <div data-testid="poe2-workshop-affected" className="rounded border border-purple-500/25 p-2 text-sm" data-count={affected.length}>
           {text('范围内天赋', 'Passives in radius')}: {affected.length} · {text('核心天赋', 'Notables')}: {notableCountInRadius}<br />
-          {text('已分配核心 / 小天赋', 'Allocated notables / small passives')}: {affected.filter(node => node.kind === 'notable' && allocated.has(node.id)).length} / {affected.filter(node => node.kind === 'small' && allocated.has(node.id)).length}
+          {text('已分配核心 / 小天赋', 'Allocated notables / small passives')}: {allocatedNotableCount} / {affected.filter(node => node.kind === 'small' && allocated.has(node.id)).length}
         </div>}
         {willPreserveEditedSourceInStash && (
           <p role="status" data-testid="poe2-workshop-stash-preserve-notice" className="rounded border border-amber-500/40 bg-amber-950/30 p-2 text-xs text-amber-200">

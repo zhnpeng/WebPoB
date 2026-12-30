@@ -3,7 +3,7 @@ import { localizeText, normalizeStatLineToEn } from '@webpob/i18n';
 import type { TimelessNodeAnnotation } from '../timelessNodeTooltipTypes';
 import {
   cleanPoe2OverrideStats, cleanPoe2TimelessText, isPoe2NodeOverrideActiveForContext,
-  localizePoe2TimelessStat,
+  formatPoe2TimelessPassiveStats, localizePoe2TimelessStat, lookupPoe2TimelessPassiveByName,
   poe2KeystoneTable, poe2TimelessJewelLabel, resolveActivePoe2TimelessContext,
   resolvePoe2TimelessPassive,
 } from './poe2ConqueredNotables';
@@ -36,7 +36,7 @@ function extractDesecratedConqueredGrants(jewel: Item): {
   for (const raw of sourceLines) {
     const stripped = raw.replace(/\{[^}]+\}/g, '').trim();
     if (!stripped) continue;
-    const normalized = normalizeStatLineToEn(stripped);
+    const normalized = normalizeStatLineToEn(stripped, 'poe2');
     for (const line of normalized.split(/\r?\n/)) {
       const clean = cleanPoe2TimelessText(line);
       if (!clean || seen.has(clean.toLowerCase())) continue;
@@ -77,6 +77,15 @@ function localizedStats(stats: string[]) {
   };
 }
 
+function replacementStats(passive: Parameters<typeof formatPoe2TimelessPassiveStats>[0], bonus: string[]) {
+  const grants = localizedStats(bonus);
+  return {
+    stats: [...formatPoe2TimelessPassiveStats(passive, 'en'), ...grants.stats],
+    statsZh: [...formatPoe2TimelessPassiveStats(passive, 'zh-CN'), ...grants.statsZh],
+    statsZhTw: [...formatPoe2TimelessPassiveStats(passive, 'zh-TW'), ...grants.statsZhTw],
+  };
+}
+
 export function buildPoe2TimelessNodeAnnotations(
   build: Build,
   tree: PassiveTreeData,
@@ -84,7 +93,7 @@ export function buildPoe2TimelessNodeAnnotations(
 ): Map<number, TimelessNodeAnnotation> {
   const map = new Map<number, TimelessNodeAnnotation>();
   if (!context) return map;
-  const { jewel, socketNodeId, parsed, nodesInRadius, keystone } = context;
+  const { jewel, socketNodeId, parsed, nodesInRadius, keystone, solved } = context;
   const { jewelType, conqueror, seed } = parsed;
   const base = {
     jewelNodeId: socketNodeId, jewelName: jewelType, jewelType, conqueror, seed,
@@ -116,6 +125,7 @@ export function buildPoe2TimelessNodeAnnotations(
       bonus = ['+3 to Tribute', ...grants.attrGrants, ...grants.allGrants];
     }
     const override = build.tree.nodeOverrides?.[node.id];
+    const solvedNotable = solved?.notables.get(node.id);
     if (override && isPoe2NodeOverrideActiveForContext(node.id, override, context)) {
       const stats = cleanPoe2OverrideStats(override.stats);
       const name = override.name?.trim() || node.name.en;
@@ -129,8 +139,19 @@ export function buildPoe2TimelessNodeAnnotations(
       };
       map.set(node.id, {
         ...base, mode: 'replace', isKeystone: false, newNameEn: known?.en ?? name,
+        ...(node.kind === 'notable' ? { resolutionSource: 'manual_override' } : {}),
         newNameZh: known?.zhCn ?? fallback('zh-CN'), newNameZhTw: known?.zhTw ?? fallback('zh-TW'),
-        ...localizedStats([...stats, ...bonus]),
+        ...replacementStats(known && JSON.stringify(cleanPoe2OverrideStats(known.stats)) === JSON.stringify(stats) ? known : { stats }, bonus),
+      });
+    } else if (solvedNotable) {
+      const known = lookupPoe2TimelessPassiveByName(solvedNotable.nameEn);
+      map.set(node.id, {
+        ...base, mode: 'replace', isKeystone: false,
+        resolutionSource: solvedNotable.source === 'desecrated_override' ? 'desecrated_override' : 'solved',
+        newNameEn: solvedNotable.nameEn,
+        newNameZh: solvedNotable.nameZh ?? known?.zhCn,
+        newNameZhTw: solvedNotable.nameZhTw ?? known?.zhTw,
+        ...replacementStats(solvedNotable, notableGrants),
       });
     } else if (node.kind === 'notable') {
       map.set(node.id, { ...base, mode: 'conquered_pending', ...localizedStats(bonus) });

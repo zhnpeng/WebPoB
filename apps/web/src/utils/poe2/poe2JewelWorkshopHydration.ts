@@ -6,7 +6,7 @@ import {
 } from '@webpob/calc';
 import { formatItemToPobText, interpolateModRanges, parseItemText } from '@webpob/codec';
 import { getGemsForGame, resolveBaseItemName } from '@webpob/data';
-import { localizeStatLine, localizeText, normalizeStatLineToEn, toSimplifiedZh, uiText } from '@webpob/i18n';
+import { localizeStatLine, localizeText, normalizeStatLineToEn, POE2_TIMELESS_DESECRATED_OVERRIDES, toSimplifiedZh, uiText } from '@webpob/i18n';
 
 export function seedBounds(kind: string) {
   return kind === 'Undying Hate' ? { min: 79, max: 30977 } : { min: 100, max: 8000 };
@@ -552,6 +552,7 @@ export function defaultWorkshopParameters(tree: PassiveTreeData) {
     kind: 'Against the Darkness' as WorkshopKind,
     splitClass: 'Warrior' as Poe2SplitPersonalityClassId,
     radius: 'Small' as TimeLostRadius, ring: 'Large', seed: 100, conqueror: '',
+    desecratedOverrides: ['', ''] as [string, string],
     keystone: workshopKeystones(tree)[0]?.id ?? 0, gemId: workshopGems()[0]?.id ?? '', level: 3,
     bonus1: POE2_DARKNESS_MODS[0]!, bonus2: POE2_DARKNESS_MODS[2]!, resists: [-12],
     base: 'Ruby' as TimeLostBase, rolls: defaultTimeLostRolls('Ruby'),
@@ -571,7 +572,7 @@ type HydratedJewel = Pick<WorkshopParameters, 'kind'> & Partial<WorkshopParamete
 };
 
 export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: WorkshopParameters): Item {
-  const { kind, splitClass, conqueror, seed, ring, resists, radius, rolls, keystone, gemId, level, bonus1, bonus2,
+  const { kind, splitClass, conqueror, seed, desecratedOverrides, ring, resists, radius, rolls, keystone, gemId, level, bonus1, bonus2,
     base, adornedEffect, adornedMode, voicesCount, notableIds, notableCount, downside, price, heart } = parameters;
   const timeless = kind === 'Heroic Tragedy' || kind === 'Undying Hate';
   if (kind === 'Time-Lost') return buildTimeLostItem(base, radius, rolls);
@@ -585,6 +586,13 @@ export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: Worksho
       ? `Glorifying the defilement of ${safeSeed} souls in tribute to ${conqueror}`
       : `Remembrancing ${safeSeed} songworthy deeds by the line of ${conqueror}`);
     explicits.push(`Passives in radius are Conquered by the ${kind === 'Undying Hate' ? 'Abyssals' : 'Kalguur'}`);
+    if (kind === 'Undying Hate') {
+      for (const name of new Set(desecratedOverrides)) {
+        if (POE2_TIMELESS_DESECRATED_OVERRIDES.some(entry => entry.en === name)) {
+          explicits.push(`{desecrated}One Conquered Notable Passive Skill becomes ${name}`);
+        }
+      }
+    }
   } else if (kind === 'Controlled Metamorphosis') {
     explicits.push(`Only affects Passives in ${ring} Ring`, 'Passives in Radius can be Allocated without being connected to your tree',
       `${resists[0]}% to all Elemental Resistances`);
@@ -635,6 +643,20 @@ export function buildPoe2WorkshopItem(tree: PassiveTreeData, parameters: Worksho
       ...(corrupted ? ['Corrupted'] : [])].join('\n') };
 }
 
+const timelessOverrideLine = /^One Conquered Notable Passive Skill becomes (.+)$/i;
+const timelessParameterLine = /^(?:Limited to\s*:\s*\d+\s+Historic\b|Remembrancing [\d,]+ songworthy deeds by the line of |Glorifying the defilement of [\d,]+ souls in tribute to |Passives in radius are Conquered by the (?:Abyss(?:als)?|Kalguur)\b)/i;
+
+function cleanWorkshopLine(line: string) {
+  return stripPoe2ClientKeyMarkup(stripItemModTags(line)).replace(/^【(?:渎灵|瀆靈|亵渎|褻瀆)】/, '').trim();
+}
+
+function isTimelessWorkshopExplicit(raw: string) {
+  const line = cleanWorkshopLine(raw);
+  return normalizeStatLineToEn(line, 'poe2').split('\n').some(part =>
+    timelessParameterLine.test(part) || timelessOverrideLine.test(part)) ||
+    /^(?:仅限|僅限)\s*[:：]?\s*1\s*(?:颗|顆)?\s*(?:史实|史實|历史|歷史)/.test(line);
+}
+
 export function mergePoe2WorkshopItemWithSource(
   builtItem: Item,
   sourceItem: Item | undefined | null,
@@ -680,6 +702,26 @@ export function mergePoe2WorkshopItemWithSource(
   }
   let builtExplicits = [...builtItem.explicits];
   let builtExplicitModLines = builtItem.modLines?.filter(mod => mod.bucket === 'explicit');
+  const limitHeader = /^(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+/i;
+  const explicitModLine = (line: string): ItemModLine => ({
+    bucket: 'explicit', line: stripItemModTags(line),
+    ...(line.includes('{desecrated}') ? { desecrated: true } : {}),
+    ...(line.includes('{unscalable}') ? { unscalable: true } : {}),
+  });
+  if (source.kind === 'Heroic Tragedy' || source.kind === 'Undying Hate') {
+    const parsedRaw = !sourceItem.explicits.length && sourceItem.rawText
+      ? parseItemText(sourceItem.rawText, sourceItem.id, 'poe2') : undefined;
+    if (parsedRaw) {
+      if (!merged.implicits.length) merged.implicits = parsedRaw.implicits;
+      merged.modLines ??= parsedRaw.modLines;
+    }
+    const sourceExplicits = parsedRaw?.explicits ?? sourceItem.explicits;
+    builtExplicitModLines = [
+      ...builtExplicits.filter(line => !limitHeader.test(line)).map(explicitModLine),
+      ...(merged.modLines ?? []).filter(mod => mod.bucket === 'explicit' && !isTimelessWorkshopExplicit(mod.line)),
+    ];
+    builtExplicits.push(...sourceExplicits.flatMap(line => line.split(/\r?\n/)).filter(line => !isTimelessWorkshopExplicit(line)));
+  }
   if (
     source.kind === 'Time-Lost' &&
     built.kind === 'Time-Lost' &&
@@ -695,12 +737,7 @@ export function mergePoe2WorkshopItemWithSource(
       ];
       const baseNonRadiusModLines = builtExplicitModLines
         ? builtExplicitModLines.slice(builtRadiusCount)
-        : nonRadiusExplicits.map(line => ({
-            bucket: 'explicit' as const,
-            line: stripItemModTags(line),
-            ...(line.includes('{desecrated}') ? { desecrated: true } : {}),
-            ...(line.includes('{unscalable}') ? { unscalable: true } : {}),
-          }));
+        : nonRadiusExplicits.map(explicitModLine);
       builtExplicitModLines = [
         ...source.preservedRadiusSource.map(r =>
           r.modLine
@@ -716,15 +753,10 @@ export function mergePoe2WorkshopItemWithSource(
     }
   }
   merged.explicits = builtExplicits;
-  const limitHeader = /^(?:Limited to|仅限|僅限)\s*[:：]?\s*\d+/i;
   const mods = merged.explicits.filter(line => !limitHeader.test(line));
   merged.modLines = [
     ...(merged.modLines ?? []).filter(mod => mod.bucket !== 'explicit'),
-    ...(builtExplicitModLines ?? mods.map(line => ({
-      bucket: 'explicit' as const, line: stripItemModTags(line),
-      ...(line.includes('{desecrated}') ? { desecrated: true } : {}),
-      ...(line.includes('{unscalable}') ? { unscalable: true } : {}),
-    }))),
+    ...(builtExplicitModLines ?? mods.map(explicitModLine)),
   ];
 
   // The codec reads Radius from raw text. Workshop templates can carry the limit
@@ -767,8 +799,7 @@ function workshopLines(item: Item) {
   const raw = item.rawText ?? '';
   const variant = item.selectedVariant ?? item.variant ?? Number(raw.match(/^Selected Variant:\s*(\d+)/im)?.[1]);
   const active = [variant, ...(item.variantAlts ?? [])];
-  const clean = (line: string) => stripPoe2ClientKeyMarkup(stripItemModTags(interpolateModRanges(line)))
-    .replace(/^【(?:渎灵|瀆靈|亵渎|褻瀆)】/, '').trim();
+  const clean = (line: string) => cleanWorkshopLine(interpolateModRanges(line));
   const structured = [...(item.implicits ?? []), ...(item.explicits ?? [])].flatMap(line => line.split(/\r?\n/));
   const rawLines = raw.split(/\r?\n/);
   const lines = new Set<string>();
@@ -984,7 +1015,18 @@ function parseTimeless(kind: 'Heroic Tragedy' | 'Undying Hate', lines: string[])
     const conqueror = leaders.find(name => lower.includes(name.toLowerCase())
       || (name === 'Zorath' && /佐拉斯/.test(line)));
     const seed = Number(line.replace(/(\d),(?=\d{3}\b)/g, '$1').match(/\d+/)?.[0]);
-    if (conqueror && seed >= min && seed <= max) return { kind, seed, conqueror };
+    if (conqueror && seed >= min && seed <= max) {
+      if (kind === 'Heroic Tragedy') return { kind, seed, conqueror };
+      const names = new Set<string>();
+      for (const candidate of lines) {
+        const name = candidate.match(timelessOverrideLine)?.[1]?.trim().toLowerCase();
+        const entry = name && POE2_TIMELESS_DESECRATED_OVERRIDES.find(option => option.en.toLowerCase() === name);
+        if (entry) names.add(entry.en);
+        if (names.size === 2) break;
+      }
+      const [first = '', second = ''] = names;
+      return { kind, seed, conqueror, desecratedOverrides: [first, second] };
+    }
   }
   return null;
 }

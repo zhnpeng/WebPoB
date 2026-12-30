@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { createEmptyBuild, hydrateCompactTree, registerTimelessJewelData } from '@webpob/data';
+import { POE2_TIMELESS_DESECRATED_OVERRIDES } from '@webpob/i18n';
 import { workshopSeedInput } from '../../components/poe2/Poe2JewelWorkshopModal';
 import {
   formatPoe2ConqueredByKey, isPoe2NodeOverrideActiveForContext,
-  lookupPoe2TimelessPassiveByName, localizePoe2TimelessStat, resolveActivePoe2TimelessContext,
+  lookupPoe2TimelessPassiveByName, localizePoe2TimelessStat, resolveActivePoe2TimelessContext, resolvePoe2TimelessPassive,
 } from './poe2ConqueredNotables';
 
 const tree = hydrateCompactTree(JSON.parse(readFileSync(
@@ -62,6 +63,18 @@ it.each([false, true])('matches official names and stats with metadata registere
     }
     expect(lookupPoe2TimelessPassiveByName('Unknown')).toBeUndefined();
     expect(localizePoe2TimelessStat('+5 to [Tribute|Tribute]', 'zh-TW')).toBe('+5貢禮');
+    expect(POE2_TIMELESS_DESECRATED_OVERRIDES).toHaveLength(25);
+    for (const option of POE2_TIMELESS_DESECRATED_OVERRIDES) {
+      const { id, en, zhCn, zhTw, stats, statsZh, statsZhTw } = option;
+      const expected = { id, en, zhCn, zhTw, stats, statsZh, statsZhTw };
+      for (const name of [en, zhCn, zhTw]) {
+        expect(lookupPoe2TimelessPassiveByName(name)).toMatchObject(expected);
+      }
+    }
+    const kingslayer = lookupPoe2TimelessPassiveByName('Kingslayer')!;
+    for (const stats of [kingslayer.stats, kingslayer.statsZh, kingslayer.statsZhTw]) {
+      expect(resolvePoe2TimelessPassive({ stats })).toBe(kingslayer);
+    }
   } finally {
     registerTimelessJewelData('poe2', null);
   }
@@ -95,6 +108,23 @@ it.each([false, true])('resolves the 1_0 socket, active allocation order and can
   ]);
   expect(context.candidates.map(p => p.id)).toEqual(Array.from({ length: abyss ? 30 : 37 },
     (_, i) => (abyss ? 'abyss_notable_' : 'kalguur_notable') + (i + 1)));
+  expect(context.solved).toBeNull();
+  expect(context.desecratedOverrides).toHaveLength(abyss ? 25 : 0);
+});
+
+it('uses the exact solver candidate set for a socket near a Sinister Jewel Socket', () => {
+  registerTimelessJewelData('poe2', official);
+  try {
+    const build = timelessBuild();
+    build.tree.allocatedNodeIds = [33631];
+    build.tree.socketedJewels = { 33631: 'timeless' };
+    const context = resolveActivePoe2TimelessContext(build, tree);
+    expect(context?.solved?.notables.size).toBe(3);
+    expect(context?.notables.map(node => node.id).sort()).toEqual([...context!.solved!.candidateNodeIds].sort());
+    expect(context?.notables.map(node => node.id)).not.toContain(11184);
+  } finally {
+    registerTimelessJewelData('poe2', null);
+  }
 });
 
 it('prunes a disconnected socket when the class root is allocated', () => {

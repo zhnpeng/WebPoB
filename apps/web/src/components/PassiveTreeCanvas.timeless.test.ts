@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createEmptyBuild, registerTreeData } from '@webpob/data';
+import { createEmptyBuild, registerTimelessJewelData, registerTreeData } from '@webpob/data';
 import type { Build, Item, Locale, PassiveTreeData } from '@webpob/core';
 import { useWebPobStore as store } from '../store/useWebPobStore';
 import { createEmptyCalcOutput } from '../utils/emptyCalcOutput';
@@ -163,7 +163,7 @@ it.each([false, true])('opens the focused picker from the tree and applies, undo
     const action = elements(panel).find(n => n.type === ConqueredNotableNotice);
     const notice = ConqueredNotableNotice(action.props);
     expect(content(byId(notice, 'timeless-conquered-pending-badge'))).toBe('✦ 卡古兰征服核心天赋（待指定）· 英雄的悲歌');
-    expect(content(byId(notice, 'timeless-conquered-pending-hint'))).toContain('种子 100');
+    expect(content(byId(notice, 'timeless-conquered-pending-hint'))).toContain('缺少推算数据');
     expect(formatTimelessJewelLabel(action.props.ann, 'zh-TW')).toBe('英雄悲劇');
     const ks = summary.props.annotations.get(4);
     expect(formatTimelessNodeTitle(tree.nodes[4]!.name, ks, 'zh-TW')).toBe('循環教義');
@@ -185,7 +185,7 @@ it.each([false, true])('opens the focused picker from the tree and applies, undo
       conqueredBy: 'Heroic Tragedy:Medved:100:2',
     };
     expect(current()).toEqual(medved);
-    expect(content(byId(modal(), 'poe2-conquered-node-select'))).toContain('勇者之心 → 炽炎之地 ✓');
+    expect(content(byId(modal(), 'poe2-conquered-node-select'))).toContain('勇者之心 → 炽炎之地（手动） ✓');
     store.getState().undo();
     expect(current()).toBeUndefined();
     store.getState().redo();
@@ -283,27 +283,32 @@ function heroic(seed = 100, leader = 'Medved'): Item {
   };
 }
 
-function mountTree(locale: Locale = 'zh-CN') {
+function mountTree(locale: Locale = 'zh-CN', live = false) {
+  const socketId = live ? 60735 : 2;
+  const focusId = live ? 63086 : 3;
+  const otherId = live ? 61104 : 5;
   const build = createEmptyBuild('poe2');
-  build.tree.treeVersion = 'manual-conquest';
-  build.tree.allocatedNodeIds = [1, 3];
-  build.tree.weaponSet1NodeIds = [2];
+  build.tree.treeVersion = live ? '1_0' : 'manual-conquest';
+  build.tree.allocatedNodeIds = [1, focusId];
+  build.tree.weaponSet1NodeIds = [socketId];
   build.activeWeaponSet = 1;
   const tree: PassiveTreeData = {
     game: 'poe2', isOfficialFull: true, version: build.tree.treeVersion, classStartNodeIds: { [build.classId]: 1 },
     nodes: {
-      1: { id: 1, kind: 'start', x: -500, y: 0, adjacent: [2, 3], name: { en: 'Start', zh: '起点' }, stats: [] },
-      2: { id: 2, kind: 'jewel', x: 0, y: 0, adjacent: [1, 3], name: { en: 'Socket', zh: '插槽' }, stats: [] },
-      3: { id: 3, kind: 'notable', x: 500, y: 0, adjacent: [1, 2], name: { en: 'Heart of the Brave', zh: '勇者之心' }, stats: ['+10 to Strength'] },
+      1: { id: 1, kind: 'start', x: -500, y: 0, adjacent: [socketId, focusId], name: { en: 'Start', zh: '起点' }, stats: [] },
+      [socketId]: { id: socketId, kind: 'jewel', x: 0, y: 0, adjacent: [1, focusId], name: { en: 'Socket', zh: '插槽' }, stats: [] },
+      [focusId]: { id: focusId, kind: 'notable', x: 500, y: 0, adjacent: [1, socketId], name: live
+        ? { en: 'Strike Fast', zh: '快速打击', zhTw: '快速打擊' }
+        : { en: 'Heart of the Brave', zh: '勇者之心' }, stats: ['+10 to Strength'] },
       4: { id: 4, kind: 'keystone', x: 800, y: 0, adjacent: [], name: { en: 'Pain Attunement', zh: '苦痛灵曲' }, stats: [] },
-      5: { id: 5, kind: 'notable', x: -800, y: 0, adjacent: [], name: { en: 'Holy Defender', zh: '神圣捍卫者' }, stats: [] },
+      [otherId]: { id: otherId, kind: 'notable', x: -800, y: 0, adjacent: [], name: { en: 'Holy Defender', zh: '神圣捍卫者' }, stats: [] },
       6: { id: 6, kind: 'small', x: -250, y: 400, adjacent: [], name: { en: 'Armour', zh: '护甲' }, stats: ['8% increased Armour'] },
       7: { id: 7, kind: 'small', x: 250, y: 400, adjacent: [], name: { en: 'Strength', zh: '力量' }, stats: ['+5 to Strength'] },
     },
   };
   registerTreeData(tree);
   expect(build.tree.nodeOverrides).toBeUndefined();
-  expect(build.tree.socketedJewels?.[2]).toBeUndefined();
+  expect(build.tree.socketedJewels?.[socketId]).toBeUndefined();
   store.setState({ build, locale, calc: createEmptyCalcOutput(build), past: [], future: [], canUndo: false, canRedo: false });
   vi.stubGlobal('window', { innerWidth: 1440, clearTimeout, setTimeout });
   const canvasSlots: any[] = [], pickerSlots: any[] = [];
@@ -347,10 +352,10 @@ function mountTree(locale: Locale = 'zh-CN') {
     });
     return byId(render().root, 'tree-node-tooltip');
   };
-  const notice = () => ConqueredNotableNotice(elements(hover(3)).find(n => n.type === ConqueredNotableNotice).props);
+  const notice = () => ConqueredNotableNotice(elements(hover(focusId)).find(n => n.type === ConqueredNotableNotice).props);
   const open = () => byId(notice(), 'open-conquered-notable-picker-btn').props.onClick();
   const picker = (id: string) => {
-    const modal = elements(render().root).find(n => n.props?.initialNodeId === 3);
+    const modal = elements(render().root).find(n => n.props?.initialNodeId === focusId);
     return byId(renderWithHooks(pickerSlots, () => Poe2ConqueredNotableModal(modal.props)), 'poe2-conquered-' + id);
   };
   const option = (value: string) => {
@@ -360,6 +365,51 @@ function mountTree(locale: Locale = 'zh-CN') {
   const search = (value: string) => byId(render().root, 'tree-search-input').props.onChange({ target: { value } });
   return { draw, hover, notice, open, picker, option, search };
 }
+
+it('indexes live names and localized stats and restores the desecrated result from the picker', () => {
+  registerTimelessJewelData('poe2', JSON.parse(readFileSync(
+    new URL('../../public/data/poe2-timeless-jewels.json', import.meta.url), 'utf8',
+  )));
+  try {
+    const ui = mountTree('zh-CN', true);
+    store.getState().socketJewel(60735, heroic(5998));
+    expect(store.getState().build.tree.nodeOverrides).toBeUndefined();
+    for (const query of ['Natural Energies', '自然精力', '自然能量', 'maximum Energy Shield', '能量护盾上限提高 40%', '最大能量護盾']) {
+      ui.search(query);
+      expect(ui.draw().hits).toEqual([61104]);
+    }
+    const solvedNotice = elements(ui.hover(61104)).find(el => el.type === ConqueredNotableNotice);
+    expect(byId(ConqueredNotableNotice(solvedNotice.props), 'timeless-auto-solved-badge')).toBeDefined();
+    store.getState().socketJewel(60735, {
+      ...heroic(), name: 'Undying Hate', explicits: [
+        'Glorifying the defilement of 15242 souls in tribute to Amanamu',
+        '{desecrated}One Conquered Notable Passive Skill becomes Kingslayer',
+      ],
+    });
+    for (const query of ['Kingslayer', '弑君者', '弒君者', 'Rare and Unique Enemies', '稀有和传奇敌人', '稀有和傳奇敵人']) {
+      ui.search(query);
+      expect(ui.draw().hits).toEqual([63086]);
+    }
+    const notice = ui.notice();
+    expect(content(byId(notice, 'timeless-desecrated-override-badge'))).toContain('渎灵覆盖落点');
+    expect(byId(notice, 'timeless-conquered-pending-badge')).toBeUndefined();
+    const summary = elements(ui.hover(60735)).find(el => el.type === TimelessSocketSummary);
+    expect(content(TimelessSocketSummary(summary.props))).toContain('渎灵覆盖：弑君者 → 快速打击');
+    ui.open();
+    expect(content(ui.picker('node-select'))).toContain('快速打击 → 弑君者（渎灵）');
+    expect(content(ui.picker('active-result'))).toContain('弑君者 · 渎灵');
+    ui.option('Disciple of Darkness').onDoubleClick();
+    expect(content(ui.picker('active-result'))).toContain('黑暗狂信者 · 手动');
+    expect(content(ui.picker('clear-btn'))).toBe('恢复自动推算结果');
+    expect(byId(ui.notice(), 'timeless-manual-override-badge')).toBeDefined();
+    expect(ui.draw().hits).toEqual([]);
+    ui.picker('clear-btn').props.onClick();
+    expect(content(ui.picker('active-result'))).toContain('弑君者 · 渎灵');
+    expect(ui.draw().hits).toEqual([63086]);
+  } finally {
+    registerTimelessJewelData('poe2', null);
+  }
+});
 
 it('draws pending and converted arcs per node, including a second unallocated notable and a reset', () => {
   const ui = mountTree();

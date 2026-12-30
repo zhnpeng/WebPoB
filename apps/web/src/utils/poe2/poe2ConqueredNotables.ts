@@ -1,10 +1,11 @@
-import { getWeaponSetNodeIds, type Build, type Locale, type PassiveTreeData } from '@webpob/core';
+import { getWeaponSetNodeIds, type Build, type Locale, type PassiveTreeData, type TimelessJewelDataset } from '@webpob/core';
 import {
   filterActiveHistoricJewels, getJewelRadiusPx, parseTimelessJewel,
-  prunePoe2OrphanAllocations, resolveActiveSocketedJewels,
+  prunePoe2OrphanAllocations, resolveActiveSocketedJewels, solvePoe2TimelessSocket,
 } from '@webpob/calc';
 import { getTimelessJewelData } from '@webpob/data';
-import { localizeStatLine, matchPoe2TimelessNotable, uiText } from '@webpob/i18n';
+import { localizeStatLine, matchPoe2TimelessNotable, POE2_TIMELESS_DESECRATED_OVERRIDES, uiText } from '@webpob/i18n';
+import { isPoe2SinisterJewelSocketId } from './poe2JewelSockets';
 
 export interface Poe2TimelessPassive {
   id: string;
@@ -12,6 +13,8 @@ export interface Poe2TimelessPassive {
   zhCn: string;
   zhTw: string;
   stats: string[];
+  statsZh?: string[];
+  statsZhTw?: string[];
   aliases?: string[];
 }
 
@@ -101,28 +104,46 @@ type PassiveRecord = { id: string; dn: string; dnZh?: string; dnZhTw?: string; d
 
 function notableJewelType(id?: string) {
   if (id?.startsWith('kalguur_notable')) return 'Heroic Tragedy';
-  if (id?.startsWith('abyss_notable_')) return 'Undying Hate';
+  if (id?.startsWith('abyss_notable_') || id?.startsWith('AbyssJewelHistoricOverrideNotable_')) return 'Undying Hate';
 }
 
-function makeCatalog(records?: Record<string, PassiveRecord>) {
+function makeCatalog(dataset?: TimelessJewelDataset | null) {
+  const records = dataset?.legionPassives as Record<string, PassiveRecord> | undefined;
   const byId = new Map(Object.values(records ?? {}).map(row => [row.id, row]));
   const names = new Map<string, Poe2TimelessPassive>();
   const jewelByStats = new Map<string, string>();
+  const addToIndex = (passive: Poe2TimelessPassive, aliases: string[] = []) => {
+    for (const name of [passive.en, passive.zhCn, passive.zhTw, ...aliases]) names.set(name.trim().toLowerCase(), passive);
+    const jewelType = notableJewelType(passive.id);
+    if (jewelType) jewelByStats.set(JSON.stringify(cleanPoe2OverrideStats(passive.stats)), jewelType);
+    return passive;
+  };
   const entries = fallback.map(([id, en, zhCn, zhTw, stats, legacyAliases = []]) => {
     const row = byId.get(id);
     const aliases = [...new Set([...legacyAliases, ...(row?.dnZhAliases ?? [])])];
-    const passive: Poe2TimelessPassive = {
+    // Tribute is shared by both small-node effects. Those nodes use their explicit +3/+5 rules.
+    return addToIndex({
       id, en: row?.dn || en, zhCn: row?.dnZh || zhCn, zhTw: row?.dnZhTw || zhTw,
       stats: row?.sd?.length ? row.sd : stats, aliases,
-    };
-    // Tribute is shared by both small-node effects. Those nodes use their explicit +3/+5 rules.
-    for (const name of [passive.en, passive.zhCn, passive.zhTw, ...aliases]) names.set(name.trim().toLowerCase(), passive);
-    const jewelType = notableJewelType(id);
-    if (jewelType) jewelByStats.set(JSON.stringify(cleanPoe2OverrideStats(passive.stats)), jewelType);
-    return passive;
+    }, aliases);
+  });
+  const officialOverrides = new Map(
+    dataset?.poe2SolverByTree?.['1_0']?.desecratedOverrides?.map(row => [row.id, row]),
+  );
+  const desecrated = POE2_TIMELESS_DESECRATED_OVERRIDES.map(option => {
+    const row = officialOverrides.get(option.id);
+    return addToIndex({
+      id: option.id,
+      en: row?.dn || option.en,
+      zhCn: row?.dnZh || option.zhCn,
+      zhTw: row?.dnZhTw || option.zhTw,
+      stats: [...(row?.sd ?? option.stats)],
+      statsZh: [...(row?.sdZh ?? option.statsZh)],
+      statsZhTw: [...(row?.sdZhTw ?? option.statsZhTw)],
+    }, [option.id, option.en, option.zhCn, option.zhTw]);
   });
   return {
-    names, entries, jewelByStats,
+    names, entries, jewelByStats, desecrated,
     kalguur: entries.filter(p => notableJewelType(p.id) === 'Heroic Tragedy'),
     abyss: entries.filter(p => notableJewelType(p.id) === 'Undying Hate'),
   };
@@ -131,10 +152,10 @@ function makeCatalog(records?: Record<string, PassiveRecord>) {
 let source: unknown;
 let catalog = makeCatalog();
 function getCatalog() {
-  const records = getTimelessJewelData('poe2')?.legionPassives;
-  if (records !== source) {
-    source = records;
-    catalog = makeCatalog(records as Record<string, PassiveRecord> | undefined);
+  const dataset = getTimelessJewelData('poe2');
+  if (dataset !== source) {
+    source = dataset;
+    catalog = makeCatalog(dataset);
   }
   return catalog;
 }
@@ -198,6 +219,12 @@ export function cleanPoe2OverrideStats(lines: readonly string[] = []) {
   return lines.map(cleanPoe2TimelessText).filter(line => line && !/\{\d+\}/.test(line));
 }
 
+export function formatPoe2TimelessPassiveStats(passive: Pick<Poe2TimelessPassive, 'stats' | 'statsZh' | 'statsZhTw'>, locale: Locale) {
+  const localized = locale === 'zh-TW' ? passive.statsZhTw : locale === 'zh-CN' ? passive.statsZh : undefined;
+  if (localized?.length) return localized.map(cleanPoe2TimelessText);
+  return passive.stats.map(line => localizePoe2TimelessStat(line, locale));
+}
+
 export const conquerorZh: Record<string, string> = { Vorana: '沃拉娜', Medved: '梅德伟德', Olroth: '奥尔罗斯', Amanamu: '阿曼纳姆', Kulemak: '库勒马克', Kurgal: '库尔加尔', Tecrod: '特克罗德', Ulaman: '乌拉曼' };
 
 const conquerorIds: Record<string, string> = {
@@ -254,17 +281,23 @@ export function resolveActivePoe2TimelessContext(build: Build, tree: PassiveTree
     const socket = tree.nodes[socketNodeId];
     const parsed = parseTimelessJewel(jewel, 'poe2');
     if (!socket || !parsed || (parsed.jewelType !== 'Heroic Tragedy' && parsed.jewelType !== 'Undying Hate')) continue;
+    const solved = solvePoe2TimelessSocket({ jewelType: parsed.jewelType, seed: parsed.seed, socketNodeId, treeVersion: tree.version, jewel });
+    const candidateIds = solved && new Set(solved.candidateNodeIds);
     const radiusPx = getJewelRadiusPx(parsed.radiusLabel, 'poe2', tree.version);
     const nodesInRadius = Object.values(tree.nodes).filter(node =>
-      !node.isClassOptionShadow && !node.ascendancyId &&
+      !node.isClassOptionShadow && !node.ascendancyId && !isPoe2SinisterJewelSocketId(node.id) &&
       (node.kind === 'keystone' || node.kind === 'notable' || node.kind === 'small') &&
-      (node.x - socket.x) ** 2 + (node.y - socket.y) ** 2 <= radiusPx ** 2);
+      (node.kind === 'notable' && candidateIds
+        ? candidateIds.has(node.id)
+        : (node.x - socket.x) ** 2 + (node.y - socket.y) ** 2 <= radiusPx ** 2));
     const keystone = poe2KeystoneTable()[`${parsed.jewelType}:${parsed.conqueror}`.toLowerCase()];
     const keystones = nodesInRadius.filter(node => node.kind === 'keystone' && keystone);
     const notables = nodesInRadius.filter(node => node.kind === 'notable')
       .sort((a, b) => Number(allocated.has(b.id)) - Number(allocated.has(a.id)) || a.id - b.id);
-    const candidates = parsed.jewelType === 'Heroic Tragedy' ? getCatalog().kalguur : getCatalog().abyss;
-    return { jewel, socketNodeId, parsed, radiusPx, allocated, nodesInRadius, keystones, keystone, notables, candidates };
+    const catalog = getCatalog();
+    const candidates = parsed.jewelType === 'Heroic Tragedy' ? catalog.kalguur : catalog.abyss;
+    const desecratedOverrides = parsed.jewelType === 'Undying Hate' ? catalog.desecrated : [];
+    return { jewel, socketNodeId, parsed, radiusPx, allocated, nodesInRadius, keystones, keystone, notables, candidates, solved, desecratedOverrides };
   }
   return null;
 }

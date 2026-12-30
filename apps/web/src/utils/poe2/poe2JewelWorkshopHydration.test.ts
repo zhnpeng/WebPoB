@@ -32,7 +32,7 @@ const cases: Parameters[] = [
   { kind: 'Against the Darkness', bonus1: POE2_DARKNESS_MODS[8]!, bonus2: POE2_DARKNESS_MODS[21]! },
   { kind: 'Controlled Metamorphosis', ring: 'Medium-Large', resists: [-17] },
   { kind: 'Heroic Tragedy', seed: 7999, conqueror: 'Medved' },
-  { kind: 'Undying Hate', seed: 30977, conqueror: 'Ulaman' },
+  { kind: 'Undying Hate', seed: 30977, conqueror: 'Ulaman', desecratedOverrides: ['Kingslayer', 'Ephemeral Contact'] },
   { kind: 'From Nothing', keystone: keystone.id },
   { kind: 'Time-Lost', base: 'Sapphire', radius: 'Large', rolls: [
     roll('JewelRadiusEnergyShieldDelay', '7'), roll('JewelRadiusNotableEffectNew', '23'),
@@ -119,7 +119,9 @@ describe('PoE 2 workshop item hydration', () => {
     }
     for (const conqueror of ['Vorana', 'Medved', 'Olroth', 'Amanamu', 'Ulaman', 'Kurgal', 'Tecrod', 'Kulemak', 'Zorath']) {
       const heroic = ['Vorana', 'Medved', 'Olroth'].includes(conqueror);
-      const params: Parameters = { kind: heroic ? 'Heroic Tragedy' : 'Undying Hate', conqueror, seed: heroic ? 100 : 79 };
+      const params: Parameters = heroic
+        ? { kind: 'Heroic Tragedy', conqueror, seed: 100 }
+        : { kind: 'Undying Hate', conqueror, seed: 79, desecratedOverrides: ['', ''] };
       expect(parse(craft(params))).toEqual(params);
     }
     for (const [base] of POE2_WORKSHOP_JEWEL_BASE_NAMES) {
@@ -135,6 +137,27 @@ describe('PoE 2 workshop item hydration', () => {
     const bonus2 = 'Notable Passive Skills in Radius also grant Gain 4% of Damage as Extra Cold Damage';
     expect(parse(rawOnly(['力抗黑暗', 'Time-Lost Diamond', bonus1, bonus2].join('\n'))))
       .toEqual({ kind: 'Against the Darkness', bonus1, bonus2 });
+  });
+  it('updates a Timeless seed, conqueror and override while preserving other explicit lines and source provenance', () => {
+    const params: Parameters = { kind: 'Undying Hate', seed: 15242, conqueror: 'Amanamu', desecratedOverrides: ['Kingslayer', 'Ephemeral Contact'] };
+    const item = craft(params);
+    const bonus = '{desecrated}Conquered Notable Passive Skills also grant +8 to Strength';
+    const source = parseItemText([item.rawText, bonus, '{crafted}+5 to Dexterity', 'Corrupted'].join('\n'), 'imported', 'poe2')!;
+    const before = structuredClone(source);
+    const next: Parameters = { ...params, seed: 21734, conqueror: 'Tecrod', desecratedOverrides: ['Ancient Reserve', 'Ancient Reserve'] };
+    const merged = mergePoe2WorkshopItemWithSource(craft(next), source, { edited: true, tree });
+    expect(merged).toMatchObject({ id: 'imported', corrupted: true });
+    expect(merged.rawText).toContain(bonus);
+    expect(merged.rawText).toContain('{crafted}+5 to Dexterity');
+    expect(merged.rawText).not.toMatch(/15242|Amanamu|Kingslayer|Ephemeral Contact/);
+    expect(merged.rawText?.match(/\{desecrated\}One Conquered Notable Passive Skill becomes Ancient Reserve/g)).toHaveLength(1);
+    expect(parse(parseItemText(merged.rawText!, 'round-trip', 'poe2'))).toEqual({
+      ...next, desecratedOverrides: ['Ancient Reserve', ''],
+    });
+    expect(merged.modLines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ line: '+5 to Dexterity', crafted: true }),
+    ]));
+    expect(source).toEqual(before);
   });
   it('promotes Magic Time-Lost jewels only above two affixes and retains non-explicit provenance', () => {
     const rolls = [roll('JewelRadiusAreaofEffect', '3')];
@@ -231,6 +254,44 @@ describe('PoE 2 workshop socket selection and updates', () => {
     clearJewelWorkshopSession();
     build = starter();
     locale = 'en';
+  });
+
+  it.each([
+    ['en', 'Kingslayer', 'Ephemeral Contact', 'Desecrated override'],
+    ['zh-CN', '弑君者', '短暂接触', '渎灵覆盖'],
+    ['zh-TW', '弒君者', '短暫接觸', '褻瀆覆蓋'],
+  ] as const)('previews Undying Hate override placements and resets the selection after changing kind in %s', async (language, kingslayer, ephemeral, badge) => {
+    locale = language;
+    const socket = 60735;
+    build.tree.allocatedNodeIds = [socket, 61104];
+    const open = () => render(socket);
+    open();
+    hooks.effects.find(effect => effect.deps.length === 0)!.run();
+    await Promise.resolve();
+    open().change('kind', 'Undying Hate');
+    open().byId('seed').props.onChange({ currentTarget: { value: '15242' } });
+    const options = (slot: number) => elements(open().byId(`desecrated-override-${slot}`)).filter(el => el.type === 'option');
+    expect(options(0)).toHaveLength(26);
+    expect(options(0).find(el => el.props.value === 'Kingslayer')?.props.children).toBe(kingslayer);
+    open().change('desecrated-override-0', 'Kingslayer');
+    expect(options(1).find(el => el.props.value === 'Kingslayer')?.props.disabled).toBe(true);
+    open().change('desecrated-override-1', 'Ephemeral Contact');
+    const preview = open().byId('solved-notables');
+    const rows = elements(preview).filter(el => el.type === 'li');
+    expect(rows).toHaveLength(16);
+    expect(renderToStaticMarkup(rows[0]!)).toMatch(/Allocated|已分配|已配置/);
+    expect(renderToStaticMarkup(rows[1]!)).toContain(ephemeral);
+    expect(renderToStaticMarkup(rows[2]!)).toContain(kingslayer);
+    expect(renderToStaticMarkup(rows[2]!)).toContain(badge);
+    const text = open().byId('item-preview').props.children as string;
+    expect(text).toContain(kingslayer);
+    expect(text).toContain(ephemeral);
+    if (language !== 'en') expect(text).not.toMatch(/[a-z\[\]|]/i);
+    open().change('kind', 'Heroic Tragedy');
+    expect(open().byId('desecrated-override-0')).toBeUndefined();
+    open().change('kind', 'Undying Hate');
+    expect(open().byId('desecrated-override-0').props.value).toBe('');
+    expect(open().byId('desecrated-override-1').props.value).toBe('');
   });
 
   it.each([
