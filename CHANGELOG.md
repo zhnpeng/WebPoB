@@ -1,3 +1,7 @@
+## v0.9.92 - 2026-12-30
+
+- Add PoE 2 Festering Wounds stack configuration and Poison damage scaling across Calcs, Compare, and build share codes
+
 ## v0.9.91 - 2026-12-29
 
 - Calibrate PoE 1 jewel, equipment, defence, and minion calculations; fix PoE 2 WeGame Fallen Formation Banner auras and item grants; audit Boss Skill Presets; remove passive allocation-order badges
