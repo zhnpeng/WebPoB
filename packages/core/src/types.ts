@@ -603,6 +603,9 @@ export interface ArmourBaseStats {
   energyShield?: number;
   blockChance?: number;
   ward?: number;
+  wardRegen?: number;
+  wardDegen?: number;
+  netWardRegen?: number;
 }
 
 export type ItemModBucket = 'buff' | 'enchant' | 'rune' | 'classRequirement' | 'implicit' | 'explicit';
@@ -1215,6 +1218,16 @@ export interface CalcOffenceOutput {
   selfHitDamageTaken?: number;
   /** Breakdown lines for self-inflicted hit damage taken per skill use. */
   selfHitBreakdown?: string[];
+  /** Secondary summoned-minion offence summary for hybrid player-damage + minion skills (e.g. PoE 2 Skyfall Verisium Octopus minions). */
+  minionOffence?: {
+    activeCount: number;
+    maxCount: number;
+    perMinionDps: number;
+    totalDps: number;
+    averageHit: number;
+    speed: number;
+    critChance: number;
+  };
 }
 
 export interface Poe2DecaySummary {
@@ -1522,6 +1535,9 @@ export interface CalcDefenceOutput {
   /** Life recharge recovery per second when Eternal Youth / EnergyShieldRechargeAppliesToLife is active. */
   lifeRecharge?: number;
   ward?: number;
+  wardRegen?: number;
+  wardDegen?: number;
+  netWardRegen?: number;
   /** PoE 1 active Guard skill absorption pool (Molten Shell / Steelskin / Arcane Cloak). */
   poe1GuardPool?: number;
   /** PoE 1 active Guard skill damage absorption rate % (e.g. 75 for Molten Shell, 70 for Steelskin, 64 for Arcane Cloak). */
@@ -1604,6 +1620,10 @@ export interface CalcDefenceOutput {
   lifeRecoupPct?: number;
   manaRecoupPct?: number;
   esRecoupPct?: number;
+  /** Effective Recoup duration in seconds (4s/3s in PoE 1; 8s/4s scaled by RecoupSpeed in PoE 2). */
+  recoupDurationSec?: number;
+  /** Effective % of hit damage taken from Mana before Life (Mind Over Matter / Mana before Life). */
+  momPct?: number;
   /** Player elemental, physical, chaos & stun avoidance chances (0–100) and strict immunity flags. */
   igniteAvoidChance?: number;
   shockAvoidChance?: number;
