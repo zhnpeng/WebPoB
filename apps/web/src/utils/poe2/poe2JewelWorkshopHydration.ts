@@ -885,14 +885,10 @@ export function mergePoe2WorkshopItemWithSource(
     for (const row of allRows) {
       assignMatch(row, e => canMatchActivity(row, e) && /\{[^}]+\}/.test(e.mod.line) && rawKey(e.mod.line) === row.rKey);
     }
-    // Pass 2: Corroborating inline-provenance matches (exact flag match on tagged then normalized,
-    // followed by subset flag match so extra structured flags such as unscalable are preserved).
+    // Pass 2: Corroborating inline-provenance matches — tagged selector-key (exact then subset)
+    // first so a row keeps its selector-bound structured record before normalized exact/subset matches.
     for (const row of allRows) {
       assignMatch(row, e => canMatchActivity(row, e) && Boolean(selectorTagList(e.mod.line)) && selectorKey(e.mod.line) === row.sKey && hasMatchingInlineProv(row.line, e.mod));
-    }
-    for (const row of allRows) {
-      if (!row.active) continue;
-      assignMatch(row, e => isModEntryActive(e) && !selectorTagList(e.mod.line) && cleanKey(e.mod.line) === row.cKey && hasMatchingInlineProv(row.line, e.mod));
     }
     for (const row of allRows) {
       if (!row.active) continue;
@@ -900,7 +896,11 @@ export function mergePoe2WorkshopItemWithSource(
     }
     for (const row of allRows) {
       if (!row.active) continue;
-      assignMatch(row, e => isModEntryActive(e) && !selectorTagList(e.mod.line) && cleanKey(e.mod.line) === row.cKey && isInlineProvSubset(row.line, e.mod));
+      assignMatch(row, e => isModEntryActive(e) && cleanKey(e.mod.line) === row.cKey && hasMatchingInlineProv(row.line, e.mod));
+    }
+    for (const row of allRows) {
+      if (!row.active) continue;
+      assignMatch(row, e => isModEntryActive(e) && cleanKey(e.mod.line) === row.cKey && isInlineProvSubset(row.line, e.mod));
     }
     // Pass 3: Remaining tagged selector-key matches for rows without conflicting inline provenance.
     for (const row of allRows) {

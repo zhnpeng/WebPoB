@@ -1489,5 +1489,62 @@ describe('PoE 2 workshop socket selection and updates', () => {
       expect(reimpMixedMods[1], label).toMatchObject({ bucket: 'explicit', unscalable: true });
       expect(reimpMixedMods[1]?.crafted, label).toBeUndefined();
     }
+
+    // Selector-bound subset record keeps priority over normalized exact match, and resolved active row matches active tagged record
+    const subsetPriorityItem: Item = {
+      id: 'uh-subset-prio', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2,
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        'Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      modLines: [
+        { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+        { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+        { line: '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', crafted: true, unscalable: true },
+        { line: 'Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', crafted: true },
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Selected Variant: 2',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{variant:2}{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+        '{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedSubPrio = mergePoe2WorkshopItemWithSource(built101Plain, subsetPriorityItem, { edited: true, tree });
+    const subPrioMods = mergedSubPrio.modLines?.filter(m => m.line.includes('+13 to Intelligence')) ?? [];
+    expect(subPrioMods).toHaveLength(2);
+    expect(subPrioMods[0]).toMatchObject({ crafted: true, unscalable: true });
+    expect(subPrioMods[1]).toMatchObject({ crafted: true });
+    expect(subPrioMods[1]?.unscalable).toBeUndefined();
+
+    const resolvedSelItem: Item = {
+      id: 'uh-resolved-sel', name: 'Undying Hate', baseName: 'Timeless Jewel', rarity: 'UNIQUE',
+      slotType: 'Any', quality: 0, implicits: [], selectedVariant: 2,
+      explicits: [
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{crafted}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ],
+      modLines: [
+        { line: 'Glorifying the defilement of 100 souls in tribute to Amanamu', bucket: 'explicit' },
+        { line: 'Passives in radius are Conquered by the Abyssals', bucket: 'explicit' },
+        { line: '{variant:3}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', desecrated: true },
+        { line: '{variant:2}Conquered Notable Passive Skills also grant +13 to Intelligence', bucket: 'explicit', crafted: true, unscalable: true },
+      ],
+      rawText: [
+        'Rarity: UNIQUE', 'Undying Hate', 'Timeless Jewel', 'Limited to: 1 Historic', 'Selected Variant: 2',
+        'Glorifying the defilement of 100 souls in tribute to Amanamu',
+        'Passives in radius are Conquered by the Abyssals',
+        '{crafted}{unscalable}Conquered Notable Passive Skills also grant +13 to Intelligence',
+      ].join('\n'),
+    };
+    const mergedResSel = mergePoe2WorkshopItemWithSource(built101Plain, resolvedSelItem, { edited: true, tree });
+    const resSelMod = mergedResSel.modLines?.find(m => m.line.includes('+13 to Intelligence'));
+    expect(resSelMod).toMatchObject({ crafted: true, unscalable: true });
+    expect(resSelMod?.desecrated).toBeUndefined();
   });
 });
