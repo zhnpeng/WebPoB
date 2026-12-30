@@ -6,6 +6,29 @@ import { POE2_STAT_TEMPLATES } from './statTemplates.js';
 
 const importItem = (line: string) => normalizeStatLineToPoe2En(line, { target: 'import', item: true });
 
+describe('PoE 2 1.0 Simplified Chinese item and rune wording', () => {
+  it.each([
+    ['已装备物品上每有一个镶嵌的符文，获得等同于伤害 1% 的额外随机元素伤害', 'Gain 1% of Damage as Extra Damage of a random Element per Rune Socketed in Equipped Items'],
+    ['使用此武器的攻击获得等同于 100% 物理伤害的额外每种元素伤害', 'Attacks with this Weapon Gain 100% of Physical damage as extra damage of each Element'],
+    ['生命和魔力药剂可装备于任意药剂栏位内', 'Life and Mana Flasks can be equipped in either slot'],
+    ['攻击每击中一名敌人获得3点生命', 'Gain 3 Life per Enemy Hit with Attacks'],
+    ['攻击每击中一名敌人获得5点生命', 'Gain 5 Life per Enemy Hit with Attacks'],
+    ['攻击每击中一名敌人获得 5 点生命', 'Gain 5 Life per Enemy Hit with Attacks'],
+    ['弓类攻击尽量消耗最大生命药剂充能的 10%，附加相当于药剂生命回复量 10% 的物理伤害', "Bow Attacks consume 10% of your maximum Life Flask Charges if possible to deal added Physical damage equal to 10% of Flask's Life Recovery amount"],
+    ['弓类攻击尽量消耗最大生命药剂充能的 10%，附加相当于药剂生命恢复量 10% 的物理伤害', "Bow Attacks consume 10% of your maximum Life Flask Charges if possible to deal added Physical damage equal to 10% of Flask's Life Recovery amount"],
+    ['弓类攻击尽量消耗最大生命药剂充能的 10%，附加相当于药剂生命回复量 15% 的物理伤害', "Bow Attacks consume 10% of your maximum Life Flask Charges if possible to deal added Physical damage equal to 15% of Flask's Life Recovery amount"],
+    ['回复量提高 150%', '150% increased Amount Recovered'],
+    ['恢复量提高 150%', '150% increased Amount Recovered'],
+    ['获得等同于最大生命 15% 的额外最大符文结界', 'Gain 15% of maximum Life as Extra maximum Runic Ward'],
+    ['获得相当于最大生命 15% 的额外最大符文结界', 'Gain 15% of maximum Life as Extra maximum Runic Ward'],
+    ['来自再生的魔力回复同样套用于符文结界', 'Mana Recovery from Regeneration is also applied to Runic Ward'],
+    ['魔力再生提供的魔力回复也会套用至符文结界', 'Mana Recovery from Regeneration is also applied to Runic Ward'],
+  ])('imports %s as canonical PoE 2 English', (zh, en) => {
+    expect(normalizeStatLineToEn(zh, 'poe2')).toBe(en);
+    expect(importItem(zh)).toBe(en);
+  });
+});
+
 describe('PoE 2 client jewels and charms', () => {
   it('resolves both client tier vocabularies for every Affinity', () => {
     const affinities = POE2_STAT_TEMPLATES.filter(([en]) => en.endsWith(' Affinity'));
@@ -199,6 +222,36 @@ describe('PoE 2 1.0 unique descriptions', () => {
   ])('keeps the game wording and rolls for %s', (en, cn, tw) => {
     expect(localizeStatLine(en, 'zh-CN', 'poe2')).toBe(cn);
     expect(localizeStatLine(en, 'zh-TW', 'poe2')).toBe(tw);
+  });
+
+  it('keeps the primary Simplified and Traditional Chinese display wording', () => {
+    registerOfficialItemTemplates(JSON.parse(readFileSync(path.join(data, 'i18n-item-templates.json'), 'utf8')));
+    const displayWording = [
+      [
+        'Gain 1% of Damage as Extra Damage of a random Element per Rune Socketed in Equipped Items',
+        '已装备物品每镶嵌一枚符文，获得 1% 伤害作为额外随机元素伤害',
+        '已裝備物品每鑲嵌一枚符文，獲得 1% 傷害作為額外隨機元素傷害',
+      ],
+      [
+        'Attacks with this Weapon Gain 100% of Physical damage as extra damage of each Element',
+        '此武器的攻击获得物理伤害的 100% 作为每种元素的额外伤害',
+        '此武器的攻擊獲得物理傷害的 100% 作為每種元素的額外傷害',
+      ],
+      ['Life and Mana Flasks can be equipped in either slot', '生命和魔力药剂可以装备在任一药剂栏位', '生命和魔力藥劑可以裝備在任一藥劑欄位'],
+      ['Gain 5 Life per Enemy Hit with Attacks', '你的攻击击中每个敌人会回复 5 生命', '每用攻擊擊中一個敵人，獲得 5 生命'],
+      [
+        "Bow Attacks consume 10% of your maximum Life Flask Charges if possible to deal added Physical damage equal to 15% of Flask's Life Recovery amount",
+        '若充能足够，弓攻击消耗生命药剂充能上限的 10%，附加等同于该药剂生命恢复量 15% 的物理伤害',
+        '若充能足夠，弓攻擊消耗生命藥劑充能上限的 10%，附加等同於該藥劑生命回復量 15% 的物理傷害',
+      ],
+      ['150% increased Amount Recovered', '回复量提高 150%', '增加 150% 回復量'],
+      ['Gain 15% of maximum Life as Extra maximum Runic Ward', '获得相当于生命上限 15% 的额外符文结界上限', '獲得相當於生命上限 15% 的額外符文結界上限'],
+      ['Mana Recovery from Regeneration is also applied to Runic Ward', '魔力回复同样作用于符文结界', '魔力回復同樣作用於符文結界'],
+    ] as const;
+    for (const [en, cn, tw] of displayWording) {
+      expect(localizeStatLine(en, 'zh-CN', 'poe2'), en).toBe(cn);
+      expect(localizeStatLine(en, 'zh-TW', 'poe2'), en).toBe(tw);
+    }
   });
 });
 

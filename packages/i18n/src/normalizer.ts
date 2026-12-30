@@ -6298,7 +6298,7 @@ const POE2_V1_RUNE_TEMPLATES: OfficialItemRule[] = [
 ].map(([en, cn, tw]) => ({ en: en!, cn: cn!, tw: tw! }));
 
 const poe2V1RuneEnglish = new Map<string, OfficialItemRule[]>();
-const poe2V1RuneChinese = new Map<string, OfficialItemRule[]>();
+const poe2V1Chinese = new Map<string, OfficialItemRule[]>();
 for (const rule of POE2_V1_RUNE_TEMPLATES) {
   const enKey = clientTemplateKey(rule.en);
   const enBucket = poe2V1RuneEnglish.get(enKey);
@@ -6306,15 +6306,42 @@ for (const rule of POE2_V1_RUNE_TEMPLATES) {
   else poe2V1RuneEnglish.set(enKey, [rule]);
 
   const cnKey = clientTemplateKey(toSimplifiedZh(rule.cn));
-  const cnBucket = poe2V1RuneChinese.get(cnKey);
+  const cnBucket = poe2V1Chinese.get(cnKey);
   if (cnBucket) cnBucket.push(rule);
-  else poe2V1RuneChinese.set(cnKey, [rule]);
+  else poe2V1Chinese.set(cnKey, [rule]);
 
   const twKey = clientTemplateKey(toSimplifiedZh(rule.tw!));
   if (twKey !== cnKey) {
-    const twBucket = poe2V1RuneChinese.get(twKey);
+    const twBucket = poe2V1Chinese.get(twKey);
     if (twBucket) twBucket.push(rule);
-    else poe2V1RuneChinese.set(twKey, [rule]);
+    else poe2V1Chinese.set(twKey, [rule]);
+  }
+}
+
+// Simplified Chinese client aliases for the import index only.
+for (const [en, ...importAliases] of [
+  [
+    "Gain {0}% of Damage as Extra Damage of a random Element per Rune Socketed in Equipped Items",
+    "已装备物品上每有一个镶嵌的符文，获得等同于伤害 {0}% 的额外随机元素伤害",
+  ],
+  [
+    "Attacks with this Weapon Gain {0}% of Physical damage as extra damage of each Element",
+    "使用此武器的攻击获得等同于 {0}% 物理伤害的额外每种元素伤害",
+  ],
+  ["Gain {0} Life per Enemy Hit with Attacks", "攻击每击中一名敌人获得{0}点生命"],
+  ["{0}% increased Amount Recovered", "恢复量提高 {0}%"],
+  [
+    "Mana Recovery from Regeneration is also applied to Runic Ward",
+    "来自再生的魔力回复同样套用于符文结界",
+    "魔力再生提供的魔力回复也会套用至符文结界",
+  ],
+] as const) {
+  for (const alias of importAliases) {
+    const key = clientTemplateKey(toSimplifiedZh(alias));
+    const rule = { en, cn: alias };
+    const bucket = poe2V1Chinese.get(key);
+    if (bucket) bucket.push(rule);
+    else poe2V1Chinese.set(key, [rule]);
   }
 }
 
@@ -6459,7 +6486,7 @@ export function normalizeStatLineToEn(rawLine: string, game?: 'poe1' | 'poe2'): 
     }
   }
   if (game !== 'poe1') {
-    for (const rule of poe2V1RuneChinese.get(statKey) ?? []) {
+    for (const rule of poe2V1Chinese.get(statKey) ?? []) {
       for (const compiled of [getRuleChinese(rule), getRuleTraditional(rule)]) {
         const match = normalized.match(compiled.pattern);
         if (match) return wrapBonded(formatClientTemplate(rule.en, compiled, match)
